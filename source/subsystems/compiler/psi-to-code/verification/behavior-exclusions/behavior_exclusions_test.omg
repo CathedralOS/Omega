@@ -30,7 +30,7 @@ public machine with_behavior_exclusions_bufs<const Test: BehaviorExclusionsTestF
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -502,13 +502,13 @@ public machine test_intrusive_service_reverse_children_propagation(
     let e3: u64 = |clo|::push_reverse_child_intrusive(2u64, 4u64, @mutable child_head[..], @mutable child_node[..], @mutable child_next[..], e2);
     require_true(e3 == 3u64);
 
-    mutable reached: [bool; 5] = [true, false, false, false, false];
+    mutable reached: [bool8; 5] = [true, false, false, false, false];
     mutable worklist: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     |clo|::propagate_excluded_services_intrusive(@child_head[..], @child_node[..], @child_next[..], e3, @mutable reached[..], @mutable worklist[..], 1u64);
     require_true(reached[0u64] && reached[1u64] && reached[2u64] && !reached[3u64] && reached[4u64]);
 
     // Empty initial worklist leaves all services untouched.
-    mutable none_reached: [bool; 5] = [false, false, false, false, false];
+    mutable none_reached: [bool8; 5] = [false, false, false, false, false];
     |clo|::propagate_excluded_services_intrusive(@child_head[..], @child_node[..], @child_next[..], e3, @mutable none_reached[..], @mutable worklist[..], 0u64);
     require_true(!none_reached[0u64] && !none_reached[1u64] && !none_reached[4u64]);
 }
@@ -1175,7 +1175,7 @@ public machine test_linear_backward_union_atomic_and_interleaved_48(
     machine check_iota_48(
         arr: @[u64],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires arr.length >= 48u64 && i <= 48u64
         terminates by 48u64 - i {
         transition i < 48u64 {

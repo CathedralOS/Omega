@@ -15,7 +15,7 @@ public machine run_encoded_scalar_plan_test<const Test: EncodedScalarPlanTestFn>
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -72,26 +72,26 @@ public machine test_step_program_roundtrips_signed_and_unsigned_scalars()
     regs[3] = 0u64;
     regs[4] = 0u64;
     regs[5] = 0u64;
-    let st_ok: bool = |se|::run_step_plan(@store_steps[..], @mutable regs[..], @mutable mem[..], 200u64);
-    let bytes_ok: bool = mem[4] == 254u8 && mem[5] == 255u8 && mem[6] == 255u8;
+    let st_ok: bool8 = |se|::run_step_plan(@store_steps[..], @mutable regs[..], @mutable mem[..], 200u64);
+    let bytes_ok: bool8 = mem[4] == 254u8 && mem[5] == 255u8 && mem[6] == 255u8;
 
     regs[0] = 4u64;
     regs[1] = 259u64; // signed 3 bytes
-    let ld_signed_ok: bool = |se|::run_step_plan(@load_steps[..], @mutable regs[..], @mutable mem[..], 200u64);
-    let signed_val_ok: bool = regs[5] == neg2_u64;
+    let ld_signed_ok: bool8 = |se|::run_step_plan(@load_steps[..], @mutable regs[..], @mutable mem[..], 200u64);
+    let signed_val_ok: bool8 = regs[5] == neg2_u64;
 
     // 2) Reload the same 3 bytes as UNSIGNED 3-byte integer -> 0xFFFFFE = 16777214.
     regs[0] = 4u64;
     regs[1] = 3u64; // unsigned 3 bytes
-    let ld_unsigned_ok: bool = |se|::run_step_plan(@load_steps[..], @mutable regs[..], @mutable mem[..], 200u64);
-    let unsigned_val_ok: bool = regs[5] == 16777214u64;
+    let ld_unsigned_ok: bool8 = |se|::run_step_plan(@load_steps[..], @mutable regs[..], @mutable mem[..], 200u64);
+    let unsigned_val_ok: bool8 = regs[5] == 16777214u64;
 
     // 3) 1-byte signed -1 (0xFF) -> sign-extended to u64::MAX.
     mem[0] = 255u8;
     regs[0] = 0u64;
     regs[1] = 257u64; // signed 1 byte
-    let ld_1b_ok: bool = |se|::run_step_plan(@load_steps[..], @mutable regs[..], @mutable mem[..], 200u64);
-    let neg1_ok: bool = regs[5] == 18446744073709551615u64;
+    let ld_1b_ok: bool8 = |se|::run_step_plan(@load_steps[..], @mutable regs[..], @mutable mem[..], 200u64);
+    let neg1_ok: bool8 = regs[5] == 18446744073709551615u64;
 
     require_true(st_ok && bytes_ok && ld_signed_ok && signed_val_ok && ld_unsigned_ok && unsigned_val_ok && ld_1b_ok && neg1_ok);
 }

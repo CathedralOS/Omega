@@ -29,14 +29,14 @@ public data StructuralArgumentRow [copy] {
     path_start: u64;
     path_len: u64;
     access: u8;
-    is_checked_borrow: bool;
+    is_checked_borrow: bool8;
 }
 
 public data ProjectionUse [copy] {
     root_place: u32;
     path_start: u64;
     path_len: u64;
-    has_field: bool;
+    has_field: bool8;
 }
 
 public data ScalarReadRow [copy] {
@@ -47,7 +47,7 @@ public data ScalarReadRow [copy] {
 public data CatalogConditionRow [copy] {
     entry_machine_id: u32;
     application_id: u64;
-    has_condition: bool;
+    has_condition: bool8;
 }
 
 public data DemandCountOutcome [copy] {
@@ -57,20 +57,20 @@ public data DemandCountOutcome [copy] {
 
 machine is_borrowed_access(
     access: u8
-) -> bool {
+) -> bool8 {
     access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW
 }
 
 public machine transports_borrow_without_inline_storage(
     shape_kind: u8,
     access: u8
-) -> bool {
+) -> bool8 {
     is_borrowed_access(access) && (shape_kind == SHAPE_OPAQUE_BORROW || shape_kind == SHAPE_BORROWED_SLICE)
 }
 
 public machine parameter_requires_inline_storage(
     formal: StructuralParameterRow
-) -> bool {
+) -> bool8 {
     !transports_borrow_without_inline_storage(formal.shape_kind, formal.access)
 }
 
@@ -78,7 +78,7 @@ machine find_formal_requires_storage_loop(
     formals: @[StructuralParameterRow],
     place_id: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= formals.length
     terminates by formals.length - idx {
     match idx < formals.length {
@@ -94,7 +94,7 @@ machine find_formal_requires_storage_loop(
 public machine needs_argument_storage(
     arg: StructuralArgumentRow,
     formals: @[StructuralParameterRow]
-) -> bool {
+) -> bool8 {
     match !is_borrowed_access(arg.access) || arg.path_len > 0u64 {
         true -> true,
         false -> find_formal_requires_storage_loop(formals, arg.place_id, 0u64)
@@ -107,7 +107,7 @@ machine paths_equal_loop(
     b_start: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires a_start <= 4096u64 && b_start <= 4096u64 && len <= 4096u64
     requires a_start + len <= segments.length && b_start + len <= segments.length
     requires idx <= len
@@ -127,7 +127,7 @@ machine matches_checked_borrow_arg_loop(
     segments: @[u8],
     args: @[StructuralArgumentRow],
     idx: u64
-) -> bool
+) -> bool8
     requires proj.path_start <= 4096u64 && proj.path_len <= 4096u64
     requires proj.path_start + proj.path_len <= segments.length
     requires idx <= args.length
@@ -136,7 +136,7 @@ machine matches_checked_borrow_arg_loop(
         false -> false,
         true -> {
             let arg: StructuralArgumentRow = args[idx];
-            let candidate_ok: bool = arg.place_id == proj.root_place && arg.path_len == proj.path_len && is_borrowed_access(arg.access) && arg.is_checked_borrow
+            let candidate_ok: bool8 = arg.place_id == proj.root_place && arg.path_len == proj.path_len && is_borrowed_access(arg.access) && arg.is_checked_borrow
                 && arg.path_start <= 4096u64;
             match candidate_ok {
                 true ->
@@ -196,7 +196,7 @@ public machine call_argument_storage(
 machine u32_nondecreasing_loop(
     items: @[u32],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= items.length
     terminates by items.length - idx {
     match idx < items.length {
@@ -211,7 +211,7 @@ machine u32_nondecreasing_loop(
 
 machine u32_is_nondecreasing(
     items: @[u32]
-) -> bool {
+) -> bool8 {
     match items.length <= 1u64 {
         true -> true,
         false -> u32_nondecreasing_loop(items, 1u64)
@@ -224,7 +224,7 @@ machine contains_sorted_u32_loop(
     lo: u64,
     hi: u64,
     rem: u64
-) -> bool
+) -> bool8
     requires lo <= hi && hi <= items.length
     terminates by rem {
     match rem > 0u64 && lo < hi {
@@ -252,7 +252,7 @@ machine contains_sorted_u32_loop(
 public machine contains_sorted_u32(
     items: @[u32],
     target: u32
-) -> bool {
+) -> bool8 {
     match u32_is_nondecreasing(items) {
         false -> false,
         true -> contains_sorted_u32_loop(items, target, 0u64, items.length, items.length)
@@ -263,7 +263,7 @@ machine shift_right_u32_loop(
     buf: @mutable [u32],
     pos: u64,
     cur: u64
-) -> bool
+) -> bool8
     requires pos <= cur && cur < buf.length
     terminates by cur - pos {
     match cur > pos {
@@ -349,7 +349,7 @@ machine contains_sorted_u64_loop(
     lo: u64,
     hi: u64,
     rem: u64
-) -> bool
+) -> bool8
     requires len <= items.length && lo <= hi && hi <= len
     terminates by rem {
     match rem > 0u64 && lo < hi {
@@ -672,7 +672,7 @@ machine collect_borrowed_slices_loop(
         false -> DemandCountOutcome { status: DEMAND_OK, count: count },
         true -> {
             let f: StructuralParameterRow = formals[idx];
-            let is_borrowed_slice: bool = f.machine_id == machine_id && is_borrowed_access(f.access) && f.shape_kind == SHAPE_BORROWED_SLICE;
+            let is_borrowed_slice: bool8 = f.machine_id == machine_id && is_borrowed_access(f.access) && f.shape_kind == SHAPE_BORROWED_SLICE;
             match is_borrowed_slice {
                 false -> collect_borrowed_slices_loop(machine_id, formals, idx + 1u64, out_places, count),
                 true -> {
@@ -706,7 +706,7 @@ machine shift_right_u64_loop(
     buf: @mutable [u64],
     pos: u64,
     cur: u64
-) -> bool
+) -> bool8
     requires pos <= cur && cur < buf.length
     terminates by cur - pos {
     match cur > pos {
@@ -787,9 +787,9 @@ public machine insert_unique_sorted_u64(
 
 machine scope_contains_machine(
     emitted_machines: @[u32],
-    has_scope: bool,
+    has_scope: bool8,
     machine_id: u32
-) -> bool {
+) -> bool8 {
     match has_scope {
         false -> true,
         true -> contains_sorted_u32(emitted_machines, machine_id)
@@ -819,7 +819,7 @@ machine collect_extents_loop(
 
 machine collect_reads_loop(
     emitted_machines: @[u32],
-    has_scope: bool,
+    has_scope: bool8,
     reads: @[ScalarReadRow],
     idx: u64,
     out_apps: @mutable [u64],
@@ -848,7 +848,7 @@ machine collect_reads_loop(
 
 machine collect_catalog_loop(
     emitted_machines: @[u32],
-    has_scope: bool,
+    has_scope: bool8,
     catalog_rows: @[CatalogConditionRow],
     idx: u64,
     out_apps: @mutable [u64],
@@ -877,7 +877,7 @@ machine collect_catalog_loop(
 
 public machine collect_scalar_application_demand(
     emitted_machines: @[u32],
-    has_scope: bool,
+    has_scope: bool8,
     extent_apps: @[u64],
     reads: @[ScalarReadRow],
     catalog_rows: @[CatalogConditionRow],

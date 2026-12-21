@@ -11,7 +11,7 @@ public machine rri_package_reference_slot_compatible(
     slot_align: u64,
     operand_bytes: u64,
     operand_align: u64
-) -> bool {
+) -> bool8 {
     |rri|::package_reference_slot_compatible(slot_bytes, slot_align, operand_bytes, operand_align)
 }
 
@@ -20,20 +20,20 @@ public machine rri_establishment_access_compatible(
     kind: u64,
     source_access: |rri|::BorrowAccessKind,
     target_access: |rri|::BorrowAccessKind
-) -> bool {
+) -> bool8 {
     |ref_in|::establishment_access_compatible(kind, source_access, target_access)
 }
 
 // 3. address_join_input.omg
 public machine rri_is_exclusive_borrow(
     access: u8
-) -> bool
+) -> bool8
     reaches none {
     |aj|::is_exclusive_borrow(access)
 }
 
 public machine rri_carrier_shape(
-    is_scalar_storage: bool
+    is_scalar_storage: bool8
 ) -> |aj|::CarrierShape
     reaches none {
     |aj|::carrier_shape(is_scalar_storage)

@@ -20,7 +20,7 @@ public machine run_bound_framed_machine_test<const Test: BoundFramedMachineTestF
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

@@ -30,19 +30,19 @@ public data AttributedSpan [copy] {
 }
 
 public data CanonicalRegionsResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 public data HostedFixup [copy] {
     offset: u64;
     kind: u64;
-    is_import: bool;
+    is_import: bool8;
     import_index: u64;
 }
 
 public data AdapterCallFieldResult [copy] {
-    ok: bool;
+    ok: bool8;
     kind: u64;
     offset: u64;
 }
@@ -76,7 +76,7 @@ machine collect_spans_loop(
             let fn_off: u64 = span.function_offset;
             let sec_off: u64 = span.section_offset;
             let len: u64 = span.byte_count;
-            let coord_ok: bool = sec_off >= fragment_section_offset && sec_off - fragment_section_offset == fn_off && sec_off <= function_end
+            let coord_ok: bool8 = sec_off >= fragment_section_offset && sec_off - fragment_section_offset == fn_off && sec_off <= function_end
                 && len <= function_end - sec_off;
             match coord_ok {
                 false -> CanonicalRegionsResult { ok: false, count: 0u64 },
@@ -116,7 +116,7 @@ public machine validate_and_collect_fragment_spans(
 machine region_lt(
     left_region: NativeCodeRegion,
     right_region: NativeCodeRegion
-) -> bool {
+) -> bool8 {
     left_region.section_offset < right_region.section_offset || (left_region.section_offset == right_region.section_offset && left_region.length < right_region.length)
 }
 
@@ -258,7 +258,7 @@ machine regions_sorted_by_offset_loop(
     regions: @[NativeCodeRegion],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= regions.length
     requires idx >= 1u64 && idx <= count
     terminates by count - idx {
@@ -275,7 +275,7 @@ machine regions_sorted_by_offset_loop(
 public machine regions_sorted_by_offset(
     regions: @[NativeCodeRegion],
     count: u64
-) -> bool
+) -> bool8
     requires count <= regions.length {
     match count <= 1u64 {
         true -> true,
@@ -331,7 +331,7 @@ public machine has_entry_instruction(
     regions: @[NativeCodeRegion],
     count: u64,
     entry: u64
-) -> bool {
+) -> bool8 {
     match count <= regions.length {
         false -> false,
         true -> {
@@ -352,7 +352,7 @@ machine is_hosted_fixup_word_admissible(
     offset: u64,
     kind: u64,
     word: u32
-) -> bool {
+) -> bool8 {
     match arch == ARCH_X86_64 {
         true -> kind == FIXUP_X86_REL32 && word == 0u32,
         false ->
@@ -382,7 +382,7 @@ machine validate_hosted_fixups_loop(
     import_count: u64,
     index: u64,
     previous_end: u64
-) -> bool
+) -> bool8
     requires index <= fixups.length
     terminates by fixups.length - index {
     match index >= fixups.length {
@@ -390,7 +390,7 @@ machine validate_hosted_fixups_loop(
         false -> {
             let f: HostedFixup = fixups[index];
             let off: u64 = f.offset;
-            let import_ok: bool = match f.is_import {
+            let import_ok: bool8 = match f.is_import {
                 false -> true,
                 true -> f.import_index < import_count
             };
@@ -413,7 +413,7 @@ public machine validate_hosted_entry_fixups(
     bytes: @[u8],
     fixups: @[HostedFixup],
     import_count: u64
-) -> bool {
+) -> bool8 {
     validate_hosted_fixups_loop(arch, bytes, fixups, import_count, 0u64, 0u64)
 }
 
@@ -422,7 +422,7 @@ machine validate_physical_fixups_loop(
     fixup_offsets: @[u64],
     index: u64,
     previous_end: u64
-) -> bool
+) -> bool8
     requires index <= fixup_offsets.length
     terminates by fixup_offsets.length - index {
     match index >= fixup_offsets.length {
@@ -446,7 +446,7 @@ machine validate_physical_fixups_loop(
 public machine validate_physical_switch_fixups(
     bytes: @[u8],
     fixup_offsets: @[u64]
-) -> bool {
+) -> bool8 {
     validate_physical_fixups_loop(bytes, fixup_offsets, 0u64, 0u64)
 }
 
@@ -487,12 +487,12 @@ public data BranchEdge [copy] {
 }
 
 public data LoopHeadersResult [copy] {
-    headers: [bool; 16];
-    used_identity_fast_path: bool;
+    headers: [bool8; 16];
+    used_identity_fast_path: bool8;
 }
 
 machine clear_bools_loop(
-    out: @mutable [bool],
+    out: @mutable [bool8],
     idx: u64,
     count: u64
 )
@@ -512,7 +512,7 @@ machine is_identity_indexed_loop(
     block_ids: @[u64],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires idx <= count
     requires count <= block_ids.length
     terminates by count - idx {
@@ -530,7 +530,7 @@ machine block_ids_strictly_sorted_loop(
     block_ids: @[u64],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= block_ids.length
     requires idx >= 1u64 && idx <= count
     terminates by count - idx {
@@ -547,7 +547,7 @@ machine block_ids_strictly_sorted_loop(
 public machine block_ids_strictly_sorted(
     block_ids: @[u64],
     count: u64
-) -> bool
+) -> bool8
     requires count <= block_ids.length {
     match count <= 1u64 {
         true -> true,
@@ -611,12 +611,12 @@ machine find_block_index_loop(
 machine mark_loop_headers_loop(
     block_ids: @[u64],
     block_count: u64,
-    identity_indexed: bool,
-    sorted_ids: bool,
+    identity_indexed: bool8,
+    sorted_ids: bool8,
     edges: @[BranchEdge],
     idx: u64,
     edge_count: u64,
-    headers: @mutable [bool]
+    headers: @mutable [bool8]
 )
     requires block_count <= block_ids.length
     requires block_count <= headers.length
@@ -657,8 +657,8 @@ public machine detect_x86_64_loop_headers_into(
     block_count: u64,
     edges: @[BranchEdge],
     edge_count: u64,
-    headers: @mutable [bool]
-) -> bool
+    headers: @mutable [bool8]
+) -> bool8
     requires block_count <= block_ids.length
     requires block_count <= headers.length
     requires edge_count <= edges.length {
@@ -666,8 +666,8 @@ public machine detect_x86_64_loop_headers_into(
     match arch != ARCH_X86_64 || block_count <= 1u64 {
         true -> false,
         false -> {
-            let identity: bool = is_identity_indexed_loop(block_ids, 0u64, block_count);
-            let sorted_ids: bool = match identity {
+            let identity: bool8 = is_identity_indexed_loop(block_ids, 0u64, block_count);
+            let sorted_ids: bool8 = match identity {
                 true -> true,
                 false -> block_ids_strictly_sorted(block_ids, block_count)
             };
@@ -688,16 +688,16 @@ public machine detect_x86_64_loop_headers(
     requires block_count <= 16u64
     requires block_count <= block_ids.length
     requires edge_count <= edges.length {
-    mutable headers: [bool; 16];
-    let identity: bool = detect_x86_64_loop_headers_into(arch, block_ids, block_count, edges, edge_count, @mutable headers[..]);
+    mutable headers: [bool8; 16];
+    let identity: bool8 = detect_x86_64_loop_headers_into(arch, block_ids, block_count, edges, edge_count, @mutable headers[..]);
     LoopHeadersResult { headers: headers, used_identity_fast_path: identity }
 }
 
 machine clear_elided_fallthrough_loop_headers_loop(
     block_ids: @[u64],
-    pred_ends_with_elided_jump: @[bool],
+    pred_ends_with_elided_jump: @[bool8],
     pred_elided_jump_target: @[u64],
-    headers: @mutable [bool],
+    headers: @mutable [bool8],
     idx: u64
 )
     requires block_ids.length == headers.length
@@ -725,9 +725,9 @@ machine clear_elided_fallthrough_loop_headers_loop(
 // elided jump targeting the header (which would otherwise execute intervening NOP padding on entry).
 public machine clear_elided_fallthrough_loop_headers(
     block_ids: @[u64],
-    pred_ends_with_elided_jump: @[bool],
+    pred_ends_with_elided_jump: @[bool8],
     pred_elided_jump_target: @[u64],
-    headers: @mutable [bool]
+    headers: @mutable [bool8]
 )
     requires block_ids.length == headers.length
     requires pred_ends_with_elided_jump.length == block_ids.length
@@ -817,9 +817,9 @@ public data SeenMachineBitset [copy] {
 }
 
 public data SeenMachineInsertResult [copy] {
-    inserted: bool;
+    inserted: bool8;
     seen_count: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 const SEEN_OVERFLOW_DUPLICATE: u8 = 0u8;

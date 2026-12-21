@@ -67,7 +67,7 @@ public data AbiLocationEntry [copy] {
     alignment: u16;
     ptr_kind: u8;
     ptr_alignment: u16;
-    has_copy_stack_byte_offset: bool;
+    has_copy_stack_byte_offset: bool8;
     copy_stack_byte_offset: u32;
 }
 
@@ -89,11 +89,11 @@ public data BlockParamRow [copy] {
     block_id: u64;
     slot_id: u64;
     structural_type: u64;
-    is_address_join: bool;
+    is_address_join: bool8;
 }
 
 public data StructuralArgRow [copy] {
-    is_structural: bool;
+    is_structural: bool8;
     slot_id: u64;
     root_structural_type: u64;
     access: u8;
@@ -111,10 +111,10 @@ public data StructuralArgRow [copy] {
 
 public data CallContractInput [copy] {
     inline_depth: u64;
-    has_direct_machine_target: bool;
-    owner_is_operation: bool;
-    has_structural_result: bool;
-    has_result_binding: bool;
+    has_direct_machine_target: bool8;
+    owner_is_operation: bool8;
+    has_structural_result: bool8;
+    has_result_binding: bool8;
 }
 
 public data IncomingLocationOutcome [copy] {
@@ -127,7 +127,7 @@ public data IncomingLocationOutcome [copy] {
 }
 
 public data OwnedMemoryAccessRow [copy] {
-    origin_is_operation: bool;
+    origin_is_operation: bool8;
     origin_operation: u64;
     slot_id: u64;
     role: u8;
@@ -148,7 +148,7 @@ public data ParameterHomeRecord [copy] {
     register_id: u32;
     stack_byte_offset: u32;
     alignment: u16;
-    indirect: bool;
+    indirect: bool8;
 }
 
 public data ParameterHomesOutcome [copy] {
@@ -187,7 +187,7 @@ public machine indirect_pointer_supports_copy(
     ptr_kind: u8,
     stack_byte_offset: u32,
     alignment: u16
-) -> bool {
+) -> bool8 {
     match ptr_kind == PTR_REGISTER {
         true -> true,
         false -> ptr_kind == PTR_STACK && alignment == 8u16 && stack_byte_offset % 8u32 == 0u32
@@ -197,7 +197,7 @@ public machine indirect_pointer_supports_copy(
 public machine opaque_borrow_transport(
     decl_kind: u8,
     access: u8
-) -> bool {
+) -> bool8 {
     access != ICP_ACCESS_OWNED && (decl_kind == DECL_OPAQUE || decl_kind == DECL_BORROWING_OPAQUE)
 }
 
@@ -205,7 +205,7 @@ machine all_locations_reg_or_stack(
     locs: @[AbiLocationEntry],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires end <= locs.length
     requires idx <= end
     terminates by end - idx {
@@ -227,13 +227,13 @@ public machine inline_owned_binding(
     locs: @[AbiLocationEntry],
     loc_start: u64,
     loc_len: u64
-) -> bool
+) -> bool8
     requires loc_start <= locs.length
     requires loc_len <= locs.length - loc_start {
     match access == ICP_ACCESS_OWNED {
         false -> false,
         true -> {
-            let empty_zero_int: bool = shape.class_kind == VAL_CLASS_INTEGER && shape.byte_size == 0u32 && shape.alignment == 1u16 && loc_len == 0u64;
+            let empty_zero_int: bool8 = shape.class_kind == VAL_CLASS_INTEGER && shape.byte_size == 0u32 && shape.alignment == 1u16 && loc_len == 0u64;
             match empty_zero_int {
                 true -> true,
                 false -> loc_len > 0u64 && all_locations_reg_or_stack(locs, loc_start, loc_start + loc_len)
@@ -245,14 +245,14 @@ public machine inline_owned_binding(
 machine shapes_equal(
     a: ValueShapeSpec,
     b: ValueShapeSpec
-) -> bool {
+) -> bool8 {
     a.class_kind == b.class_kind && a.byte_size == b.byte_size && a.alignment == b.alignment
 }
 
 machine locations_equal(
     a: AbiLocationEntry,
     b: AbiLocationEntry
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.register_id == b.register_id && a.value_byte_offset == b.value_byte_offset && a.byte_size == b.byte_size && a.stack_byte_offset == b.stack_byte_offset
         && a.alignment == b.alignment && a.ptr_kind == b.ptr_kind && a.ptr_alignment == b.ptr_alignment && a.has_copy_stack_byte_offset == b.has_copy_stack_byte_offset
         && a.copy_stack_byte_offset == b.copy_stack_byte_offset
@@ -265,7 +265,7 @@ machine location_slices_equal(
     start_b: u64,
     len: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires start_a <= locs_a.length
     requires len <= locs_a.length - start_a
     requires start_b <= locs_b.length
@@ -333,13 +333,13 @@ public machine incoming_location(
                 }
             },
         false -> {
-            let scalar_descriptor: bool = shape.class_kind == VAL_CLASS_BORROWED_SCALAR_REF;
-            let opaque_pointer: bool = opaque_borrow_transport(decl_kind, access);
-            let opaque_shape_ok: bool = !opaque_pointer || (shape.class_kind == VAL_CLASS_INTEGER && shape.byte_size == 8u32 && shape.alignment == 8u16);
+            let scalar_descriptor: bool8 = shape.class_kind == VAL_CLASS_BORROWED_SCALAR_REF;
+            let opaque_pointer: bool8 = opaque_borrow_transport(decl_kind, access);
+            let opaque_shape_ok: bool8 = !opaque_pointer || (shape.class_kind == VAL_CLASS_INTEGER && shape.byte_size == 8u32 && shape.alignment == 8u16);
             match opaque_shape_ok {
                 false -> err_incoming_loc(ICP_ERR_MISMATCH),
                 true -> {
-                    let ref_abi_ok: bool = opaque_pointer || shape.class_kind == VAL_CLASS_BORROWED_REF || (scalar_descriptor && shape.byte_size == 16u32
+                    let ref_abi_ok: bool8 = opaque_pointer || shape.class_kind == VAL_CLASS_BORROWED_REF || (scalar_descriptor && shape.byte_size == 16u32
                         && shape.alignment == 8u16);
                     match ref_abi_ok {
                         false -> err_incoming_loc(ICP_ERR_MISMATCH),
@@ -375,7 +375,7 @@ public machine incoming_location(
                                                         alignment: 8u16
                                                     },
                                                 false -> {
-                                                    let indirect_ok: bool = loc.kind == LOC_INDIRECT && !loc.has_copy_stack_byte_offset && !opaque_pointer
+                                                    let indirect_ok: bool8 = loc.kind == LOC_INDIRECT && !loc.has_copy_stack_byte_offset && !opaque_pointer
                                                         && loc.byte_size == shape.byte_size && loc.alignment == shape.alignment && indirect_pointer_supports_copy(
                                                         loc.ptr_kind,
                                                         loc.stack_byte_offset,
@@ -468,7 +468,7 @@ machine find_unique_param_for_slot(
 }
 
 public machine source_location(
-    has_structural_contract: bool,
+    has_structural_contract: bool8,
     params: @[IncomingParamRow],
     decls: @[StructuralTypeDeclRow],
     locs: @[AbiLocationEntry],
@@ -495,7 +495,7 @@ public machine source_location(
 machine any_arg_borrowed_scalar_ref(
     args: @[StructuralArgRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= args.length
     terminates by args.length - idx {
     match idx < args.length {
@@ -513,7 +513,7 @@ machine any_arg_borrowed_scalar_ref(
 machine any_arg_is_structural(
     args: @[StructuralArgRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= args.length
     terminates by args.length - idx {
     match idx < args.length {
@@ -532,16 +532,16 @@ machine matches_inline_owned_param(
     arg: StructuralArgRow,
     arg_src_locs: @[AbiLocationEntry],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= params.length
     terminates by params.length - idx {
     match idx < params.length {
         false -> false,
         true -> {
             let p: IncomingParamRow = params[idx];
-            let bounds_ok: bool = p.loc_start <= param_locs.length && p.loc_len <= param_locs.length - p.loc_start && arg.src_loc_start <= arg_src_locs.length
+            let bounds_ok: bool8 = p.loc_start <= param_locs.length && p.loc_len <= param_locs.length - p.loc_start && arg.src_loc_start <= arg_src_locs.length
                 && arg.src_loc_len <= arg_src_locs.length - arg.src_loc_start;
-            let hit: bool = match bounds_ok {
+            let hit: bool8 = match bounds_ok {
                 false -> false,
                 true ->
                     p.slot_id == arg.slot_id && shapes_equal(p.shape, arg.src_shape) && p.loc_len == arg.src_loc_len && location_slices_equal(
@@ -586,7 +586,7 @@ machine has_borrowed_or_element_view_decl(
     decls: @[StructuralTypeDeclRow],
     idx: u64,
     type_id: u64
-) -> bool
+) -> bool8
     requires idx <= decls.length
     terminates by decls.length - idx {
     match idx < decls.length {
@@ -605,16 +605,16 @@ machine arg_blocks_publication(
     arg: StructuralArgRow,
     arg_dest_locs: @[AbiLocationEntry],
     arg_src_locs: @[AbiLocationEntry],
-    has_structural_contract: bool,
+    has_structural_contract: bool8,
     params: @[IncomingParamRow],
     param_locs: @[AbiLocationEntry],
     block_params: @[BlockParamRow],
     decls: @[StructuralTypeDeclRow]
-) -> bool {
+) -> bool8 {
     match arg.is_structural {
         false -> false,
         true -> {
-            let dest_inline_owned: bool = match arg.dest_loc_start <= arg_dest_locs.length && arg.dest_loc_len <= arg_dest_locs.length - arg.dest_loc_start {
+            let dest_inline_owned: bool8 = match arg.dest_loc_start <= arg_dest_locs.length && arg.dest_loc_len <= arg_dest_locs.length - arg.dest_loc_start {
                 false -> true,
                 true -> inline_owned_binding(arg.access, arg.dest_shape, arg_dest_locs, arg.dest_loc_start, arg.dest_loc_len)
             };
@@ -657,12 +657,12 @@ machine any_arg_blocks_publication(
     idx: u64,
     arg_dest_locs: @[AbiLocationEntry],
     arg_src_locs: @[AbiLocationEntry],
-    has_structural_contract: bool,
+    has_structural_contract: bool8,
     params: @[IncomingParamRow],
     param_locs: @[AbiLocationEntry],
     block_params: @[BlockParamRow],
     decls: @[StructuralTypeDeclRow]
-) -> bool
+) -> bool8
     requires idx <= args.length
     terminates by args.length - idx {
     match idx < args.length {
@@ -681,12 +681,12 @@ public machine is_published_call(
     args: @[StructuralArgRow],
     arg_dest_locs: @[AbiLocationEntry],
     arg_src_locs: @[AbiLocationEntry],
-    has_structural_contract: bool,
+    has_structural_contract: bool8,
     params: @[IncomingParamRow],
     param_locs: @[AbiLocationEntry],
     block_params: @[BlockParamRow],
     decls: @[StructuralTypeDeclRow]
-) -> bool {
+) -> bool8 {
     match call.inline_depth != 0u64 || !call.has_direct_machine_target || !call.owner_is_operation || call.has_structural_result {
         true -> false,
         false ->
@@ -702,12 +702,12 @@ public machine is_published_call(
 }
 
 data AppendU32Result [copy] {
-    ok: bool;
+    ok: bool8;
     new_len: u64;
 }
 
 machine append_u32_if(
-    cond: bool,
+    cond: bool8,
     buf: @mutable [u32],
     len: u64,
     value: u32
@@ -752,8 +752,8 @@ machine collect_owned_span_step(
             match row.origin_is_operation && row.origin_operation == operation && row.slot_id == target_slot {
                 false -> collect_owned_span_step(accesses, idx + 1u64, operation, target_slot, out_extent, extent_len, out_transfers, transfers_len),
                 true -> {
-                    let add_extent: bool = row.role != MEM_ROLE_ADDRESS_OUTGOING;
-                    let add_transfer: bool = row.role == MEM_ROLE_READ_TARGET || row.role == MEM_ROLE_WRITE_OUTGOING;
+                    let add_extent: bool8 = row.role != MEM_ROLE_ADDRESS_OUTGOING;
+                    let add_transfer: bool8 = row.role == MEM_ROLE_READ_TARGET || row.role == MEM_ROLE_WRITE_OUTGOING;
                     let ext_res: AppendU32Result = append_u32_if(add_extent, out_extent, extent_len, row.instruction_id);
                     match ext_res.ok {
                         false -> OwnedSpanOutcome {
@@ -790,7 +790,7 @@ machine collect_owned_span_step(
 }
 
 public machine collect_owned_argument_span(
-    owner_is_operation: bool,
+    owner_is_operation: bool8,
     operation: u64,
     target_slot: u64,
     accesses: @[OwnedMemoryAccessRow],
@@ -857,8 +857,8 @@ machine collect_parameter_homes_step(
 }
 
 public machine collect_parameter_homes(
-    is_hardware_entry: bool,
-    has_structural_contract: bool,
+    is_hardware_entry: bool8,
+    has_structural_contract: bool8,
     params: @[IncomingParamRow],
     param_locs: @[AbiLocationEntry],
     decls: @[StructuralTypeDeclRow],

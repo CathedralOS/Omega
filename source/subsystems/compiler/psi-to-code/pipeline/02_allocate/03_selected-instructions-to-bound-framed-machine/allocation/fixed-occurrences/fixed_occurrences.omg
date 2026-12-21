@@ -34,34 +34,34 @@ public data OperandSpec [copy] {
     vreg: u64;
     access: u8;
     class_id: u64;
-    has_fixed_view: bool;
+    has_fixed_view: bool8;
     fixed_view_id: u64;
-    has_tied_to: bool;
+    has_tied_to: bool8;
     tied_to_slot: u64;
-    early_clobber: bool;
+    early_clobber: bool8;
 }
 
 public data OccurrenceRef [copy] {
     block_index: u64;
     inst_position: u64;
-    is_transport: bool;
+    is_transport: bool8;
     access: u8;
-    has_fixed_view: bool;
-    has_tied_to: bool;
-    early_clobber: bool;
-    is_constrained: bool;
+    has_fixed_view: bool8;
+    has_tied_to: bool8;
+    early_clobber: bool8;
+    is_constrained: bool8;
     destructive_prefix: u64;
 }
 
 public data CopyClassConfig [copy] {
     i64_class: u64;
-    has_float64: bool;
+    has_float64: bool8;
     float64_class: u64;
-    has_packed128: bool;
+    has_packed128: bool8;
     packed128_class: u64;
-    has_packed256: bool;
+    has_packed256: bool8;
     packed256_class: u64;
-    has_packed512: bool;
+    has_packed512: bool8;
     packed512_class: u64;
 }
 
@@ -81,7 +81,7 @@ public data SettlementEntry [copy] {
 }
 
 public data CsrBuildResult [copy] {
-    ok: bool;
+    ok: bool8;
     total_grouped: u64;
 }
 
@@ -108,16 +108,16 @@ machine find_operand_slot_step(
 }
 
 data ComponentInitFlags [copy] {
-    has_fixed: bool;
-    has_tied: bool;
-    slots_are_identity: bool;
+    has_fixed: bool8;
+    has_tied: bool8;
+    slots_are_identity: bool8;
 }
 
 machine resolve_tied_slot(
     operands: @[OperandSpec],
     start: u64,
     end: u64,
-    slots_are_identity: bool,
+    slots_are_identity: bool8,
     target_slot: u64
 ) -> u64
     requires start <= end
@@ -148,10 +148,10 @@ machine init_fixed_component_step(
     start: u64,
     end: u64,
     operand_pos: u64,
-    selected_out: @mutable [bool],
-    has_fixed: bool,
-    has_tied: bool,
-    slots_are_identity: bool
+    selected_out: @mutable [bool8],
+    has_fixed: bool8,
+    has_tied: bool8,
+    slots_are_identity: bool8
 ) -> ComponentInitFlags
     requires start <= end
     requires end <= operands.length
@@ -167,7 +167,7 @@ machine init_fixed_component_step(
         true -> {
             let op: OperandSpec = operands[operand_pos];
             selected_out[operand_pos] = op.has_fixed_view;
-            let slot_is_identity: bool = op.operand_slot == operand_pos - start;
+            let slot_is_identity: bool8 = op.operand_slot == operand_pos - start;
             init_fixed_component_step(
                 operands,
                 start,
@@ -186,7 +186,7 @@ machine validate_ties_only_step(
     operands: @[OperandSpec],
     start: u64,
     end: u64,
-    slots_are_identity: bool,
+    slots_are_identity: bool8,
     operand_pos: u64
 ) -> u8
     requires start <= end
@@ -210,13 +210,13 @@ machine validate_ties_only_step(
 }
 
 machine init_union_find_step(
-    selected: @[bool],
+    selected: @[bool8],
     end: u64,
     count: u64,
     operand_pos: u64,
     local_index: u64,
     parent_links: @mutable [u64],
-    component_fixed: @mutable [bool]
+    component_fixed: @mutable [bool8]
 ) -> u64
     requires end <= selected.length
     requires count <= parent_links.length
@@ -271,11 +271,11 @@ machine union_tied_edges_step(
     start: u64,
     end: u64,
     count: u64,
-    slots_are_identity: bool,
+    slots_are_identity: bool8,
     operand_pos: u64,
     local_index: u64,
     parent_links: @mutable [u64],
-    component_fixed: @mutable [bool]
+    component_fixed: @mutable [bool8]
 ) -> u8
     requires start <= end
     requires end <= operands.length
@@ -346,8 +346,8 @@ machine apply_component_fixed_step(
     operand_pos: u64,
     local_index: u64,
     parent_links: @mutable [u64],
-    component_fixed: @[bool],
-    selected_out: @mutable [bool]
+    component_fixed: @[bool8],
+    selected_out: @mutable [bool8]
 ) -> u64
     requires end <= selected_out.length
     requires count <= parent_links.length
@@ -367,17 +367,17 @@ machine apply_component_fixed_step(
 
 data ClosurePassResult [copy] {
     status: u8;
-    changed: bool;
+    changed: bool8;
 }
 
 machine tie_closure_pass_step(
     operands: @[OperandSpec],
     start: u64,
     end: u64,
-    slots_are_identity: bool,
+    slots_are_identity: bool8,
     operand_pos: u64,
-    selected: @mutable [bool],
-    changed: bool
+    selected: @mutable [bool8],
+    changed: bool8
 ) -> ClosurePassResult
     requires start <= end
     requires end <= operands.length
@@ -414,8 +414,8 @@ machine tie_closure_loop_step(
     operands: @[OperandSpec],
     start: u64,
     end: u64,
-    slots_are_identity: bool,
-    selected: @mutable [bool],
+    slots_are_identity: bool8,
+    selected: @mutable [bool8],
     remaining_passes: u64
 ) -> u8
     requires start <= end
@@ -444,9 +444,9 @@ public machine compute_fixed_component_union_find(
     operands: @[OperandSpec],
     start: u64,
     end: u64,
-    selected_out: @mutable [bool],
+    selected_out: @mutable [bool8],
     parent_scratch: @mutable [u64],
-    fixed_scratch: @mutable [bool]
+    fixed_scratch: @mutable [bool8]
 ) -> u8
     requires start <= end
     requires end <= operands.length
@@ -481,7 +481,7 @@ public machine compute_fixed_component(
     operands: @[OperandSpec],
     start: u64,
     end: u64,
-    selected_out: @mutable [bool]
+    selected_out: @mutable [bool8]
 ) -> u8
     requires start <= end
     requires end <= operands.length
@@ -489,7 +489,7 @@ public machine compute_fixed_component(
     match end - start <= 64u64 {
         true -> {
             mutable parent_links: [u64; 64];
-            mutable component_fixed: [bool; 64];
+            mutable component_fixed: [bool8; 64];
             compute_fixed_component_union_find(operands, start, end, selected_out, @mutable parent_links[..], @mutable component_fixed[..])
         },
         false -> {
@@ -545,7 +545,7 @@ machine all_same_block_step(
     ref_count: u64,
     ref_index: u64,
     block_index: u64
-) -> bool
+) -> bool8
     requires ref_count <= refs.length
     requires ref_index <= ref_count
     terminates by ref_count - ref_index {
@@ -563,7 +563,7 @@ machine refs_ordered_step(
     refs: @[OccurrenceRef],
     ref_count: u64,
     ref_index: u64
-) -> bool
+) -> bool8
     requires ref_count <= refs.length
     requires ref_index >= 1u64 && ref_index <= ref_count
     terminates by ref_count - ref_index {
@@ -585,7 +585,7 @@ machine all_refs_compatible_step(
     ref_count: u64,
     ref_index: u64,
     occ: OccurrenceRef
-) -> bool
+) -> bool8
     requires ref_count <= refs.length
     requires ref_index <= ref_count
     terminates by ref_count - ref_index {
@@ -593,8 +593,8 @@ machine all_refs_compatible_step(
         false -> true,
         true -> {
             let ref_entry: OccurrenceRef = refs[ref_index];
-            let ok: bool = ref_entry.is_constrained || ref_entry.is_transport || (occ.access == ACCESS_USE && ref_entry.access == ACCESS_DEF && ref_entry.inst_position < occ.inst_position
-                && !ref_entry.has_fixed_view && !ref_entry.has_tied_to && !ref_entry.early_clobber);
+            let ok: bool8 = ref_entry.is_constrained || ref_entry.is_transport || (occ.access == ACCESS_USE && ref_entry.access == ACCESS_DEF
+                && ref_entry.inst_position < occ.inst_position && !ref_entry.has_fixed_view && !ref_entry.has_tied_to && !ref_entry.early_clobber);
             match ok {
                 true -> all_refs_compatible_step(refs, ref_count, ref_index + 1u64, occ),
                 false -> false
@@ -606,15 +606,15 @@ machine all_refs_compatible_step(
 // 1:1 port of `local_occurrence_registers` instruction-local classification
 // (`fixed_occurrences.rs` lines 674-717).
 public machine is_instruction_local_occurrence(
-    escapes: bool,
+    escapes: bool8,
     refs: @[OccurrenceRef],
     ref_count: u64
-) -> bool
+) -> bool8
     requires ref_count <= refs.length {
     match escapes || ref_count == 0u64 || ref_count > 3u64 {
         true -> false,
         false -> {
-            let ordered: bool = match ref_count <= 1u64 {
+            let ordered: bool8 = match ref_count <= 1u64 {
                 true -> true,
                 false -> refs_ordered_step(refs, ref_count, 1u64)
             };
@@ -635,7 +635,7 @@ public machine is_instruction_local_occurrence(
                                         true -> 0u64,
                                         false -> 1u64
                                     };
-                                    let span_ok: bool = match first.inst_position < last.inst_position {
+                                    let span_ok: bool8 = match first.inst_position < last.inst_position {
                                         false -> true,
                                         true ->
                                             match last.destructive_prefix >= first.destructive_prefix && last.destructive_prefix - first.destructive_prefix >= first_destructive {
@@ -670,7 +670,7 @@ public machine select_and_admit_copy(
     cfg: CopyClassConfig,
     reg_class: u64,
     scalar_kind: u8,
-    has_known_bits: bool,
+    has_known_bits: bool8,
     bits: u64
 ) -> CopySelection {
     let chosen: u8 = match reg_class == cfg.i64_class {
@@ -696,7 +696,7 @@ public machine select_and_admit_copy(
     match chosen == COPY_NONE {
         true -> CopySelection { status: OK, copy_kind: COPY_NONE },
         false -> {
-            let payload_ok: bool = match chosen == COPY_I64 || chosen == COPY_FLOAT64 {
+            let payload_ok: bool8 = match chosen == COPY_I64 || chosen == COPY_FLOAT64 {
                 true ->
                     match scalar_kind == SCALAR_INT {
                         true -> has_known_bits && bits >= 1u64 && bits <= 64u64,
@@ -722,7 +722,7 @@ public machine select_and_admit_copy(
 
 // 1:1 port of `materialize` ActivationOwner check (`fixed_occurrences.rs` lines 448-460).
 public machine check_activation_owner_operand(
-    has_entry_fixed_view: bool,
+    has_entry_fixed_view: bool8,
     entry_fixed_view_id: u64,
     op: OperandSpec
 ) -> u8 {
@@ -792,7 +792,7 @@ machine count_block_settlements_step(
     settlements: @[SettlementEntry],
     settlement_index: u64,
     counts: @mutable [u64]
-) -> bool
+) -> bool8
     requires settlement_index <= settlements.length
     requires
     blocks.length <= counts.length
@@ -849,7 +849,7 @@ machine scatter_block_settlements_step(
     settlement_index: u64,
     next_pos: @mutable [u64],
     indices_out: @mutable [u64]
-) -> bool
+) -> bool8
     requires settlement_index <= settlements.length
     requires
     blocks.length <= next_pos.length
@@ -879,7 +879,7 @@ machine scatter_block_settlements_step(
 machine blocks_are_identity_step(
     blocks: @[BlockBounds],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <=
     blocks.length
     terminates by
@@ -897,7 +897,7 @@ machine blocks_are_identity_step(
 machine blocks_have_unique_ids_step(
     blocks: @[BlockBounds],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <=
     blocks.length
     terminates by
@@ -927,12 +927,12 @@ public machine build_block_settlements_csr(
     blocks.length <= next_pos_scratch.length
     requires
     blocks.length < offsets_out.length {
-    let unique_blocks: bool = blocks_are_identity_step(blocks, 0u64) || blocks_have_unique_ids_step(blocks, 0u64);
+    let unique_blocks: bool8 = blocks_are_identity_step(blocks, 0u64) || blocks_have_unique_ids_step(blocks, 0u64);
     match unique_blocks {
         false -> CsrBuildResult { ok: false, total_grouped: 0u64 },
         true -> {
             let _z: u64 = zero_u64_step(counts_scratch, blocks.length, 0u64);
-            let count_ok: bool = count_block_settlements_step(blocks, settlements, 0u64, counts_scratch);
+            let count_ok: bool8 = count_block_settlements_step(blocks, settlements, 0u64, counts_scratch);
             match count_ok {
                 false -> CsrBuildResult { ok: false, total_grouped: 0u64 },
                 true -> {
@@ -940,7 +940,7 @@ public machine build_block_settlements_csr(
                     match prefix.ok && prefix.total_grouped <= indices_out.length {
                         false -> CsrBuildResult { ok: false, total_grouped: 0u64 },
                         true -> {
-                            let scatter_ok: bool = scatter_block_settlements_step(blocks, settlements, 0u64, next_pos_scratch, indices_out);
+                            let scatter_ok: bool8 = scatter_block_settlements_step(blocks, settlements, 0u64, next_pos_scratch, indices_out);
                             match scatter_ok {
                                 false -> CsrBuildResult { ok: false, total_grouped: 0u64 },
                                 true -> CsrBuildResult { ok: true, total_grouped: prefix.total_grouped }

@@ -65,7 +65,7 @@ public data VectorUniform [copy] {
 public data VectorNode [copy] {
     kind: u8;
     array: VectorArray;
-    has_offset: bool;
+    has_offset: bool8;
     offset: VectorUniform;
     widening: u8;
     uniform: VectorUniform;
@@ -74,7 +74,7 @@ public data VectorNode [copy] {
     right: u64;
     pairwise_kind: u8;
     lane_bytes: u64;
-    signed: bool;
+    signed: bool8;
 }
 
 public data VectorLoopTarget [copy] {
@@ -89,42 +89,42 @@ public data VectorScheduleStep [copy] {
 }
 
 public data VectorScheduleResult {
-    valid: bool;
+    valid: bool8;
     step_count: u64;
     broadcast_count: u64;
     reused_count: u16;
     capacity: u64;
     lanes: u32;
     width: u32;
-    needs_s2: bool;
-    needs_s4: bool;
-    has_abs_diff: bool;
-    has_widening_load: bool;
+    needs_s2: bool8;
+    needs_s4: bool8;
+    has_abs_diff: bool8;
+    has_widening_load: bool8;
     demand: |sc|::WasmSimd128;
 }
 
 data ScheduleFlags [copy] {
-    needs_s2: bool;
-    needs_s4: bool;
-    has_abs_diff: bool;
-    has_widening_load: bool;
+    needs_s2: bool8;
+    needs_s4: bool8;
+    has_abs_diff: bool8;
+    has_widening_load: bool8;
 }
 
 data PendingFrame {
     index: u64;
-    ready: bool;
+    ready: bool8;
 }
 
 data EndChecked {
-    ok: bool;
+    ok: bool8;
     end: u64;
 }
 
 data BroadcastInsertResult {
-    ok: bool;
+    ok: bool8;
     slot: u64;
     next_count: u64;
-    added: bool;
+    added: bool8;
 }
 
 public machine empty_vector_array(
@@ -168,7 +168,7 @@ public machine vector_uniform_local(
 
 public machine vector_node_load(
     array: VectorArray,
-    has_offset: bool,
+    has_offset: bool8,
     widening: u8
 ) -> VectorNode {
     VectorNode {
@@ -333,7 +333,7 @@ public machine vector_node_abs_diff(
 
 public machine vector_node_abs_diff_typed(
     lane_bytes: u64,
-    signed: bool,
+    signed: bool8,
     left: u64,
     right: u64
 ) -> VectorNode {
@@ -436,14 +436,14 @@ machine array_end_checked(
 machine arrays_equal(
     a: @VectorArray,
     b: @VectorArray
-) -> bool {
+) -> bool8 {
     a.base == b.base && a.offset == b.offset && a.count == b.count && a.stride == b.stride
 }
 
 machine uniforms_equal(
     a: @VectorUniform,
     b: @VectorUniform
-) -> bool {
+) -> bool8 {
     transition a.kind != b.kind {
         true -> false,
         false ->
@@ -456,15 +456,15 @@ machine uniforms_equal(
 
 machine is_multiply_subop(
     opcode: u32
-) -> bool {
+) -> bool8 {
     opcode == |semit|::SUBOP_I32X4_MUL || opcode == |semit|::SUBOP_I16X8_MUL || opcode == |semit|::SUBOP_F32X4_MUL
 }
 
 machine load_aliases_output(
     target: @VectorLoopTarget,
     array: @VectorArray,
-    has_offset: bool
-) -> bool {
+    has_offset: bool8
+) -> bool8 {
     transition target.kind == TARGET_MAP {
         false -> false,
         true -> {
@@ -476,7 +476,7 @@ machine load_aliases_output(
                     transition arr_end.ok && out_end.ok {
                         false -> true,
                         true -> {
-                            let overlaps: bool = array.offset < out_end.end && target.output.offset < arr_end.end;
+                            let overlaps: bool8 = array.offset < out_end.end && target.output.offset < arr_end.end;
                             transition overlaps {
                                 false -> false,
                                 true -> !arrays_equal(array, @target.output) || has_offset
@@ -537,7 +537,7 @@ machine find_or_insert_broadcast(
 }
 
 machine clear_reused_loop(
-    out_reused: @mutable [bool],
+    out_reused: @mutable [bool8],
     count: u64,
     cursor: u64
 )
@@ -594,7 +594,7 @@ machine finish_schedule(
                 true -> sat_add_u16(peak_with_reuse, 1u16),
                 false -> peak_with_reuse
             };
-            let target_is_reduction: bool = target.kind == TARGET_REDUCTION;
+            let target_is_reduction: bool8 = target.kind == TARGET_REDUCTION;
             let extra_arith: u16 = match target_is_reduction {
                 true -> 1u16,
                 false ->
@@ -607,7 +607,7 @@ machine finish_schedule(
             transition demand_in.multiplies == 0u16 && other_final == 0u16 {
                 true -> invalid_schedule(),
                 false -> {
-                    let bound_ok: bool = match bound.kind == UNIFORM_CONSTANT {
+                    let bound_ok: bool8 = match bound.kind == UNIFORM_CONSTANT {
                         true -> (bound.bits as u64) <= capacity_in,
                         false -> true
                     };
@@ -676,7 +676,7 @@ machine schedule_dfs_step(
     lane_bytes: u64,
     nodes: @[VectorNode],
     node_count: u64,
-    scheduled: @mutable [bool],
+    scheduled: @mutable [bool8],
     pending: @mutable [PendingFrame],
     pending_len: u64,
     scheduled_count: u64,
@@ -688,7 +688,7 @@ machine schedule_dfs_step(
     depth: u16,
     flags: ScheduleFlags,
     out_steps: @mutable [VectorScheduleStep],
-    out_reused: @mutable [bool],
+    out_reused: @mutable [bool8],
     out_broadcasts: @mutable [VectorUniform],
     rem_steps: u64
 ) -> VectorScheduleResult
@@ -706,7 +706,7 @@ machine schedule_dfs_step(
                 false -> {
                     let top_idx: u64 = pending_len - 1u64;
                     let idx: u64 = pending[top_idx].index;
-                    let is_ready: bool = pending[top_idx].ready;
+                    let is_ready: bool8 = pending[top_idx].ready;
                     transition idx < node_count {
                         false -> invalid_schedule(),
                         true -> {
@@ -774,7 +774,7 @@ machine schedule_visit_unready(
     lane_bytes: u64,
     nodes: @[VectorNode],
     node_count: u64,
-    scheduled: @mutable [bool],
+    scheduled: @mutable [bool8],
     pending: @mutable [PendingFrame],
     base_len: u64,
     idx: u64,
@@ -787,7 +787,7 @@ machine schedule_visit_unready(
     depth: u16,
     flags: ScheduleFlags,
     out_steps: @mutable [VectorScheduleStep],
-    out_reused: @mutable [bool],
+    out_reused: @mutable [bool8],
     out_broadcasts: @mutable [VectorUniform],
     rem_steps: u64
 ) -> VectorScheduleResult
@@ -803,7 +803,7 @@ machine schedule_visit_unready(
             let node_kind: u8 = nodes[idx].kind;
             transition node_kind == NODE_BROADCAST {
                 true -> {
-                    let was_scheduled: bool = scheduled[idx];
+                    let was_scheduled: bool8 = scheduled[idx];
                     scheduled[idx] = true;
                     let next_sched: u64 = match was_scheduled {
                         true -> scheduled_count,
@@ -859,7 +859,7 @@ machine schedule_visit_unready(
                 false -> {
                     transition scheduled[idx] {
                         true -> {
-                            let was_reused: bool = out_reused[idx];
+                            let was_reused: bool8 = out_reused[idx];
                             out_reused[idx] = true;
                             let next_reused: u16 = match was_reused {
                                 true -> reused_count,
@@ -912,7 +912,7 @@ machine schedule_visit_unready(
                             pending[base_len] = PendingFrame { index: idx, ready: true };
                             let node_left: u64 = nodes[idx].left;
                             let node_right: u64 = nodes[idx].right;
-                            let is_binary: bool = node_kind == NODE_BINARY || node_kind == NODE_ABS_DIFF;
+                            let is_binary: bool8 = node_kind == NODE_BINARY || node_kind == NODE_ABS_DIFF;
                             transition is_binary {
                                 true -> {
                                     transition node_left < idx && node_right < idx && base_len + 3u64 <= MAX_DFS_STACK {
@@ -946,7 +946,7 @@ machine schedule_visit_unready(
                                     }
                                 },
                                 false -> {
-                                    let is_unary: bool = node_kind == NODE_SHIFT || node_kind == NODE_SIGN_EXTEND_HALF || node_kind == NODE_ABS
+                                    let is_unary: bool8 = node_kind == NODE_SHIFT || node_kind == NODE_SIGN_EXTEND_HALF || node_kind == NODE_ABS
                                         || node_kind == NODE_PAIRWISE_SUM;
                                     transition is_unary {
                                         true -> {
@@ -1019,7 +1019,7 @@ machine schedule_visit_ready(
     lane_bytes: u64,
     nodes: @[VectorNode],
     node_count: u64,
-    scheduled: @mutable [bool],
+    scheduled: @mutable [bool8],
     pending: @mutable [PendingFrame],
     base_len: u64,
     idx: u64,
@@ -1032,7 +1032,7 @@ machine schedule_visit_ready(
     depth: u16,
     flags: ScheduleFlags,
     out_steps: @mutable [VectorScheduleStep],
-    out_reused: @mutable [bool],
+    out_reused: @mutable [bool8],
     out_broadcasts: @mutable [VectorUniform],
     rem_steps: u64
 ) -> VectorScheduleResult
@@ -1103,8 +1103,8 @@ machine schedule_visit_ready(
                                 false -> invalid_schedule(),
                                 true -> {
                                     let next_depth: u16 = depth - 1u16;
-                                    let is_abs_diff: bool = node_kind == NODE_ABS_DIFF;
-                                    let is_mul: bool = !is_abs_diff && is_multiply_subop(nodes[idx].opcode);
+                                    let is_abs_diff: bool8 = node_kind == NODE_ABS_DIFF;
+                                    let is_mul: bool8 = !is_abs_diff && is_multiply_subop(nodes[idx].opcode);
                                     let add_mul: u16 = match is_mul {
                                         true -> 1u16,
                                         false -> 0u16
@@ -1210,7 +1210,7 @@ public machine schedule_counted_loop(
     nodes: @[VectorNode],
     node_count: u64,
     out_steps: @mutable [VectorScheduleStep],
-    out_reused: @mutable [bool],
+    out_reused: @mutable [bool8],
     out_broadcasts: @mutable [VectorUniform]
 ) -> VectorScheduleResult
     requires node_count <= nodes.length && node_count <= out_reused.length
@@ -1220,7 +1220,7 @@ public machine schedule_counted_loop(
         true -> invalid_schedule(),
         false -> {
             clear_reused_loop(out_reused, node_count, 0u64);
-            mutable scheduled: [bool; 64] = zero_value::<[bool; 64]>();
+            mutable scheduled: [bool8; 64] = zero_value::<[bool8; 64]>();
             mutable pending: [PendingFrame; 128] = zero_value::<[PendingFrame; 128]>();
             pending[0u64] = PendingFrame { index: root, ready: false };
             let init_capacity: u64 = match target.kind == TARGET_MAP {

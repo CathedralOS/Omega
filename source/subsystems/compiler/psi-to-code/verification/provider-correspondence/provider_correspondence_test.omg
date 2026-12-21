@@ -38,7 +38,7 @@ public machine with_correspondence_bufs<const Test: CorrespondenceTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -63,11 +63,11 @@ public machine test_scoped_nominees_and_provider_grants(
     let _touch: u64 = bufs.ws.row_count;
 
     // Exact match cases from `scoped_selection::tests`
-    let mask: [bool; 4] = [false, true, false, true];
+    let mask: [bool8; 4] = [false, true, false, true];
     let ok_noms: [u64; 2] = [1, 3];
     require_true(|ss|::check_nominees(@ok_noms[..], @mask[..]) == |ss|::NOMINEE_OK);
 
-    let all_false: [bool; 2] = [false, false];
+    let all_false: [bool8; 2] = [false, false];
     require_true(|ss|::check_nominees(@ok_noms[0..0], @all_false[..]) == |ss|::NOMINEE_OK);
 
     // Omitted, extra, duplicate, reversed, out-of-range all rejected
@@ -530,8 +530,8 @@ public machine test_wired_all_provider_correspondence_entrypoints(
 
     // 10. scoped_selection
     let one_nom: [u64; 1] = [0u64];
-    let ok_m: [bool; 1] = [true];
-    let bad_m: [bool; 1] = [false];
+    let ok_m: [bool8; 1] = [true];
+    let bad_m: [bool8; 1] = [false];
     require_true(|pce|::pc_check_nominees(@one_nom[..], @ok_m[..]) == |db_scoped|::SCOPED_OK);
     require_true(|pce|::pc_check_nominees(@one_nom[..], @bad_m[..]) != |db_scoped|::SCOPED_OK);
 }
@@ -539,7 +539,7 @@ public machine test_wired_all_provider_correspondence_entrypoints(
 machine fill_plans_48(
     plans: @mutable [|pg|::SelectedPlanKey],
     i: u64,
-    reversed: bool
+    reversed: bool8
 )
     requires i <= plans.length && plans.length == 48u64
     terminates by plans.length - i {

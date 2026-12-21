@@ -25,13 +25,13 @@ public const SHIFT_VERDICT_VALID: u8 = 1u8;
 public const SHIFT_VERDICT_INVALID: u8 = 2u8;
 
 public data ShiftRegisterInfo [copy] {
-    is_integer: bool;
+    is_integer: bool8;
     reg_class: u16;
     definition_count: u32;
     use_count: u32;
-    has_literal: bool;
+    has_literal: bool8;
     literal_value: u64;
-    has_producer: bool;
+    has_producer: bool8;
     producer_row: u64;
 }
 
@@ -42,14 +42,14 @@ public data ShiftRegionRow [copy] {
     write_count: u8;
     write0: u64;
     shift_or_width: u32;
-    has_op_ref: bool;
+    has_op_ref: bool8;
 }
 
 public data ShiftGraphAction [copy] {
     action_kind: u8;
     param_value: u64;
     cost_tag: u8;
-    has_bytes: bool;
+    has_bytes: bool8;
     encoded_bytes: u32;
     child_count: u8;
     child0: u64;
@@ -62,25 +62,25 @@ public data ShiftGraphClassSpan [copy] {
 }
 
 public data ShiftWorkspace {
-    reachable: [bool; 64];
+    reachable: [bool8; 64];
     stack: [u64; 128];
 }
 
 public data ExternalSourceResult [copy] {
-    found: bool;
+    found: bool8;
     source_reg: u64;
 }
 
 public data MaskedSourceResult [copy] {
-    found: bool;
+    found: bool8;
     source_reg: u64;
     mask_width: u32;
 }
 
 public data CallLiteralResult [copy] {
-    found: bool;
+    found: bool8;
     literal_value: u64;
-    crossed_block: bool;
+    crossed_block: bool8;
 }
 
 machine index_in_bounds(
@@ -102,7 +102,7 @@ machine index_in_bounds(
 public machine is_typed_scalar_single_def(
     registers: @[ShiftRegisterInfo],
     reg_index: u64
-) -> bool {
+) -> bool8 {
     match reg_index < registers.length {
         false -> false,
         true -> {
@@ -116,7 +116,7 @@ machine any_row_writes_reg_loop(
     rows: @[ShiftRegionRow],
     target_reg: u64,
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= rows.length
     terminates by rows.length - row_index {
     transition row_index < rows.length {
@@ -246,8 +246,8 @@ public machine shift_resolve_masked_source(
 }
 
 data InputClassScan [copy] {
-    ok: bool;
-    found: bool;
+    ok: bool8;
+    found: bool8;
     class_index: u64;
     leaf_cursor: u64;
 }
@@ -382,7 +382,7 @@ machine find_input_class_loop(
 }
 
 machine clear_shift_reachable_loop(
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -402,7 +402,7 @@ machine seed_shift_roots_loop(
     stack: @mutable [u64],
     stack_len: @mutable u64,
     root_index: u64
-) -> bool
+) -> bool8
     requires root_index <= roots.length
     terminates by roots.length - root_index {
     match root_index < roots.length {
@@ -428,7 +428,7 @@ machine push_class_children_loop(
     stack: @mutable [u64],
     stack_len: @mutable u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= alen
     terminates by alen - offset {
     match offset < alen {
@@ -439,7 +439,7 @@ machine push_class_children_loop(
                 false -> push_class_children_loop(actions, astart, alen, stack, stack_len, offset + 1u64),
                 true -> {
                     let act: ShiftGraphAction = actions[pos];
-                    let ok0: bool = match act.child_count >= 1u8 {
+                    let ok0: bool8 = match act.child_count >= 1u8 {
                         false -> true,
                         true -> {
                             let sp0: u64 = $stack_len;
@@ -456,7 +456,7 @@ machine push_class_children_loop(
                     match !ok0 {
                         true -> false,
                         false -> {
-                            let ok1: bool = match act.child_count >= 2u8 {
+                            let ok1: bool8 = match act.child_count >= 2u8 {
                                 false -> true,
                                 true -> {
                                     let sp1: u64 = $stack_len;
@@ -486,11 +486,11 @@ machine mark_reachable_dfs_loop(
     class_count: u64,
     classes: @[ShiftGraphClassSpan],
     actions: @[ShiftGraphAction],
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     stack: @mutable [u64],
     stack_len: @mutable u64,
     steps_left: u64
-) -> bool
+) -> bool8
     requires class_count <= classes.length && class_count <= reachable.length
     terminates by steps_left {
     let cur_len: u64 = $stack_len;
@@ -506,7 +506,7 @@ machine mark_reachable_dfs_loop(
                     match cls < class_count {
                         false -> false,
                         true -> {
-                            let push_ok: bool = match !reachable[cls] {
+                            let push_ok: bool8 = match !reachable[cls] {
                                 true -> {
                                     reachable[cls] = true;
                                     let span: ShiftGraphClassSpan = classes[cls];
@@ -528,8 +528,8 @@ machine mark_reachable_dfs_loop(
 data ClassPairCount [copy] {
     shift_count: u64;
     mul_count: u64;
-    shift_valid: bool;
-    mul_valid: bool;
+    shift_valid: bool8;
+    mul_valid: bool8;
 }
 
 machine scan_class_pair_loop(
@@ -553,11 +553,11 @@ machine scan_class_pair_loop(
                 false -> acc,
                 true -> {
                     let act: ShiftGraphAction = actions[pos];
-                    let is_shift: bool = act.action_kind == SHIFT_ACTION_SHL_IMM && act.param_value == shift_u64 && act.child_count == 1u8 && act.child0 == child_class;
-                    let is_mul: bool = act.action_kind == SHIFT_ACTION_MUL_IMM && act.param_value == factor_u64 && act.child_count == 1u8 && act.child0 == child_class;
+                    let is_shift: bool8 = act.action_kind == SHIFT_ACTION_SHL_IMM && act.param_value == shift_u64 && act.child_count == 1u8 && act.child0 == child_class;
+                    let is_mul: bool8 = act.action_kind == SHIFT_ACTION_MUL_IMM && act.param_value == factor_u64 && act.child_count == 1u8 && act.child0 == child_class;
                     match is_shift {
                         true -> {
-                            let ok_form: bool = act.cost_tag == 1u8 && act.has_bytes && act.encoded_bytes == shift_bytes;
+                            let ok_form: bool8 = act.cost_tag == 1u8 && act.has_bytes && act.encoded_bytes == shift_bytes;
                             let next_sc: u64 = match acc.shift_count < 1000u64 {
                                 true -> acc.shift_count + 1u64,
                                 _ -> acc.shift_count
@@ -572,7 +572,7 @@ machine scan_class_pair_loop(
                         _ ->
                             match is_mul {
                                 true -> {
-                                    let ok_form: bool = act.cost_tag == 3u8 && act.has_bytes && act.encoded_bytes == product_bytes;
+                                    let ok_form: bool8 = act.cost_tag == 3u8 && act.has_bytes && act.encoded_bytes == product_bytes;
                                     let next_mc: u64 = match acc.mul_count < 1000u64 {
                                         true -> acc.mul_count + 1u64,
                                         _ -> acc.mul_count
@@ -599,16 +599,16 @@ machine verify_pair_classes_loop(
     class_count: u64,
     classes: @[ShiftGraphClassSpan],
     actions: @[ShiftGraphAction],
-    reachable: @[bool],
+    reachable: @[bool8],
     child_class: u64,
     shift_u64: u64,
     factor_u64: u64,
     shift_bytes: u32,
     product_bytes: u32,
-    has_required_root: bool,
+    has_required_root: bool8,
     required_root: u64,
     class_index: u64,
-    found_pair: bool
+    found_pair: bool8
 ) -> u8
     requires class_count <= classes.length && class_count <= reachable.length && class_index <= class_count
     terminates by class_count - class_index {
@@ -691,9 +691,9 @@ machine verify_shift_pair_core(
     roots: @[u64],
     child_class: u64,
     shift_amount: u32,
-    has_required_root: bool,
+    has_required_root: bool8,
     required_root: u64,
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     stack: @mutable [u64]
 ) -> u8 {
     match class_count == 0u64 || class_count > classes.length || class_count > reachable.length || shift_amount < 1u32 || shift_amount > 30u32
@@ -702,7 +702,7 @@ machine verify_shift_pair_core(
         _ -> {
             clear_shift_reachable_loop(reachable, class_count, 0u64);
             mutable stack_len: u64 = 0u64;
-            let seeded: bool = seed_shift_roots_loop(roots, stack, @mutable stack_len, 0u64);
+            let seeded: bool8 = seed_shift_roots_loop(roots, stack, @mutable stack_len, 0u64);
             let edge_budget: u64 = match actions.length <= 4611686018427387903u64 {
                 true -> actions.length * 2u64,
                 false -> 9223372036854775806u64
@@ -756,7 +756,7 @@ public machine shift_check_pair_slice(
     leaves: @[u64],
     source_reg: u64,
     shift_amount: u32,
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     stack: @mutable [u64]
 ) -> u8 {
     match class_count == 0u64 || class_count > classes.length || class_count > reachable.length {
@@ -864,7 +864,7 @@ public machine shift_check_masked_pair_slice(
     source_reg: u64,
     mask_width: u32,
     shift_amount: u32,
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     stack: @mutable [u64]
 ) -> u8 {
     match class_count == 0u64 || class_count > classes.length || class_count > reachable.length || leaves.length != 1u64 {
@@ -993,8 +993,8 @@ machine call_literal_walk_loop(
     cur_reg: u64,
     cur_block: u64,
     before_row: u64,
-    crossed: bool,
-    seen: @mutable [bool],
+    crossed: bool8,
+    seen: @mutable [bool8],
     dfs_stack: @mutable [u64],
     steps_left: u64
 ) -> CallLiteralResult
@@ -1014,8 +1014,8 @@ machine call_literal_walk_loop(
                         _ -> {
                             let writer: u64 = info.producer_row;
                             let wrow: ShiftRegionRow = rows[writer];
-                            let is_lit: bool = wrow.read_count == 0u8 && info.has_literal;
-                            let is_copy: bool = wrow.row_kind == SHIFT_ROW_COPY_I64 && wrow.read_count == 1u8;
+                            let is_lit: bool8 = wrow.read_count == 0u8 && info.has_literal;
+                            let is_copy: bool8 = wrow.row_kind == SHIFT_ROW_COPY_I64 && wrow.read_count == 1u8;
                             match !is_lit && !is_copy {
                                 true -> none_res,
                                 _ -> {
@@ -1023,7 +1023,7 @@ machine call_literal_walk_loop(
                                     match defining_blk >= block_count {
                                         true -> none_res,
                                         _ -> {
-                                            let order_ok: bool = match defining_blk == cur_block {
+                                            let order_ok: bool8 = match defining_blk == cur_block {
                                                 true -> writer < before_row,
                                                 _ -> {
                                                     let blk_end: u64 = block_starts[defining_blk + 1u64];
@@ -1038,7 +1038,7 @@ machine call_literal_walk_loop(
                                                     )
                                                 }
                                             };
-                                            let next_crossed: bool = crossed || defining_blk != cur_block;
+                                            let next_crossed: bool8 = crossed || defining_blk != cur_block;
                                             match !order_ok {
                                                 true -> none_res,
                                                 _ ->
@@ -1091,7 +1091,7 @@ public machine call_resolve_dominating_literal_slice(
     rows: @[ShiftRegionRow],
     call_row: u64,
     input_reg: u64,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     dfs_stack: @mutable [u64]
 ) -> CallLiteralResult {
     let none_res: CallLiteralResult = CallLiteralResult { found: false, literal_value: 0u64, crossed_block: false };

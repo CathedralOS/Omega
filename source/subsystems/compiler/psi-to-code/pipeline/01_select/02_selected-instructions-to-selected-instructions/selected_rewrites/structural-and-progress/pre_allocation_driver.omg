@@ -161,7 +161,7 @@ public data FrontierBuildResult [copy] {
 }
 
 public data FindReadyResult [copy] {
-    found: bool;
+    found: bool8;
     position: u64;
 }
 
@@ -223,7 +223,7 @@ public data CustodySummary [copy] {
 public machine policy_contains(
     policy: u16,
     mask: u16
-) -> bool {
+) -> bool8 {
     (policy & mask) == mask
 }
 
@@ -295,32 +295,32 @@ public machine rule_catalog_row(
 
 public machine is_copy_i64(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == PAD_INST_COPY_I64
 }
 
 public machine is_narrow_load(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind >= PAD_INST_LOAD8 && kind <= PAD_INST_LOAD32_INDEXED
 }
 
 public machine is_load_candidate(
     kind: u8
-) -> bool {
+) -> bool8 {
     is_narrow_load(kind) || kind == PAD_INST_LOAD64 || kind == PAD_INST_LOAD64_INDEXED
 }
 
 public machine is_extension_candidate(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind >= PAD_INST_ZERO_EXTEND_U8 && kind <= PAD_INST_SIGN_EXTEND_I32
 }
 
 public machine is_fold_consumer(
     kind: u8,
     store_bytes: u8
-) -> bool {
+) -> bool8 {
     transition {
         (kind >= PAD_INST_LOAD8 && kind <= PAD_INST_LOAD32) || kind == PAD_INST_LOAD64 || (kind >= PAD_INST_PACKED_LOAD32_ZEXT && kind <= PAD_INST_ADDRESS_OFFSET) ->
             true,
@@ -331,25 +331,25 @@ public machine is_fold_consumer(
 
 public machine is_boolean_reader(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind >= PAD_INST_MAT_BOOL_EQ && kind <= PAD_INST_MAT_BOOL_I64_LE
 }
 
 public machine is_branch_reader(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind >= PAD_INST_BR_NON_ZERO && kind <= PAD_INST_BR_U64_GT
 }
 
 public machine is_compare_publisher(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind >= PAD_INST_COMPARE_I64 && kind <= PAD_INST_COMPARE_I64_ZERO
 }
 
 public machine is_call_consumer(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind >= PAD_INST_CALL_DIRECT && kind <= PAD_INST_CALL_EXTERNAL
 }
 
@@ -358,7 +358,7 @@ public machine rule_admits(
     pos_kind: u8,
     inst_kind: u8,
     store_bytes: u8
-) -> bool {
+) -> bool8 {
     let row: RuleCatalogRow = rule_catalog_row(family_index);
     transition {
         row.surface == PAD_SURFACE_BODY && pos_kind == PAD_POS_BODY -> {
@@ -381,7 +381,7 @@ public machine rule_admits(
 
 public machine is_retryable_candidate_error(
     err_kind: u8
-) -> bool {
+) -> bool8 {
     err_kind == PAD_CAND_ERR_WORK_BUDGET_EXCEEDED || err_kind == PAD_CAND_ERR_IDENTITY_OVERFLOW || err_kind == PAD_CAND_ERR_REPLAY_MISMATCH
 }
 
@@ -392,7 +392,7 @@ machine slice_contains_prefix_u32(
     idx: u64,
     limit: u64,
     needle: u32
-) -> bool
+) -> bool8
     requires idx <= limit
     requires limit <= items.length
     terminates by limit - idx {
@@ -419,7 +419,7 @@ machine count_unique_implicit_defs(
         true -> acc,
         _ -> {
             let unit: u32 = implicit_defs[idx];
-            let dup: bool = slice_contains_prefix_u32(implicit_defs, 0u64, idx, unit);
+            let dup: bool8 = slice_contains_prefix_u32(implicit_defs, 0u64, idx, unit);
             transition dup {
                 true -> count_unique_implicit_defs(implicit_defs, idx + 1u64, acc),
                 _ -> count_unique_implicit_defs(implicit_defs, idx + 1u64, acc + 1u64)
@@ -443,8 +443,8 @@ machine count_unique_clobbers(
         true -> acc,
         _ -> {
             let unit: u32 = clobbers[idx];
-            let in_defs: bool = slice_contains_prefix_u32(implicit_defs, 0u64, implicit_defs.length, unit);
-            let dup_clobber: bool = slice_contains_prefix_u32(clobbers, 0u64, idx, unit);
+            let in_defs: bool8 = slice_contains_prefix_u32(implicit_defs, 0u64, implicit_defs.length, unit);
+            let dup_clobber: bool8 = slice_contains_prefix_u32(clobbers, 0u64, idx, unit);
             transition in_defs || dup_clobber {
                 true -> count_unique_clobbers(implicit_defs, clobbers, idx + 1u64, acc),
                 _ -> count_unique_clobbers(implicit_defs, clobbers, idx + 1u64, acc + 1u64)
@@ -739,7 +739,7 @@ public machine frontier_is_ready(
     pending: @[PendingCandidate],
     position: u64,
     function_revisions: @[u64]
-) -> bool {
+) -> bool8 {
     transition position >= pending.length {
         true -> false,
         _ -> {
@@ -806,7 +806,7 @@ public machine frontier_mark_declined(
 // --- Site resolution & frontier_committed (execution.rs:283-355) ---
 
 data ResolvedInst [copy] {
-    ok: bool;
+    ok: bool8;
     kind: u8;
     store_bytes: u8;
 }
@@ -966,7 +966,7 @@ machine compute_shifted_body_pos(
 
 machine next_disposition_for_admission(
     cur_disp: u8,
-    admitted: bool
+    admitted: bool8
 ) -> u8 {
     transition admitted {
         true -> cur_disp,
@@ -1000,7 +1000,7 @@ machine compact_non_retired_loop(
 }
 
 data BinarySearchResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -1078,8 +1078,8 @@ machine reinsert_site_families_loop(
         true -> FrontierBuildResult { err: PAD_ERR_NONE, count: count },
         _ -> {
             let row: RuleCatalogRow = rule_catalog_row(family_index);
-            let enabled: bool = policy_contains(policy, row.policy_bit);
-            let admitted: bool = rule_admits(family_index, site.pos_kind, inst_kind, store_bytes);
+            let enabled: bool8 = policy_contains(policy, row.policy_bit);
+            let admitted: bool8 = rule_admits(family_index, site.pos_kind, inst_kind, store_bytes);
             transition !enabled || !admitted {
                 true -> reinsert_site_families_loop(policy, family_index + 1u8, site, inst_kind, store_bytes, pending, count),
                 _ -> {
@@ -1413,7 +1413,7 @@ machine operands_define_vreg(
     idx: u64,
     end: u64,
     vreg: u32
-) -> bool
+) -> bool8
     requires idx <= end
     requires end <= operands.length
     terminates by end - idx {
@@ -1430,7 +1430,7 @@ machine operands_define_vreg(
 }
 
 public data LastDefResult [copy] {
-    found: bool;
+    found: bool8;
     position: u64;
 }
 
@@ -1498,7 +1498,7 @@ machine collect_call_producers_loop(
                         true -> collect_call_producers_loop(insts, operands, block_start, call_pos, op_idx + 1u64, op_end, out_producer_ids, count),
                         _ -> {
                             let producer: PlanInst = insts[block_start + def.position];
-                            let dup: bool = slice_contains_prefix_u32(out_producer_ids, 0u64, count, producer.id);
+                            let dup: bool8 = slice_contains_prefix_u32(out_producer_ids, 0u64, count, producer.id);
                             transition producer.kind != PAD_INST_COPY_I64 || dup {
                                 true -> collect_call_producers_loop(insts, operands, block_start, call_pos, op_idx + 1u64, op_end, out_producer_ids, count),
                                 _ -> {
@@ -1556,7 +1556,7 @@ public machine build_custody_summary(
     iteration_bound: u64,
     removal_count: u64,
     initial_vregs: u64,
-    has_final_step: bool,
+    has_final_step: bool8,
     final_step_vregs: u64,
     attempt_candidates: u64,
     attempt_declined: u64
@@ -1575,7 +1575,7 @@ public machine build_custody_summary(
 }
 
 machine select_u64(
-    cond: bool,
+    cond: bool8,
     when_true: u64,
     when_false: u64
 ) -> u64 {

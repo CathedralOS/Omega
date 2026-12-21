@@ -27,25 +27,25 @@ use values.omg as tv_vals;
 
 public machine tv_is_fixed_integer_word(
     desc: |tv_arith|::ClosedIntegerDesc
-) -> bool {
+) -> bool8 {
     |tv_arith|::is_fixed_integer_word(desc)
 }
 
 public machine tv_digest32_is_zero(
     d: @[u8; 32]
-) -> bool {
+) -> bool8 {
     |tv_bnd|::digest32_is_zero(d)
 }
 
 public machine tv_is_pow2_u16(
     v: u16
-) -> bool {
+) -> bool8 {
     |tv_call|::is_pow2_u16(v)
 }
 
 public machine tv_encode_option_u32(
     enc: @mutable |de|::DomainDigestEncoder,
-    some: bool,
+    some: bool8,
     value: u32
 ) {
     |tv_cfi|::encode_option_u32(enc, some, value);
@@ -53,13 +53,13 @@ public machine tv_encode_option_u32(
 
 public machine tv_is_strictly_ordered_u64(
     rows: @[u64]
-) -> bool {
+) -> bool8 {
     |tv_ef|::is_strictly_ordered_u64(rows)
 }
 
 public machine tv_action_prepares_split(
     action: |tv_fa|::FixedActivationAction
-) -> bool {
+) -> bool8 {
     |tv_fa|::action_prepares_split(action)
 }
 
@@ -73,7 +73,7 @@ public machine tv_encode_len(
 public machine tv_atomic_ordering_is_legal(
     event_kind: u8,
     ordering: u8
-) -> bool {
+) -> bool8 {
     |tv_ops|::atomic_ordering_is_legal(event_kind, ordering)
 }
 
@@ -86,7 +86,7 @@ public machine tv_owner_operation(
 public machine tv_same_entry(
     a: |entry_contract|::AdmittedEntry,
     b: |entry_contract|::AdmittedEntry
-) -> bool {
+) -> bool8 {
     |entry_contract|::same_entry(a, b)
 }
 

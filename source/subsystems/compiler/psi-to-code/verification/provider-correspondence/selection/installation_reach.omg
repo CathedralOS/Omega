@@ -68,7 +68,7 @@ machine pub_key_lt(
     rows: @[InstallationRowSpec],
     a: u8,
     b: u8
-) -> bool {
+) -> bool8 {
     let ai: u64 = a as u64;
     let bi: u64 = b as u64;
     match ai < rows.length && bi < rows.length {
@@ -86,7 +86,7 @@ machine pub_strict_lt(
     rows: @[InstallationRowSpec],
     a: u64,
     b: u64
-) -> bool
+) -> bool8
     requires a < rows.length && b < rows.length {
     let ra: InstallationRowSpec = rows[a];
     let rb: InstallationRowSpec = rows[b];
@@ -97,7 +97,7 @@ machine pub_same_key(
     rows: @[InstallationRowSpec],
     a: u8,
     b: u8
-) -> bool {
+) -> bool8 {
     let ai: u64 = a as u64;
     let bi: u64 = b as u64;
     match ai < rows.length && bi < rows.length {
@@ -110,14 +110,14 @@ machine fill_publishers_and_check_sorted(
     rows: @[InstallationRowSpec],
     publishers: @mutable [u8],
     row_index: u64,
-    strictly_sorted: bool
-) -> bool
+    strictly_sorted: bool8
+) -> bool8
     requires row_index <= rows.length && rows.length <= publishers.length && rows.length <= 256u64
     terminates by rows.length - row_index {
     transition row_index < rows.length {
         true -> {
             publishers[row_index] = row_index as u8;
-            let next_sorted: bool = strictly_sorted && (row_index == 0u64 || pub_strict_lt(rows, row_index - 1u64, row_index));
+            let next_sorted: bool8 = strictly_sorted && (row_index == 0u64 || pub_strict_lt(rows, row_index - 1u64, row_index));
             fill_publishers_and_check_sorted(rows, publishers, row_index + 1u64, next_sorted)
         },
         _ -> strictly_sorted
@@ -234,7 +234,7 @@ machine index_publishers(
     match n == 0u64 {
         true -> 0u64,
         _ -> {
-            let strictly_sorted: bool = fill_publishers_and_check_sorted(rows, publishers, 0u64, true);
+            let strictly_sorted: bool8 = fill_publishers_and_check_sorted(rows, publishers, 0u64, true);
             match strictly_sorted || n <= 1u64 {
                 true -> n,
                 _ -> {
@@ -281,7 +281,7 @@ machine dependency_target(
 machine has_dependencies(
     rows: @[InstallationRowSpec],
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= rows.length
     terminates by rows.length - row_index {
     transition row_index < rows.length {
@@ -338,7 +338,7 @@ public machine resolve_installation_reach(
                         && row.deps_len <= scratch.length {
                     true -> {
                         resolve_row_deps(rows, publishers, requirements, row.deps_start, row.deps_len, row.plan_id, scratch, 0);
-                        let added: bool = |reach|::reach_add_row(
+                        let added: bool8 = |reach|::reach_add_row(
                             workspace,
                             @fixed_pool[row.fixed_start..row.fixed_start + row.fixed_len],
                             @scratch[0..row.deps_len]

@@ -18,7 +18,7 @@ public machine run_origins_and_returns_test<const Test: OriginsAndReturnsTestFn>
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {

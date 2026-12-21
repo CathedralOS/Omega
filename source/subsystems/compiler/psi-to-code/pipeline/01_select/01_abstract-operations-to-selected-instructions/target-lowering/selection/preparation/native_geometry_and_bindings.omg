@@ -69,7 +69,7 @@ public data RuntimeIndexRow [copy] {
     operand_value: u32;
     scalar_kind: u8;
     stride: u32;
-    has_extent: bool;
+    has_extent: bool8;
     extent: u64;
     obligation_identifier: u64;
 }
@@ -78,14 +78,14 @@ public data LegalizedIndexRow [copy] {
     operand_value: u32;
     scalar_kind: u8;
     stride: u32;
-    has_extent: bool;
+    has_extent: bool8;
     extent: u64;
     obligation_identifier: u64;
     accepted_fact: [u8; 32];
 }
 
 public data IndexResolutionResult [copy] {
-    ok: bool;
+    ok: bool8;
     resolved_count: u64;
 }
 
@@ -98,7 +98,7 @@ public data PlanHeaderIdentity [copy] {
 }
 
 public data ProgramEntryBinding [copy] {
-    present: bool;
+    present: bool8;
     boundary_identifier: u32;
     entry_machine: u32;
     source_signature_hash: u64;
@@ -112,11 +112,11 @@ public data BoundaryCallRow [copy] {
     origin_boundary_identifier: u32;
     expected_callee: u32;
     actual_callee: u32;
-    callee_is_machine: bool;
+    callee_is_machine: bool8;
     source_signature_hash: u64;
     claim_sources_hash: u64;
     receipts_hash: u64;
-    is_external_completion: bool;
+    is_external_completion: bool8;
 }
 
 public data InstalledProviderRow [copy] {
@@ -132,18 +132,18 @@ public data InstalledProviderRow [copy] {
 
 public data QualifiedNumericDeclarationRow [copy] {
     boundary_identifier: u32;
-    is_qualified: bool;
+    is_qualified: bool8;
     declaration_hash: u64;
     builtin_operation_code: u16;
     builtin_format_code: u8;
-    admission_valid: bool;
+    admission_valid: bool8;
 }
 
 public data QualifiedNumericOperationRow [copy] {
     boundary_identifier: u32;
     realization_operation_code: u16;
     realization_format_code: u8;
-    execution_is_builtin: bool;
+    execution_is_builtin: bool8;
     execution_operation_code: u16;
     execution_format_code: u8;
 }
@@ -161,16 +161,16 @@ public data SourceBoundaryCallRow [copy] {
 public data InterruptOperationRow [copy] {
     machine_identifier: u32;
     psi_operation: u32;
-    is_install: bool;
+    is_install: bool8;
     boundary_identifier: u32;
     arguments_hash: u64;
     token_place: u32;
-    helper_verified: bool;
+    helper_verified: bool8;
     validator_role: u8;
     validator_callee: u32;
     work_role: u8;
     work_callee: u32;
-    declaration_is_install: bool;
+    declaration_is_install: bool8;
 }
 
 public data AdmittedInterruptScopeRow [copy] {
@@ -188,16 +188,16 @@ public data CallbackRosterRow [copy] {
     placement_index: u32;
     thunk_placement_index: u32;
     plan_hash: u64;
-    callback_valid: bool;
+    callback_valid: bool8;
     shape_bytes: u32;
     shape_alignment: u16;
     placement_bytes: u32;
     placement_alignment: u16;
-    destination_is_field: bool;
-    has_field_placements: bool;
+    destination_is_field: bool8;
+    has_field_placements: bool8;
     destination_parameter: u32;
     application_parameter: u32;
-    access_root_matches: bool;
+    access_root_matches: bool8;
     destination_identifier: u32;
 }
 
@@ -220,7 +220,7 @@ public data CheckedBoundaryBodiesResult [copy] {
 machine scalar_entry_less_than(
     left_entry: ClosedScalarEntry,
     right_entry: ClosedScalarEntry
-) -> bool {
+) -> bool8 {
     left_entry.kind < right_entry.kind || (left_entry.kind == right_entry.kind && left_entry.sign < right_entry.sign) || (left_entry.kind == right_entry.kind
         && left_entry.sign == right_entry.sign && left_entry.bits < right_entry.bits)
 }
@@ -228,7 +228,7 @@ machine scalar_entry_less_than(
 machine scalar_entry_equal(
     left_entry: ClosedScalarEntry,
     right_entry: ClosedScalarEntry
-) -> bool {
+) -> bool8 {
     left_entry.kind == right_entry.kind && left_entry.sign == right_entry.sign && left_entry.bits == right_entry.bits
 }
 
@@ -237,7 +237,7 @@ machine search_closed_scalar_loop(
     low_index: u64,
     remaining_span: u64,
     query: ClosedScalarEntry
-) -> bool
+) -> bool8
     requires low_index <= catalog.length && remaining_span <= catalog.length - low_index
     terminates by remaining_span {
     transition remaining_span == 0u64 {
@@ -281,7 +281,7 @@ public machine accepted_closed_type(
     catalog: @[ClosedScalarEntry],
     catalog_count: u64,
     query: ClosedScalarEntry
-) -> bool
+) -> bool8
     requires catalog_count <= catalog.length {
     match closed_module.psi_hash == expected_psi_hash && closed_module.owner_token == expected_owner_token {
         false -> false,
@@ -372,7 +372,7 @@ public machine validate_source_custody_headers(
     target_header: PlanHeaderIdentity,
     abstract_header: PlanHeaderIdentity,
     unit_header: PlanHeaderIdentity
-) -> bool {
+) -> bool8 {
     target_header.psi_hash == abstract_header.psi_hash && target_header.psi_hash == unit_header.psi_hash && target_header.entry_machine == abstract_header.entry_machine
         && target_header.entry_machine == unit_header.entry_machine && target_header.function_count == abstract_header.function_count && target_header.function_count == unit_header.function_count
 }
@@ -381,7 +381,7 @@ public machine validate_source_custody_headers(
 public machine validate_callable_invocation_sealing(
     prepared_header: PlanHeaderIdentity,
     target_header: PlanHeaderIdentity
-) -> bool {
+) -> bool8 {
     prepared_header.psi_hash == target_header.psi_hash && prepared_header.unit_hash == target_header.unit_hash && prepared_header.schedule_hash == target_header.schedule_hash
         && prepared_header.entry_machine == target_header.entry_machine
 }
@@ -391,7 +391,7 @@ machine machine_exists_loop(
     machine_count: u64,
     target_machine: u32,
     cursor: u64
-) -> bool
+) -> bool8
     requires machine_count <= module_machines.length && cursor <= machine_count
     terminates by machine_count - cursor {
     transition cursor < machine_count {
@@ -452,14 +452,14 @@ machine count_matching_source_boundary_calls_loop(
 machine checked_body_less_than(
     left_body: CheckedBoundaryBodyRow,
     right_body: CheckedBoundaryBodyRow
-) -> bool {
+) -> bool8 {
     left_body.boundary_identifier < right_body.boundary_identifier || (left_body.boundary_identifier == right_body.boundary_identifier && left_body.machine_identifier < right_body.machine_identifier)
 }
 
 machine checked_body_equal(
     left_body: CheckedBoundaryBodyRow,
     right_body: CheckedBoundaryBodyRow
-) -> bool {
+) -> bool8 {
     left_body.boundary_identifier == right_body.boundary_identifier && left_body.machine_identifier == right_body.machine_identifier
 }
 
@@ -580,7 +580,7 @@ machine collect_checked_boundary_bodies_loop(
         false -> CheckedBoundaryBodiesResult { status: AUDIT_OK, body_count: written_count },
         _ -> {
             let call_row: BoundaryCallRow = calls[cursor];
-            let valid_origin_kind: bool = call_row.origin_kind == CALL_ORIGIN_AUTHORED || call_row.origin_kind == CALL_ORIGIN_PROGRAM_ENTRY || call_row.origin_kind == CALL_ORIGIN_INSTALLED_PROVIDER;
+            let valid_origin_kind: bool8 = call_row.origin_kind == CALL_ORIGIN_AUTHORED || call_row.origin_kind == CALL_ORIGIN_PROGRAM_ENTRY || call_row.origin_kind == CALL_ORIGIN_INSTALLED_PROVIDER;
             match valid_origin_kind {
                 false -> CheckedBoundaryBodiesResult { status: AUDIT_CALLABLE_BINDING_MISMATCH, body_count: 0u64 },
                 _ ->
@@ -598,9 +598,9 @@ machine collect_checked_boundary_bodies_loop(
                                 written_count
                             ),
                         _ -> {
-                            let callee_matches: bool = call_row.callee_is_machine && call_row.actual_callee == call_row.expected_callee;
-                            let caller_present: bool = machine_exists_loop(module_machines, machine_count, call_row.caller_machine, 0u64);
-                            let selected_present: bool = machine_exists_loop(module_machines, machine_count, call_row.expected_callee, 0u64);
+                            let callee_matches: bool8 = call_row.callee_is_machine && call_row.actual_callee == call_row.expected_callee;
+                            let caller_present: bool8 = machine_exists_loop(module_machines, machine_count, call_row.caller_machine, 0u64);
+                            let selected_present: bool8 = machine_exists_loop(module_machines, machine_count, call_row.expected_callee, 0u64);
                             let exact_source_count: u64 = count_matching_source_boundary_calls_loop(
                                 source_calls,
                                 source_count,
@@ -668,7 +668,7 @@ public machine collect_checked_boundary_bodies(
 machine provider_key_less_than(
     left_provider: InstalledProviderRow,
     right_provider: InstalledProviderRow
-) -> bool {
+) -> bool8 {
     left_provider.caller_machine < right_provider.caller_machine || (left_provider.caller_machine == right_provider.caller_machine && left_provider.site_kind < right_provider.site_kind)
         || (left_provider.caller_machine == right_provider.caller_machine && left_provider.site_kind == right_provider.site_kind && left_provider.site_identifier < right_provider.site_identifier)
         || (left_provider.caller_machine == right_provider.caller_machine && left_provider.site_kind == right_provider.site_kind && left_provider.site_identifier == right_provider.site_identifier
@@ -679,7 +679,7 @@ machine verify_strictly_sorted_providers_loop(
     installed_providers: @[InstalledProviderRow],
     installed_count: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires installed_count <= installed_providers.length && cursor <= installed_count
     terminates by installed_count - cursor {
     transition cursor < installed_count {
@@ -702,7 +702,7 @@ machine provider_row_matches_key(
     site_kind: u8,
     site_identifier: u32,
     boundary_identifier: u32
-) -> bool {
+) -> bool8 {
     row.caller_machine == caller_machine && row.site_kind == site_kind && row.site_identifier == site_identifier && row.boundary_identifier == boundary_identifier
 }
 
@@ -712,7 +712,7 @@ machine provider_row_less_than_key(
     site_kind: u8,
     site_identifier: u32,
     boundary_identifier: u32
-) -> bool {
+) -> bool8 {
     row.caller_machine < caller_machine || (row.caller_machine == caller_machine && row.site_kind < site_kind) || (row.caller_machine == caller_machine
         && row.site_kind == site_kind && row.site_identifier < site_identifier) || (row.caller_machine == caller_machine && row.site_kind == site_kind
         && row.site_identifier == site_identifier && row.boundary_identifier < boundary_identifier)
@@ -825,7 +825,7 @@ machine validate_qualified_numeric_loop(
     operation_count: u64,
     retained_declarations: @[QualifiedNumericDeclarationRow],
     retained_count: u64,
-    has_canonical_module: bool,
+    has_canonical_module: bool8,
     canonical_declarations: @[QualifiedNumericDeclarationRow],
     canonical_count: u64,
     cursor: u64
@@ -891,7 +891,7 @@ machine validate_qualified_numeric_loop(
                                                 false -> AUDIT_QUALIFIED_NUMERIC_MISMATCH,
                                                 _ -> {
                                                     let canonical_declaration: QualifiedNumericDeclarationRow = canonical_declarations[canonical_index];
-                                                    let either_qualified: bool = retained_declaration.is_qualified || canonical_declaration.is_qualified;
+                                                    let either_qualified: bool8 = retained_declaration.is_qualified || canonical_declaration.is_qualified;
                                                     match either_qualified {
                                                         false ->
                                                             validate_qualified_numeric_loop(
@@ -905,10 +905,10 @@ machine validate_qualified_numeric_loop(
                                                                 cursor + 1u64
                                                             ),
                                                         _ -> {
-                                                            let declarations_agree: bool = retained_declaration.is_qualified == canonical_declaration.is_qualified
+                                                            let declarations_agree: bool8 = retained_declaration.is_qualified == canonical_declaration.is_qualified
                                                                 && retained_declaration.declaration_hash == canonical_declaration.declaration_hash
                                                                 && canonical_declaration.admission_valid;
-                                                            let execution_matches: bool = numeric_operation.execution_is_builtin && numeric_operation.realization_operation_code == canonical_declaration.builtin_operation_code
+                                                            let execution_matches: bool8 = numeric_operation.execution_is_builtin && numeric_operation.realization_operation_code == canonical_declaration.builtin_operation_code
                                                                 && numeric_operation.realization_format_code == canonical_declaration.builtin_format_code
                                                                 && numeric_operation.execution_operation_code == canonical_declaration.builtin_operation_code
                                                                 && numeric_operation.execution_format_code == canonical_declaration.builtin_format_code;
@@ -948,7 +948,7 @@ public machine validate_qualified_numeric_executions(
     operation_count: u64,
     retained_declarations: @[QualifiedNumericDeclarationRow],
     retained_count: u64,
-    has_canonical_module: bool,
+    has_canonical_module: bool8,
     canonical_declarations: @[QualifiedNumericDeclarationRow],
     canonical_count: u64
 ) -> u8
@@ -991,11 +991,11 @@ machine validate_boundary_calls_loop(
                 _ ->
                     match call_row.origin_kind == CALL_ORIGIN_PROGRAM_ENTRY {
                         true -> {
-                            let boundaries_agree: bool = match call_row.is_external_completion {
+                            let boundaries_agree: bool8 = match call_row.is_external_completion {
                                 true -> call_row.origin_boundary_identifier == call_row.boundary_identifier,
                                 _ -> true
                             };
-                            let entry_matches: bool = program_entry.present && boundaries_agree && program_entry.boundary_identifier == call_row.boundary_identifier
+                            let entry_matches: bool8 = program_entry.present && boundaries_agree && program_entry.boundary_identifier == call_row.boundary_identifier
                                 && program_entry.entry_machine == call_row.expected_callee && program_entry.source_signature_hash == call_row.source_signature_hash
                                 && call_row.callee_is_machine && call_row.actual_callee == call_row.expected_callee;
                             match entry_matches {
@@ -1006,7 +1006,7 @@ machine validate_boundary_calls_loop(
                         _ ->
                             match call_row.origin_kind == CALL_ORIGIN_INSTALLED_PROVIDER {
                                 true -> {
-                                    let boundaries_agree: bool = match call_row.is_external_completion {
+                                    let boundaries_agree: bool8 = match call_row.is_external_completion {
                                         true -> call_row.origin_boundary_identifier == call_row.boundary_identifier,
                                         _ -> true
                                     };
@@ -1028,7 +1028,7 @@ machine validate_boundary_calls_loop(
                                         false -> AUDIT_INVALID_CALL_ORIGIN,
                                         _ -> {
                                             let expected_provider: InstalledProviderRow = installed_providers[provider_index];
-                                            let provider_matches: bool = expected_provider.provider_boundary_identifier == call_row.boundary_identifier
+                                            let provider_matches: bool8 = expected_provider.provider_boundary_identifier == call_row.boundary_identifier
                                                 && expected_provider.candidate_machine == call_row.expected_callee && call_row.callee_is_machine
                                                 && call_row.actual_callee == expected_provider.candidate_machine && expected_provider.claim_sources_hash == call_row.claim_sources_hash
                                                 && expected_provider.receipts_hash == call_row.receipts_hash;
@@ -1058,11 +1058,11 @@ machine validate_boundary_calls_loop(
 // Exact port of `call_origin.rs::validate_boundary_origins`.
 public machine validate_boundary_origins(
     target_psi_hash: u64,
-    has_target_context: bool,
+    has_target_context: bool8,
     context_psi_hash: u64,
-    profile_matches_native: bool,
-    profile_realizes_target: bool,
-    has_installation: bool,
+    profile_matches_native: bool8,
+    profile_realizes_target: bool8,
+    has_installation: bool8,
     installation_psi_hash: u64,
     program_entry: ProgramEntryBinding,
     installed_providers: @[InstalledProviderRow],
@@ -1071,7 +1071,7 @@ public machine validate_boundary_origins(
     call_count: u64
 ) -> u8
     requires installed_count <= installed_providers.length && call_count <= calls.length {
-    let context_valid: bool = profile_matches_native && profile_realizes_target && (!has_target_context || context_psi_hash == target_psi_hash)
+    let context_valid: bool8 = profile_matches_native && profile_realizes_target && (!has_target_context || context_psi_hash == target_psi_hash)
         && (!has_installation || installation_psi_hash == target_psi_hash);
     match context_valid {
         false -> AUDIT_PROFILE_OR_PSI_MISMATCH,
@@ -1137,14 +1137,14 @@ machine source_matches_interrupt_helper_loop(
     source_count: u64,
     interrupt_operation: InterruptOperationRow,
     cursor: u64
-) -> bool
+) -> bool8
     requires source_count <= source_calls.length && cursor <= source_count
     terminates by source_count - cursor {
     transition cursor < source_count {
         false -> false,
         _ -> {
             let source_row: SourceBoundaryCallRow = source_calls[cursor];
-            let matched: bool = match interrupt_operation.is_install {
+            let matched: bool8 = match interrupt_operation.is_install {
                 true ->
                     source_row.machine_identifier == interrupt_operation.machine_identifier && source_row.psi_operation == interrupt_operation.psi_operation
                         && source_row.boundary_identifier == interrupt_operation.boundary_identifier && source_row.scalar_argument_count == 0u32
@@ -1169,7 +1169,7 @@ machine authorize_installed_interrupts_loop(
     scope_count: u64,
     source_calls: @[SourceBoundaryCallRow],
     source_count: u64,
-    check_source_replay: bool,
+    check_source_replay: bool8,
     cursor: u64
 ) -> u8
     requires operation_count <= operations.length && scope_count <= scopes.length
@@ -1208,7 +1208,7 @@ machine authorize_installed_interrupts_loop(
                                 false -> AUDIT_INTERRUPT_SCOPE_NOT_UNIQUE,
                                 _ -> {
                                     let scope_row: AdmittedInterruptScopeRow = scopes[scope_index];
-                                    let operands_and_helpers_ok: bool = scope_row.boundary_identifier == interrupt_operation.boundary_identifier
+                                    let operands_and_helpers_ok: bool8 = scope_row.boundary_identifier == interrupt_operation.boundary_identifier
                                         && scope_row.arguments_hash == interrupt_operation.arguments_hash && interrupt_operation.validator_role == INTERRUPT_ROLE_VALIDATE
                                         && interrupt_operation.validator_callee == scope_row.validator_callee && interrupt_operation.work_role == INTERRUPT_ROLE_WORK
                                         && interrupt_operation.work_callee == scope_row.work_callee;
@@ -1273,7 +1273,7 @@ public machine authorize_installed_interrupts(
     scope_count: u64,
     source_calls: @[SourceBoundaryCallRow],
     source_count: u64,
-    check_source_replay: bool
+    check_source_replay: bool8
 ) -> u8
     requires operation_count <= operations.length && scope_count <= scopes.length
     requires source_count <= source_calls.length {
@@ -1289,7 +1289,7 @@ machine prior_callback_duplicates_roster_loop(
     terminal_operation: u32,
     placement_index: u32,
     cursor: u64
-) -> bool
+) -> bool8
     requires current_index <= callbacks.length && cursor <= current_index
     terminates by current_index - cursor {
     transition cursor < current_index {
@@ -1400,7 +1400,7 @@ machine destination_in_materializations_loop(
     materialization_count: u64,
     destination_identifier: u32,
     cursor: u64
-) -> bool
+) -> bool8
     requires materialization_count <= materialization_destinations.length && cursor <= materialization_count
     terminates by materialization_count - cursor {
     transition cursor < materialization_count {
@@ -1421,15 +1421,15 @@ machine prior_site_callback_conflicts_loop(
     placement_index: u32,
     destination_identifier: u32,
     cursor: u64
-) -> bool
+) -> bool8
     requires current_index <= callbacks.length && cursor <= current_index
     terminates by current_index - cursor {
     transition cursor < current_index {
         false -> false,
         _ -> {
             let prior_row: CallbackRosterRow = callbacks[cursor];
-            let same_site: bool = prior_row.registrar_machine == registrar_machine && prior_row.terminal_operation == terminal_operation;
-            let conflicts: bool = same_site && (prior_row.placement_index == placement_index || prior_row.destination_identifier == destination_identifier);
+            let same_site: bool8 = prior_row.registrar_machine == registrar_machine && prior_row.terminal_operation == terminal_operation;
+            let conflicts: bool8 = same_site && (prior_row.placement_index == placement_index || prior_row.destination_identifier == destination_identifier);
             match conflicts {
                 true -> true,
                 _ ->
@@ -1477,7 +1477,7 @@ machine validate_site_callbacks_loop(
             },
         _ -> {
             let callback_row: CallbackRosterRow = callbacks[cursor];
-            let same_site: bool = callback_row.registrar_machine == registrar_machine && callback_row.terminal_operation == terminal_operation;
+            let same_site: bool8 = callback_row.registrar_machine == registrar_machine && callback_row.terminal_operation == terminal_operation;
             match same_site {
                 false ->
                     validate_site_callbacks_loop(
@@ -1495,22 +1495,22 @@ machine validate_site_callbacks_loop(
                         whole_parameter_count
                     ),
                 _ -> {
-                    let shape_and_thunk_ok: bool = callback_row.plan_hash == expected_plan_hash && callback_row.callback_valid && callback_row.thunk_placement_index == callback_row.placement_index
+                    let shape_and_thunk_ok: bool8 = callback_row.plan_hash == expected_plan_hash && callback_row.callback_valid && callback_row.thunk_placement_index == callback_row.placement_index
                         && callback_row.shape_bytes == callback_row.placement_bytes && callback_row.shape_alignment == callback_row.placement_alignment
                         && callback_row.shape_bytes == pointer_bytes && callback_row.shape_alignment == pointer_alignment;
                     match shape_and_thunk_ok {
                         false -> AUDIT_CALLBACK_SHAPE_OR_THUNK_INVALID,
                         _ -> {
-                            let destination_flag_matches: bool = callback_row.destination_is_field == callback_row.has_field_placements;
-                            let destination_admitted: bool = callback_row.destination_parameter == callback_row.application_parameter && destination_flag_matches
+                            let destination_flag_matches: bool8 = callback_row.destination_is_field == callback_row.has_field_placements;
+                            let destination_admitted: bool8 = callback_row.destination_parameter == callback_row.application_parameter && destination_flag_matches
                                 && callback_row.access_root_matches;
-                            let destination_materialized: bool = destination_in_materializations_loop(
+                            let destination_materialized: bool8 = destination_in_materializations_loop(
                                 materialization_destinations,
                                 materialization_count,
                                 callback_row.destination_identifier,
                                 0u64
                             );
-                            let duplicate_in_site: bool = prior_site_callback_conflicts_loop(
+                            let duplicate_in_site: bool8 = prior_site_callback_conflicts_loop(
                                 callbacks,
                                 cursor,
                                 registrar_machine,

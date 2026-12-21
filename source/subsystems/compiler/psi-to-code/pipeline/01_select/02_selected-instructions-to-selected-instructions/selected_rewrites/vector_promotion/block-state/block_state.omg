@@ -42,7 +42,7 @@ public data PendingVecWrite [copy] {
     offset: u32;
     len: u32;
     vreg: u64;
-    is_gpr: bool;
+    is_gpr: bool8;
 }
 
 public data PartitionCounts [copy] {
@@ -65,13 +65,13 @@ public data RehomeEntry [copy] {
 }
 
 public data SplatMatch [copy] {
-    matched: bool;
+    matched: bool8;
     vreg: u64;
     lane_bytes: u8;
 }
 
 public data U32Bound [copy] {
-    valid: bool;
+    valid: bool8;
     max_val: u32;
 }
 
@@ -113,7 +113,7 @@ public machine sym_fpr(
 public machine sym_byte_eq(
     a: SymByte,
     b: SymByte
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.vreg == b.vreg && a.byte_index == b.byte_index && a.value == b.value
 }
 
@@ -167,7 +167,7 @@ public machine resolve_ptr_with_flags(
     vreg: u64,
     ptr_origins: @[PtrOrigin],
     num_vregs: u64,
-    multi_def: @[bool]
+    multi_def: @[bool8]
 ) -> PtrOrigin
     requires num_vregs <= ptr_origins.length && num_vregs <= multi_def.length {
     match vreg < num_vregs {
@@ -192,7 +192,7 @@ public machine partition_pending_overlap(
     n: u64,
     write_off: u32,
     write_len: u32,
-    drop_fully_covered: bool,
+    drop_fully_covered: bool8,
     kept_out: @mutable [PendingVecWrite],
     flush_out: @mutable [PendingVecWrite]
 ) -> PartitionCounts
@@ -206,7 +206,7 @@ public machine partition_pending_overlap(
         n: u64,
         w_start: u64,
         w_end: u64,
-        drop_fully_covered: bool,
+        drop_fully_covered: bool8,
         kept_out: @mutable [PendingVecWrite],
         flush_out: @mutable [PendingVecWrite],
         i: u64,
@@ -220,14 +220,14 @@ public machine partition_pending_overlap(
                 let entry: PendingVecWrite = entries[i];
                 let e_start: u64 = entry.offset as u64;
                 let e_end: u64 = e_start + (entry.len as u64);
-                let overlaps: bool = e_start < w_end && w_start < e_end;
+                let overlaps: bool8 = e_start < w_end && w_start < e_end;
                 match !overlaps {
                     true -> {
                         kept_out[k] = entry;
                         step(entries, n, w_start, w_end, drop_fully_covered, kept_out, flush_out, i + 1u64, k + 1u64, f)
                     },
                     _ -> {
-                        let covered: bool = drop_fully_covered && w_start <= e_start && e_end <= w_end;
+                        let covered: bool8 = drop_fully_covered && w_start <= e_start && e_end <= w_end;
                         match !covered {
                             true -> {
                                 flush_out[f] = entry;
@@ -259,12 +259,13 @@ public machine rehome_promoted_origins(
         regs: @mutable [VregOriginRecord],
         idx: u64,
         entry: RehomeEntry
-    ) -> bool
+    ) -> bool8
         requires idx < regs.length {
         let r: VregOriginRecord = regs[idx];
         match r.instruction == entry.old_inst {
             true -> {
-                let is_inst_only: bool = r.kind == ORIGIN_INST_RESULT || r.kind == ORIGIN_STRUCTURAL_OBS || r.kind == ORIGIN_SCALAR_ABI_ADDR || r.kind == ORIGIN_ABI_TRANSPORT;
+                let is_inst_only: bool8 = r.kind == ORIGIN_INST_RESULT || r.kind == ORIGIN_STRUCTURAL_OBS || r.kind == ORIGIN_SCALAR_ABI_ADDR
+                    || r.kind == ORIGIN_ABI_TRANSPORT;
                 match is_inst_only {
                     true -> {
                         regs[idx] = VregOriginRecord {
@@ -299,7 +300,7 @@ public machine rehome_promoted_origins(
         num_regs: u64,
         entry: RehomeEntry,
         j: u64
-    ) -> bool
+    ) -> bool8
         requires num_regs <= regs.length && j <= num_regs
         terminates by num_regs - j {
         transition j < num_regs {
@@ -316,7 +317,7 @@ public machine rehome_promoted_origins(
         regs: @mutable [VregOriginRecord],
         num_regs: u64,
         entry: RehomeEntry
-    ) -> bool
+    ) -> bool8
         requires num_regs <= regs.length {
         match entry.vreg < num_regs {
             true ->
@@ -340,7 +341,7 @@ public machine rehome_promoted_origins(
         terminates by num_rehomes - i {
         transition i < num_rehomes {
             true -> {
-                let did: bool = apply_one(regs, num_regs, rehomes[i]);
+                let did: bool8 = apply_one(regs, num_regs, rehomes[i]);
                 let next_updated: u64 = match did {
                     true -> updated + 1u64,
                     _ -> updated
@@ -357,7 +358,7 @@ public machine max_u32_value(
     bytes: @[SymByte]
 ) -> U32Bound
     requires bytes.length >= 8u64 {
-    let upper_zero: bool = bytes[4u64].kind == SYM_CONST && bytes[4u64].value == 0u8 && bytes[5u64].kind == SYM_CONST && bytes[5u64].value == 0u8
+    let upper_zero: bool8 = bytes[4u64].kind == SYM_CONST && bytes[4u64].value == 0u8 && bytes[5u64].kind == SYM_CONST && bytes[5u64].value == 0u8
         && bytes[6u64].kind == SYM_CONST && bytes[6u64].value == 0u8 && bytes[7u64].kind == SYM_CONST && bytes[7u64].value == 0u8;
     match upper_zero {
         false -> U32Bound { valid: false, max_val: 0u32 },
@@ -385,7 +386,7 @@ public machine max_u32_value(
 public machine u32_sum_fits_u32(
     max_lhs: u32,
     max_rhs: u64
-) -> bool {
+) -> bool8 {
     let lhs_u64: u64 = max_lhs as u64;
     match max_rhs <= MAX_U32_U64 && lhs_u64 <= MAX_U32_U64 - max_rhs {
         true -> true,
@@ -439,12 +440,16 @@ public machine match_fpr_splat(
 ) -> SplatMatch
     requires slice.length >= 16u64 {
     let f4: u64 = match_fpr_bytes(slice, 0u64, 4u64);
-    let ok4: bool = f4 != NO_VREG && match_fpr_bytes(slice, 4u64, 4u64) == f4 && match_fpr_bytes(slice, 8u64, 4u64) == f4 && match_fpr_bytes(slice, 12u64, 4u64) == f4;
+    let ok4: bool8 = f4 != NO_VREG && match_fpr_bytes(slice, 4u64, 4u64) == f4 && match_fpr_bytes(slice, 8u64, 4u64) == f4 && match_fpr_bytes(
+        slice,
+        12u64,
+        4u64
+    ) == f4;
     match ok4 {
         true -> SplatMatch { matched: true, vreg: f4, lane_bytes: 4u8 },
         _ -> {
             let f8: u64 = match_fpr_bytes(slice, 0u64, 8u64);
-            let ok8: bool = f8 != NO_VREG && match_fpr_bytes(slice, 8u64, 8u64) == f8;
+            let ok8: bool8 = f8 != NO_VREG && match_fpr_bytes(slice, 8u64, 8u64) == f8;
             match ok8 {
                 true -> SplatMatch { matched: true, vreg: f8, lane_bytes: 8u8 },
                 _ -> SplatMatch { matched: false, vreg: NO_VREG, lane_bytes: 0u8 }
@@ -509,7 +514,7 @@ public machine match_direct_gpr_splat(
         len: u64,
         lane_bytes: u64,
         pos: u64
-    ) -> bool
+    ) -> bool8
         requires len <= slice.length && len <= 16u64 && lane_bytes >= 1u64 && lane_bytes <= len && pos <= len
         terminates by len - pos {
         transition pos < len {
@@ -576,7 +581,7 @@ public machine vreg_used_outside_block(
     use_blocks: @[u64],
     vreg: u64,
     current_block_idx: u64
-) -> bool
+) -> bool8
     requires vreg < use_blocks.length && current_block_idx < MULTI_BLOCK {
     let ub: u64 = use_blocks[vreg];
     ub != NO_BLOCK && ub != current_block_idx
@@ -672,14 +677,14 @@ machine flat_key_lt(
     a_hi: u64,
     b_lo: u64,
     b_hi: u64
-) -> bool {
+) -> bool8 {
     a_lo < b_lo || (a_lo == b_lo && a_hi < b_hi)
 }
 
 machine flat_cache_is_strictly_sorted(
     entries: @[FlatCacheEntry],
     len: u64
-) -> bool
+) -> bool8
     requires len <= entries.length {
     match len <= 1u64 {
         true -> true,
@@ -690,7 +695,7 @@ machine flat_cache_is_strictly_sorted(
         entries: @[FlatCacheEntry],
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= len && len <= entries.length
         terminates by len - idx {
         transition idx < len {

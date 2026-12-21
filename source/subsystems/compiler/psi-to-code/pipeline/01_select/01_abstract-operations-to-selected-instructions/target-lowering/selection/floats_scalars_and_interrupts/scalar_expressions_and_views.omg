@@ -75,11 +75,11 @@ public const BACKING_SRC_ADDRESS: u8 = 4u8;
 // =========================================================================
 
 public data ClosedScalarSpec [copy] {
-    is_closed: bool;
+    is_closed: bool8;
     kind: u8;
-    int_signed: bool;
+    int_signed: bool8;
     int_bits: u64;
-    is_address: bool;
+    is_address: bool8;
 }
 
 public data ValueShapeResult [copy] {
@@ -123,7 +123,7 @@ machine next_pow2_min8(
 
 public machine scalar_shape(
     spec: ClosedScalarSpec,
-    require_native_parameter: bool
+    require_native_parameter: bool8
 ) -> ValueShapeResult {
     match !spec.is_closed {
         true -> ValueShapeResult {
@@ -352,7 +352,7 @@ public data BoolExprNode [copy] {
     kind: BoolExprKind;
     psi_op: u64;
     source_value: u64;
-    bool_imm: bool;
+    bool_imm: bool8;
     left_id: u64;
     right_id: u64;
     left_bits: u64;
@@ -371,8 +371,8 @@ public data IntExprNode [copy] {
     kind: IntExprKind;
     source_value: u64;
     imm_bits: u64;
-    imm_negative: bool;
-    scalar_signed: bool;
+    imm_negative: bool8;
+    scalar_signed: bool8;
     scalar_bits: u64;
     observed_place: u64;
     observed_access: u8;
@@ -390,13 +390,13 @@ public data KnownScalarKind [copy] {
 
 public data KnownScalar [copy] {
     kind: KnownScalarKind;
-    bool_val: bool;
+    bool_val: bool8;
     expr_id: u64;
-    int_signed: bool;
+    int_signed: bool8;
     int_bits: u64;
-    int_is_address: bool;
+    int_is_address: bool8;
     int_imm_bits: u64;
-    int_imm_negative: bool;
+    int_imm_negative: bool8;
 }
 
 public data ExprArenaState [copy] {
@@ -661,7 +661,7 @@ public machine equal_boolean(
 
 machine is_known_int(
     k: KnownScalarKind
-) -> bool {
+) -> bool8 {
     match k {
         KnownScalarKind::IntegerImmediate -> true,
         KnownScalarKind::IntegerRuntime -> true,
@@ -671,7 +671,7 @@ machine is_known_int(
 
 machine is_known_int_imm(
     k: KnownScalarKind
-) -> bool {
+) -> bool8 {
     match k {
         KnownScalarKind::IntegerImmediate -> true,
         _ -> false
@@ -681,16 +681,16 @@ machine is_known_int_imm(
 machine int_types_equal(
     a: KnownScalar,
     b: KnownScalar
-) -> bool {
+) -> bool8 {
     a.int_signed == b.int_signed && a.int_bits == b.int_bits && a.int_is_address == b.int_is_address
 }
 
 // Compare two mathematical integers represented as (is_negative, magnitude_or_twos_complement):
 // returns 0 (Less), 1 (Equal), 2 (Greater).
 machine cmp_imm_pair(
-    l_neg: bool,
+    l_neg: bool8,
     l_bits: u64,
-    r_neg: bool,
+    r_neg: bool8,
     r_bits: u64
 ) -> u8 {
     match l_neg != r_neg {
@@ -834,7 +834,7 @@ public machine order_integer(
     right_id: u64,
     right: KnownScalar,
     psi_op: u64,
-    inclusive: bool
+    inclusive: bool8
 ) -> KnownScalarResult {
     match !is_known_int(left.kind) || !is_known_int(right.kind) {
         true -> KnownScalarResult {
@@ -851,7 +851,7 @@ public machine order_integer(
                     match is_known_int_imm(left.kind) && is_known_int_imm(right.kind) {
                         true -> {
                             let ord: u8 = cmp_imm_pair(left.int_imm_negative, left.int_imm_bits, right.int_imm_negative, right.int_imm_bits);
-                            let res_b: bool = match inclusive {
+                            let res_b: bool8 = match inclusive {
                                 true -> ord != 2u8,
                                 false -> ord == 0u8
                             };
@@ -960,7 +960,7 @@ public data DescriptorArg [copy] {
 }
 
 public data DescriptorRootInfo [copy] {
-    found: bool;
+    found: bool8;
     structural_type: u64;
     access: u8;
     multiplicity: u8;
@@ -968,10 +968,10 @@ public data DescriptorRootInfo [copy] {
 
 public data DescriptorProjSpec [copy] {
     source: DescriptorArg;
-    metadata: bool;
+    metadata: bool8;
     root: DescriptorRootInfo;
-    projection_accessible: bool;
-    regions_valid: bool;
+    projection_accessible: bool8;
+    regions_valid: bool8;
     selected_type: u64;
 }
 
@@ -981,7 +981,7 @@ public data DescriptorProjResult [copy] {
 }
 
 public data ObservedLenOp [copy] {
-    is_bytes: bool;
+    is_bytes: bool8;
     result_value: u64;
     observed: DescriptorArg;
 }
@@ -992,14 +992,14 @@ public data MeasuredLenEntry [copy] {
 }
 
 public data StorageBacksViewSpec [copy] {
-    is_view_descriptor_param: bool;
-    param_decl_found: bool;
-    is_element_view_shape: bool;
+    is_view_descriptor_param: bool8;
+    param_decl_found: bool8;
+    is_element_view_shape: bool8;
     view_element_type: u64;
-    is_borrowed_byte_carrier: bool;
-    found_u8_byte_element: bool;
-    has_collection_backing: bool;
-    collection_view_descriptor_valid: bool;
+    is_borrowed_byte_carrier: bool8;
+    found_u8_byte_element: bool8;
+    has_collection_backing: bool8;
+    collection_view_descriptor_valid: bool8;
 }
 
 machine path_has_referent_loop(
@@ -1007,7 +1007,7 @@ machine path_has_referent_loop(
     start: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires start <= segs.length
     requires len <= segs.length - start
     requires idx <= len
@@ -1040,17 +1040,17 @@ public machine descriptor_projection(
     runtime_runs: @[|fsi|::RuntimeIndexSelector]
 ) -> DescriptorProjResult {
     let acc: u8 = spec.source.access;
-    let access_allowed: bool = acc == |fsi|::ACCESS_OWNED || acc == |fsi|::ACCESS_SHARED_BORROW || acc == |fsi|::ACCESS_MUTABLE_BORROW || (spec.metadata
+    let access_allowed: bool8 = acc == |fsi|::ACCESS_OWNED || acc == |fsi|::ACCESS_SHARED_BORROW || acc == |fsi|::ACCESS_MUTABLE_BORROW || (spec.metadata
         && acc == ACCESS_WRITE_ONLY_BORROW);
     match !access_allowed || spec.source.path_start > segs.length || spec.source.path_len > segs.length - spec.source.path_start {
         true -> DescriptorProjResult { err: SEV_ERR_UNSUPPORTED_OPERATION, selected_type: 0u64 },
         false -> {
-            let wo_ref: bool = acc == ACCESS_WRITE_ONLY_BORROW && path_has_referent_loop(segs, spec.source.path_start, spec.source.path_len, 0u64);
+            let wo_ref: bool8 = acc == ACCESS_WRITE_ONLY_BORROW && path_has_referent_loop(segs, spec.source.path_start, spec.source.path_len, 0u64);
             match wo_ref || !spec.root.found {
                 true -> DescriptorProjResult { err: SEV_ERR_UNSUPPORTED_OPERATION, selected_type: 0u64 },
                 false -> {
                     let r_acc: u8 = spec.root.access;
-                    let compat: bool = r_acc == acc || r_acc == |fsi|::ACCESS_OWNED || (r_acc == |fsi|::ACCESS_MUTABLE_BORROW && acc == |fsi|::ACCESS_SHARED_BORROW);
+                    let compat: bool8 = r_acc == acc || r_acc == |fsi|::ACCESS_OWNED || (r_acc == |fsi|::ACCESS_MUTABLE_BORROW && acc == |fsi|::ACCESS_SHARED_BORROW);
                     match !compat || !spec.projection_accessible {
                         true -> DescriptorProjResult { err: SEV_ERR_UNSUPPORTED_OPERATION, selected_type: 0u64 },
                         false ->
@@ -1079,7 +1079,7 @@ machine paths_match_loop(
     b_start: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires a_start <= segs.length
     requires b_start <= segs.length
     requires len <= segs.length - a_start
@@ -1103,7 +1103,7 @@ public machine matches_descriptor(
     observed: DescriptorArg,
     source: DescriptorArg,
     segs: @[PathSegment]
-) -> bool {
+) -> bool8 {
     match observed.place_id != source.place_id || observed.access == ACCESS_WRITE_ONLY_BORROW || observed.path_len != source.path_len {
         true -> false,
         false ->
@@ -1120,9 +1120,9 @@ machine observes_count_loop(
     idx: u64,
     length_val: u64,
     source: DescriptorArg,
-    bytes: bool,
+    bytes: bool8,
     segs: @[PathSegment]
-) -> bool
+) -> bool8
     requires idx <= ops.length
     terminates by ops.length - idx {
     match idx >= ops.length {
@@ -1143,8 +1143,8 @@ public machine observes_count(
     segs: @[PathSegment],
     length_val: u64,
     source: DescriptorArg,
-    bytes: bool
-) -> bool {
+    bytes: bool8
+) -> bool8 {
     match length_val >= values.length {
         true -> false,
         false -> {
@@ -1163,7 +1163,7 @@ machine find_measured_length_loop(
     length_val: u64,
     source: DescriptorArg,
     segs: @[PathSegment]
-) -> bool
+) -> bool8
     requires idx <= lengths.length
     terminates by lengths.length - idx {
     match idx >= lengths.length {
@@ -1185,8 +1185,8 @@ public machine observes_measured_length(
     segs: @[PathSegment],
     length_val: u64,
     source: DescriptorArg,
-    bytes: bool
-) -> bool {
+    bytes: bool8
+) -> bool8 {
     match length_val >= values.length {
         true -> false,
         false -> {
@@ -1228,11 +1228,11 @@ public machine observes_measured_length(
 
 public machine storage_backs_view_parameter(
     spec: StorageBacksViewSpec
-) -> bool {
+) -> bool8 {
     match !spec.is_view_descriptor_param || !spec.param_decl_found {
         true -> false,
         false -> {
-            let elem_ok: bool = spec.is_element_view_shape || (spec.is_borrowed_byte_carrier && spec.found_u8_byte_element);
+            let elem_ok: bool8 = spec.is_element_view_shape || (spec.is_borrowed_byte_carrier && spec.found_u8_byte_element);
             elem_ok && spec.has_collection_backing && spec.collection_view_descriptor_valid
         }
     }
@@ -1244,7 +1244,7 @@ public machine storage_backs_view_parameter(
 
 public data LeafOffsetCheck [copy] {
     expected_offset: u64;
-    actual_found: bool;
+    actual_found: bool8;
     actual_offset: u64;
 }
 
@@ -1253,38 +1253,38 @@ public data ElementViewEstSpec [copy] {
     element_type: u64;
     region_kind: u8;
     // 5-tier backing resolution flags
-    has_struct_param: bool;
-    struct_param_matches: bool;
+    has_struct_param: bool8;
+    struct_param_matches: bool8;
     struct_param_root: u64;
-    has_live_aggregate: bool;
+    has_live_aggregate: bool8;
     live_aggregate_root: u64;
-    has_activation_claim: bool;
+    has_activation_claim: bool8;
     activation_claim_root: u64;
-    has_descriptor_backing: bool;
+    has_descriptor_backing: bool8;
     descriptor_root: u64;
-    has_address_backing: bool;
+    has_address_backing: bool8;
     address_root: u64;
     // Declared root & accessibility
-    has_declared_root: bool;
+    has_declared_root: bool8;
     declared_root: u64;
-    projection_accessible: bool;
+    projection_accessible: bool8;
     // Projected collection geometry
-    collection_projected: bool;
+    collection_projected: bool8;
     collection_shape: u8;
     collection_orig_element: u64;
     collection_offset: u64;
     collection_byte_size: u64;
-    has_owned_sequence: bool;
+    has_owned_sequence: bool8;
     owned_seq_capacity: u64;
     owned_seq_elements_offset: u64;
     owned_seq_stride: u64;
     // Region geometry
-    geometry_valid: bool;
+    geometry_valid: bool8;
     backing_extent_kind: u8;
     backing_extent_val: u64;
     backing_storage: u8;
     // Representation relation / layout
-    has_rep_relation: bool;
+    has_rep_relation: bool8;
     source_layout_size: u64;
     source_layout_align: u64;
     source_shape_size: u64;
@@ -1309,7 +1309,7 @@ public data ElementViewEstResult [copy] {
 machine all_leaf_offsets_match_loop(
     leaves: @[LeafOffsetCheck],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= leaves.length
     terminates by leaves.length - idx {
     match idx >= leaves.length {
@@ -1355,8 +1355,8 @@ machine checked_mul_u64_loop(
     match b == 0u64 {
         true -> acc,
         false -> {
-            let odd: bool = (b & 1u64) == 1u64;
-            let overflow_acc: bool = odd && acc > U64_MAX - a;
+            let odd: bool8 = (b & 1u64) == 1u64;
+            let overflow_acc: bool8 = odd && acc > U64_MAX - a;
             match overflow_acc {
                 true -> U64_MAX,
                 false -> {
@@ -1412,11 +1412,11 @@ public machine establish_element_view_source(
     target_leaves: @[LeafOffsetCheck]
 ) -> ElementViewEstResult {
     // 1. Validate reading borrow access & strip trailing FixedRange window.
-    let reading_borrow: bool = spec.source.access == |fsi|::ACCESS_SHARED_BORROW || spec.source.access == |fsi|::ACCESS_MUTABLE_BORROW;
+    let reading_borrow: bool8 = spec.source.access == |fsi|::ACCESS_SHARED_BORROW || spec.source.access == |fsi|::ACCESS_MUTABLE_BORROW;
     match !reading_borrow || spec.source.path_start > segs.length || spec.source.path_len > segs.length - spec.source.path_start {
         true -> err_est(SEV_ERR_UNSUPPORTED_OPERATION),
         false -> {
-            mutable has_window: bool = false;
+            mutable has_window: bool8 = false;
             mutable win_start: u64 = 0u64;
             mutable win_end: u64 = 0u64;
             match spec.source.path_len > 0u64 {
@@ -1448,7 +1448,7 @@ public machine establish_element_view_source(
             };
 
             // 2. 5-tier backing resolution.
-            mutable found_backing: bool = false;
+            mutable found_backing: bool8 = false;
             mutable root_type: u64 = 0u64;
             mutable backing_src: u8 = 0u8;
             match spec.has_struct_param {
@@ -1504,21 +1504,21 @@ public machine establish_element_view_source(
                         true -> err_est(SEV_ERR_VALUE_TYPE_MISMATCH),
                         false -> {
                             // 3. WholeCollection with differing FixedArray element requires valid representation relation & leaves.
-                            let needs_fixed_rep: bool = spec.region_kind == REGION_WHOLE_COLLECTION && spec.collection_shape == COLL_SHAPE_FIXED_ARRAY
+                            let needs_fixed_rep: bool8 = spec.region_kind == REGION_WHOLE_COLLECTION && spec.collection_shape == COLL_SHAPE_FIXED_ARRAY
                                 && spec.collection_orig_element != spec.element_type;
-                            let fixed_rep_ok: bool = !needs_fixed_rep || (spec.has_rep_relation && spec.source_shape_size == spec.source_layout_size
+                            let fixed_rep_ok: bool8 = !needs_fixed_rep || (spec.has_rep_relation && spec.source_shape_size == spec.source_layout_size
                                 && spec.source_shape_align == spec.source_layout_align && spec.element_byte_size == spec.target_layout_size && spec.element_alignment == spec.target_layout_align
                                 && all_leaf_offsets_match_loop(source_leaves, 0u64) && all_leaf_offsets_match_loop(target_leaves, 0u64));
                             match !fixed_rep_ok {
                                 true -> err_est(SEV_ERR_UNSUPPORTED_OPERATION),
                                 false -> {
                                     // 4. Compute (extent_kind, extent_val, storage, has_rep, rep_source_stride).
-                                    mutable geom_ok: bool = true;
+                                    mutable geom_ok: bool8 = true;
                                     mutable ext_kind: u8 = spec.backing_extent_kind;
                                     mutable ext_val: u64 = spec.backing_extent_val;
                                     mutable storage: u8 = spec.backing_storage;
-                                    mutable has_rep: bool = false;
-                                    mutable has_rep_src_stride: bool = false;
+                                    mutable has_rep: bool8 = false;
+                                    mutable has_rep_src_stride: bool8 = false;
                                     mutable rep_src_stride: u64 = 0u64;
 
                                     match spec.region_kind == REGION_WHOLE_COLLECTION {
@@ -1534,8 +1534,8 @@ public machine establish_element_view_source(
                                         false ->
                                             match spec.region_kind == REGION_WHOLE_REPRESENTATION {
                                                 true -> {
-                                                    let valid_coll: bool = spec.collection_shape == COLL_SHAPE_FIXED_ARRAY || spec.collection_shape == COLL_SHAPE_ELEMENT_VIEW;
-                                                    let basic_ok: bool = valid_coll && !spec.has_owned_sequence && !has_window && spec.source.access == |fsi|::ACCESS_SHARED_BORROW
+                                                    let valid_coll: bool8 = spec.collection_shape == COLL_SHAPE_FIXED_ARRAY || spec.collection_shape == COLL_SHAPE_ELEMENT_VIEW;
+                                                    let basic_ok: bool8 = valid_coll && !spec.has_owned_sequence && !has_window && spec.source.access == |fsi|::ACCESS_SHARED_BORROW
                                                         && spec.target_layout_size > 0u64 && spec.source_layout_size > 0u64 && spec.source_layout_align >= spec.target_layout_align
                                                         && spec.backing_extent_kind != EXTENT_LIVE_LENGTH;
                                                     match !basic_ok {
@@ -1543,13 +1543,13 @@ public machine establish_element_view_source(
                                                             geom_ok = false;
                                                         },
                                                         false -> {
-                                                            let div_rem_ok: bool = spec.source_layout_size % spec.target_layout_size == 0u64;
+                                                            let div_rem_ok: bool8 = spec.source_layout_size % spec.target_layout_size == 0u64;
                                                             let ratio: u64 = spec.source_layout_size / spec.target_layout_size;
-                                                            let mul_ok: bool = spec.backing_extent_kind != EXTENT_FIXED || checked_mul_u64(
+                                                            let mul_ok: bool8 = spec.backing_extent_kind != EXTENT_FIXED || checked_mul_u64(
                                                                 spec.backing_extent_val,
                                                                 ratio
                                                             ) != U64_MAX;
-                                                            let src_ok: bool = spec.source_shape_size == spec.source_layout_size && spec.source_shape_align == spec.source_layout_align
+                                                            let src_ok: bool8 = spec.source_shape_size == spec.source_layout_size && spec.source_shape_align == spec.source_layout_align
                                                                 && all_leaf_offsets_match_loop(source_leaves, 0u64);
                                                             match !div_rem_ok || !mul_ok || !src_ok {
                                                                 true -> {
@@ -1591,7 +1591,7 @@ public machine establish_element_view_source(
                                         true -> err_est(SEV_ERR_UNSUPPORTED_OPERATION),
                                         false -> {
                                             // 5. Verify storage byte size matches collection.byte_size.
-                                            let storage_ok: bool = match storage == STORAGE_INLINE {
+                                            let storage_ok: bool8 = match storage == STORAGE_INLINE {
                                                 true -> {
                                                     let expected_bytes: u64 = match has_rep_src_stride {
                                                         true ->
@@ -1639,7 +1639,7 @@ public machine establish_element_view_source(
                                             };
 
                                             // 6. Verify target representation layout if present.
-                                            let rep_target_ok: bool = !has_rep || (spec.target_layout_size == stride && spec.target_layout_align == spec.element_alignment
+                                            let rep_target_ok: bool8 = !has_rep || (spec.target_layout_size == stride && spec.target_layout_align == spec.element_alignment
                                                 && all_leaf_offsets_match_loop(target_leaves, 0u64));
 
                                             match !storage_ok || !rep_target_ok {

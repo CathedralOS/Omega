@@ -55,7 +55,7 @@ machine all_opt_selections(
 }
 
 machine require_ok(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {

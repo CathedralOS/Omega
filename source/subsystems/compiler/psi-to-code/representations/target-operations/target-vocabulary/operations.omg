@@ -59,7 +59,7 @@ public data TargetFloatResultPolicy [copy] {
 }
 
 public data AtomicStorageResult [copy] {
-    valid: bool;
+    valid: bool8;
     integer: |arith|::ClosedIntegerDesc;
 }
 
@@ -68,7 +68,7 @@ public data RuntimeIndexKey [copy] {
     scalar_tag: u8;
     scalar_bits: u16;
     stride: u32;
-    has_extent: bool;
+    has_extent: bool8;
     extent: u64;
     obligation: u64;
 }
@@ -80,7 +80,7 @@ public data TargetStructuralHomeLayout [copy] {
 }
 
 public data CheckedShapeResult [copy] {
-    valid: bool;
+    valid: bool8;
     shape: ValueShape;
 }
 
@@ -114,7 +114,7 @@ public machine float_policy_operand_count(
 public machine atomic_ordering_is_legal(
     event_kind: u8,
     ordering: u8
-) -> bool {
+) -> bool8 {
     transition ordering > ORDER_SEQ_CST {
         true -> false,
         _ ->
@@ -130,7 +130,7 @@ public machine atomic_ordering_is_legal(
 // Standard 1/2/4/8-byte fixed integer shapes supported by `ValueShape::for_closed_integer`.
 public machine is_atomic_supported_integer_bits(
     bits: u16
-) -> bool {
+) -> bool8 {
     bits == 8u16 || bits == 16u16 || bits == 32u16 || bits == 64u16
 }
 
@@ -175,8 +175,8 @@ public machine atomic_storage_integer_type_closed(
 public machine runtime_index_matches_target(
     legalized: RuntimeIndexKey,
     target: RuntimeIndexKey
-) -> bool {
-    let ext_eq: bool = legalized.has_extent == target.has_extent && (!legalized.has_extent || legalized.extent == target.extent);
+) -> bool8 {
+    let ext_eq: bool8 = legalized.has_extent == target.has_extent && (!legalized.has_extent || legalized.extent == target.extent);
     legalized.source_value == target.source_value && legalized.scalar_tag == target.scalar_tag && legalized.scalar_bits == target.scalar_bits
         && legalized.stride == target.stride && ext_eq && legalized.obligation == target.obligation
 }
@@ -184,14 +184,14 @@ public machine runtime_index_matches_target(
 public machine value_shape_eq(
     a: ValueShape,
     b: ValueShape
-) -> bool {
+) -> bool8 {
     a.byte_size == b.byte_size && a.alignment == b.alignment
 }
 
 // Mirrors `TargetStructuralHomeLayout::checked_shape` with early variant-mismatch exit.
 public machine home_layout_checked_shape(
     layout: TargetStructuralHomeLayout,
-    decl_is_sum: bool,
+    decl_is_sum: bool8,
     expected_shape: ValueShape,
     expected_sum_digest: u64
 ) -> CheckedShapeResult {
@@ -234,6 +234,6 @@ public machine home_req_access(
 
 public machine home_req_has_claims(
     req: TargetStructuralHomeRequirement
-) -> bool {
+) -> bool8 {
     req.origin_kind == HOME_ORIGIN_OP_RESULT && req.claim_count > 0u32
 }

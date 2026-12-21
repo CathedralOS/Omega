@@ -43,7 +43,7 @@ public data MsrStateEffectsResult [copy] {
 
 machine is_read_only_control_selector(
     selector: u32
-) -> bool {
+) -> bool8 {
     selector == IA32_APIC_BASE || selector == IA32_MTRRCAP || (selector >= IA32_MTRR_PHYSBASE0 && selector <= IA32_MTRR_PHYSMASK9) || selector == IA32_MTRR_FIX64K_00000
         || selector == IA32_MTRR_FIX16K_80000 || selector == IA32_MTRR_FIX16K_A0000 || (selector >= IA32_MTRR_FIX4K_C0000 && selector <= IA32_MTRR_FIX4K_F8000)
         || selector == IA32_MTRR_DEF_TYPE
@@ -51,14 +51,14 @@ machine is_read_only_control_selector(
 
 public machine x86_64_model_specific_register_state(
     op_kind: u8,
-    has_selector: bool,
+    has_selector: bool8,
     selector: u32
 ) -> MsrStateEffectsResult {
     let ctrl: |voc|::MachineStateSet = |voc|::MachineStateSet { bits: |voc|::mstate_bit(|voc|::MSTATE_CONTROL_STATE) };
     let seg: |voc|::MachineStateSet = |voc|::MachineStateSet { bits: |voc|::mstate_bit(|voc|::MSTATE_SEGMENT_STATE) };
     let empty: |voc|::MachineStateSet = |voc|::mstate_set_empty();
-    let is_ctrl_common: bool = selector == IA32_PAT || (selector >= IA32_EFER && selector <= IA32_FMASK);
-    let is_seg: bool = selector >= IA32_FS_BASE && selector <= IA32_KERNEL_GS_BASE;
+    let is_ctrl_common: bool8 = selector == IA32_PAT || (selector >= IA32_EFER && selector <= IA32_FMASK);
+    let is_seg: bool8 = selector >= IA32_FS_BASE && selector <= IA32_KERNEL_GS_BASE;
     match op_kind {
         0u8 -> {
             transition !has_selector {

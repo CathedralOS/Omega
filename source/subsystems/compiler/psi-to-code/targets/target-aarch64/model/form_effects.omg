@@ -123,7 +123,7 @@ public data UnitList [copy] {
 public data SizeKnowledge [copy] {
     kind: u8;
     minimum_bytes: u16;
-    has_maximum: bool;
+    has_maximum: bool8;
     maximum_bytes: u16;
 }
 
@@ -154,13 +154,13 @@ public data FormEffectDeclaration [copy] {
 }
 
 public data OptHighBit [copy] {
-    some: bool;
+    some: bool8;
     bit: u8;
 }
 
 public data TableLoc [copy] {
-    is_register: bool;
-    is_indirect: bool;
+    is_register: bool8;
+    is_indirect: bool8;
     reg: |na|::MachineRegister;
     byte_size: u16;
     value_byte_offset: u16;
@@ -172,13 +172,13 @@ public data TableParamSpan [copy] {
 }
 
 public data OptTableAddress [copy] {
-    some: bool;
+    some: bool8;
     register: u8;
     byte_offset: u32;
 }
 
 public data OptAddSubImmediateField [copy] {
-    some: bool;
+    some: bool8;
     field: u16;
 }
 
@@ -401,7 +401,7 @@ public machine crash_declaration(
 // --- System register read/write (`form_effects/register_access.rs`) ---
 
 public machine register_access_effects(
-    read: bool
+    read: bool8
 ) -> EncodedFormEffects {
     let clobbers: UnitList = match read {
         true -> unit_list_2(UNIT_X9, UNIT_X15),
@@ -433,7 +433,7 @@ public machine register_access_effects(
 }
 
 public machine register_access_declaration(
-    read: bool,
+    read: bool8,
     constraint_key: u32
 ) -> FormEffectDeclaration {
     let sem: u8 = match read {
@@ -517,7 +517,7 @@ public machine memory_fence_declaration(
 
 public machine atomic_retries_until_commit(
     op: u8
-) -> bool {
+) -> bool8 {
     op >= ATOMIC_OP_FETCH_ADD && op <= ATOMIC_OP_COMPARE_EXCHANGE
 }
 
@@ -594,8 +594,8 @@ public machine atomic_effects(
     width: u8
 ) -> EncodedFormEffects
     requires op <= 9u8 && width <= 3u8 {
-    let retry: bool = atomic_retries_until_commit(op);
-    let compares: bool = op == ATOMIC_OP_COMPARE_EXCHANGE || op == ATOMIC_OP_COMPARE_EXCHANGE_ONCE;
+    let retry: bool8 = atomic_retries_until_commit(op);
+    let compares: bool8 = op == ATOMIC_OP_COMPARE_EXCHANGE || op == ATOMIC_OP_COMPARE_EXCHANGE_ONCE;
     let in_c: u8 = atomic_input_count(op);
     let out_c: u8 = atomic_output_count(op);
     let ctrl: u8 = match retry {
@@ -620,8 +620,8 @@ public machine atomic_effects(
     }
 
     machine atomic_clobbers(
-        retry: bool,
-        compares: bool
+        retry: bool8,
+        compares: bool8
     ) -> UnitList {
         transition retry && compares {
             true -> unit_list_3(UNIT_X16, UNIT_X17, UNIT_NZCV),
@@ -665,7 +665,7 @@ public machine floating_control_clobbers(
 }
 
 public machine floating_control_effects(
-    restore: bool
+    restore: bool8
 ) -> EncodedFormEffects {
     mutable empty4: [u16; 4];
     let defs: UnitList = match restore {
@@ -694,7 +694,7 @@ public machine floating_control_effects(
 }
 
 public machine floating_control_declaration(
-    restore: bool,
+    restore: bool8,
     constraint_key: u32
 ) -> FormEffectDeclaration {
     let sem: u8 = match restore {
@@ -732,7 +732,7 @@ public machine float_result_policy_effects(
     operand_count: u8
 ) -> EncodedFormEffects
     requires operand_count <= 4u8 {
-    let trapping: bool = policy == |fs|::FLOAT_POLICY_TRAPPING;
+    let trapping: bool8 = policy == |fs|::FLOAT_POLICY_TRAPPING;
     let trap: u8 = match trapping {
         true -> TRAP_TRAPPING_INTEGER,
         _ -> TRAP_NEVER
@@ -764,7 +764,7 @@ public machine float_result_policy_declaration(
     constraint_key: u32
 ) -> FormEffectDeclaration
     requires operand_count <= 4u8 {
-    let trapping: bool = policy == |fs|::FLOAT_POLICY_TRAPPING;
+    let trapping: bool8 = policy == |fs|::FLOAT_POLICY_TRAPPING;
     let trap: u8 = match trapping {
         true -> TRAP_TRAPPING_INTEGER,
         _ -> TRAP_NEVER
@@ -799,7 +799,7 @@ public machine ieee_float_clobbers(
 public machine ieee_float_is_trapping(
     op_kind: u8,
     trunc_domain: u8
-) -> bool {
+) -> bool8 {
     op_kind == |fs|::FLOAT_OP_TRUNCATE_TO_INTEGER && trunc_domain == |fs|::TRUNC_DOMAIN_TRAPPING
 }
 
@@ -809,7 +809,7 @@ public machine ieee_float_effects(
     operand_count: u8
 ) -> EncodedFormEffects
     requires operand_count <= 4u8 {
-    let trapping: bool = ieee_float_is_trapping(op_kind, trunc_domain);
+    let trapping: bool8 = ieee_float_is_trapping(op_kind, trunc_domain);
     let trap: u8 = match trapping {
         true -> TRAP_TRAPPING_INTEGER,
         _ -> TRAP_NEVER
@@ -845,7 +845,7 @@ public machine ieee_float_declaration(
     constraint_key: u32
 ) -> FormEffectDeclaration
     requires operand_count <= 4u8 {
-    let trapping: bool = ieee_float_is_trapping(op_kind, trunc_domain);
+    let trapping: bool8 = ieee_float_is_trapping(op_kind, trunc_domain);
     let trap: u8 = match trapping {
         true -> TRAP_TRAPPING_INTEGER,
         _ -> TRAP_NEVER
@@ -885,7 +885,7 @@ public machine carrier_bits(
 
 public machine carrier_is_narrow(
     carrier: u8
-) -> bool {
+) -> bool8 {
     carrier != |sat|::SAT_CARRIER_I64 && carrier != |sat|::SAT_CARRIER_U64
 }
 
@@ -906,10 +906,10 @@ public machine trapping_operand_count(
 }
 
 public machine trapping_conversion_high_bit(
-    source_signed: bool,
+    source_signed: bool8,
     carrier: u8
 ) -> OptHighBit {
-    let dst_signed: bool = |sat|::carrier_is_signed(carrier);
+    let dst_signed: bool8 = |sat|::carrier_is_signed(carrier);
     transition (source_signed && carrier == |sat|::SAT_CARRIER_I64) || (!source_signed && carrier == |sat|::SAT_CARRIER_U64) {
         true -> OptHighBit { some: false, bit: 0u8 },
         _ -> {
@@ -934,20 +934,20 @@ public machine trapping_conversion_high_bit(
 
 public machine trapping_byte_size(
     op: u8,
-    source_signed: bool,
+    source_signed: bool8,
     carrier: u8
 ) -> u16 {
-    let narrow: bool = carrier_is_narrow(carrier);
-    let signed: bool = |sat|::carrier_is_signed(carrier);
+    let narrow: bool8 = carrier_is_narrow(carrier);
+    let signed: bool8 = |sat|::carrier_is_signed(carrier);
     let words: u16 = trapping_word_count(op, source_signed, carrier, narrow, signed);
     words * 4u16
 
     machine trapping_word_count(
         op: u8,
-        source_signed: bool,
+        source_signed: bool8,
         carrier: u8,
-        narrow: bool,
-        signed: bool
+        narrow: bool8,
+        signed: bool8
     ) -> u16
         ensures result <= 16u16 {
         transition op == TRAP_OP_CONVERT {
@@ -1038,7 +1038,7 @@ public machine trapping_effects(
 
 public machine trapping_declaration(
     op: u8,
-    source_signed: bool,
+    source_signed: bool8,
     carrier: u8,
     constraint_key: u32
 ) -> FormEffectDeclaration {
@@ -1149,24 +1149,24 @@ public machine hosted_write_byte_declaration(
 
 machine loc_uses_table_scratch(
     loc: TableLoc,
-    dispatch_only: bool
-) -> bool {
-    let direct: bool = loc.is_register || loc.is_indirect;
-    let is_x17: bool = direct && loc.reg.wire_class == |na|::REG_CLASS_AARCH64_X && loc.reg.index == 17u8;
-    let is_x16: bool = dispatch_only && direct && loc.reg.wire_class == |na|::REG_CLASS_AARCH64_X && loc.reg.index == 16u8;
+    dispatch_only: bool8
+) -> bool8 {
+    let direct: bool8 = loc.is_register || loc.is_indirect;
+    let is_x17: bool8 = direct && loc.reg.wire_class == |na|::REG_CLASS_AARCH64_X && loc.reg.index == 17u8;
+    let is_x16: bool8 = dispatch_only && direct && loc.reg.wire_class == |na|::REG_CLASS_AARCH64_X && loc.reg.index == 16u8;
     is_x17 || is_x16
 }
 
 public machine table_call_address(
-    has_table_dispatch: bool,
+    has_table_dispatch: bool8,
     byte_offset: u32,
-    dispatch_only: bool,
-    has_callbacks: bool,
+    dispatch_only: bool8,
+    has_callbacks: bool8,
     param_locs: @[TableLoc],
     result_locs: @[TableLoc],
     operand_spans: @[TableParamSpan],
     operand_locs: @[TableLoc],
-    has_table_operand_index: bool,
+    has_table_operand_index: bool8,
     table_operand_index: u64
 ) -> OptTableAddress {
     transition !has_table_dispatch || has_callbacks || !has_table_operand_index || table_operand_index >= operand_spans.length {
@@ -1177,7 +1177,7 @@ public machine table_call_address(
                 true -> OptTableAddress { some: false, register: 0u8, byte_offset: 0u32 },
                 _ -> {
                     let loc: TableLoc = operand_locs[span.start];
-                    let valid: bool = loc.is_register && !loc.is_indirect && loc.reg.wire_class == |na|::REG_CLASS_AARCH64_X && loc.byte_size == 8u16
+                    let valid: bool8 = loc.is_register && !loc.is_indirect && loc.reg.wire_class == |na|::REG_CLASS_AARCH64_X && loc.byte_size == 8u16
                         && loc.value_byte_offset == 0u16 && loc.reg.index <= 30u8 && loc.reg.index != 17u8;
                     transition !valid || any_param_scratch(param_locs, dispatch_only, 0u64) || any_indirect_result_scratch(result_locs, dispatch_only, 0u64) {
                         true -> OptTableAddress { some: false, register: 0u8, byte_offset: 0u32 },
@@ -1194,9 +1194,9 @@ public machine table_call_address(
 
     machine any_param_scratch(
         locs: @[TableLoc],
-        dispatch_only: bool,
+        dispatch_only: bool8,
         loc_index: u64
-    ) -> bool
+    ) -> bool8
         requires loc_index <= locs.length
         terminates by locs.length - loc_index {
         transition loc_index < locs.length {
@@ -1212,9 +1212,9 @@ public machine table_call_address(
 
     machine any_indirect_result_scratch(
         locs: @[TableLoc],
-        dispatch_only: bool,
+        dispatch_only: bool8,
         loc_index: u64
-    ) -> bool
+    ) -> bool8
         requires loc_index <= locs.length
         terminates by locs.length - loc_index {
         transition loc_index < locs.length {

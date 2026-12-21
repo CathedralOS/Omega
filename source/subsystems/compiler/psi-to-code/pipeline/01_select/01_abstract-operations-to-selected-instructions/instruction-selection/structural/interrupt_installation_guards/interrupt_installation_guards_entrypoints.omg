@@ -5,12 +5,12 @@ use interrupt_installation_guards_lowering.omg as igl;
 
 public machine interrupt_guards_validate_roster_len(
     arg_count: u64
-) -> bool {
+) -> bool8 {
     |ig|::validate_installation_roster_len(arg_count)
 }
 
 public machine interrupt_guards_status_is_ok(
     status: |igl|::IgStatus
-) -> bool {
+) -> bool8 {
     |igl|::ig_status_is_ok(status)
 }

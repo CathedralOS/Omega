@@ -42,8 +42,8 @@ public data EscapeRange [copy] {
 }
 
 public data StackEscapeSummary [copy] {
-    any_escape: bool;
-    unknown_escape: bool;
+    any_escape: bool8;
+    unknown_escape: bool8;
 }
 
 public data SlotState [copy] {
@@ -53,32 +53,32 @@ public data SlotState [copy] {
 }
 
 public data X86MemMatch [copy] {
-    matched: bool;
+    matched: bool8;
     reg: u8;
     disp: i64;
 }
 
 public data MovRegMatch [copy] {
-    matched: bool;
+    matched: bool8;
     src: u8;
     dst: u8;
 }
 
 public data RegOnlyWriteMatch [copy] {
-    matched: bool;
+    matched: bool8;
     dst: u8;
 }
 
 public data Aarch64SpMemMatch [copy] {
-    matched: bool;
-    is_load: bool;
+    matched: bool8;
+    is_load: bool8;
     rt: u8;
     offset: i64;
 }
 
 public data SpillRowSpec [copy] {
     kind: u8;
-    rewritable: bool;
+    rewritable: bool8;
     reg_a: u8;
     reg_b: u8;
     slot_offset: i32;
@@ -100,8 +100,8 @@ public data SpillRewriteOut [copy] {
 }
 
 public data SpillDataflowResult [copy] {
-    ok: bool;
-    changed: bool;
+    ok: bool8;
+    changed: bool8;
     deleted_count: u64;
     forwarded_count: u64;
 }
@@ -144,7 +144,7 @@ public machine slot_overlaps(
     a: SlotKey,
     other_offset: i64,
     other_size: u8
-) -> bool {
+) -> bool8 {
     let a_start: i64 = a.offset as i64;
     let a_end: i64 = a_start + (a.size as i64);
     let b_start: i64 = other_offset;
@@ -310,7 +310,7 @@ public machine slot_state_has_key(
     st: @SlotState,
     reg: u8,
     key: SlotKey
-) -> bool {
+) -> bool8 {
     transition (reg as u64) < MAX_REGS {
         true -> {
             let bit: u32 = REG_BITS[reg as u64];
@@ -324,7 +324,7 @@ public machine slot_state_eq(
     a: @SlotState,
     b: @SlotState,
     reg_count: u64
-) -> bool
+) -> bool8
     requires reg_count <= MAX_REGS {
     transition a.occupied != b.occupied {
         true -> false,
@@ -336,7 +336,7 @@ public machine slot_state_eq(
         y: @SlotState,
         n: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires n <= MAX_REGS && idx <= n
         terminates by n - idx {
         transition idx < n {
@@ -433,7 +433,7 @@ public machine is_slot_non_escaping(
     esc: StackEscapeSummary,
     ranges: @[EscapeRange],
     key: SlotKey
-) -> bool {
+) -> bool8 {
     transition {
         !esc.any_escape -> true,
         esc.unknown_escape -> false,
@@ -449,7 +449,7 @@ public machine is_slot_non_escaping(
         s: i64,
         e: i64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= rs.length
         terminates by rs.length - idx {
         transition idx < rs.length {
@@ -468,7 +468,7 @@ public machine is_slot_non_escaping(
 machine escape_range_before(
     left_range: EscapeRange,
     right_range: EscapeRange
-) -> bool {
+) -> bool8 {
     left_range.lo < right_range.lo || (left_range.lo == right_range.lo && left_range.hi > right_range.hi)
 }
 
@@ -585,14 +585,14 @@ machine compact_dominated_escape_ranges_loop(
 
 // Mirrors `spill_reload.rs::is_rewritable_row` (#23059).
 public machine is_rewritable_spill_row(
-    has_label: bool,
-    has_relocation: bool,
-    has_foreign_call_fixup: bool,
-    has_image_address_fixup: bool,
-    has_control_provenance: bool,
-    is_external_effect_barrier: bool,
-    matches_foreign_site: bool
-) -> bool {
+    has_label: bool8,
+    has_relocation: bool8,
+    has_foreign_call_fixup: bool8,
+    has_image_address_fixup: bool8,
+    has_control_provenance: bool8,
+    is_external_effect_barrier: bool8,
+    matches_foreign_site: bool8
+) -> bool8 {
     !has_label && !has_relocation && !has_foreign_call_fixup && !has_image_address_fixup && !has_control_provenance && !is_external_effect_barrier
         && !matches_foreign_site
 }
@@ -600,7 +600,7 @@ public machine is_rewritable_spill_row(
 // Mirrors `spill_reload.rs::{step_row_analyze, step_row_rewrite}` external-effect barrier guard (#23059).
 public machine classify_spill_row_with_barrier(
     decoded_kind: u8,
-    is_external_effect_barrier: bool
+    is_external_effect_barrier: bool8
 ) -> u8 {
     match is_external_effect_barrier {
         true -> SR_ROW_BARRIER_OR_SP_WRITE,
@@ -613,7 +613,7 @@ machine escape_range_overlaps_any_loan(
     escaping_loans: @[EscapeRange],
     loan_count: u64,
     loan_index: u64
-) -> bool
+) -> bool8
     requires loan_count <= escaping_loans.length && loan_index <= loan_count
     terminates by loan_count - loan_index {
     match loan_index >= loan_count {
@@ -726,7 +726,7 @@ public machine is_slot_non_escaping_sorted(
     ranges: @[EscapeRange],
     range_count: u64,
     key: SlotKey
-) -> bool
+) -> bool8
     requires range_count <= ranges.length {
     transition {
         !esc.any_escape -> true,
@@ -1107,7 +1107,7 @@ public machine step_spill_row_analyze(
 }
 
 data WorklistPushResult [copy] {
-    ok: bool;
+    ok: bool8;
     q_len: u64;
 }
 
@@ -1119,10 +1119,10 @@ public machine run_spill_reload_dataflow(
     succs: @[u64],
     esc: StackEscapeSummary,
     ranges: @[EscapeRange],
-    in_init: @mutable [bool],
+    in_init: @mutable [bool8],
     in_states: @mutable [SlotState],
     work_queue: @mutable [u64],
-    in_queue: @mutable [bool],
+    in_queue: @mutable [bool8],
     out_rewrites: @mutable [SpillRewriteOut]
 ) -> SpillDataflowResult
     requires
@@ -1160,7 +1160,7 @@ public machine run_spill_reload_dataflow(
                 true -> blocks.length * 64u64 + 64u64,
                 _ -> 67108864u64
             };
-            let conv: bool = fixpoint(arch, reg_count, blocks, rows, succs, esc, ranges, in_init, in_states, work_queue, in_queue, 0u64, 1u64, budget);
+            let conv: bool8 = fixpoint(arch, reg_count, blocks, rows, succs, esc, ranges, in_init, in_states, work_queue, in_queue, 0u64, 1u64, budget);
             transition conv {
                 true -> rewrite_blocks(arch, reg_count, blocks, rows, esc, ranges, @in_init[..], @in_states[..], out_rewrites, 0u64, 0u64, 0u64),
                 _ -> SpillDataflowResult {
@@ -1175,9 +1175,9 @@ public machine run_spill_reload_dataflow(
 
     machine init_arrays(
         n: u64,
-        init_f: @mutable [bool],
+        init_f: @mutable [bool8],
         states: @mutable [SlotState],
-        inq: @mutable [bool],
+        inq: @mutable [bool8],
         idx: u64
     )
         requires n <= init_f.length && n <= states.length && n <= inq.length && idx <= n
@@ -1220,10 +1220,10 @@ public machine run_spill_reload_dataflow(
         s_end: u64,
         nblocks: u64,
         out_st: SlotState,
-        in_init: @mutable [bool],
+        in_init: @mutable [bool8],
         in_states: @mutable [SlotState],
         wq: @mutable [u64],
-        inq: @mutable [bool],
+        inq: @mutable [bool8],
         q_head: u64,
         q_len: u64
     ) -> WorklistPushResult
@@ -1243,7 +1243,7 @@ public machine run_spill_reload_dataflow(
                 let succ: u64 = succs[s_idx];
                 transition succ < nblocks && succ < in_init.length && succ < in_states.length && succ < inq.length {
                     true -> {
-                        let was_init: bool = in_init[succ];
+                        let was_init: bool8 = in_init[succ];
                         let merged: SlotState = match was_init {
                             true -> {
                                 let cur: SlotState = in_states[succ];
@@ -1252,7 +1252,7 @@ public machine run_spill_reload_dataflow(
                             _ -> out_st
                         };
                         let prev_st: SlotState = in_states[succ];
-                        let changed: bool = !was_init || !slot_state_eq(@prev_st, @merged, reg_count);
+                        let changed: bool8 = !was_init || !slot_state_eq(@prev_st, @merged, reg_count);
                         transition changed {
                             true -> {
                                 in_init[succ] = true;
@@ -1307,14 +1307,14 @@ public machine run_spill_reload_dataflow(
         succs: @[u64],
         esc: StackEscapeSummary,
         ranges: @[EscapeRange],
-        in_init: @mutable [bool],
+        in_init: @mutable [bool8],
         in_states: @mutable [SlotState],
         wq: @mutable [u64],
-        inq: @mutable [bool],
+        inq: @mutable [bool8],
         q_head: u64,
         q_len: u64,
         steps: u64
-    ) -> bool
+    ) -> bool8
         requires reg_count <= MAX_REGS &&
         blocks.length <= in_init.length &&
         blocks.length <= in_states.length &&
@@ -1466,7 +1466,7 @@ public machine run_spill_reload_dataflow(
         rows: @[SpillRowSpec],
         esc: StackEscapeSummary,
         ranges: @[EscapeRange],
-        in_init: @[bool],
+        in_init: @[bool8],
         in_states: @[SlotState],
         out_rewrites: @mutable [SpillRewriteOut],
         bidx: u64,
@@ -1547,7 +1547,7 @@ public machine run_spill_reload_dataflow(
 // (`cmovcc r, rsp` and `push rsp`) yet copy `%rsp` into another register or memory.
 public machine x86_64_barrier_escapes_rsp(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     transition {
         bytes.length == 1u64 -> bytes[0u64] == 0x54u8,
         bytes.length == 3u64 -> {
@@ -1571,7 +1571,7 @@ public machine x86_64_barrier_escapes_rsp(
 // and a GPR destination (`Rd != 31`), which escapes an SP-derived address.
 public machine aarch64_word_escapes_sp_extended(
     word: u32
-) -> bool {
+) -> bool8 {
     (word & 0x1fe0_0000u32) == 0x0b20_0000u32 && ((word >> 5u32) & 0x1fu32) == 31u32 && (word & 0x1fu32) != 31u32
 }
 
@@ -1579,7 +1579,7 @@ public machine aarch64_word_escapes_sp_extended(
 // escapes; fails closed (`true`) when `bytes.length` is not a multiple of 4.
 public machine aarch64_row_has_extended_sp_escape(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match (bytes.length % 4u64) != 0u64 {
         true -> true,
         false -> scan_words(bytes, 0u64)
@@ -1588,7 +1588,7 @@ public machine aarch64_row_has_extended_sp_escape(
     machine scan_words(
         buf: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= buf.length
         terminates by buf.length - offset {
         transition buf.length >= 4u64 && offset <= buf.length - 4u64 {

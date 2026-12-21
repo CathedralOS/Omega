@@ -13,7 +13,7 @@ public machine run_installation_inputs_test<const Test: InstallationInputsTestFn
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

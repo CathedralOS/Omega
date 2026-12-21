@@ -13,7 +13,7 @@ public machine run_layout_validation_test<const Test: LayoutValidationTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

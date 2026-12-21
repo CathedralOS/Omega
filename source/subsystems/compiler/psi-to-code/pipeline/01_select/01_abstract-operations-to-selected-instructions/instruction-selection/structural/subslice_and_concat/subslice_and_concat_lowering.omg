@@ -38,7 +38,7 @@ public data ScConstraintKeys [copy] {
     extend_integer_word: u32;
     store: u32;
     copy_bytes: u32;
-    has_copy_bytes: bool;
+    has_copy_bytes: bool8;
 }
 
 public data ScEmittedInst [copy] {
@@ -80,7 +80,7 @@ public data ScPlacePointer [copy] {
 public data ScByteViewEntry [copy] {
     place: u64;
     source: u64;
-    has_root: bool;
+    has_root: bool8;
     root: u64;
     backing_pointer: u32;
     byte_offset: u32;
@@ -189,7 +189,7 @@ machine has_pointer_loop(
     len: u64,
     idx: u64,
     place: u64
-) -> bool
+) -> bool8
     requires len <= ptrs.length && idx <= len
     terminates by len - idx {
     transition idx >= len {
@@ -205,7 +205,7 @@ machine has_pointer_loop(
 }
 
 data FindByteViewResult [copy] {
-    found: bool;
+    found: bool8;
     entry: ScByteViewEntry;
 }
 
@@ -243,7 +243,7 @@ machine find_byte_view_loop(
 }
 
 data FindElemViewResult [copy] {
-    found: bool;
+    found: bool8;
     entry: ScElementViewEntry;
 }
 
@@ -459,20 +459,20 @@ public data SubsliceLoweringSpec [copy] {
     operation: u64;
     result_place: u64;
     source_place: u64;
-    has_own_root: bool;
+    has_own_root: bool8;
     own_root: u64;
-    is_element_view: bool;
-    source_matches_kind: bool;
-    same_element_type: bool;
-    has_view_access: bool;
-    projected_quals_ok: bool;
-    has_scalar_result: bool;
-    has_quals_or_claims: bool;
-    indices_are_u64: bool;
+    is_element_view: bool8;
+    source_matches_kind: bool8;
+    same_element_type: bool8;
+    has_view_access: bool8;
+    projected_quals_ok: bool8;
+    has_scalar_result: bool8;
+    has_quals_or_claims: bool8;
+    indices_are_u64: bool8;
     elem_bytes: u64;
     elem_align: u64;
-    source_path_is_empty: bool;
-    requires_descriptor: bool;
+    source_path_is_empty: bool8;
+    requires_descriptor: bool8;
     source_backing_vreg: u32;
     start_vreg: u32;
     end_vreg: u32;
@@ -499,8 +499,8 @@ public machine emit_subslice_create(
             transition spec.is_element_view && !spec.has_view_access {
                 true -> SC_ERR_CUSTODY,
                 false -> {
-                    let dup_ptr: bool = has_pointer_loop(ptrs, plen, 0u64, spec.result_place);
-                    let dup_view: bool = match spec.is_element_view {
+                    let dup_ptr: bool8 = has_pointer_loop(ptrs, plen, 0u64, spec.result_place);
+                    let dup_view: bool8 = match spec.is_element_view {
                         true -> find_elem_view_loop(elem_views, evlen, 0u64, spec.result_place).found,
                         false -> find_byte_view_loop(byte_views, bvlen, 0u64, spec.result_place).found
                     };
@@ -536,7 +536,7 @@ public machine emit_subslice_create(
                                 }
                             }
                     };
-                    let has_parent: bool = match spec.is_element_view {
+                    let has_parent: bool8 = match spec.is_element_view {
                         true -> parent_ev.found,
                         false -> parent_bv.found
                     };
@@ -642,7 +642,7 @@ public machine emit_subslice_create(
                                             transition sub_st != SC_OK {
                                                 true -> sub_st,
                                                 false -> {
-                                                    let reg_ok: bool = match spec.is_element_view {
+                                                    let reg_ok: bool8 = match spec.is_element_view {
                                                         true -> evlen < elem_views.length,
                                                         false -> bvlen < byte_views.length
                                                     };
@@ -705,8 +705,8 @@ machine register_subslice_view(
     elem_views: @mutable [ScElementViewEntry],
     spec: SubsliceLoweringSpec,
     element_stride: u32,
-    reuses_parent: bool,
-    parent_has_root: bool,
+    reuses_parent: bool8,
+    parent_has_root: bool8,
     parent_root: u64,
     backing: u32,
     byte_offset: u32,
@@ -737,7 +737,7 @@ machine register_subslice_view(
             transition idx >= byte_views.length {
                 true -> SC_ERR_CAPACITY,
                 false -> {
-                    let has_r: bool = match reuses_parent {
+                    let has_r: bool8 = match reuses_parent {
                         true -> parent_has_root,
                         false -> spec.has_own_root
                     };
@@ -830,12 +830,12 @@ machine materialize_subslice_descriptor(
 // ============================================================================
 public data ConcatOperandSpec [copy] {
     place: u64;
-    is_whole: bool;
-    path_is_empty: bool;
-    is_bounded_owned: bool;
+    is_whole: bool8;
+    path_is_empty: bool8;
+    is_bounded_owned: bool8;
     geometry_offset: u32;
     field_offset: u32;
-    length_is_u64: bool;
+    length_is_u64: bool8;
     length_vreg: u32;
     length_value: u64;
     field_payload_vreg: u32;
@@ -1009,7 +1009,7 @@ machine emit_concat_copy(
 public data ByteConcatLoweringSpec [copy] {
     operation: u64;
     result_place: u64;
-    capacity_valid: bool;
+    capacity_valid: bool8;
     capacity: u32;
     capacity_obligation: u64;
     accepted_fact: u64;
@@ -1034,7 +1034,7 @@ public machine emit_byte_concatenation_establish(
     transition plen > ptrs.length || slen > slots.length {
         true -> SC_ERR_CAPACITY,
         false -> {
-            let dup: bool = has_pointer_loop(ptrs, plen, 0u64, spec.result_place);
+            let dup: bool8 = has_pointer_loop(ptrs, plen, 0u64, spec.result_place);
             let plan: |sc|::ByteConcatEstablishPlan = |sc|::plan_byte_concatenation_establish(
                 spec.capacity_valid,
                 spec.capacity as u64,

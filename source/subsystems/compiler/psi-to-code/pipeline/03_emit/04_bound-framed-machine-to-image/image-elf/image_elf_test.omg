@@ -42,7 +42,7 @@ public trait ElfImageTests {
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -1468,7 +1468,7 @@ public machine test_unbounded_slice_dynamic_hashes(
         cur: u32,
         target: u32,
         steps: u64
-    ) -> bool
+    ) -> bool8
         requires chains.length == 49u64
         terminates by steps {
         transition {
@@ -1490,7 +1490,7 @@ public machine test_unbounded_slice_dynamic_hashes(
         buckets: @[u32],
         chains: @[u32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires pool.length == 384u64 && spans.length == 48u64 && buckets.length == 48u64 && chains.length == 49u64 && i <= 48u64
         terminates by 48u64 - i {
         transition i < 48u64 {

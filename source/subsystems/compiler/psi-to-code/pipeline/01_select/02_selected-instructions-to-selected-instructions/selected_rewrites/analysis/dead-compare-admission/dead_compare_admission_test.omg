@@ -13,7 +13,7 @@ public machine run_dead_compare_admission_test<const Test: DeadCompareAdmissionT
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

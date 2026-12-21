@@ -15,7 +15,7 @@ public machine run_address_mode_fold_test<const Test: AddressModeFoldTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -153,7 +153,7 @@ machine indexed_access(
     reg: u32,
     width: u8,
     scale: u8,
-    store: bool
+    store: bool8
 ) -> |cb|::Instruction {
     |cb|::Instruction {
         id: id,
@@ -204,7 +204,7 @@ machine index_uses(
 
 machine fold_fixture(
     rows: @[|cb|::Instruction],
-    return_first_index: bool,
+    return_first_index: bool8,
     out: @mutable [|cb|::Instruction]
 ) -> |cb|::Result {
     let entry: |cb|::RegisterFacts = |cb|::RegisterFacts { multi_def: false, uses: 0u64 };
@@ -354,7 +354,7 @@ public machine test_x86_memory_alu_compare_and_add_folds()
         has_cmp_mem_i64_imm: true,
         has_add_mem_i64: true
     };
-    let multi_def: [bool; 12] = [
+    let multi_def: [bool8; 12] = [
         false,
         false,
         false,
@@ -521,7 +521,7 @@ public machine test_x86_memory_alu_compare_and_add_folds()
         }
     ];
     // Negative twin: undersized `removed` slice fails closed without mutating `insts`.
-    mutable short_removed: [bool; 6] = [false, false, false, false, false, false];
+    mutable short_removed: [bool8; 6] = [false, false, false, false, false, false];
     let bad_summary: |xma|::X86MemAluFoldSummary = |xma|::fold_x86_memory_alu_block(
         @mutable insts[..],
         @mutable short_removed[..],
@@ -534,7 +534,7 @@ public machine test_x86_memory_alu_compare_and_add_folds()
     require_true(!bad_summary.ok && bad_summary.folded_count == 0u32);
     require_true(insts[1u64].kind == |xma|::INST_COMPARE_I64 && insts[3u64].kind == |xma|::INST_COMPARE_I64_IMM && insts[6u64].kind == |xma|::INST_ADD_I64);
 
-    mutable removed: [bool; 7] = [false, false, false, false, false, false, false];
+    mutable removed: [bool8; 7] = [false, false, false, false, false, false, false];
     let summary: |xma|::X86MemAluFoldSummary = |xma|::fold_x86_memory_alu_block(
         @mutable insts[..],
         @mutable removed[..],
@@ -561,7 +561,7 @@ public machine test_x86_memory_alu_hazard_and_flag_guards()
         has_cmp_mem_i64_imm: true,
         has_add_mem_i64: true
     };
-    let multi_def: [bool; 12] = [
+    let multi_def: [bool8; 12] = [
         false,
         false,
         false,
@@ -743,7 +743,7 @@ public machine test_x86_memory_alu_hazard_and_flag_guards()
             defines_operand_2: true
         }
     ];
-    mutable removed: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable removed: [bool8; 8] = [false, false, false, false, false, false, false, false];
     let summary: |xma|::X86MemAluFoldSummary = |xma|::fold_x86_memory_alu_block(
         @mutable insts[..],
         @mutable removed[..],
@@ -820,7 +820,7 @@ public machine test_address_mode_and_x86_alu_fail_closed_guards()
         has_cmp_mem_i64_imm: true,
         has_add_mem_i64: true
     };
-    let multi_def: [bool; 8] = [false, false, false, false, false, false, false, false];
+    let multi_def: [bool8; 8] = [false, false, false, false, false, false, false, false];
     let use_counts: [u8; 8] = [0u8, 2u8, 1u8, 1u8, 1u8, 0u8, 0u8, 0u8];
     mutable insts: [|xma|::X86MemAluInst; 5] = [
         // 0..1: Load64 with defines_operand_1 = false (corrupt role) -> must NOT fold into CompareI64.
@@ -926,7 +926,7 @@ public machine test_address_mode_and_x86_alu_fail_closed_guards()
             defines_operand_2: false
         }
     ];
-    mutable removed: [bool; 5] = [false, false, false, false, false];
+    mutable removed: [bool8; 5] = [false, false, false, false, false];
     let summary: |xma|::X86MemAluFoldSummary = |xma|::fold_x86_memory_alu_block(
         @mutable insts[..],
         @mutable removed[..],
@@ -953,7 +953,7 @@ public machine test_x86_memory_alu_settlement_spill_and_cross_block_flag_guards(
         has_add_mem_i64: true
     };
     let use_counts: [u8; 4] = [0u8, 1u8, 1u8, 0u8];
-    let multi_def: [bool; 4] = [false, false, false, false];
+    let multi_def: [bool8; 4] = [false, false, false, false];
     let empty_spills: [u32; 0] = [];
     let spill_v2: [u32; 1] = [2u32];
 
@@ -1002,7 +1002,7 @@ public machine test_x86_memory_alu_settlement_spill_and_cross_block_flag_guards(
 
     // 1. Positive twin: unsettled, unspilled, and `flags_dead_into_successors = true` folds.
     mutable insts_pos: [|xma|::X86MemAluInst; 2] = template;
-    mutable rem_pos: [bool; 2];
+    mutable rem_pos: [bool8; 2];
     let pos: |xma|::X86MemAluFoldSummary = |xma|::fold_x86_memory_alu_block_guarded(
         @mutable insts_pos[..],
         @mutable rem_pos[..],
@@ -1020,7 +1020,7 @@ public machine test_x86_memory_alu_settlement_spill_and_cross_block_flag_guards(
 
     // 2. Negative twin: successor reads flags on entry (`flags_dead_into_successors = false`).
     mutable insts_live_flags: [|xma|::X86MemAluInst; 2] = template;
-    mutable rem_flags: [bool; 2];
+    mutable rem_flags: [bool8; 2];
     let neg_flags: |xma|::X86MemAluFoldSummary = |xma|::fold_x86_memory_alu_block_guarded(
         @mutable insts_live_flags[..],
         @mutable rem_flags[..],
@@ -1037,7 +1037,7 @@ public machine test_x86_memory_alu_settlement_spill_and_cross_block_flag_guards(
 
     // 3. Negative twin: loaded vreg 2 is referenced by a spill slot/address.
     mutable insts_spill: [|xma|::X86MemAluInst; 2] = template;
-    mutable rem_spill: [bool; 2];
+    mutable rem_spill: [bool8; 2];
     let neg_spill: |xma|::X86MemAluFoldSummary = |xma|::fold_x86_memory_alu_block_guarded(
         @mutable insts_spill[..],
         @mutable rem_spill[..],
@@ -1054,7 +1054,7 @@ public machine test_x86_memory_alu_settlement_spill_and_cross_block_flag_guards(
 
     // 4. Negative twin: settled block skips all memory-ALU folds.
     mutable insts_settled: [|xma|::X86MemAluInst; 2] = template;
-    mutable rem_settled: [bool; 2];
+    mutable rem_settled: [bool8; 2];
     let neg_settled: |xma|::X86MemAluFoldSummary = |xma|::fold_x86_memory_alu_block_guarded(
         @mutable insts_settled[..],
         @mutable rem_settled[..],
@@ -1099,9 +1099,9 @@ public machine test_wired_all_address_mode_fold_entrypoints()
     require_true(cb_res.groups == 0u64 && cb_res.length == 0u64);
 
     mutable no_xinsts: [|xma|::X86MemAluInst; 0] = [];
-    mutable no_rem: [bool; 0] = [];
+    mutable no_rem: [bool8; 0] = [];
     let no_uc: [u8; 0] = [];
-    let no_md: [bool; 0] = [];
+    let no_md: [bool8; 0] = [];
     mutable caps: |xma|::X86MemAluCapabilities;
     let x_res: |xma|::X86MemAluFoldSummary = |xma|::fold_x86_memory_alu_block(
         @mutable no_xinsts[..],

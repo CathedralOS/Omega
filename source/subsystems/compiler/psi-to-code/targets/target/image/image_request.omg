@@ -19,7 +19,7 @@ public const IMAGE_META_ERR_INVALID_REQUEST: u8 = 4u8;
 
 public data ImageMetadataSettlement [copy] {
     error: u8;
-    adopted_authored_identifier: bool;
+    adopted_authored_identifier: bool8;
 }
 
 // Validates agreement between an image emission request and application metadata,
@@ -28,12 +28,12 @@ public data ImageMetadataSettlement [copy] {
 public machine settle_application_metadata(
     request_kind: u8,
     requested_subsystem: u16,
-    has_requested_code_sig: bool,
+    has_requested_code_sig: bool8,
     requested_code_sig: @[u8],
     target: |tp|::NativeTarget,
     intent: u8,
     subsystem: u16,
-    has_authored_id: bool,
+    has_authored_id: bool8,
     authored_id: @[u8]
 ) -> ImageMetadataSettlement {
     transition request_kind < IMAGE_REQ_DIRECT || request_kind > IMAGE_REQ_WASM_COMPONENT || intent > |tp|::INTENT_GUI {
@@ -56,8 +56,8 @@ public machine settle_application_metadata(
                                         adopted_authored_identifier: false
                                     },
                                 _ -> {
-                                    let adopted: bool = has_authored_id && !has_requested_code_sig;
-                                    let has_final_sig: bool = has_requested_code_sig || adopted;
+                                    let adopted: bool8 = has_authored_id && !has_requested_code_sig;
+                                    let has_final_sig: bool8 = has_requested_code_sig || adopted;
                                     check_macos_gui(target, intent, has_final_sig, adopted)
                                 }
                             }
@@ -72,8 +72,8 @@ public machine settle_application_metadata(
     machine check_macos_gui(
         target: |tp|::NativeTarget,
         intent: u8,
-        has_sig: bool,
-        adopted: bool
+        has_sig: bool8,
+        adopted: bool8
     ) -> ImageMetadataSettlement {
         transition target.object_format == |tp|::FMT_MACHO && intent == |tp|::INTENT_GUI && !has_sig {
             true -> ImageMetadataSettlement {

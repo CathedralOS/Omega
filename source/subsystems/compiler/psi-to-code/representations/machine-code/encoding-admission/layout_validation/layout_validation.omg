@@ -25,7 +25,7 @@ public data BlockGraphNode [copy] {
 }
 
 public data DeltaResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: i64;
 }
 
@@ -90,7 +90,7 @@ machine find_block_pos(
 machine block_ids_strictly_increasing(
     nodes: @[BlockGraphNode],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= nodes.length
     terminates by nodes.length - idx {
     match idx < nodes.length {
@@ -107,7 +107,7 @@ machine has_duplicate_block_id_inner(
     nodes: @[BlockGraphNode],
     target_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= nodes.length
     terminates by nodes.length - idx {
     match idx >= nodes.length {
@@ -123,7 +123,7 @@ machine has_duplicate_block_id_inner(
 machine has_duplicate_block_ids_slow(
     nodes: @[BlockGraphNode],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= nodes.length
     terminates by nodes.length - idx {
     match idx >= nodes.length {
@@ -138,7 +138,7 @@ machine has_duplicate_block_ids_slow(
 
 machine has_duplicate_block_ids(
     nodes: @[BlockGraphNode]
-) -> bool {
+) -> bool8 {
     match nodes.length <= 1u64 {
         true -> false,
         false ->
@@ -252,7 +252,7 @@ machine wire_fallthrough_loop(
     idx: u64,
     following: @mutable [u64],
     preceding: @mutable [u64]
-) -> bool
+) -> bool8
     requires idx <= nodes.length
     terminates by nodes.length - idx {
     match idx >= nodes.length {
@@ -283,25 +283,25 @@ machine wire_fallthrough_loop(
 
 machine is_valid_policy(
     policy: u64
-) -> bool {
+) -> bool8 {
     policy == POLICY_SINGLE_ENTRY_BLOCK_V1 || policy == POLICY_MULTI_BLOCK_V1
 }
 
 machine is_valid_term_kind(
     term_kind: u64
-) -> bool {
+) -> bool8 {
     term_kind == TERM_RETURN || term_kind == TERM_STOP || term_kind == TERM_JUMP || term_kind == TERM_CONDITIONAL
 }
 
 data CountEdgesResult [copy] {
-    ok: bool;
-    has_jump: bool;
+    ok: bool8;
+    has_jump: bool8;
 }
 
 machine count_edges_loop(
     nodes: @[BlockGraphNode],
     idx: u64,
-    has_jump: bool,
+    has_jump: bool8,
     in_degree: @mutable [u64],
     jump_target: @mutable [u64]
 ) -> CountEdgesResult
@@ -374,7 +374,7 @@ machine walk_initial_chain(
     chain_head: @mutable [u64],
     chain_tail: @mutable [u64],
     visited: @mutable [u8]
-) -> bool
+) -> bool8
     terminates by steps {
     match steps == 0u64 {
         true -> false,
@@ -407,7 +407,7 @@ machine init_chains_loop(
     chain_head: @mutable [u64],
     chain_tail: @mutable [u64],
     visited: @mutable [u8]
-) -> bool
+) -> bool8
     requires root <= count
     terminates by count - root {
     match root >= count {
@@ -435,7 +435,7 @@ machine try_link_jump(
     chain_head: @mutable [u64],
     chain_tail: @mutable [u64]
 ) {
-    let skip: bool = get_u64(following, source) != NONE_POS || dest == entry_pos || dest == source || get_u64(preceding, dest) != NONE_POS || get_u64(
+    let skip: bool8 = get_u64(following, source) != NONE_POS || dest == entry_pos || dest == source || get_u64(preceding, dest) != NONE_POS || get_u64(
         chain_head,
         source
     ) == dest;
@@ -472,7 +472,7 @@ machine link_jumps_pass(
             let dest: u64 = get_u64(jump_target, source);
             match dest != NONE_POS {
                 true -> {
-                    let eligible: bool = match pass_kind == 0u64 {
+                    let eligible: bool8 = match pass_kind == 0u64 {
                         true -> get_u64(in_degree, dest) == 1u64,
                         false ->
                             match pass_kind == 1u64 {
@@ -495,7 +495,7 @@ machine link_jumps_pass(
 }
 
 data EmitChainResult [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 
@@ -616,7 +616,7 @@ public machine derive_block_order(
                             match entry_pos == NONE_POS || entry_pos >= count {
                                 true -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 },
                                 false -> {
-                                    let single_bad: bool = policy == POLICY_SINGLE_ENTRY_BLOCK_V1 && (count != 1u64 || nodes[entry_pos].term_kind != TERM_RETURN);
+                                    let single_bad: bool8 = policy == POLICY_SINGLE_ENTRY_BLOCK_V1 && (count != 1u64 || nodes[entry_pos].term_kind != TERM_RETURN);
                                     match single_bad {
                                         true -> OrderResult { status: ERR_UNSUPPORTED_SHAPE, count: 0u64 },
                                         false -> {

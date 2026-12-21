@@ -15,7 +15,7 @@ public machine run_structural_references_and_descriptors_test<const Test: Struct
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

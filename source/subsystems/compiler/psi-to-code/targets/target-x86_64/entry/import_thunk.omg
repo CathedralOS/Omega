@@ -11,7 +11,7 @@ public const THUNK_ERR_NOT_ZERO_PLACEHOLDER: u8 = 1u8;
 public const THUNK_ERR_DISP32_OUT_OF_RANGE: u8 = 2u8;
 
 public data OptI32 [copy] {
-    some: bool;
+    some: bool8;
     value: i32;
 }
 

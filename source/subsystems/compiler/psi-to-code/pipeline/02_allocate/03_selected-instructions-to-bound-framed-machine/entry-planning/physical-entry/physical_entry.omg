@@ -10,7 +10,7 @@ use physical_entry_plan.omg as pe;
 
 public machine physical_entry_is_power_of_two(
     v: u64
-) -> bool {
+) -> bool8 {
     |sw|::is_power_of_two(v)
 }
 

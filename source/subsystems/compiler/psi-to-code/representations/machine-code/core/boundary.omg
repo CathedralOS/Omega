@@ -50,7 +50,7 @@ public data ProviderExecutionRecord [copy] {
 }
 
 public data OptProviderExecutionRecord [copy] {
-    found: bool;
+    found: bool8;
     value: ProviderExecutionRecord;
 }
 
@@ -71,7 +71,7 @@ public data CompletionProviderCustodyBinding [copy] {
 }
 
 public data CustodyDeriveResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -86,7 +86,7 @@ public data PhysicalFunctionCpuOrigins [copy] {
 public data PhysicalBoundarySettlementFunction [copy] {
     machine: u64;
 
-    rows_ok: bool;
+    rows_ok: bool8;
     rows: |lay|::SliceRange;
 }
 
@@ -153,7 +153,7 @@ public machine derive_completion_provider_custody(
             match receipts.length > out_bindings.length {
                 true -> CustodyDeriveResult { ok: false, count: 0u64 },
                 _ -> {
-                    let use_binary_search: bool = match receipts.length > 1u64 && sources.length > 8u64 {
+                    let use_binary_search: bool8 = match receipts.length > 1u64 && sources.length > 8u64 {
                         true -> sources_sorted_by_claim(sources, 1u64),
                         _ -> false
                     };
@@ -165,7 +165,7 @@ public machine derive_completion_provider_custody(
     machine sources_sorted_by_claim(
         sources: @[CompletionClaimSourceView],
         source_index: u64
-    ) -> bool
+    ) -> bool8
         requires sources.length >= 1u64 && source_index >= 1u64 && source_index <= sources.length
         terminates by sources.length - source_index {
         transition source_index < sources.length {
@@ -183,7 +183,7 @@ public machine derive_completion_provider_custody(
         sources: @[CompletionClaimSourceView],
         receipts: @[CompletionReceiptView],
         out_bindings: @mutable [CompletionProviderCustodyBinding],
-        use_binary_search: bool,
+        use_binary_search: bool8,
         receipt_index: u64
     ) -> CustodyDeriveResult
         requires receipt_index <= receipts.length
@@ -264,7 +264,7 @@ public machine derive_completion_provider_custody(
 
 public machine boundary_result_is_unit(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == BOUNDARY_RES_UNIT
 }
 
@@ -279,7 +279,7 @@ public machine cpu_origins_find_unique_function(
         functions: @[PhysicalFunctionCpuOrigins],
         machine: u64,
         i: u64,
-        found_one: bool,
+        found_one: bool8,
         found_idx: u64
     ) -> |lay|::OptIndex
         requires i <= functions.length
@@ -310,7 +310,7 @@ public machine boundary_settlements_find_unique_function(
         functions: @[PhysicalBoundarySettlementFunction],
         machine: u64,
         i: u64,
-        found_one: bool,
+        found_one: bool8,
         found_idx: u64
     ) -> |cl|::UniqueFunctionResult
         requires i <= functions.length
@@ -337,7 +337,7 @@ public machine boundary_settlements_find_unique_function(
 // Mirrors `ImageAddressOrigins::indexes`.
 public machine image_address_origins_indexes(
     ref_kind: u8
-) -> bool {
+) -> bool8 {
     ref_kind == IMG_REF_MACHINE_DESCRIPTOR || ref_kind == IMG_REF_NATIVE_CODE_LAYOUT
 }
 
@@ -375,7 +375,7 @@ machine origin_key_cmp(
 public machine image_address_origins_require(
     rows: @[ImageAddressOrigin],
     key: @PlacedImageAddressLookup,
-    check_result: bool,
+    check_result: bool8,
     expected_result: u8
 ) -> u8 {
     let hit: |lay|::OptIndex = bsearch(rows, key, 0u64, rows.length);

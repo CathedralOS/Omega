@@ -49,7 +49,7 @@ public machine run_stage04_emit_wiring_test<const Test: Stage04EmitWiringTestFn>
 }
 
 machine require_ok(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {

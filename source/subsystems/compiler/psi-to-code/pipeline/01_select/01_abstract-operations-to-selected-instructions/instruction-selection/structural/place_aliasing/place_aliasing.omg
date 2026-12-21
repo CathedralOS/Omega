@@ -25,23 +25,23 @@ public const NONE_BLOCK: u32 = 4294967295u32;
 
 public data AliasInstSummary [copy] {
     operation_id: u32;
-    is_full_store_to_dest: bool;
-    is_streaming_store: bool;
+    is_full_store_to_dest: bool8;
+    is_streaming_store: bool8;
     store_source_place: u32;
-    store_alignment_ok: bool;
-    store_source_alias_ok: bool;
-    mentions_target_place: bool;
-    may_mutate_memory: bool;
-    is_safe_owned_call_for_target: bool;
+    store_alignment_ok: bool8;
+    store_source_alias_ok: bool8;
+    mentions_target_place: bool8;
+    may_mutate_memory: bool8;
+    is_safe_owned_call_for_target: bool8;
 }
 
 public data StraightLineBlockSummary [copy] {
     inst_start: u32;
     inst_count: u32;
     pred_count: u32;
-    is_entry_block: bool;
-    has_structural_params: bool;
-    has_plain_jump: bool;
+    is_entry_block: bool8;
+    has_structural_params: bool8;
+    has_plain_jump: bool8;
     jump_target_block: u32;
 }
 
@@ -68,24 +68,24 @@ public data ReturnHopEvent [copy] {
     operation_id: u32;
     block_index: u32;
     mentions_place_id: u32;
-    is_deferred_store: bool;
+    is_deferred_store: bool8;
     deferred_dest_place: u32;
 }
 
 public data PackedGprLocation [copy] {
-    is_gpr: bool;
+    is_gpr: bool8;
     byte_offset: u32;
     byte_size: u32;
 }
 
 data BlockScanStep [copy] {
-    stopped: bool;
+    stopped: bool8;
     result: DeferredLocalWalkResult;
 }
 
 data HopLookup [copy] {
-    sole_use_ok: bool;
-    has_next_hop: bool;
+    sole_use_ok: bool8;
+    has_next_hop: bool8;
     next_producer_op: u32;
     next_store_op: u32;
     next_place_id: u32;
@@ -100,7 +100,7 @@ public machine scan_straight_line_deferred_local(
     instructions: @[AliasInstSummary],
     start_block_index: u32,
     start_inst_offset: u32,
-    deferred_eligible: bool,
+    deferred_eligible: bool8,
     visited_stamp: @mutable [u32],
     walk_stamp: u32
 ) -> DeferredLocalWalkResult
@@ -115,8 +115,8 @@ public machine scan_straight_line_deferred_local(
         instructions: @[AliasInstSummary],
         current_block: u32,
         inst_offset: u32,
-        deferred_eligible: bool,
-        crossed_jump: bool,
+        deferred_eligible: bool8,
+        crossed_jump: bool8,
         visited_stamp: @mutable [u32],
         walk_stamp: u32,
         remaining_blocks: u64
@@ -180,7 +180,7 @@ public machine scan_straight_line_deferred_local(
                                                             },
                                                             false -> {}
                                                         };
-                                                        let already_seen: bool = visited_stamp[next_pos] == walk_stamp;
+                                                        let already_seen: bool8 = visited_stamp[next_pos] == walk_stamp;
                                                         match already_seen {
                                                             true ->
                                                                 DeferredLocalWalkResult {
@@ -221,7 +221,7 @@ public machine scan_straight_line_deferred_local(
         instructions: @[AliasInstSummary],
         inst_index: u64,
         inst_end: u64,
-        deferred_eligible: bool
+        deferred_eligible: bool8
     ) -> BlockScanStep
         requires inst_index <= inst_end && inst_end <= instructions.length
         terminates by inst_end - inst_index {
@@ -239,7 +239,7 @@ public machine scan_straight_line_deferred_local(
                 let row: AliasInstSummary = instructions[inst_index];
                 match row.is_full_store_to_dest {
                     true -> {
-                        let can_defer: bool = !row.is_streaming_store && deferred_eligible && row.store_alignment_ok && row.store_source_alias_ok;
+                        let can_defer: bool8 = !row.is_streaming_store && deferred_eligible && row.store_alignment_ok && row.store_source_alias_ok;
                         BlockScanStep {
                             stopped: true,
                             result: match can_defer {
@@ -281,7 +281,7 @@ public machine scan_straight_line_deferred_local(
         block_start: u64,
         block_len: u64,
         offset_u64: u64,
-        deferred_eligible: bool
+        deferred_eligible: bool8
     ) -> BlockScanStep {
         transition block_start <= instructions.length {
             false ->
@@ -330,9 +330,9 @@ public machine scan_straight_line_deferred_local(
 public machine check_same_block_leaf_copy_alias(
     block_instructions: @[AliasInstSummary],
     def_inst_index: u64,
-    terminator_mentions_target: bool,
-    escapes_to_other_block: bool
-) -> bool
+    terminator_mentions_target: bool8,
+    escapes_to_other_block: bool8
+) -> bool8
     requires def_inst_index < block_instructions.length {
     match terminator_mentions_target {
         true -> false,
@@ -342,16 +342,16 @@ public machine check_same_block_leaf_copy_alias(
                 false -> false,
                 true -> {
                     let last_use_index: u64 = last_use_plus_one - 1u64;
-                    let has_intervening_mutation: bool = any_mutation_in_range(block_instructions, def_inst_index + 1u64, last_use_index);
+                    let has_intervening_mutation: bool8 = any_mutation_in_range(block_instructions, def_inst_index + 1u64, last_use_index);
                     match has_intervening_mutation {
                         true -> false,
                         false -> {
                             let last_row: AliasInstSummary = block_instructions[last_use_index];
-                            let last_use_safe: bool = !last_row.may_mutate_memory || last_row.is_safe_owned_call_for_target;
+                            let last_use_safe: bool8 = !last_row.may_mutate_memory || last_row.is_safe_owned_call_for_target;
                             match last_use_safe {
                                 false -> false,
                                 true -> {
-                                    let has_prior_mention: bool = any_mention_in_range(block_instructions, 0u64, def_inst_index);
+                                    let has_prior_mention: bool8 = any_mention_in_range(block_instructions, 0u64, def_inst_index);
                                     !has_prior_mention && !escapes_to_other_block
                                 }
                             }
@@ -387,7 +387,7 @@ public machine check_same_block_leaf_copy_alias(
         insts: @[AliasInstSummary],
         scan_index: u64,
         end_index: u64
-    ) -> bool
+    ) -> bool8
         requires scan_index <= end_index && end_index <= insts.length
         terminates by end_index - scan_index {
         transition scan_index < end_index {
@@ -406,7 +406,7 @@ public machine check_same_block_leaf_copy_alias(
         insts: @[AliasInstSummary],
         scan_index: u64,
         end_index: u64
-    ) -> bool
+    ) -> bool8
         requires scan_index <= end_index && end_index <= insts.length
         terminates by end_index - scan_index {
         transition scan_index < end_index {
@@ -433,7 +433,7 @@ public machine trace_exclusive_indirect_return_chain(
     initial_place_id: u32,
     return_producer_op: u32,
     return_place_id: u32
-) -> bool {
+) -> bool8 {
     step_hop(events, deferred_hops, owner_block_index, initial_producer_op, initial_producer_op, initial_place_id, return_producer_op, return_place_id, 5u64)
 
     machine find_deferred_hop(
@@ -543,7 +543,7 @@ public machine trace_exclusive_indirect_return_chain(
         return_producer_op: u32,
         return_place_id: u32,
         remaining_hops: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining_hops {
         transition remaining_hops > 0u64 {
             false -> false,
@@ -594,7 +594,7 @@ public machine check_packed_gpr_return_placement(
     result_bytes: u32,
     placement_shape_bytes: u32,
     locations: @[PackedGprLocation]
-) -> bool {
+) -> bool8 {
     match placement_shape_bytes != result_bytes {
         true -> false,
         false ->
@@ -647,7 +647,7 @@ public data MentionRange [copy] {
 machine entries_sorted_by_place_id_step(
     entries: @[PlaceMentionEntry],
     idx: u64
-) -> bool
+) -> bool8
     requires 1u64 <= idx && idx <= entries.length
     terminates by entries.length - idx {
     transition idx < entries.length {
@@ -662,7 +662,7 @@ machine entries_sorted_by_place_id_step(
 
 machine entries_sorted_by_place_id(
     entries: @[PlaceMentionEntry]
-) -> bool {
+) -> bool8 {
     match entries.length <= 1u64 {
         true -> true,
         false -> entries_sorted_by_place_id_step(entries, 1u64)
@@ -769,11 +769,11 @@ public machine place_escapes_same_block_window(
     target_place: u32,
     owner_block_index: u32,
     def_inst_index: u32
-) -> bool {
+) -> bool8 {
     match !entries_sorted_by_place_id(entries) {
         true -> true,
         false -> {
-            let opaque_blocks: bool = scan_opaque_sites(opaque_sites, owner_block_index, def_inst_index, 0u64);
+            let opaque_blocks: bool8 = scan_opaque_sites(opaque_sites, owner_block_index, def_inst_index, 0u64);
             match opaque_blocks {
                 true -> true,
                 false -> {
@@ -792,7 +792,7 @@ public machine place_escapes_same_block_window(
         owner_block_index: u32,
         def_inst_index: u32,
         site_index: u64
-    ) -> bool
+    ) -> bool8
         requires site_index <= opaque_sites.length
         terminates by opaque_sites.length - site_index {
         transition site_index < opaque_sites.length {
@@ -813,7 +813,7 @@ public machine place_escapes_same_block_window(
         end_index: u64,
         owner_block_index: u32,
         def_inst_index: u32
-    ) -> bool
+    ) -> bool8
         requires entry_index <= end_index && end_index <= entries.length
         terminates by end_index - entry_index {
         transition entry_index < end_index {

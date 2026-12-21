@@ -16,7 +16,7 @@ public const AVAIL_ERR_CAPACITY: u8 = 7u8;
 public data RegisterViewDesc [copy] {
     id: u16;
     class_id: u16;
-    allocatable: bool;
+    allocatable: bool8;
     units_start: u64;
     units_len: u64;
     write_units_start: u64;
@@ -43,7 +43,7 @@ public data AvailabilityResult [copy] {
 }
 
 public data LookupRange [copy] {
-    found: bool;
+    found: bool8;
     start: u64;
     len: u64;
 }
@@ -52,7 +52,7 @@ public machine binary_search_u16(
     sorted: @[u16],
     len: u64,
     needle: u16
-) -> bool {
+) -> bool8 {
     transition (len == 0u64 || len > sorted.length) {
         true -> false,
         false -> binary_search_u16_loop(sorted, 0u64, len, needle)
@@ -64,7 +64,7 @@ machine binary_search_u16_loop(
     lo: u64,
     span: u64,
     needle: u16
-) -> bool
+) -> bool8
     requires lo <= sorted.length && span <= sorted.length - lo
     terminates by span {
     transition (span > 0u64) {
@@ -135,7 +135,7 @@ machine slice_units_unreserved(
     offset: u64,
     reserved: @[u16],
     reserved_len: u64
-) -> bool
+) -> bool8
     requires offset <= len
     terminates by len - offset {
     transition (start > all_units.length || len > all_units.length - start || reserved_len > reserved.length) {
@@ -160,7 +160,7 @@ public machine is_view_environment_allocatable(
     all_units: @[u16],
     reserved: @[u16],
     reserved_len: u64
-) -> bool {
+) -> bool8 {
     transition (!view.allocatable || reserved_len > reserved.length || !is_non_decreasing_u16(reserved, reserved_len)) {
         true -> false,
         false -> {
@@ -175,7 +175,7 @@ public machine is_view_environment_allocatable(
 public machine is_non_decreasing_u16(
     items: @[u16],
     len: u64
-) -> bool {
+) -> bool8 {
     transition (len > items.length) {
         true -> false,
         false -> is_non_decreasing_u16_loop(items, len, 0u64)
@@ -185,7 +185,7 @@ public machine is_non_decreasing_u16(
         items: @[u16],
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= items.length && idx <= len
         terminates by len - idx {
         transition (len < 2u64 || idx >= len - 1u64) {
@@ -204,7 +204,7 @@ machine is_strictly_ascending_u16(
     items: @[u16],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= len
     terminates by len - idx {
     transition (len > items.length) {
@@ -280,7 +280,7 @@ machine is_view_admitted(
     reserved: @[u16],
     reserved_len: u64,
     vid: u16
-) -> bool {
+) -> bool8 {
     transition (policy == POLICY_EXPLICIT_UNCONSTRAINED_VIEW_ALLOWLIST_V1) {
         true -> binary_search_u16(allowlist, allowlist_len, vid),
         false -> {
@@ -345,7 +345,7 @@ machine project_class_views_loop(
                     },
                 false -> {
                     let vid: u16 = class_view_ids[start + offset];
-                    let admitted: bool = is_view_admitted(policy, allowlist, allowlist_len, views, view_len, all_units, reserved, reserved_len, vid);
+                    let admitted: bool8 = is_view_admitted(policy, allowlist, allowlist_len, views, view_len, all_units, reserved, reserved_len, vid);
                     transition (admitted) {
                         true -> {
                             transition (out_pos >= out_views.length) {
@@ -487,7 +487,7 @@ machine project_classes_loop(
 }
 
 public machine compute_terminal_allocator_availability(
-    roots_match: bool,
+    roots_match: bool8,
     policy: u8,
     allowlist: @[u16],
     allowlist_len: u64,

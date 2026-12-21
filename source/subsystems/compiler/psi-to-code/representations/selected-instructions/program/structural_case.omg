@@ -11,19 +11,19 @@ public const TRANSPORT_UNUSED: u8 = 1u8;
 public const TRANSPORT_REGISTERS: u8 = 2u8;
 
 public data OptionalU64 [copy] {
-    present: bool;
+    present: bool8;
     value: u64;
 }
 
 public data OptionalU32 [copy] {
-    present: bool;
+    present: bool8;
     value: u32;
 }
 
 public data SelectedCaseDispatchSource [copy] {
     kind: u8;
     local_slot: u32;
-    has_local_place: bool;
+    has_local_place: bool8;
     place_id: u64;
     pointer_vreg: u32;
     byte_size: u32;
@@ -61,7 +61,7 @@ public data SelectedStructuralCaseEdge {
 
 public machine dispatch_source_local(
     local_slot: u32,
-    has_place: bool,
+    has_place: bool8,
     place_id: u64
 ) -> SelectedCaseDispatchSource {
     SelectedCaseDispatchSource {
@@ -137,7 +137,7 @@ public machine case_edge_push_payload_slice(
     edge: @mutable SelectedStructuralCaseEdgeHeader,
     payloads: @mutable [SelectedCasePayloadBinding],
     binding: SelectedCasePayloadBinding
-) -> bool {
+) -> bool8 {
     let n: u64 = edge.payload_len;
     match n < payloads.length && binding.transport.kind <= TRANSPORT_REGISTERS {
         true -> {
@@ -186,9 +186,9 @@ public machine case_edge_init(
 public machine case_edge_push_payload(
     edge: @mutable SelectedStructuralCaseEdge,
     binding: SelectedCasePayloadBinding
-) -> bool {
+) -> bool8 {
     mutable header: SelectedStructuralCaseEdgeHeader = case_edge_load_header(edge);
-    let ok: bool = case_edge_push_payload_slice(@mutable header, @mutable edge.payloads[..], binding);
+    let ok: bool8 = case_edge_push_payload_slice(@mutable header, @mutable edge.payloads[..], binding);
     case_edge_store_header(edge, header);
     ok
 }

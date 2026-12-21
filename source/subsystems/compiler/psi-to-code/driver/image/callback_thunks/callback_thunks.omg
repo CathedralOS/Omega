@@ -29,7 +29,7 @@ public const PLAN_FATAL_CONTEXT: u8 = 3u8;
 public data InstalledScopeRow [copy] {
     machine_id: u32;
     operation_id: u32;
-    has_context_anchor: bool;
+    has_context_anchor: bool8;
     anchor_application: u32;
     anchor_function_id: u64;
     anchor_gate_byte_offset: u32;
@@ -40,7 +40,7 @@ public data InstalledScopeRow [copy] {
 public data AckEntryRow [copy] {
     application_index: u32;
     entry_machine_id: u32;
-    has_error_code: bool;
+    has_error_code: bool8;
 }
 
 public data FatalEntryRow [copy] {
@@ -61,7 +61,7 @@ public data InstalledInterruptEntryRow [copy] {
 }
 
 public data PreparedEntrySlot [copy] {
-    occupied: bool;
+    occupied: bool8;
     scope_machine_id: u32;
     scope_operation_id: u32;
     entry: InstalledInterruptEntryRow;
@@ -81,7 +81,7 @@ public data PrivateEntryContractRow [copy] {
 
 public data ForBodyResult [copy] {
     code: u32;
-    has_plan: bool;
+    has_plan: bool8;
     plan_kind: u8;
     fatal_gate_offset: u32;
 }
@@ -117,7 +117,7 @@ public machine empty_slot(
 machine entry_eq(
     a: InstalledInterruptEntryRow,
     b: InstalledInterruptEntryRow
-) -> bool {
+) -> bool8 {
     a.machine_id == b.machine_id && a.operation_id == b.operation_id && a.application_index == b.application_index && a.placement_index == b.placement_index
         && a.callback_function_id == b.callback_function_id && a.psi_id == b.psi_id && a.target_id == b.target_id && a.entry_machine_id == b.entry_machine_id
 }
@@ -125,7 +125,7 @@ machine entry_eq(
 machine slot_eq(
     a: PreparedEntrySlot,
     b: PreparedEntrySlot
-) -> bool {
+) -> bool8 {
     a.occupied == b.occupied && a.scope_machine_id == b.scope_machine_id && a.scope_operation_id == b.scope_operation_id && entry_eq(a.entry, b.entry)
         && a.plan_kind == b.plan_kind && a.anchor_gate_offset == b.anchor_gate_offset && a.fatal_gate_offset == b.fatal_gate_offset && a.table_bytes == b.table_bytes
 }
@@ -214,7 +214,7 @@ machine valid_fatal_gate_geometry(
     anchor_gate: u32,
     fatal_gate: u32,
     table_bytes: u32
-) -> bool {
+) -> bool8 {
     // Gate offsets must be 16-byte aligned, fit within the <= 4096-byte IDT, and remain distinct.
     table_bytes >= 16u32 && table_bytes <= 4096u32 && (anchor_gate & 15u32) == 0u32 && (fatal_gate & 15u32) == 0u32 && anchor_gate != fatal_gate
         && anchor_gate <= table_bytes - 16u32 && fatal_gate <= table_bytes - 16u32
@@ -309,7 +309,7 @@ machine check_prior_batch_conflicts(
     prev_idx: u64,
     limit: u64,
     candidate: PreparedEntrySlot
-) -> bool
+) -> bool8
     requires limit <= entries.length
     requires prev_idx <= limit
     terminates by limit - prev_idx {
@@ -547,7 +547,7 @@ public machine for_body_lookup(
 machine entry_app_strictly_less(
     a: InstalledInterruptEntryRow,
     b: InstalledInterruptEntryRow
-) -> bool {
+) -> bool8 {
     a.machine_id < b.machine_id || (a.machine_id == b.machine_id && (a.operation_id < b.operation_id || (a.operation_id == b.operation_id && a.application_index < b.application_index)))
 }
 

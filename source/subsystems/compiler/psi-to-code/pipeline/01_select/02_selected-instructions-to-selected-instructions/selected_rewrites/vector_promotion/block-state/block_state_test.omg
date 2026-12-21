@@ -13,7 +13,7 @@ public machine run_block_state_test<const Test: BlockStateTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -265,7 +265,7 @@ public machine test_resolve_ptr_with_flags_beyond_64_vregs_and_direct_rehome()
     crashes? Trap {
     // 72 vregs (> 64-vreg bitmask cap): test resolve_ptr_with_flags at high vreg indices 66..71 + OOB 72.
     mutable origins: [|bs|::PtrOrigin; 72];
-    mutable multi_def: [bool; 72];
+    mutable multi_def: [bool8; 72];
     init_origins(@mutable origins[..], @mutable multi_def[..], 0u64);
 
     origins[66u64] = |bs|::PtrOrigin { kind: |bs|::PTR_LOCAL, slot_or_base: 5u64, offset: 24u32 };
@@ -355,7 +355,7 @@ public machine test_resolve_ptr_with_flags_beyond_64_vregs_and_direct_rehome()
 
     machine init_origins(
         origins: @mutable [|bs|::PtrOrigin],
-        multi_def: @mutable [bool],
+        multi_def: @mutable [bool8],
         i: u64
     )
         requires origins.length == 72u64 && multi_def.length == 72u64 && i <= 72u64

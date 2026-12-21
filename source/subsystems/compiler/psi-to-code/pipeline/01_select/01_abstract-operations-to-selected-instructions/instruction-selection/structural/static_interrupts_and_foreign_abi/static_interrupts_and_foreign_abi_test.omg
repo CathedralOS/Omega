@@ -15,7 +15,7 @@ public machine run_static_interrupts_and_foreign_abi_test<const Test: StaticInte
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

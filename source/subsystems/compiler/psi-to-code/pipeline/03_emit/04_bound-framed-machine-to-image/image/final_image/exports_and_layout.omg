@@ -38,7 +38,7 @@ public data FinalImageLayoutRecord [copy] {
 }
 
 public data SectionAddressLookup [copy] {
-    has_address: bool;
+    has_address: bool8;
     address: u64;
 }
 
@@ -46,7 +46,7 @@ public data SharedLibraryExportRow [copy] {
     symbol_handle: |it|::ImportSymbolHandle;
     name_start: u64;
     name_length: u64;
-    has_ordinal: bool;
+    has_ordinal: bool8;
     ordinal: u16;
 }
 
@@ -80,7 +80,7 @@ public machine validate_shared_library_exports(
     data_byte_length: u64,
     exports: @[SharedLibraryExportRow],
     name_pool: @[u8],
-    allow_ordinals: bool
+    allow_ordinals: bool8
 ) -> u64
     reaches none {
     match exports.length == 0u64 {
@@ -92,7 +92,7 @@ public machine validate_shared_library_exports(
     machine slice_contains_zero(
         bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= bytes.length
         reaches none
         terminates by bytes.length - byte_index {
@@ -110,7 +110,7 @@ public machine validate_shared_library_exports(
         left_bytes: @[u8],
         right_bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left_bytes.length == right_bytes.length
         requires byte_index <= left_bytes.length
         reaches none
@@ -160,7 +160,7 @@ public machine validate_shared_library_exports(
         symbol_row: |sdb|::DigestSymbolRow,
         text_length: u64,
         data_length: u64
-    ) -> bool
+    ) -> bool8
         reaches none {
         match symbol_row.kind == |sdb|::BUILD_SYM_FUNCTION && symbol_row.section == |sdb|::BUILD_SEC_TEXT {
             true -> symbol_row.size > 0u64 && symbol_row.size <= text_length && symbol_row.offset <= text_length - symbol_row.size,
@@ -177,7 +177,7 @@ public machine validate_shared_library_exports(
         current_index: u64,
         prior_index: u64,
         target_ordinal: u16
-    ) -> bool
+    ) -> bool8
         requires current_index < export_rows.length
         requires prior_index <= current_index
         reaches none
@@ -201,7 +201,7 @@ public machine validate_shared_library_exports(
         prior_index: u64,
         name_start: u64,
         name_length: u64
-    ) -> bool
+    ) -> bool8
         requires current_index < export_rows.length
         requires prior_index <= current_index
         requires name_length <= pool.length && name_start <= pool.length - name_length
@@ -211,7 +211,7 @@ public machine validate_shared_library_exports(
             false -> false,
             true -> {
                 let prior_row: SharedLibraryExportRow = export_rows[prior_index];
-                let same_name: bool = match prior_row.name_length == name_length && prior_row.name_start <= pool.length - name_length {
+                let same_name: bool8 = match prior_row.name_length == name_length && prior_row.name_start <= pool.length - name_length {
                     true -> slices_equal(@pool[prior_row.name_start..prior_row.name_start + name_length], @pool[name_start..name_start + name_length], 0u64),
                     false -> false
                 };
@@ -229,15 +229,15 @@ public machine validate_shared_library_exports(
         data_length: u64,
         export_rows: @[SharedLibraryExportRow],
         pool: @[u8],
-        ordinals_allowed: bool,
+        ordinals_allowed: bool8,
         export_index: u64,
-        has_previous_ordinal: bool,
+        has_previous_ordinal: bool8,
         previous_ordinal: u16,
-        ordinals_strict: bool,
-        has_previous_name: bool,
+        ordinals_strict: bool8,
+        has_previous_name: bool8,
         previous_name_start: u64,
         previous_name_length: u64,
-        names_strict: bool
+        names_strict: bool8
     ) -> u64
         requires export_index <= export_rows.length
         requires !has_previous_name || (previous_name_length <= pool.length && previous_name_start <= pool.length - previous_name_length)
@@ -247,7 +247,7 @@ public machine validate_shared_library_exports(
             false -> EXPORT_VALID,
             true -> {
                 let row: SharedLibraryExportRow = export_rows[export_index];
-                let bad_ordinal: bool = row.has_ordinal && (!ordinals_allowed || row.ordinal == 0u16);
+                let bad_ordinal: bool8 = row.has_ordinal && (!ordinals_allowed || row.ordinal == 0u16);
                 let name_status: u64 = match bad_ordinal {
                     true -> EXPORT_ERR_INVALID_ORDINAL,
                     false ->
@@ -272,7 +272,7 @@ public machine validate_shared_library_exports(
                     false -> name_status,
                     true -> {
                         let slot_index: u64 = row.symbol_handle.slot as u64;
-                        let handle_valid: bool = row.symbol_handle.valid && slot_index < symbol_rows.length && symbol_rows[slot_index].handle.valid
+                        let handle_valid: bool8 = row.symbol_handle.valid && slot_index < symbol_rows.length && symbol_rows[slot_index].handle.valid
                             && symbol_rows[slot_index].handle.slot == row.symbol_handle.slot && symbol_rows[slot_index].handle.generation == row.symbol_handle.generation;
                         match handle_valid {
                             false -> EXPORT_ERR_INVALID_HANDLE,
@@ -280,7 +280,7 @@ public machine validate_shared_library_exports(
                                 match symbol_span_valid(symbol_rows[slot_index], text_length, data_length) {
                                     false -> EXPORT_ERR_INVALID_SYMBOL_SPAN,
                                     true -> {
-                                        let ordinal_duplicate: bool = match row.has_ordinal && has_previous_ordinal {
+                                        let ordinal_duplicate: bool8 = match row.has_ordinal && has_previous_ordinal {
                                             false -> false,
                                             true ->
                                                 match ordinals_strict {
@@ -299,12 +299,12 @@ public machine validate_shared_library_exports(
                                         match ordinal_duplicate {
                                             true -> EXPORT_ERR_DUPLICATE_ORDINAL,
                                             false -> {
-                                                let next_has_ordinal: bool = has_previous_ordinal || row.has_ordinal;
+                                                let next_has_ordinal: bool8 = has_previous_ordinal || row.has_ordinal;
                                                 let next_ordinal: u16 = match row.has_ordinal {
                                                     true -> row.ordinal,
                                                     false -> previous_ordinal
                                                 };
-                                                let next_ordinals_strict: bool = match row.has_ordinal && has_previous_ordinal {
+                                                let next_ordinals_strict: bool8 = match row.has_ordinal && has_previous_ordinal {
                                                     true -> ordinals_strict && row.ordinal > previous_ordinal,
                                                     false -> ordinals_strict
                                                 };
@@ -336,7 +336,7 @@ public machine validate_shared_library_exports(
                                                                 ),
                                                             false -> 2u8
                                                         };
-                                                        let name_duplicate: bool = match has_previous_name {
+                                                        let name_duplicate: bool8 = match has_previous_name {
                                                             false -> false,
                                                             true ->
                                                                 match names_strict {
@@ -371,7 +371,7 @@ public machine validate_shared_library_exports(
                                                         match name_duplicate {
                                                             true -> EXPORT_ERR_DUPLICATE_NAME,
                                                             false -> {
-                                                                let next_names_strict: bool = match has_previous_name {
+                                                                let next_names_strict: bool8 = match has_previous_name {
                                                                     true -> names_strict && name_order == 1u8,
                                                                     false -> names_strict
                                                                 };

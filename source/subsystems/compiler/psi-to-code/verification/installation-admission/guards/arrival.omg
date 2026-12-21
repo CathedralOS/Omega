@@ -28,7 +28,7 @@ public const MAX_SIMULTANEOUS_PLACEMENTS: u64 = 16777216u64;
 public data ArrivalEntryInput [copy] {
     placement_index: u64;
     vector: u16;
-    has_dedicated_domain: bool;
+    has_dedicated_domain: bool8;
     domain_class: u16;
     bytes: u64;
     alignment: u32;
@@ -39,14 +39,14 @@ public data ArrivalScopeSpec [copy] {
     operation_id: u32;
     fatal_count: u64;
     ack_count: u64;
-    has_delivery: bool;
+    has_delivery: bool8;
     delivery_psi: u64;
     delivery_entry: u32;
-    has_context_anchor: bool;
+    has_context_anchor: bool8;
 }
 
 public data PhysicalStackRoot [copy] {
-    present: bool;
+    present: bool8;
     adapter_machine: u32;
     semantic_entry: u32;
 }
@@ -57,19 +57,19 @@ public const DOMAIN_PEAK_OVERFLOW_BUCKETS: u64 = 128u64;
 public data DomainPeakTable {
     root_peak: u64;
     inline_peaks: [u64; 16];
-    overflow_used: [bool; 128];
+    overflow_used: [bool8; 128];
     overflow_keys: [u16; 128];
     overflow_peaks: [u64; 128];
 }
 
 public data ArrivalComposeScratch {
-    seen_vectors: [bool; 256];
+    seen_vectors: [bool8; 256];
     domain_peaks: DomainPeakTable;
 }
 
 data OccupancySlot [copy] {
-    used: bool;
-    has_domain: bool;
+    used: bool8;
+    has_domain: bool8;
     domain_class: u16;
     bytes: u64;
 }
@@ -105,7 +105,7 @@ machine align_and_add_ok(
     current: u64,
     bytes: u64,
     alignment: u32
-) -> bool {
+) -> bool8 {
     let max_u64: u64 = 18446744073709551615u64;
     let align_u64: u64 = alignment as u64;
     transition (align_u64 == 0u64) {
@@ -124,11 +124,11 @@ machine align_and_add_ok(
 }
 
 machine domain_eq(
-    has_a: bool,
+    has_a: bool8,
     a: u16,
-    has_b: bool,
+    has_b: bool8,
     b: u16
-) -> bool {
+) -> bool8 {
     transition (has_a != has_b) {
         true -> false,
         false -> {
@@ -176,7 +176,7 @@ machine clear_inline_peaks_iter(
 }
 
 machine clear_overflow_peaks_iter(
-    overflow_used: @mutable [bool],
+    overflow_used: @mutable [bool8],
     bucket_index: u64
 )
     requires bucket_index <= overflow_used.length
@@ -199,7 +199,7 @@ machine domain_peak_table_clear(
 }
 
 data DomainPeakLookup [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
@@ -209,7 +209,7 @@ machine domain_peak_record_overflow_probe(
     bytes: u64,
     bucket_index: u64,
     steps_remaining: u64
-) -> bool
+) -> bool8
     requires bucket_index < DOMAIN_PEAK_OVERFLOW_BUCKETS
     terminates by steps_remaining {
     transition steps_remaining > 0u64 {
@@ -267,10 +267,10 @@ machine domain_peak_get_overflow_probe(
 
 machine domain_peak_table_record(
     domain_peaks: @mutable DomainPeakTable,
-    has_domain: bool,
+    has_domain: bool8,
     domain_class: u16,
     bytes: u64
-) -> bool {
+) -> bool8 {
     match !has_domain {
         true -> {
             domain_peaks.root_peak = max_u64(domain_peaks.root_peak, bytes);
@@ -294,7 +294,7 @@ machine domain_peak_table_record(
 
 machine domain_peak_table_get(
     domain_peaks: @DomainPeakTable,
-    has_domain: bool,
+    has_domain: bool8,
     domain_class: u16
 ) -> DomainPeakLookup {
     match !has_domain {
@@ -314,7 +314,7 @@ machine domain_peak_table_get(
 
 machine find_or_alloc_slot_iter(
     slots: @mutable [OccupancySlot],
-    has_dom: bool,
+    has_dom: bool8,
     dom: u16,
     idx: u64
 ) -> u64
@@ -371,11 +371,11 @@ machine evaluate_history(
         true -> step_st,
         false -> {
             // Check pairwise simultaneous dedicated-domain collisions.
-            let col_ok: bool = check_simultaneous_collisions(entries, hist, hist_len);
+            let col_ok: bool8 = check_simultaneous_collisions(entries, hist, hist_len);
             transition (!col_ok) {
                 true -> ARRIVAL_ERR_RELOAD_DEDICATED_TOP,
                 false -> {
-                    let recorded: bool = update_all_slot_peaks_iter(@slots[..], 0u64, domain_peaks);
+                    let recorded: bool8 = update_all_slot_peaks_iter(@slots[..], 0u64, domain_peaks);
                     transition (!recorded) {
                         true -> ARRIVAL_ERR_CAPACITY,
                         false -> ARRIVAL_OK
@@ -391,7 +391,7 @@ machine apply_history_steps_iter(
     hist: @[u64],
     hist_len: u64,
     step: u64,
-    active_has_dom: bool,
+    active_has_dom: bool8,
     active_dom: u16,
     slots: @mutable [OccupancySlot]
 ) -> u32
@@ -408,7 +408,7 @@ machine apply_history_steps_iter(
                     transition (!|grd|::is_power_of_two_u32(e.alignment)) {
                         true -> ARRIVAL_ERR_ENTRY_MISMATCH,
                         false -> {
-                            let next_has: bool = match e.has_dedicated_domain {
+                            let next_has: bool8 = match e.has_dedicated_domain {
                                 true -> true,
                                 false -> active_has_dom
                             };
@@ -442,7 +442,7 @@ machine check_pair_collision(
     entries: @[ArrivalEntryInput],
     i1: u64,
     i2: u64
-) -> bool {
+) -> bool8 {
     transition (i1 >= entries.length || i2 >= entries.length) {
         true -> false,
         false -> {
@@ -457,20 +457,20 @@ machine check_simultaneous_collisions(
     entries: @[ArrivalEntryInput],
     hist: @[u64],
     hist_len: u64
-) -> bool
+) -> bool8
     requires hist_len <= hist.length && hist_len <= 3u64 {
     transition (hist_len <= 1u64) {
         true -> true,
         false -> {
-            let c01: bool = check_pair_collision(entries, hist[0u64], hist[1u64]);
+            let c01: bool8 = check_pair_collision(entries, hist[0u64], hist[1u64]);
             transition (c01) {
                 true -> false,
                 false -> {
                     transition (hist_len <= 2u64) {
                         true -> true,
                         false -> {
-                            let c02: bool = check_pair_collision(entries, hist[0u64], hist[2u64]);
-                            let c12: bool = check_pair_collision(entries, hist[1u64], hist[2u64]);
+                            let c02: bool8 = check_pair_collision(entries, hist[0u64], hist[2u64]);
+                            let c12: bool8 = check_pair_collision(entries, hist[1u64], hist[2u64]);
                             !c02 && !c12
                         }
                     }
@@ -484,7 +484,7 @@ machine update_all_slot_peaks_iter(
     slots: @[OccupancySlot],
     slot_idx: u64,
     domain_peaks: @mutable DomainPeakTable
-) -> bool
+) -> bool8
     requires slot_idx <= slots.length
     terminates by slots.length - slot_idx {
     transition (slot_idx >= slots.length) {
@@ -494,7 +494,7 @@ machine update_all_slot_peaks_iter(
             transition (!s.used) {
                 true -> update_all_slot_peaks_iter(slots, slot_idx + 1u64, domain_peaks),
                 false -> {
-                    let ok: bool = domain_peak_table_record(domain_peaks, s.has_domain, s.domain_class, s.bytes);
+                    let ok: bool8 = domain_peak_table_record(domain_peaks, s.has_domain, s.domain_class, s.bytes);
                     transition (!ok) {
                         true -> false,
                         false -> update_all_slot_peaks_iter(slots, slot_idx + 1u64, domain_peaks)
@@ -524,7 +524,7 @@ machine find_vector_iter(
 }
 
 machine clear_seen_iter(
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     idx: u64
 )
     requires idx <= seen.length
@@ -541,7 +541,7 @@ machine clear_seen_iter(
 machine check_vectors_iter(
     entries: @[ArrivalEntryInput],
     idx: u64,
-    seen: @mutable [bool]
+    seen: @mutable [bool8]
 ) -> u32
     requires idx <= entries.length
     terminates by entries.length - idx {
@@ -566,9 +566,9 @@ machine check_vectors_iter(
 }
 
 machine check_arch_exceptions_iter(
-    seen: @[bool],
+    seen: @[bool8],
     idx: u64
-) -> bool
+) -> bool8
     requires 32u64 <= seen.length && idx <= 32u64
     terminates by 32u64 - idx {
     transition (idx >= 32u64) {
@@ -587,8 +587,8 @@ machine run_nmi_branch(
     first: u64,
     nmi_idx: u64,
     mc_idx: u64,
-    has_nmi: bool,
-    has_mc: bool,
+    has_nmi: bool8,
+    has_mc: bool8,
     domain_peaks: @mutable DomainPeakTable,
     prev_status: u32
 ) -> u32 {
@@ -622,8 +622,8 @@ machine run_histories_for_first(
     transition (r1 != ARRIVAL_OK) {
         true -> r1,
         false -> {
-            let has_nmi: bool = nmi_idx < entries.length && entries[first].vector != 2u16;
-            let has_mc: bool = mc_idx < entries.length && entries[first].vector != 18u16;
+            let has_nmi: bool8 = nmi_idx < entries.length && entries[first].vector != 2u16;
+            let has_mc: bool8 = mc_idx < entries.length && entries[first].vector != 18u16;
             let r2: u32 = run_nmi_branch(entries, first, nmi_idx, mc_idx, has_nmi, has_mc, domain_peaks, r1);
             transition (r2 != ARRIVAL_OK || !has_mc) {
                 true -> r2,
@@ -693,7 +693,7 @@ machine apply_results_to_reqs_iter(
 machine any_req_has_arrival_iter(
     reqs: @[|grd|::InstalledStackRequirement],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= reqs.length
     terminates by reqs.length - idx {
     transition (idx >= reqs.length) {
@@ -716,7 +716,7 @@ public machine compose_arrival_domains(
 ) -> u32 {
     transition (scope.fatal_count == 0u64) {
         true -> {
-            let any_arr: bool = any_req_has_arrival_iter(requirements, 0u64);
+            let any_arr: bool8 = any_req_has_arrival_iter(requirements, 0u64);
             transition (any_arr) {
                 true -> ARRIVAL_ERR_UNRELATED_COMPOSITION,
                 false -> ARRIVAL_OK
@@ -741,7 +741,7 @@ public machine compose_arrival_domains(
                                             transition (vec_st != ARRIVAL_OK) {
                                                 true -> vec_st,
                                                 false -> {
-                                                    let arch_ok: bool = check_arch_exceptions_iter(@scratch.seen_vectors[..], 0u64);
+                                                    let arch_ok: bool8 = check_arch_exceptions_iter(@scratch.seen_vectors[..], 0u64);
                                                     transition (!arch_ok) {
                                                         true -> ARRIVAL_ERR_INCOMPLETE_EXCEPTIONS,
                                                         false -> {
@@ -792,18 +792,18 @@ public machine compute_simultaneous_placements_csr(
     requires entries.length <= MAX_ARRIVAL_ENTRIES
     requires entries.length + 1u64 <= sim_offsets.length
     requires sim_placements.length <= MAX_SIMULTANEOUS_PLACEMENTS {
-    let sorted_ok: bool = check_placements_strictly_sorted(entries, 0u64);
+    let sorted_ok: bool8 = check_placements_strictly_sorted(entries, 0u64);
     transition !sorted_ok {
         true -> ARRIVAL_ERR_LOST_ROSTER,
         false -> {
             let nmi_idx: u64 = find_vector_iter(entries, 2u16, 0u64);
             let mc_idx: u64 = find_vector_iter(entries, 18u16, 0u64);
-            let no_collision: bool = check_nested_collisions(entries, nmi_idx, mc_idx, 0u64);
+            let no_collision: bool8 = check_nested_collisions(entries, nmi_idx, mc_idx, 0u64);
             transition !no_collision {
                 true -> ARRIVAL_ERR_RELOAD_DEDICATED_TOP,
                 false -> {
-                    let has_nmi_dom: bool = nmi_idx < entries.length && entries[nmi_idx].has_dedicated_domain;
-                    let has_mc_dom: bool = mc_idx < entries.length && entries[mc_idx].has_dedicated_domain;
+                    let has_nmi_dom: bool8 = nmi_idx < entries.length && entries[nmi_idx].has_dedicated_domain;
+                    let has_mc_dom: bool8 = mc_idx < entries.length && entries[mc_idx].has_dedicated_domain;
                     let nmi_p: u64 = match nmi_idx < entries.length {
                         true -> entries[nmi_idx].placement_index,
                         false -> 0u64
@@ -845,7 +845,7 @@ public machine compute_simultaneous_placements_csr(
     machine check_placements_strictly_sorted(
         entries: @[ArrivalEntryInput],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires entries.length <= MAX_ARRIVAL_ENTRIES && idx <= entries.length
         terminates by entries.length - idx {
         transition idx + 1u64 >= entries.length {
@@ -863,16 +863,16 @@ public machine compute_simultaneous_placements_csr(
         nmi_idx: u64,
         mc_idx: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= entries.length
         terminates by entries.length - idx {
         transition idx >= entries.length {
             true -> true,
             false -> {
                 let entry: ArrivalEntryInput = entries[idx];
-                let hit_nmi: bool = entry.has_dedicated_domain && nmi_idx < entries.length && idx != nmi_idx && entries[nmi_idx].has_dedicated_domain
+                let hit_nmi: bool8 = entry.has_dedicated_domain && nmi_idx < entries.length && idx != nmi_idx && entries[nmi_idx].has_dedicated_domain
                     && entries[nmi_idx].domain_class == entry.domain_class;
-                let hit_mc: bool = entry.has_dedicated_domain && mc_idx < entries.length && idx != mc_idx && entries[mc_idx].has_dedicated_domain
+                let hit_mc: bool8 = entry.has_dedicated_domain && mc_idx < entries.length && idx != mc_idx && entries[mc_idx].has_dedicated_domain
                     && entries[mc_idx].domain_class == entry.domain_class;
                 match hit_nmi || hit_mc {
                     true -> false,

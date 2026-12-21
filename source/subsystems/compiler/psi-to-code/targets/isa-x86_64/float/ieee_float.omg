@@ -4,7 +4,7 @@
 public const OMEGA_CANONICAL_MXCSR: u32 = 8064u32; // 0x0000_1f80
 
 public data MxcsrEncoded [copy] {
-    ok: bool;
+    ok: bool8;
     len: u8;
     bytes: [u8; 8];
 }

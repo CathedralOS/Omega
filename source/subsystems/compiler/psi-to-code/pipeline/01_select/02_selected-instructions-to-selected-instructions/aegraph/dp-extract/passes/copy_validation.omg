@@ -55,7 +55,7 @@ data CopySourceVal [copy] {
 machine all_copy_or_materialize_step(
     rows: @[CopyValidationRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= rows.length
     reaches none
     terminates by rows.length - idx {
@@ -207,7 +207,7 @@ machine strictly_ascending_regs_step(
     dests: @[CopyValidationDest],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= dests.length && 1u64 <= idx && idx <= count
     reaches none
     terminates by count - idx {
@@ -258,7 +258,7 @@ machine lookup_destination_step(
 
 machine resolve_row_source(
     row: CopyValidationRow,
-    is_original: bool,
+    is_original: bool8,
     total_uses: @[u32],
     dests: @mutable [CopyValidationDest],
     count: u64
@@ -318,12 +318,12 @@ machine resolve_row_source(
 
 machine eval_program_step(
     program: @[CopyValidationRow],
-    is_original: bool,
+    is_original: bool8,
     total_uses: @[u32],
     dests: @mutable [CopyValidationDest],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= dests.length && idx <= program.length
     reaches none
     terminates by program.length - idx {
@@ -340,7 +340,7 @@ machine eval_program_step(
                         false -> false,
                         true -> {
                             let dpos: u64 = dst_hit.pos;
-                            let recorded: bool = match is_original {
+                            let recorded: bool8 = match is_original {
                                 true ->
                                     match dests[dpos].orig_kind != COPY_SRC_NONE {
                                         true -> false,
@@ -378,7 +378,7 @@ machine verify_minimal_step(
     known_const_present: @[u8],
     known_const_values: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires count <= dests.length && idx <= count
     reaches none
     terminates by count - idx {
@@ -389,7 +389,7 @@ machine verify_minimal_step(
             match e.orig_kind == COPY_SRC_NONE {
                 true -> false,
                 false -> {
-                    let entry_ok: bool = match e.external_uses == 0u32 {
+                    let entry_ok: bool8 = match e.external_uses == 0u32 {
                         true -> e.repl_kind == COPY_SRC_NONE,
                         false ->
                             match e.orig_kind == COPY_SRC_INPUT && e.repl_kind == COPY_SRC_LITERAL {
@@ -436,7 +436,7 @@ public machine copy_validate_region(
                     match ingested.ok == 1u64 {
                         false -> COPY_VAL_ERR_INVALID,
                         true -> {
-                            let unique_ok: bool = match ingested.sorted == 1u64 || count <= 1u64 {
+                            let unique_ok: bool8 = match ingested.sorted == 1u64 || count <= 1u64 {
                                 true -> true,
                                 false -> {
                                     heapsort_destinations_prefix(dest_scratch, count);

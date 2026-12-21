@@ -85,7 +85,7 @@ public data DynamicLayoutInputs [copy] {
 }
 
 public data DynamicLayoutPlan {
-    ok: bool;
+    ok: bool8;
     arch: u8;
     entry_address: u64;
     text_file_offset: u64;
@@ -202,7 +202,7 @@ machine place_one_section(
     sections: @mutable [PlannedSection],
     idx: u64,
     cursor: u64,
-    allocated: bool
+    allocated: bool8
 ) -> |cb|::OptU64
     requires idx < sections.length
     reaches none {
@@ -236,11 +236,11 @@ public machine plan_dynamic_layout_with_call_sites(
     inp: DynamicLayoutInputs,
     call_site_offsets: @[u64],
     plan: @mutable DynamicLayoutPlan
-) -> bool
+) -> bool8
     reaches none {
     plan.ok = false;
-    let is_x64: bool = inp.arch == |tp|::ARCH_X86_64;
-    let is_a64: bool = inp.arch == |tp|::ARCH_AARCH64;
+    let is_x64: bool8 = inp.arch == |tp|::ARCH_X86_64;
+    let is_a64: bool8 = inp.arch == |tp|::ARCH_AARCH64;
     match (!is_x64 && !is_a64) || !|se|::is_power_of_two_u64(inp.bss_alignment) || !|se|::is_power_of_two_u64(inp.pointer_alignment) || inp.text_len == 0u64
             || inp.entry_offset >= inp.text_len || inp.plt_len == 0u64 || inp.got_plt_len == 0u64 {
         true -> false,
@@ -451,7 +451,7 @@ public machine plan_dynamic_layout_with_call_sites(
         cur: |cb|::OptU64,
         sections: @mutable [PlannedSection],
         idx: u64,
-        allocated: bool
+        allocated: bool8
     ) -> |cb|::OptU64
         requires idx < sections.length
         reaches none {
@@ -559,8 +559,8 @@ public machine validate_abi_and_envelopes(
     call_site_offsets: @[u64]
 ) -> u8
     reaches none {
-    let is_x64: bool = arch == |tp|::ARCH_X86_64;
-    let is_a64: bool = arch == |tp|::ARCH_AARCH64;
+    let is_x64: bool8 = arch == |tp|::ARCH_X86_64;
+    let is_a64: bool8 = arch == |tp|::ARCH_AARCH64;
     transition !is_x64 && !is_a64 {
         true -> ENVELOPE_ERR_TARGET,
         false -> {
@@ -582,7 +582,7 @@ public machine validate_abi_and_envelopes(
                                     transition !plt_last_opt.some || !got_last_opt.some {
                                         true -> ENVELOPE_ERR_PLT_GOT_ENVELOPE,
                                         false -> {
-                                            let plt_got_ok: bool = match is_x64 {
+                                            let plt_got_ok: bool8 = match is_x64 {
                                                 true -> {
                                                     let span: u64 = max_u64(
                                                         abs_diff_u64(plt.virtual_address, got.virtual_address),
@@ -611,7 +611,7 @@ public machine validate_abi_and_envelopes(
     }
 
     machine check_call_sites(
-        x64: bool,
+        x64: bool8,
         t_addr: u64,
         plt_vaddr: u64,
         plt_last: u64,
@@ -630,7 +630,7 @@ public machine validate_abi_and_envelopes(
                     false -> {
                         let source: u64 = src_opt.value;
                         let call_span: u64 = max_u64(abs_diff_u64(source, plt_vaddr), abs_diff_u64(source, plt_last));
-                        let ok: bool = match x64 {
+                        let ok: bool8 = match x64 {
                             true -> call_span <= 2147483647u64,
                             false -> (source & 3u64) == 0u64 && call_span < 134217728u64
                         };
@@ -648,7 +648,7 @@ public machine validate_abi_and_envelopes(
 public machine plan_dynamic_layout(
     inp: DynamicLayoutInputs,
     plan: @mutable DynamicLayoutPlan
-) -> bool
+) -> bool8
     reaches none {
     let empty_sites: [u64; 0] = [];
     plan_dynamic_layout_with_call_sites(inp, @empty_sites[..], plan)

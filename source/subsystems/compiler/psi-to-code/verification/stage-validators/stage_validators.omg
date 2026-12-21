@@ -55,13 +55,13 @@ public data NameSpan [copy] {
 }
 
 public data ValidatorLookup [copy] {
-    found: bool;
+    found: bool8;
     validator: u8;
 }
 
 public data StageValidatorRequest [copy] {
     named_mask: u8;
-    every: bool;
+    every: bool8;
 }
 
 public data RequestParseOutcome [copy] {
@@ -71,10 +71,10 @@ public data RequestParseOutcome [copy] {
 }
 
 public data ComponentProductCheck [copy] {
-    has_retained_originals: bool;
-    target_op_ok: bool;
-    fixed_frame_ok: bool;
-    fact_transport_ok: bool;
+    has_retained_originals: bool8;
+    target_op_ok: bool8;
+    fixed_frame_ok: bool8;
+    fact_transport_ok: bool8;
 }
 
 public data SingleCheckOutcome [copy] {
@@ -87,7 +87,7 @@ public data SingleCheckOutcome [copy] {
 public data StageValidationRow [copy] {
     validator: u8;
     stage: u8;
-    has_target: bool;
+    has_target: bool8;
     target_id: u64;
     result: u8;
     failure_kind: u8;
@@ -147,7 +147,7 @@ machine span_equals_literal_step(
     offset: u64,
     lit: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires offset <= pool.length
     requires lit.length <= pool.length - offset
     requires idx <= lit.length
@@ -167,7 +167,7 @@ machine span_equals_literal(
     pool: @[u8],
     span: NameSpan,
     lit: @[u8]
-) -> bool {
+) -> bool8 {
     transition span.len != lit.length || span.offset > pool.length || span.len > pool.length - span.offset {
         true -> false,
         false -> span_equals_literal_step(pool, span.offset, lit, 0u64)
@@ -218,20 +218,20 @@ machine validator_bit(
 
 public machine request_enumerates_every(
     req: StageValidatorRequest
-) -> bool {
+) -> bool8 {
     req.every
 }
 
 public machine request_is_empty(
     req: StageValidatorRequest
-) -> bool {
+) -> bool8 {
     req.named_mask == 0u8 && !req.every
 }
 
 public machine request_has_named(
     req: StageValidatorRequest,
     validator: u8
-) -> bool {
+) -> bool8 {
     (req.named_mask & validator_bit(validator)) != 0u8
 }
 
@@ -263,7 +263,7 @@ machine parse_names_step(
     idx: u64,
     name_count: u64,
     mask: u8,
-    every: bool
+    every: bool8
 ) -> RequestParseOutcome
     requires name_count <= names.length
     requires idx <= name_count
@@ -293,14 +293,14 @@ public machine request_from_exact_names(
     pool: @[u8],
     names: @[NameSpan],
     name_count: u64,
-    every: bool
+    every: bool8
 ) -> RequestParseOutcome
     requires name_count <= names.length {
     parse_names_step(pool, names, 0u64, name_count, 0u8, every)
 }
 
 machine emit_inapplicable_roster(
-    has_target: bool,
+    has_target: bool8,
     target_id: u64,
     out_rows: @mutable [StageValidationRow],
     written: u64,
@@ -548,9 +548,9 @@ machine check_components_step(
 public machine check_single_validator(
     validator: u8,
     artifact_kind: u8,
-    root_target_op_ok: bool,
-    root_fixed_frame_ok: bool,
-    root_fact_transport_ok: bool,
+    root_target_op_ok: bool8,
+    root_fixed_frame_ok: bool8,
+    root_fact_transport_ok: bool8,
     components: @[ComponentProductCheck],
     component_count: u64
 ) -> SingleCheckOutcome
@@ -576,7 +576,7 @@ public machine check_single_validator(
                         failing_component_index: 0u64
                     },
                 false -> {
-                    let root_ok: bool = match validator == VALIDATOR_TARGET_OPERATION_CORRESPONDENCE {
+                    let root_ok: bool8 = match validator == VALIDATOR_TARGET_OPERATION_CORRESPONDENCE {
                         true -> root_target_op_ok,
                         _ ->
                             match validator == VALIDATOR_FIXED_FRAME_CORRESPONDENCE {
@@ -611,16 +611,16 @@ machine run_roster_step(
     req: StageValidatorRequest,
     target_id: u64,
     artifact_kind: u8,
-    root_target_op_ok: bool,
-    root_fixed_frame_ok: bool,
-    root_fact_transport_ok: bool,
+    root_target_op_ok: bool8,
+    root_fixed_frame_ok: bool8,
+    root_fact_transport_ok: bool8,
     components: @[ComponentProductCheck],
     component_count: u64,
     out_rows: @mutable [StageValidationRow],
     roster_idx: u64,
     written: u64,
     failed_count: u64,
-    has_unavail: bool,
+    has_unavail: bool8,
     unavail_validator: u8
 ) -> CheckRequestOutcome
     requires component_count <= components.length
@@ -658,7 +658,7 @@ machine run_roster_step(
         },
         false -> {
             let validator: u8 = roster_validator_at(roster_idx);
-            let selected: bool = req.every || request_has_named(req, validator);
+            let selected: bool8 = req.every || request_has_named(req, validator);
             transition !selected {
                 true ->
                     run_roster_step(
@@ -709,8 +709,8 @@ machine run_roster_step(
                                 true -> failed_count + 1u64,
                                 _ -> failed_count
                             };
-                            let named_inapp: bool = request_has_named(req, validator) && check_out.result == RESULT_INAPPLICABLE;
-                            let next_has_unavail: bool = has_unavail || named_inapp;
+                            let named_inapp: bool8 = request_has_named(req, validator) && check_out.result == RESULT_INAPPLICABLE;
+                            let next_has_unavail: bool8 = has_unavail || named_inapp;
                             let next_unavail: u8 = match !has_unavail && named_inapp {
                                 true -> validator,
                                 _ -> unavail_validator
@@ -743,9 +743,9 @@ public machine check_request(
     req: StageValidatorRequest,
     target_id: u64,
     artifact_kind: u8,
-    root_target_op_ok: bool,
-    root_fixed_frame_ok: bool,
-    root_fact_transport_ok: bool,
+    root_target_op_ok: bool8,
+    root_fixed_frame_ok: bool8,
+    root_fact_transport_ok: bool8,
     components: @[ComponentProductCheck],
     component_count: u64,
     out_rows: @mutable [StageValidationRow]

@@ -26,7 +26,7 @@ public machine transfer(
     register_class: u8
 ) -> |selected|::SelectedInstructionEntry {
     let bits: u16 = |ir|::integer_bits(ty);
-    let signed: bool = |ir|::signed_integer(ty);
+    let signed: bool8 = |ir|::signed_integer(ty);
     mutable inst: |selected|::SelectedInstructionEntry = |selected|::SelectedInstructionEntry {
         opcode: |selected|::SEL_OP_COPY_I64,
         register_class: register_class,
@@ -49,7 +49,7 @@ machine extend(
     source: u64,
     result: u64,
     ty: u8
-) -> bool {
+) -> bool8 {
     append(program, transfer(source, result, ty, |selected|::SEL_REG_CLASS_GPR64))
 }
 
@@ -77,9 +77,9 @@ public machine normalized_result(
     program: @mutable |selected|::SelectedInstructionProgram,
     instruction: |selected|::SelectedInstructionEntry,
     ty: u8,
-    narrow: bool,
+    narrow: bool8,
     temp: u64
-) -> bool {
+) -> bool8 {
     let bits: u16 = |ir|::integer_bits(ty);
     transition {
         !narrow || bits == 0 || bits == 64 -> append(program, instruction),
@@ -95,7 +95,7 @@ public machine normalized_result(
 public machine append(
     program: @mutable |selected|::SelectedInstructionProgram,
     instruction: |selected|::SelectedInstructionEntry
-) -> bool {
+) -> bool8 {
     let at: u64 = program.instruction_count;
     let dst: u64 = instruction.destination_vreg;
     transition at < program.instructions.length && dst < |selected|::MAX_SELECTED_VREGS {

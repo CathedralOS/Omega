@@ -15,7 +15,7 @@ public machine run_task_activations_test<const Test: TaskActivationsTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {

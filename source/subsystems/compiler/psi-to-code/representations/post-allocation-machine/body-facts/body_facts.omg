@@ -15,12 +15,12 @@ public data MachineFunctionIdentity [copy] {
 public machine function_identity_eq(
     a: MachineFunctionIdentity,
     b: MachineFunctionIdentity
-) -> bool {
+) -> bool8 {
     a.program_digest == b.program_digest && a.kind == b.kind && a.ordinal == b.ordinal
 }
 
 public data SemanticEmissionFacts [copy] {
-    retains_stage_inputs: bool;
+    retains_stage_inputs: bool8;
     program_psi: u64;
     program_entry: u32;
     installed_interrupts_digest: u64;
@@ -29,7 +29,7 @@ public data SemanticEmissionFacts [copy] {
 
 public data PlannedInstallationResources [copy] {
     resources_digest: u64;
-    has_installed_entry_execution: bool;
+    has_installed_entry_execution: bool8;
     fatal_entries_count: u64;
 }
 
@@ -49,7 +49,7 @@ public data FramedBodyFactsOutcome [copy] {
 }
 
 public data PhysicalEmissionFacts [copy] {
-    has_execution_facts: bool;
+    has_execution_facts: bool8;
     roots_psi: u64;
     roots_entry: u32;
     contracts_identity_digest: u64;
@@ -59,7 +59,7 @@ public data PhysicalEmissionFacts [copy] {
     stack_psi: u64;
     stack_target: u32;
     stack_entry: u32;
-    has_ok_foreign_calls: bool;
+    has_ok_foreign_calls: bool8;
     foreign_psi: u64;
     foreign_target: u32;
     foreign_physical_identity: u64;
@@ -78,7 +78,7 @@ public data BoundInstallationAuthority [copy] {
     admitted_callbacks_digest: u64;
     bound_physical_identity: u64;
     bound_frame_digest: u64;
-    has_installed_entry_execution: bool;
+    has_installed_entry_execution: bool8;
     fatal_entries_count: u64;
 }
 
@@ -132,7 +132,7 @@ public machine empty_encoding_subject(
 
 public machine native_body_facts_retains_stage_inputs(
     facts: NativeBodyFacts
-) -> bool {
+) -> bool8 {
     facts.semantic.retains_stage_inputs
 }
 
@@ -156,13 +156,13 @@ machine refs_equal_iter(
     actual: @[MachineFunctionIdentity],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires stored_start <= stored.length && len <= stored.length - stored_start && len == actual.length && idx <= len
     terminates by len - idx {
     transition (idx >= len) {
         true -> true,
         false -> {
-            let eq: bool = function_identity_eq(stored[stored_start + idx], actual[idx]);
+            let eq: bool8 = function_identity_eq(stored[stored_start + idx], actual[idx]);
             transition (!eq) {
                 true -> false,
                 false -> refs_equal_iter(stored, stored_start, actual, len, idx + 1u64)
@@ -194,7 +194,7 @@ public machine into_framed_body_facts(
                         installations: empty_planned_installations()
                     },
                 false -> {
-                    let same: bool = refs_equal_iter(stored_refs, r_start, actual_refs, r_len, 0u64);
+                    let same: bool8 = refs_equal_iter(stored_refs, r_start, actual_refs, r_len, 0u64);
                     transition (!same) {
                         true ->
                             FramedBodyFactsOutcome {
@@ -216,7 +216,7 @@ public machine into_framed_body_facts(
 
 public machine needs_installed_branch_checks(
     contracts: BoundBodyContracts
-) -> bool {
+) -> bool8 {
     contracts.installations.has_installed_entry_execution && contracts.installations.fatal_entries_count > 0u64
 }
 
@@ -234,15 +234,15 @@ public machine encoding_subject(
                 subject: empty_encoding_subject()
             },
         false -> {
-            let roots_ok: bool = inst.entry_psi == phys.roots_psi && inst.entry_machine == phys.roots_entry;
-            let calls_ok: bool = phys.calls_psi == inst.entry_psi && phys.calls_target == inst.entry_target;
-            let stack_ok: bool = phys.stack_psi == inst.entry_psi && phys.stack_target == inst.entry_target && phys.stack_entry == inst.entry_machine;
-            let foreign_ok: bool = !phys.has_ok_foreign_calls || (phys.foreign_psi == inst.entry_psi && phys.foreign_target == inst.entry_target
+            let roots_ok: bool8 = inst.entry_psi == phys.roots_psi && inst.entry_machine == phys.roots_entry;
+            let calls_ok: bool8 = phys.calls_psi == inst.entry_psi && phys.calls_target == inst.entry_target;
+            let stack_ok: bool8 = phys.stack_psi == inst.entry_psi && phys.stack_target == inst.entry_target && phys.stack_entry == inst.entry_machine;
+            let foreign_ok: bool8 = !phys.has_ok_foreign_calls || (phys.foreign_psi == inst.entry_psi && phys.foreign_target == inst.entry_target
                 && phys.foreign_physical_identity == phys.calls_physical_identity);
-            let sem_prog_ok: bool = sem.program_psi == inst.entry_psi && sem.program_entry == inst.entry_machine;
-            let admission_ok: bool = inst.admitted_interrupts_digest == sem.installed_interrupts_digest && inst.admitted_callbacks_digest == sem.native_callbacks_digest;
-            let frame_ok: bool = inst.bound_physical_identity == phys.calls_physical_identity && inst.bound_frame_digest == frame_digest;
-            let all_ok: bool = roots_ok && calls_ok && stack_ok && foreign_ok && sem_prog_ok && admission_ok && frame_ok;
+            let sem_prog_ok: bool8 = sem.program_psi == inst.entry_psi && sem.program_entry == inst.entry_machine;
+            let admission_ok: bool8 = inst.admitted_interrupts_digest == sem.installed_interrupts_digest && inst.admitted_callbacks_digest == sem.native_callbacks_digest;
+            let frame_ok: bool8 = inst.bound_physical_identity == phys.calls_physical_identity && inst.bound_frame_digest == frame_digest;
+            let all_ok: bool8 = roots_ok && calls_ok && stack_ok && foreign_ok && sem_prog_ok && admission_ok && frame_ok;
             transition (!all_ok) {
                 true -> EncodingSubjectOutcome {
                         status: BODY_FACTS_ERR_CONTRACTS_DIFFER,

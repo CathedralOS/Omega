@@ -41,7 +41,7 @@ public machine bit_test(
     base: u64,
     word_count: u64,
     reg_id: u32
-) -> bool
+) -> bool8
     requires base <= words.length && word_count <= words.length - base {
     let w: u64 = (reg_id as u64) >> 6u64;
     let bit: u64 = (reg_id as u64) & 63u64;
@@ -175,7 +175,7 @@ machine apply_transfer_words_loop(
     transition (w < hi) {
         false -> diff,
         true -> {
-            let kill_hit: bool = match ki < kill_end {
+            let kill_hit: bool8 = match ki < kill_end {
                 true -> (kills[ki].word as u64) == w,
                 false -> false
             };
@@ -191,7 +191,7 @@ machine apply_transfer_words_loop(
                 true -> ki + 1u64,
                 false -> ki
             };
-            let use_hit: bool = match ui < use_end {
+            let use_hit: bool8 = match ui < use_end {
                 true -> (uses[ui].word as u64) == w,
                 false -> false
             };
@@ -290,7 +290,7 @@ machine apply_uses_only_loop(
     transition (w < hi) {
         false -> diff,
         true -> {
-            let use_hit: bool = match ui < use_end {
+            let use_hit: bool8 = match ui < use_end {
                 true -> (uses[ui].word as u64) == w,
                 false -> false
             };
@@ -768,7 +768,7 @@ machine u32_offsets_monotonic_loop(
     count: u64,
     max_val: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count < offsets.length && idx <= count
     terminates by count - idx {
     transition (idx < count) {
@@ -893,7 +893,7 @@ machine enqueue_preds_loop(
     p_end: u64,
     p_idx: u64,
     block_count: u64,
-    pending: @mutable [bool],
+    pending: @mutable [bool8],
     queue: @mutable [u64],
     q_tail: u64,
     q_len: u64
@@ -931,7 +931,7 @@ machine enqueue_preds_loop(
 machine init_worklist_loop(
     block_count: u64,
     idx: u64,
-    pending: @mutable [bool],
+    pending: @mutable [bool8],
     queue: @mutable [u64],
     entry_lo: @mutable [u64],
     entry_hi: @mutable [u64],
@@ -985,7 +985,7 @@ machine worklist_solve_loop(
     unit_exit: @mutable [u64],
     scratch_exit: @mutable [u64],
     scratch_param: @mutable [u64],
-    pending: @mutable [bool],
+    pending: @mutable [bool8],
     queue: @mutable [u64],
     q_head: u64,
     q_len: u64,
@@ -1161,7 +1161,7 @@ machine worklist_solve_loop(
                                         }
                                     };
                                     let u_entry: u64 = (u_exit & (~unit_kills[b])) | unit_uses[b];
-                                    let changed: bool = diff != 0u64 || unit_entry[b] != u_entry;
+                                    let changed: bool8 = diff != 0u64 || unit_entry[b] != u_entry;
                                     unit_entry[b] = u_entry;
                                     unit_exit[b] = u_exit;
                                     let next_len: u64 = match changed {
@@ -1230,7 +1230,7 @@ machine check_valid_words_loop(
     valid_bits: @[u64],
     hi: u64,
     w: u64
-) -> bool
+) -> bool8
     requires b_base <= entry_bits.length && hi <= entry_bits.length - b_base && hi <= valid_bits.length && w <= hi
     terminates by hi - w {
     transition (w < hi) {
@@ -1296,7 +1296,7 @@ machine edge_subs_in_range_loop(
     sub_count: u64,
     word_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires sub_count <= subs.length && idx <= sub_count
     terminates by sub_count - idx {
     transition (idx < sub_count) {
@@ -1316,9 +1316,9 @@ machine sparse_slice_strictly_valid_loop(
     end_idx: u64,
     word_count: u64,
     idx: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_word: u64
-) -> bool
+) -> bool8
     requires end_idx <= words.length && idx <= end_idx
     terminates by end_idx - idx {
     transition (idx < end_idx) {
@@ -1339,7 +1339,7 @@ machine sparse_blocks_valid_loop(
     block_count: u64,
     word_count: u64,
     b: u64
-) -> bool
+) -> bool8
     requires block_count < offsets.length && b <= block_count
     terminates by block_count - b {
     transition (b < block_count) {
@@ -1365,7 +1365,7 @@ machine use_bounds_valid_loop(
     block_count: u64,
     word_count: u64,
     b: u64
-) -> bool
+) -> bool8
     requires block_count <= use_lo_arr.length && block_count <= use_hi_arr.length && b <= block_count
     terminates by block_count - b {
     transition (b < block_count) {
@@ -1394,7 +1394,7 @@ public machine solve_sparse_liveness_flow(
     unit_uses: @[u64],
     unit_kills: @[u64],
     valid_register_bits: @[u64],
-    check_valid_registers: bool,
+    check_valid_registers: bool8,
     pred_counts: @mutable [u32],
     pred_offsets: @mutable [u32],
     pred_cursors: @mutable [u32],
@@ -1406,7 +1406,7 @@ public machine solve_sparse_liveness_flow(
     unit_exit: @mutable [u64],
     scratch_exit: @mutable [u64],
     scratch_param: @mutable [u64],
-    pending: @mutable [bool],
+    pending: @mutable [bool8],
     queue: @mutable [u64],
     budget: u64
 ) -> FlowSolveResult
@@ -1526,7 +1526,7 @@ public machine solve_sparse_liveness_flow(
 }
 
 public data SortedUnitUnionResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -1736,7 +1736,7 @@ machine u16_strictly_ascending_loop(
     items: @[u16],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= items.length && idx <= len
     terminates by len - idx {
     transition (idx < len) {
@@ -1787,7 +1787,7 @@ machine subs_strictly_ascending_loop(
     subs: @[EdgeSub],
     sub_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires sub_count <= subs.length && idx <= sub_count
     terminates by sub_count - idx {
     transition (idx < sub_count) {

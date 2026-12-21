@@ -5,9 +5,9 @@ use {wire}/codec_bytes.omg;
 use packed_types.omg;
 
 data EvexSpec [copy] {
-    valid: bool;
-    is_ymm: bool;
-    is_memory: bool;
+    valid: bool8;
+    is_ymm: bool8;
+    is_memory: bool8;
     register_index: u8;
     first_source_index: u8;
     operand_index: u8;
@@ -19,7 +19,7 @@ data EvexSpec [copy] {
 
 public machine is_evex_opcode(
     opcode_id: u16
-) -> bool {
+) -> bool8 {
     opcode_id >= |packed_types|::OP_VFMADD231PS_ZMM && opcode_id <= |packed_types|::OP_EVEX_VPDPBUSD_YMM
 }
 
@@ -248,7 +248,7 @@ machine evex_prefix_matches(
     canonical_bytes: @[u8],
     canonical_length: u64,
     byte_index: u64
-) -> bool
+) -> bool8
     requires canonical_length <= input_bytes.length, canonical_length <= canonical_bytes.length, byte_index <= canonical_length
     terminates by canonical_length - byte_index {
     transition byte_index < canonical_length {

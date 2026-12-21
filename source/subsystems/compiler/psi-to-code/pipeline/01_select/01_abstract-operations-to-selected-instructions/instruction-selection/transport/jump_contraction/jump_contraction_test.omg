@@ -16,7 +16,7 @@ public machine run_jump_contraction_test<const Test: JumpContractionTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -50,7 +50,7 @@ public machine test_reachability_and_fallthrough_ordering()
     pool[2u64] = 2u32;
     pool[3u64] = 4u32;
 
-    mutable reachable: [bool; 5];
+    mutable reachable: [bool8; 5];
     mutable worklist: [u32; 5];
     let live_count: u64 = |reachability|::mark_reachable_blocks(@spans[..], @pool[..], 0u64, @mutable reachable[..], @mutable worklist[..]);
     require_true(live_count == 3u64);
@@ -62,7 +62,7 @@ public machine test_reachability_and_fallthrough_ordering()
     ft_next_check[0u64] = |jc|::NONE_BLOCK;
     ft_next_check[1u64] = 2u32;
     ft_next_check[2u64] = 0u32;
-    mutable ft_claimed_check: [bool; 3];
+    mutable ft_claimed_check: [bool8; 3];
     ft_claimed_check[0u64] = true;
     ft_claimed_check[1u64] = false;
     ft_claimed_check[2u64] = true;
@@ -104,11 +104,11 @@ public machine test_reachability_and_fallthrough_ordering()
 
     mutable ft_next: [u32; 4];
     mutable ft_prev: [u32; 4];
-    mutable visited: [bool; 4];
+    mutable visited: [bool8; 4];
     mutable chain_tail: [u32; 4];
     mutable jump_next_root: [u32; 4];
     mutable remaining_preds: [u32; 4];
-    mutable root_placed: [bool; 4];
+    mutable root_placed: [bool8; 4];
     mutable order_out: [u32; 4];
     let ordered: |jc|::FallthroughOrderResult = |jc|::order_blocks_for_fallthrough(
         @summaries[..],
@@ -142,7 +142,7 @@ public machine test_peephole_compare_madd_and_rotate_fusions()
         false,
         true
     );
-    let cbnz_ok: bool = match cbnz {
+    let cbnz_ok: bool8 = match cbnz {
         |jc|::CompareZeroFusionKind::BranchIfNonZeroI64 -> true,
         _ -> false
     };
@@ -155,7 +155,7 @@ public machine test_peephole_compare_madd_and_rotate_fusions()
         true,
         true
     );
-    let blocked_ok: bool = match blocked_settlement {
+    let blocked_ok: bool8 = match blocked_settlement {
         |jc|::CompareZeroFusionKind::None -> true,
         _ -> false
     };
@@ -522,7 +522,7 @@ public machine test_forward_fixed_views_and_settlement_prefix_map()
     require_true(|ffv|::forward_fixed_views_in_block(0u32, false, false, @fresh_insts[..], @mutable fresh_entry_vregs[..], @mutable rewrites[..]) == 0u64);
 
     // Settlement prefix-sum map after removing instruction 0 and instruction 2.
-    let removed: [bool; 4] = [true, false, true, false];
+    let removed: [bool8; 4] = [true, false, true, false];
     mutable prefix: [u32; 5];
     let kept_total: u32 = |ffv|::compute_settlement_prefix_map(@removed[..], @mutable prefix[..]);
     require_true(kept_total == 2u32);
@@ -696,10 +696,10 @@ public machine test_incremental_contraction_update_and_tail_return_gate()
     satisfies JumpContractionTests::run
     crashes? Trap {
     // 1. BypassEmptyBranchFallthrough transfers fallthrough claim from E (block 1) to B (block 2).
-    mutable removed: [bool; 3] = [false, false, false];
+    mutable removed: [bool8; 3] = [false, false, false];
     mutable pred_counts: [u32; 3] = [0u32, 1u32, 2u32];
     mutable fallthrough_next: [u32; 3] = [1u32, |jc|::NONE_BLOCK, |jc|::NONE_BLOCK];
-    mutable fallthrough_claimed: [bool; 3] = [false, true, false];
+    mutable fallthrough_claimed: [bool8; 3] = [false, true, false];
     |jc|::apply_incremental_contraction_update(
         |jc|::ContractionUpdateKind::BypassEmptyBranchFallthrough,
         0u64,
@@ -714,10 +714,10 @@ public machine test_incremental_contraction_update_and_tail_return_gate()
     require_true(!fallthrough_claimed[1u64] && fallthrough_claimed[2u64] && fallthrough_next[0u64] == 2u32);
 
     // 2. FoldBlock inherits the folded block's fallthrough edge onto the source block.
-    mutable fold_removed: [bool; 3] = [false, false, false];
+    mutable fold_removed: [bool8; 3] = [false, false, false];
     mutable fold_preds: [u32; 3] = [0u32, 1u32, 1u32];
     mutable fold_next: [u32; 3] = [|jc|::NONE_BLOCK, 2u32, |jc|::NONE_BLOCK];
-    mutable fold_claimed: [bool; 3] = [false, false, true];
+    mutable fold_claimed: [bool8; 3] = [false, false, true];
     |jc|::apply_incremental_contraction_update(
         |jc|::ContractionUpdateKind::FoldBlock,
         0u64,
@@ -751,7 +751,7 @@ public machine test_fail_closed_fallthrough_madd_redef_and_rotate_linkage()
     crashes? Trap {
     // 1. Out-of-bounds fallthrough_next target in walk_chain must fail closed (true = blocked).
     let ft_oob: [u32; 3] = [|jc|::NONE_BLOCK, 2u32, 99u32];
-    let ft_claimed: [bool; 3] = [false, false, true];
+    let ft_claimed: [bool8; 3] = [false, false, true];
     require_true(|jc|::fallthrough_redirect_blocks_chain(@ft_oob[..], @ft_claimed[..], 0u32, 0u32, 1u32));
 
     // 2. Intervening redefinition of prod_reg (reg 3) must block multiply-add fusion.
@@ -873,7 +873,7 @@ public machine test_wired_jump_contraction_entrypoints()
     require_true(|jc|::jc_invert_branch_for_fallthrough(|bbf|::BRANCH_ZERO, true) == |bbf|::BRANCH_NON_ZERO);
     require_true(|jc|::jc_views_overlap_mask(3u64, 2u64) && !|jc|::jc_views_overlap_mask(1u64, 2u64));
     let nexts: [u32; 2] = [4294967295u32, 4294967295u32];
-    let claimed: [bool; 2] = [false, false];
+    let claimed: [bool8; 2] = [false, false];
     require_true(!|jc|::jc_fallthrough_redirect_blocks_chain(@nexts[..], @claimed[..], 0u32, 0u32, 1u32));
 }
 

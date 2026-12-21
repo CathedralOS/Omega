@@ -13,7 +13,7 @@ public machine run_hosted_unit_entry_test<const Test: HostedUnitEntryTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

@@ -58,19 +58,19 @@ public const TERM_COND_BRANCH_U64_GT: u8 = 7u8;
 public const U32_MAX_VAL: u32 = 4294967295u32;
 
 public data SpillSlotShape [copy] {
-    valid: bool;
+    valid: bool8;
     byte_size: u32;
     alignment: u16;
 }
 
 public data StoredTransportSize [copy] {
-    has_size: bool;
+    has_size: bool8;
     byte_size: u32;
 }
 
 public data RegisterViewRow [copy] {
     view_id: u32;
-    allocatable: bool;
+    allocatable: bool8;
     bits: u16;
     units_start: u64;
     units_len: u64;
@@ -85,21 +85,21 @@ public data ControlSuccessors [copy] {
 }
 
 public data NextIdOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     id: u32;
 }
 
 data UnitMask128 [copy] {
-    all_fit: bool;
+    all_fit: bool8;
     lo: u64;
     hi: u64;
 }
 
 public machine is_scalar_float_scratch_def(
     inst_kind: u8,
-    has_op0: bool,
-    op0_is_ieee_float: bool
-) -> bool {
+    has_op0: bool8,
+    op0_is_ieee_float: bool8
+) -> bool8 {
     match inst_kind >= INST_SCALAR_FLOAT_BINARY_REG && inst_kind <= INST_NORMALIZED_FOREIGN_CALL {
         true -> true,
         false ->
@@ -110,7 +110,7 @@ public machine is_scalar_float_scratch_def(
 
 public machine spill_width_is_packed(
     width: u8
-) -> bool {
+) -> bool8 {
     width == SPILL_WIDTH_PACKED128 || width == SPILL_WIDTH_PACKED256 || width == SPILL_WIDTH_PACKED512
 }
 
@@ -127,13 +127,13 @@ public machine spill_width_slot_shape(
 }
 
 public machine resident_whole_value(
-    def_is_local_frame_address: bool,
+    def_is_local_frame_address: bool8,
     def_local_slot: u32,
     def_byte_offset: u32,
     transport_kind: u8,
     transport_source_byte_offset: u32,
     transport_destination_slot: u32
-) -> bool {
+) -> bool8 {
     def_is_local_frame_address && def_byte_offset == 0u32 && transport_kind == TRANSPORT_WHOLE_VALUE && transport_source_byte_offset == 0u32 && def_local_slot == transport_destination_slot
 }
 
@@ -167,7 +167,7 @@ public machine next_chunk(
 }
 
 data ViewLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -193,7 +193,7 @@ machine all_class_views_fit_word(
     class_view_ids: @[u32],
     idx: u64,
     views: @[RegisterViewRow]
-) -> bool
+) -> bool8
     requires idx <= class_view_ids.length
     terminates by class_view_ids.length - idx {
     match idx < class_view_ids.length {
@@ -215,10 +215,10 @@ machine all_class_views_fit_word(
 }
 
 public machine class_fits_word(
-    class_found: bool,
+    class_found: bool8,
     class_view_ids: @[u32],
     views: @[RegisterViewRow]
-) -> bool {
+) -> bool8 {
     match class_found && class_view_ids.length > 0u64 {
         false -> false,
         true -> all_class_views_fit_word(class_view_ids, 0u64, views)
@@ -253,7 +253,7 @@ machine mask128_or_unit(
 machine mask128_contains(
     mask: UnitMask128,
     unit: u32
-) -> bool {
+) -> bool8 {
     match unit < 64u32 {
         true -> (mask.lo & (1u64 << (unit as u64))) != 0u64,
         false ->
@@ -281,7 +281,7 @@ machine slice_contains_unit(
     units: @[u32],
     idx: u64,
     target: u32
-) -> bool
+) -> bool8
     requires idx <= units.length
     terminates by units.length - idx {
     match idx < units.length {
@@ -299,7 +299,7 @@ machine view_units_clear_mask(
     idx: u64,
     end: u64,
     mask: UnitMask128
-) -> bool
+) -> bool8
     requires end <= pool.length
     requires idx <= end
     terminates by end - idx {
@@ -320,7 +320,7 @@ machine view_units_clear_reserved(
     idx: u64,
     end: u64,
     reserved: @[u32]
-) -> bool
+) -> bool8
     requires end <= pool.length
     requires idx <= end
     terminates by end - idx {
@@ -342,7 +342,7 @@ machine view_units_clear_all_sets(
     implicit_use: @[u32],
     pinned: @[u32],
     written: @[u32]
-) -> bool
+) -> bool8
     requires end <= pool.length
     requires idx <= end
     terminates by end - idx {
@@ -350,7 +350,7 @@ machine view_units_clear_all_sets(
         false -> true,
         true -> {
             let u: u32 = pool[idx];
-            let blocked: bool = slice_contains_unit(reserved, 0u64, u) || slice_contains_unit(implicit_use, 0u64, u) || slice_contains_unit(pinned, 0u64, u)
+            let blocked: bool8 = slice_contains_unit(reserved, 0u64, u) || slice_contains_unit(implicit_use, 0u64, u) || slice_contains_unit(pinned, 0u64, u)
                 || slice_contains_unit(written, 0u64, u);
             match blocked {
                 true -> false,
@@ -368,14 +368,14 @@ machine any_surviving_home_fast(
     view_write_units_pool: @[u32],
     reserved_mask: UnitMask128,
     blocked_mask: UnitMask128
-) -> bool
+) -> bool8
     requires idx <= class_view_ids.length
     terminates by class_view_ids.length - idx {
     match idx < class_view_ids.length {
         false -> false,
         true -> {
             let hit: ViewLookup = find_view_by_id(views, 0u64, class_view_ids[idx]);
-            let ok: bool = match hit.found {
+            let ok: bool8 = match hit.found {
                 false -> false,
                 true -> {
                     let v: RegisterViewRow = views[hit.index];
@@ -410,14 +410,14 @@ machine any_surviving_home_fallback(
     implicit_use: @[u32],
     pinned: @[u32],
     written: @[u32]
-) -> bool
+) -> bool8
     requires idx <= class_view_ids.length
     terminates by class_view_ids.length - idx {
     match idx < class_view_ids.length {
         false -> false,
         true -> {
             let hit: ViewLookup = find_view_by_id(views, 0u64, class_view_ids[idx]);
-            let ok: bool = match hit.found {
+            let ok: bool8 = match hit.found {
                 false -> false,
                 true -> {
                     let v: RegisterViewRow = views[hit.index];
@@ -450,7 +450,7 @@ machine any_surviving_home_fallback(
 }
 
 public machine surviving_home_exists(
-    class_found: bool,
+    class_found: bool8,
     class_view_ids: @[u32],
     views: @[RegisterViewRow],
     view_units_pool: @[u32],
@@ -459,7 +459,7 @@ public machine surviving_home_exists(
     implicit_use: @[u32],
     pinned: @[u32],
     written: @[u32]
-) -> bool {
+) -> bool8 {
     match class_found {
         false -> false,
         true -> {
@@ -492,7 +492,7 @@ public machine control_terminator_successors(
 }
 
 public machine next_instruction_id(
-    has_max: bool,
+    has_max: bool8,
     max_id: u32
 ) -> NextIdOutcome {
     match has_max {

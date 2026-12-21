@@ -19,7 +19,7 @@ public data ScalarBlockHeader [copy] {
 }
 
 public data ScalarBlockLookup [copy] {
-    found: bool;
+    found: bool8;
     block_index: u64;
 }
 
@@ -109,16 +109,16 @@ public data ScalarInstructionDescriptor [copy] {
     primary_value_id: u32;
     secondary_value_id: u32;
     tertiary_value_id: u32;
-    has_optional_value: bool;
+    has_optional_value: bool8;
     indices_start: u32;
     indices_length: u32;
     structural_result_mode: StructuralResultMode;
-    has_optional_structural_result: bool;
+    has_optional_structural_result: bool8;
     structural_result_place_id: u32;
 }
 
 public data StructuralResultLookup [copy] {
-    has_result: bool;
+    has_result: bool8;
     place_id: u32;
 }
 
@@ -157,7 +157,7 @@ machine slice_contains_value(
     start_position: u64,
     end_position: u64,
     target_value_id: u32
-) -> bool
+) -> bool8
     requires start_position <= end_position
     requires end_position <= values.length
     terminates by end_position - start_position {
@@ -176,7 +176,7 @@ machine checked_span_contains_value(
     start_position: u64,
     span_length: u64,
     target_value_id: u32
-) -> bool {
+) -> bool8 {
     transition start_position <= values.length && span_length <= values.length - start_position {
         false -> false,
         true -> slice_contains_value(values, start_position, start_position + span_length, target_value_id)
@@ -296,7 +296,7 @@ public machine instruction_references_value(
     instruction: ScalarInstructionDescriptor,
     index_operand_pool: @[u32],
     target_value_id: u32
-) -> bool {
+) -> bool8 {
     let shape: ScalarOperandShape = instruction.operand_shape;
     let indices_start: u64 = instruction.indices_start as u64;
     let indices_length: u64 = instruction.indices_length as u64;
@@ -387,7 +387,7 @@ public machine terminator_references_value(
     terminator: ScalarTerminatorDescriptor,
     value_pool: @[u32],
     target_value_id: u32
-) -> bool {
+) -> bool8 {
     let kind: ScalarTerminatorKind = terminator.kind;
     let primary_start: u64 = terminator.operand_span_start as u64;
     let primary_length: u64 = terminator.operand_span_length as u64;
@@ -451,7 +451,7 @@ public machine function_references_value(
     terminators: @[ScalarTerminatorDescriptor],
     value_pool: @[u32],
     target_value_id: u32
-) -> bool {
+) -> bool8 {
     scan_blocks(blocks, instructions, terminators, value_pool, target_value_id, 0u64)
 
     machine scan_block_instructions(
@@ -460,7 +460,7 @@ public machine function_references_value(
         target_value_id: u32,
         cursor: u64,
         end_position: u64
-    ) -> bool
+    ) -> bool8
         requires cursor <= end_position
         requires end_position <= instructions.length
         terminates by end_position - cursor {
@@ -479,7 +479,7 @@ public machine function_references_value(
         instructions: @[ScalarInstructionDescriptor],
         value_pool: @[u32],
         target_value_id: u32
-    ) -> bool {
+    ) -> bool8 {
         let start_position: u64 = block.instructions_start as u64;
         let span_length: u64 = block.instructions_length as u64;
         transition start_position <= instructions.length && span_length <= instructions.length - start_position {
@@ -493,7 +493,7 @@ public machine function_references_value(
         terminators: @[ScalarTerminatorDescriptor],
         value_pool: @[u32],
         target_value_id: u32
-    ) -> bool {
+    ) -> bool8 {
         let terminator_position: u64 = block.terminator_index as u64;
         transition terminator_position < terminators.length {
             false -> false,
@@ -508,7 +508,7 @@ public machine function_references_value(
         value_pool: @[u32],
         target_value_id: u32,
         block_index: u64
-    ) -> bool
+    ) -> bool8
         requires block_index <=
         blocks.length
         terminates by

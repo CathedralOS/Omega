@@ -55,7 +55,7 @@ public data GeneratedEntryInstruction [copy] {
     byte_count: u32;
     field_byte_offset: u32;
     control_kind: u8;
-    conditional: bool;
+    conditional: bool8;
 }
 
 public data GeneratedEntryResult [copy] {
@@ -139,7 +139,7 @@ data GenWalkState [copy] {
 }
 
 data CopyRegsRes [copy] {
-    ok: bool;
+    ok: bool8;
     next_len: u64;
 }
 
@@ -147,7 +147,7 @@ public machine validate_generated_entry_evidence(
     byte_count: u64,
     instructions: @[GeneratedEntryInstruction],
     reg_pool: @[|na|::MachineRegister],
-    has_body_call: bool,
+    has_body_call: bool8,
     body_call_field: u32,
     reads_out: @mutable [|na|::MachineRegister],
     writes_out: @mutable [|na|::MachineRegister]
@@ -169,7 +169,7 @@ public machine validate_generated_entry_evidence(
             transition st.cursor != byte_count {
                 true -> fail_gen(GEN_ERR_INCOMPLETE_COVERAGE),
                 _ -> {
-                    let calls_ok: bool = match has_body_call {
+                    let calls_ok: bool8 = match has_body_call {
                         true -> st.call_count == 1u64 && st.first_call == body_call_field,
                         _ -> st.call_count == 0u64
                     };
@@ -265,7 +265,7 @@ public machine validate_generated_entry_evidence(
         byte_count: u64,
         instructions: @[GeneratedEntryInstruction],
         reg_pool: @[|na|::MachineRegister],
-        has_body_call: bool,
+        has_body_call: bool8,
         reads_out: @mutable [|na|::MachineRegister],
         writes_out: @mutable [|na|::MachineRegister],
         instruction_index: u64,
@@ -344,7 +344,7 @@ public machine validate_generated_entry_evidence(
                                                             clob_state: st.clob_state
                                                         },
                                                     _ -> {
-                                                        let is_call: bool = row.control_kind == GEN_CTRL_CALL;
+                                                        let is_call: bool8 = row.control_kind == GEN_CTRL_CALL;
                                                         let ncc: u64 = match is_call && st.call_count < 18446744073709551615u64 {
                                                             true -> {
                                                                 st.call_count + 1u64
@@ -396,7 +396,7 @@ public machine validate_generated_entry_evidence(
         target: i64,
         low_index: u64,
         high_index: u64
-    ) -> bool
+    ) -> bool8
         requires low_index <= high_index && high_index <= instructions.length
         terminates by high_index - low_index {
         transition low_index < high_index {
@@ -431,7 +431,7 @@ public machine validate_generated_entry_evidence(
     machine check_branches(
         instructions: @[GeneratedEntryInstruction],
         instruction_index: u64
-    ) -> bool
+    ) -> bool8
         requires instruction_index <= instructions.length
         terminates by instructions.length - instruction_index {
         transition instruction_index < instructions.length {
@@ -478,7 +478,7 @@ public machine canonicalize_locations_slice(
     machine is_locs_sorted(
         locs: @[|voc|::ValueLocation],
         location_index: u64
-    ) -> bool
+    ) -> bool8
         requires location_index >= 1u64 && location_index <= locs.length
         terminates by locs.length - location_index {
         transition location_index < locs.length {
@@ -579,7 +579,7 @@ public machine canonicalize_callback_rows(
     machine is_rows_sorted(
         rows: @[|pi|::CallbackMatRef],
         row_index: u64
-    ) -> bool
+    ) -> bool8
         requires row_index >= 1u64 && row_index <= rows.length
         terminates by rows.length - row_index {
         transition row_index < rows.length {
@@ -730,7 +730,7 @@ public machine ordinary_boundary_state_plan(
 public machine evaluate_ordinary_boundary_entry_plan(
     policy: u8,
     sig_params: @[|voc|::ValueShape],
-    has_sig_result: bool,
+    has_sig_result: bool8,
     sig_result: |voc|::ValueShape,
     params_out: @mutable [|pi|::PlacementRef],
     locs_out: @mutable [|voc|::ValueLocation],

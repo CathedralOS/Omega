@@ -13,7 +13,7 @@ public machine run_hosted_receiver_custody_test<const Test: HostedReceiverCustod
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {

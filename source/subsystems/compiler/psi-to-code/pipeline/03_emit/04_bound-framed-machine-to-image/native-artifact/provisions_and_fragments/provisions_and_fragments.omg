@@ -58,7 +58,7 @@ public machine validate_component_product_body(
 }
 
 public machine validate_component_receipt(
-    filename_matches: bool,
+    filename_matches: bool8,
     recomputed_locator: u64,
     expected_locator: u64
 ) -> u8 {
@@ -73,8 +73,8 @@ public machine validate_component_receipt(
 // ---------------------------------------------------------------------------
 
 public machine validate_cohort_fragment_request(
-    has_program_entry: bool,
-    has_physical_entry: bool
+    has_program_entry: bool8,
+    has_physical_entry: bool8
 ) -> u8 {
     match has_program_entry || has_physical_entry {
         true -> ERR_COHORT_ENTRY_FORBIDDEN,
@@ -85,8 +85,8 @@ public machine validate_cohort_fragment_request(
 public data AccessViewLoanRow [copy] {
     input_id: u64;
     referent_type: u64;
-    path_empty: bool;
-    quals_empty: bool;
+    path_empty: bool8;
+    quals_empty: bool8;
 }
 
 public data PrivateRamRecipeRow [copy] {
@@ -118,8 +118,8 @@ machine check_access_view_pairs_loop(
 public machine validate_access_view_custody(
     loans: @[AccessViewLoanRow],
     recipes: @[PrivateRamRecipeRow],
-    supports_hosted_receiver: bool,
-    realization_matches_object: bool
+    supports_hosted_receiver: bool8,
+    realization_matches_object: bool8
 ) -> u8 {
     // O(1) length and hosted-receiver profile guards run before scanning loan/recipe pairs.
     match (loans.length != recipes.length || (recipes.length > 0u64 && (!supports_hosted_receiver || !realization_matches_object))) {
@@ -129,17 +129,17 @@ public machine validate_access_view_custody(
 }
 
 public data EmittedReceiverSpec [copy] {
-    has_admitted_settlement: bool;
+    has_admitted_settlement: bool8;
     owner_profile: u8;
-    has_hosted_binding: bool;
-    has_physical_binding: bool;
-    physical_semantic_entry_matches: bool;
-    physical_contract_matches: bool;
-    physical_plan_matches: bool;
-    physical_stack_matches: bool;
-    physical_machine_matches_object: bool;
-    hosted_source_matches: bool;
-    hosted_contract_matches: bool;
+    has_hosted_binding: bool8;
+    has_physical_binding: bool8;
+    physical_semantic_entry_matches: bool8;
+    physical_contract_matches: bool8;
+    physical_plan_matches: bool8;
+    physical_stack_matches: bool8;
+    physical_machine_matches_object: bool8;
+    hosted_source_matches: bool8;
+    hosted_contract_matches: bool8;
 }
 
 public machine validate_emitted_receiver_binding(
@@ -170,14 +170,14 @@ public machine validate_emitted_receiver_binding(
 }
 
 public machine validate_runtime_matches_entry(
-    has_runtime: bool,
+    has_runtime: bool8,
     runtime_entry: u64,
     checked_entry: u64,
     runtime_sig: u64,
     checked_sig: u64,
     runtime_slot: u64,
     checked_slot: u64,
-    ram_matches: bool
+    ram_matches: bool8
 ) -> u8 {
     match (!has_runtime || runtime_entry != checked_entry || runtime_sig != checked_sig || runtime_slot != checked_slot || !ram_matches) {
         true -> ERR_RUNTIME_MISMATCH,
@@ -210,7 +210,7 @@ public machine validate_fragment_scope_headers(
 }
 
 public data ForeignCallPlanRow [copy] {
-    span_valid: bool;
+    span_valid: bool8;
     placed_fingerprint: u64;
 }
 
@@ -218,7 +218,7 @@ machine replay_foreign_calls_loop(
     plans: @[ForeignCallPlanRow],
     expected: @[u64],
     idx: u64,
-    all_matched: bool
+    all_matched: bool8
 ) -> u8
     requires idx <= plans.length
     terminates by plans.length - idx {
@@ -233,7 +233,7 @@ machine replay_foreign_calls_loop(
             match !p.span_valid {
                 true -> ERR_FOREIGN_SPAN_FAILED,
                 _ -> {
-                    let next_matched: bool = match all_matched && idx < expected.length {
+                    let next_matched: bool8 = match all_matched && idx < expected.length {
                         true -> expected[idx] == p.placed_fingerprint,
                         _ -> false
                     };
@@ -257,7 +257,7 @@ public machine replay_foreign_call_custody(
 // ---------------------------------------------------------------------------
 
 public data SettlementFraming [copy] {
-    valid: bool;
+    valid: bool8;
     domain_version: u8;
     family_tag: u8;
 }
@@ -276,7 +276,7 @@ public machine classify_settlement_framing(
 }
 
 public machine validate_hosted_builtin_i32_immediate(
-    is_signed: bool,
+    is_signed: bool8,
     value: i64
 ) -> u8 {
     match !is_signed || value < -2147483648i64 || value > 2147483647i64 {
@@ -301,7 +301,7 @@ public data ComponentProductRow [copy] {
 public data ComponentReceiptRow [copy] {
     product: ComponentProductRow;
     parent_dir_id: u64;
-    contents_valid: bool;
+    contents_valid: bool8;
 }
 
 machine check_receipts_match_loop(
@@ -333,7 +333,7 @@ machine check_receipts_match_loop(
 }
 
 public machine record_component_publications(
-    already_recorded: bool,
+    already_recorded: bool8,
     receipts: @[ComponentReceiptRow],
     components: @[ComponentProductRow]
 ) -> u8 {
@@ -348,8 +348,8 @@ machine count_matching_products_loop(
     remaining: u64,
     locator: u64,
     object_psi: u64,
-    found_one: bool
-) -> bool
+    found_one: bool8
+) -> bool8
     requires remaining <= components.length
     terminates by remaining {
     match remaining == 0u64 {
@@ -393,7 +393,7 @@ machine contains_u64_loop(
     items: @[u64],
     remaining: u64,
     needle: u64
-) -> bool
+) -> bool8
     requires remaining <= items.length
     terminates by remaining {
     match remaining == 0u64 {

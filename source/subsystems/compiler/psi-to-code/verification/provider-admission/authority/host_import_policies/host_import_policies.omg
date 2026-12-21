@@ -43,14 +43,14 @@ public const WIN_OP_DELETE_OR_RMDIR: u64 = 7u64;
 public const WIN_OP_UNKNOWN: u64 = 8u64;
 
 public data AuthorityLookup [copy] {
-    known: bool;
+    known: bool8;
     classes: u64;
 }
 
 public data ArgConstant [copy] {
-    known: bool;
-    is_signed: bool;
-    type_matches: bool;
+    known: bool8;
+    is_signed: bool8;
+    type_matches: bool8;
     uval: u64;
     ival: i64;
 }
@@ -63,7 +63,7 @@ public data ReviewedImportRow [copy] {
 }
 
 public machine classify_linux_direct_syscall(
-    is_arm64: bool,
+    is_arm64: bool8,
     number: u32
 ) -> AuthorityLookup {
     match is_arm64 {
@@ -90,7 +90,7 @@ public machine classify_linux_direct_syscall(
 
 // 1:1 with `target::LinuxFilesystemOperation::from_syscall` across all 24 syscalls on x86_64 and arm64.
 public machine linux_fs_operation_from_syscall(
-    is_arm64: bool,
+    is_arm64: bool8,
     number: u32
 ) -> u64 {
     match is_arm64 {
@@ -189,7 +189,7 @@ public machine linux_fs_operation_from_syscall(
 
 public machine classify_linux_fs_operation(
     op_kind: u64,
-    private_namespace: bool
+    private_namespace: bool8
 ) -> AuthorityLookup {
     match op_kind == LINUX_FS_META_QUERY {
         true -> AuthorityLookup { known: true, classes: CLASS_FS_META_QUERY },
@@ -258,9 +258,9 @@ public machine classify_linux_fs_operation(
 
 // 1:1 with `posix_operations.rs::mechanism_row` for Linux `Syscall` mechanisms.
 public machine classify_linux_syscall_operation(
-    is_arm64: bool,
+    is_arm64: bool8,
     number: u32,
-    checked_arg_contract_nonzero: bool
+    checked_arg_contract_nonzero: bool8
 ) -> AuthorityLookup {
     match checked_arg_contract_nonzero {
         false -> AuthorityLookup { known: false, classes: 0u64 },
@@ -276,14 +276,14 @@ public machine classify_linux_syscall_operation(
 
 // 1:1 with `posix_operations.rs::private_linux_syscall_authority`.
 public machine classify_private_linux_syscall(
-    is_arm64: bool,
+    is_arm64: bool8,
     number: u32,
-    checked_arg_contract_nonzero: bool
+    checked_arg_contract_nonzero: bool8
 ) -> AuthorityLookup {
     match checked_arg_contract_nonzero {
         false -> AuthorityLookup { known: false, classes: 0u64 },
         true -> {
-            let is_read: bool = match is_arm64 {
+            let is_read: bool8 = match is_arm64 {
                 false -> number == 0u32,
                 true -> number == 63u32
             };
@@ -293,7 +293,7 @@ public machine classify_private_linux_syscall(
                         classes: CLASS_FS_CONTENT_READ | CLASS_PROCESS_INPUT
                     },
                 false -> {
-                    let is_write: bool = match is_arm64 {
+                    let is_write: bool8 = match is_arm64 {
                         false -> number == 1u32,
                         true -> number == 64u32
                     };
@@ -311,9 +311,9 @@ public machine classify_private_linux_syscall(
 }
 
 public machine classify_windows_import(
-    imports_through_pe: bool,
-    impl_contract_nonzero: bool,
-    admitted_plan_contract: bool,
+    imports_through_pe: bool8,
+    impl_contract_nonzero: bool8,
+    admitted_plan_contract: bool8,
     win_op: u64
 ) -> AuthorityLookup {
     match imports_through_pe && impl_contract_nonzero && admitted_plan_contract {
@@ -401,7 +401,7 @@ machine compare_reviewed_import_key(
 public machine is_strictly_sorted_reviewed_imports(
     rows: @[ReviewedImportRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= rows.length
     terminates by rows.length - idx {
     transition idx < rows.length {
@@ -541,7 +541,7 @@ machine has_dup_reviewed_imports(
     rows: @[ReviewedImportRow],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= rows.length && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -633,8 +633,8 @@ public machine lookup_reviewed_import_verified_sorted(
     target: u64,
     locator_hi: u64,
     locator_lo: u64,
-    impl_contract_nonzero: bool,
-    admitted_plan_contract: bool
+    impl_contract_nonzero: bool8,
+    admitted_plan_contract: bool8
 ) -> AuthorityLookup {
     match impl_contract_nonzero && admitted_plan_contract {
         false -> AuthorityLookup { known: false, classes: 0u64 },
@@ -654,8 +654,8 @@ public machine lookup_reviewed_import_sorted(
     target: u64,
     locator_hi: u64,
     locator_lo: u64,
-    impl_contract_nonzero: bool,
-    admitted_plan_contract: bool
+    impl_contract_nonzero: bool8,
+    admitted_plan_contract: bool8
 ) -> AuthorityLookup {
     match impl_contract_nonzero && admitted_plan_contract && is_strictly_sorted_reviewed_imports(rows, 0u64) {
         false -> AuthorityLookup { known: false, classes: 0u64 },
@@ -666,7 +666,7 @@ public machine lookup_reviewed_import_sorted(
 machine args_match_3(
     selected: @[u64],
     original: @[u64]
-) -> bool {
+) -> bool8 {
     match selected.length == 3u64 && original.length == 3u64 {
         false -> false,
         true -> selected[0u64] == original[0u64] && selected[1u64] == original[1u64] && selected[2u64] == original[2u64]
@@ -677,24 +677,24 @@ public machine admits_descriptor_free_poll_args(
     selected: @[u64],
     original: @[u64],
     arg1: ArgConstant
-) -> bool {
+) -> bool8 {
     args_match_3(selected, original) && arg1.known && arg1.type_matches && !arg1.is_signed && arg1.uval == 0u64
 }
 
 public machine admits_open_internet_datagram_args(
-    darwin: bool,
+    darwin: bool8,
     selected: @[u64],
     original: @[u64],
     arg0: ArgConstant,
     arg1: ArgConstant,
     arg2: ArgConstant
-) -> bool {
+) -> bool8 {
     let ipv6: i64 = match darwin {
         true -> 30i64,
         false -> 10i64
     };
-    let family_ok: bool = arg0.known && arg0.type_matches && arg0.is_signed && (arg0.ival == 2i64 || arg0.ival == ipv6);
-    let type_ok: bool = arg1.known && arg1.type_matches && arg1.is_signed && arg1.ival == 2i64;
-    let proto_ok: bool = arg2.known && arg2.type_matches && arg2.is_signed && (arg2.ival == 0i64 || arg2.ival == 17i64);
+    let family_ok: bool8 = arg0.known && arg0.type_matches && arg0.is_signed && (arg0.ival == 2i64 || arg0.ival == ipv6);
+    let type_ok: bool8 = arg1.known && arg1.type_matches && arg1.is_signed && arg1.ival == 2i64;
+    let proto_ok: bool8 = arg2.known && arg2.type_matches && arg2.is_signed && (arg2.ival == 0i64 || arg2.ival == 17i64);
     args_match_3(selected, original) && family_ok && type_ok && proto_ok
 }

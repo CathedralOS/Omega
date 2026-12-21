@@ -90,13 +90,13 @@ public machine po_scan_function_reductions_slices(
 public machine po_has_serial_work(
     block_count: u64,
     register_count: u64,
-    ids_are_positions: bool,
+    ids_are_positions: bool8,
     entry_param_reg: u32,
     rows: @[|po_fb|::CalleeRow],
     row_count: u64,
-    is_return: bool,
+    is_return: bool8,
     return_reg: u32
-) -> bool
+) -> bool8
     requires row_count <= rows.length {
     |po_fb|::has_serial_work(block_count, register_count, ids_are_positions, entry_param_reg, rows, row_count, is_return, return_reg)
 }
@@ -104,15 +104,15 @@ public machine po_has_serial_work(
 public machine po_has_serial_work_slices(
     block_count: u64,
     register_count: u64,
-    ids_are_positions: bool,
+    ids_are_positions: bool8,
     entry_param_reg: u32,
     rows: @[|po_fb|::CalleeRow],
     row_count: u64,
-    is_return: bool,
+    is_return: bool8,
     return_reg: u32,
-    has_depth: @mutable [bool],
+    has_depth: @mutable [bool8],
     depths: @mutable [u64]
-) -> bool
+) -> bool8
     requires row_count <= rows.length {
     |po_fb|::has_serial_work_slices(block_count, register_count, ids_are_positions, entry_param_reg, rows, row_count, is_return, return_reg, has_depth, depths)
 }
@@ -124,8 +124,8 @@ public machine po_plan_feedback_exchange_slices(
     edge_count: u64,
     bindings: @[|po_fb|::EdgeBinding],
     binding_count: u64,
-    header_branches_to_body: bool,
-    callee_has_serial_work: bool,
+    header_branches_to_body: bool8,
+    callee_has_serial_work: bool8,
     mentions: @[u64],
     origins: @[|po_fb|::VregOrigin],
     reg_count: u64
@@ -193,7 +193,7 @@ public machine po_trace_fits_budget(
     test_count: u64,
     lazy_count: u64,
     budget: u64
-) -> bool {
+) -> bool8 {
     |po_pred|::trace_fits_budget(event_count, test_count, lazy_count, budget)
 }
 
@@ -202,7 +202,7 @@ public machine po_trace_fits_budget_unbounded(
     test_count: u64,
     lazy_count: u64,
     budget: u64
-) -> bool {
+) -> bool8 {
     |po_pred|::trace_fits_budget_unbounded(event_count, test_count, lazy_count, budget)
 }
 
@@ -221,7 +221,7 @@ public machine po_verify_predicate_plan_slices(
     plan_lazy_count: u64,
     budget: u64,
     event_test_slots: @mutable [u64],
-    test_ready: @mutable [bool]
+    test_ready: @mutable [bool8]
 ) -> |po_pred|::PredicateCheckResult {
     |po_pred|::verify_predicate_plan_slices(
         events,
@@ -252,7 +252,7 @@ public machine po_schedule_predicate_trace_slices(
     trace_lazy_count: u64,
     budget: u64,
     event_test_slots: @mutable [u64],
-    test_ready: @mutable [bool],
+    test_ready: @mutable [bool8],
     out_steps: @mutable [|po_pred|::PredicateStep]
 ) -> |po_pred|::PredicateScheduleResult {
     |po_pred|::schedule_predicate_trace_slices(
@@ -283,7 +283,7 @@ public machine po_carried_input_slices(
     edge_count: u64,
     bindings: @[|po_fb|::EdgeBinding],
     binding_count: u64,
-    header_branches_to_body: bool
+    header_branches_to_body: bool8
 ) -> u32
     requires body_count <= body_rows.length && edge_count <= edge_rows.length && binding_count <= bindings.length {
     |po_fb|::carried_input_slices(body_rows, body_count, call_index, edge_rows, edge_count, bindings, binding_count, header_branches_to_body)
@@ -304,7 +304,7 @@ public machine po_check_predicate_plan_slices(
     plan_lazy_count: u64,
     budget: u64,
     event_test_slots: @mutable [u64],
-    test_ready: @mutable [bool]
+    test_ready: @mutable [bool8]
 ) -> |po_pred|::PredicateCheckResult {
     |po_pred|::check_predicate_plan_slices(
         events,
@@ -331,7 +331,7 @@ public machine po_measure_live_pressure_cost_slice(
     terminator_use: u32,
     register_count: u64,
     use_counts: @mutable [u64],
-    defined_flags: @mutable [bool]
+    defined_flags: @mutable [bool8]
 ) -> |po_core|::PressureCost
     requires row_count <= rows.length && register_count <= use_counts.length && register_count <= defined_flags.length {
     |po_core|::measure_live_pressure_cost_slice(rows, row_count, terminator_use, register_count, use_counts, defined_flags)
@@ -364,14 +364,14 @@ public machine po_verify_reduction_certificate_slice(
     row_count: u64,
     terminator_use: u32,
     register_count: u64,
-    reassociated: bool,
-    scheduled: bool,
+    reassociated: bool8,
+    scheduled: bool8,
     use_counts: @mutable [u64],
-    defined_flags: @mutable [bool],
+    defined_flags: @mutable [bool8],
     source_call_id: @mutable [u32],
     before_leaves: @mutable [u32],
     candidate_leaves: @mutable [u32]
-) -> bool
+) -> bool8
     requires row_count <= before.length
         && row_count <= candidate.length
         && register_count <= use_counts.length
@@ -405,7 +405,7 @@ public machine po_evaluate_reduction_candidate_slice(
     out_rows: @mutable [|po_core|::SelectedRow],
     def_positions: @mutable [u32],
     use_counts: @mutable [u64],
-    defined_flags: @mutable [bool],
+    defined_flags: @mutable [bool8],
     leaves_scratch_a: @mutable [u32],
     leaves_scratch_b: @mutable [u32],
     leaf_inputs: @mutable [|po_core|::LeafInput]
@@ -446,7 +446,7 @@ public machine po_apply_selected_reduction_slice(
     out_rows: @mutable [|po_core|::SelectedRow],
     def_positions: @mutable [u32],
     use_counts: @mutable [u64],
-    defined_flags: @mutable [bool],
+    defined_flags: @mutable [bool8],
     leaves_scratch_a: @mutable [u32],
     leaves_scratch_b: @mutable [u32],
     leaf_inputs: @mutable [|po_core|::LeafInput]

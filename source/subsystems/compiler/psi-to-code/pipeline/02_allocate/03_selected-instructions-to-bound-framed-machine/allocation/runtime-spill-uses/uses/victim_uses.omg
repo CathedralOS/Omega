@@ -76,68 +76,68 @@ public const NO_INST_ID: u32 = 4294967295u32;
 
 public data ForeignCallReturnRow [copy] {
     call_inst_id: u32;
-    has_structural_home: bool;
+    has_structural_home: bool8;
     structural_home_id: u64;
-    has_scalar_home: bool;
+    has_scalar_home: bool8;
     scalar_source_value: u64;
-    block_resolved: bool;
-    transport_resolved: bool;
-    inst_in_pre_norm_window: bool;
+    block_resolved: bool8;
+    transport_resolved: bool8;
+    inst_in_pre_norm_window: bool8;
 }
 
 public data VictimAdmissionInput [copy] {
     origin_kind: u8;
     origin_inst_id: u32;
-    origin_inst_block_found: bool;
+    origin_inst_block_found: bool8;
     origin_inst_block: u64;
     origin_source_value: u64;
     origin_home_id: u64;
     origin_byte_offset: u32;
-    origin_block_found: bool;
+    origin_block_found: bool8;
     origin_block: u64;
     origin_param_index: u64;
     entry_block: u64;
-    entry_block_found: bool;
-    entry_boundary: bool;
-    has_entry_fixed_view: bool;
+    entry_block_found: bool8;
+    entry_boundary: bool8;
+    has_entry_fixed_view: bool8;
     def_site_kind: u8;
-    def_site_matches_block_and_pos: bool;
-    def_site_matches_func_pos: bool;
-    struct_param_matches_contract: bool;
+    def_site_matches_block_and_pos: bool8;
+    def_site_matches_func_pos: bool8;
+    struct_param_matches_contract: bool8;
     scalar_kind: u8;
     integer_bits: u16;
-    class_fits_word: bool;
-    scalar_float_scratch_def: bool;
-    private_slot_already_exists: bool;
-    is_foreign_return_transport: bool;
+    class_fits_word: bool8;
+    scalar_float_scratch_def: bool8;
+    private_slot_already_exists: bool8;
+    is_foreign_return_transport: bool8;
 }
 
 public data VictimAdmissionOutcome [copy] {
     status: u8;
     lineage_kind: u8;
     width: u8;
-    has_definition_inst: bool;
+    has_definition_inst: bool8;
     definition_inst_id: u32;
     block_index: u64;
 }
 
 public data SelfCopyStepRow [copy] {
-    found_in_block: bool;
+    found_in_block: bool8;
     def_pos: u64;
     inst_id: u32;
     inst_kind: u8;
-    clean_effects_and_prov: bool;
-    no_mem_or_call: bool;
-    exact_two_ops_pure_copy: bool;
+    clean_effects_and_prov: bool8;
+    no_mem_or_call: bool8;
+    exact_two_ops_pure_copy: bool8;
     src_reg: u32;
     dst_reg: u32;
-    referenced_in_other_block: bool;
-    extra_use_in_block_or_succ: bool;
-    other_live_origin_anchored: bool;
+    referenced_in_other_block: bool8;
+    extra_use_in_block_or_succ: bool8;
+    other_live_origin_anchored: bool8;
 }
 
 public data SelfCopyChainOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     elided_count: u8;
     elided0: u32;
     elided1: u32;
@@ -146,23 +146,23 @@ public data SelfCopyChainOutcome [copy] {
 public data SpillUnwrapInstRow [copy] {
     inst_id: u32;
     kind: u8;
-    constraint_and_effects_ok: bool;
-    no_edges_or_mem_access: bool;
-    is_local_spill_slot: bool;
+    constraint_and_effects_ok: bool8;
+    no_edges_or_mem_access: bool8;
+    is_local_spill_slot: bool8;
     local_slot_id: u64;
     byte_offset: u32;
-    has_op0: bool;
-    op0_is_use: bool;
-    op0_is_def: bool;
+    has_op0: bool8;
+    op0_is_use: bool8;
+    op0_is_def: bool8;
     op0_reg: u32;
-    has_op1: bool;
-    op1_is_def: bool;
+    has_op1: bool8;
+    op1_is_def: bool8;
     op1_reg: u32;
     operand_count: u8;
 }
 
 public data CasePayloadLoadOutcome [copy] {
-    valid: bool;
+    valid: bool8;
     expected_bytes: u32;
     byte_offset: u32;
 }
@@ -178,14 +178,14 @@ machine scan_foreign_calls_for_transport(
     origin_home_id: u64,
     calls: @[ForeignCallReturnRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= calls.length
     terminates by calls.length - idx {
     match idx < calls.length {
         false -> false,
         true -> {
             let c: ForeignCallReturnRow = calls[idx];
-            let matched: bool = match {
+            let matched: bool8 = match {
                 origin_kind == ORIGIN_ABI_TRANSPORT -> c.has_structural_home && c.structural_home_id == origin_home_id,
                 origin_kind == ORIGIN_INSTRUCTION_RESULT || origin_kind == ORIGIN_SCALAR_ABI_ADDRESS ->
                     c.has_scalar_home && c.scalar_source_value == origin_source_value && (origin_inst_id == c.call_inst_id || !c.block_resolved
@@ -206,7 +206,7 @@ public machine is_foreign_call_return_transport(
     origin_source_value: u64,
     origin_home_id: u64,
     calls: @[ForeignCallReturnRow]
-) -> bool {
+) -> bool8 {
     scan_foreign_calls_for_transport(origin_kind, origin_inst_id, origin_source_value, origin_home_id, calls, 0u64)
 }
 
@@ -361,14 +361,14 @@ public machine admit_victim_lineage_and_width(
                     match lin.status != VU_OK {
                         true -> lin,
                         false -> {
-                            let packed: bool = width != WIDTH_WORD;
-                            let is_int: bool = inp.scalar_kind == SCALAR_KIND_SIGNED_INT || inp.scalar_kind == SCALAR_KIND_UNSIGNED_INT;
-                            let is_float: bool = inp.scalar_kind == SCALAR_KIND_FLOAT32 || inp.scalar_kind == SCALAR_KIND_FLOAT64;
-                            let int_word_scratch: bool = !packed && is_int;
-                            let float_word_scratch: bool = !packed && is_float && (inp.class_fits_word || inp.scalar_float_scratch_def);
-                            let scratch_bad: bool = lin.lineage_kind == LINEAGE_SCRATCH && !packed && !int_word_scratch && !float_word_scratch;
-                            let view_bad: bool = inp.has_entry_fixed_view && !inp.entry_boundary;
-                            let site_ok: bool = inp.def_site_kind == DEF_SITE_FUNCTION_PARAM || inp.def_site_kind == DEF_SITE_BLOCK_PARAM || inp.def_site_kind == DEF_SITE_NODE
+                            let packed: bool8 = width != WIDTH_WORD;
+                            let is_int: bool8 = inp.scalar_kind == SCALAR_KIND_SIGNED_INT || inp.scalar_kind == SCALAR_KIND_UNSIGNED_INT;
+                            let is_float: bool8 = inp.scalar_kind == SCALAR_KIND_FLOAT32 || inp.scalar_kind == SCALAR_KIND_FLOAT64;
+                            let int_word_scratch: bool8 = !packed && is_int;
+                            let float_word_scratch: bool8 = !packed && is_float && (inp.class_fits_word || inp.scalar_float_scratch_def);
+                            let scratch_bad: bool8 = lin.lineage_kind == LINEAGE_SCRATCH && !packed && !int_word_scratch && !float_word_scratch;
+                            let view_bad: bool8 = inp.has_entry_fixed_view && !inp.entry_boundary;
+                            let site_ok: bool8 = inp.def_site_kind == DEF_SITE_FUNCTION_PARAM || inp.def_site_kind == DEF_SITE_BLOCK_PARAM || inp.def_site_kind == DEF_SITE_NODE
                                 || (inp.def_site_kind == DEF_SITE_NONE && (inp.origin_kind == ORIGIN_INSTRUCTION_RESULT || inp.origin_kind == ORIGIN_STRUCTURAL_PARAMETER
                                 || inp.origin_kind == ORIGIN_ABI_TRANSPORT || inp.origin_kind == ORIGIN_STRUCTURAL_OBSERVATION || inp.origin_kind == ORIGIN_INSTRUCTION_SCRATCH));
                             match {
@@ -390,16 +390,16 @@ public machine admit_victim_lineage_and_width(
 
 machine is_pure_copy_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == INST_COPY_I64 || kind == INST_COPY_F64 || kind == INST_PACKED_COPY_128 || kind == INST_PACKED_COPY_256 || kind == INST_PACKED_COPY_512
 }
 
 machine step_is_valid_self_copy(
     s: SelfCopyStepRow,
     expected_dst: u32,
-    has_consumer_pos: bool,
+    has_consumer_pos: bool8,
     consumer_pos: u64
-) -> bool {
+) -> bool8 {
     s.found_in_block && (!has_consumer_pos || s.def_pos < consumer_pos) && is_pure_copy_kind(s.inst_kind) && s.clean_effects_and_prov && s.no_mem_or_call
         && s.exact_two_ops_pure_copy && s.dst_reg == expected_dst && s.src_reg != expected_dst && !s.referenced_in_other_block && !s.extra_use_in_block_or_succ
         && !s.other_live_origin_anchored
@@ -452,10 +452,10 @@ public machine verify_pure_self_copy_chain(
 machine preserves_spill_slot(
     inst: SpillUnwrapInstRow,
     spill_slot_id: u64
-) -> bool {
-    let always_preserves: bool = (inst.kind >= INST_COPY_I64 && inst.kind <= INST_PACKED_LOAD128_FRAME_PAIR) || inst.kind == INST_ADDRESS_OFFSET
+) -> bool8 {
+    let always_preserves: bool8 = (inst.kind >= INST_COPY_I64 && inst.kind <= INST_PACKED_LOAD128_FRAME_PAIR) || inst.kind == INST_ADDRESS_OFFSET
         || inst.kind == INST_SIGN_EXTEND_I8 || inst.kind == INST_SIGN_EXTEND_I16 || inst.kind == INST_SIGN_EXTEND_I32;
-    let other_slot_op: bool = (inst.kind == INST_FRAME_ADDRESS || (inst.kind >= INST_STORE64 && inst.kind <= INST_PACKED_STORE128_FRAME_PAIR))
+    let other_slot_op: bool8 = (inst.kind == INST_FRAME_ADDRESS || (inst.kind >= INST_STORE64 && inst.kind <= INST_PACKED_STORE128_FRAME_PAIR))
         && inst.is_local_spill_slot && inst.local_slot_id != spill_slot_id;
     always_preserves || other_slot_op
 }
@@ -473,7 +473,7 @@ machine find_last_def_before(
         false -> {
             let pos: u64 = upper - 1u64;
             let row: SpillUnwrapInstRow = insts[pos];
-            let defs_reg: bool = (row.has_op0 && row.op0_is_def && row.op0_reg == reg) || (row.has_op1 && row.op1_is_def && row.op1_reg == reg);
+            let defs_reg: bool8 = (row.has_op0 && row.op0_is_def && row.op0_reg == reg) || (row.has_op1 && row.op1_is_def && row.op1_reg == reg);
             match defs_reg {
                 true -> pos,
                 false -> find_last_def_before(insts, pos, reg)
@@ -487,7 +487,7 @@ machine all_preserve_spill_slot(
     idx: u64,
     end: u64,
     spill_slot_id: u64
-) -> bool
+) -> bool8
     requires end <= insts.length
     requires idx <= end
     terminates by end - idx {
@@ -502,7 +502,7 @@ machine all_preserve_spill_slot(
 }
 
 data StoreSearchHit [copy] {
-    found: bool;
+    found: bool8;
     store_pos: u64;
     stored_reg: u32;
 }
@@ -549,7 +549,7 @@ machine unwrap_local_spill_step(
         true -> reg,
         false -> {
             let load: SpillUnwrapInstRow = insts[load_pos];
-            let is_direct_frame: bool = (load.kind == INST_LOAD64_FRAME || load.kind == INST_LOAD_F64_FRAME || load.kind == INST_PACKED_LOAD128_FRAME)
+            let is_direct_frame: bool8 = (load.kind == INST_LOAD64_FRAME || load.kind == INST_LOAD_F64_FRAME || load.kind == INST_PACKED_LOAD128_FRAME)
                 && load.is_local_spill_slot && load.byte_offset == 0u32 && load.constraint_and_effects_ok && load.no_edges_or_mem_access && load.has_op0
                 && load.op0_is_def && load.op0_reg == reg;
             match is_direct_frame {
@@ -566,7 +566,7 @@ machine unwrap_local_spill_step(
                     }
                 },
                 false -> {
-                    let is_ind_load: bool = load.kind == INST_LOAD64 && load.byte_offset == 0u32 && load.constraint_and_effects_ok && load.no_edges_or_mem_access
+                    let is_ind_load: bool8 = load.kind == INST_LOAD64 && load.byte_offset == 0u32 && load.constraint_and_effects_ok && load.no_edges_or_mem_access
                         && load.operand_count == 2u8 && load.has_op0 && load.op0_is_use && load.has_op1 && load.op1_is_def && load.op1_reg == reg;
                     match !is_ind_load {
                         true -> reg,
@@ -576,7 +576,7 @@ machine unwrap_local_spill_step(
                                 true -> reg,
                                 false -> {
                                     let addr: SpillUnwrapInstRow = insts[addr_pos];
-                                    let addr_ok: bool = addr.kind == INST_FRAME_ADDRESS && addr.is_local_spill_slot && addr.byte_offset == 0u32
+                                    let addr_ok: bool8 = addr.kind == INST_FRAME_ADDRESS && addr.is_local_spill_slot && addr.byte_offset == 0u32
                                         && addr.constraint_and_effects_ok && addr.no_edges_or_mem_access && addr.operand_count == 1u8 && addr.has_op0
                                         && addr.op0_is_def && addr.op0_reg == load.op0_reg;
                                     match !addr_ok || !all_preserve_spill_slot(insts, addr_pos + 1u64, load_pos, addr.local_slot_id) {
@@ -647,7 +647,7 @@ public machine case_payload_load_width(
             },
         _ -> 0u32
     };
-    let matches_load: bool = (expected == 1u32 && load_inst_kind == INST_LOAD8) || (expected == 2u32 && load_inst_kind == INST_LOAD16) || (expected == 4u32
+    let matches_load: bool8 = (expected == 1u32 && load_inst_kind == INST_LOAD8) || (expected == 2u32 && load_inst_kind == INST_LOAD16) || (expected == 4u32
         && load_inst_kind == INST_LOAD32) || (expected == 8u32 && load_inst_kind == INST_LOAD64);
     match matches_load {
         true -> CasePayloadLoadOutcome {

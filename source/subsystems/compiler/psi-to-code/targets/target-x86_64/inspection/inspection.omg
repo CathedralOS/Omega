@@ -9,45 +9,45 @@ use entry/hosted_kernel.omg as hk;
 public const IMMEDIATE_PORT_READ_U8_WIDTH: u64 = 16u64;
 
 public data OptU32 [copy] {
-    some: bool;
+    some: bool8;
     value: u32;
 }
 
 public data OptU16 [copy] {
-    some: bool;
+    some: bool8;
     value: u16;
 }
 
 public data OptU8 [copy] {
-    some: bool;
+    some: bool8;
     value: u8;
 }
 
 public data PortWriteDecode [copy] {
-    some: bool;
+    some: bool8;
     port: u16;
     value: u8;
 }
 
 public data FloatingControlSlots [copy] {
-    some: bool;
+    some: bool8;
     save_slot: u32;
     restore_slot: u32;
 }
 
 public data OptMachineRegister [copy] {
-    some: bool;
+    some: bool8;
     register: |na|::MachineRegister;
 }
 
 public data WriteByteRegDecode [copy] {
-    some: bool;
+    some: bool8;
     register: u8;
     displacement: u32;
 }
 
 public data WriteByteMachineDecode [copy] {
-    some: bool;
+    some: bool8;
     register: |na|::MachineRegister;
     displacement: u32;
 }
@@ -62,7 +62,7 @@ machine decode_port_prefix(
     bytes: @[u8]
 ) -> OptU16
     requires bytes.length >= 13u64 {
-    let ok: bool = bytes[0u64] == 73u8 && bytes[1u64] == 186u8 && bytes[4u64] == 0u8 && bytes[5u64] == 0u8 && bytes[6u64] == 0u8 && bytes[7u64] == 0u8
+    let ok: bool8 = bytes[0u64] == 73u8 && bytes[1u64] == 186u8 && bytes[4u64] == 0u8 && bytes[5u64] == 0u8 && bytes[6u64] == 0u8 && bytes[7u64] == 0u8
         && bytes[8u64] == 0u8 && bytes[9u64] == 0u8 && bytes[10u64] == 68u8 && bytes[11u64] == 137u8 && bytes[12u64] == 210u8;
     let port: u16 = |cb|::u16_from_le_bytes(bytes[2u64], bytes[3u64]);
     OptU16 { some: ok, value: port }
@@ -75,7 +75,7 @@ public machine decode_immediate_port_write(
         true -> PortWriteDecode { some: false, port: 0u16, value: 0u8 },
         _ -> {
             let pre: OptU16 = decode_port_prefix(bytes);
-            let ok: bool = pre.some && bytes[13u64] == 73u8 && bytes[14u64] == 187u8 && bytes[16u64] == 0u8 && bytes[17u64] == 0u8 && bytes[18u64] == 0u8
+            let ok: bool8 = pre.some && bytes[13u64] == 73u8 && bytes[14u64] == 187u8 && bytes[16u64] == 0u8 && bytes[17u64] == 0u8 && bytes[18u64] == 0u8
                 && bytes[19u64] == 0u8 && bytes[20u64] == 0u8 && bytes[21u64] == 0u8 && bytes[22u64] == 0u8 && bytes[23u64] == 68u8 && bytes[24u64] == 137u8
                 && bytes[25u64] == 216u8 && bytes[26u64] == 238u8;
             PortWriteDecode { some: ok, port: pre.value, value: bytes[15u64] }
@@ -90,7 +90,7 @@ public machine decode_immediate_port_read_u8(
         true -> OptU16 { some: false, value: 0u16 },
         _ -> {
             let pre: OptU16 = decode_port_prefix(bytes);
-            let ok: bool = pre.some && bytes[13u64] == 49u8 && bytes[14u64] == 192u8 && bytes[15u64] == 236u8;
+            let ok: bool8 = pre.some && bytes[13u64] == 49u8 && bytes[14u64] == 192u8 && bytes[15u64] == 236u8;
             OptU16 { some: ok, value: pre.value }
         }
     }
@@ -163,7 +163,7 @@ public machine decode_hosted_exit_process_register(
         _ -> {
             let reg: u8 = ((bytes[2u64] >> 3u8) & 7u8) | ((bytes[0u64] & 4u8) << 1u8);
             let imm: u32 = |cb|::u32_from_le_bytes(bytes[4u64], bytes[5u64], bytes[6u64], bytes[7u64]);
-            let ok: bool = (bytes[0u64] & 251u8) == 64u8 && bytes[1u64] == 137u8 && (bytes[2u64] & 199u8) == 199u8 && reg != 4u8 && bytes[3u64] == 184u8
+            let ok: bool8 = (bytes[0u64] & 251u8) == 64u8 && bytes[1u64] == 137u8 && (bytes[2u64] & 199u8) == 199u8 && reg != 4u8 && bytes[3u64] == 184u8
                 && imm == sys.value && bytes[8u64] == 15u8 && bytes[9u64] == 5u8 && bytes[10u64] == 15u8 && bytes[11u64] == 11u8;
             OptU8 { some: ok, value: reg }
         }
@@ -185,8 +185,8 @@ public machine decode_hosted_write_byte_register(
     target: |tp|::NativeTarget,
     bytes: @[u8]
 ) -> WriteByteRegDecode {
-    let is_linux: bool = |tp|::native_target_eq(target, |tp|::target_linux_x64());
-    let is_macos: bool = |tp|::native_target_eq(target, |tp|::target_macos_x64());
+    let is_linux: bool8 = |tp|::native_target_eq(target, |tp|::target_linux_x64());
+    let is_macos: bool8 = |tp|::native_target_eq(target, |tp|::target_macos_x64());
     transition !is_linux && !is_macos {
         true -> WriteByteRegDecode { some: false, register: 0u8, displacement: 0u32 },
         _ -> {
@@ -201,9 +201,9 @@ public machine decode_hosted_write_byte_register(
                     let addr_off: u32 = |cb|::u32_from_le_bytes(bytes[17u64], bytes[18u64], bytes[19u64], bytes[20u64]);
                     let reg: u8 = ((bytes[2u64] >> 3u8) & 7u8) | ((bytes[0u64] & 4u8) << 1u8);
                     let mid: [u8; 9] = [191u8, 1u8, 0u8, 0u8, 0u8, 72u8, 141u8, 180u8, 36u8];
-                    let head_ok: bool = (bytes[0u64] & 251u8) == 64u8 && bytes[1u64] == 136u8 && (bytes[2u64] & 199u8) == 132u8 && bytes[3u64] == 36u8
+                    let head_ok: bool8 = (bytes[0u64] & 251u8) == 64u8 && bytes[1u64] == 136u8 && (bytes[2u64] & 199u8) == 132u8 && bytes[3u64] == 36u8
                         && reg != 4u8 && stored_off <= 2147483647u32 && addr_off == stored_off && |tp|::bytes_eq(bytes[8u64..17u64], @mid[..]);
-                    let tail_ok: bool = check_tail(is_linux, bytes[21u64..bytes.length]);
+                    let tail_ok: bool8 = check_tail(is_linux, bytes[21u64..bytes.length]);
                     WriteByteRegDecode {
                         some: head_ok && tail_ok,
                         register: reg,
@@ -215,9 +215,9 @@ public machine decode_hosted_write_byte_register(
     }
 
     machine check_tail(
-        is_linux: bool,
+        is_linux: bool8,
         tail: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         transition is_linux {
             true -> {
                 let lt: [u8; 19] = [

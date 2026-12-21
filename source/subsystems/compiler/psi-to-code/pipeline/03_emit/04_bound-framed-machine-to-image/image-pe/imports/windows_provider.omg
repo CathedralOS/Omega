@@ -9,7 +9,7 @@ public const PROVIDER_RDATA_RAW_LEN: u64 = 512u64;
 public const PROVIDER_IMAGE_BASE: u64 = 6442450944u64; // 0x1_8000_0000
 
 public data ProviderEmitResult [copy] {
-    ok: bool;
+    ok: bool8;
     bytes_written: u64;
     rdata_file_off: u64;
 }

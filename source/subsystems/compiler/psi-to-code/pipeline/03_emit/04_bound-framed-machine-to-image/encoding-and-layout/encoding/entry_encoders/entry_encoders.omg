@@ -27,12 +27,12 @@ public const HOSTED_REF_LOAD_RCX: u64 = 3u64;
 public const HOSTED_REF_ADDRESS: u64 = 4u64;
 
 public data EncodeResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_pos: u64;
 }
 
 public data FailureBranchResult [copy] {
-    ok: bool;
+    ok: bool8;
     patch_offset: u64;
     next_pos: u64;
 }
@@ -57,7 +57,7 @@ machine write_u32_le(
 
 public machine encode_x86_push_pop(
     reg: u8,
-    pop: bool,
+    pop: bool8,
     out: @mutable [u8],
     pos: u64
 ) -> EncodeResult {
@@ -94,7 +94,7 @@ public machine encode_x86_push_pop(
 
 public machine encode_x86_adjust_stack(
     amount: u8,
-    subtract: bool,
+    subtract: bool8,
     out: @mutable [u8],
     pos: u64
 ) -> EncodeResult {
@@ -160,7 +160,7 @@ public machine encode_x86_increment_checked(
 
 public machine encode_x86_descriptor_store(
     offset: u32,
-    is_idt: bool,
+    is_idt: bool8,
     out: @mutable [u8],
     pos: u64
 ) -> EncodeResult {
@@ -424,7 +424,7 @@ public machine patch_hosted_failure_branch(
     out: @mutable [u8],
     patch_offset: u64,
     target: u64
-) -> bool {
+) -> bool8 {
     match out.length >= 4u64 && patch_offset <= out.length - 4u64 {
         false -> false,
         true ->
@@ -673,7 +673,7 @@ public data StackSwitchFixup [copy] {
 }
 
 public data StackSwitchEncodeResult [copy] {
-    ok: bool;
+    ok: bool8;
     bytes_written: u64;
     fixup_count: u64;
     body_call: u32;
@@ -2114,7 +2114,7 @@ public data HostedEntryOp [copy] {
     kind: u8;
     code: u8;
     reg: u8;
-    flag: bool;
+    flag: bool8;
     destination: u32;
     imm32: u32;
     addend: i64;
@@ -2129,7 +2129,7 @@ public data HostedEntryEncodeResult [copy] {
 }
 
 data HostedInitStep [copy] {
-    ok: bool;
+    ok: bool8;
     next_pos: u64;
     next_fixups: u64;
 }
@@ -2202,7 +2202,7 @@ machine patch_all_hosted_failures_loop(
     fail_count: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires fail_count <= failures.length && idx <= fail_count
     terminates by fail_count - idx {
     transition idx < fail_count {
@@ -2226,7 +2226,7 @@ machine encode_hosted_ops_loop(
     pos: u64,
     fixup_count: u64,
     fail_count: u64,
-    has_fail_label: bool,
+    has_fail_label: bool8,
     fail_label_pos: u64
 ) -> HostedEntryEncodeResult
     requires idx <= ops.length && fixup_count <= out_fixups.length && fail_count <= scratch_failures.length

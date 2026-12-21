@@ -7,13 +7,13 @@ public const SCRATCH_LINEAR_THRESHOLD: u64 = 8u64;
 public const SCRATCH_U32_MAX: u32 = 4294967295u32;
 
 public data ScratchOptionalU64 [copy] {
-    present: bool;
+    present: bool8;
     value: u64;
 }
 
 data OverflowProbeResult [copy] {
-    found: bool;
-    has_empty: bool;
+    found: bool8;
+    has_empty: bool8;
     slot_index: u64;
 }
 
@@ -23,7 +23,7 @@ public data StampSetState [copy] {
     generation: u32;
     // A duplicate and a full table both leave membership unchanged. Remember
     // dropped keys until clear so a whole analysis can check its scratch once.
-    exhausted: bool;
+    exhausted: bool8;
 }
 
 public data SortedScratchCursor [copy] {
@@ -249,7 +249,7 @@ public machine stamp_set_insert_into(
     stamps: @mutable [u32],
     overflow_keys: @mutable [u32],
     id: u32
-) -> bool
+) -> bool8
     requires state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length
     ensures state.dense_len <= stamps.length && state.overflow_occupied <= overflow_keys.length {
     let slot_index: u64 = id as u64;
@@ -298,7 +298,7 @@ public machine stamp_set_contains_from(
     stamps: @[u32],
     overflow_keys: @[u32],
     id: u32
-) -> bool
+) -> bool8
     requires state.dense_len <= stamps.length {
     let slot_index: u64 = id as u64;
     let dense_len: u64 = state.dense_len;
@@ -384,7 +384,7 @@ public machine stamp_map_contains_key_from(
     stamps: @[u32],
     overflow_keys: @[u32],
     id: u32
-) -> bool
+) -> bool8
     requires state.dense_len <= stamps.length {
     stamp_set_contains_from(state, stamps, overflow_keys, id)
 }
@@ -515,7 +515,7 @@ public machine sorted_scratch_push_raw_into(
     items: @mutable [u64],
     cursor: @mutable SortedScratchCursor,
     item: u64
-) -> bool
+) -> bool8
     requires cursor.len <= items.length
     ensures cursor.len <= items.length {
     let item_index: u64 = cursor.len;
@@ -533,7 +533,7 @@ machine is_sorted_u64(
     items: @[u64],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_count >= 2u64 && item_index < item_count - 1u64 {
@@ -652,7 +652,7 @@ machine linear_contains_u64(
     item_index: u64,
     item_count: u64,
     needle: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -670,7 +670,7 @@ machine binary_search_u64(
     low_index: u64,
     span: u64,
     needle: u64
-) -> bool
+) -> bool8
     requires low_index <= items.length && span <= items.length - low_index
     terminates by span {
     transition span > 0u64 {
@@ -701,7 +701,7 @@ public machine sorted_scratch_contains_from(
     items: @[u64],
     item_count: u64,
     needle: u64
-) -> bool
+) -> bool8
     requires item_count <= items.length {
     match item_count <= SCRATCH_LINEAR_THRESHOLD {
         true -> linear_contains_u64(items, 0u64, item_count, needle),

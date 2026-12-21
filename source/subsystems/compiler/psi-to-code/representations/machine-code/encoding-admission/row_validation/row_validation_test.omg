@@ -13,7 +13,7 @@ public machine run_row_validation_test<const Test: RowValidationTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

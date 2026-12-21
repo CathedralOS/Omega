@@ -18,12 +18,12 @@ public const INVOCATION_SITE_EXTERNAL_COMPLETION: u8 = 2u8;
 public const INVOCATION_SITE_CLEANUP: u8 = 3u8;
 
 public data OptU64 [copy] {
-    some: bool;
+    some: bool8;
     value: u64;
 }
 
 public data OptU32 [copy] {
-    some: bool;
+    some: bool8;
     value: u32;
 }
 

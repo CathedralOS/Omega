@@ -38,24 +38,24 @@ public data TargetAbiDriverWorkspace {
 
 public data TargetAbiDriverRequest [copy] {
     profile: u8;
-    enforce_policy_override: bool;
+    enforce_policy_override: bool8;
     policy_override: u8;
     realization_facts: |target_layout|::TargetRealizationFacts;
-    empty_data_identity: bool;
+    empty_data_identity: bool8;
     record_storage_override_alignment: u64;
     owner_type_id: u64;
     descriptor_profile_override: u8;
     scalar_desc: |scalar_records|::ScalarTypeDesc;
     borrowed_storage_alignment: u16;
     intrinsic_query: |abi_and_layout|::IntrinsicCheckRequest;
-    force_darwin_platform_overlay: bool;
-    check_allocatable_unit: bool;
+    force_darwin_platform_overlay: bool8;
+    check_allocatable_unit: bool8;
     requested_unit_id: u16;
     arch_lowering: |arch_lowering_and_isa|::ArchLoweringRequest;
 }
 
 public data TargetAbiDriverReport [copy] {
-    ok: bool;
+    ok: bool8;
     refusal: u8;
     detail: u8;
     profile: u8;
@@ -79,7 +79,7 @@ public data TargetAbiDriverReport [copy] {
     physical_class_count: u64;
     preservation_group_count: u64;
     reserved_unit_count: u64;
-    reserves_platform_register: bool;
+    reserves_platform_register: bool8;
     environment_identity: [u8; 32];
     boundary_contract_commitment: [u8; 32];
     callback_predicted_bytes: u16;
@@ -87,11 +87,11 @@ public data TargetAbiDriverReport [copy] {
     prologue_bytes_len: u64;
     epilogue_bytes_len: u64;
     entry_instruction_count: u64;
-    isa_round_trip_verified: bool;
+    isa_round_trip_verified: bool8;
 }
 
 public data SixTargetMatrixReport [copy] {
-    ok: bool;
+    ok: bool8;
     failed_profile: u8;
     refusal: u8;
     detail: u8;
@@ -194,7 +194,7 @@ public machine plan_and_verify_target_abi(
 machine find_environment(
     rows: @[|register_and_call_abi|::RegisterEnvironmentRow],
     target: |target_profile|::NativeTarget,
-    force_overlay: bool,
+    force_overlay: bool8,
     index: u64
 ) -> u64
     requires index <= rows.length
@@ -387,7 +387,7 @@ public machine verify_hosted_matrix_with_requests(
         |target_profile|::target_windows_arm64(),
         |target_profile|::target_macos_arm64()
     ];
-    let overlays: [bool; 9] = [false, false, false, false, false, false, true, true, true];
+    let overlays: [bool8; 9] = [false, false, false, false, false, false, true, true, true];
     // The ordinary matrix needs only the six baseline environments.
     let count: u64 = match requests.length == 0 {
         true -> 6u64,
@@ -466,7 +466,7 @@ public machine verify_hosted_matrix_with_requests(
                 }
             },
             _ -> {
-                let unique_identities: bool = check_unique_outer(reports, 0u64);
+                let unique_identities: bool8 = check_unique_outer(reports, 0u64);
                 SixTargetMatrixReport {
                     ok: unique_identities,
                     failed_profile: 0u8,
@@ -493,7 +493,7 @@ public machine verify_hosted_matrix_with_requests(
         reports: @[TargetAbiDriverReport],
         left_index: u64,
         right_index: u64
-    ) -> bool
+    ) -> bool8
         requires reports.length == 6u64 && left_index < 6u64 && right_index <= 6u64
         terminates by 6u64 - right_index {
         match right_index < 6u64 {
@@ -509,7 +509,7 @@ public machine verify_hosted_matrix_with_requests(
     machine check_unique_outer(
         reports: @[TargetAbiDriverReport],
         left_index: u64
-    ) -> bool
+    ) -> bool8
         requires reports.length == 6u64 && left_index <= 6u64
         terminates by 6u64 - left_index {
         match left_index < 6u64 {
@@ -529,19 +529,19 @@ public machine driver_x86_interrupt_return_bytes(
 }
 
 public machine driver_x86_validate_return_home(
-    is_aggregate: bool,
+    is_aggregate: bool8,
     fragment_count: u8,
     register_codes: @[u8]
-) -> bool {
+) -> bool8 {
     |arch_lowering_and_isa|::arch_x86_validate_return_home(is_aggregate, fragment_count, register_codes)
 }
 
 public machine driver_x86_encode_avx2_zero_or_copy_256(
-    is_zero: bool,
+    is_zero: bool8,
     source_ymm: u8,
     destination_ymm: u8,
     output: @mutable [u8]
-) -> bool {
+) -> bool8 {
     |arch_lowering_and_isa|::arch_x86_encode_avx2_zero_or_copy_256(is_zero, source_ymm, destination_ymm, output).ok
 }
 
@@ -549,14 +549,14 @@ public machine driver_x86_encode_cpu_feature_probe(
     feature: u8,
     destination: u8,
     output: @mutable [u8]
-) -> bool {
+) -> bool8 {
     |arch_lowering_and_isa|::arch_x86_encode_cpu_feature_probe(feature, destination, output).ok
 }
 
 public machine driver_x86_encode_saturating_f32x4_to_i32x4(
     destination_xmm: u8,
     output: @mutable [u8]
-) -> bool {
+) -> bool8 {
     |arch_lowering_and_isa|::arch_x86_encode_saturating_f32x4_to_i32x4(destination_xmm, output).ok
 }
 
@@ -565,7 +565,7 @@ public machine driver_aarch64_pairable_registers(
     first_num: u8,
     second_kind: u8,
     second_num: u8
-) -> bool {
+) -> bool8 {
     |arch_lowering_and_isa|::arch_aarch64_pairable_registers(first_kind, first_num, second_kind, second_num)
 }
 
@@ -573,14 +573,14 @@ public machine driver_aarch64_encode_el1_cpu_feature(
     feature: u8,
     destination: u8,
     output: @mutable [u8]
-) -> bool {
+) -> bool8 {
     |arch_lowering_and_isa|::arch_aarch64_encode_el1_cpu_feature(feature, destination, output).ok
 }
 
 public machine driver_aarch64_encode_save_fpcr_to_sp_displacement(
     byte_offset: u32,
     out: @mutable [u8]
-) -> bool {
+) -> bool8 {
     |arch_lowering_and_isa|::arch_aarch64_encode_save_fpcr_to_sp_displacement(byte_offset, out).ok
 }
 
@@ -589,13 +589,13 @@ public machine driver_aarch64_encode_table_lookup_raw_u8x16_reg(
     indices_vec: u8,
     destination_vec: u8,
     output: @mutable [u8]
-) -> bool {
+) -> bool8 {
     |arch_lowering_and_isa|::arch_aarch64_encode_table_lookup_raw_u8x16_reg(table_vec, indices_vec, destination_vec, output).ok
 }
 
 public machine is_hosted_native_profile(
     profile: u8
-) -> bool {
+) -> bool8 {
     |abi_and_layout|::is_hosted_native_profile(profile)
 }
 
@@ -606,13 +606,13 @@ public machine zero_digest32(
 
 public machine digest32_is_nonzero(
     digest: @[u8; 32]
-) -> bool {
+) -> bool8 {
     |refusals|::digest32_is_nonzero(digest)
 }
 
 public machine check_register_request(
     row: @|register_and_call_abi|::RegisterEnvironmentRow,
-    check_allocatable_unit: bool,
+    check_allocatable_unit: bool8,
     requested_unit_id: u16
 ) -> |register_and_call_abi|::RegisterEnvironmentPlan {
     |register_and_call_abi|::check_register_request(row, check_allocatable_unit, requested_unit_id)

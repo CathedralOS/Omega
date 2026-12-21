@@ -52,7 +52,7 @@ public data ByteLiteralReference [copy] {
 }
 
 public data OptByteLiteralReference [copy] {
-    found: bool;
+    found: bool8;
     value: ByteLiteralReference;
 }
 
@@ -63,7 +63,7 @@ public data ImageAddressFields [copy] {
 }
 
 public data OptImageAddressFields [copy] {
-    found: bool;
+    found: bool8;
     value: ImageAddressFields;
 }
 
@@ -102,7 +102,7 @@ public data EncodedFixedActivationCallHeader [copy] {
     physical_identity: [u8; 32];
     frame_handle: u64;
     bytes: |lay|::SliceRange;
-    has_worker_call: bool;
+    has_worker_call: bool8;
     worker_call_offset: u64;
     worker_call_machine: u64;
     split_switch_stubs: |lay|::SliceRange;
@@ -110,7 +110,7 @@ public data EncodedFixedActivationCallHeader [copy] {
 }
 
 public data BoundEncodingRootsView [copy] {
-    has_execution: bool;
+    has_execution: bool8;
     roots_psi_hash: u64;
     encoded_psi_hash: u64;
     roots_entry: u64;
@@ -269,14 +269,14 @@ public machine placed_image_address_machine_descriptor(
 
 public machine windows_receiver_import_target_valid(
     profile: u8
-) -> bool {
+) -> bool8 {
     profile == PROFILE_WINDOWS_X64 || profile == PROFILE_WINDOWS_ARM64
 }
 
 // Mirrors `BoundEncodingSubject::from_encoded` root consistency checks.
 public machine bound_encoding_subject_roots_valid(
     v: @BoundEncodingRootsView
-) -> bool {
+) -> bool8 {
     v.has_execution && v.roots_psi_hash == v.encoded_psi_hash && v.roots_entry == v.encoded_entry && v.roots_work_schedule == v.encoded_work_schedule
         && v.roots_opt_unit_hash == v.pub_opt_unit_hash && v.roots_selection_hash == v.pub_selection_hash && |lay|::work_budget_eq(v.roots_budget, v.pub_budget)
 }

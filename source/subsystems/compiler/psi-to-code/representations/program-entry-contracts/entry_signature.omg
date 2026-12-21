@@ -54,10 +54,10 @@ public data VisibleParameterSig [copy] {
     visible_parameter_index: u64;
     type_identity: TextSpan;
     value_shape: ValueShape;
-    has_extent: bool;
+    has_extent: bool8;
     extent: ExtentValueLayout;
-    is_const: bool;
-    is_mutable: bool;
+    is_const: bool8;
+    is_mutable: bool8;
 }
 
 public data ExpectedSlotParam [copy] {
@@ -70,17 +70,17 @@ public data EntrySlotDecl [copy] {
     schema: u8;
     slot_name: TextSpan;
     semantic_arrival_requirement: TextSpan;
-    has_physical_arrival_requirement: bool;
+    has_physical_arrival_requirement: bool8;
     physical_arrival_requirement: TextSpan;
     physical_contract_package: u8; // 0 = None, 1..=12 = ENTRY_PKG_*
-    has_boundary_schema: bool;
+    has_boundary_schema: bool8;
     boundary_schema: TextSpan;
     physical_calling_convention: u8; // 0 = None, 1..=5 = CC_*
     semantic_calling_convention: u8; // 0 = None, 1..=5 = CC_*
 }
 
 public data EntryResultSig [copy] {
-    is_value: bool;
+    is_value: bool8;
     type_identity: TextSpan;
     value_shape: ValueShape;
 }
@@ -97,13 +97,13 @@ public data EntrySignatureHeader [copy] {
 public machine shape_eq(
     a: ValueShape,
     b: ValueShape
-) -> bool {
+) -> bool8 {
     a.byte_size == b.byte_size && a.alignment == b.alignment
 }
 
 public machine is_power_of_two_u16(
     v: u16
-) -> bool {
+) -> bool8 {
     v != 0u16 && (v & (v - 1u16)) == 0u16
 }
 
@@ -132,7 +132,7 @@ public machine validate_extent_value_layout(
 machine span_in_bounds(
     s: TextSpan,
     buf_len: u64
-) -> bool {
+) -> bool8 {
     s.start <= buf_len && s.len <= buf_len - s.start && s.start <= U64_MAX - s.len
 }
 
@@ -142,9 +142,9 @@ public machine validate_entry_signature(
     params: @[VisibleParameterSig],
     text: @[u8]
 ) -> u8 {
-    let is_uefi_physical: bool = header.slot.schema == |tp|::ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE;
+    let is_uefi_physical: bool8 = header.slot.schema == |tp|::ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE;
     let scalar8: ValueShape = ValueShape { byte_size: 8u32, alignment: 8u16 };
-    let result_valid: bool = match header.result.is_value {
+    let result_valid: bool8 = match header.result.is_value {
         false -> !is_uefi_physical,
         true ->
             is_uefi_physical && header.result.type_identity.len > 0 && span_in_bounds(header.result.type_identity, text.length) && shape_eq(
@@ -152,12 +152,12 @@ public machine validate_entry_signature(
                 scalar8
             )
     };
-    let slot_spans_ok: bool = span_in_bounds(header.slot.slot_name, text.length) && span_in_bounds(header.slot.semantic_arrival_requirement, text.length)
+    let slot_spans_ok: bool8 = span_in_bounds(header.slot.slot_name, text.length) && span_in_bounds(header.slot.semantic_arrival_requirement, text.length)
         && (!header.slot.has_physical_arrival_requirement || span_in_bounds(header.slot.physical_arrival_requirement, text.length)) && (!header.slot.has_boundary_schema
         || span_in_bounds(header.slot.boundary_schema, text.length));
-    let slot_valid: bool = |tp|::profile_is_valid(header.slot.owner_profile) && header.slot.schema <= |tp|::ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE && header.slot.physical_contract_package <= |ec|::ENTRY_PKG_WASM64_FREESTANDING
-        && header.slot.physical_calling_convention <= |tp|::CC_WASM_CANONICAL_ABI && header.slot.semantic_calling_convention <= |tp|::CC_WASM_CANONICAL_ABI
-        && slot_spans_ok;
+    let slot_valid: bool8 = |tp|::profile_is_valid(header.slot.owner_profile) && header.slot.schema <= |tp|::ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE
+        && header.slot.physical_contract_package <= |ec|::ENTRY_PKG_WASM64_FREESTANDING && header.slot.physical_calling_convention <= |tp|::CC_WASM_CANONICAL_ABI
+        && header.slot.semantic_calling_convention <= |tp|::CC_WASM_CANONICAL_ABI && slot_spans_ok;
     match !slot_valid || header.machine_name.len == 0 || header.state_name.len == 0 || header.normalized_callable_identity.len == 0 || !span_in_bounds(
             header.declaration,
             text.length
@@ -190,10 +190,10 @@ public machine validate_entry_signature(
                 match p.visible_parameter_index != i || p.role != e.role {
                     true -> SIG_ARGUMENTS_MISMATCH,
                     _ -> {
-                        let role_ok: bool = p.role >= ROLE_IMAGE && p.role <= ROLE_PROCESS_ARGUMENTS;
+                        let role_ok: bool8 = p.role >= ROLE_IMAGE && p.role <= ROLE_PROCESS_ARGUMENTS;
                         let s8: ValueShape = ValueShape { byte_size: 8u32, alignment: 8u16 };
                         let s16: ValueShape = ValueShape { byte_size: 16u32, alignment: 8u16 };
-                        let layout_ok: bool = match schema == |tp|::ENTRY_SCHEMA_LINUX_CLI_APP {
+                        let layout_ok: bool8 = match schema == |tp|::ENTRY_SCHEMA_LINUX_CLI_APP {
                             true -> !p.has_extent && shape_eq(p.value_shape, s16),
                             _ ->
                                 match schema == |tp|::ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE {
@@ -273,7 +273,7 @@ machine dde_span(
 
 machine dde_optional_span(
     enc: @mutable |de|::DomainDigestEncoder,
-    is_some: bool,
+    is_some: bool8,
     s: TextSpan,
     text: @[u8]
 ) {
@@ -308,13 +308,13 @@ machine schema_wire_tag(
 
 machine expected_params_are_identity_projection(
     expected: @[ExpectedSlotParam]
-) -> bool {
+) -> bool8 {
     scan(expected, 0)
 
     machine scan(
         es: @[ExpectedSlotParam],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= es.length
         terminates by es.length - i {
         transition i < es.length {

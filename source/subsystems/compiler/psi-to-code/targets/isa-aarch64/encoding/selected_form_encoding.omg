@@ -45,7 +45,7 @@ public const STEP_B_COND: u8 = 8u8;
 public const STEP_B: u8 = 9u8;
 
 public data PlanStep [copy] {
-    has_label: bool;
+    has_label: bool8;
     label: u8;
     kind: u8;
     r0: u8;
@@ -55,7 +55,7 @@ public data PlanStep [copy] {
 }
 
 public data CallbackDest [copy] {
-    is_record_field: bool;
+    is_record_field: bool8;
     reg_idx: u8;
     root_reg: u8;
     extra_store_words: u8;
@@ -69,7 +69,7 @@ public data CallbackMatFixup [copy] {
 }
 
 public data ForeignCallResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_len: u64;
     opcode_byte_offset: u16;
     callback_count: u64;
@@ -141,7 +141,7 @@ public machine word_cmp_reg(
 }
 
 public machine word_cmp_imm(
-    wide: bool,
+    wide: bool8,
     rn: u8,
     imm: u16
 ) -> u32
@@ -315,7 +315,7 @@ public machine encode_conditional_branch(
 public machine encode_branch_if_zero(
     out: @mutable [u8],
     pos: u64,
-    branch_on_zero: bool,
+    branch_on_zero: bool8,
     reg: u8,
     form: u8,
     byte_disp: i64
@@ -437,7 +437,7 @@ machine assemble_plan_loop(
     transition i < plan.length {
         true -> {
             let st: PlanStep = plan[i];
-            let step_ok: bool = st.r0 < 32u8 && st.r1 < 32u8 && st.r2_or_cond < 32u8;
+            let step_ok: bool8 = st.r0 < 32u8 && st.r1 < 32u8 && st.r2_or_cond < 32u8;
             match step_ok {
                 true ->
                     match st.kind == STEP_ZERO {

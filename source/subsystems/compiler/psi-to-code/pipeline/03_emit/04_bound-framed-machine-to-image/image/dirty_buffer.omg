@@ -42,7 +42,7 @@ public machine dirty_range_write_bytes(
     buffer: @mutable [u8],
     offset: u64,
     source: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match source.length <= buffer.length && offset <= buffer.length - source.length {
         false -> false,

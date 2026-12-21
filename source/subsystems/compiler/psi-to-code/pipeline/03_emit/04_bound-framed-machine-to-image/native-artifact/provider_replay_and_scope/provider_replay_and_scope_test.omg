@@ -13,7 +13,7 @@ public machine run_provider_replay_and_scope_test<const Test: ProviderReplayAndS
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

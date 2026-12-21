@@ -220,7 +220,7 @@ machine append_idiv(
 public machine encode_materialize_i64(
     dst: u8,
     bits: u64,
-    self_clear_zero: bool,
+    self_clear_zero: bool8,
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires dst < 16u8
@@ -284,9 +284,9 @@ public machine encode_extend_scalar(
     ensures result.next_len <= out.length {
     transition kind <= EXT_ZEXT_U32 {
         true -> {
-            let wide: bool = kind == EXT_SEXT_I8 || kind == EXT_SEXT_I16 || kind == EXT_SEXT_I32;
-            let has_0f: bool = kind == EXT_ZEXT_U8 || kind == EXT_ZEXT_U16 || kind == EXT_SEXT_I8 || kind == EXT_SEXT_I16;
-            let swap: bool = kind == EXT_ZEXT_U32;
+            let wide: bool8 = kind == EXT_SEXT_I8 || kind == EXT_SEXT_I16 || kind == EXT_SEXT_I32;
+            let has_0f: bool8 = kind == EXT_ZEXT_U8 || kind == EXT_ZEXT_U16 || kind == EXT_SEXT_I8 || kind == EXT_SEXT_I16;
+            let swap: bool8 = kind == EXT_ZEXT_U32;
             let op2: u8 = match kind == EXT_ZEXT_U8 {
                 true -> 182u8,
                 _ -> {
@@ -342,7 +342,7 @@ public machine encode_extend_scalar(
 machine append_immediate_shift(
     out: @mutable [u8],
     pos: u64,
-    wide: bool,
+    wide: bool8,
     register: u8,
     operation: u8,
     count: u8
@@ -369,7 +369,7 @@ public machine encode_extend_integer_word(
     src: u8,
     dst: u8,
     bits: u8,
-    signed: bool,
+    signed: bool8,
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires src < 16u8 && dst < 16u8
@@ -484,7 +484,7 @@ machine append_saturating(
         true -> 1,
         false -> 41
     };
-    let mul: bool = operation == |effects|::SAT_OP_MULTIPLY;
+    let mul: bool8 = operation == |effects|::SAT_OP_MULTIPLY;
     let bits: u16 = |effects|::carrier_bits(carrier);
     let limit: u64 = 1u64 << (bits - 1u16);
     match {
@@ -552,7 +552,7 @@ machine append_saturating(
         },
         _ -> {
             // Narrow sums fit in signed 64 bits. A u32 product may set bit 63.
-            let signed: bool = |effects|::carrier_is_signed(carrier);
+            let signed: bool8 = |effects|::carrier_is_signed(carrier);
             let maximum: u64 = match signed {
                 true -> limit -% 1u64,
                 false -> (limit -% 1u64) | limit
@@ -580,7 +580,7 @@ machine append_saturating(
 // row and capacity before writing any bytes.
 public machine encode_trapping_binary(
     primitive: u8,
-    signed: bool,
+    signed: bool8,
     bits: u16,
     lhs: u8,
     rhs: u8,
@@ -623,7 +623,7 @@ public machine encode_trapping_binary(
 public machine encode_trapping_integer_form(
     primitive: u8,
     carrier: u8,
-    source_signed: bool,
+    source_signed: bool8,
     regs: @[u8],
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
@@ -902,7 +902,7 @@ public machine encode_lea_reg(
 ) -> |sfe|::AppendResult
     requires left < 16u8 && right < 16u8 && dst < 16u8
     ensures result.next_len <= out.length {
-    let swap: bool = (left & 7u8) == 5u8 && (right & 7u8) != 5u8;
+    let swap: bool8 = (left & 7u8) == 5u8 && (right & 7u8) != 5u8;
     let base: u8 = match swap {
         true -> right,
         _ -> left
@@ -911,7 +911,7 @@ public machine encode_lea_reg(
         true -> left,
         _ -> right
     };
-    let disp0: bool = (base & 7u8) == 5u8;
+    let disp0: bool8 = (base & 7u8) == 5u8;
     let mode: u8 = match disp0 {
         true -> 1u8,
         _ -> 0u8
@@ -934,7 +934,7 @@ public machine encode_lea_scaled(
     ensures result.next_len <= out.length {
     transition shift >= 1u8 && shift <= 3u8 && index != 4u8 {
         true -> {
-            let disp0: bool = (base & 7u8) == 5u8;
+            let disp0: bool8 = (base & 7u8) == 5u8;
             let mode: u8 = match disp0 {
                 true -> 1u8,
                 _ -> 0u8
@@ -958,8 +958,8 @@ public machine encode_lea_imm(
     requires base < 16u8 && dst < 16u8
     ensures result.next_len <= out.length {
     let v: i64 = disp as i64;
-    let d8: bool = v >= -128i64 && v <= 127i64;
-    let sib: bool = (base & 7u8) == 4u8;
+    let d8: bool8 = v >= -128i64 && v <= 127i64;
+    let sib: bool8 = (base & 7u8) == 4u8;
     let mode: u8 = match d8 {
         true -> 1u8,
         _ -> 2u8
@@ -1117,7 +1117,7 @@ public machine encode_bitwise_not(
 
 machine append_input_copy(
     out: @mutable [u8],
-    wide: bool,
+    wide: bool8,
     src: u8,
     dst: u8
 ) -> |sfe|::AppendResult
@@ -1157,7 +1157,7 @@ public machine encode_bitwise_imm(
             };
             // A nonnegative AND mask clears bits 31 through 63. A 32-bit
             // write zero-extends and produces the same sign and zero flags.
-            let wide: bool = op != BIT_AND || imm32 < 0i32;
+            let wide: bool8 = op != BIT_AND || imm32 < 0i32;
             let copied: |sfe|::AppendResult = append_input_copy(out, wide, src, dst);
             let prefix: u8 = |sfe|::rex(wide, 0u8, 0u8, dst);
             let r0: |sfe|::AppendResult = match copied.ok && prefix != 64u8 {
@@ -1284,7 +1284,7 @@ public machine encode_bmi2_shift64(
 }
 
 public machine encode_trailing_zeros(
-    is_64: bool,
+    is_64: bool8,
     src: u8,
     dst: u8,
     out: @mutable [u8]
@@ -1327,7 +1327,7 @@ public machine encode_trailing_zeros(
 }
 
 public machine encode_leading_zeros(
-    is_64: bool,
+    is_64: bool8,
     src: u8,
     dst: u8,
     out: @mutable [u8]
@@ -1383,7 +1383,7 @@ public machine encode_leading_zeros(
 }
 
 public machine encode_swap_bytes(
-    is_64: bool,
+    is_64: bool8,
     src: u8,
     dst: u8,
     out: @mutable [u8]
@@ -1528,7 +1528,7 @@ public machine emit_vex_0f_xmm_xmm(
     reg: u8,
     vvvv: u8,
     rm: u8,
-    wide: bool
+    wide: bool8
 ) -> |sfe|::AppendResult
     requires pos <= out.length && reg < 16u8 && vvvv < 16u8 && rm < 16u8
     ensures result.next_len <= out.length {
@@ -1566,7 +1566,7 @@ public machine encode_copy_float64(
 }
 
 public machine encode_scalar_float_binary(
-    is_f32: bool,
+    is_f32: bool8,
     op: u8,
     lhs: u8,
     rhs: u8,
@@ -1612,8 +1612,8 @@ public machine encode_scalar_float_binary(
 }
 
 public machine encode_scalar_float_unary(
-    is_f32: bool,
-    is_convert: bool,
+    is_f32: bool8,
+    is_convert: bool8,
     src: u8,
     dst: u8,
     out: @mutable [u8]
@@ -1661,7 +1661,7 @@ machine emit_setcc_gpr8(
 }
 
 public machine encode_scalar_float_compare(
-    is_f32: bool,
+    is_f32: bool8,
     rel: u8,
     lhs: u8,
     rhs: u8,
@@ -1697,7 +1697,7 @@ public machine encode_scalar_float_compare(
             };
             transition r0.ok && r0.next_len <= out.length {
                 true -> {
-                    let swap_args: bool = rel == FREL_LT || rel == FREL_LE;
+                    let swap_args: bool8 = rel == FREL_LT || rel == FREL_LE;
                     let a: u8 = match swap_args {
                         true -> rhs,
                         _ -> lhs
@@ -1754,7 +1754,7 @@ public machine encode_materialize_float_zero(
 }
 
 public machine encode_scalar_float_compare_flags(
-    is_f32: bool,
+    is_f32: bool8,
     lhs: u8,
     rhs: u8,
     out: @mutable [u8]

@@ -14,8 +14,8 @@ machine plan_exports(
 ) -> u64 {
     let memory: @[u8] = "memory";
     let realloc: @[u8] = "cabi_realloc";
-    let has_memory: bool = state.memory in |emit|::LinearMemory::Private;
-    let component: bool = mode in |emit|::CoreEntry::Component;
+    let has_memory: bool8 = state.memory in |emit|::LinearMemory::Private;
+    let component: bool8 = mode in |emit|::CoreEntry::Component;
     let slot: u64 = match has_memory {
         true -> 1,
         false -> 0
@@ -38,7 +38,7 @@ machine plan_exports(
         left: @[u8],
         right: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= left.length
         terminates by left.length - i {
         transition {
@@ -56,7 +56,7 @@ machine plan_exports(
         name: @[u8],
         kind: u8,
         item: u32
-    ) -> bool {
+    ) -> bool8 {
         transition {
             slot >= module.exports.length -> false,
             |emit|::copy_bytes_bounded(@mutable module.name_pool[..], start, name, name.length).status != |leb|::CODEC_OK -> false,

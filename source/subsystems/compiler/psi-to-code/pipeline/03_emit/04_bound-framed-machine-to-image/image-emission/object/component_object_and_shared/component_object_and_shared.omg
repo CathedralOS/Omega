@@ -31,14 +31,14 @@ public data ExecutableRegionSpan [copy] {
 
 public data ComponentPrepareInput [copy] {
     slot_commitment: [u8; 32];
-    has_hosted_receiver_binding: bool;
-    has_physical_entry_binding: bool;
+    has_hosted_receiver_binding: bool8;
+    has_physical_entry_binding: bool8;
     private_function_count: u64;
     body_target_id: u32;
     body_text_len: u64;
     body_entry_offset: u64;
     body_entry_size: u64;
-    has_entry_bridge: bool;
+    has_entry_bridge: bool8;
     bridge_target_id: u32;
     bridge_byte_len: u64;
     bridge_call_relocation_offset: u64;
@@ -49,9 +49,9 @@ public data ComponentPreparePlan [copy] {
     export_offset: u64;
     export_size: u64;
     call_relocation_offset: u64;
-    matched_existing_region: bool;
+    matched_existing_region: bool8;
     matched_region_index: u64;
-    append_compiler_region: bool;
+    append_compiler_region: bool8;
 }
 
 public data ComponentStackDemandResult [copy] {
@@ -117,13 +117,13 @@ public machine component_export_symbol(
 
 public machine slot_commitment_is_zero(
     commitment: @[u8; 32]
-) -> bool {
+) -> bool8 {
     scan(commitment, 0u64)
 
     machine scan(
         commitment: @[u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -170,7 +170,7 @@ machine find_matching_region(
 // `find_matching_region_soa` can locate matching spans in O(log R).
 public machine regions_sorted_by_offset(
     section_offsets: @[u64]
-) -> bool {
+) -> bool8 {
     match section_offsets.length <= 1u64 {
         true -> true,
         false -> scan_sorted(section_offsets, 1u64)
@@ -179,7 +179,7 @@ public machine regions_sorted_by_offset(
     machine scan_sorted(
         section_offsets: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= section_offsets.length
         terminates by section_offsets.length - idx {
         transition idx < section_offsets.length {
@@ -201,7 +201,7 @@ public machine find_matching_region_soa(
     byte_counts: @[u64],
     target_offset: u64,
     target_size: u64,
-    is_sorted: bool
+    is_sorted: bool8
 ) -> u64
     requires section_offsets.length == byte_counts.length
     ensures result <= section_offsets.length {
@@ -290,7 +290,7 @@ public machine prepare_component_function_plan(
     input: @ComponentPrepareInput,
     regions: @[ExecutableRegionSpan]
 ) -> ComponentPreparePlan {
-    let invalid_slot_or_entry: bool = slot_commitment_is_zero(@input.slot_commitment) || input.has_hosted_receiver_binding || input.has_physical_entry_binding
+    let invalid_slot_or_entry: bool8 = slot_commitment_is_zero(@input.slot_commitment) || input.has_hosted_receiver_binding || input.has_physical_entry_binding
         || input.private_function_count != 0u64;
     transition invalid_slot_or_entry {
         true ->
@@ -306,7 +306,7 @@ public machine prepare_component_function_plan(
         false -> {
             transition input.has_entry_bridge {
                 false -> {
-                    let body_span_ok: bool = input.body_entry_size > 0u64 && input.body_entry_offset <= input.body_text_len && input.body_entry_size <= input.body_text_len - input.body_entry_offset;
+                    let body_span_ok: bool8 = input.body_entry_size > 0u64 && input.body_entry_offset <= input.body_text_len && input.body_entry_size <= input.body_text_len - input.body_entry_offset;
                     match body_span_ok {
                         false ->
                             ComponentPreparePlan {
@@ -445,7 +445,7 @@ machine max_u32(
 
 machine is_power_of_two_u32(
     value: u32
-) -> bool {
+) -> bool8 {
     value > 0u32 && (value & (value - 1u32)) == 0u32
 }
 
@@ -453,7 +453,7 @@ machine is_power_of_two_u32(
 public machine component_shared_stack_demand(
     base_demand_bytes: u64,
     base_alignment: u32,
-    has_entry_bridge: bool,
+    has_entry_bridge: bool8,
     bridge_frame_bytes: u32,
     bridge_call_stack_bias: u32,
     bridge_inbound_alignment: u16,

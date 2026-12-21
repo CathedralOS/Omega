@@ -43,12 +43,12 @@ machine decode_regions_slice_loop(
     text_address: u64,
     text_end: u64,
     entry: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_end: u64,
-    includes_entry: bool,
+    includes_entry: bool8,
     out_region_bases: @mutable [u64],
     out_region_lengths: @mutable [u64]
-) -> bool
+) -> bool8
     requires count <= out_region_bases.length && count <= out_region_lengths.length && i <= count
     terminates by count - i {
     transition i < count {
@@ -64,7 +64,7 @@ machine decode_regions_slice_loop(
                                 true -> {
                                     out_region_bases[i] = base;
                                     out_region_lengths[i] = length;
-                                    let next_inc: bool = includes_entry || (entry >= base && entry < end);
+                                    let next_inc: bool8 = includes_entry || (entry >= base && entry < end);
                                     decode_regions_slice_loop(
                                         data,
                                         off + 16u64,
@@ -105,7 +105,7 @@ public machine read_runtime_code_layout_slices(
     out_header: @mutable RuntimeCodeLayoutHeader,
     out_region_bases: @mutable [u64],
     out_region_lengths: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match (offset % 8u64) == 0u64 && text_len <= 18446744073709551615u64 - text_address && data.length >= 24u64 && offset <= data.length - 24u64
             && offset <= 18446744073709551615u64 - data_address {
         true -> {
@@ -159,9 +159,9 @@ public machine read_runtime_code_layout(
     machine_id: u64,
     offset: u64,
     out: @mutable RuntimeCodeLayout
-) -> bool {
+) -> bool8 {
     mutable header: RuntimeCodeLayoutHeader;
-    let ok: bool = read_runtime_code_layout_slices(
+    let ok: bool8 = read_runtime_code_layout_slices(
         text_address,
         text_len,
         data_address,
@@ -189,7 +189,7 @@ machine check_pair_unique_loop(
     rows: @[RootDescriptorKey],
     i: u64,
     j: u64
-) -> bool
+) -> bool8
     requires i <= rows.length && j <= rows.length
     terminates by rows.length - j {
     transition j < rows.length {
@@ -205,7 +205,7 @@ machine check_pair_unique_loop(
 machine check_all_unique_loop(
     rows: @[RootDescriptorKey],
     i: u64
-) -> bool
+) -> bool8
     requires i <= rows.length
     terminates by rows.length - i {
     transition i < rows.length {
@@ -221,7 +221,7 @@ machine check_all_unique_loop(
 machine strictly_increasing_both_loop(
     rows: @[RootDescriptorKey],
     i: u64
-) -> bool
+) -> bool8
     requires i >= 1u64 && i <= rows.length
     terminates by rows.length - i {
     transition i < rows.length {
@@ -236,7 +236,7 @@ machine strictly_increasing_both_loop(
 
 public machine validate_unique_root_descriptors(
     rows: @[RootDescriptorKey]
-) -> bool {
+) -> bool8 {
     match rows.length <= 1u64 {
         true -> true,
         false ->

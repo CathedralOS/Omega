@@ -104,8 +104,8 @@ public data AdmissionEmitCaps [copy] {
 public data AdmissionOperandSpec [copy] {
     vreg: u32;
     access: u8;
-    has_fixed_view: bool;
-    has_tied_to: bool;
+    has_fixed_view: bool8;
+    has_tied_to: bool8;
 }
 
 public data AdmissionInstSpec [copy] {
@@ -116,26 +116,26 @@ public data AdmissionInstSpec [copy] {
     kind: u8;
     shift_or_count: u8;
     width: u8;
-    has_source_operation: bool;
-    imm_is_unsigned: bool;
-    imm_fits_u64: bool;
-    has_implicit_uses: bool;
-    has_implicit_defs: bool;
-    has_provenance_edges: bool;
-    has_clobbers: bool;
+    has_source_operation: bool8;
+    imm_is_unsigned: bool8;
+    imm_fits_u64: bool8;
+    has_implicit_uses: bool8;
+    has_implicit_defs: bool8;
+    has_provenance_edges: bool8;
+    has_clobbers: bool8;
 }
 
 machine has_cap(
     caps: AdmissionEmitCaps,
     bit: u64
-) -> bool {
+) -> bool8 {
     (caps.cap_mask & bit) != 0u64
 }
 
 public machine adm_admits_scalar_unsigned_immediate(
     arch: u8,
     immediate: u64
-) -> bool {
+) -> bool8 {
     transition arch == ADM_ARCH_X86_64 {
         true -> immediate <= 2147483647u64,
         _ -> {
@@ -165,7 +165,7 @@ machine abs_i32_to_u64(
 public machine adm_admits_scalar_add_offset(
     arch: u8,
     offset: i32
-) -> bool {
+) -> bool8 {
     transition arch == ADM_ARCH_X86_64 {
         true -> true,
         _ -> {
@@ -181,7 +181,7 @@ public machine adm_supports_unsigned_field(
     arch: u8,
     shift: u8,
     width: u8
-) -> bool {
+) -> bool8 {
     let sum: u16 = (shift as u16) + (width as u16);
     arch == ADM_ARCH_AARCH64 && shift != 0u8 && width != 0u8 && sum <= 64u16
 }
@@ -206,7 +206,7 @@ machine sorted_contains_u32_loop(
     hi: u64,
     needle: u32,
     steps_remaining: u64
-) -> bool
+) -> bool8
     requires lo <= hi && hi <= items.length
     terminates by steps_remaining {
     transition steps_remaining == 0u64 || lo >= hi {
@@ -233,7 +233,7 @@ machine sorted_contains_u64_loop(
     hi: u64,
     needle: u64,
     steps_remaining: u64
-) -> bool
+) -> bool8
     requires lo <= hi && hi <= items.length
     terminates by steps_remaining {
     transition steps_remaining == 0u64 || lo >= hi {
@@ -258,7 +258,7 @@ machine admits_vec_kind(
     inst: AdmissionInstSpec,
     n_ops: u64,
     caps: AdmissionEmitCaps
-) -> bool {
+) -> bool8 {
     transition inst.kind {
         32u8 -> n_ops == 1u64 && has_cap(caps, ADM_CAP_VEC_ZERO),
         33u8 -> n_ops == 2u64 && has_cap(caps, ADM_CAP_VEC_COPY_128),
@@ -301,7 +301,7 @@ machine admits_scalar_kind(
     inst: AdmissionInstSpec,
     n_ops: u64,
     caps: AdmissionEmitCaps
-) -> bool {
+) -> bool8 {
     transition inst.kind {
         1u8 -> n_ops == 1u64 && inst.imm_fits_u64,
         2u8 -> n_ops == 2u64,
@@ -332,11 +332,11 @@ machine check_operands_loop(
     operands: @[AdmissionOperandSpec],
     n_ops: u64,
     idx: u64,
-    expect_vec: bool,
+    expect_vec: bool8,
     vreg_count: u64,
-    is_gpr64: @[bool],
-    is_vec128: @[bool]
-) -> bool
+    is_gpr64: @[bool8],
+    is_vec128: @[bool8]
+) -> bool8
     requires n_ops <= operands.length && idx <= n_ops && vreg_count <= is_gpr64.length && vreg_count <= is_vec128.length
     terminates by n_ops - idx {
     transition idx >= n_ops {
@@ -347,7 +347,7 @@ machine check_operands_loop(
             let expected_access: u8 = expected_operand_access(idx, n_ops);
             transition v_idx < vreg_count && !op.has_fixed_view && !op.has_tied_to && op.access == expected_access {
                 true -> {
-                    let bank_ok: bool = operand_bank_ok(expect_vec, is_gpr64[v_idx], is_vec128[v_idx]);
+                    let bank_ok: bool8 = operand_bank_ok(expect_vec, is_gpr64[v_idx], is_vec128[v_idx]);
                     transition bank_ok {
                         true -> check_operands_loop(operands, n_ops, idx + 1u64, expect_vec, vreg_count, is_gpr64, is_vec128),
                         _ -> false
@@ -371,10 +371,10 @@ machine expected_operand_access(
 }
 
 machine operand_bank_ok(
-    expect_vec: bool,
-    gpr: bool,
-    vec: bool
-) -> bool {
+    expect_vec: bool8,
+    gpr: bool8,
+    vec: bool8
+) -> bool8 {
     transition expect_vec {
         true -> vec,
         _ -> gpr
@@ -384,9 +384,9 @@ machine operand_bank_ok(
 machine admits_kind_for_bank(
     inst: AdmissionInstSpec,
     n_ops: u64,
-    expect_vec: bool,
+    expect_vec: bool8,
     caps: AdmissionEmitCaps
-) -> bool {
+) -> bool8 {
     transition expect_vec {
         true -> admits_vec_kind(inst, n_ops, caps),
         _ -> admits_scalar_kind(inst, n_ops, caps)
@@ -398,34 +398,34 @@ public machine adm_is_pure_aegraph_inst(
     operands: @[AdmissionOperandSpec],
     n_ops: u64,
     def_count: @[u32],
-    is_gpr64: @[bool],
-    is_vec128: @[bool],
-    is_edge_transfer_arg: @[bool],
+    is_gpr64: @[bool8],
+    is_vec128: @[bool8],
+    is_edge_transfer_arg: @[bool8],
     mem_inst_ids: @[u32],
     protected_foreign_ops: @[u64],
     caps: AdmissionEmitCaps
-) -> bool
+) -> bool8
     requires n_ops <= operands.length
         && def_count.length <= is_gpr64.length
         && def_count.length <= is_vec128.length
         && def_count.length <= is_edge_transfer_arg.length {
-    let is_select: bool = inst.kind == ADM_KIND_SELECT_I64;
-    let header_bad: bool = n_ops == 0u64 || (!is_select && inst.has_implicit_uses) || inst.has_implicit_defs || inst.has_provenance_edges;
+    let is_select: bool8 = inst.kind == ADM_KIND_SELECT_I64;
+    let header_bad: bool8 = n_ops == 0u64 || (!is_select && inst.has_implicit_uses) || inst.has_implicit_defs || inst.has_provenance_edges;
     transition header_bad {
         true -> false,
         _ -> {
             let dst_idx: u64 = operands[n_ops - 1u64].vreg as u64;
             transition dst_idx < def_count.length {
                 true -> {
-                    let dst_bad: bool = def_count[dst_idx] != 1u32 || is_edge_transfer_arg[dst_idx];
+                    let dst_bad: bool8 = def_count[dst_idx] != 1u32 || is_edge_transfer_arg[dst_idx];
                     transition dst_bad {
                         true -> false,
                         _ -> {
-                            let expect_vec: bool = is_vec128[dst_idx];
+                            let expect_vec: bool8 = is_vec128[dst_idx];
                             transition admits_kind_for_bank(inst, n_ops, expect_vec, caps) {
                                 true -> {
-                                    let is_mem: bool = sorted_contains_u32_loop(mem_inst_ids, 0u64, mem_inst_ids.length, inst.inst_id, 64u64);
-                                    let is_foreign: bool = inst.has_source_operation && sorted_contains_u64_loop(
+                                    let is_mem: bool8 = sorted_contains_u32_loop(mem_inst_ids, 0u64, mem_inst_ids.length, inst.inst_id, 64u64);
+                                    let is_foreign: bool8 = inst.has_source_operation && sorted_contains_u64_loop(
                                         protected_foreign_ops,
                                         0u64,
                                         protected_foreign_ops.length,

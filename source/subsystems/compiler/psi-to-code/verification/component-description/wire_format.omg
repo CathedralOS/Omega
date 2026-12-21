@@ -9,7 +9,7 @@ const MAGIC_PREFIX: [u8; 7] = "OMGCMPD";
 const U32_MAX_U64: u64 = 4294967295u64;
 
 public data EncodeResult [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 
@@ -27,7 +27,7 @@ machine is_valid_utf8(
     bytes: @[u8],
     start: u64,
     span_length: u64
-) -> bool
+) -> bool8
     requires start <= bytes.length && span_length <= bytes.length - start {
     scan_utf8_bytes(bytes, start, start + span_length, 0u8, 128u8, 191u8)
 
@@ -38,7 +38,7 @@ machine is_valid_utf8(
         need: u8,
         min_second_byte: u8,
         max_second_byte: u8
-    ) -> bool
+    ) -> bool8
         requires byte_index <= end && end <= bytes.length
         terminates by end - byte_index {
         match byte_index < end {
@@ -1245,7 +1245,7 @@ machine read_raw_span_slice(
 
 machine check_magic(
     slice: @[u8]
-) -> bool
+) -> bool8
     requires slice.length == 8u64 {
     slice[0u64] == MAGIC_PREFIX[0u64] && slice[1u64] == MAGIC_PREFIX[1u64] && slice[2u64] == MAGIC_PREFIX[2u64] && slice[3u64] == MAGIC_PREFIX[3u64]
         && slice[4u64] == MAGIC_PREFIX[4u64] && slice[5u64] == MAGIC_PREFIX[5u64] && slice[6u64] == MAGIC_PREFIX[6u64] && slice[7u64] == 0u8
@@ -1730,7 +1730,7 @@ public machine decode_component_description_slices(
                                     match digest_read.error != |records_mod|::DEC_OK {
                                         true -> digest_read.error,
                                         _ -> {
-                                            let order_ok: bool = match import_index > 0u64 {
+                                            let order_ok: bool8 = match import_index > 0u64 {
                                                 true -> {
                                                     let previous_item: |records_mod|::ImportSlot = out_imports[import_index - 1u64];
                                                     previous_item.slot < span_read.value || (previous_item.slot == span_read.value && |records_mod|::span_cmp_slice(
@@ -1807,7 +1807,7 @@ public machine decode_component_description_slices(
                     match identity_read.error != |records_mod|::DEC_OK {
                         true -> identity_read.error,
                         _ -> {
-                            let order_ok: bool = match export_index > 0u64 {
+                            let order_ok: bool8 = match export_index > 0u64 {
                                 true -> |records_mod|::span_cmp_slice(@out_text_pool[..], out_exports[export_index - 1u64].identity, identity_read.span) < 0i8,
                                 _ -> true
                             };
@@ -1896,7 +1896,7 @@ public machine decode_component_description_slices(
                                                     match ev_err != |records_mod|::DEC_OK {
                                                         true -> ev_err,
                                                         _ -> {
-                                                            let order_ok: bool = match entry_index > 0u64 {
+                                                            let order_ok: bool8 = match entry_index > 0u64 {
                                                                 true -> {
                                                                     let previous_item: |records_mod|::ComponentEntry = out_entries[entry_index - 1u64];
                                                                     previous_item.kind < kind_read.value || (previous_item.kind == kind_read.value
@@ -2013,7 +2013,7 @@ public machine decode_component_description_slices(
                                                     match ev_err != |records_mod|::DEC_OK {
                                                         true -> ev_err,
                                                         _ -> {
-                                                            let order_ok: bool = match outgoing_index > 0u64 {
+                                                            let order_ok: bool8 = match outgoing_index > 0u64 {
                                                                 true -> {
                                                                     let previous_item: |records_mod|::OutgoingAuthority = out_outgoing[outgoing_index - 1u64];
                                                                     previous_item.class_tag < kind_read.value || (previous_item.class_tag == kind_read.value
@@ -2106,7 +2106,7 @@ public machine decode_component_description_slices(
                         true -> |records_mod|::DEC_ERR_CORRUPT,
                         _ -> {
                             let item_index: u64 = start + service_index;
-                            let order_ok: bool = match service_index > 0u64 {
+                            let order_ok: bool8 = match service_index > 0u64 {
                                 true -> out_service_ids[item_index - 1u64] < span_read.value,
                                 _ -> true
                             };
@@ -2168,7 +2168,7 @@ public machine decode_component_description_slices(
                                                     match service_end_pos != |records_mod|::DEC_OK {
                                                         true -> service_end_pos,
                                                         _ -> {
-                                                            let order_ok: bool = match bound_index > 0u64 {
+                                                            let order_ok: bool8 = match bound_index > 0u64 {
                                                                 true -> {
                                                                     let previous_item: |records_mod|::InstallationServiceBound = out_service_bounds[bound_index - 1u64];
                                                                     let service_count: i8 = |records_mod|::span_cmp_slice(
@@ -2295,7 +2295,7 @@ public machine decode_component_description_slices(
                                                     match ev_err != |records_mod|::DEC_OK {
                                                         true -> ev_err,
                                                         _ -> {
-                                                            let order_ok: bool = match custody_index > 0u64 {
+                                                            let order_ok: bool8 = match custody_index > 0u64 {
                                                                 true -> {
                                                                     let previous_item: |records_mod|::CustodyConstraint = out_custody[custody_index - 1u64];
                                                                     previous_item.kind < kind_read.value || (previous_item.kind == kind_read.value
@@ -2391,7 +2391,7 @@ public machine decode_component_description_slices(
                         true -> realization_kind_read.error,
                         _ -> {
                             let item_index: u64 = start + req_index;
-                            let order_ok: bool = match req_index > 0u64 {
+                            let order_ok: bool8 = match req_index > 0u64 {
                                 true ->
                                     |records_mod|::span_cmp_slice(@out_text_pool[..], out_requirement_spans[item_index - 1u64], realization_kind_read.span) < 0i8,
                                 _ -> true
@@ -2473,7 +2473,7 @@ public machine decode_component_description_slices(
                                                                     match read_end_pos != |records_mod|::DEC_OK {
                                                                         true -> read_end_pos,
                                                                         _ -> {
-                                                                            let order_ok: bool = match provider_index > 0u64 {
+                                                                            let order_ok: bool8 = match provider_index > 0u64 {
                                                                                 true ->
                                                                                     out_providers[provider_index - 1u64].report_identity < representation_read.value,
                                                                                 _ -> true
@@ -2581,7 +2581,7 @@ public machine decode_component_description_slices(
                                             match detail_read.error != |records_mod|::DEC_OK {
                                                 true -> detail_read.error,
                                                 _ -> {
-                                                    let order_ok: bool = match obligation_index > 0u64 {
+                                                    let order_ok: bool8 = match obligation_index > 0u64 {
                                                         true -> {
                                                             let previous_item: |records_mod|::InstallationObligation = out_obligations[obligation_index - 1u64];
                                                             previous_item.kind < kind_read.value || (previous_item.kind == kind_read.value && |records_mod|::span_cmp_slice(
@@ -2663,7 +2663,7 @@ public machine decode_component_description_slices(
                     match digest_read.error != |records_mod|::DEC_OK {
                         true -> digest_read.error,
                         _ -> {
-                            let order_ok: bool = match assumption_index > 0u64 {
+                            let order_ok: bool8 = match assumption_index > 0u64 {
                                 true -> |records_mod|::digest32_cmp(@out_assumptions[assumption_index - 1u64][..], @digest_read.digest[..]) < 0i8,
                                 _ -> true
                             };

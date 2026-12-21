@@ -35,7 +35,7 @@ public data TargetX86Bufs {
     writes: [|na|::MachineRegister; 32];
     enc: |dde|::DomainDigestEncoder;
     digest_scratch: [u8; 16384];
-    flags_scratch: [bool; 128];
+    flags_scratch: [bool8; 128];
     units: [|rv|::RegisterUnit; 116];
     views: [|rv|::RegisterView; 121];
     classes: [|rv|::RegisterClass; 11];
@@ -68,7 +68,7 @@ public machine with_x86_bufs<const Test: TargetX86TestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -923,7 +923,7 @@ public machine test_calling_and_keys(
     machine range_len_eq(
         r: |rv|::SliceRange,
         expected: u64
-    ) -> bool {
+    ) -> bool8 {
         transition r.start <= r.end {
             true -> {
                 r.end - r.start == expected
@@ -937,7 +937,7 @@ public machine test_calling_and_keys(
         base: u64,
         off: u64,
         expected_view: u16
-    ) -> bool {
+    ) -> bool8 {
         transition base <= 1000000000u64 && off <= 64u64 && base + off < ops.length {
             true -> {
                 ops[base + off].fixed_view == expected_view
@@ -1323,7 +1323,7 @@ public machine test_catalog_and_machine_effects(
     machine range_len_eq(
         r: |rv|::SliceRange,
         expected: u64
-    ) -> bool {
+    ) -> bool8 {
         transition r.start <= r.end {
             true -> {
                 r.end - r.start == expected
@@ -1335,7 +1335,7 @@ public machine test_catalog_and_machine_effects(
     machine check_deinterleave3_early(
         ops: @[|cc|::RegisterOperandConstraint],
         base: u64
-    ) -> bool {
+    ) -> bool8 {
         transition base <= 1000000000u64 && base + 3u64 < ops.length {
             true -> {
                 !ops[base].early_clobber && ops[base + 1u64].early_clobber && ops[base + 3u64].early_clobber
@@ -1347,7 +1347,7 @@ public machine test_catalog_and_machine_effects(
     machine div_op1_fixed_rcx(
         ops: @[|cc|::RegisterOperandConstraint],
         base: u64
-    ) -> bool {
+    ) -> bool8 {
         transition base <= 1000000000u64 && base + 1u64 < ops.length {
             true -> {
                 ops[base + 1u64].has_fixed_view && ops[base + 1u64].fixed_view == |pm|::VIEW_RCX

@@ -56,9 +56,9 @@ public data EncodedImportBody [copy] {
 
 public data EncodedImportTemplate [copy] {
     status: u8;
-    has_body: bool;
+    has_body: bool8;
     body: EncodedImportBody;
-    has_resolver: bool;
+    has_resolver: bool8;
     resolver: EncodedImportBody;
 }
 
@@ -371,7 +371,7 @@ machine aux_push_byte(
 }
 
 machine aux_clear_bools_loop(
-    out: @mutable [bool],
+    out: @mutable [bool8],
     idx: u64,
     count: u64
 )
@@ -410,7 +410,7 @@ machine aux_emit_steps_loop(
     steps: @[AuxStep],
     idx: u64,
     count: u64,
-    label_set: @mutable [bool],
+    label_set: @mutable [bool8],
     label_pos: @mutable [u64],
     fixup_field: @mutable [u64],
     fixup_target: @mutable [u64],
@@ -512,7 +512,7 @@ machine aux_emit_steps_loop(
 
 machine aux_patch_fixups_loop(
     out: @mutable AuxExportCode,
-    label_set: @[bool],
+    label_set: @[bool8],
     label_pos: @[u64],
     fixup_field: @[u64],
     fixup_target: @[u64],
@@ -578,7 +578,7 @@ machine aux_patch_fixups_loop(
 public machine encode_windows_internet_steps_with_scratch(
     steps: @[AuxStep],
     count: u64,
-    label_set: @mutable [bool],
+    label_set: @mutable [bool8],
     label_pos: @mutable [u64],
     fixup_field: @mutable [u64],
     fixup_target: @mutable [u64]
@@ -604,7 +604,7 @@ public machine encode_windows_internet_steps(
     count: u64
 ) -> AuxExportCode
     requires count <= steps.length {
-    mutable label_set: [bool; 4];
+    mutable label_set: [bool8; 4];
     mutable label_pos: [u64; 4];
     mutable fixup_field: [u64; 8];
     mutable fixup_target: [u64; 8];
@@ -662,13 +662,13 @@ public machine patch_hosted_failure_branch(
                             match ((offset | target) & 3u64) != 0u64 {
                                 true -> STATUS_UNALIGNED_BRANCH,
                                 false -> {
-                                    let is_fwd: bool = target >= offset;
+                                    let is_fwd: bool8 = target >= offset;
                                     let abs_delta: u64 = match is_fwd {
                                         true -> target -offset,
                                         false -> offset - target
                                     };
                                     let words_delta: u64 = abs_delta >> 2u64;
-                                    let out_of_range: bool = match is_fwd {
+                                    let out_of_range: bool8 = match is_fwd {
                                         true -> words_delta > 0x01ffffffu64,
                                         false -> words_delta > 0x02000000u64
                                     };

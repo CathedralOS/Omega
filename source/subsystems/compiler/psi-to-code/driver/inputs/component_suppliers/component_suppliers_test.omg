@@ -13,7 +13,7 @@ public machine run_component_suppliers_test<const Test: ComponentSuppliersTestFn
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -223,14 +223,14 @@ machine verify_sorted_keys_ascending(
     keys: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= keys.length
     requires idx <= count
     terminates by count - idx {
     match idx < count {
         false -> true,
         true -> {
-            let ok: bool = match idx > 0u64 {
+            let ok: bool8 = match idx > 0u64 {
                 true -> keys[idx - 1u64] < keys[idx],
                 false -> true
             };

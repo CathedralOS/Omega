@@ -66,21 +66,21 @@ public data RosterRow [copy] {
     block_id: u64;
     instruction_index: u64;
     instruction_id: u64;
-    is_terminator: bool;
+    is_terminator: bool8;
     block_order: u64;
 }
 
 public data RosterLookup [copy] {
-    found: bool;
+    found: bool8;
     block_index: u64;
     block_id: u64;
     instruction_index: u64;
-    is_terminator: bool;
+    is_terminator: bool8;
 }
 
 public data RosterBuildResult [copy] {
     row_count: u64;
-    dense_enabled: bool;
+    dense_enabled: bool8;
     dense_limit: u64;
 }
 
@@ -130,7 +130,7 @@ public data SelectedInstRecord [copy] {
     prov_val_count: u64;
     prov_edge_start: u64;
     prov_edge_count: u64;
-    image_ref_indexed: bool;
+    image_ref_indexed: bool8;
     image_ref_id: u64;
     callee: u64;
 }
@@ -138,7 +138,7 @@ public data SelectedInstRecord [copy] {
 machine roster_row_less(
     left: RosterRow,
     right: RosterRow
-) -> bool {
+) -> bool8 {
     match left.instruction_id < right.instruction_id {
         true -> true,
         false ->
@@ -255,7 +255,7 @@ machine populate_dense_index(
     row_count: u64,
     dense: @mutable [u64],
     row_index: u64
-) -> bool
+) -> bool8
     requires row_count <= rows.length
     requires row_index <= row_count
     terminates by row_count - row_index {
@@ -284,7 +284,7 @@ machine populate_dense_index(
 
 data RosterFillResult [copy] {
     count: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 machine fill_block_body_rows(
@@ -398,7 +398,7 @@ public machine build_instruction_roster(
         true -> RosterBuildResult { row_count: 0u64, dense_enabled: false, dense_limit: 0u64 },
         false -> {
             sort_roster_heapsort(rows, filled.count);
-            let dense_ok: bool = populate_dense_index(rows, filled.count, dense, 0u64);
+            let dense_ok: bool8 = populate_dense_index(rows, filled.count, dense, 0u64);
             RosterBuildResult {
                 row_count: filled.count,
                 dense_enabled: dense_ok,
@@ -677,7 +677,7 @@ public machine roster_contains(
     dense: @[u64],
     meta: RosterBuildResult,
     target_id: u64
-) -> bool
+) -> bool8
     requires meta.row_count <= rows.length {
     let hit: RosterLookup = roster_instruction_or_terminator(rows, dense, meta, target_id);
     hit.found
@@ -689,7 +689,7 @@ public machine roster_contains(
 
 public data StructuralDeclSpec [copy] {
     type_id: u64;
-    is_sum: bool;
+    is_sum: bool8;
     case_count: u64;
     decl_identity: u64;
     empty_case_id: u64;
@@ -699,7 +699,7 @@ public data StructuralDeclSpec [copy] {
     byte_identity: u64;
     byte_field_count: u64;
     byte_field_identity: u64;
-    byte_field_erased: bool;
+    byte_field_erased: bool8;
     byte_field_kind: u64;
     bounded_min: i64;
     bounded_max: i64;
@@ -720,7 +720,7 @@ public data CapturedBoundarySettlement [copy] {
     block_id: u64;
     anchor_inst_id: u64;
     kind: u64;
-    has_read_decl: bool;
+    has_read_decl: bool8;
     read_decl_type_id: u64;
 }
 
@@ -817,7 +817,7 @@ machine last_slice_eq(
     start: u64,
     count: u64,
     expected: u64
-) -> bool {
+) -> bool8 {
     match count > 0u64 && start <= data.length {
         true ->
             match count <= data.length - start {
@@ -836,7 +836,7 @@ machine single_slice_eq(
     start: u64,
     count: u64,
     expected: u64
-) -> bool {
+) -> bool8 {
     match count == 1u64 && start < data.length {
         true -> data [start] == expected,
         false -> false
@@ -878,7 +878,7 @@ machine capture_boundary_settlements_step(
     prov_ops: @[u64],
     prov_vals: @[u64],
     prov_edges: @[u64],
-    has_structural_contract: bool,
+    has_structural_contract: bool8,
     structural_decls: @[StructuralDeclSpec],
     structural_decl_count: u64,
     settlements: @[LocatedSettlement],
@@ -902,7 +902,7 @@ machine capture_boundary_settlements_step(
                 true -> BoundaryCaptureResult { error_code: blk_res.status, count: settlement_index },
                 false -> {
                     let blk: SelectedBlockMeta = blocks[blk_res.index];
-                    let is_term_pos: bool = loc.instruction_index == blk.inst_count;
+                    let is_term_pos: bool8 = loc.instruction_index == blk.inst_count;
                     let resolved_index: u64 = resolve_settlement_inst_index(blk, loc.instruction_index, instructions.length);
                     match resolved_index < instructions.length {
                         false -> BoundaryCaptureResult {
@@ -913,7 +913,7 @@ machine capture_boundary_settlements_step(
                             let inst: SelectedInstRecord = instructions[resolved_index];
                             match loc.kind == SETTLEMENT_HOSTED_WRITE_BYTE_I32 {
                                 true -> {
-                                    let write_ok: bool = !is_term_pos && inst.kind == INST_HOSTED_WRITE_BYTE_I32 && inst.slot_primary == loc.operation
+                                    let write_ok: bool8 = !is_term_pos && inst.kind == INST_HOSTED_WRITE_BYTE_I32 && inst.slot_primary == loc.operation
                                         && inst.operand_count == 1u64 && last_slice_eq(prov_ops, inst.prov_op_start, inst.prov_op_count, loc.operation)
                                         && single_slice_eq(prov_vals, inst.prov_val_start, inst.prov_val_count, loc.source_value);
                                     match write_ok {
@@ -953,7 +953,7 @@ machine capture_boundary_settlements_step(
                                             match blk.terminator_kind == TERM_HOSTED_EXIT_PROCESS {
                                                 false -> BoundaryCaptureResult { error_code: ERR_EXIT_TERMINAL, count: settlement_index },
                                                 true -> {
-                                                    let exit_ok: bool = is_term_pos && loc.edge == blk.completion_edge && inst.kind == INST_HOSTED_EXIT_PROCESS_I32
+                                                    let exit_ok: bool8 = is_term_pos && loc.edge == blk.completion_edge && inst.kind == INST_HOSTED_EXIT_PROCESS_I32
                                                         && inst.operand_count == 1u64 && last_slice_eq(
                                                         prov_edges,
                                                         inst.prov_edge_start,
@@ -1041,7 +1041,7 @@ public machine capture_boundary_settlements(
     prov_ops: @[u64],
     prov_vals: @[u64],
     prov_edges: @[u64],
-    has_structural_contract: bool,
+    has_structural_contract: bool8,
     structural_decls: @[StructuralDeclSpec],
     structural_decl_count: u64,
     settlements: @[LocatedSettlement],
@@ -1082,7 +1082,7 @@ public data CallOriginRecordInput [copy] {
 public data CapturedCallOrigin [copy] {
     owner: u64;
     instruction_id: u64;
-    has_occurrence: bool;
+    has_occurrence: bool8;
     target_kind: u64;
     block_id: u64;
     callee: u64;
@@ -1238,7 +1238,7 @@ public machine empty_image_origin(
 machine image_origin_key_less(
     left: ImageAddressOriginRow,
     right: ImageAddressOriginRow
-) -> bool {
+) -> bool8 {
     match left.machine_id < right.machine_id {
         true -> true,
         false ->
@@ -1260,7 +1260,7 @@ machine image_origin_key_less(
 machine image_origin_key_eq(
     left: ImageAddressOriginRow,
     right: ImageAddressOriginRow
-) -> bool {
+) -> bool8 {
     left.machine_id == right.machine_id && left.block_id == right.block_id && left.instruction_id == right.instruction_id
 }
 
@@ -1315,7 +1315,7 @@ machine has_duplicate_image_owner(
     rows: @[ImageAddressOriginRow],
     count: u64,
     row_index: u64
-) -> bool
+) -> bool8
     requires count <= rows.length
     requires row_index <= count
     terminates by count - row_index {
@@ -1389,7 +1389,7 @@ machine capture_block_image_origins(
                                 true -> {
                                     let op_index: u64 = op_start + (op_count - 1u64);
                                     let op_val: u64 = prov_ops[op_index];
-                                    let def_ok: bool = inst.operand_count > 0u64 && (inst.first_operand_access == ACCESS_DEF || inst.first_operand_access == ACCESS_USE_DEF);
+                                    let def_ok: bool8 = inst.operand_count > 0u64 && (inst.first_operand_access == ACCESS_DEF || inst.first_operand_access == ACCESS_USE_DEF);
                                     match def_ok {
                                         false -> ImageCaptureResult { error_code: ERR_IMAGE_NO_RESULT_OPERAND, count: write_pos },
                                         true -> {

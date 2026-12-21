@@ -58,7 +58,7 @@ machine bytes_eq_at(
     buf_b: @[u8],
     start_b: u64,
     len: u64
-) -> bool
+) -> bool8
     reaches none {
     match start_a <= buf_a.length && len <= buf_a.length - start_a && start_b <= buf_b.length && len <= buf_b.length - start_b {
         false -> false,
@@ -72,7 +72,7 @@ machine bytes_eq_at(
         sb: u64,
         len: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires sa <= a.length && len <= a.length - sa && sb <= b.length && len <= b.length - sb && i <= len
         reaches none
         terminates by len - i {
@@ -91,7 +91,7 @@ machine all_zero(
     bytes: @[u8],
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start <= end && end <= bytes.length
     reaches none {
     loop (bytes, start, end)
@@ -100,7 +100,7 @@ machine all_zero(
         bytes: @[u8],
         i: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires i <= end && end <= bytes.length
         reaches none
         terminates by end - i {
@@ -154,15 +154,15 @@ machine find_nul(
 }
 
 data ParsedCommands [copy] {
-    ok: bool;
-    has_data_segment: bool;
+    ok: bool8;
+    has_data_segment: bool8;
     data_segment: u64;
-    has_linkedit: bool;
+    has_linkedit: bool8;
     linkedit_offset: u64;
     linkedit_size: u64;
-    has_signature: bool;
+    has_signature: bool8;
     signature_offset: u64;
-    has_dyld_info: bool;
+    has_dyld_info: bool8;
     dyld_info_offset: u64;
     dylib_count: u64;
 }
@@ -275,8 +275,8 @@ public machine validate_macho_loader_fixups_for_segment(
                                             false -> {
                                                 let name_lo: u64 = read_le_u64(bytes, cursor + 8u64);
                                                 let name_hi: u64 = read_le_u64(bytes, cursor + 16u64);
-                                                let is_data: bool = name_lo == 0x0000415441445f5fu64 && name_hi == 0u64;
-                                                let is_linkedit: bool = !is_data && name_lo == 0x44454b4e494c5f5fu64 && name_hi == 0x0000000000005449u64;
+                                                let is_data: bool8 = name_lo == 0x0000415441445f5fu64 && name_hi == 0u64;
+                                                let is_linkedit: bool8 = !is_data && name_lo == 0x44454b4e494c5f5fu64 && name_hi == 0x0000000000005449u64;
                                                 match (is_data && st.has_data_segment) || (is_linkedit && st.has_linkedit) {
                                                     true -> invalid_parsed_commands(),
                                                     false -> {
@@ -521,7 +521,7 @@ public machine validate_macho_loader_fixups_for_segment(
         dylibs: @[|mimp|::TextSpan],
         dylib_count: u64,
         prev_end: u64
-    ) -> bool
+    ) -> bool8
         requires start <= end && end <= bytes.length && expected_seg <= 0xfu8 && dylib_count <= 15u64 && dylibs.length >= 15u64
         reaches none {
         match imports.length == 0u64 {
@@ -541,7 +541,7 @@ public machine validate_macho_loader_fixups_for_segment(
             dylib_count: u64,
             idx: u64,
             prev_end: u64
-        ) -> bool
+        ) -> bool8
             requires cur <= end && end <= bytes.length && seg <= 0xfu8 && dylib_count <= 15u64 && dylibs.length >= 15u64 && idx <= imports.length
             reaches none
             terminates by imports.length - idx {
@@ -605,6 +605,6 @@ public machine validate_macho_loader_fixups_for_segment(
 }
 
 data ReplayResult [copy] {
-    ok: bool;
+    ok: bool8;
     prev_end: u64;
 }

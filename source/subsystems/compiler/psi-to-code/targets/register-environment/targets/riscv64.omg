@@ -23,7 +23,7 @@ public const RISCV64_BANK_X: u8 = 1u8;
 public const RISCV64_BANK_F: u8 = 2u8;
 
 public data Riscv64RegisterLookup [copy] {
-    found: bool;
+    found: bool8;
     bank: u8;
     register: u8;
 }
@@ -67,14 +67,14 @@ public machine riscv64_register(
 
 public machine riscv64_is_callee_saved_bank_reg(
     reg: u8
-) -> bool
+) -> bool8
     reaches none {
     reg == 8u8 || reg == 9u8 || (reg >= 18u8 && reg <= 27u8)
 }
 
 public machine riscv64_view_is_allocatable(
     view_id: u16
-) -> bool
+) -> bool8
     reaches none {
     match view_id < 32u16 {
         true -> {
@@ -91,14 +91,14 @@ public machine riscv64_view_is_allocatable(
 
 public machine riscv64_unit_is_fixed(
     unit_id: u16
-) -> bool
+) -> bool8
     reaches none {
     unit_id == 0u16 || unit_id == 2u16 || unit_id == 3u16 || unit_id == 4u16
 }
 
 public machine riscv64_unit_is_callee_saved(
     unit_id: u16
-) -> bool
+) -> bool8
     reaches none {
     match unit_id < 32u16 {
         true -> riscv64_is_callee_saved_bank_reg(unit_id as u8),
@@ -112,7 +112,7 @@ public machine riscv64_unit_is_callee_saved(
 
 public machine riscv64_unit_is_caller_saved(
     unit_id: u16
-) -> bool
+) -> bool8
     reaches none {
     unit_id < 64u16 && !riscv64_unit_is_fixed(unit_id) && !riscv64_unit_is_callee_saved(unit_id)
 }
@@ -229,7 +229,7 @@ public machine build_riscv64_physical_register_model(
             true -> name_cursor,
             false -> {
                 let id_u16: u16 = idx as u16;
-                let is_gpr: bool = idx < 32u64;
+                let is_gpr: bool8 = idx < 32u64;
                 let prefix: u8 = match is_gpr {
                     true -> 120u8, // 'x'
                     false -> 102u8 // 'f'

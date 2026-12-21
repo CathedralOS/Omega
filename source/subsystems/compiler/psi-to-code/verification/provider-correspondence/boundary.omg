@@ -29,9 +29,9 @@ public data PlanProvenanceEntry [copy] {
 public data FlatSelectedRow [copy] {
     plan_index: u64;
     row: |ep|::PlanRowSummary;
-    has_retained_execution: bool;
+    has_retained_execution: bool8;
     retained_execution_id: u32;
-    has_external_realization: bool;
+    has_external_realization: bool8;
     external_realization_id: u32;
 }
 
@@ -39,7 +39,7 @@ public data BoundaryApplicationDemand [copy] {
     terminal_operation_id: u32;
     requirement_overload_id: u32;
     requirement_decl_id: u32;
-    has_requirement_package: bool;
+    has_requirement_package: bool8;
     requirement_package_id: u32;
     application_id: u32;
 }
@@ -62,11 +62,11 @@ public data SelectBoundaryOutcome [copy] {
 }
 
 machine opt_u32_eq(
-    has_a: bool,
+    has_a: bool8,
     a: u32,
-    has_b: bool,
+    has_b: bool8,
     b: u32
-) -> bool {
+) -> bool8 {
     transition (has_a != has_b) {
         true -> false,
         false -> {
@@ -93,8 +93,8 @@ machine verify_provenance_iter(
         false -> {
             let p: |ep|::PlanSummary = plans[idx];
             let prov: PlanProvenanceEntry = provenance[idx];
-            let span_bad: bool = prov.rows_start > flat_rows_len || prov.rows_len > flat_rows_len - prov.rows_start;
-            let invalid: bool = p.plan_digest != prov.plan_digest || prov.rows_len != prov.row_executions_len || prov.rows_len != prov.row_realizations_len
+            let span_bad: bool8 = prov.rows_start > flat_rows_len || prov.rows_len > flat_rows_len - prov.rows_start;
+            let invalid: bool8 = p.plan_digest != prov.plan_digest || prov.rows_len != prov.row_executions_len || prov.rows_len != prov.row_realizations_len
                 || span_bad;
             transition (invalid) {
                 true -> BND_ERR_SUBSTITUTED_OR_INCOMPLETE_ROWS,
@@ -146,7 +146,7 @@ machine find_matching_selected_row_iter(
                 true -> find_matching_selected_row_iter(plans, flat_rows, demand, idx + 1u64, found_count, first_idx),
                 false -> {
                     let plan: |ep|::PlanSummary = plans[p_idx];
-                    let matched: bool = plan.trait_name_id == demand.requirement_overload_id && opt_u32_eq(
+                    let matched: bool8 = plan.trait_name_id == demand.requirement_overload_id && opt_u32_eq(
                         plan.has_trait_package,
                         plan.trait_package_id,
                         demand.has_requirement_package,

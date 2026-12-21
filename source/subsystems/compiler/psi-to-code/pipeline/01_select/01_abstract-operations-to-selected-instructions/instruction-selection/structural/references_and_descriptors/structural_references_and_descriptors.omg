@@ -7,7 +7,7 @@ public data DescriptorTableOpKind [copy] {
 }
 
 public data DescriptorTablePlan [copy] {
-    valid: bool;
+    valid: bool8;
     gdt_byte_count: u64;
     tss_byte_count: u64;
     snapshot_byte_count: u64;
@@ -39,11 +39,11 @@ public data PointerChaseSlot [copy] {
     byte_offset: u64;
     index_start: u64;
     index_end: u64;
-    scalar_descriptor: bool;
+    scalar_descriptor: bool8;
 }
 
 public data PointerChaseResult [copy] {
-    valid: bool;
+    valid: bool8;
     leaf_index_start: u64;
     load_count: u64;
 }
@@ -86,7 +86,7 @@ public data DescriptorWriteLayout [copy] {
 public machine plan_descriptor_table_op(
     op_kind: DescriptorTableOpKind,
     entries: u64,
-    has_x86_target: bool
+    has_x86_target: bool8
 ) -> DescriptorTablePlan
     requires entries <= 8192u64 {
     match has_x86_target {
@@ -157,9 +157,9 @@ public machine plan_descriptor_table_op(
 }
 
 public machine classify_index_extension(
-    is_signed: bool,
+    is_signed: bool8,
     bits: u64,
-    type_matches_operand: bool
+    type_matches_operand: bool8
 ) -> IndexExtensionKind {
     match !type_matches_operand || bits > 64u64 {
         true -> IndexExtensionKind::Invalid,
@@ -188,15 +188,15 @@ public machine classify_index_extension(
 }
 
 public machine classify_address_origin(
-    is_byte_view: bool,
-    is_element_view: bool,
+    is_byte_view: bool8,
+    is_element_view: bool8,
     slot_count: u64,
     first_byte_offset: u64,
     first_index_start: u64,
     first_index_end: u64,
-    first_scalar_descriptor: bool
+    first_scalar_descriptor: bool8
 ) -> AddressOriginKind {
-    let root_view: bool = is_byte_view || is_element_view;
+    let root_view: bool8 = is_byte_view || is_element_view;
     match root_view {
         true ->
             match slot_count == 0u64 {
@@ -265,14 +265,14 @@ public machine classify_footprint_role(
 }
 
 public machine plan_descriptor_backing(
-    path_empty: bool,
-    has_completed_view: bool,
-    is_element_descriptor: bool,
-    is_borrowed_byte_carrier: bool,
-    is_owned_element_view: bool,
+    path_empty: bool8,
+    has_completed_view: bool8,
+    is_element_descriptor: bool8,
+    is_borrowed_byte_carrier: bool8,
+    is_owned_element_view: bool8,
     owned_elements_offset: u64,
-    is_bounded_owned_bytes: bool,
-    is_fixed_byte_array: bool,
+    is_bounded_owned_bytes: bool8,
+    is_fixed_byte_array: bool8,
     displacement: u64
 ) -> DescriptorBackingPlan
     requires owned_elements_offset <= 65536u64
@@ -333,7 +333,7 @@ public machine plan_descriptor_backing(
 }
 
 public machine plan_descriptor_write(
-    has_second_word: bool
+    has_second_word: bool8
 ) -> DescriptorWriteLayout {
     match has_second_word {
         true -> DescriptorWriteLayout { byte_size: 16u64, alignment: 8u64, store_count: 2u64 },
@@ -355,18 +355,18 @@ public machine select_opened_package_argument(
 }
 
 public machine validate_borrow_at_operands(
-    has_element_count: bool,
-    addr_is_address: bool,
-    addr_is_unsigned: bool,
+    has_element_count: bool8,
+    addr_is_address: bool8,
+    addr_is_unsigned: bool8,
     addr_bits: u64,
-    count_is_address: bool,
-    count_is_unsigned: bool,
+    count_is_address: bool8,
+    count_is_unsigned: bool8,
     count_bits: u64
-) -> bool {
+) -> bool8 {
     match has_element_count {
         true -> {
-            let addr_ok: bool = !addr_is_address && addr_is_unsigned && addr_bits == 64u64;
-            let count_ok: bool = !count_is_address && count_is_unsigned && count_bits == 64u64;
+            let addr_ok: bool8 = !addr_is_address && addr_is_unsigned && addr_bits == 64u64;
+            let count_ok: bool8 = !count_is_address && count_is_unsigned && count_bits == 64u64;
             addr_ok && count_ok
         },
         false -> addr_is_address && addr_is_unsigned && addr_bits == 64u64
@@ -395,9 +395,9 @@ public data ScaledStridePlan [copy] {
 // Mirrors `structural.rs::memory_pointer` / `displaced_memory_pointer` lazy
 // provenance dispatch.
 public machine classify_displaced_pointer_action(
-    admits_displacement: bool,
-    work_is_empty: bool,
-    has_existing_offset_address: bool
+    admits_displacement: bool8,
+    work_is_empty: bool8,
+    has_existing_offset_address: bool8
 ) -> DisplacedPointerAction {
     match admits_displacement {
         true -> DisplacedPointerAction::AdmitDirect,
@@ -414,8 +414,8 @@ public machine classify_displaced_pointer_action(
 public machine plan_scaled_stride_action(
     stride: u64,
     max_add_shifted_left: u64,
-    work_is_empty: bool,
-    has_existing_scaled_address: bool
+    work_is_empty: bool8,
+    has_existing_scaled_address: bool8
 ) -> ScaledStridePlan {
     match work_is_empty && has_existing_scaled_address {
         true -> ScaledStridePlan {
@@ -429,7 +429,7 @@ public machine plan_scaled_stride_action(
                         shift_amount: 0u64
                     },
                 false -> {
-                    let is_power_of_two: bool = stride > 0u64 && (stride & (stride - 1u64)) == 0u64;
+                    let is_power_of_two: bool8 = stride > 0u64 && (stride & (stride - 1u64)) == 0u64;
                     match is_power_of_two {
                         false -> ScaledStridePlan {
                                 action: ScaledStrideAction::MultiplyThenAdd,

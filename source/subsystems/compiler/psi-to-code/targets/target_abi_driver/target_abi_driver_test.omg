@@ -32,7 +32,7 @@ public machine with_target_abi_driver_workspace<const Test: TargetAbiDriverTestF
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {

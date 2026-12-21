@@ -14,7 +14,7 @@ public machine run_admit_machine_and_scalar_lowering_test<const Test: AdmitMachi
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {

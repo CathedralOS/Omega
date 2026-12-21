@@ -151,7 +151,7 @@ public data WireRamFieldCodec [copy] {
     source_field: u64;
     byte_offset: u64;
     transfer_width_bits: u16;
-    is_structural: bool;
+    is_structural: bool8;
     logical_scalar: |pi|::WireScalarType;
     stored_scalar: |pi|::WireScalarType;
     structural_type: u64;
@@ -177,7 +177,7 @@ public data WireAccessRefBacking [copy] {
 public data WireIntArithmetic [copy] {
     operator: u8;
     policy: u8;
-    has_obligation: bool;
+    has_obligation: bool8;
     obligation_id: u64;
 }
 
@@ -195,8 +195,8 @@ public data WireExecOwner [copy] {
 public data WireReferentRow [copy] {
     id: u64;
     identity: u32;
-    foreign_descriptor: bool;
-    abstract_opaque: bool;
+    foreign_descriptor: bool8;
+    abstract_opaque: bool8;
 }
 
 public data WireAcceptedFact [copy] {
@@ -210,7 +210,7 @@ public data WireAcceptedFact [copy] {
     obligation_id: u64;
     prop_start: u32;
     prop_len: u32;
-    has_scalar_receiving: bool;
+    has_scalar_receiving: bool8;
     recv_start: u32;
     recv_len: u32;
 }
@@ -246,7 +246,7 @@ public data WireAccessViewPlanRow [copy] {
 public machine encode_memory_ordering(
     enc: @mutable |de|::DomainDigestEncoder,
     ord: u8
-) -> bool {
+) -> bool8 {
     transition ord < MEM_ORD_NONE || ord > MEM_ORD_GLOBAL {
         true -> false,
         _ -> {
@@ -259,7 +259,7 @@ public machine encode_memory_ordering(
 public machine encode_abstract_result(
     enc: @mutable |de|::DomainDigestEncoder,
     res: WireAbstractResult
-) -> bool {
+) -> bool8 {
     |de|::dde_u64(enc, res.value_id);
     |pi|::encode_scalar_type(enc, res.scalar_type)
 }
@@ -269,7 +269,7 @@ public machine encode_atomic_event(
     evt: WireAtomicEvent,
     loc_raw_bytes: @[u8],
     outcome_raw_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     transition evt.kind == ATOMIC_EVT_FENCE {
         true -> {
             transition evt.fence_ord < ATOMIC_FENCE_RECEIVE || evt.fence_ord > ATOMIC_FENCE_RECEIVE_PUBLISH {
@@ -388,7 +388,7 @@ machine encode_residency_sources_loop(
     sources: @[WireResidencySource],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires idx <= end
     requires end <= sources.length
     terminates by end - idx {
@@ -416,7 +416,7 @@ public machine encode_atomic_residency_edge(
     enc: @mutable |de|::DomainDigestEncoder,
     edge: WireResidencyEdge,
     sources: @[WireResidencySource]
-) -> bool {
+) -> bool8 {
     transition {
         edge.kind == RES_EDGE_NONE || edge.kind == RES_EDGE_INITIAL -> {
             |de|::dde_byte(enc, edge.kind);
@@ -447,7 +447,7 @@ public machine encode_atomic_residency_edge(
 
 machine packed_int_unary_has_imm(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag == 0u8 || tag == 7u8 || tag == 15u8 || tag == 20u8 || tag == 21u8 || tag == 23u8 || tag == 24u8 || tag == 25u8 || tag == 26u8 || tag == 29u8
         || tag == 30u8 || tag == 31u8 || tag == 32u8 || tag == 33u8 || tag == 36u8 || tag == 37u8 || tag == 38u8 || tag == 41u8 || tag == 71u8
         || tag == 73u8
@@ -457,7 +457,7 @@ public machine encode_packed_int_unary(
     enc: @mutable |de|::DomainDigestEncoder,
     tag: u8,
     imm: u8
-) -> bool {
+) -> bool8 {
     transition tag > 81u8 {
         true -> false,
         _ -> {
@@ -470,7 +470,7 @@ public machine encode_packed_int_unary(
 
 machine encode_imm_if_needed(
     enc: @mutable |de|::DomainDigestEncoder,
-    needed: bool,
+    needed: bool8,
     imm: u8
 ) {
     transition needed {
@@ -484,7 +484,7 @@ public machine encode_packed_int_binary(
     tag: u8,
     imm: u8,
     shuffle_lanes: [u8; 8]
-) -> bool {
+) -> bool8 {
     transition tag > 157u8 {
         true -> false,
         _ -> {
@@ -508,7 +508,7 @@ public machine encode_packed_float_unary(
     enc: @mutable |de|::DomainDigestEncoder,
     tag: u8,
     control: u8
-) -> bool {
+) -> bool8 {
     transition tag > 26u8 {
         true -> false,
         _ -> {
@@ -522,7 +522,7 @@ public machine encode_packed_float_unary(
 public machine encode_packed_float_binary(
     enc: @mutable |de|::DomainDigestEncoder,
     tag: u8
-) -> bool {
+) -> bool8 {
     transition tag > 26u8 || tag == 3u8 || tag == 7u8 {
         true -> false,
         _ -> {
@@ -535,7 +535,7 @@ public machine encode_packed_float_binary(
 public machine encode_packed_int_ternary(
     enc: @mutable |de|::DomainDigestEncoder,
     tag: u8
-) -> bool {
+) -> bool8 {
     transition tag > 9u8 {
         true -> false,
         _ -> {
@@ -548,7 +548,7 @@ public machine encode_packed_int_ternary(
 public machine encode_packed_float_ternary(
     enc: @mutable |de|::DomainDigestEncoder,
     tag: u8
-) -> bool {
+) -> bool8 {
     transition tag != 0u8 && tag != 3u8 && tag != 5u8 && tag != 6u8 && tag != 7u8 {
         true -> false,
         _ -> {
@@ -561,7 +561,7 @@ public machine encode_packed_float_ternary(
 public machine encode_int_arithmetic(
     enc: @mutable |de|::DomainDigestEncoder,
     arith: WireIntArithmetic
-) -> bool {
+) -> bool8 {
     transition arith.operator > ARITH_OP_REM || arith.policy > OVERFLOW_SATURATING {
         true -> false,
         _ -> {
@@ -575,7 +575,7 @@ public machine encode_int_arithmetic(
 
 machine encode_opt_u64(
     enc: @mutable |de|::DomainDigestEncoder,
-    some: bool,
+    some: bool8,
     val: u64
 ) {
     transition some {
@@ -593,7 +593,7 @@ public machine encode_element_view_region(
     arg0: u64,
     arg1: u64,
     arg2: u64
-) -> bool {
+) -> bool8 {
     transition {
         kind == EV_REGION_WHOLE_COLLECTION -> {
             |de|::dde_byte(enc, EV_REGION_WHOLE_COLLECTION);
@@ -621,7 +621,7 @@ machine encode_ram_fields_loop(
     fields: @[WireRamFieldCodec],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires idx <= end
     requires end <= fields.length
     terminates by end - idx {
@@ -654,7 +654,7 @@ public machine encode_access_ref_backing(
     enc: @mutable |de|::DomainDigestEncoder,
     b: WireAccessRefBacking,
     fields: @[WireRamFieldCodec]
-) -> bool {
+) -> bool8 {
     transition {
         b.kind == ACCESS_BACKING_ORDINARY_RAM -> {
             let s: u64 = b.fields_start as u64;
@@ -707,7 +707,7 @@ public machine encode_accepted_obligation_fact(
     fact: WireAcceptedFact,
     prop_pool: @[u8],
     recv_pool: @[u8]
-) -> bool {
+) -> bool8 {
     let ps: u64 = fact.prop_start as u64;
     let pl: u64 = fact.prop_len as u64;
     let rs: u64 = fact.recv_start as u64;
@@ -837,7 +837,7 @@ machine encode_accessor_ops_loop(
     ops: @[WireAccessorOpRow],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires idx <= end
     requires end <= ops.length
     terminates by end - idx {
@@ -863,7 +863,7 @@ machine encode_access_view_fields_loop(
     ops: @[WireAccessorOpRow],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires idx <= end
     requires end <= fields.length
     terminates by end - idx {
@@ -897,7 +897,7 @@ machine encode_access_view_plans_loop(
     fields: @[WireAccessViewFieldRow],
     ops: @[WireAccessorOpRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= plans.length
     terminates by plans.length - idx {
     transition idx >= plans.length {
@@ -932,7 +932,7 @@ public machine encode_access_view_plans(
     plans: @[WireAccessViewPlanRow],
     fields: @[WireAccessViewFieldRow],
     ops: @[WireAccessorOpRow]
-) -> bool {
+) -> bool8 {
     |de|::dde_u64(enc, plans.length);
     encode_access_view_plans_loop(enc, plans, fields, ops, 0u64)
 }

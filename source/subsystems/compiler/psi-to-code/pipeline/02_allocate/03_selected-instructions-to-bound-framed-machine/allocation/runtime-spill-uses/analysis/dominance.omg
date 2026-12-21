@@ -82,13 +82,13 @@ machine validate_and_count_block_succs(
     max_pred_edges: u64,
     blk: DomBlockSuccs,
     pred_offsets: @mutable [u32]
-) -> bool
+) -> bool8
     requires block_count < pred_offsets.length && max_pred_edges <= 2147483647u64 {
     let edge_cap: u32 = max_pred_edges as u32;
     match blk.succ_count > 2u8 {
         true -> false,
         _ -> {
-            let ok0: bool = match blk.succ_count >= 1u8 {
+            let ok0: bool8 = match blk.succ_count >= 1u8 {
                 false -> true,
                 true -> {
                     let s0: u64 = blk.succ0 as u64;
@@ -134,7 +134,7 @@ machine dfs_postorder_loop(
     pred_offsets: @mutable [u32],
     walk_len: @mutable u64,
     steps_left: u64
-) -> bool
+) -> bool8
     requires block_count <=
     blocks.length
         && block_count <= rank.length
@@ -153,7 +153,7 @@ machine dfs_postorder_loop(
                 false -> false,
                 true -> {
                     let blk: DomBlockSuccs = blocks[b];
-                    let has_succ: bool = (next_slot == 0u32 && blk.succ_count >= 1u8) || (next_slot == 1u32 && blk.succ_count >= 2u8);
+                    let has_succ: bool8 = (next_slot == 0u32 && blk.succ_count >= 1u8) || (next_slot == 1u32 && blk.succ_count >= 2u8);
                     match has_succ {
                         true -> {
                             let succ_u32: u32 = match next_slot == 0u32 {
@@ -453,7 +453,7 @@ machine idom_rpo_pass_loop(
     pred_offsets: @[u32],
     pred_edges: @[u32],
     immediate: @mutable [u32],
-    changed: @mutable bool,
+    changed: @mutable bool8,
     order: u64
 )
     requires block_count <= DOM_MAX_UNBOUNDED_BLOCKS
@@ -504,7 +504,7 @@ machine idom_fixpoint_loop(
     pred_edges: @[u32],
     immediate: @mutable [u32],
     passes_left: u64
-) -> bool
+) -> bool8
     requires block_count <= DOM_MAX_UNBOUNDED_BLOCKS
         && block_count <= postorder.length
         && block_count <= rank.length
@@ -514,7 +514,7 @@ machine idom_fixpoint_loop(
     terminates by passes_left {
     transition passes_left > 0u64 {
         true -> {
-            mutable changed: bool = false;
+            mutable changed: bool8 = false;
             idom_rpo_pass_loop(block_count, entry_block, post_len, postorder, rank, pred_offsets, pred_edges, immediate, @mutable changed, 0u64);
             match changed {
                 true -> idom_fixpoint_loop(block_count, entry_block, post_len, postorder, rank, pred_offsets, pred_edges, immediate, passes_left - 1u64),
@@ -576,7 +576,7 @@ machine euler_number_dom_tree_loop(
     walk_len: @mutable u64,
     counter: @mutable u32,
     steps_left: u64
-) -> bool
+) -> bool8
     requires block_count <= DOM_MAX_UNBOUNDED_BLOCKS
         && block_count <= enter.length
         && block_count <= exit.length
@@ -833,7 +833,7 @@ public machine dominance_is_reachable_from(
     block_count: u64,
     enter: @[u32],
     block_index: u64
-) -> bool {
+) -> bool8 {
     block_index < block_count && block_index < enter.length && enter[block_index] != DOM_NO_BLOCK
 }
 
@@ -841,7 +841,7 @@ public machine dominance_is_reachable_from(
 public machine dominance_is_reachable(
     ws: @BlockDominanceWorkspace,
     block_index: u64
-) -> bool {
+) -> bool8 {
     dominance_is_reachable_from(ws.block_count, @ws.enter[..], block_index)
 }
 
@@ -852,7 +852,7 @@ public machine dominance_dominates_from(
     exit: @[u32],
     anchor_block: u64,
     target_block: u64
-) -> bool {
+) -> bool8 {
     match anchor_block < block_count && target_block < block_count && anchor_block < enter.length && target_block < enter.length && anchor_block < exit.length
             && target_block < exit.length {
         false -> false,
@@ -869,7 +869,7 @@ public machine dominance_dominates(
     ws: @BlockDominanceWorkspace,
     anchor_block: u64,
     target_block: u64
-) -> bool {
+) -> bool8 {
     dominance_dominates_from(ws.block_count, @ws.enter[..], @ws.exit[..], anchor_block, target_block)
 }
 

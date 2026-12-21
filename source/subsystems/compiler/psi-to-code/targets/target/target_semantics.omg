@@ -17,7 +17,7 @@ public const UEFI_REQUIRED_ALIGNMENT: u64 = 16u64;
 public const UEFI_ADMISSION_RESERVE_BYTES: u64 = 4096u64;
 
 public data TargetAddressModel [copy] {
-    valid: bool;
+    valid: bool8;
     profile: u8;
     carrier_bits: u16;
     semantics_version: u32;
@@ -25,7 +25,7 @@ public data TargetAddressModel [copy] {
 }
 
 public data SymbolicTargetObservationApplication [copy] {
-    ok: bool;
+    ok: bool8;
     projection_id: u8;
     subject_id: u8;
     projection_semantics_version: u32;
@@ -35,7 +35,7 @@ public data SymbolicTargetObservationApplication [copy] {
 }
 
 public data TargetEntryStackGuarantee [copy] {
-    ok: bool;
+    ok: bool8;
     application: SymbolicTargetObservationApplication;
     guaranteed_available_bytes: u64;
     required_alignment: u64;
@@ -197,9 +197,8 @@ public machine close_guaranteed_entry_stack_uefi_x64(
 
 machine is_power_of_two_u64(
     value: u64
-) -> bool
-    ensures !result || value > 0u64
-{
+) -> bool8
+    ensures !result || value > 0u64 {
     value > 0u64 && (value & (value - 1u64)) == 0u64
 }
 
@@ -207,10 +206,10 @@ public machine guarantee_admits_demand(
     guarantee: @TargetEntryStackGuarantee,
     bytes: u64,
     alignment: u64
-) -> bool {
+) -> bool8 {
     transition guarantee.ok && is_power_of_two_u64(alignment) && is_power_of_two_u64(guarantee.required_alignment) {
         true -> {
-            let align_ok: bool = (guarantee.required_alignment % alignment) == 0u64;
+            let align_ok: bool8 = (guarantee.required_alignment % alignment) == 0u64;
             let reserve: u64 = guarantee.admission_reserve_bytes;
             let avail: u64 = guarantee.guaranteed_available_bytes;
             align_ok && reserve <= avail && bytes <= avail - reserve
@@ -222,7 +221,7 @@ public machine guarantee_admits_demand(
 public machine application_eq(
     a: @SymbolicTargetObservationApplication,
     b: @SymbolicTargetObservationApplication
-) -> bool {
+) -> bool8 {
     a.ok == b.ok && a.projection_id == b.projection_id && a.subject_id == b.subject_id && a.projection_semantics_version == b.projection_semantics_version
         && a.selected_profile == b.selected_profile && a.required_profile == b.required_profile && |af|::digest32_eq(
         @a.compatibility_commitment,
@@ -233,7 +232,7 @@ public machine application_eq(
 public machine application_matches_exact_uefi_x64(
     enc: @mutable |dde|::DomainDigestEncoder,
     app: @SymbolicTargetObservationApplication
-) -> bool {
+) -> bool8 {
     let expected: SymbolicTargetObservationApplication = guaranteed_entry_stack_uefi_x64(enc, |tp|::PROFILE_UEFI_X64);
     expected.ok && application_eq(app, @expected)
 }
@@ -241,7 +240,7 @@ public machine application_matches_exact_uefi_x64(
 public machine guarantee_matches_exact_uefi_x64(
     enc: @mutable |dde|::DomainDigestEncoder,
     guarantee: @TargetEntryStackGuarantee
-) -> bool {
+) -> bool8 {
     let expected: TargetEntryStackGuarantee = close_guaranteed_entry_stack_uefi_x64(enc, |tp|::PROFILE_UEFI_X64);
     expected.ok && guarantee.ok && application_eq(@guarantee.application, @expected.application) && guarantee.guaranteed_available_bytes == expected.guaranteed_available_bytes
         && guarantee.required_alignment == expected.required_alignment && guarantee.admission_reserve_bytes == expected.admission_reserve_bytes

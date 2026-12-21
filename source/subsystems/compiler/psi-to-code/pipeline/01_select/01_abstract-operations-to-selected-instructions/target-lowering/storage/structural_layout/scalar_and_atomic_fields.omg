@@ -73,7 +73,7 @@ machine field_is_fragmented_by_identifier_loop(
     field_count: u64,
     field_identifier: u32,
     cursor_index: u64
-) -> bool
+) -> bool8
     requires field_start <= field_rows.length && field_count <= field_rows.length - field_start
     requires cursor_index <= field_count
     terminates by field_count - cursor_index {
@@ -444,7 +444,7 @@ public machine direct_scalar_field_offset(
     expected_scalar: |layout_base|::ScalarDescriptor
 ) -> |layout_base|::OffsetLookupResult {
     let found_type: |layout_base|::TypeRowLookupResult = |layout_base|::lookup_structural_type_row(type_rows, type_count, structural_type);
-    let is_fragmented: bool = match found_type.found && |layout_base|::shape_has_direct_fields(found_type.row.shape_kind) && found_type.row.field_start <= field_rows.length
+    let is_fragmented: bool8 = match found_type.found && |layout_base|::shape_has_direct_fields(found_type.row.shape_kind) && found_type.row.field_start <= field_rows.length
             && found_type.row.field_count <= field_rows.length - found_type.row.field_start {
         true -> field_is_fragmented_by_identifier_loop(field_rows, found_type.row.field_start, found_type.row.field_count, field_identifier, 0u64),
         false -> false
@@ -499,7 +499,7 @@ public machine static_field_geometry(
                 byte_size: 0u32
             },
         true -> {
-            let has_trailing_case: bool = segment_count > 0u64 && segments[segment_count - 1u64].kind == |layout_base|::SEGMENT_KIND_CASE;
+            let has_trailing_case: bool8 = segment_count > 0u64 && segments[segment_count - 1u64].kind == |layout_base|::SEGMENT_KIND_CASE;
             let prefix_end: u64 = match has_trailing_case {
                 true -> segment_count - 1u64,
                 false -> segment_count
@@ -649,7 +649,7 @@ public machine static_field_geometry(
                                         type_count,
                                         prefix_projection.selected_type
                                     );
-                                    let is_fragmented: bool = match carrier_lookup.found && |layout_base|::shape_has_direct_fields(carrier_lookup.row.shape_kind)
+                                    let is_fragmented: bool8 = match carrier_lookup.found && |layout_base|::shape_has_direct_fields(carrier_lookup.row.shape_kind)
                                             && carrier_lookup.row.field_start <= field_rows.length && carrier_lookup.row.field_count <= field_rows.length - carrier_lookup.row.field_start {
                                         true ->
                                             field_is_fragmented_by_identifier_loop(
@@ -719,8 +719,8 @@ machine root_meets_compare_exchange_alignment(
     type_rows: @[|layout_base|::StructuralTypeRow],
     type_count: u64,
     root_type: u64,
-    is_compare_exchange_only: bool
-) -> bool {
+    is_compare_exchange_only: bool8
+) -> bool8 {
     match is_compare_exchange_only {
         false -> true,
         true -> {
@@ -777,7 +777,7 @@ public machine static_atomic_geometry(
                             },
                         true -> {
                             let leaf_field: |layout_base|::StructuralFieldRow = field_rows[storage_result.selected_storage.field_row_index];
-                            let atomic_valid: bool = |layout_base|::field_is_atomic_kind(leaf_field.field_type_kind) && leaf_field.scalar.is_atomic_supported
+                            let atomic_valid: bool8 = |layout_base|::field_is_atomic_kind(leaf_field.field_type_kind) && leaf_field.scalar.is_atomic_supported
                                 && |layout_base|::scalars_equal(leaf_field.scalar, expected_scalar) && root_meets_compare_exchange_alignment(
                                 type_rows,
                                 type_count,
@@ -847,7 +847,7 @@ public machine static_atomic_geometry(
                                         type_count,
                                         projected.selected_type
                                     );
-                                    let cell_valid: bool = selected_lookup.found && selected_lookup.row.shape_kind == |layout_base|::SHAPE_KIND_ATOMIC_CELL
+                                    let cell_valid: bool8 = selected_lookup.found && selected_lookup.row.shape_kind == |layout_base|::SHAPE_KIND_ATOMIC_CELL
                                         && selected_lookup.row.scalar.is_atomic_supported && |layout_base|::scalars_equal(
                                         selected_lookup.row.scalar,
                                         expected_scalar
@@ -941,7 +941,7 @@ public machine runtime_atomic_geometry(
                         type_count,
                         projected.selected_type
                     );
-                    let cell_valid: bool = selected_lookup.found && selected_lookup.row.shape_kind == |layout_base|::SHAPE_KIND_ATOMIC_CELL && selected_lookup.row.scalar.is_atomic_supported
+                    let cell_valid: bool8 = selected_lookup.found && selected_lookup.row.shape_kind == |layout_base|::SHAPE_KIND_ATOMIC_CELL && selected_lookup.row.scalar.is_atomic_supported
                         && |layout_base|::scalars_equal(selected_lookup.row.scalar, expected_scalar) && root_meets_compare_exchange_alignment(
                         type_rows,
                         type_count,

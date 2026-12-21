@@ -12,14 +12,14 @@ public data HostedEntryPartitions [copy] {
 }
 
 public data ExpectedAddressesResult [copy] {
-    ok: bool;
+    ok: bool8;
     saved_continuation: u64;
     stack_top: u64;
     receiver_allocation: u64;
 }
 
 public data U64Result [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -35,7 +35,7 @@ public data RecipeResidence [copy] {
 }
 
 data U32Result [copy] {
-    ok: bool;
+    ok: bool8;
     value: u32;
 }
 
@@ -141,7 +141,7 @@ public machine verify_aarch64_adrp_add(
     add_word: u32,
     register: u32,
     expected: u64
-) -> bool {
+) -> bool8 {
     match register >= 31u32 || (pc & 3u64) != 0u64 {
         true -> false,
         false ->
@@ -182,7 +182,7 @@ public machine verify_aarch64_count_movz_movk(
     high_word: u32,
     register: u32,
     expected: u64
-) -> bool {
+) -> bool8 {
     match register >= 31u32 {
         true -> false,
         false ->
@@ -201,8 +201,8 @@ public machine verify_aarch64_cond_branch(
     word: u32,
     condition: u32,
     distance_magnitude_words: u32,
-    is_negative: bool
-) -> bool {
+    is_negative: bool8
+) -> bool8 {
     match condition >= 16u32 {
         true -> false,
         false ->
@@ -222,9 +222,9 @@ public machine verify_aarch64_cond_branch(
 public machine verify_aarch64_branch26(
     pc: u64,
     word: u32,
-    is_call: bool,
+    is_call: bool8,
     expected: u64
-) -> bool {
+) -> bool8 {
     match (pc & 3u64) != 0u64 {
         true -> false,
         false -> {
@@ -353,7 +353,7 @@ public machine place_recipe_residences(
     expected_end_address: u64,
     recipes: @[RecipeExtent],
     out_residences: @mutable [RecipeResidence]
-) -> bool {
+) -> bool8 {
     match out_residences.length < recipes.length {
         true -> false,
         false -> {
@@ -487,8 +487,8 @@ public machine place_recipe_residences_soa(
     observation_header_lens: @[u64],
     out_originals: @mutable [u64],
     out_headers: @mutable [u64]
-) -> bool {
-    let cols_ok: bool = alignments.length == contents_lens.length && alignments.length == observation_header_lens.length && out_originals.length >= alignments.length
+) -> bool8 {
+    let cols_ok: bool8 = alignments.length == contents_lens.length && alignments.length == observation_header_lens.length && out_originals.length >= alignments.length
         && out_headers.length >= alignments.length;
     match !cols_ok {
         true -> false,

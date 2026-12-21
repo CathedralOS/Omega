@@ -18,8 +18,8 @@ public data SelectArm [copy] {
     kind: u8;
     lhs: u32;
     rhs: u32;
-    lhs_known: bool;
-    rhs_known: bool;
+    lhs_known: bool8;
+    rhs_known: bool8;
     lhs_constant: u64;
     rhs_constant: u64;
 }
@@ -55,14 +55,14 @@ machine invert_condition(
 }
 
 machine select_alternative(
-    available: bool,
+    available: bool8,
     condition: u8,
     plain: u32,
     arm: SelectArm
 ) -> SelectAlternative {
-    let rhs_one: bool = arm.rhs_known && arm.rhs_constant == 1u64;
-    let lhs_one: bool = arm.lhs_known && arm.lhs_constant == 1u64;
-    let lhs_zero: bool = arm.lhs_known && arm.lhs_constant == 0u64;
+    let rhs_one: bool8 = arm.rhs_known && arm.rhs_constant == 1u64;
+    let lhs_one: bool8 = arm.lhs_known && arm.lhs_constant == 1u64;
+    let lhs_zero: bool8 = arm.lhs_known && arm.lhs_constant == 0u64;
     match {
         available && (arm.kind == ARM_ADD || arm.kind == ARM_ADD_IMMEDIATE) && rhs_one ->
             SelectAlternative {
@@ -99,13 +99,13 @@ machine select_alternative(
 }
 
 public machine select_arithmetic_arm_alternatives(
-    is_aarch64: bool,
-    has_select_row: bool,
+    is_aarch64: bool8,
+    has_select_row: bool8,
     condition: u8,
     true_arm: SelectArm,
     false_arm: SelectArm
 ) -> SelectAlternatives {
-    let available: bool = is_aarch64 && has_select_row && condition <= |rs|::COND_IGT && true_arm.value != false_arm.value;
+    let available: bool8 = is_aarch64 && has_select_row && condition <= |rs|::COND_IGT && true_arm.value != false_arm.value;
     SelectAlternatives {
         transform_false: select_alternative(available, condition, true_arm.value, false_arm),
         transform_true: select_alternative(available, invert_condition(condition), false_arm.value, true_arm)

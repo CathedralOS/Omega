@@ -9,7 +9,7 @@ public const MAX_ACTIVE_DEPTH: u64 = 16u64;
 public machine is_bounded_owner_loan(
     param: |sch|::StructuralParamDesc,
     decls: @[|sch|::StructuralTypeDesc]
-) -> bool {
+) -> bool8 {
     match |sch|::is_reading_borrow(param.access) && param.multiplicity == |sch|::MULT_UNRESTRICTED && param.projected_qual_count == 0u32 {
         false -> false,
         _ -> {
@@ -25,7 +25,7 @@ public machine is_bounded_owner_loan(
 public machine is_shared_byte_view(
     param: |sch|::StructuralParamDesc,
     decls: @[|sch|::StructuralTypeDesc]
-) -> bool {
+) -> bool8 {
     match param.access == |stc|::ACCESS_SHARED_BORROW && param.multiplicity == |sch|::MULT_UNRESTRICTED && param.projected_qual_count == 0u32 {
         false -> false,
         _ -> {
@@ -41,7 +41,7 @@ public machine is_shared_byte_view(
 public machine is_owned_bounded_byte_parameter(
     param: |sch|::StructuralParamDesc,
     decls: @[|sch|::StructuralTypeDesc]
-) -> bool {
+) -> bool8 {
     match param.access == |stc|::ACCESS_OWNED && param.multiplicity == |sch|::MULT_UNRESTRICTED && param.projected_qual_count == 0u32 {
         false -> false,
         _ -> {
@@ -88,7 +88,7 @@ public machine is_shared_view_carrier_loan_with_scratch(
     fields: @[|sch|::StructuralFieldDesc],
     stack_scratch: @mutable [CarrierFrame],
     visit_state_scratch: @mutable [u8]
-) -> bool {
+) -> bool8 {
     match param.access == |stc|::ACCESS_SHARED_BORROW && param.multiplicity == |sch|::MULT_UNRESTRICTED && param.projected_qual_count == 0u32 {
         false -> false,
         _ ->
@@ -131,7 +131,7 @@ public machine is_shared_view_carrier_loan(
     param: |sch|::StructuralParamDesc,
     decls: @[|sch|::StructuralTypeDesc],
     fields: @[|sch|::StructuralFieldDesc]
-) -> bool {
+) -> bool8 {
     mutable stack: [CarrierFrame; 16];
     mutable visit_state: [u8; 64];
     is_shared_view_carrier_loan_with_scratch(param, decls, fields, @mutable stack[..], @mutable visit_state[..])
@@ -145,7 +145,7 @@ machine dfs_view_carrier(
     visit_state: @mutable [u8],
     depth: u64,
     remaining_steps: u64
-) -> bool
+) -> bool8
     requires depth <= stack.length && decls.length <= visit_state.length
     terminates by remaining_steps {
     match depth == 0u64 {

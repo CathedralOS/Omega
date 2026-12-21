@@ -4,14 +4,14 @@
 use {wire}/codec_bytes.omg as cb;
 
 public data WriteLineLayout [copy] {
-    ok: bool;
+    ok: bool8;
     data_start: u64;
     data_end: u64;
     total_end: u64;
 }
 
 public data WriteLineDecode [copy] {
-    ok: bool;
+    ok: bool8;
     literal_start: u64;
     literal_end: u64;
 }
@@ -59,7 +59,7 @@ machine all_zero(
     bytes: @[u8],
     byte_index: u64,
     end: u64
-) -> bool
+) -> bool8
     requires byte_index <= end && end <= bytes.length
     terminates by end - byte_index {
     transition byte_index < end {
@@ -86,7 +86,7 @@ public machine decode(
                 _ -> {
                     let base_len: u32 = (low >> 5u32) & 65535u32;
                     let high: u32 = word_at_off(bytes, 8u64);
-                    let is_wide: bool = (high & 4292870175u32) == 4070572034u32;
+                    let is_wide: bool8 = (high & 4292870175u32) == 4070572034u32;
                     let length: u32 = match is_wide {
                         true -> {
                             base_len | (((high >> 5u32) & 65535u32) << 16u32)
@@ -105,14 +105,14 @@ public machine decode(
                             transition lay.ok && bytes.length == lay.total_end && data_off == lay.data_start && call_off + 40u64 == lay.data_start
                                     && lay.data_end > lay.data_start {
                                 true -> {
-                                    let loop_ok: bool = word_at_off(bytes, call_off) == 3531606024u32 && word_at_off(bytes, call_off + 4u64) == 3531604000u32
+                                    let loop_ok: bool8 = word_at_off(bytes, call_off) == 3531606024u32 && word_at_off(bytes, call_off + 4u64) == 3531604000u32
                                         && word_at_off(bytes, call_off + 8u64) == 3556769793u32 && word_at_off(bytes, call_off + 12u64) == 4043309087u32
                                         && word_at_off(bytes, call_off + 16u64) == 1409286317u32 && word_at_off(bytes, call_off + 20u64) == 2332033057u32
                                         && word_at_off(bytes, call_off + 24u64) == 3942645826u32 && word_at_off(bytes, call_off + 28u64) == 1426063169u32;
                                     let skip_off: u64 = call_off + 32u64;
                                     let branch: u32 = word_at_off(bytes, skip_off);
                                     let brk: u32 = word_at_off(bytes, skip_off + 4u64);
-                                    let br_ok: bool = (branch & 4227858432u32) == 335544320u32 && ((branch & 67108863u32) as u64) == (lay.total_end - skip_off) / 4u64
+                                    let br_ok: bool8 = (branch & 4227858432u32) == 335544320u32 && ((branch & 67108863u32) as u64) == (lay.total_end - skip_off) / 4u64
                                         && brk == 3558866944u32 && all_zero(bytes, lay.data_end, lay.total_end) && bytes[lay.data_end - 1u64] == 10u8;
                                     transition loop_ok && br_ok {
                                         true -> WriteLineDecode {

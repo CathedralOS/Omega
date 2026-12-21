@@ -9,7 +9,7 @@ public data BindingIssuer [copy] {
 }
 
 public data BindingOrigin [copy] {
-    issued: bool;
+    issued: bool8;
     stage: u8;
 }
 
@@ -20,7 +20,7 @@ public machine binder(
 
 public machine issuer_is_valid(
     issuer: BindingIssuer
-) -> bool {
+) -> bool8 {
     issuer.stage == ISSUER_STAGE_INSTALLATION_BINDING
 }
 
@@ -32,6 +32,6 @@ public machine binding_origin(
 
 public machine origin_is_valid(
     origin: BindingOrigin
-) -> bool {
+) -> bool8 {
     origin.issued && origin.stage == ISSUER_STAGE_INSTALLATION_BINDING
 }

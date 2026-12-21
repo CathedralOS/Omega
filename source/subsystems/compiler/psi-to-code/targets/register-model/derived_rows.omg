@@ -14,7 +14,7 @@ public const DERIVED_ERR_ARITY_OUT_OF_RANGE: u8 = 3u8;
 public const DERIVED_ERR_BUFFER_TOO_SMALL: u8 = 4u8;
 
 public data CanonicalRowMismatch [copy] {
-    has_mismatch: bool;
+    has_mismatch: bool8;
     key: |cc|::RegisterConstraintKey;
 }
 
@@ -83,16 +83,16 @@ public machine operand_allocatable(
 public machine register_operand_constraint_eq(
     left: |cc|::RegisterOperandConstraint,
     right: |cc|::RegisterOperandConstraint
-) -> bool {
-    let fixed_view_matches: bool = left.has_fixed_view == right.has_fixed_view && (!left.has_fixed_view || left.fixed_view == right.fixed_view);
-    let tied_to_matches: bool = left.has_tied_to == right.has_tied_to && (!left.has_tied_to || left.tied_to == right.tied_to);
+) -> bool8 {
+    let fixed_view_matches: bool8 = left.has_fixed_view == right.has_fixed_view && (!left.has_fixed_view || left.fixed_view == right.fixed_view);
+    let tied_to_matches: bool8 = left.has_tied_to == right.has_tied_to && (!left.has_tied_to || left.tied_to == right.tied_to);
     left.operand == right.operand && left.access == right.access && left.class_id == right.class_id && fixed_view_matches && tied_to_matches && left.early_clobber == right.early_clobber
 }
 
 machine operand_slices_eq(
     left: @[|cc|::RegisterOperandConstraint],
     right: @[|cc|::RegisterOperandConstraint]
-) -> bool {
+) -> bool8 {
     transition left.length == right.length {
         true -> walk(left, right, 0u64),
         _ -> false
@@ -102,7 +102,7 @@ machine operand_slices_eq(
         left: @[|cc|::RegisterOperandConstraint],
         right: @[|cc|::RegisterOperandConstraint],
         operand_index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && operand_index <= left.length
         terminates by left.length - operand_index {
         transition operand_index < left.length {
@@ -122,7 +122,7 @@ machine unit_range_eq(
     left_pool: @[u16],
     right_range: |rv|::SliceRange,
     right_pool: @[u16]
-) -> bool {
+) -> bool8 {
     transition left_range.start <= left_range.end && left_range.end <= left_pool.length && right_range.start <= right_range.end && right_range.end <= right_pool.length {
         true -> |rv|::u16_slices_eq(left_pool[left_range.start..left_range.end], right_pool[right_range.start..right_range.end]),
         _ -> false
@@ -136,21 +136,21 @@ public machine register_instruction_constraint_eq(
     right_row: |cc|::RegisterInstructionConstraint,
     right_operands: @[|cc|::RegisterOperandConstraint],
     right_units: @[u16]
-) -> bool {
+) -> bool8 {
     transition left_row.id == right_row.id && |cc|::constraint_key_eq(left_row.key, right_row.key) {
         true -> {
             transition left_row.operands.start <= left_row.operands.end && left_row.operands.end <= left_operands.length && right_row.operands.start <= right_row.operands.end
                     && right_row.operands.end <= right_operands.length {
                 true -> {
-                    let ops_match: bool = operand_slices_eq(
+                    let ops_match: bool8 = operand_slices_eq(
                         left_operands[left_row.operands.start..left_row.operands.end],
                         right_operands[right_row.operands.start..right_row.operands.end]
                     );
                     transition ops_match {
                         true -> {
-                            let uses_match: bool = unit_range_eq(left_row.implicit_uses, left_units, right_row.implicit_uses, right_units);
-                            let defs_match: bool = unit_range_eq(left_row.implicit_defs, left_units, right_row.implicit_defs, right_units);
-                            let clobbers_match: bool = unit_range_eq(left_row.clobbers, left_units, right_row.clobbers, right_units);
+                            let uses_match: bool8 = unit_range_eq(left_row.implicit_uses, left_units, right_row.implicit_uses, right_units);
+                            let defs_match: bool8 = unit_range_eq(left_row.implicit_defs, left_units, right_row.implicit_defs, right_units);
+                            let clobbers_match: bool8 = unit_range_eq(left_row.clobbers, left_units, right_row.clobbers, right_units);
                             uses_match && defs_match && clobbers_match
                         },
                         _ -> false
@@ -210,7 +210,7 @@ machine find_view_by_range(
 
 machine keys_non_decreasing(
     keys: @[|cc|::RegisterConstraintKey]
-) -> bool {
+) -> bool8 {
     transition keys.length <= 1u64 {
         true -> true,
         _ -> walk(keys, 0u64)
@@ -219,7 +219,7 @@ machine keys_non_decreasing(
     machine walk(
         keys: @[|cc|::RegisterConstraintKey],
         key_index: u64
-    ) -> bool
+    ) -> bool8
         requires keys.length >= 2u64 && key_index <= keys.length - 1u64
         terminates by keys.length - key_index {
         transition key_index < keys.length - 1u64 {
@@ -236,7 +236,7 @@ machine keys_non_decreasing(
 
 machine rows_non_decreasing(
     rows: @[|cc|::RegisterInstructionConstraint]
-) -> bool {
+) -> bool8 {
     transition rows.length <= 1u64 {
         true -> true,
         _ -> walk(rows, 0u64)
@@ -245,7 +245,7 @@ machine rows_non_decreasing(
     machine walk(
         rows: @[|cc|::RegisterInstructionConstraint],
         row_index: u64
-    ) -> bool
+    ) -> bool8
         requires rows.length >= 2u64 && row_index <= rows.length - 1u64
         terminates by rows.length - row_index {
         transition row_index < rows.length - 1u64 {
@@ -353,7 +353,7 @@ public machine canonical_row_mismatch(
     canonical_operands: @[|cc|::RegisterOperandConstraint],
     canonical_units: @[u16]
 ) -> CanonicalRowMismatch {
-    let all_sorted: bool = keys_non_decreasing(canonical_required) && rows_non_decreasing(actual_rows) && rows_non_decreasing(canonical_rows);
+    let all_sorted: bool8 = keys_non_decreasing(canonical_required) && rows_non_decreasing(actual_rows) && rows_non_decreasing(canonical_rows);
     transition all_sorted {
         true -> {
             let req_check: CanonicalRowMismatch = merge_required(
@@ -433,7 +433,7 @@ public machine canonical_row_mismatch(
                                         transition !|cc|::constraint_key_eq(canonical_rows[next_canonical].key, key) {
                                             true -> mismatch(key),
                                             _ -> {
-                                                let rows_equal: bool = register_instruction_constraint_eq(
+                                                let rows_equal: bool8 = register_instruction_constraint_eq(
                                                     actual_rows[next_actual],
                                                     actual_operands,
                                                     actual_units,
@@ -519,7 +519,7 @@ public machine canonical_row_mismatch(
                         transition expected_position >= canonical_rows.length {
                             true -> mismatch(key),
                             _ -> {
-                                let rows_equal: bool = register_instruction_constraint_eq(
+                                let rows_equal: bool8 = register_instruction_constraint_eq(
                                     actual_rows[actual_position],
                                     actual_operands,
                                     actual_units,
@@ -582,7 +582,7 @@ machine add_within_limit(
 }
 
 data CopyRangeResult [copy] {
-    ok: bool;
+    ok: bool8;
     range: |rv|::SliceRange;
     next_count: u64;
 }
@@ -651,7 +651,7 @@ public machine append_system_call_constraints(
             transition result_view_index < model_views.length && ip_view_index < model_views.length {
                 true -> {
                     mutable arg_view_indices: [u64; 6];
-                    let args_ok: bool = resolve_arg_views(
+                    let args_ok: bool8 = resolve_arg_views(
                         @mutable arg_view_indices[..],
                         model_views,
                         model_name_pool,
@@ -770,7 +770,7 @@ public machine append_system_call_constraints(
         argument_names: @[|rv|::SliceRange],
         roster_name_pool: @[u8],
         arg_index: u64
-    ) -> bool
+    ) -> bool8
         requires arg_view_indices.length == 6u64 && argument_names.length == 6u64 && arg_index <= 6u64
         terminates by 6u64 - arg_index {
         transition arg_index < 6u64 {
@@ -914,7 +914,7 @@ public machine append_system_call_constraints(
         transition position < keys.length {
             true -> {
                 let argument_count: u64 = position / 2u64;
-                let returns_value: bool = (position % 2u64) != 0u64;
+                let returns_value: bool8 = (position % 2u64) != 0u64;
                 transition argument_count <= 6u64 {
                     true -> {
                         let op_start: u64 = cur.operand_count;
@@ -927,7 +927,7 @@ public machine append_system_call_constraints(
                                             true -> {
                                                 let result_slot: u64 = add_within_limit(op_start, argument_count, out_operands.length);
                                                 let next_op_count: u64 = add_within_limit(op_start, needed_ops, out_operands.length);
-                                                let written_args: bool = write_arg_operands(
+                                                let written_args: bool8 = write_arg_operands(
                                                     out_operands,
                                                     op_start,
                                                     model_views,
@@ -981,7 +981,7 @@ public machine append_system_call_constraints(
                                         transition argument_count <= out_operands.length - op_start {
                                             true -> {
                                                 let next_op_count: u64 = add_within_limit(op_start, argument_count, out_operands.length);
-                                                let written_args: bool = write_arg_operands(
+                                                let written_args: bool8 = write_arg_operands(
                                                     out_operands,
                                                     op_start,
                                                     model_views,
@@ -1044,7 +1044,7 @@ public machine append_system_call_constraints(
         arg_view_indices: @[u64],
         argument_count: u64,
         arg_index: u64
-    ) -> bool
+    ) -> bool8
         requires argument_count <= 6u64
             && arg_view_indices.length == 6u64
             && op_start <= out_operands.length
@@ -1089,7 +1089,7 @@ machine find_row_by_key_linear(
 machine find_base_row_index(
     rows: @[|cc|::RegisterInstructionConstraint],
     base_len: u64,
-    base_sorted: bool,
+    base_sorted: bool8,
     target: |cc|::RegisterConstraintKey
 ) -> u64
     requires base_len <= rows.length
@@ -1140,7 +1140,7 @@ public machine append_float_scalar_call_constraints(
                     let float_home: |rv|::RegisterView = model_views[float_view_index];
                     let int_view_index: u64 = find_view_by_name(model_views, model_name_pool, integer_result_name);
                     let base_len: u64 = cursor.row_count;
-                    let base_sorted: bool = rows_non_decreasing(@out_rows[0u64..base_len]);
+                    let base_sorted: bool8 = rows_non_decreasing(@out_rows[0u64..base_len]);
                     process_rosters(
                         out_rows,
                         out_operands,
@@ -1241,7 +1241,7 @@ public machine append_float_scalar_call_constraints(
         out_units: @mutable [u16],
         cur: DerivedRowsCursor,
         base_len: u64,
-        base_sorted: bool,
+        base_sorted: bool8,
         model_unit_pool: @[u16],
         input_key: |cc|::RegisterConstraintKey,
         output_key: |cc|::RegisterConstraintKey,
@@ -1339,7 +1339,7 @@ public machine append_float_scalar_call_constraints(
         out_units: @mutable [u16],
         cur: DerivedRowsCursor,
         base_len: u64,
-        base_sorted: bool,
+        base_sorted: bool8,
         model_unit_pool: @[u16],
         input_keys: @[|cc|::RegisterConstraintKey],
         output_keys: @[|cc|::RegisterConstraintKey],
@@ -1396,7 +1396,7 @@ public machine append_float_scalar_call_constraints(
         out_units: @mutable [u16],
         cur: DerivedRowsCursor,
         base_len: u64,
-        base_sorted: bool,
+        base_sorted: bool8,
         model_views: @[|rv|::RegisterView],
         model_unit_pool: @[u16],
         float_home: |rv|::RegisterView,
@@ -1489,7 +1489,7 @@ public machine append_float_scalar_call_constraints(
         out_units: @mutable [u16],
         cur: DerivedRowsCursor,
         base_len: u64,
-        base_sorted: bool,
+        base_sorted: bool8,
         model_views: @[|rv|::RegisterView],
         model_unit_pool: @[u16],
         float_home: |rv|::RegisterView,
@@ -1537,7 +1537,7 @@ public machine append_float_scalar_call_constraints(
         out_operands: @mutable [|cc|::RegisterOperandConstraint],
         cur: DerivedRowsCursor,
         base_len: u64,
-        base_sorted: bool,
+        base_sorted: bool8,
         float_home: |rv|::RegisterView,
         return_base: |cc|::RegisterConstraintKey,
         return_key: |cc|::RegisterConstraintKey

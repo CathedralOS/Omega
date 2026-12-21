@@ -16,7 +16,7 @@ public machine run_view_descriptor_loads_test<const Test: ViewDescriptorLoadsTes
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -119,7 +119,7 @@ public machine test_dominators_loops_call_free_and_invalidation()
     let rpo_order: [u64; 6] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64];
     let rpo_num: [u64; 6] = [0u64, 1u64, 2u64, 3u64, 4u64, 5u64];
     mutable idom: [u64; 6];
-    mutable in_loop: [bool; 6];
+    mutable in_loop: [bool8; 6];
     mutable worklist: [u64; 6];
 
     let iters: u64 = |vdl|::compute_dominators_and_loops(
@@ -189,14 +189,14 @@ public machine test_dominators_loops_call_free_and_invalidation()
     require_true(!|vdl|::euler_block_dominates(@u_tin[..], @u_tout[..], 6u64, 6u64));
     require_true(!|vdl|::euler_block_dominates(@u_tin[..], @u_tout[..], 6u64, 0u64));
     require_true(|vdl|::has_any_loop_block(@in_loop[..]));
-    let acyclic_flags: [bool; 3] = [false, false, false];
+    let acyclic_flags: [bool8; 3] = [false, false, false];
     require_true(!|vdl|::has_any_loop_block(@acyclic_flags[..]));
     require_true(|vdl|::entry_block_without_predecessors(@blocks[..], 0u64) == 0u64);
     require_true(|vdl|::entry_block_without_predecessors(@blocks[..], 3u64) == |vdl|::UNREACHABLE_BLOCK);
     require_true(|vdl|::entry_block_without_predecessors(@blocks[..], 99u64) == |vdl|::UNREACHABLE_BLOCK);
 
     // Call-free dominance path check: B2 has a call, so B0 -> B3 is NOT call-free, while B3 -> B5 IS call-free.
-    let has_call: [bool; 6] = [false, false, true, false, false, false];
+    let has_call: [bool8; 6] = [false, false, true, false, false, false];
     mutable marks: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable rstack: [u64; 6];
     require_true(!|vdl|::is_call_free_from_idom(@blocks[..], @pred_pool[..], @has_call[..], true, 0u64, 3u64, @mutable marks[..], 1u32, @mutable rstack[..]));
@@ -332,7 +332,7 @@ public machine test_base_view_propagation_hoist_and_alias_mutability()
         }
     ];
     mutable candidates: [|hpc|::HoistCandidateSlot; 4];
-    mutable hoist_selected: [bool; 4];
+    mutable hoist_selected: [bool8; 4];
     let selected_count: u64 = |hpc|::collect_and_select_hoist_candidates(@load_events[..], 2u64, @mutable candidates[..], @mutable hoist_selected[..]);
     require_true(selected_count == 2u64);
     require_true(!hoist_selected[0u64] && hoist_selected[1u64] && hoist_selected[2u64] && !hoist_selected[3u64]);
@@ -573,8 +573,8 @@ public machine test_float_constant_hoist_liveness_budget_and_selection()
     let succ_pool: [u64; 3] = [1u64, 2u64, 1u64];
     let pred_pool: [u64; 3] = [0u64, 2u64, 1u64];
     let idom: [u64; 3] = [0u64, 0u64, 1u64];
-    let in_loop: [bool; 3] = [false, true, true];
-    let is_jump: [bool; 3] = [true, false, true];
+    let in_loop: [bool8; 3] = [false, true, true];
+    let is_jump: [bool8; 3] = [true, false, true];
     require_true(|fch|::find_unique_jump_preheader(1u64, 0u64, @blocks[..], @pred_pool[..], @idom[..], @in_loop[..], @is_jump[..]) == 0u64);
 
     // B1 uses FP reg 0 (bit 0) and calls (while FP reg 1 bit 1 is live into B2).
@@ -719,7 +719,7 @@ public machine test_base_view_readiness_csr_and_exit_jump_bfs()
     };
     mutable param_remaining: [u64; 2] = [2u64, 2u64];
     mutable param_agreed: [|vdl|::BaseViewEntry; 2] = [empty_view, empty_view];
-    mutable param_conflicted: [bool; 2] = [false, false];
+    mutable param_conflicted: [bool8; 2] = [false, false];
     mutable base_views: [|vdl|::BaseViewEntry; 6] = [
         |vdl|::BaseViewEntry {
             valid: true,
@@ -764,7 +764,7 @@ public machine test_base_view_readiness_csr_and_exit_jump_bfs()
     //    Reverse jumps: B1 <- [B0], B2 <- [B1], B3 <- [B4].
     let jump_pred_offsets: [u64; 6] = [0u64, 0u64, 1u64, 2u64, 3u64, 3u64];
     let jump_pred_blocks: [u64; 3] = [0u64, 1u64, 4u64];
-    mutable exits: [bool; 5] = [false, false, true, false, false];
+    mutable exits: [bool8; 5] = [false, false, true, false, false];
     mutable exit_worklist: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     |vdl|::mark_exit_jump_blocks_bfs(5u64, @jump_pred_offsets[..], @jump_pred_blocks[..], @mutable exits[..], @mutable exit_worklist[..]);
     require_true(exits[0u64] && exits[1u64] && exits[2u64]);
@@ -798,7 +798,7 @@ public machine test_fail_closed_call_free_transitive_aliases_and_cse_barriers()
     ];
     let pred_ok: [u64; 2] = [0u64, 1u64];
     let pred_oob: [u64; 2] = [99u64, 1u64];
-    let has_call_none_on_path: [bool; 3] = [false, false, false];
+    let has_call_none_on_path: [bool8; 3] = [false, false, false];
     mutable marks: [u32; 3] = [0u32, 0u32, 0u32];
     mutable stack: [u64; 3] = [0u64, 0u64, 0u64];
     require_true(|vdl|::is_call_free_from_idom(
@@ -1056,9 +1056,9 @@ public machine test_register_usage_counts_entry_defs_edge_defs_and_spill_address
     mutable inst_defs: [u32; 6] = [9u32, 9u32, 9u32, 9u32, 9u32, 9u32];
     mutable edge_defs: [u32; 6] = [9u32, 9u32, 9u32, 9u32, 9u32, 9u32];
     mutable uses: [u32; 6] = [9u32, 9u32, 9u32, 9u32, 9u32, 9u32];
-    mutable use_def: [bool; 6] = [true, true, true, true, true, true];
-    mutable tied_use: [bool; 6] = [true, true, true, true, true, true];
-    mutable fixed_op: [bool; 6] = [true, true, true, true, true, true];
+    mutable use_def: [bool8; 6] = [true, true, true, true, true, true];
+    mutable tied_use: [bool8; 6] = [true, true, true, true, true, true];
+    mutable fixed_op: [bool8; 6] = [true, true, true, true, true, true];
 
     |vdl|::vdl_collect_register_usage(
         @vregs[..],
@@ -1144,7 +1144,7 @@ public machine test_select_hoisted_float_constants_beyond_32()
     // 2 HOIST + 14 REUSE = 16 actions total.
     mutable candidates: [|fch|::FloatConstCandidate; 40];
     fill_40_float_candidates(@mutable candidates[..], 0u64);
-    mutable visited: [bool; 40];
+    mutable visited: [bool8; 40];
     mutable actions: [|fch|::FloatHoistAction; 40];
     let count: u64 = |entry|::view_descriptor_loads_select_hoisted_float_constants_with_scratch(
         @candidates[..],
@@ -1171,7 +1171,7 @@ public machine test_select_hoisted_float_constants_beyond_32()
 machine fill_264_loop_blocks(
     blocks: @mutable [|vdl|::BlockEdges],
     succ_pool: @mutable [u64],
-    in_loop: @mutable [bool],
+    in_loop: @mutable [bool8],
     loop_blocks: @mutable [|fch|::LoopBlockLivenessInfo],
     i: u64
 )
@@ -1223,7 +1223,7 @@ public machine test_compute_loop_fp_liveness_beyond_256()
     // which must propagate backward through all 263 predecessors across the call in B0.
     mutable blocks: [|vdl|::BlockEdges; 264];
     mutable succ_pool: [u64; 264];
-    mutable in_loop: [bool; 264];
+    mutable in_loop: [bool8; 264];
     mutable loop_blocks: [|fch|::LoopBlockLivenessInfo; 264];
     fill_264_loop_blocks(@mutable blocks[..], @mutable succ_pool[..], @mutable in_loop[..], @mutable loop_blocks[..], 0u64);
     let fp_insts: [|fch|::LoopFpInst; 1] = [|fch|::LoopFpInst { is_machine_call: true, def_mask: 0u64, use_mask: 0u64 }];
@@ -1271,7 +1271,7 @@ machine fill_48_float_candidates(
             // 48 candidates across 8 distinct bit patterns (bits = idx % 8), with
             // increasing priority towards higher indices so heapsort must reorder them.
             let key_bits: u64 = (idx % 8u64) + 100u64;
-            let has_mat: bool = idx >= 24u64;
+            let has_mat: bool8 = idx >= 24u64;
             let uses: u32 = ((idx % 12u64) + 1u64) as u32;
             out[idx] = |fch|::FloatConstCandidate {
                 has_materialize_i64: has_mat,
@@ -1293,7 +1293,7 @@ machine actions_match_exact(
     b: @[|fch|::FloatHoistAction],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= a.length && count <= b.length && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -1315,7 +1315,7 @@ public machine test_select_hoisted_float_constants_heapsort_and_fast_paths()
     mutable cands: [|fch|::FloatConstCandidate; 48];
     fill_48_float_candidates(@mutable cands[..], 0u64);
     mutable order_scratch: [u64; 48];
-    mutable visited: [bool; 48];
+    mutable visited: [bool8; 48];
     mutable actions_heap: [|fch|::FloatHoistAction; 48];
     mutable actions_ref: [|fch|::FloatHoistAction; 48];
 
@@ -1405,7 +1405,7 @@ machine check_strictly_sorted_u32_loop(
     values: @[u32],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= values.length && idx <= count
     terminates by count - idx {
     transition (idx < count) {
@@ -1661,7 +1661,7 @@ public machine test_csr_base_view_and_exit_jump_bfs_above_256_items()
     let param_vregs: [u64; 2] = [298u64, 299u64];
     mutable param_remaining: [u64; 2] = [2u64, 2u64];
     mutable param_agreed: [|vdl|::BaseViewEntry; 2];
-    mutable param_conflicted: [bool; 2];
+    mutable param_conflicted: [bool8; 2];
     mutable base_views: [|vdl|::BaseViewEntry; 300];
     base_views[0u64] = |vdl|::BaseViewEntry {
         valid: true,
@@ -1702,7 +1702,7 @@ public machine test_csr_base_view_and_exit_jump_bfs_above_256_items()
     mutable jump_pred_offsets: [u64; 301];
     mutable jump_pred_blocks: [u64; 298];
     fill_300_jump_pred_chain_csr(@mutable jump_pred_offsets[..], @mutable jump_pred_blocks[..], 0u64);
-    mutable exits: [bool; 300];
+    mutable exits: [bool8; 300];
     exits[298u64] = true;
     mutable exit_worklist: [u64; 300];
 

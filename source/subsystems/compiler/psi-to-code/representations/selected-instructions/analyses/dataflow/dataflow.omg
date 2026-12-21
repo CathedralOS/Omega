@@ -19,7 +19,7 @@ public machine an_has_edge_use(
     edge_count: u64,
     subs: @[|lf|::EdgeSubPair],
     register: u32
-) -> bool
+) -> bool8
     requires edge_count <= edges.length {
     |lf|::has_edge_use(edges, edge_count, subs, register)
 }
@@ -38,7 +38,7 @@ public machine an_compute_liveness_flow_words(
     pred_offsets: @mutable [u32],
     pred_cursors: @mutable [u32],
     pred_entries: @mutable [u32],
-    pending: @mutable [bool],
+    pending: @mutable [bool8],
     work_stack: @mutable [u32],
     scratch_exit_words: @mutable [u64],
     scratch_param_words: @mutable [u64],
@@ -98,7 +98,7 @@ public machine an_tied_contains(
     regs: @[u32],
     reg_len: u64,
     register: u32
-) -> bool
+) -> bool8
     requires reg_len <= regs.length {
     |tr|::tied_contains(regs, reg_len, register)
 }
@@ -123,6 +123,6 @@ public machine an_zero_work_usage(
 public machine an_work_within(
     usage: |wa|::WorkUsage,
     budget: |wa|::WorkBudget
-) -> bool {
+) -> bool8 {
     |wa|::work_within(usage, budget)
 }

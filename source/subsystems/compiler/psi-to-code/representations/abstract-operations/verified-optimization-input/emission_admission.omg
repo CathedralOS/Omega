@@ -3,20 +3,20 @@
 // Mirrors `source-rust/subsystems/compiler/psi-to-code/representations/abstract-operations/verified-optimization-input/src/emission_admission.rs` 1:1.
 
 public data EmissionAdmissionFacts [copy] {
-    has_deployment: bool;
+    has_deployment: bool8;
     deployment_terminal_digest: u64;
     deployment_target_id: u64;
-    deployment_entry_ok: bool;
-    entry_has_body: bool;
+    deployment_entry_ok: bool8;
+    entry_has_body: bool8;
     terminal_digest: u64;
     entry_machine_id: u64;
     original_entry_id: u64;
     identities_digest: u64;
-    has_entry_declaration: bool;
+    has_entry_declaration: bool8;
     entry_declaration_id: u64;
-    has_native_scope: bool;
+    has_native_scope: bool8;
     native_scope_owner_tag: u64;
-    has_provider_closure: bool;
+    has_provider_closure: bool8;
     provider_closure_digest: u64;
     native_callbacks_digest: u64;
     installed_interrupts_digest: u64;
@@ -27,16 +27,16 @@ public data EmissionOwnerInput [copy] {
     entry_machine_id: u64;
     original_entry_id: u64;
     identities_digest: u64;
-    entry_has_body: bool;
-    has_entry_declaration: bool;
+    entry_has_body: bool8;
+    has_entry_declaration: bool8;
     entry_declaration_id: u64;
-    has_target_context: bool;
+    has_target_context: bool8;
     target_context_terminal_digest: u64;
     target_context_target_id: u64;
-    target_context_entry_ok: bool;
-    has_native_scope: bool;
+    target_context_entry_ok: bool8;
+    has_native_scope: bool8;
     native_scope_owner_tag: u64;
-    has_provider_closure: bool;
+    has_provider_closure: bool8;
     provider_closure_digest: u64;
     native_callbacks_digest: u64;
     installed_interrupts_digest: u64;
@@ -75,7 +75,7 @@ public machine build_emission_admission(
 public machine emission_admission_eq(
     a: EmissionAdmissionFacts,
     b: EmissionAdmissionFacts
-) -> bool {
+) -> bool8 {
     a.has_deployment == b.has_deployment && (!a.has_deployment || (a.deployment_terminal_digest == b.deployment_terminal_digest && a.deployment_target_id == b.deployment_target_id
         && a.deployment_entry_ok == b.deployment_entry_ok)) && a.entry_has_body == b.entry_has_body && a.terminal_digest == b.terminal_digest
         && a.entry_machine_id == b.entry_machine_id && a.original_entry_id == b.original_entry_id && a.identities_digest == b.identities_digest
@@ -90,8 +90,8 @@ public machine emission_admission_eq(
 public machine owns_emission_admission(
     owner: EmissionOwnerInput,
     carried: EmissionAdmissionFacts
-) -> bool {
-    let same_scope: bool = carried.has_native_scope == owner.has_native_scope && (!owner.has_native_scope || carried.native_scope_owner_tag == owner.native_scope_owner_tag);
+) -> bool8 {
+    let same_scope: bool8 = carried.has_native_scope == owner.has_native_scope && (!owner.has_native_scope || carried.native_scope_owner_tag == owner.native_scope_owner_tag);
     transition !same_scope || carried.entry_machine_id != owner.entry_machine_id || carried.terminal_digest != owner.terminal_digest || carried.has_provider_closure != owner.has_provider_closure
             || (owner.has_provider_closure && carried.provider_closure_digest != owner.provider_closure_digest) {
         true -> false,

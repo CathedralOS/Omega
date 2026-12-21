@@ -20,7 +20,7 @@ public machine run_structural_scalars_and_bitfields_test<const Test: StructuralS
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -376,8 +376,8 @@ public machine test_atomic_outcome_and_float_classify_lowering()
 }
 
 machine mk_packed_keys(
-    has_256: bool,
-    has_512: bool
+    has_256: bool8,
+    has_512: bool8
 ) -> |pf8|::PackedConstraintKeys {
     |pf8|::PackedConstraintKeys {
         address_offset: 1u32,
@@ -466,8 +466,8 @@ machine mk_packed_keys(
 }
 
 machine mk_packed_state(
-    has_avx512f: bool,
-    has_256: bool
+    has_avx512f: bool8,
+    has_256: bool8
 ) -> |pf8|::PackedEmitState {
     |pf8|::PackedEmitState {
         has_avx512f: has_avx512f,
@@ -1066,7 +1066,7 @@ machine mk_int256_row_base(
 machine select_binary_row(
     operation: |pi256|::Int256BinOp,
     input_bytes: u32,
-    use_256: bool,
+    use_256: bool8,
     missing_key: u64
 ) -> PackedSelection {
     mutable keys: [u32; |pi256|::SEM_KEY_COUNT];
@@ -1150,7 +1150,7 @@ public machine test_int256_saturating_bytes_keep_their_operation_at_both_widths(
 
     machine check_operation(
         operation: |pi256|::Int256BinOp,
-        use_256: bool,
+        use_256: bool8,
         kind: u8,
         semantic: u64
     )
@@ -1680,8 +1680,8 @@ machine mk_pi128_aux_keys(
 
 machine mk_pi128_state(
     arch: |sc|::TargetArchKind,
-    aes_ni: bool,
-    sha_ni: bool
+    aes_ni: bool8,
+    sha_ni: bool8
 ) -> |pi128|::Packed128State {
     |pi128|::Packed128State {
         arch: arch,
@@ -2413,11 +2413,11 @@ public machine test_wired_all_structural_scalars_and_bitfields_entrypoints()
     assert_true(!|ssbe|::ssb_is_f32x8_op_id(999999u64));
 
     // 6. packed_integer_lowering.omg (positive f32x8 route vs fail-closed invalid op_id)
-    let route_ok: bool = match |ssbe|::ssb_classify_packed_route(|ppm|::OP_ADD_F32X8) {
+    let route_ok: bool8 = match |ssbe|::ssb_classify_packed_route(|ppm|::OP_ADD_F32X8) {
         |pi128|::PackedDispatchRoute::RouteF32x8 -> true,
         _ -> false
     };
-    let route_bad: bool = match |ssbe|::ssb_classify_packed_route(999999u64) {
+    let route_bad: bool8 = match |ssbe|::ssb_classify_packed_route(999999u64) {
         |pi128|::PackedDispatchRoute::RouteInvalid -> true,
         _ -> false
     };

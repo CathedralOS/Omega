@@ -51,7 +51,7 @@ public machine with_invariants_bufs<const Test: InvariantsTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {

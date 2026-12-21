@@ -47,7 +47,7 @@ public trait ImageEmissionTests {
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

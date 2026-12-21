@@ -72,7 +72,7 @@ public data FrameCalleeSaveRow [copy] {
 }
 
 public data CommittedExtentResult [copy] {
-    valid: bool;
+    valid: bool8;
     committed_bytes: u64;
 }
 
@@ -96,12 +96,12 @@ machine safe_add_u64(
 }
 
 data CatalogScanResult [copy] {
-    disjoint: bool;
+    disjoint: bool8;
     union_mask: u64;
 }
 
 data ModifiedUnitsScanResult [copy] {
-    has_unknown: bool;
+    has_unknown: bool8;
     unknown_unit: u16;
     modified_mask: u64;
 }
@@ -325,7 +325,7 @@ machine check_reverse_restores_loop(
     actual: @[UnwindRestoreRow],
     actual_offset: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= cs_count && cs_count <= callee_saves.length && actual_offset <= actual.length && cs_count <= actual.length - actual_offset
     terminates by cs_count - idx {
     transition (idx < cs_count) {
@@ -335,7 +335,7 @@ machine check_reverse_restores_loop(
             let act_idx: u64 = actual_offset + idx;
             let s: FrameCalleeSaveRow = callee_saves[cs_idx];
             let r: UnwindRestoreRow = actual[act_idx];
-            let eq: bool = r.view == s.storage_view && r.frame_offset_bytes == s.frame_offset_bytes && r.size_bytes == s.size_bytes;
+            let eq: bool8 = r.view == s.storage_view && r.frame_offset_bytes == s.frame_offset_bytes && r.size_bytes == s.size_bytes;
             match eq {
                 false -> false,
                 true -> check_reverse_restores_loop(callee_saves, cs_count, actual, actual_offset, idx + 1u64)
@@ -350,8 +350,8 @@ public machine unwind_restores_match(
     cs_count: u64,
     actual: @[UnwindRestoreRow],
     actual_count: u64
-) -> bool {
-    let has_saved_link: bool = custody.kind == CUSTODY_SAVED_LINK;
+) -> bool8 {
+    let has_saved_link: bool8 = custody.kind == CUSTODY_SAVED_LINK;
     let extra: u64 = match has_saved_link {
         true -> 1u64,
         false -> 0u64
@@ -366,7 +366,8 @@ public machine unwind_restores_match(
                         false -> false,
                         true -> {
                             let head: UnwindRestoreRow = actual[0];
-                            let link_ok: bool = head.view == custody.saved_link_view && head.frame_offset_bytes == custody.saved_link_offset && head.size_bytes == custody.saved_link_size;
+                            let link_ok: bool8 = head.view == custody.saved_link_view && head.frame_offset_bytes == custody.saved_link_offset
+                                && head.size_bytes == custody.saved_link_size;
                             match link_ok {
                                 false -> false,
                                 true -> check_reverse_restores_loop(callee_saves, cs_count, actual, 1u64, 0u64)
@@ -390,7 +391,7 @@ machine all_locals_are_spills_loop(
     local_slot_kinds: @[u8],
     limit: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= limit && limit <= local_slot_kinds.length
     terminates by limit - idx {
     transition (idx < limit) {
@@ -406,7 +407,7 @@ machine all_locals_are_spills_loop(
 public machine committed_extent(
     frame_size_bytes: u64,
     red_zone_resident_bytes: u64,
-    contains_call: bool,
+    contains_call: bool8,
     callee_save_count: u64,
     local_slot_kinds: @[u8],
     local_slot_count: u64
@@ -421,7 +422,7 @@ public machine committed_extent(
                     match local_slot_count > local_slot_kinds.length {
                         true -> CommittedExtentResult { valid: false, committed_bytes: 0u64 },
                         false -> {
-                            let ok: bool = red_zone_resident_bytes == frame_size_bytes && !contains_call && callee_save_count == 0u64 && all_locals_are_spills_loop(
+                            let ok: bool8 = red_zone_resident_bytes == frame_size_bytes && !contains_call && callee_save_count == 0u64 && all_locals_are_spills_loop(
                                 local_slot_kinds,
                                 local_slot_count,
                                 0u64
@@ -442,7 +443,7 @@ public machine committed_extent(
 // 2. frame_layout.omg
 public machine fa_is_power_of_two(
     n: u64
-) -> bool {
+) -> bool8 {
     |fl|::is_power_of_two(n)
 }
 
@@ -502,7 +503,7 @@ public machine fa_solve_local_lifetime_csr(
 public machine fa_color_uniform_intervals_csr(
     starts: @[u64],
     ends: @[u64],
-    eligible: @[bool],
+    eligible: @[bool8],
     slot_count: u64,
     candidates: @mutable [u64],
     heap_last_use: @mutable [u64],
@@ -535,7 +536,7 @@ public machine fa_ranges_disjoint_slices(
     left_count: u64,
     right: @[|ll|::OccupiedRange],
     right_count: u64
-) -> bool
+) -> bool8
     requires left_count <= 1000000u64 && right_count <= 1000000u64
     requires left_count <= left.length && right_count <= right.length {
     |ll|::ranges_disjoint_slices(left, left_count, right, right_count)
@@ -543,7 +544,7 @@ public machine fa_ranges_disjoint_slices(
 
 public machine fa_color_local_storage_overlays_csr(
     slots: @[|ll|::OverlaySlotGeometry],
-    pinned: @[bool],
+    pinned: @[bool8],
     occ_offsets: @[u64],
     occ_ranges: @[|ll|::OccupiedRange],
     slot_count: u64,
@@ -591,7 +592,7 @@ public machine fa_analyze_confined_address_reads_with_scratch(
     step_budget: u64,
     pending_blocks: @mutable [u64],
     pending_starts: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     out_result: @mutable |llau|::ConfinedReadsResult
 ) {
     |llau|::analyze_confined_address_reads_with_scratch(

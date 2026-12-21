@@ -31,7 +31,7 @@ public machine with_boundary_app_bufs<const Test: BoundaryAppTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -543,7 +543,7 @@ public machine test_unbounded_boundary_applications_slices_above_caps(
             true -> {
                 let op: u64 = i + 1u64;
                 let rev_op: u64 = 48u64 - i;
-                let has_exact_args: bool = i < 36u64;
+                let has_exact_args: bool8 = i < 36u64;
                 demand_ops[i] = op;
                 demand_rows[i] = |cov|::TerminalBoundaryApplicationDemand {
                     terminal_operation: op,

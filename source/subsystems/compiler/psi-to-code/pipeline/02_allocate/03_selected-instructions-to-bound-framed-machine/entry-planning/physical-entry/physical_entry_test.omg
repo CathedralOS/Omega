@@ -17,7 +17,7 @@ public machine run_physical_entry_test<const Test: Stage03PhysicalEntryTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {

@@ -29,7 +29,7 @@ public data ExtStoreInfo [copy] {
     source_kind: u32;
     source_vreg: u32;
     vec_off_or_lane_bytes: u32;
-    has_obligations: bool;
+    has_obligations: bool8;
 }
 
 public data CoalescedVecSource [copy] {
@@ -39,13 +39,13 @@ public data CoalescedVecSource [copy] {
 }
 
 public data PairCoalesceMatch [copy] {
-    matched: bool;
+    matched: bool8;
     low_offset: u32;
     vec_src: CoalescedVecSource;
 }
 
 public data QuadCoalesceMatch [copy] {
-    matched: bool;
+    matched: bool8;
     slot0_idx: u64;
     slot1_idx: u64;
     slot2_idx: u64;
@@ -54,8 +54,8 @@ public data QuadCoalesceMatch [copy] {
 }
 
 public data CopyAddr [copy] {
-    is_frame: bool;
-    is_local_frame: bool;
+    is_frame: bool8;
+    is_local_frame: bool8;
     slot_or_base: u32;
     offset: u32;
 }
@@ -70,12 +70,12 @@ public data CopyHalf [copy] {
 }
 
 public data CopyQuadCheck [copy] {
-    matched: bool;
-    lo_is_a: bool;
+    matched: bool8;
+    lo_is_a: bool8;
 }
 
 public data PackedDestCopySpec [copy] {
-    recognized: bool;
+    recognized: bool8;
     dest_op: u32;
     n_bytes: u32;
 }
@@ -87,10 +87,10 @@ public machine no_coalesced_source(
 
 // Mirrors `vector_promotion::packed_mem_offset_supported`.
 public machine packed_mem_offset_supported(
-    is_arm64: bool,
+    is_arm64: bool8,
     byte_offset: u32,
     width: u32
-) -> bool {
+) -> bool8 {
     match is_arm64 {
         true ->
             match width {
@@ -107,21 +107,21 @@ public machine packed_mem_offset_supported(
 public machine match_8byte_store_pair(
     a: ExtStoreInfo,
     b: ExtStoreInfo,
-    has_broadcast_gpr: bool,
-    gpr_is_multi_def: bool,
-    is_arm64: bool
+    has_broadcast_gpr: bool8,
+    gpr_is_multi_def: bool8,
+    is_arm64: bool8
 ) -> PairCoalesceMatch {
     let no_match: PairCoalesceMatch = PairCoalesceMatch {
         matched: false,
         low_offset: 0u32,
         vec_src: no_coalesced_source()
     };
-    let basic_ok: bool = a.width == 8u32 && b.width == 8u32 && !a.has_obligations && !b.has_obligations && a.base_vreg == b.base_vreg;
+    let basic_ok: bool8 = a.width == 8u32 && b.width == 8u32 && !a.has_obligations && !b.has_obligations && a.base_vreg == b.base_vreg;
     match basic_ok {
         false -> no_match,
         _ -> {
-            let a_before_b: bool = a.offset <= 4294967287u32 && (a.offset + 8u32) == b.offset;
-            let b_before_a: bool = b.offset <= 4294967287u32 && (b.offset + 8u32) == a.offset;
+            let a_before_b: bool8 = a.offset <= 4294967287u32 && (a.offset + 8u32) == b.offset;
+            let b_before_a: bool8 = b.offset <= 4294967287u32 && (b.offset + 8u32) == a.offset;
             match a_before_b || b_before_a {
                 false -> no_match,
                 _ -> {
@@ -137,8 +137,8 @@ public machine match_8byte_store_pair(
                                 _ ->
                                     match a.source_kind == EXT_SRC_VEC_SLICE && b.source_kind == EXT_SRC_VEC_SLICE && a.source_vreg == b.source_vreg {
                                         true -> {
-                                            let asc: bool = a_before_b && a.vec_off_or_lane_bytes == 0u32 && b.vec_off_or_lane_bytes == 8u32;
-                                            let desc: bool = b_before_a && a.vec_off_or_lane_bytes == 8u32 && b.vec_off_or_lane_bytes == 0u32;
+                                            let asc: bool8 = a_before_b && a.vec_off_or_lane_bytes == 0u32 && b.vec_off_or_lane_bytes == 8u32;
+                                            let desc: bool8 = b_before_a && a.vec_off_or_lane_bytes == 8u32 && b.vec_off_or_lane_bytes == 0u32;
                                             match asc || desc {
                                                 true -> CoalescedVecSource {
                                                         kind: COALESCED_EXISTING,
@@ -190,7 +190,7 @@ public machine match_4x4_store_group(
     low_off: u32,
     vec_src: CoalescedVecSource,
     barrier_mask: u64,
-    is_arm64: bool
+    is_arm64: bool8
 ) -> QuadCoalesceMatch
     requires count <= stores.length && start_pos < count && count <= 64u64 {
     let no_match: QuadCoalesceMatch = QuadCoalesceMatch {
@@ -202,7 +202,7 @@ public machine match_4x4_store_group(
         low_offset: 0u32
     };
     let info0: ExtStoreInfo = stores[start_pos];
-    let ok0: bool = (barrier_mask & bit_u64(start_pos)) == 0u64 && packed_mem_offset_supported(is_arm64, low_off, 16u32) && info0.width == 4u32
+    let ok0: bool8 = (barrier_mask & bit_u64(start_pos)) == 0u64 && packed_mem_offset_supported(is_arm64, low_off, 16u32) && info0.width == 4u32
         && !info0.has_obligations && info0.offset >= low_off;
     match ok0 {
         false -> no_match,
@@ -249,7 +249,7 @@ public machine match_4x4_store_group(
         vec_src: CoalescedVecSource,
         mid: ExtStoreInfo,
         rel: u32
-    ) -> bool {
+    ) -> bool8 {
         match vec_src.kind {
             1u32 -> mid.source_kind == EXT_SRC_VEC_SLICE && mid.source_vreg == vec_src.vreg && mid.vec_off_or_lane_bytes == rel,
             2u32 -> mid.source_kind == EXT_SRC_ZERO,
@@ -286,13 +286,13 @@ public machine match_4x4_store_group(
         transition pos < count {
             true -> {
                 let mid: ExtStoreInfo = stores[pos];
-                let in_window: bool = mid.inst_idx >= start_inst_idx && (mid.inst_idx - start_inst_idx) <= (MAX_EXTERNAL_COALESCE_WINDOW * 2u64);
-                let blocked_here: bool = (barrier_mask & bit_u64(pos)) != 0u64;
+                let in_window: bool8 = mid.inst_idx >= start_inst_idx && (mid.inst_idx - start_inst_idx) <= (MAX_EXTERNAL_COALESCE_WINDOW * 2u64);
+                let blocked_here: bool8 = (barrier_mask & bit_u64(pos)) != 0u64;
                 match !in_window || blocked_here {
                     true -> none,
                     _ -> {
-                        let is_cand: bool = mid.width == 4u32 && mid.base_vreg == base_vreg && !mid.has_obligations && mid.offset >= low_off;
-                        let matched_lane: bool = match is_cand {
+                        let is_cand: bool8 = mid.width == 4u32 && mid.base_vreg == base_vreg && !mid.has_obligations && mid.offset >= low_off;
+                        let matched_lane: bool8 = match is_cand {
                             true -> {
                                 let rel: u32 = mid.offset - low_off;
                                 (rel == 0u32 || rel == 4u32 || rel == 8u32 || rel == 12u32)
@@ -314,8 +314,8 @@ public machine match_4x4_store_group(
                                     8u32 -> 4u32,
                                     _ -> 8u32
                                 };
-                                let src_ok: bool = source_matches(vec_src, mid, rel);
-                                let already: bool = (filled_mask & lane_bit) != 0u32;
+                                let src_ok: bool8 = source_matches(vec_src, mid, rel);
+                                let already: bool8 = (filled_mask & lane_bit) != 0u32;
                                 match !src_ok || already {
                                     true -> none,
                                     _ -> {
@@ -398,14 +398,14 @@ public machine copy_addrs_contiguous(
     x: CopyAddr,
     y: CopyAddr,
     stride: u32
-) -> bool {
+) -> bool8 {
     x.is_frame == y.is_frame && x.is_local_frame == y.is_local_frame && x.slot_or_base == y.slot_or_base && y.offset >= stride && (y.offset - stride) == x.offset
 }
 
 public machine ranges_disjoint_16(
     o1: u32,
     o2: u32
-) -> bool {
+) -> bool8 {
     (o1 <= 4294967279u32 && (o1 + 16u32) <= o2) || (o2 <= 4294967279u32 && (o2 + 16u32) <= o1)
 }
 
@@ -413,17 +413,17 @@ public machine ranges_disjoint_16(
 public machine copy_quad_non_overlapping(
     src: CopyAddr,
     dst: CopyAddr,
-    loads_before_stores: bool,
-    local_non_escaping: bool,
+    loads_before_stores: bool8,
+    local_non_escaping: bool8,
     local_slot_size: u32
-) -> bool {
+) -> bool8 {
     match src.is_frame && dst.is_frame {
         true -> (src.is_local_frame != dst.is_local_frame) || (src.slot_or_base != dst.slot_or_base) || ranges_disjoint_16(src.offset, dst.offset),
         _ ->
             match !src.is_frame && !dst.is_frame {
                 true -> loads_before_stores || (src.slot_or_base == dst.slot_or_base && ranges_disjoint_16(src.offset, dst.offset)),
                 _ -> {
-                    let local_side_ok: bool = match src.is_frame && src.is_local_frame {
+                    let local_side_ok: bool8 = match src.is_frame && src.is_local_frame {
                         true ->
                             local_non_escaping || loads_before_stores || (src.offset == 0u32 && local_slot_size == 16u32) || ((src.offset % 16u32) == 0u32
                                 && local_slot_size == 32u32),
@@ -449,14 +449,14 @@ public machine can_coalesce_copy_half_vreg(
     loaded_vreg: u32,
     non_spill_use_count: u32,
     spill_ref_vregs: @[u32]
-) -> bool {
+) -> bool8 {
     non_spill_use_count == 1u32 && !contains_u32(spill_ref_vregs, loaded_vreg, 0u64)
 
     machine contains_u32(
         vregs: @[u32],
         target: u32,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= vregs.length
         terminates by vregs.length - idx {
         transition idx < vregs.length {
@@ -474,12 +474,12 @@ public machine can_coalesce_copy_half_vreg(
 public machine match_16byte_copy_quad(
     ha: CopyHalf,
     hb: CopyHalf,
-    is_arm64: bool,
-    local_non_escaping: bool,
+    is_arm64: bool8,
+    local_non_escaping: bool8,
     local_slot_size: u32
 ) -> CopyQuadCheck {
     let no_match: CopyQuadCheck = CopyQuadCheck { matched: false, lo_is_a: false };
-    let indices_ok: bool = ha.load_idx < ha.store_idx && hb.load_idx < hb.store_idx && ha.load_idx != hb.load_idx && ha.load_idx != hb.store_idx
+    let indices_ok: bool8 = ha.load_idx < ha.store_idx && hb.load_idx < hb.store_idx && ha.load_idx != hb.load_idx && ha.load_idx != hb.store_idx
         && ha.store_idx != hb.load_idx && ha.store_idx != hb.store_idx;
     let min_ab_load: u64 = match ha.load_idx <= hb.load_idx {
         true -> ha.load_idx,
@@ -489,12 +489,12 @@ public machine match_16byte_copy_quad(
         true -> ha.store_idx,
         _ -> hb.store_idx
     };
-    let window_ok: bool = indices_ok && max_ab_store >= min_ab_load && (max_ab_store - min_ab_load) <= MAX_EXTERNAL_COALESCE_WINDOW;
+    let window_ok: bool8 = indices_ok && max_ab_store >= min_ab_load && (max_ab_store - min_ab_load) <= MAX_EXTERNAL_COALESCE_WINDOW;
     match window_ok {
         false -> no_match,
         _ -> {
-            let asc: bool = copy_addrs_contiguous(ha.src, hb.src, 8u32) && copy_addrs_contiguous(ha.dst, hb.dst, 8u32);
-            let desc: bool = copy_addrs_contiguous(hb.src, ha.src, 8u32) && copy_addrs_contiguous(hb.dst, ha.dst, 8u32);
+            let asc: bool8 = copy_addrs_contiguous(ha.src, hb.src, 8u32) && copy_addrs_contiguous(ha.dst, hb.dst, 8u32);
+            let desc: bool8 = copy_addrs_contiguous(hb.src, ha.src, 8u32) && copy_addrs_contiguous(hb.dst, ha.dst, 8u32);
             match asc || desc {
                 false -> no_match,
                 _ -> {
@@ -506,7 +506,7 @@ public machine match_16byte_copy_quad(
                         true -> hb,
                         _ -> ha
                     };
-                    let offsets_ok: bool = packed_mem_offset_supported(is_arm64, lo.load_off, 16u32) && packed_mem_offset_supported(
+                    let offsets_ok: bool8 = packed_mem_offset_supported(is_arm64, lo.load_off, 16u32) && packed_mem_offset_supported(
                         is_arm64,
                         lo.store_off,
                         16u32
@@ -522,8 +522,8 @@ public machine match_16byte_copy_quad(
                                 true -> lo.store_idx,
                                 _ -> hi.store_idx
                             };
-                            let loads_before_stores: bool = max_load < min_store;
-                            let non_ov: bool = copy_quad_non_overlapping(lo.src, lo.dst, loads_before_stores, local_non_escaping, local_slot_size);
+                            let loads_before_stores: bool8 = max_load < min_store;
+                            let non_ov: bool8 = copy_quad_non_overlapping(lo.src, lo.dst, loads_before_stores, local_non_escaping, local_slot_size);
                             match non_ov {
                                 true -> CopyQuadCheck { matched: true, lo_is_a: asc },
                                 _ -> no_match
@@ -689,7 +689,7 @@ public machine propagate_vector_slot_mask(
 }
 
 public data SortedSlotInsertResult [copy] {
-    inserted: bool;
+    inserted: bool8;
     slot_count: u64;
 }
 
@@ -700,8 +700,8 @@ public data VectorSlotRangeEntry [copy] {
 }
 
 public data SortedRangeInsertResult [copy] {
-    inserted: bool;
-    overflow: bool;
+    inserted: bool8;
+    overflow: bool8;
     range_count: u64;
 }
 
@@ -822,7 +822,7 @@ public machine contains_sorted_vec256_slot(
     slots: @[u32],
     slot_count: u64,
     slot_id: u32
-) -> bool
+) -> bool8
     requires slot_count <= slots.length {
     let found_index: u64 = lower_bound_u32_slot(slots, slot_count, slot_id);
     found_index < slot_count && slots[found_index] == slot_id
@@ -833,7 +833,7 @@ machine vector_range_entry_less(
     slot_id: u32,
     range_start: u32,
     range_end: u32
-) -> bool {
+) -> bool8 {
     match entry.slot_id != slot_id {
         true -> entry.slot_id < slot_id,
         false ->
@@ -952,7 +952,7 @@ public machine is_sorted_vector_range_overlap(
     slot_id: u32,
     query_start: u32,
     query_width: u32
-) -> bool
+) -> bool8
     requires range_count <= ranges.length {
     let query_end: u32 = match query_start <= 4294967295u32 - query_width {
         true -> query_start + query_width,
@@ -968,7 +968,7 @@ public machine is_sorted_vector_range_overlap(
         query_start: u32,
         query_end: u32,
         entry_index: u64
-    ) -> bool
+    ) -> bool8
         requires limit_count <= rows.length && entry_index <= limit_count
         terminates by limit_count - entry_index {
         transition entry_index < limit_count {
@@ -989,26 +989,26 @@ public machine is_sorted_vector_range_overlap(
 }
 
 public data VectorCopyQuad [copy] {
-    has_source_slot: bool;
+    has_source_slot: bool8;
     source_slot_id: u32;
     source_offset: u32;
-    has_dest_slot: bool;
+    has_dest_slot: bool8;
     dest_slot_id: u32;
     dest_offset: u32;
 }
 
 public data VectorRangeWorklistResult [copy] {
-    ok: bool;
+    ok: bool8;
     range_count: u64;
 }
 
 data EnqueueSlotResult [copy] {
-    ok: bool;
+    ok: bool8;
     ring_tail: u64;
 }
 
 data RelaxQuadState [copy] {
-    ok: bool;
+    ok: bool8;
     range_count: u64;
     ring_tail: u64;
 }
@@ -1027,7 +1027,7 @@ public machine propagate_vector_ranges_csr_worklist(
     slot_quad_offsets: @mutable [u64],
     slot_quad_indices: @mutable [u64],
     worklist: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     pop_counts: @mutable [u32]
 ) -> VectorRangeWorklistResult
     requires slot_count <= MAX_EXTERNAL_COALESCING_SLOTS
@@ -1091,7 +1091,7 @@ public machine propagate_vector_ranges_csr_worklist(
         r_count: u64,
         s_count: u64,
         range_index: u64
-    ) -> bool
+    ) -> bool8
         requires r_count <= ranges.length && range_index <= r_count
         terminates by r_count - range_index {
         transition range_index < r_count {
@@ -1123,7 +1123,7 @@ public machine propagate_vector_ranges_csr_worklist(
     }
 
     machine zero_bool_slice(
-        items: @mutable [bool],
+        items: @mutable [bool8],
         limit_count: u64,
         item_index: u64
     )
@@ -1159,7 +1159,7 @@ public machine propagate_vector_ranges_csr_worklist(
         s_count: u64,
         offsets: @mutable [u64],
         quad_index: u64
-    ) -> bool
+    ) -> bool8
         requires s_count <= MAX_EXTERNAL_COALESCING_SLOTS && offsets.length >= s_count + 1u64 && quad_index <= copy_quads.length
         terminates by copy_quads.length - quad_index {
         transition quad_index < copy_quads.length {
@@ -1168,11 +1168,11 @@ public machine propagate_vector_ranges_csr_worklist(
                 let quad: VectorCopyQuad = copy_quads[quad_index];
                 let src_idx: u64 = quad.source_slot_id as u64;
                 let dst_idx: u64 = quad.dest_slot_id as u64;
-                let slots_in_bounds: bool = (!quad.has_source_slot || src_idx < s_count) && (!quad.has_dest_slot || dst_idx < s_count);
+                let slots_in_bounds: bool8 = (!quad.has_source_slot || src_idx < s_count) && (!quad.has_dest_slot || dst_idx < s_count);
                 match slots_in_bounds {
                     false -> false,
                     true -> {
-                        let src_ok: bool = match quad.has_source_slot {
+                        let src_ok: bool8 = match quad.has_source_slot {
                             false -> true,
                             true -> {
                                 let count_slot: u64 = src_idx + 1u64;
@@ -1188,8 +1188,8 @@ public machine propagate_vector_ranges_csr_worklist(
                         match src_ok {
                             false -> false,
                             true -> {
-                                let distinct_dest: bool = quad.has_dest_slot && (!quad.has_source_slot || quad.dest_slot_id != quad.source_slot_id);
-                                let dst_ok: bool = match distinct_dest {
+                                let distinct_dest: bool8 = quad.has_dest_slot && (!quad.has_source_slot || quad.dest_slot_id != quad.source_slot_id);
+                                let dst_ok: bool8 = match distinct_dest {
                                     false -> true,
                                     true -> {
                                         let count_slot: u64 = dst_idx + 1u64;
@@ -1220,7 +1220,7 @@ public machine propagate_vector_ranges_csr_worklist(
         slot_index: u64,
         running_sum: u64,
         csr_cap: u64
-    ) -> bool
+    ) -> bool8
         requires s_count <= MAX_EXTERNAL_COALESCING_SLOTS && offsets.length >= s_count + 1u64 && slot_index <= s_count && running_sum <= csr_cap
         terminates by s_count - slot_index {
         transition slot_index < s_count {
@@ -1248,7 +1248,7 @@ public machine propagate_vector_ranges_csr_worklist(
         write_cursors: @mutable [u64],
         csr_indices: @mutable [u64],
         quad_index: u64
-    ) -> bool
+    ) -> bool8
         requires s_count <= MAX_EXTERNAL_COALESCING_SLOTS && write_cursors.length >= s_count + 1u64 && quad_index <= copy_quads.length
         terminates by copy_quads.length - quad_index {
         transition quad_index < copy_quads.length {
@@ -1257,7 +1257,7 @@ public machine propagate_vector_ranges_csr_worklist(
                 let quad: VectorCopyQuad = copy_quads[quad_index];
                 let src_idx: u64 = quad.source_slot_id as u64;
                 let dst_idx: u64 = quad.dest_slot_id as u64;
-                let src_ok: bool = match quad.has_source_slot && src_idx < s_count {
+                let src_ok: bool8 = match quad.has_source_slot && src_idx < s_count {
                     false -> true,
                     true -> {
                         let write_pos: u64 = write_cursors[src_idx];
@@ -1274,8 +1274,8 @@ public machine propagate_vector_ranges_csr_worklist(
                 match src_ok {
                     false -> false,
                     true -> {
-                        let distinct_dest: bool = quad.has_dest_slot && dst_idx < s_count && (!quad.has_source_slot || quad.dest_slot_id != quad.source_slot_id);
-                        let dst_ok: bool = match distinct_dest {
+                        let distinct_dest: bool8 = quad.has_dest_slot && dst_idx < s_count && (!quad.has_source_slot || quad.dest_slot_id != quad.source_slot_id);
+                        let dst_ok: bool8 = match distinct_dest {
                             false -> true,
                             true -> {
                                 let write_pos: u64 = write_cursors[dst_idx];
@@ -1330,7 +1330,7 @@ public machine propagate_vector_ranges_csr_worklist(
         r_count: u64,
         offsets: @[u64],
         wl: @mutable [u64],
-        in_wl: @mutable [bool],
+        in_wl: @mutable [bool8],
         range_index: u64,
         tail_index: u64
     ) -> u64
@@ -1346,7 +1346,7 @@ public machine propagate_vector_ranges_csr_worklist(
                 match slot_idx < s_count && slot_idx < offsets.length && slot_idx + 1u64 < offsets.length && slot_idx < in_wl.length {
                     false -> seed_slots_from_ranges(s_count, ranges, r_count, offsets, wl, in_wl, range_index + 1u64, tail_index),
                     true -> {
-                        let has_incident: bool = offsets[slot_idx] < offsets[slot_idx + 1u64];
+                        let has_incident: bool8 = offsets[slot_idx] < offsets[slot_idx + 1u64];
                         match has_incident && !in_wl[slot_idx] && tail_index < s_count && tail_index < wl.length {
                             true -> {
                                 wl[tail_index] = slot_idx;
@@ -1379,7 +1379,7 @@ public machine propagate_vector_ranges_csr_worklist(
         slot_idx: u64,
         offsets: @[u64],
         wl: @mutable [u64],
-        in_wl: @mutable [bool],
+        in_wl: @mutable [bool8],
         pops: @[u32],
         ring_head: u64,
         ring_tail: u64
@@ -1426,7 +1426,7 @@ public machine propagate_vector_ranges_csr_worklist(
         quad_pos: u64,
         quad_end: u64,
         wl: @mutable [u64],
-        in_wl: @mutable [bool],
+        in_wl: @mutable [bool8],
         pops: @[u32],
         ring_head: u64,
         ring_tail: u64
@@ -1446,11 +1446,11 @@ public machine propagate_vector_ranges_csr_worklist(
                     false -> RelaxQuadState { ok: false, range_count: r_count, ring_tail: ring_tail },
                     true -> {
                         let quad: VectorCopyQuad = copy_quads[quad_index];
-                        let src_is_vec: bool = match quad.has_source_slot {
+                        let src_is_vec: bool8 = match quad.has_source_slot {
                             true -> is_sorted_vector_range_overlap(ranges, r_count, quad.source_slot_id, quad.source_offset, 16u32),
                             false -> false
                         };
-                        let dst_is_vec: bool = match quad.has_dest_slot {
+                        let dst_is_vec: bool8 = match quad.has_dest_slot {
                             true -> is_sorted_vector_range_overlap(ranges, r_count, quad.dest_slot_id, quad.dest_offset, 16u32),
                             false -> false
                         };
@@ -1543,7 +1543,7 @@ public machine propagate_vector_ranges_csr_worklist(
         offsets: @[u64],
         csr_indices: @[u64],
         wl: @mutable [u64],
-        in_wl: @mutable [bool],
+        in_wl: @mutable [bool8],
         pops: @mutable [u32],
         ring_head: u64,
         ring_tail: u64,
@@ -1640,7 +1640,7 @@ public const PACKED_OP_USE_DEF: u8 = 3u8;
 
 public data PackedSlotInst [copy] {
     kind: u8;
-    has_local_slot: bool;
+    has_local_slot: bool8;
     local_slot: u32;
     op_count: u8;
     op0_vreg: u32;
@@ -1652,20 +1652,20 @@ public data PackedSlotInst [copy] {
 }
 
 public data PackedSuccBinding [copy] {
-    has_local_slot: bool;
+    has_local_slot: bool8;
     local_slot: u32;
-    has_vreg: bool;
+    has_vreg: bool8;
     vreg: u32;
 }
 
 public data CollectSlotPtrsResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 data SlotPtrAliasStep [copy] {
-    ok: bool;
-    grew: bool;
+    ok: bool8;
+    grew: bool8;
     count: u64;
 }
 
@@ -1673,7 +1673,7 @@ machine u32_slice_contains(
     items: @[u32],
     target: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     transition idx < items.length {
@@ -1687,9 +1687,9 @@ machine u32_slice_contains(
 }
 
 machine vreg_is_multi_def_fail_closed(
-    is_multi_def: @[bool],
+    is_multi_def: @[bool8],
     vreg: u32
-) -> bool {
+) -> bool8 {
     let idx: u64 = vreg as u64;
     match idx < is_multi_def.length {
         true -> is_multi_def[idx],
@@ -1705,7 +1705,7 @@ machine vreg_is_multi_def_fail_closed(
 public machine collect_slot_ptrs_in_block_into(
     insts: @[PackedSlotInst],
     slot: u32,
-    is_multi_def: @[bool],
+    is_multi_def: @[bool8],
     out_ptrs: @mutable [u32]
 ) -> CollectSlotPtrsResult
     ensures result.count <= out_ptrs.length {
@@ -1739,7 +1739,7 @@ public machine collect_slot_ptrs_in_block_into(
     machine seed_frame_addrs(
         insts: @[PackedSlotInst],
         slot: u32,
-        is_multi_def: @[bool],
+        is_multi_def: @[bool8],
         out_ptrs: @mutable [u32],
         pos: u64,
         count: u64
@@ -1772,18 +1772,18 @@ public machine collect_slot_ptrs_in_block_into(
     machine any_op_in_ptrs(
         ins: PackedSlotInst,
         ptrs: @[u32]
-    ) -> bool {
+    ) -> bool8 {
         (ins.op_count >= 1u8 && u32_slice_contains(ptrs, ins.op0_vreg, 0u64)) || (ins.op_count >= 2u8 && u32_slice_contains(ptrs, ins.op1_vreg, 0u64))
             || (ins.op_count >= 3u8 && u32_slice_contains(ptrs, ins.op2_vreg, 0u64))
     }
 
     machine propagate_round(
         insts: @[PackedSlotInst],
-        is_multi_def: @[bool],
+        is_multi_def: @[bool8],
         out_ptrs: @mutable [u32],
         pos: u64,
         count: u64,
-        grew: bool
+        grew: bool8
     ) -> SlotPtrAliasStep
         requires pos <= insts.length && count <= out_ptrs.length
         ensures result.count <= out_ptrs.length
@@ -1824,7 +1824,7 @@ public machine collect_slot_ptrs_in_block_into(
 
     machine fixpoint_aliases(
         insts: @[PackedSlotInst],
-        is_multi_def: @[bool],
+        is_multi_def: @[bool8],
         out_ptrs: @mutable [u32],
         count: u64,
         budget: u64
@@ -1851,20 +1851,20 @@ public machine collect_slot_ptrs_in_block_into(
 }
 
 machine op_reads_from_set(
-    active: bool,
+    active: bool8,
     vreg: u32,
     access: u8,
     set: @[u32]
-) -> bool {
+) -> bool8 {
     active && access != PACKED_OP_DEF && u32_slice_contains(set, vreg, 0u64)
 }
 
 machine op_writes_vreg(
-    active: bool,
+    active: bool8,
     vreg: u32,
     access: u8,
     target: u32
-) -> bool {
+) -> bool8 {
     active && access != PACKED_OP_USE && vreg == target
 }
 
@@ -1874,8 +1874,8 @@ machine op_writes_vreg(
 public machine inst_escapes_slot_ptr(
     ins: PackedSlotInst,
     slot_ptrs: @[u32]
-) -> bool {
-    let uses_ptr: bool = op_reads_from_set(ins.op_count >= 1u8, ins.op0_vreg, ins.op0_access, slot_ptrs) || op_reads_from_set(
+) -> bool8 {
+    let uses_ptr: bool8 = op_reads_from_set(ins.op_count >= 1u8, ins.op0_vreg, ins.op0_access, slot_ptrs) || op_reads_from_set(
         ins.op_count >= 2u8,
         ins.op1_vreg,
         ins.op1_access,
@@ -1919,8 +1919,8 @@ public machine packed_dest_slot_or_regs_live_outside(
     slot_ptrs: @[u32],
     dst_reg: u32,
     dead_copy_regs: @[u32]
-) -> bool {
-    let bounds_ok: bool = packed_idx < copy_start && copy_start <= copy_end_exclusive && copy_end_exclusive <= insts.length;
+) -> bool8 {
+    let bounds_ok: bool8 = packed_idx < copy_start && copy_start <= copy_end_exclusive && copy_end_exclusive <= insts.length;
     match !bounds_ok || u32_slice_contains(slot_ptrs, dst_reg, 0u64) {
         true -> true,
         false ->
@@ -1945,7 +1945,7 @@ public machine packed_dest_slot_or_regs_live_outside(
         pos: u64,
         limit: u64,
         ptrs: @[u32]
-    ) -> bool
+    ) -> bool8
         requires pos <= limit && limit <= rows.length
         terminates by limit - pos {
         transition pos < limit {
@@ -1965,14 +1965,14 @@ public machine packed_dest_slot_or_regs_live_outside(
         slot_id: u32,
         ptrs: @[u32],
         dst: u32
-    ) -> bool
+    ) -> bool8
         requires pos <= limit && limit <= rows.length
         terminates by limit - pos {
         transition pos < limit {
             false -> false,
             true -> {
                 let ins: PackedSlotInst = rows[pos];
-                let bad: bool = (ins.has_local_slot && ins.local_slot == slot_id) || op_reads_from_set(ins.op_count >= 1u8, ins.op0_vreg, ins.op0_access, ptrs)
+                let bad: bool8 = (ins.has_local_slot && ins.local_slot == slot_id) || op_reads_from_set(ins.op_count >= 1u8, ins.op0_vreg, ins.op0_access, ptrs)
                     || op_reads_from_set(ins.op_count >= 2u8, ins.op1_vreg, ins.op1_access, ptrs) || op_reads_from_set(
                     ins.op_count >= 3u8,
                     ins.op2_vreg,
@@ -1997,7 +1997,7 @@ public machine packed_dest_slot_or_regs_live_outside(
         slot_id: u32,
         ptrs: @[u32],
         dead_regs: @[u32]
-    ) -> bool {
+    ) -> bool8 {
         (ins.has_local_slot && ins.local_slot == slot_id) || op_reads_from_set(ins.op_count >= 1u8, ins.op0_vreg, ins.op0_access, ptrs) || op_reads_from_set(
             ins.op_count >= 2u8,
             ins.op1_vreg,
@@ -2023,7 +2023,7 @@ public machine packed_dest_slot_or_regs_live_outside(
         slot_id: u32,
         ptrs: @[u32],
         dead_regs: @[u32]
-    ) -> bool
+    ) -> bool8
         requires pos <= limit && limit <= rows.length
         terminates by limit - pos {
         transition pos < limit {
@@ -2040,7 +2040,7 @@ public machine packed_dest_slot_or_regs_live_outside(
         vreg: u32,
         ptrs: @[u32],
         dead_regs: @[u32]
-    ) -> bool {
+    ) -> bool8 {
         u32_slice_contains(ptrs, vreg, 0u64) || u32_slice_contains(dead_regs, vreg, 0u64)
     }
 
@@ -2049,7 +2049,7 @@ public machine packed_dest_slot_or_regs_live_outside(
         slot_id: u32,
         ptrs: @[u32],
         dead_regs: @[u32]
-    ) -> bool {
+    ) -> bool8 {
         (ins.has_local_slot && ins.local_slot == slot_id) || (ins.op_count >= 1u8 && reg_in_either(ins.op0_vreg, ptrs, dead_regs)) || (ins.op_count >= 2u8
             && reg_in_either(ins.op1_vreg, ptrs, dead_regs)) || (ins.op_count >= 3u8 && reg_in_either(ins.op2_vreg, ptrs, dead_regs))
     }
@@ -2060,14 +2060,14 @@ public machine packed_dest_slot_or_regs_live_outside(
         slot_id: u32,
         ptrs: @[u32],
         dead_regs: @[u32]
-    ) -> bool
+    ) -> bool8
         requires pos <= bindings.length
         terminates by bindings.length - pos {
         transition pos < bindings.length {
             false -> false,
             true -> {
                 let b: PackedSuccBinding = bindings[pos];
-                let bad: bool = (b.has_local_slot && b.local_slot == slot_id) || (b.has_vreg && reg_in_either(b.vreg, ptrs, dead_regs));
+                let bad: bool8 = (b.has_local_slot && b.local_slot == slot_id) || (b.has_vreg && reg_in_either(b.vreg, ptrs, dead_regs));
                 match bad {
                     true -> true,
                     false -> scan_succ_bindings(bindings, pos + 1u64, slot_id, ptrs, dead_regs)
@@ -2105,7 +2105,7 @@ public data CopyQuadPrecheckSummary [copy] {
 public machine can_skip_external_store_coalescing(
     ext8_count: u64,
     ext4_count: u64
-) -> bool {
+) -> bool8 {
     ext8_count < 2u64 && ext4_count < 4u64
 }
 
@@ -2141,9 +2141,9 @@ public machine count_block_external_store_candidates(
 }
 
 public machine can_skip_16byte_vector_copy_coalescing(
-    has_vector_op: bool,
-    has_copy_quad_block: bool
-) -> bool {
+    has_vector_op: bool8,
+    has_copy_quad_block: bool8
+) -> bool8 {
     !has_vector_op || !has_copy_quad_block
 }
 

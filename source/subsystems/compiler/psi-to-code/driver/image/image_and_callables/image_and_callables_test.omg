@@ -13,7 +13,7 @@ public machine run_image_and_callables_test<const Test: NativeDriverImageAndCall
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -168,9 +168,9 @@ public machine test_private_body_demand_unbounded_48_occurrences()
     mutable rows: [|image_mod|::CallbackOccurrenceRow; 48];
     mutable refs: [|image_mod|::PrivateReferenceRow; 48];
     mutable occs_out: [|image_mod|::CallbackOccurrenceRow; 48];
-    mutable has_pl: [bool; 48];
+    mutable has_pl: [bool8; 48];
     mutable by_pl: [u64; 48];
-    mutable queued: [bool; 48];
+    mutable queued: [bool8; 48];
     mutable pending: [u64; 48];
     mutable occ_count: u64 = 0u64;
     mutable pend_count: u64 = 0u64;

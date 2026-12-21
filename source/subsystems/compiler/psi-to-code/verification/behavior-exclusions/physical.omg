@@ -12,7 +12,7 @@ public const PHYS_ERR_EXCLUDED_CLASS: u8 = 2u8;
 public data AuthorityClosureLeaf [copy] {
     subject_id: u64;
     mechanism_tag: u8;
-    classified: bool;
+    classified: bool8;
     exercised: |auth|::TerminalAuthorityDisposition;
 }
 

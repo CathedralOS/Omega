@@ -32,7 +32,7 @@ public const AARCH64_FORM_CANONICAL_WORD: u64 = 1u64;
 public const AARCH64_FORM_WIDENED_PAIR: u64 = 2u64;
 
 public data ExpectedFieldSpec [copy] {
-    valid: bool;
+    valid: bool8;
     field: u64;
     field_offset: u64;
     reference_offset: u64;
@@ -61,7 +61,7 @@ public data EncodedAlternativeRow [copy] {
 }
 
 public data DecodedAlternativeSummary [copy] {
-    decode_ok: bool;
+    decode_ok: bool8;
     bytes_hash: u64;
     byte_len: u64;
     footprint: AlternativeFootprint;
@@ -69,29 +69,29 @@ public data DecodedAlternativeSummary [copy] {
 
 public machine is_supported_x86_control_kind(
     kind: u64
-) -> bool {
+) -> bool8 {
     (kind >= KIND_JUMP && kind <= KIND_COND_ZERO) || (kind >= KIND_COND_U64_LT && kind <= KIND_COND_U64_GT)
 }
 
 public machine is_supported_aarch64_control_kind(
     kind: u64
-) -> bool {
+) -> bool8 {
     kind >= KIND_JUMP && kind <= KIND_COND_U64_GT
 }
 
 public machine check_alternative_presence(
     architecture: u64,
     kind: u64,
-    has_widened: bool,
-    has_shortened: bool
-) -> bool {
-    let supported: bool = (architecture == ARCH_X86_64 && is_supported_x86_control_kind(kind)) || (architecture == ARCH_AARCH64 && is_supported_aarch64_control_kind(kind));
+    has_widened: bool8,
+    has_shortened: bool8
+) -> bool8 {
+    let supported: bool8 = (architecture == ARCH_X86_64 && is_supported_x86_control_kind(kind)) || (architecture == ARCH_AARCH64 && is_supported_aarch64_control_kind(kind));
     match supported {
         false -> false,
         true -> {
-            let is_jump: bool = kind == KIND_JUMP;
-            let expect_widened: bool = architecture == ARCH_AARCH64 && !is_jump;
-            let expect_shortened: bool = architecture == ARCH_X86_64 && !is_jump;
+            let is_jump: bool8 = kind == KIND_JUMP;
+            let expect_widened: bool8 = architecture == ARCH_AARCH64 && !is_jump;
+            let expect_shortened: bool8 = architecture == ARCH_X86_64 && !is_jump;
             has_widened == expect_widened && has_shortened == expect_shortened
         }
     }
@@ -130,7 +130,7 @@ public machine expected_field_spec(
     machine_operand_count: u64
 ) -> ExpectedFieldSpec {
     let variant: u64 = expected_form_key_variant(base_variant, kind, form);
-    let is_jump: bool = kind == KIND_JUMP;
+    let is_jump: bool8 = kind == KIND_JUMP;
     match architecture {
         1u64 ->
             match is_supported_x86_control_kind(kind) {
@@ -185,7 +185,7 @@ public machine expected_field_spec(
                                 aarch64_displacement_offset: 0u64
                             },
                         false -> {
-                            let needs_single_op: bool = kind == KIND_BRANCH_IF_NONZERO_I64 || kind == KIND_BRANCH_IF_ZERO_I64;
+                            let needs_single_op: bool8 = kind == KIND_BRANCH_IF_NONZERO_I64 || kind == KIND_BRANCH_IF_ZERO_I64;
                             match needs_single_op && machine_operand_count != 1u64 {
                                 true -> invalid_field_spec(variant),
                                 false ->
@@ -238,7 +238,7 @@ public machine validate_alternative_row(
             match decoded.decode_ok {
                 false -> ERR_DECODE_FAILED,
                 true -> {
-                    let matched: bool = row.alternative_family == machine_family && row.alternative_variant == spec.variant_override && row.bytes_hash == decoded.bytes_hash
+                    let matched: bool8 = row.alternative_family == machine_family && row.alternative_variant == spec.variant_override && row.bytes_hash == decoded.bytes_hash
                         && row.byte_len == decoded.byte_len && row.field == spec.field && row.field_offset == spec.field_offset && row.reference_offset == spec.reference_offset
                         && row.footprint.register_reads_hash == decoded.footprint.register_reads_hash && row.footprint.register_writes_hash == decoded.footprint.register_writes_hash
                         && row.footprint.implicit_defs_hash == decoded.footprint.implicit_defs_hash && row.footprint.implicit_clobbers_hash == decoded.footprint.implicit_clobbers_hash

@@ -21,7 +21,7 @@ public data PackedFieldLayout [copy] {
 }
 
 public data OptU64 [copy] {
-    some: bool;
+    some: bool8;
     value: u64;
 }
 
@@ -35,7 +35,7 @@ public data ConventionalSumLayoutHeader [copy] {
     payload_byte_offset: u32;
     error: u8;
     discriminant: u8;
-    has_case_tag_values: bool;
+    has_case_tag_values: bool8;
 }
 
 machine fail_sum(
@@ -69,9 +69,9 @@ machine map_geom_error(
 
 public machine has_ordinal_case_tags(
     case_count: u64,
-    has_case_tag_values: bool,
+    has_case_tag_values: bool8,
     case_tag_values: @[u64]
-) -> bool {
+) -> bool8 {
     transition !has_case_tag_values {
         true -> true,
         _ -> {
@@ -85,7 +85,7 @@ public machine has_ordinal_case_tags(
     machine walk(
         tags: @[u64],
         tag_index: u64
-    ) -> bool
+    ) -> bool8
         requires tag_index <= tags.length
         terminates by tags.length - tag_index {
         transition tag_index < tags.length {
@@ -102,7 +102,7 @@ public machine has_ordinal_case_tags(
 
 public machine case_selector(
     case_count: u64,
-    has_case_tag_values: bool,
+    has_case_tag_values: bool8,
     case_tag_values: @[u64],
     ordinal: u64
 ) -> OptU64 {

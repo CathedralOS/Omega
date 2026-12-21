@@ -29,9 +29,9 @@ public const PRED_U64_GREATER_THAN: u8 = 9u8;
 public data SelectedLayoutRules [copy] {
     status: u8;
     error_opt: u16;
-    relax_conditional_branches: bool;
-    thread_direct_branches: bool;
-    elide_fallthrough_jumps: bool;
+    relax_conditional_branches: bool8;
+    thread_direct_branches: bool8;
+    elide_fallthrough_jumps: bool8;
 }
 
 machine select_layout_rules_loop(
@@ -39,9 +39,9 @@ machine select_layout_rules_loop(
     len: u64,
     idx: u64,
     arch: u8,
-    relax: bool,
-    thread: bool,
-    elide: bool
+    relax: bool8,
+    thread: bool8,
+    elide: bool8
 ) -> SelectedLayoutRules
     requires idx <= opts.length
     terminates by opts.length - idx {
@@ -56,7 +56,7 @@ machine select_layout_rules_loop(
             },
         false -> {
             let opt: u16 = opts[idx];
-            let known: bool = opt == OPT_X86_THREAD_DIRECT_BRANCHES || opt == OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8 || opt == OPT_X86_ELIDE_FALLTHROUGH_JUMPS;
+            let known: bool8 = opt == OPT_X86_THREAD_DIRECT_BRANCHES || opt == OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8 || opt == OPT_X86_ELIDE_FALLTHROUGH_JUMPS;
             transition (!known) {
                 true ->
                     SelectedLayoutRules {

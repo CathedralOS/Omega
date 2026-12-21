@@ -12,7 +12,7 @@ const A64_MOV_ZERO: u32 = 0xd280_0000u32;
 const A64_CALLER_SAVED_X0_X17: u32 = 0x0003_ffffu32;
 
 public data A64CopyPair [copy] {
-    matched: bool;
+    matched: bool8;
     destination: u8;
     source: u8;
 }
@@ -21,7 +21,7 @@ public data A64CopyPair [copy] {
 // Returns the bitmask of AArch64 X0..X17 registers that the callee ABI permits
 // clobbering and that carry neither return locations nor parameter inputs.
 public machine disposable_scratch_mask(
-    is_aapcs64: bool,
+    is_aapcs64: bool8,
     ordinary_clobber_x_mask: u32,
     result_x_mask: u32,
     parameter_x_mask: u32
@@ -73,7 +73,7 @@ public machine encode_tail_copy(
 }
 
 data CollectResult [copy] {
-    ok: bool;
+    ok: bool8;
     pending: u32;
     original_length: u64;
 }
@@ -112,7 +112,7 @@ machine lowest_set_bit_u32(
 public machine reschedule_tail_copies(
     words: @mutable [u32],
     scratch_mask: u32
-) -> bool {
+) -> bool8 {
     mutable origin: [u8; 32] = [
         0u8,
         1u8,

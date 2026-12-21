@@ -32,7 +32,7 @@ public data BitSetBuilder {
 }
 
 public data WordAndRank [copy] {
-    present: bool;
+    present: bool8;
     word_index: u64;
     rank: u64;
 }
@@ -40,11 +40,11 @@ public data WordAndRank [copy] {
 public data RegisterSpan [copy] {
     first: u64;
     last: u64;
-    has_interior: bool;
+    has_interior: bool8;
 }
 
 public data OptionalU64 [copy] {
-    present: bool;
+    present: bool8;
     value: u64;
 }
 
@@ -127,7 +127,7 @@ public machine sparse_bitset_set_slice(
     header: @mutable SparseBitSetHeader,
     words: @mutable [SparseWord],
     id: u32
-) -> bool {
+) -> bool8 {
     let word: u32 = id >> 6u32;
     let shift: u64 = (id & 63u32) as u64;
     let mask: u64 = 1u64 << shift;
@@ -192,9 +192,9 @@ public machine sparse_bitset_set_slice(
 public machine sparse_bitset_set(
     s: @mutable SparseBitSet,
     id: u32
-) -> bool {
+) -> bool8 {
     mutable header: SparseBitSetHeader = SparseBitSetHeader { len: s.len };
-    let ok: bool = sparse_bitset_set_slice(@mutable header, @mutable s.words[..], id);
+    let ok: bool8 = sparse_bitset_set_slice(@mutable header, @mutable s.words[..], id);
     s.len = header.len;
     ok
 }
@@ -249,7 +249,7 @@ public machine sparse_bitset_test_slice(
     words: @[SparseWord],
     len: u64,
     id: u32
-) -> bool {
+) -> bool8 {
     let word: u32 = id >> 6u32;
     let found: OptionalU64 = sparse_bitset_find_word_slice(words, len, word);
     match found.present && found.value < len && len <= words.length {
@@ -264,7 +264,7 @@ public machine sparse_bitset_test_slice(
 public machine sparse_bitset_test(
     s: @SparseBitSet,
     id: u32
-) -> bool {
+) -> bool8 {
     sparse_bitset_test_slice(@s.words[..], s.len, id)
 }
 
@@ -336,7 +336,7 @@ public machine bitset_builder_set_slice(
     dense: @mutable [u64],
     overflow: @mutable [SparseWord],
     id: u32
-) -> bool {
+) -> bool8 {
     let word: u64 = (id >> 6u32) as u64;
     match word < dense.length {
         true -> {
@@ -359,7 +359,7 @@ public machine bitset_builder_set_slice(
         },
         _ -> {
             mutable ov_hdr: SparseBitSetHeader = SparseBitSetHeader { len: header.overflow_len };
-            let ok: bool = sparse_bitset_set_slice(@mutable ov_hdr, overflow, id);
+            let ok: bool8 = sparse_bitset_set_slice(@mutable ov_hdr, overflow, id);
             header.overflow_len = ov_hdr.len;
             ok
         }
@@ -369,9 +369,9 @@ public machine bitset_builder_set_slice(
 public machine bitset_builder_set(
     b: @mutable BitSetBuilder,
     id: u32
-) -> bool {
+) -> bool8 {
     mutable header: BitSetBuilderHeader = BitSetBuilderHeader { dense_len: b.dense_len, overflow_len: b.overflow.len };
-    let ok: bool = bitset_builder_set_slice(@mutable header, @mutable b.dense[..], @mutable b.overflow.words[..], id);
+    let ok: bool8 = bitset_builder_set_slice(@mutable header, @mutable b.dense[..], @mutable b.overflow.words[..], id);
     b.dense_len = header.dense_len;
     b.overflow.len = header.overflow_len;
     ok
@@ -386,14 +386,14 @@ public machine bitset_builder_finish_slice(
     overflow: @[SparseWord],
     out_header: @mutable SparseBitSetHeader,
     out_words: @mutable [SparseWord]
-) -> bool {
+) -> bool8 {
     out_header.len = 0u64;
     let dlen: u64 = header.dense_len;
     let olen: u64 = header.overflow_len;
     match dlen > dense.length || dlen > 4294967296u64 || olen > overflow.length {
         true -> false,
         _ -> {
-            let dense_ok: bool = emit_dense(dense, 0u64, dlen, out_header, out_words);
+            let dense_ok: bool8 = emit_dense(dense, 0u64, dlen, out_header, out_words);
             match dense_ok {
                 true -> emit_overflow(overflow, 0u64, olen, out_header, out_words),
                 _ -> false
@@ -407,7 +407,7 @@ public machine bitset_builder_finish_slice(
         dlen: u64,
         out_header: @mutable SparseBitSetHeader,
         out_words: @mutable [SparseWord]
-    ) -> bool
+    ) -> bool8
         requires i <= dlen && dlen <= dense.length && dlen <= 4294967296u64
         terminates by dlen - i {
         transition i < dlen {
@@ -438,7 +438,7 @@ public machine bitset_builder_finish_slice(
         olen: u64,
         out_header: @mutable SparseBitSetHeader,
         out_words: @mutable [SparseWord]
-    ) -> bool
+    ) -> bool8
         requires i <= olen && olen <= overflow.length
         terminates by olen - i {
         transition i < olen {
@@ -464,7 +464,7 @@ public machine bitset_builder_finish(
 ) {
     let header: BitSetBuilderHeader = BitSetBuilderHeader { dense_len: b.dense_len, overflow_len: b.overflow.len };
     mutable out_header: SparseBitSetHeader = SparseBitSetHeader { len: 0u64 };
-    let _ok: bool = bitset_builder_finish_slice(header, @b.dense[..], @b.overflow.words[..], @mutable out_header, @mutable out.words[..]);
+    let _ok: bool8 = bitset_builder_finish_slice(header, @b.dense[..], @b.overflow.words[..], @mutable out_header, @mutable out.words[..]);
     out.len = out_header.len;
 }
 

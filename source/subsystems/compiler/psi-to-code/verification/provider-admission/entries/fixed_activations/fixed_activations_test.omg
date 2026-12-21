@@ -15,7 +15,7 @@ public machine run_fixed_activations_test<const Test: FixedActivationsTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -595,7 +595,7 @@ machine init_csr_types_24(
     terminates by 24u64 - i {
     transition i < 24u64 {
         true -> {
-            let is_sum: bool = i == 23u64;
+            let is_sum: bool8 = i == 23u64;
             types[i] = |fa|::CsrStructuralType {
                 type_id: 1000u64 + i,
                 shape_bytes: 64u64,

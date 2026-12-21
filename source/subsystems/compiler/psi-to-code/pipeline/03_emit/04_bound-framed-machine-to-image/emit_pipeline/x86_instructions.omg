@@ -23,7 +23,7 @@ use {backend_target}/target_profile.omg as targets;
 machine emit_linux_syscall(
     text_store: @mutable [u8],
     number: u32,
-    process_exit: bool,
+    process_exit: bool8,
     count: u64,
     start: u64,
     workspace: @mutable |pipeline|::EmitScratch
@@ -55,7 +55,7 @@ machine encode_x86_64_instruction(
     imports: @|publication|::ExternalImportTable,
     layout: |bound_ir|::ScalarCallLayout,
     text_store: @mutable [u8],
-    flags_dead: bool,
+    flags_dead: bool8,
     inst: |bound_ir|::BoundInstructionEntry,
     site: u64,
     cursor: |text|::EncodeCursor,
@@ -195,7 +195,7 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let allow_xor_zero: bool = |selections|::opt_selections_contains(
+                    let allow_xor_zero: bool8 = |selections|::opt_selections_contains(
                         workspace.selections,
                         |catalog|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION
                     );
@@ -287,7 +287,7 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let is_arith: bool = op == |machine_forms|::OP_ADD_RR || op == |machine_forms|::OP_SUB_RR || op == |machine_forms|::OP_MUL_RR;
+                    let is_arith: bool8 = op == |machine_forms|::OP_ADD_RR || op == |machine_forms|::OP_SUB_RR || op == |machine_forms|::OP_MUL_RR;
                     match is_arith && inst.auxiliary_kind != |machine_forms|::ARITH_WRAPPING {
                         true ->
                             |text|::EncodeCursor {
@@ -297,8 +297,8 @@ machine encode_x86_64_instruction(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            let is_self_zero: bool = lhs == rhs && !inst.writes_flags && (op == |machine_forms|::OP_XOR_RR || op == |machine_forms|::OP_SUB_RR);
-                            let is_self_copy: bool = lhs == rhs && !inst.writes_flags && (op == |machine_forms|::OP_AND_RR || op == |machine_forms|::OP_OR_RR);
+                            let is_self_zero: bool8 = lhs == rhs && !inst.writes_flags && (op == |machine_forms|::OP_XOR_RR || op == |machine_forms|::OP_SUB_RR);
+                            let is_self_copy: bool8 = lhs == rhs && !inst.writes_flags && (op == |machine_forms|::OP_AND_RR || op == |machine_forms|::OP_OR_RR);
                             match {
                                 is_self_zero -> {
                                     let next_len: u64 = |x86_bytes|::append_x86_mov_imm64(text_store, flags_dead, dst, 0u64, cursor.text_len, workspace);
@@ -450,9 +450,9 @@ machine encode_x86_64_instruction(
                     },
                 false -> {
                     let imm_val: u64 = inst.immediate_value;
-                    let is_lea_mul: bool = !inst.writes_flags && lhs != 4u8 && (imm_val == 2u64 || imm_val == 3u64 || imm_val == 5u64 || imm_val == 9u64);
-                    let fits_imm8: bool = imm_val <= 127u64 || imm_val >= 18446744073709551488u64;
-                    let fits_imm32: bool = imm_val <= 2147483647u64 || imm_val >= 18446744071562067968u64;
+                    let is_lea_mul: bool8 = !inst.writes_flags && lhs != 4u8 && (imm_val == 2u64 || imm_val == 3u64 || imm_val == 5u64 || imm_val == 9u64);
+                    let fits_imm8: bool8 = imm_val <= 127u64 || imm_val >= 18446744073709551488u64;
+                    let fits_imm32: bool8 = imm_val <= 2147483647u64 || imm_val >= 18446744071562067968u64;
                     let rex: u8 = 72u8 | (
                         match dst >= 8u8 {
                             true -> 4u8,
@@ -622,9 +622,9 @@ machine encode_x86_64_instruction(
             }
         },
         op == |machine_forms|::OP_BIT_OP -> {
-            let valid_aux: bool = inst.auxiliary_kind == |machine_forms|::BIT_OP_LEADING_ZEROS || inst.auxiliary_kind == |machine_forms|::BIT_OP_TRAILING_ZEROS
+            let valid_aux: bool8 = inst.auxiliary_kind == |machine_forms|::BIT_OP_LEADING_ZEROS || inst.auxiliary_kind == |machine_forms|::BIT_OP_TRAILING_ZEROS
                 || inst.auxiliary_kind == |machine_forms|::BIT_OP_SWAP_BYTES;
-            let valid_width: bool = inst.shift_amount == 8u8 || inst.shift_amount == 16u8 || inst.shift_amount == 32u8 || inst.shift_amount == 64u8;
+            let valid_width: bool8 = inst.shift_amount == 8u8 || inst.shift_amount == 16u8 || inst.shift_amount == 32u8 || inst.shift_amount == 64u8;
             transition {
                 dst >= 16u8 || lhs >= 16u8 ->
                     |text|::EncodeCursor {
@@ -726,7 +726,7 @@ machine encode_x86_64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let use_lea_double: bool = op == |machine_forms|::OP_SHL_RI && inst.shift_amount == 1u8 && dst != lhs && (lhs & 7u8) != 4u8
+                    let use_lea_double: bool8 = op == |machine_forms|::OP_SHL_RI && inst.shift_amount == 1u8 && dst != lhs && (lhs & 7u8) != 4u8
                         && (lhs & 7u8) != 5u8;
                     let next_len: u64 = match {
                         inst.shift_amount == 0u8 -> |x86_bytes|::append_x86_copy_i64(text_store, dst, lhs, cursor.text_len, workspace),
@@ -1069,8 +1069,8 @@ machine encode_x86_64_instruction(
                     },
                 false -> {
                     let imm_val: u64 = inst.immediate_value;
-                    let fits_imm8: bool = imm_val <= 127u64 || imm_val >= 18446744073709551488u64;
-                    let fits_imm32: bool = imm_val <= 2147483647u64 || imm_val >= 18446744071562067968u64;
+                    let fits_imm8: bool8 = imm_val <= 127u64 || imm_val >= 18446744073709551488u64;
+                    let fits_imm32: bool8 = imm_val <= 2147483647u64 || imm_val >= 18446744071562067968u64;
                     let next_len: u64 = match {
                         imm_val == 0u64 -> {
                             // `TEST lhs, lhs` (3 bytes: REX.W 0x85 /r) sets CF=0, OF=0, SF, ZF, PF identically to `CMP lhs, 0`.
@@ -1176,16 +1176,16 @@ machine encode_x86_64_instruction(
                     },
                 false -> {
                     let imm_val: u64 = inst.immediate_value;
-                    let is_add_sub: bool = op == |machine_forms|::OP_ADD_RI || op == |machine_forms|::OP_SUB_RI;
-                    let is_zero_identity: bool = imm_val == 0u64 && (is_add_sub || op == |machine_forms|::OP_OR_RI || op == |machine_forms|::OP_XOR_RI);
+                    let is_add_sub: bool8 = op == |machine_forms|::OP_ADD_RI || op == |machine_forms|::OP_SUB_RI;
+                    let is_zero_identity: bool8 = imm_val == 0u64 && (is_add_sub || op == |machine_forms|::OP_OR_RI || op == |machine_forms|::OP_XOR_RI);
                     let signed_offset: u64 = match op == |machine_forms|::OP_SUB_RI {
                         true -> 0u64 -% imm_val,
                         false -> imm_val
                     };
                     let neg_signed_offset: u64 = 0u64 -% signed_offset;
-                    let lea_pos: bool = signed_offset <= 2147483647u64;
-                    let lea_neg: bool = !lea_pos && neg_signed_offset <= 2147483647u64;
-                    let is_and_mask_op: bool = (op == |machine_forms|::OP_AND_RI || op == |machine_forms|::OP_AND_MASK) && !inst.writes_flags;
+                    let lea_pos: bool8 = signed_offset <= 2147483647u64;
+                    let lea_neg: bool8 = !lea_pos && neg_signed_offset <= 2147483647u64;
+                    let is_and_mask_op: bool8 = (op == |machine_forms|::OP_AND_RI || op == |machine_forms|::OP_AND_MASK) && !inst.writes_flags;
                     let next_len: u64 = match {
                         is_zero_identity || (is_and_mask_op && imm_val == 18446744073709551615u64) ->
                             |x86_bytes|::append_x86_copy_i64(text_store, dst, lhs, cursor.text_len, workspace),
@@ -1299,10 +1299,10 @@ machine encode_x86_64_instruction(
                             |x86_bytes|::append_x86_lea_disp(text_store, dst, lhs, neg_signed_offset, true, cursor.text_len, workspace),
                         _ -> {
                             let after_copy: u64 = |x86_bytes|::append_x86_copy_i64(text_store, dst, lhs, cursor.text_len, workspace);
-                            let is_bitwise_not: bool = op == |machine_forms|::OP_XOR_RI && imm_val == 18446744073709551615u64;
-                            let is_inc: bool = is_add_sub && ((op == |machine_forms|::OP_ADD_RI && imm_val == 1u64) || (op == |machine_forms|::OP_SUB_RI
+                            let is_bitwise_not: bool8 = op == |machine_forms|::OP_XOR_RI && imm_val == 18446744073709551615u64;
+                            let is_inc: bool8 = is_add_sub && ((op == |machine_forms|::OP_ADD_RI && imm_val == 1u64) || (op == |machine_forms|::OP_SUB_RI
                                 && imm_val == 18446744073709551615u64));
-                            let is_dec: bool = is_add_sub && ((op == |machine_forms|::OP_SUB_RI && imm_val == 1u64) || (op == |machine_forms|::OP_ADD_RI
+                            let is_dec: bool8 = is_add_sub && ((op == |machine_forms|::OP_SUB_RI && imm_val == 1u64) || (op == |machine_forms|::OP_ADD_RI
                                 && imm_val == 18446744073709551615u64));
                             let ext: u8 = match op {
                                 |machine_forms|::OP_ADD_RI -> 0u8,
@@ -1312,8 +1312,8 @@ machine encode_x86_64_instruction(
                                 |machine_forms|::OP_OR_RI -> 1u8,
                                 _ -> 6u8
                             };
-                            let fits_imm8: bool = imm_val <= 127u64 || imm_val >= 18446744073709551488u64;
-                            let fits_imm32: bool = imm_val <= 2147483647u64 || imm_val >= 18446744071562067968u64;
+                            let fits_imm8: bool8 = imm_val <= 127u64 || imm_val >= 18446744073709551488u64;
+                            let fits_imm32: bool8 = imm_val <= 2147483647u64 || imm_val >= 18446744071562067968u64;
                             match after_copy > |text|::REL32_SPAN {
                                 true -> after_copy,
                                 false ->
@@ -1644,7 +1644,7 @@ machine encode_x86_64_instruction(
             let call_site_offset: u64 = cursor.text_len;
             let iat_slot: u64 = workspace.slot_call_count;
             let import_idx: u64 = inst.call_target_id;
-            let linux: bool = import_idx < imports.entries.length && imports.entries[import_idx].is_linux_syscall;
+            let linux: bool8 = import_idx < imports.entries.length && imports.entries[import_idx].is_linux_syscall;
             transition import_idx >= imports.count || import_idx >= imports.entries.length || (!linux && iat_slot >= workspace.slot_calls.length) {
                 true -> |text|::EncodeCursor {
                         status: |pipeline|::EMIT_REFUSAL_CODE_ENCODING,
@@ -1722,7 +1722,7 @@ machine encode_x86_64_instruction(
                 slots > |bound_ir|::MAX_PARAMETERS || layout.shadow_bytes > 32 -> |text|::INVALID_OFFSET,
                 _ -> |frames|::emit_x86_adjust_rsp(text_store, true, slots * 8 + (layout.shadow_bytes as u64), returned)
             };
-            let recorded: bool = after_call <= |text|::REL32_SPAN && |patches|::record_call_patch(
+            let recorded: bool8 = after_call <= |text|::REL32_SPAN && |patches|::record_call_patch(
                 workspace,
                 call_patch_offsets,
                 call_target_machines,

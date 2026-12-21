@@ -15,7 +15,7 @@ public machine run_structural_records_arrays_and_runs_test<const Test: Structura
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -253,7 +253,7 @@ machine scalar_field(
     offset: u32,
     bytes: u32,
     reg: u32,
-    is_gpr: bool
+    is_gpr: bool8
 ) -> |ral|::RaFieldSpec {
     |ral|::RaFieldSpec {
         kind: |ral|::RaFieldValueKind::Scalar,
@@ -713,7 +713,7 @@ machine init_40_array_elements(
 
 machine is_zero_bytes_kind(
     kind: |ral|::RaInstKind
-) -> bool {
+) -> bool8 {
     match kind {
         |ral|::RaInstKind::ZeroBytes -> true,
         _ -> false
@@ -724,7 +724,7 @@ machine has_zero_bytes_inst(
     insts: @[|ral|::RaInst],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= insts.length && idx <= len
     terminates by len - idx {
     match idx >= len {

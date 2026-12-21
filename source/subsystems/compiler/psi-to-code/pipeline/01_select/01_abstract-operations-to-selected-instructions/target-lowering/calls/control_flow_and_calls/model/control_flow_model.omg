@@ -77,7 +77,7 @@ public data CfgAdjacency [copy] {
 machine check_strictly_sorted_blocks_loop(
     blocks: @[BlockTermSpec],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <=
     blocks.length
     terminates by
@@ -253,7 +253,7 @@ machine build_csr_outgoing_pass_loop(
                 true -> pos,
                 false -> found_entry
             };
-            let expected_ok: bool = match b.term_kind {
+            let expected_ok: bool8 = match b.term_kind {
                 0u8 -> b.target_count == 0u64,
                 1u8 -> b.target_count == 1u64,
                 2u8 -> b.target_count == 2u64,
@@ -305,7 +305,7 @@ machine build_csr_in_prefix_sums_loop(
     edge_cap: u64,
     idx: u64,
     running: u64
-) -> bool
+) -> bool8
     requires block_count < in_offsets.length && block_count <= in_cursors.length && idx <= block_count && running <= edge_cap
     terminates by block_count - idx {
     transition idx < block_count {
@@ -335,7 +335,7 @@ machine scatter_block_incoming_csr_loop(
     end: u64,
     in_cursors: @mutable [u64],
     incoming: @mutable [u64]
-) -> bool
+) -> bool8
     requires cur <= end && end <= outgoing.length && block_count <= in_cursors.length
     terminates by end - cur {
     transition cur < end {
@@ -367,7 +367,7 @@ machine scatter_all_incoming_csr_loop(
     src_pos: u64,
     in_cursors: @mutable [u64],
     incoming: @mutable [u64]
-) -> bool
+) -> bool8
     requires block_count < out_offsets.length && block_count <= in_cursors.length && src_pos <= block_count
     terminates by block_count - src_pos {
     transition src_pos < block_count {
@@ -475,7 +475,7 @@ public machine build_cfg_adjacency(
 public data BlockParamSpec [copy] {
     place: u64;
     access: u8;
-    is_address_join: bool;
+    is_address_join: bool8;
 }
 
 public data ClassifiedBlockParams [copy] {
@@ -490,7 +490,7 @@ machine contains_u64_loop(
     count: u64,
     needle: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= arr.length
     requires idx <= count
     terminates by count - idx {
@@ -589,7 +589,7 @@ public machine classify_block_structural_params(
 machine is_strictly_sorted_u64_loop(
     arr: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= arr.length
     terminates by arr.length - idx {
     transition idx < arr.length {
@@ -612,7 +612,7 @@ machine slices_eq_u64_loop(
     a: @[u64],
     b: @[u64],
     remaining: u64
-) -> bool
+) -> bool8
     requires remaining <= a.length
     requires remaining <= b.length
     terminates by remaining {
@@ -633,7 +633,7 @@ machine u64_is_non_decreasing_loop(
     arr: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= arr.length && idx > 0u64 && idx <= count
     terminates by count - idx {
     match idx < count {
@@ -792,7 +792,7 @@ public machine result_qualifications_match(
     actual: @[u64],
     exp_buf: @mutable [u64],
     act_buf: @mutable [u64]
-) -> bool {
+) -> bool8 {
     let callee_count: u64 = callee_quals.length;
     let minted_count: u64 = minted.length;
     let actual_count: u64 = actual.length;
@@ -857,7 +857,7 @@ machine dynamic_access_scan_loop(
 
 // Mirrors `calls.rs::lower_call` dynamic callable access-view guard with empty fast path.
 public machine validate_dynamic_access_call(
-    is_direct_machine: bool,
+    is_direct_machine: bool8,
     formal_types: @[u64],
     access_carriers: @[u64]
 ) -> u8 {
@@ -868,17 +868,17 @@ public machine validate_dynamic_access_call(
 }
 
 public data CleanupCallSpec [copy] {
-    has_nominal_cleanup: bool;
-    cleanup_machine_matches: bool;
-    declaration_identity_matches: bool;
+    has_nominal_cleanup: bool8;
+    cleanup_machine_matches: bool8;
+    declaration_identity_matches: bool8;
     subject_access: u8;
-    callee_result_is_unit: bool;
+    callee_result_is_unit: bool8;
     callee_scalar_params: u64;
     callee_struct_params: u64;
     param_position: u64;
-    param_type_matches: bool;
+    param_type_matches: bool8;
     param_access: u8;
-    param_mult_matches: bool;
+    param_mult_matches: bool8;
     sig_scalar_params: u64;
     sig_struct_params: u64;
 }
@@ -914,14 +914,14 @@ public machine check_call_signature_plan_arity(
 public data OwnedArgSpec [copy] {
     decl_access: u8;
     arg_access: u8;
-    dest_shape_matches: bool;
+    dest_shape_matches: bool8;
     expected_byte_size: u64;
-    path_empty: bool;
+    path_empty: bool8;
     source_kind: u8;
     source_access: u8;
-    source_type_matches: bool;
-    source_layout_matches: bool;
-    source_mult_matches: bool;
+    source_type_matches: bool8;
+    source_layout_matches: bool8;
+    source_mult_matches: bool8;
     decl_multiplicity: u8;
 }
 
@@ -978,17 +978,17 @@ public machine validate_owned_argument(
 
 public data AccessLifecycleSpec [copy] {
     op_kind: u8;
-    settlement_matches: bool;
+    settlement_matches: bool8;
     scalar_arg_count: u64;
-    has_profile: bool;
+    has_profile: bool8;
     storage_carrier: u64;
     owner_carrier: u64;
     schema_type: u64;
     profile_type: u64;
     arg_types: [u64; 4];
     arg_count: u64;
-    result_is_structural: bool;
-    result_home_fresh: bool;
+    result_is_structural: bool8;
+    result_home_fresh: bool8;
 }
 
 public machine validate_access_lifecycle(
@@ -1051,7 +1051,7 @@ public machine validate_access_lifecycle(
 // ---------------------------------------------------------------------------
 
 machine zero_bool_slice_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     limit: u64,
     idx: u64
 )
@@ -1068,11 +1068,11 @@ machine zero_bool_slice_loop(
 
 machine preds_all_seen_csr_loop(
     incoming: @[u64],
-    seen: @[bool],
+    seen: @[bool8],
     block_count: u64,
     cur: u64,
     end: u64
-) -> bool
+) -> bool8
     requires cur <= end && end <= incoming.length && block_count <= seen.length
     terminates by end - cur {
     transition cur < end {
@@ -1092,10 +1092,10 @@ machine verify_schedule_single_pass_csr_loop(
     in_offsets: @[u64],
     incoming: @[u64],
     schedule_order: @[u64],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     block_count: u64,
     step_index: u64
-) -> bool
+) -> bool8
     requires block_count < in_offsets.length && block_count <= schedule_order.length && block_count <= seen.length && step_index <= block_count
     terminates by block_count - step_index {
     transition step_index < block_count {
@@ -1145,8 +1145,8 @@ public machine schedule_is_single_pass_topological(
     incoming: @[u64],
     schedule_order: @[u64],
     block_count: u64,
-    seen_scratch: @mutable [bool]
-) -> bool {
+    seen_scratch: @mutable [bool8]
+) -> bool8 {
     transition block_count > 0u64 && entry_position < block_count && block_count < in_offsets.length && schedule_order.length == block_count && block_count <= seen_scratch.length
             && in_offsets[0] == 0 && in_offsets[entry_position] == in_offsets[entry_position + 1u64] {
         false -> false,
@@ -1158,12 +1158,12 @@ public machine schedule_is_single_pass_topological(
 }
 
 public machine should_relower_block_after_arrival(
-    is_entry_block: bool,
-    already_lowered: bool,
-    references_unchanged: bool,
-    borrowed_unchanged: bool,
-    drained_unchanged: bool
-) -> bool {
+    is_entry_block: bool8,
+    already_lowered: bool8,
+    references_unchanged: bool8,
+    borrowed_unchanged: bool8,
+    drained_unchanged: bool8
+) -> bool8 {
     match is_entry_block {
         true -> !already_lowered,
         false -> !(already_lowered && references_unchanged && borrowed_unchanged && drained_unchanged)
@@ -1196,8 +1196,8 @@ public machine compute_dom_euler_tour(
     tin_out: @mutable [u32],
     tout_out: @mutable [u32],
     stack_blocks: @mutable [u32],
-    stack_exiting: @mutable [bool]
-) -> bool {
+    stack_exiting: @mutable [bool8]
+) -> bool8 {
     let double_blocks: u64 = match block_count <= 2147483647u64 {
         true -> block_count + block_count,
         false -> 0u64
@@ -1238,7 +1238,7 @@ public machine compute_dom_euler_tour(
         block_count: u64,
         tin_out: @[u32],
         stack_blocks: @mutable [u32],
-        stack_exiting: @mutable [bool],
+        stack_exiting: @mutable [bool8],
         sp: u64
     ) -> u64
         requires start <= cur && cur <= child_targets.length
@@ -1270,11 +1270,11 @@ public machine compute_dom_euler_tour(
         tin_out: @mutable [u32],
         tout_out: @mutable [u32],
         stack_blocks: @mutable [u32],
-        stack_exiting: @mutable [bool],
+        stack_exiting: @mutable [bool8],
         sp: u64,
         timer: u32,
         budget: u64
-    ) -> bool
+    ) -> bool8
         requires block_count < 2147483647u64 && block_count < child_offsets.length
         requires block_count <= tin_out.length && block_count <= tout_out.length
         requires sp <= stack_blocks.length && sp <= stack_exiting.length
@@ -1289,7 +1289,7 @@ public machine compute_dom_euler_tour(
                         let top: u64 = sp - 1u64;
                         let blk_u32: u32 = stack_blocks[top];
                         let blk: u64 = blk_u32 as u64;
-                        let exiting: bool = stack_exiting[top];
+                        let exiting: bool8 = stack_exiting[top];
                         transition blk < block_count {
                             false -> false,
                             true -> {
@@ -1367,7 +1367,7 @@ public machine compute_dom_euler_tour(
 public machine dom_euler_is_reachable(
     tin: @[u32],
     block: u64
-) -> bool {
+) -> bool8 {
     transition block < tin.length {
         true -> tin[block] != DOM_NO_TIME,
         false -> false
@@ -1379,7 +1379,7 @@ public machine dom_euler_dominates(
     tout: @[u32],
     dominator: u64,
     target: u64
-) -> bool {
+) -> bool8 {
     transition dominator < tin.length && dominator < tout.length && target < tin.length && target < tout.length {
         false -> false,
         true -> {
@@ -1395,7 +1395,7 @@ public machine dom_euler_strictly_dominates(
     tout: @[u32],
     dominator: u64,
     target: u64
-) -> bool {
+) -> bool8 {
     dominator != target && dom_euler_dominates(tin, tout, dominator, target)
 }
 
@@ -1404,7 +1404,7 @@ public machine storage_scope_contains(
     tout: @[u32],
     def: StorageDefRecord,
     target_block: u64
-) -> bool {
+) -> bool8 {
     transition !dom_euler_is_reachable(tin, target_block) {
         true -> false,
         false ->

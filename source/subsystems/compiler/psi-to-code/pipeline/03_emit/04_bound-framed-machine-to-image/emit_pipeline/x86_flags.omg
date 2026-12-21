@@ -39,7 +39,7 @@ public machine dead_after(
     first: u64,
     count: u64,
     slot: u64
-) -> bool {
+) -> bool8 {
     first <= program.blocks.length && count <= program.blocks.length - first && walk(program, @program.blocks[first..first + count], first, slot, count)
 
     machine walk(
@@ -48,7 +48,7 @@ public machine dead_after(
         first: u64,
         slot: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 || slot >= program.terminators.length -> false,
@@ -126,12 +126,12 @@ public machine dead_after_cached(
     count: u64,
     slot: u64,
     cache: @mutable [u8]
-) -> bool
+) -> bool8
     requires cache.length == count {
     transition first <= program.blocks.length && count <= program.blocks.length - first {
         false -> false,
         true -> {
-            let dead: bool = walk_cached(program, @program.blocks[first..first + count], first, slot, count, cache);
+            let dead: bool8 = walk_cached(program, @program.blocks[first..first + count], first, slot, count, cache);
             let code: u8 = match dead {
                 true -> 2u8,
                 false -> 1u8
@@ -148,7 +148,7 @@ public machine dead_after_cached(
         slot: u64,
         remaining: u64,
         cache: @mutable [u8]
-    ) -> bool
+    ) -> bool8
         requires cache.length ==
         blocks.length
         terminates by remaining {

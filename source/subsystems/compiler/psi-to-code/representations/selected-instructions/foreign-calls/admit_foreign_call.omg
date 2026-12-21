@@ -27,7 +27,7 @@ public data SelectedInstructionKind [copy] {
 }
 
 public data OperandConstraint [copy] {
-    has_fixed_view: bool;
+    has_fixed_view: bool8;
     fixed_view: u32;
     access: u8;
 }
@@ -39,12 +39,12 @@ public data MachineAlternative [copy] {
 
 public data SelectedForeignCallRecord [copy] {
     boundary: u64;
-    has_native_target: bool;
+    has_native_target: bool8;
     native_target: u8;
-    has_import_locator: bool;
-    has_fixed_activation: bool;
+    has_import_locator: bool8;
+    has_fixed_activation: bool8;
     fixed_activation_boundary: u64;
-    fixed_matches_execution: bool;
+    fixed_matches_execution: bool8;
     callback_count: u64;
 }
 
@@ -108,7 +108,7 @@ public data AdmitResult [copy] {
 public machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool
+) -> bool8
     reaches none {
     scan(a, b, 0u64)
 
@@ -116,7 +116,7 @@ public machine digest32_eq(
         a: @[u8; 32],
         b: @[u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32u64
         reaches none
         terminates by 32u64 - i {
@@ -163,7 +163,7 @@ public machine template_init_slice(
     bytes: @[u8],
     fixup: FixupHeader,
     callbacks: @[CallbackFixup]
-) -> bool
+) -> bool8
     reaches none {
     match operand_views.length <= operand_views_out.length && bytes.length <= bytes_out.length && callbacks.length <= callbacks_out.length {
         false -> false,
@@ -251,13 +251,13 @@ public machine template_init(
     effects_digest: [u8; 32],
     bytes: @[u8],
     fixup: @Fixup
-) -> bool
+) -> bool8
     reaches none {
     match fixup.callback_count <= NFC_MAX_CALLBACKS {
         false -> false,
         true -> {
             mutable hdr: TemplateHeader;
-            let ok: bool = template_init_slice(
+            let ok: bool8 = template_init_slice(
                 @mutable hdr,
                 @mutable t.operand_views[..],
                 @mutable t.bytes[..],
@@ -303,7 +303,7 @@ machine err_result(
 // Authenticate a `NormalizedForeignCall` instruction, its target/physical model,
 // operand views and accesses, single admitted alternative, and machine effects.
 public machine admit_foreign_call(
-    target_accepted: bool,
+    target_accepted: bool8,
     target: u8,
     physical_identity: @[u8; 32],
     canonical_physical_identity: @[u8; 32],
@@ -313,9 +313,9 @@ public machine admit_foreign_call(
     operand_accesses: @[u8],
     effects_digest: @[u8; 32],
     record: SelectedForeignCallRecord,
-    has_constraint: bool,
+    has_constraint: bool8,
     constraint_operands: @[OperandConstraint],
-    has_declaration: bool,
+    has_declaration: bool8,
     alternatives: @[MachineAlternative]
 ) -> AdmitResult {
     match !target_accepted {
@@ -327,9 +327,9 @@ public machine admit_foreign_call(
                     match kind.tag != KIND_NORMALIZED_FOREIGN_CALL {
                         true -> err_result(NFC_ERR_INSTRUCTION_KIND_MISMATCH),
                         _ -> {
-                            let fixed_ok: bool = record.has_fixed_activation && record.fixed_activation_boundary == kind.boundary && record.callback_count == 0u64
+                            let fixed_ok: bool8 = record.has_fixed_activation && record.fixed_activation_boundary == kind.boundary && record.callback_count == 0u64
                                 && record.fixed_matches_execution;
-                            let binding_ok: bool = record.boundary == kind.boundary && record.has_native_target && record.native_target == target
+                            let binding_ok: bool8 = record.boundary == kind.boundary && record.has_native_target && record.native_target == target
                                 && (record.has_import_locator || fixed_ok);
                             match !binding_ok || operand_views.length != operand_accesses.length || !has_constraint || constraint_operands.length != operand_views.length {
                                 true -> err_result(NFC_ERR_OPERAND_VIEW_MISMATCH),
@@ -371,7 +371,7 @@ public machine admit_foreign_call(
         views: @[u32],
         accesses: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= constraints.length && constraints.length == views.length && constraints.length == accesses.length
         terminates by constraints.length - i {
         transition i < constraints.length {

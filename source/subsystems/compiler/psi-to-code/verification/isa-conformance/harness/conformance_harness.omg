@@ -90,7 +90,7 @@ public data MachineEncodedEffects [copy] {
 }
 
 public data ConformanceVerdict [copy] {
-    passed: bool;
+    passed: bool8;
     failure_code: u32;
     failing_case_index: u64;
     failing_byte_index: u64;
@@ -106,7 +106,7 @@ public data ConformanceSuiteSummary [copy] {
     narrow_load_verdict: ConformanceVerdict;
     system_call_verdict: ConformanceVerdict;
     system_call_effects_verdict: ConformanceVerdict;
-    all_passed: bool;
+    all_passed: bool8;
 }
 
 public machine target_architecture(
@@ -143,7 +143,7 @@ public machine target_operating_system(
 
 public machine target_supports_linux_system_call(
     target_profile: u8
-) -> bool
+) -> bool8
     reaches none {
     target_operating_system(target_profile) == TARGET_OS_LINUX
 }
@@ -238,7 +238,7 @@ public machine byte_stream_from_slice(
 public machine byte_streams_equal(
     left: ByteStream,
     right: ByteStream
-) -> bool
+) -> bool8
     reaches none {
     match left.length == right.length && left.length <= MAX_STREAM_BYTES {
         false -> false,
@@ -250,7 +250,7 @@ public machine byte_streams_equal(
         second: ByteStream,
         byte_index: u64,
         total_bytes: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires byte_index <= total_bytes && total_bytes <= MAX_STREAM_BYTES
         terminates by total_bytes - byte_index {
@@ -419,7 +419,7 @@ public machine register_view_list_two(
 public machine register_view_lists_equal(
     left: RegisterViewList,
     right: RegisterViewList
-) -> bool
+) -> bool8
     reaches none {
     match left.count == right.count && left.count <= MAX_REGISTER_VIEWS {
         false -> false,
@@ -431,7 +431,7 @@ public machine register_view_lists_equal(
         second: RegisterViewList,
         view_index: u64,
         total_views: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires view_index <= total_views && total_views <= MAX_REGISTER_VIEWS
         terminates by total_views - view_index {
@@ -471,7 +471,7 @@ public machine memory_effect_read_pointer(
 public machine memory_effects_equal(
     left: MachineEncodedMemoryEffect,
     right: MachineEncodedMemoryEffect
-) -> bool
+) -> bool8
     reaches none {
     left.kind == right.kind && left.pointer_operand == right.pointer_operand && left.byte_count == right.byte_count
 }
@@ -501,7 +501,7 @@ public machine stack_effect_call_return(
 public machine stack_effects_equal(
     left: MachineEncodedStackEffect,
     right: MachineEncodedStackEffect
-) -> bool
+) -> bool8
     reaches none {
     left.kind == right.kind && left.stack_pointer == right.stack_pointer && left.return_address_byte_count == right.return_address_byte_count
 }
@@ -509,7 +509,7 @@ public machine stack_effects_equal(
 public machine encoded_effects_equal(
     left: MachineEncodedEffects,
     right: MachineEncodedEffects
-) -> bool
+) -> bool8
     reaches none {
     left.control == right.control && memory_effects_equal(left.memory, right.memory) && stack_effects_equal(left.stack, right.stack) && left.trap == right.trap
         && register_view_lists_equal(left.implicit_unit_clobbers, right.implicit_unit_clobbers)

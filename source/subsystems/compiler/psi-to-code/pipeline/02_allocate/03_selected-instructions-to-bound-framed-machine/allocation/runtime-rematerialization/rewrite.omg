@@ -8,7 +8,7 @@ use admission.omg as adm;
 public data EmittedCopy [copy] {
     block_index: u64;
     before_inst_id: u64;
-    is_end_of_block: bool;
+    is_end_of_block: bool8;
     new_inst_id: u64;
     new_vreg_id: u64;
     source_vreg_id: u64;
@@ -22,17 +22,17 @@ public data RewriteSummary [copy] {
     rewritten_succ_bindings: u64;
     next_instruction: u64;
     next_register: u64;
-    has_end_of_block_shared: bool;
+    has_end_of_block_shared: bool8;
     end_of_block_shared_vreg: u64;
 }
 
 public data BatchRewriteSummary [copy] {
-    applied: bool;
+    applied: bool8;
     admitted_primary: u64;
     admitted_headroom: u64;
     total_admitted: u64;
     total_uses: u64;
-    checked_live_units: bool;
+    checked_live_units: bool8;
     emitted_copies: u64;
     skipped_initializers: u64;
     next_instruction: u64;
@@ -40,7 +40,7 @@ public data BatchRewriteSummary [copy] {
 }
 
 data ReuseLookup [copy] {
-    found: bool;
+    found: bool8;
     vreg: u64;
 }
 
@@ -52,7 +52,7 @@ data SingleState [copy] {
     next_inst: u64;
     next_reg: u64;
     reuse_count: u64;
-    has_eob: bool;
+    has_eob: bool8;
     eob_vreg: u64;
 }
 
@@ -61,7 +61,7 @@ data BatchAdmitState [copy] {
     headroom: u64;
     total: u64;
     uses: u64;
-    any_clobbers: bool;
+    any_clobbers: bool8;
 }
 
 data BatchRewriteState [copy] {
@@ -431,7 +431,7 @@ machine rewrite_succ_bindings_step(
         false -> st,
         true -> {
             let bind: |adm|::SuccessorBindingInfo = succ_bindings[idx];
-            let matches: bool = bind.block_index == block_index && (bind.kind == |adm|::SUCC_REG_VALUE || bind.kind == |adm|::SUCC_CASE_PAYLOAD_REG)
+            let matches: bool8 = bind.block_index == block_index && (bind.kind == |adm|::SUCC_REG_VALUE || bind.kind == |adm|::SUCC_CASE_PAYLOAD_REG)
                 && bind.argument_vreg == victim_vreg;
             let next_st: SingleState = match matches {
                 false -> st,
@@ -491,7 +491,7 @@ data PreflightState [copy] {
     status: u64;
     needed_copies: u64;
     reuse_count: u64;
-    has_eob: bool;
+    has_eob: bool8;
 }
 
 machine preflight_inst_ops_step(
@@ -687,7 +687,7 @@ machine preflight_succ_bindings_step(
         true -> st,
         false -> {
             let bind: |adm|::SuccessorBindingInfo = succ_bindings[idx];
-            let matches: bool = bind.block_index == block_index && (bind.kind == |adm|::SUCC_REG_VALUE || bind.kind == |adm|::SUCC_CASE_PAYLOAD_REG)
+            let matches: bool8 = bind.block_index == block_index && (bind.kind == |adm|::SUCC_REG_VALUE || bind.kind == |adm|::SUCC_CASE_PAYLOAD_REG)
                 && bind.argument_vreg == victim_vreg;
             let next_st: PreflightState = match matches && !st.has_eob {
                 true ->
@@ -750,7 +750,7 @@ public machine rewrite_block_single(
         }
     );
     let pf: PreflightState = preflight_succ_bindings_step(block_index, victim_vreg, succ_bindings, 0u64, pf_term);
-    let cap_bad: bool = pf.needed_copies > out_copies.length || first_instruction > |adm|::U64_MAX - pf.needed_copies || first_register > |adm|::U64_MAX - pf.needed_copies;
+    let cap_bad: bool8 = pf.needed_copies > out_copies.length || first_instruction > |adm|::U64_MAX - pf.needed_copies || first_register > |adm|::U64_MAX - pf.needed_copies;
     match pf.status != |adm|::REMAT_OK || cap_bad {
         true ->
             RewriteSummary {
@@ -819,7 +819,7 @@ public machine rewrite_block_single(
 }
 
 machine clear_bools_step(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64
 )
     requires idx <= buf.length
@@ -836,7 +836,7 @@ machine clear_bools_step(
 machine mark_affected_blocks_step(
     use_blocks: @[u64],
     count: u64,
-    affected: @mutable [bool],
+    affected: @mutable [bool8],
     idx: u64
 )
     requires idx <= count
@@ -859,7 +859,7 @@ machine mark_affected_blocks_step(
 machine admit_batch_list_step(
     vregs: @[|adm|::VirtualRegInfo],
     candidates: @[u64],
-    is_headroom: bool,
+    is_headroom: bool8,
     max_headroom: u64,
     insts: @[|adm|::SelectedInstInfo],
     operands: @[|adm|::SelectedOperandInfo],
@@ -875,23 +875,23 @@ machine admit_batch_list_step(
     row: |adm|::InstConstraintInfo,
     arch: u64,
     block_count: u64,
-    dom_matrix: @[bool],
+    dom_matrix: @[bool8],
     by_reg_slot: @mutable [u64],
-    by_reg_admitted: @mutable [bool],
+    by_reg_admitted: @mutable [bool8],
     admitted_initializers: @mutable [u64],
-    affected_blocks: @mutable [bool],
+    affected_blocks: @mutable [bool8],
     scratch_use_blocks: @mutable [u64],
     idx: u64,
     st: BatchAdmitState
 ) -> BatchAdmitState
     requires idx <= candidates.length
     terminates by candidates.length - idx {
-    let keep_going: bool = idx < candidates.length && (!is_headroom || st.headroom < max_headroom);
+    let keep_going: bool8 = idx < candidates.length && (!is_headroom || st.headroom < max_headroom);
     match keep_going {
         false -> st,
         true -> {
             let vid: u64 = candidates[idx];
-            let can_try: bool = vid < vregs.length && vid < by_reg_admitted.length && vid < by_reg_slot.length && st.total < admitted_initializers.length;
+            let can_try: bool8 = vid < vregs.length && vid < by_reg_admitted.length && vid < by_reg_slot.length && st.total < admitted_initializers.length;
             let next_st: BatchAdmitState = match can_try {
                 false -> st,
                 true ->
@@ -978,17 +978,17 @@ machine admit_batch_list_step(
 machine check_batch_inst_spans_step(
     insts: @[|adm|::SelectedInstInfo],
     operands: @[|adm|::SelectedOperandInfo],
-    affected_blocks: @[bool],
+    affected_blocks: @[bool8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= insts.length
     terminates by insts.length - idx {
     match idx < insts.length {
         false -> true,
         true -> {
             let inst: |adm|::SelectedInstInfo = insts[idx];
-            let active: bool = inst.block_index < affected_blocks.length && affected_blocks[inst.block_index];
-            let span_ok: bool = !active || (inst.operand_start <= operands.length && inst.operand_len <= operands.length - inst.operand_start);
+            let active: bool8 = inst.block_index < affected_blocks.length && affected_blocks[inst.block_index];
+            let span_ok: bool8 = !active || (inst.operand_start <= operands.length && inst.operand_len <= operands.length - inst.operand_start);
             match span_ok {
                 false -> false,
                 true -> check_batch_inst_spans_step(insts, operands, affected_blocks, idx + 1u64)
@@ -1001,7 +1001,7 @@ machine rewrite_batch_ops_step(
     inst: |adm|::SelectedInstInfo,
     operands: @mutable [|adm|::SelectedOperandInfo],
     by_reg_slot: @[u64],
-    by_reg_admitted: @[bool],
+    by_reg_admitted: @[bool8],
     admitted_initializers: @[u64],
     out_copies: @mutable [EmittedCopy],
     offset: u64,
@@ -1022,7 +1022,7 @@ machine rewrite_batch_ops_step(
                         false -> st,
                         true -> {
                             let slot: u64 = by_reg_slot[op.vreg];
-                            let is_init: bool = slot < admitted_initializers.length && admitted_initializers[slot] == inst.id && op.operand == 0u64;
+                            let is_init: bool8 = slot < admitted_initializers.length && admitted_initializers[slot] == inst.id && op.operand == 0u64;
                             match is_init {
                                 true ->
                                     BatchRewriteState {
@@ -1069,9 +1069,9 @@ machine rewrite_batch_insts_step(
     insts: @[|adm|::SelectedInstInfo],
     operands: @mutable [|adm|::SelectedOperandInfo],
     by_reg_slot: @[u64],
-    by_reg_admitted: @[bool],
+    by_reg_admitted: @[bool8],
     admitted_initializers: @[u64],
-    affected_blocks: @[bool],
+    affected_blocks: @[bool8],
     out_copies: @mutable [EmittedCopy],
     idx: u64,
     st: BatchRewriteState
@@ -1082,7 +1082,7 @@ machine rewrite_batch_insts_step(
         false -> st,
         true -> {
             let inst: |adm|::SelectedInstInfo = insts[idx];
-            let active: bool = inst.block_index < affected_blocks.length && affected_blocks[inst.block_index];
+            let active: bool8 = inst.block_index < affected_blocks.length && affected_blocks[inst.block_index];
             let next_st: BatchRewriteState = match active {
                 true -> rewrite_batch_ops_step(inst, operands, by_reg_slot, by_reg_admitted, admitted_initializers, out_copies, 0u64, st),
                 false -> st
@@ -1111,12 +1111,12 @@ public machine rematerialize_local_batch_with_headroom(
     row: |adm|::InstConstraintInfo,
     arch: u64,
     block_count: u64,
-    dom_matrix: @[bool],
-    live_units_preserved: bool,
+    dom_matrix: @[bool8],
+    live_units_preserved: bool8,
     by_reg_slot: @mutable [u64],
-    by_reg_admitted: @mutable [bool],
+    by_reg_admitted: @mutable [bool8],
     admitted_initializers: @mutable [u64],
-    affected_blocks: @mutable [bool],
+    affected_blocks: @mutable [bool8],
     scratch_use_blocks: @mutable [u64],
     out_copies: @mutable [EmittedCopy]
 ) -> BatchRewriteSummary {
@@ -1223,7 +1223,7 @@ public machine rematerialize_local_batch_with_headroom(
                         |adm|::sat_add_u64(meta.base_scan, |adm|::sat_add_u64(after_headroom.uses, after_headroom.uses)),
                         |adm|::sat_add_u64(block_count, block_count)
                     );
-                    let rewrite_cap_bad: bool = after_headroom.uses > out_copies.length || meta.first_instruction > |adm|::U64_MAX - after_headroom.uses
+                    let rewrite_cap_bad: bool8 = after_headroom.uses > out_copies.length || meta.first_instruction > |adm|::U64_MAX - after_headroom.uses
                         || meta.first_register > |adm|::U64_MAX - after_headroom.uses || !check_batch_inst_spans_step(insts, operands, affected_blocks, 0u64);
                     match steps > meta.budget_limit || (after_headroom.any_clobbers && !live_units_preserved) || rewrite_cap_bad {
                         true ->

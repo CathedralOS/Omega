@@ -6,7 +6,7 @@ use flag_reuse_and_ccmp.omg as frc;
 
 public machine flag_ccmp_is_address_cse_edge_use_role(
     role: u8
-) -> bool {
+) -> bool8 {
     |acse|::is_address_cse_edge_use_role(role)
 }
 

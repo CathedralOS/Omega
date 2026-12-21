@@ -30,7 +30,7 @@ public machine with_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -46,7 +46,7 @@ machine mk_op(
     vreg: u32,
     access: u8,
     reg_class: u16,
-    has_fv: bool,
+    has_fv: bool8,
     fv: u16
 ) -> |cr|::SelectedOperand {
     |cr|::SelectedOperand {
@@ -926,7 +926,7 @@ public machine test_copy_removal_into_exceeding_256_vregs(
         borrowed_case_pointer_vreg: |cr|::NO_ID
     };
     let empty_spills: [u32; 0] = [];
-    mutable in_home280: [bool; 280];
+    mutable in_home280: [bool8; 280];
 
     // Positive: 280 vregs (> legacy 256) with unrelated intervening def v3 admits cleanly.
     let ok_adm: |cr|::CopyRemovalAdmission = |entry|::copy_and_extension_admit_copy_removal_into(

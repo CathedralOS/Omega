@@ -46,7 +46,7 @@ public machine x86_key_call(
 
 public machine x86_decode_generated_entry(
     bytes: @[u8],
-    has_body_call: bool,
+    has_body_call: bool8,
     body_call_field: u32,
     insts_out: @mutable [|pl|::GeneratedEntryInstruction],
     reg_pool_out: @mutable [|na|::MachineRegister],
@@ -88,7 +88,7 @@ public machine x86_decode_instruction_one(
 
 public machine x86_check_catalog_model(
     arch: u8,
-    is_canonical_identity: bool
+    is_canonical_identity: bool8
 ) -> u8 {
     |ce|::check_x86_64_catalog_model(arch, is_canonical_identity)
 }
@@ -113,7 +113,7 @@ public machine x86_expected_stack_probe_touches(
 
 public machine x86_model_specific_register_state(
     op_kind: u8,
-    has_selector: bool,
+    has_selector: bool8,
     selector: u32
 ) -> |msr|::MsrStateEffectsResult {
     |msr|::x86_64_model_specific_register_state(op_kind, has_selector, selector)
@@ -130,7 +130,7 @@ public machine x86_fixed_register_view(
 public machine x86_preservation_storage_catalog(
     enc: @mutable |dde|::DomainDigestEncoder,
     scratch: @mutable [u8],
-    covered_scratch: @mutable [bool],
+    covered_scratch: @mutable [bool8],
     model_identity: @[u8; 32],
     canonical_model_identity: @[u8; 32],
     target: |tp|::NativeTarget,

@@ -13,7 +13,7 @@ public machine run_ordinary_layout_and_fallthrough_test<const Test: OrdinaryLayo
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

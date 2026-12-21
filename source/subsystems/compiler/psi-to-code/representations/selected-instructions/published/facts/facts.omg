@@ -49,7 +49,7 @@ public data SelectedFactsParts [copy] {
     history: |hi|::SelectedOptimizationRecord;
     liveness: LivenessFacts;
     ranges: LiveRangeFacts;
-    has_legality: bool;
+    has_legality: bool8;
     legality: AllocationLegalityFacts;
 }
 

@@ -37,7 +37,7 @@ data WordEffects [copy] {
 }
 
 data OneWordRes [copy] {
-    ok: bool;
+    ok: bool8;
     effects: WordEffects;
     control_kind: u8;
     field_byte_offset: u32;
@@ -65,8 +65,8 @@ machine empty_effects(
 machine eff_read(
     e: WordEffects,
     reg: u8,
-    stack: bool,
-    vector: bool
+    stack: bool8,
+    vector: bool8
 ) -> WordEffects {
     transition vector {
         true -> push_read(e, |na|::reg_aarch64_v(reg & 31u8)),
@@ -131,8 +131,8 @@ machine eff_read(
 machine eff_write(
     e: WordEffects,
     reg: u8,
-    stack: bool,
-    vector: bool
+    stack: bool8,
+    vector: bool8
 ) -> WordEffects {
     transition vector {
         true -> set_write(e, |na|::reg_aarch64_v(reg & 31u8)),
@@ -182,7 +182,7 @@ machine eff_clobber_state(
 
 public machine valid_logical_immediate(
     word: u32
-) -> bool {
+) -> bool8 {
     let imms: u32 = (word >> 10u32) & 63u32;
     let inv_imms: u32 = (~imms) & 63u32;
     let size_enc: u32 = ((word >> 16u32) & 64u32) | inv_imms;
@@ -226,7 +226,7 @@ public machine valid_logical_immediate(
 
 machine is_unsigned_ldst(
     op: u32
-) -> bool {
+) -> bool8 {
     op == 956301312u32 || op == 960495616u32 || op == 2030043136u32 || op == 2034237440u32 || op == 3103784960u32 || op == 3107979264u32 || op == 4177526784u32
         || op == 4181721088u32 || op == 3170893824u32 || op == 3175088128u32 || op == 4244635648u32 || op == 4248829952u32 || op == 1031798784u32
         || op == 1035993088u32
@@ -279,7 +279,7 @@ machine decode_word(
     ) -> OneWordRes {
         transition (word >> 31u32) == 1u32 && (word & 528482304u32) == 285212672u32 {
             true -> {
-                let sets_flags: bool = (word & 536870912u32) != 0u32;
+                let sets_flags: bool8 = (word & 536870912u32) != 0u32;
                 let e1: WordEffects = eff_write(eff_read(e0, src, true, false), dst, !sets_flags, false);
                 let e2: WordEffects = match sets_flags {
                     true -> eff_clobber_state(e1, |voc|::MSTATE_FLAGS),
@@ -295,8 +295,8 @@ machine decode_word(
             _ -> {
                 transition is_unsigned_ldst(word & 4290772992u32) {
                     true -> {
-                        let vector: bool = (word & 67108864u32) != 0u32;
-                        let is_load: bool = (word & 4194304u32) != 0u32;
+                        let vector: bool8 = (word & 67108864u32) != 0u32;
+                        let is_load: bool8 = (word & 4194304u32) != 0u32;
                         let e1: WordEffects = eff_read(e0, src, true, false);
                         let e2: WordEffects = match is_load {
                             true -> eff_write(e1, dst, false, vector),
@@ -388,7 +388,7 @@ machine bl_displacement_bytes(
 
 public machine decode_aarch64_generated_entry(
     bytes: @[u8],
-    has_body_call: bool,
+    has_body_call: bool8,
     body_call_field: u32,
     insts_out: @mutable [|pl|::GeneratedEntryInstruction],
     reg_pool_out: @mutable [|na|::MachineRegister],
@@ -475,7 +475,7 @@ public machine decode_aarch64_generated_entry(
 
     machine walk_words(
         bytes: @[u8],
-        has_body_call: bool,
+        has_body_call: bool8,
         body_call_field: u32,
         insts_out: @mutable [|pl|::GeneratedEntryInstruction],
         reg_pool_out: @mutable [|na|::MachineRegister],
@@ -538,7 +538,7 @@ public machine decode_aarch64_generated_entry(
                                                     machine_state: one.effects.used,
                                                     clobbered_state: one.effects.clobbered
                                                 };
-                                                let is_local_call: bool = one.control_kind == |pl|::GEN_CTRL_CALL && (!has_body_call || one.field_byte_offset != body_call_field);
+                                                let is_local_call: bool8 = one.control_kind == |pl|::GEN_CTRL_CALL && (!has_body_call || one.field_byte_offset != body_call_field);
                                                 let ctrl: u8 = match is_local_call {
                                                     true -> |pl|::GEN_CTRL_LOCAL_CALL,
                                                     _ -> one.control_kind

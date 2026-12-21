@@ -57,13 +57,13 @@ public data ExtInstruction [copy] {
     position: u32;
     operands_start: u32;
     operands_len: u32;
-    is_normalized_foreign_call: bool;
+    is_normalized_foreign_call: bool8;
     packed_width_bytes: u8;
     literal_pattern: u64;
-    constraint_matches_ext: bool;
+    constraint_matches_ext: bool8;
     constraint_use_class: u16;
     constraint_def_class: u16;
-    has_integer_copy_row: bool;
+    has_integer_copy_row: bool8;
 }
 
 public data RedundantExtensionAdmission [copy] {
@@ -127,7 +127,7 @@ public machine producer_normalization(
 machine zero_pattern_fits_width(
     width: u8,
     pattern: u64
-) -> bool {
+) -> bool8 {
     transition width {
         8u8 -> {
             pattern < 256u64
@@ -145,7 +145,7 @@ machine zero_pattern_fits_width(
 machine sign_pattern_fits_width(
     width: u8,
     pattern: u64
-) -> bool {
+) -> bool8 {
     transition width {
         8u8 -> {
             pattern <= 127u64 || pattern >= 18446744073709551488u64
@@ -163,7 +163,7 @@ machine sign_pattern_fits_width(
 public machine extension_is_identity(
     ext: ExtensionForm,
     norm: ProducerNormalization
-) -> bool {
+) -> bool8 {
     transition ext.form {
         1u8 -> {
             transition norm.kind {
@@ -326,7 +326,7 @@ machine has_terminator_def_of_vreg(
     terminator_operands: @[|cr|::SelectedOperand],
     vreg: u32,
     op_index: u64
-) -> bool
+) -> bool8
     requires op_index <= terminator_operands.length
     terminates by terminator_operands.length - op_index {
     transition op_index >= terminator_operands.length {
@@ -345,7 +345,7 @@ machine has_successor_param_def_of_vreg(
     successor_bindings: @[|cr|::SuccessorBinding],
     vreg: u32,
     binding_index: u64
-) -> bool
+) -> bool8
     requires binding_index <= successor_bindings.length
     terminates by successor_bindings.length - binding_index {
     transition binding_index >= successor_bindings.length {
@@ -385,7 +385,7 @@ public machine admit_redundant_extension_with_cfg(
                         _ -> {
                             let use_op: |cr|::SelectedOperand = operands[start];
                             let def_op: |cr|::SelectedOperand = operands[start + 1u64];
-                            let pair_ok: bool = use_op.operand == 0u16 && use_op.access == |cr|::ACCESS_USE && !use_op.has_fixed_view && !use_op.has_tied_to
+                            let pair_ok: bool8 = use_op.operand == 0u16 && use_op.access == |cr|::ACCESS_USE && !use_op.has_fixed_view && !use_op.has_tied_to
                                 && !use_op.early_clobber && def_op.operand == 1u16 && def_op.access == |cr|::ACCESS_DEF && !def_op.has_fixed_view
                                 && !def_op.has_tied_to && !def_op.early_clobber;
                             transition !pair_ok {
@@ -456,12 +456,13 @@ machine admit_ext_after_pair(
                         _ -> {
                             let val_reg: |cr|::VirtualRegister = vregs[val_idx];
                             let out_reg: |cr|::VirtualRegister = vregs[out_idx];
-                            let defines_here: bool = (out_reg.origin_kind == |cr|::ORIGIN_INSTRUCTION_RESULT && out_reg.origin_instruction == ext_inst.id)
+                            let defines_here: bool8 = (out_reg.origin_kind == |cr|::ORIGIN_INSTRUCTION_RESULT && out_reg.origin_instruction == ext_inst.id)
                                 || (out_reg.origin_kind == |cr|::ORIGIN_INSTRUCTION_SCRATCH && out_reg.origin_instruction == ext_inst.id && out_reg.origin_operand == def_operand);
                             transition !defines_here || out_reg.has_entry_fixed_view {
                                 true -> ext_err(EXT_ERR_UNSUPPORTED_USE),
                                 _ -> {
-                                    let row_ok: bool = ext_inst.constraint_matches_ext && ext_inst.constraint_use_class == val_reg.reg_class && ext_inst.constraint_def_class == out_reg.reg_class;
+                                    let row_ok: bool8 = ext_inst.constraint_matches_ext && ext_inst.constraint_use_class == val_reg.reg_class
+                                        && ext_inst.constraint_def_class == out_reg.reg_class;
                                     transition !row_ok {
                                         true -> ext_err(EXT_ERR_CONSTRAINT_MISMATCH),
                                         _ -> {

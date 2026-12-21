@@ -198,7 +198,7 @@ public machine classify_callback_destination(
     location_count: u64,
     loc_kind: u8,
     reg_or_offset: u64,
-    has_field_placements: bool
+    has_field_placements: bool8
 ) -> CallbackDestSpec {
     match location_count != 1u64 {
         true -> CallbackDestSpec {
@@ -246,7 +246,7 @@ machine copy_u8_loop(
     dst_off: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires src_off <= src.length && len <= src.length - src_off && dst_off <= dst.length && len <= dst.length - dst_off && idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -300,7 +300,7 @@ machine validate_operand_list_loop(
     operand_indices: @[u16],
     expected_views: @[u32],
     idx: u64
-) -> bool
+) -> bool8
     requires operand_indices.length == expected_views.length && idx <= operand_indices.length
     terminates by operand_indices.length - idx {
     transition idx < operand_indices.length {
@@ -345,7 +345,7 @@ public machine validate_operand_footprint_slices(
 machine footprint_key_eq(
     a: EncodedFootprintKey,
     b: EncodedFootprintKey
-) -> bool {
+) -> bool8 {
     a.read_count == b.read_count && a.read0 == b.read0 && a.read1 == b.read1 && a.read2 == b.read2 && a.write_count == b.write_count && a.write0 == b.write0
         && a.write1 == b.write1 && a.implicit_defs_mask == b.implicit_defs_mask && a.implicit_clobbers_mask == b.implicit_clobbers_mask && a.declared_effects_hash == b.declared_effects_hash
 }

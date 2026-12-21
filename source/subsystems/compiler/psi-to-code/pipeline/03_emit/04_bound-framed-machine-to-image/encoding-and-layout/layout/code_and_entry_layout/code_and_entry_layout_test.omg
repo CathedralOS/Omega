@@ -13,7 +13,7 @@ public machine run_code_and_entry_layout_test<const Test: CodeAndEntryLayoutTest
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -236,7 +236,7 @@ public machine test_loop_header_detection_identity_and_sparse()
         19u64
     ];
     let big_edges: [|cel|::BranchEdge; 1] = [|cel|::BranchEdge { src_index: 19u64, target_block_id: 17u64 }];
-    mutable big_headers: [bool; 20] = [
+    mutable big_headers: [bool8; 20] = [
         true,
         true,
         true,
@@ -258,15 +258,15 @@ public machine test_loop_header_detection_identity_and_sparse()
         true,
         true
     ];
-    let big_fast: bool = |cel|::detect_x86_64_loop_headers_into(|cel|::ARCH_X86_64, @big_ids[..], 20u64, @big_edges[..], 1u64, @mutable big_headers[..]);
+    let big_fast: bool8 = |cel|::detect_x86_64_loop_headers_into(|cel|::ARCH_X86_64, @big_ids[..], 20u64, @big_edges[..], 1u64, @mutable big_headers[..]);
     assert_true(big_fast && !big_headers[0u64] && !big_headers[16u64] && big_headers[17u64] && !big_headers[19u64]);
 
     // Compact loop entry clears alignment only when the adjacent physical predecessor ends
     // with a zero-byte elided jump targeting the header block's ID.
     let compact_ids: [u64; 4] = [10u64, 20u64, 30u64, 40u64];
-    let elided_flags: [bool; 4] = [true, false, true, false];
+    let elided_flags: [bool8; 4] = [true, false, true, false];
     let elided_targets: [u64; 4] = [20u64, 30u64, 99u64, 0u64];
-    mutable compact_headers: [bool; 4] = [false, true, true, true];
+    mutable compact_headers: [bool8; 4] = [false, true, true, true];
     |cel|::clear_elided_fallthrough_loop_headers(@compact_ids[..], @elided_flags[..], @elided_targets[..], @mutable compact_headers[..]);
     assert_true(!compact_headers[0u64]);
     assert_true(!compact_headers[1u64]);
@@ -361,8 +361,8 @@ public machine test_sorted_regions_fast_path_and_sparse_loop_headers()
         |cel|::BranchEdge { src_index: 4u64, target_block_id: 400u64 },
         |cel|::BranchEdge { src_index: 3u64, target_block_id: 999u64 }
     ];
-    mutable headers_sorted: [bool; 6];
-    let used_identity_sorted: bool = |cel|::detect_x86_64_loop_headers_into(
+    mutable headers_sorted: [bool8; 6];
+    let used_identity_sorted: bool8 = |cel|::detect_x86_64_loop_headers_into(
         |cel|::ARCH_X86_64,
         @sparse_sorted_ids[..],
         6u64,
@@ -377,8 +377,8 @@ public machine test_sorted_regions_fast_path_and_sparse_loop_headers()
         |cel|::BranchEdge { src_index: 5u64, target_block_id: 200u64 },
         |cel|::BranchEdge { src_index: 4u64, target_block_id: 100u64 }
     ];
-    mutable headers_unsorted: [bool; 6];
-    let used_identity_unsorted: bool = |cel|::detect_x86_64_loop_headers_into(
+    mutable headers_unsorted: [bool8; 6];
+    let used_identity_unsorted: bool8 = |cel|::detect_x86_64_loop_headers_into(
         |cel|::ARCH_X86_64,
         @unsorted_ids[..],
         6u64,

@@ -70,18 +70,18 @@ public data SiMemoryRole [copy] {
 
 public data SiConstraintKeys [copy] {
     materialize_i64: u32;
-    has_load64: bool;
+    has_load64: bool8;
     load64: u32;
     store: u32;
     compare_i64: u32;
     compare_i64_zero: u32;
     materialize_boolean: u32;
     frame_address: u32;
-    has_byte_literal_image_address: bool;
+    has_byte_literal_image_address: bool8;
     byte_literal_image_address: u32;
-    has_installed_interrupt_task_commit: bool;
+    has_installed_interrupt_task_commit: bool8;
     installed_interrupt_task_commit: u32;
-    has_installed_interrupt_table_publication: bool;
+    has_installed_interrupt_table_publication: bool8;
     installed_interrupt_table_publication: u32;
 }
 
@@ -120,7 +120,7 @@ public data SiFootprint [copy] {
 }
 
 public data SiLocalSlot [copy] {
-    is_boundary: bool;
+    is_boundary: bool8;
     operation: u32;
     place: u32;
     byte_size: u32;
@@ -148,7 +148,7 @@ public data SiState [copy] {
 
 public data SiRegResult [copy] {
     status: SiStatus;
-    has_reg: bool;
+    has_reg: bool8;
     reg: u32;
 }
 
@@ -169,33 +169,33 @@ public data GateAddressResult [copy] {
 public data StaticInterruptSpec [copy] {
     operation_id: u32;
     op_kind: |sifa|::StaticInterruptOpKind;
-    is_x86_64: bool;
-    has_scalar_result: bool;
-    installation_admitted: bool;
+    is_x86_64: bool8;
+    has_scalar_result: bool8;
+    installation_admitted: bool8;
     token_place: u32;
     token_pointer_reg: u32;
     token_offset: u32;
-    token_readable: bool;
+    token_readable: bool8;
     token_bytes: u64;
     token_alignment: u64;
-    has_structural_result: bool;
+    has_structural_result: bool8;
     result_place: u32;
     result_bytes: u64;
     result_alignment: u64;
-    result_is_shared_borrow_ref: bool;
-    result_referent_is_fixed_array: bool;
+    result_is_shared_borrow_ref: bool8;
+    result_referent_is_fixed_array: bool8;
     result_array_literal_len: u64;
-    result_element_is_u64: bool;
+    result_element_is_u64: bool8;
 }
 
 public data InstallationCallSpec [copy] {
     operation_id: u32;
     role: |sifa|::InstallationCallRoleKind;
     target_id: u32;
-    has_constraint_key: bool;
+    has_constraint_key: bool8;
     constraint_key: u32;
-    abi_validated: bool;
-    valid_no_normal_shape: bool;
+    abi_validated: bool8;
+    valid_no_normal_shape: bool8;
     arg0_reg: u32;
     arg1_reg: u32;
     arg_count: u8;
@@ -206,12 +206,12 @@ public data InstallEntrySpec [copy] {
     placement_index: u64;
     callback_function: u32;
     req_psi: u32;
-    has_table_placements: bool;
+    has_table_placements: bool8;
     frag_start: u64;
     frag_len: u64;
-    is_acknowledgement: bool;
-    entry_plan_matches_expected: bool;
-    anchor_matches_if_anchor: bool;
+    is_acknowledgement: bool8;
+    entry_plan_matches_expected: bool8;
+    anchor_matches_if_anchor: bool8;
 }
 
 public data AdmittedGuardEntry [copy] {
@@ -225,14 +225,14 @@ public data AdmittedGuardEntry [copy] {
 public data InstallPreludeSpec [copy] {
     operation_id: u32;
     installations_psi: u32;
-    arguments_match_scope: bool;
-    has_context_anchor: bool;
+    arguments_match_scope: bool8;
+    has_context_anchor: bool8;
     anchor_application: u32;
     ack_application: u32;
     fatal_entry_count: u64;
     ack_entry_count: u64;
-    has_result: bool;
-    result_is_boolean: bool;
+    has_result: bool8;
+    result_is_boolean: bool8;
     anchor_table_bytes: u32;
     table_byte_size: u32;
     table_place: u32;
@@ -294,7 +294,7 @@ public machine new_si_state(
 
 public machine si_status_is_ok(
     status: SiStatus
-) -> bool {
+) -> bool8 {
     match status {
         SiStatus::Ok -> true,
         _ -> false
@@ -415,11 +415,11 @@ machine push_pointer(
 // ============================================================================
 
 data GateScanState [copy] {
-    ok: bool;
+    ok: bool8;
     covered: u64;
-    has_gate: bool;
+    has_gate: bool8;
     gate_bit_base: u64;
-    has_envelope: bool;
+    has_envelope: bool8;
     min_container: u64;
 }
 
@@ -460,9 +460,9 @@ machine scan_fragment_bits_loop(
     width: u64,
     bit: u64,
     covered: u64,
-    has_gate: bool,
+    has_gate: bool8,
     gate_bit_base: u64,
-    has_env: bool,
+    has_env: bool8,
     min_container: u64
 ) -> GateScanState
     requires width <= 64u64
@@ -562,7 +562,7 @@ machine scan_gate_fragments_loop(
         true -> acc,
         false -> {
             let f: GateBitFragment = fragments[idx];
-            let invalid_f: bool = f.width_bits == 0u64 || f.width_bits > 64u64 || f.container_width_bits == 0u64 || f.container_width_bits > 64u64
+            let invalid_f: bool8 = f.width_bits == 0u64 || f.width_bits > 64u64 || f.container_width_bits == 0u64 || f.container_width_bits > 64u64
                 || (f.container_width_bits % 8u64) != 0u64 || f.width_bits > f.container_width_bits || f.destination_lsb > f.container_width_bits - f.width_bits
                 || f.source_lsb > 64u64 - f.width_bits || f.container_byte_offset >(table_bytes as u64) || (f.container_width_bits / 8u64) >(table_bytes as u64) - f.container_byte_offset;
             match invalid_f {
@@ -1168,7 +1168,7 @@ public machine emit_static_interrupt(
                                                                                                                                                                 false ->
                                                                                                                                                                     s7,
                                                                                                                                                                 true -> {
-                                                                                                                                                                    let shape_ok: bool = match spec.op_kind {
+                                                                                                                                                                    let shape_ok: bool8 = match spec.op_kind {
                                                                                                                                                                         |sifa|::StaticInterruptOpKind::Context ->
                                                                                                                                                                             spec.result_is_shared_borrow_ref,
                                                                                                                                                                         |sifa|::StaticInterruptOpKind::ArrivalFrame ->
@@ -1512,7 +1512,7 @@ machine has_duplicate_boundary_slot_loop(
     len: u64,
     idx: u64,
     operation: u32
-) -> bool
+) -> bool8
     requires len <= slots.length
     requires idx <= len
     terminates by len - idx {
@@ -1535,7 +1535,7 @@ machine has_duplicate_admitted_entry_loop(
     application: u32,
     placement_index: u64,
     gate_byte_offset: u32
-) -> bool
+) -> bool8
     requires len <= admitted.length
     requires idx <= len
     terminates by len - idx {
@@ -1628,7 +1628,7 @@ machine emit_gate_fragment_writes_loop(
 data EntriesLoopResult [copy] {
     status: SiStatus;
     admitted_count: u64;
-    has_ack: bool;
+    has_ack: bool8;
     ack_addr_reg: u32;
 }
 
@@ -1643,7 +1643,7 @@ machine emit_install_entries_loop(
     fragments: @[GateBitFragment],
     admitted: @mutable [AdmittedGuardEntry],
     admitted_len: u64,
-    has_ack: bool,
+    has_ack: bool8,
     ack_addr_reg: u32
 ) -> EntriesLoopResult
     requires count <= entries.length
@@ -1756,8 +1756,8 @@ machine emit_install_entries_loop(
                                                                                 envelope_offset: ga.envelope_offset,
                                                                                 address_reg: ptr_r.reg
                                                                             };
-                                                                            let is_anchor: bool = e.application == spec.anchor_application;
-                                                                            let next_has_ack: bool = has_ack || is_anchor;
+                                                                            let is_anchor: bool8 = e.application == spec.anchor_application;
+                                                                            let next_has_ack: bool8 = has_ack || is_anchor;
                                                                             let next_ack_reg: u32 = match is_anchor {
                                                                                 true -> ptr_r.reg,
                                                                                 false -> ack_addr_reg
@@ -1815,7 +1815,7 @@ public machine emit_interrupt_installation_prelude(
         ack_address_reg: 0u32,
         admitted_count: 0u64
     };
-    let roster_ok: bool = spec.fatal_entry_count <= entry_count && (entry_count - spec.fatal_entry_count) == spec.ack_entry_count;
+    let roster_ok: bool8 = spec.fatal_entry_count <= entry_count && (entry_count - spec.fatal_entry_count) == spec.ack_entry_count;
     match !spec.arguments_match_scope || !spec.has_context_anchor || !roster_ok || spec.anchor_application != spec.ack_application || !spec.has_result
             || !spec.result_is_boolean || spec.anchor_table_bytes != spec.table_byte_size {
         true -> bad,

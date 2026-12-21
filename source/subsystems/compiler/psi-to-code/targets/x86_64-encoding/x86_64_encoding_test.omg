@@ -20,7 +20,7 @@ public machine run_x86_enc_test<const Test: X86EncodingTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

@@ -17,12 +17,12 @@ public const X86_FEAT_AVX2: u32 = 4u32;
 
 public data UnrollLayout {
     vectors: u32;
-    paired: bool;
+    paired: bool8;
 }
 
 public data UnrollDemand {
-    x86: bool;
-    wide: bool;
+    x86: bool8;
+    wide: bool8;
     loads: u32;
     half_loads: u32;
     quarter_loads: u32;
@@ -30,12 +30,12 @@ public data UnrollDemand {
     reused_addresses: u32;
     arithmetic: u32;
     arithmetic_q4: u32;
-    has_reduction: bool;
+    has_reduction: bool8;
     reduction: |sc|::OpCost;
     invariant_vectors: u16;
     peak_vectors: u16;
     live_gprs: u16;
-    register_cutoff: bool;
+    register_cutoff: bool8;
 }
 
 public data UnrollScore {
@@ -45,25 +45,25 @@ public data UnrollScore {
 
 public data X86PlanInput {
     features: u32;
-    needs_sse4_1: bool;
-    needs_ssse3: bool;
-    has_f32_splat: bool;
-    widening: bool;
-    has_narrow: bool;
-    narrow_is_wrapping: bool;
-    narrow_has_shift: bool;
-    has_reduce: bool;
-    has_const_limit: bool;
+    needs_sse4_1: bool8;
+    needs_ssse3: bool8;
+    has_f32_splat: bool8;
+    widening: bool8;
+    has_narrow: bool8;
+    narrow_is_wrapping: bool8;
+    narrow_has_shift: bool8;
+    has_reduce: bool8;
+    has_const_limit: bool8;
     const_limit: u64;
     vector_lanes_128: u64;
-    has_widen_load64_zext: bool;
-    has_narrow_shift_keys: bool;
-    has_avx2_core_keys: bool;
-    has_avx2_splat_f32x8: bool;
-    has_avx2_reduce_keys: bool;
-    has_avx2_extract_128: bool;
-    has_sse_128_core_keys: bool;
-    has_sse_128_reduce_keys: bool;
+    has_widen_load64_zext: bool8;
+    has_narrow_shift_keys: bool8;
+    has_avx2_core_keys: bool8;
+    has_avx2_splat_f32x8: bool8;
+    has_avx2_reduce_keys: bool8;
+    has_avx2_extract_128: bool8;
+    has_sse_128_core_keys: bool8;
+    has_sse_128_reduce_keys: bool8;
 }
 
 machine sat_add_u16(
@@ -213,7 +213,7 @@ public machine unroll_score_twice(
 machine unroll_score_lt(
     a: @UnrollScore,
     b: @UnrollScore
-) -> bool {
+) -> bool8 {
     a.cycles_q4 < b.cycles_q4 || (a.cycles_q4 == b.cycles_q4 && a.instructions < b.instructions)
 }
 
@@ -227,12 +227,12 @@ machine consider_width(
     demand: @UnrollDemand,
     prev: @LayoutStepState,
     vectors: u32,
-    pairs: bool
+    pairs: bool8
 ) -> LayoutStepState {
     let doubled: UnrollScore = unroll_score_twice(@prev.score);
     let cand_u: UnrollLayout = UnrollLayout { vectors: vectors, paired: false };
     let score_u: UnrollScore = unroll_demand_cost(profile, demand, @cand_u);
-    let pick_u: bool = unroll_score_lt(@score_u, @doubled);
+    let pick_u: bool8 = unroll_score_lt(@score_u, @doubled);
     let best1_layout: UnrollLayout = match pick_u {
         true -> cand_u,
         false -> UnrollLayout { vectors: prev.layout.vectors, paired: prev.layout.paired }
@@ -258,7 +258,7 @@ public machine unroll_select_layout(
     profile: @|sc|::SimdProfile,
     demand: @UnrollDemand,
     max_vectors: u64,
-    pairs: bool
+    pairs: bool8
 ) -> UnrollLayout {
     let base: UnrollLayout = UnrollLayout { vectors: 1u32, paired: false };
     transition max_vectors < 2u64 {
@@ -281,7 +281,7 @@ public machine unroll_select_layout(
 public machine x86_select_width_plan(
     spec: @X86PlanInput
 ) -> u8 {
-    let features_ok: bool = (!spec.needs_sse4_1 || (spec.features & X86_FEAT_SSE4_1) != 0u32) && (!spec.needs_ssse3 || (spec.features & X86_FEAT_SSSE3) != 0u32)
+    let features_ok: bool8 = (!spec.needs_sse4_1 || (spec.features & X86_FEAT_SSE4_1) != 0u32) && (!spec.needs_ssse3 || (spec.features & X86_FEAT_SSSE3) != 0u32)
         && (!spec.widening || spec.has_widen_load64_zext) && (!spec.has_narrow || (spec.narrow_is_wrapping && (!spec.narrow_has_shift || spec.has_narrow_shift_keys)));
     match !features_ok {
         true -> X86_PLAN_REJECT,
@@ -290,7 +290,7 @@ public machine x86_select_width_plan(
                 true -> spec.vector_lanes_128 + spec.vector_lanes_128,
                 false -> 18446744073709551615u64
             };
-            let avx2_ok: bool = (spec.features & X86_FEAT_AVX2) != 0u32 && !(spec.has_const_limit && spec.const_limit < lanes_256) && spec.has_avx2_core_keys
+            let avx2_ok: bool8 = (spec.features & X86_FEAT_AVX2) != 0u32 && !(spec.has_const_limit && spec.const_limit < lanes_256) && spec.has_avx2_core_keys
                 && (!spec.has_f32_splat || spec.has_avx2_splat_f32x8) && (!spec.widening || spec.has_avx2_splat_f32x8) && (!spec.has_reduce || spec.has_avx2_reduce_keys)
                 && (!spec.has_narrow || spec.has_avx2_extract_128);
             match avx2_ok {

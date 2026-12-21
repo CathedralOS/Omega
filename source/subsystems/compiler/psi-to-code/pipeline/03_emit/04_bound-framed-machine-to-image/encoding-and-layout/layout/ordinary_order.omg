@@ -23,7 +23,7 @@ public machine derive_block_order_with_scratch(
     blocks: @[OrderBlock],
     count: u64,
     entry_block_id: u64,
-    single_entry_policy: bool,
+    single_entry_policy: bool8,
     positions: @mutable [|jt|::BlockIndexEntry],
     following: @mutable [u64],
     preceding: @mutable [u64],
@@ -31,12 +31,12 @@ public machine derive_block_order_with_scratch(
     jump_target: @mutable [u64],
     chain_head: @mutable [u64],
     chain_tail: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     out_order: @mutable [u64]
-) -> bool
+) -> bool8
     requires count <=
     blocks.length && count <= out_order.length {
-    let scratch_ok: bool = count > 0u64 && count <= positions.length && count <= following.length && count <= preceding.length && count <= in_degree.length
+    let scratch_ok: bool8 = count > 0u64 && count <= positions.length && count <= following.length && count <= preceding.length && count <= in_degree.length
         && count <= jump_target.length && count <= chain_head.length && count <= chain_tail.length && count <= visited.length;
     match scratch_ok {
         false -> false,
@@ -62,7 +62,7 @@ public machine derive_block_order_with_scratch(
         blocks: @[OrderBlock],
         count: u64,
         entry_block_id: u64,
-        single_entry_policy: bool,
+        single_entry_policy: bool8,
         positions: @mutable [|jt|::BlockIndexEntry],
         following: @mutable [u64],
         preceding: @mutable [u64],
@@ -70,15 +70,15 @@ public machine derive_block_order_with_scratch(
         jump_target: @mutable [u64],
         chain_head: @mutable [u64],
         chain_tail: @mutable [u64],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         out_order: @mutable [u64]
-    ) -> bool
+    ) -> bool8
         requires count > 0u64 && count <=
         blocks.length && count <= out_order.length
         requires count <= positions.length && count <= following.length && count <= preceding.length
         requires count <= in_degree.length && count <= jump_target.length && count <= chain_head.length
         requires count <= chain_tail.length && count <= visited.length {
-        let unique_ok: bool = build_positions(blocks, count, positions);
+        let unique_ok: bool8 = build_positions(blocks, count, positions);
         match !unique_ok {
             true -> false,
             _ -> {
@@ -87,7 +87,7 @@ public machine derive_block_order_with_scratch(
                     true -> false,
                     _ -> {
                         let entry: u64 = entry_opt.value;
-                        let policy_ok: bool = !single_entry_policy || (count == 1u64 && blocks[entry].term_kind == TERM_RETURN);
+                        let policy_ok: bool8 = !single_entry_policy || (count == 1u64 && blocks[entry].term_kind == TERM_RETURN);
                         match !policy_ok {
                             true -> false,
                             _ ->
@@ -116,7 +116,7 @@ public machine derive_block_order_with_scratch(
         blocks: @[OrderBlock],
         count: u64,
         positions: @mutable [|jt|::BlockIndexEntry]
-    ) -> bool
+    ) -> bool8
         requires count <= positions.length && count <=
         blocks.length {
         match count == 0u64 {
@@ -135,7 +135,7 @@ public machine derive_block_order_with_scratch(
         i: u64,
         n: u64,
         prev_id: u64
-    ) -> bool
+    ) -> bool8
         requires n <= positions.length && n <=
         blocks.length && i >= 1u64 && i <= n
         terminates by n - i {
@@ -206,7 +206,7 @@ public machine derive_block_order_with_scratch(
         positions: @[|jt|::BlockIndexEntry],
         i: u64,
         n: u64
-    ) -> bool
+    ) -> bool8
         requires n <= positions.length && i >= 1u64 && i <= n
         terminates by n - i {
         transition i < n {
@@ -220,7 +220,7 @@ public machine derive_block_order_with_scratch(
     }
 
     machine clear_bool_prefix(
-        buf: @mutable [bool],
+        buf: @mutable [bool8],
         i: u64,
         n: u64
     )
@@ -246,22 +246,22 @@ public machine derive_block_order_with_scratch(
         jump_target: @mutable [u64],
         chain_head: @mutable [u64],
         chain_tail: @mutable [u64],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         out_order: @mutable [u64]
-    ) -> bool
+    ) -> bool8
         requires count > 0u64 && count <=
         blocks.length && count <= out_order.length && entry < count
         requires count <= positions.length && count <= following.length && count <= preceding.length
         requires count <= in_degree.length && count <= jump_target.length && count <= chain_head.length
         requires count <= chain_tail.length && count <= visited.length {
         init_arrays(following, preceding, in_degree, jump_target, chain_head, chain_tail, 0u64, count);
-        let ft_ok: bool = link_fallthroughs(blocks, count, positions, following, preceding, 0u64);
+        let ft_ok: bool8 = link_fallthroughs(blocks, count, positions, following, preceding, 0u64);
         match !ft_ok || preceding[entry] != POS_NONE {
             true -> false,
             _ -> {
                 count_edges(blocks, count, positions, in_degree, jump_target, 0u64);
                 clear_bool_prefix(visited, 0u64, count);
-                let chains_ok: bool = init_chains(count, following, preceding, chain_head, chain_tail, visited, 0u64);
+                let chains_ok: bool8 = init_chains(count, following, preceding, chain_head, chain_tail, visited, 0u64);
                 match !chains_ok {
                     true -> false,
                     _ -> {
@@ -317,7 +317,7 @@ public machine derive_block_order_with_scratch(
         following: @mutable [u64],
         preceding: @mutable [u64],
         src: u64
-    ) -> bool
+    ) -> bool8
         requires count <=
         blocks.length && count <= positions.length && count <= following.length && count <= preceding.length && src <= count
         terminates by count - src {
@@ -426,7 +426,7 @@ public machine derive_block_order_with_scratch(
     machine walk_fallthrough_chain(
         count: u64,
         following: @[u64],
-        init_visited: @mutable [bool],
+        init_visited: @mutable [bool8],
         cur: u64,
         rem: u64
     ) -> |cb|::OptU64
@@ -457,9 +457,9 @@ public machine derive_block_order_with_scratch(
         preceding: @[u64],
         chain_head: @mutable [u64],
         chain_tail: @mutable [u64],
-        init_visited: @mutable [bool],
+        init_visited: @mutable [bool8],
         root: u64
-    ) -> bool
+    ) -> bool8
         requires count <= following.length && count <= preceding.length && count <= chain_head.length
         requires count <= chain_tail.length && count <= init_visited.length && root <= count
         terminates by count - root {
@@ -496,7 +496,7 @@ public machine derive_block_order_with_scratch(
     )
         requires count <= following.length && count <= preceding.length && count <= chain_head.length
         requires count <= chain_tail.length && src < count && dst < count {
-        let blocked: bool = following[src] != POS_NONE || dst == entry || dst == src || preceding[dst] != POS_NONE || chain_head[src] == dst;
+        let blocked: bool8 = following[src] != POS_NONE || dst == entry || dst == src || preceding[dst] != POS_NONE || chain_head[src] == dst;
         match blocked {
             true -> {},
             _ -> {
@@ -535,7 +535,7 @@ public machine derive_block_order_with_scratch(
                 let dst: u64 = jump_target[src];
                 match dst < count && dst < in_degree.length {
                     true -> {
-                        let eligible: bool = match pass_kind == 0u8 {
+                        let eligible: bool8 = match pass_kind == 0u8 {
                             true -> in_degree[dst] == 1u64,
                             _ ->
                                 match pass_kind == 1u8 {
@@ -562,7 +562,7 @@ public machine derive_block_order_with_scratch(
         blocks: @[OrderBlock],
         count: u64,
         following: @[u64],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         cur: u64,
         out_order: @mutable [u64],
         written: u64,
@@ -596,7 +596,7 @@ public machine derive_block_order_with_scratch(
         entry: u64,
         following: @[u64],
         preceding: @[u64],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         out_order: @mutable [u64],
         idx: u64,
         written: u64
@@ -626,9 +626,9 @@ public machine derive_block_order(
     blocks: @[OrderBlock],
     count: u64,
     entry_block_id: u64,
-    single_entry_policy: bool,
+    single_entry_policy: bool8,
     out_order: @mutable [u64]
-) -> bool
+) -> bool8
     requires count <=
     blocks.length && count <= out_order.length {
     match count == 0u64 || count > MAX_ORDER_BLOCKS {
@@ -641,7 +641,7 @@ public machine derive_block_order(
             mutable jump_target: [u64; 32];
             mutable chain_head: [u64; 32];
             mutable chain_tail: [u64; 32];
-            mutable visited: [bool; 32];
+            mutable visited: [bool8; 32];
             derive_block_order_with_scratch(
                 blocks,
                 count,

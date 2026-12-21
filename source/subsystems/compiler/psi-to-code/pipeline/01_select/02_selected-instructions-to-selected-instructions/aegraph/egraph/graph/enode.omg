@@ -225,7 +225,7 @@ public machine enode_shifted_alu(
 public machine valid_extract(
     shift: u8,
     width: u8
-) -> bool {
+) -> bool8 {
     shift != 0u8 && width != 0u8 && (shift as u64) + (width as u64) <= 64u64
 }
 
@@ -320,7 +320,7 @@ public machine enode_arity(
 // True if operands (a, b) are commutative (including multiply operands of Madd/FMA).
 public machine enode_ab_commutative(
     kind: u8
-) -> bool {
+) -> bool8 {
     transition (kind) {
         3u8 -> true,
         5u8 -> true,
@@ -354,7 +354,7 @@ public machine enode_ab_commutative(
 public machine enode_eq(
     x: ENode,
     y: ENode
-) -> bool {
+) -> bool8 {
     x.kind == y.kind && x.a == y.a && x.b == y.b && x.c == y.c && x.imm == y.imm && x.aux == y.aux && x.aux2 == y.aux2
 }
 
@@ -367,7 +367,7 @@ machine fnv_mix(
 }
 
 machine fnv_mix_if(
-    cond: bool,
+    cond: bool8,
     h: u64,
     v: u64
 ) -> u64 {

@@ -40,7 +40,7 @@ public machine pe_isa_machine_code(
 
 public machine pe_import_name_is_valid(
     name: @[u8]
-) -> bool {
+) -> bool8 {
     |imp|::pe_import_name_valid(name)
 }
 
@@ -60,7 +60,7 @@ public machine pe_directory_rva_of(
 
 public machine pe_ranges_sorted_disjoint(
     ranges: @[|unw|::FunctionRangeSpan]
-) -> bool {
+) -> bool8 {
     |unw|::ranges_sorted_non_overlapping(ranges)
 }
 
@@ -86,7 +86,7 @@ public machine pe_apply_data_export_patches(
     export_directory_rdata_offset: u64,
     data_rva: u32,
     patches: @[|sc|::DataExportPatch]
-) -> bool {
+) -> bool8 {
     |epe|::apply_data_export_patches(rdata, export_directory_rdata_offset, data_rva, patches)
 }
 

@@ -45,19 +45,19 @@ public data PrimitiveLocalCand [copy] {
     scalar_tag: u64;
     shape_bytes: u32;
     shape_align: u16;
-    is_establish_primitive_local: bool;
-    has_scalar_result: bool;
+    is_establish_primitive_local: bool8;
+    has_scalar_result: bool8;
     multiplicity: u64;
-    qual_establishments_empty: bool;
-    projected_quals_empty: bool;
-    claims_empty: bool;
-    declares_op_result: bool;
-    type_is_matching_primitive_scalar: bool;
-    register_storage_shape_matches: bool;
+    qual_establishments_empty: bool8;
+    projected_quals_empty: bool8;
+    claims_empty: bool8;
+    declares_op_result: bool8;
+    type_is_matching_primitive_scalar: bool8;
+    register_storage_shape_matches: bool8;
 }
 
 public data OptPrimitiveLocal [copy] {
-    found: bool;
+    found: bool8;
     operation_id: u64;
     structural_type: u64;
     scalar_tag: u64;
@@ -76,11 +76,11 @@ public data BlockArrivalRow [copy] {
     place_id: u64;
     structural_type: u64;
     access: u64;
-    declares_block_param: bool;
+    declares_block_param: bool8;
 }
 
 public data OptParam [copy] {
-    found: bool;
+    found: bool8;
     place_id: u64;
     structural_type: u64;
     access: u64;
@@ -95,7 +95,7 @@ public data OpResultRow [copy] {
 }
 
 public data OptTypeId [copy] {
-    found: bool;
+    found: bool8;
     type_id: u64;
 }
 
@@ -112,47 +112,47 @@ public data FragmentsResolution [copy] {
 public data ReadGeometrySpec [copy] {
     read_kind: u8;
     place_id: u64;
-    has_structural_signature: bool;
-    has_scalar_result: bool;
-    result_is_u64: bool;
+    has_structural_signature: bool8;
+    has_scalar_result: bool8;
+    result_is_u64: bool8;
     loaded_scalar_tag: u64;
-    loaded_is_callable: bool;
+    loaded_is_callable: bool8;
     storage_scalar_tag: u64;
-    storage_is_callable: bool;
-    has_register_storage_shape: bool;
-    is_wide_fixed_integer: bool;
-    path_empty: bool;
-    path_starts_with_referent: bool;
-    indices_empty: bool;
-    runtime_indices_match: bool;
+    storage_is_callable: bool8;
+    has_register_storage_shape: bool8;
+    is_wide_fixed_integer: bool8;
+    path_empty: bool8;
+    path_starts_with_referent: bool8;
+    indices_empty: bool8;
+    runtime_indices_match: bool8;
     arg_access: u64;
     // Reference / storage / descriptor geometry
-    has_ref_root_type: bool;
-    storage_addr_geom_ok: bool;
+    has_ref_root_type: bool8;
+    storage_addr_geom_ok: bool8;
     geom_byte_offset: u32;
     geom_pointer_slot_count: u64;
-    descriptor_source_geom_ok: bool;
-    geom_readable: bool;
+    descriptor_source_geom_ok: bool8;
+    geom_readable: bool8;
     byte_carrier_kind: u8;
     length_byte_offset: u32;
-    elem_view_len_geom_ok: bool;
+    elem_view_len_geom_ok: bool8;
     expected_elem_len_offset: u32;
-    field_bytes_root_ok: bool;
-    projected_byte_field_ok: bool;
+    field_bytes_root_ok: bool8;
+    projected_byte_field_ok: bool8;
     byte_field_length_offset: u32;
-    query_admits_result: bool;
-    has_agg_home: bool;
+    query_admits_result: bool8;
+    has_agg_home: bool8;
     agg_home_type: u64;
-    primitive_read_geom_ok: bool;
+    primitive_read_geom_ok: bool8;
     // Field / case field read specifics
     root_type_shape_kind: u8;
     root_ref_access: u64;
-    field_read_ok: bool;
+    field_read_ok: bool8;
     field_read_offset: u32;
 }
 
 public data ReadGeometryResult [copy] {
-    found: bool;
+    found: bool8;
     place_id: u64;
     byte_offset: u32;
     pointer_slot_count: u64;
@@ -190,7 +190,7 @@ public machine find_primitive_local(
                         },
                     true -> {
                         let c: PrimitiveLocalCand = cs[first_idx];
-                        let ok: bool = !c.has_scalar_result && c.multiplicity == |sa|::MULT_UNRESTRICTED && c.qual_establishments_empty && c.projected_quals_empty
+                        let ok: bool8 = !c.has_scalar_result && c.multiplicity == |sa|::MULT_UNRESTRICTED && c.qual_establishments_empty && c.projected_quals_empty
                             && c.claims_empty && c.declares_op_result && c.type_is_matching_primitive_scalar && c.register_storage_shape_matches;
                         match ok {
                             true ->
@@ -388,8 +388,8 @@ public machine find_projected_read_root(
 // Mirrors `primitive_local_input.rs::read_storage_codec` (lines 94-122).
 public machine resolve_read_storage_codec(
     entry_block: u64,
-    has_structural_signature: bool,
-    has_scalar_result: bool,
+    has_structural_signature: bool8,
+    has_scalar_result: bool8,
     read_kind: u8,
     place: u64,
     locals: @[PrimitiveLocalCand],
@@ -428,7 +428,7 @@ public machine resolve_read_storage_codec(
 // Mirrors `primitive_local_input.rs::read_storage_fragments` (lines 124-148).
 public machine resolve_read_storage_fragments(
     entry_block: u64,
-    has_structural_signature: bool,
+    has_structural_signature: bool8,
     read_kind: u8,
     place: u64,
     sig_params: @[ParamRow],
@@ -461,16 +461,16 @@ public machine resolve_read_storage_fragments(
 
 // Mirrors `primitive_local_input.rs::length_count_matches` (lines 150-164).
 public machine length_count_matches(
-    result_is_u64: bool,
-    runtime_indices_match: bool
-) -> bool
+    result_is_u64: bool8,
+    runtime_indices_match: bool8
+) -> bool8
     reaches none {
     result_is_u64 && runtime_indices_match
 }
 
 machine is_reading_borrow(
     access: u64
-) -> bool
+) -> bool8
     reaches none {
     access == |sa|::ACCESS_SHARED_BORROW || access == |sa|::ACCESS_MUTABLE_BORROW
 }
@@ -509,7 +509,7 @@ public machine resolve_read_geometry(
                 false ->
                     match spec.read_kind {
                         2u8 -> {
-                            let carrier_ok: bool = spec.byte_carrier_kind == CARRIER_BORROWED_VIEW || spec.byte_carrier_kind == CARRIER_BOUNDED_OWNED;
+                            let carrier_ok: bool8 = spec.byte_carrier_kind == CARRIER_BORROWED_VIEW || spec.byte_carrier_kind == CARRIER_BOUNDED_OWNED;
                             let expected: u32 = match spec.byte_carrier_kind == CARRIER_BORROWED_VIEW {
                                 true -> 8u32,
                                 false -> 0u32
@@ -566,8 +566,8 @@ public machine resolve_read_geometry(
                                 false -> fail
                             },
                         6u8 -> {
-                            let scalar_match: bool = spec.storage_scalar_tag == spec.loaded_scalar_tag || (spec.storage_is_callable && spec.loaded_is_callable);
-                            let storage_ok: bool = spec.has_register_storage_shape || spec.is_wide_fixed_integer;
+                            let scalar_match: bool8 = spec.storage_scalar_tag == spec.loaded_scalar_tag || (spec.storage_is_callable && spec.loaded_is_callable);
+                            let storage_ok: bool8 = spec.has_register_storage_shape || spec.is_wide_fixed_integer;
                             match !scalar_match || !storage_ok {
                                 true -> fail,
                                 false -> {
@@ -588,7 +588,7 @@ public machine resolve_read_geometry(
                                                 true -> fail,
                                                 false -> {
                                                     let param: OptParam = find_read_parameter(entry_block, sig_params, arrivals, spec.place_id);
-                                                    let root_ok: bool = spec.has_agg_home || (param.found && (is_reading_borrow(param.access)
+                                                    let root_ok: bool8 = spec.has_agg_home || (param.found && (is_reading_borrow(param.access)
                                                         || param.access == |sa|::ACCESS_OWNED));
                                                     match root_ok && spec.primitive_read_geom_ok && spec.runtime_indices_match {
                                                         true ->
@@ -626,7 +626,7 @@ public machine resolve_read_geometry(
             true -> err_val,
             false -> {
                 let param: OptParam = find_read_parameter(entry_blk, s_params, arrs, sp.place_id);
-                let access_ok: bool = match param.found {
+                let access_ok: bool8 = match param.found {
                     true -> param.access == sp.arg_access && param.access != |sa|::ACCESS_WRITE_ONLY_BORROW,
                     false -> {
                         let op_idx: u64 = find_op_result(op_res, sp.place_id, 0u64);
@@ -644,7 +644,7 @@ public machine resolve_read_geometry(
                         }
                     }
                 };
-                let ref_prefix_ok: bool = !sp.path_starts_with_referent || (sp.root_type_shape_kind == SHAPE_REFERENCE && is_reading_borrow(sp.root_ref_access)
+                let ref_prefix_ok: bool8 = !sp.path_starts_with_referent || (sp.root_type_shape_kind == SHAPE_REFERENCE && is_reading_borrow(sp.root_ref_access)
                     && sp.arg_access == sp.root_ref_access);
                 match access_ok && ref_prefix_ok && sp.field_read_ok {
                     true -> ReadGeometryResult {

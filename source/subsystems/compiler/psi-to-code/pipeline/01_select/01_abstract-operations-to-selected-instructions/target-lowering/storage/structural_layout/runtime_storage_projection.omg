@@ -31,7 +31,7 @@ public data FieldGeometryResult [copy] {
     field_row_index: u64;
     field_shape: |layout_base|::ValueShape;
     byte_offset: u32;
-    has_repeated_stride: bool;
+    has_repeated_stride: bool8;
     repeated_stride: u64;
 }
 
@@ -64,7 +64,7 @@ public data StaticProjectionResult [copy] {
 public data ByteSequenceFieldGeometryResult [copy] {
     status: u8;
     offending_type: u64;
-    found: bool;
+    found: bool8;
     byte_offset: u32;
     byte_carrier_kind: u8;
     byte_capacity: u64;
@@ -73,7 +73,7 @@ public data ByteSequenceFieldGeometryResult [copy] {
 public data BoundedByteFieldGeometryResult [copy] {
     status: u8;
     offending_type: u64;
-    found: bool;
+    found: bool8;
     byte_offset: u32;
     byte_capacity: u64;
 }
@@ -85,26 +85,26 @@ public data DeclarationResolveResult [copy] {
 }
 
 public data ShapeKindLookupResult [copy] {
-    found: bool;
+    found: bool8;
     shape_kind: u8;
     byte_carrier_kind: u8;
     byte_capacity: u64;
 }
 
 public data LiveFieldLookupResult [copy] {
-    found: bool;
+    found: bool8;
     field_row_index: u64;
     live_position: u64;
 }
 
 public data SumCaseLookupResult [copy] {
-    found: bool;
+    found: bool8;
     case_row_index: u64;
     case_position: u64;
 }
 
 public data ByteElementProjectionResult [copy] {
-    valid: bool;
+    valid: bool8;
     scalar: |layout_base|::ScalarDescriptor;
     byte_offset: u32;
     index_count: u64;
@@ -121,7 +121,7 @@ public machine empty_projected_storage(
 
 public machine is_valid_leaf_mode(
     leaf_mode: u8
-) -> bool {
+) -> bool8 {
     leaf_mode <= LEAF_MODE_BORROWED
 }
 
@@ -214,7 +214,7 @@ machine field_geometry_walk_loop(
     field_rows: @[|layout_base|::StructuralFieldRow],
     placed_layouts: @[|layout_base|::PlacedFieldLayoutRow],
     owner_type: u64,
-    use_common_layout: bool,
+    use_common_layout: bool8,
     common_layout_start: u64,
     common_layout_count: u64,
     field_start: u64,
@@ -473,7 +473,7 @@ public machine field_geometry(
                                 repeated_stride: 0u64
                             },
                         true -> {
-                            let use_common: bool = found_type.row.shape_kind == |layout_base|::SHAPE_KIND_MIXED || found_type.row.shape_kind == |layout_base|::SHAPE_KIND_TARGET_SUM;
+                            let use_common: bool8 = found_type.row.shape_kind == |layout_base|::SHAPE_KIND_MIXED || found_type.row.shape_kind == |layout_base|::SHAPE_KIND_TARGET_SUM;
                             match use_common {
                                 false ->
                                     field_geometry_walk_loop(
@@ -560,10 +560,10 @@ machine storage_projection_step_loop(
     segment_cursor: u64,
     segment_end: u64,
     selected_storage: ProjectedStorage,
-    has_selected_shape: bool,
+    has_selected_shape: bool8,
     selected_shape: |layout_base|::ValueShape,
     total_offset: u32,
-    has_repeated_stride: bool,
+    has_repeated_stride: bool8,
     repeated_stride: u64,
     output_indices: @mutable [|layout_base|::RuntimeIndex],
     written_indices: u64
@@ -612,7 +612,7 @@ machine storage_projection_step_loop(
                 }
             },
         false -> {
-            let current_type_valid: bool = match selected_storage.storage_kind == PROJECTED_STORAGE_DECLARATION {
+            let current_type_valid: bool8 = match selected_storage.storage_kind == PROJECTED_STORAGE_DECLARATION {
                 true -> true,
                 false ->
                     selected_storage.field_row_index < field_rows.length && field_rows[selected_storage.field_row_index].field_type_kind == |layout_base|::FIELD_TYPE_STRUCTURAL
@@ -892,8 +892,8 @@ machine storage_projection_step_loop(
                                                 index_count: written_indices
                                             },
                                         true -> {
-                                            let is_fixed_array: bool = found_type.row.shape_kind == |layout_base|::SHAPE_KIND_FIXED_ARRAY && found_type.row.has_literal_length;
-                                            let is_element_view: bool = found_type.row.shape_kind == |layout_base|::SHAPE_KIND_ELEMENT_VIEW && |layout_base|::is_valid_optional_access_kind(found_type.row.access_kind);
+                                            let is_fixed_array: bool8 = found_type.row.shape_kind == |layout_base|::SHAPE_KIND_FIXED_ARRAY && found_type.row.has_literal_length;
+                                            let is_element_view: bool8 = found_type.row.shape_kind == |layout_base|::SHAPE_KIND_ELEMENT_VIEW && |layout_base|::is_valid_optional_access_kind(found_type.row.access_kind);
                                             match is_fixed_array || is_element_view {
                                                 false ->
                                                     RuntimeStorageProjectionResult {
@@ -905,7 +905,7 @@ machine storage_projection_step_loop(
                                                         index_count: written_indices
                                                     },
                                                 true -> {
-                                                    let fixed_bounds_valid: bool = match is_fixed_array && segment.kind == |layout_base|::SEGMENT_KIND_FIXED_INDEX {
+                                                    let fixed_bounds_valid: bool8 = match is_fixed_array && segment.kind == |layout_base|::SEGMENT_KIND_FIXED_INDEX {
                                                         true -> segment.fixed_index < found_type.row.literal_length,
                                                         false -> true
                                                     };
@@ -1276,7 +1276,7 @@ public machine projected_storage_shape_kind(
 machine candidate_matches_unrestricted_scalar(
     candidate_row: |layout_base|::StructuralTypeRow,
     target_scalar: |layout_base|::ScalarDescriptor
-) -> bool {
+) -> bool8 {
     candidate_row.shape_kind == |layout_base|::SHAPE_KIND_PRIMITIVE_SCALAR && !candidate_row.has_scalar_restriction && |layout_base|::scalars_equal(
         candidate_row.scalar,
         target_scalar
@@ -1286,7 +1286,7 @@ machine candidate_matches_unrestricted_scalar(
 machine candidate_matches_restricted_scalar(
     candidate_row: |layout_base|::StructuralTypeRow,
     field_row: |layout_base|::StructuralFieldRow
-) -> bool {
+) -> bool8 {
     candidate_row.shape_kind == |layout_base|::SHAPE_KIND_PRIMITIVE_SCALAR && candidate_row.has_scalar_restriction && candidate_row.scalar_restriction_field_kind == field_row.field_type_kind
         && |layout_base|::scalars_equal(candidate_row.scalar, field_row.scalar)
 }
@@ -1296,7 +1296,7 @@ machine candidate_matches_byte_sequence(
     carrier_kind: u8,
     byte_capacity: u64,
     expected_access: u8
-) -> bool {
+) -> bool8 {
     candidate_row.shape_kind == |layout_base|::SHAPE_KIND_BYTE_SEQUENCE && !candidate_row.has_scalar_restriction && candidate_row.byte_carrier_kind == carrier_kind
         && candidate_row.byte_capacity == byte_capacity && (carrier_kind == |layout_base|::BYTE_CARRIER_BOUNDED_OWNED || candidate_row.access_kind == expected_access)
 }
@@ -1306,8 +1306,8 @@ machine declaration_matches_field_leaf(
     field_row: |layout_base|::StructuralFieldRow,
     leaf_mode: u8,
     access_kind: u8,
-    has_expected_type: bool
-) -> bool {
+    has_expected_type: bool8
+) -> bool8 {
     match {
         leaf_mode == LEAF_MODE_CANONICAL ->
             match {
@@ -1454,7 +1454,7 @@ machine find_matching_leaf_type_loop(
 public machine projected_storage_declaration(
     projected: ProjectedStorage,
     root_type: u64,
-    has_expected_type: bool,
+    has_expected_type: bool8,
     expected_type: u64,
     leaf_mode: u8,
     access_kind: u8,
@@ -1599,7 +1599,7 @@ public machine storage_projection_path(
     segments: @[|layout_base|::PathSegment],
     segment_start: u64,
     segment_end: u64,
-    has_expected_type: bool,
+    has_expected_type: bool8,
     expected_type: u64,
     leaf_mode: u8,
     access_kind: u8,
@@ -1777,7 +1777,7 @@ public machine contiguous_byte_sequence_element(
                                         true -> 8u32,
                                         false -> 0u32
                                     };
-                                    let has_extent: bool = carrier_lookup.row.byte_carrier_kind != |layout_base|::BYTE_CARRIER_BORROWED_VIEW;
+                                    let has_extent: bool8 = carrier_lookup.row.byte_carrier_kind != |layout_base|::BYTE_CARRIER_BORROWED_VIEW;
                                     let payload_offset: |layout_base|::CheckedU32Result = |layout_base|::checked_add_u32(
                                         prefix_projection.byte_offset,
                                         payload_base
@@ -1874,7 +1874,7 @@ public machine runtime_projection_with_leaf_mode(
     segments: @[|layout_base|::PathSegment],
     segment_start: u64,
     segment_end: u64,
-    has_expected_type: bool,
+    has_expected_type: bool8,
     expected_type: u64,
     leaf_mode: u8,
     access_kind: u8,

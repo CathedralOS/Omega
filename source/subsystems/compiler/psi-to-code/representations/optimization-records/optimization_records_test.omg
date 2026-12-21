@@ -19,7 +19,7 @@ public machine run_optimization_records_test<const Test: OptimizationRecordsTest
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -56,22 +56,22 @@ public machine test_extent_scaled_ceilings_grow_per_reference_extent()
     let b2: |bg|::OptimizationWorkBudget = |bg|::budget_new(20u64, 40u64, 60u64, 8u64, 10u64).budget;
     let b3: |bg|::OptimizationWorkBudget = |bg|::budget_new(30u64, 60u64, 90u64, 12u64, 15u64).budget;
 
-    let s0: bool = |bg|::budget_equals(|bg|::budget_for_extent(b, 0u64), b);
-    let s1: bool = |bg|::budget_equals(|bg|::budget_for_extent(b, ref_ext), b);
-    let s2: bool = |bg|::budget_equals(|bg|::budget_for_extent(b, ref_ext + 1u64), b2);
-    let s3: bool = |bg|::budget_equals(|bg|::budget_for_extent(b, 3u64 * ref_ext), b3);
+    let s0: bool8 = |bg|::budget_equals(|bg|::budget_for_extent(b, 0u64), b);
+    let s1: bool8 = |bg|::budget_equals(|bg|::budget_for_extent(b, ref_ext), b);
+    let s2: bool8 = |bg|::budget_equals(|bg|::budget_for_extent(b, ref_ext + 1u64), b2);
+    let s3: bool8 = |bg|::budget_equals(|bg|::budget_for_extent(b, 3u64 * ref_ext), b3);
 
     let linear: |bg|::OptimizationWorkBudget = |bg|::budget_new(1u64, 1u64, 2u64 * ref_ext, 1u64, 1u64).budget;
     let e7: u64 = 7u64 * ref_ext + 5u64;
-    let lin_ok: bool = 2u64 * 1u64 <= |bg|::budget_for_extent(linear, 1u64).validation_steps && 2u64 * ref_ext <= |bg|::budget_for_extent(linear, ref_ext).validation_steps
+    let lin_ok: bool8 = 2u64 * 1u64 <= |bg|::budget_for_extent(linear, 1u64).validation_steps && 2u64 * ref_ext <= |bg|::budget_for_extent(linear, ref_ext).validation_steps
         && 2u64 * e7 <= |bg|::budget_for_extent(linear, e7).validation_steps;
 
     let quad_ext: u64 = 64u64 * ref_ext;
-    let quad_exceeds: bool = quad_ext * quad_ext > |bg|::budget_for_extent(linear, quad_ext).validation_steps;
+    let quad_exceeds: bool8 = quad_ext * quad_ext > |bg|::budget_for_extent(linear, quad_ext).validation_steps;
 
     let u64_max: u64 = 18446744073709551615u64;
     let wide: |bg|::OptimizationWorkBudget = |bg|::budget_new(1u64, 1u64, u64_max / 2u64, 1u64, 1u64).budget;
-    let sat_ok: bool = |bg|::budget_for_extent(wide, 3u64 * ref_ext).validation_steps == u64_max;
+    let sat_ok: bool8 = |bg|::budget_for_extent(wide, 3u64 * ref_ext).validation_steps == u64_max;
 
     require_true(s0 && s1 && s2 && s3 && lin_ok && quad_exceeds && sat_ok);
 }
@@ -147,7 +147,7 @@ public machine test_identity_domains_distinct_and_streamed_agrees()
     let d4: [u8; 32] = r4.digest;
     let d5: [u8; 32] = r5.digest;
 
-    let all_distinct: bool = !|id|::digest_equals(@d0[..], @d1[..]) && !|id|::digest_equals(@d0[..], @d2[..]) && !|id|::digest_equals(@d0[..], @d3[..])
+    let all_distinct: bool8 = !|id|::digest_equals(@d0[..], @d1[..]) && !|id|::digest_equals(@d0[..], @d2[..]) && !|id|::digest_equals(@d0[..], @d3[..])
         && !|id|::digest_equals(@d0[..], @d4[..]) && !|id|::digest_equals(@d0[..], @d5[..]) && !|id|::digest_equals(@d1[..], @d2[..]) && !|id|::digest_equals(
         @d1[..],
         @d3[..]

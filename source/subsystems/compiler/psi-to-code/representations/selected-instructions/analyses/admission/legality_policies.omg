@@ -77,7 +77,7 @@ public machine unit_in_bitset128(
     units: @[u16],
     len: u64,
     unit: u16
-) -> bool {
+) -> bool8 {
     transition (unit < 64u16) {
         true -> {
             (bits.lo & bit_u64(unit)) != 0u64
@@ -94,7 +94,7 @@ public machine unit_in_bitset128(
 }
 
 public data PolicyViewsResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -106,7 +106,7 @@ machine all_units_in_caller_saved(
     bits: UnitBitset128,
     sorted_caller_saved: @[u16],
     cs_len: u64
-) -> bool
+) -> bool8
     requires offset <= len
     terminates by len - offset {
     transition (start > all_units.length || len > all_units.length - start || cs_len > sorted_caller_saved.length) {
@@ -174,7 +174,7 @@ machine select_caller_saved_loop(
         true -> PolicyViewsResult { ok: true, count: out_len },
         false -> {
             let v: |avail|::RegisterViewDesc = views[idx];
-            let keep: bool = v.allocatable && all_units_in_caller_saved(all_units, v.units_start, v.units_len, 0u64, bits, sorted_caller_saved, cs_len)
+            let keep: bool8 = v.allocatable && all_units_in_caller_saved(all_units, v.units_start, v.units_len, 0u64, bits, sorted_caller_saved, cs_len)
                 && all_units_in_caller_saved(all_units, v.write_units_start, v.write_units_len, 0u64, bits, sorted_caller_saved, cs_len);
             transition (keep) {
                 true -> {
@@ -198,7 +198,7 @@ machine slice_contains_u16(
     len: u64,
     offset: u64,
     needle: u16
-) -> bool
+) -> bool8
     requires offset <= len
     terminates by len - offset {
     transition (start > buf.length || len > buf.length - start) {
@@ -227,7 +227,7 @@ machine units_disjoint_from_reserved_and_owner(
     owner_units: @[u16],
     owner_u_start: u64,
     owner_u_len: u64
-) -> bool
+) -> bool8
     requires offset <= len
     terminates by len - offset {
     transition (start > all_units.length || len > all_units.length - start || reserved_len > reserved.length || owner_u_start > owner_units.length
@@ -311,7 +311,7 @@ machine select_withholding_owner_loop(
         true -> PolicyViewsResult { ok: true, count: out_len },
         false -> {
             let v: |avail|::RegisterViewDesc = views[idx];
-            let keep: bool = v.allocatable && units_disjoint_from_reserved_and_owner(
+            let keep: bool8 = v.allocatable && units_disjoint_from_reserved_and_owner(
                 all_units,
                 v.units_start,
                 v.units_len,
@@ -389,6 +389,6 @@ public machine admit_optimized_allocation_legality_check(
 public machine for_availability_reusable(
     required_avail_id: u64,
     current_avail_id: u64
-) -> bool {
+) -> bool8 {
     required_avail_id == current_avail_id
 }

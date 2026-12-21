@@ -13,7 +13,7 @@ public machine run_structural_validation_test<const Test: StructuralValidationTe
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -264,7 +264,7 @@ public machine test_site_row_lookup_soa()
     // Sorted (kind, id) table with Operation(10), Operation(20), Operation(20) [dup], Edge(3), Edge(9).
     let s_kinds: [u8; 5] = [0u8, 0u8, 0u8, 1u8, 1u8];
     let s_ids: [u64; 5] = [10u64, 20u64, 20u64, 3u64, 9u64];
-    let sorted: bool = |sv|::site_keys_sorted(@s_kinds[..], @s_ids[..]);
+    let sorted: bool8 = |sv|::site_keys_sorted(@s_kinds[..], @s_ids[..]);
     assert_true(sorted);
 
     let r_op10: |sv|::SiteLookupResult = |sv|::find_unique_site_row_soa(@s_kinds[..], @s_ids[..], 0u8, 10u64, sorted);
@@ -281,7 +281,7 @@ public machine test_site_row_lookup_soa()
     // Unsorted table falls back to linear scan with exact duplicate rejection.
     let u_kinds: [u8; 4] = [1u8, 0u8, 1u8, 0u8];
     let u_ids: [u64; 4] = [3u64, 20u64, 3u64, 10u64];
-    let unsorted: bool = |sv|::site_keys_sorted(@u_kinds[..], @u_ids[..]);
+    let unsorted: bool8 = |sv|::site_keys_sorted(@u_kinds[..], @u_ids[..]);
     assert_true(!unsorted);
     let u_op10: |sv|::SiteLookupResult = |sv|::find_unique_site_row_soa(@u_kinds[..], @u_ids[..], 0u8, 10u64, unsorted);
     let u_edge3_dup: |sv|::SiteLookupResult = |sv|::find_unique_site_row_soa(@u_kinds[..], @u_ids[..], 1u8, 3u64, unsorted);

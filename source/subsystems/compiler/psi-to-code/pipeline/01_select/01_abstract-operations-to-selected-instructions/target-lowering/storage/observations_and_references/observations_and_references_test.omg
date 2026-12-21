@@ -18,7 +18,7 @@ public machine run_observations_and_references_test<const Test: ObservationsAndR
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -673,7 +673,7 @@ public machine test_byte_and_element_views_and_backings()
 
     // Flat CSR reverse-edge propagation for reference-bearing structural types.
     // Graph: 0=scalar, 1=ref(seed), 2=rec->1, 3=zero-arr(no edge), 4=arr->2, 5=plain->0, 6=cycle<->7, 8=type_param(seed), 9=elem_view->8
-    let seeds: [bool; 10] = [
+    let seeds: [bool8; 10] = [
         false,
         true,
         false,
@@ -699,7 +699,7 @@ public machine test_byte_and_element_views_and_backings()
     require_true(!prop.marked[5u64] && !prop.marked[6u64] && !prop.marked[7u64] && prop.marked[8u64] && prop.marked[9u64]);
 
     // Zero-seed fast path marks nothing.
-    let no_seeds: [bool; 4] = [false, false, false, false];
+    let no_seeds: [bool8; 4] = [false, false, false, false];
     let empty_prop: |oar|::ReferenceBearingPropagationResult = |oar|::propagate_reference_bearing_types_csr(4u64, @no_seeds[..], @child_edges[0..1]);
     require_true(empty_prop.marked_count == 0u64 && !empty_prop.marked[0u64] && !empty_prop.marked[1u64]);
 }
@@ -709,12 +709,12 @@ public machine test_reference_bearing_csr_into_above_cap_dirty_scratch_and_fail_
     crashes? Trap
     reaches none {
     // 24 types (> MAX_TYPES = 16): seed at 0; chain 1->0, 2->1, ..., 19->18; isolated 20..23.
-    mutable seeds: [bool; 24];
+    mutable seeds: [bool8; 24];
     seeds[0u64] = true;
     mutable edges: [|oar|::TypeChildEdge; 19];
     fill_chain_edges(@mutable edges[..], 0u64);
 
-    mutable marked: [bool; 24];
+    mutable marked: [bool8; 24];
     marked[23u64] = true;
     mutable worklist: [u32; 24];
     mutable reverse_offsets: [u64; 25];
@@ -735,7 +735,7 @@ public machine test_reference_bearing_csr_into_above_cap_dirty_scratch_and_fail_
 
     // Undersized scratch fails closed (overflow = true, all marked = true).
     mutable tiny_parents: [u32; 4];
-    mutable ov_marked: [bool; 24];
+    mutable ov_marked: [bool8; 24];
     let ov: |oar|::ReferenceBearingSliceOutcome = |oar|::propagate_reference_bearing_types_csr_into(
         24u64,
         @seeds[..],
@@ -994,7 +994,7 @@ public machine test_reference_establishment_and_copies()
     stored[1u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 1u64 };
     require_true(|ret|::element_view_relative_path_matches(@pfx[..], @stored[..]));
 
-    mutable is_ev: [bool; 1];
+    mutable is_ev: [bool8; 1];
     is_ev[0u64] = true;
     mutable normalized: [|ret|::RefPathSeg; 1];
     let norm: |ret|::NormalizeElementViewOut = |ret|::normalize_element_view_slot(@pfx[..], @is_ev[..], @mutable normalized[..]);
@@ -1358,7 +1358,7 @@ public machine test_unbounded_observations_scalar_values_and_paths()
         ov: @mutable [|oar|::ScalarEntry],
         lv: @[|oar|::ScalarEntry],
         step: u64
-    ) -> bool
+    ) -> bool8
         requires state.overflow_count <= ov.length && step <= 25u64
         ensures state.overflow_count <= ov.length
         terminates by 25u64 - step {
@@ -1366,7 +1366,7 @@ public machine test_unbounded_observations_scalar_values_and_paths()
             false -> true,
             true -> {
                 let offset: u64 = 24u64 - step;
-                let ok: bool = |oar|::scalar_values_insert_into(
+                let ok: bool8 = |oar|::scalar_values_insert_into(
                     state,
                     ov,
                     lv,
@@ -1392,7 +1392,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
     // 1. Paths past MAX_REF_PATH = 8 (12 segments) and origins past MAX_ORIGINS = 8 (12 origins).
     mutable deep_prefix: [|ret|::RefPathSeg; 12];
     mutable deep_stored: [|ret|::RefPathSeg; 14];
-    mutable deep_is_ev: [bool; 12];
+    mutable deep_is_ev: [bool8; 12];
     init_deep_paths(@mutable deep_prefix[..], @mutable deep_stored[..], @mutable deep_is_ev[..], 0u64);
     deep_stored[12u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 120u64 };
     deep_stored[13u64] = |ret|::RefPathSeg { kind: |ret|::RSEG_FIELD, id: 130u64 };
@@ -1613,7 +1613,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
     machine init_deep_paths(
         pfx: @mutable [|ret|::RefPathSeg],
         st_arr: @mutable [|ret|::RefPathSeg],
-        ev: @mutable [bool],
+        ev: @mutable [bool8],
         i: u64
     )
         requires pfx.length == 12u64 && st_arr.length == 14u64 && ev.length == 12u64 && i <= 12u64
@@ -1651,7 +1651,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
         vw: @mutable [|ret|::LiveViewSlot],
         rf: @mutable [|ret|::LiveRefSlot],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 20u64
         terminates by 20u64 - i {
         transition i < 20u64 {
@@ -1682,7 +1682,7 @@ public machine test_unbounded_ref_establishment_and_transfers()
         segs: @mutable [|ret|::RefPathSeg],
         path: @[|ret|::RefPathSeg],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 20u64
         terminates by 20u64 - i {
         transition i < 20u64 {

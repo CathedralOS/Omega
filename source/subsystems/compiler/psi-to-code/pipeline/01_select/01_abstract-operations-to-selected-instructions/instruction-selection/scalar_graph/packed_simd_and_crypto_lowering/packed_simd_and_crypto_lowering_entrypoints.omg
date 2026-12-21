@@ -18,10 +18,10 @@ public machine blank_emitted_instruction(
 public machine validate_crypto_lane_record(
     field_count: u64,
     array_length: u64,
-    lane_is_unsigned: bool,
+    lane_is_unsigned: bool8,
     lane_actual_bits: u64,
     expected_lane_bits: u64,
     record_byte_size: u64
-) -> bool {
+) -> bool8 {
     |ps|::validate_crypto_lane_record(field_count, array_length, lane_is_unsigned, lane_actual_bits, expected_lane_bits, record_byte_size)
 }

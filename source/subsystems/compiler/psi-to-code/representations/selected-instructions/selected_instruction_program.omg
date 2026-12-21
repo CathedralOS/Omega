@@ -149,7 +149,7 @@ public data CallArguments {
 public machine contains_arguments(
     table: @CallArguments,
     span: CallArgumentSpan
-) -> bool
+) -> bool8
     ensures !result || (span.start <= table.vregs.length && span.count <= table.vregs.length - span.start) {
     transition {
         span.start > table.vregs.length || span.count > table.vregs.length - span.start -> false,
@@ -159,7 +159,7 @@ public machine contains_arguments(
 }
 
 public data SelectedFunctionEntry [copy] {
-    indirect_result: bool;
+    indirect_result: bool8;
     machine_id: u64;
     entry_block_id: u64;
     parameter_count: u64;
@@ -206,14 +206,14 @@ public data SelectedInstructionEntry [copy] {
     shift_amount: u8;
     memory_offset: u32;
     memory_width_bytes: u8;
-    memory_direct_offset_required: bool;
-    memory_offset_folded: bool;
-    logical_imm_encoded: bool;
+    memory_direct_offset_required: bool8;
+    memory_offset_folded: bool8;
+    logical_imm_encoded: bool8;
     logical_imm_bits: u32;
     call_target_id: u64;
     arguments: CallArgumentSpan;
-    reads_flags: bool;
-    writes_flags: bool;
+    reads_flags: bool8;
+    writes_flags: bool8;
 }
 
 // Scalar extensions with dedicated instruction forms retain their opcodes.
@@ -221,7 +221,7 @@ public data SelectedInstructionEntry [copy] {
 public machine set_extension(
     instruction: @mutable SelectedInstructionEntry,
     bits: u8,
-    signed: bool
+    signed: bool8
 )
     requires bits > 0 && bits < 64 {
     instruction.word_extension = |arithmetic|::IntegerWordExtension { bits: bits, signed: signed };
@@ -250,7 +250,7 @@ public data SelectedTerminatorEntry [copy] {
 
 public data SelectedInstructionProgram {
     arguments: CallArguments;
-    admitted: bool;
+    admitted: bool8;
     refusal_code: u32;
     refusal_site: u64;
     target_arch: u8;
@@ -278,7 +278,7 @@ public data SelectedInstructionProgram {
 public machine selected_program_has_opcode(
     program: @SelectedInstructionProgram,
     opcode: u8
-) -> bool {
+) -> bool8 {
     let bounded_len: u64 = match program.instruction_count <= MAX_SELECTED_INSTRUCTIONS {
         true -> program.instruction_count,
         false -> MAX_SELECTED_INSTRUCTIONS
@@ -290,7 +290,7 @@ public machine selected_program_has_opcode(
         target_opcode: u8,
         instruction_index: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires instruction_index <= limit && limit <= MAX_SELECTED_INSTRUCTIONS
         terminates by limit - instruction_index {
         transition instruction_index < limit {

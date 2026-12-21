@@ -23,14 +23,14 @@ public const COMP_MODE_LOCAL: u8 = 0u8;
 public const COMP_MODE_INDEPENDENT: u8 = 1u8;
 
 public data PlanExportRow [copy] {
-    is_checked_adapter: bool;
+    is_checked_adapter: bool8;
     candidate_count: u64;
     first_candidate_pos: u64;
 }
 
 public data ComponentCandidateExport [copy] {
     position: u64;
-    exported: bool;
+    exported: bool8;
     boundary_id: u64;
     requirement_hash: u64;
     abi_hash: u64;
@@ -84,11 +84,11 @@ public data LocalAdaptersCheckOutcome [copy] {
 public data ComponentCallingApp [copy] {
     abi_hash: u64;
     target_id: u32;
-    is_native_policy: bool;
+    is_native_policy: bool8;
     commitment: u64;
     recomputed_commitment: u64;
     report_fingerprint: u64;
-    dispatch_only_formal: bool;
+    dispatch_only_formal: bool8;
 }
 
 public data ComponentCallAdmissionResult [copy] {
@@ -177,8 +177,8 @@ machine validate_plan_rows_loop(
 }
 
 public machine selected_plan_export_positions(
-    has_provider_type: bool,
-    schema_valid: bool,
+    has_provider_type: bool8,
+    schema_valid: bool8,
     rows: @[PlanExportRow],
     row_count: u64,
     candidates: @[ComponentCandidateExport],
@@ -213,7 +213,7 @@ public machine component_import_matches(
     imp: ComponentImportHeader,
     receiver_psi: u64,
     plan_digest: u64
-) -> bool {
+) -> bool8 {
     imp.receiver_psi == receiver_psi && imp.plan_digest == plan_digest
 }
 
@@ -230,7 +230,7 @@ machine count_matching_imports_loop(
     transition (idx >= import_count) {
         true -> acc,
         false -> {
-            let matched: bool = component_import_matches(imports[idx], receiver_psi, plan_digest);
+            let matched: bool8 = component_import_matches(imports[idx], receiver_psi, plan_digest);
             let next_acc: u64 = match matched {
                 true -> acc + 1u64,
                 false -> acc
@@ -245,7 +245,7 @@ machine contains_digest_loop(
     len: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= digests.length && idx <= len
     terminates by len - idx {
     transition (idx >= len) {
@@ -266,7 +266,7 @@ machine check_all_imports_required_loop(
     required: @[u64],
     req_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires import_count <= imports.length && req_len <= required.length && idx <= import_count
     terminates by import_count - idx {
     transition (idx >= import_count) {
@@ -297,7 +297,7 @@ machine match_choice_plans_loop(
         true -> LocalAdaptersCheckOutcome { status: COMP_OK, imported_len: req_len },
         false -> {
             let plan: SelectedPlanDescriptor = plans[plan_idx];
-            let matched: bool = plan.target_id == choice.target_id && plan.provider_package_hash == choice.provider_package_hash && plan.provider_identity_hash == choice.provider_identity_hash
+            let matched: bool8 = plan.target_id == choice.target_id && plan.provider_package_hash == choice.provider_package_hash && plan.provider_identity_hash == choice.provider_identity_hash
                 && plan.provider_decl_hash == choice.provider_decl_hash && plan.provider_app_hash == choice.provider_app_hash && plan.schema_hash == choice.schema_hash;
             transition (!matched) {
                 true -> match_choice_plans_loop(receiver_psi, choice, plans, plan_count, imports, import_count, plan_idx + 1u64, req_len, required),
@@ -455,7 +455,7 @@ machine find_one_component_app_loop(
     app_count: u64,
     abi_hash: u64,
     target_id: u32,
-    has_expected: bool,
+    has_expected: bool8,
     expected_commitment: u64,
     expected_fingerprint: u64,
     idx: u64,
@@ -505,11 +505,11 @@ machine find_one_component_app_loop(
         },
         false -> {
             let row: ComponentCallingApp = apps[idx];
-            let policy_ok: bool = match has_expected {
+            let policy_ok: bool8 = match has_expected {
                 true -> row.commitment == expected_commitment,
                 false -> row.is_native_policy
             };
-            let matched: bool = row.abi_hash == abi_hash && row.target_id == target_id && policy_ok;
+            let matched: bool8 = row.abi_hash == abi_hash && row.target_id == target_id && policy_ok;
             transition (matched) {
                 true ->
                     find_one_component_app_loop(
@@ -548,11 +548,11 @@ public machine admit_native_component_call(
     export_index: u64,
     producer_artifact: u64,
     producer_target_id: u32,
-    producer_root_is_component: bool,
+    producer_root_is_component: bool8,
     producer_root_export_id: u64,
     plan_digest: u64,
     plan_target_id: u32,
-    has_expected_calling: bool,
+    has_expected_calling: bool8,
     expected_commitment: u64,
     expected_fingerprint: u64,
     producer_apps: @[ComponentCallingApp],

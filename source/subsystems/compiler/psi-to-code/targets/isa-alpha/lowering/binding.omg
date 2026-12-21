@@ -50,14 +50,14 @@ public const BIND_ERR_OUTPUT_TOO_SMALL: u8 = 9u8;
 public const BIND_ERR_UNKNOWN_INSTRUCTION: u8 = 10u8;
 
 public data AlphaReg [copy] {
-    is_value: bool;
+    is_value: bool8;
     reg_num: u8;
     value_id: u64;
 }
 
 public data AlphaHome [copy] {
     value_id: u64;
-    is_spill: bool;
+    is_spill: bool8;
     phys_reg: u8;
     spill_slot: u64;
 }
@@ -88,8 +88,8 @@ public data BindResult [copy] {
 }
 
 data ResolvedLocation [copy] {
-    found: bool;
-    is_slot: bool;
+    found: bool8;
+    is_slot: bool8;
     phys_reg: u8;
     offset: u64;
 }
@@ -207,20 +207,20 @@ public machine inst_reg2_imm(
 
 public machine is_allocatable_alpha_reg(
     reg_num: u8
-) -> bool {
+) -> bool8 {
     reg_num >= |alpha|::ARGUMENT_FIRST && reg_num < |alpha|::CALLEE_SAVED_END
 }
 
 public machine is_callee_saved_alpha_reg(
     reg_num: u8
-) -> bool {
+) -> bool8 {
     reg_num >= |alpha|::CALLEE_SAVED_FIRST && reg_num < |alpha|::CALLEE_SAVED_END
 }
 
 machine check_frame_offset(
     frame_size_bytes: u64,
     offset: u64
-) -> bool {
+) -> bool8 {
     offset < frame_size_bytes && (offset % WORD_BYTES) == 0u64
 }
 
@@ -256,7 +256,7 @@ machine validate_homes(
     match idx == homes.length {
         true -> BIND_OK,
         false -> {
-            let order_bad: bool = idx > 0u64 && homes[idx - 1u64].value_id >= homes[idx].value_id;
+            let order_bad: bool8 = idx > 0u64 && homes[idx - 1u64].value_id >= homes[idx].value_id;
             match order_bad {
                 true -> BIND_ERR_UNSORTED_OR_DUPLICATE_HOMES,
                 false -> {
@@ -536,7 +536,7 @@ machine lower_instruction(
             match !dst_loc.found || !src_loc.found {
                 true -> EmitCursor { status: BIND_ERR_MISSING_HOME, written: cursor.written },
                 false -> {
-                    let same: bool = dst_loc.is_slot == src_loc.is_slot && ((!dst_loc.is_slot && dst_loc.phys_reg == src_loc.phys_reg) || (dst_loc.is_slot
+                    let same: bool8 = dst_loc.is_slot == src_loc.is_slot && ((!dst_loc.is_slot && dst_loc.phys_reg == src_loc.phys_reg) || (dst_loc.is_slot
                         && dst_loc.offset == src_loc.offset));
                     match same {
                         true -> cursor,

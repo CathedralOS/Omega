@@ -27,7 +27,7 @@ public machine pr_build_native_entry_parameters_with_scratch(
     structural_param_count: u64,
     inbound_ordinals: @[u32],
     entry_scalar_codecs: @[|be|::EntryScalarCodecOpt],
-    seen_scratch: @mutable [bool],
+    seen_scratch: @mutable [bool8],
     out_params: @mutable [|be|::NativeEntryParameter]
 ) -> u8
     requires out_params.length >= inbound_ordinals.length {
@@ -54,7 +54,7 @@ public machine pr_native_policy_for_target(
 // 3. frame_and_imports.omg
 public machine pr_hosted_context_has_receiver(
     ctx: |fi|::HostedProgramContextSummary
-) -> bool {
+) -> bool8 {
     |fi|::hosted_context_has_receiver(ctx)
 }
 

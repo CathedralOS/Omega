@@ -68,7 +68,7 @@ public data BinaryRow [copy] {
     read0: u32;
     read1: u32;
     uses: u32;
-    has_bytes: bool;
+    has_bytes: bool8;
     encoded_bytes: u32;
 }
 
@@ -81,7 +81,7 @@ public data BinaryLiteralEntry [copy] {
 public data BinaryGraphAction [copy] {
     op_kind: u8;
     latency: u32;
-    has_bytes: bool;
+    has_bytes: bool8;
     encoded_bytes: u32;
     child_count: u8;
     child0: u32;
@@ -120,15 +120,15 @@ public data SinglePackedRow [copy] {
     read1: u32;
     destination: u32;
     uses: u32;
-    has_bytes: bool;
+    has_bytes: bool8;
     encoded_bytes: u32;
-    has_effects: bool;
+    has_effects: bool8;
 }
 
 public data SinglePackedForm [copy] {
     op_kind: u8;
     latency: u32;
-    has_bytes: bool;
+    has_bytes: bool8;
     encoded_bytes: u32;
     child_count: u8;
     child0: u32;
@@ -316,7 +316,7 @@ machine check_root_binary_choices_loop(
     right_cls: u32,
     expected_weight: u32,
     expected_price: u32,
-    found_flag: @mutable bool
+    found_flag: @mutable bool8
 ) -> u8
     requires start <= actions.length && len <= actions.length - start && offset <= len
     terminates by len - offset {
@@ -329,8 +329,8 @@ machine check_root_binary_choices_loop(
         false -> {
             let idx: u64 = start + offset;
             let act: BinaryGraphAction = actions[idx];
-            let direct_match: bool = act.child_count == 2u8 && act.child0 == left_cls && act.child1 == right_cls;
-            let commuted_match: bool = op_kind != BIN_OP_SUB && act.child_count == 2u8 && act.child0 == right_cls && act.child1 == left_cls;
+            let direct_match: bool8 = act.child_count == 2u8 && act.child0 == left_cls && act.child1 == right_cls;
+            let commuted_match: bool8 = op_kind != BIN_OP_SUB && act.child_count == 2u8 && act.child0 == right_cls && act.child1 == left_cls;
             match !direct_match && !commuted_match {
                 true ->
                     check_root_binary_choices_loop(
@@ -435,7 +435,7 @@ public machine check_binary_region_choice(
                                                 false -> {
                                                     let lit0: u64 = find_literal_entry_loop(literals, row.read0, 0u64);
                                                     let lit1: u64 = find_literal_entry_loop(literals, row.read1, 0u64);
-                                                    let same_lit: bool = lit0 < literals.length && lit1 < literals.length && literals[lit0].bits == literals[lit1].bits
+                                                    let same_lit: bool8 = lit0 < literals.length && lit1 < literals.length && literals[lit0].bits == literals[lit1].bits
                                                         && literals[lit0].producer_id == literals[lit1].producer_id;
                                                     match row.read0 != row.read1 && same_lit && (op0_cls != op1_cls || op0_cls == root) {
                                                         true -> CORR_STATUS_UNSUPPORTED,
@@ -456,7 +456,7 @@ public machine check_binary_region_choice(
                                                                                     match start > actions.length || len > actions.length - start {
                                                                                         true -> CORR_STATUS_MISSING_BINARY_CLASS,
                                                                                         false -> {
-                                                                                            mutable found_flag: bool = false;
+                                                                                            mutable found_flag: bool8 = false;
                                                                                             check_root_binary_choices_loop(
                                                                                                 actions,
                                                                                                 start,
@@ -492,7 +492,7 @@ public machine check_binary_region_choice(
 public machine check_binary_effects(
     op_kind: u8,
     flag_unit: u32,
-    clobbers_flags: bool,
+    clobbers_flags: bool8,
     clobber_unit: u32
 ) -> u8 {
     match op_kind == BIN_OP_ADD {
@@ -545,9 +545,9 @@ machine exact_fact_matches(
     alg_ws: @|av|::AlgebraWorkspace,
     expected: ExactFact,
     observed: ExactFact,
-    swap_args: bool
-) -> bool {
-    let header_ok: bool = expected.obligation_id == observed.obligation_id && expected.digest0 == observed.digest0 && expected.digest1 == observed.digest1
+    swap_args: bool8
+) -> bool8 {
+    let header_ok: bool8 = expected.obligation_id == observed.obligation_id && expected.digest0 == observed.digest0 && expected.digest1 == observed.digest1
         && expected.digest2 == observed.digest2 && expected.digest3 == observed.digest3 && expected.op_kind == observed.op_kind;
     match !header_ok {
         true -> false,
@@ -574,7 +574,7 @@ machine find_unconsumed_fact_loop(
     incoming: @[ExactFact],
     consumed: @[u8],
     observed: ExactFact,
-    swap_args: bool,
+    swap_args: bool8,
     cursor: u64
 ) -> u64
     requires cursor <= incoming.length
@@ -597,7 +597,7 @@ machine prepare_fact_roster(
     incoming: @[ExactFact],
     consumed: @mutable [u8],
     cursor: u64
-) -> bool
+) -> bool8
     requires incoming.length <= consumed.length
     requires cursor <= incoming.length
     terminates by incoming.length - cursor {
@@ -621,7 +621,7 @@ machine exact_origin(
     incoming: @[ExactFact],
     consumed: @[u8],
     observed: ExactFact,
-    swap_args: bool,
+    swap_args: bool8,
     origins: @[u32],
     cursor: u64
 ) -> u64 {
@@ -698,10 +698,10 @@ machine compare_exact_facts_loop(
 machine unconditional_exact_fact(
     alg_ws: @|av|::AlgebraWorkspace,
     fact: ExactFact
-) -> bool {
+) -> bool8 {
     let left: |av|::AlgebraConstResult = |av|::algebra_value_constant(alg_ws, fact.arg0_value_id);
     let right: |av|::AlgebraConstResult = |av|::algebra_value_constant(alg_ws, fact.arg1_value_id);
-    let valid: bool = |av|::algebra_values_equal(alg_ws, fact.arg0_value_id, fact.arg0_value_id) && |av|::algebra_values_equal(
+    let valid: bool8 = |av|::algebra_values_equal(alg_ws, fact.arg0_value_id, fact.arg0_value_id) && |av|::algebra_values_equal(
         alg_ws,
         fact.arg1_value_id,
         fact.arg1_value_id
@@ -788,7 +788,7 @@ machine bound_operand(
     register_id: u32,
     before: u64,
     expected: u32
-) -> bool {
+) -> bool8 {
     let index: u64 = register_id as u64;
     index < values.length && index < registers.length && |sc|::is_typed_scalar_single_def(registers, index) && (!registers[index].has_producer
         || registers[index].producer_row < before) && |av|::algebra_values_equal(ws, values[index], expected)
@@ -800,7 +800,7 @@ machine bound_exact_subject(
     values: @[u32],
     binding: ExactBinding,
     fact: ExactFact
-) -> bool {
+) -> bool8 {
     let destination: u64 = binding.destination as u64;
     match destination < registers.length && |sc|::is_typed_scalar_single_def(registers, destination) && registers[destination].has_producer && registers[destination].producer_row == binding.instruction_index
             && binding.destination != binding.left && binding.destination != binding.right && bound_operand(
@@ -827,14 +827,14 @@ machine bound_exact_subject(
 // Check both operands first so a wrapped word cannot conceal overflow.
 machine nonnegative_word_interval(
     interval: |av|::Interval128
-) -> bool {
+) -> bool8 {
     interval.valid && interval.low.high == 0u64 && interval.high.high == 0u64 && interval.low.low <= interval.high.low
 }
 
 machine bounded_exact_fact(
     ws: @mutable |av|::AlgebraWorkspace,
     fact: ExactFact
-) -> bool {
+) -> bool8 {
     let left: |av|::Interval128 = |av|::algebra_masked_bounds(ws, fact.arg0_value_id);
     let right: |av|::Interval128 = |av|::algebra_masked_bounds(ws, fact.arg1_value_id);
     match nonnegative_word_interval(left) && nonnegative_word_interval(right) && left.high.low <= 127u64 && right.high.low <= 127u64 {
@@ -885,7 +885,7 @@ machine exact_bindings_match(
     bindings: @[ExactBinding],
     incoming: @[ExactFact],
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= bindings.length
     requires bindings.length == incoming.length
     terminates by bindings.length - cursor {
@@ -975,7 +975,7 @@ machine match_fact_roster(
             },
         false -> {
             // Validate every original proof before matching or discharging any occurrence.
-            let valid: bool = prepare_fact_roster(incoming, consumed_buf, 0u64);
+            let valid: bool8 = prepare_fact_roster(incoming, consumed_buf, 0u64);
             mutable commuted: u64 = 0u64;
             let status: u8 = match valid {
                 true -> compare_exact_facts_loop(alg_ws, incoming, retained, origins, consumed_buf, 0u64, @mutable commuted),
@@ -997,7 +997,7 @@ machine match_fact_roster(
 // =========================================================================
 
 public data SinglePackedSpec [copy] {
-    supported: bool;
+    supported: bool8;
     expected_op: u8;
     expected_latency: u32;
     child_count: u8;
@@ -1010,7 +1010,7 @@ machine single_packed_spec(
     row: SinglePackedRow
 ) -> SinglePackedSpec
     ensures result.max_child <= 2u64 {
-    let same_reads: bool = row.read_count == 2u8 && row.read0 == row.read1;
+    let same_reads: bool8 = row.read_count == 2u8 && row.read0 == row.read1;
     match row.op_kind == SPACK_VEC_ZERO && row.read_count == 0u8 {
         true ->
             SinglePackedSpec {
@@ -1168,7 +1168,7 @@ machine single_packed_spec(
 machine all_zero_u64_loop(
     buf: @[u64],
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= buf.length
     terminates by buf.length - cursor {
     transition cursor >= buf.length {
@@ -1184,7 +1184,7 @@ machine all_zero_u64_loop(
 machine all_zero_u32_loop(
     buf: @[u32],
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= buf.length
     terminates by buf.length - cursor {
     transition cursor >= buf.length {
@@ -1224,7 +1224,7 @@ machine verify_single_packed_forms_loop(
                 true -> spec.child_count,
                 false -> 0u8
             };
-            let children_ok: bool = f.child_count == expect_cc && (expect_cc < 1u8 || f.child0 == spec.child0) && (expect_cc < 2u8 || f.child1 == spec.child1);
+            let children_ok: bool8 = f.child_count == expect_cc && (expect_cc < 1u8 || f.child0 == spec.child0) && (expect_cc < 2u8 || f.child1 == spec.child1);
             match f.op_kind != expect_op || f.latency != expect_lat || !f.has_bytes || f.encoded_bytes != expect_bytes || !children_ok {
                 true -> CORR_STATUS_PACKED_GRAPH_DIFFERS,
                 false -> verify_single_packed_forms_loop(forms, spec, cursor + 1u64)
@@ -1235,11 +1235,11 @@ machine verify_single_packed_forms_loop(
 
 public machine verify_single_packed_instruction(
     scalar_bank: u16,
-    is_rewrite: bool,
+    is_rewrite: bool8,
     before_bytes: u32,
     after_bytes: u32,
     row: SinglePackedRow,
-    has_retained: bool,
+    has_retained: bool8,
     retained: SinglePackedRow,
     external_leaves: @[u32],
     cutoffs: @[u64],
@@ -1253,7 +1253,7 @@ public machine verify_single_packed_instruction(
             match row.has_effects || (has_retained && retained.has_effects) {
                 true -> CORR_STATUS_UNEXPECTED_PACKED_EFFECTS,
                 false -> {
-                    let reads_dest: bool = (row.read_count >= 1u8 && row.read0 == row.destination) || (row.read_count >= 2u8 && row.read1 == row.destination);
+                    let reads_dest: bool8 = (row.read_count >= 1u8 && row.read0 == row.destination) || (row.read_count >= 2u8 && row.read1 == row.destination);
                     match reads_dest || row.uses == 0u32 {
                         true -> CORR_STATUS_UNSUPPORTED,
                         false -> {
@@ -1265,7 +1265,7 @@ public machine verify_single_packed_instruction(
                                         true -> 1u64,
                                         false -> row.read_count as u64
                                     };
-                                    let leaves_ok: bool = external_leaves.length == distinct_count && (distinct_count < 1u64 || external_leaves[0u64] == row.read0)
+                                    let leaves_ok: bool8 = external_leaves.length == distinct_count && (distinct_count < 1u64 || external_leaves[0u64] == row.read0)
                                         && (distinct_count < 2u64 || external_leaves[1u64] == row.read1);
                                     match !leaves_ok {
                                         true -> CORR_STATUS_PACKED_INPUT_ORDER,
@@ -1273,16 +1273,16 @@ public machine verify_single_packed_instruction(
                                             match !row.has_bytes || row.encoded_bytes != 4u32 || before_bytes != 4u32 || after_bytes != 4u32 {
                                                 true -> CORR_STATUS_PACKED_BYTE_TOTAL,
                                                 false -> {
-                                                    let decision_ok: bool = match !is_rewrite {
+                                                    let decision_ok: bool8 = match !is_rewrite {
                                                         true -> !has_retained,
                                                         false ->
                                                             match !has_retained {
                                                                 true -> false,
                                                                 false -> {
-                                                                    let same_op: bool = retained.op_kind == row.op_kind && retained.read_count == row.read_count
+                                                                    let same_op: bool8 = retained.op_kind == row.op_kind && retained.read_count == row.read_count
                                                                         && (row.read_count < 1u8 || retained.read0 == row.read0) && (row.read_count < 2u8
                                                                         || retained.read1 == row.read1);
-                                                                    let copy_collapse: bool = spec.expected_op == SPACK_VECTOR && retained.op_kind == SPACK_COPY_128
+                                                                    let copy_collapse: bool8 = spec.expected_op == SPACK_VECTOR && retained.op_kind == SPACK_COPY_128
                                                                         && (retained.read_count as u64) == distinct_count && (distinct_count < 1u64
                                                                         || retained.read0 == row.read0);
                                                                     (same_op || copy_collapse) && retained.uses == 0u32 && retained.instruction_id == row.instruction_id
@@ -1297,7 +1297,7 @@ public machine verify_single_packed_instruction(
                                                                 true -> CORR_STATUS_PACKED_INPUT_CUTOFF,
                                                                 false -> {
                                                                     let expect_classes: u64 = 1u64 + spec.max_child;
-                                                                    let shape_ok: bool = forms.length == expect_classes && picks.length == expect_classes
+                                                                    let shape_ok: bool8 = forms.length == expect_classes && picks.length == expect_classes
                                                                         && all_zero_u32_loop(picks, 0u64) && roots.length == 1u64 && roots[0u64] == 0u32;
                                                                     match !shape_ok {
                                                                         true -> CORR_STATUS_PACKED_GRAPH_SHAPE,

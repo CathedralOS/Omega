@@ -11,50 +11,50 @@ public data PairInst [copy] {
     val_or_dst: u32;
     byte_offset: u32;
     mem_bytes: u32;
-    writes_mem: bool;
-    reads_mem: bool;
-    protected: bool;
-    writes_val_or_dst: bool;
+    writes_mem: bool8;
+    reads_mem: bool8;
+    protected: bool8;
+    writes_val_or_dst: bool8;
     touches_vreg: u32;
     writes_vreg: u32;
 }
 
 public data OriginRemap [copy] {
-    active: bool;
+    active: bool8;
     to_inst: u32;
     moved_vreg: u32;
     new_operand: u32;
 }
 
 public data MemRemap [copy] {
-    active: bool;
-    target_is_read: bool;
+    active: bool8;
+    target_is_read: bool8;
     surviving_inst: u32;
 }
 
 public data PairOutcome [copy] {
     paired_count: u64;
-    changed: bool;
+    changed: bool8;
 }
 
 data MatchResult [copy] {
-    found: bool;
+    found: bool8;
     i2: u64;
     low_off: u32;
     rt1: u32;
     rt2: u32;
-    first_is_low: bool;
+    first_is_low: bool8;
 }
 
 public machine is_pair_candidate_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == 1u8 || kind == 2u8 || kind == 3u8 || kind == 4u8
 }
 
 public machine pair_kind_is_load(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == 1u8 || kind == 3u8
 }
 
@@ -101,7 +101,7 @@ public machine intervals_disjoint(
     a_len: u32,
     b_off: u32,
     b_len: u32
-) -> bool {
+) -> bool8 {
     match a_len == 0u32 || b_len == 0u32 {
         true -> false,
         false -> {
@@ -116,7 +116,7 @@ public machine intervals_disjoint(
 
 machine is_barrier_or_unknown_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == 0u8 || kind >= 10u8
 }
 
@@ -125,7 +125,7 @@ machine is_disjoint_from_ptr_access(
     base: u32,
     byte_offset: u32,
     stride: u32
-) -> bool {
+) -> bool8 {
     match !mid.reads_mem && !mid.writes_mem {
         true -> true,
         false ->
@@ -139,30 +139,30 @@ machine is_disjoint_from_ptr_access(
 machine inst_writes_vreg(
     inst: PairInst,
     vreg: u32
-) -> bool {
+) -> bool8 {
     (inst.writes_val_or_dst && inst.val_or_dst == vreg) || inst.writes_vreg == vreg
 }
 
 machine inst_touches_vreg(
     inst: PairInst,
     vreg: u32
-) -> bool {
+) -> bool8 {
     inst.base == vreg || inst.val_or_dst == vreg || inst.touches_vreg == vreg || inst.writes_vreg == vreg
 }
 
 machine check_window_safe(
     insts: @[PairInst],
-    removed: @[bool],
+    removed: @[bool8],
     i1: u64,
     i2: u64,
     c1: PairInst,
     c2: PairInst,
     stride: u32
-) -> bool {
+) -> bool8 {
     match i2 <= insts.length && i2 <= removed.length {
         false -> false,
         true -> {
-            let is_load: bool = pair_kind_is_load(c1.kind);
+            let is_load: bool8 = pair_kind_is_load(c1.kind);
             let start_k: u64 = match i1 < i2 {
                 true -> i1 + 1u64,
                 false -> i2
@@ -173,14 +173,14 @@ machine check_window_safe(
 
     machine walk(
         insts: @[PairInst],
-        removed: @[bool],
+        removed: @[bool8],
         k: u64,
         i2: u64,
         c1: PairInst,
         c2: PairInst,
         stride: u32,
-        is_load: bool
-    ) -> bool
+        is_load: bool8
+    ) -> bool8
         requires k <= i2 && i2 <= insts.length && i2 <= removed.length
         terminates by i2 - k {
         transition k < i2 {
@@ -190,22 +190,22 @@ machine check_window_safe(
                     true -> walk(insts, removed, k + 1u64, i2, c1, c2, stride, is_load),
                     false -> {
                         let mid: PairInst = insts[k];
-                        let base_broken: bool = is_barrier_or_unknown_kind(mid.kind) || inst_writes_vreg(mid, c1.base);
+                        let base_broken: bool8 = is_barrier_or_unknown_kind(mid.kind) || inst_writes_vreg(mid, c1.base);
                         match base_broken {
                             true -> false,
                             false ->
                                 match is_load {
                                     true -> {
-                                        let v_clash: bool = inst_touches_vreg(mid, c2.val_or_dst);
-                                        let mem_clash: bool = mid.writes_mem && !is_disjoint_from_ptr_access(mid, c2.base, c2.byte_offset, stride);
+                                        let v_clash: bool8 = inst_touches_vreg(mid, c2.val_or_dst);
+                                        let mem_clash: bool8 = mid.writes_mem && !is_disjoint_from_ptr_access(mid, c2.base, c2.byte_offset, stride);
                                         match v_clash || mem_clash {
                                             true -> false,
                                             false -> walk(insts, removed, k + 1u64, i2, c1, c2, stride, is_load)
                                         }
                                     },
                                     false -> {
-                                        let v_clash: bool = inst_writes_vreg(mid, c1.val_or_dst);
-                                        let mem_clash: bool = (mid.reads_mem || mid.writes_mem) && !is_disjoint_from_ptr_access(
+                                        let v_clash: bool8 = inst_writes_vreg(mid, c1.val_or_dst);
+                                        let mem_clash: bool8 = (mid.reads_mem || mid.writes_mem) && !is_disjoint_from_ptr_access(
                                             mid,
                                             c1.base,
                                             c1.byte_offset,
@@ -226,7 +226,7 @@ machine check_window_safe(
 
 machine find_pair_partner(
     insts: @[PairInst],
-    removed: @[bool],
+    removed: @[bool8],
     i1: u64,
     c1: PairInst,
     stride: u32,
@@ -238,19 +238,19 @@ machine find_pair_partner(
         true -> i1 + 17u64,
         false -> insts.length
     };
-    let is_load: bool = pair_kind_is_load(c1.kind);
+    let is_load: bool8 = pair_kind_is_load(c1.kind);
     walk(insts, removed, i1, i1 + 1u64, limit, c1, stride, max_off, is_load)
 
     machine walk(
         insts: @[PairInst],
-        removed: @[bool],
+        removed: @[bool8],
         i1: u64,
         i2: u64,
         limit: u64,
         c1: PairInst,
         stride: u32,
         max_off: u32,
-        is_load: bool
+        is_load: bool8
     ) -> MatchResult
         requires i2 <= limit
         terminates by limit - i2 {
@@ -269,13 +269,13 @@ machine find_pair_partner(
                     true -> walk(insts, removed, i1, i2 + 1u64, limit, c1, stride, max_off, is_load),
                     false -> {
                         let c2: PairInst = insts[i2];
-                        let cand_match: bool = !c2.protected && c2.kind == c1.kind && c2.base == c1.base;
+                        let cand_match: bool8 = !c2.protected && c2.kind == c1.kind && c2.base == c1.base;
                         let c1_off64: u64 = c1.byte_offset as u64;
                         let c2_off64: u64 = c2.byte_offset as u64;
                         let stride64: u64 = stride as u64;
-                        let asc: bool = cand_match && c2_off64 == c1_off64 + stride64;
-                        let desc: bool = cand_match && c1_off64 == c2_off64 + stride64;
-                        let adj_ok: bool = asc || desc;
+                        let asc: bool8 = cand_match && c2_off64 == c1_off64 + stride64;
+                        let desc: bool8 = cand_match && c1_off64 == c2_off64 + stride64;
+                        let adj_ok: bool8 = asc || desc;
                         let low_off: u32 = match asc {
                             true -> c1.byte_offset,
                             false -> c2.byte_offset
@@ -288,11 +288,11 @@ machine find_pair_partner(
                             true -> c2.val_or_dst,
                             false -> c1.val_or_dst
                         };
-                        let aligned_ok: bool = match stride > 0u32 {
+                        let aligned_ok: bool8 = match stride > 0u32 {
                             true -> low_off <= max_off && (low_off % stride) == 0u32,
                             false -> false
                         };
-                        let reg_ok: bool = !is_load || rt1 != rt2;
+                        let reg_ok: bool8 = !is_load || rt1 != rt2;
                         match adj_ok && aligned_ok && reg_ok && check_window_safe(insts, removed, i1, i2, c1, c2, stride) {
                             true -> MatchResult {
                                     found: true,
@@ -303,9 +303,9 @@ machine find_pair_partner(
                                     first_is_low: asc
                                 },
                             false -> {
-                                let stop_base: bool = is_barrier_or_unknown_kind(c2.kind) || inst_writes_vreg(c2, c1.base);
-                                let stop_val: bool = !is_load && inst_writes_vreg(c2, c1.val_or_dst);
-                                let stop_mem: bool = !is_load && (c2.reads_mem || c2.writes_mem) && !is_disjoint_from_ptr_access(
+                                let stop_base: bool8 = is_barrier_or_unknown_kind(c2.kind) || inst_writes_vreg(c2, c1.base);
+                                let stop_val: bool8 = !is_load && inst_writes_vreg(c2, c1.val_or_dst);
+                                let stop_mem: bool8 = !is_load && (c2.reads_mem || c2.writes_mem) && !is_disjoint_from_ptr_access(
                                     c2,
                                     c1.base,
                                     c1.byte_offset,
@@ -325,10 +325,10 @@ machine find_pair_partner(
 
 public machine pair_adjacent_block_instructions(
     insts: @mutable [PairInst],
-    removed: @mutable [bool],
+    removed: @mutable [bool8],
     origin_remaps: @mutable [OriginRemap],
     mem_remaps: @mutable [MemRemap],
-    is_block_settled: bool
+    is_block_settled: bool8
 ) -> PairOutcome {
     match is_block_settled {
         true -> PairOutcome { paired_count: 0u64, changed: false },
@@ -337,7 +337,7 @@ public machine pair_adjacent_block_instructions(
 
     machine walk(
         insts: @mutable [PairInst],
-        removed: @mutable [bool],
+        removed: @mutable [bool8],
         origin_remaps: @mutable [OriginRemap],
         mem_remaps: @mutable [MemRemap],
         i1: u64,
@@ -352,8 +352,8 @@ public machine pair_adjacent_block_instructions(
                     true -> walk(insts, removed, origin_remaps, mem_remaps, i1 + 1u64, paired_count),
                     false -> {
                         let c1: PairInst = insts[i1];
-                        let is_load: bool = pair_kind_is_load(c1.kind);
-                        let eligible: bool = !c1.protected && is_pair_candidate_kind(c1.kind) && (!is_load || c1.val_or_dst != c1.base);
+                        let is_load: bool8 = pair_kind_is_load(c1.kind);
+                        let eligible: bool8 = !c1.protected && is_pair_candidate_kind(c1.kind) && (!is_load || c1.val_or_dst != c1.base);
                         match eligible {
                             false -> walk(insts, removed, origin_remaps, mem_remaps, i1 + 1u64, paired_count),
                             true -> {
@@ -462,14 +462,14 @@ public machine pair_adjacent_block_instructions(
 
 public machine apply_mem_remaps(
     access_insts: @mutable [u32],
-    access_is_write: @[bool],
+    access_is_write: @[bool8],
     mem_remaps: @[MemRemap]
 ) -> u64 {
     walk(access_insts, access_is_write, mem_remaps, 0u64, 0u64)
 
     machine walk(
         access_insts: @mutable [u32],
-        access_is_write: @[bool],
+        access_is_write: @[bool8],
         mem_remaps: @[MemRemap],
         idx: u64,
         updated: u64
@@ -480,7 +480,7 @@ public machine apply_mem_remaps(
             false -> updated,
             true -> {
                 let inst_id: u64 = access_insts[idx] as u64;
-                let is_write: bool = access_is_write[idx];
+                let is_write: bool8 = access_is_write[idx];
                 match inst_id < mem_remaps.length {
                     true -> {
                         let remap: MemRemap = mem_remaps[inst_id];

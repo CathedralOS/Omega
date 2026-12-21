@@ -13,7 +13,7 @@ public machine run_preservation_compute_test<const Test: PreservationComputeTest
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -202,10 +202,10 @@ public machine test_ordinary_and_hardware_entry_traversal()
     // Writes: 2 (view) + 1 (implicit def) + 1 (clobber) = 4.
     // Extent = 2 fns + 1 block + 1 inst + 2 ops + 4 writes = 10.
     // Commits = 1 + 2 fns + 2 modified_units + 3 witnesses = 8.
-    let ok_counts: bool = res.status == |pc|::PRES_OK && res.function_count == 2u64 && res.block_count == 1u64 && res.instruction_count == 1u64
+    let ok_counts: bool8 = res.status == |pc|::PRES_OK && res.function_count == 2u64 && res.block_count == 1u64 && res.instruction_count == 1u64
         && res.operand_count == 2u64 && res.write_count == 4u64 && res.witness_count == 3u64 && res.modified_unit_count == 2u64;
-    let ok_usage: bool = res.usage.rule_evaluations == 3u64 && res.usage.candidates == 2u64 && res.usage.validation_steps == 10u64 && res.usage.commits == 8u64;
-    let ok_witnesses: bool = witness_out[0].unit == 3u16 && witness_out[0].kind == |pc|::WITNESS_OPERAND_DEF && witness_out[1].unit == 140u16
+    let ok_usage: bool8 = res.usage.rule_evaluations == 3u64 && res.usage.candidates == 2u64 && res.usage.validation_steps == 10u64 && res.usage.commits == 8u64;
+    let ok_witnesses: bool8 = witness_out[0].unit == 3u16 && witness_out[0].kind == |pc|::WITNESS_OPERAND_DEF && witness_out[1].unit == 140u16
         && witness_out[2].unit == 140u16 && witness_out[2].kind == |pc|::WITNESS_IMPLICIT_DEF;
     require_ok(ok_counts && ok_usage && ok_witnesses);
 }
@@ -390,7 +390,7 @@ public machine test_csr_write_units_mark_used_preserved_views()
     let write_unit_offsets: [u64; 5] = [0u64, 1u64, 3u64, 5u64, 6u64];
     let write_units: [u16; 6] = [1u16, 1u16, 2u16, 2u16, 3u16, 4u16];
     let preserved_views: [u64; 3] = [1u64, 2u64, 3u64];
-    mutable used_flags: [bool; 4] = [false, false, false, false];
+    mutable used_flags: [bool8; 4] = [false, false, false, false];
 
     |pc|::mark_used_preserved_views_csr(1u64, @write_unit_offsets[..], @write_units[..], @preserved_views[..], @mutable used_flags[..]);
     require_ok(!used_flags[0u64] && used_flags[1u64] && used_flags[2u64] && !used_flags[3u64]);

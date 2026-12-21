@@ -58,12 +58,12 @@ public const FS_OP_SYNC_OR_CLOSE: u64 = 9u64;
 public const FS_OP_UNKNOWN: u64 = 10u64;
 
 public data FacetLookup [copy] {
-    known: bool;
+    known: bool8;
     facets: u64;
 }
 
 public data AuthorityLookup [copy] {
-    known: bool;
+    known: bool8;
     classes: u64;
 }
 
@@ -111,10 +111,10 @@ public machine classify_compiler_intrinsic_kind(
 
 public machine validate_explicit_policy_row(
     mech_kind: u64,
-    impl_contract_nonzero: bool,
-    has_checked_arg_contract: bool,
-    checked_arg_contract_nonzero: bool,
-    is_linux_target: bool,
+    impl_contract_nonzero: bool8,
+    has_checked_arg_contract: bool8,
+    checked_arg_contract_nonzero: bool8,
+    is_linux_target: bool8,
     disposition_classes: u64
 ) -> u64 {
     match mech_kind == MECH_COMPILER_INTRINSIC {
@@ -216,6 +216,6 @@ public machine permitted_filesystem_facets(
 
 public machine is_settled_compiler_builtin_kind(
     kind: u64
-) -> bool {
+) -> bool8 {
     kind != 4u64 && kind != INTRINSIC_TASK_OR_SEGMENT && kind <= INTRINSIC_PURE_STORAGE_OR_ARITH
 }

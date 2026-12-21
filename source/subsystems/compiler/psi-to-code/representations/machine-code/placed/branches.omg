@@ -74,7 +74,7 @@ public machine sort_branch_spans_by_instruction(
     machine is_sorted(
         buf: @[CheckedBranchSpan],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i >= 1u64 && i <= buf.length
         terminates by buf.length - i {
         transition i < buf.length {
@@ -163,7 +163,7 @@ public machine sort_branch_spans_by_instruction(
 
 machine branch_spans_strictly_sorted(
     rows: @[CheckedBranchSpan]
-) -> bool {
+) -> bool8 {
     match rows.length <= 1u64 {
         true -> true,
         _ -> scan(rows, 1u64)
@@ -172,7 +172,7 @@ machine branch_spans_strictly_sorted(
     machine scan(
         xs: @[CheckedBranchSpan],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= xs.length
         terminates by xs.length - idx {
         transition idx < xs.length {
@@ -190,7 +190,7 @@ machine branch_spans_strictly_sorted(
 public machine checked_branches_contains(
     rows: @[CheckedBranchSpan],
     instruction: u64
-) -> bool {
+) -> bool8 {
     transition branch_spans_strictly_sorted(rows) {
         false -> false,
         true -> {
@@ -211,7 +211,7 @@ public machine checked_branches_contains(
         target: u64,
         lo: u64,
         span: u64
-    ) -> bool
+    ) -> bool8
         requires lo <= buf.length
         requires span <= buf.length - lo
         terminates by span {
@@ -283,7 +283,7 @@ public machine checked_branches_verify_bytes(
         act_start: u64,
         len: u64,
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires exp_start <= expected.length
         requires len <= expected.length - exp_start
         requires act_start <= actual_buf.length

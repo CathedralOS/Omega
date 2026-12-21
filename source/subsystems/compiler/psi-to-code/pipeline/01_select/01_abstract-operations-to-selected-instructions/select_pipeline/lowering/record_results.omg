@@ -13,7 +13,7 @@ public data Layout [copy] {
     low_count: u64;
     bytes: u64;
     alignment: u64;
-    indirect: bool;
+    indirect: bool8;
     offsets: [u16; |selected|::MAX_SCALAR_PARAMETERS];
     types: [u8; |selected|::MAX_SCALAR_PARAMETERS];
 }
@@ -31,7 +31,7 @@ public machine layout(
         fields: @[u8],
         plan: @mutable Layout,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= fields.length
         terminates by fields.length - index {
         transition {
@@ -51,7 +51,7 @@ public machine layout(
                 let alignment: u64 = field.shape.alignment as u64;
                 let offset: u64 = align(plan.bytes, alignment);
                 let size: u64 = field.shape.byte_size as u64;
-                let fits_bucket: bool = size > 0 && size <= 8 && (offset >= 16 || |srar|::fragment_field_fits_single_bucket(offset, size, 16));
+                let fits_bucket: bool8 = size > 0 && size <= 8 && (offset >= 16 || |srar|::fragment_field_fits_single_bucket(offset, size, 16));
                 transition {
                     !field.some || offset >= MAX_RECORD_BYTES || size > MAX_RECORD_BYTES - offset || !fits_bucket -> false,
                     _ -> {
@@ -119,7 +119,7 @@ public machine pack_word(
     plan: @Layout,
     values: @[u64],
     out: @mutable |selected|::SelectedInstructionProgram,
-    upper: bool,
+    upper: bool8,
     first_scratch: u64
 ) -> u64 {
     transition {
@@ -161,7 +161,7 @@ public machine pack_word(
         out: @mutable |selected|::SelectedInstructionProgram,
         previous: u64,
         lane: u64,
-        first: bool,
+        first: bool8,
         next: @mutable u64
     ) -> u64 {
         let scratch: u64 = $next;
@@ -185,7 +185,7 @@ public machine unpack(
     out: @mutable |selected|::SelectedInstructionProgram,
     raw: u64,
     destination: u64
-) -> bool {
+) -> bool8 {
     plan.bytes <= 16 && raw < |selected|::MAX_SELECTED_VREGS && (plan.low_count == plan.count || raw + 1 < |selected|::MAX_SELECTED_VREGS) && destination <= raw
         && plan.count > 0 && plan.count <= raw - destination && project(plan, out, raw, destination, 0, plan.count)
 
@@ -196,7 +196,7 @@ public machine unpack(
         destination: u64,
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,

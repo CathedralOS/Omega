@@ -29,14 +29,14 @@ public const PRIVATE_RAM_LAYOUT_MISMATCH: u8 = 2u8;
 public const PREHEADER_NONE: u64 = 18446744073709551615u64;
 
 public data ExecutableEntryCheck [copy] {
-    target_matches_owner: bool;
-    member_identity_preserved: bool;
-    attachment_preserved: bool;
-    structural_parameters_preserved: bool;
+    target_matches_owner: bool8;
+    member_identity_preserved: bool8;
+    attachment_preserved: bool8;
+    structural_parameters_preserved: bool8;
     entry_schema: u8;
     private_entry_ram_count: u64;
     access_view_establishment_count: u64;
-    has_checked_entry: bool;
+    has_checked_entry: bool8;
 }
 
 public data PrivateEntryRamRecipeRow [copy] {
@@ -51,8 +51,8 @@ public data StructuralGeometryRow [copy] {
 
 public data LoopBlockSummary [copy] {
     block_identifier: u64;
-    is_read_only: bool;
-    ends_with_read_only_jump_to_header: bool;
+    is_read_only: bool8;
+    ends_with_read_only_jump_to_header: bool8;
     predecessor_count: u8;
     predecessor_first: u64;
     predecessor_second: u64;
@@ -71,9 +71,9 @@ public machine admit_executable_entry_boundary(
                     match check.attachment_preserved && check.structural_parameters_preserved && check.entry_schema <= ENTRY_SCHEMA_LINUX_CLI {
                         false -> ENTRY_REJECT_RECEIVER_MISMATCH,
                         _ -> {
-                            let requires_semantic_bridge: bool = check.entry_schema == ENTRY_SCHEMA_PROGRAM_STORAGE || check.entry_schema == ENTRY_SCHEMA_UEFI_IMAGE
+                            let requires_semantic_bridge: bool8 = check.entry_schema == ENTRY_SCHEMA_PROGRAM_STORAGE || check.entry_schema == ENTRY_SCHEMA_UEFI_IMAGE
                                 || check.entry_schema == ENTRY_SCHEMA_LINUX_CLI;
-                            let requires_installed_storage: bool = check.private_entry_ram_count > 0u64;
+                            let requires_installed_storage: bool8 = check.private_entry_ram_count > 0u64;
                             match !requires_installed_storage && !requires_semantic_bridge {
                                 true -> {
                                     match check.access_view_establishment_count == 0u64 {
@@ -204,10 +204,10 @@ public machine resolve_geometry_overlay_slot(
 // Mirrors `loop_lengths.rs::invariant_input`: length read on a shared-borrow parameter
 // projected exclusively through static record fields.
 public machine is_hoistable_loop_length_read(
-    parameter_is_shared_borrow: bool,
-    source_access_is_shared_borrow: bool,
-    all_path_segments_are_fields: bool
-) -> bool {
+    parameter_is_shared_borrow: bool8,
+    source_access_is_shared_borrow: bool8,
+    all_path_segments_are_fields: bool8
+) -> bool8 {
     parameter_is_shared_borrow && source_access_is_shared_borrow && all_path_segments_are_fields
 }
 
@@ -277,10 +277,10 @@ machine verify_latch_paths_loop(
     incoming_block_id: u64,
     pending: @mutable [u64],
     pending_count: u64,
-    visited: @mutable [bool],
-    reached_header: bool,
+    visited: @mutable [bool8],
+    reached_header: bool8,
     step_budget: u64
-) -> bool
+) -> bool8
     requires pending_count <= pending.length
     requires
     blocks.length <= visited.length
@@ -394,7 +394,7 @@ machine verify_latch_paths_loop(
 }
 
 machine clear_bool_prefix_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     len: u64,
     idx: u64
 )
@@ -416,7 +416,7 @@ machine candidate_preheader_valid(
     incoming_block_id: u64,
     latch_block_id: u64,
     pending_scratch: @mutable [u64],
-    visited_scratch: @mutable [bool]
+    visited_scratch: @mutable [bool8]
 ) -> u64 {
     transition pending_scratch.length == 0u64 || blocks.length > visited_scratch.length || blocks.length > 4611686018427387903u64 {
         true -> {
@@ -470,7 +470,7 @@ public machine find_loop_preheader_slot(
     entry_block_id: u64,
     header_block_id: u64,
     pending_scratch: @mutable [u64],
-    visited_scratch: @mutable [bool]
+    visited_scratch: @mutable [bool8]
 ) -> u64 {
     transition blocks.length < 2u64 || header_block_id == entry_block_id {
         true -> {
@@ -548,44 +548,44 @@ public const SCOPE_ERR_EVIDENCE_INVALID: u8 = 7u8;
 public const SCOPE_ERR_EVIDENCE_UNKNOWN_MACHINE: u8 = 8u8;
 
 public data ExecutionMachineClosureRow [copy] {
-    has_checked_declaration: bool;
-    admitted_by_primary: bool;
+    has_checked_declaration: bool8;
+    admitted_by_primary: bool8;
 }
 
 public data ClosureTargetInputRow [copy] {
-    has_deployment_target: bool;
-    target_profile_valid: bool;
-    carrier_layout_matches_target: bool;
-    has_address_model: bool;
-    target_has_address_model: bool;
-    address_model_target_matches: bool;
-    address_model_carrier_matches: bool;
-    address_model_version_matches: bool;
-    address_model_commitment_matches: bool;
+    has_deployment_target: bool8;
+    target_profile_valid: bool8;
+    carrier_layout_matches_target: bool8;
+    has_address_model: bool8;
+    target_has_address_model: bool8;
+    address_model_target_matches: bool8;
+    address_model_carrier_matches: bool8;
+    address_model_version_matches: bool8;
+    address_model_commitment_matches: bool8;
 }
 
 public data ScalarClosureHeaderCheck [copy] {
-    product_formation_ok: bool;
-    terminal_identity_matches: bool;
-    primary_targets_match: bool;
-    primary_layouts_match: bool;
-    checked_providers_admitted: bool;
-    primary_providers_match: bool;
+    product_formation_ok: bool8;
+    terminal_identity_matches: bool8;
+    primary_targets_match: bool8;
+    primary_layouts_match: bool8;
+    checked_providers_admitted: bool8;
+    primary_providers_match: bool8;
 }
 
 public data NativeScopeAndEvidenceCheck [copy] {
-    has_scope: bool;
-    scope_source_input_ok: bool;
-    entry_call_matches: bool;
-    callbacks_match: bool;
-    address_representation_admitted: bool;
-    has_layout_target_facts: bool;
-    target_layouts_admitted: bool;
-    full_module_demand_ok: bool;
-    has_evidence: bool;
-    evidence_module_matches_artifact: bool;
-    evidence_validate_all_ok: bool;
-    all_selected_machines_in_module: bool;
+    has_scope: bool8;
+    scope_source_input_ok: bool8;
+    entry_call_matches: bool8;
+    callbacks_match: bool8;
+    address_representation_admitted: bool8;
+    has_layout_target_facts: bool8;
+    target_layouts_admitted: bool8;
+    full_module_demand_ok: bool8;
+    has_evidence: bool8;
+    evidence_module_matches_artifact: bool8;
+    evidence_validate_all_ok: bool8;
+    all_selected_machines_in_module: bool8;
 }
 
 // Mirrors `selected_input/scalar_applications.rs::NativeScalarApplications::bind`.
@@ -637,7 +637,7 @@ public machine bind_native_scalar_applications(
     machine check_execution_machines(
         rows: @[ExecutionMachineClosureRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= rows.length
         terminates by rows.length - idx {
         transition idx < rows.length {
@@ -677,7 +677,7 @@ public machine bind_native_scalar_applications(
                                                 match row.target_has_address_model {
                                                     false -> SCALAR_CLOSURE_ERR_UNAVAILABLE_ADDRESS_MODEL,
                                                     true -> {
-                                                        let model_ok: bool = row.address_model_target_matches && row.address_model_carrier_matches
+                                                        let model_ok: bool8 = row.address_model_target_matches && row.address_model_carrier_matches
                                                             && row.address_model_version_matches && row.address_model_commitment_matches;
                                                         match model_ok {
                                                             false -> SCALAR_CLOSURE_ERR_ADDRESS_MODEL_MISMATCH,
@@ -701,7 +701,7 @@ public machine bind_native_scalar_applications(
         haystack: @[u64],
         needle: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= haystack.length
         terminates by haystack.length - idx {
         transition idx < haystack.length {
@@ -719,7 +719,7 @@ public machine bind_native_scalar_applications(
         needles: @[u64],
         haystack: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= needles.length
         terminates by needles.length - idx {
         transition idx < needles.length {

@@ -17,7 +17,7 @@ public machine run_access_lifecycles_test<const Test: AccessLifecyclesTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

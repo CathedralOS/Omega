@@ -74,7 +74,7 @@ public const PRED_MULTIPLE: u8 = 2u8;
 public const MAX_CHAIN_BLOCKS: u64 = 8u64;
 
 public data ElementDomainInfo [copy] {
-    valid: bool;
+    valid: bool8;
     domain_kind: u8;
     elem_size: u8;
     vector_lanes: u64;
@@ -82,7 +82,7 @@ public data ElementDomainInfo [copy] {
 }
 
 public data HeaderBranchMatch [copy] {
-    matched: bool;
+    matched: bool8;
     iv_register: u32;
     limit_register: u32;
     body_block: u64;
@@ -107,37 +107,37 @@ public data CfgBlockSummary [copy] {
 }
 
 public data LoopChainResult [copy] {
-    ok: bool;
+    ok: bool8;
     block_count: u64;
 }
 
 public data AutoVecPolicyInput [copy] {
     elem_size: u8;
-    saw_int_op: bool;
-    saw_float_op: bool;
-    has_binary_op: bool;
-    iv_updated_in_place: bool;
-    has_single_store: bool;
+    saw_int_op: bool8;
+    saw_float_op: bool8;
+    has_binary_op: bool8;
+    iv_updated_in_place: bool8;
+    has_single_store: bool8;
     dst_base_register: u32;
     dst_place_id: u32;
 }
 
 public data AutoVecPolicyResult [copy] {
-    admitted: bool;
+    admitted: bool8;
     domain: ElementDomainInfo;
 }
 
 public data BodyPrecheckSummary [copy] {
-    has_unit_stride_store: bool;
-    has_unit_stride_load: bool;
-    has_const_mat: bool;
-    has_desc_load: bool;
-    has_scaled_iv: bool;
-    has_local_slot_op: bool;
+    has_unit_stride_store: bool8;
+    has_unit_stride_load: bool8;
+    has_const_mat: bool8;
+    has_desc_load: bool8;
+    has_scaled_iv: bool8;
+    has_local_slot_op: bool8;
 }
 
 public data BodyPrecheckPlan [copy] {
-    proceed: bool;
+    proceed: bool8;
     const_vals_len: u64;
     desc_loads_len: u64;
     scaled_iv_len: u64;
@@ -305,7 +305,7 @@ public machine classify_vector_binary_op(
 
 // Mirrors `match_header_branch`.
 public machine match_header_branch(
-    last_is_compare_i64: bool,
+    last_is_compare_i64: bool8,
     cmp_lhs: u32,
     cmp_rhs: u32,
     term_kind: u8,
@@ -360,16 +360,16 @@ public machine match_header_branch(
 
 public machine structural_param_is_exclusive(
     param: StructuralParamDesc
-) -> bool {
-    let valid_tags: bool = param.access <= ACCESS_OWNED && param.view_access_kind <= VIEW_MUTABLE_OR_WRITE_ONLY;
+) -> bool8 {
+    let valid_tags: bool8 = param.access <= ACCESS_OWNED && param.view_access_kind <= VIEW_MUTABLE_OR_WRITE_ONLY;
     valid_tags && (param.access == ACCESS_MUTABLE_BORROW || param.access == ACCESS_WRITE_ONLY_BORROW || param.access == ACCESS_OWNED || param.view_access_kind == VIEW_MUTABLE_OR_WRITE_ONLY)
 }
 
 // Mirrors `has_exclusive_structural_parameter`.
 public machine has_exclusive_structural_parameter(
-    has_structural_contract: bool,
+    has_structural_contract: bool8,
     parameters: @[StructuralParamDesc]
-) -> bool {
+) -> bool8 {
     match has_structural_contract {
         false -> false,
         true -> any_exclusive(parameters, 0u64)
@@ -378,7 +378,7 @@ public machine has_exclusive_structural_parameter(
     machine any_exclusive(
         params: @[StructuralParamDesc],
         param_index: u64
-    ) -> bool
+    ) -> bool8
         requires param_index <= params.length
         terminates by params.length - param_index {
         transition param_index < params.length {
@@ -430,12 +430,12 @@ public machine plan_auto_vectorize_body_precheck(
 
 // Mirrors `proves_stage03_disjointness`.
 public machine proves_stage03_disjointness(
-    has_structural_contract: bool,
+    has_structural_contract: bool8,
     parameters: @[StructuralParamDesc],
     local_places: @[u32],
     dst_place: u32,
     src_places: @[u32]
-) -> bool {
+) -> bool8 {
     match has_structural_contract && src_places.length > 0u64 {
         false -> false,
         true ->
@@ -453,7 +453,7 @@ public machine proves_stage03_disjointness(
         items: @[u32],
         target: u32,
         item_index: u64
-    ) -> bool
+    ) -> bool8
         requires item_index <= items.length
         terminates by items.length - item_index {
         transition item_index < items.length {
@@ -470,9 +470,9 @@ public machine proves_stage03_disjointness(
         params: @[StructuralParamDesc],
         target_place: u32,
         param_index: u64,
-        found_any: bool,
-        matched_exclusive: bool
-    ) -> bool
+        found_any: bool8,
+        matched_exclusive: bool8
+    ) -> bool8
         requires param_index <= params.length
         terminates by params.length - param_index {
         transition param_index < params.length {
@@ -495,7 +495,7 @@ public machine proves_stage03_disjointness(
         params: @[StructuralParamDesc],
         target_place: u32,
         param_index: u64
-    ) -> bool
+    ) -> bool8
         requires param_index <= params.length
         terminates by params.length - param_index {
         transition param_index < params.length {
@@ -513,7 +513,7 @@ public machine proves_stage03_disjointness(
         locals: @[u32],
         sources: @[u32],
         src_index: u64
-    ) -> bool
+    ) -> bool8
         requires src_index <= sources.length
         terminates by sources.length - src_index {
         transition src_index < sources.length {
@@ -628,7 +628,7 @@ public machine trace_linear_loop_chain_slice(
         count: u64,
         target: u64,
         slot_index: u64
-    ) -> bool
+    ) -> bool8
         requires count <= chain.length && slot_index <= count
         terminates by count - slot_index {
         transition slot_index < count {
@@ -660,7 +660,7 @@ public machine trace_linear_loop_chain_slice(
                     true -> {
                         let pred: BlockPredEntry = preds[cur_block];
                         let blk: CfgBlockSummary = blocks[cur_block];
-                        let valid_step: bool = !chain_contains(@chain[..], count, cur_block, 0u64) && pred.state == PRED_SINGLE && pred.pred_block == prev_block
+                        let valid_step: bool8 = !chain_contains(@chain[..], count, cur_block, 0u64) && pred.state == PRED_SINGLE && pred.pred_block == prev_block
                             && blk.term_kind == TERM_JUMP;
                         match valid_step {
                             false -> LoopChainResult { ok: false, block_count: 0u64 },
@@ -691,7 +691,7 @@ public machine trace_linear_loop_chain(
 // Mirrors the final admission decision in `analyze_loop_at_header`.
 public machine admit_vectorizable_loop_policy(
     policy: AutoVecPolicyInput,
-    has_structural_contract: bool,
+    has_structural_contract: bool8,
     parameters: @[StructuralParamDesc],
     local_places: @[u32],
     load_base_registers: @[u32],
@@ -705,7 +705,7 @@ public machine admit_vectorizable_loop_policy(
         index_shift: 0u8
     };
     let reject: AutoVecPolicyResult = AutoVecPolicyResult { admitted: false, domain: reject_domain };
-    let basic_ok: bool = policy.iv_updated_in_place && policy.has_single_store && policy.has_binary_op && !(policy.saw_float_op && policy.saw_int_op);
+    let basic_ok: bool8 = policy.iv_updated_in_place && policy.has_single_store && policy.has_binary_op && !(policy.saw_float_op && policy.saw_int_op);
     match basic_ok {
         false -> reject,
         true -> {
@@ -717,8 +717,8 @@ public machine admit_vectorizable_loop_policy(
             match domain.valid {
                 false -> reject,
                 true -> {
-                    let bases_distinct: bool = !contains_reg(load_base_registers, policy.dst_base_register, 0u64);
-                    let disjoint: bool = proves_stage03_disjointness(has_structural_contract, parameters, local_places, policy.dst_place_id, load_places);
+                    let bases_distinct: bool8 = !contains_reg(load_base_registers, policy.dst_base_register, 0u64);
+                    let disjoint: bool8 = proves_stage03_disjointness(has_structural_contract, parameters, local_places, policy.dst_place_id, load_places);
                     match bases_distinct && disjoint {
                         true -> AutoVecPolicyResult { admitted: true, domain: domain },
                         false -> reject
@@ -732,7 +732,7 @@ public machine admit_vectorizable_loop_policy(
         regs: @[u32],
         target: u32,
         reg_index: u64
-    ) -> bool
+    ) -> bool8
         requires reg_index <= regs.length
         terminates by regs.length - reg_index {
         transition reg_index < regs.length {
@@ -752,7 +752,7 @@ public data SmallMapEntry [copy] {
 }
 
 public data SmallMapLookup [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
@@ -812,7 +812,7 @@ machine small_map_strictly_sorted(
     entries: @[SmallMapEntry],
     entry_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length && idx <= entry_count
     terminates by entry_count - idx {
     transition idx < entry_count {
@@ -833,7 +833,7 @@ machine slots_non_decreasing(
     slots: @[u64],
     slot_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires slot_count <= slots.length && idx <= slot_count
     terminates by slot_count - idx {
     transition idx < slot_count {
@@ -943,7 +943,7 @@ machine find_sorted_slot_span(
     target_slot: u64,
     low_index: u64,
     span_length: u64
-) -> bool
+) -> bool8
     requires slot_count <= slots.length && low_index <= slot_count && span_length <= slot_count - low_index
     terminates by span_length {
     transition (span_length == 0u64) {
@@ -982,7 +982,7 @@ public machine slot_in_sorted_outside_slots(
     outside_slots: @[u64],
     slot_count: u64,
     local_slot_id: u64
-) -> bool
+) -> bool8
     requires slot_count <= outside_slots.length {
     match !slots_non_decreasing(outside_slots, slot_count, 0u64) {
         true -> true,
@@ -1000,13 +1000,13 @@ const SMALL_OPEN_MAP_ABSENT: u64 = 18446744073709551615u64;
 
 public data SmallOpenMapHeader [copy] {
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
 }
 
 public data SmallOpenMap [copy] {
     entries: [SmallMapEntry; 64];
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
     slots: [u16; 128];
 }
 
@@ -1160,7 +1160,7 @@ machine small_open_map_place_slot_slice(
     entry_index: u64,
     slot_position: u64,
     probes_left: u64
-) -> bool
+) -> bool8
     requires entry_index < SMALL_OPEN_MAP_ABSENT
     requires slots.length > 0u64
     requires slot_position < slots.length
@@ -1190,7 +1190,7 @@ machine small_open_map_rehash_slice(
     slots: @mutable [u64],
     entry_index: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires limit <= entries.length && limit <= SMALL_OPEN_MAP_ABSENT
     requires entry_index <= limit
     requires slots.length > 0u64
@@ -1215,10 +1215,10 @@ public machine small_open_map_insert_slices(
     slots: @mutable [u64],
     key: u64,
     value: u64
-) -> bool
+) -> bool8
     reaches none {
     let cur_count: u64 = header.entry_count;
-    let cur_use_slots: bool = header.use_slots;
+    let cur_use_slots: bool8 = header.use_slots;
     match cur_count > entries.length || (cur_use_slots && slots.length == 0u64) {
         true -> false,
         false -> {
@@ -1393,7 +1393,7 @@ public machine small_open_map_insert(
     table: @mutable SmallOpenMap,
     key: u64,
     value: u64
-) -> bool
+) -> bool8
     reaches none {
     let existing_index: u64 = small_open_map_find_entry(table, key);
     match existing_index != SMALL_OPEN_MAP_ABSENT && existing_index < SMALL_OPEN_MAP_MAX_ENTRIES {

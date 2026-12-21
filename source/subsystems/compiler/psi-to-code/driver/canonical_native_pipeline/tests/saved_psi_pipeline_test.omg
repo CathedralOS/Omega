@@ -78,7 +78,7 @@ machine same_image(
     left: @[u8],
     right: @[u8],
     remaining: u64
-) -> bool
+) -> bool8
     requires remaining <= left.length && remaining <= right.length
     terminates by remaining {
     transition remaining > 0 {

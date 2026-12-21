@@ -39,7 +39,7 @@ public data PlannedFrameFunction [copy] {
 }
 
 public data FrameEffectsLookup [copy] {
-    found: bool;
+    found: bool8;
     used_state_mask: u8;
     clobbered_state_mask: u8;
 }
@@ -94,7 +94,7 @@ public data ImportInstructionsSummary [copy] {
     os: u8;
     recipe: u8;
     import_count: u32;
-    has_resolver_resources: bool;
+    has_resolver_resources: bool8;
 }
 
 public data PrivateRamExtent [copy] {
@@ -104,7 +104,7 @@ public data PrivateRamExtent [copy] {
 }
 
 public data HostedProgramContextSummary [copy] {
-    has_profile: bool;
+    has_profile: bool8;
     stack_byte_count: u64;
     backing_kind: u8;
     receiver_receipt_id: u64;
@@ -112,7 +112,7 @@ public data HostedProgramContextSummary [copy] {
 
 public machine hosted_context_has_receiver(
     ctx: HostedProgramContextSummary
-) -> bool {
+) -> bool8 {
     ctx.backing_kind == HOSTED_BACKING_RECEIVER || ctx.backing_kind == HOSTED_BACKING_LINUX_ARGUMENTS
 }
 

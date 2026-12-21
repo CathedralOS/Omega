@@ -99,14 +99,14 @@ public data InstructionSpanObligation [copy] {
 public data PhysicalFunctionInternalCalls [copy] {
     machine: u64;
 
-    publication_ok: bool;
+    publication_ok: bool8;
 }
 
 public data PhysicalFunctionCallOrigins [copy] {
     machine: u64;
 
     calls: |lay|::SliceRange;
-    has_structural_types: bool;
+    has_structural_types: bool8;
 }
 
 public data UniqueFunctionResult [copy] {
@@ -116,7 +116,7 @@ public data UniqueFunctionResult [copy] {
 
 public machine structural_arg_has_direct_placement(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == STRUCT_ARG_PLACEMENT
 }
 
@@ -146,7 +146,7 @@ public machine internal_call_plans_find_unique_function(
         functions: @[PhysicalFunctionInternalCalls],
         machine: u64,
         i: u64,
-        found_one: bool,
+        found_one: bool8,
         found_idx: u64
     ) -> UniqueFunctionResult
         requires i <= functions.length
@@ -181,7 +181,7 @@ public machine call_origins_find_unique_function(
         functions: @[PhysicalFunctionCallOrigins],
         machine: u64,
         i: u64,
-        found_one: bool,
+        found_one: bool8,
         found_idx: u64
     ) -> |lay|::OptIndex
         requires i <= functions.length

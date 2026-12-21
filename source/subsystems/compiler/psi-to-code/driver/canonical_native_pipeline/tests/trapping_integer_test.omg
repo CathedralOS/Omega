@@ -38,7 +38,7 @@ public trait TrappingIntegerTests {
 }
 
 machine require_ok(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -55,7 +55,7 @@ machine text_has_u32(
     len: u64,
     word: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= 4096u64 && len <= bytes.length && idx <= len
     terminates by len - idx {
     transition idx + 3u64 < len {
@@ -86,7 +86,7 @@ machine publish_trapping(
     |canonical_publish|::reset_publish_input(@mutable bufs.publish_input);
     bufs.publish_input.entry = |semantic_prefix|::CallableEntry::Machine { id: 1 };
     let name: u64 = |canonical_publish|::push_name_bytes(@mutable bufs.publish_input, "root::main");
-    let unary: bool = sub_tag == |structural|::TRAPPING_CONVERT;
+    let unary: bool8 = sub_tag == |structural|::TRAPPING_CONVERT;
     let count: u64 = match unary {
         true -> 2,
         false -> 3

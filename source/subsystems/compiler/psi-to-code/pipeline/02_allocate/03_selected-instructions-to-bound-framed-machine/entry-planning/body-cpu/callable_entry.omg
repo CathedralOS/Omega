@@ -12,20 +12,20 @@ public const ENTRY_STATUS_PRIVILEGED_AS_ORDINARY: u64 = 5u64;
 public const ENTRY_STATUS_ORDINAL_OVERFLOW: u64 = 6u64;
 
 public data InstalledHandlerDomain [copy] {
-    present: bool;
+    present: bool8;
     function_hash: u64;
     inbound_hash: u64;
     inbound_param_count: u64;
 }
 
 public data EntryTransportRequest [copy] {
-    has_abi: bool;
+    has_abi: bool8;
     machine_id: u64;
     inbound_hash: u64;
     inbound_preemption: u64;
     inbound_param_count: u64;
-    is_identity_transport: bool;
-    has_installed_plan: bool;
+    is_identity_transport: bool8;
+    has_installed_plan: bool8;
     installed_function_hash: u64;
     bridge_added_effects: |cpu|::StateEffectsMask;
 }
@@ -33,8 +33,8 @@ public data EntryTransportRequest [copy] {
 public data PlannedCallableEntryResult [copy] {
     status: u64;
     cpu_status: u64;
-    uses_bridge: bool;
-    is_installed_interrupt: bool;
+    uses_bridge: bool8;
+    is_installed_interrupt: bool8;
     cpu_state: |cpu|::PlannedBodyCpuState;
     complete_effects: |cpu|::StateEffectsMask;
 }

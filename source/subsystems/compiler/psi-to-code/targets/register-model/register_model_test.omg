@@ -17,7 +17,7 @@ use derived_rows.omg as dr;
 public data RegModelTestBufs {
     enc: |dde|::DomainDigestEncoder;
     scratch: [u8; 4096];
-    flags: [bool; 64];
+    flags: [bool8; 64];
     reserved_out: [u16; 64];
 }
 
@@ -37,7 +37,7 @@ public machine with_reg_model_bufs<const Test: RegModelTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     ensures ok
     crashes? Trap {
@@ -1578,7 +1578,7 @@ machine verify_u16_arith_seq(
     base: u16,
     step: u16,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= buf.length && count <= 100u64 && base <= 1000u16 && step <= 10u16 && idx <= count
     terminates by count - idx {
     transition idx < count {

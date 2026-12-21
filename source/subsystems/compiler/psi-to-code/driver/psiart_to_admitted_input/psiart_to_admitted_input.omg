@@ -54,7 +54,7 @@ machine contains_machine(
     wanted_id: u64,
     index: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires index <= limit && limit <= summary.machines.length
     terminates by limit - index {
     transition {
@@ -75,7 +75,7 @@ machine map_scalar_type(
 }
 
 data ScalarOpEmitOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     next_dest: u64;
 }
 
@@ -87,7 +87,7 @@ machine failed_scalar_op(
 
 machine is_supported_fixed_int(
     ty: |scalar_body|::ScalarType
-) -> bool {
+) -> bool8 {
     ty.tag == |scalar_body|::unsigned_type(64u16).tag && ty.width > 0 && ty.width <= 64
 }
 
@@ -151,7 +151,7 @@ machine lower_shift_scalar_op(
 ) -> ScalarOpEmitOutcome
     requires dest_cursor <= OP_CAPACITY {
     let ty: |scalar_body|::ScalarType = op.result.scalar_type;
-    let right: bool = op.kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT || op.kind == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT;
+    let right: bool8 = op.kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT || op.kind == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT;
     let shift: |abstract_ir|::AdmittedOpInput = |abstract_ir|::AdmittedOpInput {
         operation_kind: |abstract_ir|::ADMIT_OP_SHIFT,
         psi_operation: op.id,
@@ -221,12 +221,12 @@ machine pack_call_arguments(
     locals: @mutable |record_fields|::LocalFields,
     records: @|inputs|::Table,
     span: |inputs|::Span,
-    in_entry_chain: bool,
+    in_entry_chain: bool8,
     scalars: @[u64],
     operations: @mutable [|abstract_ir|::AdmittedOpInput],
     cursor: @mutable u64,
     values: @mutable [u64]
-) -> bool {
+) -> bool8 {
     let fields: u64 = |dense_values|::arity(records, span);
     transition {
         fields > values.length -> false,
@@ -251,12 +251,12 @@ machine pack_external_call_arguments(
     locals: @mutable |record_fields|::LocalFields,
     records: @|inputs|::Table,
     span: |inputs|::Span,
-    in_entry_chain: bool,
+    in_entry_chain: bool8,
     scalars: @[u64],
     operations: @mutable [|abstract_ir|::AdmittedOpInput],
     cursor: @mutable u64,
     values: @mutable [u64]
-) -> bool {
+) -> bool8 {
     let fields: u64 = |dense_values|::arity(records, span);
     mutable rec_vals: [u64; 16];
     transition {
@@ -276,7 +276,7 @@ machine pack_external_call_arguments(
         rec_idx: u64,
         scalar_idx: u64,
         out_idx: u64
-    ) -> bool
+    ) -> bool8
         requires param_idx <= param_count && param_count <= entry.param_kinds.length
         terminates by param_count - param_idx {
         transition param_idx == param_count {
@@ -318,8 +318,8 @@ machine supports_call(
     types: @|value_types|::ValueTypeTable,
     arguments: @[u64],
     op: |scalar_body|::ScalarOperation
-) -> bool {
-    let alpha_target: bool = target == |abstract_ir|::TARGET_ARCH_ALPHA;
+) -> bool8 {
+    let alpha_target: bool8 = target == |abstract_ir|::TARGET_ARCH_ALPHA;
     match op.external {
         |scalar_body|::ExternalCall::None -> op.callee != 0,
         |scalar_body|::ExternalCall::Import { .. } -> !alpha_target && op.callee == 0,
@@ -344,7 +344,7 @@ machine lower_one_scalar_op(
     op: |scalar_body|::ScalarOperation,
     dest_cursor: u64,
     locals: @mutable |record_fields|::LocalFields,
-    in_entry_chain: bool,
+    in_entry_chain: bool8,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
 ) -> ScalarOpEmitOutcome
     requires dest_cursor <= OP_CAPACITY {
@@ -454,7 +454,7 @@ machine lower_one_scalar_op(
         // Shifts and trapping integers both read an independently typed
         // operand. Only Convert uses its left input as that operand.
         |scalar_body|::is_trapping_integer(@op) || op_kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT || op_kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT || op_kind == |structural|::OP_EXACT_INTEGER_SHIFT_LEFT || op_kind == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT -> {
-            let convert: bool = |scalar_body|::is_trapping_conversion(@op);
+            let convert: bool8 = |scalar_body|::is_trapping_conversion(@op);
             let left_raw: |scalar_body|::ScalarType = |value_types|::get(types, op.left);
             let operand: |scalar_body|::ScalarType = match convert {
                 true -> left_raw,
@@ -500,14 +500,14 @@ machine lower_one_scalar_op(
                 _ -> {
                     let end: u64 = start + arg_count;
                     mutable call_at: u64 = dest_cursor;
-                    let is_external: bool = !(op.external in |scalar_body|::ExternalCall::None);
+                    let is_external: bool8 = !(op.external in |scalar_body|::ExternalCall::None);
                     let ext_idx: u64 = match op.external {
                         |scalar_body|::ExternalCall::None -> op.callee,
                         |scalar_body|::ExternalCall::Import { index } -> index,
                         |scalar_body|::ExternalCall::AlphaReadByte -> |alpha|::ALPHA_SERVICE_CONSOLE_READ,
                         |scalar_body|::ExternalCall::AlphaWriteByte -> |alpha|::ALPHA_SERVICE_CONSOLE_WRITE_BYTE
                     };
-                    let packed: bool = match op.external in |scalar_body|::ExternalCall::Import {
+                    let packed: bool8 = match op.external in |scalar_body|::ExternalCall::Import {
                         true ->
                             ext_idx < external_imports.count && ext_idx < external_imports.entries.length && pack_external_call_arguments(
                                 op.id,
@@ -561,7 +561,7 @@ machine lower_one_scalar_op(
                                 ..
                             };
                             mutable next: u64 = emit_at + 1u64;
-                            let bound: bool = |record_fields|::bind_result(locals, op.record_result, res_id, @mutable out_input.operations[..], @mutable next);
+                            let bound: bool8 = |record_fields|::bind_result(locals, op.record_result, res_id, @mutable out_input.operations[..], @mutable next);
                             ScalarOpEmitOutcome { ok: bound, next_dest: next }
                         }
                     }
@@ -578,7 +578,7 @@ machine bind_checked_integer(
     op: |scalar_body|::ScalarOperation,
     index: u64,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
-) -> bool {
+) -> bool8 {
     mutable fingerprint: [u8; 32];
     transition {
         index >= OP_CAPACITY || !|scalar_body|::native_checked_integer(op.kind) -> false,
@@ -615,7 +615,7 @@ machine translate_scalar_ops(
     offset: u64,
     count: u64,
     locals: @mutable |record_fields|::LocalFields,
-    in_entry_chain: bool,
+    in_entry_chain: bool8,
     out_input: @mutable |abstract_ir|::AdmittedNativeInputProgram
 ) -> ScalarOpEmitOutcome
     requires offset <= count && count <= ops.length && op_start <= ops.length && count <= ops.length - op_start && dest_cursor <= OP_CAPACITY
@@ -666,7 +666,7 @@ machine translate_scalar_ops(
 }
 
 public data BlockTranslationStatus [copy] {
-    ok: bool;
+    ok: bool8;
     error_code: u32;
     error_site: u64;
     total_blocks: u64;
@@ -705,7 +705,7 @@ machine append_bindings(
     operations: @mutable [|abstract_ir|::AdmittedOpInput],
     cursor: @mutable u64,
     bindings: @mutable |abstract_ir|::ScalarBindings
-) -> bool
+) -> bool8
     requires first <= |scalar_body|::MAX_BLOCKS && count <= |scalar_body|::MAX_BLOCKS - first {
     let slot: u64 = find_machine_block_slot(table, first, count, 0, successor.target);
     let start: u64 = successor.argument_start;
@@ -737,7 +737,7 @@ machine append_scalars(
     args: @[u64],
     rows: @mutable |abstract_ir|::ScalarBindings,
     index: u64
-) -> bool
+) -> bool8
     requires index <= params.length && params.length == args.length
     terminates by params.length - index {
     let at: u64 = rows.count;
@@ -790,7 +790,7 @@ machine case_blocks(
             mutable row: |abstract_ir|::AdmittedBlockInput = block;
             mutable cursor: u64 = next_op;
             let start: u64 = out.bindings.count;
-            let ok: bool = payload_bindings(table, first, count, source, current, locals, @mutable out.operations[..], @mutable cursor, @mutable out.bindings);
+            let ok: bool8 = payload_bindings(table, first, count, source, current, locals, @mutable out.operations[..], @mutable cursor, @mutable out.bindings);
             let other: u64 = out.bindings.count;
             row.true_target_block = current.target;
             row.scalar_edges.taken = |abstract_ir|::ScalarEdge { start: start, count: other -| start };
@@ -854,7 +854,7 @@ machine payload_bindings(
     operations: @mutable [|abstract_ir|::AdmittedOpInput],
     cursor: @mutable u64,
     bindings: @mutable |abstract_ir|::ScalarBindings
-) -> bool
+) -> bool8
     requires first <= |scalar_body|::MAX_BLOCKS && count <= |scalar_body|::MAX_BLOCKS - first {
     let slot: u64 = find_machine_block_slot(table, first, count, 0, arm.target);
     transition {
@@ -1213,7 +1213,7 @@ machine result_types(
     fields: @[|scalar_body|::ScalarType],
     output: @mutable |abstract_calls|::RecordFields,
     index: u64
-) -> bool
+) -> bool8
     requires index <= fields.length
     terminates by fields.length - index {
     transition {
@@ -1277,15 +1277,15 @@ machine translate_machines(
                 false -> param_count -| 1
             };
             let arity: u64 = runtime_count +| fields;
-            let bad_params: bool = (out_input.target_arch != |abstract_ir|::TARGET_ARCH_WASM && machine_summary.id == entry_machine_id && arity != 0)
+            let bad_params: bool8 = (out_input.target_arch != |abstract_ir|::TARGET_ARCH_WASM && machine_summary.id == entry_machine_id && arity != 0)
                 || arity > |abstract_ir|::MAX_ABSTRACT_CALL_ARGS || fields > machine_summary.body.layout.fields.length;
-            let unsupported_alpha: bool = out_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && machine_summary.id == entry_machine_id
+            let unsupported_alpha: bool8 = out_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA && machine_summary.id == entry_machine_id
                 && (machine_summary.body.record_result.reference || machine_summary.body.record_result.count != 0 || machine_summary.body.result.scalar_type.width > 64u8);
             let record: |inputs|::RecordResult = machine_summary.body.record_result;
             mutable result_fields: |abstract_calls|::RecordFields;
-            let register_target: bool = out_input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || out_input.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64
+            let register_target: bool8 = out_input.target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || out_input.target_arch == |abstract_ir|::TARGET_ARCH_AARCH64
                 || out_input.target_arch == |abstract_ir|::TARGET_ARCH_ALPHA;
-            let valid_record: bool = match record.reference {
+            let valid_record: bool8 = match record.reference {
                 true -> {
                     result_fields.count = 1;
                     result_fields.types[0] = |abstract_ir|::SCALAR_TYPE_U64;
@@ -1418,7 +1418,7 @@ machine translate_machines(
 
 machine profile_has_register_abi(
     selected_profile: u8
-) -> bool {
+) -> bool8 {
     match selected_profile {
         |target_profile_mod|::PROFILE_LINUX_X64 -> true,
         |target_profile_mod|::PROFILE_MACOS_X64 -> true,
@@ -1516,7 +1516,7 @@ machine fill_external_boundary_ids(
     external_imports: @|publication|::ExternalImportTable,
     out: @mutable [u64],
     index: u64
-) -> bool
+) -> bool8
     requires index <= out.length && out.length <= |publication|::MAX_EXTERNAL_IMPORTS
     terminates by out.length - index {
     transition {
@@ -1569,7 +1569,7 @@ public machine inspect_saved_program(
     ids: @mutable [|semantic_prefix|::IdentitySlot],
     scratch: @mutable |scalar_inspection|::InspectionWorkspace
 ) -> BlockTranslationStatus {
-    let stack_target: bool = |target_profile_mod|::profile_is_wasm(selected_profile);
+    let stack_target: bool8 = |target_profile_mod|::profile_is_wasm(selected_profile);
     let ext_count: u64 = external_imports.count;
     mutable ext_ids: [u64; |publication|::MAX_EXTERNAL_IMPORTS];
     transition {

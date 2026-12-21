@@ -77,7 +77,7 @@ public data RefPathSeg [copy] {
 }
 
 public data LiveHomeSlot [copy] {
-    active: bool;
+    active: bool8;
     place: u64;
     op_id: u64;
     structural_type: u64;
@@ -86,7 +86,7 @@ public data LiveHomeSlot [copy] {
 }
 
 public data LiveViewSlot [copy] {
-    active: bool;
+    active: bool8;
     place: u64;
     op_id: u64;
     structural_type: u64;
@@ -106,9 +106,9 @@ public data LiveRefSlot [copy] {
     carrier_type: u64;
     referent_type: u64;
     carrier_access: u8;
-    active: bool;
-    has_captured_access: bool;
-    has_rep_view_origin: bool;
+    active: bool8;
+    has_captured_access: bool8;
+    has_rep_view_origin: bool8;
 }
 
 public data RefLoweringOut [copy] {
@@ -117,10 +117,10 @@ public data RefLoweringOut [copy] {
     result_place: u64;
     carrier_type: u64;
     referent_type: u64;
-    pointee_appended_referent: bool;
-    inserted_view: bool;
-    inserted_ref: bool;
-    inserted_home: bool;
+    pointee_appended_referent: bool8;
+    inserted_view: bool8;
+    inserted_ref: bool8;
+    inserted_home: bool8;
     rehomed_count: u64;
     copied_count: u64;
 }
@@ -156,14 +156,14 @@ machine err_ret(
 
 machine is_reading_borrow(
     access: u8
-) -> bool {
+) -> bool8 {
     access == |oar|::ACCESS_SHARED_BORROW || access == |oar|::ACCESS_MUTABLE_BORROW
 }
 
 machine access_admits_source(
     result_access: u8,
     source_access: u8
-) -> bool {
+) -> bool8 {
     match result_access == |oar|::ACCESS_SHARED_BORROW {
         true -> source_access == |oar|::ACCESS_SHARED_BORROW || source_access == |oar|::ACCESS_MUTABLE_BORROW || source_access == |oar|::ACCESS_OWNED,
         false ->
@@ -181,7 +181,7 @@ machine access_admits_source(
 machine rseg_eq(
     a: RefPathSeg,
     b: RefPathSeg
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.id == b.id
 }
 
@@ -189,7 +189,7 @@ machine rpath_eq_loop(
     a: @[RefPathSeg],
     b: @[RefPathSeg],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length == b.length && idx <= a.length
     terminates by a.length - idx {
     transition idx < a.length {
@@ -205,7 +205,7 @@ machine rpath_eq_loop(
 public machine rpath_eq(
     a: @[RefPathSeg],
     b: @[RefPathSeg]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         false -> false,
         true -> rpath_eq_loop(a, b, 0u64)
@@ -216,7 +216,7 @@ machine rpath_starts_with_loop(
     haystack: @[RefPathSeg],
     prefix: @[RefPathSeg],
     idx: u64
-) -> bool
+) -> bool8
     requires prefix.length <= haystack.length && idx <= prefix.length
     terminates by prefix.length - idx {
     transition idx < prefix.length {
@@ -232,7 +232,7 @@ machine rpath_starts_with_loop(
 public machine rpath_starts_with(
     haystack: @[RefPathSeg],
     prefix: @[RefPathSeg]
-) -> bool {
+) -> bool8 {
     match prefix.length <= haystack.length {
         false -> false,
         true -> rpath_starts_with_loop(haystack, prefix, 0u64)
@@ -243,7 +243,7 @@ machine rpath_contains_kind_loop(
     p: @[RefPathSeg],
     kind: u8,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= p.length
     terminates by p.length - idx {
     transition idx < p.length {
@@ -259,14 +259,14 @@ machine rpath_contains_kind_loop(
 public machine rpath_contains_kind(
     p: @[RefPathSeg],
     kind: u8
-) -> bool {
+) -> bool8 {
     rpath_contains_kind_loop(p, kind, 0u64)
 }
 
 machine rpath_only_static_members_loop(
     p: @[RefPathSeg],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= p.length
     terminates by p.length - idx {
     transition idx < p.length {
@@ -283,7 +283,7 @@ machine rpath_only_static_members_loop(
 
 public machine rpath_only_static_members(
     p: @[RefPathSeg]
-) -> bool {
+) -> bool8 {
     rpath_only_static_members_loop(p, 0u64)
 }
 
@@ -308,7 +308,7 @@ machine has_home_slice_loop(
     home_count: u64,
     place: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires home_count <= homes.length && idx <= home_count
     terminates by home_count - idx {
     transition idx < home_count {
@@ -326,7 +326,7 @@ machine has_view_slice_loop(
     view_count: u64,
     place: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires view_count <= views.length && idx <= view_count
     terminates by view_count - idx {
     transition idx < view_count {
@@ -344,7 +344,7 @@ machine has_any_ref_for_place_loop(
     ref_count: u64,
     place: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires ref_count <= refs.length && idx <= ref_count
     terminates by ref_count - idx {
     transition idx < ref_count {
@@ -362,7 +362,7 @@ machine has_root_ref_for_place_loop(
     ref_count: u64,
     place: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires ref_count <= refs.length && idx <= ref_count
     terminates by ref_count - idx {
     transition idx < ref_count {
@@ -415,9 +415,9 @@ machine insert_ref_with_path(
     carrier_type: u64,
     referent_type: u64,
     carrier_access: u8,
-    has_captured_access: bool,
-    has_rep_view_origin: bool
-) -> bool {
+    has_captured_access: bool8,
+    has_rep_view_origin: bool8
+) -> bool8 {
     match counts.ref_count <= refs.length && counts.path_seg_count <= path_segs.length {
         false -> false,
         true -> {
@@ -462,26 +462,26 @@ public data EstablishTrustedSpec [copy] {
     result_place: u64;
     result_type: u64;
     result_multiplicity: u8;
-    result_claims_empty: bool;
-    result_qual_estabs_empty: bool;
-    result_home_ok: bool;
+    result_claims_empty: bool8;
+    result_qual_estabs_empty: bool8;
+    result_home_ok: bool8;
     // BorrowAt::slice
-    has_native_slice_access: bool;
+    has_native_slice_access: bool8;
     // BorrowAt::ref
-    result_is_reference: bool;
+    result_is_reference: bool8;
     result_ref_access: u8;
     result_ref_referent: u64;
-    address_scalar_admitted: bool;
-    has_native_roots: bool;
+    address_scalar_admitted: bool8;
+    has_native_roots: bool8;
     // UpgradeMutability::view & ref
     source_access: u8;
-    source_from_found: bool;
-    descriptor_projection_ok: bool;
-    from_is_native_view_desc: bool;
-    result_is_native_view_desc: bool;
-    upgrade_shapes_match: bool;
-    normalized_source_ok: bool;
-    formation_indices_ok: bool;
+    source_from_found: bool8;
+    descriptor_projection_ok: bool8;
+    from_is_native_view_desc: bool8;
+    result_is_native_view_desc: bool8;
+    upgrade_shapes_match: bool8;
+    normalized_source_ok: bool8;
+    formation_indices_ok: bool8;
 }
 
 public machine lower_establish_trusted(
@@ -494,8 +494,8 @@ public machine lower_establish_trusted(
     match counts.home_count <= homes.length && counts.view_count <= views.length && counts.ref_count <= refs.length {
         false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
         true -> {
-            let has_home: bool = has_home_slice_loop(homes, counts.home_count, spec.result_place, 0u64);
-            let has_root_ref: bool = has_root_ref_for_place_loop(refs, counts.ref_count, spec.result_place, 0u64);
+            let has_home: bool8 = has_home_slice_loop(homes, counts.home_count, spec.result_place, 0u64);
+            let has_root_ref: bool8 = has_root_ref_for_place_loop(refs, counts.ref_count, spec.result_place, 0u64);
             match spec.result_multiplicity != |oar|::MULTIPLICITY_AFFINE || !spec.result_claims_empty || !spec.result_qual_estabs_empty || has_home
                     || has_root_ref || !spec.result_home_ok {
                 true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
@@ -541,7 +541,7 @@ public machine lower_establish_trusted(
                                     match !spec.has_native_slice_access {
                                         true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
                                         false -> {
-                                            let has_view: bool = has_view_slice_loop(views, counts.view_count, spec.result_place, 0u64);
+                                            let has_view: bool8 = has_view_slice_loop(views, counts.view_count, spec.result_place, 0u64);
                                             match !has_view && counts.view_count < views.length && counts.home_count < homes.length {
                                                 false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
                                                 true -> {
@@ -693,17 +693,17 @@ public data EstablishRefSpec [copy] {
     result_place: u64;
     result_type: u64;
     result_multiplicity: u8;
-    has_referent: bool;
+    has_referent: bool8;
     referent_type: u64;
     result_ref_access: u8;
     storage_mode: u8;
-    storage_ref_compatible: bool;
-    storage_source_compatible: bool;
-    storage_region_compatible: bool;
-    plain_projection_compatible: bool;
-    formation_indices_ok: bool;
-    normalized_source_ok: bool;
-    result_home_ok: bool;
+    storage_ref_compatible: bool8;
+    storage_source_compatible: bool8;
+    storage_region_compatible: bool8;
+    plain_projection_compatible: bool8;
+    formation_indices_ok: bool8;
+    normalized_source_ok: bool8;
+    result_home_ok: bool8;
 }
 
 public machine lower_establish_reference(
@@ -715,9 +715,9 @@ public machine lower_establish_reference(
     match counts.home_count <= homes.length && counts.ref_count <= refs.length {
         false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
         true -> {
-            let has_home: bool = has_home_slice_loop(homes, counts.home_count, spec.result_place, 0u64);
-            let has_refs: bool = has_any_ref_for_place_loop(refs, counts.ref_count, spec.result_place, 0u64);
-            let compat: bool = match spec.storage_mode == EST_STORAGE_NO_SCALAR {
+            let has_home: bool8 = has_home_slice_loop(homes, counts.home_count, spec.result_place, 0u64);
+            let has_refs: bool8 = has_any_ref_for_place_loop(refs, counts.ref_count, spec.result_place, 0u64);
+            let compat: bool8 = match spec.storage_mode == EST_STORAGE_NO_SCALAR {
                 true -> spec.storage_ref_compatible,
                 false ->
                     match spec.storage_mode == EST_STORAGE_WITH_SCALAR {
@@ -780,16 +780,16 @@ public data EstablishFixedArrayViewSpec [copy] {
     result_place: u64;
     result_type: u64;
     result_multiplicity: u8;
-    has_referent: bool;
+    has_referent: bool8;
     referent_type: u64;
-    referent_is_fixed_array: bool;
+    referent_is_fixed_array: bool8;
     referent_fixed_len: u64;
     requested_extent: u64;
-    source_leaf_is_view_desc: bool;
+    source_leaf_is_view_desc: bool8;
     source_access: u8;
-    formation_indices_ok: bool;
-    normalized_source_ok: bool;
-    result_home_ok: bool;
+    formation_indices_ok: bool8;
+    normalized_source_ok: bool8;
+    result_home_ok: bool8;
 }
 
 public machine lower_establish_fixed_array_view(
@@ -801,9 +801,9 @@ public machine lower_establish_fixed_array_view(
     match counts.home_count <= homes.length && counts.ref_count <= refs.length {
         false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
         true -> {
-            let fixed_ok: bool = spec.referent_is_fixed_array && spec.referent_fixed_len == spec.requested_extent;
-            let has_home: bool = has_home_slice_loop(homes, counts.home_count, spec.result_place, 0u64);
-            let has_refs: bool = has_any_ref_for_place_loop(refs, counts.ref_count, spec.result_place, 0u64);
+            let fixed_ok: bool8 = spec.referent_is_fixed_array && spec.referent_fixed_len == spec.requested_extent;
+            let has_home: bool8 = has_home_slice_loop(homes, counts.home_count, spec.result_place, 0u64);
+            let has_refs: bool8 = has_any_ref_for_place_loop(refs, counts.ref_count, spec.result_place, 0u64);
             match !spec.has_referent || !fixed_ok || !spec.source_leaf_is_view_desc || !is_reading_borrow(spec.source_access) || spec.result_multiplicity != |oar|::MULTIPLICITY_AFFINE
                     || has_home || has_refs {
                 true -> err_ret(RET_ERR_UNSUPPORTED_FIXED_ARRAY_VIEW_REF),
@@ -862,18 +862,18 @@ public data EstablishAccessRefSpec [copy] {
     op_id: u64;
     result_place: u64;
     result_type: u64;
-    result_is_affine_plain: bool;
-    result_is_reference: bool;
+    result_is_affine_plain: bool8;
+    result_is_reference: bool8;
     result_access: u8;
     carrier_type: u64;
     source_access: u8;
-    source_schema_found: bool;
+    source_schema_found: bool8;
     matching_plan_count: u64;
-    backing_valid: bool;
-    formation_indices_ok: bool;
-    normalized_source_ok: bool;
-    origin_has_rep_view: bool;
-    result_home_ok: bool;
+    backing_valid: bool8;
+    formation_indices_ok: bool8;
+    normalized_source_ok: bool8;
+    origin_has_rep_view: bool8;
+    result_home_ok: bool8;
 }
 
 public machine lower_establish_access_reference(
@@ -885,8 +885,8 @@ public machine lower_establish_access_reference(
     match counts.home_count <= homes.length && counts.ref_count <= refs.length {
         false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
         true -> {
-            let has_home: bool = has_home_slice_loop(homes, counts.home_count, spec.result_place, 0u64);
-            let has_refs: bool = has_any_ref_for_place_loop(refs, counts.ref_count, spec.result_place, 0u64);
+            let has_home: bool8 = has_home_slice_loop(homes, counts.home_count, spec.result_place, 0u64);
+            let has_refs: bool8 = has_any_ref_for_place_loop(refs, counts.ref_count, spec.result_place, 0u64);
             match !spec.result_is_reference || !spec.result_is_affine_plain || !is_reading_borrow(spec.result_access) || !is_reading_borrow(spec.source_access)
                     || !access_admits_source(spec.result_access, spec.source_access) || has_home || has_refs || !spec.source_schema_found || spec.matching_plan_count != 1u64
                     || !spec.backing_valid || !spec.formation_indices_ok || !spec.normalized_source_ok || spec.origin_has_rep_view || !spec.result_home_ok {
@@ -946,8 +946,8 @@ public machine retain_access_result(
     path: @[RefPathSeg],
     carrier_type: u64,
     backing_carrier: u64,
-    normalized_source_ok: bool,
-    leaf_type_found: bool
+    normalized_source_ok: bool8,
+    leaf_type_found: bool8
 ) -> u8 {
     match !normalized_source_ok || !leaf_type_found {
         true -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
@@ -968,18 +968,18 @@ public data StorageCursorSpec [copy] {
     selected_type: u64;
     expected_type: u64;
     selected_referent: u64;
-    has_exact_path: bool;
-    has_root_place: bool;
-    source_contract_found: bool;
-    leaf_found: bool;
-    has_param_or_block_param: bool;
-    param_type_matches_root: bool;
-    selected_is_reference: bool;
+    has_exact_path: bool8;
+    has_root_place: bool8;
+    source_contract_found: bool8;
+    leaf_found: bool8;
+    has_param_or_block_param: bool8;
+    param_type_matches_root: bool8;
+    selected_is_reference: bool8;
 }
 
 public data StorageCursorOut [copy] {
     err: u8;
-    appended_referent: bool;
+    appended_referent: bool8;
 }
 
 public machine validate_storage_cursor(
@@ -995,7 +995,7 @@ public machine validate_storage_cursor(
             match spec.selected_type == spec.expected_type {
                 true -> StorageCursorOut { err: RET_OK, appended_referent: false },
                 false -> {
-                    let static_ok: bool = rpath_only_static_members(path);
+                    let static_ok: bool8 = rpath_only_static_members(path);
                     match !spec.has_param_or_block_param || !spec.param_type_matches_root || !static_ok || !spec.selected_is_reference || spec.selected_referent != spec.expected_type {
                         true -> StorageCursorOut {
                                 err: RET_ERR_UNSUPPORTED_CONTROL_FLOW,
@@ -1010,13 +1010,13 @@ public machine validate_storage_cursor(
 
 public data OriginStepSpec [copy] {
     base_kind: u8;
-    cursor_ok: bool;
+    cursor_ok: bool8;
 }
 
 machine classify_origin_step_slice_loop(
     origins: @[OriginStepSpec],
-    saw_local: bool,
-    saw_external: bool,
+    saw_local: bool8,
+    saw_external: bool8,
     idx: u64
 ) -> u8
     requires idx <= origins.length
@@ -1055,7 +1055,7 @@ machine elem_view_rel_match_slice_loop(
     prefix: @[RefPathSeg],
     stored: @[RefPathSeg],
     idx: u64
-) -> bool
+) -> bool8
     requires prefix.length <= stored.length && idx <= prefix.length
     terminates by prefix.length - idx {
     transition idx < prefix.length {
@@ -1063,7 +1063,7 @@ machine elem_view_rel_match_slice_loop(
         true -> {
             let sel: RefPathSeg = prefix[idx];
             let res: RefPathSeg = stored[idx];
-            let ok: bool = rseg_eq(res, sel) || (sel.kind == RSEG_RUNTIME_INDEX && res.kind == RSEG_FIXED_INDEX);
+            let ok: bool8 = rseg_eq(res, sel) || (sel.kind == RSEG_RUNTIME_INDEX && res.kind == RSEG_FIXED_INDEX);
             match !ok {
                 true -> false,
                 false -> elem_view_rel_match_slice_loop(prefix, stored, idx + 1u64)
@@ -1075,7 +1075,7 @@ machine elem_view_rel_match_slice_loop(
 public machine element_view_relative_path_matches(
     prefix: @[RefPathSeg],
     stored: @[RefPathSeg]
-) -> bool {
+) -> bool8 {
     match prefix.length <= stored.length {
         false -> false,
         true -> elem_view_rel_match_slice_loop(prefix, stored, 0u64)
@@ -1089,7 +1089,7 @@ public data NormalizeElementViewOut [copy] {
 
 machine normalize_elem_view_slot_slice_loop(
     prefix: @[RefPathSeg],
-    parent_is_elem_view: @[bool],
+    parent_is_elem_view: @[bool8],
     out: @mutable [RefPathSeg],
     idx: u64
 )
@@ -1099,7 +1099,7 @@ machine normalize_elem_view_slot_slice_loop(
         false -> {},
         true -> {
             let s: RefPathSeg = prefix[idx];
-            let is_idx: bool = s.kind == RSEG_FIXED_INDEX || s.kind == RSEG_RUNTIME_INDEX;
+            let is_idx: bool8 = s.kind == RSEG_FIXED_INDEX || s.kind == RSEG_RUNTIME_INDEX;
             out[idx] = match is_idx && parent_is_elem_view[idx] {
                 true -> RefPathSeg { kind: RSEG_ALL_ELEMENTS, id: 0u64 },
                 false -> s
@@ -1111,7 +1111,7 @@ machine normalize_elem_view_slot_slice_loop(
 
 public machine normalize_element_view_slot(
     prefix: @[RefPathSeg],
-    parent_is_elem_view: @[bool],
+    parent_is_elem_view: @[bool8],
     out: @mutable [RefPathSeg]
 ) -> NormalizeElementViewOut
     ensures result.count <= out.length {
@@ -1125,26 +1125,26 @@ public machine normalize_element_view_slot(
 }
 
 public data CopiedLeafCheckSpec [copy] {
-    contains_reference: bool;
-    source_type_found: bool;
-    leaf_matches_storage_type: bool;
+    contains_reference: bool8;
+    source_type_found: bool8;
+    leaf_matches_storage_type: bool8;
     result_place: u64;
     regions_status: u8;
     // Package witness / OpenedReferenceField
-    has_package: bool;
-    relative_empty: bool;
-    package_open_ok: bool;
+    has_package: bool8;
+    relative_empty: bool8;
+    package_open_ok: bool8;
     expected_carrier_type: u64;
     expected_referent: u64;
     actual_carrier_type: u64;
     actual_referent: u64;
-    is_packed_witness: bool;
+    is_packed_witness: bool8;
     expected_ref_access: u8;
     actual_ref_access: u8;
     // Element-view arrival fallback when no local resident matched
-    matched_resident: bool;
-    indexes_element_view: bool;
-    has_arrival_param: bool;
+    matched_resident: bool8;
+    indexes_element_view: bool8;
+    has_arrival_param: bool8;
 }
 
 public machine validate_copied_leaf(
@@ -1172,17 +1172,18 @@ public machine validate_copied_leaf(
             match counts.home_count <= homes.length && counts.ref_count <= refs.length {
                 false -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
                 true -> {
-                    let has_home: bool = has_home_slice_loop(homes, counts.home_count, spec.result_place, 0u64);
-                    let has_refs: bool = has_any_ref_for_place_loop(refs, counts.ref_count, spec.result_place, 0u64);
+                    let has_home: bool8 = has_home_slice_loop(homes, counts.home_count, spec.result_place, 0u64);
+                    let has_refs: bool8 = has_any_ref_for_place_loop(refs, counts.ref_count, spec.result_place, 0u64);
                     match !spec.source_type_found || !spec.leaf_matches_storage_type || has_home || has_refs || spec.regions_status == REGIONS_ERR {
                         true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
                         false -> {
-                            let pkg_bad: bool = spec.has_package && (!spec.relative_empty || !spec.package_open_ok);
-                            let packed_ok: bool = spec.regions_status == REGIONS_LOCAL_OK && spec.matched_resident && spec.is_packed_witness && spec.expected_ref_access == spec.actual_ref_access;
-                            let exact_ok: bool = spec.expected_carrier_type == spec.actual_carrier_type && spec.expected_referent == spec.actual_referent;
-                            let elem_fallback: bool = spec.regions_status == REGIONS_LOCAL_OK && !spec.matched_resident && spec.indexes_element_view
+                            let pkg_bad: bool8 = spec.has_package && (!spec.relative_empty || !spec.package_open_ok);
+                            let packed_ok: bool8 = spec.regions_status == REGIONS_LOCAL_OK && spec.matched_resident && spec.is_packed_witness
+                                && spec.expected_ref_access == spec.actual_ref_access;
+                            let exact_ok: bool8 = spec.expected_carrier_type == spec.actual_carrier_type && spec.expected_referent == spec.actual_referent;
+                            let elem_fallback: bool8 = spec.regions_status == REGIONS_LOCAL_OK && !spec.matched_resident && spec.indexes_element_view
                                 && spec.has_arrival_param;
-                            let need_match: bool = spec.regions_status == REGIONS_EXTERNAL_NONE || spec.matched_resident || elem_fallback;
+                            let need_match: bool8 = spec.regions_status == REGIONS_EXTERNAL_NONE || spec.matched_resident || elem_fallback;
                             match pkg_bad || (need_match && !packed_ok && !exact_ok) {
                                 true -> err_ret(RET_ERR_UNSUPPORTED_CONTROL_FLOW),
                                 false ->
@@ -1215,9 +1216,9 @@ public machine validate_copied_leaf(
 // =========================================================================
 
 public data BlockScalarParamSpec [copy] {
-    is_entry_block: bool;
+    is_entry_block: bool8;
     value_id: u64;
-    shape_valid: bool;
+    shape_valid: bool8;
 }
 
 machine u64_slice_contains_loop(
@@ -1225,7 +1226,7 @@ machine u64_slice_contains_loop(
     count: u64,
     needle: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= arr.length && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -1290,8 +1291,8 @@ public data RehomeBindingSpec [copy] {
     param_access: u8;
     param_multiplicity: u8;
     arg_access: u8;
-    value_input_unrestricted: bool;
-    leaf_referent_matches: bool;
+    value_input_unrestricted: bool8;
+    leaf_referent_matches: bool8;
 }
 
 data RehomeAccCounts [copy] {
@@ -1308,7 +1309,7 @@ machine capture_reference(
     path: @[RefPathSeg],
     b: @RehomeBindingSpec,
     prefix: @[RefPathSeg],
-    copies: bool,
+    copies: bool8,
     moved: @mutable [u64],
     pending: @mutable [LiveRefSlot],
     acc: RehomeAccCounts
@@ -1367,7 +1368,7 @@ machine capture_refs_for_binding_loop(
     path: @[RefPathSeg],
     b: @RehomeBindingSpec,
     prefix: @[RefPathSeg],
-    copies: bool,
+    copies: bool8,
     moved: @mutable [u64],
     pending: @mutable [LiveRefSlot],
     acc: RehomeAccCounts,
@@ -1437,7 +1438,7 @@ machine rehome_bindings_loop(
                                         idx + 1u64
                                     ),
                                 false -> {
-                                    let copies: bool = b.param_multiplicity == |oar|::MULTIPLICITY_UNRESTRICTED;
+                                    let copies: bool8 = b.param_multiplicity == |oar|::MULTIPLICITY_UNRESTRICTED;
                                     match copies && !b.value_input_unrestricted {
                                         true -> RehomeAccCounts {
                                                 src_count: acc.src_count,
@@ -1486,7 +1487,7 @@ machine is_owned_param_place_slice_loop(
     bindings: @[RehomeBindingSpec],
     place: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= bindings.length
     terminates by bindings.length - idx {
     transition idx < bindings.length {
@@ -1568,7 +1569,7 @@ public machine re_home_bound_references(
     bindings: @[RehomeBindingSpec],
     binding_path_segs: @[RefPathSeg],
     param_count: u64,
-    borrowed_capture_ok: bool,
+    borrowed_capture_ok: bool8,
     src_indices_scratch: @mutable [u64],
     new_refs_scratch: @mutable [LiveRefSlot]
 ) -> RefLoweringOut {
@@ -1643,21 +1644,21 @@ public machine re_home_bound_references(
 public data AddressJoinArgSpec [copy] {
     arg_access: u8;
     param_access: u8;
-    is_address_projection: bool;
+    is_address_projection: bool8;
     source_tier: u8;
     home_access: u8;
-    loan_access_permitted: bool;
-    projection_accessible: bool;
-    borrowed_referent_matches_param: bool;
+    loan_access_permitted: bool8;
+    projection_accessible: bool8;
+    borrowed_referent_matches_param: bool8;
 }
 
 public machine validate_address_join_argument(
     spec: @AddressJoinArgSpec
-) -> bool {
+) -> bool8 {
     match spec.arg_access != spec.param_access || !spec.is_address_projection {
         true -> false,
         false -> {
-            let tier_ok: bool = match spec.source_tier == AJ_TIER_HOME {
+            let tier_ok: bool8 = match spec.source_tier == AJ_TIER_HOME {
                 true -> (spec.param_access == |oar|::ACCESS_SHARED_BORROW || spec.home_access == |oar|::ACCESS_OWNED) && spec.projection_accessible,
                 false ->
                     match spec.source_tier == AJ_TIER_PARAM || spec.source_tier == AJ_TIER_BLOCK_JOIN_OR_VIEW {
@@ -1689,15 +1690,15 @@ public data StructuralEdgeBindingSpec [copy] {
     param_multiplicity: u8;
     arg_access: u8;
     value_input_multiplicity: u8;
-    descriptor_projection_ok: bool;
-    storage_backs_view_param: bool;
-    param_contains_reference: bool;
-    value_input_ok: bool;
-    argument_type_found: bool;
-    descriptor_value_transfer_matches: bool;
-    borrowed_referent_matches: bool;
-    is_static_projection: bool;
-    param_is_bounded_owned_bytes: bool;
+    descriptor_projection_ok: bool8;
+    storage_backs_view_param: bool8;
+    param_contains_reference: bool8;
+    value_input_ok: bool8;
+    argument_type_found: bool8;
+    descriptor_value_transfer_matches: bool8;
+    borrowed_referent_matches: bool8;
+    is_static_projection: bool8;
+    param_is_bounded_owned_bytes: bool8;
 }
 
 public data ScalarEdgeBindingSpec [copy] {
@@ -1705,14 +1706,14 @@ public data ScalarEdgeBindingSpec [copy] {
     param_value: u64;
     binding_scalar_type: u8;
     param_scalar_type: u8;
-    resolved_scalar_found: bool;
+    resolved_scalar_found: bool8;
     resolved_scalar_type: u8;
 }
 
 public data SuccessorEdgeHeader [copy] {
     block_scalar_param_count: u64;
     block_structural_param_count: u64;
-    target_block_found: bool;
+    target_block_found: bool8;
 }
 
 machine crosses_loan_leaf_loop(
@@ -1801,9 +1802,9 @@ machine validate_structural_bindings_loop(
                                             match b.arg_path_offset <= binding_path_segs.length && b.arg_path_len <= binding_path_segs.length - b.arg_path_offset {
                                                 false -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
                                                 true -> {
-                                                    let owned_contract_ok: bool = b.param_access != |oar|::ACCESS_OWNED || (b.arg_path_len > 0u64
+                                                    let owned_contract_ok: bool8 = b.param_access != |oar|::ACCESS_OWNED || (b.arg_path_len > 0u64
                                                         || b.value_input_multiplicity == b.param_multiplicity);
-                                                    let type_ok: bool = b.argument_type_found && match b.param_access == |oar|::ACCESS_OWNED {
+                                                    let type_ok: bool8 = b.argument_type_found && match b.param_access == |oar|::ACCESS_OWNED {
                                                         true -> b.argument_type == b.param_type || b.descriptor_value_transfer_matches,
                                                         false -> b.borrowed_referent_matches
                                                     };
@@ -1819,10 +1820,10 @@ machine validate_structural_bindings_loop(
                                                     match cross_status == CROSS_INVALID {
                                                         true -> RET_ERR_UNSUPPORTED_CONTROL_FLOW,
                                                         false -> {
-                                                            let crosses: bool = cross_status == CROSS_YES;
-                                                            let path_bad: bool = b.arg_path_len > 0u64 && (!b.is_static_projection || (b.param_access != |oar|::ACCESS_OWNED
+                                                            let crosses: bool8 = cross_status == CROSS_YES;
+                                                            let path_bad: bool8 = b.arg_path_len > 0u64 && (!b.is_static_projection || (b.param_access != |oar|::ACCESS_OWNED
                                                                 && !b.param_is_bounded_owned_bytes));
-                                                            let acc_ok: bool = b.param_access == |oar|::ACCESS_OWNED || is_reading_borrow(b.param_access);
+                                                            let acc_ok: bool8 = b.param_access == |oar|::ACCESS_OWNED || is_reading_borrow(b.param_access);
                                                             match b.binding_param != b.param_place || !owned_contract_ok || !type_ok || b.arg_access != b.param_access
                                                                     || crosses || path_bad || !acc_ok {
                                                                 true -> RET_ERR_STRUCTURAL_STATE_BINDING_MISMATCH,

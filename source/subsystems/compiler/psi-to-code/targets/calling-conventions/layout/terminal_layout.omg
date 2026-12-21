@@ -94,19 +94,19 @@ const STATE_RESOLVED: u8 = 1u8;
 const STATE_ERROR: u8 = 2u8;
 
 public data ScalarSpec [copy] {
-    closed: bool;
+    closed: bool8;
     kind: u8;
     bits: u16;
-    is_signed: bool;
+    is_signed: bool8;
 }
 
 public data OptScalarSpec [copy] {
-    some: bool;
+    some: bool8;
     spec: ScalarSpec;
 }
 
 public data OptU64Idx [copy] {
-    some: bool;
+    some: bool8;
     value: u64;
 }
 
@@ -134,7 +134,7 @@ public data NativeFieldPlacementResult [copy] {
     error: u8;
     shape: |voc|::ValueShape;
     byte_offset: u32;
-    has_element_stride: bool;
+    has_element_stride: bool8;
     element_stride: u32;
 }
 
@@ -145,7 +145,7 @@ public data ScalarArrayStorage [copy] {
     stride: u32;
     shape: |voc|::ValueShape;
     element: ScalarSpec;
-    valid: bool;
+    valid: bool8;
 }
 
 public data BorrowedElementResult [copy] {
@@ -153,8 +153,8 @@ public data BorrowedElementResult [copy] {
     selector_obligation_id: u64;
     fixed_offset: u32;
     selector_stride: u32;
-    some: bool;
-    has_selector: bool;
+    some: bool8;
+    has_selector: bool8;
 }
 
 public data StructuralFieldDecl [copy] {
@@ -165,9 +165,9 @@ public data StructuralFieldDecl [copy] {
     element_stride: u64;
     scalar: ScalarSpec;
     stored_scalar: ScalarSpec;
-    erased: bool;
+    erased: bool8;
     kind: u8;
-    atomic_valid: bool;
+    atomic_valid: bool8;
     byte_seq_kind: u8;
     storage_kind: u8;
 }
@@ -197,17 +197,17 @@ public data StructuralDecl [copy] {
     scalar: ScalarSpec;
     target_alignment: u16;
     shape_kind: u8;
-    owns_linear_claim: bool;
-    has_nominal_cleanup: bool;
+    owns_linear_claim: bool8;
+    has_nominal_cleanup: bool8;
     multiplicity: u8;
     ref_access: u8;
-    atomic_cmpxchg_only: bool;
+    atomic_cmpxchg_only: bool8;
     byte_seq_kind: u8;
-    view_has_access: bool;
+    view_has_access: bool8;
     record_storage: u8;
     array_extent_kind: u8;
-    zero_sentinel_eligible: bool;
-    target_sum_resolved: bool;
+    zero_sentinel_eligible: bool8;
+    target_sum_resolved: bool8;
 }
 
 public data OwnedSeqBound [copy] {
@@ -233,7 +233,7 @@ public machine scalar_spec_none(
 
 public machine scalar_spec_int(
     bits: u16,
-    is_signed: bool
+    is_signed: bool8
 ) -> ScalarSpec {
     ScalarSpec {
         closed: true,
@@ -244,7 +244,7 @@ public machine scalar_spec_int(
 }
 
 public machine scalar_spec_addr(
-    is_signed: bool
+    is_signed: bool8
 ) -> ScalarSpec {
     ScalarSpec {
         closed: true,
@@ -361,7 +361,7 @@ machine shape_err(
 
 public machine is_power_of_two_u64(
     v: u64
-) -> bool {
+) -> bool8 {
     transition v > 0u64 {
         true -> {
             (v & (v - 1u64)) == 0u64
@@ -372,7 +372,7 @@ public machine is_power_of_two_u64(
 
 public machine is_power_of_two_u32(
     v: u32
-) -> bool {
+) -> bool8 {
     transition v > 0u32 {
         true -> {
             (v & (v - 1u32)) == 0u32
@@ -548,11 +548,11 @@ public machine sequence_capacity(
                 let mid_id: u64 = bs[mid].type_id;
                 transition mid_id == target {
                     true -> {
-                        let dup_prev: bool = match mid > 0u64 {
+                        let dup_prev: bool8 = match mid > 0u64 {
                             true -> bs[mid - 1u64].type_id == target,
                             _ -> false
                         };
-                        let dup_next: bool = match mid + 1u64 < bs.length {
+                        let dup_next: bool8 = match mid + 1u64 < bs.length {
                             true -> bs[mid + 1u64].type_id == target,
                             _ -> false
                         };
@@ -652,10 +652,10 @@ public machine borrowed_slice_element(
 
 public machine element_view_length_at(
     decl: StructuralDecl,
-    has_formal_access: bool,
+    has_formal_access: bool8,
     formal_access: u8
 ) -> |voc|::OptU32 {
-    let borrowed: bool = match has_formal_access {
+    let borrowed: bool8 = match has_formal_access {
         true -> borrowed_slice_element(decl, formal_access).some,
         _ -> false
     };
@@ -675,16 +675,16 @@ public machine element_view_length_offset(
 
 public machine is_native_view_descriptor(
     decl: StructuralDecl
-) -> bool {
+) -> bool8 {
     decl.shape_kind == SHAPE_BYTE_SEQUENCE || (decl.shape_kind == SHAPE_ELEMENT_VIEW && decl.view_has_access)
 }
 
 public machine is_native_view_descriptor_at(
     decl: StructuralDecl,
-    has_formal_access: bool,
+    has_formal_access: bool8,
     formal_access: u8
-) -> bool {
-    let borrowed: bool = match has_formal_access {
+) -> bool8 {
+    let borrowed: bool8 = match has_formal_access {
         true -> borrowed_slice_element(decl, formal_access).some,
         _ -> false
     };
@@ -743,17 +743,17 @@ public machine borrowed_element_index(
 
 public machine supports_internal_vector128(
     policy: u8
-) -> bool {
+) -> bool8 {
     |voc|::policy_is_aapcs64(policy) || policy == |voc|::POLICY_SYSTEM_V_AMD64
 }
 
 public machine internal_owned_value_shape(
     policy: u8,
     referent: |voc|::ValueShape,
-    is_vector128: bool,
-    disable_x86_64_internal_vector128: bool
+    is_vector128: bool8,
+    disable_x86_64_internal_vector128: bool8
 ) -> |voc|::ValueShape {
-    let policy_allows: bool = match policy == |voc|::POLICY_SYSTEM_V_AMD64 {
+    let policy_allows: bool8 = match policy == |voc|::POLICY_SYSTEM_V_AMD64 {
         true -> !disable_x86_64_internal_vector128,
         _ -> supports_internal_vector128(policy)
     };
@@ -766,7 +766,7 @@ public machine internal_owned_value_shape(
 // Mirrors `ScalarStorageCodec::from_scalar(scalar).is_some()`.
 public machine scalar_storage_codec_ok(
     spec: ScalarSpec
-) -> bool {
+) -> bool8 {
     transition !spec.closed {
         true -> false,
         _ -> {
@@ -784,7 +784,7 @@ public machine scalar_storage_codec_ok(
 
 // A scalar loan carries a second word for its storage codec.
 public machine reference_shape(
-    carries_codec: bool
+    carries_codec: bool8
 ) -> ShapeResult {
     let size: u32 = match carries_codec {
         true -> SCALAR_REFERENCE_BYTE_SIZE,
@@ -812,9 +812,9 @@ public machine scalar_storage_type(
 public machine is_packed_vector128_array(
     decls: @[StructuralDecl],
     array_idx: u64,
-    has_authored_stride: bool,
+    has_authored_stride: bool8,
     authored_stride: u32
-) -> bool {
+) -> bool8 {
     transition array_idx < decls.length {
         true -> {
             let d: StructuralDecl = decls[array_idx];
@@ -826,8 +826,8 @@ public machine is_packed_vector128_array(
                         true -> {
                             let es: ShapeResult = scalar_shape(elem.scalar);
                             let eb: u32 = es.shape.byte_size;
-                            let valid_lane: bool = es.error == LAYOUT_OK && (eb == 1u32 || eb == 2u32 || eb == 4u32 || eb == 8u32);
-                            let stride_ok: bool = !has_authored_stride || authored_stride == eb;
+                            let valid_lane: bool8 = es.error == LAYOUT_OK && (eb == 1u32 || eb == 2u32 || eb == 4u32 || eb == 8u32);
+                            let stride_ok: bool8 = !has_authored_stride || authored_stride == eb;
                             transition valid_lane && stride_ok {
                                 true -> {
                                     (eb as u64) * d.array_len == 16u64
@@ -850,7 +850,7 @@ public machine is_internal_vector128_type(
     fields: @[StructuralFieldDecl],
     root: u64,
     referent: |voc|::ValueShape
-) -> bool {
+) -> bool8 {
     transition referent.byte_size == 16u32 && referent.class_kind == |voc|::VAL_CLASS_INTEGER && root < decls.length {
         true -> {
             let d: StructuralDecl = decls[root];
@@ -880,9 +880,9 @@ public machine is_internal_vector128_type(
         fs: @[StructuralFieldDecl],
         idx: u64,
         end: u64,
-        found: bool,
+        found: bool8,
         found_idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= end && end <= fs.length && (!found || found_idx < fs.length)
         terminates by end - idx {
         transition idx < end {
@@ -951,15 +951,15 @@ public machine fixed_array_shape(
 public machine empty_primitive_array(
     decls: @[StructuralDecl],
     start_idx: u64
-) -> bool {
+) -> bool8 {
     walk(decls, start_idx, false, 0u64)
 
     machine walk(
         ds: @[StructuralDecl],
         cur: u64,
-        empty: bool,
+        empty: bool8,
         visited_count: u64
-    ) -> bool
+    ) -> bool8
         requires visited_count <= ds.length
         terminates by ds.length - visited_count {
         transition visited_count < ds.length && cur < ds.length {
@@ -982,14 +982,14 @@ public machine empty_primitive_array(
 machine is_package_witness(
     witnesses: @[u64],
     type_id: u64
-) -> bool {
+) -> bool8 {
     scan(witnesses, type_id, 0u64)
 
     machine scan(
         ws: @[u64],
         tid: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= ws.length
         terminates by ws.length - i {
         transition i < ws.length {
@@ -1137,7 +1137,7 @@ public machine resolve_all_structural_shapes(
         terminates by rounds_left {
         transition rounds_left > 0u64 {
             true -> {
-                let progressed: bool = sweep(
+                let progressed: bool8 = sweep(
                     ds,
                     fs,
                     cs,
@@ -1206,15 +1206,15 @@ public machine resolve_all_structural_shapes(
         out_pf_s: @mutable [|agg|::PackedFieldLayout],
         out_cr_s: @mutable [|geom|::U64SliceRange],
         i: u64,
-        progressed: bool
-    ) -> bool
+        progressed: bool8
+    ) -> bool8
         requires ds.length <= st.length && ds.length <= sh.length && i <= ds.length
         terminates by ds.length - i {
         transition i < ds.length {
             true -> {
                 transition st[i] == STATE_PENDING {
                     true -> {
-                        let step_done: bool = try_resolve_one(
+                        let step_done: bool8 = try_resolve_one(
                             ds,
                             fs,
                             cs,
@@ -1303,7 +1303,7 @@ public machine resolve_all_structural_shapes(
         out_pf_s: @mutable [|agg|::PackedFieldLayout],
         out_cr_s: @mutable [|geom|::U64SliceRange],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx < ds.length && ds.length <= st.length && ds.length <= sh.length {
         let d: StructuralDecl = ds[idx];
         transition {
@@ -1321,7 +1321,7 @@ public machine resolve_all_structural_shapes(
                 transition d.referent_idx < ds.length {
                     true -> {
                         let referent: u64 = ds[d.referent_idx].type_id;
-                        let carries_codec: bool = is_package_witness(pw, referent) || scalar_storage_type(ds, d.referent_idx).some;
+                        let carries_codec: bool8 = is_package_witness(pw, referent) || scalar_storage_type(ds, d.referent_idx).some;
                         st[idx] = STATE_RESOLVED;
                         sh[idx] = reference_shape(carries_codec);
                         true
@@ -1462,7 +1462,7 @@ public machine resolve_all_structural_shapes(
         sh: @mutable [ShapeResult],
         idx: u64,
         d: StructuralDecl
-    ) -> bool
+    ) -> bool8
         requires idx < ds.length && ds.length <= st.length && ds.length <= sh.length {
         transition d.array_extent_kind != EXTENT_LITERAL {
             true -> {
@@ -1519,7 +1519,7 @@ public machine resolve_all_structural_shapes(
         sh: @mutable [ShapeResult],
         idx: u64,
         d: StructuralDecl
-    ) -> bool
+    ) -> bool8
         requires idx < ds.length && ds.length <= st.length && ds.length <= sh.length {
         transition {
             d.record_storage == RECORD_STORAGE_TARGET_LAYOUT -> {
@@ -1576,7 +1576,7 @@ public machine resolve_all_structural_shapes(
         fend: u64,
         byte_size: u32,
         align: u16
-    ) -> bool
+    ) -> bool8
         requires idx < ds.length && ds.length <= st.length && ds.length <= sh.length && fi <= fend && fend <= fs.length
         terminates by fend - fi {
         transition fi < fend {
@@ -1655,7 +1655,7 @@ public machine resolve_all_structural_shapes(
         byte_size: u32,
         align: u16,
         fshape: |voc|::ValueShape
-    ) -> bool
+    ) -> bool8
         requires idx < ds.length && ds.length <= st.length && ds.length <= sh.length && fi < fend && fend <= fs.length {
         let next_align: u16 = match fshape.alignment > align {
             true -> fshape.alignment,
@@ -1836,7 +1836,7 @@ public machine resolve_all_structural_shapes(
         out_cr_s: @mutable [|geom|::U64SliceRange],
         idx: u64,
         d: StructuralDecl
-    ) -> bool
+    ) -> bool8
         requires idx < ds.length && ds.length <= st.length && ds.length <= sh.length {
         transition d.case_len == 0u64 {
             true -> {
@@ -1902,7 +1902,7 @@ public machine resolve_all_structural_shapes(
                                                 }
                                             },
                                             _ -> {
-                                                let use_zs: bool = match clen == 2u64 && cr.count == 0u64 && d.zero_sentinel_eligible {
+                                                let use_zs: bool8 = match clen == 2u64 && cr.count == 0u64 && d.zero_sentinel_eligible {
                                                     true -> case_ranges_s[0u64].len == 0u64 && case_ranges_s[1u64].len == 1u64,
                                                     _ -> false
                                                 };
@@ -2157,7 +2157,7 @@ public machine field_placement(
                         _ -> {
                             transition field.byte_offset <= 4294967295u64 {
                                 true -> {
-                                    let has_stride: bool = field.storage_kind == FIELD_STORAGE_STRIDED_ARRAY;
+                                    let has_stride: bool8 = field.storage_kind == FIELD_STORAGE_STRIDED_ARRAY;
                                     transition !has_stride || field.element_stride <= 4294967295u64 {
                                         true -> {
                                             let fr: ShapeResult = field_storage_shape(decls, resolved, field, owner_id);
@@ -2237,9 +2237,9 @@ public machine scalar_array_storage(
         res: @[ShapeResult],
         root_idx: u64,
         cur: u64,
-        count_ok: bool,
+        count_ok: bool8,
         count: u64,
-        empty: bool,
+        empty: bool8,
         depth: u64
     ) -> ScalarArrayStorage
         requires ds.length <= res.length && depth <= ds.length
@@ -2249,9 +2249,9 @@ public machine scalar_array_storage(
                 let d: StructuralDecl = ds[cur];
                 transition {
                     d.shape_kind == SHAPE_FIXED_ARRAY && d.array_extent_kind == EXTENT_LITERAL -> {
-                        let next_empty: bool = empty || d.array_len == 0u64;
+                        let next_empty: bool8 = empty || d.array_len == 0u64;
                         let prod: |voc|::OptU32 = checked_mul_u32_limit(count, d.array_len);
-                        let next_ok: bool = count_ok && prod.some;
+                        let next_ok: bool8 = count_ok && prod.some;
                         let next_count: u64 = match next_ok {
                             true -> prod.value as u64,
                             _ -> 0u64
@@ -2390,8 +2390,8 @@ public machine structural_parameter_shape(
                     }
                 },
                 _ -> {
-                    let is_borrow: bool = access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW;
-                    let is_nonlinear: bool = multiplicity == MULT_AFFINE || multiplicity == MULT_COPY;
+                    let is_borrow: bool8 = access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW;
+                    let is_nonlinear: bool8 = multiplicity == MULT_AFFINE || multiplicity == MULT_COPY;
                     transition is_borrow && is_nonlinear {
                         true -> {
                             let opq: |voc|::OptValueShape = opaque_borrow_transport(decls[root].shape_kind, access);

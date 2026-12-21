@@ -36,14 +36,14 @@ public data EntryKey [copy] {
 machine entry_key_eq(
     a: EntryKey,
     b: EntryKey
-) -> bool {
+) -> bool8 {
     a.installation_machine == b.installation_machine && a.installation_operation == b.installation_operation && a.application_index == b.application_index
 }
 
 machine entry_key_lt(
     a: EntryKey,
     b: EntryKey
-) -> bool {
+) -> bool8 {
     a.installation_machine < b.installation_machine || (a.installation_machine == b.installation_machine && a.installation_operation < b.installation_operation)
         || (a.installation_machine == b.installation_machine && a.installation_operation == b.installation_operation && a.application_index < b.application_index)
 }
@@ -448,7 +448,7 @@ machine entry_keys_has_dup_sorted(
     keys: @[EntryKey],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i >= 1u64 && i <= n && n <= keys.length
     terminates by n - i {
     transition i < n {
@@ -463,7 +463,7 @@ machine entry_keys_has_dup_sorted(
 
 machine scopes_sorted_by_site(
     scopes: @[|co|::AdmittedInstalledInterruptScopeView]
-) -> bool {
+) -> bool8 {
     match scopes.length <= 1u64 {
         true -> true,
         _ -> scan(scopes, 1u64)
@@ -472,7 +472,7 @@ machine scopes_sorted_by_site(
     machine scan(
         xs: @[|co|::AdmittedInstalledInterruptScopeView],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= xs.length
         terminates by xs.length - idx {
         transition idx < xs.length {
@@ -488,7 +488,7 @@ machine scopes_sorted_by_site(
 
 machine entries_sorted_by_key(
     entries: @[|co|::AdmittedInstalledInterruptEntryView]
-) -> bool {
+) -> bool8 {
     match entries.length <= 1u64 {
         true -> true,
         _ -> scan(entries, 1u64)
@@ -497,7 +497,7 @@ machine entries_sorted_by_key(
     machine scan(
         xs: @[|co|::AdmittedInstalledInterruptEntryView],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= xs.length
         terminates by xs.length - idx {
         transition idx < xs.length {
@@ -513,7 +513,7 @@ machine entries_sorted_by_key(
 
 machine answers_strictly_sorted_by_site(
     answers: @[HelperAnswer]
-) -> bool {
+) -> bool8 {
     match answers.length <= 1u64 {
         true -> true,
         _ -> scan(answers, 1u64)
@@ -522,7 +522,7 @@ machine answers_strictly_sorted_by_site(
     machine scan(
         xs: @[HelperAnswer],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= xs.length
         terminates by xs.length - idx {
         transition idx < xs.length {
@@ -538,7 +538,7 @@ machine answers_strictly_sorted_by_site(
 
 machine helpers_sorted_by_site(
     helpers: @[|co|::AdmittedInstalledInterruptHelper]
-) -> bool {
+) -> bool8 {
     match helpers.length <= 1u64 {
         true -> true,
         _ -> scan(helpers, 1u64)
@@ -547,7 +547,7 @@ machine helpers_sorted_by_site(
     machine scan(
         xs: @[|co|::AdmittedInstalledInterruptHelper],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= xs.length
         terminates by xs.length - idx {
         transition idx < xs.length {
@@ -573,7 +573,7 @@ machine check_helper_scope_verified(
     match idx < sorted_scopes.length && |co|::site_eq(scope_site(sorted_scopes[idx]), target) {
         false -> HELPER_ERR_BAD_SCOPE_COUNT,
         true -> {
-            let has_dup: bool = idx + 1u64 < sorted_scopes.length && |co|::site_eq(scope_site(sorted_scopes[idx + 1u64]), target);
+            let has_dup: bool8 = idx + 1u64 < sorted_scopes.length && |co|::site_eq(scope_site(sorted_scopes[idx + 1u64]), target);
             match has_dup {
                 true -> HELPER_ERR_BAD_SCOPE_COUNT,
                 _ ->
@@ -623,7 +623,7 @@ machine check_helper_entry_verified(
     match idx < sorted_entries.length && entry_key_eq(entry_view_key(sorted_entries[idx]), key) {
         false -> HELPER_ERR_BAD_ENTRY_COUNT,
         true -> {
-            let has_dup: bool = idx + 1u64 < sorted_entries.length && entry_key_eq(entry_view_key(sorted_entries[idx + 1u64]), key);
+            let has_dup: bool8 = idx + 1u64 < sorted_entries.length && entry_key_eq(entry_view_key(sorted_entries[idx + 1u64]), key);
             match has_dup {
                 true -> HELPER_ERR_BAD_ENTRY_COUNT,
                 _ -> HELPER_OK
@@ -669,7 +669,7 @@ machine scan_group_kind_and_order(
     expected_kind: u8,
     expected_site: |co|::OperationSite,
     helper_index: u64,
-    saw_unsorted: bool
+    saw_unsorted: bool8
 ) -> u8
     requires helper_index <= g.length
     terminates by g.length - helper_index {
@@ -686,7 +686,7 @@ machine scan_group_kind_and_order(
                             match entry_key_eq(previous_key, current_key) {
                                 true -> ROOT_SCAN_INVALID,
                                 _ -> {
-                                    let next_unsorted: bool = saw_unsorted || !entry_key_lt(previous_key, current_key);
+                                    let next_unsorted: bool8 = saw_unsorted || !entry_key_lt(previous_key, current_key);
                                     scan_group_kind_and_order(g, expected_kind, expected_site, helper_index + 1u64, next_unsorted)
                                 }
                             }
@@ -704,7 +704,7 @@ machine scan_group_kind_and_order(
 machine group_has_dup_root_linear(
     g: @[|co|::AdmittedInstalledInterruptHelper],
     helper_index: u64
-) -> bool
+) -> bool8
     requires helper_index <= g.length
     terminates by g.length - helper_index {
     transition helper_index < g.length {
@@ -720,7 +720,7 @@ machine group_has_dup_root_linear(
         xs: @[|co|::AdmittedInstalledInterruptHelper],
         key: EntryKey,
         j: u64
-    ) -> bool
+    ) -> bool8
         requires j <= xs.length
         terminates by xs.length - j {
         transition j < xs.length {
@@ -737,9 +737,9 @@ machine group_has_dup_root_linear(
 machine check_group_scopes_and_entries(
     g: @[|co|::AdmittedInstalledInterruptHelper],
     scopes: @[|co|::AdmittedInstalledInterruptScopeView],
-    scopes_sorted: bool,
+    scopes_sorted: bool8,
     entries: @[|co|::AdmittedInstalledInterruptEntryView],
-    entries_sorted: bool,
+    entries_sorted: bool8,
     i: u64
 ) -> u8
     requires i <= g.length
@@ -774,9 +774,9 @@ machine validate_helper_group_core(
     group: @[|co|::AdmittedInstalledInterruptHelper],
     kind: u8,
     sorted_scopes: @[|co|::AdmittedInstalledInterruptScopeView],
-    scopes_sorted: bool,
+    scopes_sorted: bool8,
     sorted_entries: @[|co|::AdmittedInstalledInterruptEntryView],
-    entries_sorted: bool
+    entries_sorted: bool8
 ) -> u8 {
     match kind == |co|::INTERRUPT_OP_INSTALL || kind > |co|::INTERRUPT_OP_ARRIVAL_FRAME {
         true -> HELPER_ERR_INSTALL_NOT_HELPER,
@@ -806,9 +806,9 @@ machine validate_helper_group_core_into(
     group: @[|co|::AdmittedInstalledInterruptHelper],
     kind: u8,
     sorted_scopes: @[|co|::AdmittedInstalledInterruptScopeView],
-    scopes_sorted: bool,
+    scopes_sorted: bool8,
     sorted_entries: @[|co|::AdmittedInstalledInterruptEntryView],
-    entries_sorted: bool,
+    entries_sorted: bool8,
     root_scratch: @mutable [EntryKey]
 ) -> u8 {
     match kind == |co|::INTERRUPT_OP_INSTALL || kind > |co|::INTERRUPT_OP_ARRIVAL_FRAME {
@@ -866,8 +866,8 @@ public machine validate_helper_group(
     sorted_scopes: @[|co|::AdmittedInstalledInterruptScopeView],
     sorted_entries: @[|co|::AdmittedInstalledInterruptEntryView]
 ) -> u8 {
-    let scopes_sorted: bool = scopes_sorted_by_site(sorted_scopes);
-    let entries_sorted: bool = entries_sorted_by_key(sorted_entries);
+    let scopes_sorted: bool8 = scopes_sorted_by_site(sorted_scopes);
+    let entries_sorted: bool8 = entries_sorted_by_key(sorted_entries);
     validate_helper_group_core(group, kind, sorted_scopes, scopes_sorted, sorted_entries, entries_sorted)
 }
 
@@ -881,8 +881,8 @@ public machine validate_helper_group_into(
     sorted_entries: @[|co|::AdmittedInstalledInterruptEntryView],
     root_scratch: @mutable [EntryKey]
 ) -> u8 {
-    let scopes_sorted: bool = scopes_sorted_by_site(sorted_scopes);
-    let entries_sorted: bool = entries_sorted_by_key(sorted_entries);
+    let scopes_sorted: bool8 = scopes_sorted_by_site(sorted_scopes);
+    let entries_sorted: bool8 = entries_sorted_by_key(sorted_entries);
     validate_helper_group_core_into(group, kind, sorted_scopes, scopes_sorted, sorted_entries, entries_sorted, root_scratch)
 }
 
@@ -981,7 +981,7 @@ machine helper_groups_scratch_fits(
     hs: @[|co|::AdmittedInstalledInterruptHelper],
     i: u64,
     scratch_cap: u64
-) -> bool
+) -> bool8
     requires i <= hs.length
     terminates by hs.length - i {
     transition i < hs.length {
@@ -992,7 +992,7 @@ machine helper_groups_scratch_fits(
             transition end > i && end <= hs.length && (hs.length - end) < (hs.length - i) {
                 true -> {
                     let group_len: u64 = end - i;
-                    let needs_scratch: bool = group_len > ROOT_LINEAR_DEDUP_LIMIT && scan_group_kind_and_order(@hs[i..end], kind, site, 0u64, false) == ROOT_SCAN_UNSORTED;
+                    let needs_scratch: bool8 = group_len > ROOT_LINEAR_DEDUP_LIMIT && scan_group_kind_and_order(@hs[i..end], kind, site, 0u64, false) == ROOT_SCAN_UNSORTED;
                     match needs_scratch && group_len > scratch_cap {
                         true -> false,
                         _ -> helper_groups_scratch_fits(hs, end, scratch_cap)
@@ -1022,8 +1022,8 @@ public machine checked_helpers(
             match group_count <= out.length {
                 false -> 0u64,
                 true -> {
-                    let scopes_sorted: bool = scopes_sorted_by_site(sorted_scopes);
-                    let entries_sorted: bool = entries_sorted_by_key(sorted_entries);
+                    let scopes_sorted: bool8 = scopes_sorted_by_site(sorted_scopes);
+                    let entries_sorted: bool8 = entries_sorted_by_key(sorted_entries);
                     scan(sorted_helpers, sorted_scopes, scopes_sorted, sorted_entries, entries_sorted, out, 0u64, 0u64)
                 }
             }
@@ -1033,9 +1033,9 @@ public machine checked_helpers(
     machine scan(
         hs: @[|co|::AdmittedInstalledInterruptHelper],
         scopes: @[|co|::AdmittedInstalledInterruptScopeView],
-        scopes_sorted: bool,
+        scopes_sorted: bool8,
         entries: @[|co|::AdmittedInstalledInterruptEntryView],
-        entries_sorted: bool,
+        entries_sorted: bool8,
         out: @mutable [HelperAnswer],
         i: u64,
         written: u64
@@ -1085,8 +1085,8 @@ public machine checked_helpers_into(
             match group_count <= out.length && helper_groups_scratch_fits(sorted_helpers, 0u64, root_scratch.length) {
                 false -> 0u64,
                 true -> {
-                    let scopes_sorted: bool = scopes_sorted_by_site(sorted_scopes);
-                    let entries_sorted: bool = entries_sorted_by_key(sorted_entries);
+                    let scopes_sorted: bool8 = scopes_sorted_by_site(sorted_scopes);
+                    let entries_sorted: bool8 = entries_sorted_by_key(sorted_entries);
                     scan(sorted_helpers, sorted_scopes, scopes_sorted, sorted_entries, entries_sorted, root_scratch, out, 0u64, 0u64)
                 }
             }
@@ -1096,9 +1096,9 @@ public machine checked_helpers_into(
     machine scan(
         hs: @[|co|::AdmittedInstalledInterruptHelper],
         scopes: @[|co|::AdmittedInstalledInterruptScopeView],
-        scopes_sorted: bool,
+        scopes_sorted: bool8,
         entries: @[|co|::AdmittedInstalledInterruptEntryView],
-        entries_sorted: bool,
+        entries_sorted: bool8,
         root_scratch: @mutable [EntryKey],
         out: @mutable [HelperAnswer],
         i: u64,

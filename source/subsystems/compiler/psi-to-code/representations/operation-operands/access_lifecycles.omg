@@ -26,7 +26,7 @@ public data AccessLifecycleOperands [copy] {
 }
 
 public data LifecycleParseResult [copy] {
-    ok: bool;
+    ok: bool8;
     operands: AccessLifecycleOperands;
 }
 
@@ -55,7 +55,7 @@ machine empty_operands(
 
 machine is_reading_borrow(
     access: u8
-) -> bool {
+) -> bool8 {
     access == |ss|::STRUCT_ACCESS_SHARED_BORROW || access == |ss|::STRUCT_ACCESS_MUTABLE_BORROW
 }
 

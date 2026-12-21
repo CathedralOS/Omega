@@ -13,14 +13,14 @@ public const EVIDENCE_MISMATCH: u32 = 1u32;
 
 public data SegmentRow [copy] {
     block_id: u32;
-    is_fragment_start: bool;
-    is_fragment_end: bool;
+    is_fragment_start: bool8;
+    is_fragment_end: bool8;
     opening_kind: u8;
     source_segment: u32;
     allocation_domain: u32;
     view: u16;
     expected_dest_view: u16;
-    has_incoming: bool;
+    has_incoming: bool8;
     connector_source: u32;
     connector_target: u32;
     connector_terminator: u32;
@@ -48,7 +48,7 @@ public data AuthenticatedBoundary [copy] {
     from_view: u16;
     to_view: u16;
     site_operand: u16;
-    has_incoming: bool;
+    has_incoming: bool8;
 }
 
 public data DeriveResult [copy] {
@@ -77,7 +77,7 @@ machine find_closing_home(
 }
 
 data UpsertClosingResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -110,8 +110,8 @@ machine derive_segments_loop(
     vreg: u32,
     segments: @[SegmentRow],
     idx: u64,
-    expect_fragment_start: bool,
-    has_prev: bool,
+    expect_fragment_start: bool8,
+    has_prev: bool8,
     prev_home: ClosingHome,
     closing: @mutable [ClosingHome],
     closing_len: u64,
@@ -127,7 +127,7 @@ machine derive_segments_loop(
             match seg.is_fragment_start != expect_fragment_start || (!seg.is_fragment_start && seg.block_id != prev_home.block_id) {
                 true -> DeriveResult { status: EVIDENCE_MISMATCH, boundary_count: out_len },
                 false -> {
-                    let effective_has_prev: bool = match seg.is_fragment_start {
+                    let effective_has_prev: bool8 = match seg.is_fragment_start {
                         true -> false,
                         _ -> has_prev
                     };
@@ -209,7 +209,7 @@ machine derive_segments_loop(
                                                 true -> find_closing_home(@closing[..], closing_len, seg.connector_source, 0u64),
                                                 _ -> closing_len
                                             };
-                                            let has_src: bool = match seg.has_incoming {
+                                            let has_src: bool8 = match seg.has_incoming {
                                                 true -> seg.connector_target == seg.block_id && incoming_pos < closing_len,
                                                 _ -> effective_has_prev
                                             };
@@ -297,7 +297,7 @@ public machine derive_register_boundaries(
 
 public data CopyEmissionSummary [copy] {
     member_count: u64;
-    has_shared_exit: bool;
+    has_shared_exit: bool8;
     exit_source_block: u32;
     exit_terminator: u32;
 }
@@ -310,18 +310,18 @@ public data GroupRun [copy] {
 
 data GroupScanResult [copy] {
     member_count: u64;
-    shares_exit: bool;
+    shares_exit: bool8;
 }
 
 data SortedRunScan [copy] {
     run_end: u64;
-    shares_exit: bool;
+    shares_exit: bool8;
 }
 
 machine same_group(
     a: AuthenticatedBoundary,
     b: AuthenticatedBoundary
-) -> bool {
+) -> bool8 {
     a.virtual_register == b.virtual_register && a.source_segment == b.source_segment && a.source_domain == b.source_domain && a.from_view == b.from_view
         && a.to_view == b.to_view
 }
@@ -329,7 +329,7 @@ machine same_group(
 machine group_key_less(
     a: AuthenticatedBoundary,
     b: AuthenticatedBoundary
-) -> bool {
+) -> bool8 {
     match a.virtual_register != b.virtual_register {
         true -> a.virtual_register < b.virtual_register,
         false ->
@@ -352,7 +352,7 @@ machine ordered_index_less(
     boundaries: @[AuthenticatedBoundary],
     lhs_index: u64,
     rhs_index: u64
-) -> bool
+) -> bool8
     requires lhs_index < boundaries.length && rhs_index < boundaries.length {
     let lhs: AuthenticatedBoundary = boundaries[lhs_index];
     let rhs: AuthenticatedBoundary = boundaries[rhs_index];
@@ -369,7 +369,7 @@ machine ordered_index_less(
 machine is_sorted_by_group_key_loop(
     boundaries: @[AuthenticatedBoundary],
     cursor_index: u64
-) -> bool
+) -> bool8
     requires cursor_index <= boundaries.length
     terminates by boundaries.length - cursor_index {
     transition cursor_index < boundaries.length {
@@ -386,7 +386,7 @@ machine is_sorted_by_group_key_loop(
 machine member_matches_exit(
     member: AuthenticatedBoundary,
     first: AuthenticatedBoundary
-) -> bool {
+) -> bool8 {
     member.has_incoming && member.connector_source == first.connector_source && member.connector_terminator == first.connector_terminator
 }
 
@@ -395,7 +395,7 @@ machine group_seen_earlier(
     first: AuthenticatedBoundary,
     limit: u64,
     scan: u64
-) -> bool
+) -> bool8
     requires limit <= boundaries.length && scan <= limit
     terminates by limit - scan {
     transition scan < limit {
@@ -430,7 +430,7 @@ machine scan_group_members_and_exit(
                         true -> state.member_count + 1u64, false -> state.member_count
                     }
                     ;
-                    let next_shared: bool = state.shares_exit && member_matches_exit(member, first);
+                    let next_shared: bool8 = state.shares_exit && member_matches_exit(member, first);
                     GroupScanResult { member_count: next_count, shares_exit: next_shared }
                 },
                 false -> state
@@ -464,7 +464,7 @@ machine fill_individual_copies(
 }
 
 data EmitStepResult [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 
@@ -504,7 +504,7 @@ machine emit_individual_copies(
 machine emit_group_summary(
     first: AuthenticatedBoundary,
     member_count: u64,
-    shares_exit: bool,
+    shares_exit: bool8,
     out: @mutable [CopyEmissionSummary],
     written: u64
 ) -> EmitStepResult
@@ -533,7 +533,7 @@ machine scan_contiguous_group_run(
     boundaries: @[AuthenticatedBoundary],
     first: AuthenticatedBoundary,
     cursor_index: u64,
-    shares_exit: bool
+    shares_exit: bool8
 ) -> SortedRunScan
     requires cursor_index <= boundaries.length
     ensures result.run_end >= cursor_index && result.run_end <= boundaries.length
@@ -796,7 +796,7 @@ machine scan_sorted_group_run(
     ordered_len: u64,
     first_boundary: AuthenticatedBoundary,
     cursor_index: u64,
-    shares_exit: bool
+    shares_exit: bool8
 ) -> SortedRunScan
     requires ordered_len <= ordered_indices.length && cursor_index <= ordered_len
     ensures result.run_end >= cursor_index && result.run_end <= ordered_len
@@ -872,7 +872,7 @@ machine sorted_run_shares_exit(
     first_boundary: AuthenticatedBoundary,
     cursor_index: u64,
     run_end: u64
-) -> bool
+) -> bool8
     requires run_end <= ordered_indices.length
     requires cursor_index <= run_end
     terminates by run_end - cursor_index {
@@ -908,7 +908,7 @@ machine emit_ordered_group_runs_loop(
                 true -> {
                     let first_boundary: AuthenticatedBoundary = boundaries[run.first_boundary_index];
                     let member_count: u64 = run.run_end - run.run_start;
-                    let shares_exit: bool = member_count > 1u64 && first_boundary.has_incoming && sorted_run_shares_exit(
+                    let shares_exit: bool8 = member_count > 1u64 && first_boundary.has_incoming && sorted_run_shares_exit(
                         boundaries,
                         ordered_indices,
                         first_boundary,
@@ -964,7 +964,7 @@ machine copy_emissions_loop(
     transition idx < boundaries.length {
         true -> {
             let first: AuthenticatedBoundary = boundaries[idx];
-            let seen_before: bool = match idx > 0u64 && same_group(boundaries[idx - 1u64], first) {
+            let seen_before: bool8 = match idx > 0u64 && same_group(boundaries[idx - 1u64], first) {
                 true -> true,
                 false -> group_seen_earlier(boundaries, first, idx, 0u64)
             };
@@ -1217,7 +1217,7 @@ machine ordered_indices_strictly_sorted(
     boundaries: @[AuthenticatedBoundary],
     ordered_indices: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= ordered_indices.length
     terminates by ordered_indices.length - idx {
     transition idx < ordered_indices.length {
@@ -1226,7 +1226,7 @@ machine ordered_indices_strictly_sorted(
             match cur < boundaries.length {
                 false -> false,
                 true -> {
-                    let order_ok: bool = match idx > 0u64 {
+                    let order_ok: bool8 = match idx > 0u64 {
                         true -> {
                             let prev: u64 = ordered_indices[idx - 1u64];
                             match prev < boundaries.length {
@@ -1272,7 +1272,7 @@ machine pack_destination_key(
 machine is_strictly_increasing_destinations(
     boundaries: @[AuthenticatedBoundary],
     cursor_index: u64
-) -> bool
+) -> bool8
     requires cursor_index <= boundaries.length
     terminates by boundaries.length - cursor_index {
     transition cursor_index < boundaries.length {
@@ -1379,7 +1379,7 @@ machine sorted_u64_has_no_duplicates(
     values: @[u64],
     count: u64,
     cursor_index: u64
-) -> bool
+) -> bool8
     requires count <= values.length && cursor_index <= count
     terminates by count - cursor_index {
     transition cursor_index < count {
@@ -1399,7 +1399,7 @@ machine dest_seen_earlier(
     operand: u16,
     limit: u64,
     scan: u64
-) -> bool
+) -> bool8
     requires limit <= boundaries.length && scan <= limit
     terminates by limit - scan {
     transition scan < limit {
@@ -1417,7 +1417,7 @@ machine dest_seen_earlier(
 machine check_unique_destinations_loop(
     boundaries: @[AuthenticatedBoundary],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= boundaries.length
     terminates by boundaries.length - idx {
     transition idx < boundaries.length {
@@ -1435,7 +1435,7 @@ machine check_unique_destinations_loop(
 public machine destinations_are_canonical_with_scratch(
     boundaries: @[AuthenticatedBoundary],
     dest_keys: @mutable [u64]
-) -> bool
+) -> bool8
     requires boundaries.length <= dest_keys.length {
     match boundaries.length <= 1u64 {
         true -> true,
@@ -1459,7 +1459,7 @@ public machine destinations_are_canonical_with_scratch(
 
 public machine destinations_are_canonical(
     boundaries: @[AuthenticatedBoundary]
-) -> bool {
+) -> bool8 {
     match boundaries.length <= 1u64 {
         true -> true,
         false ->
@@ -1492,7 +1492,7 @@ public data ClosingHomeEntry [copy] {
 }
 
 public data ClosingHomeLookup [copy] {
-    found: bool;
+    found: bool8;
     allocation_domain: u32;
     view_id: u16;
 }
@@ -1500,7 +1500,7 @@ public data ClosingHomeLookup [copy] {
 public data BlockClosingHomeTable [copy] {
     entries: [ClosingHomeEntry; 64];
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
     slots: [u16; 128];
 }
 
@@ -1643,7 +1643,7 @@ machine closing_home_place_slot(
     entry_index: u64,
     slot_position: u64,
     probes_left: u64
-) -> bool
+) -> bool8
     requires entry_index < CLOSING_HOME_MAX_ENTRIES
     requires slot_position < CLOSING_HOME_SLOT_COUNT
     reaches none
@@ -1665,7 +1665,7 @@ machine closing_home_rehash_loop(
     table: @mutable BlockClosingHomeTable,
     entry_index: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires limit <= CLOSING_HOME_MAX_ENTRIES
     requires entry_index <= limit
     reaches none
@@ -1688,7 +1688,7 @@ public machine block_closing_home_table_upsert(
     block_id: u32,
     allocation_domain: u32,
     view_id: u16
-) -> bool
+) -> bool8
     reaches none {
     let existing_index: u64 = closing_home_find_entry(table, block_id);
     match existing_index != CLOSING_HOME_ABSENT && existing_index < table.entry_count && existing_index < CLOSING_HOME_MAX_ENTRIES {
@@ -1747,7 +1747,7 @@ public machine block_closing_home_table_upsert(
 // 64-entry / 128-slot stack array ceiling for functions with > 64 blocks.
 public data BlockClosingHomeTableState [copy] {
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
 }
 
 public machine block_closing_home_slice_empty(
@@ -1897,7 +1897,7 @@ machine closing_home_slice_place_slot(
     entry_index: u64,
     slot_position: u64,
     probes_left: u64
-) -> bool
+) -> bool8
     requires entry_index < 4294967294u64
     requires slots.length > 0u64
     requires slot_position < slots.length
@@ -1927,7 +1927,7 @@ machine closing_home_slice_rehash_loop(
     slots: @mutable [u32],
     entry_index: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires limit <= entries.length
     requires limit <= 4294967294u64
     requires slots.length > 0u64
@@ -1953,7 +1953,7 @@ public machine block_closing_home_slice_upsert(
     block_id: u32,
     allocation_domain: u32,
     view_id: u16
-) -> bool
+) -> bool8
     reaches none {
     match state.entry_count > entries.length {
         true -> false,

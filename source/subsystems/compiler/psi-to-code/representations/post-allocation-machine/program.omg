@@ -91,21 +91,21 @@ public data PhysicalProgramReplay [copy] {
 }
 
 public data OptFunctionIndex [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 public machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     walk(a, b, 0u64)
 
     machine walk(
         a: @[u8; 32],
         b: @[u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32u64
         terminates by 32u64 - i {
         match i < 32u64 {
@@ -122,7 +122,7 @@ public machine digest32_eq(
 public machine target_eq(
     a: |tp|::NativeTarget,
     b: |tp|::NativeTarget
-) -> bool {
+) -> bool8 {
     a.architecture == b.architecture && a.object_format == b.object_format && a.pointer_size == b.pointer_size && a.pointer_alignment == b.pointer_alignment
 }
 
@@ -238,14 +238,14 @@ public machine validate_current_program_integrity(
     phys_blocks: @[|inst|::PostAllocationMachineBlock],
     phys_insts: @[|inst|::PostAllocationMachineInstruction]
 ) -> u8 {
-    let reg_ok: bool = digest32_eq(@roots.machine_env_identity, @roots.env_identity) && digest32_eq(
+    let reg_ok: bool8 = digest32_eq(@roots.machine_env_identity, @roots.env_identity) && digest32_eq(
         @roots.machine_physical_model_identity,
         @roots.physical_model_identity
     ) && target_eq(roots.target, roots.env_target) && target_eq(roots.machine_target, roots.env_target);
     match !reg_ok {
         true -> VAL_ERR_REGISTER_MISMATCH,
         _ -> {
-            let pres_ok: bool = digest32_eq(@roots.pres_selected_identity, @roots.machine_selected_identity) && digest32_eq(
+            let pres_ok: bool8 = digest32_eq(@roots.pres_selected_identity, @roots.machine_selected_identity) && digest32_eq(
                 @roots.pres_homes_identity,
                 @roots.machine_homes_identity
             ) && digest32_eq(@roots.pres_manifest_identity, @roots.machine_manifest_identity) && digest32_eq(
@@ -256,7 +256,7 @@ public machine validate_current_program_integrity(
             match !pres_ok {
                 true -> VAL_ERR_PRESERVATION_MISMATCH,
                 _ -> {
-                    let pub_ok: bool = digest32_eq(@roots.pub_manifest_identity, @roots.machine_manifest_identity) && digest32_eq(
+                    let pub_ok: bool8 = digest32_eq(@roots.pub_manifest_identity, @roots.machine_manifest_identity) && digest32_eq(
                         @roots.pub_selected_identity,
                         @roots.machine_selected_identity
                     ) && digest32_eq(@roots.pub_homes_identity, @roots.machine_homes_identity) && target_eq(roots.pub_target, roots.machine_target)
@@ -271,10 +271,8 @@ public machine validate_current_program_integrity(
                                     match roster_err != VAL_OK {
                                         true -> roster_err,
                                         _ -> {
-                                            let phase_ok: bool = digest32_eq(@roots.phase.complete_selection, @roots.pub_complete_selection) && digest32_eq(
-                                                @roots.phase.phase_selections,
-                                                @roots.pub_phase_selection
-                                            );
+                                            let phase_ok: bool8 = digest32_eq(@roots.phase.complete_selection, @roots.pub_complete_selection)
+                                                && digest32_eq(@roots.phase.phase_selections, @roots.pub_phase_selection);
                                             match !phase_ok {
                                                 true -> VAL_ERR_PHASE_MISMATCH,
                                                 _ -> {
@@ -331,8 +329,8 @@ public machine validate_current_program_integrity(
             _ -> {
                 let sb: SelectedBlockSummary = sb_slice[i];
                 let pb: |inst|::PostAllocationMachineBlock = pb_slice[i];
-                let s_valid: bool = sb.ordinary_inst_range.start <= sb.ordinary_inst_range.end && sb.ordinary_inst_range.end <= sel_inst_ids.length;
-                let p_valid: bool = pb.instructions_range.start <= pb.instructions_range.end && pb.instructions_range.end <= phys_insts.length;
+                let s_valid: bool8 = sb.ordinary_inst_range.start <= sb.ordinary_inst_range.end && sb.ordinary_inst_range.end <= sel_inst_ids.length;
+                let p_valid: bool8 = pb.instructions_range.start <= pb.instructions_range.end && pb.instructions_range.end <= phys_insts.length;
                 match sb.block_id != pb.block_id || !s_valid || !p_valid {
                     true -> VAL_ERR_BLOCK_ROSTER_MISMATCH,
                     _ -> {
@@ -370,12 +368,12 @@ public machine validate_current_program_integrity(
             _ -> {
                 let sf: SelectedFunctionSummary = sel_functions[i];
                 let pf: |inst|::PostAllocationMachineFunction = phys_functions[i];
-                let meta_ok: bool = sf.machine_id == pf.machine_id && sf.local_storage_slot_count == pf.local_storage_slot_count && sf.outgoing_argument_count == pf.outgoing_argument_count;
+                let meta_ok: bool8 = sf.machine_id == pf.machine_id && sf.local_storage_slot_count == pf.local_storage_slot_count && sf.outgoing_argument_count == pf.outgoing_argument_count;
                 match !meta_ok {
                     true -> VAL_ERR_FUNCTION_ROSTER_MISMATCH,
                     _ -> {
-                        let s_valid: bool = sf.blocks_range.start <= sf.blocks_range.end && sf.blocks_range.end <= sel_blocks.length;
-                        let p_valid: bool = pf.blocks_range.start <= pf.blocks_range.end && pf.blocks_range.end <= phys_blocks.length;
+                        let s_valid: bool8 = sf.blocks_range.start <= sf.blocks_range.end && sf.blocks_range.end <= sel_blocks.length;
+                        let p_valid: bool8 = pf.blocks_range.start <= pf.blocks_range.end && pf.blocks_range.end <= phys_blocks.length;
                         match !s_valid || !p_valid {
                             true -> VAL_ERR_BLOCK_ROSTER_MISMATCH,
                             _ -> {
@@ -413,7 +411,7 @@ public machine validate_current_program(
     phys_blocks: @[|inst|::PostAllocationMachineBlock],
     phys_insts: @[|inst|::PostAllocationMachineInstruction]
 ) -> u8 {
-    let source_ok: bool = digest32_eq(@roots.contracts_identity, @replay.selected_contracts_identity) && digest32_eq(
+    let source_ok: bool8 = digest32_eq(@roots.contracts_identity, @replay.selected_contracts_identity) && digest32_eq(
         @roots.machine_selected_identity,
         @replay.selected_plan_identity
     ) && digest32_eq(@roots.psi_fingerprint, @replay.selected_psi_fingerprint) && roots.psi_vocabulary_marker == replay.selected_psi_vocabulary_marker
@@ -427,7 +425,7 @@ public machine validate_current_program(
             transition !digest32_eq(@replay.current_machine_identity, @replay.original_machine_identity) {
                 true -> VAL_ERR_MACHINE_MISMATCH,
                 _ -> {
-                    let reg_ok: bool = digest32_eq(@roots.env_identity, @replay.original_env_identity) && target_eq(
+                    let reg_ok: bool8 = digest32_eq(@roots.env_identity, @replay.original_env_identity) && target_eq(
                         roots.env_target,
                         replay.original_env_target
                     ) && digest32_eq(@roots.physical_model_identity, @replay.original_physical_model_identity) && digest32_eq(
@@ -437,7 +435,7 @@ public machine validate_current_program(
                     transition !reg_ok {
                         true -> VAL_ERR_REGISTER_MISMATCH,
                         _ -> {
-                            let pres_ok: bool = digest32_eq(@replay.current_pres_identity, @replay.original_pres_identity) && digest32_eq(
+                            let pres_ok: bool8 = digest32_eq(@replay.current_pres_identity, @replay.original_pres_identity) && digest32_eq(
                                 @roots.pres_selected_identity,
                                 @roots.machine_selected_identity
                             ) && digest32_eq(@roots.pres_homes_identity, @roots.machine_homes_identity) && digest32_eq(
@@ -453,7 +451,7 @@ public machine validate_current_program(
                                     transition !digest32_eq(@replay.current_pub_identity, @replay.original_pub_identity) {
                                         true -> VAL_ERR_PUBLICATION_MISMATCH,
                                         _ -> {
-                                            let phase_ok: bool = digest32_eq(@roots.phase.complete_selection, @replay.original_phase.complete_selection)
+                                            let phase_ok: bool8 = digest32_eq(@roots.phase.complete_selection, @replay.original_phase.complete_selection)
                                                 && digest32_eq(@roots.phase.phase_selections, @replay.original_phase.phase_selections);
                                             transition !phase_ok {
                                                 true -> VAL_ERR_PHASE_MISMATCH,
@@ -494,7 +492,7 @@ public machine validate_current_program(
         cur: @[SelectedFunctionSummary],
         orig: @[SelectedFunctionSummary],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires cur.length == orig.length
         requires i <= cur.length
         terminates by cur.length - i {
@@ -502,7 +500,7 @@ public machine validate_current_program(
             true -> {
                 let a: SelectedFunctionSummary = cur[i];
                 let b: SelectedFunctionSummary = orig[i];
-                let ok: bool = a.machine_id == b.machine_id && a.local_storage_slot_count == b.local_storage_slot_count && a.outgoing_argument_count == b.outgoing_argument_count
+                let ok: bool8 = a.machine_id == b.machine_id && a.local_storage_slot_count == b.local_storage_slot_count && a.outgoing_argument_count == b.outgoing_argument_count
                     && digest32_eq(@a.contracts_digest, @b.contracts_digest) && a.entry_block_id == b.entry_block_id && a.blocks_range.start == b.blocks_range.start
                     && a.blocks_range.end == b.blocks_range.end;
                 transition ok {

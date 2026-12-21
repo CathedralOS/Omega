@@ -42,8 +42,8 @@ public data InstructionRow [copy] {
     fixup_patch_offset: u64;
     target_block: u32;
     control_kind: u8;
-    is_cond_branch: bool;
-    has_fixup: bool;
+    is_cond_branch: bool8;
+    has_fixup: bool8;
 }
 
 public data BlockOffsetEntry [copy] {
@@ -79,7 +79,7 @@ public data ImportKey [copy] {
 }
 
 public data ImportTableSummary [copy] {
-    ok: bool;
+    ok: bool8;
     import_count: u64;
     fixed_activation_count: u64;
     unresolved_import_call_count: u64;
@@ -110,7 +110,7 @@ public data PoolPackSummary [copy] {
 machine block_offset_less(
     left_entry: BlockOffsetEntry,
     right_entry: BlockOffsetEntry
-) -> bool {
+) -> bool8 {
     left_entry.block_id < right_entry.block_id || (left_entry.block_id == right_entry.block_id && left_entry.offset < right_entry.offset)
 }
 
@@ -206,7 +206,7 @@ public machine sort_block_offsets(
 public machine has_duplicate_block_ids(
     entries: @[BlockOffsetEntry],
     count: u64
-) -> bool {
+) -> bool8 {
     match count > 1u64 {
         true -> has_duplicate_block_ids_loop(entries, count, 1u64),
         false -> false
@@ -217,7 +217,7 @@ machine has_duplicate_block_ids_loop(
     entries: @[BlockOffsetEntry],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= count
     terminates by count - idx {
     transition (idx < count && idx < entries.length) {
@@ -376,7 +376,7 @@ machine compute_layout_pass_rows(
                         false -> 18446744073709551615u64,
                         true -> {
                             let row: InstructionRow = rows[idx];
-                            let needs_epilogue: bool = row.control_kind == CONTROL_RETURN || row.control_kind == CONTROL_TAIL_CALL;
+                            let needs_epilogue: bool8 = row.control_kind == CONTROL_RETURN || row.control_kind == CONTROL_TAIL_CALL;
                             let after_epilogue: u64 = match needs_epilogue {
                                 true ->
                                     match cursor <= 1000000000000u64 && epilogue_len <= 1000000000000u64 {
@@ -411,7 +411,7 @@ machine check_widening_pass(
     sorted_block_offsets: @[BlockOffsetEntry],
     block_count: u64,
     idx: u64,
-    changed: bool
+    changed: bool8
 ) -> u8
     requires idx <= row_count
     terminates by row_count - idx {
@@ -437,14 +437,14 @@ machine check_widening_pass(
                                 true -> {
                                     let next_pc: u64 = cur_off + cur_w;
                                     let disp: u64 = abs_signed_diff(target_off, next_pc);
-                                    let widened_here: bool = disp > row.short_max_abs_disp && cur_w < row.wide_width;
+                                    let widened_here: bool8 = disp > row.short_max_abs_disp && cur_w < row.wide_width;
                                     match widened_here {
                                         true -> {
                                             widths[idx] = row.wide_width;
                                         },
                                         false -> {}
                                     };
-                                    let next_changed: bool = changed || widened_here;
+                                    let next_changed: bool8 = changed || widened_here;
                                     check_widening_pass(rows, row_count, widths, row_offsets, sorted_block_offsets, block_count, idx + 1u64, next_changed)
                                 }
                             }
@@ -639,10 +639,10 @@ machine finalize_rows_loop(
                                         last_shifted_fixup: 0u64
                                     },
                                 false -> {
-                                    let is_last: bool = rel + 1u64 == row_count;
-                                    let is_ret: bool = row.control_kind == CONTROL_RETURN || row.control_kind == CONTROL_TAIL_CALL;
-                                    let is_term_no_epi: bool = row.control_kind == CONTROL_TERMINAL_NO_EPILOGUE;
-                                    let bad_term: bool = (is_ret && !is_last) || (is_term_no_epi && (!is_last || widths[idx] == 0u64));
+                                    let is_last: bool8 = rel + 1u64 == row_count;
+                                    let is_ret: bool8 = row.control_kind == CONTROL_RETURN || row.control_kind == CONTROL_TAIL_CALL;
+                                    let is_term_no_epi: bool8 = row.control_kind == CONTROL_TERMINAL_NO_EPILOGUE;
+                                    let bad_term: bool8 = (is_ret && !is_last) || (is_term_no_epi && (!is_last || widths[idx] == 0u64));
                                     match bad_term {
                                         true ->
                                             FrameLayoutSummary {
@@ -681,7 +681,7 @@ machine finalize_rows_loop(
                                                         true -> widened_count + 1u64,
                                                         false -> widened_count
                                                     };
-                                                    let fixup_bad: bool = match row.has_fixup {
+                                                    let fixup_bad: bool8 = match row.has_fixup {
                                                         true ->
                                                             match row_off < row.source_offset {
                                                                 true -> true,
@@ -739,7 +739,7 @@ machine has_any_conditional_branch(
     rows: @[InstructionRow],
     row_count: u64,
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= row_count
     terminates by row_count - row_index {
     transition row_index < row_count && row_index < rows.length {
@@ -793,12 +793,12 @@ public machine lookup_unique_protocol_sorted(
                         let candidate: MachineProtocolEntry = entries[mid_index];
                         match candidate.machine_id == target_machine_id {
                             true -> {
-                                let dup_left: bool = match mid_index > 0u64 {
+                                let dup_left: bool8 = match mid_index > 0u64 {
                                     true -> entries[mid_index - 1u64].machine_id == target_machine_id,
                                     false -> false
                                 };
                                 let right_index: u64 = mid_index + 1u64;
-                                let dup_right: bool = match right_index < entry_count && right_index < entries.length {
+                                let dup_right: bool8 = match right_index < entry_count && right_index < entries.length {
                                     true -> entries[right_index].machine_id == target_machine_id,
                                     false -> false
                                 };
@@ -939,7 +939,7 @@ public machine apply_frame_layout(
 machine import_key_less(
     a: ImportKey,
     b: ImportKey
-) -> bool {
+) -> bool8 {
     a.boundary < b.boundary || (a.boundary == b.boundary && a.ordinal < b.ordinal) || (a.boundary == b.boundary && a.ordinal == b.ordinal && a.symbol_id < b.symbol_id)
 }
 
@@ -1030,7 +1030,7 @@ machine heapsort_import_keys(
 }
 
 data DedupImportsResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -1048,7 +1048,7 @@ machine dedup_and_number_imports(
         false -> DedupImportsResult { ok: true, count: write_idx },
         true -> {
             let cur: ImportKey = keys[read_idx];
-            let is_dup: bool = match write_idx > 0u64 {
+            let is_dup: bool8 = match write_idx > 0u64 {
                 false -> false,
                 true -> {
                     let prev: ImportKey = keys[write_idx - 1u64];
@@ -1257,7 +1257,7 @@ public machine build_sorted_import_symbols(
 
 machine is_valid_pool_alignment(
     alignment: u64
-) -> bool {
+) -> bool8 {
     alignment == 1u64 || alignment == 2u64 || alignment == 4u64 || alignment == 8u64 || alignment == 16u64
 }
 
@@ -1280,7 +1280,7 @@ machine slices_equal(
     a_len: u64,
     b_start: u64,
     b_len: u64
-) -> bool {
+) -> bool8 {
     match a_len != b_len || a_start > source_bytes.length || a_len > source_bytes.length - a_start || b_start > source_bytes.length || b_len > source_bytes.length - b_start {
         true -> false,
         false -> slices_equal_loop(source_bytes, a_start, b_start, a_len, 0u64)
@@ -1293,7 +1293,7 @@ machine slices_equal_loop(
     b_start: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires a_start <= source_bytes.length && len <= source_bytes.length - a_start
     requires b_start <= source_bytes.length && len <= source_bytes.length - b_start
     requires idx <= len
@@ -1457,7 +1457,7 @@ machine pack_literals_loop(
                         false -> {
                             let found: u64 = find_dedup_entry(source_bytes, dedup_scratch, dedup_count, lit.data_start, lit_len, 0u64);
                             let align_mask: u64 = lit_align - 1u64;
-                            let can_reuse: bool = match found < dedup_count && found < dedup_scratch.length {
+                            let can_reuse: bool8 = match found < dedup_count && found < dedup_scratch.length {
                                 false -> false,
                                 true -> {
                                     let existing_off: u64 = dedup_scratch[found].pool_offset;
@@ -1597,7 +1597,7 @@ public machine pack_byte_literal_pool(
 }
 
 public data BlockOffsetLookup [copy] {
-    found: bool;
+    found: bool8;
     offset: u64;
 }
 
@@ -1605,7 +1605,7 @@ public data BlockOffsetLookup [copy] {
 // `relative_branches::validate_rows` (`blocks_strictly_sorted`).
 public machine block_ids_strictly_sorted(
     block_ids: @[u32]
-) -> bool {
+) -> bool8 {
     transition block_ids.length <= 1u64 {
         true -> true,
         false -> scan_strict(block_ids, 1u64)
@@ -1614,7 +1614,7 @@ public machine block_ids_strictly_sorted(
     machine scan_strict(
         ids: @[u32],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= ids.length
         terminates by ids.length - idx {
         transition idx < ids.length {
@@ -1638,7 +1638,7 @@ public machine lookup_block_offset_soa(
     block_ids: @[u32],
     offsets: @[u64],
     target_block: u32,
-    is_sorted: bool
+    is_sorted: bool8
 ) -> BlockOffsetLookup
     requires block_ids.length == offsets.length {
     let direct: u64 = target_block as u64;
@@ -1655,7 +1655,7 @@ public machine lookup_block_offset_soa(
         ids: @[u32],
         offs: @[u64],
         target: u32,
-        sorted: bool
+        sorted: bool8
     ) -> BlockOffsetLookup
         requires ids.length == offs.length {
         match sorted {

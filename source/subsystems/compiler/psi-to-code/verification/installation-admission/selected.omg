@@ -49,8 +49,8 @@ public data InstructionOwner [copy] {
 }
 
 public data BlockTerminationCheckRecord [copy] {
-    has_nonterminal_privileged_crash: bool;
-    is_trap_terminator: bool;
+    has_nonterminal_privileged_crash: bool8;
+    is_trap_terminator: bool8;
     terminal_kind: u8;
 }
 
@@ -67,7 +67,7 @@ machine verify_blocks_and_succs_inner_iter(
     len: u64,
     off: u64,
     count: u64
-) -> bool
+) -> bool8
     requires start <= succs.length && len <= succs.length - start && off <= len
     terminates by len - off {
     transition (off >= len) {
@@ -106,7 +106,7 @@ machine verify_blocks_iter(
                             transition (s_len > succs.length - s_start) {
                                 true -> SEL_ERR_BRANCH_LEAVES_FUNCTION,
                                 false -> {
-                                    let ok: bool = verify_blocks_and_succs_inner_iter(succs, s_start, s_len, 0u64, blocks.length);
+                                    let ok: bool8 = verify_blocks_and_succs_inner_iter(succs, s_start, s_len, 0u64, blocks.length);
                                     transition (!ok) {
                                         true -> SEL_ERR_BRANCH_LEAVES_FUNCTION,
                                         false -> verify_blocks_iter(blocks, succs, idx + 1u64)
@@ -236,7 +236,7 @@ machine block_has_succ_iter(
     len: u64,
     target: u64,
     off: u64
-) -> bool
+) -> bool8
     requires start <= succs.length && len <= succs.length - start && off <= len
     terminates by len - off {
     transition (off >= len) {
@@ -281,7 +281,7 @@ machine intersect_preds_iter(
                             transition (s_len > succs.length - s_start) {
                                 true -> intersect_preds_iter(blocks, succs, doms, reach_mask, target, pred_idx + 1u64, acc),
                                 false -> {
-                                    let is_pred: bool = block_has_succ_iter(succs, s_start, s_len, target, 0u64);
+                                    let is_pred: bool8 = block_has_succ_iter(succs, s_start, s_len, target, 0u64);
                                     let next_acc: u64 = match is_pred {
                                         true -> {
                                             acc & doms[pred_idx]
@@ -305,9 +305,9 @@ machine dom_pass_iter(
     entry: u64,
     reach_mask: u64,
     idx: u64,
-    changed: bool,
+    changed: bool8,
     doms: @mutable [u64]
-) -> bool
+) -> bool8
     requires
     blocks.length <= 64u64 &&
     blocks.length <= doms.length && idx <=
@@ -323,7 +323,7 @@ machine dom_pass_iter(
                 false -> {
                     let inter: u64 = intersect_preds_iter(blocks, succs, doms, reach_mask, idx, 0u64, reach_mask);
                     let next_dom: u64 = inter | b_bit;
-                    let did_change: bool = next_dom != doms[idx];
+                    let did_change: bool8 = next_dom != doms[idx];
                     doms[idx] = next_dom;
                     dom_pass_iter(blocks, succs, entry, reach_mask, idx + 1u64, changed || did_change, doms)
                 }
@@ -339,7 +339,7 @@ machine dom_fixpoint_iter(
     reach_mask: u64,
     round: u64,
     doms: @mutable [u64]
-) -> bool
+) -> bool8
     requires
     blocks.length <= 64u64 &&
     blocks.length <= doms.length && round <= 64u64
@@ -347,7 +347,7 @@ machine dom_fixpoint_iter(
     transition (round >= 64u64) {
         true -> false,
         false -> {
-            let changed: bool = dom_pass_iter(blocks, succs, entry, reach_mask, 0u64, false, doms);
+            let changed: bool8 = dom_pass_iter(blocks, succs, entry, reach_mask, 0u64, false, doms);
             transition (!changed) {
                 true -> true,
                 false -> dom_fixpoint_iter(blocks, succs, entry, reach_mask, round + 1u64, doms)
@@ -375,7 +375,7 @@ public machine build_dominator_graph(
                         false -> {
                             let reach: u64 = compute_reachable_iter(blocks, succs, bit_for_block(entry), 0u64);
                             init_doms_iter(@mutable out_graph.dominators[..], blocks.length, entry, reach, 0u64);
-                            let converged: bool = dom_fixpoint_iter(blocks, succs, entry, reach, 0u64, @mutable out_graph.dominators[..]);
+                            let converged: bool8 = dom_fixpoint_iter(blocks, succs, entry, reach, 0u64, @mutable out_graph.dominators[..]);
                             transition (!converged) {
                                 true -> SEL_ERR_CAPACITY,
                                 false -> {
@@ -396,7 +396,7 @@ public machine graph_block_dominates(
     graph: @DominatorGraph,
     src_block: u64,
     dst_block: u64
-) -> bool {
+) -> bool8 {
     transition (src_block >= graph.block_count || dst_block >= graph.block_count || graph.block_count > 64u64) {
         true -> false,
         false -> {
@@ -412,7 +412,7 @@ public machine graph_block_dominates(
 machine owner_eq(
     a: InstructionOwner,
     b: InstructionOwner
-) -> bool {
+) -> bool8 {
     a.machine_id == b.machine_id && a.instruction_id == b.instruction_id
 }
 
@@ -420,7 +420,7 @@ machine has_dup_owner_inner_iter(
     owners: @[InstructionOwner],
     target: InstructionOwner,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= owners.length
     terminates by owners.length - idx {
     transition (idx >= owners.length) {
@@ -437,13 +437,13 @@ machine has_dup_owner_inner_iter(
 machine has_dup_owner_iter(
     owners: @[InstructionOwner],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= owners.length
     terminates by owners.length - idx {
     transition (idx >= owners.length) {
         true -> false,
         false -> {
-            let dup: bool = has_dup_owner_inner_iter(owners, owners[idx], idx + 1u64);
+            let dup: bool8 = has_dup_owner_inner_iter(owners, owners[idx], idx + 1u64);
             transition (dup) {
                 true -> true,
                 false -> has_dup_owner_iter(owners, idx + 1u64)
@@ -504,7 +504,7 @@ machine find_owner_iter(
 }
 
 machine clear_bools_iter(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     len: u64,
     idx: u64
 )
@@ -521,10 +521,10 @@ machine clear_bools_iter(
 
 machine correlate_phys_iter(
     selected: @[InstructionOwner],
-    selected_sorted: bool,
+    selected_sorted: bool8,
     physical: @[InstructionOwner],
     idx: u64,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     matched_count: u64
 ) -> u32
     requires selected.length <= seen.length && idx <= physical.length && matched_count <= idx
@@ -560,14 +560,14 @@ machine correlate_phys_iter(
 machine owner_lt(
     left: InstructionOwner,
     right: InstructionOwner
-) -> bool {
+) -> bool8 {
     left.machine_id < right.machine_id || (left.machine_id == right.machine_id && left.instruction_id < right.instruction_id)
 }
 
 machine is_owners_strictly_ascending(
     owners: @[InstructionOwner],
     owner_index: u64
-) -> bool
+) -> bool8
     requires owners.length >= 1u64 && owner_index >= 1u64 && owner_index <= owners.length
     terminates by owners.length - owner_index {
     transition (owner_index < owners.length) {
@@ -585,7 +585,7 @@ machine owners_equal_iter(
     selected: @[InstructionOwner],
     physical: @[InstructionOwner],
     owner_index: u64
-) -> bool
+) -> bool8
     requires selected.length == physical.length && owner_index <= selected.length
     terminates by selected.length - owner_index {
     transition (owner_index < selected.length) {
@@ -602,16 +602,16 @@ machine owners_equal_iter(
 public machine correlate_native_instruction_sources(
     selected: @[InstructionOwner],
     physical: @[InstructionOwner],
-    seen_scratch: @mutable [bool]
+    seen_scratch: @mutable [bool8]
 ) -> u32 {
     transition (selected.length > seen_scratch.length) {
         true -> SEL_ERR_CAPACITY,
         false -> {
-            let selected_sorted: bool = match (selected.length <= 1u64) {
+            let selected_sorted: bool8 = match (selected.length <= 1u64) {
                 true -> true,
                 false -> is_owners_strictly_ascending(selected, 1u64)
             };
-            let dup: bool = match selected_sorted {
+            let dup: bool8 = match selected_sorted {
                 true -> false,
                 false -> has_dup_owner_iter(selected, 0u64)
             };
@@ -635,7 +635,7 @@ public machine correlate_native_instruction_sources(
 
 machine verify_blocks_term_iter(
     blocks: @[BlockTerminationCheckRecord],
-    is_installed_exec: bool,
+    is_installed_exec: bool8,
     idx: u64
 ) -> u32
     requires idx <=
@@ -653,7 +653,7 @@ machine verify_blocks_term_iter(
                         true -> INSTR_KIND_PRIVILEGED_CRASH,
                         false -> INSTR_KIND_CRASH
                     };
-                    let bad: bool = b.terminal_kind > INSTR_KIND_PRIVILEGED || (b.is_trap_terminator && b.terminal_kind != expected) || (!b.is_trap_terminator
+                    let bad: bool8 = b.terminal_kind > INSTR_KIND_PRIVILEGED || (b.is_trap_terminator && b.terminal_kind != expected) || (!b.is_trap_terminator
                         && b.terminal_kind == INSTR_KIND_PRIVILEGED_CRASH);
                     transition (bad) {
                         true -> SEL_ERR_TRAP_REALIZATION_DIFFERS,
@@ -666,17 +666,17 @@ machine verify_blocks_term_iter(
 }
 
 public machine verify_privileged_termination(
-    has_execution: bool,
+    has_execution: bool8,
     exec_psi: u64,
     exec_target: u32,
     exec_machine: u32,
-    has_bootstrap_assumption: bool,
+    has_bootstrap_assumption: bool8,
     selected_psi: u64,
     selected_target: u32,
     selected_entry: u32,
     blocks: @[BlockTerminationCheckRecord]
 ) -> u32 {
-    let domain_bad: bool = has_execution && (exec_psi != selected_psi || exec_target != selected_target || exec_machine != selected_entry || !has_bootstrap_assumption);
+    let domain_bad: bool8 = has_execution && (exec_psi != selected_psi || exec_target != selected_target || exec_machine != selected_entry || !has_bootstrap_assumption);
     transition (domain_bad) {
         true -> SEL_ERR_PRIVILEGED_DOMAIN_CHANGED,
         false -> verify_blocks_term_iter(blocks, has_execution, 0u64)
@@ -686,9 +686,9 @@ public machine verify_privileged_termination(
 // --- Fault classification ---
 
 public machine classify_fault_operation(
-    is_call: bool,
-    is_memory: bool,
-    is_privileged: bool
+    is_call: bool8,
+    is_memory: bool8,
+    is_privileged: bool8
 ) -> u8 {
     transition (is_call) {
         true -> FAULT_OP_CALL,
@@ -713,7 +713,7 @@ public data SelectedSpillExpressionOutcome [copy] {
     resolved_store_id: u64;
     operand_status: u64;
     operand_vreg: u64;
-    expressions_equivalent: bool;
+    expressions_equivalent: bool8;
 }
 
 // Wires `installation_admission_selected_control_and_spills` (`build_control_graph`,
@@ -778,7 +778,7 @@ public machine verify_selected_control_spill_and_expression_equivalence(
                                 expressions_equivalent: false
                             },
                         false -> {
-                            let eq: bool = |sel_exprs|::expr_eq(expr_arena, lhs_expr_id, rhs_expr_id, |sel_exprs|::MAX_EQ_DEPTH);
+                            let eq: bool8 = |sel_exprs|::expr_eq(expr_arena, lhs_expr_id, rhs_expr_id, |sel_exprs|::MAX_EQ_DEPTH);
                             let final_status: u32 = match eq {
                                 true -> SEL_OK,
                                 false -> SEL_ERR_TRAP_REALIZATION_DIFFERS

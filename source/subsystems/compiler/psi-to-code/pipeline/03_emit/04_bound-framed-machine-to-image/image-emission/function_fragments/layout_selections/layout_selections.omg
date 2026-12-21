@@ -41,7 +41,7 @@ public data PlacedImageAddressRow [copy] {
     instruction_id: u32;
     reference_kind: u32;
     reference_id: u32;
-    is_machine_descriptor: bool;
+    is_machine_descriptor: bool8;
 }
 
 public data ImageAddressOriginRow [copy] {
@@ -49,7 +49,7 @@ public data ImageAddressOriginRow [copy] {
     instruction_id: u32;
     reference_kind: u32;
     reference_id: u32;
-    has_contract: bool;
+    has_contract: bool8;
     contract_id: u32;
 }
 
@@ -74,11 +74,11 @@ public data DataRelocationRow [copy] {
 }
 
 public data DataNamespaceRow [copy] {
-    stage14_matches: bool;
-    has_code_descriptor_pool: bool;
-    has_native_code_layout_pool: bool;
+    stage14_matches: bool8;
+    has_code_descriptor_pool: bool8;
+    has_native_code_layout_pool: bool8;
     data_bytes_len: u64;
-    symbols_valid: bool;
+    symbols_valid: bool8;
     symbol_base: u32;
     data_offset: u64;
     relocation_start: u64;
@@ -86,26 +86,26 @@ public data DataNamespaceRow [copy] {
 }
 
 data PrefixResult [copy] {
-    ok: bool;
+    ok: bool8;
     prefix_bytes: u64;
 }
 
 data RelocationWalkState [copy] {
     status: u32;
     actual_index: u64;
-    relocations_match: bool;
+    relocations_match: bool8;
 }
 
 public machine image_address_is_indexed(
     reference_kind: u32
-) -> bool {
+) -> bool8 {
     reference_kind == REF_KIND_CODE_DESCRIPTOR || reference_kind == REF_KIND_NATIVE_CODE_LAYOUT
 }
 
 machine placed_address_eq(
     left: PlacedImageAddressRow,
     right: PlacedImageAddressRow
-) -> bool {
+) -> bool8 {
     left.machine_id == right.machine_id && left.instruction_id == right.instruction_id && left.reference_kind == right.reference_kind && left.reference_id == right.reference_id
         && left.is_machine_descriptor == right.is_machine_descriptor
 }
@@ -113,7 +113,7 @@ machine placed_address_eq(
 machine has_indexed_address_loop(
     addresses: @[PlacedImageAddressRow],
     address_index: u64
-) -> bool
+) -> bool8
     requires address_index <= addresses.length
     terminates by addresses.length - address_index {
     transition address_index < addresses.length {
@@ -129,14 +129,14 @@ machine has_indexed_address_loop(
 
 machine reference_kind_is_valid(
     reference_kind: u32
-) -> bool {
+) -> bool8 {
     reference_kind <= REF_KIND_NATIVE_CODE_LAYOUT
 }
 
 machine addresses_have_valid_reference_kinds_loop(
     addresses: @[PlacedImageAddressRow],
     address_index: u64
-) -> bool
+) -> bool8
     requires address_index <= addresses.length
     terminates by addresses.length - address_index {
     transition address_index < addresses.length {
@@ -153,7 +153,7 @@ machine addresses_have_valid_reference_kinds_loop(
 machine origins_have_valid_reference_kinds_loop(
     origins: @[ImageAddressOriginRow],
     origin_index: u64
-) -> bool
+) -> bool8
     requires origin_index <= origins.length
     terminates by origins.length - origin_index {
     transition origin_index < origins.length {
@@ -169,7 +169,7 @@ machine origins_have_valid_reference_kinds_loop(
 
 public machine prepare_current_image_selections(
     addresses: @[PlacedImageAddressRow],
-    origins_ok: bool
+    origins_ok: bool8
 ) -> u32 {
     match addresses_have_valid_reference_kinds_loop(addresses, 0u64) {
         false -> PREPARE_MISMATCH,
@@ -191,7 +191,7 @@ machine has_reference_kind_loop(
     addresses: @[PlacedImageAddressRow],
     target_kind: u32,
     address_index: u64
-) -> bool
+) -> bool8
     requires address_index <= addresses.length
     terminates by addresses.length - address_index {
     transition address_index < addresses.length {
@@ -211,7 +211,7 @@ machine filtered_addresses_match_loop(
     image_index: u64,
     pool_addresses: @[PlacedImageAddressRow],
     pool_index: u64
-) -> bool
+) -> bool8
     requires image_index <= image_addresses.length && pool_index <= pool_addresses.length
     terminates by image_addresses.length - image_index {
     transition image_index < image_addresses.length {
@@ -259,13 +259,13 @@ machine origin_key_exists_from_loop(
     origins: @[ImageAddressOriginRow],
     address: PlacedImageAddressRow,
     origin_index: u64
-) -> bool
+) -> bool8
     requires origin_index <= origins.length
     terminates by origins.length - origin_index {
     transition origin_index < origins.length {
         true -> {
             let origin: ImageAddressOriginRow = origins[origin_index];
-            let key_matches: bool = origin.machine_id == address.machine_id && origin.instruction_id == address.instruction_id && origin.reference_kind == address.reference_kind
+            let key_matches: bool8 = origin.machine_id == address.machine_id && origin.instruction_id == address.instruction_id && origin.reference_kind == address.reference_kind
                 && origin.reference_id == address.reference_id;
             match key_matches {
                 true -> true,
@@ -279,16 +279,16 @@ machine origin_key_exists_from_loop(
 machine require_image_selection_loop(
     origins: @[ImageAddressOriginRow],
     address: PlacedImageAddressRow,
-    expected_has_contract: bool,
+    expected_has_contract: bool8,
     expected_contract_id: u32,
     origin_index: u64
-) -> bool
+) -> bool8
     requires origin_index <= origins.length
     terminates by origins.length - origin_index {
     transition origin_index < origins.length {
         true -> {
             let origin: ImageAddressOriginRow = origins[origin_index];
-            let key_matches: bool = origin.machine_id == address.machine_id && origin.instruction_id == address.instruction_id && origin.reference_kind == address.reference_kind
+            let key_matches: bool8 = origin.machine_id == address.machine_id && origin.instruction_id == address.instruction_id && origin.reference_kind == address.reference_kind
                 && origin.reference_id == address.reference_id;
             match key_matches {
                 true ->
@@ -307,9 +307,9 @@ machine require_image_selection_loop(
 public machine require_image_selection(
     origins: @[ImageAddressOriginRow],
     address: PlacedImageAddressRow,
-    expected_has_contract: bool,
+    expected_has_contract: bool8,
     expected_contract_id: u32
-) -> bool {
+) -> bool8 {
     match reference_kind_is_valid(address.reference_kind) {
         false -> false,
         _ -> require_image_selection_loop(origins, address, expected_has_contract, expected_contract_id, 0u64)
@@ -361,33 +361,33 @@ machine verify_code_descriptor_pool_loop(
 
 public machine validate_code_descriptor_selections(
     catalogs_digest: u64,
-    has_code_descriptor_pool: bool,
+    has_code_descriptor_pool: bool8,
     pool_catalogs_digest: u64,
-    has_native_code_layout_pool: bool,
+    has_native_code_layout_pool: bool8,
     data_bytes_len: u64,
     image_addresses: @[PlacedImageAddressRow],
     pool_addresses: @[PlacedImageAddressRow],
     callable_descriptors: @[CallableDescriptorRow],
-    has_selections: bool,
+    has_selections: bool8,
     selection_origins: @[ImageAddressOriginRow]
 ) -> u32 {
-    let kinds_valid: bool = addresses_have_valid_reference_kinds_loop(image_addresses, 0u64) && addresses_have_valid_reference_kinds_loop(pool_addresses, 0u64)
+    let kinds_valid: bool8 = addresses_have_valid_reference_kinds_loop(image_addresses, 0u64) && addresses_have_valid_reference_kinds_loop(pool_addresses, 0u64)
         && origins_have_valid_reference_kinds_loop(selection_origins, 0u64);
     match kinds_valid {
         false -> STATUS_DESCRIPTOR_INPUT_MISMATCH,
         _ -> {
             match has_code_descriptor_pool {
                 false -> {
-                    let orphan_data: bool = data_bytes_len > 0u64 && !has_native_code_layout_pool;
-                    let orphan_address: bool = has_reference_kind_loop(image_addresses, REF_KIND_CODE_DESCRIPTOR, 0u64);
+                    let orphan_data: bool8 = data_bytes_len > 0u64 && !has_native_code_layout_pool;
+                    let orphan_address: bool8 = has_reference_kind_loop(image_addresses, REF_KIND_CODE_DESCRIPTOR, 0u64);
                     match orphan_data || orphan_address {
                         true -> STATUS_MISSING_DESCRIPTOR_OWNER,
                         _ -> STATUS_OK
                     }
                 },
                 _ -> {
-                    let catalogs_match: bool = pool_catalogs_digest == catalogs_digest;
-                    let addresses_match: bool = filtered_addresses_match_loop(image_addresses, REF_KIND_CODE_DESCRIPTOR, 0u64, pool_addresses, 0u64);
+                    let catalogs_match: bool8 = pool_catalogs_digest == catalogs_digest;
+                    let addresses_match: bool8 = filtered_addresses_match_loop(image_addresses, REF_KIND_CODE_DESCRIPTOR, 0u64, pool_addresses, 0u64);
                     match catalogs_match && addresses_match {
                         false -> STATUS_DESCRIPTOR_INPUT_MISMATCH,
                         _ -> {
@@ -428,7 +428,7 @@ machine descriptor_prefix_bytes_loop(
 }
 
 machine descriptor_prefix_bytes(
-    has_code_descriptor_pool: bool,
+    has_code_descriptor_pool: bool8,
     descriptors: @[CodeDescriptorSpan]
 ) -> PrefixResult {
     match has_code_descriptor_pool && descriptors.length > 0u64 {
@@ -456,17 +456,17 @@ machine verify_native_layout_pool_loop(
 }
 
 public machine validate_native_code_layout_selections(
-    has_code_descriptor_pool: bool,
+    has_code_descriptor_pool: bool8,
     descriptors: @[CodeDescriptorSpan],
-    has_native_code_layout_pool: bool,
+    has_native_code_layout_pool: bool8,
     pool_data_start: u64,
     data_bytes_len: u64,
     image_addresses: @[PlacedImageAddressRow],
     pool_addresses: @[PlacedImageAddressRow],
-    has_selections: bool,
+    has_selections: bool8,
     selection_origins: @[ImageAddressOriginRow]
 ) -> u32 {
-    let kinds_valid: bool = addresses_have_valid_reference_kinds_loop(image_addresses, 0u64) && addresses_have_valid_reference_kinds_loop(pool_addresses, 0u64)
+    let kinds_valid: bool8 = addresses_have_valid_reference_kinds_loop(image_addresses, 0u64) && addresses_have_valid_reference_kinds_loop(pool_addresses, 0u64)
         && origins_have_valid_reference_kinds_loop(selection_origins, 0u64);
     match kinds_valid {
         false -> STATUS_LAYOUT_SELECTION_MISMATCH,
@@ -477,14 +477,14 @@ public machine validate_native_code_layout_selections(
                 _ -> {
                     match has_native_code_layout_pool {
                         false -> {
-                            let orphan_address: bool = has_reference_kind_loop(image_addresses, REF_KIND_NATIVE_CODE_LAYOUT, 0u64);
+                            let orphan_address: bool8 = has_reference_kind_loop(image_addresses, REF_KIND_NATIVE_CODE_LAYOUT, 0u64);
                             match orphan_address || data_bytes_len != prefix.prefix_bytes {
                                 true -> STATUS_MISSING_LAYOUT_OWNER,
                                 _ -> STATUS_OK
                             }
                         },
                         _ -> {
-                            let addresses_match: bool = filtered_addresses_match_loop(image_addresses, REF_KIND_NATIVE_CODE_LAYOUT, 0u64, pool_addresses, 0u64);
+                            let addresses_match: bool8 = filtered_addresses_match_loop(image_addresses, REF_KIND_NATIVE_CODE_LAYOUT, 0u64, pool_addresses, 0u64);
                             match addresses_match && pool_data_start == prefix.prefix_bytes {
                                 false -> STATUS_LAYOUT_SELECTION_MISMATCH,
                                 _ -> {
@@ -509,14 +509,14 @@ public machine validate_native_code_layout_selections(
 
 machine section_kind_is_valid(
     section_kind: u32
-) -> bool {
+) -> bool8 {
     section_kind == SECTION_TEXT || section_kind == SECTION_DATA
 }
 
 machine all_relocations_have_valid_section_kind_loop(
     relocations: @[DataRelocationRow],
     relocation_index: u64
-) -> bool
+) -> bool8
     requires relocation_index <= relocations.length
     terminates by relocations.length - relocation_index {
     transition relocation_index < relocations.length {
@@ -555,7 +555,7 @@ machine walk_namespace_relocations_loop(
     issued_index: u64,
     issued_end: u64,
     actual_index: u64,
-    relocations_match: bool
+    relocations_match: bool8
 ) -> RelocationWalkState
     requires issued_index <= issued_end && issued_end <= issued_relocations.length && actual_index <= actual_relocations.length
     ensures result.actual_index <= actual_relocations.length
@@ -582,9 +582,9 @@ machine walk_namespace_relocations_loop(
                                 relocations_match
                             ),
                         _ -> {
-                            let symbol_ok: bool = record.symbol_handle <= MAX_U32 - namespace_row.symbol_base;
-                            let origin_ok: bool = record.origin_symbol_handle <= MAX_U32 - namespace_row.symbol_base;
-                            let offset_ok: bool = record.offset <= MAX_U64 - namespace_row.data_offset;
+                            let symbol_ok: bool8 = record.symbol_handle <= MAX_U32 - namespace_row.symbol_base;
+                            let origin_ok: bool8 = record.origin_symbol_handle <= MAX_U32 - namespace_row.symbol_base;
+                            let offset_ok: bool8 = record.offset <= MAX_U64 - namespace_row.data_offset;
                             match symbol_ok && origin_ok && offset_ok {
                                 false -> RelocationWalkState {
                                         status: STATUS_OVERFLOW,
@@ -621,7 +621,7 @@ machine walk_namespace_relocations_loop(
                                                     ),
                                                 _ -> {
                                                     let actual: DataRelocationRow = actual_relocations[matched_index];
-                                                    let row_matches: bool = actual.origin_symbol_handle == expected_origin && actual.section_kind == SECTION_DATA
+                                                    let row_matches: bool8 = actual.origin_symbol_handle == expected_origin && actual.section_kind == SECTION_DATA
                                                         && actual.offset == expected_offset && actual.byte_width == record.byte_width && actual.symbol_handle == expected_symbol
                                                         && actual.addend == record.addend && actual.relocation_kind == record.relocation_kind;
                                                     walk_namespace_relocations_loop(
@@ -658,7 +658,7 @@ machine walk_namespaces_loop(
     actual_relocations: @[DataRelocationRow],
     namespace_index: u64,
     actual_index: u64,
-    relocations_match: bool
+    relocations_match: bool8
 ) -> RelocationWalkState
     requires namespace_index <= namespaces.length && actual_index <= actual_relocations.length
     ensures result.actual_index <= actual_relocations.length
@@ -673,7 +673,7 @@ machine walk_namespaces_loop(
                         relocations_match: false
                     },
                 _ -> {
-                    let neither_owner: bool = !namespace_row.has_code_descriptor_pool && !namespace_row.has_native_code_layout_pool;
+                    let neither_owner: bool8 = !namespace_row.has_code_descriptor_pool && !namespace_row.has_native_code_layout_pool;
                     match neither_owner {
                         true -> {
                             match namespace_row.data_bytes_len > 0u64 || namespace_row.relocation_count > 0u64 {
@@ -701,7 +701,7 @@ machine walk_namespaces_loop(
                                         relocations_match: false
                                     },
                                 _ -> {
-                                    let range_in_bounds: bool = namespace_row.relocation_start <= issued_relocations.length && namespace_row.relocation_count <= issued_relocations.length - namespace_row.relocation_start;
+                                    let range_in_bounds: bool8 = namespace_row.relocation_start <= issued_relocations.length && namespace_row.relocation_count <= issued_relocations.length - namespace_row.relocation_start;
                                     match range_in_bounds {
                                         false -> RelocationWalkState {
                                                 status: STATUS_OVERFLOW,

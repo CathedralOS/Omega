@@ -19,7 +19,7 @@ public machine run_alpha_frame_test<const Test: AlphaFrameTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     match ok {
@@ -265,7 +265,7 @@ public machine test_saturating_branches_target_the_final_store()
 // Executes emitted Alpha scalar and memory opcodes (`bootstrap/alpha/SEMANTICS.md`)
 // from byte 0 until `HALT`, returning `(halted_ok, regs[target_reg])`.
 data AlphaRunOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -310,7 +310,7 @@ machine eval_alpha_tape(
     machine signed_lt(
         a: u64,
         b: u64
-    ) -> bool {
+    ) -> bool8 {
         let sign: u64 = 9223372036854775808u64;
         (a ^ sign) < (b ^ sign)
     }
@@ -318,15 +318,15 @@ machine eval_alpha_tape(
     machine signed_div_mod(
         a: u64,
         b: u64,
-        want_mod: bool
+        want_mod: bool8
     ) -> AlphaRunOutcome {
         let sign: u64 = 9223372036854775808u64;
         let all_ones: u64 = 18446744073709551615u64;
         match b == 0u64 || (a == sign && b == all_ones) {
             true -> AlphaRunOutcome { ok: false, value: 0u64 },
             false -> {
-                let a_neg: bool = (a & sign) != 0u64;
-                let b_neg: bool = (b & sign) != 0u64;
+                let a_neg: bool8 = (a & sign) != 0u64;
+                let b_neg: bool8 = (b & sign) != 0u64;
                 let ua: u64 = match a_neg {
                     true -> 0u64 -% a,
                     false -> a
@@ -339,7 +339,7 @@ machine eval_alpha_tape(
                     true -> ua % ub,
                     false -> ua / ub
                 };
-                let neg_res: bool = match want_mod {
+                let neg_res: bool8 = match want_mod {
                     true -> a_neg,
                     false -> a_neg != b_neg
                 };
@@ -525,7 +525,7 @@ machine eval_alpha_tape(
                                 match c < r.length {
                                     false -> AlphaRunOutcome { ok: false, value: 0u64 },
                                     true -> {
-                                        let take: bool = match op == |tape|::JZ {
+                                        let take: bool8 = match op == |tape|::JZ {
                                             true -> r[c] == 0u64,
                                             false -> r[c] != 0u64
                                         };
@@ -547,7 +547,7 @@ machine eval_alpha_tape(
                                 match a_idx < r.length && b_idx < r.length {
                                     false -> AlphaRunOutcome { ok: false, value: 0u64 },
                                     true -> {
-                                        let take: bool = match op == |tape|::JLT {
+                                        let take: bool8 = match op == |tape|::JLT {
                                             true -> signed_lt(r[a_idx], r[b_idx]),
                                             false -> r[a_idx] == r[b_idx]
                                         };
@@ -2499,7 +2499,7 @@ public machine test_indirect_dispatch_stub_routes_and_traps_on_alpha_vm()
         out: @mutable [u8],
         callee_addrs: @mutable [u64],
         stub_addr: @mutable u64,
-        writing: bool
+        writing: bool8
     ) -> u64
         requires callee_addrs.length == 5u64
         crashes? Trap {
@@ -2549,7 +2549,7 @@ public machine test_indirect_dispatch_stub_routes_and_traps_on_alpha_vm()
         buf: @[u8],
         len: u64,
         target_id: u64,
-        expect_ok: bool,
+        expect_ok: bool8,
         expected: u64
     )
         crashes? Trap {
@@ -3156,7 +3156,7 @@ public machine test_zero_words_copy_ptr_bytes_and_encoded_scalars_execute_on_alp
     machine check_encoded_scalar(
         code_buf: @mutable [u8],
         width_bytes: u8,
-        signed: bool,
+        signed: bool8,
         in_val: u64,
         want_val: u64
     )
@@ -3550,7 +3550,7 @@ public machine test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm()
     machine check_tagged_case_dispatch(
         code_buf: @mutable [u8],
         stored_tag: u64,
-        expect_trap: bool,
+        expect_trap: bool8,
         expected_value: u64
     )
         crashes? Trap {
@@ -3611,8 +3611,8 @@ public machine test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm()
     machine check_sentinel_case_dispatch(
         code_buf: @mutable [u8],
         stored_word: u64,
-        only_zero_arm: bool,
-        expect_trap: bool,
+        only_zero_arm: bool8,
+        expect_trap: bool8,
         expected_value: u64
     )
         crashes? Trap {
@@ -3640,7 +3640,7 @@ public machine test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm()
             tape_state: @mutable |tape|::Tape,
             out: @mutable [u8],
             word_val: u64,
-            zero_arm_only: bool,
+            zero_arm_only: bool8,
             offsets: @mutable [u64]
         )
             requires offsets.length >= 2u64
@@ -3682,7 +3682,7 @@ public machine test_packed_bytes_case_dispatch_paths_and_views_on_alpha_vm()
         code_buf: @mutable [u8],
         sub_start: u64,
         sub_end: u64,
-        expect_trap: bool,
+        expect_trap: bool8,
         expected_result: u64
     )
         crashes? Trap {
@@ -5084,7 +5084,7 @@ public machine test_ieee_float_predicates_negate_minmax_and_scalar_classify_on_a
     machine check_mm_one(
         code_buf: @mutable [u8],
         format: u8,
-        is_max: bool,
+        is_max: bool8,
         a: u64,
         b: u64,
         expected: u64
@@ -5262,7 +5262,7 @@ public machine test_ieee_float_conversions_and_truncation_on_alpha_vm()
     machine check_from_int_one(
         code_buf: @mutable [u8],
         format: u8,
-        is_signed: bool,
+        is_signed: bool8,
         int_bits: u8,
         val: u64,
         expected: u64
@@ -5342,7 +5342,7 @@ public machine test_ieee_float_conversions_and_truncation_on_alpha_vm()
     machine check_trunc_ok(
         code_buf: @mutable [u8],
         format: u8,
-        is_signed: bool,
+        is_signed: bool8,
         int_bits: u8,
         domain: u8,
         bits: u64,
@@ -5367,7 +5367,7 @@ public machine test_ieee_float_conversions_and_truncation_on_alpha_vm()
     machine check_trunc_traps(
         code_buf: @mutable [u8],
         format: u8,
-        is_signed: bool,
+        is_signed: bool8,
         int_bits: u8,
         domain: u8,
         bits: u64
@@ -5496,7 +5496,7 @@ public machine test_ieee_float_add_and_subtract_on_alpha_vm()
     machine check_one(
         code_buf: @mutable [u8],
         format: u8,
-        subtract: bool,
+        subtract: bool8,
         a: u64,
         b: u64,
         expected: u64
@@ -5905,7 +5905,7 @@ public machine test_ieee_float_directed_binary_and_sqrt_on_alpha_vm()
     machine check_add(
         code_buf: @mutable [u8],
         format: u8,
-        subtract: bool,
+        subtract: bool8,
         rounding: u8,
         a: u64,
         b: u64,
@@ -6343,7 +6343,7 @@ public machine test_projected_cases_initializers_and_byte_operands()
     machine check_projected_dispatch(
         code_buf: @mutable [u8],
         idx: u64,
-        expect_trap: bool,
+        expect_trap: bool8,
         expected: u64
     )
         crashes? Trap {
@@ -6460,7 +6460,7 @@ public machine test_projected_cases_initializers_and_byte_operands()
 
     machine check_projected_byte_operands(
         code_buf: @mutable [u8],
-        mismatch_first_byte: bool,
+        mismatch_first_byte: bool8,
         expected: u64
     )
         crashes? Trap {
@@ -6675,7 +6675,7 @@ public machine test_accessor_scalar_and_structural_access()
 
     machine check_structural_accessor(
         code_buf: @mutable [u8],
-        read_taken: bool,
+        read_taken: bool8,
         expected: u64
     )
         crashes? Trap {
@@ -6764,8 +6764,8 @@ public machine test_accessor_scalar_and_structural_access()
 // Maps frame stack `[FRAME_STACK_ORIGIN - 256, FRAME_STACK_ORIGIN + 512)` to
 // `frame_mem[0..768]` and heap `[HEAP_ORIGIN, HEAP_ORIGIN + 256)` to `heap_mem[0..256]`.
 data AlphaFullRunOutcome [copy] {
-    halted: bool;
-    trapped: bool;
+    halted: bool8;
+    trapped: bool8;
     exit_code: u64;
     stdout_len: u64;
     stdout: [u8; 32];
@@ -6838,7 +6838,7 @@ machine eval_alpha_with_heap(
         hmem: @[u8],
         addr: u64,
         out_val: @mutable u64
-    ) -> bool
+    ) -> bool8
         requires code_len <= code_buf.length {
         let frame_base: u64 = |tape|::FRAME_STACK_ORIGIN - 256u64;
         transition {
@@ -6863,7 +6863,7 @@ machine eval_alpha_with_heap(
         hmem: @mutable [u8],
         addr: u64,
         val: u8
-    ) -> bool {
+    ) -> bool8 {
         let frame_base: u64 = |tape|::FRAME_STACK_ORIGIN - 256u64;
         transition {
             addr >= frame_base && addr - frame_base < fmem.length -> {
@@ -6883,7 +6883,7 @@ machine eval_alpha_with_heap(
         hmem: @[u8],
         addr: u64,
         out_val: @mutable u64
-    ) -> bool {
+    ) -> bool8 {
         let frame_base: u64 = |tape|::FRAME_STACK_ORIGIN - 256u64;
         transition {
             addr >= frame_base && fmem.length >= 8u64 && addr - frame_base <= fmem.length - 8u64 -> {
@@ -6903,7 +6903,7 @@ machine eval_alpha_with_heap(
         hmem: @mutable [u8],
         addr: u64,
         val: u64
-    ) -> bool {
+    ) -> bool8 {
         let frame_base: u64 = |tape|::FRAME_STACK_ORIGIN - 256u64;
         transition {
             addr >= frame_base && fmem.length >= 8u64 && addr - frame_base <= fmem.length - 8u64 -> {
@@ -7050,8 +7050,8 @@ machine eval_alpha_with_heap(
                                                 },
                                             false -> {
                                                 let sign_bit: u64 = 9223372036854775808u64;
-                                                let lhs_neg: bool = (lhs & sign_bit) != 0u64;
-                                                let rhs_neg: bool = (rhs & sign_bit) != 0u64;
+                                                let lhs_neg: bool8 = (lhs & sign_bit) != 0u64;
+                                                let rhs_neg: bool8 = (rhs & sign_bit) != 0u64;
                                                 let abs_lhs: u64 = match lhs_neg {
                                                     true -> 0u64 -% lhs,
                                                     false -> lhs
@@ -7093,7 +7093,7 @@ machine eval_alpha_with_heap(
                                 let d: u64 = buf[pc + 1u64] as u64;
                                 let s: u64 = buf[pc + 2u64] as u64;
                                 mutable tmp: u64 = 0u64;
-                                let mem_ok: bool = match {
+                                let mem_ok: bool8 = match {
                                     op == |tape|::LOADB -> load_byte_addr(buf, limit, @fmem[..], @hmem[..], r[s], @mutable tmp),
                                     op == |tape|::STOREB -> store_byte_addr(fmem, hmem, r[d], (r[s] & 255u64) as u8),
                                     op == |tape|::LOAD -> load_word_addr(@fmem[..], @hmem[..], r[s], @mutable tmp),
@@ -7181,7 +7181,7 @@ machine eval_alpha_with_heap(
                                 },
                             true -> {
                                 let c: u64 = buf[pc + 1u64] as u64;
-                                let take: bool = match op == |tape|::JZ {
+                                let take: bool8 = match op == |tape|::JZ {
                                     true -> r[c] == 0u64,
                                     false -> r[c] != 0u64
                                 };
@@ -7204,7 +7204,7 @@ machine eval_alpha_with_heap(
                                 let a: u64 = buf[pc + 1u64] as u64;
                                 let b: u64 = buf[pc + 2u64] as u64;
                                 let sign: u64 = 9223372036854775808u64;
-                                let take: bool = match op == |tape|::JLT {
+                                let take: bool8 = match op == |tape|::JLT {
                                     true -> (r[a] ^ sign) < (r[b] ^ sign),
                                     false -> r[a] == r[b]
                                 };
@@ -8465,7 +8465,7 @@ public machine test_alpha_relocatable_forward_call_patching()
 
                     // Positive link: patch all 3 cross-package calls, stamp entry stub at offset 0, and run on Alpha VM.
                     require_true(|encoding|::patch_package_calls(@mutable linked_tape[..total_len], 0u64, @all_patches[..total_patches], @all_syms[..]));
-                    let stub_ok: bool = match |encoding|::encode_entry_stub(all_syms[0u64].address, @mutable linked_tape[0..31]) {
+                    let stub_ok: bool8 = match |encoding|::encode_entry_stub(all_syms[0u64].address, @mutable linked_tape[0..31]) {
                         |encoding|::Outcome::Ready { length } -> length == 31u64,
                         _ -> false
                     };

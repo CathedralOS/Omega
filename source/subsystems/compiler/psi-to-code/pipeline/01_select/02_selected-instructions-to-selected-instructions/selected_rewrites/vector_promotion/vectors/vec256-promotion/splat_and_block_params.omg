@@ -23,13 +23,13 @@ public const COPY_REASON_CROSS_BLOCK_NON_PARAM: u8 = 5u8;
 public const COPY_REASON_UNSUPPORTED_ORIGIN: u8 = 6u8;
 
 public data SlotSplatRun [copy] {
-    active: bool;
+    active: bool8;
     slot_id: u32;
     base_offset: u32;
     lane_bytes: u8;
-    has_value_register: bool;
+    has_value_register: bool8;
     value_register: u32;
-    has_constant_lane: bool;
+    has_constant_lane: bool8;
     constant_lane: u64;
     written_mask: u32;
 }
@@ -46,17 +46,17 @@ public data SplatStoreOutcome [copy] {
 public data IncomingEdgeSpec [copy] {
     predecessor_block: u32;
     successor_block: u32;
-    has_psi_edge: bool;
-    is_case_dispatch_continuation: bool;
-    structural_ok: bool;
+    has_psi_edge: bool8;
+    is_case_dispatch_continuation: bool8;
+    structural_ok: bool8;
     binding_count: u32;
 }
 
 public data BlockParamEligibility [copy] {
-    is_reachable: bool;
-    in_call_cycle: bool;
-    is_source_origin: bool;
-    has_existing_param_at_or_above_base: bool;
+    is_reachable: bool8;
+    in_call_cycle: bool8;
+    is_source_origin: bool8;
+    has_existing_param_at_or_above_base: bool8;
     written_on_entry_chunk_mask: u64;
 }
 
@@ -67,15 +67,15 @@ public data PlannedWideParameter [copy] {
 }
 
 public data EdgeArgumentCheck [copy] {
-    duplicate_other_chunk: bool;
-    is_same_slot_parameter: bool;
-    is_parameter_owner_mismatch: bool;
-    defined_in_block: bool;
+    duplicate_other_chunk: bool8;
+    is_same_slot_parameter: bool8;
+    is_parameter_owner_mismatch: bool8;
+    defined_in_block: bool8;
     definition_instruction_index: u32;
-    is_early_clobber: bool;
-    has_matching_block_parameter: bool;
+    is_early_clobber: bool8;
+    has_matching_block_parameter: bool8;
     matching_parameter_last_use: u32;
-    has_supported_type_and_origin: bool;
+    has_supported_type_and_origin: bool8;
 }
 
 machine saturating_add_u32(
@@ -218,8 +218,8 @@ machine find_matching_splat_run(
     total_offset: u32,
     lane_bytes: u8,
     value_register: u32,
-    is_zero: bool,
-    has_constant_lane: bool,
+    is_zero: bool8,
+    has_constant_lane: bool8,
     constant_lane: u64,
     run_index: u64
 ) -> u64
@@ -230,9 +230,9 @@ machine find_matching_splat_run(
         true -> {
             let run: SlotSplatRun = runs[run_index];
             let lane_bytes_u32: u32 = lane_bytes as u32;
-            let offset_ok: bool = run.active && run.slot_id == slot_id && run.lane_bytes == lane_bytes && lane_bytes_u32 > 0u32 && total_offset >= run.base_offset
+            let offset_ok: bool8 = run.active && run.slot_id == slot_id && run.lane_bytes == lane_bytes && lane_bytes_u32 > 0u32 && total_offset >= run.base_offset
                 && (total_offset - run.base_offset) < 32u32 && ((total_offset - run.base_offset) % lane_bytes_u32) == 0u32;
-            let value_ok: bool = match is_zero {
+            let value_ok: bool8 = match is_zero {
                 true -> !run.has_value_register,
                 false ->
                     (run.has_value_register && run.value_register == value_register) || (has_constant_lane && run.has_constant_lane && run.constant_lane == constant_lane)
@@ -335,19 +335,19 @@ machine invalidate_slot_splat_runs(
 // 1:1 port of Rust `record_splat_store` in `vec256_promotion.rs`.
 public machine record_splat_store(
     runs: @mutable [SlotSplatRun],
-    use_zmm: bool,
-    materialize_zero_available: bool,
+    use_zmm: bool8,
+    materialize_zero_available: bool8,
     slot_id: u32,
     slot_size_bytes: u32,
     total_offset: u32,
     lane_bytes: u8,
     value_register: u32,
-    is_multi_def_value: bool,
-    has_constant_value: bool,
+    is_multi_def_value: bool8,
+    has_constant_value: bool8,
     constant_value: u64
 ) -> SplatStoreOutcome {
     let lane_bytes_u32: u32 = lane_bytes as u32;
-    let valid_lane: bool = lane_bytes == 1u8 || lane_bytes == 2u8 || lane_bytes == 4u8 || lane_bytes == 8u8;
+    let valid_lane: bool8 = lane_bytes == 1u8 || lane_bytes == 2u8 || lane_bytes == 4u8 || lane_bytes == 8u8;
     let vector_bytes: u32 = match use_zmm {
         true -> 64u32,
         false -> 32u32
@@ -376,7 +376,7 @@ public machine record_splat_store(
                 true -> constant_value & splat_lane_mask(lane_bytes),
                 false -> 0u64
             };
-            let is_zero: bool = has_constant_value && constant_lane == 0u64;
+            let is_zero: bool8 = has_constant_value && constant_lane == 0u64;
             let matched_index: u64 = find_matching_splat_run(
                 runs,
                 slot_id,
@@ -402,8 +402,8 @@ public machine record_splat_store(
                         true -> {
                             runs[matched_index] = empty_splat_run();
                             invalidate_overlapping_splat_runs(runs, slot_id, base_offset, 32u32, 32u32, 0u64);
-                            let can_emit_zero: bool = is_zero && materialize_zero_available;
-                            let can_emit_broadcast: bool = !can_emit_zero && !is_multi_def_value && value_register != |base|::NO_VREG;
+                            let can_emit_zero: bool8 = is_zero && materialize_zero_available;
+                            let can_emit_broadcast: bool8 = !can_emit_zero && !is_multi_def_value && value_register != |base|::NO_VREG;
                             match can_emit_zero {
                                 true ->
                                     SplatStoreOutcome {
@@ -462,7 +462,7 @@ public machine record_splat_store(
                 },
                 false -> {
                     invalidate_overlapping_splat_runs(runs, slot_id, total_offset, lane_bytes_u32, 32u32, 0u64);
-                    let fits_slot: bool = total_offset <= slot_size_bytes && (slot_size_bytes - total_offset) >= 32u32;
+                    let fits_slot: bool8 = total_offset <= slot_size_bytes && (slot_size_bytes - total_offset) >= 32u32;
                     match fits_slot && (is_zero || !is_multi_def_value) {
                         true -> {
                             let run_capacity: u64 = runs.length;
@@ -587,8 +587,8 @@ public machine compute_predecessor_inheritance(
 }
 
 data EdgeConsistencyResult [copy] {
-    all_edges_ok: bool;
-    has_base_length: bool;
+    all_edges_ok: bool8;
+    has_base_length: bool8;
     base_binding_length: u32;
 }
 
@@ -597,7 +597,7 @@ machine verify_block_incoming_edges(
     edges: @[IncomingEdgeSpec],
     target_block: u32,
     edge_index: u64,
-    has_base_length: bool,
+    has_base_length: bool8,
     base_binding_length: u32
 ) -> EdgeConsistencyResult
     requires edge_index <= edges.length
@@ -614,12 +614,12 @@ machine verify_block_incoming_edges(
                 true -> verify_block_incoming_edges(blocks, edges, target_block, edge_index + 1u64, has_base_length, base_binding_length),
                 false -> {
                     let pred_u64: u64 = edge.predecessor_block as u64;
-                    let pred_reachable: bool = match pred_u64 < blocks.length {
+                    let pred_reachable: bool8 = match pred_u64 < blocks.length {
                         true -> blocks[pred_u64].is_reachable,
                         false -> false
                     };
-                    let edge_valid: bool = pred_reachable && edge.has_psi_edge && !edge.is_case_dispatch_continuation && edge.structural_ok;
-                    let length_matches: bool = !has_base_length || base_binding_length == edge.binding_count;
+                    let edge_valid: bool8 = pred_reachable && edge.has_psi_edge && !edge.is_case_dispatch_continuation && edge.structural_ok;
+                    let length_matches: bool8 = !has_base_length || base_binding_length == edge.binding_count;
                     match edge_valid && length_matches {
                         true -> verify_block_incoming_edges(blocks, edges, target_block, edge_index + 1u64, true, edge.binding_count),
                         false -> EdgeConsistencyResult {
@@ -656,7 +656,7 @@ machine append_block_parameters_for_chunks(
                 true -> out_cursor,
                 false -> {
                     let chunk_bit: u64 = bit_u64_chunk(chunk_index);
-                    let eligible_chunk: bool = chunk_index < 64u32 && (live_in_mask & chunk_bit) != 0u64 && (written_on_entry_mask & chunk_bit) == 0u64;
+                    let eligible_chunk: bool8 = chunk_index < 64u32 && (live_in_mask & chunk_bit) != 0u64 && (written_on_entry_mask & chunk_bit) == 0u64;
                     match eligible_chunk {
                         true -> {
                             planned_out[out_cursor] = PlannedWideParameter {
@@ -715,11 +715,11 @@ machine plan_wide_block_parameters_step(
         false -> out_cursor,
         true -> {
             let block_info: BlockParamEligibility = blocks[block_index];
-            let inherits: bool = match block_index < inherits_from_predecessor.length {
+            let inherits: bool8 = match block_index < inherits_from_predecessor.length {
                 true -> inherits_from_predecessor[block_index] != NO_BLOCK,
                 false -> true
             };
-            let block_fits_u32: bool = block_index <= 4294967295u64;
+            let block_fits_u32: bool8 = block_index <= 4294967295u64;
             let block_u32: u32 = match block_fits_u32 {
                 true -> block_index as u32,
                 false -> NO_BLOCK
@@ -788,10 +788,10 @@ machine successor_needs_chunk_flush(
     chunk_live_in_masks: @[u64],
     successor_param_chunk_masks: @[u64],
     current_block: u32,
-    has_chunk_index: bool,
+    has_chunk_index: bool8,
     chunk_bit: u64,
     successor_position: u64
-) -> bool
+) -> bool8
     requires successor_position <= successor_blocks.length
     terminates by successor_blocks.length - successor_position {
     transition (successor_position < successor_blocks.length) {
@@ -799,11 +799,11 @@ machine successor_needs_chunk_flush(
         true -> {
             let succ_block: u32 = successor_blocks[successor_position];
             let succ_u64: u64 = succ_block as u64;
-            let inherits_from_current: bool = match succ_u64 < inherits_from_predecessor.length {
+            let inherits_from_current: bool8 = match succ_u64 < inherits_from_predecessor.length {
                 true -> inherits_from_predecessor[succ_u64] == current_block,
                 false -> false
             };
-            let needs_here: bool = match inherits_from_current {
+            let needs_here: bool8 = match inherits_from_current {
                 true -> false,
                 false -> {
                     match has_chunk_index && chunk_bit != 0u64 {
@@ -840,15 +840,15 @@ machine successor_needs_chunk_flush(
 
 // 1:1 port of Rust pending-chunk exit flush check at block terminators.
 public machine chunk_needs_exit_flush(
-    read_on_structural_edge: bool,
-    has_chunk_index: bool,
+    read_on_structural_edge: bool8,
+    has_chunk_index: bool8,
     chunk_index: u32,
     current_block: u32,
     successor_blocks: @[u32],
     inherits_from_predecessor: @[u32],
     chunk_live_in_masks: @[u64],
     successor_param_chunk_masks: @[u64]
-) -> bool {
+) -> bool8 {
     match read_on_structural_edge {
         true -> true,
         false ->
@@ -881,7 +881,7 @@ public machine classify_edge_argument_copy(
                             match check.is_early_clobber {
                                 true -> COPY_REASON_EARLY_CLOBBER,
                                 false -> {
-                                    let interferes: bool = check.has_matching_block_parameter && check.matching_parameter_last_use != NO_INSTRUCTION
+                                    let interferes: bool8 = check.has_matching_block_parameter && check.matching_parameter_last_use != NO_INSTRUCTION
                                         && check.matching_parameter_last_use > check.definition_instruction_index;
                                     match interferes {
                                         true -> COPY_REASON_INTERFERES_WITH_PARAMETER,
@@ -917,12 +917,12 @@ public machine classify_edge_argument_copy(
 // returns true iff no block can receive wide block parameters (or no local slot
 // pointers exist), allowing `compute_wide_chunk_liveness` to be bypassed cleanly.
 public machine can_skip_wide_chunk_liveness(
-    has_local_slot_pointers: bool,
+    has_local_slot_pointers: bool8,
     blocks: @[BlockParamEligibility],
     inherits_from_predecessor: @[u32],
     incoming_edge_counts: @[u32],
     entry_block: u32
-) -> bool {
+) -> bool8 {
     match !has_local_slot_pointers {
         true -> true,
         false -> !has_any_parameter_candidate(blocks, inherits_from_predecessor, incoming_edge_counts, entry_block, 0u64)
@@ -934,7 +934,7 @@ public machine can_skip_wide_chunk_liveness(
         incoming_edge_counts: @[u32],
         entry_block: u32,
         block_index: u64
-    ) -> bool
+    ) -> bool8
         requires block_index <=
         blocks.length
         terminates by
@@ -943,7 +943,7 @@ public machine can_skip_wide_chunk_liveness(
             false -> false,
             true -> {
                 let info: BlockParamEligibility = blocks[block_index];
-                let inherits: bool = match block_index < inherits_from_predecessor.length {
+                let inherits: bool8 = match block_index < inherits_from_predecessor.length {
                     true -> inherits_from_predecessor[block_index] != NO_BLOCK,
                     false -> false
                 };
@@ -951,7 +951,7 @@ public machine can_skip_wide_chunk_liveness(
                     true -> incoming_edge_counts[block_index],
                     false -> 1u32
                 };
-                let is_candidate: bool = info.is_reachable && block_index != (entry_block as u64) && !inherits && incoming_count > 0u32 && !info.in_call_cycle
+                let is_candidate: bool8 = info.is_reachable && block_index != (entry_block as u64) && !inherits && incoming_count > 0u32 && !info.in_call_cycle
                     && info.is_source_origin;
                 match is_candidate {
                     true -> true,
@@ -973,7 +973,7 @@ public machine has_sparse_block_slot(
     entries: @[SparseBlockSlotEntry],
     target_block: u32,
     target_slot: u32
-) -> bool {
+) -> bool8 {
     search_slot_pair(entries, target_block, target_slot, 0u64, entries.length)
 
     machine search_slot_pair(
@@ -982,7 +982,7 @@ public machine has_sparse_block_slot(
         target_slot: u32,
         lower_bound: u64,
         span_length: u64
-    ) -> bool
+    ) -> bool8
         requires lower_bound <= entries.length && span_length <= entries.length - lower_bound
         terminates by span_length {
         match span_length == 0u64 {
@@ -998,7 +998,7 @@ public machine has_sparse_block_slot(
                         match entry.block_index == target_block && entry.slot_id == target_slot {
                             true -> true,
                             false -> {
-                                let entry_less: bool = entry.block_index < target_block || (entry.block_index == target_block && entry.slot_id < target_slot);
+                                let entry_less: bool8 = entry.block_index < target_block || (entry.block_index == target_block && entry.slot_id < target_slot);
                                 match entry_less {
                                     true -> search_slot_pair(entries, target_block, target_slot, mid_index + 1u64, span_minus_one - half_span),
                                     false -> search_slot_pair(entries, target_block, target_slot, lower_bound, half_span)
@@ -1017,7 +1017,7 @@ public machine has_sparse_block_slot(
 // instruction and block-parameter rewrites would invalidate settlement indices.
 public machine can_promote_wide_vectors_in_function(
     boundary_settlement_count: u64,
-    has_wide_vector_keys: bool
-) -> bool {
+    has_wide_vector_keys: bool8
+) -> bool8 {
     boundary_settlement_count == 0u64 && has_wide_vector_keys
 }

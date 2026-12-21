@@ -41,11 +41,11 @@ public const BACKING_ORIGIN_PARAMETER_INGRESS: u64 = 2u64;
 public const BACKING_ORIGIN_OPAQUE: u64 = 3u64;
 
 public machine is_elidable_pure_scalar(
-    has_ownership: bool,
-    has_result: bool,
+    has_ownership: bool8,
+    has_result: bool8,
     result_bits: u64,
     kind: u64
-) -> bool {
+) -> bool8 {
     match has_ownership || !has_result || result_bits > 64u64 {
         true -> false,
         false -> kind <= SCALAR_OP_SCALAR_REP_VIEW
@@ -54,8 +54,8 @@ public machine is_elidable_pure_scalar(
 
 public machine is_pooled_scalar_array(
     kind: u64,
-    has_byte_literal: bool
-) -> bool {
+    has_byte_literal: bool8
+) -> bool8 {
     match has_byte_literal {
         false -> false,
         true -> kind == SCALAR_OP_ESTABLISH_SCALAR_ARRAY || kind == SCALAR_OP_ESTABLISH_RECORD || kind == SCALAR_OP_ESTABLISH_STRUCTURAL_ARRAY
@@ -70,7 +70,7 @@ public data RequiredValueSet [copy] {
     w1: u64;
     w2: u64;
     w3: u64;
-    all_required: bool;
+    all_required: bool8;
 }
 
 public machine required_set_empty(
@@ -86,7 +86,7 @@ public machine required_set_all(
 public machine required_set_contains(
     set: RequiredValueSet,
     value_id: u64
-) -> bool {
+) -> bool8 {
     match set.all_required || value_id >= 256u64 {
         true -> true,
         false -> {
@@ -159,13 +159,13 @@ public machine required_set_insert(
 
 public data TransportInst [copy] {
     kind: u64;
-    has_ownership: bool;
-    has_result: bool;
+    has_ownership: bool8;
+    has_result: bool8;
     result_value: u64;
     result_bits: u64;
-    has_byte_literal: bool;
-    is_aliased_array: bool;
-    is_elidable_read: bool;
+    has_byte_literal: bool8;
+    is_aliased_array: bool8;
+    is_elidable_read: bool8;
     op_count: u64;
     op0: u64;
     op1: u64;
@@ -184,18 +184,18 @@ public data ValueDepEdge [copy] {
 public data CollectCounts [copy] {
     pending_len: u64;
     edge_len: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 data PushLenResult [copy] {
     len: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 public machine is_dead_elidable_scalar(
     inst: TransportInst,
     required: RequiredValueSet
-) -> bool {
+) -> bool8 {
     is_elidable_pure_scalar(inst.has_ownership, inst.has_result, inst.result_bits, inst.kind) && !required_set_contains(required, inst.result_value)
 }
 
@@ -275,7 +275,7 @@ machine collect_inst_deps_loop(
             match is_pooled_scalar_array(inst.kind, inst.has_byte_literal) || inst.is_aliased_array {
                 true -> collect_inst_deps_loop(insts, idx + 1u64, pending, pending_len, edges, edge_len),
                 false -> {
-                    let pure: bool = is_elidable_pure_scalar(inst.has_ownership, inst.has_result, inst.result_bits, inst.kind);
+                    let pure: bool8 = is_elidable_pure_scalar(inst.has_ownership, inst.has_result, inst.result_bits, inst.kind);
                     match (pure || inst.is_elidable_read) && inst.has_result {
                         true -> {
                             let e1: PushLenResult = match inst.op_count >= 1u64 {
@@ -460,7 +460,7 @@ public data ReferentUseSite [copy] {
 machine site_uses_slot(
     site: ReferentUseSite,
     target_slot: u64
-) -> bool {
+) -> bool8 {
     (site.slot_count >= 1u64 && site.slot_a == target_slot) || (site.slot_count >= 2u64 && site.slot_b == target_slot) || (site.slot_count >= 3u64
         && site.slot_c == target_slot)
 }
@@ -469,7 +469,7 @@ machine scan_referent_sites_loop(
     sites: @[ReferentUseSite],
     idx: u64,
     target_slot: u64
-) -> bool
+) -> bool8
     requires idx <= sites.length
     terminates by sites.length - idx {
     match idx >= sites.length {
@@ -483,10 +483,10 @@ machine scan_referent_sites_loop(
 }
 
 public machine referent_used(
-    transferred_view: bool,
+    transferred_view: bool8,
     sites: @[ReferentUseSite],
     target_slot: u64
-) -> bool {
+) -> bool8 {
     match transferred_view {
         true -> true,
         false -> scan_referent_sites_loop(sites, 0u64, target_slot)
@@ -517,7 +517,7 @@ machine declares_match_loop(
     expected_kind: u64,
     expected_arg0: u64,
     expected_arg1: u64
-) -> bool
+) -> bool8
     requires idx <= decls.length
     terminates by decls.length - idx {
     match idx >= decls.length {
@@ -537,7 +537,7 @@ public machine declares_operation_result(
     slot_id: u64,
     producer: u64,
     type_id: u64
-) -> bool {
+) -> bool8 {
     declares_match_loop(decls, 0u64, slot_id, SLOT_DECL_OPERATION_RESULT, producer, type_id)
 }
 
@@ -546,7 +546,7 @@ public machine declares_block_parameter(
     slot_id: u64,
     block_id: u64,
     position: u64
-) -> bool {
+) -> bool8 {
     declares_match_loop(decls, 0u64, slot_id, SLOT_DECL_BLOCK_PARAMETER, block_id, position)
 }
 
@@ -593,7 +593,7 @@ public data BackingOriginRule [copy] {
     kind: u64;
     width_or_param: u64;
     extra_step: u64;
-    has_extra_step: bool;
+    has_extra_step: bool8;
 }
 
 public data ForeignCallIngress [copy] {
@@ -611,7 +611,7 @@ public data BackingCoord [copy] {
     step_len: u64;
     step0: u64;
     step1: u64;
-    backing: bool;
+    backing: bool8;
 }
 
 public data ReverseDepEdge [copy] {
@@ -620,21 +620,21 @@ public data ReverseDepEdge [copy] {
 }
 
 public data ExpandState [copy] {
-    ok: bool;
-    matched_any: bool;
+    ok: bool8;
+    matched_any: bool8;
     coord_len: u64;
     edge_len: u64;
 }
 
 public data LookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 machine coords_equal(
     a: BackingCoord,
     b: BackingCoord
-) -> bool {
+) -> bool8 {
     a.fn_id == b.fn_id && a.slot_id == b.slot_id && a.step_len == b.step_len && (a.step_len < 1u64 || a.step0 == b.step0) && (a.step_len < 2u64
         || a.step1 == b.step1)
 }
@@ -642,7 +642,7 @@ machine coords_equal(
 machine coord_is_strict_prefix(
     prev: BackingCoord,
     cand: BackingCoord
-) -> bool {
+) -> bool8 {
     match prev.fn_id == cand.fn_id && prev.slot_id == cand.slot_id && cand.step_len > prev.step_len {
         false -> false,
         true ->
@@ -680,7 +680,7 @@ machine has_strict_prefix_loop(
     coord_len: u64,
     idx: u64,
     cand: BackingCoord
-) -> bool
+) -> bool8
     requires coord_len <= coords.length && idx <= coord_len
     terminates by coord_len - idx {
     match idx >= coord_len {
@@ -698,7 +698,7 @@ machine compose_coord(
     actual_slot: u64,
     actual_step_len: u64,
     actual_step0: u64,
-    has_extra_step: bool,
+    has_extra_step: bool8,
     extra_step: u64
 ) -> BackingCoord {
     match has_extra_step {
@@ -749,14 +749,14 @@ machine expand_calls_for_param_loop(
     call_idx: u64,
     callee_fn: u64,
     param_position: u64,
-    has_extra_step: bool,
+    has_extra_step: bool8,
     extra_step: u64,
     cursor: u64,
     coords: @mutable [BackingCoord],
     coord_len: u64,
     rev_edges: @mutable [ReverseDepEdge],
     edge_len: u64,
-    found_call: bool
+    found_call: bool8
 ) -> ExpandState
     requires call_idx <= calls.length && coord_len <= coords.length && edge_len <= rev_edges.length
     terminates by calls.length - call_idx {
@@ -844,7 +844,7 @@ machine expand_origins_loop(
     origin_idx: u64,
     calls: @[ForeignCallIngress],
     entry_fn: u64,
-    unresolved_callable_ingress: bool,
+    unresolved_callable_ingress: bool8,
     expected_width: u64,
     cursor: u64,
     cur_fn: u64,
@@ -853,7 +853,7 @@ machine expand_origins_loop(
     coord_len: u64,
     rev_edges: @mutable [ReverseDepEdge],
     edge_len: u64,
-    matched_any: bool
+    matched_any: bool8
 ) -> ExpandState
     requires origin_idx <= origins.length && coord_len <= coords.length && cursor < coord_len && edge_len <= rev_edges.length
     terminates by origins.length - origin_idx {
@@ -971,7 +971,7 @@ machine explore_coords_loop(
     origins: @[BackingOriginRule],
     calls: @[ForeignCallIngress],
     entry_fn: u64,
-    unresolved_callable_ingress: bool,
+    unresolved_callable_ingress: bool8,
     expected_width: u64,
     cursor: u64,
     coords: @mutable [BackingCoord],
@@ -1030,7 +1030,7 @@ machine seed_grounded_loop(
     coords: @[BackingCoord],
     coord_len: u64,
     idx: u64,
-    grounded: @mutable [bool],
+    grounded: @mutable [bool8],
     worklist: @mutable [u64],
     work_len: u64
 ) -> u64
@@ -1039,7 +1039,7 @@ machine seed_grounded_loop(
     match idx >= coord_len {
         true -> work_len,
         false -> {
-            let is_backing: bool = coords[idx].backing;
+            let is_backing: bool8 = coords[idx].backing;
             grounded[idx] = is_backing;
             let next_len: u64 = match is_backing && work_len < worklist.length {
                 true -> {
@@ -1058,7 +1058,7 @@ machine propagate_reverse_edges_for_node(
     edge_len: u64,
     idx: u64,
     dep_node: u64,
-    grounded: @mutable [bool],
+    grounded: @mutable [bool8],
     worklist: @mutable [u64],
     work_len: u64
 ) -> u64
@@ -1094,7 +1094,7 @@ machine propagate_reverse_edges_for_node(
 machine propagate_grounded_worklist(
     rev_edges: @[ReverseDepEdge],
     edge_len: u64,
-    grounded: @mutable [bool],
+    grounded: @mutable [bool8],
     worklist: @mutable [u64],
     work_len: u64,
     rem_ungrounded: u64
@@ -1123,10 +1123,10 @@ machine propagate_grounded_worklist(
 }
 
 machine all_grounded_loop(
-    grounded: @[bool],
+    grounded: @[bool8],
     coord_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires coord_len <= grounded.length && idx <= coord_len
     terminates by coord_len - idx {
     match idx >= coord_len {
@@ -1144,14 +1144,14 @@ public machine matches_foreign_scalar_backing(
     start_slot: u64,
     expected_width: u64,
     entry_fn: u64,
-    unresolved_callable_ingress: bool,
+    unresolved_callable_ingress: bool8,
     origins: @[BackingOriginRule],
     calls: @[ForeignCallIngress],
     coords: @mutable [BackingCoord],
     rev_edges: @mutable [ReverseDepEdge],
-    grounded: @mutable [bool],
+    grounded: @mutable [bool8],
     worklist: @mutable [u64]
-) -> bool {
+) -> bool8 {
     let coords_cap: u64 = coords.length;
     match coords_cap == 0u64 || grounded.length < coords_cap || worklist.length < coords_cap || grounded.length > 1048576u64 || worklist.length > 1048576u64 {
         true -> false,

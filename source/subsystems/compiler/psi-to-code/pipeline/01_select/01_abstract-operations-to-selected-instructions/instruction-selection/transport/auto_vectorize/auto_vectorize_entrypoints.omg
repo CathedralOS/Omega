@@ -19,7 +19,7 @@ public machine auto_vectorize_base_none(
 public machine auto_vectorize_base_equal(
     left: |dag|::BasePointerSource,
     right: |dag|::BasePointerSource
-) -> bool {
+) -> bool8 {
     |dag|::base_equal(left, right)
 }
 
@@ -62,7 +62,7 @@ public machine auto_vectorize_small_open_map_insert_slices(
     slots: @mutable [u64],
     key: u64,
     value: u64
-) -> bool
+) -> bool8
     reaches none {
     |av|::small_open_map_insert_slices(header, entries, slots, key, value)
 }

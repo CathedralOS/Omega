@@ -158,7 +158,7 @@ public machine word_neon_rr(
 // ---------------------------------------------------------------------------
 
 machine vector_mem_scaled_op(
-    is_load: bool,
+    is_load: bool8,
     byte_count: u8
 ) -> u32 {
     transition {
@@ -172,7 +172,7 @@ machine vector_mem_scaled_op(
 }
 
 machine vector_mem_unscaled_op(
-    is_load: bool,
+    is_load: bool8,
     byte_count: u8
 ) -> u32 {
     transition {
@@ -186,7 +186,7 @@ machine vector_mem_unscaled_op(
 }
 
 public machine encode_packed_vector_mem(
-    is_load: bool,
+    is_load: bool8,
     byte_count: u8,
     base: u8,
     vec: u8,
@@ -194,7 +194,7 @@ public machine encode_packed_vector_mem(
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    let w_ok: bool = byte_count == 4u8 || byte_count == 8u8 || byte_count == 16u8;
+    let w_ok: bool8 = byte_count == 4u8 || byte_count == 8u8 || byte_count == 16u8;
     transition w_ok && base <= 30u8 && vec < 32u8 {
         true -> {
             let scale: u32 = byte_count as u32;
@@ -211,8 +211,8 @@ public machine encode_packed_vector_mem(
 }
 
 public machine encode_packed_vector_indexed_mem(
-    is_load: bool,
-    is_128: bool,
+    is_load: bool8,
+    is_128: bool8,
     scale: u8,
     base: u8,
     idx: u8,
@@ -254,7 +254,7 @@ public machine encode_packed_vector_indexed_mem(
 }
 
 public machine encode_packed_128_pair(
-    is_load: bool,
+    is_load: bool8,
     base: u8,
     vec1: u8,
     vec2: u8,
@@ -281,7 +281,7 @@ public machine encode_packed_128_pair(
 
 machine broadcast_gpr_op(
     lane_bytes: u8,
-    half_width: bool
+    half_width: bool8
 ) -> u32 {
     transition {
         !half_width && lane_bytes == 1u8 -> 1308691456u32, // 0x4e01_0c00
@@ -297,7 +297,7 @@ machine broadcast_gpr_op(
 
 public machine encode_packed_broadcast_gpr(
     lane_bytes: u8,
-    half_width: bool,
+    half_width: bool8,
     src_gpr: u8,
     dst_vec: u8,
     out: @mutable [u8]
@@ -640,7 +640,7 @@ machine pick_two_scratches_27_31(
 
 public machine encode_packed_acc_reg(
     kind: u8,
-    baseline_fallback: bool,
+    baseline_fallback: bool8,
     a: u8,
     b: u8,
     c: u8,
@@ -655,7 +655,7 @@ public machine encode_packed_acc_reg(
                     let pair: u16 = pick_two_scratches_27_31(a, b, c);
                     let t0: u8 = ((pair >> 8u16) & 31u16) as u8;
                     let t1: u8 = (pair & 31u16) as u8;
-                    let signed: bool = kind == ACC_SDOT_I8X16;
+                    let signed: bool8 = kind == ACC_SDOT_I8X16;
                     let mull_lo: u32 = match signed {
                         true -> 237027328u32, // 0x0e20_c000
                         _ -> 773898240u32 // 0x2e20_c000
@@ -732,7 +732,7 @@ public machine encode_packed_bit_select_reg(
 machine narrow_pair_shift_ok(
     kind: u8,
     count: u8
-) -> bool {
+) -> bool8 {
     transition {
         kind == NARROW_PAIR_SQRSHRN_I32_I16 -> {
             count >= 1u8 && count <= 16u8
@@ -801,7 +801,7 @@ public machine encode_packed_narrow_pair_reg(
 }
 
 public machine encode_packed_shift_bytes_reg(
-    is_left: bool,
+    is_left: bool8,
     count: u8,
     s: u8,
     d: u8,

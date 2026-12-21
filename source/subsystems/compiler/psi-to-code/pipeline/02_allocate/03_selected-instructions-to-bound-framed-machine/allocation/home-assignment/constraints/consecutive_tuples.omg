@@ -43,7 +43,7 @@ public data ConsecutiveTuplesSummary [copy] {
     tuple_count: u64;
     domain_count: u64;
     entry_count: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 machine bit_for_view(
@@ -94,7 +94,7 @@ machine count_tuple_slots_loop(
     offsets: @mutable [u32],
     max_entries: u64,
     slot: u64
-) -> bool
+) -> bool8
     requires domain_count < 4294967295u64
         && domain_count + 1u64 <= offsets.length
         && domains.length == 4u64
@@ -127,7 +127,7 @@ machine count_tuple_slots_loop(
 
 data CollectTuplesResult [copy] {
     count: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 machine collect_tuples_loop(
@@ -170,7 +170,7 @@ machine collect_tuples_loop(
                         true -> lookup_domain_of(domain_count, domain_of, raw.regs[3u64]),
                         _ -> TUPLE_DOMAIN_NONE
                     };
-                    let any_valid: bool = d0 != TUPLE_DOMAIN_NONE || d1 != TUPLE_DOMAIN_NONE || d2 != TUPLE_DOMAIN_NONE || d3 != TUPLE_DOMAIN_NONE;
+                    let any_valid: bool8 = d0 != TUPLE_DOMAIN_NONE || d1 != TUPLE_DOMAIN_NONE || d2 != TUPLE_DOMAIN_NONE || d3 != TUPLE_DOMAIN_NONE;
                     match any_valid {
                         false -> collect_tuples_loop(domain_count, domain_of, raw_tuples, tuples_out, offsets, max_entries, tuple_count, raw_index + 1u64),
                         true ->
@@ -210,7 +210,7 @@ machine prefix_sum_offsets_loop(
     cursors: @mutable [u32],
     max_entries: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires domain_count < 4294967295u64
         && domain_count + 1u64 <= offsets.length
         && domain_count <= cursors.length
@@ -385,7 +385,7 @@ public machine prepare_consecutive_tuples(
     domain_of: @[u32],
     raw_tuples: @[RawConsecutiveTuple],
     ws: @mutable ConsecutiveTuplesWorkspace
-) -> bool {
+) -> bool8 {
     let sum: ConsecutiveTuplesSummary = prepare_consecutive_tuples_into(
         domain_count,
         domain_of,
@@ -411,7 +411,7 @@ public machine prepare_consecutive_tuples(
 
 data SingleTupleEval [copy] {
     matched: u64;
-    all_ok: bool;
+    all_ok: bool8;
 }
 
 machine eval_single_tuple_slots_loop(
@@ -432,7 +432,7 @@ machine eval_single_tuple_slots_loop(
             let next_acc: SingleTupleEval = match other_slot == my_slot {
                 true -> acc,
                 _ -> {
-                    let in_range: bool = match other_slot >= my_slot {
+                    let in_range: bool8 = match other_slot >= my_slot {
                         true -> {
                             let delta: u64 = other_slot - my_slot;
                             my_pos <= 18446744073709551615u64 - delta && my_pos + delta < class_views.length
@@ -451,7 +451,7 @@ machine eval_single_tuple_slots_loop(
                             };
                             let target_view: u16 = class_views[target_pos];
                             let other_reg: u64 = tuple_rec.regs[other_slot] as u64;
-                            let has_home: bool = other_reg < homes.length && homes[other_reg] != TUPLE_VIEW_NONE;
+                            let has_home: bool8 = other_reg < homes.length && homes[other_reg] != TUPLE_VIEW_NONE;
                             match has_home {
                                 true ->
                                     match homes[other_reg] == target_view {
@@ -468,7 +468,7 @@ machine eval_single_tuple_slots_loop(
                                     let other_dom: u32 = tuple_rec.domains[other_slot];
                                     let other_dom64: u64 = other_dom as u64;
                                     let tv64: u64 = target_view as u64;
-                                    let viable_blocked: bool = other_dom != TUPLE_DOMAIN_NONE && (other_dom64 >= viable_masks.length || tv64 >= 64u64
+                                    let viable_blocked: bool8 = other_dom != TUPLE_DOMAIN_NONE && (other_dom64 >= viable_masks.length || tv64 >= 64u64
                                         || (viable_masks[other_dom64] & bit_for_view(tv64)) == 0u64);
                                     match viable_blocked {
                                         true -> SingleTupleEval { matched: acc.matched, all_ok: false },
@@ -609,14 +609,14 @@ public machine score_view_consecutive_mask(
 machine score_gt(
     a: TupleScore,
     b: TupleScore
-) -> bool {
+) -> bool8 {
     a.matched > b.matched || (a.matched == b.matched && a.feasible > b.feasible)
 }
 
 machine score_eq(
     a: TupleScore,
     b: TupleScore
-) -> bool {
+) -> bool8 {
     a.matched == b.matched && a.feasible == b.feasible
 }
 
@@ -642,7 +642,7 @@ machine pick_best_consecutive_loop(
         true -> {
             let view: u16 = class_views[pos];
             let v64: u64 = view as u64;
-            let in_mask: bool = v64 < 64u64 && (candidate_mask & bit_for_view(v64)) != 0u64;
+            let in_mask: bool8 = v64 < 64u64 && (candidate_mask & bit_for_view(v64)) != 0u64;
             match !in_mask {
                 true ->
                     pick_best_consecutive_loop(
@@ -675,8 +675,8 @@ machine pick_best_consecutive_loop(
                         viable_masks,
                         homes
                     );
-                    let nonzero: bool = score.matched > 0u64 || score.feasible > 0u64;
-                    let better: bool = score_gt(score, best_score) || (nonzero && score_eq(score, best_score) && view < best_view);
+                    let nonzero: bool8 = score.matched > 0u64 || score.feasible > 0u64;
+                    let better: bool8 = score_gt(score, best_score) || (nonzero && score_eq(score, best_score) && view < best_view);
                     match better {
                         true ->
                             pick_best_consecutive_loop(
@@ -735,7 +735,7 @@ public machine pick_best_consecutive_view_into(
     viable_masks: @[u64],
     homes: @[u16]
 ) -> u16 {
-    let singleton_mask: bool = candidate_mask == 0u64 || (candidate_mask & (candidate_mask - 1u64)) == 0u64;
+    let singleton_mask: bool8 = candidate_mask == 0u64 || (candidate_mask & (candidate_mask - 1u64)) == 0u64;
     match singleton_mask || domain_index >= domain_count || domain_index >= 4294967295u64 || domain_index + 1u64 >= offsets.length || tuple_count > tuples.length
             || entry_count == 0u64 || entry_count > entries.length {
         true -> default_view,

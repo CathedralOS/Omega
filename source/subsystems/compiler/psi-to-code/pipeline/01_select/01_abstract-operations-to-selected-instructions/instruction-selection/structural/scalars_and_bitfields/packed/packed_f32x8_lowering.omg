@@ -137,84 +137,84 @@ public data PackedConstraintKeys [copy] {
     address_offset: u32;
     frame_address: u32;
     store: u32;
-    has_load32: bool;
+    has_load32: bool8;
     load32: u32;
-    has_fadd_f32: bool;
+    has_fadd_f32: bool8;
     fadd_f32: u32;
-    has_packed_load_128: bool;
+    has_packed_load_128: bool8;
     packed_load_128: u32;
-    has_packed_store_128: bool;
+    has_packed_store_128: bool8;
     packed_store_128: u32;
-    has_packed_load_256: bool;
+    has_packed_load_256: bool8;
     packed_load_256: u32;
-    has_packed_store_256: bool;
+    has_packed_store_256: bool8;
     packed_store_256: u32;
-    has_packed_load_512: bool;
+    has_packed_load_512: bool8;
     packed_load_512: u32;
-    has_packed_store_512: bool;
+    has_packed_store_512: bool8;
     packed_store_512: u32;
-    has_packed_copy_512_reg: bool;
+    has_packed_copy_512_reg: bool8;
     packed_copy_512_reg: u32;
-    has_packed_load_32_zero_extend: bool;
+    has_packed_load_32_zero_extend: bool8;
     packed_load_32_zero_extend: u32;
-    has_packed_store_32: bool;
+    has_packed_store_32: bool8;
     packed_store_32: u32;
-    has_packed_splat_f32x8_reg: bool;
+    has_packed_splat_f32x8_reg: bool8;
     packed_splat_f32x8_reg: u32;
-    has_packed_hsum_f32x8_to_f32_reg: bool;
+    has_packed_hsum_f32x8_to_f32_reg: bool8;
     packed_hsum_f32x8_to_f32_reg: u32;
-    has_packed_convert_f32x8_to_i32x8_sat_reg: bool;
+    has_packed_convert_f32x8_to_i32x8_sat_reg: bool8;
     packed_convert_f32x8_to_i32x8_sat_reg: u32;
-    has_packed_convert_i32x8_to_f32x8_reg: bool;
+    has_packed_convert_i32x8_to_f32x8_reg: bool8;
     packed_convert_i32x8_to_f32x8_reg: u32;
-    has_packed_add_f32x8_reg: bool;
+    has_packed_add_f32x8_reg: bool8;
     packed_add_f32x8_reg: u32;
-    has_packed_sub_f32x8_reg: bool;
+    has_packed_sub_f32x8_reg: bool8;
     packed_sub_f32x8_reg: u32;
-    has_packed_mul_f32x8_reg: bool;
+    has_packed_mul_f32x8_reg: bool8;
     packed_mul_f32x8_reg: u32;
-    has_packed_min_f32x8_reg: bool;
+    has_packed_min_f32x8_reg: bool8;
     packed_min_f32x8_reg: u32;
-    has_packed_max_f32x8_reg: bool;
+    has_packed_max_f32x8_reg: bool8;
     packed_max_f32x8_reg: u32;
-    has_packed_fma_f32x8_reg: bool;
+    has_packed_fma_f32x8_reg: bool8;
     packed_fma_f32x8_reg: u32;
-    has_packed_add_f32x16: bool;
+    has_packed_add_f32x16: bool8;
     packed_add_f32x16: u32;
-    has_packed_mul_f32x16: bool;
+    has_packed_mul_f32x16: bool8;
     packed_mul_f32x16: u32;
-    has_packed_fma_f32x16: bool;
+    has_packed_fma_f32x16: bool8;
     packed_fma_f32x16: u32;
-    has_packed_convert_f32x4_to_i32x4_sat_reg: bool;
+    has_packed_convert_f32x4_to_i32x4_sat_reg: bool8;
     packed_convert_f32x4_to_i32x4_sat_reg: u32;
-    has_packed_convert_i32x4_to_f32x4_reg: bool;
+    has_packed_convert_i32x4_to_f32x4_reg: bool8;
     packed_convert_i32x4_to_f32x4_reg: u32;
-    has_packed_add_f32x4_reg: bool;
+    has_packed_add_f32x4_reg: bool8;
     packed_add_f32x4_reg: u32;
-    has_packed_sub_f32x4_reg: bool;
+    has_packed_sub_f32x4_reg: bool8;
     packed_sub_f32x4_reg: u32;
-    has_packed_mul_f32x4_reg: bool;
+    has_packed_mul_f32x4_reg: bool8;
     packed_mul_f32x4_reg: u32;
-    has_packed_min_f32x4_reg: bool;
+    has_packed_min_f32x4_reg: bool8;
     packed_min_f32x4_reg: u32;
-    has_packed_max_f32x4_reg: bool;
+    has_packed_max_f32x4_reg: bool8;
     packed_max_f32x4_reg: u32;
-    has_packed_fma_f32x4_reg: bool;
+    has_packed_fma_f32x4_reg: bool8;
     packed_fma_f32x4_reg: u32;
-    has_packed_cmpeq_f32x4_reg: bool;
+    has_packed_cmpeq_f32x4_reg: bool8;
     packed_cmpeq_f32x4_reg: u32;
-    has_packed_cmplt_f32x4_reg: bool;
+    has_packed_cmplt_f32x4_reg: bool8;
     packed_cmplt_f32x4_reg: u32;
-    has_packed_cmple_f32x4_reg: bool;
+    has_packed_cmple_f32x4_reg: bool8;
     packed_cmple_f32x4_reg: u32;
-    has_packed_extract_128_of_256_reg: bool;
+    has_packed_extract_128_of_256_reg: bool8;
     packed_extract_128_of_256_reg: u32;
-    has_packed_insert_high_128_of_256_reg: bool;
+    has_packed_insert_high_128_of_256_reg: bool8;
     packed_insert_high_128_of_256_reg: u32;
     materialize_i64: u32;
-    has_packed_neg_f32x4_reg: bool;
+    has_packed_neg_f32x4_reg: bool8;
     packed_neg_f32x4_reg: u32;
-    has_packed_bit_select_f32x4_reg: bool;
+    has_packed_bit_select_f32x4_reg: bool8;
     packed_bit_select_f32x4_reg: u32;
 }
 
@@ -237,9 +237,9 @@ public data PackedOperandShape [copy] {
 public data PackedInputSpec [copy] {
     access: u8;
     place: u64;
-    shape_ok: bool;
+    shape_ok: bool8;
     shape: PackedOperandShape;
-    has_pointer: bool;
+    has_pointer: bool8;
     pointer_vreg: u32;
     projected_byte_offset: u32;
 }
@@ -249,7 +249,7 @@ public data PackedF32x8RowSpec [copy] {
     family: u8;
     op: u8;
     result_place: u64;
-    result_shape_ok: bool;
+    result_shape_ok: bool8;
     result_shape: PackedOperandShape;
     input0: PackedInputSpec;
     input1: PackedInputSpec;
@@ -264,7 +264,7 @@ public data ResolvedInputPtr [copy] {
 }
 
 public data PackedEmitState [copy] {
-    has_avx512f: bool;
+    has_avx512f: bool8;
     keys: PackedConstraintKeys;
     next_vreg: u32;
     vreg_len: u64;
@@ -287,20 +287,20 @@ data RegisterInstruction [copy] {
 
 machine is_comparison(
     operation: u8
-) -> bool {
+) -> bool8 {
     operation == PF_BIN_CMP_EQ_F32X8 || operation == PF_BIN_CMP_LT_F32X8 || operation == PF_BIN_CMP_LE_F32X8
 }
 
 machine extracts_half(
     operation: u8
-) -> bool {
+) -> bool8 {
     operation == PF_UN_LOW_HALF_F32X8 || operation == PF_UN_HIGH_HALF_F32X8
 }
 
 public machine is_f32x8_op(
     family: u8,
     operation: u8
-) -> bool {
+) -> bool8 {
     transition {
         family == PF_FAMILY_UNARY ->
             operation == PF_UN_SPLAT_F32X8 || operation == PF_UN_HSUM_F32X8 || operation == PF_UN_CONVERT_F32X8_TO_I32X8_SAT || operation == PF_UN_CONVERT_I32X8_TO_F32X8
@@ -317,7 +317,7 @@ public machine is_f32x8_op(
 public machine is_f32x16_wide_op(
     family: u8,
     operation: u8
-) -> bool {
+) -> bool8 {
     (family == PF_FAMILY_BINARY && (operation == PF_BIN_ADD_F32X16 || operation == PF_BIN_MUL_F32X16)) || (family == PF_FAMILY_TERNARY && operation == PF_TERN_FMA_F32X16)
 }
 
@@ -328,14 +328,14 @@ public machine validate_f32x8_operand_shape(
     operation: u8,
     role: u8,
     shape: PackedOperandShape
-) -> bool {
+) -> bool8 {
     transition {
         !is_f32x8_op(family, operation) || role > ROLE_RESULT -> false,
         family == PF_FAMILY_UNARY && role != ROLE_FIRST_INPUT && role != ROLE_RESULT -> false,
         family == PF_FAMILY_BINARY && role == ROLE_THIRD_INPUT -> false,
         shape.elem_bits != 32u16 -> false,
         _ -> {
-            let result_role: bool = role == ROLE_RESULT;
+            let result_role: bool8 = role == ROLE_RESULT;
             let element: u8 = match {
                 family == PF_FAMILY_BINARY && is_comparison(operation) && result_role -> ELEM_UNSIGNED_INT,
                 family == PF_FAMILY_TERNARY && operation == PF_TERN_BIT_SELECT_F32X8 && role == ROLE_FIRST_INPUT -> ELEM_UNSIGNED_INT,
@@ -829,7 +829,7 @@ machine emit_zmm_accumulator_copy(
 // A missing key leaves the instruction kind invalid. Key variants may themselves be zero.
 machine register_instruction(
     kind: u8,
-    available: bool,
+    available: bool8,
     key: u32
 ) -> RegisterInstruction {
     match available {
@@ -926,8 +926,8 @@ machine resolve_one_input(
     arg: PackedInputSpec,
     out_ptr: @mutable ResolvedInputPtr
 ) -> u8 {
-    let access_ok: bool = arg.access == ACCESS_SHARED_BORROW && arg.place != result_place;
-    let type_ok: bool = arg.shape_ok && validate_f32x8_operand_shape(family, op, role, arg.shape) && arg.shape.byte_size == expected_bytes;
+    let access_ok: bool8 = arg.access == ACCESS_SHARED_BORROW && arg.place != result_place;
+    let type_ok: bool8 = arg.shape_ok && validate_f32x8_operand_shape(family, op, role, arg.shape) && arg.shape.byte_size == expected_bytes;
     transition !access_ok || !type_ok || !arg.has_pointer {
         true -> PF_ERR_INVALID,
         false -> {
@@ -1129,7 +1129,7 @@ machine emit_f32x8_chunk_256(
             }
         },
         row.op == PF_UN_CONVERT_F32X8_TO_I32X8_SAT -> {
-            let available: bool = state.keys.has_packed_convert_f32x8_to_i32x8_sat_reg;
+            let available: bool8 = state.keys.has_packed_convert_f32x8_to_i32x8_sat_reg;
             let key: u32 = state.keys.packed_convert_f32x8_to_i32x8_sat_reg;
             emit_convert_256(
                 state,
@@ -1148,7 +1148,7 @@ machine emit_f32x8_chunk_256(
             )
         },
         row.op == PF_UN_CONVERT_I32X8_TO_F32X8 -> {
-            let available: bool = state.keys.has_packed_convert_i32x8_to_f32x8_reg;
+            let available: bool8 = state.keys.has_packed_convert_i32x8_to_f32x8_reg;
             let key: u32 = state.keys.packed_convert_i32x8_to_f32x8_reg;
             emit_convert_256(
                 state,
@@ -1180,7 +1180,7 @@ public machine extract_half(
     result_place: u64,
     destination: u32,
     input: ResolvedInputPtr,
-    low: bool,
+    low: bool8,
     byte_offset: u32,
     load_key: u32,
     extract_key: u32,
@@ -1319,7 +1319,7 @@ machine emit_convert_256(
     load256: u32,
     store256: u32,
     byte_offset: u32,
-    has_key: bool,
+    has_key: bool8,
     reg_kind: u8,
     reg_key: u32
 ) -> u8 {
@@ -1575,7 +1575,7 @@ machine emit_ternary_256(
     byte_offset: u32
 ) -> u8
     requires inputs.length >= 3u64 {
-    let select_mask: bool = row.op == PF_TERN_BIT_SELECT_F32X8;
+    let select_mask: bool8 = row.op == PF_TERN_BIT_SELECT_F32X8;
     transition {
         select_mask && !state.keys.has_packed_add_f32x8_reg -> PF_ERR_INVALID,
         !select_mask && !state.keys.has_packed_fma_f32x8_reg -> PF_ERR_INVALID,
@@ -2108,7 +2108,7 @@ public machine emit_f32x8(
     transition !row.result_shape_ok || !validate_f32x8_operand_shape(row.family, row.op, ROLE_RESULT, row.result_shape) {
         true -> PF_ERR_INVALID,
         false -> {
-            let wide: bool = is_f32x16_wide_op(row.family, row.op);
+            let wide: bool8 = is_f32x16_wide_op(row.family, row.op);
             let vector_bytes: u32 = match wide {
                 true -> 64u32,
                 false -> 32u32

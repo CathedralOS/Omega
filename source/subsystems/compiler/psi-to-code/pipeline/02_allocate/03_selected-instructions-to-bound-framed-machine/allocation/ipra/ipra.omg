@@ -43,7 +43,7 @@ public machine unit_mask_insert(
 public machine unit_mask_contains(
     mask: UnitMask128,
     unit: u16
-) -> bool {
+) -> bool8 {
     let bit: UnitMask128 = unit_mask_single(unit);
     (mask.lo & bit.lo) != 0u64 || (mask.hi & bit.hi) != 0u64
 }
@@ -68,7 +68,7 @@ public machine unit_mask_subtract(
 public machine unit_mask_disjoint(
     a: UnitMask128,
     b: UnitMask128
-) -> bool {
+) -> bool8 {
     (a.lo & b.lo) == 0u64 && (a.hi & b.hi) == 0u64
 }
 
@@ -79,13 +79,13 @@ public machine unit_mask_disjoint(
 public data CallEdge [copy] {
     caller: u32;
     callee: u32;
-    is_tail: bool;
+    is_tail: bool8;
 }
 
 public data CallGraphOrderEntry [copy] {
     index: u32;
-    ipra_eligible: bool;
-    preserve_arg_regs: bool;
+    ipra_eligible: bool8;
+    preserve_arg_regs: bool8;
 }
 
 public data TarjanFrame [copy] {
@@ -97,8 +97,8 @@ machine mark_graph_flags_loop(
     node_count: u64,
     edges: @[CallEdge],
     idx: u64,
-    has_self_loop: @mutable [bool],
-    has_direct_caller: @mutable [bool]
+    has_self_loop: @mutable [bool8],
+    has_direct_caller: @mutable [bool8]
 )
     requires idx <= edges.length && node_count <= has_self_loop.length && node_count <= has_direct_caller.length
     terminates by edges.length - idx {
@@ -155,7 +155,7 @@ machine pop_scc_loop(
     root: u32,
     tarjan_stack: @[u32],
     tarjan_len: u64,
-    on_stack: @mutable [bool],
+    on_stack: @mutable [bool8],
     scc_buf: @mutable [u32],
     scc_len: u64
 ) -> u64
@@ -310,11 +310,11 @@ machine tarjan_dfs_loop(
     node_count: u64,
     edges: @[CallEdge],
     functions: @[FunctionCallFacts],
-    has_self_loop: @[bool],
-    has_direct_caller: @[bool],
+    has_self_loop: @[bool8],
+    has_direct_caller: @[bool8],
     indices: @mutable [u32],
     lowlink: @mutable [u32],
-    on_stack: @mutable [bool],
+    on_stack: @mutable [bool8],
     tarjan_stack: @mutable [u32],
     call_stack: @mutable [TarjanFrame],
     scc_buf: @mutable [u32],
@@ -473,7 +473,7 @@ machine tarjan_dfs_loop(
                                 true -> {
                                     match out_len < out.length {
                                         true -> {
-                                            let eligible: bool = !has_self_loop[u64_idx] && !functions[u64_idx].is_hw_entry;
+                                            let eligible: bool8 = !has_self_loop[u64_idx] && !functions[u64_idx].is_hw_entry;
                                             out[out_len] = CallGraphOrderEntry {
                                                 index: u,
                                                 ipra_eligible: eligible,
@@ -566,11 +566,11 @@ machine tarjan_roots_loop(
     start: u64,
     edges: @[CallEdge],
     functions: @[FunctionCallFacts],
-    has_self_loop: @[bool],
-    has_direct_caller: @[bool],
+    has_self_loop: @[bool8],
+    has_direct_caller: @[bool8],
     indices: @mutable [u32],
     lowlink: @mutable [u32],
-    on_stack: @mutable [bool],
+    on_stack: @mutable [bool8],
     tarjan_stack: @mutable [u32],
     call_stack: @mutable [TarjanFrame],
     scc_buf: @mutable [u32],
@@ -665,7 +665,7 @@ machine tarjan_roots_loop(
 }
 
 machine init_bool_false(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     len: u64,
     idx: u64
 )
@@ -697,8 +697,8 @@ machine init_u32_unvisited(
 }
 
 public data FunctionCallFacts [copy] {
-    is_hw_entry: bool;
-    has_any_call: bool;
+    is_hw_entry: bool8;
+    has_any_call: bool8;
     virtual_register_count: u64;
 }
 
@@ -706,7 +706,7 @@ machine call_edges_in_bounds(
     node_count: u64,
     edges: @[CallEdge],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= edges.length
     terminates by edges.length - idx {
     transition idx < edges.length {
@@ -728,11 +728,11 @@ public machine compute_call_graph_order_into(
     edges: @[CallEdge],
     functions: @[FunctionCallFacts],
     out: @mutable [CallGraphOrderEntry],
-    has_self_loop_scratch: @mutable [bool],
-    has_direct_caller_scratch: @mutable [bool],
+    has_self_loop_scratch: @mutable [bool8],
+    has_direct_caller_scratch: @mutable [bool8],
     indices_scratch: @mutable [u32],
     lowlink_scratch: @mutable [u32],
-    on_stack_scratch: @mutable [bool],
+    on_stack_scratch: @mutable [bool8],
     tarjan_stack_scratch: @mutable [u32],
     call_stack_scratch: @mutable [TarjanFrame],
     scc_buf_scratch: @mutable [u32]
@@ -787,11 +787,11 @@ public machine compute_call_graph_order(
 ) -> u64
     requires node_count <= 128u64 && node_count <= functions.length
     ensures result <= out.length {
-    mutable has_self_loop: [bool; 128];
-    mutable has_direct_caller: [bool; 128];
+    mutable has_self_loop: [bool8; 128];
+    mutable has_direct_caller: [bool8; 128];
     mutable indices: [u32; 128];
     mutable lowlink: [u32; 128];
-    mutable on_stack: [bool; 128];
+    mutable on_stack: [bool8; 128];
     mutable tarjan_stack: [u32; 128];
     mutable call_stack: [TarjanFrame; 128];
     mutable scc_buf: [u32; 128];
@@ -925,14 +925,14 @@ public machine compute_blocked_units_at_site(
 public const CSR_BUILD_FAILED: u64 = 18446744073709551615u64;
 
 data FilterViewsResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 machine filter_views_loop(
     base_views: @[ViewUnitDesc],
     blocked: UnitMask128,
-    is_write: bool,
+    is_write: bool8,
     idx: u64,
     out: @mutable [u16],
     written: u64
@@ -943,8 +943,8 @@ machine filter_views_loop(
     transition idx < base_views.length {
         true -> {
             let v: ViewUnitDesc = base_views[idx];
-            let read_ok: bool = unit_mask_disjoint(v.read_units, blocked);
-            let write_ok: bool = !is_write || unit_mask_disjoint(v.write_units, blocked);
+            let read_ok: bool8 = unit_mask_disjoint(v.read_units, blocked);
+            let write_ok: bool8 = !is_write || unit_mask_disjoint(v.write_units, blocked);
             match read_ok && write_ok {
                 true -> {
                     match written < out.length {
@@ -985,7 +985,7 @@ machine copy_u16_slice_loop(
 public machine refine_span_candidates(
     base_views: @[ViewUnitDesc],
     blocked: UnitMask128,
-    is_write: bool,
+    is_write: bool8,
     original_candidates: @[u16],
     out: @mutable [u16]
 ) -> u64
@@ -1167,13 +1167,13 @@ public machine compute_csr_sccs_with_scratch(
     component_size: @mutable [u32],
     indices: @mutable [u32],
     lowlink: @mutable [u32],
-    on_stack: @mutable [bool],
+    on_stack: @mutable [bool8],
     tarjan_stack: @mutable [u32],
     frames: @mutable [TarjanFrame]
-) -> bool
+) -> bool8
     requires node_count < adj_offsets.length && node_count <= component_root.length && node_count <= component_size.length {
     zero_outputs(node_count, component_root, component_size, 0u64);
-    let scratch_ok: bool = node_count <= 4294967294u64 && node_count <= indices.length && node_count <= lowlink.length && node_count <= on_stack.length
+    let scratch_ok: bool8 = node_count <= 4294967294u64 && node_count <= indices.length && node_count <= lowlink.length && node_count <= on_stack.length
         && node_count <= tarjan_stack.length && node_count <= frames.length && adj_targets.length <= 18446744073709551614u64 - node_count * 2u64;
     match scratch_ok && adj_offsets[0u64] == 0u64 && csr_offsets_valid(node_count, adj_offsets, adj_targets.length, 0u64) && csr_targets_valid(
             node_count,
@@ -1188,7 +1188,7 @@ public machine compute_csr_sccs_with_scratch(
             init_u32_unvisited(indices, node_count, 0u64);
             init_bool_false(on_stack, node_count, 0u64);
             let step_budget: u64 = node_count * 2u64 + adj_targets.length + 1u64;
-            let ok: bool = walk_roots(
+            let ok: bool8 = walk_roots(
                 node_count,
                 0u64,
                 step_budget,
@@ -1220,7 +1220,7 @@ public machine compute_csr_sccs_with_scratch(
         offsets: @[u64],
         target_len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count < offsets.length && idx <= count
         terminates by count - idx {
         transition idx < count {
@@ -1237,7 +1237,7 @@ public machine compute_csr_sccs_with_scratch(
         count: u64,
         targets: @[u32],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= targets.length
         terminates by targets.length - idx {
         transition idx < targets.length {
@@ -1273,13 +1273,13 @@ public machine compute_csr_sccs_with_scratch(
         adj_offsets: @[u64],
         indices: @mutable [u32],
         lowlink: @mutable [u32],
-        on_stack: @mutable [bool],
+        on_stack: @mutable [bool8],
         tarjan_stack: @mutable [u32],
         frames: @mutable [TarjanFrame],
         next_index: @mutable u32,
         tarjan_len: @mutable u64,
         frame_len: @mutable u64
-    ) -> bool
+    ) -> bool8
         requires node_idx <= 4294967294u64
             && node_idx < adj_offsets.length
             && node_idx < indices.length
@@ -1309,11 +1309,11 @@ public machine compute_csr_sccs_with_scratch(
         node_count: u64,
         tarjan_stack: @[u32],
         tarjan_len: @mutable u64,
-        on_stack: @mutable [bool],
+        on_stack: @mutable [bool8],
         component_root: @mutable [u32],
         component_size: @mutable [u32],
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires node_count <= on_stack.length && node_count <= component_root.length && node_count <= component_size.length
         terminates by remaining {
         let depth: u64 = $tarjan_len;
@@ -1353,7 +1353,7 @@ public machine compute_csr_sccs_with_scratch(
         adj_targets: @[u32],
         indices: @mutable [u32],
         lowlink: @mutable [u32],
-        on_stack: @mutable [bool],
+        on_stack: @mutable [bool8],
         tarjan_stack: @mutable [u32],
         frames: @mutable [TarjanFrame],
         next_index: @mutable u32,
@@ -1361,7 +1361,7 @@ public machine compute_csr_sccs_with_scratch(
         frame_len: @mutable u64,
         component_root: @mutable [u32],
         component_size: @mutable [u32]
-    ) -> bool
+    ) -> bool8
         requires node_count <= 4294967294u64
             && node_count < adj_offsets.length
             && node_count <= component_root.length
@@ -1387,7 +1387,7 @@ public machine compute_csr_sccs_with_scratch(
                         match edge_end <= adj_targets.length && cur.edge_scan <= edge_end {
                             false -> false,
                             true -> {
-                                let step_ok: bool = match cur.edge_scan < edge_end && cur.edge_scan < adj_targets.length {
+                                let step_ok: bool8 = match cur.edge_scan < edge_end && cur.edge_scan < adj_targets.length {
                                     true -> {
                                         frames[top] = TarjanFrame { node: cur.node, edge_scan: cur.edge_scan + 1u64 };
                                         let target_idx: u64 = adj_targets[cur.edge_scan] as u64;
@@ -1422,7 +1422,7 @@ public machine compute_csr_sccs_with_scratch(
                                     _ -> {
                                         let node_low: u32 = lowlink[node_idx];
                                         $frame_len = top;
-                                        let popped_ok: bool = match node_low == indices[node_idx] {
+                                        let popped_ok: bool8 = match node_low == indices[node_idx] {
                                             true ->
                                                 pop_component(
                                                     cur.node,
@@ -1487,7 +1487,7 @@ public machine compute_csr_sccs_with_scratch(
         adj_targets: @[u32],
         indices: @mutable [u32],
         lowlink: @mutable [u32],
-        on_stack: @mutable [bool],
+        on_stack: @mutable [bool8],
         tarjan_stack: @mutable [u32],
         frames: @mutable [TarjanFrame],
         next_index: @mutable u32,
@@ -1495,7 +1495,7 @@ public machine compute_csr_sccs_with_scratch(
         frame_len: @mutable u64,
         component_root: @mutable [u32],
         component_size: @mutable [u32]
-    ) -> bool
+    ) -> bool8
         requires node_count <= 4294967294u64
             && root_idx <= node_count
             && node_count < adj_offsets.length
@@ -1509,7 +1509,7 @@ public machine compute_csr_sccs_with_scratch(
         terminates by node_count - root_idx {
         transition root_idx < node_count {
             true -> {
-                let root_ok: bool = match indices[root_idx] == UNVISITED {
+                let root_ok: bool8 = match indices[root_idx] == UNVISITED {
                     true ->
                         match enter_node(root_idx, adj_offsets, indices, lowlink, on_stack, tarjan_stack, frames, next_index, tarjan_len, frame_len) {
                             false -> false,
@@ -1569,11 +1569,11 @@ public machine compute_csr_sccs(
     adj_targets: @[u32],
     component_root: @mutable [u32],
     component_size: @mutable [u32]
-) -> bool
+) -> bool8
     requires node_count <= 512u64 && node_count < adj_offsets.length && node_count <= component_root.length && node_count <= component_size.length {
     mutable indices: [u32; 512];
     mutable lowlink: [u32; 512];
-    mutable on_stack: [bool; 512];
+    mutable on_stack: [bool8; 512];
     mutable tarjan_stack: [u32; 512];
     mutable frames: [TarjanFrame; 512];
     compute_csr_sccs_with_scratch(

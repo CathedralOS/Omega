@@ -27,7 +27,7 @@ machine u64_in_slice_loop(
     len: u64,
     val: u64,
     i: u64
-) -> bool
+) -> bool8
     requires len <= arr.length && i <= len
     terminates by len - i {
     transition i < len {
@@ -44,14 +44,14 @@ machine u64_in_slice_loop(
 public machine check_nominees_loop(
     nominees: @[u64],
     nom_pos: u64,
-    leaf_matches: @[bool],
+    leaf_matches: @[bool8],
     leaf_pos: u64
 ) -> u8
     requires nom_pos <= nominees.length && leaf_pos <= leaf_matches.length
     terminates by leaf_matches.length - leaf_pos {
     transition leaf_pos < leaf_matches.length {
         true -> {
-            let nominated: bool = nom_pos < nominees.length && nominees[nom_pos] == leaf_pos;
+            let nominated: bool8 = nom_pos < nominees.length && nominees[nom_pos] == leaf_pos;
             let next_nom: u64 = match nominated {
                 true -> nom_pos + 1u64,
                 _ -> nom_pos
@@ -71,7 +71,7 @@ public machine check_nominees_loop(
 
 public machine check_nominees(
     nominees: @[u64],
-    leaf_matches: @[bool]
+    leaf_matches: @[bool8]
 ) -> u8 {
     check_nominees_loop(nominees, 0u64, leaf_matches, 0u64)
 }
@@ -79,9 +79,9 @@ public machine check_nominees(
 machine collect_unbound_boundaries_loop(
     boundaries: @[|sch|::BoundaryDeclInput],
     reached_boundary_ids: @[u64],
-    reached_sorted: bool,
+    reached_sorted: bool8,
     authored_req_ids: @[u64],
-    authored_sorted: bool,
+    authored_sorted: bool8,
     bi: u64,
     out_unbound: @mutable [u64],
     out_count: @mutable u64
@@ -91,7 +91,7 @@ machine collect_unbound_boundaries_loop(
     transition bi < boundaries.length {
         true -> {
             let b: |sch|::BoundaryDeclInput = boundaries[bi];
-            let reached: bool = match reached_sorted {
+            let reached: bool8 = match reached_sorted {
                 true -> |sch|::binary_search_u64_loop(reached_boundary_ids, 0u64, reached_boundary_ids.length, b.id),
                 _ -> u64_in_slice_loop(reached_boundary_ids, reached_boundary_ids.length, b.id, 0u64)
             };
@@ -111,7 +111,7 @@ machine collect_unbound_boundaries_loop(
                     transition b.identity_id == 0u64 {
                         true -> SCOPED_ERR_EMPTY_BOUNDARY_ID,
                         _ -> {
-                            let authored: bool = match authored_sorted {
+                            let authored: bool8 = match authored_sorted {
                                 true -> |sch|::binary_search_u64_loop(authored_req_ids, 0u64, authored_req_ids.length, b.identity_id),
                                 _ -> u64_in_slice_loop(authored_req_ids, authored_req_ids.length, b.identity_id, 0u64)
                             };
@@ -159,13 +159,13 @@ machine compute_leaf_matches_loop(
     sorted_unbound: @[u64],
     unbound_len: u64,
     i: u64,
-    out_matches: @mutable [bool]
+    out_matches: @mutable [bool8]
 )
     requires unbound_len <= sorted_unbound.length && leaves.length <= out_matches.length && i <= leaves.length
     terminates by leaves.length - i {
     transition i < leaves.length {
         true -> {
-            let matched: bool = |bnd|::leaf_matches_any_sorted_requirement(leaves[i], sorted_unbound, unbound_len);
+            let matched: bool8 = |bnd|::leaf_matches_any_sorted_requirement(leaves[i], sorted_unbound, unbound_len);
             out_matches[i] = matched;
             compute_leaf_matches_loop(leaves, sorted_unbound, unbound_len, i + 1u64, out_matches)
         },
@@ -246,7 +246,7 @@ machine validate_nominated_leaves_loop(
 
 public data ScopedSelectionScratch {
     unbound_reqs: [u64; 64];
-    leaf_matches: [bool; 64];
+    leaf_matches: [bool8; 64];
     sch_scratch: |sch|::SchemaScratch;
 }
 
@@ -273,8 +273,8 @@ public machine verify_direct_provider_selection(
     nominees: @[u64],
     scratch: @mutable ScopedSelectionScratch
 ) -> VerifiedDirectProviderReceipt {
-    let reached_sorted: bool = reached_boundary_ids.length > 8u64 && |sch|::u64_nondecreasing_loop(reached_boundary_ids, reached_boundary_ids.length, 1u64);
-    let authored_sorted: bool = authored_req_ids.length > 8u64 && |sch|::u64_nondecreasing_loop(authored_req_ids, authored_req_ids.length, 1u64);
+    let reached_sorted: bool8 = reached_boundary_ids.length > 8u64 && |sch|::u64_nondecreasing_loop(reached_boundary_ids, reached_boundary_ids.length, 1u64);
+    let authored_sorted: bool8 = authored_req_ids.length > 8u64 && |sch|::u64_nondecreasing_loop(authored_req_ids, authored_req_ids.length, 1u64);
     mutable unbound_count: u64 = 0u64;
     let u_st: u8 = collect_unbound_boundaries_loop(
         boundaries,
@@ -371,7 +371,7 @@ public machine verify_direct_provider_selection(
 machine check_nominees_prefix_loop(
     nominees: @[u64],
     nom_pos: u64,
-    leaf_matches: @[bool],
+    leaf_matches: @[bool8],
     leaf_count: u64,
     leaf_pos: u64
 ) -> u8
@@ -379,7 +379,7 @@ machine check_nominees_prefix_loop(
     terminates by leaf_count - leaf_pos {
     transition leaf_pos < leaf_count {
         true -> {
-            let nominated: bool = nom_pos < nominees.length && nominees[nom_pos] == leaf_pos;
+            let nominated: bool8 = nom_pos < nominees.length && nominees[nom_pos] == leaf_pos;
             let next_nom: u64 = match nominated {
                 true -> nom_pos + 1u64,
                 _ -> nom_pos
@@ -399,7 +399,7 @@ machine check_nominees_prefix_loop(
 
 machine check_nominees_prefix(
     nominees: @[u64],
-    leaf_matches: @[bool],
+    leaf_matches: @[bool8],
     leaf_count: u64
 ) -> u8
     requires leaf_count <= leaf_matches.length {
@@ -413,7 +413,7 @@ public machine into_selection(
     leaves_tag: u64,
     reach_tag: u64
 ) -> u8 {
-    let ok: bool = receipt.status == SCOPED_OK && receipt.module_tag == module_tag && receipt.source_tag == source_tag && receipt.leaves_tag == leaves_tag
+    let ok: bool8 = receipt.status == SCOPED_OK && receipt.module_tag == module_tag && receipt.source_tag == source_tag && receipt.leaves_tag == leaves_tag
         && receipt.reach_tag == reach_tag;
     match ok {
         true -> SCOPED_OK,

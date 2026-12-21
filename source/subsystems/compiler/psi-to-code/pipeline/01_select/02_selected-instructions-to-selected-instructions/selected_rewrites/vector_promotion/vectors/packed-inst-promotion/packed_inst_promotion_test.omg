@@ -15,7 +15,7 @@ public machine run_packed_inst_promotion_test<const Test: PackedInstPromotionTes
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -58,7 +58,7 @@ machine make_bitops_inst(
     lhs: u32,
     rhs: u32,
     dst: u32,
-    has_edges: bool
+    has_edges: bool8
 ) -> |bitops|::BitopsPackInst {
     |bitops|::BitopsPackInst {
         kind: kind,
@@ -103,7 +103,7 @@ public machine test_aarch64_bitops_pack_bsl_and_bic_folds()
         0u64,
         0u64
     ];
-    let multi_def: [bool; 12] = [
+    let multi_def: [bool8; 12] = [
         false,
         false,
         false,
@@ -146,7 +146,7 @@ public machine test_aarch64_bitops_pack_bsl_and_bic_folds()
         blank_prod,
         blank_prod
     ];
-    mutable ones: [bool; 12] = [
+    mutable ones: [bool8; 12] = [
         false,
         false,
         false,
@@ -240,7 +240,7 @@ public machine test_aarch64_bitops_pack_guards()
         0u64,
         0u64
     ];
-    let multi_def: [bool; 12] = [
+    let multi_def: [bool8; 12] = [
         false,
         false,
         false,
@@ -283,7 +283,7 @@ public machine test_aarch64_bitops_pack_guards()
         blank_prod,
         blank_prod
     ];
-    mutable ones: [bool; 12] = [
+    mutable ones: [bool8; 12] = [
         false,
         false,
         false,

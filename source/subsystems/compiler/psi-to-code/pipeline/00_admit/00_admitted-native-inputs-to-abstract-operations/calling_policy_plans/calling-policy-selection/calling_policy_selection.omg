@@ -58,7 +58,7 @@ public data ShapePathSummary [copy] {
 }
 
 public data NativeParameterMapping [copy] {
-    is_semantic_formal: bool;
+    is_semantic_formal: bool8;
     formal_ordinal: u64;
     semantic_shape_root: u64;
     native_ordinal: u64;
@@ -72,7 +72,7 @@ public data OpaqueMovementSummary [copy] {
 }
 
 public data CallingPolicyRequestSummary [copy] {
-    has_declaration: bool;
+    has_declaration: bool8;
     declaration_identifier: u64;
     instance_count: u64;
 }
@@ -343,7 +343,7 @@ public machine resolve_shape_path(
 }
 
 data ParameterMatchState [copy] {
-    had_shape_error: bool;
+    had_shape_error: bool8;
     match_count: u64;
     matched_formal_ordinal: u64;
     matched_root_shape: u64;
@@ -447,7 +447,7 @@ machine match_native_parameter_for_formal(
         },
         false -> {
             let entry: NativeParameterMapping = native_parameters[native_index];
-            let matches_entry: bool = entry.is_semantic_formal && entry.formal_ordinal == formal_ordinal && entry.semantic_shape_root == semantic_shape_root;
+            let matches_entry: bool8 = entry.is_semantic_formal && entry.formal_ordinal == formal_ordinal && entry.semantic_shape_root == semantic_shape_root;
             transition matches_entry {
                 true -> {
                     match_native_parameter_for_formal(
@@ -478,7 +478,7 @@ public machine resolve_opaque_movement(
     shapes: @[BoundaryShapeNode],
     fields: @[BoundaryShapeField],
     parameter_roots: @[u64],
-    has_result: bool,
+    has_result: bool8,
     result_root: u64,
     native_parameters: @[NativeParameterMapping],
     target_shape_index: u64
@@ -610,7 +610,7 @@ public machine validate_calling_policy_roster(
 }
 
 public data CallingPolicyAdmissionSummary [copy] {
-    admitted: bool;
+    admitted: bool8;
     custody_status: u64;
     roster_status: u64;
 }
@@ -621,8 +621,8 @@ public data CallingPolicyAdmissionSummary [copy] {
 // valid calling-declaration custody.
 public machine validate_calling_policy_custody(
     calling_policy_request_count: u64,
-    has_publication_metadata: bool,
-    calling_custody_valid: bool
+    has_publication_metadata: bool8,
+    calling_custody_valid: bool8
 ) -> u64 {
     match calling_policy_request_count == 0u64 {
         true -> CALLING_CUSTODY_OK,
@@ -640,8 +640,8 @@ public machine validate_calling_policy_custody(
 
 public machine validate_calling_policy_roster_with_custody(
     requests: @[CallingPolicyRequestSummary],
-    has_publication_metadata: bool,
-    calling_custody_valid: bool
+    has_publication_metadata: bool8,
+    calling_custody_valid: bool8
 ) -> CallingPolicyAdmissionSummary {
     let custody_status: u64 = validate_calling_policy_custody(requests.length, has_publication_metadata, calling_custody_valid);
     match custody_status != CALLING_CUSTODY_OK {
@@ -665,9 +665,9 @@ machine has_policy_for_declaring_or_owner_loop(
     instances: @[CallingPolicyInstanceRecord],
     declaring_application_identifier: u64,
     owner_application_identifier: u64,
-    has_owner_filter: bool,
+    has_owner_filter: bool8,
     instance_index: u64
-) -> bool
+) -> bool8
     requires instance_index <= instances.length
     terminates by (instances.length - instance_index) -> |nat|::Nat::Descending {
     transition instance_index >= instances.length {
@@ -676,7 +676,7 @@ machine has_policy_for_declaring_or_owner_loop(
         },
         false -> {
             let declaring_id: u64 = instances[instance_index].declaring_application_identifier;
-            let matches_policy: bool = declaring_id == declaring_application_identifier || (has_owner_filter && declaring_id == owner_application_identifier);
+            let matches_policy: bool8 = declaring_id == declaring_application_identifier || (has_owner_filter && declaring_id == owner_application_identifier);
             transition matches_policy {
                 true -> {
                     true
@@ -705,7 +705,7 @@ machine scan_settled_calling_applications(
     abi_identifier: u64,
     target_identifier: u64,
     owner_application_identifier: u64,
-    has_owner_filter: bool,
+    has_owner_filter: bool8,
     application_index: u64,
     match_count: u64,
     matched_application_identifier: u64
@@ -722,8 +722,8 @@ machine scan_settled_calling_applications(
         },
         false -> {
             let candidate: SettledCallingApplicationRecord = settled[application_index];
-            let owner_matches: bool = !has_owner_filter || candidate.owner_application_identifier == owner_application_identifier;
-            let matches_row: bool = candidate.abi_identifier == abi_identifier && candidate.target_identifier == target_identifier && owner_matches;
+            let owner_matches: bool8 = !has_owner_filter || candidate.owner_application_identifier == owner_application_identifier;
+            let matches_row: bool8 = candidate.abi_identifier == abi_identifier && candidate.target_identifier == target_identifier && owner_matches;
             transition matches_row {
                 true -> {
                     transition match_count >= 1u64 {
@@ -771,8 +771,8 @@ public machine select_calling_application_or_default(
     target_identifier: u64,
     declaring_application_identifier: u64,
     owner_application_identifier: u64,
-    has_owner_filter: bool,
-    is_default_abi_eligible: bool
+    has_owner_filter: bool8,
+    is_default_abi_eligible: bool8
 ) -> CallingSelectionSummary {
     let settled_match: SettledMatchState = scan_settled_calling_applications(
         settled,
@@ -842,8 +842,8 @@ public data SortedAbiIndexEntry [copy] {
 }
 
 public data SortedAbiInsertResult [copy] {
-    ok: bool;
-    found_existing: bool;
+    ok: bool8;
+    found_existing: bool8;
     existing_row_index: u64;
     entry_count: u64;
 }
@@ -852,7 +852,7 @@ machine abi_entries_strictly_sorted(
     entries: @[SortedAbiIndexEntry],
     entry_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length && idx <= entry_count
     terminates by entry_count - idx {
     match idx < entry_count {
@@ -983,7 +983,7 @@ public machine contains_calling_abi_index(
     entries: @[SortedAbiIndexEntry],
     entry_count: u64,
     abi_identifier: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length {
     match abi_entries_strictly_sorted(entries, entry_count, 0u64) {
         false -> false,

@@ -15,7 +15,7 @@ public machine run_interrupt_installation_guards_test<const Test: InterruptInsta
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -197,7 +197,7 @@ machine eval_gate_attr_body_loop(
     reg_vals: @mutable [u64],
     cmp_lhs: u64,
     cmp_rhs: u64
-) -> bool
+) -> bool8
     requires body_len <= insts.length
     requires idx <= body_len
     requires reg_vals.length >= 32u64
@@ -255,7 +255,7 @@ machine verify_all_256_gate_bytes_loop(
     attr_reg: u32,
     cond_reg: u32,
     byte_val: u64
-) -> bool
+) -> bool8
     requires body_len <= insts.length
     requires byte_val <= 256u64
     terminates by 256u64 - byte_val {
@@ -267,9 +267,9 @@ machine verify_all_256_gate_bytes_loop(
                 false -> false,
                 true -> {
                     reg_vals[attr_reg as u64] = byte_val;
-                    let ok: bool = eval_gate_attr_body_loop(insts, body_len, 0u64, @mutable reg_vals[..], 0u64, 0u64);
-                    let accepted: bool = reg_vals[cond_reg as u64] != 0u64;
-                    let expected: bool = byte_val == 142u64 || byte_val == 238u64;
+                    let ok: bool8 = eval_gate_attr_body_loop(insts, body_len, 0u64, @mutable reg_vals[..], 0u64, 0u64);
+                    let accepted: bool8 = reg_vals[cond_reg as u64] != 0u64;
+                    let expected: bool8 = byte_val == 142u64 || byte_val == 238u64;
                     match ok && accepted == expected {
                         false -> false,
                         true -> verify_all_256_gate_bytes_loop(insts, body_len, attr_reg, cond_reg, byte_val + 1u64)

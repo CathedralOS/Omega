@@ -61,7 +61,7 @@ public const SEALED_MAX_SELECTED: u64 = 32u64;
 public const SEALED_MAX_PAYLOAD_BYTES: u64 = 256u64;
 
 public data SealedExecutionHeader [copy] {
-    has_header: bool;
+    has_header: bool8;
     independent_entry_count: u64;
     expected_byte_length: u64;
     expected_digest_hash: u64;
@@ -95,13 +95,13 @@ public machine check_retained_call(
     selected_pool: @[u64],
     call: RetainedCall,
     actual_values: @[u64]
-) -> bool {
-    let same_site: bool = call.caller != 0u64 && expected.caller_machine_id == call.caller && expected.site_kind == call.site_kind && expected.site_id == call.site
+) -> bool8 {
+    let same_site: bool8 = call.caller != 0u64 && expected.caller_machine_id == call.caller && expected.site_kind == call.site_kind && expected.site_id == call.site
         && expected.has_boundary == (call.boundary != 0u64) && expected.boundary_id == call.boundary;
-    let no_provider: bool = call.provider_boundary == 0u64 && call.provider_candidate == 0u64;
-    let installed: bool = call.boundary != 0u64 && call.provider_boundary == call.boundary && call.provider_candidate == call.target && call.target != 0u64;
-    let direct: bool = call.foreign_boundary == 0u64 && call.target != 0u64 && (installed || (no_provider && call.boundary == 0u64));
-    let foreign: bool = no_provider && call.target == 0u64 && call.boundary != 0u64 && call.foreign_boundary == call.boundary;
+    let no_provider: bool8 = call.provider_boundary == 0u64 && call.provider_candidate == 0u64;
+    let installed: bool8 = call.boundary != 0u64 && call.provider_boundary == call.boundary && call.provider_candidate == call.target && call.target != 0u64;
+    let direct: bool8 = call.foreign_boundary == 0u64 && call.target != 0u64 && (installed || (no_provider && call.boundary == 0u64));
+    let foreign: bool8 = no_provider && call.target == 0u64 && call.boundary != 0u64 && call.foreign_boundary == call.boundary;
     match same_site && slices_equal_u64(scalar_pool, expected.scalar_args_start, expected.scalar_args_count, actual_values) {
         false -> false,
         true ->
@@ -124,15 +124,15 @@ public data SealedInvocationRow [copy] {
     caller_machine_id: u64;
     site_kind: u8;
     site_id: u64;
-    has_operation: bool;
+    has_operation: bool8;
     operation_id: u64;
-    has_boundary: bool;
+    has_boundary: bool8;
     boundary_id: u64;
     invocation_target_kind: u8;
     invocation_target_id: u64;
     reached_target_kind: u8;
     reached_target_id: u64;
-    has_successor: bool;
+    has_successor: bool8;
     successor_id: u64;
     position_block_id: u64;
     position_offset: u64;
@@ -140,11 +140,11 @@ public data SealedInvocationRow [copy] {
     scalar_args_count: u64;
     selected_start: u64;
     selected_count: u64;
-    targets_are_resolved: bool;
+    targets_are_resolved: bool8;
 }
 
 public data SealedScopeSummary [copy] {
-    is_main_scope: bool;
+    is_main_scope: bool8;
     scope_machine_id: u64;
     roots_start: u64;
     roots_count: u64;
@@ -152,14 +152,14 @@ public data SealedScopeSummary [copy] {
     reached_count: u64;
     invocations_start: u64;
     invocations_count: u64;
-    started: bool;
+    started: bool8;
     next_invocation_index: u64;
 }
 
 public data SealedAuditWorkspace {
     expected_target_arch: u8;
     header: SealedExecutionHeader;
-    decoded: bool;
+    decoded: bool8;
     payload_len: u64;
     payload_bytes: [u8; 256];
     scope_depth: u64;
@@ -227,10 +227,10 @@ public machine is_valid_hosted_target(
     pointer_size: u8,
     pointer_alignment: u8,
     expected_target_arch: u8
-) -> bool {
-    let arch_matches: bool = target_arch == expected_target_arch;
-    let pointer_ok: bool = pointer_size == 8u8 && pointer_alignment == 8u8;
-    let combo_ok: bool = match target_arch == SEALED_TARGET_ARCH_X86_64 {
+) -> bool8 {
+    let arch_matches: bool8 = target_arch == expected_target_arch;
+    let pointer_ok: bool8 = pointer_size == 8u8 && pointer_alignment == 8u8;
+    let combo_ok: bool8 = match target_arch == SEALED_TARGET_ARCH_X86_64 {
         true -> target_format == SEALED_TARGET_FORMAT_ELF || target_format == SEALED_TARGET_FORMAT_MACHO || target_format == SEALED_TARGET_FORMAT_PE,
         false ->
             match target_arch == SEALED_TARGET_ARCH_AARCH64 {
@@ -301,7 +301,7 @@ public machine validate_sealed_chunk_frame(
     match current_offset < expected_byte_length {
         false -> SEALED_STATUS_WRONG_CHUNK_INDEX,
         true -> {
-            let aligned_offset: bool = (current_offset % SEALED_CHUNK_BYTES) == 0u64;
+            let aligned_offset: bool8 = (current_offset % SEALED_CHUNK_BYTES) == 0u64;
             let expected_chunk_index: u64 = current_offset / SEALED_CHUNK_BYTES;
             match aligned_offset && chunk_index == expected_chunk_index {
                 false -> SEALED_STATUS_WRONG_CHUNK_INDEX,
@@ -447,7 +447,7 @@ public machine sealed_domain_byte(
 machine verify_domain_prefix_loop(
     payload_bytes: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= SEALED_DOMAIN_LEN
     requires SEALED_DOMAIN_LEN <= payload_bytes.length
     terminates by SEALED_DOMAIN_LEN - byte_index {
@@ -562,7 +562,7 @@ machine is_strictly_ascending_u64_loop(
     values: @[u64],
     item_cursor: u64,
     item_end: u64
-) -> bool
+) -> bool8
     requires item_cursor <= item_end
     requires item_end <= values.length
     terminates by item_end - item_cursor {
@@ -586,7 +586,7 @@ public machine is_strictly_ascending_u64_slice(
     values: @[u64],
     range_start: u64,
     range_count: u64
-) -> bool {
+) -> bool8 {
     match range_start <= values.length && range_count <= values.length - range_start {
         false -> false,
         true -> is_strictly_ascending_u64_loop(values, range_start, range_start + range_count)
@@ -599,7 +599,7 @@ machine binary_search_u64_loop(
     lower_bound: u64,
     remaining_span: u64,
     target_value: u64
-) -> bool
+) -> bool8
     requires lower_bound <= values.length
     requires remaining_span <= values.length - lower_bound
     terminates by remaining_span {
@@ -631,7 +631,7 @@ public machine binary_search_u64_range(
     range_start: u64,
     range_count: u64,
     target_value: u64
-) -> bool {
+) -> bool8 {
     match range_start <= values.length && range_count <= values.length - range_start {
         false -> false,
         true -> binary_search_u64_loop(values, range_start, range_count, target_value)
@@ -645,7 +645,7 @@ machine all_roots_in_reached_loop(
     reached: @[u64],
     reached_start: u64,
     reached_count: u64
-) -> bool
+) -> bool8
     requires root_cursor <= root_end
     requires root_end <= roots.length
     terminates by root_end - root_cursor {
@@ -662,7 +662,7 @@ machine all_roots_in_reached_loop(
 machine invocation_key_less_than(
     left_row: SealedInvocationRow,
     right_row: SealedInvocationRow
-) -> bool {
+) -> bool8 {
     match left_row.caller_machine_id != right_row.caller_machine_id {
         true -> left_row.caller_machine_id < right_row.caller_machine_id,
         false ->
@@ -690,7 +690,7 @@ machine validate_invocations_loop(
         false -> {
             let current_row: SealedInvocationRow = invocations[row_cursor];
             let next_cursor: u64 = row_cursor + 1u64;
-            let order_ok: bool = match next_cursor >= row_end {
+            let order_ok: bool8 = match next_cursor >= row_end {
                 true -> true,
                 false -> invocation_key_less_than(current_row, invocations[next_cursor])
             };
@@ -806,9 +806,9 @@ machine copy_invocations_into_pool_loop(
                 false -> SEALED_STATUS_CAPACITY_EXCEEDED,
                 true -> {
                     let row: SealedInvocationRow = src_rows[row_cursor];
-                    let scalar_ok: bool = row.scalar_args_start <= src_scalar_args.length && row.scalar_args_count <= src_scalar_args.length - row.scalar_args_start
+                    let scalar_ok: bool8 = row.scalar_args_start <= src_scalar_args.length && row.scalar_args_count <= src_scalar_args.length - row.scalar_args_start
                         && row.scalar_args_count <= dst_scalar_args.length && $dst_scalar_len <= dst_scalar_args.length - row.scalar_args_count;
-                    let selected_ok: bool = row.selected_start <= src_selected.length && row.selected_count <= src_selected.length - row.selected_start
+                    let selected_ok: bool8 = row.selected_start <= src_selected.length && row.selected_count <= src_selected.length - row.selected_start
                         && row.selected_count <= dst_selected.length && $dst_selected_len <= dst_selected.length - row.selected_count;
                     match scalar_ok && selected_ok {
                         false -> SEALED_STATUS_CAPACITY_EXCEEDED,
@@ -877,7 +877,7 @@ machine copy_invocations_into_pool_loop(
 // Caller pushes independent entry scopes in reverse root order, followed by the
 // main scope last (matching `scopes.reverse(); scopes.push(main);` in `sealed.rs:117-118`).
 public machine push_validated_scope(
-    is_main_scope: bool,
+    is_main_scope: bool8,
     scope_machine_id: u64,
     roots: @[u64],
     reached: @[u64],
@@ -902,10 +902,10 @@ public machine push_validated_scope(
     match valid_status != SEALED_STATUS_OK {
         true -> valid_status,
         false -> {
-            let roots_fit: bool = roots.length <= SEALED_MAX_MACHINES && workspace.roots_pool_len <= SEALED_MAX_MACHINES - roots.length;
-            let reached_fit: bool = reached.length <= SEALED_MAX_MACHINES && workspace.reached_pool_len <= SEALED_MAX_MACHINES - reached.length;
-            let inv_fit: bool = invocations.length <= SEALED_MAX_INVOCATIONS && workspace.invocations_pool_len <= SEALED_MAX_INVOCATIONS - invocations.length;
-            let scope_fit: bool = workspace.scope_depth < SEALED_MAX_SCOPES;
+            let roots_fit: bool8 = roots.length <= SEALED_MAX_MACHINES && workspace.roots_pool_len <= SEALED_MAX_MACHINES - roots.length;
+            let reached_fit: bool8 = reached.length <= SEALED_MAX_MACHINES && workspace.reached_pool_len <= SEALED_MAX_MACHINES - reached.length;
+            let inv_fit: bool8 = invocations.length <= SEALED_MAX_INVOCATIONS && workspace.invocations_pool_len <= SEALED_MAX_INVOCATIONS - invocations.length;
+            let scope_fit: bool8 = workspace.scope_depth < SEALED_MAX_SCOPES;
             match roots_fit && reached_fit && inv_fit && scope_fit {
                 false -> SEALED_STATUS_CAPACITY_EXCEEDED,
                 true -> {
@@ -1007,7 +1007,7 @@ public machine finalize_unpacked_scopes(
     main_roots: @[u64],
     independent_entries: @[u64],
     encoded_entry_count: u64,
-    has_trailing_bytes: bool,
+    has_trailing_bytes: bool8,
     workspace: @mutable SealedAuditWorkspace
 ) -> u8 {
     match !workspace.header.has_header {
@@ -1044,7 +1044,7 @@ machine slices_equal_u64_loop(
     actual_values: @[u64],
     item_cursor: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_cursor <= item_count
     requires item_count <= actual_values.length
     requires expected_start <= expected_pool.length
@@ -1065,7 +1065,7 @@ machine slices_equal_u64(
     expected_start: u64,
     expected_count: u64,
     actual_values: @[u64]
-) -> bool {
+) -> bool8 {
     match expected_count == actual_values.length && expected_start <= expected_pool.length && expected_count <= expected_pool.length - expected_start {
         false -> false,
         true -> slices_equal_u64_loop(expected_pool, expected_start, actual_values, 0u64, expected_count)
@@ -1073,7 +1073,7 @@ machine slices_equal_u64(
 }
 
 data SumSlotsResult [copy] {
-    ok: bool;
+    ok: bool8;
     total: u64;
 }
 
@@ -1111,7 +1111,7 @@ machine sum_scope_scalar_slots_loop(
 
 // 1:1 port of `DAGREACH1` handling in `sealed.rs:228-269`.
 public machine record_reach_header(
-    is_main_scope: bool,
+    is_main_scope: bool8,
     scope_machine_id: u64,
     reported_invocation_count: u64,
     reported_slot_count: u64,
@@ -1124,7 +1124,7 @@ public machine record_reach_header(
         false -> {
             let top_slot: u64 = workspace.scope_depth - 1u64;
             let scope: SealedScopeSummary = workspace.scopes[top_slot];
-            let name_matches: bool = scope.is_main_scope == is_main_scope && (is_main_scope || scope.scope_machine_id == scope_machine_id);
+            let name_matches: bool8 = scope.is_main_scope == is_main_scope && (is_main_scope || scope.scope_machine_id == scope_machine_id);
             match !name_matches {
                 true -> SEALED_STATUS_WRONG_SCOPE_NAME,
                 false ->
@@ -1134,7 +1134,7 @@ public machine record_reach_header(
                             match reported_invocation_count != scope.invocations_count {
                                 true -> SEALED_STATUS_WRONG_INVOCATION_COUNT,
                                 false -> {
-                                    let inv_end_ok: bool = scope.invocations_start <= SEALED_MAX_INVOCATIONS && scope.invocations_count <= SEALED_MAX_INVOCATIONS - scope.invocations_start;
+                                    let inv_end_ok: bool8 = scope.invocations_start <= SEALED_MAX_INVOCATIONS && scope.invocations_count <= SEALED_MAX_INVOCATIONS - scope.invocations_start;
                                     match !inv_end_ok {
                                         true -> SEALED_STATUS_CAPACITY_EXCEEDED,
                                         false -> {
@@ -1198,7 +1198,7 @@ public machine record_reach_header(
 
 // 1:1 port of `DAGINVOKE1` + `check_call()` in `sealed.rs:122-154, 253-269`.
 public machine record_invocation_row(
-    is_main_scope: bool,
+    is_main_scope: bool8,
     scope_machine_id: u64,
     reported_invocation_index: u64,
     reported_row: SealedInvocationRow,
@@ -1211,7 +1211,7 @@ public machine record_invocation_row(
         false -> {
             let top_slot: u64 = workspace.scope_depth - 1u64;
             let scope: SealedScopeSummary = workspace.scopes[top_slot];
-            let name_matches: bool = scope.is_main_scope == is_main_scope && (is_main_scope || scope.scope_machine_id == scope_machine_id);
+            let name_matches: bool8 = scope.is_main_scope == is_main_scope && (is_main_scope || scope.scope_machine_id == scope_machine_id);
             match !name_matches {
                 true -> SEALED_STATUS_WRONG_SCOPE_NAME,
                 false ->
@@ -1222,7 +1222,7 @@ public machine record_invocation_row(
                             match reported_invocation_index == cur_inv_index && cur_inv_index < scope.invocations_count {
                                 false -> SEALED_STATUS_WRONG_INVOCATION_INDEX,
                                 true -> {
-                                    let inv_fits: bool = scope.invocations_start <= SEALED_MAX_INVOCATIONS && cur_inv_index < SEALED_MAX_INVOCATIONS - scope.invocations_start;
+                                    let inv_fits: bool8 = scope.invocations_start <= SEALED_MAX_INVOCATIONS && cur_inv_index < SEALED_MAX_INVOCATIONS - scope.invocations_start;
                                     match !inv_fits {
                                         true -> SEALED_STATUS_CAPACITY_EXCEEDED,
                                         false -> {
@@ -1241,7 +1241,7 @@ public machine record_invocation_row(
                                                                 ) {
                                                                 true -> SEALED_STATUS_WRONG_SCALAR_ARGUMENTS,
                                                                 false -> {
-                                                                    let fields_match: bool = reported_row.site_kind == expected_row.site_kind
+                                                                    let fields_match: bool8 = reported_row.site_kind == expected_row.site_kind
                                                                         && reported_row.site_id == expected_row.site_id && reported_row.has_operation == expected_row.has_operation
                                                                         && reported_row.operation_id == expected_row.operation_id && reported_row.has_boundary == expected_row.has_boundary
                                                                         && reported_row.boundary_id == expected_row.boundary_id && reported_row.invocation_target_kind == expected_row.invocation_target_kind

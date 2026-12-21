@@ -62,7 +62,7 @@ public data IndexedTextRelocationSpan [copy] {
 }
 
 public data RelocationSpanBuildResult [copy] {
-    ok: bool;
+    ok: bool8;
     span_count: u64;
 }
 
@@ -82,9 +82,9 @@ public data ResolvedEffectsResult [copy] {
 }
 
 public data CohortSelectionState [copy] {
-    has_physical_entry: bool;
-    has_hosted_entry: bool;
-    has_cohort_primary_entry: bool;
+    has_physical_entry: bool8;
+    has_hosted_entry: bool8;
+    has_cohort_primary_entry: bool8;
     cohort_primary_entry: u64;
     current_entry: u64;
 }
@@ -95,12 +95,12 @@ public data CohortSelectionResult [copy] {
 }
 
 public data TerminalEntryValidationInput [copy] {
-    psi_matches_identity: bool;
-    has_entry_body: bool;
+    psi_matches_identity: bool8;
+    has_entry_body: bool8;
     entry_machine: u64;
-    has_installed_entry: bool;
+    has_installed_entry: bool8;
     installed_entry_machine: u64;
-    has_original_machine_entry: bool;
+    has_original_machine_entry: bool8;
     original_machine_entry: u64;
 }
 
@@ -108,7 +108,7 @@ public data TerminalEntryValidationInput [copy] {
 // for its exact length (`1..=9`), matching `faults.rs::is_canonical_x86_64_nop_padding`.
 machine matches_canonical_x86_64_nop(
     chunk: @[u8]
-) -> bool {
+) -> bool8 {
     match chunk.length {
         1u64 -> chunk[0u64] == 144u8,
         2u64 -> chunk[0u64] == 102u8 && chunk[1u64] == 144u8,
@@ -131,13 +131,13 @@ machine matches_canonical_x86_64_nop(
 
 public machine is_canonical_x86_64_nop_padding(
     padding: @[u8]
-) -> bool {
+) -> bool8 {
     verify_from(padding, 0u64)
 
     machine verify_from(
         padding: @[u8],
         padding_offset: u64
-    ) -> bool
+    ) -> bool8
         requires padding_offset <= padding.length
         terminates by padding.length - padding_offset {
         let remaining_bytes: u64 = padding.length - padding_offset;
@@ -207,11 +207,11 @@ public machine verify_and_strip_alignment_padding(
 // Mirrors `faults.rs::resolve_instruction_effects`: exactly one of encoded
 // instruction effects or deferred resolved branch effects must be present.
 public machine resolve_instruction_effects_source(
-    has_encoded_effects: bool,
+    has_encoded_effects: bool8,
     branch_effects_kind: u8
 ) -> ResolvedEffectsResult {
-    let has_branch: bool = branch_effects_kind == EFFECTS_SOURCE_CONDITIONAL_BRANCH || branch_effects_kind == EFFECTS_SOURCE_JUMP_BRANCH;
-    let valid_branch_kind: bool = branch_effects_kind == EFFECTS_SOURCE_NONE || has_branch;
+    let has_branch: bool8 = branch_effects_kind == EFFECTS_SOURCE_CONDITIONAL_BRANCH || branch_effects_kind == EFFECTS_SOURCE_JUMP_BRANCH;
+    let valid_branch_kind: bool8 = branch_effects_kind == EFFECTS_SOURCE_NONE || has_branch;
     match valid_branch_kind {
         false -> ResolvedEffectsResult {
                 status: EFFECTS_ERR_INVALID_SOURCE,
@@ -241,7 +241,7 @@ public machine resolve_instruction_effects_source(
 
 machine is_strictly_ascending_u64(
     items: @[u64]
-) -> bool {
+) -> bool8 {
     match items.length <= 1u64 {
         true -> true,
         false -> scan(items, 1u64)
@@ -250,7 +250,7 @@ machine is_strictly_ascending_u64(
     machine scan(
         xs: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= xs.length
         terminates by xs.length - idx {
         transition idx >= xs.length {
@@ -268,7 +268,7 @@ machine is_non_decreasing_u64(
     items: @[u64],
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start <= end && end <= items.length {
     match end - start <= 1u64 {
         true -> true,
@@ -279,7 +279,7 @@ machine is_non_decreasing_u64(
         xs: @[u64],
         idx: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= end && end <= xs.length
         terminates by end - idx {
         transition idx >= end {
@@ -295,14 +295,14 @@ machine is_non_decreasing_u64(
 
 machine u64_slice_all_unique(
     items: @[u64]
-) -> bool {
+) -> bool8 {
     outer(items, 0u64)
 
     machine inner(
         xs: @[u64],
         val: u64,
         j: u64
-    ) -> bool
+    ) -> bool8
         requires j <= xs.length
         terminates by xs.length - j {
         transition j >= xs.length {
@@ -318,7 +318,7 @@ machine u64_slice_all_unique(
     machine outer(
         xs: @[u64],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= xs.length
         terminates by xs.length - i {
         transition i >= xs.length {
@@ -335,7 +335,7 @@ machine u64_slice_all_unique(
 machine sorted_machines_contains(
     sorted_machines: @[u64],
     target_machine: u64
-) -> bool {
+) -> bool8 {
     match is_strictly_ascending_u64(sorted_machines) {
         false -> false,
         true -> search(sorted_machines, 0u64, sorted_machines.length, target_machine)
@@ -346,7 +346,7 @@ machine sorted_machines_contains(
         low_index: u64,
         remaining_span: u64,
         target_machine: u64
-    ) -> bool
+    ) -> bool8
         requires low_index <= sorted_machines.length && remaining_span <= sorted_machines.length - low_index
         terminates by remaining_span {
         transition remaining_span > 0u64 {
@@ -380,7 +380,7 @@ public machine check_installed_fault_instruction(
     trap_behavior: u8,
     fault_operation: u8,
     direct_call_target: u64,
-    is_relative_branch: bool,
+    is_relative_branch: bool8,
     sorted_closure_machines: @[u64]
 ) -> u32 {
     match fault_operation > FAULT_OP_DYNAMIC_CALL {
@@ -409,7 +409,7 @@ public machine check_installed_fault_instruction(
                                 false ->
                                     match trap_behavior == TRAP_MAY_ARCHITECTURAL_FAULT_V1 {
                                         true -> {
-                                            let discharged: bool = fault_operation == FAULT_OP_MEMORY_OR_STACK || fault_operation == FAULT_OP_PRIVILEGED
+                                            let discharged: bool8 = fault_operation == FAULT_OP_MEMORY_OR_STACK || fault_operation == FAULT_OP_PRIVILEGED
                                                 || is_relative_branch || fault_operation == FAULT_OP_DIRECT_CALL;
                                             match discharged {
                                                 true -> FAULT_CHECK_OK,
@@ -429,8 +429,8 @@ public machine check_installed_fault_instruction(
 public machine select_hosted_cohort_entry(
     state: CohortSelectionState,
     requested_entry: u64,
-    function_exists_in_object: bool,
-    is_free_unit_entry: bool
+    function_exists_in_object: bool8,
+    is_free_unit_entry: bool8
 ) -> CohortSelectionResult {
     match state.has_physical_entry || state.has_hosted_entry {
         true -> CohortSelectionResult { status: COHORT_ERR_NOT_PRE_HOSTED, updated_state: state },
@@ -441,8 +441,8 @@ public machine select_hosted_cohort_entry(
                     match !is_free_unit_entry {
                         true -> CohortSelectionResult { status: COHORT_ERR_NOT_FREE_UNIT_ENTRY, updated_state: state },
                         false -> {
-                            let should_record_primary: bool = !state.has_cohort_primary_entry && state.current_entry != requested_entry;
-                            let next_has_primary: bool = state.has_cohort_primary_entry || should_record_primary;
+                            let should_record_primary: bool8 = !state.has_cohort_primary_entry && state.current_entry != requested_entry;
+                            let next_has_primary: bool8 = state.has_cohort_primary_entry || should_record_primary;
                             let next_primary: u64 = match should_record_primary {
                                 true -> state.current_entry,
                                 false -> state.cohort_primary_entry
@@ -550,7 +550,7 @@ machine collect_text_relocations_loop(
 machine relocation_span_less(
     a: IndexedTextRelocationSpan,
     b: IndexedTextRelocationSpan
-) -> bool {
+) -> bool8 {
     match a.span_start != b.span_start {
         true -> a.span_start < b.span_start,
         false -> a.prefix_max_end < b.prefix_max_end
@@ -561,7 +561,7 @@ machine relocation_spans_is_sorted_loop(
     spans: @[IndexedTextRelocationSpan],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= spans.length && idx <= count
     terminates by count - idx {
     transition idx >= count {
@@ -773,7 +773,7 @@ public machine try_build_text_relocation_spans(
 machine relocation_spans_are_canonical(
     spans: @[IndexedTextRelocationSpan],
     count: u64
-) -> bool
+) -> bool8
     requires count <= spans.length {
     scan(spans, count, 0u64)
 
@@ -781,7 +781,7 @@ machine relocation_spans_are_canonical(
         xs: @[IndexedTextRelocationSpan],
         count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= count && count <= xs.length
         terminates by count - idx {
         transition idx < count {
@@ -839,7 +839,7 @@ public machine has_text_relocation_in_range(
     span_count: u64,
     query_start: u64,
     query_end: u64
-) -> bool {
+) -> bool8 {
     match span_count <= spans.length {
         false -> true,
         true ->

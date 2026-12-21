@@ -17,7 +17,7 @@ public const SLOT_UNSET: u64 = 18446744073709551615u64;
 public data AccessViewInputRow [copy] {
     machine_id: u32;
     position: u32;
-    is_exclusive: bool;
+    is_exclusive: bool8;
 }
 
 public data AccessViewEstRow [copy] {
@@ -36,7 +36,7 @@ public machine paths_prefix_overlap(
     len_b: u8,
     b0: u32,
     b1: u32
-) -> bool {
+) -> bool8 {
     match len_a == 0u8 || len_b == 0u8 {
         true -> true,
         _ -> {
@@ -56,7 +56,7 @@ public machine paths_prefix_overlap(
 public machine referents_overlap(
     a: AccessViewEstRow,
     b: AccessViewEstRow
-) -> bool {
+) -> bool8 {
     a.opaque_identity == b.opaque_identity && paths_prefix_overlap(a.path_len, a.path0, a.path1, b.path_len, b.path0, b.path1)
 }
 
@@ -117,7 +117,7 @@ machine check_aliases_against_prefix(
     cur_slot: u64,
     cur_est: AccessViewEstRow,
     scan: u64
-) -> bool
+) -> bool8
     requires cur_slot < entry_rows.length && scan <= cur_slot && entry_rows.length <= matched.length
     terminates by cur_slot - scan {
     transition scan < cur_slot {
@@ -125,7 +125,7 @@ machine check_aliases_against_prefix(
             let prev_idx: u64 = matched[scan];
             match prev_idx < ests.length {
                 true -> {
-                    let either_excl: bool = entry_rows[cur_slot].is_exclusive || entry_rows[scan].is_exclusive;
+                    let either_excl: bool8 = entry_rows[cur_slot].is_exclusive || entry_rows[scan].is_exclusive;
                     match either_excl && referents_overlap(cur_est, ests[prev_idx]) {
                         true -> true,
                         _ -> check_aliases_against_prefix(entry_rows, ests, matched, cur_slot, cur_est, scan + 1u64)
@@ -234,7 +234,7 @@ machine fact_seen_earlier(
     f: ReachingFact,
     limit: u64,
     scan: u64
-) -> bool
+) -> bool8
     requires limit <= facts.length && scan <= limit
     terminates by limit - scan {
     transition scan < limit {
@@ -326,7 +326,7 @@ machine dedup_and_check_unknown_loop(
 }
 
 public machine collapse_residency_edge(
-    observes_or_joins: bool,
+    observes_or_joins: bool8,
     facts: @[ReachingFact]
 ) -> ResidencyEdgeSummary {
     match !observes_or_joins {
@@ -351,23 +351,23 @@ public const ATOMIC_ADMIT_UNSUPPORTED_ROOT: u8 = 1u8;
 public const ATOMIC_ADMIT_MALFORMED: u8 = 2u8;
 
 public data AtomicAccessAdmitCheck [copy] {
-    has_root_type: bool;
-    has_leaf_scalar: bool;
+    has_root_type: bool8;
+    has_leaf_scalar: bool8;
     leaf_scalar_id: u32;
     event_kind: u8;
-    result_is_unit: bool;
-    result_is_scalar: bool;
+    result_is_unit: bool8;
+    result_is_scalar: bool8;
     result_scalar_id: u32;
-    result_is_plain_once_structural: bool;
-    once_outcome_cases_match: bool;
-    ordering_is_legal: bool;
-    custody_is_consistent: bool;
+    result_is_plain_once_structural: bool8;
+    once_outcome_cases_match: bool8;
+    ordering_is_legal: bool8;
+    custody_is_consistent: bool8;
 }
 
 public data ResidencyEdgeSplit [copy] {
-    ok: bool;
-    has_reads_from: bool;
-    has_modification_after: bool;
+    ok: bool8;
+    has_reads_from: bool8;
+    has_modification_after: bool8;
     edge: ResidencyEdgeSummary;
 }
 
@@ -381,7 +381,7 @@ public machine admit_atomic_access_event(
             match !check.has_leaf_scalar {
                 true -> ATOMIC_ADMIT_MALFORMED,
                 false -> {
-                    let result_ok: bool = match check.event_kind {
+                    let result_ok: bool8 = match check.event_kind {
                         0u8 -> check.result_is_scalar && check.result_scalar_id == check.leaf_scalar_id,
                         1u8 -> check.result_is_unit,
                         2u8 -> check.result_is_scalar && check.result_scalar_id == check.leaf_scalar_id,
@@ -401,8 +401,8 @@ public machine admit_atomic_access_event(
 
 // 1:1 mirror of `atomic_events.rs::lower` lines 129-171 residency edge split.
 public machine split_atomic_residency_edges(
-    observes_resident: bool,
-    joins_modification_order: bool,
+    observes_resident: bool8,
+    joins_modification_order: bool8,
     facts: @[ReachingFact]
 ) -> ResidencyEdgeSplit {
     let summary: ResidencyEdgeSummary = collapse_residency_edge(observes_resident || joins_modification_order, facts);
@@ -444,16 +444,16 @@ public const LATEST_WRITE_UNKNOWN: u8 = 3u8;
 public data LatestWriteCheck [copy] {
     op_id: u32;
     op_class: u8;
-    produces_target_root: bool;
-    same_root: bool;
-    same_fields: bool;
-    modifies_resident: bool;
-    may_alias_other_root: bool;
-    target_has_referent: bool;
-    other_has_referent: bool;
-    store_target_resolved: bool;
-    fields_may_intersect: bool;
-    lends_or_aliases_root: bool;
+    produces_target_root: bool8;
+    same_root: bool8;
+    same_fields: bool8;
+    modifies_resident: bool8;
+    may_alias_other_root: bool8;
+    target_has_referent: bool8;
+    other_has_referent: bool8;
+    store_target_resolved: bool8;
+    fields_may_intersect: bool8;
+    lends_or_aliases_root: bool8;
 }
 
 public data LatestWriteOutcome [copy] {

@@ -26,9 +26,9 @@ public data ScalarBlockSpan [copy] {
 public data ScalarInstSpan [copy] {
     read_start: u32;
     read_len: u32;
-    has_write: bool;
+    has_write: bool8;
     write_value: u64;
-    is_call: bool;
+    is_call: bool8;
 }
 
 public data PredEdgeNode [copy] {
@@ -46,7 +46,7 @@ public data ScalarVregSummary [copy] {
     value: u64;
     frag_start: u32;
     frag_len: u32;
-    crosses_call: bool;
+    crosses_call: bool8;
 }
 
 public data ScalarRangesOutcome [copy] {
@@ -128,7 +128,7 @@ public machine block_has_call_in_fragment(
     call_end: u64,
     frag_start: u32,
     frag_end: u32
-) -> bool
+) -> bool8
     requires call_start <= call_end && call_end <= call_points.length {
     let idx: u64 = upper_bound_loop(call_points, frag_start, call_start, call_end - call_start);
     match idx < call_end {
@@ -168,7 +168,7 @@ public machine block_has_call_in_fragment(
 machine event_less(
     a: ScalarEvent,
     b: ScalarEvent
-) -> bool {
+) -> bool8 {
     a.value < b.value || (a.value == b.value && (a.block < b.block || (a.block == b.block && a.point < b.point)))
 }
 
@@ -393,7 +393,7 @@ public machine compute_scalar_ranges(
     out_vregs: @mutable [ScalarVregSummary],
     out_frags: @mutable [|fr|::LiveRangeFragment]
 ) -> ScalarRangesOutcome {
-    let basic_ok: bool = block_count <= blocks.length && block_count < 4294967295u64 && block_count <= pred_head.length && block_count + 1u64 <= call_offsets.length
+    let basic_ok: bool8 = block_count <= blocks.length && block_count < 4294967295u64 && block_count <= pred_head.length && block_count + 1u64 <= call_offsets.length
         && block_count <= ends.length && block_count <= touched.length && block_count <= out_domains.length;
     transition basic_ok {
         false -> ScalarRangesOutcome {
@@ -649,7 +649,7 @@ public machine compute_scalar_ranges(
                         let next_end: u32 = st.end_point + 2u32;
                         let pt: u32 = next_end - 1u32;
                         let inst: ScalarInstSpan = all_insts[i_cur];
-                        let call_ok: bool = !inst.is_call || st.call_count < c_points.length;
+                        let call_ok: bool8 = !inst.is_call || st.call_count < c_points.length;
                         let next_calls: u64 = match inst.is_call && st.call_count < c_points.length {
                             true -> {
                                 c_points[st.call_count] = pt;
@@ -659,7 +659,7 @@ public machine compute_scalar_ranges(
                         };
                         let r_start: u64 = inst.read_start as u64;
                         let r_len: u64 = inst.read_len as u64;
-                        let reads_span_ok: bool = r_start <= all_reads.length && r_len <= all_reads.length - r_start;
+                        let reads_span_ok: bool8 = r_start <= all_reads.length && r_len <= all_reads.length - r_start;
                         transition !call_ok || !reads_span_ok {
                             true ->
                                 BlockInstState {
@@ -681,7 +681,7 @@ public machine compute_scalar_ranges(
                                             read_count: rd_res.read_count
                                         },
                                     false -> {
-                                        let write_ok: bool = !inst.has_write || st.def_count < defs.length;
+                                        let write_ok: bool8 = !inst.has_write || st.def_count < defs.length;
                                         transition !write_ok {
                                             true ->
                                                 BlockInstState {
@@ -763,7 +763,7 @@ public machine compute_scalar_ranges(
                 let p_len: u64 = blk.param_len as u64;
                 let i_start: u64 = blk.inst_start as u64;
                 let i_len: u64 = blk.inst_len as u64;
-                let spans_ok: bool = s_start <= all_succs.length && s_len <= all_succs.length - s_start && p_start <= all_params.length && p_len <= all_params.length - p_start
+                let spans_ok: bool8 = s_start <= all_succs.length && s_len <= all_succs.length - s_start && p_start <= all_params.length && p_len <= all_params.length - p_start
                     && i_start <= all_insts.length && i_len <= all_insts.length - i_start;
                 transition spans_ok {
                     false ->
@@ -993,8 +993,8 @@ public machine compute_scalar_ranges(
         b_ends: @mutable [u32],
         frags_out: @mutable [|fr|::LiveRangeFragment],
         frag_base: u64,
-        seen_cross: bool
-    ) -> bool
+        seen_cross: bool8
+    ) -> bool8
         requires b_count <= b_ends.length
             && b_count < 4294967295u64
             && b_count + 1u64 <= c_offsets.length
@@ -1023,7 +1023,7 @@ public machine compute_scalar_ranges(
                 };
                 frags_out[frag_base + t_cur] = |fr|::LiveRangeFragment { block: blk_u32, start: f_start, end: f_end };
                 let next_blk: u64 = blk + 1u64;
-                let crosses_here: bool = match !seen_cross && blk < c_offsets.length && next_blk < c_offsets.length {
+                let crosses_here: bool8 = match !seen_cross && blk < c_offsets.length && next_blk < c_offsets.length {
                     true -> {
                         let cs: u64 = c_offsets[blk] as u64;
                         let ce: u64 = c_offsets[next_blk] as u64;
@@ -1110,7 +1110,7 @@ public machine compute_scalar_ranges(
                 },
             true -> {
                 let def_ev: ScalarEvent = defs[d_cur];
-                let is_dup: bool = d_cur > 0u64 && defs[d_cur - 1u64].value == def_ev.value;
+                let is_dup: bool8 = d_cur > 0u64 && defs[d_cur - 1u64].value == def_ev.value;
                 transition is_dup {
                     true ->
                         ScalarRangesOutcome {
@@ -1121,7 +1121,7 @@ public machine compute_scalar_ranges(
                             error_value: def_ev.value
                         },
                     false -> {
-                        let has_undef_before: bool = r_cur < r_count && sorted_reads[r_cur].value < def_ev.value;
+                        let has_undef_before: bool8 = r_cur < r_count && sorted_reads[r_cur].value < def_ev.value;
                         transition has_undef_before {
                             true ->
                                 ScalarRangesOutcome {
@@ -1169,7 +1169,7 @@ public machine compute_scalar_ranges(
                                                 },
                                             false -> {
                                                 sort_u32_slice(b_touched, t_count);
-                                                let crosses: bool = emit_frags_loop(
+                                                let crosses: bool8 = emit_frags_loop(
                                                     b_count,
                                                     c_count,
                                                     c_offsets,

@@ -11,7 +11,7 @@ public data VersionPair [copy] {
 }
 
 public data VersionPlan [copy] {
-    ok: bool;
+    ok: bool8;
     need_count: u64;
     auxiliary_count: u64;
 }
@@ -50,14 +50,14 @@ public machine plan_version_needs(
 public machine valid_name(
     strings: @[u8],
     span: |tables|::NameSpan
-) -> bool {
+) -> bool8 {
     span.start > 0 && span.start < strings.length && span.len > 0 && span.len < strings.length - span.start && strings[span.start - 1] == 0 && strings[span.start + span.len] == 0
         && no_nul(@strings[span.start..span.start + span.len], 0)
 
     machine no_nul(
         bytes: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= bytes.length
         terminates by bytes.length - index {
         transition index < bytes.length {
@@ -74,14 +74,14 @@ public machine valid_name(
 machine pair_lt(
     a: VersionPair,
     b: VersionPair
-) -> bool {
+) -> bool8 {
     a.file < b.file || (a.file == b.file && a.name < b.name)
 }
 
 machine pair_eq(
     a: VersionPair,
     b: VersionPair
-) -> bool {
+) -> bool8 {
     a.file == b.file && a.name == b.name
 }
 
@@ -245,7 +245,7 @@ machine collect(
     pairs: @mutable [VersionPair],
     index: u64,
     count: u64,
-    strictly_sorted: bool
+    strictly_sorted: bool8
 ) -> u64
     requires index <= requests.length && count <= pairs.length && count <= MAX_PAIRS
     terminates by requests.length - index {
@@ -272,7 +272,7 @@ machine collect(
                         false ->
                             match count < pairs.length && count < MAX_PAIRS {
                                 true -> {
-                                    let next_sorted: bool = strictly_sorted && (count == 0u64 || pair_lt(pairs[count - 1u64], cand));
+                                    let next_sorted: bool8 = strictly_sorted && (count == 0u64 || pair_lt(pairs[count - 1u64], cand));
                                     pairs[count] = cand;
                                     collect(strings, requests, pairs, index + 1, count + 1, next_sorted)
                                 },
@@ -288,7 +288,7 @@ machine collect(
                                         _ -> {
                                             match compacted <= pairs.length / 2u64 {
                                                 true -> {
-                                                    let next_sorted: bool = compacted == 0u64 || pair_lt(pairs[compacted - 1u64], cand);
+                                                    let next_sorted: bool8 = compacted == 0u64 || pair_lt(pairs[compacted - 1u64], cand);
                                                     pairs[compacted] = cand;
                                                     collect(strings, requests, pairs, index + 1, compacted + 1, next_sorted)
                                                 },
@@ -330,7 +330,7 @@ machine assign(
     pairs: @[VersionPair],
     versions: @mutable [u16],
     index: u64
-) -> bool
+) -> bool8
     requires index <= requests.length && requests.length < versions.length && pairs.length <= MAX_PAIRS
     terminates by requests.length - index {
     transition index < requests.length {
@@ -409,7 +409,7 @@ machine group(
                 transition {
                     start > strings.length || pair.length > strings.length - start || pair.length > 4294967295u64 -> 0,
                     _ -> {
-                        let follows: bool = index + 1 < pairs.length && pairs[index + 1].file == file;
+                        let follows: bool8 = index + 1 < pairs.length && pairs[index + 1].file == file;
                         let next_offset: u32 = match follows {
                             true -> 16u32,
                             false -> 0u32

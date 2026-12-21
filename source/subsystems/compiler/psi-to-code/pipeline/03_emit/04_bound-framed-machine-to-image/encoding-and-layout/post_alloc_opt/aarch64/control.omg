@@ -17,7 +17,7 @@ const A64_REG_MASK: u32 = 31u32;
 // Matches `CMP` immediate (`0x7100_001f`) or unshifted register (`0x6b00_001f`).
 public machine is_guard_compare(
     word: u32
-) -> bool {
+) -> bool8 {
     (word & 0x7f80_001fu32) == 0x7100_001fu32 || (word & 0x7fe0_fc1fu32) == 0x6b00_001fu32
 }
 
@@ -31,24 +31,24 @@ public machine is_guard_compare(
 public machine subtract_and_test(
     subtraction: u32,
     compare: u32,
-    is_zero_or_nonzero_pred: bool,
-    flags_dead: bool
+    is_zero_or_nonzero_pred: bool8,
+    flags_dead: bool8
 ) -> |ldp|::OptWord {
     let destination: u32 = subtraction & A64_REG_MASK;
     let source: u32 = (subtraction >> 5u32) & A64_REG_MASK;
-    let register_form: bool = (subtraction & 0x7fe0_fc00u32) == 0x4b00_0000u32;
-    let imm_form: bool = (subtraction & 0x7f80_0000u32) == 0x5100_0000u32;
+    let register_form: bool8 = (subtraction & 0x7fe0_fc00u32) == 0x4b00_0000u32;
+    let imm_form: bool8 = (subtraction & 0x7f80_0000u32) == 0x5100_0000u32;
     match destination == A64_REG_MASK || (!register_form && !imm_form) {
         true -> |ldp|::OptWord { some: false, word: 0u32 },
         false -> {
             let combined: u32 = subtraction | A64_SET_FLAGS_BIT;
-            let same_operand_cmp: bool = compare == (combined | A64_REG_MASK) && destination != source && (!register_form || destination != ((subtraction >> 16u32) & A64_REG_MASK));
+            let same_operand_cmp: bool8 = compare == (combined | A64_REG_MASK) && destination != source && (!register_form || destination != ((subtraction >> 16u32) & A64_REG_MASK));
             match same_operand_cmp {
                 true -> |ldp|::OptWord { some: true, word: combined },
                 false -> {
                     let width: u32 = subtraction & A64_WIDTH_BIT;
                     let compare_zero: u32 = width | 0x7100_001fu32 | (destination <<% 5u32);
-                    let matches_zero_cmp: bool = compare == compare_zero || compare == (compare_zero | A64_WIDTH_BIT);
+                    let matches_zero_cmp: bool8 = compare == compare_zero || compare == (compare_zero | A64_WIDTH_BIT);
                     match matches_zero_cmp && is_zero_or_nonzero_pred && flags_dead {
                         true -> |ldp|::OptWord { some: true, word: combined },
                         false -> |ldp|::OptWord { some: false, word: 0u32 }
@@ -63,7 +63,7 @@ public machine subtract_and_test(
 public machine can_append_counter_test(
     compare_word: u32,
     update_word: u32
-) -> bool {
+) -> bool8 {
     match is_guard_compare(compare_word) {
         false -> false,
         true -> {
@@ -83,16 +83,16 @@ public machine can_append_counter_test(
 // along a straight-line sequence of AArch64 words.
 public machine flags_unused_along_straight_path(
     words: @[u32],
-    has_return_at_end: bool
-) -> bool {
+    has_return_at_end: bool8
+) -> bool8 {
     scan(words, 0u64, 32u64, has_return_at_end)
 
     machine scan(
         ws: @[u32],
         idx: u64,
         budget: u64,
-        ret_at_end: bool
-    ) -> bool
+        ret_at_end: bool8
+    ) -> bool8
         requires idx <= ws.length
         terminates by budget {
         transition budget == 0u64 {

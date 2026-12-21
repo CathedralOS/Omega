@@ -51,7 +51,7 @@ machine prepare_symbols(
     requests: @[|imp|::ElfImportRequest],
     workspace: @mutable Workspace,
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= requests.length && requests.length <= IMPORT_CAPACITY
     terminates by requests.length - row_index {
     transition row_index < requests.length {
@@ -82,7 +82,7 @@ machine patch_calls(
     count: u64,
     row_index: u64,
     end: u64
-) -> bool
+) -> bool8
     requires count <= IMPORT_CAPACITY && row_index <= calls.length
     terminates by calls.length - row_index {
     transition row_index < calls.length {
@@ -121,7 +121,7 @@ machine patch_calls(
     machine consumed(
         remaining: @[u64],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= remaining.length
         terminates by remaining.length - index {
         match {
@@ -138,7 +138,7 @@ machine x64_header(
     plt: @mutable [u8],
     plt_address: u64,
     got_slots: u64
-) -> bool
+) -> bool8
     requires plt_address <= 0xfffffffffffffff0 && got_slots <= 0xffffffffffffffef {
     let header: [u8; 16] = [255, 53, 0, 0, 0, 0, 255, 37, 0, 0, 0, 0, 15, 31, 64, 0];
     |cb|::write_bytes(plt, 0, @header[..]).ok && |rel|::apply_elf_fixup(plt, 2, |rel|::FIXUP_X86_PC_REL32, plt_address + 2, got_slots + 8) == |rel|::RELOC_OK
@@ -151,7 +151,7 @@ machine x64_entry(
     plt_address: u64,
     slot: u64,
     ordinal: u32
-) -> bool
+) -> bool8
     requires start <= 1024 && plt_address <= 0xfffffffffffff000 {
     let entry: [u8; 16] = [255, 37, 0, 0, 0, 0, 104, 0, 0, 0, 0, 233, 0, 0, 0, 0];
     |cb|::write_bytes(plt, start, @entry[..]).ok && |cb|::write_u32(plt, start + 7, ordinal).ok && |rel|::apply_elf_fixup(
@@ -168,7 +168,7 @@ machine arm_entry(
     start: u64,
     plt_address: u64,
     slot: u64
-) -> bool
+) -> bool8
     requires start <= 1024 && plt_address <= 0xfffffffffffff000 {
     // ADRP x16, page / LDR x17, [x16, lo12] / ADD x16, x16, lo12 / BR x17.
     |cb|::write_u32(plt, start, 0x90000010u32).ok && |cb|::write_u32(plt, start + 4, 0xf9400211u32).ok && |cb|::write_u32(plt, start + 8, 0x91000210u32).ok
@@ -187,12 +187,12 @@ machine linkage(
     import_count: u64,
     start: u64,
     row_index: u64
-) -> bool
+) -> bool8
     requires import_count <= IMPORT_CAPACITY && row_index <= import_count && start <= 32
     terminates by import_count - row_index {
     let plt_address: u64 = workspace.plan.sections[8].virtual_address;
     let got_slots: u64 = workspace.plan.sections[9].virtual_address;
-    let x64: bool = workspace.plan.arch == |tp|::ARCH_X86_64;
+    let x64: bool8 = workspace.plan.arch == |tp|::ARCH_X86_64;
     transition {
         plt_address > 0xfffffffffffff000 || got_slots > 0xfffffffffffff000 -> false,
         row_index == import_count -> {
@@ -202,7 +202,7 @@ machine linkage(
                 dynamic_address: workspace.plan.sections[12].virtual_address,
                 ..
             };
-            let header_ok: bool = match x64 {
+            let header_ok: bool8 = match x64 {
                 true -> x64_header(@mutable workspace.plt[..], plt_address, got_slots),
                 false ->
                     |cb|::write_u32(@mutable workspace.plt[..], 0, 0xa9bf7bf0u32).ok && arm_entry(@mutable workspace.plt[..], 4, plt_address, got_slots + 16)
@@ -229,7 +229,7 @@ machine linkage(
                 },
                 addend: 0
             };
-            let ok: bool = match x64 {
+            let ok: bool8 = match x64 {
                 true -> x64_entry(@mutable workspace.plt[..], offset, plt_address, slot, row_index as u32),
                 false -> arm_entry(@mutable workspace.plt[..], offset, plt_address, slot)
             };
@@ -248,7 +248,7 @@ machine prepare_tables(
     needs: u64,
     aux: u64,
     row_index: u64
-) -> bool
+) -> bool8
     requires import_count <= IMPORT_CAPACITY && needs <= IMPORT_CAPACITY && aux <= IMPORT_CAPACITY && row_index <= needs
     terminates by needs - row_index {
     transition row_index < needs {
@@ -281,7 +281,7 @@ machine dynamic(
     string_size: u64,
     relocation_size: u64,
     size: u64
-) -> bool
+) -> bool8
     requires providers <= IMPORT_CAPACITY {
     let addresses: |dt|::DynamicTableAddresses = |dt|::DynamicTableAddresses {
         got_plt: workspace.plan.sections[9].virtual_address,
@@ -410,7 +410,7 @@ machine index_requests(
     requests: @[|imp|::ElfImportRequest],
     slots: @mutable [u32],
     index: u64
-) -> bool
+) -> bool8
     requires index <= requests.length
     terminates by requests.length - index {
     transition index < requests.length {
@@ -430,8 +430,8 @@ machine index_requests(
 }
 
 data Placement [copy] {
-    ok: bool;
-    ordered: bool;
+    ok: bool8;
+    ordered: bool8;
     count: u64;
 }
 
@@ -444,7 +444,7 @@ machine place_calls(
     calls: @mutable [Call],
     index: u64,
     count: u64,
-    ordered: bool
+    ordered: bool8
 ) -> Placement
     requires index <= relocations.length && count <= calls.length
     ensures result.count <= calls.length
@@ -469,7 +469,7 @@ machine place_calls(
                         row.section != |imp|::SECTION_TEXT || row.addend != 0 || row.byte_width != 4 || (row.kind != |image_reloc|::REL_KIND_X86_64_RELATIVE32 && row.kind != |image_reloc|::REL_KIND_AARCH64_BRANCH26) || !|image_reloc|::relocation_kind_arch_ok(row.kind, arch) ->
                             bad,
                         _ -> {
-                            let sorted: bool = ordered && (count == 0 || calls[count - 1].relocation_offset <= row.offset);
+                            let sorted: bool8 = ordered && (count == 0 || calls[count - 1].relocation_offset <= row.offset);
                             calls[count] = Call { relocation_offset: row.offset, request: request };
                             place_calls(arch, symbols, relocations, slots, requests, calls, index + 1, count + 1, sorted)
                         }

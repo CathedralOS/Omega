@@ -45,15 +45,15 @@ public data VirtualRegisterSummary [copy] {
 public data EntryInstructionSummary [copy] {
     instruction_id: u32;
     kind: u8;
-    extension_signed: bool;
+    extension_signed: bool8;
     extension_bits: u8;
     operand_count: u8;
     read_vreg_id: u32;
-    read_reads: bool;
-    read_writes: bool;
+    read_reads: bool8;
+    read_writes: bool8;
     write_vreg_id: u32;
-    write_reads: bool;
-    write_writes: bool;
+    write_reads: bool8;
+    write_writes: bool8;
 }
 
 public data NormalizedEntryRangeBinding [copy] {
@@ -90,7 +90,7 @@ machine lookup_parameter_range(
 }
 
 data VregLookup [copy] {
-    found: bool;
+    found: bool8;
     position: u64;
 }
 
@@ -129,7 +129,7 @@ machine find_vreg_summary(
 
 // Mirrors `EntryRanges::incoming`.
 public machine entry_range_incoming(
-    normalize: bool,
+    normalize: bool8,
     checked_params: @[CheckedParameterRange],
     param_count: u64,
     register: VirtualRegisterSummary
@@ -146,7 +146,7 @@ machine extension_matches_integer_type(
     integer_sign: u8,
     integer_bits: u16,
     instruction: EntryInstructionSummary
-) -> bool {
+) -> bool8 {
     match instruction.kind == INST_KIND_SIGN_EXTEND_I8 {
         true -> integer_sign == INT_SIGN_SIGNED && integer_bits == 8u16,
         _ ->
@@ -182,7 +182,7 @@ machine extension_matches_integer_type(
 // entry-block normalizing conversions (`SignExtendI8/16/32`, `ZeroExtendU8/16/32`,
 // or matching `ExtendIntegerWord`). Copies and mismatched conversions are refused.
 public machine collect_normalized_entry_ranges(
-    normalize: bool,
+    normalize: bool8,
     checked_params: @[CheckedParameterRange],
     param_count: u64,
     vregs: @[VirtualRegisterSummary],
@@ -243,7 +243,7 @@ public machine collect_normalized_entry_ranges(
                             true -> {
                                 let src: VirtualRegisterSummary = vregs[src_lk.position];
                                 let dst: VirtualRegisterSummary = vregs[dst_lk.position];
-                                let origins_and_types_match: bool = src.origin_kind == VREG_ORIGIN_ENTRY_PARAMETER && dst.origin_kind == VREG_ORIGIN_INSTRUCTION_RESULT
+                                let origins_and_types_match: bool8 = src.origin_kind == VREG_ORIGIN_ENTRY_PARAMETER && dst.origin_kind == VREG_ORIGIN_INSTRUCTION_RESULT
                                     && dst.origin_instruction_id == inst.instruction_id && dst.source_value_id == src.source_value_id && src.scalar_kind == SCALAR_KIND_INTEGER
                                     && dst.scalar_kind == SCALAR_KIND_INTEGER && src.integer_sign == dst.integer_sign && src.integer_bits == dst.integer_bits
                                     && src.register_class_id == dst.register_class_id && extension_matches_integer_type(
@@ -339,7 +339,7 @@ machine lookup_selected_register_range(
 machine virtual_register_matches_except_id(
     original: VirtualRegisterSummary,
     current: VirtualRegisterSummary
-) -> bool {
+) -> bool8 {
     original.origin_kind == current.origin_kind && original.origin_instruction_id == current.origin_instruction_id && original.source_value_id == current.source_value_id
         && original.scalar_kind == current.scalar_kind && original.integer_sign == current.integer_sign && original.integer_bits == current.integer_bits
         && original.register_class_id == current.register_class_id
@@ -479,7 +479,7 @@ public machine remap_selected_parameter_ranges(
 machine value_range_equal(
     left: |eg|::ValueRange,
     right: |eg|::ValueRange
-) -> bool {
+) -> bool8 {
     match left.has != right.has {
         true -> false,
         _ ->
@@ -613,7 +613,7 @@ public data RangePropInst [copy] {
 }
 
 public data PropagateRangesOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     propagator_count: u64;
     refinements_applied: u64;
     worklist_pops: u64;
@@ -768,7 +768,7 @@ machine zero_prop_scratch_loop(
     vreg_count: u64,
     idx: u64,
     watch_counts: @mutable [u32],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     pop_counts: @mutable [u8]
 )
     requires vreg_count <= watch_counts.length && vreg_count <= in_worklist.length && vreg_count <= pop_counts.length && idx <= vreg_count
@@ -785,7 +785,7 @@ machine zero_prop_scratch_loop(
 }
 
 data InitialScanOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     prop_count: u64;
     q_tail: u64;
     refinements: u64;
@@ -808,7 +808,7 @@ machine initial_range_scan_loop(
     inst_idx: u64,
     ranges: @mutable [|eg|::ValueRange],
     prop_indices: @mutable [u32],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u32],
     prop_count: u64,
     q_tail: u64,
@@ -862,7 +862,7 @@ machine initial_range_scan_loop(
                         true -> src1_raw,
                         false -> NO_WATCH_VREG
                     };
-                    let record_prop: bool = src0 != NO_WATCH_VREG || src1 != NO_WATCH_VREG;
+                    let record_prop: bool8 = src0 != NO_WATCH_VREG || src1 != NO_WATCH_VREG;
                     transition record_prop && prop_count >= prop_indices.length {
                         true -> InitialScanOutcome {
                                 ok: false,
@@ -884,7 +884,7 @@ machine initial_range_scan_loop(
                                 true -> |eg|::range_refine(existing, derived),
                                 false -> existing
                             };
-                            let changed: bool = !value_range_equal(updated, existing);
+                            let changed: bool8 = !value_range_equal(updated, existing);
                             match !changed {
                                 true ->
                                     initial_range_scan_loop(
@@ -963,7 +963,7 @@ machine count_watch_vreg(
     vreg: u32,
     vreg_count: u64,
     watch_counts: @mutable [u32]
-) -> bool
+) -> bool8
     requires vreg_count <= watch_counts.length {
     transition vreg == NO_WATCH_VREG {
         true -> true,
@@ -993,7 +993,7 @@ machine count_watches_loop(
     vreg_count: u64,
     p_idx: u64,
     watch_counts: @mutable [u32]
-) -> bool
+) -> bool8
     requires prop_count <= prop_indices.length && p_idx <= prop_count && vreg_count <= watch_counts.length
     terminates by prop_count - p_idx {
     transition p_idx < prop_count {
@@ -1028,7 +1028,7 @@ machine count_watches_loop(
 }
 
 data WatchPrefixOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     total: u64;
 }
 
@@ -1065,7 +1065,7 @@ machine push_watch_entry(
     vreg_count: u64,
     watch_cursors: @mutable [u32],
     watch_props: @mutable [u32]
-) -> bool
+) -> bool8
     requires vreg_count <= watch_cursors.length {
     transition vreg == NO_WATCH_VREG {
         true -> true,
@@ -1097,7 +1097,7 @@ machine fill_watches_loop(
     p_idx: u64,
     watch_cursors: @mutable [u32],
     watch_props: @mutable [u32]
-) -> bool
+) -> bool8
     requires prop_count <= prop_indices.length && prop_count <= 4294967294u64 && p_idx <= prop_count && vreg_count <= watch_cursors.length
     terminates by prop_count - p_idx {
     transition p_idx < prop_count {
@@ -1139,7 +1139,7 @@ machine fill_watches_loop(
 }
 
 data WatchEvalOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     q_tail: u64;
     refinements: u64;
 }
@@ -1152,7 +1152,7 @@ machine eval_watched_props_loop(
     w_end: u64,
     vreg_count: u64,
     ranges: @mutable [|eg|::ValueRange],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     pop_counts: @[u8],
     worklist: @mutable [u32],
     q_tail: u64,
@@ -1202,7 +1202,7 @@ machine eval_watched_props_loop(
                                         true -> |eg|::range_refine(existing, derived),
                                         false -> existing
                                     };
-                                    let changed: bool = !value_range_equal(updated, existing);
+                                    let changed: bool8 = !value_range_equal(updated, existing);
                                     match !changed {
                                         true ->
                                             eval_watched_props_loop(
@@ -1285,7 +1285,7 @@ machine range_worklist_loop(
     watch_offsets: @[u32],
     watch_props: @[u32],
     ranges: @mutable [|eg|::ValueRange],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     pop_counts: @mutable [u8],
     worklist: @mutable [u32],
     q_head: u64,
@@ -1395,7 +1395,7 @@ public machine propagate_function_vreg_ranges_csr(
     watch_counts_scratch: @mutable [u32],
     watch_offsets_scratch: @mutable [u32],
     watch_props_scratch: @mutable [u32],
-    in_worklist_scratch: @mutable [bool],
+    in_worklist_scratch: @mutable [bool8],
     pop_counts_scratch: @mutable [u8],
     worklist_scratch: @mutable [u32]
 ) -> PropagateRangesOutcome {

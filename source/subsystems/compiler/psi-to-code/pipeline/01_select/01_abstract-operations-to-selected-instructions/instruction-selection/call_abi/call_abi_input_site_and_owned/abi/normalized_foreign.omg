@@ -63,7 +63,7 @@ public data AbiValueShape [copy] {
 public machine abi_shape_eq(
     a: AbiValueShape,
     b: AbiValueShape
-) -> bool
+) -> bool8
     reaches none {
     a.value_class == b.value_class && a.byte_size == b.byte_size && a.alignment == b.alignment
 }
@@ -116,7 +116,7 @@ public data ForeignCallKeyRow [copy] {
 }
 
 public data OptKeyId [copy] {
-    found: bool;
+    found: bool8;
     key_id: u64;
 }
 
@@ -155,103 +155,103 @@ public machine select_call_key(
 
 public data CallbackEntry [copy] {
     terminal_operation: u64;
-    registrar_plan_matches: bool;
+    registrar_plan_matches: bool8;
     registrar_context_id: u64;
-    callback_function_valid: bool;
+    callback_function_valid: bool8;
     placement_index: u32;
-    thunk_placement_index_matches: bool;
+    thunk_placement_index_matches: bool8;
     destination_kind: u8;
     dest_parameter: u32;
     dest_field_hash: u64;
     app_parameter: u32;
     resolved_operand_ordinal: u64;
-    has_field_placements: bool;
-    placed_in_plan: bool;
-    single_reg_zero_offset: bool;
+    has_field_placements: bool8;
+    placed_in_plan: bool8;
+    single_reg_zero_offset: bool8;
     single_reg_byte_size: u32;
     app_shape: AbiValueShape;
     placement_shape: AbiValueShape;
-    matches_plan_materialization: bool;
+    matches_plan_materialization: bool8;
 }
 
 public data ScalarArgEntry [copy] {
     parameter_index: u64;
-    placement_matches_operand: bool;
-    scalar_shape_matches_placement: bool;
-    immediate_in_range: bool;
+    placement_matches_operand: bool8;
+    scalar_shape_matches_placement: bool8;
+    immediate_in_range: bool8;
 }
 
 public data StructuralArgEntry [copy] {
-    has_opened_referent: bool;
+    has_opened_referent: bool8;
     source_kind: u8;
-    source_matches_expected: bool;
-    path_empty: bool;
-    path_has_referent: bool;
-    path_has_unsupported_segment: bool;
+    source_matches_expected: bool8;
+    path_empty: bool8;
+    path_has_referent: bool8;
+    path_has_unsupported_segment: bool8;
     access: u8;
     root_access: u8;
-    established_view_accepted: bool;
-    has_presentation: bool;
-    presentation_debt: bool;
-    is_scalar_descriptor: bool;
-    scalar_foreign_export_ok: bool;
-    is_borrowed_view_byte_sequence: bool;
-    is_opaque: bool;
+    established_view_accepted: bool8;
+    has_presentation: bool8;
+    presentation_debt: bool8;
+    is_scalar_descriptor: bool8;
+    scalar_foreign_export_ok: bool8;
+    is_borrowed_view_byte_sequence: bool8;
+    is_opaque: bool8;
     opaque_shape: AbiValueShape;
     projected_shape: AbiValueShape;
-    classified_shape_ok: bool;
+    classified_shape_ok: bool8;
     classified_shape: AbiValueShape;
     storage_shape: AbiValueShape;
     dest_shape: AbiValueShape;
-    dest_single_reg_or_stack_zero_offset: bool;
+    dest_single_reg_or_stack_zero_offset: bool8;
     dest_single_loc_byte_size: u32;
-    dest_matches_operand: bool;
-    root_type_matches: bool;
-    projected_type_matches: bool;
-    source_offset_matches: bool;
-    fixed_array_length_matches: bool;
-    element_stride_matches: bool;
-    runtime_indices_match: bool;
-    target_indices_match: bool;
+    dest_matches_operand: bool8;
+    root_type_matches: bool8;
+    projected_type_matches: bool8;
+    source_offset_matches: bool8;
+    fixed_array_length_matches: bool8;
+    element_stride_matches: bool8;
+    runtime_indices_match: bool8;
+    target_indices_match: bool8;
 }
 
 public data ForeignCallHeader [copy] {
-    has_invocation_op: bool;
+    has_invocation_op: bool8;
     invocation_op: u64;
     mechanism: u8;
-    target_matches: bool;
-    valid_entry_mechanism: bool;
-    execution_matches: bool;
+    target_matches: bool8;
+    valid_entry_mechanism: bool8;
+    execution_matches: bool8;
     pointer_size: u16;
     pointer_alignment: u16;
     operand_count: u64;
     plan_callback_count: u64;
-    has_structural_signature: bool;
+    has_structural_signature: bool8;
     structural_indices_len: u64;
     result_kind: u8;
-    plan_has_result: bool;
-    has_scalar_result: bool;
-    result_scalar_shape_ok: bool;
-    result_defining_op_matches: bool;
-    result_value_matches: bool;
-    result_type_matches: bool;
-    result_home_shape_matches_scalar: bool;
-    result_plan_shape_matches_expected: bool;
-    result_complete_scalar: bool;
-    result_has_op_result: bool;
-    result_storage_shape_ok: bool;
-    result_codec_matches_expected: bool;
-    result_aggregate_home_matches: bool;
-    boundary_plan_valid_and_equal: bool;
-    call_key_matches: bool;
-    call_constraint_matches: bool;
+    plan_has_result: bool8;
+    has_scalar_result: bool8;
+    result_scalar_shape_ok: bool8;
+    result_defining_op_matches: bool8;
+    result_value_matches: bool8;
+    result_type_matches: bool8;
+    result_home_shape_matches_scalar: bool8;
+    result_plan_shape_matches_expected: bool8;
+    result_complete_scalar: bool8;
+    result_has_op_result: bool8;
+    result_storage_shape_ok: bool8;
+    result_codec_matches_expected: bool8;
+    result_aggregate_home_matches: bool8;
+    boundary_plan_valid_and_equal: bool8;
+    call_key_matches: bool8;
+    call_constraint_matches: bool8;
 }
 
 machine is_nondecreasing_u64(
     values: @[u64],
     count: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires count <= values.length && scan_index <= count
     terminates by count - scan_index
     reaches none {
@@ -359,7 +359,7 @@ machine sorted_contains_u64(
     arr: @[u64],
     count: u64,
     target: u64
-) -> bool
+) -> bool8
     requires count <= arr.length
     reaches none {
     search(arr, 0u64, count, target)
@@ -369,7 +369,7 @@ machine sorted_contains_u64(
         low_index: u64,
         high_index: u64,
         target_value: u64
-    ) -> bool
+    ) -> bool8
         requires low_index <= high_index && high_index <= values.length
         terminates by high_index - low_index
         reaches none {
@@ -443,7 +443,7 @@ machine scalar_args_contain_param(
     scalars: @[ScalarArgEntry],
     param_pos: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= scalars.length
     terminates by scalars.length - idx
     reaches none {
@@ -488,8 +488,8 @@ public machine collect_structural_parameter_positions(
         match pos >= lim {
             true -> written,
             false -> {
-                let is_priv: bool = sorted_contains_u64(priv_ords, priv_n, pos);
-                let is_scalar: bool = scalar_args_contain_param(sc, pos, 0u64);
+                let is_priv: bool8 = sorted_contains_u64(priv_ords, priv_n, pos);
+                let is_scalar: bool8 = scalar_args_contain_param(sc, pos, 0u64);
                 match !is_priv && !is_scalar && written < out.length {
                     true -> {
                         out[written] = pos;
@@ -509,7 +509,7 @@ public data ValidateCallbacksResult [copy] {
 
 // Mirrors `normalized_foreign.rs::validate` callback loop (lines 183-236).
 public machine validate_callbacks(
-    has_invocation_op: bool,
+    has_invocation_op: bool8,
     invocation_op: u64,
     pointer_size: u16,
     pointer_alignment: u16,
@@ -543,7 +543,7 @@ public machine validate_callbacks(
         cbs: @[CallbackEntry],
         cur_idx: u64,
         scan_idx: u64
-    ) -> bool
+    ) -> bool8
         requires scan_idx <= cur_idx && cur_idx < cbs.length
         terminates by cur_idx - scan_idx
         reaches none {
@@ -552,7 +552,7 @@ public machine validate_callbacks(
             false -> {
                 let prior: CallbackEntry = cbs[scan_idx];
                 let cur: CallbackEntry = cbs[cur_idx];
-                let same_dest: bool = prior.destination_kind == cur.destination_kind && prior.dest_parameter == cur.dest_parameter && (prior.destination_kind == DEST_PARAMETER
+                let same_dest: bool8 = prior.destination_kind == cur.destination_kind && prior.dest_parameter == cur.dest_parameter && (prior.destination_kind == DEST_PARAMETER
                     || prior.dest_field_hash == cur.dest_field_hash);
                 match prior.placement_index == cur.placement_index || same_dest {
                     true -> true,
@@ -563,7 +563,7 @@ public machine validate_callbacks(
     }
 
     machine walk(
-        has_op: bool,
+        has_op: bool8,
         inv_op: u64,
         ptr_size_u32: u32,
         ptr_shape: AbiValueShape,
@@ -584,13 +584,13 @@ public machine validate_callbacks(
             },
             false -> {
                 let cb: CallbackEntry = cbs[idx];
-                let dest_ok: bool = match cb.destination_kind {
+                let dest_ok: bool8 = match cb.destination_kind {
                     0u8 -> cb.dest_parameter == cb.app_parameter && !cb.has_field_placements && cb.placed_in_plan,
                     1u8 ->
                         cb.dest_parameter == cb.app_parameter && cb.has_field_placements && cb.placed_in_plan && cb.single_reg_zero_offset && cb.single_reg_byte_size == ptr_size_u32,
                     _ -> false
                 };
-                let ok: bool = has_op && cb.terminal_operation == inv_op && cb.registrar_plan_matches && cb.registrar_context_id == first_ctx
+                let ok: bool8 = has_op && cb.terminal_operation == inv_op && cb.registrar_plan_matches && cb.registrar_context_id == first_ctx
                     && cb.callback_function_valid && cb.thunk_placement_index_matches && abi_shape_eq(cb.app_shape, cb.placement_shape) && abi_shape_eq(
                     cb.app_shape,
                     ptr_shape
@@ -621,7 +621,7 @@ public machine validate_scalar_arguments(
     sorted_private_ordinals: @[u64],
     private_count: u64,
     scalars: @[ScalarArgEntry]
-) -> bool
+) -> bool8
     requires private_count <= sorted_private_ordinals.length
     reaches none {
     walk(operand_count, sorted_private_ordinals, private_count, scalars, 0u64, false, 0u64)
@@ -632,9 +632,9 @@ public machine validate_scalar_arguments(
         priv_n: u64,
         sc: @[ScalarArgEntry],
         idx: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_param: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= sc.length && priv_n <= priv_ords.length
         terminates by sc.length - idx
         reaches none {
@@ -642,8 +642,8 @@ public machine validate_scalar_arguments(
             true -> true,
             false -> {
                 let arg: ScalarArgEntry = sc[idx];
-                let order_ok: bool = !has_prev || prev_param < arg.parameter_index;
-                let ok: bool = order_ok && arg.parameter_index < op_count && !sorted_contains_u64(priv_ords, priv_n, arg.parameter_index) && arg.placement_matches_operand
+                let order_ok: bool8 = !has_prev || prev_param < arg.parameter_index;
+                let ok: bool8 = order_ok && arg.parameter_index < op_count && !sorted_contains_u64(priv_ords, priv_n, arg.parameter_index) && arg.placement_matches_operand
                     && arg.scalar_shape_matches_placement && arg.immediate_in_range;
                 match !ok {
                     true -> false,
@@ -656,14 +656,14 @@ public machine validate_scalar_arguments(
 
 machine is_reading_borrow(
     access: u8
-) -> bool
+) -> bool8
     reaches none {
     access == ACCESS_SHARED_BORROW
 }
 
 machine is_borrow_access(
     access: u8
-) -> bool
+) -> bool8
     reaches none {
     access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW
 }
@@ -673,14 +673,14 @@ public machine validate_structural_argument(
     mechanism: u8,
     pointer_size: u16,
     pointer_alignment: u16,
-    has_structural_signature: bool,
+    has_structural_signature: bool8,
     arg: StructuralArgEntry
-) -> bool
+) -> bool8
     reaches none {
     match !has_structural_signature || arg.has_opened_referent || arg.source_kind == SRC_UNKNOWN {
         true -> false,
         false -> {
-            let source_gate_ok: bool = match arg.source_kind {
+            let source_gate_ok: bool8 = match arg.source_kind {
                 0u8 -> true,
                 1u8 -> true,
                 2u8 -> arg.path_empty && is_reading_borrow(arg.access) && arg.established_view_accepted,
@@ -689,25 +689,25 @@ public machine validate_structural_argument(
                 5u8 -> true,
                 _ -> false
             };
-            let pres_ok: bool = !arg.has_presentation || !arg.presentation_debt;
-            let ref_ok: bool = !arg.path_has_referent || (arg.access != ACCESS_OWNED && (!arg.is_scalar_descriptor || arg.scalar_foreign_export_ok));
-            let seg_ok: bool = arg.has_presentation || !arg.path_has_unsupported_segment;
+            let pres_ok: bool8 = !arg.has_presentation || !arg.presentation_debt;
+            let ref_ok: bool8 = !arg.path_has_referent || (arg.access != ACCESS_OWNED && (!arg.is_scalar_descriptor || arg.scalar_foreign_export_ok));
+            let seg_ok: bool8 = arg.has_presentation || !arg.path_has_unsupported_segment;
             let effective_proj: AbiValueShape = match arg.is_opaque {
                 true -> arg.opaque_shape,
                 false -> arg.projected_shape
             };
             let ptr_size_u32: u32 = pointer_size as u32;
             let ptr_int_shape: AbiValueShape = abi_shape_integer(ptr_size_u32, pointer_alignment);
-            let use_raw_storage: bool = mechanism == MECH_FIXED_ACTIVATION;
-            let call_shape_ok: bool = use_raw_storage || arg.classified_shape_ok;
+            let use_raw_storage: bool8 = mechanism == MECH_FIXED_ACTIVATION;
+            let call_shape_ok: bool8 = use_raw_storage || arg.classified_shape_ok;
             let call_shape: AbiValueShape = match use_raw_storage {
                 true -> effective_proj,
                 false -> arg.classified_shape
             };
 
-            let shapes_and_access_ok: bool = match arg.access == ACCESS_OWNED {
+            let shapes_and_access_ok: bool8 = match arg.access == ACCESS_OWNED {
                 true -> {
-                    let admitted_root: bool = match arg.path_empty {
+                    let admitted_root: bool8 = match arg.path_empty {
                         true -> arg.root_access == ACCESS_OWNED,
                         false -> arg.root_access == ACCESS_OWNED || arg.root_access == ACCESS_MUTABLE_BORROW
                     };
@@ -745,7 +745,7 @@ public machine validate_structural_argument(
 // Mirrors `normalized_foreign.rs::validate` result contract checks (lines 547-601).
 public machine validate_result(
     header: ForeignCallHeader
-) -> bool
+) -> bool8
     reaches none {
     match header.result_kind {
         0u8 -> !header.plan_has_result && !header.has_scalar_result,
@@ -774,13 +774,13 @@ public machine validate_normalized_foreign_call(
     private_ordinals_scratch: @mutable [u64]
 ) -> u8
     reaches none {
-    let non_op_bad: bool = !header.has_invocation_op && (header.result_kind != RESULT_UNIT || header.has_scalar_result || callbacks.length != 0u64
+    let non_op_bad: bool8 = !header.has_invocation_op && (header.result_kind != RESULT_UNIT || header.has_scalar_result || callbacks.length != 0u64
         || structurals.length != 0u64);
     match non_op_bad {
         true -> NF_ERR_NON_OP_SITE,
         false -> {
-            let binding_ok: bool = entry_family(header.mechanism) != FAMILY_INVALID && header.target_matches && header.valid_entry_mechanism && header.execution_matches
-                && header.pointer_size > 0u16 && header.pointer_alignment > 0u16;
+            let binding_ok: bool8 = entry_family(header.mechanism) != FAMILY_INVALID && header.target_matches && header.valid_entry_mechanism
+                && header.execution_matches && header.pointer_size > 0u16 && header.pointer_alignment > 0u16;
             match !binding_ok {
                 true -> NF_ERR_BINDING_HEADER,
                 false -> {
@@ -797,7 +797,7 @@ public machine validate_normalized_foreign_call(
                         true -> cb_res.status,
                         false -> {
                             let priv_n: u64 = cb_res.private_count;
-                            let counts_ok: bool = scalars.length <= header.operand_count && structurals.length <= header.operand_count - scalars.length
+                            let counts_ok: bool8 = scalars.length <= header.operand_count && structurals.length <= header.operand_count - scalars.length
                                 && priv_n == header.operand_count - scalars.length - structurals.length;
                             match !counts_ok {
                                 true -> NF_ERR_OPERAND_COUNT,
@@ -834,7 +834,7 @@ public machine validate_normalized_foreign_call(
         hdr: ForeignCallHeader,
         args: @[StructuralArgEntry],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= args.length
         terminates by args.length - idx
         reaches none {

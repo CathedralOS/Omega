@@ -13,7 +13,7 @@ use model/cohort_model.omg as co;
 public machine provider_cohorts_site_eq(
     a: |co|::OperationSite,
     b: |co|::OperationSite
-) -> bool {
+) -> bool8 {
     |co|::site_eq(a, b)
 }
 

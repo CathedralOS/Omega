@@ -24,7 +24,7 @@ public data ClosedInterval [copy] {
 }
 
 public data OptionalInterval [copy] {
-    present: bool;
+    present: bool8;
     interval: ClosedInterval;
 }
 
@@ -59,7 +59,7 @@ public data ConditionDefEntry [copy] {
     predicate: ComparisonPredicate;
     left_value_id: u32;
     right_value_id: u32;
-    invert_flag: bool;
+    invert_flag: bool8;
 }
 
 public data RefinementEntry [copy] {
@@ -74,7 +74,7 @@ public data CfgSuccSpan [copy] {
 
 data GuardFrame [copy] {
     condition_value_id: u32;
-    expected_true: bool;
+    expected_true: bool8;
     depth: u8;
 }
 
@@ -177,7 +177,7 @@ public machine refine_comparison_pair(
     predicate: ComparisonPredicate,
     left: ClosedInterval,
     right: ClosedInterval,
-    expected_true: bool
+    expected_true: bool8
 ) -> RefinedPair {
     let min_i64: i64 = -9223372036854775808i64;
     let max_i64: i64 = 9223372036854775807i64;
@@ -292,8 +292,8 @@ public machine join_phi_parameter_range(
     previous: OptionalInterval,
     incoming_joined: ClosedInterval,
     carrier: ClosedInterval,
-    widen_here: bool,
-    narrow_only: bool
+    widen_here: bool8,
+    narrow_only: bool8
 ) -> ClosedInterval {
     let clamped_opt: OptionalInterval = range_intersect(incoming_joined, carrier);
     let next_val: ClosedInterval = match clamped_opt.present {
@@ -471,7 +471,7 @@ public machine upsert_refinement(
 // stack bounded by depth 8 (zero non-tail recursion, zero `terminates?`).
 public machine apply_guard_refinements(
     root_cond_id: u32,
-    expected_true: bool,
+    expected_true: bool8,
     cond_defs: @[ConditionDefEntry],
     def_slots: @[OptionalInterval],
     refined: @mutable [RefinementEntry],
@@ -692,7 +692,7 @@ public machine apply_guard_refinements(
                                                     refined,
                                                     refined_count
                                                 );
-                                                let next_expected: bool = match def_entry.invert_flag {
+                                                let next_expected: bool8 = match def_entry.invert_flag {
                                                     true -> !frame.expected_true,
                                                     false -> frame.expected_true
                                                 };
@@ -735,7 +735,7 @@ public machine apply_guard_refinements(
         right_id: u32,
         left_opt: OptionalInterval,
         right_opt: OptionalInterval,
-        expected_true: bool,
+        expected_true: bool8,
         refined: @mutable [RefinementEntry],
         refined_count: u64
     ) -> u64
@@ -768,8 +768,8 @@ public machine compute_cfg_rpo_and_loop_headers(
     stack_nodes: @mutable [u32],
     stack_cursors: @mutable [u32],
     rpo_out: @mutable [u32],
-    reachable_out: @mutable [bool],
-    is_loop_header_out: @mutable [bool]
+    reachable_out: @mutable [bool8],
+    is_loop_header_out: @mutable [bool8]
 ) -> u64
     requires succ_spans.length <= 1073741823u64
     requires succ_pool.length <= 1073741823u64
@@ -797,8 +797,8 @@ public machine compute_cfg_rpo_and_loop_headers(
 
     machine init_state(
         visit_state: @mutable [u8],
-        reachable_out: @mutable [bool],
-        is_loop_header_out: @mutable [bool],
+        reachable_out: @mutable [bool8],
+        is_loop_header_out: @mutable [bool8],
         block_index: u64
     )
         requires reachable_out.length == visit_state.length
@@ -818,7 +818,7 @@ public machine compute_cfg_rpo_and_loop_headers(
 
     machine mark_reachable(
         visit_state: @[u8],
-        reachable_out: @mutable [bool],
+        reachable_out: @mutable [bool8],
         block_index: u64
     )
         requires reachable_out.length == visit_state.length
@@ -860,7 +860,7 @@ public machine compute_cfg_rpo_and_loop_headers(
         stack_nodes: @mutable [u32],
         stack_cursors: @mutable [u32],
         rpo_out: @mutable [u32],
-        is_loop_header_out: @mutable [bool],
+        is_loop_header_out: @mutable [bool8],
         stack_len: u64,
         post_len: u64,
         remaining_steps: u64
@@ -1036,8 +1036,8 @@ public machine compute_cfg_rpo_and_loop_headers(
 // block refinements, or operation-to-block map are needed.
 public machine can_use_single_block_fast_path(
     reachable_block_count: u64,
-    any_loop_header: bool
-) -> bool {
+    any_loop_header: bool8
+) -> bool8 {
     reachable_block_count == 1u64 && !any_loop_header
 }
 
@@ -1046,7 +1046,7 @@ public machine can_use_single_block_fast_path(
 // non-empty branch-guard refinements.
 public machine should_build_operation_block_map(
     refined_block_count: u64
-) -> bool {
+) -> bool8 {
     refined_block_count > 0u64
 }
 
@@ -1054,14 +1054,14 @@ public machine should_build_operation_block_map(
 // when no reachable edge carries a branch guard, per-edge and per-block refinement tables
 // stay empty; when no edge carries block-parameter bindings, `edge_param_ranges` is skipped.
 public machine can_skip_edge_refinements(
-    any_edge_guard: bool
-) -> bool {
+    any_edge_guard: bool8
+) -> bool8 {
     !any_edge_guard
 }
 
 public machine can_skip_edge_param_ranges(
     total_edge_binding_count: u64
-) -> bool {
+) -> bool8 {
     total_edge_binding_count == 0u64
 }
 
@@ -1188,18 +1188,18 @@ public data InlineRefinementSlot [copy] {
     entry_count: u8;
     first_entry: RefinementEntry;
     second_entry: RefinementEntry;
-    spilled: bool;
+    spilled: bool8;
 }
 
 public data InlineReplaceOutcome [copy] {
     slot: InlineRefinementSlot;
-    changed: bool;
+    changed: bool8;
 }
 
 machine refinement_entry_equal(
     left_entry: RefinementEntry,
     right_entry: RefinementEntry
-) -> bool {
+) -> bool8 {
     left_entry.value_id == right_entry.value_id && left_entry.interval.min_value == right_entry.interval.min_value && left_entry.interval.max_value == right_entry.interval.max_value
 }
 
@@ -1215,7 +1215,7 @@ public machine replace_inline_refinement_slot(
     };
     match next_count == 0u64 {
         true -> {
-            let changed: bool = current.spilled || current.entry_count != 0u8;
+            let changed: bool8 = current.spilled || current.entry_count != 0u8;
             InlineReplaceOutcome {
                 slot: InlineRefinementSlot {
                     entry_count: 0u8,
@@ -1230,7 +1230,7 @@ public machine replace_inline_refinement_slot(
             match next_count == 1u64 {
                 true -> {
                     let first: RefinementEntry = next_entries[0u64];
-                    let same: bool = !current.spilled && current.entry_count == 1u8 && refinement_entry_equal(current.first_entry, first);
+                    let same: bool8 = !current.spilled && current.entry_count == 1u8 && refinement_entry_equal(current.first_entry, first);
                     InlineReplaceOutcome {
                         slot: InlineRefinementSlot {
                             entry_count: 1u8,
@@ -1246,7 +1246,7 @@ public machine replace_inline_refinement_slot(
                         true -> {
                             let first: RefinementEntry = next_entries[0u64];
                             let second: RefinementEntry = next_entries[1u64];
-                            let same: bool = !current.spilled && current.entry_count == 2u8 && refinement_entry_equal(current.first_entry, first)
+                            let same: bool8 = !current.spilled && current.entry_count == 2u8 && refinement_entry_equal(current.first_entry, first)
                                 && refinement_entry_equal(current.second_entry, second);
                             InlineReplaceOutcome {
                                 slot: InlineRefinementSlot {
@@ -1280,7 +1280,7 @@ public data RpoWorklistCounts [copy] {
 }
 
 public data RpoPopOutcome [copy] {
-    present: bool;
+    present: bool8;
     rpo_pos: u64;
     current_len: u64;
 }
@@ -1352,11 +1352,11 @@ public machine schedule_rpo_worklist_block(
     block_index: u64,
     cur_rpo_pos: u64,
     rpo_position: @[u64],
-    current_pass_active: bool,
+    current_pass_active: bool8,
     current_pass: @mutable [u64],
-    in_current_pass: @mutable [bool],
+    in_current_pass: @mutable [bool8],
     next_pass: @mutable [u64],
-    in_next_pass: @mutable [bool],
+    in_next_pass: @mutable [bool8],
     counts: RpoWorklistCounts
 ) -> RpoWorklistCounts
     requires counts.current_len <= current_pass.length
@@ -1419,11 +1419,11 @@ public machine schedule_slot_user_blocks_csr(
     current_block: u64,
     cur_rpo_pos: u64,
     rpo_position: @[u64],
-    current_pass_active: bool,
+    current_pass_active: bool8,
     current_pass: @mutable [u64],
-    in_current_pass: @mutable [bool],
+    in_current_pass: @mutable [bool8],
     next_pass: @mutable [u64],
-    in_next_pass: @mutable [bool],
+    in_next_pass: @mutable [bool8],
     counts: RpoWorklistCounts
 ) -> RpoWorklistCounts
     requires counts.current_len <= current_pass.length
@@ -1463,11 +1463,11 @@ public machine schedule_slot_user_blocks_csr(
         current_block: u64,
         cur_rpo_pos: u64,
         rpo_position: @[u64],
-        current_pass_active: bool,
+        current_pass_active: bool8,
         current_pass: @mutable [u64],
-        in_current_pass: @mutable [bool],
+        in_current_pass: @mutable [bool8],
         next_pass: @mutable [u64],
-        in_next_pass: @mutable [bool],
+        in_next_pass: @mutable [bool8],
         counts: RpoWorklistCounts
     ) -> RpoWorklistCounts
         requires end_pos <= slot_user_blocks.length
@@ -1518,9 +1518,9 @@ public machine schedule_slot_user_blocks_csr(
 // Mirrors `RpoPassWorklist::advance_pass`: drains `next_pass` into `current_pass`.
 public machine advance_rpo_worklist_pass(
     current_pass: @mutable [u64],
-    in_current_pass: @mutable [bool],
+    in_current_pass: @mutable [bool8],
     next_pass: @[u64],
-    in_next_pass: @mutable [bool],
+    in_next_pass: @mutable [bool8],
     counts: RpoWorklistCounts
 ) -> RpoWorklistCounts
     requires counts.current_len <= current_pass.length
@@ -1531,9 +1531,9 @@ public machine advance_rpo_worklist_pass(
 
     machine drain_next(
         current_pass: @mutable [u64],
-        in_current_pass: @mutable [bool],
+        in_current_pass: @mutable [bool8],
         next_pass: @[u64],
-        in_next_pass: @mutable [bool],
+        in_next_pass: @mutable [bool8],
         next_len: u64,
         scan_index: u64,
         cur_len: u64
@@ -1576,7 +1576,7 @@ public machine advance_rpo_worklist_pass(
 // Mirrors `RpoPassWorklist::pop_current`: O(log N) binary min-heap pop returning the minimum `rpo_pos`.
 public machine pop_min_rpo_worklist_block(
     current_pass: @mutable [u64],
-    in_current_pass: @mutable [bool],
+    in_current_pass: @mutable [bool8],
     current_len: u64
 ) -> RpoPopOutcome
     requires current_len <= current_pass.length

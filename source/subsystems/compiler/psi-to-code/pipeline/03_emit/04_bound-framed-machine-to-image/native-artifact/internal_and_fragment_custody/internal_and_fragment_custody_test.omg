@@ -13,7 +13,7 @@ public machine run_internal_and_fragment_custody_test<const Test: InternalAndFra
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

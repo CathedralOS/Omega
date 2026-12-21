@@ -20,7 +20,7 @@ public machine isa_conformance_float_form_by_index(
 
 public machine isa_conformance_float_form_is_binary32(
     form: |float_policy|::FloatResultPolicyForm
-) -> bool
+) -> bool8
     reaches none {
     |float_policy|::form_is_binary32(form)
 }
@@ -69,7 +69,7 @@ public machine isa_conformance_representative_syscall_number(
 
 public machine isa_conformance_validate_machine_effect_catalog_slice(
     declarations: @[|syscall|::MachineEffectDeclaration]
-) -> bool
+) -> bool8
     reaches none {
     |syscall|::validate_machine_effect_catalog_slice(declarations)
 }

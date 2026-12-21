@@ -19,7 +19,7 @@ public data RvSlotLayout [copy] {
 public data RvScalarEdgeBinding [copy] {
     parameter_id: u64;
     argument_id: u64;
-    is_float: bool;
+    is_float: bool8;
 }
 
 public data RvEdgeEmitResult [copy] {
@@ -106,7 +106,7 @@ public machine rv_is_trivial_edge(
     cleanup_count: u64,
     structural_binding_count: u64,
     scalar_binding_count: u64
-) -> bool {
+) -> bool8 {
     cleanup_count == 0u64 && structural_binding_count == 0u64 && scalar_binding_count == 0u64
 }
 

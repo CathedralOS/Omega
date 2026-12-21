@@ -31,11 +31,11 @@ public data CabiLayout [copy] {
     byte_size: u32;
     alignment: u32;
     flat_len: u32;
-    indirect_params: bool;
+    indirect_params: bool8;
 }
 
 public data TopoRecordResult [copy] {
-    ok: bool;
+    ok: bool8;
     emitted_count: u64;
 }
 
@@ -194,8 +194,8 @@ machine find_ready_record(
         false -> record_count,
         _ -> {
             let bit: u64 = 1u64 << i;
-            let already: bool = (emitted_mask & bit) != 0u64;
-            let deps_ready: bool = (dep_masks[i] & emitted_mask) == dep_masks[i];
+            let already: bool8 = (emitted_mask & bit) != 0u64;
+            let deps_ready: bool8 = (dep_masks[i] & emitted_mask) == dep_masks[i];
             match !already && deps_ready {
                 true -> i,
                 _ -> find_ready_record(record_count, dep_masks, emitted_mask, i + 1u64)
@@ -279,7 +279,7 @@ public machine order_wit_records_topo_csr(
         offsets: @[u64],
         targets: @[u64],
         n: u64
-    ) -> bool
+    ) -> bool8
         requires n <= MAX_WIT_RECORDS
         requires offsets.length == n + 1u64 {
         match offsets[0u64] == 0u64 && offsets[n] == targets.length {
@@ -291,7 +291,7 @@ public machine order_wit_records_topo_csr(
             offsets: @[u64],
             n: u64,
             idx: u64
-        ) -> bool
+        ) -> bool8
             requires n <= MAX_WIT_RECORDS
             requires offsets.length == n + 1u64
             requires idx <= n
@@ -310,7 +310,7 @@ public machine order_wit_records_topo_csr(
             targets: @[u64],
             n: u64,
             idx: u64
-        ) -> bool
+        ) -> bool8
             requires idx <= targets.length
             terminates by targets.length - idx {
             transition idx < targets.length {
@@ -417,7 +417,7 @@ public machine order_wit_records_topo_csr(
         idx: u64,
         running: u64,
         cap: u64
-    ) -> bool
+    ) -> bool8
         requires n <= MAX_WIT_RECORDS
         requires rev_offsets.length >= n + 1u64
         requires idx <= n

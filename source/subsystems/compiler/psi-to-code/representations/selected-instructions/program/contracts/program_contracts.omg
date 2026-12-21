@@ -24,7 +24,7 @@ public const VALUE_CLASS_BORROWED_SCALAR_REF: u8 = 1u8;
 
 public data EntryParamContract [copy] {
     value_class: u8;
-    has_codec: bool;
+    has_codec: bool8;
     codec_word: u64;
 }
 
@@ -33,7 +33,7 @@ public data FunctionAbiContractRow [copy] {
     param_count: u64;
     codec_count: u64;
     params: [EntryParamContract; 8];
-    has_unclosed_scalar: bool;
+    has_unclosed_scalar: bool8;
     row_digest: u64;
 }
 
@@ -47,39 +47,39 @@ public data InlinedCalleeRecord [copy] {
 
 public data ProgramContractHeader [copy] {
     borrowed_storage_layouts_digest: u64;
-    has_profile: bool;
+    has_profile: bool8;
     profile_id: u64;
     publication_digest: u64;
-    has_execution: bool;
+    has_execution: bool8;
     execution_entry: u64;
     execution_digest: u64;
 }
 
 public data SealedProgramContractsHeader [copy] {
     borrowed_storage_layouts_digest: u64;
-    has_profile: bool;
+    has_profile: bool8;
     profile_id: u64;
     function_count: u64;
     publication_digest: u64;
-    has_execution: bool;
+    has_execution: bool8;
     execution_entry: u64;
     execution_digest: u64;
-    allow_opportunistic_vector_registers: bool;
+    allow_opportunistic_vector_registers: bool8;
     inlined_callee_count: u64;
     metadata_digest: u64;
 }
 
 public data SelectedProgramContracts {
     borrowed_storage_layouts_digest: u64;
-    has_profile: bool;
+    has_profile: bool8;
     profile_id: u64;
     function_count: u64;
     function_abis: [FunctionAbiContractRow; 16];
     publication_digest: u64;
-    has_execution: bool;
+    has_execution: bool8;
     execution_entry: u64;
     execution_digest: u64;
-    allow_opportunistic_vector_registers: bool;
+    allow_opportunistic_vector_registers: bool8;
     inlined_callee_count: u64;
     inlined_callees: [InlinedCalleeRecord; 32];
     metadata_digest: u64;
@@ -87,14 +87,14 @@ public data SelectedProgramContracts {
 
 public data ProgramContractInput {
     borrowed_storage_layouts_digest: u64;
-    has_profile: bool;
+    has_profile: bool8;
     profile_id: u64;
     function_count: u64;
     function_abis: [FunctionAbiContractRow; 16];
     publication_count: u64;
     publication_machines: [u64; 16];
     publication_digest: u64;
-    has_execution: bool;
+    has_execution: bool8;
     execution_entry: u64;
     execution_digest: u64;
 }
@@ -107,13 +107,13 @@ data AbiValidationResult [copy] {
 // Mirrors `runtime_abi::ScalarStorageCodec::decode(word).is_some()`.
 public machine is_valid_scalar_storage_codec_word(
     word: u64
-) -> bool {
-    let is_unsigned_int: bool = word >= 1u64 && word <= 8u64;
-    let is_signed_int: bool = word >= 257u64 && word <= 264u64;
-    let is_bool: bool = word == 1025u64;
-    let is_addr: bool = word == 2052u64 || word == 2056u64;
-    let is_float: bool = word == 516u64 || word == 520u64;
-    let is_callable: bool = (word & 4095u64) == 3080u64 && (word >> 12u64) != 0u64;
+) -> bool8 {
+    let is_unsigned_int: bool8 = word >= 1u64 && word <= 8u64;
+    let is_signed_int: bool8 = word >= 257u64 && word <= 264u64;
+    let is_bool: bool8 = word == 1025u64;
+    let is_addr: bool8 = word == 2052u64 || word == 2056u64;
+    let is_float: bool8 = word == 516u64 || word == 520u64;
+    let is_callable: bool8 = (word & 4095u64) == 3080u64 && (word >> 12u64) != 0u64;
     is_unsigned_int || is_signed_int || is_bool || is_addr || is_float || is_callable
 }
 
@@ -131,7 +131,7 @@ machine mix_u64(
 machine check_strictly_ordered_abis_slice(
     abis: @[FunctionAbiContractRow],
     i: u64
-) -> bool
+) -> bool8
     requires i <= abis.length
     terminates by abis.length - i {
     transition abis.length >= 2u64 && i < abis.length - 1u64 {
@@ -151,7 +151,7 @@ machine check_publication_roster_slice(
     abis: @[FunctionAbiContractRow],
     publication_machines: @[u64],
     i: u64
-) -> bool
+) -> bool8
     requires publication_machines.length == abis.length
     requires i <= abis.length
     terminates by abis.length - i {
@@ -171,14 +171,14 @@ machine check_entry_param_codecs_slice(
     param_start: u64,
     param_count: u64,
     i: u64
-) -> bool
+) -> bool8
     requires param_start <= params.length && param_count <= params.length - param_start
     requires i <= param_count
     terminates by param_count - i {
     transition i < param_count {
         true -> {
             let param: EntryParamContract = params[param_start + i];
-            let valid: bool = match param.value_class == VALUE_CLASS_BORROWED_SCALAR_REF {
+            let valid: bool8 = match param.value_class == VALUE_CLASS_BORROWED_SCALAR_REF {
                 true -> !param.has_codec || is_valid_scalar_storage_codec_word(param.codec_word),
                 false ->
                     match param.value_class == VALUE_CLASS_ORDINARY {
@@ -198,7 +198,7 @@ machine check_entry_param_codecs_slice(
 machine check_entry_param_codecs(
     row: @FunctionAbiContractRow,
     i: u64
-) -> bool
+) -> bool8
     requires row.param_count <= MAX_CONTRACT_PARAMS
     requires i <= row.param_count {
     check_entry_param_codecs_slice(@row.params[..], 0u64, row.param_count, i)
@@ -326,11 +326,11 @@ public machine contracts_seal_slice(
                             transition row_res.status != CONTRACT_OK {
                                 true -> row_res.status,
                                 _ -> {
-                                    let is_empty: bool = function_abis.length == 0u64;
+                                    let is_empty: bool8 = function_abis.length == 0u64;
                                     transition is_empty != !header.has_execution {
                                         true -> CONTRACT_ERR_EXECUTION_ROSTER_MISMATCH,
                                         _ -> {
-                                            let entry_ok: bool = match header.has_execution {
+                                            let entry_ok: bool8 = match header.has_execution {
                                                 true ->
                                                     bsearch_abi_range(function_abis, 0u64, function_abis.length, header.execution_entry) < function_abis.length,
                                                 _ -> true
@@ -469,7 +469,7 @@ public machine contracts_find_function_abi(
 
 public machine contracts_set_opportunistic_vectors(
     contracts: @mutable SelectedProgramContracts,
-    allowed: bool
+    allowed: bool8
 ) {
     contracts.allow_opportunistic_vector_registers = allowed;
 }
@@ -477,14 +477,14 @@ public machine contracts_set_opportunistic_vectors(
 machine inlined_record_eq(
     left: InlinedCalleeRecord,
     right: InlinedCalleeRecord
-) -> bool {
+) -> bool8 {
     left.callee_machine_id == right.callee_machine_id && left.caller_machine_id == right.caller_machine_id && left.call_operation_id == right.call_operation_id
 }
 
 machine inlined_record_lt(
     left: InlinedCalleeRecord,
     right: InlinedCalleeRecord
-) -> bool {
+) -> bool8 {
     left.callee_machine_id < right.callee_machine_id || (left.callee_machine_id == right.callee_machine_id && (left.caller_machine_id < right.caller_machine_id
         || (left.caller_machine_id == right.caller_machine_id && left.call_operation_id < right.call_operation_id)))
 }
@@ -546,7 +546,7 @@ public machine contracts_record_inlined_callee_slice(
     inlined_callees: @mutable [InlinedCalleeRecord],
     count: @mutable u64,
     record: InlinedCalleeRecord
-) -> bool {
+) -> bool8 {
     let cur: u64 = $count;
     match cur <= inlined_callees.length {
         false -> false,
@@ -574,9 +574,9 @@ public machine contracts_record_inlined_callee_slice(
 public machine contracts_record_inlined_callee(
     contracts: @mutable SelectedProgramContracts,
     record: InlinedCalleeRecord
-) -> bool {
+) -> bool8 {
     mutable cnt: u64 = contracts.inlined_callee_count;
-    let ok: bool = contracts_record_inlined_callee_slice(@mutable contracts.inlined_callees[..], @mutable cnt, record);
+    let ok: bool8 = contracts_record_inlined_callee_slice(@mutable contracts.inlined_callees[..], @mutable cnt, record);
     contracts.inlined_callee_count = cnt;
     ok
 }
@@ -585,7 +585,7 @@ public machine contracts_contains_inlined_callee_slice(
     inlined_callees: @[InlinedCalleeRecord],
     count: u64,
     record: InlinedCalleeRecord
-) -> bool {
+) -> bool8 {
     match count <= inlined_callees.length {
         false -> false,
         true -> {
@@ -598,7 +598,7 @@ public machine contracts_contains_inlined_callee_slice(
 public machine contracts_contains_inlined_callee(
     contracts: @SelectedProgramContracts,
     record: InlinedCalleeRecord
-) -> bool {
+) -> bool8 {
     contracts_contains_inlined_callee_slice(@contracts.inlined_callees[..], contracts.inlined_callee_count, record)
 }
 
@@ -650,14 +650,14 @@ public data FunctionAbiContractRowCsr [copy] {
     param_start: u64;
     param_count: u64;
     codec_count: u64;
-    has_unclosed_scalar: bool;
+    has_unclosed_scalar: bool8;
     row_digest: u64;
 }
 
 machine check_strictly_ordered_abis_csr(
     abis: @[FunctionAbiContractRowCsr],
     i: u64
-) -> bool
+) -> bool8
     requires i <= abis.length
     terminates by abis.length - i {
     transition abis.length >= 2u64 && i < abis.length - 1u64 {
@@ -677,7 +677,7 @@ machine check_publication_roster_csr(
     abis: @[FunctionAbiContractRowCsr],
     publication_machines: @[u64],
     i: u64
-) -> bool
+) -> bool8
     requires publication_machines.length == abis.length
     requires i <= abis.length
     terminates by abis.length - i {
@@ -812,11 +812,11 @@ public machine contracts_seal_csr(
                             match row_res.status != CONTRACT_OK {
                                 true -> row_res.status,
                                 _ -> {
-                                    let is_empty: bool = function_abis.length == 0u64;
+                                    let is_empty: bool8 = function_abis.length == 0u64;
                                     match is_empty != !header.has_execution {
                                         true -> CONTRACT_ERR_EXECUTION_ROSTER_MISMATCH,
                                         _ -> {
-                                            let entry_ok: bool = match header.has_execution {
+                                            let entry_ok: bool8 = match header.has_execution {
                                                 true ->
                                                     bsearch_abi_csr_range(function_abis, 0u64, function_abis.length, header.execution_entry) < function_abis.length,
                                                 _ -> true

@@ -65,18 +65,18 @@ public data BlockOffsetEntry [copy] {
 }
 
 public data OptU64 [copy] {
-    some: bool;
+    some: bool8;
     value: u64;
 }
 
 public data DeltaResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: i64;
 }
 
 public data ProspectiveResult [copy] {
-    ok: bool;
-    fits_i8: bool;
+    ok: bool8;
+    fits_i8: bool8;
     displacement: i64;
 }
 
@@ -116,7 +116,7 @@ public machine checked_delta(
 
 public machine fits_in_i8(
     disp: i64
-) -> bool {
+) -> bool8 {
     disp >= -128i64 && disp <= 127i64
 }
 
@@ -317,7 +317,7 @@ public machine reflow_function(
             transition has_duplicate_block_ids(@offsets[..], block_count, 0u64) {
                 true -> OptU64 { some: false, value: 0u64 },
                 _ -> {
-                    let ok: bool = rewrite_blocks(blocks, 0u64, block_count, insts, offsets, block_count);
+                    let ok: bool8 = rewrite_blocks(blocks, 0u64, block_count, insts, offsets, block_count);
                     transition ok {
                         true -> tot,
                         _ -> OptU64 { some: false, value: 0u64 }
@@ -331,7 +331,7 @@ public machine reflow_function(
         offsets: @[BlockOffsetEntry],
         count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= offsets.length && idx <= count
         terminates by count - idx {
         transition count > 1u64 && idx < count - 1u64 {
@@ -432,7 +432,7 @@ public machine reflow_function(
         end: u64,
         offsets: @[BlockOffsetEntry],
         block_count: u64
-    ) -> bool
+    ) -> bool8
         requires inst_index <= end && end <= insts.length && block_count <= offsets.length
         terminates by end - inst_index {
         transition inst_index < end {
@@ -455,7 +455,7 @@ public machine reflow_function(
                                             _ -> {
                                                 transition r.branch_kind == BRANCH_JUMP {
                                                     true -> {
-                                                        let jump_ok: bool = match r.byte_len {
+                                                        let jump_ok: bool8 = match r.byte_len {
                                                             0u64 -> d.value == 0i64,
                                                             2u64 -> fits_in_i8(d.value),
                                                             5u64 -> d.value >= -2147483648i64 && d.value <= 2147483647i64,
@@ -484,7 +484,7 @@ public machine reflow_function(
                                                             false -> false,
                                                             true -> {
                                                                 let ft: OptU64 = lookup_block_offset(offsets, block_count, r.fallthrough_block);
-                                                                let cond_fits: bool = match {
+                                                                let cond_fits: bool8 = match {
                                                                     r.byte_len == SHORT_WIDTH -> fits_in_i8(d.value),
                                                                     r.byte_len == NEAR_WIDTH -> d.value >= -2147483648i64 && d.value <= 2147483647i64,
                                                                     _ -> false
@@ -530,7 +530,7 @@ public machine reflow_function(
         insts: @mutable [InstRow],
         offsets: @[BlockOffsetEntry],
         offset_count: u64
-    ) -> bool
+    ) -> bool8
         requires block_index <= block_count && block_count <=
         blocks.length && offset_count <= offsets.length
         terminates by block_count - block_index {
@@ -558,7 +558,7 @@ public machine reflow_function(
 }
 
 data ElideStep [copy] {
-    ok: bool;
+    ok: bool8;
     status: u8;
     usage: RelaxWorkUsage;
 }

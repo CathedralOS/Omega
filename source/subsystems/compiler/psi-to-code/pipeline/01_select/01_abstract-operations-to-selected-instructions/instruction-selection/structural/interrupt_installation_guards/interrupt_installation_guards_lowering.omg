@@ -81,20 +81,20 @@ public data IgConstraintKeys [copy] {
     compare_i64: u32;
     compare_i64_zero: u32;
     materialize_boolean: u32;
-    has_load8: bool;
+    has_load8: bool8;
     load8: u32;
-    has_load16: bool;
+    has_load16: bool8;
     load16: u32;
-    has_load32: bool;
+    has_load32: bool8;
     load32: u32;
-    has_load64: bool;
+    has_load64: bool8;
     load64: u32;
     store: u32;
     address_offset: u32;
-    has_byte_literal_image_address: bool;
+    has_byte_literal_image_address: bool8;
     byte_literal_image_address: u32;
     frame_address: u32;
-    has_installed_interrupt_cpu_check: bool;
+    has_installed_interrupt_cpu_check: bool8;
     installed_interrupt_cpu_check: u32;
     gpr_class: u32;
 }
@@ -166,7 +166,7 @@ public data IgGuardEntrySpec [copy] {
     req_target: u32;
     entry_callback_machine: u32;
     req_entry_machine: u32;
-    has_canonical_geometry: bool;
+    has_canonical_geometry: bool8;
     gate_byte_offset: u32;
     address_reg: u32;
     stack_domain: u64;
@@ -175,11 +175,11 @@ public data IgGuardEntrySpec [copy] {
     root_slot_from_top: u32;
     required_bytes: u64;
     alignment: u32;
-    has_arrival: bool;
+    has_arrival: bool8;
     physical_entry: u32;
     root_reserve_bytes: u64;
     own_bytes: u64;
-    has_fault_exclusion: bool;
+    has_fault_exclusion: bool8;
     simultaneous_start: u64;
     simultaneous_len: u64;
 }
@@ -226,7 +226,7 @@ public data IgRegResult [copy] {
 
 public data IgRootIntervalResult [copy] {
     status: IgStatus;
-    has_interval: bool;
+    has_interval: bool8;
     start_reg: u32;
     end_reg: u32;
 }
@@ -263,7 +263,7 @@ public machine new_ig_state(
 
 public machine ig_status_is_ok(
     status: IgStatus
-) -> bool {
+) -> bool8 {
     match status {
         IgStatus::Ok -> true,
         _ -> false
@@ -677,7 +677,7 @@ public machine emit_load(
     place_index_count: u32
 ) -> IgRegResult {
     let keys: IgConstraintKeys = st.keys;
-    let load_ok: bool = match width == 1u32 {
+    let load_ok: bool8 = match width == 1u32 {
         true -> keys.has_load8,
         false ->
             match width == 2u32 {
@@ -696,7 +696,7 @@ public machine emit_load(
     match !load_ok {
         true -> IgRegResult { status: IgStatus::Custody, reg: 0u32 },
         false -> {
-            let fp_off_bad: bool = match storage_kind {
+            let fp_off_bad: bool8 = match storage_kind {
                 IgStorageAccessKind::Place -> place_prefix > 4294967295u32 - offset,
                 _ -> false
             };
@@ -2077,11 +2077,11 @@ public machine emit_validate_stacks(
     gate_ist_reg: u32,
     layout: IgLayout,
     entry: IgGuardEntrySpec,
-    has_root_interval: bool,
+    has_root_interval: bool8,
     root_start_reg: u32,
     root_end_reg: u32
 ) -> IgStatus {
-    let req_ok: bool = |ig|::validate_stack_requirement(entry.required_bytes, entry.root_slot_from_top as u64, entry.alignment as u64);
+    let req_ok: bool8 = |ig|::validate_stack_requirement(entry.required_bytes, entry.root_slot_from_top as u64, entry.alignment as u64);
     match !req_ok || layout.stack_words > 4294967287u32 {
         true -> IgStatus::Custody,
         false -> {
@@ -2518,7 +2518,7 @@ machine emit_pair_side_check(
     stack_length_reg: u32,
     layout: IgLayout,
     expected_ist_reg: u32,
-    is_second_side: bool
+    is_second_side: bool8
 ) -> IgStatus {
     match layout.stack_words > 4294967287u32 {
         true -> IgStatus::Custody,
@@ -2794,7 +2794,7 @@ machine slice_strictly_increasing_loop(
     start: u64,
     end: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires end <= pool.length
     requires start <= end
     requires idx >= start
@@ -2820,7 +2820,7 @@ machine slice_contains_sorted_loop(
     end: u64,
     idx: u64,
     target: u64
-) -> bool
+) -> bool8
     requires end <= pool.length
     requires start <= end
     requires idx >= start
@@ -2880,20 +2880,20 @@ machine validate_pairs_inner_loop(
                                 false -> IgStatus::Custody,
                                 true -> {
                                     let r_end: u64 = right.simultaneous_start + right.simultaneous_len;
-                                    let r_sorted: bool = slice_strictly_increasing_loop(
+                                    let r_sorted: bool8 = slice_strictly_increasing_loop(
                                         simultaneous_pool,
                                         right.simultaneous_start,
                                         r_end,
                                         right.simultaneous_start
                                     );
-                                    let reciprocal: bool = r_sorted && slice_contains_sorted_loop(
+                                    let reciprocal: bool8 = r_sorted && slice_contains_sorted_loop(
                                         simultaneous_pool,
                                         right.simultaneous_start,
                                         r_end,
                                         right.simultaneous_start,
                                         left.req_placement_index
                                     );
-                                    let both_ded: bool = left.stack_domain == STACK_DOMAIN_DEDICATED && right.stack_domain == STACK_DOMAIN_DEDICATED;
+                                    let both_ded: bool8 = left.stack_domain == STACK_DOMAIN_DEDICATED && right.stack_domain == STACK_DOMAIN_DEDICATED;
                                     match !reciprocal || !both_ded {
                                         true -> IgStatus::Custody,
                                         false ->
@@ -3103,7 +3103,7 @@ machine validate_pairs_outer_loop(
                         true -> IgStatus::Custody,
                         false -> {
                             let sim_end: u64 = left.simultaneous_start + left.simultaneous_len;
-                            let ordered: bool = slice_strictly_increasing_loop(simultaneous_pool, left.simultaneous_start, sim_end, left.simultaneous_start);
+                            let ordered: bool8 = slice_strictly_increasing_loop(simultaneous_pool, left.simultaneous_start, sim_end, left.simultaneous_start);
                             match !ordered {
                                 true -> IgStatus::Custody,
                                 false -> {
@@ -3221,7 +3221,7 @@ machine validate_entries_preconditions_loop(
         true -> IgStatus::Ok,
         false -> {
             let e: IgGuardEntrySpec = entries[idx];
-            let assoc_bad: bool = e.entry_machine != source_machine || e.entry_operation != operation || e.req_machine != source_machine || e.req_operation != operation
+            let assoc_bad: bool8 = e.entry_machine != source_machine || e.entry_operation != operation || e.req_machine != source_machine || e.req_operation != operation
                 || e.req_placement_index != e.entry_placement_index || e.req_psi != e.entry_psi || e.req_target != target_id || e.req_target != e.entry_target
                 || e.req_entry_machine != e.entry_callback_machine || !e.has_canonical_geometry || (e.gate_byte_offset % 16u32) != 0u32 || e.gate_byte_offset > 4294967279u32
                 || (e.gate_byte_offset + 16u32) > table_bytes;
@@ -3233,7 +3233,7 @@ machine validate_entries_preconditions_loop(
                         false ->
                             match e.stack_domain == STACK_DOMAIN_INTERRUPTED {
                                 true -> {
-                                    let intr_bad: bool = !e.has_arrival || !e.has_fault_exclusion || e.frame_kind != |ig|::FRAME_OPAQUE_FATAL
+                                    let intr_bad: bool8 = !e.has_arrival || !e.has_fault_exclusion || e.frame_kind != |ig|::FRAME_OPAQUE_FATAL
                                         || e.protocol != |ig|::PROTOCOL_OTHER || e.root_reserve_bytes < e.own_bytes;
                                     match intr_bad {
                                         true -> IgStatus::Custody,
@@ -3250,8 +3250,8 @@ machine validate_entries_preconditions_loop(
 }
 
 data RootRosterCheck [copy] {
-    valid: bool;
-    has_root: bool;
+    valid: bool8;
+    has_root: bool8;
     root_entry: u32;
 }
 
@@ -3259,8 +3259,8 @@ machine scan_root_interval_loop(
     entries: @[IgGuardEntrySpec],
     count: u64,
     idx: u64,
-    saw_arrival: bool,
-    saw_no_arrival: bool,
+    saw_arrival: bool8,
+    saw_no_arrival: bool8,
     first_root: u32
 ) -> RootRosterCheck
     requires count <= entries.length

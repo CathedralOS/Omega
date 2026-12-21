@@ -23,7 +23,7 @@ public machine run_program_entry_contracts_test<const Test: ProgramEntryContract
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -43,14 +43,14 @@ machine require_true(
 machine digests_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     scan(a, b, 0)
 
     machine scan(
         x: @[u8; 32],
         y: @[u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32
         terminates by 32 - i {
         transition i < 32 {

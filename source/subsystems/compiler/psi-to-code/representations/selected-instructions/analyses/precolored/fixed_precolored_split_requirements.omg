@@ -55,7 +55,7 @@ public machine binary_search_u16_slice(
     start: u64,
     len: u64,
     needle: u16
-) -> bool {
+) -> bool8 {
     transition (len == 0u64 || start > buf.length || len > buf.length - start) {
         true -> false,
         false -> binary_search_u16_slice_loop(buf, start, len, needle)
@@ -67,7 +67,7 @@ machine binary_search_u16_slice_loop(
     lo: u64,
     span: u64,
     needle: u16
-) -> bool
+) -> bool8
     requires lo <= buf.length && span <= buf.length - lo
     terminates by span {
     transition (span > 0u64) {
@@ -208,7 +208,7 @@ machine count_matching_transitions_loop(
         true -> matches,
         false -> {
             let t: EntryTransitionRow = transitions[idx];
-            let site_eq: bool = t.to_site_tag == target.site_tag && t.to_position == target.position && t.to_point == target.start && t.to_instruction == target.instruction
+            let site_eq: bool8 = t.to_site_tag == target.site_tag && t.to_position == target.position && t.to_point == target.start && t.to_instruction == target.instruction
                 && t.to_operand == target.operand && t.to_access == target.access && t.to_view == dest_view;
             transition (site_eq && binary_search_u16_slice(source_views, src_start, src_len, t.from_view)) {
                 true -> count_matching_transitions_loop(transitions, t_len, idx + 1u64, source_views, src_start, src_len, target, dest_view, matches + 1u64),
@@ -226,7 +226,7 @@ public machine require_unique_transition(
     src_len: u64,
     target: |fpi|::FixedPrecoloredInterval,
     dest_view: u16
-) -> bool {
+) -> bool8 {
     transition (t_len > transitions.length || src_start > source_views.length || src_len > source_views.length - src_start) {
         true -> false,
         false -> count_matching_transitions_loop(transitions, t_len, 0u64, source_views, src_start, src_len, target, dest_view, 0u64) == 1u64
@@ -241,7 +241,7 @@ public machine has_nonempty_intersection(
     right: @[u16],
     r_start: u64,
     r_len: u64
-) -> bool {
+) -> bool8 {
     transition (offset < l_len) {
         true -> has_nonempty_intersection_loop(left, l_start, l_len, offset, right, r_start, r_len),
         false -> false
@@ -255,7 +255,7 @@ public machine has_nonempty_intersection(
         right: @[u16],
         r_start: u64,
         r_len: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= l_len
         terminates by l_len - offset {
         transition (offset >= l_len || l_start > left.length || offset >= left.length - l_start) {

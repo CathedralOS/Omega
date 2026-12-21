@@ -13,7 +13,7 @@ public machine run_fixed_activations_test<const Test: FixedActivationsTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

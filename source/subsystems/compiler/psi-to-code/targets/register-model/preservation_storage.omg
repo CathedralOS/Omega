@@ -94,7 +94,7 @@ machine find_convention(
 machine groups_ids_sequential(
     groups: @[PreservationStorageGroup],
     group_index: u64
-) -> bool
+) -> bool8
     requires group_index <= groups.length
     terminates by groups.length - group_index {
     transition group_index < groups.length {
@@ -113,7 +113,7 @@ machine group_name_seen_before(
     name_pool: @[u8],
     current_group_index: u64,
     prior_group_index: u64
-) -> bool
+) -> bool8
     requires current_group_index < groups.length && prior_group_index <= current_group_index
     terminates by current_group_index - prior_group_index {
     transition prior_group_index < current_group_index {
@@ -135,7 +135,7 @@ machine group_name_seen_before(
 }
 
 machine clear_covered(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     count: u64,
     flag_index: u64
 )
@@ -241,7 +241,7 @@ public machine compute_preservation_storage_identity(
 public machine validate_preservation_storage_catalog(
     enc: @mutable |dde|::DomainDigestEncoder,
     scratch: @mutable [u8],
-    covered_scratch: @mutable [bool],
+    covered_scratch: @mutable [bool8],
     catalog_model_identity: @[u8; 32],
     expected_model_identity: @[u8; 32],
     convention_name: @[u8],
@@ -311,7 +311,7 @@ public machine validate_preservation_storage_catalog(
     }
 
     machine check_groups(
-        covered: @mutable [bool],
+        covered: @mutable [bool8],
         groups: @[PreservationStorageGroup],
         group_name_pool: @[u8],
         group_unit_pool: @[u16],
@@ -321,7 +321,7 @@ public machine validate_preservation_storage_catalog(
         callee_saved: @[u16],
         group_index: u64,
         cov_pos: u64,
-        order_matches: bool
+        order_matches: bool8
     ) -> PreservationStorageResult
         requires unit_count <= covered.length && group_index <= groups.length
         terminates by groups.length - group_index {
@@ -379,7 +379,7 @@ public machine validate_preservation_storage_catalog(
                                                                                                         transition cov_pos <= callee_saved.length
                                                                                                                 && pus.length <= callee_saved.length - cov_pos {
                                                                                                             true -> {
-                                                                                                                let seg_ok: bool = order_matches
+                                                                                                                let seg_ok: bool8 = order_matches
                                                                                                                     && |rv|::u16_slices_eq(
                                                                                                                     callee_saved[cov_pos..cov_pos + pus.length],
                                                                                                                     pus
@@ -443,7 +443,7 @@ public machine validate_preservation_storage_catalog(
     }
 
     machine check_group_units(
-        covered: @mutable [bool],
+        covered: @mutable [bool8],
         gid: u16,
         pus: @[u16],
         unit_count: u64,
@@ -479,11 +479,11 @@ public machine validate_preservation_storage_catalog(
     }
 
     machine check_missing_and_order(
-        covered: @[bool],
+        covered: @[bool8],
         unit_count: u64,
         callee_saved: @[u16],
         cov_pos: u64,
-        order_matches: bool,
+        order_matches: bool8,
         saved_index: u64
     ) -> PreservationStorageResult
         requires unit_count <= covered.length && saved_index <= callee_saved.length

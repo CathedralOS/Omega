@@ -25,7 +25,7 @@ public const MAX_LAYOUT_ALIGN: u64 = 65536u64;
 public data WasmTargetLayoutConfig [copy] {
     pointer_size: u64;
     pointer_align: u64;
-    is_memory64: bool;
+    is_memory64: bool8;
 }
 
 public data SizeAlign [copy] {
@@ -45,7 +45,7 @@ public data FieldSpec [copy] {
     byte_align: u64;
     authored_offset: u64;
     field_id: u32;
-    is_erased: bool;
+    is_erased: bool8;
 }
 
 public data WasmFieldLayoutEntry [copy] {
@@ -56,14 +56,14 @@ public data WasmFieldLayoutEntry [copy] {
 }
 
 public data SeqFieldsResult [copy] {
-    ok: bool;
+    ok: bool8;
     field_count: u64;
     end_offset: u64;
     max_align: u64;
 }
 
 public data RecordLayoutResult [copy] {
-    ok: bool;
+    ok: bool8;
     byte_size: u64;
     byte_align: u64;
     field_count: u64;
@@ -76,7 +76,7 @@ public data SumCaseRange [copy] {
 }
 
 public data SumLayoutResult [copy] {
-    ok: bool;
+    ok: bool8;
     byte_size: u64;
     byte_align: u64;
     tag_offset: u64;
@@ -301,7 +301,7 @@ public machine layout_fields_seq(
 
 public machine compute_record_layout(
     fields: @[FieldSpec],
-    is_authored: bool,
+    is_authored: bool8,
     authored_size: u64,
     authored_align: u64,
     out_entries: @mutable [WasmFieldLayoutEntry]
@@ -400,7 +400,7 @@ public machine compute_record_layout(
 }
 
 data CasesPassResult [copy] {
-    ok: bool;
+    ok: bool8;
     max_case_size: u64;
     max_payload_align: u64;
 }

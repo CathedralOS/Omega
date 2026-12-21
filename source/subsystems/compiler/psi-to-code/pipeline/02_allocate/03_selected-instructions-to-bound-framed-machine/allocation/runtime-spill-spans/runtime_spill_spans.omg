@@ -17,13 +17,13 @@ public const LOAD_KIND_LOAD32: u8 = 4u8;
 public const LOAD_KIND_LOAD64: u8 = 8u8;
 
 public data AllocatableViewRow [copy] {
-    allocatable: bool;
+    allocatable: bool8;
     unit_mask: u64;
 }
 
 public data InstUnitSummary [copy] {
-    is_unpinned_use: bool;
-    is_redefinition: bool;
+    is_unpinned_use: bool8;
+    is_redefinition: bool8;
     written_unit_mask: u64;
 }
 
@@ -34,13 +34,13 @@ public data ChunkLoadRecord [copy] {
     byte_offset: u32;
     byte_count: u32;
     load_kind: u8;
-    pinned: bool;
-    uses_victim_addr: bool;
+    pinned: bool8;
+    uses_victim_addr: bool8;
 }
 
 public data StructuralUseOutcome [copy] {
-    valid: bool;
-    dedicated_reload: bool;
+    valid: bool8;
+    dedicated_reload: bool8;
     matched_loads: u64;
     first_pos: u64;
 }
@@ -49,7 +49,7 @@ machine surviving_home_loop(
     views: @[AllocatableViewRow],
     excluded_mask: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= views.length
     terminates by views.length - idx {
     match idx < views.length {
@@ -67,7 +67,7 @@ machine surviving_home_loop(
 public machine surviving_home_exists_mask(
     views: @[AllocatableViewRow],
     excluded_mask: u64
-) -> bool {
+) -> bool8 {
     surviving_home_loop(views, excluded_mask, 0u64)
 }
 
@@ -78,7 +78,7 @@ machine scan_crossed_writes_loop(
     base_excluded_mask: u64,
     end_limit: u64,
     idx: u64,
-    open: bool,
+    open: bool8,
     written_mask: u64,
     out_crossed: @mutable [u64],
     written_count: u64
@@ -90,12 +90,12 @@ machine scan_crossed_writes_loop(
         false -> written_count,
         true -> {
             let inst: InstUnitSummary = insts[idx];
-            let next_open: bool = open || inst.is_unpinned_use;
+            let next_open: bool8 = open || inst.is_unpinned_use;
             match inst.is_redefinition {
                 true ->
                     scan_crossed_writes_loop(views, insts, class_units_mask, base_excluded_mask, end_limit, idx + 1u64, false, 0u64, out_crossed, written_count),
                 false -> {
-                    let writes_class: bool = (inst.written_unit_mask & class_units_mask) != 0u64;
+                    let writes_class: bool8 = (inst.written_unit_mask & class_units_mask) != 0u64;
                     match !next_open || !writes_class {
                         true ->
                             scan_crossed_writes_loop(
@@ -157,10 +157,10 @@ public machine collect_crossed_unit_writes(
     class_units_mask: u64,
     base_excluded_mask: u64,
     policy: u8,
-    shared_reload: bool,
+    shared_reload: bool8,
     first_unpinned: u64,
     last_unpinned: u64,
-    has_structural: bool,
+    has_structural: bool8,
     out_crossed: @mutable [u64]
 ) -> u64
     requires insts.length <= out_crossed.length && first_unpinned <= insts.length && last_unpinned <= insts.length
@@ -185,7 +185,7 @@ machine binary_search_u64_span(
     target: u64,
     lo: u64,
     span: u64
-) -> bool
+) -> bool8
     requires lo <= buf.length && span <= buf.length - lo
     terminates by span {
     match span == 0u64 {
@@ -229,7 +229,7 @@ machine build_span_closes_loop(
         false -> written,
         true -> {
             let inst: InstUnitSummary = insts[idx];
-            let closes_here: bool = match inst.is_redefinition {
+            let closes_here: bool8 = match inst.is_redefinition {
                 true -> true,
                 false ->
                     match (inst.written_unit_mask & class_units_mask) == 0u64 {
@@ -256,7 +256,7 @@ machine is_strictly_ascending_u64_loop(
     buf: @[u64],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= buf.length
     requires idx >= 1u64 && idx <= len
     terminates by len - idx {
@@ -273,7 +273,7 @@ machine is_strictly_ascending_u64_loop(
 machine is_strictly_ascending_u64(
     buf: @[u64],
     len: u64
-) -> bool
+) -> bool8
     requires len <= buf.length {
     match len <= 1u64 {
         true -> true,
@@ -283,7 +283,7 @@ machine is_strictly_ascending_u64(
 
 machine is_valid_load_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == LOAD_KIND_COPY_BYTES || kind == LOAD_KIND_LOAD8 || kind == LOAD_KIND_LOAD16 || kind == LOAD_KIND_LOAD32 || kind == LOAD_KIND_LOAD64
 }
 
@@ -342,11 +342,11 @@ machine verify_chunk_loads_loop(
     idx: u64,
     cur_offset: u32,
     matched: u64,
-    has_first: bool,
+    has_first: bool8,
     first_pos: u64,
-    any_pinned: bool,
-    shared_reload: bool,
-    has_last_close: bool,
+    any_pinned: bool8,
+    shared_reload: bool8,
+    has_last_close: bool8,
     last_close: u64
 ) -> StructuralUseOutcome
     requires idx <= records.length && cur_offset <= byte_size && matched <= idx
@@ -361,8 +361,8 @@ machine verify_chunk_loads_loop(
                         first_pos: 0u64
                     },
                 true -> {
-                    let close_after_first: bool = has_last_close && last_close >= first_pos;
-                    let dedicated: bool = close_after_first || (matched > 1u64 && (!shared_reload || any_pinned));
+                    let close_after_first: bool8 = has_last_close && last_close >= first_pos;
+                    let dedicated: bool8 = close_after_first || (matched > 1u64 && (!shared_reload || any_pinned));
                     StructuralUseOutcome {
                         valid: true,
                         dedicated_reload: dedicated,
@@ -374,7 +374,7 @@ machine verify_chunk_loads_loop(
         },
         true -> {
             let rec: ChunkLoadRecord = records[idx];
-            let in_window: bool = rec.edge_id == edge_id && rec.place_id == place_id && rec.byte_offset >= source_byte_offset && rec.byte_offset - source_byte_offset < byte_size;
+            let in_window: bool8 = rec.edge_id == edge_id && rec.place_id == place_id && rec.byte_offset >= source_byte_offset && rec.byte_offset - source_byte_offset < byte_size;
             match in_window {
                 false ->
                     verify_chunk_loads_loop(
@@ -505,7 +505,7 @@ public machine verify_structural_use_chunks(
     place_id: u32,
     source_byte_offset: u32,
     byte_size: u32,
-    shared_reload: bool,
+    shared_reload: bool8,
     span_closes: @[u64],
     span_closes_len: u64
 ) -> StructuralUseOutcome
@@ -526,7 +526,7 @@ public machine verify_structural_use_chunks(
                         first_pos: 0u64
                     },
                 false -> {
-                    let has_last_close: bool = span_closes_len > 0u64;
+                    let has_last_close: bool8 = span_closes_len > 0u64;
                     let last_close: u64 = match span_closes_len > 0u64 {
                         true -> span_closes[span_closes_len - 1u64],
                         false -> 0u64
@@ -580,7 +580,7 @@ machine csr_targets_valid_loop(
     edge_index: u64,
     edge_end: u64,
     block_count: u64
-) -> bool
+) -> bool8
     requires edge_index <= edge_end && edge_end <= succ_targets.length
     terminates by edge_end - edge_index {
     match edge_index < edge_end {
@@ -598,7 +598,7 @@ machine csr_cfg_valid_loop(
     succ_offsets: @[u64],
     succ_targets: @[u64],
     block_index: u64
-) -> bool
+) -> bool8
     requires block_count < succ_offsets.length && block_index <= block_count
     terminates by block_count - block_index {
     match block_index < block_count {
@@ -621,7 +621,7 @@ machine csr_cfg_valid_loop(
 public machine compute_call_boundary_reachability(
     block_count: u64,
     def_block: u64,
-    def_has_clobber_after: bool,
+    def_has_clobber_after: bool8,
     succ_offsets: @[u64],
     succ_targets: @[u64],
     block_has_clobber_mask: u64
@@ -781,7 +781,7 @@ public machine has_any_natural_loop_backedge(
     succ_offsets: @[u64],
     succ_targets: @[u64],
     dom_masks: @[u64]
-) -> bool
+) -> bool8
     requires block_count <= 64u64 && block_count < succ_offsets.length && block_count <= dom_masks.length {
     match !csr_cfg_valid_loop(block_count, succ_offsets, succ_targets, 0u64) {
         true -> true,
@@ -794,7 +794,7 @@ public machine has_any_natural_loop_backedge(
         edge_index: u64,
         edge_end: u64,
         block_count: u64
-    ) -> bool
+    ) -> bool8
         requires edge_index <= edge_end && edge_end <= succ_targets.length && block_count <= 64u64
         terminates by edge_end - edge_index {
         transition edge_index < edge_end {
@@ -815,7 +815,7 @@ public machine has_any_natural_loop_backedge(
         succ_targets: @[u64],
         dom_masks: @[u64],
         src_block: u64
-    ) -> bool
+    ) -> bool8
         requires block_count <= 64u64 && block_count < succ_offsets.length && block_count <= dom_masks.length && src_block <= block_count
         terminates by block_count - src_block {
         transition src_block < block_count {
@@ -842,15 +842,15 @@ public machine has_any_natural_loop_backedge(
 // the register model and use blocks. Rejects unknown policies fail closed.
 public machine can_skip_reload_span_analysis(
     policy: u8,
-    any_flexible_use: bool,
-    has_redefinitions: bool,
-    has_structural_uses: bool
-) -> bool {
+    any_flexible_use: bool8,
+    has_redefinitions: bool8,
+    has_structural_uses: bool8
+) -> bool8 {
     match policy > POLICY_UNIT_WRITE_CROSSING {
         true -> false,
         false -> {
-            let allow_shared: bool = policy != POLICY_PER_USE;
-            let any_flexible: bool = allow_shared && any_flexible_use;
+            let allow_shared: bool8 = policy != POLICY_PER_USE;
+            let any_flexible: bool8 = allow_shared && any_flexible_use;
             !any_flexible && !has_redefinitions && !has_structural_uses
         }
     }
@@ -865,7 +865,7 @@ public data SparseBlockRange [copy] {
 }
 
 public data SparseSliceOutcome [copy] {
-    found: bool;
+    found: bool8;
     start_offset: u64;
     end_offset: u64;
 }
@@ -873,7 +873,7 @@ public data SparseSliceOutcome [copy] {
 machine sparse_ranges_valid_loop(
     block_ranges: @[SparseBlockRange],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= block_ranges.length
     terminates by block_ranges.length - idx {
     match idx < block_ranges.length {
@@ -966,25 +966,25 @@ public machine lookup_sparse_block_range(
 // =========================================================================
 
 public data ReloadSpanBlockMeta [copy] {
-    flexible_use: bool;
-    has_redefinition: bool;
-    has_structural: bool;
+    flexible_use: bool8;
+    has_redefinition: bool8;
+    has_structural: bool8;
     first_unpinned: u64;
     last_unpinned: u64;
 }
 
 public data ReloadSpanPlanOutcome [copy] {
-    ok: bool;
-    base_surviving_home: bool;
-    crossed_unit_write: bool;
+    ok: bool8;
+    base_surviving_home: bool8;
+    crossed_unit_write: bool8;
     span_close_range_count: u64;
     span_close_item_count: u64;
 }
 
 data MetaFlagsSummary [copy] {
-    any_flexible: bool;
-    any_redef: bool;
-    any_structural: bool;
+    any_flexible: bool8;
+    any_redef: bool8;
+    any_structural: bool8;
 }
 
 machine invalid_reload_span_plan(
@@ -1003,7 +1003,7 @@ machine validate_block_inst_offsets_loop(
     inst_count: u64,
     block_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires block_count < offsets.length && idx <= block_count
     terminates by block_count - idx {
     transition idx < block_count {
@@ -1023,7 +1023,7 @@ machine validate_use_blocks_ascending_loop(
     use_blocks: @[u32],
     block_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= use_blocks.length
     terminates by use_blocks.length - idx {
     transition idx < use_blocks.length {
@@ -1050,9 +1050,9 @@ machine scan_meta_flags_loop(
     block_meta: @[ReloadSpanBlockMeta],
     block_count: u64,
     idx: u64,
-    any_flex: bool,
-    any_redef: bool,
-    any_struct: bool
+    any_flex: bool8,
+    any_redef: bool8,
+    any_struct: bool8
 ) -> MetaFlagsSummary
     requires block_count <= block_meta.length && idx <= block_count
     terminates by block_count - idx {
@@ -1079,9 +1079,9 @@ machine scan_meta_flags_loop(
 machine fill_shared_reload_loop(
     block_meta: @[ReloadSpanBlockMeta],
     block_count: u64,
-    base_surviving_home: bool,
+    base_surviving_home: bool8,
     idx: u64,
-    shared_reload_out: @mutable [bool]
+    shared_reload_out: @mutable [bool8]
 )
     requires block_count <= block_meta.length && block_count <= shared_reload_out.length && idx <= block_count
     terminates by block_count - idx {
@@ -1095,7 +1095,7 @@ machine fill_shared_reload_loop(
 }
 
 data SpanCloseWriteOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     next_pos: u64;
 }
 
@@ -1115,7 +1115,7 @@ machine build_block_span_closes_into_loop(
         false -> SpanCloseWriteOutcome { ok: true, next_pos: write_pos },
         true -> {
             let inst: InstUnitSummary = insts[idx];
-            let closes_here: bool = match inst.is_redefinition {
+            let closes_here: bool8 = match inst.is_redefinition {
                 true -> true,
                 false ->
                     match (inst.written_unit_mask & class_units_mask) == 0u64 {
@@ -1144,8 +1144,8 @@ machine build_block_span_closes_into_loop(
 }
 
 data BlockSpansOutcome [copy] {
-    ok: bool;
-    crossed_any: bool;
+    ok: bool8;
+    crossed_any: bool8;
     next_item_count: u64;
 }
 
@@ -1155,10 +1155,10 @@ machine collect_crossed_and_closes_for_block(
     class_units_mask: u64,
     base_excluded_mask: u64,
     policy: u8,
-    is_shared: bool,
+    is_shared: bool8,
     first_unpinned: u64,
     last_unpinned: u64,
-    has_structural: bool,
+    has_structural: bool8,
     crossed_scratch: @mutable [u64],
     span_closes_out: @mutable [u64],
     item_count: u64
@@ -1203,18 +1203,18 @@ machine plan_reload_spans_use_blocks_loop(
     class_units_mask: u64,
     base_excluded_mask: u64,
     policy: u8,
-    base_surviving_home: bool,
+    base_surviving_home: bool8,
     block_inst_offsets: @[u32],
     insts: @[InstUnitSummary],
     block_meta: @[ReloadSpanBlockMeta],
     block_count: u64,
     use_blocks: @[u32],
     use_idx: u64,
-    shared_reload: @[bool],
+    shared_reload: @[bool8],
     crossed_scratch: @mutable [u64],
     span_close_ranges_out: @mutable [SparseBlockRange],
     span_closes_out: @mutable [u64],
-    crossed_any: bool,
+    crossed_any: bool8,
     range_count: u64,
     item_count: u64
 ) -> ReloadSpanPlanOutcome
@@ -1240,7 +1240,7 @@ machine plan_reload_spans_use_blocks_loop(
                 false -> invalid_reload_span_plan(),
                 true -> {
                     let meta: ReloadSpanBlockMeta = block_meta[b];
-                    let is_shared: bool = shared_reload[b];
+                    let is_shared: bool8 = shared_reload[b];
                     match !is_shared && !meta.has_redefinition && !meta.has_structural {
                         true ->
                             plan_reload_spans_use_blocks_loop(
@@ -1286,7 +1286,7 @@ machine plan_reload_spans_use_blocks_loop(
                                     match !block_res.ok {
                                         true -> invalid_reload_span_plan(),
                                         false -> {
-                                            let next_crossed_any: bool = crossed_any || block_res.crossed_any;
+                                            let next_crossed_any: bool8 = crossed_any || block_res.crossed_any;
                                             let next_item_count: u64 = block_res.next_item_count;
                                             match next_item_count > item_count {
                                                 false ->
@@ -1364,7 +1364,7 @@ public machine plan_reload_spans_csr(
     insts: @[InstUnitSummary],
     block_meta: @[ReloadSpanBlockMeta],
     use_blocks: @[u32],
-    shared_reload_out: @mutable [bool],
+    shared_reload_out: @mutable [bool8],
     crossed_scratch: @mutable [u64],
     span_close_ranges_out: @mutable [SparseBlockRange],
     span_closes_out: @mutable [u64]
@@ -1394,8 +1394,8 @@ public machine plan_reload_spans_csr(
                             }
                         },
                         false -> {
-                            let allow_shared: bool = policy != POLICY_PER_USE;
-                            let base_surviving: bool = allow_shared && flags.any_flexible && surviving_home_exists_mask(views, base_excluded_mask);
+                            let allow_shared: bool8 = policy != POLICY_PER_USE;
+                            let base_surviving: bool8 = allow_shared && flags.any_flexible && surviving_home_exists_mask(views, base_excluded_mask);
                             fill_shared_reload_loop(block_meta, block_count, base_surviving, 0u64, shared_reload_out);
                             plan_reload_spans_use_blocks_loop(
                                 views,
@@ -1432,9 +1432,9 @@ public machine plan_reload_spans_csr(
 public const DOM_UNREACHED: u32 = 4294967295u32;
 
 machine fill_bool_slice_loop(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     count: u64,
-    val: bool,
+    val: bool8,
     idx: u64
 )
     requires count <= flags.length && idx <= count
@@ -1456,15 +1456,15 @@ machine fill_bool_slice_loop(
 public machine compute_call_boundary_reachability_into(
     block_count: u64,
     def_block: u64,
-    def_has_clobber_after: bool,
+    def_has_clobber_after: bool8,
     succ_offsets: @[u64],
     succ_targets: @[u64],
-    block_has_clobber: @[bool],
-    call_free_entry: @mutable [bool],
-    via_clobber_entry: @mutable [bool],
-    strictly_call_free: @mutable [bool],
+    block_has_clobber: @[bool8],
+    call_free_entry: @mutable [bool8],
+    via_clobber_entry: @mutable [bool8],
+    strictly_call_free: @mutable [bool8],
     worklist: @mutable [u64]
-) -> bool
+) -> bool8
     requires block_count < succ_offsets.length
         && block_count <= block_has_clobber.length
         && block_count <= call_free_entry.length
@@ -1520,7 +1520,7 @@ public machine compute_call_boundary_reachability_into(
         edge_index: u64,
         edge_end: u64,
         block_count: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         worklist: @mutable [u64],
         sp: u64
     ) -> u64
@@ -1557,7 +1557,7 @@ public machine compute_call_boundary_reachability_into(
         block_count: u64,
         succ_offsets: @[u64],
         succ_targets: @[u64],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         worklist: @mutable [u64],
         sp: u64
     ) -> u64
@@ -1579,8 +1579,8 @@ public machine compute_call_boundary_reachability_into(
         block_count: u64,
         succ_offsets: @[u64],
         succ_targets: @[u64],
-        block_has_clobber: @[bool],
-        visited: @mutable [bool],
+        block_has_clobber: @[bool8],
+        visited: @mutable [bool8],
         worklist: @mutable [u64],
         sp: u64,
         budget: u64
@@ -1613,9 +1613,9 @@ public machine compute_call_boundary_reachability_into(
         block_count: u64,
         succ_offsets: @[u64],
         succ_targets: @[u64],
-        block_has_clobber: @[bool],
-        call_free_entry: @[bool],
-        via_clobber_entry: @mutable [bool],
+        block_has_clobber: @[bool8],
+        call_free_entry: @[bool8],
+        via_clobber_entry: @mutable [bool8],
         worklist: @mutable [u64],
         block_index: u64,
         sp: u64
@@ -1655,7 +1655,7 @@ public machine compute_call_boundary_reachability_into(
         block_count: u64,
         succ_offsets: @[u64],
         succ_targets: @[u64],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         worklist: @mutable [u64],
         sp: u64,
         budget: u64
@@ -1678,9 +1678,9 @@ public machine compute_call_boundary_reachability_into(
 
     machine compute_strictly_loop(
         block_count: u64,
-        call_free_entry: @[bool],
-        via_clobber_entry: @[bool],
-        strictly_call_free: @mutable [bool],
+        call_free_entry: @[bool8],
+        via_clobber_entry: @[bool8],
+        strictly_call_free: @mutable [bool8],
         idx: u64
     )
         requires block_count <= call_free_entry.length
@@ -1708,7 +1708,7 @@ public machine has_any_natural_loop_backedge_euler(
     succ_targets: @[u64],
     dom_tin: @[u32],
     dom_tout: @[u32]
-) -> bool
+) -> bool8
     requires block_count < succ_offsets.length && block_count <= dom_tin.length && block_count <= dom_tout.length {
     match !csr_cfg_valid_loop(block_count, succ_offsets, succ_targets, 0u64) || !euler_intervals_valid(block_count, dom_tin, dom_tout, 0u64) {
         true -> true,
@@ -1720,7 +1720,7 @@ public machine has_any_natural_loop_backedge_euler(
         dom_tin: @[u32],
         dom_tout: @[u32],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires block_count <= dom_tin.length && block_count <= dom_tout.length && idx <= block_count
         terminates by block_count - idx {
         transition idx < block_count {
@@ -1728,8 +1728,8 @@ public machine has_any_natural_loop_backedge_euler(
             true -> {
                 let tin: u32 = dom_tin[idx];
                 let tout: u32 = dom_tout[idx];
-                let tin_u: bool = tin == DOM_UNREACHED;
-                let tout_u: bool = tout == DOM_UNREACHED;
+                let tin_u: bool8 = tin == DOM_UNREACHED;
+                let tout_u: bool8 = tout == DOM_UNREACHED;
                 match (tin_u == tout_u) && (tin_u || tin <= tout) {
                     true -> euler_intervals_valid(block_count, dom_tin, dom_tout, idx + 1u64),
                     false -> false
@@ -1746,7 +1746,7 @@ public machine has_any_natural_loop_backedge_euler(
         edge_index: u64,
         edge_end: u64,
         block_count: u64
-    ) -> bool
+    ) -> bool8
         requires src_block < block_count
             && block_count <= dom_tin.length
             && block_count <= dom_tout.length
@@ -1757,7 +1757,7 @@ public machine has_any_natural_loop_backedge_euler(
             false -> false,
             true -> {
                 let tgt: u64 = succ_targets[edge_index];
-                let is_back: bool = match tgt < block_count {
+                let is_back: bool8 = match tgt < block_count {
                     false -> true,
                     true -> {
                         let td: u32 = dom_tin[tgt];
@@ -1780,7 +1780,7 @@ public machine has_any_natural_loop_backedge_euler(
         dom_tin: @[u32],
         dom_tout: @[u32],
         src_block: u64
-    ) -> bool
+    ) -> bool8
         requires block_count < succ_offsets.length && block_count <= dom_tin.length && block_count <= dom_tout.length && src_block <= block_count
         terminates by block_count - src_block {
         transition src_block < block_count {

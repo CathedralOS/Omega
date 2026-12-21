@@ -13,7 +13,7 @@ public machine run_admit_scalar_completion_and_custody_test<const Test: AdmitSca
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {

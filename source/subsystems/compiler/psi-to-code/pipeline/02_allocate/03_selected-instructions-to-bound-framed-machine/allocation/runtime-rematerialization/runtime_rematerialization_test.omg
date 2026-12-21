@@ -17,7 +17,7 @@ public machine run_runtime_rematerialization_test<const Test: Stage03RuntimeRema
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -85,9 +85,9 @@ machine mk_op(
     operand: u64,
     vreg: u64,
     access: u64,
-    has_fixed_view: bool,
+    has_fixed_view: bool8,
     fixed_view: u64,
-    has_tied_to: bool,
+    has_tied_to: bool8,
     tied_to: u64
 ) -> |adm|::SelectedOperandInfo {
     |adm|::SelectedOperandInfo {
@@ -107,7 +107,7 @@ machine mk_frame_inst(
     id: u64,
     block_index: u64,
     slot_id: u64,
-    is_struct_op: bool,
+    is_struct_op: bool8,
     op_id: u64,
     place: u64,
     alignment: u64,
@@ -139,7 +139,7 @@ machine mk_plain_inst(
     id: u64,
     block_index: u64,
     remat_class: u64,
-    is_store: bool,
+    is_store: bool8,
     store_size: u64,
     constraint_key: u64,
     op_start: u64,
@@ -232,7 +232,7 @@ public machine test_single_pure_constant_and_fixed_view_reuse()
         100u64,
         50u64
     );
-    let dom: [bool; 1] = [true];
+    let dom: [bool8; 1] = [true];
     mutable use_blocks: [u64; 2] = [0u64, 0u64];
     let admitted: |adm|::AdmissionResult = |adm|::admit_candidate(
         vreg,
@@ -343,7 +343,7 @@ public machine test_local_frame_address_clobber_short_circuit_and_edge_address()
     let term_starts: [u64; 1] = [0u64];
     let term_lens: [u64; 1] = [0u64];
     let edge_succs: [|adm|::SuccessorBindingInfo; 1] = [|adm|::SuccessorBindingInfo { block_index: 0u64, kind: |adm|::SUCC_STRUCT_EDGE_RESIDENT, argument_vreg: 0u64, parameter_vreg: 0u64, semantic_value: 0u64, scalar_kind: 0u64 }];
-    let dom: [bool; 1] = [true];
+    let dom: [bool8; 1] = [true];
     mutable use_blocks: [u64; 1] = [0u64];
 
     let res_x86_aligned: |adm|::AdmissionResult = |adm|::admit_candidate(
@@ -595,11 +595,11 @@ public machine test_local_batch_with_headroom_and_csr_index()
     let term_lens: [u64; 1] = [0u64];
     let empty_ops: [|adm|::SelectedOperandInfo; 1] = [operands[0u64]];
     let empty_succs: [|adm|::SuccessorBindingInfo; 1] = [|adm|::SuccessorBindingInfo { block_index: 0u64, kind: 0u64, argument_vreg: 0u64, parameter_vreg: 0u64, semantic_value: 0u64, scalar_kind: 0u64 }];
-    let dom: [bool; 1] = [true];
+    let dom: [bool8; 1] = [true];
     mutable by_reg_slot: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable by_reg_admitted: [bool; 3] = [false, false, false];
+    mutable by_reg_admitted: [bool8; 3] = [false, false, false];
     mutable admitted_inits: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable affected: [bool; 1] = [false];
+    mutable affected: [bool8; 1] = [false];
     mutable scratch_blocks: [u64; 1] = [0u64];
     mutable out_copies: [|rw|::EmittedCopy; 4] = [empty_copy(), empty_copy(), empty_copy(), empty_copy()];
 
@@ -712,8 +712,8 @@ public machine test_admission_rejections_and_budget()
         max_inst: 2u64,
         op_write_count: 0u64
     };
-    let dom_fail: [bool; 4] = [true, false, false, true];
-    let dom_ok: [bool; 4] = [true, true, false, true];
+    let dom_fail: [bool8; 4] = [true, false, false, true];
+    let dom_ok: [bool8; 4] = [true, true, false, true];
     mutable use_blocks: [u64; 2] = [0u64, 0u64];
 
     let r_fixed: |adm|::AdmissionResult = |adm|::admit_candidate(
@@ -846,7 +846,7 @@ public machine test_incoming_frame_load_rematerialization_admission()
         max_inst: 2u64,
         op_write_count: 0u64
     };
-    let dom: [bool; 1] = [true];
+    let dom: [bool8; 1] = [true];
     mutable use_blocks: [u64; 1] = [0u64];
 
     // Admitted cleanly on x86-64 with clobbers_live_units == false (flags preserved).
@@ -977,7 +977,7 @@ public machine test_incoming_frame_and_byte_literal_address_rematerialization()
         max_inst: 2u64,
         op_write_count: 0u64
     };
-    let dominance: [bool; 1] = [true];
+    let dominance: [bool8; 1] = [true];
     mutable use_blocks: [u64; 1] = [0u64];
 
     // IncomingFrameAddress admitted on x86-64 with condition flags preserved.
@@ -1136,7 +1136,7 @@ public machine test_runtime_rematerialization_fail_closed_guards()
         max_inst: 2u64,
         op_write_count: 0u64
     };
-    let dom: [bool; 1] = [true];
+    let dom: [bool8; 1] = [true];
     mutable use_blocks: [u64; 1] = [0u64];
 
     // 1. Unindexed CSR (max_inst == 0 <= def_inst) fails closed instead of passing !has_csr_access.
@@ -1486,7 +1486,7 @@ public machine test_runtime_rematerialization_oob_block_and_batch_id_fail_closed
         max_inst: 3u64,
         op_write_count: 0u64
     };
-    let dom: [bool; 1] = [true];
+    let dom: [bool8; 1] = [true];
     mutable use_blocks: [u64; 2] = [0u64, 0u64];
 
     // 1. Instruction with block_index >= block_count fails closed with ERR_SOURCE_MISMATCH
@@ -1682,9 +1682,9 @@ public machine test_runtime_rematerialization_oob_block_and_batch_id_fail_closed
     };
     mutable batch_ops: [|adm|::SelectedOperandInfo; 3] = local_ops;
     mutable by_reg_slot: [u64; 2] = [0u64, 0u64];
-    mutable by_reg_admitted: [bool; 2] = [false, false];
+    mutable by_reg_admitted: [bool8; 2] = [false, false];
     mutable admitted_inits: [u64; 2] = [0u64, 0u64];
-    mutable affected_blocks: [bool; 1] = [false];
+    mutable affected_blocks: [bool8; 1] = [false];
     let empty_copy: |rw|::EmittedCopy = |rw|::EmittedCopy {
         block_index: 0u64,
         before_inst_id: 0u64,
@@ -1763,7 +1763,7 @@ public machine test_borrowed_case_dispatch_pointer_refuses_rematerialization()
         max_inst: 2u64,
         op_write_count: 0u64
     };
-    let dom: [bool; 1] = [true];
+    let dom: [bool8; 1] = [true];
     mutable use_blocks: [u64; 2] = [0u64, 0u64];
 
     // Positive twin: borrowed case dispatch pointer naming a DIFFERENT register (v9) admits cleanly.

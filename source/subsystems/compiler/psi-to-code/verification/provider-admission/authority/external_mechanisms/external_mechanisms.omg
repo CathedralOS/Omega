@@ -274,7 +274,7 @@ machine accesses_match_span_loop(
     decl_start: u64,
     n: u64,
     i: u64
-) -> bool
+) -> bool8
     requires call_start <= call_accesses.length
         && n <= call_accesses.length - call_start
         && decl_start <= decl_params.length
@@ -298,7 +298,7 @@ machine stream_check_syscall_calls(
     decl: @BoundaryDecl,
     struct_n: u64,
     idx: u64,
-    has_call: bool
+    has_call: bool8
 ) -> u64
     requires call_count <= calls.length && struct_n <= MAX_PARAMS && idx <= call_count
     terminates by call_count - idx {
@@ -337,7 +337,7 @@ machine stream_check_flat_syscall_calls(
     decl: @FlatBoundaryDecl,
     structurals: @[StructuralParamDesc],
     idx: u64,
-    has_call: bool
+    has_call: bool8
 ) -> u64
     requires call_count <= calls.length
         && decl.structural_start <= structurals.length
@@ -388,7 +388,7 @@ machine count_param_lanes_span(
     structurals: u64,
     exp_scalars: u64,
     exp_structurals: u64
-) -> bool
+) -> bool8
     requires order_start <= order.length && order_len <= order.length - order_start && idx <= order_len && scalars <= idx && structurals <= idx
     terminates by order_len - idx {
     transition idx < order_len {

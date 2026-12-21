@@ -104,13 +104,13 @@ public machine canonical_float_realization_by_index(
     transition index >= |fops|::CANONICAL_FLOAT_OPERATION_COUNT {
         true -> invalid,
         _ -> {
-            let x86: bool = profile == |tp|::PROFILE_LINUX_X64 || profile == |tp|::PROFILE_MACOS_X64 || profile == |tp|::PROFILE_WINDOWS_X64;
-            let arm: bool = profile == |tp|::PROFILE_LINUX_ARM64 || profile == |tp|::PROFILE_MACOS_ARM64 || profile == |tp|::PROFILE_WINDOWS_ARM64;
-            let riscv: bool = profile == |tp|::PROFILE_LINUX_RISCV64;
-            let alpha: bool = profile == |tp|::PROFILE_ALPHA_BOOTSTRAP;
-            let wasm: bool = |tp|::profile_is_wasm(profile);
-            let directed: bool = index >= 68u64;
-            let fused: bool = index == 14u64 || index == 15u64 || index >= 98u64;
+            let x86: bool8 = profile == |tp|::PROFILE_LINUX_X64 || profile == |tp|::PROFILE_MACOS_X64 || profile == |tp|::PROFILE_WINDOWS_X64;
+            let arm: bool8 = profile == |tp|::PROFILE_LINUX_ARM64 || profile == |tp|::PROFILE_MACOS_ARM64 || profile == |tp|::PROFILE_WINDOWS_ARM64;
+            let riscv: bool8 = profile == |tp|::PROFILE_LINUX_RISCV64;
+            let alpha: bool8 = profile == |tp|::PROFILE_ALPHA_BOOTSTRAP;
+            let wasm: bool8 = |tp|::profile_is_wasm(profile);
+            let directed: bool8 = index >= 68u64;
+            let fused: bool8 = index == 14u64 || index == 15u64 || index >= 98u64;
             let controls: u8 = match alpha {
                 true -> FLOAT_CTRL_NONE,
                 _ ->

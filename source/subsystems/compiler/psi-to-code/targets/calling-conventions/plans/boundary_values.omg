@@ -142,13 +142,13 @@ public machine bshape_record(
 public data LeafClassifier [copy] {
     referent: |voc|::ValueShape;
     policy: u8;
-    hfa_possible: bool;
+    hfa_possible: bool8;
     hfa_member_size: u32;
     hfa_count: u8;
-    eb0_seen: bool;
-    eb0_sse: bool;
-    eb1_seen: bool;
-    eb1_sse: bool;
+    eb0_seen: bool8;
+    eb0_sse: bool8;
+    eb1_seen: bool8;
+    eb1_sse: bool8;
     sysv_error: u8;
 }
 
@@ -174,7 +174,7 @@ public machine leaf_classifier_push(
     acc: @mutable LeafClassifier,
     offset: u32,
     byte_size: u32,
-    is_float: bool
+    is_float: bool8
 ) {
     // 1. Update HFA candidate tracking.
     match acc.hfa_possible {
@@ -261,7 +261,7 @@ public machine leaf_classifier_finish(
         _ -> {
             let msize: u32 = acc.hfa_member_size;
             let count: u8 = acc.hfa_count;
-            let is_hfa: bool = acc.hfa_possible && count >= 1u8 && count <= 4u8 && (msize == 4u32 || msize == 8u32) && ref_s.byte_size == msize * (count as u32)
+            let is_hfa: bool8 = acc.hfa_possible && count >= 1u8 && count <= 4u8 && (msize == 4u32 || msize == 8u32) && ref_s.byte_size == msize * (count as u32)
                 && ref_s.alignment == (msize as u16);
             transition {
                 is_hfa && (|voc|::policy_is_aapcs64(policy) || (policy == |voc|::POLICY_SYSTEM_V_AMD64 && count > 1u8 && ref_s.byte_size <= 16u32)) ->
@@ -282,8 +282,8 @@ public machine leaf_classifier_finish(
                 !acc.eb0_seen -> BoundaryClassifyResult { error: BV_ERR_NO_SCALAR_LEAVES, shape: ref_s },
                 ref_s.byte_size > 8u32 && !acc.eb1_seen -> BoundaryClassifyResult { error: BV_ERR_UNCOVERED_SECOND_EIGHTBYTE, shape: ref_s },
                 _ -> {
-                    let first: bool = acc.eb0_sse;
-                    let second: bool = match ref_s.byte_size > 8u32 {
+                    let first: bool8 = acc.eb0_sse;
+                    let second: bool8 = match ref_s.byte_size > 8u32 {
                         true -> acc.eb1_sse,
                         _ -> false
                     };

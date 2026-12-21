@@ -33,7 +33,7 @@ public trait OptimizationUnitTests {
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -109,7 +109,7 @@ public machine test_dominance_diamond_loop_and_word_boundary(
     let blocks: [u64; 5] = [10u64, 20u64, 30u64, 40u64, 50u64];
     let inc_offsets: [u64; 6] = [0u64, 0u64, 2u64, 3u64, 5u64, 5u64];
     let inc_sources: [u64; 5] = [0u64, 3u64, 0u64, 1u64, 2u64];
-    let ok: bool = |dom|::dom_solve(@blocks[..], true, 10u64, @inc_offsets[..], @inc_sources[..], @mutable bufs.scratch, @mutable bufs.sets);
+    let ok: bool8 = |dom|::dom_solve(@blocks[..], true, 10u64, @inc_offsets[..], @inc_sources[..], @mutable bufs.scratch, @mutable bufs.sets);
     require_ok(ok);
     require_ok(bufs.sets.block_count == 5u64 && bufs.sets.word_count == 1u64);
     require_ok(|dom|::dom_contains(@bufs.sets, 10u64, 10u64));
@@ -131,7 +131,7 @@ public machine test_dominance_diamond_loop_and_word_boundary(
     mutable chain_sources: [u64; 64];
     fill_chain65(@mutable chain_blocks[..], @mutable chain_offsets[..], @mutable chain_sources[..], 0u64);
 
-    let ok65: bool = |dom|::dom_solve(
+    let ok65: bool8 = |dom|::dom_solve(
         @chain_blocks[..],
         true,
         chain_blocks[64u64],
@@ -880,14 +880,14 @@ public machine test_identity_encoding_and_unoptimized_guards(
 machine ou_digests_equal(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool {
+) -> bool8 {
     loop (a, b, 0u64)
 
     machine loop(
         a: [u8; 32],
         b: [u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32u64
         terminates by 32u64 - i {
         transition i >= 32u64 {
@@ -1658,10 +1658,10 @@ public machine test_unbounded_u32_csr_dominance_single_and_three_word_192(
     mutable d_out_cur: [u32; 4];
     mutable d_out_tgt: [u32; 4];
     mutable d_order: [u32; 4];
-    mutable d_seen: [bool; 4];
+    mutable d_seen: [bool8; 4];
     mutable d_sn: [u32; 4];
     mutable d_se: [u32; 4];
-    mutable d_dirty: [bool; 4];
+    mutable d_dirty: [bool8; 4];
     mutable d_empty_next: [u64; 0];
     mutable d_rows: [u64; 4];
     require_ok(|ou_ep|::ou_dom_solve_slices(
@@ -1698,10 +1698,10 @@ public machine test_unbounded_u32_csr_dominance_single_and_three_word_192(
     mutable out_cur: [u32; 192];
     mutable out_tgt: [u32; 193];
     mutable order: [u32; 192];
-    mutable seen: [bool; 192];
+    mutable seen: [bool8; 192];
     mutable sn: [u32; 192];
     mutable se: [u32; 192];
-    mutable dirty: [bool; 192];
+    mutable dirty: [bool8; 192];
     mutable next_row: [u64; 3];
     mutable rows: [u64; 576]; // 192 * 3 words
 

@@ -29,7 +29,7 @@ public data NormalizedImportRow [copy] {
 
 public data FunctionSymbolRow [copy] {
     symbol_index: u64;
-    identity_valid: bool;
+    identity_valid: bool8;
     identity_hash: u64;
 }
 
@@ -105,7 +105,7 @@ machine write_u64_decimal(
 machine write_hex32(
     digest: @[u8; 32],
     out: @mutable [u8]
-) -> bool {
+) -> bool8 {
     match out.length < 64u64 {
         true -> false,
         _ -> {
@@ -237,7 +237,7 @@ public machine write_canonical_private_machine_symbol_name(
 public machine matches_canonical_private_machine_symbol_name(
     name: @[u8],
     machine_id: u64
-) -> bool {
+) -> bool8 {
     match name.length < 26u64 || name.length > 45u64 {
         true -> false,
         _ -> {
@@ -291,7 +291,7 @@ public machine matches_canonical_foreign_import_symbol_name(
     name: @[u8],
     boundary_id: u64,
     ordinal: u32
-) -> bool {
+) -> bool8 {
     match name.length < 46u64 || name.length > 74u64 {
         true -> false,
         _ -> {
@@ -308,14 +308,14 @@ public machine matches_canonical_foreign_import_symbol_name(
 machine digest_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     loop_eq(a, b, 0u64)
 
     machine loop_eq(
         a: @[u8; 32],
         b: @[u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32u64
         terminates by 32u64 - i {
         transition i < 32u64 {
@@ -376,7 +376,7 @@ public machine find_unique_import_symbol(
 public machine find_unique_function_symbol(
     fn_symbols: @[FunctionSymbolRow],
     symbols: @[SymbolPlanView],
-    identity_valid: bool,
+    identity_valid: bool8,
     identity_hash: u64
 ) -> |cb|::OptU64 {
     match !identity_valid {

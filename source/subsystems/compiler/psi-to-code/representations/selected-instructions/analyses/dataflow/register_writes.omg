@@ -34,7 +34,7 @@ public data OperandWriteSpec [copy] {
     virtual_register: u32;
     access: u8;
     class_id: u16;
-    has_fixed_view: bool;
+    has_fixed_view: bool8;
     fixed_view_id: u16;
 }
 
@@ -74,7 +74,7 @@ machine homes_non_decreasing(
     homes: @[HomeAssignment],
     len: u64,
     home_index: u64
-) -> bool
+) -> bool8
     requires len <= homes.length && home_index >= 1u64 && home_index <= len
     terminates by len - home_index {
     match home_index < len {
@@ -181,7 +181,7 @@ machine has_duplicate_home_loop(
     homes: @[HomeAssignment],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= homes.length && idx >= 1u64 && idx <= len
     terminates by len - idx {
     transition (idx >= len) {
@@ -469,7 +469,7 @@ machine scan_operands_loop(
                                 modified_units_mask: state.modified_units_mask
                             },
                         false -> {
-                            let is_def: bool = op.access == ACCESS_DEF || op.access == ACCESS_USE_DEF;
+                            let is_def: bool8 = op.access == ACCESS_DEF || op.access == ACCESS_USE_DEF;
                             transition (!is_def) {
                                 true ->
                                     scan_operands_loop(
@@ -509,7 +509,7 @@ machine scan_operands_loop(
                                         false -> {
                                             let home: HomeAssignment = homes[h_idx];
                                             let v_idx: u64 = home.view_id as u64;
-                                            let fixed_bad: bool = op.has_fixed_view && op.fixed_view_id != home.view_id;
+                                            let fixed_bad: bool8 = op.has_fixed_view && op.fixed_view_id != home.view_id;
                                             transition (home.class_id != op.class_id || fixed_bad || v_idx >= view_count) {
                                                 true ->
                                                     TraversalCounters {
@@ -647,7 +647,7 @@ machine scan_implicits_loop(
 public machine walk_function_writes(
     function_machine: u64,
     homes_machine: u64,
-    is_hardware_entry: bool,
+    is_hardware_entry: bool8,
     block_count: u64,
     inst_count: u64,
     operands: @[OperandWriteSpec],

@@ -22,7 +22,7 @@ machine fragments_overlap_with(
     b_start: u64,
     b_len: u64,
     b_off: u64
-) -> bool
+) -> bool8
     requires b_off <= b_len
     terminates by b_len - b_off {
     transition (b_off >= b_len) {
@@ -32,7 +32,7 @@ machine fragments_overlap_with(
                 true -> true,
                 false -> {
                     let b: |fr|::LiveRangeFragment = frags[b_start + b_off];
-                    let ov: bool = a.start < a.end && b.start < b.end && a.block == b.block && a.start < b.end && b.start < a.end;
+                    let ov: bool8 = a.start < a.end && b.start < b.end && a.block == b.block && a.start < b.end && b.start < a.end;
                     transition (ov) {
                         true -> true,
                         false -> fragments_overlap_with(a, frags, b_start, b_len, b_off + 1u64)
@@ -50,7 +50,7 @@ public machine ranges_overlap(
     a_off: u64,
     b_start: u64,
     b_len: u64
-) -> bool {
+) -> bool8 {
     transition (a_start > frags.length || a_len > frags.length - a_start || b_start > frags.length || b_len > frags.length - b_start || a_off > a_len) {
         true -> true,
         false -> {
@@ -68,7 +68,7 @@ public machine ranges_overlap(
         a_off: u64,
         b_start: u64,
         b_len: u64
-    ) -> bool
+    ) -> bool8
         requires a_off <= a_len
         terminates by a_len - a_off {
         transition (a_off >= a_len) {
@@ -91,7 +91,7 @@ public machine ranges_overlap(
 machine pair_less(
     a: InterferencePair,
     b: InterferencePair
-) -> bool {
+) -> bool8 {
     transition (a.lower != b.lower) {
         true -> {
             a.lower < b.lower
@@ -106,7 +106,7 @@ machine pairs_non_decreasing(
     pairs: @[InterferencePair],
     len: u64,
     pair_index: u64
-) -> bool
+) -> bool8
     requires len <= pairs.length && pair_index >= 1u64 && pair_index <= len
     terminates by len - pair_index {
     match pair_index < len {
@@ -224,7 +224,7 @@ machine has_duplicate_vreg_inner(
     row_len: u64,
     vreg: u32,
     j: u64
-) -> bool
+) -> bool8
     requires row_len <= rows.length && j <= row_len
     terminates by row_len - j {
     transition (j >= row_len) {
@@ -243,7 +243,7 @@ machine headers_valid_loop(
     row_len: u64,
     frags_len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires row_len <= rows.length && i <= row_len
     terminates by row_len - i {
     transition (i >= row_len) {
@@ -279,7 +279,7 @@ machine inner_interference_loop(
         false -> {
             let left: VregRangeHeader = rows[i];
             let right: VregRangeHeader = rows[j];
-            let hit: bool = left.virtual_register != right.virtual_register && ranges_overlap(
+            let hit: bool8 = left.virtual_register != right.virtual_register && ranges_overlap(
                 frags,
                 left.frags_start,
                 left.frags_len,

@@ -86,12 +86,12 @@ public data PrimTransportFragment [copy] {
     byte_offset: u32;
     byte_size: u32;
     vreg: u32;
-    is_vec128: bool;
+    is_vec128: bool8;
 }
 
 public data PrimLocalState [copy] {
     keys: PrimLocalKeys;
-    scaled_loads: bool;
+    scaled_loads: bool8;
     next_vreg: u32;
     slot_len: u64;
     inst_len: u64;
@@ -110,25 +110,25 @@ public data PrimScalarDef [copy] {
     value_id: u64;
     kind: PrimScalarKind;
     bits: u16;
-    is_signed: bool;
+    is_signed: bool8;
     shape_bytes: u32;
 }
 
 public data PrimLocalWriteSpec [copy] {
-    establishing: bool;
+    establishing: bool8;
     operation: u64;
     producer_operation: u64;
     place: u64;
-    local_found: bool;
-    row_has_result: bool;
+    local_found: bool8;
+    row_has_result: bool8;
     local_scalar_tag: u64;
     value_scalar_tag: u64;
     byte_size: u32;
     alignment: u16;
-    is_wide: bool;
+    is_wide: bool8;
     wide_src_slot_id: u64;
     wide_scalar_tag: u64;
-    gpr_resolved: bool;
+    gpr_resolved: bool8;
     gpr_vreg: u32;
     gpr_scalar_tag: u64;
 }
@@ -137,18 +137,18 @@ public data FragmentReadSpec [copy] {
     operation: u64;
     place: u64;
     byte_offset: u32;
-    pointer_slots_empty: bool;
-    eligible_read: bool;
-    has_result: bool;
-    has_storage_fragments: bool;
-    codec_valid: bool;
-    codec_matches_canonical: bool;
+    pointer_slots_empty: bool8;
+    eligible_read: bool8;
+    has_result: bool8;
+    has_storage_fragments: bool8;
+    codec_valid: bool8;
+    codec_matches_canonical: bool8;
     codec_bytes: u32;
-    ownership_empty: bool;
-    bits_is_gpr_unfixed: bool;
-    same_carrier_type: bool;
-    can_alias_same_type: bool;
-    can_alias: bool;
+    ownership_empty: bool8;
+    bits_is_gpr_unfixed: bool8;
+    same_carrier_type: bool8;
+    can_alias_same_type: bool8;
+    can_alias: bool8;
     work_count: u32;
     def: PrimScalarDef;
 }
@@ -157,32 +157,32 @@ public data PrimLocalReadSpec [copy] {
     operation: u64;
     place: u64;
     byte_offset: u32;
-    geometry_valid: bool;
-    has_result: bool;
-    observes_descriptor_home: bool;
-    has_projection_pointer: bool;
+    geometry_valid: bool8;
+    has_result: bool8;
+    observes_descriptor_home: bool8;
+    has_projection_pointer: bool8;
     projection_pointer: u32;
-    path_starts_with_referent: bool;
-    pointer_slots_empty: bool;
-    last_slot_is_scalar_descriptor: bool;
-    has_uniform_block_param_codec: bool;
+    path_starts_with_referent: bool8;
+    pointer_slots_empty: bool8;
+    last_slot_is_scalar_descriptor: bool8;
+    has_uniform_block_param_codec: bool8;
     uniform_codec_bytes: u32;
-    uniform_codec_matches_canonical: bool;
-    is_scalar_reference: bool;
+    uniform_codec_matches_canonical: bool8;
+    is_scalar_reference: bool8;
     scalar_ref_address: u32;
-    has_storage_fragments: bool;
-    codec_valid: bool;
-    codec_matches_canonical: bool;
+    has_storage_fragments: bool8;
+    codec_valid: bool8;
+    codec_matches_canonical: bool8;
     codec_bytes: u32;
     index_count: u32;
     last_index_stride: u32;
     last_index_vreg: u32;
-    eligible_fragment_read: bool;
-    ownership_empty: bool;
-    bits_is_gpr_unfixed: bool;
-    same_carrier_type: bool;
-    can_alias_same_type: bool;
-    can_alias: bool;
+    eligible_fragment_read: bool8;
+    ownership_empty: bool8;
+    bits_is_gpr_unfixed: bool8;
+    same_carrier_type: bool8;
+    can_alias_same_type: bool8;
+    can_alias: bool8;
     work_count: u32;
     def: PrimScalarDef;
 }
@@ -196,14 +196,14 @@ public data ObserveStorageLocationSpec [copy] {
     operation: u64;
     place: u64;
     query: StorageLocationQueryKind;
-    has_result: bool;
-    geometry_valid: bool;
+    has_result: bool8;
+    geometry_valid: bool8;
     byte_offset: u32;
-    is_scalar_reference: bool;
+    is_scalar_reference: bool8;
     scalar_ref_address: u32;
-    has_base_pointer: bool;
+    has_base_pointer: bool8;
     base_pointer: u32;
-    has_alignment_limit: bool;
+    has_alignment_limit: bool8;
     alignment_limit: u64;
 }
 
@@ -219,27 +219,27 @@ public data GdtFxSpec [copy] {
     op: GdtFxOpKind;
     operation: u64;
     place: u64;
-    row_has_result: bool;
-    geometry_valid: bool;
+    row_has_result: bool8;
+    geometry_valid: bool8;
     byte_offset: u32;
-    is_scalar_reference: bool;
+    is_scalar_reference: bool8;
     scalar_ref_address: u32;
-    has_base_pointer: bool;
+    has_base_pointer: bool8;
     base_pointer: u32;
 }
 
 public data GdtFxResult [copy] {
     status: u8;
-    matched: bool;
+    matched: bool8;
 }
 
 data PrimPtrLookup [copy] {
-    found: bool;
+    found: bool8;
     vreg: u32;
 }
 
 data FragLookup [copy] {
-    found: bool;
+    found: bool8;
     frag: PrimTransportFragment;
 }
 
@@ -307,7 +307,7 @@ machine pl_push_fp(
     slot: |als|::SelectedLocalSlotId,
     byte_offset: u32,
     byte_count: u32,
-    indexed: bool
+    indexed: bool8
 ) -> u8 {
     let idx: u64 = st.fp_len;
     transition idx >= fps.length {
@@ -406,7 +406,7 @@ machine pl_find_fragment_loop(
             let f: PrimTransportFragment = frags[idx];
             let req_end: u64 = (byte_offset as u64) + (shape_bytes as u64);
             let frag_end: u64 = (f.byte_offset as u64) + (f.byte_size as u64);
-            let fits: bool = f.place == place && f.byte_offset <= byte_offset && req_end <= 4294967295u64 && req_end <= frag_end;
+            let fits: bool8 = f.place == place && f.byte_offset <= byte_offset && req_end <= 4294967295u64 && req_end <= frag_end;
             transition fits {
                 true -> FragLookup { found: true, frag: f },
                 false -> pl_find_fragment_loop(frags, place, byte_offset, shape_bytes, idx + 1u64)
@@ -421,7 +421,7 @@ machine pl_find_fragment_loop(
 
 public machine needs_storage_load_normalization(
     def: PrimScalarDef
-) -> bool {
+) -> bool8 {
     match def.kind {
         PrimScalarKind::Boolean -> true,
         PrimScalarKind::Integer -> def.bits < 64u16 && (def.is_signed || (def.bits % 8u16) != 0u16),
@@ -518,7 +518,7 @@ public machine emit_primitive_local_write(
     spec: PrimLocalWriteSpec
 ) -> u8 {
     let ptr_count: u64 = st.ptr_len;
-    let base_ok: bool = spec.local_found && !spec.row_has_result && spec.local_scalar_tag == spec.value_scalar_tag && ptr_count <= ptrs.length;
+    let base_ok: bool8 = spec.local_found && !spec.row_has_result && spec.local_scalar_tag == spec.value_scalar_tag && ptr_count <= ptrs.length;
     transition !base_ok {
         true -> |als|::ST_ERR_INVALID,
         false -> {
@@ -546,7 +546,7 @@ machine emit_establish_prim_ptr(
     fps: @mutable [|als|::StorageFootprint],
     ptrs: @mutable [|als|::StoragePointerEntry],
     spec: PrimLocalWriteSpec,
-    already_present: bool
+    already_present: bool8
 ) -> |als|::VregEmitResult {
     let k_fa: u32 = st.keys.frame_address;
     transition spec.producer_operation != spec.operation || already_present || k_fa == 0u32 {
@@ -671,8 +671,8 @@ public machine emit_read_from_fragments(
     frags: @[PrimTransportFragment],
     spec: FragmentReadSpec
 ) -> |als|::VregEmitResult {
-    let valid_width: bool = spec.codec_bytes == 1u32 || spec.codec_bytes == 2u32 || spec.codec_bytes == 4u32 || spec.codec_bytes == 8u32;
-    let valid: bool = spec.pointer_slots_empty && spec.eligible_read && spec.has_result && !spec.has_storage_fragments && spec.codec_valid && spec.codec_matches_canonical
+    let valid_width: bool8 = spec.codec_bytes == 1u32 || spec.codec_bytes == 2u32 || spec.codec_bytes == 4u32 || spec.codec_bytes == 8u32;
+    let valid: bool8 = spec.pointer_slots_empty && spec.eligible_read && spec.has_result && !spec.has_storage_fragments && spec.codec_valid && spec.codec_matches_canonical
         && valid_width && spec.def.shape_bytes == spec.codec_bytes;
     transition !valid {
         true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
@@ -692,7 +692,7 @@ machine emit_frag_vec128_half(
     frag_vreg: u32,
     rel_bytes: u32
 ) -> |als|::VregEmitResult {
-    let is_lo: bool = rel_bytes < 8u32;
+    let is_lo: bool8 = rel_bytes < 8u32;
     let kind: PrimLocalInstKind = match is_lo {
         true -> PrimLocalInstKind::PackedToGpr64,
         false -> PrimLocalInstKind::PackedHighToGpr64
@@ -736,7 +736,7 @@ machine emit_frag_extract_and_finalize(
     requires spec.def.shape_bytes == 1u32 || spec.def.shape_bytes == 2u32 || spec.def.shape_bytes == 4u32 || spec.def.shape_bytes == 8u32 {
     let rel_bytes: u32 = spec.byte_offset - frag.byte_offset;
     let end_rel: u64 = (rel_bytes as u64) + (spec.def.shape_bytes as u64) - 1u64;
-    let extract_vec128: bool = frag.is_vec128 && frag.byte_size == 16u32 && ((rel_bytes as u64) / 8u64) == (end_rel / 8u64);
+    let extract_vec128: bool8 = frag.is_vec128 && frag.byte_size == 16u32 && ((rel_bytes as u64) / 8u64) == (end_rel / 8u64);
     let word_r: |als|::VregEmitResult = match extract_vec128 {
         true -> emit_frag_vec128_half(st, insts, frag.vreg, rel_bytes),
         false -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: frag.vreg }
@@ -755,7 +755,7 @@ machine emit_frag_extract_and_finalize(
             transition shifted_r.status != |als|::ST_OK {
                 true -> shifted_r,
                 false -> {
-                    let needs_mask: bool = spec.def.shape_bytes != 8u32 && (shift_bytes + spec.def.shape_bytes) != 8u32;
+                    let needs_mask: bool8 = spec.def.shape_bytes != 8u32 && (shift_bytes + spec.def.shape_bytes) != 8u32;
                     let bits_r: |als|::VregEmitResult = match needs_mask {
                         false -> shifted_r,
                         true -> emit_frag_mask(st, insts, shifted_r.vreg, (spec.def.shape_bytes as u64) * 8u64)
@@ -839,7 +839,7 @@ machine emit_frag_finalize_copy_or_alias(
     spec: FragmentReadSpec,
     bits: u32
 ) -> |als|::VregEmitResult {
-    let needs_norm: bool = needs_storage_load_normalization(spec.def);
+    let needs_norm: bool8 = needs_storage_load_normalization(spec.def);
     transition needs_norm && spec.ownership_empty {
         true -> {
             let s_p: u8 = pl_push_pending(st, pending, spec.operation, spec.work_count);
@@ -849,7 +849,7 @@ machine emit_frag_finalize_copy_or_alias(
             }
         },
         false -> {
-            let can_elide: bool = !needs_norm && spec.ownership_empty && spec.bits_is_gpr_unfixed && ((spec.same_carrier_type && spec.can_alias_same_type)
+            let can_elide: bool8 = !needs_norm && spec.ownership_empty && spec.bits_is_gpr_unfixed && ((spec.same_carrier_type && spec.can_alias_same_type)
                 || spec.can_alias);
             transition can_elide {
                 true -> {
@@ -1075,7 +1075,7 @@ machine emit_prim_read_with_pointer(
     transition ptr_r.status != |als|::ST_OK {
         true -> ptr_r,
         false -> {
-            let uniform_fast: bool = !spec.last_slot_is_scalar_descriptor && spec.byte_offset == 0u32 && spec.has_uniform_block_param_codec && spec.uniform_codec_matches_canonical
+            let uniform_fast: bool8 = !spec.last_slot_is_scalar_descriptor && spec.byte_offset == 0u32 && spec.has_uniform_block_param_codec && spec.uniform_codec_matches_canonical
                 && (spec.uniform_codec_bytes == 1u32 || spec.uniform_codec_bytes == 2u32 || spec.uniform_codec_bytes == 4u32 || spec.uniform_codec_bytes == 8u32);
             transition uniform_fast {
                 true -> {
@@ -1157,12 +1157,12 @@ machine emit_prim_read_canonical_or_encoded(
     transition !spec.codec_valid {
         true -> |als|::VregEmitResult { status: |als|::ST_ERR_INVALID, vreg: 0u32 },
         false -> {
-            let odd_width: bool = spec.codec_bytes == 3u32 || spec.codec_bytes == 5u32 || spec.codec_bytes == 6u32 || spec.codec_bytes == 7u32;
+            let odd_width: bool8 = spec.codec_bytes == 3u32 || spec.codec_bytes == 5u32 || spec.codec_bytes == 6u32 || spec.codec_bytes == 7u32;
             transition !spec.codec_matches_canonical || odd_width {
                 true -> emit_encoded_or_fragmented_read(st, insts, spec.def, PrimLocalInstKind::EncodedScalarRead, ptr, spec.byte_offset),
                 false -> {
-                    let is_pow2: bool = spec.def.shape_bytes == 1u32 || spec.def.shape_bytes == 2u32 || spec.def.shape_bytes == 4u32 || spec.def.shape_bytes == 8u32;
-                    let use_indexed: bool = st.scaled_loads && spec.index_count >= 1u32 && spec.last_index_stride == spec.def.shape_bytes && is_pow2;
+                    let is_pow2: bool8 = spec.def.shape_bytes == 1u32 || spec.def.shape_bytes == 2u32 || spec.def.shape_bytes == 4u32 || spec.def.shape_bytes == 8u32;
+                    let use_indexed: bool8 = st.scaled_loads && spec.index_count >= 1u32 && spec.last_index_stride == spec.def.shape_bytes && is_pow2;
                     let role: |als|::StorageFootprintRole = match spec.index_count > 0u32 {
                         true -> |als|::StorageFootprintRole::ReadIndexedPlace,
                         false -> |als|::StorageFootprintRole::ReadPlace
@@ -1196,11 +1196,11 @@ machine resolve_projected_addr_vreg(
     insts: @mutable [PrimLocalInst],
     ptrs: @[|als|::StoragePointerEntry],
     place: u64,
-    geometry_valid: bool,
+    geometry_valid: bool8,
     byte_offset: u32,
-    is_scalar_ref: bool,
+    is_scalar_ref: bool8,
     scalar_ref_addr: u32,
-    has_base_ptr: bool,
+    has_base_ptr: bool8,
     base_ptr: u32
 ) -> |als|::VregEmitResult {
     let ptr_count: u64 = st.ptr_len;

@@ -37,7 +37,7 @@ public data LoopExitEdge [copy] {
 }
 
 public data PressureSite [copy] {
-    found: bool;
+    found: bool8;
     block_id: u32;
     block_start: u32;
     block_end: u32;
@@ -45,14 +45,14 @@ public data PressureSite [copy] {
 }
 
 public data NextUseDistance [copy] {
-    live_at_site: bool;
+    live_at_site: bool8;
     exits: u32;
     steps: u64;
 }
 
 public data DistanceEntry [copy] {
-    visited: bool;
-    settled: bool;
+    visited: bool8;
+    settled: bool8;
     exits: u32;
     steps: u64;
 }
@@ -64,32 +64,32 @@ data CostPair [copy] {
 
 data NextOcc [copy] {
     point: u32;
-    found: bool;
-    reads: bool;
+    found: bool8;
+    reads: bool8;
 }
 
 data PickState [copy] {
     steps: u64;
     best_idx: u64;
     exits: u32;
-    found: bool;
+    found: bool8;
 }
 
 data StartTransferScan [copy] {
     steps: u64;
     exits: u32;
-    has_any_for_reg: bool;
+    has_any_for_reg: bool8;
 }
 
 public machine access_reads(
     access: u8
-) -> bool {
+) -> bool8 {
     access == |cand|::ACCESS_USE || access == |cand|::ACCESS_USE_DEF
 }
 
 public machine access_writes(
     access: u8
-) -> bool {
+) -> bool8 {
     access == |cand|::ACCESS_DEF || access == |cand|::ACCESS_USE_DEF
 }
 
@@ -98,7 +98,7 @@ machine cost_less(
     a_steps: u64,
     b_exits: u32,
     b_steps: u64
-) -> bool {
+) -> bool8 {
     a_exits < b_exits || (a_exits == b_exits && a_steps < b_steps)
 }
 
@@ -212,7 +212,7 @@ public machine find_block_domain(
 machine domains_disjoint_sorted(
     domains: @[BlockPointDomain],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= domains.length
     terminates by domains.length - idx {
     transition idx < domains.length {
@@ -289,14 +289,14 @@ machine edge_pair_less(
     a_tgt: u32,
     b_src: u32,
     b_tgt: u32
-) -> bool {
+) -> bool8 {
     a_src < b_src || (a_src == b_src && a_tgt < b_tgt)
 }
 
 machine loop_exits_strictly_sorted(
     edges: @[LoopExitEdge],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= edges.length
     terminates by edges.length - idx {
     transition idx < edges.length {
@@ -372,7 +372,7 @@ public machine exits_on_edge(
 
 machine lookup_edge_exits(
     loop_exits: @[LoopExitEdge],
-    exits_sorted: bool,
+    exits_sorted: bool8,
     source: u32,
     target: u32
 ) -> u32 {
@@ -400,12 +400,12 @@ public machine pressure_site_at_definition(
         block_end: 0u32,
         point: 0u32
     };
-    let domains_sorted: bool = domains_disjoint_sorted(block_domains, 0u64);
+    let domains_sorted: bool8 = domains_disjoint_sorted(block_domains, 0u64);
     scan(block_domains, domains_sorted, loop_depths, failed_occurrences, 0u64, 0u32, none_site)
 
     machine scan(
         domains: @[BlockPointDomain],
-        is_sorted: bool,
+        is_sorted: bool8,
         depths: @[u32],
         occs: @[|cand|::RegOccurrence],
         idx: u64,
@@ -430,7 +430,7 @@ public machine pressure_site_at_definition(
                                 transition b_idx < depths.length {
                                     true -> {
                                         let depth: u32 = depths[b_idx];
-                                        let better: bool = depth > 0u32 && (!best.found || depth > best_depth || (depth == best_depth && occ.point < best.point));
+                                        let better: bool8 = depth > 0u32 && (!best.found || depth > best_depth || (depth == best_depth && occ.point < best.point));
                                         match better {
                                             true -> {
                                                 let cand_site: PressureSite = PressureSite {
@@ -464,7 +464,7 @@ machine fragment_covers_site(
     block_id: u32,
     point: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= fragments.length
     terminates by fragments.length - idx {
     transition idx < fragments.length {
@@ -482,7 +482,7 @@ machine fragment_covers_site(
 machine occurrences_sorted_by_point(
     occurrences: @[|cand|::RegOccurrence],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= occurrences.length
     terminates by occurrences.length - idx {
     transition idx < occurrences.length {
@@ -526,7 +526,7 @@ machine lower_bound_occurrence(
 machine scan_sorted_occurrences_from(
     occurrences: @[|cand|::RegOccurrence],
     domain_end: u32,
-    is_initial_step: bool,
+    is_initial_step: bool8,
     site_point: u32,
     idx: u64,
     best: NextOcc
@@ -539,11 +539,11 @@ machine scan_sorted_occurrences_from(
             match o.point >= domain_end || (best.found && o.point > best.point) {
                 true -> best,
                 false -> {
-                    let reads: bool = access_reads(o.access);
-                    let allowed: bool = !is_initial_step || o.point != site_point || reads;
+                    let reads: bool8 = access_reads(o.access);
+                    let allowed: bool8 = !is_initial_step || o.point != site_point || reads;
                     match allowed {
                         true -> {
-                            let better: bool = !best.found || o.point < best.point || (o.point == best.point && reads && !best.reads);
+                            let better: bool8 = !best.found || o.point < best.point || (o.point == best.point && reads && !best.reads);
                             let next_best: NextOcc = match better {
                                 true -> NextOcc { point: o.point, found: true, reads: reads },
                                 false -> best
@@ -566,7 +566,7 @@ machine find_next_occurrence(
     occurrences: @[|cand|::RegOccurrence],
     start: u32,
     domain_end: u32,
-    is_initial_step: bool,
+    is_initial_step: bool8,
     site_point: u32,
     idx: u64,
     best: NextOcc
@@ -576,10 +576,10 @@ machine find_next_occurrence(
     transition idx < occurrences.length {
         true -> {
             let o: |cand|::RegOccurrence = occurrences[idx];
-            let reads: bool = access_reads(o.access);
-            let in_window: bool = o.point >= start && o.point < domain_end;
-            let allowed: bool = !is_initial_step || o.point != site_point || reads;
-            let better: bool = in_window && allowed && (!best.found || o.point < best.point || (o.point == best.point && reads && !best.reads));
+            let reads: bool8 = access_reads(o.access);
+            let in_window: bool8 = o.point >= start && o.point < domain_end;
+            let allowed: bool8 = !is_initial_step || o.point != site_point || reads;
+            let better: bool8 = in_window && allowed && (!best.found || o.point < best.point || (o.point == best.point && reads && !best.reads));
             let next_best: NextOcc = match better {
                 true -> NextOcc { point: o.point, found: true, reads: reads },
                 false -> best
@@ -592,10 +592,10 @@ machine find_next_occurrence(
 
 machine lookup_next_occurrence(
     occurrences: @[|cand|::RegOccurrence],
-    occs_sorted: bool,
+    occs_sorted: bool8,
     start: u32,
     domain_end: u32,
-    is_initial_step: bool,
+    is_initial_step: bool8,
     site_point: u32
 ) -> NextOcc {
     let empty: NextOcc = NextOcc { point: 0u32, found: false, reads: false };
@@ -611,7 +611,7 @@ machine lookup_next_occurrence(
 machine scan_start_edge_transfers(
     edge_transfers: @[EdgeTransfer],
     loop_exits: @[LoopExitEdge],
-    exits_sorted: bool,
+    exits_sorted: bool8,
     block_id: u32,
     virtual_register: u32,
     end_steps: u64,
@@ -648,7 +648,7 @@ machine scan_start_edge_transfers(
 machine scan_edge_transfers(
     edge_transfers: @[EdgeTransfer],
     loop_exits: @[LoopExitEdge],
-    exits_sorted: bool,
+    exits_sorted: bool8,
     block_id: u32,
     virtual_register: u32,
     exits: u32,
@@ -678,7 +678,7 @@ machine has_outgoing_connector(
     edge_connectors: @[EdgeConnector],
     block_id: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= edge_connectors.length
     terminates by edge_connectors.length - idx {
     transition idx < edge_connectors.length {
@@ -733,7 +733,7 @@ machine entry_less_by_index(
     entries: @[DistanceEntry],
     a_idx: u64,
     b_idx: u64
-) -> bool
+) -> bool8
     requires a_idx < entries.length && b_idx < entries.length {
     let a: DistanceEntry = entries[a_idx];
     let b: DistanceEntry = entries[b_idx];
@@ -854,7 +854,7 @@ machine heap_push_or_update(
 machine relax_one_connector_heap(
     block_domains: @[BlockPointDomain],
     loop_exits: @[LoopExitEdge],
-    exits_sorted: bool,
+    exits_sorted: bool8,
     e: EdgeConnector,
     block_id: u32,
     exits: u32,
@@ -912,7 +912,7 @@ machine relax_one_connector_heap(
 machine relax_connectors_heap(
     block_domains: @[BlockPointDomain],
     loop_exits: @[LoopExitEdge],
-    exits_sorted: bool,
+    exits_sorted: bool8,
     edge_connectors: @[EdgeConnector],
     block_id: u32,
     exits: u32,
@@ -974,11 +974,11 @@ machine dijkstra_heap_loop(
     virtual_register: u32,
     block_domains: @[BlockPointDomain],
     loop_exits: @[LoopExitEdge],
-    exits_sorted: bool,
+    exits_sorted: bool8,
     edge_transfers: @[EdgeTransfer],
-    has_transfers: bool,
+    has_transfers: bool8,
     occurrences: @[|cand|::RegOccurrence],
-    occs_sorted: bool,
+    occs_sorted: bool8,
     edge_connectors: @[EdgeConnector],
     entries: @mutable [DistanceEntry],
     heap: @mutable [u64],
@@ -1028,7 +1028,7 @@ machine dijkstra_heap_loop(
                                         steps: cur.steps
                                     };
                                     let dom: BlockPointDomain = block_domains[top_idx];
-                                    let is_initial_zero: bool = dom.block_id == site_block && cur.steps == 0u64;
+                                    let is_initial_zero: bool8 = dom.block_id == site_block && cur.steps == 0u64;
                                     let next_occ: NextOcc = lookup_next_occurrence(occurrences, occs_sorted, dom.start, dom.end, is_initial_zero, site_point);
                                     match next_occ.found {
                                         true -> {
@@ -1128,7 +1128,7 @@ machine dijkstra_heap_loop(
 machine relax_connectors(
     block_domains: @[BlockPointDomain],
     loop_exits: @[LoopExitEdge],
-    exits_sorted: bool,
+    exits_sorted: bool8,
     edge_connectors: @[EdgeConnector],
     block_id: u32,
     exits: u32,
@@ -1165,7 +1165,7 @@ machine relax_connectors(
 machine relax_one_connector(
     block_domains: @[BlockPointDomain],
     loop_exits: @[LoopExitEdge],
-    exits_sorted: bool,
+    exits_sorted: bool8,
     e: EdgeConnector,
     block_id: u32,
     exits: u32,
@@ -1228,7 +1228,7 @@ machine pick_min_unsettled(
     transition idx < count {
         true -> {
             let e: DistanceEntry = entries[idx];
-            let better: bool = e.visited && !e.settled && (!state.found || cost_less(e.exits, e.steps, state.exits, state.steps));
+            let better: bool8 = e.visited && !e.settled && (!state.found || cost_less(e.exits, e.steps, state.exits, state.steps));
             let next_state: PickState = match better {
                 true -> PickState { steps: e.steps, best_idx: idx, exits: e.exits, found: true },
                 false -> state
@@ -1245,11 +1245,11 @@ machine dijkstra_loop(
     virtual_register: u32,
     block_domains: @[BlockPointDomain],
     loop_exits: @[LoopExitEdge],
-    exits_sorted: bool,
+    exits_sorted: bool8,
     edge_transfers: @[EdgeTransfer],
-    has_transfers: bool,
+    has_transfers: bool8,
     occurrences: @[|cand|::RegOccurrence],
-    occs_sorted: bool,
+    occs_sorted: bool8,
     edge_connectors: @[EdgeConnector],
     entries: @mutable [DistanceEntry],
     unsettled_count: u64,
@@ -1283,7 +1283,7 @@ machine dijkstra_loop(
                                     };
                                     let after_settle: u64 = unsettled_count - 1u64;
                                     let dom: BlockPointDomain = block_domains[next_opt.value];
-                                    let is_initial_zero: bool = dom.block_id == site_block && cur.steps == 0u64;
+                                    let is_initial_zero: bool8 = dom.block_id == site_block && cur.steps == 0u64;
                                     let next_occ: NextOcc = lookup_next_occurrence(occurrences, occs_sorted, dom.start, dom.end, is_initial_zero, site_point);
                                     match next_occ.found {
                                         true -> {
@@ -1400,7 +1400,7 @@ public machine next_use_distance(
             transition start_dom_opt.some && start_dom_opt.value < block_domains.length {
                 true -> {
                     let start_dom: BlockPointDomain = block_domains[start_dom_opt.value];
-                    let occs_sorted: bool = occurrences_sorted_by_point(occurrences, 0u64);
+                    let occs_sorted: bool8 = occurrences_sorted_by_point(occurrences, 0u64);
                     let first_occ: NextOcc = lookup_next_occurrence(occurrences, occs_sorted, site.point, start_dom.end, true, site.point);
                     match first_occ.found {
                         true ->
@@ -1414,7 +1414,7 @@ public machine next_use_distance(
                             },
                         _ -> {
                             let end_steps: u64 = span_u64(start_dom.end, site.point);
-                            let exits_sorted: bool = loop_exits_strictly_sorted(loop_exits, 0u64);
+                            let exits_sorted: bool8 = loop_exits_strictly_sorted(loop_exits, 0u64);
                             let start_xfer: StartTransferScan = scan_start_edge_transfers(
                                 edge_transfers,
                                 loop_exits,

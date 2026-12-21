@@ -26,7 +26,7 @@ public const U32_MAX: u64 = 4294967295u64;
 
 public data ValueLocSpec [copy] {
     kind: u64;
-    is_result: bool;
+    is_result: bool8;
     stack_byte_offset: u64;
     byte_size: u64;
 }
@@ -58,19 +58,19 @@ data ExtentState [copy] {
 }
 
 data EmitTransfersResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 public machine is_power_of_two(
     v: u64
-) -> bool {
+) -> bool8 {
     v > 0u64 && (v & (v - 1u64)) == 0u64
 }
 
 machine piece_active(
     loc: ValueLocSpec
-) -> bool {
+) -> bool8 {
     match loc.is_result {
         true -> loc.kind == LOC_INDIRECT_STACK,
         false -> loc.kind == LOC_STACK || loc.kind == LOC_INDIRECT_STACK

@@ -64,7 +64,7 @@ public data BoundaryOpaqueOccurrence [copy] {
 public data BoundaryValueRecipe [copy] {
     kind: u8;
     byte_size: u16;
-    descriptor: bool;
+    descriptor: bool8;
     // FixedArray: element recipe index; Opaque: carrier recipe index.
     child: u16;
     // FixedArray: length; Opaque: selection_ordinal.
@@ -72,14 +72,14 @@ public data BoundaryValueRecipe [copy] {
     // Record: field recipe slice [fields_start .. fields_start + fields_len).
     fields_start: u16;
     fields_len: u16;
-    has_storage: bool;
+    has_storage: bool8;
     storage_byte_size: u64;
     storage_byte_alignment: u64;
 }
 
 public data BoundaryFieldRecipe [copy] {
     value: u16;
-    has_byte_offset: bool;
+    has_byte_offset: bool8;
     byte_offset: u64;
 }
 
@@ -113,7 +113,7 @@ public data AppendShapeResult [copy] {
 }
 
 public data MatchResult [copy] {
-    matched: bool;
+    matched: bool8;
     next_opaque_len: u64;
 }
 
@@ -129,15 +129,15 @@ data LayoutFrame [copy] {
     fields_len: u64;
     field_cursor: u64;
     scratch_base: u64;
-    has_storage: bool;
+    has_storage: bool8;
     storage_byte_size: u64;
     storage_byte_alignment: u64;
     size: u64;
     alignment: u64;
-    has_float_size: bool;
+    has_float_size: bool8;
     float_member_size: u32;
     float_members: u64;
-    float_broken: bool;
+    float_broken: bool8;
 }
 
 public data MatchPair [copy] {
@@ -196,7 +196,7 @@ public machine recipe_float(
 }
 
 public machine recipe_reference(
-    descriptor: bool
+    descriptor: bool8
 ) -> BoundaryValueRecipe {
     BoundaryValueRecipe {
         kind: RECIPE_REFERENCE,
@@ -233,7 +233,7 @@ public machine recipe_fixed_array(
 public machine recipe_record(
     fields_start: u16,
     fields_len: u16,
-    has_storage: bool,
+    has_storage: bool8,
     storage_byte_size: u64,
     storage_byte_alignment: u64
 ) -> BoundaryValueRecipe {
@@ -443,7 +443,7 @@ machine opaque_contains(
     ordinal: u64,
     root: u16,
     i: u64
-) -> bool
+) -> bool8
     requires len <= occ.length && i <= len
     terminates by len - i {
     transition i < len {
@@ -464,7 +464,7 @@ machine hfa_offsets_contiguous(
     member_size: u64,
     i: u64,
     expected_off: u64
-) -> bool
+) -> bool8
     requires base <= scratch.length && count <= scratch.length - base && i <= count && member_size <= 65535u64 && expected_off <= 16777216u64
     terminates by count - i {
     transition i < count {
@@ -522,7 +522,7 @@ machine finalize_record_frame_slice(
                 _ -> {
                     transition final_size <= 65535u64 && final_align <= 65535u64 && frame.scratch_base <= scratch.length && frame.fields_len <= scratch.length - frame.scratch_base {
                         true -> {
-                            let is_hfa: bool = !frame.float_broken && frame.has_float_size && frame.float_members >= 1u64 && frame.float_members <= 4u64
+                            let is_hfa: bool8 = !frame.float_broken && frame.has_float_size && frame.float_members >= 1u64 && frame.float_members <= 4u64
                                 && frame.float_member_size <= 65535u32 && final_align == (frame.float_member_size as u64) && final_size == (frame.float_member_size as u64) * frame.float_members
                                 && hfa_offsets_contiguous(scratch, frame.scratch_base, frame.fields_len, frame.float_member_size as u64, 0u64, 0u64);
                             let abi: |voc|::ValueShape = match is_hfa {
@@ -923,7 +923,7 @@ public machine layout_value_type_slice(
                                 let sel_ord: u64 = frames[top].aux_u64;
                                 transition cur_len <= opaque_occurrences.length {
                                     true -> {
-                                        let exists: bool = opaque_contains(@opaque_occurrences[..], cur_len, sel_ord, child_res.root, 0u64);
+                                        let exists: bool8 = opaque_contains(@opaque_occurrences[..], cur_len, sel_ord, child_res.root, 0u64);
                                         transition exists {
                                             true ->
                                                 deliver(
@@ -1007,7 +1007,7 @@ public machine layout_value_type_slice(
                                                             _ -> {}
                                                         };
                                                         scratch[sb + fi] = BoundaryValueField { shape: child_res.root, byte_offset: f_off as u16 };
-                                                        let is_flt: bool = child_res.shape.class_kind == |voc|::VAL_CLASS_FLOAT && !frames[top].float_broken
+                                                        let is_flt: bool8 = child_res.shape.class_kind == |voc|::VAL_CLASS_FLOAT && !frames[top].float_broken
                                                             && (!frames[top].has_float_size || frames[top].float_member_size == child_res.shape.byte_size);
                                                         match is_flt {
                                                             true -> {
@@ -1129,7 +1129,7 @@ public machine matches_value_slice(
     actual_fields: @[BoundaryValueField],
     actual_root: u16,
     work: @mutable [MatchPair]
-) -> bool {
+) -> bool8 {
     let empty_opaques: [BoundaryOpaqueOccurrence; 0] = [];
     mutable dummy: [BoundaryOpaqueOccurrence; 1];
     let r: MatchResult = match_worklist_slice(
@@ -1187,7 +1187,7 @@ public machine matches_value(
     actual_shapes: @[BoundaryValueShape],
     actual_fields: @[BoundaryValueField],
     actual_root: u16
-) -> bool {
+) -> bool8 {
     transition expected_state.shape_len <= BOUNDARY_VALUE_SHAPE_CAPACITY && expected_state.field_len <= BOUNDARY_VALUE_FIELD_CAPACITY {
         false -> false,
         true -> {
@@ -1244,7 +1244,7 @@ machine match_worklist_slice(
     actual_shapes: @[BoundaryValueShape],
     actual_fields: @[BoundaryValueField],
     actual_root: u16,
-    collect_opaques: bool,
+    collect_opaques: bool8,
     work: @mutable [MatchPair],
     matched_out: @mutable [BoundaryOpaqueOccurrence],
     initial_len: u64
@@ -1331,7 +1331,7 @@ machine match_worklist_slice(
                 let occ: BoundaryOpaqueOccurrence = expected_opaques[opaque_index];
                 transition occ.shape_root == expected_root {
                     true -> {
-                        let exists: bool = opaque_contains(@matched_out[..], cur_len, occ.selection_ordinal, actual_root, 0u64);
+                        let exists: bool8 = opaque_contains(@matched_out[..], cur_len, occ.selection_ordinal, actual_root, 0u64);
                         transition exists {
                             true -> append_remapped_opaques(expected_opaques, expected_root, actual_root, matched_out, cur_len, opaque_index + 1u64),
                             _ -> {
@@ -1361,7 +1361,7 @@ machine match_worklist_slice(
         expected_opaques: @[BoundaryOpaqueOccurrence],
         actual_shapes: @[BoundaryValueShape],
         actual_fields: @[BoundaryValueField],
-        collect_opaques: bool,
+        collect_opaques: bool8,
         matched_out: @mutable [BoundaryOpaqueOccurrence],
         work: @mutable [MatchPair],
         sp: u64,

@@ -52,15 +52,15 @@ public data ObservedLengthInst [copy] {
     indices_len: u64;
     source_access: u8;
     ownership_len: u64;
-    has_result: bool;
+    has_result: bool8;
     result_value: u64;
-    result_is_integer: bool;
-    result_signed: bool;
+    result_is_integer: bool8;
+    result_signed: bool8;
     result_bits: u16;
 }
 
 public data OptObservedLength [copy] {
-    has: bool;
+    has: bool8;
     place: u64;
     value: u64;
 }
@@ -68,14 +68,14 @@ public data OptObservedLength [copy] {
 // Mirrors `entry_lengths.rs::observed_length`.
 public machine observed_entry_length(
     inst: ObservedLengthInst,
-    elements: bool
+    elements: bool8
 ) -> OptObservedLength
     reaches none {
     let expected_kind: u8 = match elements {
         true -> LENGTH_KIND_ELEMENT_VIEW,
         false -> LENGTH_KIND_BYTE_SEQUENCE
     };
-    let ok: bool = inst.kind == expected_kind && inst.length_byte_offset == 8u64 && inst.has_result && inst.result_is_integer && !inst.result_signed
+    let ok: bool8 = inst.kind == expected_kind && inst.length_byte_offset == 8u64 && inst.has_result && inst.result_is_integer && !inst.result_signed
         && inst.result_bits == 64u16 && inst.source_path_len == 0u64 && inst.indices_len == 0u64 && inst.source_access == ACCESS_SHARED_BORROW
         && inst.ownership_len == 0u64;
     match ok {
@@ -90,7 +90,7 @@ public machine observed_entry_length(
 
 public data StructuralParamContract [copy] {
     place: u64;
-    decl_is_parameter: bool;
+    decl_is_parameter: bool8;
     decl_position: u64;
     semantic_position: u64;
     semantic_structural_type: u64;
@@ -100,14 +100,14 @@ public data StructuralParamContract [copy] {
     target_structural_type: u64;
     target_access: u8;
     target_multiplicity: u64;
-    module_type_matches_contract: bool;
-    is_canonical_view_descriptor: bool;
-    is_view_descriptor_parameter: bool;
+    module_type_matches_contract: bool8;
+    is_canonical_view_descriptor: bool8;
+    is_view_descriptor_parameter: bool8;
     shape_kind: u8;
 }
 
 public data OptFixedShape [copy] {
-    has: bool;
+    has: bool8;
     shape_kind: u8;
 }
 
@@ -135,7 +135,7 @@ public machine find_fixed_view_shape(
                     true -> OptFixedShape { has: false, shape_kind: SHAPE_OTHER },
                     false -> {
                         let p: StructuralParamContract = ps[first_idx];
-                        let ok: bool = p.decl_is_parameter && p.module_type_matches_contract && p.semantic_position == p.decl_position && p.target_place == target_place
+                        let ok: bool8 = p.decl_is_parameter && p.module_type_matches_contract && p.semantic_position == p.decl_position && p.target_place == target_place
                             && p.target_structural_type == p.semantic_structural_type && p.target_access == p.semantic_access && p.target_multiplicity == p.semantic_multiplicity
                             && (p.is_canonical_view_descriptor || p.semantic_access == ACCESS_SHARED_BORROW) && p.is_view_descriptor_parameter;
                         match ok {
@@ -159,7 +159,7 @@ public machine find_fixed_view_shape(
 
 public data SelectedEntryInst [copy] {
     inst_id: u64;
-    is_load64: bool;
+    is_load64: bool8;
     byte_offset: u64;
     use_count: u8;
     use0: u64;
@@ -177,12 +177,12 @@ public data SelectedVregInfo [copy] {
     origin_inst: u64;
     origin_operand: u64;
     origin_source_value: u64;
-    has_def_site: bool;
+    has_def_site: bool8;
     def_site_id: u64;
     scalar_kind: u8;
-    scalar_signed: bool;
+    scalar_signed: bool8;
     scalar_bits: u16;
-    scalar_is_address: bool;
+    scalar_is_address: bool8;
 }
 
 public data MemoryAccessRow [copy] {
@@ -213,7 +213,7 @@ public data HoistedCollectResult [copy] {
 }
 
 public data OptHoistedPair [copy] {
-    has: bool;
+    has: bool8;
     place: u64;
     vreg_id: u64;
 }
@@ -248,15 +248,15 @@ public machine check_hoisted_length(
                         false -> OptHoistedPair { has: false, place: 0u64, vreg_id: 0u64 },
                         true -> {
                             let place: u64 = base.origin_place;
-                            let res_ok: bool = param_contracts[p_idx].place == place && res.scalar_kind == SCALAR_KIND_INTEGER && res.scalar_bits == 64u16
+                            let res_ok: bool8 = param_contracts[p_idx].place == place && res.scalar_kind == SCALAR_KIND_INTEGER && res.scalar_bits == 64u16
                                 && !res.scalar_signed && !res.scalar_is_address && res.origin_kind == VREG_ORIGIN_INST_SCRATCH && res.origin_inst == load.inst_id
                                 && res.origin_operand == 1u64;
                             match !res_ok {
                                 true -> OptHoistedPair { has: false, place: 0u64, vreg_id: 0u64 },
                                 false -> {
-                                    let mem_ok: bool = check_unique_read_record(mem_accesses, load.inst_id, place, entry_source_block, 0u64, 0u64);
-                                    let prior_use: bool = used_before_at(entry_insts, at, res_id, 0u64);
-                                    let redef: bool = redefined_elsewhere(all_insts_and_terms, load.inst_id, base_id, res_id, 0u64);
+                                    let mem_ok: bool8 = check_unique_read_record(mem_accesses, load.inst_id, place, entry_source_block, 0u64, 0u64);
+                                    let prior_use: bool8 = used_before_at(entry_insts, at, res_id, 0u64);
+                                    let redef: bool8 = redefined_elsewhere(all_insts_and_terms, load.inst_id, base_id, res_id, 0u64);
                                     match mem_ok && !prior_use && !redef {
                                         true -> OptHoistedPair { has: true, place: place, vreg_id: res_id },
                                         false -> OptHoistedPair { has: false, place: 0u64, vreg_id: 0u64 }
@@ -295,7 +295,7 @@ public machine check_hoisted_length(
         entry_blk: u64,
         idx: u64,
         seen: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= rows.length
         terminates by rows.length - idx
         reaches none {
@@ -319,7 +319,7 @@ public machine check_hoisted_length(
     machine inst_uses_vreg(
         row: SelectedEntryInst,
         vid: u64
-    ) -> bool
+    ) -> bool8
         reaches none {
         (row.use_count >= 1u8 && row.use0 == vid) || (row.use_count >= 2u8 && row.use1 == vid)
     }
@@ -327,7 +327,7 @@ public machine check_hoisted_length(
     machine inst_defs_vreg(
         row: SelectedEntryInst,
         vid: u64
-    ) -> bool
+    ) -> bool8
         reaches none {
         (row.def_count >= 1u8 && row.def0 == vid) || (row.def_count >= 2u8 && row.def1 == vid)
     }
@@ -337,7 +337,7 @@ public machine check_hoisted_length(
         limit: u64,
         vid: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= rows.length && idx <= limit
         terminates by limit - idx
         reaches none {
@@ -357,7 +357,7 @@ public machine check_hoisted_length(
         base_id: u64,
         res_id: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= rows.length
         terminates by rows.length - idx
         reaches none {
@@ -437,11 +437,11 @@ public machine collect_hoisted_entry_lengths(
                     true -> walk_entry(mid, entry_blk, einsts, all_insts, vs, mems, contracts, linsts, h_out, f_out, at + 1u64, h_len, f_len),
                     false -> {
                         let fs: OptFixedShape = find_fixed_view_shape(contracts, hp.place);
-                        let shape_ok: bool = fs.has && (fs.shape_kind == SHAPE_BORROWED_BYTE_VIEW_SHARED || fs.shape_kind == SHAPE_BORROWED_ELEMENT_VIEW_SHARED);
+                        let shape_ok: bool8 = fs.has && (fs.shape_kind == SHAPE_BORROWED_BYTE_VIEW_SHARED || fs.shape_kind == SHAPE_BORROWED_ELEMENT_VIEW_SHARED);
                         match !shape_ok {
                             true -> walk_entry(mid, entry_blk, einsts, all_insts, vs, mems, contracts, linsts, h_out, f_out, at + 1u64, h_len, f_len),
                             false -> {
-                                let elements: bool = fs.shape_kind == SHAPE_BORROWED_ELEMENT_VIEW_SHARED;
+                                let elements: bool8 = fs.shape_kind == SHAPE_BORROWED_ELEMENT_VIEW_SHARED;
                                 let next_res: HoistedCollectResult = bind_observations(
                                     mid,
                                     hp.place,
@@ -483,12 +483,12 @@ public machine collect_hoisted_entry_lengths(
         mid: u64,
         place: u64,
         vreg_id: u64,
-        elements: bool,
+        elements: bool8,
         linsts: @[ObservedLengthInst],
         h_out: @mutable [HoistedLengthRow],
         f_out: @mutable [ForwardedLengthRow],
         idx: u64,
-        has_first: bool,
+        has_first: bool8,
         first_val: u64,
         h_len: u64,
         f_len: u64
@@ -535,10 +535,10 @@ public machine collect_hoisted_entry_lengths(
 // --- Widening and verified exact casts (`widening.rs`) ----------------------
 
 public data IntegerTypeTag [copy] {
-    is_integer: bool;
-    signed: bool;
+    is_integer: bool8;
+    signed: bool8;
     bits: u16;
-    is_address: bool;
+    is_address: bool8;
 }
 
 public data WideningInstRow [copy] {
@@ -549,13 +549,13 @@ public data WideningInstRow [copy] {
     obligation_id: u64;
     accepted_fact: [u8; 32];
     ownership_len: u64;
-    has_result: bool;
+    has_result: bool8;
     result_value: u64;
     result_type: IntegerTypeTag;
 }
 
 public data OptWideningMatch [copy] {
-    has: bool;
+    has: bool8;
     result_value: u64;
     operand: u64;
     source_type: IntegerTypeTag;
@@ -569,7 +569,7 @@ public data LegalizedDefRow [copy] {
 
 public data ExactOperandUse [copy] {
     source_value: u64;
-    has_carrier: bool;
+    has_carrier: bool8;
     carrier_type: IntegerTypeTag;
     carrier_def_site: u64;
 }
@@ -595,7 +595,7 @@ public data WideningAliasRow [copy] {
 public machine int_type_eq(
     a: IntegerTypeTag,
     b: IntegerTypeTag
-) -> bool
+) -> bool8
     reaches none {
     a.is_integer == b.is_integer && a.signed == b.signed && a.bits == b.bits && a.is_address == b.is_address
 }
@@ -605,7 +605,7 @@ public machine int_type_eq(
 public machine can_widen_integer_type(
     source: IntegerTypeTag,
     target: IntegerTypeTag
-) -> bool
+) -> bool8
     reaches none {
     source.is_integer && target.is_integer && !source.is_address && !target.is_address && source.bits >= 1u16 && source.bits < target.bits && target.bits <= 64u16
         && (source.signed == target.signed || (!source.signed && target.signed))
@@ -616,7 +616,7 @@ public machine check_integer_widening(
     row: WideningInstRow
 ) -> OptWideningMatch
     reaches none {
-    let ok: bool = row.kind == CONV_KIND_INTEGER_WIDEN && row.has_result && row.ownership_len == 0u64 && row.operand != row.result_value && can_widen_integer_type(
+    let ok: bool8 = row.kind == CONV_KIND_INTEGER_WIDEN && row.has_result && row.ownership_len == 0u64 && row.operand != row.result_value && can_widen_integer_type(
         row.source_type,
         row.result_type
     );
@@ -639,7 +639,7 @@ public machine check_integer_widening(
 machine digest_is_zero(
     d: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires d.length == 32u64 && idx <= 32u64
     terminates by 32u64 - idx
     reaches none {
@@ -657,7 +657,7 @@ machine digest_eq(
     a: @[u8],
     b: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length == 32u64 && b.length == 32u64 && idx <= 32u64
     terminates by 32u64 - idx
     reaches none {
@@ -672,13 +672,13 @@ machine digest_eq(
 }
 
 data OptDef [copy] {
-    has: bool;
+    has: bool8;
     scalar_type: IntegerTypeTag;
     def_site_id: u64;
 }
 
 data OptU64 [copy] {
-    has: bool;
+    has: bool8;
     val: u64;
 }
 
@@ -687,7 +687,7 @@ data OptU64 [copy] {
 // verified `IntegerExactCast` operand aliases.
 public machine collect_widening_and_exact_cast_aliases(
     machine_id: u64,
-    requires_entry_integer_normalization: bool,
+    requires_entry_integer_normalization: bool8,
     insts: @[WideningInstRow],
     defs: @[LegalizedDefRow],
     exact_uses: @[ExactOperandUse],
@@ -765,7 +765,7 @@ public machine collect_widening_and_exact_cast_aliases(
         uses: @[ExactOperandUse],
         val: u64,
         expected_ty: IntegerTypeTag
-    ) -> bool
+    ) -> bool8
         reaches none {
         let def: OptDef = unique_definition(ds, val, 0u64, 0u64, 0u64);
         match !def.has || !int_type_eq(def.scalar_type, expected_ty) {
@@ -779,8 +779,8 @@ public machine collect_widening_and_exact_cast_aliases(
             ty: IntegerTypeTag,
             site: u64,
             idx: u64,
-            saw_any: bool
-        ) -> bool
+            saw_any: bool8
+        ) -> bool8
             requires idx <= us.length
             terminates by us.length - idx
             reaches none {
@@ -826,7 +826,7 @@ public machine collect_widening_and_exact_cast_aliases(
         obl_id: u64,
         digest: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires digest.length == 32u64 && idx <= ev.length
         terminates by ev.length - idx
         reaches none {
@@ -922,7 +922,7 @@ public machine collect_widening_and_exact_cast_aliases(
             true -> written,
             false -> {
                 let r: WideningInstRow = rows[idx];
-                let shape_ok: bool = r.kind == CONV_KIND_INTEGER_EXACT_CAST && r.has_result && r.source_type.is_integer && r.result_type.is_integer
+                let shape_ok: bool8 = r.kind == CONV_KIND_INTEGER_EXACT_CAST && r.has_result && r.source_type.is_integer && r.result_type.is_integer
                     && r.source_type.bits <= 64u16 && r.result_type.bits <= 64u16 && r.operand != r.result_value && r.ownership_len == 0u64 && !digest_is_zero(
                     @r.accepted_fact[..],
                     0u64
@@ -930,9 +930,9 @@ public machine collect_widening_and_exact_cast_aliases(
                 match !shape_ok {
                     true -> walk_exact_casts(mid, rows, ds, uses, ev, out, idx + 1u64, written),
                     false -> {
-                        let ev_ok: bool = has_verified_evidence(ev, mid, r.operation_id, r.obligation_id, @r.accepted_fact[..], 0u64);
+                        let ev_ok: bool8 = has_verified_evidence(ev, mid, r.operation_id, r.obligation_id, @r.accepted_fact[..], 0u64);
                         let op_def: OptDef = unique_definition(ds, r.operand, 0u64, 0u64, 0u64);
-                        let res_present: bool = is_present_in_exact_uses(ds, uses, r.result_value, r.result_type);
+                        let res_present: bool8 = is_present_in_exact_uses(ds, uses, r.result_value, r.result_type);
                         match ev_ok && op_def.has && int_type_eq(op_def.scalar_type, r.source_type) && res_present && written < out.length {
                             true -> {
                                 out[written] = WideningAliasRow {

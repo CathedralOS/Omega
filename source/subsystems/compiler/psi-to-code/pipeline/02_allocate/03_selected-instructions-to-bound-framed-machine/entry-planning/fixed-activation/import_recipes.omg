@@ -49,7 +49,7 @@ public data ImportProgramPlanResult [copy] {
     retained_count: u64;
     recipe: u64;
     entry_resources: ImportBodyResources;
-    has_resolver: bool;
+    has_resolver: bool8;
     resolver_resources: ImportBodyResources;
 }
 
@@ -99,7 +99,7 @@ machine contains_digest_step(
     cursor: u64,
     end: u64,
     digest: u64
-) -> bool
+) -> bool8
     requires end <= retained.length
     requires cursor <= end
     terminates by end - cursor {

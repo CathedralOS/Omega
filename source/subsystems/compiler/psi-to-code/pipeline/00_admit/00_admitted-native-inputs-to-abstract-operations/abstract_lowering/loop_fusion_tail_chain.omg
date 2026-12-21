@@ -31,7 +31,7 @@ public const OP_STRUCTURAL_LEAF_COPY: u8 = 25u8;
 
 public data MachineGraphNode [copy] {
     machine_id: u64;
-    has_select_machine: bool;
+    has_select_machine: bool8;
     addr_targets_start: u64;
     addr_targets_len: u64;
     callees_start: u64;
@@ -39,24 +39,24 @@ public data MachineGraphNode [copy] {
 }
 
 public data NoopMachineShape [copy] {
-    result_is_unit: bool;
+    result_is_unit: bool8;
     scalar_param_count: u64;
     struct_param_count: u64;
     block_entry_claim_count: u64;
     block_count: u64;
     block0_op_count: u64;
-    block0_op0_is_clean_return_unit: bool;
+    block0_op0_is_clean_return_unit: bool8;
 }
 
 public data ExitChainBlockRow [copy] {
     block_id: u64;
     pred_count: u64;
-    all_non_term_pure: bool;
-    term_is_clean_jump: bool;
+    all_non_term_pure: bool8;
+    term_is_clean_jump: bool8;
     jump_target: u64;
-    term_is_clean_return_unit: bool;
-    has_valid_single_tail_call: bool;
-    has_disallowed_op: bool;
+    term_is_clean_return_unit: bool8;
+    has_valid_single_tail_call: bool8;
+    has_disallowed_op: bool8;
     tail_call_index: u64;
     tail_callee_id: u64;
 }
@@ -69,32 +69,32 @@ public data ExitChainOutcome [copy] {
 }
 
 public data SingleLoopMachineCandidate [copy] {
-    result_is_unit: bool;
+    result_is_unit: bool8;
     block_entry_claim_count: u64;
     entry_block: u64;
-    entry_ops_all_pure: bool;
-    entry_jumps_cleanly: bool;
+    entry_ops_all_pure: bool8;
+    entry_jumps_cleanly: bool8;
     header_block: u64;
     header_pred_count: u64;
     header_pred0: u64;
     header_pred1: u64;
-    header_ends_conditional: bool;
+    header_ends_conditional: bool8;
     header_cond_val: u64;
-    when_true_retire_only: bool;
-    when_false_retire_only: bool;
+    when_true_retire_only: bool8;
+    when_false_retire_only: bool8;
     when_true_target: u64;
     when_false_target: u64;
-    uses_trampoline: bool;
-    trampoline_pred_is_only_header: bool;
-    trampoline_ops_all_empty_leaf_copy: bool;
-    trampoline_retire_only: bool;
+    uses_trampoline: bool8;
+    trampoline_pred_is_only_header: bool8;
+    trampoline_ops_all_empty_leaf_copy: bool8;
+    trampoline_retire_only: bool8;
     trampoline_jump_target: u64;
-    body_ends_jump_to_header: bool;
-    body_retire_only: bool;
+    body_ends_jump_to_header: bool8;
+    body_retire_only: bool8;
 }
 
 public data SingleLoopMachineSummary [copy] {
-    recognized: bool;
+    recognized: bool8;
     body_block: u64;
     iv_param_idx: u64;
     bound_param_idx: u64;
@@ -111,12 +111,12 @@ public data SingleLoopMachineSummary [copy] {
 
 public data CallSiteArgRow [copy] {
     callee_id: u64;
-    iv_arg_is_zero_const: bool;
+    iv_arg_is_zero_const: bool8;
 }
 
 public data TailStructArgRow [copy] {
     home_id: u64;
-    sub_path_empty: bool;
+    sub_path_empty: bool8;
 }
 
 public data TailChainFusionOutcome [copy] {
@@ -152,10 +152,10 @@ machine find_machine_index(
 }
 
 machine fill_bool_slice(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64,
     count: u64,
-    val: bool
+    val: bool8
 )
     requires count <= buf.length
     requires idx <= count
@@ -174,7 +174,7 @@ machine mark_addr_targets(
     targets: @[u64],
     idx: u64,
     end: u64,
-    addr_taken: @mutable [bool]
+    addr_taken: @mutable [bool8]
 )
     requires nodes.length <= addr_taken.length
     requires end <= targets.length
@@ -199,7 +199,7 @@ machine scan_address_taken(
     nodes: @[MachineGraphNode],
     addr_targets: @[u64],
     idx: u64,
-    addr_taken: @mutable [bool]
+    addr_taken: @mutable [bool8]
 )
     requires nodes.length <= addr_taken.length
     requires idx <= nodes.length
@@ -227,7 +227,7 @@ machine enqueue_callees(
     callees: @[u64],
     idx: u64,
     end: u64,
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     queue: @mutable [u64],
     q_tail: u64
 ) -> u64
@@ -256,7 +256,7 @@ machine enqueue_callees(
 machine bfs_reachable(
     nodes: @[MachineGraphNode],
     callees: @[u64],
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     queue: @mutable [u64],
     q_head: u64,
     q_tail: u64,
@@ -293,10 +293,10 @@ public machine collect_reachable_and_address_taken(
     addr_targets: @[u64],
     callees: @[u64],
     entry_machine_id: u64,
-    reachable_out: @mutable [bool],
-    address_taken_out: @mutable [bool],
+    reachable_out: @mutable [bool8],
+    address_taken_out: @mutable [bool8],
     queue_scratch: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match nodes.length > reachable_out.length || nodes.length > address_taken_out.length || nodes.length > queue_scratch.length {
         true -> false,
         false -> {
@@ -323,7 +323,7 @@ public machine collect_reachable_and_address_taken(
 
 public machine is_noop_return_unit_machine(
     shape: NoopMachineShape
-) -> bool {
+) -> bool8 {
     shape.result_is_unit && shape.scalar_param_count == 0u64 && shape.struct_param_count == 0u64 && shape.block_entry_claim_count == 0u64 && shape.block_count == 1u64
         && shape.block0_op_count == 1u64 && shape.block0_op0_is_clean_return_unit
 }
@@ -471,8 +471,8 @@ machine tc_find_u64_pos(
 }
 
 data TcHeaderScan [copy] {
-    all_pure: bool;
-    found_cond: bool;
+    all_pure: bool8;
+    found_cond: bool8;
     iv_header: u64;
     bound_header: u64;
 }
@@ -481,7 +481,7 @@ machine tc_scan_header(
     ops: @[|lf|::LoopOpRow],
     idx: u64,
     cond_val: u64,
-    found: bool,
+    found: bool8,
     iv_h: u64,
     bound_h: u64
 ) -> TcHeaderScan
@@ -516,14 +516,14 @@ machine tc_scan_header(
 machine tc_all_body_ops_allowed(
     body_ops: @[|lf|::LoopOpRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= body_ops.length
     terminates by body_ops.length - idx {
     match idx < body_ops.length {
         false -> true,
         true -> {
             let op: |lf|::LoopOpRow = body_ops[idx];
-            let ok: bool = (op.kind == OP_STRUCTURAL_LEAF_COPY && op.extra_sub_empty) || |lf|::is_allowed_body_op(op);
+            let ok: bool8 = (op.kind == OP_STRUCTURAL_LEAF_COPY && op.extra_sub_empty) || |lf|::is_allowed_body_op(op);
             match ok {
                 false -> false,
                 true -> tc_all_body_ops_allowed(body_ops, idx + 1u64)
@@ -536,7 +536,7 @@ machine tc_is_one_const(
     consts: @[|lf|::IntConstRow],
     idx: u64,
     val_id: u64
-) -> bool
+) -> bool8
     requires idx <= consts.length
     terminates by consts.length - idx {
     match idx < consts.length {
@@ -553,7 +553,7 @@ machine tc_is_zero_const(
     consts: @[|lf|::IntConstRow],
     idx: u64,
     val_id: u64
-) -> bool
+) -> bool8
     requires idx <= consts.length
     terminates by consts.length - idx {
     match idx < consts.length {
@@ -574,16 +574,16 @@ machine tc_find_iv_inc(
     iv_header: u64,
     iv_body: u64,
     consts: @[|lf|::IntConstRow]
-) -> bool
+) -> bool8
     requires idx <= body_ops.length
     terminates by body_ops.length - idx {
     match idx < body_ops.length {
         false -> false,
         true -> {
             let op: |lf|::LoopOpRow = body_ops[idx];
-            let l_iv: bool = op.left_val == iv_body || op.left_val == iv_header;
-            let r_iv: bool = op.right_val == iv_body || op.right_val == iv_header;
-            let hit: bool = op.kind == |lf|::OP_INTEGER_ARITHMETIC && op.arith_op == |lf|::ARITH_OP_ADD && op.result_val == iv_next && op.result_scalar_type == iv_type
+            let l_iv: bool8 = op.left_val == iv_body || op.left_val == iv_header;
+            let r_iv: bool8 = op.right_val == iv_body || op.right_val == iv_header;
+            let hit: bool8 = op.kind == |lf|::OP_INTEGER_ARITHMETIC && op.arith_op == |lf|::ARITH_OP_ADD && op.result_val == iv_next && op.result_scalar_type == iv_type
                 && ((l_iv && tc_is_one_const(consts, 0u64, op.right_val)) || (r_iv && tc_is_one_const(consts, 0u64, op.left_val)));
             match hit {
                 true -> true,
@@ -601,7 +601,7 @@ machine tc_check_header_scalar_params(
     entry_scalar_b: @[|lf|::BindingPair],
     h_to_b_scalar_b: @[|lf|::BindingPair],
     back_scalar_b: @[|lf|::BindingPair]
-) -> bool
+) -> bool8
     requires idx <= header_params.length
     terminates by header_params.length - idx {
     match idx < header_params.length {
@@ -681,7 +681,7 @@ machine tc_check_header_homes_invariant(
     idx: u64,
     home_to_sidx: @[|lf|::BindingPair],
     back_home_b: @[|lf|::BindingPair]
-) -> bool
+) -> bool8
     requires idx <= header_homes.length
     terminates by header_homes.length - idx {
     match idx < header_homes.length {
@@ -740,13 +740,13 @@ public machine recognize_single_loop_machine(
         true -> cand.trampoline_jump_target,
         false -> cand.when_true_target
     };
-    let tramp_ok: bool = match cand.uses_trampoline {
+    let tramp_ok: bool8 = match cand.uses_trampoline {
         false -> true,
         true ->
             cand.trampoline_pred_is_only_header && cand.trampoline_ops_all_empty_leaf_copy && cand.trampoline_retire_only && cand.trampoline_jump_target != cand.header_block
     };
-    let body_is_pred: bool = cand.header_pred0 == body_block || cand.header_pred1 == body_block;
-    let cfg_ok: bool = cand.result_is_unit && cand.block_entry_claim_count == 0u64 && cand.entry_ops_all_pure && cand.entry_jumps_cleanly && cand.header_block != cand.entry_block
+    let body_is_pred: bool8 = cand.header_pred0 == body_block || cand.header_pred1 == body_block;
+    let cfg_ok: bool8 = cand.result_is_unit && cand.block_entry_claim_count == 0u64 && cand.entry_ops_all_pure && cand.entry_jumps_cleanly && cand.header_block != cand.entry_block
         && cand.header_pred_count == 2u64 && cand.header_ends_conditional && cand.when_true_retire_only && cand.when_false_retire_only && tramp_ok
         && body_is_pred && body_block != cand.entry_block && body_block != cand.header_block && cand.body_ends_jump_to_header && cand.body_retire_only;
     match !cfg_ok {
@@ -776,7 +776,7 @@ public machine recognize_single_loop_machine(
                         true -> body_iv_p,
                         false -> hscan.iv_header
                     };
-                    let params_ok: bool = iv_pidx != |lf|::NO_VAL_ID && bound_pidx != |lf|::NO_VAL_ID && iv_next != |lf|::NO_VAL_ID && tc_find_iv_inc(
+                    let params_ok: bool8 = iv_pidx != |lf|::NO_VAL_ID && bound_pidx != |lf|::NO_VAL_ID && iv_next != |lf|::NO_VAL_ID && tc_find_iv_inc(
                         body_ops,
                         0u64,
                         iv_next,
@@ -832,8 +832,8 @@ machine all_callers_start_iv_zero(
     call_sites: @[CallSiteArgRow],
     idx: u64,
     m1_id: u64,
-    saw_any: bool
-) -> bool
+    saw_any: bool8
+) -> bool8
     requires idx <= call_sites.length
     terminates by call_sites.length - idx {
     match idx < call_sites.length {
@@ -857,8 +857,8 @@ machine map_f2_struct_args(
     idx: u64,
     l1_home_to_sidx: @[|lf|::BindingPair],
     f2_sidx_to_f1_sidx: @mutable [u64],
-    used_f1_sidx: @mutable [bool]
-) -> bool
+    used_f1_sidx: @mutable [bool8]
+) -> bool8
     requires idx <= args.length
     requires args.length <= f2_sidx_to_f1_sidx.length
     terminates by args.length - idx {
@@ -895,7 +895,7 @@ machine verify_f2_scalar_args_map(
     l2_param_idx_to_bval: @[|lf|::BindingPair],
     l1_header_val_to_pidx: @[|lf|::BindingPair],
     l1_param_idx_to_bval: @[|lf|::BindingPair]
-) -> bool
+) -> bool8
     requires idx <= call_args.length
     terminates by call_args.length - idx {
     match idx < call_args.length {
@@ -923,7 +923,7 @@ machine verify_f2_scalar_args_map(
 public data TcHomeRow [copy] {
     root_home: u64;
     flags: u8;
-    has_iv_write: bool;
+    has_iv_write: bool8;
     written_val: u64;
     written_type: u32;
 }
@@ -982,7 +982,7 @@ machine tc_resolve_f2_home(
 }
 
 data TcB1Scan [copy] {
-    ok: bool;
+    ok: bool8;
     table_len: u64;
 }
 
@@ -1014,8 +1014,8 @@ machine tc_scan_f1_body(
                         _ -> {
                             let bits: u8 = |lf|::loop1_access_flag_bits(ma.index_kind, ma.access_kind);
                             let slot: u64 = tc_find_home_slot(@table[..], table_len, 0u64, ma.root_home);
-                            let is_iv_wr: bool = ma.access_kind == |lf|::ACCESS_KIND_WRITE && ma.index_kind == |lf|::INDEX_KIND_IV && op.mem_written_val != |lf|::NO_VAL_ID;
-                            let is_other_wr: bool = ma.access_kind == |lf|::ACCESS_KIND_WRITE && !is_iv_wr;
+                            let is_iv_wr: bool8 = ma.access_kind == |lf|::ACCESS_KIND_WRITE && ma.index_kind == |lf|::INDEX_KIND_IV && op.mem_written_val != |lf|::NO_VAL_ID;
+                            let is_other_wr: bool8 = ma.access_kind == |lf|::ACCESS_KIND_WRITE && !is_iv_wr;
                             match slot != |lf|::NO_VAL_ID {
                                 true -> {
                                     let prev: TcHomeRow = table[slot];
@@ -1062,7 +1062,7 @@ machine tc_scan_f1_body(
 }
 
 data TcB2ForwardScan [copy] {
-    ok: bool;
+    ok: bool8;
     forwarded_count: u64;
     initial_skip_count: u64;
 }
@@ -1077,7 +1077,7 @@ machine tc_scan_f2_body_dep_and_forward(
     f1_struct_params: @[u64],
     table: @mutable [TcHomeRow],
     table_len: u64,
-    skip_flags: @mutable [bool],
+    skip_flags: @mutable [bool8],
     fwd_count: u64,
     skip_count: u64
 ) -> TcB2ForwardScan
@@ -1122,7 +1122,7 @@ machine tc_scan_f2_body_dep_and_forward(
                                 true -> tc_find_home_slot(@table[..], table_len, 0u64, ma.root_home),
                                 false -> |lf|::NO_VAL_ID
                             };
-                            let has_e: bool = slot != |lf|::NO_VAL_ID;
+                            let has_e: bool8 = slot != |lf|::NO_VAL_ID;
                             let flg: u8 = match slot != |lf|::NO_VAL_ID {
                                 true -> table[slot].flags,
                                 false -> 0u8
@@ -1130,7 +1130,7 @@ machine tc_scan_f2_body_dep_and_forward(
                             match ma.status == |lf|::MEM_ACCESS_OK && |lf|::loop2_flags_have_dependence_conflict(flg, has_e, ma.index_kind, ma.access_kind) {
                                 true -> TcB2ForwardScan { ok: false, forwarded_count: 0u64, initial_skip_count: 0u64 },
                                 false -> {
-                                    let can_fwd: bool = ma.status == |lf|::MEM_ACCESS_OK && ma.access_kind == |lf|::ACCESS_KIND_READ && ma.index_kind == |lf|::INDEX_KIND_IV
+                                    let can_fwd: bool8 = ma.status == |lf|::MEM_ACCESS_OK && ma.access_kind == |lf|::ACCESS_KIND_READ && ma.index_kind == |lf|::INDEX_KIND_IV
                                         && slot != |lf|::NO_VAL_ID && table[slot].has_iv_write && table[slot].written_type != |lf|::NO_SCALAR_TYPE
                                         && op.result_val != |lf|::NO_VAL_ID && table[slot].written_type == op.result_scalar_type;
                                     match can_fwd {
@@ -1196,7 +1196,7 @@ machine tc_live_contains(
     len: u64,
     idx: u64,
     v: u64
-) -> bool
+) -> bool8
     requires len <= live.length
     requires idx <= len
     terminates by len - idx {
@@ -1212,14 +1212,14 @@ machine tc_live_contains(
 
 data LiveInsertResult [copy] {
     len: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 machine tc_live_insert(
     live: @mutable [u64],
     len: u64,
     v: u64,
-    already_overflowed: bool
+    already_overflowed: bool8
 ) -> LiveInsertResult
     requires len <= live.length
     ensures result.len <= live.length {
@@ -1243,7 +1243,7 @@ machine tc_live_insert(
 machine tc_backward_dce_f2(
     ops: @[|lf|::LoopOpRow],
     remaining: u64,
-    skip_flags: @mutable [bool],
+    skip_flags: @mutable [bool8],
     live: @mutable [u64],
     live_len: u64,
     dead_count: u64
@@ -1294,7 +1294,7 @@ data CloneCounts [copy] {
 
 machine tc_count_cloned_and_fresh_vals(
     ops: @[|lf|::LoopOpRow],
-    skip_flags: @[bool],
+    skip_flags: @[bool8],
     idx: u64,
     cloned: u64,
     fresh_v: u64
@@ -1336,14 +1336,14 @@ public machine check_tail_chain_fusion_legality(
     entry_machine_id: u64,
     m1_id: u64,
     m2_id: u64,
-    m1_reachable: bool,
-    m2_reachable: bool,
-    m1_address_taken: bool,
+    m1_reachable: bool8,
+    m2_reachable: bool8,
+    m1_address_taken: bool8,
     l1: SingleLoopMachineSummary,
     l2: SingleLoopMachineSummary,
     l2_tail_arg_count: u64,
     l2_tail_struct_arg_count: u64,
-    l2_tail_callee_is_noop: bool,
+    l2_tail_callee_is_noop: bool8,
     call_sites_to_m1: @[CallSiteArgRow],
     tail_call_scalar_args: @[u64],
     tail_call_struct_args: @[TailStructArgRow],
@@ -1360,9 +1360,9 @@ public machine check_tail_chain_fusion_legality(
     f1_max_val_id: u64,
     f1_max_op_id: u64,
     f2_to_f1_sidx_scratch: @mutable [u64],
-    used_f1_scratch: @mutable [bool],
+    used_f1_scratch: @mutable [bool8],
     home_table_scratch: @mutable [TcHomeRow],
-    skip_flags_scratch: @mutable [bool],
+    skip_flags_scratch: @mutable [bool8],
     live_vals_scratch: @mutable [u64]
 ) -> TailChainFusionOutcome {
     match m1_id == entry_machine_id || m1_address_taken || !m1_reachable || !m2_reachable {
@@ -1371,7 +1371,7 @@ public machine check_tail_chain_fusion_legality(
             match !l1.recognized || !l2.recognized || l1.exit_kind != TC_EXIT_TAIL_CALL || l1.tail_callee_id != m2_id || m2_id == m1_id {
                 true -> tc_err(TC_ERR_NOT_TAIL_PAIR),
                 false -> {
-                    let l2_exits_cleanly: bool = l2.exit_kind == TC_EXIT_RETURN_UNIT || (l2.exit_kind == TC_EXIT_TAIL_CALL && l2_tail_arg_count == 0u64
+                    let l2_exits_cleanly: bool8 = l2.exit_kind == TC_EXIT_RETURN_UNIT || (l2.exit_kind == TC_EXIT_TAIL_CALL && l2_tail_arg_count == 0u64
                         && l2_tail_struct_arg_count == 0u64 && l2_tail_callee_is_noop);
                     match !l2_exits_cleanly || l1.iv_type != l2.iv_type {
                         true -> tc_err(TC_ERR_L2_EXIT_OR_TYPE),

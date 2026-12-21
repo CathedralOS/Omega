@@ -13,7 +13,7 @@ public machine run_layout_relaxation_test<const Test: LayoutRelaxationTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

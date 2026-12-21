@@ -40,7 +40,7 @@ public data BranchAlternativeKey [copy] {
 }
 
 public data BranchFormResult [copy] {
-    ok: bool;
+    ok: bool8;
     error: u8;
     byte_length: u8;
     bytes: [u8; 6];
@@ -60,7 +60,7 @@ machine branch_error(
 }
 
 machine encode_spec_branch(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: BranchAlternativeKey,
     spec: BranchSpec,
     width_mode: u8,
@@ -71,7 +71,7 @@ machine encode_spec_branch(
         !canonical_model -> branch_error(BRANCH_ERR_NON_CANONICAL_MODEL),
         alternative.family != spec.family || alternative.variant >= spec.variant_count -> branch_error(BRANCH_ERR_ALTERNATIVE_MISMATCH),
         _ -> {
-            let is_near: bool = match width_mode {
+            let is_near: bool8 = match width_mode {
                 0u8 -> true,
                 1u8 -> false,
                 _ -> alternative.variant == 0u32
@@ -106,7 +106,7 @@ machine encode_spec_branch(
 }
 
 machine validate_spec_branch(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: BranchAlternativeKey,
     spec: BranchSpec,
     width_mode: u8,
@@ -118,7 +118,7 @@ machine validate_spec_branch(
     transition !expected.ok {
         true -> expected,
         _ -> {
-            let is_near: bool = expected.byte_length == 6u8;
+            let is_near: bool8 = expected.byte_length == 6u8;
             let status: u8 = |selected_form|::validate_branch(spec.condition_code, is_near, displacement, candidate_bytes);
             transition {
                 status == |selected_form|::FORM_OK -> expected,
@@ -210,7 +210,7 @@ machine spec_u64_gt(
 }
 
 public machine encode_x86_64_selected_nonzero_branch_form(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: BranchAlternativeKey,
     displacement: i64
 ) -> BranchFormResult {
@@ -218,7 +218,7 @@ public machine encode_x86_64_selected_nonzero_branch_form(
 }
 
 public machine validate_x86_64_selected_nonzero_branch_form(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: BranchAlternativeKey,
     displacement: i64,
     candidate_bytes: @[u8]
@@ -227,7 +227,7 @@ public machine validate_x86_64_selected_nonzero_branch_form(
 }
 
 public machine encode_x86_64_selected_short_nonzero_branch_form(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: BranchAlternativeKey,
     displacement: i64
 ) -> BranchFormResult {
@@ -235,7 +235,7 @@ public machine encode_x86_64_selected_short_nonzero_branch_form(
 }
 
 public machine validate_x86_64_selected_short_nonzero_branch_form(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: BranchAlternativeKey,
     displacement: i64,
     candidate_bytes: @[u8]
@@ -244,7 +244,7 @@ public machine validate_x86_64_selected_short_nonzero_branch_form(
 }
 
 public machine encode_x86_64_selected_zero_branch_form(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: BranchAlternativeKey,
     displacement: i64
 ) -> BranchFormResult {
@@ -252,7 +252,7 @@ public machine encode_x86_64_selected_zero_branch_form(
 }
 
 public machine validate_x86_64_selected_zero_branch_form(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: BranchAlternativeKey,
     displacement: i64,
     candidate_bytes: @[u8]
@@ -261,7 +261,7 @@ public machine validate_x86_64_selected_zero_branch_form(
 }
 
 public machine encode_x86_64_selected_short_zero_branch_form(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: BranchAlternativeKey,
     displacement: i64
 ) -> BranchFormResult {
@@ -269,7 +269,7 @@ public machine encode_x86_64_selected_short_zero_branch_form(
 }
 
 public machine validate_x86_64_selected_short_zero_branch_form(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: BranchAlternativeKey,
     displacement: i64,
     candidate_bytes: @[u8]
@@ -278,7 +278,7 @@ public machine validate_x86_64_selected_short_zero_branch_form(
 }
 
 public machine encode_x86_64_selected_u64_less_than_branch_form(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: BranchAlternativeKey,
     displacement: i64
 ) -> BranchFormResult {
@@ -286,7 +286,7 @@ public machine encode_x86_64_selected_u64_less_than_branch_form(
 }
 
 public machine validate_x86_64_selected_u64_less_than_branch_form(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: BranchAlternativeKey,
     displacement: i64,
     candidate_bytes: @[u8]
@@ -295,7 +295,7 @@ public machine validate_x86_64_selected_u64_less_than_branch_form(
 }
 
 public machine encode_x86_64_selected_i64_less_than_branch_form(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: BranchAlternativeKey,
     displacement: i64
 ) -> BranchFormResult {
@@ -303,7 +303,7 @@ public machine encode_x86_64_selected_i64_less_than_branch_form(
 }
 
 public machine validate_x86_64_selected_i64_less_than_branch_form(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: BranchAlternativeKey,
     displacement: i64,
     candidate_bytes: @[u8]
@@ -312,7 +312,7 @@ public machine validate_x86_64_selected_i64_less_than_branch_form(
 }
 
 public machine encode_x86_64_selected_u64_greater_or_equal_branch_form(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: BranchAlternativeKey,
     displacement: i64
 ) -> BranchFormResult {
@@ -320,7 +320,7 @@ public machine encode_x86_64_selected_u64_greater_or_equal_branch_form(
 }
 
 public machine validate_x86_64_selected_u64_greater_or_equal_branch_form(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: BranchAlternativeKey,
     displacement: i64,
     candidate_bytes: @[u8]
@@ -329,7 +329,7 @@ public machine validate_x86_64_selected_u64_greater_or_equal_branch_form(
 }
 
 public machine encode_x86_64_selected_i64_greater_or_equal_branch_form(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: BranchAlternativeKey,
     displacement: i64
 ) -> BranchFormResult {
@@ -337,7 +337,7 @@ public machine encode_x86_64_selected_i64_greater_or_equal_branch_form(
 }
 
 public machine validate_x86_64_selected_i64_greater_or_equal_branch_form(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: BranchAlternativeKey,
     displacement: i64,
     candidate_bytes: @[u8]
@@ -346,7 +346,7 @@ public machine validate_x86_64_selected_i64_greater_or_equal_branch_form(
 }
 
 public machine encode_x86_64_selected_u64_less_or_equal_branch_form(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: BranchAlternativeKey,
     displacement: i64
 ) -> BranchFormResult {
@@ -354,7 +354,7 @@ public machine encode_x86_64_selected_u64_less_or_equal_branch_form(
 }
 
 public machine validate_x86_64_selected_u64_less_or_equal_branch_form(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: BranchAlternativeKey,
     displacement: i64,
     candidate_bytes: @[u8]
@@ -363,7 +363,7 @@ public machine validate_x86_64_selected_u64_less_or_equal_branch_form(
 }
 
 public machine encode_x86_64_selected_u64_greater_than_branch_form(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: BranchAlternativeKey,
     displacement: i64
 ) -> BranchFormResult {
@@ -371,7 +371,7 @@ public machine encode_x86_64_selected_u64_greater_than_branch_form(
 }
 
 public machine validate_x86_64_selected_u64_greater_than_branch_form(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: BranchAlternativeKey,
     displacement: i64,
     candidate_bytes: @[u8]
@@ -381,7 +381,7 @@ public machine validate_x86_64_selected_u64_greater_than_branch_form(
 
 // Mirrors `control/jump.rs::encode_x86_64_selected_jump_form`.
 public machine encode_x86_64_selected_jump_form(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: BranchAlternativeKey,
     displacement: i64
 ) -> BranchFormResult {
@@ -414,7 +414,7 @@ public machine encode_x86_64_selected_jump_form(
 
 // Mirrors `control/jump.rs::validate_x86_64_selected_jump_form`.
 public machine validate_x86_64_selected_jump_form(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: BranchAlternativeKey,
     displacement: i64,
     candidate_bytes: @[u8]

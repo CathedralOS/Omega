@@ -17,7 +17,7 @@ public data PrecoloredTestBufs {
     domains: [|fpsh|::HomeDomain; 8];
     view_masks: [u64; 8];
     affinities: [|fpsh|::AffinityEdge; 8];
-    assigned_flags: [bool; 8];
+    assigned_flags: [bool8; 8];
     assigned_views: [u16; 8];
 }
 
@@ -37,7 +37,7 @@ public machine with_precolored_bufs<const Test: PrecoloredTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

@@ -16,14 +16,14 @@ public data RowSpan [copy] {
 
 public data ConstantCarrier [copy] {
     value_id: u32;
-    has_literal: bool;
+    has_literal: bool8;
     literal: u64;
 }
 
 public machine entry_less(
     a: InstAccessEntry,
     b: InstAccessEntry
-) -> bool {
+) -> bool8 {
     a.instruction_id < b.instruction_id || (a.instruction_id == b.instruction_id && a.row_position < b.row_position)
 }
 
@@ -127,7 +127,7 @@ public machine lookup_instruction_rows(
     instruction_id: u32
 ) -> RowSpan
     requires count <= entries.length {
-    let sorted: bool = match count <= 1u64 {
+    let sorted: bool8 = match count <= 1u64 {
         true -> true,
         false -> is_sorted_by_instruction_id(entries, count, 1u64)
     };
@@ -151,7 +151,7 @@ public machine lookup_instruction_rows(
         entries: @[InstAccessEntry],
         count: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires count <= entries.length && index >= 1u64 && index <= count
         terminates by count - index {
         transition index < count {
@@ -226,7 +226,7 @@ public machine lookup_instruction_rows(
 machine constant_carrier_less(
     left_carrier: ConstantCarrier,
     right_carrier: ConstantCarrier
-) -> bool {
+) -> bool8 {
     match left_carrier.value_id != right_carrier.value_id {
         true -> left_carrier.value_id < right_carrier.value_id,
         false ->
@@ -336,7 +336,7 @@ public machine lookup_unique_constant(
     value_id: u32
 ) -> |cb|::OptU64
     requires count <= carriers.length {
-    let sorted: bool = match count <= 1u64 {
+    let sorted: bool8 = match count <= 1u64 {
         true -> true,
         false -> is_sorted_by_value_id(carriers, count, 1u64)
     };
@@ -348,7 +348,7 @@ public machine lookup_unique_constant(
                 true -> |cb|::OptU64 { some: false, value: 0u64 },
                 _ -> {
                     let entry: ConstantCarrier = carriers[first];
-                    let ambiguous: bool = first + 1u64 < count && carriers[first + 1u64].value_id == value_id;
+                    let ambiguous: bool8 = first + 1u64 < count && carriers[first + 1u64].value_id == value_id;
                     match entry.value_id != value_id || ambiguous || !entry.has_literal {
                         true -> |cb|::OptU64 { some: false, value: 0u64 },
                         _ -> |cb|::OptU64 { some: true, value: entry.literal }
@@ -362,7 +362,7 @@ public machine lookup_unique_constant(
         carriers: @[ConstantCarrier],
         count: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires count <= carriers.length && index >= 1u64 && index <= count
         terminates by count - index {
         transition index < count {
@@ -463,14 +463,14 @@ public machine build_csr_predecessors(
         block_count: u64,
         edge_index: u64,
         prev_source: u64
-    ) -> bool
+    ) -> bool8
         requires edge_count <= edges.length && edge_index <= edge_count
         terminates by edge_count - edge_index {
         transition edge_index < edge_count {
             false -> true,
             true -> {
                 let edge: DirectedBlockEdge = edges[edge_index];
-                let ok: bool = edge.source_block < block_count && edge.target_block < block_count && (edge_index == 0u64 || prev_source <= edge.source_block);
+                let ok: bool8 = edge.source_block < block_count && edge.target_block < block_count && (edge_index == 0u64 || prev_source <= edge.source_block);
                 match ok {
                     false -> false,
                     true -> edges_valid_and_sorted(edges, edge_count, block_count, edge_index + 1u64, edge.source_block)
@@ -646,7 +646,7 @@ public const NO_DEFERRED_ENTRY: u64 = 18446744073709551615u64;
 // `deferred_blocks[entry_index]` owns CSR predecessors `deferred_pred_offsets[entry_index..+1]`
 // inside `deferred_pred_blocks`.
 data PushPredsResult [copy] {
-    hit_or_overflow: bool;
+    hit_or_overflow: bool8;
     depth: u64;
 }
 
@@ -658,9 +658,9 @@ public machine is_head_block_in_deferred_cycle(
     deferred_pred_offsets: @[u64],
     deferred_pred_blocks: @[u64],
     deferred_index_scratch: @mutable [u64],
-    seen_scratch: @mutable [bool],
+    seen_scratch: @mutable [bool8],
     stack_scratch: @mutable [u64]
-) -> bool
+) -> bool8
     requires block_count <= deferred_index_scratch.length
         && block_count <= seen_scratch.length
         && head_block_index < block_count
@@ -732,9 +732,9 @@ public machine is_head_block_in_deferred_cycle(
     }
 
     machine init_bool(
-        buffer: @mutable [bool],
+        buffer: @mutable [bool8],
         count: u64,
-        fill_value: bool,
+        fill_value: bool8,
         slot_index: u64
     )
         requires count <= buffer.length && slot_index <= count
@@ -754,7 +754,7 @@ public machine is_head_block_in_deferred_cycle(
         block_count: u64,
         deferred_index_out: @mutable [u64],
         entry_index: u64
-    ) -> bool
+    ) -> bool8
         requires deferred_count <= deferred_blocks.length && block_count <= deferred_index_out.length && entry_index <= deferred_count
         terminates by deferred_count - entry_index {
         transition entry_index < deferred_count {
@@ -783,7 +783,7 @@ public machine is_head_block_in_deferred_cycle(
         start_offset: u64,
         end_offset: u64,
         deferred_index: @[u64],
-        seen_scratch: @mutable [bool],
+        seen_scratch: @mutable [bool8],
         stack_out: @mutable [u64],
         stack_depth: u64
     ) -> PushPredsResult
@@ -801,7 +801,7 @@ public machine is_head_block_in_deferred_cycle(
             pred_cursor: u64,
             end_offset: u64,
             deferred_index: @[u64],
-            seen_scratch: @mutable [bool],
+            seen_scratch: @mutable [bool8],
             stack_out: @mutable [u64],
             stack_depth: u64
         ) -> PushPredsResult
@@ -866,11 +866,11 @@ public machine is_head_block_in_deferred_cycle(
         deferred_pred_offsets: @[u64],
         deferred_pred_blocks: @[u64],
         deferred_index: @[u64],
-        seen_scratch: @mutable [bool],
+        seen_scratch: @mutable [bool8],
         stack_scratch: @mutable [u64],
         stack_depth: u64,
         steps_left: u64
-    ) -> bool
+    ) -> bool8
         requires block_count <= deferred_index.length
             && block_count <= seen_scratch.length
             && deferred_count < deferred_pred_offsets.length

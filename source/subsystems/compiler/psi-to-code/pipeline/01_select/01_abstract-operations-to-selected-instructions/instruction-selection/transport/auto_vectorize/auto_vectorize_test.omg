@@ -15,7 +15,7 @@ public machine run_auto_vectorize_test<const Test: AutoVectorizeTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -257,8 +257,8 @@ public machine test_memory_place_resolution_and_base_index_matching()
     require_true(from_orig.is_some && from_orig.place_id == 7u32);
 
     // Commutative `match_base_plus_index`: scaled_iv[4] = shift 2, desc_loads[2] = Descriptor(v0, place 7).
-    let iv_aliases: [bool; 6] = [false, true, false, false, false, false];
-    let loop_defs: [bool; 6] = [false, false, true, false, true, false];
+    let iv_aliases: [bool8; 6] = [false, true, false, false, false, false];
+    let loop_defs: [bool8; 6] = [false, false, true, false, true, false];
     let blank_sc: |dag|::ScaledIvEntry = |dag|::ScaledIvEntry { is_some: false, shift: 0u8 };
     mutable scaled_iv: [|dag|::ScaledIvEntry; 6] = [blank_sc, blank_sc, blank_sc, blank_sc, blank_sc, blank_sc];
     scaled_iv[4u64] = |dag|::ScaledIvEntry { is_some: true, shift: 2u8 };

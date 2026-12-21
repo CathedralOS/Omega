@@ -110,15 +110,15 @@ public const INSN_FLAGS_RESTORE: u32 = 905u32;
 public const INSN_PRIVILEGED_CRASH: u32 = 915u32;
 
 public data OptKey [copy] {
-    some: bool;
+    some: bool8;
     key: |cc|::RegisterConstraintKey;
 }
 
 public data TargetX86KeyCounts [copy] {
-    valid: bool;
+    valid: bool8;
     abi: u8;
-    has_hosted_io: bool;
-    has_linux_syscalls: bool;
+    has_hosted_io: bool8;
+    has_linux_syscalls: bool8;
     call_unit_count: u64;
     call_unit_mixed_count: u64;
     call_scalar_count: u64;
@@ -131,7 +131,7 @@ public data TargetX86KeyCounts [copy] {
 }
 
 public data CallRowPoolCursor [copy] {
-    ok: bool;
+    ok: bool8;
     row_len: u64;
     op_len: u64;
     unit_len: u64;
@@ -185,9 +185,9 @@ public machine x86_64_selected_key_counts(
                 return_unit: key_ret(0u32)
             },
         _ -> {
-            let is_ms: bool = abi == ABI_MICROSOFT;
-            let hosted: bool = |hk|::hosted_syscall_target(target);
-            let linux_sc: bool = target.object_format == |tp|::FMT_ELF;
+            let is_ms: bool8 = abi == ABI_MICROSOFT;
+            let hosted: bool8 = |hk|::hosted_syscall_target(target);
+            let linux_sc: bool8 = target.object_format == |tp|::FMT_ELF;
             let extra_sc: u64 = match linux_sc {
                 true -> LINUX_SYSCALL_KEY_COUNT,
                 _ -> 0u64
@@ -283,7 +283,7 @@ public machine microsoft_register_unit_call_key_at(
 }
 
 public machine mixed_unit_call_key_at(
-    microsoft: bool,
+    microsoft: bool8,
     idx: u64
 ) -> OptKey {
     transition microsoft {
@@ -303,7 +303,7 @@ public machine mixed_unit_call_key_at(
 }
 
 public machine mixed_aggregate_call_key_at(
-    microsoft: bool,
+    microsoft: bool8,
     idx: u64
 ) -> OptKey {
     transition microsoft {
@@ -323,7 +323,7 @@ public machine mixed_aggregate_call_key_at(
 }
 
 public machine float_scalar_call_key_at(
-    microsoft: bool,
+    microsoft: bool8,
     idx: u64
 ) -> OptKey {
     transition microsoft {
@@ -343,7 +343,7 @@ public machine float_scalar_call_key_at(
 }
 
 public machine indirect_aggregate_call_key_at(
-    microsoft: bool,
+    microsoft: bool8,
     idx: u64
 ) -> OptKey {
     transition microsoft {
@@ -403,7 +403,7 @@ machine fixed_op(
 machine alloc_early_op(
     operand: u16,
     access: u8,
-    early_clobber: bool
+    early_clobber: bool8
 ) -> |cc|::RegisterOperandConstraint {
     |cc|::RegisterOperandConstraint {
         operand: operand,
@@ -621,7 +621,7 @@ public machine append_microsoft_mixed_unit_call_rows(
     machine bit_set(
         mask: u32,
         pos: u64
-    ) -> bool {
+    ) -> bool8 {
         let bit: u32 = match pos {
             0u64 -> 1u32,
             1u64 -> 2u32,
@@ -708,7 +708,7 @@ public machine append_microsoft_mixed_unit_call_rows(
         start: u64,
         arity: u64,
         mask: u32,
-        want_float: bool,
+        want_float: bool8,
         pos: u64,
         written: u64
     ) -> u64
@@ -717,7 +717,7 @@ public machine append_microsoft_mixed_unit_call_rows(
         terminates by arity - pos {
         transition pos < arity {
             true -> {
-                let is_f: bool = bit_set(mask, pos);
+                let is_f: bool8 = bit_set(mask, pos);
                 transition is_f == want_float && written < arity {
                     true -> {
                         let cls: u16 = match want_float {
@@ -952,8 +952,8 @@ public machine derive_call_row_with_result_defs(
         transition src_pos < src_end {
             true -> {
                 let u: u16 = unit_pool[src_pos];
-                let drop0: bool = lo0 <= hi0 && u >= lo0 && u <= hi0;
-                let drop1: bool = lo1 <= hi1 && u >= lo1 && u <= hi1;
+                let drop0: bool8 = lo0 <= hi0 && u >= lo0 && u <= hi0;
+                let drop1: bool8 = lo1 <= hi1 && u >= lo1 && u <= hi1;
                 transition !drop0 && !drop1 && dst_pos < dst_cap {
                     true -> {
                         unit_pool[dst_pos] = u;
@@ -1155,7 +1155,7 @@ public machine append_linux_system_call_rows(
         terminates by 14u64 - row_offset {
         transition row_offset < 14u64 && cur.ok {
             true -> {
-                let has_res: bool = row_offset >= 7u64;
+                let has_res: bool8 = row_offset >= 7u64;
                 let argc: u64 = match has_res {
                     true -> {
                         row_offset - 7u64
@@ -1219,7 +1219,7 @@ public machine append_linux_system_call_rows(
         op_pool: @mutable [|cc|::RegisterOperandConstraint],
         base: u64,
         argc: u64,
-        has_res: bool
+        has_res: bool8
     )
         requires argc <= 6u64 && base <= 1000000000u64 {
         transition has_res && base + argc < op_pool.length {
@@ -1250,7 +1250,7 @@ public machine append_linux_system_call_rows(
     machine write_syscall_clobs(
         unit_pool: @mutable [u16],
         base: u64,
-        strip_rax: bool
+        strip_rax: bool8
     ) -> u64
         requires base <= 1000000002u64 && ((!strip_rax && base + 14u64 <= unit_pool.length) || (strip_rax && base + 10u64 <= unit_pool.length)) {
         transition strip_rax {

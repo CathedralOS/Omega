@@ -23,12 +23,12 @@ use auto_vectorize/legality/unroll_cost.omg as avu;
 use auto_vectorize/model.omg as avmod;
 
 public machine an_proves_stage03_disjointness(
-    has_structural: bool,
+    has_structural: bool8,
     params: @[|avd|::StructuralParamContract],
     local_places: @[u32],
     dst_place: u32,
     src_places: @[u32]
-) -> bool {
+) -> bool8 {
     |avd|::proves_stage03_disjointness(has_structural, params, local_places, dst_place, src_places)
 }
 
@@ -37,21 +37,21 @@ public machine an_unit_stride_load_bytes(
     byte_offset: u32,
     byte_size: u8,
     scale: u8,
-    promoted: bool
+    promoted: bool8
 ) -> u8 {
     |avd|::unit_stride_load_bytes(kind, byte_offset, byte_size, scale, promoted)
 }
 
 public machine an_disjoint_array_fields(
     entry_insts: @[|avd|::EntryBlockInstSpec],
-    has_const_limit: bool,
+    has_const_limit: bool8,
     const_end: u64,
     width: u8,
     read_acc: @|avd|::IndexedFieldAccessSpec,
     read_base: @|avd|::BasePointerSpec,
     write_acc: @|avd|::IndexedFieldAccessSpec,
     write_base: @|avd|::BasePointerSpec
-) -> bool {
+) -> bool8 {
     |avd|::disjoint_array_fields(entry_insts, has_const_limit, const_end, width, read_acc, read_base, write_acc, write_base)
 }
 
@@ -69,8 +69,8 @@ public machine an_widening_select_into(
     root: u64,
     width: u8,
     caps: u32,
-    allow_fused: bool,
-    live_scratch: @mutable [bool],
+    allow_fused: bool8,
+    live_scratch: @mutable [bool8],
     pos_scratch: @mutable [u64]
 ) -> |avw|::WideningSelectResult
     requires dag_len >= 1u64 && dag_len <= dag.length && root < dag_len
@@ -81,9 +81,9 @@ public machine an_widening_select_into(
 public machine an_widening_load_into(
     dag: @mutable [|avw|::WideningDagNode],
     dag_len: u64,
-    signed_load: bool,
+    signed_load: bool8,
     bytes: u8,
-    has_destination: bool,
+    has_destination: bool8,
     destination_width: u8
 ) -> |avw|::WideningAppendResult
     requires dag_len >= 1u64 && dag_len <= dag.length {
@@ -95,7 +95,7 @@ public machine an_widening_normalize_into(
     dag_len: u64,
     input: u64,
     bits: u8,
-    signed: bool
+    signed: bool8
 ) -> |avw|::WideningAppendResult
     requires dag_len <= dag.length && input < dag_len {
     |avw|::widening_normalize_into(dag, dag_len, input, bits, signed)
@@ -167,14 +167,14 @@ public machine an_build_access_by_inst_into(
 }
 
 public machine an_recognize_reduction_recurrence_with_scratch(
-    has_boundary_settlement: bool,
+    has_boundary_settlement: bool8,
     bindings: @[|avr|::EdgeRegBinding],
     body: @[|avr|::ReductionBodyInst],
     index_vreg: u32,
-    has_register_limit: bool,
+    has_register_limit: bool8,
     limit_vreg: u32,
-    acc_is_comp_i32: bool,
-    acc_is_signed: bool,
+    acc_is_comp_i32: bool8,
+    acc_is_signed: bool8,
     vreg_count: u64,
     originals_scratch: @mutable [u32]
 ) -> |avr|::RecurrenceResult
@@ -235,10 +235,10 @@ public machine an_abs_diff_select(
 public machine an_abs_diff_accumulate_plan(
     accumulator: u32,
     bytes: u8,
-    signed_lane: bool,
-    normalize_signed: bool,
+    signed_lane: bool8,
+    normalize_signed: bool8,
     caps: u32,
-    x86: bool
+    x86: bool8
 ) -> |ava|::AbsAccumulatePlanResult {
     |ava|::abs_diff_accumulate_plan(accumulator, bytes, signed_lane, normalize_signed, caps, x86)
 }
@@ -255,7 +255,7 @@ public machine an_unroll_select_layout(
     profile: @|sc|::SimdProfile,
     demand: @|avu|::UnrollDemand,
     max_vectors: u64,
-    pairs: bool
+    pairs: bool8
 ) -> |avu|::UnrollLayout {
     |avu|::unroll_select_layout(profile, demand, max_vectors, pairs)
 }
@@ -290,7 +290,7 @@ public machine an_vectorizable_loop_can_repeat_stores(
     output: |avmod|::LoopOutputSpec,
     dag: @[|avmod|::VecDagNodeSpec],
     dag_len: u64
-) -> bool
+) -> bool8
     requires dag_len <= dag.length {
     |avmod|::vectorizable_loop_can_repeat_stores(output, dag, dag_len)
 }

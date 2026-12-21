@@ -39,12 +39,12 @@ public data DynamicElfTargetCheck [copy] {
 }
 
 public data DynamicElfEmissionCheck [copy] {
-    fragment_replay_valid: bool;
-    entry_preparation_valid: bool;
+    fragment_replay_valid: bool8;
+    entry_preparation_valid: bool8;
     target_check: DynamicElfTargetCheck;
-    terminal_image_valid: bool;
-    entry_image_build_valid: bool;
-    replayed_image_matches: bool;
+    terminal_image_valid: bool8;
+    entry_image_build_valid: bool8;
+    replayed_image_matches: bool8;
     replayed_symbol_digest: u64;
     admitted_symbol_digest: u64;
 }
@@ -52,12 +52,12 @@ public data DynamicElfEmissionCheck [copy] {
 public data RequestedDynamicElfCheck [copy] {
     artifact_object_format: u32;
     normalized_import_count: u64;
-    artifact_matches: bool;
+    artifact_matches: bool8;
     emission: DynamicElfEmissionCheck;
 }
 
 public machine require_ordinary_image_root(
-    has_installed_entry_execution: bool
+    has_installed_entry_execution: bool8
 ) -> u32 {
     match has_installed_entry_execution {
         true -> STATUS_INSTALLED_PRIVATE_ROOT_FORBIDDEN,
@@ -68,8 +68,8 @@ public machine require_ordinary_image_root(
 public machine validate_dynamic_elf_target(
     check: DynamicElfTargetCheck
 ) -> u32 {
-    let arch_supported: bool = check.architecture == ARCH_X86_64 || check.architecture == ARCH_AARCH64;
-    let valid: bool = check.artifact_target_id == check.image_target_id && check.object_format == OBJECT_FORMAT_ELF && arch_supported;
+    let arch_supported: bool8 = check.architecture == ARCH_X86_64 || check.architecture == ARCH_AARCH64;
+    let valid: bool8 = check.artifact_target_id == check.image_target_id && check.object_format == OBJECT_FORMAT_ELF && arch_supported;
     match valid {
         true -> STATUS_OK,
         _ -> STATUS_TARGET_MISMATCH
@@ -95,7 +95,7 @@ public machine validate_dynamic_elf_image_emission(
                                     match check.entry_image_build_valid {
                                         false -> STATUS_ENTRY_IMAGE_BUILD_FAILED,
                                         _ -> {
-                                            let replay_ok: bool = check.replayed_image_matches && check.replayed_symbol_digest == check.admitted_symbol_digest;
+                                            let replay_ok: bool8 = check.replayed_image_matches && check.replayed_symbol_digest == check.admitted_symbol_digest;
                                             match replay_ok {
                                                 true -> STATUS_OK,
                                                 _ -> STATUS_REPLAYED_IMAGE_MISMATCH
@@ -127,11 +127,11 @@ public machine validate_requested_dynamic_elf_image(
 }
 
 public machine dynamic_elf_orchestration_owner(
-    has_installed_entry_execution: bool,
-    entry_preparation_ok: bool,
-    entry_image_build_ok: bool,
-    elf_emission_ok: bool,
-    target_valid: bool
+    has_installed_entry_execution: bool8,
+    entry_preparation_ok: bool8,
+    entry_image_build_ok: bool8,
+    elf_emission_ok: bool8,
+    target_valid: bool8
 ) -> u32 {
     match has_installed_entry_execution {
         true -> ORCHESTRATION_OWNER_PRODUCTION_BRIDGE,

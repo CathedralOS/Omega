@@ -22,7 +22,7 @@ public machine run_isa_riscv64_test<const Test: IsaRiscv64TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

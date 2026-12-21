@@ -14,8 +14,8 @@ public const MAX_CALLER_LOCAL_BYTES_AFTER_INLINE: u64 = 32768u64;
 public const MAX_CFG_BLOCKS: u64 = 16u64;
 
 public data BudgetDecision [copy] {
-    admitted: bool;
-    is_small_leaf: bool;
+    admitted: bool8;
+    is_small_leaf: bool8;
     new_slot_budget: u64;
 }
 
@@ -45,12 +45,12 @@ public machine evaluate_inline_budget(
     caller_local_bytes: u64,
     callee_local_bytes: u64
 ) -> BudgetDecision {
-    let is_small_leaf: bool = callee_calls == 0u64 && callee_insts <= SMALL_LEAF_CALLEE_INSTRUCTIONS && callee_blocks <= SMALL_LEAF_CALLEE_BLOCKS;
+    let is_small_leaf: bool8 = callee_calls == 0u64 && callee_insts <= SMALL_LEAF_CALLEE_INSTRUCTIONS && callee_blocks <= SMALL_LEAF_CALLEE_BLOCKS;
     let caller_limit: u64 = match is_small_leaf {
         true -> MAX_CALLER_INSTRUCTIONS_AFTER_SMALL_LEAF_INLINE,
         _ -> MAX_CALLER_INSTRUCTIONS_AFTER_INLINE
     };
-    let inst_ok: bool = callee_insts <= MAX_INLINED_CALLEE_INSTRUCTIONS && callee_blocks <= MAX_INLINED_CALLEE_BLOCKS && callee_insts <= caller_limit
+    let inst_ok: bool8 = callee_insts <= MAX_INLINED_CALLEE_INSTRUCTIONS && callee_blocks <= MAX_INLINED_CALLEE_BLOCKS && callee_insts <= caller_limit
         && caller_insts <= caller_limit - callee_insts;
     match !inst_ok || caller_local_bytes > MAX_CALLER_LOCAL_BYTES_AFTER_INLINE {
         true -> BudgetDecision {
@@ -87,10 +87,10 @@ public machine analyze_callee_cycles_with_scratch(
     blocks: @[CfgBlock],
     count: u64,
     out_preds: @mutable [u64],
-    out_in_cycle: @mutable [bool],
-    visited: @mutable [bool],
+    out_in_cycle: @mutable [bool8],
+    visited: @mutable [bool8],
     queue: @mutable [u64]
-) -> bool
+) -> bool8
     requires count <=
     blocks.length && count <= out_preds.length && count <= out_in_cycle.length {
     match count > visited.length || count > queue.length {
@@ -102,7 +102,7 @@ public machine analyze_callee_cycles_with_scratch(
         blocks: @[CfgBlock],
         i: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         requires count <=
         blocks.length && i <= count
         terminates by count - i {
@@ -110,7 +110,7 @@ public machine analyze_callee_cycles_with_scratch(
             false -> true,
             true -> {
                 let blk: CfgBlock = blocks[i];
-                let ok: bool = blk.succ_count <= 2u64 && (blk.succ_count < 1u64 || blk.succ_0 < count) && (blk.succ_count < 2u64 || blk.succ_1 < count);
+                let ok: bool8 = blk.succ_count <= 2u64 && (blk.succ_count < 1u64 || blk.succ_0 < count) && (blk.succ_count < 2u64 || blk.succ_1 < count);
                 match ok {
                     true -> validate_cfg_blocks(blocks, i + 1u64, count),
                     _ -> false
@@ -123,17 +123,17 @@ public machine analyze_callee_cycles_with_scratch(
         blocks: @[CfgBlock],
         count: u64,
         out_preds: @mutable [u64],
-        out_in_cycle: @mutable [bool],
-        visited: @mutable [bool],
+        out_in_cycle: @mutable [bool8],
+        visited: @mutable [bool8],
         queue: @mutable [u64]
-    ) -> bool
+    ) -> bool8
         requires count <=
         blocks.length && count <= out_preds.length && count <= out_in_cycle.length && count <= visited.length && count <= queue.length {
         match !validate_cfg_blocks(blocks, 0u64, count) {
             true -> false,
             _ -> {
                 zero_outputs(out_preds, out_in_cycle, 0u64, count);
-                let preds_ok: bool = count_preds(blocks, 0u64, count, out_preds);
+                let preds_ok: bool8 = count_preds(blocks, 0u64, count, out_preds);
                 match !preds_ok {
                     true -> false,
                     _ -> {
@@ -147,7 +147,7 @@ public machine analyze_callee_cycles_with_scratch(
 
     machine zero_outputs(
         out_preds: @mutable [u64],
-        out_in_cycle: @mutable [bool],
+        out_in_cycle: @mutable [bool8],
         i: u64,
         n: u64
     )
@@ -164,7 +164,7 @@ public machine analyze_callee_cycles_with_scratch(
     }
 
     machine clear_visited(
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         i: u64,
         n: u64
     )
@@ -183,7 +183,7 @@ public machine analyze_callee_cycles_with_scratch(
         target: u64,
         count: u64,
         out_preds: @mutable [u64]
-    ) -> bool
+    ) -> bool8
         requires count <= out_preds.length {
         match target >= count {
             true -> false,
@@ -205,18 +205,18 @@ public machine analyze_callee_cycles_with_scratch(
         i: u64,
         count: u64,
         out_preds: @mutable [u64]
-    ) -> bool
+    ) -> bool8
         requires count <=
         blocks.length && count <= out_preds.length && i <= count
         terminates by count - i {
         transition i < count {
             true -> {
                 let blk: CfgBlock = blocks[i];
-                let ok0: bool = match blk.succ_count >= 1u64 {
+                let ok0: bool8 = match blk.succ_count >= 1u64 {
                     true -> inc_pred(blk.succ_0, count, out_preds),
                     _ -> true
                 };
-                let ok1: bool = match ok0 && blk.succ_count >= 2u64 {
+                let ok1: bool8 = match ok0 && blk.succ_count >= 2u64 {
                     true -> inc_pred(blk.succ_1, count, out_preds),
                     _ -> ok0
                 };
@@ -232,7 +232,7 @@ public machine analyze_callee_cycles_with_scratch(
     machine push_node(
         target: u64,
         count: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         queue: @mutable [u64],
         q_len: u64
     ) -> u64
@@ -252,9 +252,9 @@ public machine analyze_callee_cycles_with_scratch(
         blocks: @[CfgBlock],
         count: u64,
         start: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         queue: @mutable [u64]
-    ) -> bool
+    ) -> bool8
         requires count <=
         blocks.length && count <= visited.length && count <= queue.length && start < count {
         clear_visited(visited, 0u64, count);
@@ -274,12 +274,12 @@ public machine analyze_callee_cycles_with_scratch(
         blocks: @[CfgBlock],
         count: u64,
         target_self: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         queue: @mutable [u64],
         q_head: u64,
         q_len: u64,
         rem: u64
-    ) -> bool
+    ) -> bool8
         requires count <=
         blocks.length && count <= visited.length && count <= queue.length && q_head <= q_len && q_len <= count
         terminates by rem {
@@ -314,8 +314,8 @@ public machine analyze_callee_cycles_with_scratch(
         blocks: @[CfgBlock],
         i: u64,
         count: u64,
-        out_in_cycle: @mutable [bool],
-        visited: @mutable [bool],
+        out_in_cycle: @mutable [bool8],
+        visited: @mutable [bool8],
         queue: @mutable [u64]
     )
         requires count <=
@@ -338,11 +338,11 @@ public machine analyze_callee_cycles(
     blocks: @[CfgBlock],
     count: u64,
     out_preds: @mutable [u64],
-    out_in_cycle: @mutable [bool]
-) -> bool
+    out_in_cycle: @mutable [bool8]
+) -> bool8
     requires count <=
     blocks.length && count <= out_preds.length && count <= out_in_cycle.length {
-    mutable visited: [bool; 16];
+    mutable visited: [bool8; 16];
     mutable queue: [u64; 16];
     analyze_callee_cycles_with_scratch(blocks, count, out_preds, out_in_cycle, @mutable visited[..], @mutable queue[..])
 }
@@ -368,7 +368,7 @@ public machine analyze_parallel_copy_hazards(
         j: u64,
         n: u64,
         reg: u32
-    ) -> bool
+    ) -> bool8
         requires n <= pairs.length && j <= n
         terminates by n - j {
         transition j < n {
@@ -393,7 +393,7 @@ public machine analyze_parallel_copy_hazards(
         transition i < n {
             true -> {
                 let p: EdgeCopyPair = pairs[i];
-                let hazard: bool = p.src_reg != p.dst_reg && is_any_dst(pairs, 0u64, n, p.src_reg);
+                let hazard: bool8 = p.src_reg != p.dst_reg && is_any_dst(pairs, 0u64, n, p.src_reg);
                 let next_acc: u64 = match hazard {
                     true -> acc + 1u64,
                     _ -> acc

@@ -27,7 +27,7 @@ public trait WasmCoroHelpersTests {
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {

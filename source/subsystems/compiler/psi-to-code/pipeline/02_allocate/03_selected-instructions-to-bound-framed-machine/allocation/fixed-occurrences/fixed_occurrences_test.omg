@@ -17,7 +17,7 @@ public machine run_fixed_occurrences_test<const Test: FixedOccurrencesTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -79,7 +79,7 @@ public machine test_fixed_component_tie_closure_and_dangling_tie()
             early_clobber: false
         }
     ];
-    mutable selected: [bool; 4];
+    mutable selected: [bool8; 4];
     let st: u8 = |fo|::compute_fixed_component(@ops[..], 0u64, 4u64, @mutable selected[..]);
     assert_true(st == |fo|::OK);
     assert_true(selected[0u64] && selected[1u64] && selected[2u64] && !selected[3u64]);
@@ -147,9 +147,9 @@ public machine test_fixed_component_tie_closure_and_dangling_tie()
             early_clobber: false
         }
     ];
-    mutable non_id_selected: [bool; 5];
+    mutable non_id_selected: [bool8; 5];
     mutable parent_scratch: [u64; 5];
-    mutable fixed_scratch: [bool; 5];
+    mutable fixed_scratch: [bool8; 5];
     let uf_st: u8 = |fo|::compute_fixed_component_union_find(
         @non_id_ops[..],
         0u64,
@@ -370,7 +370,7 @@ public machine test_fail_closed_duplicate_slots_unsorted_refs_and_atomic_remap()
             early_clobber: false
         }
     ];
-    mutable sel: [bool; 3];
+    mutable sel: [bool8; 3];
     assert_true(|fo|::compute_fixed_component(@dup_slot_ops[..], 0u64, 3u64, @mutable sel[..]) == |fo|::ERR_CONSTRAINT_MISMATCH);
 
     // 2. Unsorted OccurrenceRef slice must return false instead of bypassing the destructive_prefix span check.

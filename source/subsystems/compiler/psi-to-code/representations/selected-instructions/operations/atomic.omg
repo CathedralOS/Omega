@@ -36,17 +36,17 @@ public data AtomicForm [copy] {
 }
 
 public data OptionalAtomicForm [copy] {
-    present: bool;
+    present: bool8;
     form: AtomicForm;
 }
 
 public data OptionalU8 [copy] {
-    present: bool;
+    present: bool8;
     value: u8;
 }
 
 public data OptionalU16 [copy] {
-    present: bool;
+    present: bool8;
     value: u16;
 }
 
@@ -95,39 +95,39 @@ public machine atomic_op_input_count(
 
 public machine atomic_op_observes_resident(
     op: u8
-) -> bool {
+) -> bool8 {
     op < ATOMIC_OP_COUNT && op != ATOMIC_OP_STORE
 }
 
 public machine atomic_op_modifies_resident(
     op: u8
-) -> bool {
+) -> bool8 {
     op < ATOMIC_OP_COUNT && op != ATOMIC_OP_LOAD
 }
 
 public machine atomic_op_is_bitwise_fetch(
     op: u8
-) -> bool {
+) -> bool8 {
     op == ATOMIC_OP_FETCH_AND || op == ATOMIC_OP_FETCH_OR || op == ATOMIC_OP_FETCH_XOR
 }
 
 public machine atomic_op_retries_until_commit(
     op: u8,
     arch: u8
-) -> bool {
+) -> bool8 {
     atomic_op_is_bitwise_fetch(op) || (arch == ARCH_AARCH64 && (op == ATOMIC_OP_FETCH_ADD || op == ATOMIC_OP_FETCH_SUB || op == ATOMIC_OP_SWAP
         || op == ATOMIC_OP_COMPARE_EXCHANGE))
 }
 
 public machine atomic_form_is_wide_cmpxchg(
     form: AtomicForm
-) -> bool {
+) -> bool8 {
     form.operation == ATOMIC_OP_COMPARE_EXCHANGE && form.width == ATOMIC_WIDTH_BITS128
 }
 
 public machine atomic_form_is_valid(
     form: AtomicForm
-) -> bool {
+) -> bool8 {
     (form.operation < ATOMIC_OP_COUNT && form.width < ATOMIC_WIDTH_COUNT) || atomic_form_is_wide_cmpxchg(form)
 }
 

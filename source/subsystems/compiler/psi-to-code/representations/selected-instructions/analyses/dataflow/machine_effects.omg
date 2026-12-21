@@ -61,8 +61,8 @@ public data CallContractRow [copy] {
     instruction_id: u32;
     target_kind: u8;
     target_id: u64;
-    is_indirect: bool;
-    has_suspension_crossing: bool;
+    is_indirect: bool8;
+    has_suspension_crossing: bool8;
 }
 
 public data ForeignCallRow [copy] {
@@ -74,9 +74,9 @@ public data VirtualRegRow [copy] {
     id: u32;
     class_id: u16;
     scalar_type_id: u32;
-    has_def_site: bool;
+    has_def_site: bool8;
     origin: u8;
-    has_entry_fixed_view: bool;
+    has_entry_fixed_view: bool8;
     entry_fixed_view: u16;
 }
 
@@ -85,22 +85,22 @@ public data SelectedOperandRow [copy] {
     virtual_register: u32;
     access: u8;
     class_id: u16;
-    has_fixed_view: bool;
+    has_fixed_view: bool8;
     fixed_view: u16;
-    has_tied_to: bool;
+    has_tied_to: bool8;
     tied_to: u16;
-    early_clobber: bool;
+    early_clobber: bool8;
 }
 
 public data ConstraintOperandRow [copy] {
     operand: u16;
     access: u8;
     class_id: u16;
-    has_fixed_view: bool;
+    has_fixed_view: bool8;
     fixed_view: u16;
-    has_tied_to: bool;
+    has_tied_to: bool8;
     tied_to: u16;
-    early_clobber: bool;
+    early_clobber: bool8;
 }
 
 public data ConstraintSpec [copy] {
@@ -116,14 +116,14 @@ public data SelectedInsnSpec [copy] {
     id: u32;
     semantic_kind: u32;
     constraint_key: u32;
-    is_store: bool;
+    is_store: bool8;
     store_byte_size: u8;
-    work_provenance_ok: bool;
-    has_call_target: bool;
+    work_provenance_ok: bool8;
+    has_call_target: bool8;
     call_target_kind: u8;
     call_target_id: u64;
-    is_tail_call: bool;
-    is_foreign_call: bool;
+    is_tail_call: bool8;
+    is_foreign_call: bool8;
     foreign_boundary_id: u64;
     foreign_ordinal: u32;
     op_start: u64;
@@ -182,7 +182,7 @@ public machine validate_catalog_roots(
 
 public machine machine_alternative_is_transparent(
     alt: EncodedAlternativeSpec
-) -> bool {
+) -> bool8 {
     alt.memory_effect == ENC_MEM_NONE && alt.stack_effect == ENC_STACK_UNCHANGED && alt.trap_behavior == ENC_TRAP_NEVER && alt.control_effect == ENC_CTRL_FALLTHROUGH
         && alt.implicit_uses_mask == 0u64 && alt.implicit_defs_mask == 0u64 && alt.implicit_clobbers_mask == 0u64
 }
@@ -192,7 +192,7 @@ machine decl_key_lt(
     a_key: u32,
     b_sem: u32,
     b_key: u32
-) -> bool {
+) -> bool8 {
     a_sem < b_sem || (a_sem == b_sem && a_key < b_key)
 }
 
@@ -201,7 +201,7 @@ machine decl_key_eq(
     a_key: u32,
     b_sem: u32,
     b_key: u32
-) -> bool {
+) -> bool8 {
     a_sem == b_sem && a_key == b_key
 }
 
@@ -278,7 +278,7 @@ public machine prepare_catalog(
     machine distinct(
         keys: @[u32],
         n: u64
-    ) -> bool
+    ) -> bool8
         requires n <= keys.length
         terminates by n {
         transition n > 1u64 {
@@ -295,7 +295,7 @@ public machine prepare_catalog(
     machine canonical(
         rows: @[MachineDeclRow],
         n: u64
-    ) -> bool
+    ) -> bool8
         requires n <= rows.length
         terminates by n {
         transition n > 1u64 {
@@ -314,7 +314,7 @@ public machine prepare_catalog(
         bindings: @[DeclarationBinding],
         selected: @[u32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= rows.length && rows.length == bindings.length
         terminates by rows.length - i {
         transition i < rows.length {
@@ -343,7 +343,7 @@ public machine build_declaration_index(
     transition n == 0u64 {
         true -> 0u64,
         _ -> {
-            let sorted: bool = copy_and_check(decls, out, 0u64, true);
+            let sorted: bool8 = copy_and_check(decls, out, 0u64, true);
             match sorted {
                 true -> {},
                 _ -> {
@@ -358,8 +358,8 @@ public machine build_declaration_index(
         src: @[MachineDeclRow],
         dst: @mutable [DeclIndexEntry],
         idx: u64,
-        is_sorted: bool
-    ) -> bool
+        is_sorted: bool8
+    ) -> bool8
         requires idx <= src.length && src.length <= dst.length && src.length < 4294967294u64
         terminates by src.length - idx {
         transition idx < src.length {
@@ -370,7 +370,7 @@ public machine build_declaration_index(
                     constraint_key: row.constraint_key,
                     decl_index: idx as u32
                 };
-                let next_sorted: bool = match is_sorted && idx > 0u64 {
+                let next_sorted: bool8 = match is_sorted && idx > 0u64 {
                     true -> {
                         let prev: DeclIndexEntry = dst[idx - 1u64];
                         !decl_key_lt(row.semantic_kind, row.constraint_key, prev.semantic_kind, prev.constraint_key)
@@ -572,7 +572,7 @@ public machine sort_and_check_call_contracts(
                 emitted_count: count
             },
         _ -> {
-            let sorted: bool = check_sorted(calls, count, 1u64);
+            let sorted: bool8 = check_sorted(calls, count, 1u64);
             match sorted {
                 true -> {},
                 _ -> {
@@ -587,7 +587,7 @@ public machine sort_and_check_call_contracts(
         arr: @[CallContractRow],
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= arr.length && idx >= 1u64 && idx <= len
         terminates by len - idx {
         transition idx < len {
@@ -768,7 +768,7 @@ public machine index_foreign_call_ids(
     requires fcalls.length <= out_ids.length
     ensures result == fcalls.length {
     let n: u64 = fcalls.length;
-    let sorted: bool = copy_ids(fcalls, out_ids, 0u64, true);
+    let sorted: bool8 = copy_ids(fcalls, out_ids, 0u64, true);
     match sorted || n <= 1u64 {
         true -> {},
         _ -> {
@@ -781,15 +781,15 @@ public machine index_foreign_call_ids(
         src: @[ForeignCallRow],
         dst: @mutable [u32],
         idx: u64,
-        is_sorted: bool
-    ) -> bool
+        is_sorted: bool8
+    ) -> bool8
         requires idx <= src.length && src.length <= dst.length
         terminates by src.length - idx {
         transition idx < src.length {
             true -> {
                 let id: u32 = src[idx].instruction_id;
                 dst[idx] = id;
-                let ns: bool = match is_sorted && idx > 0u64 {
+                let ns: bool8 = match is_sorted && idx > 0u64 {
                     true -> id >= dst[idx - 1u64],
                     _ -> is_sorted
                 };
@@ -894,7 +894,7 @@ public machine lookup_unique_foreign_call(
     insn_id: u32,
     boundary_id: u64,
     ordinal: u32
-) -> bool
+) -> bool8
     requires sorted_count <= sorted_ids.length {
     let ord: u64 = ordinal as u64;
     transition ord < fcalls.length {
@@ -914,7 +914,7 @@ public machine lookup_unique_foreign_call(
         hi: u64,
         target: u32,
         len: u64
-    ) -> bool
+    ) -> bool8
         requires lo <= hi && hi <= len && len <= arr.length
         terminates by hi - lo {
         transition lo < hi {
@@ -974,7 +974,7 @@ public machine check_operands(
     req_ops: @[ConstraintOperandRow],
     req_start: u64,
     req_count: u64
-) -> bool {
+) -> bool8 {
     transition op_count == req_count && op_start <= insn_ops.length && op_count <= insn_ops.length - op_start && req_start <= req_ops.length && req_count <= req_ops.length - req_start {
         true -> walk(vregs, insn_ops, op_start, req_ops, req_start, op_count, 0u64),
         _ -> false
@@ -988,7 +988,7 @@ public machine check_operands(
         rs: u64,
         count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= count && os <= ops.length && count <= ops.length - os && rs <= reqs.length && count <= reqs.length - rs
         terminates by count - idx {
         transition idx < count {
@@ -999,9 +999,9 @@ public machine check_operands(
                 transition vid < vr.length {
                     true -> {
                         let reg: VirtualRegRow = vr[vid];
-                        let fv_ok: bool = op.has_fixed_view == req.has_fixed_view && (!op.has_fixed_view || op.fixed_view == req.fixed_view);
-                        let tied_ok: bool = op.has_tied_to == req.has_tied_to && (!op.has_tied_to || op.tied_to == req.tied_to);
-                        let fields_ok: bool = op.operand == req.operand && op.access <= ME_ACCESS_USE_DEF && op.access == req.access && op.class_id == req.class_id
+                        let fv_ok: bool8 = op.has_fixed_view == req.has_fixed_view && (!op.has_fixed_view || op.fixed_view == req.fixed_view);
+                        let tied_ok: bool8 = op.has_tied_to == req.has_tied_to && (!op.has_tied_to || op.tied_to == req.tied_to);
+                        let fields_ok: bool8 = op.operand == req.operand && op.access <= ME_ACCESS_USE_DEF && op.access == req.access && op.class_id == req.class_id
                             && fv_ok && tied_ok && op.early_clobber == req.early_clobber && reg.id == op.virtual_register && reg.class_id == req.class_id;
                         transition fields_ok {
                             true -> walk(vr, ops, os, reqs, rs, count, idx + 1u64),
@@ -1026,7 +1026,7 @@ public machine check_suspension_owner_operand(
     req_start: u64,
     req_count: u64,
     owner: OwnerRegSpec
-) -> bool {
+) -> bool8 {
     transition op_start <= insn_ops.length && op_count <= insn_ops.length - op_start && req_start <= req_ops.length && req_count <= req_ops.length - req_start {
         true -> {
             let pos: u64 = count_leading_uses(req_ops, req_start, req_count, 0u64);
@@ -1083,7 +1083,7 @@ machine find_constraint_spec(
         rows: @[ConstraintSpec],
         target_key: u32,
         i: u64,
-        found: bool,
+        found: bool8,
         found_idx: u64
     ) -> u64
         requires i <= rows.length && found_idx <= rows.length
@@ -1110,7 +1110,7 @@ machine decl_index_strictly_sorted(
     index: @[DeclIndexEntry],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= index.length && idx <= count
     terminates by count - idx {
     transition count <= 1u64 || idx >= count - 1u64 {
@@ -1215,7 +1215,7 @@ public machine compute_function_machine_effects(
         transition idx < insns.length {
             true -> {
                 let insn: SelectedInsnSpec = insns[idx];
-                let bad_store: bool = insn.is_store && insn.store_byte_size != 1u8 && insn.store_byte_size != 2u8 && insn.store_byte_size != 4u8
+                let bad_store: bool8 = insn.is_store && insn.store_byte_size != 1u8 && insn.store_byte_size != 2u8 && insn.store_byte_size != 4u8
                     && insn.store_byte_size != 8u8;
                 transition {
                     bad_store -> MachineEffectOutcome {
@@ -1239,7 +1239,7 @@ public machine compute_function_machine_effects(
                                 },
                             _ -> {
                                 let cspec: ConstraintSpec = constraints[cpos];
-                                let call_ok: bool = verify_call_linkage(
+                                let call_ok: bool8 = verify_call_linkage(
                                     insn,
                                     vregs,
                                     insn_ops,
@@ -1354,7 +1354,7 @@ public machine compute_function_machine_effects(
         fcall_ids: @[u32],
         fcount: u64,
         owner: OwnerRegSpec
-    ) -> bool
+    ) -> bool8
         requires call_count <= calls.length && fcount <= fcall_ids.length {
         transition {
             (insn.has_call_target && insn.is_foreign_call) || (insn.is_tail_call && !insn.has_call_target) -> false,
@@ -1363,8 +1363,8 @@ public machine compute_function_machine_effects(
                 transition rec_idx < call_count {
                     true -> {
                         let rec: CallContractRow = calls[rec_idx];
-                        let tgt_ok: bool = rec.target_kind == insn.call_target_kind && rec.target_id == insn.call_target_id;
-                        let susp_ok: bool = match rec.has_suspension_crossing {
+                        let tgt_ok: bool8 = rec.target_kind == insn.call_target_kind && rec.target_id == insn.call_target_id;
+                        let susp_ok: bool8 = match rec.has_suspension_crossing {
                             true ->
                                 check_suspension_owner_operand(vregs, insn_ops, insn.op_start, insn.op_count, req_ops, cspec.op_start, cspec.op_count, owner),
                             _ -> true

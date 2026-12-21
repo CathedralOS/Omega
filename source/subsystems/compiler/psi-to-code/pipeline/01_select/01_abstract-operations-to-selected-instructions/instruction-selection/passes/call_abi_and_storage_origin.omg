@@ -9,7 +9,7 @@ public const VALUE_CLASS_INT_AGG: u8 = 3u8;
 public const VALUE_CLASS_OTHER: u8 = 4u8;
 
 public data ScalarStackPlacement [copy] {
-    valid: bool;
+    valid: bool8;
     stack_byte_offset: u32;
     byte_size: u16;
     alignment: u16;
@@ -17,7 +17,7 @@ public data ScalarStackPlacement [copy] {
 
 machine is_power_of_two_u16(
     x: u16
-) -> bool {
+) -> bool8 {
     x > 0u16 && (x & (x - 1u16)) == 0u16
 }
 
@@ -25,7 +25,7 @@ machine is_power_of_two_u16(
 public machine validate_scalar_stack_placement(
     value_class: u8,
     location_count: u64,
-    is_stack_location: bool,
+    is_stack_location: bool8,
     stack_byte_offset: u32,
     value_byte_offset: u16,
     byte_size: u16,
@@ -33,15 +33,15 @@ public machine validate_scalar_stack_placement(
     shape_byte_size: u16,
     shape_alignment: u16
 ) -> ScalarStackPlacement {
-    let class_ok: bool = value_class == VALUE_CLASS_FLOAT || value_class == VALUE_CLASS_INT || value_class == VALUE_CLASS_INT_AGG;
-    let is_int_class: bool = value_class == VALUE_CLASS_INT;
-    let size_ok: bool = byte_size == 4u16 || byte_size == 8u16 || (is_int_class && (byte_size == 1u16 || byte_size == 2u16));
-    let align_ok: bool = alignment >= shape_alignment && is_power_of_two_u16(alignment);
-    let offset_aligned: bool = match alignment > 0u16 {
+    let class_ok: bool8 = value_class == VALUE_CLASS_FLOAT || value_class == VALUE_CLASS_INT || value_class == VALUE_CLASS_INT_AGG;
+    let is_int_class: bool8 = value_class == VALUE_CLASS_INT;
+    let size_ok: bool8 = byte_size == 4u16 || byte_size == 8u16 || (is_int_class && (byte_size == 1u16 || byte_size == 2u16));
+    let align_ok: bool8 = alignment >= shape_alignment && is_power_of_two_u16(alignment);
+    let offset_aligned: bool8 = match alignment > 0u16 {
         true -> (stack_byte_offset % (alignment as u32)) == 0u32,
         _ -> false
     };
-    let ok: bool = location_count == 1u64 && is_stack_location && value_byte_offset == 0u16 && class_ok && size_ok && byte_size == shape_byte_size
+    let ok: bool8 = location_count == 1u64 && is_stack_location && value_byte_offset == 0u16 && class_ok && size_ok && byte_size == shape_byte_size
         && align_ok && offset_aligned;
     match ok {
         true -> ScalarStackPlacement {
@@ -61,14 +61,14 @@ public machine validate_scalar_stack_placement(
 
 machine is_fp_or_vec_class(
     value_class: u8
-) -> bool {
+) -> bool8 {
     value_class == VALUE_CLASS_FLOAT || value_class == VALUE_CLASS_VECTOR128
 }
 
 machine emit_reg_arg_pass(
     arg_classes: @[u8],
     arg_reg_counts: @[u32],
-    want_fp_or_vec: bool,
+    want_fp_or_vec: bool8,
     idx: u64,
     out_order: @mutable [u64],
     written: u64
@@ -78,8 +78,8 @@ machine emit_reg_arg_pass(
     terminates by arg_classes.length - idx {
     transition idx < arg_classes.length {
         true -> {
-            let has_regs: bool = arg_reg_counts[idx] != 0u32;
-            let matches_bank: bool = is_fp_or_vec_class(arg_classes[idx]) == want_fp_or_vec;
+            let has_regs: bool8 = arg_reg_counts[idx] != 0u32;
+            let matches_bank: bool8 = is_fp_or_vec_class(arg_classes[idx]) == want_fp_or_vec;
             match has_regs && matches_bank {
                 true -> {
                     match written < out_order.length {
@@ -120,25 +120,25 @@ public const MAX_ORIGIN_NODES: u64 = 64u64;
 public data OriginDepEdge [copy] {
     parent: u64;
     child: u64;
-    is_scalar_width_edge: bool;
+    is_scalar_width_edge: bool8;
 }
 
 public data OriginWorkspace {
-    reached: [bool; 64];
-    seen: [bool; 64];
+    reached: [bool8; 64];
+    seen: [bool8; 64];
     stack: [u64; 64];
     out_widths: [u32; 64];
     out_sources: [u64; 64];
 }
 
 public data ScalarOriginsResult [copy] {
-    unknown: bool;
+    unknown: bool8;
     width_count: u64;
     source_count: u64;
 }
 
 machine clear_bool_buf(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     count: u64,
     idx: u64
 ) -> u64
@@ -156,7 +156,7 @@ machine clear_bool_buf(
 machine seed_origins_loop(
     origins: @[u64],
     node_count: u64,
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     idx: u64
 ) -> u64
     requires node_count <= reached.length && idx <= origins.length
@@ -179,10 +179,10 @@ machine seed_origins_loop(
 machine propagate_edges_pass(
     edges: @[OriginDepEdge],
     node_count: u64,
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     idx: u64,
-    changed: bool
-) -> bool
+    changed: bool8
+) -> bool8
     requires node_count <= reached.length && idx <= edges.length
     terminates by edges.length - idx {
     transition idx < edges.length {
@@ -208,14 +208,14 @@ machine propagate_edges_pass(
 machine fixpoint_origin_loop(
     edges: @[OriginDepEdge],
     node_count: u64,
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     budget: u64
 ) -> u64
     requires node_count <= reached.length
     terminates by budget {
     transition budget > 0u64 {
         true -> {
-            let changed: bool = propagate_edges_pass(edges, node_count, reached, 0u64, false);
+            let changed: bool8 = propagate_edges_pass(edges, node_count, reached, 0u64, false);
             match changed {
                 true -> fixpoint_origin_loop(edges, node_count, reached, budget - 1u64),
                 _ -> 0u64
@@ -226,10 +226,10 @@ machine fixpoint_origin_loop(
 }
 
 machine all_reached_loop(
-    reached: @[bool],
+    reached: @[bool8],
     node_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires node_count <= reached.length && idx <= node_count
     terminates by node_count - idx {
     transition idx < node_count {
@@ -249,8 +249,8 @@ public machine validate_origin_inventory_with_scratch(
     node_count: u64,
     origins: @[u64],
     edges: @[OriginDepEdge],
-    reached: @mutable [bool]
-) -> bool {
+    reached: @mutable [bool8]
+) -> bool8 {
     match node_count <= reached.length {
         false -> false,
         true ->
@@ -277,7 +277,7 @@ public machine validate_origin_inventory(
     origins: @[u64],
     edges: @[OriginDepEdge],
     ws: @mutable OriginWorkspace
-) -> bool {
+) -> bool8 {
     validate_origin_inventory_with_scratch(node_count, origins, edges, @mutable ws.reached[..])
 }
 
@@ -285,7 +285,7 @@ machine push_non_width_children_loop(
     edges: @[OriginDepEdge],
     parent: u64,
     node_count: u64,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     queue: @mutable [u64],
     q_tail: u64,
     idx: u64
@@ -312,11 +312,11 @@ machine push_non_width_children_loop(
 machine collect_origins_bfs_loop(
     node_count: u64,
     edges: @[OriginDepEdge],
-    has_width: @[bool],
+    has_width: @[bool8],
     widths: @[u32],
-    is_unknown: @[bool],
-    is_storage_origin: @[bool],
-    seen: @mutable [bool],
+    is_unknown: @[bool8],
+    is_storage_origin: @[bool8],
+    seen: @mutable [bool8],
     stack: @mutable [u64],
     out_widths: @mutable [u32],
     out_sources: @mutable [u64],
@@ -412,11 +412,11 @@ machine collect_origins_bfs_loop(
 public machine collect_scalar_storage_origins_with_scratch(
     node_count: u64,
     edges: @[OriginDepEdge],
-    has_width: @[bool],
+    has_width: @[bool8],
     widths: @[u32],
-    is_unknown: @[bool],
-    is_storage_origin: @[bool],
-    seen: @mutable [bool],
+    is_unknown: @[bool8],
+    is_storage_origin: @[bool8],
+    seen: @mutable [bool8],
     stack: @mutable [u64],
     out_widths: @mutable [u32],
     out_sources: @mutable [u64]
@@ -457,10 +457,10 @@ public machine collect_scalar_storage_origins_with_scratch(
 public machine collect_scalar_storage_origins(
     node_count: u64,
     edges: @[OriginDepEdge],
-    has_width: @[bool],
+    has_width: @[bool8],
     widths: @[u32],
-    is_unknown: @[bool],
-    is_storage_origin: @[bool],
+    is_unknown: @[bool8],
+    is_storage_origin: @[bool8],
     ws: @mutable OriginWorkspace
 ) -> ScalarOriginsResult
     requires has_width.length == node_count && widths.length == node_count && is_unknown.length == node_count && is_storage_origin.length == node_count {

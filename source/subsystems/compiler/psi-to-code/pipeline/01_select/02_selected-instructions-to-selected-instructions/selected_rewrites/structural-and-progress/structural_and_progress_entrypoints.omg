@@ -13,10 +13,10 @@ public machine sp_calls_stay_within_reach(
     targets: @[u32],
     start_fn: u32,
     after_calls: @[u32],
-    reached: @mutable [bool],
-    expanded: @mutable [bool],
+    reached: @mutable [bool8],
+    expanded: @mutable [bool8],
     pending: @mutable [u32]
-) -> bool {
+) -> bool8 {
     |sv|::calls_stay_within_reach(target_starts, target_lens, targets, start_fn, after_calls, reached, expanded, pending)
 }
 
@@ -25,8 +25,8 @@ public machine sp_calls_and_entry_unchanged(
     after_entry: u32,
     before_calls: @[u32],
     after_calls: @[u32],
-    used: @mutable [bool]
-) -> bool {
+    used: @mutable [bool8]
+) -> bool8 {
     |sv|::calls_and_entry_unchanged(before_entry, after_entry, before_calls, after_calls, used)
 }
 
@@ -45,7 +45,7 @@ public machine sp_function_progress_contribution(
 public machine sp_policy_contains(
     policy: u16,
     mask: u16
-) -> bool {
+) -> bool8 {
     |pad|::policy_contains(policy, mask)
 }
 
@@ -74,7 +74,7 @@ public machine sp_build_custody_summary(
     iteration_bound: u64,
     removal_count: u64,
     initial_vregs: u64,
-    has_final_step: bool,
+    has_final_step: bool8,
     final_step_vregs: u64,
     attempt_candidates: u64,
     attempt_declined: u64

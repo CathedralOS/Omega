@@ -77,7 +77,7 @@ machine all_same_req(
     req_id: u64,
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start <= end && end <= candidates.length
     terminates by end - start {
     transition start < end {
@@ -94,7 +94,7 @@ machine has_selected_for_req(
     selected: @[SelectedAdapterRow],
     req_id: u64,
     i: u64
-) -> bool
+) -> bool8
     requires i <= selected.length
     terminates by selected.length - i {
     transition i < selected.length {
@@ -111,7 +111,7 @@ machine candidate_matches_selected(
     cand: CandidateRow,
     selected: @[SelectedAdapterRow],
     i: u64
-) -> bool
+) -> bool8
     requires i <= selected.length
     terminates by selected.length - i {
     transition i < selected.length {
@@ -134,7 +134,7 @@ data MatchSummary [copy] {
 machine selected_row_lt(
     a: SelectedAdapterRow,
     b: SelectedAdapterRow
-) -> bool {
+) -> bool8 {
     a.req_id < b.req_id || (a.req_id == b.req_id && (a.decl_id < b.decl_id || (a.decl_id == b.decl_id && (a.provider_id < b.provider_id || (a.provider_id == b.provider_id
         && a.machine_id < b.machine_id)))))
 }
@@ -142,14 +142,14 @@ machine selected_row_lt(
 machine selected_row_le(
     a: SelectedAdapterRow,
     b: SelectedAdapterRow
-) -> bool {
+) -> bool8 {
     !selected_row_lt(b, a)
 }
 
 machine selected_is_nondecreasing(
     selected: @[SelectedAdapterRow],
     i: u64
-) -> bool
+) -> bool8
     requires i >= 1u64 && i <= selected.length
     terminates by selected.length - i {
     transition i < selected.length {
@@ -165,7 +165,7 @@ machine selected_is_nondecreasing(
 machine boundaries_are_nondecreasing(
     candidates: @[CandidateRow],
     i: u64
-) -> bool
+) -> bool8
     requires i >= 1u64 && i <= candidates.length
     terminates by candidates.length - i {
     transition i < candidates.length {
@@ -183,7 +183,7 @@ machine binary_search_selected_req(
     req_id: u64,
     lo: u64,
     len: u64
-) -> bool
+) -> bool8
     requires lo <= selected.length && len <= selected.length - lo
     terminates by len {
     transition len > 0u64 {
@@ -213,7 +213,7 @@ machine binary_search_selected_exact(
     cand: CandidateRow,
     lo: u64,
     len: u64
-) -> bool
+) -> bool8
     requires lo <= selected.length && len <= selected.length - lo
     terminates by len {
     transition len > 0u64 {
@@ -247,7 +247,7 @@ machine binary_search_selected_exact(
 machine count_group_matches(
     candidates: @[CandidateRow],
     selected: @[SelectedAdapterRow],
-    selected_sorted: bool,
+    selected_sorted: bool8,
     i: u64,
     end: u64,
     count: u64,
@@ -259,7 +259,7 @@ machine count_group_matches(
     transition i < end {
         false -> MatchSummary { match_count: count, machine_id: matched_machine },
         _ -> {
-            let matched: bool = match selected_sorted {
+            let matched: bool8 = match selected_sorted {
                 true -> binary_search_selected_exact(selected, candidates[i], 0u64, selected.length),
                 false -> candidate_matches_selected(candidates[i], selected, 0u64)
             };
@@ -279,7 +279,7 @@ machine has_boundary_from(
     candidates: @[CandidateRow],
     boundary: u64,
     i: u64
-) -> bool
+) -> bool8
     requires i <= candidates.length
     terminates by candidates.length - i {
     transition i < candidates.length {
@@ -295,8 +295,8 @@ machine has_boundary_from(
 machine select_candidates_loop(
     candidates: @[CandidateRow],
     selected: @[SelectedAdapterRow],
-    boundaries_sorted: bool,
-    selected_sorted: bool,
+    boundaries_sorted: bool8,
+    selected_sorted: bool8,
     out_machines: @mutable [u64],
     i: u64,
     out_len: u64
@@ -312,14 +312,14 @@ machine select_candidates_loop(
             match end > i && end <= candidates.length && candidates.length - end < candidates.length - i {
                 false -> SelectResult { code: INST_INVALID_CATALOG, count: 0u64 },
                 _ -> {
-                    let duplicate_later_group: bool = match boundaries_sorted {
+                    let duplicate_later_group: bool8 = match boundaries_sorted {
                         true -> false,
                         false -> has_boundary_from(candidates, boundary, end)
                     };
                     match req_id == 0u64 || !all_same_req(candidates, req_id, i, end) || duplicate_later_group {
                         true -> SelectResult { code: INST_INVALID_CATALOG, count: 0u64 },
                         _ -> {
-                            let req_selected: bool = match selected_sorted {
+                            let req_selected: bool8 = match selected_sorted {
                                 true -> binary_search_selected_req(selected, req_id, 0u64, selected.length),
                                 false -> has_selected_for_req(selected, req_id, 0u64)
                             };
@@ -367,11 +367,11 @@ public machine select_provider_candidates(
     selected: @[SelectedAdapterRow],
     out_machines: @mutable [u64]
 ) -> SelectResult {
-    let boundaries_sorted: bool = match candidates.length <= 1u64 {
+    let boundaries_sorted: bool8 = match candidates.length <= 1u64 {
         true -> true,
         false -> boundaries_are_nondecreasing(candidates, 1u64)
     };
-    let selected_sorted: bool = match selected.length <= 1u64 {
+    let selected_sorted: bool8 = match selected.length <= 1u64 {
         true -> true,
         false -> selected_is_nondecreasing(selected, 1u64)
     };
@@ -382,7 +382,7 @@ machine has_supplied_req_from(
     supplied: @[SuppliedImportRow],
     i: u64,
     req_id: u64
-) -> bool
+) -> bool8
     requires i <= supplied.length
     terminates by supplied.length - i {
     transition i < supplied.length {
@@ -416,7 +416,7 @@ machine find_exact_plan(
 machine has_dup_exact_plan(
     exact_plans: @[ExactPlanRow],
     i: u64
-) -> bool
+) -> bool8
     requires i <= exact_plans.length
     terminates by exact_plans.length - i {
     transition i < exact_plans.length {
@@ -483,18 +483,18 @@ public const BIND_INST_ADMIT_ERR_CALL_VALIDATION: u8 = 7u8;
 
 public data BindingInstallationAdmissionRequest [copy] {
     policy_mech_kind: u64;
-    impl_contract_nonzero: bool;
-    has_checked_arg_contract: bool;
-    checked_arg_contract_nonzero: bool;
-    is_linux_target: bool;
+    impl_contract_nonzero: bool8;
+    has_checked_arg_contract: bool8;
+    checked_arg_contract_nonzero: bool8;
+    is_linux_target: bool8;
     disposition_classes: u64;
     authored_same_stack_bytes: u64;
     abi_id: u64;
     abi_requirement_id: u64;
     source_binding_kind: u64;
-    in_selected_plans: bool;
-    in_compiler_builtins: bool;
-    in_execution_scope: bool;
+    in_selected_plans: bool8;
+    in_compiler_builtins: bool8;
+    in_execution_scope: bool8;
 }
 
 public data BindingInstallationAdmissionVerdict [copy] {

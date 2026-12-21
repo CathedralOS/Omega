@@ -71,7 +71,7 @@ public data FixedActivationAction [copy] {
     kind: u8;
     storage: u8;
     worker: u64;
-    progress_or_mut: bool;
+    progress_or_mut: bool8;
     mode: u8;
     anchor: FixedField;
     payload_type: u32;
@@ -95,8 +95,8 @@ public data FrameShapeArg [copy] {
 }
 
 public data FixedCallFrameSummary [copy] {
-    valid: bool;
-    has_lr_slot: bool;
+    valid: bool8;
+    has_lr_slot: bool8;
     lr_slot: u32;
     output_pointer: u32;
     input_pointer: u32;
@@ -109,13 +109,13 @@ public data FixedCallFrameSummary [copy] {
 }
 
 public data EncodeResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
 public machine action_prepares_split(
     action: FixedActivationAction
-) -> bool {
+) -> bool8 {
     action.kind == ACTION_PREPARE && action.storage == STORAGE_SPLIT
 }
 
@@ -334,7 +334,7 @@ public machine encode_activation_call(
     pos: u64
 ) -> EncodeResult
     requires pos <= out.length {
-    let profile_ok: bool = call.profile >= |tp|::PROFILE_LINUX_ARM64 && call.profile <= |tp|::PROFILE_LINUX_RISCV64;
+    let profile_ok: bool8 = call.profile >= |tp|::PROFILE_LINUX_ARM64 && call.profile <= |tp|::PROFILE_LINUX_RISCV64;
     transition !profile_ok || call.action.kind > ACTION_STEP_SPLIT {
         true -> EncodeResult { ok: false, len: pos },
         _ -> {
@@ -417,7 +417,7 @@ public machine encode_activation_call(
         a: FixedActivationAction,
         out: @mutable [u8],
         pos: u64,
-        has_rejected: bool
+        has_rejected: bool8
     ) -> EncodeResult
         requires pos <= out.length {
         let pb: u8 = match a.progress_or_mut {
@@ -658,7 +658,7 @@ machine invalid_frame(
 }
 
 data CursorStep [copy] {
-    ok: bool;
+    ok: bool8;
     start: u32;
     width: u32;
     next_cursor: u32;
@@ -711,13 +711,13 @@ public machine plan_fixed_call_frame(
     policy: u8,
     stack_alignment: u32,
     shadow_bytes: u32,
-    is_call_return: bool,
-    has_callbacks: bool,
+    is_call_return: bool8,
+    has_callbacks: bool8,
     params: @[FrameShapeArg],
-    has_result: bool,
+    has_result: bool8,
     result_shape: FrameShapeArg
 ) -> FixedCallFrameSummary {
-    let arch_policy_ok: bool = (arch == |tp|::ARCH_X86_64 && (policy == CALL_POLICY_SYSV || policy == CALL_POLICY_MICROSOFT_X64)) || (arch == |tp|::ARCH_AARCH64
+    let arch_policy_ok: bool8 = (arch == |tp|::ARCH_X86_64 && (policy == CALL_POLICY_SYSV || policy == CALL_POLICY_MICROSOFT_X64)) || (arch == |tp|::ARCH_AARCH64
         && policy == CALL_POLICY_AAPCS64) || ((arch == |tp|::ARCH_WASM32 || arch == |tp|::ARCH_WASM64) && policy == CALL_POLICY_WASM);
     let expected_shadow: u32 = match policy == CALL_POLICY_MICROSOFT_X64 {
         true -> 32u32,
@@ -726,7 +726,7 @@ public machine plan_fixed_call_frame(
     transition !arch_policy_ok || stack_alignment != 16u32 || shadow_bytes != expected_shadow || !is_call_return || has_callbacks {
         true -> invalid_frame(),
         _ -> {
-            let has_lr: bool = arch == |tp|::ARCH_AARCH64;
+            let has_lr: bool8 = arch == |tp|::ARCH_AARCH64;
             let base: u32 = match arch == |tp|::ARCH_X86_64 {
                 true -> shadow_bytes,
                 _ -> 0u32
@@ -796,7 +796,7 @@ public machine plan_fixed_call_frame(
 
     machine finalize(
         arch: u8,
-        has_lr: bool,
+        has_lr: bool8,
         out_ptr: u32,
         in_ptr: u32,
         back: u32,

@@ -25,7 +25,7 @@ public data AffinityEdge [copy] {
 }
 
 public data ViewScore [copy] {
-    found: bool;
+    found: bool8;
     view: u16;
     guaranteed: u64;
     votes: u64;
@@ -72,7 +72,7 @@ public machine lowest_view(
     match bits == 0u64 {
         true -> 64u16,
         false -> {
-            let z32: bool = (bits & 0xffffffffu64) == 0u64;
+            let z32: bool8 = (bits & 0xffffffffu64) == 0u64;
             let m1: u64 = match z32 {
                 true -> bits >> 32u64,
                 false -> bits
@@ -81,7 +81,7 @@ public machine lowest_view(
                 true -> 32u16,
                 false -> 0u16
             };
-            let z16: bool = (m1 & 0xffffu64) == 0u64;
+            let z16: bool8 = (m1 & 0xffffu64) == 0u64;
             let m2: u64 = match z16 {
                 true -> m1 >> 16u64,
                 false -> m1
@@ -90,7 +90,7 @@ public machine lowest_view(
                 true -> b1 + 16u16,
                 false -> b1
             };
-            let z8: bool = (m2 & 0xffu64) == 0u64;
+            let z8: bool8 = (m2 & 0xffu64) == 0u64;
             let m3: u64 = match z8 {
                 true -> m2 >> 8u64,
                 false -> m2
@@ -99,7 +99,7 @@ public machine lowest_view(
                 true -> b2 + 8u16,
                 false -> b2
             };
-            let z4: bool = (m3 & 0xfu64) == 0u64;
+            let z4: bool8 = (m3 & 0xfu64) == 0u64;
             let m4: u64 = match z4 {
                 true -> m3 >> 4u64,
                 false -> m3
@@ -108,7 +108,7 @@ public machine lowest_view(
                 true -> b3 + 4u16,
                 false -> b3
             };
-            let z2: bool = (m4 & 0x3u64) == 0u64;
+            let z2: bool8 = (m4 & 0x3u64) == 0u64;
             let m5: u64 = match z2 {
                 true -> m4 >> 2u64,
                 false -> m4
@@ -129,7 +129,7 @@ public machine domains_conflict(
     domain_conflict_masks: @[u64],
     left: u32,
     right: u32
-) -> bool {
+) -> bool8 {
     let l: u64 = left as u64;
     let r: u64 = right as u64;
     match l < domain_conflict_masks.length && r < 64u64 {
@@ -148,7 +148,7 @@ machine apply_conflict_edges_loop(
     home: u16,
     domain_count: u64,
     retained_masks: @mutable [u64],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     forced_domains: @mutable [u32],
     forced_views: @mutable [u16],
     forced_len: u64
@@ -164,9 +164,9 @@ machine apply_conflict_edges_loop(
         false -> forced_len,
         true -> {
             let e: ConflictEntry = conflicts[idx];
-            let match_left: bool = e.left_domain == member && e.left_view == home;
-            let match_right: bool = e.right_domain == member && e.right_view == home;
-            let has_hit: bool = match_left || match_right;
+            let match_left: bool8 = e.left_domain == member && e.left_view == home;
+            let match_right: bool8 = e.right_domain == member && e.right_view == home;
+            let has_hit: bool8 = match_left || match_right;
             match !has_hit {
                 true ->
                     apply_conflict_edges_loop(
@@ -288,12 +288,12 @@ machine propagate_forced_loop(
     conflict_count: u64,
     domain_count: u64,
     retained_masks: @mutable [u64],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     forced_domains: @mutable [u32],
     forced_views: @mutable [u16],
     cursor: u64,
     forced_len: u64
-) -> bool
+) -> bool8
     requires conflict_count <= conflicts.length
         && domain_count <= retained_masks.length
         && domain_count <= queued.length
@@ -348,11 +348,11 @@ public machine propagate_forced(
     conflict_count: u64,
     domain_count: u64,
     retained_masks: @mutable [u64],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     forced_domains: @mutable [u32],
     forced_views: @mutable [u16],
     initial_forced_len: u64
-) -> bool
+) -> bool8
     requires conflict_count <= conflicts.length
         && domain_count <= retained_masks.length
         && domain_count <= queued.length
@@ -372,7 +372,7 @@ machine clique_all_conflict_loop(
     clique_len: u64,
     neighbor: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires clique_len <= clique.length && idx <= clique_len
     terminates by clique_len - idx {
     transition (idx < clique_len) {
@@ -396,14 +396,14 @@ machine clique_inner_loop(
     neighbor: u64,
     clique: @mutable [u32],
     clique_len: u64
-) -> bool
+) -> bool8
     requires domain_count <= retained_masks.length && neighbor <= domain_count && clique_len <= clique.length
     terminates by domain_count - neighbor {
     transition (neighbor < domain_count) {
         false -> false,
         true -> {
             let keeps: u64 = retained_masks[neighbor];
-            let is_subset: bool = keeps != 0u64 && (keeps & (~pool_mask)) == 0u64;
+            let is_subset: bool8 = keeps != 0u64 && (keeps & (~pool_mask)) == 0u64;
             match neighbor == base || !is_subset || neighbor > 4294967295u64 {
                 true -> clique_inner_loop(retained_masks, domain_count, domain_conflict_masks, base, pool_mask, pool_size, neighbor + 1u64, clique, clique_len),
                 false -> {
@@ -458,7 +458,7 @@ machine clique_outer_loop(
     domain_conflict_masks: @[u64],
     base: u64,
     clique_scratch: @mutable [u32]
-) -> bool
+) -> bool8
     requires domain_count <= retained_masks.length && base <= domain_count && clique_scratch.length > 0u64
     terminates by domain_count - base {
     transition (base < domain_count) {
@@ -485,7 +485,7 @@ public machine clique_bound_violated(
     domain_count: u64,
     domain_conflict_masks: @[u64],
     clique_scratch: @mutable [u32]
-) -> bool
+) -> bool8
     requires domain_count <= retained_masks.length && clique_scratch.length > 0u64 {
     clique_outer_loop(retained_masks, domain_count, domain_conflict_masks, 0u64, clique_scratch)
 }
@@ -497,7 +497,7 @@ machine count_guaranteed_loop(
     idx: u64,
     domain: u32,
     view: u16,
-    assigned_flags: @[bool],
+    assigned_flags: @[bool8],
     assigned_views: @[u16],
     acc: u64
 ) -> u64
@@ -507,7 +507,7 @@ machine count_guaranteed_loop(
         false -> acc,
         true -> {
             let e: AffinityEdge = edges[idx];
-            let is_incident: bool = e.lower == domain || e.upper == domain;
+            let is_incident: bool8 = e.lower == domain || e.upper == domain;
             match !is_incident {
                 true -> count_guaranteed_loop(edges, edge_count, idx + 1u64, domain, view, assigned_flags, assigned_views, acc),
                 false -> {
@@ -534,7 +534,7 @@ machine count_stolen_loop(
     view: u16,
     domain_conflict_masks: @[u64],
     viable_masks: @[u64],
-    assigned_flags: @[bool],
+    assigned_flags: @[bool8],
     assigned_views: @[u16],
     acc: u64
 ) -> u64
@@ -549,13 +549,13 @@ machine count_stolen_loop(
             let vbit: u64 = bit_u64(view);
             // Count if one endpoint is an unassigned conflicting neighbor with `view` viable
             // and the other endpoint is already assigned to `view`.
-            let lo_stolen: bool = lo < assigned_flags.length && hi < assigned_flags.length && lo < viable_masks.length && hi < assigned_views.length
+            let lo_stolen: bool8 = lo < assigned_flags.length && hi < assigned_flags.length && lo < viable_masks.length && hi < assigned_views.length
                 && e.lower != domain && !assigned_flags[lo] && assigned_flags[hi] && assigned_views[hi] == view && domains_conflict(
                 domain_conflict_masks,
                 e.lower,
                 domain
             ) && (viable_masks[lo] & vbit) != 0u64;
-            let hi_stolen: bool = lo < assigned_flags.length && hi < assigned_flags.length && hi < viable_masks.length && lo < assigned_views.length
+            let hi_stolen: bool8 = lo < assigned_flags.length && hi < assigned_flags.length && hi < viable_masks.length && lo < assigned_views.length
                 && e.upper != domain && !assigned_flags[hi] && assigned_flags[lo] && assigned_views[lo] == view && domains_conflict(
                 domain_conflict_masks,
                 e.upper,
@@ -597,7 +597,7 @@ machine pick_best_view_loop(
     edge_count: u64,
     domain_conflict_masks: @[u64],
     viable_masks: @[u64],
-    assigned_flags: @[bool],
+    assigned_flags: @[bool8],
     assigned_views: @[u16],
     best: ViewScore
 ) -> ViewScore
@@ -634,7 +634,7 @@ machine pick_best_view_loop(
                         assigned_views,
                         0u64
                     );
-                    let wins: bool = !best.found || g > best.guaranteed || (g == best.guaranteed && s < best.stolen);
+                    let wins: bool8 = !best.found || g > best.guaranteed || (g == best.guaranteed && s < best.stolen);
                     let next_best: ViewScore = match wins {
                         true -> ViewScore { found: true, view: v, guaranteed: g, votes: 0u64, stolen: s },
                         false -> best
@@ -664,7 +664,7 @@ public machine pick_preferred_view(
     edge_count: u64,
     domain_conflict_masks: @[u64],
     viable_masks: @[u64],
-    assigned_flags: @[bool],
+    assigned_flags: @[bool8],
     assigned_views: @[u16]
 ) -> ViewScore
     requires edge_count <= edges.length {
@@ -965,14 +965,14 @@ public data BlockClosingEntry [copy] {
 }
 
 public data BlockClosingLookup [copy] {
-    found: bool;
+    found: bool8;
     domain_index: u64;
 }
 
 public data BlockClosingTable [copy] {
     entries: [BlockClosingEntry; 64];
     entry_count: u64;
-    use_slots: bool;
+    use_slots: bool8;
     slots: [u16; 128];
 }
 
@@ -1111,7 +1111,7 @@ machine block_closing_place_slot(
     entry_index: u64,
     slot_position: u64,
     probes_left: u64
-) -> bool
+) -> bool8
     requires entry_index < BLOCK_CLOSING_MAX_ENTRIES
     requires slot_position < BLOCK_CLOSING_SLOT_COUNT
     reaches none
@@ -1133,7 +1133,7 @@ machine block_closing_rehash_loop(
     table: @mutable BlockClosingTable,
     entry_index: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires limit <= BLOCK_CLOSING_MAX_ENTRIES
     requires entry_index <= limit
     reaches none
@@ -1155,7 +1155,7 @@ public machine block_closing_table_insert(
     table: @mutable BlockClosingTable,
     block_id: u32,
     domain_index: u64
-) -> bool
+) -> bool8
     reaches none {
     let existing_index: u64 = block_closing_find_entry(table, block_id);
     match existing_index != BLOCK_CLOSING_ABSENT && existing_index < table.entry_count && existing_index < BLOCK_CLOSING_MAX_ENTRIES {

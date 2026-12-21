@@ -5,11 +5,11 @@ use byte_concat_and_owner_inputs.omg as bc;
 use established_view_input.omg as ev;
 
 public machine byte_concat_validate_concatenation_capacity(
-    has_scalar_result: bool,
-    is_unrestricted: bool,
-    has_quals_or_claims: bool,
-    declares_result: bool,
-    is_bounded_owned: bool,
+    has_scalar_result: bool8,
+    is_unrestricted: bool8,
+    has_quals_or_claims: bool8,
+    declares_result: bool8,
+    is_bounded_owned: bool8,
     capacity: u64,
     result_place: u64,
     left: |bc|::ConcatOperandSpec,

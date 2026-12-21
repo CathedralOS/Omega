@@ -24,7 +24,7 @@ public machine run_alpha_binding_test<const Test: AlphaBindingTestFn>()
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {

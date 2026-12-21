@@ -24,25 +24,25 @@ public const WIT_KIND_RECORD: u8 = 14u8;
 
 machine is_ascii_digit(
     byte: u8
-) -> bool {
+) -> bool8 {
     byte >= 0x30u8 && byte <= 0x39u8
 }
 
 machine is_ascii_uppercase(
     byte: u8
-) -> bool {
+) -> bool8 {
     byte >= 0x41u8 && byte <= 0x5Au8
 }
 
 machine is_ascii_lowercase(
     byte: u8
-) -> bool {
+) -> bool8 {
     byte >= 0x61u8 && byte <= 0x7Au8
 }
 
 machine is_ascii_alphanumeric(
     byte: u8
-) -> bool {
+) -> bool8 {
     is_ascii_digit(byte) || is_ascii_uppercase(byte) || is_ascii_lowercase(byte)
 }
 
@@ -57,7 +57,7 @@ machine to_ascii_lowercase(
 
 machine is_kebab_separator(
     byte: u8
-) -> bool {
+) -> bool8 {
     // '_', '-', ':', '.'
     byte == 0x5Fu8 || byte == 0x2Du8 || byte == 0x3Au8 || byte == 0x2Eu8
 }
@@ -151,7 +151,7 @@ machine to_kebab_ident_loop(
     out_bytes: @mutable [u8],
     out_start: u64,
     out_cursor: u64,
-    prev_dash: bool
+    prev_dash: bool8
 ) -> |leb|::EncodeResult
     requires raw_index <= raw_bytes.length
     requires out_start <= out_cursor && out_cursor <= out_bytes.length
@@ -163,7 +163,7 @@ machine to_kebab_ident_loop(
             let byte: u8 = raw_bytes[raw_index];
             match is_ascii_alphanumeric(byte) {
                 true -> {
-                    let needs_hump_dash: bool = match is_ascii_uppercase(byte) && !prev_dash && out_cursor > out_start {
+                    let needs_hump_dash: bool8 = match is_ascii_uppercase(byte) && !prev_dash && out_cursor > out_start {
                         true -> is_ascii_lowercase(out_bytes[out_cursor - 1u64]),
                         _ -> false
                     };
@@ -263,8 +263,8 @@ public machine to_kebab_ident(
 public machine scalar_to_wit_kind(
     scalar_kind: u8,
     bit_width: u32,
-    is_signed: bool,
-    is_memory64: bool
+    is_signed: bool8,
+    is_memory64: bool8
 ) -> u8 {
     match scalar_kind == |mlay|::SCALAR_KIND_BOOL {
         true -> WIT_KIND_BOOL,

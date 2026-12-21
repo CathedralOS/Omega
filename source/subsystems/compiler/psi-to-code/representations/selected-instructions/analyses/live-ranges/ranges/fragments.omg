@@ -208,7 +208,7 @@ public data RegisterFragmentPair [copy] {
 }
 
 public data RegisterFragmentCsrOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     total_fragments: u64;
 }
 
@@ -262,7 +262,7 @@ public machine build_register_fragment_csr(
         true -> RegisterFragmentCsrOutcome { ok: false, total_fragments: 0u64 },
         false -> {
             zero_u32(offsets_out, 0u64, register_count + 1u64);
-            let ok_counts: bool = count_pass(register_count, pairs, pair_count, offsets_out, 0u64);
+            let ok_counts: bool8 = count_pass(register_count, pairs, pair_count, offsets_out, 0u64);
             transition !ok_counts {
                 true -> RegisterFragmentCsrOutcome { ok: false, total_fragments: 0u64 },
                 false -> {
@@ -300,7 +300,7 @@ public machine build_register_fragment_csr(
         pair_count: u64,
         offsets: @mutable [u32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires pair_count <= pairs.length && pair_count <= 4294967295u64
         requires register_count <= 4294967295u64 && register_count < offsets.length && i <= pair_count
         terminates by pair_count - i {

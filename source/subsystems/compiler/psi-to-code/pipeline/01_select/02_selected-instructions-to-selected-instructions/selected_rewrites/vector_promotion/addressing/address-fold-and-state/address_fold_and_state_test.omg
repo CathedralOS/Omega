@@ -10,7 +10,7 @@ public data TestBufs {
     pred_starts: [u32; 4];
     pred_lens: [u32; 4];
     preds: [u32; 4];
-    cone: [bool; 4];
+    cone: [bool8; 4];
     frontier: [u32; 4];
 }
 
@@ -30,7 +30,7 @@ public machine with_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -293,8 +293,8 @@ public machine test_condition_state_operands_cone_and_reaching(
     let succ_starts: [u32; 4] = [0u32, 2u32, 3u32, 4u32];
     let succ_lens: [u32; 4] = [2u32, 1u32, 1u32, 0u32];
     let succs: [u32; 4] = [1u32, 2u32, 3u32, 3u32];
-    let diamond_cone: [bool; 4] = [true, true, true, true];
-    let writes_b0: [bool; 4] = [true, false, false, false];
+    let diamond_cone: [bool8; 4] = [true, true, true, true];
+    let writes_b0: [bool8; 4] = [true, false, false, false];
     let write_pos_b0: [u32; 4] = [4u32, 0u32, 0u32, 0u32];
     mutable entry_events: [|cs|::LatticeEvent; 4];
     let unique_reach: |cs|::ReachingEventResult = |cs|::reaching_event_multi_block(
@@ -311,7 +311,7 @@ public machine test_condition_state_operands_cone_and_reaching(
     require_true(unique_reach.status == |cs|::CS_OK && unique_reach.block_index == 0u32 && unique_reach.position == 4u32);
 
     // Case B: B1 also writes flags at pos 1 while B2 passes through (0, 4) -> conflict at B3 -> CS_ERR_USE.
-    let writes_conflict: [bool; 4] = [true, true, false, false];
+    let writes_conflict: [bool8; 4] = [true, true, false, false];
     let write_pos_conflict: [u32; 4] = [4u32, 1u32, 0u32, 0u32];
     let conflict_reach: |cs|::ReachingEventResult = |cs|::reaching_event_multi_block(
         0u32,
@@ -327,7 +327,7 @@ public machine test_condition_state_operands_cone_and_reaching(
     require_true(conflict_reach.status == |cs|::CS_ERR_USE);
 
     // Case C: Only B1 writes flags; B2 carries Unknown from entry B0 -> B3 sees Unknown join (1, 1) -> CS_ERR_USE.
-    let writes_partial: [bool; 4] = [false, true, false, false];
+    let writes_partial: [bool8; 4] = [false, true, false, false];
     let partial_reach: |cs|::ReachingEventResult = |cs|::reaching_event_multi_block(
         0u32,
         3u32,
@@ -519,10 +519,10 @@ machine init_300_reaching_diamond(
     succ_starts: @mutable [u32],
     succ_lens: @mutable [u32],
     succs: @mutable [u32],
-    cone: @mutable [bool],
-    block_has_write: @mutable [bool],
+    cone: @mutable [bool8],
+    block_has_write: @mutable [bool8],
     block_write_pos: @mutable [u32],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     blk: u64
 )
     requires succ_starts.length == 300u64
@@ -594,12 +594,12 @@ public machine test_unbounded_condition_state_reaching_worklist(
     mutable succ_starts: [u32; 300];
     mutable succ_lens: [u32; 300];
     mutable succs: [u32; 300];
-    mutable cone: [bool; 300];
-    mutable block_has_write: [bool; 300];
+    mutable cone: [bool8; 300];
+    mutable block_has_write: [bool8; 300];
     mutable block_write_pos: [u32; 300];
     mutable entry_events: [|cs|::LatticeEvent; 300];
     mutable worklist: [u32; 300];
-    mutable in_worklist: [bool; 300];
+    mutable in_worklist: [bool8; 300];
     init_300_reaching_diamond(
         @mutable succ_starts[..],
         @mutable succ_lens[..],

@@ -41,14 +41,14 @@ public machine proj_none(
 
 public machine shared_view_declaration(
     decl: |sch|::StructuralTypeDesc
-) -> bool {
+) -> bool8 {
     |sch|::is_view_descriptor_shape(decl.shape_kind)
 }
 
 public machine projection_matches(
     a: StructuralStorageProjection,
     b: StructuralStorageProjection
-) -> bool {
+) -> bool8 {
     match a.kind != b.kind {
         true -> false,
         _ ->
@@ -68,7 +68,7 @@ machine resolve_step(
     decls: @[|sch|::StructuralTypeDesc],
     fields: @[|sch|::StructuralFieldDesc],
     cur: |sch|::StructuralTypeDesc,
-    has_payload: bool,
+    has_payload: bool8,
     payload_range: |sch|::PoolRange,
     seg: |sch|::PathSegment
 ) -> |sch|::OptTypeId {
@@ -89,7 +89,7 @@ machine resolve_step(
                 true -> payload_range,
                 _ -> cur.members_range
             };
-            let shape_ok: bool = has_payload || cur.shape_kind == |sch|::SHAPE_RECORD || cur.shape_kind == |sch|::SHAPE_MIXED;
+            let shape_ok: bool8 = has_payload || cur.shape_kind == |sch|::SHAPE_RECORD || cur.shape_kind == |sch|::SHAPE_MIXED;
             match shape_ok && fr.start <= fr.end && fr.end <= fields.length {
                 false -> |sch|::OptTypeId { found: false, type_id: 0u64 },
                 _ -> {
@@ -144,7 +144,7 @@ machine resolve_path_loop(
     fields: @[|sch|::StructuralFieldDesc],
     cases: @[|sch|::StructuralCaseDesc],
     cur_idx: u64,
-    has_payload: bool,
+    has_payload: bool8,
     payload_range: |sch|::PoolRange,
     path: @[|sch|::PathSegment],
     i: u64
@@ -162,7 +162,7 @@ machine resolve_path_loop(
             let cur: |sch|::StructuralTypeDesc = decls[cur_idx];
             match seg.kind == |sch|::SEG_FIXED_RANGE {
                 true -> {
-                    let next_is_rep_view: bool = (i + 1u64 < path.length) && path[i + 1u64].kind == |sch|::SEG_REPRESENTATION_VIEW;
+                    let next_is_rep_view: bool8 = (i + 1u64 < path.length) && path[i + 1u64].kind == |sch|::SEG_REPRESENTATION_VIEW;
                     match !has_payload && cur.shape_kind == |sch|::SHAPE_FIXED_ARRAY && seg.arg0 <= seg.arg1 && seg.arg1 <= cur.extent && next_is_rep_view {
                         true -> resolve_path_loop(decls, fields, cases, cur_idx, false, payload_range, path, i + 1u64),
                         _ -> |sch|::OptTypeId { found: false, type_id: 0u64 }
@@ -240,7 +240,7 @@ machine resolve_leaf_field(
                 true -> proj_none(),
                 _ -> {
                     let before_field_len: u64 = path.length - 1u64;
-                    let has_case: bool = before_field_len > 0u64 && path[before_field_len - 1u64].kind == |sch|::SEG_CASE;
+                    let has_case: bool8 = before_field_len > 0u64 && path[before_field_len - 1u64].kind == |sch|::SEG_CASE;
                     let container_len: u64 = match has_case {
                         true -> before_field_len - 1u64,
                         _ -> before_field_len

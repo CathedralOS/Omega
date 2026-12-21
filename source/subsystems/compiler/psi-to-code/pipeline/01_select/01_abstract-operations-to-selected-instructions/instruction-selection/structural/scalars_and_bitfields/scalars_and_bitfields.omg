@@ -32,7 +32,7 @@ public machine ssb_emit_constant(
 public machine ssb_is_f32x8_op(
     family: u8,
     op: u8
-) -> bool {
+) -> bool8 {
     |pf8|::is_f32x8_op(family, op)
 }
 
@@ -43,14 +43,14 @@ public machine ssb_is_int256_op(
     un_op: |pi256|::Int256UnOp,
     tern_op: |pi256|::Int256TernOp,
     float_un_op: |pi256|::Int256FloatUnOp
-) -> bool {
+) -> bool8 {
     |pi256|::is_int256_op(family, bin_op, un_op, tern_op, float_un_op)
 }
 
 // 5. packed_primitive_map_lowering.omg
 public machine ssb_is_f32x8_op_id(
     op_id: u64
-) -> bool {
+) -> bool8 {
     |ppm|::is_f32x8_op_id(op_id)
 }
 

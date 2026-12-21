@@ -60,15 +60,15 @@ public data CfgBlockSpan [copy] {
     predecessor_count: u32;
     successor_start: u32;
     successor_count: u32;
-    is_jump_terminator: bool;
-    terminator_accepts_merged_provenance: bool;
+    is_jump_terminator: bool8;
+    terminator_accepts_merged_provenance: bool8;
 }
 
 public data DominatorInterval [copy] {
     immediate_dominator: u64;
     tour_enter: u32;
     tour_exit: u32;
-    in_loop: bool;
+    in_loop: bool8;
 }
 
 public data NaturalLoopRange [copy] {
@@ -80,14 +80,14 @@ public data NaturalLoopRange [copy] {
 public data RegisterMetadata [copy] {
     register_class: u32;
     scalar_type_tag: u32;
-    is_float_or_wide_vector: bool;
-    is_ssa_value: bool;
+    is_float_or_wide_vector: bool8;
+    is_ssa_value: bool8;
     use_count: u32;
-    is_entry_fixed: bool;
-    is_edge_transported: bool;
-    has_tied_use: bool;
-    has_fixed_operand: bool;
-    is_block_parameter: bool;
+    is_entry_fixed: bool8;
+    is_edge_transported: bool8;
+    has_tied_use: bool8;
+    has_fixed_operand: bool8;
+    is_block_parameter: bool8;
     block_parameter_block: u32;
 }
 
@@ -96,24 +96,24 @@ public data InstructionMetadata [copy] {
     kind: u8;
     float_format_tag: u8;
     constant_bits: u64;
-    has_valid_constant_bits: bool;
+    has_valid_constant_bits: bool8;
     operand_count: u32;
     source_register: u32;
-    source_is_use: bool;
+    source_is_use: bool8;
     destination_register: u32;
-    has_single_unpinned_def: bool;
-    destination_is_def: bool;
-    has_clobbers: bool;
+    has_single_unpinned_def: bool8;
+    destination_is_def: bool8;
+    has_clobbers: bool8;
     clobber_count: u32;
-    has_implicit_defs: bool;
-    has_implicit_uses: bool;
-    has_memory_accesses: bool;
-    is_foreign_call_operation: bool;
-    has_provenance_edges: bool;
-    has_provenance_obligations: bool;
-    has_provenance_work: bool;
-    has_provenance_operations_or_values: bool;
-    has_pinned_or_tied_operand: bool;
+    has_implicit_defs: bool8;
+    has_implicit_uses: bool8;
+    has_memory_accesses: bool8;
+    is_foreign_call_operation: bool8;
+    has_provenance_edges: bool8;
+    has_provenance_obligations: bool8;
+    has_provenance_work: bool8;
+    has_provenance_operations_or_values: bool8;
+    has_pinned_or_tied_operand: bool8;
 }
 
 public data BlockInstructionSpan [copy] {
@@ -127,14 +127,14 @@ public data DeadMaterializeSummary [copy] {
 }
 
 public data LoopBarrierSummary [copy] {
-    loop_has_machine_call: bool;
-    loop_has_unsafe_barrier: bool;
-    hoisting_disallowed: bool;
+    loop_has_machine_call: bool8;
+    loop_has_unsafe_barrier: bool8;
+    hoisting_disallowed: bool8;
 }
 
 public data FloatConstantCandidate [copy] {
     block_index: u32;
-    has_materialize_pair: bool;
+    has_materialize_pair: bool8;
     materialize_position: u32;
     conversion_position: u32;
     format_tag: u8;
@@ -147,15 +147,15 @@ public data FloatConstantCandidate [copy] {
 
 public data OperandRef [copy] {
     virtual_register: u32;
-    is_use: bool;
-    is_def: bool;
-    is_pure_def: bool;
+    is_use: bool8;
+    is_def: bool8;
+    is_pure_def: bool8;
 }
 
 public data LivenessInstructionSpan [copy] {
     operand_start: u32;
     operand_count: u32;
-    is_machine_call: bool;
+    is_machine_call: bool8;
 }
 
 public data LivenessBlockSpan [copy] {
@@ -177,7 +177,7 @@ public data MultiWordLivenessPeaks [copy] {
 public data FloatHoistRewriteAction [copy] {
     action_kind: u8;
     block_index: u32;
-    has_materialize_pair: bool;
+    has_materialize_pair: bool8;
     materialize_position: u32;
     conversion_position: u32;
     destination_register: u32;
@@ -208,13 +208,13 @@ data PreheaderScanState [copy] {
 }
 
 data LocalMaterializeLookup [copy] {
-    found: bool;
+    found: bool8;
     materialize_position: u32;
     constant_bits: u64;
 }
 
 data LoopBodySeedState [copy] {
-    has_backedge: bool;
+    has_backedge: bool8;
     body_count: u64;
     worklist_tail: u64;
 }
@@ -233,7 +233,7 @@ data HoistedConstantKey [copy] {
 }
 
 data HoistedKeyLookup [copy] {
-    found: bool;
+    found: bool8;
     destination_register: u32;
 }
 
@@ -313,7 +313,7 @@ public machine popcount_u64(
         transition bit_index < 64u64 {
             false -> bit_count,
             true -> {
-                let low_bit_set: bool = (remaining_mask & 1u64) != 0u64;
+                let low_bit_set: bool8 = (remaining_mask & 1u64) != 0u64;
                 let next_count: u64 = match low_bit_set {
                     true -> bit_count + 1u64,
                     false -> bit_count
@@ -393,9 +393,9 @@ machine fill_u64_prefix(
 }
 
 machine fill_bool_prefix(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     limit: u64,
-    fill_value: bool,
+    fill_value: bool8,
     element_index: u64
 )
     requires limit <= flags.length && element_index <= limit
@@ -458,10 +458,10 @@ public machine init_fp_register_slots(
 public machine should_run_float_constant_hoist(
     block_count: u64,
     virtual_register_count: u64,
-    has_any_float_constant: bool,
-    has_any_loop: bool,
-    has_entry_block: bool
-) -> bool {
+    has_any_float_constant: bool8,
+    has_any_loop: bool8,
+    has_entry_block: bool8
+) -> bool8 {
     block_count >= 2u64 && virtual_register_count > 0u64 && has_any_float_constant && has_any_loop && has_entry_block
 }
 
@@ -470,7 +470,7 @@ public machine dominates_block(
     dominators: @[DominatorInterval],
     ancestor_block: u64,
     target_block: u64
-) -> bool {
+) -> bool8 {
     match ancestor_block < dominators.length && target_block < dominators.length {
         false -> false,
         true -> {
@@ -486,7 +486,7 @@ public machine same_register_class_and_type(
     registers: @[RegisterMetadata],
     left_register: u32,
     right_register: u32
-) -> bool {
+) -> bool8 {
     let left_index: u64 = left_register as u64;
     let right_index: u64 = right_register as u64;
     match left_index < registers.length && right_index < registers.length {
@@ -504,7 +504,7 @@ public machine is_fp_or_wide_vector_register(
     registers: @[RegisterMetadata],
     virtual_register: u32,
     candidate_fp_class: u32
-) -> bool {
+) -> bool8 {
     let register_index: u64 = virtual_register as u64;
     match register_index < registers.length {
         false -> false,
@@ -522,7 +522,7 @@ public machine is_fp_or_wide_vector_register(
 machine has_any_materialize_i64(
     instructions: @[InstructionMetadata],
     instruction_index: u64
-) -> bool
+) -> bool8
     requires instruction_index <= instructions.length
     terminates by instructions.length - instruction_index {
     transition instruction_index < instructions.length {
@@ -539,7 +539,7 @@ machine has_any_materialize_i64(
 
 machine instruction_has_mergeable_provenance(
     instruction: InstructionMetadata
-) -> bool {
+) -> bool8 {
     instruction.has_provenance_work || instruction.has_provenance_obligations || instruction.has_provenance_operations_or_values
 }
 
@@ -547,10 +547,10 @@ machine instruction_has_mergeable_provenance(
 public machine is_dead_pure_materialize_i64(
     instruction: InstructionMetadata,
     registers: @[RegisterMetadata],
-    terminator_accepts_provenance: bool
-) -> bool {
-    let provenance_ok: bool = terminator_accepts_provenance || (!instruction.has_provenance_work && !instruction.has_provenance_obligations);
-    let instruction_pure: bool = instruction.kind == INST_MATERIALIZE_I64 && !instruction.has_clobbers && !instruction.has_implicit_defs && !instruction.has_implicit_uses
+    terminator_accepts_provenance: bool8
+) -> bool8 {
+    let provenance_ok: bool8 = terminator_accepts_provenance || (!instruction.has_provenance_work && !instruction.has_provenance_obligations);
+    let instruction_pure: bool8 = instruction.kind == INST_MATERIALIZE_I64 && !instruction.has_clobbers && !instruction.has_implicit_defs && !instruction.has_implicit_uses
         && !instruction.has_memory_accesses && !instruction.is_foreign_call_operation && !instruction.has_provenance_edges && provenance_ok && instruction.has_single_unpinned_def;
     match instruction_pure {
         false -> false,
@@ -573,8 +573,8 @@ public machine plan_dead_pure_materialization_deletions(
     block_instruction_spans: @[BlockInstructionSpan],
     instructions: @[InstructionMetadata],
     registers: @[RegisterMetadata],
-    deleted_flags_out: @mutable [bool],
-    merged_terminator_provenance_out: @mutable [bool]
+    deleted_flags_out: @mutable [bool8],
+    merged_terminator_provenance_out: @mutable [bool8]
 ) -> DeadMaterializeSummary
     requires
     blocks.length == block_instruction_spans.length
@@ -603,11 +603,11 @@ public machine plan_dead_pure_materialization_deletions(
         instructions: @[InstructionMetadata],
         registers: @[RegisterMetadata],
         block_index: u64,
-        terminator_accepts_provenance: bool,
+        terminator_accepts_provenance: bool8,
         instruction_index: u64,
         instruction_end: u64,
-        deleted_flags_out: @mutable [bool],
-        merged_terminator_provenance_out: @mutable [bool],
+        deleted_flags_out: @mutable [bool8],
+        merged_terminator_provenance_out: @mutable [bool8],
         summary: DeadMaterializeSummary
     ) -> DeadMaterializeSummary
         requires block_index < merged_terminator_provenance_out.length
@@ -617,7 +617,7 @@ public machine plan_dead_pure_materialization_deletions(
             false -> summary,
             true -> {
                 let instruction: InstructionMetadata = instructions[instruction_index];
-                let should_delete: bool = is_dead_pure_materialize_i64(instruction, registers, terminator_accepts_provenance);
+                let should_delete: bool8 = is_dead_pure_materialize_i64(instruction, registers, terminator_accepts_provenance);
                 match should_delete {
                     false ->
                         scan_block_instructions(
@@ -639,7 +639,7 @@ public machine plan_dead_pure_materialization_deletions(
                             },
                             false -> {}
                         };
-                        let should_merge_prov: bool = terminator_accepts_provenance && instruction_has_mergeable_provenance(instruction);
+                        let should_merge_prov: bool8 = terminator_accepts_provenance && instruction_has_mergeable_provenance(instruction);
                         match should_merge_prov {
                             true -> {
                                 merged_terminator_provenance_out[block_index] = true;
@@ -677,8 +677,8 @@ public machine plan_dead_pure_materialization_deletions(
         block_instruction_spans: @[BlockInstructionSpan],
         instructions: @[InstructionMetadata],
         registers: @[RegisterMetadata],
-        deleted_flags_out: @mutable [bool],
-        merged_terminator_provenance_out: @mutable [bool],
+        deleted_flags_out: @mutable [bool8],
+        merged_terminator_provenance_out: @mutable [bool8],
         block_index: u64,
         summary: DeadMaterializeSummary
     ) -> DeadMaterializeSummary
@@ -833,7 +833,7 @@ machine sort_u64_range_heapsort(
 machine loop_range_is_inner_first(
     left: NaturalLoopRange,
     right: NaturalLoopRange
-) -> bool {
+) -> bool8 {
     match left.body_count != right.body_count {
         true -> left.body_count < right.body_count,
         false -> left.header_block < right.header_block
@@ -932,8 +932,8 @@ public machine collect_natural_loops(
     blocks: @[CfgBlockSpan],
     predecessor_pool: @[u64],
     dominators: @[DominatorInterval],
-    block_has_float_constant: @[bool],
-    in_body_scratch: @mutable [bool],
+    block_has_float_constant: @[bool8],
+    in_body_scratch: @mutable [bool8],
     worklist_scratch: @mutable [u64],
     body_pool_out: @mutable [u64],
     loops_out: @mutable [NaturalLoopRange]
@@ -983,7 +983,7 @@ public machine collect_natural_loops(
         block_count: u64,
         edge_index: u64,
         edge_end: u64,
-        in_body_scratch: @mutable [bool],
+        in_body_scratch: @mutable [bool8],
         worklist_scratch: @mutable [u64],
         body_pool_out: @mutable [u64],
         body_pool_capacity: u64,
@@ -1024,7 +1024,7 @@ public machine collect_natural_loops(
                             state
                         ),
                     true -> {
-                        let already_in_body: bool = in_body_scratch[predecessor_block];
+                        let already_in_body: bool8 = in_body_scratch[predecessor_block];
                         match !already_in_body && state.worklist_tail < block_count && state.body_count < body_pool_capacity - body_start && state.worklist_tail + 1u64 <= block_count
                                 && state.body_count + 1u64 <= body_pool_capacity - body_start {
                             false -> {
@@ -1085,7 +1085,7 @@ public machine collect_natural_loops(
         block_count: u64,
         edge_index: u64,
         edge_end: u64,
-        in_body_scratch: @mutable [bool],
+        in_body_scratch: @mutable [bool8],
         worklist_scratch: @mutable [u64],
         body_pool_out: @mutable [u64],
         body_pool_capacity: u64,
@@ -1156,7 +1156,7 @@ public machine collect_natural_loops(
         blocks: @[CfgBlockSpan],
         predecessor_pool: @[u64],
         dominators: @[DominatorInterval],
-        in_body_scratch: @mutable [bool],
+        in_body_scratch: @mutable [bool8],
         worklist_scratch: @mutable [u64],
         body_pool_out: @mutable [u64],
         body_pool_capacity: u64,
@@ -1250,7 +1250,7 @@ public machine collect_natural_loops(
 
     machine clear_body_membership(
         body_pool: @[u64],
-        in_body_scratch: @mutable [bool],
+        in_body_scratch: @mutable [bool8],
         element_index: u64,
         range_end: u64
     )
@@ -1273,17 +1273,17 @@ public machine collect_natural_loops(
 
     machine body_contains_float_constant(
         body_pool: @[u64],
-        block_has_float_constant: @[bool],
+        block_has_float_constant: @[bool8],
         element_index: u64,
         range_end: u64
-    ) -> bool
+    ) -> bool8
         requires element_index <= range_end && range_end <= body_pool.length
         terminates by range_end - element_index {
         transition element_index < range_end {
             false -> false,
             true -> {
                 let member_block: u64 = body_pool[element_index];
-                let has_const: bool = member_block < block_has_float_constant.length && block_has_float_constant[member_block];
+                let has_const: bool8 = member_block < block_has_float_constant.length && block_has_float_constant[member_block];
                 match has_const {
                     true -> true,
                     false -> body_contains_float_constant(body_pool, block_has_float_constant, element_index + 1u64, range_end)
@@ -1296,8 +1296,8 @@ public machine collect_natural_loops(
         blocks: @[CfgBlockSpan],
         predecessor_pool: @[u64],
         dominators: @[DominatorInterval],
-        block_has_float_constant: @[bool],
-        in_body_scratch: @mutable [bool],
+        block_has_float_constant: @[bool8],
+        in_body_scratch: @mutable [bool8],
         worklist_scratch: @mutable [u64],
         body_pool_out: @mutable [u64],
         body_pool_capacity: u64,
@@ -1427,7 +1427,7 @@ public machine collect_natural_loops(
                                             },
                                             false -> {}
                                         };
-                                        let keep_loop: bool = body_contains_float_constant(@body_pool_out[..], block_has_float_constant, body_cursor, body_end);
+                                        let keep_loop: bool8 = body_contains_float_constant(@body_pool_out[..], block_has_float_constant, body_cursor, body_end);
                                         match keep_loop {
                                             false ->
                                                 collect_headers(
@@ -1665,7 +1665,7 @@ public machine find_unique_jump_preheader(
             false -> state,
             true -> {
                 let predecessor_block: u64 = predecessor_pool[edge_index];
-                let outside_reachable: bool = predecessor_block < dominators.length && block_to_loop_position[predecessor_block] == NO_SLOT && dominators[predecessor_block].immediate_dominator != NO_BLOCK;
+                let outside_reachable: bool8 = predecessor_block < dominators.length && block_to_loop_position[predecessor_block] == NO_SLOT && dominators[predecessor_block].immediate_dominator != NO_BLOCK;
                 match outside_reachable {
                     false -> scan_header_predecessors(predecessor_pool, edge_index + 1u64, edge_end, dominators, block_to_loop_position, state),
                     true -> {
@@ -1710,7 +1710,7 @@ public machine scan_loop_call_barriers(
         callee_saved_fp_register_count: u64,
         instruction_index: u64,
         instruction_end: u64,
-        seen_machine_call: bool
+        seen_machine_call: bool8
     ) -> LoopBarrierSummary
         requires instruction_index <= instruction_end && instruction_end <= instructions.length
         terminates by instruction_end - instruction_index {
@@ -1761,7 +1761,7 @@ public machine scan_loop_call_barriers(
         instructions: @[InstructionMetadata],
         callee_saved_fp_register_count: u64,
         loop_position: u64,
-        seen_machine_call: bool
+        seen_machine_call: bool8
     ) -> LoopBarrierSummary
         requires loop_position <= loop_blocks.length
         terminates by loop_blocks.length - loop_position {
@@ -1834,9 +1834,9 @@ public machine scan_loop_call_barriers(
 // Mirrors `is_hoistable_inst` (lines 308-324).
 public machine is_hoistable_instruction(
     instruction: InstructionMetadata,
-    terminator_accepts_provenance: bool
-) -> bool {
-    let provenance_ok: bool = terminator_accepts_provenance || (!instruction.has_provenance_work && !instruction.has_provenance_operations_or_values);
+    terminator_accepts_provenance: bool8
+) -> bool8 {
+    let provenance_ok: bool8 = terminator_accepts_provenance || (!instruction.has_provenance_work && !instruction.has_provenance_operations_or_values);
     !instruction.has_clobbers && !instruction.has_implicit_defs && !instruction.has_implicit_uses && !instruction.has_memory_accesses && !instruction.is_foreign_call_operation
         && !instruction.has_provenance_edges && !instruction.has_provenance_obligations && provenance_ok && !instruction.has_pinned_or_tied_operand
 }
@@ -1844,7 +1844,7 @@ public machine is_hoistable_instruction(
 machine is_eligible_single_use_materialize_destination(
     registers: @[RegisterMetadata],
     destination_register: u32
-) -> bool {
+) -> bool8 {
     let register_index: u64 = destination_register as u64;
     match register_index < registers.length {
         false -> false,
@@ -1858,7 +1858,7 @@ machine is_eligible_single_use_materialize_destination(
 machine is_eligible_float_destination(
     registers: @[RegisterMetadata],
     destination_register: u32
-) -> bool {
+) -> bool8 {
     let register_index: u64 = destination_register as u64;
     match register_index < registers.length {
         false -> false,
@@ -1939,7 +1939,7 @@ public machine collect_loop_float_constant_candidates(
         instructions: @[InstructionMetadata],
         registers: @[RegisterMetadata],
         block_index: u64,
-        terminator_accepts_provenance: bool,
+        terminator_accepts_provenance: bool8,
         instruction_start: u64,
         instruction_count: u64,
         position_in_block: u64,
@@ -1966,7 +1966,7 @@ public machine collect_loop_float_constant_candidates(
             false -> candidate_count,
             true -> {
                 let instruction: InstructionMetadata = instructions[instruction_start + position_in_block];
-                let hoistable: bool = is_hoistable_instruction(instruction, terminator_accepts_provenance);
+                let hoistable: bool8 = is_hoistable_instruction(instruction, terminator_accepts_provenance);
                 match hoistable {
                     false ->
                         scan_block_for_candidates(
@@ -2094,7 +2094,7 @@ public machine collect_loop_float_constant_candidates(
                                         }
                                     },
                                     false -> {
-                                        let is_bits_to_float: bool = (instruction.kind == INST_BITS_TO_FLOAT32 || instruction.kind == INST_BITS_TO_FLOAT64)
+                                        let is_bits_to_float: bool8 = (instruction.kind == INST_BITS_TO_FLOAT32 || instruction.kind == INST_BITS_TO_FLOAT64)
                                             && instruction.operand_count == 2u32 && instruction.source_is_use && instruction.destination_is_def;
                                         match is_bits_to_float {
                                             false ->
@@ -2441,7 +2441,7 @@ public machine compute_loop_fp_liveness_multi_word(
     blocks: @[CfgBlockSpan],
     successor_pool: @[u64],
     block_to_loop_position: @[u32],
-    has_block_params: bool,
+    has_block_params: bool8,
     block_param_offsets: @[u64],
     block_param_registers: @[u32],
     liveness_blocks: @[LivenessBlockSpan],
@@ -2737,7 +2737,7 @@ public machine compute_loop_fp_liveness_multi_word(
 
     machine assign_loop_fp_slots(
         loop_blocks: @[u64],
-        has_block_params: bool,
+        has_block_params: bool8,
         block_param_offsets: @[u64],
         block_param_registers: @[u32],
         liveness_blocks: @[LivenessBlockSpan],
@@ -2855,7 +2855,7 @@ public machine compute_loop_fp_liveness_multi_word(
     }
 
     machine assign_block_params_slots(
-        has_block_params: bool,
+        has_block_params: bool8,
         block_index: u64,
         block_param_offsets: @[u64],
         block_param_registers: @[u32],
@@ -3266,7 +3266,7 @@ public machine compute_loop_fp_liveness_multi_word(
 
     machine populate_loop_block_bitsets(
         loop_blocks: @[u64],
-        has_block_params: bool,
+        has_block_params: bool8,
         block_param_offsets: @[u64],
         block_param_registers: @[u32],
         liveness_blocks: @[LivenessBlockSpan],
@@ -3457,8 +3457,8 @@ public machine compute_loop_fp_liveness_multi_word(
         block_def_bits: @[u64],
         live_in_bits: @mutable [u64],
         live_out_bits: @mutable [u64],
-        any_changed: bool
-    ) -> bool
+        any_changed: bool8
+    ) -> bool8
         requires succ_start <= succ_end && succ_end <= successor_pool.length
         requires word_index <= word_count && word_count <= MAX_HOIST_BITSET_WORDS
         terminates by word_count - word_index {
@@ -3482,7 +3482,7 @@ public machine compute_loop_fp_liveness_multi_word(
                 let new_in_word: u64 = use_word | (new_out_word & (~def_word));
                 let old_out_word: u64 = read_u64_or_zero(@live_out_bits[..], cell_index);
                 let old_in_word: u64 = read_u64_or_zero(@live_in_bits[..], cell_index);
-                let word_changed: bool = new_out_word != old_out_word || new_in_word != old_in_word;
+                let word_changed: bool8 = new_out_word != old_out_word || new_in_word != old_in_word;
                 match word_changed && cell_index < live_out_bits.length && cell_index < live_in_bits.length {
                     true -> {
                         live_out_bits[cell_index] = new_out_word;
@@ -3521,8 +3521,8 @@ public machine compute_loop_fp_liveness_multi_word(
         live_in_bits: @mutable [u64],
         live_out_bits: @mutable [u64],
         remaining_blocks: u64,
-        any_changed: bool
-    ) -> bool
+        any_changed: bool8
+    ) -> bool8
         requires word_count <= MAX_HOIST_BITSET_WORDS && remaining_blocks <= loop_blocks.length
         terminates by remaining_blocks {
         transition remaining_blocks > 0u64 {
@@ -3567,7 +3567,7 @@ public machine compute_loop_fp_liveness_multi_word(
                                     any_changed
                                 ),
                             true -> {
-                                let block_changed: bool = sweep_block_words_fixpoint(
+                                let block_changed: bool8 = sweep_block_words_fixpoint(
                                     successor_pool,
                                     succ_start,
                                     succ_start + succ_count,
@@ -3622,7 +3622,7 @@ public machine compute_loop_fp_liveness_multi_word(
         transition remaining_rounds > 0u64 {
             false -> {},
             true -> {
-                let round_changed: bool = sweep_blocks_reverse_fixpoint(
+                let round_changed: bool8 = sweep_blocks_reverse_fixpoint(
                     loop_blocks,
                     blocks,
                     successor_pool,
@@ -3899,7 +3899,7 @@ public machine compute_loop_fp_liveness_multi_word(
 
 // Mirrors per-loop FP register headroom budget calculation (lines 691-702).
 public machine compute_float_hoist_budget(
-    loop_has_machine_call: bool,
+    loop_has_machine_call: bool8,
     callee_saved_fp_register_count: u64,
     peak_live_fp: u64,
     peak_live_across_call: u64
@@ -3929,7 +3929,7 @@ public machine compute_float_hoist_budget(
 public machine candidate_has_higher_priority(
     left: FloatConstantCandidate,
     right: FloatConstantCandidate
-) -> bool {
+) -> bool8 {
     match left.has_materialize_pair != right.has_materialize_pair {
         true -> left.has_materialize_pair,
         false ->
@@ -4033,7 +4033,7 @@ public machine sort_float_constant_candidates(
 machine removal_position_lt(
     left: RemovalPosition,
     right: RemovalPosition
-) -> bool {
+) -> bool8 {
     match left.block_index != right.block_index {
         true -> left.block_index < right.block_index,
         false -> left.instruction_position < right.instruction_position
@@ -4043,7 +4043,7 @@ machine removal_position_lt(
 machine removal_position_eq(
     left: RemovalPosition,
     right: RemovalPosition
-) -> bool {
+) -> bool8 {
     left.block_index == right.block_index && left.instruction_position == right.instruction_position
 }
 
@@ -4146,7 +4146,7 @@ machine dedup_sorted_removals(
         false -> write_index,
         true -> {
             let current_removal: RemovalPosition = removals[read_index];
-            let is_duplicate: bool = write_index > 0u64 && removal_position_eq(removals[write_index - 1u64], current_removal);
+            let is_duplicate: bool8 = write_index > 0u64 && removal_position_eq(removals[write_index - 1u64], current_removal);
             match is_duplicate {
                 true -> dedup_sorted_removals(removals, removal_count, read_index + 1u64, write_index),
                 false -> {
@@ -4226,7 +4226,7 @@ public machine plan_float_constant_hoist_rewrites(
             false -> HoistedKeyLookup { found: false, destination_register: NO_REGISTER },
             true -> {
                 let entry: HoistedConstantKey = hoisted_keys[entry_index];
-                let matches_key: bool = entry.format_tag == candidate.format_tag && entry.constant_bits == candidate.constant_bits && entry.register_class == candidate.register_class
+                let matches_key: bool8 = entry.format_tag == candidate.format_tag && entry.constant_bits == candidate.constant_bits && entry.register_class == candidate.register_class
                     && entry.scalar_type_tag == candidate.scalar_type_tag && same_register_class_and_type(
                     registers,
                     entry.destination_register,

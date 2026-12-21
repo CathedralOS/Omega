@@ -25,7 +25,7 @@ public machine rec_select_allocation_recovery_entry(
 // 2. recovery_classification.omg
 public machine rec_is_fixed_unsigned_u64(
     scalar: |rc|::ScalarTypeSpec
-) -> bool {
+) -> bool8 {
     |rc|::is_fixed_unsigned_u64(scalar)
 }
 
@@ -41,6 +41,6 @@ public machine rec_registers_interfere(
     right: u32,
     pairs: @[|sc|::InterferencePair],
     pair_len: u64
-) -> bool {
+) -> bool8 {
     |sc|::registers_interfere(left, right, pairs, pair_len)
 }

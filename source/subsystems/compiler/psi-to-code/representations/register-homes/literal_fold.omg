@@ -34,7 +34,7 @@ public data LiteralFoldPolicy [copy] {
 }
 
 public data OptLiteralFoldPolicy [copy] {
-    some: bool;
+    some: bool8;
     value: LiteralFoldPolicy;
 }
 
@@ -44,7 +44,7 @@ public data LiteralFoldAction [copy] {
     victim: u32;
     consumer_instruction: u32;
     surviving: u32;
-    has_result: bool;
+    has_result: bool8;
     result: u32;
     immediate: u64;
     immediate_constraint_family: u8;
@@ -85,7 +85,7 @@ public machine literal_fold_policy_single(
 public machine literal_fold_policy_contains(
     self_policy: LiteralFoldPolicy,
     other: LiteralFoldPolicy
-) -> bool {
+) -> bool8 {
     other.enabled_rules != 0u32 && (self_policy.enabled_rules & other.enabled_rules) == other.enabled_rules
 }
 

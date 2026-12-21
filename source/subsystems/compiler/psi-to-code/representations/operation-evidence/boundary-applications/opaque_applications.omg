@@ -38,7 +38,7 @@ public machine opaque_apps_init(
 }
 
 public data OpaqueTextPushResult [copy] {
-    ok: bool;
+    ok: bool8;
     span: TextSpan;
     next_pool_len: u64;
 }
@@ -104,7 +104,7 @@ public machine opaque_apps_push_text(
 machine span_in_pool(
     pool_len: u64,
     s: TextSpan
-) -> bool {
+) -> bool8 {
     let start: u64 = s.start as u64;
     let len: u64 = s.len as u64;
     len > 0u64 && start <= pool_len && len <= pool_len - start
@@ -332,7 +332,7 @@ public machine opaque_apps_canonicalize_slices(
         rows: @[BoundaryOpaqueRepresentationApplication],
         n: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires pool_len <= pool.length && n <= rows.length && i >= 1u64 && i <= n
         terminates by n - i {
         transition i < n {
@@ -474,7 +474,7 @@ public machine opaque_apps_canonicalize_slices(
         rows: @[BoundaryOpaqueRepresentationApplication],
         chunk_end: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= chunk_end && chunk_end <= rows.length
         terminates by chunk_end - i {
         transition i < chunk_end {
@@ -491,7 +491,7 @@ public machine opaque_apps_canonicalize_slices(
             chunk_end: u64,
             target: u16,
             j: u64
-        ) -> bool
+        ) -> bool8
             requires j <= chunk_end && chunk_end <= rows.length
             terminates by chunk_end - j {
             transition j < chunk_end {
@@ -527,7 +527,7 @@ public machine opaque_apps_canonicalize_slices(
         buf: @[u16],
         n: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires n <= buf.length && i >= 1u64 && i <= n
         terminates by n - i {
         transition i < n {
@@ -616,7 +616,7 @@ public machine opaque_apps_canonicalize_slices(
         buf: @[u16],
         n: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires n <= buf.length && i >= 1u64 && i <= n
         terminates by n - i {
         transition i < n {

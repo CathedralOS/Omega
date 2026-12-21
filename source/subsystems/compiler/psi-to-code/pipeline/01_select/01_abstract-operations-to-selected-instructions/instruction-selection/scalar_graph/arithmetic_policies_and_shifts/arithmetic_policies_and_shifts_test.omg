@@ -17,7 +17,7 @@ public machine run_arithmetic_policies_and_shifts_test<const Test: ArithmeticPol
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -101,7 +101,7 @@ public machine test_conversion_carrier_boundaries()
     assert_true(|aps|::conversion_normalization(|aps|::CONV_REP_VIEW, binary64, unsigned_word) == |aps|::NORM_COPY_I64);
 
     machine integer(
-        signed: bool,
+        signed: bool8,
         bits: u64
     ) -> |aps|::ScalarTypeDesc {
         |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: signed, bits: bits }

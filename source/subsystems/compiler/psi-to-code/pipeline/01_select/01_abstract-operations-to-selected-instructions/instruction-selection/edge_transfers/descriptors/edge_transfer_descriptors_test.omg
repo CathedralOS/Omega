@@ -13,7 +13,7 @@ public machine run_edge_transfer_descriptors_test<const Test: EdgeTransferDescri
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -42,7 +42,7 @@ public machine test_direct_descriptor_plan_and_conflicts()
 
     let empty_entry: |core|::ResolvedBindingEntry = |core|::empty_resolved_binding_entry();
     mutable scratch: [|core|::ResolvedBindingEntry; 3] = [empty_entry, empty_entry, empty_entry];
-    mutable self_noops: [bool; 3] = [false, false, false];
+    mutable self_noops: [bool8; 3] = [false, false, false];
 
     // Binding 0: slot 1 -> slot 1 at offset 0 (self-noop).
     // Binding 1: non-whole-value (ignored).
@@ -272,13 +272,13 @@ public machine test_copy_strategy_chunks_and_address_policies()
     assert_true(!|core|::address_transfer_requires_computation(|core|::AddressBaseKind::Register, 0u32));
     assert_true(|core|::address_transfer_requires_computation(|core|::AddressBaseKind::Register, 8u32));
 
-    let ptr_copy: bool = match |core|::scalar_reference_pointer_kind(|core|::AddressBaseKind::Register, 0u32) {
+    let ptr_copy: bool8 = match |core|::scalar_reference_pointer_kind(|core|::AddressBaseKind::Register, 0u32) {
         |core|::PointerMaterializationKind::EmitCopyI64 -> true,
         |core|::PointerMaterializationKind::EmitAddressOffset -> false,
         |core|::PointerMaterializationKind::EmitFrameAddress -> false,
         |core|::PointerMaterializationKind::ReuseRegisterDirectly -> false
     };
-    let ptr_offset: bool = match |core|::scalar_reference_pointer_kind(|core|::AddressBaseKind::Register, 16u32) {
+    let ptr_offset: bool8 = match |core|::scalar_reference_pointer_kind(|core|::AddressBaseKind::Register, 16u32) {
         |core|::PointerMaterializationKind::EmitAddressOffset -> true,
         |core|::PointerMaterializationKind::EmitCopyI64 -> false,
         |core|::PointerMaterializationKind::EmitFrameAddress -> false,
@@ -302,7 +302,7 @@ machine init_unbounded_descriptor_case(
             let rev: u64 = (bindings.length - 1u64) - idx;
             let inst_id: u32 = (1000u64 + rev) as u32;
             let src_slot: u32 = (10u64 + rev) as u32;
-            let is_even: bool = (idx & 1u64) == 0u64;
+            let is_even: bool8 = (idx & 1u64) == 0u64;
             let dst_slot: u32 = match is_even {
                 true -> src_slot,
                 false -> (2000u64 + rev) as u32
@@ -337,7 +337,7 @@ public machine test_direct_descriptor_plan_unbounded_300_bindings_and_twins()
         local_slot_id: 0u32
     };
     mutable scratch: [|core|::ResolvedBindingEntry; 300];
-    mutable self_noops: [bool; 300];
+    mutable self_noops: [bool8; 300];
 
     let ok_plan: |core|::DirectDescriptorPlanResult = |core|::plan_direct_descriptor_stores(
         @bindings[..],

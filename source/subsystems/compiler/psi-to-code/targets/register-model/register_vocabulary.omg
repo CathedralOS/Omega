@@ -37,7 +37,7 @@ public data RegisterView [copy] {
     write_units: SliceRange;
     bits: u16;
     write_semantics: u8;
-    allocatable: bool;
+    allocatable: bool8;
 }
 
 public data RegisterClass [copy] {
@@ -63,7 +63,7 @@ public machine slice_range(
 public machine range_valid(
     r: SliceRange,
     pool_len: u64
-) -> bool
+) -> bool8
     ensures !result || (r.start <= r.end && r.end <= pool_len) {
     transition r.start <= r.end {
         true -> {
@@ -119,13 +119,13 @@ public machine bytes_cmp(
 public machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     bytes_cmp(a, b) == 0i8
 }
 
 public machine u16_slice_is_strictly_sorted(
     vals: @[u16]
-) -> bool {
+) -> bool8 {
     transition vals.length <= 1u64 {
         true -> true,
         _ -> walk(vals, 0u64)
@@ -134,7 +134,7 @@ public machine u16_slice_is_strictly_sorted(
     machine walk(
         vals: @[u16],
         element_index: u64
-    ) -> bool
+    ) -> bool8
         requires vals.length >= 2u64 && element_index <= vals.length - 1u64
         terminates by vals.length - element_index {
         transition element_index < vals.length - 1u64 {
@@ -152,7 +152,7 @@ public machine u16_slice_is_strictly_sorted(
 public machine u16_slice_contains_sorted(
     vals: @[u16],
     target: u16
-) -> bool {
+) -> bool8 {
     bsearch(vals, target, 0u64, vals.length)
 
     machine bsearch(
@@ -160,7 +160,7 @@ public machine u16_slice_contains_sorted(
         target: u16,
         low_index: u64,
         high_index: u64
-    ) -> bool
+    ) -> bool8
         requires low_index <= high_index && high_index <= vals.length
         terminates by high_index - low_index {
         transition low_index < high_index {
@@ -196,14 +196,14 @@ public machine u16_slice_contains_sorted(
 public machine u16_slice_contains_linear(
     vals: @[u16],
     target: u16
-) -> bool {
+) -> bool8 {
     walk(vals, target, 0u64)
 
     machine walk(
         vals: @[u16],
         target: u16,
         element_index: u64
-    ) -> bool
+    ) -> bool8
         requires element_index <= vals.length
         terminates by vals.length - element_index {
         transition element_index < vals.length {
@@ -221,7 +221,7 @@ public machine u16_slice_contains_linear(
 public machine u16_slices_eq(
     a: @[u16],
     b: @[u16]
-) -> bool {
+) -> bool8 {
     transition a.length == b.length {
         true -> walk(a, b, 0u64),
         _ -> false
@@ -231,7 +231,7 @@ public machine u16_slices_eq(
         a: @[u16],
         b: @[u16],
         element_index: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && element_index <= a.length
         terminates by a.length - element_index {
         transition element_index < a.length {
@@ -286,7 +286,7 @@ public machine sort_dedup_u16(
         vals: @[u16],
         len: u64,
         element_index: u64
-    ) -> bool
+    ) -> bool8
         requires len <= vals.length && element_index >= 1u64 && element_index <= len
         terminates by len - element_index {
         transition element_index < len {
@@ -303,7 +303,7 @@ public machine sort_dedup_u16(
         vals: @[u16],
         len: u64,
         element_index: u64
-    ) -> bool
+    ) -> bool8
         requires len <= vals.length && element_index >= 1u64 && element_index <= len
         terminates by len - element_index {
         transition element_index < len {
@@ -471,7 +471,7 @@ public machine view_footprints_overlap(
     a: RegisterView,
     b: RegisterView,
     unit_pool: @[u16]
-) -> bool {
+) -> bool8 {
     transition a.units.start <= a.units.end && a.units.end <= unit_pool.length && a.write_units.start <= a.write_units.end && a.write_units.end <= unit_pool.length
             && b.units.start <= b.units.end && b.units.end <= unit_pool.length && b.write_units.start <= b.write_units.end && b.write_units.end <= unit_pool.length {
         true -> {
@@ -479,8 +479,8 @@ public machine view_footprints_overlap(
             let aw: @[u16] = unit_pool[a.write_units.start..a.write_units.end];
             let bu: @[u16] = unit_pool[b.units.start..b.units.end];
             let bw: @[u16] = unit_pool[b.write_units.start..b.write_units.end];
-            let a_same_writes: bool = (a.write_units.start == a.units.start && a.write_units.end == a.units.end) || u16_slices_eq(au, aw);
-            let b_same_writes: bool = (b.write_units.start == b.units.start && b.write_units.end == b.units.end) || u16_slices_eq(bu, bw);
+            let a_same_writes: bool8 = (a.write_units.start == a.units.start && a.write_units.end == a.units.end) || u16_slices_eq(au, aw);
+            let b_same_writes: bool8 = (b.write_units.start == b.units.start && b.write_units.end == b.units.end) || u16_slices_eq(bu, bw);
             transition a_same_writes && b_same_writes && au.length == 1u64 && bu.length == 1u64 {
                 true -> au[0u64] == bu[0u64],
                 false -> any_in(au, bu, bw, b_same_writes, 0u64) || (!a_same_writes && any_in(aw, bu, bw, b_same_writes, 0u64))
@@ -493,9 +493,9 @@ public machine view_footprints_overlap(
         src: @[u16],
         bu: @[u16],
         bw: @[u16],
-        b_same_writes: bool,
+        b_same_writes: bool8,
         unit_index: u64
-    ) -> bool
+    ) -> bool8
         requires unit_index <= src.length
         terminates by src.length - unit_index {
         transition unit_index < src.length {

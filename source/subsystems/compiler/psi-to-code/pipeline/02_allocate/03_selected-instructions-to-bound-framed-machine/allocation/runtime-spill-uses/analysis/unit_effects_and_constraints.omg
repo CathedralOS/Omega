@@ -43,7 +43,7 @@ public data UnitBlockLiveness [copy] {
     inst_start: u32;
     inst_len: u32;
     unit_live_in_mask: u64;
-    has_terminator: bool;
+    has_terminator: bool8;
     term_live_in_mask: u64;
     term_live_out_mask: u64;
 }
@@ -52,13 +52,13 @@ public data UnitInstLiveness [copy] {
     inst_id: u32;
     unit_live_in_mask: u64;
     unit_live_out_mask: u64;
-    touches_victim_reg: bool;
+    touches_victim_reg: bool8;
 }
 
 public data UnitUseSite [copy] {
     block_index: u64;
     inst_index: u64;
-    is_end_of_block: bool;
+    is_end_of_block: bool8;
 }
 
 public data DeferredDefUpdate [copy] {
@@ -70,20 +70,20 @@ public data DeferredDefUpdate [copy] {
 public data SpillSlotDescriptor [copy] {
     byte_size: u32;
     alignment: u16;
-    direct_frame_load: bool;
-    direct_frame_store: bool;
-    direct_float_frame: bool;
+    direct_frame_load: bool8;
+    direct_frame_store: bool8;
+    direct_float_frame: bool8;
 }
 
 public data SpillAccessPlan [copy] {
     status: u8;
     transfer_kind: u8;
     descriptor: SpillSlotDescriptor;
-    needs_bits_conversion: bool;
+    needs_bits_conversion: bool8;
     reload_clobbers_mask: u64;
     store_clobbers_mask: u64;
     store_cost: u64;
-    has_access_clobbers: bool;
+    has_access_clobbers: bool8;
 }
 
 machine index_in_bounds(
@@ -103,7 +103,7 @@ machine index_in_bounds(
 }
 
 data DeferSearchResult [copy] {
-    found: bool;
+    found: bool8;
     deferred_inst_id: u32;
     anchor_index: u64;
 }
@@ -140,7 +140,7 @@ machine search_defer_anchor_loop(
 }
 
 machine check_defs_live_units_loop(
-    allow_defer: bool,
+    allow_defer: bool8,
     blocks: @[UnitBlockLiveness],
     insts: @[UnitInstLiveness],
     defs: @[UnitDefSpec],
@@ -271,7 +271,7 @@ machine check_uses_live_units_loop(
 
 // Mirrors `runtime_spill/unit_effects.rs::preserve_or_defer_live_units` 1:1.
 public machine preserve_or_defer_live_units(
-    allow_defer: bool,
+    allow_defer: bool8,
     blocks: @[UnitBlockLiveness],
     insts: @[UnitInstLiveness],
     defs: @[UnitDefSpec],
@@ -398,10 +398,10 @@ public machine spill_slot_descriptor(
 
 machine effective_row_clobbers(
     raw_clobbers: u64,
-    x86_align_one: bool,
+    x86_align_one: bool8,
     flags_mask: u64
 ) -> u64 {
-    let flags_only: bool = x86_align_one && flags_mask != 0u64 && raw_clobbers != 0u64 && (raw_clobbers & (~flags_mask)) == 0u64;
+    let flags_only: bool8 = x86_align_one && flags_mask != 0u64 && raw_clobbers != 0u64 && (raw_clobbers & (~flags_mask)) == 0u64;
     match flags_only {
         true -> 0u64,
         _ -> raw_clobbers
@@ -414,12 +414,12 @@ public machine derive_spill_access_plan(
     arch: u8,
     width: u8,
     victim_class: u16,
-    victim_is_ieee_float: bool,
+    victim_is_ieee_float: bool8,
     carrier_class: u16,
-    has_direct_float_frame: bool,
-    has_load64_frame: bool,
-    has_packed_load128_frame: bool,
-    has_packed_store128_frame: bool,
+    has_direct_float_frame: bool8,
+    has_load64_frame: bool8,
+    has_packed_load128_frame: bool8,
+    has_packed_store128_frame: bool8,
     addr_uses_mask: u64,
     addr_clobbers_mask: u64,
     load_uses_mask: u64,
@@ -450,13 +450,13 @@ public machine derive_spill_access_plan(
     match arch > SPILL_ARCH_AARCH64 || width > SPILL_WIDTH_PACKED512 || store_operand_count == 0u64 || store_operand_count > 2u64 {
         true -> mismatch,
         _ -> {
-            let packed: bool = width != SPILL_WIDTH_WORD;
-            let direct_float_frame: bool = width == SPILL_WIDTH_WORD && victim_class != carrier_class && victim_is_ieee_float && has_direct_float_frame;
-            let direct_packed_load: bool = width == SPILL_WIDTH_PACKED128 && has_packed_load128_frame;
-            let direct_packed_store: bool = width == SPILL_WIDTH_PACKED128 && has_packed_store128_frame;
-            let direct_frame_load: bool = (!packed && !direct_float_frame && has_load64_frame && load_operand_count == 1u64) || direct_packed_load
+            let packed: bool8 = width != SPILL_WIDTH_WORD;
+            let direct_float_frame: bool8 = width == SPILL_WIDTH_WORD && victim_class != carrier_class && victim_is_ieee_float && has_direct_float_frame;
+            let direct_packed_load: bool8 = width == SPILL_WIDTH_PACKED128 && has_packed_load128_frame;
+            let direct_packed_store: bool8 = width == SPILL_WIDTH_PACKED128 && has_packed_store128_frame;
+            let direct_frame_load: bool8 = (!packed && !direct_float_frame && has_load64_frame && load_operand_count == 1u64) || direct_packed_load
                 || direct_float_frame;
-            let direct_frame_store: bool = !packed || direct_packed_store || direct_float_frame;
+            let direct_frame_store: bool8 = !packed || direct_packed_store || direct_float_frame;
             let transfer_kind: u8 = match width == SPILL_WIDTH_WORD {
                 true ->
                     match direct_float_frame {
@@ -490,11 +490,11 @@ public machine derive_spill_access_plan(
                     }
             };
             let desc: SpillSlotDescriptor = spill_slot_descriptor(transfer_kind);
-            let load_uses_ok: bool = match direct_frame_load {
+            let load_uses_ok: bool8 = match direct_frame_load {
                 true -> load_uses_mask == addr_uses_mask,
                 _ -> load_uses_mask == 0u64
             };
-            let store_uses_ok: bool = match packed || direct_float_frame {
+            let store_uses_ok: bool8 = match packed || direct_float_frame {
                 false -> true,
                 true ->
                     match direct_frame_store {
@@ -502,7 +502,7 @@ public machine derive_spill_access_plan(
                         _ -> store_uses_mask == 0u64
                     }
             };
-            let load_operands_ok: bool = match direct_frame_load {
+            let load_operands_ok: bool8 = match direct_frame_load {
                 true ->
                     match direct_float_frame || direct_packed_load {
                         true -> load_operand_count == 1u64 || load_operand_count == 2u64,
@@ -510,18 +510,18 @@ public machine derive_spill_access_plan(
                     },
                 _ -> load_operand_count == 2u64
             };
-            let store_operands_ok: bool = match packed && !direct_frame_store {
+            let store_operands_ok: bool8 = match packed && !direct_frame_store {
                 true -> store_operand_count == 2u64,
                 _ -> store_operand_count == 1u64 || store_operand_count == 2u64
             };
             let all_uses: u64 = addr_uses_mask | load_uses_mask | store_uses_mask;
             let all_raw_clobbers: u64 = addr_clobbers_mask | load_clobbers_mask | store_clobbers_mask;
-            let clobber_conflict: bool = (all_raw_clobbers & all_uses) != 0u64;
+            let clobber_conflict: bool8 = (all_raw_clobbers & all_uses) != 0u64;
             match !load_uses_ok || !store_uses_ok || !load_operands_ok || !store_operands_ok || clobber_conflict {
                 true -> mismatch,
                 _ -> {
-                    let needs_bits: bool = !packed && !direct_float_frame && victim_class != carrier_class;
-                    let x86_align_one: bool = arch == SPILL_ARCH_X86_64 && desc.alignment <= 16u16;
+                    let needs_bits: bool8 = !packed && !direct_float_frame && victim_class != carrier_class;
+                    let x86_align_one: bool8 = arch == SPILL_ARCH_X86_64 && desc.alignment <= 16u16;
                     let eff_addr: u64 = effective_row_clobbers(addr_clobbers_mask, x86_align_one, condition_flags_mask);
                     let eff_load: u64 = effective_row_clobbers(load_clobbers_mask, x86_align_one, condition_flags_mask);
                     let eff_store: u64 = effective_row_clobbers(store_clobbers_mask, x86_align_one, condition_flags_mask);

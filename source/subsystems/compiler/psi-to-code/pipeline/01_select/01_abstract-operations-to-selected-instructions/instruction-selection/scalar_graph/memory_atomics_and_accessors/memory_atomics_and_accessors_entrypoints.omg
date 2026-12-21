@@ -6,9 +6,9 @@ use memory_lowering.omg as ml;
 public machine memory_atomic_form_supported_on_target(
     arch: u64,
     width_bytes: u64,
-    x86_wide_cas_enabled: bool,
-    has_constraint_key: bool
-) -> bool {
+    x86_wide_cas_enabled: bool8,
+    has_constraint_key: bool8
+) -> bool8 {
     |maa|::atomic_form_supported_on_target(arch, width_bytes, x86_wide_cas_enabled, has_constraint_key)
 }
 

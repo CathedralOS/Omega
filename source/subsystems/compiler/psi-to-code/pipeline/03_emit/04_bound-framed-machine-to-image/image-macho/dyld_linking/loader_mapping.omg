@@ -21,7 +21,7 @@ public data FinalImageLayout [copy] {
 }
 
 data SegmentInfo [copy] {
-    present: bool;
+    present: bool8;
     sections_start: u64;
     sections_len: u64;
     address: u64;
@@ -31,14 +31,14 @@ data SegmentInfo [copy] {
 }
 
 data ScanState [copy] {
-    ok: bool;
+    ok: bool8;
     pagezero: SegmentInfo;
     text: SegmentInfo;
     data_seg: SegmentInfo;
     linkedit: SegmentInfo;
     singletons: u32;
     dylib_count: u64;
-    has_entry: bool;
+    has_entry: bool8;
     entry_file_offset: u64;
 }
 
@@ -106,7 +106,7 @@ machine bytes_eq_at(
     buf_b: @[u8],
     start_b: u64,
     len: u64
-) -> bool
+) -> bool8
     reaches none {
     match len <= buf_a.length && start_a <= buf_a.length - len && len <= buf_b.length && start_b <= buf_b.length - len {
         false -> false,
@@ -120,7 +120,7 @@ machine bytes_eq_at(
         sb: u64,
         len: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= len && sa <= a.length && sb <= b.length
         reaches none
         terminates by len - i {
@@ -139,7 +139,7 @@ machine all_zero(
     bytes: @[u8],
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start <= end && end <= bytes.length
     reaches none {
     loop (bytes, start, end)
@@ -148,7 +148,7 @@ machine all_zero(
         bytes: @[u8],
         i: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires i <= end && end <= bytes.length
         reaches none
         terminates by end - i {
@@ -167,7 +167,7 @@ machine contains_nul(
     bytes: @[u8],
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start <= end && end <= bytes.length
     reaches none {
     loop (bytes, start, end)
@@ -176,7 +176,7 @@ machine contains_nul(
         bytes: @[u8],
         i: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires i <= end && end <= bytes.length
         reaches none
         terminates by end - i {
@@ -192,7 +192,7 @@ machine contains_nul(
 }
 
 data AlignResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -290,7 +290,7 @@ machine validate_section(
     size: u64,
     file_offset: u64,
     flags: u32
-) -> bool
+) -> bool8
     reaches none {
     match bytes.length < 80u64 || sect_off > bytes.length - 80u64 || name.length != 16u64 || segment.length != 16u64 {
         true -> false,
@@ -347,12 +347,12 @@ public machine validate_macho_container_mapping(
     final_data: @[u8],
     bss_bytes: u64,
     isa: u8,
-    is_dylib: bool,
+    is_dylib: bool8,
     expected_install_name: @[u8]
 ) -> u8
     reaches none {
-    let valid_isa: bool = isa == |misa|::MACHO_ISA_AARCH64 || isa == |misa|::MACHO_ISA_X86_64;
-    let valid_install: bool = expected_install_name.length <= |mplan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN && (!is_dylib || expected_install_name.length >= 1u64);
+    let valid_isa: bool8 = isa == |misa|::MACHO_ISA_AARCH64 || isa == |misa|::MACHO_ISA_X86_64;
+    let valid_install: bool8 = expected_install_name.length <= |mplan|::MAX_MACHO_DYLIB_COMMAND_PATH_LEN && (!is_dylib || expected_install_name.length >= 1u64);
     let page_size: u64 = |misa|::macho_isa_page_size(isa);
     let expected_file_type: u32 = match is_dylib {
         true -> 6u32,
@@ -403,7 +403,7 @@ public machine validate_macho_container_mapping(
                                 layout.stack_size,
                                 init
                             );
-                            let pagezero_ok: bool = match is_dylib {
+                            let pagezero_ok: bool8 = match is_dylib {
                                 true -> !st.pagezero.present,
                                 false -> st.pagezero.present
                             };
@@ -425,7 +425,7 @@ public machine validate_macho_container_mapping(
         cursor: u64,
         cmds_end: u64,
         page_size: u64,
-        is_dylib: bool,
+        is_dylib: bool8,
         expected_install_name: @[u8],
         stack_size: u64,
         st: ScanState
@@ -504,7 +504,7 @@ public machine validate_macho_container_mapping(
             cursor: u64,
             sz: u64,
             next_cur: u64,
-            is_dylib: bool,
+            is_dylib: bool8,
             expected_install_name: @[u8],
             st: ScanState
         ) -> ScanState
@@ -556,7 +556,7 @@ public machine validate_macho_container_mapping(
             bytes: @[u8],
             cursor: u64,
             sz: u64,
-            is_dylib: bool,
+            is_dylib: bool8,
             st: ScanState
         ) -> ScanState
             requires sz <= bytes.length && cursor <= bytes.length - sz
@@ -703,7 +703,7 @@ public machine validate_macho_container_mapping(
             cmd: u32,
             cursor: u64,
             sz: u64,
-            is_dylib: bool,
+            is_dylib: bool8,
             stack_size: u64,
             st: ScanState
         ) -> ScanState
@@ -731,12 +731,12 @@ public machine validate_macho_container_mapping(
                 0x1du32 -> 16u64,
                 _ -> 0u64
             };
-            let disallowed_for_dylib: bool = is_dylib && (cmd == 0xeu32 || cmd == 0x80000028u32);
+            let disallowed_for_dylib: bool8 = is_dylib && (cmd == 0xeu32 || cmd == 0x80000028u32);
             match mask == 0u32 || disallowed_for_dylib || sz != exp_sz || (st.singletons & mask) != 0u32 {
                 true -> fail_state(),
                 false -> {
                     let runtime: |runtime_imports|::DarwinRuntime = |runtime_imports|::darwin_runtime();
-                    let body_ok: bool = match cmd {
+                    let body_ok: bool8 = match cmd {
                         0xeu32 ->
                             bytes.length >= 26u64 && cursor <= bytes.length - 26u64 && read_le_u32(bytes, cursor + 8u64) == 12u32 && bytes_eq_at(
                                 bytes,
@@ -836,7 +836,7 @@ public machine validate_macho_container_mapping(
         isa: u8,
         page_size: u64,
         cmds_size: u64,
-        is_dylib: bool,
+        is_dylib: bool8,
         st: ScanState
     ) -> u8
         requires page_size >= 1u64 && cmds_size <= bytes.length
@@ -844,7 +844,7 @@ public machine validate_macho_container_mapping(
         let pz: SegmentInfo = st.pagezero;
         let tx: SegmentInfo = st.text;
         let le: SegmentInfo = st.linkedit;
-        let pagezero_invalid: bool = match is_dylib {
+        let pagezero_invalid: bool8 = match is_dylib {
             true -> pz.present,
             false ->
                 pz.address != 0u64 || pz.memory_size != |mplan|::MACHO_EXECUTABLE_BASE || pz.file_offset != 0u64 || pz.file_size != 0u64 || pz.sections_len != 0u64
@@ -863,7 +863,7 @@ public machine validate_macho_container_mapping(
                     false -> AlignResult { ok: false, value: 0u64 }
                 };
                 let entry_align: u64 = |misa|::macho_isa_entry_alignment(isa);
-                let entry_invalid: bool = match is_dylib {
+                let entry_invalid: bool8 = match is_dylib {
                     true -> st.has_entry,
                     false ->
                         !st.has_entry || st.entry_file_offset < text_file || final_text.length > 18446744073709551615u64 - text_file || st.entry_file_offset >= text_file + final_text.length
@@ -929,7 +929,7 @@ public machine validate_macho_container_mapping(
                     ) {
                     true -> MAP_ERR_INVALID,
                     false -> {
-                        let data_sect_ok: bool = match final_data.length > 0u64 {
+                        let data_sect_ok: bool8 = match final_data.length > 0u64 {
                             false -> true,
                             true ->
                                 validate_section(

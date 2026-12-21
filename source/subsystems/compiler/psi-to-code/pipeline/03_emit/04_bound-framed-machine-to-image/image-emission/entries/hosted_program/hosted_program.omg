@@ -35,12 +35,12 @@ public const SURFACE_LINUX_UNIT: u64 = 11u64;
 public const SURFACE_LINUX_ARM64_UNIT: u64 = 12u64;
 
 public data U32Result [copy] {
-    ok: bool;
+    ok: bool8;
     value: u32;
 }
 
 public data U64Result [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -82,7 +82,7 @@ machine bytes_equal_at_loop(
     offset: u64,
     expected: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires offset <= haystack.length && expected.length <= haystack.length - offset && index <= expected.length
     terminates by expected.length - index {
     match index >= expected.length {
@@ -99,7 +99,7 @@ machine bytes_equal_at(
     haystack: @[u8],
     offset: u64,
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     match offset <= haystack.length && expected.length <= haystack.length - offset {
         false -> false,
         true -> bytes_equal_at_loop(haystack, offset, expected, 0u64)
@@ -111,7 +111,7 @@ machine words_equal_at_loop(
     offset: u64,
     expected: @[u32],
     index: u64
-) -> bool
+) -> bool8
     requires index <= expected.length
     terminates by expected.length - index {
     match index >= expected.length {
@@ -142,7 +142,7 @@ machine check_aarch64_bl_target(
     opening_len: u64,
     branch_word: u32,
     entry: u64
-) -> bool {
+) -> bool8 {
     match (branch_word >> 26u32) == 0x25u32 {
         false -> false,
         true -> {
@@ -177,7 +177,7 @@ machine check_x86_call_target(
     prefix_len: u64,
     bytes: @[u8],
     entry: u64
-) -> bool {
+) -> bool8 {
     match prefix_len < bytes.length && bytes[prefix_len] == 0xe8u8 {
         false -> false,
         true -> {
@@ -221,7 +221,7 @@ public machine matches_hosted_loader_entry(
     start: u64,
     entry: u64,
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match target == TARGET_WINDOWS_ARM64 {
         true -> {
             let prefix: [u32; 2] = [0xa9bf7bfdu32, 0x910003fdu32];
@@ -319,22 +319,22 @@ public machine matches_hosted_loader_entry(
 public machine mode_matches_backing(
     mode: u64,
     backing: u64
-) -> bool {
+) -> bool8 {
     (mode == MODE_LOADER_STACK && backing == BACKING_LOADER) || (mode == MODE_LINUX_ARGUMENTS && backing == BACKING_LINUX_ARGUMENTS) || (mode == MODE_OWNED_STACK
         && backing == BACKING_OWNED) || (mode == MODE_RECEIVER && backing == BACKING_RECEIVER)
 }
 
 machine is_known_entry_mode(
     mode: u64
-) -> bool {
+) -> bool8 {
     mode == MODE_LOADER_STACK || mode == MODE_LINUX_ARGUMENTS || mode == MODE_OWNED_STACK || mode == MODE_RECEIVER
 }
 
 public machine is_internal_body_fixup(
-    is_body_destination: bool,
+    is_body_destination: bool8,
     mode: u64,
-    is_aarch64: bool
-) -> bool {
+    is_aarch64: bool8
+) -> bool8 {
     is_body_destination && (mode == MODE_LOADER_STACK || mode == MODE_LINUX_ARGUMENTS || mode == MODE_OWNED_STACK || (mode == MODE_RECEIVER && is_aarch64))
 }
 

@@ -66,7 +66,7 @@ public data PaFuncParam [copy] {
     place_id: u32;
     access: PaAccess;
     multiplicity: PaMultiplicity;
-    is_view_descriptor: bool;
+    is_view_descriptor: bool8;
     byte_size: u32;
     alignment: u16;
 }
@@ -74,40 +74,40 @@ public data PaFuncParam [copy] {
 public data PaCallArg [copy] {
     place_id: u32;
     access: PaAccess;
-    path_empty: bool;
-    indices_empty: bool;
+    path_empty: bool8;
+    indices_empty: bool8;
     source_byte_offset: u32;
-    fragment_compatible: bool;
-    has_access_binding: bool;
+    fragment_compatible: bool8;
+    has_access_binding: bool8;
 }
 
 public data PaInstruction [copy] {
     operation_id: u32;
     kind: PaInstKind;
     result_place_id: u32;
-    has_result_place: bool;
+    has_result_place: bool8;
     result_multiplicity: PaMultiplicity;
-    result_has_claims: bool;
-    result_has_quals: bool;
-    result_is_view_descriptor: bool;
+    result_has_claims: bool8;
+    result_has_quals: bool8;
+    result_is_view_descriptor: bool8;
     result_byte_size: u32;
     result_alignment: u16;
     src_place_0: u32;
-    has_src_0: bool;
+    has_src_0: bool8;
     src_place_1: u32;
-    has_src_1: bool;
+    has_src_1: bool8;
     src_place_2: u32;
-    has_src_2: bool;
+    has_src_2: bool8;
     // Specific flags for LeafCopy / StoreStructuralField / EstablishReference / DirectScalarRead / Call.
-    is_ordinary_path: bool;
-    is_whole_ordinary_path: bool;
+    is_ordinary_path: bool8;
+    is_whole_ordinary_path: bool8;
     byte_offset: u32;
-    has_indices: bool;
-    is_streaming: bool;
-    is_owned_result_dest: bool;
-    is_field_none: bool;
-    is_shared_reference: bool;
-    direct_read_canonical: bool;
+    has_indices: bool8;
+    is_streaming: bool8;
+    is_owned_result_dest: bool8;
+    is_field_none: bool8;
+    is_shared_reference: bool8;
+    direct_read_canonical: bool8;
     direct_read_size: u32;
     arg_start: u64;
     arg_len: u64;
@@ -115,7 +115,7 @@ public data PaInstruction [copy] {
 
 public data PaBlock [copy] {
     block_index: u32;
-    is_entry_block: bool;
+    is_entry_block: bool8;
     inst_start: u64;
     inst_len: u64;
     param_start: u64;
@@ -126,10 +126,10 @@ public data PaBlock [copy] {
     target_0: u32;
     target_1: u32;
     // Return info for Step 6.
-    return_is_op_result: bool;
+    return_is_op_result: bool8;
     return_producer_op: u32;
     return_place_id: u32;
-    return_needs_memory_home: bool;
+    return_needs_memory_home: bool8;
     // Extra terminator places (bindings, subject, cleanup calls, etc.).
     term_place_start: u64;
     term_place_len: u64;
@@ -140,11 +140,11 @@ public data PaBlock [copy] {
 }
 
 public data PaFunctionInput [copy] {
-    has_structural: bool;
-    has_indirect_return: bool;
+    has_structural: bool8;
+    has_indirect_return: bool8;
     return_shape_byte_size: u32;
     return_shape_alignment: u16;
-    return_placement_fragment_ok: bool;
+    return_placement_fragment_ok: bool8;
 }
 
 // -----------------------------------------------------------------------------
@@ -179,7 +179,7 @@ public data PlaceAliasingFactsHeader [copy] {
     mention_len: u64;
     opaque_len: u64;
     pred_count_len: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 public machine place_aliasing_facts_header_empty(
@@ -217,7 +217,7 @@ public data PlaceAliasingFacts [copy] {
     opaque_len: u64;
     pred_counts: [u32; 32];
     pred_count_len: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 public machine place_aliasing_facts_empty(
@@ -242,7 +242,7 @@ public machine place_aliasing_facts_empty(
 
 public machine instruction_may_mutate_existing_memory(
     kind: PaInstKind
-) -> bool {
+) -> bool8 {
     match kind {
         PaInstKind::PureScalar -> false,
         PaInstKind::PackedUnary -> false,
@@ -267,7 +267,7 @@ public machine instruction_may_mutate_existing_memory(
 
 machine is_aliasing_mult(
     m: PaMultiplicity
-) -> bool {
+) -> bool8 {
     match m {
         PaMultiplicity::Unrestricted -> true,
         PaMultiplicity::Affine -> true,
@@ -402,7 +402,7 @@ machine bsearch_u32(
     target: u32,
     low: u64,
     rem: u64
-) -> bool
+) -> bool8
     requires len <= arr.length
     requires low <= len
     requires rem <= len - low
@@ -468,7 +468,7 @@ machine has_sole_u32(
     sorted: @[u32],
     len: u64,
     target: u32
-) -> bool
+) -> bool8
     requires len <= sorted.length {
     let pos: u64 = lower_bound_u32_loop(sorted, len, target, 0u64, len);
     transition pos < len {
@@ -491,14 +491,14 @@ machine has_sole_u32(
 machine op_place_lt(
     a: OpPlacePair,
     b: OpPlacePair
-) -> bool {
+) -> bool8 {
     a.operation_id < b.operation_id || (a.operation_id == b.operation_id && a.place_id < b.place_id)
 }
 
 machine op_place_eq(
     a: OpPlacePair,
     b: OpPlacePair
-) -> bool {
+) -> bool8 {
     a.operation_id == b.operation_id && a.place_id == b.place_id
 }
 
@@ -628,7 +628,7 @@ machine bsearch_op_place(
     target: OpPlacePair,
     low: u64,
     rem: u64
-) -> bool
+) -> bool8
     requires len <= arr.length
     requires low <= len
     requires rem <= len - low
@@ -747,7 +747,7 @@ machine heapsort_deferred_prefix(
 }
 
 data DeferredLookup [copy] {
-    found: bool;
+    found: bool8;
     entry: DeferredLocalAlias;
 }
 
@@ -901,7 +901,7 @@ machine heapsort_pointer_backed_prefix(
 }
 
 data PbLookup [copy] {
-    found: bool;
+    found: bool8;
     entry: PointerBackedEntry;
 }
 
@@ -957,14 +957,14 @@ machine bsearch_pb(
 machine mention_lt(
     a: |pa|::PlaceMentionEntry,
     b: |pa|::PlaceMentionEntry
-) -> bool {
+) -> bool8 {
     a.place_id < b.place_id || (a.place_id == b.place_id && (a.block_index < b.block_index || (a.block_index == b.block_index && a.inst_index < b.inst_index)))
 }
 
 machine mention_eq(
     a: |pa|::PlaceMentionEntry,
     b: |pa|::PlaceMentionEntry
-) -> bool {
+) -> bool8 {
     a.place_id == b.place_id && a.block_index == b.block_index && a.inst_index == b.inst_index
 }
 
@@ -1100,10 +1100,10 @@ data AnalyzeScratchHeader [copy] {
     other_mutated_len: u64;
     stored_len: u64;
     pb_len: u64;
-    has_local_establish: bool;
-    has_establish_record: bool;
-    has_leaf_copy: bool;
-    has_packed_op: bool;
+    has_local_establish: bool8;
+    has_establish_record: bool8;
+    has_leaf_copy: bool8;
+    has_packed_op: bool8;
     walk_stamp: u32;
 }
 
@@ -1128,7 +1128,7 @@ machine push_mutated(
     hdr: @mutable PlaceAliasingFactsHeader,
     mutated: @mutable [u32],
     place_id: u32
-) -> bool {
+) -> bool8 {
     let idx: u64 = hdr.mutated_len;
     transition idx < mutated.length {
         false -> {
@@ -1148,7 +1148,7 @@ machine push_other_mutated(
     sc: @mutable AnalyzeScratchHeader,
     other_mutated: @mutable [u32],
     place_id: u32
-) -> bool {
+) -> bool8 {
     let idx: u64 = sc.other_mutated_len;
     transition idx < other_mutated.length {
         false -> {
@@ -1169,9 +1169,9 @@ machine push_both_mutated(
     sc: @mutable AnalyzeScratchHeader,
     other_mutated: @mutable [u32],
     place_id: u32
-) -> bool {
-    let a: bool = push_mutated(hdr, mutated, place_id);
-    let b: bool = push_other_mutated(hdr, sc, other_mutated, place_id);
+) -> bool8 {
+    let a: bool8 = push_mutated(hdr, mutated, place_id);
+    let b: bool8 = push_other_mutated(hdr, sc, other_mutated, place_id);
     a && b
 }
 
@@ -1179,7 +1179,7 @@ machine push_needs_home(
     hdr: @mutable PlaceAliasingFactsHeader,
     needs_memory_home: @mutable [u32],
     place_id: u32
-) -> bool {
+) -> bool8 {
     let idx: u64 = hdr.needs_memory_home_len;
     transition idx < needs_memory_home.length {
         false -> {
@@ -1199,7 +1199,7 @@ machine push_stored(
     sc: @mutable AnalyzeScratchHeader,
     stored_places: @mutable [u32],
     place_id: u32
-) -> bool {
+) -> bool8 {
     let idx: u64 = sc.stored_len;
     transition idx < stored_places.length {
         false -> {
@@ -1221,7 +1221,7 @@ machine push_pb(
     place_id: u32,
     byte_size: u32,
     alignment: u16
-) -> bool {
+) -> bool8 {
     let idx: u64 = sc.pb_len;
     transition idx < pointer_backed.length {
         false -> {
@@ -1246,7 +1246,7 @@ machine push_mention(
     place_id: u32,
     block_idx: u32,
     inst_idx: u32
-) -> bool {
+) -> bool8 {
     let idx: u64 = hdr.mention_len;
     transition idx < mention_entries.length {
         false -> {
@@ -1270,7 +1270,7 @@ machine push_opaque(
     opaque_sites: @mutable [|pa|::OpaqueMentionSite],
     block_idx: u32,
     inst_idx: u32
-) -> bool {
+) -> bool8 {
     let idx: u64 = hdr.opaque_len;
     transition idx < opaque_sites.length {
         false -> {
@@ -1297,7 +1297,7 @@ machine scan_func_params_loop(
     sc: @mutable AnalyzeScratchHeader,
     other_mutated: @mutable [u32],
     pointer_backed: @mutable [PointerBackedEntry]
-) -> bool
+) -> bool8
     requires idx <= params.length
     terminates by params.length - idx {
     transition idx < params.length {
@@ -1335,7 +1335,7 @@ machine scan_u32_slice_both_mutated(
     mutated: @mutable [u32],
     sc: @mutable AnalyzeScratchHeader,
     other_mutated: @mutable [u32]
-) -> bool
+) -> bool8
     requires start <= end && end <= places.length
     terminates by end - start {
     transition start < end {
@@ -1353,7 +1353,7 @@ machine scan_u32_slice_needs_home(
     end: u64,
     hdr: @mutable PlaceAliasingFactsHeader,
     needs_memory_home: @mutable [u32]
-) -> bool
+) -> bool8
     requires start <= end && end <= places.length
     terminates by end - start {
     transition start < end {
@@ -1369,35 +1369,35 @@ machine scan_call_args_loop(
     args: @[PaCallArg],
     start: u64,
     end: u64,
-    allow_owned_readonly: bool,
+    allow_owned_readonly: bool8,
     hdr: @mutable PlaceAliasingFactsHeader,
     mutated: @mutable [u32],
     needs_memory_home: @mutable [u32],
     sc: @mutable AnalyzeScratchHeader,
     other_mutated: @mutable [u32]
-) -> bool
+) -> bool8
     requires start <= end && end <= args.length
     terminates by end - start {
     transition start < end {
         false -> true,
         true -> {
             let a: PaCallArg = args[start];
-            let is_shared: bool = match a.access {
+            let is_shared: bool8 = match a.access {
                 PaAccess::SharedBorrow -> true,
                 _ -> false
             };
-            let is_owned: bool = match a.access {
+            let is_owned: bool8 = match a.access {
                 PaAccess::Owned -> true,
                 _ -> false
             };
-            let readonly: bool = is_shared || (allow_owned_readonly && is_owned);
+            let readonly: bool8 = is_shared || (allow_owned_readonly && is_owned);
             match !readonly || a.has_access_binding {
                 true -> {
                     _ = push_both_mutated(hdr, mutated, sc, other_mutated, a.place_id);
                 },
                 false -> {}
             };
-            let needs_home: bool = !allow_owned_readonly || !is_owned || !a.path_empty || !a.indices_empty || a.source_byte_offset != 0u32 || !a.fragment_compatible
+            let needs_home: bool8 = !allow_owned_readonly || !is_owned || !a.path_empty || !a.indices_empty || a.source_byte_offset != 0u32 || !a.fragment_compatible
                 || a.has_access_binding;
             match needs_home {
                 true -> {
@@ -1414,17 +1414,17 @@ machine scan_record_args_loop(
     args: @[PaCallArg],
     start: u64,
     end: u64,
-    all_need_home: bool,
+    all_need_home: bool8,
     hdr: @mutable PlaceAliasingFactsHeader,
     needs_memory_home: @mutable [u32]
-) -> bool
+) -> bool8
     requires start <= end && end <= args.length
     terminates by end - start {
     transition start < end {
         false -> true,
         true -> {
             let a: PaCallArg = args[start];
-            let is_owned: bool = match a.access {
+            let is_owned: bool8 = match a.access {
                 PaAccess::Owned -> true,
                 _ -> false
             };
@@ -1445,7 +1445,7 @@ machine mark_result_if_restricted(
     mutated: @mutable [u32],
     sc: @mutable AnalyzeScratchHeader,
     other_mutated: @mutable [u32]
-) -> bool {
+) -> bool8 {
     match row.has_result_place && (row.result_has_claims || row.result_has_quals || !is_aliasing_mult(row.result_multiplicity)) {
         true -> push_both_mutated(hdr, mutated, sc, other_mutated, row.result_place_id),
         false -> true
@@ -1464,7 +1464,7 @@ machine scan_block_insts_step3(
     other_mutated: @mutable [u32],
     stored_places: @mutable [u32],
     pointer_backed: @mutable [PointerBackedEntry]
-) -> bool
+) -> bool8
     requires start <= end && end <= insts.length
     terminates by end - start {
     transition start < end {
@@ -1695,7 +1695,7 @@ machine scan_block_insts_step3(
                     scan_block_insts_step3(insts, args, start + 1u64, end, hdr, mutated, needs_memory_home, sc, other_mutated, stored_places, pointer_backed)
                 },
                 PaInstKind::DirectScalarRead -> {
-                    let frag_ok: bool = row.direct_read_canonical && |lvf|::direct_fragment_scalar_read_ok(row.byte_offset, row.direct_read_size);
+                    let frag_ok: bool8 = row.direct_read_canonical && |lvf|::direct_fragment_scalar_read_ok(row.byte_offset, row.direct_read_size);
                     match row.has_src_0 && !frag_ok {
                         true -> {
                             _ = push_needs_home(hdr, needs_memory_home, row.src_place_0);
@@ -1748,7 +1748,7 @@ machine scan_blocks_step2_3(
     block_params: @[u32],
     term_mutated: @[u32],
     term_home: @[u32],
-    return_placement_fragment_ok: bool,
+    return_placement_fragment_ok: bool8,
     idx: u64,
     hdr: @mutable PlaceAliasingFactsHeader,
     mutated: @mutable [u32],
@@ -1757,7 +1757,7 @@ machine scan_blocks_step2_3(
     other_mutated: @mutable [u32],
     stored_places: @mutable [u32],
     pointer_backed: @mutable [PointerBackedEntry]
-) -> bool
+) -> bool8
     requires idx <=
     blocks.length
     terminates by
@@ -1813,7 +1813,7 @@ machine scan_blocks_step2_3(
                 },
                 false -> {}
             };
-            let ret_needs_home: bool = match blk.term_kind {
+            let ret_needs_home: bool8 = match blk.term_kind {
                 PaTermKind::Return -> blk.return_needs_memory_home || (blk.return_is_op_result && !return_placement_fragment_ok),
                 PaTermKind::ReturnCleanup -> blk.return_needs_memory_home || (blk.return_is_op_result && !return_placement_fragment_ok),
                 _ -> false
@@ -1853,7 +1853,7 @@ machine bump_pred_count(
     hdr: @mutable PlaceAliasingFactsHeader,
     pred_counts: @mutable [u32],
     target_block: u32
-) -> bool {
+) -> bool8 {
     match target_block == |pa|::NONE_BLOCK {
         true -> true,
         false -> {
@@ -1883,7 +1883,7 @@ machine compute_pred_counts_loop(
     idx: u64,
     hdr: @mutable PlaceAliasingFactsHeader,
     pred_counts: @mutable [u32]
-) -> bool
+) -> bool8
     requires idx <=
     blocks.length
     terminates by
@@ -1919,12 +1919,12 @@ machine inst_mentions_place_exact(
     row: PaInstruction,
     args: @[PaCallArg],
     target: u32
-) -> bool {
+) -> bool8 {
     match row.kind {
         PaInstKind::OpaqueMutating -> true,
         PaInstKind::PureScalar -> false,
         _ -> {
-            let direct_hit: bool = (row.has_result_place && row.result_place_id == target) || (row.has_src_0 && row.src_place_0 == target) || (row.has_src_1
+            let direct_hit: bool8 = (row.has_result_place && row.result_place_id == target) || (row.has_src_0 && row.src_place_0 == target) || (row.has_src_1
                 && row.src_place_1 == target) || (row.has_src_2 && row.src_place_2 == target);
             match direct_hit {
                 true -> true,
@@ -1943,7 +1943,7 @@ machine args_mention_place_loop(
     start: u64,
     end: u64,
     target: u32
-) -> bool
+) -> bool8
     requires start <= end && end <= args.length
     terminates by end - start {
     transition start < end {
@@ -1957,9 +1957,9 @@ machine args_mention_place_loop(
 }
 
 data Step5WalkStep [copy] {
-    stopped: bool;
-    found_full_overwrite: bool;
-    found_deferred: bool;
+    stopped: bool8;
+    found_full_overwrite: bool8;
+    found_deferred: bool8;
     store_op: u32;
     source_place: u32;
 }
@@ -1972,8 +1972,8 @@ machine step5_scan_insts_range(
     dest: u32,
     dest_byte_size: u32,
     dest_alignment: u16,
-    deferred_eligible: bool,
-    has_structural: bool,
+    deferred_eligible: bool8,
+    has_structural: bool8,
     mutated: @[u32],
     mutated_len: u64,
     pointer_backed: @[PointerBackedEntry],
@@ -1993,13 +1993,13 @@ machine step5_scan_insts_range(
             },
         true -> {
             let later: PaInstruction = insts[start];
-            let is_store_to_dest: bool = later.has_result_place && later.result_place_id == dest && match later.kind {
+            let is_store_to_dest: bool8 = later.has_result_place && later.result_place_id == dest && match later.kind {
                 PaInstKind::StoreStructuralField -> true,
                 _ -> false
             };
             match is_store_to_dest {
                 true -> {
-                    let is_full: bool = later.is_owned_result_dest && later.is_whole_ordinary_path && later.is_field_none && !later.has_indices
+                    let is_full: bool8 = later.is_owned_result_dest && later.is_whole_ordinary_path && later.is_field_none && !later.has_indices
                         && later.byte_offset == 0u32 && later.result_byte_size == dest_byte_size && later.has_src_0 && later.src_place_0 != dest;
                     match is_full {
                         false -> Step5WalkStep {
@@ -2011,9 +2011,9 @@ machine step5_scan_insts_range(
                             },
                         true -> {
                             let src_p: u32 = later.src_place_0;
-                            let src_not_mutated: bool = !bsearch_u32(mutated, mutated_len, src_p, 0u64, mutated_len);
+                            let src_not_mutated: bool8 = !bsearch_u32(mutated, mutated_len, src_p, 0u64, mutated_len);
                             let pb_lk: PbLookup = bsearch_pb(pointer_backed, pb_len, src_p, 0u64, pb_len);
-                            let can_defer: bool = !later.is_streaming && deferred_eligible && later.result_alignment >= dest_alignment && src_not_mutated
+                            let can_defer: bool8 = !later.is_streaming && deferred_eligible && later.result_alignment >= dest_alignment && src_not_mutated
                                 && has_structural && pb_lk.found && pb_lk.entry.byte_size >= dest_byte_size && pb_lk.entry.alignment >= dest_alignment;
                             Step5WalkStep {
                                 stopped: true,
@@ -2065,9 +2065,9 @@ machine step5_walk_blocks(
     dest: u32,
     dest_byte_size: u32,
     dest_alignment: u16,
-    deferred_eligible: bool,
-    has_structural: bool,
-    crossed_jump: bool,
+    deferred_eligible: bool8,
+    has_structural: bool8,
+    crossed_jump: bool8,
     remaining: u64,
     mutated: @[u32],
     mutated_len: u64,
@@ -2190,7 +2190,7 @@ machine step5_block_insts_loop(
     inst_start: u64,
     inst_len: u64,
     local_idx: u64,
-    has_structural: bool,
+    has_structural: bool8,
     hdr: @mutable PlaceAliasingFactsHeader,
     mutated: @[u32],
     pred_counts: @[u32],
@@ -2201,7 +2201,7 @@ machine step5_block_insts_loop(
     stored_places: @[u32],
     pointer_backed: @[PointerBackedEntry],
     visited_stamp: @mutable [u32]
-) -> bool
+) -> bool8
     requires block_idx <
     blocks.length
     requires inst_start <= insts.length && inst_len <= insts.length - inst_start
@@ -2211,7 +2211,7 @@ machine step5_block_insts_loop(
         false -> true,
         true -> {
             let row: PaInstruction = insts[inst_start + local_idx];
-            let is_local: bool = row.has_result_place && row.result_byte_size > 0u32 && match row.kind {
+            let is_local: bool8 = row.has_result_place && row.result_byte_size > 0u32 && match row.kind {
                 PaInstKind::EstablishLocal -> true,
                 _ -> false
             };
@@ -2269,7 +2269,7 @@ machine step5_block_insts_loop(
                                         visited_stamp
                                     ),
                                 true -> {
-                                    let deferred_eligible: bool = !row.result_has_claims && !row.result_has_quals && is_aliasing_mult(row.result_multiplicity)
+                                    let deferred_eligible: bool8 = !row.result_has_claims && !row.result_has_quals && is_aliasing_mult(row.result_multiplicity)
                                         && !row.result_is_view_descriptor && !bsearch_u32(other_mutated, sc.other_mutated_len, dest, 0u64, sc.other_mutated_len)
                                         && has_sole_u32(stored_places, sc.stored_len, dest);
                                     let walk_res: Step5WalkStep = step5_walk_blocks(
@@ -2443,7 +2443,7 @@ machine step5_blocks_loop(
     insts: @[PaInstruction],
     args: @[PaCallArg],
     block_idx: u64,
-    has_structural: bool,
+    has_structural: bool8,
     hdr: @mutable PlaceAliasingFactsHeader,
     mutated: @[u32],
     pred_counts: @[u32],
@@ -2454,7 +2454,7 @@ machine step5_blocks_loop(
     stored_places: @[u32],
     pointer_backed: @[PointerBackedEntry],
     visited_stamp: @mutable [u32]
-) -> bool
+) -> bool8
     requires block_idx <=
     blocks.length
     terminates by
@@ -2515,7 +2515,7 @@ machine add_deferred_homes_loop(
     idx: u64,
     hdr: @mutable PlaceAliasingFactsHeader,
     needs_memory_home: @mutable [u32]
-) -> bool
+) -> bool8
     requires count <= deferred_locals.length
     requires idx <= count
     terminates by count - idx {
@@ -2542,7 +2542,7 @@ machine push_arg_mentions_loop(
     inst_u32: u32,
     hdr: @mutable PlaceAliasingFactsHeader,
     mention_entries: @mutable [|pa|::PlaceMentionEntry]
-) -> bool
+) -> bool8
     requires start <= end && end <= args.length
     terminates by end - start {
     transition start < end {
@@ -2564,7 +2564,7 @@ machine build_mentions_insts_loop(
     hdr: @mutable PlaceAliasingFactsHeader,
     mention_entries: @mutable [|pa|::PlaceMentionEntry],
     opaque_sites: @mutable [|pa|::OpaqueMentionSite]
-) -> bool
+) -> bool8
     requires inst_start <= insts.length && inst_len <= insts.length - inst_start
     requires local_idx <= inst_len
     terminates by inst_len - local_idx {
@@ -2628,7 +2628,7 @@ machine push_term_mentions_loop(
     block_u32: u32,
     hdr: @mutable PlaceAliasingFactsHeader,
     mention_entries: @mutable [|pa|::PlaceMentionEntry]
-) -> bool
+) -> bool8
     requires start <= end && end <= term_places.length
     terminates by end - start {
     transition start < end {
@@ -2649,7 +2649,7 @@ machine build_mentions_blocks_loop(
     hdr: @mutable PlaceAliasingFactsHeader,
     mention_entries: @mutable [|pa|::PlaceMentionEntry],
     opaque_sites: @mutable [|pa|::OpaqueMentionSite]
-) -> bool
+) -> bool8
     requires block_idx <=
     blocks.length
     terminates by
@@ -2699,9 +2699,9 @@ machine build_mentions_blocks_loop(
 // -----------------------------------------------------------------------------
 
 data Step6HopScan [copy] {
-    sole_use_ok: bool;
-    owner_term_mentions: bool;
-    has_next_hop: bool;
+    sole_use_ok: bool8;
+    owner_term_mentions: bool8;
+    has_next_hop: bool8;
     next_producer_op: u32;
     next_store_op: u32;
     next_place: u32;
@@ -2715,7 +2715,7 @@ machine step6_check_opaque_loop(
     cur_producer: u32,
     cur_store_op: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires opaque_len <= opaque.length
     requires idx <= opaque_len
     terminates by opaque_len - idx {
@@ -2879,7 +2879,7 @@ machine step6_scan_mentions_loop(
                                                                         next_place: 0u32
                                                                     },
                                                                 false -> {
-                                                                    let is_store: bool = row.has_result_place && row.has_src_0 && row.src_place_0 == cur_place
+                                                                    let is_store: bool8 = row.has_result_place && row.has_src_0 && row.src_place_0 == cur_place
                                                                         && match row.kind {
                                                                         PaInstKind::StoreStructuralField -> true,
                                                                         _ -> false
@@ -2969,7 +2969,7 @@ machine step6_trace_hops(
     return_producer: u32,
     return_place: u32,
     remaining_hops: u64
-) -> bool
+) -> bool8
     requires mention_len <= mention_entries.length
     requires opaque_len <= opaque_sites.length
     requires deferred_len <= deferred_locals.length
@@ -3059,7 +3059,7 @@ machine step6_block_insts_loop(
     opaque_sites: @[|pa|::OpaqueMentionSite],
     deferred_locals: @[DeferredLocalAlias],
     direct_indirect_return_records: @mutable [OpPlacePair]
-) -> bool
+) -> bool8
     requires inst_start <= insts.length && inst_len <= insts.length - inst_start
     requires local_idx <= inst_len
     terminates by inst_len - local_idx {
@@ -3067,7 +3067,7 @@ machine step6_block_insts_loop(
         false -> true,
         true -> {
             let row: PaInstruction = insts[inst_start + local_idx];
-            let is_rec: bool = row.has_result_place && match row.kind {
+            let is_rec: bool8 = row.has_result_place && match row.kind {
                 PaInstKind::EstablishRecord -> true,
                 _ -> false
             };
@@ -3099,7 +3099,7 @@ machine step6_block_insts_loop(
                             false
                         },
                         true -> {
-                            let eligible: bool = row.result_byte_size == ret_bytes && row.result_alignment == ret_align && !row.result_has_claims
+                            let eligible: bool8 = row.result_byte_size == ret_bytes && row.result_alignment == ret_align && !row.result_has_claims
                                 && !row.result_has_quals && is_aliasing_mult(row.result_multiplicity) && !row.result_is_view_descriptor && !bsearch_u32(
                                 mutated,
                                 hdr.mutated_len,
@@ -3237,7 +3237,7 @@ machine step6_blocks_loop(
     opaque_sites: @[|pa|::OpaqueMentionSite],
     deferred_locals: @[DeferredLocalAlias],
     direct_indirect_return_records: @mutable [OpPlacePair]
-) -> bool
+) -> bool8
     requires block_idx <=
     blocks.length
     terminates by
@@ -3249,7 +3249,7 @@ machine step6_blocks_loop(
                 false -> false,
                 true -> {
                     let blk: PaBlock = blocks[block_idx];
-                    let is_ret_op: bool = blk.return_is_op_result && match blk.term_kind {
+                    let is_ret_op: bool8 = blk.return_is_op_result && match blk.term_kind {
                         PaTermKind::Return -> true,
                         _ -> false
                     };
@@ -3300,7 +3300,7 @@ machine step6_blocks_loop(
 // -----------------------------------------------------------------------------
 
 data MaxUseScan [copy] {
-    found: bool;
+    found: bool8;
     max_inst: u64;
 }
 
@@ -3366,7 +3366,7 @@ machine any_intervening_mutation_loop(
     insts: @[PaInstruction],
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start <= end && end <= insts.length
     terminates by end - start {
     transition start < end {
@@ -3384,7 +3384,7 @@ machine call_args_owned_no_binding_loop(
     start: u64,
     end: u64,
     target: u32
-) -> bool
+) -> bool8
     requires start <= end && end <= args.length
     terminates by end - start {
     transition start < end {
@@ -3394,7 +3394,7 @@ machine call_args_owned_no_binding_loop(
             match a.place_id == target {
                 false -> call_args_owned_no_binding_loop(args, start + 1u64, end, target),
                 true -> {
-                    let owned: bool = match a.access {
+                    let owned: bool8 = match a.access {
                         PaAccess::Owned -> true,
                         _ -> false
                     };
@@ -3420,7 +3420,7 @@ machine step7_block_insts_loop(
     mention_entries: @[|pa|::PlaceMentionEntry],
     opaque_sites: @[|pa|::OpaqueMentionSite],
     same_block_unmutated_leaf_copies: @mutable [OpPlacePair]
-) -> bool
+) -> bool8
     requires inst_start <= insts.length && inst_len <= insts.length - inst_start
     requires local_idx <= inst_len
     terminates by inst_len - local_idx {
@@ -3431,11 +3431,11 @@ machine step7_block_insts_loop(
                 false -> false,
                 true -> {
                     let row: PaInstruction = insts[inst_start + local_idx];
-                    let is_lc: bool = row.has_result_place && row.has_src_0 && match row.kind {
+                    let is_lc: bool8 = row.has_result_place && row.has_src_0 && match row.kind {
                         PaInstKind::StructuralLeafCopy -> true,
                         _ -> false
                     };
-                    let pre_ok: bool = is_lc && row.result_byte_size > 0u32 && row.result_place_id != row.src_place_0 && row.is_ordinary_path
+                    let pre_ok: bool8 = is_lc && row.result_byte_size > 0u32 && row.result_place_id != row.src_place_0 && row.is_ordinary_path
                         && !row.result_has_claims && !row.result_has_quals && is_aliasing_mult(row.result_multiplicity) && !row.result_is_view_descriptor
                         && !bsearch_u32(mutated, hdr.mutated_len, row.result_place_id, 0u64, hdr.mutated_len);
                     match pre_ok {
@@ -3455,7 +3455,7 @@ machine step7_block_insts_loop(
                             ),
                         true -> {
                             let def_u32: u32 = local_idx as u32;
-                            let escapes: bool = |pa|::place_escapes_same_block_window(
+                            let escapes: bool8 = |pa|::place_escapes_same_block_window(
                                 @mention_entries[..hdr.mention_len],
                                 @opaque_sites[..hdr.opaque_len],
                                 row.result_place_id,
@@ -3541,7 +3541,7 @@ machine step7_block_insts_loop(
                                                                         same_block_unmutated_leaf_copies
                                                                     ),
                                                                 true -> {
-                                                                    let mut_between: bool = any_intervening_mutation_loop(insts, s_from, s_to);
+                                                                    let mut_between: bool8 = any_intervening_mutation_loop(insts, s_from, s_to);
                                                                     match mut_between {
                                                                         true ->
                                                                             step7_block_insts_loop(
@@ -3559,7 +3559,7 @@ machine step7_block_insts_loop(
                                                                             ),
                                                                         false -> {
                                                                             let last_row: PaInstruction = insts[inst_start + u2.max_inst];
-                                                                            let last_safe: bool = match !instruction_may_mutate_existing_memory(last_row.kind) {
+                                                                            let last_safe: bool8 = match !instruction_may_mutate_existing_memory(last_row.kind) {
                                                                                 true -> true,
                                                                                 false ->
                                                                                     match last_row.kind {
@@ -3664,7 +3664,7 @@ machine step7_blocks_loop(
     mention_entries: @[|pa|::PlaceMentionEntry],
     opaque_sites: @[|pa|::OpaqueMentionSite],
     same_block_unmutated_leaf_copies: @mutable [OpPlacePair]
-) -> bool
+) -> bool8
     requires block_idx <=
     blocks.length
     terminates by
@@ -3810,7 +3810,7 @@ public machine analyze_place_aliasing_slices(
     };
 
     // Step 4: predecessor counts.
-    let need_preds: bool = (sc.has_local_establish && sc.stored_len > 0u64) || (sc.has_packed_op && blocks.length > 1u64);
+    let need_preds: bool8 = (sc.has_local_establish && sc.stored_len > 0u64) || (sc.has_packed_op && blocks.length > 1u64);
     match need_preds {
         true ->
             match blocks.length <= pred_counts.length && blocks.length <= visited_stamp_scratch.length {
@@ -3868,7 +3868,7 @@ public machine analyze_place_aliasing_slices(
     hdr.needs_memory_home_len = sort_and_dedup_u32_checked(needs_memory_home, hdr.needs_memory_home_len);
 
     // Build flat sorted PlaceMentionIndex when Step 6, Step 7, or packed queries need it.
-    let indirect_ret_eligible: bool = sc.has_establish_record && fn_in.has_structural && fn_in.has_indirect_return && fn_in.return_shape_byte_size > 0u32;
+    let indirect_ret_eligible: bool8 = sc.has_establish_record && fn_in.has_structural && fn_in.has_indirect_return && fn_in.return_shape_byte_size > 0u32;
     match indirect_ret_eligible || sc.has_leaf_copy || sc.has_packed_op {
         true -> {
             _ = build_mentions_blocks_loop(blocks, insts, args, term_places, 0u64, @mutable hdr, mention_entries, opaque_sites);
@@ -4014,7 +4014,7 @@ public machine facts_is_direct_indirect_return_record_slices(
     direct_indirect_return_records: @[OpPlacePair],
     op_id: u32,
     place_id: u32
-) -> bool {
+) -> bool8 {
     transition !hdr.overflowed && hdr.direct_return_len <= direct_indirect_return_records.length {
         false -> false,
         true ->
@@ -4033,7 +4033,7 @@ public machine facts_is_same_block_unmutated_leaf_copy_slices(
     same_block_unmutated_leaf_copies: @[OpPlacePair],
     op_id: u32,
     place_id: u32
-) -> bool {
+) -> bool8 {
     transition !hdr.overflowed && hdr.same_block_leaf_len <= same_block_unmutated_leaf_copies.length {
         false -> false,
         true ->
@@ -4052,7 +4052,7 @@ public machine facts_is_overwritten_before_read_slices(
     overwritten_before_read: @[OpPlacePair],
     op_id: u32,
     place_id: u32
-) -> bool {
+) -> bool8 {
     transition !hdr.overflowed && hdr.overwritten_len <= overwritten_before_read.length {
         false -> false,
         true ->
@@ -4064,7 +4064,7 @@ public machine facts_is_immutable_result_slices(
     hdr: PlaceAliasingFactsHeader,
     mutated: @[u32],
     place_id: u32
-) -> bool {
+) -> bool8 {
     transition !hdr.overflowed && hdr.mutated_len <= mutated.length {
         false -> false,
         true -> !bsearch_u32(mutated, hdr.mutated_len, place_id, 0u64, hdr.mutated_len)
@@ -4076,7 +4076,7 @@ public machine facts_is_fragment_eligible_slices(
     mutated: @[u32],
     needs_memory_home: @[u32],
     place_id: u32
-) -> bool {
+) -> bool8 {
     transition !hdr.overflowed && hdr.mutated_len <= mutated.length && hdr.needs_memory_home_len <= needs_memory_home.length {
         false -> false,
         true ->
@@ -4095,7 +4095,7 @@ public machine facts_is_immutable_source_slices(
     mutated: @[u32],
     deferred_locals: @[DeferredLocalAlias],
     place_id: u32
-) -> bool {
+) -> bool8 {
     transition !hdr.overflowed && hdr.mutated_len <= mutated.length && hdr.deferred_len <= deferred_locals.length {
         false -> false,
         true ->
@@ -4114,7 +4114,7 @@ public machine facts_is_deferred_establish_slices(
     deferred_locals: @[DeferredLocalAlias],
     op_id: u32,
     place_id: u32
-) -> bool {
+) -> bool8 {
     transition !hdr.overflowed && hdr.deferred_len <= deferred_locals.length {
         false -> false,
         true -> {
@@ -4130,7 +4130,7 @@ public machine facts_is_deferred_store_slices(
     op_id: u32,
     dest_place: u32,
     src_place: u32
-) -> bool {
+) -> bool8 {
     transition !hdr.overflowed && hdr.deferred_len <= deferred_locals.length {
         false -> false,
         true -> {
@@ -4144,7 +4144,7 @@ public machine facts_is_direct_indirect_return_record(
     facts: @PlaceAliasingFacts,
     op_id: u32,
     place_id: u32
-) -> bool {
+) -> bool8 {
     facts_is_direct_indirect_return_record_slices(place_aliasing_facts_header(facts), @facts.direct_indirect_return_records[..], op_id, place_id)
 }
 
@@ -4152,7 +4152,7 @@ public machine facts_is_same_block_unmutated_leaf_copy(
     facts: @PlaceAliasingFacts,
     op_id: u32,
     place_id: u32
-) -> bool {
+) -> bool8 {
     facts_is_same_block_unmutated_leaf_copy_slices(place_aliasing_facts_header(facts), @facts.same_block_unmutated_leaf_copies[..], op_id, place_id)
 }
 
@@ -4160,28 +4160,28 @@ public machine facts_is_overwritten_before_read(
     facts: @PlaceAliasingFacts,
     op_id: u32,
     place_id: u32
-) -> bool {
+) -> bool8 {
     facts_is_overwritten_before_read_slices(place_aliasing_facts_header(facts), @facts.overwritten_before_read[..], op_id, place_id)
 }
 
 public machine facts_is_immutable_result(
     facts: @PlaceAliasingFacts,
     place_id: u32
-) -> bool {
+) -> bool8 {
     facts_is_immutable_result_slices(place_aliasing_facts_header(facts), @facts.mutated[..], place_id)
 }
 
 public machine facts_is_fragment_eligible(
     facts: @PlaceAliasingFacts,
     place_id: u32
-) -> bool {
+) -> bool8 {
     facts_is_fragment_eligible_slices(place_aliasing_facts_header(facts), @facts.mutated[..], @facts.needs_memory_home[..], place_id)
 }
 
 public machine facts_is_immutable_source(
     facts: @PlaceAliasingFacts,
     place_id: u32
-) -> bool {
+) -> bool8 {
     facts_is_immutable_source_slices(place_aliasing_facts_header(facts), @facts.mutated[..], @facts.deferred_locals[..], place_id)
 }
 
@@ -4189,7 +4189,7 @@ public machine facts_is_deferred_establish(
     facts: @PlaceAliasingFacts,
     op_id: u32,
     place_id: u32
-) -> bool {
+) -> bool8 {
     facts_is_deferred_establish_slices(place_aliasing_facts_header(facts), @facts.deferred_locals[..], op_id, place_id)
 }
 
@@ -4198,6 +4198,6 @@ public machine facts_is_deferred_store(
     op_id: u32,
     dest_place: u32,
     src_place: u32
-) -> bool {
+) -> bool8 {
     facts_is_deferred_store_slices(place_aliasing_facts_header(facts), @facts.deferred_locals[..], op_id, dest_place, src_place)
 }

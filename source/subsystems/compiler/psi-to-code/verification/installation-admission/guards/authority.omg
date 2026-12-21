@@ -22,7 +22,7 @@ public data PhysicalProgramHeader [copy] {
 public data FramePlanHeader [copy] {
     target: u32;
     frame_digest: u64;
-    names_physical_machine: bool;
+    names_physical_machine: bool8;
 }
 
 public data BoundInstallationAuthority [copy] {
@@ -40,14 +40,14 @@ public machine authority_matches_frame(
     authority: BoundInstallationAuthority,
     physical_program_identity: u64,
     frame_digest: u64
-) -> bool {
+) -> bool8 {
     authority.physical_program_identity == physical_program_identity && authority.frame_digest == frame_digest
 }
 
 machine req_exact_eq(
     a: |grd|::InstalledStackRequirement,
     b: |grd|::InstalledStackRequirement
-) -> bool {
+) -> bool8 {
     a.installation_machine == b.installation_machine && a.operation_id == b.operation_id && a.placement_index == b.placement_index && a.psi == b.psi
         && a.target == b.target && a.entry_machine == b.entry_machine && a.body_bytes == b.body_bytes && a.bridge_bytes == b.bridge_bytes && a.call_stack_bias == b.call_stack_bias
         && a.alignment == b.alignment && a.has_fault_exclusion == b.has_fault_exclusion && a.has_arrival == b.has_arrival && a.arrival_root_reserve == b.arrival_root_reserve
@@ -66,11 +66,11 @@ machine check_uncomposed_iter(
         false -> {
             let m: |grd|::InstalledStackRequirement = actual[idx];
             let g: |grd|::InstalledStackRequirement = expected[idx];
-            let invalid_uncomposed: bool = m.has_arrival || !|grd|::own_stack_bytes_ok(m) || !|grd|::is_power_of_two_u32(m.alignment);
+            let invalid_uncomposed: bool8 = m.has_arrival || !|grd|::own_stack_bytes_ok(m) || !|grd|::is_power_of_two_u32(m.alignment);
             transition (invalid_uncomposed) {
                 true -> AUTH_ERR_NOT_FINITE_UNCOMPOSED,
                 false -> {
-                    let same_key: bool = |grd|::placement_key_eq(|grd|::req_placement_key(m), |grd|::req_placement_key(g));
+                    let same_key: bool8 = |grd|::placement_key_eq(|grd|::req_placement_key(m), |grd|::req_placement_key(g));
                     transition (!same_key) {
                         true -> AUTH_ERR_KEY_DIFFERS,
                         false -> check_uncomposed_iter(actual, expected, idx + 1u64)
@@ -85,7 +85,7 @@ machine check_exact_reqs_iter(
     actual: @[|grd|::InstalledStackRequirement],
     expected: @[|grd|::InstalledStackRequirement],
     idx: u64
-) -> bool
+) -> bool8
     requires actual.length == expected.length && idx <= actual.length
     terminates by actual.length - idx {
     transition (idx >= actual.length) {
@@ -112,7 +112,7 @@ public machine verify_bound_installation_authority(
         physical_program_identity: 0u64,
         frame_digest: 0u64
     };
-    let prog_mismatch: bool = physical.psi != resources_program.psi || physical.target != resources_program.target || physical.entry_machine != resources_program.machine_id
+    let prog_mismatch: bool8 = physical.psi != resources_program.psi || physical.target != resources_program.target || physical.entry_machine != resources_program.machine_id
         || (root.present && root.adapter_machine != physical.entry_machine) || frame.target != physical.target || !frame.names_physical_machine
         || physical.identity != physical.recomputed_identity;
     transition (prog_mismatch) {
@@ -125,7 +125,7 @@ public machine verify_bound_installation_authority(
                     transition (uncomp_st != AUTH_OK) {
                         true -> AuthorityVerifyOutcome { status: uncomp_st, authority: zero_auth },
                         false -> {
-                            let eq_all: bool = check_exact_reqs_iter(actual, expected, 0u64);
+                            let eq_all: bool8 = check_exact_reqs_iter(actual, expected, 0u64);
                             transition (!eq_all) {
                                 true -> AuthorityVerifyOutcome { status: AUTH_ERR_GUARD_DIFFERS, authority: zero_auth },
                                 false ->

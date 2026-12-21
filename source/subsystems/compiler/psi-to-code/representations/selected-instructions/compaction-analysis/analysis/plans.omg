@@ -21,7 +21,7 @@ public data SelectedFixedInputConstraint [copy] {
 public data EntryDefinition [copy] {
     virtual_register: u32;
     class_id: u32;
-    has_fixed_view: bool;
+    has_fixed_view: bool8;
     fixed_view: u32;
 }
 
@@ -36,7 +36,7 @@ public data BlockLivenessSummary [copy] {
 machine block_liveness_eq(
     left: BlockLivenessSummary,
     right: BlockLivenessSummary
-) -> bool {
+) -> bool8 {
     left.block_id == right.block_id && left.source_block == right.source_block && left.instruction_count == right.instruction_count && left.virtual_live_in_count == right.virtual_live_in_count
         && left.virtual_live_out_count == right.virtual_live_out_count
 }
@@ -55,7 +55,7 @@ public data ConsecutiveRegisterTuple [copy] {
 public machine fragments_overlap(
     left: LiveRangeFragment,
     right: LiveRangeFragment
-) -> bool {
+) -> bool8 {
     left.start_point < left.end_point && right.start_point < right.end_point && left.block_id == right.block_id && left.start_point < right.end_point
         && right.start_point < left.end_point
 }
@@ -65,7 +65,7 @@ public machine live_ranges_overlap_from(
     left_count: u64,
     right_fragments: @[LiveRangeFragment],
     right_count: u64
-) -> bool {
+) -> bool8 {
     // An invalid span cannot establish disjointness.
     match left_count <= left_fragments.length && right_count <= right_fragments.length {
         true -> check_left_fragments(left_fragments, right_fragments, 0u64, left_count, right_count),
@@ -78,7 +78,7 @@ public machine live_ranges_overlap_from(
         left_index: u64,
         left_count: u64,
         right_count: u64
-    ) -> bool
+    ) -> bool8
         requires left_index <= left_count && left_count <= left_fragments.length && right_count <= right_fragments.length
         terminates by left_count - left_index {
         transition left_index < left_count {
@@ -97,7 +97,7 @@ public machine live_ranges_overlap_from(
         right_fragments: @[LiveRangeFragment],
         right_index: u64,
         right_count: u64
-    ) -> bool
+    ) -> bool8
         requires right_index <= right_count && right_count <= right_fragments.length
         terminates by right_count - right_index {
         transition right_index < right_count {
@@ -127,7 +127,7 @@ public machine constraints_push_fixed_input_into(
     fixed_inputs: @mutable [SelectedFixedInputConstraint],
     cursor: @mutable FixedInputCursor,
     row: SelectedFixedInputConstraint
-) -> bool
+) -> bool8
     requires cursor.fixed_input_len <= fixed_inputs.length
     ensures cursor.fixed_input_len <= fixed_inputs.length {
     let fixed_input_index: u64 = cursor.fixed_input_len;
@@ -176,7 +176,7 @@ public machine liveness_plan_push_function_into(
     functions: @mutable [FlatFunctionLiveness],
     header: @mutable FlatLivenessPlanHeader,
     function_summary: FlatFunctionLiveness
-) -> bool
+) -> bool8
     requires header.func_len <= functions.length
     ensures header.func_len <= functions.length {
     let function_index: u64 = header.func_len;
@@ -224,14 +224,14 @@ machine flat_function_liveness_eq(
     left_blocks: @[BlockLivenessSummary],
     right: FlatFunctionLiveness,
     right_blocks: @[BlockLivenessSummary]
-) -> bool {
-    let left_valid: bool = left.block_start <= left_blocks.length && left.block_len <= left_blocks.length - left.block_start;
-    let right_valid: bool = right.block_start <= right_blocks.length && right.block_len <= right_blocks.length - right.block_start;
+) -> bool8 {
+    let left_valid: bool8 = left.block_start <= left_blocks.length && left.block_len <= left_blocks.length - left.block_start;
+    let right_valid: bool8 = right.block_start <= right_blocks.length && right.block_len <= right_blocks.length - right.block_start;
     transition !left_valid || !right_valid {
         true -> false,
         _ -> {
             // Separate slices carry no proof of shared storage.
-            let header_matches: bool = left.machine_id == right.machine_id && left.entry_def_count == right.entry_def_count && left.block_len == right.block_len;
+            let header_matches: bool8 = left.machine_id == right.machine_id && left.entry_def_count == right.entry_def_count && left.block_len == right.block_len;
             transition header_matches {
                 false -> false,
                 true -> compare_blocks(left_blocks, left.block_start, right_blocks, right.block_start, 0u64, left.block_len)
@@ -246,7 +246,7 @@ machine flat_function_liveness_eq(
         right_start: u64,
         block_offset: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires left_start <= left_blocks.length
             && limit <= left_blocks.length - left_start
             && right_start <= right_blocks.length
@@ -272,8 +272,8 @@ public machine liveness_plan_eq_from(
     right_header: FlatLivenessPlanHeader,
     right_functions: @[FlatFunctionLiveness],
     right_blocks: @[BlockLivenessSummary]
-) -> bool {
-    let metadata_matches: bool = left_header.target_id == right_header.target_id && left_header.optimization_unit == right_header.optimization_unit
+) -> bool8 {
+    let metadata_matches: bool8 = left_header.target_id == right_header.target_id && left_header.optimization_unit == right_header.optimization_unit
         && left_header.work_schedule == right_header.work_schedule && left_header.selected_storage_id == right_header.selected_storage_id && left_header.func_len == right_header.func_len;
     transition metadata_matches && left_header.func_len <= left_functions.length && right_header.func_len <= right_functions.length {
         false -> false,
@@ -287,7 +287,7 @@ public machine liveness_plan_eq_from(
         right_blocks: @[BlockLivenessSummary],
         function_index: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires function_index <= limit && limit <= left_functions.length && limit <= right_functions.length
         terminates by limit - function_index {
         transition function_index < limit {
@@ -324,7 +324,7 @@ public machine live_range_push_fragment_into(
     fragments: @mutable [LiveRangeFragment],
     cursor: @mutable LiveRangeCursor,
     fragment: LiveRangeFragment
-) -> bool
+) -> bool8
     requires cursor.fragment_len <= fragments.length
     ensures cursor.fragment_len <= fragments.length {
     let fragment_index: u64 = cursor.fragment_len;

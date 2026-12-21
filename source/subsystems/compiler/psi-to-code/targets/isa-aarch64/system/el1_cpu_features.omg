@@ -33,12 +33,12 @@ public machine encode_el1_cpu_feature(
     output: @mutable [u8]
 ) -> |immediate_offset|::AppendBytesResult
     ensures result.next_len <= output.length {
-    let valid_feature: bool = feature == |aarch64_features|::AARCH64_FEAT_NEON || feature == |aarch64_features|::AARCH64_FEAT_DOT_PROD || feature == |aarch64_features|::AARCH64_FEAT_PMULL
+    let valid_feature: bool8 = feature == |aarch64_features|::AARCH64_FEAT_NEON || feature == |aarch64_features|::AARCH64_FEAT_DOT_PROD || feature == |aarch64_features|::AARCH64_FEAT_PMULL
         || feature == |aarch64_features|::AARCH64_FEAT_SHA3 || feature == |aarch64_features|::AARCH64_FEAT_SVE;
     transition destination > 30u8 || !valid_feature {
         true -> |immediate_offset|::AppendBytesResult { ok: false, next_len: 0u64 },
         _ -> {
-            let is_sve: bool = feature == |aarch64_features|::AARCH64_FEAT_SVE;
+            let is_sve: bool8 = feature == |aarch64_features|::AARCH64_FEAT_SVE;
             let required_bytes: u64 = match is_sve {
                 true -> 36u64,
                 _ -> 32u64

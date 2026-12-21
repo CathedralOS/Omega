@@ -15,10 +15,10 @@ const U32_MAX_AS_U64: u64 = 4294967295;
 
 public data FunctionFieldCandidate [copy] {
     member_hash: u64;
-    is_address: bool;
-    is_erased: bool;
-    is_repeated: bool;
-    readable: bool;
+    is_address: bool8;
+    is_erased: bool8;
+    is_repeated: bool8;
+    readable: bool8;
     byte_offset: u64;
     byte_length: u64;
 }
@@ -29,10 +29,10 @@ public data FunctionFieldResult [copy] {
 }
 
 public machine resolve_function_field_candidate(
-    owner_matches: bool,
+    owner_matches: bool8,
     target_member_hash: u64,
     pointer_bytes: u64,
-    require_readable: bool,
+    require_readable: bool8,
     candidates: @[FunctionFieldCandidate]
 ) -> FunctionFieldResult {
     match !owner_matches {
@@ -44,7 +44,7 @@ public machine resolve_function_field_candidate(
         cs: @[FunctionFieldCandidate],
         target: u64,
         ptr_bytes: u64,
-        req_read: bool,
+        req_read: bool8,
         i: u64,
         matches: u64,
         matched_idx: u64
@@ -113,7 +113,7 @@ public const ROUTE_CHECKED_REQUIREMENT: u8 = 4u8;
 
 public data StructuralParamSlot [copy] {
     position: u32;
-    is_readable_borrow: bool;
+    is_readable_borrow: bool8;
     structural_type: u32;
 }
 
@@ -128,31 +128,31 @@ public data FunctionFieldDispatchResult [copy] {
     status: u8;
     byte_offset: u32;
     table_operand: u32;
-    dispatch_only: bool;
+    dispatch_only: bool8;
 }
 
 public data WrapperClosureOp [copy] {
-    is_indirect_call_or_borrow_at: bool;
-    constructs_extent: bool;
-    is_boundary_call: bool;
-    boundary_returns_extent: bool;
-    boundary_returns_carrier: bool;
-    boundary_is_allowed_view: bool;
+    is_indirect_call_or_borrow_at: bool8;
+    constructs_extent: bool8;
+    is_boundary_call: bool8;
+    boundary_returns_extent: bool8;
+    boundary_returns_carrier: bool8;
+    boundary_is_allowed_view: bool8;
 }
 
 public data SealedIssuerRoute [copy] {
     kind: u8;
-    authorizes_checked_body: bool;
-    external_entry_supplies: bool;
-    native_binding_admitted: bool;
-    extent_provenance_admitted: bool;
-    wrapper_closure_valid: bool;
+    authorizes_checked_body: bool8;
+    external_entry_supplies: bool8;
+    native_binding_admitted: bool8;
+    extent_provenance_admitted: bool8;
+    wrapper_closure_valid: bool8;
 }
 
 // Mirrors `function_field.rs::selected_table`: maps a source formal coordinate across
 // interleaved scalar/structural `parameter_order` to its readable structural parameter lane.
 public machine select_table_formal(
-    requirement_matches: bool,
+    requirement_matches: bool8,
     declaration_position: u64,
     parameter_order: @[u8],
     structural_params: @[StructuralParamSlot]
@@ -229,7 +229,7 @@ public machine compute_function_field_dispatch(
     formal: u32,
     byte_offset: u32,
     table_operand: u32,
-    has_dispatch_only_formal: bool,
+    has_dispatch_only_formal: bool8,
     dispatch_only_formal: u32
 ) -> FunctionFieldDispatchResult {
     match has_dispatch_only_formal && dispatch_only_formal != formal {
@@ -254,14 +254,14 @@ public machine compute_function_field_dispatch(
 // view boundary without indirect calls, raw BorrowAt, or constructing fresh Extents.
 public machine verify_wrapper_closure_ops(
     ops: @[WrapperClosureOp]
-) -> bool {
+) -> bool8 {
     scan(ops, 0u64, false)
 
     machine scan(
         ops: @[WrapperClosureOp],
         i: u64,
-        invoked_view: bool
-    ) -> bool
+        invoked_view: bool8
+    ) -> bool8
         requires i <= ops.length
         terminates by ops.length - i {
         transition i < ops.length {
@@ -301,11 +301,11 @@ public machine verify_wrapper_closure_ops(
 // unrestricted domains are rejected; empty sealed routes require an external entry/export
 // supplier; non-empty sealed routes require every route to trace to an admitted issuer.
 public machine admits_sealed_table_domain(
-    carrier_matches: bool,
-    has_sealed_routes: bool,
-    external_entry_supplies: bool,
+    carrier_matches: bool8,
+    has_sealed_routes: bool8,
+    external_entry_supplies: bool8,
     routes: @[SealedIssuerRoute]
-) -> bool {
+) -> bool8 {
     match !carrier_matches || !has_sealed_routes {
         true -> false,
         _ ->
@@ -317,7 +317,7 @@ public machine admits_sealed_table_domain(
 
     machine route_admitted(
         r: SealedIssuerRoute
-    ) -> bool {
+    ) -> bool8 {
         match r.kind {
             0u8 -> r.native_binding_admitted,
             1u8 -> !r.authorizes_checked_body && r.external_entry_supplies,
@@ -330,7 +330,7 @@ public machine admits_sealed_table_domain(
     machine all_routes_admitted(
         routes: @[SealedIssuerRoute],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= routes.length
         terminates by routes.length - i {
         transition i < routes.length {

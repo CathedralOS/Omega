@@ -82,7 +82,7 @@ public machine with_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -100,12 +100,12 @@ machine mk_bridge_inst(
     op1: u32,
     dst: u32,
     use_count: u8,
-    has_dst: bool,
+    has_dst: bool8,
     cmp_imm: u64,
     imp_use: u64,
     imp_def: u64,
     clob: u64,
-    pure_ok: bool
+    pure_ok: bool8
 ) -> |rp|::BridgeInst {
     |rp|::BridgeInst {
         id: id,
@@ -680,7 +680,7 @@ public machine test_vreg_range_csr_worklist_propagation(
     mutable watch_offsets: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable watch_props: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     mutable worklist: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable in_worklist: [bool; 7] = [false, false, false, false, false, false, false];
+    mutable in_worklist: [bool8; 7] = [false, false, false, false, false, false, false];
     mutable pop_counts: [u8; 7] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
 
     let total_pops: u64 = |vis|::propagate_vreg_ranges_csr_worklist(
@@ -704,7 +704,7 @@ public machine test_vreg_range_csr_worklist_propagation(
 
 machine mk_ext_node(
     vreg: u32,
-    is_vec: bool
+    is_vec: bool8
 ) -> |pl|::PlacementNode {
     |pl|::PlacementNode {
         is_external: true,
@@ -720,7 +720,7 @@ machine mk_ext_node(
 }
 
 machine mk_op_node(
-    has_price: bool,
+    has_price: bool8,
     byte_price: u32,
     child_count: u8,
     child0: u32,
@@ -1148,12 +1148,12 @@ machine mk_flow_block(
     succ_count: u8,
     succ0: u64,
     succ1: u64,
-    has_test: bool,
+    has_test: bool8,
     test_source: u64,
     test_limit: u16,
     test_flags: u32,
-    test_taken_less: bool,
-    test_unsigned: bool
+    test_taken_less: bool8,
+    test_unsigned: bool8
 ) -> |fd|::FlowBlockSpec {
     |fd|::FlowBlockSpec {
         succ_count: succ_count,
@@ -2065,7 +2065,7 @@ machine mk_group_inst(
     imm_value: u64,
     op_param: u8,
     encoded_bytes: u32,
-    clobbers_flags: bool
+    clobbers_flags: bool8
 ) -> |slg|::GroupInstRow {
     |slg|::GroupInstRow {
         inst_kind: inst_kind,
@@ -2248,7 +2248,7 @@ machine mk_xfer_inst(
     imm_value: u64,
     mask_width: u8,
     encoded_bytes: u32,
-    clobbers_flags: bool
+    clobbers_flags: bool8
 ) -> |ctr|::TransferInstRow {
     |ctr|::TransferInstRow {
         instruction_id: instruction_id,
@@ -2567,7 +2567,7 @@ machine mk_mix_row(
     uses: u32,
     imm_bits: u64,
     encoded_bytes: u32,
-    clobbers_flags: bool,
+    clobbers_flags: bool8,
     clobber_unit: u32
 ) -> |pir|::MixedInstRow {
     |pir|::MixedInstRow {
@@ -4862,10 +4862,10 @@ machine mk_kb_node(
 machine mk_kb_class(
     nodes_start: u32,
     nodes_len: u32,
-    has_value_range: bool,
+    has_value_range: bool8,
     range_min: u64,
     range_max: u64,
-    has_const_val: bool
+    has_const_val: bool8
 ) -> |kb|::KnownBitsClassInfo {
     |kb|::KnownBitsClassInfo {
         nodes_start: nodes_start,
@@ -4885,7 +4885,7 @@ machine has_kb_union_loop(
     count: u64,
     class_id: u32,
     target_class: u32
-) -> bool
+) -> bool8
     requires entry_index <= count
     terminates by count - entry_index {
     match entry_index < count && entry_index < |kb|::KB_MAX_OUTPUTS {
@@ -4905,7 +4905,7 @@ machine has_kb_union_for_class_loop(
     entry_index: u64,
     count: u64,
     class_id: u32
-) -> bool
+) -> bool8
     requires entry_index <= count
     terminates by count - entry_index {
     match entry_index < count && entry_index < |kb|::KB_MAX_OUTPUTS {
@@ -4923,7 +4923,7 @@ machine has_kb_equiv_for_class_loop(
     entry_index: u64,
     count: u64,
     class_id: u32
-) -> bool
+) -> bool8
     requires entry_index <= count
     terminates by count - entry_index {
     match entry_index < count && entry_index < |kb|::KB_MAX_OUTPUTS {
@@ -4942,7 +4942,7 @@ machine has_kb_const_equiv_loop(
     count: u64,
     class_id: u32,
     const_value: u64
-) -> bool
+) -> bool8
     requires entry_index <= count
     terminates by count - entry_index {
     match entry_index < count && entry_index < |kb|::KB_MAX_OUTPUTS {
@@ -4964,13 +4964,13 @@ machine has_kb_or_equiv_loop(
     class_id: u32,
     arg0: u32,
     arg1: u32
-) -> bool
+) -> bool8
     requires entry_index <= count
     terminates by count - entry_index {
     match entry_index < count && entry_index < |kb|::KB_MAX_OUTPUTS {
         true -> {
             let item: |kb|::KnownBitsEquiv = ws.equivs[entry_index];
-            let matches_args: bool = (item.arg0 == arg0 && item.arg1 == arg1) || (item.arg0 == arg1 && item.arg1 == arg0);
+            let matches_args: bool8 = (item.arg0 == arg0 && item.arg1 == arg1) || (item.arg0 == arg1 && item.arg1 == arg0);
             match item.class_id == class_id && item.op_kind == |kb|::KB_OP_OR && matches_args {
                 true -> true,
                 false -> has_kb_or_equiv_loop(ws, entry_index + 1u64, count, class_id, arg0, arg1)
@@ -5463,14 +5463,14 @@ machine mk_bind_site(
 machine mk_bind_reg(
     class_id: u16,
     defs: u32,
-    has_lit: bool,
+    has_lit: bool8,
     lit: u64,
-    has_copy: bool,
+    has_copy: bool8,
     copy_src: u32,
     uwidth: u8,
-    has_prod: bool,
+    has_prod: bool8,
     prod_idx: u32,
-    has_entry: bool,
+    has_entry: bool8,
     emin: |av|::Signed128,
     emax: |av|::Signed128
 ) -> |ba|::BindingRegister {
@@ -6616,7 +6616,7 @@ machine verify_matrix_cases_loop(
     case_cursor: u64,
     case_limit: u64,
     workspace: @mutable |bmr|::ByteMatrixAndReportWorkspace
-) -> bool
+) -> bool8
     requires case_cursor <= case_limit
     terminates by case_limit - case_cursor {
     match case_cursor >= case_limit {
@@ -8980,11 +8980,11 @@ public machine test_flow_dominance_unbounded_slices(
         test_unsigned: false
     };
 
-    mutable reached: [bool; 80];
-    mutable pred_valid: [bool; 80];
+    mutable reached: [bool8; 80];
+    mutable pred_valid: [bool8; 80];
     mutable pred_block: [u64; 80];
     mutable pred_ordinal: [u8; 80];
-    mutable seen: [bool; 80];
+    mutable seen: [bool8; 80];
     mutable dfs_stack: [u64; 160];
     mutable eval_tasks: [|fd|::SumEvalTask; 16];
     mutable eval_vals: [u64; 16];
@@ -9602,7 +9602,7 @@ public machine test_copy_transfer_replay_unbounded_slices(
     mutable output_roots: [u64; 80];
     mutable classes: [|ctr|::TransferExpr; 16];
     mutable expected_actions: [|ctr|::TransferExpectedAction; 16];
-    mutable written_mask: [bool; 80];
+    mutable written_mask: [bool8; 80];
 
     let ok_res: |ctr|::TransferVerifyResult = |abe|::ab_verify_copy_propagation_transfer_slice(
         @orig[..],
@@ -10378,7 +10378,7 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
 
     let roots_chain: [u64; 1] = [71u64];
     let leaves: [u64; 1] = [9u64];
-    mutable reachable: [bool; 72];
+    mutable reachable: [bool8; 72];
     mutable dfs_stack: [u64; 80];
 
     // Masked pair rooted directly at class 2 inside a 72-class graph (> 64).
@@ -10447,7 +10447,7 @@ public machine test_shift_catalog_and_call_literal_unbounded_slices(
     fill_call_literal_chain_70(@mutable blocks[..], @mutable block_starts[..], @mutable regs[..], @mutable rows[..], 0u64);
     block_starts[70u64] = 140u64;
 
-    mutable seen: [bool; 70];
+    mutable seen: [bool8; 70];
     mutable dom_stack: [u64; 140];
     let lit_ok: |sc|::CallLiteralResult = |abe|::ab_call_resolve_dominating_literal_slice(
         0u64,
@@ -11107,7 +11107,7 @@ public machine test_bindings_and_arguments_unbounded_slices(
                         };
                     },
                     false -> {
-                        let is_mask: bool = idx == 70u64;
+                        let is_mask: bool8 = idx == 70u64;
                         let uwidth: u8 = match is_mask {
                             true -> 8u8,
                             false -> 0u8

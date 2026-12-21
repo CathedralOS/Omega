@@ -155,7 +155,7 @@ public data ComponentDescription [copy] {
     obligation_count: u64;
     assumptions: [[u8; 32]; 16];
     assumption_count: u64;
-    has_realization_identity: bool;
+    has_realization_identity: bool8;
     realization_identity: [u8; 32];
 }
 
@@ -178,7 +178,7 @@ public data ComponentDescriptionHeader [copy] {
     provider_closure_digest: [u8; 32];
     obligation_count: u64;
     assumption_count: u64;
-    has_realization_identity: bool;
+    has_realization_identity: bool8;
     realization_identity: [u8; 32];
 }
 
@@ -233,50 +233,50 @@ public machine apply_header_to_description(
 
 public machine frontier_tag_valid(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag == FRONTIER_AUTHORED_DECLARATION || tag == FRONTIER_SELECTED_PLAN || tag == FRONTIER_TERMINAL_ARTIFACT_CLOSURE
 }
 
 public machine entry_kind_tag_valid(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag >= 1u8 && tag <= 7u8
 }
 
 public machine outgoing_class_tag_valid(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag >= 1u8 && tag <= 4u8
 }
 
 public machine custody_kind_tag_valid(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag >= CUSTODY_ACCESS_VIEW_INPUT && tag <= CUSTODY_LEASE
 }
 
 public machine obligation_kind_tag_valid(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag >= OBL_STACK_PROVISION && tag <= OBL_LEASE
 }
 
 public machine entry_evidence_tag_valid(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag == EV_MODULE_DERIVED || tag == EV_ASSUMPTION_BOUND
 }
 
 public machine outgoing_evidence_tag_valid(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag <= OUT_EV_ASSUMPTION_BOUND
 }
 
 public machine span_in_bounds_slice(
     pool_length: u64,
     span: ByteSpan
-) -> bool {
+) -> bool8 {
     let start: u64 = span.start as u64;
     let length: u64 = span.len as u64;
     start <= pool_length && length <= pool_length - start
@@ -284,17 +284,17 @@ public machine span_in_bounds_slice(
 
 public machine span_in_bounds(
     sp: ByteSpan
-) -> bool {
+) -> bool8 {
     span_in_bounds_slice(CAP_TEXT_POOL, sp)
 }
 
 public data InternBytesResult [copy] {
-    ok: bool;
+    ok: bool8;
     span: ByteSpan;
 }
 
 public data SpanCmpResult [copy] {
-    ok: bool;
+    ok: bool8;
     ordering: i8;
 }
 

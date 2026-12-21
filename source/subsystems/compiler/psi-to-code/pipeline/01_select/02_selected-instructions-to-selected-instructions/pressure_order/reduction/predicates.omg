@@ -19,26 +19,26 @@ public const STEP_CONSUME: u8 = 1u8;
 
 public data PredicateTest [copy] {
     event_pos: u64;
-    has_equals: bool;
+    has_equals: bool8;
     equals_value: u64;
 }
 
 public data PredicateStep [copy] {
     step_kind: u8;
     event_pos: u64;
-    has_equals: bool;
+    has_equals: bool8;
     equals_value: u64;
 }
 
 public data PredicateCheckResult [copy] {
-    valid: bool;
+    valid: bool8;
     before_cost: u64;
     after_cost: u64;
     minimum_cost: u64;
 }
 
 public data PredicateScheduleResult [copy] {
-    improved: bool;
+    improved: bool8;
     step_count: u64;
     before_cost: u64;
     after_cost: u64;
@@ -47,7 +47,7 @@ public data PredicateScheduleResult [copy] {
 machine pred_test_eq(
     left: PredicateTest,
     right: PredicateTest
-) -> bool {
+) -> bool8 {
     left.event_pos == right.event_pos && left.has_equals == right.has_equals && (!left.has_equals || left.equals_value == right.equals_value)
 }
 
@@ -137,7 +137,7 @@ public machine trace_fits_budget(
     test_count: u64,
     lazy_count: u64,
     budget: u64
-) -> bool {
+) -> bool8 {
     event_count <= MAX_PRED_EVENTS && test_count >= 2u64 && test_count <= MAX_PRED_TERMS && lazy_count <= MAX_PRED_TERMS && event_count + test_count + lazy_count <= budget
 }
 
@@ -146,7 +146,7 @@ machine lazy_slices_equal(
     right: @[u32],
     count: u64,
     elem_index: u64
-) -> bool
+) -> bool8
     requires count <= left.length && count <= right.length && elem_index <= count
     terminates by count - elem_index {
     transition elem_index < count {
@@ -164,7 +164,7 @@ machine lazy_prefix_contains(
     target: u32,
     end_index: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires end_index <= lazy.length && scan_index <= end_index
     terminates by end_index - scan_index {
     transition scan_index < end_index {
@@ -181,7 +181,7 @@ machine lazy_has_duplicate(
     lazy: @[u32],
     lazy_count: u64,
     elem_index: u64
-) -> bool
+) -> bool8
     requires lazy_count <= lazy.length && elem_index <= lazy_count
     terminates by lazy_count - elem_index {
     transition elem_index < lazy_count {
@@ -216,7 +216,7 @@ machine register_test_identities_loop(
     test_count: u64,
     identities: @mutable [u64],
     test_index: u64
-) -> bool
+) -> bool8
     requires event_count <= events.length && event_count <= MAX_PRED_EVENTS && identities.length == 256u64
     requires test_count <= tests.length && test_count <= MAX_PRED_TERMS && test_index <= test_count
     terminates by test_count - test_index {
@@ -227,7 +227,7 @@ machine register_test_identities_loop(
             match pos < event_count && pos < 256u64 && pos < events.length {
                 true -> {
                     let ev_kind: u8 = events[pos];
-                    let kind_matches: bool = (ev_kind == EVENT_BOOLEAN && !pred_test.has_equals) || (ev_kind == EVENT_WORD && pred_test.has_equals);
+                    let kind_matches: bool8 = (ev_kind == EVENT_BOOLEAN && !pred_test.has_equals) || (ev_kind == EVENT_WORD && pred_test.has_equals);
                     match identities[pos] != 0u64 || !kind_matches {
                         true -> false,
                         _ -> {
@@ -428,7 +428,7 @@ public machine check_predicate_plan(
         after_cost: 0u64,
         minimum_cost: 0u64
     };
-    let operator_valid: bool = trace_operator == PRED_OP_AND || trace_operator == PRED_OP_OR;
+    let operator_valid: bool8 = trace_operator == PRED_OP_AND || trace_operator == PRED_OP_OR;
     match !operator_valid || event_count > events.length || event_count > MAX_PRED_EVENTS || test_count < 2u64 || test_count > tests.length || test_count > MAX_PRED_TERMS
             || trace_lazy_count > trace_lazy.length || trace_lazy_count > MAX_PRED_TERMS || plan_lazy_count > plan_lazy.length || plan_step_count > plan_steps.length {
         true -> invalid,
@@ -442,7 +442,7 @@ public machine check_predicate_plan(
                         _ -> {
                             mutable identities: [u64; 256];
                             zero_identities_loop(@mutable identities[..], 0u64);
-                            let ids_ok: bool = register_test_identities_loop(events, event_count, tests, test_count, @mutable identities[..], 0u64);
+                            let ids_ok: bool8 = register_test_identities_loop(events, event_count, tests, test_count, @mutable identities[..], 0u64);
                             match !ids_ok {
                                 true -> invalid,
                                 _ ->
@@ -646,7 +646,7 @@ public machine trace_fits_budget_unbounded(
     test_count: u64,
     lazy_count: u64,
     budget: u64
-) -> bool {
+) -> bool8 {
     let max_u64: u64 = 18446744073709551615u64;
     match test_count >= 2u64 && event_count <= max_u64 - test_count {
         false -> false,
@@ -677,7 +677,7 @@ machine zero_u64_prefix_loop(
 }
 
 machine zero_bool_prefix_loop(
-    values: @mutable [bool],
+    values: @mutable [bool8],
     count: u64,
     index: u64
 )
@@ -699,7 +699,7 @@ machine register_test_slots_slice_loop(
     test_count: u64,
     event_test_slots: @mutable [u64],
     test_index: u64
-) -> bool
+) -> bool8
     requires event_count <= events.length && event_count <= event_test_slots.length
     requires test_count <= tests.length && test_index <= test_count
     terminates by test_count - test_index {
@@ -710,7 +710,7 @@ machine register_test_slots_slice_loop(
             match event_pos < event_count {
                 true -> {
                     let event_kind: u8 = events[event_pos];
-                    let kind_matches: bool = (event_kind == EVENT_BOOLEAN && !pred_test.has_equals) || (event_kind == EVENT_WORD && pred_test.has_equals);
+                    let kind_matches: bool8 = (event_kind == EVENT_BOOLEAN && !pred_test.has_equals) || (event_kind == EVENT_WORD && pred_test.has_equals);
                     match event_test_slots[event_pos] != 0u64 || !kind_matches {
                         true -> false,
                         _ -> {
@@ -727,7 +727,7 @@ machine register_test_slots_slice_loop(
 }
 
 machine advance_ready_prefix_loop(
-    test_ready: @[bool],
+    test_ready: @[bool8],
     test_count: u64,
     prefix_length: u64
 ) -> u64
@@ -750,7 +750,7 @@ machine replay_plan_steps_slice_loop(
     tests: @[PredicateTest],
     test_count: u64,
     event_test_slots: @[u64],
-    test_ready: @mutable [bool],
+    test_ready: @mutable [bool8],
     steps: @[PredicateStep],
     step_count: u64,
     step_index: u64,
@@ -944,7 +944,7 @@ public machine check_predicate_plan_slices(
     plan_lazy_count: u64,
     budget: u64,
     event_test_slots: @mutable [u64],
-    test_ready: @mutable [bool]
+    test_ready: @mutable [bool8]
 ) -> PredicateCheckResult {
     let invalid: PredicateCheckResult = PredicateCheckResult {
         valid: false,
@@ -952,7 +952,7 @@ public machine check_predicate_plan_slices(
         after_cost: 0u64,
         minimum_cost: 0u64
     };
-    let operator_valid: bool = trace_operator == PRED_OP_AND || trace_operator == PRED_OP_OR;
+    let operator_valid: bool8 = trace_operator == PRED_OP_AND || trace_operator == PRED_OP_OR;
     let max_u64: u64 = 18446744073709551615u64;
     match !operator_valid || event_count > events.length || event_count > event_test_slots.length || test_count < 2u64 || test_count > tests.length
             || test_count > test_ready.length || trace_lazy_count > trace_lazy.length || plan_lazy_count > plan_lazy.length || plan_step_count > plan_steps.length
@@ -969,7 +969,7 @@ public machine check_predicate_plan_slices(
                         _ -> {
                             zero_u64_prefix_loop(event_test_slots, event_count, 0u64);
                             zero_bool_prefix_loop(test_ready, test_count, 0u64);
-                            let slots_ok: bool = register_test_slots_slice_loop(events, event_count, tests, test_count, event_test_slots, 0u64);
+                            let slots_ok: bool8 = register_test_slots_slice_loop(events, event_count, tests, test_count, event_test_slots, 0u64);
                             match !slots_ok {
                                 true -> invalid,
                                 _ ->
@@ -1015,7 +1015,7 @@ public machine verify_predicate_plan_slices(
     plan_lazy_count: u64,
     budget: u64,
     event_test_slots: @mutable [u64],
-    test_ready: @mutable [bool]
+    test_ready: @mutable [bool8]
 ) -> PredicateCheckResult {
     let checked: PredicateCheckResult = check_predicate_plan_slices(
         events,
@@ -1088,7 +1088,7 @@ public machine schedule_predicate_trace_slices(
     trace_lazy_count: u64,
     budget: u64,
     event_test_slots: @mutable [u64],
-    test_ready: @mutable [bool],
+    test_ready: @mutable [bool8],
     out_steps: @mutable [PredicateStep]
 ) -> PredicateScheduleResult {
     let rejected: PredicateScheduleResult = PredicateScheduleResult {

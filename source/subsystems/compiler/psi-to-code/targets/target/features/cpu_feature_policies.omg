@@ -33,7 +33,7 @@ public data CpuFeature [copy] {
 }
 
 public data CpuFeatureWireTags [copy] {
-    valid: bool;
+    valid: bool8;
     architecture_tag: u8;
     feature_tag: u8;
 }
@@ -64,8 +64,8 @@ public data TargetCpuFeaturePoliciesResult [copy] {
 }
 
 public data OptBool [copy] {
-    some: bool;
-    value: bool;
+    some: bool8;
+    value: bool8;
 }
 
 public machine cpu_feature_none(
@@ -88,13 +88,13 @@ public machine cpu_feature_aarch64(
 public machine cpu_feature_eq(
     left: CpuFeature,
     right: CpuFeature
-) -> bool {
+) -> bool8 {
     left.architecture == right.architecture && left.tag == right.tag
 }
 
 public machine cpu_feature_is_valid(
     feature: CpuFeature
-) -> bool {
+) -> bool8 {
     match feature.architecture {
         1u8 -> |xf|::x86_feature_bit(feature.tag) != 0u32,
         2u8 -> |af|::aarch64_feature_bit(feature.tag) != 0u32,
@@ -286,9 +286,9 @@ public machine target_cpu_feature_policy(
         true ->
             match policies.architecture {
                 1u8 -> {
-                    let is_guaranteed: bool = |xf|::x86_set_contains(policies.x86_guaranteed, feature.tag);
+                    let is_guaranteed: bool8 = |xf|::x86_set_contains(policies.x86_guaranteed, feature.tag);
                     let required_bits: u32 = |xf|::x86_set_with_implied(|xf|::x86_set_from_feature(feature.tag)).bits;
-                    let is_disabled: bool = (required_bits & policies.x86_disabled.bits) != 0u32;
+                    let is_disabled: bool8 = (required_bits & policies.x86_disabled.bits) != 0u32;
                     match is_guaranteed {
                         true -> CPU_POLICY_GUARANTEED,
                         _ ->
@@ -299,9 +299,9 @@ public machine target_cpu_feature_policy(
                     }
                 },
                 2u8 -> {
-                    let is_guaranteed: bool = |af|::aarch64_set_contains(policies.aarch64_guaranteed, feature.tag);
+                    let is_guaranteed: bool8 = |af|::aarch64_set_contains(policies.aarch64_guaranteed, feature.tag);
                     let required_bits: u32 = |af|::aarch64_set_with_implied(|af|::aarch64_set_from_feature(feature.tag)).bits;
-                    let is_disabled: bool = (required_bits & policies.aarch64_disabled.bits) != 0u32;
+                    let is_disabled: bool8 = (required_bits & policies.aarch64_disabled.bits) != 0u32;
                     match is_guaranteed {
                         true -> CPU_POLICY_GUARANTEED,
                         _ ->
@@ -335,8 +335,7 @@ machine first_conflicting_x86_feature(
     feature_index: u64
 ) -> u8
     requires feature_index <= |xf|::X86_FEATURE_COUNT
-    terminates by |xf|::X86_FEATURE_COUNT - feature_index
-{
+    terminates by |xf|::X86_FEATURE_COUNT - feature_index {
     transition feature_index < |xf|::X86_FEATURE_COUNT {
         true -> {
             let feature_tag: u8 = |xf|::X86_ALL_FEATURES[feature_index];
@@ -354,8 +353,7 @@ machine first_conflicting_aarch64_feature(
     feature_index: u64
 ) -> u8
     requires feature_index <= |af|::AARCH64_FEATURE_COUNT
-    terminates by |af|::AARCH64_FEATURE_COUNT - feature_index
-{
+    terminates by |af|::AARCH64_FEATURE_COUNT - feature_index {
     transition feature_index < |af|::AARCH64_FEATURE_COUNT {
         true -> {
             let feature_tag: u8 = |af|::AARCH64_ALL_FEATURES[feature_index];
@@ -455,15 +453,14 @@ public machine target_cpu_feature_policies(
         preset: |xf|::X86FeatureSet
     ) -> TargetCpuFeaturePoliciesResult
         requires override_index <= entries.length
-        terminates by entries.length - override_index
-    {
+        terminates by entries.length - override_index {
         transition override_index < entries.length {
             true -> {
                 let entry: CpuFeatureOverride = entries[override_index];
                 let feature: CpuFeature = entry.feature;
                 transition cpu_feature_is_valid(feature) {
                     true -> {
-                        let duplicate_found: bool = match feature.architecture {
+                        let duplicate_found: bool8 = match feature.architecture {
                             1u8 -> (seen_x86_bits & |xf|::x86_feature_bit(feature.tag)) != 0u32,
                             2u8 -> (seen_aarch64_bits & |af|::aarch64_feature_bit(feature.tag)) != 0u32,
                             _ -> false

@@ -34,35 +34,35 @@ public data ReductionTerm [copy] {
 }
 
 public data ReductionLowerOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
-    rewritten: bool;
-    allocated_v128_local: bool;
+    rewritten: bool8;
+    allocated_v128_local: bool8;
     v128_local_index: u32;
 }
 
 data TreeFrame [copy] {
     start: u64;
     count: u64;
-    is_combine: bool;
+    is_combine: bool8;
 }
 
 data WordMatch [copy] {
-    found: bool;
+    found: bool8;
     input: ReductionInput;
     result_local: u32;
     next_index: u64;
 }
 
 data TermMatch [copy] {
-    found: bool;
+    found: bool8;
     term: ReductionTerm;
     result_local: u32;
     next_index: u64;
 }
 
 data ReductionMatch [copy] {
-    found: bool;
+    found: bool8;
     end_index: u64;
     result_local: u32;
     op_kind: u8;
@@ -70,7 +70,7 @@ data ReductionMatch [copy] {
 }
 
 data PackOutcome [copy] {
-    packed: bool;
+    packed: bool8;
     term_count: u64;
 }
 
@@ -113,7 +113,7 @@ machine input_word(
 machine inputs_equal(
     a: ReductionInput,
     b: ReductionInput
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.local == b.local && a.mem_align == b.mem_align && a.mem_offset == b.mem_offset
 }
 
@@ -435,7 +435,7 @@ machine is_square_column(
     terms: @[ReductionTerm],
     term_count: u64,
     op_kind: u8
-) -> bool
+) -> bool8
     requires term_count <= terms.length {
     transition op_kind == |am|::OP_I64_ADD {
         false -> false,
@@ -458,7 +458,7 @@ machine is_square_column(
         total: u64,
         idx: u64,
         half: u64
-    ) -> bool
+    ) -> bool8
         requires total >= 2u64 && total <= items.length && half <= total && idx <= half
         terminates by half - idx {
         transition idx < half {
@@ -467,7 +467,7 @@ machine is_square_column(
                 let rev_idx: u64 = total - 1u64 - idx;
                 let first: ReductionTerm = items[idx];
                 let last: ReductionTerm = items[rev_idx];
-                let mirrored: bool = first.kind == TERM_PRODUCT && last.kind == TERM_PRODUCT && ((inputs_equal(first.left, last.right) && inputs_equal(
+                let mirrored: bool8 = first.kind == TERM_PRODUCT && last.kind == TERM_PRODUCT && ((inputs_equal(first.left, last.right) && inputs_equal(
                     first.right,
                     last.left
                 )) || (inputs_equal(first.left, last.left) && inputs_equal(first.right, last.right)));
@@ -505,7 +505,7 @@ machine pack_contiguous_loads(
                                     transition verify_contiguous(@terms[..], term_count, base, first_offset, 0u64) {
                                         false -> PackOutcome { packed: false, term_count: term_count },
                                         true -> {
-                                            let wrote: bool = write_pairs(terms, half, base, first_offset, 0u64);
+                                            let wrote: bool8 = write_pairs(terms, half, base, first_offset, 0u64);
                                             match wrote {
                                                 true -> PackOutcome { packed: true, term_count: half },
                                                 false -> PackOutcome { packed: false, term_count: term_count }
@@ -527,14 +527,14 @@ machine pack_contiguous_loads(
         base: u32,
         expected_offset: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= items.length && count <= MAX_REDUCTION_TERMS && idx <= count
         terminates by count - idx {
         transition idx < count {
             false -> true,
             true -> {
                 let term: ReductionTerm = items[idx];
-                let ok_here: bool = term.kind == TERM_PLAIN && term.left.kind == INPUT_WORD && term.left.local == base && term.left.mem_offset == expected_offset;
+                let ok_here: bool8 = term.kind == TERM_PLAIN && term.left.kind == INPUT_WORD && term.left.local == base && term.left.mem_offset == expected_offset;
                 transition !ok_here {
                     true -> false,
                     false -> {
@@ -560,7 +560,7 @@ machine pack_contiguous_loads(
         base: u32,
         cur_offset: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires half <= items.length && half <= MAX_REDUCTION_TERMS && idx <= half
         terminates by half - idx {
         transition idx < half {
@@ -598,7 +598,7 @@ machine match_word(
     reads: @[u8],
     start: u64,
     op_count: u64,
-    private_memory: bool
+    private_memory: bool8
 ) -> WordMatch
     requires op_count <= ops.length && start <= op_count
     ensures result.next_index <= op_count
@@ -614,7 +614,7 @@ machine match_word(
                         true -> {
                             let first_op: |am|::WasmOp = ops[start];
                             let second_op: |am|::WasmOp = ops[start + 1u64];
-                            let skip_dead_const: bool = (first_op.kind == |am|::OP_I64_CONST || first_op.kind == |am|::OP_I32_CONST) && second_op.kind == |am|::OP_LOCAL_SET
+                            let skip_dead_const: bool8 = (first_op.kind == |am|::OP_I64_CONST || first_op.kind == |am|::OP_I32_CONST) && second_op.kind == |am|::OP_LOCAL_SET
                                 && read_count_for(reads, second_op.imm_u32) == 0u8;
                             let idx: u64 = match skip_dead_const {
                                 true -> start + 2u64,
@@ -652,7 +652,7 @@ machine match_term(
     reads: @[u8],
     start: u64,
     op_count: u64,
-    private_memory: bool
+    private_memory: bool8
 ) -> TermMatch
     requires op_count <= ops.length && start <= op_count
     ensures result.next_index <= op_count
@@ -688,7 +688,7 @@ machine match_term(
         rc: @[u8],
         pos: u64,
         limit: u64,
-        priv_mem: bool
+        priv_mem: bool8
     ) -> TermMatch
         requires limit <= items.length && pos <= limit
         ensures result.next_index <= limit
@@ -741,7 +741,7 @@ machine match_term(
 }
 
 data StepCandidate [copy] {
-    found: bool;
+    found: bool8;
     term: ReductionTerm;
     operand_local: u32;
     combine_pos: u64;
@@ -752,7 +752,7 @@ machine find_next_step(
     reads: @[u8],
     index: u64,
     op_count: u64,
-    private_memory: bool,
+    private_memory: bool8,
     accumulator: u32
 ) -> StepCandidate
     requires op_count <= ops.length && index <= op_count
@@ -820,7 +820,7 @@ machine extend_reduction_loop(
     ops: @[|am|::WasmOp],
     reads: @[u8],
     op_count: u64,
-    private_memory: bool,
+    private_memory: bool8,
     terms: @mutable [ReductionTerm],
     term_count: u64,
     index: u64,
@@ -889,7 +889,7 @@ machine match_reduction(
     reads: @[u8],
     start: u64,
     op_count: u64,
-    private_memory: bool,
+    private_memory: bool8,
     terms: @mutable [ReductionTerm]
 ) -> ReductionMatch
     requires op_count <= ops.length && start <= op_count && terms.length >= MAX_REDUCTION_TERMS
@@ -923,7 +923,7 @@ machine match_reduction(
         rc: @[u8],
         pos: u64,
         limit: u64,
-        priv_mem: bool,
+        priv_mem: bool8,
         term_buf: @mutable [ReductionTerm]
     ) -> ReductionMatch
         requires limit <= items.length && pos <= limit && term_buf.length >= MAX_REDUCTION_TERMS
@@ -1017,7 +1017,7 @@ machine has_reduction_window_loop(
     ops: @[|am|::WasmOp],
     idx: u64,
     op_count: u64
-) -> bool
+) -> bool8
     requires op_count <= ops.length && idx <= op_count
     terminates by op_count - idx {
     transition op_count >= 4u64 {
@@ -1030,7 +1030,7 @@ machine has_reduction_window_loop(
                     let w1: |am|::WasmOp = ops[idx + 1u64];
                     let w2: |am|::WasmOp = ops[idx + 2u64];
                     let w3: |am|::WasmOp = ops[idx + 3u64];
-                    let matched: bool = w0.kind == |am|::OP_LOCAL_GET && w1.kind == |am|::OP_LOCAL_GET && vector_subop_for_op(w2.kind) != 0u32
+                    let matched: bool8 = w0.kind == |am|::OP_LOCAL_GET && w1.kind == |am|::OP_LOCAL_GET && vector_subop_for_op(w2.kind) != 0u32
                         && w3.kind == |am|::OP_LOCAL_SET;
                     match matched {
                         true -> true,
@@ -1044,7 +1044,7 @@ machine has_reduction_window_loop(
 
 data EmitReductionStep [copy] {
     state: |am|::EmitStreamResult;
-    allocated_v128: bool;
+    allocated_v128: bool8;
 }
 
 machine emit_matched_reduction(
@@ -1055,7 +1055,7 @@ machine emit_matched_reduction(
     local_count: u32,
     out_ops: @mutable [|am|::WasmOp],
     state: |am|::EmitStreamResult,
-    allocated_v128: bool
+    allocated_v128: bool8
 ) -> EmitReductionStep
     requires term_count >= 2u64 && term_count <= MAX_REDUCTION_TERMS && terms.length >= MAX_REDUCTION_TERMS
     requires state.count <= out_ops.length
@@ -1095,13 +1095,13 @@ machine rewrite_loop(
     reads: @[u8],
     op_count: u64,
     local_count: u32,
-    private_memory: bool,
+    private_memory: bool8,
     terms: @mutable [ReductionTerm],
     out_ops: @mutable [|am|::WasmOp],
     index: u64,
     copied: u64,
     state: |am|::EmitStreamResult,
-    allocated_v128: bool
+    allocated_v128: bool8
 ) -> ReductionLowerOutcome
     requires op_count <= ops.length
     requires index <= op_count && copied <= index
@@ -1143,7 +1143,7 @@ machine rewrite_loop(
                 },
                 false -> {
                     let head_kind: u8 = ops[index].kind;
-                    let can_start: bool = head_kind == |am|::OP_LOCAL_GET || (private_memory && (head_kind == |am|::OP_I64_CONST || head_kind == |am|::OP_I32_CONST));
+                    let can_start: bool8 = head_kind == |am|::OP_LOCAL_GET || (private_memory && (head_kind == |am|::OP_I64_CONST || head_kind == |am|::OP_I32_CONST));
                     transition !can_start {
                         true -> rewrite_loop(ops, reads, op_count, local_count, private_memory, terms, out_ops, index + 1u64, copied, state, allocated_v128),
                         false -> {
@@ -1256,7 +1256,7 @@ public machine lower_reductions_into(
     ops: @[|am|::WasmOp],
     op_count: u64,
     local_count: u32,
-    shared: bool,
+    shared: bool8,
     read_counts: @mutable [u8],
     terms: @mutable [ReductionTerm],
     out_ops: @mutable [|am|::WasmOp]

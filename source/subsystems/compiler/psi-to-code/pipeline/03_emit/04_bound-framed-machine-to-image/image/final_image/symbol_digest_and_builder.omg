@@ -63,7 +63,7 @@ public machine final_image_symbol_digest(
     symbols: @[DigestSymbolRow],
     name_pool: @[u8],
     out_digest: @mutable [u8]
-) -> bool
+) -> bool8
     requires out_digest.length >= 32u64
     reaches none {
     let domain: [u8; 41] = "omega.final-image-symbol-table.blake3.v1\0";
@@ -102,7 +102,7 @@ public machine final_image_symbol_digest(
         syms: @[DigestSymbolRow],
         pool: @[u8],
         symbol_index: u64
-    ) -> bool
+    ) -> bool8
         requires symbol_index <= syms.length
         reaches none
         terminates by syms.length - symbol_index {
@@ -174,12 +174,12 @@ public machine section_size_and_alignment(
 }
 
 public data CopyCountResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 data IndexNormalizedOutcome [copy] {
-    has_collision: bool;
+    has_collision: bool8;
 }
 
 // Copies import symbols into `out_imports` while joining them with
@@ -256,7 +256,7 @@ public machine copy_object_imports_dense(
         norms: @[NormalizedImportEntry],
         table: @mutable [u32],
         idx: u64,
-        has_collision: bool
+        has_collision: bool8
     ) -> IndexNormalizedOutcome
         requires norms.length < 4294967295u64 && idx <= norms.length
         reaches none
@@ -306,7 +306,7 @@ public machine copy_object_imports_dense(
         syms: @[DigestSymbolRow],
         norms: @[NormalizedImportEntry],
         table: @[u32],
-        has_collision: bool,
+        has_collision: bool8,
         out: @mutable [|it|::ImageImportRecord],
         idx: u64,
         out_idx: u64
@@ -326,7 +326,7 @@ public machine copy_object_imports_dense(
                             false -> CopyCountResult { ok: false, count: 0u64 },
                             true -> {
                                 let slot: u64 = s.handle.slot as u64;
-                                let dense_hit: bool = !has_collision && s.handle.valid && slot < table.length && table[slot] != NORM_UNSET && (table[slot] as u64) < norms.length
+                                let dense_hit: bool8 = !has_collision && s.handle.valid && slot < table.length && table[slot] != NORM_UNSET && (table[slot] as u64) < norms.length
                                     && norms[table[slot] as u64].symbol_handle.valid && norms[table[slot] as u64].symbol_handle.slot == s.handle.slot
                                     && norms[table[slot] as u64].symbol_handle.generation == s.handle.generation;
                                 match dense_hit {
@@ -404,7 +404,7 @@ public machine copy_object_relocations_validated(
             true -> {
                 let r: ObjectRelocInput = rels[idx];
                 let slot: u64 = r.symbol_handle.slot as u64;
-                let live: bool = r.symbol_handle.valid && slot < syms.length && syms[slot].alive && syms[slot].generation == r.symbol_handle.generation;
+                let live: bool8 = r.symbol_handle.valid && slot < syms.length && syms[slot].alive && syms[slot].generation == r.symbol_handle.generation;
                 let clean_handle: |it|::ImportSymbolHandle = match live {
                     true -> r.symbol_handle,
                     false -> |it|::ImportSymbolHandle { valid: false, slot: 0u32, generation: 0u32 }

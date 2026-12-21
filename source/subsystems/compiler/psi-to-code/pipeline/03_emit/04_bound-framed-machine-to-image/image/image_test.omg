@@ -42,7 +42,7 @@ public trait ImageTests {
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -1115,7 +1115,7 @@ public machine test_dirty_range_high_water_mark_reset_and_sliding_window_relocs(
         a: @[u8],
         b: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == 128u64 && b.length == 128u64 && index <= 128u64
         terminates by 128u64 - index {
         transition index < 128u64 {
@@ -1132,7 +1132,7 @@ public machine test_dirty_range_high_water_mark_reset_and_sliding_window_relocs(
         a: @[u8],
         b: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == 64u64 && b.length == 64u64 && index <= 64u64
         terminates by 64u64 - index {
         transition index < 64u64 {

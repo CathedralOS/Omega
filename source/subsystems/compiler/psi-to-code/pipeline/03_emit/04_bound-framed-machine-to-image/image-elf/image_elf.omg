@@ -127,7 +127,7 @@ public machine elf_encode_gnu_hash_slices(
 public machine elf_require_disjoint_fragments_with_scratch(
     frags: @[|dt|::FileFragment],
     sorted: @mutable [|dt|::FileFragment]
-) -> bool {
+) -> bool8 {
     |dt|::require_disjoint_fragments_with_scratch(frags, sorted)
 }
 
@@ -207,7 +207,7 @@ public machine elf_page_size(
 public machine elf_valid_version_name(
     strings: @[u8],
     span: |dt|::NameSpan
-) -> bool {
+) -> bool8 {
     |vr|::valid_name(strings, span)
 }
 

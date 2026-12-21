@@ -41,7 +41,7 @@ public machine ab_slot_mask_bit(
 
 public machine ab_slot_mask_is_empty(
     mask: |pl|::SlotMask128
-) -> bool {
+) -> bool8 {
     |pl|::slot_mask_is_empty(mask)
 }
 
@@ -52,7 +52,7 @@ public machine ab_is_schedule_strictly_better(
     new_cycles: u32,
     total_new_insts: u64,
     new_peak: u64
-) -> bool {
+) -> bool8 {
     |pa|::is_schedule_strictly_better(baseline_cycles, orig_len, old_peak, new_cycles, total_new_insts, new_peak)
 }
 
@@ -104,11 +104,11 @@ public machine ab_flow_build_predecessors_into(
     entry: u64,
     block_count: u64,
     blocks: @[|fd|::FlowBlockSpec],
-    reached: @mutable [bool],
-    pred_valid: @mutable [bool],
+    reached: @mutable [bool8],
+    pred_valid: @mutable [bool8],
     pred_block: @mutable [u64],
     pred_ordinal: @mutable [u8]
-) -> bool {
+) -> bool8 {
     |fd|::flow_build_predecessors_into(entry, block_count, blocks, reached, pred_valid, pred_block, pred_ordinal)
 }
 
@@ -118,9 +118,9 @@ public machine ab_flow_dominates_into(
     blocks: @[|fd|::FlowBlockSpec],
     writer: u64,
     consumer: u64,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     dfs_stack: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |fd|::flow_dominates_into(entry, block_count, blocks, writer, consumer, seen, dfs_stack)
 }
 
@@ -132,9 +132,9 @@ public machine ab_flow_derive_bounds_into(
     target_block: u64,
     source: u64,
     flags: u32,
-    has_def: bool,
+    has_def: bool8,
     def_pos: u64,
-    pred_valid: @[bool],
+    pred_valid: @[bool8],
     pred_block: @[u64],
     pred_ordinal: @[u8]
 ) -> |fd|::FlowBoundsResult {
@@ -151,7 +151,7 @@ public machine ab_flow_check_kept_decrement_into(
     span_block: u64,
     span_start: u64,
     span_width: u64,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     dfs_stack: @mutable [u64]
 ) -> u64 {
     |fd|::flow_check_kept_decrement_into(entry, block_count, blocks, block_starts, rows, regs, span_block, span_start, span_width, seen, dfs_stack)
@@ -168,10 +168,10 @@ public machine ab_flow_prove_erased_unsigned_add_into(
     kept_decrements: @[|fd|::KeptDecrementEntry],
     site: |fd|::SumRowInfo,
     flags: u32,
-    pred_valid: @[bool],
+    pred_valid: @[bool8],
     pred_block: @[u64],
     pred_ordinal: @[u8],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     dfs_stack: @mutable [u64],
     eval_tasks: @mutable [|fd|::SumEvalTask],
     eval_vals: @mutable [u64]
@@ -211,7 +211,7 @@ public machine ab_known_bits_constant(
 public machine ab_known_bits_equal(
     left: |kb|::KnownBits,
     right: |kb|::KnownBits
-) -> bool {
+) -> bool8 {
     |kb|::known_bits_equal(left, right)
 }
 
@@ -246,22 +246,22 @@ public machine ab_collect_known_bits_slice(
 public machine ab_row_safe_for_live_units(
     row_clobber_mask: u64,
     live_unit_mask: u64
-) -> bool {
+) -> bool8 {
     |rp|::row_safe_for_live_units(row_clobber_mask, live_unit_mask)
 }
 
 public machine ab_target_literal_price(
-    target_is_x86: bool,
+    target_is_x86: bool8,
     bits: u64
 ) -> u32 {
     |slg|::target_literal_price(target_is_x86, bits)
 }
 
 public machine ab_prove_shared_literal_group_slice(
-    target_is_x86: bool,
+    target_is_x86: bool8,
     original: @[|slg|::GroupInstRow],
     premises: @[|slg|::GroupPremiseLiteral],
-    is_rewrite: bool,
+    is_rewrite: bool8,
     before_bytes: u32,
     after_bytes: u32,
     retained: @[|slg|::GroupInstRow],
@@ -302,7 +302,7 @@ public machine ab_prove_shared_literal_group_slice(
 public machine ab_is_typed_scalar_single_def(
     registers: @[|sc|::ShiftRegisterInfo],
     reg_index: u64
-) -> bool {
+) -> bool8 {
     |sc|::is_typed_scalar_single_def(registers, reg_index)
 }
 
@@ -314,7 +314,7 @@ public machine ab_shift_check_pair_slice(
     leaves: @[u64],
     source_reg: u64,
     shift_amount: u32,
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     stack: @mutable [u64]
 ) -> u8 {
     |sc|::shift_check_pair_slice(class_count, classes, actions, roots, leaves, source_reg, shift_amount, reachable, stack)
@@ -329,7 +329,7 @@ public machine ab_shift_check_masked_pair_slice(
     source_reg: u64,
     mask_width: u32,
     shift_amount: u32,
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     stack: @mutable [u64]
 ) -> u8 {
     |sc|::shift_check_masked_pair_slice(class_count, classes, actions, roots, leaves, source_reg, mask_width, shift_amount, reachable, stack)
@@ -344,7 +344,7 @@ public machine ab_call_resolve_dominating_literal_slice(
     rows: @[|sc|::ShiftRegionRow],
     call_row: u64,
     input_reg: u64,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     dfs_stack: @mutable [u64]
 ) -> |sc|::CallLiteralResult {
     |sc|::call_resolve_dominating_literal_slice(entry_block, block_count, blocks, block_starts, registers, rows, call_row, input_reg, seen, dfs_stack)
@@ -352,18 +352,18 @@ public machine ab_call_resolve_dominating_literal_slice(
 
 public machine ab_is_foldable_producer_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     |vis|::is_foldable_producer_kind(kind)
 }
 
 public machine ab_is_safe_separator_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     |vis|::is_safe_separator_kind(kind)
 }
 
 public machine ab_masked_store_guard_threshold(
-    is_increment: bool,
+    is_increment: bool8,
     mask_bits: u8
 ) -> u8 {
     |ba|::masked_store_guard_threshold(is_increment, mask_bits)
@@ -374,7 +374,7 @@ public machine ab_displacement_interval_overlaps_field(
     write_width_bytes: u64,
     field_offset: u64,
     field_end: u64
-) -> bool {
+) -> bool8 {
     |ba|::displacement_interval_overlaps_field(displacement, write_width_bytes, field_offset, field_end)
 }
 
@@ -409,7 +409,7 @@ public machine ab_check_placement_slice(
 public machine ab_carrier_bounds_slice(
     source_reg: u32,
     depth: u64,
-    use_parameters: bool,
+    use_parameters: bool8,
     registers: @[|ba|::BindingRegister],
     rows: @[|ba|::BindingSite],
     carrier_frames: @mutable [|ba|::CarrierFrame]
@@ -471,7 +471,7 @@ public machine ab_is_valid_hosted_target(
     pointer_size: u8,
     pointer_alignment: u8,
     expected_target_arch: u8
-) -> bool {
+) -> bool8 {
     |sa|::is_valid_hosted_target(target_arch, target_format, pointer_size, pointer_alignment, expected_target_arch)
 }
 
@@ -491,7 +491,7 @@ public machine ab_seal_visit(
 }
 
 public machine ab_check_arm64_direct_inputs_slice(
-    final_snapshot: bool,
+    final_snapshot: bool8,
     call_inputs: @[|va|::VisitInputView],
     inputs_start: u64,
     inputs_len: u64,
@@ -523,9 +523,9 @@ public machine ab_check_arm64_direct_inputs_slice(
 }
 
 public machine ab_bind_visit_slice(
-    is_aarch64: bool,
-    final_snapshot: bool,
-    is_bypass: bool,
+    is_aarch64: bool8,
+    final_snapshot: bool8,
+    is_bypass: bool8,
     sites: @[|va|::VisitSiteRow],
     calls: @[|va|::VisitCall],
     contracts: @[|va|::VisitContract],
@@ -561,8 +561,8 @@ public machine ab_bind_visit_slice(
 }
 
 public machine ab_classify_capture_row_mode(
-    joined: bool,
-    has_rewrite: bool
+    joined: bool8,
+    has_rewrite: bool8
 ) -> u8 {
     |bcp|::classify_capture_row_mode(joined, has_rewrite)
 }
@@ -677,32 +677,32 @@ public machine ab_u128_add_u64(
 public machine ab_u128_ge(
     left: |bmr|::Unsigned128,
     right: |bmr|::Unsigned128
-) -> bool {
+) -> bool8 {
     |bmr|::u128_ge(left, right)
 }
 
 public machine ab_should_record_opcode(
     site_tag: u8,
     opcode_class: u8,
-    include_calls: bool,
-    include_control: bool
-) -> bool {
+    include_calls: bool8,
+    include_control: bool8
+) -> bool8 {
     |bsi|::should_record_opcode(site_tag, opcode_class, include_calls, include_control)
 }
 
 public machine ab_classify_instruction_site(
-    is_terminator: bool,
-    block_is_settled: bool,
-    instruction_admitted: bool,
-    is_select_i64: bool,
-    clobbers_empty: bool
+    is_terminator: bool8,
+    block_is_settled: bool8,
+    instruction_admitted: bool8,
+    is_select_i64: bool8,
+    clobbers_empty: bool8
 ) -> u8 {
     |bsi|::classify_instruction_site(is_terminator, block_is_settled, instruction_admitted, is_select_i64, clobbers_empty)
 }
 
 public machine ab_transfer_price_row(
     row: |ctr|::TransferInstRow,
-    target_is_x86: bool
+    target_is_x86: bool8
 ) -> |ctr|::TransferPriceResult {
     |ctr|::transfer_price_row(row, target_is_x86)
 }
@@ -719,7 +719,7 @@ public machine ab_verify_copy_propagation_transfer_slice(
     original: @[|ctr|::TransferInstRow],
     retained: @[|ctr|::TransferInstRow],
     premises: @[|ctr|::TransferPremiseLiteral],
-    target_is_x86: bool,
+    target_is_x86: bool8,
     before_bytes: u32,
     after_bytes: u32,
     state_regs: @mutable [u32],
@@ -731,7 +731,7 @@ public machine ab_verify_copy_propagation_transfer_slice(
     output_roots: @mutable [u64],
     classes: @mutable [|ctr|::TransferExpr],
     expected_actions: @mutable [|ctr|::TransferExpectedAction],
-    written_mask: @mutable [bool]
+    written_mask: @mutable [bool8]
 ) -> |ctr|::TransferVerifyResult {
     |ctr|::verify_copy_propagation_transfer_slice(
         original,
@@ -756,15 +756,15 @@ public machine ab_verify_copy_propagation_transfer_slice(
 public machine ab_verify_copy_program_unbounded(
     original: @[|ctr|::TransferInstRow],
     retained: @[|ctr|::TransferInstRow],
-    minimum: bool
-) -> bool {
+    minimum: bool8
+) -> bool8 {
     |ctr|::verify_copy_program_unbounded(original, retained, minimum)
 }
 
 public machine ab_check_binary_effects(
     op_kind: u8,
     flag_unit: u32,
-    clobbers_flags: bool,
+    clobbers_flags: bool8,
     clobber_unit: u32
 ) -> u8 {
     |cc|::check_binary_effects(op_kind, flag_unit, clobbers_flags, clobber_unit)
@@ -773,8 +773,8 @@ public machine ab_check_binary_effects(
 public machine ab_mixed_op_cost(
     op_kind: u8,
     imm_bits: u64,
-    imm_is_signed: bool,
-    is_arm: bool
+    imm_is_signed: bool8,
+    is_arm: bool8
 ) -> |pir|::MixedCostResult {
     |pir|::mixed_op_cost(op_kind, imm_bits, imm_is_signed, is_arm)
 }
@@ -847,7 +847,7 @@ public machine ab_verify_packed_minimum_slice(
 
 public machine ab_verify_packed_region(
     vector_bank: u16,
-    is_rewrite: bool,
+    is_rewrite: bool8,
     before_bytes: u32,
     after_bytes: u32,
     original: @[|prr|::PackedRegionRow],
@@ -881,7 +881,7 @@ public machine ab_verify_packed_region(
 
 public machine ab_verify_packed_region_slice(
     vector_bank: u16,
-    is_rewrite: bool,
+    is_rewrite: bool8,
     before_bytes: u32,
     after_bytes: u32,
     original: @[|prr|::PackedRegionRow],
@@ -962,6 +962,6 @@ public machine ab_is_strictly_ascending_u64_slice(
     values: @[u64],
     range_start: u64,
     range_count: u64
-) -> bool {
+) -> bool8 {
     |sa|::is_strictly_ascending_u64_slice(values, range_start, range_count)
 }

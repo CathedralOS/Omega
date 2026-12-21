@@ -27,7 +27,7 @@ public machine po_fragment_instruction_span(
 public machine po_bridge_call_relocation_eq(
     a: |sec|::BridgeCallRelocation,
     b: |sec|::BridgeCallRelocation
-) -> bool {
+) -> bool8 {
     |ent|::bridge_call_relocation_eq(a, b)
 }
 
@@ -35,6 +35,6 @@ public machine po_bridge_call_relocation_eq(
 public machine po_object_publication_same_issuance(
     a: @|pubmod|::ObjectPublicationView,
     b: @|pubmod|::ObjectPublicationView
-) -> bool {
+) -> bool8 {
     |pubmod|::object_publication_same_issuance(a, b)
 }

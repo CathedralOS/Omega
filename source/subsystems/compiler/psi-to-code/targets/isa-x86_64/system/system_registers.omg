@@ -228,7 +228,7 @@ machine mov_reg(
     pos: u64,
     src: u8,
     dst: u8,
-    wide: bool
+    wide: bool8
 ) -> |sfe|::AppendResult
     requires pos <= out.length && src < 16u8 && dst < 16u8
     ensures result.next_len <= out.length {
@@ -265,7 +265,7 @@ machine bswap_reg(
     out: @mutable [u8],
     pos: u64,
     reg: u8,
-    wide: bool
+    wide: bool8
 ) -> |sfe|::AppendResult
     requires pos <= out.length && reg < 16u8
     ensures result.next_len <= out.length {
@@ -330,7 +330,7 @@ machine bytes_eq_loop(
     a: @[u8],
     b: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length == b.length && idx <= a.length
     terminates by a.length - idx {
     transition idx == a.length {
@@ -348,7 +348,7 @@ public machine validate_immediate_port_write(
     port: u16,
     value: u8,
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     let expected: [u8; 27] = encode_immediate_port_write(port, value);
     transition bytes.length == 27u64 {
         true -> bytes_eq_loop(bytes, @expected[..], 0u64),
@@ -696,10 +696,10 @@ machine push_step(
 machine append_tss_base_check(
     buf: @mutable [DescStep],
     len: u64,
-    has_access_mask: bool,
+    has_access_mask: bool8,
     access_mask: u32,
     access_val: u32,
-    has_flags_mask: bool,
+    has_flags_mask: bool8,
     flags_mask: u32,
     fail_lbl: u8
 ) -> u64
@@ -742,8 +742,8 @@ machine append_preflight(
     buf: @mutable [DescStep],
     len: u64,
     desc_bytes: u32,
-    canonical_sel: bool,
-    reject_cet: bool,
+    canonical_sel: bool8,
+    reject_cet: bool8,
     fail_lbl: u8
 ) -> u64
     requires buf.length >= 34u64 && len <= buf.length - 34u64
@@ -813,7 +813,7 @@ machine append_activation_steps(
 machine append_cpu_state_prefix(
     buf: @mutable [DescStep],
     gdt_bytes: u32,
-    preserve_sel: bool
+    preserve_sel: bool8
 ) -> u64
     requires buf.length >= 56u64 && gdt_bytes >= 8u32 && gdt_bytes <= 65536u32
     ensures result <= 56u64 {
@@ -853,7 +853,7 @@ machine append_cpu_state_prefix(
 }
 
 machine encode_segment_reload(
-    is_code: bool,
+    is_code: bool8,
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     ensures result.next_len <= out.length {
@@ -1058,7 +1058,7 @@ machine encode_port_or_msr(
 ) -> |sfe|::AppendResult
     requires first < 16u8 && second < 16u8
     ensures result.next_len <= out.length {
-    let produces: bool = op == REGOP_PORT_READ8 || op == REGOP_PORT_READ16 || op == REGOP_PORT_READ32 || op == REGOP_RDMSR;
+    let produces: bool8 = op == REGOP_PORT_READ8 || op == REGOP_PORT_READ16 || op == REGOP_PORT_READ32 || op == REGOP_RDMSR;
     transition produces && second == 4u8 {
         true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         _ -> {
@@ -1510,7 +1510,7 @@ public machine encode_register_access(
             }
         },
         op == REGOP_CR_READ || op == REGOP_CR_WRITE -> {
-            let is_read: bool = op == REGOP_CR_READ;
+            let is_read: bool8 = op == REGOP_CR_READ;
             transition regs.length == 1u64 && param <= 4u8 && param != 1u8 {
                 true -> {
                     let operand: u8 = regs[0u64];

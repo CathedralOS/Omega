@@ -117,7 +117,7 @@ public const ROOT_ARRIVAL_FRAME: u32 = 48u32;
 public const ROOT_ACTIVE_VAL: u8 = 1u8;
 
 public data CheckedU32 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u32;
 }
 
@@ -132,7 +132,7 @@ public data InboundStateSpec [copy] {
 }
 
 public data BodyFootprintSpec [copy] {
-    present: bool;
+    present: bool8;
     registers_mask: u64;
     machine_state: u16;
     clobbered_state: u16;
@@ -149,7 +149,7 @@ public data EntryProtocolResult [copy] {
 }
 
 public data ScratchPairResult [copy] {
-    ok: bool;
+    ok: bool8;
     scratch: u64;
     address_scratch: u64;
 }
@@ -158,14 +158,14 @@ public data ValuePlacementSpec [copy] {
     class_kind: u64;
     byte_size: u32;
     alignment: u16;
-    is_indirect: bool;
-    has_copy_offset: bool;
+    is_indirect: bool8;
+    has_copy_offset: bool8;
     copy_offset: u32;
     reg_mask: u64;
-    has_stack_piece: bool;
+    has_stack_piece: bool8;
     max_stack_end: u32;
     primary_reg: u64;
-    pointer_in_reg: bool;
+    pointer_in_reg: bool8;
     pointer_reg: u64;
     pointer_stack_offset: u32;
 }
@@ -187,19 +187,19 @@ public machine reg_bit(
 
 public machine is_vector_reg(
     reg_id: u64
-) -> bool {
+) -> bool8 {
     reg_id >= REG_VEC_BASE
 }
 
 public machine is_borrowed_class(
     class_kind: u64
-) -> bool {
+) -> bool8 {
     class_kind == CLASS_BORROWED || class_kind == CLASS_BORROWED_SCALAR
 }
 
 public machine is_pow2_u16(
     value: u16
-) -> bool {
+) -> bool8 {
     let v: u64 = value as u64;
     match v == 0u64 {
         true -> false,
@@ -222,7 +222,7 @@ public machine checked_add_u32(
 public machine state_contains_all(
     superset: u16,
     subset: u16
-) -> bool {
+) -> bool8 {
     (superset & subset) == subset
 }
 
@@ -309,7 +309,7 @@ public machine select_entry_protocol(
     arch: u64,
     inbound_control: u64,
     inbound_stack_align: u16,
-    inbound_has_result: bool,
+    inbound_has_result: bool8,
     inbound_state: InboundStateSpec,
     internal_ordinary_clobbers: u64,
     footprint: BodyFootprintSpec
@@ -343,7 +343,7 @@ public machine select_entry_protocol(
                         return_op: OP_NONE
                     },
                 true -> {
-                    let bad_state: bool = inbound_state.initial_arch != ARCH_X86_64 || inbound_state.saved_state != ST_INTERRUPT_RESTORED || inbound_state.restored_state != ST_INTERRUPT_RESTORED
+                    let bad_state: bool8 = inbound_state.initial_arch != ARCH_X86_64 || inbound_state.saved_state != ST_INTERRUPT_RESTORED || inbound_state.restored_state != ST_INTERRUPT_RESTORED
                         || !state_contains_all(inbound_state.interrupted_state, ST_INTERRUPT_RESTORED) || !state_contains_all(
                         inbound_state.permitted_transitive_use,
                         ST_INTERRUPT_RESTORED
@@ -408,7 +408,7 @@ public machine select_entry_protocol(
 
 public machine validate_fatal_entry_protocol(
     inbound_stack_align: u16,
-    inbound_has_result: bool,
+    inbound_has_result: bool8,
     state: InboundStateSpec,
     footprint: BodyFootprintSpec
 ) -> u64 {
@@ -431,7 +431,7 @@ public machine validate_fatal_entry_protocol(
 
 machine is_power_of_two_u16(
     align: u16
-) -> bool {
+) -> bool8 {
     align != 0u16 && (align & (align - 1u16)) == 0u16
 }
 
@@ -440,7 +440,7 @@ public machine validate_value_transport(
     dst: ValuePlacementSpec,
     scalar_codec: u64
 ) -> TransportValidationResult {
-    let valid_specs: bool = src.class_kind <= CLASS_BORROWED_SCALAR && dst.class_kind <= CLASS_BORROWED_SCALAR && is_power_of_two_u16(src.alignment)
+    let valid_specs: bool8 = src.class_kind <= CLASS_BORROWED_SCALAR && dst.class_kind <= CLASS_BORROWED_SCALAR && is_power_of_two_u16(src.alignment)
         && is_power_of_two_u16(dst.alignment);
     match valid_specs {
         false -> TransportValidationResult {
@@ -555,22 +555,22 @@ machine select_scratch_step(
     end: u64,
     occupied_mask: u64,
     volatile_mask: u64,
-    need_distinct: bool,
-    has_v0: bool,
+    need_distinct: bool8,
+    has_v0: bool8,
     v0: u64,
-    has_v1: bool,
+    has_v1: bool8,
     v1: u64,
-    has_nv0: bool,
+    has_nv0: bool8,
     nv0: u64,
-    has_nv1: bool,
+    has_nv1: bool8,
     nv1: u64
 ) -> ScratchPairResult
     requires cursor <= end
     terminates by end - cursor {
-    let done: bool = cursor >= end || (has_v0 && (!need_distinct || has_v1));
+    let done: bool8 = cursor >= end || (has_v0 && (!need_distinct || has_v1));
     match done {
         true -> {
-            let has_first: bool = has_v0 || has_nv0;
+            let has_first: bool8 = has_v0 || has_nv0;
             let first: u64 = match has_v0 {
                 true -> v0,
                 false -> nv0
@@ -731,7 +731,7 @@ public machine select_scratch_pair(
     arch: u64,
     occupied_mask: u64,
     volatile_mask: u64,
-    need_distinct: bool
+    need_distinct: bool8
 ) -> ScratchPairResult {
     let count: u64 = scratch_candidate_count(arch);
     select_scratch_step(arch, 0u64, count, occupied_mask, volatile_mask, need_distinct, false, 0u64, false, 0u64, false, 0u64, false, 0u64)

@@ -15,7 +15,7 @@ public machine blank_const_u64(
 }
 
 public machine zero_extended_width_for_constant(
-    is_negative: bool,
+    is_negative: bool8,
     unsigned_magnitude: u64
 ) -> u8 {
     |lsf|::zero_extended_width_for_constant(is_negative, unsigned_magnitude)
@@ -27,13 +27,13 @@ public machine is_range_covered_into(
     start_offset: u32,
     end_offset: u32,
     clipped_scratch: @mutable [|lsf|::ClippedInterval]
-) -> bool {
+) -> bool8 {
     |lsf|::is_range_covered_into(written, slot_id, start_offset, end_offset, clipped_scratch)
 }
 
 public machine build_non_escaping_slot_read_csr(
     slot_count: u64,
-    escaped: @[bool],
+    escaped: @[bool8],
     raw_reads: @[|lsf|::SlotReadRecord],
     raw_read_count: u64,
     offsets_out: @mutable [u64],
@@ -53,25 +53,25 @@ public machine has_overlapping_slot_read_csr(
     slot_index: u64,
     write_start: u32,
     write_end: u32
-) -> bool {
+) -> bool8 {
     |lsf|::has_overlapping_slot_read_csr(offsets, read_ranges, slot_index, write_start, write_end)
 }
 
 public machine eliminate_dead_stores_in_block_into(
     insts: @[|dse|::DseInstruction],
     inst_count: u64,
-    term_accepts_prov: bool,
-    has_host_inst: bool,
-    is_entry_pre_escape_block: bool,
+    term_accepts_prov: bool8,
+    has_host_inst: bool8,
+    is_entry_pre_escape_block: bool8,
     entry_first_escape: @[u64],
-    escaped: @[bool],
-    never_elide: @[bool],
-    addr_clean: @[bool],
+    escaped: @[bool8],
+    never_elide: @[bool8],
+    addr_clean: @[bool8],
     slot_reads: @[|dse|::ReadByteRange],
-    has_protected_origin: @[bool],
+    has_protected_origin: @[bool8],
     written_scratch: @mutable [|lsf|::WrittenByteRange],
     clipped_scratch: @mutable [|lsf|::ClippedInterval],
-    deleted_out: @mutable [bool]
+    deleted_out: @mutable [bool8]
 ) -> |dse|::DseBlockResult
     requires inst_count <= insts.length {
     |dse|::eliminate_dead_stores_in_block_into(

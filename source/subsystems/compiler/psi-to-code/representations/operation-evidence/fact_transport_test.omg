@@ -55,7 +55,7 @@ public machine with_operation_fact_transport_bufs<const Test: OperationFactTrans
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -137,7 +137,7 @@ machine has_error_kind(
     errors: @[|ft|::FactTransportValidationError],
     count: u64,
     target_kind: u8
-) -> bool {
+) -> bool8 {
     let limit: u64 = match count <= errors.length {
         true -> count,
         _ -> errors.length
@@ -149,7 +149,7 @@ machine has_error_kind(
         lim: u64,
         kind: u8,
         err_index: u64
-    ) -> bool
+    ) -> bool8
         requires err_index <= lim && lim <= arr.length
         terminates by lim - err_index {
         transition err_index < lim {

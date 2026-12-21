@@ -43,8 +43,8 @@ public data PhysicalEntryContract [copy] {
     contract_stack_alignment: u64;
     guaranteed_available_bytes: u64;
     admission_reserve_bytes: u64;
-    arrival_admits_incoming: bool;
-    has_finite_ceiling: bool;
+    arrival_admits_incoming: bool8;
+    has_finite_ceiling: bool8;
     demand_ceiling_bytes: u64;
     bridge_frame_bytes: u64;
     bridge_call_bias: u64;
@@ -52,10 +52,10 @@ public data PhysicalEntryContract [copy] {
 }
 
 public data StackRequirementRow [copy] {
-    is_root: bool;
-    has_arrival: bool;
+    is_root: bool8;
+    has_arrival: bool8;
     psi_id: u64;
-    target_matches: bool;
+    target_matches: bool8;
     arrival_semantic_entry: u64;
     arrival_adapter: u64;
     root_reserve_bytes: u64;
@@ -70,15 +70,15 @@ public data ScopeKey [copy] {
 }
 
 public data PrivateInterruptEntry [copy] {
-    has_bridge: bool;
-    has_installed_interrupt: bool;
-    has_handler: bool;
+    has_bridge: bool8;
+    has_installed_interrupt: bool8;
+    has_handler: bool8;
     handler_machine: u64;
     handler_operation: u64;
     psi_id: u64;
-    target_matches: bool;
+    target_matches: bool8;
     entry_control: u64;
-    canonical_geometry: bool;
+    canonical_geometry: bool8;
     protocol: u64;
 }
 
@@ -99,18 +99,18 @@ data ReserveScanState [copy] {
 }
 
 data ScopeLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 data ObserveState [copy] {
-    ok: bool;
+    ok: bool8;
     mask: u64;
     observed_count: u64;
 }
 
 data CheckedSum [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -161,7 +161,7 @@ machine scan_reserves_and_scopes_step(
             match row.has_arrival {
                 false -> scan_reserves_and_scopes_step(rows, contract, row_index + 1u64, out_scopes, scan_state),
                 true -> {
-                    let valid_root: bool = row.is_root && row.arrival_semantic_entry == contract.semantic_entry && row.arrival_adapter == contract.adapter_id
+                    let valid_root: bool8 = row.is_root && row.arrival_semantic_entry == contract.semantic_entry && row.arrival_adapter == contract.adapter_id
                         && row.psi_id == contract.psi_id && row.target_matches;
                     match valid_root {
                         false -> ReserveScanState {
@@ -247,7 +247,7 @@ machine observe_private_entries_step(
                             match found.found {
                                 false -> observe_private_entries_step(privates, scopes, scope_count, expected_psi, entry_index + 1u64, observe_state),
                                 true -> {
-                                    let valid_transition: bool = private_entry.target_matches && private_entry.psi_id == expected_psi && private_entry.entry_control == |sw|::ENTRY_INTERRUPT_RETURN
+                                    let valid_transition: bool8 = private_entry.target_matches && private_entry.psi_id == expected_psi && private_entry.entry_control == |sw|::ENTRY_INTERRUPT_RETURN
                                         && private_entry.canonical_geometry;
                                     match valid_transition {
                                         false -> ObserveState {
@@ -256,7 +256,7 @@ machine observe_private_entries_step(
                                                 observed_count: observe_state.observed_count
                                             },
                                         true -> {
-                                            let proto_ok: bool = private_entry.protocol == PROTO_ACK || private_entry.protocol == PROTO_FATAL_CONTEXT;
+                                            let proto_ok: bool8 = private_entry.protocol == PROTO_ACK || private_entry.protocol == PROTO_FATAL_CONTEXT;
                                             let next_state: ObserveState = match proto_ok && found.index < 64u64 {
                                                 true -> {
                                                     let bit: u64 = 1u64 << found.index;
@@ -315,7 +315,7 @@ public machine plan_physical_entry(
     match contract.object_format != FORMAT_COFF || contract.arch != |sw|::ARCH_X86_64 {
         true -> reject_plan(ERR_BAD_TARGET),
         false -> {
-            let contract_ok: bool = contract.target_profile == PROFILE_UEFI_X64 && contract.program_profile == PROFILE_UEFI_X64 && contract.selection_psi == contract.psi_id
+            let contract_ok: bool8 = contract.target_profile == PROFILE_UEFI_X64 && contract.program_profile == PROFILE_UEFI_X64 && contract.selection_psi == contract.psi_id
                 && contract.selection_adapter == contract.adapter_id && contract.demand_psi == contract.psi_id && contract.demand_entry == contract.adapter_id;
             match contract_ok {
                 false -> reject_plan(ERR_CONTRACT_MISMATCH),

@@ -25,7 +25,7 @@ public data ComponentBodyEntry [copy] {
 }
 
 public data LookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -172,7 +172,7 @@ public machine validate_sorted_components(
         cur: u64,
         enc_id: u64,
         k: u64
-    ) -> bool
+    ) -> bool8
         requires cur < es.length
         requires k <= cur
         terminates by k {
@@ -264,9 +264,9 @@ public machine lookup_component_body(
 }
 
 public machine check_selected_optimization_replay(
-    has_replay: bool,
-    is_rewritten: bool,
-    replay_valid: bool
+    has_replay: bool8,
+    is_rewritten: bool8,
+    replay_valid: bool8
 ) -> u8 {
     match has_replay {
         true ->

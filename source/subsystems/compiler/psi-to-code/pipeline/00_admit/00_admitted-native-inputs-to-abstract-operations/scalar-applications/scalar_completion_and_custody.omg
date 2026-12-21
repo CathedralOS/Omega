@@ -33,9 +33,9 @@ public data ProviderProposalCustody [copy] {
     target_identifier: u64;
     terminal_psi_digest: u64;
     optimization_selection_digest: u64;
-    application_required: bool;
+    application_required: bool8;
     selection_digest: u64;
-    has_application_roots: bool;
+    has_application_roots: bool8;
 }
 
 public data ScalarExtendSummary [copy] {
@@ -46,14 +46,14 @@ public data ScalarExtendSummary [copy] {
 
 public data ExecutionMachineRecord [copy] {
     machine_identifier: u64;
-    has_authored_declaration: bool;
-    admitted_by_primary_closure: bool;
+    has_authored_declaration: bool8;
+    admitted_by_primary_closure: bool8;
 }
 
 public data ScalarTargetInputRecord [copy] {
-    carrier_layout_matches: bool;
-    has_address_model: bool;
-    address_model_matches: bool;
+    carrier_layout_matches: bool8;
+    has_address_model: bool8;
+    address_model_matches: bool8;
 }
 
 public data EntryPlanValidationSummary [copy] {
@@ -65,7 +65,7 @@ machine check_proposals_unchanged_loop(
     previous_proposals: @[ProviderProposalCustody],
     selected_proposals: @[ProviderProposalCustody],
     proposal_index: u64
-) -> bool
+) -> bool8
     requires previous_proposals.length == selected_proposals.length
     requires proposal_index <= selected_proposals.length
     terminates by (selected_proposals.length - proposal_index) -> |nat|::Nat::Descending {
@@ -76,7 +76,7 @@ machine check_proposals_unchanged_loop(
         false -> {
             let previous: ProviderProposalCustody = previous_proposals[proposal_index];
             let selected: ProviderProposalCustody = selected_proposals[proposal_index];
-            let unchanged: bool = previous.target_identifier == selected.target_identifier && previous.terminal_psi_digest == selected.terminal_psi_digest
+            let unchanged: bool8 = previous.target_identifier == selected.target_identifier && previous.terminal_psi_digest == selected.terminal_psi_digest
                 && previous.optimization_selection_digest == selected.optimization_selection_digest && previous.application_required == selected.application_required
                 && previous.selection_digest == selected.selection_digest;
             transition unchanged {
@@ -132,7 +132,7 @@ public machine validate_product_scalar_extend(
     requested_target: u64,
     previous_proposals: @[ProviderProposalCustody],
     selected_proposals: @[ProviderProposalCustody],
-    has_demand: bool
+    has_demand: bool8
 ) -> ScalarExtendSummary {
     transition completed_artifact_digest != requested_artifact_digest || completed_primary_target != requested_target {
         true -> {
@@ -182,7 +182,7 @@ public machine validate_product_scalar_extend(
 machine check_authored_machines_admitted_loop(
     execution_machines: @[ExecutionMachineRecord],
     machine_index: u64
-) -> bool
+) -> bool8
     requires machine_index <= execution_machines.length
     terminates by (execution_machines.length - machine_index) -> |nat|::Nat::Descending {
     transition machine_index >= execution_machines.length {
@@ -206,7 +206,7 @@ machine check_authored_machines_admitted_loop(
 machine check_scalar_target_inputs_loop(
     target_inputs: @[ScalarTargetInputRecord],
     input_index: u64
-) -> bool
+) -> bool8
     requires input_index <= target_inputs.length
     terminates by (target_inputs.length - input_index) -> |nat|::Nat::Descending {
     transition input_index >= target_inputs.length {
@@ -231,7 +231,7 @@ machine contains_identifier_loop(
     identifiers: @[u64],
     needle: u64,
     identifier_index: u64
-) -> bool
+) -> bool8
     requires identifier_index <= identifiers.length
     terminates by (identifiers.length - identifier_index) -> |nat|::Nat::Descending {
     transition identifier_index >= identifiers.length {
@@ -255,7 +255,7 @@ machine check_all_contained_loop(
     required_identifiers: @[u64],
     available_identifiers: @[u64],
     required_index: u64
-) -> bool
+) -> bool8
     requires required_index <= required_identifiers.length
     terminates by (required_identifiers.length - required_index) -> |nat|::Nat::Descending {
     transition required_index >= required_identifiers.length {
@@ -276,11 +276,11 @@ machine check_all_contained_loop(
 }
 
 public machine validate_native_scalar_closure_bind(
-    is_product_formed: bool,
-    context_matches: bool,
+    is_product_formed: bool8,
+    context_matches: bool8,
     execution_machines: @[ExecutionMachineRecord],
     target_inputs: @[ScalarTargetInputRecord],
-    provider_installation_matches: bool,
+    provider_installation_matches: bool8,
     local_adapters: @[u64],
     full_adapters: @[u64],
     demanded_applications: @[u64],
@@ -364,7 +364,7 @@ machine scan_entry_schema_methods_once(
                 true -> semantic_count + 1u64,
                 false -> semantic_count
             };
-            let is_physical: bool = requirement == physical_requirement;
+            let is_physical: bool8 = requirement == physical_requirement;
             let next_physical: u64 = match is_physical {
                 true -> physical_count + 1u64,
                 false -> physical_count
@@ -390,10 +390,10 @@ public machine validate_program_entry_calling_plan_rules(
     method_requirements: @[u64],
     semantic_requirement: u64,
     physical_requirement: u64,
-    is_direct_physical: bool,
+    is_direct_physical: bool8,
     semantic_signature_identifier: u64,
     physical_signature_identifier: u64,
-    has_dispatch_only_formal: bool
+    has_dispatch_only_formal: bool8
 ) -> EntryPlanValidationSummary {
     let counts: SinglePassMethodCounts = scan_entry_schema_methods_once(
         method_requirements,

@@ -41,14 +41,14 @@ public const TRAP_SHR: u8 = 6u8;
 
 public data RvCompareReject [copy] {
     condition: u8;
-    swap_operands: bool;
+    swap_operands: bool8;
 }
 
 public data RvTrappingConvertChecks [copy] {
-    valid: bool;
-    check_signed_narrow: bool;
-    check_non_negative: bool;
-    check_unsigned_max: bool;
+    valid: bool8;
+    check_signed_narrow: bool8;
+    check_non_negative: bool8;
+    check_unsigned_max: bool8;
 }
 
 machine fixed_int_reg(
@@ -100,7 +100,7 @@ machine make_selected(
 // 1:1 port of `selection/integer.rs::integer_alu_op`.
 public machine rv_integer_alu_op(
     op_kind: u8,
-    is_signed: bool
+    is_signed: bool8
 ) -> u8 {
     match op_kind {
         0u8 -> |enc|::ALU_ADD,
@@ -122,8 +122,8 @@ public machine rv_integer_alu_op(
 
 // 1:1 port of `selection/integer.rs::shift_alu_op`.
 public machine rv_shift_alu_op(
-    is_left: bool,
-    is_signed: bool
+    is_left: bool8,
+    is_signed: bool8
 ) -> u8 {
     transition is_left {
         true -> |enc|::ALU_SLL,
@@ -139,7 +139,7 @@ public machine rv_shift_alu_op(
 // 1:1 port of `selection/integer.rs::compare_reject_branch`.
 public machine rv_compare_reject_branch(
     predicate: u8,
-    both_signed: bool
+    both_signed: bool8
 ) -> RvCompareReject {
     match predicate {
         0u8 -> RvCompareReject { condition: |enc|::COND_NE, swap_operands: false },
@@ -224,7 +224,7 @@ public machine rv_select_binary_integer_into(
     left: |bnd|::RvRegSpec,
     right: |bnd|::RvRegSpec,
     bits: u8,
-    is_signed: bool
+    is_signed: bool8
 ) -> u64
     requires count <= out.length
     ensures result <= out.length {
@@ -244,8 +244,8 @@ public machine rv_select_integer_compare_into(
     count: u64,
     dest: |bnd|::RvRegSpec,
     predicate: u8,
-    left_signed: bool,
-    right_signed: bool,
+    left_signed: bool8,
+    right_signed: bool8,
     left: |bnd|::RvRegSpec,
     right: |bnd|::RvRegSpec,
     done_label_id: u64
@@ -325,7 +325,7 @@ public machine rv_select_swap_bytes_into(
     dest: |bnd|::RvRegSpec,
     operand: |bnd|::RvRegSpec,
     bits: u8,
-    is_signed: bool
+    is_signed: bool8
 ) -> u64
     requires count <= out.length
     ensures result <= out.length {
@@ -361,7 +361,7 @@ public machine rv_select_trap_if_out_of_narrow_into(
     count: u64,
     operand: |bnd|::RvRegSpec,
     bits: u8,
-    is_signed: bool,
+    is_signed: bool8,
     ok_label: u64
 ) -> u64
     requires count <= out.length && bits > 0u8 && bits < 64u8
@@ -391,7 +391,7 @@ machine emit_unsigned_max_trap_into(
     count: u64,
     operand: |bnd|::RvRegSpec,
     dst_bits: u8,
-    dst_signed: bool,
+    dst_signed: bool8,
     ok_label: u64
 ) -> u64
     requires count <= out.length && dst_bits > 0u8 && dst_bits <= 64u8
@@ -469,7 +469,7 @@ public machine rv_select_clamp_narrow_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
     value: |bnd|::RvRegSpec,
-    is_signed: bool,
+    is_signed: bool8,
     min_val: i64,
     max_val: i64,
     label_base: u64
@@ -649,7 +649,7 @@ public machine rv_select_saturating_binary_into(
                     push_selected(out, c2, make_selected(|bnd|::OP_ADD_IMM, dest, temp, zero, 0i64, 0u64, 0u8, 0u8))
                 },
                 _ -> {
-                    let is_div: bool = operator == SAT_DIV;
+                    let is_div: bool8 = operator == SAT_DIV;
                     transition cb.is_signed {
                         true -> {
                             let sat_val: i64 = match is_div {

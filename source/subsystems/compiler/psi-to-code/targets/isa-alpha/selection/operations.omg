@@ -12,8 +12,8 @@ machine reduce(
     out: @mutable [u8],
     dst: u8,
     width: u16,
-    signed: bool
-) -> bool {
+    signed: bool8
+) -> bool8 {
     transition {
         width == 64 -> true,
         width == 0 || width > 63 -> false,
@@ -68,7 +68,7 @@ machine min_max(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     predicate: u8
-) -> bool {
+) -> bool8 {
     |tape|::pair(t, out, |tape|::MOV, 4, 6);
     match predicate == 4 || predicate == 9 {
         true -> bias(t, out),
@@ -95,9 +95,9 @@ machine compare(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     predicate: u8
-) -> bool {
+) -> bool8 {
     // Selection assigns EQ, signed LT, unsigned LT, signed LE, unsigned LE.
-    let invert: bool = predicate == 3 || predicate == 4;
+    let invert: bool8 = predicate == 3 || predicate == 4;
     match predicate == 2 || predicate == 4 {
         true -> bias(t, out),
         false -> {}
@@ -125,9 +125,9 @@ machine compare(
 machine add_sub_64_checked(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
-    subtract: bool,
-    signed: bool,
-    trap_on_overflow: bool
+    subtract: bool8,
+    signed: bool8,
+    trap_on_overflow: bool8
 ) {
     let a: u8 = match subtract {
         true -> 5,
@@ -241,8 +241,8 @@ machine split_u64_halves(
 machine mul_64_checked(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
-    signed: bool,
-    trap_on_overflow: bool
+    signed: bool8,
+    trap_on_overflow: bool8
 ) {
     match signed {
         true -> {
@@ -387,10 +387,10 @@ machine saturating_div_rem(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     carrier: u8,
-    is_rem: bool
-) -> bool {
+    is_rem: bool8
+) -> bool8 {
     let width: u16 = |arithmetic|::saturating_carrier_bits(carrier);
-    let signed: bool = |arithmetic|::saturating_carrier_is_signed(carrier);
+    let signed: bool8 = |arithmetic|::saturating_carrier_is_signed(carrier);
     let div_op: u8 = match is_rem {
         true -> |tape|::MOD,
         false -> |tape|::DIV
@@ -434,16 +434,16 @@ machine saturating_integer(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     form: |arithmetic|::SaturatingForm
-) -> bool {
+) -> bool8 {
     let width: u16 = |arithmetic|::saturating_carrier_bits(form.carrier);
-    let signed: bool = |arithmetic|::saturating_carrier_is_signed(form.carrier);
+    let signed: bool8 = |arithmetic|::saturating_carrier_is_signed(form.carrier);
     let opcode: u8 = match form.operation {
         |arithmetic|::SAT_OP_ADD -> |tape|::ADD,
         |arithmetic|::SAT_OP_SUBTRACT -> |tape|::SUB,
         |arithmetic|::SAT_OP_MULTIPLY -> |tape|::MUL,
         _ -> 0
     };
-    let subtract: bool = opcode == |tape|::SUB;
+    let subtract: bool8 = opcode == |tape|::SUB;
     transition {
         form.carrier >= |arithmetic|::SAT_CARRIER_COUNT -> false,
         form.operation == |arithmetic|::SAT_OP_DIVIDE || form.operation == |arithmetic|::SAT_OP_REMAINDER ->
@@ -463,7 +463,7 @@ machine saturating_integer(
             |tape|::pair(t, out, opcode, 7, 6);
             // A u32 product can set bit 63. An unsigned difference can
             // only underflow, so compare that result with zero as signed.
-            let capped: bool = match signed || !subtract {
+            let capped: bool8 = match signed || !subtract {
                 true -> {
                     |tape|::pair(t, out, |tape|::MOV, 5, 7);
                     |tape|::immediate(t, out, 6, |arithmetic|::saturating_carrier_maximum_bits(form.carrier));
@@ -498,9 +498,9 @@ machine saturating_integer(
 machine div_rem(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
-    is_rem: bool,
+    is_rem: bool8,
     mode: u8
-) -> bool {
+) -> bool8 {
     let op: u8 = match is_rem {
         true -> |tape|::MOD,
         false -> |tape|::DIV
@@ -735,16 +735,16 @@ machine trapping_integer(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     site: |bound|::TrappingInteger
-) -> bool {
+) -> bool8 {
     let form: |arithmetic|::TrappingForm = site.form;
     let op_kind: u8 = form.operation;
     let carrier: u8 = form.carrier;
     let operand: u8 = site.operand_carrier;
-    let unary: bool = op_kind == |arithmetic|::TRAP_OP_CONVERT_SIGNED || op_kind == |arithmetic|::TRAP_OP_CONVERT_UNSIGNED;
+    let unary: bool8 = op_kind == |arithmetic|::TRAP_OP_CONVERT_SIGNED || op_kind == |arithmetic|::TRAP_OP_CONVERT_UNSIGNED;
     let width: u16 = |arithmetic|::saturating_carrier_bits(carrier);
-    let signed: bool = |arithmetic|::saturating_carrier_is_signed(carrier);
+    let signed: bool8 = |arithmetic|::saturating_carrier_is_signed(carrier);
     let operand_width: u16 = |arithmetic|::saturating_carrier_bits(operand);
-    let operand_signed: bool = |arithmetic|::saturating_carrier_is_signed(operand);
+    let operand_signed: bool8 = |arithmetic|::saturating_carrier_is_signed(operand);
     transition {
         site.psi_operation == 0 || op_kind >= |arithmetic|::TRAP_OP_COUNT || carrier >= |arithmetic|::SAT_CARRIER_COUNT || operand >= |arithmetic|::SAT_CARRIER_COUNT ->
             false,
@@ -810,7 +810,7 @@ machine trapping_integer(
             }
         },
         op_kind == |arithmetic|::TRAP_OP_DIVIDE || op_kind == |arithmetic|::TRAP_OP_REMAINDER -> {
-            let is_rem: bool = op_kind == |arithmetic|::TRAP_OP_REMAINDER;
+            let is_rem: bool8 = op_kind == |arithmetic|::TRAP_OP_REMAINDER;
             transition {
                 width == 64 ->
                     div_rem(
@@ -928,7 +928,7 @@ machine load_mem(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     op: @|bound|::BoundInstructionEntry
-) -> bool {
+) -> bool8 {
     let width: u8 = match op.memory_width_bytes == 0u8 {
         true -> 8u8,
         false -> op.memory_width_bytes
@@ -983,7 +983,7 @@ machine store_mem_le_bytes(
 machine is_allocatable_register(
     reg: u8,
     spill: u16
-) -> bool {
+) -> bool8 {
     spill == 0u16 && reg >= 16u8 && reg < 32u8
 }
 
@@ -994,7 +994,7 @@ machine store_mem(
     out: @mutable [u8],
     func: @|bound|::BoundFunctionEntry,
     op: @|bound|::BoundInstructionEntry
-) -> bool {
+) -> bool8 {
     let width: u8 = match op.memory_width_bytes == 0u8 {
         true -> 8u8,
         false -> op.memory_width_bytes
@@ -1018,9 +1018,9 @@ machine store_mem(
             true
         },
         _ -> {
-            let saved_tracking: bool = t.const_tracking;
+            let saved_tracking: bool8 = t.const_tracking;
             t.const_tracking = false;
-            let ok: bool = store_mem_fallback(t, out, func, op, width);
+            let ok: bool8 = store_mem_fallback(t, out, func, op, width);
             t.const_tracking = saved_tracking;
             match saved_tracking {
                 true -> |tape|::reset_const_cache(t),
@@ -1037,7 +1037,7 @@ machine store_mem_fallback(
     func: @|bound|::BoundFunctionEntry,
     op: @|bound|::BoundInstructionEntry,
     width: u8
-) -> bool
+) -> bool8
     requires width >= 1u8 && width <= 8u8 {
     transition !|frame|::read_home(t, out, func, op.source_left_preg, op.source_left_spill_slot, 5) || !|frame|::read_home(
             t,
@@ -1158,8 +1158,8 @@ machine bitfield_extract(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     op: @|bound|::BoundInstructionEntry,
-    signed: bool
-) -> bool {
+    signed: bool8
+) -> bool8 {
     let lsb: u8 = op.shift_amount;
     let width: u64 = op.immediate_value;
     transition {
@@ -1180,27 +1180,27 @@ machine shifted_alu_rr(
     out: @mutable [u8],
     aux: u8,
     shift_amount: u8
-) -> bool {
-    let is_ext: bool = aux == 9u8 || aux == 10u8;
+) -> bool8 {
+    let is_ext: bool8 = aux == 9u8 || aux == 10u8;
     let shift_kind: u8 = (shift_amount >> 6u8) & 3u8;
     let sh_amt: u8 = shift_amount & 63u8;
     let ext_opt: u8 = (shift_amount >> 3u8) & 7u8;
     let ext_imm3: u8 = shift_amount & 7u8;
-    let ext_invalid: bool = is_ext && (shift_amount >= 64u8 || ext_opt == 3u8 || ext_opt == 7u8 || ext_imm3 > 4u8);
+    let ext_invalid: bool8 = is_ext && (shift_amount >= 64u8 || ext_opt == 3u8 || ext_opt == 7u8 || ext_imm3 > 4u8);
     transition {
         aux < 1u8 || aux > 10u8 || ext_invalid || (!is_ext && shift_kind == 3u8 && aux < 3u8) -> false,
         _ -> {
             |tape|::pair(t, out, |tape|::MOV, 11, 5);
             |tape|::pair(t, out, |tape|::MOV, 5, 6);
             |tape|::pair(t, out, |tape|::MOV, 7, 6);
-            let rhs_ok: bool = match is_ext {
+            let rhs_ok: bool8 = match is_ext {
                 true -> {
                     let ext_width: u16 = match ext_opt & 3u8 {
                         0u8 -> 8u16,
                         1u8 -> 16u16,
                         _ -> 32u16
                     };
-                    let ext_signed: bool = ext_opt >= 4u8;
+                    let ext_signed: bool8 = ext_opt >= 4u8;
                     match reduce(t, out, 7, ext_width, ext_signed) {
                         false -> false,
                         true -> {
@@ -1284,11 +1284,11 @@ machine scalar_bit_op(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     op: @|bound|::BoundInstructionEntry
-) -> bool {
+) -> bool8 {
     let aux: u8 = op.auxiliary_kind;
     let width: u8 = op.shift_amount;
-    let valid_aux: bool = aux == |machine_forms|::BIT_OP_LEADING_ZEROS || aux == |machine_forms|::BIT_OP_TRAILING_ZEROS || aux == |machine_forms|::BIT_OP_SWAP_BYTES;
-    let valid_width: bool = width == 8u8 || width == 16u8 || width == 32u8 || width == 64u8;
+    let valid_aux: bool8 = aux == |machine_forms|::BIT_OP_LEADING_ZEROS || aux == |machine_forms|::BIT_OP_TRAILING_ZEROS || aux == |machine_forms|::BIT_OP_SWAP_BYTES;
+    let valid_width: bool8 = width == 8u8 || width == 16u8 || width == 32u8 || width == 64u8;
     transition {
         op.source_right_preg != |bound|::PHYS_REG_NONE || op.source_right_spill_slot != |bound|::SPILL_SLOT_NONE -> false,
         !valid_aux || !valid_width -> false,
@@ -1332,7 +1332,7 @@ machine scalar_bit_op(
             |tape|::byte(t, out, |tape|::JZ);
             |tape|::byte(t, out, 5);
             let done_zero: u64 = |tape|::forward(t, out);
-            let has_bit63: bool = width == 64u8;
+            let has_bit63: bool8 = width == 64u8;
             let done_bit63: u64 = match has_bit63 {
                 true -> {
                     |tape|::immediate(t, out, 3, 9223372036854775808u64);
@@ -1412,7 +1412,7 @@ machine calculate(
     out: @mutable [u8],
     func: @|bound|::BoundFunctionEntry,
     op: @|bound|::BoundInstructionEntry
-) -> bool {
+) -> bool8 {
     let code: u8 = op.opcode;
     transition {
         code == |machine_forms|::OP_MOV_IMM64 -> {
@@ -1470,14 +1470,14 @@ machine calculate(
                         }
                     },
                 _ -> {
-                    let trap_unary: bool = code == |machine_forms|::OP_TRAPPING_INTEGER && (op.trapping.form.operation == |arithmetic|::TRAP_OP_CONVERT_SIGNED
+                    let trap_unary: bool8 = code == |machine_forms|::OP_TRAPPING_INTEGER && (op.trapping.form.operation == |arithmetic|::TRAP_OP_CONVERT_SIGNED
                         || op.trapping.form.operation == |arithmetic|::TRAP_OP_CONVERT_UNSIGNED);
-                    let shift_imm: bool = code == |machine_forms|::OP_SHL_RI || code == |machine_forms|::OP_SHR_U_RI || code == |machine_forms|::OP_SHR_S_RI
+                    let shift_imm: bool8 = code == |machine_forms|::OP_SHL_RI || code == |machine_forms|::OP_SHR_U_RI || code == |machine_forms|::OP_SHR_S_RI
                         || code == |machine_forms|::OP_ROR_RI;
-                    let immediate: bool = code == |machine_forms|::OP_ALPHA_COMPARE_RI || code == |machine_forms|::OP_ADD_RI || code == |machine_forms|::OP_SUB_RI
+                    let immediate: bool8 = code == |machine_forms|::OP_ALPHA_COMPARE_RI || code == |machine_forms|::OP_ADD_RI || code == |machine_forms|::OP_SUB_RI
                         || code == |machine_forms|::OP_MUL_RI || code == |machine_forms|::OP_AND_RI || code == |machine_forms|::OP_AND_MASK || code == |machine_forms|::OP_OR_RI
                         || code == |machine_forms|::OP_XOR_RI;
-                    let ready: bool = match {
+                    let ready: bool8 = match {
                         trap_unary -> op.source_right_preg == |bound|::PHYS_REG_NONE && op.source_right_spill_slot == |bound|::SPILL_SLOT_NONE,
                         shift_imm ->
                             match op.shift_amount < 64 {
@@ -1570,7 +1570,7 @@ machine emit_compare_branch(
     rhs_reg: u8,
     result_reg: u8
 ) {
-    let invert: bool = predicate == 3u8 || predicate == 4u8;
+    let invert: bool8 = predicate == 3u8 || predicate == 4u8;
     let taken: u64 = match invert {
         true -> 0u64,
         false -> 1u64
@@ -1602,8 +1602,8 @@ machine emit_direct_register(
             let code: u8 = op.opcode;
             let left_reg: u8 = op.source_left_preg;
             let right_reg: u8 = op.source_right_preg;
-            let left_in_reg: bool = is_allocatable_register(left_reg, op.source_left_spill_slot);
-            let right_in_reg: bool = is_allocatable_register(right_reg, op.source_right_spill_slot);
+            let left_in_reg: bool8 = is_allocatable_register(left_reg, op.source_left_spill_slot);
+            let right_in_reg: bool8 = is_allocatable_register(right_reg, op.source_right_spill_slot);
             transition {
                 code == |machine_forms|::OP_MOV_IMM64 -> {
                     |tape|::immediate(t, out, dst_reg, op.immediate_value);
@@ -1816,7 +1816,7 @@ public machine emit(
     out: @mutable [u8],
     func: @|bound|::BoundFunctionEntry,
     op: @|bound|::BoundInstructionEntry
-) -> bool {
+) -> bool8 {
     transition {
         op.opcode == |machine_forms|::OP_NOP -> true,
         op.opcode == |machine_forms|::OP_STORE_MEM -> store_mem(t, out, func, op),
@@ -1826,9 +1826,9 @@ public machine emit(
                 direct == DIRECT_EMITTED -> true,
                 direct == DIRECT_REJECTED -> false,
                 _ -> {
-                    let saved_tracking: bool = t.const_tracking;
+                    let saved_tracking: bool8 = t.const_tracking;
                     t.const_tracking = false;
-                    let ok: bool = calculate(t, out, func, op) && |frame|::write_home(t, out, func, op.destination_preg, op.destination_spill_slot, 7);
+                    let ok: bool8 = calculate(t, out, func, op) && |frame|::write_home(t, out, func, op.destination_preg, op.destination_spill_slot, 7);
                     t.const_tracking = saved_tracking;
                     match saved_tracking {
                         true -> |tape|::reset_const_cache(t),
@@ -1876,8 +1876,8 @@ machine load_le_into_r11(
     out: @mutable [u8],
     addr_reg: u8,
     width_bytes: u8,
-    signed: bool
-) -> bool {
+    signed: bool8
+) -> bool8 {
     let bits: u16 = atomic_width_bits(width_bytes);
     match bits == 0u16 {
         true -> false,
@@ -1935,7 +1935,7 @@ machine store_le_from_reg(
     addr_reg: u8,
     val_reg: u8,
     width_bytes: u8
-) -> bool {
+) -> bool8 {
     |tape|::pair(t, out, |tape|::MOV, 5u8, addr_reg);
     |tape|::pair(t, out, |tape|::MOV, 6u8, val_reg);
     match width_bytes {
@@ -1992,7 +1992,7 @@ public machine emit_observe_storage_alignment(
     addr_reg: u8,
     alignment_limit: u64,
     dst_reg: u8
-) -> bool {
+) -> bool8 {
     match alignment_limit == 0u64 || (alignment_limit & (alignment_limit - 1u64)) != 0u64 || addr_reg >= 32u8 || dst_reg >= 32u8 {
         true -> false,
         false -> {
@@ -2014,8 +2014,8 @@ public machine emit_observe_storage_alignment(
 // single-threaded and sequentially consistent, so a valid fence emits zero
 // instructions while rejecting any unexpected scalar result.
 public machine emit_atomic_fence(
-    has_result: bool
-) -> bool {
+    has_result: bool8
+) -> bool8 {
     !has_result
 }
 
@@ -2027,13 +2027,13 @@ public machine emit_atomic_access(
     out: @mutable [u8],
     kind: u8,
     width_bytes: u8,
-    signed: bool,
+    signed: bool8,
     addr_reg: u8,
     operand_reg: u8,
     replacement_reg: u8,
     dst_reg: u8,
-    is_write_only_borrow: bool
-) -> bool {
+    is_write_only_borrow: bool8
+) -> bool8 {
     let bits: u16 = atomic_width_bits(width_bytes);
     match bits == 0u16 || kind > ALPHA_ATOMIC_CAS || addr_reg >= 32u8 || operand_reg >= 32u8 || replacement_reg >= 32u8 || dst_reg >= 32u8 || (kind != ALPHA_ATOMIC_STORE
             && is_write_only_borrow) {
@@ -2180,7 +2180,7 @@ public machine emit_write_byte(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     src_reg: u8
-) -> bool {
+) -> bool8 {
     match src_reg >= 32u8 {
         true -> false,
         false -> {
@@ -2226,7 +2226,7 @@ public machine emit_byte_sequence_concat(
     left_len_reg: u8,
     right_ptr_reg: u8,
     right_len_reg: u8
-) -> bool {
+) -> bool8 {
     match dst_ptr_reg >= 32u8 || left_ptr_reg >= 32u8 || left_len_reg >= 32u8 || right_ptr_reg >= 32u8 || right_len_reg >= 32u8 {
         true -> false,
         false -> {
@@ -2252,7 +2252,7 @@ public machine emit_byte_sequence_equal(
     right_ptr_reg: u8,
     right_len_reg: u8,
     dst_reg: u8
-) -> bool {
+) -> bool8 {
     match left_ptr_reg >= 32u8 || left_len_reg >= 32u8 || right_ptr_reg >= 32u8 || right_len_reg >= 32u8 || dst_reg >= 32u8 {
         true -> false,
         false -> {
@@ -2333,7 +2333,7 @@ public machine emit_byte_sequence_predicate(
     ptr_reg: u8,
     len_reg: u8,
     dst_reg: u8
-) -> bool {
+) -> bool8 {
     match kind > ALPHA_BYTE_PRED_VALID_UTF8 || ptr_reg >= 32u8 || len_reg >= 32u8 || dst_reg >= 32u8 {
         true -> false,
         false -> {
@@ -2568,7 +2568,7 @@ public machine emit_zero_words(
     out: @mutable [u8],
     base_reg: u8,
     byte_size: u64
-) -> bool {
+) -> bool8 {
     match base_reg >= 32u8 {
         true -> false,
         false -> {
@@ -2661,7 +2661,7 @@ public machine emit_copy_ptr_bytes(
     dst_ptr_reg: u8,
     src_ptr_reg: u8,
     byte_size: u64
-) -> bool {
+) -> bool8 {
     match dst_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 {
         true -> false,
         false -> {
@@ -2721,7 +2721,7 @@ public machine emit_copy_ptr_bytes(
 // Encodes the Alpha runtime `ScalarStorageCodec` word (`width_bytes + 256 * signed`).
 public machine encode_scalar_storage_codec(
     width_bytes: u8,
-    signed: bool
+    signed: bool8
 ) -> u64 {
     match signed {
         true -> (width_bytes as u64) + 256u64,
@@ -2738,7 +2738,7 @@ public machine emit_load_encoded_scalar(
     out: @mutable [u8],
     desc_ptr_reg: u8,
     dst_reg: u8
-) -> bool {
+) -> bool8 {
     match desc_ptr_reg >= 32u8 || dst_reg >= 32u8 {
         true -> false,
         false -> {
@@ -2809,7 +2809,7 @@ public machine emit_store_encoded_scalar(
     out: @mutable [u8],
     desc_ptr_reg: u8,
     src_reg: u8
-) -> bool {
+) -> bool8 {
     match desc_ptr_reg >= 32u8 || src_reg >= 32u8 {
         true -> false,
         false -> {
@@ -2939,7 +2939,7 @@ public machine emit_store_byte_literal(
     out: @mutable [u8],
     dst_ptr_reg: u8,
     literal_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     transition dst_ptr_reg >= 32u8 {
         true -> false,
         false -> {
@@ -2959,7 +2959,7 @@ public machine emit_store_byte_literal(
 
 machine byte_seq_width_valid(
     width_bytes: u8
-) -> bool {
+) -> bool8 {
     width_bytes == 1u8 || width_bytes == 4u8 || width_bytes == 8u8
 }
 
@@ -2973,7 +2973,7 @@ public machine emit_byte_sequence_read(
     offset_reg: u8,
     width_bytes: u8,
     dst_reg: u8
-) -> bool {
+) -> bool8 {
     transition base_ptr_reg >= 32u8 || offset_reg >= 32u8 || dst_reg >= 32u8 || !byte_seq_width_valid(width_bytes) {
         true -> false,
         false -> {
@@ -3000,8 +3000,8 @@ public machine emit_byte_sequence_write(
     offset_reg: u8,
     value_reg: u8,
     width_bytes: u8,
-    is_immutable: bool
-) -> bool {
+    is_immutable: bool8
+) -> bool8 {
     transition is_immutable || base_ptr_reg >= 32u8 || offset_reg >= 32u8 || value_reg >= 32u8 || !byte_seq_width_valid(width_bytes) {
         true -> false,
         false -> {
@@ -3023,7 +3023,7 @@ public machine emit_byte_sequence_store(
     dst_buf_ptr_reg: u8,
     src_ptr_reg: u8,
     src_len_reg: u8
-) -> bool {
+) -> bool8 {
     transition dst_buf_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || src_len_reg >= 32u8 {
         true -> false,
         false -> {
@@ -3048,9 +3048,9 @@ public machine emit_structural_scalar_field_read(
     base_ptr_reg: u8,
     field_offset: u64,
     width_bytes: u8,
-    signed: bool,
+    signed: bool8,
     dst_reg: u8
-) -> bool {
+) -> bool8 {
     transition base_ptr_reg >= 32u8 || dst_reg >= 32u8 || atomic_width_bits(width_bytes) == 0u16 {
         true -> false,
         false -> {
@@ -3083,7 +3083,7 @@ public machine emit_structural_scalar_field_store(
     field_offset: u64,
     value_reg: u8,
     width_bytes: u8
-) -> bool {
+) -> bool8 {
     transition base_ptr_reg >= 32u8 || value_reg >= 32u8 || atomic_width_bits(width_bytes) == 0u16 {
         true -> false,
         false -> {
@@ -3116,13 +3116,13 @@ public machine emit_sum_establish_tag(
     tag_byte_size: u8,
     case_ordinal: u64,
     case_selector: u64
-) -> bool {
+) -> bool8 {
     transition base_ptr_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL {
         true -> false,
         false -> {
             let tag_width_u64: u64 = tag_byte_size as u64;
             let tag_end: u64 = tag_byte_offset +| tag_width_u64;
-            let tag_bounds_ok: bool = atomic_width_bits(tag_byte_size) != 0u16 && tag_byte_offset <= tag_end && tag_end <= total_byte_size && tag_end - tag_byte_offset == tag_width_u64;
+            let tag_bounds_ok: bool8 = atomic_width_bits(tag_byte_size) != 0u16 && tag_byte_offset <= tag_end && tag_end <= total_byte_size && tag_end - tag_byte_offset == tag_width_u64;
             transition discriminant_kind == ALPHA_SUM_TAGGED {
                 true -> {
                     transition !tag_bounds_ok {
@@ -3163,7 +3163,7 @@ public machine emit_sum_case_membership(
     tag_byte_size: u8,
     case_tag: u64,
     dst_reg: u8
-) -> bool {
+) -> bool8 {
     transition base_ptr_reg >= 32u8 || dst_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL || atomic_width_bits(tag_byte_size) == 0u16 {
         true -> false,
         false -> {
@@ -3260,7 +3260,7 @@ public machine emit_load_packed_bytes(
     src_ptr_reg: u8,
     byte_size: u8,
     dst_reg: u8
-) -> bool {
+) -> bool8 {
     transition src_ptr_reg >= 32u8 || dst_reg >= 32u8 || byte_size > 8u8 {
         true -> false,
         false -> {
@@ -3343,7 +3343,7 @@ public machine emit_store_packed_bytes(
     dst_ptr_reg: u8,
     value_reg: u8,
     byte_size: u8
-) -> bool {
+) -> bool8 {
     transition dst_ptr_reg >= 32u8 || value_reg >= 32u8 || byte_size > 8u8 {
         true -> false,
         false -> {
@@ -3382,7 +3382,7 @@ machine validate_sum_case_arms_loop(
     discriminant_kind: u8,
     arms: @[AlphaCaseArm],
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= arms.length
     terminates by arms.length - cursor {
     transition cursor == arms.length {
@@ -3451,7 +3451,7 @@ public machine emit_sum_case_dispatch(
     tag_byte_offset: u64,
     tag_byte_size: u8,
     arms: @[AlphaCaseArm]
-) -> bool {
+) -> bool8 {
     transition base_ptr_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL || atomic_width_bits(tag_byte_size) == 0u16 {
         true -> false,
         false -> {
@@ -3487,7 +3487,7 @@ machine validate_path_steps_loop(
     steps: @[AlphaPathStep],
     cursor: u64,
     pending_static: u64
-) -> bool
+) -> bool8
     requires cursor <= steps.length
     terminates by steps.length - cursor {
     transition cursor == steps.length {
@@ -3586,7 +3586,7 @@ public machine emit_projected_path(
     base_ptr_reg: u8,
     steps: @[AlphaPathStep],
     dst_ptr_reg: u8
-) -> bool {
+) -> bool8 {
     transition base_ptr_reg >= 32u8 || dst_ptr_reg >= 32u8 {
         true -> false,
         false -> {
@@ -3613,7 +3613,7 @@ public machine emit_element_view_establish(
     dst_view_ptr_reg: u8,
     data_ptr_reg: u8,
     length_reg: u8
-) -> bool {
+) -> bool8 {
     transition dst_view_ptr_reg >= 32u8 || data_ptr_reg >= 32u8 || length_reg >= 32u8 {
         true -> false,
         false -> {
@@ -3637,7 +3637,7 @@ public machine emit_element_view_length(
     out: @mutable [u8],
     view_ptr_reg: u8,
     dst_len_reg: u8
-) -> bool {
+) -> bool8 {
     transition view_ptr_reg >= 32u8 || dst_len_reg >= 32u8 {
         true -> false,
         false -> {
@@ -3664,7 +3664,7 @@ public machine emit_element_view_subslice(
     start_reg: u8,
     end_reg: u8,
     element_stride: u64
-) -> bool {
+) -> bool8 {
     transition dst_view_ptr_reg >= 32u8 || src_view_ptr_reg >= 32u8 || start_reg >= 32u8 || end_reg >= 32u8 {
         true -> false,
         false -> {
@@ -3734,15 +3734,15 @@ public data AlphaStructuralBinding [copy] {
     dst_slot_ptr_reg: u8;
     src_ptr_reg: u8;
     byte_size: u64;
-    dst_requires_mutable: bool;
-    src_is_readonly: bool;
-    src_is_scalar_descriptor: bool;
+    dst_requires_mutable: bool8;
+    src_is_readonly: bool8;
+    src_is_scalar_descriptor: bool8;
     scalar_width_bytes: u8;
-    scalar_signed: bool;
+    scalar_signed: bool8;
 }
 
 data BindingValidationSummary [copy] {
-    ok: bool;
+    ok: bool8;
     owned_count: u64;
     required_scratch_bytes: u64;
     required_staging_regs: u64;
@@ -3837,7 +3837,7 @@ machine validate_structural_bindings_loop(
                             }
                         },
                         binding.binding_kind == ALPHA_BIND_BORROWED_SCALAR -> {
-                            let scalar_invalid: bool = !binding.src_is_scalar_descriptor && atomic_width_bits(binding.scalar_width_bytes) == 0u16;
+                            let scalar_invalid: bool8 = !binding.src_is_scalar_descriptor && atomic_width_bits(binding.scalar_width_bytes) == 0u16;
                             transition (binding.dst_requires_mutable && binding.src_is_readonly) || scalar_invalid || staging_regs > 254u64 {
                                 true -> BindingValidationSummary {
                                         ok: false,
@@ -3867,7 +3867,7 @@ machine emit_stage_borrowed_bindings_loop(
     bindings: @[AlphaStructuralBinding],
     cursor: u64,
     next_staging: u64
-) -> bool
+) -> bool8
     requires cursor <= bindings.length
     terminates by bindings.length - cursor {
     transition cursor == bindings.length {
@@ -3920,7 +3920,7 @@ machine emit_single_owned_binding_loop(
     out: @mutable [u8],
     bindings: @[AlphaStructuralBinding],
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= bindings.length
     terminates by bindings.length - cursor {
     transition cursor == bindings.length {
@@ -3948,8 +3948,8 @@ machine emit_owned_scratch_pass_loop(
     scratch_ptr_reg: u8,
     scratch_cursor: u64,
     scratch_capacity: u64,
-    copy_into_scratch: bool
-) -> bool
+    copy_into_scratch: bool8
+) -> bool8
     requires cursor <= bindings.length
     requires scratch_ptr_reg < 32u8
     requires scratch_cursor <= scratch_capacity
@@ -3976,7 +3976,7 @@ machine emit_owned_scratch_pass_loop(
                                         },
                                         false -> {}
                                     };
-                                    let copied: bool = match copy_into_scratch {
+                                    let copied: bool8 = match copy_into_scratch {
                                         true -> emit_copy_ptr_bytes(t, out, 14u8, binding.src_ptr_reg, binding.byte_size),
                                         false -> emit_copy_ptr_bytes(t, out, binding.dst_slot_ptr_reg, 14u8, binding.byte_size)
                                     };
@@ -4010,7 +4010,7 @@ machine emit_commit_borrowed_bindings_loop(
     bindings: @[AlphaStructuralBinding],
     cursor: u64,
     next_staging: u64
-) -> bool
+) -> bool8
     requires cursor <= bindings.length
     terminates by bindings.length - cursor {
     transition cursor == bindings.length {
@@ -4063,21 +4063,21 @@ public machine emit_structural_bindings(
     staging_offset: u8,
     scratch_ptr_reg: u8,
     scratch_byte_capacity: u64
-) -> bool {
+) -> bool8 {
     transition bindings.length == 0u64 {
         true -> true,
         false -> {
             let summary: BindingValidationSummary = validate_structural_bindings_loop(bindings, 0u64, 0u64, 0u64, 0u64);
             let start_staging: u64 = (ALPHA_FIRST_STAGING_REG as u64) + (staging_offset as u64);
-            let staging_fits: bool = start_staging <= 256u64 && summary.required_staging_regs <= 256u64 - start_staging;
-            let scratch_fits: bool = summary.owned_count < 2u64 || (scratch_ptr_reg < 32u8 && summary.required_scratch_bytes <= scratch_byte_capacity);
+            let staging_fits: bool8 = start_staging <= 256u64 && summary.required_staging_regs <= 256u64 - start_staging;
+            let scratch_fits: bool8 = summary.owned_count < 2u64 || (scratch_ptr_reg < 32u8 && summary.required_scratch_bytes <= scratch_byte_capacity);
             transition !summary.ok || !staging_fits || !scratch_fits {
                 true -> false,
                 false -> {
                     match emit_stage_borrowed_bindings_loop(t, out, bindings, 0u64, start_staging) {
                         false -> false,
                         true -> {
-                            let owned_ok: bool = match {
+                            let owned_ok: bool8 = match {
                                 summary.owned_count == 0u64 -> true,
                                 summary.owned_count == 1u64 -> emit_single_owned_binding_loop(t, out, bindings, 0u64),
                                 _ ->
@@ -4111,8 +4111,8 @@ public machine emit_structural_arg_stage(
     byte_size: u64,
     dst_reg: u8,
     caller_copy_ptr_reg: u8,
-    is_indirect: bool
-) -> bool {
+    is_indirect: bool8
+) -> bool8 {
     transition src_ptr_reg >= 32u8 || dst_reg >= 32u8 {
         true -> false,
         false -> {
@@ -4153,8 +4153,8 @@ public machine emit_structural_return(
     src_ptr_reg: u8,
     byte_size: u64,
     sret_ptr_reg: u8,
-    is_indirect: bool
-) -> bool {
+    is_indirect: bool8
+) -> bool8 {
     transition src_ptr_reg >= 32u8 {
         true -> false,
         false -> {
@@ -4244,10 +4244,10 @@ public machine emit_initialize_byte_run(
     dst_base_offset: u64,
     dst_len_offset: u64,
     dst_count_offset: u64,
-    has_element_layout: bool,
+    has_element_layout: bool8,
     elem_size: u64,
     elem_align: u64
-) -> bool {
+) -> bool8 {
     transition dst_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || (has_element_layout && elem_align == 0u64) {
         true -> false,
         false -> {
@@ -4361,7 +4361,7 @@ public machine emit_split_run(
     right_base_offset: u64,
     right_len_offset: u64,
     right_count_offset: u64
-) -> bool {
+) -> bool8 {
     transition dst_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || cut_reg >= 32u8 {
         true -> false,
         false -> {
@@ -4426,7 +4426,7 @@ public machine emit_merge_run(
     dst_base_offset: u64,
     dst_len_offset: u64,
     dst_count_offset: u64
-) -> bool {
+) -> bool8 {
     transition dst_ptr_reg >= 32u8 || left_ptr_reg >= 32u8 || right_ptr_reg >= 32u8 {
         true -> false,
         false -> {
@@ -4467,7 +4467,7 @@ public machine emit_establish_run_slice(
     src_run_ptr_reg: u8,
     src_base_offset: u64,
     src_count_offset: u64
-) -> bool {
+) -> bool8 {
     transition dst_view_ptr_reg >= 32u8 || src_run_ptr_reg >= 32u8 {
         true -> false,
         false -> {
@@ -4494,8 +4494,8 @@ public machine emit_borrow_at(
     kind: u8,
     count_reg: u8,
     scalar_width_bytes: u8,
-    scalar_signed: bool
-) -> bool {
+    scalar_signed: bool8
+) -> bool8 {
     transition dst_slot_ptr_reg >= 32u8 || address_reg >= 32u8 {
         true -> false,
         false -> {
@@ -4536,8 +4536,8 @@ public machine emit_upgrade_mutability(
     dst_slot_ptr_reg: u8,
     src_ptr_reg: u8,
     kind: u8,
-    src_is_local_ref_slot: bool
-) -> bool {
+    src_is_local_ref_slot: bool8
+) -> bool8 {
     transition dst_slot_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 {
         true -> false,
         false -> {
@@ -4578,9 +4578,9 @@ public machine emit_establish_activation_claim(
     tag_byte_offset: u64,
     tag_byte_size: u8,
     descriptor_offset: u64
-) -> bool {
+) -> bool8 {
     let max_u32: u64 = 4294967295u64;
-    let invalid_geom: bool = dst_ptr_reg >= 32u8 || committed_reg >= 32u8 || tag_byte_size != 4u8 || sum_byte_size > max_u32 - 7u64 || bound > max_u32
+    let invalid_geom: bool8 = dst_ptr_reg >= 32u8 || committed_reg >= 32u8 || tag_byte_size != 4u8 || sum_byte_size > max_u32 - 7u64 || bound > max_u32
         || tag_byte_offset > sum_byte_size || sum_byte_size - tag_byte_offset < 4u64 || descriptor_offset > sum_byte_size || sum_byte_size - descriptor_offset < 16u64;
     transition invalid_geom {
         true -> false,
@@ -4645,7 +4645,7 @@ machine activation_claim_field_offsets_valid(
     count: u64,
     sum_byte_size: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= field_offsets.length
     requires index <= count
     terminates by count - index {
@@ -4668,7 +4668,7 @@ machine emit_activation_claim_fields_loop(
     sum_byte_size: u64,
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= field_offsets.length
     requires index <= count
     terminates by count - index {
@@ -4703,9 +4703,9 @@ public machine emit_divide_activation_claim(
     tag_byte_offset: u64,
     tag_byte_size: u8,
     field_offsets: @[u64],
-    is_split: bool
-) -> bool {
-    let invalid_header: bool = dst_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || tag_byte_size != 4u8 || tag_byte_offset > sum_byte_size || sum_byte_size - tag_byte_offset < 4u64
+    is_split: bool8
+) -> bool8 {
+    let invalid_header: bool8 = dst_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || tag_byte_size != 4u8 || tag_byte_offset > sum_byte_size || sum_byte_size - tag_byte_offset < 4u64
         || field_offsets.length == 0u64;
     transition invalid_header {
         true -> false,
@@ -4749,8 +4749,8 @@ public machine emit_divide_activation_claim(
 // Mirrors `#20221` `ReleaseActivationClaim`: frame-backed storage is reclaimed
 // automatically on return, so Alpha emission is a no-op that refuses a result.
 public machine emit_release_activation_claim(
-    has_result: bool
-) -> bool {
+    has_result: bool8
+) -> bool8 {
     !has_result
 }
 
@@ -4777,14 +4777,14 @@ public machine emit_establish_storage_reference(
     dst_slot_ptr_reg: u8,
     src_ptr_reg: u8,
     byte_offset_reg: u8,
-    deref_src_slot: bool,
-    is_scalar_ref: bool,
+    deref_src_slot: bool8,
+    is_scalar_ref: bool8,
     scalar_width_bytes: u8,
-    scalar_signed: bool,
-    dst_writable: bool,
-    src_readonly: bool
-) -> bool {
-    let invalid_args: bool = dst_slot_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || byte_offset_reg >= 32u8 || (dst_writable && src_readonly) || (is_scalar_ref
+    scalar_signed: bool8,
+    dst_writable: bool8,
+    src_readonly: bool8
+) -> bool8 {
+    let invalid_args: bool8 = dst_slot_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || byte_offset_reg >= 32u8 || (dst_writable && src_readonly) || (is_scalar_ref
         && !byte_seq_width_valid(scalar_width_bytes));
     transition invalid_args {
         true -> false,
@@ -4825,14 +4825,14 @@ public machine emit_establish_access_reference(
     src_ptr_reg: u8,
     backing_kind: u8,
     resident_base_offset: u64,
-    is_scalar_ref: bool,
+    is_scalar_ref: bool8,
     scalar_width_bytes: u8,
-    scalar_signed: bool,
-    dst_writable: bool,
-    src_readonly: bool
-) -> bool {
-    let valid_kind: bool = backing_kind == ALPHA_ACCESS_REF_ORDINARY_RAM || backing_kind == ALPHA_ACCESS_REF_RESIDENT;
-    let invalid_args: bool = dst_slot_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || !valid_kind || (dst_writable && src_readonly) || (is_scalar_ref
+    scalar_signed: bool8,
+    dst_writable: bool8,
+    src_readonly: bool8
+) -> bool8 {
+    let valid_kind: bool8 = backing_kind == ALPHA_ACCESS_REF_ORDINARY_RAM || backing_kind == ALPHA_ACCESS_REF_RESIDENT;
+    let invalid_args: bool8 = dst_slot_ptr_reg >= 32u8 || src_ptr_reg >= 32u8 || !valid_kind || (dst_writable && src_readonly) || (is_scalar_ref
         && !byte_seq_width_valid(scalar_width_bytes));
     transition invalid_args {
         true -> false,
@@ -4890,7 +4890,7 @@ machine emit_split_ieee_float(
     format: u8,
     sign_dst: u8,
     abs_dst: u8,
-    write_masked: bool,
+    write_masked: bool8,
     masked_dst: u8
 ) {
     |tape|::pair(t, out, |tape|::MOV, 5u8, src_reg);
@@ -4954,7 +4954,7 @@ machine emit_ieee_float_compare_split(
     right_sign_in: u8,
     right_abs_in: u8
 ) {
-    let swapped: bool = comparison == ALPHA_FLOAT_CMP_GT || comparison == ALPHA_FLOAT_CMP_GE;
+    let swapped: bool8 = comparison == ALPHA_FLOAT_CMP_GT || comparison == ALPHA_FLOAT_CMP_GE;
     let l_sign: u8 = match swapped {
         true -> right_sign_in,
         false -> left_sign_in
@@ -5091,8 +5091,8 @@ public machine emit_ieee_float_compare(
     right_reg: u8,
     format: u8,
     comparison: u8
-) -> bool {
-    let invalid_args: bool = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64 || comparison > ALPHA_FLOAT_CMP_GE;
+) -> bool8 {
+    let invalid_args: bool8 = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64 || comparison > ALPHA_FLOAT_CMP_GE;
     transition invalid_args {
         true -> false,
         false -> {
@@ -5173,7 +5173,7 @@ public machine emit_ieee_float_classify(
     dst_slot_ptr_reg: u8,
     arg_reg: u8,
     format: u8
-) -> bool {
+) -> bool8 {
     transition dst_slot_ptr_reg >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 {
         true -> false,
         false -> {
@@ -5194,7 +5194,7 @@ public machine emit_ieee_float_classify_scalar(
     dst_reg: u8,
     arg_reg: u8,
     format: u8
-) -> bool {
+) -> bool8 {
     transition dst_reg >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 {
         true -> false,
         false -> {
@@ -5217,8 +5217,8 @@ public machine emit_float_result_policy(
     eligible_reg: u8,
     format: u8,
     policy_kind: u8
-) -> bool {
-    let invalid_args: bool = dst_reg >= 32u8 || raw_reg >= 32u8 || format > ALPHA_FLOAT_F64 || policy_kind > ALPHA_FLOAT_POLICY_SATURATING || (policy_kind == ALPHA_FLOAT_POLICY_SATURATING
+) -> bool8 {
+    let invalid_args: bool8 = dst_reg >= 32u8 || raw_reg >= 32u8 || format > ALPHA_FLOAT_F64 || policy_kind > ALPHA_FLOAT_POLICY_SATURATING || (policy_kind == ALPHA_FLOAT_POLICY_SATURATING
         && eligible_reg >= 32u8);
     transition invalid_args {
         true -> false,
@@ -5275,8 +5275,8 @@ public machine emit_ieee_float_predicate(
     arg_reg: u8,
     format: u8,
     pred_kind: u8
-) -> bool {
-    let invalid_args: bool = dst_reg >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 || pred_kind > ALPHA_FLOAT_PRED_IS_SUBNORMAL;
+) -> bool8 {
+    let invalid_args: bool8 = dst_reg >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 || pred_kind > ALPHA_FLOAT_PRED_IS_SUBNORMAL;
     transition invalid_args {
         true -> false,
         false -> {
@@ -5369,7 +5369,7 @@ public machine emit_ieee_float_negate(
     dst_reg: u8,
     arg_reg: u8,
     format: u8
-) -> bool {
+) -> bool8 {
     transition dst_reg >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 {
         true -> false,
         false -> {
@@ -5405,9 +5405,9 @@ public machine emit_ieee_float_min_max(
     left_reg: u8,
     right_reg: u8,
     format: u8,
-    is_max: bool
-) -> bool {
-    let invalid_args: bool = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64;
+    is_max: bool8
+) -> bool8 {
+    let invalid_args: bool8 = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64;
     transition invalid_args {
         true -> false,
         false -> {
@@ -5475,7 +5475,7 @@ public machine emit_ieee_float_convert_format(
     dst_reg: u8,
     arg_reg: u8,
     target_format: u8
-) -> bool {
+) -> bool8 {
     transition dst_reg >= 32u8 || arg_reg >= 32u8 || target_format > ALPHA_FLOAT_F64 {
         true -> false,
         false -> {
@@ -5682,10 +5682,10 @@ public machine emit_ieee_float_from_integer(
     dst_reg: u8,
     arg_reg: u8,
     format: u8,
-    is_signed: bool,
+    is_signed: bool8,
     int_bits: u8
-) -> bool {
-    let valid_bits: bool = int_bits == 8u8 || int_bits == 16u8 || int_bits == 32u8 || int_bits == 64u8;
+) -> bool8 {
+    let valid_bits: bool8 = int_bits == 8u8 || int_bits == 16u8 || int_bits == 32u8 || int_bits == 64u8;
     transition dst_reg >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 || !valid_bits {
         true -> false,
         false -> {
@@ -5714,7 +5714,7 @@ public machine emit_ieee_float_from_integer(
             |tape|::byte(t, out, |tape|::JZ);
             |tape|::byte(t, out, 9u8);
             let is_zero: u64 = |tape|::forward(t, out);
-            let has_special_done: bool = is_signed || int_bits == 64u8;
+            let has_special_done: bool8 = is_signed || int_bits == 64u8;
             let special_done: u64 = match {
                 is_signed -> {
                     |tape|::immediate(t, out, 3u8, 0u64);
@@ -5861,12 +5861,12 @@ public machine emit_ieee_float_truncate_to_integer(
     dst_reg: u8,
     arg_reg: u8,
     format: u8,
-    is_signed: bool,
+    is_signed: bool8,
     int_bits: u8,
     domain: u8
-) -> bool {
-    let valid_bits: bool = int_bits == 8u8 || int_bits == 16u8 || int_bits == 32u8 || int_bits == 64u8;
-    let invalid: bool = dst_reg >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 || !valid_bits || domain > ALPHA_FLOAT_TRUNC_TRAPPING;
+) -> bool8 {
+    let valid_bits: bool8 = int_bits == 8u8 || int_bits == 16u8 || int_bits == 32u8 || int_bits == 64u8;
+    let invalid: bool8 = dst_reg >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 || !valid_bits || domain > ALPHA_FLOAT_TRUNC_TRAPPING;
     transition invalid {
         true -> false,
         false -> {
@@ -5933,7 +5933,7 @@ public machine emit_ieee_float_truncate_to_integer(
                         _ -> 0u64
                     }
             };
-            let saturating: bool = domain == ALPHA_FLOAT_TRUNC_SATURATING;
+            let saturating: bool8 = domain == ALPHA_FLOAT_TRUNC_SATURATING;
 
             emit_split_ieee_float(t, out, arg_reg, format, 8u8, 9u8, false, 0u8);
             |tape|::pair(t, out, |tape|::MOV, 10u8, 9u8);
@@ -5952,7 +5952,7 @@ public machine emit_ieee_float_truncate_to_integer(
 
             // Range check on unbiased exponent `R10` and sign `R8`.
             // Returns a forward jump to `done` when `has_early_done` is true.
-            let has_early_done: bool = is_signed || saturating;
+            let has_early_done: bool8 = is_signed || saturating;
             let early_done: u64 = match is_signed {
                 false -> {
                     |tape|::byte(t, out, |tape|::JZ);
@@ -6238,7 +6238,7 @@ machine emit_ieee_float_add_sub_unchecked(
     left_reg: u8,
     right_reg: u8,
     format: u8,
-    subtract: bool,
+    subtract: bool8,
     rounding: u8
 ) {
     let inf_exp_minus_1: u64 = match format == ALPHA_FLOAT_F32 {
@@ -6577,10 +6577,10 @@ public machine emit_ieee_float_add_sub_directed(
     left_reg: u8,
     right_reg: u8,
     format: u8,
-    subtract: bool,
+    subtract: bool8,
     rounding: u8
-) -> bool {
-    let invalid_args: bool = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
+) -> bool8 {
+    let invalid_args: bool8 = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
     transition invalid_args {
         true -> false,
         false -> {
@@ -6602,8 +6602,8 @@ public machine emit_ieee_float_add_sub(
     left_reg: u8,
     right_reg: u8,
     format: u8,
-    subtract: bool
-) -> bool {
+    subtract: bool8
+) -> bool8 {
     emit_ieee_float_add_sub_directed(t, out, dst_reg, left_reg, right_reg, format, subtract, ALPHA_FLOAT_ROUND_NEAREST_EVEN)
 }
 
@@ -7009,8 +7009,8 @@ public machine emit_ieee_float_multiply_directed(
     right_reg: u8,
     format: u8,
     rounding: u8
-) -> bool {
-    let invalid_args: bool = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
+) -> bool8 {
+    let invalid_args: bool8 = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
     transition invalid_args {
         true -> false,
         false -> {
@@ -7030,7 +7030,7 @@ public machine emit_ieee_float_multiply(
     left_reg: u8,
     right_reg: u8,
     format: u8
-) -> bool {
+) -> bool8 {
     emit_ieee_float_multiply_directed(t, out, dst_reg, left_reg, right_reg, format, ALPHA_FLOAT_ROUND_NEAREST_EVEN)
 }
 
@@ -7046,8 +7046,8 @@ public machine emit_ieee_float_divide_directed(
     right_reg: u8,
     format: u8,
     rounding: u8
-) -> bool {
-    let invalid_args: bool = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
+) -> bool8 {
+    let invalid_args: bool8 = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
     transition invalid_args {
         true -> false,
         false -> {
@@ -7203,7 +7203,7 @@ public machine emit_ieee_float_divide(
     left_reg: u8,
     right_reg: u8,
     format: u8
-) -> bool {
+) -> bool8 {
     emit_ieee_float_divide_directed(t, out, dst_reg, left_reg, right_reg, format, ALPHA_FLOAT_ROUND_NEAREST_EVEN)
 }
 
@@ -7219,8 +7219,8 @@ public machine emit_ieee_float_square_root_directed(
     arg_reg: u8,
     format: u8,
     rounding: u8
-) -> bool {
-    let invalid_args: bool = dst_reg >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
+) -> bool8 {
+    let invalid_args: bool8 = dst_reg >= 32u8 || arg_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
     transition invalid_args {
         true -> false,
         false -> {
@@ -7368,7 +7368,7 @@ public machine emit_ieee_float_square_root(
     dst_reg: u8,
     arg_reg: u8,
     format: u8
-) -> bool {
+) -> bool8 {
     emit_ieee_float_square_root_directed(t, out, dst_reg, arg_reg, format, ALPHA_FLOAT_ROUND_NEAREST_EVEN)
 }
 
@@ -7384,8 +7384,8 @@ public machine emit_ieee_float_multiply_then_add(
     right_reg: u8,
     addend_reg: u8,
     format: u8
-) -> bool {
-    let invalid_args: bool = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || addend_reg >= 32u8 || format > ALPHA_FLOAT_F64;
+) -> bool8 {
+    let invalid_args: bool8 = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || addend_reg >= 32u8 || format > ALPHA_FLOAT_F64;
     transition invalid_args {
         true -> false,
         false -> {
@@ -7411,8 +7411,8 @@ public machine emit_ieee_float_fma_directed(
     addend_reg: u8,
     format: u8,
     rounding: u8
-) -> bool {
-    let invalid_args: bool = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || addend_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
+) -> bool8 {
+    let invalid_args: bool8 = dst_reg >= 32u8 || left_reg >= 32u8 || right_reg >= 32u8 || addend_reg >= 32u8 || format > ALPHA_FLOAT_F64 || rounding > ALPHA_FLOAT_ROUND_TOWARD_NEGATIVE;
     transition invalid_args {
         true -> false,
         false -> {
@@ -8098,7 +8098,7 @@ public machine emit_ieee_float_fma(
     right_reg: u8,
     addend_reg: u8,
     format: u8
-) -> bool {
+) -> bool8 {
     emit_ieee_float_fma_directed(t, out, dst_reg, left_reg, right_reg, addend_reg, format, ALPHA_FLOAT_ROUND_NEAREST_EVEN)
 }
 
@@ -8116,7 +8116,7 @@ public machine emit_scalar_representation_view(
     dst_reg: u8,
     src_reg: u8,
     view_kind: u8
-) -> bool {
+) -> bool8 {
     transition {
         dst_reg < 16u8 || dst_reg > 31u8 || src_reg < 16u8 || src_reg > 31u8 || view_kind > ALPHA_SCALAR_VIEW_MASK_I32 -> false,
         view_kind == ALPHA_SCALAR_VIEW_COPY -> {
@@ -8165,7 +8165,7 @@ public data AlphaCasePointerSlot [copy] {
     byte_offset: u64;
     index_start: u64;
     index_end: u64;
-    scalar_descriptor: bool;
+    scalar_descriptor: bool8;
 }
 
 public data AlphaRuntimeIndex [copy] {
@@ -8176,7 +8176,7 @@ public data AlphaRuntimeIndex [copy] {
 machine validate_case_indices_loop(
     indices: @[AlphaRuntimeIndex],
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= indices.length
     terminates by indices.length - cursor {
     transition cursor == indices.length {
@@ -8195,7 +8195,7 @@ machine validate_case_pointer_slots_loop(
     index_count: u64,
     cursor: u64,
     leaf_index: u64
-) -> bool
+) -> bool8
     requires cursor <= pointer_slots.length && leaf_index <= index_count
     terminates by pointer_slots.length - cursor {
     transition cursor == pointer_slots.length {
@@ -8283,7 +8283,7 @@ public machine emit_case_base_address(
     pointer_slots: @[AlphaCasePointerSlot],
     indices: @[AlphaRuntimeIndex],
     dst_ptr_reg: u8
-) -> bool {
+) -> bool8 {
     transition base_ptr_reg >= 32u8 || dst_ptr_reg >= 32u8 {
         true -> false,
         false -> {
@@ -8316,7 +8316,7 @@ public machine emit_sum_case_membership_projected(
     tag_byte_size: u8,
     case_tag: u64,
     dst_reg: u8
-) -> bool {
+) -> bool8 {
     transition base_ptr_reg >= 32u8 || dst_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL || atomic_width_bits(tag_byte_size) == 0u16 {
         true -> false,
         false -> {
@@ -8348,7 +8348,7 @@ public machine emit_sum_case_dispatch_projected(
     tag_byte_offset: u64,
     tag_byte_size: u8,
     arms: @[AlphaCaseArm]
-) -> bool {
+) -> bool8 {
     transition base_ptr_reg >= 32u8 || discriminant_kind > ALPHA_SUM_ZERO_SENTINEL || atomic_width_bits(tag_byte_size) == 0u16 {
         true -> false,
         false -> {
@@ -8376,7 +8376,7 @@ public machine emit_copy_projected_bytes(
     src_base_ptr_reg: u8,
     src_steps: @[AlphaPathStep],
     byte_size: u64
-) -> bool {
+) -> bool8 {
     transition dst_ptr_reg >= 32u8 || src_base_ptr_reg >= 32u8 {
         true -> false,
         false -> {
@@ -8399,9 +8399,9 @@ public machine emit_projected_byte_sequence_backing_ptr(
     out: @mutable [u8],
     base_ptr_reg: u8,
     steps: @[AlphaPathStep],
-    is_view_slot: bool,
+    is_view_slot: bool8,
     dst_ptr_reg: u8
-) -> bool {
+) -> bool8 {
     transition base_ptr_reg >= 32u8 || dst_ptr_reg >= 32u8 {
         true -> false,
         false -> {
@@ -8446,7 +8446,7 @@ public machine emit_reference_geometry_address(
     indices: @[AlphaRuntimeIndex],
     byte_offset: u64,
     dst_ptr_reg: u8
-) -> bool {
+) -> bool8 {
     match emit_case_base_address(t, out, base_ptr_reg, pointer_slots, indices, dst_ptr_reg) {
         false -> false,
         true -> {
@@ -8470,15 +8470,15 @@ public machine emit_accessor_scalar_access(
     byte_offset: u64,
     op_kind: u8,
     width_bytes: u8,
-    signed: bool,
+    signed: bool8,
     replacement_reg: u8,
     dst_reg: u8
-) -> bool {
+) -> bool8 {
     transition base_ptr_reg >= 32u8 || op_kind > ALPHA_ACCESSOR_SWAP || atomic_width_bits(width_bytes) == 0u16 {
         true -> false,
         false -> {
-            let returns_old: bool = op_kind != ALPHA_ACCESSOR_WRITE;
-            let writes: bool = op_kind == ALPHA_ACCESSOR_WRITE || op_kind == ALPHA_ACCESSOR_SWAP;
+            let returns_old: bool8 = op_kind != ALPHA_ACCESSOR_WRITE;
+            let writes: bool8 = op_kind == ALPHA_ACCESSOR_WRITE || op_kind == ALPHA_ACCESSOR_SWAP;
             transition (returns_old && dst_reg >= 32u8) || (writes && replacement_reg >= 32u8) {
                 true -> false,
                 false -> {
@@ -8489,7 +8489,7 @@ public machine emit_accessor_scalar_access(
                                 true -> |tape|::pair(t, out, |tape|::MOV, 14u8, replacement_reg),
                                 false -> {}
                             };
-                            let read_ok: bool = match returns_old {
+                            let read_ok: bool8 = match returns_old {
                                 true -> emit_structural_scalar_field_read(t, out, 15u8, 0u64, width_bytes, signed, dst_reg),
                                 false -> true
                             };
@@ -8523,26 +8523,26 @@ public machine emit_accessor_structural_access(
     indices: @[AlphaRuntimeIndex],
     byte_offset: u64,
     op_kind: u8,
-    stable_observation: bool,
+    stable_observation: bool8,
     byte_size: u64,
     displaced_ptr_reg: u8,
     replacement_base_ptr_reg: u8,
     replacement_slots: @[AlphaCasePointerSlot],
     replacement_indices: @[AlphaRuntimeIndex],
     replacement_byte_offset: u64
-) -> bool {
+) -> bool8 {
     transition !stable_observation || base_ptr_reg >= 32u8 || op_kind > ALPHA_ACCESSOR_SWAP {
         true -> false,
         false -> {
-            let returns_old: bool = op_kind != ALPHA_ACCESSOR_WRITE;
-            let writes: bool = op_kind == ALPHA_ACCESSOR_WRITE || op_kind == ALPHA_ACCESSOR_SWAP;
+            let returns_old: bool8 = op_kind != ALPHA_ACCESSOR_WRITE;
+            let writes: bool8 = op_kind == ALPHA_ACCESSOR_WRITE || op_kind == ALPHA_ACCESSOR_SWAP;
             transition (returns_old && displaced_ptr_reg >= 32u8) || (writes && replacement_base_ptr_reg >= 32u8) {
                 true -> false,
                 false -> {
                     match emit_reference_geometry_address(t, out, base_ptr_reg, pointer_slots, indices, byte_offset, 15u8) {
                         false -> false,
                         true -> {
-                            let read_ok: bool = match returns_old {
+                            let read_ok: bool8 = match returns_old {
                                 true -> emit_copy_ptr_bytes(t, out, displaced_ptr_reg, 15u8, byte_size),
                                 false -> true
                             };

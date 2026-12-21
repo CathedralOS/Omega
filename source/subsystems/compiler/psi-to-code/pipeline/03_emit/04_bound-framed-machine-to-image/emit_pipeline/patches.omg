@@ -18,7 +18,7 @@ machine record_branch_patch(
     target_block: u64,
     patch_kind: u8,
     cond_code: u8
-) -> bool {
+) -> bool8 {
     let slot: u64 = workspace.patch_count;
     transition slot < |pipeline|::MAX_BRANCH_PATCHES {
         false -> false,
@@ -79,7 +79,7 @@ machine arm_displacement_fits(
     site: u64,
     target: u64,
     reach: u64
-) -> bool {
+) -> bool8 {
     match {
         (site & 3) != 0 || (target & 3) != 0 -> false,
         target >= site -> target -site < reach,
@@ -91,7 +91,7 @@ machine branch_fits(
     kind: u8,
     site: u64,
     target: u64
-) -> bool {
+) -> bool8 {
     match {
         kind == PATCH_X86_REL32 -> true,
         kind == PATCH_ARM64_B26 -> arm_displacement_fits(site, target, 134217728),
@@ -105,7 +105,7 @@ machine apply_branch_patches(
     text_store: @mutable [u8],
     workspace: @mutable |pipeline|::EmitScratch,
     block_count: u64
-) -> bool
+) -> bool8
     requires block_count <= |bound_ir|::MAX_BOUND_BLOCKS {
     let pcount: u64 = match workspace.patch_count <= |pipeline|::MAX_BRANCH_PATCHES {
         true -> workspace.patch_count,
@@ -119,7 +119,7 @@ machine apply_branch_patches(
         idx: u64,
         limit: u64,
         bcount: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= limit && limit <= |pipeline|::MAX_BRANCH_PATCHES && bcount <= |bound_ir|::MAX_BOUND_BLOCKS
         terminates by limit - idx {
         transition idx < limit {
@@ -195,7 +195,7 @@ machine record_call_patch(
     text_offset: u64,
     target_machine_id: u64,
     outgoing_bytes: u64
-) -> bool {
+) -> bool8 {
     let slot: u64 = workspace.call_patch_count;
     transition slot < call_patch_offsets.length && slot < call_target_machines.length && |hosted_stack|::record_call(
             @mutable workspace.frames,
@@ -251,7 +251,7 @@ machine apply_call_patches(
     call_target_machines: @[u64],
     function_count: u64,
     architecture: u8
-) -> bool
+) -> bool8
     requires function_count <= function_ids.length && function_count <= function_offsets.length {
     let count: u64 = workspace.call_patch_count;
     transition {
@@ -292,7 +292,7 @@ machine apply_call_patches(
         target_architecture: u8,
         index: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires index <= limit
             && limit <= patch_offsets.length
             && limit <= target_machines.length

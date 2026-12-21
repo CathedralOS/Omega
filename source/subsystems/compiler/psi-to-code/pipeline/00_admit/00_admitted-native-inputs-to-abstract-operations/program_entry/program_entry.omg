@@ -74,7 +74,7 @@ public data EntryStructuralParam [copy] {
     carrier_identity: u32;
     byte_size: u64;
     alignment: u64;
-    is_shared_byte_slice_of_slices: bool;
+    is_shared_byte_slice_of_slices: bool8;
     base_offset: u64;
     base_size: u64;
     length_offset: u64;
@@ -96,12 +96,12 @@ public data MethodEntryClaim [copy] {
 
 public data EntryMachineHeader [copy] {
     schema: u32;
-    has_extra_args: bool;
-    all_params_structural: bool;
+    has_extra_args: bool8;
+    all_params_structural: bool8;
     checked_param_count: u64;
-    method_has_result: bool;
+    method_has_result: bool8;
     method_param_count: u64;
-    machine_result_is_unit: bool;
+    machine_result_is_unit: bool8;
     machine_result_size: u64;
     machine_result_align: u64;
     granted_declared_type: u32;
@@ -133,9 +133,9 @@ public data SelectionOutcome [copy] {
 public data SchemaCustodyCheck [copy] {
     custody_kind: u32;
     custody_package_id: u32;
-    trait_has_package: bool;
+    trait_has_package: bool8;
     trait_package_id: u32;
-    slot_has_boundary_schema: bool;
+    slot_has_boundary_schema: bool8;
     slot_boundary_schema_id: u32;
     trait_name_id: u32;
 }
@@ -230,7 +230,7 @@ machine has_adjacent_duplicate_u32(
     buf: @[u32],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= buf.length && idx <= len
     terminates by len - idx {
     match len > 1u64 && idx < len - 1u64 {
@@ -348,7 +348,7 @@ machine collect_storage_claims_loop(
     places: @mutable [u32],
     claim_ids: @mutable [u32],
     idx: u64
-) -> bool
+) -> bool8
     requires claims.length <= places.length && claims.length <= claim_ids.length && idx <= claims.length
     terminates by claims.length - idx {
     match idx < claims.length {
@@ -368,7 +368,7 @@ machine collect_storage_claims_loop(
 }
 
 machine clear_matched_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     len: u64,
     idx: u64
 )
@@ -409,7 +409,7 @@ machine validate_storage_params_loop(
     method_claims: @[MethodEntryClaim],
     sorted_places: @[u32],
     places_len: u64,
-    matched_places: @mutable [bool],
+    matched_places: @mutable [bool8],
     idx: u64,
     acc_bytes: u64
 ) -> VisibleParameterSummary
@@ -458,7 +458,7 @@ machine validate_storage_params_loop(
                                             },
                                         true -> {
                                             let mc: MethodEntryClaim = method_claims[mc_pos];
-                                            let grant_ok: bool = param.access == ACCESS_OWNED && param.declared_type_id == header.granted_declared_type
+                                            let grant_ok: bool8 = param.access == ACCESS_OWNED && param.declared_type_id == header.granted_declared_type
                                                 && param.carrier_identity == mc.carrier_identity && mc.domain == DOMAIN_SURFACE_GRANT && mc.authority_flow == FLOW_ACCEPTS;
                                             match grant_ok {
                                                 false ->
@@ -468,7 +468,7 @@ machine validate_storage_params_loop(
                                                         total_extent_bytes: acc_bytes
                                                     },
                                                 true -> {
-                                                    let layout_ok: bool = param.base_size > 0u64 && param.length_size > 0u64 && param.base_offset <= 1048576u64
+                                                    let layout_ok: bool8 = param.base_size > 0u64 && param.length_size > 0u64 && param.base_offset <= 1048576u64
                                                         && param.base_size <= 1048576u64 && param.length_offset >= param.base_offset + param.base_size
                                                         && param.length_offset <= 1048576u64 && param.length_size <= 1048576u64 && param.byte_size >= param.length_offset + param.length_size
                                                         && param.byte_size <= 1048576u64 && acc_bytes <= 1000000000u64;
@@ -514,7 +514,7 @@ public machine validate_visible_parameters(
     method_claims: @[MethodEntryClaim],
     scratch_places: @mutable [u32],
     scratch_claim_ids: @mutable [u32],
-    scratch_matched: @mutable [bool]
+    scratch_matched: @mutable [bool8]
 ) -> VisibleParameterSummary
     requires machine_claims.length <= scratch_places.length
         && machine_claims.length <= scratch_claim_ids.length
@@ -549,7 +549,7 @@ public machine validate_visible_parameters(
                 total_extent_bytes: 0u64
             },
         header.schema == SCHEMA_LINUX_CLI -> {
-            let ok: bool = slot_args.length == 1u64 && params.length == 1u64 && header.all_params_structural && header.checked_param_count == 1u64
+            let ok: bool8 = slot_args.length == 1u64 && params.length == 1u64 && header.all_params_structural && header.checked_param_count == 1u64
                 && !header.method_has_result && method_claims.length == 0u64 && machine_claims.length == 0u64;
             match ok {
                 false -> VisibleParameterSummary {
@@ -576,7 +576,7 @@ public machine validate_visible_parameters(
             }
         },
         header.schema == SCHEMA_UEFI_PHYSICAL -> {
-            let shape_ok: bool = params.length == slot_args.length && header.all_params_structural && header.checked_param_count == slot_args.length
+            let shape_ok: bool8 = params.length == slot_args.length && header.all_params_structural && header.checked_param_count == slot_args.length
                 && header.method_has_result && method_claims.length == 0u64;
             match shape_ok {
                 false -> VisibleParameterSummary {
@@ -622,7 +622,7 @@ public machine validate_visible_parameters(
             }
         },
         _ -> {
-            let storage_shape_ok: bool = params.length == slot_args.length && header.all_params_structural && header.checked_param_count == slot_args.length
+            let storage_shape_ok: bool8 = params.length == slot_args.length && header.all_params_structural && header.checked_param_count == slot_args.length
                 && !header.method_has_result && machine_claims.length == slot_args.length && method_claims.length == header.method_param_count;
             match storage_shape_ok {
                 false -> VisibleParameterSummary {
@@ -631,7 +631,7 @@ public machine validate_visible_parameters(
                         total_extent_bytes: 0u64
                     },
                 true -> {
-                    let all_whole: bool = collect_storage_claims_loop(machine_claims, scratch_places, scratch_claim_ids, 0u64);
+                    let all_whole: bool8 = collect_storage_claims_loop(machine_claims, scratch_places, scratch_claim_ids, 0u64);
                     match all_whole {
                         false -> VisibleParameterSummary {
                                 verdict: VERDICT_STORAGE_CLAIM_DUPLICATE_OR_PARTIAL,
@@ -642,8 +642,8 @@ public machine validate_visible_parameters(
                             let n: u64 = machine_claims.length;
                             sort_u32_heapsort(scratch_places, n);
                             sort_u32_heapsort(scratch_claim_ids, n);
-                            let dup_place: bool = has_adjacent_duplicate_u32(scratch_places, n, 0u64);
-                            let dup_claim: bool = has_adjacent_duplicate_u32(scratch_claim_ids, n, 0u64);
+                            let dup_place: bool8 = has_adjacent_duplicate_u32(scratch_places, n, 0u64);
+                            let dup_claim: bool8 = has_adjacent_duplicate_u32(scratch_claim_ids, n, 0u64);
                             match dup_place || dup_claim {
                                 true ->
                                     VisibleParameterSummary {
@@ -669,7 +669,7 @@ machine select_entry_policy_loop(
     declaration_id: u32,
     owner_id: u32,
     idx: u64,
-    found: bool,
+    found: bool8,
     selected_id: u32
 ) -> SelectionOutcome
     requires idx <= records.length
@@ -709,7 +709,7 @@ machine select_signature_loop(
     policy_id: u32,
     requirement_id: u32,
     idx: u64,
-    found: bool,
+    found: bool8,
     selected_id: u32
 ) -> SelectionOutcome
     requires idx <= records.length
@@ -741,7 +741,7 @@ public machine select_entry_signature_pair(
     policy_id: u32,
     semantic_req: u32,
     physical_req: u32,
-    is_direct_physical: bool
+    is_direct_physical: bool8
 ) -> u32 {
     let sem: SelectionOutcome = select_signature_loop(records, policy_id, semantic_req, 0u64, false, 0u32);
     match sem.verdict != VERDICT_OK {
@@ -776,8 +776,8 @@ public machine admit_entry_schema(
 ) -> u32 {
     match check.custody_kind == CUSTODY_PACKAGE {
         true -> {
-            let owner_ok: bool = check.trait_has_package && check.trait_package_id == check.custody_package_id;
-            let schema_ok: bool = check.slot_has_boundary_schema && check.slot_boundary_schema_id == check.trait_name_id;
+            let owner_ok: bool8 = check.trait_has_package && check.trait_package_id == check.custody_package_id;
+            let schema_ok: bool8 = check.slot_has_boundary_schema && check.slot_boundary_schema_id == check.trait_name_id;
             match owner_ok && schema_ok {
                 true -> VERDICT_OK,
                 false -> VERDICT_SCHEMA_CUSTODY
@@ -786,8 +786,8 @@ public machine admit_entry_schema(
         false -> {
             match check.custody_kind == CUSTODY_TOOLCHAIN {
                 true -> {
-                    let owner_ok: bool = !check.trait_has_package;
-                    let schema_ok: bool = check.slot_has_boundary_schema && check.slot_boundary_schema_id == check.trait_name_id;
+                    let owner_ok: bool8 = !check.trait_has_package;
+                    let schema_ok: bool8 = check.slot_has_boundary_schema && check.slot_boundary_schema_id == check.trait_name_id;
                     match owner_ok && schema_ok {
                         true -> VERDICT_OK,
                         false -> VERDICT_SCHEMA_CUSTODY
@@ -802,19 +802,19 @@ public machine admit_entry_schema(
 public data CallingApplicationCheck [copy] {
     target_id: u32;
     requirement_identity_id: u32;
-    commitment_nonzero: bool;
+    commitment_nonzero: bool8;
     report_fingerprint: u64;
-    commitment_matches_recomputed: bool;
+    commitment_matches_recomputed: bool8;
 }
 
 public data EntryCallingPlansCheck [copy] {
     expected_slot_id: u32;
     expected_native_target_id: u32;
     storage_slot_id: u32;
-    storage_has_semantic_identity: bool;
+    storage_has_semantic_identity: bool8;
     storage_semantic_identity_id: u32;
-    storage_has_physical_contract: bool;
-    physical_contract_has_requirement_identity: bool;
+    storage_has_physical_contract: bool8;
+    physical_contract_has_requirement_identity: bool8;
     physical_contract_requirement_id: u32;
     semantic_app: CallingApplicationCheck;
     physical_app: CallingApplicationCheck;
@@ -822,41 +822,41 @@ public data EntryCallingPlansCheck [copy] {
 
 public data PhysicalAdapterRow [copy] {
     requirement_identity_id: u32;
-    has_selecting_owner: bool;
+    has_selecting_owner: bool8;
     explicit_source_choice_count: u32;
-    is_checked_adapter_binding: bool;
-    header_present: bool;
-    supplies_checked_body: bool;
+    is_checked_adapter_binding: bool8;
+    header_present: bool8;
+    supplies_checked_body: bool8;
     type_parameter_count: u32;
-    exact_requirement_row_found: bool;
+    exact_requirement_row_found: bool8;
     canonical_realization_count: u32;
-    candidate_machine_present: bool;
-    has_nominal_declaration: bool;
+    candidate_machine_present: bool8;
+    has_nominal_declaration: bool8;
     adapter_declaration_id: u32;
 }
 
 public data PhysicalAdapterBindingOutcome [copy] {
     verdict: u32;
-    found: bool;
+    found: bool8;
     adapter_declaration_id: u32;
 }
 
 public data PublishedEntryIdentityCheck [copy] {
-    has_machine: bool;
-    has_checked_declaration: bool;
-    has_nominal_declaration_identity: bool;
-    has_checked_callable_identity: bool;
-    has_checked_state_identity: bool;
-    has_declaring_schema_identity: bool;
-    has_physical_arrival_requirement: bool;
-    has_semantic_requirement_identity: bool;
-    has_physical_requirement_identity: bool;
-    has_root_application_identity: bool;
+    has_machine: bool8;
+    has_checked_declaration: bool8;
+    has_nominal_declaration_identity: bool8;
+    has_checked_callable_identity: bool8;
+    has_checked_state_identity: bool8;
+    has_declaring_schema_identity: bool8;
+    has_physical_arrival_requirement: bool8;
+    has_semantic_requirement_identity: bool8;
+    has_physical_requirement_identity: bool8;
+    has_root_application_identity: bool8;
 }
 
 machine calling_application_valid(
     app: CallingApplicationCheck
-) -> bool {
+) -> bool8 {
     app.commitment_nonzero && app.report_fingerprint != 0u64 && app.commitment_matches_recomputed
 }
 
@@ -865,7 +865,8 @@ machine calling_application_valid(
 public machine validate_entry_calling_plans(
     check: EntryCallingPlansCheck
 ) -> u32 {
-    let target_ok: bool = check.storage_slot_id == check.expected_slot_id && check.semantic_app.target_id == check.expected_native_target_id && check.physical_app.target_id == check.expected_native_target_id;
+    let target_ok: bool8 = check.storage_slot_id == check.expected_slot_id && check.semantic_app.target_id == check.expected_native_target_id
+        && check.physical_app.target_id == check.expected_native_target_id;
     match target_ok {
         false -> VERDICT_ARRIVAL_TARGET_MISMATCH,
         true -> {
@@ -875,12 +876,12 @@ public machine validate_entry_calling_plans(
                     match check.storage_has_physical_contract {
                         false -> VERDICT_STORAGE_MISSING_PHYSICAL_CONTRACT,
                         true -> {
-                            let req_ok: bool = check.physical_contract_has_requirement_identity && check.semantic_app.requirement_identity_id == check.storage_semantic_identity_id
+                            let req_ok: bool8 = check.physical_contract_has_requirement_identity && check.semantic_app.requirement_identity_id == check.storage_semantic_identity_id
                                 && check.physical_app.requirement_identity_id == check.physical_contract_requirement_id;
                             match req_ok {
                                 false -> VERDICT_ARRIVAL_REQUIREMENT_MISMATCH,
                                 true -> {
-                                    let apps_ok: bool = calling_application_valid(check.semantic_app) && calling_application_valid(check.physical_app);
+                                    let apps_ok: bool8 = calling_application_valid(check.semantic_app) && calling_application_valid(check.physical_app);
                                     match apps_ok {
                                         true -> VERDICT_OK,
                                         false -> VERDICT_CALLING_APPLICATION_INVALID
@@ -899,7 +900,7 @@ machine bind_physical_adapter_loop(
     rows: @[PhysicalAdapterRow],
     physical_requirement_id: u32,
     idx: u64,
-    found: bool,
+    found: bool8,
     selected_id: u32
 ) -> PhysicalAdapterBindingOutcome
     requires idx <= rows.length
@@ -1019,9 +1020,9 @@ machine bind_physical_adapter_loop(
 // (`program_entry.rs::SelectedCompilerProgramEntry::bind_physical_adapter`).
 public machine bind_physical_entry_adapter(
     slot_schema: u32,
-    has_calling_plans: bool,
-    has_physical_contract: bool,
-    has_physical_requirement_identity: bool,
+    has_calling_plans: bool8,
+    has_physical_contract: bool8,
+    has_physical_requirement_identity: bool8,
     physical_requirement_id: u32,
     rows: @[PhysicalAdapterRow]
 ) -> PhysicalAdapterBindingOutcome {
@@ -1058,7 +1059,7 @@ public machine bind_physical_entry_adapter(
 public machine validate_published_entry_identities(
     check: PublishedEntryIdentityCheck
 ) -> u32 {
-    let all_present: bool = check.has_machine && check.has_checked_declaration && check.has_nominal_declaration_identity && check.has_checked_callable_identity
+    let all_present: bool8 = check.has_machine && check.has_checked_declaration && check.has_nominal_declaration_identity && check.has_checked_callable_identity
         && check.has_checked_state_identity && check.has_declaring_schema_identity && check.has_physical_arrival_requirement && check.has_semantic_requirement_identity
         && check.has_physical_requirement_identity && check.has_root_application_identity;
     match all_present {

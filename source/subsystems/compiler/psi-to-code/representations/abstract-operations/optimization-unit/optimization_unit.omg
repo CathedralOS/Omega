@@ -21,13 +21,13 @@ public machine ou_dom_contains(
     sets: @|ou_dom|::DominatorSets,
     target_block: u64,
     candidate_dom: u64
-) -> bool {
+) -> bool8 {
     |ou_dom|::dom_contains(sets, target_block, candidate_dom)
 }
 
 public machine ou_dom_solve_slices(
     blocks: @[u64],
-    has_entry: bool,
+    has_entry: bool8,
     entry_block: u64,
     inc_offsets: @[u32],
     inc_sources: @[u32],
@@ -35,13 +35,13 @@ public machine ou_dom_solve_slices(
     out_cursor: @mutable [u32],
     out_targets: @mutable [u32],
     order: @mutable [u32],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     stack_node: @mutable [u32],
     stack_edge: @mutable [u32],
-    dirty: @mutable [bool],
+    dirty: @mutable [bool8],
     next_row: @mutable [u64],
     rows: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |ou_dom|::dom_solve_slices(
         blocks,
         has_entry,
@@ -67,7 +67,7 @@ public machine ou_dom_contains_slices(
     rows: @[u64],
     target_block: u64,
     candidate_dom: u64
-) -> bool {
+) -> bool8 {
     |ou_dom|::dom_contains_slices(blocks, word_count, rows, target_block, candidate_dom)
 }
 
@@ -80,7 +80,7 @@ public machine ou_function_index(
 
 public machine ou_encode_integer_carrier_tag(
     carrier_kind: u8,
-    is_signed: bool
+    is_signed: bool8
 ) -> u8 {
     |ou_iu|::encode_integer_carrier_tag(carrier_kind, is_signed)
 }
@@ -88,21 +88,21 @@ public machine ou_encode_integer_carrier_tag(
 public machine ou_encode_memory_ordering(
     enc: @mutable |de|::DomainDigestEncoder,
     ord: u8
-) -> bool {
+) -> bool8 {
     |ou_oui|::encode_memory_ordering(enc, ord)
 }
 
 public machine ou_bytes32_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool {
+) -> bool8 {
     |ou_pg|::bytes32_eq(a, b)
 }
 
 public machine ou_encode_integer_type(
     enc: @mutable |de|::DomainDigestEncoder,
     it: |ou_pi|::WireIntType
-) -> bool {
+) -> bool8 {
     |ou_pi|::encode_integer_type(enc, it)
 }
 
@@ -118,7 +118,7 @@ public machine ou_reconstruct_function_seed_with_scratch(
     blocks: @[|ou_sc|::SeedBlockInput],
     structural_parameter_places: @[u64],
     block_structural_parameter_places: @[u64],
-    has_structural_result: bool,
+    has_structural_result: bool8,
     structural_result_place: u64,
     entry_claims: @[|ou_sc|::SeedEntryClaim],
     operations: @[|ou_sc|::SeedOperationPlace],

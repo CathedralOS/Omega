@@ -55,11 +55,11 @@ public const CAP_ABS_ADD_I16X8: u32 = 32u32;
 
 public data AbsExtension {
     bits: u8;
-    signed: bool;
+    signed: bool8;
 }
 
 public data AbsExtensionResult {
-    ok: bool;
+    ok: bool8;
     ext: AbsExtension;
 }
 
@@ -70,14 +70,14 @@ public data AbsDiffValue {
     diff_form: u8;
     ext0: AbsExtension;
     ext1: AbsExtension;
-    has_norm: bool;
+    has_norm: bool8;
     norm: AbsExtension;
 }
 
 public data AbsAccumulatePlanResult {
-    ok: bool;
+    ok: bool8;
     accumulator: u32;
-    normalize_signed: bool;
+    normalize_signed: bool8;
 }
 
 public machine ext_full(
@@ -93,7 +93,7 @@ machine ext_zero(
 public machine ext_eq(
     a: @AbsExtension,
     b: @AbsExtension
-) -> bool {
+) -> bool8 {
     a.bits == b.bits && a.signed == b.signed
 }
 
@@ -369,7 +369,7 @@ public machine abs_val_subtract(
 }
 
 machine select_ordered_diff_form(
-    signed: bool
+    signed: bool8
 ) -> u8 {
     match signed {
         true -> DIFF_ORDERED_SIGNED,
@@ -378,19 +378,19 @@ machine select_ordered_diff_form(
 }
 
 machine select_with_ordered_pair(
-    signed_compare: bool,
+    signed_compare: bool8,
     cmp_left: @AbsDiffValue,
     cmp_right: @AbsDiffValue,
     positive: @AbsDiffValue,
     negative: @AbsDiffValue,
     lane: @AbsExtension
 ) -> AbsDiffValue {
-    let deltas_ok: bool = positive.kind == VAL_DELTA && negative.kind == VAL_DELTA && positive.side != negative.side && ext_eq(@positive.ext1, @negative.ext1)
+    let deltas_ok: bool8 = positive.kind == VAL_DELTA && negative.kind == VAL_DELTA && positive.side != negative.side && ext_eq(@positive.ext1, @negative.ext1)
         && ext_eq(@positive.ext0, @negative.ext0) && positive.ext0.bits == lane.bits;
     match !deltas_ok {
         true -> abs_val_none(),
         false -> {
-            let ordered_inputs: bool = cmp_left.kind == VAL_INPUT && cmp_right.kind == VAL_INPUT && cmp_left.side == positive.side && cmp_right.side == negative.side
+            let ordered_inputs: bool8 = cmp_left.kind == VAL_INPUT && cmp_right.kind == VAL_INPUT && cmp_left.side == positive.side && cmp_right.side == negative.side
                 && ext_eq(@cmp_left.ext0, @positive.ext0) && ext_eq(@cmp_right.ext0, @positive.ext0) && (signed_compare || !positive.ext0.signed);
             match ordered_inputs {
                 true ->
@@ -405,8 +405,8 @@ machine select_with_ordered_pair(
                         norm: ext_zero()
                     },
                 false -> {
-                    let cmp_d_zero: bool = cmp_left.kind == VAL_DELTA && cmp_right.kind == VAL_ZERO;
-                    let cmp_zero_d: bool = cmp_left.kind == VAL_ZERO && cmp_right.kind == VAL_DELTA;
+                    let cmp_d_zero: bool8 = cmp_left.kind == VAL_DELTA && cmp_right.kind == VAL_ZERO;
+                    let cmp_zero_d: bool8 = cmp_left.kind == VAL_ZERO && cmp_right.kind == VAL_DELTA;
                     match signed_compare && (cmp_d_zero || cmp_zero_d) {
                         false -> abs_val_none(),
                         true -> {
@@ -414,7 +414,7 @@ machine select_with_ordered_pair(
                                 true -> cmp_left.side,
                                 false -> cmp_right.side
                             };
-                            let tested_src_ok: bool = match cmp_d_zero {
+                            let tested_src_ok: bool8 = match cmp_d_zero {
                                 true -> ext_eq(@cmp_left.ext0, @positive.ext0) && ext_eq(@cmp_left.ext1, @positive.ext1) && cmp_left.ext1.signed,
                                 false -> ext_eq(@cmp_right.ext0, @positive.ext0) && ext_eq(@cmp_right.ext1, @positive.ext1) && cmp_right.ext1.signed
                             };
@@ -457,9 +457,9 @@ public machine abs_diff_select(
     when_false: @AbsDiffValue,
     lane: @AbsExtension
 ) -> AbsDiffValue {
-    let is_ge_gt: bool = condition == ABS_COND_U64_GE || condition == ABS_COND_U64_GT || condition == ABS_COND_I64_GE || condition == ABS_COND_I64_GT;
-    let is_lt_le: bool = condition == ABS_COND_U64_LT || condition == ABS_COND_U64_LE || condition == ABS_COND_I64_LT || condition == ABS_COND_I64_LE;
-    let signed_compare: bool = condition == ABS_COND_I64_GE || condition == ABS_COND_I64_GT || condition == ABS_COND_I64_LT || condition == ABS_COND_I64_LE;
+    let is_ge_gt: bool8 = condition == ABS_COND_U64_GE || condition == ABS_COND_U64_GT || condition == ABS_COND_I64_GE || condition == ABS_COND_I64_GT;
+    let is_lt_le: bool8 = condition == ABS_COND_U64_LT || condition == ABS_COND_U64_LE || condition == ABS_COND_I64_LT || condition == ABS_COND_I64_LE;
+    let signed_compare: bool8 = condition == ABS_COND_I64_GE || condition == ABS_COND_I64_GT || condition == ABS_COND_I64_LT || condition == ABS_COND_I64_LE;
     match is_ge_gt {
         true -> select_with_ordered_pair(signed_compare, cmp_left, cmp_right, when_true, when_false, lane),
         false ->
@@ -473,17 +473,17 @@ public machine abs_diff_select(
 public machine abs_diff_accumulate_plan(
     accumulator: u32,
     bytes: u8,
-    signed_lane: bool,
-    normalize_signed: bool,
+    signed_lane: bool8,
+    normalize_signed: bool8,
     caps: u32,
-    x86: bool
+    x86: bool8
 ) -> AbsAccumulatePlanResult {
-    let base_ok: bool = (caps & CAP_ABS_MAT_ZERO) != 0u32 && (caps & CAP_ABS_REDUCE_INT) != 0u32 && (caps & CAP_ABS_ADD_U32X4) != 0u32;
-    let arch_ok: bool = match x86 {
+    let base_ok: bool8 = (caps & CAP_ABS_MAT_ZERO) != 0u32 && (caps & CAP_ABS_REDUCE_INT) != 0u32 && (caps & CAP_ABS_ADD_U32X4) != 0u32;
+    let arch_ok: bool8 = match x86 {
         true -> !(bytes == 2u8 || (bytes == 1u8 && signed_lane)),
         false -> {
-            let diff_ok: bool = bytes >= 4u8 || (caps & CAP_ABS_DIFFERENCE) != 0u32;
-            let byte_ok: bool = bytes != 1u8 || (!signed_lane && (caps & CAP_ABS_SELECT_I64) != 0u32 && (caps & CAP_ABS_ADD_I16X8) != 0u32);
+            let diff_ok: bool8 = bytes >= 4u8 || (caps & CAP_ABS_DIFFERENCE) != 0u32;
+            let byte_ok: bool8 = bytes != 1u8 || (!signed_lane && (caps & CAP_ABS_SELECT_I64) != 0u32 && (caps & CAP_ABS_ADD_I16X8) != 0u32);
             diff_ok && byte_ok
         }
     };

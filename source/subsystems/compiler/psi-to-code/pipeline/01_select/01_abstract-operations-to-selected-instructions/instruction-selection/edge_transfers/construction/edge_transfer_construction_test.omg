@@ -15,7 +15,7 @@ public machine run_edge_transfer_construction_test<const Test: EdgeTransferConst
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -101,10 +101,10 @@ public machine test_nested_loop_heat_and_branch_inversion()
     pred_pool[5u64] = 2u32;
     pred_pool[6u64] = 3u32;
 
-    mutable exits: [bool; 5];
-    mutable visited: [bool; 5];
+    mutable exits: [bool8; 5];
+    mutable visited: [bool8; 5];
     mutable dfs_nodes: [u32; 20];
-    mutable dfs_expanded: [bool; 20];
+    mutable dfs_expanded: [bool8; 20];
     mutable rpo_order: [u32; 5];
     mutable rpo_num: [u32; 5];
     mutable idom: [u32; 5];
@@ -138,7 +138,7 @@ public machine test_nested_loop_heat_and_branch_inversion()
     require_true(|etc|::dominates_in_idom_tree(@idom[..], 1u32, 2u32));
     require_true(!|etc|::dominates_in_idom_tree(@idom[..], 2u32, 1u32));
 
-    mutable claimed: [bool; 5];
+    mutable claimed: [bool8; 5];
     mutable ft_next: [u32; 5];
     ft_next[0u64] = |etc|::NONE_BLOCK;
     ft_next[1u64] = |etc|::NONE_BLOCK;
@@ -161,7 +161,7 @@ public machine test_nested_loop_heat_and_branch_inversion()
         @idom[..]
     );
     require_true(header_dec.should_invert);
-    let header_is_ge: bool = match header_dec.inverted_kind {
+    let header_is_ge: bool8 = match header_dec.inverted_kind {
         |etc|::ConditionalBranchKind::U64GreaterOrEqual -> true,
         _ -> false
     };
@@ -187,7 +187,7 @@ public machine test_nested_loop_heat_and_branch_inversion()
 public machine test_fallthrough_bridge_avoidance_and_cycles()
     satisfies EdgeTransferConstructionTests::run
     crashes? Trap {
-    mutable claimed: [bool; 4];
+    mutable claimed: [bool8; 4];
     claimed[3u64] = true;
     mutable ft_next: [u32; 4];
     ft_next[0u64] = 3u32;
@@ -221,7 +221,7 @@ public machine test_fallthrough_bridge_avoidance_and_cycles()
         @empty_idom[..]
     );
     require_true(flip_dec.should_invert);
-    let flip_is_zero: bool = match flip_dec.inverted_kind {
+    let flip_is_zero: bool8 = match flip_dec.inverted_kind {
         |etc|::ConditionalBranchKind::Zero -> true,
         _ -> false
     };
@@ -312,10 +312,10 @@ public machine test_acyclic_cfg_fast_path_and_exit_jump_chains()
     pred_pool[3u64] = 1u32;
     pred_pool[4u64] = 2u32;
 
-    mutable exits: [bool; 4];
-    mutable visited: [bool; 4];
+    mutable exits: [bool8; 4];
+    mutable visited: [bool8; 4];
     mutable dfs_nodes: [u32; 16];
-    mutable dfs_expanded: [bool; 16];
+    mutable dfs_expanded: [bool8; 16];
     mutable rpo_order: [u32; 4];
     mutable rpo_num: [u32; 4];
     mutable idom: [u32; 4];
@@ -348,7 +348,7 @@ public machine test_acyclic_cfg_fast_path_and_exit_jump_chains()
     require_true(!|etc|::dominates_in_idom_tree(@idom[..], 1u32, 0u32));
 
     // Block 0: taken=1 (heat 1) vs fallthrough=2 (heat 0) -> inverts so hot continuing block 1 falls through.
-    mutable claimed: [bool; 4];
+    mutable claimed: [bool8; 4];
     mutable ft_next: [u32; 4];
     ft_next[0u64] = |etc|::NONE_BLOCK;
     ft_next[1u64] = |etc|::NONE_BLOCK;
@@ -374,7 +374,7 @@ public machine test_wired_all_edge_transfer_construction_entrypoints()
     satisfies EdgeTransferConstructionTests::run
     crashes? Trap {
     let inv: |etc|::ConditionalBranchKind = |entry|::edge_transfer_invert_branch_kind(|etc|::ConditionalBranchKind::NonZero);
-    let is_zero: bool = match inv {
+    let is_zero: bool8 = match inv {
         |etc|::ConditionalBranchKind::Zero -> true,
         _ -> false
     };
@@ -453,7 +453,7 @@ machine build_300_block_cfg(
                         false -> 1u64
                     }
             };
-            let is_jump: bool = succ_count == 1u64;
+            let is_jump: bool8 = succ_count == 1u64;
             let jump_target: u32 = match is_jump {
                 true -> block_id + 1u32,
                 false -> |etc|::NONE_BLOCK
@@ -512,10 +512,10 @@ public machine test_compute_block_heat_300_blocks_exit_chain_and_nested_loops()
     mutable pred_pool: [u32; 301];
     build_300_block_cfg(@mutable blocks[..], @mutable succ_pool[..], @mutable pred_pool[..], 0u64, 0u64, 0u64);
 
-    mutable exits: [bool; 300];
-    mutable visited: [bool; 300];
+    mutable exits: [bool8; 300];
+    mutable visited: [bool8; 300];
     mutable dfs_nodes: [u32; 1200];
-    mutable dfs_expanded: [bool; 1200];
+    mutable dfs_expanded: [bool8; 1200];
     mutable rpo_order: [u32; 300];
     mutable rpo_num: [u32; 300];
     mutable idom: [u32; 300];
@@ -567,7 +567,7 @@ public machine test_compute_block_heat_300_blocks_exit_chain_and_nested_loops()
     require_true(!|etc|::dominates_in_idom_tree(@idom[..], 150u32, 1u32));
 
     // Branch inversion positive + negative twins at scale (>256 blocks).
-    mutable claimed: [bool; 300];
+    mutable claimed: [bool8; 300];
     mutable ft_next: [u32; 300];
     init_none_u32(@mutable ft_next[..], 0u64);
 

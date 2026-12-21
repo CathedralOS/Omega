@@ -37,7 +37,7 @@ public const TERM_COND_U64_GT: u8 = 10u8;
 public data EncodedLayoutRow [copy] {
     id: u32;
     op_kind: u8;
-    has_callee: bool;
+    has_callee: bool8;
     callee_or_boundary: u64;
     ordinal: u32;
 }
@@ -45,7 +45,7 @@ public data EncodedLayoutRow [copy] {
 public data EncodedLayoutSuccessor [copy] {
     psi_edge: u64;
     block: u32;
-    has_psi_edge: bool;
+    has_psi_edge: bool8;
 }
 
 public data EncodedLayoutTerminator [copy] {

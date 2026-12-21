@@ -28,16 +28,16 @@ public data CallInstruction [copy] {
     semantic_kind: u8;
     block_index: u32;
     position: u32;
-    is_terminator: bool;
+    is_terminator: bool8;
     operands_start: u32;
     operands_len: u32;
-    has_implicit_uses: bool;
-    has_implicit_defs: bool;
-    has_clobbers: bool;
+    has_implicit_uses: bool8;
+    has_implicit_defs: bool8;
+    has_clobbers: bool8;
     clobber_unit_mask: u64;
     implicit_def_unit_mask: u64;
-    constraint_matches: bool;
-    effects_admitted: bool;
+    constraint_matches: bool8;
+    effects_admitted: bool8;
 }
 
 public data CopiedCallAdmission [copy] {
@@ -77,7 +77,7 @@ public machine copied_call_result_roster(
 
 public machine declared_call_consumer(
     semantic_kind: u8
-) -> bool {
+) -> bool8 {
     copied_call_result_roster(SEM_COPY_I64, semantic_kind) != ROSTER_NONE
 }
 
@@ -98,11 +98,11 @@ machine admits_roster_loop(
     start: u64,
     op_end: u64,
     op_index: u64,
-    seen_def: bool,
+    seen_def: bool8,
     result_count: u8,
     roster_kind: u8,
-    require_fixed_views: bool
-) -> bool
+    require_fixed_views: bool8
+) -> bool8
     requires start <= op_end
     requires op_end <= operands.length
     requires op_index >= start
@@ -135,7 +135,7 @@ machine admits_roster_loop(
         _ -> {
             let op: |cr|::SelectedOperand = operands[op_index];
             let pos: u64 = op_index - start;
-            let meta_ok: bool = (op.operand as u64) == pos && !op.has_tied_to && !op.early_clobber && (!require_fixed_views || op.has_fixed_view);
+            let meta_ok: bool8 = (op.operand as u64) == pos && !op.has_tied_to && !op.early_clobber && (!require_fixed_views || op.has_fixed_view);
             transition !meta_ok {
                 true -> false,
                 _ -> {
@@ -174,8 +174,8 @@ public machine admits_roster_shape(
     start: u64,
     len: u64,
     roster_kind: u8,
-    require_fixed_views: bool
-) -> bool {
+    require_fixed_views: bool8
+) -> bool8 {
     transition start > operands.length || len > operands.length - start {
         true -> false,
         _ -> admits_roster_loop(operands, start, start + len, start, false, 0u8, roster_kind, require_fixed_views)
@@ -235,7 +235,7 @@ machine inst_defines_vreg(
     op_end: u64,
     op_index: u64,
     vreg: u32
-) -> bool
+) -> bool8
     requires op_index <= op_end
     requires op_end <= operands.length
     terminates by op_end - op_index {
@@ -259,14 +259,14 @@ machine has_def_between(
     before_pos: u32,
     vreg: u32,
     inst_index: u64
-) -> bool
+) -> bool8
     requires inst_index <= insts.length
     terminates by insts.length - inst_index {
     transition inst_index >= insts.length {
         true -> false,
         _ -> {
             let inst: CallInstruction = insts[inst_index];
-            let in_window: bool = inst.block_index == block_index && !inst.is_terminator && inst.position > after_pos && inst.position < before_pos;
+            let in_window: bool8 = inst.block_index == block_index && !inst.is_terminator && inst.position > after_pos && inst.position < before_pos;
             transition !in_window {
                 true -> has_def_between(insts, operands, block_index, after_pos, before_pos, vreg, inst_index + 1u64),
                 _ -> {
@@ -288,14 +288,14 @@ machine has_def_between(
 }
 
 data SingleViewAcc [copy] {
-    ok: bool;
-    has_view: bool;
+    ok: bool8;
+    has_view: bool8;
     view: u16;
 }
 
 machine observe_view(
     acc: SingleViewAcc,
-    has_v: bool,
+    has_v: bool8,
     v: u16
 ) -> SingleViewAcc {
     transition !acc.ok || !has_v {
@@ -316,7 +316,7 @@ machine scan_consumer_dest_views(
     op_index: u64,
     dest_vreg: u32,
     source_class: u16,
-    seen_use: bool,
+    seen_use: bool8,
     acc: SingleViewAcc
 ) -> SingleViewAcc
     requires op_index <= op_end
@@ -388,7 +388,7 @@ machine collect_def_fixed_unit_mask(
 
 machine transition_add_mask(
     mask: u64,
-    cond: bool,
+    cond: bool8,
     view: u16
 ) -> u64 {
     transition cond {
@@ -405,7 +405,7 @@ machine dest_pinned_overlaps_mask(
     op_index: u64,
     dest_vreg: u32,
     written_mask: u64
-) -> bool
+) -> bool8
     requires op_index <= op_end
     requires op_end <= operands.length
     terminates by op_end - op_index {
@@ -413,7 +413,7 @@ machine dest_pinned_overlaps_mask(
         true -> false,
         _ -> {
             let op: |cr|::SelectedOperand = operands[op_index];
-            let hit: bool = op.access == |cr|::ACCESS_USE && op.virtual_register == dest_vreg && op.has_fixed_view && (op.fixed_view >= 64u16
+            let hit: bool8 = op.access == |cr|::ACCESS_USE && op.virtual_register == dest_vreg && op.has_fixed_view && (op.fixed_view >= 64u16
                 || (bit_u64(op.fixed_view) & written_mask) != 0u64);
             transition hit {
                 true -> true,
@@ -428,7 +428,7 @@ machine inst_mentions_vreg(
     op_end: u64,
     op_index: u64,
     vreg: u32
-) -> bool
+) -> bool8
     requires op_index <= op_end
     requires op_end <= operands.length
     terminates by op_end - op_index {
@@ -450,14 +450,14 @@ machine mentioned_after_call_insts(
     call_pos: u32,
     vreg: u32,
     inst_index: u64
-) -> bool
+) -> bool8
     requires inst_index <= insts.length
     terminates by insts.length - inst_index {
     transition inst_index >= insts.length {
         true -> false,
         _ -> {
             let inst: CallInstruction = insts[inst_index];
-            let skip: bool = inst.block_index == call_block && !inst.is_terminator && inst.position <= call_pos;
+            let skip: bool8 = inst.block_index == call_block && !inst.is_terminator && inst.position <= call_pos;
             transition skip {
                 true -> mentioned_after_call_insts(insts, operands, call_block, call_pos, vreg, inst_index + 1u64),
                 _ -> {
@@ -482,7 +482,7 @@ machine successor_mentions_vreg(
     bindings: @[|cr|::SuccessorBinding],
     vreg: u32,
     binding_index: u64
-) -> bool
+) -> bool8
     requires binding_index <= bindings.length {
     |cr|::successor_mentions(bindings[binding_index..bindings.length], vreg)
 }
@@ -520,7 +520,7 @@ public machine admit_copied_call_operand(
             let roster: u8 = copied_call_result_roster(SEM_COPY_I64, cons.semantic_kind);
             let c_start: u64 = cons.operands_start as u64;
             let c_len: u64 = cons.operands_len as u64;
-            let cons_ok: bool = roster != ROSTER_NONE && admits_roster_shape(operands, c_start, c_len, roster, true);
+            let cons_ok: bool8 = roster != ROSTER_NONE && admits_roster_shape(operands, c_start, c_len, roster, true);
             transition !cons_ok {
                 true -> call_err(CALL_FOLD_ERR_UNSUPPORTED_CONSUMER),
                 _ -> {
@@ -563,7 +563,7 @@ machine admit_call_producer(
         true -> call_err(CALL_FOLD_ERR_UNSUPPORTED_PRODUCER),
         _ -> {
             let prod: CallInstruction = insts[prod_idx];
-            let prod_shape_ok: bool = prod.block_index == cons.block_index && prod.position < cons.position && prod.semantic_kind == SEM_COPY_I64
+            let prod_shape_ok: bool8 = prod.block_index == cons.block_index && prod.position < cons.position && prod.semantic_kind == SEM_COPY_I64
                 && prod.operands_len == 2u32 && !prod.has_implicit_uses && !prod.has_implicit_defs && !prod.has_clobbers;
             let p_start: u64 = prod.operands_start as u64;
             transition !prod_shape_ok || operands.length < 2u64 || p_start > operands.length - 2u64 {
@@ -571,13 +571,13 @@ machine admit_call_producer(
                 _ -> {
                     let src_op: |cr|::SelectedOperand = operands[p_start];
                     let dst_op: |cr|::SelectedOperand = operands[p_start + 1u64];
-                    let ops_ok: bool = src_op.operand == 0u16 && src_op.access == |cr|::ACCESS_USE && !src_op.has_fixed_view && !src_op.has_tied_to
+                    let ops_ok: bool8 = src_op.operand == 0u16 && src_op.access == |cr|::ACCESS_USE && !src_op.has_fixed_view && !src_op.has_tied_to
                         && !src_op.early_clobber && dst_op.operand == 1u16 && dst_op.access == |cr|::ACCESS_DEF && !dst_op.has_fixed_view && !dst_op.has_tied_to
                         && !dst_op.early_clobber && src_op.virtual_register != dst_op.virtual_register;
                     transition !ops_ok {
                         true -> call_err(CALL_FOLD_ERR_UNSUPPORTED_PRODUCER),
                         _ -> {
-                            let dest_redef: bool = has_def_between(
+                            let dest_redef: bool8 = has_def_between(
                                 insts,
                                 operands,
                                 cons.block_index,
@@ -645,7 +645,7 @@ machine admit_call_views_and_liveness(
             };
             let after_cons: SingleViewAcc = scan_consumer_dest_views(operands, c_start + c_len, c_start, dest_vreg, src_reg.reg_class, false, init_acc);
             let after_all: SingleViewAcc = scan_source_views_all(operands, source_vreg, 0u64, after_cons);
-            let src_redef: bool = has_def_between(insts, operands, cons.block_index, prod.position, cons.position, source_vreg, 0u64);
+            let src_redef: bool8 = has_def_between(insts, operands, cons.block_index, prod.position, cons.position, source_vreg, 0u64);
             transition !after_all.ok || src_redef {
                 true -> call_err(CALL_FOLD_ERR_UNSUPPORTED_USE),
                 _ -> {
@@ -655,8 +655,8 @@ machine admit_call_views_and_liveness(
                         c_start,
                         0u64
                     );
-                    let pinned_clobbered: bool = dest_pinned_overlaps_mask(operands, c_start + c_len, c_start, dest_vreg, written_mask);
-                    let live_after: bool = pinned_clobbered && (mentioned_after_call_insts(insts, operands, cons.block_index, cons.position, source_vreg, 0u64)
+                    let pinned_clobbered: bool8 = dest_pinned_overlaps_mask(operands, c_start + c_len, c_start, dest_vreg, written_mask);
+                    let live_after: bool8 = pinned_clobbered && (mentioned_after_call_insts(insts, operands, cons.block_index, cons.position, source_vreg, 0u64)
                         || successor_mentions_vreg(successor_bindings, source_vreg, 0u64));
                     transition live_after {
                         true -> call_err(CALL_FOLD_ERR_UNSUPPORTED_USE),

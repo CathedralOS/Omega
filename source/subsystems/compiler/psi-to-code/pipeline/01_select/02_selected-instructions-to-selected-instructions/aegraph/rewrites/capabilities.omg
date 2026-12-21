@@ -85,7 +85,7 @@ public const ENODE_MUL_IMM: u8 = 56u8;
 public const ENODE_EXTRACT_BITS: u8 = 57u8;
 
 public data KnownFlagOutcome [copy] {
-    has: bool;
+    has: bool8;
     lhs: u64;
     rhs: u64;
 }
@@ -111,14 +111,14 @@ machine signed_key(
 
 public machine is_valid_cond(
     cond: u8
-) -> bool {
+) -> bool8 {
     cond <= COND_IGT
 }
 
 public machine known_flags_eval(
     f: KnownFlagOutcome,
     cond: u8
-) -> bool {
+) -> bool8 {
     transition !f.has {
         true -> false,
         false -> {
@@ -164,21 +164,21 @@ public machine known_flags_eval(
 public data TargetRewriteCaps [copy] {
     architecture: u8;
     max_add_shifted_left: u8;
-    has_madd: bool;
-    has_shifted_alu: bool;
-    has_add_imm: bool;
-    has_mul_imm: bool;
-    has_sub_imm_u12: bool;
-    can_introduce_shift_or_mask: bool;
-    has_vec_mul_add_i16x8: bool;
-    has_vec_mul_add_i32x4: bool;
-    has_vec_sra_narrow_u8x8: bool;
-    has_vec_zero: bool;
-    has_vec_add_i16x8: bool;
-    has_vec_sub_i16x8: bool;
-    has_vec_mul_i16x8: bool;
-    has_vec_sra_i16x8: bool;
-    has_vec_pack_i32x4_to_i16x8: bool;
+    has_madd: bool8;
+    has_shifted_alu: bool8;
+    has_add_imm: bool8;
+    has_mul_imm: bool8;
+    has_sub_imm_u12: bool8;
+    can_introduce_shift_or_mask: bool8;
+    has_vec_mul_add_i16x8: bool8;
+    has_vec_mul_add_i32x4: bool8;
+    has_vec_sra_narrow_u8x8: bool8;
+    has_vec_zero: bool8;
+    has_vec_add_i16x8: bool8;
+    has_vec_sub_i16x8: bool8;
+    has_vec_mul_i16x8: bool8;
+    has_vec_sra_i16x8: bool8;
+    has_vec_pack_i32x4_to_i16x8: bool8;
     known_flags: KnownFlagOutcome;
 }
 
@@ -233,7 +233,7 @@ public machine caps_x86_64(
 }
 
 public data ValueRange [copy] {
-    has: bool;
+    has: bool8;
     min_v: i64;
     max_v: i64;
 }
@@ -334,7 +334,7 @@ public machine enode_ternary(
 public machine valid_extract(
     shift: u8,
     width: u8
-) -> bool {
+) -> bool8 {
     shift != 0u8 && width != 0u8 && (shift as u64) + (width as u64) <= 64u64
 }
 
@@ -479,7 +479,7 @@ machine wrap_mul_loop(
 
 public machine is_power_of_two_u64(
     x: u64
-) -> bool {
+) -> bool8 {
     transition x == 0u64 {
         true -> false,
         false -> {
@@ -495,7 +495,7 @@ public machine trailing_zeros_u64(
     transition x == 0u64 {
         true -> 64u8,
         false -> {
-            let z32: bool = (x & 0xffffffffu64) == 0u64;
+            let z32: bool8 = (x & 0xffffffffu64) == 0u64;
             let m1: u64 = match z32 {
                 true -> x >> 32u64,
                 false -> x
@@ -504,7 +504,7 @@ public machine trailing_zeros_u64(
                 true -> 32u8,
                 false -> 0u8
             };
-            let z16: bool = (m1 & 0xffffu64) == 0u64;
+            let z16: bool8 = (m1 & 0xffffu64) == 0u64;
             let m2: u64 = match z16 {
                 true -> m1 >> 16u64,
                 false -> m1
@@ -513,7 +513,7 @@ public machine trailing_zeros_u64(
                 true -> b1 + 16u8,
                 false -> b1
             };
-            let z8: bool = (m2 & 0xffu64) == 0u64;
+            let z8: bool8 = (m2 & 0xffu64) == 0u64;
             let m3: u64 = match z8 {
                 true -> m2 >> 8u64,
                 false -> m2
@@ -522,7 +522,7 @@ public machine trailing_zeros_u64(
                 true -> b2 + 8u8,
                 false -> b2
             };
-            let z4: bool = (m3 & 0xfu64) == 0u64;
+            let z4: bool8 = (m3 & 0xfu64) == 0u64;
             let m4: u64 = match z4 {
                 true -> m3 >> 4u64,
                 false -> m3
@@ -531,7 +531,7 @@ public machine trailing_zeros_u64(
                 true -> b3 + 4u8,
                 false -> b3
             };
-            let z2: bool = (m4 & 0x3u64) == 0u64;
+            let z2: bool8 = (m4 & 0x3u64) == 0u64;
             let m5: u64 = match z2 {
                 true -> m4 >> 2u64,
                 false -> m4
@@ -600,7 +600,7 @@ machine shl_u64_loop(
 
 public machine fits_i32_bits(
     x: u64
-) -> bool {
+) -> bool8 {
     // True iff `x as i64` is in [i32::MIN, i32::MAX] = [-2147483648, 2147483647].
     x <= 2147483647u64 || x >= 18446744071562067968u64
 }
@@ -637,7 +637,7 @@ public machine sign_extend_bits(
 
 public machine fits_in_i16(
     r: ValueRange
-) -> bool {
+) -> bool8 {
     r.has && r.min_v <= r.max_v && r.min_v >= -32768i64 && r.max_v <= 32767i64
 }
 
@@ -671,7 +671,7 @@ machine ubw_loop(
 public machine range_fits_signed_bits(
     r: ValueRange,
     bits: u8
-) -> bool {
+) -> bool8 {
     transition !r.has || r.min_v > r.max_v {
         true -> false,
         false -> {

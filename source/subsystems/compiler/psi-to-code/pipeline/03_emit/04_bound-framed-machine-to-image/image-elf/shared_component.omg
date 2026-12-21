@@ -113,7 +113,7 @@ public machine emit_component_procedure(
                         true -> SHARED_ERR_RANGE,
                         false -> {
                             let next_pc: u64 = address + 6u64;
-                            let disp_ok: bool = match got >= next_pc {
+                            let disp_ok: bool8 = match got >= next_pc {
                                 true -> (got - next_pc) <= 2147483647u64,
                                 false -> (next_pc - got) <= 2147483648u64
                             };
@@ -142,7 +142,7 @@ public machine emit_component_procedure(
                                 false -> {
                                     let src_pg: u64 = address >> 12u64;
                                     let dst_pg: u64 = got >> 12u64;
-                                    let pg_ok: bool = match dst_pg >= src_pg {
+                                    let pg_ok: bool8 = match dst_pg >= src_pg {
                                         true -> (dst_pg - src_pg) < 1048576u64,
                                         false -> (src_pg - dst_pg) <= 1048576u64
                                     };
@@ -381,8 +381,8 @@ public data ComponentExportCheck [copy] {
     name_start: u64;
     name_length: u64;
     slot_commitment: [u8; 32];
-    symbol_handle_valid: bool;
-    is_text_function: bool;
+    symbol_handle_valid: bool8;
+    is_text_function: bool8;
     symbol_offset: u64;
     symbol_size: u64;
 }
@@ -409,7 +409,7 @@ public data SharedLayoutInputs [copy] {
     bss_alignment: u64;
     import_count: u64;
     needed_count: u64;
-    has_soname: bool;
+    has_soname: bool8;
     data_relative_count: u64;
     verneed_count: u64;
 }
@@ -434,7 +434,7 @@ public data SharedLayoutPlan [copy] {
 }
 
 public data SharedDynamicTableInputs [copy] {
-    has_soname: bool;
+    has_soname: bool8;
     soname_offset: u32;
     hash_offset: u64;
     dynstr_offset: u64;
@@ -455,7 +455,7 @@ public data SharedDynamicTableInputs [copy] {
 machine bytes_contain_nul(
     slice: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= slice.length
     reaches none
     terminates by slice.length - byte_index {
@@ -473,7 +473,7 @@ machine bytes_equal_loop(
     left: @[u8],
     right: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length && byte_index <= left.length
     reaches none
     terminates by left.length - byte_index {
@@ -490,7 +490,7 @@ machine bytes_equal_loop(
 machine commitment_is_zero(
     commitment: @[u8; 32],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= 32u64
     reaches none
     terminates by 32u64 - byte_index {
@@ -508,7 +508,7 @@ machine commitments_equal(
     left: @[u8; 32],
     right: @[u8; 32],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= 32u64
     reaches none
     terminates by 32u64 - byte_index {
@@ -524,7 +524,7 @@ machine commitments_equal(
 
 machine is_power_of_two_u64(
     value: u64
-) -> bool
+) -> bool8
     reaches none {
     value > 0u64 && (value & (value - 1u64)) == 0u64
 }
@@ -580,7 +580,7 @@ public machine validate_component_exports_custody(
         transition export_index < exports.length {
             true -> {
                 let row: ComponentExportCheck = exports[export_index];
-                let name_in_bounds: bool = row.name_length > 0u64 && row.name_start <= name_bytes.length && row.name_length <= name_bytes.length - row.name_start;
+                let name_in_bounds: bool8 = row.name_length > 0u64 && row.name_start <= name_bytes.length && row.name_length <= name_bytes.length - row.name_start;
                 match !name_in_bounds || !row.symbol_handle_valid || commitment_is_zero(@row.slot_commitment, 0u64) {
                     true -> SHARED_ERR_INVALID,
                     false -> {
@@ -610,16 +610,16 @@ public machine validate_component_exports_custody(
         reference_row: ComponentExportCheck,
         reference_name: @[u8],
         peer_index: u64
-    ) -> bool
+    ) -> bool8
         requires peer_index <= exports.length
         reaches none
         terminates by exports.length - peer_index {
         transition peer_index < exports.length {
             true -> {
                 let peer: ComponentExportCheck = exports[peer_index];
-                let same_commitment: bool = commitments_equal(@reference_row.slot_commitment, @peer.slot_commitment, 0u64);
-                let peer_in_bounds: bool = peer.name_start <= name_bytes.length && peer.name_length <= name_bytes.length - peer.name_start;
-                let same_name: bool = match peer_in_bounds && peer.name_length == reference_name.length {
+                let same_commitment: bool8 = commitments_equal(@reference_row.slot_commitment, @peer.slot_commitment, 0u64);
+                let peer_in_bounds: bool8 = peer.name_start <= name_bytes.length && peer.name_length <= name_bytes.length - peer.name_start;
+                let same_name: bool8 = match peer_in_bounds && peer.name_length == reference_name.length {
                     true -> bytes_equal_loop(reference_name, @name_bytes[peer.name_start..peer.name_start + peer.name_length], 0u64),
                     false -> false
                 };
@@ -635,12 +635,12 @@ public machine validate_component_exports_custody(
 
 // Mirrors `shared_component/contents.rs::emit_shared_entries` `Absolute64` check.
 public machine validate_data_relative_relocation(
-    is_data_section: bool,
+    is_data_section: bool8,
     byte_width: u8,
     relocation_offset: u64,
     data_length: u64,
-    symbol_handle_valid: bool,
-    target_is_import_or_none: bool
+    symbol_handle_valid: bool8,
+    target_is_import_or_none: bool8
 ) -> u8
     reaches none {
     match !is_data_section || byte_width != 8u8 || (relocation_offset & 7u64) != 0u64 || data_length < 8u64 || relocation_offset > data_length - 8u64
@@ -708,7 +708,7 @@ public machine validate_data_relative_relocation_slots(
     machine slots_overlap_8(
         first_offset: u64,
         second_offset: u64
-    ) -> bool
+    ) -> bool8
         reaches none {
         match first_offset <= second_offset {
             true -> (second_offset - first_offset) < 8u64,
@@ -720,7 +720,7 @@ public machine validate_data_relative_relocation_slots(
         offsets: @[u64],
         reference_offset: u64,
         peer_index: u64
-    ) -> bool
+    ) -> bool8
         requires peer_index <= offsets.length
         reaches none
         terminates by offsets.length - peer_index {
@@ -1079,7 +1079,7 @@ public machine verify_export_within_load_segment(
     text_size: u64,
     data_offset: u64,
     data_length: u64
-) -> bool
+) -> bool8
     reaches none {
     match section_index != 1u16 && section_index != 2u16 {
         true -> false,

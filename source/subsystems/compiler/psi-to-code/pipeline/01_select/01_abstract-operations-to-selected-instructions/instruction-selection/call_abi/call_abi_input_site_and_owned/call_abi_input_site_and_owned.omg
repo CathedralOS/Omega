@@ -59,13 +59,13 @@ public data CleanupEntry [copy] {
 }
 
 public data UseCutResult [copy] {
-    found: bool;
+    found: bool8;
     block_id: u64;
     position: u64;
 }
 
 public data ProducerResult [copy] {
-    found: bool;
+    found: bool8;
     block_id: u64;
     position: u64;
     op_kind: u64;
@@ -74,7 +74,7 @@ public data ProducerResult [copy] {
 }
 
 public data SingleIdResult [copy] {
-    found: bool;
+    found: bool8;
     id: u64;
 }
 
@@ -83,16 +83,16 @@ public data OwnedArgHeaderSpec [copy] {
     target_access: u64;
     semantic_place: u64;
     target_place: u64;
-    paths_match: bool;
+    paths_match: bool8;
     selected_type: u64;
     target_type: u64;
-    shape_matches: bool;
-    dest_shape_matches: bool;
-    source_offset_matches: bool;
-    indices_match: bool;
-    has_fixed_array_length: bool;
-    has_element_stride: bool;
-    owned_placement_valid: bool;
+    shape_matches: bool8;
+    dest_shape_matches: bool8;
+    source_offset_matches: bool8;
+    indices_match: bool8;
+    has_fixed_array_length: bool8;
+    has_element_stride: bool8;
+    owned_placement_valid: bool8;
 }
 
 machine find_op_cut_loop(
@@ -329,7 +329,7 @@ machine find_no_normal_loop(
     expected_call_id: u64,
     found_count: u64,
     found_result_id: u64,
-    call_matches: bool
+    call_matches: bool8
 ) -> SingleIdResult
     requires idx <=
     blocks.length
@@ -392,7 +392,7 @@ public machine installation_call_slot(
 
 public machine validate_owned_argument_header(
     spec: OwnedArgHeaderSpec
-) -> bool {
+) -> bool8 {
     spec.semantic_access == ACCESS_OWNED && spec.target_access == ACCESS_OWNED && spec.target_place == spec.semantic_place && spec.paths_match
         && spec.selected_type == spec.target_type && spec.shape_matches && spec.dest_shape_matches && spec.source_offset_matches && spec.indices_match
         && !spec.has_fixed_array_length && !spec.has_element_stride && spec.owned_placement_valid
@@ -402,15 +402,15 @@ public machine validate_owned_trivial_affine_home(
     producer: ProducerResult,
     semantic_place: u64,
     root_type: u64,
-    path_is_empty: bool,
+    path_is_empty: bool8,
     shape_byte_size: u64
-) -> bool {
+) -> bool8 {
     producer.found && producer.op_kind == OP_KIND_TRIVIAL_AFFINE_LOCAL && producer.place_id == semantic_place && producer.structural_type_id == root_type
         && path_is_empty && shape_byte_size == 0u64
 }
 
 public machine validate_owned_block_parameter_source(
-    unique_arrival: bool,
+    unique_arrival: bool8,
     target_block: u64,
     owner_block: u64,
     entry_block: u64,
@@ -419,10 +419,10 @@ public machine validate_owned_block_parameter_source(
     param_access: u64,
     param_type: u64,
     root_type: u64,
-    path_is_empty: bool,
-    has_qualifications: bool,
-    declared_block_param: bool
-) -> bool {
+    path_is_empty: bool8,
+    has_qualifications: bool8,
+    declared_block_param: bool8
+) -> bool8 {
     unique_arrival && target_block == owner_block && target_block != entry_block && target_place == semantic_place && param_access == ACCESS_OWNED
         && param_type == root_type && (path_is_empty || !has_qualifications) && declared_block_param
 }
@@ -431,7 +431,7 @@ public machine validate_owned_block_parameter_source(
 
 public machine cabi_is_exclusive_borrow(
     access: u8
-) -> bool
+) -> bool8
     reaches none {
     |ba|::is_exclusive_borrow(access)
 }

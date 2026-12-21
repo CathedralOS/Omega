@@ -13,7 +13,7 @@ public machine run_handler_order_test<const Test: HandlerOrderTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -170,7 +170,7 @@ machine build_chain_edges_u32_loop(
 machine verify_reverse_128_loop(
     order: @[u32],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 128u64 && order.length >= 128u64
     terminates by 128u64 - idx {
     match idx >= 128u64 {
@@ -193,7 +193,7 @@ public machine test_handler_planning_order_csr_u32_128_chain_and_fail_closed()
     mutable dep_offsets: [u32; 129];
     mutable dep_cursor: [u32; 128];
     mutable dep_targets: [u32; 128];
-    let built: bool = |ho|::build_handler_dependency_csr_u32(
+    let built: bool8 = |ho|::build_handler_dependency_csr_u32(
         128u64,
         @chain_edges[..],
         @mutable dep_offsets[..],
@@ -233,7 +233,7 @@ public machine test_handler_planning_order_csr_u32_128_chain_and_fail_closed()
         |ho|::HandlerEdgeU32 { source: 3u32, target: 1u32 },
         |ho|::HandlerEdgeU32 { source: 4u32, target: 4u32 }
     ];
-    let built_shared: bool = |ho|::build_handler_dependency_csr_u32(
+    let built_shared: bool8 = |ho|::build_handler_dependency_csr_u32(
         5u64,
         @shared_edges[..],
         @mutable dep_offsets[..],

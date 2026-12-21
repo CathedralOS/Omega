@@ -13,7 +13,7 @@ public machine run_private_entry_origin_test<const Test: PrivateEntryOriginTestF
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -331,7 +331,7 @@ public machine test_unique_scope_lookup_soa()
     crashes? Trap {
     let s_machines: [u64; 5] = [1u64, 2u64, 2u64, 4u64, 7u64];
     let s_ops: [u64; 5] = [10u64, 20u64, 20u64, 5u64, 9u64];
-    let sorted: bool = |peo|::scope_keys_sorted(@s_machines[..], @s_ops[..]);
+    let sorted: bool8 = |peo|::scope_keys_sorted(@s_machines[..], @s_ops[..]);
     assert_true(sorted);
 
     let r1: |peo|::ScopeLookupResult = |peo|::find_unique_scope_soa(@s_machines[..], @s_ops[..], 1u64, 10u64, sorted);
@@ -345,7 +345,7 @@ public machine test_unique_scope_lookup_soa()
 
     let u_machines: [u64; 4] = [4u64, 1u64, 4u64, 2u64];
     let u_ops: [u64; 4] = [5u64, 10u64, 5u64, 20u64];
-    let unsorted: bool = |peo|::scope_keys_sorted(@u_machines[..], @u_ops[..]);
+    let unsorted: bool8 = |peo|::scope_keys_sorted(@u_machines[..], @u_ops[..]);
     assert_true(!unsorted);
     let u2: |peo|::ScopeLookupResult = |peo|::find_unique_scope_soa(@u_machines[..], @u_ops[..], 2u64, 20u64, unsorted);
     let u_dup: |peo|::ScopeLookupResult = |peo|::find_unique_scope_soa(@u_machines[..], @u_ops[..], 4u64, 5u64, unsorted);

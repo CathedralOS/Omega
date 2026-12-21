@@ -84,7 +84,7 @@ public const ALIAS_TARGET_CORE_EXPORT: u8 = 0x01u8;
 public const ALIAS_TARGET_OUTER: u8 = 0x02u8;
 
 public data ComponentValType [copy] {
-    is_primitive: bool;
+    is_primitive: bool8;
     prim_byte: u8;
     type_index: u32;
 }
@@ -118,7 +118,7 @@ public data ComponentIndexSpaces [copy] {
 }
 
 public data IndexAllocResult [copy] {
-    ok: bool;
+    ok: bool8;
     allocated_index: u32;
     spaces: ComponentIndexSpaces;
 }
@@ -140,7 +140,7 @@ public machine component_index_spaces_new(
 
 public machine component_prim_is_valid(
     byte_value: u8
-) -> bool {
+) -> bool8 {
     (byte_value >= COMP_PRIM_STRING) && (byte_value <= COMP_PRIM_BOOL)
 }
 
@@ -389,7 +389,7 @@ public machine alloc_alias_index(
 
 machine is_valid_core_sort(
     core_sort: u8
-) -> bool {
+) -> bool8 {
     (core_sort <= CORE_SORT_GLOBAL) || ((core_sort >= CORE_SORT_TYPE) && (core_sort <= CORE_SORT_INSTANCE))
 }
 
@@ -788,7 +788,7 @@ public machine encode_component_export(
     export_name: @[u8],
     sort: ComponentSort,
     item_index: u32,
-    has_type_ascription: bool,
+    has_type_ascription: bool8,
     type_ascription: ComponentExternDesc
 ) -> |leb|::EncodeResult {
     let idx: |leb|::EncodeResult = encode_instance_export(out_bytes, start_cursor, name_kind, export_name, sort, item_index);

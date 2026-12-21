@@ -82,7 +82,7 @@ machine macho_spans_equal(
     pool: @[u8],
     left: |macho_imports|::TextSpan,
     right: |macho_imports|::TextSpan
-) -> bool {
+) -> bool8 {
     transition left.len != right.len || left.len > pool.length || left.start > pool.length - left.len || right.len > pool.length || right.start > pool.length - right.len {
         true -> false,
         false -> cmp_loop(pool, left.start, right.start, left.len, 0u64)
@@ -94,7 +94,7 @@ machine macho_spans_equal(
         right_start: u64,
         length: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= length
             && left_start <= bytes.length
             && length <= bytes.length - left_start
@@ -162,7 +162,7 @@ machine build_macho_import_libraries(
     pool_len: u64,
     out: @mutable [|macho_imports|::TextSpan],
     index: u64
-) -> bool
+) -> bool8
     requires index <= out.length && out.length <= |publication|::MAX_EXTERNAL_IMPORTS
     terminates by out.length - index {
     transition index < out.length {
@@ -190,7 +190,7 @@ machine build_macho_thunk_specs(
     dylibs: @[|macho_imports|::TextSpan],
     out: @mutable [|macho_imports|::MachoImportThunkSpec],
     index: u64
-) -> bool
+) -> bool8
     requires index <= out.length && out.length <= |publication|::MAX_EXTERNAL_IMPORTS && dylibs.length <= 15u64
     terminates by out.length - index {
     transition index < out.length {
@@ -236,7 +236,7 @@ machine patch_macho_call_sites(
     text_address: u64,
     data_address: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= calls.length && import_count <= |publication|::MAX_EXTERNAL_IMPORTS
     terminates by calls.length - index {
     transition index < calls.length {
@@ -447,7 +447,13 @@ machine emit_container(
                             let pool_total: u64 = MACHO_LIBSYSTEM_LEN + pool_len;
                             let libsystem_span: |macho_imports|::TextSpan = |macho_imports|::TextSpan { start: 0u64, len: MACHO_LIBSYSTEM_LEN };
                             mutable import_libs: [|macho_imports|::TextSpan; |publication|::MAX_EXTERNAL_IMPORTS];
-                            let libs_ok: bool = build_macho_import_libraries(imports, MACHO_LIBSYSTEM_LEN, pool_len, @mutable import_libs[..import_count], 0u64);
+                            let libs_ok: bool8 = build_macho_import_libraries(
+                                imports,
+                                MACHO_LIBSYSTEM_LEN,
+                                pool_len,
+                                @mutable import_libs[..import_count],
+                                0u64
+                            );
                             mutable dylib_roster: [|macho_imports|::TextSpan; 15];
                             let roster: |macho_imports|::DylibPlanResult = match libs_ok {
                                 true ->
@@ -466,7 +472,7 @@ machine emit_container(
                                 true -> |pipeline|::failed_emit(|pipeline|::EMIT_REFUSAL_IMAGE_EMISSION, roster.status as u64, selected_profile),
                                 false -> {
                                     mutable thunks: [|macho_imports|::MachoImportThunkSpec; |publication|::MAX_EXTERNAL_IMPORTS];
-                                    let thunks_ok: bool = build_macho_thunk_specs(
+                                    let thunks_ok: bool8 = build_macho_thunk_specs(
                                         @macho_pool[..pool_total],
                                         imports,
                                         MACHO_LIBSYSTEM_LEN,
@@ -513,7 +519,7 @@ machine emit_container(
                                                 strtab_size: 0u64
                                             };
                                             let pre_plan: |macho_plan|::MachOImagePlan = |macho_plan|::plan_macho_container(plan_inputs);
-                                            let patched_ok: bool = match pre_plan.ok && pre_plan.has_data_segment && pre_plan.data_segment_index == MACHO_DATA_SEGMENT_INDEX {
+                                            let patched_ok: bool8 = match pre_plan.ok && pre_plan.has_data_segment && pre_plan.data_segment_index == MACHO_DATA_SEGMENT_INDEX {
                                                 true ->
                                                     patch_macho_call_sites(
                                                         native_target.architecture,

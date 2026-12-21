@@ -48,7 +48,7 @@ public machine img_verify_binary_image(
 public machine img_inv_digest32_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool {
+) -> bool8 {
     |img_pri|::inv_digest32_eq(a, b)
 }
 
@@ -92,7 +92,7 @@ public machine img_replay_extent_slices(
 public machine img_relocation_kind_arch_ok(
     kind: u8,
     arch: u8
-) -> bool {
+) -> bool8 {
     |img_rel|::relocation_kind_arch_ok(kind, arch)
 }
 

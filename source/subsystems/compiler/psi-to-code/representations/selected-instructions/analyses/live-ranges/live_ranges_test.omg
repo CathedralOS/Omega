@@ -12,7 +12,7 @@ public data LiveRangesTestBufs {
     op_vregs: [u32; 8];
     fresh_counts: [|ca|::LiveRangeFunctionCounts; 4];
     prev_counts: [|ca|::LiveRangeFunctionCounts; 4];
-    carried: [bool; 4];
+    carried: [bool8; 4];
 }
 
 public trait LiveRangesTests {
@@ -31,7 +31,7 @@ public machine with_live_ranges_bufs<const Test: LiveRangesTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

@@ -47,13 +47,13 @@ public data SynthesizedCallbackMatsOutcome [copy] {
 public data DefaultCallingApplicationOutcome [copy] {
     status: u8;
     sub_status: u32;
-    has_owner: bool;
-    callback_context_closed: bool;
+    has_owner: bool8;
+    callback_context_closed: bool8;
     passed_parameter_count: u64;
     synthesized_callback_mat_count: u64;
-    has_dispatch_only: bool;
+    has_dispatch_only: bool8;
     dispatch_only_formal: u32;
-    has_result: bool;
+    has_result: bool8;
     result_abi: |ps|::PlanAbiShapeRow;
     opaque_use_count: u64;
 }
@@ -131,9 +131,9 @@ public machine classify_default_boundary_shape(
 
 machine is_omitted_by_dispatch(
     geom: |bs|::NativeParamGeometryRow,
-    has_dispatch_only: bool,
+    has_dispatch_only: bool8,
     dispatch_only_formal: u32
-) -> bool {
+) -> bool8 {
     has_dispatch_only && geom.origin_kind == |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL && geom.formal_ordinal == dispatch_only_formal
 }
 
@@ -159,7 +159,7 @@ machine copy_default_param_rows(
 }
 
 data DispatchIdentityLookup [copy] {
-    found: bool;
+    found: bool8;
     identity: u64;
 }
 
@@ -191,7 +191,7 @@ machine classify_projected_params_loop(
     params: @[DefaultNativeParamSpec],
     param_index: u64,
     shapes: @[|bs|::BoundaryShapeNode],
-    has_dispatch_only: bool,
+    has_dispatch_only: bool8,
     dispatch_only_formal: u32,
     out_abis: @mutable [|ps|::PlanAbiShapeRow],
     written: u64
@@ -257,7 +257,7 @@ machine mat_has_binder(
     mats: @[|pi|::CallbackMatRef],
     mat_index: u64,
     binder_id: u64
-) -> bool
+) -> bool8
     requires mat_index <= mats.length
     terminates by mats.length - mat_index {
     match mat_index < mats.length {
@@ -274,7 +274,7 @@ machine mat_has_param_dest(
     mats: @[|pi|::CallbackMatRef],
     mat_index: u64,
     parameter_id: u64
-) -> bool
+) -> bool8
     requires mat_index <= mats.length
     terminates by mats.length - mat_index {
     match mat_index < mats.length {
@@ -289,7 +289,7 @@ machine mat_has_param_dest(
 machine synthesize_callback_mats_loop(
     params: @[DefaultNativeParamSpec],
     param_index: u64,
-    has_dispatch_only: bool,
+    has_dispatch_only: bool8,
     dispatch_only_formal: u32,
     out_mats: @mutable [|pi|::CallbackMatRef],
     written: u64
@@ -329,7 +329,7 @@ machine synthesize_callback_mats_loop(
 
 public machine synthesize_direct_callback_materializations(
     params: @[DefaultNativeParamSpec],
-    has_dispatch_only: bool,
+    has_dispatch_only: bool8,
     dispatch_only_formal: u32,
     out_mats: @mutable [|pi|::CallbackMatRef]
 ) -> SynthesizedCallbackMatsOutcome {
@@ -340,16 +340,16 @@ public machine evaluate_default_calling_application_into(
     shapes: @[|bs|::BoundaryShapeNode],
     fields: @[|bs|::BoundaryFieldEdge],
     semantic_parameters: @[u16],
-    has_result: bool,
+    has_result: bool8,
     result_root: u16,
     native_params: @[DefaultNativeParamSpec],
     callback_binders: @[|cm|::CallbackBinderRequirement],
     callback_demands: @[|cm|::NativeCallbackDemand],
     callback_slots: @[u64],
     opaque_shape_roots: @[u16],
-    has_dispatch_only: bool,
+    has_dispatch_only: bool8,
     dispatch_only_formal: u32,
-    has_owner: bool,
+    has_owner: bool8,
     owner_len: u64,
     spec_scratch: @mutable [|ps|::NativeParamSpecRow],
     geom_scratch: @mutable [|bs|::NativeParamGeometryRow],
@@ -360,7 +360,7 @@ public machine evaluate_default_calling_application_into(
     scratch_path: @mutable [|bs|::OpaquePathElement],
     out_path: @mutable [|bs|::OpaquePathElement],
     node_state: @mutable [u8],
-    seen_formals_scratch: @mutable [bool]
+    seen_formals_scratch: @mutable [bool8]
 ) -> DefaultCallingApplicationOutcome {
     match native_params.length > spec_scratch.length || native_params.length > geom_scratch.length || native_params.length > abi_scratch.length {
         true -> pc_error_outcome(PC_ERR_CAP_NATIVE_PARAMS, 0u32),

@@ -32,13 +32,13 @@ public data ThreadInst [copy] {
     inst_id: u64;
     offset: u64;
     byte_len: u64;
-    is_direct_x86_jump: bool;
+    is_direct_x86_jump: bool8;
     branch_kind: u8;
     target_block: u64;
     target_offset: u64;
     displacement: i64;
     reference_offset: u64;
-    is_short_form: bool;
+    is_short_form: bool8;
 }
 
 public data DestinationEntry [copy] {
@@ -62,7 +62,7 @@ public machine build_block_index_table(
     blocks: @[ThreadBlock],
     block_count: u64,
     indices: @mutable [BlockIndexEntry]
-) -> bool
+) -> bool8
     requires block_count <=
     blocks.length && block_count <= indices.length {
     match block_count == 0u64 {
@@ -80,7 +80,7 @@ public machine build_block_index_table(
         i: u64,
         n: u64,
         prev_id: u64
-    ) -> bool
+    ) -> bool8
         requires n <=
         blocks.length && n <= indices.length && i >= 1u64 && i <= n
         terminates by n - i {
@@ -198,7 +198,7 @@ public machine build_block_index_table(
         indices: @[BlockIndexEntry],
         i: u64,
         n: u64
-    ) -> bool
+    ) -> bool8
         requires n <= indices.length && i >= 1u64 && i <= n
         terminates by n - i {
         transition i < n {
@@ -277,7 +277,7 @@ public machine lookup_block_index(
 public machine form_reaches_delta(
     delta: i64,
     reference_offset: u64,
-    is_short_form: bool
+    is_short_form: bool8
 ) -> |lg|::OptI64 {
     match reference_offset > 9223372036854775807u64 {
         true -> |lg|::OptI64 { some: false, value: 0i64 },
@@ -287,14 +287,14 @@ public machine form_reaches_delta(
     machine check_sub(
         delta: i64,
         ref_i64: i64,
-        is_short_form: bool
+        is_short_form: bool8
     ) -> |lg|::OptI64
         requires ref_i64 >= 0i64 {
-        let can_sub: bool = delta >= 0i64 || (delta >= -2147483648i64 && ref_i64 <= 2147483648i64);
+        let can_sub: bool8 = delta >= 0i64 || (delta >= -2147483648i64 && ref_i64 <= 2147483648i64);
         match can_sub {
             true -> {
                 let disp: i64 = delta - ref_i64;
-                let fits: bool = match is_short_form {
+                let fits: bool8 = match is_short_form {
                     true -> disp >= -128i64 && disp <= 127i64,
                     _ -> disp >= -2147483648i64 && disp <= 2147483647i64
                 };
@@ -343,7 +343,7 @@ public machine thread_function_jumps_with_scratch(
     ) -> ThreadOutcome
         requires block_count <= exits.length && block_count <=
         blocks.length && block_count <= indices.length && inst_count <= insts.length {
-        let built: bool = build_block_index_table(blocks, block_count, indices);
+        let built: bool8 = build_block_index_table(blocks, block_count, indices);
         match !built {
             true -> ThreadOutcome { status: THREAD_DUPLICATE_BLOCK, usage: init_usage },
             _ -> {
@@ -377,7 +377,7 @@ public machine thread_function_jumps_with_scratch(
                 match blk.inst_start <= inst_count && blk.inst_len <= inst_count - blk.inst_start {
                     false -> THREAD_OVERFLOW,
                     true -> {
-                        let is_tramp: bool = blk.inst_len == 1u64 && blk.inst_start < inst_count && insts[blk.inst_start].branch_kind == |br|::BRANCH_JUMP
+                        let is_tramp: bool8 = blk.inst_len == 1u64 && blk.inst_start < inst_count && insts[blk.inst_start].branch_kind == |br|::BRANCH_JUMP
                             && insts[blk.inst_start].is_direct_x86_jump;
                         match is_tramp {
                             true -> {

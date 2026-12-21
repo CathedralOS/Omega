@@ -15,7 +15,7 @@ public machine run_aggregate_array_and_zeroed_inputs_test<const Test: AggregateA
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -335,7 +335,7 @@ public machine test_wired_all_aggregate_array_and_zeroed_entrypoints()
 machine fill_128_stack_locs(
     locs: @mutable [|ari|::PlacementLocation],
     loc_index: u64,
-    reversed: bool
+    reversed: bool8
 )
     requires locs.length == 128u64 && loc_index <= 128u64
     terminates by 128u64 - loc_index {

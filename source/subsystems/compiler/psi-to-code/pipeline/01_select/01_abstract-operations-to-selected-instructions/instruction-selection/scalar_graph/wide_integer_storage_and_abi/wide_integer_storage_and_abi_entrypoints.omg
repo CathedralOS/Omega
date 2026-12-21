@@ -4,9 +4,9 @@ use wide_integer_lowering.omg as wl;
 use wide_integer_storage_and_abi.omg as w;
 
 public machine wide_int_is_wide_integer(
-    is_fixed: bool,
+    is_fixed: bool8,
     bit_width: u64
-) -> bool {
+) -> bool8 {
     |w|::is_wide_integer(is_fixed, bit_width)
 }
 

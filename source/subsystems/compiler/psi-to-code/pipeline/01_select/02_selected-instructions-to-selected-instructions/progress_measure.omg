@@ -9,15 +9,15 @@ public data RankSlot [copy] {
 
 public data InstOperandRow [copy] {
     vreg: u32;
-    is_use: bool;
+    is_use: bool8;
 }
 
 public data InstMeasureRow [copy] {
-    is_narrow_or_ext: bool;
-    is_call_consumer: bool;
-    is_fold_consumer: bool;
-    is_boolean_reader: bool;
-    is_compare_publisher: bool;
+    is_narrow_or_ext: bool8;
+    is_call_consumer: bool8;
+    is_fold_consumer: bool8;
+    is_boolean_reader: bool8;
+    is_compare_publisher: bool8;
     operands_start: u64;
     operands_len: u64;
     implicit_uses_len: u64;
@@ -26,12 +26,12 @@ public data InstMeasureRow [copy] {
 public data BlockMeasureSpan [copy] {
     insts_start: u64;
     insts_len: u64;
-    term_is_branch_reader: bool;
+    term_is_branch_reader: bool8;
     term_implicit_uses_len: u64;
 }
 
 public data MeasureResult [copy] {
-    ok: bool;
+    ok: bool8;
     total: u64;
     next_stamp: u64;
 }

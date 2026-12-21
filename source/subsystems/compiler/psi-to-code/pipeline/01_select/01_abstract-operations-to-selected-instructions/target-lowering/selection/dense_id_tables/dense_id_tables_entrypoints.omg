@@ -14,7 +14,7 @@ public machine dit_map_empty(
 public machine dit_map_header_valid(
     header: |map_table|::DenseIdMapHeader,
     backing_capacity: u64
-) -> bool {
+) -> bool8 {
     |map_table|::dense_id_map_header_valid(header, backing_capacity)
 }
 
@@ -28,7 +28,7 @@ public machine dit_set_contains(
     header: |set_table|::DenseIdSetHeader,
     words: @[u64],
     identity: u64
-) -> bool {
+) -> bool8 {
     |set_table|::dense_id_set_contains(header, words, identity)
 }
 
@@ -36,7 +36,7 @@ public machine dit_set_contains(
 public machine dit_composite_key_equal(
     left_key: |composite_table|::CompositeKey,
     right_key: |composite_table|::CompositeKey
-) -> bool {
+) -> bool8 {
     |composite_table|::composite_key_equal(left_key, right_key)
 }
 

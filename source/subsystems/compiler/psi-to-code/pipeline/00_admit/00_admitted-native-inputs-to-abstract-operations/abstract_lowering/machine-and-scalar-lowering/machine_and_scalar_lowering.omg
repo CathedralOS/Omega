@@ -28,42 +28,42 @@ public data DenseIdEntry [copy] {
 
 public data CompletionClaimSourceRow [copy] {
     claim_identifier: u64;
-    has_entry_claim: bool;
-    has_content_claim: bool;
+    has_entry_claim: bool8;
+    has_content_claim: bool8;
 }
 
 // Mirrors `IntegerArithmetic::new(policy, operator, obligation)` requirement rules.
 public machine admit_integer_arithmetic(
-    result_is_integer: bool,
+    result_is_integer: bool8,
     overflow_policy: u8,
     operator_kind: u8,
-    has_obligation: bool
-) -> bool {
+    has_obligation: bool8
+) -> bool8 {
     result_is_integer && |integer|::arithmetic_policy_valid(overflow_policy, operator_kind, has_obligation)
 }
 
 public machine admit_integer_shift(
-    result_is_integer: bool,
-    count_is_integer: bool,
+    result_is_integer: bool8,
+    count_is_integer: bool8,
     policy: |integer|::IntegerShiftPolicy
-) -> bool {
+) -> bool8 {
     result_is_integer && count_is_integer && |integer|::shift_policy_valid(policy)
 }
 
 // Mirrors `scalars/ieee_float.rs::lower` float comparison carrier checks.
 public machine admit_ieee_float_compare(
-    result_is_boolean: bool,
-    left_is_float: bool,
-    right_is_float: bool,
+    result_is_boolean: bool8,
+    left_is_float: bool8,
+    right_is_float: bool8,
     left_format_id: u32,
     right_format_id: u32
-) -> bool {
+) -> bool8 {
     result_is_boolean && left_is_float && right_is_float && left_format_id == right_format_id
 }
 
 // Mirrors `machine/terminator.rs::lower_terminator` jump/conditional/case successor checks.
 public machine check_successor_edge_arity(
-    target_block_exists: bool,
+    target_block_exists: bool8,
     target_scalar_parameter_count: u64,
     edge_scalar_argument_count: u64,
     target_structural_parameter_count: u64,
@@ -163,7 +163,7 @@ machine binary_search_dense_table(
 machine strictly_sorted_loop(
     entries: @[DenseIdEntry],
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_index <= entries.length
     terminates by entries.length - entry_index {
     transition entry_index >= entries.length {
@@ -195,7 +195,7 @@ machine strictly_sorted_loop(
 
 public machine is_strictly_sorted_dense_table(
     entries: @[DenseIdEntry]
-) -> bool {
+) -> bool8 {
     strictly_sorted_loop(entries, 0u64)
 }
 
@@ -243,7 +243,7 @@ machine contains_claim(
     limit: u64,
     target_claim: u64,
     claim_index: u64
-) -> bool
+) -> bool8
     requires limit <= claim_identifiers.length && claim_index <= limit
     terminates by limit - claim_index {
     transition claim_index < limit {
@@ -275,7 +275,7 @@ machine count_unique_entry_claims(
         false -> unique_count,
         true -> {
             let claim: u64 = entry_claims[entry_index];
-            let seen_before: bool = contains_claim(entry_claims, entry_index, claim, 0u64);
+            let seen_before: bool8 = contains_claim(entry_claims, entry_index, claim, 0u64);
             let next_count: u64 = match seen_before {
                 true -> unique_count,
                 _ -> unique_count + 1u64
@@ -297,8 +297,8 @@ machine count_unmatched_content_claims(
     transition content_index < content_claims.length {
         true -> {
             let content_claim: u64 = content_claims[content_index];
-            let matched_entry: bool = contains_claim(entry_claims, entry_claims.length, content_claim, 0u64);
-            let seen_in_content: bool = contains_claim(content_claims, content_index, content_claim, 0u64);
+            let matched_entry: bool8 = contains_claim(entry_claims, entry_claims.length, content_claim, 0u64);
+            let seen_in_content: bool8 = contains_claim(content_claims, content_index, content_claim, 0u64);
             let next_extra_count: u64 = match matched_entry || seen_in_content {
                 true -> extra_count,
                 _ -> extra_count + 1u64
@@ -371,46 +371,46 @@ public const SCALAR_APP_ERR_INVALID_VALUE_KIND: u8 = 16u8;
 public data ScalarCarrierDesc [copy] {
     kind: u8;
     bits: u32;
-    is_address: bool;
+    is_address: bool8;
 }
 
 // Mirrors `scalars/ieee_float.rs::lower` for FloatResultPolicy, IeeeFloatConstant, and NearestFMA.
 public machine admit_float_result_policy(
-    result_is_float: bool,
-    operand_types_accepted: bool
-) -> bool {
+    result_is_float: bool8,
+    operand_types_accepted: bool8
+) -> bool8 {
     result_is_float && operand_types_accepted
 }
 
 public machine admit_ieee_float_constant(
-    result_is_float: bool,
+    result_is_float: bool8,
     result_format_bits: u32,
     constant_format_bits: u32
-) -> bool {
-    let valid_format: bool = result_format_bits == 32u32 || result_format_bits == 64u32;
+) -> bool8 {
+    let valid_format: bool8 = result_format_bits == 32u32 || result_format_bits == 64u32;
     result_is_float && valid_format && result_format_bits == constant_format_bits
 }
 
 public machine admit_nearest_ieee_float_fma(
-    result_is_float: bool,
+    result_is_float: bool8,
     result_format_bits: u32
-) -> bool {
-    let valid_format: bool = result_format_bits == 32u32 || result_format_bits == 64u32;
+) -> bool8 {
+    let valid_format: bool8 = result_format_bits == 32u32 || result_format_bits == 64u32;
     result_is_float && valid_format
 }
 
 // Mirrors `scalars/integer_bitwise.rs::lower`.
 public machine admit_integer_bitwise(
-    result_is_integer: bool
-) -> bool {
+    result_is_integer: bool8
+) -> bool8 {
     result_is_integer
 }
 
 // Mirrors `scalars/integer_conversion.rs::lower` for IntegerWiden and IntegerExactCast.
 public machine admit_integer_conversion(
-    source_is_integer: bool,
-    target_is_integer: bool
-) -> bool {
+    source_is_integer: bool8,
+    target_is_integer: bool8
+) -> bool8 {
     source_is_integer && target_is_integer
 }
 
@@ -419,8 +419,8 @@ public machine classify_scalar_representation_view(
     source: ScalarCarrierDesc,
     target: ScalarCarrierDesc
 ) -> u8 {
-    let valid_float_bits_src: bool = source.bits == 32u32 || source.bits == 64u32;
-    let valid_float_bits_dst: bool = target.bits == 32u32 || target.bits == 64u32;
+    let valid_float_bits_src: bool8 = source.bits == 32u32 || source.bits == 64u32;
+    let valid_float_bits_dst: bool8 = target.bits == 32u32 || target.bits == 64u32;
     match source.kind == SCALAR_CARRIER_IEEE_FLOAT && target.kind == SCALAR_CARRIER_INTEGER {
         true -> {
             match !target.is_address && valid_float_bits_src && target.bits == source.bits {
@@ -464,20 +464,20 @@ public machine classify_scalar_representation_view(
 
 public machine scalar_representation_view_requires_landing(
     view_pair: u8
-) -> bool {
+) -> bool8 {
     view_pair == VIEW_PAIR_BYTE_BOOLEAN
 }
 
 // Mirrors `scalars/trapping_integer.rs::lower`.
 public machine admit_trapping_integer(
     op_kind: u8,
-    result_is_integer: bool,
+    result_is_integer: bool8,
     result_int_type_id: u32,
-    lhs_is_integer: bool,
+    lhs_is_integer: bool8,
     lhs_int_type_id: u32,
-    rhs_is_integer: bool,
+    rhs_is_integer: bool8,
     rhs_int_type_id: u32
-) -> bool {
+) -> bool8 {
     match result_is_integer && lhs_is_integer {
         false -> false,
         true -> {
@@ -493,8 +493,8 @@ public machine admit_trapping_integer(
 
 // Mirrors `scalars/scalar_applications.rs::lower`.
 public machine classify_scalar_application_lowering(
-    has_closed_value: bool,
-    result_is_scalar: bool,
+    has_closed_value: bool8,
+    result_is_scalar: bool8,
     result_scalar_type_id: u32,
     value_scalar_type_id: u32,
     value_kind: u8
@@ -537,16 +537,16 @@ public const CALL_OPENING_ERR_UNSUPPORTED_DISPATCH: u8 = 2u8;
 
 // Mirrors `operations/machine/operation/calls.rs::lower` for `SelectMachine`.
 public machine admit_select_machine(
-    has_scalar_result: bool,
-    result_is_callable: bool
-) -> bool {
+    has_scalar_result: bool8,
+    result_is_callable: bool8
+) -> bool8 {
     has_scalar_result && result_is_callable
 }
 
 // Mirrors `operations/machine/operation/calls.rs::lower` for `CallMachine` opened package contracts.
 public machine admit_call_machine_opening(
-    has_invocation_contract: bool,
-    has_admitted_contracts: bool
+    has_invocation_contract: bool8,
+    has_admitted_contracts: bool8
 ) -> u8 {
     match has_invocation_contract {
         false -> CALL_OPENING_NONE,
@@ -563,8 +563,8 @@ public machine admit_call_machine_opening(
 public machine admit_call_operation_result(
     call_kind: u8,
     result_kind: u8
-) -> bool {
-    let valid_result: bool = result_kind == MACHINE_RESULT_UNIT || result_kind == MACHINE_RESULT_SCALAR || result_kind == MACHINE_RESULT_STRUCTURAL;
+) -> bool8 {
+    let valid_result: bool8 = result_kind == MACHINE_RESULT_UNIT || result_kind == MACHINE_RESULT_SCALAR || result_kind == MACHINE_RESULT_STRUCTURAL;
     match valid_result {
         false -> false,
         true -> {
@@ -584,43 +584,43 @@ public machine admit_call_operation_result(
 
 // Mirrors `operations/machine/operation/routing.rs` unsigned scalar result checks.
 public machine admit_byte_sequence_read_result(
-    is_unsigned_integer: bool,
-    is_address: bool,
+    is_unsigned_integer: bool8,
+    is_address: bool8,
     bits: u32
-) -> bool {
+) -> bool8 {
     is_unsigned_integer && !is_address && (bits == 8u32 || bits == 32u32 || bits == 64u32)
 }
 
 public machine admit_byte_sequence_field_read_result(
-    is_unsigned_integer: bool,
-    is_address: bool,
+    is_unsigned_integer: bool8,
+    is_address: bool8,
     bits: u32
-) -> bool {
+) -> bool8 {
     is_unsigned_integer && !is_address && bits == 8u32
 }
 
 public machine admit_length_query_result(
-    is_unsigned_integer: bool,
-    is_address: bool,
+    is_unsigned_integer: bool8,
+    is_address: bool8,
     bits: u32
-) -> bool {
+) -> bool8 {
     is_unsigned_integer && !is_address && bits == 64u32
 }
 
 // Mirrors `operations/machine/operation/routing.rs` `EstablishElementView` destination check.
 public machine admit_element_view_establishment(
-    has_structural_result: bool,
+    has_structural_result: bool8,
     result_place_id: u64,
     destination_place_id: u64
-) -> bool {
+) -> bool8 {
     has_structural_result && result_place_id == destination_place_id
 }
 
 // Mirrors `operations/machine/operation/routing.rs` boolean predicate result checks
 // (`StructuralCaseMembership`, `ByteSequencePredicate`, `ByteSequenceEqual`).
 public machine admit_boolean_predicate_result(
-    has_scalar_result: bool,
-    result_is_boolean: bool
-) -> bool {
+    has_scalar_result: bool8,
+    result_is_boolean: bool8
+) -> bool8 {
     has_scalar_result && result_is_boolean
 }

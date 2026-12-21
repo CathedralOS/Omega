@@ -37,7 +37,7 @@ public machine alpha_tape_identity(
 // Psi semantic identity between providers and artifact, and non-empty tape bytes.
 public machine admit_alpha_tape(
     encoder: @mutable |de|::DomainDigestEncoder,
-    is_alpha_bootstrap_profile: bool,
+    is_alpha_bootstrap_profile: bool8,
     provider_psi_identity: [u8; 32],
     artifact_psi_identity: [u8; 32],
     psi_manifest_identity: [u8; 32],

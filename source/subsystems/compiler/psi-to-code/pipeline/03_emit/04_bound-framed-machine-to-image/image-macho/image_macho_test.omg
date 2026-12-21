@@ -69,7 +69,7 @@ public machine with_macho_bufs<const Test: MachoTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -84,7 +84,7 @@ machine assert_true(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match a.length == b.length {
         true -> cmp(a, b, 0u64),
@@ -95,7 +95,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && i <= a.length
         reaches none
         terminates by a.length - i {
@@ -2491,11 +2491,11 @@ data ExportTrieSliceTestBufs {
     next_offsets: [u64; 1200];
     sorted_edges: [|mexp|::TrieEdge; 255];
     trie_out: [u8; 9000];
-    visited: [bool; 9000];
+    visited: [bool8; 9000];
     stack_off: [u64; 1200];
     stack_prefix_len: [u64; 1200];
     extents: [|mexp|::TrieExtent; 1200];
-    first_bytes: [bool; 256];
+    first_bytes: [bool8; 256];
 }
 
 public machine test_macho_export_trie_unbounded_slices(

@@ -48,7 +48,7 @@ public trait PsiartMultifuncBridgeTests {
 }
 
 machine require_ok(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -376,7 +376,7 @@ public machine test_exact_cast_and_widen_preserve_their_carriers(
 
 machine compile_helper(
     state: @mutable PsiartMultifuncTestBufs
-) -> bool
+) -> bool8
     crashes? Trap {
     compile_for_profile(state, |target_profile_mod|::PROFILE_LINUX_X64)
 }
@@ -384,7 +384,7 @@ machine compile_helper(
 machine compile_for_profile(
     state: @mutable PsiartMultifuncTestBufs,
     profile: u8
-) -> bool
+) -> bool8
     crashes? Trap {
     let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @state.publish_input,
@@ -1283,7 +1283,7 @@ machine text_has_pair(
     b0: u8,
     b1: u8,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= 4096u64 && len <= bytes.length && idx <= len
     terminates by len - idx {
     transition idx + 1u64 < len {
@@ -1301,7 +1301,7 @@ machine text_has_u32(
     len: u64,
     word: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= 4096u64 && len <= bytes.length && idx <= len
     terminates by len - idx {
     transition idx + 3u64 < len {

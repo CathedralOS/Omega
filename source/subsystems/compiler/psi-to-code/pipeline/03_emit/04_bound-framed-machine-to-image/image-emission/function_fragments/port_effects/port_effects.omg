@@ -28,8 +28,8 @@ public data PhysicalPortWrite [copy] {
 
 public data PortWriteSpan [copy] {
     instruction_id: u64;
-    is_port_write_variant_0: bool;
-    single_provenance_op: bool;
+    is_port_write_variant_0: bool8;
+    single_provenance_op: bool8;
     provenance_operation_id: u64;
     code_offset: u64;
     byte_count: u64;
@@ -53,19 +53,19 @@ public data PortEffectsResult [copy] {
 }
 
 public data ImageAddressRow [copy] {
-    is_native_code_layout: bool;
+    is_native_code_layout: bool8;
     address_id: u64;
 }
 
 data SearchResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 machine spans_strictly_sorted_loop(
     spans: @[PortWriteSpan],
     index: u64
-) -> bool
+) -> bool8
     requires index >= 1u64
     requires index <= spans.length
     terminates by spans.length - index {
@@ -271,7 +271,7 @@ machine ordinals_strictly_increasing_loop(
     rows: @[PlacedPortEffect],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= rows.length
     requires index >= 1u64
     requires index <= count
@@ -291,7 +291,7 @@ machine has_dup_instruction_id_loop(
     limit: u64,
     idx: u64,
     target_inst: u64
-) -> bool
+) -> bool8
     requires limit <= origins.length && idx <= limit
     terminates by limit - idx {
     match idx >= limit {
@@ -309,7 +309,7 @@ machine has_dup_ordinal_inner_loop(
     limit: u64,
     idx: u64,
     target_ord: u64
-) -> bool
+) -> bool8
     requires limit <= origins.length && idx <= limit
     terminates by limit - idx {
     match idx >= limit {
@@ -325,7 +325,7 @@ machine has_dup_ordinal_inner_loop(
 machine has_dup_ordinal_loop(
     origins: @[PhysicalPortWrite],
     index: u64
-) -> bool
+) -> bool8
     requires index <= origins.length
     terminates by origins.length - index {
     match index >= origins.length {
@@ -396,7 +396,7 @@ public machine validate_and_place_port_effects(
     sorted_spans: @[PortWriteSpan],
     out_effects: @mutable [PlacedPortEffect]
 ) -> PortEffectsResult {
-    let spans_sorted: bool = match sorted_spans.length <= 1u64 {
+    let spans_sorted: bool8 = match sorted_spans.length <= 1u64 {
         true -> true,
         false -> spans_strictly_sorted_loop(sorted_spans, 1u64)
     };
@@ -447,7 +447,7 @@ public machine validate_and_place_port_effects(
 machine any_native_code_layout_loop(
     rows: @[ImageAddressRow],
     index: u64
-) -> bool
+) -> bool8
     requires index <= rows.length
     terminates by rows.length - index {
     match index >= rows.length {
@@ -465,7 +465,7 @@ machine filtered_matches_pool_loop(
     pool_addresses: @[u64],
     row_idx: u64,
     pool_idx: u64
-) -> bool
+) -> bool8
     requires row_idx <= rows.length
     requires pool_idx <= pool_addresses.length
     terminates by rows.length - row_idx {
@@ -491,12 +491,12 @@ machine filtered_matches_pool_loop(
 
 public machine validate_native_code_layout_selections(
     all_addresses: @[ImageAddressRow],
-    has_pool: bool,
+    has_pool: bool8,
     pool_addresses: @[u64],
     pool_data_start: u64,
     descriptor_prefix: u64,
     data_bytes_len: u64,
-    has_selections: bool
+    has_selections: bool8
 ) -> u64 {
     match !has_pool {
         true ->
@@ -525,7 +525,7 @@ public data OriginRange [copy] {
 // `find_machine_origin_range_soa` can slice per-machine port origins in O(log N).
 public machine port_origins_sorted(
     machine_ids: @[u64]
-) -> bool {
+) -> bool8 {
     match machine_ids.length <= 1u64 {
         true -> true,
         false -> scan_sorted(machine_ids, 1u64)
@@ -534,7 +534,7 @@ public machine port_origins_sorted(
     machine scan_sorted(
         machine_ids: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= machine_ids.length
         terminates by machine_ids.length - idx {
         transition idx < machine_ids.length {

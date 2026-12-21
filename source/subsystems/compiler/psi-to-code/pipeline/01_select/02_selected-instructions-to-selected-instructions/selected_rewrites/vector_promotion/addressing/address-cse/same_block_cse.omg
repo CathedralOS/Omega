@@ -17,7 +17,7 @@ public const KEY_ADDR_OFFSET: u8 = 1u8;
 public const KEY_MAT_I64: u8 = 2u8;
 
 public data VregMeta [copy] {
-    valid: bool;
+    valid: bool8;
     reg_class: u8;
     scalar_type: u8;
 }
@@ -34,14 +34,14 @@ public data PureKey [copy] {
 public machine key_eq(
     a: PureKey,
     b: PureKey
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.base == b.base && a.byte_offset == b.byte_offset && a.imm_val == b.imm_val && a.reg_class == b.reg_class && a.scalar_type == b.scalar_type
 }
 
 public machine key_lt(
     a: PureKey,
     b: PureKey
-) -> bool {
+) -> bool8 {
     match a.kind != b.kind {
         true -> a.kind < b.kind,
         false ->
@@ -76,7 +76,7 @@ public data ProvMove [copy] {
 }
 
 public data CseResult [copy] {
-    changed: bool;
+    changed: bool8;
     kept_len: u64;
     prov_move_count: u64;
 }
@@ -98,9 +98,9 @@ machine resolve_vreg(
 }
 
 machine is_multi_def_at(
-    is_multi_def: @[bool],
+    is_multi_def: @[bool8],
     v: u64
-) -> bool {
+) -> bool8 {
     transition v < is_multi_def.length {
         true -> is_multi_def[v],
         false -> true
@@ -122,7 +122,7 @@ machine is_local_only_in_block(
     use_block: @[u64],
     v: u64,
     b_idx: u64
-) -> bool {
+) -> bool8 {
     transition v < use_scope.length && v < use_block.length {
         true -> {
             use_scope[v] == SCOPE_LOCAL && use_block[v] == b_idx
@@ -280,7 +280,7 @@ data ExtractedKey [copy] {
 
 machine extract_pure_key(
     ins: |los|::InstRec,
-    is_multi_def: @[bool],
+    is_multi_def: @[bool8],
     vreg_meta: @[VregMeta],
     repl_map: @[u64]
 ) -> ExtractedKey {
@@ -445,7 +445,7 @@ machine clear_repl_map_loop(
 }
 
 machine clear_bool_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     pos: u64,
     limit: u64
 ) -> u64
@@ -470,13 +470,13 @@ machine cse_scan_block_loop(
     block_idx: u64,
     insts: @[|los|::InstRec],
     inst_count: u64,
-    is_multi_def: @[bool],
+    is_multi_def: @[bool8],
     vreg_meta: @[VregMeta],
     use_scope: @[u8],
     use_block: @[u64],
     seen: @mutable [SeenEntry],
     repl_map: @mutable [u64],
-    delete_flags: @mutable [bool],
+    delete_flags: @mutable [bool8],
     prov_moves: @mutable [ProvMove],
     inst_index: u64,
     st: ScanBlockState
@@ -528,13 +528,13 @@ machine cse_scan_block_loop(
                                 st
                             ),
                         false -> {
-                            let local_ok: bool = is_local_only_in_block(use_scope, use_block, ext.dst, block_idx) && !ins.other_origin_dep;
+                            let local_ok: bool8 = is_local_only_in_block(use_scope, use_block, ext.dst, block_idx) && !ins.other_origin_dep;
                             let slot_pos: u64 = lower_bound_seen(seen, st.seen_len, ext.key);
-                            let exact_hit: bool = slot_pos < st.seen_len && slot_pos < seen.length && key_eq(seen[slot_pos].key, ext.key);
+                            let exact_hit: bool8 = slot_pos < st.seen_len && slot_pos < seen.length && key_eq(seen[slot_pos].key, ext.key);
                             transition exact_hit && slot_pos < seen.length {
                                 true -> {
                                     let prev: SeenEntry = seen[slot_pos];
-                                    let within: bool = prev.inst_idx <= inst_index && (inst_index - prev.inst_idx) <= ext.max_dist;
+                                    let within: bool8 = prev.inst_idx <= inst_index && (inst_index - prev.inst_idx) <= ext.max_dist;
                                     transition local_ok && within && ext.dst < repl_map.length && st.prov_count < prov_moves.length {
                                         true -> {
                                             repl_map[ext.dst] = prev.vreg;
@@ -652,7 +652,7 @@ machine rewrite_op_if_use(
 machine rewrite_and_compact_loop(
     insts: @mutable [|los|::InstRec],
     inst_count: u64,
-    delete_flags: @[bool],
+    delete_flags: @[bool8],
     repl_map: @[u64],
     read_pos: u64,
     write_pos: u64
@@ -712,14 +712,14 @@ public machine cse_same_block_guarded(
     block_idx: u64,
     insts: @mutable [|los|::InstRec],
     inst_count: u64,
-    is_multi_def: @[bool],
+    is_multi_def: @[bool8],
     vreg_meta: @[VregMeta],
     use_scope: @[u8],
     use_block: @[u64],
-    block_has_settlement: bool,
+    block_has_settlement: bool8,
     seen: @mutable [SeenEntry],
     repl_map: @mutable [u64],
-    delete_flags: @mutable [bool],
+    delete_flags: @mutable [bool8],
     prov_moves: @mutable [ProvMove]
 ) -> CseResult {
     transition block_has_settlement || inst_count < 2u64 || inst_count > insts.length || inst_count > delete_flags.length {
@@ -761,13 +761,13 @@ public machine cse_same_block(
     block_idx: u64,
     insts: @mutable [|los|::InstRec],
     inst_count: u64,
-    is_multi_def: @[bool],
+    is_multi_def: @[bool8],
     vreg_meta: @[VregMeta],
     use_scope: @[u8],
     use_block: @[u64],
     seen: @mutable [SeenEntry],
     repl_map: @mutable [u64],
-    delete_flags: @mutable [bool],
+    delete_flags: @mutable [bool8],
     prov_moves: @mutable [ProvMove]
 ) -> CseResult {
     cse_same_block_guarded(block_idx, insts, inst_count, is_multi_def, vreg_meta, use_scope, use_block, false, seen, repl_map, delete_flags, prov_moves)

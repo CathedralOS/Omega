@@ -44,7 +44,7 @@ public data PhysicalAddressOperation [copy] {
     byte_size: u8;
     scale: u8;
     element_bytes: u16;
-    mem_on_left: bool;
+    mem_on_left: bool8;
     form_or_width: u8;
     contract: [u8; 32];
 }
@@ -80,7 +80,7 @@ public data PostAllocationMachinePhaseReceipt [copy] {
 }
 
 public data OptFootprintIndex [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 

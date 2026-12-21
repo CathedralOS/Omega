@@ -50,27 +50,27 @@ public data FunctionRangeSpan [copy] {
 }
 
 public data UnwindEmitResult [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 
 public data X64SlotsResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 // Mirrors `unwind/unwind.rs` overlap validation over sorted function ranges.
 public machine ranges_sorted_non_overlapping(
     ranges: @[FunctionRangeSpan]
-) -> bool {
+) -> bool8 {
     scan(ranges, 0u64, false, 0u32)
 
     machine scan(
         ranges: @[FunctionRangeSpan],
         range_index: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_end: u32
-    ) -> bool
+    ) -> bool8
         requires range_index <= ranges.length
         terminates by ranges.length - range_index {
         transition range_index < ranges.length {
@@ -100,7 +100,7 @@ public machine x64_unwind_code(
 public machine x64_gpr_is_valid(
     reg_class: u8,
     reg_num: u8
-) -> bool {
+) -> bool8 {
     reg_class == REG_X86_GPR && reg_num <= 15u8 && reg_num != 4u8
 }
 
@@ -109,7 +109,7 @@ public machine x64_append_unwind_info(
     steps: @[FrameProtocolStep],
     region_start: u32,
     region_end: u32,
-    has_parent: bool,
+    has_parent: bool8,
     parent_begin: u32,
     parent_end: u32,
     parent_info: u32,
@@ -154,7 +154,7 @@ public machine x64_append_unwind_info(
         remaining: u64,
         region_start: u32,
         region_end: u32,
-        has_later: bool,
+        has_later: bool8,
         later_offset: u32,
         slots: @mutable [u16],
         count: u64
@@ -229,7 +229,7 @@ public machine x64_append_unwind_info(
         transition bytes == 0u32 {
             true -> X64SlotsResult { ok: false, count: count },
             _ -> {
-                let mul8: bool = (bytes & 7u32) == 0u32;
+                let mul8: bool8 = (bytes & 7u32) == 0u32;
                 transition mul8 {
                     true -> {
                         let units: u32 = bytes >> 3u32;
@@ -371,7 +371,7 @@ public machine x64_append_unwind_info(
         prolog_size: u8,
         slots: @[u16],
         count: u64,
-        has_parent: bool,
+        has_parent: bool8,
         parent_begin: u32,
         parent_end: u32,
         parent_info: u32,
@@ -406,7 +406,7 @@ public machine x64_append_unwind_info(
     machine emit_odd_pad(
         out: @mutable [u8],
         pos: u64,
-        odd: bool
+        odd: bool8
     ) -> |cb|::WriteResult {
         transition odd {
             true -> |cb|::write_u16(out, pos, 0u16),
@@ -417,7 +417,7 @@ public machine x64_append_unwind_info(
     machine emit_chain(
         out: @mutable [u8],
         pos: u64,
-        has_parent: bool,
+        has_parent: bool8,
         parent_begin: u32,
         parent_end: u32,
         parent_info: u32
@@ -700,7 +700,7 @@ public machine arm64_append_xdata(
                             transition epilogue_offsets.length > 0u64 && epilogue.length == 0u64 {
                                 true -> UnwindEmitResult { ok: false, written: pos },
                                 _ -> {
-                                    let valid_epilogues: bool = match epilogue_offsets.length == 0u64 {
+                                    let valid_epilogues: bool8 = match epilogue_offsets.length == 0u64 {
                                         true -> true,
                                         _ -> {
                                             let first: u32 = epilogue_offsets[0u64];
@@ -727,7 +727,7 @@ public machine arm64_append_xdata(
         offsets: @[u32],
         offset_index: u64,
         length: u32
-    ) -> bool
+    ) -> bool8
         requires offset_index >= 1u64 && offset_index <= offsets.length
         terminates by offsets.length - offset_index {
         transition offset_index < offsets.length {
@@ -886,7 +886,7 @@ public machine arm64_append_xdata(
 
     machine append_epilogue_if_any(
         epilogue: @[FrameProtocolStep],
-        has_epilogue: bool,
+        has_epilogue: bool8,
         codes: @mutable [u8],
         pos: u64
     ) -> |cb|::WriteResult {
@@ -929,7 +929,7 @@ public machine arm64_append_xdata(
                             false -> UnwindEmitResult { ok: false, written: pos },
                             _ -> {
                                 let ep_count: u64 = epilogue_offsets.length;
-                                let extended: bool = ep_count > 31u64 || code_words > 31u64;
+                                let extended: bool8 = ep_count > 31u64 || code_words > 31u64;
                                 transition ep_count > 65535u64 || code_words > 255u64 {
                                     true -> UnwindEmitResult { ok: false, written: pos },
                                     _ -> {
@@ -970,7 +970,7 @@ public machine arm64_append_xdata(
     machine write_ext_word(
         out: @mutable [u8],
         pos: u64,
-        extended: bool,
+        extended: bool8,
         ep_count: u32,
         code_words: u32
     ) -> |cb|::WriteResult {

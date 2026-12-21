@@ -52,7 +52,7 @@ public machine installation_operation(
 // A block parameter can supply a home, but it cannot produce an operation result.
 machine has_structural_result_home(
     operation: @TargetUnitOperationDesc
-) -> bool {
+) -> bool8 {
     let kind: u8 = operation.kind;
     let home: @|tvops|::TargetStructuralHomeRequirement = @operation.result_home;
     (kind == OP_IEEE_FLOAT_CLASSIFY || kind == OP_HOME_PRODUCER || kind == OP_CALL_STRUCTURAL || kind == OP_OPTIONAL_HOME_PRODUCER || kind == OP_BOUNDARY_OR_FOREIGN)

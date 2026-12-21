@@ -57,9 +57,9 @@ public data ComparisonOpRecord [copy] {
 
 public data RealizationRow [copy] {
     terminal_operation: u64;
-    has_plan_digest: bool;
+    has_plan_digest: bool8;
     plan_digest: u64;
-    is_exact_intrinsic: bool;
+    is_exact_intrinsic: bool8;
     exec_family: u8;
     exec_rel: u8;
     exec_scalar_type: u8;
@@ -93,7 +93,7 @@ machine check_strictly_increasing_loop(
     ids: @[u64],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= ids.length && idx >= 1u64 && idx <= len
     terminates by len - idx {
     transition (idx >= len) {
@@ -112,7 +112,7 @@ machine contains_u64_loop(
     len: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= ids.length && idx <= len
     terminates by len - idx {
     transition (idx >= len) {
@@ -132,7 +132,7 @@ machine check_all_in_module_loop(
     scope_machines: @[u64],
     scope_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires mod_len <= module_machines.length && scope_len <= scope_machines.length && idx <= scope_len
     terminates by scope_len - idx {
     transition (idx >= scope_len) {
@@ -151,9 +151,9 @@ public machine validate_comparison_scope(
     mod_len: u64,
     scope_machines: @[u64],
     scope_len: u64
-) -> bool
+) -> bool8
     requires mod_len <= module_machines.length && scope_len <= scope_machines.length {
-    let ordered: bool = match scope_len <= 1u64 {
+    let ordered: bool8 = match scope_len <= 1u64 {
         true -> true,
         false -> check_strictly_increasing_loop(scope_machines, scope_len, 1u64)
     };
@@ -229,7 +229,7 @@ machine count_scoped_float_ops_loop(
         true -> acc,
         false -> {
             let op: ComparisonOpRecord = ops[idx];
-            let matched: bool = op.op_kind == CMP_OP_IEEE_FLOAT && contains_u64_loop(scope_machines, scope_len, op.machine_id, 0u64);
+            let matched: bool8 = op.op_kind == CMP_OP_IEEE_FLOAT && contains_u64_loop(scope_machines, scope_len, op.machine_id, 0u64);
             let next_acc: u64 = match matched {
                 true -> acc + 1u64,
                 false -> acc
@@ -245,7 +245,7 @@ machine has_earlier_float_dup_loop(
     machine_id: u64,
     op_id: u64,
     scan: u64
-) -> bool
+) -> bool8
     requires idx < occs.length && scan <= idx
     terminates by idx - scan {
     transition (scan >= idx) {
@@ -265,7 +265,7 @@ machine has_earlier_int_dup_loop(
     machine_id: u64,
     op_id: u64,
     scan: u64
-) -> bool
+) -> bool8
     requires idx < occs.length && scan <= idx
     terminates by idx - scan {
     transition (scan >= idx) {
@@ -308,7 +308,7 @@ machine find_unique_op_loop(
 
 machine is_float_scalar(
     scalar: u8
-) -> bool {
+) -> bool8 {
     scalar == CMP_SCALAR_F32 || scalar == CMP_SCALAR_F64
 }
 
@@ -418,7 +418,7 @@ public machine validate_ieee_float_comparison_roster(
 machine integer_rel_matches_op_kind(
     rel: u8,
     op_kind: u8
-) -> bool {
+) -> bool8 {
     transition (rel == CMP_REL_EQ || rel == CMP_REL_NE) {
         true -> {
             op_kind == CMP_OP_INT_EQ
@@ -443,7 +443,7 @@ machine integer_rel_matches_op_kind(
 
 machine is_integer_scalar(
     scalar: u8
-) -> bool {
+) -> bool8 {
     scalar == CMP_SCALAR_I32 || scalar == CMP_SCALAR_I64 || scalar == CMP_SCALAR_U64
 }
 
@@ -692,8 +692,8 @@ machine settle_comparisons_loop(
         },
         false -> {
             let op: ComparisonOpRecord = ops[idx];
-            let in_scope: bool = contains_u64_loop(scope_machines, scope_len, op.machine_id, 0u64);
-            let is_cmp: bool = op.op_kind == CMP_OP_IEEE_FLOAT || op.op_kind == CMP_OP_INT_EQ || op.op_kind == CMP_OP_INT_LT || op.op_kind == CMP_OP_INT_LE;
+            let in_scope: bool8 = contains_u64_loop(scope_machines, scope_len, op.machine_id, 0u64);
+            let is_cmp: bool8 = op.op_kind == CMP_OP_IEEE_FLOAT || op.op_kind == CMP_OP_INT_EQ || op.op_kind == CMP_OP_INT_LT || op.op_kind == CMP_OP_INT_LE;
             transition (!in_scope || !is_cmp) {
                 true ->
                     settle_comparisons_loop(

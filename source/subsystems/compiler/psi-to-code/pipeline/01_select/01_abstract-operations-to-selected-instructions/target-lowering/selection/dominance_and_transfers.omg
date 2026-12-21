@@ -12,11 +12,11 @@ public const NO_IDOM: u64 = 64u64;
 
 public data BoundaryCallSite [copy] {
     boundary: u32;
-    installed: bool;
+    installed: bool8;
 }
 
 public data DomResult [copy] {
-    ok: bool;
+    ok: bool8;
     reachable_mask: u64;
 }
 
@@ -30,7 +30,7 @@ machine bit_for(
 machine has_bit(
     mask: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx < 64u64 {
     (mask & (1u64 << idx)) != 0u64
 }
@@ -119,7 +119,7 @@ machine intersect_preds(
     doms: @[u64],
     i: u64,
     acc: u64,
-    saw_pred: bool
+    saw_pred: bool8
 ) -> u64
     requires edge_from.length == edge_to.length && block_count <= 64u64 && block_count <= doms.length
     requires target < block_count && i <= edge_from.length
@@ -270,7 +270,7 @@ machine has_u32(
     vals: @[u32],
     target: u32,
     i: u64
-) -> bool
+) -> bool8
     requires i <= vals.length
     terminates by vals.length - i {
     transition i < vals.length {
@@ -287,7 +287,7 @@ machine any_installed_for(
     calls: @[BoundaryCallSite],
     boundary: u32,
     i: u64
-) -> bool
+) -> bool8
     requires i <= calls.length
     terminates by calls.length - i {
     transition i < calls.length {
@@ -304,7 +304,7 @@ machine any_uninstalled_for(
     calls: @[BoundaryCallSite],
     boundary: u32,
     i: u64
-) -> bool
+) -> bool8
     requires i <= calls.length
     terminates by calls.length - i {
     transition i < calls.length {
@@ -321,7 +321,7 @@ machine check_overlap_loop(
     settlements: @[u32],
     calls: @[BoundaryCallSite],
     i: u64
-) -> bool
+) -> bool8
     requires i <= settlements.length
     terminates by settlements.length - i {
     transition i < settlements.length {
@@ -337,7 +337,7 @@ machine check_overlap_loop(
 machine check_partial_loop(
     calls: @[BoundaryCallSite],
     i: u64
-) -> bool
+) -> bool8
     requires i <= calls.length
     terminates by calls.length - i {
     transition i < calls.length {
@@ -354,7 +354,7 @@ machine check_missing_loop(
     settlements: @[u32],
     calls: @[BoundaryCallSite],
     i: u64
-) -> bool
+) -> bool8
     requires i <= calls.length
     terminates by calls.length - i {
     transition i < calls.length {
@@ -371,7 +371,7 @@ machine check_unused_loop(
     settlements: @[u32],
     calls: @[BoundaryCallSite],
     i: u64
-) -> bool
+) -> bool8
     requires i <= settlements.length
     terminates by settlements.length - i {
     transition i < settlements.length {
@@ -418,9 +418,9 @@ public data PreorderEntry [copy] {
 }
 
 public data DomTreeSummary [copy] {
-    ok: bool;
+    ok: bool8;
     reachable_count: u32;
-    has_backedge: bool;
+    has_backedge: bool8;
     total_children: u32;
 }
 
@@ -429,7 +429,7 @@ machine edges_in_bounds(
     edge_to: @[u64],
     block_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires edge_from.length == edge_to.length && idx <= edge_from.length
     terminates by edge_from.length - idx {
     transition idx < edge_from.length {
@@ -542,7 +542,7 @@ machine detect_backedge_loop(
     block_count: u64,
     rpo_rank: @[u32],
     idx: u64
-) -> bool
+) -> bool8
     requires edge_from.length == edge_to.length && block_count <= rpo_rank.length && idx <= edge_from.length
     terminates by edge_from.length - idx {
     transition idx < edge_from.length {
@@ -550,7 +550,7 @@ machine detect_backedge_loop(
         true -> {
             let u: u64 = edge_from[idx];
             let v: u64 = edge_to[idx];
-            let is_back: bool = match u < block_count && v < block_count {
+            let is_back: bool8 = match u < block_count && v < block_count {
                 true -> rpo_rank[v] <= rpo_rank[u],
                 false -> false
             };
@@ -761,7 +761,7 @@ public machine build_dominator_tree(
         has_backedge: false,
         total_children: 0u32
     };
-    let sizes_ok: bool = block_count > 0u64 && block_count <= 64u64 && entry < block_count && edge_from.length == edge_to.length && block_count <= doms.length
+    let sizes_ok: bool8 = block_count > 0u64 && block_count <= 64u64 && entry < block_count && edge_from.length == edge_to.length && block_count <= doms.length
         && block_count <= idoms.length && block_count <= rpo_out.length && block_count <= rpo_rank_out.length && block_count + 1u64 <= child_offsets_out.length
         && block_count <= child_targets_out.length && block_count <= preorder_out.length;
     match sizes_ok {
@@ -799,7 +799,7 @@ public machine build_dominator_tree(
                                 false -> invalid,
                                 true -> {
                                     reverse_postorder_fill(@postorder[..], block_count, rpo_out, rpo_rank_out, 0u64);
-                                    let has_back: bool = detect_backedge_loop(edge_from, edge_to, block_count, @rpo_rank_out[..], 0u64);
+                                    let has_back: bool8 = detect_backedge_loop(edge_from, edge_to, block_count, @rpo_rank_out[..], 0u64);
                                     mutable child_counts: [u32; 64];
                                     mutable child_cursors: [u32; 64];
                                     let total_children: u32 = count_dom_children_loop(
@@ -869,9 +869,9 @@ machine fill_u32_slice_loop(
 }
 
 machine fill_bool_slice_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     count: u64,
-    val: bool,
+    val: bool8,
     idx: u64
 )
     requires idx <= count && count <= buf.length
@@ -889,7 +889,7 @@ machine validate_csr_offsets_loop(
     offsets: @[u32],
     block_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires block_count < 4294967295u64 && block_count + 1u64 <= offsets.length && idx <= block_count
     terminates by block_count - idx {
     transition idx < block_count {
@@ -906,7 +906,7 @@ machine validate_csr_targets_loop(
     targets: @[u32],
     block_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= targets.length
     terminates by targets.length - idx {
     transition idx < targets.length {
@@ -923,7 +923,7 @@ machine csr_graph_valid(
     block_count: u64,
     offsets: @[u32],
     targets: @[u32]
-) -> bool {
+) -> bool8 {
     match block_count >= 4294967295u64 || offsets.length != block_count + 1u64 {
         true -> false,
         false ->
@@ -938,7 +938,7 @@ machine dfs_csr_postorder_loop(
     block_count: u64,
     out_offsets: @[u32],
     out_targets: @[u32],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack: @mutable [u32],
     cursor: @mutable [u32],
     postorder: @mutable [u32],
@@ -1101,8 +1101,8 @@ machine chk_idom_sweep_loop(
     rpo_rank: @[u32],
     idoms: @mutable [u32],
     intersect_fuel: u64,
-    changed: bool
-) -> bool
+    changed: bool8
+) -> bool8
     requires block_count < 4294967295u64 && rpo_len <= rpo.length && rpo_idx <= rpo_len
     requires block_count + 1u64 <= in_offsets.length && block_count <= rpo_rank.length && block_count <= idoms.length
     terminates by rpo_len - rpo_idx {
@@ -1115,7 +1115,7 @@ machine chk_idom_sweep_loop(
                 true -> {
                     let start: u64 = in_offsets[b] as u64;
                     let end: u64 = in_offsets[b + 1u64] as u64;
-                    let next_changed: bool = match start <= end && end <= in_targets.length {
+                    let next_changed: bool8 = match start <= end && end <= in_targets.length {
                         false -> changed,
                         true -> {
                             let new_idom: u32 = fold_preds_idom_loop(
@@ -1161,7 +1161,7 @@ machine chk_idom_fixpoint_loop(
     transition rem_passes == 0u64 || rpo_len <= 1u64 {
         true -> {},
         false -> {
-            let changed: bool = chk_idom_sweep_loop(rpo, rpo_len, 1u64, block_count, in_offsets, in_targets, rpo_rank, idoms, intersect_fuel, false);
+            let changed: bool8 = chk_idom_sweep_loop(rpo, rpo_len, 1u64, block_count, in_offsets, in_targets, rpo_rank, idoms, intersect_fuel, false);
             match changed {
                 true -> chk_idom_fixpoint_loop(rpo, rpo_len, block_count, in_offsets, in_targets, rpo_rank, idoms, intersect_fuel, rem_passes - 1u64),
                 false -> {}
@@ -1177,7 +1177,7 @@ machine detect_backedge_csr_targets_loop(
     from_rank: u32,
     block_count: u64,
     rpo_rank: @[u32]
-) -> bool
+) -> bool8
     requires idx <= end && end <= out_targets.length && block_count <= rpo_rank.length
     terminates by end - idx {
     transition idx < end {
@@ -1200,7 +1200,7 @@ machine detect_backedge_csr_loop(
     out_offsets: @[u32],
     out_targets: @[u32],
     rpo_rank: @[u32]
-) -> bool
+) -> bool8
     requires block_count < 4294967295u64 && rpo_len <= rpo.length && rpo_idx <= rpo_len
     requires block_count + 1u64 <= out_offsets.length && block_count <= rpo_rank.length
     terminates by rpo_len - rpo_idx {
@@ -1208,7 +1208,7 @@ machine detect_backedge_csr_loop(
         false -> false,
         true -> {
             let from: u64 = rpo[rpo_idx] as u64;
-            let hit: bool = match from < block_count && from + 1u64 < out_offsets.length {
+            let hit: bool8 = match from < block_count && from + 1u64 < out_offsets.length {
                 false -> false,
                 true -> {
                     let start: u64 = out_offsets[from] as u64;
@@ -1274,7 +1274,7 @@ machine prefix_sum_offsets_unbounded_loop(
     child_offsets: @mutable [u32],
     idx: u64,
     running: u32
-) -> bool
+) -> bool8
     requires block_count < 4294967295u64 && block_count <= child_counts.length && block_count <= child_cursors.length
     requires block_count + 1u64 <= child_offsets.length && idx <= block_count
     terminates by block_count - idx {
@@ -1459,7 +1459,7 @@ public machine build_dominator_tree_csr_into(
     preorder_out: @mutable [PreorderEntry],
     tin_out: @mutable [u32],
     tout_out: @mutable [u32],
-    visited_scratch: @mutable [bool],
+    visited_scratch: @mutable [bool8],
     dfs_stack_scratch: @mutable [u32],
     cursor_scratch: @mutable [u32],
     aux_scratch: @mutable [u32]
@@ -1470,7 +1470,7 @@ public machine build_dominator_tree_csr_into(
         has_backedge: false,
         total_children: 0u32
     };
-    let sizes_ok: bool = block_count > 0u64 && block_count < 4294967295u64 && entry < block_count && incoming_offsets.length == block_count + 1u64
+    let sizes_ok: bool8 = block_count > 0u64 && block_count < 4294967295u64 && entry < block_count && incoming_offsets.length == block_count + 1u64
         && outgoing_offsets.length == block_count + 1u64 && block_count <= idoms_out.length && block_count <= rpo_out.length && block_count <= rpo_rank_out.length
         && block_count + 1u64 <= child_offsets_out.length && block_count <= child_targets_out.length && block_count <= preorder_out.length && block_count <= tin_out.length
         && block_count <= tout_out.length && block_count <= visited_scratch.length && block_count <= dfs_stack_scratch.length && block_count <= cursor_scratch.length
@@ -1517,7 +1517,7 @@ public machine build_dominator_tree_csr_into(
                                 post_len
                             );
                             idoms_out[entry] = NO_DOMINATOR_U32;
-                            let has_back: bool = detect_backedge_csr_loop(
+                            let has_back: bool8 = detect_backedge_csr_loop(
                                 @rpo_out[..],
                                 post_len,
                                 0u64,
@@ -1537,7 +1537,7 @@ public machine build_dominator_tree_csr_into(
                                 0u32
                             );
                             child_offsets_out[0u64] = 0u32;
-                            let prefix_ok: bool = prefix_sum_offsets_unbounded_loop(
+                            let prefix_ok: bool8 = prefix_sum_offsets_unbounded_loop(
                                 block_count,
                                 @cursor_scratch[..],
                                 aux_scratch,
@@ -1604,7 +1604,7 @@ public machine dominates_euler(
     tout: @[u32],
     dominator: u64,
     target: u64
-) -> bool {
+) -> bool8 {
     match dominator < tin.length && dominator < tout.length && target < tin.length && target < tout.length {
         false -> false,
         true -> {
@@ -1623,6 +1623,6 @@ public machine strictly_dominates_euler(
     tout: @[u32],
     dominator: u64,
     target: u64
-) -> bool {
+) -> bool8 {
     dominator != target && dominates_euler(tin, tout, dominator, target)
 }

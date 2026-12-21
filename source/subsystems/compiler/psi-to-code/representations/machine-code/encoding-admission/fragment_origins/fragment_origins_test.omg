@@ -13,7 +13,7 @@ public machine run_fragment_origins_test<const Test: FragmentOriginsTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

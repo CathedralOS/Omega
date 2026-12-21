@@ -17,13 +17,13 @@ public machine sai_activation_claim_footprint(
 // 2. storage_origin_input.omg
 public machine sai_memory_role_needs_resolution(
     role: u8
-) -> bool {
+) -> bool8 {
     |soi|::memory_role_needs_resolution(role)
 }
 
 public machine sai_shape_contains_borrowed_storage(
     shape_kind: u8
-) -> bool {
+) -> bool8 {
     |soi|::shape_contains_borrowed_storage(shape_kind)
 }
 
@@ -32,9 +32,9 @@ public machine sai_validate_origin_inventory_csr_bfs(
     dependencies: @[|soi|::OriginDependency],
     rev_offsets: @mutable [u64],
     rev_parents: @mutable [u64],
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     worklist: @mutable [u64]
-) -> bool
+) -> bool8
     requires nodes.length <= |soi|::MAX_ORIGIN_NODES
     requires rev_offsets.length >= nodes.length + 1u64
     requires rev_parents.length >= dependencies.length
@@ -48,7 +48,7 @@ public machine sai_resolve_scalar_storage_origins_csr_dfs(
     dependencies: @[|soi|::OriginDependency],
     fwd_offsets: @mutable [u64],
     fwd_children: @mutable [u64],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     worklist: @mutable [u64]
 ) -> |soi|::ScalarOriginResolution
     requires nodes.length <= |soi|::MAX_ORIGIN_NODES

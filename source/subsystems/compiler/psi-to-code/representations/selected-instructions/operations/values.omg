@@ -20,7 +20,7 @@ public data VirtualRegisterOrigin [copy] {
 }
 
 public data OptionalU32 [copy] {
-    present: bool;
+    present: bool8;
     value: u32;
 }
 
@@ -50,7 +50,7 @@ public machine origin_block(
 
 public machine origin_is_entry_defined(
     o: VirtualRegisterOrigin
-) -> bool {
+) -> bool8 {
     o.tag == ORIGIN_ACTIVATION_OWNER || o.tag == ORIGIN_STRUCTURAL_PARAMETER || o.tag == ORIGIN_ENTRY_PARAMETER
 }
 

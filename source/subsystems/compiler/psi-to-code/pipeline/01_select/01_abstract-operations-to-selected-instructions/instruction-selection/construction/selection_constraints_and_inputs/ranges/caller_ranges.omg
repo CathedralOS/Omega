@@ -28,7 +28,7 @@ public data CallerRange [copy] {
 }
 
 public data OptCallerRange [copy] {
-    has: bool;
+    has: bool8;
     range: CallerRange;
 }
 
@@ -38,7 +38,7 @@ public data CallSite [copy] {
 }
 
 public data JoinSiteInput [copy] {
-    has: bool;
+    has: bool8;
     site: CallSite;
     range: CallerRange;
 }
@@ -46,12 +46,12 @@ public data JoinSiteInput [copy] {
 public data ReachedInvocationRow [copy] {
     caller_machine: u64;
     operation_id: u64;
-    targets_resolved: bool;
-    target_is_declaration: bool;
+    targets_resolved: bool8;
+    target_is_declaration: bool8;
     target_machine: u64;
     selected_machine_count: u64;
     selected_machine_0: u64;
-    invocation_target_is_machine: bool;
+    invocation_target_is_machine: bool8;
     invocation_target_machine: u64;
     scalar_args_start: u64;
     scalar_args_len: u64;
@@ -60,22 +60,22 @@ public data ReachedInvocationRow [copy] {
 public data SelectedCallContractRow [copy] {
     caller_machine: u64;
     instruction_id: u64;
-    owner_is_operation: bool;
+    owner_is_operation: bool8;
     operation_id: u64;
-    call_target_is_machine: bool;
+    call_target_is_machine: bool8;
     call_target_machine: u64;
-    call_origin_is_authored: bool;
+    call_origin_is_authored: bool8;
     inline_path_len: u64;
     args_start: u64;
     args_len: u64;
 }
 
 public data LegalizedScalarArgRow [copy] {
-    is_scalar: bool;
+    is_scalar: bool8;
     source_value: u64;
     source_scalar_type: u64;
     location_count: u64;
-    is_register_location: bool;
+    is_register_location: bool8;
     value_byte_offset: u64;
     location_byte_size: u64;
     shape_byte_size: u64;
@@ -91,7 +91,7 @@ public data SelectedOperandRow [copy] {
     access: u8;
     vreg_id: u64;
     class_id: u64;
-    has_fixed_view: bool;
+    has_fixed_view: bool8;
     fixed_view: u64;
 }
 
@@ -111,20 +111,20 @@ public data VirtualRegisterRow [copy] {
     source_value: u64;
     scalar_type: u64;
     class_id: u64;
-    has_entry_fixed_view: bool;
+    has_entry_fixed_view: bool8;
     entry_fixed_view: u64;
 }
 
 public data RegisterRangeEntry [copy] {
     machine_id: u64;
     vreg_id: u64;
-    has_range: bool;
+    has_range: bool8;
     range: CallerRange;
 }
 
 public data CalleeContractRow [copy] {
     machine_id: u64;
-    requires_entry_integer_normalization: bool;
+    requires_entry_integer_normalization: bool8;
 }
 
 public data RangeUpdate [copy] {
@@ -133,7 +133,7 @@ public data RangeUpdate [copy] {
 }
 
 public data RefineResult [copy] {
-    ok: bool;
+    ok: bool8;
     updates_applied: u64;
 }
 
@@ -166,7 +166,7 @@ public machine s128_from_i64(
 public machine s128_eq(
     a: Signed128,
     b: Signed128
-) -> bool
+) -> bool8
     reaches none {
     a.hi == b.hi && a.lo == b.lo
 }
@@ -174,7 +174,7 @@ public machine s128_eq(
 public machine s128_lt(
     a: Signed128,
     b: Signed128
-) -> bool
+) -> bool8
     reaches none {
     a.hi < b.hi || (a.hi == b.hi && a.lo < b.lo)
 }
@@ -182,7 +182,7 @@ public machine s128_lt(
 public machine s128_le(
     a: Signed128,
     b: Signed128
-) -> bool
+) -> bool8
     reaches none {
     s128_lt(a, b) || s128_eq(a, b)
 }
@@ -235,7 +235,7 @@ public machine caller_range_new(
 public machine caller_range_eq(
     a: CallerRange,
     b: CallerRange
-) -> bool
+) -> bool8
     reaches none {
     s128_eq(a.min_v, b.min_v) && s128_eq(a.max_v, b.max_v)
 }
@@ -266,7 +266,7 @@ public machine caller_range_intersect(
 machine site_gt(
     a: CallSite,
     b: CallSite
-) -> bool
+) -> bool8
     reaches none {
     a.machine_id > b.machine_id || (a.machine_id == b.machine_id && a.operation_id > b.operation_id)
 }
@@ -274,7 +274,7 @@ machine site_gt(
 machine site_input_lt(
     a: JoinSiteInput,
     b: JoinSiteInput
-) -> bool
+) -> bool8
     reaches none {
     match a.has != b.has {
         true -> !a.has,
@@ -330,7 +330,7 @@ public machine join_caller_inputs(
 machine all_targets_resolved(
     reached: @[ReachedInvocationRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= reached.length
     terminates by reached.length - idx
     reaches none {
@@ -350,7 +350,7 @@ machine callee_requires_normalization(
     contracts: @[CalleeContractRow],
     machine_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= contracts.length
     terminates by contracts.length - idx
     reaches none {
@@ -387,7 +387,7 @@ machine count_expected_sites(
 }
 
 data OptIndex [copy] {
-    found: bool;
+    found: bool8;
     idx: u64;
 }
 
@@ -396,7 +396,7 @@ machine find_unique_call_contract(
     caller_machine: u64,
     instruction_id: u64,
     idx: u64,
-    found: bool,
+    found: bool8,
     found_idx: u64
 ) -> OptIndex
     requires idx <= contracts.length
@@ -446,7 +446,7 @@ machine args_match_reached_scalars(
     reached_start: u64,
     len: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires call_start <= call_args.length && len <= call_args.length - call_start
     requires reached_start <= reached_scalars.length && len <= reached_scalars.length - reached_start
     requires offset <= len
@@ -485,7 +485,7 @@ machine lookup_fixed_view(
 
 machine access_reads(
     access: u8
-) -> bool
+) -> bool8
     reaches none {
     access == OP_ACCESS_USE || access == OP_ACCESS_USE_DEF
 }
@@ -496,7 +496,7 @@ machine find_unique_reading_view_operand(
     len: u64,
     view: u64,
     offset: u64,
-    found: bool,
+    found: bool8,
     found_idx: u64
 ) -> OptIndex
     requires start <= operands.length && len <= operands.length - start && offset <= len
@@ -565,7 +565,7 @@ machine lookup_register_range(
 
 machine origin_has_source_value(
     origin_kind: u8
-) -> bool
+) -> bool8
     reaches none {
     origin_kind == VREG_ORIGIN_ENTRY_PARAM || origin_kind == VREG_ORIGIN_INST_RESULT || origin_kind == VREG_ORIGIN_BLOCK_PARAM
 }
@@ -603,7 +603,7 @@ machine evaluate_direct_call_for_formal(
                         false -> {
                             let rrow: ReachedInvocationRow = reached[reached_hit.idx];
                             let callee: u64 = call_inst.callee_machine;
-                            let site_matches: bool = rrow.target_is_declaration && rrow.target_machine == callee && rrow.selected_machine_count == 1u64
+                            let site_matches: bool8 = rrow.target_is_declaration && rrow.target_machine == callee && rrow.selected_machine_count == 1u64
                                 && rrow.selected_machine_0 == callee && rrow.invocation_target_is_machine && rrow.invocation_target_machine == callee
                                 && contract.call_target_is_machine && contract.call_target_machine == callee && contract.call_origin_is_authored
                                 && contract.inline_path_len == 0u64;
@@ -627,7 +627,7 @@ machine evaluate_direct_call_for_formal(
                                                 false -> {
                                                     let arg: LegalizedScalarArgRow = call_args[contract.args_start + slot];
                                                     let view_hit: OptIndex = lookup_fixed_view(reg_env, arg.register_id, 0u64);
-                                                    let placement_ok: bool = arg.is_scalar && arg.location_count == 1u64 && arg.is_register_location
+                                                    let placement_ok: bool8 = arg.is_scalar && arg.location_count == 1u64 && arg.is_register_location
                                                         && arg.value_byte_offset == 0u64 && arg.location_byte_size == arg.shape_byte_size && view_hit.found
                                                         && view_hit.idx == formal.entry_fixed_view;
                                                     match placement_ok && call_inst.operands_start <= operands.length && call_inst.operands_len <= operands.length - call_inst.operands_start {
@@ -654,7 +654,7 @@ machine evaluate_direct_call_for_formal(
                                                                                 true -> no_input,
                                                                                 false -> {
                                                                                     let caller_vr: VirtualRegisterRow = vregs[vr_hit.idx];
-                                                                                    let vr_ok: bool = origin_has_source_value(caller_vr.origin_kind)
+                                                                                    let vr_ok: bool8 = origin_has_source_value(caller_vr.origin_kind)
                                                                                         && caller_vr.source_value == arg.source_value && arg.source_scalar_type == formal.scalar_type
                                                                                         && caller_vr.scalar_type == formal.scalar_type && caller_vr.class_id == formal.class_id;
                                                                                     match !vr_ok {
@@ -798,7 +798,7 @@ machine sort_site_inputs(
 // =========================================================================
 
 data CollectSitesResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -884,7 +884,7 @@ machine collect_sites_for_formal(
 }
 
 data PlanUpdatesResult [copy] {
-    ok: bool;
+    ok: bool8;
     update_count: u64;
 }
 

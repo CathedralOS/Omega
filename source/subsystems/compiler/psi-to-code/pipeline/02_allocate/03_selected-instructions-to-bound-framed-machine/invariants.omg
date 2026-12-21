@@ -19,7 +19,7 @@ public data HomeAssignmentRow [copy] {
 
 public data LiveRangeRow [copy] {
     vreg: u32;
-    is_live: bool;
+    is_live: bool8;
 }
 
 public data InterferenceEdge [copy] {
@@ -28,7 +28,7 @@ public data InterferenceEdge [copy] {
 }
 
 public data AssignedSlot [copy] {
-    assigned: bool;
+    assigned: bool8;
     view_id: u32;
 }
 
@@ -38,7 +38,7 @@ public data SpillSlotAssignment [copy] {
 }
 
 public data SpillSlotCell [copy] {
-    assigned: bool;
+    assigned: bool8;
     slot_id: u64;
 }
 
@@ -368,12 +368,12 @@ public machine verify_frame_layout_disjointness(
         slots: @[FrameSlotInterval],
         sort_buf: @mutable [FrameSlotInterval],
         slot_index: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_start: u64,
         prev_end: u64,
         prev_slot: u64,
-        sorted: bool,
-        has_overlap: bool,
+        sorted: bool8,
+        has_overlap: bool8,
         ov_first: u64,
         ov_second: u64
     ) -> InvariantResult
@@ -431,7 +431,7 @@ public machine verify_frame_layout_disjointness(
                                                     ov_second
                                                 ),
                                             _ -> {
-                                                let out_of_order: bool = slot.offset < prev_start || (slot.offset == prev_start && end < prev_end);
+                                                let out_of_order: bool8 = slot.offset < prev_start || (slot.offset == prev_start && end < prev_end);
                                                 transition out_of_order {
                                                     true ->
                                                         scan_bounds_and_sorted(
@@ -569,7 +569,7 @@ public machine verify_frame_layout_disjointness(
     machine interval_lt(
         left_slot: FrameSlotInterval,
         right_slot: FrameSlotInterval
-    ) -> bool {
+    ) -> bool8 {
         let left_end: u64 = saturating_end(left_slot.offset, left_slot.size);
         let right_end: u64 = saturating_end(right_slot.offset, right_slot.size);
         left_slot.offset < right_slot.offset || (left_slot.offset == right_slot.offset && left_end < right_end)

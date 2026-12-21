@@ -32,7 +32,7 @@ public machine aarch64_import_thunk_footprint_state(
 
 public machine decode_aarch64_import_thunk(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     transition bytes.length != AARCH64_IMPORT_THUNK_BYTE_COUNT {
         true -> false,
         _ -> {

@@ -165,7 +165,7 @@ public data HostCohortResult [copy] {
 
 public machine is_committed_policy_mechanism(
     family: u64
-) -> bool {
+) -> bool8 {
     family >= INTRINSIC_STATIC_INTERRUPT_INSTALL && family <= INTRINSIC_FLOAT_BINARY_OR_NEG && family != 5 && family != INTRINSIC_BUILTIN_SOURCE_SPECIAL_FORM
 }
 
@@ -304,7 +304,7 @@ machine is_sorted_by_key(
     rows: @[PolicyRow],
     n: u64,
     i: u64
-) -> bool
+) -> bool8
     requires n <= rows.length && i <= n
     terminates by n - i {
     transition n > 0 && i < n - 1 {
@@ -411,7 +411,7 @@ machine has_duplicate_key(
     rows: @[PolicyRow],
     n: u64,
     i: u64
-) -> bool
+) -> bool8
     requires n <= rows.length && i <= n
     terminates by n - i {
     transition n > 0 && i < n - 1 {
@@ -661,7 +661,7 @@ public machine classify_mechanism(
 }
 
 data MergeReviewedResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -825,7 +825,7 @@ public data ReviewedOrderEntry [copy] {
 machine rev_order_gt(
     a: ReviewedOrderEntry,
     b: ReviewedOrderEntry
-) -> bool {
+) -> bool8 {
     a.canonical_key > b.canonical_key || (a.canonical_key == b.canonical_key && a.source_index > b.source_index)
 }
 
@@ -833,7 +833,7 @@ machine rev_order_is_sorted(
     arr: @[ReviewedOrderEntry],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= arr.length
     terminates by n - i {
     transition i < n {
@@ -1307,7 +1307,7 @@ public machine permitted_filesystem_facets(
 
 public machine settled_time_host_cohort(
     op_tag: u64
-) -> bool {
+) -> bool8 {
     op_tag >= TIME_OP_MONOTONIC_TICKS && op_tag <= TIME_OP_SLEEP
 }
 
@@ -1316,7 +1316,7 @@ public machine is_reviewed_darwin_clock_import(
     schema_trait_id: u64,
     owner_trait_id: u64,
     method_tag: u64
-) -> bool {
+) -> bool8 {
     match schema_trait_id != DARWIN_CLOCK_TRAIT_ID || owner_trait_id != DARWIN_CLOCK_TRAIT_ID {
         true -> false,
         _ ->

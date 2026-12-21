@@ -25,31 +25,31 @@ public const BRANCH_CLONE_BOTH: u8 = 3u8;
 
 public data CleanupActionRequest [copy] {
     action_kind: u8;
-    has_owned_root_type: bool;
-    is_retired_reference_root: bool;
-    has_disposable_view_carrier: bool;
-    disposable_view_is_affine: bool;
-    is_retirable_reference_arrival: bool;
-    is_live_view_or_block_view: bool;
-    has_live_reference_entry: bool;
-    subtree_matches_expected: bool;
+    has_owned_root_type: bool8;
+    is_retired_reference_root: bool8;
+    has_disposable_view_carrier: bool8;
+    disposable_view_is_affine: bool8;
+    is_retirable_reference_arrival: bool8;
+    is_live_view_or_block_view: bool8;
+    has_live_reference_entry: bool8;
+    subtree_matches_expected: bool8;
 }
 
 public data DescriptorReturnArrivalRequest [copy] {
-    is_entry_or_block_view: bool;
+    is_entry_or_block_view: bool8;
     parameter_access: u8;
     parameter_multiplicity: u8;
     result_multiplicity: u8;
-    projected_qualifications_valid: bool;
-    source_type_matches: bool;
-    has_returned_claims: bool;
-    has_trivial_affine_locals: bool;
-    result_has_two_word_abi: bool;
+    projected_qualifications_valid: bool8;
+    source_type_matches: bool8;
+    has_returned_claims: bool8;
+    has_trivial_affine_locals: bool8;
+    result_has_two_word_abi: bool8;
 }
 
 public machine validate_plain_home_cleanup_action(
     request: CleanupActionRequest
-) -> bool {
+) -> bool8 {
     match request.action_kind == CLEANUP_RETIRE_HOME {
         true ->
             request.has_owned_root_type || request.is_retired_reference_root || request.has_disposable_view_carrier || request.is_retirable_reference_arrival,
@@ -71,12 +71,12 @@ public machine validate_plain_home_cleanup_action(
 
 public machine validate_descriptor_return_arrival(
     request: DescriptorReturnArrivalRequest
-) -> bool {
-    let access_admitted: bool = request.parameter_access == |cfc|::ACCESS_OWNED || request.parameter_access == |cfc|::ACCESS_SHARED_BORROW || request.parameter_access == |cfc|::ACCESS_MUTABLE_BORROW;
-    let affine_not_shared: bool = request.result_multiplicity != |cfc|::MULT_AFFINE || request.parameter_access != |cfc|::ACCESS_SHARED_BORROW;
-    let multiplicity_compatible: bool = request.parameter_multiplicity == request.result_multiplicity || (request.result_multiplicity == |cfc|::MULT_AFFINE
+) -> bool8 {
+    let access_admitted: bool8 = request.parameter_access == |cfc|::ACCESS_OWNED || request.parameter_access == |cfc|::ACCESS_SHARED_BORROW || request.parameter_access == |cfc|::ACCESS_MUTABLE_BORROW;
+    let affine_not_shared: bool8 = request.result_multiplicity != |cfc|::MULT_AFFINE || request.parameter_access != |cfc|::ACCESS_SHARED_BORROW;
+    let multiplicity_compatible: bool8 = request.parameter_multiplicity == request.result_multiplicity || (request.result_multiplicity == |cfc|::MULT_AFFINE
         && request.parameter_access == |cfc|::ACCESS_MUTABLE_BORROW && request.parameter_multiplicity == |cfc|::MULT_UNRESTRICTED);
-    let result_nonlinear: bool = request.result_multiplicity == |cfc|::MULT_AFFINE || request.result_multiplicity == |cfc|::MULT_UNRESTRICTED;
+    let result_nonlinear: bool8 = request.result_multiplicity == |cfc|::MULT_AFFINE || request.result_multiplicity == |cfc|::MULT_UNRESTRICTED;
     request.is_entry_or_block_view && access_admitted && affine_not_shared && multiplicity_compatible && request.projected_qualifications_valid
         && request.source_type_matches && result_nonlinear && !request.has_returned_claims && !request.has_trivial_affine_locals && request.result_has_two_word_abi
 }
@@ -85,7 +85,7 @@ machine path_prefix_matches_loop(
     shorter_path: @[u64],
     longer_path: @[u64],
     segment_index: u64
-) -> bool
+) -> bool8
     requires shorter_path.length <= longer_path.length
     requires segment_index <= shorter_path.length
     terminates by shorter_path.length - segment_index {
@@ -104,7 +104,7 @@ public machine jump_residual_overlaps_binding(
     discard_place: u64,
     binding_path: @[u64],
     discard_path: @[u64]
-) -> bool {
+) -> bool8 {
     match binding_place != discard_place {
         true -> false,
         false -> {
@@ -117,10 +117,10 @@ public machine jump_residual_overlaps_binding(
 }
 
 public machine select_conditional_boolean_source(
-    matches_bool_parameter: bool,
-    matches_immediate_boolean: bool,
-    matches_bool_scalar_home: bool,
-    matches_bool_block_parameter: bool
+    matches_bool_parameter: bool8,
+    matches_immediate_boolean: bool8,
+    matches_bool_scalar_home: bool8,
+    matches_bool_block_parameter: bool8
 ) -> u8 {
     match matches_bool_parameter {
         true -> BOOL_SRC_PARAMETER,
@@ -141,13 +141,13 @@ public machine select_conditional_boolean_source(
 }
 
 public machine conditional_branch_clone_plan(
-    true_has_structural_bindings: bool,
-    true_has_cleanup_actions: bool,
-    false_has_structural_bindings: bool,
-    false_has_cleanup_actions: bool
+    true_has_structural_bindings: bool8,
+    true_has_cleanup_actions: bool8,
+    false_has_structural_bindings: bool8,
+    false_has_cleanup_actions: bool8
 ) -> u8 {
-    let clone_true: bool = true_has_structural_bindings || true_has_cleanup_actions;
-    let clone_false: bool = false_has_structural_bindings || false_has_cleanup_actions;
+    let clone_true: bool8 = true_has_structural_bindings || true_has_cleanup_actions;
+    let clone_false: bool8 = false_has_structural_bindings || false_has_cleanup_actions;
     match clone_true {
         true ->
             match clone_false {

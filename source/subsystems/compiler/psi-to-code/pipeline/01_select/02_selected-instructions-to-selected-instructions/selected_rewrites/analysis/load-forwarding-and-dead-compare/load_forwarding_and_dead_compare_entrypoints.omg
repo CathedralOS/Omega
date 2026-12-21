@@ -15,17 +15,17 @@ public machine load_forwarding_compare_operand_arity(
 public machine load_forwarding_index_entry_less(
     a: |fi|::InstAccessEntry,
     b: |fi|::InstAccessEntry
-) -> bool {
+) -> bool8 {
     |fi|::entry_less(a, b)
 }
 
 public machine load_forwarding_extent_intersects(
     byte_offset: u32,
     byte_count: u32,
-    dynamic_reach: bool,
+    dynamic_reach: bool8,
     acc_offset: u32,
     acc_count: u32
-) -> bool {
+) -> bool8 {
     |lfa|::extent_intersects(byte_offset, byte_count, dynamic_reach, acc_offset, acc_count)
 }
 
@@ -36,9 +36,9 @@ public machine load_forwarding_audit_dead_unit_with_scratch(
     inst_count: u64,
     start_block: u64,
     start_pos: u64,
-    visited_head: @mutable [bool],
+    visited_head: @mutable [bool8],
     queue: @mutable [u64]
-) -> bool
+) -> bool8
     requires block_count <=
     blocks.length && inst_count <= insts.length {
     |dc|::audit_dead_unit_with_scratch(blocks, block_count, insts, inst_count, start_block, start_pos, visited_head, queue)
@@ -93,7 +93,7 @@ public machine load_forwarding_admit_load_forwarding_slice(
     constraint_rows: @[|lfa|::LfConstraintRow],
     constraint_ops: @[|lfa|::LfConstraintOp],
     copy_key: u32,
-    has_store64_key: bool,
+    has_store64_key: bool8,
     store64_key: u32,
     sorted_rows: @[|fi|::InstAccessEntry],
     row_count: u64,
@@ -101,13 +101,13 @@ public machine load_forwarding_admit_load_forwarding_slice(
     carrier_count: u64,
     pred_offsets: @[u64],
     csr_preds: @[u64],
-    visited: @mutable [bool],
-    resolved_has: @mutable [bool],
+    visited: @mutable [bool8],
+    resolved_has: @mutable [bool8],
     resolved_val: @mutable [u32],
-    merged_has: @mutable [bool],
+    merged_has: @mutable [bool8],
     merged_val: @mutable [u32],
-    open_arr: @mutable [bool],
-    conflicted: @mutable [bool],
+    open_arr: @mutable [bool8],
+    conflicted: @mutable [bool8],
     walked: @mutable [u64],
     deferred: @mutable [u64],
     between: @mutable [|lfa|::BetweenRange],
@@ -117,7 +117,7 @@ public machine load_forwarding_admit_load_forwarding_slice(
     def_pred_offsets: @mutable [u64],
     def_pred_blocks: @mutable [u64],
     def_idx_scratch: @mutable [u64],
-    seen_scratch: @mutable [bool],
+    seen_scratch: @mutable [bool8],
     stack_scratch: @mutable [u64],
     walk_budget: u64
 ) -> |lfa|::AdmissionResult {

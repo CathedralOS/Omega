@@ -29,10 +29,10 @@ public const ATOMIC_ADAPT_EXTEND_I32_U: u64 = 2u64;
 public const ATOMIC_ADAPT_TRUNC_U64_TO_I32: u64 = 3u64;
 
 public data FunctionSignatureSummary [copy] {
-    ok: bool;
+    ok: bool8;
     wasm_param_count: u64;
     wasm_result_count: u64;
-    has_sret: bool;
+    has_sret: bool8;
     sret_size_bytes: u64;
 }
 
@@ -43,7 +43,7 @@ public data IndirectTableRegistry [copy] {
 }
 
 public data CoroutineArgResultLayout [copy] {
-    ok: bool;
+    ok: bool8;
     result_offset_bytes: u64;
     result_size_bytes: u64;
     reply_offset_bytes: u64;
@@ -52,8 +52,8 @@ public data CoroutineArgResultLayout [copy] {
 public data AtomicScalarGeometry [copy] {
     byte_size: u8;
     align_log2: u32;
-    is_64_bit: bool;
-    is_signed: bool;
+    is_64_bit: bool8;
+    is_signed: bool8;
 }
 
 public data WorkerDepNode [copy] {
@@ -63,13 +63,13 @@ public data WorkerDepNode [copy] {
 }
 
 public data WorkerTopoOrder [copy] {
-    ok: bool;
+    ok: bool8;
     ordered_ids: [u64; 16];
     ordered_count: u64;
 }
 
 public data WorkerVisitFrame [copy] {
-    is_finish: bool;
+    is_finish: bool8;
     node_index: u64;
 }
 
@@ -80,7 +80,7 @@ public data WorkerDepCsrRow [copy] {
 }
 
 public data WorkerTopoOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     ordered_count: u64;
 }
 
@@ -101,7 +101,7 @@ public machine plan_function_meta_signature(
     scalar_param_count: u64,
     structural_param_count: u64,
     result_kind: u64,
-    structural_result_uninhabited: bool,
+    structural_result_uninhabited: bool8,
     structural_result_size: u64,
     pointer_size: u64
 ) -> FunctionSignatureSummary
@@ -321,7 +321,7 @@ public machine plan_coroutine_arg_result_layout(
 public machine compute_atomic_scalar_geometry(
     scalar_kind: u64,
     int_bit_width: u64,
-    int_is_signed: bool
+    int_is_signed: bool8
 ) -> AtomicScalarGeometry
     reaches none {
     let invalid: AtomicScalarGeometry = AtomicScalarGeometry {
@@ -391,10 +391,10 @@ public machine compute_atomic_scalar_geometry(
 }
 
 public machine decide_atomic_result_adapt(
-    is_64_bit: bool,
-    is_signed: bool,
-    target_is_i64: bool,
-    target_is_i32: bool
+    is_64_bit: bool8,
+    is_signed: bool8,
+    target_is_i64: bool8,
+    target_is_i32: bool8
 ) -> u64
     reaches none {
     match !is_64_bit && target_is_i64 {
@@ -412,7 +412,7 @@ public machine decide_atomic_result_adapt(
 }
 
 data WorkerDepScan [copy] {
-    ok: bool;
+    ok: bool8;
     total_deps: u64;
 }
 
@@ -442,7 +442,7 @@ public machine toposort_worker_machines_csr(
                         false -> {
                             mutable stack_count: u64 = 0u64;
                             mutable ordered_count: u64 = 0u64;
-                            mutable ok: bool = true;
+                            mutable ok: bool8 = true;
                             init_states(state_buf, 0u64, total);
                             push_all_roots(total, total, stack_buf, @mutable stack_count, @mutable ok);
                             let step_budget: u64 = total + total + scan.total_deps;
@@ -511,7 +511,7 @@ public machine toposort_worker_machines_csr(
         frame: WorkerVisitFrame,
         stack_buf: @mutable [WorkerVisitFrame],
         count_ref: @mutable u64,
-        ok_ref: @mutable bool
+        ok_ref: @mutable bool8
     )
         reaches none {
         let current: u64 = $count_ref;
@@ -531,7 +531,7 @@ public machine toposort_worker_machines_csr(
         remaining: u64,
         stack_buf: @mutable [WorkerVisitFrame],
         count_ref: @mutable u64,
-        ok_ref: @mutable bool
+        ok_ref: @mutable bool8
     )
         reaches none
         requires remaining <= total_count
@@ -573,7 +573,7 @@ public machine toposort_worker_machines_csr(
         remaining: u64,
         stack_buf: @mutable [WorkerVisitFrame],
         count_ref: @mutable u64,
-        ok_ref: @mutable bool
+        ok_ref: @mutable bool8
     )
         reaches none
         requires count <= rows.length && count <= state_buf.length
@@ -613,7 +613,7 @@ public machine toposort_worker_machines_csr(
         stack_count_ref: @mutable u64,
         out_ordered_ids: @mutable [u64],
         ordered_count_ref: @mutable u64,
-        ok_ref: @mutable bool,
+        ok_ref: @mutable bool8,
         remaining_steps: u64
     )
         reaches none
@@ -765,7 +765,7 @@ public machine toposort_worker_machines(
     machine validate_worker_deps(
         rows: @[WorkerDepNode],
         cursor: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires cursor <= rows.length
         terminates by rows.length - cursor {

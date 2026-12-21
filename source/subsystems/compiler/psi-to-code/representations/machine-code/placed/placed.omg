@@ -23,7 +23,7 @@ public const CHECK_BRANCHES_ERR_PADDING_MISMATCH: u8 = 7u8;
 public data PlacedBodyEvidenceSummary [copy] {
     bindings_digest: [u8; 32];
     code_digest: [u8; 32];
-    has_installed_branch_checks: bool;
+    has_installed_branch_checks: bool8;
     branches_start: u64;
     branches_len: u64;
 }
@@ -33,7 +33,7 @@ public data PlacedFunctionTextSummary [copy] {
     encoding_subject_digest: [u8; 32];
     body: PlacedBodyEvidenceSummary;
     text_section_digest: [u8; 32];
-    has_native_layouts: bool;
+    has_native_layouts: bool8;
     native_layout_count: u64;
     fixed_activation_count: u64;
     selection_identity: [u8; 32];
@@ -54,13 +54,13 @@ public data BranchCheckOutcome [copy] {
 
 public machine placed_body_has_branch_checks(
     evidence: PlacedBodyEvidenceSummary
-) -> bool {
+) -> bool8 {
     evidence.has_installed_branch_checks
 }
 
 machine installed_entries_strictly_sorted(
     entries: @[|br|::InstalledFunctionBranches]
-) -> bool {
+) -> bool8 {
     match entries.length <= 1u64 {
         true -> true,
         _ -> scan(entries, 1u64)
@@ -69,7 +69,7 @@ machine installed_entries_strictly_sorted(
     machine scan(
         xs: @[|br|::InstalledFunctionBranches],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= xs.length
         terminates by xs.length - idx {
         transition idx < xs.length {

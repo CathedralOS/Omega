@@ -174,7 +174,7 @@ public data IntInst [copy] {
 public data IntVreg [copy] {
     id: u64;
     value_id: u64;
-    signed: bool;
+    signed: bool8;
     bits: u64;
 }
 
@@ -201,7 +201,7 @@ public data IntKeys [copy] {
     sat_mul_clamped: u32;
     sat_div_signed: u32;
     trapping_key: u32;
-    has_trapping_key: bool;
+    has_trapping_key: bool8;
 }
 
 public data IntBuilderState [copy] {
@@ -226,7 +226,7 @@ public data ValueSlotIndex [copy] {
 }
 
 public data ValueSlotLookup [copy] {
-    found: bool;
+    found: bool8;
     slot: u64;
 }
 
@@ -396,7 +396,7 @@ public machine lookup_value_slot(
 
 public machine int_status_is_ok(
     s: IntStatus
-) -> bool {
+) -> bool8 {
     match s {
         IntStatus::Ok -> true,
         IntStatus::ErrUnsupportedShape -> false,
@@ -409,7 +409,7 @@ machine alloc_vreg(
     st: @mutable IntBuilderState,
     vregs: @mutable [IntVreg],
     value_id: u64,
-    signed: bool,
+    signed: bool8,
     bits: u64
 ) -> IntVregRes {
     let cur: u64 = st.vreg_len;
@@ -466,7 +466,7 @@ machine emit_mat_const(
     insts: @mutable [IntInst],
     vregs: @mutable [IntVreg],
     value_id: u64,
-    signed: bool,
+    signed: bool8,
     bits: u64,
     imm: u64
 ) -> IntVregRes {
@@ -504,7 +504,7 @@ machine emit_copy_vreg(
     vregs: @mutable [IntVreg],
     src_vreg: u64,
     value_id: u64,
-    signed: bool,
+    signed: bool8,
     bits: u64
 ) -> IntVregRes {
     let out: IntVregRes = alloc_vreg(st, vregs, value_id, signed, bits);
@@ -637,7 +637,7 @@ public machine emit_clamp_saturating_word(
     insts: @mutable [IntInst],
     vregs: @mutable [IntVreg],
     raw_vreg: u64,
-    signed: bool,
+    signed: bool8,
     bits: u64,
     value_id: u64
 ) -> IntVregRes
@@ -757,12 +757,12 @@ public machine emit_wrapping_shift_count(
     insts: @mutable [IntInst],
     vregs: @mutable [IntVreg],
     count_vreg: u64,
-    count_signed: bool,
+    count_signed: bool8,
     value_bits: u64,
     value_id: u64
 ) -> IntVregRes
     requires value_bits >= 1u64 && value_bits <= 63u64 {
-    let is_pow2: bool = (value_bits & (value_bits - 1u64)) == 0u64;
+    let is_pow2: bool8 = (value_bits & (value_bits - 1u64)) == 0u64;
     match is_pow2 {
         true -> {
             let mask: u64 = value_bits - 1u64;
@@ -905,7 +905,7 @@ public machine emit_wrapping_shift_count(
 // =========================================================================
 
 public machine sat_carrier_from_integer(
-    signed: bool,
+    signed: bool8,
     bits: u64
 ) -> SatCarrier {
     match signed {
@@ -955,7 +955,7 @@ public machine sat_carrier_bits(
 
 public machine sat_carrier_is_signed(
     c: SatCarrier
-) -> bool {
+) -> bool8 {
     match c {
         SatCarrier::I8 -> true,
         SatCarrier::I16 -> true,
@@ -971,14 +971,14 @@ public machine sat_carrier_is_signed(
 public machine sat_carrier_eq(
     a: SatCarrier,
     b: SatCarrier
-) -> bool {
+) -> bool8 {
     sat_carrier_is_signed(a) == sat_carrier_is_signed(b) && sat_carrier_bits(a) == sat_carrier_bits(b)
 }
 
 public machine carries_trapping(
     scalar: |aps|::ScalarTypeDesc,
     carrier: SatCarrier
-) -> bool {
+) -> bool8 {
     match |aps|::is_word_integer(scalar) {
         false -> false,
         true -> sat_carrier_eq(sat_carrier_from_integer(scalar.signed, scalar.bits), carrier)
@@ -986,11 +986,11 @@ public machine carries_trapping(
 }
 
 public machine classify_wrapping_division(
-    divides: bool,
-    signed: bool,
+    divides: bool8,
+    signed: bool8,
     bits: u64
 ) -> WrapDivKind {
-    let u64_carrier: bool = !signed && bits == 64u64;
+    let u64_carrier: bool8 = !signed && bits == 64u64;
     match divides {
         true ->
             match u64_carrier {
@@ -1011,7 +1011,7 @@ public machine classify_wrapping_division(
 
 public machine bitwise_logical_immediate_supported_x86(
     mask: u64
-) -> bool {
+) -> bool8 {
     // True iff `mask` is a sign-extended i32: either <= 0x7fff_ffff or >= 0xffff_ffff_8000_0000.
     mask <= 2147483647u64 || mask >= 18446744071562067968u64
 }
@@ -1132,7 +1132,7 @@ public machine emit_partial_trapping_range_check(
     st: @mutable IntBuilderState,
     insts: @mutable [IntInst],
     vregs: @mutable [IntVreg],
-    signed: bool,
+    signed: bool8,
     bits: u64,
     raw_vreg: u64,
     value_id: u64
@@ -1326,11 +1326,11 @@ public data IntArithRequest [copy] {
     right_vreg: u64;
     right_type: |aps|::ScalarTypeDesc;
     const_val: |imf|::ConstantInteger;
-    has_right_const: bool;
+    has_right_const: bool8;
     right_const: |imf|::ConstantInteger;
-    has_bitwise_source: bool;
+    has_bitwise_source: bool8;
     bitwise_source_vreg: u64;
-    has_bitwise_imm_mask: bool;
+    has_bitwise_imm_mask: bool8;
     bitwise_imm_mask: u64;
     bit_op: BitOpKind;
     sat_op: SatOpKind;
@@ -1339,8 +1339,8 @@ public data IntArithRequest [copy] {
     trap_source_carrier: SatCarrier;
     exact_op: ExactBinOp;
     obligation_id: u64;
-    nonnegative_dividend: bool;
-    has_remainder_mask: bool;
+    nonnegative_dividend: bool8;
+    has_remainder_mask: bool8;
     remainder_mask: u64;
     caps: |imf|::ImmediateCapabilities;
 }
@@ -1348,7 +1348,7 @@ public data IntArithRequest [copy] {
 machine scalar_type_eq(
     a: |aps|::ScalarTypeDesc,
     b: |aps|::ScalarTypeDesc
-) -> bool {
+) -> bool8 {
     a.tag == b.tag && a.signed == b.signed && a.bits == b.bits
 }
 
@@ -1372,10 +1372,10 @@ public machine emit_integer_arithmetic(
     vregs: @mutable [IntVreg]
 ) -> IntVregRes {
     let rty: |aps|::ScalarTypeDesc = req.result_type;
-    let is_x86: bool = st.arch == |imf|::ARCH_X86_64;
+    let is_x86: bool8 = st.arch == |imf|::ARCH_X86_64;
     match req.op {
         IntOpKind::Constant -> {
-            let valid_const: bool = match rty.tag == |aps|::SCALAR_BOOL {
+            let valid_const: bool8 = match rty.tag == |aps|::SCALAR_BOOL {
                 true -> !req.const_val.is_negative && req.const_val.magnitude <= 1u64,
                 false ->
                     match rty.tag == |aps|::SCALAR_F32 {
@@ -1433,11 +1433,11 @@ public machine emit_integer_arithmetic(
             }
         },
         IntOpKind::BitOp -> {
-            let valid_bitop: bool = scalar_type_eq(req.left_type, rty) && rty.tag == |aps|::SCALAR_INT && !rty.signed && (rty.bits == 32u64 || rty.bits == 64u64);
+            let valid_bitop: bool8 = scalar_type_eq(req.left_type, rty) && rty.tag == |aps|::SCALAR_INT && !rty.signed && (rty.bits == 32u64 || rty.bits == 64u64);
             match valid_bitop {
                 false -> IntVregRes { status: IntStatus::ErrUnsupportedShape, vreg: 0u64 },
                 true -> {
-                    let is_64: bool = rty.bits == 64u64;
+                    let is_64: bool8 = rty.bits == 64u64;
                     let kind: IntInstKind = match req.bit_op {
                         BitOpKind::TrailingZeros ->
                             match is_64 {
@@ -1533,7 +1533,7 @@ machine emit_bitwise_binary(
                             emit_word_unary(st, insts, vregs, IntInstKind::BitwiseAndI64Mask, k_ext, mask_dec.immediate, req.left_vreg, req.result_value_id)
                         },
                         false -> {
-                            let log_imm_ok: bool = req.has_bitwise_imm_mask && cur_arch == |imf|::ARCH_X86_64 && bitwise_logical_immediate_supported_x86(req.bitwise_imm_mask);
+                            let log_imm_ok: bool8 = req.has_bitwise_imm_mask && cur_arch == |imf|::ARCH_X86_64 && bitwise_logical_immediate_supported_x86(req.bitwise_imm_mask);
                             match log_imm_ok {
                                 true -> {
                                     let imm_k: IntInstKind = match which == 1u8 {
@@ -1572,16 +1572,16 @@ machine emit_saturating_binary(
     st: @mutable IntBuilderState,
     insts: @mutable [IntInst],
     vregs: @mutable [IntVreg],
-    is_x86: bool
+    is_x86: bool8
 ) -> IntVregRes {
     let rty: |aps|::ScalarTypeDesc = req.result_type;
     match scalar_type_eq(req.left_type, rty) && scalar_type_eq(req.right_type, rty) && |aps|::is_word_integer(rty) {
         false -> IntVregRes { status: IntStatus::ErrUnsupportedShape, vreg: 0u64 },
         true -> {
             let carrier: SatCarrier = sat_carrier_from_integer(rty.signed, rty.bits);
-            let c_signed: bool = sat_carrier_is_signed(carrier);
+            let c_signed: bool8 = sat_carrier_is_signed(carrier);
             let c_bits: u64 = sat_carrier_bits(carrier);
-            let is_u64: bool = sat_carrier_eq(carrier, SatCarrier::U64);
+            let is_u64: bool8 = sat_carrier_eq(carrier, SatCarrier::U64);
             let kind: IntInstKind = match req.sat_op {
                 SatOpKind::Add -> IntInstKind::SaturatingAdd,
                 SatOpKind::Subtract -> IntInstKind::SaturatingSubtract,
@@ -1643,7 +1643,7 @@ machine emit_saturating_binary(
                         false -> BinaryScratchKind::None
                     }
             };
-            let pinned: bool = is_x86 && match req.sat_op {
+            let pinned: bool8 = is_x86 && match req.sat_op {
                 SatOpKind::Divide -> true,
                 SatOpKind::Remainder -> true,
                 SatOpKind::Add -> false,
@@ -1729,7 +1729,7 @@ machine emit_trapping_binary(
     vregs: @mutable [IntVreg]
 ) -> IntVregRes {
     let rty: |aps|::ScalarTypeDesc = req.result_type;
-    let is_shift_op: bool = match req.trap_op {
+    let is_shift_op: bool8 = match req.trap_op {
         TrapOpKind::ShiftLeft -> true,
         TrapOpKind::ShiftRight -> true,
         TrapOpKind::Add -> false,
@@ -1740,7 +1740,7 @@ machine emit_trapping_binary(
         TrapOpKind::ConvertSigned -> false,
         TrapOpKind::ConvertUnsigned -> false
     };
-    let right_ok: bool = match is_shift_op {
+    let right_ok: bool8 = match is_shift_op {
         true -> |aps|::is_word_integer(req.right_type),
         false -> scalar_type_eq(req.right_type, rty)
     };
@@ -1792,7 +1792,7 @@ machine emit_trapping_binary(
                                     match int_status_is_ok(shift_st) {
                                         false -> IntVregRes { status: shift_st, vreg: 0u64 },
                                         true -> {
-                                            let is_signed_rem: bool = rty.signed && match req.trap_op {
+                                            let is_signed_rem: bool8 = rty.signed && match req.trap_op {
                                                 TrapOpKind::Remainder -> true,
                                                 TrapOpKind::Add -> false,
                                                 TrapOpKind::Subtract -> false,
@@ -1868,7 +1868,7 @@ machine emit_trapping_binary(
                                             match int_status_is_ok(q_st) {
                                                 false -> IntVregRes { status: q_st, vreg: 0u64 },
                                                 true -> {
-                                                    let c_signed: bool = sat_carrier_is_signed(req.trap_carrier);
+                                                    let c_signed: bool8 = sat_carrier_is_signed(req.trap_carrier);
                                                     let raw: IntVregRes = alloc_vreg(st, vregs, req.result_value_id, c_signed, 64u64);
                                                     let scr: IntVregRes = alloc_vreg(st, vregs, 0u64, false, 64u64);
                                                     match int_status_is_ok(raw.status) && int_status_is_ok(scr.status) {
@@ -1904,7 +1904,7 @@ machine emit_trapping_binary(
                                                                     match int_status_is_ok(raw_cp.status) {
                                                                         false -> raw_cp,
                                                                         true -> {
-                                                                            let needs_range: bool = match rty.signed {
+                                                                            let needs_range: bool8 = match rty.signed {
                                                                                 false ->
                                                                                     match req.trap_op {
                                                                                         TrapOpKind::Add -> true,
@@ -1981,8 +1981,8 @@ machine emit_trapping_convert(
     vregs: @mutable [IntVreg]
 ) -> IntVregRes {
     let rty: |aps|::ScalarTypeDesc = req.result_type;
-    let src_signed: bool = sat_carrier_is_signed(req.trap_source_carrier);
-    let op_matches: bool = match src_signed {
+    let src_signed: bool8 = sat_carrier_is_signed(req.trap_source_carrier);
+    let op_matches: bool8 = match src_signed {
         true ->
             match req.trap_op {
                 TrapOpKind::ConvertSigned -> true,
@@ -2049,7 +2049,7 @@ machine emit_trapping_convert(
                             match rty.bits >= 1u64 && rty.bits <= 63u64 {
                                 false -> IntVregRes { status: IntStatus::ErrUnsupportedShape, vreg: 0u64 },
                                 true -> {
-                                    let c_signed: bool = sat_carrier_is_signed(req.trap_carrier);
+                                    let c_signed: bool8 = sat_carrier_is_signed(req.trap_carrier);
                                     let raw: IntVregRes = alloc_vreg(st, vregs, req.result_value_id, c_signed, 64u64);
                                     let scr: IntVregRes = alloc_vreg(st, vregs, 0u64, false, 64u64);
                                     match int_status_is_ok(raw.status) && int_status_is_ok(scr.status) {
@@ -2109,8 +2109,8 @@ machine emit_wrapping_div_rem(
     st: @mutable IntBuilderState,
     insts: @mutable [IntInst],
     vregs: @mutable [IntVreg],
-    divides: bool,
-    is_x86: bool
+    divides: bool8,
+    is_x86: bool8
 ) -> IntVregRes {
     let rty: |aps|::ScalarTypeDesc = req.result_type;
     match scalar_type_eq(req.left_type, rty) && scalar_type_eq(req.right_type, rty) && |aps|::is_word_integer(rty) && rty.bits >= 1u64 && rty.bits <= 64u64 {
@@ -2331,8 +2331,8 @@ machine emit_shift(
     st: @mutable IntBuilderState,
     insts: @mutable [IntInst],
     vregs: @mutable [IntVreg],
-    left_shift: bool,
-    is_exact: bool
+    left_shift: bool8,
+    is_exact: bool8
 ) -> IntVregRes {
     let rty: |aps|::ScalarTypeDesc = req.result_type;
     match scalar_type_eq(req.left_type, rty) && |aps|::is_word_integer(rty) && rty.bits >= 1u64 && rty.bits <= 64u64 && |aps|::is_word_integer(req.right_type) {
@@ -2419,17 +2419,17 @@ machine emit_exact_binary(
     st: @mutable IntBuilderState,
     insts: @mutable [IntInst],
     vregs: @mutable [IntVreg],
-    is_x86: bool
+    is_x86: bool8
 ) -> IntVregRes {
     let rty: |aps|::ScalarTypeDesc = req.result_type;
-    let is_add_or_sub: bool = match req.exact_op {
+    let is_add_or_sub: bool8 = match req.exact_op {
         ExactBinOp::Add -> true,
         ExactBinOp::Subtract -> true,
         ExactBinOp::Multiply -> false,
         ExactBinOp::Divide -> false,
         ExactBinOp::Remainder -> false
     };
-    let is_add: bool = match req.exact_op {
+    let is_add: bool8 = match req.exact_op {
         ExactBinOp::Add -> true,
         ExactBinOp::Subtract -> false,
         ExactBinOp::Multiply -> false,
@@ -2497,21 +2497,21 @@ machine emit_exact_binary(
             }
         },
         false -> {
-            let is_mul: bool = match req.exact_op {
+            let is_mul: bool8 = match req.exact_op {
                 ExactBinOp::Multiply -> true,
                 ExactBinOp::Add -> false,
                 ExactBinOp::Subtract -> false,
                 ExactBinOp::Divide -> false,
                 ExactBinOp::Remainder -> false
             };
-            let is_div: bool = match req.exact_op {
+            let is_div: bool8 = match req.exact_op {
                 ExactBinOp::Divide -> true,
                 ExactBinOp::Add -> false,
                 ExactBinOp::Subtract -> false,
                 ExactBinOp::Multiply -> false,
                 ExactBinOp::Remainder -> false
             };
-            let is_rem: bool = match req.exact_op {
+            let is_rem: bool8 = match req.exact_op {
                 ExactBinOp::Remainder -> true,
                 ExactBinOp::Add -> false,
                 ExactBinOp::Subtract -> false,
@@ -2548,8 +2548,8 @@ machine emit_exact_binary(
                     match pow2_rem.ok && pow2_rem.immediate <= 63u64 {
                         true -> emit_pow2_remainder_body(st, insts, vregs, req.left_vreg, rty, req.result_value_id, req.obligation_id, pow2_rem.immediate),
                         false -> {
-                            let div_op: bool = is_div || is_rem;
-                            let types_ok: bool = scalar_type_eq(req.left_type, rty) && scalar_type_eq(req.right_type, rty) && (!div_op || |aps|::is_word_integer(rty));
+                            let div_op: bool8 = is_div || is_rem;
+                            let types_ok: bool8 = scalar_type_eq(req.left_type, rty) && scalar_type_eq(req.right_type, rty) && (!div_op || |aps|::is_word_integer(rty));
                             match types_ok {
                                 false -> IntVregRes { status: IntStatus::ErrUnsupportedShape, vreg: 0u64 },
                                 true ->
@@ -2587,7 +2587,7 @@ machine emit_exact_binary(
                                             }
                                         },
                                         false -> {
-                                            let u64_div: bool = div_op && !rty.signed && rty.bits == 64u64;
+                                            let u64_div: bool8 = div_op && !rty.signed && rty.bits == 64u64;
                                             let kind: IntInstKind = match req.exact_op {
                                                 ExactBinOp::Add -> IntInstKind::ExactAddI64,
                                                 ExactBinOp::Subtract -> IntInstKind::ExactSubtractI64,

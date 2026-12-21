@@ -12,9 +12,9 @@ public const MEM_EFFECT_WRITE: u8 = 2u8;
 public const MEM_EFFECT_CALL_OR_BARRIER: u8 = 3u8;
 
 public data InstructionHazardSummary [copy] {
-    is_private_spill_or_boundary_store: bool;
-    is_call_or_barrier: bool;
-    is_control_flow_terminator: bool;
+    is_private_spill_or_boundary_store: bool8;
+    is_call_or_barrier: bool8;
+    is_control_flow_terminator: bool8;
     memory_effect: u8;
 }
 

@@ -123,7 +123,7 @@ public data InstallationObligationRow [copy] {
     kind: u8;
     identity_id: u64;
     provider_digest: [u8; 32];
-    has_hosted_headroom: bool;
+    has_hosted_headroom: bool8;
 }
 
 public data ComponentDescriptionResult [copy] {
@@ -135,7 +135,7 @@ public data ComponentDescriptionResult [copy] {
     obligation_count: u64;
     assumption_count: u64;
     stack_identity_len: u64;
-    has_realization_identity: bool;
+    has_realization_identity: bool8;
     realization_identity: [u8; 32];
 }
 
@@ -146,11 +146,11 @@ public data ComponentProductAdmissionInput [copy] {
     selection_candidate: u64;
     image_target: u32;
     application_target: u32;
-    stack_demand_ok: bool;
-    runtime_admit_ok: bool;
+    stack_demand_ok: bool8;
+    runtime_admit_ok: bool8;
     stack_demand: StackDemandFacts;
     locator_digest: [u8; 32];
-    verify_native_realization_ok: bool;
+    verify_native_realization_ok: bool8;
 }
 
 // ---------------------------------------------------------------------------
@@ -246,7 +246,7 @@ machine bytes_eq_loop(
     a: @[u8],
     b: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length == b.length && idx <= a.length
     terminates by a.length - idx {
     transition idx < a.length {
@@ -262,7 +262,7 @@ machine bytes_eq_loop(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length != b.length {
         true -> false,
         false -> bytes_eq_loop(a, b, 0u64)
@@ -277,7 +277,7 @@ machine slice_contains_u64_loop(
     xs: @[u64],
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= xs.length
     terminates by xs.length - idx {
     transition idx < xs.length {
@@ -295,7 +295,7 @@ machine candidates_reference_req_loop(
     requirement_id: u64,
     provider_type_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= candidates.length
     terminates by candidates.length - idx {
     transition idx < candidates.length {
@@ -313,7 +313,7 @@ public machine component_references_requirement(
     candidates: @[ProviderCandidateRow],
     provider_type_id: u64,
     requirement_id: u64
-) -> bool {
+) -> bool8 {
     match slice_contains_u64_loop(called_requirements, requirement_id, 0u64) {
         true -> true,
         false -> candidates_reference_req_loop(candidates, requirement_id, provider_type_id, 0u64)
@@ -423,7 +423,7 @@ machine dedup_u64_range_loop(
         false -> w,
         true -> {
             let cur: u64 = buf[base + r];
-            let dup: bool = match w > 0u64 {
+            let dup: bool8 = match w > 0u64 {
                 false -> false,
                 true -> buf[base + w - 1u64] == cur
             };
@@ -768,7 +768,7 @@ machine dedup_obligations_loop(
         false -> w,
         true -> {
             let cur: InstallationObligationRow = buf[r];
-            let dup: bool = match w > 0u64 {
+            let dup: bool8 = match w > 0u64 {
                 false -> false,
                 true -> {
                     let prev: InstallationObligationRow = buf[w - 1u64];
@@ -1340,10 +1340,10 @@ machine cd_error_result(
 // ---------------------------------------------------------------------------
 
 public machine describe_component_facts(
-    inventory_ok: bool,
-    has_stack_demand: bool,
+    inventory_ok: bool8,
+    has_stack_demand: bool8,
     stack_demand: StackDemandFacts,
-    has_realization_identity: bool,
+    has_realization_identity: bool8,
     realization_identity: [u8; 32],
     called_requirements: @[u64],
     candidates: @[ProviderCandidateRow],
@@ -1382,7 +1382,7 @@ public machine describe_component_facts(
             match ret.status != CD_OK || ret.seal_count > seal_entries_scratch.length || ret.provider_count > out_providers.length {
                 true -> cd_error_result(ret.status),
                 false -> {
-                    let built: bool = |pi|::build_sealed_provider_table(@seal_entries_scratch[0u64..ret.seal_count], sealed_table);
+                    let built: bool8 = |pi|::build_sealed_provider_table(@seal_entries_scratch[0u64..ret.seal_count], sealed_table);
                     match !built {
                         true -> cd_error_result(CD_ERR_SEALED_TABLE_CAPACITY),
                         false -> {
@@ -1582,7 +1582,7 @@ public machine describe_component_facts(
 
 public machine admit_native_component_product(
     admission: @ComponentProductAdmissionInput,
-    inventory_ok: bool,
+    inventory_ok: bool8,
     called_requirements: @[u64],
     candidates: @[ProviderCandidateRow],
     selected_plans: @[SelectedPlanInput],

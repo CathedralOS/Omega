@@ -32,7 +32,7 @@ machine emit_hosted_image(
         selected_profile,
         |target_profile_mod|::target_linux_x64()
     );
-    let arch_ok: bool = match bound.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
+    let arch_ok: bool8 = match bound.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
         true -> native_target.architecture == |target_profile_mod|::ARCH_X86_64,
         false -> bound.target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && native_target.architecture == |target_profile_mod|::ARCH_AARCH64
     };
@@ -100,7 +100,7 @@ machine emit_hosted_image(
                                     |pipeline|::failed_emit(|pipeline|::EMIT_BATCH_PENDING, first, selected_profile)
                                 },
                                 false -> {
-                                    let calls_ok: bool = |patches|::apply_call_patches(
+                                    let calls_ok: bool8 = |patches|::apply_call_patches(
                                         @mutable text_store[..after_fns.text_len],
                                         workspace,
                                         @function_ids[..total],
@@ -194,7 +194,7 @@ machine emit_hosted_image(
                         ws.patch_count = 0u64;
                         ws.block_base = bstart;
                         ws.dense_prefix = true;
-                        let is_entry_fn: bool = func.machine_id == prog.entry_machine_id;
+                        let is_entry_fn: bool8 = func.machine_id == prog.entry_machine_id;
                         let spill_slots: u64 = func.spill_slot_count;
                         transition spill_slots > |bound_ir|::MAX_FRAME_SLOTS {
                             true ->
@@ -223,7 +223,7 @@ machine emit_hosted_image(
                                     true -> aligned_frame | 8u64,
                                     false -> aligned_frame
                                 };
-                                let stack_ok: bool = |hosted_stack|::begin_function(
+                                let stack_ok: bool8 = |hosted_stack|::begin_function(
                                     @mutable ws.frames,
                                     base + fn_index,
                                     func.machine_id,
@@ -302,7 +302,7 @@ machine emit_hosted_image(
                                         transition after_blocks.status != |pipeline|::EMIT_OK {
                                             true -> after_blocks,
                                             false -> {
-                                                let patched_ok: bool = match after_blocks.text_len <= text_store.length {
+                                                let patched_ok: bool8 = match after_blocks.text_len <= text_store.length {
                                                     true -> |patches|::apply_branch_patches(@mutable text_store[..after_blocks.text_len], ws, blen),
                                                     false -> false
                                                 };
@@ -362,10 +362,10 @@ machine emit_hosted_image(
         text_store: @mutable [u8],
         prog: @|bound_ir|::BoundFramedMachineProgram,
         profile: u8,
-        is_entry_fn: bool,
+        is_entry_fn: bool8,
         frame_bytes: u64,
         spill_slot_count: u64,
-        has_calls: bool,
+        has_calls: bool8,
         callee_saved_mask: u32,
         bstart: u64,
         boffset: u64,
@@ -406,7 +406,7 @@ machine emit_hosted_image(
                             true -> |x86_flags|::events(@prog.instructions[istart..istart + ilen], @mutable flag_events[..ilen], 0),
                             false -> {}
                         };
-                        let dead: bool = prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && ilen != 0 && |x86_flags|::dead_after_cached(
+                        let dead: bool8 = prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 && ilen != 0 && |x86_flags|::dead_after_cached(
                             prog,
                             bstart,
                             blen,
@@ -432,7 +432,7 @@ machine emit_hosted_image(
                             true -> after_insts,
                             false -> {
                                 mutable term_entry: |bound_ir|::BoundTerminatorEntry = prog.terminators[bslot];
-                                let term_spilled: bool = term_entry.condition_preg == |bound_ir|::PHYS_REG_NONE && term_entry.condition_spill_slot != |bound_ir|::SPILL_SLOT_NONE
+                                let term_spilled: bool8 = term_entry.condition_preg == |bound_ir|::PHYS_REG_NONE && term_entry.condition_spill_slot != |bound_ir|::SPILL_SLOT_NONE
                                     && (term_entry.condition_spill_slot as u64) <= spill_slot_count;
                                 let term_scratch: u8 = match prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
                                     true -> 10u8,
@@ -488,7 +488,7 @@ machine emit_hosted_image(
                                             text_len: after_term_reload,
                                             encoded_count: after_insts.encoded_count
                                         };
-                                        let has_next_block: bool = boffset + 1u64 < blen && bslot + 1u64 < |bound_ir|::MAX_BOUND_BLOCKS;
+                                        let has_next_block: bool8 = boffset + 1u64 < blen && bslot + 1u64 < |bound_ir|::MAX_BOUND_BLOCKS;
                                         let next_block_id: u64 = match has_next_block {
                                             true -> prog.blocks[bslot + 1u64].block_id,
                                             false -> 0u64
@@ -544,7 +544,7 @@ machine emit_hosted_image(
     machine encode_block_insts(
         text_store: @mutable [u8],
         events: @[u8],
-        flags_dead_at_end: bool,
+        flags_dead_at_end: bool8,
         flags_cursor: |flags|::FlagsLivenessCursor,
         prog: @|bound_ir|::BoundFramedMachineProgram,
         spill_slot_count: u64,
@@ -562,12 +562,12 @@ machine emit_hosted_image(
             true -> cursor,
             false -> {
                 let islot: u64 = istart + ioffset;
-                let is_x64: bool = prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64;
+                let is_x64: bool8 = prog.target_arch == |bound_ir|::BOUND_ARCH_X86_64;
                 let fast_op: u8 = prog.instructions[islot].opcode;
                 let fast_lhs: u8 = prog.instructions[islot].source_left_preg;
                 let fast_rhs: u8 = prog.instructions[islot].source_right_preg;
                 let fast_width_raw: u8 = prog.instructions[islot].memory_width_bytes;
-                let fast_store: bool = is_x64 && fast_op == |machine_forms|::OP_STORE_MEM && fast_lhs < 16u8 && fast_rhs < 16u8 && !|machine_forms|::packed_memory(
+                let fast_store: bool8 = is_x64 && fast_op == |machine_forms|::OP_STORE_MEM && fast_lhs < 16u8 && fast_rhs < 16u8 && !|machine_forms|::packed_memory(
                     fast_op,
                     fast_width_raw
                 ) && !prog.instructions[islot].high_result.present && prog.instructions[islot].destination_spill_slot == |bound_ir|::SPILL_SLOT_NONE;
@@ -605,23 +605,23 @@ machine emit_hosted_image(
                         // Packed transfers reserve the right reload register for
                         // the byte loop. The value uses the separate result register
                         // on both a spilled load and a spilled store.
-                        let packed: bool = |machine_forms|::packed_memory(inst.opcode, inst.memory_width_bytes);
+                        let packed: bool8 = |machine_forms|::packed_memory(inst.opcode, inst.memory_width_bytes);
                         let right_reg: u8 = match packed {
                             true -> scratch.result,
                             false -> scratch.right
                         };
-                        let fixed: bool = packed || inst.opcode == |machine_forms|::OP_TRAPPING_INTEGER || inst.opcode == |machine_forms|::OP_SATURATING_INTEGER
+                        let fixed: bool8 = packed || inst.opcode == |machine_forms|::OP_TRAPPING_INTEGER || inst.opcode == |machine_forms|::OP_SATURATING_INTEGER
                             || (is_x64 && |machine_forms|::word_division(inst.opcode));
                         let result_reg: u8 = match fixed {
                             true -> scratch.result,
                             false -> scratch.left
                         };
                         let destination_slot: u16 = inst.destination_spill_slot;
-                        let spill_left: bool = inst.source_left_preg == |bound_ir|::PHYS_REG_NONE && inst.source_left_spill_slot != |bound_ir|::SPILL_SLOT_NONE
+                        let spill_left: bool8 = inst.source_left_preg == |bound_ir|::PHYS_REG_NONE && inst.source_left_spill_slot != |bound_ir|::SPILL_SLOT_NONE
                             && (inst.source_left_spill_slot as u64) <= spill_slot_count;
-                        let spill_right: bool = inst.source_right_preg == |bound_ir|::PHYS_REG_NONE && inst.source_right_spill_slot != |bound_ir|::SPILL_SLOT_NONE
+                        let spill_right: bool8 = inst.source_right_preg == |bound_ir|::PHYS_REG_NONE && inst.source_right_spill_slot != |bound_ir|::SPILL_SLOT_NONE
                             && (inst.source_right_spill_slot as u64) <= spill_slot_count;
-                        let spill_dst: bool = inst.destination_preg == |bound_ir|::PHYS_REG_NONE && inst.destination_spill_slot != |bound_ir|::SPILL_SLOT_NONE
+                        let spill_dst: bool8 = inst.destination_preg == |bound_ir|::PHYS_REG_NONE && inst.destination_spill_slot != |bound_ir|::SPILL_SLOT_NONE
                             && (inst.destination_spill_slot as u64) <= spill_slot_count;
                         let after_left: u64 = match spill_left {
                             true -> {
@@ -651,9 +651,9 @@ machine emit_hosted_image(
                             },
                             false -> {}
                         };
-                        let is_call_with_args: bool = (inst.opcode == |machine_forms|::OP_CALL_DIRECT || inst.opcode == |machine_forms|::OP_CALL_EXTERNAL)
+                        let is_call_with_args: bool8 = (inst.opcode == |machine_forms|::OP_CALL_DIRECT || inst.opcode == |machine_forms|::OP_CALL_EXTERNAL)
                             && inst.call_arg_count > 0u64;
-                        let indirect: bool = inst.result_storage_bytes != 0;
+                        let indirect: bool8 = inst.result_storage_bytes != 0;
                         let bank: |bound_ir|::ScalarCallLayout = |bound_ir|::argument_bank(prog.scalar_calls, prog.target_arch, indirect);
                         let after_arguments: u64 = match is_call_with_args {
                             true -> {

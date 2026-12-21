@@ -29,7 +29,7 @@ public machine with_provider_demand_bufs<const Test: ProviderDemandTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -41,8 +41,8 @@ machine require_true(
 }
 
 machine sample_artifact(
-    has_pub: bool,
-    has_bound_apps: bool
+    has_pub: bool8,
+    has_bound_apps: bool8
 ) -> |pd|::ArtifactPublicationHeader {
     let id: |pd|::ArtifactIdentity = |pd|::ArtifactIdentity { w0: 7u64, w1: 8u64, w2: 9u64, w3: 10u64 };
     |pd|::ArtifactPublicationHeader {
@@ -348,7 +348,7 @@ machine check_boundaries_strictly_ascending_from_ten(
     boundaries: @[u32],
     count: u64,
     slot_index: u64
-) -> bool
+) -> bool8
     requires count <= boundaries.length && count <= 1000u64 && slot_index <= count
     terminates by count - slot_index {
     transition slot_index < count {

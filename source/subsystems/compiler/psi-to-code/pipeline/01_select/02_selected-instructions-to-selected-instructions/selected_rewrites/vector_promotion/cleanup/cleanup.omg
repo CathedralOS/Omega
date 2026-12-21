@@ -33,18 +33,18 @@ public data SymByte [copy] {
 }
 
 public data MatchVregResult [copy] {
-    matched: bool;
+    matched: bool8;
     vreg: u32;
 }
 
 public data MatchHalfResult [copy] {
-    matched: bool;
+    matched: bool8;
     vreg: u32;
-    is_upper: bool;
+    is_upper: bool8;
 }
 
 public data ConstPairResult [copy] {
-    matched: bool;
+    matched: bool8;
     lo: u64;
     hi: u64;
 }
@@ -62,7 +62,7 @@ public data KnownFrameLoadEntry [copy] {
 }
 
 public data KnownFrameLoadLookupResult [copy] {
-    found: bool;
+    found: bool8;
     previous_vreg: u32;
     entry_count: u64;
 }
@@ -82,7 +82,7 @@ public machine match_vec_lanes(
             match first.kind == SYM_VEC_LANE && first.byte_or_lane == start_byte {
                 false -> MatchVregResult { matched: false, vreg: 0u32 },
                 _ -> {
-                    let ok: bool = check(slice, len, first.vreg, start_byte as u64, 1u64);
+                    let ok: bool8 = check(slice, len, first.vreg, start_byte as u64, 1u64);
                     match ok {
                         true -> MatchVregResult { matched: true, vreg: first.vreg },
                         _ -> MatchVregResult { matched: false, vreg: 0u32 }
@@ -98,7 +98,7 @@ public machine match_vec_lanes(
         vreg: u32,
         start_u64: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires len <= slice.length && i <= len && len <= 16u64 && start_u64 <= 255u64 && start_u64 + len <= 255u64
         terminates by len - i {
         transition i < len {
@@ -129,7 +129,7 @@ public machine match_gpr_bytes(
             match first.kind == SYM_GPR_BYTE && first.byte_or_lane == 0u8 {
                 false -> MatchVregResult { matched: false, vreg: 0u32 },
                 _ -> {
-                    let ok: bool = check(slice, len, first.vreg, 1u64);
+                    let ok: bool8 = check(slice, len, first.vreg, 1u64);
                     match ok {
                         true -> MatchVregResult { matched: true, vreg: first.vreg },
                         _ -> MatchVregResult { matched: false, vreg: 0u32 }
@@ -144,7 +144,7 @@ public machine match_gpr_bytes(
         len: u64,
         vreg: u32,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires len <= slice.length && i <= len && len <= 8u64
         terminates by len - i {
         transition i < len {
@@ -183,7 +183,7 @@ public machine extract_const_pair(
     slice: @[SymByte]
 ) -> ConstPairResult
     requires slice.length >= 16u64 {
-    let all_const: bool = check_const(slice, 0u64);
+    let all_const: bool8 = check_const(slice, 0u64);
     match all_const {
         false -> ConstPairResult { matched: false, lo: 0u64, hi: 0u64 },
         _ -> {
@@ -196,7 +196,7 @@ public machine extract_const_pair(
     machine check_const(
         slice: @[SymByte],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires slice.length >= 16u64 && i <= 16u64
         terminates by 16u64 - i {
         transition i < 16u64 {
@@ -235,7 +235,7 @@ public machine intervals_cover_range(
     count: u64,
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires count <= intervals.length {
     match start >= end || count == 0u64 {
         true -> false,
@@ -269,7 +269,7 @@ public machine intervals_cover_range(
         covered: u64,
         end: u64,
         rem: u64
-    ) -> bool
+    ) -> bool8
         requires count <= intervals.length
         terminates by rem {
         transition rem > 0u64 {
@@ -299,9 +299,9 @@ public machine can_invert_fallthrough(
     pred_counts: @[u64],
     fallthrough_next: @[u64],
     num_blocks: u64
-) -> bool
+) -> bool8
     requires num_blocks < NO_BLOCK && num_blocks <= pred_counts.length && num_blocks <= fallthrough_next.length && old_nonzero < num_blocks {
-    let basic_bad: bool = block_id >= num_blocks || old_zero >= num_blocks || entry_block >= num_blocks || old_nonzero == entry_block || old_nonzero == block_id
+    let basic_bad: bool8 = block_id >= num_blocks || old_zero >= num_blocks || entry_block >= num_blocks || old_nonzero == entry_block || old_nonzero == block_id
         || old_nonzero == old_zero || pred_counts[old_nonzero] != 0u64;
     match basic_bad {
         true -> false,
@@ -314,7 +314,7 @@ public machine can_invert_fallthrough(
         fallthrough_next: @[u64],
         num_blocks: u64,
         rem: u64
-    ) -> bool
+    ) -> bool8
         requires num_blocks <= fallthrough_next.length
         terminates by rem {
         transition rem > 0u64 {
@@ -351,7 +351,7 @@ public machine record_vreg_block(
 public machine is_vreg_local_to_block(
     state: u64,
     b_idx: u64
-) -> bool {
+) -> bool8 {
     state == b_idx && b_idx != NO_BLOCK && b_idx != MULTI_BLOCK
 }
 
@@ -362,7 +362,7 @@ public machine is_vreg_local_to_block(
 public machine can_skip_protected_liveness(
     protected_count: u64,
     edge_count: u64
-) -> bool {
+) -> bool8 {
     protected_count == 0u64 || edge_count == 0u64
 }
 
@@ -491,8 +491,8 @@ public machine compute_protected_live_out_csr(
         live_in_scratch: @mutable [u64],
         live_out_out: @mutable [u64],
         remaining: u64,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires block_count <= 64u64
             && block_count < succ_offsets.length
             && block_count <= block_param_masks.length
@@ -514,7 +514,7 @@ public machine compute_protected_live_out_csr(
                 let prev_in: u64 = live_in_scratch[block_index];
                 let next_in: u64 = prev_in | use_before_def_masks[block_index] | (merged_out & (~def_masks[block_index]));
                 live_in_scratch[block_index] = next_in;
-                let step_changed: bool = changed || merged_out != prev_out || next_in != prev_in;
+                let step_changed: bool8 = changed || merged_out != prev_out || next_in != prev_in;
                 sweep_blocks_reverse(
                     block_count,
                     succ_offsets,
@@ -553,7 +553,7 @@ public machine compute_protected_live_out_csr(
         transition rounds_left == 0u64 {
             true -> fill_all_ones(block_count, live_in_scratch, live_out_out, 0u64),
             false -> {
-                let changed: bool = sweep_blocks_reverse(
+                let changed: bool8 = sweep_blocks_reverse(
                     block_count,
                     succ_offsets,
                     succ_targets,
@@ -590,7 +590,7 @@ machine known_frame_load_key_less(
     slot_id: u32,
     byte_offset: u32,
     byte_width: u8
-) -> bool {
+) -> bool8 {
     match left.slot_id != slot_id {
         true -> left.slot_id < slot_id,
         false ->
@@ -606,7 +606,7 @@ machine known_frame_load_key_equals(
     slot_id: u32,
     byte_offset: u32,
     byte_width: u8
-) -> bool {
+) -> bool8 {
     entry.slot_id == slot_id && entry.byte_offset == byte_offset && entry.byte_width == byte_width
 }
 
@@ -709,7 +709,7 @@ public machine lookup_or_insert_known_frame_load(
                 byte_width: byte_width,
                 value_vreg: value_vreg
             };
-            let tail_is_smaller: bool = match entry_count == 0u64 {
+            let tail_is_smaller: bool8 = match entry_count == 0u64 {
                 true -> true,
                 false -> known_frame_load_key_less(entries[entry_count - 1u64], slot_id, byte_offset, byte_width)
             };
@@ -770,7 +770,7 @@ public machine record_known_frame_load(
                 byte_width: byte_width,
                 value_vreg: value_vreg
             };
-            let tail_is_smaller: bool = match entry_count == 0u64 {
+            let tail_is_smaller: bool8 = match entry_count == 0u64 {
                 true -> true,
                 false -> known_frame_load_key_less(entries[entry_count - 1u64], slot_id, byte_offset, byte_width)
             };
@@ -824,7 +824,7 @@ public machine invalidate_overlapping_frame_loads(
         slot_id: u32,
         write_start: u64,
         write_end: u64,
-        unknown_write_extent: bool,
+        unknown_write_extent: bool8,
         read_index: u64,
         write_index: u64
     ) -> u64
@@ -837,7 +837,7 @@ public machine invalidate_overlapping_frame_loads(
                 let entry: KnownFrameLoadEntry = entries[read_index];
                 let entry_start: u64 = entry.byte_offset as u64;
                 let entry_end: u64 = entry_start + (entry.byte_width as u64);
-                let keep_entry: bool = entry.slot_id != slot_id || (!unknown_write_extent && entry.byte_width > 0u8 && (entry_end <= write_start
+                let keep_entry: bool8 = entry.slot_id != slot_id || (!unknown_write_extent && entry.byte_width > 0u8 && (entry_end <= write_start
                     || write_end <= entry_start));
                 match keep_entry {
                     true -> {
@@ -860,7 +860,7 @@ public machine disjoint_pointer_access(
     store_base: u32,
     store_offset: u32,
     store_width: u8
-) -> bool {
+) -> bool8 {
     let load_start: u64 = load_offset as u64;
     let load_end: u64 = load_start + (load_width as u64);
     let store_start: u64 = store_offset as u64;
@@ -874,13 +874,13 @@ public machine disjoint_pointer_access(
 // any settlement block ID exceeds `settled_flags.length`.
 public machine collect_settled_blocks_into(
     settlement_blocks: @[u32],
-    settled_flags: @mutable [bool]
-) -> bool {
+    settled_flags: @mutable [bool8]
+) -> bool8 {
     clear_bool_slice(settled_flags, 0u64);
     match settlement_blocks.length == 0u64 {
         true -> false,
         false -> {
-            let overflowed: bool = mark_loop(settlement_blocks, settled_flags, 0u64, false);
+            let overflowed: bool8 = mark_loop(settlement_blocks, settled_flags, 0u64, false);
             match overflowed {
                 true -> {
                     fill_bool_slice(settled_flags, 0u64, true);
@@ -892,7 +892,7 @@ public machine collect_settled_blocks_into(
     }
 
     machine clear_bool_slice(
-        buf: @mutable [bool],
+        buf: @mutable [bool8],
         idx: u64
     )
         requires idx <= buf.length
@@ -907,9 +907,9 @@ public machine collect_settled_blocks_into(
     }
 
     machine fill_bool_slice(
-        buf: @mutable [bool],
+        buf: @mutable [bool8],
         idx: u64,
-        val: bool
+        val: bool8
     )
         requires idx <= buf.length
         terminates by buf.length - idx {
@@ -924,10 +924,10 @@ public machine collect_settled_blocks_into(
 
     machine mark_loop(
         blocks: @[u32],
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         idx: u64,
-        overflowed: bool
-    ) -> bool
+        overflowed: bool8
+    ) -> bool8
         requires idx <=
         blocks.length
         terminates by
@@ -958,11 +958,11 @@ public machine count_vreg_uses_with_spills_into(
     spill_slot_vregs: @[u32],
     spill_access_vregs: @[u32],
     counts: @mutable [u32]
-) -> bool {
+) -> bool8 {
     zero_counts(counts, 0u64);
-    let ok0: bool = tally_slice(operand_use_vregs, counts, 0u64, true);
-    let ok1: bool = tally_slice(spill_address_vregs, counts, 0u64, ok0);
-    let ok2: bool = tally_slice(spill_slot_vregs, counts, 0u64, ok1);
+    let ok0: bool8 = tally_slice(operand_use_vregs, counts, 0u64, true);
+    let ok1: bool8 = tally_slice(spill_address_vregs, counts, 0u64, ok0);
+    let ok2: bool8 = tally_slice(spill_slot_vregs, counts, 0u64, ok1);
     tally_slice(spill_access_vregs, counts, 0u64, ok2)
 
     machine zero_counts(
@@ -984,8 +984,8 @@ public machine count_vreg_uses_with_spills_into(
         vregs: @[u32],
         buf: @mutable [u32],
         idx: u64,
-        all_in_bounds: bool
-    ) -> bool
+        all_in_bounds: bool8
+    ) -> bool8
         requires idx <= vregs.length
         terminates by vregs.length - idx {
         transition idx < vregs.length {
@@ -1015,11 +1015,11 @@ public machine count_vreg_uses_with_spills_into(
 // a flag unit, or the terminator does not write/clobber flags and a successor
 // reads flags on entry.
 public machine initial_flags_live_at_block_exit(
-    flag_units_empty: bool,
-    term_reads_flag_unit: bool,
-    term_writes_or_clobbers_flag_unit: bool,
-    flags_dead_into_successors: bool
-) -> bool {
+    flag_units_empty: bool8,
+    term_reads_flag_unit: bool8,
+    term_writes_or_clobbers_flag_unit: bool8,
+    flags_dead_into_successors: bool8
+) -> bool8 {
     flag_units_empty || term_reads_flag_unit || (!term_writes_or_clobbers_flag_unit && !flags_dead_into_successors)
 }
 
@@ -1027,10 +1027,10 @@ public machine initial_flags_live_at_block_exit(
 // only instructions matching exact condition flag units kill `flags_live`;
 // non-flag implicit defs or clobbers leave `cur_flags_live` unchanged.
 public machine step_flags_live_backward(
-    cur_flags_live: bool,
-    inst_reads_flag_unit: bool,
-    inst_writes_or_clobbers_flag_unit: bool
-) -> bool {
+    cur_flags_live: bool8,
+    inst_reads_flag_unit: bool8,
+    inst_writes_or_clobbers_flag_unit: bool8
+) -> bool8 {
     match inst_reads_flag_unit {
         true -> true,
         false ->
@@ -1043,26 +1043,26 @@ public machine step_flags_live_backward(
 
 // Mirrors `cleanup.rs::fold_boolean_branches` Pass 1 dead-compare deletion (`#19175`, `#19184`).
 public machine can_delete_dead_compare_in_block(
-    block_has_settlement: bool,
-    flags_live: bool,
-    has_origin_dep: bool,
-    is_mem_access: bool,
-    has_pinned_or_tied: bool,
-    has_edges_or_obligations: bool,
-    can_transfer_work: bool,
-    has_work: bool
-) -> bool {
+    block_has_settlement: bool8,
+    flags_live: bool8,
+    has_origin_dep: bool8,
+    is_mem_access: bool8,
+    has_pinned_or_tied: bool8,
+    has_edges_or_obligations: bool8,
+    can_transfer_work: bool8,
+    has_work: bool8
+) -> bool8 {
     !block_has_settlement && !flags_live && !has_origin_dep && !is_mem_access && !has_pinned_or_tied && !has_edges_or_obligations && (can_transfer_work
         || !has_work)
 }
 
 // Mirrors `cleanup.rs::fold_boolean_branches` Pass 2 fold gate (`#19175`, `#19184`).
 public machine can_fold_boolean_branch_in_block(
-    block_has_settlement: bool,
-    flag_units_empty: bool,
-    flags_dead_into_successors: bool,
-    all_chain_insts_unpinned_and_non_mem: bool
-) -> bool {
+    block_has_settlement: bool8,
+    flag_units_empty: bool8,
+    flags_dead_into_successors: bool8,
+    all_chain_insts_unpinned_and_non_mem: bool8
+) -> bool8 {
     !block_has_settlement && !flag_units_empty && flags_dead_into_successors && all_chain_insts_unpinned_and_non_mem
 }
 
@@ -1070,22 +1070,22 @@ public machine cleanup_eval_select_condition(
     cond: u32,
     lhs: u64,
     rhs: u64
-) -> bool {
+) -> bool8 {
     |cp|::eval_select_condition(cond, lhs, rhs)
 }
 
 public machine external_coalescing_offset_supported(
-    is_arm64: bool,
+    is_arm64: bool8,
     byte_offset: u32,
     width: u32
-) -> bool {
+) -> bool8 {
     |ec|::packed_mem_offset_supported(is_arm64, byte_offset, width)
 }
 
 public machine cfg_has_rpo_backedge(
     succ_masks: @[u64],
     entry_idx: u64
-) -> bool {
+) -> bool8 {
     |licm_cfg|::has_rpo_backedge_in_cfg(succ_masks, entry_idx)
 }
 
@@ -1100,7 +1100,7 @@ public machine licm_hoist_headroom(
 
 public machine licm_load_hoist_safe(
     query: |lsa_licm|::LoadHoistQuery
-) -> bool {
+) -> bool8 {
     |lsa_licm|::load_hoist_is_safe(query)
 }
 
@@ -1115,7 +1115,7 @@ public machine cleanup_record_vreg_block(
 public machine cleanup_is_vreg_local_to_block(
     state: u64,
     b_idx: u64
-) -> bool {
+) -> bool8 {
     is_vreg_local_to_block(state, b_idx)
 }
 
@@ -1153,8 +1153,8 @@ public machine cleanup_compute_protected_live_out_csr(
 
 public machine cleanup_collect_settled_blocks_into(
     settlement_blocks: @[u32],
-    settled_flags: @mutable [bool]
-) -> bool {
+    settled_flags: @mutable [bool8]
+) -> bool8 {
     collect_settled_blocks_into(settlement_blocks, settled_flags)
 }
 
@@ -1164,7 +1164,7 @@ public machine cleanup_count_vreg_uses_with_spills_into(
     spill_slot_vregs: @[u32],
     spill_access_vregs: @[u32],
     counts: @mutable [u32]
-) -> bool {
+) -> bool8 {
     count_vreg_uses_with_spills_into(operand_use_vregs, spill_address_vregs, spill_slot_vregs, spill_access_vregs, counts)
 }
 
@@ -1185,7 +1185,7 @@ public machine cleanup_solve_protected_vreg_liveness_worklist_with_scratch(
     live_out: @mutable [u64],
     pred_masks_scratch: @mutable [u64],
     worklist_scratch: @mutable [u64],
-    in_worklist_scratch: @mutable [bool]
+    in_worklist_scratch: @mutable [bool8]
 ) {
     |dls|::solve_protected_vreg_liveness_worklist_with_scratch(
         successor_masks,
@@ -1208,10 +1208,10 @@ public machine cleanup_solve_dead_local_store_liveness_csr(
     pred_cursor: @mutable [u64],
     pred_sources: @mutable [u64],
     worklist: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     live_in: @mutable [u64],
     live_out: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |dls|::solve_dead_local_store_liveness_csr(
         blocks,
         succ_targets,
@@ -1236,10 +1236,10 @@ public machine cleanup_eliminate_dead_local_stores_cfg_csr(
     pred_cursor_scratch: @mutable [u64],
     pred_sources_scratch: @mutable [u64],
     worklist_scratch: @mutable [u64],
-    in_worklist_scratch: @mutable [bool],
+    in_worklist_scratch: @mutable [bool8],
     live_in_out: @mutable [u64],
     live_out_out: @mutable [u64],
-    removed_flags_scratch: @mutable [bool]
+    removed_flags_scratch: @mutable [bool8]
 ) -> |dls|::DeadStoreCsrPassSummary {
     |dls|::eliminate_dead_local_stores_cfg_csr(
         slots,
@@ -1263,13 +1263,13 @@ public machine cleanup_work_settles_only_claimed_sites(
     ops: @[u64],
     edges: @[u64],
     work: @[|prov|::WorkSettlementEntry]
-) -> bool {
+) -> bool8 {
     |prov|::work_settles_only_claimed_sites(ops, edges, work)
 }
 
 public machine cleanup_has_any_obligations(
     obligations: @[u64],
     inlined_obligations: @[|prov|::InlinedObligationEntry]
-) -> bool {
+) -> bool8 {
     |prov|::has_any_obligations(obligations, inlined_obligations)
 }

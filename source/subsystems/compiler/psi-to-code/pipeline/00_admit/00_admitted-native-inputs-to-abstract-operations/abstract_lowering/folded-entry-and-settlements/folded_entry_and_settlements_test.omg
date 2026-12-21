@@ -18,7 +18,7 @@ public machine run_admit_folded_entry_and_settlements_test<const Test: AdmitFold
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -110,7 +110,7 @@ public machine test_folded_entry_capture_and_closure()
     plans[0].plan_digest.w3 = 100;
     plans[0].plan_identity_preimage = |si|::digest_from_u64(30);
     plans[1].plan_identity_preimage = |si|::digest_from_u64(40);
-    let independent: [bool; 2] = [true, false];
+    let independent: [bool8; 2] = [true, false];
     mutable rows: [|sel|::SelectedCheckedInvocationRow; 3];
     rows[0] = |sel|::SelectedCheckedInvocationRow {
         plan_index: 0,

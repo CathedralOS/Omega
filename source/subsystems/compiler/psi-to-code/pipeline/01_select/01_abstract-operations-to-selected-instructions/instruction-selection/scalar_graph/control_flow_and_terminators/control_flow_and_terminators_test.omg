@@ -15,7 +15,7 @@ public machine run_control_flow_and_terminators_test<const Test: ControlFlowAndT
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

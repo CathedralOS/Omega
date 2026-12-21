@@ -277,7 +277,7 @@ public const KEY_VZEROUPPER_IDX: u32 = 1043u32;
 // --- Summary records ---
 
 public data X86MachineEffectDecl [copy] {
-    ok: bool;
+    ok: bool8;
     error_code: u8;
     semantic: u16;
     variant: u32;
@@ -290,22 +290,22 @@ public data X86MachineEffectDecl [copy] {
     control: u8;
     size_kind: u8;
     min_bytes: u16;
-    has_max: bool;
+    has_max: bool8;
     max_bytes: u16;
     read_mask: u16;
     write_mask: u16;
     implicit_use_count: u8;
     implicit_def_count: u8;
     clobber_count: u8;
-    clobbers_cond_flags: bool;
-    uses_mxcsr: bool;
+    clobbers_cond_flags: bool8;
+    uses_mxcsr: bool8;
 }
 
 public data X86ScalarCallDecl [copy] {
-    ok: bool;
-    is_tail: bool;
-    is_supervisor: bool;
-    is_table_dispatch: bool;
+    ok: bool8;
+    is_tail: bool8;
+    is_supervisor: bool8;
+    is_table_dispatch: bool8;
     variant: u32;
     pre_call_stack_alignment: u16;
     byte_count: u16;
@@ -323,9 +323,9 @@ public data X86ScalarCallDecl [copy] {
 }
 
 public data ForeignCallbackSpec [copy] {
-    op_matches: bool;
-    is_field: bool;
-    is_stack: bool;
+    op_matches: bool8;
+    is_field: bool8;
+    is_stack: bool8;
     stack_byte_offset: u32;
     field_bytes: u16;
 }
@@ -334,7 +334,7 @@ public data ForeignCallbackSpec [copy] {
 
 public machine check_x86_64_catalog_model(
     arch: u8,
-    is_canonical_identity: bool
+    is_canonical_identity: bool8
 ) -> u8 {
     transition arch != |tp|::ARCH_X86_64 {
         true -> CAT_ERR_ARCH_MISMATCH,
@@ -369,7 +369,7 @@ machine alloc_op(
     operand: u16,
     access: u8,
     class_id: u16,
-    early: bool
+    early: bool8
 ) -> |cc|::RegisterOperandConstraint {
     |cc|::RegisterOperandConstraint {
         operand: operand,
@@ -1506,15 +1506,15 @@ machine make_decl(
     control: u8,
     size_kind: u8,
     min_bytes: u16,
-    has_max: bool,
+    has_max: bool8,
     max_bytes: u16,
     read_mask: u16,
     write_mask: u16,
     imp_use: u8,
     imp_def: u8,
     clob: u8,
-    clob_flags: bool,
-    uses_mxcsr: bool
+    clob_flags: bool8,
+    uses_mxcsr: bool8
 ) -> X86MachineEffectDecl {
     X86MachineEffectDecl {
         ok: true,
@@ -1800,7 +1800,7 @@ public machine x86_64_machine_effect_decl(
         memory_effect: u8,
         trap_behavior: u8,
         min_bytes: u16,
-        has_max_bytes: bool,
+        has_max_bytes: bool8,
         max_bytes: u16,
         read_mask: u16,
         write_mask: u16,
@@ -2063,7 +2063,7 @@ public machine x86_64_machine_effect_decl(
 
 // Mirrors `memory::declaration` for `Semantic::AccessorScalarAccess` (`memory.rs:223-250`).
 public machine x86_64_accessor_scalar_effect(
-    write: bool,
+    write: bool8,
     bytes: u8
 ) -> X86MachineEffectDecl {
     let mem: u8 = match write {
@@ -2144,7 +2144,7 @@ public machine x86_64_accessor_scalar_effect(
 // --- Scalar & normalized-foreign call declarations (`scalar_call.rs`) ---
 
 public machine x86_64_user_direct_call_decl(
-    is_tail: bool,
+    is_tail: bool8,
     read_count: u16,
     write_count: u16
 ) -> X86ScalarCallDecl {
@@ -2196,8 +2196,8 @@ public machine x86_64_user_direct_call_decl(
 
 // Mirrors `x86_64_normalized_foreign_call_declaration` (`scalar_call.rs:77-208`).
 public machine x86_64_normalized_foreign_call_decl(
-    supervisor: bool,
-    table_dispatch: bool,
+    supervisor: bool8,
+    table_dispatch: bool8,
     callbacks: @[ForeignCallbackSpec],
     read_count: u16,
     write_count: u16
@@ -2234,8 +2234,8 @@ public machine x86_64_normalized_foreign_call_decl(
         fld_d: u16,
         stk_d: u16,
         cb_bytes: u16,
-        supervisor: bool,
-        table_dispatch: bool,
+        supervisor: bool8,
+        table_dispatch: bool8,
         read_count: u16,
         write_count: u16,
         fail: X86ScalarCallDecl
@@ -2332,8 +2332,8 @@ public machine x86_64_normalized_foreign_call_decl(
         fld_d: u16,
         stk_d: u16,
         cb_bytes: u16,
-        supervisor: bool,
-        table_dispatch: bool,
+        supervisor: bool8,
+        table_dispatch: bool8,
         read_count: u16,
         write_count: u16,
         fail: X86ScalarCallDecl
@@ -2365,7 +2365,7 @@ public machine x86_64_normalized_foreign_call_decl(
                         }
                     }
                 };
-                let has_priv: bool = fld_d != 0u16 || stk_d != 0u16;
+                let has_priv: bool8 = fld_d != 0u16 || stk_d != 0u16;
                 let mem: u8 = match has_priv {
                     true -> MEM_PRIVATE_CALLBACK_MAT,
                     _ -> {
@@ -2446,7 +2446,7 @@ public machine x86_64_normalized_foreign_call_decl(
 // Selects the canonical normalized-foreign-call base key (`scalar_call.rs:normalized_foreign_constraint`).
 public machine x86_64_normalized_foreign_call_base_key(
     target: |tp|::NativeTarget,
-    is_supervisor: bool
+    is_supervisor: bool8
 ) -> |ck|::OptKey {
     let abi: u8 = |ck|::x86_64_selected_abi(target);
     transition abi == |ck|::ABI_NONE {

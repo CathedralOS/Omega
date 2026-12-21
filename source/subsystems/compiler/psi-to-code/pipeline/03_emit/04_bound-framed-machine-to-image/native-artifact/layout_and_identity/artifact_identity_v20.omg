@@ -35,7 +35,7 @@ public data ByteSliceSpan [copy] {
 }
 
 public data FloatingControlHashInput [copy] {
-    present: bool;
+    present: bool8;
     target: |hbsi|::TargetIdentityDescriptor;
     saved_slot_byte_offset: u64;
     save_offset: u64;
@@ -58,7 +58,7 @@ public data ForeignCallCustodyRow [copy] {
     x86_floating_control: FloatingControlHashInput;
     aarch64_floating_control: FloatingControlHashInput;
     mechanism_span: ByteSliceSpan;
-    has_contribution: bool;
+    has_contribution: bool8;
     contrib_report_id: u64;
     contrib_commitment: [u8; 32];
     contrib_plan_report_id: u64;
@@ -76,7 +76,7 @@ public data InstallAssumptionRow [copy] {
     profile_identity: ByteSliceSpan;
     entry_id: u64;
     installation_id: u64;
-    is_interrupt_delivery: bool;
+    is_interrupt_delivery: bool8;
     env_description_sha256: [u8; 32];
     source_provenance: ByteSliceSpan;
     caller_provenance: ByteSliceSpan;
@@ -113,7 +113,7 @@ public data InstalledScopePair [copy] {
 }
 
 public data PhysicalEntryReqInput [copy] {
-    present: bool;
+    present: bool8;
     psi_vocab_marker: u64;
     psi_fingerprint: [u8; 32];
     target: |hbsi|::TargetIdentityDescriptor;
@@ -127,7 +127,7 @@ public data PhysicalEntryReqInput [copy] {
     param_types_len: u64;
     result_type_identity: ByteSliceSpan;
     plan_bytes: ByteSliceSpan;
-    has_guaranteed_entry_stack: bool;
+    has_guaranteed_entry_stack: bool8;
     guaranteed_entry_stack_commitment: [u8; 32];
     bytes_below_entry_rsp: u64;
     readable_bytes_from_entry_rsp: u64;
@@ -147,7 +147,7 @@ public data PhysicalEntryReqInput [copy] {
 public data ArtifactIdentityFieldsInput [copy] {
     terminal_artifact_identity: [u8; 32];
     target: |hbsi|::TargetIdentityDescriptor;
-    has_image_subsystem: bool;
+    has_image_subsystem: bool8;
     image_subsystem: u16;
     output_counts: [u64; 8];
     callback_placement_report_fp: u64;
@@ -159,11 +159,11 @@ public data ArtifactIdentityFieldsInput [copy] {
     foreign_call_custody_digest: [u8; 32];
     authority_policy_version: u64;
     authority_policy_commitment: [u8; 32];
-    has_permission_policy: bool;
+    has_permission_policy: bool8;
     permission_policy_version: u64;
     permission_policy_commitment: [u8; 32];
     authority_closure_review_identity: [u8; 32];
-    has_boundary_coverage: bool;
+    has_boundary_coverage: bool8;
     boundary_coverage_identity: [u8; 32];
     evidence_scope_kind: u8;
     evidence_scope_identity: [u8; 32];
@@ -205,7 +205,7 @@ machine encode_target_wire(
 
 machine encode_optional_digest(
     enc: @mutable |de|::DomainDigestEncoder,
-    present: bool,
+    present: bool8,
     val: [u8; 32]
 ) {
     match present {

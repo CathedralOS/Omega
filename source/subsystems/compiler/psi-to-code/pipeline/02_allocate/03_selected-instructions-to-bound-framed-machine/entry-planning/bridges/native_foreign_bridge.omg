@@ -14,11 +14,11 @@ public const NF_STATUS_CAPACITY_EXCEEDED: u64 = 6u64;
 const MAX_I32_U64: u64 = 2147483647u64;
 
 public data ForeignArgPlanRow [copy] {
-    is_borrowed: bool;
+    is_borrowed: bool8;
     byte_size: u32;
     alignment: u16;
-    is_indirect: bool;
-    has_indirect_copy: bool;
+    is_indirect: bool8;
+    has_indirect_copy: bool8;
     indirect_copy_offset: u32;
     piece_start: u64;
     piece_count: u64;
@@ -31,12 +31,12 @@ public data ForeignCallPlanRequest [copy] {
     frame_register: u64;
     shadow_bytes: u32;
     stack_commit_granule: u64;
-    has_inline_job: bool;
+    has_inline_job: bool8;
     inline_arg_offset: u32;
     inline_result_offset: u32;
-    has_result: bool;
-    result_is_indirect: bool;
-    result_is_borrowed: bool;
+    has_result: bool8;
+    result_is_indirect: bool8;
+    result_is_borrowed: bool8;
     result_byte_size: u32;
     result_alignment: u16;
     result_piece_start: u64;
@@ -52,7 +52,7 @@ public data PlannedForeignCallResult [copy] {
 }
 
 public machine extent_u32(
-    is_borrowed: bool,
+    is_borrowed: bool8,
     byte_size: u32
 ) -> u32 {
     match is_borrowed {
@@ -257,7 +257,7 @@ machine result_pieces_has_stack_step(
     pieces: @[|bv|::ValuePiece],
     cursor: u64,
     end: u64
-) -> bool
+) -> bool8
     requires end <= pieces.length
     requires cursor <= end
     terminates by end - cursor {
@@ -545,7 +545,7 @@ public machine plan_foreign_call_frame(
                                                                                         false -> {},
                                                                                         true -> {
                                                                                             let res_piece_end: u64 = req.result_piece_start + req.result_piece_count;
-                                                                                            let has_stack_result: bool = !req.result_is_indirect
+                                                                                            let has_stack_result: bool8 = !req.result_is_indirect
                                                                                                 && result_pieces_has_stack_step(
                                                                                                 pieces,
                                                                                                 req.result_piece_start,
@@ -585,7 +585,7 @@ public machine plan_foreign_call_frame(
                                                                             };
                                                                         }
                                                                     };
-                                                                    mutable has_lr: bool = false;
+                                                                    mutable has_lr: bool8 = false;
                                                                     mutable lr_offset: u32 = 0u32;
                                                                     match fail_status == NF_STATUS_OK && req.arch == |bv|::BR_ARCH_AARCH64 {
                                                                         false -> {},

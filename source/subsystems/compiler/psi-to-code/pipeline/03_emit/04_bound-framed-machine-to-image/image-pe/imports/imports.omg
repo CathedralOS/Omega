@@ -11,7 +11,7 @@ use sections.omg as sec;
 public const IMAGE_ORDINAL_FLAG64: u64 = 9223372036854775808u64; // 1 << 63
 
 public data PeImportLayoutSummary [copy] {
-    ok: bool;
+    ok: bool8;
     import_directory_rva: u32;
     import_directory_size: u64;
     ilt_region_offset: u64;
@@ -23,7 +23,7 @@ public data PeImportLayoutSummary [copy] {
 // Mirrors `imports.rs` library/export byte coordinate check: non-empty, no NUL.
 public machine pe_import_name_valid(
     name: @[u8]
-) -> bool {
+) -> bool8 {
     transition name.length == 0u64 {
         true -> false,
         _ -> no_nul(name, 0u64)
@@ -32,7 +32,7 @@ public machine pe_import_name_valid(
     machine no_nul(
         name: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= name.length
         terminates by name.length - byte_index {
         transition byte_index < name.length {
@@ -49,7 +49,7 @@ public machine pe_import_name_valid(
 
 // Mirrors `PeImportLookup` entry word encoding for PE32+ ILT and IAT slots.
 public machine pe_import_lookup_word(
-    is_ordinal: bool,
+    is_ordinal: bool8,
     ordinal: u16,
     rdata_rva: u32,
     hint_name_offset: u32
@@ -184,7 +184,7 @@ public data PeLibraryGroup [copy] {
 }
 
 public data PeGroupPlanResult [copy] {
-    ok: bool;
+    ok: bool8;
     library_count: u64;
     descriptor_table_size: u64;
     ilt_region_offset: u64;
@@ -199,7 +199,7 @@ machine span_bytes_eq_loop(
     b_off: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires a_off <= pool.length && len <= pool.length - a_off && b_off <= pool.length && len <= pool.length - b_off && idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -216,7 +216,7 @@ machine span_eq(
     pool: @[u8],
     a: PeImportNameSpan,
     b: PeImportNameSpan
-) -> bool {
+) -> bool8 {
     match a.length != b.length || a.offset > pool.length || a.length > pool.length - a.offset || b.offset > pool.length || b.length > pool.length - b.offset {
         true -> false,
         false -> span_bytes_eq_loop(pool, a.offset, b.offset, a.length, 0u64)
@@ -264,7 +264,7 @@ machine span_no_nul_loop(
     offset: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires offset <= pool.length && len <= pool.length - offset && idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -280,7 +280,7 @@ machine span_no_nul_loop(
 machine span_name_valid(
     pool: @[u8],
     span: PeImportNameSpan
-) -> bool {
+) -> bool8 {
     match span.length == 0u64 || span.offset > pool.length || span.length > pool.length - span.offset {
         true -> false,
         false -> span_no_nul_loop(pool, span.offset, span.length, 0u64)
@@ -500,7 +500,7 @@ public const PE_IMPORT_PLAN_ERR_NONE: u8 = 6u8;
 
 public data PeImportSpec [copy] {
     library: PeImportNameSpan;
-    is_ordinal: bool;
+    is_ordinal: bool8;
     ordinal: u16;
     export_name: PeImportNameSpan;
 }
@@ -518,9 +518,9 @@ public data PeImportTableResult [copy] {
 // Mirrors `imports.rs::install_import_thunks` locator, target, subsystem, and
 // library/export byte coordinate validation.
 public machine validate_pe_import_plan(
-    is_coff_pe_target: bool,
-    locator_target_matches_image: bool,
-    locator_imports_through_pe: bool,
+    is_coff_pe_target: bool8,
+    locator_target_matches_image: bool8,
+    locator_imports_through_pe: bool8,
     subsystem: u16,
     locator_kind: u8,
     pool: @[u8],
@@ -535,8 +535,8 @@ public machine validate_pe_import_plan(
                     match locator_kind == PE_LOCATOR_OTHER_FOREIGN {
                         true -> PE_IMPORT_PLAN_ERR_LOCATOR_KIND,
                         false -> {
-                            let is_foreign: bool = locator_kind == PE_LOCATOR_FOREIGN_BY_NAME || locator_kind == PE_LOCATOR_FOREIGN_BY_ORDINAL;
-                            let is_component: bool = locator_kind == PE_LOCATOR_COMPONENT;
+                            let is_foreign: bool8 = locator_kind == PE_LOCATOR_FOREIGN_BY_NAME || locator_kind == PE_LOCATOR_FOREIGN_BY_ORDINAL;
+                            let is_component: bool8 = locator_kind == PE_LOCATOR_COMPONENT;
                             match !is_foreign && !is_component {
                                 true -> PE_IMPORT_PLAN_ERR_LOCATOR_KIND,
                                 false ->
@@ -549,7 +549,7 @@ public machine validate_pe_import_plan(
                                                     match !span_name_valid(pool, spec.library) {
                                                         true -> PE_IMPORT_PLAN_ERR_LIBRARY_NAME,
                                                         false -> {
-                                                            let needs_export_name: bool = locator_kind == PE_LOCATOR_FOREIGN_BY_NAME || locator_kind == PE_LOCATOR_COMPONENT;
+                                                            let needs_export_name: bool8 = locator_kind == PE_LOCATOR_FOREIGN_BY_NAME || locator_kind == PE_LOCATOR_COMPONENT;
                                                             match needs_export_name && (spec.is_ordinal || !span_name_valid(pool, spec.export_name)) {
                                                                 true -> PE_IMPORT_PLAN_ERR_EXPORT_NAME,
                                                                 false ->
@@ -608,7 +608,7 @@ machine copy_pool_span(
     dst: @mutable [u8],
     dst_off: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -640,7 +640,7 @@ machine group_import_specs_loop(
         true -> {
             let spec: PeImportSpec = imports[idx];
             let lib: PeImportNameSpan = spec.library;
-            let export_ok: bool = match spec.is_ordinal {
+            let export_ok: bool8 = match spec.is_ordinal {
                 true -> true,
                 false -> span_name_valid(pool, spec.export_name)
             };
@@ -751,7 +751,7 @@ machine emit_library_chain_loop(
                 false -> {
                     let spec: PeImportSpec = imports[cur_import];
                     let hint_off: u64 = hint_name_offsets[cur_import];
-                    let lookup_ok: bool = match spec.is_ordinal {
+                    let lookup_ok: bool8 = match spec.is_ordinal {
                         true -> hint_off == NO_NEXT_IMPORT,
                         false -> hint_off != NO_NEXT_IMPORT && hint_off <= 4294967295u64 - (rdata_rva as u64)
                     };
@@ -832,7 +832,7 @@ machine emit_library_descriptors_loop(
                             let w0: |cb|::WriteResult = |cb|::write_u32(out_buf, desc_off, ilt_rva);
                             let w12: |cb|::WriteResult = |cb|::write_u32(out_buf, desc_off + 12u64, dll_rva);
                             let w16: |cb|::WriteResult = |cb|::write_u32(out_buf, desc_off + 16u64, iat_rva);
-                            let cp_dll: bool = copy_pool_span(pool, grp.name.offset, grp.name.length, out_buf, grp.dll_name_offset, 0u64);
+                            let cp_dll: bool8 = copy_pool_span(pool, grp.name.offset, grp.name.length, out_buf, grp.dll_name_offset, 0u64);
                             match !w0.ok || !w12.ok || !w16.ok || !cp_dll {
                                 true -> IMPORT_TABLE_ERR_BUFFER_TOO_SMALL,
                                 false -> {
@@ -897,7 +897,7 @@ machine emit_hint_names_loop(
                         true -> IMPORT_TABLE_ERR_LAYOUT,
                         false -> {
                             let w_hint: |cb|::WriteResult = |cb|::write_u16(out_buf, hint_off, 0u16);
-                            let cp_sym: bool = copy_pool_span(pool, spec.export_name.offset, spec.export_name.length, out_buf, hint_off + 2u64, 0u64);
+                            let cp_sym: bool8 = copy_pool_span(pool, spec.export_name.offset, spec.export_name.length, out_buf, hint_off + 2u64, 0u64);
                             match !w_hint.ok || !cp_sym {
                                 true -> IMPORT_TABLE_ERR_BUFFER_TOO_SMALL,
                                 false -> emit_hint_names_loop(pool, imports, hint_name_offsets, out_buf, idx + 1u64)

@@ -73,8 +73,8 @@ public data ForeignCallRow [copy] {
     instruction: u64;
     boundary: u64;
     invocation_site: u64;
-    has_import_locator: bool;
-    has_fixed_activation: bool;
+    has_import_locator: bool8;
+    has_fixed_activation: bool8;
 }
 
 public data SuccessorInfo [copy] {
@@ -106,18 +106,18 @@ public data ControlProvenanceResult [copy] {
 
 public data ImportFreeResult [copy] {
     status: u64;
-    import_free: bool;
+    import_free: bool8;
 }
 
 public data UniqueCallLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 machine calls_sorted_loop(
     calls: @[CallSiteRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= calls.length
     terminates by calls.length - idx {
     match idx < calls.length {
@@ -132,7 +132,7 @@ machine calls_sorted_loop(
 
 public machine calls_are_sorted(
     calls: @[CallSiteRow]
-) -> bool {
+) -> bool8 {
     match calls.length <= 1u64 {
         true -> true,
         false -> calls_sorted_loop(calls, 1u64)
@@ -162,11 +162,11 @@ machine bs_call_site(
                             let row: CallSiteRow = calls[mid];
                             match row.instruction == inst_id {
                                 true -> {
-                                    let prev_dup: bool = match mid > 0u64 {
+                                    let prev_dup: bool8 = match mid > 0u64 {
                                         true -> calls[mid - 1u64].instruction == inst_id,
                                         false -> false
                                     };
-                                    let next_dup: bool = match mid + 1u64 < calls.length {
+                                    let next_dup: bool8 = match mid + 1u64 < calls.length {
                                         true -> calls[mid + 1u64].instruction == inst_id,
                                         false -> false
                                     };
@@ -200,7 +200,7 @@ machine linear_unique_call(
     calls: @[CallSiteRow],
     inst_id: u64,
     idx: u64,
-    found: bool,
+    found: bool8,
     found_idx: u64
 ) -> UniqueCallLookup
     requires idx <= calls.length
@@ -221,7 +221,7 @@ machine linear_unique_call(
 
 public machine find_unique_call_site(
     calls: @[CallSiteRow],
-    sorted: bool,
+    sorted: bool8,
     inst_id: u64
 ) -> UniqueCallLookup {
     match sorted && calls_are_sorted(calls) {
@@ -234,8 +234,8 @@ public machine validate_successor_provenance(
     source: SuccessorInfo,
     actual: SuccessorInfo
 ) -> u64 {
-    let role_ok: bool = actual.role == ROLE_SEMANTIC || (actual.role == ROLE_INTERNAL && actual.work_len == 0u64);
-    let ok: bool = actual.role == source.role && actual.psi_edge == source.psi_edge && role_ok && actual.block == source.block && actual.source_target == source.source_target
+    let role_ok: bool8 = actual.role == ROLE_SEMANTIC || (actual.role == ROLE_INTERNAL && actual.work_len == 0u64);
+    let ok: bool8 = actual.role == source.role && actual.psi_edge == source.psi_edge && role_ok && actual.block == source.block && actual.source_target == source.source_target
         && actual.bindings_hash == source.bindings_hash && actual.work_len == source.work_len && actual.work_hash == source.work_hash;
     match ok {
         true -> STATUS_OK,
@@ -287,13 +287,13 @@ machine err_control(
 
 machine successor_valid(
     s: SuccessorInfo
-) -> bool {
+) -> bool8 {
     s.role == ROLE_SEMANTIC || (s.role == ROLE_INTERNAL && s.work_len == 0u64)
 }
 
 public machine resolve_control_provenance(
     calls: @[CallSiteRow],
-    calls_sorted: bool,
+    calls_sorted: bool8,
     foreign_calls: @[ForeignCallRow],
     term: BlockTerminatorInfo,
     inst_id: u64,
@@ -305,7 +305,7 @@ public machine resolve_control_provenance(
     match inst_kind > INST_BRANCH_IF_ZERO_I64 {
         true -> err_control(),
         false -> {
-            let is_call: bool = inst_kind == INST_INTERNAL_CALL || inst_kind == INST_TAIL_CALL || inst_kind == INST_INVOKE_NO_NORMAL;
+            let is_call: bool8 = inst_kind == INST_INTERNAL_CALL || inst_kind == INST_TAIL_CALL || inst_kind == INST_INVOKE_NO_NORMAL;
             match is_call {
                 true -> {
                     let lookup: UniqueCallLookup = find_unique_call_site(calls, calls_sorted, inst_id);

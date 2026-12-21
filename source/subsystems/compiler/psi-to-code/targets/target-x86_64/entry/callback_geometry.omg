@@ -6,7 +6,7 @@ use {psi_layouts_geometry}/scalar_fragments.omg as sf;
 use {backend_calling_conventions}/vocabulary.omg as voc;
 
 public data OptU16 [copy] {
-    some: bool;
+    some: bool8;
     value: u16;
 }
 
@@ -54,7 +54,7 @@ public machine callback_field_bytes(
                         transition count == 0u32 || count > 8u32 {
                             true -> OptU16 { some: false, value: 0u16 },
                             _ -> {
-                                let whole: bool = frag.destination_lsb == 0u16 && frag.width == frag.container_width_bits;
+                                let whole: bool8 = frag.destination_lsb == 0u16 && frag.width == frag.container_width_bits;
                                 let load_b: u32 = match count {
                                     1u32 -> {
                                         mem32 + 1u32

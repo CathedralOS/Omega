@@ -28,23 +28,23 @@ public const NO_VREG: u32 = 4294967295u32;
 
 public data TrafficInstructionRow [copy] {
     kind: u8;
-    is_spill_slot: bool;
+    is_spill_slot: bool8;
     slot_register: u32;
     byte_offset: u32;
     direct_access_bytes: u64;
-    direct_access_writes: bool;
+    direct_access_writes: bool8;
     first_def_vreg: u32;
     first_use_vreg: u32;
 }
 
 public data IndirectTransferOutcome [copy] {
-    matched: bool;
-    writes: bool;
+    matched: bool8;
+    writes: bool8;
     bytes: u64;
 }
 
 public data CandidateSpillBytesResult [copy] {
-    valid: bool;
+    valid: bool8;
     total_bytes: u64;
 }
 
@@ -64,7 +64,7 @@ public machine empty_traffic_instruction(
 
 public machine is_direct_frame_access(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == INST_STORE64 || kind == INST_LOAD64_FRAME || kind == INST_LOAD32_FRAME
 }
 

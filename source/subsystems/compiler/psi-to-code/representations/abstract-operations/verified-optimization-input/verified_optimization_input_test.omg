@@ -30,7 +30,7 @@ public machine with_verified_opt_input_bufs<const Test: VerifiedOptInputTestFn>(
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

@@ -43,7 +43,7 @@ public const ASM_ERR_HW_NO_PRIVILEGED_STOP: u64 = 19u64;
 
 public data FunctionProtocolMeta [copy] {
     machine_id: u64;
-    is_x86_recipe: bool;
+    is_x86_recipe: bool8;
     frame_size_bytes: u64;
     slot_count: u64;
     probe_touches: u64;
@@ -61,7 +61,7 @@ public data FunctionLayoutMeta [copy] {
 public data PhysicalAsmInst [copy] {
     instruction_id: u64;
     control: u64;
-    is_plain_write_encoded: bool;
+    is_plain_write_encoded: bool8;
     operand_count: u64;
     first_operand_read_units_mask: u64;
     unit_defs_mask: u64;
@@ -72,7 +72,7 @@ public data PhysicalAsmInst [copy] {
 public data SelectedAsmDef [copy] {
     instruction_id: u64;
     kind: u64;
-    literal_is_signed: bool;
+    literal_is_signed: bool8;
     literal_signed: i64;
     literal_unsigned: u64;
     prov_op_start: u64;
@@ -86,17 +86,17 @@ public data AssemblyRegVersion [copy] {
     operation: u64;
     value: u64;
     mat_kind: u64;
-    mat_is_signed: bool;
+    mat_is_signed: bool8;
     mat_signed: i64;
     mat_unsigned: u64;
 }
 
 public data AssemblyReturnSpec [copy] {
     machine_id: u64;
-    has_assembly_return: bool;
-    has_hardware_entry: bool;
+    has_assembly_return: bool8;
+    has_hardware_entry: bool8;
     return_view_id: u64;
-    permit_found: bool;
+    permit_found: bool8;
     permit_write_units_mask: u64;
     block_count: u64;
 }
@@ -188,7 +188,7 @@ machine slice_contains_u64(
     count: u64,
     offset: u64,
     needle: u64
-) -> bool
+) -> bool8
     requires offset <= count
     requires start <= data.length
     requires count <= data.length - start
@@ -205,7 +205,7 @@ machine slice_contains_u64(
 
 machine def_zero_extends_32(
     def: SelectedAsmDef
-) -> bool {
+) -> bool8 {
     match def.literal_is_signed {
         true -> def.literal_signed >= 0i64 && def.literal_signed <= 4294967295i64,
         false -> def.literal_unsigned <= 4294967295u64
@@ -215,7 +215,7 @@ machine def_zero_extends_32(
 machine def_matches_version_literal(
     def: SelectedAsmDef,
     ver: AssemblyRegVersion
-) -> bool {
+) -> bool8 {
     match ver.mat_kind == MAT_INT_IMMEDIATE {
         false -> false,
         true ->
@@ -235,11 +235,11 @@ machine establishes(
     ver: AssemblyRegVersion,
     prov_ops: @[u64],
     prov_vals: @[u64]
-) -> bool {
+) -> bool8 {
     match def_matches_version_literal(def, ver) {
         false -> false,
         true -> {
-            let op_ok: bool = match def.prov_op_start <= prov_ops.length {
+            let op_ok: bool8 = match def.prov_op_start <= prov_ops.length {
                 true ->
                     match def.prov_op_count <= prov_ops.length - def.prov_op_start {
                         true -> slice_contains_u64(prov_ops, def.prov_op_start, def.prov_op_count, 0u64, ver.operation),
@@ -247,7 +247,7 @@ machine establishes(
                     },
                 false -> false
             };
-            let val_ok: bool = match def.prov_val_start <= prov_vals.length {
+            let val_ok: bool8 = match def.prov_val_start <= prov_vals.length {
                 true ->
                     match def.prov_val_count <= prov_vals.length - def.prov_val_start {
                         true -> slice_contains_u64(prov_vals, def.prov_val_start, def.prov_val_count, 0u64, ver.value),
@@ -265,7 +265,7 @@ machine all_versions_same_view(
     count: u64,
     version_index: u64,
     expected_view: u64
-) -> bool
+) -> bool8
     requires count <= versions.length
     requires version_index <= count
     terminates by count - version_index {
@@ -284,7 +284,7 @@ machine all_versions_same_view(
 machine versions_same_chunk(
     left: AssemblyRegVersion,
     right: AssemblyRegVersion
-) -> bool {
+) -> bool8 {
     left.operation == right.operation && left.value == right.value && left.mat_kind == right.mat_kind && left.mat_is_signed == right.mat_is_signed
         && left.mat_signed == right.mat_signed && left.mat_unsigned == right.mat_unsigned
 }
@@ -351,7 +351,7 @@ machine validate_writes_loop(
     final_version: AssemblyRegVersion,
     prov_ops: @[u64],
     prov_vals: @[u64],
-    holds_result: bool
+    holds_result: bool8
 ) -> u64
     requires write_count <= phys_insts.length
     requires write_index <= write_count
@@ -368,7 +368,7 @@ machine validate_writes_loop(
             },
         true -> {
             let inst: PhysicalAsmInst = phys_insts[write_index];
-            let footprint_ok: bool = inst.control == CONTROL_FALLTHROUGH && inst.is_plain_write_encoded && inst.unit_defs_mask == permit_write_units_mask
+            let footprint_ok: bool8 = inst.control == CONTROL_FALLTHROUGH && inst.is_plain_write_encoded && inst.unit_defs_mask == permit_write_units_mask
                 && inst.unit_clobbers_mask == 0u64 && inst.unit_uses_mask == 0u64;
             match footprint_ok {
                 false -> ASM_ERR_BAD_WRITE_FOOTPRINT,
@@ -385,7 +385,7 @@ machine validate_writes_loop(
                                     match def_zero_extends_32(def) {
                                         false -> ASM_ERR_NOT_ZERO_EXTENDED_32,
                                         true -> {
-                                            let next_holds: bool = establishes(def, final_version, prov_ops, prov_vals);
+                                            let next_holds: bool8 = establishes(def, final_version, prov_ops, prov_vals);
                                             let next_expected: u64 = match expected_cursor < version_count {
                                                 true -> {
                                                     let exp_head: AssemblyRegVersion = versions[expected_cursor];
@@ -465,8 +465,8 @@ public machine validate_assembly_return(
                                                         true -> {
                                                             let write_count: u64 = phys_count - 1u64;
                                                             let term: PhysicalAsmInst = phys_insts[write_count];
-                                                            let is_ret: bool = term.control == CONTROL_RETURN_STACK || term.control == CONTROL_RETURN_INDIRECT;
-                                                            let term_ok: bool = is_ret && term.operand_count == 1u64 && term.first_operand_read_units_mask == spec.permit_write_units_mask;
+                                                            let is_ret: bool8 = term.control == CONTROL_RETURN_STACK || term.control == CONTROL_RETURN_INDIRECT;
+                                                            let term_ok: bool8 = is_ret && term.operand_count == 1u64 && term.first_operand_read_units_mask == spec.permit_write_units_mask;
                                                             match term_ok {
                                                                 false -> ASM_ERR_BAD_RETURN_TERMINAL,
                                                                 true ->
@@ -513,7 +513,7 @@ machine scan_hardware_entry_insts(
     phys_insts: @[PhysicalAsmInst],
     count: u64,
     inst_index: u64,
-    saw_stop: bool
+    saw_stop: bool8
 ) -> u64
     requires count <= phys_insts.length
     requires inst_index <= count
@@ -532,7 +532,7 @@ machine scan_hardware_entry_insts(
                     match inst.control == CONTROL_RETURN_STACK || inst.control == CONTROL_RETURN_INDIRECT {
                         true -> ASM_ERR_HW_ORDINARY_RETURN,
                         false -> {
-                            let next_stop: bool = saw_stop || inst.control == CONTROL_PRIVILEGED_STOP;
+                            let next_stop: bool8 = saw_stop || inst.control == CONTROL_PRIVILEGED_STOP;
                             scan_hardware_entry_insts(phys_insts, count, inst_index + 1u64, next_stop)
                         }
                     }
@@ -562,7 +562,7 @@ public machine validate_hardware_entry(
                 false -> ASM_ERR_HW_NONZERO_LAYOUT,
                 true -> {
                     let lay: FunctionLayoutMeta = layouts[lay_index];
-                    let lay_ok: bool = lay.frame_size_bytes == 0u64 && lay.red_zone_resident_bytes == 0u64 && lay.callee_save_slot_count == 0u64
+                    let lay_ok: bool8 = lay.frame_size_bytes == 0u64 && lay.red_zone_resident_bytes == 0u64 && lay.callee_save_slot_count == 0u64
                         && lay.local_storage_slot_count == 0u64 && lay.outgoing_abi_byte_size == 0u64;
                     match lay_ok {
                         false -> ASM_ERR_HW_NONZERO_LAYOUT,
@@ -572,7 +572,7 @@ public machine validate_hardware_entry(
                                 false -> ASM_ERR_MISSING_PROTOCOL,
                                 true -> {
                                     let proto: FunctionProtocolMeta = protocols[proto_index];
-                                    let proto_ok: bool = proto.is_x86_recipe && proto.frame_size_bytes == 0u64 && proto.slot_count == 0u64 && proto.probe_touches == 0u64;
+                                    let proto_ok: bool8 = proto.is_x86_recipe && proto.frame_size_bytes == 0u64 && proto.slot_count == 0u64 && proto.probe_touches == 0u64;
                                     match proto_ok {
                                         false -> ASM_ERR_HW_NONZERO_RECIPE,
                                         true -> scan_hardware_entry_insts(phys_insts, phys_count, 0u64, false)

@@ -21,7 +21,7 @@ public machine run_native_bindings_test<const Test: NativeBindingsTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -80,14 +80,14 @@ machine d32(
 machine digests_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     scan(a, b, 0)
 
     machine scan(
         x: @[u8; 32],
         y: @[u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32
         terminates by 32 - i {
         transition i < 32 {
@@ -1057,7 +1057,7 @@ public machine test_access_view_table_and_cycle_guarded_domain_graph()
         |ffp|::DomainDepTarget { domain_index: 3u64, expected_carrier: 30u64 },
         |ffp|::DomainDepTarget { domain_index: 2u64, expected_carrier: 30u64 }
     ];
-    mutable visited: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable visited: [bool8; 8] = [false, false, false, false, false, false, false, false];
     require_true(|ffp|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 0u64, 10u64, @mutable visited[..]));
     require_true(!|ffp|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 0u64, 99u64, @mutable visited[..]));
     require_true(!|ffp|::admits_domain_graph(@domains[..], @routes[..], @deps[..], 2u64, 30u64, @mutable visited[..]));
@@ -1400,7 +1400,7 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
     fill_opaque_48(@mutable exp_sorted[..], false, 0u64);
     fill_opaque_48(@mutable act_reversed[..], true, 0u64);
     mutable empty_rows: [|bd|::OpaqueCustodyRow; 0];
-    mutable empty_seen: [bool; 0];
+    mutable empty_seen: [bool8; 0];
     mutable rows_47: [|bd|::OpaqueCustodyRow; 47];
     mutable rows_48: [|bd|::OpaqueCustodyRow; 48];
 
@@ -1433,7 +1433,7 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
 
     machine fill_ids_48(
         out: @mutable [u64],
-        reversed: bool,
+        reversed: bool8,
         i: u64
     )
         requires out.length >= 48u64 && i <= 48u64
@@ -1480,7 +1480,7 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
     machine check_suppliers_24(
         arr: @[|bd|::EntryTableSupplier],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires arr.length >= 24u64 && i <= 24u64
         terminates by 24u64 - i {
         transition i < 24u64 {
@@ -1501,7 +1501,7 @@ public machine test_heapsort_boundaries_suppliers_and_opaque_roster_48()
 
     machine fill_opaque_48(
         out: @mutable [|bd|::OpaqueCustodyRow],
-        reversed: bool,
+        reversed: bool8,
         i: u64
     )
         requires out.length >= 48u64 && i <= 48u64

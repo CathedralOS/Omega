@@ -22,14 +22,14 @@ public data LocalField [copy] {
     address: u64;
     byte_offset: u32;
     byte_size: u32;
-    shared: bool;
-    written: bool;
+    shared: bool8;
+    written: bool8;
 }
 
 // A nonzero first value indexes immutable operands from one. Otherwise
 // read from the materialized address, or use zero before allocation.
 public data ArrayHome [copy] {
-    live: bool;
+    live: bool8;
     extent: u32;
     first_value: u32;
 }
@@ -44,7 +44,7 @@ public data FieldBytes [copy] {
 const MAX_RECORD_FIELDS: u64 = 320u64;
 
 public data RecordHome [copy] {
-    reference: bool;
+    reference: bool8;
     address: u64;
     count: u64;
     slot: u32;
@@ -57,7 +57,7 @@ public data RecordHome [copy] {
 machine is_written_bit(
     words: [u64; 5],
     position: u64
-) -> bool {
+) -> bool8 {
     let word: u64 = position / 64u64;
     transition word < 5u64 {
         true -> (words[word] & (1u64 << (position % 64u64))) != 0u64,
@@ -89,7 +89,7 @@ public data LocalFields {
 }
 
 public data FieldStep [copy] {
-    ok: bool;
+    ok: bool8;
     next_dest: u64;
 }
 
@@ -139,7 +139,7 @@ machine establish(
     locals: @mutable LocalFields,
     place: u64,
     count: u64
-) -> bool {
+) -> bool8 {
     transition {
         place == 0 || place > locals.homes.length || place > locals.layout.first.length || count == 0 || count > MAX_RECORD_FIELDS -> false,
         locals.homes[place - 1].count != 0 -> false,
@@ -210,7 +210,7 @@ machine establish(
         base: u64,
         count: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= count && count <= stores.length && count <= MAX_RECORD_FIELDS && base <= MAX_RECORD_FIELDS - count
         requires place > 0 && place <= |sets|::CAPACITY
         terminates by count - index {
@@ -244,7 +244,7 @@ machine establish_record_array(
     place: u64,
     count: u64,
     fields_per_element: u64
-) -> bool {
+) -> bool8 {
     transition {
         place == 0 || place > locals.homes.length || place > locals.layout.first.length -> false,
         count == 0 || count > MAX_RECORD_FIELDS || fields_per_element == 0 || fields_per_element > 64 || fields_per_element > count || count % fields_per_element != 0 ->
@@ -334,7 +334,7 @@ machine establish_record_array(
         fields_per_element: u64,
         element_stride: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= count && count <= MAX_RECORD_FIELDS && base <= MAX_RECORD_FIELDS - count
         requires fields_per_element > 0 && fields_per_element <= offsets.length && fields_per_element <= widths.length
         requires place > 0 && place <= |sets|::CAPACITY
@@ -366,7 +366,7 @@ machine store_field(
     locals: @mutable LocalFields,
     field: LocalField,
     source_id: u64
-) -> bool {
+) -> bool8 {
     let home: u64 = field.place -| 1;
     transition {
         field.place == 0 || home >= locals.homes.length || field.position >= MAX_RECORD_FIELDS -> false,
@@ -374,7 +374,7 @@ machine store_field(
             let count: u64 = locals.homes[home].tracked_count;
             // A narrow integer store proves only its low bytes. Keep the
             // Boolean extension fact separate from integer normalization.
-            let boolean: bool = |body|::is_boolean(|body|::local_field_type(@locals.layout, field.place, field.position));
+            let boolean: bool8 = |body|::is_boolean(|body|::local_field_type(@locals.layout, field.place, field.position));
             transition source_id == 0u64 || source_id >= locals.known_zero_ext.length || count > 64u64 {
                 true -> false,
                 false -> {
@@ -415,7 +415,7 @@ machine reaching_value(
     field: LocalField
 ) -> |forwarding|::ForwardLookupResult {
     let scalar: |body|::ScalarType = |body|::local_field_type(@locals.layout, field.place, field.position);
-    let flags: [bool; 1] = [false];
+    let flags: [bool8; 1] = [false];
     let home: u64 = field.place -| 1;
     transition {
         field.place == 0 || home >= locals.homes.length -> |forwarding|::ForwardLookupResult { .. },
@@ -451,7 +451,7 @@ machine copy_leaves(
     arguments: @[u64],
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64
-) -> bool {
+) -> bool8 {
     let source: u64 = op.right;
     let target: u64 = op.left;
     transition {
@@ -493,11 +493,11 @@ machine store_indexed_record(
     op: @|body|::ScalarOperation,
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64
-) -> bool {
+) -> bool8 {
     let source: u64 = op.right;
     let target: u64 = op.left;
     let index: |body|::RuntimeIndex = op.runtime_index;
-    let is_view: bool = |sets|::contains (locals.layout.byte_views, target);
+    let is_view: bool8 = |sets|::contains (locals.layout.byte_views, target);
     let field_count: u64 = match is_view {
         true -> op.constant_high,
         false -> op.constant
@@ -566,17 +566,17 @@ machine store_indexed_record(
         stride: u64,
         target: u64,
         source: u64,
-        is_view: bool,
+        is_view: bool8,
         field_count: u64,
         position: u64
-    ) -> bool
+    ) -> bool8
         requires position <= field_count
         terminates by field_count - position {
         transition position == field_count {
             true -> true,
             false -> {
                 let src_field: LocalField = field_at(locals, source, position);
-                let array_match: bool = match is_view {
+                let array_match: bool8 = match is_view {
                     true -> true,
                     false -> {
                         let dst_layout: LocalField = field_at(locals, target, position);
@@ -622,7 +622,7 @@ machine copy_view_element_record(
     op: @|body|::ScalarOperation,
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64
-) -> bool {
+) -> bool8 {
     let source: u64 = op.right;
     let target: u64 = op.left;
     let stride: u64 = op.constant;
@@ -675,7 +675,7 @@ machine copy_view_element_record(
         target: u64,
         field_count: u64,
         position: u64
-    ) -> bool
+    ) -> bool8
         requires position <= field_count
         terminates by field_count - position {
         transition position == field_count {
@@ -722,7 +722,7 @@ machine copy_record(
     source_start: u64,
     count: u64,
     position: u64
-) -> bool
+) -> bool8
     requires position <= count
     terminates by count - position {
     transition position == count {
@@ -740,7 +740,7 @@ machine copy_record(
                 // it now, before the owner can change again. Keep implicit
                 // zeros lazy until an actual register is needed.
                 _ -> {
-                    let needed: bool = field.address != 0 || field.written || to.address != 0 || to.written;
+                    let needed: bool8 = field.address != 0 || field.written || to.address != 0 || to.written;
                     let value: u64 = match needed {
                         true -> operand(locals, field, operations, cursor),
                         false -> 0
@@ -762,7 +762,7 @@ machine write_field(
     value: u64,
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64
-) -> bool {
+) -> bool8 {
     transition field.address == 0 {
         true -> store_field(locals, field, value),
         false -> {
@@ -786,7 +786,7 @@ machine scalar_row(
     start: u64,
     width: u64,
     column: u64
-) -> bool
+) -> bool8
     requires column <= width
     terminates by width - column {
     let id: u64 = locals.next_register;
@@ -829,7 +829,7 @@ machine initialize_elements(
     width: u64,
     count: u64,
     element: u64
-) -> bool
+) -> bool8
     requires element <= count
     terminates by count - element {
     transition {
@@ -842,7 +842,7 @@ machine initialize_elements(
                 _ -> {
                     let source: u64 = locals.layout.element_sources[slot] as u64;
                     let start: u64 = element *| width;
-                    let ok: bool = match {
+                    let ok: bool8 = match {
                         source == 0 || source == destination || source > locals.arrays.length -> false,
                         locals.arrays[source - 1].live -> scalar_row(locals, arguments, program, cursor, destination, source, start, width, 0),
                         _ -> copy_record(locals, @mutable program.operations[..], cursor, destination, source, start, 0, width, 0)
@@ -885,7 +885,7 @@ machine emit_read(
     result_id: u64,
     result_type: u8,
     dest: u64,
-    forwarded: bool,
+    forwarded: bool8,
     source: u64,
     scalar: |body|::ScalarType,
     operations: @mutable [|ir|::AdmittedOpInput]
@@ -895,7 +895,7 @@ machine emit_read(
     transition dest < operations.length {
         false -> FieldStep { ok: false, next_dest: dest },
         true -> {
-            let extend: bool = forwarded && scalar.width > 0 && scalar.width < 64;
+            let extend: bool8 = forwarded && scalar.width > 0 && scalar.width < 64;
             operations[dest] = |ir|::AdmittedOpInput {
                 operation_kind: match {
                     !forwarded && result_type == |ir|::SCALAR_TYPE_BOOL -> |ir|::ADMIT_OP_CONST_BOOL,
@@ -992,7 +992,7 @@ machine initialize_record(
     scalar: u64,
     nested: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     let width: u64 = values.length +| (op.record_arguments.fields as u64);
     let count: u64 = op.record_arguments.count as u64;
@@ -1044,7 +1044,7 @@ machine bind_reference(
     locals: @mutable LocalFields,
     place: u64,
     address: u64
-) -> bool {
+) -> bool8 {
     transition address > 0 && address < |ir|::MAX_ABSTRACT_VREGS && place > 0 && place <= locals.homes.length && establish(locals, place, 1) {
         false -> false,
         true -> {
@@ -1063,7 +1063,7 @@ public machine bind_result(
     reg: u64,
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64
-) -> bool {
+) -> bool8 {
     let place: u64 = result.place;
     transition {
         place == 0 -> true,
@@ -1079,7 +1079,7 @@ machine materialize(
     count: u64,
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64
-) -> bool {
+) -> bool8 {
     transition {
         place == 0 || count > locals.layout.fields.length -> false,
         place > locals.layout.array_elements.length || place > locals.layout.frame_required.length || place > locals.arrays.length -> false,
@@ -1104,7 +1104,7 @@ public machine bind_record(
     place: u64,
     reg: u64,
     count: u64
-) -> bool {
+) -> bool8 {
     reg > 0 && reg < |ir|::MAX_ABSTRACT_VREGS && count <= |ir|::MAX_ABSTRACT_VREGS - reg && establish(locals, place, count) && bind_fields(
         locals,
         place,
@@ -1120,7 +1120,7 @@ machine bind_fields(
     base: u64,
     count: u64,
     field: u64
-) -> bool
+) -> bool8
     requires field <= count
     terminates by count - field {
     transition field == count {
@@ -1153,7 +1153,7 @@ public machine return_fields(
             transition {
                 count == 1 -> {
                     mutable value: [u64; 1];
-                    let ok: bool = match locals.homes[place - 1].reference {
+                    let ok: bool8 = match locals.homes[place - 1].reference {
                         true -> {
                             value[0] = locals.homes[place - 1].address;
                             value[0] != 0
@@ -1194,7 +1194,7 @@ public machine bind_parameters(
     locals: @mutable LocalFields,
     records: @|inputs|::Table,
     blocks: @[|inputs|::BlockInputs]
-) -> bool {
+) -> bool8 {
     let span: |inputs|::Span = locals.layout.parameters.span;
     let count: u64 = |dense|::arity(records, span);
     count <= |ir|::MAX_ABSTRACT_CALL_ARGS && bind(locals, records, span.first as u64, span.count as u64, 1, 1 +| count, true) && walk(
@@ -1209,7 +1209,7 @@ public machine bind_parameters(
         records: @|inputs|::Table,
         blocks: @[|inputs|::BlockInputs],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <=
         blocks.length
         terminates by
@@ -1238,8 +1238,8 @@ public machine bind_parameters(
         remaining: u64,
         base: u64,
         end: u64,
-        incoming: bool
-    ) -> bool
+        incoming: bool8
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> base == end,
@@ -1261,8 +1261,8 @@ machine bind_input(
     locals: @mutable LocalFields,
     row: |inputs|::Input,
     base: u64,
-    incoming: bool
-) -> bool {
+    incoming: bool8
+) -> bool8 {
     let extent: u64 = row.array_extent;
     transition {
         row.reference -> !incoming && |inputs|::valid_reference(row) && bind_reference(locals, row.place, base),
@@ -1307,7 +1307,7 @@ machine bind_input(
         start: u64,
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,
@@ -1328,11 +1328,11 @@ public machine call_arguments(
     records: @|inputs|::Table,
     slot: u64,
     remaining: u64,
-    in_entry_chain: bool,
+    in_entry_chain: bool8,
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64,
     values: @mutable [u64]
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> values.length == 0,
@@ -1354,11 +1354,11 @@ machine reference(
     operation: u64,
     locals: @mutable LocalFields,
     row: |inputs|::Input,
-    in_entry_chain: bool,
+    in_entry_chain: bool8,
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64,
     values: @mutable [u64]
-) -> bool {
+) -> bool8 {
     transition {
         values.length == 0 || row.place == 0 || row.place > locals.homes.length -> false,
         row.array_extent != 0 -> {
@@ -1429,7 +1429,7 @@ machine reference(
 machine frame_address(
     locals: @mutable LocalFields,
     bytes: u64,
-    dominates_uses: bool,
+    dominates_uses: bool8,
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64
 ) -> u64 {
@@ -1458,7 +1458,7 @@ machine frame_address(
 machine record_address(
     locals: @mutable LocalFields,
     place: u64,
-    dominates_uses: bool,
+    dominates_uses: bool8,
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64
 ) -> u64 {
@@ -1494,7 +1494,7 @@ machine record_address(
         cursor: @mutable u64,
         index: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition remaining == 0 {
             true -> true,
@@ -1526,7 +1526,7 @@ machine access_field(
     ty: u8
 ) -> FieldStep {
     let bytes: u32 = field.byte_size;
-    let store: bool = source != 0;
+    let store: bool8 = source != 0;
     transition {
         at >= operations.length || field.address == 0 || (store && field.shared) || store == (destination != 0) || bytes == 0 || bytes > 8 ->
             FieldStep { next_dest: at, .. },
@@ -1590,7 +1590,7 @@ machine forward_fields(
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64,
     values: @mutable [u64]
-) -> bool {
+) -> bool8 {
     walk(locals, place, operations, cursor, values, 0)
 
     machine walk(
@@ -1600,7 +1600,7 @@ machine forward_fields(
         cursor: @mutable u64,
         values: @mutable [u64],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= values.length
         terminates by values.length - index {
         transition index == values.length {
@@ -1675,7 +1675,7 @@ public machine edge_bindings(
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64,
     bindings: @mutable |ir|::ScalarBindings
-) -> bool {
+) -> bool8 {
     |inputs|::matches(records, actual, formal) && walk(
         locals,
         records,
@@ -1719,7 +1719,7 @@ public machine edge_bindings(
         operations: @mutable [|ir|::AdmittedOpInput],
         cursor: @mutable u64,
         bindings: @mutable |ir|::ScalarBindings
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         let index: u64 = bindings.count;
         transition {
@@ -1774,7 +1774,7 @@ machine move_fields(
     locals: @mutable LocalFields,
     source: u64,
     destination: u64
-) -> bool {
+) -> bool8 {
     transition {
         source == 0 || source > locals.homes.length || destination == 0 || destination > locals.homes.length || source == destination -> false,
         locals.homes[destination - 1].count != 0 -> false,
@@ -1847,7 +1847,7 @@ machine install_array(
     arguments: @[u64],
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64
-) -> bool {
+) -> bool8 {
     transition {
         place == 0 || place > locals.arrays.length || place > locals.homes.length || place > locals.layout.frame_required.length -> false,
         locals.arrays[place - 1].live || locals.homes[place - 1].count != 0 || locals.homes[place - 1].address != 0 -> false,
@@ -1866,7 +1866,7 @@ machine array_address(
     place: u64,
     stride: u64,
     arguments: @[u64],
-    dominates_uses: bool,
+    dominates_uses: bool8,
     from: u64,
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64
@@ -1885,7 +1885,7 @@ machine array_address(
             let end: u64 = start +| extent;
             let field: LocalField = LocalField { address: pointer, byte_size: size, .. };
             let zero: u64 = locals.next_register;
-            let ready: bool = match {
+            let ready: bool8 = match {
                 pointer == 0 || size == 0 -> false,
                 from != 0 -> populate(locals, field, stride, @arguments[..0], 0, from, operations, cursor, extent),
                 array.first_value != 0 ->
@@ -1952,7 +1952,7 @@ machine array_address(
         operations: @mutable [|ir|::AdmittedOpInput],
         cursor: @mutable u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0 -> true,
@@ -1985,7 +1985,7 @@ machine observe(
     locals: @mutable LocalFields,
     arguments: @[u64],
     op: |body|::ScalarOperation,
-    in_entry_chain: bool,
+    in_entry_chain: bool8,
     dest: u64,
     operations: @mutable [|ir|::AdmittedOpInput]
 ) -> FieldStep {
@@ -2064,7 +2064,7 @@ machine discriminant(
     locals: @mutable LocalFields,
     place: u64,
     tag: u64,
-    constructor: bool,
+    constructor: bool8,
     operation: u64,
     result: u64,
     dest: u64,
@@ -2143,7 +2143,7 @@ public machine payload_values(
     cursor: @mutable u64,
     values: @mutable [u64],
     index: u64
-) -> bool
+) -> bool8
     requires index <= fields.length && fields.length == values.length
     terminates by fields.length - index {
     transition {
@@ -2208,7 +2208,7 @@ machine subslice(
         true -> 1,
         false -> op.constant
     };
-    let scaled: bool = stride != 1;
+    let scaled: bool8 = stride != 1;
     let reg: u64 = locals.next_register;
     let pointer: u64 = match scaled {
         true -> reg +| 2,
@@ -2269,17 +2269,17 @@ machine indexed_read(
     op: |body|::ScalarOperation,
     ty: u8,
     dest: u64,
-    entry: bool,
+    entry: bool8,
     operations: @mutable [|ir|::AdmittedOpInput]
 ) -> FieldStep {
     let rejected: FieldStep = FieldStep { next_dest: dest, .. };
     let index: |body|::RuntimeIndex = op.runtime_index;
     let place: u64 = op.left;
-    let measured: bool = op.kind == |structural|::OP_BYTE_SEQUENCE_READ;
-    let member: bool = index.field != 0;
+    let measured: bool8 = op.kind == |structural|::OP_BYTE_SEQUENCE_READ;
+    let member: bool8 = index.field != 0;
     let first: LocalField = field_at(locals, place, index.field -| 1);
     let shape: |abi|::ValueShape = field_geometry(op.result.scalar_type);
-    let projected_view: bool = measured && op.constant != 0;
+    let projected_view: bool8 = measured && op.constant != 0;
     let stride: u64 = match {
         projected_view -> op.constant,
         measured || member -> |zeroed|::compute_aligned_stride(shape.byte_size as u64, shape.alignment as u64),
@@ -2353,13 +2353,13 @@ machine borrow_bytes(
     locals: @mutable LocalFields,
     op: |body|::ScalarOperation,
     dest: u64,
-    entry: bool,
+    entry: bool8,
     operations: @mutable [|ir|::AdmittedOpInput]
 ) -> FieldStep {
     let failed: FieldStep = FieldStep { next_dest: dest, .. };
     let place: u64 = op.left;
     let array: u64 = op.right;
-    let member: bool = op.runtime_index.field != 0;
+    let member: bool8 = op.runtime_index.field != 0;
     transition {
         place == 0 || place > locals.homes.length || array == 0 || array > locals.arrays.length || array > locals.homes.length || array > locals.layout.array_elements.length ->
             failed,
@@ -2373,7 +2373,7 @@ machine borrow_bytes(
                 true -> record_address(locals, array, entry, operations, @mutable cursor),
                 false -> 0
             };
-            let shifted: bool = first.byte_offset != 0;
+            let shifted: bool8 = first.byte_offset != 0;
             let reg: u64 = locals.next_register;
             let ptr_reg: u64 = match shifted {
                 true -> reg +| 1,
@@ -2446,15 +2446,15 @@ machine store_element(
     locals: @mutable LocalFields,
     op: |body|::ScalarOperation,
     dest: u64,
-    entry: bool,
+    entry: bool8,
     operations: @mutable [|ir|::AdmittedOpInput]
 ) -> FieldStep {
     let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
     let place: u64 = op.left;
     let value: u64 = op.right;
     let index: |body|::RuntimeIndex = op.runtime_index;
-    let dynamic: bool = index.value != 0;
-    let member: bool = index.field != 0;
+    let dynamic: bool8 = index.value != 0;
+    let member: bool8 = index.field != 0;
     transition {
         place == 0 || place > locals.homes.length || place > locals.arrays.length || place > locals.layout.array_elements.length -> rejected,
         value == 0 || value >= |ir|::MAX_ABSTRACT_VREGS -> rejected,
@@ -2575,7 +2575,7 @@ machine store_view_element(
     let value: u64 = op.right;
     let index: |body|::RuntimeIndex = op.runtime_index;
     let stride: u64 = op.constant;
-    let projected: bool = index.field != 0;
+    let projected: bool8 = index.field != 0;
     let write_bytes: u64 = match projected {
         true -> index.projected_bytes,
         false -> stride
@@ -2666,7 +2666,7 @@ machine store_literal_chunks(
     locals: @mutable LocalFields,
     operations: @mutable [|ir|::AdmittedOpInput],
     cursor: @mutable u64
-) -> bool
+) -> bool8
     requires offset <= literal.length && literal.length <= 65535u64
     terminates by literal.length - offset {
     transition offset == literal.length {
@@ -2715,7 +2715,7 @@ public machine lower_byte_literal(
     out_input: @mutable |ir|::AdmittedNativeInputProgram
 ) -> FieldStep {
     let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
-    let unit: bool = op.result.id == 0u64 && |body|::same_type(op.result.scalar_type, |body|::unit_result_type());
+    let unit: bool8 = op.result.id == 0u64 && |body|::same_type(op.result.scalar_type, |body|::unit_result_type());
     let place: u64 = op.left;
     let literal_start: u64 = op.constant;
     let byte_length: u64 = op.constant_high;
@@ -2772,11 +2772,11 @@ public machine lower(
     locals: @mutable LocalFields,
     op: |body|::ScalarOperation,
     result_type: u8,
-    in_entry_chain: bool,
+    in_entry_chain: bool8,
     dest: u64,
     out_input: @mutable |ir|::AdmittedNativeInputProgram
 ) -> FieldStep {
-    let unit: bool = op.result.id == 0u64 && |body|::same_type(op.result.scalar_type, |body|::unit_result_type());
+    let unit: bool8 = op.result.id == 0u64 && |body|::same_type(op.result.scalar_type, |body|::unit_result_type());
     let rejected: FieldStep = FieldStep { ok: false, next_dest: dest };
     transition {
         unit && op.kind == |structural|::OP_BYTE_SEQUENCE_SUBSLICE -> subslice(locals, op, dest, @mutable out_input.operations[..]),
@@ -2785,10 +2785,10 @@ public machine lower(
         unit && op.kind == |structural|::OP_ELEMENT_VIEW_WRITE -> store_view_element(locals, op, dest, @mutable out_input.operations[..]),
         |body|::reference_operation(op.kind) -> {
             mutable cursor: u64 = dest;
-            let ok: bool = match {
+            let ok: bool8 = match {
                 !unit || op.left == 0 || op.left > locals.homes.length -> false,
                 op.kind == |structural|::OP_RELEASE_REFERENCE -> {
-                    let live: bool = locals.homes[op.left - 1].reference;
+                    let live: bool8 = locals.homes[op.left - 1].reference;
                     locals.homes[op.left - 1] = RecordHome { .. };
                     live
                 },
@@ -2835,7 +2835,7 @@ public machine lower(
             observe(locals, arguments, op, in_entry_chain, dest, @mutable out_input.operations[..]),
         locals.arrays[op.left - 1].live -> rejected,
         |body|::scalar_array_constructor(@op) -> {
-            let explicit: bool = op.kind == |structural|::OP_ESTABLISH_SCALAR_ARRAY;
+            let explicit: bool8 = op.kind == |structural|::OP_ESTABLISH_SCALAR_ARRAY;
             let base: u64 = op.argument_start;
             transition {
                 !unit || op.constant != 0 || op.right > 4294967295u64 / 8u64 || field_at(locals, op.left, 0).place != 0 -> rejected,
@@ -2850,7 +2850,7 @@ public machine lower(
                         }
                     };
                     mutable cursor: u64 = dest;
-                    let ok: bool = install_array(locals, op.left, array, 0, arguments, @mutable out_input.operations[..], @mutable cursor);
+                    let ok: bool8 = install_array(locals, op.left, array, 0, arguments, @mutable out_input.operations[..], @mutable cursor);
                     FieldStep { ok: ok, next_dest: cursor }
                 }
             }
@@ -2858,7 +2858,7 @@ public machine lower(
         op.kind == |structural|::OP_ESTABLISH_STRUCTURAL_ARRAY -> {
             mutable cursor: u64 = dest;
             let total: u64 = op.constant *| op.right;
-            let ok: bool = unit && establish_record_array(locals, op.left, total, op.right) && initialize_elements(
+            let ok: bool8 = unit && establish_record_array(locals, op.left, total, op.right) && initialize_elements(
                 locals,
                 arguments,
                 out_input,
@@ -2872,10 +2872,10 @@ public machine lower(
         },
         |body|::record_copy(op.kind) -> {
             mutable cursor: u64 = dest;
-            let view: bool = |sets|::contains (locals.layout.byte_views, op.left);
-            let view_replace: bool = view && op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && op.runtime_index.value != 0 && op.runtime_index.extent == 0;
-            let whole: bool = !view || view_replace || (op.constant == 2 && op.constant_high == 0 && |sets|::contains (locals.layout.byte_views, op.right));
-            let ok: bool = unit && whole && copy_leaves(locals, @op, arguments, @mutable out_input.operations[..], @mutable cursor);
+            let view: bool8 = |sets|::contains (locals.layout.byte_views, op.left);
+            let view_replace: bool8 = view && op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && op.runtime_index.value != 0 && op.runtime_index.extent == 0;
+            let whole: bool8 = !view || view_replace || (op.constant == 2 && op.constant_high == 0 && |sets|::contains (locals.layout.byte_views, op.right));
+            let ok: bool8 = unit && whole && copy_leaves(locals, @op, arguments, @mutable out_input.operations[..], @mutable cursor);
             match ok && view && !view_replace && op.left > 0 && op.left <= locals.homes.length {
                 true -> {
                     locals.homes[op.left - 1].reference = true;
@@ -2889,7 +2889,7 @@ public machine lower(
             let base: u64 = op.argument_start;
             let count: u64 = op.argument_count;
             let width: u64 = count +| (op.record_arguments.fields as u64);
-            let tagged: bool = |body|::case_constructor(op.kind);
+            let tagged: bool8 = |body|::case_constructor(op.kind);
             transition {
                 !unit || op.right == 0 || base > arguments.length || count > arguments.length - base -> rejected,
                 op.constant_high > op.constant || width > op.constant - op.constant_high -> rejected,
@@ -2899,7 +2899,7 @@ public machine lower(
                 !initialize_record(locals, arguments, out_input, @mutable cursor, @op, @arguments[base..base + count], records, 0, 0, 0, count +| (op.record_arguments.count as u64)) ->
                     rejected,
                 !tagged -> {
-                    let ok: bool = materialize(locals, op.left, op.constant, @mutable out_input.operations[..], @mutable cursor);
+                    let ok: bool8 = materialize(locals, op.left, op.constant, @mutable out_input.operations[..], @mutable cursor);
                     FieldStep { ok: ok, next_dest: cursor }
                 },
                 _ -> discriminant(locals, op.left, op.right, true, op.id, op.result.id, cursor, @mutable out_input.operations[..])
@@ -2907,11 +2907,11 @@ public machine lower(
         },
         op.kind == |structural|::OP_ESTABLISH_ZEROED_STRUCTURAL -> {
             mutable cursor: u64 = dest;
-            let established: bool = match op.constant_high != 0 {
+            let established: bool8 = match op.constant_high != 0 {
                 true -> establish_record_array(locals, op.left, op.constant, op.constant_high),
                 false -> establish(locals, op.left, op.constant)
             };
-            let ok: bool = unit && op.right != 0u64 && established && materialize(
+            let ok: bool8 = unit && op.right != 0u64 && established && materialize(
                 locals,
                 op.left,
                 op.constant,
@@ -2926,7 +2926,7 @@ public machine lower(
                 field.place == 0 -> rejected,
                 op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE -> {
                     mutable cursor: u64 = dest;
-                    let ok: bool = unit && (in_entry_chain || field.address != 0) && write_field(
+                    let ok: bool8 = unit && (in_entry_chain || field.address != 0) && write_field(
                         locals,
                         field,
                         op.right,

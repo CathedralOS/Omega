@@ -218,18 +218,18 @@ public data IntType [copy] {
 }
 
 public data IntVal [copy] {
-    is_signed: bool;
+    is_signed: bool8;
     unsigned_val: u64;
     signed_val: i64;
 }
 
 public data OptIntVal [copy] {
-    some: bool;
+    some: bool8;
     val: IntVal;
 }
 
 public data OptU32Val [copy] {
-    some: bool;
+    some: bool8;
     value: u32;
 }
 
@@ -247,18 +247,18 @@ public data IntegerOpSpec [copy] {
     result_idx: u64;
     ty: IntType;
     aux_ty: IntType;
-    const_is_int: bool;
+    const_is_int: bool8;
     const_val: IntVal;
     left_idx: u64;
     right_idx: u64;
     policy: u8;
     sub_op: u8;
-    has_obligation: bool;
+    has_obligation: bool8;
 }
 
 public data LowerOpResult [copy] {
     error: u8;
-    handled: bool;
+    handled: bool8;
 }
 
 public machine int_type(
@@ -271,7 +271,7 @@ public machine int_type(
 public machine int_type_eq(
     a: IntType,
     b: IntType
-) -> bool {
+) -> bool8 {
     a.sign == b.sign && a.bits == b.bits
 }
 
@@ -300,19 +300,19 @@ public machine empty_slot(
 
 machine is_valid_sign(
     sign: u8
-) -> bool {
+) -> bool8 {
     sign == SIGN_UNSIGNED || sign == SIGN_SIGNED
 }
 
 machine is_valid_fixed_int_type(
     ty: IntType
-) -> bool {
+) -> bool8 {
     ty.bits >= 1u16 && ty.bits <= 64u16 && is_valid_sign(ty.sign)
 }
 
 public machine int_type_is_computational(
     scalar_type: IntType
-) -> bool {
+) -> bool8 {
     // IntType represents closed fixed integers, including non-word widths.
     scalar_type.bits >= 1u16 && scalar_type.bits <= 4096u16 && is_valid_sign(scalar_type.sign)
 }
@@ -320,7 +320,7 @@ public machine int_type_is_computational(
 public machine int_type_admits(
     ty: IntType,
     v: IntVal
-) -> bool {
+) -> bool8 {
     transition ty.bits >= 1u16 && ty.bits <= 64u16 && is_valid_sign(ty.sign) {
         true -> {
             let b: u64 = ty.bits as u64;
@@ -363,7 +363,7 @@ public machine int_type_admits(
 public machine int_can_widen_to(
     source: IntType,
     target: IntType
-) -> bool {
+) -> bool8 {
     is_valid_sign(source.sign) && is_valid_sign(target.sign) && source.bits >= 1u16 && source.bits < target.bits && target.bits <= 64u16 && (source.sign == target.sign
         || (source.sign == SIGN_UNSIGNED && target.sign == SIGN_SIGNED))
 }
@@ -371,7 +371,7 @@ public machine int_can_widen_to(
 public machine int_can_exact_cast_to(
     src: IntType,
     dst: IntType
-) -> bool {
+) -> bool8 {
     is_valid_fixed_int_type(src) && is_valid_fixed_int_type(dst)
 }
 
@@ -380,7 +380,7 @@ machine matching_fixed_operands(
     result_type: IntType,
     left: IntType,
     right: IntType
-) -> bool {
+) -> bool8 {
     is_valid_fixed_int_type(result_type) && int_type_eq(left, result_type) && int_type_eq(right, result_type)
 }
 
@@ -388,7 +388,7 @@ public machine admits_exact_add_operands(
     result_type: IntType,
     left: IntType,
     right: IntType
-) -> bool {
+) -> bool8 {
     matching_fixed_operands(result_type, left, right)
 }
 
@@ -396,7 +396,7 @@ public machine admits_exact_subtract_operands(
     result_type: IntType,
     left: IntType,
     right: IntType
-) -> bool {
+) -> bool8 {
     matching_fixed_operands(result_type, left, right)
 }
 
@@ -994,8 +994,8 @@ public machine lower_integer_operation(
         spec: IntegerOpSpec,
         left: IntType,
         right: IntType
-    ) -> bool {
-        let exact: bool = spec.op_kind == OP_ARITH && spec.policy == POLICY_EXACT;
+    ) -> bool8 {
+        let exact: bool8 = spec.op_kind == OP_ARITH && spec.policy == POLICY_EXACT;
         transition {
             exact && spec.sub_op == ARITH_ADD -> admits_exact_add_operands(spec.ty, left, right),
             exact && spec.sub_op == ARITH_SUB -> admits_exact_subtract_operands(spec.ty, left, right),
@@ -1013,8 +1013,8 @@ public machine lower_integer_operation(
             _ -> {
                 let left: ScalarSlot = values[spec.left_idx];
                 let right: ScalarSlot = values[spec.right_idx];
-                let arithmetic: bool = spec.op_kind == OP_ARITH;
-                let arith_valid: bool = !arithmetic || (spec.policy <= POLICY_SATURATING && spec.sub_op <= ARITH_MUL && ((spec.policy == POLICY_EXACT) == spec.has_obligation));
+                let arithmetic: bool8 = spec.op_kind == OP_ARITH;
+                let arith_valid: bool8 = !arithmetic || (spec.policy <= POLICY_SATURATING && spec.sub_op <= ARITH_MUL && ((spec.policy == POLICY_EXACT) == spec.has_obligation));
                 transition {
                     left.kind == VAL_ABSENT || right.kind == VAL_ABSENT -> LowerOpResult { error: SC_ERR_UNKNOWN_VALUE, handled: false },
                     !is_valid_fixed_int_type(spec.ty) || !arith_valid || (left.kind != VAL_INT_IMM && left.kind != VAL_INT_RUNTIME) || (right.kind != VAL_INT_IMM && right.kind != VAL_INT_RUNTIME) || !binary_operands_match(spec, left.ty, right.ty) ->

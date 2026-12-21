@@ -69,10 +69,10 @@ public data ExitInstRow [copy] {
     byte_len: u64;
     block_end: u64;
     opcode_tag: u32;
-    has_branch: bool;
-    has_callback_mem: bool;
-    is_syscall: bool;
-    has_selector_read: bool;
+    has_branch: bool8;
+    has_callback_mem: bool8;
+    is_syscall: bool8;
+    has_selector_read: bool8;
     writes: UnitMask;
 }
 
@@ -127,14 +127,14 @@ public machine unit_mask_diff(
 
 public machine unit_mask_is_empty(
     a: UnitMask
-) -> bool {
+) -> bool8 {
     a.low == 0u64 && a.high == 0u64
 }
 
 public machine unit_mask_eq(
     a: UnitMask,
     b: UnitMask
-) -> bool {
+) -> bool8 {
     a.low == b.low && a.high == b.high
 }
 
@@ -175,10 +175,10 @@ public machine call_memory_stack_effects_match(
     eff_control: u8,
     eff_stack: u8,
     eff_memory: u8,
-    has_callback_mem: bool,
-    has_selector_read: bool
-) -> bool {
-    let stack_ok: bool = match eff_control == EFF_CTRL_DIRECT_TAIL_CALL {
+    has_callback_mem: bool8,
+    has_selector_read: bool8
+) -> bool8 {
+    let stack_ok: bool8 = match eff_control == EFF_CTRL_DIRECT_TAIL_CALL {
         true -> eff_stack == EFF_STACK_UNCHANGED,
         false ->
             match arch == ARCH_X86_64 {
@@ -190,7 +190,7 @@ public machine call_memory_stack_effects_match(
                     }
             }
     };
-    let mem_ok: bool = match eff_control == EFF_CTRL_INDIRECT_EXTERNAL {
+    let mem_ok: bool8 = match eff_control == EFF_CTRL_INDIRECT_EXTERNAL {
         true -> eff_memory == EFF_MEM_READ_TABLE_FIELD,
         false ->
             match eff_control == EFF_CTRL_INDIRECT_TABLE {
@@ -230,7 +230,7 @@ public machine validate_return_row(
     match row.has_branch {
         true -> EXIT_ERR_RETURN_ENCODING_MISMATCH,
         false -> {
-            let placement_ok: bool = row.byte_len <= row.block_end && row.offset == row.block_end - row.byte_len;
+            let placement_ok: bool8 = row.byte_len <= row.block_end && row.offset == row.block_end - row.byte_len;
             match !placement_ok {
                 true -> EXIT_ERR_RETURN_PLACEMENT_MISMATCH,
                 false -> {
@@ -267,7 +267,7 @@ machine rows_strictly_increasing_loop(
     len: u64,
     idx: u64,
     prev_id: u32
-) -> bool
+) -> bool8
     requires len <= rows.length && idx <= len
     terminates by len - idx {
     transition (idx < len) {
@@ -285,7 +285,7 @@ machine rows_strictly_increasing_loop(
 public machine rows_strictly_increasing_inst_ids(
     rows: @[ExitInstRow],
     len: u64
-) -> bool
+) -> bool8
     requires len <= rows.length {
     match len <= 1u64 {
         true -> true,
@@ -298,7 +298,7 @@ machine has_dup_inst_inner_loop(
     len: u64,
     target_id: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= rows.length && idx <= len
     terminates by len - idx {
     transition (idx < len) {
@@ -345,12 +345,12 @@ machine find_dup_inst(
 
 machine check_exit_rows_loop(
     arch: u8,
-    has_frame: bool,
-    exact_control_privileged_exit: bool,
+    has_frame: bool8,
+    exact_control_privileged_exit: bool8,
     callee_saved: UnitMask,
     allowed_callee_saved: UnitMask,
     link_units: UnitMask,
-    allow_link_write: bool,
+    allow_link_write: bool8,
     stack_units: UnitMask,
     rows: @[ExitInstRow],
     row_count: u64,
@@ -407,7 +407,7 @@ machine check_exit_rows_loop(
                         trap_count: trap_cnt
                     },
                 false -> {
-                    let illegal_link: bool = !exact_control_privileged_exit && !allow_link_write && !unit_mask_is_empty(unit_mask_intersect(
+                    let illegal_link: bool8 = !exact_control_privileged_exit && !allow_link_write && !unit_mask_is_empty(unit_mask_intersect(
                         row.writes,
                         link_units
                     ));
@@ -424,7 +424,7 @@ machine check_exit_rows_loop(
                             },
                         false -> {
                             let next_mod: UnitMask = unit_mask_union(modified, cs_written);
-                            let writes_stack: bool = !unit_mask_is_empty(unit_mask_intersect(row.writes, stack_units));
+                            let writes_stack: bool8 = !unit_mask_is_empty(unit_mask_intersect(row.writes, stack_units));
                             match row.control_kind == CTRL_RETURN {
                                 true -> {
                                     let rc: u32 = validate_return_row(arch, row);
@@ -462,7 +462,7 @@ machine check_exit_rows_loop(
                                 false ->
                                     match row.control_kind == CTRL_TRAP {
                                         true -> {
-                                            let trap_ok: bool = row.byte_len > 0u64 && !row.has_branch && row.byte_len <= row.block_end && row.offset == row.block_end - row.byte_len
+                                            let trap_ok: bool8 = row.byte_len > 0u64 && !row.has_branch && row.byte_len <= row.block_end && row.offset == row.block_end - row.byte_len
                                                 && row.eff_stack == EFF_STACK_UNCHANGED && row.eff_memory == EFF_MEM_NONE;
                                             match !trap_ok {
                                                 true ->
@@ -510,7 +510,7 @@ machine check_exit_rows_loop(
                                                                 trap_count: trap_cnt
                                                             },
                                                         false -> {
-                                                            let pe_ok: bool = row.byte_len > 0u64 && !row.has_branch && row.byte_len <= row.block_end
+                                                            let pe_ok: bool8 = row.byte_len > 0u64 && !row.has_branch && row.byte_len <= row.block_end
                                                                 && row.offset == row.block_end - row.byte_len && row.eff_control == EFF_CTRL_HOSTED_EXIT
                                                                 && row.eff_trap == EFF_TRAP_HOSTED_EXIT_RETURNED && row.eff_stack == EFF_STACK_UNCHANGED
                                                                 && row.eff_memory == EFF_MEM_NONE;
@@ -617,7 +617,7 @@ machine check_exit_rows_loop(
                                                                                 trap_count: trap_cnt
                                                                             },
                                                                         false -> {
-                                                                            let fc_ok: bool = match row.is_syscall {
+                                                                            let fc_ok: bool8 = match row.is_syscall {
                                                                                 true ->
                                                                                     row.eff_control == EFF_CTRL_SUPERVISOR_CALL && row.eff_stack == EFF_STACK_UNCHANGED
                                                                                         && row.eff_memory == EFF_MEM_NONE,
@@ -770,12 +770,12 @@ machine check_exit_rows_loop(
 
 public machine verify_function_exit_contract(
     arch: u8,
-    has_frame: bool,
-    exact_control_privileged_exit: bool,
+    has_frame: bool8,
+    exact_control_privileged_exit: bool8,
     callee_saved: UnitMask,
     allowed_callee_saved: UnitMask,
     link_units: UnitMask,
-    allow_link_write: bool,
+    allow_link_write: bool8,
     stack_units: UnitMask,
     rows: @[ExitInstRow],
     row_count: u64
@@ -831,7 +831,7 @@ public machine verify_function_exit_contract(
 // Dense SoA strict monotonicity check mirroring `exit_contract::instructions::layout_rows_strictly_increasing`.
 public machine exit_instruction_ids_strictly_increasing(
     inst_ids: @[u32]
-) -> bool {
+) -> bool8 {
     transition inst_ids.length <= 1u64 {
         true -> true,
         false -> scan_strictly_increasing(inst_ids, 1u64)
@@ -840,7 +840,7 @@ public machine exit_instruction_ids_strictly_increasing(
     machine scan_strictly_increasing(
         ids: @[u32],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= ids.length
         terminates by ids.length - idx {
         transition idx < ids.length {
@@ -864,7 +864,7 @@ public machine find_exit_instruction_index(
     inst_ids: @[u32],
     hint_index: u64,
     target_id: u32,
-    is_strictly_increasing: bool
+    is_strictly_increasing: bool8
 ) -> u64
     ensures result <= inst_ids.length {
     match hint_index < inst_ids.length {
@@ -879,7 +879,7 @@ public machine find_exit_instruction_index(
     machine lookup_fallback(
         ids: @[u32],
         target: u32,
-        sorted: bool
+        sorted: bool8
     ) -> u64
         ensures result <= ids.length {
         match sorted {

@@ -25,7 +25,7 @@ public data ComponentProductRow [copy] {
     selection_id: u64;
     application_id: u64;
     manifest_identity: u64;
-    has_same_stack_supply: bool;
+    has_same_stack_supply: bool8;
     stack_bytes: u64;
     stack_alignment: u32;
     hosted_foreign_frame_count: u32;
@@ -55,7 +55,7 @@ public data SettledComponentCall [copy] {
 }
 
 public data RejoinLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -93,7 +93,7 @@ public machine compact_report(
 
 machine is_power_of_two_u32(
     v: u32
-) -> bool {
+) -> bool8 {
     v > 0u32 && (v & (v - 1u32)) == 0u32
 }
 
@@ -130,7 +130,7 @@ machine contains_u32(
     items: @[u32],
     target: u32,
     item_index: u64
-) -> bool
+) -> bool8
     requires item_index <= items.length
     terminates by items.length - item_index {
     match item_index < items.length {
@@ -146,7 +146,7 @@ machine contains_u32(
 machine contains_u32_sorted(
     items: @[u32],
     target: u32
-) -> bool {
+) -> bool8 {
     bsearch(items, target, 0u64, items.length)
 
     machine bsearch(
@@ -154,7 +154,7 @@ machine contains_u32_sorted(
         target: u32,
         lo: u64,
         span: u64
-    ) -> bool
+    ) -> bool8
         requires lo <= items.length && span <= items.length - lo
         terminates by span {
         transition span > 0u64 {
@@ -184,7 +184,7 @@ machine contains_u32_sorted(
 
 machine is_sorted_u64(
     items: @[u64]
-) -> bool {
+) -> bool8 {
     transition items.length <= 1u64 {
         true -> true,
         _ -> check(items, 1u64)
@@ -193,7 +193,7 @@ machine is_sorted_u64(
     machine check(
         items: @[u64],
         item_index: u64
-    ) -> bool
+    ) -> bool8
         requires 1u64 <= item_index && item_index <= items.length
         terminates by items.length - item_index {
         transition item_index < items.length {
@@ -211,7 +211,7 @@ machine contains_u64(
     items: @[u64],
     target: u64,
     item_index: u64
-) -> bool
+) -> bool8
     requires item_index <= items.length
     terminates by items.length - item_index {
     match item_index < items.length {
@@ -227,7 +227,7 @@ machine contains_u64(
 machine contains_u64_sorted(
     items: @[u64],
     target: u64
-) -> bool {
+) -> bool8 {
     bsearch(items, target, 0u64, items.length)
 
     machine bsearch(
@@ -235,7 +235,7 @@ machine contains_u64_sorted(
         target: u64,
         lo: u64,
         span: u64
-    ) -> bool
+    ) -> bool8
         requires lo <= items.length && span <= items.length - lo
         terminates by span {
         transition span > 0u64 {
@@ -267,7 +267,7 @@ machine join_component_call_with_requirement(
     product: ComponentProductRow,
     req: ComponentCallRequest,
     plan_identity_digest: u64,
-    requirement_present: bool
+    requirement_present: bool8
 ) -> SettledComponentCall {
     match product.selection_id != req.selection_id || product.application_id != req.application_id || req.plan_digest != plan_identity_digest {
         true ->
@@ -340,7 +340,7 @@ public machine join_component_call(
     plan_identity_digest: u64,
     receiver_identities: @[u32]
 ) -> SettledComponentCall {
-    let requirement_present: bool = contains_u32(receiver_identities, req.requirement_identity, 0u64);
+    let requirement_present: bool8 = contains_u32(receiver_identities, req.requirement_identity, 0u64);
     join_component_call_with_requirement(product, req, plan_identity_digest, requirement_present)
 }
 
@@ -351,7 +351,7 @@ public machine join_component_call_sorted(
     plan_identity_digest: u64,
     sorted_receiver_identities: @[u32]
 ) -> SettledComponentCall {
-    let requirement_present: bool = contains_u32_sorted(sorted_receiver_identities, req.requirement_identity);
+    let requirement_present: bool8 = contains_u32_sorted(sorted_receiver_identities, req.requirement_identity);
     join_component_call_with_requirement(product, req, plan_identity_digest, requirement_present)
 }
 
@@ -360,7 +360,7 @@ machine find_slot_conflict(
     len: u64,
     product_index: u64,
     candidate: ComponentProductRow
-) -> bool
+) -> bool8
     requires len <= products.length
     requires product_index <= len
     terminates by len - product_index {
@@ -368,7 +368,7 @@ machine find_slot_conflict(
         false -> false,
         true -> {
             let other: ComponentProductRow = products[product_index];
-            let conflicts: bool = other.slot_commitment == candidate.slot_commitment && (other.locator_digest != candidate.locator_digest || other.description_digest != candidate.description_digest);
+            let conflicts: bool8 = other.slot_commitment == candidate.slot_commitment && (other.locator_digest != candidate.locator_digest || other.description_digest != candidate.description_digest);
             match conflicts {
                 true -> true,
                 false -> find_slot_conflict(products, len, product_index + 1u64, candidate)
@@ -405,7 +405,7 @@ machine rejoin_key_lt(
     right_selection: u64,
     right_application: u64,
     right_manifest: u64
-) -> bool {
+) -> bool8 {
     match left_selection != right_selection {
         true -> left_selection < right_selection,
         false ->
@@ -432,7 +432,7 @@ machine rejoin_scan(
         false -> RejoinLookup { found: false, index: 0u64 },
         true -> {
             let product: ComponentProductRow = products[product_index];
-            let covers: bool = (product.exclusion_mask & required_exclusion_mask) == required_exclusion_mask;
+            let covers: bool8 = (product.exclusion_mask & required_exclusion_mask) == required_exclusion_mask;
             match product.selection_id == selection_id && product.application_id == application_id && product.manifest_identity == manifest_identity
                     && covers {
                 true -> RejoinLookup { found: true, index: product_index },
@@ -541,7 +541,7 @@ public machine find_rejoinable_product_sorted(
 
 machine suppliers_sorted_by_package_key(
     suppliers: @[SupplierBindingRow]
-) -> bool {
+) -> bool8 {
     transition suppliers.length <= 1u64 {
         true -> true,
         _ -> check(suppliers, 1u64)
@@ -550,7 +550,7 @@ machine suppliers_sorted_by_package_key(
     machine check(
         suppliers: @[SupplierBindingRow],
         supplier_index: u64
-    ) -> bool
+    ) -> bool8
         requires 1u64 <= supplier_index && supplier_index <= suppliers.length
         terminates by suppliers.length - supplier_index {
         transition supplier_index < suppliers.length {
@@ -631,11 +631,11 @@ machine find_supplier_component_sorted(
 machine bind_exports_loop(
     imports: @[ImportBindingRow],
     plan_digests: @[u64],
-    plans_sorted: bool,
+    plans_sorted: bool8,
     suppliers: @[SupplierBindingRow],
-    suppliers_sorted: bool,
+    suppliers_sorted: bool8,
     reached_boundaries: @[u64],
-    reached_sorted: bool,
+    reached_sorted: bool8,
     import_index: u64,
     out_call_indices: @mutable [u32],
     out_len: u64
@@ -647,7 +647,7 @@ machine bind_exports_loop(
         false -> BindExportsResult { code: OK, bound_count: out_len },
         true -> {
             let imp: ImportBindingRow = imports[import_index];
-            let has_plan: bool = match plans_sorted {
+            let has_plan: bool8 = match plans_sorted {
                 true -> contains_u64_sorted(plan_digests, imp.plan_digest),
                 false -> contains_u64(plan_digests, imp.plan_digest, 0u64)
             };
@@ -664,7 +664,7 @@ machine bind_exports_loop(
                             match suppliers[sup.index].component_id != imp.import_component_id {
                                 true -> BindExportsResult { code: ERR_SUPPLIER_COMPONENT_MISMATCH, bound_count: out_len },
                                 false -> {
-                                    let is_reached: bool = match reached_sorted {
+                                    let is_reached: bool8 = match reached_sorted {
                                         true -> contains_u64_sorted(reached_boundaries, imp.receiving_boundary),
                                         false -> contains_u64(reached_boundaries, imp.receiving_boundary, 0u64)
                                     };
@@ -718,8 +718,8 @@ public machine bind_reached_component_exports(
     reached_boundaries: @[u64],
     out_call_indices: @mutable [u32]
 ) -> BindExportsResult {
-    let plans_sorted: bool = imports.length > 1u64 && plan_digests.length > 4u64 && is_sorted_u64(plan_digests);
-    let suppliers_sorted: bool = imports.length > 1u64 && suppliers.length > 4u64 && suppliers_sorted_by_package_key(suppliers);
-    let reached_sorted: bool = imports.length > 1u64 && reached_boundaries.length > 4u64 && is_sorted_u64(reached_boundaries);
+    let plans_sorted: bool8 = imports.length > 1u64 && plan_digests.length > 4u64 && is_sorted_u64(plan_digests);
+    let suppliers_sorted: bool8 = imports.length > 1u64 && suppliers.length > 4u64 && suppliers_sorted_by_package_key(suppliers);
+    let reached_sorted: bool8 = imports.length > 1u64 && reached_boundaries.length > 4u64 && is_sorted_u64(reached_boundaries);
     bind_exports_loop(imports, plan_digests, plans_sorted, suppliers, suppliers_sorted, reached_boundaries, reached_sorted, 0u64, out_call_indices, 0u64)
 }

@@ -35,9 +35,9 @@ public data WasmMemoryLayout [copy] {
     heap_base: u64;
     initial_pages: u64;
     max_pages: u64;
-    is_memory64: bool;
-    is_shared: bool;
-    has_max_pages: bool;
+    is_memory64: bool8;
+    is_shared: bool8;
+    has_max_pages: bool8;
 }
 
 public data StaticBlobEntry [copy] {
@@ -47,7 +47,7 @@ public data StaticBlobEntry [copy] {
 }
 
 public data StaticInternResult [copy] {
-    ok: bool;
+    ok: bool8;
     addr: u64;
     next_static_len: u64;
     next_blob_count: u64;
@@ -74,9 +74,9 @@ public machine align_up_u64(
 }
 
 public machine finalize_memory_layout(
-    is_memory64: bool,
-    is_shared: bool,
-    has_req_max: bool,
+    is_memory64: bool8,
+    is_shared: bool8,
+    has_req_max: bool8,
     req_max_pages: u64,
     static_len: u64
 ) -> WasmMemoryLayout
@@ -91,7 +91,7 @@ public machine finalize_memory_layout(
     let stack_base: u64 = stack_limit + SHADOW_STACK_RESERVE;
     let heap_base: u64 = align_up_u64(stack_base, WASM_PAGE_BYTES);
     let initial_pages: u64 = (heap_base / WASM_PAGE_BYTES) + 1u64;
-    let has_max_pages: bool = has_req_max || is_shared;
+    let has_max_pages: bool8 = has_req_max || is_shared;
     let max_pages: u64 = match has_req_max {
         true ->
             match req_max_pages >= initial_pages {
@@ -212,7 +212,7 @@ machine seen_hash_before(
     target: u64,
     limit: u64,
     j: u64
-) -> bool
+) -> bool8
     requires limit <= exports.length && j <= limit
     terminates by limit - j {
     transition j < limit {
@@ -294,7 +294,7 @@ machine contains_u64(
     vals: @[u64],
     target: u64,
     i: u64
-) -> bool
+) -> bool8
     requires i <= vals.length
     terminates by vals.length - i {
     transition i < vals.length {
@@ -311,7 +311,7 @@ machine check_ambient_imports(
     seen: @[u64],
     allowed: @[u64],
     i: u64
-) -> bool
+) -> bool8
     requires i <= seen.length
     terminates by seen.length - i {
     transition i < seen.length {
@@ -328,7 +328,7 @@ machine check_missing_imports(
     seen: @[u64],
     allowed: @[u64],
     i: u64
-) -> bool
+) -> bool8
     requires i <= allowed.length
     terminates by allowed.length - i {
     transition i < allowed.length {
@@ -344,7 +344,7 @@ machine check_missing_imports(
 public machine validate_component_imports(
     seen: @[u64],
     allowed: @[u64],
-    require_exact: bool
+    require_exact: bool8
 ) -> u8 {
     match require_exact {
         false -> COMP_IMP_OK,
@@ -368,7 +368,7 @@ machine encode_private_memory(
     cursor: u64,
     scratch: @mutable [u8]
 ) -> |leb|::EncodeResult {
-    let memory64: bool = layout.is_memory64;
+    let memory64: bool8 = layout.is_memory64;
     transition {
         layout.is_shared || (!memory64 && (layout.stack_base > 0xFFFFFFFFu64 || layout.heap_base > 0xFFFFFFFFu64)) ->
             |leb|::EncodeResult {
@@ -394,7 +394,7 @@ machine encode_private_memory(
     // Mirror MemoryArena::globals. The two mutable addresses must have
     // the same carrier as the module's linear memory.
     machine address_global(
-        memory64: bool,
+        memory64: bool8,
         address: u64
     ) -> |module_codec|::WasmGlobal
         requires memory64 || address <= 0xFFFFFFFFu64 {

@@ -21,7 +21,7 @@ public machine with_body_facts_bufs<const Test: BodyFactsTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

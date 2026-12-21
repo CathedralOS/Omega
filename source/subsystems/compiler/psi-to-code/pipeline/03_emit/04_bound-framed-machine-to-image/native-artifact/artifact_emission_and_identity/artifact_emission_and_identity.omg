@@ -48,13 +48,13 @@ public const ERR_CAPACITY: u8 = 15u8;
 
 public machine is_valid_evidence_scope_tag(
     scope_tag: u8
-) -> bool {
+) -> bool8 {
     scope_tag <= SCOPE_VALIDATED_OPTIMIZED
 }
 
 public machine scope_requires_coverage(
     scope_tag: u8
-) -> bool {
+) -> bool8 {
     match scope_tag {
         1u8 -> true,
         2u8 -> true,
@@ -63,7 +63,7 @@ public machine scope_requires_coverage(
 }
 
 public data BSearchResult [copy] {
-    found: bool;
+    found: bool8;
     idx: u64;
 }
 
@@ -150,7 +150,7 @@ machine count_ops_single_pass_loop(
 machine all_counts_one_loop(
     counts: @[u8],
     remaining: u64
-) -> bool
+) -> bool8
     requires remaining <= counts.length
     terminates by remaining {
     match remaining == 0u64 {
@@ -168,7 +168,7 @@ machine all_counts_one_loop(
 machine u64_arr_strictly_sorted(
     arr: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= arr.length
     terminates by arr.length - idx {
     transition idx < arr.length {
@@ -186,11 +186,11 @@ machine u64_arr_strictly_sorted(
 }
 
 public machine validate_boundary_application_coverage_with_scratch(
-    demands_empty: bool,
-    has_coverage: bool,
+    demands_empty: bool8,
+    has_coverage: bool8,
     scope_tag: u8,
-    coverage_terminal_matches: bool,
-    demands_match: bool,
+    coverage_terminal_matches: bool8,
+    demands_match: bool8,
     sorted_ref_targets: @[u64],
     module_ops: @[u64],
     counts_scratch: @mutable [u8]
@@ -247,11 +247,11 @@ public machine validate_boundary_application_coverage_with_scratch(
 }
 
 public machine validate_boundary_application_coverage(
-    demands_empty: bool,
-    has_coverage: bool,
+    demands_empty: bool8,
+    has_coverage: bool8,
     scope_tag: u8,
-    coverage_terminal_matches: bool,
-    demands_match: bool,
+    coverage_terminal_matches: bool8,
+    demands_match: bool8,
     sorted_ref_targets: @[u64],
     module_ops: @[u64]
 ) -> u8 {
@@ -289,7 +289,7 @@ machine closed_row_conflicts_loop(
     remaining: u64,
     requirement_id: u64,
     selected_id: u64
-) -> bool
+) -> bool8
     requires remaining <= closed_rows.length
     terminates by remaining {
     match remaining == 0u64 {
@@ -308,7 +308,7 @@ machine closed_row_conflicts_loop(
 machine closed_rows_valid_loop(
     closed_rows: @[ClosedRequirementRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= closed_rows.length
     terminates by closed_rows.length - idx {
     transition idx < closed_rows.length {
@@ -331,7 +331,7 @@ machine closed_rows_valid_loop(
 machine validate_ext_reqs_loop(
     rows: @[ExternalRequirementRow],
     idx: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_req: u64,
     plan_report_id: u64,
     plan_digest: u64,
@@ -383,11 +383,11 @@ public data RetainedValidationSpec [copy] {
     artifact_target: u32;
     object_target: u32;
     image_target: u32;
-    closure_matches: bool;
-    has_exclusion_receipt: bool;
-    exclusion_matches: bool;
+    closure_matches: bool8;
+    has_exclusion_receipt: bool8;
+    exclusion_matches: bool8;
     closure_report_id: u64;
-    identity_matches: bool;
+    identity_matches: bool8;
 }
 
 public machine validate_retained_native_artifact(
@@ -420,8 +420,8 @@ public machine validate_retained_native_artifact(
 }
 
 public machine validate_program_image_runtime(
-    has_runtime: bool,
-    runtime_matches_image: bool,
+    has_runtime: bool8,
+    runtime_matches_image: bool8,
     component_count: u64
 ) -> u8 {
     match has_runtime {
@@ -439,8 +439,8 @@ public machine validate_program_image_runtime(
 }
 
 public data MachineFmaRow [copy] {
-    in_execution_scope: bool;
-    has_nearest_fma: bool;
+    in_execution_scope: bool8;
+    has_nearest_fma: bool8;
 }
 
 machine scan_fma_loop(
@@ -474,7 +474,7 @@ public machine validate_ieee_float_fma_occurrences(
 
 public machine is_valid_execution_record_tag(
     tag: u8
-) -> bool {
+) -> bool8 {
     match tag {
         0u8 -> true,
         1u8 -> true,
@@ -486,7 +486,7 @@ public machine is_valid_execution_record_tag(
 
 public machine is_valid_cpu_requirement_tag(
     tag: u8
-) -> bool {
+) -> bool8 {
     match tag {
         0u8 -> true,
         1u8 -> true,

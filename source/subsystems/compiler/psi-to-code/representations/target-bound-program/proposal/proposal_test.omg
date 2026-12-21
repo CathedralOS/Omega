@@ -60,7 +60,7 @@ public machine with_proposal_bufs<const Test: ProposalTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

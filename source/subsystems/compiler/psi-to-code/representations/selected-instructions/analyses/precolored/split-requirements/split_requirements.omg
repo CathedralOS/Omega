@@ -58,7 +58,7 @@ public data FragmentSpanSlice [copy] {
     block_id: u32;
     span_start: u64;
     span_count: u64;
-    has_incoming: bool;
+    has_incoming: bool8;
     incoming_source_block: u32;
 }
 
@@ -118,7 +118,7 @@ machine has_duplicate_connector_target(
     connectors: @[EdgeConnectorSpec],
     count: u64,
     i: u64
-) -> bool
+) -> bool8
     requires i <= count
     terminates by count - i {
     transition (i < count && i < connectors.length) {
@@ -136,7 +136,7 @@ machine has_duplicate_connector_inner(
     count: u64,
     target: u32,
     j: u64
-) -> bool
+) -> bool8
     requires j <= count
     terminates by count - j {
     transition (j < count && j < connectors.length) {
@@ -172,7 +172,7 @@ machine is_block_admitted(
     admitted_count: u64,
     block_id: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= admitted_count
     terminates by admitted_count - idx {
     transition (idx < admitted_count && idx < fragments.length) {
@@ -203,7 +203,7 @@ machine consume_fragment_spans(
                 false -> 18446744073709551615u64,
                 true -> {
                     let sp: LegalitySpanSpec = spans[offset];
-                    let valid: bool = sp.block_id == block_id && sp.start_point == expected && sp.start_point < sp.end_point && sp.end_point <= frag_end;
+                    let valid: bool8 = sp.block_id == block_id && sp.start_point == expected && sp.start_point < sp.end_point && sp.end_point <= frag_end;
                     match valid {
                         false -> 18446744073709551615u64,
                         true -> consume_fragment_spans(spans, span_count, block_id, frag_end, offset + 1u64, sp.end_point)
@@ -242,8 +242,8 @@ machine validate_tree_loop(
                         true -> SPLIT_ERR_NON_CANONICAL_SPAN,
                         false -> {
                             let conn_pos: u64 = find_connector_by_target(connectors, conn_count, frag.block_id, 0u64);
-                            let has_conn: bool = conn_pos < conn_count && conn_pos < connectors.length;
-                            let conn_ok: bool = match has_conn {
+                            let has_conn: bool8 = conn_pos < conn_count && conn_pos < connectors.length;
+                            let conn_ok: bool8 = match has_conn {
                                 false -> true,
                                 true -> is_block_admitted(fragments, frag_idx, connectors[conn_pos].source_block, 0u64)
                             };
@@ -292,7 +292,7 @@ machine has_duplicate_fragment_block_inner(
     count: u64,
     block_id: u32,
     j: u64
-) -> bool
+) -> bool8
     requires j <= count
     terminates by count - j {
     transition (j < count && j < fragments.length) {
@@ -309,7 +309,7 @@ machine has_duplicate_fragment_block(
     fragments: @[FragmentSpec],
     count: u64,
     i: u64
-) -> bool
+) -> bool8
     requires i <= count
     terminates by count - i {
     transition (i < count && i < fragments.length) {
@@ -402,7 +402,7 @@ machine scan_fixed_matches(
             },
         true -> {
             let row: FixedIntervalSpec = fixed[idx];
-            let hit: bool = row.block_id == block_id && row.start_point == start_point;
+            let hit: bool8 = row.block_id == block_id && row.start_point == start_point;
             let next_m: u64 = match hit && matches < 1000000u64 {
                 true -> matches + 1u64,
                 false -> matches
@@ -461,7 +461,7 @@ machine count_unique_transition_sources(
         true -> {
             let t: EntryTransitionSpec = transitions[idx];
             let bit: u64 = view_bit(t.from_view);
-            let hit: bool = t.to_site_id == site_id && t.to_view == dest_view && (source_mask & bit) != 0u64;
+            let hit: bool8 = t.to_site_id == site_id && t.to_view == dest_view && (source_mask & bit) != 0u64;
             let next_mask: u64 = match hit {
                 true -> matched_mask | bit,
                 false -> matched_mask
@@ -477,7 +477,7 @@ public machine cut_index_require_transition(
     source_mask: u64,
     site_id: u32,
     dest_view: u16
-) -> bool {
+) -> bool8 {
     match trans_count > transitions.length || dest_view >= 64u16 {
         true -> false,
         false -> {

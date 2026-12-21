@@ -85,9 +85,9 @@ public machine collect_multi_def_mask(
 
 public data VregDefMeta [copy] {
     vreg_id: u64;
-    is_entry_defined: bool;
-    has_entry_fixed_view: bool;
-    is_block_parameter: bool;
+    is_entry_defined: bool8;
+    has_entry_fixed_view: bool8;
+    is_block_parameter: bool8;
 }
 
 // Mirrors `slot_analysis.rs::collect_multi_def_vregs` (#19072) without a 64-vreg cap:
@@ -103,8 +103,8 @@ public machine collect_multi_def_flags_with_origins(
     inst_def_vregs: @[u64],
     num_vregs: u64,
     def_counts: @mutable [u32],
-    block_param_seen: @mutable [bool],
-    is_multi_def: @mutable [bool]
+    block_param_seen: @mutable [bool8],
+    is_multi_def: @mutable [bool8]
 )
     requires num_vregs <= def_counts.length
     requires num_vregs <= block_param_seen.length
@@ -118,8 +118,8 @@ public machine collect_multi_def_flags_with_origins(
         n: u64,
         idx: u64,
         counts: @mutable [u32],
-        seen: @mutable [bool],
-        multi: @mutable [bool]
+        seen: @mutable [bool8],
+        multi: @mutable [bool8]
     )
         requires n <= counts.length && n <= seen.length && n <= multi.length && idx <= n
         terminates by n - idx {
@@ -138,7 +138,7 @@ public machine collect_multi_def_flags_with_origins(
         v: u64,
         n: u64,
         counts: @mutable [u32],
-        multi: @mutable [bool]
+        multi: @mutable [bool8]
     )
         requires n <= counts.length && n <= multi.length {
         match v < n {
@@ -165,8 +165,8 @@ public machine collect_multi_def_flags_with_origins(
         idx: u64,
         n: u64,
         counts: @mutable [u32],
-        seen: @mutable [bool],
-        multi: @mutable [bool]
+        seen: @mutable [bool8],
+        multi: @mutable [bool8]
     )
         requires idx <= meta.length && n <= counts.length && n <= seen.length && n <= multi.length
         terminates by meta.length - idx {
@@ -177,7 +177,7 @@ public machine collect_multi_def_flags_with_origins(
                 match m.vreg_id < n {
                     false -> {},
                     true -> {
-                        let should_record: bool = match m.is_entry_defined || m.has_entry_fixed_view {
+                        let should_record: bool8 = match m.is_entry_defined || m.has_entry_fixed_view {
                             true -> true,
                             false ->
                                 match m.is_block_parameter && !seen[m.vreg_id] {
@@ -206,8 +206,8 @@ public machine collect_multi_def_flags_with_origins(
         idx: u64,
         n: u64,
         counts: @mutable [u32],
-        seen: @mutable [bool],
-        multi: @mutable [bool]
+        seen: @mutable [bool8],
+        multi: @mutable [bool8]
     )
         requires idx <= params.length && n <= counts.length && n <= seen.length && n <= multi.length
         terminates by params.length - idx {
@@ -232,7 +232,7 @@ public machine collect_multi_def_flags_with_origins(
         idx: u64,
         n: u64,
         counts: @mutable [u32],
-        multi: @mutable [bool]
+        multi: @mutable [bool8]
     )
         requires idx <= defs.length && n <= counts.length && n <= multi.length
         terminates by defs.length - idx {
@@ -255,13 +255,13 @@ public machine collect_multi_def_mask_with_origins(
 ) -> u64
     requires num_vregs <= 64u64 {
     mutable counts: [u32; 64];
-    mutable seen: [bool; 64];
-    mutable multi: [bool; 64];
+    mutable seen: [bool8; 64];
+    mutable multi: [bool8; 64];
     collect_multi_def_flags_with_origins(vreg_meta, edge_param_vregs, inst_def_vregs, num_vregs, @mutable counts[..], @mutable seen[..], @mutable multi[..]);
     pack_mask(@multi[..], num_vregs, 0u64, 0u64)
 
     machine pack_mask(
-        flags: @[bool],
+        flags: @[bool8],
         n: u64,
         idx: u64,
         acc: u64
@@ -285,8 +285,8 @@ public machine collect_multi_def_mask_with_origins(
 public machine is_candidate_local_slot(
     slot_kind: u32,
     byte_size: u64
-) -> bool {
-    let kind_ok: bool = slot_kind == SLOT_STRUCTURAL || slot_kind == SLOT_STRUCTURAL_PARAM || slot_kind == SLOT_INLINED || slot_kind == SLOT_STRUCTURAL_BLOCK_PARAM
+) -> bool8 {
+    let kind_ok: bool8 = slot_kind == SLOT_STRUCTURAL || slot_kind == SLOT_STRUCTURAL_PARAM || slot_kind == SLOT_INLINED || slot_kind == SLOT_STRUCTURAL_BLOCK_PARAM
         || slot_kind == SLOT_EDGE_SNAPSHOT || (slot_kind == SLOT_WIDE_SCALAR && byte_size == 16u64);
     kind_ok && byte_size > 0u64 && byte_size <= MAX_TRACKED_SLOT_BYTES
 }
@@ -299,14 +299,14 @@ public machine is_local_ptr_use_non_escaping(
     slot_size: u64,
     extra_off_or_codec: u64,
     width_or_len: u64
-) -> bool
+) -> bool8
     requires ptr_off <= 1048576u64 && slot_size <= 1048576u64 && extra_off_or_codec <= 1048576u64 && width_or_len <= 1048576u64 {
     match use_kind {
         1u32 -> op_pos == 0u64,
         2u32 -> op_pos == 0u64 && width_or_len > 0u64 && ptr_off + width_or_len <= slot_size,
         3u32 -> {
             let w: u64 = extra_off_or_codec & 255u64;
-            let w_ok: bool = w == 1u64 || w == 2u64 || w == 4u64 || w == 8u64;
+            let w_ok: bool8 = w == 1u64 || w == 2u64 || w == 4u64 || w == 8u64;
             op_pos == 0u64 && w_ok && ptr_off + w <= slot_size
         },
         4u32 -> op_pos == 0u64 && width_or_len > 0u64 && ptr_off + extra_off_or_codec + width_or_len <= slot_size,
@@ -318,8 +318,8 @@ public machine is_local_ptr_use_non_escaping(
 // Mirrors `slot_analysis.rs::analyze_non_escaping_slots` successor edge escape check.
 public machine edge_register_escapes(
     edge_role: u32,
-    is_edge_transfer_continuation: bool
-) -> bool {
+    is_edge_transfer_continuation: bool8
+) -> bool8 {
     match edge_role {
         1u32 -> true,
         2u32 -> !is_edge_transfer_continuation,
@@ -337,7 +337,7 @@ data RelaxStepResult [copy] {
 
 data SweepStepResult [copy] {
     escaped_mask: u64;
-    changed: bool;
+    changed: bool8;
 }
 
 // Mirrors `slot_analysis.rs::propagate_local_ptr_edges_worklist`:
@@ -348,7 +348,7 @@ public machine propagate_local_ptrs_with_scratch(
     derive_count: u64,
     slot_sizes: @[u64],
     num_slots: u64,
-    is_multi_def: @[bool],
+    is_multi_def: @[bool8],
     origins: @mutable [PtrOriginEntry],
     num_vregs: u64,
     escaped_mask: u64,
@@ -365,7 +365,7 @@ public machine propagate_local_ptrs_with_scratch(
         && num_vregs <= is_multi_def.length
         && num_vregs <= origins.length
         && num_vregs < 18446744073709551615u64 {
-    let csr_ok: bool = num_vregs <= worklist.length && num_vregs <= edge_counts.length && num_vregs < edge_offsets.length && num_vregs <= write_cursors.length
+    let csr_ok: bool8 = num_vregs <= worklist.length && num_vregs <= edge_counts.length && num_vregs < edge_offsets.length && num_vregs <= write_cursors.length
         && derive_count <= edge_dsts.length && derive_count <= edge_adds.length;
     match csr_ok {
         false -> rounds(derives, derive_count, slot_sizes, num_slots, is_multi_def, origins, num_vregs, escaped_mask, num_vregs + 1u64),
@@ -585,7 +585,7 @@ public machine propagate_local_ptrs_with_scratch(
         src_origin: PtrOriginEntry,
         slot_sizes: @[u64],
         num_slots: u64,
-        is_multi_def: @[bool],
+        is_multi_def: @[bool8],
         origins: @mutable [PtrOriginEntry],
         num_vregs: u64,
         worklist: @mutable [u64],
@@ -615,7 +615,7 @@ public machine propagate_local_ptrs_with_scratch(
                             escaped_mask: escaped | bit_u64(src_origin.slot)
                         },
                     true -> {
-                        let dst_multi: bool = is_multi_def[dst_vreg];
+                        let dst_multi: bool8 = is_multi_def[dst_vreg];
                         let sz: u64 = slot_sizes[src_origin.slot];
                         match !dst_multi && src_origin.offset <= MAX_TRACKED_SLOT_BYTES && add_offset <= MAX_TRACKED_SLOT_BYTES && src_origin.offset + add_offset <= sz {
                             false -> RelaxStepResult {
@@ -678,7 +678,7 @@ public machine propagate_local_ptrs_with_scratch(
         edge_cap: u64,
         slot_sizes: @[u64],
         num_slots: u64,
-        is_multi_def: @[bool],
+        is_multi_def: @[bool8],
         origins: @mutable [PtrOriginEntry],
         num_vregs: u64,
         worklist: @mutable [u64],
@@ -760,12 +760,12 @@ public machine propagate_local_ptrs_with_scratch(
         n: u64,
         slot_sizes: @[u64],
         num_slots: u64,
-        is_multi_def: @[bool],
+        is_multi_def: @[bool8],
         origins: @mutable [PtrOriginEntry],
         num_vregs: u64,
         i: u64,
         escaped: u64,
-        changed: bool
+        changed: bool8
     ) -> SweepStepResult
         requires n <= derives.length
             && i <= n
@@ -799,7 +799,7 @@ public machine propagate_local_ptrs_with_scratch(
                                             changed
                                         ),
                                     true -> {
-                                        let dst_multi: bool = is_multi_def[d.dst_vreg];
+                                        let dst_multi: bool8 = is_multi_def[d.dst_vreg];
                                         let sz: u64 = slot_sizes[src_o.slot];
                                         match !dst_multi && src_o.offset <= MAX_TRACKED_SLOT_BYTES && d.add_offset <= MAX_TRACKED_SLOT_BYTES && src_o.offset + d.add_offset <= sz {
                                             true -> {
@@ -861,7 +861,7 @@ public machine propagate_local_ptrs_with_scratch(
         n: u64,
         slot_sizes: @[u64],
         num_slots: u64,
-        is_multi_def: @[bool],
+        is_multi_def: @[bool8],
         origins: @mutable [PtrOriginEntry],
         num_vregs: u64,
         escaped: u64,
@@ -896,7 +896,7 @@ public machine propagate_local_ptrs(
     escaped_mask: u64
 ) -> u64
     requires derive_count <= derives.length && num_slots <= slot_sizes.length && num_slots <= 64u64 && num_vregs <= origins.length && num_vregs <= 64u64 {
-    mutable is_multi_def: [bool; 64];
+    mutable is_multi_def: [bool8; 64];
     unpack_multi_def(multi_def_mask, num_vregs, @mutable is_multi_def[..], 0u64);
     mutable worklist: [u64; 64];
     mutable edge_counts: [u64; 64];
@@ -924,7 +924,7 @@ public machine propagate_local_ptrs(
     machine unpack_multi_def(
         mask: u64,
         count: u64,
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         idx: u64
     )
         requires count <= 64u64 && count <= flags.length && idx <= count
@@ -992,7 +992,7 @@ public machine overlap_mask_16(
 machine flat_set_is_strictly_sorted(
     entries: @[u64],
     len: u64
-) -> bool
+) -> bool8
     requires len <= entries.length {
     match len <= 1u64 {
         true -> true,
@@ -1003,7 +1003,7 @@ machine flat_set_is_strictly_sorted(
         entries: @[u64],
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= len && len <= entries.length
         terminates by len - idx {
         transition idx < len {
@@ -1022,7 +1022,7 @@ public machine flat_set_contains(
     entries: @[u64],
     len: u64,
     key: u64
-) -> bool
+) -> bool8
     requires len <= entries.length {
     match flat_set_is_strictly_sorted(entries, len) {
         false -> false,
@@ -1034,7 +1034,7 @@ public machine flat_set_contains(
         lo: u64,
         span: u64,
         key: u64
-    ) -> bool
+    ) -> bool8
         requires lo <= entries.length && span <= entries.length - lo
         terminates by span {
         transition span == 0u64 {
@@ -1140,7 +1140,7 @@ public machine can_clear_dead_edge_transfer_binding(
     slot_id: u64,
     non_escaping_mask: u64,
     accessed_mask: u64
-) -> bool {
+) -> bool8 {
     match slot_id < 64u64 {
         false -> false,
         _ -> {

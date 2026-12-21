@@ -122,7 +122,7 @@ public data FrameProtocolEffects [copy] {
     saved_gpr_mask: u64;
     saved_fp_mask: u64;
     memory_access_count: u32;
-    uses_address_scratch: bool;
+    uses_address_scratch: bool8;
     address_scratch_reg: u8;
 }
 
@@ -149,7 +149,7 @@ public data FrameProtocolPlanResult [copy] {
 }
 
 data RegLookup [copy] {
-    found: bool;
+    found: bool8;
     reg_kind: u8;
     reg_number: u8;
 }
@@ -227,7 +227,7 @@ public machine direct_inputs(
     abi: u8,
     bits: @[u16],
     inputs: @mutable ScalarInputs
-) -> bool {
+) -> bool8 {
     mutable shapes: [|convention|::ValueShape; |bound_ir|::MAX_PARAMETERS];
     mutable params: [|placement|::PlacementRef; |bound_ir|::MAX_PARAMETERS];
     mutable locations: [|convention|::ValueLocation; |bound_ir|::MAX_PARAMETERS];
@@ -261,7 +261,7 @@ public machine direct_inputs(
         widths: @[u16],
         rows: @mutable [|convention|::ValueShape],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= widths.length && widths.length == rows.length
         terminates by widths.length - index {
         transition index < widths.length {
@@ -290,7 +290,7 @@ public machine direct_inputs(
         output: @mutable ScalarInputs,
         index: u64,
         extent: u32
-    ) -> bool
+    ) -> bool8
         requires index <= locations.length && locations.length <= |bound_ir|::MAX_PARAMETERS && extent <= 512
         terminates by locations.length - index {
         transition index < locations.length {
@@ -302,7 +302,7 @@ public machine direct_inputs(
                 let location: |convention|::ValueLocation = locations[index];
                 let bytes: u32 = location.byte_size;
                 let offset: u32 = location.stack_byte_offset;
-                let stacked: bool = location.kind == |convention|::LOC_STACK;
+                let stacked: bool8 = location.kind == |convention|::LOC_STACK;
                 transition {
                     !stacked && location.kind != |convention|::LOC_REGISTER -> false,
                     bytes == 0 || bytes > 8 || offset > 512 || bytes > 512 - offset -> false,
@@ -348,7 +348,7 @@ public machine frame_protocol_codec(
 public machine continuation_admits_custody(
     codec: u8,
     custody: u8
-) -> bool {
+) -> bool8 {
     match codec == CODEC_X86_64 || codec == CODEC_ALPHA {
         true -> custody == CUSTODY_CALLER_STACK_SLOT,
         false ->
@@ -361,7 +361,7 @@ public machine continuation_admits_custody(
 
 machine is_power_of_two_u64(
     v: u64
-) -> bool {
+) -> bool8 {
     match v == 0u64 {
         true -> false,
         false -> (v & (v - 1u64)) == 0u64
@@ -420,7 +420,7 @@ machine view_id_seen_earlier(
     limit: u64,
     view_id: u32,
     views: @[RegisterViewInfo]
-) -> bool
+) -> bool8
     requires j <= limit
     requires limit <= views.length
     terminates by limit - j {
@@ -438,7 +438,7 @@ machine views_have_unique_ids(
     idx: u64,
     count: u64,
     views: @[RegisterViewInfo]
-) -> bool
+) -> bool8
     requires idx <= count
     requires count <= views.length
     terminates by count - idx {
@@ -492,7 +492,7 @@ machine validate_x86_probe(
     frame_size_bytes: u64,
     interval_bytes: u64,
     touches: u32
-) -> bool {
+) -> bool8 {
     let expected: u64 = match frame_size_bytes > X86_64_STACK_PROBE_INTERVAL_BYTES {
         true -> div_ceil_capped_u64(frame_size_bytes, X86_64_STACK_PROBE_INTERVAL_BYTES),
         false -> 0u64
@@ -523,8 +523,8 @@ machine validate_x86_slots(
                 true -> PROTO_ERR_OFFSET_OUT_OF_RANGE,
                 false -> {
                     let end: u64 = off + sz;
-                    let valid_size_align: bool = (sz == 8u64 && (off % 8u64) == 0u64) || (sz == 16u64 && (off % 16u64) == 0u64);
-                    let overlap_prev: bool = i != 0u64 && off < prev_end;
+                    let valid_size_align: bool8 = (sz == 8u64 && (off % 8u64) == 0u64) || (sz == 16u64 && (off % 16u64) == 0u64);
+                    let overlap_prev: bool8 = i != 0u64 && off < prev_end;
                     match !valid_size_align || end > frame_size_bytes || overlap_prev {
                         true -> PROTO_ERR_NON_CANONICAL_SLOTS,
                         false -> validate_x86_slots(i + 1u64, count, slots_start, frame_size_bytes, end, slots)
@@ -539,7 +539,7 @@ machine validate_aarch64_probe(
     frame_size_bytes: u64,
     interval_bytes: u64,
     touches: u32
-) -> bool {
+) -> bool8 {
     match interval_bytes == 0u64 || !is_power_of_two_u64(interval_bytes) || interval_bytes > AARCH64_MAX_STACK_PROBE_INTERVAL_BYTES {
         true -> false,
         false -> {
@@ -575,8 +575,8 @@ machine validate_aarch64_slots(
                 true -> PROTO_ERR_OFFSET_OUT_OF_RANGE,
                 false -> {
                     let end: u64 = off + sz;
-                    let bad_align: bool = sz != 8u64 || (off % 8u64) != 0u64;
-                    let overlap_prev: bool = i != 0u64 && off < prev_end;
+                    let bad_align: bool8 = sz != 8u64 || (off % 8u64) != 0u64;
+                    let overlap_prev: bool8 = i != 0u64 && off < prev_end;
                     match bad_align || end > frame_size_bytes || overlap_prev {
                         true -> PROTO_ERR_NON_CANONICAL_SLOTS,
                         false -> validate_aarch64_slots(i + 1u64, count, slots_start, frame_size_bytes, end, slots)
@@ -633,7 +633,7 @@ machine aarch64_all_slots_direct(
     slots_start: u64,
     lower_bytes: u64,
     slots: @[PlannedFrameSlot]
-) -> bool
+) -> bool8
     requires i <= count
     requires slots_start <= slots.length
     requires count <= slots.length - slots_start
@@ -659,8 +659,8 @@ machine aarch64_scan_scratch(
     i: u64,
     count: u64,
     slots_start: u64,
-    avail_x16: bool,
-    avail_x17: bool,
+    avail_x16: bool8,
+    avail_x17: bool8,
     slots: @[PlannedFrameSlot],
     views: @[RegisterViewInfo],
     view_count: u64
@@ -683,16 +683,16 @@ machine aarch64_scan_scratch(
         false -> {
             let s: PlannedFrameSlot = slots[slots_start + i];
             let reg: RegLookup = lookup_register_view(0u64, view_count, s.view_id, views);
-            let valid_aarch64: bool = reg.found && ((reg.reg_kind == REG_KIND_AARCH64_X && reg.reg_number <= 30u8) || (reg.reg_kind == REG_KIND_AARCH64_D
+            let valid_aarch64: bool8 = reg.found && ((reg.reg_kind == REG_KIND_AARCH64_X && reg.reg_number <= 30u8) || (reg.reg_kind == REG_KIND_AARCH64_D
                 && reg.reg_number <= 31u8) || (reg.reg_kind == REG_KIND_AARCH64_Q && reg.reg_number <= 31u8));
             match !valid_aarch64 {
                 true -> ScratchResult { status: PROTO_ERR_UNKNOWN_VIEW, reg: SCRATCH_NONE },
                 false -> {
-                    let next_x16: bool = match reg.reg_kind == REG_KIND_AARCH64_X && reg.reg_number == 16u8 {
+                    let next_x16: bool8 = match reg.reg_kind == REG_KIND_AARCH64_X && reg.reg_number == 16u8 {
                         true -> false,
                         false -> avail_x16
                     };
-                    let next_x17: bool = match reg.reg_kind == REG_KIND_AARCH64_X && reg.reg_number == 17u8 {
+                    let next_x17: bool8 = match reg.reg_kind == REG_KIND_AARCH64_X && reg.reg_number == 17u8 {
                         true -> false,
                         false -> avail_x17
                     };
@@ -769,7 +769,7 @@ machine accumulate_protocol_effects(
         false -> {
             let r: UnwindRestoreRow = all_restores[restores_start + i];
             let reg: RegLookup = lookup_register_view(0u64, view_count, r.view_id, views);
-            let ok_reg: bool = match codec == CODEC_X86_64 {
+            let ok_reg: bool8 = match codec == CODEC_X86_64 {
                 true ->
                     reg.found && ((reg.reg_kind == REG_KIND_X86_GPR && reg.reg_number < 16u8 && r.size_bytes == 8u64) || (reg.reg_kind == REG_KIND_X86_XMM
                         && reg.reg_number < 16u8 && r.size_bytes == 16u64)),
@@ -781,7 +781,7 @@ machine accumulate_protocol_effects(
                         false -> false
                     }
             };
-            let ok_bounds: bool = r.size_bytes <= 255u64 && r.frame_offset_bytes <= MAX_U32_U64 && mem_ops <= 4294967293u32;
+            let ok_bounds: bool8 = r.size_bytes <= 255u64 && r.frame_offset_bytes <= MAX_U32_U64 && mem_ops <= 4294967293u32;
             match !ok_reg || !ok_bounds {
                 true ->
                     EffectsResult {
@@ -797,9 +797,9 @@ machine accumulate_protocol_effects(
                         }
                     },
                 false -> {
-                    let is_gpr: bool = reg.reg_kind == REG_KIND_X86_GPR || reg.reg_kind == REG_KIND_AARCH64_X;
+                    let is_gpr: bool8 = reg.reg_kind == REG_KIND_X86_GPR || reg.reg_kind == REG_KIND_AARCH64_X;
                     let b: u64 = bit_for_reg(reg.reg_number);
-                    let already_saved: bool = match is_gpr {
+                    let already_saved: bool8 = match is_gpr {
                         true -> (gpr_mask & b) != 0u64,
                         false -> (fp_mask & b) != 0u64
                     };
@@ -898,11 +898,11 @@ machine plan_functions_loop(
                         false -> {
                             let r_start: u64 = f.restores_start;
                             let r_count: u64 = f.restores_count;
-                            let src_ok: bool = match r_start <= all_restores.length {
+                            let src_ok: bool8 = match r_start <= all_restores.length {
                                 true -> r_count <= all_restores.length - r_start,
                                 false -> false
                             };
-                            let dst_ok: bool = r_count <= out_slots.length - slots_cursor;
+                            let dst_ok: bool8 = r_count <= out_slots.length - slots_cursor;
                             match !src_ok {
                                 true ->
                                     FrameProtocolPlanResult {
@@ -1186,7 +1186,7 @@ machine emit_frameless_leaf_protocol(
 // frameless leaf (0 committed bytes, 0 saved slots, 0 probes, 0 memory traffic).
 public machine is_frameless_leaf_protocol(
     planned: PlannedFrameFunction
-) -> bool {
+) -> bool8 {
     planned.committed_bytes == 0u64 && planned.slots_count == 0u64 && planned.probe_touches == 0u32 && planned.effects.memory_access_count == 0u32
         && !planned.effects.uses_address_scratch
 }
@@ -1289,7 +1289,7 @@ public machine plan_target_frame_protocols(
                 total_slots_written: 0u64
             },
         false -> {
-            let mismatch: bool = header.frame_abi != header.env_abi || header.frame_env_id != header.env_id || header.frame_model_id != header.env_model_id;
+            let mismatch: bool8 = header.frame_abi != header.env_abi || header.frame_env_id != header.env_id || header.frame_model_id != header.env_model_id;
             match mismatch {
                 true -> FrameProtocolPlanResult {
                         status: PROTO_ERR_ROOT_MISMATCH,

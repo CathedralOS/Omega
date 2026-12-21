@@ -32,9 +32,9 @@ public data D29RefRow [copy] {
 public data SourceOccurrenceRow [copy] {
     machine: u64;
 
-    has_operation: bool;
+    has_operation: bool8;
     operation: u64;
-    has_boundary: bool;
+    has_boundary: bool8;
 }
 
 public data ProjectionSummary [copy] {
@@ -44,7 +44,7 @@ public data ProjectionSummary [copy] {
 }
 
 public data BSearchHit [copy] {
-    found: bool;
+    found: bool8;
     idx: u64;
 }
 
@@ -85,7 +85,7 @@ machine check_d29_refs_loop(
     refs: @[D29RefRow],
     idx: u64,
     authority_terminal: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_op: u64,
     ops_out: @mutable [u64]
 ) -> u8
@@ -112,7 +112,7 @@ machine check_d29_refs_loop(
 }
 
 machine clear_bool_prefix_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64,
     count: u64
 )
@@ -134,7 +134,7 @@ machine has_pair_in_prefix_loop(
     remaining: u64,
     machine: u64,
     op: u64
-) -> bool
+) -> bool8
     requires remaining <= machines.length
     requires remaining <= ops.length
     terminates by remaining {
@@ -155,7 +155,7 @@ machine scan_occurrences_loop(
     idx: u64,
     d29_ops: @[u64],
     d29_count: u64,
-    surviving_d29: @mutable [bool],
+    surviving_d29: @mutable [bool8],
     seen_machines: @mutable [u64],
     seen_ops: @mutable [u64],
     seen_count: u64,
@@ -253,7 +253,7 @@ public machine validate_optimized_projection_with_scratch(
     sorted_d29_refs: @[D29RefRow],
     occurrences: @[SourceOccurrenceRow],
     d29_ops_scratch: @mutable [u64],
-    surviving_d29_scratch: @mutable [bool],
+    surviving_d29_scratch: @mutable [bool8],
     seen_machines_scratch: @mutable [u64],
     seen_ops_scratch: @mutable [u64]
 ) -> ProjectionSummary {
@@ -338,7 +338,7 @@ public machine validate_optimized_projection(
                         0u64,
                         0u64
                     ];
-                    mutable surviving_d29: [bool; 16] = [
+                    mutable surviving_d29: [bool8; 16] = [
                         false,
                         false,
                         false,
@@ -414,7 +414,7 @@ public machine validate_optimized_projection(
 public machine validate_private_original(
     expected_psi: u64,
     code_psi: u64,
-    coverage_valid: bool
+    coverage_valid: bool8
 ) -> u8 {
     match expected_psi != code_psi || !coverage_valid {
         true -> ERR_ORIGINAL_NAMESPACE,
@@ -426,7 +426,7 @@ machine contains_u64_prefix_loop(
     arr: @[u64],
     remaining: u64,
     needle: u64
-) -> bool
+) -> bool8
     requires remaining <= arr.length
     terminates by remaining {
     match remaining == 0u64 {
@@ -545,7 +545,7 @@ public const PATH_ALL_ELEMENTS: u8 = 10u8;
 
 public machine nearest_float_builtin_tag(
     op_ordinal: u8,
-    is_binary64: bool
+    is_binary64: bool8
 ) -> u8
     requires op_ordinal <= 100u8 {
     let fmt: u8 = match is_binary64 {
@@ -557,7 +557,7 @@ public machine nearest_float_builtin_tag(
 
 public machine is_valid_gap_subject_tag(
     tag: u8
-) -> bool {
+) -> bool8 {
     match tag {
         2u8 -> true,
         3u8 -> true,
@@ -572,7 +572,7 @@ public machine is_valid_gap_subject_tag(
 
 public machine is_valid_mechanism_tag(
     tag: u8
-) -> bool {
+) -> bool8 {
     match tag {
         1u8 -> true,
         2u8 -> true,

@@ -52,7 +52,7 @@ public const ELF_ERR_INVALID_ALIGNMENT: u8 = 4u8;
 public const ELF_ERR_INVALID_ENTRY: u8 = 5u8;
 
 public data ElfSections [copy] {
-    ok: bool;
+    ok: bool8;
     text_offset: u64;
     data_offset: u64;
     text_address: u64;
@@ -98,7 +98,7 @@ public machine elf_machine_for_arch(
 
 public machine is_power_of_two_u64(
     value: u64
-) -> bool {
+) -> bool8 {
     match value == 0u64 {
         true -> false,
         _ -> (value & (value - 1u64)) == 0u64
@@ -513,7 +513,7 @@ public machine emit_linux_framed_executable(
     bss_alignment: u64
 ) -> StaticEmitResult {
     let invalid: StaticEmitResult = StaticEmitResult { status: ELF_ERR_INVALID_ENTRY, .. };
-    let x86: bool = architecture == |tp|::ARCH_X86_64;
+    let x86: bool8 = architecture == |tp|::ARCH_X86_64;
     let overhead: u64 = match x86 {
         true -> 8,
         false -> 0
@@ -541,7 +541,7 @@ public machine emit_linux_framed_executable(
                 x86 && stub_offset > 2147483643u64 -> invalid,
                 _ -> {
                     let entry: @mutable [u8] = @mutable text[stub_offset..stub_offset + 16u64];
-                    let linked: bool = match architecture == |tp|::ARCH_X86_64 {
+                    let linked: bool8 = match architecture == |tp|::ARCH_X86_64 {
                         true -> {
                             // call rel32, mov edi,eax, mov eax,231, syscall, ud2
                             let stub: [u8; 16] = [

@@ -75,17 +75,17 @@ public machine function_unwind_plan_ranges_valid(
     prologue_step_count: u64,
     epilogue_step_count: u64,
     epilogue_offset_count: u64
-) -> bool {
-    let prologue_ok: bool = plan.frame.prologue_start <= prologue_step_count && plan.frame.prologue_len <= prologue_step_count - plan.frame.prologue_start;
-    let epilogue_ok: bool = plan.frame.epilogue_start <= epilogue_step_count && plan.frame.epilogue_len <= epilogue_step_count - plan.frame.epilogue_start;
-    let offsets_ok: bool = plan.frame.epilogue_offsets_start <= epilogue_offset_count && plan.frame.epilogue_offsets_len <= epilogue_offset_count - plan.frame.epilogue_offsets_start;
+) -> bool8 {
+    let prologue_ok: bool8 = plan.frame.prologue_start <= prologue_step_count && plan.frame.prologue_len <= prologue_step_count - plan.frame.prologue_start;
+    let epilogue_ok: bool8 = plan.frame.epilogue_start <= epilogue_step_count && plan.frame.epilogue_len <= epilogue_step_count - plan.frame.epilogue_start;
+    let offsets_ok: bool8 = plan.frame.epilogue_offsets_start <= epilogue_offset_count && plan.frame.epilogue_offsets_len <= epilogue_offset_count - plan.frame.epilogue_offsets_start;
     prologue_ok && epilogue_ok && offsets_ok
 }
 
 public machine function_unwind_plan_is_frameless(
     plan: FunctionUnwindPlan,
     prologue_steps: @[|fu|::FrameProtocolStep]
-) -> bool {
+) -> bool8 {
     transition plan.frame.prologue_start <= prologue_steps.length && plan.frame.prologue_len <= prologue_steps.length - plan.frame.prologue_start {
         true -> {
             let end_index: u64 = plan.frame.prologue_start + plan.frame.prologue_len;
@@ -120,7 +120,7 @@ public data RelocationRecord [copy] {
 }
 
 public data PlacedCallbackArg [copy] {
-    callback_identity_valid: bool;
+    callback_identity_valid: bool8;
     callback_identity_hash: u64;
     encoding_kind: u8;
     reloc_offset_a: u64;
@@ -197,7 +197,7 @@ public machine relocation_origin_symbol_handle(
 public machine relocation_origin_eq(
     a: RelocationOrigin,
     b: RelocationOrigin
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.symbol_handle == b.symbol_handle && a.identity == b.identity
 }
 
@@ -232,14 +232,14 @@ public machine digest32_cmp(
 machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     walk(a, b, 0u64)
 
     machine walk(
         a: @[u8; 32],
         b: @[u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32u64
         terminates by 32u64 - i {
         transition i < 32u64 {
@@ -257,15 +257,15 @@ machine copy_digests_is_sorted(
     dst: @mutable [[u8; 32]],
     src: @[[u8; 32]],
     i: u64,
-    sorted: bool
-) -> bool
+    sorted: bool8
+) -> bool8
     requires src.length <= dst.length
     requires i <= src.length
     terminates by src.length - i {
     transition i < src.length {
         true -> {
             dst[i] = src[i];
-            let next_sorted: bool = match sorted && i > 0u64 {
+            let next_sorted: bool8 = match sorted && i > 0u64 {
                 true -> digest32_cmp(@src[i - 1u64], @src[i]) <= 0i8,
                 _ -> sorted
             };
@@ -365,7 +365,7 @@ machine sort_digests(
 machine digests_equal_and_strictly_increasing(
     a: @[[u8; 32]],
     b: @[[u8; 32]]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         true -> walk(a, b, 0u64),
         _ -> false
@@ -375,7 +375,7 @@ machine digests_equal_and_strictly_increasing(
         a: @[[u8; 32]],
         b: @[[u8; 32]],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= a.length
         requires a.length == b.length
         terminates by a.length - i {
@@ -383,7 +383,7 @@ machine digests_equal_and_strictly_increasing(
             true ->
                 match digest32_eq(@a[i], @b[i]) {
                     true -> {
-                        let strictly_inc: bool = match i > 0u64 {
+                        let strictly_inc: bool8 = match i > 0u64 {
                             true -> digest32_cmp(@a[i - 1u64], @a[i]) < 0i8,
                             _ -> true
                         };
@@ -402,7 +402,7 @@ machine digests_equal_and_strictly_increasing(
 machine u64_slices_eq(
     a: @[u64],
     b: @[u64]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         true -> walk(a, b, 0u64),
         _ -> false
@@ -412,7 +412,7 @@ machine u64_slices_eq(
         a: @[u64],
         b: @[u64],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= a.length
         requires a.length == b.length
         terminates by a.length - i {
@@ -430,7 +430,7 @@ machine u64_slices_eq(
 machine u64s_is_sorted(
     src: @[u64],
     item_index: u64
-) -> bool
+) -> bool8
     requires item_index <= src.length
     terminates by src.length - item_index {
     transition src.length > 1u64 && item_index < src.length - 1u64 {
@@ -573,8 +573,8 @@ public machine check_bindings(
                             match n_imp <= scratch_enc.length && n_imp <= scratch_sym.length {
                                 false -> BINDINGS_ERR_SCRATCH_TOO_SMALL,
                                 true -> {
-                                    let enc_sorted: bool = copy_digests_is_sorted(@mutable scratch_enc[0u64..n_imp], encoded_import_digests, 0u64, true);
-                                    let sym_sorted: bool = copy_digests_is_sorted(@mutable scratch_sym[0u64..n_imp], symbol_import_digests, 0u64, true);
+                                    let enc_sorted: bool8 = copy_digests_is_sorted(@mutable scratch_enc[0u64..n_imp], encoded_import_digests, 0u64, true);
+                                    let sym_sorted: bool8 = copy_digests_is_sorted(@mutable scratch_sym[0u64..n_imp], symbol_import_digests, 0u64, true);
                                     match !enc_sorted {
                                         true -> {
                                             sort_digests(@mutable scratch_enc[0u64..n_imp]);

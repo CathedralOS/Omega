@@ -57,8 +57,8 @@ public data RvAbiLocation [copy] {
     copy_stack_byte_offset: u32;
     kind: u8;
     reg_num: u8;
-    indirect_pointer_on_stack: bool;
-    has_copy_stack_offset: bool;
+    indirect_pointer_on_stack: bool8;
+    has_copy_stack_offset: bool8;
 }
 
 machine fixed_int_reg(
@@ -310,7 +310,7 @@ public machine rv_select_outgoing_scalar_into(
     dest: |bnd|::RvRegSpec,
     src: |bnd|::RvRegSpec,
     bits: u8,
-    is_signed: bool
+    is_signed: bool8
 ) -> u64
     requires count <= out.length
     ensures result <= out.length {
@@ -422,7 +422,7 @@ public machine rv_select_load_chunk_to_int_into(
     requires count <= out.length && byte_size <= 8u32 && offset >= -MAX_CALL_STACK_BYTES && offset <= MAX_CALL_STACK_BYTES
     ensures result <= out.length {
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
-    let same_reg: bool = dest.kind == base.kind && dest.reg_num == base.reg_num && dest.value_id == base.value_id;
+    let same_reg: bool8 = dest.kind == base.kind && dest.reg_num == base.reg_num && dest.value_id == base.value_id;
     match byte_size {
         0u32 -> count,
         8u32 -> push_selected(out, count, make_selected(|bnd|::OP_LOAD, dest, base, zero, offset, |enc|::ACCESS_DOUBLE, 0u8)),
@@ -449,10 +449,10 @@ public machine rv_select_scalar_parameter_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
     dest_value_id: u64,
-    is_float: bool,
+    is_float: bool8,
     precision: u8,
     int_bits: u8,
-    is_signed: bool,
+    is_signed: bool8,
     loc: RvScalarLocation
 ) -> u64
     requires count <= out.length
@@ -645,7 +645,7 @@ public machine rv_select_return_scalar_into(
     ret_kind: u8,
     src_value_id: u64,
     int_bits: u8,
-    is_signed: bool
+    is_signed: bool8
 ) -> u64
     requires count <= out.length
     ensures result <= out.length {
@@ -734,10 +734,10 @@ public machine rv_select_call_scalar_arg_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
     src_value_id: u64,
-    is_float: bool,
+    is_float: bool8,
     precision: u8,
     int_bits: u8,
-    is_signed: bool,
+    is_signed: bool8,
     loc: RvScalarLocation
 ) -> u64
     requires count <= out.length
@@ -841,7 +841,7 @@ public machine rv_select_marshal_structural_arg_into(
                     match first.has_copy_stack_offset {
                         true -> {
                             let copy_off: i64 = clamp_stack_bytes(first.copy_stack_byte_offset as i64);
-                            let inline_copy: bool = first.byte_size <= 64u32;
+                            let inline_copy: bool8 = first.byte_size <= 64u32;
                             match first.indirect_pointer_on_stack {
                                 false -> {
                                     let target_reg: |bnd|::RvRegSpec = fixed_int_reg(first.reg_num);
@@ -902,7 +902,7 @@ public machine rv_select_call_site_into(
     count: u64,
     callee_machine_id: u64,
     stack_bytes: i64,
-    has_sret: bool,
+    has_sret: bool8,
     sret_local_slot: u64
 ) -> u64
     requires count <= out.length && stack_bytes >= 0i64 && stack_bytes <= MAX_CALL_STACK_BYTES
@@ -932,7 +932,7 @@ public machine rv_select_call_result_into(
     ret_kind: u8,
     dest_value_id: u64,
     int_bits: u8,
-    is_signed: bool,
+    is_signed: bool8,
     result_slot: u64,
     structural_locs: @[RvAbiLocation],
     structural_loc_count: u64
@@ -976,10 +976,10 @@ public machine rv_select_syscall_into(
     buf_source_offset: i64,
     buf_extent: i64,
     arg2_value_id: u64,
-    has_result: bool,
+    has_result: bool8,
     result_value_id: u64,
     result_bits: u8,
-    result_is_signed: bool,
+    result_is_signed: bool8,
     bounds_label_id: u64
 ) -> u64
     requires count <= out.length && buf_source_offset >= 0i64 && buf_source_offset <= MAX_CALL_STACK_BYTES

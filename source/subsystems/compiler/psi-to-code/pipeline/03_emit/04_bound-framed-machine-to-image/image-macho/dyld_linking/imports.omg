@@ -39,7 +39,7 @@ public data DylibPlanResult [copy] {
 }
 
 public data ThunkAddressResult [copy] {
-    ok: bool;
+    ok: bool8;
     address: u64;
 }
 
@@ -61,7 +61,7 @@ machine span_no_nul_loop(
     offset: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires offset <= pool.length && len <= pool.length - offset && idx <= len
     reaches none
     terminates by len - idx {
@@ -78,7 +78,7 @@ machine span_no_nul_loop(
 machine span_valid_name(
     pool: @[u8],
     sp: TextSpan
-) -> bool
+) -> bool8
     reaches none {
     match sp.len == 0u64 || sp.len > pool.length || sp.start > pool.length - sp.len {
         true -> false,
@@ -91,7 +91,7 @@ machine span_eq(
     a: TextSpan,
     pool_b: @[u8],
     b: TextSpan
-) -> bool
+) -> bool8
     reaches none {
     match a.len == b.len && a.len <= pool_a.length && a.start <= pool_a.length - a.len && b.len <= pool_b.length && b.start <= pool_b.length - b.len {
         false -> false,
@@ -105,7 +105,7 @@ machine span_eq(
         sb: u64,
         len: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= len && sa <= pa.length && sb <= pb.length
         reaches none
         terminates by len - i {
@@ -145,7 +145,7 @@ public machine plan_macho_dylib_roster(
         count: u64,
         target: TextSpan,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires count <= roster.length && i <= count
         reaches none
         terminates by count - i {
@@ -177,7 +177,7 @@ public machine plan_macho_dylib_roster(
                 match !span_valid_name(pool, lib) {
                     true -> DylibPlanResult { status: IMPORT_ERR_BAD_LIBRARY, dylib_count: 0u64 },
                     false -> {
-                        let already_present: bool = match span_eq(pool, roster[count - 1u64], pool, lib) {
+                        let already_present: bool8 = match span_eq(pool, roster[count - 1u64], pool, lib) {
                             true -> true,
                             false -> contains (pool, @roster[0..count], count, lib, 0u64)
                         };
@@ -255,7 +255,7 @@ public machine encode_macho_bind_info(
         pool: @[u8],
         src_pos: u64,
         rem: u64
-    ) -> bool
+    ) -> bool8
         requires src_pos <= pool.length
         reaches none
         terminates by rem {
@@ -528,7 +528,7 @@ public machine validate_macho_import_binding_pairing(
             false -> acc,
             true -> {
                 let s: PlacedBindingSlot = slots[idx];
-                let hit: bool = sym.len > 0u64 && span_eq(pool, s.symbol, pool, sym) && s.address == bound_addr && s.byte_count == 8u64 && s.address >= data_addr
+                let hit: bool8 = sym.len > 0u64 && span_eq(pool, s.symbol, pool, sym) && s.address == bound_addr && s.byte_count == 8u64 && s.address >= data_addr
                     && s.address - data_addr == s.section_offset;
                 let next_acc: u64 = match hit {
                     true -> acc + 1u64,
@@ -546,7 +546,7 @@ public machine validate_macho_import_binding_pairing(
         slots: @[PlacedBindingSlot],
         data_addr: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires thunks.length == addrs.length && idx <= thunks.length
         reaches none
         terminates by thunks.length - idx {
@@ -574,7 +574,7 @@ public machine validate_macho_import_binding_pairing(
         transition idx < thunks.length {
             false -> acc,
             true -> {
-                let hit: bool = span_eq(pool, thunks[idx].symbol, pool, slot.symbol) && addrs[idx] == slot.address;
+                let hit: bool8 = span_eq(pool, thunks[idx].symbol, pool, slot.symbol) && addrs[idx] == slot.address;
                 let next_acc: u64 = match hit {
                     true -> acc + 1u64,
                     false -> acc
@@ -590,7 +590,7 @@ public machine validate_macho_import_binding_pairing(
         addrs: @[u64],
         slots: @[PlacedBindingSlot],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires thunks.length == addrs.length && idx <= slots.length
         reaches none
         terminates by slots.length - idx {

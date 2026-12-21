@@ -22,7 +22,7 @@ public machine run_call_plans_test<const Test: CallPlansTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {

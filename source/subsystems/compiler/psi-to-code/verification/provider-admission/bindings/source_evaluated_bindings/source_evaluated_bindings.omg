@@ -82,20 +82,20 @@ public data PrepareInput [copy] {
     supplied: [SuppliedSettlement; 16];
     identity_count: u64;
     identities: [u64; 16];
-    same_stack_admission_ok: bool;
+    same_stack_admission_ok: bool8;
 }
 
 public data PrepareHeader [copy] {
     status: u64;
     settlement_count: u64;
-    used_supplied: bool;
+    used_supplied: bool8;
 }
 
 public data PrepareResult [copy] {
     status: u64;
     settlement_count: u64;
     settlements: [PreparedSettlement; 16];
-    used_supplied: bool;
+    used_supplied: bool8;
 }
 
 public data ExactPlanEntry [copy] {
@@ -110,7 +110,7 @@ public data ExactPlanEntry [copy] {
 
 machine is_valid_binding_kind(
     kind: u64
-) -> bool {
+) -> bool8 {
     kind == BIND_OTHER || kind == BIND_IMPORT || kind == BIND_SYSCALL
 }
 
@@ -118,7 +118,7 @@ machine validate_plan_rows(
     rows: @[PlanRow],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= rows.length
     terminates by n - i {
     transition i < n {
@@ -153,7 +153,7 @@ machine u64_slice_is_sorted(
     arr: @[u64],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= arr.length
     terminates by n - i {
     transition i < n {
@@ -171,7 +171,7 @@ machine bsearch_u64_slice(
     lo: u64,
     hi: u64,
     target: u64
-) -> bool
+) -> bool8
     requires lo <= hi && hi <= arr.length
     terminates by hi - lo {
     transition lo < hi {
@@ -199,7 +199,7 @@ machine linear_u64_slice(
     i: u64,
     n: u64,
     target: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= arr.length
     terminates by n - i {
     transition i < n {
@@ -215,9 +215,9 @@ machine linear_u64_slice(
 public machine demanded_contains(
     demanded: @[u64],
     n: u64,
-    is_sorted: bool,
+    is_sorted: bool8,
     target: u64
-) -> bool
+) -> bool8
     requires n <= demanded.length {
     transition is_sorted {
         true -> bsearch_u64_slice(demanded, 0, n, target),
@@ -226,7 +226,7 @@ public machine demanded_contains(
 }
 
 machine clear_bool_slice(
-    arr: @mutable [bool],
+    arr: @mutable [bool8],
     i: u64,
     n: u64
 )
@@ -249,7 +249,7 @@ machine exact_is_sorted(
     arr: @[ExactPlanEntry],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= arr.length
     terminates by n - i {
     transition i < n {
@@ -352,7 +352,7 @@ machine exact_has_dup(
     arr: @[ExactPlanEntry],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= arr.length
     terminates by n - i {
     transition i < n {
@@ -404,7 +404,7 @@ machine collect_demanded_imports(
     i: u64,
     rows_n: u64,
     dem_n: u64,
-    dem_sorted: bool,
+    dem_sorted: bool8,
     exact: @mutable [ExactPlanEntry],
     exact_len: @mutable u64
 ) -> u64
@@ -442,8 +442,8 @@ machine collect_demanded_imports(
 machine mint_imports_loop(
     plan_rows: @[PlanRow],
     identities: @[u64],
-    id_sorted: bool,
-    same_stack_admission_ok: bool,
+    id_sorted: bool8,
+    same_stack_admission_ok: bool8,
     exact: @[ExactPlanEntry],
     i: u64,
     exact_n: u64,
@@ -505,7 +505,7 @@ machine rejoin_supplied_loop(
     sup_n: u64,
     exact: @[ExactPlanEntry],
     exact_n: u64,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     remaining: @mutable u64,
     out_settlements: @mutable [PreparedSettlement],
     out_count: @mutable u64
@@ -565,7 +565,7 @@ machine plan_rows_req_sorted(
     rows: @[PlanRow],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= rows.length
     terminates by n - i {
     transition i < n {
@@ -602,9 +602,9 @@ machine prepare_syscalls_loop(
     demanded: @[u64],
     i: u64,
     rows_n: u64,
-    rows_sorted: bool,
+    rows_sorted: bool8,
     dem_n: u64,
-    dem_sorted: bool,
+    dem_sorted: bool8,
     out_settlements: @mutable [PreparedSettlement],
     out_count: @mutable u64
 ) -> u64
@@ -616,7 +616,7 @@ machine prepare_syscalls_loop(
             match row.binding_kind != BIND_SYSCALL || !demanded_contains(demanded, dem_n, dem_sorted, row.requirement_id) {
                 true -> prepare_syscalls_loop(plan_rows, demanded, i + 1, rows_n, rows_sorted, dem_n, dem_sorted, out_settlements, out_count),
                 _ -> {
-                    let unique_ok: bool = match rows_sorted {
+                    let unique_ok: bool8 = match rows_sorted {
                         true ->
                             (i == 0 || plan_rows[i - 1].requirement_id != row.requirement_id) && (i + 1 >= rows_n || plan_rows[i + 1].requirement_id != row.requirement_id),
                         _ -> count_rows_for_req(plan_rows, 0, rows_n, row.requirement_id, 0) == 1
@@ -657,9 +657,9 @@ public machine prepare_source_evaluated_bindings_into(
     supplied_count: u64,
     identities: @[u64],
     identity_count: u64,
-    same_stack_admission_ok: bool,
+    same_stack_admission_ok: bool8,
     exact_scratch: @mutable [ExactPlanEntry],
-    seen_scratch: @mutable [bool],
+    seen_scratch: @mutable [bool8],
     out_settlements: @mutable [PreparedSettlement]
 ) -> PrepareHeader {
     mutable header: PrepareHeader;
@@ -679,7 +679,7 @@ public machine prepare_source_evaluated_bindings_into(
                     header
                 },
                 _ -> {
-                    let dem_sorted: bool = dem_n > 8 && u64_slice_is_sorted(demanded, 0, dem_n);
+                    let dem_sorted: bool8 = dem_n > 8 && u64_slice_is_sorted(demanded, 0, dem_n);
                     mutable exact_len: u64 = 0;
                     let imp_st: u64 = match dem_n == 0 || rows_n == 0 {
                         true -> SEB_OK,
@@ -698,7 +698,7 @@ public machine prepare_source_evaluated_bindings_into(
                                     header
                                 },
                                 _ -> {
-                                    mutable dup_imp: bool = false;
+                                    mutable dup_imp: bool8 = false;
                                     match exact_n > 1 {
                                         true -> {
                                             match exact_is_sorted(@exact_scratch[..], 0, exact_n) {
@@ -721,7 +721,7 @@ public machine prepare_source_evaluated_bindings_into(
                                                 _ ->
                                                     match sup_n == 0 {
                                                         true -> {
-                                                            let id_sorted: bool = id_n > 8 && u64_slice_is_sorted(identities, 0, id_n);
+                                                            let id_sorted: bool8 = id_n > 8 && u64_slice_is_sorted(identities, 0, id_n);
                                                             mint_imports_loop(
                                                                 plan_rows,
                                                                 identities,
@@ -765,7 +765,7 @@ public machine prepare_source_evaluated_bindings_into(
                                                     header
                                                 },
                                                 _ -> {
-                                                    let rows_sorted: bool = plan_rows_req_sorted(plan_rows, 0, rows_n);
+                                                    let rows_sorted: bool8 = plan_rows_req_sorted(plan_rows, 0, rows_n);
                                                     let sys_st: u64 = match dem_n == 0 || rows_n == 0 {
                                                         true -> SEB_OK,
                                                         _ ->
@@ -996,8 +996,8 @@ machine has_demanded_syscall(
     i: u64,
     rows_n: u64,
     dem_n: u64,
-    dem_sorted: bool
-) -> bool
+    dem_sorted: bool8
+) -> bool8
     requires i <= rows_n && rows_n <= plan_rows.length && dem_n <= demanded.length
     terminates by rows_n - i {
     transition i < rows_n {
@@ -1031,7 +1031,7 @@ machine req_unique_in_sorted_u64(
     sorted_reqs: @[u64],
     n: u64,
     req_id: u64
-) -> bool
+) -> bool8
     requires n <= sorted_reqs.length {
     let idx: u64 = lower_bound_u64(sorted_reqs, 0, n, req_id);
     idx < n && sorted_reqs[idx] == req_id && (idx + 1 >= n || sorted_reqs[idx + 1] != req_id)
@@ -1044,7 +1044,7 @@ machine prepare_syscalls_indexed_loop(
     i: u64,
     rows_n: u64,
     dem_n: u64,
-    dem_sorted: bool,
+    dem_sorted: bool8,
     out_settlements: @mutable [PreparedSettlement],
     out_count: @mutable u64
 ) -> u64
@@ -1101,10 +1101,10 @@ public machine prepare_source_evaluated_bindings_indexed_into(
     supplied_count: u64,
     identities: @[u64],
     identity_count: u64,
-    same_stack_admission_ok: bool,
+    same_stack_admission_ok: bool8,
     exact_scratch: @mutable [ExactPlanEntry],
     row_reqs_scratch: @mutable [u64],
-    seen_scratch: @mutable [bool],
+    seen_scratch: @mutable [bool8],
     out_settlements: @mutable [PreparedSettlement]
 ) -> PrepareHeader {
     mutable header: PrepareHeader;
@@ -1124,7 +1124,7 @@ public machine prepare_source_evaluated_bindings_indexed_into(
                     header
                 },
                 _ -> {
-                    let dem_sorted: bool = dem_n > 8 && u64_slice_is_sorted(demanded, 0, dem_n);
+                    let dem_sorted: bool8 = dem_n > 8 && u64_slice_is_sorted(demanded, 0, dem_n);
                     mutable exact_len: u64 = 0;
                     let imp_st: u64 = match dem_n == 0 || rows_n == 0 {
                         true -> SEB_OK,
@@ -1143,7 +1143,7 @@ public machine prepare_source_evaluated_bindings_indexed_into(
                                     header
                                 },
                                 _ -> {
-                                    mutable dup_imp: bool = false;
+                                    mutable dup_imp: bool8 = false;
                                     match exact_n > 1 {
                                         true -> {
                                             match exact_is_sorted(@exact_scratch[..], 0, exact_n) {
@@ -1166,7 +1166,7 @@ public machine prepare_source_evaluated_bindings_indexed_into(
                                                 _ ->
                                                     match sup_n == 0 {
                                                         true -> {
-                                                            let id_sorted: bool = id_n > 8 && u64_slice_is_sorted(identities, 0, id_n);
+                                                            let id_sorted: bool8 = id_n > 8 && u64_slice_is_sorted(identities, 0, id_n);
                                                             mint_imports_loop(
                                                                 plan_rows,
                                                                 identities,
@@ -1296,7 +1296,7 @@ public machine prepare_source_evaluated_bindings(
 ) -> PrepareResult {
     mutable out: PrepareResult;
     mutable exact_scratch: [ExactPlanEntry; 16];
-    mutable seen_scratch: [bool; 16];
+    mutable seen_scratch: [bool8; 16];
     let header: PrepareHeader = prepare_source_evaluated_bindings_into(
         @input.demanded[..],
         input.demanded_count,

@@ -70,7 +70,7 @@ public machine aarch64_append_callback_field_fragment(
 }
 
 public machine aarch64_encode_direct_call_template(
-    is_tail: bool,
+    is_tail: bool8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
@@ -100,7 +100,7 @@ public machine aarch64_word_rr(
 }
 
 public machine aarch64_word_fmadd(
-    double: bool,
+    double: bool8,
     vd: u8,
     vn: u8,
     vm: u8,
@@ -115,7 +115,7 @@ public machine aarch64_pairable_registers(
     first_num: u8,
     second_kind: u8,
     second_num: u8
-) -> bool {
+) -> bool8 {
     |fp|::pairable_registers(first_kind, first_num, second_kind, second_num)
 }
 
@@ -125,7 +125,7 @@ public machine aarch64_frame_slot_policy_valid(
     displacement: u32,
     alignment_bytes: u16,
     byte_offset: u32
-) -> bool {
+) -> bool8 {
     |opm|::frame_slot_policy_valid(frame_kind, slot_class, displacement, alignment_bytes, byte_offset)
 }
 
@@ -181,7 +181,7 @@ public machine aarch64_assemble_plan_words(
 
 public machine aarch64_encode_prefetch_read(
     base_register: u8,
-    streaming: bool,
+    streaming: bool8,
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= output.length {
@@ -189,7 +189,7 @@ public machine aarch64_encode_prefetch_read(
 }
 
 public machine aarch64_encode_materialize_scalar_float_immediate(
-    is_binary64: bool,
+    is_binary64: bool8,
     bits: u64,
     destination_vec: u8,
     output: @mutable [u8]

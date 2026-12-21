@@ -21,26 +21,26 @@ public machine ssq_validate_resident_owner_fields(
     fields: @[|sch|::StructuralFieldDesc],
     base_field_id: u64,
     length_field_id: u64
-) -> bool {
+) -> bool8 {
     |arv|::validate_resident_owner_fields(owner, fields, base_field_id, length_field_id)
 }
 
 public machine ssq_is_static_projection(
     path: @[|sch|::PathSegment]
-) -> bool {
+) -> bool8 {
     |aj|::is_static_projection(path)
 }
 
 public machine ssq_is_bounded_owner_loan(
     param: |sch|::StructuralParamDesc,
     decls: @[|sch|::StructuralTypeDesc]
-) -> bool {
+) -> bool8 {
     |ol|::is_bounded_owner_loan(param, decls)
 }
 
 public machine ssq_is_valid_borrow_access(
     access: u8
-) -> bool {
+) -> bool8 {
     |sch|::is_valid_borrow_access(access)
 }
 

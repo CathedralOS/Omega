@@ -15,7 +15,7 @@ public machine run_callback_entries_test<const Test: CallbackEntriesTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {

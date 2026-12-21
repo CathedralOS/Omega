@@ -116,7 +116,7 @@ public const ACCESS_ASSOC_CALLER_FORMAL: u8 = 1u8;
 
 public data WireByteSeqCarrier [copy] {
     kind: u8;
-    has_access: bool;
+    has_access: bool8;
     access: u8;
     capacity: u64;
 }
@@ -160,7 +160,7 @@ public data WireStructuralField [copy] {
     id: u64;
     identity: u64;
     declaration_identity: u64;
-    has_inline_carrier: bool;
+    has_inline_carrier: bool8;
     inline_carrier: u64;
     relevance: u8;
     field_type: WireFieldType;
@@ -182,11 +182,11 @@ public data WireStructuralTypeHeader [copy] {
     id: u64;
     identity: u64;
     declaration_identity: u64;
-    owns_linear_claim: bool;
-    no_code_affine_cleanup: bool;
-    descriptor_cleanup: bool;
+    owns_linear_claim: bool8;
+    no_code_affine_cleanup: bool8;
+    descriptor_cleanup: bool8;
     multiplicity: u8;
-    has_nominal_cleanup: bool;
+    has_nominal_cleanup: bool8;
     nominal_cleanup_decl: u64;
     nominal_cleanup_machine: u64;
 }
@@ -230,7 +230,7 @@ public data WireRuntimeIndexOperand [copy] {
     scalar_float_fmt: u8;
     scalar_callable_contract: u64;
     stride: u32;
-    has_extent: bool;
+    has_extent: bool8;
     extent: u64;
     obligation_id: u64;
     accepted_fact: [u8; 32];
@@ -245,8 +245,8 @@ public data WireAccessViewInput [copy] {
     source_state_identity: u64;
     source_parameter_identity: u64;
     access: u8;
-    binding_is_const: bool;
-    binding_is_mutable: bool;
+    binding_is_const: bool8;
+    binding_is_mutable: bool8;
     view_identity: u64;
     policy_identity: u64;
     policy_plan_machine_identity: u64;
@@ -310,7 +310,7 @@ public machine encode_byte_sequence_carrier(
 
 machine encode_opt_access_byte(
     enc: @mutable |de|::DomainDigestEncoder,
-    has_access: bool,
+    has_access: bool8,
     access: u8
 ) {
     transition has_access {
@@ -323,7 +323,7 @@ public machine encode_field_type(
     enc: @mutable |de|::DomainDigestEncoder,
     ft: WireFieldType,
     pred_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     transition {
         ft.kind == FTYPE_REFINED_SCALAR -> {
             let start: u64 = ft.refinement_pred_start as u64;
@@ -432,7 +432,7 @@ public machine encode_authored_field_storage(
     enc: @mutable |de|::DomainDigestEncoder,
     stor: WireAuthoredFieldStorage,
     frags: @[WireBitFragment]
-) -> bool {
+) -> bool8 {
     transition {
         stor.kind == FSTOR_NONE -> {
             |de|::dde_byte(enc, FSTOR_NONE);
@@ -483,7 +483,7 @@ machine encode_structural_fields_loop(
     pred_bytes: @[u8],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires idx <= end
     requires end <= fields.length
     terminates by end - idx {
@@ -510,7 +510,7 @@ public machine encode_structural_fields(
     start: u64,
     len: u64,
     pred_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     transition start > fields.length || len > fields.length - start {
         true -> false,
         _ -> {
@@ -526,7 +526,7 @@ machine encode_fields_storage_loop(
     frags: @[WireBitFragment],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires idx <= end
     requires end <= fields.length
     terminates by end - idx {
@@ -546,7 +546,7 @@ machine encode_fields_storage_loop(
 public machine encode_structural_slot_decl(
     enc: @mutable |de|::DomainDigestEncoder,
     slot: WireStructuralSlotDecl
-) -> bool {
+) -> bool8 {
     |de|::dde_u64(enc, slot.id);
     transition {
         slot.kind == SLOT_BLOCK_PARAMETER -> {
@@ -623,7 +623,7 @@ public machine encode_structural_type_header(
 
 machine encode_nominal_cleanup_opt(
     enc: @mutable |de|::DomainDigestEncoder,
-    some: bool,
+    some: bool8,
     decl_id: u64,
     machine_id: u64
 ) {
@@ -640,7 +640,7 @@ machine encode_nominal_cleanup_opt(
 public machine encode_element_view_shape(
     enc: @mutable |de|::DomainDigestEncoder,
     element_type: u64,
-    has_access_ceiling: bool,
+    has_access_ceiling: bool8,
     access: u8
 ) {
     |de|::dde_byte(enc, SHAPE_ELEMENT_VIEW);
@@ -663,12 +663,12 @@ public machine encode_record_shape(
     fields_len: u64,
     pred_bytes: @[u8],
     frags: @[WireBitFragment]
-) -> bool {
+) -> bool8 {
     transition fields_start > fields.length || fields_len > fields.length - fields_start {
         true -> false,
         _ -> {
-            let needs_authored_storage: bool = shape_tag == SHAPE_RECORD_AUTHORED || shape_tag == SHAPE_RECORD_ACCESS_VIEW || shape_tag == SHAPE_RECORD_ACCESSOR;
-            let header_ok: bool = encode_record_storage_header(enc, shape_tag, byte_size, byte_alignment, target_layout_app);
+            let needs_authored_storage: bool8 = shape_tag == SHAPE_RECORD_AUTHORED || shape_tag == SHAPE_RECORD_ACCESS_VIEW || shape_tag == SHAPE_RECORD_ACCESSOR;
+            let header_ok: bool8 = encode_record_storage_header(enc, shape_tag, byte_size, byte_alignment, target_layout_app);
             transition !header_ok {
                 true -> false,
                 _ -> {
@@ -693,7 +693,7 @@ machine encode_record_storage_header(
     byte_size: u32,
     byte_alignment: u16,
     target_layout_app: u64
-) -> bool {
+) -> bool8 {
     transition {
         shape_tag == SHAPE_RECORD_PACKED -> {
             |de|::dde_byte(enc, SHAPE_RECORD_PACKED);
@@ -720,7 +720,7 @@ public machine encode_fixed_array_shape(
     extent_kind: u8,
     arg0: u64,
     arg1: u64
-) -> bool {
+) -> bool8 {
     |de|::dde_byte(enc, SHAPE_FIXED_ARRAY);
     |de|::dde_u64(enc, element_type);
     transition {
@@ -758,7 +758,7 @@ public machine encode_content_algebra(
     enc: @mutable |de|::DomainDigestEncoder,
     kind: u8,
     param_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     transition kind != ALGEBRA_INTERVAL_SET && kind != ALGEBRA_COUNTED_QUANTITY {
         true -> false,
         _ -> {
@@ -801,7 +801,7 @@ public machine encode_cleanup_action_simple(
     slot_id: u64,
     structural_type: u64,
     raw_steps_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     transition {
         kind == CLEANUP_RETIRE_HOME -> {
             |de|::dde_byte(enc, CLEANUP_RETIRE_HOME);
@@ -828,7 +828,7 @@ public machine encode_ownership_ids_event(
     enc: @mutable |de|::DomainDigestEncoder,
     kind: u8,
     claim_ids: @[u64]
-) -> bool {
+) -> bool8 {
     transition kind != OWN_CLAIM_TRANSFER && kind != OWN_STRUCTURAL_RETURN && kind != OWN_CRASH_FRONTIER && kind != OWN_EXTERNAL_COMPLETION_FRONTIER {
         true -> false,
         _ -> {
@@ -867,7 +867,7 @@ machine encode_sum_cases_range(
     case_fields: @[WireSumFieldOffset],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires idx <= end
     requires end <= cases.length
     terminates by end - idx {
@@ -915,7 +915,7 @@ public machine encode_conventional_sum_layout(
     common_fields: @[WireSumFieldOffset],
     cases: @[WireSumCaseSlice],
     case_fields: @[WireSumFieldOffset]
-) -> bool {
+) -> bool8 {
     let ct_s: u64 = layout.case_tags_start as u64;
     let ct_l: u64 = layout.case_tags_len as u64;
     let cf_s: u64 = layout.common_fields_start as u64;
@@ -962,7 +962,7 @@ machine encode_case_tags_if_present(
 public machine encode_runtime_indices(
     enc: @mutable |de|::DomainDigestEncoder,
     indices: @[WireRuntimeIndexOperand]
-) -> bool {
+) -> bool8 {
     transition indices.length > 4294967295u64 {
         true -> false,
         _ -> {

@@ -405,7 +405,7 @@ machine dim_at_depth(
 machine dim_key_lt(
     a: RepetitionDimSpec,
     b: RepetitionDimSpec
-) -> bool {
+) -> bool8 {
     match a.path_hash != b.path_hash {
         true -> a.path_hash < b.path_hash,
         false ->
@@ -419,7 +419,7 @@ machine dim_key_lt(
 machine dim_key_eq(
     a: RepetitionDimSpec,
     b: RepetitionDimSpec
-) -> bool {
+) -> bool8 {
     a.path_hash == b.path_hash && a.byte_stride == b.byte_stride && a.rep_length == b.rep_length
 }
 
@@ -438,7 +438,7 @@ machine partition_leaves_loop(
         true -> {
             let fi_u32: u32 = active[idx];
             let fi: u64 = fi_u32 as u64;
-            let is_leaf: bool = match fi < fields.length {
+            let is_leaf: bool8 = match fi < fields.length {
                 true -> (fields[fi].rep_count as u64) <= depth,
                 false -> true
             };
@@ -503,7 +503,7 @@ machine is_active_slice_sorted_by_depth(
     active: @[u32],
     depth: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= active.length
     terminates by active.length - idx {
     transition active.length > 1u64 && idx < active.length - 1u64 {
@@ -654,7 +654,7 @@ machine check_group_paths_valid(
     g_end: u64,
     depth: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires g_end <= active.length && idx <= g_end
     terminates by g_end - idx {
     transition idx < g_end {
@@ -675,7 +675,7 @@ machine expand_intervals_in_place(
     idx: u64,
     byte_stride: u32,
     rep_length: u64
-) -> bool
+) -> bool8
     requires end_idx <= out_intervals.length && idx <= end_idx
     terminates by end_idx - idx {
     transition idx < end_idx {
@@ -992,15 +992,15 @@ machine derive_descriptor_guard_core(
                         false -> 64u32
                     };
                     let width_bytes: u32 = width / 8u32;
-                    let scalars_ok: bool = scalar0_kind == SCALAR_KIND_INT && scalar0_sign == INT_SIGN_SIGNED && scalar0_bits == 32u32 && scalar1_kind == SCALAR_KIND_INT
+                    let scalars_ok: bool8 = scalar0_kind == SCALAR_KIND_INT && scalar0_sign == INT_SIGN_SIGNED && scalar0_bits == 32u32 && scalar1_kind == SCALAR_KIND_INT
                         && scalar1_sign == INT_SIGN_UNSIGNED && scalar1_bits == width;
-                    let result_ok: bool = match result_kind == RESULT_SCALAR {
+                    let result_ok: bool8 = match result_kind == RESULT_SCALAR {
                         true -> result_scalar_kind == SCALAR_KIND_INT && result_scalar_sign == INT_SIGN_SIGNED && result_scalar_bits == width,
                         false -> true
                     };
-                    let binding_ok: bool = binding.has_valid_entry_mechanism != 0u32 && (binding.provider_plan_report_identity != 0u64 || binding.has_native_binding_receipt != 0u32)
+                    let binding_ok: bool8 = binding.has_valid_entry_mechanism != 0u32 && (binding.provider_plan_report_identity != 0u64 || binding.has_native_binding_receipt != 0u32)
                         && binding.callback_materialization_count == 0u32;
-                    let entry_plan_ok: bool = binding.entry_plan_param_count == 3u32 && binding.entry_plan_param0_size == 4u32 && binding.entry_plan_param1_size == 8u32
+                    let entry_plan_ok: bool8 = binding.entry_plan_param_count == 3u32 && binding.entry_plan_param0_size == 4u32 && binding.entry_plan_param1_size == 8u32
                         && binding.entry_plan_param2_size == width_bytes && binding.entry_plan_result_valid != 0u32;
                     match scalars_ok && result_ok && binding_ok && entry_plan_ok {
                         false -> err_abi,
@@ -1060,7 +1060,7 @@ public machine descriptor_derive_input_guard_for_decl(
         structural_argument: 0u32,
         count_width_bits: 0u32
     };
-    let shape_ok: bool = decl.structural_param_count == 1u32 && decl.content_guarantee_count == 0u32 && decl.completion_kind == COMPLETION_NORMAL_RETURN
+    let shape_ok: bool8 = decl.structural_param_count == 1u32 && decl.content_guarantee_count == 0u32 && decl.completion_kind == COMPLETION_NORMAL_RETURN
         && decl.param_order_len == 3u32 && decl.param_order0 == PARAM_KIND_SCALAR && decl.param_order1 == PARAM_KIND_STRUCTURAL && decl.param_order2 == PARAM_KIND_SCALAR
         && (decl.result_kind == RESULT_UNIT || decl.result_kind == RESULT_SCALAR);
     match shape_ok {

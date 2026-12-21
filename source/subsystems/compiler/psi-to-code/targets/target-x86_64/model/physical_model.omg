@@ -60,17 +60,17 @@ public const CONV_INDEX_SYSTEM_V: u64 = 0u64;
 public const CONV_INDEX_MICROSOFT_X64: u64 = 1u64;
 
 public data OptViewId [copy] {
-    some: bool;
+    some: bool8;
     view_id: u16;
 }
 
 public data OptConventionIndex [copy] {
-    some: bool;
+    some: bool8;
     index: u64;
 }
 
 public data X86PhysicalModelLayout [copy] {
-    ok: bool;
+    ok: bool8;
     unit_count: u64;
     view_count: u64;
     class_count: u64;
@@ -82,7 +82,7 @@ public data X86PhysicalModelLayout [copy] {
 }
 
 data PoolCursor [copy] {
-    ok: bool;
+    ok: bool8;
     units: u64;
     views: u64;
     names: u64;
@@ -91,13 +91,13 @@ data PoolCursor [copy] {
 }
 
 data AppendRange [copy] {
-    ok: bool;
+    ok: bool8;
     range: |rv|::SliceRange;
     next_len: u64;
 }
 
 data StepOut [copy] {
-    ok: bool;
+    ok: bool8;
     pos: u64;
 }
 
@@ -447,7 +447,7 @@ machine push_view(
     w_slice: @[u16],
     bits: u16,
     write_sem: u8,
-    allocatable: bool
+    allocatable: bool8
 ) -> PoolCursor
     requires cur.views <= views_out.length && cur.names <= name_pool.length && cur.unit_pool <= unit_pool.length && cur.views <= 65535u64
     ensures result.views <= views_out.length
@@ -539,9 +539,9 @@ machine emit_gpr(
     dword: @[u8],
     word: @[u8],
     low: @[u8],
-    has_high: bool,
+    has_high: bool8,
     high: @[u8],
-    is_rsp: bool
+    is_rsp: bool8
 ) -> PoolCursor
     requires cur.units <= units_out.length
         && cur.views <= views_out.length
@@ -561,7 +561,7 @@ machine emit_gpr(
         true -> |rv|::UNIT_KIND_STACK_POINTER,
         _ -> |rv|::UNIT_KIND_INTEGER_LANE
     };
-    let alloc: bool = !is_rsp;
+    let alloc: bool8 = !is_rsp;
     let c1: PoolCursor = push_unit_prefixed(units_out, name_pool, cur, full, ".bits0_7", 8u16, kind);
     let c2: PoolCursor = push_unit_prefixed(units_out, name_pool, c1, full, ".bits8_15", 8u16, kind);
     let c3: PoolCursor = push_unit_prefixed(units_out, name_pool, c2, full, ".bits16_31", 16u16, kind);
@@ -680,9 +680,9 @@ machine emit_all_gprs(
         dword: @[u8],
         word: @[u8],
         low: @[u8],
-        has_high: bool,
+        has_high: bool8,
         high: @[u8],
-        is_rsp: bool
+        is_rsp: bool8
     ) -> PoolCursor
         requires cur.units <= units_out.length
             && cur.views <= views_out.length
@@ -1200,7 +1200,7 @@ machine u16_in_slice(
     vals: @[u16],
     target: u16,
     element_index: u64
-) -> bool
+) -> bool8
     requires element_index <= vals.length
     terminates by vals.length - element_index {
     transition element_index < vals.length {
@@ -1371,7 +1371,7 @@ machine emit_conventions_and_reservations(
             let up_mc: AppendRange = append_u16s(unit_pool, up_sa.next_len, @ms_callee_arr[..]);
             let up_ma: AppendRange = append_complement(unit_pool, up_mc.next_len, @fixed_arr[..], @ms_callee_arr[..]);
 
-            let conv_ok: bool = n_sysv.ok && n_ms.ok && vp_sysv_a.ok && vp_sysv_r.ok && vp_ms_a.ok && vp_ms_r.ok && up_fix.ok && up_sc.ok && up_sa.ok
+            let conv_ok: bool8 = n_sysv.ok && n_ms.ok && vp_sysv_a.ok && vp_sysv_r.ok && vp_ms_a.ok && vp_ms_r.ok && up_fix.ok && up_sc.ok && up_sa.ok
                 && up_mc.ok && up_ma.ok;
             transition !conv_ok {
                 true -> PoolCursor {
@@ -1651,7 +1651,7 @@ public machine build_x86_64_physical_register_model(
 public machine validate_x86_64_physical_register_model(
     enc: @mutable |dde|::DomainDigestEncoder,
     scratch: @mutable [u8],
-    flags_scratch: @mutable [bool],
+    flags_scratch: @mutable [bool8],
     units: @[|rv|::RegisterUnit],
     views: @[|rv|::RegisterView],
     classes: @[|rv|::RegisterClass],

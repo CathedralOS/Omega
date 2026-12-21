@@ -38,7 +38,7 @@ public const BG_ERR_NO_INCOMING_CALLERS: u8 = 9u8;
 public data SourceOpRow [copy] {
     block_id: u32;
     ordinal: u32;
-    has_psi_operation: bool;
+    has_psi_operation: bool8;
     psi_operation: u64;
 }
 
@@ -49,7 +49,7 @@ public data SourceOpPositionResult [copy] {
 }
 
 public data CleanupSiteExpectation [copy] {
-    has_cleanup: bool;
+    has_cleanup: bool8;
     source_target_machine: u32;
     cleanup_machine: u32;
     subject_place: u32;
@@ -82,17 +82,17 @@ public data ResidentPlanRow [copy] {
 }
 
 public data LocalAllocationSlot [copy] {
-    has_structural_place: bool;
+    has_structural_place: bool8;
     structural_place: u32;
     alignment: u32;
     byte_size: u32;
 }
 
 public data RamGeometryCheck [copy] {
-    projection_exact: bool;
-    projection_indirect: bool;
-    has_window: bool;
-    has_captured_at: bool;
+    projection_exact: bool8;
+    projection_indirect: bool8;
+    has_window: bool8;
+    has_captured_at: bool8;
     tip_schema_id: u32;
     required_schema_id: u32;
     region_byte_offset: u64;
@@ -108,7 +108,7 @@ public data IncomingOriginEdge [copy] {
     callee_origin_id: u32;
     caller: u32;
     caller_origin_id: u32;
-    caller_is_backing_local: bool;
+    caller_is_backing_local: bool8;
 }
 
 // Mirrors `backing_geometry.rs::source_operation_position`: finds the unique block-local
@@ -123,7 +123,7 @@ public machine source_operation_position(
         rows: @[SourceOpRow],
         operation: u64,
         row_index: u64,
-        found: bool,
+        found: bool8,
         found_block: u32,
         found_ord: u32
     ) -> SourceOpPositionResult
@@ -169,7 +169,7 @@ public machine source_operation_position_sorted(
     machine is_sorted_ops(
         rows: @[SourceOpRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= rows.length
         terminates by rows.length - idx {
         transition idx < rows.length {
@@ -186,7 +186,7 @@ public machine source_operation_position_sorted(
         rows: @[SourceOpRow],
         target_op: u64,
         idx: u64,
-        found: bool,
+        found: bool8,
         found_block: u32,
         found_ord: u32
     ) -> SourceOpPositionResult
@@ -251,7 +251,7 @@ public machine source_operation_position_sorted(
 public machine cleanup_source_matches(
     site: CleanupSiteExpectation,
     call: TargetCleanupCall
-) -> bool {
+) -> bool8 {
     site.has_cleanup && site.source_target_machine == call.callee && site.cleanup_machine == call.callee && site.subject_access == ACCESS_OWNED
         && site.claim_count == call.claim_count && site.claims_hash == call.claims_hash && site.obligation_count == call.obligation_count && site.obligations_hash == call.obligations_hash
         && call.arg_count == 1u64 && call.arg_place == site.subject_place && call.arg_path_hash == site.subject_path_hash && call.arg_access == site.subject_access
@@ -266,7 +266,7 @@ public machine selected_origin_matches(
     provider_boundary: u32,
     expected_boundary: u32,
     expected_callee: u32
-) -> bool {
+) -> bool8 {
     match origin_kind {
         0u8 -> false,
         1u8 -> actual_boundary == expected_boundary && entry_or_candidate == expected_callee,
@@ -290,7 +290,7 @@ public machine verify_resident_backing(
         schema: u32,
         commitment: u64,
         plan_index: u64,
-        seen: bool,
+        seen: bool8,
         found_index: u64
     ) -> u8
         requires plan_index <= plans.length && (!seen || found_index < plans.length)
@@ -354,7 +354,7 @@ public machine verify_resident_backing_sorted(
     machine is_sorted_plans(
         plans: @[ResidentPlanRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= plans.length
         terminates by plans.length - idx {
         transition idx < plans.length {
@@ -416,7 +416,7 @@ public machine verify_ram_backing_geometry(
         check: RamGeometryCheck,
         slots: @[LocalAllocationSlot],
         slot_index: u64,
-        seen: bool,
+        seen: bool8,
         found_index: u64
     ) -> u8
         requires slot_index <= slots.length && (!seen || found_index < slots.length)
@@ -444,7 +444,7 @@ public machine verify_ram_backing_geometry(
                         match modulus == 0u64 || align_u64 == 0u64 {
                             true -> BG_ERR_GEOMETRY_MISMATCH,
                             _ -> {
-                                let fits_bounds: bool = check.region_byte_offset <= size_u64 && check.region_byte_length <= size_u64 - check.region_byte_offset;
+                                let fits_bounds: bool8 = check.region_byte_offset <= size_u64 && check.region_byte_length <= size_u64 - check.region_byte_offset;
                                 match check.tip_schema_id == check.required_schema_id && check.region_byte_length == check.required_source_byte_length
                                         && (align_u64 % modulus) == 0u64 && (check.region_byte_offset % modulus) == check.required_base_residue
                                         && fits_bounds {
@@ -481,7 +481,7 @@ public machine verify_incoming_origin_closure(
         mutable stack_m: [u32; 32];
         mutable stack_o: [u32; 32];
         mutable stack_edge: [u64; 32];
-        mutable stack_had_in: [bool; 32];
+        mutable stack_had_in: [bool8; 32];
         stack_m[0u64] = start_machine;
         stack_o[0u64] = start_origin_id;
         stack_edge[0u64] = 0u64;
@@ -496,7 +496,7 @@ public machine verify_incoming_origin_closure(
         m: u32,
         o: u32,
         frame_index: u64
-    ) -> bool
+    ) -> bool8
         requires top <= stack_m.length && top <= stack_o.length && frame_index <= top
         terminates by top - frame_index {
         transition frame_index < top {
@@ -515,7 +515,7 @@ public machine verify_incoming_origin_closure(
         stack_m: @mutable [u32],
         stack_o: @mutable [u32],
         stack_edge: @mutable [u64],
-        stack_had_in: @mutable [bool],
+        stack_had_in: @mutable [bool8],
         top: u64,
         steps: u64
     ) -> u8
@@ -652,7 +652,7 @@ machine bg_count_in_degrees_step(
     node_count: u64,
     cursors: @mutable [u32],
     idx: u64
-) -> bool
+) -> bool8
     requires node_count <= cursors.length && idx <= edges.length
     reaches none
     terminates by edges.length - idx {
@@ -661,7 +661,7 @@ machine bg_count_in_degrees_step(
         false -> {
             let e: IncomingOriginEdgeU32 = edges[idx];
             let callee_u: u64 = e.callee_node as u64;
-            let caller_ok: bool = e.caller_is_backing_local != 0u32 || (e.caller_node as u64) < node_count;
+            let caller_ok: bool8 = e.caller_is_backing_local != 0u32 || (e.caller_node as u64) < node_count;
             match callee_u < node_count && caller_ok {
                 false -> false,
                 true -> {
@@ -685,7 +685,7 @@ machine bg_prefix_sum_step(
     node_count: u64,
     idx: u64,
     running: u64
-) -> bool
+) -> bool8
     requires node_count < offsets.length && node_count <= cursors.length && idx <= node_count && running <= BG_U32_CSR_MAX
     reaches none
     terminates by node_count - idx {
@@ -714,7 +714,7 @@ machine bg_scatter_edges_step(
     cursors: @mutable [u32],
     edge_order: @mutable [u32],
     idx: u64
-) -> bool
+) -> bool8
     requires node_count <= cursors.length && edges.length < BG_U32_CSR_MAX && idx <= edges.length
     reaches none
     terminates by edges.length - idx {

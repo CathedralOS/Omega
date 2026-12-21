@@ -16,8 +16,8 @@ public data SelectedFactsSummary [copy] {
     environment_digest: u64;
     selections_mask: u64;
     work_budget: u64;
-    is_rewritten: bool;
-    has_legality: bool;
+    is_rewritten: bool8;
+    has_legality: bool8;
 }
 
 /// Only selected optimization may issue the completed input to allocation.
@@ -56,7 +56,7 @@ public machine selected_body_liveness_receipt_matches(
     body: SelectedBody,
     optimization_unit: u64,
     work_schedule: u64
-) -> bool {
+) -> bool8 {
     let receipt: |ar|::LivenessValidationReceipt = |ar|::LivenessValidationReceipt {
         optimization_unit: optimization_unit,
         work_schedule: work_schedule

@@ -46,7 +46,7 @@ public data ValueDefinition [copy] {
     value: u64;
     scalar_kind: u8;
     scalar_bits: u16;
-    scalar_signed: bool;
+    scalar_signed: bool8;
     site: ValueDefinitionSite;
 }
 

@@ -6,14 +6,14 @@ use {wire}/codec_bytes.omg as cb;
 public const CODE_BYTES: u64 = 52u64;
 
 public data WriteLineLayout [copy] {
-    ok: bool;
+    ok: bool8;
     data_start: u64;
     data_end: u64;
     total_end: u64;
 }
 
 public data WriteLineDecode [copy] {
-    ok: bool;
+    ok: bool8;
     literal_start: u64;
     literal_end: u64;
 }
@@ -57,7 +57,7 @@ machine rel32_target_matches(
     bytes: @[u8],
     field: u64,
     expected: u64
-) -> bool
+) -> bool8
     requires field <= 4294967295u64 && field + 4u64 <= bytes.length && expected <= 9223372036854775807u64 {
     let raw: u32 = |cb|::u32_from_le_bytes(bytes[field], bytes[field + 1u64], bytes[field + 2u64], bytes[field + 3u64]);
     let off: i64 = u32_to_i64_signed(raw);
@@ -80,19 +80,16 @@ public machine decode(
                     transition !lay.ok || bytes.length != lay.total_end || lay.total_end > 9223372036854775807u64 {
                         true -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 },
                         _ -> {
-                            let h0_ok: bool = bytes[0u64] == 191u8 && bytes[1u64] == 1u8 && bytes[2u64] == 0u8 && bytes[3u64] == 0u8 && bytes[4u64] == 0u8
+                            let h0_ok: bool8 = bytes[0u64] == 191u8 && bytes[1u64] == 1u8 && bytes[2u64] == 0u8 && bytes[3u64] == 0u8 && bytes[4u64] == 0u8
                                 && bytes[5u64] == 72u8 && bytes[6u64] == 141u8 && bytes[7u64] == 53u8 && bytes[12u64] == 186u8;
-                            let h1_ok: bool = bytes[17u64] == 184u8 && bytes[18u64] == 1u8 && bytes[19u64] == 0u8 && bytes[20u64] == 0u8 && bytes[21u64] == 0u8
+                            let h1_ok: bool8 = bytes[17u64] == 184u8 && bytes[18u64] == 1u8 && bytes[19u64] == 0u8 && bytes[20u64] == 0u8 && bytes[21u64] == 0u8
                                 && bytes[22u64] == 15u8 && bytes[23u64] == 5u8 && bytes[24u64] == 72u8 && bytes[25u64] == 133u8 && bytes[26u64] == 192u8
                                 && bytes[27u64] == 15u8 && bytes[28u64] == 142u8;
-                            let h2_ok: bool = bytes[33u64] == 72u8 && bytes[34u64] == 1u8 && bytes[35u64] == 198u8 && bytes[36u64] == 72u8 && bytes[37u64] == 41u8
+                            let h2_ok: bool8 = bytes[33u64] == 72u8 && bytes[34u64] == 1u8 && bytes[35u64] == 198u8 && bytes[36u64] == 72u8 && bytes[37u64] == 41u8
                                 && bytes[38u64] == 194u8 && bytes[39u64] == 15u8 && bytes[40u64] == 133u8 && bytes[45u64] == 233u8 && bytes[50u64] == 15u8
                                 && bytes[51u64] == 11u8;
-                            let br_ok: bool = rel32_target_matches(bytes, 8u64, lay.data_start) && rel32_target_matches(bytes, 29u64, 50u64) && rel32_target_matches(
-                                bytes,
-                                41u64,
-                                17u64
-                            ) && rel32_target_matches(bytes, 46u64, lay.total_end);
+                            let br_ok: bool8 = rel32_target_matches(bytes, 8u64, lay.data_start) && rel32_target_matches(bytes, 29u64, 50u64)
+                                && rel32_target_matches(bytes, 41u64, 17u64) && rel32_target_matches(bytes, 46u64, lay.total_end);
                             transition !(h0_ok && h1_ok && h2_ok && br_ok) {
                                 true -> WriteLineDecode { ok: false, literal_start: 0u64, literal_end: 0u64 },
                                 _ -> {

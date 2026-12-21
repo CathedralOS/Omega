@@ -29,46 +29,46 @@ public const EFFECT_ACTION_PROVIDER: u8 = 4u8;
 public const EFFECT_ACTION_NATIVE: u8 = 5u8;
 
 public data ProviderOriginRequest [copy] {
-    has_stored_output: bool;
-    output_declared_in_catalog: bool;
+    has_stored_output: bool8;
+    output_declared_in_catalog: bool8;
     invocation_count: u64;
-    projection_exact: bool;
-    projection_indirect: bool;
-    projection_has_window: bool;
-    projection_has_captured_at: bool;
+    projection_exact: bool8;
+    projection_indirect: bool8;
+    projection_has_window: bool8;
+    projection_has_captured_at: bool8;
 }
 
 public data StoredOriginEffectRequest [copy] {
     origin_kind: u8;
-    projection_exact: bool;
-    projection_indirect: bool;
-    projection_has_window: bool;
-    projection_has_captured_at: bool;
-    projection_path_empty: bool;
+    projection_exact: bool8;
+    projection_indirect: bool8;
+    projection_has_window: bool8;
+    projection_has_captured_at: bool8;
+    projection_path_empty: bool8;
     source_access: u8;
     destination_reference_access: u8;
-    provider_resolved: bool;
-    parameter_available: bool;
-    destination_carrier_is_reference: bool;
+    provider_resolved: bool8;
+    parameter_available: bool8;
+    destination_carrier_is_reference: bool8;
 }
 
 public data StagedWriteValidationRequest [copy] {
-    destination_overlaps_previous: bool;
-    destination_is_reference: bool;
-    source_referent_matches: bool;
+    destination_overlaps_previous: bool8;
+    destination_is_reference: bool8;
+    source_referent_matches: bool8;
     source_access: u8;
     requested_access: u8;
     destination_count: u64;
     candidate_count: u64;
-    has_previous_reference: bool;
-    previous_carrier_matches: bool;
-    previous_referent_matches: bool;
+    has_previous_reference: bool8;
+    previous_carrier_matches: bool8;
+    previous_referent_matches: bool8;
 }
 
 public machine structural_access_covers(
     available_access: u8,
     requested_access: u8
-) -> bool {
+) -> bool8 {
     match requested_access <= |oar|::ACCESS_WRITE_ONLY_BORROW {
         false -> false,
         true ->
@@ -93,14 +93,14 @@ public machine structural_access_covers(
 
 public machine validate_provider_origin(
     request: ProviderOriginRequest
-) -> bool {
+) -> bool8 {
     request.invocation_count > 0u64 && request.projection_exact && !request.projection_indirect && !request.projection_has_window && !request.projection_has_captured_at
         && request.has_stored_output && request.output_declared_in_catalog
 }
 
 public machine classify_native_root_extent(
-    has_captured_storage_path: bool,
-    is_native_enclosing_storage: bool
+    has_captured_storage_path: bool8,
+    is_native_enclosing_storage: bool8
 ) -> u8 {
     match has_captured_storage_path && !is_native_enclosing_storage {
         true -> EXTENT_PROJECTED,
@@ -109,7 +109,7 @@ public machine classify_native_root_extent(
 }
 
 public machine classify_projection_step(
-    has_runtime_index: bool
+    has_runtime_index: bool8
 ) -> u8 {
     match has_runtime_index {
         true -> PROJECTION_STEP_ELEMENT,
@@ -121,7 +121,7 @@ machine accesses_match_loop(
     actual_accesses: @[u8],
     formal_accesses: @[u8],
     argument_index: u64
-) -> bool
+) -> bool8
     requires actual_accesses.length == formal_accesses.length
     requires argument_index <= actual_accesses.length
     terminates by actual_accesses.length - argument_index {
@@ -136,15 +136,15 @@ machine accesses_match_loop(
 }
 
 public machine validate_preserved_boundary_call(
-    is_selected_call: bool,
-    has_completion_claim_sources: bool,
-    has_completion_receipts: bool,
-    boundary_uniquely_preserved: bool,
+    is_selected_call: bool8,
+    has_completion_claim_sources: bool8,
+    has_completion_receipts: bool8,
+    boundary_uniquely_preserved: bool8,
     actual_scalar_count: u64,
     formal_scalar_count: u64,
     actual_structural_accesses: @[u8],
     formal_structural_accesses: @[u8]
-) -> bool {
+) -> bool8 {
     match is_selected_call || has_completion_claim_sources || has_completion_receipts || !boundary_uniquely_preserved {
         true -> false,
         false ->
@@ -202,8 +202,8 @@ public machine classify_stored_origin_effect(
 
 public machine validate_staged_write_candidate(
     request: StagedWriteValidationRequest
-) -> bool {
-    let base_ok: bool = !request.destination_overlaps_previous && request.destination_is_reference && request.source_referent_matches && structural_access_covers(
+) -> bool8 {
+    let base_ok: bool8 = !request.destination_overlaps_previous && request.destination_is_reference && request.source_referent_matches && structural_access_covers(
         request.source_access,
         request.requested_access
     );
@@ -248,18 +248,18 @@ public const RETAIN_ORIGIN_PROJECT_ORIGINS: u8 = 2u8;
 public const RETAIN_ORIGIN_ERR_UNRESOLVED: u8 = 3u8;
 
 public data UnknownContentsRow [copy] {
-    ends_with_unknown_contents_segment: bool;
-    resolved_location_type_ok: bool;
+    ends_with_unknown_contents_segment: bool8;
+    resolved_location_type_ok: bool8;
     location_type_id: u64;
-    is_unknown_value_kind: bool;
+    is_unknown_value_kind: bool8;
 }
 
 public data DescriptorCallOriginInput [copy] {
     kind: u8;
     machine_or_source_id: u64;
     place_id: u64;
-    projection_exact: bool;
-    projection_indirect: bool;
+    projection_exact: bool8;
+    projection_indirect: bool8;
 }
 
 public data ProjectedDescriptorOrigin [copy] {
@@ -267,15 +267,15 @@ public data ProjectedDescriptorOrigin [copy] {
     machine_or_source_id: u64;
     place_id: u64;
     access: u8;
-    exact: bool;
-    indirect: bool;
+    exact: bool8;
+    indirect: bool8;
 }
 
 machine contains_u64_id(
     ids: @[u64],
     needle: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= ids.length
     terminates by ids.length - idx {
     transition idx < ids.length {
@@ -292,14 +292,14 @@ machine unknown_contents_admitted_by_owners(
     unknown_contents: @[UnknownContentsRow],
     execution_owner_type_ids: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= unknown_contents.length
     terminates by unknown_contents.length - idx {
     transition idx < unknown_contents.length {
         false -> true,
         true -> {
             let row: UnknownContentsRow = unknown_contents[idx];
-            let admitted: bool = row.ends_with_unknown_contents_segment && row.resolved_location_type_ok && row.is_unknown_value_kind && contains_u64_id(
+            let admitted: bool8 = row.ends_with_unknown_contents_segment && row.resolved_location_type_ok && row.is_unknown_value_kind && contains_u64_id(
                 execution_owner_type_ids,
                 row.location_type_id,
                 0u64
@@ -316,7 +316,7 @@ machine unknown_contents_admitted_by_owners(
 // unknown contents in a call result can only be hidden outside the result when
 // they have `UnknownContentsKind::Value` and belong to a checked execution owner.
 public machine classify_inline_views(
-    inventory_resolved: bool,
+    inventory_resolved: bool8,
     slot_count: u64,
     unknown_contents: @[UnknownContentsRow],
     execution_owner_type_ids: @[u64]

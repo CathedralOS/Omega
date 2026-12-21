@@ -25,12 +25,12 @@ public data BridgeInst [copy] {
     dst: u32;
     kind: u8;
     use_count: u8;
-    has_dst: bool;
-    is_eligible_pure: bool;
+    has_dst: bool8;
+    is_eligible_pure: bool8;
 }
 
 public data FlagOutcome [copy] {
-    known: bool;
+    known: bool8;
     lhs: u64;
     rhs: u64;
 }
@@ -39,14 +39,14 @@ public data RegionSpan [copy] {
     start: u64;
     end: u64;
     live_unit_mask: u64;
-    has_select: bool;
+    has_select: bool8;
     flags: FlagOutcome;
 }
 
 public machine row_safe_for_live_units(
     row_clobber_mask: u64,
     live_unit_mask: u64
-) -> bool {
+) -> bool8 {
     (row_clobber_mask & live_unit_mask) == 0u64
 }
 
@@ -129,7 +129,7 @@ public machine clobbers_live_unit_at(
     live_after: @[u64],
     inst_position: u64,
     clobber_mask: u64
-) -> bool {
+) -> bool8 {
     transition clobber_mask == 0u64 || inst_position >= live_after.length {
         true -> false,
         false -> (live_after[inst_position] & clobber_mask) != 0u64
@@ -139,7 +139,7 @@ public machine clobbers_live_unit_at(
 machine has_known_const(
     valid: @[u8],
     v: u32
-) -> bool {
+) -> bool8 {
     let i: u64 = v as u64;
     transition i < valid.length {
         true -> {
@@ -230,7 +230,7 @@ public machine known_flag_outcome_from_compare(
 
 data RegionGrow [copy] {
     end: u64;
-    has_select: bool;
+    has_select: bool8;
     live_mask: u64;
 }
 
@@ -239,8 +239,8 @@ machine grow_pure_region_loop(
     live_after: @[u64],
     i: u64,
     len: u64,
-    has_select: bool,
-    has_clobber: bool,
+    has_select: bool8,
+    has_clobber: bool8,
     live_mask: u64
 ) -> RegionGrow
     requires len <= insts.length
@@ -256,8 +256,8 @@ machine grow_pure_region_loop(
             transition !inst.is_eligible_pure {
                 true -> RegionGrow { end: i, has_select: has_select, live_mask: live_mask },
                 false -> {
-                    let next_is_sel: bool = inst.kind == BK_SELECT;
-                    let next_clob: bool = inst.clobber_mask != 0u64;
+                    let next_is_sel: bool8 = inst.kind == BK_SELECT;
+                    let next_clob: bool8 = inst.clobber_mask != 0u64;
                     transition (has_select && next_clob) || (has_clobber && next_is_sel) {
                         true -> RegionGrow { end: i, has_select: has_select, live_mask: live_mask },
                         false ->
@@ -315,8 +315,8 @@ machine partition_loop(
                 true -> partition_loop(insts, live_after, known_consts, known_const_valid, def_count, i + 1u64, len, out_regions, out_count),
                 false -> {
                     let start: u64 = i;
-                    let init_sel: bool = inst.kind == BK_SELECT;
-                    let init_clob: bool = inst.clobber_mask != 0u64;
+                    let init_sel: bool8 = inst.kind == BK_SELECT;
+                    let init_clob: bool8 = inst.clobber_mask != 0u64;
                     let init_mask: u64 = live_after[i] | inst.implicit_use_mask;
                     let grown: RegionGrow = grow_pure_region_loop(insts, live_after, i + 1u64, len, init_sel, init_clob, init_mask);
                     let flags: FlagOutcome = resolve_region_flags(insts, start, grown.has_select, known_consts, known_const_valid, def_count);
@@ -342,7 +342,7 @@ machine partition_loop(
 machine resolve_region_flags(
     insts: @[BridgeInst],
     start: u64,
-    has_select: bool,
+    has_select: bool8,
     known_consts: @[u64],
     known_const_valid: @[u8],
     def_count: @[u32]

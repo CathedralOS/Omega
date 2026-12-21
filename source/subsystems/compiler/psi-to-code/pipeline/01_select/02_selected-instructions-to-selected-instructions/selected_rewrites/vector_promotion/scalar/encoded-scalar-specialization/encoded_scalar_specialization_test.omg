@@ -13,7 +13,7 @@ public machine run_encoded_scalar_specialization_test<const Test: EncodedScalarS
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -56,7 +56,7 @@ public machine test_lattices_ptr_origins_and_local_store_invalidation()
     require_true(shifted_unknown.kind == |ess|::PTR_ORIGIN_NONE);
 
     // resolve_ptr_deref_8 distinguishes PTR_ORIGIN_INCOMING (direct stack slot) from PTR_ORIGIN_INCOMING_DEREF.
-    let ext_flags: [bool; 1] = [false];
+    let ext_flags: [bool8; 1] = [false];
     let safe_masks: [u64; 1] = [0u64];
     let no_mutated_1: [|ess|::ParamMutatedMasks; 1] = [|ess|::empty_param_mutated_masks()];
     let no_qwords: [|ess|::LocalQwordEntry; 0] = [];
@@ -109,13 +109,13 @@ public machine test_lattices_ptr_origins_and_local_store_invalidation()
         offset: 0u32,
         const_value: 4u64
     };
-    let esc0: bool = |ess|::record_local_qword_store(@mutable entries[..], 0u32, 1u32, 8u32, 8u32, true, src_const_4);
-    let esc1: bool = |ess|::record_local_qword_store(@mutable entries[..], 0u32, 1u32, 8u32, 8u32, true, src_const_4);
+    let esc0: bool8 = |ess|::record_local_qword_store(@mutable entries[..], 0u32, 1u32, 8u32, 8u32, true, src_const_4);
+    let esc1: bool8 = |ess|::record_local_qword_store(@mutable entries[..], 0u32, 1u32, 8u32, 8u32, true, src_const_4);
     require_true(!esc0 && !esc1);
     require_true(entries[0u64].active && entries[0u64].lattice.state == |ess|::LATTICE_KNOWN && entries[0u64].lattice.source.const_value == 4u64);
 
     // Unaligned 4-byte store overlapping offset 8 invalidates entry to Top and flags escape.
-    let esc2: bool = |ess|::record_local_qword_store(@mutable entries[..], 0u32, 1u32, 10u32, 4u32, false, |ess|::empty_qword_source());
+    let esc2: bool8 = |ess|::record_local_qword_store(@mutable entries[..], 0u32, 1u32, 10u32, 4u32, false, |ess|::empty_qword_source());
     require_true(esc2);
     require_true(entries[0u64].lattice.state == |ess|::LATTICE_TOP);
 }
@@ -263,7 +263,7 @@ public machine test_interprocedural_codec_fixpoint_and_external_guards()
     // fn 0 (external entry) stores const codec 4 at local slot 0 offset 8, then calls internal fn 1 passing
     // pointer to local slot 0 in view 1 AND const codec 8 directly in view 2, plus stack descriptor arg 0.
     // fn 1 (internal) forwards view 1 -> fn 2 (internal) view 1, and fn 3 (external) stays Top.
-    let externally_callable: [bool; 4] = [true, false, false, true];
+    let externally_callable: [bool8; 4] = [true, false, false, true];
     let local_safe_masks: [u64; 4] = [1u64, 0u64, 0u64, 0u64];
     let local_qwords: [|ess|::LocalQwordEntry; 1] = [|ess|::LocalQwordEntry { active: true, function_index: 0u32, slot_id: 0u32, offset: 8u32, lattice: |ess|::qword_known(|ess|::QwordSource { kind: |ess|::QWORD_SOURCE_CONST, primary_id: 0u32, offset: 0u32, const_value: 4u64 }) }];
     // Order fn 1 -> fn 2 before fn 0 -> fn 1 so convergence genuinely takes 2 fixpoint rounds.
@@ -440,7 +440,7 @@ public machine test_forward_call_graph_const_worklist()
     //   fn 0 (external) --const 4--> fn 4, fn 1 --const 8--> fn 4 (conflict => Top)
     //   fn 0 (external) --const 4--> fn 5 (external => never overwritten)
     //   fn 6 (external) --const 2--> fn 7 (disconnected leaf)
-    let externally_callable: [bool; 8] = [true, false, false, false, false, true, true, false];
+    let externally_callable: [bool8; 8] = [true, false, false, false, false, true, true, false];
     let edges: [|ess|::DirectCallParamEdge; 7] = [
         |ess|::DirectCallParamEdge {
             caller_function: 2u32,
@@ -490,9 +490,9 @@ public machine test_forward_call_graph_const_worklist()
     mutable caller_offsets: [u64; 9] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable caller_edge_indices: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable worklist: [u64; 9] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable in_worklist: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable in_worklist: [bool8; 8] = [false, false, false, false, false, false, false, false];
     mutable pop_counts: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    mutable has_internal_call: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable has_internal_call: [bool8; 8] = [false, false, false, false, false, false, false, false];
 
     let total_pops: u32 = |ess|::propagate_direct_call_const_worklist(
         8u64,
@@ -604,7 +604,7 @@ public machine test_encoded_scalar_fail_closed_guards()
     require_true(unsorted_masks[0u64] == all_ones && unsorted_masks[1u64] == all_ones && unsorted_masks[2u64] == all_ones);
 
     // 6. Unknown QwordSource kind fails closed to Top.
-    let ext2: [bool; 2] = [false, false];
+    let ext2: [bool8; 2] = [false, false];
     let safe2: [u64; 2] = [1u64, 1u64];
     let no_mut_2_item: |ess|::ParamMutatedMasks = |ess|::empty_param_mutated_masks();
     let no_mut2: [|ess|::ParamMutatedMasks; 2] = [no_mut_2_item, no_mut_2_item];
@@ -630,7 +630,7 @@ public machine test_encoded_scalar_fail_closed_guards()
     require_true(unk_res.state == |ess|::LATTICE_TOP);
 
     // 7. Forward call-graph worklist poisons internal callee on OOB caller or external caller forwarding its param.
-    let ext3: [bool; 3] = [true, false, false];
+    let ext3: [bool8; 3] = [true, false, false];
     let bad_call_edges: [|ess|::DirectCallParamEdge; 3] = [
         // External fn 0 forwards its own unknown param to internal fn 1 -> must become Top (not Bottom!).
         |ess|::DirectCallParamEdge {
@@ -658,9 +658,9 @@ public machine test_encoded_scalar_fail_closed_guards()
     mutable off4: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable csr3: [u64; 3] = [0u64, 0u64, 0u64];
     mutable cwl4: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable in3: [bool; 3] = [false, false, false];
+    mutable in3: [bool8; 3] = [false, false, false];
     mutable pop3: [u32; 3] = [0u32, 0u32, 0u32];
-    mutable int3: [bool; 3] = [false, false, false];
+    mutable int3: [bool8; 3] = [false, false, false];
     let _pops: u32 = |ess|::propagate_direct_call_const_worklist(
         3u64,
         @bad_call_edges[..],
@@ -693,7 +693,7 @@ public machine test_interprocedural_fixpoint_overflow_and_round_limit_fail_close
 
     // 1. Table capacity overflow in param_direct must poison all active entries to Top
     //    instead of silently dropping a second callee/view transfer.
-    let ext_ov: [bool; 3] = [true, false, false];
+    let ext_ov: [bool8; 3] = [true, false, false];
     let safe_ov: [u64; 3] = [0u64, 0u64, 0u64];
     let no_mut_ov: [|ess|::ParamMutatedMasks; 3] = [no_mut, no_mut, no_mut];
     let ov_transfers: [|ess|::DirectCallArgTransfer; 2] = [
@@ -747,7 +747,7 @@ public machine test_interprocedural_fixpoint_overflow_and_round_limit_fail_close
 
     // 2. Reverse-ordered 9-hop call chain exceeds MAX_INTERPROCEDURAL_ROUNDS (8) without converging:
     //    must poison all active entries to Top instead of leaving partial LATTICE_KNOWN values.
-    let ext_chain: [bool; 10] = [
+    let ext_chain: [bool8; 10] = [
         true,
         false,
         false,
@@ -1057,7 +1057,7 @@ public machine test_pointer_escapes_and_mutated_param_descriptors_fail_closed()
 
     // 5. resolve_qword_source poisons mutated EntryDeref8, IncomingDirect8, and IncomingDeref8 to Top,
     //    even when caller-propagated lattice tables hold Known(4), while keeping unmutated EntryDirect Known.
-    let ext_3: [bool; 3] = [false, false, false];
+    let ext_3: [bool8; 3] = [false, false, false];
     let safe_3: [u64; 3] = [0u64, 0u64, 0u64];
     let empty_q: [|ess|::LocalQwordEntry; 0] = [];
     let c4: |ess|::ConstLattice = |ess|::const_known(4u64);
@@ -1344,15 +1344,15 @@ public machine test_def_accounting_and_settled_block_guard()
 
     // Settled-block rewrite guard: empty settlements permit specialization.
     let no_settlements: [u32; 0] = [];
-    mutable settled: [bool; 4] = [true, true, true, true];
-    let has_none: bool = |ess|::collect_settled_blocks_for_encoded_scalar(@no_settlements[..], @mutable settled[..]);
+    mutable settled: [bool8; 4] = [true, true, true, true];
+    let has_none: bool8 = |ess|::collect_settled_blocks_for_encoded_scalar(@no_settlements[..], @mutable settled[..]);
     require_true(!has_none);
     require_true(|ess|::can_specialize_encoded_scalar_block(has_none, @settled[..], 1u32, true));
     require_true(!|ess|::can_specialize_encoded_scalar_block(has_none, @settled[..], 1u32, false));
 
     // Settled block 1 is skipped; unsettled block 2 remains specializable.
     let block1_settled: [u32; 1] = [1u32];
-    let has_some: bool = |ess|::collect_settled_blocks_for_encoded_scalar(@block1_settled[..], @mutable settled[..]);
+    let has_some: bool8 = |ess|::collect_settled_blocks_for_encoded_scalar(@block1_settled[..], @mutable settled[..]);
     require_true(has_some);
     require_true(!|ess|::can_specialize_encoded_scalar_block(has_some, @settled[..], 1u32, true));
     require_true(|ess|::can_specialize_encoded_scalar_block(has_some, @settled[..], 2u32, true));
@@ -1360,7 +1360,7 @@ public machine test_def_accounting_and_settled_block_guard()
 
     // Out-of-bounds settlement block ID fails closed across every block.
     let oob_settled: [u32; 1] = [9u32];
-    let has_oob: bool = |ess|::collect_settled_blocks_for_encoded_scalar(@oob_settled[..], @mutable settled[..]);
+    let has_oob: bool8 = |ess|::collect_settled_blocks_for_encoded_scalar(@oob_settled[..], @mutable settled[..]);
     require_true(has_oob);
     require_true(!|ess|::can_specialize_encoded_scalar_block(has_oob, @settled[..], 0u32, true));
     require_true(!|ess|::can_specialize_encoded_scalar_block(has_oob, @settled[..], 2u32, true));
@@ -1566,15 +1566,15 @@ public machine test_interprocedural_worklists_above_256_functions()
         uses_caller_param: true,
         literal_lattice: |ess|::const_bottom()
     };
-    mutable ext_flags: [bool; 300];
+    mutable ext_flags: [bool8; 300];
     ext_flags[0u64] = true;
     mutable lattices: [|ess|::ConstLattice; 300];
     mutable caller_offsets: [u64; 301];
     mutable caller_edge_indices: [u64; 300];
     mutable call_wl: [u64; 301];
-    mutable in_wl: [bool; 300];
+    mutable in_wl: [bool8; 300];
     mutable pop_counts: [u32; 300];
-    mutable has_internal_call: [bool; 300];
+    mutable has_internal_call: [bool8; 300];
 
     let pops: u32 = |ess|::propagate_direct_call_const_worklist(
         300u64,

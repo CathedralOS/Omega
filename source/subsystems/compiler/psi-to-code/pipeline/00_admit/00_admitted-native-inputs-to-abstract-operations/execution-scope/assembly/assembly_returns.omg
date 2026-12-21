@@ -31,25 +31,25 @@ public const ASM_BIND_ERR_VERSIONS: u8 = 10u8;
 public data AsmMachineSummary [copy] {
     machine_id: u64;
     entry_block_id: u64;
-    is_provider_candidate: bool;
+    is_provider_candidate: bool8;
     assembly_target_req: u8;
-    has_entry_claims: bool;
-    result_is_unit: bool;
-    result_is_scalar: bool;
+    has_entry_claims: bool8;
+    result_is_unit: bool8;
+    result_is_scalar: bool8;
     result_byte_size: u32;
     scalar_param_count: u32;
-    all_scalar_params_u64: bool;
+    all_scalar_params_u64: bool8;
     // Register view match facts (supplied by register-environment lookup).
     authored_view_bits: u32;
-    write_units_match_result_home: bool;
-    result_home_starts_with_authored: bool;
-    calling_plan_admits_direct_reg: bool;
+    write_units_match_result_home: bool8;
+    result_home_starts_with_authored: bool8;
+    calling_plan_admits_direct_reg: bool8;
 }
 
 public data HwStructParamDesc [copy] {
-    is_borrowed_u64_array: bool;
+    is_borrowed_u64_array: bool8;
     array_len: u64;
-    is_owned_linear_opaque: bool;
+    is_owned_linear_opaque: bool8;
 }
 
 public data ScalarReturnBindResult [copy] {
@@ -59,8 +59,8 @@ public data ScalarReturnBindResult [copy] {
 }
 
 data ExitScan [copy] {
-    found: bool;
-    disagree: bool;
+    found: bool8;
+    disagree: bool8;
     tag: u32;
 }
 
@@ -68,7 +68,7 @@ machine scan_exit_kind(
     blocks: @[|av|::AsmBlockDesc],
     wanted_exit_kind: u8,
     i: u64,
-    found: bool,
+    found: bool8,
     tag: u32
 ) -> ExitScan
     requires i <=
@@ -187,7 +187,7 @@ machine check_hw_exit_blocks(
     blocks: @[|av|::AsmBlockDesc],
     entry: u32,
     i: u64
-) -> bool
+) -> bool8
     requires i <=
     blocks.length
     terminates by
@@ -196,10 +196,10 @@ machine check_hw_exit_blocks(
         false -> true,
         _ -> {
             let b: |av|::AsmBlockDesc = blocks[i];
-            let has_scalar_ret: bool = b.exit_kind == |av|::ASM_EXIT_SCALAR_RETURN;
-            let has_ord_ret: bool = b.term_kind == |av|::TERM_RETURN || b.term_kind == |av|::TERM_RETURN_UNIT || b.term_kind == |av|::TERM_RETURN_STRUCTURAL;
-            let priv_ok: bool = (b.term_kind != |av|::TERM_PRIVILEGE_EXIT) || (b.exit_kind == |av|::ASM_EXIT_HARDWARE_ENTRY && b.exit_tag == entry);
-            let hw_ok: bool = (b.exit_kind != |av|::ASM_EXIT_HARDWARE_ENTRY) || (b.term_kind == |av|::TERM_PRIVILEGE_EXIT);
+            let has_scalar_ret: bool8 = b.exit_kind == |av|::ASM_EXIT_SCALAR_RETURN;
+            let has_ord_ret: bool8 = b.term_kind == |av|::TERM_RETURN || b.term_kind == |av|::TERM_RETURN_UNIT || b.term_kind == |av|::TERM_RETURN_STRUCTURAL;
+            let priv_ok: bool8 = (b.term_kind != |av|::TERM_PRIVILEGE_EXIT) || (b.exit_kind == |av|::ASM_EXIT_HARDWARE_ENTRY && b.exit_tag == entry);
+            let hw_ok: bool8 = (b.exit_kind != |av|::ASM_EXIT_HARDWARE_ENTRY) || (b.term_kind == |av|::TERM_PRIVILEGE_EXIT);
             match !has_scalar_ret && !has_ord_ret && priv_ok && hw_ok {
                 true -> check_hw_exit_blocks(blocks, entry, i + 1u64),
                 _ -> false
@@ -211,18 +211,18 @@ machine check_hw_exit_blocks(
 machine check_idt_params(
     params: @[HwStructParamDesc],
     expected_words: u64,
-    require_frame: bool,
+    require_frame: bool8,
     i: u64,
-    saw_frame: bool,
-    saw_ack: bool
-) -> bool
+    saw_frame: bool8,
+    saw_ack: bool8
+) -> bool8
     requires i <= params.length
     terminates by params.length - i {
     match i < params.length {
         false -> !require_frame || saw_frame,
         _ -> {
             let p: HwStructParamDesc = params[i];
-            let is_frame: bool = p.is_borrowed_u64_array && p.array_len == expected_words;
+            let is_frame: bool8 = p.is_borrowed_u64_array && p.array_len == expected_words;
             match is_frame && !saw_frame && !saw_ack {
                 true -> check_idt_params(params, expected_words, require_frame, i + 1u64, true, saw_ack),
                 _ ->
@@ -238,7 +238,7 @@ machine check_idt_params(
 machine all_linear_opaque(
     params: @[HwStructParamDesc],
     i: u64
-) -> bool
+) -> bool8
     requires i <= params.length
     terminates by params.length - i {
     match i < params.length {
@@ -284,7 +284,7 @@ public machine bind_hardware_entry(
                                             match !check_hw_exit_blocks(blocks, scan.tag, 0u64) {
                                                 true -> HardwareEntryBindResult { status: ASM_BIND_ERR_MIXED_EXITS, entry: HW_ENTRY_NONE },
                                                 _ -> {
-                                                    let params_ok: bool = match scan.tag {
+                                                    let params_ok: bool8 = match scan.tag {
                                                         1u32 -> // HW_ENTRY_IDT_NO_ERROR_CODE (5 qwords)
                                                             summary.scalar_param_count == 0u32 && check_idt_params(
                                                                 struct_params,
@@ -304,7 +304,7 @@ public machine bind_hardware_entry(
                                                                 false
                                                             ),
                                                         3u32 -> { // HW_ENTRY_SYSCALL
-                                                            let sc_ok: bool = summary.scalar_param_count == 0u32 || (summary.scalar_param_count == 3u32
+                                                            let sc_ok: bool8 = summary.scalar_param_count == 0u32 || (summary.scalar_param_count == 3u32
                                                                 && summary.all_scalar_params_u64);
                                                             sc_ok && struct_params.length <= 1u64 && all_linear_opaque(struct_params, 0u64)
                                                         },

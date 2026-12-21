@@ -26,7 +26,7 @@ public machine prop_settle_boundary_applications(
     binding_count: u64,
     calling: @[|bas|::OpaqueCallingRow],
     calling_count: u64,
-    has_profile: bool,
+    has_profile: bool8,
     profile_target_id: u32,
     out_native_ops: @mutable [u64],
     out_provider_ops: @mutable [u64]
@@ -55,7 +55,7 @@ public machine prop_settle_boundary_applications(
 public machine prop_callback_key_eq(
     left: |cb|::CallbackOpKey,
     right: |cb|::CallbackOpKey
-) -> bool {
+) -> bool8 {
     |cb|::key_eq(left, right)
 }
 
@@ -133,7 +133,7 @@ public machine prop_validate_comparison_scope(
     mod_len: u64,
     scope_machines: @[u64],
     scope_len: u64
-) -> bool
+) -> bool8
     requires mod_len <= module_machines.length && scope_len <= scope_machines.length {
     |cmp|::validate_comparison_scope(module_machines, mod_len, scope_machines, scope_len)
 }
@@ -142,7 +142,7 @@ public machine prop_component_import_matches(
     imp: |ci|::ComponentImportHeader,
     receiver_psi: u64,
     plan_digest: u64
-) -> bool {
+) -> bool8 {
     |ci|::component_import_matches(imp, receiver_psi, plan_digest)
 }
 
@@ -157,6 +157,6 @@ public machine prop_sort_authority_permissions(
 public machine prop_permission_less(
     left: |np|::AuthorityPermissionRow,
     right: |np|::AuthorityPermissionRow
-) -> bool {
+) -> bool8 {
     |np|::permission_less(left, right)
 }

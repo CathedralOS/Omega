@@ -14,7 +14,7 @@ public machine run_packed_integer_and_float_lowering_test<const Test: PackedInte
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -53,7 +53,7 @@ machine access_at(
 
 machine diagnostic_matches_ok(
     diagnostic: |pif|::LoweringDiagnostic
-) -> bool {
+) -> bool8 {
     match diagnostic {
         |pif|::LoweringDiagnostic::Ok -> true,
         _ -> false

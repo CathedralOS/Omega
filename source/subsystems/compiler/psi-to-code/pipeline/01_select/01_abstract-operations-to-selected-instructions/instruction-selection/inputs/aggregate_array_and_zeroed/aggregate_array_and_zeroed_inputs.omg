@@ -20,14 +20,14 @@ public const LEAF_SUM_SELECTION: u64 = 7u64;
 public data StructuralArrayElementSpec [copy] {
     access: u64;
     place_id: u64;
-    shape_matches: bool;
+    shape_matches: bool8;
 }
 
 public data StructuralArrayPlan [copy] {
-    valid: bool;
+    valid: bool8;
     stride: u64;
     offset_count: u64;
-    has_live_length: bool;
+    has_live_length: bool8;
     live_length: u64;
 }
 
@@ -36,9 +36,9 @@ public data ZeroedLeafSpec [copy] {
     base_offset: u64;
     field_offset: u64;
     width_bytes: u64;
-    has_runtime_elements: bool;
-    has_pointer_slots: bool;
-    has_descriptor_offset: bool;
+    has_runtime_elements: bool8;
+    has_pointer_slots: bool8;
+    has_descriptor_offset: bool8;
     descriptor_offset: u64;
     length_offset: u64;
     case_selector: u64;
@@ -52,16 +52,16 @@ public data ZeroedStoreOp [copy] {
 }
 
 public data ZeroedStorePlan [copy] {
-    valid: bool;
+    valid: bool8;
     store_count: u64;
 }
 
 public machine validate_scalar_array_storage(
-    has_scalar_result: bool,
-    is_unrestricted: bool,
-    has_claims: bool,
-    storage_matches: bool
-) -> bool {
+    has_scalar_result: bool8,
+    is_unrestricted: bool8,
+    has_claims: bool8,
+    storage_matches: bool8
+) -> bool8 {
     !has_scalar_result && is_unrestricted && !has_claims && storage_matches
 }
 
@@ -80,7 +80,7 @@ machine validate_array_offsets_loop(
     idx: u64,
     result_place: u64,
     stride: u64
-) -> bool
+) -> bool8
     requires idx <= args.length
     requires stride <= 1073741824u64
     terminates by args.length - idx {
@@ -109,7 +109,7 @@ machine plan_array_offsets_loop(
     base: u64,
     stride: u64,
     out_offsets: @mutable [u64]
-) -> bool
+) -> bool8
     requires idx <= args.length
     requires args.length <= out_offsets.length
     requires base <= 1073741824u64
@@ -143,8 +143,8 @@ public machine plan_structural_array_elements(
     elements_offset: u64,
     element_byte_size: u64,
     element_alignment: u64,
-    has_scalar_result: bool,
-    shape_matches: bool,
+    has_scalar_result: bool8,
+    shape_matches: bool8,
     result_place: u64,
     elem_args: @[StructuralArrayElementSpec],
     out_offsets: @mutable [u64]
@@ -209,12 +209,12 @@ public machine plan_structural_array_elements(
 }
 
 public machine validate_zeroed_home(
-    has_scalar_result: bool,
-    is_nonlinear_multiplicity: bool,
-    has_claims: bool,
-    shape_matches: bool,
-    is_zeroed_shape: bool
-) -> bool {
+    has_scalar_result: bool8,
+    is_nonlinear_multiplicity: bool8,
+    has_claims: bool8,
+    shape_matches: bool8,
+    is_zeroed_shape: bool8
+) -> bool8 {
     !has_scalar_result && is_nonlinear_multiplicity && !has_claims && shape_matches && is_zeroed_shape
 }
 

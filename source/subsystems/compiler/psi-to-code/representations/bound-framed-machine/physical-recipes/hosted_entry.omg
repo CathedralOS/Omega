@@ -86,7 +86,7 @@ public data HostedEntryOperation [copy] {
     kind: u8;
     sub_kind: u8;
     reg_or_bytes: u8;
-    flag: bool;
+    flag: bool8;
     destination_symbol: u32;
     imm32: u32;
     addend: i64;

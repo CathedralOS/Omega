@@ -21,7 +21,7 @@ public machine with_object_carriers_bufs<const Test: ObjectCarriersAndFaultsTest
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -222,7 +222,7 @@ machine brute_force_text_reloc_hit_loop(
     query_start: u64,
     query_end: u64,
     slot_index: u64
-) -> bool
+) -> bool8
     requires slot_index <= sections.length
     terminates by sections.length - slot_index {
     match slot_index < sections.length && slot_index < offsets.length && slot_index < widths.length {
@@ -235,7 +235,7 @@ machine brute_force_text_reloc_hit_loop(
                 true -> 18446744073709551615u64 - (remaining - r_width),
                 false -> 18446744073709551615u64
             };
-            let hit: bool = sections[slot_index] == |ocf|::SECTION_TEXT && query_start < r_end && r_start < query_end;
+            let hit: bool8 = sections[slot_index] == |ocf|::SECTION_TEXT && query_start < r_end && r_start < query_end;
             match hit {
                 true -> true,
                 false -> brute_force_text_reloc_hit_loop(sections, offsets, widths, query_start, query_end, slot_index + 1u64)
@@ -258,8 +258,8 @@ machine check_query_end_loop(
     crashes? Trap {
     transition query_end <= 75u64 {
         true -> {
-            let expected: bool = brute_force_text_reloc_hit_loop(sections, offsets, widths, query_start, query_end, 0u64);
-            let actual: bool = |ocf|::has_text_relocation_in_range(indexed, span_count, query_start, query_end);
+            let expected: bool8 = brute_force_text_reloc_hit_loop(sections, offsets, widths, query_start, query_end, 0u64);
+            let actual: bool8 = |ocf|::has_text_relocation_in_range(indexed, span_count, query_start, query_end);
             require_true(actual == expected);
             check_query_end_loop(sections, offsets, widths, indexed, span_count, query_start, query_end + 1u64)
         },

@@ -15,7 +15,7 @@ public machine run_runtime_spill_slots_test<const Test: RuntimeSpillSlotsTestFn>
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -36,7 +36,7 @@ public machine test_reaching_definitions_and_union_find_windows()
     let succ_offsets: [u64; 6] = [0u64, 2u64, 3u64, 4u64, 5u64, 5u64];
     let succ_targets: [u64; 5] = [1u64, 2u64, 3u64, 3u64, 4u64];
     mutable entry_masks: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable queued: [bool; 5] = [false, false, false, false, false];
+    mutable queued: [bool8; 5] = [false, false, false, false, false];
     mutable queue: [u64; 16] = [
         0u64,
         0u64,
@@ -307,7 +307,7 @@ public machine test_sparse_block_range_and_valid_slot_access_csr()
     require_ok(single_miss.start_offset == 0u32 && single_miss.end_offset == 0u32);
 
     // Slot 1 is invalid; its access must be skipped during CSR bucketing.
-    let invalid_slots: [bool; 3] = [false, true, false];
+    let invalid_slots: [bool8; 3] = [false, true, false];
     let raw_accesses: [|sl|::RawSlotAccessEntry; 4] = [
         |sl|::RawSlotAccessEntry {
             slot_index: 2u32,
@@ -848,7 +848,7 @@ public machine test_multiword_reaching_definitions()
     let succ_targets: [u64; 4] = [2u64, 2u64, 3u64, 2u64];
     mutable entry_words: [u64; 8] = [9u64, 9u64, 9u64, 9u64, 9u64, 9u64, 9u64, 9u64];
     mutable state_scratch: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable queued: [bool; 4] = [false, false, false, false];
+    mutable queued: [bool8; 4] = [false, false, false, false];
     mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     require_ok(|sl|::compute_reaching_entries_multiword(
@@ -927,7 +927,7 @@ public machine test_multiword_merge_and_fail_closed()
     let succ_targets: [u64; 4] = [2u64, 2u64, 3u64, 2u64];
     mutable entry_words: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable state_scratch: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable queued: [bool; 4] = [false, false, false, false];
+    mutable queued: [bool8; 4] = [false, false, false, false];
     mutable queue: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     // 1. merge_reaching_words unions defs 0 and 64 across word boundary while leaving def 100 separate.
@@ -1029,7 +1029,7 @@ public machine test_bucket_300_windows_and_slots_above_256_via_entrypoints()
     require_ok(win_bucketed[0u64].window_index == 0u32 && win_bucketed[299u64].window_index == 299u32);
 
     // 2. 300 candidate slots (> legacy 256 cap) with slot 150 invalidated + 1 out-of-range slot (300) ignored.
-    mutable invalid_slots: [bool; 300];
+    mutable invalid_slots: [bool8; 300];
     mutable raw_accesses: [|sl|::RawSlotAccessEntry; 301];
     init_300_accesses(@mutable invalid_slots[..], @mutable raw_accesses[..], 0u64);
     invalid_slots[150u64] = true;
@@ -1060,7 +1060,7 @@ public machine test_bucket_300_windows_and_slots_above_256_via_entrypoints()
     let succ_targets: [u64; 1] = [1u64];
     mutable entry_words: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable state_scratch: [u64; 2] = [0u64, 0u64];
-    mutable queued: [bool; 2] = [false, false];
+    mutable queued: [bool8; 2] = [false, false];
     mutable queue: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     require_ok(|sl|::runtime_spill_slots_compute_reaching_entries_multiword(
         @last_def[..],
@@ -1097,7 +1097,7 @@ public machine test_bucket_300_windows_and_slots_above_256_via_entrypoints()
     }
 
     machine init_300_accesses(
-        inv: @mutable [bool],
+        inv: @mutable [bool8],
         acc: @mutable [|sl|::RawSlotAccessEntry],
         idx: u64
     )

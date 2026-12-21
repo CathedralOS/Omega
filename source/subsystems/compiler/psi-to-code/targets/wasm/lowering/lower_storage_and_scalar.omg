@@ -41,20 +41,20 @@ public data PlaceSlot [copy] {
 }
 
 public data FrameAllocPlaceResult [copy] {
-    ok: bool;
+    ok: bool8;
     slot: PlaceSlot;
     next_slot_count: u64;
     next_cursor: u64;
 }
 
 public data FrameAllocScratchResult [copy] {
-    ok: bool;
+    ok: bool8;
     offset: u64;
     next_cursor: u64;
 }
 
 data AlignUpResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -214,7 +214,7 @@ public machine frame_alloc_scratch(
 public machine scalar_to_val_type(
     scalar_kind: u8,
     bit_width: u16,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> u8 {
     match scalar_kind == |mlay|::SCALAR_KIND_BOOL {
         true -> |am|::VALTYPE_I32,
@@ -257,7 +257,7 @@ public machine scalar_to_val_type(
 public machine integer_bit_width(
     scalar_kind: u8,
     bit_width: u16,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> u32 {
     match scalar_kind == |mlay|::SCALAR_KIND_ADDRESS {
         true ->
@@ -272,8 +272,8 @@ public machine integer_bit_width(
 public machine scalar_load_opcode(
     scalar_kind: u8,
     bit_width: u16,
-    is_signed: bool,
-    is_memory64: bool
+    is_signed: bool8,
+    is_memory64: bool8
 ) -> u8 {
     match scalar_kind == |mlay|::SCALAR_KIND_BOOL {
         true -> WASM_MEM_OP_I32_LOAD8_U,
@@ -332,7 +332,7 @@ public machine scalar_load_opcode(
 public machine scalar_store_opcode(
     scalar_kind: u8,
     bit_width: u16,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> u8 {
     match scalar_kind == |mlay|::SCALAR_KIND_BOOL {
         true -> WASM_MEM_OP_I32_STORE8,
@@ -382,7 +382,7 @@ public machine scalar_store_opcode(
 
 public machine sum_tag_load_opcode(
     tag_size: u64,
-    tag_signed: bool
+    tag_signed: bool8
 ) -> u8 {
     match tag_size {
         1u64 ->
@@ -415,7 +415,7 @@ public machine sum_tag_store_opcode(
 
 machine addr_const_op(
     value: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::WasmOp {
     match is_memory64 {
         true -> |am|::wasm_op_i64(|am|::OP_I64_CONST, value),
@@ -428,7 +428,7 @@ public machine emit_shadow_stack_prologue(
     start_cursor: u64,
     frame_size: u64,
     stack_limit: u64,
-    is_memory64: bool,
+    is_memory64: bool8,
     frame_ptr_local: u32
 ) -> |am|::EmitStreamResult {
     match frame_size == 0u64 {
@@ -470,7 +470,7 @@ public machine emit_shadow_stack_epilogue(
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64,
     frame_size: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult {
     match frame_size == 0u64 {
         true -> |am|::EmitStreamResult { ok: true, count: start_cursor },
@@ -549,7 +549,7 @@ public machine emit_trap_if_out_of_range_i64(
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64,
     bits: u32,
-    is_signed: bool
+    is_signed: bool8
 ) -> |am|::EmitStreamResult {
     match bits == 0u32 {
         true -> |am|::EmitStreamResult { ok: false, count: start_cursor },
@@ -636,13 +636,13 @@ machine emit_load_int_local(
     state: |am|::EmitStreamResult,
     local_idx: u32,
     src_bits: u32,
-    src_signed: bool,
-    into_i64: bool
+    src_signed: bool8,
+    into_i64: bool8
 ) -> |am|::EmitStreamResult
     requires state.count <= out_ops.length
     ensures result.count <= out_ops.length {
     let s1: |am|::EmitStreamResult = push_scalar_op(out_ops, state, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, local_idx));
-    let src_is_i64: bool = src_bits > 32u32;
+    let src_is_i64: bool8 = src_bits > 32u32;
     match !src_is_i64 && into_i64 {
         true ->
             match src_signed {
@@ -659,7 +659,7 @@ machine emit_load_int_local(
 
 machine is_power_of_two_u32(
     value: u32
-) -> bool {
+) -> bool8 {
     value != 0u32 && (value & (value - 1u32)) == 0u32
 }
 
@@ -669,7 +669,7 @@ public machine emit_integer_carrier(
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64,
     bits: u32,
-    is_signed: bool
+    is_signed: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -759,12 +759,12 @@ machine emit_wrapping_count_stream(
     state: |am|::EmitStreamResult,
     val_bits: u32,
     cnt_bits: u32,
-    cnt_signed: bool
+    cnt_signed: bool8
 ) -> |am|::EmitStreamResult
     requires val_bits >= 1u32 && val_bits <= 64u32 && state.count <= out_ops.length
     ensures result.count <= out_ops.length {
-    let wide_val: bool = val_bits > 32u32;
-    let wide_cnt: bool = cnt_bits > 32u32;
+    let wide_val: bool8 = val_bits > 32u32;
+    let wide_cnt: bool8 = cnt_bits > 32u32;
     transition is_power_of_two_u32(val_bits) {
         true -> {
             let s1: |am|::EmitStreamResult = match wide_cnt && !wide_val {
@@ -817,12 +817,12 @@ public machine emit_integer_shift(
     start_cursor: u64,
     val_local: u32,
     val_bits: u32,
-    val_signed: bool,
+    val_signed: bool8,
     cnt_local: u32,
     cnt_bits: u32,
-    cnt_signed: bool,
-    is_left: bool,
-    wrapping: bool
+    cnt_signed: bool8,
+    is_left: bool8,
+    wrapping: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -830,8 +830,8 @@ public machine emit_integer_shift(
         false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
         true -> {
             let init: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
-            let val_is_i64: bool = val_bits > 32u32;
-            let cnt_is_i64: bool = cnt_bits > 32u32;
+            let val_is_i64: bool8 = val_bits > 32u32;
+            let cnt_is_i64: bool8 = cnt_bits > 32u32;
             let s_guard: |am|::EmitStreamResult = match wrapping {
                 true -> init,
                 false -> {
@@ -891,9 +891,9 @@ public machine emit_checked_int_conversion(
     start_cursor: u64,
     src_local: u32,
     src_bits: u32,
-    src_signed: bool,
+    src_signed: bool8,
     dst_bits: u32,
-    dst_signed: bool
+    dst_signed: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -901,7 +901,7 @@ public machine emit_checked_int_conversion(
         false -> |am|::EmitStreamResult { ok: false, count: start_cursor },
         true -> {
             let init: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_cursor };
-            let always_in_range: bool = (src_signed == dst_signed && src_bits <= dst_bits) || (!src_signed && dst_signed && src_bits < dst_bits);
+            let always_in_range: bool8 = (src_signed == dst_signed && src_bits <= dst_bits) || (!src_signed && dst_signed && src_bits < dst_bits);
             let s_checked: |am|::EmitStreamResult = match always_in_range {
                 true -> init,
                 false ->

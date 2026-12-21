@@ -22,7 +22,7 @@ public const MAX_ALIGNED_HOMES: u64 = 16u64;
 public const MAX_VALUE_PIECES: u64 = 32u64;
 
 public data ValueShape [copy] {
-    present: bool;
+    present: bool8;
     class: u8;
     byte_size: u32;
     alignment: u16;
@@ -63,7 +63,7 @@ public data ReturningJobHomes [copy] {
 
 public machine is_pow2_u16(
     v: u16
-) -> bool {
+) -> bool8 {
     match v == 0u16 {
         true -> false,
         _ -> (v & (v - 1u16)) == 0u16
@@ -72,7 +72,7 @@ public machine is_pow2_u16(
 
 public machine is_pow2_u64(
     v: u64
-) -> bool {
+) -> bool8 {
     match v == 0u64 {
         true -> false,
         _ -> (v & (v - 1u64)) == 0u64
@@ -81,7 +81,7 @@ public machine is_pow2_u64(
 
 public machine is_borrowed_class(
     class: u8
-) -> bool {
+) -> bool8 {
     class == VAL_CLASS_BORROWED_REF || class == VAL_CLASS_BORROWED_SCALAR_REF
 }
 
@@ -208,11 +208,11 @@ public machine allocate_home(
 
 public machine validate_memory_access(
     arch: u8,
-    is_vector: bool,
+    is_vector: bool8,
     offset: u32,
     size: u8
-) -> bool {
-    let valid_width: bool = match is_vector {
+) -> bool8 {
+    let valid_width: bool8 = match is_vector {
         true -> size == 4u8 || size == 8u8 || size == 16u8,
         _ -> size == 1u8 || size == 2u8 || size == 4u8 || size == 8u8
     };
@@ -255,7 +255,7 @@ public machine validate_contiguous_pieces_with_scratch(
     machine pieces_sorted_by_offset(
         arr: @[ValuePiece],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= arr.length
         terminates by arr.length - i {
         transition arr.length >= 2u64 && i < arr.length - 1u64 {
@@ -383,7 +383,7 @@ public machine validate_contiguous_pieces_with_scratch(
             true -> {
                 let p: ValuePiece = sorted[i];
                 let sz: u32 = p.byte_size as u32;
-                let width_ok: bool = p.byte_size == 1u8 || p.byte_size == 2u8 || p.byte_size == 4u8 || p.byte_size == 8u8;
+                let width_ok: bool8 = p.byte_size == 1u8 || p.byte_size == 2u8 || p.byte_size == 4u8 || p.byte_size == 8u8;
                 match p.loc_kind > LOC_STACK || !width_ok || p.value_byte_offset != end {
                     true -> BRIDGE_ERR_UNSUPPORTED,
                     _ ->
@@ -516,7 +516,7 @@ public machine returning_job_homes_fit(
     homes: ReturningJobHomes,
     base: u64,
     length: u64
-) -> bool {
+) -> bool8 {
     let align_u64: u64 = homes.alignment as u64;
     match homes.status != BRIDGE_OK || base == 0u64 || align_u64 == 0u64 || !is_pow2_u16(homes.alignment) {
         true -> false,

@@ -49,7 +49,7 @@ machine validate_csr(
     dep_targets: @[u64],
     node_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires node_count < dep_offsets.length
     requires idx <= node_count
     terminates by node_count - idx {
@@ -468,7 +468,7 @@ machine count_edges_u32_loop(
     edges: @[HandlerEdgeU32],
     idx: u64,
     degrees: @mutable [u32]
-) -> bool
+) -> bool8
     requires node_count <= degrees.length && idx <= edges.length
     terminates by edges.length - idx {
     match idx >= edges.length {
@@ -496,7 +496,7 @@ machine prefix_offsets_u32_loop(
     offsets: @mutable [u32],
     idx: u64,
     running: u64
-) -> bool
+) -> bool8
     requires node_count <= cursor.length && node_count < offsets.length && idx <= node_count
     terminates by node_count - idx {
     match idx >= node_count {
@@ -527,7 +527,7 @@ machine scatter_edges_u32_loop(
     idx: u64,
     cursor: @mutable [u32],
     targets: @mutable [u32]
-) -> bool
+) -> bool8
     requires node_count <= cursor.length && idx <= edges.length
     terminates by edges.length - idx {
     match idx >= edges.length {
@@ -559,7 +559,7 @@ public machine build_handler_dependency_csr_u32(
     dep_offsets: @mutable [u32],
     dep_cursor: @mutable [u32],
     dep_targets: @mutable [u32]
-) -> bool {
+) -> bool8 {
     match node_count < dep_offsets.length && node_count <= dep_cursor.length {
         false -> false,
         true -> {
@@ -585,7 +585,7 @@ machine validate_csr_u32(
     dep_targets: @[u32],
     node_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires node_count < dep_offsets.length && idx <= node_count
     terminates by node_count - idx {
     match idx < node_count {

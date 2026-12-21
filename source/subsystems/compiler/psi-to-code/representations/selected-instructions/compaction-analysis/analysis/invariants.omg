@@ -59,11 +59,11 @@ public data SelectedInvariantError [copy] {
 
 public data InvariantVreg [copy] {
     id: u32;
-    is_entry_defined: bool;
-    has_entry_fixed_view: bool;
-    has_origin_inst: bool;
+    is_entry_defined: bool8;
+    has_entry_fixed_view: bool8;
+    has_origin_inst: bool8;
     origin_inst: u32;
-    has_origin_block: bool;
+    has_origin_block: bool8;
     origin_block: u32;
 }
 
@@ -73,7 +73,7 @@ public data InvariantOperand [copy] {
 }
 
 public data InvariantValueBinding [copy] {
-    is_registers: bool;
+    is_registers: bool8;
     argument: u32;
     parameter: u32;
 }
@@ -103,13 +103,13 @@ machine ok_inv(
 
 machine op_reads(
     access: u8
-) -> bool {
+) -> bool8 {
     access == OP_ACCESS_USE || access == OP_ACCESS_USE_DEF
 }
 
 machine op_writes(
     access: u8
-) -> bool {
+) -> bool8 {
     access == OP_ACCESS_DEF || access == OP_ACCESS_USE_DEF
 }
 
@@ -137,7 +137,7 @@ machine pass1_acc_init(
 
 machine pass1_inst_ids_contiguous(
     acc: @Pass1Acc
-) -> bool {
+) -> bool8 {
     (acc.flags & PASS1_FLAG_CONTIGUOUS) != 0u64
 }
 
@@ -174,7 +174,7 @@ machine pass1_deferred_defined_slice_loop(
     defined_stamps: @[u32],
     defined_overflow: @[u32],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= PASS1_MAX_DEFERRED_READS && defined_state.dense_len <= defined_stamps.length
     terminates by PASS1_MAX_DEFERRED_READS - idx {
     match idx >= acc.deferred_count || idx >= PASS1_MAX_DEFERRED_READS {
@@ -192,7 +192,7 @@ machine pass1_can_skip_pass3_slice(
     defined_state: @|sc|::StampSetState,
     defined_stamps: @[u32],
     defined_overflow: @[u32]
-) -> bool
+) -> bool8
     requires defined_state.dense_len <= defined_stamps.length {
     match (acc.flags & (PASS1_FLAG_ANY_UNDECLARED | PASS1_FLAG_DEFERRED_OVERFLOW)) != 0u64 {
         true -> false,
@@ -202,7 +202,7 @@ machine pass1_can_skip_pass3_slice(
 
 public data PlanRangeEntry [copy] {
     machine_id: u64;
-    invariants_valid: bool;
+    invariants_valid: bool8;
 }
 
 machine verify_plan_ranges_slice_loop(
@@ -216,7 +216,7 @@ machine verify_plan_ranges_slice_loop(
         true -> ok_inv(),
         false -> {
             let cur: PlanRangeEntry = entries[idx];
-            let order_bad: bool = idx > 0u64 && entries[idx - 1u64].machine_id >= cur.machine_id;
+            let order_bad: bool8 = idx > 0u64 && entries[idx - 1u64].machine_id >= cur.machine_id;
             match order_bad || !cur.invariants_valid {
                 true -> SelectedInvariantError {
                         kind: INV_ERR_INVALID_VALUE_RANGES,
@@ -246,7 +246,7 @@ public data FlatInvariantHeader [copy] {
     vreg_count: u64;
     block_count: u64;
     inst_count: u64;
-    ids_are_positions: bool;
+    ids_are_positions: bool8;
 }
 
 public data FlatInvariantBlock [copy] {
@@ -294,7 +294,7 @@ machine linear_contains_u64_slice(
     count: u64,
     needle: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= buf.length && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -328,9 +328,9 @@ machine has_slot_slice(
     raw_slots: @[u64],
     slot_count: u64,
     sorted_scratch: @[u64],
-    use_sorted_scratch: bool,
+    use_sorted_scratch: bool8,
     slot: u64
-) -> bool
+) -> bool8
     requires slot_count <= raw_slots.length {
     match use_sorted_scratch && slot_count <= sorted_scratch.length {
         true -> |sc|::sorted_scratch_contains_from(sorted_scratch, slot_count, slot),
@@ -339,7 +339,7 @@ machine has_slot_slice(
 }
 
 machine maybe_stamp_insert_into(
-    enabled: bool,
+    enabled: bool8,
     state: @mutable |sc|::StampSetState,
     stamps: @mutable [u32],
     overflow: @mutable [u32],
@@ -380,7 +380,7 @@ machine seed_live_blocks_slice(
 }
 
 machine seed_live_blocks_if_needed(
-    enabled: bool,
+    enabled: bool8,
     blocks: @[FlatInvariantBlock],
     block_count: u64,
     live_blocks_state: @mutable |sc|::StampSetState,
@@ -399,7 +399,7 @@ machine seed_live_blocks_if_needed(
 machine seed_vregs_slice(
     vregs: @[InvariantVreg],
     vreg_count: u64,
-    dense: bool,
+    dense: bool8,
     declared_state: @mutable |sc|::StampSetState,
     declared_stamps: @mutable [u32],
     declared_overflow: @mutable [u32],
@@ -568,9 +568,9 @@ machine pass1_block_insts_slice(
     insts: @[FlatInvariantInstruction],
     operands: @[InvariantOperand],
     local_slot_scratch: @[u64],
-    use_local_scratch: bool,
+    use_local_scratch: bool8,
     outgoing_slot_scratch: @[u64],
-    use_out_scratch: bool,
+    use_out_scratch: bool8,
     declared_state: @|sc|::StampSetState,
     declared_stamps: @[u32],
     declared_overflow: @[u32],
@@ -792,7 +792,7 @@ machine pass1_struct_bindings_slice(
     block_id: u32,
     local_slots: @[u64],
     local_slot_scratch: @[u64],
-    use_local_scratch: bool,
+    use_local_scratch: bool8,
     struct_bindings: @[InvariantStructuralBinding],
     start: u64,
     count: u64,
@@ -966,8 +966,8 @@ machine pass1_case_payloads_slice(
         false -> {},
         true -> {
             let p: InvariantCasePayload = case_payloads[start + off];
-            let is_regs: bool = p.transport_kind == CPAYLOAD_REGISTERS;
-            let defines_param: bool = is_regs || p.transport_kind == CPAYLOAD_UNMATERIALIZED;
+            let is_regs: bool8 = p.transport_kind == CPAYLOAD_REGISTERS;
+            let defines_param: bool8 = is_regs || p.transport_kind == CPAYLOAD_UNMATERIALIZED;
             maybe_stamp_insert_into(is_regs, referenced_state, referenced_stamps, referenced_overflow, p.argument);
             maybe_stamp_insert_into(defines_param, referenced_state, referenced_stamps, referenced_overflow, p.parameter);
             maybe_stamp_insert_into(defines_param, defined_state, defined_stamps, defined_overflow, p.parameter);
@@ -1030,7 +1030,7 @@ machine pass1_succs_slice(
     block_id: u32,
     local_slots: @[u64],
     local_slot_scratch: @[u64],
-    use_local_scratch: bool,
+    use_local_scratch: bool8,
     succs: @[FlatInvariantSuccessor],
     val_bindings: @[InvariantValueBinding],
     struct_bindings: @[InvariantStructuralBinding],
@@ -1137,7 +1137,7 @@ machine pass1_succs_slice(
                                 },
                                 false -> {}
                             };
-                            let cs_bad: bool = succ.case_source_kind == CASE_SRC_LOCAL && !has_slot_slice(
+                            let cs_bad: bool8 = succ.case_source_kind == CASE_SRC_LOCAL && !has_slot_slice(
                                 local_slots,
                                 header.local_slot_count,
                                 local_slot_scratch,
@@ -1216,9 +1216,9 @@ machine pass1_blocks_slice(
     struct_bindings: @[InvariantStructuralBinding],
     case_payloads: @[InvariantCasePayload],
     local_slot_scratch: @[u64],
-    use_local_scratch: bool,
+    use_local_scratch: bool8,
     outgoing_slot_scratch: @[u64],
-    use_out_scratch: bool,
+    use_out_scratch: bool8,
     declared_state: @|sc|::StampSetState,
     declared_stamps: @[u32],
     declared_overflow: @[u32],
@@ -1368,7 +1368,7 @@ machine pass2_vreg_origins_slice(
     referenced_state: @|sc|::StampSetState,
     referenced_stamps: @[u32],
     referenced_overflow: @[u32],
-    inst_ids_contiguous: bool,
+    inst_ids_contiguous: bool8,
     seen_insts: u64,
     idx: u64
 ) -> SelectedInvariantError
@@ -1401,7 +1401,7 @@ machine pass2_vreg_origins_slice(
                         idx + 1u64
                     ),
                 false -> {
-                    let inst_ok: bool = !v.has_origin_inst || match inst_ids_contiguous {
+                    let inst_ok: bool8 = !v.has_origin_inst || match inst_ids_contiguous {
                         true -> (v.origin_inst as u64) < seen_insts,
                         false -> |sc|::stamp_set_contains_from(live_insts_state, live_insts_stamps, live_insts_overflow, v.origin_inst)
                     };
@@ -1414,7 +1414,7 @@ machine pass2_vreg_origins_slice(
                                 slot_or_reg: v.id as u64
                             },
                         false -> {
-                            let blk_ok: bool = !v.has_origin_block || match header.ids_are_positions {
+                            let blk_ok: bool8 = !v.has_origin_block || match header.ids_are_positions {
                                 true -> (v.origin_block as u64) < header.block_count,
                                 false -> |sc|::stamp_set_contains_from(live_blocks_state, live_blocks_stamps, live_blocks_overflow, v.origin_block)
                             };
@@ -1458,7 +1458,7 @@ machine is_vreg_declared_slice(
     declared_stamps: @[u32],
     declared_overflow: @[u32],
     reg: u32
-) -> bool
+) -> bool8
     requires declared_state.dense_len <= declared_stamps.length {
     match header.ids_are_positions {
         true -> (reg as u64) < header.vreg_count,
@@ -1706,7 +1706,7 @@ machine pass3_struct_bindings_slice(
         false -> ok_inv(),
         true -> {
             let sb: InvariantStructuralBinding = struct_bindings[start + off];
-            let uses_reg: bool = sb.transport_kind == STRANS_ADDRESS_REG || sb.transport_kind == STRANS_WHOLE_VALUE;
+            let uses_reg: bool8 = sb.transport_kind == STRANS_ADDRESS_REG || sb.transport_kind == STRANS_WHOLE_VALUE;
             match !uses_reg {
                 true ->
                     pass3_struct_bindings_slice(
@@ -2185,7 +2185,7 @@ public machine verify_selected_function_invariants_from(
     |sc|::stamp_set_clear_into(defined_vregs_state, defined_vregs_stamps, defined_vregs_overflow);
     |sc|::stamp_set_clear_into(referenced_vregs_state, referenced_vregs_stamps, referenced_vregs_overflow);
 
-    let use_local_scratch: bool = header.local_slot_count > |sc|::SCRATCH_LINEAR_THRESHOLD && header.local_slot_count <= local_slot_scratch.length;
+    let use_local_scratch: bool8 = header.local_slot_count > |sc|::SCRATCH_LINEAR_THRESHOLD && header.local_slot_count <= local_slot_scratch.length;
     match use_local_scratch {
         true -> {
             copy_u64_slice_into(local_slots, header.local_slot_count, local_slot_scratch, 0u64);
@@ -2193,7 +2193,7 @@ public machine verify_selected_function_invariants_from(
         },
         false -> {}
     };
-    let use_out_scratch: bool = header.outgoing_slot_count > |sc|::SCRATCH_LINEAR_THRESHOLD && header.outgoing_slot_count <= outgoing_slot_scratch.length;
+    let use_out_scratch: bool8 = header.outgoing_slot_count > |sc|::SCRATCH_LINEAR_THRESHOLD && header.outgoing_slot_count <= outgoing_slot_scratch.length;
     match use_out_scratch {
         true -> {
             copy_u64_slice_into(outgoing_slots, header.outgoing_slot_count, outgoing_slot_scratch, 0u64);

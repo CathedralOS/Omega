@@ -15,7 +15,7 @@ public machine run_access_lifecycles_test<const Test: AccessLifecyclesTestFn>()
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     reaches none {

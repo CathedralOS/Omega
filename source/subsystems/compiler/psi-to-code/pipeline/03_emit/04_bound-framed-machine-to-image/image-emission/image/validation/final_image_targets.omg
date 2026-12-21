@@ -90,13 +90,13 @@ public data ImageAddressSpec [copy] {
 }
 
 public data CodeDescriptorAddressRow [copy] {
-    has_source: bool;
+    has_source: bool8;
     machine_id: u64;
     fields: ImageAddressSpec;
 }
 
 public data CodeDescriptorCellRow [copy] {
-    has_machine: bool;
+    has_machine: bool8;
     machine_id: u64;
 }
 
@@ -105,7 +105,7 @@ public data CodeDescriptorRow [copy] {
     data_offset: u64;
     cell_start: u64;
     cell_count: u64;
-    entries_valid: bool;
+    entries_valid: bool8;
 }
 
 public data NativeCodeLayoutRow [copy] {
@@ -128,7 +128,7 @@ public data LinkedNativeCodeRegionRecord [copy] {
 }
 
 public data LinkedNativeCodeLayoutRecord [copy] {
-    has_private_function: bool;
+    has_private_function: bool8;
     private_function_id: u64;
     data_section_offset: u64;
     terminal_psi_id: u64;
@@ -151,7 +151,7 @@ public data ByteLiteralAddressRow [copy] {
 
 public data ObjectRelocationRow [copy] {
     symbol_handle: u64;
-    origin_is_semantic_op: bool;
+    origin_is_semantic_op: bool8;
     origin_function_symbol: u64;
     origin_operation_id: u64;
     section_kind: u8;
@@ -162,7 +162,7 @@ public data ObjectRelocationRow [copy] {
 }
 
 public data CallbackAddressRow [copy] {
-    has_callback_symbol: bool;
+    has_callback_symbol: bool8;
     callback_symbol: u64;
     callback_symbol_offset: u64;
     encoding_kind: u8;
@@ -175,7 +175,7 @@ public data CallbackForeignCallRow [copy] {
     owner_kind: u8;
     operation_id: u64;
     remapped_function_symbol: u64;
-    has_remapped_symbol: bool;
+    has_remapped_symbol: bool8;
     callback_start: u64;
     callback_count: u64;
 }
@@ -191,12 +191,12 @@ public data MachoImportPaddedResult [copy] {
 // ---------------------------------------------------------------------------
 
 data CheckedU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
 data IndexLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -292,7 +292,7 @@ machine find_function_by_machine_loop(
 machine descriptors_strictly_sorted_loop(
     descriptors: @[CodeDescriptorRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= descriptors.length
     terminates by descriptors.length - idx {
     transition idx < descriptors.length {
@@ -362,9 +362,9 @@ machine linear_descriptor(
 machine lookup_code_descriptor(
     descriptors: @[CodeDescriptorRow],
     machine_id: u64,
-    sorted: bool
+    sorted: bool8
 ) -> IndexLookup {
-    let slot_hit: bool = match machine_id > 0u64 {
+    let slot_hit: bool8 = match machine_id > 0u64 {
         false -> false,
         true -> {
             let slot: u64 = machine_id - 1u64;
@@ -387,7 +387,7 @@ machine lookup_code_descriptor(
 machine validate_code_desc_addresses_loop(
     addresses: @[CodeDescriptorAddressRow],
     descriptors: @[CodeDescriptorRow],
-    descriptors_sorted: bool,
+    descriptors_sorted: bool8,
     ns_text_offset: u64,
     ns_data_offset: u64,
     text_address: u64,
@@ -605,7 +605,7 @@ public machine validate_code_descriptor_targets(
     final_text: @[u8],
     final_data: @[u8]
 ) -> u8 {
-    let sorted: bool = addresses.length > 1u64 && descriptors_strictly_sorted_loop(descriptors, 0u64);
+    let sorted: bool8 = addresses.length > 1u64 && descriptors_strictly_sorted_loop(descriptors, 0u64);
     let addr_st: u8 = validate_code_desc_addresses_loop(
         addresses,
         descriptors,
@@ -630,7 +630,7 @@ public machine validate_code_descriptor_targets(
 machine layouts_strictly_sorted_loop(
     layouts: @[NativeCodeLayoutRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= layouts.length
     terminates by layouts.length - idx {
     transition idx < layouts.length {
@@ -700,9 +700,9 @@ machine linear_layout(
 machine lookup_native_layout(
     layouts: @[NativeCodeLayoutRow],
     machine_id: u64,
-    sorted: bool
+    sorted: bool8
 ) -> IndexLookup {
-    let slot_hit: bool = match machine_id > 0u64 {
+    let slot_hit: bool8 = match machine_id > 0u64 {
         false -> false,
         true -> {
             let slot: u64 = machine_id - 1u64;
@@ -793,7 +793,7 @@ machine validate_layout_descriptors_loop(
 machine validate_layout_addresses_loop(
     addresses: @[NativeCodeLayoutAddressRow],
     layouts: @[NativeCodeLayoutRow],
-    layouts_sorted: bool,
+    layouts_sorted: bool8,
     ns_text_offset: u64,
     ns_data_offset: u64,
     text_address: u64,
@@ -888,7 +888,7 @@ public machine validate_native_code_layout_targets(
             match desc_st != FIT_OK {
                 true -> desc_st,
                 false -> {
-                    let sorted: bool = addresses.length > 1u64 && layouts_strictly_sorted_loop(layouts, 0u64);
+                    let sorted: bool8 = addresses.length > 1u64 && layouts_strictly_sorted_loop(layouts, 0u64);
                     validate_layout_addresses_loop(addresses, layouts, sorted, ns_text_offset, ns_data_offset, text_address, data_address, final_text, 0u64)
                 }
             }
@@ -933,7 +933,7 @@ machine emit_linked_layouts_loop(
     layouts: @[NativeCodeLayoutRow],
     region_offsets: @[u64],
     region_lengths: @[u64],
-    has_private_function: bool,
+    has_private_function: bool8,
     private_function_id: u64,
     terminal_psi_id: u64,
     ns_data_offset: u64,
@@ -1037,7 +1037,7 @@ public machine inspect_native_code_layouts(
     image_psi_id: u64,
     artifact_target_id: u64,
     image_target_id: u64,
-    has_private_function: bool,
+    has_private_function: bool8,
     private_function_id: u64,
     layouts: @[NativeCodeLayoutRow],
     region_offsets: @[u64],
@@ -1165,7 +1165,7 @@ public machine validate_byte_literal_address_targets(
     match !ns_pool_start.ok {
         true -> FIT_ERR_OVERFLOW,
         false -> {
-            let bytes_ok: bool = |fiv|::validate_byte_literal_pool_bytes(object_text, final_text, pool_text_offset, pool_byte_count, ns_text_offset);
+            let bytes_ok: bool8 = |fiv|::validate_byte_literal_pool_bytes(object_text, final_text, pool_text_offset, pool_byte_count, ns_text_offset);
             match !bytes_ok {
                 true -> FIT_ERR_POOL_BYTES_MISMATCH,
                 false ->
@@ -1215,7 +1215,7 @@ machine count_callback_relocs_loop(
         false -> CallbackRelocMatchCounts { total_private: total_private, match0: match0, match1: match1 },
         true -> {
             let r: ObjectRelocationRow = relocations[idx];
-            let belongs: bool = r.symbol_handle == callback_symbol && r.origin_is_semantic_op && r.origin_function_symbol == origin_fn_symbol
+            let belongs: bool8 = r.symbol_handle == callback_symbol && r.origin_is_semantic_op && r.origin_function_symbol == origin_fn_symbol
                 && r.origin_operation_id == origin_op_id;
             match !belongs {
                 true ->
@@ -1239,9 +1239,9 @@ machine count_callback_relocs_loop(
                         true -> total_private + 1u64,
                         false -> total_private
                     };
-                    let form_ok: bool = r.section_kind == SECTION_TEXT && r.byte_width == 4u64 && r.addend == 0u64;
-                    let hit0: bool = form_ok && r.offset == exp0_off && r.reloc_kind == exp0_kind;
-                    let hit1: bool = form_ok && expected_len == 2u64 && r.offset == exp1_off && r.reloc_kind == exp1_kind;
+                    let form_ok: bool8 = r.section_kind == SECTION_TEXT && r.byte_width == 4u64 && r.addend == 0u64;
+                    let hit0: bool8 = form_ok && r.offset == exp0_off && r.reloc_kind == exp0_kind;
+                    let hit1: bool8 = form_ok && expected_len == 2u64 && r.offset == exp1_off && r.reloc_kind == exp1_kind;
                     let next_m0: u64 = match hit0 && match0 < U64_MAX {
                         true -> match0 + 1u64,
                         false -> match0

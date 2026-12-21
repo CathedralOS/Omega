@@ -30,7 +30,7 @@ public data AdmittedEntry [copy] {
 public machine same_entry(
     a: AdmittedEntry,
     b: AdmittedEntry
-) -> bool {
+) -> bool8 {
     match a {
         AdmittedEntry::Declared { entry as left } ->
             match b {
@@ -55,7 +55,7 @@ public machine same_entry(
 public machine entry_matches_profile(
     facts: AdmittedEntry,
     selected_profile: u8
-) -> bool {
+) -> bool8 {
     match facts {
         AdmittedEntry::Declared { .. } -> true,
         AdmittedEntry::Published { entry } -> entry.target_profile == selected_profile
@@ -65,14 +65,14 @@ public machine entry_matches_profile(
 public machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     scan(a, b, 0u64)
 
     machine scan(
         a: @[u8; 32],
         b: @[u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32u64
         terminates by 32u64 - i {
         transition i < 32u64 {
@@ -90,7 +90,7 @@ public machine digest32_eq(
 public machine terminal_id_eq(
     a: |fi|::TerminalPsiIdentity,
     b: |fi|::TerminalPsiIdentity
-) -> bool {
+) -> bool8 {
     |fi|::terminal_identity_equals(a, b)
 }
 
@@ -109,9 +109,9 @@ public data ExternalImportEntry [copy] {
     symbol_len: u32;
     param_count: u8;
     param_kinds: [u8; MAX_EXTERNAL_PARAMS];
-    is_process_exit: bool;
+    is_process_exit: bool8;
     // Linux read is syscall zero, so the number cannot double as a presence flag.
-    is_linux_syscall: bool;
+    is_linux_syscall: bool8;
     syscall_number: u32;
 }
 
@@ -121,7 +121,7 @@ public data ExternalImportTable [copy] {
     entries: [ExternalImportEntry; MAX_EXTERNAL_IMPORTS];
     name_pool: [u8; MAX_EXTERNAL_IMPORT_BYTES];
     name_len: u64;
-    has_process_exit: bool;
+    has_process_exit: bool8;
     process_exit_import_index: u64;
 }
 
@@ -191,7 +191,7 @@ public machine find_external_import_by_boundary(
 public machine same_imports(
     left: @ExternalImportTable,
     right: @ExternalImportTable
-) -> bool {
+) -> bool8 {
     left.count == right.count && left.count <= left.entries.length && left.name_len == right.name_len && left.name_len <= left.name_pool.length
         && left.has_process_exit == right.has_process_exit && (!left.has_process_exit || left.process_exit_import_index == right.process_exit_import_index)
         && left.darwin.current_version == right.darwin.current_version && equal_bytes(@left.darwin.library [..], @right.darwin.library [..], 0)
@@ -205,7 +205,7 @@ public machine same_imports(
         first: @[u8],
         second: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= first.length
         terminates by first.length - index {
         transition {
@@ -220,7 +220,7 @@ public machine same_imports(
         first: @ExternalImportTable,
         second: @ExternalImportTable,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= first.entries.length
         terminates by first.entries.length - index {
         transition {

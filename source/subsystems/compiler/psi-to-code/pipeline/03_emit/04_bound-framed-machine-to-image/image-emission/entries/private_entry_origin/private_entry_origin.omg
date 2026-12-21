@@ -15,13 +15,13 @@ public data EntryOriginRow [copy] {
     entry_machine: u64;
     entry_inbound_hash: u64;
     entry_ordinals_hash: u64;
-    installed: bool;
-    has_plan: bool;
+    installed: bool8;
+    has_plan: bool8;
     plan_kind: u64;
     plan_payload: u64;
-    has_assumption: bool;
+    has_assumption: bool8;
     assumption_id: u64;
-    has_scope: bool;
+    has_scope: bool8;
     scope_id: u64;
 }
 
@@ -32,7 +32,7 @@ public data MergeOriginsResult [copy] {
 }
 
 public data OriginLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -46,23 +46,23 @@ public data PrivateEntryCandidate [copy] {
     function_machine: u64;
     inbound_hash: u64;
     inbound_ordinals_hash: u64;
-    has_execution: bool;
+    has_execution: bool8;
     exec_callback_identity: u64;
     exec_entry_hash: u64;
     exec_scope_id: u64;
-    exec_has_assumption: bool;
+    exec_has_assumption: bool8;
     exec_assumption_id: u64;
     exec_scope_operation: u64;
     exec_entry_operation: u64;
-    has_bridge_plan: bool;
+    has_bridge_plan: bool8;
     bridge_plan_kind: u64;
     bridge_plan_payload: u64;
 }
 
 machine plan_valid(
-    has_plan: bool,
+    has_plan: bool8,
     kind: u64
-) -> bool {
+) -> bool8 {
     match has_plan {
         true -> kind >= PLAN_ACK_NO_ERROR_CODE && kind <= PLAN_FATAL_CONTEXT,
         false -> kind == PLAN_NONE
@@ -72,13 +72,13 @@ machine plan_valid(
 machine rows_conflict(
     prior: EntryOriginRow,
     row: EntryOriginRow
-) -> bool {
-    let meta_conflict: bool = prior.entry_hash != row.entry_hash || prior.entry_psi != row.entry_psi || prior.entry_target != row.entry_target
+) -> bool8 {
+    let meta_conflict: bool8 = prior.entry_hash != row.entry_hash || prior.entry_psi != row.entry_psi || prior.entry_target != row.entry_target
         || prior.entry_machine != row.entry_machine || prior.entry_inbound_hash != row.entry_inbound_hash || prior.entry_ordinals_hash != row.entry_ordinals_hash
         || prior.installed != row.installed;
-    let plan_conflict: bool = prior.has_plan && row.has_plan && (prior.plan_kind != row.plan_kind || prior.plan_payload != row.plan_payload);
-    let assumption_conflict: bool = prior.has_assumption && row.has_assumption && prior.assumption_id != row.assumption_id;
-    let scope_conflict: bool = prior.has_scope && row.has_scope && prior.scope_id != row.scope_id;
+    let plan_conflict: bool8 = prior.has_plan && row.has_plan && (prior.plan_kind != row.plan_kind || prior.plan_payload != row.plan_payload);
+    let assumption_conflict: bool8 = prior.has_assumption && row.has_assumption && prior.assumption_id != row.assumption_id;
+    let scope_conflict: bool8 = prior.has_scope && row.has_scope && prior.scope_id != row.scope_id;
     meta_conflict || plan_conflict || assumption_conflict || scope_conflict
 }
 
@@ -86,17 +86,17 @@ machine merge_two_rows(
     prior: EntryOriginRow,
     row: EntryOriginRow
 ) -> EntryOriginRow {
-    let has_scope: bool = prior.has_scope || row.has_scope;
+    let has_scope: bool8 = prior.has_scope || row.has_scope;
     let scope_id: u64 = match prior.has_scope {
         true -> prior.scope_id,
         false -> row.scope_id
     };
-    let has_assumption: bool = prior.has_assumption || row.has_assumption;
+    let has_assumption: bool8 = prior.has_assumption || row.has_assumption;
     let assumption_id: u64 = match prior.has_assumption {
         true -> prior.assumption_id,
         false -> row.assumption_id
     };
-    let has_plan: bool = prior.has_plan || row.has_plan;
+    let has_plan: bool8 = prior.has_plan || row.has_plan;
     let plan_kind: u64 = match prior.has_plan {
         true -> prior.plan_kind,
         false -> row.plan_kind
@@ -128,7 +128,7 @@ machine validate_merge_sorted_origins(
     entries: @[EntryOriginRow],
     len: u64,
     read: u64,
-    has_acc: bool,
+    has_acc: bool8,
     acc: EntryOriginRow
 ) -> MergeOriginsResult
     requires read <= len && len <= entries.length
@@ -248,7 +248,7 @@ machine origins_strictly_ascending(
     entries: @[EntryOriginRow],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= entries.length
     requires idx <= len
     terminates by len - idx {
@@ -333,7 +333,7 @@ public machine verify_private_entry_origin(
             match plan_valid(origin.has_plan, origin.plan_kind) && plan_valid(candidate.has_bridge_plan, candidate.bridge_plan_kind) {
                 false -> ERR_MISMATCH,
                 true -> {
-                    let exec_domain_bad: bool = origin.installed != candidate.has_execution || (candidate.has_execution && (candidate.exec_callback_identity != candidate.identity
+                    let exec_domain_bad: bool8 = origin.installed != candidate.has_execution || (candidate.has_execution && (candidate.exec_callback_identity != candidate.identity
                         || candidate.exec_entry_hash != origin.entry_hash || !origin.has_scope || candidate.exec_scope_id != origin.scope_id || candidate.exec_has_assumption != origin.has_assumption
                         || (origin.has_assumption && candidate.exec_assumption_id != origin.assumption_id) || candidate.exec_scope_operation != candidate.exec_entry_operation));
                     match exec_domain_bad {
@@ -342,9 +342,9 @@ public machine verify_private_entry_origin(
                             match origin.installed != origin.has_assumption {
                                 true -> ERR_MISMATCH,
                                 false -> {
-                                    let plan_matches: bool = candidate.has_bridge_plan == origin.has_plan && (!origin.has_plan || (candidate.bridge_plan_kind == origin.plan_kind
+                                    let plan_matches: bool8 = candidate.has_bridge_plan == origin.has_plan && (!origin.has_plan || (candidate.bridge_plan_kind == origin.plan_kind
                                         && candidate.bridge_plan_payload == origin.plan_payload));
-                                    let meta_ok: bool = candidate.identity_caller_psi == origin.entry_psi && candidate.source_psi == origin.entry_psi
+                                    let meta_ok: bool8 = candidate.identity_caller_psi == origin.entry_psi && candidate.source_psi == origin.entry_psi
                                         && candidate.body_psi == origin.entry_psi && candidate.body_target == origin.entry_target && candidate.body_entry_machine == origin.entry_machine
                                         && candidate.function_machine == origin.entry_machine && candidate.inbound_hash == origin.entry_inbound_hash
                                         && candidate.inbound_ordinals_hash == origin.entry_ordinals_hash && plan_matches && origin.installed == origin.has_plan;
@@ -375,7 +375,7 @@ machine scope_key_lt(
     left_op: u64,
     right_machine: u64,
     right_op: u64
-) -> bool {
+) -> bool8 {
     left_machine < right_machine || (left_machine == right_machine && left_op < right_op)
 }
 
@@ -384,7 +384,7 @@ machine scope_key_le(
     left_op: u64,
     right_machine: u64,
     right_op: u64
-) -> bool {
+) -> bool8 {
     left_machine < right_machine || (left_machine == right_machine && left_op <= right_op)
 }
 
@@ -393,7 +393,7 @@ machine scope_key_le(
 public machine scope_keys_sorted(
     machines: @[u64],
     operations: @[u64]
-) -> bool
+) -> bool8
     requires machines.length == operations.length {
     match machines.length <= 1u64 {
         true -> true,
@@ -404,7 +404,7 @@ public machine scope_keys_sorted(
         machines: @[u64],
         operations: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires machines.length == operations.length && idx >= 1u64 && idx <= machines.length
         terminates by machines.length - idx {
         transition idx < machines.length {
@@ -426,7 +426,7 @@ public machine find_unique_scope_soa(
     operations: @[u64],
     target_machine: u64,
     target_operation: u64,
-    is_sorted: bool
+    is_sorted: bool8
 ) -> ScopeLookupResult
     requires machines.length == operations.length
     ensures result.index <= machines.length {
@@ -488,7 +488,7 @@ public machine find_unique_scope_soa(
         target_machine: u64,
         target_operation: u64,
         idx: u64,
-        found: bool,
+        found: bool8,
         found_idx: u64
     ) -> ScopeLookupResult
         requires machines.length == operations.length && idx <= machines.length && found_idx <= machines.length

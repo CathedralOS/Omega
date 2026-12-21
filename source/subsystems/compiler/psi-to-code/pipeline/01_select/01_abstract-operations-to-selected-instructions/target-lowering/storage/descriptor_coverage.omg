@@ -16,14 +16,14 @@ public data PrefixRepetitionRow [copy] {
 }
 
 public data CoverageResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 machine interval_lt(
     a: ByteInterval,
     b: ByteInterval
-) -> bool {
+) -> bool8 {
     match a.start != b.start {
         true -> a.start < b.start,
         _ -> a.end < b.end
@@ -225,7 +225,7 @@ public machine expand_repetition_interval(
 machine row_key_lt(
     a: PrefixRepetitionRow,
     b: PrefixRepetitionRow
-) -> bool {
+) -> bool8 {
     match a.group_key != b.group_key {
         true -> a.group_key < b.group_key,
         _ -> {
@@ -240,7 +240,7 @@ machine row_key_lt(
 machine same_rep_group(
     a: PrefixRepetitionRow,
     b: PrefixRepetitionRow
-) -> bool {
+) -> bool8 {
     a.group_key == b.group_key && a.byte_stride == b.byte_stride && a.rep_length == b.rep_length
 }
 

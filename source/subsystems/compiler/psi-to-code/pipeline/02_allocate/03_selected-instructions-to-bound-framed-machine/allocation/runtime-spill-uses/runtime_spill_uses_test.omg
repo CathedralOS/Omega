@@ -19,7 +19,7 @@ public machine run_runtime_spill_uses_test<const Test: RuntimeSpillUsesTestFn>()
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -1405,7 +1405,7 @@ public machine test_call_boundary_reachability_and_retention()
     require_ok(!|cb|::is_spill_slot_reload_def(|cb|::CB_ORIGIN_OTHER, |cb|::CB_INST_LOAD64_FRAME, true));
 
     // Diamond CFG: B0 (def, no clobber) -> {B1 (call-free), B2 (clobber at inst 1)} -> B3 (join, post-clobber).
-    let block_has_clobber: [bool; 4] = [false, false, true, false];
+    let block_has_clobber: [bool8; 4] = [false, false, true, false];
     let first_clobber: [u32; 4] = [
         |cb|::CB_NO_CLOBBER,
         |cb|::CB_NO_CLOBBER,
@@ -1414,8 +1414,8 @@ public machine test_call_boundary_reachability_and_retention()
     ];
     let succ_offsets: [u64; 5] = [0u64, 2u64, 3u64, 4u64, 4u64];
     let succ_targets: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
-    mutable call_free: [bool; 4] = [false, false, false, false];
-    mutable via_clobber: [bool; 4] = [false, false, false, false];
+    mutable call_free: [bool8; 4] = [false, false, false, false];
+    mutable via_clobber: [bool8; 4] = [false, false, false, false];
     mutable queue: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
     require_ok(|cb|::compute_call_boundary_reachability(
@@ -1480,8 +1480,8 @@ public machine test_call_boundary_reachability_and_retention()
     ];
     require_ok(|cb|::any_post_clobber_use(4u64, 0u64, false, 0u32, false, @first_clobber[..], @call_free[..], @via_clobber[..], @summaries[..]));
 
-    mutable site_ret: [bool; 4] = [false, false, false, false];
-    mutable end_ret: [bool; 4] = [false, false, false, false];
+    mutable site_ret: [bool8; 4] = [false, false, false, false];
+    mutable end_ret: [bool8; 4] = [false, false, false, false];
     let plan: |cb|::RetentionPlanSummary = |cb|::plan_call_boundary_retentions(
         4u64,
         0u64,
@@ -1517,7 +1517,7 @@ public machine test_call_boundary_loop_depths_preheader_and_disjoint_claiming()
     let latch_offsets: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 1u64, 1u64];
     let latch_sources: [u64; 1] = [4u64];
     // Dominance matrix (5x5): B0 dominates all; each block dominates itself; B3 dominates B4.
-    let dom: [bool; 25] = [
+    let dom: [bool8; 25] = [
         true,
         true,
         true,
@@ -1544,8 +1544,8 @@ public machine test_call_boundary_loop_depths_preheader_and_disjoint_claiming()
         false,
         true
     ];
-    let no_clobber: [bool; 5] = [false, false, false, false, false];
-    let clobber_b2: [bool; 5] = [false, false, true, false, false];
+    let no_clobber: [bool8; 5] = [false, false, false, false, false];
+    let clobber_b2: [bool8; 5] = [false, false, true, false, false];
 
     mutable depths: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
     mutable seen: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
@@ -1649,11 +1649,11 @@ public machine test_call_boundary_loop_depths_preheader_and_disjoint_claiming()
         }
     ];
     let pool: [u64; 2] = [3u64, 4u64];
-    mutable claimed: [bool; 5] = [false, false, false, false, false];
-    mutable has_unpinned: [bool; 5] = [false, false, false, true, true];
-    mutable end_of_block: [bool; 5] = [false, false, false, false, false];
-    let can_ret_end: [bool; 5] = [false, false, false, true, true];
-    mutable accepted: [bool; 2] = [false, false];
+    mutable claimed: [bool8; 5] = [false, false, false, false, false];
+    mutable has_unpinned: [bool8; 5] = [false, false, false, true, true];
+    mutable end_of_block: [bool8; 5] = [false, false, false, false, false];
+    let can_ret_end: [bool8; 5] = [false, false, false, true, true];
+    mutable accepted: [bool8; 2] = [false, false];
     let acc_count: u64 = |cb|::claim_disjoint_hoisted_loops(
         5u64,
         @cands[..],

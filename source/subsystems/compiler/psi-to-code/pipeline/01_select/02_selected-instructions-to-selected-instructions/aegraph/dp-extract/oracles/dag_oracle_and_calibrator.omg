@@ -14,7 +14,7 @@ public const CALIBRATOR_MIN_SPILL_PENALTY: u32 = 3u32;
 public const CALIBRATOR_MAX_SPILL_PENALTY: u32 = 16u32;
 
 public data DagOracleResult [copy] {
-    has_optimum: bool;
+    has_optimum: bool8;
     optimum_latency: u32;
     combinations_checked: u64;
 }
@@ -104,14 +104,14 @@ data OracleCountResult [copy] {
 }
 
 data RootMaskResult [copy] {
-    ok: bool;
+    ok: bool8;
     mask: u64;
 }
 
 machine child_seen_earlier(
     child_raw: u32,
     seen_mask: u64
-) -> bool {
+) -> bool8 {
     let child_id: u64 = child_raw as u64;
     child_id < DAG_ORACLE_MAX_CLASSES && (seen_mask & class_bit_u64(child_raw)) != 0u64
 }
@@ -121,17 +121,17 @@ machine span_nodes_valid_loop(
     cursor: u64,
     end_index: u64,
     seen_mask: u64
-) -> bool
+) -> bool8
     requires cursor <= end_index && end_index <= nodes.length
     terminates by end_index - cursor {
     match cursor < end_index {
         false -> true,
         true -> {
             let node: |dp|::ENodeRecord = nodes[cursor];
-            let arity_ok: bool = node.arity <= 3u8;
-            let c0_ok: bool = node.arity < 1u8 || child_seen_earlier(node.c0, seen_mask);
-            let c1_ok: bool = node.arity < 2u8 || child_seen_earlier(node.c1, seen_mask);
-            let c2_ok: bool = node.arity < 3u8 || child_seen_earlier(node.c2, seen_mask);
+            let arity_ok: bool8 = node.arity <= 3u8;
+            let c0_ok: bool8 = node.arity < 1u8 || child_seen_earlier(node.c0, seen_mask);
+            let c1_ok: bool8 = node.arity < 2u8 || child_seen_earlier(node.c1, seen_mask);
+            let c2_ok: bool8 = node.arity < 3u8 || child_seen_earlier(node.c2, seen_mask);
             match arity_ok && c0_ok && c1_ok && c2_ok {
                 false -> false,
                 true -> span_nodes_valid_loop(nodes, cursor + 1u64, end_index, seen_mask)
@@ -164,7 +164,7 @@ machine count_combinations_loop(
                     let span: |dp|::EClassSpan = classes[class_id];
                     let start_index: u64 = span.nodes_start as u64;
                     let choice_count: u64 = span.nodes_len as u64;
-                    let valid_span: bool = choice_count >= 1u64 && choice_count <= DAG_ORACLE_MAX_COMBINATIONS && start_index <= nodes.length
+                    let valid_span: bool8 = choice_count >= 1u64 && choice_count <= DAG_ORACLE_MAX_COMBINATIONS && start_index <= nodes.length
                         && choice_count <= nodes.length - start_index;
                     match valid_span {
                         false -> failed,
@@ -264,7 +264,7 @@ machine eval_combination_reverse_loop(
             let next_remaining: u64 = remaining_count - 1u64;
             let class_raw: u32 = topological_order[next_remaining];
             let class_id: u64 = class_raw as u64;
-            let is_needed: bool = (needed_mask & class_bit_u64(class_raw)) != 0u64;
+            let is_needed: bool8 = (needed_mask & class_bit_u64(class_raw)) != 0u64;
             match !is_needed || class_id >= DAG_ORACLE_MAX_CLASSES {
                 true -> eval_combination_reverse_loop(topological_order, nodes, model, workspace, next_remaining, needed_mask, accumulated_latency),
                 false -> {
@@ -576,14 +576,14 @@ public machine synthesize_calibrated_cost_table(
 
 machine measurement_is_valid(
     measurement: QuantizedOpMeasurement
-) -> bool {
+) -> bool8 {
     measurement.min_ps_per_op > 0u64 && measurement.quantized.latency >= 1u32 && measurement.quantized.recip_throughput_q4 >= 1u16
 }
 
 // Mirrors cost_calibrator.rs::cost_calibrator_produces_valid_non_zero_table.
 public machine validate_calibrated_report(
     report: CalibratedCostReport
-) -> bool {
+) -> bool8 {
     report.estimated_mhz > 0u64 && report.spill_roundtrip_q4 >= 4u64 && report.calibrated_table.gpr_spill_penalty_per_reg >= CALIBRATOR_MIN_SPILL_PENALTY
         && report.calibrated_table.gpr_spill_penalty_per_reg <= CALIBRATOR_MAX_SPILL_PENALTY && report.calibrated_table.vec_spill_penalty_per_reg == report.calibrated_table.gpr_spill_penalty_per_reg + 1u32
         && measurement_is_valid(report.alu) && measurement_is_valid(report.shift_bitwise) && measurement_is_valid(report.mul) && measurement_is_valid(report.madd)
@@ -600,7 +600,7 @@ public const TRIAL_CHAIN_LIMIT: u64 = 8u64;
 public const TRIAL_CHAIN_MAX_ENTRIES: u64 = 16u64;
 
 public data TrialCopyEdge [copy] {
-    is_copy_i64: bool;
+    is_copy_i64: bool8;
     operand_count: u8;
     source_vreg: u32;
     destination_vreg: u32;
@@ -620,7 +620,7 @@ public data TrialChainSet [copy] {
 
 machine edge_is_copy(
     row: TrialCopyEdge
-) -> bool {
+) -> bool8 {
     row.is_copy_i64 && row.operand_count == 2u8
 }
 
@@ -629,7 +629,7 @@ machine slice_has_copy_edge_loop(
     source_vreg: u32,
     destination_vreg: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= rows.length
     terminates by rows.length - idx {
     transition idx < rows.length {
@@ -650,14 +650,14 @@ machine find_chained_second_copy_loop(
     source_vreg: u32,
     first_vreg: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= input.length
     terminates by input.length - idx {
     transition idx < input.length {
         false -> false,
         true -> {
             let row: TrialCopyEdge = input[idx];
-            let chained: bool = edge_is_copy(row) && row.source_vreg == source_vreg && row.destination_vreg != first_vreg && slice_has_copy_edge_loop(
+            let chained: bool8 = edge_is_copy(row) && row.source_vreg == source_vreg && row.destination_vreg != first_vreg && slice_has_copy_edge_loop(
                 output,
                 first_vreg,
                 row.destination_vreg,
@@ -675,14 +675,14 @@ machine match_chain_outer_loop(
     input: @[TrialCopyEdge],
     output: @[TrialCopyEdge],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= input.length
     terminates by input.length - idx {
     transition idx < input.length {
         false -> false,
         true -> {
             let row: TrialCopyEdge = input[idx];
-            let hit: bool = edge_is_copy(row) && slice_has_copy_edge_loop(output, row.source_vreg, row.destination_vreg, 0u64) && find_chained_second_copy_loop(
+            let hit: bool8 = edge_is_copy(row) && slice_has_copy_edge_loop(output, row.source_vreg, row.destination_vreg, 0u64) && find_chained_second_copy_loop(
                 input,
                 output,
                 row.source_vreg,
@@ -701,7 +701,7 @@ machine match_chain_outer_loop(
 public machine trial_chain_matches(
     input: @[TrialCopyEdge],
     output: @[TrialCopyEdge]
-) -> bool {
+) -> bool8 {
     match input.length >= 2u64 && input.length <= 4u64 && input.length == output.length {
         false -> false,
         true -> match_chain_outer_loop(input, output, 0u64)
@@ -711,14 +711,14 @@ public machine trial_chain_matches(
 machine chain_region_eq(
     a: TrialChainRegion,
     b: TrialChainRegion
-) -> bool {
+) -> bool8 {
     a.machine_id == b.machine_id && a.block_id == b.block_id && a.start == b.start && a.key_digest == b.key_digest
 }
 
 machine chain_region_less(
     a: TrialChainRegion,
     b: TrialChainRegion
-) -> bool {
+) -> bool8 {
     match a.machine_id != b.machine_id {
         true -> a.machine_id < b.machine_id,
         false ->
@@ -744,7 +744,7 @@ machine merge_sorted_unique_loop(
     src_len: u64,
     src_idx: u64,
     cand: TrialChainRegion,
-    inserted: bool,
+    inserted: bool8,
     dst: @mutable [TrialChainRegion],
     dst_len: u64
 ) -> u64
@@ -816,7 +816,7 @@ machine prune_chains_loop(
     merged: @[TrialChainRegion],
     merged_len: u64,
     idx: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_machine: u64,
     machines: u64,
     regions: u64,
@@ -832,7 +832,7 @@ machine prune_chains_loop(
         false -> written,
         true -> {
             let row: TrialChainRegion = merged[idx];
-            let new_machine: bool = !has_prev || prev_machine != row.machine_id;
+            let new_machine: bool8 = !has_prev || prev_machine != row.machine_id;
             let next_machines: u64 = match new_machine {
                 true ->
                     match machines < 17u64 {
@@ -849,7 +849,7 @@ machine prune_chains_loop(
                         false -> regions
                     }
             };
-            let keep: bool = next_machines <= TRIAL_CHAIN_LIMIT && next_regions <= 2u64;
+            let keep: bool8 = next_machines <= TRIAL_CHAIN_LIMIT && next_regions <= 2u64;
             match keep {
                 false -> prune_chains_loop(merged, merged_len, idx + 1u64, true, row.machine_id, next_machines, next_regions, out, written),
                 true -> {
@@ -887,7 +887,7 @@ machine collect_primary_keys_loop(
     entries: @[TrialChainRegion],
     len: u64,
     idx: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_machine: u64,
     out: @mutable [TrialChainRegion],
     cap: u64,
@@ -936,7 +936,7 @@ machine append_second_choices_loop(
     entries: @[TrialChainRegion],
     len: u64,
     idx: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_machine: u64,
     seen_for_machine: u64,
     out: @mutable [TrialChainRegion],
@@ -951,7 +951,7 @@ machine append_second_choices_loop(
         false -> written,
         true -> {
             let row: TrialChainRegion = entries[idx];
-            let same_machine: bool = has_prev && prev_machine == row.machine_id;
+            let same_machine: bool8 = has_prev && prev_machine == row.machine_id;
             let next_seen: u64 = match same_machine {
                 true ->
                     match seen_for_machine < 16u64 {

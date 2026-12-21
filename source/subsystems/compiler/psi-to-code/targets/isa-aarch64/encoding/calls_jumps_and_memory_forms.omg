@@ -105,7 +105,7 @@ public machine encode_selected_jump_form(
 // ---------------------------------------------------------------------------
 
 public machine encode_direct_call_template(
-    is_tail: bool,
+    is_tail: bool8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
@@ -315,7 +315,7 @@ public machine encode_frame_memory_form(
 }
 
 machine word_q128_pair(
-    is_load: bool,
+    is_load: bool8,
     vec0: u8,
     vec1: u8,
     rn: u8,
@@ -331,7 +331,7 @@ machine word_q128_pair(
 }
 
 public machine encode_packed_q128_frame_pair(
-    is_load: bool,
+    is_load: bool8,
     vec0: u8,
     vec1: u8,
     scratch: u8,
@@ -381,8 +381,8 @@ machine indexed_size_bits(
 }
 
 public machine encode_indexed_memory_form(
-    is_store: bool,
-    sign_extend: bool,
+    is_store: bool8,
+    sign_extend: bool8,
     byte_size: u8,
     scale: u8,
     base: u8,
@@ -391,9 +391,9 @@ public machine encode_indexed_memory_form(
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    let size_ok: bool = byte_size == 1u8 || byte_size == 2u8 || byte_size == 4u8 || byte_size == 8u8;
-    let scale_ok: bool = scale == 1u8 || scale == byte_size;
-    let extension_ok: bool = !sign_extend || (!is_store && byte_size < 8u8);
+    let size_ok: bool8 = byte_size == 1u8 || byte_size == 2u8 || byte_size == 4u8 || byte_size == 8u8;
+    let scale_ok: bool8 = scale == 1u8 || scale == byte_size;
+    let extension_ok: bool8 = !sign_extend || (!is_store && byte_size < 8u8);
     transition extension_ok && size_ok && scale_ok && base <= 30u8 && idx <= 30u8 && val_or_dst <= 30u8 {
         true -> {
             let operation_bits: u32 = match sign_extend {
@@ -416,7 +416,7 @@ public machine encode_indexed_memory_form(
 }
 
 machine append_packed_scalar_loop(
-    is_load: bool,
+    is_load: bool8,
     w: u32,
     byte_idx: u32,
     base: u8,
@@ -495,7 +495,7 @@ machine append_packed_scalar_loop(
 }
 
 public machine encode_packed_scalar_memory_form(
-    is_load: bool,
+    is_load: bool8,
     byte_width: u8,
     base: u8,
     val: u8,
@@ -504,7 +504,7 @@ public machine encode_packed_scalar_memory_form(
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    let w_ok: bool = byte_width == 3u8 || byte_width == 5u8 || byte_width == 6u8 || byte_width == 7u8;
+    let w_ok: bool8 = byte_width == 3u8 || byte_width == 5u8 || byte_width == 6u8 || byte_width == 7u8;
     transition w_ok && base <= 30u8 && val <= 30u8 && scratch <= 30u8 && scratch != base && scratch != val && (!is_load || base != val) {
         true -> {
             let w32: u32 = byte_width as u32;
@@ -529,7 +529,7 @@ public machine encode_packed_scalar_memory_form(
 }
 
 machine pointer_scalar_op(
-    is_store: bool,
+    is_store: bool8,
     byte_size: u8
 ) -> u32 {
     transition {
@@ -545,7 +545,7 @@ machine pointer_scalar_op(
 }
 
 public machine encode_pointer_scalar_memory_form(
-    is_store: bool,
+    is_store: bool8,
     byte_size: u8,
     base: u8,
     val_or_dst: u8,
@@ -553,7 +553,7 @@ public machine encode_pointer_scalar_memory_form(
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    let size_ok: bool = byte_size == 1u8 || byte_size == 2u8 || byte_size == 4u8 || byte_size == 8u8;
+    let size_ok: bool8 = byte_size == 1u8 || byte_size == 2u8 || byte_size == 4u8 || byte_size == 8u8;
     transition size_ok && base <= 30u8 && val_or_dst <= 30u8 {
         true -> {
             let scale: u32 = byte_size as u32;

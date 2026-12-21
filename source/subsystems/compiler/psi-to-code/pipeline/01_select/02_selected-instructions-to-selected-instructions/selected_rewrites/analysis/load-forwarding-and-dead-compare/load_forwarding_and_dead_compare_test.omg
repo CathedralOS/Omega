@@ -17,7 +17,7 @@ public machine run_load_forwarding_and_dead_compare_test<const Test: LoadForward
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -262,7 +262,7 @@ public machine test_deferred_index_head_cycle_detection()
     let deferred_pred_offsets: [u64; 4] = [0u64, 2u64, 3u64, 4u64];
     let deferred_pred_blocks: [u64; 4] = [0u64, 2u64, 1u64, 0u64];
     mutable deferred_index: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable seen: [bool; 4] = [false, false, false, false];
+    mutable seen: [bool8; 4] = [false, false, false, false];
     mutable stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     // B1 <-> B2 forms a deferred cycle returning to B1.
@@ -372,7 +372,7 @@ public machine test_audit_dead_unit_above_16_dirty_scratch_and_fail_closed()
     // B19 kills the unit -> audit succeeds over dirty 20-element scratch slices.
     mutable blocks: [|dc|::UnitAuditBlock; 20];
     mutable insts: [|dc|::UnitAuditInst; 20];
-    mutable visited: [bool; 20];
+    mutable visited: [bool8; 20];
     mutable queue: [u64; 20];
     init_chain(@mutable blocks[..], @mutable insts[..], @mutable visited[..], @mutable queue[..], 0u64);
     insts[19u64] = |dc|::UnitAuditInst { uses_unit: false, kills_unit: true };
@@ -402,7 +402,7 @@ public machine test_audit_dead_unit_above_16_dirty_scratch_and_fail_closed()
 
     // Undersized scratch slices (19 < 20) fail closed (false) even when B19 kills.
     insts[19u64] = |dc|::UnitAuditInst { uses_unit: false, kills_unit: true };
-    mutable short_visited: [bool; 19];
+    mutable short_visited: [bool8; 19];
     mutable short_queue: [u64; 19];
     require_true(!|entry|::load_forwarding_audit_dead_unit_with_scratch(
         @blocks[..],
@@ -428,7 +428,7 @@ public machine test_audit_dead_unit_above_16_dirty_scratch_and_fail_closed()
     machine init_chain(
         blocks: @mutable [|dc|::UnitAuditBlock],
         insts: @mutable [|dc|::UnitAuditInst],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         queue: @mutable [u64],
         i: u64
     )
@@ -1325,13 +1325,13 @@ public machine test_unbounded_load_forwarding_admission_slices()
     let no_cc: [|fi|::ConstantCarrier; 0] = [];
 
     // Pre-dirtied caller-owned scratch slices sized for 48 blocks / 64 edges.
-    mutable visited: [bool; 48];
-    mutable resolved_has: [bool; 48];
+    mutable visited: [bool8; 48];
+    mutable resolved_has: [bool8; 48];
     mutable resolved_val: [u32; 48];
-    mutable merged_has: [bool; 48];
+    mutable merged_has: [bool8; 48];
     mutable merged_val: [u32; 48];
-    mutable open_arr: [bool; 48];
-    mutable conflicted: [bool; 48];
+    mutable open_arr: [bool8; 48];
+    mutable conflicted: [bool8; 48];
     mutable walked: [u64; 48];
     mutable deferred: [u64; 48];
     mutable between: [|lfa|::BetweenRange; 64];
@@ -1341,7 +1341,7 @@ public machine test_unbounded_load_forwarding_admission_slices()
     mutable def_pred_offsets: [u64; 49];
     mutable def_pred_blocks: [u64; 96];
     mutable def_idx_scratch: [u64; 48];
-    mutable seen_scratch: [bool; 48];
+    mutable seen_scratch: [bool8; 48];
     mutable stack_scratch: [u64; 64];
     dirty_scratch(
         @mutable visited[..],
@@ -1687,13 +1687,13 @@ public machine test_unbounded_load_forwarding_admission_slices()
     }
 
     machine dirty_scratch(
-        visited: @mutable [bool],
-        resolved_has: @mutable [bool],
+        visited: @mutable [bool8],
+        resolved_has: @mutable [bool8],
         resolved_val: @mutable [u32],
-        merged_has: @mutable [bool],
+        merged_has: @mutable [bool8],
         merged_val: @mutable [u32],
-        open_arr: @mutable [bool],
-        conflicted: @mutable [bool],
+        open_arr: @mutable [bool8],
+        conflicted: @mutable [bool8],
         i: u64
     )
         requires i <= visited.length

@@ -27,7 +27,7 @@ public machine cp_validate_descriptor_input_guard(
 
 public machine cp_verify_structural_result_layout(
     check: |cp_fcr|::StructuralResultLayoutCheck
-) -> bool {
+) -> bool8 {
     |cp_fcr|::verify_structural_result_layout(check)
 }
 
@@ -48,7 +48,7 @@ public machine cp_indirect_pointer_supports_copy(
     ptr_kind: u8,
     stack_byte_offset: u32,
     alignment: u16
-) -> bool {
+) -> bool8 {
     |cp_icp|::indirect_pointer_supports_copy(ptr_kind, stack_byte_offset, alignment)
 }
 

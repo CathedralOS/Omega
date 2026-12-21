@@ -450,7 +450,7 @@ public data EncodedImportOperandSpec [copy] {
 
 public data PltOperandFixupResult [copy] {
     status: u8;
-    skip_operand: bool;
+    skip_operand: bool8;
     placed_offset: u64;
     fixup_kind: u8;
     target_kind: u8;
@@ -482,7 +482,7 @@ public machine check_call_sites_non_overlapping(
     machine scan_sites(
         sorted_sites: @[DirectCallSiteSpan],
         site_index: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_end: u64
     ) -> u8
         requires site_index <= sorted_sites.length
@@ -520,7 +520,7 @@ public machine check_general_relocations_non_overlapping(
     machine scan_slots(
         sorted_offsets: @[u64],
         slot_index: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_end: u64
     ) -> u8
         requires slot_index <= sorted_offsets.length
@@ -571,7 +571,7 @@ public machine patch_binding_ordinal_bytes(
         operands: @[EncodedImportOperandSpec],
         logical_ordinal: u32,
         operand_index: u64,
-        found_ordinal: bool,
+        found_ordinal: bool8,
         found_offset: u64
     ) -> u8
         requires operand_index <= operands.length
@@ -626,7 +626,7 @@ public machine patch_binding_ordinal_bytes(
 public machine classify_plt_operand_fixup(
     operand: EncodedImportOperandSpec,
     base_offset: u64,
-    is_entry_stub: bool,
+    is_entry_stub: bool8,
     logical_ordinal: u32
 ) -> PltOperandFixupResult
     reaches none {

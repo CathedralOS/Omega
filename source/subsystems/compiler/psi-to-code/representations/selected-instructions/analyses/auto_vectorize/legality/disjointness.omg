@@ -41,9 +41,9 @@ public const ENTRY_INST_ADDRESS_OFFSET: u8 = 1u8;
 public data StructuralParamContract {
     place_id: u32;
     access: u8;
-    has_type_decl: bool;
+    has_type_decl: bool8;
     type_shape: u8;
-    has_view_access: bool;
+    has_view_access: bool8;
     view_access: u8;
 }
 
@@ -57,7 +57,7 @@ public data EntryBlockInstSpec {
     kind: u8;
     byte_offset: u32;
     src_vreg: u32;
-    has_def: bool;
+    has_def: bool8;
     def_vreg: u32;
 }
 
@@ -67,24 +67,24 @@ public data IndexedFieldAccessSpec {
     byte_count: u32;
     index_vreg: u32;
     stride: u32;
-    has_extent: bool;
+    has_extent: bool8;
     extent: u64;
 }
 
 public data FieldRootResult {
-    found: bool;
+    found: bool8;
     root_vreg: u32;
 }
 
 machine is_mutable_or_write_only(
     access: u8
-) -> bool {
+) -> bool8 {
     access == STRUCTURAL_ACCESS_MUTABLE_BORROW || access == STRUCTURAL_ACCESS_WRITE_ONLY_BORROW
 }
 
 public machine parameter_is_exclusive(
     param: @StructuralParamContract
-) -> bool {
+) -> bool8 {
     match is_mutable_or_write_only(param.access) || param.access == STRUCTURAL_ACCESS_OWNED {
         true -> true,
         false ->
@@ -96,7 +96,7 @@ public machine parameter_is_exclusive(
 machine has_exclusive_param_loop(
     params: @[StructuralParamContract],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= params.length
     terminates by params.length - idx {
     transition idx < params.length {
@@ -111,7 +111,7 @@ machine has_exclusive_param_loop(
 
 public machine has_exclusive_structural_parameter(
     params: @[StructuralParamContract]
-) -> bool {
+) -> bool8 {
     has_exclusive_param_loop(params, 0u64)
 }
 
@@ -119,7 +119,7 @@ machine slice_contains_u32_loop(
     items: @[u32],
     target: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     transition idx < items.length {
@@ -136,7 +136,7 @@ machine params_have_exclusive_place_loop(
     params: @[StructuralParamContract],
     place_id: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= params.length
     terminates by params.length - idx {
     transition idx < params.length {
@@ -153,7 +153,7 @@ machine params_contain_place_loop(
     params: @[StructuralParamContract],
     place_id: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= params.length
     terminates by params.length - idx {
     transition idx < params.length {
@@ -171,13 +171,13 @@ machine all_src_places_declared_loop(
     local_places: @[u32],
     src_places: @[u32],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= src_places.length
     terminates by src_places.length - idx {
     transition idx < src_places.length {
         true -> {
             let p: u32 = src_places[idx];
-            let known: bool = params_contain_place_loop(params, p, 0u64) || slice_contains_u32_loop(local_places, p, 0u64);
+            let known: bool8 = params_contain_place_loop(params, p, 0u64) || slice_contains_u32_loop(local_places, p, 0u64);
             match known {
                 true -> all_src_places_declared_loop(params, local_places, src_places, idx + 1u64),
                 false -> false
@@ -188,12 +188,12 @@ machine all_src_places_declared_loop(
 }
 
 public machine proves_stage03_disjointness(
-    has_structural: bool,
+    has_structural: bool8,
     params: @[StructuralParamContract],
     local_places: @[u32],
     dst_place: u32,
     src_places: @[u32]
-) -> bool {
+) -> bool8 {
     match !has_structural || src_places.length == 0u64 {
         true -> false,
         false ->
@@ -213,7 +213,7 @@ public machine unit_stride_load_bytes(
     byte_offset: u32,
     byte_size: u8,
     scale: u8,
-    promoted: bool
+    promoted: bool8
 ) -> u8 {
     match kind == MEM_KIND_LOAD8_INDEXED {
         true -> 1u8,
@@ -247,8 +247,9 @@ public machine unit_stride_load_bytes(
                                                 false ->
                                                     match kind == MEM_KIND_LOAD_INDEXED {
                                                         true -> {
-                                                            let offset_ok: bool = byte_offset == 0u32 || (promoted && byte_offset > 0u32);
-                                                            let width_ok: bool = byte_size == scale && (byte_size == 1u8 || byte_size == 2u8 || byte_size == 4u8);
+                                                            let offset_ok: bool8 = byte_offset == 0u32 || (promoted && byte_offset > 0u32);
+                                                            let width_ok: bool8 = byte_size == scale && (byte_size == 1u8 || byte_size == 2u8
+                                                                || byte_size == 4u8);
                                                             match offset_ok && width_ok {
                                                                 true -> byte_size,
                                                                 false -> 0u8
@@ -269,13 +270,13 @@ public machine is_narrow_store(
     byte_offset: u32,
     byte_size: u8,
     scale: u8
-) -> bool {
+) -> bool8 {
     kind == MEM_KIND_STORE_INDEXED && byte_offset == 0u32 && byte_size == scale && (byte_size == 1u8 || byte_size == 2u8)
 }
 
 public machine signed_lane_width(
     ext_kind: u8,
-    is_signed: bool,
+    is_signed: bool8,
     bits: u8
 ) -> u8 {
     match ext_kind == EXT_KIND_SIGN_EXTEND_I8 {
@@ -296,7 +297,7 @@ machine find_last_def_loop(
     insts: @[EntryBlockInstSpec],
     ptr_vreg: u32,
     idx: u64,
-    found: bool,
+    found: bool8,
     best_idx: u64
 ) -> u64
     requires idx <= insts.length
@@ -304,7 +305,7 @@ machine find_last_def_loop(
     terminates by insts.length - idx {
     transition idx < insts.length {
         true -> {
-            let matches_def: bool = insts[idx].has_def && insts[idx].def_vreg == ptr_vreg;
+            let matches_def: bool8 = insts[idx].has_def && insts[idx].def_vreg == ptr_vreg;
             match matches_def {
                 true -> find_last_def_loop(insts, ptr_vreg, idx + 1u64, true, idx),
                 false -> find_last_def_loop(insts, ptr_vreg, idx + 1u64, found, best_idx)
@@ -323,12 +324,12 @@ machine any_def_after_loop(
     idx: u64,
     root_vreg: u32,
     ptr_vreg: u32
-) -> bool
+) -> bool8
     requires idx <= insts.length
     terminates by insts.length - idx {
     transition idx < insts.length {
         true -> {
-            let clobbers: bool = insts[idx].has_def && (insts[idx].def_vreg == root_vreg || insts[idx].def_vreg == ptr_vreg);
+            let clobbers: bool8 = insts[idx].has_def && (insts[idx].def_vreg == root_vreg || insts[idx].def_vreg == ptr_vreg);
             match clobbers {
                 true -> true,
                 false -> any_def_after_loop(insts, idx + 1u64, root_vreg, ptr_vreg)
@@ -354,7 +355,7 @@ public machine find_field_root(
                             let addr_kind: u8 = entry_insts[def_idx].kind;
                             let addr_off: u32 = entry_insts[def_idx].byte_offset;
                             let root_vreg: u32 = entry_insts[def_idx].src_vreg;
-                            let ok_def: bool = addr_kind == ENTRY_INST_ADDRESS_OFFSET && addr_off == byte_offset && root_vreg != base.vreg;
+                            let ok_def: bool8 = addr_kind == ENTRY_INST_ADDRESS_OFFSET && addr_off == byte_offset && root_vreg != base.vreg;
                             match ok_def {
                                 true ->
                                     match any_def_after_loop(entry_insts, def_idx + 1u64, root_vreg, base.vreg) {
@@ -388,17 +389,17 @@ machine min_u64(
 
 public machine disjoint_array_fields(
     entry_insts: @[EntryBlockInstSpec],
-    has_const_limit: bool,
+    has_const_limit: bool8,
     const_end: u64,
     width: u8,
     read_acc: @IndexedFieldAccessSpec,
     read_base: @BasePointerSpec,
     write_acc: @IndexedFieldAccessSpec,
     write_base: @BasePointerSpec
-) -> bool {
+) -> bool8 {
     let width32: u32 = width as u32;
     let width64: u64 = width as u64;
-    let basic_ok: bool = has_const_limit && read_acc.has_extent && write_acc.has_extent && read_acc.place_id == write_acc.place_id && read_acc.index_vreg == write_acc.index_vreg
+    let basic_ok: bool8 = has_const_limit && read_acc.has_extent && write_acc.has_extent && read_acc.place_id == write_acc.place_id && read_acc.index_vreg == write_acc.index_vreg
         && read_acc.stride == width32 && write_acc.stride == width32 && read_acc.byte_count == width32 && write_acc.byte_count == width32 && const_end <= min_u64(
         read_acc.extent,
         write_acc.extent

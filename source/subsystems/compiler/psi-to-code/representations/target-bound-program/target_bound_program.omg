@@ -26,14 +26,14 @@ public machine execution_reach_contains_entry(
     boundaries: @[u64],
     machine_id: u64,
     boundary_id: u64
-) -> bool {
+) -> bool8 {
     |er|::contains_id(machines, reach.machine_count, machine_id) && |er|::contains_id(boundaries, reach.boundary_count, boundary_id)
 }
 
 public machine scope_permits_extended_args(
     scope: @|nes|::NativeExecutionScope,
     machine_id: u64
-) -> bool {
+) -> bool8 {
     |nes|::permits_extended_arguments(scope, machine_id)
 }
 
@@ -57,7 +57,7 @@ public machine tbp_validate_comparison_scope(
     mod_len: u64,
     scope_machines: @[u64],
     scope_len: u64
-) -> bool
+) -> bool8
     requires mod_len <= module_machines.length && scope_len <= scope_machines.length {
     |prop_entry|::prop_validate_comparison_scope(module_machines, mod_len, scope_machines, scope_len)
 }
@@ -70,7 +70,7 @@ public machine tbp_empty_scope_source(
 public machine tbp_builtin_belongs_to(
     builtin: |blt|::SelectedCompilerBuiltin,
     selection_digest: u64
-) -> bool {
+) -> bool8 {
     |blt|::builtin_belongs_to(builtin, selection_digest)
 }
 
@@ -91,7 +91,7 @@ public machine tbp_empty_validated_settlement(
 public machine tbp_compute_owner_homes(
     workers: @[|ep|::PreparedWorkerRecord],
     boundaries: @[|ep|::ReachedBoundaryActivation],
-    has_parent: bool,
+    has_parent: bool8,
     out_homes: @mutable [u32],
     initial_homes_len: u64,
     out_step_boundaries: @mutable [u32]
@@ -110,6 +110,6 @@ public machine tbp_require_adapter_selection(
 public machine tbp_transports_borrow_without_inline_storage(
     shape_kind: u8,
     access: u8
-) -> bool {
+) -> bool8 {
     |sd|::transports_borrow_without_inline_storage(shape_kind, access)
 }

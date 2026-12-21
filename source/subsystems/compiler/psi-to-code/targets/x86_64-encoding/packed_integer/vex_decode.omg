@@ -232,7 +232,7 @@ machine encoded_prefix_matches(
     expected: @[u8],
     length: u64,
     byte_index: u64
-) -> bool
+) -> bool8
     requires length <= bytes.length && length <= expected.length && byte_index <= length
     terminates by length - byte_index {
     transition byte_index < length {
@@ -327,7 +327,7 @@ public machine decode_vex(
                         transition lead == 197u8 {
                             true -> {
                                 let b1: u8 = bytes[1u64];
-                                let is_256: bool = (b1 & 4u8) != 0u8;
+                                let is_256: bool8 = (b1 & 4u8) != 0u8;
                                 let r_hi: u8 = match (b1 & 128u8) == 0u8 {
                                     true -> 8u8,
                                     _ -> 0u8
@@ -350,11 +350,11 @@ public machine decode_vex(
                                             true -> 8u8,
                                             _ -> 0u8
                                         };
-                                        let w: bool = (b2 >> 7u8) != 0u8;
-                                        let is_256: bool = (b2 & 4u8) != 0u8;
+                                        let w: bool8 = (b2 >> 7u8) != 0u8;
+                                        let is_256: bool8 = (b2 & 4u8) != 0u8;
                                         let vvvv: u8 = (~(b2 >> 3u8)) & 15u8;
                                         let pp: u8 = b2 & 3u8;
-                                        let non_canonical: bool = (b1 & 64u8) == 0u8 || (map == 1u8 && !w && b_hi == 0u8);
+                                        let non_canonical: bool8 = (b1 & 64u8) == 0u8 || (map == 1u8 && !w && b_hi == 0u8);
                                         transition non_canonical {
                                             true -> |pt|::decoded_fail(),
                                             _ -> decode_after_vex(bytes, map, r_hi, b_hi, w, is_256, vvvv, pp, 3u64)
@@ -375,8 +375,8 @@ public machine decode_vex(
         map: u8,
         r_hi: u8,
         b_hi: u8,
-        w: bool,
-        is_256: bool,
+        w: bool8,
+        is_256: bool8,
         vvvv: u8,
         pp: u8,
         off: u64
@@ -403,7 +403,7 @@ public machine decode_vex(
         bytes: @[u8],
         map: u8,
         pp: u8,
-        w: bool,
+        w: bool8,
         opcode: u8,
         reg: u8,
         vvvv: u8,
@@ -581,7 +581,7 @@ public machine decode_vex(
         bytes: @[u8],
         map: u8,
         pp: u8,
-        w: bool,
+        w: bool8,
         opcode: u8,
         reg: u8,
         vvvv: u8,
@@ -668,7 +668,7 @@ public machine decode_vex(
         bytes: @[u8],
         map: u8,
         pp: u8,
-        w: bool,
+        w: bool8,
         opcode: u8,
         reg: u8,
         vvvv: u8,
@@ -690,7 +690,7 @@ public machine decode_vex(
     machine decode_reg_128_map1(
         bytes: @[u8],
         pp: u8,
-        w: bool,
+        w: bool8,
         opcode: u8,
         reg: u8,
         vvvv: u8,
@@ -1022,7 +1022,7 @@ public machine decode_vex(
 
     machine decode_reg_128_map2(
         pp: u8,
-        w: bool,
+        w: bool8,
         opcode: u8,
         reg: u8,
         vvvv: u8,
@@ -1081,7 +1081,7 @@ public machine decode_vex(
     machine decode_reg_128_map3(
         bytes: @[u8],
         pp: u8,
-        w: bool,
+        w: bool8,
         opcode: u8,
         reg: u8,
         vvvv: u8,
@@ -1159,10 +1159,10 @@ public machine decode_vex(
 
     machine decode_vex_mem(
         bytes: @[u8],
-        is_256: bool,
+        is_256: bool8,
         map: u8,
         pp: u8,
-        w: bool,
+        w: bool8,
         opcode: u8,
         mode: u8,
         reg: u8,
@@ -1190,7 +1190,7 @@ public machine decode_vex(
 
     machine decode_vex_mem_disp(
         bytes: @[u8],
-        is_256: bool,
+        is_256: bool8,
         map: u8,
         pp: u8,
         opcode: u8,
@@ -1236,7 +1236,7 @@ public machine decode_vex(
     }
 
     machine finish_vex_mem(
-        is_256: bool,
+        is_256: bool8,
         map: u8,
         pp: u8,
         opcode: u8,

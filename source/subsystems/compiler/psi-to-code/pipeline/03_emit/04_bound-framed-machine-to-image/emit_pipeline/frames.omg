@@ -38,7 +38,7 @@ machine count_callee_saved_regs(
         transition reg_index >= reg_limit {
             true -> accumulated,
             false -> {
-                let is_sp: bool = arch == |bound_ir|::BOUND_ARCH_X86_64 && reg_index == 4u64;
+                let is_sp: bool8 = arch == |bound_ir|::BOUND_ARCH_X86_64 && reg_index == 4u64;
                 let bit: u32 = 1u32 << (reg_index as u32);
                 let next_count: u64 = match !is_sp && (mask & bit) != 0u32 {
                     true -> accumulated + 1u64,
@@ -54,11 +54,11 @@ machine emit_callee_saved_slots(
     text_store: @mutable [u8],
     target_arch: u8,
     callee_saved_mask: u32,
-    is_restore: bool,
+    is_restore: bool8,
     slot_cursor: u16,
     reg_index: u64,
     reg_limit: u64,
-    include_lr: bool,
+    include_lr: bool8,
     text_len: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64
@@ -69,11 +69,11 @@ machine emit_callee_saved_slots(
         text_store: @mutable [u8],
         arch: u8,
         mask: u32,
-        restore: bool,
+        restore: bool8,
         cur_slot: u16,
         cur_reg: u64,
         limit: u64,
-        has_pending: bool,
+        has_pending: bool8,
         pending_reg: u8,
         cur_len: u64,
         ws: @mutable |pipeline|::EmitScratch
@@ -95,7 +95,7 @@ machine emit_callee_saved_slots(
                     false -> cur_len
                 },
             false -> {
-                let is_sp: bool = arch == |bound_ir|::BOUND_ARCH_X86_64 && cur_reg == 4u64;
+                let is_sp: bool8 = arch == |bound_ir|::BOUND_ARCH_X86_64 && cur_reg == 4u64;
                 let bit: u32 = 1u32 << (cur_reg as u32);
                 match !is_sp && (mask & bit) != 0u32 {
                     false -> emit_callee_saved_loop(text_store, arch, mask, restore, cur_slot, cur_reg + 1u64, limit, has_pending, pending_reg, cur_len, ws),
@@ -193,14 +193,14 @@ machine emit_callee_saved_slots(
 // low payload bits belong to the parameter, including for a spilled home.
 machine arm64_memory(
     text_store: @mutable [u8],
-    is_load: bool,
+    is_load: bool8,
     width: u8,
     off: u32,
     lhs: u8,
     val_reg: u8,
     pos: u64
 ) -> u64 {
-    let valid_mem: bool = match width {
+    let valid_mem: bool8 = match width {
         8u8 -> (off & 7u32) == 0u32 && (off >> 3u32) <= 4095u32,
         4u8 -> (off & 3u32) == 0u32 && (off >> 2u32) <= 4095u32,
         2u8 -> (off & 1u32) == 0u32 && (off >> 1u32) <= 4095u32,
@@ -246,7 +246,7 @@ machine arm64_stack_parameter(
     pos: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64 {
-    let spilled: bool = param.destination == |bound_ir|::PHYS_REG_NONE;
+    let spilled: bool8 = param.destination == |bound_ir|::PHYS_REG_NONE;
     let reg: u8 = match spilled {
         true -> 14,
         false -> param.destination
@@ -450,7 +450,7 @@ machine emit_x86_pop_callee_saved(
 
 machine emit_x86_adjust_rsp(
     text_store: @mutable [u8],
-    is_add: bool,
+    is_add: bool8,
     byte_count: u64,
     text_len: u64
 ) -> u64 {
@@ -503,7 +503,7 @@ machine grow_frame(
         granule: u64,
         saved: u64,
         cursor: u64,
-        probe: bool
+        probe: bool8
     ) -> u64
         terminates by remaining {
         let chunk: u64 = match remaining < granule {
@@ -516,7 +516,7 @@ machine grow_frame(
             chunk == 0 -> |text|::INVALID_OFFSET,
             _ -> {
                 let delta: u64 = chunk - saved;
-                let x86: bool = target == |bound_ir|::BOUND_ARCH_X86_64;
+                let x86: bool8 = target == |bound_ir|::BOUND_ARCH_X86_64;
                 let adjusted: u64 = match x86 {
                     true -> emit_x86_adjust_rsp(out, false, delta, cursor),
                     false -> arm64_adjust_sp(out, false, delta as u16, cursor)
@@ -544,7 +544,7 @@ machine emit_function_prologue(
     frame_bytes: u64,
     probe_interval: u64,
     spill_slot_count: u64,
-    has_calls: bool,
+    has_calls: bool8,
     callee_saved_mask: u32,
     text_len: u64,
     workspace: @mutable |pipeline|::EmitScratch
@@ -555,7 +555,7 @@ machine emit_function_prologue(
             match frame_bytes > |bound_ir|::MAX_FRAME_BYTES || (frame_bytes & 7u64) != 0u64 {
                 true -> |text|::INVALID_OFFSET,
                 false -> {
-                    let include_lr: bool = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && has_calls;
+                    let include_lr: bool8 = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && has_calls;
                     let saved_count: u64 = count_callee_saved_regs(target_arch, callee_saved_mask) + (
                         match include_lr {
                             true -> 1u64,
@@ -563,11 +563,11 @@ machine emit_function_prologue(
                         }
                     );
                     let total_slots: u64 = frame_bytes >> 3u64;
-                    let arm64_single_pre: bool = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && spill_slot_count == 0u64 && saved_count == 1u64
+                    let arm64_single_pre: bool8 = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && spill_slot_count == 0u64 && saved_count == 1u64
                         && frame_bytes <= 240u64;
-                    let arm64_pair_pre: bool = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && spill_slot_count == 0u64 && saved_count >= 2u64
+                    let arm64_pair_pre: bool8 = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && spill_slot_count == 0u64 && saved_count >= 2u64
                         && total_slots >= saved_count && frame_bytes <= 504u64;
-                    let x86_push_pop: bool = target_arch == |bound_ir|::BOUND_ARCH_X86_64 && saved_count > 0u64 && total_slots >= saved_count;
+                    let x86_push_pop: bool8 = target_arch == |bound_ir|::BOUND_ARCH_X86_64 && saved_count > 0u64 && total_slots >= saved_count;
                     match {
                         x86_push_pop -> {
                             let after_push: u64 = emit_x86_push_callee_saved(text_store, callee_saved_mask, 0u64, text_len, workspace);
@@ -674,7 +674,7 @@ machine emit_function_epilogue(
     target_arch: u8,
     frame_bytes: u64,
     spill_slot_count: u64,
-    has_calls: bool,
+    has_calls: bool8,
     callee_saved_mask: u32,
     text_len: u64,
     workspace: @mutable |pipeline|::EmitScratch
@@ -685,7 +685,7 @@ machine emit_function_epilogue(
             match frame_bytes > |bound_ir|::MAX_FRAME_BYTES || (frame_bytes & 7u64) != 0u64 {
                 true -> |text|::INVALID_OFFSET,
                 false -> {
-                    let include_lr: bool = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && has_calls;
+                    let include_lr: bool8 = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && has_calls;
                     let saved_count: u64 = count_callee_saved_regs(target_arch, callee_saved_mask) + (
                         match include_lr {
                             true -> 1u64,
@@ -693,11 +693,11 @@ machine emit_function_epilogue(
                         }
                     );
                     let total_slots: u64 = frame_bytes >> 3u64;
-                    let arm64_single_post: bool = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && spill_slot_count == 0u64 && saved_count == 1u64
+                    let arm64_single_post: bool8 = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && spill_slot_count == 0u64 && saved_count == 1u64
                         && frame_bytes <= 240u64;
-                    let arm64_pair_post: bool = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && spill_slot_count == 0u64 && saved_count >= 2u64
+                    let arm64_pair_post: bool8 = target_arch == |bound_ir|::BOUND_ARCH_AARCH64 && spill_slot_count == 0u64 && saved_count >= 2u64
                         && total_slots >= saved_count && frame_bytes <= 504u64;
-                    let x86_push_pop: bool = target_arch == |bound_ir|::BOUND_ARCH_X86_64 && saved_count > 0u64 && total_slots >= saved_count;
+                    let x86_push_pop: bool8 = target_arch == |bound_ir|::BOUND_ARCH_X86_64 && saved_count > 0u64 && total_slots >= saved_count;
                     match {
                         x86_push_pop -> {
                             // Add back remaining frame bytes (elided when 0), then pop callee-saved regs in reverse order.
@@ -953,7 +953,7 @@ machine arm64_stack_immediate(
 
 machine arm64_adjust_sp(
     text: @mutable [u8],
-    restore: bool,
+    restore: bool8,
     bytes: u16,
     pos: u64
 ) -> u64 {

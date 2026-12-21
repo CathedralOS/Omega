@@ -362,7 +362,7 @@ machine encode_interleave3_prepend(
     transition start_offset <= suffix_bytes && suffix_bytes < 16u8 {
         false -> |sfe|::AppendResult { ok: false, next_len: position },
         true -> {
-            let need_shift: bool = start_offset != suffix_bytes;
+            let need_shift: bool8 = start_offset != suffix_bytes;
             let head_xmm: u8 = match need_shift {
                 true -> scratch_xmm,
                 false -> source_xmm
@@ -501,7 +501,7 @@ public machine encode_deinterleave4_mem_to_regs(
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
     ensures result.next_len <= output.length {
-    let distinct: bool = o0 != o1 && o0 != o2 && o0 != o3 && o1 != o2 && o1 != o3 && o2 != o3;
+    let distinct: bool8 = o0 != o1 && o0 != o2 && o0 != o3 && o1 != o2 && o1 != o3 && o2 != o3;
     transition base_gpr < 16u8 && o0 < 16u8 && o1 < 16u8 && o2 < 16u8 && o3 < 16u8 && distinct {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
@@ -548,7 +548,7 @@ public machine encode_deinterleave4_mem_to_regs(
 
 // Mirrors `Kind::PackedInterleave4U8x16RegsToMem` (12 insns) and `PackedInterleave4U8x8RegsToMem` (6 insns).
 public machine encode_interleave4_regs_to_mem(
-    is_u8x8: bool,
+    is_u8x8: bool8,
     base_gpr: u8,
     r: u8,
     g: u8,

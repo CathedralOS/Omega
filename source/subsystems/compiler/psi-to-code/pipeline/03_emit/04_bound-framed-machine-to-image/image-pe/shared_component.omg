@@ -9,14 +9,14 @@ use sections.omg as sec;
 public const EXPORT_DIRECTORY_HEADER_SIZE: u64 = 40u64;
 
 public data OrdinalAssignResult [copy] {
-    ok: bool;
+    ok: bool8;
     ordinal_base: u16;
     max_ordinal: u16;
     function_slots: u64;
 }
 
 public data ExportDirectoryLayout [copy] {
-    ok: bool;
+    ok: bool8;
     functions_at: u64;
     names_at: u64;
     ordinals_at: u64;
@@ -65,7 +65,7 @@ public machine assign_export_ordinals(
             transition copied.ok {
                 false -> fail_res,
                 _ -> {
-                    let assigned: bool = fill_named(named_order, 0u64, out_ordinals, 1u16, copied.max_explicit);
+                    let assigned: bool8 = fill_named(named_order, 0u64, out_ordinals, 1u16, copied.max_explicit);
                     transition assigned {
                         false -> fail_res,
                         _ -> summarize(out_ordinals, 0u64, 65535u16, 0u16)
@@ -80,7 +80,7 @@ public machine assign_export_ordinals(
         ordinal_index: u64,
         limit: u64,
         needle: u16
-    ) -> bool
+    ) -> bool8
         requires ordinal_index <= limit && limit <= ords.length
         terminates by limit - ordinal_index {
         transition ordinal_index < limit {
@@ -125,7 +125,7 @@ public machine assign_export_ordinals(
         ords: @[u16],
         ordinal_index: u64,
         needle: u16
-    ) -> bool
+    ) -> bool8
         requires ordinal_index <= ords.length
         terminates by ords.length - ordinal_index {
         transition ordinal_index < ords.length {
@@ -161,7 +161,7 @@ public machine assign_export_ordinals(
         ords: @mutable [u16],
         next_ord: u16,
         max_explicit: u16
-    ) -> bool
+    ) -> bool8
         requires order_index <= named_order.length
         terminates by named_order.length - order_index {
         transition order_index < named_order.length {
@@ -255,7 +255,7 @@ public machine assign_export_ordinals(
 }
 
 data CopyExplicitResult [copy] {
-    ok: bool;
+    ok: bool8;
     max_explicit: u16;
 }
 
@@ -440,7 +440,7 @@ machine bytes_has_nul(
     start: u64,
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires start <= data.length && len <= data.length - start && i <= len
     terminates by len - i {
     transition i < len {
@@ -461,7 +461,7 @@ machine slice_bytes_strictly_lt(
     b_off: u64,
     b_len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires a_off <= pool.length && a_len <= pool.length - a_off
     requires b_off <= pool.length && b_len <= pool.length - b_off
     requires i <= a_len && i <= b_len
@@ -507,7 +507,7 @@ machine copy_nul_terminated(
     dst: @mutable [u8],
     dst_off: u64,
     i: u64
-) -> bool
+) -> bool8
     requires src_off <= src.length && len <= src.length - src_off && i <= len
     terminates by len - i {
     transition i < len {
@@ -533,7 +533,7 @@ machine copy_nul_terminated(
 }
 
 data WriteStringsResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_pos: u64;
 }
 
@@ -605,7 +605,7 @@ public machine emit_foreign_export_directory(
                                                                 true -> make_err(EXPORT_DIR_ERR_BUFFER_TOO_SMALL),
                                                                 false -> {
                                                                     let dll_name_at: u64 = str_res.next_pos;
-                                                                    let dll_ok: bool = copy_nul_terminated(
+                                                                    let dll_ok: bool8 = copy_nul_terminated(
                                                                         dll_name,
                                                                         0u64,
                                                                         dll_name.length,
@@ -732,7 +732,7 @@ public machine emit_foreign_export_directory(
             true -> {
                 let spec: SharedExportSpec = exps[idx];
                 out_exp[idx] = spec.explicit_ordinal;
-                let valid_section: bool = spec.section_kind == EXPORT_SECTION_TEXT || spec.section_kind == EXPORT_SECTION_DATA;
+                let valid_section: bool8 = spec.section_kind == EXPORT_SECTION_TEXT || spec.section_kind == EXPORT_SECTION_DATA;
                 match !valid_section {
                     true -> EXPORT_DIR_ERR_INVALID_SECTION,
                     false -> {
@@ -842,7 +842,7 @@ public machine emit_foreign_export_directory(
                                     false -> WriteStringsResult { ok: false, next_pos: pos },
                                     true -> {
                                         out_offsets[idx] = pos;
-                                        let copied: bool = copy_nul_terminated(pool, spec_off, spec_len, buf, pos, 0u64);
+                                        let copied: bool8 = copy_nul_terminated(pool, spec_off, spec_len, buf, pos, 0u64);
                                         match copied {
                                             false -> WriteStringsResult { ok: false, next_pos: pos },
                                             true -> write_named_strings(pool, exps, order, out_offsets, buf, pos + spec_len + 1u64, idx + 1u64)
@@ -1043,8 +1043,8 @@ public data ComponentExportSpec [copy] {
     name_offset: u64;
     name_len: u64;
     slot_commitment: [u8; 32];
-    symbol_valid: bool;
-    symbol_is_text_function: bool;
+    symbol_valid: bool8;
+    symbol_is_text_function: bool8;
     symbol_offset: u64;
     symbol_size: u64;
 }
@@ -1064,7 +1064,7 @@ data ComponentEntriesResult [copy] {
 machine commitment_is_zero(
     digest: @[u8; 32],
     i: u64
-) -> bool
+) -> bool8
     requires i <= 32u64
     terminates by 32u64 - i {
     transition i < 32u64 {
@@ -1081,7 +1081,7 @@ machine commitment_strictly_lt(
     left: @[u8; 32],
     right: @[u8; 32],
     i: u64
-) -> bool
+) -> bool8
     requires i <= 32u64
     terminates by 32u64 - i {
     transition i < 32u64 {
@@ -1105,7 +1105,7 @@ machine commitment_eq(
     left: @[u8; 32],
     right: @[u8; 32],
     i: u64
-) -> bool
+) -> bool8
     requires i <= 32u64
     terminates by 32u64 - i {
     transition i < 32u64 {
@@ -1142,7 +1142,7 @@ public machine emit_component_export_directory(
                     transition item_status != EXPORT_DIR_OK {
                         true -> make_comp_err(item_status),
                         false -> {
-                            let commitments_ok: bool = check_distinct_commitments(exports, scratch_order);
+                            let commitments_ok: bool8 = check_distinct_commitments(exports, scratch_order);
                             transition !commitments_ok {
                                 true -> make_comp_err(EXPORT_DIR_ERR_COMMITMENT),
                                 false -> {
@@ -1175,7 +1175,7 @@ public machine emit_component_export_directory(
                                                                 true -> make_comp_err(entries_res.status),
                                                                 false -> {
                                                                     let dll_name_at: u64 = entries_res.next_pos;
-                                                                    let dll_ok: bool = copy_nul_terminated(
+                                                                    let dll_ok: bool8 = copy_nul_terminated(
                                                                         @COMPONENT_DIRECTORY_NAME[..],
                                                                         0u64,
                                                                         19u64,
@@ -1258,7 +1258,7 @@ public machine emit_component_export_directory(
             false -> EXPORT_DIR_OK,
             true -> {
                 let e: ComponentExportSpec = exps[idx];
-                let name_ok: bool = e.name_len > 0u64 && e.name_offset <= pool.length && e.name_len <= pool.length - e.name_offset && !bytes_has_nul(
+                let name_ok: bool8 = e.name_len > 0u64 && e.name_offset <= pool.length && e.name_len <= pool.length - e.name_offset && !bytes_has_nul(
                     pool,
                     e.name_offset,
                     e.name_len,
@@ -1270,7 +1270,7 @@ public machine emit_component_export_directory(
                         transition commitment_is_zero(@e.slot_commitment, 0u64) {
                             true -> EXPORT_DIR_ERR_COMMITMENT,
                             false -> {
-                                let sym_ok: bool = e.symbol_valid && e.symbol_is_text_function && e.symbol_size > 0u64 && e.symbol_offset <= t_len
+                                let sym_ok: bool8 = e.symbol_valid && e.symbol_is_text_function && e.symbol_size > 0u64 && e.symbol_offset <= t_len
                                     && e.symbol_size <= t_len - e.symbol_offset;
                                 transition !sym_ok {
                                     true -> EXPORT_DIR_ERR_SYMBOL,
@@ -1302,7 +1302,7 @@ public machine emit_component_export_directory(
     machine commitments_strictly_ascending_raw(
         exps: @[ComponentExportSpec],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= exps.length
         terminates by exps.length - idx {
         transition idx < exps.length {
@@ -1319,7 +1319,7 @@ public machine emit_component_export_directory(
         exps: @[ComponentExportSpec],
         left_slot: u64,
         right_slot: u64
-    ) -> bool {
+    ) -> bool8 {
         transition left_slot < exps.length && right_slot < exps.length {
             false -> false,
             true -> commitment_strictly_lt(@exps[left_slot].slot_commitment, @exps[right_slot].slot_commitment, 0u64)
@@ -1418,7 +1418,7 @@ public machine emit_component_export_directory(
         exps: @[ComponentExportSpec],
         order: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires order.length == exps.length && idx >= 1u64 && idx <= order.length
         terminates by order.length - idx {
         transition idx < order.length {
@@ -1441,7 +1441,7 @@ public machine emit_component_export_directory(
     machine check_distinct_commitments(
         exps: @[ComponentExportSpec],
         order: @mutable [u64]
-    ) -> bool
+    ) -> bool8
         requires order.length == exps.length {
         transition exps.length <= 1u64 {
             true -> true,
@@ -1463,7 +1463,7 @@ public machine emit_component_export_directory(
         exps: @[ComponentExportSpec],
         left_idx: u64,
         right_idx: u64
-    ) -> bool
+    ) -> bool8
         requires left_idx < exps.length && right_idx < exps.length {
         let a: ComponentExportSpec = exps[left_idx];
         let b: ComponentExportSpec = exps[right_idx];
@@ -1478,7 +1478,7 @@ public machine emit_component_export_directory(
         exps: @[ComponentExportSpec],
         left_slot: u64,
         right_slot: u64
-    ) -> bool {
+    ) -> bool8 {
         transition left_slot < exps.length && right_slot < exps.length {
             false -> false,
             true -> export_name_lt(pool, exps, left_slot, right_slot)
@@ -1582,7 +1582,7 @@ public machine emit_component_export_directory(
         exps: @[ComponentExportSpec],
         order: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires order.length == exps.length && idx >= 1u64 && idx <= order.length
         terminates by order.length - idx {
         transition idx < order.length {
@@ -1625,7 +1625,7 @@ public machine emit_component_export_directory(
                         transition off <= pool.length && len <= pool.length - off {
                             false -> ComponentEntriesResult { status: EXPORT_DIR_ERR_INVALID_NAME, next_pos: 0u64 },
                             true -> {
-                                let name_ok: bool = copy_nul_terminated(pool, off, len, buf, cur_pos, 0u64);
+                                let name_ok: bool8 = copy_nul_terminated(pool, off, len, buf, cur_pos, 0u64);
                                 transition !name_ok || len > 4294967294u64 || cur_pos > 4294967294u64 - len {
                                     true -> ComponentEntriesResult { status: EXPORT_DIR_ERR_BUFFER_TOO_SMALL, next_pos: 0u64 },
                                     false -> {

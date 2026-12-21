@@ -34,7 +34,7 @@ public data ObjectTargetPolicy [copy] {
 }
 
 public data WriteNameResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -181,7 +181,7 @@ public machine write_section_name(
 public machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         false -> false,
         true -> eq_loop(a, b, 0u64)
@@ -191,7 +191,7 @@ public machine bytes_eq(
         a: @[u8],
         b: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length
         requires i <= a.length
         terminates by a.length - i {
@@ -210,7 +210,7 @@ public machine text_section_name_matches_policy(
     arch: u8,
     format: u8,
     name: @[u8]
-) -> bool {
+) -> bool8 {
     let policy: ObjectTargetPolicy = object_target_policy(arch, format);
     match policy.section_family {
         1u8 -> {

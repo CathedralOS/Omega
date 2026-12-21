@@ -21,14 +21,14 @@ public data NormalizedComponentLocator [copy] {
 
 machine target_supports_component_linkage(
     target: u8
-) -> bool {
+) -> bool8 {
     target == |tp|::PROFILE_LINUX_X64 || target == |tp|::PROFILE_LINUX_ARM64 || target == |tp|::PROFILE_MACOS_X64 || target == |tp|::PROFILE_MACOS_ARM64
         || target == |tp|::PROFILE_WINDOWS_X64 || target == |tp|::PROFILE_WINDOWS_ARM64
 }
 
 machine digest_is_zero(
     d: @[u8; 32]
-) -> bool {
+) -> bool8 {
     let zero: [u8; 32] = |af|::digest32_zero();
     |af|::digest32_eq(d, @zero)
 }

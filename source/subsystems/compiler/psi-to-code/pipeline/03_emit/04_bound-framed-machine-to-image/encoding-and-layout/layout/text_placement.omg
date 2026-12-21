@@ -123,9 +123,9 @@ public machine append_x86_64_nop_padding(
 }
 
 public machine classify_relocation_requirements(
-    has_foreign: bool,
-    has_fixed_activation: bool,
-    has_image_addresses: bool
+    has_foreign: bool8,
+    has_fixed_activation: bool8,
+    has_image_addresses: bool8
 ) -> u8
     reaches none {
     match has_image_addresses || has_fixed_activation {
@@ -553,7 +553,7 @@ public machine validate_unchanged_bytes(
         b: @[u8],
         lo: u64,
         hi: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && lo <= hi && hi <= a.length
         reaches none
         terminates by hi - lo {

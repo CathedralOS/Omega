@@ -15,8 +15,8 @@ use rewrites/divisibility.omg as div;
 
 // 1. conditional_select.omg
 public machine sr_select_arithmetic_arm_alternatives(
-    is_aarch64: bool,
-    has_select_row: bool,
+    is_aarch64: bool8,
+    has_select_row: bool8,
     condition: u8,
     true_arm: |cs|::SelectArm,
     false_arm: |cs|::SelectArm
@@ -47,7 +47,7 @@ public machine sr_empty_bound(
 
 public machine sr_compute_flags_live_on_entry_into(
     blocks: @[|rs|::FlagsLiveBlock],
-    live_on_entry: @mutable [bool]
+    live_on_entry: @mutable [bool8]
 ) {
     |rs|::compute_flags_live_on_entry_into(blocks, live_on_entry);
 }
@@ -56,7 +56,7 @@ public machine sr_propagate_single_def_copy_consts_csr(
     vreg_count: u64,
     def_counts: @[u8],
     copy_edges: @[|rs|::CopyConstEdge],
-    has_const: @mutable [bool],
+    has_const: @mutable [bool8],
     const_values: @mutable [u64],
     copy_offsets: @mutable [u64],
     copy_targets: @mutable [u64],
@@ -85,6 +85,6 @@ public machine sr_compute_flag_users_worklist_u32(
     pred_head: @mutable [u32],
     pred_nodes: @mutable [|swf|::FlagPredNode],
     pending: @mutable [u32]
-) -> bool {
+) -> bool8 {
     |swf|::compute_flag_users_worklist_u32(blocks, entries, pred_head, pred_nodes, pending)
 }

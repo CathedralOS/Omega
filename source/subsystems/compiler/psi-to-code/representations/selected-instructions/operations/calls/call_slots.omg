@@ -26,12 +26,12 @@ public data LocalStorageSlotId [copy] {
 }
 
 public data OptionalU64 [copy] {
-    present: bool;
+    present: bool8;
     value: u64;
 }
 
 public data OptionalU32 [copy] {
-    present: bool;
+    present: bool8;
     value: u32;
 }
 

@@ -28,8 +28,8 @@ public const WASM_ERR_INVALID_MODULE_HEADER: u8 = 3u8;
 public const WASM_ERR_EMPTY_FILE_NAME: u8 = 4u8;
 
 public machine validate_wasm_artifact_contents(
-    is_wasm_profile: bool,
-    is_wasi_p2_component: bool,
+    is_wasm_profile: bool8,
+    is_wasi_p2_component: bool8,
     file_name: @[u8],
     wasm_bytes: @[u8]
 ) -> u8 {
@@ -43,8 +43,8 @@ public machine validate_wasm_artifact_contents(
                         _ -> WASM_ERR_INVALID_MODULE_HEADER
                     },
                 true -> {
-                    let magic_ok: bool = wasm_bytes[0u64] == 0x00u8 && wasm_bytes[1u64] == 0x61u8 && wasm_bytes[2u64] == 0x73u8 && wasm_bytes[3u64] == 0x6du8;
-                    let header_ok: bool = match is_wasi_p2_component {
+                    let magic_ok: bool8 = wasm_bytes[0u64] == 0x00u8 && wasm_bytes[1u64] == 0x61u8 && wasm_bytes[2u64] == 0x73u8 && wasm_bytes[3u64] == 0x6du8;
+                    let header_ok: bool8 = match is_wasi_p2_component {
                         true -> magic_ok && wasm_bytes[4u64] == 0x0du8 && wasm_bytes[5u64] == 0x00u8 && wasm_bytes[6u64] == 0x01u8 && wasm_bytes[7u64] == 0x00u8,
                         false ->
                             magic_ok && wasm_bytes[4u64] == 0x01u8 && wasm_bytes[5u64] == 0x00u8 && wasm_bytes[6u64] == 0x00u8 && wasm_bytes[7u64] == 0x00u8
@@ -94,13 +94,13 @@ public const DYN_ELF_ERR_ZERO_PROVIDER_CLOSURE: u8 = 5u8;
 public const DYN_ELF_ERR_IDENTITY_MISMATCH: u8 = 6u8;
 
 public data DynamicElfCustodyCheck [copy] {
-    semantic_matches_object: bool;
-    object_target_matches: bool;
-    image_target_matches: bool;
-    image_retains_object: bool;
-    closure_receipt_matches: bool;
+    semantic_matches_object: bool8;
+    object_target_matches: bool8;
+    image_target_matches: bool8;
+    image_retains_object: bool8;
+    closure_receipt_matches: bool8;
     provider_closure_report_id: u64;
-    identity_matches: bool;
+    identity_matches: bool8;
 }
 
 public machine validate_dynamic_elf_custody(
@@ -154,14 +154,14 @@ public data PackageComponentEntry [copy] {
 }
 
 public data PlistIdentifierSpan [copy] {
-    found: bool;
+    found: bool8;
     start_offset: u64;
     byte_length: u64;
 }
 
 public machine is_valid_application_name(
     name_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match name_bytes.length == 0u64 {
         true -> false,
         false -> check_bytes(name_bytes, 0u64)
@@ -170,17 +170,17 @@ public machine is_valid_application_name(
     machine check_bytes(
         bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= bytes.length
         terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
             false -> true,
             true -> {
                 let byte: u8 = bytes[byte_index];
-                let is_digit: bool = byte >= 48u8 && byte <= 57u8;
-                let is_upper: bool = byte >= 65u8 && byte <= 90u8;
-                let is_lower: bool = byte >= 97u8 && byte <= 122u8;
-                let is_sep: bool = byte == 95u8 || byte == 45u8;
+                let is_digit: bool8 = byte >= 48u8 && byte <= 57u8;
+                let is_upper: bool8 = byte >= 65u8 && byte <= 90u8;
+                let is_lower: bool8 = byte >= 97u8 && byte <= 122u8;
+                let is_sep: bool8 = byte == 95u8 || byte == 45u8;
                 match is_digit || is_upper || is_lower || is_sep {
                     false -> false,
                     true -> check_bytes(bytes, byte_index + 1u64)
@@ -199,7 +199,7 @@ public machine package_component_digest(
 }
 
 public data EvidenceDigestResult [copy] {
-    ok: bool;
+    ok: bool8;
     digest: [u8; 32];
 }
 
@@ -207,7 +207,7 @@ machine all_component_paths_valid(
     pool_len: u64,
     entries: @[PackageComponentEntry],
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_index <= entries.length
     terminates by entries.length - entry_index {
     transition entry_index < entries.length {
@@ -287,7 +287,7 @@ machine slice_matches_at(
     offset: u64,
     needle: @[u8],
     needle_index: u64
-) -> bool
+) -> bool8
     requires offset <= haystack.length
     requires needle.length <= haystack.length - offset
     requires needle_index <= needle.length
@@ -350,13 +350,13 @@ public machine extract_plist_bundle_identifier(
 public machine root_basename_matches_app_bundle(
     basename: @[u8],
     application_name: @[u8]
-) -> bool {
+) -> bool8 {
     let suffix: [u8; 4] = ".app";
     transition basename.length >= 4u64 && basename.length - 4u64 == application_name.length {
         false -> false,
         true -> {
-            let prefix_ok: bool = slice_matches_at(basename, 0u64, application_name, 0u64);
-            let suffix_ok: bool = slice_matches_at(basename, application_name.length, @suffix[..], 0u64);
+            let prefix_ok: bool8 = slice_matches_at(basename, 0u64, application_name, 0u64);
+            let suffix_ok: bool8 = slice_matches_at(basename, application_name.length, @suffix[..], 0u64);
             prefix_ok && suffix_ok
         }
     }

@@ -13,7 +13,7 @@ public machine run_body_footprint_test<const Test: BodyFootprintTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

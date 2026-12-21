@@ -18,21 +18,21 @@ public const VIEW_ADDR_SCALED_STRIDE: u64 = 0u64;
 public const VIEW_ADDR_BYTE_VIEW_INDEX: u64 = 1u64;
 
 public data ByteLiteralEstablishPlan [copy] {
-    valid: bool;
+    valid: bool8;
     slot_bytes: u64;
     slot_align: u64;
     length_value: u64;
 }
 
 public data ByteFieldReadPlan [copy] {
-    valid: bool;
+    valid: bool8;
     payload_op: u64;
     payload_offset: u64;
-    reads_footprint: bool;
+    reads_footprint: bool8;
 }
 
 public data ElementViewWritePlan [copy] {
-    valid: bool;
+    valid: bool8;
     stride: u64;
     pointer_mode: u64;
     address_mode: u64;
@@ -41,20 +41,20 @@ public data ElementViewWritePlan [copy] {
 }
 
 public data ByteViewFieldStorePlan [copy] {
-    valid: bool;
-    uses_projection_base: bool;
+    valid: bool8;
+    uses_projection_base: bool8;
     descriptor_offset: u64;
     extent_offset: u64;
 }
 
 public machine plan_byte_literal_establish(
-    has_scalar_result: bool,
-    place_is_matching_literal: bool,
-    is_borrowed_byte_view: bool,
-    pointer_already_registered: bool,
+    has_scalar_result: bool8,
+    place_is_matching_literal: bool8,
+    is_borrowed_byte_view: bool8,
+    pointer_already_registered: bool8,
     byte_len: u64
 ) -> ByteLiteralEstablishPlan {
-    let ok: bool = !has_scalar_result && place_is_matching_literal && is_borrowed_byte_view && !pointer_already_registered;
+    let ok: bool8 = !has_scalar_result && place_is_matching_literal && is_borrowed_byte_view && !pointer_already_registered;
     match ok {
         true -> ByteLiteralEstablishPlan {
                 valid: true,
@@ -72,11 +72,11 @@ public machine plan_byte_literal_establish(
 }
 
 public machine plan_byte_field_read(
-    has_result: bool,
-    index_is_u64: bool,
-    length_is_u64: bool,
-    result_is_u8: bool,
-    is_descriptor: bool,
+    has_result: bool8,
+    index_is_u64: bool8,
+    length_is_u64: bool8,
+    result_is_u8: bool8,
+    is_descriptor: bool8,
     payload_offset: u64
 ) -> ByteFieldReadPlan {
     match !has_result || !index_is_u64 || !length_is_u64 || !result_is_u8 {
@@ -105,13 +105,13 @@ public machine plan_byte_field_read(
 }
 
 public machine plan_element_view_write(
-    has_scalar_result: bool,
-    index_is_u64: bool,
-    value_has_scalar_shape: bool,
+    has_scalar_result: bool8,
+    index_is_u64: bool8,
+    value_has_scalar_shape: bool8,
     elem_bytes: u64,
     elem_align: u64,
-    path_is_empty: bool,
-    has_active_view: bool,
+    path_is_empty: bool8,
+    has_active_view: bool8,
     leaf_offset: u64,
     leaf_bytes: u64
 ) -> ElementViewWritePlan {
@@ -123,7 +123,7 @@ public machine plan_element_view_write(
         store_offset: 0u64,
         store_bytes: 0u64
     };
-    let width_ok: bool = leaf_bytes == 1u64 || leaf_bytes == 2u64 || leaf_bytes == 4u64 || leaf_bytes == 8u64;
+    let width_ok: bool8 = leaf_bytes == 1u64 || leaf_bytes == 2u64 || leaf_bytes == 4u64 || leaf_bytes == 8u64;
     match has_scalar_result || !index_is_u64 || !value_has_scalar_shape || elem_align == 0u64 || elem_align > 65535u64 || elem_bytes == 0u64 || elem_bytes > 4294967295u64
             || !width_ok || leaf_offset > elem_bytes || leaf_bytes > elem_bytes - leaf_offset {
         true -> invalid,
@@ -132,7 +132,7 @@ public machine plan_element_view_write(
                 true -> invalid,
                 false -> {
                     let stride: u64 = ((elem_bytes + (elem_align - 1u64)) / elem_align) * elem_align;
-                    let use_active: bool = path_is_empty && has_active_view;
+                    let use_active: bool8 = path_is_empty && has_active_view;
                     let ptr_mode: u64 = match use_active {
                         true -> VIEW_PTR_ACTIVE,
                         false ->
@@ -159,20 +159,20 @@ public machine plan_element_view_write(
 }
 
 public machine plan_byte_view_field_store(
-    has_scalar_result: bool,
-    has_field: bool,
+    has_scalar_result: bool8,
+    has_field: bool8,
     dst_access: u64,
     src_place: u64,
     dst_place: u64,
-    src_is_borrowed_byte_view: bool,
-    indices_match: bool,
+    src_is_borrowed_byte_view: bool8,
+    indices_match: bool8,
     descriptor_offset: u64
 ) -> ByteViewFieldStorePlan {
-    let access_ok: bool = match has_field {
+    let access_ok: bool8 = match has_field {
         true -> dst_access == ACCESS_OWNED || dst_access == ACCESS_MUTABLE_BORROW || dst_access == ACCESS_WRITE_ONLY_BORROW,
         false -> dst_access == ACCESS_OWNED
     };
-    let ok: bool = !has_scalar_result && access_ok && src_place != dst_place && src_is_borrowed_byte_view && indices_match && descriptor_offset <= 4294967287u64;
+    let ok: bool8 = !has_scalar_result && access_ok && src_place != dst_place && src_is_borrowed_byte_view && indices_match && descriptor_offset <= 4294967287u64;
     match ok {
         true ->
             ByteViewFieldStorePlan {
@@ -208,12 +208,12 @@ public const BACKING_INDEX_DYNAMIC_ADD: u64 = 3u64;
 
 // Mirrors `byte_views::byte_observation` + `byte_sequence_length_from_view`.
 public machine plan_byte_sequence_length_route(
-    is_bounded_view: bool,
-    is_bounded_owned: bool,
+    is_bounded_view: bool8,
+    is_bounded_owned: bool8,
     length_byte_offset: u64,
-    path_is_empty: bool,
-    has_active_view: bool,
-    can_alias_length: bool
+    path_is_empty: bool8,
+    has_active_view: bool8,
+    can_alias_length: bool8
 ) -> u64 {
     match is_bounded_view {
         true -> BYTE_LENGTH_ROUTE_BOUNDED_CONST,
@@ -240,7 +240,7 @@ public machine plan_byte_sequence_length_route(
 
 // Mirrors `byte_views::byte_sequence_read` unsigned scalar width dispatch.
 public machine classify_byte_sequence_read_form(
-    is_unsigned_integer: bool,
+    is_unsigned_integer: bool8,
     bit_width: u64
 ) -> u64 {
     match !is_unsigned_integer {
@@ -257,8 +257,8 @@ public machine classify_byte_sequence_read_form(
 
 // Mirrors `byte_views::backing_index_for_view` subslice offset folding.
 public machine classify_byte_backing_index_mode(
-    has_active_view: bool,
-    has_folded_immediate: bool,
+    has_active_view: bool8,
+    has_folded_immediate: bool8,
     folded_immediate: u64
 ) -> u64 {
     match !has_active_view {

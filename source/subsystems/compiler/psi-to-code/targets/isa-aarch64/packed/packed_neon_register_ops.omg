@@ -78,7 +78,7 @@ machine register_used_by_other_slot(
     excluded_slot: u64,
     target_register: u8,
     slot_index: u64
-) -> bool
+) -> bool8
     requires count <= current.length && slot_index <= count
     terminates by count - slot_index {
     transition slot_index < count {
@@ -103,8 +103,8 @@ machine find_ready_move_slot(
     transition slot_index < count {
         false -> count,
         true -> {
-            let needs_move: bool = current[slot_index] != destinations[slot_index];
-            let blocked: bool = register_used_by_other_slot(current, count, slot_index, destinations[slot_index], 0u64);
+            let needs_move: bool8 = current[slot_index] != destinations[slot_index];
+            let blocked: bool8 = register_used_by_other_slot(current, count, slot_index, destinations[slot_index], 0u64);
             match needs_move && !blocked {
                 true -> slot_index,
                 false -> find_ready_move_slot(current, destinations, count, slot_index + 1u64)
@@ -137,7 +137,7 @@ machine register_in_current(
     count: u64,
     candidate_register: u8,
     slot_index: u64
-) -> bool
+) -> bool8
     requires count <= current.length && slot_index <= count
     terminates by count - slot_index {
     transition slot_index < count {
@@ -397,7 +397,7 @@ public machine encode_table_lookup_2_u8x16_reg(
 // ---- FP16 <-> FP32 conversion, widening multiply-high/madd, udot, clmul, concat ----
 
 public machine encode_convert_f16_f32_reg(
-    widen_to_f32: bool,
+    widen_to_f32: bool8,
     source_vec: u8,
     destination_vec: u8,
     output: @mutable [u8]
@@ -564,7 +564,7 @@ public machine encode_mul_add_bytes_u8_i8_sat_reg(
 }
 
 public machine encode_clmul_reg(
-    with_xor: bool,
+    with_xor: bool8,
     left_vec: u8,
     right_vec: u8,
     xor_vec: u8,
@@ -915,7 +915,7 @@ machine channels_are_consecutive(
     channels: @[u8],
     count: u64,
     slot_index: u64
-) -> bool
+) -> bool8
     requires count >= 1u64 && count <= 4u64 && count <= channels.length && slot_index <= count
     terminates by count - slot_index {
     transition slot_index < count {
@@ -934,14 +934,14 @@ machine deinterleave_outputs_valid(
     channels: @[u8],
     count: u64,
     slot_index: u64
-) -> bool
+) -> bool8
     requires count <= channels.length && slot_index <= count
     terminates by count - slot_index {
     transition slot_index < count {
         false -> true,
         true -> {
             let register: u8 = channels[slot_index];
-            let duplicated: bool = register_in_current(channels, slot_index, register, 0u64);
+            let duplicated: bool8 = register_in_current(channels, slot_index, register, 0u64);
             match register < 28u8 && !duplicated {
                 false -> false,
                 true -> deinterleave_outputs_valid(channels, count, slot_index + 1u64)
@@ -985,7 +985,7 @@ machine append_scratch_moves_to_outputs(
 
 // Mirrors `PackedDeinterleave{3,4}U8x16MemToRegs` (`ld3`/`ld4`).
 public machine encode_deinterleave_mem_to_regs(
-    is_four_channel: bool,
+    is_four_channel: bool8,
     base_gpr: u8,
     channels: @[u8],
     output: @mutable [u8]
@@ -1026,7 +1026,7 @@ machine registers_all_below_32(
     channels: @[u8],
     count: u64,
     slot_index: u64
-) -> bool
+) -> bool8
     requires count <= channels.length && slot_index <= count
     terminates by count - slot_index {
     transition slot_index < count {
@@ -1090,7 +1090,7 @@ public machine encode_interleave_regs_to_mem(
 // Mirrors `selected_instructions::instructions::aarch64_scalar_float_immediate_encoding`
 // and `selected_form_encoding/packed_neon/register_ops.rs` (`MaterializeScalarFloatImmediate`).
 public machine encode_materialize_scalar_float_immediate(
-    is_binary64: bool,
+    is_binary64: bool8,
     bits: u64,
     destination_vec: u8,
     output: @mutable [u8]
@@ -1104,7 +1104,7 @@ public machine encode_materialize_scalar_float_immediate(
                 false -> {
                     transition is_binary64 {
                         true -> {
-                            let low_clear: bool = (bits & 281474976710655u64) == 0u64; // 0x0000_ffff_ffff_ffff
+                            let low_clear: bool8 = (bits & 281474976710655u64) == 0u64; // 0x0000_ffff_ffff_ffff
                             let exponent: u64 = (bits >> 52u64) & 2047u64;
                             transition low_clear && exponent >= 1020u64 && exponent <= 1027u64 {
                                 false -> fail_at(0u64),
@@ -1123,7 +1123,7 @@ public machine encode_materialize_scalar_float_immediate(
                             }
                         },
                         false -> {
-                            let upper_and_low_clear: bool = (bits >> 32u64) == 0u64 && (bits & 524287u64) == 0u64; // 0x0007_ffff
+                            let upper_and_low_clear: bool8 = (bits >> 32u64) == 0u64 && (bits & 524287u64) == 0u64; // 0x0007_ffff
                             let exponent: u64 = (bits >> 23u64) & 255u64;
                             transition upper_and_low_clear && exponent >= 124u64 && exponent <= 131u64 {
                                 false -> fail_at(0u64),

@@ -62,10 +62,10 @@ public data FunctionFragmentInstructionSpan [copy] {
     alternative_variant: u32;
     alternative_family: u16;
     control_kind: u8;
-    has_branch: bool;
-    has_internal_fixup: bool;
-    has_foreign_fixup: bool;
-    has_image_address_fixup: bool;
+    has_branch: bool8;
+    has_internal_fixup: bool8;
+    has_foreign_fixup: bool8;
+    has_image_address_fixup: bool8;
 }
 
 public data FunctionFragmentBlockSpan [copy] {
@@ -78,7 +78,7 @@ public data FunctionFragmentBlockSpan [copy] {
 public data FunctionFragment [copy] {
     machine: u64;
 
-    has_attachment: bool;
+    has_attachment: bool8;
     attachment: u64;
     byte_count: u64;
     bytes: |lay|::SliceRange;
@@ -96,7 +96,7 @@ public data FragmentFunctionOrigin [copy] {
     attachment: u64;
     blocks: |lay|::SliceRange;
     entry_block: u32;
-    has_attachment: bool;
+    has_attachment: bool8;
 }
 
 public data FragmentInstructionOrigin [copy] {
@@ -104,15 +104,15 @@ public data FragmentInstructionOrigin [copy] {
     foreign_boundary: u64;
     id: u32;
     foreign_ordinal: u32;
-    has_provenance: bool;
-    has_metadata: bool;
+    has_provenance: bool8;
+    has_metadata: bool8;
     control_status: u8;
     control_kind: u8;
-    has_callee: bool;
-    has_foreign: bool;
-    has_image_reference: bool;
+    has_callee: bool8;
+    has_foreign: bool8;
+    has_image_reference: bool8;
     import_free_status: u8;
-    import_free: bool;
+    import_free: bool8;
 }
 
 // Mirrors `FunctionFragmentEmissionPlan::function` with O(1) dense 1-based
@@ -269,19 +269,19 @@ public machine fragment_origin_block(
 // Mirrors `FragmentInstructionOrigin::from_parts` compact metadata elision.
 public machine fragment_instruction_origin_from_parts(
     id: u32,
-    provenance_non_empty: bool,
+    provenance_non_empty: bool8,
     control_status: u8,
     control_kind: u8,
-    has_callee: bool,
+    has_callee: bool8,
     callee: u64,
-    has_foreign: bool,
+    has_foreign: bool8,
     foreign_boundary: u64,
     foreign_ordinal: u32,
-    has_image_reference: bool,
+    has_image_reference: bool8,
     import_free_status: u8,
-    import_free: bool
+    import_free: bool8
 ) -> FragmentInstructionOrigin {
-    let needs_meta: bool = control_status != FRAG_OK || control_kind != CTRL_NONE || has_callee || has_foreign || has_image_reference || import_free_status != FRAG_OK
+    let needs_meta: bool8 = control_status != FRAG_OK || control_kind != CTRL_NONE || has_callee || has_foreign || has_image_reference || import_free_status != FRAG_OK
         || import_free;
     FragmentInstructionOrigin {
         id: id,

@@ -29,13 +29,13 @@ public data FrontierMeasurement [copy] {
 
 public data MeasurementPick [copy] {
     status: u8;
-    found: bool;
+    found: bool8;
     index: u64;
     mask: u64;
 }
 
 public data FallbackPick [copy] {
-    has_fallback: bool;
+    has_fallback: bool8;
     mask: u64;
 }
 
@@ -61,14 +61,14 @@ public machine digest_tag(
 public machine digest_equal(
     left: @[u8; 32],
     right: @[u8; 32]
-) -> bool {
+) -> bool8 {
     compare_at(left, right, 0u64)
 
     machine compare_at(
         a: @[u8; 32],
         b: @[u8; 32],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= 32u64
         terminates by 32u64 - idx {
         match idx == 32u64 {
@@ -101,14 +101,14 @@ public machine measurement_new(
 public machine measurement_dominates(
     candidate: @FrontierMeasurement,
     other: @FrontierMeasurement
-) -> bool {
+) -> bool8 {
     candidate.text <= other.text && candidate.file <= other.file && (candidate.text < other.text || candidate.file < other.file)
 }
 
 public machine measurement_equals(
     left: @FrontierMeasurement,
     right: @FrontierMeasurement
-) -> bool {
+) -> bool8 {
     left.mask == right.mask && left.text == right.text && left.file == right.file && left.occupied == right.occupied && digest_equal(
         @left.digest,
         @right.digest
@@ -118,8 +118,8 @@ public machine measurement_equals(
 // Mirrors `Measurement::verify`.
 public machine measurement_verify(
     expected: @FrontierMeasurement,
-    has_scope: bool,
-    scope_matches_plan: bool,
+    has_scope: bool8,
+    scope_matches_plan: bool8,
     actual: @FrontierMeasurement
 ) -> u8 {
     match (!has_scope && expected.mask != 0u64) || (has_scope && !scope_matches_plan) || !measurement_equals(expected, actual) {
@@ -157,7 +157,7 @@ public machine popcount_u64(
 machine winner_key_lt(
     candidate: @FrontierMeasurement,
     best: @FrontierMeasurement
-) -> bool {
+) -> bool8 {
     match candidate.text != best.text {
         true -> candidate.text < best.text,
         false ->
@@ -192,7 +192,7 @@ public machine frontier_winner(
     machine scan_winner(
         items: @[FrontierMeasurement],
         idx: u64,
-        has_best: bool,
+        has_best: bool8,
         best_idx: u64
     ) -> MeasurementPick
         requires items.length > 0u64
@@ -216,7 +216,7 @@ public machine frontier_winner(
                         }
                 },
             false -> {
-                let eligible: bool = items[idx].mask == 0u64 || measurement_dominates(@items[idx], @items[0u64]);
+                let eligible: bool8 = items[idx].mask == 0u64 || measurement_dominates(@items[idx], @items[0u64]);
                 match eligible {
                     false -> scan_winner(items, idx + 1u64, has_best, best_idx),
                     true ->
@@ -246,7 +246,7 @@ public machine frontier_occupied_winner(
         items: @[FrontierMeasurement],
         selected_idx: u64,
         idx: u64,
-        has_best: bool,
+        has_best: bool8,
         best_idx: u64
     ) -> MeasurementPick
         requires selected_idx < items.length
@@ -261,11 +261,11 @@ public machine frontier_occupied_winner(
                     mask: items[best_idx].mask
                 },
             false -> {
-                let same_primary: bool = items[idx].text == items[selected_idx].text && items[idx].file == items[selected_idx].file && items[idx].occupied < items[selected_idx].occupied;
+                let same_primary: bool8 = items[idx].text == items[selected_idx].text && items[idx].file == items[selected_idx].file && items[idx].occupied < items[selected_idx].occupied;
                 match same_primary {
                     false -> scan_occupied(items, selected_idx, idx + 1u64, has_best, best_idx),
                     true -> {
-                        let better: bool = !has_best || items[idx].occupied < items[best_idx].occupied || (items[idx].occupied == items[best_idx].occupied
+                        let better: bool8 = !has_best || items[idx].occupied < items[best_idx].occupied || (items[idx].occupied == items[best_idx].occupied
                             && items[idx].mask < items[best_idx].mask);
                         match better {
                             true -> scan_occupied(items, selected_idx, idx + 1u64, true, idx),
@@ -321,7 +321,7 @@ public machine frontier_tied_image(
                     mask: 0u64
                 },
             false -> {
-                let matches_alt: bool = items[idx].text == items[0u64].text && items[idx].file == items[0u64].file && !digest_equal(
+                let matches_alt: bool8 = items[idx].text == items[0u64].text && items[idx].file == items[0u64].file && !digest_equal(
                     @items[idx].digest,
                     @items[0u64].digest
                 ) && digest_equal(@items[idx].digest, alt_digest);
@@ -357,7 +357,7 @@ public machine probe_masks(
 
     machine is_power_of_two_u64(
         n: u64
-    ) -> bool {
+    ) -> bool8 {
         n != 0u64 && (n & (n - 1u64)) == 0u64
     }
 
@@ -372,7 +372,7 @@ public machine probe_masks(
         transition mask == limit {
             true -> {},
             false -> {
-                let keep: bool = match probe_mode {
+                let keep: bool8 = match probe_mode {
                     0u8 -> true,
                     1u8 -> is_power_of_two_u64(mask),
                     2u8 -> mask != 0u64 && mask == limit - 1u64,
@@ -396,9 +396,9 @@ public machine probe_masks(
 public machine copy_fallback(
     site_count: u64,
     widest_sorted_index: u64,
-    has_widest: bool,
+    has_widest: bool8,
     rows: @[FrontierMeasurement],
-    compare_both: bool
+    compare_both: bool8
 ) -> FallbackPick {
     match rows.length != 2u64 || site_count < 2u64 || !has_widest || widest_sorted_index >= site_count || widest_sorted_index >= 64u64 {
         true -> FallbackPick { has_fallback: false, mask: 0u64 },
@@ -420,7 +420,7 @@ public machine copy_fallback(
 public machine improves_chain(
     candidate: @FrontierMeasurement,
     incumbent: @FrontierMeasurement
-) -> bool {
+) -> bool8 {
     measurement_dominates(candidate, incumbent) || (candidate.text == incumbent.text && candidate.file == incumbent.file && candidate.occupied < incumbent.occupied)
 }
 
@@ -435,7 +435,7 @@ public machine chain_winner(
         items: @[FrontierMeasurement],
         base: @FrontierMeasurement,
         idx: u64,
-        has_win: bool,
+        has_win: bool8,
         win_idx: u64
     ) -> MeasurementPick
         requires idx <= items.length
@@ -453,7 +453,7 @@ public machine chain_winner(
                     false -> MeasurementPick { status: FRONTIER_OK, found: false, index: 0u64, mask: 0u64 }
                 },
             false -> {
-                let beats: bool = match has_win {
+                let beats: bool8 = match has_win {
                     true -> improves_chain(@items[idx], @items[win_idx]),
                     false -> improves_chain(@items[idx], base)
                 };
@@ -470,7 +470,7 @@ public machine chain_winner(
 public machine is_nondominated(
     rows: @[FrontierMeasurement],
     target_idx: u64
-) -> bool {
+) -> bool8 {
     match target_idx >= rows.length {
         true -> false,
         false -> scan_dominators(rows, target_idx, 0u64)
@@ -480,7 +480,7 @@ public machine is_nondominated(
         items: @[FrontierMeasurement],
         target: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires target < items.length
         requires idx <= items.length
         terminates by items.length - idx {

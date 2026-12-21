@@ -15,7 +15,7 @@ public machine run_structural_zero_fill_and_tags_test<const Test: StructuralZero
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -154,8 +154,8 @@ public machine test_zeroed_establish_byte_copy_width_and_array_range_merge()
 }
 
 machine test_keys(
-    allow_vec: bool,
-    has_v256: bool
+    allow_vec: bool8,
+    has_v256: bool8
 ) -> |ztl|::ZtConstraintKeys {
     |ztl|::ZtConstraintKeys {
         allow_vector128_copy: allow_vec,

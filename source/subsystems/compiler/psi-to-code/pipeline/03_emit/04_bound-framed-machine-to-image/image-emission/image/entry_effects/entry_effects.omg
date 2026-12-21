@@ -34,26 +34,26 @@ public data ExecutableRegionRow [copy] {
     origin: u32;
     section_offset: u64;
     byte_count: u64;
-    has_entry_effects: bool;
+    has_entry_effects: bool8;
     entry_effects_digest: u64;
-    has_footprint: bool;
+    has_footprint: bool8;
     footprint_digest: u64;
 }
 
 public data PrivateEntryRow [copy] {
-    symbol_found: bool;
-    symbol_handle_matches: bool;
+    symbol_found: bool8;
+    symbol_handle_matches: bool8;
     symbol_offset: u64;
     symbol_size: u64;
     function_text_offset: u64;
     function_byte_count: u64;
     entry_effects_digest: u64;
-    has_entry_bridge: bool;
+    has_entry_bridge: bool8;
     bridge_footprint_digest: u64;
-    bridge_bytes_valid: bool;
+    bridge_bytes_valid: bool8;
     bridge_call_field_offset: u64;
-    body_symbol_valid: bool;
-    body_symbol_is_text_func: bool;
+    body_symbol_valid: bool8;
+    body_symbol_is_text_func: bool8;
     body_symbol_offset: u64;
     body_symbol_size: u64;
     private_text_offset: u64;
@@ -62,13 +62,13 @@ public data PrivateEntryRow [copy] {
 }
 
 public data PhysicalShimRow [copy] {
-    present: bool;
+    present: bool8;
     surface: u32;
     symbol_offset: u64;
-    has_generated_evidence: bool;
+    has_generated_evidence: bool8;
     generated_footprint_digest: u64;
     generated_effects_digest: u64;
-    stack_switch_bytes_valid: bool;
+    stack_switch_bytes_valid: bool8;
 }
 
 machine find_compiler_region_exact_unique(
@@ -86,7 +86,7 @@ machine find_compiler_region_exact_unique(
     transition region_index < regions.length {
         true -> {
             let region: ExecutableRegionRow = regions[region_index];
-            let matches: bool = region.origin == REGION_ORIGIN_COMPILER_FUNCTION && region.section_offset == section_offset && region.byte_count == byte_count;
+            let matches: bool8 = region.origin == REGION_ORIGIN_COMPILER_FUNCTION && region.section_offset == section_offset && region.byte_count == byte_count;
             match matches {
                 false -> find_compiler_region_exact_unique(regions, section_offset, byte_count, region_index + 1u64, found_count, first_index),
                 true ->
@@ -129,7 +129,7 @@ machine find_compiler_region_by_offset_unique(
     transition region_index < regions.length {
         true -> {
             let region: ExecutableRegionRow = regions[region_index];
-            let matches: bool = region.origin == REGION_ORIGIN_COMPILER_FUNCTION && region.section_offset == section_offset;
+            let matches: bool8 = region.origin == REGION_ORIGIN_COMPILER_FUNCTION && region.section_offset == section_offset;
             match matches {
                 false -> find_compiler_region_by_offset_unique(regions, section_offset, region_index + 1u64, found_count, first_index),
                 true ->
@@ -188,7 +188,7 @@ public machine validate_body_call_target(
                         0u32 -> {
                             // X86_64Relative32: checked_add_signed(field_offset + 4, sign_extend_32(word))
                             let next_pc: u64 = field_offset + 4u64;
-                            let target_ok: bool = match (word & 2147483648u32) == 0u32 {
+                            let target_ok: bool8 = match (word & 2147483648u32) == 0u32 {
                                 true -> {
                                     let disp: u64 = word as u64;
                                     match body_offset >= disp {
@@ -211,9 +211,9 @@ public machine validate_body_call_target(
                         },
                         1u32 -> {
                             // Aarch64Branch26: checked_add_signed(field_offset, sign_extend_26(imm26) * 4)
-                            let aligned: bool = (field_offset & 3u64) == 0u64 && (body_offset & 3u64) == 0u64;
+                            let aligned: bool8 = (field_offset & 3u64) == 0u64 && (body_offset & 3u64) == 0u64;
                             let imm26: u64 = (word & 67108863u32) as u64;
-                            let target_ok: bool = match (imm26 & 33554432u64) == 0u64 {
+                            let target_ok: bool8 = match (imm26 & 33554432u64) == 0u64 {
                                 true -> {
                                     let byte_delta: u64 = imm26 << 2u64;
                                     match body_offset >= byte_delta {
@@ -259,7 +259,7 @@ machine prevalidate_private_entries_loop(
             match entry.symbol_found {
                 false -> STATUS_MISSING_PRIVATE_SYMBOL,
                 _ -> {
-                    let span_ok: bool = entry.symbol_handle_matches && entry.symbol_offset == entry.function_text_offset && entry.symbol_size == entry.function_byte_count;
+                    let span_ok: bool8 = entry.symbol_handle_matches && entry.symbol_offset == entry.function_text_offset && entry.symbol_size == entry.function_byte_count;
                     match span_ok {
                         false -> STATUS_PRIVATE_SPAN_MISMATCH,
                         _ -> {
@@ -290,7 +290,7 @@ machine attach_private_entries_loop(
             match entry.symbol_found {
                 false -> STATUS_MISSING_PRIVATE_SYMBOL,
                 _ -> {
-                    let span_ok: bool = entry.symbol_handle_matches && entry.symbol_offset == entry.function_text_offset && entry.symbol_size == entry.function_byte_count;
+                    let span_ok: bool8 = entry.symbol_handle_matches && entry.symbol_offset == entry.function_text_offset && entry.symbol_size == entry.function_byte_count;
                     match span_ok {
                         false -> STATUS_PRIVATE_SPAN_MISMATCH,
                         _ -> {
@@ -416,15 +416,15 @@ machine validate_private_entries_loop(
                 false -> STATUS_MISSING_PRIVATE_REGION,
                 _ -> {
                     let region: ExecutableRegionRow = regions[region_index];
-                    let effects_ok: bool = region.has_entry_effects && region.entry_effects_digest == entry.entry_effects_digest;
+                    let effects_ok: bool8 = region.has_entry_effects && region.entry_effects_digest == entry.entry_effects_digest;
                     match effects_ok {
                         false -> STATUS_PRIVATE_EFFECTS_MISMATCH,
                         _ -> {
                             match entry.has_entry_bridge {
                                 false -> validate_private_entries_loop(architecture, final_text, privates, regions, private_index + 1u64),
                                 _ -> {
-                                    let body_offset_ok: bool = entry.private_text_offset <= MAX_U64 - entry.body_text_offset && entry.body_symbol_offset == entry.private_text_offset + entry.body_text_offset;
-                                    let body_sym_ok: bool = entry.body_symbol_valid && entry.body_symbol_is_text_func && body_offset_ok && entry.body_symbol_size == entry.body_byte_count;
+                                    let body_offset_ok: bool8 = entry.private_text_offset <= MAX_U64 - entry.body_text_offset && entry.body_symbol_offset == entry.private_text_offset + entry.body_text_offset;
+                                    let body_sym_ok: bool8 = entry.body_symbol_valid && entry.body_symbol_is_text_func && body_offset_ok && entry.body_symbol_size == entry.body_byte_count;
                                     match body_sym_ok {
                                         false -> STATUS_BODY_SYMBOL_MISMATCH,
                                         _ -> {
@@ -438,11 +438,11 @@ machine validate_private_entries_loop(
                                             match call_status != STATUS_OK {
                                                 true -> call_status,
                                                 _ -> {
-                                                    let span_in_bounds: bool = region.section_offset <= MAX_U64 - region.byte_count && region.section_offset + region.byte_count <= final_text.length;
+                                                    let span_in_bounds: bool8 = region.section_offset <= MAX_U64 - region.byte_count && region.section_offset + region.byte_count <= final_text.length;
                                                     match span_in_bounds && entry.bridge_bytes_valid {
                                                         false -> STATUS_BRIDGE_BYTES_MISMATCH,
                                                         _ -> {
-                                                            let footprint_ok: bool = region.has_footprint && region.footprint_digest == entry.bridge_footprint_digest;
+                                                            let footprint_ok: bool8 = region.has_footprint && region.footprint_digest == entry.bridge_footprint_digest;
                                                             match footprint_ok {
                                                                 false -> STATUS_FOOTPRINT_MISMATCH,
                                                                 _ ->
@@ -499,8 +499,8 @@ public machine validate_entry_effects(
                                                 false -> STATUS_PHYSICAL_MISSING_REGION,
                                                 _ -> {
                                                     let region: ExecutableRegionRow = regions[region_index];
-                                                    let span_ok: bool = shim.symbol_offset <= MAX_U64 - region.byte_count && shim.symbol_offset + region.byte_count <= final_text.length;
-                                                    let replay_ok: bool = span_ok && shim.stack_switch_bytes_valid && region.has_entry_effects
+                                                    let span_ok: bool8 = shim.symbol_offset <= MAX_U64 - region.byte_count && shim.symbol_offset + region.byte_count <= final_text.length;
+                                                    let replay_ok: bool8 = span_ok && shim.stack_switch_bytes_valid && region.has_entry_effects
                                                         && region.entry_effects_digest == shim.generated_effects_digest && region.has_footprint
                                                         && region.footprint_digest == shim.generated_footprint_digest;
                                                     match replay_ok {
@@ -531,7 +531,7 @@ public data RegionLookupResult [copy] {
 machine compiler_regions_sorted_soa_loop(
     section_offsets: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= section_offsets.length
     terminates by section_offsets.length - idx {
     match idx >= section_offsets.length {
@@ -552,7 +552,7 @@ machine compiler_regions_sorted_soa_loop(
 
 public machine compiler_regions_sorted_soa(
     section_offsets: @[u64]
-) -> bool {
+) -> bool8 {
     compiler_regions_sorted_soa_loop(section_offsets, 0u64)
 }
 
@@ -596,7 +596,7 @@ machine scan_compiler_region_run_soa(
     byte_counts: @[u64],
     idx: u64,
     target_offset: u64,
-    check_size: bool,
+    check_size: bool8,
     target_size: u64,
     found_count: u64,
     first_index: u64
@@ -623,8 +623,8 @@ machine scan_compiler_region_run_soa(
                         false -> RegionLookupResult { status: REGION_LOOKUP_MISSING, index: 0u64 }
                     },
                 false -> {
-                    let size_ok: bool = !check_size || byte_counts[idx] == target_size;
-                    let is_match: bool = origins[idx] == REGION_ORIGIN_COMPILER_FUNCTION && size_ok;
+                    let size_ok: bool8 = !check_size || byte_counts[idx] == target_size;
+                    let is_match: bool8 = origins[idx] == REGION_ORIGIN_COMPILER_FUNCTION && size_ok;
                     let next_count: u64 = match is_match {
                         true -> found_count + 1u64,
                         false -> found_count
@@ -654,11 +654,11 @@ public machine find_unique_compiler_region_soa(
     section_offsets: @[u64],
     byte_counts: @[u64],
     target_offset: u64,
-    check_size: bool,
+    check_size: bool8,
     target_size: u64
 ) -> RegionLookupResult
     ensures result.index <= section_offsets.length {
-    let cols_ok: bool = origins.length == section_offsets.length && section_offsets.length == byte_counts.length;
+    let cols_ok: bool8 = origins.length == section_offsets.length && section_offsets.length == byte_counts.length;
     match !cols_ok || !compiler_regions_sorted_soa(section_offsets) {
         true -> RegionLookupResult { status: REGION_LOOKUP_MISSING, index: 0u64 },
         false -> {

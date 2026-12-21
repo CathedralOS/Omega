@@ -25,8 +25,8 @@ public machine ci_evaluate_byte_literal_growth_budget(
     callee_inst_count: u64,
     callee_block_count: u64,
     callee_site_count: u64,
-    callee_has_packed_op: bool
-) -> bool {
+    callee_has_packed_op: bool8
+) -> bool8 {
     |elig|::evaluate_byte_literal_growth_budget(callee_call_count_in_body, callee_inst_count, callee_block_count, callee_site_count, callee_has_packed_op)
 }
 
@@ -36,9 +36,9 @@ public machine ci_can_thread_fallthrough_edge(
     entry_block_index: u64,
     target_fallthrough_pred_count: u64,
     fallthrough_next: @[u64],
-    has_fallthrough: @[bool],
+    has_fallthrough: @[bool8],
     fallthrough_edge_count: u64
-) -> bool {
+) -> bool8 {
     |cfg|::can_thread_fallthrough_edge(
         source_index,
         target_index,
@@ -80,14 +80,14 @@ public machine ci_analyze_parallel_copy_hazards(
 public machine ci_check_caller_site_and_outgoing_aliasing_slices(
     header: @|elig|::CallerSiteEligibilityHeader,
     callee_outgoing_slots: @[|elig|::OutgoingArgumentSlotRow]
-) -> bool {
+) -> bool8 {
     |elig|::check_caller_site_and_outgoing_aliasing_slices(header, callee_outgoing_slots)
 }
 
 public machine ci_check_multi_pred_join_strategy_slices(
     header: @|elig|::MultiPredJoinHeader,
     param_classes: @[u64],
-    param_can_copy: @[bool]
+    param_can_copy: @[bool8]
 ) -> |elig|::MultiPredJoinDecision
     requires param_classes.length == param_can_copy.length {
     |elig|::check_multi_pred_join_strategy_slices(header, param_classes, param_can_copy)
@@ -95,7 +95,7 @@ public machine ci_check_multi_pred_join_strategy_slices(
 
 public machine ci_check_demoted_tail_call_match_slices(
     header: @|elig|::DemotedTailCallHeader,
-    candidate_constraint_matches: @[bool],
+    candidate_constraint_matches: @[bool8],
     candidate_constraint_keys: @[u64]
 ) -> |elig|::DemotedTailCallResult
     requires candidate_constraint_matches.length == candidate_constraint_keys.length {
@@ -107,10 +107,10 @@ public machine ci_compute_callee_cycles_csr_into(
     succ_offsets: @[u64],
     succ_targets: @[u64],
     pred_counts_out: @mutable [u64],
-    in_cycle_out: @mutable [bool],
-    visited_scratch: @mutable [bool],
+    in_cycle_out: @mutable [bool8],
+    visited_scratch: @mutable [bool8],
     queue_scratch: @mutable [u64]
-) -> bool
+) -> bool8
     requires block_count < succ_offsets.length
         && block_count <= pred_counts_out.length
         && block_count <= in_cycle_out.length
@@ -123,7 +123,7 @@ public machine ci_resolve_trivial_jump_chain_with_visited(
     blocks: @[|cfg|::TrivialJumpBlockRow],
     entry_block_id: u64,
     start_index: u64,
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> |cfg|::TrivialJumpChainResult
     requires
     blocks.length <= visited.length {
@@ -145,14 +145,14 @@ public machine ci_compute_bottom_up_order_flat_into(
     machine_entries: @mutable [|bsp|::MachineIndexEntry],
     edge_offsets: @mutable [u64],
     edge_targets: @mutable [u64],
-    has_self_loop: @mutable [bool],
+    has_self_loop: @mutable [bool8],
     discovery_index: @mutable [u64],
     lowlink: @mutable [u64],
-    on_stack: @mutable [bool],
+    on_stack: @mutable [bool8],
     tarjan_stack: @mutable [u64],
     dfs_stack: @mutable [|bsp|::TarjanDfsFrame],
     order: @mutable [u64],
-    in_cycle: @mutable [bool],
+    in_cycle: @mutable [bool8],
     call_counts: @mutable [u64]
 ) -> |bsp|::BottomUpOrderSliceSummary {
     |bsp|::compute_bottom_up_order_flat_into(
@@ -180,7 +180,7 @@ public machine ci_is_baseline_simd_candidate_slices(
     callee: @|bsp|::BaselineSimdFunctionHeader,
     callee_local_slot_byte_sizes: @[u64],
     callee_structural_param_byte_sizes: @[u64]
-) -> bool {
+) -> bool8 {
     |bsp|::is_baseline_simd_candidate_slices(
         caller,
         caller_local_slot_byte_sizes,
@@ -224,14 +224,14 @@ public machine ci_compute_bottom_up_order_into(
     machine_entries: @mutable [|bsp|::MachineIndexEntry],
     edge_offsets: @mutable [u64],
     edge_targets: @mutable [u64],
-    has_self_loop: @mutable [bool],
+    has_self_loop: @mutable [bool8],
     discovery_index: @mutable [u64],
     lowlink: @mutable [u64],
-    on_stack: @mutable [bool],
+    on_stack: @mutable [bool8],
     tarjan_stack: @mutable [u64],
     dfs_stack: @mutable [|bsp|::TarjanDfsFrame],
     order: @mutable [u64],
-    in_cycle: @mutable [bool],
+    in_cycle: @mutable [bool8],
     call_counts: @mutable [u64]
 ) -> |bsp|::BottomUpOrderSliceSummary {
     |bsp|::compute_bottom_up_order_into(
@@ -253,7 +253,7 @@ public machine ci_compute_bottom_up_order_into(
 
 public machine ci_split_call_site_provenance_into(
     call_operation_id: u64,
-    has_tail_return_edge: bool,
+    has_tail_return_edge: bool8,
     tail_return_edge_id: u64,
     edges: @[u64],
     obligation_count: u64,
@@ -291,14 +291,14 @@ public machine ci_cancel_float_bit_roundtrips_block_into(
     insts: @[|cfg|::RoundtripInstRow],
     def_counts: @[u64],
     reg_classes: @[u64],
-    in_settlement_block: bool,
-    has_f32_to_bits: @mutable [bool],
+    in_settlement_block: bool8,
+    has_f32_to_bits: @mutable [bool8],
     f32_to_bits_val: @mutable [u64],
-    has_bits_to_f32: @mutable [bool],
+    has_bits_to_f32: @mutable [bool8],
     bits_to_f32_val: @mutable [u64],
-    has_f64_to_bits: @mutable [bool],
+    has_f64_to_bits: @mutable [bool8],
     f64_to_bits_val: @mutable [u64],
-    has_bits_to_f64: @mutable [bool],
+    has_bits_to_f64: @mutable [bool8],
     bits_to_f64_val: @mutable [u64],
     aliased_dst_vregs: @mutable [u64],
     aliased_target_vregs: @mutable [u64]
@@ -325,10 +325,10 @@ public machine ci_analyze_callee_cycles_with_scratch(
     blocks: @[|ip|::CfgBlock],
     count: u64,
     out_preds: @mutable [u64],
-    out_in_cycle: @mutable [bool],
-    visited: @mutable [bool],
+    out_in_cycle: @mutable [bool8],
+    visited: @mutable [bool8],
     queue: @mutable [u64]
-) -> bool
+) -> bool8
     requires count <=
     blocks.length && count <= out_preds.length && count <= out_in_cycle.length {
     |ip|::analyze_callee_cycles_with_scratch(blocks, count, out_preds, out_in_cycle, visited, queue)

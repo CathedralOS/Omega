@@ -31,12 +31,12 @@ public const NODE_OP_MACHINE_ADDR_OR_LAYOUT: u8 = 6u8;
 public const NODE_OP_SELECT_MACHINE: u8 = 7u8;
 
 public data OptIndex [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 public data OptU64 [copy] {
-    some: bool;
+    some: bool8;
     value: u64;
 }
 
@@ -429,7 +429,7 @@ public machine declared_structural_type(
     decl: StructuralPlaceRow,
     fn_params: @[StructuralParamDecl],
     block_params: @[StructuralParamDecl],
-    has_result: bool,
+    has_result: bool8,
     result_place: u64,
     result_type: u64
 ) -> OptU64 {

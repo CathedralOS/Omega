@@ -20,7 +20,7 @@ data Parameter [copy] {
 }
 
 data Signature {
-    command: bool;
+    command: bool8;
     params: [Parameter; |ids|::MAX_SIG_PARAMS];
     count: u64;
     result: Scalar;
@@ -30,7 +30,7 @@ machine describe(
     surface: |emit|::ComponentExport,
     core: @|emit|::CompiledWasmModule,
     signature: @mutable Signature
-) -> bool {
+) -> bool8 {
     signature.command = surface in |emit|::ComponentExport::Command;
     signature.count = 0;
     signature.result = Scalar { .. };
@@ -88,7 +88,7 @@ machine describe_params(
     params: @[u8],
     signature: @mutable Signature,
     i: u64
-) -> bool
+) -> bool8
     requires i <= params.length
     terminates by params.length - i {
     transition {

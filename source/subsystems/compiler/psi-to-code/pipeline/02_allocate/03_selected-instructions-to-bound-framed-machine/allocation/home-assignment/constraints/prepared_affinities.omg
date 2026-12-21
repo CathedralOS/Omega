@@ -15,7 +15,7 @@ public data DomainAffinity [copy] {
     partner: u32;
     partner_domain: u32;
     weight: u16;
-    forward: bool;
+    forward: bool8;
 }
 
 public data EntryArgSeed [copy] {
@@ -40,7 +40,7 @@ public machine empty_affinity(
 
 public machine affinity_has_partner_domain(
     affinity: DomainAffinity
-) -> bool {
+) -> bool8 {
     affinity.partner_domain != DOMAIN_NONE
 }
 
@@ -184,7 +184,7 @@ machine maybe_scatter_entry(
     partner: u32,
     partner_domain: u32,
     weight: u16,
-    forward: bool
+    forward: bool8
 )
     requires offsets.length > domain_count {
     let d64: u64 = d as u64;
@@ -337,7 +337,7 @@ machine csr_contains_u32_loop(
     cursor: u64,
     end: u64,
     target: u32
-) -> bool
+) -> bool8
     requires cursor <= end && end <= neighbors.length
     terminates by end - cursor {
     transition cursor < end {
@@ -355,7 +355,7 @@ machine domains_conflict_csr(
     conflict_neighbors: @[u32],
     domain: u64,
     partner: u32
-) -> bool {
+) -> bool8 {
     match domain < conflict_offsets.length && domain + 1u64 < conflict_offsets.length {
         false -> false,
         true -> {
@@ -440,7 +440,7 @@ public machine propagate_entry_arg_views_csr(
             true -> {
                 let edge: DomainAffinity = affinity_entries[edge_cursor];
                 let next_dom: u64 = edge.partner_domain as u64;
-                let can_flow: bool = edge.forward && edge.partner_domain != DOMAIN_NONE && next_dom < domain_count && (entry_masks_out[next_dom] & bit) == 0u64
+                let can_flow: bool8 = edge.forward && edge.partner_domain != DOMAIN_NONE && next_dom < domain_count && (entry_masks_out[next_dom] & bit) == 0u64
                     && (candidates_masks[next_dom] & bit) != 0u64 && !domains_conflict_csr(
                     conflict_offsets,
                     conflict_neighbors,

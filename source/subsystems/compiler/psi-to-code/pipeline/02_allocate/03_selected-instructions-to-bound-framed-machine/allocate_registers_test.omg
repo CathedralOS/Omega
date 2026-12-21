@@ -54,7 +54,7 @@ public machine run_allocate_registers_test<const Test: AllocateRegistersTestFn>(
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -1479,7 +1479,7 @@ public machine test_post_alloc_and_recovery()
 
     let succ_off: [u32; 3] = [0u32, 1u32, 1u32];
     let succ_tgt: [u32; 1] = [1u32];
-    mutable live_in: [bool; 2];
+    mutable live_in: [bool8; 2];
     mutable pred_off: [u32; 3];
     mutable short_pred_off: [u32; 2];
     mutable pred_cnt: [u32; 2];

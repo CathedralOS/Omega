@@ -5,12 +5,12 @@ use static_interrupts_and_installation_lowering.omg as sil;
 
 public machine static_interrupt_plan_op(
     op: |sifa|::StaticInterruptOpKind,
-    is_x86_64: bool,
-    has_scalar_result: bool,
-    token_readable: bool,
+    is_x86_64: bool8,
+    has_scalar_result: bool8,
+    token_readable: bool8,
     token_bytes: u64,
     token_alignment: u64,
-    has_structural_result: bool,
+    has_structural_result: bool8,
     result_bytes: u64,
     result_alignment: u64
 ) -> |sifa|::StaticInterruptPlan {
@@ -28,11 +28,11 @@ public machine static_interrupt_plan_op(
 }
 
 public machine static_interrupt_is_shared_arrival_frame_ref(
-    is_shared_reference: bool,
-    referent_is_fixed_array: bool,
+    is_shared_reference: bool8,
+    referent_is_fixed_array: bool8,
     array_literal_len: u64,
-    element_is_u64: bool
-) -> bool {
+    element_is_u64: bool8
+) -> bool8 {
     |sifa|::is_shared_arrival_frame_reference(is_shared_reference, referent_is_fixed_array, array_literal_len, element_is_u64)
 }
 
@@ -49,15 +49,15 @@ public machine foreign_abi_entry_family(
 }
 
 public machine foreign_abi_validate_call_arity(
-    has_operation_site: bool,
-    is_unit_result: bool,
-    has_scalar_result: bool,
+    has_operation_site: bool8,
+    is_unit_result: bool8,
+    has_scalar_result: bool8,
     operand_count: u64,
     scalar_arg_count: u64,
     structural_arg_count: u64,
     callback_count: u64,
     private_callback_count: u64
-) -> bool {
+) -> bool8 {
     |sifa|::validate_foreign_call_arity(
         has_operation_site,
         is_unit_result,
@@ -74,12 +74,12 @@ public machine foreign_abi_validate_scalar_arguments(
     scalar_indices: @[u64],
     private_ordinals: @[u64],
     operand_count: u64
-) -> bool {
+) -> bool8 {
     |sifa|::validate_foreign_scalar_arguments(scalar_indices, private_ordinals, operand_count)
 }
 
 public machine static_interrupt_status_is_ok(
     status: |sil|::SiStatus
-) -> bool {
+) -> bool8 {
     |sil|::si_status_is_ok(status)
 }

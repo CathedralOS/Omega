@@ -24,7 +24,7 @@ public data Aarch64FeatureSet [copy] {
 }
 
 public data Aarch64FeatureRequirement [copy] {
-    valid: bool;
+    valid: bool8;
     profile: u8;
     features: Aarch64FeatureSet;
     identity: [u8; 32];
@@ -33,17 +33,16 @@ public data Aarch64FeatureRequirement [copy] {
 public machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     walk(a, b, 0u64)
 
     machine walk(
         left: @[u8; 32],
         right: @[u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
-        terminates by 32u64 - byte_index
-    {
+        terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
             true -> {
                 transition left[byte_index] == right[byte_index] {
@@ -130,8 +129,7 @@ public machine aarch64_feature_from_source_case(
         feature_index: u64
     ) -> u8
         requires feature_index <= AARCH64_FEATURE_COUNT
-        terminates by AARCH64_FEATURE_COUNT - feature_index
-    {
+        terminates by AARCH64_FEATURE_COUNT - feature_index {
         transition feature_index < AARCH64_FEATURE_COUNT {
             true -> {
                 let feature_tag: u8 = AARCH64_ALL_FEATURES[feature_index];
@@ -190,8 +188,7 @@ public machine aarch64_set_from_slice(
         bits: u32
     ) -> Aarch64FeatureSet
         requires feature_index <= features.length
-        terminates by features.length - feature_index
-    {
+        terminates by features.length - feature_index {
         transition feature_index < features.length {
             true -> walk(features, feature_index + 1u64, bits | aarch64_feature_bit(features[feature_index])),
             _ -> Aarch64FeatureSet { bits: bits }
@@ -201,7 +198,7 @@ public machine aarch64_set_from_slice(
 
 public machine aarch64_set_is_empty(
     set: Aarch64FeatureSet
-) -> bool {
+) -> bool8 {
     (set.bits & 31u32) == 0u32
 }
 
@@ -229,7 +226,7 @@ public machine aarch64_set_union(
 public machine aarch64_set_contains(
     set: Aarch64FeatureSet,
     feature: u8
-) -> bool {
+) -> bool8 {
     let bit: u32 = aarch64_feature_bit(feature);
     bit != 0u32 && (set.bits & bit) != 0u32
 }
@@ -247,7 +244,7 @@ public machine aarch64_set_with_implied(
 public machine aarch64_set_satisfies(
     have: Aarch64FeatureSet,
     required: Aarch64FeatureSet
-) -> bool {
+) -> bool8 {
     let h: u32 = aarch64_set_with_implied(have).bits;
     let n: u32 = aarch64_set_with_implied(required).bits;
     (n & (~h)) == 0u32
@@ -273,8 +270,7 @@ public machine aarch64_set_count(
         acc: u64
     ) -> u64
         requires feature_index <= 5u64, acc <= feature_index
-        terminates by 5u64 - feature_index
-    {
+        terminates by 5u64 - feature_index {
         transition feature_index < 5u64 {
             true -> {
                 let inc: u64 = match aarch64_set_contains(set, AARCH64_ALL_FEATURES[feature_index]) {
@@ -305,8 +301,7 @@ machine aarch64_requirement_identity(
         feature_index: u64
     )
         requires feature_index <= 5u64
-        terminates by 5u64 - feature_index
-    {
+        terminates by 5u64 - feature_index {
         transition feature_index < 5u64 {
             true -> {
                 let tag: u8 = AARCH64_ALL_FEATURES[feature_index];
@@ -331,7 +326,7 @@ machine aarch64_requirement_identity(
 
 machine profile_is_aarch64(
     profile: u8
-) -> bool {
+) -> bool8 {
     profile == |tp|::PROFILE_LINUX_ARM64 || profile == |tp|::PROFILE_MACOS_ARM64 || profile == |tp|::PROFILE_WINDOWS_ARM64
 }
 
@@ -363,7 +358,7 @@ public machine aarch64_requirement_for_profile(
 public machine aarch64_requirement_has_canonical_identity(
     enc: @mutable |dde|::DomainDigestEncoder,
     req: @Aarch64FeatureRequirement
-) -> bool {
+) -> bool8 {
     transition req.valid && profile_is_aarch64(req.profile) {
         true -> {
             let implied: Aarch64FeatureSet = aarch64_set_with_implied(req.features);

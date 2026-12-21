@@ -68,37 +68,37 @@ public data CryptoRoundEntry [copy] {
 }
 
 public data CryptoLaneTypeDesc [copy] {
-    is_single_field_record: bool;
-    field_is_fixed_array: bool;
+    is_single_field_record: bool8;
+    field_is_fixed_array: bool8;
     array_len: u64;
-    elem_is_unsigned_int: bool;
+    elem_is_unsigned_int: bool8;
     elem_bits: u16;
     byte_size: u32;
     alignment: u32;
 }
 
 public data CryptoCallArg [copy] {
-    is_structural: bool;
+    is_structural: bool8;
     access: u8;
-    indices_empty: bool;
+    indices_empty: bool8;
     place: u64;
     lane_type: CryptoLaneTypeDesc;
-    has_pointer: bool;
+    has_pointer: bool8;
     pointer_vreg: u32;
     projected_byte_offset: u32;
 }
 
 public data CryptoCallSpec [copy] {
     operation: u64;
-    has_machine: bool;
+    has_machine: bool8;
     machine_id: u64;
-    is_authored: bool;
-    has_suspension_crossing: bool;
-    has_claim_transfers: bool;
-    has_requirement_obligations: bool;
-    has_crash_continuations: bool;
-    has_access_bindings: bool;
-    has_structural_result: bool;
+    is_authored: bool8;
+    has_suspension_crossing: bool8;
+    has_claim_transfers: bool8;
+    has_requirement_obligations: bool8;
+    has_crash_continuations: bool8;
+    has_access_bindings: bool8;
+    has_structural_result: bool8;
     result_place: u64;
     result_lane_type: CryptoLaneTypeDesc;
     arg_count: u8;
@@ -109,7 +109,7 @@ public data CryptoCallSpec [copy] {
 
 public data CryptoEmitResult [copy] {
     status: u8;
-    matched: bool;
+    matched: bool8;
 }
 
 public data Packed128AuxKeys [copy] {
@@ -162,8 +162,8 @@ public data PackedTransportFragment [copy] {
 
 public data Packed128State [copy] {
     arch: |ssb|::TargetArchKind;
-    x86_aes_ni: bool;
-    x86_sha_ni: bool;
+    x86_aes_ni: bool8;
+    x86_sha_ni: bool8;
     aux: Packed128AuxKeys;
     next_vreg: u32;
     vreg_len: u64;
@@ -178,10 +178,10 @@ public data Packed128State [copy] {
 public data Packed128ArgSpec [copy] {
     access: u8;
     place: u64;
-    path_empty: bool;
-    type_ok: bool;
+    path_empty: bool8;
+    type_ok: bool8;
     byte_size: u32;
-    has_pointer: bool;
+    has_pointer: bool8;
     pointer_vreg: u32;
     projected_byte_offset: u32;
 }
@@ -192,19 +192,19 @@ public data Packed128RowSpec [copy] {
     imm_u8: u8;
     shuffle_lanes: [u8; 8];
     result_place: u64;
-    result_type_ok: bool;
+    result_type_ok: bool8;
     result_byte_size: u32;
     result_alignment: u32;
-    result_has_claims_or_quals: bool;
-    returns_in_gprs_hint: bool;
-    local_vector_only_hint: bool;
+    result_has_claims_or_quals: bool8;
+    returns_in_gprs_hint: bool8;
+    local_vector_only_hint: bool8;
     arg0: Packed128ArgSpec;
     arg1: Packed128ArgSpec;
     arg2: Packed128ArgSpec;
 }
 
 data Resolved128Input [copy] {
-    is_vector: bool;
+    is_vector: bool8;
     vreg: u32;
     pointer: u32;
     place: u64;
@@ -213,13 +213,13 @@ data Resolved128Input [copy] {
 }
 
 data VregLookup [copy] {
-    found: bool;
+    found: bool8;
     vreg: u32;
     byte_size: u32;
 }
 
 data CryptoRoundLookup [copy] {
-    found: bool;
+    found: bool8;
     round: CryptoRoundKind;
 }
 
@@ -719,7 +719,7 @@ public machine classify_packed_route(
 public machine crypto_lane_record(
     desc: CryptoLaneTypeDesc,
     lane_bits: u16
-) -> bool {
+) -> bool8 {
     let expected_len: u64 = match lane_bits == 8u16 {
         true -> 16u64,
         false ->
@@ -947,7 +947,7 @@ machine has_pointer_loop(
     count: u64,
     place: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= ptrs.length
     requires idx <= count
     terminates by count - idx {
@@ -1044,7 +1044,7 @@ machine crypto_arg_eligible(
     lane_bits: u16,
     ptrs: @[|fsl|::EmittedPointer],
     ptr_count: u64
-) -> bool
+) -> bool8
     requires ptr_count <= ptrs.length {
     arg.is_structural && arg.access == |pf8|::ACCESS_SHARED_BORROW && arg.indices_empty && crypto_lane_record(arg.lane_type, lane_bits) && has_pointer_loop(
         ptrs,
@@ -1072,14 +1072,14 @@ public machine emit_checked_crypto_round(
             transition !lk.found {
                 true -> CryptoEmitResult { status: |pf8|::PF_OK, matched: false },
                 false -> {
-                    let is_aes: bool = match lk.round {
+                    let is_aes: bool8 = match lk.round {
                         CryptoRoundKind::AesEncrypt -> true,
                         CryptoRoundKind::AesEncryptLast -> true,
                         CryptoRoundKind::AesDecrypt -> true,
                         CryptoRoundKind::AesDecryptLast -> true,
                         _ -> false
                     };
-                    let enabled: bool = match is_aes {
+                    let enabled: bool8 = match is_aes {
                         true -> st.x86_aes_ni,
                         false -> st.x86_sha_ni
                     };
@@ -1091,14 +1091,14 @@ public machine emit_checked_crypto_round(
                         CryptoRoundKind::Sha256Rounds2 -> 3u8,
                         _ -> 2u8
                     };
-                    let call_ok: bool = enabled && call.has_structural_result && call.arg_count == input_count && call.is_authored && !call.has_suspension_crossing
+                    let call_ok: bool8 = enabled && call.has_structural_result && call.arg_count == input_count && call.is_authored && !call.has_suspension_crossing
                         && !call.has_claim_transfers && !call.has_requirement_obligations && !call.has_crash_continuations && !call.has_access_bindings
                         && crypto_lane_record(call.result_lane_type, lane_bits);
                     let ptr_count: u64 = st.ptr_len;
                     transition !call_ok || ptr_count > ptrs.length {
                         true -> CryptoEmitResult { status: |pf8|::PF_OK, matched: false },
                         false -> {
-                            let args_ok: bool = crypto_arg_eligible(call.arg0, lane_bits, ptrs, ptr_count) && crypto_arg_eligible(
+                            let args_ok: bool8 = crypto_arg_eligible(call.arg0, lane_bits, ptrs, ptr_count) && crypto_arg_eligible(
                                 call.arg1,
                                 lane_bits,
                                 ptrs,
@@ -1258,7 +1258,7 @@ machine resolve_one_128_input(
     arg: Packed128ArgSpec,
     out_in: @mutable Resolved128Input
 ) -> u8 {
-    let valid: bool = arg.access == |pf8|::ACCESS_SHARED_BORROW && arg.place != result_place && arg.type_ok && arg.byte_size == expected_bytes;
+    let valid: bool8 = arg.access == |pf8|::ACCESS_SHARED_BORROW && arg.place != result_place && arg.type_ok && arg.byte_size == expected_bytes;
     let vec_count: u64 = st.vec_len;
     transition !valid || vec_count > vecs.length {
         true -> |pf8|::PF_ERR_INVALID,
@@ -1338,14 +1338,14 @@ machine resolve_one_128_input(
 
 machine input_is_loadable(
     inp: Resolved128Input
-) -> bool {
+) -> bool8 {
     inp.is_vector || inp.bytes == 4u32 || inp.bytes == 8u32 || inp.bytes == 16u32
 }
 
 machine can_load_input(
     aux: Packed128AuxKeys,
     inp: Resolved128Input
-) -> bool {
+) -> bool8 {
     match inp.is_vector {
         true -> true,
         false ->
@@ -1456,9 +1456,9 @@ machine emit_128_register_path(
     input_count: u64,
     reg_kind: u16,
     reg_key: u32,
-    is_reduce_int: bool,
-    returns_in_gprs: bool,
-    local_vector_only: bool,
+    is_reduce_int: bool8,
+    returns_in_gprs: bool8,
+    local_vector_only: bool8,
     store_key: u32
 ) -> u8
     requires input_count >= 1u64 && input_count <= 3u64 && input_count <= inputs.length {
@@ -1765,7 +1765,7 @@ machine emit_128_memory_fallback(
     input_count: u64,
     kind: u16,
     mem_key: u32,
-    needs_scratch: bool
+    needs_scratch: bool8
 ) -> u8
     requires input_count >= 1u64 && input_count <= 3u64 && input_count <= inputs.length {
     mutable ops: [u32; 5];
@@ -1877,7 +1877,7 @@ public machine emit_packed_integer(
             transition base_kind == |ppm|::SK_NONE || b0 == 0u32 {
                 true -> |pf8|::PF_ERR_INVALID,
                 false -> {
-                    let is_shuffle_general: bool = row.op_id == |ppm|::OP_SHUFFLE_I16X8 && !|ppm|::is_shuffle_fast_pattern(row.shuffle_lanes);
+                    let is_shuffle_general: bool8 = row.op_id == |ppm|::OP_SHUFFLE_I16X8 && !|ppm|::is_shuffle_fast_pattern(row.shuffle_lanes);
                     let kind: u16 = match is_shuffle_general {
                         true -> |ppm|::SK_PACKED_SHUFFLE_GENERAL_I16X8,
                         false -> base_kind
@@ -1901,7 +1901,7 @@ public machine emit_packed_integer(
                                                 false -> 1u64
                                             }
                                     };
-                                    let dup_unary: bool = (flags & FLAG_DUP_UNARY_ARG) != 0u16;
+                                    let dup_unary: bool8 = (flags & FLAG_DUP_UNARY_ARG) != 0u16;
                                     let arg1_spec: Packed128ArgSpec = match dup_unary {
                                         true -> row.arg0,
                                         false -> row.arg1
@@ -2024,20 +2024,20 @@ machine emit_packed_integer_dispatch(
     kind: u16,
     mem_key: u32,
     flags: u16,
-    is_shuffle_general: bool
+    is_shuffle_general: bool8
 ) -> u8
     requires input_count >= 1u64 && input_count <= 3u64 && input_count <= inputs.length {
-    let any_vector_input: bool = inputs[0u64].is_vector || (input_count >= 2u64 && inputs[1u64].is_vector) || (input_count >= 3u64 && inputs[2u64].is_vector);
-    let all_loadable: bool = input_is_loadable(inputs[0u64]) && (input_count < 2u64 || input_is_loadable(inputs[1u64])) && (input_count < 3u64
+    let any_vector_input: bool8 = inputs[0u64].is_vector || (input_count >= 2u64 && inputs[1u64].is_vector) || (input_count >= 3u64 && inputs[2u64].is_vector);
+    let all_loadable: bool8 = input_is_loadable(inputs[0u64]) && (input_count < 2u64 || input_is_loadable(inputs[1u64])) && (input_count < 3u64
         || input_is_loadable(inputs[2u64]));
-    let res_ok_size: bool = row.result_byte_size == 4u32 || row.result_byte_size == 8u32 || row.result_byte_size == 16u32;
+    let res_ok_size: bool8 = row.result_byte_size == 4u32 || row.result_byte_size == 8u32 || row.result_byte_size == 16u32;
     let eq: |ppm|::RegEquivResult = |ppm|::packed_reg_equivalent(kind, reg_keys);
-    let reg_supported: bool = |ppm|::packed_register_path_supported(st.arch, row.op_id) && res_ok_size && all_loadable && eq.found;
-    let can_load_all: bool = can_load_input(st.aux, inputs[0u64]) && (input_count < 2u64 || can_load_input(st.aux, inputs[1u64])) && (input_count < 3u64
+    let reg_supported: bool8 = |ppm|::packed_register_path_supported(st.arch, row.op_id) && res_ok_size && all_loadable && eq.found;
+    let can_load_all: bool8 = can_load_input(st.aux, inputs[0u64]) && (input_count < 2u64 || can_load_input(st.aux, inputs[1u64])) && (input_count < 3u64
         || can_load_input(st.aux, inputs[2u64]));
-    let returns_in_gprs: bool = reg_supported && can_load_all && st.aux.packed_to_gpr64 != 0u32 && (row.result_byte_size != 16u32 || st.aux.packed_high_to_gpr64 != 0u32)
+    let returns_in_gprs: bool8 = reg_supported && can_load_all && st.aux.packed_to_gpr64 != 0u32 && (row.result_byte_size != 16u32 || st.aux.packed_high_to_gpr64 != 0u32)
         && row.returns_in_gprs_hint;
-    let local_vector_only: bool = reg_supported && !returns_in_gprs && can_load_all && row.result_byte_size == 16u32 && !row.result_has_claims_or_quals
+    let local_vector_only: bool8 = reg_supported && !returns_in_gprs && can_load_all && row.result_byte_size == 16u32 && !row.result_has_claims_or_quals
         && st.aux.packed_load_128 != 0u32 && st.aux.packed_load_64_zext != 0u32 && st.aux.packed_load_32_zext != 0u32 && st.aux.packed_store_128 != 0u32
         && st.aux.packed_store_64 != 0u32 && st.aux.packed_store_32 != 0u32 && row.local_vector_only_hint;
     let store_key: u32 = match row.result_byte_size == 16u32 {
@@ -2052,8 +2052,8 @@ machine emit_packed_integer_dispatch(
                     }
             }
     };
-    let force_reg: bool = (flags & FLAG_FORCE_REG_PATH) != 0u16;
-    let take_reg_path: bool = reg_supported && (returns_in_gprs || local_vector_only || ((any_vector_input || force_reg) && can_load_all && store_key != 0u32));
+    let force_reg: bool8 = (flags & FLAG_FORCE_REG_PATH) != 0u16;
+    let take_reg_path: bool8 = reg_supported && (returns_in_gprs || local_vector_only || ((any_vector_input || force_reg) && can_load_all && store_key != 0u32));
     transition take_reg_path {
         true ->
             emit_128_register_path(
@@ -2076,11 +2076,11 @@ machine emit_packed_integer_dispatch(
                 store_key
             ),
         false -> {
-            let forbid_mem: bool = (flags & FLAG_FORBID_MEM_FALLBACK) != 0u16;
+            let forbid_mem: bool8 = (flags & FLAG_FORBID_MEM_FALLBACK) != 0u16;
             transition any_vector_input || forbid_mem {
                 true -> |pf8|::PF_ERR_INVALID,
                 false -> {
-                    let needs_scratch: bool = is_shuffle_general || (flags & FLAG_NEEDS_MEM_SCRATCH) != 0u16;
+                    let needs_scratch: bool8 = is_shuffle_general || (flags & FLAG_NEEDS_MEM_SCRATCH) != 0u16;
                     emit_128_memory_fallback(st, vregs, insts, fps, slots, ptrs, row, inputs, input_count, kind, mem_key, needs_scratch)
                 }
             }

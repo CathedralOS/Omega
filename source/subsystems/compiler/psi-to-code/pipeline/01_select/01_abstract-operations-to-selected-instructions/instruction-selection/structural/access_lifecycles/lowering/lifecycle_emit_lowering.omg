@@ -106,10 +106,10 @@ public data LcVregRes [copy] {
 }
 
 public data InitializeLifecycleSpec [copy] {
-    has_structural: bool;
-    has_profile_type: bool;
-    profile_has_home: bool;
-    has_fixed_image_len: bool;
+    has_structural: bool8;
+    has_profile_type: bool8;
+    profile_has_home: bool8;
+    has_fixed_image_len: bool8;
     image_length: u64;
     total_indices: u64;
     storage_indices: u64;
@@ -123,11 +123,11 @@ public data InitializeLifecycleSpec [copy] {
 }
 
 public data ViewLifecycleSpec [copy] {
-    has_structural: bool;
-    has_profile_type: bool;
-    storage_has_home: bool;
-    profile_has_home: bool;
-    has_fixed_view_size: bool;
+    has_structural: bool8;
+    has_profile_type: bool8;
+    storage_has_home: bool8;
+    profile_has_home: bool8;
+    has_fixed_view_size: bool8;
     required_size: u64;
     total_indices: u64;
     storage_indices: u64;
@@ -139,12 +139,12 @@ public data ViewLifecycleSpec [copy] {
 }
 
 public data RelocationLifecycleSpec [copy] {
-    has_structural: bool;
-    has_profile_type: bool;
-    run_is_record_with_fields: bool;
-    source_profile_has_home: bool;
-    dst_profile_has_home: bool;
-    owner_storage_path_valid: bool;
+    has_structural: bool8;
+    has_profile_type: bool8;
+    run_is_record_with_fields: bool8;
+    source_profile_has_home: bool8;
+    dst_profile_has_home: bool8;
+    owner_storage_path_valid: bool8;
     run_backing_region_offset: u32;
     total_indices: u64;
     run_indices: u64;
@@ -160,14 +160,14 @@ public data RelocationLifecycleSpec [copy] {
 }
 
 public data MoveOutLifecycleSpec [copy] {
-    has_structural: bool;
-    has_profile_type: bool;
-    owner_storage_path_valid: bool;
-    profile_has_home: bool;
-    result_is_single_moved_sum: bool;
+    has_structural: bool8;
+    has_profile_type: bool8;
+    owner_storage_path_valid: bool8;
+    profile_has_home: bool8;
+    result_is_single_moved_sum: bool8;
     moved_field_count: u64;
-    owner_type_matches: bool;
-    schema_type_matches: bool;
+    owner_type_matches: bool8;
+    schema_type_matches: bool8;
     total_indices: u64;
     storage_indices: u64;
     profile_indices: u64;
@@ -327,7 +327,7 @@ public machine emit_compare(
     place: u64,
     lhs: u32,
     rhs: u32,
-    is_equal: bool
+    is_equal: bool8
 ) -> LcVregRes {
     let k_cmp: u32 = st.keys.compare_i64;
     let k_bool: u32 = st.keys.materialize_boolean;
@@ -604,7 +604,7 @@ machine emit_decide_tail(
     let sf: LcVregRes = lc_binary(st, insts, owner_place, LifecycleInstKind::WrappingSubtractI64, two.vreg, sup.vreg);
     let ftag: LcVregRes = lc_binary(st, insts, owner_place, LifecycleInstKind::WrappingMultiplyI64, range, sf.vreg);
     let clen: LcVregRes = lc_binary(st, insts, owner_place, LifecycleInstKind::WrappingMultiplyI64, req, rdy.vreg);
-    let ok: bool = vm.status == LC_OK && vc.status == LC_OK && ares.status == LC_OK && aln.status == LC_OK && sup0.status == LC_OK && sup.status == LC_OK
+    let ok: bool8 = vm.status == LC_OK && vc.status == LC_OK && ares.status == LC_OK && aln.status == LC_OK && sup0.status == LC_OK && sup.status == LC_OK
         && rs.status == LC_OK && rdy.status == LC_OK && otag.status == LC_OK && two.status == LC_OK && sf.status == LC_OK && ftag.status == LC_OK
         && clen.status == LC_OK;
     match ok {
@@ -864,9 +864,9 @@ public machine emit_initialize_lifecycle(
     spec: InitializeLifecycleSpec
 ) -> u8 {
     let layout: |al|::ResultLayoutResult = |al|::derive_result_layout(spec.layout_spec);
-    let idx_ok: bool = spec.storage_indices <= spec.total_indices && spec.value_indices <= spec.total_indices - spec.storage_indices && spec.profile_indices == spec.total_indices - spec.storage_indices - spec.value_indices;
+    let idx_ok: bool8 = spec.storage_indices <= spec.total_indices && spec.value_indices <= spec.total_indices - spec.storage_indices && spec.profile_indices == spec.total_indices - spec.storage_indices - spec.value_indices;
     let scr_sz: |al|::OptU32 = |al|::checked_offset_u32(COMPATIBILITY_SCRATCH_BYTES, spec.image_length);
-    let valid: bool = spec.has_structural && spec.has_profile_type && spec.profile_has_home && spec.has_fixed_image_len && spec.image_length <= 4294967295u64
+    let valid: bool8 = spec.has_structural && spec.has_profile_type && spec.profile_has_home && spec.has_fixed_image_len && spec.image_length <= 4294967295u64
         && layout.ok && layout.returned_kind == |al|::RETURNED_OWNED && idx_ok && scr_sz.ok;
     transition !valid {
         true -> LC_ERR_CUSTODY,
@@ -1218,8 +1218,8 @@ public machine emit_view_lifecycle(
     spec: ViewLifecycleSpec
 ) -> u8 {
     let layout: |al|::ResultLayoutResult = |al|::derive_result_layout(spec.layout_spec);
-    let idx_ok: bool = spec.storage_indices <= spec.total_indices && spec.profile_indices == spec.total_indices - spec.storage_indices;
-    let valid: bool = spec.has_structural && spec.has_profile_type && spec.storage_has_home && spec.profile_has_home && spec.has_fixed_view_size
+    let idx_ok: bool8 = spec.storage_indices <= spec.total_indices && spec.profile_indices == spec.total_indices - spec.storage_indices;
+    let valid: bool8 = spec.has_structural && spec.has_profile_type && spec.storage_has_home && spec.profile_has_home && spec.has_fixed_view_size
         && layout.ok && layout.returned_kind == |al|::RETURNED_BORROWED && layout.ready_owner.byte_size == 8u32 && idx_ok;
     transition !valid {
         true -> LC_ERR_CUSTODY,
@@ -1370,10 +1370,10 @@ public machine emit_relocation_lifecycle(
     spec: RelocationLifecycleSpec
 ) -> u8 {
     let layout: |al|::ResultLayoutResult = |al|::derive_result_layout(spec.layout_spec);
-    let idx_ok: bool = spec.run_indices <= spec.total_indices && spec.dst_indices <= spec.total_indices - spec.run_indices && spec.src_profile_indices <= spec.total_indices - spec.run_indices - spec.dst_indices
+    let idx_ok: bool8 = spec.run_indices <= spec.total_indices && spec.dst_indices <= spec.total_indices - spec.run_indices && spec.src_profile_indices <= spec.total_indices - spec.run_indices - spec.dst_indices
         && spec.dst_profile_indices == spec.total_indices - spec.run_indices - spec.dst_indices - spec.src_profile_indices;
     let backing_off: |al|::OptU32 = |al|::checked_offset_u32(layout.returned_owner.byte_offset, spec.run_backing_region_offset as u64);
-    let valid: bool = spec.has_structural && spec.has_profile_type && spec.layout_spec.owner_kind == |al|::OWNER_RUN && spec.run_is_record_with_fields
+    let valid: bool8 = spec.has_structural && spec.has_profile_type && spec.layout_spec.owner_kind == |al|::OWNER_RUN && spec.run_is_record_with_fields
         && spec.source_profile_has_home && spec.dst_profile_has_home && spec.owner_storage_path_valid && layout.ok && layout.returned_kind == |al|::RETURNED_OWNED
         && layout.has_ready_vacated && layout.has_ready_count && idx_ok && backing_off.ok;
     transition !valid {
@@ -1591,7 +1591,7 @@ machine emit_relocation_body(
         }
     );
     let s12: u8 = lc_require_nonzero(st, insts, spec.result_place, wf1);
-    let ok: bool = s0 == LC_OK && s1 == LC_OK && s2 == LC_OK && s3 == LC_OK && s4 == LC_OK && s5 == LC_OK && s6 == LC_OK && s7 == LC_OK && s8 == LC_OK
+    let ok: bool8 = s0 == LC_OK && s1 == LC_OK && s2 == LC_OK && s3 == LC_OK && s4 == LC_OK && s5 == LC_OK && s6 == LC_OK && s7 == LC_OK && s8 == LC_OK
         && s9 == LC_OK && s10 == LC_OK && s11 == LC_OK && s12 == LC_OK;
     transition !ok {
         true -> LC_ERR_CAPACITY,
@@ -1629,7 +1629,7 @@ machine emit_relocation_disjoint_and_commit(
     let otag: LcVregRes = lc_binary(st, insts, spec.result_place, LifecycleInstKind::BitwiseXorI64, one.vreg, rdy.vreg);
     let ftag: LcVregRes = lc_const(st, insts, spec.result_place, 2u64);
     let clen: LcVregRes = lc_binary(st, insts, spec.result_place, LifecycleInstKind::WrappingMultiplyI64, slen, rdy.vreg);
-    let ok: bool = send.status == LC_OK && dend.status == LC_OK && before.status == LC_OK && after.status == LC_OK && zero.status == LC_OK && empty.status == LC_OK
+    let ok: bool8 = send.status == LC_OK && dend.status == LC_OK && before.status == LC_OK && after.status == LC_OK && zero.status == LC_OK && empty.status == LC_OK
         && disj0.status == LC_OK && disj.status == LC_OK && compat.status == LC_OK && rdy.status == LC_OK && one.status == LC_OK && otag.status == LC_OK
         && ftag.status == LC_OK && clen.status == LC_OK;
     transition !ok {
@@ -1684,7 +1684,7 @@ machine emit_relocation_disjoint_and_commit(
             let s_wc: u8 = lc_write_word(st, insts, spec.result_place, rptr, layout.ready_count_offset, 8u32, cnt);
             let s_we: u8 = lc_when_end(st, insts, spec.result_place);
             let s_tg: u8 = lc_write_word(st, insts, spec.result_place, rptr, layout.tag_offset, 4u32, dec.outcome_tag);
-            let tail_ok: bool = s_wf == LC_OK && s_fp0 == LC_OK && s_fp1 == LC_OK && s_cb == LC_OK && s_wb == LC_OK && s_cp0 == LC_OK && s_cp1 == LC_OK
+            let tail_ok: bool8 = s_wf == LC_OK && s_fp0 == LC_OK && s_fp1 == LC_OK && s_cb == LC_OK && s_wb == LC_OK && s_cp0 == LC_OK && s_cp1 == LC_OK
                 && s_wc == LC_OK && s_we == LC_OK && s_tg == LC_OK;
             transition !tail_ok {
                 true -> LC_ERR_CUSTODY,
@@ -1704,8 +1704,8 @@ public machine emit_move_out_lifecycle(
     ptrs: @mutable [LifecyclePtrEntry],
     spec: MoveOutLifecycleSpec
 ) -> u8 {
-    let idx_ok: bool = spec.storage_indices <= spec.total_indices && spec.profile_indices == spec.total_indices - spec.storage_indices;
-    let valid: bool = spec.has_structural && spec.has_profile_type && spec.owner_storage_path_valid && spec.profile_has_home && spec.result_is_single_moved_sum
+    let idx_ok: bool8 = spec.storage_indices <= spec.total_indices && spec.profile_indices == spec.total_indices - spec.storage_indices;
+    let valid: bool8 = spec.has_structural && spec.has_profile_type && spec.owner_storage_path_valid && spec.profile_has_home && spec.result_is_single_moved_sum
         && spec.moved_field_count == 2u64 && spec.owner_type_matches && spec.schema_type_matches && idx_ok;
     transition !valid {
         true -> LC_ERR_CUSTODY,

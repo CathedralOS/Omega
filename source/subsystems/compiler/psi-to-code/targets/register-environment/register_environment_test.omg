@@ -35,7 +35,7 @@ public machine with_reg_env_bufs<const Test: RegEnvTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     ensures ok
     crashes? Trap {
@@ -542,7 +542,7 @@ public machine test_alpha_physical_register_model_and_allocation_window(
     check_clobbers(@model, 0);
 
     mutable encoded: [u8; 32768];
-    mutable flags: [bool; 256];
+    mutable flags: [bool8; 256];
     mutable none: [|rm|::RegisterReservationOverlay; 1];
     let conventions: [|rm|::PreservationConvention; 1] = [c];
     let validated: |rm|::PhysicalModelValidationResult = |rm|::validate_physical_register_model(
@@ -619,7 +619,7 @@ public machine test_alpha_physical_register_model_and_allocation_window(
                 require_true(u.id == (idx as u16) && u.bits == 64u16 && u.kind == |rv|::UNIT_KIND_INTEGER_LANE);
                 require_true(v.id == (idx as u16) && v.bits == 64u16 && v.write_semantics == |rv|::WRITE_SEM_EXACT_VIEW);
                 require_true(lk.found && (lk.register as u64) == idx);
-                let expected_alloc: bool = idx >= 16u64 && idx < 32u64;
+                let expected_alloc: bool8 = idx >= 16u64 && idx < 32u64;
                 require_true(v.allocatable == expected_alloc);
                 require_true(m.class_view_pool[idx] == v.id && m.view_unit_pool[idx] == u.id);
                 check_views(m, idx + 1u64)
@@ -723,7 +723,7 @@ public machine test_riscv64_physical_register_model_and_lp64d_roles(
                     false -> (idx - 32u64) as u8
                 };
                 require_true(lk.found && lk.bank == expected_bank && lk.register == expected_reg);
-                let expected_alloc: bool = match idx < 32u64 {
+                let expected_alloc: bool8 = match idx < 32u64 {
                     true -> idx == 9u64 || (idx >= 18u64 && idx <= 27u64),
                     false -> {
                         let fr: u64 = idx - 32u64;

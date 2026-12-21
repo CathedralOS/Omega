@@ -16,7 +16,7 @@ public const I32_MIN_I64: i64 = -2147483648i64;
 public const I32_MAX_I64: i64 = 2147483647i64;
 
 public data AeRange [copy] {
-    valid: bool;
+    valid: bool8;
     min: i64;
     max: i64;
 }
@@ -54,13 +54,13 @@ public machine ae_range_u8_widen(
 
 public machine ae_range_fits_i16(
     r: AeRange
-) -> bool {
+) -> bool8 {
     r.valid && r.min >= I16_MIN_I64 && r.max <= I16_MAX_I64
 }
 
 public machine ae_range_fits_i32(
     r: AeRange
-) -> bool {
+) -> bool8 {
     r.valid && r.min >= I32_MIN_I64 && r.max <= I32_MAX_I64
 }
 
@@ -317,7 +317,7 @@ public machine ae_range_sra_i32(
 public machine ae_range_add_fits_i16(
     a: AeRange,
     b: AeRange
-) -> bool {
+) -> bool8 {
     let amin: i64 = a.min;
     let amax: i64 = a.max;
     let bmin: i64 = b.min;
@@ -332,7 +332,7 @@ public machine ae_range_add_fits_i16(
 public machine ae_range_sub_fits_i16(
     a: AeRange,
     b: AeRange
-) -> bool {
+) -> bool8 {
     let amin: i64 = a.min;
     let amax: i64 = a.max;
     let bmin: i64 = b.min;

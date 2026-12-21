@@ -185,7 +185,7 @@ machine tuple2_lt(
     a1: u64,
     b0: u64,
     b1: u64
-) -> bool {
+) -> bool8 {
     match a0 < b0 {
         true -> true,
         _ ->
@@ -203,7 +203,7 @@ machine tuple3_lt(
     b0: u64,
     b1: u64,
     b2: u64
-) -> bool {
+) -> bool8 {
     match a0 < b0 {
         true -> true,
         _ ->
@@ -223,7 +223,7 @@ machine tuple4_lt(
     b1: u64,
     b2: u64,
     b3: u64
-) -> bool {
+) -> bool8 {
     match a0 < b0 {
         true -> true,
         _ ->
@@ -239,7 +239,7 @@ machine has_method_requirement_prefix(
     limit: u64,
     req_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires limit <= methods.length && idx <= limit
     terminates by limit - idx {
     transition idx < limit {
@@ -257,7 +257,7 @@ machine has_row_requirement_prefix(
     limit: u64,
     req_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires limit <= rows.length && idx <= limit
     terminates by limit - idx {
     transition idx < limit {
@@ -381,7 +381,7 @@ machine membership_has_subject(
     m: DomainMembership,
     parameter_count: u64,
     has_result: u64
-) -> bool {
+) -> bool8 {
     match m.subject_kind == SUBJECT_NORMAL_RESULT {
         true -> has_result == 1,
         _ ->
@@ -447,7 +447,7 @@ machine validate_invocations(
     transition idx < end {
         true -> {
             let cur: SyncInvocation = invocations[idx];
-            let valid_item: bool = match cur.kind == INVOCATION_PARAMETER {
+            let valid_item: bool8 = match cur.kind == INVOCATION_PARAMETER {
                 true -> cur.parameter_index < parameter_count,
                 _ ->
                     match cur.kind == INVOCATION_SERVICE {
@@ -702,7 +702,7 @@ machine validate_methods_loop(
             match m.name_id == 0 || m.requirement_id == 0 || m.has_result > 1 {
                 true -> ERR_METHOD_ORDER_OR_DUP,
                 _ -> {
-                    let order_ok: bool = match idx > 0 {
+                    let order_ok: bool8 = match idx > 0 {
                         true -> tuple2_lt(methods[idx - 1].name_id, methods[idx - 1].requirement_id, m.name_id, m.requirement_id),
                         _ -> true
                     };
@@ -811,7 +811,7 @@ machine validate_rows_loop(
                     match r.has_calling_signature > 1 || (r.has_calling_signature == 1 && r.calling_signature == 0) {
                         true -> ERR_CALLING_SIGNATURE_INVALID,
                         _ -> {
-                            let order_ok: bool = match idx > 0 {
+                            let order_ok: bool8 = match idx > 0 {
                                 true ->
                                     tuple3_lt(
                                         raw_rows[idx - 1].name_id,
@@ -833,7 +833,7 @@ machine validate_rows_loop(
                                             match brc != STATUS_OK {
                                                 true -> brc,
                                                 _ -> {
-                                                    let closed_mismatch: bool = r.requirement_id != r.declared_requirement_id && (r.has_calling_signature == 0
+                                                    let closed_mismatch: bool8 = r.requirement_id != r.declared_requirement_id && (r.has_calling_signature == 0
                                                         || (r.binding_tag != BINDING_EVALUATED && r.binding_tag != BINDING_SCALAR));
                                                     match closed_mismatch {
                                                         true -> ERR_CLOSED_ROW_CALLING_APP,
@@ -1098,7 +1098,7 @@ machine rp_req_table_probe_insert(
     pos: u64,
     steps: u64,
     req_id: u64
-) -> bool
+) -> bool8
     requires cap > 0 && cap <= slots.length && pos < cap && steps <= cap && req_id != 0
     terminates by cap - steps {
     transition steps < cap {
@@ -1130,7 +1130,7 @@ machine rp_req_table_insert(
     slots: @mutable [u64],
     cap: u64,
     req_id: u64
-) -> bool
+) -> bool8
     requires cap > 0 && cap < 9223372036854775807 && cap <= slots.length && req_id != 0 {
     let low: u64 = req_id % cap;
     let high: u64 = (req_id / cap) % cap;
@@ -1141,7 +1141,7 @@ machine rp_req_table_insert(
 machine rp_validate_methods_unbounded(
     methods: @[MethodSchema],
     method_count: u64,
-    use_req_table: bool,
+    use_req_table: bool8,
     req_slots: @mutable [u64],
     req_cap: u64,
     entry_claims: @[EntryClaim],
@@ -1174,11 +1174,11 @@ machine rp_validate_methods_unbounded(
             match m.name_id == 0 || m.requirement_id == 0 || m.has_result > 1 {
                 true -> ERR_METHOD_ORDER_OR_DUP,
                 _ -> {
-                    let order_ok: bool = match idx > 0 {
+                    let order_ok: bool8 = match idx > 0 {
                         true -> tuple2_lt(methods[idx - 1].name_id, methods[idx - 1].requirement_id, m.name_id, m.requirement_id),
                         _ -> true
                     };
-                    let unique_req: bool = match use_req_table {
+                    let unique_req: bool8 = match use_req_table {
                         true -> rp_req_table_insert(req_slots, req_cap, m.requirement_id),
                         _ -> !has_method_requirement_prefix(methods, idx, m.requirement_id, 0)
                     };
@@ -1238,7 +1238,7 @@ machine rp_validate_rows_unbounded(
     method_count: u64,
     raw_rows: @[RawProviderRow],
     row_count: u64,
-    use_req_table: bool,
+    use_req_table: bool8,
     req_slots: @mutable [u64],
     req_cap: u64,
     out_rows: @mutable [RetainedPlanRow],
@@ -1263,7 +1263,7 @@ machine rp_validate_rows_unbounded(
                     match r.has_calling_signature > 1 || (r.has_calling_signature == 1 && r.calling_signature == 0) {
                         true -> ERR_CALLING_SIGNATURE_INVALID,
                         _ -> {
-                            let order_ok: bool = match idx > 0 {
+                            let order_ok: bool8 = match idx > 0 {
                                 true ->
                                     tuple3_lt(
                                         raw_rows[idx - 1].name_id,
@@ -1275,7 +1275,7 @@ machine rp_validate_rows_unbounded(
                                     ),
                                 _ -> true
                             };
-                            let unique_req: bool = match use_req_table {
+                            let unique_req: bool8 = match use_req_table {
                                 true -> rp_req_table_insert(req_slots, req_cap, r.requirement_id),
                                 _ -> !has_row_requirement_prefix(@out_rows[..], idx, r.requirement_id, 0)
                             };
@@ -1289,7 +1289,7 @@ machine rp_validate_rows_unbounded(
                                             match brc != STATUS_OK {
                                                 true -> brc,
                                                 _ -> {
-                                                    let closed_mismatch: bool = r.requirement_id != r.declared_requirement_id && (r.has_calling_signature == 0
+                                                    let closed_mismatch: bool8 = r.requirement_id != r.declared_requirement_id && (r.has_calling_signature == 0
                                                         || (r.binding_tag != BINDING_EVALUATED && r.binding_tag != BINDING_SCALAR));
                                                     match closed_mismatch {
                                                         true -> ERR_CLOSED_ROW_CALLING_APP,
@@ -1400,12 +1400,12 @@ public machine read_provider_plan_input_unbounded(
                     match row_count > out_rows.length || method_count > covered_scratch.length || method_count >= 4611686018427387903 || row_count >= 4611686018427387903 {
                         true -> fail_plan_summary(ERR_CAPACITY),
                         _ -> {
-                            let use_m_table: bool = method_count > UNBOUNDED_LINEAR_REQ_LIMIT;
+                            let use_m_table: bool8 = method_count > UNBOUNDED_LINEAR_REQ_LIMIT;
                             let m_cap: u64 = match use_m_table {
                                 true -> method_count * 2 + 1,
                                 _ -> 0
                             };
-                            let use_r_table: bool = row_count > UNBOUNDED_LINEAR_REQ_LIMIT;
+                            let use_r_table: bool8 = row_count > UNBOUNDED_LINEAR_REQ_LIMIT;
                             let r_cap: u64 = match use_r_table {
                                 true -> row_count * 2 + 1,
                                 _ -> 0

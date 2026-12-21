@@ -12,7 +12,7 @@ use provenance.omg as prov;
 // 1. bindings.omg
 public machine nb_check_unique_boundaries(
     boundary_ids: @[u64]
-) -> bool {
+) -> bool8 {
     |bd|::check_unique_boundaries(boundary_ids)
 }
 
@@ -27,17 +27,17 @@ public machine nb_validate_opaque_applications_roster_into(
     expected: @[|bd|::OpaqueCustodyRow],
     actual: @[|bd|::OpaqueCustodyRow],
     actual_scratch: @mutable [|bd|::OpaqueCustodyRow],
-    seen_scratch: @mutable [bool]
+    seen_scratch: @mutable [bool8]
 ) -> u8 {
     |bd|::validate_opaque_applications_roster_into(expected, actual, actual_scratch, seen_scratch)
 }
 
 // 2. function_field.omg
 public machine nb_resolve_function_field_candidate(
-    owner_matches: bool,
+    owner_matches: bool8,
     target_member_hash: u64,
     pointer_bytes: u64,
-    require_readable: bool,
+    require_readable: bool8,
     candidates: @[|ff|::FunctionFieldCandidate]
 ) -> |ff|::FunctionFieldResult {
     |ff|::resolve_function_field_candidate(owner_matches, target_member_hash, pointer_bytes, require_readable, candidates)
@@ -49,7 +49,7 @@ public machine nb_dense_machine_set_contains(
     overflow: @[u64],
     overflow_len: u64,
     id: u64
-) -> bool
+) -> bool8
     requires overflow_len <= overflow.length {
     |ffp|::dense_machine_set_contains(words, overflow, overflow_len, id)
 }
@@ -60,7 +60,7 @@ public machine nb_structural_type_contains_in_graph(
     edges: @[|prov|::StructuralTypeEdge],
     root_type_id: u32,
     target_type_id: u32
-) -> bool {
+) -> bool8 {
     |prov|::structural_type_contains_in_graph(type_count, edges, root_type_id, target_type_id)
 }
 
@@ -70,7 +70,7 @@ public machine nb_build_call_graph_csr_u32(
     offsets_out: @mutable [u32],
     write_cursors: @mutable [u32],
     targets_out: @mutable [u32]
-) -> bool {
+) -> bool8 {
     |prov|::build_call_graph_csr_u32(machine_count, edges, offsets_out, write_cursors, targets_out)
 }
 
@@ -80,7 +80,7 @@ public machine nb_build_type_graph_csr_u32(
     offsets_out: @mutable [u32],
     write_cursors: @mutable [u32],
     targets_out: @mutable [u32]
-) -> bool {
+) -> bool8 {
     |prov|::build_type_graph_csr_u32(type_count, edges, offsets_out, write_cursors, targets_out)
 }
 
@@ -93,7 +93,7 @@ public machine nb_structural_type_contains_csr_u32(
     visit_gen: @mutable [u32],
     cur_gen: u32,
     worklist: @mutable [u32]
-) -> bool {
+) -> bool8 {
     |prov|::structural_type_contains_csr_u32(type_count, type_offsets, type_targets, root_type_id, target_type_id, visit_gen, cur_gen, worklist)
 }
 
@@ -141,7 +141,7 @@ public machine nb_wrapper_closure_only_views_input_extent_csr_u32(
     type_targets_scratch: @mutable [u32],
     type_visit_gen_scratch: @mutable [u32],
     type_worklist_scratch: @mutable [u32]
-) -> bool {
+) -> bool8 {
     |prov|::wrapper_closure_only_views_input_extent_csr_u32(
         machine_count,
         root_machine_id,

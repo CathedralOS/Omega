@@ -13,7 +13,7 @@ public machine run_published_entry_bytes_test<const Test: PublishedEntryBytesTes
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

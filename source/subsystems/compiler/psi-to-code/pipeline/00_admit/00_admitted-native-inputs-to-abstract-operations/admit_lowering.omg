@@ -5,6 +5,6 @@ use {native_execution_scope}/execution_scope.omg as s0_es;
 public machine stage00_scope_target_admitted(
     req: u8,
     arch: u8
-) -> bool {
+) -> bool8 {
     |s0_es|::scope_target_accepts(req, arch)
 }

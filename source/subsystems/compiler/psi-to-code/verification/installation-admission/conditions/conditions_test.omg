@@ -39,7 +39,7 @@ public machine with_conditions_bufs<const Test: ConditionsTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -63,7 +63,7 @@ machine bytes_eq_range(
     b: @[u8],
     b_start: u64,
     b_end: u64
-) -> bool {
+) -> bool8 {
     match a_start <= a_end && a_end <= a.length && b_start <= b_end && b_end <= b.length {
         true -> |tp|::bytes_eq(@a[a_start..a_end], @b[b_start..b_end]),
         _ -> false
@@ -73,14 +73,14 @@ machine bytes_eq_range(
 machine all_bytes_equal(
     buf: @[u8; 32],
     val: u8
-) -> bool {
+) -> bool8 {
     walk(buf, val, 0u64)
 
     machine walk(
         buf: @[u8; 32],
         val: u8,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32u64
         terminates by 32u64 - i {
         transition i < 32u64 {

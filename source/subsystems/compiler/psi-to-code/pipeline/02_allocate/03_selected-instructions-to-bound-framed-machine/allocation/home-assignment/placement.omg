@@ -256,7 +256,7 @@ public data DomainSpec [copy] {
 // `base_unit` is the first physical register unit (e.g. `dN` and `qN` share unit `N`).
 public data PhysicalViewUnit [copy] {
     class_id: u16;
-    has_base_unit: bool;
+    has_base_unit: bool8;
     base_unit: u16;
 }
 
@@ -268,7 +268,7 @@ public machine affinity_views_match(
     views: @[PhysicalViewUnit],
     candidate: u16,
     partner: u16
-) -> bool {
+) -> bool8 {
     match candidate == partner {
         true -> true,
         false -> {
@@ -333,15 +333,15 @@ machine strands_any_neighbor_loop(
     domain_count: u64,
     conflict_mask: u64,
     view_bit: u64,
-    active: @[bool],
+    active: @[bool8],
     viable_masks: @[u64],
     scan: u64
-) -> bool
+) -> bool8
     requires scan <= domain_count && domain_count <= 64u64 && domain_count <= active.length && domain_count <= viable_masks.length
     terminates by domain_count - scan {
     transition scan < domain_count {
         true -> {
-            let interferes: bool = (conflict_mask & (1u64 << scan)) != 0u64;
+            let interferes: bool8 = (conflict_mask & (1u64 << scan)) != 0u64;
             match interferes && active[scan] {
                 true -> {
                     let rem: u64 = viable_masks[scan] & (view_bit ^ 18446744073709551615u64);
@@ -361,7 +361,7 @@ machine compute_non_stranding_mask_loop(
     domain_count: u64,
     conflict_mask: u64,
     candidates: u64,
-    active: @[bool],
+    active: @[bool8],
     viable_masks: @[u64],
     view: u64,
     acc: u64
@@ -410,7 +410,7 @@ machine pick_best_view_loop(
                         true -> 1000u64,
                         _ -> 0u64
                     };
-                    let is_fresh_cs: bool = (callee_saved_mask & bit) != 0u64 && (used_preserved_mask & bit) == 0u64;
+                    let is_fresh_cs: bool8 = (callee_saved_mask & bit) != 0u64 && (used_preserved_mask & bit) == 0u64;
                     let pres_bonus: u64 = match is_fresh_cs {
                         true -> 0u64,
                         _ -> 100u64
@@ -435,7 +435,7 @@ machine update_neighbors_loop(
     conflict_mask: u64,
     view_bit: u64,
     specs: @[DomainSpec],
-    active: @[bool],
+    active: @[bool8],
     viable_masks: @mutable [u64],
     degrees: @mutable [u16],
     tree: @mutable [u64],
@@ -452,7 +452,7 @@ machine update_neighbors_loop(
     terminates by domain_count - scan {
     transition scan < domain_count {
         true -> {
-            let interferes: bool = (conflict_mask & (1u64 << scan)) != 0u64;
+            let interferes: bool8 = (conflict_mask & (1u64 << scan)) != 0u64;
             match interferes && active[scan] {
                 true -> {
                     let old_deg: u16 = degrees[scan];
@@ -486,7 +486,7 @@ machine update_neighbors_loop(
 machine init_domains_loop(
     specs: @[DomainSpec],
     idx: u64,
-    active: @mutable [bool],
+    active: @mutable [bool8],
     viable_masks: @mutable [u64],
     degrees: @mutable [u16],
     init_keys: @mutable [u64],
@@ -521,7 +521,7 @@ machine assign_loop(
     views: @[PhysicalViewUnit],
     callee_saved_mask: u64,
     used_preserved_mask: u64,
-    active: @mutable [bool],
+    active: @mutable [bool8],
     viable_masks: @mutable [u64],
     degrees: @mutable [u16],
     tree: @mutable [u64],
@@ -638,14 +638,14 @@ machine check_spec_symmetry_inner_loop(
     i: u64,
     mask_i: u64,
     j: u64
-) -> bool
+) -> bool8
     requires specs.length <= 16u64 && i < specs.length && j <= specs.length
     terminates by specs.length - j {
     transition j < specs.length {
         false -> true,
         true -> {
-            let ij: bool = ((mask_i >> j) & 1u64) != 0u64;
-            let ji: bool = ((specs[j].conflict_mask >> i) & 1u64) != 0u64;
+            let ij: bool8 = ((mask_i >> j) & 1u64) != 0u64;
+            let ji: bool8 = ((specs[j].conflict_mask >> i) & 1u64) != 0u64;
             match ij == ji {
                 false -> false,
                 true -> check_spec_symmetry_inner_loop(specs, i, mask_i, j + 1u64)
@@ -657,15 +657,15 @@ machine check_spec_symmetry_inner_loop(
 machine specs_conflicts_valid_loop(
     specs: @[DomainSpec],
     idx: u64
-) -> bool
+) -> bool8
     requires specs.length <= 16u64 && idx <= specs.length
     terminates by specs.length - idx {
     transition idx < specs.length {
         false -> true,
         true -> {
             let mask: u64 = specs[idx].conflict_mask;
-            let self_hit: bool = (mask & (1u64 << idx)) != 0u64;
-            let oob_bits: bool = (mask >> specs.length) != 0u64;
+            let self_hit: bool8 = (mask & (1u64 << idx)) != 0u64;
+            let oob_bits: bool8 = (mask >> specs.length) != 0u64;
             match self_hit || oob_bits || !check_spec_symmetry_inner_loop(specs, idx, mask, idx + 1u64) {
                 true -> false,
                 false -> specs_conflicts_valid_loop(specs, idx + 1u64)
@@ -684,7 +684,7 @@ public machine assign_homes_packed_with_views(
     match !specs_conflicts_valid_loop(specs, 0u64) {
         true -> ASSIGN_NO_COMPATIBLE_HOME,
         false -> {
-            mutable active: [bool; 16] = [
+            mutable active: [bool8; 16] = [
                 false,
                 false,
                 false,
@@ -827,7 +827,7 @@ machine domains_conflict(
     conflict_masks: @[u64],
     first_domain: u32,
     second_domain: u32
-) -> bool {
+) -> bool8 {
     let a: u64 = first_domain as u64;
     let b: u64 = second_domain as u64;
     transition a < conflict_masks.length && b < 64u64 {
@@ -934,7 +934,7 @@ machine two_address_view_bonus_loop(
                         false -> NO_PARTNER
                     }
             };
-            let partner_matches: bool = partner_opt != NO_PARTNER && (partner_opt as u64) < homes.length && homes[partner_opt as u64] == candidate_view;
+            let partner_matches: bool8 = partner_opt != NO_PARTNER && (partner_opt as u64) < homes.length && homes[partner_opt as u64] == candidate_view;
             let add: u64 = match partner_matches {
                 true ->
                     match edge.weight >= 2u32 {
@@ -1014,7 +1014,7 @@ machine csr_contains_neighbor_loop(
     cursor: u64,
     end: u64,
     target: u64
-) -> bool
+) -> bool8
     requires end <= neighbors.length && cursor <= end
     terminates by end - cursor {
     transition cursor < end {
@@ -1032,7 +1032,7 @@ machine csr_offsets_valid_loop(
     domain_count: u64,
     neighbor_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires domain_count < offsets.length && idx <= domain_count
     terminates by domain_count - idx {
     transition idx < domain_count {
@@ -1055,7 +1055,7 @@ machine csr_edges_symmetric_inner_loop(
     u: u64,
     cursor: u64,
     end: u64
-) -> bool
+) -> bool8
     requires domain_count < offsets.length && end <= neighbors.length && cursor <= end
     terminates by end - cursor {
     transition cursor < end {
@@ -1082,7 +1082,7 @@ machine csr_conflicts_valid_loop(
     neighbors: @[u32],
     domain_count: u64,
     u: u64
-) -> bool
+) -> bool8
     requires domain_count < offsets.length && u <= domain_count
     terminates by domain_count - u {
     transition u < domain_count {
@@ -1103,9 +1103,9 @@ machine strands_any_neighbor_csr_loop(
     cursor: u64,
     end: u64,
     view_bit: u64,
-    active: @[bool],
+    active: @[bool8],
     viable_masks: @[u64]
-) -> bool
+) -> bool8
     requires end <= neighbors.length && cursor <= end
     terminates by end - cursor {
     transition cursor < end {
@@ -1131,7 +1131,7 @@ machine compute_non_stranding_mask_csr_loop(
     start: u64,
     end: u64,
     candidates: u64,
-    active: @[bool],
+    active: @[bool8],
     viable_masks: @[u64],
     view: u64,
     acc: u64
@@ -1161,7 +1161,7 @@ machine update_neighbors_csr_loop(
     end: u64,
     view_bit: u64,
     specs: @[DomainSpec],
-    active: @[bool],
+    active: @[bool8],
     viable_masks: @mutable [u64],
     degrees: @mutable [u16],
     tree: @mutable [u64]
@@ -1209,7 +1209,7 @@ machine init_domains_csr_loop(
     specs: @[DomainSpec],
     offsets: @[u32],
     idx: u64,
-    active: @mutable [bool],
+    active: @mutable [bool8],
     viable_masks: @mutable [u64],
     degrees: @mutable [u16],
     init_keys: @mutable [u64],
@@ -1251,7 +1251,7 @@ machine pool_has_affinity_match_loop(
     partner_view: u16,
     views: @[PhysicalViewUnit],
     view: u64
-) -> bool
+) -> bool8
     requires view <= 64u64
     terminates by 64u64 - view {
     transition view < 64u64 {
@@ -1274,7 +1274,7 @@ machine compute_entry_stolen_mask_csr_loop(
     cursor: u64,
     end: u64,
     search_mask: u64,
-    active: @[bool],
+    active: @[bool8],
     viable_masks: @[u64],
     entry_masks: @[u64],
     stolen_acc: u64
@@ -1315,7 +1315,7 @@ machine assign_loop_csr(
     callee_saved_mask: u64,
     used_preserved_mask: u64,
     base: u64,
-    active: @mutable [bool],
+    active: @mutable [bool8],
     viable_masks: @mutable [u64],
     degrees: @mutable [u16],
     tree: @mutable [u64],
@@ -1376,7 +1376,7 @@ machine assign_loop_csr(
                                                 },
                                                 false -> VIEW_NONE
                                             };
-                                            let has_partner_match: bool = match partner_view != VIEW_NONE {
+                                            let has_partner_match: bool8 = match partner_view != VIEW_NONE {
                                                 true -> pool_has_affinity_match_loop(pool, partner_view, views, 0u64),
                                                 false -> false
                                             };
@@ -1496,7 +1496,7 @@ public machine assign_homes_packed_csr_with_entry_views_into(
     entry_masks: @[u64],
     callee_saved_mask: u64,
     tree_base: u64,
-    active_scratch: @mutable [bool],
+    active_scratch: @mutable [bool8],
     viable_masks_scratch: @mutable [u64],
     degrees_scratch: @mutable [u16],
     init_keys_scratch: @mutable [u64],
@@ -1504,8 +1504,8 @@ public machine assign_homes_packed_csr_with_entry_views_into(
     homes_out: @mutable [u16]
 ) -> u32 {
     let n: u64 = specs.length;
-    let base_ok: bool = tree_base > 0u64 && tree_base <= 65536u64 && n <= tree_base && (tree_base & (tree_base - 1u64)) == 0u64 && 2u64 * tree_base <= tree_scratch.length;
-    let slices_ok: bool = n <= 65536u64 && conflict_offsets.length > n && n <= active_scratch.length && n <= viable_masks_scratch.length && n <= degrees_scratch.length
+    let base_ok: bool8 = tree_base > 0u64 && tree_base <= 65536u64 && n <= tree_base && (tree_base & (tree_base - 1u64)) == 0u64 && 2u64 * tree_base <= tree_scratch.length;
+    let slices_ok: bool8 = n <= 65536u64 && conflict_offsets.length > n && n <= active_scratch.length && n <= viable_masks_scratch.length && n <= degrees_scratch.length
         && n <= init_keys_scratch.length && n <= homes_out.length;
     match base_ok && slices_ok {
         false -> ASSIGN_NO_COMPATIBLE_HOME,
@@ -1550,7 +1550,7 @@ public machine assign_homes_packed_csr_into(
     views: @[PhysicalViewUnit],
     callee_saved_mask: u64,
     tree_base: u64,
-    active_scratch: @mutable [bool],
+    active_scratch: @mutable [bool8],
     viable_masks_scratch: @mutable [u64],
     degrees_scratch: @mutable [u16],
     init_keys_scratch: @mutable [u64],
@@ -1580,7 +1580,7 @@ machine domains_conflict_csr(
     conflict_neighbors: @[u32],
     first_domain: u32,
     second_domain: u32
-) -> bool {
+) -> bool8 {
     let a: u64 = first_domain as u64;
     let b: u64 = second_domain as u64;
     transition a + 1u64 < conflict_offsets.length {

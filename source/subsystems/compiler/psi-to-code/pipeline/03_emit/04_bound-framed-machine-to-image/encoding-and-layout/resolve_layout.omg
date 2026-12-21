@@ -51,34 +51,34 @@ public data EntryPublicationPipelineResult [copy] {
     published_kind: u64;
     prologue_next_pos: u64;
     lease_tag: u64;
-    import_has_body: bool;
+    import_has_body: bool8;
 }
 
 public machine admit_sealed_bound_form(
     form_kind: u64,
-    sealed_by_binder: bool
+    sealed_by_binder: bool8
 ) -> |resolve_views|::SealedRouteResult {
     |resolve_views|::route_bound_form(form_kind, sealed_by_binder)
 }
 
 public machine admit_sealed_bound_form_accepted(
     form_kind: u64,
-    sealed_by_binder: bool
-) -> bool {
+    sealed_by_binder: bool8
+) -> bool8 {
     |resolve_views|::route_bound_form(form_kind, sealed_by_binder).accepted
 }
 
 public machine admit_sealed_encoded_form(
     encoded_kind: u64,
-    sealed_by_encoder: bool
+    sealed_by_encoder: bool8
 ) -> |resolve_views|::SealedRouteResult {
     |resolve_views|::route_encoded_form(encoded_kind, sealed_by_encoder)
 }
 
 public machine publish_function_body_pipeline(
     form_kind: u64,
-    sealed_by_binder: bool,
-    sealed_by_encoder: bool,
+    sealed_by_binder: bool8,
+    sealed_by_encoder: bool8,
     header: |resolve_views|::BaselineHeaderInput,
     per_function_rows: @[u64],
     publish_request: |resolve_views|::BodyPublishRequest,
@@ -97,7 +97,7 @@ public machine publish_function_body_pipeline(
     protocol_count: u64,
     target_machine_id: u32,
     helper_branch_cond: u64,
-    has_residence_observation: bool,
+    has_residence_observation: bool8,
     residence_profile: u64,
     object_target: u64
 ) -> BodyPublicationPipelineResult
@@ -163,7 +163,7 @@ public machine publish_function_body_pipeline(
                                         zero_reg_len: 0u64
                                     },
                                 true -> {
-                                    let rosters_ok: bool = |frag_emit|::rosters_are_aligned_strict(selected_roster, layout_roster, protocol_roster);
+                                    let rosters_ok: bool8 = |frag_emit|::rosters_are_aligned_strict(selected_roster, layout_roster, protocol_roster);
                                     match rosters_ok {
                                         false ->
                                             BodyPublicationPipelineResult {
@@ -197,7 +197,7 @@ public machine publish_function_body_pipeline(
                                                         zero_reg_len: 0u64
                                                     },
                                                 false -> {
-                                                    let residence_ok: bool = |body_pools|::validate_image_residence_profile(
+                                                    let residence_ok: bool8 = |body_pools|::validate_image_residence_profile(
                                                         has_residence_observation,
                                                         residence_profile,
                                                         object_target
@@ -255,8 +255,8 @@ public machine publish_function_body_pipeline(
 
 public machine publish_entry_pipeline(
     form_kind: u64,
-    sealed_by_binder: bool,
-    sealed_by_encoder: bool,
+    sealed_by_binder: bool8,
+    sealed_by_encoder: bool8,
     arch: u64,
     hosted_bytes: @[u8],
     hosted_fixups: @[|code_entry|::HostedFixup],
@@ -293,7 +293,7 @@ public machine publish_entry_pipeline(
                         import_has_body: false
                     },
                 true -> {
-                    let fixups_ok: bool = |code_entry|::validate_hosted_entry_fixups(arch, hosted_bytes, hosted_fixups, import_count);
+                    let fixups_ok: bool8 = |code_entry|::validate_hosted_entry_fixups(arch, hosted_bytes, hosted_fixups, import_count);
                     match fixups_ok {
                         false ->
                             EntryPublicationPipelineResult {
@@ -304,7 +304,7 @@ public machine publish_entry_pipeline(
                                 import_has_body: false
                             },
                         true -> {
-                            let fa_ok: bool = |fixed_act|::validate_fixed_activation_field_layout(
+                            let fa_ok: bool8 = |fixed_act|::validate_fixed_activation_field_layout(
                                 arch,
                                 fa_opcode_off,
                                 fa_field_off,
@@ -363,7 +363,7 @@ public machine unresolved_direct_call(
     architecture: u8,
     text: @[u8],
     field: u64
-) -> bool {
+) -> bool8 {
     match architecture {
         |target_profile|::ARCH_X86_64 -> |code_entry|::unresolved_call_field(|code_entry|::ARCH_X86_64, text, field).ok,
         |target_profile|::ARCH_AARCH64 -> |code_entry|::unresolved_call_field(|code_entry|::ARCH_AARCH64, text, field).ok,

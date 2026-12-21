@@ -12,21 +12,21 @@ public machine ccmp_cond_invert(
 
 public machine ccmp_is_valid_cond(
     cond: u8
-) -> bool {
+) -> bool8 {
     |cm|::is_valid_cond(cond)
 }
 
 public machine ccmp_fold_block_chains(
     insts: @mutable [|cm|::InstRec],
     inst_count: u64,
-    term_reads_nzcv: bool,
-    can_transfer_work: bool,
-    is_multi_def: @[bool],
+    term_reads_nzcv: bool8,
+    can_transfer_work: bool8,
+    is_multi_def: @[bool8],
     use_counts: @mutable [u64],
     const_01: @mutable [u8],
     bool_chains: @mutable [|cm|::ActiveBoolChain],
     metas: @mutable [|cm|::ChainMeta],
-    delete_flags: @mutable [bool]
+    delete_flags: @mutable [bool8]
 ) -> |cf|::BlockFoldResult {
     |cf|::fold_block_ccmp_chains(insts, inst_count, term_reads_nzcv, can_transfer_work, is_multi_def, use_counts, const_01, bool_chains, metas, delete_flags)
 }

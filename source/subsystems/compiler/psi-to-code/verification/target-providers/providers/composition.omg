@@ -35,7 +35,7 @@ public data ServiceSchemaEntry [copy] {
     schema_application_id: u64;
     application_id: u64;
     trait_name_id: u64;
-    has_trait_package: bool;
+    has_trait_package: bool8;
     trait_package_key: |si|::Digest32;
     surface_digest: |si|::Digest32;
     receivers_start: u64;
@@ -86,7 +86,7 @@ public data FoldedConstantDependencySpec [copy] {
     target_id: u64;
     requirement_id: u64;
     plan_digest: |si|::Digest32;
-    has_candidate: bool;
+    has_candidate: bool8;
     boundary_id: u64;
     machine_id: u64;
     provider_declaration_id: u64;
@@ -94,13 +94,13 @@ public data FoldedConstantDependencySpec [copy] {
 
 public data ModuleProviderSelectionSpec [copy] {
     target_id: u64;
-    has_provider_package: bool;
+    has_provider_package: bool8;
     provider_package_key: |si|::Digest32;
     provider_declaration_id: u64;
     provider_identity: u64;
-    has_provider_application: bool;
+    has_provider_application: bool8;
     provider_application_id: u64;
-    provider_application_unresolved: bool;
+    provider_application_unresolved: bool8;
     schema_declaration_id: u64;
     schema_application_id: u64;
 }
@@ -210,7 +210,7 @@ machine match_service_schema_loop(
                     transition rec_idx < receivers.length {
                         true -> {
                             let rec: |si|::ReceiverApplicationSpec = receivers[rec_idx];
-                            let has_decl: bool = rec.arg_count == 0u64 && rec.lifetime_arg_count == 0u64 && rec.trait_name_id != 0u64 && rec.trait_name_id != application_id;
+                            let has_decl: bool8 = rec.arg_count == 0u64 && rec.lifetime_arg_count == 0u64 && rec.trait_name_id != 0u64 && rec.trait_name_id != application_id;
                             ServiceEntryResult {
                                 status: COMP_OK,
                                 entry: |si|::SynchronousEntryIdentity {
@@ -228,14 +228,14 @@ machine match_service_schema_loop(
                         _ -> {
                             transition sc.application_id == application_id {
                                 true -> {
-                                    let unparam: bool = match rec_len != 0u64 && rec_start < receivers.length {
+                                    let unparam: bool8 = match rec_len != 0u64 && rec_start < receivers.length {
                                         true -> {
                                             let first_rec: |si|::ReceiverApplicationSpec = receivers[rec_start];
                                             first_rec.arg_count == 0u64 && first_rec.lifetime_arg_count == 0u64
                                         },
                                         _ -> true
                                     };
-                                    let has_decl: bool = unparam && sc.trait_name_id != 0u64 && sc.trait_name_id != application_id;
+                                    let has_decl: bool8 = unparam && sc.trait_name_id != 0u64 && sc.trait_name_id != application_id;
                                     ServiceEntryResult {
                                         status: COMP_OK,
                                         entry: |si|::SynchronousEntryIdentity {
@@ -309,7 +309,7 @@ machine u64_nondecreasing_loop(
     arr: @[u64],
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires len <= arr.length && i <= len && i >= 1u64
     terminates by len - i {
     transition i < len {
@@ -327,7 +327,7 @@ machine u64_strictly_sorted_loop(
     arr: @[u64],
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires len <= arr.length && i <= len && i >= 1u64
     terminates by len - i {
     transition i < len {
@@ -479,7 +479,7 @@ machine binary_search_u64_loop(
     low_index: u64,
     high_index: u64,
     target: u64
-) -> bool
+) -> bool8
     requires low_index <= high_index && high_index <= arr.length
     terminates by high_index - low_index {
     transition low_index < high_index {
@@ -562,7 +562,7 @@ machine entries_nondecreasing_loop(
     arr: @[|si|::SynchronousEntryIdentity],
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires len <= arr.length && i <= len && i >= 1u64
     terminates by len - i {
     transition i < len {
@@ -580,7 +580,7 @@ machine entries_strictly_sorted_loop(
     arr: @[|si|::SynchronousEntryIdentity],
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires len <= arr.length && i <= len && i >= 1u64
     terminates by len - i {
     transition i < len {
@@ -732,7 +732,7 @@ machine binary_search_entry_loop(
     low_index: u64,
     high_index: u64,
     target: |si|::SynchronousEntryIdentity
-) -> bool
+) -> bool8
     requires low_index <= high_index && high_index <= arr.length
     terminates by high_index - low_index {
     transition low_index < high_index {
@@ -1016,7 +1016,7 @@ machine push_callees_loop(
     m_len: u64,
     stack: @mutable [u64],
     stack_top: @mutable u64
-) -> bool
+) -> bool8
     requires c_start <= callee_ids.length && c_len <= callee_ids.length - c_start && ci <= c_len
     requires m_start <= machines.length && m_len <= machines.length - m_start
     terminates by c_len - ci {
@@ -1210,7 +1210,7 @@ machine derive_inventory_dfs_loop(
                                                             transition st3 != COMP_OK {
                                                                 true -> st3,
                                                                 _ -> {
-                                                                    let push_ok: bool = push_callees_loop(
+                                                                    let push_ok: bool8 = push_callees_loop(
                                                                         callee_ids,
                                                                         m_cl_s,
                                                                         m_cl_l,
@@ -1455,7 +1455,7 @@ machine u64_in_slice_loop(
     len: u64,
     val: u64,
     i: u64
-) -> bool
+) -> bool8
     requires start <= arr.length && len <= arr.length - start && i <= len
     terminates by len - i {
     transition i < len {
@@ -1502,7 +1502,7 @@ machine resolve_slot_index_loop(
     plan_count: u64,
     req_id: u64,
     i: u64,
-    has_match: bool,
+    has_match: bool8,
     matched_plan: u64
 ) -> SlotResolution
     requires slot_count <= req_slots.length && i <= slot_count
@@ -1544,7 +1544,7 @@ machine plan_rows_match_req_loop(
     len: u64,
     req_id: u64,
     ri: u64
-) -> bool
+) -> bool8
     requires start <= rows.length && len <= rows.length - start && ri <= len
     terminates by len - ri {
     transition ri < len {
@@ -1564,7 +1564,7 @@ machine resolve_selected_row_plan_loop(
     rows: @[|si|::PlanRowSpec],
     req_id: u64,
     pi: u64,
-    has_match: bool,
+    has_match: bool8,
     matched_plan: u64
 ) -> SlotResolution
     requires pi <= plans.length
@@ -1626,12 +1626,12 @@ machine resolve_requirement_slot(
 }
 
 machine check_slot_in_outgoing(
-    check_outgoing: bool,
+    check_outgoing: bool8,
     outgoing: @[u64],
     out_start: u64,
     out_len: u64,
     slot_req: u64
-) -> bool {
+) -> bool8 {
     transition !check_outgoing {
         true -> true,
         _ -> {
@@ -1647,7 +1647,7 @@ machine append_inventory_slots_as_targets_loop(
     inv_slots: @[u64],
     inv_slot_count: u64,
     i: u64,
-    check_outgoing: bool,
+    check_outgoing: bool8,
     outgoing: @[u64],
     out_start: u64,
     out_len: u64,
@@ -1664,7 +1664,7 @@ machine append_inventory_slots_as_targets_loop(
     transition i < inv_slot_count {
         true -> {
             let slot_req: u64 = inv_slots[i];
-            let outgoing_ok: bool = check_slot_in_outgoing(check_outgoing, outgoing, out_start, out_len, slot_req);
+            let outgoing_ok: bool8 = check_slot_in_outgoing(check_outgoing, outgoing, out_start, out_len, slot_req);
             transition !outgoing_ok {
                 true -> comp_err(COMP_ERR_ABSENT_OUTGOING_REQ, |si|::SYNC_OK, slot_req),
                 _ -> {
@@ -1937,7 +1937,7 @@ machine index_independent_candidates_loop(
 machine plan_has_checked_row(
     plan: |si|::ProviderPlanSpec,
     rows: @[|si|::PlanRowSpec]
-) -> bool {
+) -> bool8 {
     transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
         true -> false,
         _ -> row_slice_has_checked_loop(rows, plan.rows_start, plan.rows_len, 0u64)
@@ -2014,7 +2014,7 @@ machine index_all_plans_slots_loop(
                     }
                 },
                 _ -> {
-                    let has_checked: bool = plan_has_checked_row(plan, rows);
+                    let has_checked: bool8 = plan_has_checked_row(plan, rows);
                     transition !has_checked {
                         true ->
                             index_all_plans_slots_loop(
@@ -2118,7 +2118,7 @@ machine row_slice_has_checked_loop(
     start: u64,
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires start <= rows.length && len <= rows.length - start && i <= len
     terminates by len - i {
     transition i < len {
@@ -2140,7 +2140,7 @@ machine build_independent_row_facts_loop(
     ic_len: u64,
     ind_outgoing: @[u64],
     ci: u64,
-    matched_any: bool,
+    matched_any: bool8,
     plans: @[|si|::ProviderPlanSpec],
     rows: @[|si|::PlanRowSpec],
     machines: @[MachineCallNode],
@@ -2168,7 +2168,7 @@ machine build_independent_row_facts_loop(
     transition ci < ic_len {
         true -> {
             let pair: IndependentCandidatePair = ind_cands[ic_start + ci];
-            let matched: bool = pair.requirement_id == row.requirement_identity || pair.requirement_id == row.declared_requirement_identity;
+            let matched: bool8 = pair.requirement_id == row.requirement_identity || pair.requirement_id == row.declared_requirement_identity;
             transition !matched {
                 true ->
                     build_independent_row_facts_loop(
@@ -2968,7 +2968,7 @@ machine validate_plan_row_spans_loop(
     plans: @[|si|::ProviderPlanSpec],
     rows: @[|si|::PlanRowSpec],
     pi: u64
-) -> bool
+) -> bool8
     requires pi <= plans.length
     terminates by plans.length - pi {
     transition pi < plans.length {
@@ -3255,7 +3255,7 @@ machine digests_nondecreasing_loop(
     arr: @[|si|::Digest32],
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires len <= arr.length && i <= len && i >= 1u64
     terminates by len - i {
     transition i < len {
@@ -3273,7 +3273,7 @@ machine digests_strictly_sorted_loop(
     arr: @[|si|::Digest32],
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires len <= arr.length && i <= len && i >= 1u64
     terminates by len - i {
     transition i < len {
@@ -3425,7 +3425,7 @@ machine binary_search_digest_loop(
     low_index: u64,
     high_index: u64,
     target: |si|::Digest32
-) -> bool
+) -> bool8
     requires low_index <= high_index && high_index <= arr.length
     terminates by high_index - low_index {
     transition low_index < high_index {
@@ -3510,13 +3510,13 @@ machine folded_candidate_corresponds_loop(
     row: |si|::PlanRowSpec,
     candidates: @[|sel|::ProviderCandidateConformance],
     ci: u64
-) -> bool
+) -> bool8
     requires ci <= candidates.length
     terminates by candidates.length - ci {
     transition ci < candidates.length {
         true -> {
             let c: |sel|::ProviderCandidateConformance = candidates[ci];
-            let ok: bool = c.boundary_id == dep.boundary_id && c.candidate_machine_id == dep.machine_id && c.provider_declaration_id == dep.provider_declaration_id
+            let ok: bool8 = c.boundary_id == dep.boundary_id && c.candidate_machine_id == dep.machine_id && c.provider_declaration_id == dep.provider_declaration_id
                 && c.source_requirement_identity == dep.requirement_id && c.provider_identity == plan.provider_type_id && c.source_candidate_identity == row.machine_identity
                 && |sel|::opt_pkg_eq(c.has_source_candidate_package, c.source_candidate_package_key, row.has_machine_package, row.machine_package_key);
             transition ok {
@@ -3533,7 +3533,7 @@ machine folded_row_matches(
     plan: |si|::ProviderPlanSpec,
     row: |si|::PlanRowSpec,
     candidates: @[|sel|::ProviderCandidateConformance]
-) -> bool {
+) -> bool8 {
     transition row.requirement_identity != dep.requirement_id {
         true -> false,
         _ -> {
@@ -3567,7 +3567,7 @@ machine count_folded_row_matches_loop(
     transition ri < r_len {
         true -> {
             let row: |si|::PlanRowSpec = rows[r_start + ri];
-            let matched: bool = folded_row_matches(dep, plan, row, candidates);
+            let matched: bool8 = folded_row_matches(dep, plan, row, candidates);
             let next_acc: u64 = match matched {
                 true ->
                     match acc < 2u64 {
@@ -3712,7 +3712,7 @@ machine matching_folded_deps_loop(
 
 public machine matching_folded_constant_dependencies(
     target_id: u64,
-    closure_has_target: bool,
+    closure_has_target: bool8,
     closure_target_id: u64,
     deps: @[FoldedConstantDependencySpec],
     plans: @[|si|::ProviderPlanSpec],
@@ -3787,7 +3787,7 @@ machine match_plan_service_schema_loop(
     transition si_idx < provider_selections.length {
         true -> {
             let choice: ModuleProviderSelectionSpec = provider_selections[si_idx];
-            let key_ok: bool = choice.target_id == plan.target_id && |sel|::opt_pkg_eq(
+            let key_ok: bool8 = choice.target_id == plan.target_id && |sel|::opt_pkg_eq(
                 choice.has_provider_package,
                 choice.provider_package_key,
                 plan.has_provider_type_package,
@@ -3799,7 +3799,7 @@ machine match_plan_service_schema_loop(
                     transition choice.provider_application_unresolved {
                         true -> COMP_ERR_UNRESOLVED_PROVIDER_APP,
                         _ -> {
-                            let app_ok: bool = choice.has_provider_application == plan.has_application_identity && (!choice.has_provider_application
+                            let app_ok: bool8 = choice.has_provider_application == plan.has_application_identity && (!choice.has_provider_application
                                 || choice.provider_application_id == plan.application_identity);
                             transition !app_ok {
                                 true -> match_plan_service_schema_loop(plan, provider_selections, schemas, si_idx + 1u64, match_count),

@@ -13,7 +13,7 @@ public machine run_jump_threading_test<const Test: JumpThreadingTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

@@ -24,7 +24,7 @@ public data BitFragmentSpec [copy] {
 }
 
 public data ContainerValidation [copy] {
-    valid: bool;
+    valid: bool8;
     width_bytes: u64;
 }
 
@@ -95,10 +95,10 @@ public machine validate_bit_fragment(
     source_lsb: u64,
     width: u64
 ) -> ContainerValidation {
-    let width_ok: bool = container_width_bits >= 8u64 && container_width_bits <= 64u64 && (container_width_bits % 8u64) == 0u64;
-    let frag_ok: bool = width >= 1u64 && width <= 64u64;
-    let dst_ok: bool = destination_lsb <= container_width_bits && width <= container_width_bits - destination_lsb;
-    let src_ok: bool = source_lsb <= 64u64 && width <= 64u64 - source_lsb;
+    let width_ok: bool8 = container_width_bits >= 8u64 && container_width_bits <= 64u64 && (container_width_bits % 8u64) == 0u64;
+    let frag_ok: bool8 = width >= 1u64 && width <= 64u64;
+    let dst_ok: bool8 = destination_lsb <= container_width_bits && width <= container_width_bits - destination_lsb;
+    let src_ok: bool8 = source_lsb <= 64u64 && width <= 64u64 - source_lsb;
     match width_ok && frag_ok && dst_ok && src_ok {
         true -> ContainerValidation { valid: true, width_bytes: container_width_bits / 8u64 },
         false -> ContainerValidation { valid: false, width_bytes: 0u64 }
@@ -157,12 +157,12 @@ public machine insert_fragment_bits(
 public machine classify_scalar_access_route(
     codec_byte_size: u64,
     declared_byte_size: u64,
-    codec_matches_canonical: bool
+    codec_matches_canonical: bool8
 ) -> ScalarAccessRoute {
     match codec_byte_size != declared_byte_size || codec_byte_size == 0u64 || codec_byte_size > 8u64 {
         true -> ScalarAccessRoute::Invalid,
         false -> {
-            let odd_width: bool = codec_byte_size == 3u64 || codec_byte_size == 5u64 || codec_byte_size == 6u64 || codec_byte_size == 7u64;
+            let odd_width: bool8 = codec_byte_size == 3u64 || codec_byte_size == 5u64 || codec_byte_size == 6u64 || codec_byte_size == 7u64;
             match !codec_matches_canonical || odd_width {
                 true -> ScalarAccessRoute::EncodedCodec,
                 false -> ScalarAccessRoute::DirectMemory
@@ -174,9 +174,9 @@ public machine classify_scalar_access_route(
 public machine scalar_store_types_compatible(
     storage_scalar_tag: u64,
     value_scalar_tag: u64,
-    storage_is_callable: bool,
-    value_is_callable: bool
-) -> bool {
+    storage_is_callable: bool8,
+    value_is_callable: bool8
+) -> bool8 {
     storage_scalar_tag == value_scalar_tag || (storage_is_callable && value_is_callable)
 }
 
@@ -200,11 +200,11 @@ public machine select_atomic_outcome_value(
 }
 
 public machine validate_float_classify_result(
-    is_unrestricted_plain: bool,
+    is_unrestricted_plain: bool8,
     qualification_count: u64,
-    layout_matches: bool,
-    format_matches: bool,
-    slot_already_exists: bool
-) -> bool {
+    layout_matches: bool8,
+    format_matches: bool8,
+    slot_already_exists: bool8
+) -> bool8 {
     is_unrestricted_plain && qualification_count == 0u64 && layout_matches && format_matches && !slot_already_exists
 }

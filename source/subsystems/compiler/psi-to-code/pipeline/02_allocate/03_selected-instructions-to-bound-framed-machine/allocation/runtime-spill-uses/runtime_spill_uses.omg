@@ -32,22 +32,22 @@ public data OperandEvent [copy] {
     inst_idx: u64;
     operand_idx: u16;
     access: u8;
-    matches_victim_class: bool;
-    is_primary_def: bool;
-    is_established_store: bool;
-    is_valid_established_store_kind: bool;
-    is_fixed_view: bool;
-    has_tied_to: bool;
-    is_early_clobber: bool;
-    has_tied_def_early_clobber_with_co_use: bool;
-    has_invalid_tied_def: bool;
+    matches_victim_class: bool8;
+    is_primary_def: bool8;
+    is_established_store: bool8;
+    is_valid_established_store_kind: bool8;
+    is_fixed_view: bool8;
+    has_tied_to: bool8;
+    is_early_clobber: bool8;
+    has_tied_def_early_clobber_with_co_use: bool8;
+    has_invalid_tied_def: bool8;
 }
 
 public data InstScanSummary [copy] {
     verdict: u32;
-    defined_after: bool;
-    redef_added: bool;
-    usedef_added: bool;
+    defined_after: bool8;
+    redef_added: bool8;
+    usedef_added: bool8;
     retained_count: u64;
     dedicated_tie_count: u64;
     reloaded_use_count: u64;
@@ -56,7 +56,7 @@ public data InstScanSummary [copy] {
 public data RetainableUseRow [copy] {
     inst_idx: u64;
     op_count: u64;
-    retainable: bool;
+    retainable: bool8;
 }
 
 public data PostDefRetainResult [copy] {
@@ -69,9 +69,9 @@ public data PostDefRetainResult [copy] {
 machine scan_single_inst_loop(
     ops: @[OperandEvent],
     idx: u64,
-    defined: bool,
-    inst_has_redef: bool,
-    inst_has_usedef: bool,
+    defined: bool8,
+    inst_has_redef: bool8,
+    inst_has_usedef: bool8,
     retained: u64,
     dedicated: u64,
     reloaded: u64
@@ -245,7 +245,7 @@ machine operand_idx_seen_earlier(
     operand_idx: u16,
     limit: u64,
     scan: u64
-) -> bool
+) -> bool8
     requires limit <= ops.length && scan <= limit
     terminates by limit - scan {
     match scan < limit {
@@ -262,7 +262,7 @@ machine ops_valid_single_inst_loop(
     ops: @[OperandEvent],
     expected_inst_idx: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= ops.length
     terminates by ops.length - idx {
     match idx < ops.length {
@@ -279,9 +279,9 @@ machine ops_valid_single_inst_loop(
 
 public machine scan_instruction_victim_operands(
     ops: @[OperandEvent],
-    defined_before: bool
+    defined_before: bool8
 ) -> InstScanSummary {
-    let valid_ops: bool = match ops.length == 0u64 {
+    let valid_ops: bool8 = match ops.length == 0u64 {
         true -> true,
         false -> ops_valid_single_inst_loop(ops, ops[0u64].inst_idx, 1u64)
     };
@@ -305,7 +305,7 @@ machine any_in_half_open_range_loop(
     lo_exclusive: u64,
     hi_inclusive: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= sorted_vals.length
     terminates by sorted_vals.length - idx {
     match idx < sorted_vals.length {
@@ -325,7 +325,7 @@ machine any_close_in_range_loop(
     prev_idx: u64,
     next_idx: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= closes.length
     terminates by closes.length - idx {
     match idx < closes.length {
@@ -343,7 +343,7 @@ machine any_close_in_range_loop(
 machine unpinned_strictly_increasing_loop(
     unpinned: @[RetainableUseRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= unpinned.length
     terminates by unpinned.length - idx {
     match idx < unpinned.length {
@@ -377,8 +377,8 @@ machine retain_span_tail_loop(
             match row.inst_idx <= prev_idx {
                 true -> retain_span_tail_loop(unpinned, closes, pinned_or_dedicated, idx + 1u64, prev_idx, retained_insts, remaining_reloaded),
                 false -> {
-                    let blocked_close: bool = any_close_in_range_loop(closes, prev_idx, row.inst_idx, 0u64);
-                    let blocked_pin: bool = any_in_half_open_range_loop(pinned_or_dedicated, prev_idx, row.inst_idx, 0u64);
+                    let blocked_close: bool8 = any_close_in_range_loop(closes, prev_idx, row.inst_idx, 0u64);
+                    let blocked_pin: bool8 = any_in_half_open_range_loop(pinned_or_dedicated, prev_idx, row.inst_idx, 0u64);
                     match blocked_close || blocked_pin || !row.retainable || row.op_count == 0u64 || remaining_reloaded <= row.op_count || retained_insts >= 1000000000u64 {
                         true -> PostDefRetainResult {
                                 retained_inst_count: retained_insts,
@@ -404,16 +404,16 @@ machine retain_span_tail_loop(
 // Ports `retain_immediate_post_def_uses` for one definition anchor.
 public machine plan_post_def_retention(
     first_use_idx: u64,
-    first_use_retainable: bool,
+    first_use_retainable: bool8,
     first_use_ops: u64,
-    def_is_fixed: bool,
-    shared_reload: bool,
+    def_is_fixed: bool8,
+    shared_reload: bool8,
     unpinned: @[RetainableUseRow],
     closes: @[u64],
     pinned_or_dedicated: @[u64],
     total_reloaded_uses: u64
 ) -> PostDefRetainResult {
-    let unpinned_ok: bool = match unpinned.length <= 1u64 {
+    let unpinned_ok: bool8 = match unpinned.length <= 1u64 {
         true -> true,
         false -> unpinned_strictly_increasing_loop(unpinned, 1u64)
     };
@@ -437,25 +437,25 @@ public machine plan_post_def_retention(
 // ---------------------------------------------------------------------------
 
 public machine rsu_is_call_or_heavy_clobber(
-    has_call_target: bool,
-    is_normalized_foreign_call: bool,
+    has_call_target: bool8,
+    is_normalized_foreign_call: bool8,
     clobber_count: u64
-) -> bool {
+) -> bool8 {
     |cb|::is_call_or_heavy_clobber(has_call_target, is_normalized_foreign_call, clobber_count)
 }
 
 public machine rsu_is_spill_slot_reload_def(
     origin_kind: u8,
     def_inst_kind: u8,
-    slot_is_local_spill: bool
-) -> bool {
+    slot_is_local_spill: bool8
+) -> bool8 {
     |cb|::is_spill_slot_reload_def(origin_kind, def_inst_kind, slot_is_local_spill)
 }
 
 public machine rsu_dominance_is_reachable(
     ws: @|dom|::BlockDominanceWorkspace,
     block_index: u64
-) -> bool {
+) -> bool8 {
     |dom|::dominance_is_reachable(ws, block_index)
 }
 
@@ -463,7 +463,7 @@ public machine rsu_dominance_dominates(
     ws: @|dom|::BlockDominanceWorkspace,
     anchor_block: u64,
     target_block: u64
-) -> bool {
+) -> bool8 {
     |dom|::dominance_dominates(ws, anchor_block, target_block)
 }
 
@@ -482,15 +482,15 @@ public machine rsu_snapshot_copy_source_use(
 
 public machine rsu_can_run_call_boundary_split(
     span_policy: u8,
-    store_writes_victim_class: bool,
-    has_access_clobbers: bool,
-    direct_frame_load: bool,
-    direct_frame_store: bool,
-    has_bits_conversion: bool,
-    self_pass_edges_empty: bool,
-    structural_uses_empty: bool,
-    resident_bindings_empty: bool
-) -> bool {
+    store_writes_victim_class: bool8,
+    has_access_clobbers: bool8,
+    direct_frame_load: bool8,
+    direct_frame_store: bool8,
+    has_bits_conversion: bool8,
+    self_pass_edges_empty: bool8,
+    structural_uses_empty: bool8,
+    resident_bindings_empty: bool8
+) -> bool8 {
     |su|::can_run_call_boundary_split(
         span_policy,
         store_writes_victim_class,

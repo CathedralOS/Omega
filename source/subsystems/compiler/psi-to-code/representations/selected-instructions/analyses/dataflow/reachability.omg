@@ -14,7 +14,7 @@ public machine mark_reachable_blocks(
     spans: @[BlockSuccessorSpan],
     successor_pool: @[u32],
     entry_block_index: u64,
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     worklist: @mutable [u32]
 ) -> u64
     requires spans.length <= 1048576u64
@@ -33,7 +33,7 @@ public machine mark_reachable_blocks(
     }
 
     machine clear_reachable(
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         block_index: u64
     )
         requires block_index <= flags.length
@@ -49,7 +49,7 @@ public machine mark_reachable_blocks(
 
     machine push_successors(
         successor_pool: @[u32],
-        reachable: @mutable [bool],
+        reachable: @mutable [bool8],
         worklist: @mutable [u32],
         pool_index: u64,
         pool_end: u64,
@@ -68,7 +68,7 @@ public machine mark_reachable_blocks(
                 transition target_index < reachable.length {
                     false -> push_successors(successor_pool, reachable, worklist, pool_index + 1u64, pool_end, worklist_len, reachable_count),
                     true -> {
-                        let already_seen: bool = reachable[target_index];
+                        let already_seen: bool8 = reachable[target_index];
                         match already_seen {
                             true -> push_successors(successor_pool, reachable, worklist, pool_index + 1u64, pool_end, worklist_len, reachable_count),
                             false -> {
@@ -105,7 +105,7 @@ public machine mark_reachable_blocks(
     machine drain_worklist(
         spans: @[BlockSuccessorSpan],
         successor_pool: @[u32],
-        reachable: @mutable [bool],
+        reachable: @mutable [bool8],
         worklist: @mutable [u32],
         worklist_len: u64,
         reachable_count: u64,

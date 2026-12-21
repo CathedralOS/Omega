@@ -28,7 +28,7 @@ public machine x86_decode_crypto_instruction(
 // 2. evex.omg
 public machine x86_is_evex_opcode(
     opcode_id: u16
-) -> bool {
+) -> bool8 {
     |ev|::is_evex_opcode(opcode_id)
 }
 

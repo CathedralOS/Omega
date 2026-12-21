@@ -21,7 +21,7 @@ public const PROBE_ENCODE_ERR_INVALID_REGISTER: u8 = 2u8;
 public const PROBE_ENCODE_ERR_BUFFER_TOO_SMALL: u8 = 3u8;
 
 public data CpuProbeEncodeResult [copy] {
-    ok: bool;
+    ok: bool8;
     status: u8;
     next_len: u64;
 }
@@ -193,9 +193,9 @@ public machine encode_aarch64_cpu_probe(
     output: @mutable [u8]
 ) -> CpuProbeEncodeResult
     ensures result.next_len <= output.length {
-    let valid_feature: bool = feature == |aarch64_features|::AARCH64_FEAT_NEON || feature == |aarch64_features|::AARCH64_FEAT_DOT_PROD || feature == |aarch64_features|::AARCH64_FEAT_PMULL
+    let valid_feature: bool8 = feature == |aarch64_features|::AARCH64_FEAT_NEON || feature == |aarch64_features|::AARCH64_FEAT_DOT_PROD || feature == |aarch64_features|::AARCH64_FEAT_PMULL
         || feature == |aarch64_features|::AARCH64_FEAT_SHA3 || feature == |aarch64_features|::AARCH64_FEAT_SVE;
-    let supported_format: bool = target.object_format == |target_profile|::FMT_ELF || target.object_format == |target_profile|::FMT_COFF || target.object_format == |target_profile|::FMT_MACHO;
+    let supported_format: bool8 = target.object_format == |target_profile|::FMT_ELF || target.object_format == |target_profile|::FMT_COFF || target.object_format == |target_profile|::FMT_MACHO;
 
     transition {
         target.architecture != |target_profile|::ARCH_AARCH64 || alternative_variant != 0u32 || !valid_feature || !supported_format ->

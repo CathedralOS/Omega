@@ -219,7 +219,7 @@ public machine run_step_plan(
     regs: @mutable [u64],
     mem: @mutable [u8],
     max_fuel: u64
-) -> bool
+) -> bool8
     reaches none {
     exec(steps, regs, mem, 0u64, false, max_fuel)
 
@@ -228,9 +228,9 @@ public machine run_step_plan(
         regs: @mutable [u64],
         mem: @mutable [u8],
         pc: u64,
-        less_flag: bool,
+        less_flag: bool8,
         fuel: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         terminates by fuel {
         transition pc == steps.length {
@@ -383,7 +383,7 @@ public machine run_step_plan(
                             s.op == STEP_COMPARE -> {
                                 transition a < regs.length && b < regs.length {
                                     true -> {
-                                        let is_less: bool = regs[a] < regs[b];
+                                        let is_less: bool8 = regs[a] < regs[b];
                                         exec(steps, regs, mem, pc + 1u64, is_less, fuel - 1u64)
                                     },
                                     _ -> false
@@ -392,7 +392,7 @@ public machine run_step_plan(
                             s.op == STEP_TEST_SIGNED -> {
                                 transition a < regs.length && s.target <= steps.length {
                                     true -> {
-                                        let is_signed: bool = (regs[a] & 256u64) != 0u64;
+                                        let is_signed: bool8 = (regs[a] & 256u64) != 0u64;
                                         let next_pc: u64 = match is_signed {
                                             true -> pc + 1u64,
                                             false -> s.target

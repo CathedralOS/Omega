@@ -29,7 +29,7 @@ public machine with_program_contracts_bufs<const Test: ProgramContractsTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -342,7 +342,7 @@ machine insert_reverse_inlined_callees(
     callees: @mutable [|pc|::InlinedCalleeRecord],
     count: @mutable u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires callees.length == 40u64 && remaining <= 40u64
     terminates by remaining {
     transition remaining == 0u64 {
@@ -353,7 +353,7 @@ machine insert_reverse_inlined_callees(
                 caller_machine_id: 100u64,
                 call_operation_id: remaining
             };
-            let ok: bool = |prog_ep|::prog_contracts_record_inlined_callee_slice(callees, count, rec);
+            let ok: bool8 = |prog_ep|::prog_contracts_record_inlined_callee_slice(callees, count, rec);
             match ok {
                 false -> false,
                 true -> insert_reverse_inlined_callees(callees, count, remaining - 1u64)

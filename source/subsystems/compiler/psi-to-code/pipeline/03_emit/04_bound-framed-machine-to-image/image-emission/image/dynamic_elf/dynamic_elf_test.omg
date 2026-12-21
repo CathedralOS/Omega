@@ -13,7 +13,7 @@ public machine run_dynamic_elf_test<const Test: DynamicElfTestFn>()
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {

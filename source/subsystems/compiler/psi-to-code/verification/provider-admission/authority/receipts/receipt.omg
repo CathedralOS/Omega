@@ -51,7 +51,7 @@ public data TerminalAuthorityPermissionPolicyIdentity [copy] {
 }
 
 public data OptPermissionPolicy [copy] {
-    some: bool;
+    some: bool8;
     policy: TerminalAuthorityPermissionPolicyIdentity;
 }
 
@@ -175,7 +175,7 @@ public machine origin_checked_terminator(
 
 public machine origin_is_checked_root(
     origin: TerminalAuthorityClosureLeafOrigin
-) -> bool {
+) -> bool8 {
     origin.kind == ORIGIN_CHECKED_PHYSICAL || origin.kind == ORIGIN_CHECKED_INTRINSIC || origin.kind == ORIGIN_CHECKED_TERMINATOR
 }
 
@@ -252,26 +252,26 @@ public machine leaf_subject_identity(
 
 public machine leaf_has_service_schema(
     leaf: TerminalAuthorityClosureLeaf
-) -> bool {
+) -> bool8 {
     leaf.custody.kind == CUSTODY_SELECTED_REQUIREMENT || leaf.custody.kind == CUSTODY_NATIVE_BINDING
 }
 
 public machine leaf_has_provider_plan(
     leaf: TerminalAuthorityClosureLeaf
-) -> bool {
+) -> bool8 {
     leaf.custody.kind == CUSTODY_SELECTED_REQUIREMENT
 }
 
 public machine leaf_has_native_binding_receipt(
     leaf: TerminalAuthorityClosureLeaf
-) -> bool {
+) -> bool8 {
     leaf.custody.kind == CUSTODY_NATIVE_BINDING
 }
 
 public machine validate_leaf(
     leaf: TerminalAuthorityClosureLeaf
 ) -> LeafValidationResult {
-    let invalid_tags: bool = leaf.custody.kind > CUSTODY_PROGRAM_ROOT || leaf.origin.kind > ORIGIN_CHECKED_TERMINATOR || (leaf.origin.kind == ORIGIN_CHECKED_BOUNDARY
+    let invalid_tags: bool8 = leaf.custody.kind > CUSTODY_PROGRAM_ROOT || leaf.origin.kind > ORIGIN_CHECKED_TERMINATOR || (leaf.origin.kind == ORIGIN_CHECKED_BOUNDARY
         && leaf.origin.site.kind > |id|::INVOC_SITE_CLEANUP) || !|mech|::encode_terminal_mechanism_identity(leaf.mechanism).ok;
     transition invalid_tags {
         true -> LeafValidationResult {
@@ -279,7 +279,7 @@ public machine validate_leaf(
                 missing_class: |auth|::AUTH_CLASS_NONE
             },
         _ -> {
-            let bad_checked_boundary: bool = leaf.origin.kind == ORIGIN_CHECKED_BOUNDARY && (|mech|::digest32_is_zero(@leaf.origin.context) || leaf.origin.site.kind == |id|::INVOC_SITE_INVOKE_NO_NORMAL
+            let bad_checked_boundary: bool8 = leaf.origin.kind == ORIGIN_CHECKED_BOUNDARY && (|mech|::digest32_is_zero(@leaf.origin.context) || leaf.origin.site.kind == |id|::INVOC_SITE_INVOKE_NO_NORMAL
                 || !(leaf.mechanism.kind == |mech|::MECH_KIND_NORMALIZED_FOREIGN && leaf.mechanism.sub_kind == |mech|::FOREIGN_ARG_CHECKED && !|mech|::digest32_is_zero(@leaf.mechanism.contract_digest)));
             transition bad_checked_boundary {
                 true -> LeafValidationResult {
@@ -287,14 +287,14 @@ public machine validate_leaf(
                         missing_class: |auth|::AUTH_CLASS_NONE
                     },
                 _ -> {
-                    let phys_mismatch: bool = (leaf.mechanism.kind == |mech|::MECH_KIND_CHECKED_PHYSICAL) != (leaf.origin.kind == ORIGIN_CHECKED_PHYSICAL);
+                    let phys_mismatch: bool8 = (leaf.mechanism.kind == |mech|::MECH_KIND_CHECKED_PHYSICAL) != (leaf.origin.kind == ORIGIN_CHECKED_PHYSICAL);
                     transition phys_mismatch {
                         true -> LeafValidationResult {
                                 error: REVIEW_ERR_MECHANISM_ORIGIN_MISMATCH,
                                 missing_class: |auth|::AUTH_CLASS_NONE
                             },
                         _ -> {
-                            let intr_mismatch: bool = (leaf.origin.kind == ORIGIN_CHECKED_INTRINSIC || leaf.origin.kind == ORIGIN_CHECKED_TERMINATOR)
+                            let intr_mismatch: bool8 = (leaf.origin.kind == ORIGIN_CHECKED_INTRINSIC || leaf.origin.kind == ORIGIN_CHECKED_TERMINATOR)
                                 && leaf.mechanism.kind != |mech|::MECH_KIND_COMPILER_INTRINSIC;
                             transition intr_mismatch {
                                 true -> LeafValidationResult {
@@ -302,7 +302,7 @@ public machine validate_leaf(
                                         missing_class: |auth|::AUTH_CLASS_NONE
                                     },
                                 _ -> {
-                                    let empty_req: bool = (leaf_has_service_schema(leaf) && leaf.custody.declared_requirement_identity == 0u32)
+                                    let empty_req: bool8 = (leaf_has_service_schema(leaf) && leaf.custody.declared_requirement_identity == 0u32)
                                         || leaf.custody.requirement_identity == 0u32;
                                     transition empty_req {
                                         true -> LeafValidationResult {
@@ -420,9 +420,9 @@ machine cmp_u64(
 }
 
 machine cmp_opt_digest32(
-    a_some: bool,
+    a_some: bool8,
     a: @[u8; 32],
-    b_some: bool,
+    b_some: bool8,
     b: @[u8; 32]
 ) -> i8 {
     transition a_some {
@@ -539,7 +539,7 @@ machine identity_is_nonempty(
     idx: u32,
     id_spans: @[IdentitySpan],
     id_text_pool: @[u8]
-) -> bool {
+) -> bool8 {
     transition idx == 0u32 {
         true -> false,
         _ -> {
@@ -561,8 +561,8 @@ machine cmp_identity_text(
     id_spans: @[IdentitySpan],
     id_text_pool: @[u8]
 ) -> i8 {
-    let l_some: bool = left_idx > 0u32 && ((left_idx - 1u32) as u64) < id_spans.length;
-    let r_some: bool = right_idx > 0u32 && ((right_idx - 1u32) as u64) < id_spans.length;
+    let l_some: bool8 = left_idx > 0u32 && ((left_idx - 1u32) as u64) < id_spans.length;
+    let r_some: bool8 = right_idx > 0u32 && ((right_idx - 1u32) as u64) < id_spans.length;
     transition l_some {
         false -> {
             transition r_some {
@@ -670,7 +670,7 @@ public machine same_closure_leaf_key_resolved(
     right: TerminalAuthorityClosureLeaf,
     id_spans: @[IdentitySpan],
     id_text_pool: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.custody.kind == right.custody.kind {
         true -> {
             transition left.custody.kind {
@@ -703,7 +703,7 @@ public machine same_closure_leaf_key_resolved(
 public machine same_closure_leaf_key(
     left: TerminalAuthorityClosureLeaf,
     right: TerminalAuthorityClosureLeaf
-) -> bool {
+) -> bool8 {
     transition left.custody.kind == right.custody.kind {
         true -> {
             transition left.custody.kind {
@@ -744,7 +744,7 @@ machine sort_leaves_in_place(
         id_spans: @[IdentitySpan],
         id_text_pool: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= leaves.length
         terminates by leaves.length - idx {
         transition idx < leaves.length {
@@ -846,7 +846,7 @@ machine dde_identity_text_checked(
     idx: u32,
     id_spans: @[IdentitySpan],
     id_text_pool: @[u8]
-) -> bool {
+) -> bool8 {
     transition idx > 0u32 && ((idx - 1u32) as u64) < id_spans.length {
         true -> {
             let sp: IdentitySpan = id_spans[(idx - 1u32) as u64];
@@ -867,7 +867,7 @@ machine dde_identity_text_checked(
 machine encode_authority_classes(
     enc: @mutable |dde|::DomainDigestEncoder,
     disp: |auth|::TerminalAuthorityDisposition
-) -> bool {
+) -> bool8 {
     mutable tags: [u8; 16] = [
         0u8,
         0u8,
@@ -898,7 +898,7 @@ machine encode_authority_classes(
 }
 
 public data ClosureReviewIdentityResult [copy] {
-    ok: bool;
+    ok: bool8;
     identity: [u8; 32];
 }
 
@@ -953,7 +953,7 @@ public machine compute_closure_review_identity_checked(
         id_spans: @[IdentitySpan],
         id_text_pool: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= leaves.length
         terminates by leaves.length - i {
         transition i < leaves.length {
@@ -972,7 +972,7 @@ public machine compute_closure_review_identity_checked(
         custody: TerminalAuthorityClosureCustody,
         id_spans: @[IdentitySpan],
         id_text_pool: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         transition custody.kind {
             0u8 -> {
                 |dde|::dde_byte(enc, 0u8);
@@ -1021,7 +1021,7 @@ public machine compute_closure_review_identity_checked(
     machine encode_origin(
         enc: @mutable |dde|::DomainDigestEncoder,
         origin: TerminalAuthorityClosureLeafOrigin
-    ) -> bool {
+    ) -> bool8 {
         transition origin.kind {
             0u8 -> {
                 |dde|::dde_byte(enc, 0u8);
@@ -1066,7 +1066,7 @@ public machine compute_closure_review_identity_checked(
     machine encode_opt_disp(
         enc: @mutable |dde|::DomainDigestEncoder,
         opt: |auth|::OptDisposition
-    ) -> bool {
+    ) -> bool8 {
         transition opt.some {
             true -> {
                 |dde|::dde_byte(enc, 1u8);
@@ -1084,7 +1084,7 @@ public machine compute_closure_review_identity_checked(
         leaf: TerminalAuthorityClosureLeaf,
         id_spans: @[IdentitySpan],
         id_text_pool: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         transition encode_custody(enc, leaf.custody, id_spans, id_text_pool) {
             false -> false,
             _ -> {
@@ -1211,7 +1211,7 @@ public machine review_closure_leaves(
         leaves: @[TerminalAuthorityClosureLeaf],
         id_spans: @[IdentitySpan],
         id_text_pool: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         transition leaves.length < 2u64 {
             true -> false,
             _ -> walk(leaves, id_spans, id_text_pool, 0u64)
@@ -1222,7 +1222,7 @@ public machine review_closure_leaves(
             id_spans: @[IdentitySpan],
             id_text_pool: @[u8],
             i: u64
-        ) -> bool
+        ) -> bool8
             requires leaves.length >= 2u64 && i <= leaves.length - 1u64
             terminates by leaves.length - 1u64 - i {
             transition i < leaves.length - 1u64 {
@@ -1239,9 +1239,9 @@ public machine review_closure_leaves(
 
     machine has_axis_mismatch(
         leaves: @[TerminalAuthorityClosureLeaf],
-        has_policy: bool,
+        has_policy: bool8,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= leaves.length
         terminates by leaves.length - i {
         transition i < leaves.length {
@@ -1270,8 +1270,8 @@ public machine review_closure_leaves(
                 transition vr.error != REVIEW_ERR_OK {
                     true -> vr,
                     _ -> {
-                        let subj_ok: bool = identity_is_nonempty(leaf.custody.requirement_identity, id_spans, id_text_pool);
-                        let decl_ok: bool = !leaf_has_service_schema(leaf) || identity_is_nonempty(
+                        let subj_ok: bool8 = identity_is_nonempty(leaf.custody.requirement_identity, id_spans, id_text_pool);
+                        let decl_ok: bool8 = !leaf_has_service_schema(leaf) || identity_is_nonempty(
                             leaf.custody.declared_requirement_identity,
                             id_spans,
                             id_text_pool

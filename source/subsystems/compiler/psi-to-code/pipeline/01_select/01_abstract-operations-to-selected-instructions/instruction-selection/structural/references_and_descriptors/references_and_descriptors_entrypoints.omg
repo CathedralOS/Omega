@@ -5,9 +5,9 @@ use references_and_descriptors_lowering.omg as rdl;
 use structural_references_and_descriptors.omg as refs;
 
 public machine refs_classify_index_extension(
-    is_signed: bool,
+    is_signed: bool8,
     bits: u64,
-    type_matches_operand: bool
+    type_matches_operand: bool8
 ) -> |refs|::IndexExtensionKind {
     |refs|::classify_index_extension(is_signed, bits, type_matches_operand)
 }
@@ -19,7 +19,7 @@ public machine refs_emit_displaced_pointer(
     pointer_vreg: u32,
     byte_offset: u32,
     byte_size: u32,
-    work_is_empty: bool
+    work_is_empty: bool8
 ) -> |rdl|::RdDisplacedResult {
     |rdl|::emit_displaced_pointer(st, insts, off_cache, pointer_vreg, byte_offset, byte_size, work_is_empty)
 }

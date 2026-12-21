@@ -32,7 +32,7 @@ public data RosterEntry [copy] {
 }
 
 public data InternalFixupRow [copy] {
-    present: bool;
+    present: bool8;
     kind: u8;
     state: u8;
     callee: u64;
@@ -49,7 +49,7 @@ public data InternalFixupPlaced [copy] {
     patch_function_offset: u64;
     reference_function_offset: u64;
     addend: i64;
-    present: bool;
+    present: bool8;
     kind: u8;
     state: u8;
     patch_byte_width: u8;
@@ -86,7 +86,7 @@ public data ForeignFixupRow [copy] {
     opcode_row_offset: u16;
     patch_row_offset: u16;
     reference_row_offset: u16;
-    present: bool;
+    present: bool8;
     kind: u8;
     state: u8;
     patch_byte_width: u8;
@@ -100,7 +100,7 @@ public data ForeignFixupPlaced [copy] {
     addend: i64;
     callback_count: u64;
     ordinal: u32;
-    present: bool;
+    present: bool8;
     kind: u8;
     state: u8;
     patch_byte_width: u8;
@@ -138,10 +138,10 @@ public data InstructionOriginRow [copy] {
     instruction_id: u32;
     foreign_ordinal: u32;
     control_tag: u8;
-    import_free: bool;
-    has_callee: bool;
-    has_foreign: bool;
-    has_image_ref: bool;
+    import_free: bool8;
+    has_callee: bool8;
+    has_foreign: bool8;
+    has_image_ref: bool8;
 }
 
 public data ResolvedFormRow [copy] {
@@ -150,7 +150,7 @@ public data ResolvedFormRow [copy] {
     offset: u64;
     bytes_start: u64;
     bytes_len: u64;
-    has_branch: bool;
+    has_branch: bool8;
     branch_tag: u64;
     internal_fixup: InternalFixupRow;
     foreign_fixup: ForeignFixupRow;
@@ -163,7 +163,7 @@ public data EmittedSpanRow [copy] {
     offset: u64;
     bytes_start: u64;
     bytes_len: u64;
-    has_branch: bool;
+    has_branch: bool8;
     branch_tag: u64;
     control_tag: u8;
     provenance_tag: u64;
@@ -188,7 +188,7 @@ public data EmitSummary [copy] {
 
 machine is_valid_call_state(
     state: u8
-) -> bool {
+) -> bool8 {
     state == CALL_STATE_IMPORT || state == CALL_STATE_FIXED_ACTIVATION
 }
 
@@ -207,7 +207,7 @@ machine aligned_strict_loop(
     layout: @[u64],
     protocol: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires selected.length == layout.length && selected.length == protocol.length && idx <= selected.length
     terminates by selected.length - idx {
     transition idx < selected.length {
@@ -238,7 +238,7 @@ public machine rosters_are_aligned_strict(
     selected: @[u64],
     layout: @[u64],
     protocol: @[u64]
-) -> bool {
+) -> bool8 {
     transition selected.length == layout.length && selected.length == protocol.length {
         true -> aligned_strict_loop(selected, layout, protocol, 0u64),
         _ -> false
@@ -511,7 +511,7 @@ machine copy_bytes_loop(
     dst_start: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires src_start <= src.length && len <= src.length - src_start && dst_start <= dst.length && len <= dst.length - dst_start && idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -764,7 +764,7 @@ machine matches_relative_offset(
     row_offset: u64,
     relative: u16,
     absolute: u64
-) -> bool {
+) -> bool8 {
     match absolute >= row_offset {
         true -> absolute - row_offset == (relative as u64),
         _ -> false
@@ -778,7 +778,7 @@ machine bytes_equal_loop(
     b_off: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires a_off <= a.length && len <= a.length - a_off && b_off <= b.length && len <= b.length - b_off && idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -839,7 +839,7 @@ public machine validate_instruction_span(
     span: EmittedSpanRow,
     claimed_bytes: @[u8]
 ) -> u8 {
-    let header_ok: bool = span.instruction_id == row.instruction_id && span.alternative == row.alternative && span.offset == row.offset && span.bytes_start == span.offset
+    let header_ok: bool8 = span.instruction_id == row.instruction_id && span.alternative == row.alternative && span.offset == row.offset && span.bytes_start == span.offset
         && span.bytes_len == row.bytes_len && span.provenance_tag == origin.provenance_tag && span.control_tag == origin.control_tag && span.has_branch == row.has_branch
         && span.branch_tag == row.branch_tag;
     match !header_ok {
@@ -851,7 +851,7 @@ public machine validate_instruction_span(
                 _ -> {
                     let img_s: ImageFixupRow = row.image_fixup;
                     let img_p: ImageFixupPlaced = span.image_fixup;
-                    let img_ok: bool = match img_s.fields_kind == IMG_FIELDS_NONE && img_p.fields_kind == IMG_FIELDS_NONE && !origin.has_image_ref {
+                    let img_ok: bool8 = match img_s.fields_kind == IMG_FIELDS_NONE && img_p.fields_kind == IMG_FIELDS_NONE && !origin.has_image_ref {
                         true -> true,
                         _ ->
                             match img_s.fields_kind != IMG_FIELDS_NONE && img_p.fields_kind == img_s.fields_kind && origin.has_image_ref && !row.has_branch
@@ -876,7 +876,7 @@ public machine validate_instruction_span(
                     };
                     let int_s: InternalFixupRow = row.internal_fixup;
                     let int_p: InternalFixupPlaced = span.internal_fixup;
-                    let int_ok: bool = match !int_s.present && !int_p.present && !origin.has_callee {
+                    let int_ok: bool8 = match !int_s.present && !int_p.present && !origin.has_callee {
                         true -> true,
                         _ ->
                             int_s.present && int_p.present && origin.has_callee && !row.has_branch && int_s.callee == origin.callee && int_p.callee == origin.callee
@@ -966,7 +966,7 @@ public machine validate_resolved_function_fragment(
 machine block_origin_ids_sorted_loop(
     block_ids: @[u32],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= block_ids.length
     terminates by block_ids.length - idx {
     match idx < block_ids.length {
@@ -981,7 +981,7 @@ machine block_origin_ids_sorted_loop(
 
 public machine block_origin_ids_sorted(
     block_ids: @[u32]
-) -> bool {
+) -> bool8 {
     match block_ids.length <= 1u64 {
         true -> true,
         false -> block_origin_ids_sorted_loop(block_ids, 1u64)
@@ -1041,7 +1041,7 @@ public machine lookup_block_origin_index(
     block_ids: @[u32],
     hint_index: u64,
     target_id: u32,
-    is_sorted: bool
+    is_sorted: bool8
 ) -> u64
     ensures result <= block_ids.length {
     match hint_index < block_ids.length && block_ids[hint_index] == target_id {

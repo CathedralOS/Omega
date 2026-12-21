@@ -7,7 +7,7 @@ use {compiler_foundation}/optimization-selections/selections.omg;
 use {native_selected_instructions}/selected_instruction_program.omg as selected_ir;
 
 public data PackOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
     invalid_block: u64;
 }

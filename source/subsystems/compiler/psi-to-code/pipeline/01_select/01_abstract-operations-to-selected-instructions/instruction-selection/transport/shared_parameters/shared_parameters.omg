@@ -27,9 +27,9 @@ public data SlotEdge [copy] {
 }
 
 public data SlotDescriptor [copy] {
-    unwritten: bool;
-    has_case_dispatch: bool;
-    has_opaque_edge: bool;
+    unwritten: bool8;
+    has_case_dispatch: bool8;
+    has_opaque_edge: bool8;
     edge_start: u32;
     edge_count: u32;
 }
@@ -41,8 +41,8 @@ public data CfgEdgeSpan [copy] {
 
 public data EdgeBindingCandidate [copy] {
     destination_slot_id: u32;
-    is_unused: bool;
-    is_self_noop: bool;
+    is_unused: bool8;
+    is_self_noop: bool8;
 }
 
 public data RegisterOriginKind [copy] {
@@ -128,7 +128,7 @@ public machine compute_dominators_64(
     pred_spans: @[CfgEdgeSpan],
     pred_pool: @[u32],
     entry_block_index: u64,
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     bfs_queue: @mutable [u32],
     dom_bits: @mutable [u64]
 ) -> u64
@@ -157,7 +157,7 @@ public machine compute_dominators_64(
     }
 
     machine init_dom_state(
-        reachable: @mutable [bool],
+        reachable: @mutable [bool8],
         dom_bits: @mutable [u64],
         block_index: u64
     )
@@ -176,7 +176,7 @@ public machine compute_dominators_64(
 
     machine enqueue_succs(
         succ_pool: @[u32],
-        reachable: @mutable [bool],
+        reachable: @mutable [bool8],
         bfs_queue: @mutable [u32],
         pool_index: u64,
         pool_end: u64,
@@ -194,7 +194,7 @@ public machine compute_dominators_64(
                 transition target_pos < reachable.length {
                     false -> enqueue_succs(succ_pool, reachable, bfs_queue, pool_index + 1u64, pool_end, queue_len),
                     true -> {
-                        let seen: bool = reachable[target_pos];
+                        let seen: bool8 = reachable[target_pos];
                         match seen {
                             true -> enqueue_succs(succ_pool, reachable, bfs_queue, pool_index + 1u64, pool_end, queue_len),
                             false -> {
@@ -217,7 +217,7 @@ public machine compute_dominators_64(
     machine run_bfs(
         succ_spans: @[CfgEdgeSpan],
         succ_pool: @[u32],
-        reachable: @mutable [bool],
+        reachable: @mutable [bool8],
         bfs_queue: @mutable [u32],
         head_index: u64,
         queue_len: u64,
@@ -281,11 +281,11 @@ public machine compute_dominators_64(
 
     machine intersect_preds(
         pred_pool: @[u32],
-        reachable: @[bool],
+        reachable: @[bool8],
         dom_bits: @[u64],
         pool_index: u64,
         pool_end: u64,
-        has_any: bool,
+        has_any: bool8,
         acc_mask: u64
     ) -> u64
         requires dom_bits.length == reachable.length
@@ -303,7 +303,7 @@ public machine compute_dominators_64(
                 transition pred_pos < reachable.length {
                     false -> intersect_preds(pred_pool, reachable, dom_bits, pool_index + 1u64, pool_end, has_any, acc_mask),
                     true -> {
-                        let pred_live: bool = reachable[pred_pos];
+                        let pred_live: bool8 = reachable[pred_pos];
                         match pred_live {
                             false -> intersect_preds(pred_pool, reachable, dom_bits, pool_index + 1u64, pool_end, has_any, acc_mask),
                             true -> {
@@ -324,14 +324,14 @@ public machine compute_dominators_64(
     machine sweep_dom_queue(
         pred_spans: @[CfgEdgeSpan],
         pred_pool: @[u32],
-        reachable: @[bool],
+        reachable: @[bool8],
         bfs_queue: @[u32],
         queue_len: u64,
         entry_block_index: u64,
         dom_bits: @mutable [u64],
         queue_index: u64,
-        any_changed: bool
-    ) -> bool
+        any_changed: bool8
+    ) -> bool8
         requires pred_spans.length <= 64u64
         requires reachable.length == pred_spans.length
         requires dom_bits.length == pred_spans.length
@@ -403,7 +403,7 @@ public machine compute_dominators_64(
                                                 let new_mask: u64 = pred_intersection | bit_mask_u64(node_pos);
                                                 let old_mask: u64 = dom_bits[node_pos];
                                                 dom_bits[node_pos] = new_mask;
-                                                let changed_here: bool = new_mask != old_mask;
+                                                let changed_here: bool8 = new_mask != old_mask;
                                                 sweep_dom_queue(
                                                     pred_spans,
                                                     pred_pool,
@@ -430,7 +430,7 @@ public machine compute_dominators_64(
     machine run_dom_fixpoint(
         pred_spans: @[CfgEdgeSpan],
         pred_pool: @[u32],
-        reachable: @[bool],
+        reachable: @[bool8],
         bfs_queue: @[u32],
         queue_len: u64,
         entry_block_index: u64,
@@ -445,7 +445,7 @@ public machine compute_dominators_64(
         transition remaining_rounds > 0u64 {
             false -> {},
             true -> {
-                let changed: bool = sweep_dom_queue(pred_spans, pred_pool, reachable, bfs_queue, queue_len, entry_block_index, dom_bits, 0u64, false);
+                let changed: bool8 = sweep_dom_queue(pred_spans, pred_pool, reachable, bfs_queue, queue_len, entry_block_index, dom_bits, 0u64, false);
                 match changed {
                     false -> {},
                     true -> run_dom_fixpoint(pred_spans, pred_pool, reachable, bfs_queue, queue_len, entry_block_index, dom_bits, remaining_rounds - 1u64)
@@ -456,11 +456,11 @@ public machine compute_dominators_64(
 }
 
 public machine dominator_bitset_contains(
-    reachable: @[bool],
+    reachable: @[bool8],
     dom_bits: @[u64],
     dominator_block: u64,
     target_block: u64
-) -> bool
+) -> bool8
     requires dom_bits.length == reachable.length {
     transition target_block < reachable.length {
         false -> false,
@@ -468,7 +468,7 @@ public machine dominator_bitset_contains(
             transition dominator_block < 64u64 {
                 false -> false,
                 true -> {
-                    let is_live: bool = reachable[target_block];
+                    let is_live: bool8 = reachable[target_block];
                     match is_live {
                         false -> false,
                         true -> {
@@ -491,7 +491,7 @@ public machine dominates_euler(
     dom_tout: @[u32],
     dominator_block: u64,
     target_block: u64
-) -> bool
+) -> bool8
     requires dom_tout.length == dom_tin.length {
     match dominator_block < dom_tin.length && target_block < dom_tin.length {
         false -> false,
@@ -514,7 +514,7 @@ public machine compute_dominators_euler(
     pred_spans: @[CfgEdgeSpan],
     pred_pool: @[u32],
     entry_block_index: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     dfs_node: @mutable [u32],
     dfs_edge: @mutable [u32],
     rpo: @mutable [u32],
@@ -588,7 +588,7 @@ public machine compute_dominators_euler(
     }
 
     machine clear_euler_state(
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         rpo_num: @mutable [u32],
         idom: @mutable [u32],
         dom_tin: @mutable [u32],
@@ -617,7 +617,7 @@ public machine compute_dominators_euler(
     machine run_rpo_dfs(
         succ_spans: @[CfgEdgeSpan],
         succ_pool: @[u32],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         dfs_node: @mutable [u32],
         dfs_edge: @mutable [u32],
         rpo: @mutable [u32],
@@ -653,7 +653,7 @@ public machine compute_dominators_euler(
                                 transition target_pos < visited.length {
                                     false -> run_rpo_dfs(succ_spans, succ_pool, visited, dfs_node, dfs_edge, rpo, stack_top, rpo_len, remaining_steps - 1u64),
                                     true -> {
-                                        let seen: bool = visited[target_pos];
+                                        let seen: bool8 = visited[target_pos];
                                         match !seen && stack_top < dfs_node.length {
                                             true -> {
                                                 visited[target_pos] = true;
@@ -823,8 +823,8 @@ public machine compute_dominators_euler(
         rpo_index: u64,
         rpo_len: u64,
         idom: @mutable [u32],
-        any_changed: bool
-    ) -> bool
+        any_changed: bool8
+    ) -> bool8
         requires rpo_num.length == pred_spans.length
         requires idom.length == pred_spans.length
         requires rpo_len <= rpo.length && rpo_index <= rpo_len
@@ -844,7 +844,7 @@ public machine compute_dominators_euler(
                             false -> sweep_chk_rpo(pred_spans, pred_pool, rpo, rpo_num, rpo_index + 1u64, rpo_len, idom, any_changed),
                             true -> {
                                 let new_idom: u32 = meet_preds_idom(pred_pool, rpo_num, @idom[..], start_pos, end_pos, DOM_NONE_U32, 2u64 * pred_spans.length);
-                                let changed_here: bool = match new_idom != DOM_NONE_U32 && idom[block_pos] != new_idom {
+                                let changed_here: bool8 = match new_idom != DOM_NONE_U32 && idom[block_pos] != new_idom {
                                     true -> {
                                         idom[block_pos] = new_idom;
                                         true
@@ -877,7 +877,7 @@ public machine compute_dominators_euler(
         transition remaining_rounds > 0u64 {
             false -> {},
             true -> {
-                let changed: bool = sweep_chk_rpo(pred_spans, pred_pool, rpo, rpo_num, 1u64, rpo_len, idom, false);
+                let changed: bool8 = sweep_chk_rpo(pred_spans, pred_pool, rpo, rpo_num, 1u64, rpo_len, idom, false);
                 match changed {
                     false -> {},
                     true -> run_chk_fixpoint(pred_spans, pred_pool, rpo, rpo_num, rpo_len, idom, remaining_rounds - 1u64)
@@ -1098,7 +1098,7 @@ public machine compute_dominators_euler(
 // destination slot. Returns the number of cleared bindings.
 public machine filter_noop_edge_bindings(
     bindings: @[EdgeBindingCandidate],
-    cleared_out: @mutable [bool]
+    cleared_out: @mutable [bool8]
 ) -> u64
     requires cleared_out.length == bindings.length {
     process_binding(bindings, cleared_out, 0u64, 0u64)
@@ -1107,7 +1107,7 @@ public machine filter_noop_edge_bindings(
         bindings: @[EdgeBindingCandidate],
         destination_slot_id: u32,
         scan_index: u64
-    ) -> bool
+    ) -> bool8
         requires scan_index <= bindings.length
         terminates by bindings.length - scan_index {
         transition scan_index < bindings.length {
@@ -1124,7 +1124,7 @@ public machine filter_noop_edge_bindings(
 
     machine process_binding(
         bindings: @[EdgeBindingCandidate],
-        cleared_out: @mutable [bool],
+        cleared_out: @mutable [bool8],
         binding_index: u64,
         cleared_count: u64
     ) -> u64
@@ -1136,7 +1136,7 @@ public machine filter_noop_edge_bindings(
             false -> cleared_count,
             true -> {
                 let entry: EdgeBindingCandidate = bindings[binding_index];
-                let should_clear: bool = match !entry.is_unused && entry.is_self_noop {
+                let should_clear: bool8 = match !entry.is_unused && entry.is_self_noop {
                     false -> false,
                     true -> !slot_is_overwritten(bindings, entry.destination_slot_id, 0u64)
                 };
@@ -1154,11 +1154,11 @@ public machine filter_noop_edge_bindings(
 // Mirrors `RegisterUsageStats::is_entry_invariant`.
 public machine is_entry_invariant_register(
     def_count: u32,
-    defined_in_entry: bool,
-    has_fixed_def: bool,
-    used_as_use_def: bool,
+    defined_in_entry: bool8,
+    has_fixed_def: bool8,
+    used_as_use_def: bool8,
     origin_kind: RegisterOriginKind
-) -> bool {
+) -> bool8 {
     match def_count == 0u32 {
         true ->
             match origin_kind {
@@ -1174,13 +1174,13 @@ public machine is_entry_invariant_register(
 // Mirrors `is_whole_value_invariant_source`.
 public machine is_whole_value_invariant_source(
     access: StructuralAccessKind,
-    entry_invariant: bool,
-    points_to_local_slot: bool,
-    local_is_block_param_slot: bool,
-    local_written_outside_entry: bool,
+    entry_invariant: bool8,
+    points_to_local_slot: bool8,
+    local_is_block_param_slot: bool8,
+    local_written_outside_entry: bool8,
     origin_kind: RegisterOriginKind
-) -> bool {
-    let is_borrowed: bool = match access {
+) -> bool8 {
+    let is_borrowed: bool8 = match access {
         StructuralAccessKind::SharedBorrow -> true,
         StructuralAccessKind::MutableBorrow -> true,
         StructuralAccessKind::Owned -> false,
@@ -1206,9 +1206,9 @@ public machine is_whole_value_invariant_source(
 // only when at least one zero-offset register-based `Address` binding exists and
 // `WholeSlotAddresses` observed at least one local slot address.
 public machine should_build_loaded_pointer_slots(
-    has_whole_slot_addresses: bool,
-    has_address_candidate_binding: bool
-) -> bool {
+    has_whole_slot_addresses: bool8,
+    has_address_candidate_binding: bool8
+) -> bool8 {
     has_whole_slot_addresses && has_address_candidate_binding
 }
 
@@ -1220,7 +1220,7 @@ public machine euler_dominates_block(
     dom_tout: @[u64],
     dominator_block: u64,
     target_block: u64
-) -> bool
+) -> bool8
     requires dom_tin.length == dom_tout.length {
     transition dominator_block < dom_tin.length && target_block < dom_tin.length {
         false -> false,
@@ -1476,12 +1476,12 @@ public machine solve_two_tier_roots_worklist(
     edge_pool: @[SlotEdge],
     pass1_out: @mutable [RootLatticeValue],
     pass2_out: @mutable [RootLatticeValue],
-    is_anchor: @mutable [bool],
+    is_anchor: @mutable [bool8],
     consumer_counts: @mutable [u64],
     consumer_offsets: @mutable [u64],
     consumer_targets: @mutable [u64],
     worklist: @mutable [u64],
-    in_worklist: @mutable [bool]
+    in_worklist: @mutable [bool8]
 )
     requires slots.length <= MAX_SHARED_PARAM_SLOTS
     requires edge_pool.length <= MAX_SHARED_PARAM_EDGES
@@ -1500,7 +1500,7 @@ public machine solve_two_tier_roots_worklist(
     copy_consumer_cursors(consumer_offsets, consumer_counts, 0u64);
     scatter_slot_consumers(slots, edge_pool, consumer_counts, consumer_targets, 0u64);
 
-    let pass1_active: bool = init_pass1_state(slots, edge_pool, pass1_out, 0u64, false, false);
+    let pass1_active: bool8 = init_pass1_state(slots, edge_pool, pass1_out, 0u64, false, false);
     match pass1_active {
         true -> {
             let p1_seed_len: u64 = seed_pass1_worklist(
@@ -1524,7 +1524,7 @@ public machine solve_two_tier_roots_worklist(
         false -> {}
     };
 
-    let pass2_active: bool = init_pass2_state(slots, edge_pool, @pass1_out[..], pass2_out, is_anchor, 0u64, false, false);
+    let pass2_active: bool8 = init_pass2_state(slots, edge_pool, @pass1_out[..], pass2_out, is_anchor, 0u64, false, false);
     match pass2_active {
         true -> {
             clear_in_worklist(in_worklist, 0u64);
@@ -1564,7 +1564,7 @@ public machine solve_two_tier_roots_worklist(
 
     machine zero_consumer_counts(
         counts: @mutable [u64],
-        queued: @mutable [bool],
+        queued: @mutable [bool8],
         slot_index: u64
     )
         requires counts.length == queued.length && slot_index <= counts.length
@@ -1580,7 +1580,7 @@ public machine solve_two_tier_roots_worklist(
     }
 
     machine clear_in_worklist(
-        queued: @mutable [bool],
+        queued: @mutable [bool8],
         slot_index: u64
     )
         requires slot_index <= queued.length
@@ -1760,7 +1760,7 @@ public machine solve_two_tier_roots_worklist(
         edge_pool: @[SlotEdge],
         edge_index: u64,
         edge_end: u64
-    ) -> bool
+    ) -> bool8
         requires edge_index <= edge_end && edge_end <= edge_pool.length
         terminates by edge_end - edge_index {
         transition edge_index < edge_end {
@@ -1777,7 +1777,7 @@ public machine solve_two_tier_roots_worklist(
         edge_pool: @[SlotEdge],
         edge_index: u64,
         edge_end: u64
-    ) -> bool
+    ) -> bool8
         requires edge_index <= edge_end && edge_end <= edge_pool.length
         terminates by edge_end - edge_index {
         transition edge_index < edge_end {
@@ -1795,9 +1795,9 @@ public machine solve_two_tier_roots_worklist(
         edge_pool: @[SlotEdge],
         pass1_out: @mutable [RootLatticeValue],
         slot_index: u64,
-        has_non_bottom: bool,
-        has_invariant: bool
-    ) -> bool
+        has_non_bottom: bool8,
+        has_invariant: bool8
+    ) -> bool8
         requires pass1_out.length == slots.length && slot_index <= slots.length
         terminates by slots.length - slot_index {
         transition slot_index < slots.length {
@@ -1806,14 +1806,14 @@ public machine solve_two_tier_roots_worklist(
             },
             true -> {
                 let desc: SlotDescriptor = slots[slot_index];
-                let disqualified: bool = !desc.unwritten || desc.has_case_dispatch || desc.edge_count == 0u32 || desc.has_opaque_edge;
+                let disqualified: bool8 = !desc.unwritten || desc.has_case_dispatch || desc.edge_count == 0u32 || desc.has_opaque_edge;
                 pass1_out[slot_index] = match disqualified {
                     true -> lattice_bottom(),
                     false -> lattice_top()
                 };
                 let start_pos: u64 = desc.edge_start as u64;
                 let count_len: u64 = desc.edge_count as u64;
-                let found_inv: bool = match !disqualified && !has_invariant {
+                let found_inv: bool8 = match !disqualified && !has_invariant {
                     false -> false,
                     true ->
                         match start_pos <= edge_pool.length && count_len <= edge_pool.length - start_pos {
@@ -1832,7 +1832,7 @@ public machine solve_two_tier_roots_worklist(
         cursor: u64,
         end_pos: u64,
         worklist: @mutable [u64],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         tail: u64
     ) -> u64
         requires pass1_state.length == in_worklist.length
@@ -1862,7 +1862,7 @@ public machine solve_two_tier_roots_worklist(
         offsets: @[u64],
         targets: @[u64],
         worklist: @mutable [u64],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         slot_index: u64,
         tail: u64
     ) -> u64
@@ -1890,7 +1890,7 @@ public machine solve_two_tier_roots_worklist(
                         let desc: SlotDescriptor = slots[slot_index];
                         let start_pos: u64 = desc.edge_start as u64;
                         let count_len: u64 = desc.edge_count as u64;
-                        let has_inv: bool = match start_pos <= edge_pool.length && count_len <= edge_pool.length - start_pos {
+                        let has_inv: bool8 = match start_pos <= edge_pool.length && count_len <= edge_pool.length - start_pos {
                             true -> slot_has_invariant_edge(edge_pool, start_pos, start_pos + count_len),
                             false -> false
                         };
@@ -1956,7 +1956,7 @@ public machine solve_two_tier_roots_worklist(
         offsets: @[u64],
         targets: @[u64],
         worklist: @mutable [u64],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         head: u64,
         tail: u64,
         budget: u64
@@ -2026,11 +2026,11 @@ public machine solve_two_tier_roots_worklist(
         edge_pool: @[SlotEdge],
         pass1_in: @[RootLatticeValue],
         pass2_out: @mutable [RootLatticeValue],
-        is_anchor: @mutable [bool],
+        is_anchor: @mutable [bool8],
         slot_index: u64,
-        has_anchor: bool,
-        has_propagatable: bool
-    ) -> bool
+        has_anchor: bool8,
+        has_propagatable: bool8
+    ) -> bool8
         requires slots.length <= MAX_SHARED_PARAM_SLOTS && pass1_in.length == slots.length
         requires pass2_out.length == slots.length && is_anchor.length == slots.length
         requires slot_index <= slots.length
@@ -2057,7 +2057,7 @@ public machine solve_two_tier_roots_worklist(
                             false -> {
                                 let start_pos: u64 = desc.edge_start as u64;
                                 let count_len: u64 = desc.edge_count as u64;
-                                let becomes_anchor: bool = match start_pos <= edge_pool.length && count_len <= edge_pool.length - start_pos {
+                                let becomes_anchor: bool8 = match start_pos <= edge_pool.length && count_len <= edge_pool.length - start_pos {
                                     true -> slot_has_non_block_slot_edge(edge_pool, start_pos, start_pos + count_len),
                                     false -> false
                                 };
@@ -2083,12 +2083,12 @@ public machine solve_two_tier_roots_worklist(
     machine enqueue_pass2_consumers(
         pass1_in: @[RootLatticeValue],
         pass2_state: @[RootLatticeValue],
-        is_anchor: @[bool],
+        is_anchor: @[bool8],
         targets: @[u64],
         cursor: u64,
         end_pos: u64,
         worklist: @mutable [u64],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         tail: u64
     ) -> u64
         requires pass1_in.length == pass2_state.length && pass2_state.length == is_anchor.length && pass2_state.length == in_worklist.length
@@ -2115,11 +2115,11 @@ public machine solve_two_tier_roots_worklist(
     machine seed_pass2_worklist(
         pass1_in: @[RootLatticeValue],
         pass2_state: @[RootLatticeValue],
-        is_anchor: @[bool],
+        is_anchor: @[bool8],
         offsets: @[u64],
         targets: @[u64],
         worklist: @mutable [u64],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         src_slot: u64,
         tail: u64
     ) -> u64
@@ -2190,12 +2190,12 @@ public machine solve_two_tier_roots_worklist(
         slots: @[SlotDescriptor],
         edge_pool: @[SlotEdge],
         pass1_in: @[RootLatticeValue],
-        is_anchor: @[bool],
+        is_anchor: @[bool8],
         pass2_out: @mutable [RootLatticeValue],
         offsets: @[u64],
         targets: @[u64],
         worklist: @mutable [u64],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         head: u64,
         tail: u64,
         budget: u64

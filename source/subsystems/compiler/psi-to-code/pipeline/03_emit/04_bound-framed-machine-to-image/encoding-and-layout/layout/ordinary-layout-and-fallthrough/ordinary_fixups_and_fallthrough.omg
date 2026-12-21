@@ -52,10 +52,10 @@ public data ImageFixupCheck [copy] {
 
 public data InternalFixupCheck [copy] {
     kind: u8;
-    state_is_unresolved_zero_v1: bool;
+    state_is_unresolved_zero_v1: bool8;
     callee: u64;
     expected_callee: u64;
-    has_expected_callee: bool;
+    has_expected_callee: bool8;
     addend: i64;
     opcode_row_offset: u16;
     patch_row_offset: u16;
@@ -79,7 +79,7 @@ public data ForeignFixupCheck [copy] {
     ordinal: u32;
     expected_boundary: u64;
     expected_ordinal: u32;
-    is_foreign_op: bool;
+    is_foreign_op: bool8;
     addend: i64;
     opcode_row_offset: u16;
     patch_row_offset: u16;
@@ -102,19 +102,19 @@ public data WorkUsage [copy] {
 
 public data FallthroughBlock [copy] {
     block_id: u32;
-    has_last_jump: bool;
+    has_last_jump: bool8;
     jump_bytes_len: u64;
     jump_target_block: u32;
     jump_displacement: i64;
-    form_matches: bool;
-    effects_match: bool;
-    read_target_matches: bool;
+    form_matches: bool8;
+    effects_match: bool8;
+    read_target_matches: bool8;
 }
 
 public data ElideResult [copy] {
     error: u8;
     usage: WorkUsage;
-    needs_reflow: bool;
+    needs_reflow: bool8;
 }
 
 machine read_le_u32(
@@ -134,7 +134,7 @@ public machine validate_image_address_fixup(
     row_len: u64,
     fixup: ImageFixupCheck
 ) -> u8 {
-    let fields_inside: bool = match fixup.kind == IMG_X86_REL32 {
+    let fields_inside: bool8 = match fixup.kind == IMG_X86_REL32 {
         true ->
             match fixup.patch_offset <= MAX_U64 - 4u64 {
                 true -> fixup.patch_offset + 4u64 == row_len,
@@ -284,7 +284,7 @@ machine validate_callbacks_loop(
                                 true -> {
                                     let p_off: u64 = cb.patch_row_offset as u64;
                                     let pageoff: u64 = cb.page_offset_patch_row_offset as u64;
-                                    let valid_arm_dest: bool = cb.destination_kind == CB_DEST_REGISTER || cb.destination_kind == CB_DEST_RECORD_FIELD;
+                                    let valid_arm_dest: bool8 = cb.destination_kind == CB_DEST_REGISTER || cb.destination_kind == CB_DEST_RECORD_FIELD;
                                     transition valid_arm_dest && p_off == cursor && cursor <= MAX_U64 - 8u64 && pageoff == cursor + 4u64 && cursor + 8u64 <= mat_end
                                             && cursor + 8u64 <= bytes.length {
                                         true -> {
@@ -319,12 +319,12 @@ public machine validate_foreign_fixup(
     fixup: ForeignFixupCheck,
     callbacks: @[CallbackMaterializationRow]
 ) -> u8 {
-    let valid_state: bool = fixup.state == FOR_STATE_IMPORT || fixup.state == FOR_STATE_FIXED_ACTIVATION;
+    let valid_state: bool8 = fixup.state == FOR_STATE_IMPORT || fixup.state == FOR_STATE_FIXED_ACTIVATION;
     match !fixup.is_foreign_op || !valid_state || (fixup.state == FOR_STATE_FIXED_ACTIVATION && callbacks.length > 0u64) || fixup.boundary != fixup.expected_boundary
             || fixup.ordinal != fixup.expected_ordinal || fixup.addend != 0i64 {
         true -> OL_ERR_UNEXPECTED,
         _ -> {
-            let ph_ok: bool = (arch == ARCH_X86_64 && fixup.kind == FOR_KIND_X86_REL32) || (arch == ARCH_AARCH64 && fixup.kind == FOR_KIND_AARCH64_BL26);
+            let ph_ok: bool8 = (arch == ARCH_X86_64 && fixup.kind == FOR_KIND_X86_REL32) || (arch == ARCH_AARCH64 && fixup.kind == FOR_KIND_AARCH64_BL26);
             match !ph_ok {
                 true -> OL_ERR_UNEXPECTED,
                 _ -> {
@@ -357,7 +357,7 @@ machine preflight_elide_blocks_loop(
     idx: u64,
     budget: WorkBudget,
     usage: WorkUsage,
-    needs_reflow: bool
+    needs_reflow: bool8
 ) -> ElideResult
     requires idx >= 1u64 && idx <=
     blocks.length
@@ -518,8 +518,8 @@ public machine classify_ordinary_block_ids(
     machine scan_order(
         ids: @[u32],
         idx: u64,
-        is_dense: bool,
-        is_strictly_sorted: bool,
+        is_dense: bool8,
+        is_strictly_sorted: bool8,
         prev_id: u32
     ) -> u8
         requires idx <= ids.length
@@ -536,8 +536,8 @@ public machine classify_ordinary_block_ids(
                 },
             true -> {
                 let curr: u32 = ids[idx];
-                let next_dense: bool = is_dense && (curr as u64 == idx);
-                let next_sorted: bool = match idx == 0u64 {
+                let next_dense: bool8 = is_dense && (curr as u64 == idx);
+                let next_sorted: bool8 = match idx == 0u64 {
                     true -> is_strictly_sorted,
                     false -> is_strictly_sorted && prev_id < curr
                 };

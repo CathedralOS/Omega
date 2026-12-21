@@ -10,7 +10,7 @@ use issuer.omg as iss;
 public data PhysicalImportProgramSummary [copy] {
     recipe_kind: u8;
     import_count: u32;
-    origin_valid: bool;
+    origin_valid: bool8;
 }
 
 // Summary of a `NativeForeignBridgePlan<Origin>`.
@@ -18,17 +18,17 @@ public data NativeForeignBridgePlanSummary [copy] {
     arch: u8;
     frame_bytes: u32;
     transfer_count: u32;
-    origin_valid: bool;
+    origin_valid: bool8;
 }
 
 // Summary of a `NativeEntryBridgePlan<Origin>`.
 public data NativeEntryBridgePlanSummary [copy] {
     arch: u8;
     frame_bytes: u32;
-    has_body_footprint: bool;
+    has_body_footprint: bool8;
     body_footprint: |pr_be|::StateEffectsMask;
     inbound_ceiling: |pr_be|::StateCeilingMask;
-    origin_valid: bool;
+    origin_valid: bool8;
 }
 
 // Summary of a `CallableContext`.
@@ -36,7 +36,7 @@ public data CallableContextSummary [copy] {
     plan: |pr_be|::CallPlanSummary;
     formal_count: u32;
     body_param_count: u32;
-    is_identity_transport: bool;
+    is_identity_transport: bool8;
 }
 
 // Summary of `HostedProgramParts<Origin, Context>`.
@@ -44,7 +44,7 @@ public data HostedProgramPartsSummary [copy] {
     context_tag: u32;
     stack_backing: u8;
     imports: PhysicalImportProgramSummary;
-    origin_valid: bool;
+    origin_valid: bool8;
 }
 
 // Summary of `PhysicalEntryParts<Origin, Context>`.
@@ -53,7 +53,7 @@ public data PhysicalEntryPartsSummary [copy] {
     cpu_requirement: u8;
     bridge: NativeEntryBridgePlanSummary;
     stack_switch: |pr_be|::StackSwitchSummary;
-    origin_valid: bool;
+    origin_valid: bool8;
 }
 
 // Summary of `FixedCallPlan<Origin>`.
@@ -61,7 +61,7 @@ public data FixedCallPlanSummary [copy] {
     calling_policy: u8;
     control_layout: |pr_fa|::FixedControlLayout;
     target_function_index: u32;
-    origin_valid: bool;
+    origin_valid: bool8;
 }
 
 public data BoundForeignAdapter [copy] {
@@ -83,7 +83,7 @@ public data BoundPhysicalEntry [copy] {
 public data BoundCallableEntry [copy] {
     origin: |iss|::BindingOrigin;
     context: CallableContextSummary;
-    has_bridge: bool;
+    has_bridge: bool8;
     bridge: NativeEntryBridgePlanSummary;
 }
 
@@ -127,7 +127,7 @@ public machine bound_physical_entry_from_binding(
 public machine bound_callable_entry_from_binding(
     issuer: |iss|::BindingIssuer,
     context: CallableContextSummary,
-    has_bridge: bool,
+    has_bridge: bool8,
     bridge: NativeEntryBridgePlanSummary
 ) -> BoundCallableEntry {
     BoundCallableEntry {
@@ -159,8 +159,8 @@ public machine bound_fixed_activation_from_binding(
 
 public machine bound_private_entry_is_valid(
     entry: BoundPrivateEntry
-) -> bool {
-    let bridge_ok: bool = match entry.callable.has_bridge {
+) -> bool8 {
+    let bridge_ok: bool8 = match entry.callable.has_bridge {
         true -> entry.callable.bridge.origin_valid,
         _ -> true
     };
@@ -170,13 +170,13 @@ public machine bound_private_entry_is_valid(
 
 public machine bound_physical_entry_is_valid(
     entry: BoundPhysicalEntry
-) -> bool {
+) -> bool8 {
     |iss|::origin_is_valid(entry.origin) && entry.parts.origin_valid && entry.parts.bridge.origin_valid && entry.parts.cpu_requirement <= |pr_be|::CPU_REQ_X86_LONG_MODE_CPL0_WITHOUT_CET
         && entry.parts.stack_switch.outgoing_frame_bytes >= entry.parts.bridge.frame_bytes
 }
 
 public machine bound_fixed_activation_is_valid(
     call: BoundFixedActivationCall
-) -> bool {
+) -> bool8 {
     |iss|::origin_is_valid(call.origin) && call.plan.origin_valid && call.plan.calling_policy <= |pr_fa|::POLICY_WASM_CANONICAL_ABI && call.plan.control_layout.control_bytes > 0u32
 }

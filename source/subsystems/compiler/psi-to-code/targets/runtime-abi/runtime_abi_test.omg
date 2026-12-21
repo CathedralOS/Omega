@@ -54,7 +54,7 @@ public machine with_runtime_abi_bufs<const Test: RuntimeAbiTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -68,14 +68,14 @@ machine require_true(
 machine digest32_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool {
+) -> bool8 {
     step(a, b, 0u64)
 
     machine step(
         a: [u8; 32],
         b: [u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -93,7 +93,7 @@ machine digest32_eq(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length != b.length {
         true -> false,
         _ -> step(a, b, 0u64)
@@ -103,7 +103,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length
         requires byte_index <= a.length
         terminates by a.length - byte_index {

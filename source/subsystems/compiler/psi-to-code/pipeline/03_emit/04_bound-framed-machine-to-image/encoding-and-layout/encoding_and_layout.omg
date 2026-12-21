@@ -60,7 +60,7 @@ public machine el_build_block_index_table(
     blocks: @[|jt|::ThreadBlock],
     block_count: u64,
     indices: @mutable [|jt|::BlockIndexEntry]
-) -> bool
+) -> bool8
     requires block_count <=
     blocks.length && block_count <= indices.length {
     |jt|::build_block_index_table(blocks, block_count, indices)
@@ -84,7 +84,7 @@ public machine el_is_valid_fallthrough(
     arch: u8,
     end_offset: u64,
     fallthrough_offset: u64
-) -> bool {
+) -> bool8 {
     |rb|::is_valid_fallthrough(arch, end_offset, fallthrough_offset)
 }
 
@@ -106,9 +106,9 @@ public machine el_derive_block_order(
     blocks: @[|oo|::OrderBlock],
     count: u64,
     entry_block_id: u64,
-    single_entry_policy: bool,
+    single_entry_policy: bool8,
     out_order: @mutable [u64]
-) -> bool
+) -> bool8
     requires count <=
     blocks.length && count <= out_order.length {
     |oo|::derive_block_order(blocks, count, entry_block_id, single_entry_policy, out_order)
@@ -118,7 +118,7 @@ public machine el_derive_block_order_with_scratch(
     blocks: @[|oo|::OrderBlock],
     count: u64,
     entry_block_id: u64,
-    single_entry_policy: bool,
+    single_entry_policy: bool8,
     positions: @mutable [|jt|::BlockIndexEntry],
     following: @mutable [u64],
     preceding: @mutable [u64],
@@ -126,9 +126,9 @@ public machine el_derive_block_order_with_scratch(
     jump_target: @mutable [u64],
     chain_head: @mutable [u64],
     chain_tail: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     out_order: @mutable [u64]
-) -> bool
+) -> bool8
     requires count <=
     blocks.length && count <= out_order.length {
     |oo|::derive_block_order_with_scratch(
@@ -155,7 +155,7 @@ public machine el_text_section_alignment(
 }
 
 public machine el_aarch64_disposable_scratch_mask(
-    is_aapcs64: bool,
+    is_aapcs64: bool8,
     ordinary_clobber_x_mask: u32,
     result_x_mask: u32,
     parameter_x_mask: u32
@@ -166,15 +166,15 @@ public machine el_aarch64_disposable_scratch_mask(
 public machine el_aarch64_reschedule_tail_copies(
     words: @mutable [u32],
     scratch_mask: u32
-) -> bool {
+) -> bool8 {
     |aarg|::reschedule_tail_copies(words, scratch_mask)
 }
 
 public machine el_aarch64_subtract_and_test(
     subtraction: u32,
     compare: u32,
-    is_zero_or_nonzero_pred: bool,
-    flags_dead: bool
+    is_zero_or_nonzero_pred: bool8,
+    flags_dead: bool8
 ) -> |ldp|::OptWord {
     |actl|::subtract_and_test(subtraction, compare, is_zero_or_nonzero_pred, flags_dead)
 }
@@ -182,7 +182,7 @@ public machine el_aarch64_subtract_and_test(
 public machine el_aarch64_can_append_counter_test(
     compare_word: u32,
     update_word: u32
-) -> bool {
+) -> bool8 {
     |actl|::can_append_counter_test(compare_word, update_word)
 }
 
@@ -202,7 +202,7 @@ public machine el_aarch64_collect_single_use_registers(
 
 public machine el_aarch64_fold_register_operations(
     words: @mutable [u32]
-) -> bool {
+) -> bool8 {
     |aa|::fold_register_operations(words)
 }
 
@@ -216,8 +216,8 @@ public machine el_aarch64_neon_accumulate(
 public machine el_aarch64_neon_fold_shift_add(
     words: @mutable [u32],
     disposable_mask: u32,
-    has_return_at_end: bool
-) -> bool {
+    has_return_at_end: bool8
+) -> bool8 {
     |aneon|::fold_shift_add_words(words, disposable_mask, has_return_at_end)
 }
 
@@ -228,8 +228,8 @@ public machine el_aarch64_neon_vector_unused_in_cfg(
     start_block: u64,
     start_offset: u64,
     tmp: u32,
-    discard_on_return: bool
-) -> bool
+    discard_on_return: bool8
+) -> bool8
     requires start_block <
     blocks.length {
     |aneon|::vector_unused_in_cfg(blocks, words, succs, start_block, start_offset, tmp, discard_on_return)
@@ -251,14 +251,14 @@ public machine el_aarch64_pairwise_fold_words(
     words: @mutable [u32],
     order: u32,
     dead_on_exit: u32
-) -> bool {
+) -> bool8 {
     |apair|::fold_pairwise_words(words, order, dead_on_exit)
 }
 
 public machine el_aarch64_may_alias_loc(
     a: |ldp|::A64MemLoc,
     b: |ldp|::A64MemLoc
-) -> bool {
+) -> bool8 {
     |ldp|::may_alias_loc(a, b)
 }
 
@@ -277,7 +277,7 @@ public machine el_solve_block_liveness_worklist(
     pred_offsets: @mutable [u64],
     pred_targets: @mutable [u64],
     worklist: @mutable [u64],
-    in_worklist: @mutable [bool]
+    in_worklist: @mutable [bool8]
 ) -> u64
     requires rows.length <= |pdl|::MAX_LIVENESS_BLOCKS
     requires live_in_out.length >= rows.length
@@ -315,13 +315,13 @@ public machine el_schedule_region_slice(
 
 public machine el_aarch64_word_escapes_sp_extended(
     word: u32
-) -> bool {
+) -> bool8 {
     |sr|::aarch64_word_escapes_sp_extended(word)
 }
 
 public machine el_admit_sealed_bound_form(
     form_kind: u64,
-    sealed_by_binder: bool
+    sealed_by_binder: bool8
 ) -> |resolve_views|::SealedRouteResult {
     |rl|::admit_sealed_bound_form(form_kind, sealed_by_binder)
 }

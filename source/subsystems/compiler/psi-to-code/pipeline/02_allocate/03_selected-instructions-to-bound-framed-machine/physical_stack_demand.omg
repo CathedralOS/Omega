@@ -42,7 +42,7 @@ public const U32_MAX_U64: u64 = 4294967295u64;
 public data SelectedCallInstRow [copy] {
     instruction_id: u32;
     call_kind: u8;
-    is_tail_call: bool;
+    is_tail_call: bool8;
     selected_target_or_contract: u64;
 }
 
@@ -52,15 +52,15 @@ public data CallContractRow [copy] {
     owner_kind: u8;
     owner_id: u64;
     target_or_contract: u64;
-    callable_targets_resolved: bool;
-    callable_site_present: bool;
+    callable_targets_resolved: bool8;
+    callable_site_present: bool8;
     callable_targets_start: u64;
     callable_targets_len: u64;
 }
 
 public data ForeignCallInputRow [copy] {
     instruction_id: u32;
-    is_system_call: bool;
+    is_system_call: bool8;
 }
 
 public data PhysicalStackCallOut [copy] {
@@ -78,13 +78,13 @@ public data PhysicalForeignStackOut [copy] {
 public data FunctionStackPlanResult [copy] {
     error: u8;
     local_bytes: u32;
-    has_hosted_instruction: bool;
+    has_hosted_instruction: bool8;
     call_count: u64;
     foreign_call_count: u64;
 }
 
 public machine architecture_linkage_bytes(
-    is_x86_64: bool
+    is_x86_64: bool8
 ) -> u32 {
     match is_x86_64 {
         true -> 8u32,
@@ -94,19 +94,19 @@ public machine architecture_linkage_bytes(
 
 public machine is_valid_architecture(
     arch: u8
-) -> bool {
+) -> bool8 {
     arch == ARCH_X86_64 || arch == ARCH_AARCH64 || arch == ARCH_WASM64
 }
 
 public machine insts_has_cpu_feature_probe(
     insts: @[SelectedCallInstRow]
-) -> bool {
+) -> bool8 {
     scan_loop(insts, 0u64)
 
     machine scan_loop(
         rows: @[SelectedCallInstRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= rows.length
         terminates by rows.length - idx {
         transition idx < rows.length {
@@ -122,7 +122,7 @@ public machine insts_has_cpu_feature_probe(
 
 public machine is_sorted_machine_ids(
     machine_ids: @[u64]
-) -> bool {
+) -> bool8 {
     transition machine_ids.length <= 1u64 {
         true -> true,
         _ -> check_loop(machine_ids, 1u64)
@@ -131,7 +131,7 @@ public machine is_sorted_machine_ids(
     machine check_loop(
         ids: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= ids.length
         terminates by ids.length - idx {
         transition idx < ids.length {
@@ -150,7 +150,7 @@ machine bsearch_machine_id(
     target: u64,
     lo: u64,
     span: u64
-) -> bool
+) -> bool8
     requires lo <= ids.length && span <= ids.length - lo
     terminates by span {
     transition span > 0u64 {
@@ -186,7 +186,7 @@ machine linear_has_machine_id(
     ids: @[u64],
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= ids.length
     terminates by ids.length - idx {
     transition idx < ids.length {
@@ -202,9 +202,9 @@ machine linear_has_machine_id(
 // O(1) dense probe, O(log F) binary search when sorted, linear fallback otherwise.
 public machine has_retained_function(
     machine_ids: @[u64],
-    sorted: bool,
+    sorted: bool8,
     target: u64
-) -> bool {
+) -> bool8 {
     match target > 0u64 {
         true -> {
             let probe: u64 = target -1u64;
@@ -268,7 +268,7 @@ machine find_call_contract(
 
 machine emit_target_list(
     machine_ids: @[u64],
-    machines_sorted: bool,
+    machines_sorted: bool8,
     targets: @[u64],
     idx: u64,
     owner_kind: u8,
@@ -342,8 +342,8 @@ machine emit_target_list(
 
 machine process_calls_loop(
     machine_ids: @[u64],
-    machines_sorted: bool,
-    function_reached: bool,
+    machines_sorted: bool8,
+    function_reached: bool8,
     caller_live_bytes: u32,
     insts: @[SelectedCallInstRow],
     contracts_sorted: @[CallContractRow],
@@ -589,7 +589,7 @@ machine process_calls_loop(
 machine contracts_strictly_sorted(
     contracts: @[CallContractRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= contracts.length
     terminates by contracts.length - idx {
     transition idx < contracts.length {
@@ -612,7 +612,7 @@ machine process_foreign_calls_loop(
     idx: u64,
     out_foreign: @mutable [PhysicalForeignStackOut],
     local_bytes: u32,
-    has_hosted_instruction: bool,
+    has_hosted_instruction: bool8,
     call_count: u64
 ) -> FunctionStackPlanResult
     requires idx <= foreign_inputs.length && foreign_inputs.length <= out_foreign.length
@@ -709,9 +709,9 @@ public machine plan_function_physical_stack_for_arch(
     frame_size_bytes: u64,
     red_zone_resident_bytes: u64,
     temporary_bytes: u32,
-    function_reached: bool,
+    function_reached: bool8,
     machine_ids: @[u64],
-    machines_sorted: bool,
+    machines_sorted: bool8,
     insts: @[SelectedCallInstRow],
     contracts_sorted: @[CallContractRow],
     callable_targets_pool: @[u64],
@@ -732,7 +732,7 @@ public machine plan_function_physical_stack_for_arch(
                 foreign_call_count: 0u64
             },
         false -> {
-            let contracts_ok: bool = match contracts_sorted.length <= 1u64 {
+            let contracts_ok: bool8 = match contracts_sorted.length <= 1u64 {
                 true -> true,
                 false -> contracts_strictly_sorted(contracts_sorted, 1u64)
             };
@@ -758,7 +758,7 @@ public machine plan_function_physical_stack_for_arch(
                         _ -> {
                             let frame_bytes: u32 = frame_size_bytes as u32;
                             let linkage: u32 = architecture_linkage_bytes(arch == ARCH_X86_64);
-                            let has_hosted: bool = arch == ARCH_AARCH64 && insts_has_cpu_feature_probe(insts);
+                            let has_hosted: bool8 = arch == ARCH_AARCH64 && insts_has_cpu_feature_probe(insts);
                             match temporary_bytes > 4294967295u32 - frame_bytes {
                                 true ->
                                     FunctionStackPlanResult {
@@ -781,7 +781,7 @@ public machine plan_function_physical_stack_for_arch(
                                         _ -> {
                                             let init_local: u32 = frame_bytes + temporary_bytes;
                                             let caller_live_bytes: u32 = frame_bytes + linkage;
-                                            let eff_machines_sorted: bool = machines_sorted && is_sorted_machine_ids(machine_ids);
+                                            let eff_machines_sorted: bool8 = machines_sorted && is_sorted_machine_ids(machine_ids);
                                             let calls_res: FunctionStackPlanResult = process_calls_loop(
                                                 machine_ids,
                                                 eff_machines_sorted,
@@ -824,13 +824,13 @@ public machine plan_function_physical_stack_for_arch(
 
 // Mirrors per-function planning inside `plan_physical_stack_program_for_entry`.
 public machine plan_function_physical_stack(
-    is_x86_64: bool,
+    is_x86_64: bool8,
     frame_size_bytes: u64,
     red_zone_resident_bytes: u64,
     temporary_bytes: u32,
-    function_reached: bool,
+    function_reached: bool8,
     machine_ids: @[u64],
-    machines_sorted: bool,
+    machines_sorted: bool8,
     insts: @[SelectedCallInstRow],
     contracts_sorted: @[CallContractRow],
     callable_targets_pool: @[u64],

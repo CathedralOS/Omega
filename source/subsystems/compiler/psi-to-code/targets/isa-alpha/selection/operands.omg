@@ -15,9 +15,9 @@ public data AlphaScalarInstruction [copy] {
     read_count: u8;
     read0: u64;
     read1: u64;
-    has_write: bool;
+    has_write: bool8;
     write_value: u64;
-    is_call: bool;
+    is_call: bool8;
 }
 
 public data AlphaBlockDescription [copy] {
@@ -29,7 +29,7 @@ public data AlphaBlockDescription [copy] {
 
 data OperandSummary [copy] {
     inst: AlphaScalarInstruction;
-    has_successor: bool;
+    has_successor: bool8;
     successor_block: u64;
 }
 
@@ -37,8 +37,8 @@ machine summarize_instruction(
     inst: |ab|::AlphaInst
 ) -> OperandSummary {
     let k: u8 = inst.kind;
-    let dst_v: bool = inst.dst.is_value;
-    let src_v: bool = inst.src.is_value;
+    let dst_v: bool8 = inst.dst.is_value;
+    let src_v: bool8 = inst.src.is_value;
     let empty_inst: AlphaScalarInstruction = AlphaScalarInstruction {
         read_count: 0u8,
         read0: 0u64,
@@ -256,7 +256,7 @@ public machine describe_alpha_block(
                             }
                         },
                     false -> {
-                        let keep: bool = summary.inst.is_call || summary.inst.read_count > 0u8 || summary.inst.has_write;
+                        let keep: bool8 = summary.inst.is_call || summary.inst.read_count > 0u8 || summary.inst.has_write;
                         match keep {
                             false -> scan_code(src_block, items, out_insts, out_succs, idx + 1u64, inst_written, succ_written),
                             true ->

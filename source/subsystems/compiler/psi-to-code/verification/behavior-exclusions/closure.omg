@@ -41,16 +41,16 @@ public data ServiceParentsNode [copy] {
 
 public data BoundaryNode [copy] {
     id: u64;
-    is_trait: bool;
-    has_owning_service: bool;
+    is_trait: bool8;
+    has_owning_service: bool8;
     fixed_reach_start: u64;
     fixed_reach_len: u64;
     ceiling_reach_start: u64;
     ceiling_reach_len: u64;
     crash_mask: u8; // bit 0 = Trap, bit 1 = Abort
-    component_verified: bool;
-    provider_error: bool;
-    needs_contract: bool;
+    component_verified: bool8;
+    provider_error: bool8;
+    needs_contract: bool8;
     realizations_start: u64;
     realizations_len: u64;
 }
@@ -62,7 +62,7 @@ public data BehaviorOpNode [copy] {
 
 public data MachineBehaviorNode [copy] {
     machine_id: u64;
-    has_unoptimized_behavior: bool;
+    has_unoptimized_behavior: bool8;
     ops_start: u64;
     ops_len: u64;
 }
@@ -142,8 +142,8 @@ machine find_service_index(
 }
 
 data ServiceReachResult [copy] {
-    reached: bool;
-    overflowed: bool;
+    reached: bool8;
+    overflowed: bool8;
 }
 
 machine min_u64(
@@ -194,7 +194,7 @@ machine service_reaches_excluded_into(
         n: u64,
         val: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires n <= arr.length
         requires i <= n
         terminates by n - i {
@@ -343,7 +343,7 @@ machine any_service_span_excluded_into(
 
 machine counts_has_semantic(
     counts: |ex|::ExclusionCounts
-) -> bool {
+) -> bool8 {
     counts.crash_mask != 0u8 || counts.service_count != 0u64 || counts.absent_service_count != 0u64
 }
 
@@ -464,7 +464,7 @@ public machine establish_behavior_exclusions_into(
         n: u64,
         id: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires n <= visited.length
         requires i <= n
         terminates by n - i {
@@ -838,7 +838,7 @@ public machine establish_behavior_exclusions_into(
         v_count: @mutable u64,
         machine_id: u64,
         report: @mutable ClosureReport
-    ) -> bool {
+    ) -> bool8 {
         let vc: u64 = $v_count;
         transition vc < visited.length {
             true -> {
@@ -1150,7 +1150,7 @@ public machine establish_behavior_exclusions(
 
 data RemainingResult [copy] {
     count: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 public machine validate_semantic_scope_into(
@@ -1162,7 +1162,7 @@ public machine validate_semantic_scope_into(
     service_pool: @[u64],
     realization_pool: @[u64],
     entry: u64,
-    has_selected_scope: bool,
+    has_selected_scope: bool8,
     selected_machines: @[u64],
     exclusion_counts: |ex|::ExclusionCounts,
     excluded_services: @[u64],
@@ -1306,7 +1306,7 @@ public machine validate_semantic_scope(
     service_pool: @[u64],
     realization_pool: @[u64],
     entry: u64,
-    has_selected_scope: bool,
+    has_selected_scope: bool8,
     selected_machines: @[u64],
     exclusions: |ex|::BehaviorExclusions
 ) -> u8 {
@@ -1370,7 +1370,7 @@ machine walk_reverse_children_loop(
     cursor: u32,
     child_node: @[u32],
     child_next: @[u32],
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     worklist: @mutable [u64],
     work_len: u64,
     remaining_edges: u64
@@ -1410,7 +1410,7 @@ machine propagate_service_reach_loop(
     child_node: @[u32],
     child_next: @[u32],
     edge_count: u64,
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     worklist: @mutable [u64],
     work_len: u64,
     remaining_pops: u64
@@ -1436,7 +1436,7 @@ public machine propagate_excluded_services_intrusive(
     child_node: @[u32],
     child_next: @[u32],
     edge_count: u64,
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     worklist: @mutable [u64],
     initial_work_len: u64
 )

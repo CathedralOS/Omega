@@ -15,7 +15,7 @@ public machine run_provisions_and_fragments_test<const Test: ProvisionsAndFragme
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {

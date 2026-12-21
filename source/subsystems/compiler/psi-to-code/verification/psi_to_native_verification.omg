@@ -77,7 +77,7 @@ public const DOMAIN_COMPONENT_DESCRIPTION: u8 = 12u8;
 public const DOMAIN_BEHAVIOR_EXCLUSIONS: u8 = 13u8;
 
 public data NativeVerificationVerdict [copy] {
-    admitted: bool;
+    admitted: bool8;
     status: u64;
     failed_domain: u8;
     detail_code: u32;
@@ -127,8 +127,8 @@ public machine verify_published_object_and_runtime_boundary(
     upstream_count: u64,
     downstream_tokens: @[|fact_transport|::ExactOperationTokenRecord],
     downstream_count: u64,
-    retained_flags: @mutable [bool],
-    upstream_invalid: @mutable [bool],
+    retained_flags: @mutable [bool8],
+    upstream_invalid: @mutable [bool8],
     isa_input: |published_verifier|::IsaConformanceInput,
     syscall_accesses: @[u8],
     effect_catalog: @|system_call|::MachineEffectCatalog,
@@ -138,7 +138,7 @@ public machine verify_published_object_and_runtime_boundary(
     component_calls: @[|runtime_pub|::ComponentCallProvision],
     visit_states: @mutable [u8],
     dfs_stack_indices: @mutable [u64],
-    dfs_stack_returns: @mutable [bool],
+    dfs_stack_returns: @mutable [bool8],
     children_scratch: @mutable [u64],
     sorted_boundary_ids: @[u64],
     host_provision: @mutable |runtime_provisions|::HostProvisionInput,
@@ -278,7 +278,7 @@ public machine verify_installation_provider_and_binding_boundary(
     target_callee_ids: @[u64],
     target_boundary_call_ids: @[u64],
     target_sync_service_ids: @[u64],
-    closure_has_target: bool,
+    closure_has_target: bool8,
     closure_target_id: u64,
     folded_dependencies: @[|provider_composition|::FoldedConstantDependencySpec],
     supplied_candidates: @[|provider_selections|::ProviderInstallationSelection],
@@ -412,7 +412,7 @@ public machine verify_stage_intrinsic_component_and_exclusion_boundary(
     numeric_input: |policy_verifier|::NumericIntrinsicInput,
     admitted_ops: @mutable [|numeric_admission|::AdmittedOperation],
     admitted_count: @mutable u64,
-    admitted_sorted: @mutable bool,
+    admitted_sorted: @mutable bool8,
     owner_plans: @[|numeric_selection|::PlanOwnerView],
     owner_rows: @[|numeric_selection|::SelectedRowOwnerView],
     numeric_external_providers: @[|numeric_selection|::ExternalProviderRow],
@@ -550,15 +550,15 @@ public machine verify_published_objects_keyed_homes_roster(
 
 public machine verify_published_objects_exact_commutative(
     operator_kind: u8
-) -> bool {
+) -> bool8 {
     |published_objects_entry|::po_exact_arithmetic_is_commutative(operator_kind)
 }
 
 public machine verify_published_objects_originals_gate(
-    has_original_encoding: bool,
+    has_original_encoding: bool8,
     original_identity: u64,
     machine_identity: u64,
-    encoding_ptr_eq: bool
+    encoding_ptr_eq: bool8
 ) -> u8 {
     |published_objects_entry|::po_check_object_originals(has_original_encoding, original_identity, machine_identity, encoding_ptr_eq)
 }
@@ -571,13 +571,13 @@ public machine verify_provider_correspondence_direct_source(
 
 public machine verify_provider_correspondence_nominees(
     nominees: @[u64],
-    matches: @[bool]
+    matches: @[bool8]
 ) -> u8 {
     |prov_corr_entry|::pc_check_nominees(nominees, matches)
 }
 
 public machine verify_provider_correspondence_numeric_execution(
     exec_id: u32
-) -> bool {
+) -> bool8 {
     |prov_corr_entry|::pc_execution_is_numeric(exec_id)
 }

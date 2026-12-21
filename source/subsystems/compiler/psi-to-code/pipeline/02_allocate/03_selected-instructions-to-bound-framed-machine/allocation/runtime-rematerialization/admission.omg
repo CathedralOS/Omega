@@ -65,9 +65,9 @@ public data VirtualRegInfo [copy] {
     byte_offset: u64;
     reg_class: u64;
     scalar_kind: u64;
-    has_def_site: bool;
-    def_site_valid_for_value: bool;
-    has_entry_fixed_view: bool;
+    has_def_site: bool8;
+    def_site_valid_for_value: bool8;
+    has_entry_fixed_view: bool8;
 }
 
 public data InstConstraintInfo [copy] {
@@ -76,15 +76,15 @@ public data InstConstraintInfo [copy] {
     operand_index: u64;
     operand_access: u64;
     operand_class: u64;
-    operand_has_fixed_view: bool;
-    operand_has_tied_to: bool;
-    operand_early_clobber: bool;
-    has_implicit_defs: bool;
-    has_implicit_uses: bool;
-    reads_only_fixed_units: bool;
-    implicit_use_clobbered: bool;
-    has_clobbers: bool;
-    clobbers_condition_flags_only: bool;
+    operand_has_fixed_view: bool8;
+    operand_has_tied_to: bool8;
+    operand_early_clobber: bool8;
+    has_implicit_defs: bool8;
+    has_implicit_uses: bool8;
+    reads_only_fixed_units: bool8;
+    implicit_use_clobbered: bool8;
+    has_clobbers: bool8;
+    clobbers_condition_flags_only: bool8;
 }
 
 public data SelectedOperandInfo [copy] {
@@ -92,29 +92,29 @@ public data SelectedOperandInfo [copy] {
     vreg: u64;
     access: u64;
     reg_class: u64;
-    has_fixed_view: bool;
+    has_fixed_view: bool8;
     fixed_view: u64;
-    has_tied_to: bool;
+    has_tied_to: bool8;
     tied_to: u64;
-    early_clobber: bool;
+    early_clobber: bool8;
 }
 
 public data SelectedInstInfo [copy] {
     id: u64;
     block_index: u64;
     remat_class: u64;
-    is_store: bool;
+    is_store: bool8;
     store_byte_offset: u64;
     store_byte_size: u64;
     frame_slot_id: u64;
-    frame_slot_is_local: bool;
-    frame_slot_is_structural_op: bool;
+    frame_slot_is_local: bool8;
+    frame_slot_is_structural_op: bool8;
     frame_slot_op: u64;
     frame_slot_place: u64;
     frame_slot_alignment: u64;
     frame_byte_offset: u64;
     constraint_key: u64;
-    matches_row_effects: bool;
+    matches_row_effects: bool8;
     operand_start: u64;
     operand_len: u64;
 }
@@ -153,11 +153,11 @@ public data AdmissionResult [copy] {
     vreg: u64;
     def_block: u64;
     remat_class: u64;
-    has_initializer: bool;
+    has_initializer: bool8;
     initializer_inst: u64;
     use_count: u64;
     use_block_count: u64;
-    clobbers_live_units: bool;
+    clobbers_live_units: bool8;
     first_instruction: u64;
     first_register: u64;
     end_of_block_uses: u64;
@@ -166,8 +166,8 @@ public data AdmissionResult [copy] {
 }
 
 data AccessCheckState [copy] {
-    ok: bool;
-    has_initializer: bool;
+    ok: bool8;
+    has_initializer: bool8;
     initializer_inst: u64;
 }
 
@@ -177,8 +177,8 @@ data WriteSearchResult [copy] {
 }
 
 data BlockScanState [copy] {
-    ok: bool;
-    defined: bool;
+    ok: bool8;
+    defined: bool8;
     uses: u64;
     use_block_count: u64;
     end_of_block_uses: u64;
@@ -187,8 +187,8 @@ data BlockScanState [copy] {
 }
 
 data SuccScanState [copy] {
-    ok: bool;
-    retains_edge_address: bool;
+    ok: bool8;
+    retains_edge_address: bool8;
     uses: u64;
     end_of_block_uses: u64;
 }
@@ -205,7 +205,7 @@ public machine sat_add_u64(
 
 public machine is_pure_constant_class(
     remat_class: u64
-) -> bool {
+) -> bool8 {
     remat_class == CLASS_MATERIALIZE_I64 || remat_class == CLASS_MATERIALIZE_FLOAT_IMM || remat_class == CLASS_PACKED_ZERO
 }
 
@@ -319,7 +319,7 @@ machine all_accesses_fit_step(
     op_write_cap: u64,
     idx: u64,
     write_count: u64
-) -> bool
+) -> bool8
     requires idx <= accesses.length
     terminates by accesses.length - idx {
     match idx < accesses.length {
@@ -329,7 +329,7 @@ machine all_accesses_fit_step(
             match acc.inst_id < max_inst {
                 false -> false,
                 true -> {
-                    let is_op_write: bool = acc.role == MEM_ROLE_WRITE_PLACE && acc.origin_kind == MEM_ORIGIN_OPERATION;
+                    let is_op_write: bool8 = acc.role == MEM_ROLE_WRITE_PLACE && acc.origin_kind == MEM_ORIGIN_OPERATION;
                     match is_op_write {
                         false -> all_accesses_fit_step(accesses, max_inst, op_write_cap, idx + 1u64, write_count),
                         true ->
@@ -358,7 +358,7 @@ public machine build_batch_admit_index(
     first_register: u64
 ) -> BatchAdmitMeta {
     let offsets_len: u64 = inst_offsets.length;
-    let cap_ok: bool = max_inst < U64_MAX && offsets_len >= max_inst + 1u64 && cursors.length >= max_inst && inst_accesses.length >= accesses.length
+    let cap_ok: bool8 = max_inst < U64_MAX && offsets_len >= max_inst + 1u64 && cursors.length >= max_inst && inst_accesses.length >= accesses.length
         && all_accesses_fit_step(accesses, max_inst, op_write_indices.length, 0u64, 0u64);
     match !cap_ok {
         true -> {
@@ -408,7 +408,7 @@ machine find_inst_index_step(
 
 machine valid_pure_lineage(
     vreg: VirtualRegInfo
-) -> bool {
+) -> bool8 {
     match vreg.origin_kind == ORIGIN_INST_RESULT {
         true -> !vreg.has_def_site || vreg.def_site_valid_for_value,
         false -> !vreg.has_def_site
@@ -419,7 +419,7 @@ machine has_csr_access(
     inst_id: u64,
     max_inst: u64,
     inst_offsets: @[u64]
-) -> bool {
+) -> bool8 {
     match inst_id < max_inst && inst_id + 1u64 < inst_offsets.length {
         true -> {
             let start_c: u64 = inst_offsets[inst_id];
@@ -436,7 +436,7 @@ machine has_tied_partner_step(
     len: u64,
     target_operand: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= len
     terminates by len - offset {
     match offset < len {
@@ -490,7 +490,7 @@ machine all_insts_in_blocks_step(
     insts: @[SelectedInstInfo],
     block_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= insts.length
     terminates by insts.length - idx {
     match idx < insts.length {
@@ -507,7 +507,7 @@ machine all_succs_in_blocks_step(
     succ_bindings: @[SuccessorBindingInfo],
     block_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= succ_bindings.length
     terminates by succ_bindings.length - idx {
     match idx < succ_bindings.length {
@@ -529,7 +529,7 @@ machine check_frame_accesses_step(
     inst_accesses: @[u64],
     op_write_indices: @[u64],
     op_write_count: u64,
-    local_batch: bool,
+    local_batch: bool8,
     cursor: u64,
     end_cursor: u64,
     state: AccessCheckState
@@ -547,7 +547,7 @@ machine check_frame_accesses_step(
                         false -> AccessCheckState { ok: false, has_initializer: false, initializer_inst: 0u64 },
                         true -> {
                             let acc: MemoryAccessInfo = accesses[acc_idx];
-                            let lineage_ok: bool = vreg.origin_kind == ORIGIN_ABI_TRANSPORT && acc.role == MEM_ROLE_ADDRESS_LOCAL && vreg.place == acc.place
+                            let lineage_ok: bool8 = vreg.origin_kind == ORIGIN_ABI_TRANSPORT && acc.role == MEM_ROLE_ADDRESS_LOCAL && vreg.place == acc.place
                                 && vreg.byte_offset == acc.byte_offset && vreg.byte_offset == def_inst.frame_byte_offset && acc.slot_id == def_inst.frame_slot_id;
                             match lineage_ok {
                                 false -> AccessCheckState { ok: false, has_initializer: false, initializer_inst: 0u64 },
@@ -569,8 +569,8 @@ machine check_frame_accesses_step(
                                                 state
                                             ),
                                         1u64 -> {
-                                            let can_init: bool = local_batch && !state.has_initializer && def_inst.frame_byte_offset == 0u64 && def_inst.frame_slot_is_structural_op
-                                                && def_inst.frame_slot_op == acc.origin_id && def_inst.frame_slot_place == acc.place;
+                                            let can_init: bool8 = local_batch && !state.has_initializer && def_inst.frame_byte_offset == 0u64
+                                                && def_inst.frame_slot_is_structural_op && def_inst.frame_slot_op == acc.origin_id && def_inst.frame_slot_place == acc.place;
                                             match can_init {
                                                 false -> AccessCheckState { ok: false, has_initializer: false, initializer_inst: 0u64 },
                                                 true -> {
@@ -587,7 +587,7 @@ machine check_frame_accesses_step(
                                                         false -> AccessCheckState { ok: false, has_initializer: false, initializer_inst: 0u64 },
                                                         true -> {
                                                             let wacc: MemoryAccessInfo = accesses[found.matched_idx];
-                                                            let write_ok: bool = wacc.byte_offset == 0u64 && wacc.byte_count == acc.byte_count;
+                                                            let write_ok: bool8 = wacc.byte_offset == 0u64 && wacc.byte_count == acc.byte_count;
                                                             let store_idx: u64 = find_inst_index_step(insts, wacc.inst_id, 0u64);
                                                             match write_ok && store_idx < insts.length {
                                                                 false -> AccessCheckState { ok: false, has_initializer: false, initializer_inst: 0u64 },
@@ -650,7 +650,7 @@ machine scan_term_operands_step(
     term_operands: @[SelectedOperandInfo],
     t_start: u64,
     t_len: u64,
-    local_batch: bool,
+    local_batch: bool8,
     offset: u64,
     state: BlockScanState
 ) -> BlockScanState
@@ -675,7 +675,7 @@ machine scan_term_operands_step(
                     match op.vreg == vreg.id {
                         false -> scan_term_operands_step(vreg, term_operands, t_start, t_len, local_batch, offset + 1u64, state),
                         true -> {
-                            let valid: bool = !local_batch && op.access == ACCESS_USE && !op.has_tied_to && !op.early_clobber && op.reg_class == vreg.reg_class
+                            let valid: bool8 = !local_batch && op.access == ACCESS_USE && !op.has_tied_to && !op.early_clobber && op.reg_class == vreg.reg_class
                                 && !has_tied_partner_step(term_operands, t_start, t_len, op.operand, 0u64);
                             match valid {
                                 false ->
@@ -719,7 +719,7 @@ machine scan_succ_bindings_step(
     vreg: VirtualRegInfo,
     block_idx: u64,
     succ_bindings: @[SuccessorBindingInfo],
-    local_batch: bool,
+    local_batch: bool8,
     idx: u64,
     state: SuccScanState
 ) -> SuccScanState
@@ -746,7 +746,7 @@ machine scan_succ_bindings_step(
                                     match bind.argument_vreg == vreg.id {
                                         false -> state,
                                         true -> {
-                                            let ok_val: bool = !local_batch && vreg.origin_kind == ORIGIN_INST_RESULT && vreg.source_value == bind.semantic_value
+                                            let ok_val: bool8 = !local_batch && vreg.origin_kind == ORIGIN_INST_RESULT && vreg.source_value == bind.semantic_value
                                                 && bind.scalar_kind == vreg.scalar_kind;
                                             match ok_val {
                                                 false ->
@@ -862,11 +862,11 @@ machine scan_inst_operands_step(
     def_block: u64,
     inst: SelectedInstInfo,
     operands: @[SelectedOperandInfo],
-    has_initializer: bool,
+    has_initializer: bool8,
     initializer_inst: u64,
-    local_batch: bool,
-    clobbers_live_units: bool,
-    retains_edge_address: bool,
+    local_batch: bool8,
+    clobbers_live_units: bool8,
+    retains_edge_address: bool8,
     offset: u64,
     state: BlockScanState
 ) -> BlockScanState
@@ -942,7 +942,7 @@ machine scan_inst_operands_step(
                                                     }
                                             },
                                         0u64 -> {
-                                            let use_ok: bool = (state.defined || block_idx != def_block) && inst.id != vreg.def_inst && !op.has_tied_to
+                                            let use_ok: bool8 = (state.defined || block_idx != def_block) && inst.id != vreg.def_inst && !op.has_tied_to
                                                 && !op.early_clobber && op.reg_class == vreg.reg_class && !has_tied_partner_step(
                                                 operands,
                                                 inst.operand_start,
@@ -1052,11 +1052,11 @@ machine scan_block_insts_step(
     def_block: u64,
     insts: @[SelectedInstInfo],
     operands: @[SelectedOperandInfo],
-    has_initializer: bool,
+    has_initializer: bool8,
     initializer_inst: u64,
-    local_batch: bool,
-    clobbers_live_units: bool,
-    retains_edge_address: bool,
+    local_batch: bool8,
+    clobbers_live_units: bool8,
+    retains_edge_address: bool8,
     idx: u64,
     state: BlockScanState
 ) -> BlockScanState
@@ -1111,10 +1111,10 @@ machine scan_blocks_step(
     term_lens: @[u64],
     term_operands: @[SelectedOperandInfo],
     succ_bindings: @[SuccessorBindingInfo],
-    has_initializer: bool,
+    has_initializer: bool8,
     initializer_inst: u64,
-    local_batch: bool,
-    clobbers_live_units: bool,
+    local_batch: bool8,
+    clobbers_live_units: bool8,
     block_count: u64,
     block_idx: u64,
     out_use_blocks: @mutable [u64],
@@ -1193,7 +1193,7 @@ machine scan_blocks_step(
                             match after_insts.ok {
                                 false -> after_insts,
                                 true -> {
-                                    let recorded_ok: bool = after_insts.uses == prev_uses || after_insts.use_block_count < out_use_blocks.length;
+                                    let recorded_ok: bool8 = after_insts.uses == prev_uses || after_insts.use_block_count < out_use_blocks.length;
                                     match !recorded_ok {
                                         true ->
                                             BlockScanState {
@@ -1252,13 +1252,13 @@ machine scan_blocks_step(
 }
 
 machine check_dominance_step(
-    dom_matrix: @[bool],
+    dom_matrix: @[bool8],
     block_count: u64,
     def_block: u64,
     use_blocks: @[u64],
     use_block_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= use_block_count
     terminates by use_block_count - idx {
     match idx < use_block_count {
@@ -1268,7 +1268,7 @@ machine check_dominance_step(
                 false -> false,
                 true -> {
                     let ub: u64 = use_blocks[idx];
-                    let dom_ok: bool = match def_block < block_count && ub < block_count && block_count <= 4096u64 {
+                    let dom_ok: bool8 = match def_block < block_count && ub < block_count && block_count <= 4096u64 {
                         true -> {
                             let flat: u64 = sat_add_u64(def_block * block_count, ub);
                             match flat < dom_matrix.length {
@@ -1325,15 +1325,15 @@ public machine admit_candidate(
     row: InstConstraintInfo,
     arch: u64,
     block_count: u64,
-    dom_matrix: @[bool],
-    local_batch: bool,
+    dom_matrix: @[bool8],
+    local_batch: bool8,
     out_use_blocks: @mutable [u64]
 ) -> AdmissionResult {
-    let origin_ok: bool = vreg.origin_kind == ORIGIN_INST_RESULT || vreg.origin_kind == ORIGIN_INST_SCRATCH || vreg.origin_kind == ORIGIN_ABI_TRANSPORT;
-    let arch_ok: bool = arch == ARCH_X86_64 || arch == ARCH_AARCH64;
+    let origin_ok: bool8 = vreg.origin_kind == ORIGIN_INST_RESULT || vreg.origin_kind == ORIGIN_INST_SCRATCH || vreg.origin_kind == ORIGIN_ABI_TRANSPORT;
+    let arch_ok: bool8 = arch == ARCH_X86_64 || arch == ARCH_AARCH64;
     let def_idx: u64 = find_inst_index_step(insts, vreg.def_inst, 0u64);
-    let dup_def: bool = def_idx < insts.length && find_inst_index_step(insts, vreg.def_inst, def_idx + 1u64) < insts.length;
-    let blocks_in_range: bool = all_insts_in_blocks_step(insts, block_count, 0u64) && all_succs_in_blocks_step(succ_bindings, block_count, 0u64);
+    let dup_def: bool8 = def_idx < insts.length && find_inst_index_step(insts, vreg.def_inst, def_idx + 1u64) < insts.length;
+    let blocks_in_range: bool8 = all_insts_in_blocks_step(insts, block_count, 0u64) && all_succs_in_blocks_step(succ_bindings, block_count, 0u64);
     match meta.op_write_count > op_write_indices.length || dup_def || !blocks_in_range {
         true -> reject_result(ERR_SOURCE_MISMATCH, vreg.id),
         false ->
@@ -1342,12 +1342,12 @@ public machine admit_candidate(
                 false -> {
                     let def_inst: SelectedInstInfo = insts[def_idx];
                     let remat_class: u64 = def_inst.remat_class;
-                    let is_pure_const: bool = is_pure_constant_class(remat_class);
-                    let frame_align_one: bool = (remat_class == CLASS_LOCAL_FRAME_ADDRESS && def_inst.frame_slot_alignment <= 16u64) || remat_class == CLASS_INCOMING_FRAME_LOAD
+                    let is_pure_const: bool8 = is_pure_constant_class(remat_class);
+                    let frame_align_one: bool8 = (remat_class == CLASS_LOCAL_FRAME_ADDRESS && def_inst.frame_slot_alignment <= 16u64) || remat_class == CLASS_INCOMING_FRAME_LOAD
                         || remat_class == CLASS_INCOMING_FRAME_ADDRESS;
                     let class_state: AccessCheckState = match remat_class {
                         1u64 -> {
-                            let ok: bool = valid_pure_lineage(vreg) && vreg.scalar_kind != SCALAR_UNSUPPORTED && !has_csr_access(
+                            let ok: bool8 = valid_pure_lineage(vreg) && vreg.scalar_kind != SCALAR_UNSUPPORTED && !has_csr_access(
                                 vreg.def_inst,
                                 meta.max_inst,
                                 inst_offsets
@@ -1355,7 +1355,7 @@ public machine admit_candidate(
                             AccessCheckState { ok: ok, has_initializer: false, initializer_inst: 0u64 }
                         },
                         2u64 -> {
-                            let ok: bool = valid_pure_lineage(vreg) && vreg.scalar_kind == SCALAR_FLOAT && !has_csr_access(
+                            let ok: bool8 = valid_pure_lineage(vreg) && vreg.scalar_kind == SCALAR_FLOAT && !has_csr_access(
                                 vreg.def_inst,
                                 meta.max_inst,
                                 inst_offsets
@@ -1363,7 +1363,7 @@ public machine admit_candidate(
                             AccessCheckState { ok: ok, has_initializer: false, initializer_inst: 0u64 }
                         },
                         3u64 -> {
-                            let ok: bool = valid_pure_lineage(vreg) && !has_csr_access(vreg.def_inst, meta.max_inst, inst_offsets);
+                            let ok: bool8 = valid_pure_lineage(vreg) && !has_csr_access(vreg.def_inst, meta.max_inst, inst_offsets);
                             AccessCheckState { ok: ok, has_initializer: false, initializer_inst: 0u64 }
                         },
                         4u64 ->
@@ -1397,11 +1397,11 @@ public machine admit_candidate(
                                     }
                             },
                         5u64 -> {
-                            let ok: bool = !local_batch && valid_pure_lineage(vreg) && !has_csr_access(vreg.def_inst, meta.max_inst, inst_offsets);
+                            let ok: bool8 = !local_batch && valid_pure_lineage(vreg) && !has_csr_access(vreg.def_inst, meta.max_inst, inst_offsets);
                             AccessCheckState { ok: ok, has_initializer: false, initializer_inst: 0u64 }
                         },
                         6u64 -> {
-                            let ok: bool = !local_batch && valid_pure_lineage(vreg) && vreg.scalar_kind == SCALAR_INT_64 && !has_csr_access(
+                            let ok: bool8 = !local_batch && valid_pure_lineage(vreg) && vreg.scalar_kind == SCALAR_INT_64 && !has_csr_access(
                                 vreg.def_inst,
                                 meta.max_inst,
                                 inst_offsets
@@ -1409,7 +1409,7 @@ public machine admit_candidate(
                             AccessCheckState { ok: ok, has_initializer: false, initializer_inst: 0u64 }
                         },
                         7u64 -> {
-                            let ok: bool = !local_batch && valid_pure_lineage(vreg) && !has_csr_access(vreg.def_inst, meta.max_inst, inst_offsets);
+                            let ok: bool8 = !local_batch && valid_pure_lineage(vreg) && !has_csr_access(vreg.def_inst, meta.max_inst, inst_offsets);
                             AccessCheckState { ok: ok, has_initializer: false, initializer_inst: 0u64 }
                         },
                         _ -> AccessCheckState { ok: false, has_initializer: false, initializer_inst: 0u64 }
@@ -1417,7 +1417,7 @@ public machine admit_candidate(
                     match !class_state.ok || (local_batch && !class_state.has_initializer) {
                         true -> reject_result(ERR_UNSUPPORTED_VALUE, vreg.id),
                         false -> {
-                            let row_bad: bool = row.operand_count != 1u64 || row.has_implicit_defs || !row.reads_only_fixed_units || (local_batch
+                            let row_bad: bool8 = row.operand_count != 1u64 || row.has_implicit_defs || !row.reads_only_fixed_units || (local_batch
                                 && row.implicit_use_clobbered) || (is_pure_const && (row.has_implicit_uses || row.has_clobbers)) || row.operand_access != ACCESS_DEF
                                 || row.operand_class != vreg.reg_class || row.operand_has_fixed_view || row.operand_has_tied_to || row.operand_early_clobber;
                             match row_bad {
@@ -1427,13 +1427,13 @@ public machine admit_candidate(
                                         false -> reject_result(ERR_UNSUPPORTED_VALUE, vreg.id),
                                         true -> {
                                             let def_op: SelectedOperandInfo = operands[def_inst.operand_start];
-                                            let def_op_bad: bool = def_op.vreg != vreg.id || def_op.operand != row.operand_index || def_op.access != ACCESS_DEF
+                                            let def_op_bad: bool8 = def_op.vreg != vreg.id || def_op.operand != row.operand_index || def_op.access != ACCESS_DEF
                                                 || def_op.reg_class != vreg.reg_class || def_op.has_fixed_view || def_op.has_tied_to || def_op.early_clobber
                                                 || (vreg.origin_kind == ORIGIN_INST_SCRATCH && vreg.def_operand != def_op.operand);
                                             match def_op_bad {
                                                 true -> reject_result(ERR_UNSUPPORTED_VALUE, vreg.id),
                                                 false -> {
-                                                    let clobbers_live_units: bool = row.has_clobbers && !(arch == ARCH_X86_64 && frame_align_one
+                                                    let clobbers_live_units: bool8 = row.has_clobbers && !(arch == ARCH_X86_64 && frame_align_one
                                                         && row.clobbers_condition_flags_only);
                                                     let scanned: BlockScanState = scan_blocks_step(
                                                         vreg,

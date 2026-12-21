@@ -37,7 +37,7 @@ data DfsOutcome [copy] {
 }
 
 data ChildAgg [copy] {
-    ok: bool;
+    ok: bool8;
     max_bytes: u64;
     max_align: u64;
 }
@@ -68,12 +68,12 @@ machine max_u64(
 
 machine is_power_of_two_u64(
     value: u64
-) -> bool {
+) -> bool8 {
     value > 0u64 && (value & (value - 1u64)) == 0u64
 }
 
 data AlignUpResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -108,7 +108,7 @@ machine contains_u64_prefix(
     len: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= buf.length && idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -149,7 +149,7 @@ machine dedup_callbacks_loop(
 machine u64_strictly_increasing_loop(
     input: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= input.length
     terminates by input.length - idx {
     transition idx < input.length {
@@ -198,7 +198,7 @@ public machine dedup_callbacks(
 machine roster_strictly_sorted_loop(
     roster: @[CallbackBody],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= roster.length
     terminates by roster.length - idx {
     transition idx < roster.length {
@@ -213,7 +213,7 @@ machine roster_strictly_sorted_loop(
 
 machine roster_is_strictly_sorted(
     roster: @[CallbackBody]
-) -> bool {
+) -> bool8 {
     match roster.length <= 1u64 {
         true -> true,
         _ -> roster_strictly_sorted_loop(roster, 1u64)
@@ -281,7 +281,7 @@ machine find_first_roster_row(
 
 machine find_roster_row(
     roster: @[CallbackBody],
-    roster_sorted: bool,
+    roster_sorted: bool8,
     target_identity: u64
 ) -> u64
     ensures result <= roster.length {
@@ -311,7 +311,7 @@ machine edge_seen_earlier(
     edges: @[u64],
     edge_pos: u64,
     scan: u64
-) -> bool
+) -> bool8
     requires scan <= edge_pos && edge_pos < edges.length
     terminates by edge_pos - scan {
     transition scan < edge_pos {
@@ -327,7 +327,7 @@ machine edge_seen_earlier(
 
 machine dfs_compose_loop(
     roster: @[CallbackBody],
-    roster_sorted: bool,
+    roster_sorted: bool8,
     edges: @[u64],
     ws: @mutable CallbackStackWorkspace,
     depth: u64,
@@ -348,7 +348,7 @@ machine dfs_compose_loop(
                     match edge_idx < body.callback_count {
                         true -> {
                             ws.stack_edge[top] = edge_idx + 1u64;
-                            let in_bounds: bool = body.callback_start <= edges.length && edge_idx < edges.length - body.callback_start;
+                            let in_bounds: bool8 = body.callback_start <= edges.length && edge_idx < edges.length - body.callback_start;
                             match in_bounds {
                                 true -> {
                                     let abs_edge: u64 = body.callback_start + edge_idx;
@@ -455,7 +455,7 @@ machine dfs_compose_loop(
 
 machine aggregate_children_loop(
     roster: @[CallbackBody],
-    roster_sorted: bool,
+    roster_sorted: bool8,
     edges: @[u64],
     ws: @CallbackStackWorkspace,
     start: u64,
@@ -468,7 +468,7 @@ machine aggregate_children_loop(
     terminates by count - idx {
     transition idx < count {
         true -> {
-            let in_bounds: bool = start <= edges.length && idx < edges.length - start;
+            let in_bounds: bool8 = start <= edges.length && idx < edges.length - start;
             match in_bounds {
                 true -> {
                     let target_id: u64 = edges[start + idx];
@@ -491,7 +491,7 @@ machine aggregate_children_loop(
 
 machine eval_post_order_loop(
     roster: @[CallbackBody],
-    roster_sorted: bool,
+    roster_sorted: bool8,
     edges: @[u64],
     root_idx: u64,
     ws: @mutable CallbackStackWorkspace,
@@ -594,7 +594,7 @@ public machine derive_callback_stack_demand(
                         cycle_machine: 0u32
                     },
                 false -> {
-                    let roster_sorted: bool = roster_is_strictly_sorted(roster);
+                    let roster_sorted: bool8 = roster_is_strictly_sorted(roster);
                     _ = clear_states_loop(@mutable ws.states[..], 0u64, roster.length);
                     ws.states[root_idx] = STATE_VISITING;
                     ws.stack_node[0u64] = root_idx;
@@ -780,7 +780,7 @@ public machine dedup_callbacks_unbounded(
 machine roster_non_decreasing_loop(
     roster: @[CallbackBody],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= roster.length
     terminates by roster.length - idx {
     transition idx < roster.length {
@@ -795,7 +795,7 @@ machine roster_non_decreasing_loop(
 
 machine roster_is_non_decreasing(
     roster: @[CallbackBody]
-) -> bool {
+) -> bool8 {
     match roster.length <= 1u64 {
         true -> true,
         _ -> roster_non_decreasing_loop(roster, 1u64)
@@ -852,7 +852,7 @@ machine roster_row_less(
     roster: @[CallbackBody],
     row_a: u64,
     row_b: u64
-) -> bool
+) -> bool8
     requires row_a < roster.length && row_b < roster.length {
     let id_a: u64 = roster[row_a].identity;
     let id_b: u64 = roster[row_b].identity;
@@ -1063,7 +1063,7 @@ machine find_roster_row_unbounded(
 
 data EdgeSumResult [copy] {
     total: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 machine sum_roster_edges_loop(
@@ -1122,7 +1122,7 @@ machine dfs_compose_unbounded_loop(
                     match edge_idx < body.callback_count {
                         true -> {
                             stack_edge[top] = edge_idx + 1u64;
-                            let in_bounds: bool = body.callback_start <= edges.length && edge_idx < edges.length - body.callback_start;
+                            let in_bounds: bool8 = body.callback_start <= edges.length && edge_idx < edges.length - body.callback_start;
                             match in_bounds {
                                 true -> {
                                     let abs_edge: u64 = body.callback_start + edge_idx;
@@ -1286,7 +1286,7 @@ machine aggregate_children_unbounded_loop(
     terminates by count - idx {
     transition idx < count {
         true -> {
-            let in_bounds: bool = start <= edges.length && idx < edges.length - start;
+            let in_bounds: bool8 = start <= edges.length && idx < edges.length - start;
             match in_bounds {
                 true -> {
                     let target_id: u64 = edges[start + idx];
@@ -1472,7 +1472,7 @@ public machine derive_callback_stack_demand_unbounded(
                                 false -> {}
                             };
                             let edge_sum: EdgeSumResult = sum_roster_edges_loop(roster, 0u64, 0u64);
-                            let double_ok: bool = roster.length <= 9223372036854775807u64;
+                            let double_ok: bool8 = roster.length <= 9223372036854775807u64;
                             match !edge_sum.ok || !double_ok {
                                 true -> unbounded_err(STATUS_CAPACITY, 0u32),
                                 false -> {

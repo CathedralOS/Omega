@@ -13,7 +13,7 @@ public machine run_policy_catalog_test<const Test: PolicyCatalogTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

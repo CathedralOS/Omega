@@ -11,7 +11,7 @@ public const DIFF_PATTERN_ORDERED: u8 = 1u8;
 public const DIFF_PATTERN_WRAPPED_ABS: u8 = 2u8;
 
 public data DiamondMatchResult [copy] {
-    found: bool;
+    found: bool8;
     pattern_kind: u8;
     prefix_len: u64;
     result_value_id: u64;
@@ -22,35 +22,35 @@ public data DiamondMatchResult [copy] {
 }
 
 data OptBool [copy] {
-    found: bool;
-    value: bool;
+    found: bool8;
+    value: bool8;
 }
 
 data OptBlockIndex [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 data ComparisonMatch [copy] {
-    found: bool;
+    found: bool8;
     consumed_start: u64;
     left: u64;
     right: u64;
-    true_when_left_ge: bool;
+    true_when_left_ge: bool8;
 }
 
 data SubtractArmMatch [copy] {
-    found: bool;
+    found: bool8;
     left: u64;
     right: u64;
     scalar_type: u8;
     policy: u8;
-    left_is_local_zero: bool;
+    left_is_local_zero: bool8;
     merge_param: u64;
 }
 
 data IdentityArmMatch [copy] {
-    found: bool;
+    found: bool8;
     argument: u64;
     merge_param: u64;
 }
@@ -71,7 +71,7 @@ machine no_diamond_match(
 
 machine is_vectorizable_diff_width(
     scalar_type: u8
-) -> bool {
+) -> bool8 {
     let bits: u16 = |ir|::integer_bits(scalar_type);
     bits == 8u16 || bits == 16u16 || bits == 32u16
 }
@@ -140,8 +140,8 @@ machine is_zero_int_constant(
     ops: @[|ir|::AbstractOperationEntry],
     limit: u64,
     value_id: u64,
-    signed_only: bool
-) -> bool
+    signed_only: bool8
+) -> bool8
     requires limit <= ops.length {
     scan(ops, limit, value_id, signed_only, 0u64)
 
@@ -149,16 +149,16 @@ machine is_zero_int_constant(
         items: @[|ir|::AbstractOperationEntry],
         end: u64,
         wanted: u64,
-        require_signed: bool,
+        require_signed: bool8,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires end <= items.length && idx <= end
         terminates by end - idx {
         transition idx >= end {
             true -> false,
             false -> {
                 let op: |ir|::AbstractOperationEntry = items[idx];
-                let matches_zero: bool = op.operation_kind == |ir|::ADMIT_OP_CONST_INT && op.result_value_id == wanted && op.immediate_magnitude == 0u64
+                let matches_zero: bool8 = op.operation_kind == |ir|::ADMIT_OP_CONST_INT && op.result_value_id == wanted && op.immediate_magnitude == 0u64
                     && !op.immediate_negative && (!require_signed || |ir|::signed_integer(op.result_scalar_type));
                 match matches_zero {
                     true -> true,
@@ -191,7 +191,7 @@ machine resolve_comparison(
         ops: @[|ir|::AbstractOperationEntry],
         remaining: u64,
         target: u64,
-        inverted: bool,
+        inverted: bool8,
         consumed_end: u64
     ) -> ComparisonMatch
         requires remaining <= ops.length && consumed_end <= ops.length
@@ -223,7 +223,7 @@ machine resolve_comparison(
                                                 let rhs_const: OptBool = find_boolean_constant(ops, idx, op.right_value_id);
                                                 transition rhs_const.found {
                                                     true -> {
-                                                        let next_inv: bool = match rhs_const.value {
+                                                        let next_inv: bool8 = match rhs_const.value {
                                                             true -> inverted,
                                                             false -> !inverted
                                                         };
@@ -241,7 +241,7 @@ machine resolve_comparison(
                                                                     true_when_left_ge: false
                                                                 },
                                                             true -> {
-                                                                let next_inv: bool = match lhs_const.value {
+                                                                let next_inv: bool8 = match lhs_const.value {
                                                                     true -> inverted,
                                                                     false -> !inverted
                                                                 };
@@ -277,8 +277,8 @@ machine resolve_comparison(
 }
 
 data PrefixZeroScan [copy] {
-    ok: bool;
-    has_zero: bool;
+    ok: bool8;
+    has_zero: bool8;
     zero_value_id: u64;
 }
 
@@ -293,7 +293,7 @@ machine scan_zero_prefix(
         items: @[|ir|::AbstractOperationEntry],
         limit: u64,
         idx: u64,
-        has_zero: bool,
+        has_zero: bool8,
         zero_id: u64
     ) -> PrefixZeroScan
         requires limit <= items.length && idx <= limit
@@ -302,7 +302,7 @@ machine scan_zero_prefix(
             true -> PrefixZeroScan { ok: true, has_zero: has_zero, zero_value_id: zero_id },
             false -> {
                 let op: |ir|::AbstractOperationEntry = items[idx];
-                let is_zero: bool = op.operation_kind == |ir|::ADMIT_OP_CONST_INT && op.immediate_magnitude == 0u64 && !op.immediate_negative;
+                let is_zero: bool8 = op.operation_kind == |ir|::ADMIT_OP_CONST_INT && op.immediate_magnitude == 0u64 && !op.immediate_negative;
                 transition is_zero {
                     true -> step(items, limit, idx + 1u64, true, op.result_value_id),
                     false -> PrefixZeroScan { ok: false, has_zero: false, zero_value_id: 0u64 }
@@ -335,7 +335,7 @@ machine match_subtract_arm(
     binding_count: u64
 ) -> SubtractArmMatch
     requires op_count <= operations.length && binding_count <= bindings.length {
-    let jump_ok: bool = term.terminator_kind == |ir|::ADMIT_TERM_JUMP && term.true_target_block == expected_merge_id && term.edge_structural_arg_count == 0u64
+    let jump_ok: bool8 = term.terminator_kind == |ir|::ADMIT_TERM_JUMP && term.true_target_block == expected_merge_id && term.edge_structural_arg_count == 0u64
         && term.scalar_edges.taken.count == 1u64;
     transition jump_ok {
         false -> no_subtract_arm(),
@@ -358,7 +358,7 @@ machine match_subtract_arm(
                                             let binding: |ir|::ScalarBinding = bindings[bind_idx];
                                             let prefix_len: u64 = arm_ops.length - 1u64;
                                             let sub_op: |ir|::AbstractOperationEntry = arm_ops[prefix_len];
-                                            let sub_ok: bool = sub_op.operation_kind == |ir|::ABSTRACT_OP_INTEGER_ARITHMETIC && sub_op.arithmetic.operator == |integer|::OP_SUBTRACT
+                                            let sub_ok: bool8 = sub_op.operation_kind == |ir|::ABSTRACT_OP_INTEGER_ARITHMETIC && sub_op.arithmetic.operator == |integer|::OP_SUBTRACT
                                                 && (sub_op.arithmetic.policy == |integer|::OVERFLOW_EXACT || sub_op.arithmetic.policy == |integer|::OVERFLOW_WRAPPING)
                                                 && binding.argument == sub_op.result_value_id;
                                             transition sub_ok {
@@ -400,7 +400,7 @@ machine match_identity_arm(
     binding_count: u64
 ) -> IdentityArmMatch
     requires binding_count <= bindings.length {
-    let ok: bool = block.operations_len == 0u64 && term.terminator_kind == |ir|::ADMIT_TERM_JUMP && term.true_target_block == expected_merge_id
+    let ok: bool8 = block.operations_len == 0u64 && term.terminator_kind == |ir|::ADMIT_TERM_JUMP && term.true_target_block == expected_merge_id
         && term.edge_structural_arg_count == 0u64 && term.scalar_edges.taken.count == 1u64;
     transition ok {
         false -> IdentityArmMatch { found: false, argument: 0u64, merge_param: 0u64 },
@@ -439,7 +439,7 @@ machine match_diamond_patterns(
     // Pattern 1: Ordered absolute difference `if a >= b { a - b } else { b - a }`.
     let ge_sub: SubtractArmMatch = match_subtract_arm(ge_block, ge_term, merge_block_id, operations, op_count, bindings, binding_count);
     let lt_sub: SubtractArmMatch = match_subtract_arm(lt_block, lt_term, merge_block_id, operations, op_count, bindings, binding_count);
-    let ordered_ok: bool = ge_sub.found && lt_sub.found && ge_sub.merge_param == lt_sub.merge_param && ge_sub.scalar_type == lt_sub.scalar_type
+    let ordered_ok: bool8 = ge_sub.found && lt_sub.found && ge_sub.merge_param == lt_sub.merge_param && ge_sub.scalar_type == lt_sub.scalar_type
         && is_vectorizable_diff_width(ge_sub.scalar_type) && ge_sub.left == cmp.left && ge_sub.right == cmp.right && lt_sub.left == cmp.right
         && lt_sub.right == cmp.left;
     transition ordered_ok {
@@ -457,7 +457,7 @@ machine match_diamond_patterns(
         false -> {
             // Pattern 2a: `if x < 0 { 0 -% x } else { x }`.
             let ge_id: IdentityArmMatch = match_identity_arm(ge_block, ge_term, merge_block_id, bindings, binding_count);
-            let rhs_abs_ok: bool = is_zero_int_constant(body_ops, body_ops.length, cmp.right, false) && lt_sub.found && ge_id.found && lt_sub.merge_param == ge_id.merge_param
+            let rhs_abs_ok: bool8 = is_zero_int_constant(body_ops, body_ops.length, cmp.right, false) && lt_sub.found && ge_id.found && lt_sub.merge_param == ge_id.merge_param
                 && lt_sub.policy == |integer|::OVERFLOW_WRAPPING && |ir|::signed_integer(lt_sub.scalar_type) && is_vectorizable_diff_width(lt_sub.scalar_type)
                 && lt_sub.right == cmp.left && ge_id.argument == cmp.left && (lt_sub.left == cmp.right || lt_sub.left_is_local_zero || is_zero_int_constant(
                 body_ops,
@@ -480,7 +480,7 @@ machine match_diamond_patterns(
                 false -> {
                     // Pattern 2b: `if 0 < x { x } else { 0 -% x }`.
                     let lt_id: IdentityArmMatch = match_identity_arm(lt_block, lt_term, merge_block_id, bindings, binding_count);
-                    let lhs_abs_ok: bool = is_zero_int_constant(body_ops, body_ops.length, cmp.left, false) && ge_sub.found && lt_id.found && ge_sub.merge_param == lt_id.merge_param
+                    let lhs_abs_ok: bool8 = is_zero_int_constant(body_ops, body_ops.length, cmp.left, false) && ge_sub.found && lt_id.found && ge_sub.merge_param == lt_id.merge_param
                         && ge_sub.policy == |integer|::OVERFLOW_WRAPPING && |ir|::signed_integer(ge_sub.scalar_type) && is_vectorizable_diff_width(ge_sub.scalar_type)
                         && ge_sub.right == cmp.right && lt_id.argument == cmp.right && (ge_sub.left == cmp.left || ge_sub.left_is_local_zero || is_zero_int_constant(
                         body_ops,
@@ -526,7 +526,7 @@ public machine match_vectorize_diff_diamond(
         true -> {
             let body: |ir|::AbstractBlockEntry = blocks[body_block_index];
             let body_term: |ir|::AbstractTerminatorEntry = terminators[body_block_index];
-            let branch_ok: bool = body_term.terminator_kind == |ir|::ADMIT_TERM_BRANCH && body_term.scalar_edges.taken.count == 0u64 && body_term.scalar_edges.other.count == 0u64
+            let branch_ok: bool8 = body_term.terminator_kind == |ir|::ADMIT_TERM_BRANCH && body_term.scalar_edges.taken.count == 0u64 && body_term.scalar_edges.other.count == 0u64
                 && body_term.edge_structural_arg_count == 0u64;
             transition branch_ok && body.operations_start <= op_count {
                 false -> no_diamond_match(),

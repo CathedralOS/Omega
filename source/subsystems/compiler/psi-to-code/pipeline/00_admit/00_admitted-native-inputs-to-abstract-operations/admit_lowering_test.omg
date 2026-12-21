@@ -33,7 +33,7 @@ public machine run_admit_lowering_test<const Test: AdmitLoweringTestFn>()
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -246,7 +246,7 @@ public machine test_component_suppliers_abi_and_assumptions()
             native_ordinal: 5u32
         }
     ];
-    mutable present: [bool; 4];
+    mutable present: [bool8; 4];
     mutable native_out: [u32; 4];
     require_ok(|cs|::map_component_entry_ordinals(@proj_ok[..], 3u64, @mutable present[..], @mutable native_out[..]) == |cs|::CS_OK);
     require_ok(native_out[0u64] == 3u32 && native_out[1u64] == 5u32 && native_out[2u64] == 7u32);
@@ -1002,9 +1002,9 @@ public machine test_tail_chain_loop_fusion_and_backward_dce()
         f2_bound_arg_equals_f1_bound_header: true,
         f2_struct_param_count: 2u64
     };
-    let callers_ok: [bool; 2] = [true, true];
-    let callers_bad: [bool; 2] = [true, false];
-    let callers_empty: [bool; 0] = [];
+    let callers_ok: [bool8; 2] = [true, true];
+    let callers_bad: [bool8; 2] = [true, false];
+    let callers_empty: [bool8; 0] = [];
     let args_ok: [|lf|::TailCallStructArgRow; 2] = [
         |lf|::TailCallStructArgRow {
             path_is_empty: true,
@@ -1114,13 +1114,13 @@ public machine test_tail_chain_loop_fusion_and_backward_dce()
             use1: 0u64
         }
     ];
-    mutable skip_flags: [bool; 4] = [false, false, false, true];
+    mutable skip_flags: [bool8; 4] = [false, false, false, true];
     mutable live_scratch: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     require_ok(|lf|::mark_dead_pure_b2_ops(@b2_ops[..], @mutable skip_flags[..], @mutable live_scratch[..]));
     require_ok(skip_flags[0u64] && !skip_flags[1u64] && !skip_flags[2u64] && skip_flags[3u64]);
 
     // Fail-closed on tiny live_scratch overflow.
-    mutable skip_small: [bool; 4] = [false, false, false, true];
+    mutable skip_small: [bool8; 4] = [false, false, false, true];
     mutable tiny_scratch: [u64; 1] = [0u64];
     require_ok(!|lf|::mark_dead_pure_b2_ops(@b2_ops[..], @mutable skip_small[..], @mutable tiny_scratch[..]));
 }

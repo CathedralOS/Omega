@@ -31,13 +31,13 @@ public data FrontierDomainRow [copy] {
     register_id: u32;
     views_start: u32;
     views_len: u32;
-    has_entry_transitions: bool;
-    is_eligible: bool;
-    is_cheap_frame: bool;
+    has_entry_transitions: bool8;
+    is_eligible: bool8;
+    is_cheap_frame: bool8;
 }
 
 public data ShortageCertificate [copy] {
-    valid: bool;
+    valid: bool8;
     capacity: u64;
     member_count: u64;
     obstruction_count: u64;
@@ -50,7 +50,7 @@ public data ShortageCertificate [copy] {
 }
 
 public data RouteScore [copy] {
-    completed: bool;
+    completed: bool8;
     bytes: u64;
     instruction_count: u64;
 }
@@ -93,7 +93,7 @@ machine peer_order_before(
     left_peer: u64,
     right_peer: u64,
     adjacency: @[u64]
-) -> bool
+) -> bool8
     requires left_peer < adjacency.length && right_peer < adjacency.length {
     let left_deg: u64 = popcount_u64(adjacency[left_peer]);
     let right_deg: u64 = popcount_u64(adjacency[right_peer]);
@@ -108,7 +108,7 @@ machine peer_order_is_sorted_loop(
     adjacency: @[u64],
     peer_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires peer_count <= order.length && peer_count <= adjacency.length && idx > 0u64 && idx <= peer_count
     terminates by peer_count - idx {
     match idx < peer_count {
@@ -238,7 +238,7 @@ machine add_clique_seeds_loop(
     out_members: @mutable [u64],
     member_len: @mutable u64,
     seed_index: u64
-) -> bool
+) -> bool8
     requires peer_count <= adjacency.length && peer_count <= FRONTIER_MAX_PEERS
     requires seed_count <= seeds.length && seed_index <= seed_count
     terminates by seed_count - seed_index {
@@ -317,7 +317,7 @@ public machine find_shortage_clique(
         _ -> {
             mutable chosen: u64 = 0u64;
             mutable member_len: u64 = 0u64;
-            let seeds_ok: bool = add_clique_seeds_loop(adjacency, peer_count, seeds, seed_count, @mutable chosen, out_members, @mutable member_len, 0u64);
+            let seeds_ok: bool8 = add_clique_seeds_loop(adjacency, peer_count, seeds, seed_count, @mutable chosen, out_members, @mutable member_len, 0u64);
             match !seeds_ok {
                 true -> 0u64,
                 _ -> {
@@ -365,7 +365,7 @@ machine count_seed_overlap_loop(
     terminates by member_count - member_index {
     transition member_index < member_count {
         true -> {
-            let hit: bool = seed_position_in_slice(seeds, seed_count, members[member_index], 0u64) < seed_count;
+            let hit: bool8 = seed_position_in_slice(seeds, seed_count, members[member_index], 0u64) < seed_count;
             let next_acc: u64 = match hit && acc < 64u64 {
                 true -> acc + 1u64,
                 _ -> acc
@@ -459,7 +459,7 @@ machine members_seed_rank_sorted_loop(
     peer_count: u64,
     seed_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires member_count <= members.length && peer_count <= rank_table.length && idx > 0u64 && idx <= member_count
     terminates by member_count - idx {
     match idx < member_count {
@@ -482,7 +482,7 @@ machine member_order_lt(
     seed_count: u64,
     left_orig: u64,
     right_orig: u64
-) -> bool
+) -> bool8
     requires peer_count <= rank_table.length {
     match left_orig < copy_scratch.length && right_orig < copy_scratch.length {
         false -> false,
@@ -688,7 +688,7 @@ machine best_single_seed_witness_loop(
                 true -> {
                     let cand_overlap: u64 = count_seed_overlap_loop(@cand[..], cand_len, seeds, seed_count, 0u64, 0u64);
                     // Rust `max_by_key` breaks ties in favor of the later element (`>=`).
-                    let beats: bool = $best_len == 0u64 || cand_len > $best_len || (cand_len == $best_len && cand_overlap >= $best_overlap);
+                    let beats: bool8 = $best_len == 0u64 || cand_len > $best_len || (cand_len == $best_len && cand_overlap >= $best_overlap);
                     match beats {
                         true -> {
                             copy_u64_slice_loop(@cand[..], out_members, cand_len, 0u64);
@@ -770,7 +770,7 @@ machine views_subset_of_palette_two_ptr(
     c_off: u64,
     p_off: u64,
     steps_remaining: u64
-) -> bool
+) -> bool8
     requires cand_start <= views.length && cand_len <= views.length - cand_start
     requires palette_start <= views.length && palette_len <= views.length - palette_start
     requires c_off <= cand_len && p_off <= palette_len
@@ -823,7 +823,7 @@ machine views_subset_of_palette(
     palette_start: u64,
     palette_len: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= cand_len {
     match cand_start <= views.length && cand_len <= views.length - cand_start && palette_start <= views.length && palette_len <= views.length - palette_start {
         false -> false,
@@ -840,7 +840,7 @@ machine sorted_views_strictly_ascending_loop(
     start: u64,
     len: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires start <= views.length && len <= views.length - start && offset >= 1u64 && offset <= len
     terminates by len - offset {
     transition offset < len {
@@ -858,7 +858,7 @@ machine domain_row_register_seen_earlier(
     register_id: u32,
     limit: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires limit <= domain_rows.length && idx <= limit
     terminates by limit - idx {
     transition idx < limit {
@@ -875,7 +875,7 @@ machine validate_domain_rows_loop(
     domain_rows: @[FrontierDomainRow],
     sorted_views: @[u32],
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= domain_rows.length
     terminates by domain_rows.length - row_index {
     transition row_index < domain_rows.length {
@@ -883,12 +883,12 @@ machine validate_domain_rows_loop(
             let row: FrontierDomainRow = domain_rows[row_index];
             let vstart: u64 = row.views_start as u64;
             let vlen: u64 = row.views_len as u64;
-            let dup_reg: bool = domain_row_register_seen_earlier(domain_rows, row.register_id, row_index, 0u64);
-            let span_ok: bool = !dup_reg && vlen <= FRONTIER_MAX_PEERS && !row.has_entry_transitions && vstart <= sorted_views.length && vlen <= sorted_views.length - vstart;
+            let dup_reg: bool8 = domain_row_register_seen_earlier(domain_rows, row.register_id, row_index, 0u64);
+            let span_ok: bool8 = !dup_reg && vlen <= FRONTIER_MAX_PEERS && !row.has_entry_transitions && vstart <= sorted_views.length && vlen <= sorted_views.length - vstart;
             match !span_ok {
                 true -> false,
                 _ -> {
-                    let order_ok: bool = match vlen <= 1u64 {
+                    let order_ok: bool8 = match vlen <= 1u64 {
                         true -> true,
                         false -> sorted_views_strictly_ascending_loop(sorted_views, vstart, vlen, 1u64)
                     };
@@ -930,14 +930,14 @@ machine collect_palette_peers_loop(
     peer_row_indices: @mutable [u64],
     peer_count: @mutable u64,
     row_index: u64
-) -> bool
+) -> bool8
     requires peers.length == 64u64 && peer_row_indices.length == 64u64 && row_index <= domain_rows.length
     terminates by domain_rows.length - row_index {
     transition row_index < domain_rows.length {
         true -> {
             let row: FrontierDomainRow = domain_rows[row_index];
             let vlen: u64 = row.views_len as u64;
-            let matches_palette: bool = vlen > 0u64 && views_subset_of_palette(sorted_views, row.views_start as u64, vlen, palette_start, palette_len, 0u64);
+            let matches_palette: bool8 = vlen > 0u64 && views_subset_of_palette(sorted_views, row.views_start as u64, vlen, palette_start, palette_len, 0u64);
             match matches_palette {
                 true ->
                     match $peer_count >= 64u64 {
@@ -1047,7 +1047,7 @@ machine map_failures_to_seeds_loop(
     peer_count: u64,
     seeds: @mutable [u64],
     fail_index: u64
-) -> bool
+) -> bool8
     requires peer_count <= peers.length && failures.length <= seeds.length && fail_index <= failures.length
     terminates by failures.length - fail_index {
     transition fail_index < failures.length {
@@ -1070,7 +1070,7 @@ machine u32_slice_contains(
     count: u64,
     target_val: u32,
     elem_index: u64
-) -> bool
+) -> bool8
     requires count <= buf.length && elem_index <= count
     terminates by count - elem_index {
     transition elem_index < count {
@@ -1193,7 +1193,7 @@ machine contains_shortage(
     shortages: @[u64],
     count: u64,
     bits: u64
-) -> bool
+) -> bool8
     requires count <= shortages.length
     terminates by count {
     transition count > 0u64 {
@@ -1250,7 +1250,7 @@ machine coverage_score(
         true -> {
             let members: u64 = shortages[count - 1u64];
             let active: u64 = members ^ (members & chosen);
-            let covered: bool = popcount_u64(active) > capacity && (active & bit) != 0u64;
+            let covered: bool8 = popcount_u64(active) > capacity && (active & bit) != 0u64;
             let next: u64 = match covered {
                 true -> score +| 1u64,
                 _ -> score
@@ -1371,7 +1371,7 @@ public machine certify_shortage(
     sorted_views: @[u32],
     edges: @[FrontierEdge],
     failures: @[u32],
-    has_consecutive_tuples: bool
+    has_consecutive_tuples: bool8
 ) -> ShortageCertificate {
     let invalid: ShortageCertificate = empty_certificate();
     match has_consecutive_tuples || register_count > FRONTIER_MAX_REGISTERS || domain_rows.length > FRONTIER_MAX_REGISTERS || edges.length > FRONTIER_MAX_EDGES
@@ -1394,7 +1394,7 @@ public machine certify_shortage(
                             zero_u32_array(@mutable peers[..], 0u64);
                             zero_u64_array(@mutable peer_row_indices[..], 0u64);
                             mutable peer_count: u64 = 0u64;
-                            let peers_ok: bool = collect_palette_peers_loop(
+                            let peers_ok: bool8 = collect_palette_peers_loop(
                                 domain_rows,
                                 sorted_views,
                                 palette_start,
@@ -1412,7 +1412,7 @@ public machine certify_shortage(
                                     build_adjacency_loop(edges, @peers[..], peer_count, @mutable adjacency[..], 0u64);
                                     mutable seeds: [u64; 8];
                                     zero_u64_array(@mutable seeds[..], 0u64);
-                                    let seeds_ok: bool = map_failures_to_seeds_loop(failures, @peers[..], peer_count, @mutable seeds[..], 0u64);
+                                    let seeds_ok: bool8 = map_failures_to_seeds_loop(failures, @peers[..], peer_count, @mutable seeds[..], 0u64);
                                     match !seeds_ok {
                                         true -> invalid,
                                         _ -> {
@@ -1492,7 +1492,7 @@ machine u32_arrays_equal_prefix(
     right: @[u32],
     count: u64,
     elem_index: u64
-) -> bool
+) -> bool8
     requires count <= left.length && count <= right.length && elem_index <= count
     terminates by count - elem_index {
     transition elem_index < count {
@@ -1507,7 +1507,7 @@ machine u32_arrays_equal_prefix(
 
 machine plans_identical(
     cert: ShortageCertificate
-) -> bool {
+) -> bool8 {
     cert.obstruction_count == cert.rematerialize_count && cert.obstruction_count <= 8u64 && u32_arrays_equal_prefix(
         @cert.obstruction[..],
         @cert.rematerialize[..],
@@ -1519,7 +1519,7 @@ machine plans_identical(
 machine score_strictly_better(
     cand: RouteScore,
     best: RouteScore
-) -> bool {
+) -> bool8 {
     cand.completed && (cand.bytes < best.bytes || (cand.bytes == best.bytes && cand.instruction_count < best.instruction_count))
 }
 
@@ -1538,7 +1538,7 @@ public machine choose_frontier_route(
                 attempted_routes: [ROUTE_ORDINARY, 0u8, 0u8, 0u8]
             },
         false -> {
-            let same_plan: bool = plans_identical(cert);
+            let same_plan: bool8 = plans_identical(cert);
             match mode != MODE_RETAIN {
                 true -> {
                     let primary_route: u8 = match mode == MODE_OBSTRUCTION || (mode == MODE_PREDICT && same_plan) {
@@ -1598,12 +1598,12 @@ public machine choose_selected_frontier(
         true -> choice,
         _ -> {
             mutable best: RouteScore = ordinary_score;
-            let obstruction: bool = cert.obstruction_count > 0u64 && |selections|::opt_selections_contains(selected, |catalog|::OPT_ADVANCED_SPILL_RECOVERY);
-            let rematerialize: bool = cert.rematerialize_count > 0u64 && |selections|::opt_selections_contains(
+            let obstruction: bool8 = cert.obstruction_count > 0u64 && |selections|::opt_selections_contains(selected, |catalog|::OPT_ADVANCED_SPILL_RECOVERY);
+            let rematerialize: bool8 = cert.rematerialize_count > 0u64 && |selections|::opt_selections_contains(
                 selected,
                 |catalog|::OPT_REMATERIALIZATION_ALTERNATIVES
             ) && !(obstruction && plans_identical(cert));
-            let duplicate: bool = (obstruction && cert.obstruction_count == cert.simultaneous_count && u32_arrays_equal_prefix(
+            let duplicate: bool8 = (obstruction && cert.obstruction_count == cert.simultaneous_count && u32_arrays_equal_prefix(
                 @cert.obstruction[..],
                 @cert.simultaneous[..],
                 cert.simultaneous_count,
@@ -1614,7 +1614,7 @@ public machine choose_selected_frontier(
                 cert.simultaneous_count,
                 0u64
             ));
-            let simultaneous: bool = cert.simultaneous_count > 0u64 && !duplicate && |selections|::opt_selections_contains(
+            let simultaneous: bool8 = cert.simultaneous_count > 0u64 && !duplicate && |selections|::opt_selections_contains(
                 selected,
                 |catalog|::OPT_SIMULTANEOUS_OBSTRUCTION_COVERAGE
             );
@@ -1670,7 +1670,7 @@ public machine choose_selected_frontier(
 // ============================================================================
 
 public data ShortageCertificateSummary [copy] {
-    valid: bool;
+    valid: bool8;
     capacity: u64;
     member_count: u64;
     obstruction_count: u64;
@@ -1725,7 +1725,7 @@ machine bitset_row_test(
     base: u64,
     row_words: u64,
     bit_index: u64
-) -> bool {
+) -> bool8 {
     let w: u64 = bit_index / 64u64;
     let b: u64 = bit_index % 64u64;
     match w < row_words && base <= words.length && w <= 1073741824u64 && base <= 1073741824u64 {
@@ -1768,7 +1768,7 @@ machine bitset_row_contains_all(
     chosen_words: @[u64],
     row_words: u64,
     w: u64
-) -> bool
+) -> bool8
     requires w <= row_words && row_words <= chosen_words.length && base <= adj_words.length && row_words <= adj_words.length - base
     terminates by row_words - w {
     match w < row_words {
@@ -1830,7 +1830,7 @@ machine peer_belongs_after(
     left_peer: u64,
     right_peer: u64,
     degrees: @[u64]
-) -> bool
+) -> bool8
     requires left_peer < degrees.length && right_peer < degrees.length {
     let ld: u64 = degrees[left_peer];
     let rd: u64 = degrees[right_peer];
@@ -1946,7 +1946,7 @@ machine add_clique_seeds_bitset_loop(
     out_members: @mutable [u64],
     member_len: @mutable u64,
     seed_index: u64
-) -> bool
+) -> bool8
     requires peer_count <= 65536u64 && row_words > 0u64 && row_words <= 1024u64 && row_words <= chosen_words.length
     requires seed_count <= seeds.length && seed_index <= seed_count
     terminates by seed_count - seed_index {
@@ -1961,8 +1961,8 @@ machine add_clique_seeds_bitset_loop(
                     match base <= adj_words.length && row_words <= adj_words.length - base {
                         false -> false,
                         true -> {
-                            let already: bool = bitset_row_test(@chosen_words[..], 0u64, row_words, seed);
-                            let linked_all: bool = bitset_row_contains_all(adj_words, base, @chosen_words[..], row_words, 0u64);
+                            let already: bool8 = bitset_row_test(@chosen_words[..], 0u64, row_words, seed);
+                            let linked_all: bool8 = bitset_row_contains_all(adj_words, base, @chosen_words[..], row_words, 0u64);
                             match already || !linked_all {
                                 true -> false,
                                 false -> {
@@ -2014,7 +2014,7 @@ machine extend_clique_greedy_bitset_loop(
                     match base <= adj_words.length && row_words <= adj_words.length - base {
                         false -> {},
                         true -> {
-                            let already: bool = bitset_row_test(@chosen_words[..], 0u64, row_words, peer);
+                            let already: bool8 = bitset_row_test(@chosen_words[..], 0u64, row_words, peer);
                             match !already && bitset_row_contains_all(adj_words, base, @chosen_words[..], row_words, 0u64) {
                                 false -> {},
                                 true -> {
@@ -2053,7 +2053,7 @@ public machine find_shortage_clique_bitset(
         false -> {
             zero_u64_array(@mutable chosen_words_scratch[0u64..row_words], 0u64);
             mutable member_len: u64 = 0u64;
-            let seeds_ok: bool = add_clique_seeds_bitset_loop(
+            let seeds_ok: bool8 = add_clique_seeds_bitset_loop(
                 adj_words,
                 row_words,
                 peer_count,
@@ -2103,7 +2103,7 @@ machine count_seed_overlap_unbounded_loop(
     match member_index < member_count {
         false -> acc,
         true -> {
-            let hit: bool = seed_position_in_slice(seeds, seed_count, members[member_index], 0u64) < seed_count;
+            let hit: bool8 = seed_position_in_slice(seeds, seed_count, members[member_index], 0u64) < seed_count;
             let next_acc: u64 = match hit {
                 true -> acc + 1u64,
                 false -> acc
@@ -2211,7 +2211,7 @@ public machine find_shortage_witness_bitset(
                     false -> {},
                     true -> {
                         let cand_ov: u64 = count_seed_overlap_unbounded_loop(@cand[..], cand_len, seed_list, sc, 0u64, 0u64);
-                        let beats: bool = $best_l == 0u64 || cand_len > $best_l || (cand_len == $best_l && cand_ov >= $best_ov);
+                        let beats: bool8 = $best_l == 0u64 || cand_len > $best_l || (cand_len == $best_l && cand_ov >= $best_ov);
                         match beats {
                             false -> {},
                             true -> {
@@ -2232,7 +2232,7 @@ machine validate_domain_rows_unbounded_loop(
     domain_rows: @[FrontierDomainRow],
     sorted_views: @[u32],
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= domain_rows.length
     terminates by domain_rows.length - row_index {
     match row_index < domain_rows.length {
@@ -2241,11 +2241,11 @@ machine validate_domain_rows_unbounded_loop(
             let row: FrontierDomainRow = domain_rows[row_index];
             let vstart: u64 = row.views_start as u64;
             let vlen: u64 = row.views_len as u64;
-            let dup_reg: bool = domain_row_register_seen_earlier(domain_rows, row.register_id, row_index, 0u64);
+            let dup_reg: bool8 = domain_row_register_seen_earlier(domain_rows, row.register_id, row_index, 0u64);
             match !dup_reg && !row.has_entry_transitions && vstart <= sorted_views.length && vlen <= sorted_views.length - vstart {
                 false -> false,
                 true -> {
-                    let order_ok: bool = match vlen <= 1u64 {
+                    let order_ok: bool8 = match vlen <= 1u64 {
                         true -> true,
                         false -> sorted_views_strictly_ascending_loop(sorted_views, vstart, vlen, 1u64)
                     };
@@ -2268,7 +2268,7 @@ machine collect_palette_peers_slice_loop(
     peer_row_indices: @mutable [u64],
     peer_count: @mutable u64,
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= domain_rows.length
     terminates by domain_rows.length - row_index {
     match row_index < domain_rows.length {
@@ -2276,7 +2276,7 @@ machine collect_palette_peers_slice_loop(
         true -> {
             let row: FrontierDomainRow = domain_rows[row_index];
             let vlen: u64 = row.views_len as u64;
-            let matches_palette: bool = vlen > 0u64 && views_subset_of_palette(sorted_views, row.views_start as u64, vlen, palette_start, palette_len, 0u64);
+            let matches_palette: bool8 = vlen > 0u64 && views_subset_of_palette(sorted_views, row.views_start as u64, vlen, palette_start, palette_len, 0u64);
             match matches_palette {
                 false ->
                     collect_palette_peers_slice_loop(
@@ -2342,7 +2342,7 @@ public machine certify_shortage_bitset(
     sorted_views: @[u32],
     edges: @[FrontierEdge],
     failures: @[u32],
-    has_consecutive_tuples: bool,
+    has_consecutive_tuples: bool8,
     peers_scratch: @mutable [u32],
     peer_row_indices_scratch: @mutable [u64],
     adj_words_scratch: @mutable [u64],
@@ -2381,7 +2381,7 @@ public machine certify_shortage_bitset(
                             let palette_start: u64 = seed_row.views_start as u64;
                             let palette_len: u64 = seed_row.views_len as u64;
                             mutable peer_count: u64 = 0u64;
-                            let peers_ok: bool = collect_palette_peers_slice_loop(
+                            let peers_ok: bool8 = collect_palette_peers_slice_loop(
                                 domain_rows,
                                 sorted_views,
                                 palette_start,
@@ -2399,7 +2399,7 @@ public machine certify_shortage_bitset(
                                     let total_words: u64 = peer_count * row_words;
                                     zero_u64_array(@mutable adj_words_scratch[0u64..total_words], 0u64);
                                     build_adjacency_bitset_loop(edges, @peers_scratch[..], peer_count, row_words, adj_words_scratch, 0u64);
-                                    let seeds_ok: bool = map_failures_to_seeds_loop(failures, @peers_scratch[..], peer_count, seeds_scratch, 0u64);
+                                    let seeds_ok: bool8 = map_failures_to_seeds_loop(failures, @peers_scratch[..], peer_count, seeds_scratch, 0u64);
                                     match !seeds_ok {
                                         true -> invalid,
                                         false -> {

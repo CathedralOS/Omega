@@ -13,7 +13,7 @@ public machine run_import_and_internet_entries_test<const Test: ImportAndInterne
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -216,7 +216,7 @@ public machine test_windows_internet_rel8_and_hosted_failure_patchers()
         label_or_target: 4u64,
         condition: |ent|::COND_UNCONDITIONAL
     };
-    mutable big_lset: [bool; 6] = [true, true, true, true, true, true];
+    mutable big_lset: [bool8; 6] = [true, true, true, true, true, true];
     mutable big_lpos: [u64; 6] = [99u64, 99u64, 99u64, 99u64, 99u64, 99u64];
     mutable big_ffield: [u64; 12];
     mutable big_ftarget: [u64; 12];

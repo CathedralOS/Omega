@@ -25,7 +25,7 @@ public machine boundary_custody_validate_accessor_access_slices(
 }
 
 public machine boundary_custody_check_byte_field_membership_disjoint_flat(
-    require_disjoint: bool,
+    require_disjoint: bool8,
     whole_count: u64,
     projected_spans: @[|bcw|::FlatPathSpan],
     path_pool: @[u64],
@@ -39,7 +39,7 @@ public machine boundary_custody_lower_establish_scalar_array_into(
     homes: @mutable [|odl|::RowHomeEntry],
     ops: @mutable [|odl|::EmittedTargetOp],
     header: @|odl|::EstablishScalarArrayHeader,
-    elem_resolved: @[bool],
+    elem_resolved: @[bool8],
     elem_scalars: @[u8]
 ) -> u8
     requires elem_resolved.length == elem_scalars.length {
@@ -53,7 +53,7 @@ public machine boundary_custody_lower_abstract_operation_into(
     scalars: @mutable [|odl|::RowScalarEntry],
     ops: @mutable [|odl|::EmittedTargetOp],
     spec: @|odl|::OperationDispatchSpec,
-    array_elem_resolved: @[bool],
+    array_elem_resolved: @[bool8],
     array_elem_scalars: @[u8]
 ) -> u8
     requires array_elem_resolved.length == array_elem_scalars.length {
@@ -63,7 +63,7 @@ public machine boundary_custody_lower_abstract_operation_into(
 public machine boundary_custody_paths_may_overlap_slices(
     a: @[u64],
     b: @[u64]
-) -> bool {
+) -> bool8 {
     |bcw|::paths_may_overlap_slices(a, b)
 }
 
@@ -73,7 +73,7 @@ public machine boundary_custody_row_site_establish_home_into(
     op_id: u64,
     place: u64,
     structural_type: u64
-) -> bool {
+) -> bool8 {
     |odl|::row_site_establish_home_into(counts, homes, op_id, place, structural_type)
 }
 

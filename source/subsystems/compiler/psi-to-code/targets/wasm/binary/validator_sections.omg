@@ -49,9 +49,9 @@ public data LimitsDecoded [copy] {
     max_pages: u64;
     next_cursor: u64;
     status: u8;
-    has_max: bool;
-    is_shared: bool;
-    is_memory64: bool;
+    has_max: bool8;
+    is_shared: bool8;
+    is_memory64: bool8;
 }
 
 public data TableTypeDecoded [copy] {
@@ -63,7 +63,7 @@ public data TableTypeDecoded [copy] {
 public data GlobalTypeDecoded [copy] {
     next_cursor: u64;
     val_type: u8;
-    mutable_flag: bool;
+    mutable_flag: bool8;
     status: u8;
 }
 
@@ -76,7 +76,7 @@ public data FuncTypeSpan [copy] {
 
 public data DecodedGlobal [copy] {
     val_type: u8;
-    mutable_flag: bool;
+    mutable_flag: bool8;
 }
 
 public data ExportNameSpan [copy] {
@@ -95,7 +95,7 @@ public data ModuleSectionState [copy] {
     global_count: u64;
     imported_global_count: u64;
     data_segments_seen: u32;
-    memory0_is_memory64: bool;
+    memory0_is_memory64: bool8;
 }
 
 public data SectionDecodeResult [copy] {
@@ -147,7 +147,7 @@ machine clamped_total_funcs(
 
 public machine is_valid_val_type(
     b: u8
-) -> bool {
+) -> bool8 {
     match b {
         0x7Fu8 -> true,
         0x7Eu8 -> true,
@@ -162,7 +162,7 @@ public machine is_valid_val_type(
 
 public machine is_valid_ref_type(
     b: u8
-) -> bool {
+) -> bool8 {
     b == VALTYPE_FUNCREF || b == VALTYPE_EXTERNREF
 }
 
@@ -171,7 +171,7 @@ public machine decode_limits(
     bytes: @[u8],
     cursor: u64,
     end: u64,
-    allow_shared_or_mem64: bool
+    allow_shared_or_mem64: bool8
 ) -> LimitsDecoded
     requires end <= bytes.length && cursor <= end
     ensures result.next_cursor <= end {
@@ -205,9 +205,9 @@ public machine decode_limits(
                         is_memory64: false
                     },
                 _ -> {
-                    let has_max: bool = (flags & 0x01u8) != 0u8;
-                    let is_shared: bool = (flags & 0x02u8) != 0u8;
-                    let is_memory64: bool = (flags & 0x04u8) != 0u8;
+                    let has_max: bool8 = (flags & 0x01u8) != 0u8;
+                    let is_shared: bool8 = (flags & 0x02u8) != 0u8;
+                    let is_memory64: bool8 = (flags & 0x04u8) != 0u8;
                     transition is_shared && !has_max {
                         true ->
                             LimitsDecoded {
@@ -231,9 +231,9 @@ machine decode_limits_bounds(
     bytes: @[u8],
     cursor: u64,
     end: u64,
-    has_max: bool,
-    is_shared: bool,
-    is_memory64: bool
+    has_max: bool8,
+    is_shared: bool8,
+    is_memory64: bool8
 ) -> LimitsDecoded
     requires end <= bytes.length && cursor <= end
     ensures result.next_cursor <= end {
@@ -814,7 +814,7 @@ machine decode_import_entries_loop(
                                                         status: lim.status
                                                     },
                                                 _ -> {
-                                                    let m64: bool = match
+                                                    let m64: bool8 = match
                                                     state.memory_count == 0u64 {
                                                         true -> lim.is_memory64, false -> state.memory0_is_memory64
                                                     }
@@ -1122,7 +1122,7 @@ machine decode_memory_entries_loop(
                         status: lim.status
                     },
                 _ -> {
-                    let m64: bool = match
+                    let m64: bool8 = match
                     state.memory_count == 0u64 {
                         true -> lim.is_memory64, false -> state.memory0_is_memory64
                     }
@@ -1445,7 +1445,7 @@ machine spans_equal_loop(
     b_start: u64,
     idx: u64,
     len: u64
-) -> bool
+) -> bool8
     requires a_start <= bytes.length && b_start <= bytes.length && len <= bytes.length - a_start && len <= bytes.length - b_start && idx <= len
     terminates by len - idx {
     transition idx >= len {
@@ -1467,14 +1467,14 @@ machine export_name_is_duplicate_loop(
     cand_hash: u64,
     cand_start: u64,
     cand_len: u64
-) -> bool
+) -> bool8
     requires seen_count <= seen.length && idx <= seen_count && cand_start <= bytes.length && cand_len <= bytes.length - cand_start
     terminates by seen_count - idx {
     transition idx >= seen_count {
         true -> false,
         _ -> {
             let s: ExportNameSpan = seen[idx];
-            let same: bool = match s.hash == cand_hash && s.byte_length == cand_len && s.start_offset <= bytes.length && cand_len <= bytes.length - s.start_offset {
+            let same: bool8 = match s.hash == cand_hash && s.byte_length == cand_len && s.start_offset <= bytes.length && cand_len <= bytes.length - s.start_offset {
                 true -> spans_equal_loop(bytes, s.start_offset, cand_start, 0u64, cand_len),
                 false -> false
             };
@@ -1510,7 +1510,7 @@ machine decode_export_entries_loop(
                     },
                 _ -> {
                     let h: u64 = fnv1a_span_hash_loop(bytes, name_res.start_offset, 0u64, name_res.byte_length, 14695981039346656037u64);
-                    let dup: bool = export_name_is_duplicate_loop(bytes, @seen[..], seen_count, 0u64, h, name_res.start_offset, name_res.byte_length);
+                    let dup: bool8 = export_name_is_duplicate_loop(bytes, @seen[..], seen_count, 0u64, h, name_res.start_offset, name_res.byte_length);
                     transition dup {
                         true -> SectionDecodeResult {
                                 next_cursor: name_res.next_cursor,
@@ -1545,7 +1545,7 @@ machine decode_export_entries_loop(
                                                 _ -> {
                                                     let idx64: u64 = idx_res.value as u64;
                                                     let total_funcs: u64 = clamped_total_funcs(state);
-                                                    let valid_kind: bool = kind_b <= 3u8;
+                                                    let valid_kind: bool8 = kind_b <= 3u8;
                                                     transition !valid_kind {
                                                         true -> SectionDecodeResult {
                                                                 next_cursor: pk,
@@ -1553,7 +1553,7 @@ machine decode_export_entries_loop(
                                                                 status: SEC_ERR_BAD_EXPORT_KIND
                                                             },
                                                         _ -> {
-                                                            let in_bounds: bool = match kind_b {
+                                                            let in_bounds: bool8 = match kind_b {
                                                                 0u8 -> idx64 < total_funcs,
                                                                 1u8 -> idx64 < state.table_count,
                                                                 2u8 -> idx64 < state.memory_count,
@@ -1643,7 +1643,7 @@ public machine decode_start_section(
                         status: SEC_ERR_INDEX_OOB
                     },
                 _ -> {
-                    let is_imp: bool = fidx < state.imported_func_count;
+                    let is_imp: bool8 = fidx < state.imported_func_count;
                     transition is_imp && fidx >= imported_func_types.length {
                         true -> SectionDecodeResult {
                                 next_cursor: res.next_cursor,
@@ -2002,7 +2002,7 @@ machine decode_data_entries_loop(
     end: u64,
     remaining: u64,
     state: ModuleSectionState,
-    expect_memory64: bool,
+    expect_memory64: bool8,
     globals: @[DecodedGlobal]
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end
@@ -2151,7 +2151,7 @@ public machine decode_data_section(
     cursor: u64,
     end: u64,
     state: ModuleSectionState,
-    expect_memory64: bool,
+    expect_memory64: bool8,
     globals: @[DecodedGlobal]
 ) -> SectionDecodeResult
     requires end <= bytes.length && cursor <= end

@@ -65,7 +65,7 @@ public data ProviderExecutionRow [copy] {
 public machine settlement_key_eq(
     a: SettlementKey,
     b: SettlementKey
-) -> bool {
+) -> bool8 {
     a.
 
     machine == b.machine && a.site_kind == b.site_kind && a.site_id == b.site_id && a.boundary == b.boundary && a.operation_ordinal == b.operation_ordinal
@@ -74,7 +74,7 @@ public machine settlement_key_eq(
 public machine foreign_key_eq(
     a: ForeignCallKey,
     b: ForeignCallKey
-) -> bool {
+) -> bool8 {
     a.
 
     machine == b.machine && a.site_kind == b.site_kind && a.site_id == b.site_id
@@ -83,23 +83,23 @@ public machine foreign_key_eq(
 public machine occurrence_eq(
     a: PhysicalOccurrence,
     b: PhysicalOccurrence
-) -> bool {
+) -> bool8 {
     a.role_tag == b.role_tag && a.identity == b.identity
 }
 
 public machine execution_row_eq(
     a: ProviderExecutionRow,
     b: ProviderExecutionRow
-) -> bool {
+) -> bool8 {
     a.req_id == b.req_id && a.plan_report_id == b.plan_report_id && a.exec_report_id == b.exec_report_id && a.exec_fingerprint == b.exec_fingerprint
         && a.root_report_id == b.root_report_id && a.contract_fingerprint == b.contract_fingerprint
 }
 
 public machine validate_realization_uniqueness(
-    has_settlement: bool,
-    has_foreign: bool,
-    has_internal: bool
-) -> bool {
+    has_settlement: bool8,
+    has_foreign: bool8,
+    has_internal: bool8
+) -> bool8 {
     let c0: u8 = match has_settlement {
         true -> 1u8,
         _ -> 0u8
@@ -118,7 +118,7 @@ public machine validate_realization_uniqueness(
 machine settlement_key_lt(
     a: SettlementKey,
     b: SettlementKey
-) -> bool {
+) -> bool8 {
     a.
 
     machine < b.machine ||(
@@ -129,7 +129,7 @@ machine settlement_key_lt(
 machine settlements_strictly_increasing(
     rows: @[SettlementKey],
     i: u64
-) -> bool
+) -> bool8
     requires i >= 1u64 && i <= rows.length
     terminates by rows.length - i {
     transition i < rows.length {
@@ -145,7 +145,7 @@ machine settlements_strictly_increasing(
 machine settlements_nondecreasing(
     rows: @[SettlementKey],
     i: u64
-) -> bool
+) -> bool8
     requires i >= 1u64 && i <= rows.length
     terminates by rows.length - i {
     transition i < rows.length {
@@ -222,7 +222,7 @@ machine has_settlement_from(
     rows: @[SettlementKey],
     i: u64,
     needle: SettlementKey
-) -> bool
+) -> bool8
     requires i <= rows.length
     terminates by rows.length - i {
     transition i < rows.length {
@@ -265,14 +265,14 @@ public machine validate_settlements(
     match settlements.length == 0u64 {
         true -> EVIDENCE_OK,
         false -> {
-            let strict: bool = match settlements.length <= 1u64 {
+            let strict: bool8 = match settlements.length <= 1u64 {
                 true -> true,
                 false -> settlements_strictly_increasing(settlements, 1u64)
             };
             match strict {
                 false -> validate_settlements_loop(settlements, expected_occurrences, 0u64),
                 true -> {
-                    let exp_sorted: bool = match expected_occurrences.length <= 1u64 {
+                    let exp_sorted: bool8 = match expected_occurrences.length <= 1u64 {
                         true -> true,
                         false -> settlements_nondecreasing(expected_occurrences, 1u64)
                     };
@@ -289,7 +289,7 @@ public machine validate_settlements(
 machine foreign_key_lt(
     a: ForeignCallKey,
     b: ForeignCallKey
-) -> bool {
+) -> bool8 {
     a.
 
     machine < b.machine ||(
@@ -310,7 +310,7 @@ machine occ_foreign_key(
 machine foreign_calls_strictly_increasing(
     rows: @[ForeignCallKey],
     i: u64
-) -> bool
+) -> bool8
     requires i >= 1u64 && i <= rows.length
     terminates by rows.length - i {
     transition i < rows.length {
@@ -326,7 +326,7 @@ machine foreign_calls_strictly_increasing(
 machine expected_foreign_nondecreasing(
     rows: @[SettlementKey],
     i: u64
-) -> bool
+) -> bool8
     requires i >= 1u64 && i <= rows.length
     terminates by rows.length - i {
     transition i < rows.length {
@@ -403,7 +403,7 @@ machine has_foreign_from(
     rows: @[ForeignCallKey],
     i: u64,
     needle: ForeignCallKey
-) -> bool
+) -> bool8
     requires i <= rows.length
     terminates by rows.length - i {
     transition i < rows.length {
@@ -420,7 +420,7 @@ machine contains_foreign_in_occurrences(
     expected_occurrences: @[SettlementKey],
     i: u64,
     needle: ForeignCallKey
-) -> bool
+) -> bool8
     requires i <= expected_occurrences.length
     terminates by expected_occurrences.length - i {
     transition i < expected_occurrences.length {
@@ -465,14 +465,14 @@ public machine validate_foreign_calls(
     match foreign_calls.length == 0u64 {
         true -> EVIDENCE_OK,
         false -> {
-            let strict: bool = match foreign_calls.length <= 1u64 {
+            let strict: bool8 = match foreign_calls.length <= 1u64 {
                 true -> true,
                 false -> foreign_calls_strictly_increasing(foreign_calls, 1u64)
             };
             match strict {
                 false -> validate_foreign_calls_loop(foreign_calls, expected_occurrences, 0u64),
                 true -> {
-                    let exp_sorted: bool = match expected_occurrences.length <= 1u64 {
+                    let exp_sorted: bool8 = match expected_occurrences.length <= 1u64 {
                         true -> true,
                         false -> expected_foreign_nondecreasing(expected_occurrences, 1u64)
                     };
@@ -507,7 +507,7 @@ machine find_occurrence_from(
 machine has_duplicate_expected_loop(
     expected: @[PhysicalOccurrence],
     i: u64
-) -> bool
+) -> bool8
     requires i <= expected.length
     terminates by expected.length - i {
     transition i < expected.length {
@@ -541,14 +541,14 @@ machine clear_seen_loop(
 machine occurrence_lt(
     a: PhysicalOccurrence,
     b: PhysicalOccurrence
-) -> bool {
+) -> bool8 {
     a.role_tag < b.role_tag || (a.role_tag == b.role_tag && a.identity < b.identity)
 }
 
 machine expected_strictly_increasing(
     expected: @[PhysicalOccurrence],
     i: u64
-) -> bool
+) -> bool8
     requires i >= 1u64 && i <= expected.length
     terminates by expected.length - i {
     transition i < expected.length {
@@ -688,7 +688,7 @@ public machine validate_exact_physical_child_coordinates(
     seen: @mutable [u8]
 ) -> u8
     requires expected.length <= seen.length {
-    let is_strict: bool = match expected.length <= 1u64 {
+    let is_strict: bool8 = match expected.length <= 1u64 {
         true -> true,
         false -> expected_strictly_increasing(expected, 1u64)
     };
@@ -728,7 +728,7 @@ machine ordered_occ_lt(
     expected: @[PhysicalOccurrence],
     left_idx: u64,
     right_idx: u64
-) -> bool {
+) -> bool8 {
     match left_idx < expected.length && right_idx < expected.length {
         false -> false,
         true -> {
@@ -830,7 +830,7 @@ machine ordered_has_duplicate(
     order: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= expected.length && count <= order.length && idx >= 1u64 && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -941,7 +941,7 @@ public machine validate_exact_physical_child_coordinates_indexed(
     requires expected.length <= order_scratch.length
     requires expected.length <= seen.length {
     let count: u64 = expected.length;
-    let is_strict: bool = match count <= 1u64 {
+    let is_strict: bool8 = match count <= 1u64 {
         true -> true,
         false -> expected_strictly_increasing(expected, 1u64)
     };
@@ -968,7 +968,7 @@ public machine validate_exact_physical_child_coordinates_indexed(
 machine exec_key_lt(
     a: ProviderExecutionRow,
     b: ProviderExecutionRow
-) -> bool {
+) -> bool8 {
     match a.req_id != b.req_id {
         true -> a.req_id < b.req_id,
         _ ->
@@ -982,7 +982,7 @@ machine exec_key_lt(
 machine plan_row_lt(
     a: SelectedPlanRow,
     b: SelectedPlanRow
-) -> bool {
+) -> bool8 {
     match a.report_identity != b.report_identity {
         true -> a.report_identity < b.report_identity,
         _ -> a.req_id < b.req_id
@@ -994,7 +994,7 @@ machine binary_search_plan_id(
     plan_id: u64,
     lo: u64,
     len: u64
-) -> bool
+) -> bool8
     requires lo <= plans.length && len <= plans.length - lo
     terminates by len {
     transition len > 0u64 {
@@ -1025,7 +1025,7 @@ machine binary_search_plan_pair(
     req_id: u64,
     lo: u64,
     len: u64
-) -> bool
+) -> bool8
     requires lo <= plans.length && len <= plans.length - lo
     terminates by len {
     transition len > 0u64 {
@@ -1054,7 +1054,7 @@ machine binary_search_plan_pair(
 machine validate_plan_rows_loop(
     plans: @[SelectedPlanRow],
     i: u64
-) -> bool
+) -> bool8
     requires i <= plans.length
     terminates by plans.length - i {
     transition i < plans.length {
@@ -1079,7 +1079,7 @@ machine execution_slices_eq_loop(
     a: @[ProviderExecutionRow],
     b: @[ProviderExecutionRow],
     i: u64
-) -> bool
+) -> bool8
     requires a.length == b.length && i <= a.length
     terminates by a.length - i {
     transition i < a.length {

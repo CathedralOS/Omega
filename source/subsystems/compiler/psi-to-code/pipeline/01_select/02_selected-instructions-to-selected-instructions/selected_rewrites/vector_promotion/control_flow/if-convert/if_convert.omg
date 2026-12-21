@@ -25,23 +25,23 @@ public const COND_HI: u8 = 9u8;
 public const COND_INVALID: u8 = 255u8;
 
 public data ArmInst [copy] {
-    is_pure_gpr64: bool;
-    is_copy: bool;
-    has_mem_access: bool;
-    has_obligation: bool;
-    uses_flags: bool;
-    clobbers_flags: bool;
-    defines_flags: bool;
+    is_pure_gpr64: bool8;
+    is_copy: bool8;
+    has_mem_access: bool8;
+    has_obligation: bool8;
+    uses_flags: bool8;
+    clobbers_flags: bool8;
+    defines_flags: bool8;
 }
 
 public data ChainBlock [copy] {
     pred_count: u64;
-    is_plain_jump: bool;
+    is_plain_jump: bool8;
     jump_target: u64;
-    has_params: bool;
-    has_bindings: bool;
-    removed: bool;
-    touched: bool;
+    has_params: bool8;
+    has_bindings: bool8;
+    removed: bool8;
+    touched: bool8;
 }
 
 public data ChainResult [copy] {
@@ -50,20 +50,20 @@ public data ChainResult [copy] {
 }
 
 public data MdefAudit [copy] {
-    admitted: bool;
+    admitted: bool8;
     shared_count: u64;
     asymmetric_count: u64;
 }
 
 public data TrailingHeaderInstruction [copy] {
-    defines_all_condition_flags: bool;
-    can_step_past: bool;
+    defines_all_condition_flags: bool8;
+    can_step_past: bool8;
     defined_register_start: u64;
     defined_register_count: u64;
 }
 
 public data TrailingFlagGroupResult [copy] {
-    found: bool;
+    found: bool8;
     start_index: u64;
 }
 
@@ -75,9 +75,9 @@ public machine local_frame_load_matches(
     load_slot: u32,
     load_off: u32,
     load_width: u8,
-    stored_is_bool_01: bool
-) -> bool {
-    let same_addr: bool = store_slot == load_slot && store_off == load_off && store_width == load_width;
+    stored_is_bool_01: bool8
+) -> bool8 {
+    let same_addr: bool8 = store_slot == load_slot && store_off == load_off && store_width == load_width;
     match !same_addr {
         true -> false,
         _ ->
@@ -139,10 +139,10 @@ public machine invert_select_condition(
 public machine arm_instructions_are_safe(
     insts: @[ArmInst],
     count: u64,
-    allow_flag_clobber: bool,
+    allow_flag_clobber: bool8,
     max_insts: u64,
     max_non_copy: u64
-) -> bool
+) -> bool8
     requires count <= insts.length {
     match count > max_insts {
         true -> false,
@@ -153,18 +153,18 @@ public machine arm_instructions_are_safe(
         insts: @[ArmInst],
         i: u64,
         n: u64,
-        allow_flag_clobber: bool,
+        allow_flag_clobber: bool8,
         max_non_copy: u64,
         non_copy: u64,
-        local_flags_defined: bool
-    ) -> bool
+        local_flags_defined: bool8
+    ) -> bool8
         requires n <= insts.length && i <= n && non_copy <= i
         terminates by n - i {
         transition i < n {
             true -> {
                 let row: ArmInst = insts[i];
-                let bad_op: bool = !row.is_pure_gpr64 || row.has_mem_access || row.has_obligation;
-                let bad_flags: bool = (row.uses_flags && !local_flags_defined) || ((row.clobbers_flags || row.defines_flags) && !allow_flag_clobber);
+                let bad_op: bool8 = !row.is_pure_gpr64 || row.has_mem_access || row.has_obligation;
+                let bad_flags: bool8 = (row.uses_flags && !local_flags_defined) || ((row.clobbers_flags || row.defines_flags) && !allow_flag_clobber);
                 match bad_op || bad_flags {
                     true -> false,
                     _ -> {
@@ -175,7 +175,7 @@ public machine arm_instructions_are_safe(
                         match next_nc > max_non_copy {
                             true -> false,
                             _ -> {
-                                let next_flags: bool = match row.defines_flags {
+                                let next_flags: bool8 = match row.defines_flags {
                                     true -> true,
                                     _ ->
                                         match row.clobbers_flags {
@@ -213,7 +213,7 @@ public machine follow_arm_chain(
         len: u64,
         i: u64,
         target: u64
-    ) -> bool
+    ) -> bool8
         requires len <= chain.length && i <= len
         terminates by len - i {
         transition i < len {
@@ -242,7 +242,7 @@ public machine follow_arm_chain(
         transition rem > 0u64 && cur_idx < count {
             true -> {
                 let blk: ChainBlock = blocks[cur_idx];
-                let stop: bool = cur_idx == entry_idx || cur_idx == header_idx || blk.removed || blk.touched || blk.pred_count != 1u64 || blk.has_params
+                let stop: bool8 = cur_idx == entry_idx || cur_idx == header_idx || blk.removed || blk.touched || blk.pred_count != 1u64 || blk.has_params
                     || blk.has_bindings || !blk.is_plain_jump || blk.jump_target >= count || blk.jump_target == cur_idx || in_chain(
                     out_chain,
                     len,
@@ -274,18 +274,18 @@ public machine audit_diamond_mdefs(
     live_before_branch: @[u32],
     live_len: u64,
     binding_selects: u64,
-    has_sunk_store: bool
+    has_sunk_store: bool8
 ) -> MdefAudit
     requires then_len <= then_mdefs.length && else_len <= else_mdefs.length && live_len <= live_before_branch.length {
-    let then_sorted: bool = match then_len > 1u64 {
+    let then_sorted: bool8 = match then_len > 1u64 {
         true -> is_strictly_ascending(then_mdefs, then_len, 1u64),
         _ -> true
     };
-    let else_sorted: bool = match else_len > 1u64 {
+    let else_sorted: bool8 = match else_len > 1u64 {
         true -> is_strictly_ascending(else_mdefs, else_len, 1u64),
         _ -> true
     };
-    let live_sorted: bool = match live_len > 1u64 {
+    let live_sorted: bool8 = match live_len > 1u64 {
         true -> is_non_decreasing(live_before_branch, live_len, 1u64),
         _ -> true
     };
@@ -308,7 +308,7 @@ public machine audit_diamond_mdefs(
         arr: @[u32],
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= arr.length && idx >= 1u64 && idx <= len
         terminates by len - idx {
         transition idx < len {
@@ -325,7 +325,7 @@ public machine audit_diamond_mdefs(
         arr: @[u32],
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= arr.length && idx >= 1u64 && idx <= len
         terminates by len - idx {
         transition idx < len {
@@ -344,7 +344,7 @@ public machine audit_diamond_mdefs(
         hi: u64,
         rem: u64,
         target: u32
-    ) -> bool
+    ) -> bool8
         requires lo <= hi && hi <= arr.length
         terminates by rem {
         transition lo < hi && rem > 0u64 {
@@ -375,7 +375,7 @@ public machine audit_diamond_mdefs(
         j: u64,
         shared: u64,
         asym: u64,
-        live_ok: bool,
+        live_ok: bool8,
         binding_selects: u64,
         sunk: u64,
         rem: u64
@@ -384,15 +384,15 @@ public machine audit_diamond_mdefs(
         terminates by rem {
         transition (i < na || j < nb) && rem > 0u64 {
             true -> {
-                let take_a: bool = i < na && (j >= nb || a[i] < b[j]);
-                let take_b: bool = j < nb && (i >= na || b[j] < a[i]);
+                let take_a: bool8 = i < na && (j >= nb || a[i] < b[j]);
+                let take_b: bool8 = j < nb && (i >= na || b[j] < a[i]);
                 let next_shared: u64 = match shared < 18446744073709551615u64 {
                     true -> shared + 1u64,
                     _ -> shared
                 };
                 match take_a {
                     true -> {
-                        let ok: bool = live_ok && contains_sorted(live, 0u64, nl, nl, a[i]);
+                        let ok: bool8 = live_ok && contains_sorted(live, 0u64, nl, nl, a[i]);
                         let next_asym: u64 = match asym < 18446744073709551615u64 {
                             true -> asym + 1u64,
                             _ -> asym
@@ -402,7 +402,7 @@ public machine audit_diamond_mdefs(
                     _ ->
                         match take_b {
                             true -> {
-                                let ok: bool = live_ok && contains_sorted(live, 0u64, nl, nl, b[j]);
+                                let ok: bool8 = live_ok && contains_sorted(live, 0u64, nl, nl, b[j]);
                                 let next_asym: u64 = match asym < 18446744073709551615u64 {
                                     true -> asym + 1u64,
                                     _ -> asym
@@ -414,8 +414,8 @@ public machine audit_diamond_mdefs(
                 }
             },
             _ -> {
-                let complete: bool = i == na && j == nb;
-                let cap_ok: bool = binding_selects <= MAX_SELECTS_PER_DIAMOND && shared <= MAX_SELECTS_PER_DIAMOND - binding_selects && sunk <= (MAX_SELECTS_PER_DIAMOND - binding_selects) - shared;
+                let complete: bool8 = i == na && j == nb;
+                let cap_ok: bool8 = binding_selects <= MAX_SELECTS_PER_DIAMOND && shared <= MAX_SELECTS_PER_DIAMOND - binding_selects && sunk <= (MAX_SELECTS_PER_DIAMOND - binding_selects) - shared;
                 MdefAudit {
                     admitted: complete && live_ok && cap_ok,
                     shared_count: shared,
@@ -449,7 +449,7 @@ public machine find_trailing_flag_group_start(
         arm_read_registers: @[u32],
         arm_read_count: u64,
         remaining: u64,
-        tail_has_defs: bool
+        tail_has_defs: bool8
     ) -> TrailingFlagGroupResult
         requires header_count <= header_instructions.length && arm_read_count <= arm_read_registers.length && remaining <= header_count
         terminates by remaining {
@@ -462,7 +462,7 @@ public machine find_trailing_flag_group_start(
                         transition !tail_has_defs {
                             true -> TrailingFlagGroupResult { found: true, start_index: instruction_index },
                             _ -> {
-                                let conflict: bool = tail_conflicts_with_arms(
+                                let conflict: bool8 = tail_conflicts_with_arms(
                                     header_instructions,
                                     instruction_index + 1u64,
                                     header_count,
@@ -505,14 +505,14 @@ public machine find_trailing_flag_group_start(
         header_defined_registers: @[u32],
         arm_read_registers: @[u32],
         arm_read_count: u64
-    ) -> bool
+    ) -> bool8
         requires header_count <= header_instructions.length && arm_read_count <= arm_read_registers.length && tail_index <= header_count
         terminates by header_count - tail_index {
         transition tail_index < header_count {
             true -> {
                 let row: TrailingHeaderInstruction = header_instructions[tail_index];
-                let range_valid: bool = row.defined_register_start <= header_defined_registers.length && row.defined_register_count <= header_defined_registers.length - row.defined_register_start;
-                let row_conflicts: bool = match range_valid {
+                let range_valid: bool8 = row.defined_register_start <= header_defined_registers.length && row.defined_register_count <= header_defined_registers.length - row.defined_register_start;
+                let row_conflicts: bool8 = match range_valid {
                     true ->
                         instruction_defs_conflict(
                             header_defined_registers,
@@ -546,7 +546,7 @@ public machine find_trailing_flag_group_start(
         def_end: u64,
         arm_read_registers: @[u32],
         arm_read_count: u64
-    ) -> bool
+    ) -> bool8
         requires def_end <= header_defined_registers.length && def_index <= def_end && arm_read_count <= arm_read_registers.length
         terminates by def_end - def_index {
         transition def_index < def_end {
@@ -565,7 +565,7 @@ public machine find_trailing_flag_group_start(
         read_index: u64,
         arm_read_count: u64,
         target_register: u32
-    ) -> bool
+    ) -> bool8
         requires arm_read_count <= arm_read_registers.length && read_index <= arm_read_count
         terminates by arm_read_count - read_index {
         transition read_index < arm_read_count {
@@ -680,19 +680,19 @@ public data ReturnArmOp [copy] {
 public data BlockRangeEntry [copy] {
     block_id: u32;
     vreg_id: u32;
-    has_range: bool;
+    has_range: bool8;
     min_v: i64;
     max_v: i64;
 }
 
 public data VregCompatibility [copy] {
     vreg_id: u32;
-    matches_gpr64_and_type: bool;
-    is_multi_def: bool;
+    matches_gpr64_and_type: bool8;
+    is_multi_def: bool8;
 }
 
 public data GuardedReturnSelectResult [copy] {
-    has_common: bool;
+    has_common: bool8;
     common_source: u32;
     selected_true: u32;
     selected_false: u32;
@@ -729,7 +729,7 @@ public machine range_masked_bits_are_zero(
     min_v: i64,
     max_v: i64,
     mask: i64
-) -> bool {
+) -> bool8 {
     match min_v < 0i64 || max_v < min_v || mask < 0i64 {
         true -> false,
         false ->
@@ -815,7 +815,7 @@ machine live_in_fits_below_shift(
     shift: u8,
     path_block_id: u32,
     block_ranges: @[BlockRangeEntry]
-) -> bool {
+) -> bool8 {
     match shift < 64u8 && find_arm_definition(instructions, word_vreg) == instructions.length {
         false -> false,
         true -> {
@@ -838,7 +838,7 @@ machine bitwise_and_side_is_disjoint_shift(
     shifted_vreg: u32,
     path_block_id: u32,
     block_ranges: @[BlockRangeEntry]
-) -> bool {
+) -> bool8 {
     let prod_idx: u64 = find_arm_definition(instructions, shifted_vreg);
     match prod_idx < instructions.length {
         false -> false,
@@ -860,7 +860,7 @@ machine reg_is_zero_on_path(
     register: u32,
     path_block_id: u32,
     block_ranges: @[BlockRangeEntry]
-) -> bool {
+) -> bool8 {
     let def_idx: u64 = find_arm_definition(instructions, register);
     match def_idx < instructions.length {
         false -> {
@@ -952,14 +952,14 @@ public machine return_source_on_path(
 machine vreg_is_select_input_compatible(
     compat: @[VregCompatibility],
     vreg_id: u32
-) -> bool {
+) -> bool8 {
     scan(compat, 0u64, vreg_id)
 
     machine scan(
         compat: @[VregCompatibility],
         idx: u64,
         vreg_id: u32
-    ) -> bool
+    ) -> bool8
         requires idx <= compat.length
         terminates by compat.length - idx {
         transition idx < compat.length {
@@ -979,7 +979,7 @@ machine vreg_is_select_input_compatible(
 // if the opposite result agrees on a path, eliminate the entire select; otherwise
 // simplify each select input under its own guard if type/class/single-def checks pass.
 public machine simplify_guarded_return_select(
-    changed: bool,
+    changed: bool8,
     true_path: u32,
     then_arm: @[ReturnArmOp],
     true_arg: u32,
@@ -1056,11 +1056,11 @@ public machine direct_local_ranges_disjoint(
     sunk_slot: u32,
     sunk_off: u32,
     sunk_width: u8,
-    write_is_local: bool,
+    write_is_local: bool8,
     write_slot: u32,
     write_off: u32,
     write_width: u64
-) -> bool {
+) -> bool8 {
     match write_is_local {
         false -> false,
         true ->
@@ -1088,14 +1088,14 @@ public machine direct_local_ranges_disjoint(
 public machine collect_resolved_subst_targets_slice(
     subst_targets: @[u32],
     vreg_count: u64,
-    out_is_target: @mutable [bool]
-) -> bool
+    out_is_target: @mutable [bool8]
+) -> bool8
     requires vreg_count <= subst_targets.length {
     clear_out(out_is_target, 0u64);
     scan_subst(subst_targets, vreg_count, 0u64, out_is_target)
 
     machine clear_out(
-        buf: @mutable [bool],
+        buf: @mutable [bool8],
         i: u64
     )
         requires i <= buf.length
@@ -1113,8 +1113,8 @@ public machine collect_resolved_subst_targets_slice(
         targets: @[u32],
         limit_count: u64,
         vreg_index: u64,
-        out_flags: @mutable [bool]
-    ) -> bool
+        out_flags: @mutable [bool8]
+    ) -> bool8
         requires limit_count <= targets.length && vreg_index <= limit_count
         terminates by limit_count - vreg_index {
         transition vreg_index < limit_count {

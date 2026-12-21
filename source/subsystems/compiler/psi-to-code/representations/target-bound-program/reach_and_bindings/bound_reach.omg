@@ -35,7 +35,7 @@ public data NativeRoot [copy] {
     target_profile: u32;
     semantic_entry: u32;
     program_artifact_manifest: u64;
-    program_has_physical_adapter: bool;
+    program_has_physical_adapter: bool8;
     program_adapter_selection_digest: u64;
     component_provider_psi: u64;
 }
@@ -43,7 +43,7 @@ public data NativeRoot [copy] {
 public data NativeScopeSource [copy] {
     artifact_manifest: u64;
     root: NativeRoot;
-    has_entry_call: bool;
+    has_entry_call: bool8;
     entry_call: |ec|::SelectedProgramEntryCall;
     selection_digest: u64;
     adapters_header: |pb|::SelectedProviderAdaptersHeader;
@@ -72,7 +72,7 @@ public data BindReachOutcome [copy] {
 public data NativeExecutionScope [copy] {
     reach: TargetBoundReachHeader;
     source: NativeScopeSource;
-    program_entry: bool;
+    program_entry: bool8;
     selected_provider_closure: u64;
 }
 
@@ -116,7 +116,7 @@ public machine admit_native_scope_source(
     selection_digest: u64,
     adapters: |pb|::SelectedProviderAdaptersHeader,
     native_bindings_digest: u64,
-    has_entry_call: bool,
+    has_entry_call: bool8,
     entry_call: |ec|::SelectedProgramEntryCall
 ) -> AdmitScopeSourceOutcome {
     let ad_st: u32 = |pb|::require_adapter_selection(adapters, selection_digest);
@@ -211,7 +211,7 @@ machine contains_u32_iter(
     items: @[u32],
     target: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     transition (idx >= items.length) {
@@ -229,7 +229,7 @@ machine all_candidates_in_range_iter(
     positions: @[u64],
     catalog_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= positions.length
     terminates by positions.length - idx {
     transition (idx >= positions.length) {
@@ -252,7 +252,7 @@ public machine bind_target_bound_reach(
     emitted_machines: @[u32],
     selected_candidate_positions: @[u64],
     provider_candidates_len: u64,
-    has_parent: bool,
+    has_parent: bool8,
     parent_target_psi: u64,
     parent_target_id: u32,
     parent_layouts_digest: u64,
@@ -270,11 +270,11 @@ public machine bind_target_bound_reach(
     transition (target_context_psi != artifact_psi || target_context_target != profile_target) {
         true -> BindReachOutcome { status: TBP_ERR_ARTIFACT_OR_TARGET, reach: zero_reach },
         false -> {
-            let has_entry: bool = contains_u32_iter(emitted_machines, entry_machine, 0u64);
+            let has_entry: bool8 = contains_u32_iter(emitted_machines, entry_machine, 0u64);
             transition (!has_entry) {
                 true -> BindReachOutcome { status: TBP_ERR_OMITTED_ENTRY, reach: zero_reach },
                 false -> {
-                    let cands_ok: bool = all_candidates_in_range_iter(selected_candidate_positions, provider_candidates_len, 0u64);
+                    let cands_ok: bool8 = all_candidates_in_range_iter(selected_candidate_positions, provider_candidates_len, 0u64);
                     transition (!cands_ok) {
                         true -> BindReachOutcome { status: TBP_ERR_CANDIDATE_OUT_OF_RANGE, reach: zero_reach },
                         false -> {
@@ -311,7 +311,7 @@ machine has_prior_worker_boundary(
     limit: u64,
     boundary_id: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires limit <= workers.length && idx <= limit
     terminates by limit - idx {
     transition (idx >= limit) {
@@ -341,8 +341,8 @@ public machine validate_prepared_workers_in_scope(
             transition (w.artifact_psi != artifact_psi || has_prior_worker_boundary(workers, idx, w.preparation_boundary_id, 0u64)) {
                 true -> TBP_ERR_PREPARED_WORKER_INVALID,
                 false -> {
-                    let has_b: bool = contains_u32_iter(emitted_boundaries, w.preparation_boundary_id, 0u64);
-                    let has_m: bool = contains_u32_iter(emitted_machines, w.entry_machine_id, 0u64);
+                    let has_b: bool8 = contains_u32_iter(emitted_boundaries, w.preparation_boundary_id, 0u64);
+                    let has_m: bool8 = contains_u32_iter(emitted_machines, w.entry_machine_id, 0u64);
                     transition (!has_b || !has_m) {
                         true -> TBP_ERR_PREPARED_WORKER_INVALID,
                         false -> validate_prepared_workers_in_scope(artifact_psi, emitted_machines, emitted_boundaries, workers, idx + 1u64)
@@ -360,9 +360,9 @@ public machine prepared_native_execution_from_binding(
     scope: NativeExecutionScope,
     selection_digest: u64,
     coverage_demands_digest: u64,
-    has_evidence: bool,
+    has_evidence: bool8,
     evidence_module_psi: u64,
-    evidence_valid: bool
+    evidence_valid: bool8
 ) -> PreparedExecutionOutcome {
     let empty_exec: PreparedNativeExecution = PreparedNativeExecution {
         authorization_manifest: 0u64,

@@ -28,7 +28,7 @@ public machine prep_validate_source_custody_headers(
     target_header: |geom|::PlanHeaderIdentity,
     abstract_header: |geom|::PlanHeaderIdentity,
     unit_header: |geom|::PlanHeaderIdentity
-) -> bool {
+) -> bool8 {
     |geom|::validate_source_custody_headers(target_header, abstract_header, unit_header)
 }
 
@@ -44,7 +44,7 @@ public machine prep_build_dominator_euler_from_idom_into(
     block_count: u64,
     entry_block: u64,
     idom: @[u64],
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     tin: @mutable [u64],
     tout: @mutable [u64],
     child_offsets: @mutable [u64],
@@ -52,7 +52,7 @@ public machine prep_build_dominator_euler_from_idom_into(
     child_targets: @mutable [u64],
     stack_nodes: @mutable [u64],
     stack_cursors: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |inv|::build_dominator_euler_from_idom_into(
         block_count,
         entry_block,
@@ -70,22 +70,22 @@ public machine prep_build_dominator_euler_from_idom_into(
 
 public machine prep_euler_slices_dominates(
     block_count: u64,
-    reachable: @[bool],
+    reachable: @[bool8],
     tin: @[u64],
     tout: @[u64],
     dominator: u64,
     node: u64
-) -> bool {
+) -> bool8 {
     |inv|::euler_slices_dominates(block_count, reachable, tin, tout, dominator, node)
 }
 
 public machine prep_place_is_read_only_for_pool_csr_bfs(
     place_count: u64,
     root_place: u32,
-    is_arrival_parameter: bool,
+    is_arrival_parameter: bool8,
     owner_operation_index: u64,
     current_machine_index: u64,
-    returns_shared_borrow: bool,
+    returns_shared_borrow: bool8,
     events: @[|sp|::PlaceUseEvent],
     event_count: u64,
     escaping_mask: u64,
@@ -94,11 +94,11 @@ public machine prep_place_is_read_only_for_pool_csr_bfs(
     place_event_indices: @mutable [u64],
     alias_edge_offsets: @mutable [u64],
     alias_edge_targets: @mutable [u64],
-    is_alias: @mutable [bool],
-    event_touched: @mutable [bool],
+    is_alias: @mutable [bool8],
+    event_touched: @mutable [bool8],
     touched_events: @mutable [u64],
     bfs_queue: @mutable [u64]
-) -> bool
+) -> bool8
     requires place_count <= 256u64 && event_count <= events.length && event_count <= 512u64
     requires place_event_offsets.length >= place_count + 1u64
     requires place_event_indices.length >= event_count * 2u64
@@ -132,16 +132,16 @@ public machine prep_place_is_read_only_for_pool_csr_bfs(
 
 public machine prep_analyze_shared_borrow_escapes_csr(
     machine_count: u64,
-    direct_escaping: @[bool],
+    direct_escaping: @[bool8],
     call_edges: @[|sp|::MachineCallEdge],
     edge_count: u64,
-    escaping_out: @mutable [bool],
-    returned_borrow_out: @mutable [bool],
+    escaping_out: @mutable [bool8],
+    returned_borrow_out: @mutable [bool8],
     counts_scratch: @mutable [u32],
     offsets_scratch: @mutable [u32],
     targets_scratch: @mutable [u32],
     worklist_scratch: @mutable [u32]
-) -> bool {
+) -> bool8 {
     |sp|::analyze_shared_borrow_escapes_csr(
         machine_count,
         direct_escaping,
@@ -160,12 +160,12 @@ public machine prep_resolve_constant_aggregate_kahn_worklist_csr(
     candidate_count: u64,
     dep_edges: @[|sp|::AggregateDependencyEdge],
     dep_edge_count: u64,
-    candidate_eligible: @[bool],
+    candidate_eligible: @[bool8],
     waiter_offsets: @mutable [u32],
     waiter_candidates: @mutable [u32],
     remaining_deps: @mutable [u32],
     ready_queue: @mutable [u32],
-    resolved_flags: @mutable [bool]
+    resolved_flags: @mutable [bool8]
 ) -> u64
     ensures result <= candidate_count {
     |sp|::resolve_constant_aggregate_kahn_worklist_csr(
@@ -183,25 +183,25 @@ public machine prep_resolve_constant_aggregate_kahn_worklist_csr(
 
 public machine prep_verify_read_only_alias_closure_csr(
     root_place: u32,
-    is_arrival_parameter: bool,
+    is_arrival_parameter: bool8,
     owner_operation_index: u64,
     current_machine_index: u64,
-    returns_shared_borrow: bool,
+    returns_shared_borrow: bool8,
     place_count: u64,
     events: @[|sp|::PlaceUseEvent],
     event_count: u64,
     machine_count: u64,
-    escaping_machines: @[bool],
-    returned_borrow_machines: @[bool],
+    escaping_machines: @[bool8],
+    returned_borrow_machines: @[bool8],
     place_event_offsets: @mutable [u32],
     place_event_indices: @mutable [u32],
     alias_edge_offsets: @mutable [u32],
     alias_edge_targets: @mutable [u32],
-    is_alias: @mutable [bool],
-    event_touched: @mutable [bool],
+    is_alias: @mutable [bool8],
+    event_touched: @mutable [bool8],
     touched_events: @mutable [u32],
     bfs_queue: @mutable [u32]
-) -> bool {
+) -> bool8 {
     |sp|::verify_read_only_alias_closure_csr(
         root_place,
         is_arrival_parameter,

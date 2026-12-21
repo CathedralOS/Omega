@@ -67,7 +67,7 @@ public machine with_verification_bufs<const Test: VerificationTestFn>()
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -593,8 +593,8 @@ public machine test_published_container_object_and_runtime_custody(
     };
     mutable upstream_tokens: [|fact_transport|::ExactOperationTokenRecord; 1] = [token_row];
     let downstream_tokens: [|fact_transport|::ExactOperationTokenRecord; 1] = [token_row];
-    mutable retained_flags: [bool; 1] = [false];
-    mutable upstream_invalid: [bool; 1] = [false];
+    mutable retained_flags: [bool8; 1] = [false];
+    mutable upstream_invalid: [bool8; 1] = [false];
 
     let syscall_accesses: [u8; 2] = [
         |isa_conformance|::OPERAND_ACCESS_WRITE,
@@ -605,7 +605,7 @@ public machine test_published_container_object_and_runtime_custody(
     let component_calls: [|runtime_pub|::ComponentCallProvision; 0] = [];
     mutable visit_states: [u8; 1] = [0u8];
     mutable dfs_stack_indices: [u64; 1] = [0u64];
-    mutable dfs_stack_returns: [bool; 1] = [false];
+    mutable dfs_stack_returns: [bool8; 1] = [false];
     mutable children_scratch: [u64; 1] = [0u64];
     let sorted_boundary_ids: [u64; 1] = [10u64];
     let commit_digest: [u8; 32] = make_digest32(49u8);
@@ -1278,7 +1278,7 @@ public machine test_stage_validators_intrinsics_components_and_exclusions(
     };
     mutable admitted_ops: [|numeric_admission|::AdmittedOperation; 4];
     mutable admitted_count: u64 = 0u64;
-    mutable admitted_sorted: bool = true;
+    mutable admitted_sorted: bool8 = true;
     let owner_plans: [|numeric_selection|::PlanOwnerView; 1] = [|numeric_selection|::PlanOwnerView { rows_count: 1u64, realizations_count: 1u64, trait_package_id: 7u64, provider_declaration_id: 55u64 }];
     let owner_rows: [|numeric_selection|::SelectedRowOwnerView; 1] = [|numeric_selection|::SelectedRowOwnerView { plan_index: 0u64, is_compiler_intrinsic: true, requirement_id: 100u64, has_realization: true, realization_empty: false, realization_id: 1000u64, has_sealed_supply: false, sealed_requirement_id: 0u64, sealed_package_id: 0u64, sealed_owner_id: 0u64 }];
     let num_ext_provs: [|numeric_selection|::ExternalProviderRow; 1] = [|numeric_selection|::ExternalProviderRow { matches_plan_index: 0u64, matches_requirement_id: 100u64, realization_id: 1000u64, owner_id: 55u64 }];
@@ -1364,7 +1364,7 @@ public machine test_stage_validators_intrinsics_components_and_exclusions(
         program_fingerprint: make_digest32(15u8)
     };
     mutable fresh_count: u64 = 0u64;
-    mutable fresh_sorted: bool = true;
+    mutable fresh_sorted: bool8 = true;
     let bad_num_res: |policy_verifier|::PolicyCheckResult = |policy_verifier|::verify_numeric_intrinsic_admission(
         bad_numeric,
         @mutable admitted_ops[..],
@@ -1474,8 +1474,8 @@ public machine test_wired_published_objects_and_provider_correspondence_facades(
     let src_bad: u8 = |driver|::verify_provider_correspondence_direct_source(255u8);
     require_true(src_prov != src_bad);
     let one_nom: [u64; 1] = [0u64];
-    let ok_m: [bool; 1] = [true];
-    let bad_m: [bool; 1] = [false];
+    let ok_m: [bool8; 1] = [true];
+    let bad_m: [bool8; 1] = [false];
     require_true(|driver|::verify_provider_correspondence_nominees(@one_nom[..], @ok_m[..]) == 0u8);
     require_true(|driver|::verify_provider_correspondence_nominees(@one_nom[..], @bad_m[..]) != 0u8);
     require_true(!|driver|::verify_provider_correspondence_numeric_execution(0u32));

@@ -12,23 +12,23 @@ public const CMP_LESS_THAN: u64 = 1u64;
 public const CMP_LESS_OR_EQUAL: u64 = 2u64;
 
 public data WideConvertNarrowPlan [copy] {
-    valid: bool;
-    needs_range_check: bool;
-    needs_neg_upper_loop: bool;
-    needs_low_shift_check: bool;
-    needs_normalize: bool;
+    valid: bool8;
+    needs_range_check: bool8;
+    needs_neg_upper_loop: bool8;
+    needs_low_shift_check: bool8;
+    needs_normalize: bool8;
     min_val: u64;
     max_val: u64;
 }
 
 public data WideBitsAbovePlan [copy] {
-    in_range: bool;
-    has_partial_limb: bool;
+    in_range: bool8;
+    has_partial_limb: bool8;
     partial_limb_index: u64;
     bit_in_limb: u64;
     full_start_limb: u64;
-    has_full_upper_loop: bool;
-    needs_or_combine: bool;
+    has_full_upper_loop: bool8;
+    needs_or_combine: bool8;
 }
 
 public machine pow2_u64(
@@ -42,7 +42,7 @@ public machine pow2_u64(
 
 public machine wide_top_limb_min(
     bit_width: u64,
-    is_signed: bool
+    is_signed: bool8
 ) -> u64 {
     match !is_signed || bit_width <= 64u64 || bit_width > 4096u64 {
         true -> 0u64,
@@ -65,7 +65,7 @@ public machine wide_top_limb_min(
 
 public machine wide_top_limb_max(
     bit_width: u64,
-    is_signed: bool
+    is_signed: bool8
 ) -> u64 {
     match bit_width <= 64u64 || bit_width > 4096u64 {
         true -> 0u64,
@@ -102,7 +102,7 @@ public machine wide_top_limb_max(
 public machine canonicalize_top_limb_word(
     top_word: u64,
     bit_width: u64,
-    is_signed: bool
+    is_signed: bool8
 ) -> u64 {
     match bit_width <= 64u64 || bit_width > 4096u64 {
         true -> top_word,
@@ -201,7 +201,7 @@ machine add_sub_limbs_loop(
     count: u64,
     idx: u64,
     carry_or_borrow: u64,
-    is_sub: bool
+    is_sub: bool8
 ) -> u64
     requires count <= a.length
     requires count <= b.length
@@ -252,7 +252,7 @@ public machine wide_add_sub_limbs(
     b: @[u64],
     out: @mutable [u64],
     count: u64,
-    is_sub: bool
+    is_sub: bool8
 ) -> u64 {
     match count > a.length || count > b.length || count > out.length {
         true -> 0u64,
@@ -343,9 +343,9 @@ public machine signed_i64_mod_width(
 }
 
 public machine plan_wide_to_narrow_convert(
-    src_signed: bool,
+    src_signed: bool8,
     dst_bits: u64,
-    dst_signed: bool,
+    dst_signed: bool8,
     policy: u64
 ) -> WideConvertNarrowPlan {
     match dst_bits == 0u64 || dst_bits > 64u64 || policy > WIDE_POLICY_TRAPPING {
@@ -360,7 +360,7 @@ public machine plan_wide_to_narrow_convert(
                 max_val: 0u64
             },
         false -> {
-            let check_range: bool = policy == WIDE_POLICY_TRAPPING || policy == WIDE_POLICY_SATURATING;
+            let check_range: bool8 = policy == WIDE_POLICY_TRAPPING || policy == WIDE_POLICY_SATURATING;
             let min_val: u64 = match !dst_signed {
                 true -> 0u64,
                 false ->
@@ -443,12 +443,12 @@ public machine plan_wide_bits_above_check(
                         needs_or_combine: false
                     },
                 false -> {
-                    let has_partial: bool = bit_in_limb != 0u64;
+                    let has_partial: bool8 = bit_in_limb != 0u64;
                     let full_start: u64 = match has_partial {
                         true -> start_limb + 1u64,
                         false -> start_limb
                     };
-                    let has_full: bool = full_start < src_limbs;
+                    let has_full: bool8 = full_start < src_limbs;
                     WideBitsAbovePlan {
                         in_range: true,
                         has_partial_limb: has_partial,
@@ -466,7 +466,7 @@ public machine plan_wide_bits_above_check(
 
 machine limb_ext_word(
     limbs: @[u64],
-    is_signed: bool
+    is_signed: bool8
 ) -> u64 {
     match !is_signed || limbs.length == 0u64 {
         true -> 0u64,
@@ -516,11 +516,11 @@ machine compare_limbs_down_loop(
 // mapped to `CMP_EQUAL` / `CMP_LESS_THAN` / `CMP_LESS_OR_EQUAL`.
 public machine wide_compare_limbs(
     a: @[u64],
-    a_signed: bool,
+    a_signed: bool8,
     b: @[u64],
-    b_signed: bool,
+    b_signed: bool8,
     pred: u64
-) -> bool {
+) -> bool8 {
     match a.length == 0u64 || b.length == 0u64 || pred > CMP_LESS_OR_EQUAL {
         true -> false,
         false -> {
@@ -571,21 +571,21 @@ public data WideRegisterPair [copy] {
 }
 
 public data WidePairLookup [copy] {
-    found: bool;
+    found: bool8;
     lo_reg: u64;
     hi_reg: u64;
     extension: u8;
 }
 
 public data WideMul128Plan [copy] {
-    signed_single_mul: bool;
-    pin_left_copy: bool;
-    emit_xy_cross: bool;
-    emit_yx_cross: bool;
+    signed_single_mul: bool8;
+    pin_left_copy: bool8;
+    emit_xy_cross: bool8;
+    emit_yx_cross: bool8;
 }
 
 public data WideShift128Result [copy] {
-    valid: bool;
+    valid: bool8;
     lo: u64;
     hi: u64;
 }
@@ -610,8 +610,8 @@ public machine classify_wide_const_128_extension(
 // retains signed/unsigned extension provenance when widening to 128 bits,
 // excluding signed-to-unsigned trapping/saturating paths that clamp or trap.
 public machine classify_widen_to_128_extension(
-    src_signed: bool,
-    dst_signed: bool,
+    src_signed: bool8,
+    dst_signed: bool8,
     policy: u64
 ) -> u8 {
     match policy > WIDE_POLICY_TRAPPING {
@@ -695,15 +695,15 @@ public machine lookup_wide_register_pair(
 // - Omit cross product `x * yh` when `y` is unsigned-extended (`yh == 0`) and
 //   `y * xh` when `x` is unsigned-extended (`xh == 0`).
 public machine plan_wide_mul_128(
-    is_x86_64: bool,
-    left_has_pair: bool,
+    is_x86_64: bool8,
+    left_has_pair: bool8,
     left_ext: u8,
     right_ext: u8
 ) -> WideMul128Plan {
-    let signed_single: bool = left_ext == WIDE_EXT_SIGNED && right_ext == WIDE_EXT_SIGNED && is_x86_64;
-    let pin_left: bool = is_x86_64 && left_has_pair;
-    let emit_xy: bool = !signed_single && right_ext != WIDE_EXT_UNSIGNED;
-    let emit_yx: bool = !signed_single && left_ext != WIDE_EXT_UNSIGNED;
+    let signed_single: bool8 = left_ext == WIDE_EXT_SIGNED && right_ext == WIDE_EXT_SIGNED && is_x86_64;
+    let pin_left: bool8 = is_x86_64 && left_has_pair;
+    let emit_xy: bool8 = !signed_single && right_ext != WIDE_EXT_UNSIGNED;
+    let emit_yx: bool8 = !signed_single && left_ext != WIDE_EXT_UNSIGNED;
     WideMul128Plan {
         signed_single_mul: signed_single,
         pin_left_copy: pin_left,
@@ -747,8 +747,8 @@ public machine wide_shift_128_straight_line(
     lo: u64,
     hi: u64,
     count: u64,
-    is_left: bool,
-    is_signed: bool
+    is_left: bool8,
+    is_signed: bool8
 ) -> WideShift128Result {
     match count >= 128u64 {
         true -> WideShift128Result { valid: false, lo: 0u64, hi: 0u64 },

@@ -117,7 +117,7 @@ machine index_blocks(
     index: @mutable BlockIndex,
     cursor: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires cursor <= limit && limit <= |abstract_ir|::MAX_ABSTRACT_BLOCKS
     terminates by limit - cursor {
     transition cursor < limit {
@@ -153,7 +153,7 @@ machine find_input_entry_function(
     target_machine_id: u64,
     function_index: u64,
     function_limit: u64
-) -> bool
+) -> bool8
     requires function_index <= function_limit && function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
     terminates by function_limit - function_index {
     transition function_index < function_limit {
@@ -168,7 +168,7 @@ machine find_input_entry_function(
 
 machine valid_trapping_site(
     op: @|abstract_ir|::AdmittedOpInput
-) -> bool {
+) -> bool8 {
     |abstract_ir|::valid_trapping_integer(op.psi_operation, op.trapping, op.result_scalar_type, op.right_value_id) && op.left_value_id != 0 && op.result_value_id != 0
         && !op.has_immediate && op.obligation == 0 && op.overflow_policy == 0
 }
@@ -178,7 +178,7 @@ machine valid_trapping_site(
 // directly without guessing whether it is a magnitude or a bit pattern.
 machine valid_constant(
     op: @|abstract_ir|::AdmittedOpInput
-) -> bool {
+) -> bool8 {
     let ty: u8 = op.result_scalar_type;
     let bits: u64 = op.immediate_magnitude;
     let width: u16 = |abstract_ir|::integer_bits(ty);
@@ -199,7 +199,7 @@ machine admit_arguments(
     source: @|abstract_ir|::CallArguments,
     span: |abstract_ir|::CallArgumentSpan,
     output: @mutable |abstract_ir|::CallArguments
-) -> bool {
+) -> bool8 {
     let start: u64 = span.start;
     let count: u64 = span.count;
     transition {
@@ -269,7 +269,7 @@ machine lower_operation_entry(
                             || source_op.obligation != 0 || source_op.overflow_policy != 0 {
                         true -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INTEGER_SHIFT, operation_index),
                         false -> {
-                            let referent_ok: bool = |storage_lower|::access_admits_referent(source_op.storage_required_access, source_op.storage_actual_access);
+                            let referent_ok: bool8 = |storage_lower|::access_admits_referent(source_op.storage_required_access, source_op.storage_actual_access);
                             let place_desc: |storage_lower|::StoragePlaceDescriptor = |storage_lower|::StoragePlaceDescriptor {
                                 place_kind: source_op.storage_place_kind,
                                 access: source_op.storage_actual_access,
@@ -305,32 +305,32 @@ machine lower_operation_entry(
             }
         },
         false -> {
-            let is_arithmetic: bool = op_kind >= |abstract_ir|::ADMIT_OP_ADD && op_kind <= |abstract_ir|::ADMIT_OP_REM;
-            let is_bitwise: bool = op_kind == |abstract_ir|::ADMIT_OP_BIT_AND || op_kind == |abstract_ir|::ADMIT_OP_BIT_OR || op_kind == |abstract_ir|::ADMIT_OP_BIT_XOR;
-            let is_shift: bool = op_kind == |abstract_ir|::ADMIT_OP_SHIFT;
-            let is_not: bool = op_kind == |abstract_ir|::ADMIT_OP_NOT && !source_op.has_immediate && source_op.right_value_id == 0 && (source_op.result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL
+            let is_arithmetic: bool8 = op_kind >= |abstract_ir|::ADMIT_OP_ADD && op_kind <= |abstract_ir|::ADMIT_OP_REM;
+            let is_bitwise: bool8 = op_kind == |abstract_ir|::ADMIT_OP_BIT_AND || op_kind == |abstract_ir|::ADMIT_OP_BIT_OR || op_kind == |abstract_ir|::ADMIT_OP_BIT_XOR;
+            let is_shift: bool8 = op_kind == |abstract_ir|::ADMIT_OP_SHIFT;
+            let is_not: bool8 = op_kind == |abstract_ir|::ADMIT_OP_NOT && !source_op.has_immediate && source_op.right_value_id == 0 && (source_op.result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL
                 || |abstract_ir|::is_integer(source_op.result_scalar_type));
-            let is_compare: bool = op_kind == |abstract_ir|::ADMIT_OP_COMPARE;
-            let compare_ok: bool = !is_compare || |abstract_ir|::valid_comparison(source_op.comparison, source_op.result_scalar_type, source_op.has_immediate);
-            let is_call: bool = op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE || op_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL;
-            let address: bool = op_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS;
-            let local_ok: bool = match address {
+            let is_compare: bool8 = op_kind == |abstract_ir|::ADMIT_OP_COMPARE;
+            let compare_ok: bool8 = !is_compare || |abstract_ir|::valid_comparison(source_op.comparison, source_op.result_scalar_type, source_op.has_immediate);
+            let is_call: bool8 = op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE || op_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL;
+            let address: bool8 = op_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS;
+            let local_ok: bool8 = match address {
                 true ->
                     source_op.local_storage_bytes != 0 && source_op.result_value_id != 0 && source_op.result_scalar_type == |abstract_ir|::SCALAR_TYPE_U64
                         && source_op.register_class == |abstract_ir|::REG_CLASS_GPR64 && !source_op.has_immediate && source_op.left_value_id == 0
                         && source_op.right_value_id == 0,
                 false -> source_op.local_storage_bytes == 0
             };
-            let conversion: bool = |abstract_ir|::integer_conversion(op_kind);
-            let is_extend: bool = op_kind == |abstract_ir|::ADMIT_OP_ZEXT || op_kind == |abstract_ir|::ADMIT_OP_SEXT;
-            let is_minmax: bool = op_kind == |abstract_ir|::ADMIT_OP_MIN || op_kind == |abstract_ir|::ADMIT_OP_MAX;
-            let is_bit_op: bool = |abstract_ir|::is_scalar_bit_op(op_kind);
-            let extend_ok: bool = !is_extend || (|abstract_ir|::is_integer(source_op.result_scalar_type) && source_op.immediate_magnitude > 0
+            let conversion: bool8 = |abstract_ir|::integer_conversion(op_kind);
+            let is_extend: bool8 = op_kind == |abstract_ir|::ADMIT_OP_ZEXT || op_kind == |abstract_ir|::ADMIT_OP_SEXT;
+            let is_minmax: bool8 = op_kind == |abstract_ir|::ADMIT_OP_MIN || op_kind == |abstract_ir|::ADMIT_OP_MAX;
+            let is_bit_op: bool8 = |abstract_ir|::is_scalar_bit_op(op_kind);
+            let extend_ok: bool8 = !is_extend || (|abstract_ir|::is_integer(source_op.result_scalar_type) && source_op.immediate_magnitude > 0
                 && source_op.immediate_magnitude < 64);
-            let minmax_ok: bool = !is_minmax || |abstract_ir|::is_integer(source_op.result_scalar_type);
-            let bit_op_ok: bool = !is_bit_op || (source_op.register_class == |abstract_ir|::REG_CLASS_GPR64 && !source_op.has_immediate && source_op.right_value_id == 0
+            let minmax_ok: bool8 = !is_minmax || |abstract_ir|::is_integer(source_op.result_scalar_type);
+            let bit_op_ok: bool8 = !is_bit_op || (source_op.register_class == |abstract_ir|::REG_CLASS_GPR64 && !source_op.has_immediate && source_op.right_value_id == 0
                 && source_op.left_value_id != 0 && source_op.result_value_id != 0 && |abstract_ir|::valid_scalar_bit_op(op_kind, source_op.result_scalar_type));
-            let conversion_ok: bool = match conversion {
+            let conversion_ok: bool8 = match conversion {
                 false -> source_op.conversion_source_type == |abstract_ir|::SCALAR_TYPE_UNIT,
                 true ->
                     source_op.register_class == |abstract_ir|::REG_CLASS_GPR64 && !source_op.has_immediate && source_op.right_value_id == 0 && source_op.overflow_policy == 0
@@ -342,13 +342,13 @@ machine lower_operation_entry(
                         source_op.obligation
                     )
             };
-            let is_known_op: bool = compare_ok && conversion_ok && (conversion || |abstract_ir|::scalar_constant(op_kind) || op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE
+            let is_known_op: bool8 = compare_ok && conversion_ok && (conversion || |abstract_ir|::scalar_constant(op_kind) || op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE
                 || is_extend || is_minmax || is_bit_op || is_arithmetic || op_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER || is_bitwise || is_not
                 || is_shift || is_compare || is_call || address) && local_ok && extend_ok && minmax_ok && bit_op_ok;
             match is_known_op {
                 false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_UNSUPPORTED_OP, operation_index),
                 true -> {
-                    let result_is_int: bool = |abstract_ir|::is_integer(source_op.result_scalar_type);
+                    let result_is_int: bool8 = |abstract_ir|::is_integer(source_op.result_scalar_type);
                     let arithmetic: |integer|::OptIntegerArithmetic = match is_arithmetic {
                         true -> |integer|::integer_arithmetic_new(source_op.overflow_policy, to_arithmetic_operator(op_kind), source_op.obligation),
                         false -> |integer|::OptIntegerArithmetic { .. }
@@ -360,11 +360,11 @@ machine lower_operation_entry(
                             },
                         false -> |integer|::shift_policy_wrapping()
                     };
-                    let arith_ok: bool = !is_arithmetic || (source_op.psi_operation != 0 && result_is_int && arithmetic.some);
+                    let arith_ok: bool8 = !is_arithmetic || (source_op.psi_operation != 0 && result_is_int && arithmetic.some);
                     match arith_ok {
                         false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_INTEGER_ARITHMETIC, operation_index),
                         true -> {
-                            let shift_ok: bool = match {
+                            let shift_ok: bool8 = match {
                                 !is_shift && !|abstract_ir|::empty_shift_site(source_op.shift_site) -> false,
                                 op_kind == |abstract_ir|::ADMIT_OP_TRAPPING_INTEGER -> valid_trapping_site(@source_op),
                                 source_op.trapping.primitive != 0 || source_op.trapping.operand_type != |abstract_ir|::SCALAR_TYPE_UNIT -> false,
@@ -383,7 +383,7 @@ machine lower_operation_entry(
                                     match !|abstract_ir|::scalar_constant(op_kind) || valid_constant(@source_op) {
                                         false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_SCALAR_MATERIALIZE, operation_index),
                                         true -> {
-                                            let call_ok: bool = match is_call {
+                                            let call_ok: bool8 = match is_call {
                                                 true ->
                                                     (op_kind == |abstract_ir|::ADMIT_OP_CALL_EXTERNAL || source_op.call_target_id > 0u64) && (source_op.result_field_count == 0
                                                         || (op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE && source_op.result_field_count <= |abstract_ir|::MAX_ABSTRACT_CALL_ARGS
@@ -429,7 +429,7 @@ machine retain_operation_fact(
     machine_id: u64,
     index: u64,
     facts: @mutable |abstract_ir|::OperationFacts
-) -> bool
+) -> bool8
     requires index < |abstract_ir|::MAX_ABSTRACT_OPERATIONS {
     let obligation: u64 = input.operations[index].obligation;
     let dest: u64 = facts.count;
@@ -487,7 +487,7 @@ machine lower_block_operations_loop(
 machine has_duplicate_machine_id(
     input: @|abstract_ir|::AdmittedNativeInputProgram,
     function_limit: u64
-) -> bool
+) -> bool8
     requires function_limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS {
     outer_loop(input, 0u64, function_limit)
 
@@ -496,7 +496,7 @@ machine has_duplicate_machine_id(
         target_id: u64,
         scan_index: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires scan_index <= limit && limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
         terminates by limit - scan_index {
         transition scan_index < limit {
@@ -513,7 +513,7 @@ machine has_duplicate_machine_id(
         input: @|abstract_ir|::AdmittedNativeInputProgram,
         cursor: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires cursor <= limit && limit <= |abstract_ir|::MAX_ABSTRACT_FUNCTIONS
         terminates by limit - cursor {
         transition cursor < limit {
@@ -533,7 +533,7 @@ machine admit_edge(
     edge: |abstract_ir|::ScalarEdge,
     structural_count: u64,
     bindings: @mutable |abstract_ir|::ScalarBindings
-) -> bool {
+) -> bool8 {
     let end: u64 = input.bindings.count;
     transition {
         target == 0 || target > input.block_count || target > input.blocks.length -> false,
@@ -543,7 +543,7 @@ machine admit_edge(
         end > input.bindings.rows.length || edge.start > end || edge.count > end - edge.start -> false,
         edge.start != bindings.count || edge.count >= |abstract_ir|::MAX_ABSTRACT_VREGS -> false,
         _ -> {
-            mutable assigned: [bool; |abstract_ir|::MAX_ABSTRACT_VREGS];
+            mutable assigned: [bool8; |abstract_ir|::MAX_ABSTRACT_VREGS];
             append(@input.bindings.rows[edge.start..edge.start + edge.count], bindings, @mutable assigned[..], 0)
         }
     }
@@ -551,9 +551,9 @@ machine admit_edge(
     machine append(
         rows: @[|abstract_ir|::ScalarBinding],
         out: @mutable |abstract_ir|::ScalarBindings,
-        assigned: @mutable [bool],
+        assigned: @mutable [bool8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= rows.length
         terminates by rows.length - i {
         transition i < rows.length {
@@ -601,11 +601,11 @@ machine validate_and_lower_terminator(
     };
     let edges: |abstract_ir|::ScalarSuccessors = block_input.scalar_edges;
     let structural: u64 = block_input.edge_structural_arg_count;
-    let empty: bool = edges.taken.count == 0 && edges.other.count == 0 && structural == 0;
+    let empty: bool8 = edges.taken.count == 0 && edges.other.count == 0 && structural == 0;
     let returned: u8 = block_input.terminator_return_kind;
     let fields: |abstract_ir|::CallArgumentSpan = block_input.returned_fields;
-    let multi: bool = kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE && result_fields > 1;
-    let verdict_ok: bool = match {
+    let multi: bool8 = kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE && result_fields > 1;
+    let verdict_ok: bool8 = match {
         !multi && fields.count != 0 -> false,
         multi && (fields.count != result_fields || block_input.terminator_value_id != 0 || !admit_arguments(@input.arguments, fields, @mutable out_program.arguments)) ->
             false,
@@ -729,7 +729,7 @@ machine valid_parameters(
     parameters: @[u8],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= count
     terminates by count - index {
     transition {
@@ -877,7 +877,7 @@ machine resolve_declaration(
             let ctrl_status: u32 = |call_plans|::check_binding_entry_control(policy.binding_kind, policy_arch, policy.entry_control, policy.syscall_immediate);
             let empty_formals: [|call_plans|::FormalParamRow; 0] = [];
             let empty_operands: [|call_plans|::OperandRow; 0] = [];
-            let default_eligible: bool = |call_plans|::default_abi_eligible(policy.declared_default_eligible, @empty_formals[..], @empty_operands[..]);
+            let default_eligible: bool8 = |call_plans|::default_abi_eligible(policy.declared_default_eligible, @empty_formals[..], @empty_operands[..]);
             transition policy.settled_count <= 2u64 && policy.policy_instance_count <= 1u64 {
                 false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, 1u64),
                 true -> {
@@ -908,7 +908,7 @@ machine resolve_declaration(
                         policy.has_owner_filter,
                         default_eligible
                     );
-                    let selection_accepted: bool = selection.status_code == |call_select|::CALLING_SELECT_SETTLED || selection.status_code == |call_select|::CALLING_SELECT_DEFAULT_FALLBACK;
+                    let selection_accepted: bool8 = selection.status_code == |call_select|::CALLING_SELECT_SETTLED || selection.status_code == |call_select|::CALLING_SELECT_DEFAULT_FALLBACK;
                     match roster_status == |call_select|::POLICY_ROSTER_ACCEPTED && ctrl_status == |call_plans|::CTRL_OK && selection_accepted {
                         false -> record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_CALLING_POLICY, 2u64),
                         true -> {
@@ -948,8 +948,8 @@ machine admit_entry(
     match input.entry {
         |abstract_ir|::EntryInput::Declared { custody, policy } -> resolve_declaration(custody, policy, input.target_arch, policy_arch, out_program),
         |abstract_ir|::EntryInput::Published { entry } -> {
-            let installed: bool = entry.contract_entry != 0;
-            let committed: bool = |fi|::fingerprint_is_nonzero(@entry.physical_source_digest[..]);
+            let installed: bool8 = entry.contract_entry != 0;
+            let committed: bool8 = |fi|::fingerprint_is_nonzero(@entry.physical_source_digest[..]);
             transition {
                 entry.target_profile == 0 || entry.terminal.vocabulary_marker == 0 || !|fi|::fingerprint_is_nonzero(@entry.terminal.program_fingerprint[..]) ->
                     record_refusal(out_program, |abstract_ir|::ADMIT_REFUSAL_ENTRY_SCHEMA, input.entry_machine_id),

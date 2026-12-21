@@ -16,13 +16,13 @@ public data DigestWords [copy] {
 }
 
 public data InternSlot [copy] {
-    occupied: bool;
+    occupied: bool8;
     digest: DigestWords;
     row_index: u32;
 }
 
 public data InternOutcome [copy] {
-    found_existing: bool;
+    found_existing: bool8;
     row_index: u32;
     slot_index: u64;
 }
@@ -30,7 +30,7 @@ public data InternOutcome [copy] {
 public machine digest_words_eq(
     a: DigestWords,
     b: DigestWords
-) -> bool {
+) -> bool8 {
     a.w0 == b.w0 && a.w1 == b.w1 && a.w2 == b.w2 && a.w3 == b.w3
 }
 
@@ -159,7 +159,7 @@ machine merge_sorted_loop(
 public machine hosted_receipts_eq(
     a: @[DigestWords],
     b: @[DigestWords]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         false -> false,
         true -> hosted_receipts_eq_loop(a, b, 0u64)
@@ -170,7 +170,7 @@ machine hosted_receipts_eq_loop(
     a: @[DigestWords],
     b: @[DigestWords],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length == b.length
     requires idx <= a.length
     terminates by a.length - idx {

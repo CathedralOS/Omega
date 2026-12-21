@@ -29,7 +29,7 @@ public data ParamLocation [copy] {
     source_value: u64;
     loc_kind: u64;
     register_id: u64;
-    required: bool;
+    required: bool8;
 }
 
 public data RegViewBinding [copy] {
@@ -46,12 +46,12 @@ public data FixedInputConstraint [copy] {
 }
 
 public data FixedInputLookup [copy] {
-    found: bool;
+    found: bool8;
     fixed_view: u64;
 }
 
 public data CollectFixedInputsResult [copy] {
-    ok: bool;
+    ok: bool8;
     out_len: u64;
 }
 
@@ -60,8 +60,8 @@ public data ConstraintOperandSpec [copy] {
     access: u64;
     class_id: u64;
     fixed_view: u64;
-    has_tied: bool;
-    early_clobber: bool;
+    has_tied: bool8;
+    early_clobber: bool8;
 }
 
 public data BoundOperandRow [copy] {
@@ -70,12 +70,12 @@ public data BoundOperandRow [copy] {
     access: u64;
     class_id: u64;
     fixed_view: u64;
-    has_tied: bool;
-    early_clobber: bool;
+    has_tied: bool8;
+    early_clobber: bool8;
 }
 
 public data StoreRegResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
     reg0: u64;
     reg1: u64;
@@ -122,7 +122,7 @@ machine dup_fixed_input_in_slice_loop(
     source_value: u64,
     parameter_index: u64,
     register_id: u64
-) -> bool
+) -> bool8
     requires limit <= inputs.length && idx <= limit
     terminates by limit - idx {
     match idx >= limit {
@@ -306,7 +306,7 @@ machine catalog_contains_key_loop(
     catalog_keys: @[u64],
     idx: u64,
     key: u64
-) -> bool
+) -> bool8
     requires idx <= catalog_keys.length
     terminates by catalog_keys.length - idx {
     match idx >= catalog_keys.length {
@@ -323,7 +323,7 @@ machine validate_keys_loop(
     required_keys: @[u64],
     idx: u64,
     catalog_keys: @[u64]
-) -> bool
+) -> bool8
     requires idx <= required_keys.length
     terminates by required_keys.length - idx {
     match idx >= required_keys.length {
@@ -339,7 +339,7 @@ machine validate_keys_loop(
 public machine require_key_rows(
     required_keys: @[u64],
     catalog_keys: @[u64]
-) -> bool {
+) -> bool8 {
     validate_keys_loop(required_keys, 0u64, catalog_keys)
 }
 
@@ -373,7 +373,7 @@ public machine build_instruction_operands(
     specs: @[ConstraintOperandSpec],
     regs: @[u64],
     out: @mutable [BoundOperandRow]
-) -> bool {
+) -> bool8 {
     match specs.length == regs.length && specs.length <= out.length {
         false -> false,
         true -> {

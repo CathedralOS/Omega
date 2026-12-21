@@ -17,14 +17,14 @@ const MAX_NODES: u64 = 40u64;
 const MAX_LOCAL_SLOTS: u64 = 34u64;
 
 public data ArithmeticSummaryOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
 public data ArithmeticRewriteOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
-    rewritten: bool;
+    rewritten: bool8;
 }
 
 data ExprNode [copy] {
@@ -36,24 +36,24 @@ data ExprNode [copy] {
 }
 
 data SimResult [copy] {
-    ok: bool;
+    ok: bool8;
     root_node: u8;
     node_count: u64;
 }
 
 data FlattenFrame [copy] {
     node_id: u8;
-    emit_op_only: bool;
+    emit_op_only: bool8;
 }
 
 data FlattenResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
 public machine is_binary_arithmetic_op(
     op_kind: u8
-) -> bool {
+) -> bool8 {
     match op_kind {
         |am|::OP_I64_ADD -> true,
         |am|::OP_I64_SUB -> true,
@@ -105,7 +105,7 @@ machine is_safe_shift_guard(
     locals: @[u8],
     nodes: @[ExprNode],
     node_count: u64
-) -> bool
+) -> bool8
     requires body_len <= ops.length && idx <= body_len
     requires local_total <= locals.length && node_count <= nodes.length {
     transition body_len >= 6u64 {
@@ -120,7 +120,7 @@ machine is_safe_shift_guard(
                     let o3: |am|::WasmOp = ops[idx + 3u64];
                     let o4: |am|::WasmOp = ops[idx + 4u64];
                     let o5: |am|::WasmOp = ops[idx + 5u64];
-                    let shape_ok: bool = o0.kind == |am|::OP_LOCAL_GET && o1.kind == |am|::OP_I64_CONST && o1.imm_u64 == 64u64 && o2.kind == |am|::OP_I64_GE_U
+                    let shape_ok: bool8 = o0.kind == |am|::OP_LOCAL_GET && o1.kind == |am|::OP_I64_CONST && o1.imm_u64 == 64u64 && o2.kind == |am|::OP_I64_GE_U
                         && o3.kind == |am|::OP_IF && o3.block_type == |am|::BLOCK_EMPTY && o4.kind == |am|::OP_UNREACHABLE && o5.kind == |am|::OP_END;
                     transition shape_ok {
                         false -> false,
@@ -493,8 +493,8 @@ machine verify_and_copy_summary(
             transition suffix_len <= out_expr.length {
                 false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },
                 true -> {
-                    let p0_ok: bool = flat[0u64].kind == |am|::OP_LOCAL_GET && flat[0u64].imm_u32 == 0u32;
-                    let p1_ok: bool = match arity == 2u64 {
+                    let p0_ok: bool8 = flat[0u64].kind == |am|::OP_LOCAL_GET && flat[0u64].imm_u32 == 0u32;
+                    let p1_ok: bool8 = match arity == 2u64 {
                         true -> flat[1u64].kind == |am|::OP_LOCAL_GET && flat[1u64].imm_u32 == 1u32,
                         false -> true
                     };
@@ -518,7 +518,7 @@ machine verify_and_copy_summary(
         count: u64,
         dst: @mutable [|am|::WasmOp],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires base <= src.length && count <= src.length - base && count <= dst.length && offset <= count
         terminates by count - offset {
         transition offset >= count {
@@ -555,7 +555,7 @@ public machine summarize_arithmetic_helper(
 ) -> ArithmeticSummaryOutcome
     requires op_count <= ops.length && pool_len <= pool.length
     ensures result.len <= out_expr.length {
-    let sig_ok: bool = result_count == 1u64 && result_ty == |am|::VALTYPE_I64 && ((param_count == 1u64 && param0_ty == |am|::VALTYPE_I64) || (param_count == 2u64
+    let sig_ok: bool8 = result_count == 1u64 && result_ty == |am|::VALTYPE_I64 && ((param_count == 1u64 && param0_ty == |am|::VALTYPE_I64) || (param_count == 2u64
         && param0_ty == |am|::VALTYPE_I64 && param1_ty == |am|::VALTYPE_I64));
     transition param_count == 1u64 || param_count == 2u64 {
         false -> ArithmeticSummaryOutcome { ok: false, len: 0u64 },

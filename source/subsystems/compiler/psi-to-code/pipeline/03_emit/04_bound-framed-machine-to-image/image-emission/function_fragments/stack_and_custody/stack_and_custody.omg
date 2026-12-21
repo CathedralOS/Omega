@@ -14,7 +14,7 @@ public data CallStackEdge [copy] {
     owner_id: u64;
     callee_id: u64;
     section_offset: u64;
-    tail_call: bool;
+    tail_call: bool8;
 }
 
 public data CallStackRow [copy] {
@@ -27,32 +27,32 @@ public data CallStackRow [copy] {
 }
 
 public data StackEnvelopeSpec [copy] {
-    is_unit: bool;
+    is_unit: bool8;
     frame_bytes: u64;
     alignment: u64;
-    contains_call: bool;
-    is_x86_64: bool;
+    contains_call: bool8;
+    is_x86_64: bool8;
     temporary_bytes: u64;
-    has_unit_stack: bool;
+    has_unit_stack: bool8;
     unit_frame_bytes: u64;
     unit_peak_bytes: u64;
     unit_alignment: u64;
-    has_scalar_stack: bool;
+    has_scalar_stack: bool8;
     scalar_peak_bytes: u64;
     scalar_alignment: u64;
 }
 
 public data WriteLineEnvelope [copy] {
-    is_elf: bool;
-    is_x86_or_arm64: bool;
-    is_linux_write_line: bool;
+    is_elf: bool8;
+    is_x86_or_arm64: bool8;
+    is_linux_write_line: bool8;
     byte_seq_arg_count: u64;
     scalar_arg_count: u64;
     runtime_scalar_arg_count: u64;
-    args_match_single_custody: bool;
-    custody_has_empty_selector: bool;
-    is_borrowed_view_bytes: bool;
-    native_result_is_unit: bool;
+    args_match_single_custody: bool8;
+    custody_has_empty_selector: bool8;
+    is_borrowed_view_bytes: bool8;
+    native_result_is_unit: bool8;
     settlement_code_offset: u64;
     settlement_byte_count: u64;
     custody_code_offset: u64;
@@ -67,17 +67,17 @@ public data WriteLineEnvelope [copy] {
 data EdgeScanState [copy] {
     status: u64;
     peak: u64;
-    decomposition_ok: bool;
+    decomposition_ok: bool8;
 }
 
 machine scan_call_edges_loop(
-    is_unit: bool,
+    is_unit: bool8,
     frame_bytes: u64,
     return_bytes: u64,
-    non_tail_overflow: bool,
+    non_tail_overflow: bool8,
     non_tail_live: u64,
-    non_tail_aligned: bool,
-    contains_call: bool,
+    non_tail_aligned: bool8,
+    contains_call: bool8,
     calls: @[CallStackEdge],
     rows: @[CallStackRow],
     index: u64,
@@ -109,7 +109,7 @@ machine scan_call_edges_loop(
                                 true -> 0u64,
                                 false -> non_tail_live
                             };
-                            let aligned_ok: bool = match call.tail_call {
+                            let aligned_ok: bool8 = match call.tail_call {
                                 true -> true,
                                 false -> non_tail_aligned
                             };
@@ -129,7 +129,7 @@ machine scan_call_edges_loop(
                                         true -> 0u64,
                                         false -> return_bytes
                                     };
-                                    let next_decomp: bool = match is_unit {
+                                    let next_decomp: bool8 = match is_unit {
                                         false -> state.decomposition_ok,
                                         true -> state.decomposition_ok && row.active_frame_bytes == expected_frame && row.transient_bytes == expected_transient
                                     };
@@ -179,12 +179,12 @@ public machine validate_shared_function_stack(
                         true -> 8u64,
                         false -> 0u64
                     };
-                    let non_tail_overflow: bool = return_bytes > MAX_U64 - spec.frame_bytes;
+                    let non_tail_overflow: bool8 = return_bytes > MAX_U64 - spec.frame_bytes;
                     let non_tail_live: u64 = match non_tail_overflow {
                         true -> 0u64,
                         false -> spec.frame_bytes + return_bytes
                     };
-                    let non_tail_aligned: bool = match (spec.alignment & (spec.alignment - 1u64)) == 0u64 {
+                    let non_tail_aligned: bool8 = match (spec.alignment & (spec.alignment - 1u64)) == 0u64 {
                         true -> (non_tail_live & (spec.alignment - 1u64)) == 0u64,
                         false -> (non_tail_live % spec.alignment) == 0u64
                     };
@@ -235,7 +235,7 @@ public machine validate_shared_function_stack(
 
 public machine linux_write_line_envelope_is_exact(
     env: WriteLineEnvelope
-) -> bool {
+) -> bool8 {
     match !env.is_linux_write_line || env.byte_seq_arg_count != 1u64 || !env.is_elf || !env.is_x86_or_arm64 || env.scalar_arg_count != 0u64 || env.runtime_scalar_arg_count != 0u64
             || !env.args_match_single_custody || !env.custody_has_empty_selector || !env.is_borrowed_view_bytes || !env.native_result_is_unit {
         true -> false,
@@ -258,7 +258,7 @@ public data CallerEdgeRange [copy] {
 // `find_caller_edge_range_soa` can slice per-caller internal calls in O(log C).
 public machine call_edges_sorted(
     caller_ids: @[u64]
-) -> bool {
+) -> bool8 {
     match caller_ids.length <= 1u64 {
         true -> true,
         false -> scan_sorted(caller_ids, 1u64)
@@ -267,7 +267,7 @@ public machine call_edges_sorted(
     machine scan_sorted(
         caller_ids: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= caller_ids.length
         terminates by caller_ids.length - idx {
         transition idx < caller_ids.length {

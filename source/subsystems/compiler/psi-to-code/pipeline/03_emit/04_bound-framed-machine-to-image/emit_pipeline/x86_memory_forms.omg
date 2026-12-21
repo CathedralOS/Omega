@@ -146,7 +146,7 @@ machine append_x86_mem_modrm_disp32(
     requires reg_field < 16u8 && base_reg < 16u8 {
     let reg_low: u8 = reg_field & 7u8;
     let base_low: u8 = base_reg & 7u8;
-    let needs_sib: bool = base_low == 4u8;
+    let needs_sib: bool8 = base_low == 4u8;
     match {
         disp == 0u32 && base_low != 5u8 -> {
             let modrm: u8 = (reg_low << 3u8) | base_low;
@@ -229,7 +229,7 @@ machine append_x86_lea_disp(
     dst: u8,
     base: u8,
     imm_mag: u64,
-    is_neg: bool,
+    is_neg: bool8,
     text_len: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64
@@ -249,11 +249,11 @@ machine append_x86_lea_disp(
             false -> 0u8
         }
     );
-    let fits_disp8: bool = match is_neg {
+    let fits_disp8: bool8 = match is_neg {
         true -> imm_mag <= 128u64,
         false -> imm_mag <= 127u64
     };
-    let needs_sib: bool = (base & 7u8) == 4u8;
+    let needs_sib: bool8 = (base & 7u8) == 4u8;
     match fits_disp8 {
         true -> {
             let modrm: u8 = 64u8 | ((dst & 7u8) << 3u8) | (base & 7u8);
@@ -292,7 +292,7 @@ machine append_x86_lea_disp(
 
 machine append_x86_mov_imm64(
     text_store: @mutable [u8],
-    flags_dead: bool,
+    flags_dead: bool8,
     dst: u8,
     imm: u64,
     text_len: u64,
@@ -302,7 +302,7 @@ machine append_x86_mov_imm64(
     match text_len > |text|::REL32_SPAN {
         true -> text_len,
         false -> {
-            let allow_xor_zero: bool = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION);
+            let allow_xor_zero: bool8 = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION);
             let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_materialize_i64(
                 dst,
                 imm,

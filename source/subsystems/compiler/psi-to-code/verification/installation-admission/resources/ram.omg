@@ -47,7 +47,7 @@ public data CheckedHelperRecord [copy] {
 public data PhysicalCallRecord [copy] {
     owner_kind: u8;
     owner_id: u32;
-    targets_machine: bool;
+    targets_machine: bool8;
     target_machine_id: u32;
 }
 
@@ -71,7 +71,7 @@ machine has_dup_source_body_inner_iter(
     bodies: @[SourceFunctionRamRecord],
     m: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= bodies.length
     terminates by bodies.length - idx {
     transition (idx >= bodies.length) {
@@ -88,13 +88,13 @@ machine has_dup_source_body_inner_iter(
 machine has_dup_source_body_iter(
     bodies: @[SourceFunctionRamRecord],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= bodies.length
     terminates by bodies.length - idx {
     transition (idx >= bodies.length) {
         true -> false,
         false -> {
-            let dup: bool = has_dup_source_body_inner_iter(bodies, bodies[idx].machine_id, idx + 1u64);
+            let dup: bool8 = has_dup_source_body_inner_iter(bodies, bodies[idx].machine_id, idx + 1u64);
             transition (dup) {
                 true -> true,
                 false -> has_dup_source_body_iter(bodies, idx + 1u64)
@@ -106,7 +106,7 @@ machine has_dup_source_body_iter(
 machine helper_matches_scope(
     h: CheckedHelperRecord,
     scope: RamExecutionScope
-) -> bool {
+) -> bool8 {
     h.installation_machine == scope.scope_machine && h.installation_op == scope.scope_operation && h.callback_application == scope.placement_application
 }
 
@@ -116,14 +116,14 @@ machine has_dup_helper_inner_iter(
     m: u32,
     op: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= helpers.length
     terminates by helpers.length - idx {
     transition (idx >= helpers.length) {
         true -> false,
         false -> {
             let h: CheckedHelperRecord = helpers[idx];
-            let same: bool = helper_matches_scope(h, scope) && h.machine_id == m && h.operation_id == op;
+            let same: bool8 = helper_matches_scope(h, scope) && h.machine_id == m && h.operation_id == op;
             transition (same) {
                 true -> true,
                 false -> has_dup_helper_inner_iter(helpers, scope, m, op, idx + 1u64)
@@ -136,7 +136,7 @@ machine has_dup_helper_iter(
     helpers: @[CheckedHelperRecord],
     scope: RamExecutionScope,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= helpers.length
     terminates by helpers.length - idx {
     transition (idx >= helpers.length) {
@@ -146,7 +146,7 @@ machine has_dup_helper_iter(
             transition (!helper_matches_scope(h, scope)) {
                 true -> has_dup_helper_iter(helpers, scope, idx + 1u64),
                 false -> {
-                    let dup: bool = has_dup_helper_inner_iter(helpers, scope, h.machine_id, h.operation_id, idx + 1u64);
+                    let dup: bool8 = has_dup_helper_inner_iter(helpers, scope, h.machine_id, h.operation_id, idx + 1u64);
                     transition (dup) {
                         true -> true,
                         false -> has_dup_helper_iter(helpers, scope, idx + 1u64)
@@ -221,7 +221,7 @@ machine find_scoped_helper_iter(
         true -> 18446744073709551615u64,
         false -> {
             let h: CheckedHelperRecord = helpers[idx];
-            let matched: bool = helper_matches_scope(h, scope) && h.machine_id == machine_id && h.operation_id == op_id;
+            let matched: bool8 = helper_matches_scope(h, scope) && h.machine_id == machine_id && h.operation_id == op_id;
             transition (matched) {
                 true -> idx,
                 false -> find_scoped_helper_iter(helpers, scope, machine_id, op_id, idx + 1u64)
@@ -234,7 +234,7 @@ machine contains_machine_iter(
     machines: @[u32],
     target: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= machines.length
     terminates by machines.length - idx {
     transition (idx >= machines.length) {
@@ -269,7 +269,7 @@ machine find_call_by_owner_iter(
         true -> MatchCallOutcome { found_count: found_count, first_idx: first_idx },
         false -> {
             let c: PhysicalCallRecord = calls[start + off];
-            let matched: bool = c.owner_kind == owner_kind && c.owner_id == owner_id;
+            let matched: bool8 = c.owner_kind == owner_kind && c.owner_id == owner_id;
             transition (!matched) {
                 true -> find_call_by_owner_iter(calls, start, len, owner_kind, owner_id, off + 1u64, found_count, first_idx),
                 false -> {
@@ -351,7 +351,7 @@ machine check_obligations_iter(
                                             transition (!call_rec.targets_machine) {
                                                 true -> RAM_ERR_OUTSIDE_CLOSURE,
                                                 false -> {
-                                                    let in_closure: bool = contains_machine_iter(machines, call_rec.target_machine_id, 0u64);
+                                                    let in_closure: bool8 = contains_machine_iter(machines, call_rec.target_machine_id, 0u64);
                                                     transition (!in_closure) {
                                                         true -> RAM_ERR_OUTSIDE_CLOSURE,
                                                         false ->
@@ -397,7 +397,7 @@ machine check_obligations_iter(
                                             transition (!call_rec.targets_machine) {
                                                 true -> RAM_ERR_OUTSIDE_CLOSURE,
                                                 false -> {
-                                                    let in_closure: bool = contains_machine_iter(machines, call_rec.target_machine_id, 0u64);
+                                                    let in_closure: bool8 = contains_machine_iter(machines, call_rec.target_machine_id, 0u64);
                                                     transition (!in_closure) {
                                                         true -> RAM_ERR_OUTSIDE_CLOSURE,
                                                         false ->
@@ -432,7 +432,7 @@ machine check_obligations_iter(
 machine check_selected_functions_iter(
     scope: RamExecutionScope,
     source_bodies: @[SourceFunctionRamRecord],
-    bodies_sorted: bool,
+    bodies_sorted: bool8,
     obligations: @[RamObligationRecord],
     helpers: @[CheckedHelperRecord],
     selected_fns: @[SelectedFunctionCallsRecord],
@@ -521,7 +521,7 @@ machine check_selected_functions_iter(
 machine is_source_bodies_strictly_ascending(
     bodies: @[SourceFunctionRamRecord],
     body_index: u64
-) -> bool
+) -> bool8
     requires bodies.length >= 1u64 && body_index >= 1u64 && body_index <= bodies.length
     terminates by bodies.length - body_index {
     transition (body_index < bodies.length) {
@@ -539,10 +539,10 @@ machine is_scoped_helpers_strictly_ascending(
     helpers: @[CheckedHelperRecord],
     scope: RamExecutionScope,
     helper_index: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_machine: u32,
     prev_op: u32
-) -> bool
+) -> bool8
     requires helper_index <= helpers.length
     terminates by helpers.length - helper_index {
     transition (helper_index < helpers.length) {
@@ -551,7 +551,7 @@ machine is_scoped_helpers_strictly_ascending(
             transition (!helper_matches_scope(helper, scope)) {
                 true -> is_scoped_helpers_strictly_ascending(helpers, scope, helper_index + 1u64, has_prev, prev_machine, prev_op),
                 false -> {
-                    let strictly_greater: bool = !has_prev || prev_machine < helper.machine_id || (prev_machine == helper.machine_id && prev_op < helper.operation_id);
+                    let strictly_greater: bool8 = !has_prev || prev_machine < helper.machine_id || (prev_machine == helper.machine_id && prev_op < helper.operation_id);
                     transition (strictly_greater) {
                         true -> is_scoped_helpers_strictly_ascending(helpers, scope, helper_index + 1u64, true, helper.machine_id, helper.operation_id),
                         false -> false
@@ -575,18 +575,18 @@ public machine validate_installed_ram(
     transition (scope.source_psi != scope.cohort_psi || scope.source_entry != scope.exec_entry) {
         true -> RAM_ERR_ENTRY_MISMATCH,
         false -> {
-            let bodies_sorted: bool = match (source_bodies.length <= 1u64) {
+            let bodies_sorted: bool8 = match (source_bodies.length <= 1u64) {
                 true -> true,
                 false -> is_source_bodies_strictly_ascending(source_bodies, 1u64)
             };
-            let dup_b: bool = match bodies_sorted {
+            let dup_b: bool8 = match bodies_sorted {
                 true -> false,
                 false -> has_dup_source_body_iter(source_bodies, 0u64)
             };
             transition (dup_b) {
                 true -> RAM_ERR_DUPLICATE_BODY,
                 false -> {
-                    let dup_h: bool = match (helpers.length <= 1u64) {
+                    let dup_h: bool8 = match (helpers.length <= 1u64) {
                         true -> false,
                         false ->
                             match (is_scoped_helpers_strictly_ascending(helpers, scope, 0u64, false, 0u32, 0u32)) {

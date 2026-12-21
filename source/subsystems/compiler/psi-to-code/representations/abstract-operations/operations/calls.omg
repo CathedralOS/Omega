@@ -30,12 +30,12 @@ public data AbstractStructuralCallResult [copy] {
 }
 
 public data OptScalarType [copy] {
-    some: bool;
+    some: bool8;
     scalar_type_tag: u8;
 }
 
 public data OptAbstractResult [copy] {
-    some: bool;
+    some: bool8;
     result: AbstractResult;
 }
 
@@ -78,7 +78,7 @@ public data AbstractCallSignature [copy] {
 }
 
 public data CallSourceResult [copy] {
-    valid: bool;
+    valid: bool8;
     place: u64;
     path_len: u64;
     access: u8;
@@ -86,7 +86,7 @@ public data CallSourceResult [copy] {
 
 public machine boundary_result_is_unit(
     res: AbstractBoundaryResult
-) -> bool {
+) -> bool8 {
     res.kind == RESULT_UNIT
 }
 
@@ -126,7 +126,7 @@ public machine sig_scalar_parameter(
 
 public machine sig_is_unit_result(
     sig: AbstractCallSignature
-) -> bool {
+) -> bool8 {
     sig.result_kind == RESULT_UNIT
 }
 

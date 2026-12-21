@@ -23,36 +23,36 @@ public data LocalVectorBlock [copy] {
     inst_start: u32;
     inst_count: u32;
     pred_count: u32;
-    is_entry_block: bool;
-    has_structural_params: bool;
-    has_plain_jump: bool;
+    is_entry_block: bool8;
+    has_structural_params: bool8;
+    has_plain_jump: bool8;
     jump_target_block: u32;
     terminator_mentions_place_id: u32;
-    terminator_mentions_any: bool;
+    terminator_mentions_any: bool8;
 }
 
 public data LocalVectorInst [copy] {
     operation_id: u32;
     mentions_place_id: u32;
-    mentions_any: bool;
-    is_deferred_establish: bool;
-    is_deferred_store: bool;
+    mentions_any: bool8;
+    is_deferred_establish: bool8;
+    is_deferred_store: bool8;
     deferred_dest_place: u32;
-    consumer_admitted: bool;
+    consumer_admitted: bool8;
 }
 
 public data GprReturnEvent [copy] {
     operation_id: u32;
     mentions_place_id: u32;
-    is_deferred_establish: bool;
+    is_deferred_establish: bool8;
     hop_kind: u8;
     hop_dest_place: u32;
 }
 
 public data GprReturnTerminatorEvent [copy] {
-    is_plain_return: bool;
+    is_plain_return: bool8;
     mentions_place_id: u32;
-    mentions_any: bool;
+    mentions_any: bool8;
 }
 
 // 1:1 port of the 8-byte word-boundary check used by `StructuralScalarFieldRead`
@@ -60,7 +60,7 @@ public data GprReturnTerminatorEvent [copy] {
 public machine direct_fragment_scalar_read_ok(
     byte_offset: u32,
     byte_size: u32
-) -> bool {
+) -> bool8 {
     match byte_size > 0u32 && byte_offset <= 4294967295u32 - byte_size {
         false -> false,
         true -> {
@@ -73,9 +73,9 @@ public machine direct_fragment_scalar_read_ok(
 // 1:1 port of `fragment_compatible_call_argument` (lines 1892-1927).
 public machine fragment_compatible_call_argument(
     shape_byte_size: u32,
-    is_indirect_argument: bool,
+    is_indirect_argument: bool8,
     locations: @[FragmentLocation]
-) -> bool {
+) -> bool8 {
     match shape_byte_size == 0u32 || shape_byte_size > 16u32 {
         true -> false,
         false ->
@@ -107,7 +107,7 @@ public machine fragment_compatible_call_argument(
         locations: @[FragmentLocation],
         location_index: u64,
         covered_mask: u64
-    ) -> bool
+    ) -> bool8
         requires total_size > 0u32 && total_size <= 16u32
         requires location_index <= locations.length
         terminates by locations.length - location_index {
@@ -115,7 +115,7 @@ public machine fragment_compatible_call_argument(
             false -> covered_mask == byte_range_mask(0u64, total_size as u64, 0u64),
             true -> {
                 let location: FragmentLocation = locations[location_index];
-                let kind_ok: bool = location.kind == FRAG_LOC_REGISTER || location.kind == FRAG_LOC_STACK;
+                let kind_ok: bool8 = location.kind == FRAG_LOC_REGISTER || location.kind == FRAG_LOC_STACK;
                 let off: u64 = location.value_byte_offset as u64;
                 let sz: u64 = location.byte_size as u64;
                 match kind_ok && off <= 16u64 && sz > 0u64 && sz <= 16u64 {
@@ -145,12 +145,12 @@ public machine fragment_compatible_call_argument(
 
 // 1:1 port of `return_placement_fragment_compatible` (lines 1929-1958).
 public machine return_placement_fragment_compatible(
-    has_placement: bool,
-    is_direct_fragments: bool,
-    is_indirect_result: bool,
+    has_placement: bool8,
+    is_direct_fragments: bool8,
+    is_indirect_result: bool8,
     total_byte_size: u32,
     locations: @[FragmentLocation]
-) -> bool {
+) -> bool8 {
     match !has_placement || !is_direct_fragments || is_indirect_result || total_byte_size == 0u32 || total_byte_size > 16u32 || locations.length == 0u64 {
         true -> false,
         false -> check_locations(total_byte_size, locations, 0u64, false, false)
@@ -160,9 +160,9 @@ public machine return_placement_fragment_compatible(
         total_size: u32,
         locations: @[FragmentLocation],
         location_index: u64,
-        seen_low: bool,
-        seen_high: bool
-    ) -> bool
+        seen_low: bool8,
+        seen_high: bool8
+    ) -> bool8
         requires total_size > 0u32 && total_size <= 16u32
         requires location_index <= locations.length
         terminates by locations.length - location_index {
@@ -174,9 +174,9 @@ public machine return_placement_fragment_compatible(
                     true -> total_size,
                     false -> 8u32
                 };
-                let low_ok: bool = location.kind == FRAG_LOC_REGISTER && location.value_byte_offset == 0u32 && location.byte_size == first_word_size
+                let low_ok: bool8 = location.kind == FRAG_LOC_REGISTER && location.value_byte_offset == 0u32 && location.byte_size == first_word_size
                     && !seen_low;
-                let high_ok: bool = location.kind == FRAG_LOC_REGISTER && location.value_byte_offset == 8u32 && total_size > 8u32 && location.byte_size == total_size - 8u32
+                let high_ok: bool8 = location.kind == FRAG_LOC_REGISTER && location.value_byte_offset == 8u32 && total_size > 8u32 && location.byte_size == total_size - 8u32
                     && !seen_high;
                 match low_ok {
                     true -> check_locations(total_size, locations, location_index + 1u64, true, seen_high),
@@ -226,7 +226,7 @@ public machine build_ascending_straight_line_chain(
                         let block: LocalVectorBlock = blocks[current_slot];
                         let next_block_index: u32 = block.jump_target_block;
                         let next_slot: u64 = next_block_index as u64;
-                        let can_follow: bool = block.has_plain_jump && next_block_index != |pa|::NONE_BLOCK && next_block_index > current_block_index
+                        let can_follow: bool8 = block.has_plain_jump && next_block_index != |pa|::NONE_BLOCK && next_block_index > current_block_index
                             && next_slot < blocks.length && blocks[next_slot].pred_count == 1u32 && !blocks[next_slot].is_entry_block && !blocks[next_slot].has_structural_params
                             && chain_length < max_chain_length;
                         match can_follow {
@@ -244,8 +244,8 @@ public machine build_ascending_straight_line_chain(
 }
 
 data ChainHopScanResult [copy] {
-    failed: bool;
-    has_next_hop: bool;
+    failed: bool8;
+    has_next_hop: bool8;
     hop_block: u32;
     hop_inst_offset: u32;
     hop_place: u32;
@@ -260,7 +260,7 @@ public machine check_packed_result_local_vector_only(
     def_inst_offset: u32,
     result_place: u32,
     chain_scratch: @mutable [u32]
-) -> bool
+) -> bool8
     requires
     blocks.length <= 4294967295u64
     requires chain_scratch.length >= 1u64 {
@@ -279,7 +279,7 @@ public machine check_packed_result_local_vector_only(
         lo: u64,
         span: u64,
         block_index: u32
-    ) -> bool
+    ) -> bool8
         requires lo <= chain.length && span <= chain.length - lo
         terminates by span {
         match span == 0u64 {
@@ -312,7 +312,7 @@ public machine check_packed_result_local_vector_only(
         inst_count: u64,
         target_place: u32,
         inst_offset: u64
-    ) -> bool
+    ) -> bool8
         requires inst_start <= 4294967295u64 && inst_count <= 4294967295u64
         requires inst_offset <= inst_count
         terminates by inst_count - inst_offset {
@@ -341,7 +341,7 @@ public machine check_packed_result_local_vector_only(
         chain_length: u64,
         target_place: u32,
         block_index: u64
-    ) -> bool
+    ) -> bool8
         requires
         blocks.length <= 4294967295u64
         requires chain_length <= chain.length && block_index <=
@@ -352,12 +352,12 @@ public machine check_packed_result_local_vector_only(
             false -> true,
             true -> {
                 let block: LocalVectorBlock = blocks[block_index];
-                let terminator_mentions: bool = block.terminator_mentions_any && block.terminator_mentions_place_id == target_place;
+                let terminator_mentions: bool8 = block.terminator_mentions_any && block.terminator_mentions_place_id == target_place;
                 match terminator_mentions {
                     true -> false,
                     false -> {
-                        let in_chain: bool = chain_contains_bsearch(chain, 0u64, chain_length, block_index as u32);
-                        let bad_outside: bool = !in_chain && block_has_non_establish_mention(
+                        let in_chain: bool8 = chain_contains_bsearch(chain, 0u64, chain_length, block_index as u32);
+                        let bad_outside: bool8 = !in_chain && block_has_non_establish_mention(
                             instructions,
                             block.inst_start as u64,
                             block.inst_count as u64,
@@ -404,8 +404,8 @@ public machine check_packed_result_local_vector_only(
                         },
                     true -> {
                         let row: LocalVectorInst = instructions[instruction_index];
-                        let is_self: bool = block_index == current_block_index && (inst_offset as u32) == current_instruction_offset;
-                        let skip: bool = is_self || row.is_deferred_establish || !(row.mentions_any && row.mentions_place_id == target_place);
+                        let is_self: bool8 = block_index == current_block_index && (inst_offset as u32) == current_instruction_offset;
+                        let skip: bool8 = is_self || row.is_deferred_establish || !(row.mentions_any && row.mentions_place_id == target_place);
                         match skip {
                             true ->
                                 scan_block_in_chain(
@@ -420,7 +420,7 @@ public machine check_packed_result_local_vector_only(
                                     state
                                 ),
                             false -> {
-                                let before_current: bool = block_index < current_block_index || (block_index == current_block_index && (inst_offset as u32) < current_instruction_offset);
+                                let before_current: bool8 = block_index < current_block_index || (block_index == current_block_index && (inst_offset as u32) < current_instruction_offset);
                                 match before_current {
                                     true ->
                                         ChainHopScanResult {
@@ -571,7 +571,7 @@ public machine check_packed_result_local_vector_only(
         cur_inst_off: u32,
         cur_place: u32,
         hops_left: u64
-    ) -> bool
+    ) -> bool8
         requires
         blocks.length <= 4294967295u64
         requires chain_len <= chain.length
@@ -579,7 +579,7 @@ public machine check_packed_result_local_vector_only(
         transition (hops_left == 0u64) {
             true -> false,
             false -> {
-                let outside_ok: bool = check_outside_and_terminators(blocks, insts, chain, chain_len, cur_place, 0u64);
+                let outside_ok: bool8 = check_outside_and_terminators(blocks, insts, chain, chain_len, cur_place, 0u64);
                 match outside_ok {
                     false -> false,
                     true -> {
@@ -608,8 +608,8 @@ public machine check_packed_result_local_vector_only(
 }
 
 data GprHopScanResult [copy] {
-    failed: bool;
-    has_next_hop: bool;
+    failed: bool8;
+    has_next_hop: bool8;
     hop_op: u32;
     hop_place: u32;
 }
@@ -620,7 +620,7 @@ public machine trace_packed_gpr_return_hops(
     terminators: @[GprReturnTerminatorEvent],
     producer_op: u32,
     result_place: u32
-) -> bool {
+) -> bool8 {
     hop_loop(events, terminators, producer_op, result_place, 5u64)
 
     machine scan_events(
@@ -636,12 +636,12 @@ public machine trace_packed_gpr_return_hops(
             true -> state,
             false -> {
                 let event: GprReturnEvent = events[event_index];
-                let skip: bool = event.operation_id == current_producer || (event.is_deferred_establish && event.mentions_place_id == current_place)
+                let skip: bool8 = event.operation_id == current_producer || (event.is_deferred_establish && event.mentions_place_id == current_place)
                     || event.mentions_place_id != current_place;
                 match skip {
                     true -> scan_events(events, current_producer, current_place, event_index + 1u64, state),
                     false -> {
-                        let valid_hop: bool = !state.has_next_hop && (event.hop_kind == GPR_HOP_DEFERRED_STORE || event.hop_kind == GPR_HOP_LEAF_COPY
+                        let valid_hop: bool8 = !state.has_next_hop && (event.hop_kind == GPR_HOP_DEFERRED_STORE || event.hop_kind == GPR_HOP_LEAF_COPY
                             || event.hop_kind == GPR_HOP_WRAPPER_RECORD);
                         match valid_hop {
                             false -> GprHopScanResult {
@@ -673,9 +673,9 @@ public machine trace_packed_gpr_return_hops(
     machine scan_terminators(
         terminators: @[GprReturnTerminatorEvent],
         current_place: u32,
-        has_next_hop: bool,
+        has_next_hop: bool8,
         terminator_index: u64,
-        saw_return: bool
+        saw_return: bool8
     ) -> u8
         requires terminator_index <= terminators.length
         terminates by terminators.length - terminator_index {
@@ -706,7 +706,7 @@ public machine trace_packed_gpr_return_hops(
         current_producer: u32,
         current_place: u32,
         hops_left: u64
-    ) -> bool
+    ) -> bool8
         terminates by hops_left {
         transition (hops_left == 0u64) {
             true -> false,

@@ -59,7 +59,7 @@ public machine occupied_bit_region_overlaps(
     region: OccupiedBitRegion,
     query_start_bit: u64,
     query_end_bit: u64
-) -> bool {
+) -> bool8 {
     transition region.region_kind == OCCUPIED_CONTIGUOUS {
         true -> {
             transition query_start_bit >= query_end_bit || region.start_bit >= region.end_or_element_bits {
@@ -159,7 +159,7 @@ public machine validate_repeated_field_bounds(
 machine occupied_regions_valid_loop(
     occupied_regions: @[OccupiedBitRegion],
     region_index: u64
-) -> bool
+) -> bool8
     requires region_index <= occupied_regions.length
     terminates by (occupied_regions.length - region_index) -> |nat|::Nat::Descending {
     transition region_index >= occupied_regions.length {
@@ -179,7 +179,7 @@ machine slot_overlaps_occupied_loop(
     query_start_bit: u64,
     query_end_bit: u64,
     region_index: u64
-) -> bool
+) -> bool8
     requires region_index <= occupied_regions.length
     terminates by (occupied_regions.length - region_index) -> |nat|::Nat::Descending {
     transition region_index >= occupied_regions.length {
@@ -219,7 +219,7 @@ machine check_slot_against_prior_loop(
                     CALLBACK_LAYOUT_SLOT_OVERLAPS_PRIOR_SLOT
                 },
                 false -> {
-                    let identity_collides: bool = prior.slot_identifier == candidate.slot_identifier || (prior.requirement_identifier == candidate.requirement_identifier
+                    let identity_collides: bool8 = prior.slot_identifier == candidate.slot_identifier || (prior.requirement_identifier == candidate.requirement_identifier
                         && prior.requirement_text_hash != candidate.requirement_text_hash);
                     transition identity_collides {
                         true -> {
@@ -289,7 +289,7 @@ machine has_duplicate_native_parameter_from(
     formals: @[NativeFormalIdentity],
     outer_index: u64,
     inner_index: u64
-) -> bool
+) -> bool8
     requires outer_index < formals.length
     requires inner_index <= formals.length
     terminates by (formals.length - inner_index) -> |nat|::Nat::Descending {
@@ -315,7 +315,7 @@ machine has_duplicate_native_parameter_from(
 machine has_duplicate_native_parameter(
     formals: @[NativeFormalIdentity],
     outer_index: u64
-) -> bool
+) -> bool8
     requires outer_index <= formals.length
     terminates by (formals.length - outer_index) -> |nat|::Nat::Descending {
     transition outer_index >= formals.length {
@@ -347,11 +347,11 @@ public machine validate_terminal_calling_signature(
     storage_parameter_count: u64,
     telescope_parameter_count: u64,
     formals: @[NativeFormalIdentity],
-    is_external_completion: bool,
-    has_logical_structural_result: bool,
+    is_external_completion: bool8,
+    has_logical_structural_result: bool8,
     logical_result_type_identifier: u64,
     storage_result_type_identifier: u64,
-    requires_selecting_owner: bool,
+    requires_selecting_owner: bool8,
     selecting_owner_identifier: u64
 ) -> u64 {
     transition storage_parameter_count != telescope_parameter_count {
@@ -364,7 +364,7 @@ public machine validate_terminal_calling_signature(
                     SIGNATURE_DUPLICATE_NATIVE_PARAMETER
                 },
                 false -> {
-                    let external_mismatch: bool = is_external_completion && (!has_logical_structural_result || logical_result_type_identifier != storage_result_type_identifier);
+                    let external_mismatch: bool8 = is_external_completion && (!has_logical_structural_result || logical_result_type_identifier != storage_result_type_identifier);
                     transition external_mismatch {
                         true -> {
                             SIGNATURE_EXTERNAL_RESULT_MISMATCH
@@ -392,7 +392,7 @@ public data SortedBitRange [copy] {
 }
 
 public data SortedBitRangeInsertResult [copy] {
-    overlapped: bool;
+    overlapped: bool8;
     range_count: u64;
 }
 
@@ -444,7 +444,7 @@ machine bit_ranges_valid_disjoint_sorted(
     ranges: @[SortedBitRange],
     range_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires range_count <= ranges.length && idx <= range_count
     terminates by range_count - idx {
     transition idx >= range_count {
@@ -484,14 +484,14 @@ public machine insert_disjoint_bit_range_sorted(
         true -> SortedBitRangeInsertResult { overlapped: true, range_count: range_count },
         false -> {
             let insert_index: u64 = lower_bound_bit_range_start(ranges, range_count, start_bit);
-            let overlaps_prev: bool = match insert_index > 0u64 {
+            let overlaps_prev: bool8 = match insert_index > 0u64 {
                 false -> false,
                 true -> {
                     let prev: SortedBitRange = ranges[insert_index - 1u64];
                     prev.start_bit < end_bit && start_bit < prev.end_bit
                 }
             };
-            let overlaps_next: bool = match insert_index < range_count {
+            let overlaps_next: bool8 = match insert_index < range_count {
                 false -> false,
                 true -> {
                     let next: SortedBitRange = ranges[insert_index];

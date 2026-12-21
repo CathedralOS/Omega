@@ -62,7 +62,7 @@ public data MachineRegister [copy] {
 }
 
 public data WireIntegerValue [copy] {
-    is_unsigned: bool;
+    is_unsigned: bool8;
     raw_bits: u64;
 }
 
@@ -91,7 +91,7 @@ public machine encode_len(
 // Mirrors `identity::encode_option` for `Option<u64>`.
 public machine encode_option_u64(
     enc: @mutable |de|::DomainDigestEncoder,
-    some: bool,
+    some: bool8,
     value: u64
 ) {
     transition some {
@@ -254,7 +254,7 @@ public machine encode_shape(
 // Mirrors `identity::calling::encode_suspension_site` (0 encodes None).
 public machine encode_suspension_site(
     enc: @mutable |de|::DomainDigestEncoder,
-    some: bool,
+    some: bool8,
     crossing_id: u64
 ) {
     transition some {

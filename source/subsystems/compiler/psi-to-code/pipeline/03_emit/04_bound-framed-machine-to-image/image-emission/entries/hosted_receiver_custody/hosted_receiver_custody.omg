@@ -33,43 +33,43 @@ public const STATUS_INSTRUCTIONS_INVALID: u32 = 8u32;
 const MAX_U64: u64 = 18446744073709551615u64;
 
 public data HostedReceiverBindingCheck [copy] {
-    physical_contract_matches: bool;
-    profile_matches_slot_owner: bool;
-    physical_slot_matches_source_slot: bool;
-    owner_target_matches_artifact: bool;
-    stack_demand_matches_hosted_entry: bool;
-    entry_arguments_valid: bool;
+    physical_contract_matches: bool8;
+    profile_matches_slot_owner: bool8;
+    physical_slot_matches_source_slot: bool8;
+    owner_target_matches_artifact: bool8;
+    stack_demand_matches_hosted_entry: bool8;
+    entry_arguments_valid: bool8;
 }
 
 public data HostedReceiverImageCheck [copy] {
     target_kind: u32;
     object_format: u32;
-    has_binding: bool;
+    has_binding: bool8;
     binding_check: HostedReceiverBindingCheck;
-    has_prepared_shim: bool;
-    shim_matches_expected: bool;
-    object_matches_expected: bool;
+    has_prepared_shim: bool8;
+    shim_matches_expected: bool8;
+    object_matches_expected: bool8;
     base_text_len: u64;
     expected_shim_len: u64;
     actual_text_len: u64;
-    prefix_text_matches: bool;
-    tail_text_matches_expected_shim: bool;
-    relocations_match_expected: bool;
+    prefix_text_matches: bool8;
+    tail_text_matches_expected_shim: bool8;
+    relocations_match_expected: bool8;
     shim_offset: u64;
-    unique_region_valid: bool;
+    unique_region_valid: bool8;
     final_text_len: u64;
-    macho_main_points_to_offset: bool;
-    pe_entry_points_to_offset: bool;
-    has_hosted_entry: bool;
+    macho_main_points_to_offset: bool8;
+    pe_entry_points_to_offset: bool8;
+    has_hosted_entry: bool8;
     backing_kind: u32;
-    final_shim_matches_expected_bytes: bool;
-    partitions_valid: bool;
+    final_shim_matches_expected_bytes: bool8;
+    partitions_valid: bool8;
     text_address: u64;
     entry_function_text_offset: u64;
-    windows_x64_instructions_valid: bool;
-    windows_arm64_instructions_valid: bool;
-    aarch64_instructions_valid: bool;
-    x86_64_instructions_valid: bool;
+    windows_x64_instructions_valid: bool8;
+    windows_arm64_instructions_valid: bool8;
+    aarch64_instructions_valid: bool8;
+    x86_64_instructions_valid: bool8;
 }
 
 machine read_le_u64(
@@ -94,9 +94,9 @@ public machine elf_entry_points_to(
     text_address: u64,
     shim_offset: u64,
     image_bytes: @[u8]
-) -> bool {
-    let fits_address: bool = text_address <= MAX_U64 - shim_offset;
-    let has_header: bool = image_bytes.length >= 32u64;
+) -> bool8 {
+    let fits_address: bool8 = text_address <= MAX_U64 - shim_offset;
+    let has_header: bool8 = image_bytes.length >= 32u64;
     match fits_address && has_header {
         false -> false,
         _ -> {
@@ -110,7 +110,7 @@ public machine elf_entry_points_to(
 public machine validate_hosted_receiver_binding(
     check: HostedReceiverBindingCheck
 ) -> u32 {
-    let valid: bool = check.physical_contract_matches && check.profile_matches_slot_owner && check.physical_slot_matches_source_slot && check.owner_target_matches_artifact
+    let valid: bool8 = check.physical_contract_matches && check.profile_matches_slot_owner && check.physical_slot_matches_source_slot && check.owner_target_matches_artifact
         && check.stack_demand_matches_hosted_entry && check.entry_arguments_valid;
     match valid {
         true -> STATUS_OK,
@@ -120,7 +120,7 @@ public machine validate_hosted_receiver_binding(
 
 machine target_instructions_valid(
     check: HostedReceiverImageCheck
-) -> bool {
+) -> bool8 {
     match check.target_kind == TARGET_WINDOWS_X64 {
         true -> check.windows_x64_instructions_valid,
         _ -> {
@@ -145,7 +145,7 @@ machine target_instructions_valid(
 machine target_matches_object_format(
     target_kind: u32,
     object_format: u32
-) -> bool {
+) -> bool8 {
     match target_kind == TARGET_LINUX_X64 || target_kind == TARGET_LINUX_ARM64 {
         true -> object_format == OBJECT_FORMAT_ELF,
         _ -> {
@@ -169,19 +169,19 @@ public machine validate_hosted_receiver_image(
     match check.has_binding && validate_hosted_receiver_binding(check.binding_check) == STATUS_OK {
         false -> STATUS_BINDING_INVALID,
         _ -> {
-            let expected_total_ok: bool = check.base_text_len <= MAX_U64 - check.expected_shim_len && check.actual_text_len == check.base_text_len + check.expected_shim_len;
-            let shim_object_ok: bool = check.has_prepared_shim && check.shim_matches_expected && check.object_matches_expected && expected_total_ok
+            let expected_total_ok: bool8 = check.base_text_len <= MAX_U64 - check.expected_shim_len && check.actual_text_len == check.base_text_len + check.expected_shim_len;
+            let shim_object_ok: bool8 = check.has_prepared_shim && check.shim_matches_expected && check.object_matches_expected && expected_total_ok
                 && check.prefix_text_matches && check.tail_text_matches_expected_shim && check.relocations_match_expected;
             match shim_object_ok {
                 false -> STATUS_SHIM_OR_OBJECT_MISMATCH,
                 _ -> {
                     // Require the shim to start at or before base_text_len so expected_shim_len fits within actual_text_len - shim_offset.
-                    let span_ok: bool = check.shim_offset <= check.base_text_len && check.actual_text_len <= check.final_text_len && check.unique_region_valid;
+                    let span_ok: bool8 = check.shim_offset <= check.base_text_len && check.actual_text_len <= check.final_text_len && check.unique_region_valid;
                     match span_ok {
                         false -> STATUS_UNIQUE_REGION_FAILED,
                         _ -> {
-                            let format_matches_target: bool = target_matches_object_format(check.target_kind, check.object_format);
-                            let entry_selected: bool = format_matches_target && match check.object_format == OBJECT_FORMAT_MACHO {
+                            let format_matches_target: bool8 = target_matches_object_format(check.target_kind, check.object_format);
+                            let entry_selected: bool8 = format_matches_target && match check.object_format == OBJECT_FORMAT_MACHO {
                                 true -> check.macho_main_points_to_offset,
                                 _ -> {
                                     match check.object_format == OBJECT_FORMAT_COFF {
@@ -203,7 +203,7 @@ public machine validate_hosted_receiver_image(
                                         _ -> {
                                             match check.backing_kind == BACKING_LINUX_ARGUMENTS {
                                                 true -> {
-                                                    let is_linux_target: bool = check.target_kind == TARGET_LINUX_X64 || check.target_kind == TARGET_LINUX_ARM64;
+                                                    let is_linux_target: bool8 = check.target_kind == TARGET_LINUX_X64 || check.target_kind == TARGET_LINUX_ARM64;
                                                     match is_linux_target {
                                                         false -> STATUS_BACKING_MISMATCH,
                                                         _ -> {
@@ -221,7 +221,7 @@ public machine validate_hosted_receiver_image(
                                                             match check.partitions_valid {
                                                                 false -> STATUS_PARTITIONS_FAILED,
                                                                 _ -> {
-                                                                    let addresses_ok: bool = check.entry_function_text_offset <= check.base_text_len
+                                                                    let addresses_ok: bool8 = check.entry_function_text_offset <= check.base_text_len
                                                                         && check.text_address <= MAX_U64 - check.entry_function_text_offset && check.text_address <= MAX_U64 - check.shim_offset;
                                                                     match addresses_ok {
                                                                         false -> STATUS_ADDRESS_OVERFLOW,

@@ -46,8 +46,8 @@ public data X86CallbackMaterialization [copy] {
 }
 
 public data X86ExpectedCallbackContract [copy] {
-    is_field: bool;
-    is_register_location: bool;
+    is_field: bool8;
+    is_register_location: bool8;
     register: |native_arch|::MachineRegister;
     stack_byte_offset: u32;
     placement_start: u64;
@@ -67,7 +67,7 @@ public data X86NormalizedForeignCallFixup [copy] {
 }
 
 public data X86NormalizedForeignCallTemplateResult [copy] {
-    ok: bool;
+    ok: bool8;
     error: u8;
     byte_length: u64;
     fixup: X86NormalizedForeignCallFixup;
@@ -103,14 +103,14 @@ machine template_error(
 machine register_eq(
     left: |native_arch|::MachineRegister,
     right: |native_arch|::MachineRegister
-) -> bool {
+) -> bool8 {
     left.wire_class == right.wire_class && left.index == right.index
 }
 
 machine placement_eq(
     left: |scalar_fragments|::LayoutPlacementReport,
     right: |scalar_fragments|::LayoutPlacementReport
-) -> bool {
+) -> bool8 {
     left.kind == right.kind && left.offset == right.offset && left.container_width == right.container_width && left.destination_lsb == right.destination_lsb
         && left.source_lsb == right.source_lsb && left.width == right.width
 }
@@ -119,7 +119,7 @@ machine placements_slice_eq(
     left: @[|scalar_fragments|::LayoutPlacementReport],
     right: @[|scalar_fragments|::LayoutPlacementReport],
     placement_index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length && placement_index <= left.length
     terminates by left.length - placement_index {
     transition placement_index < left.length {
@@ -137,7 +137,7 @@ machine bytes_equal(
     left: @[u8],
     right: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length && byte_index <= left.length
     terminates by left.length - byte_index {
     transition byte_index < left.length {
@@ -306,7 +306,7 @@ public machine check_x86_64_callback_destinations(
         expected_placements: @[|scalar_fragments|::LayoutPlacementReport],
         destination: X86CallbackDestination,
         destination_placements: @[|scalar_fragments|::LayoutPlacementReport]
-    ) -> bool {
+    ) -> bool8 {
         transition {
             !contract.is_field && contract.is_register_location && destination.kind == CALLBACK_DEST_REGISTER ->
                 register_eq(contract.register, destination.register),
@@ -318,7 +318,7 @@ public machine check_x86_64_callback_destinations(
                 let exp_count: u64 = contract.placement_count;
                 let dst_start: u64 = destination.placement_start;
                 let dst_count: u64 = destination.placement_count;
-                let valid_slices: bool = exp_count == dst_count && exp_start <= expected_placements.length && exp_count <= expected_placements.length - exp_start
+                let valid_slices: bool8 = exp_count == dst_count && exp_start <= expected_placements.length && exp_count <= expected_placements.length - exp_start
                     && dst_start <= destination_placements.length && dst_count <= destination_placements.length - dst_start;
                 transition valid_slices && register_eq(contract.register, destination.register) {
                     true ->
@@ -347,7 +347,7 @@ public machine check_x86_64_callback_destinations(
             true -> {
                 let contract: X86ExpectedCallbackContract = expected_callbacks[callback_index];
                 let destination: X86CallbackDestination = destinations[callback_index];
-                let matched: bool = callback_contract_matches(contract, expected_placements, destination, destination_placements);
+                let matched: bool8 = callback_contract_matches(contract, expected_placements, destination, destination_placements);
                 transition matched {
                     true -> verify_loop(expected_callbacks, expected_placements, destinations, destination_placements, callback_index + 1u64),
                     _ -> TEMPLATE_ERR_OPERAND_VIEW_MISMATCH
@@ -361,7 +361,7 @@ public machine check_x86_64_callback_destinations(
 machine build_bytes_and_fixup(
     boundary_id: u32,
     ordinal: u32,
-    is_fixed_activation: bool,
+    is_fixed_activation: bool8,
     destinations: @[X86CallbackDestination],
     destination_placements: @[|scalar_fragments|::LayoutPlacementReport],
     output: @mutable [u8],
@@ -376,7 +376,7 @@ machine build_bytes_and_fixup(
     machine emit_destinations_loop(
         boundary_id: u32,
         ordinal: u32,
-        is_fixed_activation: bool,
+        is_fixed_activation: bool8,
         destinations: @[X86CallbackDestination],
         destination_placements: @[|scalar_fragments|::LayoutPlacementReport],
         output: @mutable [u8],
@@ -456,7 +456,7 @@ machine build_bytes_and_fixup(
 machine fixup_header_eq(
     left: X86NormalizedForeignCallFixup,
     right: X86NormalizedForeignCallFixup
-) -> bool {
+) -> bool8 {
     left.kind == right.kind && left.state == right.state && left.boundary_id == right.boundary_id && left.ordinal == right.ordinal && left.opcode_byte_offset == right.opcode_byte_offset
         && left.patch_byte_offset == right.patch_byte_offset && left.reference_byte_offset == right.reference_byte_offset && left.patch_byte_width == right.patch_byte_width
         && left.callback_count == right.callback_count
@@ -466,14 +466,14 @@ machine materializations_equal(
     left: @[X86CallbackMaterialization],
     right: @[X86CallbackMaterialization],
     materialization_index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length && materialization_index <= left.length
     terminates by left.length - materialization_index {
     transition materialization_index < left.length {
         true -> {
             let left_row: X86CallbackMaterialization = left[materialization_index];
             let right_row: X86CallbackMaterialization = right[materialization_index];
-            let row_matches: bool = left_row.materialization_byte_offset == right_row.materialization_byte_offset && left_row.materialization_byte_count == right_row.materialization_byte_count
+            let row_matches: bool8 = left_row.materialization_byte_offset == right_row.materialization_byte_offset && left_row.materialization_byte_count == right_row.materialization_byte_count
                 && left_row.relocation_byte_offset == right_row.relocation_byte_offset && left_row.destination.kind == right_row.destination.kind
                 && register_eq(left_row.destination.register, right_row.destination.register) && left_row.destination.stack_byte_offset == right_row.destination.stack_byte_offset
                 && left_row.destination.placement_count == right_row.destination.placement_count;
@@ -487,10 +487,10 @@ machine materializations_equal(
 }
 
 public machine encode_x86_64_normalized_foreign_call_template(
-    is_normalized_foreign_call: bool,
+    is_normalized_foreign_call: bool8,
     boundary_id: u32,
     ordinal: u32,
-    is_fixed_activation: bool,
+    is_fixed_activation: bool8,
     expected_callbacks: @[X86ExpectedCallbackContract],
     expected_placements: @[|scalar_fragments|::LayoutPlacementReport],
     destinations: @[X86CallbackDestination],
@@ -526,10 +526,10 @@ public machine encode_x86_64_normalized_foreign_call_template(
 }
 
 public machine validate_x86_64_normalized_foreign_call_template(
-    is_normalized_foreign_call: bool,
+    is_normalized_foreign_call: bool8,
     boundary_id: u32,
     ordinal: u32,
-    is_fixed_activation: bool,
+    is_fixed_activation: bool8,
     expected_callbacks: @[X86ExpectedCallbackContract],
     expected_placements: @[|scalar_fragments|::LayoutPlacementReport],
     destinations: @[X86CallbackDestination],
@@ -563,12 +563,12 @@ public machine validate_x86_64_normalized_foreign_call_template(
                             transition candidate_bytes.length != expected.byte_length {
                                 true -> template_error(TEMPLATE_ERR_MALFORMED_TEMPLATE),
                                 _ -> {
-                                    let bytes_match: bool = bytes_equal(candidate_bytes, @scratch_bytes[0u64..expected.byte_length], 0u64);
+                                    let bytes_match: bool8 = bytes_equal(candidate_bytes, @scratch_bytes[0u64..expected.byte_length], 0u64);
                                     transition !bytes_match {
                                         true -> template_error(TEMPLATE_ERR_MALFORMED_TEMPLATE),
                                         _ -> {
                                             let callback_count: u64 = expected.fixup.callback_count;
-                                            let fixup_matches: bool = fixup_header_eq(candidate_fixup, expected.fixup) && candidate_materializations.length == callback_count
+                                            let fixup_matches: bool8 = fixup_header_eq(candidate_fixup, expected.fixup) && candidate_materializations.length == callback_count
                                                 && callback_count <= scratch_materializations.length && materializations_equal(
                                                 candidate_materializations,
                                                 @scratch_materializations[0u64..callback_count],

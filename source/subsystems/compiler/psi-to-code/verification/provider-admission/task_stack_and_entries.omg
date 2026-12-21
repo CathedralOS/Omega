@@ -34,13 +34,13 @@ public data FrameSummary [copy] {
     frame_id: u64;
     local_bytes: u64;
     alignment: u64;
-    may_suspend: bool;
+    may_suspend: bool8;
     call_start: u64;
     call_count: u64;
 }
 
 public data AlignResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -157,7 +157,7 @@ machine lookup_frame_index(
 machine has_dup_frame_loop(
     frames: @[FrameSummary],
     i: u64
-) -> bool
+) -> bool8
     requires i <= frames.length
     terminates by frames.length - i {
     transition i < frames.length {
@@ -175,7 +175,7 @@ machine has_dup_frame_loop(
 machine validate_edges_for_frame(
     frames: @[FrameSummary],
     call_targets: @[u64],
-    caller_may_suspend: bool,
+    caller_may_suspend: bool8,
     start: u64,
     end: u64,
     j: u64
@@ -277,8 +277,8 @@ machine mark_callees_reachable(
     start: u64,
     end: u64,
     j: u64,
-    changed: bool
-) -> bool
+    changed: bool8
+) -> bool8
     requires frames.length <= visit_state.length
     requires start <= end && end <= call_targets.length && j >= start && j <= end
     terminates by end - j {
@@ -302,8 +302,8 @@ machine reach_pass_frames(
     call_targets: @[u64],
     visit_state: @mutable [u8],
     i: u64,
-    changed: bool
-) -> bool
+    changed: bool8
+) -> bool8
     requires frames.length <= visit_state.length && i <= frames.length
     terminates by frames.length - i {
     transition i < frames.length {
@@ -314,7 +314,7 @@ machine reach_pass_frames(
                     let f: FrameSummary = frames[i];
                     match f.call_count > 0u64 && f.call_start <= call_targets.length && f.call_count <= call_targets.length - f.call_start {
                         true -> {
-                            let next_changed: bool = mark_callees_reachable(
+                            let next_changed: bool8 = mark_callees_reachable(
                                 frames,
                                 call_targets,
                                 visit_state,
@@ -358,7 +358,7 @@ machine try_eval_frame_edges(
     call_targets: @[u64],
     memo_bytes: @[u64],
     memo_align: @[u64],
-    only_suspending: bool,
+    only_suspending: bool8,
     local_bytes: u64,
     start: u64,
     end: u64,
@@ -428,7 +428,7 @@ machine try_eval_frame_edges(
 
 data RelaxPassOutcome [copy] {
     status: u8;
-    changed: bool;
+    changed: bool8;
 }
 
 machine relax_dp_frames(
@@ -436,9 +436,9 @@ machine relax_dp_frames(
     call_targets: @[u64],
     memo_bytes: @mutable [u64],
     memo_align: @mutable [u64],
-    only_suspending: bool,
+    only_suspending: bool8,
     i: u64,
-    changed: bool
+    changed: bool8
 ) -> RelaxPassOutcome
     requires frames.length <= memo_bytes.length && frames.length <= memo_align.length && i <= frames.length
     terminates by frames.length - i {
@@ -497,7 +497,7 @@ machine relax_dp_passes(
     call_targets: @[u64],
     memo_bytes: @mutable [u64],
     memo_align: @mutable [u64],
-    only_suspending: bool,
+    only_suspending: bool8,
     rem: u64
 ) -> u8
     requires frames.length <= memo_bytes.length && frames.length <= memo_align.length
@@ -523,7 +523,7 @@ machine check_reachable_cycles(
     memo_align: @[u64],
     count: u64,
     i: u64
-) -> bool
+) -> bool8
     requires count <= visit_state.length && count <= memo_align.length && i <= count
     terminates by count - i {
     transition i < count {
@@ -540,7 +540,7 @@ machine all_reachable_loop(
     visit_state: @[u8],
     count: u64,
     i: u64
-) -> bool
+) -> bool8
     requires count <= visit_state.length && i <= count
     terminates by count - i {
     transition i < count {
@@ -621,7 +621,7 @@ machine max_split_exec_frames(
 
 public machine validate_and_compose_task_stack(
     root_id: u64,
-    is_split: bool,
+    is_split: bool8,
     ctrl_bytes: u64,
     ctrl_align: u64,
     frames: @[FrameSummary],
@@ -888,7 +888,7 @@ public machine verify_cohort_entry_execution_current(
 // Wired facade over `provider_cohorts::dest_app_kind_valid`.
 public machine callback_destination_application_valid(
     app: |plc|::PrivateCallbackDestinationApplication
-) -> bool {
+) -> bool8 {
     |plc|::dest_app_kind_valid(app)
 }
 
@@ -950,7 +950,7 @@ public machine admit_entries_and_activations(
                 task_activation_status: 0u64
             },
         false -> {
-            let fa_supported: bool = |e_fa|::profile_supports_fixed_activation(fa_input.profile);
+            let fa_supported: bool8 = |e_fa|::profile_supports_fixed_activation(fa_input.profile);
             let fa_res: |e_fa|::SettleResult = |e_fa|::settle_fixed_activations(fa_input);
             match !fa_supported || fa_res.status != |e_fa|::FA_OK {
                 true ->

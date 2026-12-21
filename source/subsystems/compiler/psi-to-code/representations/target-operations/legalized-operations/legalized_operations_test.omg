@@ -27,7 +27,7 @@ public machine run_legalized_operations_test<const Test: LegalizedOperationsTest
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

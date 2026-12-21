@@ -29,7 +29,7 @@ public const MAX_TYPES: u64 = 64u64;
 public data LoanTypeDecl [copy] {
     type_id: u64;
     shape_kind: u8;
-    is_borrowed: bool;
+    is_borrowed: bool8;
     element_type_id: u64;
     field_offset: u64;
     field_count: u64;
@@ -39,9 +39,9 @@ public data LoanTypeDecl [copy] {
 
 public data LoanFieldDecl [copy] {
     field_kind: u8;
-    is_borrowed: bool;
+    is_borrowed: bool8;
     child_type_id: u64;
-    is_erased_relevance: bool;
+    is_erased_relevance: bool8;
 }
 
 public data LoanCaseDecl [copy] {
@@ -50,8 +50,8 @@ public data LoanCaseDecl [copy] {
 }
 
 public data LoanFreedomMemo {
-    computed: bool;
-    loan_free: [bool; 64];
+    computed: bool8;
+    loan_free: [bool8; 64];
 }
 
 // View recipe provenance nodes mirroring `structural_access.rs::view_access`.
@@ -67,11 +67,11 @@ public data ViewNode [copy] {
     multiplicity: u8;
     source_access: u8;
     parent_idx: u64;
-    has_disallowed_quals: bool;
+    has_disallowed_quals: bool8;
 }
 
 public data OptAccess [copy] {
-    some: bool;
+    some: bool8;
     access: u8;
 }
 
@@ -79,7 +79,7 @@ public data OptAccess [copy] {
 public machine structural_access_can_supply(
     source: u8,
     presented: u8
-) -> bool {
+) -> bool8 {
     match source == ACCESS_OWNED {
         true -> presented <= ACCESS_WRITE_ONLY_BORROW,
         _ ->
@@ -213,13 +213,13 @@ machine check_fields_ready(
     count: u64,
     i: u64,
     memo: @LoanFreedomMemo
-) -> bool
+) -> bool8
     requires offset <= fields.length && count <= fields.length - offset && i <= count
     terminates by count - i {
     transition i < count {
         true -> {
             let f: LoanFieldDecl = fields[offset + i];
-            let ok: bool = match f.field_kind == FIELD_SCALAR_OR_ATOMIC {
+            let ok: bool8 = match f.field_kind == FIELD_SCALAR_OR_ATOMIC {
                 true -> true,
                 _ ->
                     match f.field_kind == FIELD_BYTE_SEQUENCE {
@@ -258,13 +258,13 @@ machine check_cases_ready(
     count: u64,
     i: u64,
     memo: @LoanFreedomMemo
-) -> bool
+) -> bool8
     requires offset <= cases.length && count <= cases.length - offset && i <= count
     terminates by count - i {
     transition i < count {
         true -> {
             let c: LoanCaseDecl = cases[offset + i];
-            let ok: bool = match c.field_offset <= fields.length && c.field_count <= fields.length - c.field_offset {
+            let ok: bool8 = match c.field_offset <= fields.length && c.field_count <= fields.length - c.field_offset {
                 true -> check_fields_ready(types, fields, c.field_offset, c.field_count, 0u64, memo),
                 _ -> false
             };
@@ -283,7 +283,7 @@ machine eval_type_loan_free_step(
     cases: @[LoanCaseDecl],
     decl: LoanTypeDecl,
     memo: @LoanFreedomMemo
-) -> bool {
+) -> bool8 {
     match decl.shape_kind == SHAPE_PRIMITIVE_OR_ATOMIC {
         true -> true,
         _ ->
@@ -315,7 +315,7 @@ machine eval_type_loan_free_step(
                                         _ ->
                                             match decl.shape_kind == SHAPE_MIXED {
                                                 true -> {
-                                                    let f_ok: bool = match decl.field_offset <= fields.length && decl.field_count <= fields.length - decl.field_offset {
+                                                    let f_ok: bool8 = match decl.field_offset <= fields.length && decl.field_count <= fields.length - decl.field_offset {
                                                         true -> check_fields_ready(types, fields, decl.field_offset, decl.field_count, 0u64, memo),
                                                         _ -> false
                                                     };
@@ -339,14 +339,14 @@ machine loan_free_sweep_types(
     cases: @[LoanCaseDecl],
     n: u64,
     i: u64,
-    changed: bool,
+    changed: bool8,
     memo: @mutable LoanFreedomMemo
-) -> bool
+) -> bool8
     requires n <= MAX_TYPES && n <= types.length && i <= n
     terminates by n - i {
     transition i < n {
         true -> {
-            let next_changed: bool = match !memo.loan_free[i] {
+            let next_changed: bool8 = match !memo.loan_free[i] {
                 true ->
                     match eval_type_loan_free_step(types, fields, cases, types[i], memo) {
                         true -> {
@@ -393,7 +393,7 @@ public machine storage_cannot_retain_loan(
     cases: @[LoanCaseDecl],
     type_id: u64,
     memo: @mutable LoanFreedomMemo
-) -> bool {
+) -> bool8 {
     let n: u64 = match types.length <= MAX_TYPES {
         true -> types.length,
         _ -> MAX_TYPES
@@ -415,7 +415,7 @@ public machine storage_cannot_retain_loan(
 machine view_chain_loop(
     nodes: @[ViewNode],
     cur_idx: u64,
-    has_requested: bool,
+    has_requested: bool8,
     requested: u8,
     required: u8,
     rem: u64
@@ -484,7 +484,7 @@ machine view_chain_loop(
                                         _ ->
                                             match node.kind == VIEW_STEP_ELEMENT_VIEW {
                                                 true -> {
-                                                    let pair_ok: bool = (node.source_access == ACCESS_SHARED_BORROW && node.multiplicity == MULT_UNRESTRICTED)
+                                                    let pair_ok: bool8 = (node.source_access == ACCESS_SHARED_BORROW && node.multiplicity == MULT_UNRESTRICTED)
                                                         || (node.source_access == ACCESS_MUTABLE_BORROW && node.multiplicity == MULT_AFFINE);
                                                     match !node.has_disallowed_quals && pair_ok && structural_access_can_supply(node.source_access, required) {
                                                         true -> {
@@ -521,7 +521,7 @@ public machine view_access_supply_chain(
 // =========================================================================
 
 machine clear_bool_slice(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     len: u64,
     i: u64
 )
@@ -542,14 +542,14 @@ machine check_fields_ready_slices(
     offset: u64,
     count: u64,
     i: u64,
-    loan_free: @[bool]
-) -> bool
+    loan_free: @[bool8]
+) -> bool8
     requires offset <= fields.length && count <= fields.length - offset && i <= count && types.length <= loan_free.length
     terminates by count - i {
     transition i < count {
         true -> {
             let f: LoanFieldDecl = fields[offset + i];
-            let ok: bool = match f.field_kind == FIELD_SCALAR_OR_ATOMIC {
+            let ok: bool8 = match f.field_kind == FIELD_SCALAR_OR_ATOMIC {
                 true -> true,
                 _ ->
                     match f.field_kind == FIELD_BYTE_SEQUENCE {
@@ -587,14 +587,14 @@ machine check_cases_ready_slices(
     offset: u64,
     count: u64,
     i: u64,
-    loan_free: @[bool]
-) -> bool
+    loan_free: @[bool8]
+) -> bool8
     requires offset <= cases.length && count <= cases.length - offset && i <= count && types.length <= loan_free.length
     terminates by count - i {
     transition i < count {
         true -> {
             let c: LoanCaseDecl = cases[offset + i];
-            let ok: bool = match c.field_offset <= fields.length && c.field_count <= fields.length - c.field_offset {
+            let ok: bool8 = match c.field_offset <= fields.length && c.field_count <= fields.length - c.field_offset {
                 true -> check_fields_ready_slices(types, fields, c.field_offset, c.field_count, 0u64, loan_free),
                 _ -> false
             };
@@ -612,8 +612,8 @@ machine eval_type_loan_free_slices(
     fields: @[LoanFieldDecl],
     cases: @[LoanCaseDecl],
     decl: LoanTypeDecl,
-    loan_free: @[bool]
-) -> bool
+    loan_free: @[bool8]
+) -> bool8
     requires types.length <= loan_free.length {
     match decl.shape_kind == SHAPE_PRIMITIVE_OR_ATOMIC {
         true -> true,
@@ -646,7 +646,7 @@ machine eval_type_loan_free_slices(
                                         _ ->
                                             match decl.shape_kind == SHAPE_MIXED {
                                                 true -> {
-                                                    let f_ok: bool = match decl.field_offset <= fields.length && decl.field_count <= fields.length - decl.field_offset {
+                                                    let f_ok: bool8 = match decl.field_offset <= fields.length && decl.field_count <= fields.length - decl.field_offset {
                                                         true -> check_fields_ready_slices(types, fields, decl.field_offset, decl.field_count, 0u64, loan_free),
                                                         _ -> false
                                                     };
@@ -671,14 +671,14 @@ machine loan_free_sweep_slices(
     cases: @[LoanCaseDecl],
     n: u64,
     i: u64,
-    changed: bool,
-    loan_free: @mutable [bool]
-) -> bool
+    changed: bool8,
+    loan_free: @mutable [bool8]
+) -> bool8
     requires n == types.length && n <= loan_free.length && i <= n
     terminates by n - i {
     transition i < n {
         true -> {
-            let next_changed: bool = match !loan_free[i] {
+            let next_changed: bool8 = match !loan_free[i] {
                 true ->
                     match eval_type_loan_free_slices(types, fields, cases, types[i], @loan_free[..]) {
                         true -> {
@@ -701,7 +701,7 @@ machine loan_free_fixpoint_slices(
     cases: @[LoanCaseDecl],
     n: u64,
     rem: u64,
-    loan_free: @mutable [bool]
+    loan_free: @mutable [bool8]
 )
     requires n == types.length && n <= loan_free.length
     terminates by rem {
@@ -721,8 +721,8 @@ public machine compute_loan_freedom_slices(
     types: @[LoanTypeDecl],
     fields: @[LoanFieldDecl],
     cases: @[LoanCaseDecl],
-    loan_free: @mutable [bool]
-) -> bool {
+    loan_free: @mutable [bool8]
+) -> bool8 {
     let n: u64 = types.length;
     match n <= 1000000u64 && n <= loan_free.length {
         true -> {
@@ -736,9 +736,9 @@ public machine compute_loan_freedom_slices(
 
 public machine query_loan_freedom_slices(
     types: @[LoanTypeDecl],
-    loan_free: @[bool],
+    loan_free: @[bool8],
     type_id: u64
-) -> bool {
+) -> bool8 {
     match types.length <= loan_free.length {
         true -> {
             let idx: u64 = find_type_idx(types, type_id);

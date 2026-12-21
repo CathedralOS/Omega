@@ -32,7 +32,7 @@ public const MAX_GRAPH_NODES: u64 = 64u64;
 
 public data ImportRecipeResources [copy] {
     entry_stack_bytes: u64;
-    has_resolver: bool;
+    has_resolver: bool8;
     resolver_stack_bytes: u64;
 }
 
@@ -64,7 +64,7 @@ public data RetainedHandlerTable {
 }
 
 public data OptHandler [copy] {
-    found: bool;
+    found: bool8;
     row: HandlerMeasurement;
 }
 
@@ -76,7 +76,7 @@ public data StackDemandResult [copy] {
 public machine select_import_recipe(
     object_format: u8,
     arch: u8,
-    has_imports: bool
+    has_imports: bool8
 ) -> u8 {
     match object_format > FMT_ALPHA_TAPE || arch > |tp|::ARCH_RISCV64 {
         true -> RECIPE_INVALID,
@@ -281,7 +281,7 @@ public machine retain_import_locator_by_digest(
                             true -> 2u8,
                             _ -> {
                                 let row: ImportLocatorEntry = retained[s.retained_index];
-                                let same: bool = row.target_id == incoming.target_id && row.digest_hi == incoming.digest_hi && row.digest_lo == incoming.digest_lo
+                                let same: bool8 = row.target_id == incoming.target_id && row.digest_hi == incoming.digest_hi && row.digest_lo == incoming.digest_lo
                                     && row.symbol_tag == incoming.symbol_tag;
                                 match same {
                                     true -> 1u8,
@@ -469,7 +469,7 @@ public machine fixed_activation_fits(
     layout: FixedActivationLayout,
     base: u64,
     available: u64
-) -> bool {
+) -> bool8 {
     match layout.status != PLAN_OK || layout.stack_bottom > layout.stack_top || base == 0u64 || layout.alignment == 0u64 || !|bv|::is_pow2_u64(layout.alignment) {
         true -> false,
         _ -> {
@@ -490,14 +490,14 @@ public machine fixed_activation_fits(
 // Returns `false` fail-closed if scratch slices are undersized or any edge references a node >= `node_count`.
 public machine compute_may_suspend_slice(
     node_count: u64,
-    initial_suspend: @[bool],
+    initial_suspend: @[bool8],
     edges: @[CallEdge],
-    out_may_suspend: @mutable [bool],
+    out_may_suspend: @mutable [bool8],
     offsets_scratch: @mutable [u64],
     cursors_scratch: @mutable [u64],
     rev_callers_scratch: @mutable [u64],
     queue_scratch: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match node_count <= initial_suspend.length && node_count <= out_may_suspend.length && node_count <= cursors_scratch.length && node_count <= queue_scratch.length
             && node_count < offsets_scratch.length && edges.length <= rev_callers_scratch.length {
         false -> false,
@@ -551,7 +551,7 @@ public machine compute_may_suspend_slice(
         node_count: u64,
         degrees: @mutable [u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires node_count <= degrees.length && idx <= edges.length
         terminates by edges.length - idx {
         transition idx < edges.length {
@@ -582,7 +582,7 @@ public machine compute_may_suspend_slice(
         idx: u64,
         running: u64,
         edge_count: u64
-    ) -> bool
+    ) -> bool8
         requires node_count < offsets.length && node_count <= cursors.length && idx <= node_count && running <= edge_count
         terminates by node_count - idx {
         transition idx < node_count {
@@ -610,7 +610,7 @@ public machine compute_may_suspend_slice(
         cursors: @mutable [u64],
         rev_callers: @mutable [u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires node_count <= cursors.length && edges.length <= rev_callers.length && idx <= edges.length
         terminates by edges.length - idx {
         transition idx < edges.length {
@@ -636,8 +636,8 @@ public machine compute_may_suspend_slice(
     }
 
     machine seed_initial_queue(
-        initial_suspend: @[bool],
-        out_may_suspend: @mutable [bool],
+        initial_suspend: @[bool8],
+        out_may_suspend: @mutable [bool8],
         queue: @mutable [u64],
         node_count: u64,
         idx: u64,
@@ -649,7 +649,7 @@ public machine compute_may_suspend_slice(
         terminates by node_count - idx {
         transition idx < node_count {
             true -> {
-                let s: bool = initial_suspend[idx];
+                let s: bool8 = initial_suspend[idx];
                 out_may_suspend[idx] = s;
                 match s {
                     true -> {
@@ -668,7 +668,7 @@ public machine compute_may_suspend_slice(
         rev_callers: @[u64],
         cursor: u64,
         end: u64,
-        out_may_suspend: @mutable [bool],
+        out_may_suspend: @mutable [bool8],
         queue: @mutable [u64],
         q_tail: u64
     ) -> u64
@@ -697,7 +697,7 @@ public machine compute_may_suspend_slice(
         node_count: u64,
         offsets: @[u64],
         rev_callers: @[u64],
-        out_may_suspend: @mutable [bool],
+        out_may_suspend: @mutable [bool8],
         queue: @mutable [u64],
         q_head: u64,
         q_tail: u64
@@ -859,7 +859,7 @@ public machine insert_handler_measurement_slice(
                 true -> PLAN_ERR_CAPACITY,
                 _ -> {
                     let slot: u64 = handler_lower_bound_slice(@rows[..], 0u64, n, row.installation_machine, row.operation, row.placement_index);
-                    let dup: bool = match slot < n {
+                    let dup: bool8 = match slot < n {
                         true ->
                             handler_key_cmp(
                                 rows[slot].installation_machine,

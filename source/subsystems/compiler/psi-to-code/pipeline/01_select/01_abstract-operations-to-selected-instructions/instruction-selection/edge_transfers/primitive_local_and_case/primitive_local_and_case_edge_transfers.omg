@@ -5,7 +5,7 @@ public data ByteSeqCarrierKind [copy] {
 }
 
 public data LengthOffsetResult [copy] {
-    valid: bool;
+    valid: bool8;
     offset: u64;
 }
 
@@ -23,10 +23,10 @@ public data ResultShapeFamily [copy] {
 }
 
 public data CasePayloadPlan [copy] {
-    valid: bool;
+    valid: bool8;
     displacement: u64;
-    needs_address_offset: bool;
-    needs_sign_extension: bool;
+    needs_address_offset: bool8;
+    needs_sign_extension: bool8;
 }
 
 public data ScalarRefEdgeBaseKind [copy] {
@@ -41,8 +41,8 @@ public data ScalarRefEdgeSourceKind [copy] {
 
 public data ScalarRefEdgePlan [copy] {
     source_extent: u64;
-    uses_copy_i64: bool;
-    uses_address_offset: bool;
+    uses_copy_i64: bool8;
+    uses_address_offset: bool8;
     load_count: u64;
     materialize_count: u64;
     store_count: u64;
@@ -50,12 +50,12 @@ public data ScalarRefEdgePlan [copy] {
 
 public machine validate_primitive_local_result(
     candidate_count: u64,
-    has_scalar_result: bool,
-    is_unrestricted: bool,
-    has_qualifications_or_claims: bool,
-    declared_operation_result: bool,
-    shape_matches_primitive: bool
-) -> bool {
+    has_scalar_result: bool8,
+    is_unrestricted: bool8,
+    has_qualifications_or_claims: bool8,
+    declared_operation_result: bool8,
+    shape_matches_primitive: bool8
+) -> bool8 {
     candidate_count == 1u64 && !has_scalar_result && is_unrestricted && !has_qualifications_or_claims && declared_operation_result && shape_matches_primitive
 }
 
@@ -83,9 +83,9 @@ public machine expected_field_read_access(
 public machine primitive_scalar_read_types_compatible(
     storage_tag: u64,
     loaded_tag: u64,
-    storage_is_callable: bool,
-    loaded_is_callable: bool
-) -> bool {
+    storage_is_callable: bool8,
+    loaded_is_callable: bool8
+) -> bool8 {
     storage_tag == loaded_tag || (storage_is_callable && loaded_is_callable)
 }
 
@@ -93,12 +93,12 @@ public machine plan_case_payload_snapshot(
     field_offset: u64,
     byte_count: u64,
     byte_bound: u64,
-    admits_displacement: bool,
-    is_signed_int: bool,
+    admits_displacement: bool8,
+    is_signed_int: bool8,
     int_bits: u64
 ) -> CasePayloadPlan {
-    let width_ok: bool = byte_count == 1u64 || byte_count == 2u64 || byte_count == 4u64 || byte_count == 8u64;
-    let bounds_ok: bool = width_ok && field_offset <= byte_bound && byte_count <= byte_bound - field_offset && (field_offset % byte_count) == 0u64;
+    let width_ok: bool8 = byte_count == 1u64 || byte_count == 2u64 || byte_count == 4u64 || byte_count == 8u64;
+    let bounds_ok: bool8 = width_ok && field_offset <= byte_bound && byte_count <= byte_bound - field_offset && (field_offset % byte_count) == 0u64;
     match bounds_ok {
         false -> CasePayloadPlan {
                 valid: false,
@@ -111,8 +111,8 @@ public machine plan_case_payload_snapshot(
                 true -> field_offset,
                 false -> 0u64
             };
-            let needs_offset: bool = displacement != field_offset;
-            let needs_sext: bool = is_signed_int && (int_bits == 8u64 || int_bits == 16u64 || int_bits == 32u64);
+            let needs_offset: bool8 = displacement != field_offset;
+            let needs_sext: bool8 = is_signed_int && (int_bits == 8u64 || int_bits == 16u64 || int_bits == 32u64);
             CasePayloadPlan {
                 valid: true,
                 displacement: displacement,
@@ -127,8 +127,8 @@ public machine validate_wide_case_payload(
     field_offset: u64,
     byte_bound: u64,
     int_bits: u64,
-    is_address: bool
-) -> bool {
+    is_address: bool8
+) -> bool8 {
     int_bits == 128u64 && !is_address && (field_offset % 16u64) == 0u64 && field_offset <= byte_bound && 16u64 <= byte_bound - field_offset
 }
 
@@ -142,11 +142,11 @@ public machine plan_scalar_ref_edge_snapshot(
         ScalarRefEdgeSourceKind::Descriptor -> 16u64,
         ScalarRefEdgeSourceKind::Canonical -> canonical_codec_bytes
     };
-    let uses_copy_i64: bool = match base {
+    let uses_copy_i64: bool8 = match base {
         ScalarRefEdgeBaseKind::Register -> byte_offset == 0u64,
         ScalarRefEdgeBaseKind::LocalSlot -> false
     };
-    let uses_address_offset: bool = match base {
+    let uses_address_offset: bool8 = match base {
         ScalarRefEdgeBaseKind::Register -> byte_offset != 0u64,
         ScalarRefEdgeBaseKind::LocalSlot -> false
     };

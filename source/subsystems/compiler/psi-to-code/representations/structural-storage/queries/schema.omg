@@ -55,7 +55,7 @@ public data PoolRange [copy] {
 public data StructuralFieldDesc [copy] {
     id: u64;
     identity: u32;
-    erased: bool;
+    erased: bool8;
     kind: u8;
     // For FIELD_STRUCTURAL: target StructuralTypeId.
     // For FIELD_BYTE_BOUNDED_OWNED: capacity.
@@ -91,7 +91,7 @@ public data StructuralParamDesc [copy] {
     access: u8;
     multiplicity: u8;
     projected_qual_count: u32;
-    all_projected_are_element_membership: bool;
+    all_projected_are_element_membership: bool8;
 }
 
 public data PathSegment [copy] {
@@ -105,42 +105,42 @@ public data PathSegment [copy] {
 }
 
 public data OptIndex [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 public data OptTypeId [copy] {
-    found: bool;
+    found: bool8;
     type_id: u64;
 }
 
 public machine is_view_descriptor_shape(
     shape_kind: u8
-) -> bool {
+) -> bool8 {
     shape_kind == SHAPE_BYTE_BORROWED_VIEW || shape_kind == SHAPE_ELEMENT_VIEW
 }
 
 public machine is_reading_borrow(
     access: u8
-) -> bool {
+) -> bool8 {
     access == |stc|::ACCESS_SHARED_BORROW || access == |stc|::ACCESS_MUTABLE_BORROW
 }
 
 public machine is_valid_borrow_access(
     access: u8
-) -> bool {
+) -> bool8 {
     access == |stc|::ACCESS_SHARED_BORROW || access == |stc|::ACCESS_MUTABLE_BORROW || access == |stc|::ACCESS_WRITE_ONLY_BORROW
 }
 
 public machine is_valid_access(
     access: u8
-) -> bool {
+) -> bool8 {
     access == |stc|::ACCESS_OWNED || is_valid_borrow_access(access)
 }
 
 public machine is_valid_scalar_code(
     code: u8
-) -> bool {
+) -> bool8 {
     code >= SCALAR_U8 && code <= SCALAR_BOOL
 }
 
@@ -156,7 +156,7 @@ machine unique_decl_loop(
     decls: @[StructuralTypeDesc],
     target_id: u64,
     i: u64,
-    seen: bool,
+    seen: bool8,
     found_idx: u64
 ) -> OptIndex
     requires i <= decls.length
@@ -212,7 +212,7 @@ machine unique_owned_byte_loop(
     decls: @[StructuralTypeDesc],
     capacity: u64,
     i: u64,
-    seen: bool,
+    seen: bool8,
     found_id: u64
 ) -> OptTypeId
     requires i <= decls.length
@@ -245,7 +245,7 @@ machine unique_scalar_loop(
     decls: @[StructuralTypeDesc],
     scalar_code: u8,
     i: u64,
-    seen: bool,
+    seen: bool8,
     found_id: u64
 ) -> OptTypeId
     requires i <= decls.length
@@ -278,7 +278,7 @@ machine live_field_loop(
     fields: @[StructuralFieldDesc],
     identity: u32,
     i: u64,
-    seen: bool,
+    seen: bool8,
     found_idx: u64
 ) -> OptIndex
     requires i <= fields.length
@@ -311,7 +311,7 @@ machine find_case_loop(
     cases: @[StructuralCaseDesc],
     case_id: u64,
     i: u64,
-    seen: bool,
+    seen: bool8,
     found_idx: u64
 ) -> OptIndex
     requires i <= cases.length

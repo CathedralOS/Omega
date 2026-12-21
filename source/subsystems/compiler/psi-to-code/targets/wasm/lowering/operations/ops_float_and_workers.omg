@@ -71,21 +71,21 @@ public data FloatEmitRequest [copy] {
     arg0_local: u32;
     arg1_local: u32;
     arg2_local: u32;
-    has_scalar_result: bool;
+    has_scalar_result: bool8;
     result_local: u32;
-    has_sret: bool;
+    has_sret: bool8;
     sret_ptr_local: u32;
 }
 
 public data FloatEmitResult [copy] {
-    ok: bool;
+    ok: bool8;
     op_count: u64;
     next_local: u32;
     allocated_locals: u64;
 }
 
 data LocalAlloc [copy] {
-    ok: bool;
+    ok: bool8;
     next_local: u32;
     allocated: u64;
 }
@@ -101,7 +101,7 @@ public data WorkerDepEdge [copy] {
 }
 
 public data WorkerSortResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -306,7 +306,7 @@ machine emit_from_integer(
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
     ensures result.count <= out_ops.length {
-    let is_f32: bool = req.format == FLOAT_FMT_F32;
+    let is_f32: bool8 = req.format == FLOAT_FMT_F32;
     let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.arg0_local));
     let s2: |am|::EmitStreamResult = match req.carrier == CARRIER_I8 {
         true -> {
@@ -404,9 +404,9 @@ machine emit_trunc_core_op(
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
     ensures result.count <= out_ops.length {
-    let is_f32: bool = req.format == FLOAT_FMT_F32;
-    let is_i64: bool = req.carrier == CARRIER_I64 || req.carrier == CARRIER_U64;
-    let is_signed: bool = req.carrier == CARRIER_I8 || req.carrier == CARRIER_I16 || req.carrier == CARRIER_I32 || req.carrier == CARRIER_I64;
+    let is_f32: bool8 = req.format == FLOAT_FMT_F32;
+    let is_i64: bool8 = req.carrier == CARRIER_I64 || req.carrier == CARRIER_U64;
+    let is_signed: bool8 = req.carrier == CARRIER_I8 || req.carrier == CARRIER_I16 || req.carrier == CARRIER_I32 || req.carrier == CARRIER_I64;
     transition req.domain == DOMAIN_TRAPPING {
         true -> {
             let op_k: u8 = match is_i64 {
@@ -571,7 +571,7 @@ machine emit_truncate_to_integer(
         false -> {
             let s1: |am|::EmitStreamResult = push_op(out_ops, s, |am|::wasm_op_u32(|am|::OP_LOCAL_GET, req.arg0_local));
             let s2: |am|::EmitStreamResult = emit_trunc_core_op(out_ops, s1, req);
-            let is_subword: bool = req.carrier == CARRIER_I8 || req.carrier == CARRIER_I16 || req.carrier == CARRIER_U8 || req.carrier == CARRIER_U16;
+            let is_subword: bool8 = req.carrier == CARRIER_I8 || req.carrier == CARRIER_I16 || req.carrier == CARRIER_U8 || req.carrier == CARRIER_U16;
             transition !is_subword {
                 true -> {
                     let sf: |am|::EmitStreamResult = emit_store_or_drop_scalar(out_ops, s2, req);
@@ -900,7 +900,7 @@ public machine emit_nearest_ieee_float_op(
     transition req.format != FLOAT_FMT_F32 && req.format != FLOAT_FMT_F64 {
         true -> fail_res,
         false -> {
-            let is_bin: bool = req.operation == FLOAT_OP_ADD || req.operation == FLOAT_OP_SUBTRACT || req.operation == FLOAT_OP_MULTIPLY || req.operation == FLOAT_OP_DIVIDE;
+            let is_bin: bool8 = req.operation == FLOAT_OP_ADD || req.operation == FLOAT_OP_SUBTRACT || req.operation == FLOAT_OP_MULTIPLY || req.operation == FLOAT_OP_DIVIDE;
             transition is_bin {
                 true -> {
                     transition req.arg_count < 2u8 {
@@ -1073,7 +1073,7 @@ public machine emit_nearest_ieee_float_op(
                                                                     }
                                                                 },
                                                                 false -> {
-                                                                    let is_pred: bool = req.operation == FLOAT_OP_IS_NAN || req.operation == FLOAT_OP_IS_INFINITE
+                                                                    let is_pred: bool8 = req.operation == FLOAT_OP_IS_NAN || req.operation == FLOAT_OP_IS_INFINITE
                                                                         || req.operation == FLOAT_OP_IS_FINITE || req.operation == FLOAT_OP_IS_NORMAL
                                                                         || req.operation == FLOAT_OP_IS_SUBNORMAL;
                                                                     transition is_pred {
@@ -1122,7 +1122,7 @@ public machine emit_nearest_ieee_float_op(
 // ---------------------------------------------------------------------------
 
 data WorkerLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -1147,7 +1147,7 @@ machine find_worker_id(
 }
 
 data DedupRes [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -1244,7 +1244,7 @@ machine find_next_unvisited_child(
     transition child_idx < n {
         false -> WorkerLookup { found: false, index: 0u64 },
         true -> {
-            let is_cand: bool = child_idx != caller_idx && state [child_idx] == 0u8 && has_dep_edge(edges, edge_count, caller_id, uniq[child_idx], 0u64);
+            let is_cand: bool8 = child_idx != caller_idx && state [child_idx] == 0u8 && has_dep_edge(edges, edge_count, caller_id, uniq[child_idx], 0u64);
             transition is_cand {
                 true -> WorkerLookup { found: true, index: child_idx },
                 false -> find_next_unvisited_child(uniq, n, edges, edge_count, state, caller_id, caller_idx, child_idx + 1u64)
@@ -1258,7 +1258,7 @@ machine find_next_unvisited_child(
         c_id: u64,
         t_id: u64,
         e_idx: u64
-    ) -> bool
+    ) -> bool8
         requires ec <= es.length && e_idx <= ec
         terminates by ec - e_idx {
         transition e_idx < ec {

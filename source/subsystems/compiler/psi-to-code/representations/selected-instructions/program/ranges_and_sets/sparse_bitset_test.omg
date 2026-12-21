@@ -23,7 +23,7 @@ public machine with_sparse_bitset_bufs<const Test: SparseBitSetTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {

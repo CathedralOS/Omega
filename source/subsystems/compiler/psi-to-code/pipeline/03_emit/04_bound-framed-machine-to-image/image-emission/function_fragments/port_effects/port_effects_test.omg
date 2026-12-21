@@ -13,7 +13,7 @@ public machine run_port_effects_test<const Test: PortEffectsTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

@@ -24,7 +24,7 @@ public machine retain_and_frame_body_facts(
 
 public machine body_contracts_require_branch_checks(
     contracts: |bf|::BoundBodyContracts
-) -> bool {
+) -> bool8 {
     |bf|::needs_installed_branch_checks(contracts)
 }
 
@@ -48,6 +48,6 @@ public machine pam_find_operand_footprint(
 public machine pam_digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     |prog|::digest32_eq(a, b)
 }

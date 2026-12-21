@@ -105,7 +105,7 @@ machine bytes_eq_loop(
     a: @[u8],
     b: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length == b.length && idx <= a.length
     terminates by a.length - idx {
     transition idx < a.length {
@@ -121,7 +121,7 @@ machine bytes_eq_loop(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length != b.length {
         true -> false,
         false -> bytes_eq_loop(a, b, 0u64)
@@ -164,7 +164,7 @@ machine span_equals_bytes(
     start: u64,
     len: u64,
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     match start <= pool.length && len <= pool.length - start {
         false -> false,
         true -> bytes_eq(@pool[start..(start + len)], expected)
@@ -211,7 +211,7 @@ machine trim_trailing_slashes_loop(
 public machine package_root_basename_matches(
     package_root: @[u8],
     application_name: @[u8]
-) -> bool {
+) -> bool8 {
     let trimmed_end: u64 = trim_trailing_slashes_loop(package_root, package_root.length);
     match trimmed_end == 0u64 || trimmed_end > package_root.length {
         true -> false,
@@ -328,7 +328,7 @@ public machine validate_exact_macos_package_tree(
     observed_entries: @[PackageTreeEntry],
     path_pool: @[u8],
     exec_rel_scratch: @mutable [u8]
-) -> bool {
+) -> bool8 {
     match observed_entries.length != 4u64 {
         true -> false,
         false -> {
@@ -343,10 +343,10 @@ public machine validate_exact_macos_package_tree(
                     let e1: PackageTreeEntry = observed_entries[1u64];
                     let e2: PackageTreeEntry = observed_entries[2u64];
                     let e3: PackageTreeEntry = observed_entries[3u64];
-                    let ok0: bool = e0.kind == PKG_ENTRY_DIRECTORY && span_equals_bytes(path_pool, e0.path_start, e0.path_length, @p_contents[..]);
-                    let ok1: bool = e1.kind == PKG_ENTRY_REGULAR_FILE && span_equals_bytes(path_pool, e1.path_start, e1.path_length, @p_plist[..]);
-                    let ok2: bool = e2.kind == PKG_ENTRY_DIRECTORY && span_equals_bytes(path_pool, e2.path_start, e2.path_length, @p_macos[..]);
-                    let ok3: bool = e3.kind == PKG_ENTRY_REGULAR_FILE && span_equals_bytes(
+                    let ok0: bool8 = e0.kind == PKG_ENTRY_DIRECTORY && span_equals_bytes(path_pool, e0.path_start, e0.path_length, @p_contents[..]);
+                    let ok1: bool8 = e1.kind == PKG_ENTRY_REGULAR_FILE && span_equals_bytes(path_pool, e1.path_start, e1.path_length, @p_plist[..]);
+                    let ok2: bool8 = e2.kind == PKG_ENTRY_DIRECTORY && span_equals_bytes(path_pool, e2.path_start, e2.path_length, @p_macos[..]);
+                    let ok3: bool8 = e3.kind == PKG_ENTRY_REGULAR_FILE && span_equals_bytes(
                         path_pool,
                         e3.path_start,
                         e3.path_length,
@@ -427,7 +427,7 @@ public machine has_consistent_package_evidence(
     application_name: @[u8],
     application_identifier: @[u8],
     path_scratch: @mutable [u8]
-) -> bool {
+) -> bool8 {
     match !|pwd|::is_valid_application_name(application_name) {
         true -> false,
         false ->
@@ -466,7 +466,7 @@ public machine package_receipt_binds_executable(
     exec_container_digest: [u8; 32],
     exec_container_byte_count: u64,
     path_scratch: @mutable [u8]
-) -> bool {
+) -> bool8 {
     match !has_consistent_package_evidence(enc, receipt, package_root, application_name, application_identifier, path_scratch) {
         true -> false,
         false -> {
@@ -508,7 +508,7 @@ public machine validate_and_issue_macos_package_publication(
     application_identifier: @[u8],
     executable_bytes: @[u8],
     expected_container_digest: [u8; 32],
-    has_signed_code_directory_id: bool,
+    has_signed_code_directory_id: bool8,
     signed_code_directory_id: @[u8],
     staged_plist_replay: @[u8],
     staged_exec_replay: @[u8],
@@ -518,7 +518,7 @@ public machine validate_and_issue_macos_package_publication(
     installed_tree_pool: @[u8],
     installed_plist_replay: @[u8],
     installed_exec_replay: @[u8],
-    has_installed_code_directory_id: bool,
+    has_installed_code_directory_id: bool8,
     installed_code_directory_id: @[u8],
     plist_buf: @mutable [u8],
     path_scratch: @mutable [u8]
@@ -576,11 +576,11 @@ public machine validate_and_issue_macos_package_publication(
                                                                                             match !has_installed_code_directory_id {
                                                                                                 true -> pkg_receipt_err(PKG_PUB_ERR_INSTALLED_EXEC_NO_ID),
                                                                                                 false -> {
-                                                                                                    let plist_id_ok: bool = bytes_eq(
+                                                                                                    let plist_id_ok: bool8 = bytes_eq(
                                                                                                         @installed_plist_replay[pid.start_offset..(pid.start_offset + pid.byte_length)],
                                                                                                         application_identifier
                                                                                                     );
-                                                                                                    let sig_id_ok: bool = bytes_eq(
+                                                                                                    let sig_id_ok: bool8 = bytes_eq(
                                                                                                         installed_code_directory_id,
                                                                                                         application_identifier
                                                                                                     );

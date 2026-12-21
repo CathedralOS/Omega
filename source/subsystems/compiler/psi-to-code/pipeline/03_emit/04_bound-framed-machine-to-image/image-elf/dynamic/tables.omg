@@ -69,13 +69,13 @@ public data NameSpan [copy] {
 }
 
 public data ElfSysvHashHeader [copy] {
-    ok: bool;
+    ok: bool8;
     bucket_count: u32;
     chain_count: u32;
 }
 
 public data ElfGnuHashHeader [copy] {
-    ok: bool;
+    ok: bool8;
     bucket_count: u32;
     symbol_offset: u32;
     bloom_count: u32;
@@ -222,7 +222,7 @@ public machine build_sysv_hash_slices(
                 true -> {
                     zero_buckets(buckets, tails, 0u64, bcount);
                     zero_chains(chains, 0u64, ccount);
-                    let ok: bool = insert_all(buckets, chains, tails, pool, names, 0u64, bcount, ccount);
+                    let ok: bool8 = insert_all(buckets, chains, tails, pool, names, 0u64, bcount, ccount);
                     match ok {
                         true -> ElfSysvHashHeader {
                                 ok: true,
@@ -279,7 +279,7 @@ public machine build_sysv_hash_slices(
         i: u64,
         bcount: u64,
         ccount: u64
-    ) -> bool
+    ) -> bool8
         requires names.length <= 4294967294u64
             && bcount >= 1u64
             && bcount <= buckets.length
@@ -300,7 +300,7 @@ public machine build_sysv_hash_slices(
                         let bucket_idx: u64 = (h as u64) % bcount;
                         let sym_idx: u32 = (i + 1u64) as u32;
                         let tail: u32 = tails[bucket_idx];
-                        let ok: bool = match tail == 0u32 {
+                        let ok: bool8 = match tail == 0u32 {
                             true -> {
                                 buckets[bucket_idx] = sym_idx;
                                 tails[bucket_idx] = sym_idx;
@@ -334,7 +334,7 @@ public machine build_sysv_hash(
     out: @mutable ElfSysvHash,
     pool: @[u8],
     names: @[NameSpan]
-) -> bool {
+) -> bool8 {
     match names.length > MAX_HASH_SYMBOLS {
         true -> false,
         _ -> {
@@ -434,7 +434,7 @@ public machine build_gnu_hash_slices(
 }
 
 data GnuFillResult [copy] {
-    ok: bool;
+    ok: bool8;
     bloom0: u64;
 }
 
@@ -442,7 +442,7 @@ public machine build_gnu_hash(
     out: @mutable ElfGnuHash,
     pool: @[u8],
     names: @[NameSpan]
-) -> bool {
+) -> bool8 {
     match names.length > MAX_HASH_SYMBOLS {
         true -> false,
         _ -> {
@@ -712,7 +712,7 @@ public machine encode_verneed(
 
 public machine dynamic_table_byte_size(
     needed_count: u64,
-    has_verneed: bool
+    has_verneed: bool8
 ) -> |cb|::OptU64 {
     let fixed_rows: u64 = match has_verneed {
         true -> 18u64,
@@ -809,7 +809,7 @@ public machine aarch64_page_delta_covers_extent(
     source: u64,
     target_start: u64,
     target_size: u64
-) -> bool {
+) -> bool8 {
     match target_size == 0u64 {
         true -> false,
         _ -> {
@@ -830,7 +830,7 @@ public machine aarch64_page_delta_covers_extent(
     machine page_delta_ok(
         src_page: u64,
         dst_page: u64
-    ) -> bool {
+    ) -> bool8 {
         match dst_page >= src_page {
             true -> dst_page - src_page <= 1048575u64,
             _ -> src_page - dst_page <= 1048576u64
@@ -909,14 +909,14 @@ public machine validate_pt_load_headers(
 public machine require_disjoint_fragments_with_scratch(
     frags: @[FileFragment],
     sorted: @mutable [FileFragment]
-) -> bool {
+) -> bool8 {
     match already_sorted_disjoint(frags, 0u64, false, 0u64) {
         true -> true,
         _ ->
             match frags.length > sorted.length {
                 true -> false,
                 _ -> {
-                    let ok_ins: bool = insert_all(sorted, frags, 0u64);
+                    let ok_ins: bool8 = insert_all(sorted, frags, 0u64);
                     match !ok_ins {
                         true -> false,
                         _ -> check_adjacent(sorted, 0u64, frags.length)
@@ -928,9 +928,9 @@ public machine require_disjoint_fragments_with_scratch(
     machine already_sorted_disjoint(
         frags: @[FileFragment],
         i: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_end: u64
-    ) -> bool
+    ) -> bool8
         requires i <= frags.length
         terminates by frags.length - i {
         transition i < frags.length {
@@ -984,7 +984,7 @@ public machine require_disjoint_fragments_with_scratch(
         sorted: @mutable [FileFragment],
         frags: @[FileFragment],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires frags.length <= sorted.length && i <= frags.length
         terminates by frags.length - i {
         transition i < frags.length {
@@ -1008,7 +1008,7 @@ public machine require_disjoint_fragments_with_scratch(
         sorted: @[FileFragment],
         i: u64,
         n: u64
-    ) -> bool
+    ) -> bool8
         requires n <= sorted.length && i <= n
         terminates by n - i {
         transition n >= 2u64 && i < n - 1u64 {
@@ -1024,7 +1024,7 @@ public machine require_disjoint_fragments_with_scratch(
 
 public machine require_disjoint_fragments(
     frags: @[FileFragment]
-) -> bool {
+) -> bool8 {
     mutable sorted: [FileFragment; 32];
     require_disjoint_fragments_with_scratch(frags, @mutable sorted[..])
 }

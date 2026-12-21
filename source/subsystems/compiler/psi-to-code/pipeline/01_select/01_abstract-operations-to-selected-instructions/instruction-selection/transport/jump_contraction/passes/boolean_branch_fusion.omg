@@ -42,42 +42,42 @@ public data BooleanChainInst [copy] {
     source_register: u32;
     dest_register: u32;
     immediate_u64: u64;
-    is_nonzero_immediate: bool;
-    plain_operands: bool;
-    has_obligations: bool;
-    has_memory_access: bool;
+    is_nonzero_immediate: bool8;
+    plain_operands: bool8;
+    has_obligations: bool8;
+    has_memory_access: bool8;
 }
 
 public data JoinMatchResult [copy] {
-    matched: bool;
+    matched: bool8;
     parameter_register: u32;
 }
 
 public data ConstantPredMatchResult [copy] {
-    matched: bool;
+    matched: bool8;
     materialize_index: u64;
-    is_true: bool;
+    is_true: bool8;
 }
 
 public data BooleanBranchFusionPlan [copy] {
-    matched: bool;
+    matched: bool8;
     rewrite_kind: u8;
     fused_branch_kind: u8;
     bumped_immediate: u64;
     remove_from_index: u64;
     dead_copy_count: u64;
-    materialize_is_dead: bool;
+    materialize_is_dead: bool8;
 }
 
 data CopyWalkResult [copy] {
-    valid: bool;
+    valid: bool8;
     current_register: u32;
     stop_index: u64;
 }
 
 data DeadCopyCountResult [copy] {
     dead_copies: u64;
-    all_copies_dead: bool;
+    all_copies_dead: bool8;
     first_dead_copy_index: u64;
 }
 
@@ -85,7 +85,7 @@ data DeadCopyCountResult [copy] {
 // unique-fallthrough invariant when `fallthrough_is_true` (lines 985-1006).
 public machine invert_branch_for_fallthrough(
     branch_kind: u8,
-    fallthrough_is_true: bool
+    fallthrough_is_true: bool8
 ) -> u8 {
     match fallthrough_is_true {
         false -> branch_kind,
@@ -119,30 +119,30 @@ public machine invert_branch_for_fallthrough(
 
 // 1:1 port of boolean-join block eligibility in `thread_boolean_joins` (lines 219-320).
 public machine match_boolean_join_block(
-    is_entry_block: bool,
-    is_source_block: bool,
+    is_entry_block: bool8,
+    is_source_block: bool8,
     block_param_count: u32,
     pred_count: u32,
-    has_settlement: bool,
-    terminator_is_plain_bool_branch: bool,
+    has_settlement: bool8,
+    terminator_is_plain_bool_branch: bool8,
     block_param_register: u32,
     vreg_uses: @[u32],
     instructions: @[BooleanChainInst]
 ) -> JoinMatchResult {
-    let header_ok: bool = !is_entry_block && is_source_block && block_param_count == 1u32 && pred_count > 0u32 && !has_settlement && terminator_is_plain_bool_branch
+    let header_ok: bool8 = !is_entry_block && is_source_block && block_param_count == 1u32 && pred_count > 0u32 && !has_settlement && terminator_is_plain_bool_branch
         && instructions.length > 0u64;
     match header_ok {
         false -> JoinMatchResult { matched: false, parameter_register: 0u32 },
         true -> {
             let cmp_index: u64 = instructions.length - 1u64;
             let cmp: BooleanChainInst = instructions[cmp_index];
-            let cmp_ok: bool = cmp.kind == INST_COMPARE_I64_ZERO && cmp.plain_operands && !cmp.has_obligations && !cmp.has_memory_access;
+            let cmp_ok: bool8 = cmp.kind == INST_COMPARE_I64_ZERO && cmp.plain_operands && !cmp.has_obligations && !cmp.has_memory_access;
             match cmp_ok {
                 false -> JoinMatchResult { matched: false, parameter_register: 0u32 },
                 true -> {
                     let walk: CopyWalkResult = walk_copy_chain_to_zero(instructions, vreg_uses, cmp.source_register, cmp_index);
                     let param_slot: u64 = walk.current_register as u64;
-                    let param_ok: bool = walk.valid && walk.current_register == block_param_register && param_slot < vreg_uses.length && vreg_uses[param_slot] == 1u32;
+                    let param_ok: bool8 = walk.valid && walk.current_register == block_param_register && param_slot < vreg_uses.length && vreg_uses[param_slot] == 1u32;
                     JoinMatchResult { matched: param_ok, parameter_register: walk.current_register }
                 }
             }
@@ -163,7 +163,7 @@ public machine match_boolean_join_block(
                 let prev_index: u64 = scan_index - 1u64;
                 let prev: BooleanChainInst = instructions[prev_index];
                 let reg_slot: u64 = current_reg as u64;
-                let step_ok: bool = prev.kind == INST_COPY_I64 && prev.plain_operands && !prev.has_obligations && !prev.has_memory_access && prev.dest_register == current_reg
+                let step_ok: bool8 = prev.kind == INST_COPY_I64 && prev.plain_operands && !prev.has_obligations && !prev.has_memory_access && prev.dest_register == current_reg
                     && reg_slot < vreg_uses.length && vreg_uses[reg_slot] == 1u32;
                 match step_ok {
                     false -> CopyWalkResult {
@@ -181,7 +181,7 @@ public machine match_boolean_join_block(
 // 1:1 port of constant-argument predecessor matching in `thread_boolean_joins` (lines 414-498).
 public machine match_constant_join_predecessor(
     argument_register: u32,
-    has_max_settlement: bool,
+    has_max_settlement: bool8,
     max_settlement_index: u64,
     vreg_uses: @[u32],
     vreg_result_or_scratch_inst: @[u32],
@@ -192,13 +192,13 @@ public machine match_constant_join_predecessor(
         true -> ConstantPredMatchResult { matched: false, materialize_index: 0u64, is_true: false },
         false -> {
             let mat_index: u64 = walk.stop_index - 1u64;
-            let settlement_blocks: bool = has_max_settlement && max_settlement_index >= mat_index;
+            let settlement_blocks: bool8 = has_max_settlement && max_settlement_index >= mat_index;
             match settlement_blocks || mat_index >= instructions.length {
                 true -> ConstantPredMatchResult { matched: false, materialize_index: 0u64, is_true: false },
                 false -> {
                     let mat: BooleanChainInst = instructions[mat_index];
                     let reg_slot: u64 = walk.current_register as u64;
-                    let mat_ok: bool = mat.kind == INST_MATERIALIZE_I64 && mat.plain_operands && !mat.has_obligations && !mat.has_memory_access
+                    let mat_ok: bool8 = mat.kind == INST_MATERIALIZE_I64 && mat.plain_operands && !mat.has_obligations && !mat.has_memory_access
                         && mat.dest_register == walk.current_register && reg_slot < vreg_uses.length && vreg_uses[reg_slot] == 1u32 && reg_slot < vreg_result_or_scratch_inst.length
                         && vreg_result_or_scratch_inst[reg_slot] == mat.instruction_id;
                     ConstantPredMatchResult {
@@ -227,7 +227,7 @@ public machine match_constant_join_predecessor(
                 let prev_index: u64 = scan_index - 1u64;
                 let prev: BooleanChainInst = instructions[prev_index];
                 let reg_slot: u64 = current_reg as u64;
-                let step_ok: bool = prev.kind == INST_COPY_I64 && prev.plain_operands && !prev.has_obligations && !prev.has_memory_access && prev.dest_register == current_reg
+                let step_ok: bool8 = prev.kind == INST_COPY_I64 && prev.plain_operands && !prev.has_obligations && !prev.has_memory_access && prev.dest_register == current_reg
                     && reg_slot < vreg_uses.length && vreg_uses[reg_slot] == 1u32 && reg_slot < vreg_origin_inst.length && vreg_origin_inst[reg_slot] == prev.instruction_id;
                 match step_ok {
                     false -> CopyWalkResult {
@@ -244,9 +244,9 @@ public machine match_constant_join_predecessor(
 
 // 1:1 port of `fuse_materialized_boolean_branches` planning (lines 732-1010).
 public machine plan_materialized_boolean_branch_fusion(
-    both_semantic: bool,
-    fallthrough_is_true: bool,
-    has_max_settlement: bool,
+    both_semantic: bool8,
+    fallthrough_is_true: bool8,
+    has_max_settlement: bool8,
     max_settlement_index: u64,
     vreg_uses: @[u32],
     vreg_result_inst: @[u32],
@@ -266,7 +266,7 @@ public machine plan_materialized_boolean_branch_fusion(
         false -> {
             let cmp_zero_index: u64 = instructions.length - 1u64;
             let cmp_zero: BooleanChainInst = instructions[cmp_zero_index];
-            let cmp_ok: bool = cmp_zero.kind == INST_COMPARE_I64_ZERO && cmp_zero.plain_operands && !cmp_zero.has_obligations && !cmp_zero.has_memory_access;
+            let cmp_ok: bool8 = cmp_zero.kind == INST_COMPARE_I64_ZERO && cmp_zero.plain_operands && !cmp_zero.has_obligations && !cmp_zero.has_memory_access;
             match cmp_ok {
                 false -> empty_plan,
                 true -> {
@@ -275,14 +275,14 @@ public machine plan_materialized_boolean_branch_fusion(
                         true -> empty_plan,
                         false -> {
                             let mat_index: u64 = walk.stop_index - 1u64;
-                            let settlement_blocks: bool = has_max_settlement && max_settlement_index >= mat_index;
+                            let settlement_blocks: bool8 = has_max_settlement && max_settlement_index >= mat_index;
                             match settlement_blocks || mat_index >= instructions.length {
                                 true -> empty_plan,
                                 false -> {
                                     let mat: BooleanChainInst = instructions[mat_index];
-                                    let is_mat_bool: bool = mat.kind == INST_MAT_BOOL_EQUAL || mat.kind == INST_MAT_BOOL_U64_LT || mat.kind == INST_MAT_BOOL_I64_LT
+                                    let is_mat_bool: bool8 = mat.kind == INST_MAT_BOOL_EQUAL || mat.kind == INST_MAT_BOOL_U64_LT || mat.kind == INST_MAT_BOOL_I64_LT
                                         || mat.kind == INST_MAT_BOOL_U64_LE || mat.kind == INST_MAT_BOOL_I64_LE;
-                                    let mat_ok: bool = is_mat_bool && mat.plain_operands && !mat.has_memory_access && mat.dest_register == walk.current_register;
+                                    let mat_ok: bool8 = is_mat_bool && mat.plain_operands && !mat.has_memory_access && mat.dest_register == walk.current_register;
                                     match mat_ok {
                                         false -> empty_plan,
                                         true -> {
@@ -296,7 +296,7 @@ public machine plan_materialized_boolean_branch_fusion(
                                                 cmp_zero_index
                                             );
                                             let mat_reg_slot: u64 = walk.current_register as u64;
-                                            let mat_is_dead: bool = dead_info.all_copies_dead && !mat.has_obligations && mat_reg_slot < vreg_uses.length
+                                            let mat_is_dead: bool8 = dead_info.all_copies_dead && !mat.has_obligations && mat_reg_slot < vreg_uses.length
                                                 && vreg_uses[mat_reg_slot] == 1u32 && mat_reg_slot < vreg_result_inst.length && vreg_result_inst[mat_reg_slot] == mat.instruction_id;
                                             let remove_from: u64 = match mat_is_dead {
                                                 true -> mat_index,
@@ -331,7 +331,7 @@ public machine plan_materialized_boolean_branch_fusion(
             false -> {
                 let prev_index: u64 = scan_index - 1u64;
                 let prev: BooleanChainInst = instructions[prev_index];
-                let step_ok: bool = prev.kind == INST_COPY_I64 && prev.plain_operands && !prev.has_memory_access && prev.dest_register == current_reg;
+                let step_ok: bool8 = prev.kind == INST_COPY_I64 && prev.plain_operands && !prev.has_memory_access && prev.dest_register == current_reg;
                 match step_ok {
                     false -> CopyWalkResult {
                             valid: true,
@@ -366,7 +366,7 @@ public machine plan_materialized_boolean_branch_fusion(
                 let copy_index: u64 = cursor - 1u64;
                 let row: BooleanChainInst = instructions[copy_index];
                 let dst_slot: u64 = row.dest_register as u64;
-                let is_dead: bool = !row.has_obligations && dst_slot < vreg_uses.length && vreg_uses[dst_slot] == 1u32 && dst_slot < vreg_result_inst.length
+                let is_dead: bool8 = !row.has_obligations && dst_slot < vreg_uses.length && vreg_uses[dst_slot] == 1u32 && dst_slot < vreg_result_inst.length
                     && vreg_result_inst[dst_slot] == row.instruction_id;
                 match is_dead {
                     false -> DeadCopyCountResult {
@@ -390,10 +390,10 @@ public machine plan_materialized_boolean_branch_fusion(
         instructions: @[BooleanChainInst],
         mat_kind: u8,
         mat_index: u64,
-        mat_is_dead: bool,
+        mat_is_dead: bool8,
         dead_copies: u64,
         remove_from: u64,
-        fallthrough_is_true: bool
+        fallthrough_is_true: bool8
     ) -> BooleanBranchFusionPlan
         requires mat_index < instructions.length {
         let empty_plan: BooleanBranchFusionPlan = BooleanBranchFusionPlan {
@@ -444,9 +444,9 @@ public machine plan_materialized_boolean_branch_fusion(
                                 match !mat_is_dead || mat_index == 0u64 {
                                     true -> empty_plan,
                                     false -> {
-                                        let is_signed: bool = mat_kind == INST_MAT_BOOL_I64_LE;
+                                        let is_signed: bool8 = mat_kind == INST_MAT_BOOL_I64_LE;
                                         let cmp: BooleanChainInst = instructions[mat_index - 1u64];
-                                        let cmp_safe: bool = cmp.plain_operands && !cmp.has_obligations && !cmp.has_memory_access;
+                                        let cmp_safe: bool8 = cmp.plain_operands && !cmp.has_obligations && !cmp.has_memory_access;
                                         match cmp_safe && cmp.kind == INST_COMPARE_I64 {
                                             true -> {
                                                 let base_branch: u8 = match is_signed {

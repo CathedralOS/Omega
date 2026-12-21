@@ -16,8 +16,8 @@ public data UnitAdapterScratch {
 }
 
 public data PlaceDeclarationLookupResult [copy] {
-    found: bool;
-    duplicate_detected: bool;
+    found: bool8;
+    duplicate_detected: bool8;
     declaration: |flow_ops|::StructuralPlaceDeclarationRow;
 }
 
@@ -37,7 +37,7 @@ public data CohortFunctionSliceRow [copy] {
 machine check_cohort_machine_ids_strictly_ascending_loop(
     cohort_functions: @[|flow_ops|::FunctionSummaryInputRow],
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= cohort_functions.length
     terminates by cohort_functions.length - scan_index {
     transition scan_index < cohort_functions.length {
@@ -161,7 +161,7 @@ machine check_sorted_machine_ids_unique_loop(
     scratch: @UnitAdapterScratch,
     scan_index: u64,
     machine_count: u64
-) -> bool
+) -> bool8
     requires machine_count <= |flow_ops|::MAX_COHORT_FUNCTIONS
     requires scan_index <= machine_count
     terminates by machine_count - scan_index {
@@ -208,7 +208,7 @@ public machine validate_cohort_machine_ids(
 machine cohort_has_borrow_at_loop(
     cohort_nodes: @[|flow_ops|::UnitNodeInputRow],
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= cohort_nodes.length
     terminates by cohort_nodes.length - scan_index {
     transition scan_index < cohort_nodes.length {
@@ -223,7 +223,7 @@ machine cohort_has_borrow_at_loop(
 
 public machine cohort_tracks_native_address_effects(
     cohort_nodes: @[|flow_ops|::UnitNodeInputRow]
-) -> bool {
+) -> bool8 {
     cohort_has_borrow_at_loop(cohort_nodes, 0u64)
 }
 
@@ -236,7 +236,7 @@ machine are_place_declarations_non_decreasing_loop(
     offset: u64,
     declaration_count: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires offset <= declarations.length
     requires declaration_count <= declarations.length - offset
     requires scan_index <= declaration_count
@@ -367,7 +367,7 @@ public machine prepare_place_declarations_lookup(
     offset: u64,
     declaration_count: u64,
     scratch: @mutable UnitAdapterScratch
-) -> bool
+) -> bool8
     requires offset <= declarations.length
     requires declaration_count <= declarations.length - offset
     requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES {
@@ -403,7 +403,7 @@ machine read_declaration_entry(
     offset: u64,
     declaration_count: u64,
     scratch: @UnitAdapterScratch,
-    use_sorted_scratch: bool,
+    use_sorted_scratch: bool8,
     entry_index: u64
 ) -> |flow_ops|::StructuralPlaceDeclarationRow
     requires offset <= declarations.length
@@ -421,7 +421,7 @@ machine lookup_unique_place_declaration_binary_loop(
     offset: u64,
     declaration_count: u64,
     scratch: @UnitAdapterScratch,
-    use_sorted_scratch: bool,
+    use_sorted_scratch: bool8,
     target_place_id: u64,
     low_index: u64,
     remaining_span: u64
@@ -458,12 +458,12 @@ machine lookup_unique_place_declaration_binary_loop(
                     );
                     match middle_row.place_id == target_place_id {
                         true -> {
-                            let has_previous_duplicate: bool = match middle_index > 0u64 {
+                            let has_previous_duplicate: bool8 = match middle_index > 0u64 {
                                 true ->
                                     read_declaration_entry(declarations, offset, declaration_count, scratch, use_sorted_scratch, middle_index - 1u64).place_id == target_place_id,
                                 _ -> false
                             };
-                            let has_next_duplicate: bool = match middle_index + 1u64 < declaration_count {
+                            let has_next_duplicate: bool8 = match middle_index + 1u64 < declaration_count {
                                 true ->
                                     read_declaration_entry(declarations, offset, declaration_count, scratch, use_sorted_scratch, middle_index + 1u64).place_id == target_place_id,
                                 _ -> false
@@ -530,7 +530,7 @@ public machine lookup_unique_place_declaration(
     offset: u64,
     declaration_count: u64,
     scratch: @UnitAdapterScratch,
-    use_sorted_scratch: bool,
+    use_sorted_scratch: bool8,
     target_place_id: u64
 ) -> PlaceDeclarationLookupResult
     requires offset <= declarations.length
@@ -547,7 +547,7 @@ machine has_registered_place_linear_loop(
     output: @|flow_ops|::UnitGraphOutput,
     target_place_id: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
     requires scan_index <= output.place_count
     terminates by output.place_count - scan_index {
@@ -611,7 +611,7 @@ machine register_function_parameters_loop(
     declaration_offset: u64,
     declaration_count: u64,
     scratch: @UnitAdapterScratch,
-    use_sorted_scratch: bool,
+    use_sorted_scratch: bool8,
     function_parameters: @[|flow_ops|::StructuralParameterRow],
     parameter_offset: u64,
     parameter_count: u64,
@@ -686,7 +686,7 @@ machine register_single_block_parameters_loop(
     declaration_offset: u64,
     declaration_count: u64,
     scratch: @UnitAdapterScratch,
-    use_sorted_scratch: bool,
+    use_sorted_scratch: bool8,
     block_id: u64,
     block_parameters: @[|flow_ops|::StructuralParameterRow],
     parameter_offset: u64,
@@ -764,7 +764,7 @@ machine register_single_node_place(
     declaration_offset: u64,
     declaration_count: u64,
     scratch: @UnitAdapterScratch,
-    use_sorted_scratch: bool,
+    use_sorted_scratch: bool8,
     node: |flow_ops|::UnitNodeInputRow
 ) -> u8
     requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
@@ -772,8 +772,8 @@ machine register_single_node_place(
     requires declaration_count <= declarations.length - declaration_offset
     requires declaration_count <= |flow_ops|::MAX_UNIT_PLACES
     ensures output.place_count <= |flow_ops|::MAX_UNIT_PLACES {
-    let is_byte_literal: bool = node.operation_kind == |flow_ops|::OPERATION_ESTABLISH_BYTE_SEQUENCE_LITERAL;
-    let is_trivial_local: bool = node.operation_kind == |flow_ops|::OPERATION_ESTABLISH_TRIVIAL_AFFINE_LOCAL;
+    let is_byte_literal: bool8 = node.operation_kind == |flow_ops|::OPERATION_ESTABLISH_BYTE_SEQUENCE_LITERAL;
+    let is_trivial_local: bool8 = node.operation_kind == |flow_ops|::OPERATION_ESTABLISH_TRIVIAL_AFFINE_LOCAL;
     match is_byte_literal || is_trivial_local {
         true -> {
             let lookup: PlaceDeclarationLookupResult = lookup_unique_place_declaration(
@@ -791,7 +791,7 @@ machine register_single_node_place(
                         true -> |flow_ops|::PLACE_KIND_BYTE_SEQUENCE_LITERAL,
                         _ -> |flow_ops|::PLACE_KIND_TRIVIAL_AFFINE_LOCAL
                     };
-                    let exact_declaration_matches: bool = lookup.declaration.kind == expected_kind && lookup.declaration.structural_type_id == node.result_type_id
+                    let exact_declaration_matches: bool8 = lookup.declaration.kind == expected_kind && lookup.declaration.structural_type_id == node.result_type_id
                         && lookup.declaration.block_id == node.declared_place_block_id && lookup.declaration.position == node.declared_place_position
                         && lookup.declaration.producer_operation_id == node.declared_place_producer_id;
                     match !exact_declaration_matches {
@@ -847,7 +847,7 @@ machine register_single_block_node_places_loop(
     declaration_offset: u64,
     declaration_count: u64,
     scratch: @UnitAdapterScratch,
-    use_sorted_scratch: bool,
+    use_sorted_scratch: bool8,
     nodes: @[|flow_ops|::UnitNodeInputRow],
     node_offset: u64,
     node_count: u64,
@@ -893,7 +893,7 @@ machine register_blocks_places_loop(
     declaration_offset: u64,
     declaration_count: u64,
     scratch: @UnitAdapterScratch,
-    use_sorted_scratch: bool,
+    use_sorted_scratch: bool8,
     blocks: @[|flow_ops|::BlockSummaryInputRow],
     block_offset: u64,
     block_count: u64,
@@ -1036,7 +1036,7 @@ machine register_remaining_trivial_affine_locals_loop(
 machine are_registered_places_sorted_loop(
     output: @|flow_ops|::UnitGraphOutput,
     scan_index: u64
-) -> bool
+) -> bool8
     requires output.place_count <= |flow_ops|::MAX_UNIT_PLACES
     requires scan_index <= output.place_count
     terminates by output.place_count - scan_index {
@@ -1170,7 +1170,7 @@ public machine register_unit_structural_places(
             || block_count > blocks.length - block_offset {
         true -> |flow_ops|::ADAPT_STATUS_CAPACITY_EXCEEDED,
         _ -> {
-            let use_sorted_scratch: bool = prepare_place_declarations_lookup(declarations, declaration_offset, declaration_count, scratch);
+            let use_sorted_scratch: bool8 = prepare_place_declarations_lookup(declarations, declaration_offset, declaration_count, scratch);
             let pass1_status: u8 = register_function_parameters_loop(
                 output,
                 declarations,
@@ -1238,7 +1238,7 @@ public machine register_unit_structural_places(
 machine are_index_literals_sorted_loop(
     output: @|flow_ops|::UnitGraphOutput,
     scan_index: u64
-) -> bool
+) -> bool8
     requires output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
     requires scan_index <= output.index_literal_count
     terminates by output.index_literal_count - scan_index {
@@ -1352,7 +1352,7 @@ machine sort_index_literals_heapsort(
 machine check_sorted_index_literals_unique_loop(
     output: @|flow_ops|::UnitGraphOutput,
     scan_index: u64
-) -> bool
+) -> bool8
     requires output.index_literal_count <= |flow_ops|::MAX_INDEX_LITERALS
     requires scan_index <= output.index_literal_count
     terminates by output.index_literal_count - scan_index {
@@ -1622,7 +1622,7 @@ public machine adapt_function_unit(
     actual_scalar_arguments: @[|flow_ops|::ScalarArgumentInputRow],
     current_function: |flow_ops|::FunctionSummaryInputRow,
     slot_kind: u8,
-    track_native_address_effects: bool,
+    track_native_address_effects: bool8,
     place_declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
     function_structural_parameters: @[|flow_ops|::StructuralParameterRow],
     function_blocks: @[|flow_ops|::BlockSummaryInputRow],
@@ -1635,7 +1635,7 @@ public machine adapt_function_unit(
     case_successors: @[|flow_ops|::CaseSuccessorInputRow],
     cleanup_actions: @[|flow_ops|::CleanupActionInputRow]
 ) -> u8 {
-    let tracks_returns: bool = match current_function.has_structural_result {
+    let tracks_returns: bool8 = match current_function.has_structural_result {
         true -> {
             let return_type_lookup: |flow_ops|::TypeLookupResult = |flow_ops|::find_structural_type_index(types, current_function.return_structural_type_id);
             match return_type_lookup.found {
@@ -1719,7 +1719,7 @@ machine adapt_cohort_units_loop(
     formal_scalar_parameters: @[|flow_ops|::ScalarParameterTypeRow],
     actual_scalar_arguments: @[|flow_ops|::ScalarArgumentInputRow],
     slot_kind: u8,
-    track_native_address_effects: bool,
+    track_native_address_effects: bool8,
     all_place_declarations: @[|flow_ops|::StructuralPlaceDeclarationRow],
     all_function_parameters: @[|flow_ops|::StructuralParameterRow],
     all_blocks: @[|flow_ops|::BlockSummaryInputRow],
@@ -1841,7 +1841,7 @@ public machine adapt_cohort_units(
             match cohort_status != |flow_ops|::ADAPT_STATUS_OK {
                 true -> cohort_status,
                 _ -> {
-                    let track_native_address_effects: bool = cohort_tracks_native_address_effects(all_nodes);
+                    let track_native_address_effects: bool8 = cohort_tracks_native_address_effects(all_nodes);
                     adapt_cohort_units_loop(
                         outputs,
                         scratch,

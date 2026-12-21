@@ -30,7 +30,7 @@ use component_suppliers.omg as cs;
 use loop_fusion.omg as lf;
 
 public machine stage00_collapse_residency_edge(
-    observes_or_joins: bool,
+    observes_or_joins: bool8,
     facts: @[|al|::ReachingFact]
 ) -> |al|::ResidencyEdgeSummary {
     |al|::collapse_residency_edge(observes_or_joins, facts)
@@ -38,8 +38,8 @@ public machine stage00_collapse_residency_edge(
 
 public machine stage00_validate_calling_policy_custody(
     calling_policy_request_count: u64,
-    has_publication_metadata: bool,
-    calling_custody_valid: bool
+    has_publication_metadata: bool8,
+    calling_custody_valid: bool8
 ) -> u64 {
     |cps|::validate_calling_policy_custody(calling_policy_request_count, has_publication_metadata, calling_custody_valid)
 }
@@ -54,7 +54,7 @@ public machine stage00_check_return_terminator_kind(
 public machine stage00_access_admits_referent(
     required_access: u8,
     actual_access: u8
-) -> bool {
+) -> bool8 {
     |sl|::access_admits_referent(required_access, actual_access)
 }
 
@@ -68,13 +68,13 @@ public machine stage00_validate_repeated_field_bounds(
 public machine stage00_body_binding_lt(
     left: |fe|::BodyBindingPair,
     right: |fe|::BodyBindingPair
-) -> bool {
+) -> bool8 {
     |fe|::body_binding_lt(left, right)
 }
 
 public machine stage00_binding_target_supports_linux_syscall(
     target_profile: u8
-) -> bool {
+) -> bool8 {
     |nb|::is_known_target_profile(target_profile) && |nb|::target_supports_linux_syscall(target_profile)
 }
 
@@ -93,7 +93,7 @@ public machine stage00_admit_entry_schema(
 
 public machine stage00_provider_target_supports_linux_syscall(
     target_identifier: u64
-) -> bool {
+) -> bool8 {
     |pr|::target_supports_linux_syscall(target_identifier)
 }
 
@@ -107,10 +107,10 @@ public machine stage00_validate_program_entry_calling_plan_rules(
     method_requirements: @[u64],
     semantic_requirement: u64,
     physical_requirement: u64,
-    is_direct_physical: bool,
+    is_direct_physical: bool8,
     semantic_signature_identifier: u64,
     physical_signature_identifier: u64,
-    has_dispatch_only_formal: bool
+    has_dispatch_only_formal: bool8
 ) -> |sc|::EntryPlanValidationSummary {
     |sc|::validate_program_entry_calling_plan_rules(
         method_requirements,
@@ -131,8 +131,8 @@ public machine stage00_admit_executable_entry_boundary(
 
 public machine stage00_validate_composition_mode_and_component(
     composition_mode: u64,
-    has_component: bool,
-    component_matches_plan: bool
+    has_component: bool8,
+    component_matches_plan: bool8
 ) -> u64 {
     |ts|::validate_composition_mode_and_component(composition_mode, has_component, component_matches_plan)
 }
@@ -160,7 +160,7 @@ public machine stage00_find_sorted_supplier(
 
 public machine stage00_flat_map_is_strictly_sorted(
     rows: @[|lf|::FlatMapRow]
-) -> bool {
+) -> bool8 {
     |lf|::flat_map_is_strictly_sorted(rows)
 }
 
@@ -181,14 +181,14 @@ public machine stage00_plan_body2_ssa_forwarding_into(
 public machine stage00_scope_target_admitted(
     req: u8,
     arch: u8
-) -> bool {
+) -> bool8 {
     |al_root|::stage00_scope_target_admitted(req, arch)
 }
 
 public machine stage00_validate_selected_execution_realization(
-    has_target_profile: bool,
+    has_target_profile: bool8,
     target_profile_hash: u64,
-    has_realization_target: bool,
+    has_realization_target: bool8,
     realization_target_hash: u64
 ) -> u64 {
     |execution_planning|::validate_selected_execution_realization(has_target_profile, target_profile_hash, has_realization_target, realization_target_hash)

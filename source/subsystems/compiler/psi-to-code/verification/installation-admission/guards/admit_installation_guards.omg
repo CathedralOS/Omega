@@ -45,31 +45,31 @@ public data InstalledStackRequirement [copy] {
     bridge_bytes: u64;
     call_stack_bias: u64;
     alignment: u32;
-    has_fault_exclusion: bool;
-    has_arrival: bool;
+    has_fault_exclusion: bool8;
+    has_arrival: bool8;
     arrival_root_reserve: u64;
     arrival_domain_bytes: u64;
 }
 
 public data InstalledEntryExecution [copy] {
-    present: bool;
+    present: bool8;
     psi: u64;
     target: u32;
     machine_id: u32;
-    is_current_in_cohort: bool;
-    permits_vector_registers: bool;
+    is_current_in_cohort: bool8;
+    permits_vector_registers: bool8;
 }
 
 public data PlannedGuardsOutcome [copy] {
     status: u32;
     program: BoundInstalledEntry;
-    permits_opportunistic_vectors: bool;
+    permits_opportunistic_vectors: bool8;
     requirements_len: u64;
 }
 
 public machine is_power_of_two_u32(
     v: u32
-) -> bool {
+) -> bool8 {
     transition (v == 0u32) {
         true -> false,
         false -> {
@@ -80,7 +80,7 @@ public machine is_power_of_two_u32(
 
 public machine own_stack_bytes_ok(
     req: InstalledStackRequirement
-) -> bool {
+) -> bool8 {
     let max_u64: u64 = 18446744073709551615u64;
     transition (req.body_bytes > max_u64 - req.bridge_bytes) {
         true -> false,
@@ -101,21 +101,21 @@ public machine own_stack_bytes(
 public machine op_key_lt(
     a: OperationKey,
     b: OperationKey
-) -> bool {
+) -> bool8 {
     a.machine_id < b.machine_id || (a.machine_id == b.machine_id && a.operation_id < b.operation_id)
 }
 
 public machine op_key_eq(
     a: OperationKey,
     b: OperationKey
-) -> bool {
+) -> bool8 {
     a.machine_id == b.machine_id && a.operation_id == b.operation_id
 }
 
 public machine placement_key_lt(
     a: PlacementKey,
     b: PlacementKey
-) -> bool {
+) -> bool8 {
     a.machine_id < b.machine_id || (a.machine_id == b.machine_id && a.operation_id < b.operation_id) || (a.machine_id == b.machine_id && a.operation_id == b.operation_id
         && a.placement_index < b.placement_index)
 }
@@ -123,7 +123,7 @@ public machine placement_key_lt(
 public machine placement_key_eq(
     a: PlacementKey,
     b: PlacementKey
-) -> bool {
+) -> bool8 {
     a.machine_id == b.machine_id && a.operation_id == b.operation_id && a.placement_index == b.placement_index
 }
 
@@ -319,7 +319,7 @@ machine has_dup_entries_iter(
     buf: @[PlacementKey],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= buf.length && idx >= 1u64 && idx <= len
     terminates by len - idx {
     transition (idx >= len) {
@@ -337,7 +337,7 @@ machine has_dup_reqs_iter(
     buf: @[InstalledStackRequirement],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= buf.length && idx >= 1u64 && idx <= len
     terminates by len - idx {
     transition (idx >= len) {
@@ -356,7 +356,7 @@ machine contains_entry_bsearch(
     target: PlacementKey,
     lo: u64,
     hi: u64
-) -> bool
+) -> bool8
     requires lo <= hi && hi <= entries.length
     terminates by hi - lo {
     transition (lo < hi) {
@@ -396,11 +396,11 @@ machine check_each_req_iter(
         true -> GUARD_OK,
         false -> {
             let r: InstalledStackRequirement = reqs[idx];
-            let geom_ok: bool = r.psi == program.psi && r.target == program.target && own_stack_bytes_ok(r) && is_power_of_two_u32(r.alignment);
+            let geom_ok: bool8 = r.psi == program.psi && r.target == program.target && own_stack_bytes_ok(r) && is_power_of_two_u32(r.alignment);
             transition (!geom_ok) {
                 true -> GUARD_ERR_UNMATCHED_OR_INVALID_REQ,
                 false -> {
-                    let found: bool = contains_entry_bsearch(entries, req_placement_key(r), 0u64, entries_len);
+                    let found: bool8 = contains_entry_bsearch(entries, req_placement_key(r), 0u64, entries_len);
                     transition (!found) {
                         true -> GUARD_ERR_UNMATCHED_OR_INVALID_REQ,
                         false -> check_each_req_iter(program, entries, entries_len, reqs, reqs_len, idx + 1u64)
@@ -430,7 +430,7 @@ machine maybe_sort_reqs(
 machine has_dup_entries(
     buf: @[PlacementKey],
     len: u64
-) -> bool
+) -> bool8
     requires len <= buf.length {
     transition (len <= 1u64) {
         true -> false,
@@ -441,7 +441,7 @@ machine has_dup_entries(
 machine has_dup_reqs(
     buf: @[InstalledStackRequirement],
     len: u64
-) -> bool
+) -> bool8
     requires len <= buf.length {
     transition (len <= 1u64) {
         true -> false,
@@ -459,11 +459,11 @@ public machine validate_stack_requirements(
     requires entries_len <= entries.length && requirements_len <= requirements.length {
     maybe_sort_entries(entries, entries_len);
     maybe_sort_reqs(requirements, requirements_len);
-    let dup_e: bool = has_dup_entries(entries, entries_len);
+    let dup_e: bool8 = has_dup_entries(entries, entries_len);
     transition (dup_e) {
         true -> GUARD_ERR_DUPLICATE_ENTRY_OR_REQ,
         false -> {
-            let dup_r: bool = has_dup_reqs(requirements, requirements_len);
+            let dup_r: bool8 = has_dup_reqs(requirements, requirements_len);
             transition (dup_r) {
                 true -> GUARD_ERR_DUPLICATE_ENTRY_OR_REQ,
                 false -> check_each_req_iter(program, entries, entries_len, requirements, requirements_len, 0u64)
@@ -475,7 +475,7 @@ public machine validate_stack_requirements(
 machine active_ops_canonical_iter(
     ops: @[OperationKey],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= ops.length
     terminates by ops.length - idx {
     transition (idx >= ops.length) {
@@ -491,7 +491,7 @@ machine active_ops_canonical_iter(
 
 machine active_ops_canonical(
     ops: @[OperationKey]
-) -> bool {
+) -> bool8 {
     transition (ops.length <= 1u64) {
         true -> true,
         false -> active_ops_canonical_iter(ops, 1u64)
@@ -503,7 +503,7 @@ machine contains_op_bsearch(
     target: OperationKey,
     low_index: u64,
     remaining_span: u64
-) -> bool
+) -> bool8
     requires low_index <= ops.length && remaining_span <= ops.length - low_index
     terminates by remaining_span {
     transition remaining_span > 0u64 {
@@ -544,7 +544,7 @@ machine check_surviving_placements_iter(
     reqs_len: u64,
     e_idx: u64,
     r_idx: u64
-) -> bool
+) -> bool8
     requires entries_len <= entries.length && reqs_len <= reqs.length && e_idx <= entries_len && r_idx <= reqs_len
     terminates by entries_len - e_idx {
     transition (e_idx >= entries_len) {
@@ -554,14 +554,14 @@ machine check_surviving_placements_iter(
         false -> {
             let e: PlacementKey = entries[e_idx];
             let op: OperationKey = OperationKey { machine_id: e.machine_id, operation_id: e.operation_id };
-            let is_active: bool = contains_op_bsearch(active_ops, op, 0u64, active_ops.length);
+            let is_active: bool8 = contains_op_bsearch(active_ops, op, 0u64, active_ops.length);
             transition (!is_active) {
                 true -> check_surviving_placements_iter(entries, entries_len, active_ops, reqs, reqs_len, e_idx + 1u64, r_idx),
                 false -> {
                     transition (r_idx >= reqs_len) {
                         true -> false,
                         false -> {
-                            let same: bool = placement_key_eq(e, req_placement_key(reqs[r_idx]));
+                            let same: bool8 = placement_key_eq(e, req_placement_key(reqs[r_idx]));
                             transition (!same) {
                                 true -> false,
                                 false -> check_surviving_placements_iter(entries, entries_len, active_ops, reqs, reqs_len, e_idx + 1u64, r_idx + 1u64)
@@ -594,7 +594,7 @@ public machine admit_planned_guards(
                 requirements_len: 0u64
             },
         false -> {
-            let exec_bad: bool = entry_execution.present && (entry_execution.psi != program.psi || entry_execution.target != program.target || entry_execution.machine_id != program.machine_id);
+            let exec_bad: bool8 = entry_execution.present && (entry_execution.psi != program.psi || entry_execution.target != program.target || entry_execution.machine_id != program.machine_id);
             transition (exec_bad) {
                 true ->
                     PlannedGuardsOutcome {
@@ -622,7 +622,7 @@ public machine admit_planned_guards(
                                         requirements_len: 0u64
                                     },
                                 false -> {
-                                    let canon: bool = active_ops_canonical(active_operations);
+                                    let canon: bool8 = active_ops_canonical(active_operations);
                                     transition (!canon) {
                                         true ->
                                             PlannedGuardsOutcome {
@@ -632,7 +632,7 @@ public machine admit_planned_guards(
                                                 requirements_len: 0u64
                                             },
                                         false -> {
-                                            let eq_surviving: bool = check_surviving_placements_iter(
+                                            let eq_surviving: bool8 = check_surviving_placements_iter(
                                                 entries,
                                                 entries_len,
                                                 active_operations,

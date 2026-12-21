@@ -6,9 +6,9 @@ public data TestBufs {
     nodes: [|cap|::ENode; 24];
     class_head: [u64; 16];
     node_next: [u64; 24];
-    const_has: [bool; 16];
+    const_has: [bool8; 16];
     const_val: [u64; 16];
-    is_vec_zero: [bool; 16];
+    is_vec_zero: [bool8; 16];
     ranges: [|cap|::ValueRange; 16];
     equivs: [|cap|::PendingEquiv; 24];
     unions: [|cap|::PendingUnion; 16];
@@ -30,7 +30,7 @@ public machine with_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -58,7 +58,7 @@ machine reset_u64(
 }
 
 machine reset_bool(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     elem_index: u64
 ) -> u64
     requires elem_index <= buf.length
@@ -1358,7 +1358,7 @@ machine check_extension_bypass(
         |rw|::EmitCounts { equiv_len: 0, union_len: 0 }
     );
     require_true(result.union_len == 0);
-    let valid: bool = match bufs.nodes[4].kind == |cap|::ENODE_AND_MASK {
+    let valid: bool8 = match bufs.nodes[4].kind == |cap|::ENODE_AND_MASK {
         true -> inner_width >= 1 && inner_width <= 64,
         false -> inner_width == 8 || inner_width == 16 || inner_width == 32
     };
@@ -1433,7 +1433,7 @@ public machine test_aegraph_rewrites_entrypoints_wiring(
     crashes? Trap {
     _ = reset_all(bufs);
     let fl: |cap|::KnownFlagOutcome = |entry|::known_flags_some(5u64, 5u64);
-    let ok_cmp: bool = |entry|::known_flags_eval(fl, |cap|::COND_EQ) && |entry|::is_power_of_two_u64(8u64);
+    let ok_cmp: bool8 = |entry|::known_flags_eval(fl, |cap|::COND_EQ) && |entry|::is_power_of_two_u64(8u64);
     let c0: |rw|::EmitCounts = |rw|::EmitCounts { equiv_len: 0u64, union_len: 0u64 };
     let c1: |rw|::EmitCounts = |entry|::push_union(@mutable bufs.unions[..], c0, 1u64, 2u64);
     match ok_cmp && (c1.union_len == 1u64) {

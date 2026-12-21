@@ -22,6 +22,6 @@ public data PhysicalOperandFootprint [copy] {
     storage_units: |rv|::RegisterUnitList6;
     read_units: |rv|::RegisterUnitList6;
     write_units: |rv|::RegisterUnitList6;
-    has_write_semantics: bool;
+    has_write_semantics: bool8;
     write_semantics: u8;
 }

@@ -26,8 +26,8 @@ public const LIVE_ALL_MASK: u32 = 131071u32;
 public const LIVE_GPRS_MASK: u32 = 65535u32;
 
 public data Aarch64SingleMemOp [copy] {
-    matched: bool;
-    is_load: bool;
+    matched: bool8;
+    is_load: bool8;
     reg_class: u8;
     target_register: u32;
     base_register: u32;
@@ -35,13 +35,13 @@ public data Aarch64SingleMemOp [copy] {
 }
 
 public data DecodedX86Insn [copy] {
-    is_barrier: bool;
+    is_barrier: bool8;
     reads_gpr: u16;
     writes_gpr: u16;
-    reads_flags: bool;
-    writes_flags: bool;
+    reads_flags: bool8;
+    writes_flags: bool8;
     mem_access: u8;
-    mem_base_known: bool;
+    mem_base_known: bool8;
     mem_base_register: u8;
     mem_displacement: i64;
     mem_size: u8;
@@ -49,12 +49,12 @@ public data DecodedX86Insn [copy] {
 }
 
 public data ModrmResult [copy] {
-    valid: bool;
+    valid: bool8;
     reg_code: u8;
-    is_reg_operand: bool;
+    is_reg_operand: bool8;
     rm_reg_code: u8;
     mem_reads_gpr: u16;
-    mem_base_known: bool;
+    mem_base_known: bool8;
     mem_base_register: u8;
     mem_displacement: i64;
     end_index: u64;
@@ -237,8 +237,8 @@ machine barrier_x86_insn(
 machine pure_x86_insn(
     reads_gpr: u16,
     writes_gpr: u16,
-    reads_flags: bool,
-    writes_flags: bool,
+    reads_flags: bool8,
+    writes_flags: bool8,
     latency: u16
 ) -> DecodedX86Insn
     reaches none {
@@ -390,7 +390,7 @@ public machine decode_x86_modrm(
         mode_val: u8,
         reg_val: u8,
         reads_val: u16,
-        base_known: bool,
+        base_known: bool8,
         base_val: u8
     ) -> ModrmResult
         requires disp_index <= src.length
@@ -451,7 +451,7 @@ machine load_x86_insn(
     m: ModrmResult,
     reads_gpr: u16,
     writes_gpr: u16,
-    writes_flags: bool,
+    writes_flags: bool8,
     mem_size: u8
 ) -> DecodedX86Insn
     reaches none {
@@ -473,8 +473,8 @@ machine load_x86_insn(
 machine decode_x86_64_two_byte_0f(
     bytes: @[u8],
     payload_index: u64,
-    has_66: bool,
-    has_rex: bool,
+    has_66: bool8,
+    has_rex: bool8,
     op_size: u8,
     rex_r: u8,
     rex_x: u8,
@@ -562,9 +562,9 @@ machine decode_x86_64_extended_one_byte(
     bytes: @[u8],
     op: u8,
     payload_index: u64,
-    has_66: bool,
-    has_rex: bool,
-    rex_w: bool,
+    has_66: bool8,
+    has_rex: bool8,
+    rex_w: bool8,
     rex_r: u8,
     rex_x: u8,
     rex_b: u8
@@ -672,7 +672,7 @@ public machine decode_x86_64_insn(
     match bytes.length == 0u64 {
         true -> barrier_x86_insn(),
         false -> {
-            let has_66: bool = bytes[0u64] == 0x66u8;
+            let has_66: bool8 = bytes[0u64] == 0x66u8;
             let after_66: u64 = match has_66 {
                 true -> 1u64,
                 false -> 0u64
@@ -681,7 +681,7 @@ public machine decode_x86_64_insn(
                 true -> barrier_x86_insn(),
                 false -> {
                     let maybe_rex: u8 = bytes[after_66];
-                    let has_rex: bool = (maybe_rex & 0xf0u8) == 0x40u8;
+                    let has_rex: bool8 = (maybe_rex & 0xf0u8) == 0x40u8;
                     let rex: u8 = match has_rex {
                         true -> maybe_rex,
                         false -> 0u8
@@ -698,7 +698,7 @@ public machine decode_x86_64_insn(
                             let rex_r: u8 = ((rex >> 2u8) & 1u8) << 3u8;
                             let rex_x: u8 = ((rex >> 1u8) & 1u8) << 3u8;
                             let rex_b: u8 = (rex & 1u8) << 3u8;
-                            let rex_w: bool = (rex & 0x08u8) != 0u8;
+                            let rex_w: bool8 = (rex & 0x08u8) != 0u8;
                             match has_66 && !rex_w {
                                 true -> barrier_x86_insn(),
                                 false -> {
@@ -809,11 +809,11 @@ public machine decode_x86_64_insn(
                                                                             match m.valid && m.end_index == bytes.length {
                                                                                 false -> barrier_x86_insn(),
                                                                                 true -> {
-                                                                                    let is_cmp_or_test: bool = op == 0x39u8 || op == 0x3bu8 || op == 0x85u8;
-                                                                                    let dst_is_reg: bool = (op & 2u8) != 0u8;
+                                                                                    let is_cmp_or_test: bool8 = op == 0x39u8 || op == 0x3bu8 || op == 0x85u8;
+                                                                                    let dst_is_reg: bool8 = (op & 2u8) != 0u8;
                                                                                     match m.is_reg_operand {
                                                                                         true -> {
-                                                                                            let is_zero_idiom: bool = (op == 0x31u8 || op == 0x33u8)
+                                                                                            let is_zero_idiom: bool8 = (op == 0x31u8 || op == 0x33u8)
                                                                                                 && m.reg_code == m.rm_reg_code;
                                                                                             let reads: u16 = match is_zero_idiom {
                                                                                                 true -> 0u16,
@@ -862,20 +862,20 @@ public machine decode_x86_64_insn(
                                                                                         rex_x,
                                                                                         rex_b
                                                                                     );
-                                                                                    let shift_ok: bool = op != 0xc1u8 || m.reg_code == 4u8 || m.reg_code == 5u8
+                                                                                    let shift_ok: bool8 = op != 0xc1u8 || m.reg_code == 4u8 || m.reg_code == 5u8
                                                                                         || m.reg_code == 7u8;
                                                                                     match m.valid && m.is_reg_operand && m.end_index <= bytes.length
                                                                                             && bytes.length - m.end_index == imm_len && shift_ok {
                                                                                         false -> barrier_x86_insn(),
                                                                                         true -> {
-                                                                                            let is_cmp: bool = op != 0xc1u8 && m.reg_code == 7u8;
-                                                                                            let reads_carry: bool = op != 0xc1u8 && (m.reg_code == 2u8
+                                                                                            let is_cmp: bool8 = op != 0xc1u8 && m.reg_code == 7u8;
+                                                                                            let reads_carry: bool8 = op != 0xc1u8 && (m.reg_code == 2u8
                                                                                                 || m.reg_code == 3u8);
                                                                                             let writes: u16 = match is_cmp {
                                                                                                 true -> 0u16,
                                                                                                 false -> gpr_bit_u16(m.rm_reg_code)
                                                                                             };
-                                                                                            let writes_flags: bool = match op == 0xc1u8 && m.end_index < bytes.length {
+                                                                                            let writes_flags: bool8 = match op == 0xc1u8 && m.end_index < bytes.length {
                                                                                                 true -> {
                                                                                                     let count_mask: u8 = match rex_w {
                                                                                                         true -> 63u8,
@@ -973,14 +973,14 @@ public machine decode_x86_64_liveness(
 
 // 1:1 mirror of `post_alloc_opt.rs::has_instruction_boundary` (#23059).
 public machine has_instruction_boundary(
-    has_label: bool,
-    has_relocation: bool,
-    has_foreign_call_fixup: bool,
-    has_image_address_fixup: bool,
-    has_control_provenance: bool,
-    is_external_effect_barrier: bool,
-    matches_foreign_site: bool
-) -> bool
+    has_label: bool8,
+    has_relocation: bool8,
+    has_foreign_call_fixup: bool8,
+    has_image_address_fixup: bool8,
+    has_control_provenance: bool8,
+    is_external_effect_barrier: bool8,
+    matches_foreign_site: bool8
+) -> bool8
     reaches none {
     has_label || has_relocation || has_foreign_call_fixup || has_image_address_fixup || has_control_provenance || is_external_effect_barrier || matches_foreign_site
 }
@@ -988,8 +988,8 @@ public machine has_instruction_boundary(
 // 1:1 mirror of `post_alloc_opt.rs::x86_64_row_liveness_transfer` (#23059).
 public machine x86_64_row_liveness_transfer(
     insn: DecodedX86Insn,
-    is_partial_gpr_write: bool,
-    is_external_effect_barrier: bool
+    is_partial_gpr_write: bool8,
+    is_external_effect_barrier: bool8
 ) -> AffineLivenessTransfer
     reaches none {
     match is_external_effect_barrier || insn.is_barrier {
@@ -1019,7 +1019,7 @@ public machine x86_64_row_liveness_transfer(
 // Compatibility wrapper when caller already classified row boundaries.
 public machine x86_64_decoded_liveness_transfer(
     insn: DecodedX86Insn,
-    is_partial_gpr_write: bool
+    is_partial_gpr_write: bool8
 ) -> AffineLivenessTransfer
     reaches none {
     x86_64_row_liveness_transfer(insn, is_partial_gpr_write, false)
@@ -1103,8 +1103,8 @@ public machine compute_x86_64_live_out_fixpoint(
         in_masks: @mutable [u32],
         out_masks: @mutable [u32],
         remaining: u64,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires remaining <= rows.length
         requires in_masks.length >= rows.length
         requires out_masks.length >= rows.length
@@ -1121,7 +1121,7 @@ public machine compute_x86_64_live_out_fixpoint(
                 };
                 out_masks[block_index] = out_mask;
                 let next_in: u32 = (out_mask & row.pass_mask) | row.gen_mask;
-                let did_change: bool = next_in != in_masks[block_index];
+                let did_change: bool8 = next_in != in_masks[block_index];
                 in_masks[block_index] = next_in;
                 sweep_reverse(rows, targets, in_masks, out_masks, remaining - 1u64, changed || did_change)
             }
@@ -1162,7 +1162,7 @@ machine find_sorted_id_span(
     target_id: u64,
     low_index: u64,
     span_length: u64
-) -> bool
+) -> bool8
     requires id_count <= sorted_ids.length && low_index <= id_count && span_length <= id_count - low_index
     reaches none
     terminates by span_length {
@@ -1204,7 +1204,7 @@ machine any_id_in_sorted_loop(
     sorted_ids: @[u64],
     sorted_id_count: u64,
     cursor_index: u64
-) -> bool
+) -> bool8
     requires row_id_count <= row_ids.length && sorted_id_count <= sorted_ids.length && cursor_index <= row_id_count
     reaches none
     terminates by row_id_count - cursor_index {
@@ -1229,13 +1229,13 @@ public machine row_matches_sorted_foreign_sites(
     foreign_operation_count: u64,
     foreign_edges: @[u64],
     foreign_edge_count: u64
-) -> bool
+) -> bool8
     requires row_operation_count <= row_operations.length
         && row_edge_count <= row_edges.length
         && foreign_operation_count <= foreign_operations.length
         && foreign_edge_count <= foreign_edges.length
     reaches none {
-    let op_hit: bool = match foreign_operation_count > 0u64 && row_operation_count > 0u64 {
+    let op_hit: bool8 = match foreign_operation_count > 0u64 && row_operation_count > 0u64 {
         true -> any_id_in_sorted_loop(row_operations, row_operation_count, foreign_operations, foreign_operation_count, 0u64),
         false -> false
     };
@@ -1263,7 +1263,7 @@ public machine solve_block_liveness_worklist(
     pred_offsets: @mutable [u64],
     pred_targets: @mutable [u64],
     worklist: @mutable [u64],
-    in_worklist: @mutable [bool]
+    in_worklist: @mutable [bool8]
 ) -> u64
     requires rows.length <= MAX_LIVENESS_BLOCKS
     requires live_in_out.length >= rows.length
@@ -1290,7 +1290,7 @@ public machine solve_block_liveness_worklist(
         out_masks: @mutable [u32],
         p_counts: @mutable [u64],
         wl: @mutable [u64],
-        in_wl: @mutable [bool],
+        in_wl: @mutable [bool8],
         blk: u64
     )
         requires n <= in_masks.length && n <= out_masks.length && n <= p_counts.length && n <= wl.length && n <= in_wl.length
@@ -1513,7 +1513,7 @@ public machine solve_block_liveness_worklist(
         cursor: u64,
         end_pos: u64,
         wl: @mutable [u64],
-        in_wl: @mutable [bool],
+        in_wl: @mutable [bool8],
         stack_len: u64
     ) -> u64
         requires cursor <= end_pos && end_pos <= p_targets.length && stack_len <= wl.length
@@ -1543,7 +1543,7 @@ public machine solve_block_liveness_worklist(
         in_masks: @mutable [u32],
         out_masks: @mutable [u32],
         wl: @mutable [u64],
-        in_wl: @mutable [bool],
+        in_wl: @mutable [bool8],
         stack_len: u64,
         pops_done: u64,
         budget: u64

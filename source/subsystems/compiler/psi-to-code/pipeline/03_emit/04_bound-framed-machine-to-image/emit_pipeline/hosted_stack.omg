@@ -21,7 +21,7 @@ public data Frames {
 
 public data Entry [copy] {
     reserve: u64;
-    ok: bool;
+    ok: bool8;
     offset: u64;
     length: u64;
 }
@@ -34,7 +34,7 @@ public machine begin_function(
     machine_id: u64,
     frame_bytes: u64,
     call_start: u64
-) -> bool {
+) -> bool8 {
     transition {
         index >= FUNCTIONS || call_start > CALLS || frame_bytes > 2147483647 -> false,
         _ -> {
@@ -80,7 +80,7 @@ public machine record_call(
     slot: u64,
     target: u64,
     outgoing: u64
-) -> bool {
+) -> bool8 {
     let pos: u64 = frames.current;
     transition {
         slot >= CALLS || pos >= FUNCTIONS || outgoing > 2147483647 -> false,

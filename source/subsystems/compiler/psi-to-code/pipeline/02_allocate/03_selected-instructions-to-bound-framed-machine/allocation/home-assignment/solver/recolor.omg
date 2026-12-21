@@ -24,26 +24,26 @@ public data RecolorDomain [copy] {
 
 public data WeightedAffinity [copy] {
     partner_vreg: u32;
-    has_partner_domain: bool;
+    has_partner_domain: bool8;
     partner_domain: u32;
     weight: u16;
 }
 
 public data UnplacedTracker [copy] {
-    has_first: bool;
+    has_first: bool8;
     first_domain: u64;
-    collect_errors: bool;
+    collect_errors: bool8;
     error_count: u64;
 }
 
 public data UnplacedRecordResult [copy] {
-    ok: bool;
+    ok: bool8;
     failed_register: u32;
     tracker: UnplacedTracker;
 }
 
 public data UnplacedResolveResult [copy] {
-    ok: bool;
+    ok: bool8;
     failed_register: u32;
     error_count: u64;
 }
@@ -60,8 +60,8 @@ public data ExchangeWorkspace {
 }
 
 data BlockerScanResult [copy] {
-    ok: bool;
-    has_blocker: bool;
+    ok: bool8;
+    has_blocker: bool8;
     blocker_domain: u64;
 }
 
@@ -185,7 +185,7 @@ machine views_collide(
     neighbor: u32,
     view: u16,
     other: u16
-) -> bool {
+) -> bool8 {
     let v64: u64 = view as u64;
     let o64: u64 = other as u64;
     match v64 < 64u64 && o64 < 64u64 {
@@ -207,7 +207,7 @@ machine scan_single_blocker_loop(
     wanted: u16,
     remaining: @mutable u64,
     offset: u64,
-    has_blocker: bool,
+    has_blocker: bool8,
     blocker_domain: u64
 ) -> BlockerScanResult
     requires domain_count <= domains.length && offset <= clen
@@ -362,8 +362,8 @@ machine sum_blocker_lost_votes_loop(
                 true -> {
                     let peer: WeightedAffinity = affinities[pos];
                     let partner_v: u64 = peer.partner_vreg as u64;
-                    let shared_with_moving: bool = peer.has_partner_domain && (peer.partner_domain as u64) == moving_index;
-                    let matched_old: bool = partner_v < homes.length && homes[partner_v] == old_view;
+                    let shared_with_moving: bool8 = peer.has_partner_domain && (peer.partner_domain as u64) == moving_index;
+                    let matched_old: bool8 = partner_v < homes.length && homes[partner_v] == old_view;
                     let next_acc: u64 = match shared_with_moving || matched_old {
                         true ->
                             match acc <= 18446744073709551615u64 - (peer.weight as u64) {
@@ -392,7 +392,7 @@ machine find_blocker_replacement_loop(
     moving_wanted: u16,
     blocker_index: u64,
     blocker_old: u16,
-    require_coalesce_allow: bool,
+    require_coalesce_allow: bool8,
     coalesce_strict_gain: u64,
     remaining: @mutable u64,
     cand_view: u64
@@ -403,7 +403,7 @@ machine find_blocker_replacement_loop(
         true -> {
             let blocker_dom: RecolorDomain = domains[blocker_index];
             let cand_u16: u16 = cand_view as u16;
-            let in_cands: bool = (blocker_dom.candidates_mask & bit_for_view(cand_view)) != 0u64;
+            let in_cands: bool8 = (blocker_dom.candidates_mask & bit_for_view(cand_view)) != 0u64;
             match !in_cands || cand_u16 == blocker_old {
                 true ->
                     find_blocker_replacement_loop(
@@ -424,10 +424,10 @@ machine find_blocker_replacement_loop(
                         cand_view + 1u64
                     ),
                 _ -> {
-                    let allowed: bool = match !require_coalesce_allow {
+                    let allowed: bool8 = match !require_coalesce_allow {
                         true -> true,
                         _ -> {
-                            let pres_zero: bool = cand_view < view_pres_cost.length && view_pres_cost[cand_view] == 0u8;
+                            let pres_zero: bool8 = cand_view < view_pres_cost.length && view_pres_cost[cand_view] == 0u8;
                             let alen: u64 = blocker_dom.affinities_len as u64;
                             match pres_zero && alen <= 16u64 {
                                 false -> false,
@@ -526,10 +526,10 @@ machine exchange_try_view(
     homes: @mutable [u16],
     moving_index: u64,
     wanted: u16,
-    require_coalesce_allow: bool,
+    require_coalesce_allow: bool8,
     coalesce_strict_gain: u64,
     remaining: @mutable u64
-) -> bool
+) -> bool8
     requires domain_count <= domains.length && moving_index < domain_count {
     let dom: RecolorDomain = domains[moving_index];
     let scan: BlockerScanResult = scan_single_blocker_loop(
@@ -607,7 +607,7 @@ machine repair_candidates_loop(
     missing_domain: u64,
     remaining: @mutable u64,
     cand_view: u64
-) -> bool
+) -> bool8
     requires domain_count <= domains.length && missing_domain < domain_count && cand_view <= 64u64
     terminates by 64u64 - cand_view {
     transition cand_view < 64u64 {
@@ -677,7 +677,7 @@ public machine recolor_repair(
     view_pres_cost: @[u8],
     missing_domain: u64,
     homes: @mutable [u16]
-) -> bool {
+) -> bool8 {
     match domain_count <= domains.length && missing_domain < domain_count {
         false -> false,
         true -> {
@@ -701,7 +701,7 @@ public machine recolor_repair(
 
 // Mirrors `Unplaced::new` / `Unplaced::record` / `Unplaced::resolve` 1:1.
 public machine unplaced_new(
-    collect_errors: bool
+    collect_errors: bool8
 ) -> UnplacedTracker {
     UnplacedTracker {
         has_first: false,
@@ -790,7 +790,7 @@ public machine unplaced_resolve(
                         error_count: tracker.error_count
                     },
                 true -> {
-                    let single_missing: bool = !tracker.collect_errors || tracker.error_count == 1u64;
+                    let single_missing: bool8 = !tracker.collect_errors || tracker.error_count == 1u64;
                     match single_missing && recolor_repair(
                             domain_count,
                             domains,
@@ -829,7 +829,7 @@ machine trial_load_colors_loop(
     homes: @[u16],
     colors: @mutable [u16],
     idx: u64
-) -> bool
+) -> bool8
     requires domain_count <= domains.length && domain_count <= colors.length && idx <= domain_count
     terminates by domain_count - idx {
     transition idx < domain_count {
@@ -875,7 +875,7 @@ machine trial_store_colors_loop(
 machine trial_accepts(
     domain: RecolorDomain,
     view: u16
-) -> bool {
+) -> bool8 {
     let v64: u64 = view as u64;
     match v64 < 64u64 {
         true -> (domain.candidates_mask & bit_for_view(v64)) != 0u64,
@@ -956,7 +956,7 @@ machine trial_votes_loop(
     offset: u64,
     matches_acc: i64,
     weighted_acc: i64,
-    ok_out: @mutable bool
+    ok_out: @mutable bool8
 ) -> GainDelta
     requires domain_count <= colors.length && offset <= alen
     terminates by alen - offset {
@@ -978,7 +978,7 @@ machine trial_votes_loop(
                         true -> {
                             let row: WeightedAffinity = affinities[pos];
                             let peer: u64 = row.partner_domain as u64;
-                            let hit: bool = row.has_partner_domain && peer != self_index && peer < domain_count && colors[peer] == view;
+                            let hit: bool8 = row.has_partner_domain && peer != self_index && peer < domain_count && colors[peer] == view;
                             let next_m: i64 = match hit && matches_acc < 1000000000i64 {
                                 true -> matches_acc + 1i64,
                                 _ -> matches_acc
@@ -1009,11 +1009,11 @@ machine trial_move_to(
     change_domain: @mutable [u64],
     change_old_view: @mutable [u16],
     change_len: @mutable u64
-) -> bool
+) -> bool8
     requires domain_count <= domains.length && domain_count <= colors.length && domain_index < domain_count {
     let dom: RecolorDomain = domains[domain_index];
     let old_view: u16 = colors[domain_index];
-    mutable ok_before: bool = true;
+    mutable ok_before: bool8 = true;
     let before: GainDelta = trial_votes_loop(
         domain_count,
         affinities,
@@ -1031,7 +1031,7 @@ machine trial_move_to(
     match !ok_before {
         true -> false,
         _ -> {
-            mutable ok_after: bool = true;
+            mutable ok_after: bool8 = true;
             let after: GainDelta = trial_votes_loop(
                 domain_count,
                 affinities,
@@ -1089,7 +1089,7 @@ machine trial_exchange_conflicts_loop(
     change_len: @mutable u64,
     membership_epoch: @mutable [u64],
     offset: u64
-) -> bool
+) -> bool8
     requires domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length && offset <= clen
     terminates by clen - offset {
     transition offset < clen {
@@ -1108,7 +1108,7 @@ machine trial_exchange_conflicts_loop(
                                 true ->
                                     match views_collide(alias_masks, conflict_neighbors[pos], moved_view, colors[peer]) {
                                         true -> {
-                                            let already: bool = membership_epoch[peer] == exchange_epoch;
+                                            let already: bool8 = membership_epoch[peer] == exchange_epoch;
                                             match colors[peer] != moved_view || !trial_accepts(domains[peer], moved_old) || already {
                                                 true -> false,
                                                 _ ->
@@ -1204,7 +1204,7 @@ machine trial_exchange_partners_loop(
     change_len: @mutable u64,
     membership_epoch: @mutable [u64],
     offset: u64
-) -> bool
+) -> bool8
     requires domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length && offset <= alen
     terminates by alen - offset {
     transition offset < alen {
@@ -1219,7 +1219,7 @@ machine trial_exchange_partners_loop(
                         true -> {
                             let row: WeightedAffinity = affinities[pos];
                             let peer: u64 = row.partner_domain as u64;
-                            let should_follow: bool = match row.has_partner_domain && peer < domain_count && peer < domains.length {
+                            let should_follow: bool8 = match row.has_partner_domain && peer < domain_count && peer < domains.length {
                                 true -> colors[peer] == moved_old && trial_accepts(domains[peer], moved_view) && membership_epoch[peer] != exchange_epoch,
                                 _ -> false
                             };
@@ -1309,7 +1309,7 @@ machine trial_exchange_bfs_loop(
     change_len: @mutable u64,
     membership_epoch: @mutable [u64],
     steps_left: u64
-) -> bool
+) -> bool8
     requires domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length
     terminates by steps_left {
     transition steps_left > 0u64 && cursor < $change_len && cursor < change_domain.length && cursor < change_old_view.length {
@@ -1489,7 +1489,7 @@ machine trial_follow_partners_loop(
     membership_epoch: @mutable [u64],
     current_epoch: @mutable u64,
     offset: u64
-) -> bool
+) -> bool8
     requires domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length && offset <= alen
     terminates by alen - offset {
     transition offset < alen {
@@ -1504,9 +1504,9 @@ machine trial_follow_partners_loop(
                         true -> {
                             let row: WeightedAffinity = affinities[pos];
                             let peer: u64 = row.partner_domain as u64;
-                            let try_peer: bool = row.has_partner_domain && peer < domain_count && peer < domains.length && colors[peer] != target_view
+                            let try_peer: bool8 = row.has_partner_domain && peer < domain_count && peer < domains.length && colors[peer] != target_view
                                 && trial_accepts(domains[peer], target_view);
-                            let won: bool = match try_peer && peer < domain_count {
+                            let won: bool8 = match try_peer && peer < domain_count {
                                 true -> {
                                     let r: u8 = trial_exchange_core(
                                         domain_count,
@@ -1581,7 +1581,7 @@ machine trial_follow_positions_loop(
     change_len: @mutable u64,
     membership_epoch: @mutable [u64],
     current_epoch: @mutable u64
-) -> bool
+) -> bool8
     requires domain_count <= domains.length
         && domain_count <= colors.length
         && domain_count <= membership_epoch.length
@@ -1656,7 +1656,7 @@ machine trial_exchange_with_follow(
     change_len: @mutable u64,
     membership_epoch: @mutable [u64],
     current_epoch: @mutable u64
-) -> bool
+) -> bool8
     requires domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length && seed < domain_count {
     let start: u64 = $change_len;
     let res: u8 = trial_exchange_core(
@@ -1710,7 +1710,7 @@ machine trial_coalesce_domain_partners_loop(
     domain_index: u64,
     astart: u64,
     alen: u64,
-    changed: @mutable bool,
+    changed: @mutable bool8,
     remaining: @mutable u64,
     colors: @mutable [u16],
     change_domain: @mutable [u64],
@@ -1719,7 +1719,7 @@ machine trial_coalesce_domain_partners_loop(
     membership_epoch: @mutable [u64],
     current_epoch: @mutable u64,
     offset: u64
-) -> bool
+) -> bool8
     requires domain_count <= domains.length
         && domain_count <= colors.length
         && domain_count <= membership_epoch.length
@@ -1806,7 +1806,7 @@ machine trial_coalesce_pass_loop(
     conflict_neighbors: @[u32],
     affinities: @[WeightedAffinity],
     alias_masks: @[u64],
-    changed: @mutable bool,
+    changed: @mutable bool8,
     remaining: @mutable u64,
     colors: @mutable [u16],
     change_domain: @mutable [u64],
@@ -1815,7 +1815,7 @@ machine trial_coalesce_pass_loop(
     membership_epoch: @mutable [u64],
     current_epoch: @mutable u64,
     domain_index: u64
-) -> bool
+) -> bool8
     requires domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length && domain_index <= domain_count
     terminates by domain_count - domain_index {
     transition domain_index < domain_count {
@@ -1878,12 +1878,12 @@ machine trial_coalesce_fixpoint_loop(
     membership_epoch: @mutable [u64],
     current_epoch: @mutable u64,
     steps_left: u64
-) -> bool
+) -> bool8
     requires domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length
     terminates by steps_left {
     transition steps_left > 0u64 {
         true -> {
-            mutable changed: bool = false;
+            mutable changed: bool8 = false;
             match !trial_coalesce_pass_loop(
                     domain_count,
                     domains,
@@ -2159,7 +2159,7 @@ machine exchange_improve_slices(
     view_counts: @mutable [u16],
     membership_epoch: @mutable [u64],
     current_epoch: @mutable u64
-) -> bool {
+) -> bool8 {
     match domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length && 64u64 <= view_counts.length
             && change_domain.length > 0u64 && change_old_view.length > 0u64 {
         false -> false,
@@ -2171,7 +2171,7 @@ machine exchange_improve_slices(
                 true -> true,
                 _ -> {
                     mutable remaining: u64 = budget;
-                    let ok: bool = trial_coalesce_fixpoint_loop(
+                    let ok: bool8 = trial_coalesce_fixpoint_loop(
                         domain_count,
                         domains,
                         conflict_neighbors,
@@ -2232,7 +2232,7 @@ public machine exchange_improve_into(
     change_old_view: @mutable [u16],
     view_counts: @mutable [u16],
     membership_epoch: @mutable [u64]
-) -> bool {
+) -> bool8 {
     mutable change_len: u64 = 0u64;
     mutable current_epoch: u64 = 0u64;
     exchange_improve_slices(
@@ -2313,7 +2313,7 @@ machine fanout_view_weight_loop(
                 true -> {
                     let row: WeightedAffinity = affinities[pos];
                     let p_vreg: u64 = row.partner_vreg as u64;
-                    let not_self: bool = !row.has_partner_domain || (row.partner_domain as u64) != self_index;
+                    let not_self: bool8 = !row.has_partner_domain || (row.partner_domain as u64) != self_index;
                     match not_self && p_vreg < homes.length && homes[p_vreg] == target_view {
                         true ->
                             match acc <= 18446744073709551615u64 - (row.weight as u64) {
@@ -2476,7 +2476,7 @@ public machine recolor_coalesce_into(
     change_old_view: @mutable [u16],
     view_counts: @mutable [u16],
     membership_epoch: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length && 64u64 <= view_counts.length
             && change_domain.length > 0u64 && change_old_view.length > 0u64 {
         false -> false,
@@ -2585,7 +2585,7 @@ machine trial_group_scan_blockers_loop(
     membership_epoch: @[u64],
     group_epoch: u64,
     target: u16,
-    has_displaced: @mutable bool,
+    has_displaced: @mutable bool8,
     displaced_dom: @mutable u64,
     remaining: @mutable u64,
     offset: u64
@@ -2667,7 +2667,7 @@ machine trial_group_join(
     group_epoch: u64,
     index: u64,
     target: u16,
-    has_displaced: @mutable bool,
+    has_displaced: @mutable bool8,
     displaced_dom: @mutable u64,
     gain_matches: @mutable i64,
     gain_weighted: @mutable i64,
@@ -2686,7 +2686,7 @@ machine trial_group_join(
             match colors[index] == target {
                 true -> 0u8,
                 _ -> {
-                    mutable next_has_disp: bool = $has_displaced;
+                    mutable next_has_disp: bool8 = $has_displaced;
                     mutable next_disp_dom: u64 = $displaced_dom;
                     let scan_st: u8 = trial_group_scan_blockers_loop(
                         domain_count,
@@ -2743,7 +2743,7 @@ machine trial_group_expand_edges_loop(
     group_epoch: u64,
     target: u16,
     member_count: @mutable u64,
-    has_displaced: @mutable bool,
+    has_displaced: @mutable bool8,
     displaced_dom: @mutable u64,
     gain_matches: @mutable i64,
     gain_weighted: @mutable i64,
@@ -2755,7 +2755,7 @@ machine trial_group_expand_edges_loop(
     group_members: @mutable [u64],
     membership_epoch: @mutable [u64],
     offset: u64
-) -> bool
+) -> bool8
     requires domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length && offset <= alen
     terminates by alen - offset {
     transition offset < alen && $member_count < group_members.length {
@@ -2770,8 +2770,8 @@ machine trial_group_expand_edges_loop(
                         true -> {
                             let row: WeightedAffinity = affinities[pos];
                             let peer: u64 = row.partner_domain as u64;
-                            let should_try: bool = row.has_partner_domain && peer < domain_count && membership_epoch[peer] != group_epoch;
-                            let aborted: bool = match should_try && peer < domain_count {
+                            let should_try: bool8 = row.has_partner_domain && peer < domain_count && membership_epoch[peer] != group_epoch;
+                            let aborted: bool8 = match should_try && peer < domain_count {
                                 true -> {
                                     let jst: u8 = trial_group_join(
                                         domain_count,
@@ -2856,7 +2856,7 @@ machine trial_group_bfs_loop(
     target: u16,
     cursor: u64,
     member_count: @mutable u64,
-    has_displaced: @mutable bool,
+    has_displaced: @mutable bool8,
     displaced_dom: @mutable u64,
     gain_matches: @mutable i64,
     gain_weighted: @mutable i64,
@@ -2868,7 +2868,7 @@ machine trial_group_bfs_loop(
     group_members: @mutable [u64],
     membership_epoch: @mutable [u64],
     steps_left: u64
-) -> bool
+) -> bool8
     requires domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length
     terminates by steps_left {
     transition steps_left > 0u64 && cursor < $member_count && $member_count < group_members.length && cursor < group_members.length {
@@ -2970,7 +2970,7 @@ machine trial_group_neutral_rotation_loop(
                         false -> 0u8,
                         true -> {
                             let peer: u64 = (conflict_neighbors[pos] & 0x3fffffffu32) as u64;
-                            let eligible: bool = match peer < domain_count && peer < domains.length && peer != blocker {
+                            let eligible: bool8 = match peer < domain_count && peer < domains.length && peer != blocker {
                                 true -> membership_epoch[peer] != group_epoch && trial_accepts(domains[peer], old_view) && colors[peer] != old_view,
                                 _ -> false
                             };
@@ -2978,7 +2978,7 @@ machine trial_group_neutral_rotation_loop(
                                 false -> 0u8,
                                 true -> {
                                     let pdom: RecolorDomain = domains[peer];
-                                    mutable v_ok: bool = true;
+                                    mutable v_ok: bool8 = true;
                                     let vdelta: GainDelta = trial_votes_loop(
                                         domain_count,
                                         affinities,
@@ -3120,7 +3120,7 @@ machine trial_group_try(
         && ep1 < domain_count {
     mutable gain_m: i64 = 0i64;
     mutable gain_w: i64 = 0i64;
-    mutable has_displaced: bool = false;
+    mutable has_displaced: bool8 = false;
     mutable displaced_dom: u64 = 0u64;
     let group_epoch: u64 = trial_advance_epoch(domain_count, membership_epoch, current_epoch);
     group_members[0u64] = ep0;
@@ -3354,7 +3354,7 @@ machine try_group_target_list_loop(
     membership_epoch: @mutable [u64],
     current_epoch: @mutable u64,
     idx: u64
-) -> bool
+) -> bool8
     requires domain_count <= domains.length
         && domain_count <= colors.length
         && domain_count <= membership_epoch.length
@@ -3482,7 +3482,7 @@ machine trial_groups_edges_loop(
     membership_epoch: @mutable [u64],
     current_epoch: @mutable u64,
     offset: u64
-) -> bool
+) -> bool8
     requires domain_count <= domains.length
         && domain_count <= colors.length
         && domain_count <= membership_epoch.length
@@ -3502,7 +3502,7 @@ machine trial_groups_edges_loop(
                         true -> {
                             let row: WeightedAffinity = affinities[pos];
                             let peer: u64 = row.partner_domain as u64;
-                            let step_ok: bool = match row.has_partner_domain && peer < domain_count && peer < domains.length {
+                            let step_ok: bool8 = match row.has_partner_domain && peer < domain_count && peer < domains.length {
                                 true -> {
                                     let orig: u16 = colors[domain_index];
                                     let other: u16 = colors[peer];
@@ -3598,7 +3598,7 @@ machine trial_groups_domains_loop(
     membership_epoch: @mutable [u64],
     current_epoch: @mutable u64,
     domain_index: u64
-) -> bool
+) -> bool8
     requires domain_count <= domains.length
         && domain_count <= colors.length
         && domain_count <= membership_epoch.length
@@ -3664,7 +3664,7 @@ machine collect_preserved_users_loop(
     member_count: @mutable u64,
     common_mask: @mutable u64,
     idx: u64
-) -> bool
+) -> bool8
     requires domain_count <= domains.length && domain_count <= colors.length && idx <= domain_count
     terminates by domain_count - idx {
     transition idx < domain_count {
@@ -3777,7 +3777,7 @@ machine try_bulk_retire_candidates_loop(
     change_len: @mutable u64,
     group_members: @[u64],
     cand_view: u64
-) -> bool
+) -> bool8
     requires domain_count <= domains.length && domain_count <= colors.length && member_count <= group_members.length && cand_view <= 64u64
     terminates by 64u64 - cand_view {
     transition cand_view < 64u64 {
@@ -3892,16 +3892,16 @@ machine retire_preserved_groups_loop(
     change_len: @mutable u64,
     group_members: @mutable [u64],
     old_view: u64
-) -> bool
+) -> bool8
     requires domain_count <= domains.length && domain_count <= colors.length && old_view <= 64u64
     terminates by 64u64 - old_view {
     transition old_view < 64u64 {
         true -> {
-            let ok: bool = match (used_mask & bit_for_view(old_view)) != 0u64 && old_view < view_pres_cost.length && view_pres_cost[old_view] >= 3u8 {
+            let ok: bool8 = match (used_mask & bit_for_view(old_view)) != 0u64 && old_view < view_pres_cost.length && view_pres_cost[old_view] >= 3u8 {
                 true -> {
                     mutable member_count: u64 = 0u64;
                     mutable common_mask: u64 = 18446744073709551615u64;
-                    let all_collected: bool = collect_preserved_users_loop(
+                    let all_collected: bool8 = collect_preserved_users_loop(
                         domain_count,
                         domains,
                         old_view as u16,
@@ -3975,7 +3975,7 @@ machine exchange_refine_groups_slices(
     group_members: @mutable [u64],
     membership_epoch: @mutable [u64],
     current_epoch: @mutable u64
-) -> bool {
+) -> bool8 {
     match domain_count <= domains.length && domain_count <= colors.length && domain_count <= membership_epoch.length && 2u64 <= group_members.length
             && change_domain.length > 0u64 && change_old_view.length > 0u64 {
         false -> false,
@@ -3988,7 +3988,7 @@ machine exchange_refine_groups_slices(
                 _ -> {
                     mutable remaining: u64 = budget;
                     mutable used_mask: u64 = trial_occupied_mask_loop(domain_count, colors, 0u64, 0u64);
-                    let g_ok: bool = trial_groups_domains_loop(
+                    let g_ok: bool8 = trial_groups_domains_loop(
                         domain_count,
                         domains,
                         conflict_neighbors,
@@ -4006,7 +4006,7 @@ machine exchange_refine_groups_slices(
                         current_epoch,
                         0u64
                     );
-                    let r_ok: bool = match g_ok {
+                    let r_ok: bool8 = match g_ok {
                         true ->
                             retire_preserved_groups_loop(
                                 domain_count,
@@ -4057,7 +4057,7 @@ public machine exchange_refine_groups_into(
     change_old_view: @mutable [u16],
     group_members: @mutable [u64],
     membership_epoch: @mutable [u64]
-) -> bool {
+) -> bool8 {
     mutable change_len: u64 = 0u64;
     mutable current_epoch: u64 = 0u64;
     exchange_refine_groups_slices(

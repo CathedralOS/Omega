@@ -90,7 +90,7 @@ public data AdapterOperation [copy] {
     reg_b: u8;
     scratch: u8;
     size: u8;
-    flag: bool;
+    flag: bool8;
     offset: u32;
     value: u64;
 }
@@ -162,7 +162,7 @@ machine eff_write(
 machine eff_stack(
     e: @mutable AdapterEffects,
     arch: u8,
-    write: bool
+    write: bool8
 ) {
     e.used_state_mask = e.used_state_mask | STATE_BIT_STACK_POINTER;
     match arch == |tp|::ARCH_X86_64 {
@@ -195,7 +195,7 @@ public machine needs_address_register(
     arch: u8,
     offset: u32,
     size: u8
-) -> bool {
+) -> bool8 {
     match arch == |tp|::ARCH_AARCH64 && size > 0u8 {
         true -> {
             let s: u32 = size as u32;
@@ -208,7 +208,7 @@ public machine needs_address_register(
 // Mirrors AArch64 `AdapterOperation::Constant` multi-chunk MOVK check.
 public machine aarch64_constant_needs_movk(
     value: u64
-) -> bool {
+) -> bool8 {
     let c0: u16 = (value & 65535u64) as u16;
     let c1: u16 = ((value >> 16u64) & 65535u64) as u16;
     let c2: u16 = ((value >> 32u64) & 65535u64) as u16;

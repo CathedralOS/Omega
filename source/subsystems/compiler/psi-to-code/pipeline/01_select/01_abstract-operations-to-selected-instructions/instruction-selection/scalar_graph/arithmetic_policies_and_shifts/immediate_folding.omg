@@ -19,26 +19,26 @@ public const CMP_LESS_OR_EQUAL: u8 = 2u8;
 public const U64_MAX: u64 = 18446744073709551615u64;
 
 public data ConstantInteger [copy] {
-    is_negative: bool;
+    is_negative: bool8;
     magnitude: u64;
 }
 
 public data DecodedImmediate [copy] {
-    ok: bool;
+    ok: bool8;
     immediate: u64;
 }
 
 public data SignedU12Delta [copy] {
-    ok: bool;
-    is_negative: bool;
+    ok: bool8;
+    is_negative: bool8;
     magnitude: u64;
 }
 
 public data ImmediateCapabilities [copy] {
     architecture: u8;
-    add_i64_immediate: bool;
-    subtract_i64_immediate: bool;
-    compare_i64_immediate: bool;
+    add_i64_immediate: bool8;
+    subtract_i64_immediate: bool8;
+    compare_i64_immediate: bool8;
 }
 
 machine count_trailing_zeros_nonzero(
@@ -141,7 +141,7 @@ public machine decode_signed_u12_delta(
 }
 
 public machine decode_shift_constant(
-    is_wrapping: bool,
+    is_wrapping: bool8,
     value_bits: u64,
     constant: ConstantInteger
 ) -> DecodedImmediate
@@ -174,7 +174,7 @@ public machine decode_power_of_two_shift(
     transition (constant.is_negative || constant.magnitude == 0u64) {
         true -> DecodedImmediate { ok: false, immediate: 0u64 },
         false -> {
-            let is_pow2: bool = (constant.magnitude & (constant.magnitude - 1u64)) == 0u64;
+            let is_pow2: bool8 = (constant.magnitude & (constant.magnitude - 1u64)) == 0u64;
             transition (!is_pow2) {
                 true -> DecodedImmediate { ok: false, immediate: 0u64 },
                 false -> {
@@ -192,14 +192,14 @@ public machine decode_power_of_two_shift(
 public data ImmediateOperand [copy] {
     value_id: u64;
     scalar_type: |policies|::ScalarTypeDesc;
-    has_matching_constant: bool;
+    has_matching_constant: bool8;
     constant: ConstantInteger;
 }
 
 machine matches_integer_word(
     operand: @ImmediateOperand,
     word: |policies|::ScalarTypeDesc
-) -> bool {
+) -> bool8 {
     operand.scalar_type.tag == |policies|::SCALAR_INT && operand.scalar_type.bits == word.bits && operand.scalar_type.signed == word.signed
 }
 
@@ -207,7 +207,7 @@ public data FoldedExactAddSubImmediate [copy] {
     other_value_id: u64;
     // Zero means the operation has no encodable constant.
     constant_value_id: u64;
-    emit_add: bool;
+    emit_add: bool8;
     immediate: u64;
 }
 
@@ -222,7 +222,7 @@ machine no_exact_immediate(
 }
 
 machine try_exact_add_sub_candidate(
-    addition: bool,
+    addition: bool8,
     other_value_id: u64,
     candidate: @ImmediateOperand,
     capabilities: ImmediateCapabilities
@@ -231,8 +231,8 @@ machine try_exact_add_sub_candidate(
         false -> no_exact_immediate(),
         true -> {
             let delta: SignedU12Delta = decode_signed_u12_delta(candidate.constant);
-            let emit_add: bool = addition != delta.is_negative;
-            let supported: bool = match emit_add {
+            let emit_add: bool8 = addition != delta.is_negative;
+            let supported: bool8 = match emit_add {
                 true -> capabilities.add_i64_immediate,
                 false -> capabilities.subtract_i64_immediate
             };
@@ -251,13 +251,13 @@ machine try_exact_add_sub_candidate(
 }
 
 public machine match_exact_add_subtract_immediate(
-    addition: bool,
+    addition: bool8,
     result_type: |policies|::ScalarTypeDesc,
     left: @ImmediateOperand,
     right: @ImmediateOperand,
     capabilities: ImmediateCapabilities
 ) -> FoldedExactAddSubImmediate {
-    let compatible: bool = |policies|::is_word_integer(result_type) && matches_integer_word(left, result_type) && matches_integer_word(right, result_type);
+    let compatible: bool8 = |policies|::is_word_integer(result_type) && matches_integer_word(left, result_type) && matches_integer_word(right, result_type);
     match !compatible || left.value_id == 0u64 || right.value_id == 0u64 {
         true -> no_exact_immediate(),
         false -> {
@@ -275,7 +275,7 @@ public data FoldedCompareImmediate [copy] {
     // Zero means that neither operand supplied an encodable constant.
     constant_value_id: u64;
     immediate: u64;
-    invert_branch: bool;
+    invert_branch: bool8;
 }
 
 machine no_compare_immediate(
@@ -291,7 +291,7 @@ machine no_compare_immediate(
 machine try_compare_candidate(
     operand_value_id: u64,
     candidate: @ImmediateOperand,
-    invert_branch: bool,
+    invert_branch: bool8,
     capabilities: ImmediateCapabilities
 ) -> FoldedCompareImmediate {
     match candidate.has_matching_constant {
@@ -318,14 +318,14 @@ machine try_compare_candidate(
 public machine match_compare_immediate(
     predicate: u8,
     result_type_tag: u64,
-    is_branch_compare: bool,
+    is_branch_compare: bool8,
     left: @ImmediateOperand,
     right: @ImmediateOperand,
     capabilities: ImmediateCapabilities
 ) -> FoldedCompareImmediate {
     let left_type: |policies|::ScalarTypeDesc = left.scalar_type;
     let right_type: |policies|::ScalarTypeDesc = right.scalar_type;
-    let compatible: bool = match {
+    let compatible: bool8 = match {
         left_type.tag != right_type.tag -> false,
         left_type.tag == |policies|::SCALAR_BOOL -> predicate == CMP_EQUAL,
         _ -> |policies|::is_word_integer(left_type) && matches_integer_word(right, left_type)
@@ -334,7 +334,7 @@ public machine match_compare_immediate(
         true -> no_compare_immediate(),
         false -> {
             // Branch lowering swaps the inputs of <=. Try the direct encoding first.
-            let swap: bool = is_branch_compare && predicate == CMP_LESS_OR_EQUAL;
+            let swap: bool8 = is_branch_compare && predicate == CMP_LESS_OR_EQUAL;
             let direct: FoldedCompareImmediate = match swap {
                 true -> try_compare_candidate(right.value_id, left, false, capabilities),
                 false -> try_compare_candidate(left.value_id, right, false, capabilities)
@@ -355,11 +355,11 @@ public data SingleUseConstantCandidate [copy] {
     constant_operation_id: u64;
     defined_block_id: u64;
     defined_index: u64;
-    has_ownership_events: bool;
+    has_ownership_events: bool8;
     use_count: u64;
     consumer_block_id: u64;
     consumer_index: u64;
-    consumer_has_mask_source: bool;
+    consumer_has_mask_source: bool8;
     // Zero means the consumer selected no constant.
     consumer_selected_constant_value_id: u64;
 }
@@ -368,9 +368,9 @@ public data SingleUseConstantCandidate [copy] {
 // same single-use and selected-operand facts as Rust's ImmediateConstants.
 public machine is_folded_constant(
     candidate: @SingleUseConstantCandidate
-) -> bool {
-    let selected: bool = candidate.constant_value_id != 0u64 && candidate.consumer_selected_constant_value_id == candidate.constant_value_id;
-    let same_block: bool = candidate.defined_block_id != 0u64 && candidate.defined_block_id == candidate.consumer_block_id;
+) -> bool8 {
+    let selected: bool8 = candidate.constant_value_id != 0u64 && candidate.consumer_selected_constant_value_id == candidate.constant_value_id;
+    let same_block: bool8 = candidate.defined_block_id != 0u64 && candidate.defined_block_id == candidate.consumer_block_id;
     selected && candidate.constant_operation_id != 0u64 && same_block && candidate.defined_index < candidate.consumer_index && candidate.use_count == 1u64
         && !candidate.has_ownership_events && !candidate.consumer_has_mask_source
 }

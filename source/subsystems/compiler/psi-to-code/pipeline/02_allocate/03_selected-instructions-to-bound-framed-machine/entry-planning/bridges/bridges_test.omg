@@ -28,7 +28,7 @@ machine assert_eq_u64(
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -460,7 +460,7 @@ machine fill_reverse_value_locs_step(
 machine verify_sorted_pieces_step(
     pieces: @[|bv|::ValuePiece],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 24u64
     requires pieces.length == 24u64
     terminates by 24u64 - idx {

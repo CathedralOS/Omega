@@ -28,7 +28,7 @@ public data LegalizedFunctionSummary [copy] {
 public data FunctionAbiRow [copy] {
     machine_id: u64;
     param_count: u32;
-    has_result: bool;
+    has_result: bool8;
 }
 
 public data LegalizedOperationPlanSummary [copy] {
@@ -36,10 +36,10 @@ public data LegalizedOperationPlanSummary [copy] {
     optimization_unit: [u8; 32];
     work_schedule_marker: u64;
     target: |tp|::NativeTarget;
-    has_profile: bool;
+    has_profile: bool8;
     profile: u8;
     entry: u64;
-    has_execution: bool;
+    has_execution: bool8;
     execution_roots: |ef|::NativeExecutionRoots;
 }
 
@@ -57,7 +57,7 @@ public data PlanSealResult [copy] {
 }
 
 public data IndexLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -205,9 +205,9 @@ public machine seal_prepared_execution_plan(
     transition !plan.has_execution {
         true -> PlanSealResult { error: PLAN_SEAL_ERR_NO_EXECUTION, receipt: empty_receipt },
         _ -> {
-            let same_psi: bool = |entry_contract|::terminal_id_eq(plan.execution_roots.psi, plan.psi);
-            let same_unit: bool = |entry_contract|::digest32_eq(@plan.execution_roots.optimization_unit, @plan.optimization_unit);
-            let roots_ok: bool = same_psi && same_unit && plan.execution_roots.work_schedule_marker == plan.work_schedule_marker && plan.execution_roots.entry == plan.entry;
+            let same_psi: bool8 = |entry_contract|::terminal_id_eq(plan.execution_roots.psi, plan.psi);
+            let same_unit: bool8 = |entry_contract|::digest32_eq(@plan.execution_roots.optimization_unit, @plan.optimization_unit);
+            let roots_ok: bool8 = same_psi && same_unit && plan.execution_roots.work_schedule_marker == plan.work_schedule_marker && plan.execution_roots.entry == plan.entry;
             transition !roots_ok {
                 true -> PlanSealResult { error: PLAN_SEAL_ERR_ROOTS_MISMATCH, receipt: empty_receipt },
                 _ ->

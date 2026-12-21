@@ -56,11 +56,11 @@ public data RegisterOperandConstraint [copy] {
     operand: u16;
     access: u8;
     class_id: u16;
-    has_fixed_view: bool;
+    has_fixed_view: bool8;
     fixed_view: u16;
-    has_tied_to: bool;
+    has_tied_to: bool8;
     tied_to: u16;
-    early_clobber: bool;
+    early_clobber: bool8;
 }
 
 public data RegisterInstructionConstraint [copy] {
@@ -112,19 +112,19 @@ public machine constraint_key_cmp(
 public machine constraint_key_eq(
     a: RegisterConstraintKey,
     b: RegisterConstraintKey
-) -> bool {
+) -> bool8 {
     a.family == b.family && a.variant == b.variant
 }
 
 public machine operand_access_reads(
     access: u8
-) -> bool {
+) -> bool8 {
     access == OP_ACCESS_USE || access == OP_ACCESS_USE_DEF
 }
 
 public machine operand_access_writes(
     access: u8
-) -> bool {
+) -> bool8 {
     access == OP_ACCESS_DEF || access == OP_ACCESS_USE_DEF
 }
 
@@ -212,7 +212,7 @@ machine zero_key(
 machine constraint_ids_sequential(
     constraints: @[RegisterInstructionConstraint],
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= constraints.length
     terminates by constraints.length - row_index {
     transition row_index < constraints.length {
@@ -228,7 +228,7 @@ machine constraint_ids_sequential(
 
 machine keys_strictly_sorted(
     keys: @[RegisterConstraintKey]
-) -> bool {
+) -> bool8 {
     transition keys.length == 0u64 {
         true -> true,
         _ -> {
@@ -247,7 +247,7 @@ machine keys_strictly_sorted(
     machine walk(
         keys: @[RegisterConstraintKey],
         key_index: u64
-    ) -> bool
+    ) -> bool8
         requires keys.length >= 2u64 && key_index <= keys.length - 1u64
         terminates by keys.length - key_index {
         transition key_index < keys.length - 1u64 {
@@ -264,7 +264,7 @@ machine keys_strictly_sorted(
 
 machine constraint_rows_keys_strictly_sorted(
     rows: @[RegisterInstructionConstraint]
-) -> bool {
+) -> bool8 {
     transition rows.length == 0u64 {
         true -> true,
         _ -> {
@@ -283,7 +283,7 @@ machine constraint_rows_keys_strictly_sorted(
     machine walk(
         rows: @[RegisterInstructionConstraint],
         row_index: u64
-    ) -> bool
+    ) -> bool8
         requires rows.length >= 2u64 && row_index <= rows.length - 1u64
         terminates by rows.length - row_index {
         transition row_index < rows.length - 1u64 {
@@ -340,7 +340,7 @@ machine check_inventory_merge(
 
 machine operands_strictly_sorted(
     ops: @[RegisterOperandConstraint]
-) -> bool {
+) -> bool8 {
     transition ops.length <= 1u64 {
         true -> true,
         _ -> walk(ops, 0u64)
@@ -349,7 +349,7 @@ machine operands_strictly_sorted(
     machine walk(
         ops: @[RegisterOperandConstraint],
         operand_index: u64
-    ) -> bool
+    ) -> bool8
         requires ops.length >= 2u64 && operand_index <= ops.length - 1u64
         terminates by ops.length - operand_index {
         transition operand_index < ops.length - 1u64 {
@@ -434,13 +434,13 @@ public machine find_row_matching_sorted(
         views: @[u16],
         accesses: @[u8],
         operand_index: u64
-    ) -> bool
+    ) -> bool8
         requires row_operands.length == views.length && row_operands.length == accesses.length && operand_index <= row_operands.length
         terminates by row_operands.length - operand_index {
         transition operand_index < row_operands.length {
             true -> {
                 let row_operand: RegisterOperandConstraint = row_operands[operand_index];
-                let matches_entry: bool = row_operand.has_fixed_view && row_operand.fixed_view == views[operand_index] && row_operand.access == accesses[operand_index];
+                let matches_entry: bool8 = row_operand.has_fixed_view && row_operand.fixed_view == views[operand_index] && row_operand.access == accesses[operand_index];
                 transition matches_entry {
                     true -> operands_match(row_operands, views, accesses, operand_index + 1u64),
                     _ -> false
@@ -455,7 +455,7 @@ public machine find_row_matching_sorted(
         operand_pool: @[RegisterOperandConstraint],
         views: @[u16],
         accesses: @[u8]
-    ) -> bool
+    ) -> bool8
         requires views.length == accesses.length {
         transition row.operands.start <= row.operands.end && row.operands.end <= operand_pool.length {
             true -> {
@@ -502,13 +502,13 @@ machine class_has_allocatable_view(
     class_views: @[u16],
     model_views: @[|rv|::RegisterView],
     class_view_index: u64
-) -> bool
+) -> bool8
     requires class_view_index <= class_views.length
     terminates by class_views.length - class_view_index {
     transition class_view_index < class_views.length {
         true -> {
             let view_index: u64 = class_views[class_view_index] as u64;
-            let ok: bool = match view_index < model_views.length {
+            let ok: bool8 = match view_index < model_views.length {
                 true -> model_views[view_index].allocatable,
                 _ -> false
             };
@@ -1025,9 +1025,9 @@ public machine validate_register_constraint_catalog(
                                         transition tied.has_tied_to {
                                             true -> fail_cc(CCAT_ERR_INVALID_OPERAND_TIE, cid, op.operand, zero_key()),
                                             _ -> {
-                                                let fv_ok: bool = !(op.has_fixed_view && tied.has_fixed_view) || op.fixed_view == tied.fixed_view;
-                                                let reads: bool = operand_access_reads(op.access) || operand_access_reads(tied.access);
-                                                let writes: bool = operand_access_writes(op.access) || operand_access_writes(tied.access);
+                                                let fv_ok: bool8 = !(op.has_fixed_view && tied.has_fixed_view) || op.fixed_view == tied.fixed_view;
+                                                let reads: bool8 = operand_access_reads(op.access) || operand_access_reads(tied.access);
+                                                let writes: bool8 = operand_access_writes(op.access) || operand_access_writes(tied.access);
                                                 transition op.class_id != tied.class_id || !fv_ok || !reads || !writes {
                                                     true -> fail_cc(CCAT_ERR_INCOMPATIBLE_OPERAND_TIE, cid, op.operand, zero_key()),
                                                     _ -> check_ties(cid, ops, operand_index + 1u64)

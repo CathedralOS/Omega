@@ -19,7 +19,7 @@ use selected.omg as sel;
 // 1. admit_installation_guards.omg
 public machine ia_is_power_of_two_u32(
     v: u32
-) -> bool {
+) -> bool8 {
     |grd|::is_power_of_two_u32(v)
 }
 
@@ -50,7 +50,7 @@ public machine ia_authority_matches_frame(
     authority: |auth|::BoundInstallationAuthority,
     physical_program_identity: u64,
     frame_digest: u64
-) -> bool {
+) -> bool8 {
     |auth|::authority_matches_frame(authority, physical_program_identity, frame_digest)
 }
 

@@ -14,7 +14,7 @@ public machine run_folded_entry_execution_test<const Test: FoldedEntryExecutionT
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

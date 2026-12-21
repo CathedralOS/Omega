@@ -36,7 +36,7 @@ public data BoundaryApplicationRealization [copy] {
 
 public data BoundaryApplicationRealizationCompanion [copy] {
     terminal_operation: u64;
-    has_selected_plan: bool;
+    has_selected_plan: bool8;
     selected_plan_digest: [u8; 32];
     realization: BoundaryApplicationRealization;
 }
@@ -54,13 +54,13 @@ public data TerminalBoundaryApplicationRealizations {
 
 public machine digest32_is_nonzero(
     d: @[u8; 32]
-) -> bool {
+) -> bool8 {
     scan(d, 0u64)
 
     machine scan(
         d: @[u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32u64
         terminates by 32u64 - i {
         transition i < 32u64 {
@@ -77,14 +77,14 @@ public machine digest32_is_nonzero(
 public machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     scan(a, b, 0u64)
 
     machine scan(
         a: @[u8; 32],
         b: @[u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32u64
         terminates by 32u64 - i {
         transition i < 32u64 {
@@ -101,13 +101,13 @@ public machine digest32_eq(
 public machine psi_identity_eq(
     a: @TerminalPsiIdentity,
     b: @TerminalPsiIdentity
-) -> bool {
+) -> bool8 {
     a.vocabulary_marker == b.vocabulary_marker && digest32_eq(@a.program_fingerprint, @b.program_fingerprint)
 }
 
 machine has_strong_commitments(
     r: @BoundaryApplicationRealization
-) -> bool {
+) -> bool8 {
     match r.role {
         0u8 -> digest32_is_nonzero(@r.commitment_a),
         1u8 -> digest32_is_nonzero(@r.commitment_a) && digest32_is_nonzero(@r.commitment_b),
@@ -243,10 +243,10 @@ public machine companion_native_binding(
 
 public machine companion_is_valid(
     c: @BoundaryApplicationRealizationCompanion
-) -> bool {
+) -> bool8 {
     let r: @BoundaryApplicationRealization = @c.realization;
-    let role_ok: bool = r.role <= ROLE_NATIVE_BINDING && has_strong_commitments(r) && (r.role != ROLE_EXACT_COMPILER_INTRINSIC || (r.intrinsic_len as u64) <= INTRINSIC_MAX_BYTES);
-    let plan_ok: bool = match r.role == ROLE_NATIVE_BINDING {
+    let role_ok: bool8 = r.role <= ROLE_NATIVE_BINDING && has_strong_commitments(r) && (r.role != ROLE_EXACT_COMPILER_INTRINSIC || (r.intrinsic_len as u64) <= INTRINSIC_MAX_BYTES);
+    let plan_ok: bool8 = match r.role == ROLE_NATIVE_BINDING {
         true -> !c.has_selected_plan,
         _ -> c.has_selected_plan && digest32_is_nonzero(@c.selected_plan_digest)
     };
@@ -255,7 +255,7 @@ public machine companion_is_valid(
 
 machine ops_strictly_ascending(
     ops: @[u64]
-) -> bool {
+) -> bool8 {
     match ops.length <= 1u64 {
         true -> true,
         _ -> walk(ops, 0u64)
@@ -264,7 +264,7 @@ machine ops_strictly_ascending(
     machine walk(
         ops: @[u64],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires ops.length >= 2u64 && i <= ops.length - 1u64
         terminates by ops.length - 1u64 - i {
         transition i < ops.length - 1u64 {
@@ -316,7 +316,7 @@ public machine realizations_new_slices(
     machine all_valid_in(
         input: @[BoundaryApplicationRealizationCompanion],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= input.length
         terminates by input.length - i {
         transition i < input.length {
@@ -349,7 +349,7 @@ public machine realizations_new_slices(
         rows: @[BoundaryApplicationRealizationCompanion],
         n: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires n <= rows.length && i >= 1u64 && i <= n
         terminates by n - i {
         transition i < n {
@@ -438,7 +438,7 @@ public machine realizations_new_slices(
         rows: @[BoundaryApplicationRealizationCompanion],
         demand_ops: @[u64],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= demand_ops.length && demand_ops.length <= rows.length
         terminates by demand_ops.length - i {
         transition i < demand_ops.length {
@@ -490,7 +490,7 @@ public machine realizations_validate_for_demands_slices(
         real_rows: @[BoundaryApplicationRealizationCompanion],
         demand_ops: @[u64],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= demand_ops.length && demand_ops.length <= real_rows.length
         terminates by demand_ops.length - i {
         transition i < demand_ops.length {

@@ -88,7 +88,7 @@ const SL_F0: u8 = 10u8;
 const SL_F4: u8 = 11u8;
 
 public data CodecWordResult [copy] {
-    ok: bool;
+    ok: bool8;
     word: u32;
 }
 
@@ -172,7 +172,7 @@ machine push_w4(
 // ---------------------------------------------------------------------------
 
 public machine word_sbfm(
-    wide: bool,
+    wide: bool8,
     rd: u8,
     rn: u8,
     immr: u8,
@@ -187,7 +187,7 @@ public machine word_sbfm(
 }
 
 public machine word_fmadd(
-    double: bool,
+    double: bool8,
     vd: u8,
     vn: u8,
     vm: u8,
@@ -202,8 +202,8 @@ public machine word_fmadd(
 }
 
 public machine word_f_cmp(
-    equal: bool,
-    double: bool,
+    equal: bool8,
+    double: bool8,
     vd: u8,
     vn: u8,
     vm: u8
@@ -221,9 +221,9 @@ public machine word_f_cmp(
 }
 
 public machine word_i_to_f(
-    wide: bool,
-    double: bool,
-    unsigned: bool,
+    wide: bool8,
+    double: bool8,
+    unsigned: bool8,
     vd: u8,
     rn: u8
 ) -> u32
@@ -244,9 +244,9 @@ public machine word_i_to_f(
 }
 
 public machine word_f_to_i(
-    wide: bool,
-    double: bool,
-    unsigned: bool,
+    wide: bool8,
+    double: bool8,
+    unsigned: bool8,
     rd: u8,
     vn: u8
 ) -> u32
@@ -279,7 +279,7 @@ public machine encode_copy_bytes_a64(
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    let regs_ok: bool = src <= 30u8 && dst <= 30u8 && count <= 30u8 && cur <= 30u8 && byte <= 30u8 && cur != src && cur != dst && cur != count
+    let regs_ok: bool8 = src <= 30u8 && dst <= 30u8 && count <= 30u8 && cur <= 30u8 && byte <= 30u8 && cur != src && cur != dst && cur != count
         && byte != src && byte != dst && byte != count && byte != cur;
     transition regs_ok {
         true -> {
@@ -453,7 +453,7 @@ public machine encode_zero_bytes_a64(
 }
 
 machine pstep(
-    has_label: bool,
+    has_label: bool8,
     label: u8,
     kind: u8,
     r0: u8,
@@ -484,8 +484,8 @@ public machine encode_compare_byte_sequences_a64(
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    let ok_in: bool = lb <= 30u8 && lc <= 30u8 && rb <= 30u8 && rc <= 30u8 && cur <= 30u8 && lbyte <= 30u8 && rbyte <= 30u8 && res <= 30u8;
-    let ok_early: bool = cur != lb && cur != lc && cur != rb && cur != rc && lbyte != lb && lbyte != lc && lbyte != rb && lbyte != rc && lbyte != cur
+    let ok_in: bool8 = lb <= 30u8 && lc <= 30u8 && rb <= 30u8 && rc <= 30u8 && cur <= 30u8 && lbyte <= 30u8 && rbyte <= 30u8 && res <= 30u8;
+    let ok_early: bool8 = cur != lb && cur != lc && cur != rb && cur != rc && lbyte != lb && lbyte != lc && lbyte != rb && lbyte != rc && lbyte != cur
         && rbyte != lb && rbyte != lc && rbyte != rb && rbyte != rc && rbyte != cur && rbyte != lbyte && res != lb && res != lc && res != rb && res != rc
         && res != cur && res != lbyte && res != rbyte;
     transition ok_in && ok_early {
@@ -533,7 +533,7 @@ machine push_step(
 machine push_cmp_br(
     steps: @mutable [|sfe|::PlanStep],
     pos: u64,
-    has_lbl: bool,
+    has_lbl: bool8,
     lbl: u8,
     byte_reg: u8,
     imm: u16,
@@ -997,7 +997,7 @@ public machine encode_scan_byte_sequence_a64(
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {
-    let ok_regs: bool = base <= 30u8 && count <= 30u8 && cursor <= 30u8 && byte <= 30u8 && result_reg <= 30u8 && cursor != base && cursor != count
+    let ok_regs: bool8 = base <= 30u8 && count <= 30u8 && cursor <= 30u8 && byte <= 30u8 && result_reg <= 30u8 && cursor != base && cursor != count
         && byte != base && byte != count && byte != cursor && result_reg != base && result_reg != count && result_reg != cursor && result_reg != byte;
     transition ok_regs {
         true -> {
@@ -1126,7 +1126,7 @@ public machine encode_codec_step_word(
 }
 
 public machine encode_encoded_scalar_fast_prefix(
-    load: bool,
+    load: bool8,
     address: u8,
     codec: u8,
     val_or_res: u8,
@@ -1280,7 +1280,7 @@ machine append_directed_wrap(
     out: @mutable [u8],
     pos: u64,
     rounding: u8,
-    double: bool,
+    double: bool8,
     res: u8,
     op_word: u32
 ) -> |io|::AppendBytesResult
@@ -1310,7 +1310,7 @@ machine append_directed_wrap(
 }
 
 machine word_f_cmge(
-    double: bool,
+    double: bool8,
     vd: u8,
     vn: u8,
     vm: u8
@@ -1324,7 +1324,7 @@ machine word_f_cmge(
 }
 
 machine word_ror_self(
-    wide: bool,
+    wide: bool8,
     rd: u8,
     shift: u8
 ) -> u32
@@ -1338,7 +1338,7 @@ machine word_ror_self(
 
 machine encode_ieee_predicate(
     op: u8,
-    double: bool,
+    double: bool8,
     src: u8,
     res: u8,
     out: @mutable [u8]
@@ -1434,7 +1434,7 @@ machine encode_ieee_predicate(
 }
 
 machine encode_ieee_classify(
-    double: bool,
+    double: bool8,
     src: u8,
     res: u8,
     out: @mutable [u8]
@@ -1597,12 +1597,12 @@ machine int_carrier_bits(
 
 machine int_carrier_signed(
     carrier: u8
-) -> bool {
+) -> bool8 {
     carrier >= |sfs|::CARRIER_I8 && carrier <= |sfs|::CARRIER_I64
 }
 
 machine encode_trapping_trunc(
-    double: bool,
+    double: bool8,
     carrier: u8,
     src: u8,
     res: u8,
@@ -1615,7 +1615,7 @@ machine encode_trapping_trunc(
         _ -> push_w2(out, 0u64, |sfs|::word_fmov_to_v(false, REG_L, src), |sfs|::word_f_one(false, 5u32, REG_L, REG_L))
     };
     let bits: u8 = int_carrier_bits(carrier);
-    let signed_c: bool = int_carrier_signed(carrier);
+    let signed_c: bool8 = int_carrier_signed(carrier);
     let mag: u64 = match signed_c {
         true -> (bits - 1u8) as u64,
         _ -> bits as u64
@@ -1677,7 +1677,7 @@ machine narrow_trunc_max_bits(
 }
 
 machine encode_narrow_trunc(
-    double: bool,
+    double: bool8,
     carrier: u8,
     src: u8,
     res: u8,
@@ -1689,7 +1689,7 @@ machine encode_narrow_trunc(
         true -> push_w(out, 0u64, |sfs|::word_fmov_to_v(true, REG_L, src)),
         _ -> push_w2(out, 0u64, |sfs|::word_fmov_to_v(false, REG_L, src), |sfs|::word_f_one(false, 5u32, REG_L, REG_L))
     };
-    let signed_c: bool = int_carrier_signed(carrier);
+    let signed_c: bool8 = int_carrier_signed(carrier);
     transition p0.ok && p0.next_len <= out.length {
         true -> {
             let p1: |io|::AppendBytesResult = append_materialize_top_down(out, p0.next_len, narrow_trunc_min_bits(carrier), res);
@@ -1750,7 +1750,7 @@ machine ieee_binary_op_code(
 
 machine encode_ieee_compare(
     cmp_rel: u8,
-    double: bool,
+    double: bool8,
     lhs: u8,
     rhs: u8,
     res: u8,
@@ -1795,7 +1795,7 @@ machine encode_ieee_compare(
 
 public machine encode_ieee_float_arithmetic(
     op: u8,
-    double: bool,
+    double: bool8,
     rounding: u8,
     cmp_rel: u8,
     int_carrier: u8,
@@ -1927,7 +1927,7 @@ public machine encode_ieee_float_arithmetic(
                 op == IEEE_TRUNC_TRAPPING -> encode_trapping_trunc(double, int_carrier, r0, res, out),
                 op == IEEE_TRUNC_SATURATING -> {
                     let bits: u8 = int_carrier_bits(int_carrier);
-                    let signed_c: bool = int_carrier_signed(int_carrier);
+                    let signed_c: bool8 = int_carrier_signed(int_carrier);
                     transition bits < 32u8 {
                         true -> encode_narrow_trunc(double, int_carrier, r0, res, out),
                         _ -> {
@@ -1942,7 +1942,7 @@ public machine encode_ieee_float_arithmetic(
                 },
                 op == IEEE_FROM_INT -> {
                     let bits: u8 = int_carrier_bits(int_carrier);
-                    let signed_c: bool = int_carrier_signed(int_carrier);
+                    let signed_c: bool8 = int_carrier_signed(int_carrier);
                     transition bits < 32u8 {
                         true -> {
                             let imms: u8 = match bits == 16u8 {

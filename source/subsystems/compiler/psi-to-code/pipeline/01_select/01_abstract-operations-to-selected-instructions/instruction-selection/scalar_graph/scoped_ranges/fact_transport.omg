@@ -54,24 +54,24 @@ public data VirtualRegisterSpec [copy] {
     source_value: u64;
     origin_instruction: u64;
     origin_block: u64;
-    has_entry_fixed_view: bool;
+    has_entry_fixed_view: bool8;
     reg_class: u64;
     scalar_kind: ScalarTypeKind;
     int_bits: u64;
-    int_signed: bool;
+    int_signed: bool8;
 }
 
 public data SelectedOperandSpec [copy] {
     virtual_register: u64;
-    reads: bool;
-    writes: bool;
+    reads: bool8;
+    writes: bool8;
     reg_class: u64;
 }
 
 public data SelectedInstSpec [copy] {
     id: u64;
     kind: SelectedInstKind;
-    ext_signed: bool;
+    ext_signed: bool8;
     ext_bits: u64;
     op_start: u64;
     op_len: u64;
@@ -80,14 +80,14 @@ public data SelectedInstSpec [copy] {
 }
 
 public data EdgeBindingSpec [copy] {
-    is_register_transport: bool;
+    is_register_transport: bool8;
     argument_reg: u64;
     parameter_reg: u64;
 }
 
 public data SelectedSuccessorSpec [copy] {
     target_block: u64;
-    has_psi_edge: bool;
+    has_psi_edge: bool8;
     psi_edge: u64;
     role: SelectedSuccessorRole;
     source_target: u64;
@@ -124,18 +124,18 @@ public data FoldedTerminatorSource [copy] {
 }
 
 public data RegisterDefSummary [copy] {
-    entry_defined: bool;
+    entry_defined: bool8;
     instruction_def_count: u64;
-    has_defining_instruction: bool;
+    has_defining_instruction: bool8;
     defining_instruction: u64;
-    has_edge_target_block: bool;
+    has_edge_target_block: bool8;
     edge_target_block: u64;
-    multiple_edge_targets: bool;
+    multiple_edge_targets: bool8;
 }
 
 public data SelectedIncomingEdge [copy] {
     predecessor: u64;
-    has_psi_edge: bool;
+    has_psi_edge: bool8;
     psi_edge: u64;
     role: SelectedSuccessorRole;
     source_target: u64;
@@ -163,12 +163,12 @@ public data SingleDefReg [copy] {
 }
 
 public data SemanticValueLookup [copy] {
-    present: bool;
+    present: bool8;
     value_id: u64;
 }
 
 public data FactTransportResult [copy] {
-    has_selected_value_ranges: bool;
+    has_selected_value_ranges: bool8;
     register_range_count: u64;
     block_offset_count: u64;
     block_entry_count: u64;
@@ -196,7 +196,7 @@ public machine register_semantic_source_value(
 public machine is_narrow_or_boolean_entry_scalar(
     scalar_kind: ScalarTypeKind,
     int_bits: u64
-) -> bool {
+) -> bool8 {
     match scalar_kind {
         ScalarTypeKind::Integer -> int_bits != 64u64,
         ScalarTypeKind::Boolean -> true,
@@ -207,7 +207,7 @@ public machine is_narrow_or_boolean_entry_scalar(
 public machine is_ranged_selected_scalar(
     scalar_kind: ScalarTypeKind,
     int_bits: u64
-) -> bool {
+) -> bool8 {
     match scalar_kind {
         ScalarTypeKind::Boolean -> true,
         ScalarTypeKind::Integer -> int_bits >= 1u64 && int_bits <= 64u64,
@@ -218,7 +218,7 @@ public machine is_ranged_selected_scalar(
 machine scalar_type_eq(
     a: VirtualRegisterSpec,
     b: VirtualRegisterSpec
-) -> bool {
+) -> bool8 {
     match a.scalar_kind {
         ScalarTypeKind::Boolean ->
             match b.scalar_kind {
@@ -245,8 +245,8 @@ public machine instruction_normalizes_narrow_scalar(
     inst: SelectedInstSpec,
     scalar_kind: ScalarTypeKind,
     int_bits: u64,
-    int_signed: bool
-) -> bool {
+    int_signed: bool8
+) -> bool8 {
     match scalar_kind {
         ScalarTypeKind::Boolean ->
             match inst.kind {
@@ -273,7 +273,7 @@ public machine instruction_strictly_normalizes_narrow_scalar(
     inst: SelectedInstSpec,
     operands: @[SelectedOperandSpec],
     vregs: @[VirtualRegisterSpec]
-) -> bool {
+) -> bool8 {
     match inst.op_len != 2u64 || operands.length < 2u64 || inst.op_start > operands.length - 2u64 {
         true -> false,
         false -> {
@@ -332,7 +332,7 @@ public machine verified_single_def_source_value(
 machine seed_canonical_defs_loop(
     defs: @[ValueDefPair],
     vregs: @[VirtualRegisterSpec],
-    canonical: @mutable [bool],
+    canonical: @mutable [bool8],
     idx: u64
 )
     requires idx <= defs.length
@@ -361,7 +361,7 @@ machine seed_canonical_defs_loop(
 
 machine seed_canonical_entries_loop(
     vregs: @[VirtualRegisterSpec],
-    canonical: @mutable [bool],
+    canonical: @mutable [bool8],
     idx: u64
 )
     requires idx <= vregs.length
@@ -370,7 +370,7 @@ machine seed_canonical_entries_loop(
         true -> {},
         false -> {
             let r: VirtualRegisterSpec = vregs[idx];
-            let ok_kind: bool = match r.origin_kind {
+            let ok_kind: bool8 = match r.origin_kind {
                 VRegOriginKind::EntryParameter -> true,
                 _ -> false
             };
@@ -388,7 +388,7 @@ machine seed_canonical_entries_loop(
 public machine init_canonical_registers_from_definitions(
     defs: @[ValueDefPair],
     vregs: @[VirtualRegisterSpec],
-    canonical: @mutable [bool]
+    canonical: @mutable [bool8]
 ) {
     seed_canonical_defs_loop(defs, vregs, canonical, 0u64);
     seed_canonical_entries_loop(vregs, canonical, 0u64);
@@ -399,7 +399,7 @@ machine contains_u64_loop(
     len: u64,
     idx: u64,
     target: u64
-) -> bool
+) -> bool8
     requires len <= items.length
     requires idx <= len
     terminates by len - idx {
@@ -473,7 +473,7 @@ machine upsert_folded_loop(
     idx: u64,
     host_block: u64,
     resolved_target: u64
-) -> bool
+) -> bool8
     requires len <= folded.length
     requires idx <= len
     terminates by len - idx {
@@ -505,7 +505,7 @@ public machine record_folded_terminator_source(
         true -> len,
         false -> {
             let resolved: u64 = find_folded_target_loop(folded, len, 0u64, folded_source_block);
-            let updated: bool = upsert_folded_loop(folded, len, 0u64, host_source_block, resolved);
+            let updated: bool8 = upsert_folded_loop(folded, len, 0u64, host_source_block, resolved);
             match updated {
                 true -> len,
                 false ->
@@ -533,7 +533,7 @@ machine operand_reads_reg_loop(
     start: u64,
     end: u64,
     reg_id: u64
-) -> bool
+) -> bool8
     requires end <= operands.length
     requires start <= end
     terminates by end - start {
@@ -554,7 +554,7 @@ machine prov_contains_val_loop(
     start: u64,
     end: u64,
     value_id: u64
-) -> bool
+) -> bool8
     requires end <= prov_vals.length
     requires start <= end
     terminates by end - start {
@@ -576,7 +576,7 @@ machine precedes_trapping_check_loop(
     end: u64,
     candidate_reg: u64,
     source_value: u64
-) -> bool
+) -> bool8
     requires end <= insts.length
     requires idx <= end
     terminates by end - idx {
@@ -584,15 +584,15 @@ machine precedes_trapping_check_loop(
         true -> false,
         false -> {
             let later: SelectedInstSpec = insts[idx];
-            let is_trap: bool = match later.kind {
+            let is_trap: bool8 = match later.kind {
                 SelectedInstKind::TrappingInteger -> true,
                 _ -> false
             };
-            let reads_cand: bool = match is_trap && later.op_start <= operands.length && later.op_len <= operands.length - later.op_start {
+            let reads_cand: bool8 = match is_trap && later.op_start <= operands.length && later.op_len <= operands.length - later.op_start {
                 true -> operand_reads_reg_loop(operands, later.op_start, later.op_start + later.op_len, candidate_reg),
                 false -> false
             };
-            let has_val: bool = match reads_cand && later.prov_val_start <= prov_vals.length && later.prov_val_len <= prov_vals.length - later.prov_val_start {
+            let has_val: bool8 = match reads_cand && later.prov_val_start <= prov_vals.length && later.prov_val_len <= prov_vals.length - later.prov_val_start {
                 true -> prov_contains_val_loop(prov_vals, later.prov_val_start, later.prov_val_start + later.prov_val_len, source_value),
                 false -> false
             };
@@ -617,7 +617,7 @@ machine init_entry_summaries_loop(
             let r: VirtualRegisterSpec = vregs[idx];
             match r.id < summaries.length {
                 true -> {
-                    let is_entry: bool = match r.origin_kind {
+                    let is_entry: bool8 = match r.origin_kind {
                         VRegOriginKind::EntryParameter -> true,
                         _ -> false
                     };
@@ -645,13 +645,13 @@ machine scan_inst_writes_loop(
     operands: @[SelectedOperandSpec],
     prov_vals: @[u64],
     inst_id: u64,
-    check_trapping_after: bool,
+    check_trapping_after: bool8,
     following_start: u64,
     block_inst_end: u64,
     op_idx: u64,
     op_end: u64,
     summaries: @mutable [RegisterDefSummary],
-    pre_trap: @mutable [bool]
+    pre_trap: @mutable [bool8]
 )
     requires op_end <= operands.length
     requires op_idx <= op_end
@@ -682,7 +682,7 @@ machine scan_inst_writes_loop(
                     match check_trapping_after && slot < vregs.length && slot < pre_trap.length {
                         true -> {
                             let vr: VirtualRegisterSpec = vregs[slot];
-                            let is_inst_res: bool = match vr.origin_kind {
+                            let is_inst_res: bool8 = match vr.origin_kind {
                                 VRegOriginKind::InstructionResult -> true,
                                 _ -> false
                             };
@@ -728,7 +728,7 @@ machine scan_block_insts_loop(
     inst_idx: u64,
     block_inst_end: u64,
     summaries: @mutable [RegisterDefSummary],
-    pre_trap: @mutable [bool]
+    pre_trap: @mutable [bool8]
 )
     requires block_inst_end <= insts.length
     requires inst_idx <= block_inst_end
@@ -850,7 +850,7 @@ machine scan_blocks_summaries_loop(
     bindings: @[EdgeBindingSpec],
     b_idx: u64,
     summaries: @mutable [RegisterDefSummary],
-    pre_trap: @mutable [bool]
+    pre_trap: @mutable [bool8]
 )
     requires b_idx <=
     blocks.length
@@ -908,21 +908,21 @@ machine scan_blocks_summaries_loop(
 
 machine seed_taint_loop(
     vregs: @[VirtualRegisterSpec],
-    unnormalized: @mutable [bool],
+    unnormalized: @mutable [bool8],
     idx: u64,
-    any_seeded: bool
-) -> bool
+    any_seeded: bool8
+) -> bool8
     requires idx <= vregs.length
     terminates by vregs.length - idx {
     match idx >= vregs.length {
         true -> any_seeded,
         false -> {
             let r: VirtualRegisterSpec = vregs[idx];
-            let is_entry: bool = match r.origin_kind {
+            let is_entry: bool8 = match r.origin_kind {
                 VRegOriginKind::EntryParameter -> true,
                 _ -> false
             };
-            let hit: bool = is_entry && r.id < unnormalized.length && is_narrow_or_boolean_entry_scalar(r.scalar_kind, r.int_bits);
+            let hit: bool8 = is_entry && r.id < unnormalized.length && is_narrow_or_boolean_entry_scalar(r.scalar_kind, r.int_bits);
             match hit {
                 true -> {
                     unnormalized[r.id] = true;
@@ -936,10 +936,10 @@ machine seed_taint_loop(
 
 machine inst_reads_tainted_loop(
     operands: @[SelectedOperandSpec],
-    unnormalized: @[bool],
+    unnormalized: @[bool8],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires end <= operands.length
     requires idx <= end
     terminates by end - idx {
@@ -947,7 +947,7 @@ machine inst_reads_tainted_loop(
         true -> false,
         false -> {
             let op: SelectedOperandSpec = operands[idx];
-            let hit: bool = op.reads && op.virtual_register < unnormalized.length && unnormalized[op.virtual_register];
+            let hit: bool8 = op.reads && op.virtual_register < unnormalized.length && unnormalized[op.virtual_register];
             match hit {
                 true -> true,
                 false -> inst_reads_tainted_loop(operands, unnormalized, idx + 1u64, end)
@@ -958,11 +958,11 @@ machine inst_reads_tainted_loop(
 
 machine taint_inst_writes_loop(
     operands: @[SelectedOperandSpec],
-    unnormalized: @mutable [bool],
+    unnormalized: @mutable [bool8],
     idx: u64,
     end: u64,
-    changed: bool
-) -> bool
+    changed: bool8
+) -> bool8
     requires end <= operands.length
     requires idx <= end
     terminates by end - idx {
@@ -986,13 +986,13 @@ machine taint_one_inst(
     inst: SelectedInstSpec,
     operands: @[SelectedOperandSpec],
     vregs: @[VirtualRegisterSpec],
-    unnormalized: @mutable [bool]
-) -> bool {
+    unnormalized: @mutable [bool8]
+) -> bool8 {
     match inst.op_start <= operands.length && inst.op_len <= operands.length - inst.op_start {
         false -> false,
         true -> {
             let op_end: u64 = inst.op_start + inst.op_len;
-            let reads_tainted: bool = inst_reads_tainted_loop(operands, unnormalized, inst.op_start, op_end);
+            let reads_tainted: bool8 = inst_reads_tainted_loop(operands, unnormalized, inst.op_start, op_end);
             match !reads_tainted {
                 true -> false,
                 false ->
@@ -1011,16 +1011,16 @@ machine taint_block_insts_loop(
     vregs: @[VirtualRegisterSpec],
     idx: u64,
     end: u64,
-    unnormalized: @mutable [bool],
-    changed: bool
-) -> bool
+    unnormalized: @mutable [bool8],
+    changed: bool8
+) -> bool8
     requires end <= insts.length
     requires idx <= end
     terminates by end - idx {
     match idx >= end {
         true -> changed,
         false -> {
-            let c: bool = taint_one_inst(insts[idx], operands, vregs, unnormalized);
+            let c: bool8 = taint_one_inst(insts[idx], operands, vregs, unnormalized);
             taint_block_insts_loop(insts, operands, vregs, idx + 1u64, end, unnormalized, changed || c)
         }
     }
@@ -1030,9 +1030,9 @@ machine taint_bindings_loop(
     bindings: @[EdgeBindingSpec],
     idx: u64,
     end: u64,
-    unnormalized: @mutable [bool],
-    changed: bool
-) -> bool
+    unnormalized: @mutable [bool8],
+    changed: bool8
+) -> bool8
     requires end <= bindings.length
     requires idx <= end
     terminates by end - idx {
@@ -1040,7 +1040,7 @@ machine taint_bindings_loop(
         true -> changed,
         false -> {
             let b: EdgeBindingSpec = bindings[idx];
-            let hit: bool = b.is_register_transport && b.argument_reg < unnormalized.length && unnormalized[b.argument_reg] && b.parameter_reg < unnormalized.length
+            let hit: bool8 = b.is_register_transport && b.argument_reg < unnormalized.length && unnormalized[b.argument_reg] && b.parameter_reg < unnormalized.length
                 && !unnormalized[b.parameter_reg];
             match hit {
                 true -> {
@@ -1058,9 +1058,9 @@ machine taint_succs_loop(
     bindings: @[EdgeBindingSpec],
     idx: u64,
     end: u64,
-    unnormalized: @mutable [bool],
-    changed: bool
-) -> bool
+    unnormalized: @mutable [bool8],
+    changed: bool8
+) -> bool8
     requires end <= succs.length
     requires idx <= end
     terminates by end - idx {
@@ -1068,7 +1068,7 @@ machine taint_succs_loop(
         true -> changed,
         false -> {
             let s: SelectedSuccessorSpec = succs[idx];
-            let c: bool = match s.bind_start <= bindings.length && s.bind_len <= bindings.length - s.bind_start {
+            let c: bool8 = match s.bind_start <= bindings.length && s.bind_len <= bindings.length - s.bind_start {
                 true -> taint_bindings_loop(bindings, s.bind_start, s.bind_start + s.bind_len, unnormalized, false),
                 false -> false
             };
@@ -1085,9 +1085,9 @@ machine taint_blocks_pass_loop(
     succs: @[SelectedSuccessorSpec],
     bindings: @[EdgeBindingSpec],
     b_idx: u64,
-    unnormalized: @mutable [bool],
-    changed: bool
-) -> bool
+    unnormalized: @mutable [bool8],
+    changed: bool8
+) -> bool8
     requires b_idx <=
     blocks.length
     terminates by
@@ -1096,15 +1096,15 @@ machine taint_blocks_pass_loop(
         true -> changed,
         false -> {
             let blk: SelectedBlockSpec = blocks[b_idx];
-            let c1: bool = match blk.inst_start <= insts.length && blk.inst_len <= insts.length - blk.inst_start {
+            let c1: bool8 = match blk.inst_start <= insts.length && blk.inst_len <= insts.length - blk.inst_start {
                 true -> taint_block_insts_loop(insts, operands, vregs, blk.inst_start, blk.inst_start + blk.inst_len, unnormalized, false),
                 false -> false
             };
-            let c2: bool = match blk.terminator_inst_idx < insts.length {
+            let c2: bool8 = match blk.terminator_inst_idx < insts.length {
                 true -> taint_one_inst(insts[blk.terminator_inst_idx], operands, vregs, unnormalized),
                 false -> false
             };
-            let c3: bool = match blk.succ_start <= succs.length && blk.succ_len <= succs.length - blk.succ_start {
+            let c3: bool8 = match blk.succ_start <= succs.length && blk.succ_len <= succs.length - blk.succ_start {
                 true -> taint_succs_loop(succs, bindings, blk.succ_start, blk.succ_start + blk.succ_len, unnormalized, false),
                 false -> false
             };
@@ -1120,14 +1120,14 @@ machine taint_fixpoint_loop(
     vregs: @[VirtualRegisterSpec],
     succs: @[SelectedSuccessorSpec],
     bindings: @[EdgeBindingSpec],
-    unnormalized: @mutable [bool],
+    unnormalized: @mutable [bool8],
     budget: u64
 )
     terminates by budget {
     match budget == 0u64 {
         true -> {},
         false -> {
-            let changed: bool = taint_blocks_pass_loop(blocks, insts, operands, vregs, succs, bindings, 0u64, unnormalized, false);
+            let changed: bool8 = taint_blocks_pass_loop(blocks, insts, operands, vregs, succs, bindings, 0u64, unnormalized, false);
             match changed {
                 true -> taint_fixpoint_loop(blocks, insts, operands, vregs, succs, bindings, unnormalized, budget - 1u64),
                 false -> {}
@@ -1143,13 +1143,13 @@ public machine compute_unnormalized_entry_taint(
     operands: @[SelectedOperandSpec],
     succs: @[SelectedSuccessorSpec],
     bindings: @[EdgeBindingSpec],
-    normalize_entry_integers: bool,
-    unnormalized: @mutable [bool]
+    normalize_entry_integers: bool8,
+    unnormalized: @mutable [bool8]
 ) {
     match !normalize_entry_integers {
         true -> {},
         false -> {
-            let seeded: bool = seed_taint_loop(vregs, unnormalized, 0u64, false);
+            let seeded: bool8 = seed_taint_loop(vregs, unnormalized, 0u64, false);
             match seeded {
                 true -> {
                     taint_fixpoint_loop(blocks, insts, operands, vregs, succs, bindings, unnormalized, vregs.length);
@@ -1393,12 +1393,12 @@ machine propagate_copy_insts_loop(
     operands: @[SelectedOperandSpec],
     vregs: @[VirtualRegisterSpec],
     summaries: @[RegisterDefSummary],
-    pre_trap: @[bool],
+    pre_trap: @[bool8],
     idx: u64,
     end: u64,
-    canonical: @mutable [bool],
-    changed: bool
-) -> bool
+    canonical: @mutable [bool8],
+    changed: bool8
+) -> bool8
     requires end <= insts.length
     requires idx <= end
     terminates by end - idx {
@@ -1406,11 +1406,11 @@ machine propagate_copy_insts_loop(
         true -> changed,
         false -> {
             let inst: SelectedInstSpec = insts[idx];
-            let is_copy: bool = match inst.kind {
+            let is_copy: bool8 = match inst.kind {
                 SelectedInstKind::CopyI64 -> true,
                 _ -> false
             };
-            let next_changed: bool = match !is_copy || inst.op_len != 2u64 || operands.length < 2u64 || inst.op_start > operands.length - 2u64 {
+            let next_changed: bool8 = match !is_copy || inst.op_len != 2u64 || operands.length < 2u64 || inst.op_start > operands.length - 2u64 {
                 true -> changed,
                 false -> {
                     let read_op: SelectedOperandSpec = operands[inst.op_start];
@@ -1420,7 +1420,7 @@ machine propagate_copy_insts_loop(
                         false -> {
                             let s_slot: u64 = read_op.virtual_register;
                             let d_slot: u64 = write_op.virtual_register;
-                            let valid_slots: bool = s_slot < canonical.length && d_slot < canonical.length && s_slot < vregs.length && d_slot < vregs.length
+                            let valid_slots: bool8 = s_slot < canonical.length && d_slot < canonical.length && s_slot < vregs.length && d_slot < vregs.length
                                 && d_slot < summaries.length && d_slot < pre_trap.length;
                             match !valid_slots {
                                 true -> changed,
@@ -1462,11 +1462,11 @@ machine propagate_copy_blocks_loop(
     operands: @[SelectedOperandSpec],
     vregs: @[VirtualRegisterSpec],
     summaries: @[RegisterDefSummary],
-    pre_trap: @[bool],
+    pre_trap: @[bool8],
     b_idx: u64,
-    canonical: @mutable [bool],
-    changed: bool
-) -> bool
+    canonical: @mutable [bool8],
+    changed: bool8
+) -> bool8
     requires b_idx <=
     blocks.length
     terminates by
@@ -1475,7 +1475,7 @@ machine propagate_copy_blocks_loop(
         true -> changed,
         false -> {
             let blk: SelectedBlockSpec = blocks[b_idx];
-            let c: bool = match blk.inst_start <= insts.length && blk.inst_len <= insts.length - blk.inst_start {
+            let c: bool8 = match blk.inst_start <= insts.length && blk.inst_len <= insts.length - blk.inst_start {
                 true -> propagate_copy_insts_loop(insts, operands, vregs, summaries, pre_trap, blk.inst_start, blk.inst_start + blk.inst_len, canonical, false),
                 false -> false
             };
@@ -1489,10 +1489,10 @@ machine all_incoming_canonical_loop(
     idx: u64,
     end: u64,
     vregs: @[VirtualRegisterSpec],
-    canonical: @[bool],
+    canonical: @[bool8],
     param_reg: VirtualRegisterSpec,
     source_value: u64
-) -> bool
+) -> bool8
     requires end <= args.length
     requires idx <= end
     terminates by end - idx {
@@ -1500,7 +1500,7 @@ machine all_incoming_canonical_loop(
         true -> true,
         false -> {
             let arg_slot: u64 = args[idx];
-            let ok_arg: bool = arg_slot < canonical.length && canonical[arg_slot] && arg_slot < vregs.length;
+            let ok_arg: bool8 = arg_slot < canonical.length && canonical[arg_slot] && arg_slot < vregs.length;
             match !ok_arg {
                 true -> false,
                 false -> {
@@ -1522,9 +1522,9 @@ machine propagate_block_params_loop(
     param_offsets: @[u64],
     param_args: @[u64],
     idx: u64,
-    canonical: @mutable [bool],
-    changed: bool
-) -> bool
+    canonical: @mutable [bool8],
+    changed: bool8
+) -> bool8
     requires idx <= vregs.length
     terminates by vregs.length - idx {
     match idx >= vregs.length {
@@ -1532,11 +1532,11 @@ machine propagate_block_params_loop(
         false -> {
             let r: VirtualRegisterSpec = vregs[idx];
             let slot: u64 = r.id;
-            let is_bp: bool = match r.origin_kind {
+            let is_bp: bool8 = match r.origin_kind {
                 VRegOriginKind::BlockParameter -> true,
                 _ -> false
             };
-            let next_changed: bool = match !is_bp || slot >= canonical.length || canonical[slot] || slot >= summaries.length || param_offsets.length < 2u64
+            let next_changed: bool8 = match !is_bp || slot >= canonical.length || canonical[slot] || slot >= summaries.length || param_offsets.length < 2u64
                     || slot >= param_offsets.length - 1u64 {
                 true -> changed,
                 false -> {
@@ -1567,18 +1567,18 @@ machine canonical_fixpoint_loop(
     operands: @[SelectedOperandSpec],
     vregs: @[VirtualRegisterSpec],
     summaries: @[RegisterDefSummary],
-    pre_trap: @[bool],
+    pre_trap: @[bool8],
     param_offsets: @[u64],
     param_args: @[u64],
-    canonical: @mutable [bool],
+    canonical: @mutable [bool8],
     budget: u64
 )
     terminates by budget {
     match budget == 0u64 {
         true -> {},
         false -> {
-            let c1: bool = propagate_copy_blocks_loop(blocks, insts, operands, vregs, summaries, pre_trap, 0u64, canonical, false);
-            let c2: bool = propagate_block_params_loop(vregs, summaries, param_offsets, param_args, 0u64, canonical, false);
+            let c1: bool8 = propagate_copy_blocks_loop(blocks, insts, operands, vregs, summaries, pre_trap, 0u64, canonical, false);
+            let c2: bool8 = propagate_block_params_loop(vregs, summaries, param_offsets, param_args, 0u64, canonical, false);
             match c1 || c2 {
                 true -> canonical_fixpoint_loop(blocks, insts, operands, vregs, summaries, pre_trap, param_offsets, param_args, canonical, budget - 1u64),
                 false -> {}
@@ -1588,9 +1588,9 @@ machine canonical_fixpoint_loop(
 }
 
 machine copy_seeded_canonical_loop(
-    seeded: @[bool],
-    pre_trap: @[bool],
-    canonical: @mutable [bool],
+    seeded: @[bool8],
+    pre_trap: @[bool8],
+    canonical: @mutable [bool8],
     idx: u64,
     count: u64
 )
@@ -1755,7 +1755,7 @@ machine count_source_block_occurrences_loop(
         true -> acc,
         false -> {
             let blk: SelectedBlockSpec = blocks[idx];
-            let is_src: bool = match blk.origin_kind {
+            let is_src: bool8 = match blk.origin_kind {
                 SelectedBlockOriginKind::Source -> blk.origin_source_block == source_block_id,
                 _ -> false
             };
@@ -1773,7 +1773,7 @@ machine source_block_is_unique_and_undisqualified(
     disqualified: @[u64],
     disqualified_len: u64,
     source_block_id: u64
-) -> bool {
+) -> bool8 {
     match disqualified_len > disqualified.length {
         true -> false,
         false ->
@@ -1790,7 +1790,7 @@ machine has_source_edge_loop(
     from_block: u64,
     edge_id: u64,
     to_block: u64
-) -> bool
+) -> bool8
     requires idx <= source_edges.length
     terminates by source_edges.length - idx {
     match idx >= source_edges.length {
@@ -1807,7 +1807,7 @@ machine has_source_edge_loop(
 
 machine is_role_semantic(
     role: SelectedSuccessorRole
-) -> bool {
+) -> bool8 {
     match role {
         SelectedSuccessorRole::Semantic -> true,
         SelectedSuccessorRole::EdgeTransferContinuation -> false,
@@ -1817,7 +1817,7 @@ machine is_role_semantic(
 
 machine is_role_edge_transfer_continuation(
     role: SelectedSuccessorRole
-) -> bool {
+) -> bool8 {
     match role {
         SelectedSuccessorRole::EdgeTransferContinuation -> true,
         SelectedSuccessorRole::Semantic -> false,
@@ -1835,7 +1835,7 @@ machine verify_incoming_edges_loop(
     source_block_id: u64,
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires end <= pred_edges.length
     requires idx <= end
     terminates by end - idx {
@@ -1847,7 +1847,7 @@ machine verify_incoming_edges_loop(
                 true -> false,
                 false -> {
                     let pred_blk: SelectedBlockSpec = blocks[inc.predecessor];
-                    let edge_ok: bool = match pred_blk.origin_kind {
+                    let edge_ok: bool8 = match pred_blk.origin_kind {
                         SelectedBlockOriginKind::Source ->
                             is_role_semantic(inc.role) && inc.has_psi_edge && source_block_is_unique_and_undisqualified(
                                 blocks,
@@ -1868,7 +1868,7 @@ machine verify_incoming_edges_loop(
                                                     && gp_inc.psi_edge == pred_blk.origin_edge_id && gp_inc.predecessor < blocks.length {
                                                 true -> {
                                                     let gp_blk: SelectedBlockSpec = blocks[gp_inc.predecessor];
-                                                    let gp_is_src: bool = match gp_blk.origin_kind {
+                                                    let gp_is_src: bool8 = match gp_blk.origin_kind {
                                                         SelectedBlockOriginKind::Source -> true,
                                                         _ -> false
                                                     };
@@ -1928,12 +1928,12 @@ public machine block_refinement_cfg_is_sound(
     source_edges: @[SourceEdgeSpec],
     pred_offsets: @[u64],
     pred_edges: @[SelectedIncomingEdge]
-) -> bool {
+) -> bool8 {
     match !source_block_is_unique_and_undisqualified(blocks, disqualified, disqualified_len, source_block_id) {
         true -> false,
         false -> {
-            let is_sel_entry: bool = block_id == selected_entry_block;
-            let is_src_entry: bool = source_block_id == source_entry_block;
+            let is_sel_entry: bool8 = block_id == selected_entry_block;
+            let is_src_entry: bool8 = source_block_id == source_entry_block;
             match is_sel_entry != is_src_entry || pred_offsets.length < 2u64 || block_id >= pred_offsets.length - 1u64 {
                 true -> false,
                 false -> {
@@ -1992,7 +1992,7 @@ machine register_range_equals_loop(
     idx: u64,
     register_id: u64,
     candidate: |sr|::ClosedInterval
-) -> bool
+) -> bool8
     requires len <= reg_ranges.length
     requires idx <= len
     terminates by len - idx {
@@ -2233,7 +2233,7 @@ machine project_blocks_refinements_loop(
         false -> {
             block_offsets[b_idx] = entry_len;
             let blk: SelectedBlockSpec = blocks[b_idx];
-            let is_src: bool = match blk.origin_kind {
+            let is_src: bool8 = match blk.origin_kind {
                 SelectedBlockOriginKind::Source -> true,
                 _ -> false
             };
@@ -2292,10 +2292,10 @@ machine project_blocks_refinements_loop(
 machine collect_register_ranges_loop(
     vregs: @[VirtualRegisterSpec],
     summaries: @[RegisterDefSummary],
-    canonical: @[bool],
-    pre_trap: @[bool],
-    unnormalized: @[bool],
-    normalize_entry_integers: bool,
+    canonical: @[bool8],
+    pre_trap: @[bool8],
+    unnormalized: @[bool8],
+    normalize_entry_integers: bool8,
     def_ranges: @[DefValueRange],
     idx: u64,
     single_defs: @mutable [SingleDefReg],
@@ -2310,7 +2310,7 @@ machine collect_register_ranges_loop(
         false -> {
             let r: VirtualRegisterSpec = vregs[idx];
             let slot: u64 = r.id;
-            let in_bounds: bool = slot < summaries.length && slot < canonical.length && slot < pre_trap.length && slot < unnormalized.length;
+            let in_bounds: bool8 = slot < summaries.length && slot < canonical.length && slot < pre_trap.length && slot < unnormalized.length;
             match in_bounds && canonical[slot] && !pre_trap[slot] && !(normalize_entry_integers && unnormalized[slot]) {
                 true -> {
                     let verified: SemanticValueLookup = verified_single_def_source_value(r, summaries[slot]);
@@ -2364,7 +2364,7 @@ machine collect_register_ranges_loop(
 }
 
 machine count_true_loop(
-    flags: @[bool],
+    flags: @[bool8],
     idx: u64,
     limit: u64,
     acc: u64
@@ -2400,7 +2400,7 @@ machine empty_fact_transport_result(
 }
 
 machine clear_bool_prefix_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     len: u64,
     idx: u64
 )
@@ -2444,17 +2444,17 @@ public machine project_function_selection_transport_into(
     source_edges: @[SourceEdgeSpec],
     def_ranges: @[DefValueRange],
     block_refinements: @[SourceBlockRefinement],
-    normalize_entry_integers: bool,
-    seeded_canonical: @[bool],
+    normalize_entry_integers: bool8,
+    seeded_canonical: @[bool8],
     disqualified_blocks: @[u64],
     disqualified_len: u64,
     reg_ranges_out: @mutable [RegisterRangeEntry],
     block_offsets_out: @mutable [u64],
     block_entries_out: @mutable [RegisterRangeEntry],
     summaries_scratch: @mutable [RegisterDefSummary],
-    pre_trap_scratch: @mutable [bool],
-    unnormalized_scratch: @mutable [bool],
-    canonical_scratch: @mutable [bool],
+    pre_trap_scratch: @mutable [bool8],
+    unnormalized_scratch: @mutable [bool8],
+    canonical_scratch: @mutable [bool8],
     param_offsets_scratch: @mutable [u64],
     param_cursors_scratch: @mutable [u64],
     param_args_scratch: @mutable [u64],
@@ -2524,7 +2524,7 @@ public machine project_function_selection_transport_into(
                     // 5) Build SelectedPredecessorsCsr and project verified per-block refinements.
                     mutable block_entry_len: u64 = 0u64;
                     mutable block_offset_len: u64 = 0u64;
-                    mutable pred_overflowed: bool = false;
+                    mutable pred_overflowed: bool8 = false;
                     match block_refinements.length > 0u64 && single_def_len > 0u64 && single_def_len <= single_defs_scratch.length && reg_range_len <= reg_ranges_out.length
                             && block_count < block_offsets_out.length {
                         true -> {
@@ -2611,8 +2611,8 @@ public machine project_function_selection_transport(
     source_edges: @[SourceEdgeSpec],
     def_ranges: @[DefValueRange],
     block_refinements: @[SourceBlockRefinement],
-    normalize_entry_integers: bool,
-    seeded_canonical: @[bool],
+    normalize_entry_integers: bool8,
+    seeded_canonical: @[bool8],
     disqualified_blocks: @[u64],
     disqualified_len: u64,
     reg_ranges_out: @mutable [RegisterRangeEntry],
@@ -2620,9 +2620,9 @@ public machine project_function_selection_transport(
     block_entries_out: @mutable [RegisterRangeEntry]
 ) -> FactTransportResult {
     mutable summaries: [RegisterDefSummary; 128];
-    mutable pre_trap: [bool; 128];
-    mutable unnormalized: [bool; 128];
-    mutable canonical: [bool; 128];
+    mutable pre_trap: [bool8; 128];
+    mutable unnormalized: [bool8; 128];
+    mutable canonical: [bool8; 128];
     mutable param_offsets: [u64; 129];
     mutable param_cursors: [u64; 128];
     mutable param_args: [u64; 256];

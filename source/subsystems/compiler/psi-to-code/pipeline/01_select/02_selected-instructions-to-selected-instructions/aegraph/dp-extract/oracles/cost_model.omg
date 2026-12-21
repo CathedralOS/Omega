@@ -228,7 +228,7 @@ public machine const_materialize_cost(
         },
         1u8 -> {
             // Fits in u32 OR sign-extended i32 (top 33 bits all 1 => c >= 0xFFFF_FFFF_8000_0000)
-            let fits_32: bool = c <= 4294967295u64 || c >= 18446744071562067968u64;
+            let fits_32: bool8 = c <= 4294967295u64 || c >= 18446744071562067968u64;
             transition fits_32 {
                 true -> 1u32,
                 _ -> 2u32

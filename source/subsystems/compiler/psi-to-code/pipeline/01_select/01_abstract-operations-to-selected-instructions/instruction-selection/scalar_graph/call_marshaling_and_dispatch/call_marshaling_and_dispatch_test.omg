@@ -17,7 +17,7 @@ public machine run_call_marshaling_and_dispatch_test<const Test: CallMarshalingA
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -413,7 +413,7 @@ machine empty_call_builder_state(
 machine inst_kind_eq(
     a: |cl|::CallInstKind,
     b: |cl|::CallInstKind
-) -> bool {
+) -> bool8 {
     let ta: u64 = match a {
         |cl|::CallInstKind::CallUnit -> 1u64,
         |cl|::CallInstKind::CallScalar -> 2u64,
@@ -1937,17 +1937,17 @@ public machine test_sort_normalized_foreign_operands_with_scratch_stable_and_fai
     mutable out_regs: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     // Negative twin: undersized scratch fails closed when sorting is needed.
-    let too_small: bool = |cl|::sort_normalized_foreign_operands_with_scratch(@mutable ops[..], 8u64, @mutable small_scratch[..], @mutable out_regs[..]);
+    let too_small: bool8 = |cl|::sort_normalized_foreign_operands_with_scratch(@mutable ops[..], 8u64, @mutable small_scratch[..], @mutable out_regs[..]);
     assert_true(!too_small);
 
     // Positive: non-float precedes float, sorted by position, preserving input order on equal keys.
-    let ok: bool = |cl|::sort_normalized_foreign_operands_with_scratch(@mutable ops[..], 8u64, @mutable scratch[..], @mutable out_regs[..]);
+    let ok: bool8 = |cl|::sort_normalized_foreign_operands_with_scratch(@mutable ops[..], 8u64, @mutable scratch[..], @mutable out_regs[..]);
     assert_true(ok);
     assert_true(out_regs[0u64] == 104u64 && out_regs[1u64] == 204u64 && out_regs[2u64] == 107u64 && out_regs[3u64] == 102u64);
     assert_true(out_regs[4u64] == 103u64 && out_regs[5u64] == 203u64 && out_regs[6u64] == 101u64 && out_regs[7u64] == 201u64);
 
     // Already-sorted fast path succeeds even with undersized scratch.
-    let presorted_ok: bool = |cl|::sort_normalized_foreign_operands_with_scratch(@mutable ops[..], 8u64, @mutable small_scratch[..], @mutable out_regs[..]);
+    let presorted_ok: bool8 = |cl|::sort_normalized_foreign_operands_with_scratch(@mutable ops[..], 8u64, @mutable small_scratch[..], @mutable out_regs[..]);
     assert_true(presorted_ok && out_regs[0u64] == 104u64 && out_regs[7u64] == 201u64);
 }
 
@@ -1967,7 +1967,7 @@ machine fill_reverse_stable_foreign_ops(
             let reverse_slot: u64 = (count - 1u64) - index;
             // Alternate float/non-float and repeat each position twice across halves
             // to verify both reverse sorting and tie-breaking stability.
-            let is_float: bool = (index % 2u64) == 0u64;
+            let is_float: bool8 = (index % 2u64) == 0u64;
             let key_pos: u32 = ((reverse_slot / 2u64) % 16u64) as u32;
             let row: |cl|::ForeignSortedOperand = |cl|::ForeignSortedOperand {
                 is_float_class: is_float,

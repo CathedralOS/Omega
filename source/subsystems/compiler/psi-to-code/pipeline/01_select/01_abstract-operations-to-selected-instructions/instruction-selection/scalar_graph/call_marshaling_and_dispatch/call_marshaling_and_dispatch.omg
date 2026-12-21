@@ -28,13 +28,13 @@ public machine cmd_classify_invocation_provenance(
 // 3. call_lowering.omg
 public machine cmd_call_status_is_ok(
     s: |cl|::CallStatus
-) -> bool {
+) -> bool8 {
     |cl|::call_status_is_ok(s)
 }
 
 public machine cmd_call_target_kind_is_machine(
     k: |cl|::CallTargetKind
-) -> bool {
+) -> bool8 {
     |cl|::call_target_kind_is_machine(k)
 }
 

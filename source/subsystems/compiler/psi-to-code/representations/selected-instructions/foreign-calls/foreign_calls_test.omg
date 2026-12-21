@@ -27,7 +27,7 @@ public machine with_foreign_call_bufs<const Test: ForeignCallTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -1914,7 +1914,7 @@ public machine test_admit_foreign_call_template_unbounded_slices(
     mutable views_out: [u32; 24];
     mutable bytes_out: [u8; 320];
     mutable cbs_out: [|afc|::CallbackFixup; 24];
-    let ok_init: bool = |fcep|::fc_template_init_slice(
+    let ok_init: bool8 = |fcep|::fc_template_init_slice(
         @mutable tpl_hdr,
         @mutable views_out[..],
         @mutable bytes_out[..],

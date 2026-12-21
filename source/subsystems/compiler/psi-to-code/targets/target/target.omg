@@ -25,8 +25,7 @@ use target_semantics.omg as ts;
 public machine tgt_alpha_caller_saved(
     slot: u64
 ) -> u8
-    requires slot < |alpha|::CALLER_SAVED_COUNT
-{
+    requires slot < |alpha|::CALLER_SAVED_COUNT {
     |alpha|::caller_saved(slot)
 }
 
@@ -40,7 +39,7 @@ public machine tgt_name_range(
 public machine tgt_aarch64_digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     |af|::digest32_eq(a, b)
 }
 
@@ -90,7 +89,7 @@ public machine tgt_component_locator_new(
 
 public machine tgt_supports_elf_interpreter(
     target: u8
-) -> bool {
+) -> bool8 {
     |el|::target_supports_elf_interpreter(target)
 }
 
@@ -111,12 +110,12 @@ public machine tgt_evaluated_syscall_identity_digest(
 public machine tgt_settle_application_metadata(
     request_kind: u8,
     requested_subsystem: u16,
-    has_requested_code_sig: bool,
+    has_requested_code_sig: bool8,
     requested_code_sig: @[u8],
     target: |tp|::NativeTarget,
     intent: u8,
     subsystem: u16,
-    has_authored_id: bool,
+    has_authored_id: bool8,
     authored_id: @[u8]
 ) -> |ir|::ImageMetadataSettlement {
     |ir|::settle_application_metadata(
@@ -142,7 +141,7 @@ public machine tgt_linux_fs_op_from_syscall(
 public machine tgt_bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     |tp|::bytes_eq(a, b)
 }
 

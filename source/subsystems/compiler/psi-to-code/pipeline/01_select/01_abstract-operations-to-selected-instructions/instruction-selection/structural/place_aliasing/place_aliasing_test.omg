@@ -15,7 +15,7 @@ public machine run_place_aliasing_test<const Test: PlaceAliasingTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -94,7 +94,7 @@ public machine test_deferred_local_walk_and_leaf_copy_aliasing()
 
     mutable stamps: [u32; 2];
     let deferred: |pa|::DeferredLocalWalkResult = |pa|::scan_straight_line_deferred_local(@blocks[..], @insts[..], 0u32, 1u32, true, @mutable stamps[..], 1u32);
-    let is_deferred: bool = match deferred.outcome {
+    let is_deferred: bool8 = match deferred.outcome {
         |pa|::DeferredLocalWalkOutcome::DeferredAlias -> true,
         _ -> false
     };
@@ -112,7 +112,7 @@ public machine test_deferred_local_walk_and_leaf_copy_aliasing()
         @mutable stamps[..],
         2u32
     );
-    let is_overwritten: bool = match overwritten.outcome {
+    let is_overwritten: bool8 = match overwritten.outcome {
         |pa|::DeferredLocalWalkOutcome::OverwrittenBeforeRead -> true,
         _ -> false
     };
@@ -454,7 +454,7 @@ machine make_empty_pa_inst(
 
 machine make_empty_pa_block(
     idx: u32,
-    is_entry: bool,
+    is_entry: bool8,
     inst_start: u64,
     inst_len: u64
 ) -> |paa|::PaBlock {
@@ -866,7 +866,7 @@ machine fill_large_scale_params(
         true -> {
             // 0..139: MutableBorrow (140 mutated & other_mutated > former 128 cap).
             // 140..179: SharedBorrow (40 pointer-backed sources for deferred locals).
-            let is_mut: bool = idx < 140u64;
+            let is_mut: bool8 = idx < 140u64;
             params[idx] = |paa|::PaFuncParam {
                 place_id: (idx + 1u64) as u32,
                 access: match is_mut {
@@ -1180,7 +1180,7 @@ public machine test_lifted_256_block_caps_deferred_and_local_vector()
         @mutable scratch.sl_stamps[..],
         1u32
     );
-    let sl_is_deferred: bool = match sl_ok.outcome {
+    let sl_is_deferred: bool8 = match sl_ok.outcome {
         |pa|::DeferredLocalWalkOutcome::DeferredAlias -> true,
         _ -> false
     };
@@ -1197,7 +1197,7 @@ public machine test_lifted_256_block_caps_deferred_and_local_vector()
         @mutable scratch.sl_stamps[..],
         2u32
     );
-    let sl_is_none: bool = match sl_cyc.outcome {
+    let sl_is_none: bool8 = match sl_cyc.outcome {
         |pa|::DeferredLocalWalkOutcome::None -> true,
         _ -> false
     };
@@ -1254,7 +1254,7 @@ public machine test_lifted_256_block_caps_deferred_and_local_vector()
         transition idx < 400u64 {
             false -> {},
             true -> {
-                let is_last: bool = idx == 399u64;
+                let is_last: bool8 = idx == 399u64;
                 let icount: u32 = match is_last {
                     true -> 1u32,
                     false -> 0u32
@@ -1291,8 +1291,8 @@ public machine test_lifted_256_block_caps_deferred_and_local_vector()
         transition idx < 401u64 {
             false -> {},
             true -> {
-                let is_outside: bool = idx == 400u64;
-                let is_tail: bool = idx == 399u64;
+                let is_outside: bool8 = idx == 400u64;
+                let is_tail: bool8 = idx == 399u64;
                 let istart: u32 = match is_tail {
                     true -> 1u32,
                     false -> 0u32

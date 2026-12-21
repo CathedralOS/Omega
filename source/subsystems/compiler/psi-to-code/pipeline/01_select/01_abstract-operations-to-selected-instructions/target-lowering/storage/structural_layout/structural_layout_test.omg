@@ -34,7 +34,7 @@ public trait StructuralLayoutTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -3012,7 +3012,7 @@ public machine test_reference_leaf_paths_csr_and_fail_closed(
         t5_unclosed_arr,
         t6_cyclic
     ];
-    let contains_ref: [bool; 6] = [false, true, true, true, true, true];
+    let contains_ref: [bool8; 6] = [false, true, true, true, true, true];
 
     mutable f0_ref: |layout_base|::StructuralFieldRow = make_field_row_base(10u32, 10u32, |layout_base|::FIELD_TYPE_STRUCTURAL, u32_scalar, shape8);
     f0_ref.structural_target = 2u64;

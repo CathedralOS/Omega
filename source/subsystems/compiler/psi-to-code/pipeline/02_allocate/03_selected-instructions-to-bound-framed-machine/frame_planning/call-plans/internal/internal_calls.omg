@@ -51,7 +51,7 @@ public data MachineIndexRow [copy] {
 }
 
 public data UniqueMachineHit [copy] {
-    found_unique: bool;
+    found_unique: bool8;
     payload_index: u64;
 }
 
@@ -114,10 +114,10 @@ public data CallContractSpec [copy] {
     owner_operation: u64;
     boundary_id: u64;
     instruction_id: u64;
-    has_callee_machine: bool;
-    has_result_placement: bool;
-    owner_is_operation: bool;
-    is_installed_boundary: bool;
+    has_callee_machine: bool8;
+    has_result_placement: bool8;
+    owner_is_operation: bool8;
+    is_installed_boundary: bool8;
 }
 
 public data CalleeScalarAbiSpec [copy] {
@@ -125,8 +125,8 @@ public data CalleeScalarAbiSpec [copy] {
     abi_result_scalar_type: u64;
     abi_result_placement_tag: u64;
     abi_call_plan_tag: u64;
-    callee_result_is_scalar: bool;
-    has_mixed_structural_scalar: bool;
+    callee_result_is_scalar: bool8;
+    has_mixed_structural_scalar: bool8;
 }
 
 public data SelectedCallInstMeta [copy] {
@@ -136,13 +136,13 @@ public data SelectedCallInstMeta [copy] {
     output_vreg_scalar_type: u64;
     output_vreg_defining_inst: u64;
     output_vreg_source_value: u64;
-    has_output_vreg: bool;
-    output_vreg_is_inst_result: bool;
+    has_output_vreg: bool8;
+    output_vreg_is_inst_result: bool8;
 }
 
 public data ScalarCallResultCheck [copy] {
     error_code: u64;
-    has_result: bool;
+    has_result: bool8;
     result_scalar_type: u64;
     result_value: u64;
 }
@@ -169,8 +169,8 @@ machine find_matching_scalar_call_row(
         false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
             let row: AbstractScalarCallRow = rows[row_index];
-            let owner_ok: bool = contract.owner_is_operation && row.operation == contract.owner_operation;
-            let target_ok: bool = match row.origin_kind == CALL_ORIGIN_AUTHORED {
+            let owner_ok: bool8 = contract.owner_is_operation && row.operation == contract.owner_operation;
+            let target_ok: bool8 = match row.origin_kind == CALL_ORIGIN_AUTHORED {
                 true -> !contract.is_installed_boundary && row.authored_callee == contract.callee_machine,
                 false -> row.origin_kind == CALL_ORIGIN_BOUNDARY && contract.is_installed_boundary && row.boundary_id == contract.boundary_id
             };
@@ -243,7 +243,7 @@ public machine validate_scalar_call_result(
                     },
                 true -> {
                     let row: AbstractScalarCallRow = abstract_rows[row_hit.index];
-                    let abi_ok: bool = callee_abi.has_mixed_structural_scalar && callee_abi.callee_result_is_scalar && callee_abi.callee_result_scalar_type == row.result_scalar_type
+                    let abi_ok: bool8 = callee_abi.has_mixed_structural_scalar && callee_abi.callee_result_is_scalar && callee_abi.callee_result_scalar_type == row.result_scalar_type
                         && callee_abi.abi_result_scalar_type == row.result_scalar_type && callee_abi.abi_result_placement_tag == contract.result_placement_tag
                         && callee_abi.abi_call_plan_tag == contract.call_plan_tag;
                     match abi_ok {
@@ -275,7 +275,7 @@ public machine validate_scalar_call_result(
                                                 result_value: row.result_value
                                             },
                                         false -> {
-                                            let call_ok: bool = inst.kind == CALL_INST_CALL_SCALAR && inst.target_machine == contract.callee_machine
+                                            let call_ok: bool8 = inst.kind == CALL_INST_CALL_SCALAR && inst.target_machine == contract.callee_machine
                                                 && inst.has_output_vreg && inst.output_vreg_scalar_type == row.result_scalar_type && inst.output_vreg_is_inst_result
                                                 && inst.output_vreg_defining_inst == contract.instruction_id && inst.output_vreg_source_value == row.result_value;
                                             match call_ok {
@@ -315,11 +315,11 @@ public data DescriptorProducerRow [copy] {
     kind: u64;
     place: u64;
     structural_type: u64;
-    is_nonlinear_multiplicity: bool;
-    qualifications_empty: bool;
-    projected_qualifications_empty: bool;
-    projected_qualifications_valid: bool;
-    claims_empty: bool;
+    is_nonlinear_multiplicity: bool8;
+    qualifications_empty: bool8;
+    projected_qualifications_empty: bool8;
+    projected_qualifications_valid: bool8;
+    claims_empty: bool8;
 }
 
 public data ViewArgumentSpec [copy] {
@@ -331,11 +331,11 @@ public data ViewArgumentSpec [copy] {
     shape_byte_size: u64;
     shape_alignment: u64;
     source_byte_offset: u64;
-    has_path: bool;
-    path_segments_valid: bool;
-    has_fixed_array_length: bool;
-    has_element_stride: bool;
-    referent_unchanged: bool;
+    has_path: bool8;
+    path_segments_valid: bool8;
+    has_fixed_array_length: bool8;
+    has_element_stride: bool8;
+    referent_unchanged: bool8;
 }
 
 public data LocalViewSlotMeta [copy] {
@@ -355,7 +355,7 @@ public data ViewMemoryAccessMeta [copy] {
     origin_kind: u64;
     origin_id: u64;
     place: u64;
-    is_address_local: bool;
+    is_address_local: bool8;
     slot_id: u64;
     byte_offset: u64;
     byte_count: u64;
@@ -366,10 +366,10 @@ public data ViewFrameAddrInst [copy] {
     id: u64;
     slot_id: u64;
     byte_offset: u64;
-    is_local_frame_address: bool;
-    last_prov_op_matches: bool;
-    prov_is_empty: bool;
-    belongs_to_owner_block: bool;
+    is_local_frame_address: bool8;
+    last_prov_op_matches: bool8;
+    prov_is_empty: bool8;
+    belongs_to_owner_block: bool8;
 }
 
 public data BlockParamViewSpec [copy] {
@@ -377,8 +377,8 @@ public data BlockParamViewSpec [copy] {
     structural_type: u64;
     param_access: u64;
     descriptor_access: u64;
-    owned_transfer_matches: bool;
-    qualifications_empty: bool;
+    owned_transfer_matches: bool8;
+    qualifications_empty: bool8;
 }
 
 public data ViewLocationResult [copy] {
@@ -495,7 +495,7 @@ machine find_unique_view_access(
         false -> ScalarRowHit { found_count: found_count, index: found_index },
         true -> {
             let access: ViewMemoryAccessMeta = accesses[access_index];
-            let ok: bool = access.origin_kind == origin_kind && access.origin_id == origin_id && access.place == place && access.is_address_local
+            let ok: bool8 = access.origin_kind == origin_kind && access.origin_id == origin_id && access.place == place && access.is_address_local
                 && access.slot_id == slot_id && access.byte_offset == 0u64;
             match ok {
                 true ->
@@ -580,7 +580,7 @@ public machine validate_local_view_location(
     match byte_size == 0u64 {
         true -> err_view(IC_ERR_LOCAL_VIEW_CARRIER),
         false -> {
-            let arg_ok: bool = match arg.has_path {
+            let arg_ok: bool8 = match arg.has_path {
                 true ->
                     (arg.access == ACCESS_SHARED_BORROW || arg.access == ACCESS_MUTABLE_BORROW || arg.access == ACCESS_WRITE_ONLY_BORROW) && arg.path_segments_valid
                         && arg.shape_alignment > 0u64 && !arg.has_fixed_array_length && !arg.has_element_stride,
@@ -601,7 +601,7 @@ public machine validate_local_view_location(
                                 false -> err_view(IC_ERR_LOCAL_VIEW_FRAME),
                                 true -> {
                                     let frm_slot: LocalViewFrameSlot = frame_slots[frm_hit.index];
-                                    let frame_ok: bool = sel_slot.byte_size == byte_size && sel_slot.alignment == 8u64 && red_zone_resident_bytes == 0u64
+                                    let frame_ok: bool8 = sel_slot.byte_size == byte_size && sel_slot.alignment == 8u64 && red_zone_resident_bytes == 0u64
                                         && frm_slot.size_bytes == byte_size && frm_slot.alignment_bytes == 8u64 && frm_slot.frame_offset_bytes % 8u64 == 0u64
                                         && frm_slot.frame_offset_bytes <= frame_size_bytes && byte_size <= frame_size_bytes - frm_slot.frame_offset_bytes;
                                     match frame_ok {
@@ -637,12 +637,12 @@ public machine validate_local_view_location(
                                                                 false -> err_view(IC_ERR_LOCAL_VIEW_INST),
                                                                 true -> {
                                                                     let inst: ViewFrameAddrInst = insts[inst_hit.index];
-                                                                    let prov_ok: bool = match origin_kind == ORIGIN_OPERATION {
+                                                                    let prov_ok: bool8 = match origin_kind == ORIGIN_OPERATION {
                                                                         true -> inst.last_prov_op_matches,
                                                                         false ->
                                                                             origin_kind == ORIGIN_BLOCK && inst.prov_is_empty && inst.belongs_to_owner_block
                                                                     };
-                                                                    let inst_ok: bool = inst.is_local_frame_address && inst.slot_id == slot_id
+                                                                    let inst_ok: bool8 = inst.is_local_frame_address && inst.slot_id == slot_id
                                                                         && inst.byte_offset == 0u64 && prov_ok;
                                                                     match inst_ok {
                                                                         false -> err_view(IC_ERR_LOCAL_VIEW_INST),
@@ -684,8 +684,8 @@ public machine validate_established_view_producer(
         false -> IC_ERR_VIEW_PRODUCER_MISMATCH,
         true -> {
             let p: DescriptorProducerRow = producers[hit.index];
-            let shape_ok: bool = p.place == arg.place && p.structural_type == arg.root_structural_type;
-            let valid: bool = match p.kind == DESC_BYTE_SUBSLICE {
+            let shape_ok: bool8 = p.place == arg.place && p.structural_type == arg.root_structural_type;
+            let valid: bool8 = match p.kind == DESC_BYTE_SUBSLICE {
                 true -> shape_ok && p.is_nonlinear_multiplicity && p.qualifications_empty && p.projected_qualifications_empty && p.claims_empty,
                 false ->
                     match p.kind == DESC_ELEMENT_VIEW {
@@ -705,12 +705,12 @@ public machine validate_block_view_parameter(
     param: BlockParamViewSpec,
     arg: ViewArgumentSpec
 ) -> u64 {
-    let tags_valid: bool = param.param_access <= ACCESS_WRITE_ONLY_BORROW && param.descriptor_access <= ACCESS_WRITE_ONLY_BORROW;
-    let owned_transfer: bool = arg.access == ACCESS_OWNED && param.param_access == ACCESS_OWNED && param.owned_transfer_matches;
-    let borrow_transfer: bool = (param.descriptor_access == ACCESS_SHARED_BORROW && arg.access == ACCESS_SHARED_BORROW) || (param.descriptor_access == ACCESS_MUTABLE_BORROW
+    let tags_valid: bool8 = param.param_access <= ACCESS_WRITE_ONLY_BORROW && param.descriptor_access <= ACCESS_WRITE_ONLY_BORROW;
+    let owned_transfer: bool8 = arg.access == ACCESS_OWNED && param.param_access == ACCESS_OWNED && param.owned_transfer_matches;
+    let borrow_transfer: bool8 = (param.descriptor_access == ACCESS_SHARED_BORROW && arg.access == ACCESS_SHARED_BORROW) || (param.descriptor_access == ACCESS_MUTABLE_BORROW
         && (arg.access == ACCESS_SHARED_BORROW || arg.access == ACCESS_MUTABLE_BORROW));
-    let qual_ok: bool = param.qualifications_empty || param.descriptor_access == ACCESS_SHARED_BORROW;
-    let ok: bool = tags_valid && param.place == arg.place && param.structural_type == arg.root_structural_type && (owned_transfer || borrow_transfer)
+    let qual_ok: bool8 = param.qualifications_empty || param.descriptor_access == ACCESS_SHARED_BORROW;
+    let ok: bool8 = tags_valid && param.place == arg.place && param.structural_type == arg.root_structural_type && (owned_transfer || borrow_transfer)
         && qual_ok;
     match ok {
         true -> IC_OK,

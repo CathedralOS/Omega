@@ -32,7 +32,7 @@ public machine finish_reach(
 machine is_non_decreasing_u64_arr(
     arr: @[u64],
     n: u64
-) -> bool
+) -> bool8
     requires n <= arr.length {
     match n <= 1u64 {
         true -> true,
@@ -43,7 +43,7 @@ machine is_non_decreasing_u64_arr(
         arr: @[u64],
         n: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires n <= arr.length && idx >= 1u64 && idx <= n
         terminates by n - idx {
         transition idx < n {
@@ -149,7 +149,7 @@ public machine contains_id(
     arr: @[u64],
     n: u64,
     target: u64
-) -> bool {
+) -> bool8 {
     match n > arr.length {
         true -> false,
         false ->
@@ -170,7 +170,7 @@ public machine contains_id(
         low_index: u64,
         remaining_span: u64,
         target: u64
-    ) -> bool
+    ) -> bool8
         requires low_index <= arr.length && remaining_span <= arr.length - low_index
         terminates by remaining_span {
         transition remaining_span > 0u64 {

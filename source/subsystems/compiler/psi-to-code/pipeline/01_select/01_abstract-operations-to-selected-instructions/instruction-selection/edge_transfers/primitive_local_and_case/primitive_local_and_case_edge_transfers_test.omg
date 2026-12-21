@@ -13,7 +13,7 @@ public machine run_primitive_local_and_case_edge_transfers_test<const Test: Prim
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

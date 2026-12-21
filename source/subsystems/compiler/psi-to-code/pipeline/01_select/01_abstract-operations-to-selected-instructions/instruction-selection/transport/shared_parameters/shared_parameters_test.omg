@@ -14,7 +14,7 @@ public machine run_shared_parameters_test<const Test: SharedParametersTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -36,7 +36,7 @@ machine solve_small_graph(
     edges: @[|sp|::SlotEdge],
     pass1: @mutable [|sp|::RootLatticeValue],
     pass2: @mutable [|sp|::RootLatticeValue],
-    anchors: @mutable [bool]
+    anchors: @mutable [bool8]
 )
     requires slots.length <= 4 && edges.length <= 7
     requires pass1.length == slots.length && pass2.length == slots.length && anchors.length == slots.length {
@@ -44,7 +44,7 @@ machine solve_small_graph(
     mutable offsets: [u64; 5];
     mutable targets: [u64; 7];
     mutable worklist: [u64; 16];
-    mutable queued: [bool; 4];
+    mutable queued: [bool8; 4];
     |sp|::solve_two_tier_roots_worklist(
         slots,
         edges,
@@ -72,7 +72,7 @@ public machine test_distinct_anchor_roots_do_not_merge()
 }
 
 machine check_distinct_roots(
-    opaque: bool
+    opaque: bool8
 )
     crashes? Trap {
     // Two different sources feed slot 2. Its first incoming edge alone
@@ -100,7 +100,7 @@ machine check_distinct_roots(
     ];
     mutable pass1: [|sp|::RootLatticeValue; 3];
     mutable pass2: [|sp|::RootLatticeValue; 3];
-    mutable anchors: [bool; 3];
+    mutable anchors: [bool8; 3];
     solve_small_graph(@slots[..], @edges[..], @mutable pass1[..], @mutable pass2[..], @mutable anchors[..]);
     match opaque {
         true -> require_true(anchors[0] && anchors[1] && pass2[2].tag == |sp|::LATTICE_BOTTOM),
@@ -138,7 +138,7 @@ public machine test_diamond_dominators_and_unreachable_block()
     pred_pool[2u64] = 1u32;
     pred_pool[3u64] = 2u32;
 
-    mutable reachable: [bool; 5];
+    mutable reachable: [bool8; 5];
     mutable bfs_queue: [u32; 5];
     mutable dom_bits: [u64; 5];
     let live_blocks: u64 = |sp|::compute_dominators_64(
@@ -206,7 +206,7 @@ public machine test_invariants_and_anchors_propagate_through_loops()
 
     mutable wl_pass1: [|sp|::RootLatticeValue; 4];
     mutable wl_pass2: [|sp|::RootLatticeValue; 4];
-    mutable wl_anchor: [bool; 4];
+    mutable wl_anchor: [bool8; 4];
     solve_small_graph(@slots[..], @edges[..], @mutable wl_pass1[..], @mutable wl_pass2[..], @mutable wl_anchor[..]);
     require_true(wl_pass2[0u64].tag == |sp|::LATTICE_INVARIANT && wl_pass2[0u64].root_id == 77u32);
     require_true(wl_pass2[1u64].tag == |sp|::LATTICE_INVARIANT && wl_pass2[1u64].root_id == 77u32);
@@ -274,7 +274,7 @@ public machine test_noop_edge_clearing_and_invariance_rules()
         is_self_noop: false
     };
 
-    mutable cleared: [bool; 4];
+    mutable cleared: [bool8; 4];
     let cleared_count: u64 = |sp|::filter_noop_edge_bindings(@bindings[..], @mutable cleared[..]);
     require_true(cleared_count == 1u64);
     require_true(cleared[0u64]);
@@ -332,7 +332,7 @@ public machine test_noop_edge_clearing_and_invariance_rules()
     inv_edges[1u64] = |sp|::SlotEdge { kind: |sp|::EDGE_BLOCK_SLOT, target_id: 0u32 };
     mutable inv_p1: [|sp|::RootLatticeValue; 2];
     mutable inv_p2: [|sp|::RootLatticeValue; 2];
-    mutable inv_anchor: [bool; 2];
+    mutable inv_anchor: [bool8; 2];
     solve_small_graph(@inv_slots[..], @inv_edges[..], @mutable inv_p1[..], @mutable inv_p2[..], @mutable inv_anchor[..]);
     require_true(inv_p2[0u64].tag == |sp|::LATTICE_INVARIANT && inv_p2[0u64].root_id == 9u32);
     require_true(inv_p2[1u64].tag == |sp|::LATTICE_INVARIANT && inv_p2[1u64].root_id == 9u32);
@@ -407,10 +407,10 @@ public machine test_slot_sharing_plan_and_owned_copy_dissolution()
         |sp|::lattice_anchor(3u32),
         |sp|::lattice_anchor(3u32)
     ];
-    let reachable: [bool; 4] = [true, true, true, true];
+    let reachable: [bool8; 4] = [true, true, true, true];
     // Bitsets: block 0={0}, block 1={0,1}, block 2={0,2}, block 3={0,1,3}.
     let dom_bits: [u64; 4] = [1u64, 3u64, 5u64, 11u64];
-    mutable promoted: [bool; 5];
+    mutable promoted: [bool8; 5];
     mutable renames: [|dss|::SlotRenamePair; 5];
 
     let plan: |dss|::SharePlanResult = |dss|::plan_slot_sharing_and_promotions(
@@ -531,8 +531,8 @@ public machine test_slot_sharing_plan_and_owned_copy_dissolution()
 machine expect_copy_decision(
     instructions: @[|dss|::CopyInstRow],
     byte_size: u32,
-    unwritten: bool,
-    expected: bool
+    unwritten: bool8,
+    expected: bool8
 )
     crashes? Trap {
     mutable accesses: [|dss|::MemoryAccessRow; 1];
@@ -752,7 +752,7 @@ public machine test_unbounded_chk_euler_dominators()
         |sp|::CfgEdgeSpan { start_index: 7u32, edge_count: 0u32 }
     ];
     let p7_pool: [u32; 7] = [0u32, 0u32, 1u32, 2u32, 4u32, 3u32, 3u32];
-    mutable v7: [bool; 7];
+    mutable v7: [bool8; 7];
     mutable dn7: [u32; 7];
     mutable de7: [u32; 7];
     mutable rpo7: [u32; 7];
@@ -850,7 +850,7 @@ public machine test_unbounded_chk_euler_dominators()
     p72_pool[71u64] = 68u32;
     p72_spans[71u64] = |sp|::CfgEdgeSpan { start_index: 72u32, edge_count: 0u32 };
 
-    mutable v72: [bool; 72];
+    mutable v72: [bool8; 72];
     mutable dn72: [u32; 72];
     mutable de72: [u32; 72];
     mutable rpo72: [u32; 72];
@@ -995,7 +995,7 @@ public machine test_unbounded_slot_sharing_euler_and_copy_dissolution()
     p72_pool[71u64] = 68u32;
     p72_spans[71u64] = |sp|::CfgEdgeSpan { start_index: 72u32, edge_count: 0u32 };
 
-    mutable v72: [bool; 72];
+    mutable v72: [bool8; 72];
     mutable dn72: [u32; 72];
     mutable de72: [u32; 72];
     mutable rpo72: [u32; 72];
@@ -1036,7 +1036,7 @@ public machine test_unbounded_slot_sharing_euler_and_copy_dissolution()
     roots[71u64] = |sp|::RootLatticeValue { tag: |sp|::LATTICE_ANCHOR, root_id: 65u32 };
 
     mutable canonical_table: [|dss|::CanonicalInvariantEntry; 72];
-    mutable promoted_out: [bool; 72];
+    mutable promoted_out: [bool8; 72];
     mutable renames_out: [|dss|::SlotRenamePair; 72];
     let plan: |dss|::SharePlanResult = |dss|::plan_slot_sharing_and_promotions_euler(
         @slots[..],
@@ -1130,7 +1130,7 @@ machine rotate_records(
     left: LoopRecord,
     right: LoopRecord,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     mutable snapshot: LoopRecord = left;
     change_snapshot(@mutable snapshot);
@@ -1170,7 +1170,7 @@ machine change_inline_snapshot(
 machine preserve_inline_record(
     original: InlineRecord,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     mutable snapshot: InlineRecord = original;
     change_inline_snapshot(@mutable snapshot);
@@ -1324,7 +1324,7 @@ public machine test_slot_sharing_euler_nlogn_canonical_index_above_64_slots()
     let dom_tout: [u32; 3] = [6u32, 3u32, 5u32];
 
     mutable canonical_table: [|dss|::CanonicalInvariantEntry; 160];
-    mutable promoted_out: [bool; 160];
+    mutable promoted_out: [bool8; 160];
     mutable renames_out: [|dss|::SlotRenamePair; 160];
 
     let plan: |dss|::SharePlanResult = |dss|::plan_slot_sharing_and_promotions_euler(
@@ -1368,12 +1368,12 @@ public machine test_two_tier_roots_worklist_1100_slots_above_1024()
 
     mutable pass1_out: [|sp|::RootLatticeValue; 1100];
     mutable pass2_out: [|sp|::RootLatticeValue; 1100];
-    mutable is_anchor: [bool; 1100];
+    mutable is_anchor: [bool8; 1100];
     mutable consumer_counts: [u64; 1100];
     mutable consumer_offsets: [u64; 1101];
     mutable consumer_targets: [u64; 1101];
     mutable worklist: [u64; 4400];
-    mutable in_worklist: [bool; 1100];
+    mutable in_worklist: [bool8; 1100];
 
     |sp|::solve_two_tier_roots_worklist(
         @slots[..],

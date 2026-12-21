@@ -40,7 +40,7 @@ public machine expected_stack_probe_touches(
 }
 
 public machine validate_x86_64_frame_protocol(
-    model_matches: bool,
+    model_matches: bool8,
     frame_size_bytes: u64,
     probe: X86_64StackProbe,
     slots: @[X86_64FrameSlot]
@@ -76,7 +76,7 @@ public machine validate_x86_64_frame_protocol(
                     true -> FRAME_ERR_OFFSET_OUT_OF_RANGE,
                     _ -> {
                         let end: u64 = s.offset_bytes + s.size_bytes;
-                        let valid_sa: bool = (s.size_bytes == 8u64 && (s.offset_bytes % 8u64) == 0u64) || (s.size_bytes == 16u64 && (s.offset_bytes % 16u64) == 0u64);
+                        let valid_sa: bool8 = (s.size_bytes == 8u64 && (s.offset_bytes % 8u64) == 0u64) || (s.size_bytes == 16u64 && (s.offset_bytes % 16u64) == 0u64);
                         transition !valid_sa || end > frame_size_bytes || (slot_index != 0u64 && s.offset_bytes < prev_end) {
                             true -> FRAME_ERR_NON_CANONICAL_SLOTS,
                             _ -> validate_slots(frame_size_bytes, slots, slot_index + 1u64, end)

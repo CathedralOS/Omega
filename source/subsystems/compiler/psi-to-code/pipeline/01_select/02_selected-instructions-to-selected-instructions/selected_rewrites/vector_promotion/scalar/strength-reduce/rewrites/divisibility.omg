@@ -3,27 +3,27 @@ use analysis/mul_div_model.omg as md;
 use analysis/range_and_shift.omg as rs;
 
 public data DivisibilityInput [copy] {
-    is_aarch64: bool;
-    unsigned_remainder: bool;
-    divisor_is_constant: bool;
+    is_aarch64: bool8;
+    unsigned_remainder: bool8;
+    divisor_is_constant: bool8;
     divisor: u64;
     remainder_uses: u32;
-    compare_is_adjacent_zero: bool;
-    operands_are_free: bool;
-    effects_match: bool;
-    flags_dead_after_consumer: bool;
-    block_has_settlement: bool;
+    compare_is_adjacent_zero: bool8;
+    operands_are_free: bool8;
+    effects_match: bool8;
+    flags_dead_after_consumer: bool8;
+    block_has_settlement: bool8;
     condition: u8;
-    compare_limit_first: bool;
+    compare_limit_first: bool8;
 }
 
 public data DivisibilityPlan [copy] {
-    folded: bool;
+    folded: bool8;
     inverse: u64;
     rotate: u8;
     limit: u64;
     condition: u8;
-    compare_limit_first: bool;
+    compare_limit_first: bool8;
 }
 
 machine refine_inverse(
@@ -44,9 +44,9 @@ public machine plan_divisibility(
     input: DivisibilityInput
 ) -> DivisibilityPlan {
     let d: u64 = input.divisor;
-    let power_of_two: bool = |md|::is_power_of_two_u64(d);
-    let equality: bool = input.condition == |rs|::COND_EQ;
-    let inequality: bool = input.condition == |rs|::COND_NE;
+    let power_of_two: bool8 = |md|::is_power_of_two_u64(d);
+    let equality: bool8 = input.condition == |rs|::COND_EQ;
+    let inequality: bool8 = input.condition == |rs|::COND_NE;
     match input.is_aarch64 && input.unsigned_remainder && input.divisor_is_constant && d >= 3u64 && !power_of_two && input.remainder_uses == 1u32
             && input.compare_is_adjacent_zero && input.operands_are_free && input.effects_match && input.flags_dead_after_consumer && !input.block_has_settlement
             && (equality || inequality) && (!input.compare_limit_first || inequality) {
@@ -144,7 +144,7 @@ public machine lower_divisibility(
                 dst: registers.limit,
                 immediate: plan.limit
             };
-            let rotated: bool = plan.rotate != 0u8;
+            let rotated: bool8 = plan.rotate != 0u8;
             let value: u32 = match rotated {
                 true -> registers.rotated,
                 false -> registers.remainder

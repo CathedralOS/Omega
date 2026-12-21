@@ -13,7 +13,7 @@ public machine run_edge_transfer_addresses_and_refs_test<const Test: EdgeTransfe
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

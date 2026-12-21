@@ -99,7 +99,7 @@ public machine lowest_set_bit(
     match mask == 0u64 {
         true -> VIEW_INVALID,
         false -> {
-            let z32: bool = (mask & 0xffffffffu64) == 0u64;
+            let z32: bool8 = (mask & 0xffffffffu64) == 0u64;
             let m1: u64 = match z32 {
                 true -> mask >> 32u64,
                 false -> mask
@@ -108,7 +108,7 @@ public machine lowest_set_bit(
                 true -> 32u16,
                 false -> 0u16
             };
-            let z16: bool = (m1 & 0xffffu64) == 0u64;
+            let z16: bool8 = (m1 & 0xffffu64) == 0u64;
             let m2: u64 = match z16 {
                 true -> m1 >> 16u64,
                 false -> m1
@@ -117,7 +117,7 @@ public machine lowest_set_bit(
                 true -> b1 + 16u16,
                 false -> b1
             };
-            let z8: bool = (m2 & 0xffu64) == 0u64;
+            let z8: bool8 = (m2 & 0xffu64) == 0u64;
             let m3: u64 = match z8 {
                 true -> m2 >> 8u64,
                 false -> m2
@@ -126,7 +126,7 @@ public machine lowest_set_bit(
                 true -> b2 + 8u16,
                 false -> b2
             };
-            let z4: bool = (m3 & 0xfu64) == 0u64;
+            let z4: bool8 = (m3 & 0xfu64) == 0u64;
             let m4: u64 = match z4 {
                 true -> m3 >> 4u64,
                 false -> m3
@@ -135,7 +135,7 @@ public machine lowest_set_bit(
                 true -> b3 + 4u16,
                 false -> b3
             };
-            let z2: bool = (m4 & 0x3u64) == 0u64;
+            let z2: bool8 = (m4 & 0x3u64) == 0u64;
             let m5: u64 = match z2 {
                 true -> m4 >> 2u64,
                 false -> m4
@@ -158,7 +158,7 @@ public machine highest_set_bit(
     match mask == 0u64 {
         true -> VIEW_INVALID,
         false -> {
-            let hi32: bool = (mask & 0xffffffff00000000u64) != 0u64;
+            let hi32: bool8 = (mask & 0xffffffff00000000u64) != 0u64;
             let m1: u64 = match hi32 {
                 true -> mask >> 32u64,
                 false -> mask
@@ -167,7 +167,7 @@ public machine highest_set_bit(
                 true -> 32u16,
                 false -> 0u16
             };
-            let hi16: bool = (m1 & 0xffff0000u64) != 0u64;
+            let hi16: bool8 = (m1 & 0xffff0000u64) != 0u64;
             let m2: u64 = match hi16 {
                 true -> m1 >> 16u64,
                 false -> m1
@@ -176,7 +176,7 @@ public machine highest_set_bit(
                 true -> b1 + 16u16,
                 false -> b1
             };
-            let hi8: bool = (m2 & 0xff00u64) != 0u64;
+            let hi8: bool8 = (m2 & 0xff00u64) != 0u64;
             let m3: u64 = match hi8 {
                 true -> m2 >> 8u64,
                 false -> m2
@@ -185,7 +185,7 @@ public machine highest_set_bit(
                 true -> b2 + 8u16,
                 false -> b2
             };
-            let hi4: bool = (m3 & 0xf0u64) != 0u64;
+            let hi4: bool8 = (m3 & 0xf0u64) != 0u64;
             let m4: u64 = match hi4 {
                 true -> m3 >> 4u64,
                 false -> m3
@@ -194,7 +194,7 @@ public machine highest_set_bit(
                 true -> b3 + 4u16,
                 false -> b3
             };
-            let hi2: bool = (m4 & 0xcu64) != 0u64;
+            let hi2: bool8 = (m4 & 0xcu64) != 0u64;
             let m5: u64 = match hi2 {
                 true -> m4 >> 2u64,
                 false -> m4
@@ -226,7 +226,7 @@ machine count_preserving_convs_loop(
     terminates by conv_masks.length - ci {
     transition ci < conv_masks.length {
         true -> {
-            let overlaps: bool = (unit_mask & conv_masks[ci]) != 0u64;
+            let overlaps: bool8 = (unit_mask & conv_masks[ci]) != 0u64;
             let next_acc: u64 = match overlaps {
                 true -> {
                     acc + 1u64
@@ -410,7 +410,7 @@ public machine aliases_of_view(
 public machine slice_cost_for_view(
     model: PreservationModel,
     view_id: u16,
-    used: @[bool]
+    used: @[bool8]
 ) -> u8 {
     let idx: u64 = view_id as u64;
     transition idx < 64u64 {
@@ -429,7 +429,7 @@ public machine slice_cost_for_view(
                         _ -> 3u8
                     }
             };
-            let is_used: bool = idx < used.length && used[idx];
+            let is_used: bool8 = idx < used.length && used[idx];
             match base_cost >= 3u8 && is_used {
                 true -> 2u8,
                 _ -> base_cost
@@ -441,7 +441,7 @@ public machine slice_cost_for_view(
 machine mark_used_loop(
     alias_mask: u64,
     bit: u64,
-    used: @mutable [bool]
+    used: @mutable [bool8]
 )
     requires bit <= 64u64
     terminates by 64u64 - bit {
@@ -463,7 +463,7 @@ public machine mark_view_used(
     aliases: @[u64],
     view_count: u64,
     view_id: u16,
-    used: @mutable [bool]
+    used: @mutable [bool8]
 ) {
     let mask: u64 = aliases_of_view(aliases, view_count, view_id);
     mark_used_loop(mask, 0u64, used);

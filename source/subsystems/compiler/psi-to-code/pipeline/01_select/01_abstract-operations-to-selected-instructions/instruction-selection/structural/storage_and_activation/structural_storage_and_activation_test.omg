@@ -18,7 +18,7 @@ public machine run_structural_storage_and_activation_test<const Test: Structural
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -95,7 +95,7 @@ public machine test_local_storage_native_layout_and_structural_local()
 }
 
 machine mk_storage_state(
-    simd_zero: bool
+    simd_zero: bool8
 ) -> |als|::StorageEmitState {
     |als|::StorageEmitState {
         keys: |als|::StorageConstraintKeys {
@@ -692,7 +692,7 @@ public machine test_run_partition_initialize_byte_run_and_slice_lowering()
 }
 
 machine mk_pl_state(
-    scaled_loads: bool
+    scaled_loads: bool8
 ) -> |pl|::PrimLocalState {
     |pl|::PrimLocalState {
         keys: |pl|::PrimLocalKeys {
@@ -1140,7 +1140,7 @@ public machine test_primitive_locals_read_routes_observe_location_and_gdt_fx()
 }
 
 machine mk_ebd_state(
-    is_x86_64: bool
+    is_x86_64: bool8
 ) -> |ebd|::StructuralTransportState {
     |ebd|::StructuralTransportState {
         keys: |ebd|::StructuralDispatchKeys {

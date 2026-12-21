@@ -9,8 +9,8 @@ public machine splat_lane_mask(
 
 public machine can_promote_wide_vectors_in_function(
     boundary_settlement_count: u64,
-    has_wide_vector_keys: bool
-) -> bool {
+    has_wide_vector_keys: bool8
+) -> bool8 {
     |sbp|::can_promote_wide_vectors_in_function(boundary_settlement_count, has_wide_vector_keys)
 }
 
@@ -63,8 +63,8 @@ public machine solve_vec256_chunk_liveness_worklist_with_scratch(
     write_cursors: @mutable [u64],
     pred_targets: @mutable [u64],
     worklist: @mutable [u64],
-    in_worklist: @mutable [bool]
-) -> bool {
+    in_worklist: @mutable [bool8]
+) -> bool8 {
     |vp|::solve_vec256_chunk_liveness_worklist_with_scratch(
         blocks,
         use_masks,

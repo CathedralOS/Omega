@@ -12,10 +12,10 @@ public const MEM_EFFECT_CALL_OR_BARRIER: u8 = 3u8;
 public machine extent_intersects(
     byte_offset: u32,
     byte_count: u32,
-    dynamic_reach: bool,
+    dynamic_reach: bool8,
     access_offset: u32,
     access_count: u32
-) -> bool {
+) -> bool8 {
     let off: u64 = byte_offset as u64;
     let cnt: u64 = byte_count as u64;
     let a_off: u64 = access_offset as u64;
@@ -33,11 +33,11 @@ public machine extent_intersects(
 public machine extent_reached_by(
     byte_offset: u32,
     byte_count: u32,
-    dynamic_reach: bool,
+    dynamic_reach: bool8,
     access_offset: u32,
-    has_resolved_position: bool,
+    has_resolved_position: bool8,
     resolved_position: u64
-) -> bool {
+) -> bool8 {
     let start: u64 = byte_offset as u64;
     let end: u64 = start + (byte_count as u64);
     transition has_resolved_position {
@@ -63,9 +63,9 @@ public machine extent_reached_by(
 }
 
 public machine unrostered_reach(
-    is_private_spill_or_boundary_store: bool,
-    is_call_or_barrier: bool,
-    is_control_flow_terminator: bool,
+    is_private_spill_or_boundary_store: bool8,
+    is_call_or_barrier: bool8,
+    is_control_flow_terminator: bool8,
     memory_effect: u8
 ) -> u8 {
     transition is_private_spill_or_boundary_store {

@@ -27,7 +27,7 @@ public const ADDR_OP_INTERNAL_CALL_SRET: u8 = 6u8;
 // Mirrors `address_uses.rs::confined_accesses` admitted pointer-use op kinds (#22963).
 public machine is_confined_direct_access_op(
     op_kind: u8
-) -> bool {
+) -> bool8 {
     match op_kind {
         1u8 -> true,
         3u8 -> true,
@@ -40,10 +40,10 @@ public machine is_confined_direct_access_op(
 
 // Mirrors `address_uses.rs` non-escaping internal call check (#22963).
 public machine is_confined_internal_call(
-    is_machine_target: bool,
-    has_suspension_crossing: bool,
-    has_descriptor_origins: bool
-) -> bool {
+    is_machine_target: bool8,
+    has_suspension_crossing: bool8,
+    has_descriptor_origins: bool8
+) -> bool8 {
     is_machine_target && !has_suspension_crossing && !has_descriptor_origins
 }
 
@@ -78,12 +78,12 @@ public data AddressBlockSummary {
     terminator_kind: u8;
     successor_count: u64;
     successor_blocks: [u64; 4];
-    edge_transports_virtual_register: [bool; 4];
+    edge_transports_virtual_register: [bool8; 4];
     edge_transported_virtual_register: [u32; 4];
 }
 
 public data ConfinedReadsResult {
-    confined: bool;
+    confined: bool8;
     read_count: u64;
     read_points: [u64; 32];
 }
@@ -128,7 +128,7 @@ public machine address_block_init(
 public machine address_block_push_instruction(
     block: @mutable AddressBlockSummary,
     inst: AddressInstructionSummary
-) -> bool {
+) -> bool8 {
     let count: u64 = block.instruction_count;
     match count < MAX_ADDR_INSTS_PER_BLOCK {
         false -> false,
@@ -143,9 +143,9 @@ public machine address_block_push_instruction(
 public machine address_block_add_successor(
     block: @mutable AddressBlockSummary,
     target_block: u64,
-    transports_vreg: bool,
+    transports_vreg: bool8,
     transported_vreg: u32
-) -> bool {
+) -> bool8 {
     let count: u64 = block.successor_count;
     match count < MAX_ADDR_SUCCS_PER_BLOCK {
         false -> false,
@@ -163,7 +163,7 @@ public machine address_block_add_successor(
 public machine is_pointer_overwritten(
     inst: @AddressInstructionSummary,
     pointer: AddressOperandFootprint
-) -> bool {
+) -> bool8 {
     transition inst.operand_count > MAX_ADDR_OPERANDS_PER_INST {
         true -> false,
         false -> scan(inst, pointer, 0u64, inst.operand_count)
@@ -174,14 +174,14 @@ public machine is_pointer_overwritten(
         pointer: AddressOperandFootprint,
         operand_index: u64,
         op_count: u64
-    ) -> bool
+    ) -> bool8
         requires operand_index <= op_count && op_count <= MAX_ADDR_OPERANDS_PER_INST
         terminates by op_count - operand_index {
         transition operand_index < op_count {
             false -> false,
             true -> {
                 let operand: AddressOperandFootprint = inst.operands[operand_index];
-                let full_overwrite: bool = operand.view_id == pointer.view_id && operand.write_units_mask == pointer.storage_units_mask && (operand.write_semantics == WRITE_SEMANTICS_EXACT_VIEW
+                let full_overwrite: bool8 = operand.view_id == pointer.view_id && operand.write_units_mask == pointer.storage_units_mask && (operand.write_semantics == WRITE_SEMANTICS_EXACT_VIEW
                     || operand.write_semantics == WRITE_SEMANTICS_ZERO_EXTENDS_PARENT);
                 transition full_overwrite {
                     true -> true,
@@ -198,7 +198,7 @@ public machine is_pointer_overwritten(
 public machine is_direct_load_through_pointer(
     inst: @AddressInstructionSummary,
     pointer: AddressOperandFootprint
-) -> bool {
+) -> bool8 {
     transition !is_confined_direct_access_op(inst.address_op_kind) || inst.operand_count > MAX_ADDR_OPERANDS_PER_INST {
         true -> false,
         false -> check_operands(inst, pointer, 0u64, inst.operand_count, false)
@@ -209,8 +209,8 @@ public machine is_direct_load_through_pointer(
         pointer: AddressOperandFootprint,
         operand_index: u64,
         op_count: u64,
-        saw_matching_base: bool
-    ) -> bool
+        saw_matching_base: bool8
+    ) -> bool8
         requires operand_index <= op_count && op_count <= MAX_ADDR_OPERANDS_PER_INST
         terminates by op_count - operand_index {
         transition operand_index < op_count {
@@ -219,7 +219,7 @@ public machine is_direct_load_through_pointer(
                 let operand: AddressOperandFootprint = inst.operands[operand_index];
                 transition operand.operand_id == inst.load_base_operand_id {
                     true -> {
-                        let base_ok: bool = operand.view_id == pointer.view_id && operand.virtual_register == pointer.virtual_register;
+                        let base_ok: bool8 = operand.view_id == pointer.view_id && operand.virtual_register == pointer.virtual_register;
                         transition base_ok {
                             false -> false,
                             true -> check_operands(inst, pointer, operand_index + 1u64, op_count, true)
@@ -238,13 +238,13 @@ public machine is_direct_load_through_pointer(
 }
 
 data BlockScanOutcome [copy] {
-    escaped: bool;
-    killed: bool;
+    escaped: bool8;
+    killed: bool8;
     remaining_budget: u64;
 }
 
 data EnqueueOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     pending_count: u64;
 }
 
@@ -259,7 +259,7 @@ public machine analyze_confined_address_reads_with_scratch(
     step_budget: u64,
     pending_blocks: @mutable [u64],
     pending_starts: @mutable [u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     out_result: @mutable ConfinedReadsResult
 ) {
     out_result.confined = false;
@@ -286,7 +286,7 @@ public machine analyze_confined_address_reads_with_scratch(
                                             clear_visited(visited, 0u64, block_count);
                                             pending_blocks[0u64] = origin_block;
                                             pending_starts[0u64] = origin_point + 1u64;
-                                            let ok: bool = walk_worklist(
+                                            let ok: bool8 = walk_worklist(
                                                 blocks,
                                                 block_count,
                                                 max_pending,
@@ -312,7 +312,7 @@ public machine analyze_confined_address_reads_with_scratch(
     }
 
     machine clear_visited(
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         block_index: u64,
         block_count: u64
     )
@@ -349,10 +349,10 @@ public machine analyze_confined_address_reads_with_scratch(
                         transition (inst.implicit_unit_uses_mask & pointer.storage_units_mask) != 0u64 {
                             true -> BlockScanOutcome { escaped: true, killed: false, remaining_budget: next_budget },
                             false -> {
-                                let uses_pointer_units: bool = (inst.unit_uses_mask & pointer.storage_units_mask) != 0u64;
+                                let uses_pointer_units: bool8 = (inst.unit_uses_mask & pointer.storage_units_mask) != 0u64;
                                 transition uses_pointer_units {
                                     true -> {
-                                        let allowed_load: bool = start_point > 0u64 && is_direct_load_through_pointer(@inst, pointer);
+                                        let allowed_load: bool8 = start_point > 0u64 && is_direct_load_through_pointer(@inst, pointer);
                                         transition !allowed_load {
                                             true -> BlockScanOutcome { escaped: true, killed: false, remaining_budget: next_budget },
                                             false -> {
@@ -365,7 +365,7 @@ public machine analyze_confined_address_reads_with_scratch(
                                                         transition is_pointer_overwritten(@inst, pointer) {
                                                             true -> BlockScanOutcome { escaped: false, killed: true, remaining_budget: next_budget },
                                                             false -> {
-                                                                let touches_def_or_clobber: bool = ((inst.unit_defs_mask | inst.unit_clobbers_mask) & pointer.storage_units_mask) != 0u64;
+                                                                let touches_def_or_clobber: bool8 = ((inst.unit_defs_mask | inst.unit_clobbers_mask) & pointer.storage_units_mask) != 0u64;
                                                                 transition touches_def_or_clobber {
                                                                     true -> BlockScanOutcome { escaped: true, killed: false, remaining_budget: next_budget },
                                                                     false ->
@@ -390,7 +390,7 @@ public machine analyze_confined_address_reads_with_scratch(
                                         transition is_pointer_overwritten(@inst, pointer) {
                                             true -> BlockScanOutcome { escaped: false, killed: true, remaining_budget: next_budget },
                                             false -> {
-                                                let touches_def_or_clobber: bool = ((inst.unit_defs_mask | inst.unit_clobbers_mask) & pointer.storage_units_mask) != 0u64;
+                                                let touches_def_or_clobber: bool8 = ((inst.unit_defs_mask | inst.unit_clobbers_mask) & pointer.storage_units_mask) != 0u64;
                                                 transition touches_def_or_clobber {
                                                     true -> BlockScanOutcome { escaped: true, killed: false, remaining_budget: next_budget },
                                                     false ->
@@ -426,7 +426,7 @@ public machine analyze_confined_address_reads_with_scratch(
         pending_blocks: @mutable [u64],
         pending_starts: @mutable [u64],
         pending_count: u64,
-        visited: @mutable [bool]
+        visited: @mutable [bool8]
     ) -> EnqueueOutcome
         requires block_count <= visited.length && succ_index <= succ_count && succ_count <= MAX_ADDR_SUCCS_PER_BLOCK
         requires max_pending <= pending_blocks.length && max_pending <= pending_starts.length
@@ -436,7 +436,7 @@ public machine analyze_confined_address_reads_with_scratch(
         transition succ_index < succ_count {
             false -> EnqueueOutcome { ok: true, pending_count: pending_count },
             true -> {
-                let escapes_on_edge: bool = block.edge_transports_virtual_register[succ_index] && block.edge_transported_virtual_register[succ_index] == pointer.virtual_register;
+                let escapes_on_edge: bool8 = block.edge_transports_virtual_register[succ_index] && block.edge_transported_virtual_register[succ_index] == pointer.virtual_register;
                 transition escapes_on_edge {
                     true -> EnqueueOutcome { ok: false, pending_count: pending_count },
                     false -> {
@@ -498,11 +498,11 @@ public machine analyze_confined_address_reads_with_scratch(
         pending_blocks: @mutable [u64],
         pending_starts: @mutable [u64],
         pending_count: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         budget: u64,
         remaining_pops: u64,
         out_result: @mutable ConfinedReadsResult
-    ) -> bool
+    ) -> bool8
         requires block_count <=
         blocks.length && block_count <= visited.length
         requires max_pending <= pending_blocks.length && max_pending <= pending_starts.length
@@ -619,7 +619,7 @@ public machine analyze_confined_address_reads(
     requires block_count <= MAX_ADDR_BLOCKS {
     mutable pending_blocks: [u64; 17];
     mutable pending_starts: [u64; 17];
-    mutable visited: [bool; 16];
+    mutable visited: [bool8; 16];
     analyze_confined_address_reads_with_scratch(
         blocks,
         block_count,
@@ -723,7 +723,7 @@ machine csr_is_pointer_overwritten(
     inst: CsrAddressInstruction,
     operands: @[CsrAddressOperand],
     pointer: CsrAddressOperand
-) -> bool {
+) -> bool8 {
     match inst.operand_start <= operands.length && inst.operand_count <= operands.length - inst.operand_start {
         false -> false,
         true -> scan_ops(operands, inst.operand_start, inst.operand_count, 0u64, pointer)
@@ -735,14 +735,14 @@ machine csr_is_pointer_overwritten(
         count: u64,
         idx: u64,
         pointer: CsrAddressOperand
-    ) -> bool
+    ) -> bool8
         requires start <= operands.length && count <= operands.length - start && idx <= count
         terminates by count - idx {
         transition idx < count {
             false -> false,
             true -> {
                 let op: CsrAddressOperand = operands[start + idx];
-                let full_overwrite: bool = op.view_id == pointer.view_id && op.write_units_mask == pointer.storage_units_mask && (op.write_semantics == (WRITE_SEMANTICS_EXACT_VIEW as u32)
+                let full_overwrite: bool8 = op.view_id == pointer.view_id && op.write_units_mask == pointer.storage_units_mask && (op.write_semantics == (WRITE_SEMANTICS_EXACT_VIEW as u32)
                     || op.write_semantics == (WRITE_SEMANTICS_ZERO_EXTENDS_PARENT as u32));
                 transition full_overwrite {
                     true -> true,
@@ -757,7 +757,7 @@ machine csr_is_direct_load_through_pointer(
     inst: CsrAddressInstruction,
     operands: @[CsrAddressOperand],
     pointer: CsrAddressOperand
-) -> bool {
+) -> bool8 {
     match inst.address_op_kind <= 255u32 && is_confined_direct_access_op(inst.address_op_kind as u8) && inst.operand_start <= operands.length
             && inst.operand_count <= operands.length - inst.operand_start {
         false -> false,
@@ -771,8 +771,8 @@ machine csr_is_direct_load_through_pointer(
         idx: u64,
         base_id: u32,
         pointer: CsrAddressOperand,
-        found_base: bool
-    ) -> bool
+        found_base: bool8
+    ) -> bool8
         requires start <= operands.length && count <= operands.length - start && idx <= count
         terminates by count - idx {
         transition idx < count {
@@ -781,7 +781,7 @@ machine csr_is_direct_load_through_pointer(
                 let op: CsrAddressOperand = operands[start + idx];
                 match op.operand_id == base_id {
                     true -> {
-                        let base_ok: bool = op.view_id == pointer.view_id && op.virtual_register == pointer.virtual_register;
+                        let base_ok: bool8 = op.view_id == pointer.view_id && op.virtual_register == pointer.virtual_register;
                         match base_ok {
                             false -> false,
                             true -> check_ops(operands, start, count, idx + 1u64, base_id, pointer, true)
@@ -838,7 +838,7 @@ machine csr_scan_origin_block(
                                 killed: 0u64
                             },
                         false -> {
-                            let uses_ptr: bool = (inst.unit_uses_mask & pointer.storage_units_mask) != 0u64;
+                            let uses_ptr: bool8 = (inst.unit_uses_mask & pointer.storage_units_mask) != 0u64;
                             match uses_ptr {
                                 true ->
                                     match csr_is_direct_load_through_pointer(inst, operands, pointer) {
@@ -996,7 +996,7 @@ machine csr_enqueue_successors(
     block_count: u64,
     edges: @[CsrAddressEdge],
     pointer_vreg: u32,
-    use_inline_visited: bool,
+    use_inline_visited: bool8,
     inline_visited: u64,
     visited: @mutable [u8],
     pending: @mutable [u64],
@@ -1041,7 +1041,7 @@ machine csr_enqueue_successors(
         idx: u64,
         block_count: u64,
         pointer_vreg: u32,
-        use_inline_visited: bool,
+        use_inline_visited: bool8,
         inline_visited: u64,
         visited: @mutable [u8],
         pending: @mutable [u64],
@@ -1188,7 +1188,7 @@ machine csr_drain_pending_blocks(
     operands: @[CsrAddressOperand],
     edges: @[CsrAddressEdge],
     pointer: CsrAddressOperand,
-    use_inline_visited: bool,
+    use_inline_visited: bool8,
     inline_visited: u64,
     visited: @mutable [u8],
     pending: @mutable [u64],
@@ -1331,7 +1331,7 @@ public machine analyze_confined_address_reads_csr(
                                             match scan.killed != 0u64 {
                                                 true -> CsrConfinedReadsResult { read_count: scan.read_count, status: CSR_ADDR_CONFINED },
                                                 false -> {
-                                                    let use_inline: bool = blocks.length <= 64u64;
+                                                    let use_inline: bool8 = blocks.length <= 64u64;
                                                     match !use_inline && visited.length < blocks.length {
                                                         true -> CsrConfinedReadsResult { read_count: 0u64, status: CSR_ADDR_CAPACITY },
                                                         false -> {

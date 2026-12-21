@@ -19,7 +19,7 @@ public data MemoryAccessRow [copy] {
     instruction_id: u32;
     operation_id: u32;
     place_id: u32;
-    has_operation_origin: bool;
+    has_operation_origin: bool8;
     role: u8;
 }
 
@@ -62,14 +62,14 @@ public machine classify_spill_width(
 public machine op_place_less(
     a: OpPlace,
     b: OpPlace
-) -> bool {
+) -> bool8 {
     a.operation_id < b.operation_id || (a.operation_id == b.operation_id && a.place_id < b.place_id)
 }
 
 public machine op_place_eq(
     a: OpPlace,
     b: OpPlace
-) -> bool {
+) -> bool8 {
     a.operation_id == b.operation_id && a.place_id == b.place_id
 }
 
@@ -109,7 +109,7 @@ public machine collect_established_stores_with_scratch(
         buf: @[OpPlace],
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= buf.length && idx >= 1u64 && idx <= len
         terminates by len - idx {
         transition idx < len {
@@ -243,7 +243,7 @@ public machine collect_established_stores_with_scratch(
         low_index: u64,
         remaining_span: u64,
         target: OpPlace
-    ) -> bool
+    ) -> bool8
         requires low_index <= buf.length && remaining_span <= buf.length - low_index
         terminates by remaining_span {
         transition remaining_span == 0u64 {
@@ -318,7 +318,7 @@ public machine collect_established_stores_with_scratch(
         buf: @[u32],
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= buf.length && idx >= 1u64 && idx <= len
         terminates by len - idx {
         transition idx < len {
@@ -462,7 +462,7 @@ public machine collect_established_stores_with_scratch(
         transition i < n {
             true -> {
                 let row: MemoryAccessRow = accesses[i];
-                let hit: bool = row.has_operation_origin && row.role == ROLE_WRITE_PLACE && contains_op_place(
+                let hit: bool8 = row.has_operation_origin && row.role == ROLE_WRITE_PLACE && contains_op_place(
                     establishing,
                     0u64,
                     est_count,
@@ -515,7 +515,7 @@ public machine contains_u32(
     sorted: @[u32],
     count: u64,
     target: u32
-) -> bool
+) -> bool8
     requires count <= sorted.length {
     bsearch(sorted, 0u64, count, target)
 
@@ -524,7 +524,7 @@ public machine contains_u32(
         low_index: u64,
         remaining_span: u64,
         target: u32
-    ) -> bool
+    ) -> bool8
         requires low_index <= sorted.length && remaining_span <= sorted.length - low_index
         terminates by remaining_span {
         transition remaining_span == 0u64 {

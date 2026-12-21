@@ -15,7 +15,7 @@ public machine run_scoped_ranges_test<const Test: ScopedRangesTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -155,7 +155,7 @@ public machine test_interval_lattice_and_guard_refinements()
 
     // Decision check: [1, 63] < [64, 64] is AlwaysTrue!
     let dec: |sr|::ComparisonDecision = |sr|::range_compare_decision(|sr|::ComparisonPredicate::LessThan, refined[0u64].interval, def_slots[1u64].interval);
-    let is_always_true: bool = match dec {
+    let is_always_true: bool8 = match dec {
         |sr|::ComparisonDecision::AlwaysTrue -> true,
         _ -> false
     };
@@ -205,8 +205,8 @@ public machine test_cfg_rpo_and_loop_header_detection()
     mutable stack_nodes: [u32; 5];
     mutable stack_cursors: [u32; 5];
     mutable rpo: [u32; 5];
-    mutable reachable: [bool; 5];
-    mutable is_loop_header: [bool; 5];
+    mutable reachable: [bool8; 5];
+    mutable is_loop_header: [bool8; 5];
 
     let rpo_len: u64 = |sr|::compute_cfg_rpo_and_loop_headers(
         @spans[..],
@@ -354,9 +354,9 @@ public machine test_rpo_pass_worklist_and_slot_user_csr()
     let user_blocks: [u64; 4] = [1u64, 3u64, 2u64, 1u64];
 
     mutable current_pass: [u64; 4];
-    mutable in_current_pass: [bool; 4];
+    mutable in_current_pass: [bool8; 4];
     mutable next_pass: [u64; 4];
-    mutable in_next_pass: [bool; 4];
+    mutable in_next_pass: [bool8; 4];
     in_current_pass[0u64] = false;
     in_current_pass[1u64] = false;
     in_current_pass[2u64] = false;
@@ -449,7 +449,7 @@ machine has_reg_range_loop(
     reg_id: u64,
     min_v: i64,
     max_v: i64
-) -> bool
+) -> bool8
     requires len <= entries.length
     requires idx <= len
     terminates by len - idx {
@@ -471,7 +471,7 @@ machine has_reg_range(
     reg_id: u64,
     min_v: i64,
     max_v: i64
-) -> bool {
+) -> bool8 {
     match len <= entries.length {
         true -> has_reg_range_loop(entries, len, 0u64, reg_id, min_v, max_v),
         false -> false
@@ -838,7 +838,7 @@ public machine test_fact_transport_entry_taint_canonical_and_pre_trap_filters()
         |ft|::ValueDefPair { value_id: 1u64, register_id: 5u64 },
         |ft|::ValueDefPair { value_id: 2u64, register_id: 6u64 }
     ];
-    mutable seeded_canonical: [bool; 8];
+    mutable seeded_canonical: [bool8; 8];
     |ft|::init_canonical_registers_from_definitions(@defs[..], @vregs[..], @mutable seeded_canonical[..]);
     require_true(seeded_canonical[0u64] && seeded_canonical[2u64] && seeded_canonical[5u64] && seeded_canonical[6u64]);
     require_true(!seeded_canonical[1u64] && !seeded_canonical[3u64] && !seeded_canonical[4u64] && !seeded_canonical[7u64]);
@@ -1058,7 +1058,7 @@ public machine test_fact_transport_block_refinement_cfg_soundness_and_tracking()
             range: |sr|::ClosedInterval { min_value: 7i64, max_value: 9i64 }
         }
     ];
-    let seeded: [bool; 1] = [true];
+    let seeded: [bool8; 1] = [true];
     mutable reg_ranges_out: [|ft|::RegisterRangeEntry; 8];
     mutable block_offsets_out: [u64; 8];
     mutable block_entries_out: [|ft|::RegisterRangeEntry; 16];
@@ -1136,7 +1136,7 @@ machine init_300_cfg_chain_loop(
 machine init_160_vregs_loop(
     vregs: @mutable [|ft|::VirtualRegisterSpec],
     def_ranges: @mutable [|ft|::DefValueRange],
-    seeded: @mutable [bool],
+    seeded: @mutable [bool8],
     idx: u64
 )
     requires vregs.length == 160u64 && def_ranges.length == 160u64 && seeded.length == 160u64 && idx <= 160u64
@@ -1178,7 +1178,7 @@ machine init_80_blocks_chain_loop(
     transition idx < 80u64 {
         false -> {},
         true -> {
-            let has_next: bool = idx < 79u64;
+            let has_next: bool8 = idx < 79u64;
             match has_next {
                 true -> {
                     succs[idx] = |ft|::SelectedSuccessorSpec {
@@ -1227,8 +1227,8 @@ public machine test_unbounded_cfg_rpo_and_fact_transport_into()
     mutable stack_nodes300: [u32; 300];
     mutable stack_cursors300: [u32; 300];
     mutable rpo300: [u32; 300];
-    mutable reach300: [bool; 300];
-    mutable loop_hdr300: [bool; 300];
+    mutable reach300: [bool8; 300];
+    mutable loop_hdr300: [bool8; 300];
     let rpo_len: u64 = |srep|::compute_cfg_rpo_and_loop_headers(
         @spans300[..],
         @pool300[..],
@@ -1245,7 +1245,7 @@ public machine test_unbounded_cfg_rpo_and_fact_transport_into()
     // 2. project_function_selection_transport_into on 160 vregs (> 128) and 80 blocks (> 64).
     mutable vregs160: [|ft|::VirtualRegisterSpec; 160];
     mutable def_ranges160: [|ft|::DefValueRange; 160];
-    mutable seeded160: [bool; 160];
+    mutable seeded160: [bool8; 160];
     init_160_vregs_loop(@mutable vregs160[..], @mutable def_ranges160[..], @mutable seeded160[..], 0u64);
 
     mutable blocks80: [|ft|::SelectedBlockSpec; 80];
@@ -1264,9 +1264,9 @@ public machine test_unbounded_cfg_rpo_and_fact_transport_into()
     mutable block_entries_out: [|ft|::RegisterRangeEntry; 4];
 
     mutable summaries160: [|ft|::RegisterDefSummary; 160];
-    mutable pre_trap160: [bool; 160];
-    mutable unnormalized160: [bool; 160];
-    mutable canonical160: [bool; 160];
+    mutable pre_trap160: [bool8; 160];
+    mutable unnormalized160: [bool8; 160];
+    mutable canonical160: [bool8; 160];
     mutable param_offsets161: [u64; 161];
     mutable param_cursors160: [u64; 160];
     mutable param_args4: [u64; 4];
@@ -1426,9 +1426,9 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
     init_rpo_positions(@mutable rpo_pos[..], 0u64);
     rpo_pos[64u64] = |sr|::NO_RPO_POSITION;
     mutable current_pass: [u64; 64];
-    mutable in_current: [bool; 64];
+    mutable in_current: [bool8; 64];
     mutable next_pass: [u64; 64];
-    mutable in_next: [bool; 64];
+    mutable in_next: [bool8; 64];
     clear_64_bools(@mutable in_current[..], 0u64);
     clear_64_bools(@mutable in_next[..], 0u64);
 
@@ -1513,7 +1513,7 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
     machine verify_sorted_32_refinements(
         entries: @[|sr|::RefinementEntry],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires entries.length == 32u64 && i <= 32u64
         terminates by 32u64 - i {
         transition i < 32u64 {
@@ -1542,7 +1542,7 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
     }
 
     machine clear_64_bools(
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         i: u64
     )
         requires flags.length == 64u64 && i <= 64u64
@@ -1559,9 +1559,9 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
     machine push_32_even_to_next(
         rpo_pos: @[u64],
         cur: @mutable [u64],
-        in_cur: @mutable [bool],
+        in_cur: @mutable [bool8],
         nxt: @mutable [u64],
-        in_nxt: @mutable [bool],
+        in_nxt: @mutable [bool8],
         k: u64,
         counts: |sr|::RpoWorklistCounts
     ) -> |sr|::RpoWorklistCounts
@@ -1581,9 +1581,9 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
     machine push_32_odd_to_current(
         rpo_pos: @[u64],
         cur: @mutable [u64],
-        in_cur: @mutable [bool],
+        in_cur: @mutable [bool8],
         nxt: @mutable [u64],
-        in_nxt: @mutable [bool],
+        in_nxt: @mutable [bool8],
         k: u64,
         counts: |sr|::RpoWorklistCounts
     ) -> |sr|::RpoWorklistCounts
@@ -1602,10 +1602,10 @@ public machine test_upsert_refinement_binary_search_and_min_heap_worklist()
 
     machine drain_64_ascending(
         cur: @mutable [u64],
-        in_cur: @mutable [bool],
+        in_cur: @mutable [bool8],
         cur_len: u64,
         expected: u64
-    ) -> bool
+    ) -> bool8
         requires cur.length == 64u64 && cur_len <= cur.length && expected <= 64u64
         terminates by 64u64 - expected {
         transition expected < 64u64 {

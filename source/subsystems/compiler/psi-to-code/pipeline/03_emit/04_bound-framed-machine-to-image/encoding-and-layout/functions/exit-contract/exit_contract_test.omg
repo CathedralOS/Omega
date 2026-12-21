@@ -13,7 +13,7 @@ public machine run_exit_contract_test<const Test: ExitContractTestFn>()
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

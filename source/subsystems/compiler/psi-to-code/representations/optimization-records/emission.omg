@@ -20,11 +20,11 @@ public data EmissionScore [copy] {
 
 public data EmissionPair [copy] {
     id: u64;
-    has_candidate: bool;
+    has_candidate: bool8;
     candidate: EmissionCost;
-    has_ordinary: bool;
+    has_ordinary: bool8;
     ordinary: EmissionCost;
-    ambiguous: bool;
+    ambiguous: bool8;
 }
 
 public data EmissionCompletedPair [copy] {
@@ -47,7 +47,7 @@ public machine emission_cost_zero(
 public machine emission_cost_eq(
     a: EmissionCost,
     b: EmissionCost
-) -> bool
+) -> bool8
     reaches none {
     a.instructions == b.instructions && a.loads == b.loads && a.stores == b.stores && a.critical == b.critical
 }
@@ -115,7 +115,7 @@ public machine emission_cost_score(
 public machine emission_score_le(
     a: EmissionScore,
     b: EmissionScore
-) -> bool
+) -> bool8
     reaches none {
     a.hi < b.hi || (a.hi == b.hi && a.lo <= b.lo)
 }
@@ -178,7 +178,7 @@ public machine emission_measuring(
     count: u64,
     phase: u8,
     id: u64
-) -> bool
+) -> bool8
     requires count <= pairs.length
     reaches none {
     phase != EMISSION_PHASE_PUBLISH && find_pair_loop(pairs, count, id, 0u64) < count
@@ -205,7 +205,7 @@ public machine emission_record(
                     let cur: EmissionPair = pairs[idx];
                     match phase == EMISSION_PHASE_CANDIDATE {
                         true -> {
-                            let conflict: bool = cur.has_candidate && !emission_cost_eq(cur.candidate, cost);
+                            let conflict: bool8 = cur.has_candidate && !emission_cost_eq(cur.candidate, cost);
                             pairs[idx] = EmissionPair {
                                 id: cur.id,
                                 has_candidate: true,
@@ -218,7 +218,7 @@ public machine emission_record(
                         false ->
                             match phase == EMISSION_PHASE_ORDINARY {
                                 true -> {
-                                    let conflict: bool = cur.has_ordinary && !emission_cost_eq(cur.ordinary, cost);
+                                    let conflict: bool8 = cur.has_ordinary && !emission_cost_eq(cur.ordinary, cost);
                                     pairs[idx] = EmissionPair {
                                         id: cur.id,
                                         has_candidate: cur.has_candidate,
@@ -241,7 +241,7 @@ machine baseline_has_work_loop(
     pairs: @[EmissionPair],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= pairs.length && idx <= count
     terminates by count - idx
     reaches none {
@@ -261,7 +261,7 @@ machine baseline_has_work_loop(
 public machine emission_baseline_has_work(
     pairs: @[EmissionPair],
     count: u64
-) -> bool
+) -> bool8
     requires count <= pairs.length
     reaches none {
     baseline_has_work_loop(pairs, count, 0u64)
@@ -312,7 +312,7 @@ public machine emission_prefer_ordinary(
     count: u64,
     phase: u8,
     id: u64
-) -> bool
+) -> bool8
     requires count <= pairs.length
     reaches none {
     let idx: u64 = find_pair_loop(pairs, count, id, 0u64);

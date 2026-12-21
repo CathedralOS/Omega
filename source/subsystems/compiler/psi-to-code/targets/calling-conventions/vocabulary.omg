@@ -110,7 +110,7 @@ public data ValueShape [copy] {
 }
 
 public data OptValueShape [copy] {
-    some: bool;
+    some: bool8;
     shape: ValueShape;
 }
 
@@ -120,24 +120,24 @@ public data ValueLocation [copy] {
     pointer_kind: u8;
     stack_byte_offset: u32;
     value_byte_offset: u32;
-    has_copy_stack_offset: bool;
+    has_copy_stack_offset: bool8;
     copy_stack_byte_offset: u32;
     byte_size: u32;
     alignment: u16;
 }
 
 public data OptU32 [copy] {
-    some: bool;
+    some: bool8;
     value: u32;
 }
 
 public data OptU8 [copy] {
-    some: bool;
+    some: bool8;
     value: u8;
 }
 
 public data OptMachineRegister [copy] {
-    some: bool;
+    some: bool8;
     reg: |na|::MachineRegister;
 }
 
@@ -179,7 +179,7 @@ public data StatePlan [copy] {
 public machine reg_eq(
     a: |na|::MachineRegister,
     b: |na|::MachineRegister
-) -> bool {
+) -> bool8 {
     a.wire_class == b.wire_class && a.index == b.index
 }
 
@@ -204,7 +204,7 @@ public machine gpr_code(
 
 public machine is_vector_register(
     reg: |na|::MachineRegister
-) -> bool {
+) -> bool8 {
     reg.wire_class == |na|::REG_CLASS_X86_XMM || reg.wire_class == |na|::REG_CLASS_AARCH64_V || reg.wire_class == |na|::REG_CLASS_RISCV_F
 }
 
@@ -240,7 +240,7 @@ public machine canonicalize_register_set(
         regs: @[|na|::MachineRegister],
         len: u64,
         register_index: u64
-    ) -> bool
+    ) -> bool8
         requires len <= regs.length && register_index >= 1u64 && register_index <= len
         terminates by len - register_index {
         transition register_index < len {
@@ -368,7 +368,7 @@ public machine canonicalize_register_set(
 public machine register_set_contains(
     regs: @[|na|::MachineRegister],
     target: |na|::MachineRegister
-) -> bool {
+) -> bool8 {
     bsearch(regs, register_code(target), 0u64, regs.length)
 
     machine bsearch(
@@ -376,7 +376,7 @@ public machine register_set_contains(
         needle: u16,
         low_index: u64,
         high_index: u64
-    ) -> bool
+    ) -> bool8
         requires low_index <= high_index && high_index <= regs.length
         terminates by high_index - low_index {
         transition low_index < high_index {
@@ -411,7 +411,7 @@ public machine register_set_contains(
 
 public machine value_class_is_integer(
     class_kind: u8
-) -> bool {
+) -> bool8 {
     class_kind == VAL_CLASS_INTEGER || class_kind == VAL_CLASS_INTEGER_AGGREGATE
 }
 
@@ -520,12 +520,12 @@ public machine shape_system_v_aggregate(
 public machine shape_eq(
     a: ValueShape,
     b: ValueShape
-) -> bool {
+) -> bool8 {
     a.class_kind == b.class_kind && a.aux_a == b.aux_a && a.aux_b == b.aux_b && a.byte_size == b.byte_size && a.alignment == b.alignment
 }
 
 public machine shape_for_closed_integer(
-    is_address: bool,
+    is_address: bool8,
     bits: u16
 ) -> OptValueShape {
     transition is_address {
@@ -667,7 +667,7 @@ public machine loc_stack(
 
 public machine loc_indirect_register(
     reg: |na|::MachineRegister,
-    has_copy_stack_offset: bool,
+    has_copy_stack_offset: bool8,
     copy_stack_byte_offset: u32,
     byte_size: u32,
     alignment: u16
@@ -688,7 +688,7 @@ public machine loc_indirect_register(
 public machine loc_indirect_stack(
     ptr_stack_offset: u32,
     ptr_alignment: u16,
-    has_copy_stack_offset: bool,
+    has_copy_stack_offset: bool8,
     copy_stack_byte_offset: u32,
     byte_size: u32,
     alignment: u16
@@ -709,7 +709,7 @@ public machine loc_indirect_stack(
 public machine loc_eq(
     a: ValueLocation,
     b: ValueLocation
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && reg_eq(a.register, b.register) && a.pointer_kind == b.pointer_kind && a.stack_byte_offset == b.stack_byte_offset && a.value_byte_offset == b.value_byte_offset
         && a.has_copy_stack_offset == b.has_copy_stack_offset && a.copy_stack_byte_offset == b.copy_stack_byte_offset && a.byte_size == b.byte_size
         && a.alignment == b.alignment
@@ -726,14 +726,14 @@ public machine loc_direct_register(
 
 public machine loc_is_extended_aarch64_input(
     loc: ValueLocation
-) -> bool {
+) -> bool8 {
     let direct: OptMachineRegister = loc_direct_register(loc);
     direct.some && direct.reg.wire_class == |na|::REG_CLASS_AARCH64_X && direct.reg.index >= 9u8 && direct.reg.index <= 15u8
 }
 
 public machine loc_has_indirect_copy(
     loc: ValueLocation
-) -> bool {
+) -> bool8 {
     loc.kind == LOC_INDIRECT && loc.has_copy_stack_offset
 }
 
@@ -755,7 +755,7 @@ public machine byte_size_at_offset_zero(
 public machine placement_is_complete_scalar_result(
     shape: ValueShape,
     locations: @[ValueLocation]
-) -> bool {
+) -> bool8 {
     transition locations.length == 1u64 {
         true -> {
             let loc: ValueLocation = locations[0u64];
@@ -778,7 +778,7 @@ public machine placement_has_same_parameter_transport(
     self_locs: @[ValueLocation],
     boundary_shape: ValueShape,
     boundary_locs: @[ValueLocation]
-) -> bool {
+) -> bool8 {
     transition shape_eq(self_shape, boundary_shape) && locs_slice_eq(self_locs, boundary_locs, 0u64) {
         true -> true,
         _ -> {
@@ -809,7 +809,7 @@ public machine placement_has_same_parameter_transport(
         a: @[ValueLocation],
         b: @[ValueLocation],
         location_index: u64
-    ) -> bool
+    ) -> bool8
         requires location_index <= a.length
         terminates by a.length - location_index {
         transition a.length != b.length {
@@ -833,13 +833,13 @@ public machine placement_has_same_parameter_transport(
 
 public machine policy_is_aapcs64(
     policy: u8
-) -> bool {
+) -> bool8 {
     policy == POLICY_AAPCS64 || policy == POLICY_DARWIN_AAPCS64
 }
 
 public machine policy_is_wasm(
     policy: u8
-) -> bool {
+) -> bool8 {
     policy == POLICY_WASM32_CORE || policy == POLICY_WASM64_CORE || policy == POLICY_WASM_CANONICAL_ABI
 }
 
@@ -881,7 +881,7 @@ public machine policy_for_program_entry_convention(
 public machine policy_matches_program_entry_convention(
     policy: u8,
     conv: u8
-) -> bool {
+) -> bool8 {
     match conv {
         0u8 -> policy == POLICY_MICROSOFT_X64,
         1u8 -> policy_is_aapcs64(policy),
@@ -896,7 +896,7 @@ public machine policy_matches_program_entry_convention(
 
 public machine is_scalar_int_width(
     byte_size: u32
-) -> bool {
+) -> bool8 {
     byte_size == 1u32 || byte_size == 2u32 || byte_size == 4u32 || byte_size == 8u32
 }
 
@@ -904,7 +904,7 @@ public machine is_scalar_int_width(
 // neither a register bank nor an indirect result location.
 public data IntegerResult [copy] {
     words: u8;
-    indirect: bool;
+    indirect: bool8;
 }
 
 public machine integer_result(
@@ -1273,7 +1273,7 @@ public machine mstate_set_empty(
 public machine mstate_set_contains_all(
     self_set: MachineStateSet,
     other: MachineStateSet
-) -> bool {
+) -> bool8 {
     (self_set.bits & other.bits) == other.bits
 }
 
@@ -1307,7 +1307,7 @@ public machine regime_architecture(
 
 public machine state_plan_permits_opportunistic_vector_registers(
     plan: StatePlan
-) -> bool {
+) -> bool8 {
     let vec_set: MachineStateSet = MachineStateSet { bits: mstate_bit(MSTATE_VECTOR_REGISTERS) };
     mstate_set_contains_all(plan.permitted_transitive_use, vec_set) && (!mstate_set_contains_all(plan.interrupted_state, vec_set) || mstate_set_contains_all(
         plan.restored_state,
@@ -1423,7 +1423,7 @@ public machine encode_state_plan_identity(
 
 public machine requires_distinct_address_scratch(
     architecture: u8
-) -> bool {
+) -> bool8 {
     architecture == |tp|::ARCH_AARCH64 || architecture == |tp|::ARCH_RISCV64
 }
 

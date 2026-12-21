@@ -13,7 +13,7 @@ public machine run_component_object_and_shared_test<const Test: ComponentObjectA
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -276,7 +276,7 @@ public machine test_matching_region_soa_sorted_and_unsorted()
     crashes? Trap {
     let s_offsets: [u64; 4] = [0u64, 32u64, 32u64, 64u64];
     let s_sizes: [u64; 4] = [16u64, 8u64, 24u64, 12u64];
-    let sorted: bool = |cos|::regions_sorted_by_offset(@s_offsets[..]);
+    let sorted: bool8 = |cos|::regions_sorted_by_offset(@s_offsets[..]);
     require_true(sorted);
     require_true(|cos|::find_matching_region_soa(@s_offsets[..], @s_sizes[..], 0u64, 16u64, sorted) == 0u64);
     require_true(|cos|::find_matching_region_soa(@s_offsets[..], @s_sizes[..], 32u64, 8u64, sorted) == 1u64);
@@ -287,7 +287,7 @@ public machine test_matching_region_soa_sorted_and_unsorted()
 
     let u_offsets: [u64; 3] = [64u64, 0u64, 32u64];
     let u_sizes: [u64; 3] = [12u64, 16u64, 24u64];
-    let unsorted: bool = |cos|::regions_sorted_by_offset(@u_offsets[..]);
+    let unsorted: bool8 = |cos|::regions_sorted_by_offset(@u_offsets[..]);
     require_true(!unsorted);
     require_true(|cos|::find_matching_region_soa(@u_offsets[..], @u_sizes[..], 32u64, 24u64, unsorted) == 2u64);
     require_true(|cos|::find_matching_region_soa(@u_offsets[..], @u_sizes[..], 0u64, 16u64, unsorted) == 1u64);

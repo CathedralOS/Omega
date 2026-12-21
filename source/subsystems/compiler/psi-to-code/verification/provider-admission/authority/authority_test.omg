@@ -37,7 +37,7 @@ public machine with_authority_bufs<const Test: AuthorityTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

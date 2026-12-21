@@ -133,7 +133,7 @@ public data ReqSpan [copy] {
 }
 
 public data PlanLookupResult [copy] {
-    found: bool;
+    found: bool8;
     plan_index: u64;
 }
 
@@ -157,7 +157,7 @@ public data SelectedProviderPlanRecord [copy] {
     plan_digest: [u8; 32];
     req_start: u64;
     req_count: u64;
-    external_applications_valid: bool;
+    external_applications_valid: bool8;
 }
 
 public data ProviderExecutionIds [copy] {
@@ -175,21 +175,21 @@ public data ProviderExecutionReportKey [copy] {
 
 public data BoundaryDeclRecord [copy] {
     boundary_id: u64;
-    has_requirement_text: bool;
+    has_requirement_text: bool8;
     requirement: ReqSpan;
     completion_kind: u8;
     external_completion_subkind: u8;
-    has_owned_activation: bool;
+    has_owned_activation: bool8;
     owned_activation_operation: u64;
-    has_hosted_primitive_requirement: bool;
-    has_declared_abi: bool;
+    has_hosted_primitive_requirement: bool8;
+    has_declared_abi: bool8;
     declared_abi_identity: u64;
 }
 
 public data TerminalOperationRecord [copy] {
     machine_id: u64;
     operation_id: u64;
-    is_boundary_call: bool;
+    is_boundary_call: bool8;
     boundary_id: u64;
 }
 
@@ -207,53 +207,53 @@ public data BoundarySettlementRecord [copy] {
 }
 
 public data FixedActivationRejoinInput [copy] {
-    has_fixed_activation: bool;
+    has_fixed_activation: bool8;
     call_binding_boundary: u64;
     call_binding_operation: u64;
     record_binding_boundary: u64;
     record_binding_operation: u64;
-    matches_execution: bool;
+    matches_execution: bool8;
     action_kind: u8;
     action_storage: u8;
     action_worker: u64;
     action_reply_type: u64;
     action_lease_mode: u8;
     action_payload_type: u64;
-    action_mutable_access: bool;
-    checked_shape_ok: bool;
+    action_mutable_access: bool8;
+    checked_shape_ok: bool8;
     checked_storage: u8;
     checked_entry_machine: u64;
     checked_reply_type: u64;
     checked_lease_mode: u8;
     checked_payload_type: u64;
-    checked_mutable_access: bool;
+    checked_mutable_access: bool8;
 }
 
 public data CompilerImportRejoinInput [copy] {
-    mechanism_is_compiler_import: bool;
+    mechanism_is_compiler_import: bool8;
     mechanism_selected_plan: [u8; 32];
-    matches_execution: bool;
+    matches_execution: bool8;
     binding_requirement: ReqSpan;
-    has_binding_requirement: bool;
+    has_binding_requirement: bool8;
 }
 
 public data ForeignProviderBindingInput [copy] {
     execution_kind: u8;
     provider_exec: ProviderExecutionIds;
-    has_native_binding_receipt: bool;
-    has_binding_requirement: bool;
+    has_native_binding_receipt: bool8;
+    has_binding_requirement: bool8;
     binding_requirement: ReqSpan;
-    has_valid_entry_mechanism: bool;
-    has_same_stack_contribution: bool;
+    has_valid_entry_mechanism: bool8;
+    has_same_stack_contribution: bool8;
     contrib_requirement: ReqSpan;
     contrib_plan_report_identity: u64;
     contrib_plan_commitment: [u8; 32];
-    has_system_call: bool;
-    kernel_is_provider_plan: bool;
+    has_system_call: bool8;
+    kernel_is_provider_plan: bool8;
     kernel_plan_report_identity: u64;
     kernel_plan_commitment: [u8; 32];
-    has_x86_floating_control: bool;
-    has_aarch64_floating_control: bool;
+    has_x86_floating_control: bool8;
+    has_aarch64_floating_control: bool8;
     callback_address_count: u64;
 }
 
@@ -270,16 +270,16 @@ public data CallingApplicationRecord [copy] {
 public data NativeForeignRejoinInput [copy] {
     execution_kind: u8;
     record_execution_id: u64;
-    realization_valid: bool;
+    realization_valid: bool8;
     checked_execution_id: u64;
     boundary_entry_plan_fingerprint: u64;
-    has_binding_native_target: bool;
+    has_binding_native_target: bool8;
     binding_native_target: u64;
-    has_valid_entry_mechanism: bool;
-    matches_execution: bool;
-    has_system_call: bool;
-    has_x86_floating_control: bool;
-    has_aarch64_floating_control: bool;
+    has_valid_entry_mechanism: bool8;
+    matches_execution: bool8;
+    has_system_call: bool8;
+    has_x86_floating_control: bool8;
+    has_aarch64_floating_control: bool8;
     callback_address_count: u64;
 }
 
@@ -287,11 +287,11 @@ public data ObjectForeignCallRecord [copy] {
     machine_id: u64;
     owner_kind: u8;
     owner_id: u64;
-    has_scalar_result: bool;
-    has_boundary_entry_result: bool;
+    has_scalar_result: bool8;
+    has_boundary_entry_result: bool8;
     callback_address_count: u64;
-    has_x86_floating_control: bool;
-    has_aarch64_floating_control: bool;
+    has_x86_floating_control: bool8;
+    has_aarch64_floating_control: bool8;
     execution_kind: u8;
     provider_exec: ProviderExecutionIds;
     fixed_input: FixedActivationRejoinInput;
@@ -368,7 +368,7 @@ public machine req_spans_eq(
     a: ReqSpan,
     b: ReqSpan,
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match a.len == b.len {
         false -> false,
         true -> cmp_req_spans(a, b, bytes) == CMP_EQ
@@ -382,7 +382,7 @@ public machine req_spans_eq(
 machine plans_strictly_sorted_loop(
     plans: @[SelectedProviderPlanRecord],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= plans.length
     terminates by plans.length - idx {
     transition idx < plans.length {
@@ -469,7 +469,7 @@ machine plan_contains_raw_req_loop(
     requirement: ReqSpan,
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires idx <= end && end <= plan_reqs.length
     terminates by end - idx {
     transition idx < end {
@@ -487,7 +487,7 @@ public machine plan_contains_raw_requirement(
     plan_reqs: @[PlanRequirementEntry],
     req_bytes: @[u8],
     requirement: ReqSpan
-) -> bool {
+) -> bool8 {
     match plan.req_start <= plan_reqs.length && plan.req_count <= plan_reqs.length - plan.req_start {
         false -> false,
         true -> plan_contains_raw_req_loop(plan_reqs, req_bytes, requirement, plan.req_start, plan.req_start + plan.req_count)
@@ -531,7 +531,7 @@ machine plan_contains_selected_req_loop(
     selected_req: ReqSpan,
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires idx <= end && end <= plan_reqs.length
     terminates by end - idx {
     transition idx < end {
@@ -550,7 +550,7 @@ machine find_unique_plan_by_req_loop(
     req_bytes: @[u8],
     requirement: ReqSpan,
     idx: u64,
-    has_match: bool,
+    has_match: bool8,
     matched_idx: u64
 ) -> RequirementMatchResult
     requires idx <= plans.length
@@ -562,7 +562,7 @@ machine find_unique_plan_by_req_loop(
                 false -> RequirementMatchResult { kind: PLAN_MATCH_ABSENT, plan_index: 0u64 }
             },
         true -> {
-            let matches_here: bool = plan_contains_raw_requirement(@plans[idx], plan_reqs, req_bytes, requirement);
+            let matches_here: bool8 = plan_contains_raw_requirement(@plans[idx], plan_reqs, req_bytes, requirement);
             match matches_here {
                 false -> find_unique_plan_by_req_loop(plans, plan_reqs, req_bytes, requirement, idx + 1u64, has_match, matched_idx),
                 true ->
@@ -593,14 +593,14 @@ machine any_plan_matches_kernel_loop(
     kernel_commitment: [u8; 32],
     requirement: ReqSpan,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= plans.length
     terminates by plans.length - idx {
     transition idx < plans.length {
         false -> false,
         true -> {
             let p: @SelectedProviderPlanRecord = @plans[idx];
-            let ok: bool = p.report_identity == report_identity && kernel_report_id == p.report_identity && |pi|::bytes32_eq(kernel_commitment, p.plan_digest)
+            let ok: bool8 = p.report_identity == report_identity && kernel_report_id == p.report_identity && |pi|::bytes32_eq(kernel_commitment, p.plan_digest)
                 && plan_contains_raw_requirement(p, plan_reqs, req_bytes, requirement);
             match ok {
                 true -> true,
@@ -618,7 +618,7 @@ machine any_plan_matches_kernel_loop(
 machine retained_rows_strictly_sorted_loop(
     rows: @[RetainedNativeBindingRecord],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= rows.length
     terminates by rows.length - idx {
     transition idx < rows.length {
@@ -672,7 +672,7 @@ machine linear_unique_retained_row(
     rows: @[RetainedNativeBindingRecord],
     target: u64,
     idx: u64,
-    has_match: bool,
+    has_match: bool8,
     matched_idx: u64
 ) -> UniqueRowResult
     requires idx <= rows.length
@@ -712,7 +712,7 @@ public machine find_unique_retained_binding(
 machine calling_apps_strictly_sorted_loop(
     apps: @[CallingApplicationRecord],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= apps.length
     terminates by apps.length - idx {
     transition idx < apps.length {
@@ -766,7 +766,7 @@ machine linear_unique_calling_app(
     apps: @[CallingApplicationRecord],
     target: u64,
     idx: u64,
-    has_match: bool,
+    has_match: bool8,
     matched_idx: u64
 ) -> UniqueRowResult
     requires idx <= apps.length
@@ -814,7 +814,7 @@ public machine rejoin_fixed_activation(
     match !input.has_fixed_activation {
         true -> REPLAY_ERR_FIXED_CALL_NO_ACTIVATION_MECHANISM,
         false -> {
-            let core_ok: bool = input.call_binding_boundary == input.record_binding_boundary && input.call_binding_operation == input.record_binding_operation
+            let core_ok: bool8 = input.call_binding_boundary == input.record_binding_boundary && input.call_binding_operation == input.record_binding_operation
                 && input.record_binding_boundary == decl.boundary_id && input.matches_execution && decl.has_owned_activation && decl.owned_activation_operation == input.record_binding_operation;
             match !core_ok {
                 true -> REPLAY_ERR_FIXED_CALL_CORE_DECLARATION,
@@ -922,10 +922,10 @@ public machine rejoin_compiler_import(
     match !decl.has_requirement_text {
         true -> REPLAY_ERR_ABSENT_FOREIGN_BOUNDARY,
         false -> {
-            let plan_digest_ok: bool = input.mechanism_is_compiler_import && |pi|::bytes32_eq(input.mechanism_selected_plan, selected_plan.plan_digest);
-            let req_in_plan: bool = plan_contains_raw_requirement(selected_plan, plan_reqs, req_bytes, decl.requirement);
-            let binding_req_ok: bool = input.has_binding_requirement && req_spans_eq(input.binding_requirement, decl.requirement, req_bytes);
-            let all_ok: bool = plan_digest_ok && req_in_plan && input.matches_execution && binding_req_ok && owner_kind == CALL_SITE_OWNER_EXTERNAL_COMPLETION
+            let plan_digest_ok: bool8 = input.mechanism_is_compiler_import && |pi|::bytes32_eq(input.mechanism_selected_plan, selected_plan.plan_digest);
+            let req_in_plan: bool8 = plan_contains_raw_requirement(selected_plan, plan_reqs, req_bytes, decl.requirement);
+            let binding_req_ok: bool8 = input.has_binding_requirement && req_spans_eq(input.binding_requirement, decl.requirement, req_bytes);
+            let all_ok: bool8 = plan_digest_ok && req_in_plan && input.matches_execution && binding_req_ok && owner_kind == CALL_SITE_OWNER_EXTERNAL_COMPLETION
                 && decl.has_hosted_primitive_requirement;
             match all_ok {
                 true -> REPLAY_OK,
@@ -991,7 +991,7 @@ public machine validate_foreign_provider_binding(
                         true -> {
                             let plan: @SelectedProviderPlanRecord = @selected_plans[found.plan_index];
                             let selected_req: ReqSpan = selected_requirement_identity(plan, plan_reqs, req_bytes, requirement);
-                            let req_matches: bool = input.has_binding_requirement && req_spans_eq(input.binding_requirement, selected_req, req_bytes)
+                            let req_matches: bool8 = input.has_binding_requirement && req_spans_eq(input.binding_requirement, selected_req, req_bytes)
                                 && input.has_valid_entry_mechanism;
                             match !req_matches {
                                 true -> REPLAY_ERR_BINDING_DIFFERS_FROM_REQUIREMENT,
@@ -1012,7 +1012,7 @@ public machine validate_foreign_provider_binding(
                                             match input.has_system_call {
                                                 false -> REPLAY_OK,
                                                 true -> {
-                                                    let kernel_matches: bool = input.kernel_is_provider_plan && any_plan_matches_kernel_loop(
+                                                    let kernel_matches: bool8 = input.kernel_is_provider_plan && any_plan_matches_kernel_loop(
                                                         selected_plans,
                                                         plan_reqs,
                                                         req_bytes,
@@ -1070,7 +1070,7 @@ public machine rejoin_native_foreign_execution(
                                         false -> {
                                             let row: @RetainedNativeBindingRecord = @retained_bindings[row_match.row_index];
                                             let app: @CallingApplicationRecord = @calling_apps[app_match.row_index];
-                                            let plan_ok: bool = input.checked_execution_id == input.record_execution_id && app.plan_fingerprint == input.boundary_entry_plan_fingerprint
+                                            let plan_ok: bool8 = input.checked_execution_id == input.record_execution_id && app.plan_fingerprint == input.boundary_entry_plan_fingerprint
                                                 && input.has_binding_native_target && input.binding_native_target == row.native_target && input.has_valid_entry_mechanism
                                                 && input.matches_execution;
                                             match !plan_ok {
@@ -1172,7 +1172,7 @@ machine validate_plan_reqs_strict_loop(
     req_bytes: @[u8],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires idx <= end && end <= plan_reqs.length
     terminates by end - idx {
     transition idx < end {
@@ -1195,7 +1195,7 @@ machine plan_reqs_strict_and_nonempty(
     plan: @SelectedProviderPlanRecord,
     plan_reqs: @[PlanRequirementEntry],
     req_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match plan.req_count == 0u64 {
         true -> false,
         false ->
@@ -1211,7 +1211,7 @@ machine plan_contains_selected_requirement(
     plan_reqs: @[PlanRequirementEntry],
     req_bytes: @[u8],
     selected_req: ReqSpan
-) -> bool {
+) -> bool8 {
     match plan.req_start <= plan_reqs.length && plan.req_count <= plan_reqs.length - plan.req_start {
         false -> false,
         true -> plan_contains_selected_req_loop(plan_reqs, req_bytes, selected_req, plan.req_start, plan.req_start + plan.req_count)
@@ -1223,7 +1223,7 @@ machine validate_selected_plans_canonical_loop(
     plan_reqs: @[PlanRequirementEntry],
     req_bytes: @[u8],
     idx: u64,
-    has_prior: bool,
+    has_prior: bool8,
     prior_id: u64
 ) -> u64
     requires idx <= plans.length
@@ -1300,7 +1300,7 @@ machine compare_reported_to_required_loop(
     required: @[ProviderExecutionReportKey],
     req_bytes: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires reported.length == required.length && idx <= reported.length
     terminates by reported.length - idx {
     transition idx < reported.length {
@@ -1351,7 +1351,7 @@ machine report_keys_is_sorted_loop(
     req_bytes: @[u8],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= buf.length && idx > 0u64 && idx <= count
     terminates by count - idx {
     match idx < count {
@@ -1478,7 +1478,7 @@ machine dedup_report_keys_loop(
         false -> write_idx,
         true -> {
             let cur: ProviderExecutionReportKey = buf[read_idx];
-            let is_dup: bool = match write_idx > 0u64 {
+            let is_dup: bool8 = match write_idx > 0u64 {
                 false -> false,
                 true -> {
                     let prev: ProviderExecutionReportKey = buf[write_idx - 1u64];
@@ -1522,7 +1522,7 @@ machine find_sole_operation_loop(
     machine_id: u64,
     operation_id: u64,
     idx: u64,
-    has_match: bool,
+    has_match: bool8,
     matched_idx: u64
 ) -> UniqueRowResult
     requires idx <= operations.length
@@ -1550,7 +1550,7 @@ machine find_sole_external_completion_loop(
     machine_id: u64,
     edge_id: u64,
     idx: u64,
-    has_match: bool,
+    has_match: bool8,
     matched_idx: u64
 ) -> UniqueRowResult
     requires idx <= completions.length
@@ -1580,14 +1580,14 @@ machine find_sole_external_completion_loop(
 data PushKeyState [copy] {
     status: u64;
     count: u64;
-    strictly_increasing: bool;
+    strictly_increasing: bool8;
 }
 
 machine push_unique_sorted_key(
     scratch: @mutable [ProviderExecutionReportKey],
     req_bytes: @[u8],
     count: u64,
-    strictly_increasing: bool,
+    strictly_increasing: bool8,
     key: ProviderExecutionReportKey
 ) -> PushKeyState
     requires count <= scratch.length {
@@ -1602,7 +1602,7 @@ machine push_unique_sorted_key(
                         strictly_increasing: strictly_increasing
                     },
                 false -> {
-                    let next_strict: bool = match cmp == CMP_GT {
+                    let next_strict: bool8 = match cmp == CMP_GT {
                         true -> false,
                         false -> strictly_increasing
                     };
@@ -1673,7 +1673,7 @@ machine replay_settlements_loop(
     scratch: @mutable [ProviderExecutionReportKey],
     idx: u64,
     count: u64,
-    strictly_increasing: bool
+    strictly_increasing: bool8
 ) -> PushKeyState
     requires idx <= settlements.length && count <= scratch.length
     terminates by settlements.length - idx {
@@ -1854,7 +1854,7 @@ machine replay_foreign_calls_loop(
     scratch: @mutable [ProviderExecutionReportKey],
     idx: u64,
     count: u64,
-    strictly_increasing: bool
+    strictly_increasing: bool8
 ) -> PushKeyState
     requires idx <= foreign_calls.length && count <= scratch.length
     terminates by foreign_calls.length - idx {
@@ -1883,7 +1883,7 @@ machine replay_foreign_calls_loop(
                             },
                         true -> {
                             let decl: @BoundaryDeclRecord = @boundaries[bmatch.row_index];
-                            let contract_matches: bool = decl.completion_kind == owner.completion_kind && (owner.completion_kind == COMPLETION_NORMAL_RETURN
+                            let contract_matches: bool8 = decl.completion_kind == owner.completion_kind && (owner.completion_kind == COMPLETION_NORMAL_RETURN
                                 || decl.external_completion_subkind == owner.external_completion_subkind);
                             match !contract_matches {
                                 true ->

@@ -6,7 +6,7 @@ use {psi_layouts_geometry}/scalar_fragments.omg;
 use encoding/immediate_offset.omg;
 
 data OptInstructionWord [copy] {
-    some: bool;
+    some: bool8;
     word: u32;
 }
 
@@ -35,11 +35,11 @@ machine encode_memory_word(
     base_register: u8,
     byte_offset: u64,
     access_size: u64,
-    is_load: bool
+    is_load: bool8
 ) -> OptInstructionWord
     requires register <= 30u8 && base_register <= 30u8 {
     let registers_field: u32 = ((base_register as u32) << 5u32) | (register as u32);
-    let valid_power_size: bool = access_size == 1u64 || access_size == 2u64 || access_size == 4u64 || access_size == 8u64;
+    let valid_power_size: bool8 = access_size == 1u64 || access_size == 2u64 || access_size == 4u64 || access_size == 8u64;
     transition valid_power_size {
         true -> {
             transition (byte_offset % access_size) == 0u64 && (byte_offset / access_size) <= 4095u64 {
@@ -143,7 +143,7 @@ machine load_container(
     requires position <= output.length && result_register <= 30u8 && temporary_register <= 30u8 && root_register <= 30u8
     requires byte_count >= 1u64 && byte_count <= 8u64
     ensures result.next_len <= output.length {
-    let is_power_size: bool = byte_count == 1u64 || byte_count == 2u64 || byte_count == 4u64 || byte_count == 8u64;
+    let is_power_size: bool8 = byte_count == 1u64 || byte_count == 2u64 || byte_count == 4u64 || byte_count == 8u64;
     transition is_power_size {
         true -> {
             let load_word: OptInstructionWord = encode_memory_word(result_register, root_register, base_offset, byte_count, true);
@@ -230,7 +230,7 @@ machine store_container(
     requires position <= output.length && source_register <= 30u8 && root_register <= 30u8
     requires byte_count >= 1u64 && byte_count <= 8u64
     ensures result.next_len <= output.length {
-    let is_power_size: bool = byte_count == 1u64 || byte_count == 2u64 || byte_count == 4u64 || byte_count == 8u64;
+    let is_power_size: bool8 = byte_count == 1u64 || byte_count == 2u64 || byte_count == 4u64 || byte_count == 8u64;
     transition is_power_size {
         true -> {
             let store_word: OptInstructionWord = encode_memory_word(source_register, root_register, base_offset, byte_count, false);
@@ -254,7 +254,7 @@ public machine append_aarch64_callback_field_fragment(
 ) -> |immediate_offset|::AppendBytesResult
     requires position <= output.length
     ensures result.next_len <= output.length {
-    let invalid_registers: bool = source_register > 30u8 || root_register > 30u8 || fragment_register > 30u8 || container_register > 30u8 || source_register == root_register
+    let invalid_registers: bool8 = source_register > 30u8 || root_register > 30u8 || fragment_register > 30u8 || container_register > 30u8 || source_register == root_register
         || source_register == fragment_register || source_register == container_register || root_register == fragment_register || root_register == container_register
         || fragment_register == container_register;
     transition invalid_registers {
@@ -270,13 +270,13 @@ public machine append_aarch64_callback_field_fragment(
                     let destination_lsb: u16 = fragment.destination_lsb;
                     let source_lsb: u16 = fragment.source_lsb;
                     let bit_width: u16 = fragment.width;
-                    let valid_geometry: bool = container_width >= 8u16 && container_width <= 64u16 && (container_width % 8u16) == 0u16 && bit_width >= 1u16
+                    let valid_geometry: bool8 = container_width >= 8u16 && container_width <= 64u16 && (container_width % 8u16) == 0u16 && bit_width >= 1u16
                         && bit_width <= container_width && source_lsb <= 64u16 - bit_width && destination_lsb <= container_width - bit_width;
                     transition !valid_geometry {
                         true -> |immediate_offset|::AppendBytesResult { ok: false, next_len: position },
                         _ -> {
                             let byte_count: u64 = (container_width / 8u16) as u64;
-                            let is_whole: bool = destination_lsb == 0u16 && bit_width == container_width;
+                            let is_whole: bool8 = destination_lsb == 0u16 && bit_width == container_width;
                             let after_load: |immediate_offset|::AppendBytesResult = match !is_whole {
                                 true -> load_container(output, position, container_register, fragment_register, root_register, byte_offset, byte_count),
                                 _ -> |immediate_offset|::AppendBytesResult { ok: true, next_len: position }

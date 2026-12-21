@@ -11,14 +11,14 @@ use rewrite_and_before_use.omg as rw;
 public machine runtime_split_copy_row_supports_class(
     row: |ad|::CopyRowSpec,
     reg_class: u64
-) -> bool {
+) -> bool8 {
     |ad|::copy_row_supports_class(row, reg_class)
 }
 
 public machine runtime_split_rebindable_use(
     op: |ad|::SplitOperandRow,
     victim_class: u64
-) -> bool {
+) -> bool8 {
     |ad|::rebindable_use(op, victim_class)
 }
 
@@ -67,7 +67,7 @@ public machine runtime_split_split_before_fixed_use(
     victim: |ad|::VictimSpec,
     copy_i64: |ad|::CopyRowSpec,
     copy_f64: |ad|::CopyRowSpec,
-    block_dominated: @[bool],
+    block_dominated: @[bool8],
     operands: @mutable [|ad|::SplitOperandRow],
     settlements: @mutable [|rw|::SettlementRow],
     next_instr_id: u64,

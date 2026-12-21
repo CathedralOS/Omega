@@ -17,7 +17,7 @@ public machine runtime_remat_sat_add_u64(
 
 public machine runtime_remat_is_pure_constant_class(
     remat_class: u64
-) -> bool {
+) -> bool8 {
     |adm|::is_pure_constant_class(remat_class)
 }
 

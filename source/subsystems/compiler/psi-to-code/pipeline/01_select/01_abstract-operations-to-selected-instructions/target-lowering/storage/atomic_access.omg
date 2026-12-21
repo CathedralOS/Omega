@@ -36,20 +36,20 @@ public data AtomicEventSpec [copy] {
     ordering: u8;
     failure_ordering: u8;
     root_access: u8;
-    cell_is_integer: bool;
+    cell_is_integer: bool8;
     cell_bit_width: u16;
     cell_scalar_tag: u32;
-    regions_readable: bool;
-    has_pointer_slot_indices: bool;
+    regions_readable: bool8;
+    has_pointer_slot_indices: bool8;
     field_byte_offset: u32;
     geometry_bytes: u32;
     operand0_scalar_tag: u32;
     operand1_scalar_tag: u32;
     result_scalar_tag: u32;
-    custody_consistent: bool;
-    once_result_plain: bool;
-    once_layout_valid: bool;
-    outcome_already_live: bool;
+    custody_consistent: bool8;
+    once_result_plain: bool8;
+    once_layout_valid: bool8;
+    outcome_already_live: bool8;
 }
 
 public data AtomicLoweringResult [copy] {
@@ -58,8 +58,8 @@ public data AtomicLoweringResult [copy] {
     storage_bytes: u32;
     field_byte_offset: u32;
     operand_count: u8;
-    has_result_home: bool;
-    has_outcome_home: bool;
+    has_result_home: bool8;
+    has_outcome_home: bool8;
 }
 
 // =========================================================================
@@ -68,19 +68,19 @@ public data AtomicLoweringResult [copy] {
 
 public machine is_valid_ordering(
     ord: u8
-) -> bool {
+) -> bool8 {
     ord <= ORD_SEQ_CST
 }
 
 public machine is_load_ordering(
     ord: u8
-) -> bool {
+) -> bool8 {
     ord == ORD_RELAXED || ord == ORD_ACQUIRE || ord == ORD_SEQ_CST
 }
 
 public machine is_store_ordering(
     ord: u8
-) -> bool {
+) -> bool8 {
     ord == ORD_RELAXED || ord == ORD_RELEASE || ord == ORD_SEQ_CST
 }
 
@@ -88,7 +88,7 @@ public machine is_store_ordering(
 public machine cas_failure_covered_by_success(
     success: u8,
     failure: u8
-) -> bool {
+) -> bool8 {
     match is_valid_ordering(success) && is_load_ordering(failure) {
         false -> false,
         _ -> failure == ORD_RELAXED || failure == success || (failure == ORD_ACQUIRE && (success == ORD_ACQ_REL || success == ORD_SEQ_CST))
@@ -99,7 +99,7 @@ public machine event_ordering_is_legal(
     kind: u8,
     ordering: u8,
     failure_ordering: u8
-) -> bool {
+) -> bool8 {
     match kind {
         0u8 -> is_valid_ordering(ordering),
         1u8 -> is_load_ordering(ordering),
@@ -114,7 +114,7 @@ public machine event_ordering_is_legal(
 
 public machine event_observes_resident(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == EVT_LOAD || kind == EVT_RMW || kind == EVT_SWAP || kind == EVT_CAS || kind == EVT_CAS_ONCE
 }
 
@@ -134,12 +134,12 @@ public machine event_operand_count(
 
 public machine event_has_scalar_result(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == EVT_LOAD || kind == EVT_RMW || kind == EVT_SWAP || kind == EVT_CAS
 }
 
 public machine atomic_storage_bytes(
-    cell_is_integer: bool,
+    cell_is_integer: bool8,
     bit_width: u16
 ) -> u32 {
     match cell_is_integer {
@@ -198,8 +198,8 @@ public machine lower_atomic_event(
 machine lower_atomic_access(
     spec: AtomicEventSpec
 ) -> AtomicLoweringResult {
-    let ord_ok: bool = event_ordering_is_legal(spec.kind, spec.ordering, spec.failure_ordering);
-    let access_ok: bool = spec.root_access <= ACCESS_WRITE_ONLY_BORROW && !(event_observes_resident(spec.kind) && spec.root_access == ACCESS_WRITE_ONLY_BORROW);
+    let ord_ok: bool8 = event_ordering_is_legal(spec.kind, spec.ordering, spec.failure_ordering);
+    let access_ok: bool8 = spec.root_access <= ACCESS_WRITE_ONLY_BORROW && !(event_observes_resident(spec.kind) && spec.root_access == ACCESS_WRITE_ONLY_BORROW);
     match ord_ok && access_ok {
         false -> fail_atomic(ERR_UNSUPPORTED_CONTROL_FLOW),
         _ -> {
@@ -207,7 +207,7 @@ machine lower_atomic_access(
             transition bytes > 0u32 {
                 false -> fail_atomic(ERR_UNSUPPORTED_CONTROL_FLOW),
                 _ -> {
-                    let geom_ok: bool = spec.regions_readable && spec.geometry_bytes == bytes && (spec.field_byte_offset % bytes) == 0u32;
+                    let geom_ok: bool8 = spec.regions_readable && spec.geometry_bytes == bytes && (spec.field_byte_offset % bytes) == 0u32;
                     match geom_ok {
                         false -> fail_atomic(ERR_UNSUPPORTED_CONTROL_FLOW),
                         _ -> lower_atomic_operands_and_outcome(spec, bytes)
@@ -223,15 +223,15 @@ machine lower_atomic_operands_and_outcome(
     bytes: u32
 ) -> AtomicLoweringResult {
     let op_count: u8 = event_operand_count(spec.kind);
-    let op0_ok: bool = op_count == 0u8 || spec.operand0_scalar_tag == spec.cell_scalar_tag;
-    let op1_ok: bool = op_count < 2u8 || spec.operand1_scalar_tag == spec.cell_scalar_tag;
-    let has_res: bool = event_has_scalar_result(spec.kind);
-    let res_ok: bool = !has_res || spec.result_scalar_tag == spec.cell_scalar_tag;
+    let op0_ok: bool8 = op_count == 0u8 || spec.operand0_scalar_tag == spec.cell_scalar_tag;
+    let op1_ok: bool8 = op_count < 2u8 || spec.operand1_scalar_tag == spec.cell_scalar_tag;
+    let has_res: bool8 = event_has_scalar_result(spec.kind);
+    let res_ok: bool8 = !has_res || spec.result_scalar_tag == spec.cell_scalar_tag;
     match op0_ok && op1_ok && res_ok {
         false -> fail_atomic(ERR_VALUE_TYPE_MISMATCH),
         _ -> {
-            let is_once: bool = spec.kind == EVT_CAS_ONCE;
-            let once_ok: bool = !is_once || (spec.custody_consistent && spec.once_result_plain && spec.once_layout_valid && !spec.outcome_already_live);
+            let is_once: bool8 = spec.kind == EVT_CAS_ONCE;
+            let once_ok: bool8 = !is_once || (spec.custody_consistent && spec.once_result_plain && spec.once_layout_valid && !spec.outcome_already_live);
             match once_ok {
                 false -> fail_atomic(ERR_UNSUPPORTED_CONTROL_FLOW),
                 _ ->
@@ -255,7 +255,7 @@ machine runtime_index_strides_aligned_loop(
     strides: @[u32],
     stride_index: u64,
     storage_bytes: u32
-) -> bool
+) -> bool8
     requires stride_index <= strides.length && storage_bytes > 0u32
     terminates by strides.length - stride_index {
     match stride_index >= strides.length {
@@ -271,7 +271,7 @@ machine runtime_index_strides_aligned_loop(
 public machine runtime_index_strides_aligned(
     strides: @[u32],
     storage_bytes: u32
-) -> bool {
+) -> bool8 {
     match storage_bytes == 0u32 {
         true -> false,
         false -> runtime_index_strides_aligned_loop(strides, 0u64, storage_bytes)

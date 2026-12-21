@@ -49,13 +49,13 @@ public data WideningDagNode {
 }
 
 public data WideningAppendResult {
-    ok: bool;
+    ok: bool8;
     new_len: u64;
     result_idx: u64;
 }
 
 public data WideningFuseResult {
-    matched: bool;
+    matched: bool8;
     widen_op: u8;
     extension: u8;
     in0: u64;
@@ -64,7 +64,7 @@ public data WideningFuseResult {
 }
 
 public data WideningSelectResult {
-    ok: bool;
+    ok: bool8;
     new_len: u64;
     new_root: u64;
 }
@@ -84,7 +84,7 @@ public machine widening_instruction_supported(
     widen_op: u8,
     extension: u8,
     caps: u32
-) -> bool {
+) -> bool8 {
     match extension == EXT_UNSIGNED_BYTE_TO_WORD {
         true -> false,
         false ->
@@ -130,9 +130,9 @@ public machine widening_instruction_supported(
 public machine widening_half_instruction_supported(
     widen_op: u8,
     extension: u8,
-    high: bool,
+    high: bool8,
     caps: u32
-) -> bool {
+) -> bool8 {
     match widening_instruction_supported(widen_op, extension, caps) {
         false -> false,
         true ->
@@ -182,9 +182,9 @@ machine make_extend_node(
 public machine widening_load_into(
     dag: @mutable [WideningDagNode],
     dag_len: u64,
-    signed_load: bool,
+    signed_load: bool8,
     bytes: u8,
-    has_destination: bool,
+    has_destination: bool8,
     destination_width: u8
 ) -> WideningAppendResult
     requires dag_len >= 1u64 && dag_len <= dag.length {
@@ -240,7 +240,7 @@ public machine widening_normalize_into(
     dag_len: u64,
     input: u64,
     bits: u8,
-    signed: bool
+    signed: bool8
 ) -> WideningAppendResult
     requires dag_len <= dag.length && input < dag_len {
     let n_kind: u8 = dag[input].node_kind;
@@ -302,8 +302,8 @@ public machine widening_try_fuse(
     };
     match bin_op == BIN_MUL_I16X8 || bin_op == BIN_MUL_I32X4 {
         true -> {
-            let l_is_ext: bool = dag[lhs].node_kind == NODE_WIDENING && dag[lhs].widen_op == WIDEN_OP_EXTEND;
-            let r_is_ext: bool = dag[rhs].node_kind == NODE_WIDENING && dag[rhs].widen_op == WIDEN_OP_EXTEND;
+            let l_is_ext: bool8 = dag[lhs].node_kind == NODE_WIDENING && dag[lhs].widen_op == WIDEN_OP_EXTEND;
+            let r_is_ext: bool8 = dag[rhs].node_kind == NODE_WIDENING && dag[rhs].widen_op == WIDEN_OP_EXTEND;
             match l_is_ext && r_is_ext && dag[lhs].extension == dag[rhs].extension {
                 true ->
                     WideningFuseResult {
@@ -320,7 +320,7 @@ public machine widening_try_fuse(
         false ->
             match bin_op == BIN_ADD_I16X8 || bin_op == BIN_ADD_U32X4 {
                 true -> {
-                    let l_is_prod: bool = dag[lhs].node_kind == NODE_WIDENING && dag[lhs].widen_op == WIDEN_OP_PRODUCT;
+                    let l_is_prod: bool8 = dag[lhs].node_kind == NODE_WIDENING && dag[lhs].widen_op == WIDEN_OP_PRODUCT;
                     match l_is_prod {
                         true ->
                             WideningFuseResult {
@@ -332,7 +332,7 @@ public machine widening_try_fuse(
                                 in2: rhs
                             },
                         false -> {
-                            let r_is_prod: bool = dag[rhs].node_kind == NODE_WIDENING && dag[rhs].widen_op == WIDEN_OP_PRODUCT;
+                            let r_is_prod: bool8 = dag[rhs].node_kind == NODE_WIDENING && dag[rhs].widen_op == WIDEN_OP_PRODUCT;
                             match r_is_prod {
                                 true ->
                                     WideningFuseResult {
@@ -356,7 +356,7 @@ public machine widening_try_fuse(
 machine is_raw_narrow_load(
     node: @WideningDagNode,
     width: u8
-) -> bool {
+) -> bool8 {
     node.node_kind == NODE_LOAD && node.lane_bytes < width
 }
 
@@ -385,8 +385,8 @@ machine select_forward_pass(
     idx: u64,
     width: u8,
     caps: u32,
-    allow_fused: bool
-) -> bool
+    allow_fused: bool8
+) -> bool8
     requires dag_len <= dag.length && idx <= dag_len
     terminates by dag_len - idx {
     transition idx < dag_len {
@@ -446,7 +446,7 @@ machine select_forward_pass(
 }
 
 machine clear_live_loop(
-    live: @mutable [bool],
+    live: @mutable [bool8],
     dag_len: u64,
     idx: u64
 )
@@ -464,7 +464,7 @@ machine clear_live_loop(
 machine mark_live_if_in_bounds(
     target: u64,
     dag_len: u64,
-    live: @mutable [bool]
+    live: @mutable [bool8]
 )
     requires dag_len <= live.length {
     transition target < dag_len {
@@ -478,7 +478,7 @@ machine mark_live_if_in_bounds(
 machine mark_node_inputs_live(
     node: @WideningDagNode,
     dag_len: u64,
-    live: @mutable [bool]
+    live: @mutable [bool8]
 )
     requires dag_len <= live.length {
     match node.node_kind == NODE_BINARY {
@@ -509,7 +509,7 @@ machine mark_node_inputs_live(
 }
 
 data BackwardLivenessResult {
-    ok: bool;
+    ok: bool8;
     live_count: u64;
 }
 
@@ -517,7 +517,7 @@ machine backward_liveness_loop(
     dag: @[WideningDagNode],
     dag_len: u64,
     remaining: u64,
-    live: @mutable [bool],
+    live: @mutable [bool8],
     live_count: u64
 ) -> BackwardLivenessResult
     requires dag_len <= dag.length && dag_len <= live.length && remaining <= dag_len && live_count <= dag_len - remaining
@@ -556,7 +556,7 @@ machine lookup_pos_if_in_bounds(
 machine compact_live_dag_loop(
     dag: @mutable [WideningDagNode],
     dag_len: u64,
-    live: @[bool],
+    live: @[bool8],
     positions: @mutable [u64],
     idx: u64,
     retained: u64
@@ -616,8 +616,8 @@ public machine widening_select_into(
     root: u64,
     width: u8,
     caps: u32,
-    allow_fused: bool,
-    live_scratch: @mutable [bool],
+    allow_fused: bool8,
+    live_scratch: @mutable [bool8],
     pos_scratch: @mutable [u64]
 ) -> WideningSelectResult
     requires dag_len >= 1u64 && dag_len <= dag.length && root < dag_len

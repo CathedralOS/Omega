@@ -18,24 +18,24 @@ public const RIGHT_LITERAL: u8 = 1u8;
 
 public data CompareSides [copy] {
     left_reg: u32;
-    left_has_bits: bool;
+    left_has_bits: bool8;
     left_bits: u64;
     right_kind: u8;
     right_reg: u32;
-    right_has_bits: bool;
+    right_has_bits: bool8;
     right_bits: u64;
 }
 
 public data SideMatchResult [copy] {
-    equal: bool;
+    equal: bool8;
     audited_count: u64;
     audited_0: u32;
     audited_1: u32;
 }
 
 public data UnitAuditInst [copy] {
-    uses_unit: bool;
-    kills_unit: bool;
+    uses_unit: bool8;
+    kills_unit: bool8;
 }
 
 public data UnitAuditBlock [copy] {
@@ -189,8 +189,8 @@ public machine sides_equal(
     victim: CompareSides,
     shadow: CompareSides
 ) -> SideMatchResult {
-    let left_same_reg: bool = victim.left_reg == shadow.left_reg;
-    let left_ok: bool = left_same_reg || (victim.left_has_bits && shadow.left_has_bits && victim.left_bits == shadow.left_bits);
+    let left_same_reg: bool8 = victim.left_reg == shadow.left_reg;
+    let left_ok: bool8 = left_same_reg || (victim.left_has_bits && shadow.left_has_bits && victim.left_bits == shadow.left_bits);
     match !left_ok {
         true -> SideMatchResult {
                 equal: false,
@@ -199,8 +199,8 @@ public machine sides_equal(
                 audited_1: 0u32
             },
         _ -> {
-            let right_same_reg: bool = victim.right_kind == RIGHT_REGISTER && shadow.right_kind == RIGHT_REGISTER && victim.right_reg == shadow.right_reg;
-            let right_ok: bool = right_same_reg || (victim.right_has_bits && shadow.right_has_bits && victim.right_bits == shadow.right_bits);
+            let right_same_reg: bool8 = victim.right_kind == RIGHT_REGISTER && shadow.right_kind == RIGHT_REGISTER && victim.right_reg == shadow.right_reg;
+            let right_ok: bool8 = right_same_reg || (victim.right_has_bits && shadow.right_has_bits && victim.right_bits == shadow.right_bits);
             match !right_ok {
                 true -> SideMatchResult {
                         equal: false,
@@ -256,7 +256,7 @@ public machine sides_equal(
 }
 
 data AuditPushRes [copy] {
-    ok: bool;
+    ok: bool8;
     q_len: u64;
 }
 
@@ -271,9 +271,9 @@ public machine audit_dead_unit_with_scratch(
     inst_count: u64,
     start_block: u64,
     start_pos: u64,
-    visited_head: @mutable [bool],
+    visited_head: @mutable [bool8],
     queue: @mutable [u64]
-) -> bool
+) -> bool8
     requires block_count <=
     blocks.length && inst_count <= insts.length {
     match block_count == 0u64 || start_block >= block_count || block_count > visited_head.length || block_count > queue.length {
@@ -282,7 +282,7 @@ public machine audit_dead_unit_with_scratch(
     }
 
     machine clear_visited(
-        visited_head: @mutable [bool],
+        visited_head: @mutable [bool8],
         i: u64,
         n: u64
     )
@@ -304,9 +304,9 @@ public machine audit_dead_unit_with_scratch(
         inst_count: u64,
         start_block: u64,
         start_pos: u64,
-        visited_head: @mutable [bool],
+        visited_head: @mutable [bool8],
         queue: @mutable [u64]
-    ) -> bool
+    ) -> bool8
         requires block_count > 0u64 && block_count <=
         blocks.length && block_count <= visited_head.length && block_count <= queue.length && inst_count <= insts.length && start_block < block_count {
         // First scan the tail of `start_block` from `start_pos`.
@@ -374,7 +374,7 @@ public machine audit_dead_unit_with_scratch(
     machine push_succ(
         target: u64,
         block_count: u64,
-        visited_head: @mutable [bool],
+        visited_head: @mutable [bool8],
         queue: @mutable [u64],
         q_len: u64
     ) -> AuditPushRes
@@ -401,7 +401,7 @@ public machine audit_dead_unit_with_scratch(
     machine enqueue_succs(
         blk: UnitAuditBlock,
         block_count: u64,
-        visited_head: @mutable [bool],
+        visited_head: @mutable [bool8],
         queue: @mutable [u64],
         q_len: u64
     ) -> AuditPushRes
@@ -431,12 +431,12 @@ public machine audit_dead_unit_with_scratch(
         block_count: u64,
         insts: @[UnitAuditInst],
         inst_count: u64,
-        visited_head: @mutable [bool],
+        visited_head: @mutable [bool8],
         queue: @mutable [u64],
         q_head: u64,
         q_len: u64,
         rem: u64
-    ) -> bool
+    ) -> bool8
         requires block_count <=
         blocks.length
             && block_count <= visited_head.length
@@ -488,10 +488,10 @@ public machine audit_dead_unit(
     inst_count: u64,
     start_block: u64,
     start_pos: u64
-) -> bool
+) -> bool8
     requires block_count <=
     blocks.length && inst_count <= insts.length {
-    mutable visited_head: [bool; 16];
+    mutable visited_head: [bool8; 16];
     mutable queue: [u64; 16];
     audit_dead_unit_with_scratch(blocks, block_count, insts, inst_count, start_block, start_pos, @mutable visited_head[..], @mutable queue[..])
 }

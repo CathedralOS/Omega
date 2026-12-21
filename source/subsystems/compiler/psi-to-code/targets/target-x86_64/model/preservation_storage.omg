@@ -28,7 +28,7 @@ public data X86PreservationCatalogResult [copy] {
 }
 
 data GroupBuildCursor [copy] {
-    ok: bool;
+    ok: bool8;
     groups: u64;
     names: u64;
     units: u64;
@@ -83,7 +83,7 @@ machine copy_u16(
 }
 
 data AppendU16Out [copy] {
-    ok: bool;
+    ok: bool8;
     next_pos: u64;
 }
 
@@ -112,7 +112,7 @@ machine push_group(
     cur: GroupBuildCursor,
     name: @[u8],
     view_id: u16,
-    is_vector: bool
+    is_vector: bool8
 ) -> GroupBuildCursor
     requires cur.groups <= groups_out.length
         && cur.names <= name_pool_out.length
@@ -343,7 +343,7 @@ machine build_microsoft_groups(
 public machine x86_64_preservation_storage_catalog(
     enc: @mutable |dde|::DomainDigestEncoder,
     scratch: @mutable [u8],
-    covered_scratch: @mutable [bool],
+    covered_scratch: @mutable [bool8],
     model_identity: @[u8; 32],
     canonical_model_identity: @[u8; 32],
     target: |tp|::NativeTarget,

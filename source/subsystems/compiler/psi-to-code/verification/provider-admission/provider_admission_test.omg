@@ -58,7 +58,7 @@ public trait ProviderAdmissionTests {
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -1149,7 +1149,7 @@ machine init_80_frame_chain(
     transition idx < 80u64 {
         false -> {},
         true -> {
-            let has_call: bool = idx + 1u64 < 80u64;
+            let has_call: bool8 = idx + 1u64 < 80u64;
             frames[idx] = |tse|::FrameSummary {
                 frame_id: idx + 1u64,
                 local_bytes: 16u64,

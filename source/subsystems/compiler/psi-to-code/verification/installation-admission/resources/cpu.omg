@@ -47,9 +47,9 @@ public const CTRL_HOSTED_WRITE: u8 = 8u8;
 public const CTRL_BRANCH: u8 = 9u8;
 
 public data UnitDescriptor [copy] {
-    valid: bool;
+    valid: bool8;
     kind: u8;
-    has_calling_plan_register: bool;
+    has_calling_plan_register: bool8;
     register_bit: u64;
 }
 
@@ -63,8 +63,8 @@ public data StateEffectsSummary [copy] {
 public data BodyCpuEffects [copy] {
     effects: StateEffectsSummary;
     generated_effects: StateEffectsSummary;
-    floating_control: bool;
-    opaque_control: bool;
+    floating_control: bool8;
+    opaque_control: bool8;
 }
 
 public data FinishFootprintOutcome [copy] {
@@ -97,8 +97,8 @@ public machine compose_state_effects(
 public machine with_generated_effects(
     base: BodyCpuEffects,
     generated: StateEffectsSummary,
-    frame_floating: bool,
-    opaque: bool
+    frame_floating: bool8,
+    opaque: bool8
 ) -> BodyCpuEffects {
     BodyCpuEffects {
         effects: compose_state_effects(base.effects, generated),
@@ -131,9 +131,9 @@ public machine check_mask_operation(
     preemption: u8,
     reg_op: u8
 ) -> u32 {
-    let invalid_preemption: bool = preemption > PREEMPTION_UNMASKED;
-    let invalid_op: bool = reg_op > REG_OP_PRIVILEGE_EXIT;
-    let unmasks: bool = reg_op == REG_OP_INTERRUPT_ENABLE || reg_op == REG_OP_WRITE_RFLAGS || reg_op == REG_OP_PRIVILEGE_EXIT;
+    let invalid_preemption: bool8 = preemption > PREEMPTION_UNMASKED;
+    let invalid_op: bool8 = reg_op > REG_OP_PRIVILEGE_EXIT;
+    let unmasks: bool8 = reg_op == REG_OP_INTERRUPT_ENABLE || reg_op == REG_OP_WRITE_RFLAGS || reg_op == REG_OP_PRIVILEGE_EXIT;
     transition (invalid_preemption || invalid_op || (preemption == PREEMPTION_MASKED && unmasks)) {
         true -> CPU_ERR_MASKED_UNMASK,
         false -> CPU_OK
@@ -142,7 +142,7 @@ public machine check_mask_operation(
 
 public machine is_call_control_effect(
     control: u8
-) -> bool {
+) -> bool8 {
     control == CTRL_DIRECT_CALL || control == CTRL_DIRECT_TAIL_CALL || control == CTRL_INDIRECT_EXTERNAL_CALL || control == CTRL_INDIRECT_TABLE_CALL
         || control == CTRL_SUPERVISOR_CALL || control == CTRL_HOSTED_EXIT || control == CTRL_HOSTED_WRITE
 }
@@ -183,14 +183,14 @@ machine unit_kind_state_bit(
 
 machine finish_footprint_iter(
     model: @[UnitDescriptor],
-    unit_written: @[bool],
-    unit_read: @[bool],
+    unit_written: @[bool8],
+    unit_read: @[bool8],
     idx: u64,
     read_regs: u64,
     written_regs: u64,
     used_states: u32,
     clobbered_states: u32,
-    floating_control: bool
+    floating_control: bool8
 ) -> FinishFootprintOutcome
     requires model.length == unit_written.length && model.length == unit_read.length && idx <= model.length
     terminates by model.length - idx {
@@ -211,8 +211,8 @@ machine finish_footprint_iter(
                 }
             },
         false -> {
-            let in_w: bool = unit_written[idx];
-            let in_r: bool = unit_read[idx];
+            let in_w: bool8 = unit_written[idx];
+            let in_r: bool8 = unit_read[idx];
             transition (!in_w && !in_r) {
                 true ->
                     finish_footprint_iter(model, unit_written, unit_read, idx + 1u64, read_regs, written_regs, used_states, clobbered_states, floating_control),
@@ -230,7 +230,7 @@ machine finish_footprint_iter(
                                 }
                             },
                         false -> {
-                            let next_fc: bool = floating_control || desc.kind == UNIT_KIND_FLOATING_CONTROL;
+                            let next_fc: bool8 = floating_control || desc.kind == UNIT_KIND_FLOATING_CONTROL;
                             transition (desc.kind == UNIT_KIND_ZERO) {
                                 true ->
                                     finish_footprint_iter(
@@ -259,9 +259,9 @@ machine finish_footprint_iter(
                                         },
                                         false -> read_regs
                                     };
-                                    let tracks_write: bool = in_w && (desc.kind == UNIT_KIND_INTEGER_LANE || desc.kind == UNIT_KIND_VECTOR_LANE
+                                    let tracks_write: bool8 = in_w && (desc.kind == UNIT_KIND_INTEGER_LANE || desc.kind == UNIT_KIND_VECTOR_LANE
                                         || desc.kind == UNIT_KIND_STACK_POINTER);
-                                    let missing_id: bool = tracks_write && !desc.has_calling_plan_register && desc.kind != UNIT_KIND_STACK_POINTER;
+                                    let missing_id: bool8 = tracks_write && !desc.has_calling_plan_register && desc.kind != UNIT_KIND_STACK_POINTER;
                                     transition (missing_id) {
                                         true ->
                                             FinishFootprintOutcome {
@@ -305,8 +305,8 @@ machine finish_footprint_iter(
 
 public machine finish_cpu_footprint(
     model: @[UnitDescriptor],
-    unit_written: @[bool],
-    unit_read: @[bool],
+    unit_written: @[bool8],
+    unit_read: @[bool8],
     initial_used_states: u32,
     initial_clobbered_states: u32
 ) -> FinishFootprintOutcome
@@ -321,13 +321,13 @@ machine finish_sorted_footprint_step(
     ui: u64,
     ri: u64,
     unit: u64,
-    in_w: bool,
-    in_r: bool,
+    in_w: bool8,
+    in_r: bool8,
     read_regs: u64,
     written_regs: u64,
     used_states: u32,
     clobbered_states: u32,
-    floating_control: bool,
+    floating_control: bool8,
     rem: u64
 ) -> FinishFootprintOutcome
     requires ui <= written_units.length && ri <= read_units.length
@@ -357,7 +357,7 @@ machine finish_sorted_footprint_step(
                         }
                     },
                 true -> {
-                    let next_fc: bool = floating_control || desc.kind == UNIT_KIND_FLOATING_CONTROL;
+                    let next_fc: bool8 = floating_control || desc.kind == UNIT_KIND_FLOATING_CONTROL;
                     match desc.kind == UNIT_KIND_ZERO {
                         true ->
                             match rem > 0u64 {
@@ -415,8 +415,8 @@ machine finish_sorted_footprint_step(
                                 true -> read_regs | desc.register_bit,
                                 false -> read_regs
                             };
-                            let tracks_write: bool = in_w && (desc.kind == UNIT_KIND_INTEGER_LANE || desc.kind == UNIT_KIND_VECTOR_LANE || desc.kind == UNIT_KIND_STACK_POINTER);
-                            let missing_id: bool = tracks_write && !desc.has_calling_plan_register && desc.kind != UNIT_KIND_STACK_POINTER;
+                            let tracks_write: bool8 = in_w && (desc.kind == UNIT_KIND_INTEGER_LANE || desc.kind == UNIT_KIND_VECTOR_LANE || desc.kind == UNIT_KIND_STACK_POINTER);
+                            let missing_id: bool8 = tracks_write && !desc.has_calling_plan_register && desc.kind != UNIT_KIND_STACK_POINTER;
                             match missing_id {
                                 true ->
                                     FinishFootprintOutcome {
@@ -497,7 +497,7 @@ machine finish_sorted_footprint_loop(
     written_regs: u64,
     used_states: u32,
     clobbered_states: u32,
-    floating_control: bool,
+    floating_control: bool8,
     rem: u64
 ) -> FinishFootprintOutcome
     requires ui <= written_units.length && ri <= read_units.length

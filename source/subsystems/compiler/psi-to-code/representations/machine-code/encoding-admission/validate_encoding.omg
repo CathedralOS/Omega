@@ -84,9 +84,9 @@ public machine admit_current_encoded_machine(
     origin_call_target: u64,
     origin_foreign_boundary: u64,
     origin_foreign_ordinal: u64,
-    has_exact_size: bool,
+    has_exact_size: bool8,
     exact_or_min_size: u32,
-    has_max_size: bool,
+    has_max_size: bool8,
     max_size: u32
 ) -> CurrentEncodingAdmissionResult {
     let int_rc: u64 = |rv|::validate_encoded_integrity(integrity_roots);
@@ -147,7 +147,7 @@ public machine admit_current_encoded_machine(
                                                 provenance_kind: 0u64
                                             },
                                         false -> {
-                                            let sorted: bool = |fo|::calls_are_sorted(origin_calls);
+                                            let sorted: bool8 = |fo|::calls_are_sorted(origin_calls);
                                             let prov: |fo|::ControlProvenanceResult = |fo|::resolve_control_provenance(
                                                 origin_calls,
                                                 sorted,
@@ -230,7 +230,7 @@ public machine admit_resolved_layout_optimization(
     after_rows: @[|lr|::FormRow],
     offsets: @[|lr|::BlockOffsetEntry],
     control_forms: @[|lr|::FormAlternative],
-    elide_fallthrough: bool
+    elide_fallthrough: bool8
 ) -> ResolvedLayoutAdmissionResult {
     let ord: |lv|::OrderResult = |lv|::derive_block_order(
         nodes,

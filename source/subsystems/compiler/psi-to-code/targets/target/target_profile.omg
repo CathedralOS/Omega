@@ -174,22 +174,22 @@ public data NativeTarget [copy] {
 }
 
 public data TargetLayoutFacts [copy] {
-    valid: bool;
+    valid: bool8;
     profile: u8;
     pointer_size: u64;
     pointer_alignment: u64;
     case_tag_size: u64;
     case_tag_alignment: u64;
-    little_endian: bool;
+    little_endian: bool8;
 }
 
 public data OptU64 [copy] {
-    some: bool;
+    some: bool8;
     value: u64;
 }
 
 public data OptU32 [copy] {
-    some: bool;
+    some: bool8;
     value: u32;
 }
 
@@ -205,7 +205,7 @@ public data StandaloneAppMeta [copy] {
 }
 
 public data EntrySlotInfo [copy] {
-    exists: bool;
+    exists: bool8;
     owner: u8;
     slot_kind: u8;
     schema: u8;
@@ -224,7 +224,7 @@ public data ResolvedEntrySlot [copy] {
 public machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     transition a.length == b.length {
         true -> walk(a, b, 0u64),
         _ -> false
@@ -234,7 +234,7 @@ public machine bytes_eq(
         left: @[u8],
         right: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length, byte_index <= left.length
         terminates by left.length - byte_index {
         transition byte_index < left.length {
@@ -251,7 +251,7 @@ public machine bytes_eq(
 
 public machine profile_is_valid(
     profile: u8
-) -> bool {
+) -> bool8 {
     profile >= 1u8 && profile <= 16u8
 }
 
@@ -285,25 +285,25 @@ public machine profile_platform_family(
 
 public machine profile_is_wasm(
     profile: u8
-) -> bool {
+) -> bool8 {
     profile_platform_family(profile) == FAMILY_WASM
 }
 
 public machine profile_is_core_wasm(
     profile: u8
-) -> bool {
+) -> bool8 {
     profile_is_wasm(profile) && profile_native_target(profile, native_target(255, 255, 0, 0)).object_format == FMT_WASM_MODULE
 }
 
 public machine profile_is_64bit_wasm(
     profile: u8
-) -> bool {
+) -> bool8 {
     profile == PROFILE_WASM64_WASI || profile == PROFILE_WASM64_FREESTANDING
 }
 
 public machine profile_imports_through_pe(
     profile: u8
-) -> bool {
+) -> bool8 {
     profile == PROFILE_WINDOWS_X64 || profile == PROFILE_WINDOWS_ARM64
 }
 
@@ -327,7 +327,7 @@ public machine profile_address_bits(
 
 public machine profile_admit_address_representation(
     profile: u8
-) -> bool {
+) -> bool8 {
     let bits: OptU32 = profile_address_bits(profile);
     profile_is_valid(profile) && (!bits.some || bits.value == 32u32 || bits.value == 64u32)
 }
@@ -584,7 +584,7 @@ public machine machine_model(
 public machine native_target_eq(
     a: NativeTarget,
     b: NativeTarget
-) -> bool {
+) -> bool8 {
     a.architecture == b.architecture && a.object_format == b.object_format && a.pointer_size == b.pointer_size && a.pointer_alignment == b.pointer_alignment
 }
 
@@ -660,7 +660,7 @@ public machine target_wasm64_freestanding(
 
 public machine profile_has_native_realization(
     profile: u8
-) -> bool {
+) -> bool8 {
     profile_is_valid(profile)
 }
 
@@ -691,7 +691,7 @@ public machine profile_native_target(
 // Keep this set in step with TargetProfile::host_if_supported in Rust.
 public machine profile_supports_host_cpu_observations(
     profile: u8
-) -> bool
+) -> bool8
     reaches none {
     profile == PROFILE_LINUX_X64 || profile == PROFILE_LINUX_ARM64 || profile == PROFILE_MACOS_X64 || profile == PROFILE_MACOS_ARM64 || profile == PROFILE_WINDOWS_X64
         || profile == PROFILE_WINDOWS_ARM64
@@ -902,7 +902,7 @@ public machine macho_stack_size(
 }
 
 public data WireIdentityBytesResult [copy] {
-    ok: bool;
+    ok: bool8;
     bytes: [u8; 18];
 }
 
@@ -1438,7 +1438,7 @@ public machine entry_slot_boundary_schema(
 public machine entry_slot_eq(
     left: EntrySlotInfo,
     right: EntrySlotInfo
-) -> bool {
+) -> bool8 {
     left.exists == right.exists && left.owner == right.owner && left.slot_kind == right.slot_kind && left.schema == right.schema && left.physical_contract_package == right.physical_contract_package
         && left.physical_cc == right.physical_cc && left.semantic_cc == right.semantic_cc && left.visible_param_count == right.visible_param_count
         && left.visible_param_roles[0u64] == right.visible_param_roles[0u64] && left.visible_param_roles[1u64] == right.visible_param_roles[1u64]
@@ -1460,7 +1460,7 @@ public machine profile_entry_slot_count(
 public machine profile_recognizes_entry_slot(
     profile: u8,
     slot: EntrySlotInfo
-) -> bool {
+) -> bool8 {
     transition slot.exists && profile_is_valid(profile) {
         true -> {
             let primary: EntrySlotInfo = profile_program_entry_slot(profile);
@@ -1588,7 +1588,7 @@ public machine validate_application_identifier(
 
     machine is_allowed(
         byte_value: u8
-    ) -> bool {
+    ) -> bool8 {
         (byte_value >= 65u8 && byte_value <= 90u8) || (byte_value >= 97u8 && byte_value <= 122u8) || (byte_value >= 48u8 && byte_value <= 57u8)
             || byte_value == 46u8 || byte_value == 45u8
     }
@@ -1596,9 +1596,9 @@ public machine validate_application_identifier(
     machine check_bytes(
         input: @[u8],
         byte_index: u64,
-        at_segment_start: bool,
-        has_invalid_byte: bool,
-        has_empty_segment: bool
+        at_segment_start: bool8,
+        has_invalid_byte: bool8,
+        has_empty_segment: bool8
     ) -> u8
         requires byte_index <= input.length
         terminates by input.length - byte_index {
@@ -1608,7 +1608,7 @@ public machine validate_application_identifier(
                 transition current_byte >= 128u8 {
                     true -> APP_ID_NON_ASCII,
                     _ -> {
-                        let next_invalid_byte: bool = has_invalid_byte || !is_allowed(current_byte);
+                        let next_invalid_byte: bool8 = has_invalid_byte || !is_allowed(current_byte);
                         transition current_byte == 46u8 {
                             true -> check_bytes(input, byte_index + 1u64, true, next_invalid_byte, has_empty_segment || at_segment_start),
                             _ -> check_bytes(input, byte_index + 1u64, false, next_invalid_byte, has_empty_segment)

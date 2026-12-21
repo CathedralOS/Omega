@@ -6,7 +6,7 @@ use pair_pass.omg as pp;
 
 public machine pair_memory_kind_is_load(
     kind: u8
-) -> bool {
+) -> bool8 {
     |pm|::pair_kind_is_load(kind)
 }
 
@@ -21,7 +21,7 @@ public machine pair_memory_intervals_disjoint(
     width1: u32,
     off2: u32,
     width2: u32
-) -> bool {
+) -> bool8 {
     |pm|::intervals_disjoint(off1, width1, off2, width2)
 }
 

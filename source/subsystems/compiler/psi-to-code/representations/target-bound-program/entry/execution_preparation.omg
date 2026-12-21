@@ -23,7 +23,7 @@ public data PreparedWorkerRecord [copy] {
 public data ReachedBoundaryActivation [copy] {
     boundary_id: u32;
     op_kind: u8;
-    has_first_owner_param: bool;
+    has_first_owner_param: bool8;
     first_owner_type_id: u32;
     matched_prep_boundary_id: u32;
     lease_or_suspended_owner_type_id: u32;
@@ -148,7 +148,7 @@ machine has_worker_with_prep_iter(
     workers: @[PreparedWorkerRecord],
     prep_boundary: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= workers.length
     terminates by workers.length - idx {
     transition (idx >= workers.length) {
@@ -221,7 +221,7 @@ machine seed_worker_homes_iter(
 machine process_boundaries_iter(
     boundaries: @[ReachedBoundaryActivation],
     workers: @[PreparedWorkerRecord],
-    has_parent: bool,
+    has_parent: bool8,
     idx: u64,
     out_homes: @mutable [u32],
     homes_len: u64,
@@ -243,7 +243,7 @@ machine process_boundaries_iter(
                 false -> {
                     transition (b.op_kind == ACT_OP_OPEN_LEASE) {
                         true -> {
-                            let has_prep: bool = has_worker_with_prep_iter(workers, b.matched_prep_boundary_id, 0u64);
+                            let has_prep: bool8 = has_worker_with_prep_iter(workers, b.matched_prep_boundary_id, 0u64);
                             transition (has_prep) {
                                 true -> {
                                     transition (b.lease_or_suspended_owner_type_id == 0u32) {
@@ -356,7 +356,7 @@ machine process_boundaries_iter(
 public machine compute_owner_homes(
     workers: @[PreparedWorkerRecord],
     boundaries: @[ReachedBoundaryActivation],
-    has_parent: bool,
+    has_parent: bool8,
     out_homes: @mutable [u32],
     initial_homes_len: u64,
     out_step_boundaries: @mutable [u32]

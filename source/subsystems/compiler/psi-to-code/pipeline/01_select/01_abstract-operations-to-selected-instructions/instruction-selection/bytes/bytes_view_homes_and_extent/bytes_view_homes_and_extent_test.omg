@@ -14,7 +14,7 @@ public machine run_bytes_view_homes_and_extent_test<const Test: BytesViewHomesAn
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -296,7 +296,7 @@ public machine test_projected_byte_view_requires_the_declared_type_and_each_inde
 
     machine reaches_argument(
         path: |bve|::BindingPath
-    ) -> bool {
+    ) -> bool8 {
         let decls: [|bve|::SlotDecl; 2] = [
             |bve|::SlotDecl { slot_id: 1, kind: |bve|::SLOT_KIND_PARAM, .. },
             |bve|::SlotDecl {

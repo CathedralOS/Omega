@@ -34,7 +34,7 @@ public data RelocationInput [copy] {
     section: u8;
     offset: u64;
     byte_width: u64;
-    symbol_valid: bool;
+    symbol_valid: bool8;
     symbol_section: u8;
     symbol_offset: u64;
     addend: i64;
@@ -119,7 +119,7 @@ public machine build_macho_rebase_info(
                         true -> MachoRebaseResult { status: REBASE_OK, site_count: 0u64, byte_len: 0u64 },
                         false -> {
                             let n: u64 = collected.count;
-                            let duplicate: bool = match collected.strictly_increasing {
+                            let duplicate: bool8 = match collected.strictly_increasing {
                                 true -> false,
                                 false -> {
                                     heapsort_sites(@mutable sites_out[0..n], n);
@@ -169,7 +169,7 @@ public machine build_macho_rebase_info(
         idx: u64,
         count: u64,
         prev_offset: u64,
-        strictly_increasing: bool
+        strictly_increasing: bool8
     ) -> CollectSites
         requires idx <= relocs.length && count <= out.length
         ensures result.count <= out.length
@@ -229,7 +229,7 @@ public machine build_macho_rebase_info(
                                                                             strictly_increasing: false
                                                                         },
                                                                     true -> {
-                                                                        let next_strict: bool = strictly_increasing && (count == 0u64 || r.offset > prev_offset);
+                                                                        let next_strict: bool8 = strictly_increasing && (count == 0u64 || r.offset > prev_offset);
                                                                         out[count] = MachoRebaseSite {
                                                                             offset: r.offset,
                                                                             symbol_section: r.symbol_section,
@@ -342,7 +342,7 @@ public machine build_macho_rebase_info(
     machine has_duplicate(
         sites: @[MachoRebaseSite],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i >= 1u64 && i <= sites.length
         reaches none
         terminates by sites.length - i {
@@ -391,7 +391,7 @@ public machine build_macho_rebase_info(
 data CollectSites [copy] {
     status: u8;
     count: u64;
-    strictly_increasing: bool;
+    strictly_increasing: bool8;
 }
 
 // Verifies that every 64-bit little-endian pointer patched into `data_bytes`
@@ -444,7 +444,7 @@ public machine validate_patched_preferred_pointers(
                             true -> REBASE_ERR_POINTER_MISMATCH,
                             false -> {
                                 let sym_addr: u64 = base + s.symbol_offset;
-                                let in_bounds: bool = match s.addend >= 0i64 {
+                                let in_bounds: bool8 = match s.addend >= 0i64 {
                                     true -> sym_addr <= 18446744073709551615u64 - (s.addend as u64),
                                     false -> sym_addr >= ((0i64 - (s.addend + 1i64)) as u64) + 1u64
                                 };

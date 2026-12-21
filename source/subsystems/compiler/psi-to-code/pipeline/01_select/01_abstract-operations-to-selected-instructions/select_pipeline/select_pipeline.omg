@@ -44,9 +44,9 @@ data BlockSelectionState {
     // Zero means unused, one-based slot means used only there, and
     // MAX_ABSTRACT_BLOCKS + 1 means used in more than one block.
     use_owner: [u64; MAX_TRACKED_VREGS];
-    defined: [bool; MAX_TRACKED_VREGS];
-    is_constant: [bool; MAX_TRACKED_VREGS];
-    constant_negative: [bool; MAX_TRACKED_VREGS];
+    defined: [bool8; MAX_TRACKED_VREGS];
+    is_constant: [bool8; MAX_TRACKED_VREGS];
+    constant_negative: [bool8; MAX_TRACKED_VREGS];
     constant_magnitude: [u64; MAX_TRACKED_VREGS];
     use_counts: [u64; MAX_TRACKED_VREGS];
     use_summaries: [|branch_plan|::ValueUseSummary; MAX_TRACKED_VREGS];
@@ -57,10 +57,10 @@ data BlockFusionScratch {
     shift_rows: [|shifted_alu|::SelectedInstRow; 64];
     shift_defs: [u64; MAX_TRACKED_VREGS];
     shift_uses: [u64; MAX_TRACKED_VREGS];
-    shift_pinned: [bool; MAX_TRACKED_VREGS];
+    shift_pinned: [bool8; MAX_TRACKED_VREGS];
     shift_eligible_pos: [u64; MAX_TRACKED_VREGS];
     shift_last_write: [u64; MAX_TRACKED_VREGS];
-    shift_deleted: [bool; 64];
+    shift_deleted: [bool8; 64];
     shift_prefix: [u64; 65];
     branch_nodes: [|branch_fuse|::InstNode; 64];
     slp_nodes: [|slp_vec|::TreeNode; 16];
@@ -116,7 +116,7 @@ machine to_imm_fold_arch(
 
 machine register_class_valid(
     register_class: u8
-) -> bool {
+) -> bool8 {
     register_class <= |selected_ir|::SEL_REG_CLASS_VEC128
 }
 
@@ -193,10 +193,10 @@ machine reset_block_local_state(
 machine note_vreg_defined(
     state: @mutable BlockSelectionState,
     vreg_id: u64,
-    is_const: bool,
-    const_neg: bool,
+    is_const: bool8,
+    const_neg: bool8,
     const_mag: u64
-) -> bool {
+) -> bool8 {
     transition vreg_id < MAX_TRACKED_VREGS {
         false -> false,
         true -> {
@@ -220,7 +220,7 @@ machine note_vreg_use(
     vreg_id: u64,
     block_id: u64,
     instruction_index: u64
-) -> bool {
+) -> bool8 {
     transition vreg_id < MAX_TRACKED_VREGS {
         false -> false,
         true ->
@@ -243,7 +243,7 @@ machine note_vreg_use(
 machine immediate_fits_add_sub(
     target_arch: u8,
     constant: |imm_fold|::ConstantInteger
-) -> bool {
+) -> bool8 {
     match target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 {
         true -> |imm_fold|::decode_u12(constant).ok,
         false -> !constant.is_negative && constant.magnitude <= X86_IMM32_MAX
@@ -297,7 +297,7 @@ machine select_trapping_integer(
                 |abstract_ir|::signed_integer(form.operand_type) -> |arithmetic|::TRAP_OP_CONVERT_SIGNED,
                 _ -> |arithmetic|::TRAP_OP_CONVERT_UNSIGNED
             };
-            let emitted: bool = |word|::append(
+            let emitted: bool8 = |word|::append(
                 out_selected,
                 |selected_ir|::SelectedInstructionEntry {
                     opcode: |selected_ir|::SEL_OP_TRAPPING_INTEGER,
@@ -325,21 +325,21 @@ machine select_trapping_integer(
 // Reject malformed payloads at the stage boundary, before assigning registers.
 machine valid_integer_operands(
     operation: @|abstract_ir|::AbstractOperationEntry
-) -> bool {
+) -> bool8 {
     let kind: u8 = operation.operation_kind;
     let arith: |integer|::IntegerArithmetic = operation.arithmetic;
     let shift: |integer|::IntegerShiftPolicy = operation.shift;
     let site: |abstract_ir|::IntegerShiftSite = operation.shift_site;
-    let arithmetic_valid: bool = match kind == |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC {
+    let arithmetic_valid: bool8 = match kind == |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC {
         true -> operation.psi_operation != 0 && |integer|::arithmetic_policy_valid(arith.policy, arith.operator, arith.obligation != 0),
         false -> arith.obligation == 0 && arith.policy == 0 && arith.operator == 0
     };
-    let site_valid: bool = match kind == |abstract_ir|::ADMIT_OP_SHIFT {
+    let site_valid: bool8 = match kind == |abstract_ir|::ADMIT_OP_SHIFT {
         true -> operation.psi_operation != 0 && |abstract_ir|::is_integer(operation.result_scalar_type) && |abstract_ir|::is_integer(site.count_type),
         false -> |abstract_ir|::empty_shift_site(site) && shift.kind == |integer|::SHIFT_POLICY_WRAPPING
     };
     let conversion: |abstract_ir|::IntegerConversion = operation.conversion;
-    let conversion_valid: bool = match |abstract_ir|::integer_conversion(kind) {
+    let conversion_valid: bool8 = match |abstract_ir|::integer_conversion(kind) {
         true ->
             operation.register_class == |selected_ir|::SEL_REG_CLASS_GPR64 && !operation.has_immediate && operation.right_value_id == 0 && |abstract_ir|::valid_integer_conversion(
                 kind,
@@ -402,9 +402,9 @@ machine project_integer(
 // the value width. For signed counts the negative endpoint is inclusive.
 machine count_fits(
     site: |abstract_ir|::IntegerShiftSite,
-    negative: bool,
+    negative: bool8,
     magnitude: u64
-) -> bool {
+) -> bool8 {
     let bits: u64 = |abstract_ir|::integer_bits(site.count_type) as u64;
     match {
         bits == 0 || bits > 64 -> false,
@@ -432,7 +432,7 @@ machine masked_count(
                 false -> |a64_imm|::OptionalU32 { .. }
             };
             let folded: |imm_fold|::DecodedImmediate = |imm_fold|::bitwise_and_mask_width(mask, to_imm_fold_arch(program.target_arch));
-            let ok: bool = |word|::append(
+            let ok: bool8 = |word|::append(
                 program,
                 |selected_ir|::SelectedInstructionEntry {
                     opcode: match folded.ok {
@@ -491,7 +491,7 @@ machine wrapping_count(
         _ -> {
             let value: u64 = |word|::normalize(program, source, count_type, next);
             let base: u64 = $next;
-            let signed: bool = |abstract_ir|::signed_integer(count_type);
+            let signed: bool8 = |abstract_ir|::signed_integer(count_type);
             let needed: u64 = match signed {
                 true -> 5,
                 false -> 2
@@ -531,7 +531,7 @@ machine wrapping_count(
     machine adjust_negative(
         program: @mutable |selected_ir|::SelectedInstructionProgram,
         base: u64
-    ) -> bool
+    ) -> bool8
         requires base <= MAX_TRACKED_VREGS {
         let sign: |selected_ir|::SelectedInstructionEntry = |selected_ir|::SelectedInstructionEntry {
             opcode: |selected_ir|::SEL_OP_SHR_S_RI,
@@ -570,9 +570,9 @@ machine select_integer_shift(
     let site: |abstract_ir|::IntegerShiftSite = operation.shift_site;
     let width: u64 = |abstract_ir|::integer_bits(operation.result_scalar_type) as u64;
     let pos: u64 = out_selected.instruction_count;
-    let immediate: bool = operation.has_immediate;
-    let left_ok: bool = note_vreg_use(state, operation.left_value_id, block_id, pos);
-    let right_ok: bool = match immediate {
+    let immediate: bool8 = operation.has_immediate;
+    let left_ok: bool8 = note_vreg_use(state, operation.left_value_id, block_id, pos);
+    let right_ok: bool8 = match immediate {
         true -> true,
         false -> note_vreg_use(state, operation.right_value_id, block_id, pos)
     };
@@ -613,7 +613,7 @@ machine select_integer_shift(
                                 false -> |selected_ir|::SEL_OP_SHR_U_RR
                             }
                     };
-                    let wrapping: bool = operation.shift.kind == |integer|::SHIFT_POLICY_WRAPPING;
+                    let wrapping: bool8 = operation.shift.kind == |integer|::SHIFT_POLICY_WRAPPING;
                     mutable next: u64 = state.highest_vreg;
                     let count: u64 = match wrapping && !immediate && width < 64 {
                         true -> wrapping_count(out_selected, operation.right_value_id, site.count_type, width, @mutable next),
@@ -623,7 +623,7 @@ machine select_integer_shift(
                         true -> |word|::normalize(out_selected, operation.left_value_id, operation.result_scalar_type, @mutable next),
                         false -> operation.left_value_id
                     };
-                    let emitted: bool = value < MAX_TRACKED_VREGS && (immediate || count < MAX_TRACKED_VREGS) && |word|::normalized_result(
+                    let emitted: bool8 = value < MAX_TRACKED_VREGS && (immediate || count < MAX_TRACKED_VREGS) && |word|::normalized_result(
                         out_selected,
                         |selected_ir|::SelectedInstructionEntry {
                             opcode: opcode,
@@ -659,23 +659,23 @@ machine select_integer_arithmetic(
 ) -> u32 {
     let arith: |integer|::IntegerArithmetic = operation.arithmetic;
     let op: u8 = arith.operator;
-    let sat: bool = arith.policy == |integer|::OVERFLOW_SATURATING;
+    let sat: bool8 = arith.policy == |integer|::OVERFLOW_SATURATING;
     let carrier: |arithmetic|::OptSaturatingCarrier = integer_carrier(operation.result_scalar_type);
-    let add_sub: bool = op == |integer|::OP_ADD || op == |integer|::OP_SUBTRACT;
-    let immediate: bool = add_sub && operation.has_immediate;
-    let allow_imm: bool = match op {
+    let add_sub: bool8 = op == |integer|::OP_ADD || op == |integer|::OP_SUBTRACT;
+    let immediate: bool8 = add_sub && operation.has_immediate;
+    let allow_imm: bool8 = match op {
         |integer|::OP_ADD -> |selections|::opt_selections_contains(state.selections, |catalog|::OPT_SELECTED_INCOMING_U12_EXACT_ADD_IMMEDIATE),
         |integer|::OP_SUBTRACT -> |selections|::opt_selections_contains(state.selections, |catalog|::OPT_SELECTED_INCOMING_U12_EXACT_SUBTRACT_IMMEDIATE),
         _ -> false
     };
-    let inline_imm: bool = allow_imm && immediate && immediate_fits_add_sub(
+    let inline_imm: bool8 = allow_imm && immediate && immediate_fits_add_sub(
         target_arch,
         |imm_fold|::ConstantInteger {
             is_negative: operation.immediate_negative,
             magnitude: operation.immediate_magnitude
         }
     );
-    let use_imm: bool = inline_imm || (immediate && operation.right_value_id == 0 && !operation.immediate_negative);
+    let use_imm: bool8 = inline_imm || (immediate && operation.right_value_id == 0 && !operation.immediate_negative);
     let pos: u64 = out_selected.instruction_count;
     transition {
         !|abstract_ir|::is_integer(operation.result_scalar_type) || (sat && (operation.has_immediate || operation.register_class != |selected_ir|::SEL_REG_CLASS_GPR64)) ->
@@ -733,7 +733,7 @@ machine select_integer_arithmetic(
                 writes_flags: sat && target_arch != |abstract_ir|::TARGET_ARCH_ALPHA,
                 ..
             };
-            let emitted: bool = match sat && !carrier.some {
+            let emitted: bool8 = match sat && !carrier.some {
                 true -> |saturation|::clamp_saturating_word(out_selected, instruction, operation.result_scalar_type, state.highest_vreg),
                 false ->
                     |word|::normalized_result(
@@ -772,7 +772,7 @@ machine call_parameters(
     program: @|abstract_ir|::AbstractOperationProgram,
     machine_id: u64,
     widths: @mutable [u16]
-) -> bool {
+) -> bool8 {
     let row: |calls|::AbstractCallSignature = signature(program, machine_id, 0);
     let count: u64 = row.scalar_params_len;
     transition row.kind == |calls|::SIG_MACHINE && count <= row.scalar_params.length && count == widths.length && |lowering|::scalar_call_arity(
@@ -788,7 +788,7 @@ machine call_parameters(
         types: @[u8],
         widths: @mutable [u16],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= types.length && types.length == widths.length
         terminates by types.length - index {
         transition index < types.length {
@@ -843,7 +843,7 @@ machine call_result(
     state: @mutable BlockSelectionState,
     out: @mutable |selected_ir|::SelectedInstructionProgram,
     raw: u64
-) -> bool {
+) -> bool8 {
     let count: u64 = operation.result_field_count;
     let base: u64 = operation.result_value_id;
     transition {
@@ -866,7 +866,7 @@ machine call_result(
         state: @mutable BlockSelectionState,
         base: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         terminates by count {
         transition {
             count == 0 -> true,
@@ -927,7 +927,7 @@ machine packed_return(
         position: u64,
         state: @mutable BlockSelectionState,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= fields.length
         terminates by fields.length - index {
         transition {
@@ -958,7 +958,7 @@ machine select_single_operation(
         !register_class_valid(operation.register_class) -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_REG_CLASS, operation_index),
         projection != |selected_ir|::SELECT_OK -> record_select_refusal(out_selected, projection, operation_index),
         operation.operation_kind == |abstract_ir|::ADMIT_OP_FRAME_ADDRESS -> {
-            let supported: bool = target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 || target_arch == |abstract_ir|::TARGET_ARCH_ALPHA;
+            let supported: bool8 = target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 || target_arch == |abstract_ir|::TARGET_ARCH_ALPHA;
             transition {
                 !supported || operation.local_storage_bytes == 0 || operation.result_scalar_type != |abstract_ir|::SCALAR_TYPE_U64 ->
                     record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
@@ -970,15 +970,15 @@ machine select_single_operation(
         operation.operation_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD || operation.operation_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD -> {
             let op_kind: u8 = operation.operation_kind;
             let emit_pos: u64 = out_selected.instruction_count;
-            let base_ok: bool = note_vreg_use(state, operation.left_value_id, block_id, emit_pos);
-            let value_ok: bool = match op_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD {
+            let base_ok: bool8 = note_vreg_use(state, operation.left_value_id, block_id, emit_pos);
+            let value_ok: bool8 = match op_kind == |abstract_ir|::ADMIT_OP_STORE_FIELD {
                 true -> note_vreg_use(state, operation.right_value_id, block_id, emit_pos),
                 false -> true
             };
             match base_ok && value_ok {
                 false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
                 true -> {
-                    let offset_encodable: bool = match target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 {
+                    let offset_encodable: bool8 = match target_arch == |abstract_ir|::TARGET_ARCH_AARCH64 {
                         true -> |slp_vec|::encodable_offset(operation.storage_byte_offset),
                         false -> true
                     };
@@ -986,7 +986,7 @@ machine select_single_operation(
                         true -> |selected_ir|::SEL_OP_LOAD_MEM,
                         false -> |selected_ir|::SEL_OP_STORE_MEM
                     };
-                    let emitted: bool = |word|::append(
+                    let emitted: bool8 = |word|::append(
                         out_selected,
                         |selected_ir|::SelectedInstructionEntry {
                             opcode: mem_opcode,
@@ -1001,7 +1001,7 @@ machine select_single_operation(
                             ..
                         }
                     );
-                    let def_ok: bool = match op_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD {
+                    let def_ok: bool8 = match op_kind == |abstract_ir|::ADMIT_OP_LOAD_FIELD {
                         true -> note_vreg_defined(state, operation.result_value_id, false, false, 0u64),
                         false -> true
                     };
@@ -1016,12 +1016,12 @@ machine select_single_operation(
             select_trapping_integer(@operation, target_arch, block_id, operation_index, state, out_selected),
         _ -> {
             let op_kind: u8 = operation.operation_kind;
-            let is_arithmetic: bool = op_kind == |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC;
+            let is_arithmetic: bool8 = op_kind == |abstract_ir|::ABSTRACT_OP_INTEGER_ARITHMETIC;
             let emit_pos: u64 = out_selected.instruction_count;
             match |abstract_ir|::scalar_constant(op_kind) {
                 true -> {
                     let norm_kind: u64 = |word|::normalization(operation.result_scalar_type);
-                    let emitted: bool = |word|::append(
+                    let emitted: bool8 = |word|::append(
                         out_selected,
                         |selected_ir|::SelectedInstructionEntry {
                             opcode: |selected_ir|::SEL_OP_MOV_IMM64,
@@ -1043,14 +1043,14 @@ machine select_single_operation(
                         true -> {
                             // Both conversions preserve the mathematical value. Normalize
                             // the input when its ABI carrier is narrower than a register.
-                            let conversion: bool = |abstract_ir|::integer_conversion(op_kind);
+                            let conversion: bool8 = |abstract_ir|::integer_conversion(op_kind);
                             let source: u8 = operation.conversion.source_type;
                             let ext_w: u64 = match conversion {
                                 true -> |abstract_ir|::integer_bits(source) as u64,
                                 false -> operation.immediate_magnitude
                             };
-                            let is_copy: bool = op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE || (conversion && ext_w == 64);
-                            let ext_width_ok: bool = is_copy || (ext_w > 0 && ext_w < 64);
+                            let is_copy: bool8 = op_kind == |abstract_ir|::ADMIT_OP_COPY_VALUE || (conversion && ext_w == 64);
+                            let ext_width_ok: bool8 = is_copy || (ext_w > 0 && ext_w < 64);
                             match ext_width_ok {
                                 false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_OP, operation_index),
                                 true ->
@@ -1062,7 +1062,7 @@ machine select_single_operation(
                                                 conversion -> source,
                                                 _ -> |abstract_ir|::integer_type((ext_w & 65535) as u16, op_kind == |abstract_ir|::ADMIT_OP_SEXT)
                                             };
-                                            let emitted: bool = |word|::append(
+                                            let emitted: bool8 = |word|::append(
                                                 out_selected,
                                                 |word|::transfer(operation.left_value_id, operation.result_value_id, transfer_type, operation.register_class)
                                             );
@@ -1077,13 +1077,13 @@ machine select_single_operation(
                         false ->
                             match op_kind == |abstract_ir|::ADMIT_OP_MIN || op_kind == |abstract_ir|::ADMIT_OP_MAX {
                                 true -> {
-                                    let left_ok: bool = note_vreg_use(state, operation.left_value_id, block_id, emit_pos);
-                                    let right_ok: bool = note_vreg_use(state, operation.right_value_id, block_id, emit_pos);
+                                    let left_ok: bool8 = note_vreg_use(state, operation.left_value_id, block_id, emit_pos);
+                                    let right_ok: bool8 = note_vreg_use(state, operation.right_value_id, block_id, emit_pos);
                                     match left_ok && right_ok {
                                         false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_INVALID_OPERAND, operation_index),
                                         true -> {
-                                            let is_signed: bool = |abstract_ir|::signed_integer(operation.result_scalar_type);
-                                            let is_min: bool = op_kind == |abstract_ir|::ADMIT_OP_MIN;
+                                            let is_signed: bool8 = |abstract_ir|::signed_integer(operation.result_scalar_type);
+                                            let is_min: bool8 = op_kind == |abstract_ir|::ADMIT_OP_MIN;
                                             // Branch/CSEL condition codes: 4=U64_LT, 5=I64_LT, 9=U64_GT, 11=I64_GT.
                                             let csel_cond: u8 = match {
                                                 is_min && is_signed -> 5u8,
@@ -1091,8 +1091,8 @@ machine select_single_operation(
                                                 is_signed -> 11u8,
                                                 _ -> 9u8
                                             };
-                                            let alpha: bool = target_arch == |abstract_ir|::TARGET_ARCH_ALPHA;
-                                            let emitted_cmp: bool = alpha || |word|::append(
+                                            let alpha: bool8 = target_arch == |abstract_ir|::TARGET_ARCH_ALPHA;
+                                            let emitted_cmp: bool8 = alpha || |word|::append(
                                                 out_selected,
                                                 |selected_ir|::SelectedInstructionEntry {
                                                     opcode: |selected_ir|::SEL_OP_CMP_RR,
@@ -1103,7 +1103,7 @@ machine select_single_operation(
                                                     ..
                                                 }
                                             );
-                                            let emitted_csel: bool = |word|::append(
+                                            let emitted_csel: bool8 = |word|::append(
                                                 out_selected,
                                                 |selected_ir|::SelectedInstructionEntry {
                                                     opcode: match alpha {
@@ -1133,20 +1133,20 @@ machine select_single_operation(
                                             match op_kind == |abstract_ir|::ADMIT_OP_BIT_AND || op_kind == |abstract_ir|::ADMIT_OP_BIT_OR || op_kind == |abstract_ir|::ADMIT_OP_BIT_XOR
                                                     || op_kind == |abstract_ir|::ADMIT_OP_NOT {
                                                 true -> {
-                                                    let invert: bool = op_kind == |abstract_ir|::ADMIT_OP_NOT;
-                                                    let has_immediate: bool = invert || operation.has_immediate;
+                                                    let invert: bool8 = op_kind == |abstract_ir|::ADMIT_OP_NOT;
+                                                    let has_immediate: bool8 = invert || operation.has_immediate;
                                                     let immediate: u64 = match {
                                                         !invert -> operation.immediate_magnitude,
                                                         operation.result_scalar_type == |abstract_ir|::SCALAR_TYPE_BOOL -> 1,
                                                         _ -> 18446744073709551615u64
                                                     };
                                                     mutable opcode: u8 = |selected_ir|::SEL_OP_AND_RR;
-                                                    mutable logical_encoded: bool = false;
+                                                    mutable logical_encoded: bool8 = false;
                                                     mutable logical_bits: u32 = 0u32;
                                                     mutable mask_width: u8 = 0u8;
-                                                    mutable uses_immediate: bool = false;
-                                                    mutable inline_folded: bool = false;
-                                                    let allow_imm: bool = (state.selections.mask & |catalog|::OPT_PHASE_MASK_SELECTED_LOWERING) != 0u128;
+                                                    mutable uses_immediate: bool8 = false;
+                                                    mutable inline_folded: bool8 = false;
+                                                    let allow_imm: bool8 = (state.selections.mask & |catalog|::OPT_PHASE_MASK_SELECTED_LOWERING) != 0u128;
                                                     match op_kind == |abstract_ir|::ADMIT_OP_BIT_AND {
                                                         true -> {
                                                             match has_immediate {
@@ -1203,9 +1203,9 @@ machine select_single_operation(
                                                                 true -> |a64_imm|::aarch64_logical_immediate_encoding(immediate),
                                                                 false -> |a64_imm|::OptionalU32 { present: false, value: 0u32 }
                                                             };
-                                                            let inline_imm: bool = allow_imm && has_immediate && (a64_enc.present || (target_arch == |abstract_ir|::TARGET_ARCH_X86_64
+                                                            let inline_imm: bool8 = allow_imm && has_immediate && (a64_enc.present || (target_arch == |abstract_ir|::TARGET_ARCH_X86_64
                                                                 && immediate <= X86_IMM32_MAX));
-                                                            let use_imm: bool = inline_imm || (has_immediate && operation.right_value_id == 0u64);
+                                                            let use_imm: bool8 = inline_imm || (has_immediate && operation.right_value_id == 0u64);
                                                             logical_encoded = a64_enc.present;
                                                             logical_bits = a64_enc.value;
                                                             uses_immediate = use_imm;
@@ -1229,8 +1229,8 @@ machine select_single_operation(
                                                             };
                                                         }
                                                     };
-                                                    let left_ok: bool = note_vreg_use(state, operation.left_value_id, block_id, emit_pos);
-                                                    let right_ok: bool = match uses_immediate {
+                                                    let left_ok: bool8 = note_vreg_use(state, operation.left_value_id, block_id, emit_pos);
+                                                    let right_ok: bool8 = match uses_immediate {
                                                         true -> true,
                                                         false -> note_vreg_use(state, operation.right_value_id, block_id, emit_pos)
                                                     };
@@ -1244,7 +1244,7 @@ machine select_single_operation(
                                                                 },
                                                                 false -> {}
                                                             };
-                                                            let emitted: bool = |word|::normalized_result(
+                                                            let emitted: bool8 = |word|::normalized_result(
                                                                 out_selected,
                                                                 |selected_ir|::SelectedInstructionEntry {
                                                                     opcode: opcode,
@@ -1274,7 +1274,7 @@ machine select_single_operation(
                                                     match |abstract_ir|::is_scalar_bit_op(op_kind) {
                                                         true -> {
                                                             let bits: u16 = |abstract_ir|::integer_bits(operation.result_scalar_type);
-                                                            let valid_bit_op: bool = |abstract_ir|::valid_scalar_bit_op(op_kind, operation.result_scalar_type)
+                                                            let valid_bit_op: bool8 = |abstract_ir|::valid_scalar_bit_op(op_kind, operation.result_scalar_type)
                                                                 && operation.register_class == |abstract_ir|::REG_CLASS_GPR64 && !operation.has_immediate
                                                                 && operation.right_value_id == 0u64 && operation.result_value_id != 0u64 && note_vreg_use(
                                                                 state,
@@ -1297,7 +1297,7 @@ machine select_single_operation(
                                                                             |selected_ir|::SEL_BIT_OP_TRAILING_ZEROS,
                                                                         _ -> |selected_ir|::SEL_BIT_OP_SWAP_BYTES
                                                                     };
-                                                                    let emitted: bool = |word|::append(
+                                                                    let emitted: bool8 = |word|::append(
                                                                         out_selected,
                                                                         |selected_ir|::SelectedInstructionEntry {
                                                                             opcode: |selected_ir|::SEL_OP_BIT_OP,
@@ -1327,13 +1327,13 @@ machine select_single_operation(
                                                                 false ->
                                                                     match op_kind == |abstract_ir|::ADMIT_OP_COMPARE {
                                                                         true -> {
-                                                                            let left_ok: bool = note_vreg_use(
+                                                                            let left_ok: bool8 = note_vreg_use(
                                                                                 state,
                                                                                 operation.left_value_id,
                                                                                 block_id,
                                                                                 emit_pos
                                                                             );
-                                                                            let right_ok: bool = operation.has_immediate || note_vreg_use(
+                                                                            let right_ok: bool8 = operation.has_immediate || note_vreg_use(
                                                                                 state,
                                                                                 operation.right_value_id,
                                                                                 block_id,
@@ -1387,7 +1387,7 @@ machine select_single_operation(
                                                                                         true -> {
                                                                                             // Register-only calls have no stack geometry. A direct call
                                                                                             // that exceeds the ordinary AAPCS bank needs the parameter widths.
-                                                                                            let needs_layout: bool = op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE
+                                                                                            let needs_layout: bool8 = op_kind == |abstract_ir|::ADMIT_OP_CALL_MACHINE
                                                                                                 && target_arch == |abstract_ir|::TARGET_ARCH_AARCH64
                                                                                                 && arg_count > 8;
                                                                                             transition (!needs_layout || call_parameters(
@@ -1436,7 +1436,7 @@ machine select_single_operation(
                                                                                                         true -> plan.bytes as u16,
                                                                                                         false -> 0
                                                                                                     };
-                                                                                                    let emitted: bool = upper < MAX_TRACKED_VREGS
+                                                                                                    let emitted: bool8 = upper < MAX_TRACKED_VREGS
                                                                                                         && (!plan.indirect || extent > 0) && |word|::append(
                                                                                                         out_selected,
                                                                                                         |selected_ir|::SelectedInstructionEntry {
@@ -1499,7 +1499,7 @@ machine select_single_operation(
         owner_block_id: u64,
         inst_pos: u64,
         arg_index: u64
-    ) -> bool
+    ) -> bool8
         requires arg_index <= arguments.length && values.length == arguments.length
         terminates by arguments.length - arg_index {
         transition arg_index < arguments.length {
@@ -1561,13 +1561,13 @@ machine apply_shifted_alu_fusion_to_block(
     block_start: u64,
     block_len: u64,
     term_extra_use: u64,
-    has_term_extra_use: bool,
+    has_term_extra_use: bool8,
     use_counts: @[u64],
     scratch: @mutable BlockFusionScratch,
     out_selected: @mutable |selected_ir|::SelectedInstructionProgram
 ) -> u64
     requires block_start <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS && block_len <= |selected_ir|::MAX_SELECTED_INSTRUCTIONS - block_start {
-    let has_aarch64_shifted: bool = target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
+    let has_aarch64_shifted: bool8 = target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
     // Fusion is optional. Larger blocks still use the selected instructions.
     match !has_aarch64_shifted || block_len < 2u64 || block_len > scratch.shift_rows.length {
         true -> block_len,
@@ -1651,16 +1651,16 @@ machine apply_shifted_alu_fusion_to_block(
                 let inst: |selected_ir|::SelectedInstructionEntry = source_selected.instructions[start_pos + offset];
                 // Local fusion rows omit some readers, including multiply and call arguments.
                 // Only erase a shift when selection also proved a single use across the function.
-                let is_shift: bool = inst.opcode == |selected_ir|::SEL_OP_SHL_RI || inst.opcode == |selected_ir|::SEL_OP_SHR_U_RI || inst.opcode == |selected_ir|::SEL_OP_SHR_S_RI;
-                let keep_shift: bool = is_shift && (inst.destination_vreg >= counts.length || counts[inst.destination_vreg] != 1u64);
+                let is_shift: bool8 = inst.opcode == |selected_ir|::SEL_OP_SHL_RI || inst.opcode == |selected_ir|::SEL_OP_SHR_U_RI || inst.opcode == |selected_ir|::SEL_OP_SHR_S_RI;
+                let keep_shift: bool8 = is_shift && (inst.destination_vreg >= counts.length || counts[inst.destination_vreg] != 1u64);
                 let mapped_kind: u64 = match keep_shift || (inst.opcode == |selected_ir|::SEL_OP_ADD_RR || inst.opcode == |selected_ir|::SEL_OP_SUB_RR)
                         && inst.auxiliary_kind != |selected_ir|::SEL_ARITH_WRAPPING {
                     true -> |shifted_alu|::INST_OTHER,
                     false -> map_to_shifted_alu_kind(inst.opcode)
                 };
-                let has_two_ops: bool = inst.opcode == |selected_ir|::SEL_OP_ADD_RR || inst.opcode == |selected_ir|::SEL_OP_SUB_RR || inst.opcode == |selected_ir|::SEL_OP_AND_RR
+                let has_two_ops: bool8 = inst.opcode == |selected_ir|::SEL_OP_ADD_RR || inst.opcode == |selected_ir|::SEL_OP_SUB_RR || inst.opcode == |selected_ir|::SEL_OP_AND_RR
                     || inst.opcode == |selected_ir|::SEL_OP_OR_RR || inst.opcode == |selected_ir|::SEL_OP_XOR_RR;
-                let has_one_op: bool = is_shift || inst.opcode == |selected_ir|::SEL_OP_COPY_I64;
+                let has_one_op: bool8 = is_shift || inst.opcode == |selected_ir|::SEL_OP_COPY_I64;
                 target_scratch.shift_rows[offset] = |shifted_alu|::SelectedInstRow {
                     kind: mapped_kind,
                     alu_op: |shifted_alu|::ALU_NONE,
@@ -1826,7 +1826,7 @@ machine select_block_terminator(
                                                     out_selected.blocks[block_index].conditional_bool_source = bool_src;
                                                     out_selected.blocks[block_index].branch_clone_plan = clone_plan;
                                                     // Attempt materialized boolean branch fusion via `boolean_branch_fusion`.
-                                                    let allow_branch_fuse: bool = (state.selections.mask & |catalog|::OPT_PHASE_MASK_SELECTED_LOWERING) != 0u128;
+                                                    let allow_branch_fuse: bool8 = (state.selections.mask & |catalog|::OPT_PHASE_MASK_SELECTED_LOWERING) != 0u128;
                                                     transition allow_branch_fuse && out_selected.target_arch != |selected_ir|::SEL_ARCH_ALPHA
                                                             && block_len < 63u64 && term.value_id < MAX_TRACKED_VREGS && block_len > 0u64 {
                                                         false -> {
@@ -1871,7 +1871,7 @@ machine select_block_terminator(
                                                                 term.false_target_block,
                                                                 |branch_fuse|::NO_INDEX
                                                             );
-                                                            let edits_compare: bool = fused.swapped_cmp || fused.bumped_imm;
+                                                            let edits_compare: bool8 = fused.swapped_cmp || fused.bumped_imm;
                                                             transition fused.fused && |branch_fuse|::is_conditional_branch(fused.new_term_kind)
                                                                     && fused.new_len <= block_len && (!edits_compare || fused.new_len > 0) {
                                                                 true -> {
@@ -2198,7 +2198,7 @@ machine select_function_blocks_loop(
                         false -> reset_block_local_state(state, block_cursor + 1)
                     };
                     let inst_start: u64 = out_selected.instruction_count;
-                    let capture: bool = state.result_pointer != 0 && block_entry.row.block_id == state.entry_block;
+                    let capture: bool8 = state.result_pointer != 0 && block_entry.row.block_id == state.entry_block;
                     let ops_status: u32 = match capture && !|word|::append(
                             out_selected,
                             |selected_ir|::SelectedInstructionEntry {
@@ -2242,8 +2242,8 @@ machine select_function_blocks_loop(
                                 false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_CAPACITY, block_cursor),
                                 true -> {
                                     let raw_len: u64 = inst_end - inst_start;
-                                    let has_term_use: bool = term_entry.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE || term_entry.terminator_kind == |abstract_ir|::ADMIT_TERM_BRANCH;
-                                    let allow_shift_fuse: bool = (state.selections.mask & |catalog|::OPT_PHASE_MASK_SELECTED_LOWERING) != 0u128;
+                                    let has_term_use: bool8 = term_entry.terminator_kind == |abstract_ir|::ADMIT_TERM_RETURN_VALUE || term_entry.terminator_kind == |abstract_ir|::ADMIT_TERM_BRANCH;
+                                    let allow_shift_fuse: bool8 = (state.selections.mask & |catalog|::OPT_PHASE_MASK_SELECTED_LOWERING) != 0u128;
                                     let after_shift_len: u64 = match allow_shift_fuse {
                                         true ->
                                             apply_shifted_alu_fusion_to_block(
@@ -2288,7 +2288,7 @@ machine select_function_blocks_loop(
                                                         true -> {
                                                             out_selected.blocks[dest].instructions_len = final_len;
                                                             out_selected.block_count = dest + 1;
-                                                            let allow_slp: bool = |selections|::opt_selections_contains(
+                                                            let allow_slp: bool8 = |selections|::opt_selections_contains(
                                                                 state.selections,
                                                                 |catalog|::OPT_SELECTED_PACKED_VECTOR_PROMOTION
                                                             ) || |selections|::opt_selections_contains(state.selections, |catalog|::OPT_AUTO_VECTORIZE);
@@ -2345,7 +2345,7 @@ machine select_parameter_carriers(
     types: @[u8],
     function: @mutable |selected_ir|::SelectedFunctionEntry,
     index: u64
-) -> bool
+) -> bool8
     requires index <= types.length
     terminates by types.length - index {
     transition {
@@ -2482,7 +2482,8 @@ public machine select_range(
         false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_NOT_ADMITTED, 0u64),
         true -> {
             let target_arch: u8 = abstract_program.target_arch;
-            let supported_target: bool = target_arch == |abstract_ir|::TARGET_ARCH_ALPHA || target_arch == |abstract_ir|::TARGET_ARCH_X86_64 || target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
+            let supported_target: bool8 = target_arch == |abstract_ir|::TARGET_ARCH_ALPHA || target_arch == |abstract_ir|::TARGET_ARCH_X86_64
+                || target_arch == |abstract_ir|::TARGET_ARCH_AARCH64;
             match supported_target {
                 false -> record_select_refusal(out_selected, |selected_ir|::SELECT_REFUSAL_UNSUPPORTED_TARGET, target_arch as u64),
                 true -> {
@@ -2555,7 +2556,7 @@ public machine project_indirect_result(
     out: @mutable |selected_ir|::SelectedInstructionProgram,
     pointer: u64,
     destination: u64
-) -> bool {
+) -> bool8 {
     |indirect|::project(plan, out, pointer, destination)
 }
 
@@ -2564,6 +2565,6 @@ public machine clamp_saturating_word(
     instruction: |selected_ir|::SelectedInstructionEntry,
     ty: u8,
     first: u64
-) -> bool {
+) -> bool8 {
     |saturation|::clamp_saturating_word(program, instruction, ty, first)
 }

@@ -16,18 +16,18 @@ public data AddrInstRow [copy] {
     imm_value: u64;
     vreg_class: u16;
     scalar_type: u16;
-    is_protected: bool;
-    is_multi_def_base: bool;
-    is_multi_def_dst: bool;
-    dst_block_local: bool;
-    deleted: bool;
+    is_protected: bool8;
+    is_multi_def_base: bool8;
+    is_multi_def_dst: bool8;
+    dst_block_local: bool8;
+    deleted: bool8;
 }
 
 public data SplitCandidateMeta [copy] {
     def_idx: u64;
     off1: u32;
-    disqualified: bool;
-    has_hi: bool;
+    disqualified: bool8;
+    has_hi: bool8;
     target_hi: u32;
     user_count: u32;
 }
@@ -103,7 +103,7 @@ machine collect_candidates(
                 let hi: u32 = row.byte_offset & 4294963200u32;
                 let lo: u32 = row.byte_offset & 4095u32;
                 let dst_idx: u64 = row.def_vreg as u64;
-                let eligible: bool = !row.deleted && row.dst_block_local && row.kind == 1u8 && hi > 0u32 && lo > 0u32 && !row.is_protected && !row.is_multi_def_dst
+                let eligible: bool8 = !row.deleted && row.dst_block_local && row.kind == 1u8 && hi > 0u32 && lo > 0u32 && !row.is_protected && !row.is_multi_def_dst
                     && dst_idx < cand_stamps.length && count < cands.length && count <= 4294967295u64;
                 match eligible {
                     true -> {
@@ -161,15 +161,15 @@ machine verify_uses(
                                 match meta.disqualified {
                                     true -> {},
                                     false -> {
-                                        let scale_ok: bool = row.mem_scale == 1u32 || row.mem_scale == 2u32 || row.mem_scale == 4u32 || row.mem_scale == 8u32;
-                                        let no_overflow: bool = row.byte_offset <= 4294967295u32 - meta.off1;
+                                        let scale_ok: bool8 = row.mem_scale == 1u32 || row.mem_scale == 2u32 || row.mem_scale == 4u32 || row.mem_scale == 8u32;
+                                        let no_overflow: bool8 = row.byte_offset <= 4294967295u32 - meta.off1;
                                         match pos > meta.def_idx && row.kind == 2u8 && !row.is_protected && scale_ok && no_overflow {
                                             true -> {
                                                 let combined: u32 = meta.off1 + row.byte_offset;
                                                 let hi: u32 = combined & 4294963200u32;
                                                 let lo: u32 = combined & 4095u32;
-                                                let aligned: bool = (lo & (row.mem_scale - 1u32)) == 0u32;
-                                                let hi_matches: bool = !meta.has_hi || meta.target_hi == hi;
+                                                let aligned: bool8 = (lo & (row.mem_scale - 1u32)) == 0u32;
+                                                let hi_matches: bool8 = !meta.has_hi || meta.target_hi == hi;
                                                 match hi > 0u32 && aligned && hi_matches {
                                                     true -> {
                                                         let next_uc: u32 = match meta.user_count < 4294967295u32 {
@@ -317,7 +317,7 @@ machine rewrite_users(
             true -> {
                 let row: AddrInstRow = insts[pos];
                 let src_idx: u64 = row.base_or_src as u64;
-                let updated: bool = match !row.deleted && row.kind == 2u8 && src_idx < cand_stamps.length && cand_stamps[src_idx] == gen {
+                let updated: bool8 = match !row.deleted && row.kind == 2u8 && src_idx < cand_stamps.length && cand_stamps[src_idx] == gen {
                     true -> {
                         let slot: u64 = cand_slots[src_idx] as u64;
                         match slot < cands.length {
@@ -408,7 +408,7 @@ machine find_seen_match(
         transition pos < seen_len {
             true -> {
                 let e: PureSeenEntry = seen[pos];
-                let same: bool = e.kind == kind && e.vreg_class == vreg_class && e.scalar_type == scalar_type && ((kind == 1u8 && e.base == base
+                let same: bool8 = e.kind == kind && e.vreg_class == vreg_class && e.scalar_type == scalar_type && ((kind == 1u8 && e.base == base
                     && e.byte_offset == byte_offset) || (kind == 4u8 && e.imm_value == imm_value));
                 match same {
                     true -> pos,
@@ -478,9 +478,9 @@ machine collect_cse(
                                     true -> repl_vals[raw_base_idx],
                                     false -> row.base_or_src
                                 };
-                                let is_addr: bool = !row.is_protected && row.kind == 1u8 && resolved_base != row.def_vreg && !row.is_multi_def_base
+                                let is_addr: bool8 = !row.is_protected && row.kind == 1u8 && resolved_base != row.def_vreg && !row.is_multi_def_base
                                     && !row.is_multi_def_dst;
-                                let is_mat: bool = !row.is_protected && row.kind == 4u8 && !row.is_multi_def_dst;
+                                let is_mat: bool8 = !row.is_protected && row.kind == 4u8 && !row.is_multi_def_dst;
                                 match is_addr || is_mat {
                                     false -> walk(insts, seen, repl_stamps, repl_vals, gen, pos + 1u64, seen_len, eliminated),
                                     true -> {
@@ -502,7 +502,7 @@ machine collect_cse(
                                             true -> {
                                                 let prev: PureSeenEntry = seen[hit];
                                                 let dst_idx: u64 = row.def_vreg as u64;
-                                                let can_cse: bool = row.dst_block_local && prev.vreg != row.def_vreg && dst_idx < repl_stamps.length
+                                                let can_cse: bool8 = row.dst_block_local && prev.vreg != row.def_vreg && dst_idx < repl_stamps.length
                                                     && prev.inst_idx <= pos && pos - prev.inst_idx <= max_dist;
                                                 match can_cse {
                                                     true -> {
@@ -597,7 +597,7 @@ machine rewrite_cse_uses(
             true -> {
                 let row: AddrInstRow = insts[pos];
                 let src_idx: u64 = row.base_or_src as u64;
-                let do_rewrite: bool = !row.deleted && row.kind != 3u8 && row.kind != 4u8 && src_idx < repl_stamps.length && repl_stamps[src_idx] == gen;
+                let do_rewrite: bool8 = !row.deleted && row.kind != 3u8 && row.kind != 4u8 && src_idx < repl_stamps.length && repl_stamps[src_idx] == gen;
                 match do_rewrite {
                     true -> {
                         insts[pos] = AddrInstRow {
@@ -645,8 +645,8 @@ public const ADDR_EDGE_ROLE_CASE_PARAMETER: u8 = 5u8;
 
 public data AddrVregMeta [copy] {
     vreg: u32;
-    is_entry_defined: bool;
-    has_entry_fixed_view: bool;
+    is_entry_defined: bool8;
+    has_entry_fixed_view: bool8;
 }
 
 public data AddrEdgeReg [copy] {
@@ -659,14 +659,14 @@ public data AddrEdgeReg [copy] {
 // same-block CSE elimination. Unknown roles fail closed as uses.
 public machine is_address_cse_edge_use_role(
     role: u8
-) -> bool {
+) -> bool8 {
     role != ADDR_EDGE_ROLE_PARAMETER && role != ADDR_EDGE_ROLE_CASE_PARAMETER
 }
 
 // `EdgeRegister::Parameter | CaseParameter` define block-entry virtual registers.
 public machine is_address_cse_edge_def_role(
     role: u8
-) -> bool {
+) -> bool8 {
     role == ADDR_EDGE_ROLE_PARAMETER || role == ADDR_EDGE_ROLE_CASE_PARAMETER
 }
 
@@ -679,7 +679,7 @@ public machine collect_address_cse_vreg_def_counts(
     inst_def_vregs: @[u32],
     edge_regs: @[AddrEdgeReg],
     def_counts: @mutable [u32],
-    has_block_entry_def: @mutable [bool]
+    has_block_entry_def: @mutable [bool8]
 )
     requires def_counts.length == has_block_entry_def.length {
     zero_def_scratch(def_counts, has_block_entry_def, 0u64);
@@ -689,7 +689,7 @@ public machine collect_address_cse_vreg_def_counts(
 
     machine zero_def_scratch(
         counts: @mutable [u32],
-        entry_flags: @mutable [bool],
+        entry_flags: @mutable [bool8],
         pos: u64
     )
         requires counts.length == entry_flags.length && pos <= counts.length
@@ -756,7 +756,7 @@ public machine collect_address_cse_vreg_def_counts(
     machine count_edge_defs(
         edges: @[AddrEdgeReg],
         counts: @mutable [u32],
-        entry_flags: @mutable [bool],
+        entry_flags: @mutable [bool8],
         pos: u64
     )
         requires counts.length == entry_flags.length && pos <= edges.length
@@ -788,13 +788,13 @@ public machine collect_address_cse_vreg_def_counts(
 // and same-block pure CSE from altering or eliminating their definitions.
 public machine mark_address_cse_edge_uses(
     edge_regs: @[AddrEdgeReg],
-    is_nonlocal: @mutable [bool]
+    is_nonlocal: @mutable [bool8]
 ) {
     walk(edge_regs, is_nonlocal, 0u64);
 
     machine walk(
         edges: @[AddrEdgeReg],
-        nonlocal: @mutable [bool],
+        nonlocal: @mutable [bool8],
         pos: u64
     )
         requires pos <= edges.length

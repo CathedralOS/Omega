@@ -20,7 +20,7 @@ public data ContextModel [copy] {
     single0: ContextMeasurement;
     single1: ContextMeasurement;
     single2: ContextMeasurement;
-    function_alignment: bool;
+    function_alignment: bool8;
 }
 
 // 1:1 with `round_up(bytes) = -(-bytes).div_euclid(16) * 16` (ceiling to multiple of 16).
@@ -41,7 +41,7 @@ public machine round_up_alignment(
 }
 
 machine place_body(
-    function_alignment: bool,
+    function_alignment: bool8,
     bytes: i64
 ) -> i64
     requires bytes >= -CONTEXT_MAX_ABS && bytes <= CONTEXT_MAX_ABS
@@ -133,7 +133,7 @@ public machine predict_joint_text(
         len: u64,
         target: i64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires len <= values.length && index <= len
         terminates by len - index {
         transition index < len {
@@ -175,9 +175,9 @@ public machine predict_joint_text(
             false -> count,
             true -> {
                 let slack_i64: i64 = slack as i64;
-                let s0_ok: bool = predict_for_slack(model.ordinary.text, model.ordinary.placed, slack_i64, model.single0.placed) == model.single0.text;
-                let s1_ok: bool = predict_for_slack(model.ordinary.text, model.ordinary.placed, slack_i64, model.single1.placed) == model.single1.text;
-                let s2_ok: bool = predict_for_slack(model.ordinary.text, model.ordinary.placed, slack_i64, model.single2.placed) == model.single2.text;
+                let s0_ok: bool8 = predict_for_slack(model.ordinary.text, model.ordinary.placed, slack_i64, model.single0.placed) == model.single0.text;
+                let s1_ok: bool8 = predict_for_slack(model.ordinary.text, model.ordinary.placed, slack_i64, model.single1.placed) == model.single1.text;
+                let s2_ok: bool8 = predict_for_slack(model.ordinary.text, model.ordinary.placed, slack_i64, model.single2.placed) == model.single2.text;
                 match s0_ok && s1_ok && s2_ok {
                     false -> walk_slacks(model, placement, slack + 1u64, count, out_predictions),
                     true -> {

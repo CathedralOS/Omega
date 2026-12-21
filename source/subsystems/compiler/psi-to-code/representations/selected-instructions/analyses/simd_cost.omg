@@ -36,7 +36,7 @@ public data WasmSimd128 {
     other_arithmetic: u16;
     broadcasts: u16;
     peak_vectors: u16;
-    reduction: bool;
+    reduction: bool8;
 }
 
 public data WasmSimd128Cost {
@@ -53,12 +53,12 @@ public data SimdProfile {
     shift: OpCost;
     mul_i16: OpCost;
     mul_i32: OpCost;
-    has_sse_mul_i32: bool;
+    has_sse_mul_i32: bool8;
     sse_mul_i32: OpCost;
     mla_i16: OpCost;
     mla_i32: OpCost;
     mla_i32_accumulator_latency: u32;
-    has_recurrent_pairwise_add: bool;
+    has_recurrent_pairwise_add: bool8;
     recurrent_pairwise_add: OpCost;
     f32_alu: OpCost;
     f64_alu: OpCost;
@@ -173,7 +173,7 @@ public machine op_cost(
 public machine op_cost_eq(
     a: @OpCost,
     b: @OpCost
-) -> bool {
+) -> bool8 {
     a.latency == b.latency && a.recip_throughput_q4 == b.recip_throughput_q4
 }
 
@@ -205,7 +205,7 @@ public machine register_budget_m4(
 public machine register_budget_eq(
     a: @RegisterBudget,
     b: @RegisterBudget
-) -> bool {
+) -> bool8 {
     a.gpr == b.gpr && a.vector == b.vector && a.gpr_spill_cycles == b.gpr_spill_cycles && a.vector_spill_cycles == b.vector_spill_cycles
 }
 
@@ -277,7 +277,7 @@ public machine wasm_simd128_cost(
 machine wasm_cost_lt(
     a: @WasmSimd128Cost,
     b: @WasmSimd128Cost
-) -> bool {
+) -> bool8 {
     a.cycles < b.cycles || (a.cycles == b.cycles && a.instructions < b.instructions)
 }
 
@@ -294,7 +294,7 @@ public machine wasm_simd128_group_width(
                 instructions: sat_mul_u32(c1.instructions, 2u32)
             };
             let c2: WasmSimd128Cost = wasm_simd128_cost(demand, 2u32);
-            let pick2: bool = wasm_cost_lt(@c2, @scaled1);
+            let pick2: bool8 = wasm_cost_lt(@c2, @scaled1);
             let best_width_2: u32 = match pick2 {
                 true -> 2u32,
                 false -> 1u32
@@ -615,7 +615,7 @@ public machine simd_profile_recurrent_mla_i32(
 
 public machine simd_profile_loop_registers(
     profile: @SimdProfile,
-    wide: bool
+    wide: bool8
 ) -> RegisterBudget {
     let extra: u32 = match wide {
         true -> 1u32,
@@ -645,7 +645,7 @@ public machine simd_profile_loop_issue_q4(
 public machine simd_profile_eq(
     a: @SimdProfile,
     b: @SimdProfile
-) -> bool {
+) -> bool8 {
     register_budget_eq(@a.registers, @b.registers) && op_cost_eq(@a.zero, @b.zero) && op_cost_eq(@a.copy, @b.copy) && op_cost_eq(@a.int_alu, @b.int_alu)
         && op_cost_eq(@a.saturating_alu, @b.saturating_alu) && op_cost_eq(@a.shift, @b.shift) && op_cost_eq(@a.mul_i16, @b.mul_i16) && op_cost_eq(
         @a.mul_i32,

@@ -16,7 +16,7 @@ public machine run_provider_cohorts_test<const Test: ProviderCohortsTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -346,7 +346,7 @@ machine fill_48_site_helpers(
 
 machine fill_48_single_site_helpers(
     helpers: @mutable [|co|::AdmittedInstalledInterruptHelper],
-    reversed: bool,
+    reversed: bool8,
     i: u64
 )
     requires i <= 48u64 && helpers.length >= 48u64
@@ -374,7 +374,7 @@ machine fill_48_single_site_helpers(
 machine check_48_answers_ok(
     answers: @[|hl|::HelperAnswer],
     i: u64
-) -> bool
+) -> bool8
     requires i <= 48u64 && answers.length >= 48u64
     terminates by 48u64 - i {
     transition i < 48u64 {

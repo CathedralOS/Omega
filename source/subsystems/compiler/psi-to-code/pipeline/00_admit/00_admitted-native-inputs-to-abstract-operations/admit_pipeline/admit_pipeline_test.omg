@@ -31,7 +31,7 @@ public trait AdmitPipelineTests {
 }
 
 machine require_ok(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -245,7 +245,7 @@ public machine test_constants_require_their_declared_carrier_and_canonical_word(
         kind: u8,
         ty: u8,
         bits: u64,
-        expected: bool
+        expected: bool8
     )
         crashes? Trap {
         state.input_program.functions[0].result_scalar_type = ty;

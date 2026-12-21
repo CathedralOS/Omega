@@ -37,10 +37,10 @@ public data StoreCleanInstruction [copy] {
     read_slot_index: u64;
     read_byte_offset: u64;
     read_byte_width: u64;
-    is_protected: bool;
-    is_transfer_host: bool;
-    has_obligations: bool;
-    has_edges: bool;
+    is_protected: bool8;
+    is_transfer_host: bool8;
+    has_obligations: bool8;
+    has_edges: bool8;
     provenance_ops_mask: u64;
     provenance_work_units: u64;
 }
@@ -50,7 +50,7 @@ public data StoreCleanBlock [copy] {
     instructions: [StoreCleanInstruction; 8];
     successor_mask: u64;
     structural_edge_read_mask: u64;
-    is_edge_transfer_origin: bool;
+    is_edge_transfer_origin: bool8;
     terminator_kind: u8;
     terminator_provenance_ops_mask: u64;
     terminator_provenance_work_units: u64;
@@ -69,7 +69,7 @@ public data BlockGenKill [copy] {
 }
 
 public data DeadStorePassResult [copy] {
-    any_removed: bool;
+    any_removed: bool8;
     removed_count: u64;
     live_in_masks: [u64; 8];
     live_out_masks: [u64; 8];
@@ -134,13 +134,13 @@ machine invert_u64(
 
 machine is_pure_provenance_inst(
     inst: StoreCleanInstruction
-) -> bool {
+) -> bool8 {
     inst.provenance_ops_mask == 0u64 && inst.provenance_work_units == 0u64 && !inst.has_obligations && !inst.has_edges
 }
 
 machine slot_fits_tracked(
     slot: SlotLayout
-) -> bool {
+) -> bool8 {
     slot.size_bytes > 0u64 && slot.base_byte <= MAX_TRACKED_BYTES && slot.size_bytes <= MAX_TRACKED_BYTES - slot.base_byte
 }
 
@@ -406,7 +406,7 @@ machine union_successor_live_in_loop(
 ) -> u64
     requires block_count <= 64u64 && block_count <= live_in.length && succ_index <= block_count
     terminates by block_count - succ_index {
-    let has_oob_succ: bool = (successor_mask & invert_u64(valid_blocks_mask(block_count))) != 0u64;
+    let has_oob_succ: bool8 = (successor_mask & invert_u64(valid_blocks_mask(block_count))) != 0u64;
     match has_oob_succ {
         true -> 18446744073709551615u64,
         false -> {
@@ -485,7 +485,7 @@ machine seed_liveness_worklist(
     block_count: u64,
     block_index: u64,
     worklist: @mutable [u64],
-    in_worklist: @mutable [bool]
+    in_worklist: @mutable [bool8]
 )
     requires block_count <= worklist.length && block_count <= in_worklist.length && block_index <= block_count
     terminates by block_count - block_index {
@@ -504,7 +504,7 @@ machine enqueue_predecessors_from_mask(
     block_count: u64,
     pred_index: u64,
     worklist: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist_len: u64
 ) -> u64
     requires block_count <= 64u64
@@ -536,7 +536,7 @@ machine drain_dead_store_liveness_worklist(
     pred_masks: @[u64],
     block_count: u64,
     worklist: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist_len: u64,
     remaining_steps: u64,
     live_in: @mutable [u64],
@@ -605,7 +605,7 @@ public machine solve_dead_local_store_liveness_worklist(
     mutable pred_masks: [u64; 8];
     build_function_predecessor_masks(function, block_count, 0u64, @mutable pred_masks[..]);
     mutable worklist: [u64; 8];
-    mutable in_worklist: [bool; 8];
+    mutable in_worklist: [bool8; 8];
     seed_liveness_worklist(block_count, 0u64, @mutable worklist[..], @mutable in_worklist[..]);
     let step_budget: u64 = block_count + block_count * block_count * 64u64;
     drain_dead_store_liveness_worklist(
@@ -632,7 +632,7 @@ machine union_protected_successor_live_in_loop(
 ) -> u64
     requires block_count <= 64u64 && block_count <= block_params.length && block_count <= live_in.length && target_block_index <= block_count
     terminates by block_count - target_block_index {
-    let has_oob_succ: bool = (successor_mask & invert_u64(valid_blocks_mask(block_count))) != 0u64;
+    let has_oob_succ: bool8 = (successor_mask & invert_u64(valid_blocks_mask(block_count))) != 0u64;
     match has_oob_succ {
         true -> 18446744073709551615u64,
         false -> {
@@ -658,7 +658,7 @@ machine drain_protected_liveness_worklist(
     def_masks: @[u64],
     block_count: u64,
     worklist: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist_len: u64,
     remaining_steps: u64,
     live_in: @mutable [u64],
@@ -731,7 +731,7 @@ public machine solve_protected_vreg_liveness_worklist_with_scratch(
     live_out: @mutable [u64],
     pred_masks_scratch: @mutable [u64],
     worklist_scratch: @mutable [u64],
-    in_worklist_scratch: @mutable [bool]
+    in_worklist_scratch: @mutable [bool8]
 ) {
     let block_count: u64 = successor_masks.length;
     match block_count > 64u64 || block_count > block_params.length || block_count > use_before_def.length || block_count > def_masks.length || block_count > live_in.length
@@ -777,7 +777,7 @@ public machine solve_protected_vreg_liveness_worklist(
 ) {
     mutable pred_masks: [u64; 64];
     mutable worklist: [u64; 64];
-    mutable in_worklist: [bool; 64];
+    mutable in_worklist: [bool8; 64];
     solve_protected_vreg_liveness_worklist_with_scratch(
         successor_masks,
         block_params,
@@ -795,7 +795,7 @@ machine block_has_non_store_transfer_host_loop(
     block: @StoreCleanBlock,
     instruction_count: u64,
     instruction_index: u64
-) -> bool
+) -> bool8
     requires instruction_count <= MAX_BLOCK_INSTRUCTIONS && instruction_index <= instruction_count
     terminates by instruction_count - instruction_index {
     transition instruction_index < instruction_count {
@@ -822,8 +822,8 @@ machine mark_dead_stores_rev(
     slots: @[SlotLayout],
     remaining: u64,
     live_mask: u64,
-    can_transfer_work: bool,
-    can_transfer_edges_to_term: bool,
+    can_transfer_work: bool8,
+    can_transfer_edges_to_term: bool8,
     removed_mask: u64,
     removed_count: u64,
     transferred_ops_mask: u64,
@@ -835,14 +835,14 @@ machine mark_dead_stores_rev(
         true -> {
             let inst_index: u64 = remaining - 1u64;
             let inst: StoreCleanInstruction = block.instructions[inst_index];
-            let can_drop: bool = match inst.kind_tag == INST_STORE_RANGE && inst.slot_index < slots.length && !inst.is_protected {
+            let can_drop: bool8 = match inst.kind_tag == INST_STORE_RANGE && inst.slot_index < slots.length && !inst.is_protected {
                 true -> {
                     let slot: SlotLayout = slots[inst.slot_index];
                     match slot.base_byte <= MAX_TRACKED_BYTES && inst.byte_offset <= slot.size_bytes && inst.byte_width > 0u64 && inst.byte_width <= slot.size_bytes - inst.byte_offset
                             && inst.byte_offset <= MAX_TRACKED_BYTES - slot.base_byte && inst.byte_width <= MAX_TRACKED_BYTES - (slot.base_byte + inst.byte_offset) {
                         true -> {
                             let wmask: u64 = slot_byte_range_mask(slot.base_byte, inst.byte_offset, inst.byte_width);
-                            let prov_ok: bool = is_pure_provenance_inst(inst) || (can_transfer_work && !inst.has_obligations && (!inst.has_edges
+                            let prov_ok: bool8 = is_pure_provenance_inst(inst) || (can_transfer_work && !inst.has_obligations && (!inst.has_edges
                                 || can_transfer_edges_to_term));
                             wmask != 0u64 && (live_mask & wmask) == 0u64 && prov_ok
                         },
@@ -949,14 +949,14 @@ machine all_blocks_valid_cfg(
     block_count: u64,
     valid_succ_mask: u64,
     block_index: u64
-) -> bool
+) -> bool8
     requires block_count <= MAX_CFG_BLOCKS && block_index <= block_count
     terminates by block_count - block_index {
     transition block_index < block_count {
         false -> true,
         true -> {
             let block: StoreCleanBlock = function.blocks[block_index];
-            let has_oob_succ: bool = (block.successor_mask & invert_u64(valid_succ_mask)) != 0u64;
+            let has_oob_succ: bool8 = (block.successor_mask & invert_u64(valid_succ_mask)) != 0u64;
             match block.instruction_count <= MAX_BLOCK_INSTRUCTIONS && !has_oob_succ {
                 false -> false,
                 true -> all_blocks_valid_cfg(function, block_count, valid_succ_mask, block_index + 1u64)
@@ -970,7 +970,7 @@ machine tracked_slots_disjoint(
     slot_count: u64,
     slot_index: u64,
     seen_mask: u64
-) -> bool
+) -> bool8
     requires slot_count <= MAX_SLOTS && slot_index <= slot_count
     terminates by slot_count - slot_index {
     transition slot_index < slot_count {
@@ -1008,10 +1008,10 @@ machine rewrite_blocks_dead_stores_loop(
                 false -> rewrite_blocks_dead_stores_loop(function, block_count, block_index + 1u64, slot_count, live_out, total_removed),
                 true -> {
                     let inst_count: u64 = block_snapshot.instruction_count;
-                    let can_transfer_to_term: bool = block_snapshot.terminator_kind == TERM_NORMAL_JUMP || block_snapshot.terminator_kind == TERM_NORMAL_BRANCH_OR_RET;
-                    let can_transfer_edges_to_term: bool = can_transfer_to_term && block_snapshot.is_edge_transfer_origin && block_snapshot.terminator_kind == TERM_NORMAL_JUMP;
-                    let has_transfer_host: bool = !can_transfer_to_term && block_has_non_store_transfer_host_loop(@block_snapshot, inst_count, 0u64);
-                    let can_transfer_work: bool = can_transfer_to_term || has_transfer_host;
+                    let can_transfer_to_term: bool8 = block_snapshot.terminator_kind == TERM_NORMAL_JUMP || block_snapshot.terminator_kind == TERM_NORMAL_BRANCH_OR_RET;
+                    let can_transfer_edges_to_term: bool8 = can_transfer_to_term && block_snapshot.is_edge_transfer_origin && block_snapshot.terminator_kind == TERM_NORMAL_JUMP;
+                    let has_transfer_host: bool8 = !can_transfer_to_term && block_has_non_store_transfer_host_loop(@block_snapshot, inst_count, 0u64);
+                    let can_transfer_work: bool8 = can_transfer_to_term || has_transfer_host;
                     let marked: MarkDeadStoresResult = mark_dead_stores_rev(
                         @block_snapshot,
                         @function.slots[0u64..slot_count],
@@ -1122,15 +1122,15 @@ public data StoreCleanBlockCsr [copy] {
     succ_start: u64;
     succ_count: u64;
     structural_edge_read_mask: u64;
-    is_edge_transfer_origin: bool;
+    is_edge_transfer_origin: bool8;
     terminator_kind: u8;
     terminator_provenance_ops_mask: u64;
     terminator_provenance_work_units: u64;
 }
 
 public data DeadStoreCsrPassSummary [copy] {
-    valid: bool;
-    any_removed: bool;
+    valid: bool8;
+    any_removed: bool8;
     removed_count: u64;
 }
 
@@ -1138,7 +1138,7 @@ machine tracked_slots_disjoint_slice(
     slots: @[SlotLayout],
     slot_index: u64,
     seen_mask: u64
-) -> bool
+) -> bool8
     requires slot_index <= slots.length
     terminates by slots.length - slot_index {
     match slot_index < slots.length {
@@ -1181,7 +1181,7 @@ machine validate_csr_succs_and_count_preds(
     block_idx: u64,
     pred_offsets: @mutable [u64],
     total_edges: @mutable u64
-) -> bool
+) -> bool8
     requires block_idx <=
     blocks.length &&
     blocks.length < pred_offsets.length &&
@@ -1195,7 +1195,7 @@ machine validate_csr_succs_and_count_preds(
             match b.succ_start <= succ_targets.length && b.succ_count <= succ_targets.length - b.succ_start {
                 false -> false,
                 true -> {
-                    let ok_edges: bool = count_block_succs(succ_targets, b.succ_start, b.succ_count, 0u64, blocks.length, pred_offsets, total_edges);
+                    let ok_edges: bool8 = count_block_succs(succ_targets, b.succ_start, b.succ_count, 0u64, blocks.length, pred_offsets, total_edges);
                     match ok_edges {
                         false -> false,
                         true -> validate_csr_succs_and_count_preds(blocks, succ_targets, block_idx + 1u64, pred_offsets, total_edges)
@@ -1213,7 +1213,7 @@ machine validate_csr_succs_and_count_preds(
         block_count: u64,
         offsets: @mutable [u64],
         edge_acc: @mutable u64
-    ) -> bool
+    ) -> bool8
         requires start <= targets.length && count <= targets.length - start && offset <= count
         requires block_count < offsets.length && block_count <= 1073741824u64
         terminates by count - offset {
@@ -1252,7 +1252,7 @@ machine prefix_sum_pred_offsets(
     block_count: u64,
     idx: u64,
     running: u64
-) -> bool
+) -> bool8
     requires block_count < pred_offsets.length && block_count <= pred_cursor.length && idx <= block_count && running <= 1073741824u64
     terminates by block_count - idx {
     match idx < block_count {
@@ -1278,7 +1278,7 @@ machine scatter_csr_preds(
     block_idx: u64,
     pred_cursor: @mutable [u64],
     pred_sources: @mutable [u64]
-) -> bool
+) -> bool8
     requires block_idx <=
     blocks.length &&
     blocks.length <= pred_cursor.length
@@ -1291,7 +1291,7 @@ machine scatter_csr_preds(
             match b.succ_start <= succ_targets.length && b.succ_count <= succ_targets.length - b.succ_start {
                 false -> false,
                 true -> {
-                    let ok: bool = scatter_block(succ_targets, b.succ_start, b.succ_count, 0u64, block_idx, blocks.length, pred_cursor, pred_sources);
+                    let ok: bool8 = scatter_block(succ_targets, b.succ_start, b.succ_count, 0u64, block_idx, blocks.length, pred_cursor, pred_sources);
                     match ok {
                         false -> false,
                         true -> scatter_csr_preds(blocks, succ_targets, block_idx + 1u64, pred_cursor, pred_sources)
@@ -1310,7 +1310,7 @@ machine scatter_csr_preds(
         block_count: u64,
         cursor: @mutable [u64],
         sources: @mutable [u64]
-    ) -> bool
+    ) -> bool8
         requires start <= targets.length && count <= targets.length - start && offset <= count && block_count <= cursor.length
         terminates by count - offset {
         match offset < count {
@@ -1366,7 +1366,7 @@ machine enqueue_csr_preds(
     pos: u64,
     block_count: u64,
     worklist: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist_len: u64
 ) -> u64
     requires start <= end && end <= pred_sources.length && pos >= start && pos <= end
@@ -1397,7 +1397,7 @@ machine drain_dead_store_liveness_csr(
     pred_offsets: @[u64],
     pred_sources: @[u64],
     worklist: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist_len: u64,
     remaining_steps: u64,
     live_in: @mutable [u64],
@@ -1475,10 +1475,10 @@ public machine solve_dead_local_store_liveness_csr(
     pred_cursor: @mutable [u64],
     pred_sources: @mutable [u64],
     worklist: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     live_in: @mutable [u64],
     live_out: @mutable [u64]
-) -> bool {
+) -> bool8 {
     let n: u64 = blocks.length;
     match n == 0u64 || n > 1073741824u64 || n > summaries.length || n >= pred_offsets.length || n > pred_cursor.length || n > worklist.length
             || n > in_worklist.length || n > live_in.length || n > live_out.length {
@@ -1486,7 +1486,7 @@ public machine solve_dead_local_store_liveness_csr(
         false -> {
             zero_u64_slice_dls(pred_offsets, n + 1u64, 0u64);
             mutable total_edges: u64 = 0u64;
-            let edges_ok: bool = validate_csr_succs_and_count_preds(blocks, succ_targets, 0u64, pred_offsets, @mutable total_edges);
+            let edges_ok: bool8 = validate_csr_succs_and_count_preds(blocks, succ_targets, 0u64, pred_offsets, @mutable total_edges);
             match !edges_ok || total_edges > pred_sources.length {
                 true -> false,
                 false ->
@@ -1549,7 +1549,7 @@ machine validate_and_summarize_csr_blocks(
     slots: @[SlotLayout],
     summaries: @mutable [BlockGenKill],
     b_idx: u64
-) -> bool
+) -> bool8
     requires b_idx <=
     blocks.length &&
     blocks.length <= summaries.length
@@ -1580,7 +1580,7 @@ machine block_slice_has_non_store_transfer_host(
     start: u64,
     count: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires start <= insts.length && count <= insts.length - start && offset <= count
     terminates by count - offset {
     match offset < count {
@@ -1607,9 +1607,9 @@ machine mark_dead_stores_csr_rev(
     remaining: u64,
     slots: @[SlotLayout],
     live_mask: u64,
-    can_transfer_work: bool,
-    can_transfer_edges_to_term: bool,
-    removed_flags: @mutable [bool],
+    can_transfer_work: bool8,
+    can_transfer_edges_to_term: bool8,
+    removed_flags: @mutable [bool8],
     removed_count: u64,
     transferred_ops_mask: u64,
     transferred_work_units: u64
@@ -1636,7 +1636,7 @@ machine mark_dead_stores_csr_rev(
                     },
                 true -> {
                     let inst: StoreCleanInstruction = insts[abs_idx];
-                    let can_drop: bool = match inst.kind_tag == INST_STORE_RANGE && inst.slot_index < slots.length && !inst.is_protected {
+                    let can_drop: bool8 = match inst.kind_tag == INST_STORE_RANGE && inst.slot_index < slots.length && !inst.is_protected {
                         false -> false,
                         true -> {
                             let slot: SlotLayout = slots[inst.slot_index];
@@ -1645,7 +1645,7 @@ machine mark_dead_stores_csr_rev(
                                 false -> false,
                                 true -> {
                                     let wmask: u64 = slot_byte_range_mask(slot.base_byte, inst.byte_offset, inst.byte_width);
-                                    let prov_ok: bool = is_pure_provenance_inst(inst) || (can_transfer_work && !inst.has_obligations && (!inst.has_edges
+                                    let prov_ok: bool8 = is_pure_provenance_inst(inst) || (can_transfer_work && !inst.has_obligations && (!inst.has_edges
                                         || can_transfer_edges_to_term));
                                     wmask != 0u64 && (live_mask & wmask) == 0u64 && prov_ok
                                 }
@@ -1704,7 +1704,7 @@ machine mark_dead_stores_csr_rev(
 
 machine compact_csr_block_insts_in_place(
     insts: @mutable [StoreCleanInstruction],
-    removed_flags: @[bool],
+    removed_flags: @[bool8],
     inst_start: u64,
     inst_count: u64,
     read_offset: u64,
@@ -1738,7 +1738,7 @@ machine rewrite_csr_blocks_dead_stores_loop(
     insts: @mutable [StoreCleanInstruction],
     slots: @[SlotLayout],
     live_out: @[u64],
-    removed_flags: @mutable [bool],
+    removed_flags: @mutable [bool8],
     b_idx: u64,
     total_removed: u64
 ) -> u64
@@ -1754,10 +1754,15 @@ machine rewrite_csr_blocks_dead_stores_loop(
             match b.inst_start <= insts.length && b.inst_count <= insts.length - b.inst_start && b.inst_start <= removed_flags.length && b.inst_count <= removed_flags.length - b.inst_start {
                 false -> rewrite_csr_blocks_dead_stores_loop(blocks, insts, slots, live_out, removed_flags, b_idx + 1u64, total_removed),
                 true -> {
-                    let can_transfer_to_term: bool = b.terminator_kind == TERM_NORMAL_JUMP || b.terminator_kind == TERM_NORMAL_BRANCH_OR_RET;
-                    let can_transfer_edges_to_term: bool = can_transfer_to_term && b.is_edge_transfer_origin && b.terminator_kind == TERM_NORMAL_JUMP;
-                    let has_transfer_host: bool = !can_transfer_to_term && block_slice_has_non_store_transfer_host(@insts[..], b.inst_start, b.inst_count, 0u64);
-                    let can_transfer_work: bool = can_transfer_to_term || has_transfer_host;
+                    let can_transfer_to_term: bool8 = b.terminator_kind == TERM_NORMAL_JUMP || b.terminator_kind == TERM_NORMAL_BRANCH_OR_RET;
+                    let can_transfer_edges_to_term: bool8 = can_transfer_to_term && b.is_edge_transfer_origin && b.terminator_kind == TERM_NORMAL_JUMP;
+                    let has_transfer_host: bool8 = !can_transfer_to_term && block_slice_has_non_store_transfer_host(
+                        @insts[..],
+                        b.inst_start,
+                        b.inst_count,
+                        0u64
+                    );
+                    let can_transfer_work: bool8 = can_transfer_to_term || has_transfer_host;
                     let marked: MarkDeadStoresCsrResult = mark_dead_stores_csr_rev(
                         @insts[..],
                         b.inst_start,
@@ -1834,10 +1839,10 @@ public machine eliminate_dead_local_stores_cfg_csr(
     pred_cursor_scratch: @mutable [u64],
     pred_sources_scratch: @mutable [u64],
     worklist_scratch: @mutable [u64],
-    in_worklist_scratch: @mutable [bool],
+    in_worklist_scratch: @mutable [bool8],
     live_in_out: @mutable [u64],
     live_out_out: @mutable [u64],
-    removed_flags_scratch: @mutable [bool]
+    removed_flags_scratch: @mutable [bool8]
 ) -> DeadStoreCsrPassSummary {
     let invalid: DeadStoreCsrPassSummary = DeadStoreCsrPassSummary { valid: false, any_removed: false, removed_count: 0u64 };
     match blocks.length == 0u64 || slots.length == 0u64 || blocks.length > summaries_scratch.length || blocks.length > live_out_out.length || insts.length > removed_flags_scratch.length {
@@ -1849,7 +1854,7 @@ public machine eliminate_dead_local_stores_cfg_csr(
                     match !validate_and_summarize_csr_blocks(@blocks[..], @insts[..], slots, summaries_scratch, 0u64) {
                         true -> invalid,
                         false -> {
-                            let solved: bool = solve_dead_local_store_liveness_csr(
+                            let solved: bool8 = solve_dead_local_store_liveness_csr(
                                 @blocks[..],
                                 succ_targets,
                                 @summaries_scratch[..],

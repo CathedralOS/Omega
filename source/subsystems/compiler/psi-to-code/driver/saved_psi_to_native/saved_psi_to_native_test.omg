@@ -44,7 +44,7 @@ public trait SavedPsiToNativeTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -188,7 +188,7 @@ machine build_constant_add_psiart_v4(
     buffers: @mutable SavedPsiTestBuffers,
     first_constant: u64,
     second_constant: u64,
-    include_entry: bool
+    include_entry: bool8
 ) -> |canonical_publish|::CanonicalPublishResult {
     |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
     buffers.publish_input.entry = match include_entry {
@@ -1637,7 +1637,7 @@ public machine test_saved_psi_dormant_blocking_contract(
 
     machine check_image(
         buffers: @mutable SavedPsiTestBuffers,
-        allowed: bool
+        allowed: bool8
     )
         crashes? Trap {
         let published: |canonical_publish|::CanonicalPublishResult = publish(buffers);
@@ -1650,7 +1650,7 @@ public machine test_saved_psi_dormant_blocking_contract(
         buffers: @mutable SavedPsiTestBuffers,
         length: u64,
         profile: u8,
-        allowed: bool
+        allowed: bool8
     )
         requires length <= 16384
         crashes? Trap {
@@ -2104,7 +2104,7 @@ public machine test_saved_psi_saturating_integer_arithmetic(
         mask: u32,
         expected: u32,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= text.length && idx <= len
         terminates by len - idx {
         transition len < 4u64 || idx > len - 4u64 {
@@ -2123,9 +2123,9 @@ public machine test_saved_psi_saturating_integer_arithmetic(
 machine text_contains(
     text: @[u8],
     sequence: @[u8],
-    word_aligned: bool,
+    word_aligned: bool8,
     index: u64
-) -> bool
+) -> bool8
     requires index <= text.length
     terminates by text.length - index {
     transition {

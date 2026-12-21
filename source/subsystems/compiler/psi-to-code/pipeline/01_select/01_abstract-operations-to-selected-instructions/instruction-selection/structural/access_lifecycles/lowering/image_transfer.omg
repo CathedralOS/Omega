@@ -27,7 +27,7 @@ public data LayoutPlacementSpec [copy] {
 }
 
 public data ScalarImageCodecResult [copy] {
-    ok: bool;
+    ok: bool8;
     codec_kind: u8;
     byte_offset: u32;
     byte_width: u32;
@@ -41,7 +41,7 @@ public data ImageChunk [copy] {
 }
 
 public data AggregateChunksResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -55,13 +55,13 @@ public data MoveOutResultSpec [copy] {
 }
 
 public data OperandPartitionResult [copy] {
-    ok: bool;
+    ok: bool8;
     consumed: u64;
     remaining: u64;
 }
 
 public data InitScratchPlan [copy] {
-    ok: bool;
+    ok: bool8;
     scratch_bytes: u32;
     staged_offset: u32;
     decision: |al|::PlacementDecision;
@@ -94,7 +94,7 @@ machine validate_bit_fragments_scan(
     placements: @[LayoutPlacementSpec],
     carrier_bits: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= placements.length
     terminates by placements.length - idx
     reaches none {
@@ -102,10 +102,10 @@ machine validate_bit_fragments_scan(
         true -> true,
         false -> {
             let p: LayoutPlacementSpec = placements[idx];
-            let is_bits: bool = p.kind == PLACEMENT_BITS;
-            let cw_ok: bool = p.container_width >= 1u64 && p.container_width <= 64u64 && (p.container_width & 7u64) == 0u64;
-            let dst_ok: bool = p.bit_width <= |rp|::U64_MAX - p.destination_lsb && p.destination_lsb + p.bit_width <= p.container_width;
-            let src_ok: bool = p.bit_width <= |rp|::U64_MAX - p.source_lsb && p.source_lsb + p.bit_width <= carrier_bits;
+            let is_bits: bool8 = p.kind == PLACEMENT_BITS;
+            let cw_ok: bool8 = p.container_width >= 1u64 && p.container_width <= 64u64 && (p.container_width & 7u64) == 0u64;
+            let dst_ok: bool8 = p.bit_width <= |rp|::U64_MAX - p.destination_lsb && p.destination_lsb + p.bit_width <= p.container_width;
+            let src_ok: bool8 = p.bit_width <= |rp|::U64_MAX - p.source_lsb && p.source_lsb + p.bit_width <= carrier_bits;
             match is_bits && cw_ok && dst_ok && src_ok {
                 false -> false,
                 true -> validate_bit_fragments_scan(placements, carrier_bits, idx + 1u64)
@@ -120,7 +120,7 @@ public machine validate_scalar_image_codec_placement(
     placements: @[LayoutPlacementSpec]
 ) -> ScalarImageCodecResult
     reaches none {
-    let width_ok: bool = byte_width >= 1u32 && byte_width <= 8u32;
+    let width_ok: bool8 = byte_width >= 1u32 && byte_width <= 8u32;
     match width_ok && placements.length >= 1u64 {
         false -> ScalarImageCodecResult {
                 ok: false,
@@ -152,7 +152,7 @@ public machine validate_scalar_image_codec_placement(
                     },
                 false -> {
                     let carrier_bits: u64 = (byte_width as u64) * 8u64;
-                    let valid: bool = validate_bit_fragments_scan(placements, carrier_bits, 0u64);
+                    let valid: bool8 = validate_bit_fragments_scan(placements, carrier_bits, 0u64);
                     match valid {
                         false -> ScalarImageCodecResult {
                                 ok: false,
@@ -177,8 +177,8 @@ public machine validate_scalar_image_codec_placement(
 }
 
 data CopyAtOffsetsResult [copy] {
-    ok: bool;
-    already_sorted: bool;
+    ok: bool8;
+    already_sorted: bool8;
 }
 
 machine copy_at_offsets(
@@ -186,7 +186,7 @@ machine copy_at_offsets(
     offsets_out: @mutable [u32],
     idx: u64,
     prev_val: u32,
-    already_sorted: bool
+    already_sorted: bool8
 ) -> CopyAtOffsetsResult
     requires placements.length <= offsets_out.length
     requires idx <= placements.length
@@ -201,7 +201,7 @@ machine copy_at_offsets(
                 true -> {
                     let cur_val: u32 = p.byte_offset as u32;
                     offsets_out[idx] = cur_val;
-                    let next_sorted: bool = already_sorted && (idx == 0u64 || prev_val <= cur_val);
+                    let next_sorted: bool8 = already_sorted && (idx == 0u64 || prev_val <= cur_val);
                     copy_at_offsets(placements, offsets_out, idx + 1u64, cur_val, next_sorted)
                 }
             }
@@ -289,7 +289,7 @@ machine extract_u32(
 machine collect_sorted_at_offsets(
     placements: @[LayoutPlacementSpec],
     offsets_out: @mutable [u32]
-) -> bool
+) -> bool8
     requires placements.length <= offsets_out.length
     reaches none {
     let copied: CopyAtOffsetsResult = copy_at_offsets(placements, offsets_out, 0u64, 0u32, true);
@@ -318,7 +318,7 @@ machine fill_array_chunks(
     destination_stride: u64,
     pos: u64,
     chunks_out: @mutable [ImageChunk]
-) -> bool
+) -> bool8
     requires offset_count <= sorted_offsets.length
     requires array_length <= chunks_out.length
     requires pos <= array_length
@@ -342,7 +342,7 @@ machine fill_array_chunks(
                     }
             };
             let dst_prod: |rp|::OptU64 = |rp|::checked_mul_u64(pos, destination_stride);
-            let dst_ok: bool = dst_prod.ok && dst_prod.value <= |al|::U32_MAX_U64;
+            let dst_ok: bool8 = dst_prod.ok && dst_prod.value <= |al|::U32_MAX_U64;
             match src_opt.ok && dst_ok {
                 false -> false,
                 true -> {
@@ -364,11 +364,11 @@ machine fill_array_chunks(
 public machine plan_aggregate_chunks(
     placements: @[LayoutPlacementSpec],
     byte_count: u64,
-    is_fixed_array: bool,
+    is_fixed_array: bool8,
     array_length: u64,
     element_size: u32,
     element_alignment: u32,
-    has_authored_stride: bool,
+    has_authored_stride: bool8,
     authored_stride: u64,
     sorted_offsets: @mutable [u32],
     chunks_out: @mutable [ImageChunk]
@@ -404,13 +404,13 @@ public machine plan_aggregate_chunks(
                                         false -> native_stride
                                     };
                                     let total_prod: |rp|::OptU64 = |rp|::checked_mul_u64(dst_stride, array_length);
-                                    let count_matches: bool = placements.length == 1u64 || placements.length == array_length;
-                                    let geom_ok: bool = count_matches && dst_stride >= (element_size as u64) && total_prod.ok && total_prod.value == byte_count
+                                    let count_matches: bool8 = placements.length == 1u64 || placements.length == array_length;
+                                    let geom_ok: bool8 = count_matches && dst_stride >= (element_size as u64) && total_prod.ok && total_prod.value == byte_count
                                         && array_length <= chunks_out.length;
                                     match geom_ok {
                                         false -> AggregateChunksResult { ok: false, count: 0u64 },
                                         true -> {
-                                            let filled: bool = fill_array_chunks(
+                                            let filled: bool8 = fill_array_chunks(
                                                 @sorted_offsets[..],
                                                 placements.length,
                                                 array_length,
@@ -453,7 +453,7 @@ public machine partition_operand_indices(
 // Mirrors `access_lifecycles.rs` MoveOut result validation (lines 108-137).
 public machine validate_move_out_result(
     spec: MoveOutResultSpec
-) -> bool
+) -> bool8
     reaches none {
     spec.case_count == 1u64 && spec.moved_field_count == 2u64 && spec.owner_field_type == spec.plan_storage_carrier && spec.value_field_type == spec.plan_schema
 }
@@ -461,7 +461,7 @@ public machine validate_move_out_result(
 // Mirrors `view.rs` borrowed placement result check (lines 43-49).
 public machine validate_view_result_layout(
     layout: |al|::ResultLayoutResult
-) -> bool
+) -> bool8
     reaches none {
     layout.ok && layout.returned_kind == |al|::RETURNED_BORROWED && layout.ready_owner.byte_size == 8u32
 }
@@ -490,7 +490,7 @@ public machine plan_initialization_decision(
                 }
             },
         true -> {
-            let compatible: bool = match owner_kind == |al|::OWNER_RUN {
+            let compatible: bool8 = match owner_kind == |al|::OWNER_RUN {
                 true -> assessment.compatible && available == image_length,
                 false -> assessment.compatible
             };
@@ -518,13 +518,13 @@ public machine decide_relocation_outcome(
     source_length: u64,
     destination_base: u64,
     destination_length: u64,
-    source_compatible: bool,
-    destination_compatible: bool
+    source_compatible: bool8,
+    destination_compatible: bool8
 ) -> |al|::PlacementDecision
     reaches none {
-    let src_fits: bool = source_length <= |rp|::U64_MAX - source_base;
-    let dst_fits: bool = destination_length <= |rp|::U64_MAX - destination_base;
-    let disjoint: bool = match src_fits && dst_fits {
+    let src_fits: bool8 = source_length <= |rp|::U64_MAX - source_base;
+    let dst_fits: bool8 = destination_length <= |rp|::U64_MAX - destination_base;
+    let disjoint: bool8 = match src_fits && dst_fits {
         false -> false,
         true -> {
             let src_end: u64 = source_base + source_length;
@@ -532,7 +532,7 @@ public machine decide_relocation_outcome(
             src_end <= destination_base || dst_end <= source_base || source_length == 0u64
         }
     };
-    let ready_bool: bool = source_compatible && destination_compatible && disjoint;
+    let ready_bool: bool8 = source_compatible && destination_compatible && disjoint;
     let ready: u64 = match ready_bool {
         true -> 1u64,
         false -> 0u64

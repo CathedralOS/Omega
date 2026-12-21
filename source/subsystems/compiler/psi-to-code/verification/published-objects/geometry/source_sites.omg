@@ -65,7 +65,7 @@ public machine lookup_unique_source_site(
     sorted_sites: @[SourceSiteKey],
     target: SourceSiteKey
 ) -> SiteLookupResult {
-    let is_sorted: bool = match sorted_sites.length <= 1u64 {
+    let is_sorted: bool8 = match sorted_sites.length <= 1u64 {
         true -> true,
         _ -> sites_non_decreasing(sorted_sites, 1u64)
     };
@@ -78,7 +78,7 @@ public machine lookup_unique_source_site(
                     match cmp_source_site_key(sorted_sites[start], target) == 0i8 {
                         true -> {
                             let next: u64 = start + 1;
-                            let duplicate: bool = match next < sorted_sites.length {
+                            let duplicate: bool8 = match next < sorted_sites.length {
                                 true -> cmp_source_site_key(sorted_sites[next], target) == 0i8,
                                 _ -> false
                             };
@@ -97,7 +97,7 @@ public machine lookup_unique_source_site(
     machine sites_non_decreasing(
         ss: @[SourceSiteKey],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires 1u64 <= idx && idx <= ss.length
         terminates by ss.length - idx {
         transition idx < ss.length {
@@ -114,7 +114,7 @@ public machine lookup_unique_source_site(
         ss: @[SourceSiteKey],
         key: SourceSiteKey,
         idx: u64,
-        seen: bool,
+        seen: bool8,
         first_idx: u64
     ) -> SiteLookupResult
         requires idx <= ss.length

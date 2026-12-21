@@ -15,13 +15,13 @@ public data DenseIdSetHeader [copy] {
 public data DenseIdSetInsertResult [copy] {
     status: u8;
     header: DenseIdSetHeader;
-    was_absent: bool;
+    was_absent: bool8;
 }
 
 public data DenseIdSetRemoveResult [copy] {
     status: u8;
     header: DenseIdSetHeader;
-    was_present: bool;
+    was_present: bool8;
 }
 
 public data DenseIdSetMutateResult [copy] {
@@ -56,7 +56,7 @@ machine trim_trailing_zero_words_loop(
 machine dense_id_set_words_valid(
     word_count: u64,
     words: @[u64]
-) -> bool {
+) -> bool8 {
     match word_count <= words.length {
         false -> false,
         true ->
@@ -98,7 +98,7 @@ public machine dense_id_set_contains(
     header: DenseIdSetHeader,
     words: @[u64],
     identity: u64
-) -> bool {
+) -> bool8 {
     match dense_id_set_words_valid(header.word_count, words) && header.word_count <= words.length && identity != 0u64 {
         false -> false,
         true -> {
@@ -167,7 +167,7 @@ public machine dense_id_set_insert(
                                 },
                                 false -> {
                                     let previous_word: u64 = words[word_index];
-                                    let was_absent: bool = (previous_word & bit_mask) == 0u64;
+                                    let was_absent: bool8 = (previous_word & bit_mask) == 0u64;
                                     words[word_index] = previous_word | bit_mask;
                                     DenseIdSetInsertResult {
                                         status: |map_table|::TABLE_STATUS_SUCCESS,
@@ -214,7 +214,7 @@ public machine dense_id_set_remove(
                         true -> {
                             let bit_mask: u64 = 1u64 << bit_position;
                             let previous_word: u64 = words[word_index];
-                            let was_present: bool = (previous_word & bit_mask) != 0u64;
+                            let was_present: bool8 = (previous_word & bit_mask) != 0u64;
                             words[word_index] = previous_word & (18446744073709551615u64 ^ bit_mask);
                             DenseIdSetRemoveResult {
                                 status: |map_table|::TABLE_STATUS_SUCCESS,
@@ -338,7 +338,7 @@ machine compare_word_slices_loop(
     right_words: @[u64],
     word_count: u64,
     word_index: u64
-) -> bool
+) -> bool8
     requires word_index <= word_count && word_count <= left_words.length && word_count <= right_words.length
     terminates by word_count - word_index {
     match word_index == word_count {
@@ -356,7 +356,7 @@ public machine dense_id_set_equals_canonical(
     left_words: @[u64],
     right_header: DenseIdSetHeader,
     right_words: @[u64]
-) -> bool {
+) -> bool8 {
     match left_header.word_count <= left_words.length && right_header.word_count <= right_words.length && dense_id_set_words_valid(
             left_header.word_count,
             left_words

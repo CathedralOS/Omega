@@ -37,20 +37,20 @@ public data ForwardingParameter [copy] {
 }
 
 public data OptForwardingParameter [copy] {
-    has: bool;
+    has: bool8;
     param: ForwardingParameter;
 }
 
 // Mirrors `forwarding.rs::Argument`.
 public data ForwardingArgument [copy] {
     range: |cr|::CallerRange;
-    has_parameter: bool;
+    has_parameter: bool8;
     parameter: ForwardingParameter;
 }
 
 // One candidate incoming call site or CFG edge input to `forwarding_record`.
 public data ForwardingInput [copy] {
-    valid: bool;
+    valid: bool8;
     site: |cr|::CallSite;
     arg: ForwardingArgument;
 }
@@ -59,7 +59,7 @@ public data ForwardingEntry [copy] {
     parameter: ForwardingParameter;
     original: |cr|::CallerRange;
     range: |cr|::CallerRange;
-    has_incoming: bool;
+    has_incoming: bool8;
     incoming: |cr|::CallerRange;
     pending: u64;
 }
@@ -82,7 +82,7 @@ public data ForwardingState [copy] {
 
 public data DfsFrame [copy] {
     node: u64;
-    finished: bool;
+    finished: bool8;
 }
 
 // Mirrors `block_inputs.rs` block/register/edge descriptions.
@@ -97,7 +97,7 @@ public data BlockRegisterInfo [copy] {
     def_slot: u64;
     scalar_type: u64;
     class_id: u64;
-    has_range: bool;
+    has_range: bool8;
     range: |cr|::CallerRange;
 }
 
@@ -111,23 +111,23 @@ public data BlockDescriptor [copy] {
 public data BlockIncomingEdge [copy] {
     pred_block_id: u64;
     target_block_id: u64;
-    has_psi_edge: bool;
+    has_psi_edge: bool8;
     psi_edge: u64;
     role: u8;
     source_target: u64;
-    has_structural_case: bool;
+    has_structural_case: bool8;
     bindings_start: u64;
     bindings_len: u64;
 }
 
 public data EdgeTransferBinding [copy] {
-    is_registers: bool;
+    is_registers: bool8;
     arg_vreg: u64;
     param_vreg: u64;
     semantic_arg: u64;
     semantic_param: u64;
     scalar_type: u64;
-    has_arg_range_at_pred: bool;
+    has_arg_range_at_pred: bool8;
     arg_range_at_pred: |cr|::CallerRange;
 }
 
@@ -188,7 +188,7 @@ public machine make_block_param(
 public machine param_eq(
     a: ForwardingParameter,
     b: ForwardingParameter
-) -> bool
+) -> bool8
     reaches none {
     a.machine_id == b.machine_id && a.def_kind == b.def_kind && a.def_block == b.def_block && a.def_slot == b.def_slot && a.value_id == b.value_id
         && a.scalar_type == b.scalar_type
@@ -198,7 +198,7 @@ public machine param_eq(
 public machine param_lt(
     a: ForwardingParameter,
     b: ForwardingParameter
-) -> bool
+) -> bool8
     reaches none {
     match a.machine_id != b.machine_id {
         true -> a.machine_id < b.machine_id,
@@ -386,7 +386,7 @@ public machine forwarding_record(
     machine site_lt(
         a: |cr|::CallSite,
         b: |cr|::CallSite
-    ) -> bool
+    ) -> bool8
         reaches none {
         match a.machine_id != b.machine_id {
             true -> a.machine_id < b.machine_id,
@@ -672,7 +672,7 @@ machine has_entry_key(
     entries_len: u64,
     key: ForwardingParameter,
     idx: u64
-) -> bool
+) -> bool8
     requires entries_len <= entries.length && idx <= entries_len
     terminates by entries_len - idx
     reaches none {
@@ -689,7 +689,7 @@ machine has_entry_key(
 machine has_duplicate_entry_keys(
     entries: @[ForwardingEntry],
     entries_len: u64
-) -> bool
+) -> bool8
     requires entries_len <= entries.length
     reaches none {
     outer(entries, entries_len, 0u64)
@@ -698,7 +698,7 @@ machine has_duplicate_entry_keys(
         es: @[ForwardingEntry],
         n: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires n <= es.length && i <= n
         terminates by n - i
         reaches none {
@@ -717,7 +717,7 @@ machine has_duplicate_entry_keys(
         n: u64,
         key: ForwardingParameter,
         j: u64
-    ) -> bool
+    ) -> bool8
         requires n <= es.length && j <= n
         terminates by n - j
         reaches none {
@@ -843,7 +843,7 @@ machine resolve_pending_cycles(
     entries_len: u64,
     edges: @[ForwardingEdge],
     edges_len: u64,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     order: @mutable [u64],
     dfs_stack: @mutable [DfsFrame],
     owner: @mutable [u64],
@@ -882,7 +882,7 @@ machine resolve_pending_cycles(
         ents: @[ForwardingEntry],
         n: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires n <= ents.length && idx <= n
         terminates by n - idx
         reaches none {
@@ -897,7 +897,7 @@ machine resolve_pending_cycles(
     }
 
     machine clear_bools(
-        buf: @mutable [bool],
+        buf: @mutable [bool8],
         n: u64,
         idx: u64
     )
@@ -935,7 +935,7 @@ machine resolve_pending_cycles(
         ents_len: u64,
         es: @[ForwardingEdge],
         es_len: u64,
-        vis: @mutable [bool],
+        vis: @mutable [bool8],
         ord: @mutable [u64],
         ord_len: @mutable u64,
         stk: @mutable [DfsFrame],
@@ -976,7 +976,7 @@ machine resolve_pending_cycles(
         ents_len: u64,
         es: @[ForwardingEdge],
         es_len: u64,
-        vis: @mutable [bool],
+        vis: @mutable [bool8],
         ord: @mutable [u64],
         ord_len: @mutable u64,
         stk: @mutable [DfsFrame],
@@ -1262,7 +1262,7 @@ machine resolve_pending_cycles(
         tp_child: @[u64],
         tp_len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires ents_len <= ents.length
             && ents_len <= own.length
             && grp_len <= grp.length
@@ -1303,7 +1303,7 @@ machine resolve_pending_cycles(
         tp_child: @[u64],
         tp_len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires ents_len <= ents.length && ents_len <= own.length && tp_len <= tp_parent.length && tp_len <= tp_child.length && idx <= tp_len
         terminates by tp_len - idx
         reaches none {
@@ -1358,7 +1358,7 @@ machine resolve_pending_cycles(
         grp_len: u64,
         bound: |cr|::CallerRange,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires ents_len <= ents.length && grp_len <= grp.length && idx <= grp_len
         terminates by grp_len - idx
         reaches none {
@@ -1422,7 +1422,7 @@ public machine forwarding_resolve(
     edges: @mutable [ForwardingEdge],
     state: @mutable ForwardingState,
     ready: @mutable [u64],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     order: @mutable [u64],
     dfs_stack: @mutable [DfsFrame],
     owner: @mutable [u64],
@@ -1439,7 +1439,7 @@ public machine forwarding_resolve(
             || n_ents > group.length || n_edges > in_parent.length || n_edges > in_child.length {
         true -> 0u64,
         false -> {
-            let ok: bool = match n_edges == 0u64 {
+            let ok: bool8 = match n_edges == 0u64 {
                 true -> true,
                 false ->
                     match has_duplicate_entry_keys(@entries[..], n_ents) {
@@ -1765,7 +1765,7 @@ public machine record_block_inputs(
             true -> invalid,
             false -> {
                 let pred_idx: u64 = find_block(bs, e.pred_block_id, 0u64);
-                let role_ok: bool = match e.role == SUCC_ROLE_SEMANTIC {
+                let role_ok: bool8 = match e.role == SUCC_ROLE_SEMANTIC {
                     true -> true,
                     false ->
                         match e.role == SUCC_ROLE_EDGE_TRANSFER_CONT && pred_idx < bs.length {
@@ -1787,7 +1787,7 @@ public machine record_block_inputs(
                                     true -> invalid,
                                     false -> {
                                         let inp: BlockRegisterInfo = vs[arg_idx];
-                                        let origin_ok: bool = inp.origin_kind == |cr|::VREG_ORIGIN_ENTRY_PARAM || inp.origin_kind == |cr|::VREG_ORIGIN_INST_RESULT
+                                        let origin_ok: bool8 = inp.origin_kind == |cr|::VREG_ORIGIN_ENTRY_PARAM || inp.origin_kind == |cr|::VREG_ORIGIN_INST_RESULT
                                             || inp.origin_kind == |cr|::VREG_ORIGIN_BLOCK_PARAM;
                                         match !origin_ok || inp.origin_source_value != b.semantic_arg || inp.scalar_type != formal.scalar_type
                                                 || inp.class_id != formal.class_id {
@@ -1836,14 +1836,14 @@ public machine record_block_inputs(
             true -> FWD_OK,
             false -> {
                 let formal: BlockRegisterInfo = vs[idx];
-                let eligible: bool = formal.has_range && formal.origin_kind == |cr|::VREG_ORIGIN_BLOCK_PARAM && formal.def_kind == DEF_SITE_BLOCK_PARAM
+                let eligible: bool8 = formal.has_range && formal.origin_kind == |cr|::VREG_ORIGIN_BLOCK_PARAM && formal.def_kind == DEF_SITE_BLOCK_PARAM
                     && formal.origin_block != ebid;
                 match !eligible {
                     true -> walk_vregs(mid, ebid, bs, vs, inc, bnds, ents, es, iscratch, jscratch, st, idx + 1u64),
                     false -> {
                         let bidx: u64 = find_block(bs, formal.origin_block, 0u64);
                         let p_opt: OptForwardingParameter = parameter_of_register(mid, formal);
-                        let block_ok: bool = bidx < bs.length && bs[bidx].origin_kind == BLOCK_ORIGIN_SOURCE && bs[bidx].origin_target == formal.def_block
+                        let block_ok: bool8 = bidx < bs.length && bs[bidx].origin_kind == BLOCK_ORIGIN_SOURCE && bs[bidx].origin_target == formal.def_block
                             && p_opt.has;
                         match !block_ok {
                             true -> walk_vregs(mid, ebid, bs, vs, inc, bnds, ents, es, iscratch, jscratch, st, idx + 1u64),

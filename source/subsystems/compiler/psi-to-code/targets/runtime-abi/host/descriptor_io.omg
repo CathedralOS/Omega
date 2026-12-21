@@ -18,13 +18,13 @@ public const DESC_ABI_LINUX_LIBC: u8 = 3u8;
 public const DESC_ABI_LINUX_KERNEL: u8 = 4u8;
 
 public data ForeignLocatorDigest [copy] {
-    ok: bool;
+    ok: bool8;
     target: u8;
     identity_digest: [u8; 32];
 }
 
 public data DescriptorMatch [copy] {
-    some: bool;
+    some: bool8;
     abi: u8;
     operation: u8;
 }
@@ -172,14 +172,14 @@ public machine digest_macho_dylib_symbol(
 machine digest32_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool {
+) -> bool8 {
     step(a, b, 0u64)
 
     machine step(
         a: [u8; 32],
         b: [u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -300,7 +300,7 @@ public machine descriptor_import_by_digest(
 public machine descriptor_mode_import(
     enc: @mutable |dde|::DomainDigestEncoder,
     locator: ForeignLocatorDigest
-) -> bool {
+) -> bool8 {
     transition locator.ok {
         true -> descriptor_mode_import_by_digest(enc, locator.target, locator.identity_digest),
         _ -> false
@@ -311,7 +311,7 @@ public machine descriptor_mode_import_by_digest(
     enc: @mutable |dde|::DomainDigestEncoder,
     target: u8,
     locator_digest: [u8; 32]
-) -> bool {
+) -> bool8 {
     transition !(target == |ra|::PROFILE_WINDOWS_X64 || target == |ra|::PROFILE_WINDOWS_ARM64) {
         true -> false,
         _ -> {
@@ -327,7 +327,7 @@ public machine descriptor_system_call(
     target: u8,
     number: i64
 ) -> DescriptorMatch {
-    let is_generic_linux: bool = target == |ra|::PROFILE_LINUX_ARM64 || target == |ra|::PROFILE_LINUX_RISCV64;
+    let is_generic_linux: bool8 = target == |ra|::PROFILE_LINUX_ARM64 || target == |ra|::PROFILE_LINUX_RISCV64;
     match (target == |ra|::PROFILE_LINUX_X64 && number == 0i64) || (is_generic_linux && number == 63i64) {
         true -> DescriptorMatch {
                 some: true,

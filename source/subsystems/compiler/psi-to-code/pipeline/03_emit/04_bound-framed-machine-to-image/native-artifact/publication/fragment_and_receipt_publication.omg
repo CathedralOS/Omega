@@ -43,38 +43,38 @@ public const PROFILE_UEFI_X64: u8 = 1u8;
 // ---------------------------------------------------------------------------
 
 public data CohortFragmentPublishInput [copy] {
-    has_program_entry: bool;
-    has_physical_entry: bool;
-    private_composition_ok: bool;
-    installed_root_provision_ok: bool;
-    has_runtime: bool;
-    borrowed_storage_layouts_ok: bool;
+    has_program_entry: bool8;
+    has_physical_entry: bool8;
+    private_composition_ok: bool8;
+    installed_root_provision_ok: bool8;
+    has_runtime: bool8;
+    borrowed_storage_layouts_ok: bool8;
 }
 
 public data FragmentObjectPublishInput [copy] {
-    private_composition_ok: bool;
-    has_hosted_entry_to_bind: bool;
-    hosted_entry_bind_ok: bool;
-    has_program_entry: bool;
+    private_composition_ok: bool8;
+    has_hosted_entry_to_bind: bool8;
+    hosted_entry_bind_ok: bool8;
+    has_program_entry: bool8;
     owner_profile: u8;
-    supports_hosted_receiver: bool;
-    realization_matches_object: bool;
-    has_physical_entry_machine: bool;
+    supports_hosted_receiver: bool8;
+    realization_matches_object: bool8;
+    has_physical_entry_machine: bool8;
     physical_entry_machine: u64;
     object_entry_machine: u64;
-    has_planned_physical_entry: bool;
-    physical_entry_bind_ok: bool;
-    has_hosted_receiver_binding: bool;
-    installed_root_provision_ok: bool;
+    has_planned_physical_entry: bool8;
+    physical_entry_bind_ok: bool8;
+    has_hosted_receiver_binding: bool8;
+    installed_root_provision_ok: bool8;
     receiver_spec: |prov_frag|::EmittedReceiverSpec;
-    has_runtime: bool;
+    has_runtime: bool8;
     runtime_entry: u64;
     checked_entry: u64;
     runtime_sig: u64;
     checked_sig: u64;
     runtime_slot: u64;
     checked_slot: u64;
-    borrowed_storage_layouts_ok: bool;
+    borrowed_storage_layouts_ok: bool8;
 }
 
 // ---------------------------------------------------------------------------
@@ -94,7 +94,7 @@ public data ExecutablePublicationReceipt [copy] {
     native_artifact_identity: [u8; 32];
     publication_inputs_digest: [u8; 32];
     callback_placement_identity_report_fingerprint: u64;
-    has_boundary_contract_report_fingerprint: bool;
+    has_boundary_contract_report_fingerprint: bool8;
     boundary_contract_report_fingerprint: u64;
     inventory_digest: [u8; 32];
     inventory_report_fingerprint: u64;
@@ -166,7 +166,7 @@ machine ram_recipes_equal_loop(
     a: @[|prov_frag|::PrivateRamRecipeRow],
     b: @[|prov_frag|::PrivateRamRecipeRow],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length == b.length && idx <= a.length
     terminates by a.length - idx {
     transition idx < a.length {
@@ -182,7 +182,7 @@ machine ram_recipes_equal_loop(
 machine ram_recipes_equal(
     a: @[|prov_frag|::PrivateRamRecipeRow],
     b: @[|prov_frag|::PrivateRamRecipeRow]
-) -> bool {
+) -> bool8 {
     match a.length != b.length {
         true -> false,
         false -> ram_recipes_equal_loop(a, b, 0u64)
@@ -192,7 +192,7 @@ machine ram_recipes_equal(
 machine has_path_sep_or_nul_loop(
     name: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= name.length
     terminates by name.length - idx {
     transition idx < name.length {
@@ -211,7 +211,7 @@ machine has_path_sep_or_nul_loop(
 // Rejects empty names, path separators (`/` or `\`), NUL, `.`, and `..`.
 public machine is_local_single_component_filename(
     name: @[u8]
-) -> bool {
+) -> bool8 {
     match name.length == 0u64 {
         true -> false,
         false ->
@@ -320,7 +320,7 @@ public machine publish_fragment_object(
                                             let rt_st: u8 = match !input.has_program_entry {
                                                 true -> PUB_OK,
                                                 false -> {
-                                                    let ram_eq: bool = ram_recipes_equal(runtime_ram_recipes, entry_ram_recipes);
+                                                    let ram_eq: bool8 = ram_recipes_equal(runtime_ram_recipes, entry_ram_recipes);
                                                     let m_st: u8 = |prov_frag|::validate_runtime_matches_entry(
                                                         input.has_runtime,
                                                         input.runtime_entry,
@@ -518,7 +518,7 @@ public machine executable_receipt_has_consistent_installation_identity(
     enc: @mutable |de|::DomainDigestEncoder,
     receipt: @ExecutablePublicationReceipt,
     output_path_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     let expected_pub: [u8; 32] = |pi|::native_publication_evidence_digest(
         enc,
         receipt.native_artifact_identity,
@@ -573,8 +573,8 @@ public machine prepare_and_issue_dynamic_elf_receipt(
 
 public machine prepare_and_issue_wasm_receipt(
     enc: @mutable |de|::DomainDigestEncoder,
-    is_wasm_profile: bool,
-    is_wasi_p2_component: bool,
+    is_wasm_profile: bool8,
+    is_wasi_p2_component: bool8,
     wasm_artifact_identity: [u8; 32],
     file_name: @[u8],
     output_path_bytes: @[u8],

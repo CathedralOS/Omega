@@ -111,7 +111,7 @@ public machine ha_score_view_consecutive_mask(
 public machine ha_point_lt(
     a: |dm|::LiveRangePoint,
     b: |dm|::LiveRangePoint
-) -> bool {
+) -> bool8 {
     |dm|::point_lt(a, b)
 }
 
@@ -125,21 +125,21 @@ public machine ha_point_min(
 public machine ha_views_interfere(
     left_view: |es|::ViewSpec,
     right_view: |es|::ViewSpec
-) -> bool {
+) -> bool8 {
     |es|::views_interfere(left_view, right_view)
 }
 
 public machine ha_early_overlaps(
     def_view: |es|::ViewSpec,
     use_view: |es|::ViewSpec
-) -> bool {
+) -> bool8 {
     |es|::early_overlaps(def_view, use_view)
 }
 
 public machine ha_validate_physical_requirement(
     facts: |pt|::PhysicalReqFacts,
     referenced_words: @[u64],
-    has_referenced_table: bool
+    has_referenced_table: bool8
 ) -> u8 {
     |pt|::validate_physical_requirement(facts, referenced_words, has_referenced_table)
 }
@@ -150,7 +150,7 @@ public machine ha_narrow_two_address_mask_into(
     domain: u64,
     search_mask: u64,
     viable_masks: @[u64],
-    active: @[bool],
+    active: @[bool8],
     homes: @[u16],
     assigned_partner_mask: @[u64],
     prepared_scratch: @mutable [|pt|::PreparedHint]
@@ -177,7 +177,7 @@ public machine ha_affinity_views_match(
     views: @[|pl|::PhysicalViewUnit],
     left_view: u16,
     right_view: u16
-) -> bool {
+) -> bool8 {
     |pl|::affinity_views_match(views, left_view, right_view)
 }
 
@@ -189,7 +189,7 @@ public machine ha_assign_homes_packed_csr_with_entry_views_into(
     entry_masks: @[u64],
     callee_saved_mask: u64,
     tree_base: u64,
-    active_scratch: @mutable [bool],
+    active_scratch: @mutable [bool8],
     viable_masks_scratch: @mutable [u64],
     degrees_scratch: @mutable [u16],
     init_keys_scratch: @mutable [u64],
@@ -220,7 +220,7 @@ public machine ha_assign_homes_packed_csr_into(
     views: @[|pl|::PhysicalViewUnit],
     callee_saved_mask: u64,
     tree_base: u64,
-    active_scratch: @mutable [bool],
+    active_scratch: @mutable [bool8],
     viable_masks_scratch: @mutable [u64],
     degrees_scratch: @mutable [u16],
     init_keys_scratch: @mutable [u64],
@@ -338,7 +338,7 @@ public machine ha_pick_preferred_view(
 public machine ha_place_scalar_homes(
     problem: @|es|::SolverProblem,
     homes: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |prod|::place_scalar_homes(problem, homes)
 }
 
@@ -367,7 +367,7 @@ public machine ha_same_home_has_multiple_members(
     root_by_id: @[u32],
     member_offsets: @[u32],
     vreg: u32
-) -> bool
+) -> bool8
     requires member_offsets.length > reg_count {
     |sh|::same_home_has_multiple_members(reg_count, root_by_id, member_offsets, vreg)
 }
@@ -394,7 +394,7 @@ public machine ha_project_equality_components_csr_u32(
     early_in: @[|es|::SolverEdgeU32],
     copies_in: @[|es|::SolverEdgeU32],
     homes_in: @[|es|::ProjectHomeEntry],
-    has_homes: bool,
+    has_homes: bool8,
     link_offsets: @mutable [u32],
     link_cursor: @mutable [u32],
     link_neighbors: @mutable [u32],
@@ -444,7 +444,7 @@ public machine ha_exchange_improve_into(
     change_old_view: @mutable [u16],
     view_counts: @mutable [u16],
     membership_epoch: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |rc|::exchange_improve_into(
         domain_count,
         domains,
@@ -479,7 +479,7 @@ public machine ha_recolor_coalesce_into(
     change_old_view: @mutable [u16],
     view_counts: @mutable [u16],
     membership_epoch: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |rc|::recolor_coalesce_into(
         domain_count,
         domains,
@@ -514,7 +514,7 @@ public machine ha_exchange_refine_groups_into(
     change_old_view: @mutable [u16],
     group_members: @mutable [u64],
     membership_epoch: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |rc|::exchange_refine_groups_into(
         domain_count,
         domains,
@@ -550,9 +550,9 @@ public machine ha_propagate_singleton_masks_csr(
     prop_offsets: @[u32],
     prop_edges: @[|es|::PropEdge],
     domain_masks: @mutable [u64],
-    processed: @mutable [bool],
+    processed: @mutable [bool8],
     queue: @mutable [u32]
-) -> bool {
+) -> bool8 {
     |es|::propagate_singleton_masks_csr(domain_count, view_count, views, prop_offsets, prop_edges, domain_masks, processed, queue)
 }
 
@@ -597,8 +597,8 @@ public machine ha_propagate_singleton_domains_csr_worklist(
     conflict_masks_flat: @[u64],
     domain_masks: @mutable [u64],
     queue: @mutable [u64],
-    processed: @mutable [bool]
-) -> bool
+    processed: @mutable [bool8]
+) -> bool8
     requires offsets.length > domain_count
     requires row_ends.length >= domain_count
     requires domain_masks.length >= domain_count

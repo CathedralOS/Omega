@@ -34,14 +34,14 @@ public const CMP_IMM: u64 = 1u64;
 public const SIGN_BIT: u64 = 9223372036854775808u64;
 
 public data SignednessResult [copy] {
-    ok: bool;
-    signed: bool;
+    ok: bool8;
+    signed: bool8;
 }
 
 public machine comparison_signedness(
     scalar_tag: u64,
-    is_signed: bool,
-    has_internal_shape: bool,
+    is_signed: bool8,
+    has_internal_shape: bool8,
     predicate: u64
 ) -> SignednessResult {
     match scalar_tag == SCALAR_BOOL && predicate == PRED_EQUAL {
@@ -56,7 +56,7 @@ public machine comparison_signedness(
 
 public machine materialize_comparison(
     predicate: u64,
-    signed: bool
+    signed: bool8
 ) -> u64 {
     match predicate == PRED_EQUAL {
         true -> MAT_EQ,
@@ -84,14 +84,14 @@ public data ImmediateComparePlan [copy] {
 
 public machine plan_immediate_compare(
     predicate: u64,
-    is_integer: bool,
-    signed: bool,
-    operand_is_left: bool,
+    is_integer: bool8,
+    signed: bool8,
+    operand_is_left: bool8,
     immediate: u64,
-    prefer_less_than_flags: bool,
-    has_compare_imm: bool
+    prefer_less_than_flags: bool8,
+    has_compare_imm: bool8
 ) -> ImmediateComparePlan {
-    let rewrite_le_to_lt: bool = prefer_less_than_flags && predicate == PRED_LESS_OR_EQUAL && operand_is_left && is_integer && immediate < 4095u64
+    let rewrite_le_to_lt: bool8 = prefer_less_than_flags && predicate == PRED_LESS_OR_EQUAL && operand_is_left && is_integer && immediate < 4095u64
         && has_compare_imm;
     let eff_pred: u64 = match rewrite_le_to_lt {
         true -> PRED_LESS_THAN,
@@ -116,8 +116,8 @@ machine eval_cmp_64(
     a: u64,
     b: u64,
     predicate: u64,
-    signed: bool
-) -> bool {
+    signed: bool8
+) -> bool8 {
     match predicate == PRED_EQUAL {
         true -> a == b,
         false ->
@@ -142,11 +142,11 @@ machine eval_cmp_64(
 // Exact 1:1 port of `mixed_integer` branchless signed-vs-unsigned 64-bit comparison.
 public machine eval_mixed_integer_compare(
     left: u64,
-    left_signed: bool,
+    left_signed: bool8,
     right: u64,
-    right_signed: bool,
+    right_signed: bool8,
     predicate: u64
-) -> bool {
+) -> bool8 {
     match predicate > PRED_LESS_OR_EQUAL {
         true -> false,
         false ->
@@ -157,7 +157,7 @@ public machine eval_mixed_integer_compare(
                         true -> left,
                         false -> right
                     };
-                    let signed_left_order: bool = left_signed && predicate != PRED_EQUAL;
+                    let signed_left_order: bool8 = left_signed && predicate != PRED_EQUAL;
                     let sign_cond: u64 = match signed_left_order {
                         true ->
                             match eval_cmp_64(0u64, signed_val, PRED_LESS_OR_EQUAL, true) {

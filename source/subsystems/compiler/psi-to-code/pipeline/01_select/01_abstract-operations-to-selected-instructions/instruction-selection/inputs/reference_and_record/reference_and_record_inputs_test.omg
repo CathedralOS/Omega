@@ -16,7 +16,7 @@ public machine run_reference_and_record_inputs_test<const Test: ReferenceAndReco
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -106,7 +106,7 @@ public machine test_reference_input_establishment_and_borrowed_arguments()
         true,
         |rri|::BorrowAccessKind::SharedBorrow
     );
-    let desc_is_shared: bool = match desc_param.access {
+    let desc_is_shared: bool8 = match desc_param.access {
         |rri|::BorrowAccessKind::SharedBorrow -> true,
         _ -> false
     };
@@ -120,7 +120,7 @@ public machine test_reference_input_establishment_and_borrowed_arguments()
         false,
         |rri|::BorrowAccessKind::SharedBorrow
     );
-    let res_is_owned: bool = match owned_res.access {
+    let res_is_owned: bool8 = match owned_res.access {
         |rri|::BorrowAccessKind::Owned -> true,
         _ -> false
     };

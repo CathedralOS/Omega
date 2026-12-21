@@ -16,25 +16,25 @@ public const MATERIALIZE_GPR_TO_FLOAT: u8 = 6u8;
 
 public data FloatIncomingEdge [copy] {
     successor_block: u32;
-    is_semantic_or_edge_transfer: bool;
-    has_structural_case: bool;
+    is_semantic_or_edge_transfer: bool8;
+    has_structural_case: bool8;
     binding_count: u32;
     register_transport_mask: u64;
 }
 
 public data FloatBlockDescriptor [copy] {
-    is_entry_block: bool;
-    is_source_origin: bool;
-    has_existing_param_at_or_above_base: bool;
+    is_entry_block: bool8;
+    is_source_origin: bool8;
+    has_existing_param_at_or_above_base: bool8;
 }
 
 public data FloatBlockParamCandidate [copy] {
     block_index: u32;
     original_param_index: u32;
     param_gpr: u32;
-    is_double: bool;
-    is_float_used: bool;
-    is_ieee_float: bool;
+    is_double: bool8;
+    is_float_used: bool8;
+    is_ieee_float: bool8;
 }
 
 public data PlannedFloatBlockParam [copy] {
@@ -42,37 +42,37 @@ public data PlannedFloatBlockParam [copy] {
     original_param_index: u32;
     shadow_param_index: u32;
     param_gpr: u32;
-    is_double: bool;
+    is_double: bool8;
 }
 
 public data EnsureXmmQuery [copy] {
-    has_existing_xmm: bool;
-    is_double: bool;
-    scalar_class_is_vec128: bool;
-    has_pending_vec_lane: bool;
+    has_existing_xmm: bool8;
+    is_double: bool8;
+    scalar_class_is_vec128: bool8;
+    has_pending_vec_lane: bool8;
     pending_vec_lane: u8;
-    has_shuffle_u32x4: bool;
-    bits_use_float64: bool;
-    has_gpr_to_float64: bool;
-    has_matching_offset_load: bool;
+    has_shuffle_u32x4: bool8;
+    bits_use_float64: bool8;
+    has_gpr_to_float64: bool8;
+    has_matching_offset_load: bool8;
 }
 
 public data FloatEdgeArgCopyQuery [copy] {
-    already_seen_on_edge: bool;
-    defined_in_block: bool;
-    matches_target_param_xmm: bool;
-    has_supported_type_and_origin: bool;
+    already_seen_on_edge: bool8;
+    defined_in_block: bool8;
+    matches_target_param_xmm: bool8;
+    has_supported_type_and_origin: bool8;
 }
 
 public data PromotedGprParamRecord [copy] {
-    active: bool;
+    active: bool8;
     param_gpr: u32;
     block_index: u32;
     original_param_index: u32;
 }
 
 public data EdgeTransportBinding [copy] {
-    active: bool;
+    active: bool8;
     target_block: u32;
     original_param_index: u32;
     argument_register: u32;
@@ -106,7 +106,7 @@ machine bit_u64_param(
 }
 
 data FloatBlockEdgeSummary [copy] {
-    valid: bool;
+    valid: bool8;
     base_binding_length: u32;
     all_reg_transport_mask: u64;
 }
@@ -115,7 +115,7 @@ machine inspect_block_incoming_edges(
     edges: @[FloatIncomingEdge],
     target_block: u32,
     edge_index: u64,
-    has_any_edge: bool,
+    has_any_edge: bool8,
     base_binding_length: u32,
     all_reg_transport_mask: u64
 ) -> FloatBlockEdgeSummary
@@ -132,8 +132,8 @@ machine inspect_block_incoming_edges(
             match edge.successor_block != target_block {
                 true -> inspect_block_incoming_edges(edges, target_block, edge_index + 1u64, has_any_edge, base_binding_length, all_reg_transport_mask),
                 false -> {
-                    let edge_ok: bool = edge.is_semantic_or_edge_transfer && !edge.has_structural_case;
-                    let length_ok: bool = !has_any_edge || base_binding_length == edge.binding_count;
+                    let edge_ok: bool8 = edge.is_semantic_or_edge_transfer && !edge.has_structural_case;
+                    let length_ok: bool8 = !has_any_edge || base_binding_length == edge.binding_count;
                     match edge_ok && length_ok {
                         true -> {
                             let next_mask: u64 = match has_any_edge {
@@ -173,9 +173,9 @@ machine find_next_candidate_for_block(
         true -> {
             let candidate: FloatBlockParamCandidate = candidates[candidate_index];
             let param_bit: u64 = bit_u64_param(candidate.original_param_index);
-            let eligible: bool = candidate.block_index == target_block && candidate.original_param_index < base_binding_length && (candidate.original_param_index as u64) >= min_exclusive_param_index
+            let eligible: bool8 = candidate.block_index == target_block && candidate.original_param_index < base_binding_length && (candidate.original_param_index as u64) >= min_exclusive_param_index
                 && candidate.is_float_used && candidate.is_ieee_float && candidate.original_param_index < 64u32 && (all_reg_transport_mask & param_bit) != 0u64;
-            let better: bool = eligible && (best_index == candidates.length || candidate.original_param_index < best_param_index);
+            let better: bool8 = eligible && (best_index == candidates.length || candidate.original_param_index < best_param_index);
             let next_best_index: u64 = match better {
                 true -> candidate_index,
                 false -> best_index
@@ -280,7 +280,7 @@ machine plan_scalar_float_block_params_step(
         false -> out_cursor,
         true -> {
             let block_info: FloatBlockDescriptor = blocks[block_index];
-            let block_fits_u32: bool = block_index <= 4294967295u64;
+            let block_fits_u32: bool8 = block_index <= 4294967295u64;
             let block_u32: u32 = match block_fits_u32 {
                 true -> block_index as u32,
                 false -> 4294967295u32
@@ -312,8 +312,8 @@ machine plan_scalar_float_block_params_step(
 
 // 1:1 port of Pass A in `promote_scalar_floats`.
 public machine plan_scalar_float_block_params(
-    has_scalar_copy: bool,
-    any_float_used: bool,
+    has_scalar_copy: bool8,
+    any_float_used: bool8,
     blocks: @[FloatBlockDescriptor],
     edges: @[FloatIncomingEdge],
     candidates: @[FloatBlockParamCandidate],
@@ -363,7 +363,7 @@ public machine plan_scalar_float_materialization(
 // 1:1 port of outgoing edge-argument copy condition in Pass B.
 public machine needs_float_edge_argument_copy(
     query: FloatEdgeArgCopyQuery
-) -> bool {
+) -> bool8 {
     query.already_seen_on_edge || (!query.defined_in_block && !query.matches_target_param_xmm) || !query.has_supported_type_and_origin
 }
 
@@ -371,7 +371,7 @@ machine is_active_promoted_param(
     promoted: @[PromotedGprParamRecord],
     register_id: u32,
     param_index: u64
-) -> bool
+) -> bool8
     requires param_index <= promoted.length
     terminates by promoted.length - param_index {
     transition (param_index < promoted.length) {
@@ -390,7 +390,7 @@ machine register_used_by_slice(
     used_registers: @[u32],
     target_register: u32,
     use_index: u64
-) -> bool
+) -> bool8
     requires use_index <= used_registers.length
     terminates by used_registers.length - use_index {
     transition (use_index < used_registers.length) {
@@ -409,14 +409,14 @@ machine register_used_by_non_self_edge(
     edge_bindings: @[EdgeTransportBinding],
     target_register: u32,
     binding_index: u64
-) -> bool
+) -> bool8
     requires binding_index <= edge_bindings.length
     terminates by edge_bindings.length - binding_index {
     transition (binding_index < edge_bindings.length) {
         false -> false,
         true -> {
             let binding: EdgeTransportBinding = edge_bindings[binding_index];
-            let counts_as_use: bool = binding.active && binding.argument_register == target_register && (!is_active_promoted_param(
+            let counts_as_use: bool8 = binding.active && binding.argument_register == target_register && (!is_active_promoted_param(
                 promoted,
                 binding.parameter_register,
                 0u64
@@ -442,7 +442,7 @@ machine mark_dead_edges_for_param(
         false -> marked_count,
         true -> {
             let binding: EdgeTransportBinding = edge_bindings[binding_index];
-            let should_mark: bool = binding.active && binding.target_block == target_block && binding.original_param_index == original_param_index;
+            let should_mark: bool8 = binding.active && binding.target_block == target_block && binding.original_param_index == original_param_index;
             let next_marked: u32 = match should_mark {
                 true -> {
                     edge_bindings[binding_index] = EdgeTransportBinding {
@@ -470,7 +470,7 @@ machine collect_dead_flags_round(
     promoted: @[PromotedGprParamRecord],
     body_used_registers: @[u32],
     edge_bindings: @[EdgeTransportBinding],
-    dead_flags: @mutable [bool],
+    dead_flags: @mutable [bool8],
     param_index: u64
 )
     requires param_index <= promoted.length
@@ -479,7 +479,7 @@ machine collect_dead_flags_round(
         false -> {},
         true -> {
             let record: PromotedGprParamRecord = promoted[param_index];
-            let is_dead: bool = record.active && !register_used_by_slice(body_used_registers, record.param_gpr, 0u64) && !register_used_by_non_self_edge(
+            let is_dead: bool8 = record.active && !register_used_by_slice(body_used_registers, record.param_gpr, 0u64) && !register_used_by_non_self_edge(
                 promoted,
                 edge_bindings,
                 record.param_gpr,
@@ -499,7 +499,7 @@ machine collect_dead_flags_round(
 machine apply_dead_flags_round(
     promoted: @mutable [PromotedGprParamRecord],
     edge_bindings: @mutable [EdgeTransportBinding],
-    dead_flags: @[bool],
+    dead_flags: @[bool8],
     param_index: u64,
     pruned_acc: u32,
     edges_acc: u32
@@ -509,7 +509,7 @@ machine apply_dead_flags_round(
     transition (param_index < promoted.length) {
         false -> PruneRoundResult { newly_pruned: pruned_acc, newly_marked_edges: edges_acc },
         true -> {
-            let is_dead: bool = match param_index < dead_flags.length {
+            let is_dead: bool8 = match param_index < dead_flags.length {
                 true -> dead_flags[param_index],
                 false -> false
             };
@@ -542,7 +542,7 @@ machine prune_dead_promoted_gpr_params_loop(
     promoted: @mutable [PromotedGprParamRecord],
     body_used_registers: @[u32],
     edge_bindings: @mutable [EdgeTransportBinding],
-    dead_flags: @mutable [bool],
+    dead_flags: @mutable [bool8],
     remaining_rounds: u64,
     total_pruned: u32,
     total_marked_edges: u32,
@@ -585,7 +585,7 @@ public machine prune_dead_promoted_gpr_params(
     promoted: @mutable [PromotedGprParamRecord],
     body_used_registers: @[u32],
     edge_bindings: @mutable [EdgeTransportBinding],
-    dead_flags: @mutable [bool]
+    dead_flags: @mutable [bool8]
 ) -> DeadParamPruneSummary {
     let max_rounds: u64 = promoted.length;
     prune_dead_promoted_gpr_params_loop(promoted, body_used_registers, edge_bindings, dead_flags, max_rounds, 0u32, 0u32, 0u32)
@@ -676,13 +676,13 @@ public machine lookup_float_param_csr_span(
 // exit-state tracking in `scalar_float_promotion.rs`.
 public machine can_skip_float_edge_attachment(
     total_promoted_param_count: u64
-) -> bool {
+) -> bool8 {
     total_promoted_param_count == 0u64
 }
 
 public machine can_skip_multi_block_exit_state(
     block_count: u64
-) -> bool {
+) -> bool8 {
     block_count <= 1u64
 }
 
@@ -691,7 +691,7 @@ public machine can_skip_multi_block_exit_state(
 // instruction insertion/removal would invalidate settlement instruction indices.
 public machine can_promote_scalar_floats_in_function(
     boundary_settlement_count: u64,
-    has_scalar_float_keys: bool
-) -> bool {
+    has_scalar_float_keys: bool8
+) -> bool8 {
     boundary_settlement_count == 0u64 && has_scalar_float_keys
 }

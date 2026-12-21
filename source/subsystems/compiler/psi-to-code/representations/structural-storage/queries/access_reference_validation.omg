@@ -34,20 +34,20 @@ public data AccessLifecyclePlanDesc [copy] {
     base_field: u64;
     length_field: u64;
     granted_domain: u64;
-    has_vacant: bool;
-    has_resident: bool;
+    has_vacant: bool8;
+    has_resident: bool8;
     placement_commitment: [u8; 32];
 }
 
 public data BoundaryViewDecl [copy] {
     id: u64;
     placement_operation: u8;
-    has_structural_result: bool;
+    has_structural_result: bool8;
     result_structural_type: u64;
 }
 
 public data BorrowedViewFormationResult [copy] {
-    found: bool;
+    found: bool8;
     field_identity: u32;
     backing: |ar|::AccessReferenceBacking;
 }
@@ -55,7 +55,7 @@ public data BorrowedViewFormationResult [copy] {
 machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     digest32_eq_loop(a, b, 0u64)
 }
 
@@ -63,7 +63,7 @@ machine digest32_eq_loop(
     a: @[u8; 32],
     b: @[u8; 32],
     i: u64
-) -> bool
+) -> bool8
     requires i <= 32u64
     terminates by 32u64 - i {
     match i < 32u64 {
@@ -80,7 +80,7 @@ machine find_field_by_id(
     fields: @[|sch|::StructuralFieldDesc],
     target_id: u64,
     i: u64,
-    seen: bool,
+    seen: bool8,
     found_idx: u64
 ) -> |sch|::OptIndex
     requires i <= fields.length
@@ -105,7 +105,7 @@ public machine validate_resident_owner_fields(
     fields: @[|sch|::StructuralFieldDesc],
     base_field_id: u64,
     length_field_id: u64
-) -> bool {
+) -> bool8 {
     match (owner.shape_kind == |sch|::SHAPE_RECORD || owner.shape_kind == |sch|::SHAPE_MIXED) && base_field_id != length_field_id {
         false -> false,
         _ -> {
@@ -180,7 +180,7 @@ machine find_lifecycle_by_boundary(
     plans: @[AccessLifecyclePlanDesc],
     boundary_id: u64,
     i: u64,
-    seen: bool,
+    seen: bool8,
     found_idx: u64
 ) -> |sch|::OptIndex
     requires i <= plans.length
@@ -203,7 +203,7 @@ machine find_view_plan_by_carrier(
     views: @[AccessViewPlanDesc],
     carrier: u64,
     i: u64,
-    seen: bool,
+    seen: bool8,
     found_idx: u64
 ) -> |sch|::OptIndex
     requires i <= views.length
@@ -227,7 +227,7 @@ machine find_view_slot_in_record(
     slice: @[|sch|::StructuralFieldDesc],
     views: @[AccessViewPlanDesc],
     i: u64,
-    seen: bool,
+    seen: bool8,
     found_idx: u64
 ) -> |sch|::OptIndex
     requires i <= slice.length

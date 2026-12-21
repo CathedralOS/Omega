@@ -51,11 +51,11 @@ public data SectionScanResult [copy] {
 public data ControlFrame [copy] {
     height: u64;
     kind: u8;
-    has_start_val: bool;
+    has_start_val: bool8;
     start_val: u8;
-    has_end_val: bool;
+    has_end_val: bool8;
     end_val: u8;
-    is_unreachable: bool;
+    is_unreachable: bool8;
 }
 
 public data StackCheckerState [copy] {
@@ -140,7 +140,7 @@ public machine validate_wasm_memarg(
     align_pow2: u32,
     natural_max_align_pow2: u32,
     offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> u8 {
     match align_pow2 > natural_max_align_pow2 {
         true -> VALIDATE_ERR_MEMARG_ALIGN,
@@ -353,7 +353,7 @@ public machine scan_wasm_sections(
 
 public machine stack_checker_init(
     ctrl_stack: @mutable [ControlFrame],
-    has_result: bool,
+    has_result: bool8,
     result_val_type: u8
 ) -> StackCheckerState {
     match ctrl_stack.length == 0u64 {
@@ -541,9 +541,9 @@ public machine stack_push_frame(
     ctrl_stack: @mutable [ControlFrame],
     state: StackCheckerState,
     kind: u8,
-    has_start_val: bool,
+    has_start_val: bool8,
     start_val: u8,
-    has_end_val: bool,
+    has_end_val: bool8,
     end_val: u8
 ) -> StackCheckerState {
     match state.status != VALIDATE_OK {
@@ -696,7 +696,7 @@ public machine stack_step_end(
     match pop_res.status != VALIDATE_OK {
         true -> pop_res.next_state,
         _ -> {
-            let types_equal: bool = (pop_res.frame.has_start_val == pop_res.frame.has_end_val) && (!pop_res.frame.has_start_val || (pop_res.frame.start_val == pop_res.frame.end_val));
+            let types_equal: bool8 = (pop_res.frame.has_start_val == pop_res.frame.has_end_val) && (!pop_res.frame.has_start_val || (pop_res.frame.start_val == pop_res.frame.end_val));
             match (pop_res.frame.kind == CTRL_KIND_IF) && !types_equal {
                 true ->
                     StackCheckerState {
@@ -745,7 +745,7 @@ public machine stack_step_branch_table(
     machine compatible(
         targets: @[ControlFrame],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index > 0 && index <= targets.length
         terminates by targets.length - index {
         transition {
@@ -778,7 +778,7 @@ public machine stack_step_branch(
     ctrl_stack: @mutable [ControlFrame],
     state: StackCheckerState,
     depth: u32,
-    is_conditional: bool
+    is_conditional: bool8
 ) -> StackCheckerState {
     let after_cond: StackCheckerState = match is_conditional {
         true -> stack_pop_expect(@val_stack[..], @ctrl_stack[..], state, |am|::VALTYPE_I32),
@@ -797,7 +797,7 @@ public machine stack_step_branch(
                 _ -> {
                     let target_index: u64 = (after_cond.ctrl_depth - 1u64) - depth_u64;
                     let target_frame: ControlFrame = ctrl_stack[target_index];
-                    let has_label_val: bool = match target_frame.kind == CTRL_KIND_LOOP {
+                    let has_label_val: bool8 = match target_frame.kind == CTRL_KIND_LOOP {
                         true -> target_frame.has_start_val,
                         _ -> target_frame.has_end_val
                     };

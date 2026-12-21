@@ -32,27 +32,27 @@ public data AlternativeSpec [copy] {
 }
 
 public data BaselineKeyResult [copy] {
-    found: bool;
+    found: bool8;
     key: AlternativeKey;
 }
 
 public data OperandBindingSpec [copy] {
     operand_position: u16;
     virtual_register: u32;
-    is_def: bool;
-    has_fixed_view: bool;
-    has_tied_to: bool;
-    is_vector_class: bool;
+    is_def: bool8;
+    has_fixed_view: bool8;
+    has_tied_to: bool8;
+    is_vector_class: bool8;
 }
 
 public data BaselineViewsResult [copy] {
-    valid: bool;
+    valid: bool8;
     view_count: u64;
     views: [u16; 4];
 }
 
 public data SequenceBytesResult [copy] {
-    valid: bool;
+    valid: bool8;
     total_bytes: u64;
 }
 
@@ -208,7 +208,7 @@ machine resolve_baseline_key_loop(
     unit_masks: @[u64],
     operand_views: @[u16],
     alternative_index: u64,
-    has_chosen: bool,
+    has_chosen: bool8,
     chosen_key: AlternativeKey
 ) -> BaselineKeyResult
     requires alternative_index <= alternatives.length
@@ -254,7 +254,7 @@ machine check_inputs_loop(
     result_vreg: u32,
     input_count: u64,
     input_index: u64
-) -> bool
+) -> bool8
     requires input_count <= operands.length && input_index <= input_count
     terminates by input_count - input_index {
     transition input_index < input_count {
@@ -294,7 +294,7 @@ machine bind_operands_loop(
     vector_views: @[u16],
     out_views: @mutable [u16],
     operand_index: u64
-) -> bool
+) -> bool8
     requires operands.length <= 4u64 && out_views.length == 4u64 && scalar_views.length >= 4u64 && vector_views.length >= 4u64
     requires operand_index <= operands.length
     terminates by operands.length - operand_index {
@@ -330,7 +330,7 @@ public machine bind_baseline_operand_views(
         view_count: 0u64,
         views: [0u16, 0u16, 0u16, 0u16]
     };
-    let arch_ok: bool = arch == BYTE_COST_ARCH_X86_64 || arch == BYTE_COST_ARCH_AARCH64;
+    let arch_ok: bool8 = arch == BYTE_COST_ARCH_X86_64 || arch == BYTE_COST_ARCH_AARCH64;
     match !arch_ok || operands.length == 0u64 || operands.length > 4u64 || scalar_views.length < 4u64 || vector_views.length < 4u64 {
         true -> invalid,
         _ -> {
@@ -415,7 +415,7 @@ public machine arm64_mov_imm64_bytes(
 
 machine sum_sequence_bytes_loop(
     row_bytes: @[u32],
-    row_valid: @[bool],
+    row_valid: @[bool8],
     row_index: u64,
     acc: u64
 ) -> SequenceBytesResult
@@ -446,7 +446,7 @@ machine sum_sequence_bytes_loop(
 // Mirrors `aegraph/byte_cost.rs::sequence_bytes` 1:1.
 public machine sum_sequence_bytes(
     row_bytes: @[u32],
-    row_valid: @[bool]
+    row_valid: @[bool8]
 ) -> SequenceBytesResult {
     match row_bytes.length != row_valid.length {
         true -> SequenceBytesResult { valid: false, total_bytes: 0u64 },

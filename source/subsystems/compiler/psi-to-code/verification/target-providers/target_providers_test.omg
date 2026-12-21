@@ -89,7 +89,7 @@ public machine with_target_providers_bufs<const Test: TargetProvidersTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -103,7 +103,7 @@ machine require_true(
 machine make_child_plan(
     target_id: u64,
     owner_id: u64,
-    has_origin_pkg: bool,
+    has_origin_pkg: bool8,
     origin_pkg: |si|::Digest32
 ) -> |si|::ProviderPlanSpec {
     |si|::ProviderPlanSpec {
@@ -411,7 +411,7 @@ public machine test_headers_and_invocation_rows(
     );
     require_true(chk_4 == |sel|::SEL_ERR_NO_DECLARATION);
 
-    // Instance receiving-application mismatch (`Parent<bool>` vs `Parent<u64>`) refused.
+    // Instance receiving-application mismatch (`Parent<bool8>` vs `Parent<u64>`) refused.
     let bad_inst_cands: [|sel|::ProviderCandidateConformance; 2] = [
         make_candidate(1u64, 1u64, ID_PARENT_READ_4, ID_PARENT_READ, ID_PARENT_U64, ID_PARENT_BOOL, ID_FIRST, ID_FIRST_MAP, ID_SHARED_READ_4, ID_SHARED_READ),
         make_candidate(2u64, 2u64, ID_PARENT_READ_8, ID_PARENT_READ, ID_PARENT_U64, ID_PARENT_BOOL, ID_FIRST, ID_FIRST_MAP, ID_SHARED_READ_8, ID_SHARED_READ)

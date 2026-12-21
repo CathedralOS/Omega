@@ -15,7 +15,7 @@ public machine run_source_evaluated_bindings_test<const Test: SourceEvaluatedBin
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -226,7 +226,7 @@ machine fill_unbounded_fixture(
     plan_rows: @mutable [|seb|::PlanRow],
     identities: @mutable [u64],
     supplied: @mutable [|seb|::SuppliedSettlement],
-    seen_dirty: @mutable [bool],
+    seen_dirty: @mutable [bool8],
     i: u64
 )
     requires i <= 20 && demanded.length >= 24 && plan_rows.length >= 26 && identities.length >= 20 && supplied.length >= 20 && seen_dirty.length >= 20
@@ -271,7 +271,7 @@ public machine test_unbounded_slice_preparation()
     mutable identities: [u64; 20];
     mutable supplied: [|seb|::SuppliedSettlement; 20];
     mutable exact_scratch: [|seb|::ExactPlanEntry; 24];
-    mutable seen_scratch: [bool; 20];
+    mutable seen_scratch: [bool8; 20];
     mutable out_settlements: [|seb|::PreparedSettlement; 26];
 
     fill_unbounded_fixture(@mutable demanded[..], @mutable plan_rows[..], @mutable identities[..], @mutable supplied[..], @mutable seen_scratch[..], 0);
@@ -396,7 +396,7 @@ public machine test_unbounded_slice_preparation()
     );
     require_true(hdr_small_exact.status == |seb|::SEB_ERR_CAPACITY && hdr_small_exact.settlement_count == 0);
 
-    mutable small_seen: [bool; 19];
+    mutable small_seen: [bool8; 19];
     let hdr_small_seen: |seb|::PrepareHeader = |seb|::prepare_source_evaluated_bindings_into(
         @demanded[..],
         24,
@@ -551,7 +551,7 @@ public machine test_indexed_inline_bitmask_and_unsorted_syscalls_64()
     mutable exact_scratch: [|seb|::ExactPlanEntry; 48];
     mutable row_reqs_scratch: [u64; 64];
     // 1-slot seen_scratch proves inline u64 bitmask is used for <= 64 imports.
-    mutable tiny_seen: [bool; 1];
+    mutable tiny_seen: [bool8; 1];
     mutable out_settlements: [|seb|::PreparedSettlement; 64];
 
     fill_indexed_64_fixture(@mutable demanded[..], @mutable plan_rows[..], @mutable supplied[..], 0);

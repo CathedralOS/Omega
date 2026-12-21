@@ -32,7 +32,7 @@ public data LoopBlockLivenessInfo [copy] {
 }
 
 public data LoopFpInst [copy] {
-    is_machine_call: bool;
+    is_machine_call: bool8;
     def_mask: u64;
     use_mask: u64;
 }
@@ -44,7 +44,7 @@ public data PeakFpLiveness [copy] {
 
 public data FloatConstCandidate [copy] {
     block_index: u32;
-    has_materialize_i64: bool;
+    has_materialize_i64: bool8;
     conv_pos: u32;
     use_count: u32;
     format_tag: u8;
@@ -67,7 +67,7 @@ data HoistedKeyEntry [copy] {
 }
 
 data HoistedLookupResult [copy] {
-    found: bool;
+    found: bool8;
     dest_register: u32;
 }
 
@@ -104,7 +104,7 @@ public machine popcount_u64(
 
 // 1:1 port of the FP hoist budget formula in `hoist_loop_float_constants` (lines 513-524).
 public machine compute_float_hoist_budget(
-    loop_has_machine_call: bool,
+    loop_has_machine_call: bool8,
     callee_saved_fp_regs: u64,
     peak_live_fp: u64,
     peak_live_across_call: u64
@@ -145,8 +145,8 @@ public machine find_unique_jump_preheader(
     blocks: @[|vdl|::BlockEdges],
     pred_pool: @[u64],
     idom: @[u64],
-    in_loop: @[bool],
-    block_is_jump: @[bool]
+    in_loop: @[bool8],
+    block_is_jump: @[bool8]
 ) -> u64
     requires
     blocks.length == idom.length
@@ -192,7 +192,7 @@ public machine find_unique_jump_preheader(
         pred_start: u64,
         pred_count: u64,
         idom: @[u64],
-        in_loop: @[bool],
+        in_loop: @[bool8],
         edge_index: u64,
         state: PreheaderScanState
     ) -> PreheaderScanState
@@ -204,7 +204,7 @@ public machine find_unique_jump_preheader(
             false -> state,
             true -> {
                 let pred_block: u64 = pred_pool[pred_start + edge_index];
-                let is_outside_reachable: bool = pred_block < idom.length && !in_loop[pred_block] && idom[pred_block] != |vdl|::UNREACHABLE_BLOCK;
+                let is_outside_reachable: bool8 = pred_block < idom.length && !in_loop[pred_block] && idom[pred_block] != |vdl|::UNREACHABLE_BLOCK;
                 let next_state: PreheaderScanState = match is_outside_reachable {
                     false -> state,
                     true -> {
@@ -229,7 +229,7 @@ public machine find_unique_jump_preheader(
 public machine compute_loop_fp_liveness_and_peaks_with_scratch(
     blocks: @[|vdl|::BlockEdges],
     succ_pool: @[u64],
-    in_loop: @[bool],
+    in_loop: @[bool8],
     loop_blocks: @[LoopBlockLivenessInfo],
     instructions: @[LoopFpInst],
     param_mask_by_block: @mutable [u64],
@@ -298,7 +298,7 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
         succ_pool: @[u64],
         succ_start: u64,
         succ_count: u64,
-        in_loop: @[bool],
+        in_loop: @[bool8],
         param_mask_by_block: @[u64],
         live_in: @[u64],
         edge_index: u64,
@@ -327,14 +327,14 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
     machine sweep_liveness_reverse(
         blocks: @[|vdl|::BlockEdges],
         succ_pool: @[u64],
-        in_loop: @[bool],
+        in_loop: @[bool8],
         loop_blocks: @[LoopBlockLivenessInfo],
         param_mask_by_block: @[u64],
         live_in: @mutable [u64],
         live_out: @mutable [u64],
         remaining: u64,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires
         blocks.length == in_loop.length &&
         blocks.length == live_in.length &&
@@ -369,7 +369,7 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
                             true -> {
                                 let new_out: u64 = union_succ_live_in(succ_pool, s_start, s_count, in_loop, param_mask_by_block, @live_in[..], 0u64, 0u64);
                                 let new_in: u64 = info.block_use_mask | (new_out & (~info.block_def_mask));
-                                let block_changed: bool = new_out != live_out[b_idx] || new_in != live_in[b_idx];
+                                let block_changed: bool8 = new_out != live_out[b_idx] || new_in != live_in[b_idx];
                                 live_out[b_idx] = new_out;
                                 live_in[b_idx] = new_in;
                                 sweep_liveness_reverse(
@@ -394,7 +394,7 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
     machine run_liveness_fixpoint(
         blocks: @[|vdl|::BlockEdges],
         succ_pool: @[u64],
-        in_loop: @[bool],
+        in_loop: @[bool8],
         loop_blocks: @[LoopBlockLivenessInfo],
         param_mask_by_block: @[u64],
         live_in: @mutable [u64],
@@ -410,7 +410,7 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
         transition (budget == 0u64) {
             true -> {},
             false -> {
-                let changed: bool = sweep_liveness_reverse(
+                let changed: bool8 = sweep_liveness_reverse(
                     blocks,
                     succ_pool,
                     in_loop,
@@ -508,7 +508,7 @@ public machine compute_loop_fp_liveness_and_peaks_with_scratch(
 public machine compute_loop_fp_liveness_and_peaks(
     blocks: @[|vdl|::BlockEdges],
     succ_pool: @[u64],
-    in_loop: @[bool],
+    in_loop: @[bool8],
     loop_blocks: @[LoopBlockLivenessInfo],
     instructions: @[LoopFpInst],
     live_in: @mutable [u64],
@@ -532,7 +532,7 @@ public machine compute_loop_fp_liveness_and_peaks(
 public machine candidate_has_higher_priority(
     left: FloatConstCandidate,
     right: FloatConstCandidate
-) -> bool {
+) -> bool8 {
     match left.has_materialize_i64 != right.has_materialize_i64 {
         true -> left.has_materialize_i64,
         false ->
@@ -551,7 +551,7 @@ machine candidate_index_comes_before(
     candidates: @[FloatConstCandidate],
     left_index: u64,
     right_index: u64
-) -> bool
+) -> bool8
     requires left_index < candidates.length && right_index < candidates.length {
     let left: FloatConstCandidate = candidates[left_index];
     let right: FloatConstCandidate = candidates[right_index];
@@ -568,7 +568,7 @@ machine candidate_index_comes_before(
 machine candidates_in_priority_order(
     candidates: @[FloatConstCandidate],
     index: u64
-) -> bool
+) -> bool8
     requires index <= candidates.length
     terminates by candidates.length - index {
     transition index < candidates.length {
@@ -750,7 +750,7 @@ public machine select_hoisted_float_constants_with_order(
         candidates: @[FloatConstCandidate],
         left_cand: u64,
         right_cand: u64
-    ) -> bool {
+    ) -> bool8 {
         transition left_cand < candidates.length && right_cand < candidates.length {
             true -> candidate_index_comes_before(candidates, right_cand, left_cand),
             false -> false
@@ -954,7 +954,7 @@ public machine select_hoisted_float_constants_with_order(
 public machine select_hoisted_float_constants_with_scratch(
     candidates: @[FloatConstCandidate],
     budget: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     actions_out: @mutable [FloatHoistAction]
 ) -> u64
     requires candidates.length <= visited.length
@@ -979,7 +979,7 @@ public machine select_hoisted_float_constants_with_scratch(
     }
 
     machine init_visited(
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         count: u64,
         slot_index: u64
     )
@@ -996,9 +996,9 @@ public machine select_hoisted_float_constants_with_scratch(
 
     machine find_best_unvisited(
         candidates: @[FloatConstCandidate],
-        visited: @[bool],
+        visited: @[bool8],
         scan_index: u64,
-        has_best: bool,
+        has_best: bool8,
         best_index: u64
     ) -> u64
         requires candidates.length <= visited.length
@@ -1015,7 +1015,7 @@ public machine select_hoisted_float_constants_with_scratch(
                 match visited[scan_index] {
                     true -> find_best_unvisited(candidates, visited, scan_index + 1u64, has_best, best_index),
                     false -> {
-                        let take_current: bool = match !has_best {
+                        let take_current: bool8 = match !has_best {
                             true -> true,
                             false -> candidate_has_higher_priority(candidates[scan_index], candidates[best_index])
                         };
@@ -1032,7 +1032,7 @@ public machine select_hoisted_float_constants_with_scratch(
     machine pick_loop(
         candidates: @[FloatConstCandidate],
         capped_budget: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         hoisted_keys: @mutable [HoistedKeyEntry],
         hoisted_count: u64,
         actions_out: @mutable [FloatHoistAction],

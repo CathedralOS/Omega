@@ -120,7 +120,7 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let is_arith: bool = op == |machine_forms|::OP_ADD_RR || op == |machine_forms|::OP_SUB_RR || op == |machine_forms|::OP_MUL_RR;
+                    let is_arith: bool8 = op == |machine_forms|::OP_ADD_RR || op == |machine_forms|::OP_SUB_RR || op == |machine_forms|::OP_MUL_RR;
                     match is_arith && inst.auxiliary_kind != |machine_forms|::ARITH_WRAPPING {
                         true ->
                             |text|::EncodeCursor {
@@ -130,8 +130,8 @@ machine encode_aarch64_instruction(
                                 encoded_count: cursor.encoded_count
                             },
                         false -> {
-                            let is_self_zero: bool = lhs == rhs && !inst.writes_flags && (op == |machine_forms|::OP_XOR_RR || op == |machine_forms|::OP_SUB_RR);
-                            let is_self_copy: bool = lhs == rhs && !inst.writes_flags && (op == |machine_forms|::OP_AND_RR || op == |machine_forms|::OP_OR_RR);
+                            let is_self_zero: bool8 = lhs == rhs && !inst.writes_flags && (op == |machine_forms|::OP_XOR_RR || op == |machine_forms|::OP_SUB_RR);
+                            let is_self_copy: bool8 = lhs == rhs && !inst.writes_flags && (op == |machine_forms|::OP_AND_RR || op == |machine_forms|::OP_OR_RR);
                             let next_len: u64 = match {
                                 is_self_copy && dst == lhs -> cursor.text_len,
                                 is_self_copy -> {
@@ -405,8 +405,8 @@ machine encode_aarch64_instruction(
         op == |machine_forms|::OP_BIT_OP -> {
             let aux: u8 = inst.auxiliary_kind;
             let width: u8 = inst.shift_amount;
-            let valid_aux: bool = aux == |machine_forms|::BIT_OP_LEADING_ZEROS || aux == |machine_forms|::BIT_OP_TRAILING_ZEROS || aux == |machine_forms|::BIT_OP_SWAP_BYTES;
-            let valid_width: bool = width == 8u8 || width == 16u8 || width == 32u8 || width == 64u8;
+            let valid_aux: bool8 = aux == |machine_forms|::BIT_OP_LEADING_ZEROS || aux == |machine_forms|::BIT_OP_TRAILING_ZEROS || aux == |machine_forms|::BIT_OP_SWAP_BYTES;
+            let valid_width: bool8 = width == 8u8 || width == 16u8 || width == 32u8 || width == 64u8;
             transition {
                 dst > 30u8 || lhs > 30u8 ->
                     |text|::EncodeCursor {
@@ -673,9 +673,9 @@ machine encode_aarch64_instruction(
                 false -> {
                     let imm_val: u64 = inst.immediate_value;
                     let neg_imm: u64 = 0u64 -% imm_val;
-                    let can_imm12_sh: bool = (imm_val & 4095u64) == 0u64 && (imm_val >> 12u64) <= 4095u64;
-                    let can_cmn_imm12: bool = neg_imm > 0u64 && neg_imm <= 4095u64;
-                    let can_cmn_imm12_sh: bool = neg_imm > 0u64 && (neg_imm & 4095u64) == 0u64 && (neg_imm >> 12u64) <= 4095u64;
+                    let can_imm12_sh: bool8 = (imm_val & 4095u64) == 0u64 && (imm_val >> 12u64) <= 4095u64;
+                    let can_cmn_imm12: bool8 = neg_imm > 0u64 && neg_imm <= 4095u64;
+                    let can_cmn_imm12_sh: bool8 = neg_imm > 0u64 && (neg_imm & 4095u64) == 0u64 && (neg_imm >> 12u64) <= 4095u64;
                     let next_len: u64 = match {
                         imm_val <= 4095u64 -> {
                             let word: u32 = |opcodes|::ARM64_OPC_CMP_X_IMM | ((imm_val as u32) <<% 10u32) | ((lhs as u32) <<% 5u32);
@@ -734,19 +734,19 @@ machine encode_aarch64_instruction(
                 false -> {
                     let imm_val: u64 = inst.immediate_value;
                     let neg_imm: u64 = 0u64 -% imm_val;
-                    let is_add_sub: bool = op == |machine_forms|::OP_ADD_RI || op == |machine_forms|::OP_SUB_RI;
-                    let is_and_op: bool = op == |machine_forms|::OP_AND_RI || op == |machine_forms|::OP_AND_MASK;
-                    let is_zero_identity: bool = (imm_val == 0u64 && (is_add_sub || op == |machine_forms|::OP_OR_RI || op == |machine_forms|::OP_XOR_RI))
+                    let is_add_sub: bool8 = op == |machine_forms|::OP_ADD_RI || op == |machine_forms|::OP_SUB_RI;
+                    let is_and_op: bool8 = op == |machine_forms|::OP_AND_RI || op == |machine_forms|::OP_AND_MASK;
+                    let is_zero_identity: bool8 = (imm_val == 0u64 && (is_add_sub || op == |machine_forms|::OP_OR_RI || op == |machine_forms|::OP_XOR_RI))
                         || (is_and_op && imm_val == 18446744073709551615u64);
-                    let is_and_zero: bool = is_and_op && imm_val == 0u64;
-                    let is_or_all_ones: bool = op == |machine_forms|::OP_OR_RI && imm_val == 18446744073709551615u64;
-                    let is_bitwise_not: bool = op == |machine_forms|::OP_XOR_RI && imm_val == 18446744073709551615u64;
-                    let can_imm12: bool = is_add_sub && imm_val <= 4095u64;
-                    let can_imm12_sh: bool = is_add_sub && (imm_val & 4095u64) == 0u64 && (imm_val >> 12u64) <= 4095u64;
-                    let can_neg_imm12: bool = is_add_sub && neg_imm > 0u64 && neg_imm <= 4095u64;
-                    let can_neg_imm12_sh: bool = is_add_sub && neg_imm > 0u64 && (neg_imm & 4095u64) == 0u64 && (neg_imm >> 12u64) <= 4095u64;
-                    let can_split24: bool = is_add_sub && imm_val <= 16777215u64;
-                    let can_neg_split24: bool = is_add_sub && neg_imm > 0u64 && neg_imm <= 16777215u64;
+                    let is_and_zero: bool8 = is_and_op && imm_val == 0u64;
+                    let is_or_all_ones: bool8 = op == |machine_forms|::OP_OR_RI && imm_val == 18446744073709551615u64;
+                    let is_bitwise_not: bool8 = op == |machine_forms|::OP_XOR_RI && imm_val == 18446744073709551615u64;
+                    let can_imm12: bool8 = is_add_sub && imm_val <= 4095u64;
+                    let can_imm12_sh: bool8 = is_add_sub && (imm_val & 4095u64) == 0u64 && (imm_val >> 12u64) <= 4095u64;
+                    let can_neg_imm12: bool8 = is_add_sub && neg_imm > 0u64 && neg_imm <= 4095u64;
+                    let can_neg_imm12_sh: bool8 = is_add_sub && neg_imm > 0u64 && (neg_imm & 4095u64) == 0u64 && (neg_imm >> 12u64) <= 4095u64;
+                    let can_split24: bool8 = is_add_sub && imm_val <= 16777215u64;
+                    let can_neg_split24: bool8 = is_add_sub && neg_imm > 0u64 && neg_imm <= 16777215u64;
                     let log_enc: |a64_imm|::OptionalU32 = match !is_add_sub && !is_bitwise_not && !is_zero_identity && !is_and_zero && !is_or_all_ones {
                         true -> |a64_imm|::aarch64_logical_immediate_encoding(imm_val),
                         false -> |a64_imm|::OptionalU32 { present: false, value: 0u32 }
@@ -963,10 +963,10 @@ machine encode_aarch64_instruction(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let is_ext_add_sub: bool = inst.auxiliary_kind == 9u8 || inst.auxiliary_kind == 10u8;
+                    let is_ext_add_sub: bool8 = inst.auxiliary_kind == 9u8 || inst.auxiliary_kind == 10u8;
                     let ext_opt: u8 = (inst.shift_amount >> 3u8) & 7u8;
                     let ext_imm3: u8 = inst.shift_amount & 7u8;
-                    let ext_invalid: bool = is_ext_add_sub && (inst.shift_amount >= 64u8 || ext_opt == 3u8 || ext_opt == 7u8 || ext_imm3 > 4u8);
+                    let ext_invalid: bool8 = is_ext_add_sub && (inst.shift_amount >= 64u8 || ext_opt == 3u8 || ext_opt == 7u8 || ext_imm3 > 4u8);
                     let alu_base: u32 = match inst.auxiliary_kind {
                         1u8 -> |opcodes|::ARM64_OPC_ADD_X,
                         2u8 -> |opcodes|::ARM64_OPC_SUB_X,
@@ -1124,12 +1124,12 @@ machine encode_aarch64_instruction(
         },
         op == |machine_forms|::OP_CALL_DIRECT || op == |machine_forms|::OP_CALL_EXTERNAL -> {
             let patch_off: u64 = cursor.text_len;
-            let external: bool = op == |machine_forms|::OP_CALL_EXTERNAL;
+            let external: bool8 = op == |machine_forms|::OP_CALL_EXTERNAL;
             let after_call: u64 = match external {
                 true -> emit_external_call(imports, text_store, inst, patch_off, workspace),
                 false -> |text|::append_u32_le_text(|opcodes|::ARM64_OPC_BL, patch_off, text_store)
             };
-            let recorded: bool = after_call <= |text|::REL32_SPAN && (external || |patches|::record_call_patch(
+            let recorded: bool8 = after_call <= |text|::REL32_SPAN && (external || |patches|::record_call_patch(
                 workspace,
                 call_patch_offsets,
                 call_target_machines,
@@ -1178,7 +1178,7 @@ machine encode_aarch64_instruction(
             }
         },
         op == |machine_forms|::OP_LOAD_MEM || op == |machine_forms|::OP_STORE_MEM -> {
-            let is_load: bool = op == |machine_forms|::OP_LOAD_MEM;
+            let is_load: bool8 = op == |machine_forms|::OP_LOAD_MEM;
             let val_reg: u8 = match is_load {
                 true -> dst,
                 false -> rhs

@@ -25,7 +25,7 @@ public data ByteLengthMode [copy] {
 }
 
 public data OptionalU64Value [copy] {
-    valid: bool;
+    valid: bool8;
     value: u64;
 }
 
@@ -48,7 +48,7 @@ public machine resolve_byte_view_referent_size(
 
 // Mirrors `byte_views.rs::lower_byte_observation_with_lengths` (`ByteSequenceLength`).
 public machine resolve_byte_sequence_length_mode(
-    result_is_unsigned: bool,
+    result_is_unsigned: bool8,
     result_bit_width: u64,
     carrier_kind: ByteSequenceCarrierKind
 ) -> ByteLengthMode {
@@ -67,19 +67,19 @@ public machine resolve_byte_sequence_length_mode(
 
 // Mirrors `byte_views.rs::lower_byte_observation_with_lengths` (`ByteSequenceRead`) fail-fast rules.
 public machine validate_byte_sequence_read_request(
-    result_is_unsigned: bool,
+    result_is_unsigned: bool8,
     result_bit_width: u64,
-    index_is_unsigned: bool,
+    index_is_unsigned: bool8,
     index_bit_width: u64,
-    carrier_is_readable_bytes: bool,
-    observes_measured_length: bool
-) -> bool {
-    let valid_result_width: bool = result_bit_width == 8u64 || result_bit_width == 32u64 || result_bit_width == 64u64;
+    carrier_is_readable_bytes: bool8,
+    observes_measured_length: bool8
+) -> bool8 {
+    let valid_result_width: bool8 = result_bit_width == 8u64 || result_bit_width == 32u64 || result_bit_width == 64u64;
     result_is_unsigned && valid_result_width && index_is_unsigned && index_bit_width == 64u64 && carrier_is_readable_bytes && observes_measured_length
 }
 
 public data SubsliceAccessResolution [copy] {
-    valid: bool;
+    valid: bool8;
     access: u8;
 }
 
@@ -106,8 +106,8 @@ public machine resolve_byte_subslice_access(
 public machine resolve_element_subslice_access(
     result_multiplicity: u8,
     source_access: u8,
-    element_types_match: bool,
-    has_access_ceiling: bool,
+    element_types_match: bool8,
+    has_access_ceiling: bool8,
     access_ceiling: u8
 ) -> SubsliceAccessResolution {
     let base: SubsliceAccessResolution = match result_multiplicity == |oar|::MULTIPLICITY_UNRESTRICTED {
@@ -130,23 +130,23 @@ public machine resolve_element_subslice_access(
 
 // Mirrors `element_views.rs::activation_claim_backing`.
 public machine validate_activation_claim_backing(
-    place_matches: bool,
+    place_matches: bool8,
     home_access: u8,
-    owns_linear_claim: bool,
-    is_mutable_borrowed_byte_view: bool,
-    origin_is_operation_result: bool
-) -> bool {
+    owns_linear_claim: bool8,
+    is_mutable_borrowed_byte_view: bool8,
+    origin_is_operation_result: bool8
+) -> bool8 {
     place_matches && home_access == |oar|::ACCESS_OWNED && owns_linear_claim && is_mutable_borrowed_byte_view && origin_is_operation_result
 }
 
 // Mirrors `element_views.rs::live_aggregate_backing`.
 public machine validate_live_aggregate_backing(
-    place_matches: bool,
+    place_matches: bool8,
     home_access: u8,
     home_multiplicity: u8,
-    has_claims: bool
-) -> bool {
-    let nonlinear: bool = home_multiplicity == |oar|::MULTIPLICITY_UNRESTRICTED || home_multiplicity == |oar|::MULTIPLICITY_AFFINE;
+    has_claims: bool8
+) -> bool8 {
+    let nonlinear: bool8 = home_multiplicity == |oar|::MULTIPLICITY_UNRESTRICTED || home_multiplicity == |oar|::MULTIPLICITY_AFFINE;
     place_matches && home_access == |oar|::ACCESS_OWNED && nonlinear && !has_claims
 }
 
@@ -163,12 +163,12 @@ public data ByteViewProducerKind [copy] {
 // Mirrors the single-pass producer precedence in `byte_views.rs::resolve_byte_view`,
 // including fail-closed rejection of duplicate owned-byte producers (count != 1).
 public machine select_byte_view_producer(
-    has_descriptor_result: bool,
+    has_descriptor_result: bool8,
     owned_producer_count: u64,
-    has_literal_producer: bool,
-    has_establish_view_producer: bool,
-    has_arrival_parameter: bool,
-    has_subslice_producer: bool
+    has_literal_producer: bool8,
+    has_establish_view_producer: bool8,
+    has_arrival_parameter: bool8,
+    has_subslice_producer: bool8
 ) -> ByteViewProducerKind {
     match has_descriptor_result {
         true -> ByteViewProducerKind::DescriptorResult,
@@ -207,11 +207,11 @@ public data ElementViewProducerKind [copy] {
 
 // Mirrors the single-pass producer precedence in `element_views.rs::resolve_element_view`.
 public machine select_element_view_producer(
-    has_descriptor_result: bool,
-    has_establish_view_producer: bool,
-    has_block_parameter: bool,
-    has_structural_parameter: bool,
-    has_subslice_producer: bool
+    has_descriptor_result: bool8,
+    has_establish_view_producer: bool8,
+    has_block_parameter: bool8,
+    has_structural_parameter: bool8,
+    has_subslice_producer: bool8
 ) -> ElementViewProducerKind {
     match has_descriptor_result {
         true -> ElementViewProducerKind::DescriptorResult,

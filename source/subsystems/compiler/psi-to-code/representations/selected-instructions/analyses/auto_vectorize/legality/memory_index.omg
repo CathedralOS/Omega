@@ -35,7 +35,7 @@ public data CfgEdgeSpec {
 }
 
 public data VregParamInitSpec {
-    is_structural_param_undef_site: bool;
+    is_structural_param_undef_site: bool8;
     place_id: u32;
 }
 
@@ -43,7 +43,7 @@ public data PointerDefInstSpec {
     kind: u8;
     byte_offset: u32;
     src_vreg: u32;
-    has_def: bool;
+    has_def: bool8;
     def_vreg: u32;
 }
 
@@ -54,7 +54,7 @@ public data PointerOriginEntry {
 }
 
 public data ProjectedParamResult {
-    found: bool;
+    found: bool8;
     place_id: u32;
     byte_offset: u32;
 }
@@ -378,7 +378,7 @@ machine param_is_view_type_loop(
     params: @[|avd|::StructuralParamContract],
     place_id: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= params.length
     terminates by params.length - idx {
     transition idx < params.length {

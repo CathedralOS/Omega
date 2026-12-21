@@ -37,7 +37,7 @@ public machine caller_saved(
 
 public machine is_caller_saved(
     register: u8
-) -> bool
+) -> bool8
     reaches none {
     register != FRAME && register != STRIDE && (register < CALLEE_SAVED_FIRST || register >= CALLEE_SAVED_END)
 }

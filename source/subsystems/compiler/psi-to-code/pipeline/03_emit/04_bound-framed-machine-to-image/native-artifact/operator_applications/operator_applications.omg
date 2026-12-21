@@ -49,7 +49,7 @@ public data RelocationWindow [copy] {
 }
 
 public data IntervalResult [copy] {
-    ok: bool;
+    ok: bool8;
     offset: u64;
     length: u64;
 }
@@ -59,7 +59,7 @@ machine spans_intersect(
     left_end: u64,
     right_start: u64,
     right_end: u64
-) -> bool {
+) -> bool8 {
     left_start < right_end && right_start < left_end
 }
 
@@ -74,8 +74,8 @@ public machine validate_checked_call_relocation(
     object_offset: u64,
     object_end: u64,
     relocation: RelocationRecord
-) -> bool {
-    let kind_ok: bool = match architecture == ARCH_AARCH64 {
+) -> bool8 {
+    let kind_ok: bool8 = match architecture == ARCH_AARCH64 {
         true -> relocation.kind == RELOC_AARCH64_BRANCH26 && (relocation.offset & 3u64) == 0u64,
         false ->
             match architecture == ARCH_X86_64 {
@@ -103,7 +103,7 @@ public machine validate_resolved_call_destination(
     opcode: u64,
     bytes: @[u8],
     callee: u64
-) -> bool {
+) -> bool8 {
     match architecture == ARCH_X86_64 {
         true ->
             match bytes.length == 5u64 {
@@ -161,7 +161,7 @@ machine check_foreign_attributions_loop(
     limit: u64,
     rows: @[ObjectCodeAttribution],
     index: u64
-) -> bool
+) -> bool8
     requires index <= rows.length
     terminates by rows.length - index {
     match index >= rows.length {
@@ -175,7 +175,7 @@ machine check_foreign_attributions_loop(
                         false -> false,
                         true -> {
                             let row_end: u64 = row.text_offset + row.byte_count;
-                            let absorbed: bool = spans_intersect(start, limit, row.text_offset, row_end) || (row.byte_count == 0u64 && start < row.text_offset
+                            let absorbed: bool8 = spans_intersect(start, limit, row.text_offset, row_end) || (row.byte_count == 0u64 && start < row.text_offset
                                 && row.text_offset < limit);
                             match absorbed {
                                 true -> false,
@@ -196,7 +196,7 @@ machine collect_comparison_interval_loop(
     function_length: u64,
     rows: @[ObjectCodeAttribution],
     index: u64,
-    has_first: bool,
+    has_first: bool8,
     first: u64,
     end: u64,
     max_prefix_end: u64,
@@ -258,7 +258,7 @@ machine collect_comparison_interval_loop(
                         }
                     },
                 true -> {
-                    let valid_row: bool = row.operation_ordinal == ordinal && row.byte_count > 0u64 && row.code_offset <= function_length && row.byte_count <= function_length - row.code_offset
+                    let valid_row: bool8 = row.operation_ordinal == ordinal && row.byte_count > 0u64 && row.code_offset <= function_length && row.byte_count <= function_length - row.code_offset
                         && function_offset <= MAX_U64 - row.code_offset && function_offset + row.code_offset == row.text_offset && (!has_first
                         || row.code_offset >= end);
                     match valid_row {
@@ -320,7 +320,7 @@ machine bytes_equal_loop(
     left: @[u8],
     right: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length && index <= left.length
     terminates by left.length - index {
     match index >= left.length {
@@ -338,7 +338,7 @@ machine validate_windows_loop(
     byte_count: u64,
     windows: @[RelocationWindow],
     index: u64
-) -> bool
+) -> bool8
     requires index <= windows.length
     terminates by windows.length - index {
     match index >= windows.length {
@@ -364,7 +364,7 @@ machine index_in_any_window_loop(
     byte_index: u64,
     windows: @[RelocationWindow],
     index: u64
-) -> bool
+) -> bool8
     requires index <= windows.length
     terminates by windows.length - index {
     match index >= windows.length {
@@ -375,7 +375,7 @@ machine index_in_any_window_loop(
                 false -> index_in_any_window_loop(object_offset, byte_index, windows, index + 1u64),
                 true -> {
                     let rel_start: u64 = win.offset - object_offset;
-                    let covered: bool = byte_index >= rel_start && byte_index - rel_start < win.width;
+                    let covered: bool8 = byte_index >= rel_start && byte_index - rel_start < win.width;
                     match covered {
                         true -> true,
                         false -> index_in_any_window_loop(object_offset, byte_index, windows, index + 1u64)
@@ -392,7 +392,7 @@ machine verify_relocated_bytes_loop(
     final_image_bytes: @[u8],
     windows: @[RelocationWindow],
     index: u64
-) -> bool
+) -> bool8
     requires object_bytes.length == final_image_bytes.length && index <= object_bytes.length
     terminates by object_bytes.length - index {
     match index >= object_bytes.length {
@@ -416,7 +416,7 @@ public machine verify_span_bytes(
     object_bytes: @[u8],
     final_image_bytes: @[u8],
     windows: @[RelocationWindow]
-) -> bool {
+) -> bool8 {
     match byte_count > 0u64 && object_offset <= MAX_U64 - byte_count && machine_bytes.length == byte_count && object_bytes.length == byte_count
             && final_image_bytes.length == byte_count {
         false -> false,
@@ -437,14 +437,14 @@ public machine verify_span_bytes(
 }
 
 public data FunctionOffsetLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 machine offsets_sorted_soa_loop(
     offsets: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= offsets.length
     terminates by offsets.length - idx {
     transition idx < offsets.length {
@@ -459,7 +459,7 @@ machine offsets_sorted_soa_loop(
 
 public machine function_offsets_sorted_soa(
     offsets: @[u64]
-) -> bool {
+) -> bool8 {
     match offsets.length < 2u64 {
         true -> true,
         false -> offsets_sorted_soa_loop(offsets, 1u64)
@@ -514,7 +514,7 @@ machine find_offset_linear_loop(
 public machine find_function_by_text_offset_soa(
     offsets: @[u64],
     target: u64,
-    is_sorted: bool
+    is_sorted: bool8
 ) -> FunctionOffsetLookup {
     match is_sorted {
         true -> {
@@ -555,7 +555,7 @@ machine sorted_roster_merge_loop(
     roster: @[u64],
     orig_idx: u64,
     roster_idx: u64
-) -> bool
+) -> bool8
     requires orig_idx <= originals.length && roster_idx <= roster.length
     terminates by originals.length - orig_idx {
     transition orig_idx < originals.length {
@@ -579,7 +579,7 @@ machine sorted_roster_merge_loop(
 public machine sorted_roster_covers_soa(
     sorted_originals: @[u64],
     sorted_roster: @[u64]
-) -> bool {
+) -> bool8 {
     match function_offsets_sorted_soa(sorted_originals) && function_offsets_sorted_soa(sorted_roster) {
         false -> false,
         true -> sorted_roster_merge_loop(sorted_originals, sorted_roster, 0u64, 0u64)

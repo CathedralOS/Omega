@@ -25,7 +25,7 @@ public data EncodedBodyContractsSummary [copy] {
     contract_count: u32;
     frame_count: u32;
     max_frame_bytes: u32;
-    has_stack_demand: bool;
+    has_stack_demand: bool8;
 }
 
 // The encoded program, encoded fixed-activation routines, and body contracts
@@ -68,7 +68,7 @@ public machine encoded_function_body_contracts(
 public machine encoded_function_body_is_valid(
     body: EncodedFunctionBody,
     fixed_activations: @[|ent|::IssuedFixedActivationCall]
-) -> bool {
+) -> bool8 {
     transition !|iss|::origin_is_valid(body.origin) || body.fixed_activation_count != fixed_activations.length {
         true -> false,
         _ -> check_activations(fixed_activations, 0u64)
@@ -77,7 +77,7 @@ public machine encoded_function_body_is_valid(
     machine check_activations(
         items: @[|ent|::IssuedFixedActivationCall],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= items.length
         terminates by items.length - i {
         transition i < items.length {

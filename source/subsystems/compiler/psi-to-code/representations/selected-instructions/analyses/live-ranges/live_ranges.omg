@@ -28,7 +28,7 @@ public machine lr_unit_in_mask_or_slice(
     units: @[u16],
     unit_count: u64,
     mask: |ca|::UnitLowMask128
-) -> bool
+) -> bool8
     requires unit_count <= units.length {
     |ca|::unit_in_mask_or_slice(unit_id, units, unit_count, mask)
 }
@@ -71,7 +71,7 @@ public machine lr_vi_contains_sorted(
     higher_ids: @[u32],
     header: |vi|::VirtualInterferencesHeader,
     pair: |intf|::InterferencePair
-) -> bool {
+) -> bool8 {
     |vi|::vi_contains_sorted(lower_ids, run_ends, higher_ids, header, pair)
 }
 

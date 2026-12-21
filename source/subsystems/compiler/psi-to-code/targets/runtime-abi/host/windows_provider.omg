@@ -32,7 +32,7 @@ machine slice_eq(
     start: u64,
     len: u64,
     expected: @[u8]
-) -> bool
+) -> bool8
     requires start <= buf.length
     requires len <= buf.length - start {
     match len != expected.length {
@@ -45,7 +45,7 @@ machine slice_eq(
         start: u64,
         expected: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires start <= buf.length
         requires expected.length <= buf.length - start
         requires byte_index <= expected.length
@@ -67,7 +67,7 @@ machine slice_eq_ignore_ascii_case(
     start: u64,
     len: u64,
     expected: @[u8]
-) -> bool
+) -> bool8
     requires start <= buf.length
     requires len <= buf.length - start {
     match len != expected.length {
@@ -80,7 +80,7 @@ machine slice_eq_ignore_ascii_case(
         start: u64,
         expected: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires start <= buf.length
         requires expected.length <= buf.length - start
         requires byte_index <= expected.length
@@ -100,15 +100,15 @@ machine slice_eq_ignore_ascii_case(
 public machine needs_windows_internet_companion(
     imports: @[WindowsImportView],
     names: @[u8]
-) -> bool {
+) -> bool8 {
     walk(imports, names, 0u64, false)
 
     machine walk(
         imports: @[WindowsImportView],
         names: @[u8],
         import_index: u64,
-        requested: bool
-    ) -> bool
+        requested: bool8
+    ) -> bool8
         requires import_index <= imports.length
         terminates by imports.length - import_index {
         transition import_index < imports.length {
@@ -121,8 +121,8 @@ public machine needs_windows_internet_companion(
                 transition imp.import_kind != IMPORT_KIND_FOREIGN || imp.target != |ra|::PROFILE_WINDOWS_X64 {
                     true -> walk(imports, names, import_index + 1u64, requested),
                     _ -> {
-                        let is_pe_name: bool = imp.locator_kind == |ra|::FOREIGN_LOC_PE_BY_NAME;
-                        let is_pe_ord: bool = imp.locator_kind == |ra|::FOREIGN_LOC_PE_BY_ORDINAL;
+                        let is_pe_name: bool8 = imp.locator_kind == |ra|::FOREIGN_LOC_PE_BY_NAME;
+                        let is_pe_ord: bool8 = imp.locator_kind == |ra|::FOREIGN_LOC_PE_BY_ORDINAL;
                         transition !(is_pe_name || is_pe_ord) {
                             true -> walk(imports, names, import_index + 1u64, requested),
                             _ -> {
@@ -133,7 +133,7 @@ public machine needs_windows_internet_companion(
                                         transition !slice_eq_ignore_ascii_case(names, lib_start, lib_len, @provider[..]) {
                                             true -> walk(imports, names, import_index + 1u64, requested),
                                             _ -> {
-                                                let exported: bool = match is_pe_ord {
+                                                let exported: bool8 = match is_pe_ord {
                                                     true -> imp.ordinal == 1u16 || imp.ordinal == 2u16,
                                                     _ ->
                                                         match exp_start <= names.length && exp_len <= names.length - exp_start {
@@ -153,7 +153,7 @@ public machine needs_windows_internet_companion(
                                                 transition !exported {
                                                     true -> false,
                                                     _ -> {
-                                                        let exact: bool = slice_eq(names, lib_start, lib_len, @provider[..]);
+                                                        let exact: bool8 = slice_eq(names, lib_start, lib_len, @provider[..]);
                                                         walk(imports, names, import_index + 1u64, requested || exact)
                                                     }
                                                 }

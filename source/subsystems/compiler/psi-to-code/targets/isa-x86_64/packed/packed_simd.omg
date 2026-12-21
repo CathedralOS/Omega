@@ -19,20 +19,20 @@ public const VEX_PP_F2: u8 = 3u8;
 public data VexSpec [copy] {
     map: u8;
     pp: u8;
-    w: bool;
-    is_256: bool;
+    w: bool8;
+    is_256: bool8;
     vvvv: u8;
     opcode: u8;
     reg: u8;
     rm: u8;
-    has_mem_disp: bool;
+    has_mem_disp: bool8;
     mem_disp: i32;
-    has_imm8: bool;
+    has_imm8: bool8;
     imm8: u8;
 }
 
 public data VexEncoded [copy] {
-    ok: bool;
+    ok: bool8;
     len: u8;
     bytes: [u8; 15];
 }
@@ -89,7 +89,7 @@ machine vex_imm_valid(
     opcode: u8,
     reg: u8,
     imm: u8
-) -> bool {
+) -> bool8 {
     transition {
         opcode == 113u8 -> {
             imm < 16u8
@@ -121,7 +121,7 @@ machine vex_imm_valid(
 machine finish_vex_imm(
     buf: [u8; 15],
     pos: u64,
-    has_imm8: bool,
+    has_imm8: bool8,
     imm8: u8
 ) -> VexEncoded
     requires pos <= 10u64 {
@@ -138,7 +138,7 @@ machine finish_vex_imm(
 public machine encode_vex_fixed(
     spec: VexSpec
 ) -> VexEncoded {
-    let valid_fields: bool = spec.map >= 1u8 && spec.map <= 3u8 && spec.pp <= 3u8 && spec.reg < 16u8 && spec.rm < 16u8 && spec.vvvv < 16u8 && (!spec.has_imm8
+    let valid_fields: bool8 = spec.map >= 1u8 && spec.map <= 3u8 && spec.pp <= 3u8 && spec.reg < 16u8 && spec.rm < 16u8 && spec.vvvv < 16u8 && (!spec.has_imm8
         || vex_imm_valid(spec.opcode, spec.reg, spec.imm8));
     transition valid_fields {
         true -> {
@@ -152,7 +152,7 @@ public machine encode_vex_fixed(
                 true -> 4u8,
                 _ -> 0u8
             };
-            let use_2byte: bool = spec.map == 1u8 && !spec.w && spec.rm < 8u8;
+            let use_2byte: bool8 = spec.map == 1u8 && !spec.w && spec.rm < 8u8;
             let p_len: u64 = match use_2byte {
                 true -> {
                     buf[0u64] = 197u8;
@@ -184,8 +184,8 @@ public machine encode_vex_fixed(
                 },
                 _ -> {
                     let disp: i32 = spec.mem_disp;
-                    let is_d0: bool = disp == 0i32 && low_rm != 5u8;
-                    let is_d8: bool = !is_d0 && disp >= -128i32 && disp <= 127i32;
+                    let is_d0: bool8 = disp == 0i32 && low_rm != 5u8;
+                    let is_d8: bool8 = !is_d0 && disp >= -128i32 && disp <= 127i32;
                     let mode: u8 = match is_d0 {
                         true -> 0u8,
                         _ -> {
@@ -272,10 +272,10 @@ machine append_vex_list_loop(
 // ---- VexSpec constructors ----
 
 public machine vex_reg_bin(
-    is_256: bool,
+    is_256: bool8,
     map: u8,
     pp: u8,
-    w: bool,
+    w: bool8,
     opcode: u8,
     dst: u8,
     lhs: u8,
@@ -298,10 +298,10 @@ public machine vex_reg_bin(
 }
 
 public machine vex_reg_bin_imm(
-    is_256: bool,
+    is_256: bool8,
     map: u8,
     pp: u8,
-    w: bool,
+    w: bool8,
     opcode: u8,
     dst: u8,
     lhs: u8,
@@ -325,7 +325,7 @@ public machine vex_reg_bin_imm(
 }
 
 public machine vex_mem(
-    is_256: bool,
+    is_256: bool8,
     map: u8,
     pp: u8,
     opcode: u8,
@@ -416,7 +416,7 @@ public machine encode_store_dword_from_gpr(
 }
 
 public machine encode_packed_indexed32(
-    is_load: bool,
+    is_load: bool8,
     base: u8,
     index: u8,
     xmm: u8,
@@ -456,7 +456,7 @@ public machine encode_packed_indexed32(
                 true -> 110u8,
                 _ -> 126u8
             };
-            let needs_disp8: bool = (base & 7u8) == 5u8;
+            let needs_disp8: bool8 = (base & 7u8) == 5u8;
             let modb: u8 = match needs_disp8 {
                 true -> 64u8,
                 _ -> 0u8
@@ -477,7 +477,7 @@ public machine encode_packed_indexed32(
 }
 
 public machine encode_packed_indexed128(
-    is_load: bool,
+    is_load: bool8,
     base: u8,
     index: u8,
     xmm: u8,
@@ -487,7 +487,7 @@ public machine encode_packed_indexed128(
 ) -> |sfe|::AppendResult
     requires base < 16u8 && index < 16u8 && xmm < 16u8
     ensures result.next_len <= out.length {
-    let scale_ok: bool = scale == 1u8 || scale == 2u8 || scale == 4u8 || scale == 8u8;
+    let scale_ok: bool8 = scale == 1u8 || scale == 2u8 || scale == 4u8 || scale == 8u8;
     transition scale_ok && index != 4u8 {
         true -> {
             let ss: u8 = match scale == 1u8 {
@@ -534,8 +534,8 @@ public machine encode_packed_indexed128(
                 true -> 111u8,
                 _ -> 127u8
             };
-            let is_d0: bool = byte_offset == 0i32 && (base & 7u8) != 5u8;
-            let is_d8: bool = !is_d0 && byte_offset >= -128i32 && byte_offset <= 127i32;
+            let is_d0: bool8 = byte_offset == 0i32 && (base & 7u8) != 5u8;
+            let is_d8: bool8 = !is_d0 && byte_offset >= -128i32 && byte_offset <= 127i32;
             let modb: u8 = match is_d0 {
                 true -> 0u8,
                 _ -> {
@@ -639,9 +639,9 @@ public machine encode_unsigned_dot(
 public machine append_float_minmax_num_at(
     output: @mutable [u8],
     position: u64,
-    is_max: bool,
-    is_f64: bool,
-    is_ymm: bool,
+    is_max: bool8,
+    is_f64: bool8,
+    is_ymm: bool8,
     dst: u8
 ) -> |sfe|::AppendResult
     requires position <= output.length && dst < 16u8
@@ -676,8 +676,8 @@ public machine append_float_minmax_num_at(
 }
 
 public machine encode_float_minmax_num(
-    is_max: bool,
-    is_f64: bool,
+    is_max: bool8,
+    is_f64: bool8,
     dst: u8,
     out: @mutable [u8]
 ) -> |sfe|::AppendResult

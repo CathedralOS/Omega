@@ -28,7 +28,7 @@ public const CTRL_REQUIRES_SUPERVISOR_CALL: u32 = 3u32;
 public data FormalParamRow [copy] {
     ordinal: u32;
     kind: u8;
-    is_callback: bool;
+    is_callback: bool8;
 }
 
 public data OperandRow [copy] {
@@ -41,7 +41,7 @@ machine match_non_callback_formals_loop(
     operands: @[OperandRow],
     fi: u64,
     oi: u64
-) -> bool
+) -> bool8
     requires fi <= formals.length && oi <= operands.length
     terminates by formals.length - fi {
     transition fi < formals.length {
@@ -70,10 +70,10 @@ machine match_non_callback_formals_loop(
 }
 
 public machine default_abi_eligible(
-    declared_default_eligible: bool,
+    declared_default_eligible: bool8,
     formals: @[FormalParamRow],
     operands: @[OperandRow]
-) -> bool {
+) -> bool8 {
     declared_default_eligible && match_non_callback_formals_loop(formals, operands, 0u64, 0u64)
 }
 
@@ -143,14 +143,14 @@ public machine intervals_overlap(
     a_end: u64,
     b_start: u64,
     b_end: u64
-) -> bool {
+) -> bool8 {
     a_start < b_end && b_start < a_end
 }
 
 machine fields_valid_loop(
     fields: @[ByteInterval],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= fields.length
     terminates by fields.length - idx {
     transition idx < fields.length {
@@ -170,7 +170,7 @@ machine overlaps_any_field_loop(
     start: u64,
     end: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= fields.length
     terminates by fields.length - idx {
     transition idx < fields.length {
@@ -199,7 +199,7 @@ machine check_prior_slots_loop(
             match intervals_overlap(prior.start, prior.end, cur.start, cur.end) {
                 true -> LAYOUT_OVERLAPS_SLOT,
                 _ -> {
-                    let id_collision: bool = prior.slot_id == cur.slot_id || (prior.requirement_id == cur.requirement_id && prior.requirement_text_hash != cur.requirement_text_hash);
+                    let id_collision: bool8 = prior.slot_id == cur.slot_id || (prior.requirement_id == cur.requirement_id && prior.requirement_text_hash != cur.requirement_text_hash);
                     match id_collision {
                         true -> LAYOUT_IDENTITY_COLLISION,
                         _ -> check_prior_slots_loop(slots, cur, limit, scan + 1u64)
@@ -251,8 +251,8 @@ public machine validate_callback_private_slots(
 }
 
 data CopyValidateOutcome [copy] {
-    valid: bool;
-    sorted: bool;
+    valid: bool8;
+    sorted: bool8;
 }
 
 data AdvanceFieldOutcome [copy] {
@@ -265,7 +265,7 @@ machine interval_lt(
     a_end: u64,
     b_start: u64,
     b_end: u64
-) -> bool {
+) -> bool8 {
     a_start < b_start || (a_start == b_start && a_end < b_end)
 }
 
@@ -273,7 +273,7 @@ machine copy_and_validate_fields(
     src: @[ByteInterval],
     dst: @mutable [ByteInterval],
     idx: u64,
-    sorted: bool
+    sorted: bool8
 ) -> CopyValidateOutcome
     requires src.length <= dst.length && idx <= src.length
     terminates by src.length - idx {
@@ -284,7 +284,7 @@ machine copy_and_validate_fields(
             match cur.start < cur.end {
                 false -> CopyValidateOutcome { valid: false, sorted: false },
                 true -> {
-                    let next_sorted: bool = match idx > 0u64 {
+                    let next_sorted: bool8 = match idx > 0u64 {
                         true -> {
                             let prev: ByteInterval = dst[idx - 1u64];
                             sorted && !interval_lt(cur.start, cur.end, prev.start, prev.end)
@@ -303,7 +303,7 @@ machine copy_and_validate_slots(
     src: @[PrivateSlotDesc],
     dst: @mutable [PrivateSlotDesc],
     idx: u64,
-    sorted: bool
+    sorted: bool8
 ) -> CopyValidateOutcome
     requires src.length <= dst.length && idx <= src.length
     terminates by src.length - idx {
@@ -314,7 +314,7 @@ machine copy_and_validate_slots(
             match cur.start < cur.end {
                 false -> CopyValidateOutcome { valid: false, sorted: false },
                 true -> {
-                    let next_sorted: bool = match idx > 0u64 {
+                    let next_sorted: bool8 = match idx > 0u64 {
                         true -> {
                             let prev: PrivateSlotDesc = dst[idx - 1u64];
                             sorted && !interval_lt(cur.start, cur.end, prev.start, prev.end)
@@ -785,14 +785,14 @@ machine key_lt(
     a_lo: u64,
     b_hi: u64,
     b_lo: u64
-) -> bool {
+) -> bool8 {
     a_hi < b_hi || (a_hi == b_hi && a_lo < b_lo)
 }
 
 machine policy_cache_strictly_sorted(
     rows: @[PolicyCacheRow],
     len: u64
-) -> bool
+) -> bool8
     requires len <= rows.length {
     match len <= 1u64 {
         true -> true,
@@ -803,7 +803,7 @@ machine policy_cache_strictly_sorted(
         rows: @[PolicyCacheRow],
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= rows.length && idx >= 1u64 && idx <= len
         terminates by len - idx {
         transition idx < len {
@@ -856,7 +856,7 @@ machine binary_lower_bound(
 public machine policy_cache_is_strictly_sorted(
     rows: @[PolicyCacheRow],
     len: u64
-) -> bool
+) -> bool8
     requires len <= rows.length {
     policy_cache_strictly_sorted(rows, len)
 }
@@ -922,7 +922,7 @@ public machine cache_upsert_sorted(
 ) -> u64
     requires len <= rows.length
     ensures result <= rows.length {
-    let append_fast: bool = match len > 0u64 {
+    let append_fast: bool8 = match len > 0u64 {
         true -> {
             let last: PolicyCacheRow = rows[len - 1u64];
             key_lt(last.key_hi, last.key_lo, key_hi, key_lo)
@@ -1128,7 +1128,7 @@ public machine validate_calling_policy_entry_contract(
     missing_provider_count: u64,
     scalar_param_count: u64,
     structural_param_count: u64,
-    result_is_structural: bool,
+    result_is_structural: bool8,
     signature_target_id: u64,
     invocation_target_id: u64
 ) -> u32 {

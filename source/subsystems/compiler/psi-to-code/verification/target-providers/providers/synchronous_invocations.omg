@@ -50,14 +50,14 @@ public machine digest_from_u64(
 public machine digest_eq(
     a: Digest32,
     b: Digest32
-) -> bool {
+) -> bool8 {
     a.w0 == b.w0 && a.w1 == b.w1 && a.w2 == b.w2 && a.w3 == b.w3
 }
 
 public machine digest_lt(
     a: Digest32,
     b: Digest32
-) -> bool {
+) -> bool8 {
     match a.w0 != b.w0 {
         true -> a.w0 < b.w0,
         _ ->
@@ -82,21 +82,21 @@ public data ServiceSynchronousInvocation [copy] {
 
 public data SynchronousEntryIdentity [copy] {
     application_id: u64;
-    has_declaration: bool;
+    has_declaration: bool8;
     declaration_id: u64;
-    has_package: bool;
+    has_package: bool8;
     package_key: Digest32;
 }
 
 public data SynchronousBoundaryTarget [copy] {
     kind: u8;
     declaration_id: u64;
-    has_package: bool;
+    has_package: bool8;
     package_key: Digest32;
-    has_application: bool;
+    has_application: bool8;
     application_id: u64;
     plan_digest: Digest32;
-    has_requirement: bool;
+    has_requirement: bool8;
     requirement_id: u64;
     label_id: u64;
 }
@@ -104,7 +104,7 @@ public data SynchronousBoundaryTarget [copy] {
 public data ReceiverApplicationSpec [copy] {
     application_id: u64;
     trait_name_id: u64;
-    has_trait_package: bool;
+    has_trait_package: bool8;
     trait_package_key: Digest32;
     arg_count: u64;
     lifetime_arg_count: u64;
@@ -127,7 +127,7 @@ public data PlanRowSpec [copy] {
     declared_requirement_identity: u64;
     binding_kind: u8;
     machine_identity: u64;
-    has_machine_package: bool;
+    has_machine_package: bool8;
     machine_package_key: Digest32;
 }
 
@@ -135,19 +135,19 @@ public data ProviderPlanSpec [copy] {
     name_id: u64;
     target_id: u64;
     provider_type_id: u64;
-    has_provider_declaration: bool;
+    has_provider_declaration: bool8;
     provider_declaration_id: u64;
-    has_provider_type_package: bool;
+    has_provider_type_package: bool8;
     provider_type_package_key: Digest32;
-    has_application_identity: bool;
+    has_application_identity: bool8;
     application_identity: u64;
-    has_origin_package: bool;
+    has_origin_package: bool8;
     origin_package_key: Digest32;
     plan_digest: Digest32;
     report_fingerprint: Digest32;
     plan_identity_preimage: Digest32;
     schema_trait_name_id: u64;
-    has_schema_trait_package: bool;
+    has_schema_trait_package: bool8;
     schema_trait_package_key: Digest32;
     schema_slot_digest: Digest32;
     schema_surface_digest: Digest32;
@@ -168,7 +168,7 @@ public data RowFactsSlice [copy] {
 
 public data RowEdge [copy] {
     target_plan: u64;
-    has_target_row: bool;
+    has_target_row: bool8;
     target_row: u64;
 }
 
@@ -217,7 +217,7 @@ public machine sync_err(
 public machine entry_eq(
     a: SynchronousEntryIdentity,
     b: SynchronousEntryIdentity
-) -> bool {
+) -> bool8 {
     a.application_id == b.application_id && a.has_declaration == b.has_declaration && (!a.has_declaration || a.declaration_id == b.declaration_id)
         && a.has_package == b.has_package && (!a.has_package || digest_eq(a.package_key, b.package_key))
 }
@@ -225,7 +225,7 @@ public machine entry_eq(
 public machine entry_lt(
     a: SynchronousEntryIdentity,
     b: SynchronousEntryIdentity
-) -> bool {
+) -> bool8 {
     match a.application_id != b.application_id {
         true -> a.application_id < b.application_id,
         _ ->
@@ -305,13 +305,13 @@ machine entry_covered_by_loop(
     start: u64,
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires start <= allowed.length && len <= allowed.length - start && i <= len
     terminates by len - i {
     transition i < len {
         true -> {
             let inv: ServiceSynchronousInvocation = allowed[start + i];
-            let matched: bool = inv.kind == INVOCATION_SERVICE && (inv.service_id == entry.application_id || (entry.has_declaration && inv.service_id == entry.declaration_id));
+            let matched: bool8 = inv.kind == INVOCATION_SERVICE && (inv.service_id == entry.application_id || (entry.has_declaration && inv.service_id == entry.declaration_id));
             transition matched {
                 true -> true,
                 _ -> entry_covered_by_loop(entry, allowed, start, len, i + 1u64)
@@ -326,7 +326,7 @@ public machine entry_covered_by(
     allowed: @[ServiceSynchronousInvocation],
     start: u64,
     len: u64
-) -> bool {
+) -> bool8 {
     transition start > allowed.length || len > allowed.length - start {
         true -> false,
         _ -> entry_covered_by_loop(entry, allowed, start, len, 0u64)
@@ -334,11 +334,11 @@ public machine entry_covered_by(
 }
 
 machine opt_pkg_matches(
-    req_has_pkg: bool,
+    req_has_pkg: bool8,
     req_pkg: Digest32,
-    owner_has_pkg: bool,
+    owner_has_pkg: bool8,
     owner_pkg: Digest32
-) -> bool {
+) -> bool8 {
     !req_has_pkg || (owner_has_pkg && digest_eq(owner_pkg, req_pkg))
 }
 
@@ -348,15 +348,15 @@ machine matches_application_with_app_loop(
     start: u64,
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires start <= receivers.length && len <= receivers.length - start && i <= len
     terminates by len - i {
     transition i < len {
         true -> {
             let rec: ReceiverApplicationSpec = receivers[start + i];
-            let pkg_ok: bool = opt_pkg_matches(target.has_package, target.package_key, rec.has_trait_package, rec.trait_package_key);
-            let direct: bool = rec.application_id == target.application_id && pkg_ok;
-            let unparam: bool = rec.arg_count == 0u64 && rec.lifetime_arg_count == 0u64 && rec.trait_name_id == target.declaration_id && pkg_ok;
+            let pkg_ok: bool8 = opt_pkg_matches(target.has_package, target.package_key, rec.has_trait_package, rec.trait_package_key);
+            let direct: bool8 = rec.application_id == target.application_id && pkg_ok;
+            let unparam: bool8 = rec.arg_count == 0u64 && rec.lifetime_arg_count == 0u64 && rec.trait_name_id == target.declaration_id && pkg_ok;
             transition direct || unparam {
                 true -> true,
                 _ -> matches_application_with_app_loop(target, receivers, start, len, i + 1u64)
@@ -372,13 +372,13 @@ machine matches_application_no_app_loop(
     start: u64,
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires start <= receivers.length && len <= receivers.length - start && i <= len
     terminates by len - i {
     transition i < len {
         true -> {
             let rec: ReceiverApplicationSpec = receivers[start + i];
-            let matched: bool = rec.trait_name_id == target.declaration_id && opt_pkg_matches(
+            let matched: bool8 = rec.trait_name_id == target.declaration_id && opt_pkg_matches(
                 target.has_package,
                 target.package_key,
                 rec.has_trait_package,
@@ -397,7 +397,7 @@ public machine target_matches_application(
     target: SynchronousBoundaryTarget,
     plan: ProviderPlanSpec,
     receivers: @[ReceiverApplicationSpec]
-) -> bool {
+) -> bool8 {
     transition target.kind != TARGET_APPLICATION {
         true -> false,
         _ -> {
@@ -407,7 +407,7 @@ public machine target_matches_application(
                     transition target.has_application {
                         true -> matches_application_with_app_loop(target, receivers, plan.receivers_start, plan.receivers_len, 0u64),
                         _ -> {
-                            let direct: bool = plan.schema_trait_name_id == target.declaration_id && opt_pkg_matches(
+                            let direct: bool8 = plan.schema_trait_name_id == target.declaration_id && opt_pkg_matches(
                                 target.has_package,
                                 target.package_key,
                                 plan.has_schema_trait_package,
@@ -439,7 +439,7 @@ machine target_row_loop(
     transition i < len {
         true -> {
             let r: PlanRowSpec = rows[start + i];
-            let matched: bool = r.requirement_identity == req_id || r.declared_requirement_identity == req_id;
+            let matched: bool8 = r.requirement_identity == req_id || r.declared_requirement_identity == req_id;
             transition matched {
                 true -> {
                     transition match_count == 0u64 {
@@ -478,7 +478,7 @@ public machine target_row_in_plan(
 machine invocation_eq(
     a: ServiceSynchronousInvocation,
     b: ServiceSynchronousInvocation
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && match a.kind == INVOCATION_SERVICE {
         true -> a.service_id == b.service_id,
         _ ->
@@ -495,7 +495,7 @@ machine invocation_has_dup_before(
     len: u64,
     i: u64,
     j: u64
-) -> bool
+) -> bool8
     requires start <= entries.length && len <= entries.length - start && i < len && j <= i
     terminates by i - j {
     transition j < i {
@@ -515,13 +515,13 @@ machine validate_entries_loop(
     len: u64,
     parameter_count: u64,
     i: u64
-) -> bool
+) -> bool8
     requires start <= entries.length && len <= entries.length - start && i <= len
     terminates by len - i {
     transition i < len {
         true -> {
             let e: ServiceSynchronousInvocation = entries[start + i];
-            let valid: bool = match e.kind == INVOCATION_SERVICE {
+            let valid: bool8 = match e.kind == INVOCATION_SERVICE {
                 true -> e.service_id != 0u64,
                 _ ->
                     match e.kind == INVOCATION_PARAMETER {
@@ -532,7 +532,7 @@ machine validate_entries_loop(
             transition !valid {
                 true -> false,
                 _ -> {
-                    let has_dup: bool = invocation_has_dup_before(entries, start, len, i, 0u64);
+                    let has_dup: bool8 = invocation_has_dup_before(entries, start, len, i, 0u64);
                     transition has_dup {
                         true -> false,
                         _ -> validate_entries_loop(entries, start, len, parameter_count, i + 1u64)
@@ -549,7 +549,7 @@ public machine validate_invocation_entries(
     start: u64,
     len: u64,
     parameter_count: u64
-) -> bool {
+) -> bool8 {
     transition start > entries.length || len > entries.length - start {
         true -> false,
         _ -> validate_entries_loop(entries, start, len, parameter_count, 0u64)
@@ -560,7 +560,7 @@ machine exact_plans_check_dup_plan(
     plans: @[ProviderPlanSpec],
     i: u64,
     j: u64
-) -> bool
+) -> bool8
     requires i < plans.length && j <= i
     terminates by i - j {
     transition j < i {
@@ -578,7 +578,7 @@ machine exact_plans_check_dup_schema(
     plans: @[ProviderPlanSpec],
     i: u64,
     j: u64
-) -> bool
+) -> bool8
     requires i < plans.length && j <= i
     terminates by i - j {
     transition j < i {
@@ -604,7 +604,7 @@ machine exact_plans_validate_names_loop(
             transition p.name_id == 0u64 {
                 true -> sync_err(SYNC_ERR_EMPTY_PLAN_NAME, i, 0u64, 0u64),
                 _ -> {
-                    let dup_p: bool = exact_plans_check_dup_plan(plans, i, 0u64);
+                    let dup_p: bool8 = exact_plans_check_dup_plan(plans, i, 0u64);
                     transition dup_p {
                         true -> sync_err(SYNC_ERR_DUPLICATE_PLAN, i, 0u64, p.name_id),
                         _ -> exact_plans_validate_names_loop(plans, i + 1u64)
@@ -628,7 +628,7 @@ machine exact_plans_validate_schemas_loop(
             transition p.schema_trait_name_id == 0u64 {
                 true -> sync_err(SYNC_ERR_EMPTY_SCHEMA_IDENTITY, i, 0u64, p.name_id),
                 _ -> {
-                    let dup_s: bool = exact_plans_check_dup_schema(plans, i, 0u64);
+                    let dup_s: bool8 = exact_plans_check_dup_schema(plans, i, 0u64);
                     transition dup_s {
                         true -> sync_err(SYNC_ERR_DUPLICATE_SCHEMA, i, 0u64, p.schema_trait_name_id),
                         _ -> exact_plans_validate_schemas_loop(plans, i + 1u64)
@@ -656,7 +656,7 @@ machine plan_rows_dup_req_before(
     len: u64,
     i: u64,
     j: u64
-) -> bool
+) -> bool8
     requires start <= rows.length && len <= rows.length - start && i < len && j <= i
     terminates by i - j {
     transition j < i {
@@ -675,7 +675,7 @@ machine check_plan_row_apps_loop(
     start: u64,
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires start <= rows.length && len <= rows.length - start && i <= len
     terminates by len - i {
     transition i < len {
@@ -684,7 +684,7 @@ machine check_plan_row_apps_loop(
             transition req == 0u64 {
                 true -> false,
                 _ -> {
-                    let dup_r: bool = plan_rows_dup_req_before(rows, start, len, i, 0u64);
+                    let dup_r: bool8 = plan_rows_dup_req_before(rows, start, len, i, 0u64);
                     transition dup_r {
                         true -> false,
                         _ -> check_plan_row_apps_loop(rows, start, len, i + 1u64)
@@ -710,7 +710,7 @@ machine find_bound_method_loop(
     transition i < len {
         true -> {
             let m: ServiceMethodSpec = methods[start + i];
-            let binds: bool = m.name_id == row.method_name_id && (m.requirement_identity == row.requirement_identity || m.requirement_identity == row.declared_requirement_identity);
+            let binds: bool8 = m.name_id == row.method_name_id && (m.requirement_identity == row.requirement_identity || m.requirement_identity == row.declared_requirement_identity);
             transition binds {
                 true -> {
                     transition count == 0u64 {
@@ -741,7 +741,7 @@ machine resolve_target_match_loop(
     terminates by plans.length - i {
     transition i < plans.length {
         true -> {
-            let matched: bool = match target.kind == TARGET_SELECTED {
+            let matched: bool8 = match target.kind == TARGET_SELECTED {
                 true -> digest_eq(plans[i].plan_digest, target.plan_digest),
                 _ -> target_matches_application(target, plans[i], receivers)
             };
@@ -822,16 +822,16 @@ machine row_edge_exists_loop(
     start: u64,
     end: u64,
     target_plan: u64,
-    has_target_row: bool,
+    has_target_row: bool8,
     target_row: u64,
     i: u64
-) -> bool
+) -> bool8
     requires start <= end && end <= edges.length && i >= start && i <= end
     terminates by end - i {
     transition i < end {
         true -> {
             let e: RowEdge = edges[i];
-            let same: bool = e.target_plan == target_plan && e.has_target_row == has_target_row && (!has_target_row || e.target_row == target_row);
+            let same: bool8 = e.target_plan == target_plan && e.has_target_row == has_target_row && (!has_target_row || e.target_row == target_row);
             transition same {
                 true -> true,
                 _ -> row_edge_exists_loop(edges, start, end, target_plan, has_target_row, target_row, i + 1u64)
@@ -847,7 +847,7 @@ machine plan_edge_exists_loop(
     end: u64,
     target_plan: u64,
     i: u64
-) -> bool
+) -> bool8
     requires start <= end && end <= plan_edges.length && i >= start && i <= end
     terminates by end - i {
     transition i < end {
@@ -871,7 +871,7 @@ machine maybe_push_plan_edge(
     transition plan_edges_start > pe_end || pe_end > plan_edges.length {
         true -> SYNC_ERR_CAPACITY,
         _ -> {
-            let exists: bool = plan_edge_exists_loop(plan_edges, plan_edges_start, pe_end, target_plan_idx, plan_edges_start);
+            let exists: bool8 = plan_edge_exists_loop(plan_edges, plan_edges_start, pe_end, target_plan_idx, plan_edges_start);
             transition exists {
                 true -> SYNC_OK,
                 _ -> {
@@ -894,14 +894,14 @@ machine maybe_push_row_edge(
     row_edges: @mutable [RowEdge],
     row_edge_count: @mutable u64,
     target_plan_idx: u64,
-    has_trow: bool,
+    has_trow: bool8,
     trow: u64
 ) -> u8 {
     let re_end: u64 = $row_edge_count;
     transition row_edges_start > re_end || re_end > row_edges.length {
         true -> SYNC_ERR_CAPACITY,
         _ -> {
-            let exists: bool = row_edge_exists_loop(row_edges, row_edges_start, re_end, target_plan_idx, has_trow, trow, row_edges_start);
+            let exists: bool8 = row_edge_exists_loop(row_edges, row_edges_start, re_end, target_plan_idx, has_trow, trow, row_edges_start);
             transition exists {
                 true -> SYNC_OK,
                 _ -> {
@@ -977,7 +977,7 @@ machine add_targets_edges_loop(
                                         true -> pe_status,
                                         _ -> {
                                             let trow: u64 = target_row_in_plan(target, target_plan, rows);
-                                            let has_trow: bool = trow < target_plan.rows_len;
+                                            let has_trow: bool8 = trow < target_plan.rows_len;
                                             let re_status: u8 = maybe_push_row_edge(row_edges_start, row_edges, row_edge_count, target_plan_idx, has_trow, trow);
                                             transition re_status != SYNC_OK {
                                                 true -> re_status,
@@ -1055,7 +1055,7 @@ machine build_plan_rows_loop(
                                 true -> sync_err(SYNC_ERR_METHOD_BINDING_COUNT, source_index, ri, row.method_name_id),
                                 _ -> {
                                     let m: ServiceMethodSpec = methods[m_idx];
-                                    let inv_ok: bool = validate_invocation_entries(invocations, m.invocations_start, m.invocations_len, m.parameter_count);
+                                    let inv_ok: bool8 = validate_invocation_entries(invocations, m.invocations_start, m.invocations_len, m.parameter_count);
                                     transition !inv_ok {
                                         true -> sync_err(SYNC_ERR_INVALID_INVOCATION_ENTRY, source_index, ri, m.requirement_identity),
                                         _ -> {
@@ -1288,7 +1288,7 @@ machine build_all_plans_loop(
             transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
                 true -> sync_err(SYNC_ERR_ROW_APPLICATION_INVALID, p_idx, 0u64, plan.name_id),
                 _ -> {
-                    let apps_ok: bool = check_plan_row_apps_loop(rows, plan.rows_start, plan.rows_len, 0u64);
+                    let apps_ok: bool8 = check_plan_row_apps_loop(rows, plan.rows_start, plan.rows_len, 0u64);
                     transition !apps_ok {
                         true -> sync_err(SYNC_ERR_ROW_APPLICATION_INVALID, p_idx, 0u64, plan.name_id),
                         _ -> {
@@ -1663,7 +1663,7 @@ machine check_direct_entries_loop(
     transition i < len {
         true -> {
             let e: SynchronousEntryIdentity = entries[start + i];
-            let covered: bool = entry_covered_by(e, allowed, allowed_start, allowed_len);
+            let covered: bool8 = entry_covered_by(e, allowed, allowed_start, allowed_len);
             transition !covered {
                 true -> entry_display_id(e),
                 _ -> check_direct_entries_loop(entries, start, len, i + 1u64, allowed, allowed_start, allowed_len)
@@ -1685,7 +1685,7 @@ machine push_plan_all_rows_loop(
     i: u64,
     stack: @mutable [u64],
     stack_top: @mutable u64
-) -> bool
+) -> bool8
     requires rn_start <= row_node_count && rn_len <= row_node_count - rn_start && i <= rn_len
     terminates by rn_len - i {
     transition i < rn_len {
@@ -1714,7 +1714,7 @@ machine push_node_edges_loop(
     plan_row_node_lens: @[u64],
     stack: @mutable [u64],
     stack_top: @mutable u64
-) -> bool
+) -> bool8
     requires e_start <= row_edges.length && e_len <= row_edges.length - e_start && ei <= e_len
     terminates by e_len - ei {
     transition ei < e_len {
@@ -1759,7 +1759,7 @@ machine push_node_edges_loop(
                                             }
                                         },
                                         _ -> {
-                                            let pushed_all: bool = push_plan_all_rows_loop(rn_start, rn_len, row_node_count, 0u64, stack, stack_top);
+                                            let pushed_all: bool8 = push_plan_all_rows_loop(rn_start, rn_len, row_node_count, 0u64, stack, stack_top);
                                             transition !pushed_all {
                                                 true -> false,
                                                 _ ->
@@ -1798,7 +1798,7 @@ machine check_node_direct_entries(
     allowed_len: u64
 ) -> CeilingDfsResult {
     let authored_bit: u64 = 1u64 << 63u64;
-    let is_authored: bool = (node.direct_start & authored_bit) != 0u64;
+    let is_authored: bool8 = (node.direct_start & authored_bit) != 0u64;
     let raw_start: u64 = node.direct_start & (authored_bit - 1u64);
     transition is_authored {
         true -> {
@@ -1900,7 +1900,7 @@ machine check_reachable_ceiling_dfs(
                                     transition ne_s > row_edges.length || ne_l > row_edges.length - ne_s {
                                         true -> CeilingDfsResult { status: SYNC_ERR_CAPACITY, uncovered_id: node.requirement_id },
                                         _ -> {
-                                            let push_ok: bool = push_node_edges_loop(
+                                            let push_ok: bool8 = push_node_edges_loop(
                                                 row_edges,
                                                 ne_s,
                                                 ne_l,

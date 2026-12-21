@@ -6,10 +6,10 @@ use structural_views_literals_and_writes.omg as sv;
 use views_literals_and_writes_lowering.omg as vlw;
 
 public machine views_plan_byte_literal_establish(
-    has_scalar_result: bool,
-    place_is_matching_literal: bool,
-    is_borrowed_byte_view: bool,
-    pointer_already_registered: bool,
+    has_scalar_result: bool8,
+    place_is_matching_literal: bool8,
+    is_borrowed_byte_view: bool8,
+    pointer_already_registered: bool8,
     literal_length: u64
 ) -> |sv|::ByteLiteralEstablishPlan {
     |sv|::plan_byte_literal_establish(has_scalar_result, place_is_matching_literal, is_borrowed_byte_view, pointer_already_registered, literal_length)

@@ -29,7 +29,7 @@ public machine macho_align_up(
 public machine macho_build_symtab(
     pool: @[u8],
     symbols: @[|im_emit|::SymtabSymbolInput],
-    has_data: bool,
+    has_data: bool8,
     text_address: u64,
     data_address: u64,
     bss_address: u64,
@@ -64,11 +64,11 @@ public machine macho_encode_export_trie_slice(
 
 public machine macho_validate_export_trie_structure_slice(
     bytes: @[u8],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack_off: @mutable [u64],
     stack_prefix_len: @mutable [u64],
     extents: @mutable [|im_exp|::TrieExtent],
-    first_bytes: @mutable [bool]
+    first_bytes: @mutable [bool8]
 ) -> |im_exp|::ExportValidateResult
     reaches none {
     |im_exp|::validate_export_trie_structure_slice(bytes, visited, stack_off, stack_prefix_len, extents, first_bytes)

@@ -76,7 +76,7 @@ public data NativeCallProjectionInfo [copy] {
     param_count: u64;
     dispatch_only_native_ordinal: u64;
     error: u8;
-    has_dispatch_only_native: bool;
+    has_dispatch_only_native: bool8;
 }
 
 public data ForeignScalarFormal [copy] {
@@ -86,7 +86,7 @@ public data ForeignScalarFormal [copy] {
 
 public data CallbackDataGeom [copy] {
     identity: |pi|::SliceRange;
-    has_policy: bool;
+    has_policy: bool8;
     policy: |pi|::SliceRange;
     layout: u64;
     size: u64;
@@ -106,7 +106,7 @@ public data CallbackSlotGeom [copy] {
     layout: u64;
     slot: u64;
     requirement: u64;
-    has_nonzero_commitment: bool;
+    has_nonzero_commitment: bool8;
     size: u64;
     alignment: u64;
 }
@@ -122,9 +122,9 @@ public data OpaqueApplicationRow [copy] {
     conformance_hash: u64;
     shape_root: u16;
     schema_version: u16;
-    selected_nonzero: bool;
-    conformance_nonzero: bool;
-    checked_semantic_copy: bool;
+    selected_nonzero: bool8;
+    conformance_nonzero: bool8;
+    checked_semantic_copy: bool8;
 }
 
 public data CallbackBindingRow [copy] {
@@ -132,7 +132,7 @@ public data CallbackBindingRow [copy] {
     requirement: u64;
     requirement_identity: |pi|::SliceRange;
     static_machine_ordinal: u32;
-    invokes_synchronously: bool;
+    invokes_synchronously: bool8;
 }
 
 public data CandidateParamResult [copy] {
@@ -187,7 +187,7 @@ machine has_duplicate_id(
     len: u64,
     needle: u64,
     i: u64
-) -> bool
+) -> bool8
     requires len <= params.length && i <= len
     terminates by len - i {
     transition i < len {
@@ -293,7 +293,7 @@ public machine close_native_parameter_telescope(
         arr: @[NativeParamGeometry],
         len: u64,
         geometry_index: u64
-    ) -> bool
+    ) -> bool8
         requires len <= arr.length && geometry_index >= 1u64 && geometry_index <= len
         terminates by len - geometry_index {
         transition geometry_index < len {
@@ -446,7 +446,7 @@ public machine extract_direct_callback_demands(
 }
 
 machine clear_bools(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     len: u64,
     i: u64
 )
@@ -465,10 +465,10 @@ machine clear_bools(
 }
 
 machine has_false_bool(
-    buf: @[bool],
+    buf: @[bool8],
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires len <= buf.length && i <= len
     terminates by len - i {
     transition i < len {
@@ -487,9 +487,9 @@ machine has_false_bool(
 public machine validate_native_call_projection(
     params: @[NativeParamGeometry],
     semantic_param_count: u64,
-    has_dispatch_only: bool,
+    has_dispatch_only: bool8,
     dispatch_only_formal: u32,
-    semantic_seen: @mutable [bool]
+    semantic_seen: @mutable [bool8]
 ) -> NativeCallProjectionInfo
     requires semantic_param_count <= semantic_seen.length {
     transition has_dispatch_only && (dispatch_only_formal as u64) >= semantic_param_count {
@@ -509,11 +509,11 @@ public machine validate_native_call_projection(
     machine walk(
         ps: @[NativeParamGeometry],
         sem_cnt: u64,
-        has_disp: bool,
+        has_disp: bool8,
         disp_formal: u32,
-        seen: @mutable [bool],
+        seen: @mutable [bool8],
         i: u64,
-        found_disp: bool,
+        found_disp: bool8,
         disp_native: u64
     ) -> NativeCallProjectionInfo
         requires sem_cnt <= seen.length && i <= ps.length
@@ -552,8 +552,8 @@ public machine validate_native_call_projection(
                                                 },
                                             _ -> {
                                                 seen[fi] = true;
-                                                let is_d: bool = has_disp && p.formal_ordinal == disp_formal;
-                                                let nf: bool = found_disp || is_d;
+                                                let is_d: bool8 = has_disp && p.formal_ordinal == disp_formal;
+                                                let nf: bool8 = found_disp || is_d;
                                                 let nd: u64 = match is_d {
                                                     true -> i,
                                                     _ -> disp_native
@@ -647,9 +647,9 @@ public machine project_foreign_scalar_parameters(
     plan_param_count: u64,
     formal_count: u64,
     formals: @[ForeignScalarFormal],
-    native_seen: @mutable [bool],
-    scalar_seen: @mutable [bool],
-    out_has_scalar: @mutable [bool],
+    native_seen: @mutable [bool8],
+    scalar_seen: @mutable [bool8],
+    out_has_scalar: @mutable [bool8],
     out_scalar_tag: @mutable [u32]
 ) -> u8
     requires plan_param_count <= native_seen.length
@@ -698,9 +698,9 @@ public machine project_foreign_scalar_parameters(
         cnt: u64,
         fcnt: u64,
         fs: @[ForeignScalarFormal],
-        nseen: @mutable [bool],
-        sseen: @mutable [bool],
-        ohas: @mutable [bool],
+        nseen: @mutable [bool8],
+        sseen: @mutable [bool8],
+        ohas: @mutable [bool8],
         otag: @mutable [u32],
         i: u64
     ) -> u8
@@ -757,7 +757,7 @@ public machine project_foreign_scalar_parameters(
 machine byte_range_valid(
     bytes: @[u8],
     r: |pi|::SliceRange
-) -> bool {
+) -> bool8 {
     r.start <= r.end && r.end <= bytes.length
 }
 
@@ -765,7 +765,7 @@ machine byte_ranges_eq(
     bytes: @[u8],
     a: |pi|::SliceRange,
     b: |pi|::SliceRange
-) -> bool {
+) -> bool8 {
     let sa: u64 = a.start;
     let ea: u64 = a.end;
     let sb: u64 = b.start;
@@ -788,7 +788,7 @@ machine byte_ranges_eq(
         sb: u64,
         len: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires sa <= bs.length && sb <= bs.length && len <= bs.length - sa && len <= bs.length - sb && i <= len
         terminates by len - i {
         transition i < len {
@@ -806,9 +806,9 @@ machine byte_ranges_eq(
 public machine callback_data_valid(
     bytes: @[u8],
     geom: CallbackDataGeom
-) -> bool {
-    let id_ok: bool = byte_range_valid(bytes, geom.identity) && geom.identity.end > geom.identity.start;
-    let pol_ok: bool = !geom.has_policy || (byte_range_valid(bytes, geom.policy) && geom.policy.end > geom.policy.start);
+) -> bool8 {
+    let id_ok: bool8 = byte_range_valid(bytes, geom.identity) && geom.identity.end > geom.identity.start;
+    let pol_ok: bool8 = !geom.has_policy || (byte_range_valid(bytes, geom.policy) && geom.policy.end > geom.policy.start);
     id_ok && pol_ok && |tl|::is_power_of_two_u64(geom.alignment)
 }
 
@@ -817,7 +817,7 @@ public machine callback_data_contains(
     offset: u64,
     size: u64,
     alignment: u64
-) -> bool {
+) -> bool8 {
     transition |tl|::is_power_of_two_u64(alignment) && parent.alignment >= alignment && alignment > 0u64 {
         true -> {
             (offset % alignment) == 0u64 && offset <= parent.size && size <= parent.size - offset
@@ -889,7 +889,7 @@ public machine validate_callback_layout_path(
         len: u64,
         needle: |pi|::SliceRange,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires len <= s.length && i <= len
         terminates by len - i {
         transition i < len {
@@ -909,7 +909,7 @@ public machine validate_callback_layout_path(
         b: @[u64],
         b_start: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires len <= a.length && b_start <= b.length && len <= b.length - b_start && i <= len
         terminates by len - i {
         transition i < len {
@@ -954,7 +954,7 @@ public machine validate_callback_layout_path(
         transition i < fs.length {
             true -> {
                 let f: CallbackInlineFieldGeom = fs[i];
-                let id_ok: bool = byte_range_valid(bs, f.identity) && f.identity.end > f.identity.start;
+                let id_ok: bool8 = byte_range_valid(bs, f.identity) && f.identity.end > f.identity.start;
                 transition !id_ok || !callback_data_valid(bs, f.child) || seen_contains(bs, @seen[..], seen_len, f.child.identity, 0u64) || !callback_data_contains(
                         parent,
                         f.offset,
@@ -997,9 +997,9 @@ public machine validate_callback_layout_path(
                 let te: u64 = term.identity.end;
                 let rs: u64 = term.requirement_identity.start;
                 let re: u64 = term.requirement_identity.end;
-                let pol_match: bool = parent.has_policy && byte_ranges_eq(bs, parent.policy, term.policy);
-                let tid_ok: bool = ts < te && te <= bs.length;
-                let rid_ok: bool = rs < re && re <= bs.length;
+                let pol_match: bool8 = parent.has_policy && byte_ranges_eq(bs, parent.policy, term.policy);
+                let tid_ok: bool8 = ts < te && te <= bs.length;
+                let rid_ok: bool8 = rs < re && re <= bs.length;
                 transition pol_match && tid_ok && rid_ok && term.has_nonzero_commitment && term.size == psz && term.alignment == pal {
                     true -> {
                         let exp_slot: u64 = |cm|::callback_layout_slot_id(term.layout, @bs[ts..te]);
@@ -1031,7 +1031,7 @@ public machine validate_callback_layout_path(
 machine opaque_row_eq(
     a: OpaqueApplicationRow,
     b: OpaqueApplicationRow
-) -> bool {
+) -> bool8 {
     a.shape_root == b.shape_root && a.report_fingerprint == b.report_fingerprint && a.selected_nonzero == b.selected_nonzero && a.selected_hash == b.selected_hash
         && a.conformance_nonzero == b.conformance_nonzero && a.conformance_hash == b.conformance_hash && a.schema_version == b.schema_version
         && a.checked_semantic_copy == b.checked_semantic_copy
@@ -1048,7 +1048,7 @@ public machine validate_opaque_applications(
         rs: @[OpaqueApplicationRow],
         target: OpaqueApplicationRow,
         j: u64
-    ) -> bool
+    ) -> bool8
         requires j <= rs.length
         terminates by rs.length - j {
         transition j < rs.length {
@@ -1106,7 +1106,7 @@ public machine validate_callback_bindings(
         cur: CallbackBindingRow,
         pos: u64,
         j: u64
-    ) -> bool
+    ) -> bool8
         requires pos <= bs.length && j <= pos
         terminates by pos - j {
         transition j < pos {

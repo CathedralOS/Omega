@@ -58,7 +58,7 @@ public const ARG_VIEW_BAD_MMAP_FAILURE: u64 = 2u64;
 public const ARG_VIEW_BAD_UNTERMINATED: u64 = 3u64;
 
 public data SealedRouteResult [copy] {
-    accepted: bool;
+    accepted: bool8;
     output_kind: u64;
 }
 
@@ -75,28 +75,28 @@ public data BaselineHeaderInput [copy] {
     function_count: u64;
     alternative_count: u64;
     total_pre_rows: u64;
-    duplicate_instruction: bool;
+    duplicate_instruction: bool8;
 }
 
 public data BodyPublishRequest [copy] {
-    baseline_ok: bool;
-    audit_requested: bool;
-    audit_valid: bool;
-    relaxation_ok: bool;
+    baseline_ok: bool8;
+    audit_requested: bool8;
+    audit_valid: bool8;
+    relaxation_ok: bool8;
     relaxation_unsupported_opt: u64;
-    placement_contract_matches: bool;
-    exits_ok: bool;
-    emit_ok: bool;
-    retain_original: bool;
-    place_ok: bool;
-    publish_object_ok: bool;
+    placement_contract_matches: bool8;
+    exits_ok: bool8;
+    emit_ok: bool8;
+    retain_original: bool8;
+    place_ok: bool8;
+    publish_object_ok: bool8;
 }
 
 public data BodyPublishOutcome [copy] {
     stage: u64;
     layout_err: LayoutErrorRecord;
-    has_baseline_for_audit: bool;
-    has_retained_frame_application: bool;
+    has_baseline_for_audit: bool8;
+    has_retained_frame_application: bool8;
     fragments_entered_delta: u64;
 }
 
@@ -108,7 +108,7 @@ public data ArgDescriptor [copy] {
 public data ArgViewPlan [copy] {
     status: u64;
     allocated_bytes: u64;
-    used_mmap: bool;
+    used_mmap: bool8;
     descriptor_count: u64;
     stack_delta: u64;
     descriptors: [ArgDescriptor; 8];
@@ -117,7 +117,7 @@ public data ArgViewPlan [copy] {
 // Stage 11 (`encoding::encode`) only admits sealed bound forms issued by stage 09.
 public machine route_bound_form(
     form_kind: u64,
-    sealed_by_binder: bool
+    sealed_by_binder: bool8
 ) -> SealedRouteResult {
     match sealed_by_binder {
         false -> SealedRouteResult { accepted: false, output_kind: ENCODED_NONE },
@@ -138,7 +138,7 @@ public machine route_bound_form(
 // Stage 12 (`publish` / `publish_function_body`) only admits stage-11 sealed encoded records.
 public machine route_encoded_form(
     encoded_kind: u64,
-    sealed_by_encoder: bool
+    sealed_by_encoder: bool8
 ) -> SealedRouteResult {
     match sealed_by_encoder {
         false -> SealedRouteResult { accepted: false, output_kind: PUBLISHED_NONE },
@@ -163,7 +163,7 @@ public machine unimplemented_optimization(
 }
 
 data CheckedRowSum [copy] {
-    overflow: bool;
+    overflow: bool8;
     total: u64;
 }
 
@@ -509,18 +509,18 @@ public machine linux_arg_views_aarch64_stub(
 // Lword=83, Lbyte=91, Llength=102, Lbad=121, Lready=123.
 public machine verify_x86_64_branch_targets(
     stub: @[u8]
-) -> bool {
+) -> bool8 {
     match stub.length < LINUX_ARG_VIEWS_X86_64_BYTES {
         true -> false,
         false -> {
-            let jz_ready: bool = 14u64 + (stub[13u64] as u64) == 123u64;
-            let jnz_bad: bool = 23u64 + (stub[22u64] as u64) == 121u64;
-            let jae_bad: bool = 65u64 + (stub[64u64] as u64) == 121u64;
-            let je_length: bool = 97u64 + (stub[96u64] as u64) == 102u64;
-            let jmp_byte: bool = stub[101u64] == 0xf5u8;
-            let jnz_word: bool = stub[118u64] == 0xdcu8;
-            let jmp_ready: bool = 121u64 + (stub[120u64] as u64) == 123u64;
-            let ud2_at_bad: bool = stub[121u64] == 0x0fu8 && stub[122u64] == 0x0bu8;
+            let jz_ready: bool8 = 14u64 + (stub[13u64] as u64) == 123u64;
+            let jnz_bad: bool8 = 23u64 + (stub[22u64] as u64) == 121u64;
+            let jae_bad: bool8 = 65u64 + (stub[64u64] as u64) == 121u64;
+            let je_length: bool8 = 97u64 + (stub[96u64] as u64) == 102u64;
+            let jmp_byte: bool8 = stub[101u64] == 0xf5u8;
+            let jnz_word: bool8 = stub[118u64] == 0xdcu8;
+            let jmp_ready: bool8 = 121u64 + (stub[120u64] as u64) == 123u64;
+            let ud2_at_bad: bool8 = stub[121u64] == 0x0fu8 && stub[122u64] == 0x0bu8;
             jz_ready && jnz_bad && jae_bad && je_length && jmp_byte && jnz_word && jmp_ready && ud2_at_bad
         }
     }
@@ -530,18 +530,18 @@ public machine verify_x86_64_branch_targets(
 // Lword=19, Lbyte=21, Llength=25, Lbad=29, Lready=30.
 public machine verify_aarch64_branch_targets(
     stub: @[u32]
-) -> bool {
+) -> bool8 {
     match stub.length < LINUX_ARG_VIEWS_AARCH64_WORDS {
         true -> false,
         false -> {
-            let cbz_ready: bool = 2u64 + (((stub[2u64] >> 5u32) & 0x7ffffu32) as u64) == 30u64;
-            let cbnz_bad: bool = 4u64 + (((stub[4u64] >> 5u32) & 0x7ffffu32) as u64) == 29u64;
-            let bcs_bad: bool = 14u64 + (((stub[14u64] >> 5u32) & 0x7ffffu32) as u64) == 29u64;
-            let cbz_length: bool = 22u64 + (((stub[22u64] >> 5u32) & 0x7ffffu32) as u64) == 25u64;
-            let b_byte: bool = stub[24u64] == 0x17fffffdu32;
-            let bne_word: bool = stub[27u64] == 0x54ffff01u32;
-            let b_ready: bool = 28u64 + ((stub[28u64] & 0x03ffffffu32) as u64) == 30u64;
-            let brk_at_bad: bool = stub[29u64] == 0xd4200000u32;
+            let cbz_ready: bool8 = 2u64 + (((stub[2u64] >> 5u32) & 0x7ffffu32) as u64) == 30u64;
+            let cbnz_bad: bool8 = 4u64 + (((stub[4u64] >> 5u32) & 0x7ffffu32) as u64) == 29u64;
+            let bcs_bad: bool8 = 14u64 + (((stub[14u64] >> 5u32) & 0x7ffffu32) as u64) == 29u64;
+            let cbz_length: bool8 = 22u64 + (((stub[22u64] >> 5u32) & 0x7ffffu32) as u64) == 25u64;
+            let b_byte: bool8 = stub[24u64] == 0x17fffffdu32;
+            let bne_word: bool8 = stub[27u64] == 0x54ffff01u32;
+            let b_ready: bool8 = 28u64 + ((stub[28u64] & 0x03ffffffu32) as u64) == 30u64;
+            let brk_at_bad: bool8 = stub[29u64] == 0xd4200000u32;
             cbz_ready && cbnz_bad && bcs_bad && cbz_length && b_byte && bne_word && b_ready && brk_at_bad
         }
     }
@@ -574,7 +574,7 @@ machine populate_descriptors_loop(
     index: u64,
     count: u64,
     descriptors: @mutable [ArgDescriptor]
-) -> bool
+) -> bool8
     requires buf_len <= buf.length
     requires index <= count
     requires count <= ptrs.length
@@ -604,7 +604,7 @@ machine populate_descriptors_loop(
 public data ArgViewPlanHeader [copy] {
     status: u64;
     allocated_bytes: u64;
-    used_mmap: bool;
+    used_mmap: bool8;
     descriptor_count: u64;
     stack_delta: u64;
 }
@@ -668,7 +668,7 @@ public machine simulate_linux_argument_views_into(
                                                 stack_delta: 0u64
                                             },
                                         false -> {
-                                            let ok: bool = populate_descriptors_loop(string_mem, string_mem_len, argv_ptrs, 0u64, argc, descriptors);
+                                            let ok: bool8 = populate_descriptors_loop(string_mem, string_mem_len, argv_ptrs, 0u64, argc, descriptors);
                                             match ok {
                                                 false ->
                                                     ArgViewPlanHeader {

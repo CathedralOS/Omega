@@ -25,7 +25,7 @@ public machine find_block_index(
     blocks: @[LegalizedBlockRow],
     block_id: u64
 ) -> |lp|::IndexLookup {
-    let sorted_ok: bool = match blocks.length <= 1u64 {
+    let sorted_ok: bool8 = match blocks.length <= 1u64 {
         true -> true,
         _ -> blocks_strictly_sorted(blocks, 1u64)
     };
@@ -53,7 +53,7 @@ public machine find_block_index(
     machine blocks_strictly_sorted(
         rows: @[LegalizedBlockRow],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i >= 1u64 && i <= rows.length
         terminates by rows.length - i {
         transition i < rows.length {
@@ -106,7 +106,7 @@ public machine find_structural_producers(
     sorted_rows: @[StructuralProducerRow],
     place_id: u64
 ) -> ProducerSpan {
-    let sorted_ok: bool = match sorted_rows.length <= 1u64 {
+    let sorted_ok: bool8 = match sorted_rows.length <= 1u64 {
         true -> true,
         _ -> rows_nondecreasing(sorted_rows, 1u64)
     };
@@ -122,7 +122,7 @@ public machine find_structural_producers(
     machine rows_nondecreasing(
         rows: @[StructuralProducerRow],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i >= 1u64 && i <= rows.length
         terminates by rows.length - i {
         transition i < rows.length {

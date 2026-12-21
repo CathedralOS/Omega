@@ -7,7 +7,7 @@ public const CONCAT_PTR_VIEW_OFFSET: u64 = 2u64;
 public const CONCAT_PTR_DIRECT_BACKING: u64 = 3u64;
 
 public data ByteConcatEstablishPlan [copy] {
-    valid: bool;
+    valid: bool8;
     slot_bytes: u64;
     slot_align: u64;
     length_offset: u64;
@@ -15,45 +15,45 @@ public data ByteConcatEstablishPlan [copy] {
 }
 
 public data ConcatSpanOffsetPlan [copy] {
-    valid: bool;
+    valid: bool8;
     byte_offset: u64;
 }
 
 public data SubsliceCreateSpec [copy] {
-    is_element_view: bool;
-    source_matches_kind: bool;
-    same_element_type: bool;
-    has_view_access: bool;
-    projected_quals_ok: bool;
-    already_registered: bool;
-    has_scalar_result: bool;
-    has_quals_or_claims: bool;
-    indices_are_u64: bool;
+    is_element_view: bool8;
+    source_matches_kind: bool8;
+    same_element_type: bool8;
+    has_view_access: bool8;
+    projected_quals_ok: bool8;
+    already_registered: bool8;
+    has_scalar_result: bool8;
+    has_quals_or_claims: bool8;
+    indices_are_u64: bool8;
     elem_bytes: u64;
     elem_align: u64;
-    source_path_is_empty: bool;
-    has_parent_view: bool;
-    requires_descriptor: bool;
+    source_path_is_empty: bool8;
+    has_parent_view: bool8;
+    requires_descriptor: bool8;
 }
 
 public data SubsliceCreatePlan [copy] {
-    valid: bool;
-    needs_stride_scale: bool;
+    valid: bool8;
+    needs_stride_scale: bool8;
     element_stride: u64;
-    reuses_parent_view: bool;
-    emits_offset_add: bool;
-    materializes_descriptor: bool;
+    reuses_parent_view: bool8;
+    emits_offset_add: bool8;
+    materializes_descriptor: bool8;
     descriptor_slot_bytes: u64;
 }
 
 public machine plan_byte_concatenation_establish(
-    capacity_valid: bool,
+    capacity_valid: bool8,
     capacity: u64,
-    pointer_exists: bool,
-    left_len_is_u64: bool,
-    right_len_is_u64: bool
+    pointer_exists: bool8,
+    left_len_is_u64: bool8,
+    right_len_is_u64: bool8
 ) -> ByteConcatEstablishPlan {
-    let ok: bool = capacity_valid && !pointer_exists && left_len_is_u64 && right_len_is_u64 && capacity <= 4294967287u64;
+    let ok: bool8 = capacity_valid && !pointer_exists && left_len_is_u64 && right_len_is_u64 && capacity <= 4294967287u64;
     match ok {
         true -> ByteConcatEstablishPlan {
                 valid: true,
@@ -73,9 +73,9 @@ public machine plan_byte_concatenation_establish(
 }
 
 public machine plan_concat_operand_pointer(
-    is_whole: bool,
-    path_is_empty: bool,
-    has_active_view: bool
+    is_whole: bool8,
+    path_is_empty: bool8,
+    has_active_view: bool8
 ) -> u64 {
     match !is_whole {
         true -> CONCAT_PTR_FIELD_PAYLOAD,
@@ -92,8 +92,8 @@ public machine plan_concat_operand_pointer(
 }
 
 public machine plan_concat_operand_span_offset(
-    is_whole: bool,
-    is_bounded_owned: bool,
+    is_whole: bool8,
+    is_bounded_owned: bool8,
     geometry_offset: u64,
     field_offset: u64
 ) -> ConcatSpanOffsetPlan {
@@ -123,15 +123,15 @@ public machine plan_subslice_create(
         materializes_descriptor: false,
         descriptor_slot_bytes: 0u64
     };
-    let kind_ok: bool = match spec.is_element_view {
+    let kind_ok: bool8 = match spec.is_element_view {
         true -> spec.same_element_type && spec.has_view_access && spec.projected_quals_ok,
         false -> spec.source_matches_kind && spec.has_view_access && spec.projected_quals_ok
     };
-    let common_ok: bool = kind_ok && !spec.already_registered && !spec.has_scalar_result && !spec.has_quals_or_claims && spec.indices_are_u64;
+    let common_ok: bool8 = kind_ok && !spec.already_registered && !spec.has_scalar_result && !spec.has_quals_or_claims && spec.indices_are_u64;
     match !common_ok {
         true -> invalid,
         false -> {
-            let reuses_parent: bool = spec.source_path_is_empty && spec.has_parent_view;
+            let reuses_parent: bool8 = spec.source_path_is_empty && spec.has_parent_view;
             let desc_bytes: u64 = match spec.requires_descriptor {
                 true -> 16u64,
                 false -> 0u64

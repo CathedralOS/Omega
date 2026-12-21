@@ -21,9 +21,9 @@ public data NeonCfgBlock [copy] {
     word_count: u64;
     succ_start: u64;
     succ_count: u64;
-    ends_with_return: bool;
-    ends_with_branch: bool;
-    has_blocking_fixup: bool;
+    ends_with_return: bool8;
+    ends_with_branch: bool8;
+    has_blocking_fixup: bool8;
 }
 
 // Returns `0..=3` (`16B/8H/4S/2D`) for a Q=1 shift-by-immediate `immh` field,
@@ -52,7 +52,7 @@ public machine vec_shr_imm_size(
 
 public machine is_vec_shl_imm(
     word: u32
-) -> bool {
+) -> bool8 {
     (word & 0xff80_fc00u32) == 0x4f00_5400u32 && shift_imm_size(word) <= 3u8
 }
 
@@ -73,7 +73,7 @@ public machine accumulate(
                     let dst: u32 = add & A64_REG_MASK;
                     let left: u32 = (add >> 5u32) & A64_REG_MASK;
                     let right: u32 = (add >> 16u32) & A64_REG_MASK;
-                    let matches_acc: bool = tmp != dst && ((left == tmp && right == dst) || (right == tmp && left == dst));
+                    let matches_acc: bool8 = tmp != dst && ((left == tmp && right == dst) || (right == tmp && left == dst));
                     match matches_acc {
                         true -> |ldp|::OptWord { some: true, word: (shift & 0xffff_ffe0u32) | 0x1000u32 | dst },
                         false -> |ldp|::OptWord { some: false, word: 0u32 }
@@ -87,9 +87,9 @@ public machine accumulate(
 // 1:1 port of `aarch64_neon::return_scratch`.
 // Caller-saved vector bitmask (`v0..v7` and `v16..v31`) disposable on plain AAPCS64 RET.
 public machine return_scratch_mask(
-    is_aapcs64: bool,
-    has_result: bool,
-    has_custom_abi: bool,
+    is_aapcs64: bool8,
+    has_result: bool8,
+    has_custom_abi: bool8,
     ordinary_clobber_v_mask: u32
 ) -> u32 {
     match is_aapcs64 && !has_result && !has_custom_abi {
@@ -134,9 +134,9 @@ public machine ends_lifetime(
             }
         },
         _ -> {
-            let is_three_same: bool = (word & 0x9f20_0400u32) == 0x0e20_0400u32;
-            let is_write_only_add_sub: bool = (word & 0xdf20_fc00u32) == 0x4e20_8400u32;
-            let is_write_only_mul: bool = (word & 0xff20_fc00u32) == 0x4e20_9c00u32 && ((word >> 22u32) & 3u32) != 3u32;
+            let is_three_same: bool8 = (word & 0x9f20_0400u32) == 0x0e20_0400u32;
+            let is_write_only_add_sub: bool8 = (word & 0xdf20_fc00u32) == 0x4e20_8400u32;
+            let is_write_only_mul: bool8 = (word & 0xff20_fc00u32) == 0x4e20_9c00u32 && ((word >> 22u32) & 3u32) != 3u32;
             transition is_three_same && !is_write_only_add_sub && !is_write_only_mul {
                 true -> LIFE_USED,
                 false -> {
@@ -183,7 +183,7 @@ public machine scan_words_lifetime(
 }
 
 data EnqueueRes [copy] {
-    ok: bool;
+    ok: bool8;
     new_count: u64;
 }
 
@@ -191,7 +191,7 @@ machine ends_with_ret_word(
     words: @[u32],
     abs_start: u64,
     abs_end: u64
-) -> bool {
+) -> bool8 {
     transition abs_end > abs_start && abs_end <= words.length {
         true -> words[abs_end - 1u64] == A64_RET_WORD,
         false -> false
@@ -207,8 +207,8 @@ public machine vector_unused_in_cfg(
     start_block: u64,
     start_offset: u64,
     tmp: u32,
-    discard_on_return: bool
-) -> bool
+    discard_on_return: bool8
+) -> bool8
     requires start_block <
     blocks.length {
     mutable pending: [u64; 32];
@@ -219,7 +219,7 @@ public machine vector_unused_in_cfg(
         count: u64,
         idx: u64,
         target: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= count && count <= queue.length
         terminates by count - idx {
         transition idx == count {
@@ -251,7 +251,7 @@ public machine vector_unused_in_cfg(
                 transition target >= block_count {
                     true -> EnqueueRes { ok: false, new_count: count },
                     false -> {
-                        let seen: bool = pending_contains(@queue[..], count, 0u64, target);
+                        let seen: bool8 = pending_contains(@queue[..], count, 0u64, target);
                         transition seen {
                             true -> enqueue_succs(succs, block_count, queue, s_idx + 1u64, s_end, count),
                             false -> {
@@ -281,9 +281,9 @@ public machine vector_unused_in_cfg(
         block_idx: u64,
         offset: u64,
         tmp: u32,
-        discard_on_return: bool,
+        discard_on_return: bool8,
         steps: u64
-    ) -> bool
+    ) -> bool8
         requires block_idx <
         blocks.length && cursor <= count && count <= queue.length
         terminates by steps {
@@ -291,7 +291,7 @@ public machine vector_unused_in_cfg(
             true -> false,
             false -> {
                 let blk: NeonCfgBlock = blocks[block_idx];
-                let valid_span: bool = offset <= blk.word_count && blk.word_start <= words.length && blk.word_count <= words.length - blk.word_start;
+                let valid_span: bool8 = offset <= blk.word_count && blk.word_start <= words.length && blk.word_count <= words.length - blk.word_start;
                 transition !valid_span || blk.has_blocking_fixup {
                     true -> false,
                     false -> {
@@ -310,11 +310,11 @@ public machine vector_unused_in_cfg(
                                 transition st == LIFE_USED {
                                     true -> false,
                                     false -> {
-                                        let ret_ok: bool = blk.ends_with_return && discard_on_return && ends_with_ret_word(words, abs_start, abs_end);
+                                        let ret_ok: bool8 = blk.ends_with_return && discard_on_return && ends_with_ret_word(words, abs_start, abs_end);
                                         transition st == LIFE_SKIP && blk.ends_with_return && !ret_ok {
                                             true -> false,
                                             false -> {
-                                                let killed: bool = st == LIFE_KILLED || ret_ok;
+                                                let killed: bool8 = st == LIFE_KILLED || ret_ok;
                                                 transition killed {
                                                     true -> {
                                                         transition cursor == count {
@@ -343,7 +343,7 @@ public machine vector_unused_in_cfg(
                                                         }
                                                     },
                                                     false -> {
-                                                        let succ_valid: bool = blk.succ_count > 0u64 && blk.succ_start <= succs.length && blk.succ_count <= succs.length - blk.succ_start;
+                                                        let succ_valid: bool8 = blk.succ_count > 0u64 && blk.succ_start <= succs.length && blk.succ_count <= succs.length - blk.succ_start;
                                                         transition !succ_valid {
                                                             true -> false,
                                                             false -> {
@@ -407,8 +407,8 @@ public machine vector_unused_in_cfg(
 public machine fold_shift_add_words(
     words: @mutable [u32],
     disposable_mask: u32,
-    has_return_at_end: bool
-) -> bool {
+    has_return_at_end: bool8
+) -> bool8 {
     transition words.length < 2u64 {
         true -> false,
         false -> walk(words, 1u64, disposable_mask, has_return_at_end, false)
@@ -419,15 +419,15 @@ public machine fold_shift_add_words(
         start: u64,
         reg: u32,
         disp_mask: u32,
-        ret_at_end: bool
-    ) -> bool
+        ret_at_end: bool8
+    ) -> bool8
         requires start <= ws.length {
         let end_scan: u64 = match ret_at_end && ws.length > start && ws[ws.length - 1u64] == A64_RET_WORD {
             true -> ws.length - 1u64,
             false -> ws.length
         };
         let st: u8 = scan_words_lifetime(ws, start, end_scan, reg);
-        let can_discard: bool = ret_at_end && ws.length > start && ws[ws.length - 1u64] == A64_RET_WORD && (disp_mask & (1u32 <<% (reg & A64_REG_MASK))) != 0u32;
+        let can_discard: bool8 = ret_at_end && ws.length > start && ws[ws.length - 1u64] == A64_RET_WORD && (disp_mask & (1u32 <<% (reg & A64_REG_MASK))) != 0u32;
         st == LIFE_KILLED || (st == LIFE_SKIP && can_discard)
     }
 
@@ -435,9 +435,9 @@ public machine fold_shift_add_words(
         ws: @mutable [u32],
         idx: u64,
         disp_mask: u32,
-        ret_at_end: bool,
-        changed: bool
-    ) -> bool
+        ret_at_end: bool8,
+        changed: bool8
+    ) -> bool8
         requires idx >= 1u64 && idx <= ws.length
         terminates by ws.length - idx {
         transition idx >= ws.length {
@@ -451,20 +451,20 @@ public machine fold_shift_add_words(
                     true -> walk(ws, idx + 1u64, disp_mask, ret_at_end, changed),
                     false -> {
                         let tmp: u32 = shift & A64_REG_MASK;
-                        let tmp_dead: bool = dead_after(@ws[..], idx + 1u64, tmp, disp_mask, ret_at_end);
+                        let tmp_dead: bool8 = dead_after(@ws[..], idx + 1u64, tmp, disp_mask, ret_at_end);
                         transition !tmp_dead {
                             true -> walk(ws, idx + 1u64, disp_mask, ret_at_end, changed),
                             false -> {
                                 let acc: u32 = fused.word & A64_REG_MASK;
                                 let matching_sub: u32 = 0x6e20_8400u32 | ((size as u32) <<% 22u32);
-                                let can_try_sub: bool = idx + 1u64 < ws.length;
+                                let can_try_sub: bool8 = idx + 1u64 < ws.length;
                                 transition can_try_sub {
                                     true -> {
                                         let sub: u32 = ws[idx + 1u64];
                                         let sub_dst: u32 = sub & A64_REG_MASK;
-                                        let sub_shape: bool = (sub & 0xffe0_fc00u32) == matching_sub && ((sub >> 5u32) & A64_REG_MASK) == acc
+                                        let sub_shape: bool8 = (sub & 0xffe0_fc00u32) == matching_sub && ((sub >> 5u32) & A64_REG_MASK) == acc
                                             && ((sub >> 16u32) & A64_REG_MASK) != acc && sub_dst != ((fused.word >> 5u32) & A64_REG_MASK);
-                                        let acc_ok: bool = sub_dst == acc || dead_after(@ws[..], idx + 2u64, acc, disp_mask, ret_at_end);
+                                        let acc_ok: bool8 = sub_dst == acc || dead_after(@ws[..], idx + 2u64, acc, disp_mask, ret_at_end);
                                         transition sub_shape && acc_ok {
                                             true -> {
                                                 ws[idx - 1u64] = |ldp|::WORD_ELIDED;

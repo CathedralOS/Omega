@@ -9,7 +9,7 @@ public data TestBufs {
     blocks: [|pp|::CfgBlock; 3];
     insts: [|pp|::CfgInst; 6];
     succs: [u32; 4];
-    visited: [bool; 3];
+    visited: [bool8; 3];
     frontier: [u32; 4];
     row_ops: [|pp|::RowOperand; 2];
     sum_ops: [|ar|::SummaryOperand; 6];
@@ -34,7 +34,7 @@ public machine with_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -131,7 +131,7 @@ public machine test_pair_predicates_and_equality_only_dfs(
     bufs.visited[0u64] = false;
     bufs.visited[1u64] = false;
     bufs.visited[2u64] = false;
-    let ok_killed: bool = |pp|::swapped_unit_readers_equality_only(
+    let ok_killed: bool8 = |pp|::swapped_unit_readers_equality_only(
         @bufs.blocks[..],
         @bufs.insts[..],
         @bufs.succs[0u64..3u64],
@@ -148,7 +148,7 @@ public machine test_pair_predicates_and_equality_only_dfs(
     bufs.visited[0u64] = false;
     bufs.visited[1u64] = false;
     bufs.visited[2u64] = false;
-    let rej_lt: bool = |pp|::swapped_unit_readers_equality_only(
+    let rej_lt: bool8 = |pp|::swapped_unit_readers_equality_only(
         @bufs.blocks[..],
         @bufs.insts[..],
         @bufs.succs[0u64..3u64],
@@ -164,7 +164,7 @@ public machine test_pair_predicates_and_equality_only_dfs(
     bufs.visited[0u64] = false;
     bufs.visited[1u64] = false;
     bufs.visited[2u64] = false;
-    let rej_frontier: bool = |pp|::swapped_unit_readers_equality_only(
+    let rej_frontier: bool8 = |pp|::swapped_unit_readers_equality_only(
         @bufs.blocks[..],
         @bufs.insts[..],
         @bufs.succs[0u64..3u64],
@@ -180,7 +180,7 @@ public machine test_pair_predicates_and_equality_only_dfs(
     bufs.insts[3u64].kills_unit_mask = 1u64;
     bufs.visited[0u64] = false;
     bufs.visited[1u64] = false;
-    let rej_visited: bool = |pp|::swapped_unit_readers_equality_only(
+    let rej_visited: bool8 = |pp|::swapped_unit_readers_equality_only(
         @bufs.blocks[..],
         @bufs.insts[..],
         @bufs.succs[0u64..3u64],
@@ -1241,7 +1241,7 @@ public machine test_candidate_admission_derivation_and_apply_redensify(
         kills_unit_mask: 0u64
     };
     let cfg_succs: [u32; 0] = [];
-    mutable visited: [bool; 2];
+    mutable visited: [bool8; 2];
     mutable frontier: [u32; 2];
 
     // Negative twin: when inst 4 is an ordering reader (KIND_BRANCH_LT), swapped CompareI64 is refused (only 1 action derived).

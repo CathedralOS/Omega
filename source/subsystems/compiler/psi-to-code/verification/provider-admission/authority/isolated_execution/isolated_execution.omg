@@ -141,7 +141,7 @@ public data ScopedAuthority [copy] {
 
 machine is_valid_mech_kind(
     kind: u64
-) -> bool {
+) -> bool8 {
     kind >= MECH_COMPILER_INTRINSIC && kind <= MECH_TABLE
 }
 
@@ -179,9 +179,9 @@ machine descriptor_syscall_authority(
     number: u64,
     private_fs: u64
 ) -> ScopedAuthority {
-    let is_generic_linux: bool = target == TARGET_LINUX_ARM64 || target == TARGET_LINUX_RISCV64;
-    let is_read: bool = (target == TARGET_LINUX_X64 && number == SYS_X64_READ) || (is_generic_linux && number == SYS_ARM64_READ);
-    let is_write: bool = (target == TARGET_LINUX_X64 && number == SYS_X64_WRITE) || (is_generic_linux && number == SYS_ARM64_WRITE);
+    let is_generic_linux: bool8 = target == TARGET_LINUX_ARM64 || target == TARGET_LINUX_RISCV64;
+    let is_read: bool8 = (target == TARGET_LINUX_X64 && number == SYS_X64_READ) || (is_generic_linux && number == SYS_ARM64_READ);
+    let is_write: bool8 = (target == TARGET_LINUX_X64 && number == SYS_X64_WRITE) || (is_generic_linux && number == SYS_ARM64_WRITE);
     match is_read {
         true ->
             ScopedAuthority {
@@ -211,14 +211,14 @@ machine is_linux_syscall(
     number: u64,
     x64_num: u64,
     arm64_num: u64
-) -> bool {
+) -> bool8 {
     (target == TARGET_LINUX_X64 && number == x64_num) || (target == TARGET_LINUX_ARM64 && number == arm64_num)
 }
 
 machine is_linux_none_fs_syscall(
     target: u64,
     number: u64
-) -> bool {
+) -> bool8 {
     is_linux_syscall(target, number, SYS_X64_CLOSE, SYS_ARM64_CLOSE) || is_linux_syscall(target, number, SYS_X64_DUP, SYS_ARM64_DUP) || is_linux_syscall(
         target,
         number,
@@ -231,7 +231,7 @@ machine is_linux_none_fs_syscall(
 machine is_linux_metadata_query_syscall(
     target: u64,
     number: u64
-) -> bool {
+) -> bool8 {
     is_linux_syscall(target, number, SYS_X64_FSTAT, SYS_ARM64_FSTAT) || is_linux_syscall(target, number, SYS_X64_NEWFSTATAT, SYS_ARM64_NEWFSTATAT)
         || is_linux_syscall(target, number, SYS_X64_READLINKAT, SYS_ARM64_READLINKAT)
 }
@@ -239,7 +239,7 @@ machine is_linux_metadata_query_syscall(
 machine is_linux_namespace_mut_syscall(
     target: u64,
     number: u64
-) -> bool {
+) -> bool8 {
     is_linux_syscall(target, number, SYS_X64_UNLINKAT, SYS_ARM64_UNLINKAT) || is_linux_syscall(target, number, SYS_X64_RENAMEAT, SYS_ARM64_RENAMEAT)
         || is_linux_syscall(target, number, SYS_X64_LINKAT, SYS_ARM64_LINKAT) || is_linux_syscall(target, number, SYS_X64_SYMLINKAT, SYS_ARM64_SYMLINKAT)
 }
@@ -247,7 +247,7 @@ machine is_linux_namespace_mut_syscall(
 machine is_linux_metadata_mut_syscall(
     target: u64,
     number: u64
-) -> bool {
+) -> bool8 {
     is_linux_syscall(target, number, SYS_X64_FCHMOD, SYS_ARM64_FCHMOD) || is_linux_syscall(target, number, SYS_X64_FCHMODAT, SYS_ARM64_FCHMODAT)
         || is_linux_syscall(target, number, SYS_X64_FCHOWN, SYS_ARM64_FCHOWN) || is_linux_syscall(target, number, SYS_X64_FCHOWNAT, SYS_ARM64_FCHOWNAT)
         || is_linux_syscall(target, number, SYS_X64_UTIMENSAT, SYS_ARM64_UTIMENSAT)
@@ -324,7 +324,7 @@ machine tuple2_lt(
     a1: u64,
     b0: u64,
     b1: u64
-) -> bool {
+) -> bool8 {
     match a0 < b0 {
         true -> true,
         _ ->
@@ -372,7 +372,7 @@ machine import_table_valid_and_sorted(
     table: @[ScopedImportEntry],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= table.length
     terminates by n - i {
     transition i < n {
@@ -454,8 +454,8 @@ machine check_closure_leaf_verified(
             match leaf.has_exercised == 0 && scoped.found == 0 {
                 true -> ERR_UNCLASSIFIED_PHYSICAL,
                 _ -> {
-                    let missing_exercised: bool = leaf.has_exercised == 1 && (leaf.exercised_mask & ~grant.classes_mask) != 0;
-                    let missing_scoped: bool = scoped.found == 1 && (scoped.classes_mask & ~grant.classes_mask) != 0;
+                    let missing_exercised: bool8 = leaf.has_exercised == 1 && (leaf.exercised_mask & ~grant.classes_mask) != 0;
+                    let missing_scoped: bool8 = scoped.found == 1 && (scoped.classes_mask & ~grant.classes_mask) != 0;
                     match missing_exercised || missing_scoped {
                         true -> ERR_MISSING_GRANT,
                         _ ->
@@ -535,7 +535,7 @@ machine copy_scoped_imports(
     dst: @mutable [ScopedImportEntry],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= src.length && n <= dst.length
     terminates by n - i {
     transition i < n {
@@ -556,7 +556,7 @@ machine copy_scoped_imports(
 machine import_entry_gt(
     a: ScopedImportEntry,
     b: ScopedImportEntry
-) -> bool {
+) -> bool8 {
     tuple2_lt(b.locator_digest, b.target, a.locator_digest, a.target)
 }
 

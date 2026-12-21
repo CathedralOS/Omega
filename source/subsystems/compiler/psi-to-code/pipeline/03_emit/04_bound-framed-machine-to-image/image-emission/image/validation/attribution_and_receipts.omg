@@ -19,16 +19,16 @@ public data CoalesceResult [copy] {
 
 public data StructuralArg [copy] {
     place_id: u32;
-    has_path: bool;
+    has_path: bool8;
     path_hash: u64;
 }
 
 public data ClaimSource [copy] {
     claim_id: u32;
     input_place: u32;
-    has_entry: bool;
+    has_entry: bool8;
     entry_path_hash: u64;
-    canonical: bool;
+    canonical: bool8;
 }
 
 public data CompletionReceiptRow [copy] {
@@ -37,15 +37,15 @@ public data CompletionReceiptRow [copy] {
 }
 
 data MatchCheck [copy] {
-    ok: bool;
+    ok: bool8;
     matched_count: u64;
 }
 
 machine attribution_row_lt(
     a: SemanticAttributionRow,
     b: SemanticAttributionRow,
-    group_sites: bool
-) -> bool {
+    group_sites: bool8
+) -> bool8 {
     match {
         a.operation_ordinal != b.operation_ordinal -> a.operation_ordinal < b.operation_ordinal,
         group_sites && a.site_kind != b.site_kind -> a.site_kind < b.site_kind,
@@ -58,14 +58,14 @@ machine attribution_row_lt(
 machine attribution_row_eq(
     a: SemanticAttributionRow,
     b: SemanticAttributionRow
-) -> bool {
+) -> bool8 {
     a.site_kind == b.site_kind && a.site_id == b.site_id && a.operation_ordinal == b.operation_ordinal && a.code_offset == b.code_offset && a.byte_count == b.byte_count
 }
 
 machine same_site(
     a: SemanticAttributionRow,
     b: SemanticAttributionRow
-) -> bool {
+) -> bool8 {
     a.site_kind == b.site_kind && a.site_id == b.site_id
 }
 
@@ -73,7 +73,7 @@ machine sift_down_attributions(
     rows: @mutable [SemanticAttributionRow],
     root_index: u64,
     heap_count: u64,
-    group_sites: bool
+    group_sites: bool8
 )
     requires heap_count <= rows.length && root_index < heap_count
     terminates by heap_count - root_index {
@@ -110,7 +110,7 @@ machine build_attributions_heap(
     rows: @mutable [SemanticAttributionRow],
     remaining_roots: u64,
     row_count: u64,
-    group_sites: bool
+    group_sites: bool8
 )
     requires row_count <= rows.length && remaining_roots <= row_count
     terminates by remaining_roots {
@@ -127,7 +127,7 @@ machine build_attributions_heap(
 machine drain_attributions_heap(
     rows: @mutable [SemanticAttributionRow],
     heap_count: u64,
-    group_sites: bool
+    group_sites: bool8
 )
     requires heap_count <= rows.length
     terminates by heap_count {
@@ -147,7 +147,7 @@ machine drain_attributions_heap(
 machine sort_attributions_heapsort(
     rows: @mutable [SemanticAttributionRow],
     row_count: u64,
-    group_sites: bool
+    group_sites: bool8
 )
     requires row_count <= rows.length {
     match row_count <= 1u64 {
@@ -161,7 +161,7 @@ machine sort_attributions_heapsort(
 
 machine row_span_fits_u64(
     row: SemanticAttributionRow
-) -> bool {
+) -> bool8 {
     row.code_offset <= 18446744073709551615u64 - row.byte_count
 }
 
@@ -244,8 +244,8 @@ machine attributions_sorted_loop(
     rows: @[SemanticAttributionRow],
     len: u64,
     idx: u64,
-    group_sites: bool
-) -> bool
+    group_sites: bool8
+) -> bool8
     requires len <= rows.length && idx >= 1u64 && idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -304,7 +304,7 @@ machine prior_same_site_conflicts(
     cur: SemanticAttributionRow,
     limit: u64,
     scan: u64
-) -> bool
+) -> bool8
     requires limit <= rows.length && scan <= limit
     terminates by limit - scan {
     transition scan < limit {
@@ -334,13 +334,13 @@ machine validate_attributions_loop(
     rows: @[SemanticAttributionRow],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= rows.length && idx <= len
     terminates by len - idx {
     transition idx < len {
         true -> {
             let cur: SemanticAttributionRow = rows[idx];
-            let order_ok: bool = match idx == 0u64 {
+            let order_ok: bool8 = match idx == 0u64 {
                 true -> true,
                 _ -> {
                     let prev: SemanticAttributionRow = rows[idx - 1u64];
@@ -359,7 +359,7 @@ machine validate_attributions_loop(
 public machine validate_attributions_canonical(
     rows: @[SemanticAttributionRow],
     len: u64
-) -> bool
+) -> bool8
     requires len <= rows.length {
     validate_attributions_loop(rows, len, 0u64)
 }
@@ -371,7 +371,7 @@ public machine validate_attributions_canonical(
 machine receipt_lt(
     a: CompletionReceiptRow,
     b: CompletionReceiptRow
-) -> bool {
+) -> bool8 {
     match a.argument_index != b.argument_index {
         true -> a.argument_index < b.argument_index,
         _ -> a.claim_id < b.claim_id
@@ -383,13 +383,13 @@ machine receipt_lt(
 machine sources_strictly_sorted_canonical(
     sources: @[ClaimSource],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= sources.length
     terminates by sources.length - idx {
     transition idx < sources.length {
         true -> {
             let cur: ClaimSource = sources[idx];
-            let prev_ok: bool = match idx == 0u64 {
+            let prev_ok: bool8 = match idx == 0u64 {
                 true -> true,
                 _ -> sources[idx - 1u64].claim_id < cur.claim_id
             };
@@ -407,7 +407,7 @@ machine receipt_claim_seen_earlier(
     claim_id: u32,
     limit: u64,
     scan: u64
-) -> bool
+) -> bool8
     requires limit <= receipts.length && scan <= limit
     terminates by limit - scan {
     transition scan < limit {
@@ -424,17 +424,17 @@ machine receipt_claim_seen_earlier(
 machine receipts_strictly_sorted_unique(
     receipts: @[CompletionReceiptRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= receipts.length
     terminates by receipts.length - idx {
     transition idx < receipts.length {
         true -> {
             let cur: CompletionReceiptRow = receipts[idx];
-            let prev_ok: bool = match idx == 0u64 {
+            let prev_ok: bool8 = match idx == 0u64 {
                 true -> true,
                 _ -> receipt_lt(receipts[idx - 1u64], cur)
             };
-            let dup: bool = receipt_claim_seen_earlier(receipts, cur.claim_id, idx, 0u64);
+            let dup: bool8 = receipt_claim_seen_earlier(receipts, cur.claim_id, idx, 0u64);
             match prev_ok && !dup {
                 true -> receipts_strictly_sorted_unique(receipts, idx + 1u64),
                 _ -> false
@@ -447,7 +447,7 @@ machine receipts_strictly_sorted_unique(
 machine source_matches_argument(
     arg: StructuralArg,
     src: ClaimSource
-) -> bool {
+) -> bool8 {
     match src.input_place == arg.place_id {
         true -> {
             match src.has_entry {
@@ -465,7 +465,7 @@ machine receipts_contains_pair_binary(
     claim_id: u32,
     lo: u64,
     span: u64
-) -> bool
+) -> bool8
     requires lo <= receipts.length && span <= receipts.length - lo
     terminates by span {
     let half: u64 = span >> 1u64;
@@ -562,7 +562,7 @@ public machine completion_receipts_have_exact_custody(
     args: @[StructuralArg],
     sources: @[ClaimSource],
     receipts: @[CompletionReceiptRow]
-) -> bool {
+) -> bool8 {
     match sources_strictly_sorted_canonical(sources, 0u64) && receipts_strictly_sorted_unique(receipts, 0u64) {
         true -> {
             let checked: MatchCheck = check_all_args_loop(args, sources, receipts, 0u64, 0u64);
@@ -581,7 +581,7 @@ machine bytes_equal_range(
     b: @[u8],
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires a.length == b.length && start <= end && end <= a.length
     terminates by end - start {
     transition start < end {
@@ -611,14 +611,14 @@ public machine verify_entry_bridge_bytes_raw(
     expected: @[u8],
     actual: @[u8],
     call_field_offset: u64,
-    is_aarch64: bool
-) -> bool {
+    is_aarch64: bool8
+) -> bool8 {
     match expected.length == actual.length && actual.length >= 4u64 && call_field_offset <= actual.length - 4u64 {
         true -> {
             let end: u64 = call_field_offset + 4u64;
-            let prefix_ok: bool = bytes_equal_range(expected, actual, 0u64, call_field_offset);
-            let suffix_ok: bool = bytes_equal_range(expected, actual, end, actual.length);
-            let bl_ok: bool = match is_aarch64 {
+            let prefix_ok: bool8 = bytes_equal_range(expected, actual, 0u64, call_field_offset);
+            let suffix_ok: bool8 = bytes_equal_range(expected, actual, end, actual.length);
+            let bl_ok: bool8 = match is_aarch64 {
                 true -> {
                     let word: u32 = read_u32_le(actual, call_field_offset);
                     (word & 4227858432u32) == 2483027968u32
@@ -637,7 +637,7 @@ machine verify_stack_switch_fixups_loop(
     fixup_offsets: @[u64],
     idx: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires expected.length == actual.length && idx <= fixup_offsets.length && cursor <= actual.length
     terminates by fixup_offsets.length - idx {
     transition idx < fixup_offsets.length {
@@ -667,7 +667,7 @@ public machine verify_stack_switch_bytes_raw(
     expected: @[u8],
     actual: @[u8],
     fixup_offsets: @[u64]
-) -> bool {
+) -> bool8 {
     match expected.length == actual.length {
         true -> verify_stack_switch_fixups_loop(expected, actual, fixup_offsets, 0u64, 0u64),
         _ -> false

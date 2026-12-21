@@ -15,7 +15,7 @@ public machine run_scalar_float_promotion_test<const Test: ScalarFloatPromotionT
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -99,8 +99,8 @@ public machine test_frame_addrs_invalidation_and_rpo()
             dst_vreg: 4u32
         }
     ];
-    let non_escaping: [bool; 4] = [false, true, false, false];
-    let multi_def: [bool; 6] = [false, false, false, false, false, false];
+    let non_escaping: [bool8; 4] = [false, true, false, false];
+    let multi_def: [bool8; 6] = [false, false, false, false, false, false];
     mutable addrs: [|sfp|::FrameAddrEntry; 6] = [
         |sfp|::FrameAddrEntry { known: false, slot: 0u32, byte_offset: 0u32 },
         |sfp|::FrameAddrEntry { known: false, slot: 0u32, byte_offset: 0u32 },
@@ -458,7 +458,7 @@ public machine test_cascading_dead_promoted_gpr_param_pruning()
             parameter_register: 30u32
         }
     ];
-    mutable dead_flags: [bool; 3] = [false, false, false];
+    mutable dead_flags: [bool8; 3] = [false, false, false];
 
     let summary: |bp|::DeadParamPruneSummary = |bp|::prune_dead_promoted_gpr_params(
         @mutable promoted[..],
@@ -679,8 +679,8 @@ public machine test_frame_addr_worklist_deep_chain_cycle_and_overflow()
             dst_vreg: 1u32
         }
     ];
-    let non_escaping: [bool; 4] = [false, false, false, true];
-    let multi_def: [bool; 10] = [
+    let non_escaping: [bool8; 4] = [false, false, false, true];
+    let multi_def: [bool8; 10] = [
         false,
         false,
         false,
@@ -718,8 +718,8 @@ public machine test_frame_addr_with_scratch_above_64_and_dirty_scratch()
         src_vreg: 0u32,
         dst_vreg: 0u32
     };
-    let non_escaping: [bool; 2] = [false, true];
-    mutable multi_def: [bool; 72];
+    let non_escaping: [bool8; 2] = [false, true];
+    mutable multi_def: [bool8; 72];
     multi_def[71u64] = true;
     mutable addrs: [|sfp|::FrameAddrEntry; 72];
     mutable worklist: [u64; 72];
@@ -831,11 +831,11 @@ public machine test_compute_rpo_into_exceeding_8_blocks()
     mutable blocks40: [|sfp|::CfgBlockEdges; 40];
     init_40_cfg_blocks(@mutable blocks40[..], 0u64);
     mutable out_rpo40: [u32; 40];
-    mutable visited40: [bool; 40];
+    mutable visited40: [bool8; 40];
     visited40[0u64] = true;
     visited40[37u64] = true;
     mutable stack_node120: [u64; 120];
-    mutable stack_expanded120: [bool; 120];
+    mutable stack_expanded120: [bool8; 120];
     stack_expanded120[0u64] = true;
     mutable post_order40: [u32; 40];
 

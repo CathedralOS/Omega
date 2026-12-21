@@ -10,7 +10,7 @@ public trait DriverSynchronizationTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {

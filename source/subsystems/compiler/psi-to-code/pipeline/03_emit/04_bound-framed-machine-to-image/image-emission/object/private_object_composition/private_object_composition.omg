@@ -38,7 +38,7 @@ public data SectionOffsetResult [copy] {
 }
 
 public data SymbolPlanRow [copy] {
-    valid: bool;
+    valid: bool8;
     kind: u32;
     section: u32;
 }
@@ -60,18 +60,18 @@ public data RemapResult [copy] {
 public data RootObjectHeader [copy] {
     target_id: u32;
     profile_id: u32;
-    has_composition_source: bool;
+    has_composition_source: bool8;
     existing_private_count: u64;
-    has_windows_internet: bool;
+    has_windows_internet: bool8;
     windows_internet_hash: u64;
 }
 
 public data RootObjectSummary [copy] {
     target_id: u32;
     profile_id: u32;
-    has_composition_source: bool;
+    has_composition_source: bool8;
     existing_private_count: u64;
-    has_windows_internet: bool;
+    has_windows_internet: bool8;
     windows_internet_hash: u64;
     demand_len: u64;
     demands: [u64; 4];
@@ -79,14 +79,14 @@ public data RootObjectSummary [copy] {
 
 public data PrivateObjectHeaderCsr [copy] {
     identity: u64;
-    has_callback_thunk_placement_index: bool;
+    has_callback_thunk_placement_index: bool8;
     target_id: u32;
     profile_id: u32;
-    has_hosted_entry: bool;
-    has_physical_entry: bool;
-    has_composition_source: bool;
+    has_hosted_entry: bool8;
+    has_physical_entry: bool8;
+    has_composition_source: bool8;
     existing_private_count: u64;
-    has_windows_internet: bool;
+    has_windows_internet: bool8;
     windows_internet_hash: u64;
     demand_start: u64;
     demand_len: u64;
@@ -94,14 +94,14 @@ public data PrivateObjectHeaderCsr [copy] {
 
 public data PrivateObjectSummary [copy] {
     identity: u64;
-    has_callback_thunk_placement_index: bool;
+    has_callback_thunk_placement_index: bool8;
     target_id: u32;
     profile_id: u32;
-    has_hosted_entry: bool;
-    has_physical_entry: bool;
-    has_composition_source: bool;
+    has_hosted_entry: bool8;
+    has_physical_entry: bool8;
+    has_composition_source: bool8;
     existing_private_count: u64;
-    has_windows_internet: bool;
+    has_windows_internet: bool8;
     windows_internet_hash: u64;
     demand_len: u64;
     demands: [u64; 4];
@@ -191,7 +191,7 @@ public machine remap_symbol_handle(
 // `remap_symbol_handle_soa` can resolve cache-cold misses in O(log S).
 public machine symbol_bindings_sorted(
     local_handles: @[u64]
-) -> bool {
+) -> bool8 {
     match local_handles.length <= 1u64 {
         true -> true,
         false -> scan_sorted(local_handles, 1u64)
@@ -200,7 +200,7 @@ public machine symbol_bindings_sorted(
     machine scan_sorted(
         local_handles: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= local_handles.length
         terminates by local_handles.length - idx {
         transition idx < local_handles.length {
@@ -222,7 +222,7 @@ public machine remap_symbol_handle_soa(
     local_handles: @[u64],
     linked_handles: @[u64],
     local_handle: u64,
-    is_sorted: bool
+    is_sorted: bool8
 ) -> RemapResult
     requires local_handles.length == linked_handles.length {
     match local_handle < local_handles.length {
@@ -238,7 +238,7 @@ public machine remap_symbol_handle_soa(
         local_handles: @[u64],
         linked_handles: @[u64],
         local_handle: u64,
-        is_sorted: bool
+        is_sorted: bool8
     ) -> RemapResult
         requires local_handles.length == linked_handles.length {
         match is_sorted {
@@ -345,7 +345,7 @@ machine demand_list_contains(
     demands: @[u64],
     demand_len: u64,
     identity: u64
-) -> bool
+) -> bool8
     requires demand_len <= demands.length {
     scan(demands, 0u64, demand_len, identity)
 
@@ -354,7 +354,7 @@ machine demand_list_contains(
         demand_index: u64,
         demand_len: u64,
         identity: u64
-    ) -> bool
+    ) -> bool8
         requires demand_index <= demand_len && demand_len <= demands.length
         terminates by demand_len - demand_index {
         transition demand_index < demand_len {
@@ -395,7 +395,7 @@ machine find_private_object_index(
 }
 
 data AppendDemandsResult [copy] {
-    overflow: bool;
+    overflow: bool8;
     demand_len: u64;
 }
 
@@ -428,7 +428,7 @@ machine append_unique_demands(
             false -> AppendDemandsResult { overflow: false, demand_len: demand_len },
             true -> {
                 let candidate: u64 = refs[ref_index];
-                let already_present: bool = demand_list_contains(demands, demand_len, candidate);
+                let already_present: bool8 = demand_list_contains(demands, demand_len, candidate);
                 transition already_present {
                     true -> append_one(demands, demand_len, refs, ref_index + 1u64, ref_len),
                     false -> {
@@ -541,8 +541,8 @@ public machine validate_private_object_composition_with_scratch(
             false -> COMP_OK,
             true -> {
                 let priv_obj: PrivateObjectSummary = private_objects[object_index];
-                let dup_identity: bool = identity_seen_before(private_objects, object_index, 0u64);
-                let bad_custody: bool = dup_identity || !demand_list_contains(demands, demand_len, priv_obj.identity) || !priv_obj.has_callback_thunk_placement_index
+                let dup_identity: bool8 = identity_seen_before(private_objects, object_index, 0u64);
+                let bad_custody: bool8 = dup_identity || !demand_list_contains(demands, demand_len, priv_obj.identity) || !priv_obj.has_callback_thunk_placement_index
                     || priv_obj.target_id != root.target_id || priv_obj.profile_id != root.profile_id || priv_obj.has_hosted_entry || priv_obj.has_physical_entry
                     || priv_obj.has_composition_source || priv_obj.existing_private_count != 0u64;
                 transition bad_custody {
@@ -557,7 +557,7 @@ public machine validate_private_object_composition_with_scratch(
         private_objects: @[PrivateObjectSummary],
         target_index: u64,
         earlier_index: u64
-    ) -> bool
+    ) -> bool8
         requires earlier_index <= target_index && target_index < private_objects.length
         terminates by target_index - earlier_index {
         transition earlier_index < target_index {
@@ -574,7 +574,7 @@ public machine validate_private_object_composition_with_scratch(
     machine check_windows_helper_agreement(
         private_objects: @[PrivateObjectSummary],
         object_index: u64,
-        linked_has_windows: bool,
+        linked_has_windows: bool8,
         linked_windows_hash: u64
     ) -> u32
         requires object_index <= private_objects.length
@@ -739,8 +739,8 @@ public machine validate_private_object_composition_csr(
             false -> COMP_OK,
             true -> {
                 let priv_obj: PrivateObjectHeaderCsr = private_objects[object_index];
-                let dup_identity: bool = identity_seen_before_csr(private_objects, object_index, 0u64);
-                let bad_custody: bool = dup_identity || !demand_list_contains(demands, demand_len, priv_obj.identity) || !priv_obj.has_callback_thunk_placement_index
+                let dup_identity: bool8 = identity_seen_before_csr(private_objects, object_index, 0u64);
+                let bad_custody: bool8 = dup_identity || !demand_list_contains(demands, demand_len, priv_obj.identity) || !priv_obj.has_callback_thunk_placement_index
                     || priv_obj.target_id != root.target_id || priv_obj.profile_id != root.profile_id || priv_obj.has_hosted_entry || priv_obj.has_physical_entry
                     || priv_obj.has_composition_source || priv_obj.existing_private_count != 0u64;
                 transition bad_custody {
@@ -755,7 +755,7 @@ public machine validate_private_object_composition_csr(
         private_objects: @[PrivateObjectHeaderCsr],
         target_index: u64,
         earlier_index: u64
-    ) -> bool
+    ) -> bool8
         requires earlier_index <= target_index && target_index < private_objects.length
         terminates by target_index - earlier_index {
         transition earlier_index < target_index {
@@ -772,7 +772,7 @@ public machine validate_private_object_composition_csr(
     machine check_windows_helper_agreement_csr(
         private_objects: @[PrivateObjectHeaderCsr],
         object_index: u64,
-        linked_has_windows: bool,
+        linked_has_windows: bool8,
         linked_windows_hash: u64
     ) -> u32
         requires object_index <= private_objects.length

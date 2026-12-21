@@ -4,28 +4,28 @@
 use {wire}/codec_bytes.omg as cb;
 
 public data X64SavedRegister [copy] {
-    is_xmm: bool;
+    is_xmm: bool8;
     reg_num: u8;
     offset: u64;
 }
 
 public data X64ChainMergeResult [copy] {
-    ok: bool;
+    ok: bool8;
     frame_bytes: u64;
     saved_count: u64;
 }
 
 public data X64DecodeResult [copy] {
-    ok: bool;
+    ok: bool8;
     frame_bytes: u64;
     saved_count: u64;
-    has_parent: bool;
+    has_parent: bool8;
     parent_begin: u32;
     parent_end: u32;
 }
 
 public data Arm64DecodeResult [copy] {
-    ok: bool;
+    ok: bool8;
     frame_bytes: u64;
     saved_count: u64;
     end_index: u64;
@@ -68,14 +68,14 @@ machine read_u32_checked(
 }
 
 data X64SlotStep [copy] {
-    ok: bool;
+    ok: bool8;
     next_index: u64;
     frame_bytes: u64;
     saved_count: u64;
 }
 
 data Arm64CodeStep [copy] {
-    ok: bool;
+    ok: bool8;
     next_index: u64;
     frame_bytes: u64;
     saved_count: u64;
@@ -94,7 +94,7 @@ machine add_u64_checked(
 machine decode_x64_unwind_info_impl(
     buf: @[u8],
     pos: u64,
-    record_saved: bool,
+    record_saved: bool8,
     saved_out: @mutable [X64SavedRegister]
 ) -> X64DecodeResult {
     let fail_res: X64DecodeResult = X64DecodeResult {
@@ -118,7 +118,7 @@ machine decode_x64_unwind_info_impl(
     machine decode_hdr(
         buf: @[u8],
         pos: u64,
-        record_saved: bool,
+        record_saved: bool8,
         saved_out: @mutable [X64SavedRegister],
         fail_res: X64DecodeResult
     ) -> X64DecodeResult
@@ -145,10 +145,10 @@ machine decode_x64_unwind_info_impl(
     }
 
     machine record_saved_reg(
-        record_saved: bool,
+        record_saved: bool8,
         saved_out: @mutable [X64SavedRegister],
         saved_count: u64,
-        is_xmm: bool,
+        is_xmm: bool8,
         reg_num: u8,
         offset: u64
     ) -> |cb|::OptU64 {
@@ -181,8 +181,8 @@ machine decode_x64_unwind_info_impl(
         prev_off: u8,
         frame_bytes: u64,
         saved_count: u64,
-        chained: bool,
-        record_saved: bool,
+        chained: bool8,
+        record_saved: bool8,
         saved_out: @mutable [X64SavedRegister],
         fail_res: X64DecodeResult
     ) -> X64DecodeResult
@@ -244,7 +244,7 @@ machine decode_x64_unwind_info_impl(
         info: u8,
         frame_bytes: u64,
         saved_count: u64,
-        record_saved: bool,
+        record_saved: bool8,
         saved_out: @mutable [X64SavedRegister]
     ) -> X64SlotStep
         requires slots_base <= 18446744073709551004u64 && count <= 255u64 && slot_index < count {
@@ -366,7 +366,7 @@ machine decode_x64_unwind_info_impl(
         info: u8,
         frame_bytes: u64,
         saved_count: u64,
-        record_saved: bool,
+        record_saved: bool8,
         saved_out: @mutable [X64SavedRegister],
         fail_step: X64SlotStep
     ) -> X64SlotStep
@@ -467,7 +467,7 @@ machine decode_x64_unwind_info_impl(
         count: u64,
         frame_bytes: u64,
         saved_count: u64,
-        chained: bool,
+        chained: bool8,
         fail_res: X64DecodeResult
     ) -> X64DecodeResult
         requires slots_base <= 18446744073709551004u64 && count <= 255u64 {
@@ -530,7 +530,7 @@ machine shift_saved_offsets_loop(
     count: u64,
     idx: u64,
     delta: u64
-) -> bool
+) -> bool8
     requires count <= saved.length && idx <= count
     terminates by count - idx {
     transition idx >= count {
@@ -764,12 +764,12 @@ public machine decode_arm64_codes(
                         }
                     },
                     _ -> {
-                        let is_regp: bool = b >= 200u8 && b <= 203u8;
-                        let is_lrpair: bool = b >= 214u8 && b <= 215u8;
-                        let is_fregp: bool = b >= 216u8 && b <= 217u8;
-                        let is_pair: bool = is_regp || is_lrpair || is_fregp;
-                        let is_reg_single: bool = b >= 208u8 && b <= 211u8;
-                        let is_single: bool = is_reg_single || (b >= 220u8 && b <= 221u8);
+                        let is_regp: bool8 = b >= 200u8 && b <= 203u8;
+                        let is_lrpair: bool8 = b >= 214u8 && b <= 215u8;
+                        let is_fregp: bool8 = b >= 216u8 && b <= 217u8;
+                        let is_pair: bool8 = is_regp || is_lrpair || is_fregp;
+                        let is_reg_single: bool8 = b >= 208u8 && b <= 211u8;
+                        let is_single: bool8 = is_reg_single || (b >= 220u8 && b <= 221u8);
                         transition !is_pair && !is_single {
                             true -> fail_step,
                             _ -> {
@@ -777,7 +777,7 @@ public machine decode_arm64_codes(
                                     false -> fail_step,
                                     _ -> {
                                         let low: u8 = codes[code_index + 1u64];
-                                        let reg_ok: bool = match is_regp {
+                                        let reg_ok: bool8 = match is_regp {
                                             true -> (((b & 3u8) << 2u8) | (low >> 6u8)) <= 9u8,
                                             _ ->
                                                 match is_lrpair {

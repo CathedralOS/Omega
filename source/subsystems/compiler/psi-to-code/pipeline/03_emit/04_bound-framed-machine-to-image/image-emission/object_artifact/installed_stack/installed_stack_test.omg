@@ -13,7 +13,7 @@ public machine run_installed_stack_test<const Test: InstalledStackTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -128,7 +128,7 @@ public machine test_unique_installed_machine_soa()
     crashes? Trap {
     // Dense 1-based prefix hits direct probe; sparse tail uses binary search; duplicate at probe rejects.
     let dense: [u64; 4] = [1u64, 2u64, 3u64, 10u64];
-    let sorted: bool = |ist|::installed_machines_sorted(@dense[..]);
+    let sorted: bool8 = |ist|::installed_machines_sorted(@dense[..]);
     assert_true(sorted);
     let r1: |ist|::MachineLookupResult = |ist|::find_unique_installed_machine_soa(@dense[..], 1u64, sorted);
     let r3: |ist|::MachineLookupResult = |ist|::find_unique_installed_machine_soa(@dense[..], 3u64, sorted);
@@ -146,7 +146,7 @@ public machine test_unique_installed_machine_soa()
 
     // Unsorted table falls back to linear scan with exact duplicate rejection.
     let unsorted: [u64; 4] = [10u64, 2u64, 1u64, 2u64];
-    let unsorted_flag: bool = |ist|::installed_machines_sorted(@unsorted[..]);
+    let unsorted_flag: bool8 = |ist|::installed_machines_sorted(@unsorted[..]);
     assert_true(!unsorted_flag);
     let u10: |ist|::MachineLookupResult = |ist|::find_unique_installed_machine_soa(@unsorted[..], 10u64, unsorted_flag);
     let u_dup: |ist|::MachineLookupResult = |ist|::find_unique_installed_machine_soa(@unsorted[..], 2u64, unsorted_flag);

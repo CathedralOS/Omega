@@ -37,7 +37,7 @@ public machine with_pam_bufs<const Test: PamTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     ensures ok
     crashes? Trap {

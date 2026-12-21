@@ -10,18 +10,18 @@ public data CleanupInst [copy] {
     id: u32;
     kind: u8;
     dst: u32;
-    uses_flags: bool;
-    clobbers_flags: bool;
-    has_obligations_or_edges: bool;
-    has_work: bool;
+    uses_flags: bool8;
+    clobbers_flags: bool8;
+    has_obligations_or_edges: bool8;
+    has_work: bool8;
 }
 
 public data BoolBranchPlan [copy] {
     kind: u8;
-    swap_cmp_operands: bool;
-    has_bump_imm: bool;
+    swap_cmp_operands: bool8;
+    has_bump_imm: bool8;
     bumped_imm: u64;
-    invert_branch: bool;
+    invert_branch: bool8;
 }
 
 public data ByteInterval [copy] {
@@ -31,13 +31,13 @@ public data ByteInterval [copy] {
 
 public machine is_materialize_bool(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind >= 1u8 && kind <= 5u8
 }
 
 public machine is_scalar_cmp(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind >= 6u8 && kind <= 8u8
 }
 
@@ -47,10 +47,10 @@ public machine can_invert_fallthrough(
     old_nonzero: u32,
     old_zero: u32,
     fallthrough_pred_counts: @[u32],
-    fallthrough_has_next: @[bool],
+    fallthrough_has_next: @[bool8],
     fallthrough_next: @[u32],
     fallthrough_next_count: u64
-) -> bool {
+) -> bool8 {
     let nz_idx: u64 = old_nonzero as u64;
     match nz_idx >= fallthrough_pred_counts.length {
         true -> false,
@@ -66,11 +66,11 @@ public machine can_invert_fallthrough(
     machine walk(
         block_id: u32,
         cursor: u32,
-        fallthrough_has_next: @[bool],
+        fallthrough_has_next: @[bool8],
         fallthrough_next: @[u32],
         step: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires step <= limit
         terminates by limit - step {
         match cursor == block_id {
@@ -96,8 +96,8 @@ public machine can_invert_fallthrough(
 
 machine plan_lt(
     plan_kind: u8,
-    true_is_when_zero: bool,
-    can_invert: bool
+    true_is_when_zero: bool8,
+    can_invert: bool8
 ) -> BoolBranchPlan {
     match !true_is_when_zero {
         true -> BoolBranchPlan {
@@ -130,11 +130,11 @@ machine plan_lt(
 machine plan_le(
     plan_kind: u8,
     cmp_kind: u8,
-    cmp_is_swappable_reg_cmp: bool,
+    cmp_is_swappable_reg_cmp: bool8,
     cmp_imm: u64,
     max_scalar_imm: u64,
-    true_is_when_zero: bool,
-    can_invert: bool
+    true_is_when_zero: bool8,
+    can_invert: bool8
 ) -> BoolBranchPlan {
     let none: BoolBranchPlan = BoolBranchPlan {
         kind: 0u8,
@@ -204,11 +204,11 @@ machine plan_le(
 public machine plan_boolean_branch_fold(
     cset_kind: u8,
     cmp_kind: u8,
-    cmp_is_swappable_reg_cmp: bool,
+    cmp_is_swappable_reg_cmp: bool8,
     cmp_imm: u64,
     max_scalar_imm: u64,
-    true_is_when_zero: bool,
-    can_invert: bool
+    true_is_when_zero: bool8,
+    can_invert: bool8
 ) -> BoolBranchPlan {
     let none: BoolBranchPlan = BoolBranchPlan {
         kind: 0u8,
@@ -250,13 +250,13 @@ public machine plan_boolean_branch_fold(
 public machine mark_dead_booleans_and_compares(
     insts: @[CleanupInst],
     use_counts: @[u32],
-    multi_def: @[bool],
-    protected_origin: @[bool],
-    term_reads_flags: bool,
-    flags_dead_into_successors: bool,
-    is_block_settled: bool,
-    can_transfer_to_term: bool,
-    removed: @mutable [bool]
+    multi_def: @[bool8],
+    protected_origin: @[bool8],
+    term_reads_flags: bool8,
+    flags_dead_into_successors: bool8,
+    is_block_settled: bool8,
+    can_transfer_to_term: bool8,
+    removed: @mutable [bool8]
 ) -> u64 {
     match is_block_settled || removed.length < insts.length {
         true -> {
@@ -266,13 +266,13 @@ public machine mark_dead_booleans_and_compares(
         },
         false -> {
             clear_removed(removed, insts.length, 0u64);
-            let initial_nzcv_live: bool = term_reads_flags || !flags_dead_into_successors;
+            let initial_nzcv_live: bool8 = term_reads_flags || !flags_dead_into_successors;
             walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, insts.length, initial_nzcv_live, 0u64)
         }
     }
 
     machine clear_removed(
-        removed: @mutable [bool],
+        removed: @mutable [bool8],
         count: u64,
         idx: u64
     )
@@ -290,12 +290,12 @@ public machine mark_dead_booleans_and_compares(
     machine walk(
         insts: @[CleanupInst],
         use_counts: @[u32],
-        multi_def: @[bool],
-        protected_origin: @[bool],
-        can_transfer_to_term: bool,
-        removed: @mutable [bool],
+        multi_def: @[bool8],
+        protected_origin: @[bool8],
+        can_transfer_to_term: bool8,
+        removed: @mutable [bool8],
         remaining: u64,
-        nzcv_live: bool,
+        nzcv_live: bool8,
         removed_count: u64
     ) -> u64
         requires remaining <= insts.length && insts.length <= removed.length
@@ -306,11 +306,11 @@ public machine mark_dead_booleans_and_compares(
                 let idx: u64 = remaining - 1u64;
                 let inst: CleanupInst = insts[idx];
                 let id_idx: u64 = inst.id as u64;
-                let is_prot: bool = match id_idx < protected_origin.length {
+                let is_prot: bool8 = match id_idx < protected_origin.length {
                     true -> protected_origin[id_idx],
                     false -> true
                 };
-                let prov_ok: bool = !inst.has_obligations_or_edges && (can_transfer_to_term || !inst.has_work);
+                let prov_ok: bool8 = !inst.has_obligations_or_edges && (can_transfer_to_term || !inst.has_work);
                 let inc_removed: u64 = match removed_count < insts.length {
                     true -> removed_count + 1u64,
                     false -> removed_count
@@ -322,7 +322,7 @@ public machine mark_dead_booleans_and_compares(
                             true -> use_counts[dst_idx],
                             false -> 1u32
                         };
-                        let is_md: bool = match dst_idx < multi_def.length {
+                        let is_md: bool8 = match dst_idx < multi_def.length {
                             true -> multi_def[dst_idx],
                             false -> true
                         };
@@ -345,7 +345,7 @@ public machine mark_dead_booleans_and_compares(
                                     false -> walk(insts, use_counts, multi_def, protected_origin, can_transfer_to_term, removed, idx, false, removed_count)
                                 },
                             false -> {
-                                let next_live: bool = match inst.uses_flags {
+                                let next_live: bool8 = match inst.uses_flags {
                                     true -> true,
                                     false ->
                                         match inst.clobbers_flags {
@@ -366,7 +366,7 @@ public machine intervals_cover_range(
     intervals: @[ByteInterval],
     start: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     match start < end {
         false -> false,
         true -> advance(intervals, start, end, 0u64)
@@ -377,7 +377,7 @@ public machine intervals_cover_range(
         covered: u64,
         end: u64,
         steps: u64
-    ) -> bool
+    ) -> bool8
         requires steps <= intervals.length
         terminates by intervals.length - steps {
         transition covered < end && steps < intervals.length {

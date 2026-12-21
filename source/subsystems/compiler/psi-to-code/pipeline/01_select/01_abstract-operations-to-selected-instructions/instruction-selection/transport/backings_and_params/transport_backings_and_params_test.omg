@@ -13,7 +13,7 @@ public machine run_transport_backings_and_params_test<const Test: TransportBacki
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -295,7 +295,7 @@ public machine test_foreign_scalar_backing_closure()
         empty_edge,
         empty_edge
     ];
-    mutable grounded: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable grounded: [bool8; 8] = [false, false, false, false, false, false, false, false];
     mutable worklist: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     assert_true(|tbp|::matches_foreign_scalar_backing(

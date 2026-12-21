@@ -42,14 +42,14 @@ public const U32_MAX_U64: u64 = 4294967295u64;
 // ---------------------------------------------------------------------------
 
 public data BoundaryLocalSlot [copy] {
-    is_boundary: bool;
+    is_boundary: bool8;
     operation: u64;
     byte_size: u64;
     alignment: u64;
 }
 
 public data FrameLocalPlacement [copy] {
-    is_boundary: bool;
+    is_boundary: bool8;
     operation: u64;
     size_bytes: u64;
     alignment_bytes: u64;
@@ -68,10 +68,10 @@ public data FloatingControlRequest [copy] {
     call_position: u64;
     restore_position: u64;
     save_position: u64;
-    has_operation: bool;
-    has_transport: bool;
-    has_restore_position: bool;
-    has_save_position: bool;
+    has_operation: bool8;
+    has_transport: bool8;
+    has_restore_position: bool8;
+    has_save_position: bool8;
 }
 
 public data SpanObligationRecord [copy] {
@@ -254,7 +254,7 @@ public machine derive_floating_control_plan(
                                                         true -> {
                                                             let home: BoundaryLocalSlot = homes[home_hit.index];
                                                             let place: FrameLocalPlacement = placements[place_hit.index];
-                                                            let extent_ok: bool = home.byte_size == 8u64 && home.alignment == 8u64 && place.size_bytes == 8u64
+                                                            let extent_ok: bool8 = home.byte_size == 8u64 && home.alignment == 8u64 && place.size_bytes == 8u64
                                                                 && place.alignment_bytes == 8u64 && place.frame_offset_bytes >= frame.outgoing_abi_area_bytes
                                                                 && place.frame_offset_bytes % 8u64 == 0u64 && place.frame_offset_bytes <= frame.frame_size_bytes
                                                                 && 8u64 <= frame.frame_size_bytes - place.frame_offset_bytes;
@@ -334,7 +334,7 @@ public machine derive_floating_control_plan(
 public data OutgoingArgSlotMeta [copy] {
     invocation_site: u64;
     argument_index: u64;
-    is_argument_role: bool;
+    is_argument_role: bool8;
     abi_stack_byte_offset: u64;
     byte_size: u64;
     alignment: u64;
@@ -349,7 +349,7 @@ public data ArgVirtualRegMeta [copy] {
 public data CallOperandMeta [copy] {
     operand_slot: u64;
     virtual_register: u64;
-    fixed_view_matches: bool;
+    fixed_view_matches: bool8;
 }
 
 public data ArgBlockInst [copy] {
@@ -362,12 +362,12 @@ public data ArgBlockInst [copy] {
     single_prov_value: u64;
     op0_vreg: u64;
     op1_vreg: u64;
-    outgoing_is_argument_role: bool;
-    invocation_prov_matches: bool;
-    single_prov_value_matches: bool;
-    has_op0: bool;
-    has_op1: bool;
-    rematerializes_expected_arg: bool;
+    outgoing_is_argument_role: bool8;
+    invocation_prov_matches: bool8;
+    single_prov_value_matches: bool8;
+    has_op0: bool8;
+    has_op1: bool8;
+    rematerializes_expected_arg: bool8;
 }
 
 public data ScalarArgSpec [copy] {
@@ -384,7 +384,7 @@ public data ScalarArgSpec [copy] {
 }
 
 public data ArgSpanResult [copy] {
-    valid: bool;
+    valid: bool8;
     span_len: u64;
 }
 
@@ -406,7 +406,7 @@ machine find_unique_outgoing_slot(
         false -> UniqueSlotHit { found_count: found_count, index: found_index },
         true -> {
             let slot: OutgoingArgSlotMeta = slots[slot_index];
-            let matches: bool = slot.invocation_site == invocation_site && slot.argument_index == argument_index && slot.is_argument_role;
+            let matches: bool8 = slot.invocation_site == invocation_site && slot.argument_index == argument_index && slot.is_argument_role;
             match matches {
                 true ->
                     match found_count == 0u64 {
@@ -438,7 +438,7 @@ machine scan_unique_outgoing_address_inst(
         false -> UniqueSlotHit { found_count: found_count, index: found_index },
         true -> {
             let cand: ArgBlockInst = block_insts[inst_index];
-            let ok: bool = cand.kind == INST_FRAME_ADDR_OUTGOING && cand.outgoing_invocation_site == invocation_site && cand.outgoing_argument_index == argument_index
+            let ok: bool8 = cand.kind == INST_FRAME_ADDR_OUTGOING && cand.outgoing_invocation_site == invocation_site && cand.outgoing_argument_index == argument_index
                 && cand.outgoing_is_argument_role && cand.byte_offset == 0u64 && cand.invocation_prov_matches && cand.single_prov_value_matches
                 && cand.single_prov_value == source_value;
             match ok {
@@ -570,7 +570,7 @@ public machine derive_scalar_argument_span(
                                 false -> ArgSpanResult { valid: false, span_len: 0u64 },
                                 true -> {
                                     let slot: OutgoingArgSlotMeta = outgoing_slots[slot_hit.index];
-                                    let slot_ok: bool = slot.abi_stack_byte_offset == arg.stack_byte_offset && slot.byte_size == arg.location_byte_size
+                                    let slot_ok: bool8 = slot.abi_stack_byte_offset == arg.stack_byte_offset && slot.byte_size == arg.location_byte_size
                                         && slot.alignment == arg.alignment;
                                     match slot_ok {
                                         false -> ArgSpanResult { valid: false, span_len: 0u64 },
@@ -592,7 +592,8 @@ public machine derive_scalar_argument_span(
                                                         true -> {
                                                             let addr_inst: ArgBlockInst = block_insts[addr_idx];
                                                             let next_inst: ArgBlockInst = block_insts[next_idx];
-                                                            let has_remat: bool = next_inst.has_op0 && next_inst.rematerializes_expected_arg && next_inst.op0_vreg < vreg_count;
+                                                            let has_remat: bool8 = next_inst.has_op0 && next_inst.rematerializes_expected_arg
+                                                                && next_inst.op0_vreg < vreg_count;
                                                             let remat_vreg: u64 = next_inst.op0_vreg;
                                                             let store_idx: u64 = match has_remat {
                                                                 true -> next_idx + 1u64,
@@ -602,7 +603,7 @@ public machine derive_scalar_argument_span(
                                                                 false -> ArgSpanResult { valid: false, span_len: 0u64 },
                                                                 true -> {
                                                                     let store_inst: ArgBlockInst = block_insts[store_idx];
-                                                                    let store_ok: bool = store_inst.kind == INST_STORE && store_inst.byte_offset == 0u64
+                                                                    let store_ok: bool8 = store_inst.kind == INST_STORE && store_inst.byte_offset == 0u64
                                                                         && store_inst.byte_size == arg.location_byte_size && store_inst.invocation_prov_matches
                                                                         && store_inst.single_prov_value_matches && store_inst.single_prov_value == arg.source_value
                                                                         && store_inst.has_op0 && store_inst.op0_vreg < vreg_count;
@@ -610,9 +611,9 @@ public machine derive_scalar_argument_span(
                                                                         false -> ArgSpanResult { valid: false, span_len: 0u64 },
                                                                         true -> {
                                                                             let addr_reg: ArgVirtualRegMeta = vregs[store_inst.op0_vreg];
-                                                                            let addr_reg_ok: bool = addr_reg.origin_kind == VREG_SCALAR_ABI_ADDRESS
+                                                                            let addr_reg_ok: bool8 = addr_reg.origin_kind == VREG_SCALAR_ABI_ADDRESS
                                                                                 && addr_reg.origin_inst_id == addr_inst.id && addr_reg.origin_source_value == arg.source_value;
-                                                                            let remat_ok: bool = match has_remat {
+                                                                            let remat_ok: bool8 = match has_remat {
                                                                                 false -> true,
                                                                                 true -> store_inst.has_op1 && store_inst.op1_vreg == remat_vreg
                                                                             };
@@ -684,24 +685,24 @@ public const RT_ORIGIN_INST_SCRATCH: u8 = 7u8;
 public const RT_ORIGIN_SPILL_ADDR: u8 = 8u8;
 
 public data SpillRowSpec [copy] {
-    present: bool;
+    present: bool8;
     constraint_key: u64;
     implicit_uses_hash: u64;
-    implicit_defs_empty: bool;
+    implicit_defs_empty: bool8;
     clobbers_hash: u64;
     operand_count: u64;
     op0_slot: u64;
     op0_access: u8;
     op0_class: u64;
-    op0_has_fixed_view: bool;
-    op0_has_tied_to: bool;
-    op0_early_clobber: bool;
+    op0_has_fixed_view: bool8;
+    op0_has_tied_to: bool8;
+    op0_early_clobber: bool8;
     op1_slot: u64;
     op1_access: u8;
     op1_class: u64;
-    op1_has_fixed_view: bool;
-    op1_has_tied_to: bool;
-    op1_early_clobber: bool;
+    op1_has_fixed_view: bool8;
+    op1_has_tied_to: bool8;
+    op1_early_clobber: bool8;
 }
 
 public data SpillRows [copy] {
@@ -715,9 +716,9 @@ public data TransportOperand [copy] {
     virtual_register: u64;
     access: u8;
     reg_class: u64;
-    has_fixed_view: bool;
-    has_tied_to: bool;
-    early_clobber: bool;
+    has_fixed_view: bool8;
+    has_tied_to: bool8;
+    early_clobber: bool8;
 }
 
 public data TransportVReg [copy] {
@@ -726,7 +727,7 @@ public data TransportVReg [copy] {
     scalar_kind: u8;
     scalar_width_bits: u64;
     definition_site: u64;
-    has_entry_fixed_view: bool;
+    has_entry_fixed_view: bool8;
     origin_kind: u8;
     origin_inst_id: u64;
     origin_operand: u64;
@@ -748,26 +749,26 @@ public data TransportBlockInst [copy] {
     slot_spill_register: u64;
     slot_boundary_operation: u64;
     byte_offset: u64;
-    writes_spill_slot: bool;
+    writes_spill_slot: bool8;
     prov_op_count: u64;
     prov_first_op: u64;
-    prov_edges_empty: bool;
-    prov_obligations_empty: bool;
-    prov_work_empty: bool;
-    prov_values_empty: bool;
-    implicit_uses_empty: bool;
+    prov_edges_empty: bool8;
+    prov_obligations_empty: bool8;
+    prov_work_empty: bool8;
+    prov_values_empty: bool8;
+    implicit_uses_empty: bool8;
     implicit_uses_hash: u64;
-    implicit_defs_empty: bool;
-    clobbers_empty: bool;
+    implicit_defs_empty: bool8;
+    clobbers_empty: bool8;
     clobbers_hash: u64;
-    has_memory_access: bool;
+    has_memory_access: bool8;
     operand_count: u64;
     op0: TransportOperand;
     op1: TransportOperand;
 }
 
 public data SavePositionResult [copy] {
-    found: bool;
+    found: bool8;
     position: u64;
 }
 
@@ -855,8 +856,8 @@ machine scan_unique_word_spill_slot_loop(
     spill_register: u64,
     idx: u64,
     found_count: u64,
-    valid_word: bool
-) -> bool
+    valid_word: bool8
+) -> bool8
     requires slot_count <= slots.length && idx <= slot_count
     terminates by slot_count - idx {
     match idx < slot_count {
@@ -888,7 +889,7 @@ public machine find_word_spill_slot(
     slot_count: u64,
     spill_register: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires slot_count <= slots.length && idx <= slot_count {
     scan_unique_word_spill_slot_loop(slots, slot_count, spill_register, idx, 0u64, false)
 }
@@ -959,7 +960,7 @@ machine find_last_spill_writer_loop(
 public machine restates_spill_origin(
     victim: TransportVReg,
     reload: TransportVReg
-) -> bool {
+) -> bool8 {
     let vk: u8 = victim.origin_kind;
     let rk: u8 = reload.origin_kind;
     match rk == RT_ORIGIN_INST_RESULT {
@@ -982,12 +983,12 @@ machine operand_matches_row_slot(
     expected_slot: u64,
     expected_access: u8,
     expected_class: u64,
-    expected_fixed: bool,
-    expected_tied: bool,
-    expected_early: bool,
+    expected_fixed: bool8,
+    expected_tied: bool8,
+    expected_early: bool8,
     required_slot: u64,
     required_access: u8
-) -> bool {
+) -> bool8 {
     actual.operand_slot == required_slot && expected_slot == actual.operand_slot && actual.access == required_access && expected_access == actual.access
         && expected_class == actual.reg_class && !actual.has_fixed_view && !expected_fixed && !actual.has_tied_to && !expected_tied && !actual.early_clobber
         && !expected_early
@@ -997,8 +998,8 @@ public machine matches_spill_row(
     inst: TransportBlockInst,
     row: SpillRowSpec,
     data_access: u8
-) -> bool {
-    let header_ok: bool = row.present && inst.constraint_key == row.constraint_key && inst.implicit_uses_hash == row.implicit_uses_hash && inst.implicit_defs_empty
+) -> bool8 {
+    let header_ok: bool8 = row.present && inst.constraint_key == row.constraint_key && inst.implicit_uses_hash == row.implicit_uses_hash && inst.implicit_defs_empty
         && row.implicit_defs_empty && inst.clobbers_hash == row.clobbers_hash && inst.operand_count == row.operand_count;
     match header_ok {
         false -> false,
@@ -1052,7 +1053,7 @@ public machine validate_float_transfer(
     inst: TransportBlockInst,
     row: SpillRowSpec,
     access: u8
-) -> bool
+) -> bool8
     requires vreg_count <= vregs.length {
     match inst.operand_count == 2u64 && inst.prov_values_empty && !inst.has_memory_access && matches_spill_row(inst, row, access) {
         false -> false,
@@ -1064,7 +1065,7 @@ public machine validate_float_transfer(
                 true -> {
                     let data_val: TransportVReg = vregs[data_idx];
                     let temp_val: TransportVReg = vregs[temp_idx];
-                    let is_ieee_float: bool = data_val.scalar_kind == RT_SCALAR_FLOAT32 || data_val.scalar_kind == RT_SCALAR_FLOAT64;
+                    let is_ieee_float: bool8 = data_val.scalar_kind == RT_SCALAR_FLOAT32 || data_val.scalar_kind == RT_SCALAR_FLOAT64;
                     data_val.reg_class == inst.op0.reg_class && temp_val.reg_class == inst.op1.reg_class && is_ieee_float && data_val.id != temp_val.id
                         && temp_val.origin_kind == RT_ORIGIN_INST_SCRATCH && temp_val.origin_inst_id == inst.id && temp_val.origin_operand == 1u64
                 }
@@ -1075,7 +1076,7 @@ public machine validate_float_transfer(
 
 machine prov_clean_for_transport(
     inst: TransportBlockInst
-) -> bool {
+) -> bool8 {
     inst.prov_op_count == 0u64 && inst.prov_edges_empty && inst.prov_obligations_empty && inst.prov_work_empty
 }
 
@@ -1083,7 +1084,7 @@ machine validate_store64_spill_inst(
     slots: @[SpillSlotRecord],
     slot_count: u64,
     inst: TransportBlockInst
-) -> bool
+) -> bool8
     requires slot_count <= slots.length {
     prov_clean_for_transport(inst) && inst.kind == RT_KIND_STORE64_SPILL && inst.byte_offset == 0u64 && inst.operand_count == 2u64 && inst.prov_values_empty
         && inst.op0.access == RT_ACCESS_USE && inst.op1.access == RT_ACCESS_DEF && inst.implicit_defs_empty && find_word_spill_slot(
@@ -1100,7 +1101,7 @@ machine validate_frame_addr_spill_inst(
     slots: @[SpillSlotRecord],
     slot_count: u64,
     inst: TransportBlockInst
-) -> bool
+) -> bool8
     requires vreg_count <= vregs.length && slot_count <= slots.length {
     match prov_clean_for_transport(inst) && inst.kind == RT_KIND_FRAME_ADDR_SPILL && inst.byte_offset == 0u64 && inst.operand_count == 1u64 && inst.prov_values_empty
             && inst.op0.access == RT_ACCESS_DEF && find_word_spill_slot(slots, slot_count, inst.slot_spill_register, 0u64) {
@@ -1125,7 +1126,7 @@ machine validate_store_float64_spill_inst(
     slot_count: u64,
     inst: TransportBlockInst,
     row: SpillRowSpec
-) -> bool
+) -> bool8
     requires vreg_count <= vregs.length && slot_count <= slots.length {
     prov_clean_for_transport(inst) && inst.kind == RT_KIND_STORE_FLOAT64_FRAME_SPILL && inst.byte_offset == 0u64 && validate_float_transfer(
         vregs,
@@ -1146,7 +1147,7 @@ public machine validate_private_transport(
     block_len: u64,
     position: u64,
     rows: SpillRows
-) -> bool
+) -> bool8
     requires vreg_count <= vregs.length && slot_count <= slots.length && block_len <= block_insts.length && position < block_len {
     let inst: TransportBlockInst = block_insts[position];
     match prov_clean_for_transport(inst) {
@@ -1184,8 +1185,8 @@ public machine validate_private_transport(
                                         false ->
                                             match inst.kind == RT_KIND_LOAD_FLOAT64_FRAME_SPILL || inst.kind == RT_KIND_LOAD64_FRAME_SPILL {
                                                 true -> {
-                                                    let is_float: bool = inst.kind == RT_KIND_LOAD_FLOAT64_FRAME_SPILL;
-                                                    let row_ok: bool = match is_float {
+                                                    let is_float: bool8 = inst.kind == RT_KIND_LOAD_FLOAT64_FRAME_SPILL;
+                                                    let row_ok: bool8 = match is_float {
                                                         true -> validate_float_transfer(vregs, vreg_count, inst, rows.float_load, RT_ACCESS_DEF),
                                                         false -> inst.operand_count == 1u64 && matches_spill_row(inst, rows.word, RT_ACCESS_DEF)
                                                     };
@@ -1209,7 +1210,7 @@ public machine validate_private_transport(
                                                                         false -> orig_idx,
                                                                         true -> {
                                                                             let store_inst: TransportBlockInst = block_insts[last_writer];
-                                                                            let store_valid: bool = match is_float {
+                                                                            let store_valid: bool8 = match is_float {
                                                                                 true ->
                                                                                     validate_store_float64_spill_inst(
                                                                                         vregs,
@@ -1351,7 +1352,7 @@ machine check_save_envelope_loop(
     rows: SpillRows,
     pos: u64,
     call_position: u64
-) -> bool
+) -> bool8
     requires vreg_count <= vregs.length && slot_count <= slots.length && block_len <= block_insts.length
     requires call_position <= block_len && pos <= call_position
     terminates by call_position - pos {
@@ -1359,8 +1360,8 @@ machine check_save_envelope_loop(
         false -> true,
         true -> {
             let inst: TransportBlockInst = block_insts[pos];
-            let belongs_to_call: bool = inst.prov_op_count > 0u64 && inst.prov_first_op == operation;
-            let ok: bool = belongs_to_call || validate_private_transport(vregs, vreg_count, slots, slot_count, block_insts, block_len, pos, rows);
+            let belongs_to_call: bool8 = inst.prov_op_count > 0u64 && inst.prov_first_op == operation;
+            let ok: bool8 = belongs_to_call || validate_private_transport(vregs, vreg_count, slots, slot_count, block_insts, block_len, pos, rows);
             match ok {
                 false -> false,
                 true -> check_save_envelope_loop(vregs, vreg_count, slots, slot_count, block_insts, block_len, operation, rows, pos + 1u64, call_position)
@@ -1391,7 +1392,7 @@ public machine validate_save_position(
                 true -> {
                     let save_pos: u64 = save_hit.index;
                     let save_inst: TransportBlockInst = block_insts[save_pos];
-                    let save_prov_ok: bool = save_inst.prov_op_count == 1u64 && save_inst.prov_first_op == operation && save_inst.prov_edges_empty
+                    let save_prov_ok: bool8 = save_inst.prov_op_count == 1u64 && save_inst.prov_first_op == operation && save_inst.prov_edges_empty
                         && save_inst.prov_values_empty && save_inst.prov_obligations_empty && save_inst.prov_work_empty;
                     match save_prov_ok && check_save_envelope_loop(
                             vregs,
@@ -1427,7 +1428,7 @@ public machine reloads_stack_argument(
     source_value: u64,
     scalar_kind: u8,
     scalar_width_bits: u64
-) -> bool
+) -> bool8
     requires vreg_count <= vregs.length && slot_count <= slots.length && block_len <= block_insts.length {
     match position < block_len {
         false -> false,
@@ -1463,7 +1464,7 @@ public machine reloads_stack_argument(
 // Mirrors `arguments.rs::scalar_argument_span` with `#15816` direct stack-argument reload support.
 public machine derive_scalar_argument_span_with_reloads(
     arg: ScalarArgSpec,
-    source_is_home: bool,
+    source_is_home: bool8,
     scalar_kind: u8,
     scalar_width_bits: u64,
     call_operands: @[CallOperandMeta],
@@ -1529,7 +1530,7 @@ public machine derive_scalar_argument_span_with_reloads(
                                             let addr_inst: ArgBlockInst = block_insts[addr_idx];
                                             let next_inst: ArgBlockInst = block_insts[next_idx];
                                             let next_tinst: TransportBlockInst = transport_insts[next_idx];
-                                            let reloaded_here: bool = source_is_home && next_tinst.id == next_inst.id && next_tinst.op0.virtual_register == next_inst.op0_vreg
+                                            let reloaded_here: bool8 = source_is_home && next_tinst.id == next_inst.id && next_tinst.op0.virtual_register == next_inst.op0_vreg
                                                 && reloads_stack_argument(
                                                 transport_vregs,
                                                 transport_vreg_count,
@@ -1543,7 +1544,7 @@ public machine derive_scalar_argument_span_with_reloads(
                                                 scalar_kind,
                                                 scalar_width_bits
                                             );
-                                            let has_mat: bool = next_inst.has_op0 && (next_inst.rematerializes_expected_arg || reloaded_here)
+                                            let has_mat: bool8 = next_inst.has_op0 && (next_inst.rematerializes_expected_arg || reloaded_here)
                                                 && next_inst.op0_vreg < vreg_count;
                                             let mat_vreg: u64 = next_inst.op0_vreg;
                                             let store_idx: u64 = match has_mat {
@@ -1554,16 +1555,16 @@ public machine derive_scalar_argument_span_with_reloads(
                                                 false -> ArgSpanResult { valid: false, span_len: 0u64 },
                                                 true -> {
                                                     let store_inst: ArgBlockInst = block_insts[store_idx];
-                                                    let store_ok: bool = store_inst.kind == INST_STORE && store_inst.byte_offset == 0u64 && store_inst.byte_size == arg.location_byte_size
+                                                    let store_ok: bool8 = store_inst.kind == INST_STORE && store_inst.byte_offset == 0u64 && store_inst.byte_size == arg.location_byte_size
                                                         && store_inst.invocation_prov_matches && store_inst.single_prov_value_matches && store_inst.single_prov_value == arg.source_value
                                                         && store_inst.has_op0;
                                                     match store_ok && store_inst.op0_vreg < vreg_count && store_inst.op0_vreg < vregs.length {
                                                         false -> ArgSpanResult { valid: false, span_len: 0u64 },
                                                         true -> {
                                                             let addr_reg: ArgVirtualRegMeta = vregs[store_inst.op0_vreg];
-                                                            let addr_reg_ok: bool = addr_reg.origin_kind == VREG_SCALAR_ABI_ADDRESS && addr_reg.origin_inst_id == addr_inst.id
+                                                            let addr_reg_ok: bool8 = addr_reg.origin_kind == VREG_SCALAR_ABI_ADDRESS && addr_reg.origin_inst_id == addr_inst.id
                                                                 && addr_reg.origin_source_value == arg.source_value;
-                                                            let mat_ok: bool = match has_mat {
+                                                            let mat_ok: bool8 = match has_mat {
                                                                 false -> true,
                                                                 true -> store_inst.has_op1 && store_inst.op1_vreg == mat_vreg
                                                             };

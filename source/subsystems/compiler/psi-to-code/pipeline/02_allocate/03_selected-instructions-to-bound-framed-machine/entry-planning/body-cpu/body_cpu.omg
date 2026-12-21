@@ -70,8 +70,8 @@ public data StateEffectsMask [copy] {
 public data PlannedBodyCpuState [copy] {
     effects: StateEffectsMask;
     generated_effects: StateEffectsMask;
-    frame_floating_control: bool;
-    opaque_control: bool;
+    frame_floating_control: bool8;
+    opaque_control: bool8;
     physical_hash: u64;
     frame_plan_hash: u64;
     entry_machine: u64;
@@ -85,8 +85,8 @@ public data FunctionPosRow [copy] {
 
 public data FunctionCpuRow [copy] {
     machine_id: u64;
-    frame_floating_control: bool;
-    forbids_masked_op: bool;
+    frame_floating_control: bool8;
+    forbids_masked_op: bool8;
     frame_effects: StateEffectsMask;
     instr_start: u64;
     instr_count: u64;
@@ -117,12 +117,12 @@ public data MachineBitset [copy] {
 }
 
 public data BitsetMarkResult [copy] {
-    inserted: bool;
+    inserted: bool8;
     bitset: MachineBitset;
 }
 
 public data PosLookupResult [copy] {
-    found: bool;
+    found: bool8;
     roster_index: u64;
 }
 
@@ -328,7 +328,7 @@ machine find_function_pos_step(
 }
 
 data PushTargetsResult [copy] {
-    ok: bool;
+    ok: bool8;
     new_len: u64;
 }
 
@@ -431,7 +431,7 @@ data ScanInstrsResult [copy] {
     status: u64;
     footprint: StateEffectsMask;
     generated: StateEffectsMask;
-    opaque_control: bool;
+    opaque_control: bool8;
     worklist_len: u64;
 }
 
@@ -445,7 +445,7 @@ machine scan_function_instrs_step(
     end: u64,
     footprint: StateEffectsMask,
     generated: StateEffectsMask,
-    opaque_control: bool,
+    opaque_control: bool8,
     worklist: @mutable [u64],
     worklist_len: u64
 ) -> ScanInstrsResult
@@ -618,7 +618,7 @@ machine scan_function_instrs_step(
                                                         worklist_len: worklist_len
                                                     },
                                                 true -> {
-                                                    let next_opaque: bool = opaque_control || ((row.foreign_ceiling_mask & (STATE_CONTROL | STATE_EXTENDED)) != 0u64);
+                                                    let next_opaque: bool8 = opaque_control || ((row.foreign_ceiling_mask & (STATE_CONTROL | STATE_EXTENDED)) != 0u64);
                                                     scan_function_instrs_step(
                                                         arch,
                                                         preemption,
@@ -707,8 +707,8 @@ machine plan_worklist_step(
     budget: u64,
     footprint: StateEffectsMask,
     generated: StateEffectsMask,
-    frame_floating_control: bool,
-    opaque_control: bool
+    frame_floating_control: bool8,
+    opaque_control: bool8
 ) -> PlanBodyCpuResult
     requires worklist_len <= worklist.length
     terminates by budget {
@@ -885,7 +885,7 @@ machine plan_worklist_step(
 machine positions_strictly_sorted_loop(
     positions: @[FunctionPosRow],
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= positions.length
     terminates by positions.length - cursor {
     match cursor < positions.length {

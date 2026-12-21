@@ -48,28 +48,28 @@ public data VisibilityInst [copy] {
     dst: u32;
     producer_kind: u8;
     separator_kind: u8;
-    has_dst: bool;
-    has_implicit_uses: bool;
-    has_implicit_defs: bool;
-    has_provenance_edges: bool;
-    has_operand_constraints: bool;
-    has_protected_foreign_op: bool;
+    has_dst: bool8;
+    has_implicit_uses: bool8;
+    has_implicit_defs: bool8;
+    has_provenance_edges: bool8;
+    has_operand_constraints: bool8;
+    has_protected_foreign_op: bool8;
 }
 
 public data FoldableTailResult [copy] {
-    found: bool;
+    found: bool8;
     position: u64;
 }
 
 public machine is_foldable_producer_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind >= PROD_COPY_I64 && kind <= PROD_WRAPPING_SUB_I64
 }
 
 public machine is_safe_separator_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind >= SEP_LOAD8 && kind <= SEP_XOR_IMM
 }
 
@@ -77,7 +77,7 @@ machine vreg_single_def_not_edge_arg(
     vreg: u32,
     definitions: @[u32],
     edge_arguments: @[u8]
-) -> bool {
+) -> bool8 {
     match vreg == NONE_VREG {
         true -> true,
         _ -> {
@@ -95,7 +95,7 @@ machine vreg_single_def_not_edge_arg(
 machine is_edge_arg(
     vreg: u32,
     edge_arguments: @[u8]
-) -> bool {
+) -> bool8 {
     match vreg == NONE_VREG {
         true -> false,
         _ -> {
@@ -152,7 +152,7 @@ machine count_uses_in_consumers(
 machine inst_mentions_vreg(
     inst: VisibilityInst,
     target: u32
-) -> bool {
+) -> bool8 {
     (inst.use0 != NONE_VREG && inst.use0 == target) || (inst.use1 != NONE_VREG && inst.use1 == target) || (inst.use2 != NONE_VREG && inst.use2 == target)
         || (inst.has_dst && inst.dst == target)
 }
@@ -162,14 +162,14 @@ machine check_separators_loop(
     result_vreg: u32,
     edge_arguments: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= gap.length
     terminates by gap.length - idx {
     transition idx < gap.length {
         true -> {
             let sep: VisibilityInst = gap[idx];
-            let writes_edge_arg: bool = sep.has_dst && is_edge_arg(sep.dst, edge_arguments);
-            let bad: bool = !is_safe_separator_kind(sep.separator_kind) || sep.has_implicit_uses || sep.has_implicit_defs || sep.has_provenance_edges
+            let writes_edge_arg: bool8 = sep.has_dst && is_edge_arg(sep.dst, edge_arguments);
+            let bad: bool8 = !is_safe_separator_kind(sep.separator_kind) || sep.has_implicit_uses || sep.has_implicit_defs || sep.has_provenance_edges
                 || sep.has_operand_constraints || sep.has_protected_foreign_op || inst_mentions_vreg(sep, result_vreg) || writes_edge_arg;
             match bad {
                 true -> false,
@@ -183,16 +183,16 @@ machine check_separators_loop(
 machine inst_matches_prefix(
     a: VisibilityInst,
     b: VisibilityInst
-) -> bool {
+) -> bool8 {
     a.id == b.id && a.producer_kind == b.producer_kind && a.has_dst == b.has_dst && a.dst == b.dst
 }
 
 machine check_output_prefix(
-    has_output: bool,
+    has_output: bool8,
     output_prefix: @[VisibilityInst],
     gap_len: u64,
     producer: VisibilityInst
-) -> bool {
+) -> bool8 {
     match !has_output {
         true -> true,
         _ ->
@@ -214,7 +214,7 @@ public machine foldable_tail(
     previous_end: u64,
     start: u64,
     consumers: @[VisibilityInst],
-    has_output: bool,
+    has_output: bool8,
     output_prefix: @[VisibilityInst],
     definitions: @[u32],
     uses: @[u32],
@@ -235,13 +235,13 @@ public machine foldable_tail(
                         true -> {
                             let required: u64 = uses[res_idx] as u64;
                             let gap_len: u64 = start - previous_end;
-                            let prefix_ok: bool = check_output_prefix(has_output, output_prefix, gap_len, producer);
-                            let inputs_ok: bool = vreg_single_def_not_edge_arg(producer.use0, definitions, edge_arguments) && vreg_single_def_not_edge_arg(
+                            let prefix_ok: bool8 = check_output_prefix(has_output, output_prefix, gap_len, producer);
+                            let inputs_ok: bool8 = vreg_single_def_not_edge_arg(producer.use0, definitions, edge_arguments) && vreg_single_def_not_edge_arg(
                                 producer.use1,
                                 definitions,
                                 edge_arguments
                             ) && vreg_single_def_not_edge_arg(producer.use2, definitions, edge_arguments);
-                            let clobbers_ok: bool = (producer.clobber_mask & live_after[position]) == 0u64;
+                            let clobbers_ok: bool8 = (producer.clobber_mask & live_after[position]) == 0u64;
                             match required == 0u64 || !prefix_ok || !inputs_ok || !clobbers_ok {
                                 true -> FoldableTailResult { found: false, position: 0u64 },
                                 _ -> {
@@ -274,7 +274,7 @@ public const RANGE_OP_AND_MASK: u8 = 2u8;
 public const RANGE_OP_SHR_U_IMM: u8 = 3u8;
 
 public data VregRangeInterval [copy] {
-    has_range: bool;
+    has_range: bool8;
     min_val: u64;
     max_val: u64;
 }
@@ -297,7 +297,7 @@ public machine propagate_vreg_ranges_csr_worklist(
     watch_offsets: @mutable [u64],
     watch_props: @mutable [u64],
     worklist: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     pop_counts: @mutable [u8]
 ) -> u64
     requires vreg_count <= 256u64
@@ -353,7 +353,7 @@ public machine propagate_vreg_ranges_csr_worklist(
     }
 
     machine zero_bool_slice(
-        items: @mutable [bool],
+        items: @mutable [bool8],
         limit_count: u64,
         item_index: u64
     )
@@ -485,7 +485,7 @@ public machine propagate_vreg_ranges_csr_worklist(
         cur_ranges: @mutable [VregRangeInterval],
         offsets: @mutable [u64],
         wl: @mutable [u64],
-        in_wl: @mutable [bool],
+        in_wl: @mutable [bool8],
         prop_index: u64,
         tail: u64
     ) -> u64
@@ -511,7 +511,7 @@ public machine propagate_vreg_ranges_csr_worklist(
                         let derived: VregRangeInterval = eval_propagator(spec, v_count, cur_ranges);
                         let prev: VregRangeInterval = cur_ranges[spec.dst_vreg];
                         let updated: VregRangeInterval = intersect_interval(prev, derived);
-                        let changed: bool = updated.has_range != prev.has_range || updated.min_val != prev.min_val || updated.max_val != prev.max_val;
+                        let changed: bool8 = updated.has_range != prev.has_range || updated.min_val != prev.min_val || updated.max_val != prev.max_val;
                         match changed && spec.dst_vreg < in_wl.length {
                             false -> tail,
                             true -> {
@@ -626,7 +626,7 @@ public machine propagate_vreg_ranges_csr_worklist(
         pos: u64,
         end_pos: u64,
         wl: @mutable [u64],
-        in_wl: @mutable [bool],
+        in_wl: @mutable [bool8],
         pops: @[u8],
         ring_head: u64,
         ring_tail: u64
@@ -651,7 +651,7 @@ public machine propagate_vreg_ranges_csr_worklist(
                                 let derived: VregRangeInterval = eval_propagator(spec, v_count, cur_ranges);
                                 let prev: VregRangeInterval = cur_ranges[spec.dst_vreg];
                                 let updated: VregRangeInterval = intersect_interval(prev, derived);
-                                let changed: bool = updated.has_range != prev.has_range || updated.min_val != prev.min_val || updated.max_val != prev.max_val;
+                                let changed: bool8 = updated.has_range != prev.has_range || updated.min_val != prev.min_val || updated.max_val != prev.max_val;
                                 match changed && spec.dst_vreg < in_wl.length && spec.dst_vreg < pops.length {
                                     false -> ring_tail,
                                     true -> {
@@ -689,7 +689,7 @@ public machine propagate_vreg_ranges_csr_worklist(
         offsets: @[u64],
         watch_list: @[u64],
         wl: @mutable [u64],
-        in_wl: @mutable [bool],
+        in_wl: @mutable [bool8],
         pops: @mutable [u8],
         ring_head: u64,
         ring_tail: u64,

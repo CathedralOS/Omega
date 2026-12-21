@@ -84,24 +84,24 @@ public machine packed_vec_load_width(
 // including wider temporaries that cannot themselves be hoisted.
 public data SharedVectorClasses [copy] {
     vec128_class: u32;
-    has_vec256: bool;
+    has_vec256: bool8;
     vec256_class: u32;
-    has_vec512: bool;
+    has_vec512: bool8;
     vec512_class: u32;
 }
 
 public machine is_shared_vector_class(
     classes: SharedVectorClasses,
     reg_class: u32
-) -> bool {
+) -> bool8 {
     reg_class == classes.vec128_class || (classes.has_vec256 && reg_class == classes.vec256_class) || (classes.has_vec512 && reg_class == classes.vec512_class)
 }
 
 public machine shared_allocatable_vector_views(
     views_128: u64,
-    has_vec256: bool,
+    has_vec256: bool8,
     views_256: u64,
-    has_vec512: bool,
+    has_vec512: bool8,
     views_512: u64
 ) -> u64 {
     let m1: u64 = match has_vec256 {
@@ -141,12 +141,12 @@ public machine compute_gpr_headroom(
 }
 
 public machine gpr_hoist_allowed(
-    defines_gpr: bool,
-    is_ephemeral_vec_gpr: bool,
-    is_cheap_imm_op: bool,
+    defines_gpr: bool8,
+    is_ephemeral_vec_gpr: bool8,
+    is_cheap_imm_op: bool8,
     hoisted_gpr_count: u64,
     gpr_pressure_budget: u64
-) -> bool {
+) -> bool8 {
     match !defines_gpr || is_ephemeral_vec_gpr {
         true -> true,
         _ ->
@@ -161,9 +161,9 @@ public machine gpr_hoist_allowed(
 // appending hoisted instructions into a settled preheader shifts settlement
 // instruction indices, so only unsettled jump-terminated preheaders admit hoisting.
 public machine can_hoist_into_preheader(
-    preheader_is_jump: bool,
-    preheader_has_settlement: bool
-) -> bool {
+    preheader_is_jump: bool8,
+    preheader_has_settlement: bool8
+) -> bool8 {
     preheader_is_jump && !preheader_has_settlement
 }
 
@@ -171,8 +171,8 @@ public machine can_hoist_into_preheader(
 // removing hoisted or CSE-deleted instructions from a settled loop block
 // shifts settlement instruction indices, so settled loop blocks are skipped.
 public machine can_hoist_from_loop_block(
-    block_has_settlement: bool
-) -> bool {
+    block_has_settlement: bool8
+) -> bool8 {
     !block_has_settlement
 }
 
@@ -180,7 +180,7 @@ machine slice_contains_u32(
     values: @[u32],
     target: u32,
     index: u64
-) -> bool
+) -> bool8
     requires index <= values.length
     terminates by values.length - index {
     transition index < values.length {
@@ -205,7 +205,7 @@ public machine is_cse_vreg_protected(
     spill_access_vregs: @[u32],
     structural_edge_vregs: @[u32],
     terminator_used_vregs: @[u32]
-) -> bool {
+) -> bool8 {
     slice_contains_u32(spill_address_vregs, dst_vreg, 0u64) || slice_contains_u32(spill_slot_vregs, dst_vreg, 0u64) || slice_contains_u32(
         spill_access_vregs,
         dst_vreg,
@@ -217,11 +217,11 @@ public machine is_cse_vreg_protected(
 // requires an unsettled block, an unprotected destination vreg, no other
 // `OriginInstructionIndex` dependent on `dst_vreg`, and matching register classes.
 public machine can_cse_delete_invariant_candidate(
-    block_has_settlement: bool,
-    dst_vreg_protected: bool,
-    has_other_origin_dependent: bool,
-    reg_classes_match: bool
-) -> bool {
+    block_has_settlement: bool8,
+    dst_vreg_protected: bool8,
+    has_other_origin_dependent: bool8,
+    reg_classes_match: bool8
+) -> bool8 {
     !block_has_settlement && !dst_vreg_protected && !has_other_origin_dependent && reg_classes_match
 }
 
@@ -236,7 +236,7 @@ public const LICM_EDGE_ROLE_CASE_PARAMETER: u8 = 5u8;
 
 public machine is_licm_protected_same_home_edge_role(
     role: u8
-) -> bool {
+) -> bool8 {
     role != LICM_EDGE_ROLE_STRUCTURAL
 }
 
@@ -277,7 +277,7 @@ public machine dominates(
     doms: @[u64],
     a: u64,
     b: u64
-) -> bool
+) -> bool8
     requires a < 64u64 && b < doms.length {
     (doms[b] & bit_u64(a)) != 0u64
 }
@@ -337,7 +337,7 @@ public machine compute_dominators(
         doms: @[u64],
         p: u64,
         acc: u64,
-        any_pred: bool
+        any_pred: bool8
     ) -> u64
         requires n <= 64u64 && n <= doms.length && p <= n
         terminates by n - p {
@@ -364,8 +364,8 @@ public machine compute_dominators(
         all_mask: u64,
         out_doms: @mutable [u64],
         b: u64,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires n <= 64u64 && n <= preds_mask.length && n <= out_doms.length && b <= n
         terminates by n - b {
         transition b < n {
@@ -376,7 +376,7 @@ public machine compute_dominators(
                     _ -> {
                         let inter: u64 = intersect_preds(valid_preds, n, @out_doms[..], 0u64, all_mask, false);
                         let new_dom: u64 = inter | bit_u64(b);
-                        let did_change: bool = new_dom != out_doms[b];
+                        let did_change: bool8 = new_dom != out_doms[b];
                         out_doms[b] = new_dom;
                         pass_once(preds_mask, n, entry_idx, all_mask, out_doms, b + 1u64, changed || did_change)
                     }
@@ -505,17 +505,17 @@ public machine is_load_safe_to_hoist(
     byte_offset: u32,
     load_width: u32,
     slot_size: u64,
-    is_scalar: bool,
-    is_view_place: bool,
-    has_any_write: bool,
-    has_unknown_write: bool,
-    place_written: bool,
-    descriptor_written: bool,
-    place_escaped: bool,
-    header_prefix_non_trapping: bool
-) -> bool {
+    is_scalar: bool8,
+    is_view_place: bool8,
+    has_any_write: bool8,
+    has_unknown_write: bool8,
+    place_written: bool8,
+    descriptor_written: bool8,
+    place_escaped: bool8,
+    header_prefix_non_trapping: bool8
+) -> bool8 {
     let total64: u64 = (base_off as u64) + (byte_offset as u64);
-    let total_ok: bool = load_width > 0u32 && total64 <= 4294967295u64;
+    let total_ok: bool8 = load_width > 0u32 && total64 <= 4294967295u64;
     match !total_ok {
         true -> false,
         _ ->
@@ -527,7 +527,7 @@ public machine is_load_safe_to_hoist(
                         _ ->
                             match root_kind == ROOT_STRUCTURAL_SHARED || root_kind == ROOT_STRUCTURAL_OWNED || root_kind == ROOT_STRUCTURAL_MUTABLE {
                                 true -> {
-                                    let view_desc_ok: bool = is_scalar && load_width == 8u32 && is_view_place && (total64 == 0u64 || total64 == 8u64)
+                                    let view_desc_ok: bool8 = is_scalar && load_width == 8u32 && is_view_place && (total64 == 0u64 || total64 == 8u64)
                                         && !descriptor_written;
                                     match view_desc_ok {
                                         true -> true,
@@ -564,7 +564,7 @@ public machine compute_loop_peak_live_bits_with_scratch(
     live_out: @mutable [u64],
     pred_masks: @mutable [u64],
     worklist: @mutable [u64],
-    in_worklist: @mutable [bool]
+    in_worklist: @mutable [bool8]
 ) -> u64
     requires n <= 64u64 && n <=
     blocks.length && n <= live_in.length && n <= live_out.length && n <= pred_masks.length && n <= worklist.length && n <= in_worklist.length {
@@ -572,7 +572,7 @@ public machine compute_loop_peak_live_bits_with_scratch(
     build_pred_masks(blocks, n, 0u64, pred_masks);
     seed_worklist(n, 0u64, worklist, in_worklist);
     let step_budget: u64 = n + (n * n * 64u64);
-    let incomplete: bool = drain_worklist(blocks, pred_masks, n, worklist, in_worklist, n, step_budget, live_in, live_out);
+    let incomplete: bool8 = drain_worklist(blocks, pred_masks, n, worklist, in_worklist, n, step_budget, live_in, live_out);
     match incomplete {
         true -> 64u64,
         false -> scan_peak(@live_in[..], @live_out[..], n, 0u64, 0u64)
@@ -645,7 +645,7 @@ public machine compute_loop_peak_live_bits_with_scratch(
         n: u64,
         block_index: u64,
         worklist: @mutable [u64],
-        in_worklist: @mutable [bool]
+        in_worklist: @mutable [bool8]
     )
         requires n <= worklist.length && n <= in_worklist.length && block_index <= n
         terminates by n - block_index {
@@ -664,7 +664,7 @@ public machine compute_loop_peak_live_bits_with_scratch(
         n: u64,
         pred_index: u64,
         worklist: @mutable [u64],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         worklist_len: u64
     ) -> u64
         requires n <= 64u64 && n <= worklist.length && n <= in_worklist.length && pred_index <= n && worklist_len <= worklist.length
@@ -714,12 +714,12 @@ public machine compute_loop_peak_live_bits_with_scratch(
         pred_masks: @[u64],
         n: u64,
         worklist: @mutable [u64],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         worklist_len: u64,
         remaining_steps: u64,
         live_in: @mutable [u64],
         live_out: @mutable [u64]
-    ) -> bool
+    ) -> bool8
         requires n <= 64u64 && n <=
         blocks.length
             && n <= pred_masks.length
@@ -789,7 +789,7 @@ public machine compute_loop_peak_live_bits(
     blocks.length && n <= live_in.length && n <= live_out.length {
     mutable pred_masks: [u64; 64];
     mutable worklist: [u64; 64];
-    mutable in_worklist: [bool; 64];
+    mutable in_worklist: [bool8; 64];
     compute_loop_peak_live_bits_with_scratch(blocks, n, live_in, live_out, @mutable pred_masks[..], @mutable worklist[..], @mutable in_worklist[..])
 }
 
@@ -801,7 +801,7 @@ public machine licm_euler_dominates(
     dom_tout: @[u64],
     dominator_block: u64,
     target_block: u64
-) -> bool
+) -> bool8
     requires dom_tin.length == dom_tout.length {
     transition dominator_block < dom_tin.length && target_block < dom_tin.length {
         false -> false,
@@ -860,15 +860,15 @@ public machine build_licm_dominator_euler_from_idom(
         idom_slice: @[u64],
         entry: u64,
         block_index: u64
-    ) -> bool
+    ) -> bool8
         requires block_index <= idom_slice.length
         terminates by idom_slice.length - block_index {
         transition block_index < idom_slice.length {
             false -> true,
             true -> {
                 let dom_parent: u64 = idom_slice[block_index];
-                let entry_ok: bool = block_index == entry && dom_parent == entry;
-                let non_entry_ok: bool = block_index != entry && (dom_parent == UNREACHABLE_LICM_BLOCK || (dom_parent < idom_slice.length && dom_parent != block_index));
+                let entry_ok: bool8 = block_index == entry && dom_parent == entry;
+                let non_entry_ok: bool8 = block_index != entry && (dom_parent == UNREACHABLE_LICM_BLOCK || (dom_parent < idom_slice.length && dom_parent != block_index));
                 match entry_ok || non_entry_ok {
                     false -> false,
                     true -> valid_idom(idom_slice, entry, block_index + 1u64)

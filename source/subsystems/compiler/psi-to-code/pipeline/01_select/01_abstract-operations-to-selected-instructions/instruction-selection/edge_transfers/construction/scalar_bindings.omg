@@ -37,9 +37,9 @@ public machine emit(
     original: |ir|::AbstractTerminatorEntry,
     targets: |ir|::AbstractTerminatorEntry,
     temp: u64,
-    defined: @[bool],
+    defined: @[bool8],
     program: @mutable |selected|::SelectedInstructionProgram
-) -> bool {
+) -> bool8 {
     let edges: |ir|::ScalarSuccessors = original.scalar_edges;
     let end: u64 = program.block_count;
     transition {
@@ -67,9 +67,9 @@ machine transfer(
     bridge: u64,
     target: u64,
     temp: u64,
-    defined: @[bool],
+    defined: @[bool8],
     program: @mutable |selected|::SelectedInstructionProgram
-) -> bool {
+) -> bool8 {
     let before: u64 = program.instruction_count;
     let slot: u64 = program.block_count;
     let end: u64 = bindings.count;
@@ -117,9 +117,9 @@ data Snapshots {
 machine parallel_copy(
     pairs: @[|ir|::ScalarBinding],
     temp: u64,
-    defined: @[bool],
+    defined: @[bool8],
     program: @mutable |selected|::SelectedInstructionProgram
-) -> bool {
+) -> bool8 {
     mutable state: Snapshots = Snapshots { .. };
     last_reads(pairs, 0, temp, defined, @mutable state) && copies(pairs, 0, temp, @mutable state, program)
 
@@ -127,9 +127,9 @@ machine parallel_copy(
         rows: @[|ir|::ScalarBinding],
         i: u64,
         limit: u64,
-        available: @[bool],
+        available: @[bool8],
         scratch: @mutable Snapshots
-    ) -> bool
+    ) -> bool8
         requires i <= rows.length
         terminates by rows.length - i {
         transition i < rows.length {
@@ -155,7 +155,7 @@ machine parallel_copy(
         next: u64,
         scratch: @mutable Snapshots,
         out: @mutable |selected|::SelectedInstructionProgram
-    ) -> bool
+    ) -> bool8
         requires i <= rows.length
         terminates by rows.length - i {
         transition i < rows.length {
@@ -196,7 +196,7 @@ machine emit_copy(
     program: @mutable |selected|::SelectedInstructionProgram,
     src: u64,
     dst: u64
-) -> bool {
+) -> bool8 {
     let at: u64 = program.instruction_count;
     transition at < program.instructions.length && dst < |selected|::MAX_SELECTED_VREGS {
         false -> false,

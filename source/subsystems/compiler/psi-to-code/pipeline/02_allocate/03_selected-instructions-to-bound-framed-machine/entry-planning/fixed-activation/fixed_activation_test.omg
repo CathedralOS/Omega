@@ -27,7 +27,7 @@ machine assert_eq_u64(
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -626,7 +626,7 @@ public machine test_wired_all_fixed_activation_entrypoints()
 }
 
 machine zero_bools_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64
 )
     requires idx <= buf.length
@@ -646,7 +646,7 @@ public machine test_unbounded_split_activation_machines_into()
     // 128 machines (> legacy 64-bit mask cap): entry machine 100 and helper 110 suspend;
     // callees 80 and 125 do not suspend. Duplicate (100, 80) deduplicates cleanly;
     // suspending-to-suspending (100, 110) and non-suspending caller (80, 125) are skipped.
-    mutable may_suspend128: [bool; 128];
+    mutable may_suspend128: [bool8; 128];
     zero_bools_loop(@mutable may_suspend128[..], 0u64);
     may_suspend128[100u64] = true;
     may_suspend128[110u64] = true;

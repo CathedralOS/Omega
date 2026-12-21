@@ -35,15 +35,15 @@ public data BoundarySettlementRow [copy] {
 }
 
 public data EffectDeclFlags [copy] {
-    memory_none: bool;
-    trap_never: bool;
-    barrier_none: bool;
-    call_none: bool;
-    cleanup_none: bool;
+    memory_none: bool8;
+    trap_never: bool8;
+    barrier_none: bool8;
+    call_none: bool8;
+    cleanup_none: bool8;
 }
 
 public data LastDefResult [copy] {
-    found: bool;
+    found: bool8;
     position: u64;
 }
 
@@ -62,13 +62,13 @@ public machine policy_union(
 public machine policy_contains(
     a: PreAllocationPolicy,
     other: PreAllocationPolicy
-) -> bool {
+) -> bool8 {
     (a.enabled & other.enabled) == other.enabled
 }
 
 public machine isolated_declaration(
     flags: EffectDeclFlags
-) -> bool {
+) -> bool8 {
     flags.memory_none && flags.trap_never && flags.barrier_none && flags.call_none && flags.cleanup_none
 }
 
@@ -78,7 +78,7 @@ machine last_def_scan_loop(
     idx: u64,
     position: u64,
     register: u32,
-    found: bool,
+    found: bool8,
     best_pos: u64
 ) -> LastDefResult
     requires op_len <= operands.length && idx <= op_len
@@ -87,7 +87,7 @@ machine last_def_scan_loop(
         true -> LastDefResult { found: found, position: best_pos },
         false -> {
             let op: OperandEntry = operands[idx];
-            let is_def_before: bool = op.instruction_index < position && (op.access == ACCESS_DEF || op.access == ACCESS_USE_DEF) && op.virtual_register == register;
+            let is_def_before: bool8 = op.instruction_index < position && (op.access == ACCESS_DEF || op.access == ACCESS_USE_DEF) && op.virtual_register == register;
             transition (is_def_before && (!found || op.instruction_index >= best_pos)) {
                 true -> last_def_scan_loop(operands, op_len, idx + 1u64, position, register, true, op.instruction_index),
                 false -> last_def_scan_loop(operands, op_len, idx + 1u64, position, register, found, best_pos)
@@ -132,7 +132,7 @@ public machine register_occurs_once(
     operands: @[OperandEntry],
     op_len: u64,
     register: u32
-) -> bool {
+) -> bool8 {
     transition (op_len > operands.length) {
         true -> false,
         false -> count_register_occurrences_capped(operands, op_len, 0u64, register, 0u64) == 1u64
@@ -145,7 +145,7 @@ machine validate_settlements_loop(
     idx: u64,
     block: u32,
     body_len: u32
-) -> bool
+) -> bool8
     requires len <= rows.length && idx <= len
     terminates by len - idx {
     transition (idx >= len) {

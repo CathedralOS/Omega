@@ -42,27 +42,27 @@ public const FAMILY_TAIL_CALL: u8 = 2u8;
 // --- InlineCallPath (inline_path.rs) ---
 
 public data ExpansionNode [copy] {
-    has_prefix: bool;
+    has_prefix: bool8;
     prefix: u32;
     machine_id: u32;
     operation_id: u32;
     len: u32;
-    has_suffix: bool;
+    has_suffix: bool8;
     suffix: u32;
 }
 
 public data InlineCallPath [copy] {
-    has_root: bool;
+    has_root: bool8;
     root: u32;
 }
 
 public data OptInlineCallPath [copy] {
-    some: bool;
+    some: bool8;
     path: InlineCallPath;
 }
 
 public data InlinePathPushResult [copy] {
-    some: bool;
+    some: bool8;
     path: InlineCallPath;
     node_count: u64;
 }
@@ -74,7 +74,7 @@ public data InlinePathEntry [copy] {
 
 public data InlinePathFlattenResult [copy] {
     count: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 public data InlinePathArena {
@@ -85,7 +85,7 @@ public data InlinePathArena {
 public data InlinePathFlat {
     entries: [InlinePathEntry; 64];
     count: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 public machine inline_path_empty(
@@ -95,7 +95,7 @@ public machine inline_path_empty(
 
 public machine inline_path_is_empty(
     path: InlineCallPath
-) -> bool {
+) -> bool8 {
     !path.has_root
 }
 
@@ -208,7 +208,7 @@ public machine inline_path_flatten_slices(
     machine walk(
         nodes: @[ExpansionNode],
         node_count: u64,
-        has_cur: bool,
+        has_cur: bool8,
         cur: u32,
         stack_pending: @mutable [u32],
         stack_depth: u64,
@@ -328,7 +328,7 @@ public machine inline_path_eq_slices(
     stack_pending: @mutable [u32],
     scratch_left: @mutable [InlinePathEntry],
     scratch_right: @mutable [InlinePathEntry]
-) -> bool
+) -> bool8
     requires node_count <= nodes.length
     requires stack_pending.length <= 1048576u64 && scratch_left.length <= 1048576u64 && scratch_right.length <= 1048576u64 {
     match !left.has_root && !right.has_root {
@@ -360,7 +360,7 @@ public machine inline_path_eq_slices(
         b: @[InlinePathEntry],
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= a.length && len <= b.length && idx <= len
         terminates by len - idx {
         match idx < len {
@@ -383,7 +383,7 @@ public machine inline_path_eq(
     right: InlineCallPath,
     scratch_left: @mutable InlinePathFlat,
     scratch_right: @mutable InlinePathFlat
-) -> bool {
+) -> bool8 {
     match arena.count <= CALL_MAX_INLINE_NODES {
         false -> !left.has_root && !right.has_root,
         true -> {
@@ -411,17 +411,17 @@ public data RegisterView [copy] {
 }
 
 public data OptRegisterView [copy] {
-    some: bool;
+    some: bool8;
     view: RegisterView;
 }
 
 public data PhysicalModel [copy] {
     architecture: u8;
-    has_owner_view: bool;
+    has_owner_view: bool8;
     owner_view: RegisterView;
-    has_selector_view: bool;
+    has_selector_view: bool8;
     selector_view: RegisterView;
-    has_link_view: bool;
+    has_link_view: bool8;
     link_unit_mask: u64;
     views: [RegisterView; 16];
     view_count: u64;
@@ -431,11 +431,11 @@ public data RegisterOperandConstraint [copy] {
     operand: u16;
     access: u8;
     class: u8;
-    has_fixed_view: bool;
+    has_fixed_view: bool8;
     fixed_view: u16;
-    has_tied_to: bool;
+    has_tied_to: bool8;
     tied_to: u16;
-    early_clobber: bool;
+    early_clobber: bool8;
 }
 
 public data RegisterInstructionConstraint [copy] {
@@ -451,7 +451,7 @@ public data RegisterInstructionConstraint [copy] {
 }
 
 public data OptConstraint [copy] {
-    some: bool;
+    some: bool8;
     constraint: RegisterInstructionConstraint;
 }
 
@@ -475,7 +475,7 @@ public data MachineEncodedEffects [copy] {
 }
 
 public data OptEncodedEffects [copy] {
-    some: bool;
+    some: bool8;
     effects: MachineEncodedEffects;
 }
 
@@ -494,12 +494,12 @@ public data MachineEffectDeclaration [copy] {
 }
 
 public data OptEffectDeclaration [copy] {
-    some: bool;
+    some: bool8;
     declaration: MachineEffectDeclaration;
 }
 
 public data OrdinaryOperandsResult [copy] {
-    some: bool;
+    some: bool8;
     views: [u16; 16];
     view_count: u64;
     effects: MachineEncodedEffects;
@@ -512,7 +512,7 @@ public data SelectedCallContract [copy] {
 }
 
 public data OptCallRecordIndex [copy] {
-    some: bool;
+    some: bool8;
     index: u64;
 }
 
@@ -566,7 +566,7 @@ public machine with_owner_effects(
         eff: @mutable MachineEncodedEffects,
         count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= CALL_MAX_OPERANDS
         requires idx <= count
         terminates by count - idx {
@@ -636,7 +636,7 @@ public machine ordinary_operands(
                         },
                         true -> {
                             let dup: OptCallRecordIndex = find_view_in_slice(@views, pos + 1u64, view_count, owner_id);
-                            let last_read_matches: bool = effects.read_count == pos + 1u64 && effects.external_operand_reads[pos] == (pos as u16);
+                            let last_read_matches: bool8 = effects.read_count == pos + 1u64 && effects.external_operand_reads[pos] == (pos as u16);
                             match !dup.some && last_read_matches {
                                 false -> {
                                     mutable none: OrdinaryOperandsResult;
@@ -698,7 +698,7 @@ public machine ordinary_operands(
         count: u64,
         pos_u16: u16,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= CALL_MAX_OPERANDS
         requires idx <= count
         terminates by count - idx {
@@ -814,7 +814,7 @@ public machine add_private_input(
         view: RegisterView,
         physical: @PhysicalModel,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires base.operand_count <= CALL_MAX_OPERANDS
         requires idx <= base.operand_count
         terminates by base.operand_count - idx {
@@ -843,7 +843,7 @@ public machine add_private_input(
         added: u16,
         view: RegisterView,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires base.operand_count < CALL_MAX_OPERANDS
         requires pos <= base.operand_count
         requires idx <= base.operand_count + 1u64
@@ -914,7 +914,7 @@ public machine dynamic_call_record(
         expected_target_kind: u8,
         expected_target_id: u32,
         idx: u64,
-        found: bool,
+        found: bool8,
         found_idx: u64
     ) -> OptCallRecordIndex
         requires call_count <= CALL_MAX_RECORDS
@@ -1047,7 +1047,7 @@ public machine dynamic_instantiate_declaration(
         exact_bytes: u32,
         arch: u8,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= CALL_MAX_ALTS
         requires idx <= count
         terminates by count - idx {
@@ -1074,7 +1074,7 @@ public machine dynamic_instantiate_declaration(
 machine unit_in_mask(
     unit: u16,
     mask: u64
-) -> bool {
+) -> bool8 {
     match unit < 64u16 {
         false -> false,
         true -> ((mask >>(unit as u64)) & 1u64) != 0u64
@@ -1163,7 +1163,7 @@ public machine tail_call_instantiate_constraint(
     machine all_fixed_uses(
         base: @RegisterInstructionConstraint,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires base.operand_count <= CALL_MAX_OPERANDS
         requires idx <= base.operand_count
         terminates by base.operand_count - idx {

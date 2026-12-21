@@ -19,7 +19,7 @@ data PlanTestStorage {
     scratch: [|bs|::OpaquePathElement; 8];
     output: [|bs|::OpaquePathElement; 8];
     state: [u8; 8];
-    seen: [bool; 4];
+    seen: [bool8; 4];
 }
 
 public trait AdmitCallingPolicyPlansTests {
@@ -35,7 +35,7 @@ public machine run_admit_calling_policy_plans_test<const Test: AdmitCallingPolic
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     ensures cond {
@@ -1793,7 +1793,7 @@ public machine test_unbounded_boundary_shape_path_projection_and_opaque_movement
     mutable scratch_path: [|bs|::OpaquePathElement; 24];
     mutable out_path: [|bs|::OpaquePathElement; 24];
     mutable node_state: [u8; 270];
-    mutable seen_formals: [bool; 70];
+    mutable seen_formals: [bool8; 70];
 
     // 1. Positive twin: 20-deep path in 270-node graph succeeds via boundary_shape_path_into.
     let path_ok: |bs|::BoundaryShapePathSummary = |bs|::boundary_shape_path_into(
@@ -1999,7 +1999,7 @@ public machine test_unbounded_policy_signature_and_default_plan_computation_into
     mutable scratch_path: [|bs|::OpaquePathElement; 24];
     mutable out_path: [|bs|::OpaquePathElement; 24];
     mutable node_state: [u8; 270];
-    mutable seen_formals: [bool; 70];
+    mutable seen_formals: [bool8; 70];
 
     // 1. Positive + negative twins for validate_calling_policy_result_into with 70 native params.
     let ps_ok: |ps|::PolicyValidationOutcome = |ps|::validate_calling_policy_result_into(

@@ -40,11 +40,11 @@ public data TerminalMechanismIdentity [copy] {
     port: u16;
     number_or_offset: u32;
     table_operand: u32;
-    dispatch_only: bool;
+    dispatch_only: bool8;
 }
 
 public data EncodedMechanismBytes [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
     bytes: [u8; 160];
 }
@@ -59,11 +59,11 @@ public data TerminalMechanismHeader [copy] {
     port: u16;
     number_or_offset: u32;
     table_operand: u32;
-    dispatch_only: bool;
+    dispatch_only: bool8;
 }
 
 public data EncodedMechanismSlice [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -388,13 +388,13 @@ public machine mechanism_header_compiler_intrinsic(
 
 public machine digest32_is_zero(
     d: @[u8; 32]
-) -> bool {
+) -> bool8 {
     walk(d, 0u64)
 
     machine walk(
         d: @[u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32u64
         terminates by 32u64 - i {
         transition i < 32u64 {
@@ -442,7 +442,7 @@ public machine digest32_cmp(
 public machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     digest32_cmp(a, b) == 0i8
 }
 
@@ -617,7 +617,7 @@ public machine mechanism_table(
     calling: [u8; 32],
     byte_offset: u32,
     table_operand: u32,
-    dispatch_only: bool
+    dispatch_only: bool8
 ) -> TerminalMechanismIdentity {
     TerminalMechanismIdentity {
         kind: MECH_KIND_TABLE,
@@ -726,7 +726,7 @@ public machine encode_terminal_mechanism_identity_into(
         },
         1u8 -> {
             let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
-            let sub_ok: bool = mech.sub_kind == FOREIGN_ARG_ADMITTED_PLAN || mech.sub_kind == FOREIGN_ARG_CHECKED;
+            let sub_ok: bool8 = mech.sub_kind == FOREIGN_ARG_ADMITTED_PLAN || mech.sub_kind == FOREIGN_ARG_CHECKED;
             let extra: u64 = match mech.sub_kind == FOREIGN_ARG_CHECKED {
                 true -> 33u64,
                 _ -> 0u64
@@ -782,7 +782,7 @@ public machine encode_terminal_mechanism_identity_into(
         },
         4u8 -> {
             let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
-            let auth_ok: bool = mech.sub_kind == TABLE_AUTH_PROVIDER || mech.sub_kind == TABLE_AUTH_BUILD;
+            let auth_ok: bool8 = mech.sub_kind == TABLE_AUTH_PROVIDER || mech.sub_kind == TABLE_AUTH_BUILD;
             transition auth_ok && target_id.length > 0u64 && target_id.length <= 4294967295u64 && out.length >= 79u64 && target_id.length <= out.length - 79u64 {
                 true -> {
                     out[0u64] = 4u8;
@@ -923,8 +923,8 @@ public machine compare_mechanism_identities(
 ) -> i8 {
     let le: EncodedMechanismBytes = encode_terminal_mechanism_identity(left);
     let re: EncodedMechanismBytes = encode_terminal_mechanism_identity(right);
-    let l_ok: bool = le.ok && le.len <= MAX_MECHANISM_IDENTITY_BYTES;
-    let r_ok: bool = re.ok && re.len <= MAX_MECHANISM_IDENTITY_BYTES;
+    let l_ok: bool8 = le.ok && le.len <= MAX_MECHANISM_IDENTITY_BYTES;
+    let r_ok: bool8 = re.ok && re.len <= MAX_MECHANISM_IDENTITY_BYTES;
     transition l_ok && r_ok {
         true -> bytes_cmp(@le.bytes[0u64..le.len], @re.bytes[0u64..re.len]),
         _ -> {
@@ -947,7 +947,7 @@ public machine encode_mechanism_to_digest_slices(
     enc: @mutable |dde|::DomainDigestEncoder,
     mech: TerminalMechanismHeader,
     intrinsic_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     transition mech.kind {
         0u8 -> {
             transition intrinsic_bytes.length < 18446744073709551615u64 {
@@ -964,7 +964,7 @@ public machine encode_mechanism_to_digest_slices(
         },
         1u8 -> {
             let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
-            let sub_ok: bool = mech.sub_kind == FOREIGN_ARG_ADMITTED_PLAN || mech.sub_kind == FOREIGN_ARG_CHECKED;
+            let sub_ok: bool8 = mech.sub_kind == FOREIGN_ARG_ADMITTED_PLAN || mech.sub_kind == FOREIGN_ARG_CHECKED;
             let extra: u64 = match mech.sub_kind == FOREIGN_ARG_CHECKED {
                 true -> 33u64,
                 _ -> 0u64
@@ -1029,7 +1029,7 @@ public machine encode_mechanism_to_digest_slices(
         },
         4u8 -> {
             let target_id: @[u8] = |tp|::profile_identity(mech.target_profile);
-            let auth_ok: bool = mech.sub_kind == TABLE_AUTH_PROVIDER || mech.sub_kind == TABLE_AUTH_BUILD;
+            let auth_ok: bool8 = mech.sub_kind == TABLE_AUTH_PROVIDER || mech.sub_kind == TABLE_AUTH_BUILD;
             transition auth_ok && target_id.length > 0u64 && target_id.length <= 4294967295u64 {
                 true -> {
                     let wire_len: u64 = 79u64 + target_id.length;
@@ -1058,7 +1058,7 @@ public machine encode_mechanism_to_digest_slices(
 public machine encode_mechanism_to_digest_checked(
     enc: @mutable |dde|::DomainDigestEncoder,
     mech: TerminalMechanismIdentity
-) -> bool {
+) -> bool8 {
     let header: TerminalMechanismHeader = mechanism_header_from_identity(mech);
     let ilen: u64 = mech.intrinsic_len as u64;
     transition mech.kind == 0u8 {

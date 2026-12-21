@@ -61,7 +61,7 @@ public machine with_isa_x86_bufs<const Test: IsaX86TestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -82,7 +82,7 @@ machine bytes_eq_loop(
     a: @[u8],
     b: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length == b.length && idx <= a.length
     terminates by a.length - idx {
     transition idx < a.length {
@@ -98,7 +98,7 @@ machine bytes_eq_loop(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         true -> bytes_eq_loop(a, b, 0u64),
         false -> false
@@ -722,7 +722,7 @@ public machine test_trapping_binary_forms(
         actual: @[u8],
         expected: @[u8],
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires offset <= expected.length
         terminates by expected.length - offset {
         transition offset < expected.length && offset < actual.length {
@@ -1717,7 +1717,7 @@ public machine test_memory_validation_and_effects(
         0u8,
         0u8
     );
-    let act_ok_valid: bool = match act_ok.status {
+    let act_ok_valid: bool8 = match act_ok.status {
         |mve|::MemoryValidationStatus::ValidatedOk -> true,
         _ -> false
     };
@@ -1997,7 +1997,7 @@ public machine test_memory_validation_and_effects(
 }
 
 data PatternSearchResult [copy] {
-    found: bool;
+    found: bool8;
     position: u64;
 }
 
@@ -2006,7 +2006,7 @@ machine pattern_matches_at(
     start: u64,
     needle: @[u8],
     offset: u64
-) -> bool
+) -> bool8
     requires start <= haystack.length && needle.length <= haystack.length - start && offset <= needle.length
     terminates by needle.length - offset {
     transition offset < needle.length {
@@ -2066,7 +2066,7 @@ machine check_x86_cpu_probe_destinations(
                     let cpuid_hit: PatternSearchResult = find_pattern(@output[0u64..encoded.next_len], @cpuid_pattern[..], 0u64);
                     let xgetbv_hit: PatternSearchResult = find_pattern(@output[0u64..encoded.next_len], @xgetbv_pattern[..], 0u64);
                     let implied: |xf|::X86FeatureSet = |xf|::x86_set_with_implied(|xf|::x86_set_from_feature(feature));
-                    let needs_state: bool = |xf|::x86_set_contains(implied, |xf|::X86_FEAT_AVX);
+                    let needs_state: bool8 = |xf|::x86_set_contains(implied, |xf|::X86_FEAT_AVX);
                     assert_true(cpuid_hit.found);
                     assert_true(xgetbv_hit.found == needs_state);
                     // BMI uses CPUID leaf 7, subleaf zero, EBX bits 3 and 8.

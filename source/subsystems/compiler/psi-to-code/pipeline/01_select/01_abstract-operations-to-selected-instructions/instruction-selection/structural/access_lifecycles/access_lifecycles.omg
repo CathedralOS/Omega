@@ -37,7 +37,7 @@ public machine al_emit_compare(
     place: u64,
     lhs: u32,
     rhs: u32,
-    is_equal: bool
+    is_equal: bool8
 ) -> |lce|::LcVregRes {
     |lce|::emit_compare(st, insts, place, lhs, rhs, is_equal)
 }
@@ -45,7 +45,7 @@ public machine al_emit_compare(
 // 4. resource_profile.omg
 public machine al_is_power_of_two_u64(
     value: u64
-) -> bool
+) -> bool8
     reaches none {
     |rp|::is_power_of_two_u64(value)
 }
@@ -53,7 +53,7 @@ public machine al_is_power_of_two_u64(
 public machine al_checked_add_u64_ok(
     left: u64,
     right: u64
-) -> bool
+) -> bool8
     reaches none {
     |rp|::checked_add_u64_ok(left, right)
 }

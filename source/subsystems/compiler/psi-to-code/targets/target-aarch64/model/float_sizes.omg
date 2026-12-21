@@ -67,7 +67,7 @@ public machine ieee_float_arithmetic_size(
     trunc_domain: u8,
     cmp_op: u8
 ) -> u16 {
-    let is_f32: bool = format == FLOAT_FMT_BINARY32;
+    let is_f32: bool8 = format == FLOAT_FMT_BINARY32;
     match op_kind {
         0u8 -> 16u16,
         1u8 -> 16u16,
@@ -102,7 +102,7 @@ public machine ieee_float_arithmetic_size(
     }
 
     machine trunc_size(
-        is_f32: bool,
+        is_f32: bool8,
         c: u8,
         dom: u8
     ) -> u16 {

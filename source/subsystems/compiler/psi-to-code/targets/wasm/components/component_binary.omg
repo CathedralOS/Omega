@@ -30,7 +30,7 @@ machine encode(
     scratch: @mutable [u8; 4096],
     out: @mutable [u8]
 ) -> |leb|::EncodeResult {
-    let command: bool = declaration.command;
+    let command: bool8 = declaration.command;
     let func: |cm|::ComponentSort = |cm|::ComponentSort {
         sort_kind: |cm|::COMP_SORT_CORE,
         core_sort: |cm|::CORE_SORT_FUNC

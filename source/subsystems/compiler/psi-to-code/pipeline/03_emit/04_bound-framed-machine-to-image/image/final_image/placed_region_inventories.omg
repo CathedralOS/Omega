@@ -58,10 +58,10 @@ public data FinalExecutableRegionSpec [copy] {
     byte_count: u64;
     symbol_start: u64;
     symbol_len: u64;
-    has_footprint: bool;
+    has_footprint: bool8;
     footprint_digest: [u8; 32];
     footprint_report_fingerprint: u64;
-    has_entry_effects: bool;
+    has_entry_effects: bool8;
     entry_effects_digest: [u8; 32];
 }
 
@@ -74,10 +74,10 @@ public data PlacedExecutableRegionRow [copy] {
     byte_report_fingerprint: u64;
     symbol_start: u64;
     symbol_len: u64;
-    has_footprint: bool;
+    has_footprint: bool8;
     footprint_digest: [u8; 32];
     footprint_report_fingerprint: u64;
-    has_entry_effects: bool;
+    has_entry_effects: bool8;
     entry_effects_digest: [u8; 32];
 }
 
@@ -129,7 +129,7 @@ data PlaceWalkState [copy] {
 data ReplayWalkState [copy] {
     status: u8;
     gap_index: u64;
-    gaps_ok: bool;
+    gaps_ok: bool8;
 }
 
 data InventoryEvidenceResult [copy] {
@@ -168,7 +168,7 @@ machine digest32_eq_loop(
     a: @[u8; 32],
     b: @[u8; 32],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 32u64
     terminates by 32u64 - idx {
     transition idx < 32u64 {
@@ -184,7 +184,7 @@ machine digest32_eq_loop(
 public machine inv_digest32_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool {
+) -> bool8 {
     digest32_eq_loop(@a, @b, 0u64)
 }
 
@@ -209,13 +209,13 @@ machine byte_report_fp(
 
 machine valid_exec_origin(
     origin: u8
-) -> bool {
+) -> bool8 {
     origin == EXEC_ORIGIN_COMPILER_FUNCTION || origin == EXEC_ORIGIN_IMPORT_THUNK || origin == EXEC_ORIGIN_COMPILER_RODATA
 }
 
 machine valid_data_origin(
     origin: u8
-) -> bool {
+) -> bool8 {
     origin == DATA_ORIGIN_COMPILER_DATA || origin == DATA_ORIGIN_IMPORT_BINDING_SLOT || origin == DATA_ORIGIN_ALIGNMENT_PADDING
 }
 
@@ -244,7 +244,7 @@ machine gap_matches_exact(
     byte_count: u64,
     gaps: @[PlacedRegionGapRow],
     gap_index: u64,
-    gaps_ok: bool
+    gaps_ok: bool8
 ) -> u8
     requires section_offset <= bytes.length && byte_count <= bytes.length - section_offset {
     match section_offset > U64_MAX - base_address {
@@ -341,7 +341,7 @@ machine feed_gaps_evidence_loop(
 machine exec_specs_sorted_loop(
     specs: @[FinalExecutableRegionSpec],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= specs.length
     terminates by specs.length - idx {
     transition idx < specs.length {
@@ -364,7 +364,7 @@ machine exec_order_gt(
     specs: @[FinalExecutableRegionSpec],
     a_idx: u64,
     b_idx: u64
-) -> bool {
+) -> bool8 {
     match a_idx < specs.length && b_idx < specs.length {
         true -> {
             let a_off: u64 = specs[a_idx].section_offset;
@@ -473,7 +473,7 @@ machine place_exec_walk_loop(
     text_bytes: @[u8],
     specs: @[FinalExecutableRegionSpec],
     symbol_pool: @[u8],
-    use_order: bool,
+    use_order: bool8,
     order: @[u64],
     idx: u64,
     cursor: u64,
@@ -575,7 +575,7 @@ machine place_exec_walk_loop(
                                                                         gap_count: gap_count
                                                                     },
                                                                 false -> {
-                                                                    let need_gap: bool = spec.section_offset > cursor;
+                                                                    let need_gap: bool8 = spec.section_offset > cursor;
                                                                     let gap_st: u8 = match need_gap {
                                                                         false -> INV_OK,
                                                                         true ->
@@ -781,7 +781,7 @@ public machine place_executable_regions(
     match specs.length > out_regions.length {
         true -> summary_err(INV_ERR_CAPACITY),
         false -> {
-            let already_sorted: bool = exec_specs_sorted_loop(specs, 0u64);
+            let already_sorted: bool8 = exec_specs_sorted_loop(specs, 0u64);
             match !already_sorted && specs.length > order_scratch.length {
                 true -> summary_err(INV_ERR_CAPACITY),
                 false -> {
@@ -861,7 +861,7 @@ machine replay_exec_regions_loop(
     idx: u64,
     cursor: u64,
     gap_index: u64,
-    gaps_ok: bool
+    gaps_ok: bool8
 ) -> ReplayWalkState
     requires idx <= regions.length && cursor <= text_bytes.length
     terminates by regions.length - idx {
@@ -926,7 +926,7 @@ machine replay_exec_regions_loop(
                                                         gaps_ok: gaps_ok
                                                     },
                                                 false -> {
-                                                    let need_gap: bool = row.section_offset > cursor;
+                                                    let need_gap: bool8 = row.section_offset > cursor;
                                                     let gst: u8 = match need_gap {
                                                         false -> INV_OK,
                                                         true ->
@@ -953,7 +953,7 @@ machine replay_exec_regions_loop(
                                                                 false -> gap_index,
                                                                 true -> gap_index + 1u64
                                                             };
-                                                            let next_gaps_ok: bool = match need_gap {
+                                                            let next_gaps_ok: bool8 = match need_gap {
                                                                 false -> gaps_ok,
                                                                 true -> gaps_ok && gst == INV_OK
                                                             };
@@ -1100,7 +1100,7 @@ public machine validate_placed_executable_region_inventory(
 machine data_specs_sorted_loop(
     specs: @[FinalDataRegionSpec],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= specs.length
     terminates by specs.length - idx {
     transition idx < specs.length {
@@ -1123,7 +1123,7 @@ machine data_order_gt(
     specs: @[FinalDataRegionSpec],
     a_idx: u64,
     b_idx: u64
-) -> bool {
+) -> bool8 {
     match a_idx < specs.length && b_idx < specs.length {
         true -> {
             let a_off: u64 = specs[a_idx].section_offset;
@@ -1232,7 +1232,7 @@ machine place_data_walk_loop(
     data_bytes: @[u8],
     specs: @[FinalDataRegionSpec],
     symbol_pool: @[u8],
-    use_order: bool,
+    use_order: bool8,
     order: @[u64],
     idx: u64,
     cursor: u64,
@@ -1334,7 +1334,7 @@ machine place_data_walk_loop(
                                                                         gap_count: gap_count
                                                                     },
                                                                 false -> {
-                                                                    let need_gap: bool = spec.section_offset > cursor;
+                                                                    let need_gap: bool8 = spec.section_offset > cursor;
                                                                     let gap_st: u8 = match need_gap {
                                                                         false -> INV_OK,
                                                                         true ->
@@ -1541,7 +1541,7 @@ public machine place_data_regions(
     match specs.length > out_regions.length {
         true -> summary_err(INV_ERR_CAPACITY),
         false -> {
-            let already_sorted: bool = data_specs_sorted_loop(specs, 0u64);
+            let already_sorted: bool8 = data_specs_sorted_loop(specs, 0u64);
             match !already_sorted && specs.length > order_scratch.length {
                 true -> summary_err(INV_ERR_CAPACITY),
                 false -> {
@@ -1621,7 +1621,7 @@ machine replay_data_regions_loop(
     idx: u64,
     cursor: u64,
     gap_index: u64,
-    gaps_ok: bool
+    gaps_ok: bool8
 ) -> ReplayWalkState
     requires idx <= regions.length && cursor <= data_bytes.length
     terminates by regions.length - idx {
@@ -1686,7 +1686,7 @@ machine replay_data_regions_loop(
                                                         gaps_ok: gaps_ok
                                                     },
                                                 false -> {
-                                                    let need_gap: bool = row.section_offset > cursor;
+                                                    let need_gap: bool8 = row.section_offset > cursor;
                                                     let gst: u8 = match need_gap {
                                                         false -> INV_OK,
                                                         true ->
@@ -1713,7 +1713,7 @@ machine replay_data_regions_loop(
                                                                 false -> gap_index,
                                                                 true -> gap_index + 1u64
                                                             };
-                                                            let next_gaps_ok: bool = match need_gap {
+                                                            let next_gaps_ok: bool8 = match need_gap {
                                                                 false -> gaps_ok,
                                                                 true -> gaps_ok && gst == INV_OK
                                                             };

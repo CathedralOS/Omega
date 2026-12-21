@@ -38,7 +38,7 @@ public data SliceRange [copy] {
 }
 
 public data OptIndex [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -54,7 +54,7 @@ public data AdapterCallField [copy] {
 
 public data ResolvedJumpEvidence [copy] {
     source_block: u32;
-    has_target_edge: bool;
+    has_target_edge: bool8;
     target_edge: u64;
     target_block: u32;
     target_offset: u64;
@@ -72,8 +72,8 @@ public data ResolvedConditionalBranchEvidence [copy] {
     when_taken_block: u32;
     when_fallthrough_block: u32;
     predicate: u8;
-    has_when_taken_edge: bool;
-    has_when_fallthrough_edge: bool;
+    has_when_taken_edge: bool8;
+    has_when_fallthrough_edge: bool8;
 }
 
 public data ResolvedSelectedFormRow [copy] {
@@ -84,9 +84,9 @@ public data ResolvedSelectedFormRow [copy] {
     alternative_variant: u32;
     alternative_family: u16;
     branch_kind: u8;
-    has_internal_fixup: bool;
-    has_foreign_fixup: bool;
-    has_image_address_fixup: bool;
+    has_internal_fixup: bool8;
+    has_foreign_fixup: bool8;
+    has_image_address_fixup: bool8;
 }
 
 public data ResolvedSelectedBlockLayout [copy] {
@@ -127,7 +127,7 @@ public data X86BranchRelaxationRecordHeader [copy] {
     usage: WorkBudget5;
     layout_handle: u64;
     layout_roots: ResolvedLayoutRoots;
-    has_audit: bool;
+    has_audit: bool8;
 }
 
 public data OptimizedMachineLayoutReceipts [copy] {
@@ -138,29 +138,29 @@ public data OptimizedMachineLayoutReceipts [copy] {
     program_layout_roots: ResolvedLayoutRoots;
     program_layout_target_id: u32;
     context_target_id: u32;
-    selections_match_phase: bool;
+    selections_match_phase: bool8;
     facts_budget: WorkBudget5;
     budget: WorkBudget5;
-    has_threading: bool;
+    has_threading: bool8;
     threading_usage: WorkBudget5;
     relaxation_kind: u8;
     relaxation_usage: WorkBudget5;
     relaxation_record: X86BranchRelaxationRecordHeader;
-    has_elision: bool;
+    has_elision: bool8;
     elision_usage: WorkBudget5;
 }
 
 public machine range_valid(
     r: SliceRange,
     pool_len: u64
-) -> bool {
+) -> bool8 {
     r.start <= r.end && r.end <= pool_len
 }
 
 public machine work_budget_eq(
     a: WorkBudget5,
     b: WorkBudget5
-) -> bool {
+) -> bool8 {
     a.rule_evaluations == b.rule_evaluations && a.candidates == b.candidates && a.validation_steps == b.validation_steps && a.commits == b.commits
         && a.iterations == b.iterations
 }
@@ -168,7 +168,7 @@ public machine work_budget_eq(
 public machine work_usage_within(
     usage: WorkBudget5,
     budget: WorkBudget5
-) -> bool {
+) -> bool8 {
     usage.rule_evaluations <= budget.rule_evaluations && usage.candidates <= budget.candidates && usage.validation_steps <= budget.validation_steps
         && usage.commits <= budget.commits && usage.iterations <= budget.iterations
 }
@@ -176,7 +176,7 @@ public machine work_usage_within(
 public machine resolved_layout_roots_eq(
     a: ResolvedLayoutRoots,
     b: ResolvedLayoutRoots
-) -> bool {
+) -> bool8 {
     a.machine_handle == b.machine_handle && a.pre_layout_handle == b.pre_layout_handle
 }
 
@@ -262,12 +262,12 @@ public machine validate_optimized_layout_receipts(
     match selected.status != |rp|::LAYOUT_CAT_OK {
         true -> RECEIPT_ERR_CATALOG,
         _ -> {
-            let exec_relax: bool = r.relaxation_kind != RELAX_RUN_NONE;
+            let exec_relax: bool8 = r.relaxation_kind != RELAX_RUN_NONE;
             match !r.selections_match_phase || selected.thread_direct_branches != r.has_threading || selected.relax_conditional_branches != exec_relax
                     || selected.elide_fallthrough_jumps != r.has_elision {
                 true -> RECEIPT_ERR_SELECTION_MISMATCH,
                 _ -> {
-                    let base_ok: bool = work_budget_eq(r.budget, r.facts_budget) && r.baseline.machine_handle == r.context_plan_handle && r.baseline.pre_layout_handle == r.encoding_handle
+                    let base_ok: bool8 = work_budget_eq(r.budget, r.facts_budget) && r.baseline.machine_handle == r.context_plan_handle && r.baseline.pre_layout_handle == r.encoding_handle
                         && resolved_layout_roots_eq(r.program_layout_roots, r.baseline) && r.program_layout_target_id == r.context_target_id && (!r.has_threading
                         || work_usage_within(r.threading_usage, r.budget)) && (!r.has_elision || work_usage_within(r.elision_usage, r.budget));
                     match base_ok {
@@ -276,7 +276,7 @@ public machine validate_optimized_layout_receipts(
                             match r.relaxation_kind {
                                 1u8 -> {
                                     let rec: X86BranchRelaxationRecordHeader = r.relaxation_record;
-                                    let rec_ok: bool = resolved_layout_roots_eq(rec.roots, r.baseline) && rec.target_id == r.context_target_id
+                                    let rec_ok: bool8 = resolved_layout_roots_eq(rec.roots, r.baseline) && rec.target_id == r.context_target_id
                                         && resolved_layout_roots_eq(rec.layout_roots, r.baseline) && work_budget_eq(rec.budget, r.budget) && work_usage_within(
                                         rec.usage,
                                         r.budget
@@ -305,8 +305,8 @@ public machine encoded_body_contracts_into_placement(
     self_context_handle: u64,
     program_frame_handle: u64,
     program_context_handle: u64,
-    frame_structurally_eq: bool,
-    context_structurally_eq: bool
-) -> bool {
+    frame_structurally_eq: bool8,
+    context_structurally_eq: bool8
+) -> bool8 {
     (self_frame_handle == program_frame_handle || frame_structurally_eq) && (self_context_handle == program_context_handle || context_structurally_eq)
 }

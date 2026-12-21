@@ -12,30 +12,30 @@ public data PmOperand [copy] {
 public data PmInstruction [copy] {
     operands_start: u32;
     operands_len: u32;
-    is_narrow_load: bool;
-    is_extension_candidate: bool;
-    is_call_consumer: bool;
-    is_fold_consumer: bool;
-    is_boolean_reader: bool;
-    is_compare_publisher: bool;
+    is_narrow_load: bool8;
+    is_extension_candidate: bool8;
+    is_call_consumer: bool8;
+    is_fold_consumer: bool8;
+    is_boolean_reader: bool8;
+    is_compare_publisher: bool8;
     implicit_uses_len: u32;
 }
 
 public data PmBlock [copy] {
     insts_start: u32;
     insts_len: u32;
-    term_is_branch_reader: bool;
+    term_is_branch_reader: bool8;
     term_implicit_uses_len: u32;
 }
 
 public data ContributionResult [copy] {
-    ok: bool;
+    ok: bool8;
     total: u64;
     next_stamp: u64;
 }
 
 data CheckedU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -53,7 +53,7 @@ machine operands_have_valid_access(
     operands: @[PmOperand],
     op_idx: u64,
     op_end: u64
-) -> bool
+) -> bool8
     requires op_idx <= op_end
     requires op_end <= operands.length
     terminates by op_end - op_idx {
@@ -74,7 +74,7 @@ machine inst_defines_vreg(
     op_idx: u64,
     op_end: u64,
     vreg: u32
-) -> bool
+) -> bool8
     requires op_idx <= op_end
     requires op_end <= operands.length
     terminates by op_end - op_idx {
@@ -347,7 +347,7 @@ machine ranked_slice_end(
 }
 
 machine bool_u64(
-    v: bool
+    v: bool8
 ) -> u64 {
     transition v {
         true -> 1u64,
@@ -356,7 +356,7 @@ machine bool_u64(
 }
 
 machine cond_u64(
-    cond: bool,
+    cond: bool8,
     v: u64
 ) -> u64 {
     transition cond {

@@ -81,22 +81,22 @@ public data EdgeTransferCandidate [copy] {
     b_source_block: u64;
     b_pred_count: u64;
     b_terminator_kind: u64;
-    a_is_jump: bool;
-    a_jump_has_work: bool;
-    a_succ_has_live_bindings: bool;
-    a_succ_has_structural_payload: bool;
-    a_succ_has_work: bool;
-    e_is_jump: bool;
-    e_succ_has_structural_payload: bool;
-    e_succ_has_work: bool;
-    e_jump_has_work: bool;
-    e_jump_has_obligations: bool;
-    e_jump_has_edges: bool;
-    e_all_bindings_reg_or_unused: bool;
-    e_has_register_binding: bool;
-    e_all_reg_classes_copyable: bool;
-    b_has_operation_continuation: bool;
-    b_all_params_bound: bool;
+    a_is_jump: bool8;
+    a_jump_has_work: bool8;
+    a_succ_has_live_bindings: bool8;
+    a_succ_has_structural_payload: bool8;
+    a_succ_has_work: bool8;
+    e_is_jump: bool8;
+    e_succ_has_structural_payload: bool8;
+    e_succ_has_work: bool8;
+    e_jump_has_work: bool8;
+    e_jump_has_obligations: bool8;
+    e_jump_has_edges: bool8;
+    e_all_bindings_reg_or_unused: bool8;
+    e_has_register_binding: bool8;
+    e_all_reg_classes_copyable: bool8;
+    b_has_operation_continuation: bool8;
+    b_all_params_bound: bool8;
 }
 
 public data TrivialJumpBlockRow [copy] {
@@ -104,14 +104,14 @@ public data TrivialJumpBlockRow [copy] {
     origin: u64;
     inst_count: u64;
     jump_target_block_id: u64;
-    has_block_params: bool;
-    is_jump: bool;
-    jump_has_live_bindings_or_payload: bool;
-    jump_has_work_edges_or_obligations: bool;
+    has_block_params: bool8;
+    is_jump: bool8;
+    jump_has_live_bindings_or_payload: bool8;
+    jump_has_work_edges_or_obligations: bool8;
 }
 
 public data TrivialJumpChainResult [copy] {
-    resolved: bool;
+    resolved: bool8;
     target_block_index: u64;
     hops: u64;
 }
@@ -127,18 +127,18 @@ public data SinglePredMergeCandidate [copy] {
     b2_pred_count: u64;
     b2_terminator_kind: u64;
     b2_fallthrough_index: u64;
-    same_source_only: bool;
-    b1_is_jump: bool;
-    b1_succ_has_live_or_structural: bool;
-    b1_jump_has_any_payload: bool;
-    b1_jump_has_work_edge_or_obligation: bool;
-    b2_has_block_params: bool;
-    b2_source_has_block_origin_mem_access: bool;
-    b2_has_normalized_foreign_call: bool;
-    b2_has_any_continuation: bool;
-    b2_has_nonsemantic_continuation: bool;
-    b2_term_accepts_op_only: bool;
-    b2_has_fallthrough: bool;
+    same_source_only: bool8;
+    b1_is_jump: bool8;
+    b1_succ_has_live_or_structural: bool8;
+    b1_jump_has_any_payload: bool8;
+    b1_jump_has_work_edge_or_obligation: bool8;
+    b2_has_block_params: bool8;
+    b2_source_has_block_origin_mem_access: bool8;
+    b2_has_normalized_foreign_call: bool8;
+    b2_has_any_continuation: bool8;
+    b2_has_nonsemantic_continuation: bool8;
+    b2_term_accepts_op_only: bool8;
+    b2_has_fallthrough: bool8;
 }
 
 public data FloatMinMaxDiamondHeader [copy] {
@@ -146,50 +146,50 @@ public data FloatMinMaxDiamondHeader [copy] {
     cmp_op: u64;
     cmp_lhs_vreg: u64;
     cmp_rhs_vreg: u64;
-    is_x86_64: bool;
-    has_float_and_jump_rows: bool;
-    c_is_source_cond_branch: bool;
-    branch_targets_distinct: bool;
-    branch_edges_clean: bool;
-    branch_work_units_equal: bool;
-    materialize_one_single_use_clean: bool;
-    cmp_bool_single_use_clean: bool;
-    true_edge_has_psi_edge: bool;
-    arms_same_join_and_work: bool;
+    is_x86_64: bool8;
+    has_float_and_jump_rows: bool8;
+    c_is_source_cond_branch: bool8;
+    branch_targets_distinct: bool8;
+    branch_edges_clean: bool8;
+    branch_work_units_equal: bool8;
+    materialize_one_single_use_clean: bool8;
+    cmp_bool_single_use_clean: bool8;
+    true_edge_has_psi_edge: bool8;
+    arms_same_join_and_work: bool8;
     // Guards matching Rust cfg_cleanup.rs (#19213):
-    cond_or_arm_has_settlement: bool;
-    join_reads_flags_on_entry: bool;
-    popped_has_pinned_or_tied_or_origin_dep: bool;
-    cmp_bool_or_materialize_used_by_spill_or_edge: bool;
+    cond_or_arm_has_settlement: bool8;
+    join_reads_flags_on_entry: bool8;
+    popped_has_pinned_or_tied_or_origin_dep: bool8;
+    cmp_bool_or_materialize_used_by_spill_or_edge: bool8;
 }
 
 public data FloatMinMaxDiamondInput [copy] {
-    is_x86_64: bool;
-    has_float_and_jump_rows: bool;
-    c_is_source_cond_branch: bool;
-    branch_targets_distinct: bool;
-    branch_edges_clean: bool;
-    branch_work_units_equal: bool;
+    is_x86_64: bool8;
+    has_float_and_jump_rows: bool8;
+    c_is_source_cond_branch: bool8;
+    branch_targets_distinct: bool8;
+    branch_edges_clean: bool8;
+    branch_work_units_equal: bool8;
     cmp_tail_kind: u64;
-    materialize_one_single_use_clean: bool;
+    materialize_one_single_use_clean: bool8;
     cmp_op: u64;
     cmp_lhs_vreg: u64;
     cmp_rhs_vreg: u64;
-    cmp_bool_single_use_clean: bool;
-    true_edge_has_psi_edge: bool;
-    arms_same_join_and_work: bool;
+    cmp_bool_single_use_clean: bool8;
+    true_edge_has_psi_edge: bool8;
+    arms_same_join_and_work: bool8;
     // Guards matching Rust cfg_cleanup.rs (#19213):
-    cond_or_arm_has_settlement: bool;
-    join_reads_flags_on_entry: bool;
-    popped_has_pinned_or_tied_or_origin_dep: bool;
-    cmp_bool_or_materialize_used_by_spill_or_edge: bool;
+    cond_or_arm_has_settlement: bool8;
+    join_reads_flags_on_entry: bool8;
+    popped_has_pinned_or_tied_or_origin_dep: bool8;
+    cmp_bool_or_materialize_used_by_spill_or_edge: bool8;
     binding_count: u64;
     true_arm_args: [u64; 8];
     false_arm_args: [u64; 8];
 }
 
 public data FloatMinMaxMatchResult [copy] {
-    matched: bool;
+    matched: bool8;
     float_op: u64;
     op0_vreg: u64;
     op1_vreg: u64;
@@ -201,13 +201,13 @@ public data RoundtripInstRow [copy] {
     kind: u64;
     src_vreg: u64;
     dst_vreg: u64;
-    has_fixed_or_early_clobber: bool;
-    has_tied_operand: bool;
-    has_distinct_other_scratch: bool;
-    has_origin_dependent: bool;
-    has_non_empty_provenance: bool;
-    dst_used_after_rewrite: bool;
-    dst_referenced_by_spill_or_edge: bool;
+    has_fixed_or_early_clobber: bool8;
+    has_tied_operand: bool8;
+    has_distinct_other_scratch: bool8;
+    has_origin_dependent: bool8;
+    has_non_empty_provenance: bool8;
+    dst_used_after_rewrite: bool8;
+    dst_referenced_by_spill_or_edge: bool8;
 }
 
 public data RoundtripBlockResult [copy] {
@@ -274,14 +274,14 @@ machine find_block_by_id_loop(
 machine is_trivial_jump_block(
     block: @TrivialJumpBlockRow,
     entry_block_id: u64
-) -> bool {
+) -> bool8 {
     block.block_id != entry_block_id && block.inst_count == 0u64 && !block.has_block_params && (block.origin == ORIGIN_SOURCE || block.origin == ORIGIN_EDGE_TRANSFER
         || block.origin == ORIGIN_OPERATION) && block.is_jump && block.jump_target_block_id != block.block_id && !block.jump_has_live_bindings_or_payload
         && !block.jump_has_work_edges_or_obligations
 }
 
 machine clear_bool_prefix_loop(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     limit: u64,
     idx: u64
 )
@@ -301,7 +301,7 @@ machine follow_trivial_jump_visited_loop(
     entry_block_id: u64,
     start_index: u64,
     current_index: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     hops: u64
 ) -> TrivialJumpChainResult
     requires start_index <
@@ -357,7 +357,7 @@ public machine resolve_trivial_jump_chain_with_visited(
     blocks: @[TrivialJumpBlockRow],
     entry_block_id: u64,
     start_index: u64,
-    visited: @mutable [bool]
+    visited: @mutable [bool8]
 ) -> TrivialJumpChainResult
     requires
     blocks.length <= visited.length {
@@ -378,7 +378,7 @@ public machine resolve_trivial_jump_chain(
     transition start_index < blocks.length && blocks.length <= 64u64 {
         false -> TrivialJumpChainResult { resolved: false, target_block_index: start_index, hops: 0u64 },
         true -> {
-            mutable visited: [bool; 64];
+            mutable visited: [bool8; 64];
             resolve_trivial_jump_chain_with_visited(blocks, entry_block_id, start_index, @mutable visited[..])
         }
     }
@@ -386,11 +386,11 @@ public machine resolve_trivial_jump_chain(
 
 machine fallthrough_reaches_loop(
     fallthrough_next: @[u64],
-    has_fallthrough: @[bool],
+    has_fallthrough: @[bool8],
     cursor_index: u64,
     forbidden_index: u64,
     remaining_steps: u64
-) -> bool
+) -> bool8
     requires fallthrough_next.length == has_fallthrough.length
     requires cursor_index < fallthrough_next.length
     terminates by remaining_steps {
@@ -420,9 +420,9 @@ public machine can_thread_fallthrough_edge(
     entry_block_index: u64,
     target_fallthrough_pred_count: u64,
     fallthrough_next: @[u64],
-    has_fallthrough: @[bool],
+    has_fallthrough: @[bool8],
     fallthrough_edge_count: u64
-) -> bool {
+) -> bool8 {
     match fallthrough_next.length != has_fallthrough.length || target_index >= fallthrough_next.length || fallthrough_edge_count >= 18446744073709551615u64
             || target_index == entry_block_index || target_index == source_index || target_fallthrough_pred_count != 0u64 {
         true -> false,
@@ -437,9 +437,9 @@ public machine can_thread_fallthrough_edge(
 public machine can_merge_single_predecessor_pair(
     candidate: @SinglePredMergeCandidate,
     fallthrough_next: @[u64],
-    has_fallthrough: @[bool],
+    has_fallthrough: @[bool8],
     fallthrough_edge_count: u64
-) -> bool {
+) -> bool8 {
     match fallthrough_next.length != has_fallthrough.length || fallthrough_edge_count >= 18446744073709551615u64 || candidate.b1_origin == ORIGIN_EDGE_TRANSFER
             || candidate.b1_origin == ORIGIN_CASE_DISPATCH || !candidate.b1_is_jump || candidate.b1_succ_has_live_or_structural || candidate.b1_index == candidate.b2_index
             || candidate.b2_index == candidate.entry_block_index || candidate.b2_pred_count != 1u64 || candidate.b2_has_block_params || (candidate.b2_origin != ORIGIN_SOURCE
@@ -447,16 +447,16 @@ public machine can_merge_single_predecessor_pair(
             || candidate.b2_has_nonsemantic_continuation {
         true -> false,
         _ -> {
-            let source_ok: bool = match candidate.same_source_only {
+            let source_ok: bool8 = match candidate.same_source_only {
                 true -> candidate.b1_source_block == candidate.b2_source_block,
                 _ -> !candidate.b2_source_has_block_origin_mem_access && !candidate.b2_has_normalized_foreign_call
             };
-            let b2_is_jump_or_branch: bool = candidate.b2_terminator_kind == TERM_JUMP || candidate.b2_terminator_kind == TERM_COND_BRANCH;
-            let b2_is_semantic: bool = (b2_is_jump_or_branch || candidate.b2_terminator_kind == TERM_RETURN || candidate.b2_terminator_kind == TERM_TAIL_CALL)
+            let b2_is_jump_or_branch: bool8 = candidate.b2_terminator_kind == TERM_JUMP || candidate.b2_terminator_kind == TERM_COND_BRANCH;
+            let b2_is_semantic: bool8 = (b2_is_jump_or_branch || candidate.b2_terminator_kind == TERM_RETURN || candidate.b2_terminator_kind == TERM_TAIL_CALL)
                 && !candidate.b2_has_any_continuation;
-            let payload_ok: bool = !candidate.b1_jump_has_any_payload || b2_is_semantic || (!candidate.b1_jump_has_work_edge_or_obligation && b2_is_jump_or_branch
+            let payload_ok: bool8 = !candidate.b1_jump_has_any_payload || b2_is_semantic || (!candidate.b1_jump_has_work_edge_or_obligation && b2_is_jump_or_branch
                 && candidate.b2_term_accepts_op_only);
-            let creates_cycle: bool = match candidate.b2_has_fallthrough {
+            let creates_cycle: bool8 = match candidate.b2_has_fallthrough {
                 true ->
                     match candidate.b2_fallthrough_index < fallthrough_next.length {
                         true ->
@@ -481,7 +481,7 @@ public machine can_merge_single_predecessor_pair(
 // =========================================================================
 
 data SingleDiffResult [copy] {
-    found_unique: bool;
+    found_unique: bool8;
     diff_index: u64;
 }
 
@@ -544,8 +544,8 @@ public machine classify_float_minmax_diamond_slices(
                         _ -> {
                             let t_arg: u64 = true_arm_args[diff.diff_index];
                             let f_arg: u64 = false_arm_args[diff.diff_index];
-                            let direct_order: bool = t_arg == header.cmp_lhs_vreg && f_arg == header.cmp_rhs_vreg;
-                            let swapped_order: bool = t_arg == header.cmp_rhs_vreg && f_arg == header.cmp_lhs_vreg;
+                            let direct_order: bool8 = t_arg == header.cmp_lhs_vreg && f_arg == header.cmp_rhs_vreg;
+                            let swapped_order: bool8 = t_arg == header.cmp_rhs_vreg && f_arg == header.cmp_lhs_vreg;
                             match header.cmp_op == FLOAT_CMP_LESS && direct_order {
                                 true ->
                                     FloatMinMaxMatchResult {
@@ -640,7 +640,7 @@ public machine classify_float_minmax_diamond(
 
 machine is_float_bit_xfer_kind(
     kind: u64
-) -> bool {
+) -> bool8 {
     kind == INST_FLOAT32_TO_BITS || kind == INST_BITS_TO_FLOAT32 || kind == INST_FLOAT64_TO_BITS || kind == INST_BITS_TO_FLOAT64
 }
 
@@ -650,7 +650,7 @@ public data RoundtripSliceResult [copy] {
 }
 
 machine clear_bool_slice(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64
 )
     requires idx <= buf.length
@@ -668,18 +668,18 @@ machine step_roundtrip_alias(
     row: RoundtripInstRow,
     reg_classes: @[u64],
     vreg_limit: u64,
-    has_f32_to_bits: @mutable [bool],
+    has_f32_to_bits: @mutable [bool8],
     f32_to_bits_val: @mutable [u64],
-    has_bits_to_f32: @mutable [bool],
+    has_bits_to_f32: @mutable [bool8],
     bits_to_f32_val: @mutable [u64],
-    has_f64_to_bits: @mutable [bool],
+    has_f64_to_bits: @mutable [bool8],
     f64_to_bits_val: @mutable [u64],
-    has_bits_to_f64: @mutable [bool],
+    has_bits_to_f64: @mutable [bool8],
     bits_to_f64_val: @mutable [u64],
     aliased_dst_vregs: @mutable [u64],
     aliased_target_vregs: @mutable [u64],
     alias_count: u64
-) -> bool
+) -> bool8
     requires row.src_vreg < vreg_limit && row.dst_vreg < vreg_limit
     requires vreg_limit <= reg_classes.length
     requires vreg_limit <= has_f32_to_bits.length && vreg_limit <= f32_to_bits_val.length
@@ -687,7 +687,7 @@ machine step_roundtrip_alias(
     requires vreg_limit <= has_f64_to_bits.length && vreg_limit <= f64_to_bits_val.length
     requires vreg_limit <= has_bits_to_f64.length && vreg_limit <= bits_to_f64_val.length
     requires alias_count <= aliased_dst_vregs.length && alias_count <= aliased_target_vregs.length {
-    let can_record_alias: bool = alias_count < aliased_dst_vregs.length && alias_count < aliased_target_vregs.length;
+    let can_record_alias: bool8 = alias_count < aliased_dst_vregs.length && alias_count < aliased_target_vregs.length;
     match row.kind == INST_COPY_I64 {
         true -> {
             match has_f32_to_bits[row.src_vreg] {
@@ -817,7 +817,7 @@ machine step_roundtrip_alias(
 machine can_delete_roundtrip_xfer(
     row: RoundtripInstRow,
     def_count: u64
-) -> bool {
+) -> bool8 {
     is_float_bit_xfer_kind(row.kind) && !row.has_fixed_or_early_clobber && !row.has_tied_operand && !row.has_distinct_other_scratch && !row.has_origin_dependent
         && !row.has_non_empty_provenance && def_count == 1u64 && !row.dst_used_after_rewrite && !row.dst_referenced_by_spill_or_edge
 }
@@ -826,16 +826,16 @@ machine scan_roundtrips_loop(
     insts: @[RoundtripInstRow],
     def_counts: @[u64],
     reg_classes: @[u64],
-    in_settlement_block: bool,
+    in_settlement_block: bool8,
     inst_index: u64,
     vreg_limit: u64,
-    has_f32_to_bits: @mutable [bool],
+    has_f32_to_bits: @mutable [bool8],
     f32_to_bits_val: @mutable [u64],
-    has_bits_to_f32: @mutable [bool],
+    has_bits_to_f32: @mutable [bool8],
     bits_to_f32_val: @mutable [u64],
-    has_f64_to_bits: @mutable [bool],
+    has_f64_to_bits: @mutable [bool8],
     f64_to_bits_val: @mutable [u64],
-    has_bits_to_f64: @mutable [bool],
+    has_bits_to_f64: @mutable [bool8],
     bits_to_f64_val: @mutable [u64],
     aliased_dst_vregs: @mutable [u64],
     aliased_target_vregs: @mutable [u64],
@@ -854,12 +854,12 @@ machine scan_roundtrips_loop(
     transition inst_index < insts.length {
         true -> {
             let row: RoundtripInstRow = insts[inst_index];
-            let valid_vregs: bool = row.src_vreg < vreg_limit && row.dst_vreg < vreg_limit;
-            let single_defs: bool = match valid_vregs {
+            let valid_vregs: bool8 = row.src_vreg < vreg_limit && row.dst_vreg < vreg_limit;
+            let single_defs: bool8 = match valid_vregs {
                 true -> def_counts[row.src_vreg] == 1u64 && def_counts[row.dst_vreg] == 1u64,
                 _ -> false
             };
-            let added_alias: bool = match valid_vregs && !row.has_fixed_or_early_clobber && !row.has_tied_operand && single_defs {
+            let added_alias: bool8 = match valid_vregs && !row.has_fixed_or_early_clobber && !row.has_tied_operand && single_defs {
                 false -> false,
                 true ->
                     step_roundtrip_alias(
@@ -883,7 +883,7 @@ machine scan_roundtrips_loop(
                 true -> alias_count + 1u64,
                 false -> alias_count
             };
-            let is_dead_xfer: bool = match !in_settlement_block && valid_vregs {
+            let is_dead_xfer: bool8 = match !in_settlement_block && valid_vregs {
                 true -> can_delete_roundtrip_xfer(row, def_counts[row.dst_vreg]),
                 false -> false
             };
@@ -931,14 +931,14 @@ public machine cancel_float_bit_roundtrips_block_into(
     insts: @[RoundtripInstRow],
     def_counts: @[u64],
     reg_classes: @[u64],
-    in_settlement_block: bool,
-    has_f32_to_bits: @mutable [bool],
+    in_settlement_block: bool8,
+    has_f32_to_bits: @mutable [bool8],
     f32_to_bits_val: @mutable [u64],
-    has_bits_to_f32: @mutable [bool],
+    has_bits_to_f32: @mutable [bool8],
     bits_to_f32_val: @mutable [u64],
-    has_f64_to_bits: @mutable [bool],
+    has_f64_to_bits: @mutable [bool8],
     f64_to_bits_val: @mutable [u64],
-    has_bits_to_f64: @mutable [bool],
+    has_bits_to_f64: @mutable [bool8],
     bits_to_f64_val: @mutable [u64],
     aliased_dst_vregs: @mutable [u64],
     aliased_target_vregs: @mutable [u64]
@@ -977,16 +977,16 @@ public machine cancel_float_bit_roundtrips_block(
     insts: @[RoundtripInstRow],
     def_counts: @[u64],
     reg_classes: @[u64],
-    in_settlement_block: bool
+    in_settlement_block: bool8
 ) -> RoundtripBlockResult {
     mutable out: RoundtripBlockResult;
-    mutable has_f32_to_bits: [bool; 32];
+    mutable has_f32_to_bits: [bool8; 32];
     mutable f32_to_bits_val: [u64; 32];
-    mutable has_bits_to_f32: [bool; 32];
+    mutable has_bits_to_f32: [bool8; 32];
     mutable bits_to_f32_val: [u64; 32];
-    mutable has_f64_to_bits: [bool; 32];
+    mutable has_f64_to_bits: [bool8; 32];
     mutable f64_to_bits_val: [u64; 32];
-    mutable has_bits_to_f64: [bool; 32];
+    mutable has_bits_to_f64: [bool8; 32];
     mutable bits_to_f64_val: [u64; 32];
     let summary: RoundtripSliceResult = cancel_float_bit_roundtrips_block_into(
         insts,
@@ -1013,12 +1013,12 @@ public machine cancel_float_bit_roundtrips_block(
 // and incremental `def_counts` updates when dead float-bit transfers are removed.
 public data RoundtripRetainOutcome [copy] {
     deleted_count: u64;
-    still_has_xfer: bool;
+    still_has_xfer: bool8;
 }
 
 public machine retain_roundtrip_block_and_decrement_defs(
     insts: @[RoundtripInstRow],
-    in_settlement_block: bool,
+    in_settlement_block: bool8,
     def_counts: @mutable [u64]
 ) -> RoundtripRetainOutcome {
     match in_settlement_block {
@@ -1031,7 +1031,7 @@ public machine retain_roundtrip_block_and_decrement_defs(
         inst_index: u64,
         def_counts: @mutable [u64],
         deleted_count: u64,
-        still_has_xfer: bool
+        still_has_xfer: bool8
     ) -> RoundtripRetainOutcome
         requires inst_index <= insts.length
         requires deleted_count <= inst_index
@@ -1040,8 +1040,8 @@ public machine retain_roundtrip_block_and_decrement_defs(
             false -> RoundtripRetainOutcome { deleted_count: deleted_count, still_has_xfer: still_has_xfer },
             true -> {
                 let row: RoundtripInstRow = insts[inst_index];
-                let is_xfer: bool = is_float_bit_xfer_kind(row.kind);
-                let is_dead_xfer: bool = match row.dst_vreg < def_counts.length {
+                let is_xfer: bool8 = is_float_bit_xfer_kind(row.kind);
+                let is_dead_xfer: bool8 = match row.dst_vreg < def_counts.length {
                     true -> can_delete_roundtrip_xfer(row, def_counts[row.dst_vreg]),
                     false -> false
                 };
@@ -1068,8 +1068,8 @@ public const FLAG_EFFECT_USE_BEFORE_DEF: u8 = 1u8;
 public const FLAG_EFFECT_DEF_OR_CLOBBER: u8 = 2u8;
 
 public data FlagInstEffect [copy] {
-    reads_flags: bool;
-    writes_or_clobbers_flags: bool;
+    reads_flags: bool8;
+    writes_or_clobbers_flags: bool8;
 }
 
 public data FlagBlockSummary [copy] {
@@ -1119,13 +1119,13 @@ public machine classify_block_flag_effect(
 }
 
 data FlagSeedResult [copy] {
-    ok: bool;
+    ok: bool8;
     pending_len: u64;
     total_edges: u64;
 }
 
 data FlagPopResult [copy] {
-    ok: bool;
+    ok: bool8;
     pending_len: u64;
 }
 
@@ -1136,10 +1136,10 @@ public machine compute_flags_live_on_entry(
     pred_offsets: @mutable [u32],
     pred_cursors: @mutable [u32],
     pred_ids: @mutable [u32],
-    transparent: @mutable [bool],
+    transparent: @mutable [bool8],
     pending: @mutable [u32],
-    live_in: @mutable [bool]
-) -> bool
+    live_in: @mutable [bool8]
+) -> bool8
     requires slot_count <= live_in.length
     requires slot_count <= transparent.length
     requires slot_count <= pending.length
@@ -1159,11 +1159,11 @@ public machine compute_flags_live_on_entry(
                     transition seeded.total_edges > pred_ids.length || seeded.total_edges > 4294967295u64 {
                         true -> false,
                         false -> {
-                            let prefix_ok: bool = build_prefix_sums(pred_offsets, pred_cursors, slot_count, 0u64, 0u64);
+                            let prefix_ok: bool8 = build_prefix_sums(pred_offsets, pred_cursors, slot_count, 0u64, 0u64);
                             transition !prefix_ok {
                                 true -> false,
                                 false -> {
-                                    let scatter_ok: bool = scatter_preds(blocks, succ_ids, slot_count, pred_cursors, pred_ids, 0u64);
+                                    let scatter_ok: bool8 = scatter_preds(blocks, succ_ids, slot_count, pred_cursors, pred_ids, 0u64);
                                     transition !scatter_ok {
                                         true -> false,
                                         false ->
@@ -1188,7 +1188,7 @@ public machine compute_flags_live_on_entry(
     }
 
     machine zero_bools(
-        buf: @mutable [bool],
+        buf: @mutable [bool8],
         limit: u64,
         idx: u64
     )
@@ -1257,9 +1257,9 @@ public machine compute_flags_live_on_entry(
         succs: @[u32],
         slots: u64,
         offsets: @mutable [u32],
-        transp: @mutable [bool],
+        transp: @mutable [bool8],
         pend: @mutable [u32],
-        live: @mutable [bool],
+        live: @mutable [bool8],
         idx: u64,
         pend_len: u64,
         total_edges: u64
@@ -1320,7 +1320,7 @@ public machine compute_flags_live_on_entry(
         slots: u64,
         idx: u64,
         running: u64
-    ) -> bool
+    ) -> bool8
         requires slots < offsets.length && slots <= cursors.length && idx <= slots
         terminates by slots - idx {
         transition idx < slots {
@@ -1356,7 +1356,7 @@ public machine compute_flags_live_on_entry(
         cursors: @mutable [u32],
         pids: @mutable [u32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires start <= succs.length && len <= succs.length - start && i <= len && slots <= cursors.length
         terminates by len - i {
         transition i < len {
@@ -1389,7 +1389,7 @@ public machine compute_flags_live_on_entry(
         cursors: @mutable [u32],
         pids: @mutable [u32],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= blks.length && slots <= cursors.length
         terminates by blks.length - idx {
         transition idx < blks.length {
@@ -1401,7 +1401,7 @@ public machine compute_flags_live_on_entry(
                 transition s_start > succs.length || s_len > succs.length - s_start {
                     true -> false,
                     false -> {
-                        let ok: bool = scatter_block_succs(b.block_id, succs, s_start, s_len, slots, cursors, pids, 0u64);
+                        let ok: bool8 = scatter_block_succs(b.block_id, succs, s_start, s_len, slots, cursors, pids, 0u64);
                         match ok {
                             false -> false,
                             true -> scatter_preds(blks, succs, slots, cursors, pids, idx + 1u64)
@@ -1415,9 +1415,9 @@ public machine compute_flags_live_on_entry(
     machine scan_preds(
         slots: u64,
         pids: @[u32],
-        transp: @[bool],
+        transp: @[bool8],
         pend: @mutable [u32],
-        live: @mutable [bool],
+        live: @mutable [bool8],
         pos: u64,
         end: u64,
         pend_len: u64
@@ -1451,12 +1451,12 @@ public machine compute_flags_live_on_entry(
         slots: u64,
         offsets: @[u32],
         pids: @[u32],
-        transp: @[bool],
+        transp: @[bool8],
         pend: @mutable [u32],
-        live: @mutable [bool],
+        live: @mutable [bool8],
         pend_len: u64,
         budget: u64
-    ) -> bool
+    ) -> bool8
         requires slots < offsets.length && slots <= transp.length && slots <= live.length && pend_len <= pend.length
         terminates by budget {
         transition pend_len == 0u64 {

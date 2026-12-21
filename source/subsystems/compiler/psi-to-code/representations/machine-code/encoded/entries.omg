@@ -18,7 +18,7 @@ public data EncodedHostedEntrySummary [copy] {
     arch: u8;
     code_len: u64;
     fixup_count: u32;
-    has_body_call: bool;
+    has_body_call: bool8;
 }
 
 // Summary of a `CallableContext` (ABI request + calling convention + entry control).
@@ -26,7 +26,7 @@ public data CallableContextSummary [copy] {
     plan: |pr_be|::CallPlanSummary;
     formal_count: u32;
     body_param_count: u32;
-    is_identity_transport: bool;
+    is_identity_transport: bool8;
 }
 
 // Summary of a `NativeForeignBridgeCode` (marshalling stub + fixups).
@@ -49,7 +49,7 @@ public data IssuedFixedActivationCall [copy] {
 public data CallableEntryTransport [copy] {
     origin: |iss|::EncodingOrigin;
     context: CallableContextSummary;
-    has_bridge: bool;
+    has_bridge: bool8;
     bridge: |pr_be|::NativeEntryBridgeCodeSummary;
 }
 
@@ -98,7 +98,7 @@ public machine issue_fixed_activation_call(
 public machine callable_entry_transport_from_encoding(
     issuer: |iss|::EncodingIssuer,
     context: CallableContextSummary,
-    has_bridge: bool,
+    has_bridge: bool8,
     bridge: |pr_be|::NativeEntryBridgeCodeSummary
 ) -> CallableEntryTransport {
     CallableEntryTransport {
@@ -165,7 +165,7 @@ public machine encoded_physical_entry_from_encoding(
 // wrapper and transport, plus a non-empty valid `MachineFunctionIdentity`.
 public machine private_entry_is_valid(
     entry: EncodedPrivateEntry
-) -> bool {
+) -> bool8 {
     |iss|::origin_is_valid(entry.origin) && |iss|::origin_is_valid(entry.transport.origin) && |fi|::identity_is_valid(entry.identity)
 }
 
@@ -173,6 +173,6 @@ public machine private_entry_is_valid(
 // bridge call field within non-zero stack switch overhead.
 public machine physical_entry_is_valid(
     entry: EncodedPhysicalEntry
-) -> bool {
+) -> bool8 {
     |iss|::origin_is_valid(entry.origin) && entry.stack_switch.outgoing_frame_bytes >= entry.bridge.frame_bytes
 }

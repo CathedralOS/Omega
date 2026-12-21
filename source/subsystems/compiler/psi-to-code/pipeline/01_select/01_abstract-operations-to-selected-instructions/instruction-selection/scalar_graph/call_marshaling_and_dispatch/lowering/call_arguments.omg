@@ -41,28 +41,28 @@ public const POINTER_PLACE_REGISTER_COPY: u64 = 0u64;
 public const POINTER_PLACE_OUTGOING_STACK: u64 = 1u64;
 
 public data ScalarArgumentRequest [copy] {
-    use_vector128_bank: bool;
-    is_aarch64: bool;
-    is_register_float_placement: bool;
-    has_packed_copy_128_key: bool;
-    has_float64_to_vector128_key: bool;
-    has_scalar_float_plan: bool;
-    has_copy_float64_key: bool;
-    has_live_float_register: bool;
-    has_live_float64_register: bool;
-    has_resolved_scalar: bool;
-    shape_matches_placement: bool;
-    spills_to_stack: bool;
-    has_outgoing_float_transfer: bool;
+    use_vector128_bank: bool8;
+    is_aarch64: bool8;
+    is_register_float_placement: bool8;
+    has_packed_copy_128_key: bool8;
+    has_float64_to_vector128_key: bool8;
+    has_scalar_float_plan: bool8;
+    has_copy_float64_key: bool8;
+    has_live_float_register: bool8;
+    has_live_float64_register: bool8;
+    has_resolved_scalar: bool8;
+    shape_matches_placement: bool8;
+    spills_to_stack: bool8;
+    has_outgoing_float_transfer: bool8;
 }
 
 public data StructuralArgumentRequest [copy] {
-    place_matches: bool;
-    path_matches: bool;
-    access_matches: bool;
-    is_owned_access: bool;
-    destination_is_borrowed_reference: bool;
-    is_borrowed_byte_carrier: bool;
+    place_matches: bool8;
+    path_matches: bool8;
+    access_matches: bool8;
+    is_owned_access: bool8;
+    destination_is_borrowed_reference: bool8;
+    is_borrowed_byte_carrier: bool8;
     shape_byte_size: u64;
     shape_alignment: u64;
     destination_byte_size: u64;
@@ -70,27 +70,27 @@ public data StructuralArgumentRequest [copy] {
 }
 
 public data ReferentPointerRequest [copy] {
-    has_reference: bool;
-    has_explicit_referent_segment: bool;
-    reference_has_scalar_descriptor: bool;
-    path_is_empty: bool;
-    has_borrowed_scalar_source: bool;
-    has_scalar_storage_type: bool;
-    shape_is_borrowed_reference: bool;
-    shape_is_borrowed_scalar_reference: bool;
-    has_fixed_array_length: bool;
-    place_is_established_view: bool;
-    has_runtime_indices: bool;
-    has_byte_field: bool;
+    has_reference: bool8;
+    has_explicit_referent_segment: bool8;
+    reference_has_scalar_descriptor: bool8;
+    path_is_empty: bool8;
+    has_borrowed_scalar_source: bool8;
+    has_scalar_storage_type: bool8;
+    shape_is_borrowed_reference: bool8;
+    shape_is_borrowed_scalar_reference: bool8;
+    has_fixed_array_length: bool8;
+    place_is_established_view: bool8;
+    has_runtime_indices: bool8;
+    has_byte_field: bool8;
     byte_field_offset: u64;
     target_source_byte_offset: u64;
 }
 
 public data ReferentPointerPlan [copy] {
-    valid: bool;
-    needs_thin_scalar_load: bool;
+    valid: bool8;
+    needs_thin_scalar_load: bool8;
     base_pointer_source: u64;
-    needs_runtime_index_scale: bool;
+    needs_runtime_index_scale: bool8;
     presentation_kind: u64;
 }
 
@@ -113,7 +113,7 @@ public machine classify_invocation_provenance(
 public machine plan_scalar_argument_transfer(
     request: ScalarArgumentRequest
 ) -> u64 {
-    let bridge_float_to_vec128: bool = request.use_vector128_bank && request.is_aarch64 && request.is_register_float_placement;
+    let bridge_float_to_vec128: bool8 = request.use_vector128_bank && request.is_aarch64 && request.is_register_float_placement;
     match bridge_float_to_vec128 {
         true ->
             match request.has_packed_copy_128_key && request.has_float64_to_vector128_key {
@@ -213,7 +213,7 @@ public machine plan_referent_pointer_steps(
                 presentation_kind: PRESENT_ADDRESS
             },
         false -> {
-            let needs_thin_scalar_load: bool = match request.shape_is_borrowed_reference {
+            let needs_thin_scalar_load: bool8 = match request.shape_is_borrowed_reference {
                 false -> false,
                 true ->
                     match request.has_reference && request.reference_has_scalar_descriptor {
@@ -229,10 +229,10 @@ public machine plan_referent_pointer_steps(
                         false -> BASE_POINTER_PLACE
                     }
             };
-            let needs_runtime_index_scale: bool = !request.has_reference && request.has_runtime_indices;
+            let needs_runtime_index_scale: bool8 = !request.has_reference && request.has_runtime_indices;
             match request.shape_is_borrowed_scalar_reference {
                 true -> {
-                    let passthrough: bool = (request.has_reference && request.reference_has_scalar_descriptor) || (request.path_is_empty && request.has_borrowed_scalar_source);
+                    let passthrough: bool8 = (request.has_reference && request.reference_has_scalar_descriptor) || (request.path_is_empty && request.has_borrowed_scalar_source);
                     let presentation_kind: u64 = match passthrough {
                         true -> PRESENT_SCALAR_REF_PASSTHROUGH,
                         false -> PRESENT_SCALAR_REF_STAGE_CODEC
@@ -292,7 +292,7 @@ public machine plan_referent_pointer_steps(
 }
 
 public machine plan_pointer_argument_placement(
-    has_stack_pointer_offset: bool,
+    has_stack_pointer_offset: bool8,
     stack_byte_offset: u64
 ) -> PointerPlacementPlan {
     match has_stack_pointer_offset {
@@ -316,7 +316,7 @@ public machine plan_pointer_argument_placement(
 machine order_is_identity_loop(
     order: @[u64],
     order_index: u64
-) -> bool
+) -> bool8
     requires order_index <= order.length
     terminates by order.length - order_index {
     match order_index >= order.length {
@@ -334,7 +334,7 @@ machine operands_sorted_below_limit_loop(
     operand_index: u64,
     previous_argument_index: u64,
     order_length: u64
-) -> bool
+) -> bool8
     requires operand_index <= operands.length
     terminates by operands.length - operand_index {
     match operand_index >= operands.length {

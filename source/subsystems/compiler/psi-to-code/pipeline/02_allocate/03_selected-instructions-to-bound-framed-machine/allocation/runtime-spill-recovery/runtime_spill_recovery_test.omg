@@ -21,7 +21,7 @@ public machine run_runtime_spill_recovery_test<const Test: RuntimeSpillRecoveryT
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -516,9 +516,9 @@ machine simulate_strategy_4(
     requests: @[|tr|::SpillRequest],
     action_code: u64,
     pos: u64,
-    has_carried: bool,
+    has_carried: bool8,
     carried_slot: u32,
-    carried_dirty: bool,
+    carried_dirty: bool8,
     stores: u64,
     reloads: u64
 ) -> |tr|::TrafficOptimumResult
@@ -534,7 +534,7 @@ machine simulate_strategy_4(
             let req: |tr|::SpillRequest = requests[pos];
             let action: u64 = action_code % 3u64;
             let next_code: u64 = action_code / 3u64;
-            let hit: bool = has_carried && carried_slot == req.slot;
+            let hit: bool8 = has_carried && carried_slot == req.slot;
             let read_add: u64 = match !req.writes && !hit {
                 true -> 1u64,
                 _ -> 0u64
@@ -543,7 +543,7 @@ machine simulate_strategy_4(
                 true -> dirty,
                 _ -> 0u64
             };
-            let op_dirty: bool = req.writes || (hit && dirty != 0u64);
+            let op_dirty: bool8 = req.writes || (hit && dirty != 0u64);
             let op_write_add: u64 = match op_dirty {
                 true -> 1u64,
                 _ -> 0u64
@@ -598,7 +598,7 @@ machine exhaustive_4_loop(
 machine verify_all_4_request_patterns_loop(
     ws: @mutable |tr|::TrafficDpWorkspace,
     pattern: u64
-) -> bool
+) -> bool8
     requires pattern <= 256u64
     terminates by 256u64 - pattern {
     transition pattern < 256u64 {
@@ -1027,7 +1027,7 @@ public machine test_cold_call_discount_euler_beyond_64_blocks_and_fail_closed()
     // 71 (unreachable dead block)
     mutable dom_tin: [u32; 72];
     mutable dom_tout: [u32; 72];
-    mutable has_call: [bool; 72];
+    mutable has_call: [bool8; 72];
     mutable depths: [u32; 72];
     mutable succ_offsets: [u32; 73];
     mutable succ_targets: [u32; 72];
@@ -1186,7 +1186,7 @@ public machine test_cold_call_discount_euler_beyond_64_blocks_and_fail_closed()
     machine init_spine(
         dom_tin: @mutable [u32],
         dom_tout: @mutable [u32],
-        has_call: @mutable [bool],
+        has_call: @mutable [bool8],
         depths: @mutable [u32],
         succ_offsets: @mutable [u32],
         succ_targets: @mutable [u32],

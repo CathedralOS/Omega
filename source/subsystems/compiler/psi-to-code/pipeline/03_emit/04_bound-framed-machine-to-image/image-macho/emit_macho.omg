@@ -144,7 +144,7 @@ machine zero_range(
 machine slice_has_nul(
     bytes: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= bytes.length
     reaches none
     terminates by bytes.length - idx {
@@ -163,7 +163,7 @@ machine slice_has_nul(
 public machine build_macho_symtab(
     pool: @[u8],
     symbols: @[SymtabSymbolInput],
-    has_data: bool,
+    has_data: bool8,
     text_address: u64,
     data_address: u64,
     bss_address: u64,
@@ -268,7 +268,7 @@ public machine build_macho_symtab(
                 match s.name.len == 0u64 || s.section == |mreb|::SECTION_NONE {
                     true -> loop (pool, symbols, bss_sect, text_addr, data_addr, bss_addr, nlists, strtab, idx + 1u64, npos, spos, nsyms),
                     false -> {
-                        let invalid_section: bool = (s.section != 1u8 && s.section != 2u8 && s.section != 3u8) || (s.section == 2u8 && bss_sect != 3u8);
+                        let invalid_section: bool8 = (s.section != 1u8 && s.section != 2u8 && s.section != 3u8) || (s.section == 2u8 && bss_sect != 3u8);
                         match invalid_section {
                             true -> SymtabBuildResult {
                                     status: EMIT_ERR_INVALID_INPUT,
@@ -457,7 +457,7 @@ public machine emit_macho_executable_image(
     };
     let p: |mplan|::MachOImagePlan = |mplan|::plan_macho_container(inp);
     let page_size: u64 = |misa|::macho_isa_page_size(isa);
-    let bad_symtab_pair: bool = (nsyms == 0u64 && strtab_bytes.length != 0u64) || (nsyms > 0u64 && strtab_bytes.length == 0u64);
+    let bad_symtab_pair: bool8 = (nsyms == 0u64 && strtab_bytes.length != 0u64) || (nsyms > 0u64 && strtab_bytes.length == 0u64);
     match !p.ok || (isa != |misa|::MACHO_ISA_AARCH64 && isa != |misa|::MACHO_ISA_X86_64) || nsyms > 4294967295u64 || symtab_bytes.length != nsyms * 16u64
             || bad_symtab_pair || stack_size > 9223372036854775807u64 || (stack_size & 65535) != 0 || entry_symbol_offset >= text_bytes.length
             || !dylibs_valid(dylib_pool, dylibs, 0u64) || slice_has_nul(code_sig_identifier, 0u64) {
@@ -602,7 +602,7 @@ public machine emit_macho_executable_image(
         pool: @[u8],
         dylibs: @[|mimp|::TextSpan],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= dylibs.length
         reaches none
         terminates by dylibs.length - idx {

@@ -32,8 +32,8 @@ public machine shifted_operand(
         true -> |ldp|::OptWord { some: false, word: 0u32 },
         false -> {
             let op: u32 = word & 0xffc0_0000u32;
-            let is_ubfm: bool = op == 0xd340_0000u32 || op == 0x5300_0000u32;
-            let is_sbfm: bool = op == 0x9340_0000u32 || op == 0x1300_0000u32;
+            let is_ubfm: bool8 = op == 0xd340_0000u32 || op == 0x5300_0000u32;
+            let is_sbfm: bool8 = op == 0x9340_0000u32 || op == 0x1300_0000u32;
             match {
                 is_ubfm && (end + 1u32) == rotate -> |ldp|::OptWord { some: true, word: (width - rotate) <<% 10u32 },
                 is_ubfm && (end + 1u32) == width -> |ldp|::OptWord { some: true, word: (1u32 <<% 22u32) | (rotate <<% 10u32) },
@@ -56,15 +56,15 @@ public machine fuse_register_operation(
             // Only plain, unshifted, non-flag-setting register forms.
             // SUB must subtract the temporary; both inputs reading it would need two folds.
             let operation: u32 = consumer & 0x7fe0_fc00u32;
-            let op_ok: bool = operation == A64_ADD_REG || operation == A64_SUB_REG || operation == A64_AND_REG || operation == A64_ORR_REG || operation == A64_EOR_REG;
+            let op_ok: bool8 = operation == A64_ADD_REG || operation == A64_SUB_REG || operation == A64_AND_REG || operation == A64_ORR_REG || operation == A64_EOR_REG;
             match op_ok {
                 false -> |ldp|::OptWord { some: false, word: 0u32 },
                 true -> {
                     let left: u32 = (consumer >> 5u32) & A64_REG_MASK;
                     let right: u32 = (consumer >> 16u32) & A64_REG_MASK;
-                    let left_is_tmp: bool = left == temporary;
-                    let right_is_tmp: bool = right == temporary;
-                    let valid_other: bool = (!left_is_tmp && right_is_tmp) || (left_is_tmp && !right_is_tmp && operation != A64_SUB_REG);
+                    let left_is_tmp: bool8 = left == temporary;
+                    let right_is_tmp: bool8 = right == temporary;
+                    let valid_other: bool8 = (!left_is_tmp && right_is_tmp) || (left_is_tmp && !right_is_tmp && operation != A64_SUB_REG);
                     match valid_other {
                         false -> |ldp|::OptWord { some: false, word: 0u32 },
                         true -> {
@@ -112,17 +112,17 @@ public machine fuse_register_operation(
 // Elided instructions are written as `|ldp|::WORD_ELIDED` (`0u32`).
 public machine fold_register_operations(
     words: @mutable [u32]
-) -> bool {
+) -> bool8 {
     walk(words, 0u64, false, 0u64, 0u32, false)
 
     machine walk(
         ws: @mutable [u32],
         index: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_index: u64,
         prev_word: u32,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires index <= ws.length && (!has_prev || prev_index < ws.length)
         terminates by ws.length - index {
         transition index < ws.length {
@@ -134,7 +134,7 @@ public machine fold_register_operations(
                     false -> {
                         // MOV Xd, Xm aliases ORR Xd, XZR, Xm. Its W counterpart clears
                         // the high half of Xd, even when the register numbers match.
-                        let is_x_self_copy: bool = (word & 0xffe0_ffe0u32) == 0xaa00_03e0u32 && (word & A64_REG_MASK) == ((word >> 16u32) & A64_REG_MASK);
+                        let is_x_self_copy: bool8 = (word & 0xffe0_ffe0u32) == 0xaa00_03e0u32 && (word & A64_REG_MASK) == ((word >> 16u32) & A64_REG_MASK);
                         match is_x_self_copy {
                             true -> {
                                 ws[index] = |ldp|::WORD_ELIDED;

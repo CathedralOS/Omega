@@ -31,7 +31,7 @@ machine count_trailing_zeros_u64(
 
 machine is_power_of_two_u64(
     x: u64
-) -> bool {
+) -> bool8 {
     x > 0u64 && (x & (x - 1u64)) == 0u64
 }
 
@@ -105,7 +105,7 @@ public machine decompose_mul_constant(
 public data UnsignedDivMagic [copy] {
     multiplier: u64;
     shift: u8;
-    add_indicator: bool;
+    add_indicator: bool8;
 }
 
 machine wrap_add_u64(
@@ -161,7 +161,7 @@ public machine magic_unsigned_u64(
         r1: u64,
         q2: u64,
         r2: u64,
-        add_ind: bool
+        add_ind: bool8
     ) -> UnsignedDivMagic
         requires d >= 3u64
         requires p >= 63u8
@@ -170,7 +170,7 @@ public machine magic_unsigned_u64(
         transition p < 128u8 {
             true -> {
                 let next_p: u8 = p + 1u8;
-                let r1_ge: bool = r1 >= wrap_sub_u64(nc, r1);
+                let r1_ge: bool8 = r1 >= wrap_sub_u64(nc, r1);
                 let next_q1: u64 = match r1_ge {
                     true -> wrap_add_u64(wrap_mul2_u64(q1), 1u64),
                     false -> wrap_mul2_u64(q1)
@@ -179,8 +179,8 @@ public machine magic_unsigned_u64(
                     true -> wrap_sub_u64(wrap_mul2_u64(r1), nc),
                     false -> wrap_mul2_u64(r1)
                 };
-                let r2_ge: bool = wrap_add_u64(r2, 1u64) >= wrap_sub_u64(d, r2);
-                let next_add: bool = match r2_ge {
+                let r2_ge: bool8 = wrap_add_u64(r2, 1u64) >= wrap_sub_u64(d, r2);
+                let next_add: bool8 = match r2_ge {
                     true -> add_ind || q2 >= wrap_sub_u64(two63, 1u64),
                     false -> add_ind || q2 >= two63
                 };
@@ -193,7 +193,7 @@ public machine magic_unsigned_u64(
                     false -> wrap_add_u64(wrap_mul2_u64(r2), 1u64)
                 };
                 let delta: u64 = wrap_sub_u64(d - 1u64, next_r2);
-                let keep_going: bool = next_p < 128u8 && (next_q1 < delta || (next_q1 == delta && next_r1 == 0u64));
+                let keep_going: bool8 = next_p < 128u8 && (next_q1 < delta || (next_q1 == delta && next_r1 == 0u64));
                 match keep_going {
                     true -> step(d, nc, two63, next_p, next_q1, next_r1, next_q2, next_r2, next_add),
                     false -> UnsignedDivMagic {
@@ -214,7 +214,7 @@ public machine magic_unsigned_u64(
 
 // BoundKind codes: 0 = None, 1 = UnsignedLo(lo), 2 = UnsignedHiExcl(hi_excl)
 public data RangeFoldResult [copy] {
-    valid: bool;
+    valid: bool8;
     lo: u64;
     width: u64;
 }
@@ -228,7 +228,7 @@ public machine combine_half_open_unsigned_range(
     b2_kind: u8,
     b2_val: u64
 ) -> RangeFoldResult {
-    let has_pair: bool = (b1_kind == 1u8 && b2_kind == 2u8) || (b1_kind == 2u8 && b2_kind == 1u8);
+    let has_pair: bool8 = (b1_kind == 1u8 && b2_kind == 2u8) || (b1_kind == 2u8 && b2_kind == 1u8);
     match has_pair {
         false -> RangeFoldResult { valid: false, lo: 0u64, width: 0u64 },
         true -> {
@@ -278,11 +278,11 @@ public data DivRemStep [copy] {
     op2: u32;
     op3: u32;
     imm: u64;
-    is_final: bool;
+    is_final: bool8;
 }
 
 public data DivRemPlan [copy] {
-    ok: bool;
+    ok: bool8;
     step_count: u64;
     steps: [DivRemStep; 8];
     next_inst: u32;
@@ -324,7 +324,7 @@ machine empty_div_rem_plan(
 // `[lhs, magic, low_rax, hi_rdx]`.
 public machine mulhi_operand_count_supported(
     operand_count: u8
-) -> bool
+) -> bool8
     reaches none {
     operand_count == 3u8 || operand_count == 4u8
 }
@@ -341,7 +341,7 @@ machine bump_u32_bounded(
 
 public machine plan_unsigned_div_rem_by_const(
     divisor: u64,
-    is_rem: bool,
+    is_rem: bool8,
     mulhi_operand_count: u8,
     orig_inst_id: u32,
     lhs_vreg: u32,
@@ -384,7 +384,7 @@ public machine plan_unsigned_div_rem_by_const(
 
                     // 2. High 64 bits of unsigned product: hi = mulhi_u64(lhs, magic).
                     // x86-64 (4-op) defines low in RAX and high in RDX; AArch64 (3-op) defines only high.
-                    let hi_is_final: bool = !is_rem && !magic.add_indicator && magic.shift == 0u8;
+                    let hi_is_final: bool8 = !is_rem && !magic.add_indicator && magic.shift == 0u8;
                     let hi_id: u32 = match hi_is_final {
                         true -> orig_inst_id,
                         false -> {
@@ -438,7 +438,7 @@ public machine plan_unsigned_div_rem_by_const(
                             match magic.shift == 0u8 {
                                 true -> {},
                                 false -> {
-                                    let q_is_final: bool = !is_rem;
+                                    let q_is_final: bool8 = !is_rem;
                                     let sh_id: u32 = match q_is_final {
                                         true -> orig_inst_id,
                                         false -> {
@@ -501,7 +501,7 @@ public machine plan_unsigned_div_rem_by_const(
                                 is_final: false
                             };
                             // t3 = t2 + hi
-                            let t3_is_final: bool = !is_rem && magic.shift == 1u8;
+                            let t3_is_final: bool8 = !is_rem && magic.shift == 1u8;
                             let add1_id: u32 = match t3_is_final {
                                 true -> orig_inst_id,
                                 false -> {
@@ -534,7 +534,7 @@ public machine plan_unsigned_div_rem_by_const(
                                     q_vreg = t3;
                                 },
                                 false -> {
-                                    let q_is_final: bool = !is_rem;
+                                    let q_is_final: bool8 = !is_rem;
                                     let sh2_id: u32 = match q_is_final {
                                         true -> orig_inst_id,
                                         false -> {

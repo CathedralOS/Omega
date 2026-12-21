@@ -48,14 +48,14 @@ public const U32_MAX_U64: u64 = 4294967295u64;
 
 public data StructuralPlaceRow [copy] {
     place_id: u64;
-    is_op_result: bool;
+    is_op_result: bool8;
     producer_op: u64;
     structural_type: u64;
 }
 
 public data StructuralTypeRow [copy] {
     type_id: u64;
-    is_primitive_scalar: bool;
+    is_primitive_scalar: bool8;
     scalar_tag: u64;
 }
 
@@ -64,7 +64,7 @@ public data LocalSlotRow [copy] {
     place_id: u64;
     byte_size: u32;
     alignment: u16;
-    is_structural: bool;
+    is_structural: bool8;
 }
 
 public data MemoryAccessRow [copy] {
@@ -75,7 +75,7 @@ public data MemoryAccessRow [copy] {
     byte_offset: u32;
     byte_count: u32;
     instruction_id: u32;
-    is_op_origin: bool;
+    is_op_origin: bool8;
     role: u8;
 }
 
@@ -90,8 +90,8 @@ public data BlockInstRow [copy] {
     kind: u8;
     byte_size: u8;
     operand_count: u8;
-    has_last_op: bool;
-    contains_source_value: bool;
+    has_last_op: bool8;
+    contains_source_value: bool8;
 }
 
 public data VregRow [copy] {
@@ -109,9 +109,9 @@ public data EstablishmentSpec [copy] {
     place_id: u64;
     structural_type: u64;
     multiplicity: u8;
-    has_projected_quals: bool;
-    has_qual_establishments: bool;
-    has_claims: bool;
+    has_projected_quals: bool8;
+    has_qual_establishments: bool8;
+    has_claims: bool8;
     scalar_kind: u8;
     integer_bits: u16;
     scalar_tag: u64;
@@ -130,7 +130,7 @@ public data FrameSlotRow [copy] {
     frame_offset_bytes: u64;
     size_bytes: u32;
     alignment_bytes: u16;
-    is_structural: bool;
+    is_structural: bool8;
 }
 
 public data FrameLocationResult [copy] {
@@ -150,8 +150,8 @@ data UniqueSlotHit [copy] {
 }
 
 data UniqueScalarHit [copy] {
-    found_unique: bool;
-    is_primitive: bool;
+    found_unique: bool8;
+    is_primitive: bool8;
     scalar_tag: u64;
 }
 
@@ -196,7 +196,7 @@ public machine primitive_size(
 
 data UniqueMatchHit [copy] {
     id_count: u64;
-    matches: bool;
+    matches: bool8;
 }
 
 machine find_unique_place_step(
@@ -206,7 +206,7 @@ machine find_unique_place_step(
     structural_type: u64,
     idx: u64,
     id_count: u64,
-    matched: bool
+    matched: bool8
 ) -> UniqueMatchHit
     requires idx <= places.length && id_count <= idx
     terminates by places.length - idx {
@@ -215,7 +215,7 @@ machine find_unique_place_step(
             let p: StructuralPlaceRow = places[idx];
             match p.place_id == place_id {
                 true -> {
-                    let row_ok: bool = p.is_op_result && p.producer_op == operation && p.structural_type == structural_type;
+                    let row_ok: bool8 = p.is_op_result && p.producer_op == operation && p.structural_type == structural_type;
                     find_unique_place_step(places, place_id, operation, structural_type, idx + 1u64, id_count + 1u64, row_ok)
                 },
                 _ -> find_unique_place_step(places, place_id, operation, structural_type, idx + 1u64, id_count, matched)
@@ -231,7 +231,7 @@ machine find_unique_type_step(
     scalar_tag: u64,
     idx: u64,
     id_count: u64,
-    matched: bool
+    matched: bool8
 ) -> UniqueMatchHit
     requires idx <= types.length && id_count <= idx
     terminates by types.length - idx {
@@ -240,7 +240,7 @@ machine find_unique_type_step(
             let t: StructuralTypeRow = types[idx];
             match t.type_id == type_id {
                 true -> {
-                    let row_ok: bool = t.is_primitive_scalar && t.scalar_tag == scalar_tag;
+                    let row_ok: bool8 = t.is_primitive_scalar && t.scalar_tag == scalar_tag;
                     find_unique_type_step(types, type_id, scalar_tag, idx + 1u64, id_count + 1u64, row_ok)
                 },
                 _ -> find_unique_type_step(types, type_id, scalar_tag, idx + 1u64, id_count, matched)
@@ -430,9 +430,9 @@ public machine validate_primitive_local_establishment(
                                                 true -> {
                                                     let addr_acc: MemoryAccessRow = accesses[acc_hit.first_idx];
                                                     let store_acc: MemoryAccessRow = accesses[acc_hit.second_idx];
-                                                    let addr_ok: bool = addr_acc.place_id == spec.place_id && addr_acc.byte_offset == 0u32 && addr_acc.byte_count == size32
+                                                    let addr_ok: bool8 = addr_acc.place_id == spec.place_id && addr_acc.byte_offset == 0u32 && addr_acc.byte_count == size32
                                                         && addr_acc.role == ROLE_ADDRESS_LOCAL && addr_acc.slot_operation == spec.operation && addr_acc.slot_place == spec.place_id;
-                                                    let store_ok: bool = store_acc.place_id == spec.place_id && store_acc.byte_offset == 0u32
+                                                    let store_ok: bool8 = store_acc.place_id == spec.place_id && store_acc.byte_offset == 0u32
                                                         && store_acc.byte_count == size32 && store_acc.role == ROLE_WRITE_PLACE;
                                                     match !addr_ok || !store_ok {
                                                         true -> EstablishmentResult {
@@ -448,7 +448,7 @@ public machine validate_primitive_local_establishment(
                                                                     let addr_inst: BlockInstRow = block_insts[addr_pos];
                                                                     let store_inst: BlockInstRow = block_insts[store_pos];
                                                                     let pointer: u32 = addr_inst.op0_vreg;
-                                                                    let shape_ok: bool = addr_inst.kind == INST_KIND_FRAME_ADDRESS && addr_inst.slot_operation == spec.operation
+                                                                    let shape_ok: bool8 = addr_inst.kind == INST_KIND_FRAME_ADDRESS && addr_inst.slot_operation == spec.operation
                                                                         && addr_inst.slot_place == spec.place_id && addr_inst.byte_offset == 0u32
                                                                         && addr_inst.operand_count == 1u8 && store_inst.kind == INST_KIND_STORE
                                                                         && store_inst.byte_offset == 0u32 && store_inst.byte_size == size && store_inst.operand_count == 2u8
@@ -468,9 +468,9 @@ public machine validate_primitive_local_establishment(
                                                                                 true -> {
                                                                                     let val_reg: VregRow = vregs[val_idx];
                                                                                     let ptr_reg: VregRow = vregs[ptr_idx];
-                                                                                    let val_ok: bool = val_reg.scalar_tag == spec.scalar_tag && val_reg.origin_kind == VREG_ORIGIN_VALUE_PRODUCER
-                                                                                        && val_reg.source_value == spec.source_value;
-                                                                                    let ptr_ok: bool = ptr_reg.origin_kind == VREG_ORIGIN_ABI_TRANSPORT
+                                                                                    let val_ok: bool8 = val_reg.scalar_tag == spec.scalar_tag
+                                                                                        && val_reg.origin_kind == VREG_ORIGIN_VALUE_PRODUCER && val_reg.source_value == spec.source_value;
+                                                                                    let ptr_ok: bool8 = ptr_reg.origin_kind == VREG_ORIGIN_ABI_TRANSPORT
                                                                                         && ptr_reg.abi_instruction_id == addr_acc.instruction_id
                                                                                         && ptr_reg.abi_place == spec.place_id && ptr_reg.abi_byte_offset == 0u32;
                                                                                     match val_ok && ptr_ok {
@@ -573,8 +573,8 @@ public machine validate_primitive_local_frame_location(
                             let size32: u32 = size as u32;
                             let size16: u16 = size as u16;
                             let size64: u64 = size as u64;
-                            let aligned: bool = (home.frame_offset_bytes % size64) == 0u64;
-                            let in_bounds: bool = size64 <= frame_size_bytes && home.frame_offset_bytes <= frame_size_bytes - size64;
+                            let aligned: bool8 = (home.frame_offset_bytes % size64) == 0u64;
+                            let in_bounds: bool8 = size64 <= frame_size_bytes && home.frame_offset_bytes <= frame_size_bytes - size64;
                             match home.size_bytes != size32 || home.alignment_bytes != size16 || !aligned || !in_bounds {
                                 true -> FrameLocationResult { error: PL_ERR_FRAME_SLOT_INVALID, byte_offset: 0u32 },
                                 _ ->
@@ -596,7 +596,7 @@ machine lookup_unique_primitive_scalar(
     target_id: u64,
     idx: u64,
     found_count: u64,
-    is_prim: bool,
+    is_prim: bool8,
     tag: u64
 ) -> UniqueScalarHit
     requires idx <= types.length && found_count <= idx
@@ -621,15 +621,15 @@ machine lookup_unique_primitive_scalar(
 public machine argument_matches_primitive_source(
     arg_root_type: u64,
     arg_structural_type: u64,
-    arg_path_empty: bool,
-    arg_path_ends_referent: bool,
+    arg_path_empty: bool8,
+    arg_path_ends_referent: bool8,
     arg_access: u8,
     source_type: u64,
     source_scalar_tag: u64,
-    view_admits_target: bool,
+    view_admits_target: bool8,
     types: @[StructuralTypeRow]
-) -> bool {
-    let borrow_ok: bool = arg_access == ACCESS_SHARED_BORROW || arg_access == ACCESS_MUTABLE_BORROW || arg_access == ACCESS_WRITE_ONLY_BORROW;
+) -> bool8 {
+    let borrow_ok: bool8 = arg_access == ACCESS_SHARED_BORROW || arg_access == ACCESS_MUTABLE_BORROW || arg_access == ACCESS_WRITE_ONLY_BORROW;
     match !borrow_ok || arg_root_type != source_type {
         true -> false,
         _ -> {

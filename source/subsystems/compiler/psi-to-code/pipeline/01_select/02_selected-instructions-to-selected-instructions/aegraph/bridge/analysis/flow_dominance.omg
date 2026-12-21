@@ -41,38 +41,38 @@ public data FlowComparisonInput [copy] {
 }
 
 public data FlowTest [copy] {
-    valid: bool;
+    valid: bool8;
     source: u64;
     limit: u16;
     flags: u32;
-    taken_less: bool;
-    unsigned: bool;
+    taken_less: bool8;
+    unsigned: bool8;
 }
 
 public data FlowBlockSpec [copy] {
     succ_count: u8;
     succ0: u64;
     succ1: u64;
-    has_test: bool;
+    has_test: bool8;
     test_source: u64;
     test_limit: u16;
     test_flags: u32;
-    test_taken_less: bool;
-    test_unsigned: bool;
+    test_taken_less: bool8;
+    test_unsigned: bool8;
 }
 
 public data FlowBoundsResult [copy] {
-    valid: bool;
+    valid: bool8;
     low: i64;
     high: i64;
 }
 
 public data FlowWorkspace {
-    reached: [bool; 64];
-    pred_valid: [bool; 64];
+    reached: [bool8; 64];
+    pred_valid: [bool8; 64];
     pred_block: [u64; 64];
     pred_ordinal: [u8; 64];
-    seen: [bool; 64];
+    seen: [bool8; 64];
     stack: [u64; 128];
 }
 
@@ -88,7 +88,7 @@ public machine flow_classify_comparison(
         taken_less: false,
         unsigned: false
     };
-    let arity_ok: bool = inp.compare_read_count == 1u8 && inp.compare_write_count == 0u8 && inp.branch_read_count == 0u8 && inp.branch_write_count == 0u8;
+    let arity_ok: bool8 = inp.compare_read_count == 1u8 && inp.compare_write_count == 0u8 && inp.branch_read_count == 0u8 && inp.branch_write_count == 0u8;
     match arity_ok {
         false -> invalid,
         true -> {
@@ -103,14 +103,14 @@ public machine flow_classify_comparison(
             match flags == 0u32 {
                 true -> invalid,
                 _ -> {
-                    let branch_ok: bool = inp.branch_kind == FLOW_BRANCH_I64_LT || inp.branch_kind == FLOW_BRANCH_I64_GE || inp.branch_kind == FLOW_BRANCH_U64_LT
+                    let branch_ok: bool8 = inp.branch_kind == FLOW_BRANCH_I64_LT || inp.branch_kind == FLOW_BRANCH_I64_GE || inp.branch_kind == FLOW_BRANCH_U64_LT
                         || inp.branch_kind == FLOW_BRANCH_U64_GE;
-                    let cmp_ok: bool = inp.compare_kind == FLOW_CMP_ZERO || inp.compare_kind == FLOW_CMP_IMM_U16;
+                    let cmp_ok: bool8 = inp.compare_kind == FLOW_CMP_ZERO || inp.compare_kind == FLOW_CMP_IMM_U16;
                     match branch_ok && cmp_ok {
                         false -> invalid,
                         true -> {
-                            let taken_less: bool = inp.branch_kind == FLOW_BRANCH_I64_LT || inp.branch_kind == FLOW_BRANCH_U64_LT;
-                            let unsigned: bool = inp.branch_kind == FLOW_BRANCH_U64_LT || inp.branch_kind == FLOW_BRANCH_U64_GE;
+                            let taken_less: bool8 = inp.branch_kind == FLOW_BRANCH_I64_LT || inp.branch_kind == FLOW_BRANCH_U64_LT;
+                            let unsigned: bool8 = inp.branch_kind == FLOW_BRANCH_U64_LT || inp.branch_kind == FLOW_BRANCH_U64_GE;
                             let limit: u16 = match inp.compare_kind == FLOW_CMP_ZERO {
                                 true -> 0u16,
                                 _ -> inp.compare_imm
@@ -133,8 +133,8 @@ public machine flow_classify_comparison(
 
 machine clear_flow_preds_loop(
     block_count: u64,
-    reached: @mutable [bool],
-    pred_valid: @mutable [bool],
+    reached: @mutable [bool8],
+    pred_valid: @mutable [bool8],
     pred_block: @mutable [u64],
     pred_ordinal: @mutable [u8],
     idx: u64
@@ -162,11 +162,11 @@ machine record_edge_pred(
     parent: u64,
     ordinal: u8,
     target: u64,
-    reached: @mutable [bool],
-    pred_valid: @mutable [bool],
+    reached: @mutable [bool8],
+    pred_valid: @mutable [bool8],
     pred_block: @mutable [u64],
     pred_ordinal: @mutable [u8]
-) -> bool
+) -> bool8
     requires block_count <= reached.length
     requires block_count <= pred_valid.length
     requires block_count <= pred_block.length
@@ -193,12 +193,12 @@ machine record_edge_pred(
 machine build_flow_preds_loop(
     block_count: u64,
     blocks: @[FlowBlockSpec],
-    reached: @mutable [bool],
-    pred_valid: @mutable [bool],
+    reached: @mutable [bool8],
+    pred_valid: @mutable [bool8],
     pred_block: @mutable [u64],
     pred_ordinal: @mutable [u8],
     idx: u64
-) -> bool
+) -> bool8
     requires block_count <=
     blocks.length
     requires block_count <= reached.length
@@ -213,11 +213,11 @@ machine build_flow_preds_loop(
             match blk.has_test && blk.succ_count != 2u8 {
                 true -> false,
                 _ -> {
-                    let ok0: bool = match blk.succ_count >= 1u8 {
+                    let ok0: bool8 = match blk.succ_count >= 1u8 {
                         true -> record_edge_pred(block_count, idx, 0u8, blk.succ0, reached, pred_valid, pred_block, pred_ordinal),
                         _ -> true
                     };
-                    let ok1: bool = match ok0 && blk.succ_count >= 2u8 {
+                    let ok1: bool8 = match ok0 && blk.succ_count >= 2u8 {
                         true -> record_edge_pred(block_count, idx, 1u8, blk.succ1, reached, pred_valid, pred_block, pred_ordinal),
                         _ -> ok0
                     };
@@ -238,11 +238,11 @@ public machine flow_build_predecessors_into(
     entry: u64,
     block_count: u64,
     blocks: @[FlowBlockSpec],
-    reached: @mutable [bool],
-    pred_valid: @mutable [bool],
+    reached: @mutable [bool8],
+    pred_valid: @mutable [bool8],
     pred_block: @mutable [u64],
     pred_ordinal: @mutable [u8]
-) -> bool {
+) -> bool8 {
     match block_count == 0u64 || block_count > 4294967295u64 || block_count > blocks.length || block_count > reached.length || block_count > pred_valid.length
             || block_count > pred_block.length || block_count > pred_ordinal.length || entry >= block_count {
         true -> false,
@@ -259,7 +259,7 @@ public machine flow_build_predecessors(
     block_count: u64,
     blocks: @[FlowBlockSpec],
     ws: @mutable FlowWorkspace
-) -> bool {
+) -> bool8 {
     flow_build_predecessors_into(
         entry,
         block_count,
@@ -273,7 +273,7 @@ public machine flow_build_predecessors(
 
 machine clear_flow_seen_loop(
     block_count: u64,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     idx: u64
 )
     requires block_count <= seen.length
@@ -292,13 +292,13 @@ machine flow_reaches_dfs_loop(
     block_count: u64,
     blocks: @[FlowBlockSpec],
     consumer: u64,
-    has_avoid: bool,
+    has_avoid: bool8,
     avoid_block: u64,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     dfs_stack: @mutable [u64],
     stack_len: @mutable u64,
     steps_left: u64
-) -> bool
+) -> bool8
     requires block_count <=
     blocks.length
     requires block_count <= seen.length
@@ -343,11 +343,11 @@ machine flow_reaches_into(
     block_count: u64,
     blocks: @[FlowBlockSpec],
     consumer: u64,
-    has_avoid: bool,
+    has_avoid: bool8,
     avoid_block: u64,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     dfs_stack: @mutable [u64]
-) -> bool
+) -> bool8
     requires block_count > 0u64 && block_count <= 4294967295u64
     requires block_count <=
     blocks.length
@@ -367,9 +367,9 @@ public machine flow_dominates_into(
     blocks: @[FlowBlockSpec],
     writer: u64,
     consumer: u64,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     dfs_stack: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match block_count == 0u64 || block_count > 4294967295u64 || block_count > blocks.length || block_count > seen.length || dfs_stack.length < 2u64 * block_count
             || entry >= block_count || writer >= block_count || consumer >= block_count || writer == consumer {
         true -> false,
@@ -395,7 +395,7 @@ public machine flow_dominates(
     writer: u64,
     consumer: u64,
     ws: @mutable FlowWorkspace
-) -> bool {
+) -> bool8 {
     flow_dominates_into(entry, block_count, blocks, writer, consumer, @mutable ws.seen[..], @mutable ws.stack[..])
 }
 
@@ -447,7 +447,7 @@ machine flow_bounds_walk_loop(
     source: u64,
     flags: u32,
     def_pos: u64,
-    pred_valid: @[bool],
+    pred_valid: @[bool8],
     pred_block: @[u64],
     pred_ordinal: @[u8],
     block: u64,
@@ -455,7 +455,7 @@ machine flow_bounds_walk_loop(
     high: i64,
     u_low: u64,
     u_high: u64,
-    constrained: bool,
+    constrained: bool8,
     steps_left: u64
 ) -> FlowBoundsResult
     requires block_count <=
@@ -477,8 +477,8 @@ machine flow_bounds_walk_loop(
                         true -> i64_min(high, u_high as i64),
                         _ -> high
                     };
-                    let final_constrained: bool = constrained || u_high <= FLOW_I64_MAX_U64;
-                    let valid: bool = final_constrained && final_low < final_high && (u_high > FLOW_I64_MAX_U64 || u_low <= u_high);
+                    let final_constrained: bool8 = constrained || u_high <= FLOW_I64_MAX_U64;
+                    let valid: bool8 = final_constrained && final_low < final_high && (u_high > FLOW_I64_MAX_U64 || u_low <= u_high);
                     match valid {
                         true -> FlowBoundsResult { valid: true, low: final_low, high: final_high },
                         _ -> invalid
@@ -519,7 +519,7 @@ machine flow_bounds_walk_loop(
                                             match parent == entry && (def_pos > FLOW_U64_MAX - 2u64 || def_pos + 2u64 >= entry_end) {
                                                 true -> invalid,
                                                 _ -> {
-                                                    let is_upper: bool = (ordinal == 0u8) == pblk.test_taken_less;
+                                                    let is_upper: bool8 = (ordinal == 0u8) == pblk.test_taken_less;
                                                     let lim_i64: i64 = pblk.test_limit as i64;
                                                     let lim_u64: u64 = pblk.test_limit as u64;
                                                     match pblk.test_unsigned {
@@ -636,9 +636,9 @@ public machine flow_derive_bounds_into(
     target_block: u64,
     source: u64,
     flags: u32,
-    has_def: bool,
+    has_def: bool8,
     def_pos: u64,
-    pred_valid: @[bool],
+    pred_valid: @[bool8],
     pred_block: @[u64],
     pred_ordinal: @[u8]
 ) -> FlowBoundsResult {
@@ -689,7 +689,7 @@ public machine flow_derive_bounds(
     target_block: u64,
     source: u64,
     flags: u32,
-    has_def: bool,
+    has_def: bool8,
     def_pos: u64,
     ws: @FlowWorkspace
 ) -> FlowBoundsResult {
@@ -736,34 +736,34 @@ public data FlowTwoRegCompareInput [copy] {
     used_pc: u32;
     counter_pc: u32;
     branch_kind: u8;
-    compare_is_compare_i64: bool;
-    literal_unsigned_word: bool;
+    compare_is_compare_i64: bool8;
+    literal_unsigned_word: bool8;
     literal_class: u16;
     literal_definitions: u32;
-    literal_writer_found: bool;
+    literal_writer_found: bool8;
     literal_writer_read_count: u8;
-    literal_has_bits: bool;
+    literal_has_bits: bool8;
     literal_bits: u64;
     source: u64;
 }
 
 public data FlowUnsignedGuard [copy] {
-    valid: bool;
+    valid: bool8;
     source: u64;
     upper_inclusive: u64;
     flags: u32;
-    taken_less: bool;
-    unsigned: bool;
+    taken_less: bool8;
+    unsigned: bool8;
 }
 
 public data SumRegInfo [copy] {
-    integer: bool;
-    unsigned_word: bool;
+    integer: bool8;
+    unsigned_word: bool8;
     class_id: u16;
     definitions: u32;
-    has_producer: bool;
+    has_producer: bool8;
     producer: u64;
-    has_literal: bool;
+    has_literal: bool8;
     literal: u64;
 }
 
@@ -786,7 +786,7 @@ public data SumBoundResult [copy] {
     carrier_kind: u8;
     left_or_headroom: u64;
     right: u64;
-    discharged: bool;
+    discharged: bool8;
 }
 
 // Mirrors `flow.rs::comparison` two-register unsigned `CompareI64` arm (`#17834`):
@@ -802,7 +802,7 @@ public machine flow_classify_unsigned_compare_two_reg(
         taken_less: false,
         unsigned: false
     };
-    let arity_ok: bool = inp.compare_read_count == 2u8 && inp.compare_write_count == 0u8 && inp.branch_read_count == 0u8 && inp.branch_write_count == 0u8;
+    let arity_ok: bool8 = inp.compare_read_count == 2u8 && inp.compare_write_count == 0u8 && inp.branch_read_count == 0u8 && inp.branch_write_count == 0u8;
     match arity_ok && inp.compare_is_compare_i64 {
         false -> invalid,
         true -> {
@@ -814,13 +814,13 @@ public machine flow_classify_unsigned_compare_two_reg(
                         _ -> 0u32
                     }
             };
-            let branch_unsigned: bool = inp.branch_kind == FLOW_BRANCH_U64_LT || inp.branch_kind == FLOW_BRANCH_U64_GE;
-            let lit_ok: bool = inp.literal_unsigned_word && inp.literal_class == 0u16 && inp.literal_definitions == 1u32 && inp.literal_writer_found
+            let branch_unsigned: bool8 = inp.branch_kind == FLOW_BRANCH_U64_LT || inp.branch_kind == FLOW_BRANCH_U64_GE;
+            let lit_ok: bool8 = inp.literal_unsigned_word && inp.literal_class == 0u16 && inp.literal_definitions == 1u32 && inp.literal_writer_found
                 && inp.literal_writer_read_count == 0u8 && inp.literal_has_bits;
             match flags != 0u32 && branch_unsigned && lit_ok {
                 false -> invalid,
                 true -> {
-                    let raw_taken_less: bool = inp.branch_kind == FLOW_BRANCH_U64_LT;
+                    let raw_taken_less: bool8 = inp.branch_kind == FLOW_BRANCH_U64_LT;
                     FlowUnsignedGuard {
                         valid: true,
                         source: inp.source,
@@ -836,7 +836,7 @@ public machine flow_classify_unsigned_compare_two_reg(
 }
 
 data BlockOfPosResult [copy] {
-    valid: bool;
+    valid: bool8;
     block: u64;
 }
 
@@ -862,7 +862,7 @@ machine find_block_of_pos_loop(
 }
 
 data ReachesSumResult [copy] {
-    valid: bool;
+    valid: bool8;
     writer: u64;
     writer_block: u64;
 }
@@ -876,7 +876,7 @@ machine flow_reaches_sum_into(
     regs: @[SumRegInfo],
     source: u64,
     consumer: u64,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     dfs_stack: @mutable [u64]
 ) -> ReachesSumResult
     requires block_count > 0u64 && block_count <= 4294967295u64
@@ -901,8 +901,8 @@ machine flow_reaches_sum_into(
                         false -> none,
                         true -> {
                             let w_end: u64 = block_starts[wblk.block + 1u64];
-                            let not_terminator: bool = writer < FLOW_U64_MAX && writer + 1u64 < w_end;
-                            let reaches: bool = match not_terminator {
+                            let not_terminator: bool8 = writer < FLOW_U64_MAX && writer + 1u64 < w_end;
+                            let reaches: bool8 = match not_terminator {
                                 false -> false,
                                 true ->
                                     match wblk.block == cblk.block {
@@ -936,7 +936,7 @@ public machine flow_check_kept_decrement_into(
     span_block: u64,
     span_start: u64,
     span_width: u64,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     dfs_stack: @mutable [u64]
 ) -> u64 {
     transition span_width == 1u64 && block_count > 0u64 && block_count <= 4294967295u64 && block_count <= blocks.length && block_count + 1u64 <= block_starts.length
@@ -963,7 +963,7 @@ public machine flow_check_kept_decrement_into(
                                         true -> {
                                             let src_reg: SumRegInfo = regs[read_idx];
                                             let dst_reg: SumRegInfo = regs[write_idx];
-                                            let regs_ok: bool = src_reg.definitions == 1u32 && src_reg.unsigned_word && src_reg.class_id == 0u16
+                                            let regs_ok: bool8 = src_reg.definitions == 1u32 && src_reg.unsigned_word && src_reg.class_id == 0u16
                                                 && dst_reg.definitions == 1u32 && dst_reg.unsigned_word && dst_reg.class_id == 0u16;
                                             match regs_ok {
                                                 false -> 0u64,
@@ -1026,7 +1026,7 @@ public machine flow_check_kept_decrement(
 }
 
 data UpperOpt [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
@@ -1044,10 +1044,10 @@ machine walk_pred_unsigned_guard_loop(
     flags: u32,
     cur_block: u64,
     steps_left: u64,
-    pred_valid: @[bool],
+    pred_valid: @[bool8],
     pred_block: @[u64],
     pred_ordinal: @[u8],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     dfs_stack: @mutable [u64]
 ) -> UpperOpt
     requires block_count > 0u64 && block_count <= 4294967295u64
@@ -1074,13 +1074,13 @@ machine walk_pred_unsigned_guard_loop(
                         false -> none,
                         true -> {
                             let guard: FlowUnsignedGuard = guards[parent];
-                            let edge_matches: bool = guard.valid && guard.source == source && guard.flags == flags && guard.unsigned && ((ordinal == 0u8) == guard.taken_less);
-                            let dom_ok: bool = match edge_matches {
+                            let edge_matches: bool8 = guard.valid && guard.source == source && guard.flags == flags && guard.unsigned && ((ordinal == 0u8) == guard.taken_less);
+                            let dom_ok: bool8 = match edge_matches {
                                 false -> false,
                                 true -> flow_dominates_into(entry, block_count, blocks, parent, consumer_block, seen, dfs_stack)
                             };
                             let p_end: u64 = block_starts[parent + 1u64];
-                            let reach_ok: bool = match dom_ok && p_end >= 2u64 {
+                            let reach_ok: bool8 = match dom_ok && p_end >= 2u64 {
                                 false -> false,
                                 true -> {
                                     let r: ReachesSumResult = flow_reaches_sum_into(
@@ -1173,10 +1173,10 @@ machine eval_upper_stack_loop(
     vals: @mutable [u64],
     val_len: u64,
     budget_left: u64,
-    pred_valid: @[bool],
+    pred_valid: @[bool8],
     pred_block: @[u64],
     pred_ordinal: @[u8],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     dfs_stack: @mutable [u64]
 ) -> UpperOpt
     requires block_count > 0u64 && block_count <= 4294967295u64
@@ -1444,10 +1444,10 @@ machine eval_upper_at_into(
     source: u64,
     consumer: u64,
     flags: u32,
-    pred_valid: @[bool],
+    pred_valid: @[bool8],
     pred_block: @[u64],
     pred_ordinal: @[u8],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     dfs_stack: @mutable [u64],
     eval_tasks: @mutable [SumEvalTask],
     eval_vals: @mutable [u64]
@@ -1525,10 +1525,10 @@ public machine flow_prove_erased_unsigned_add_into(
     kept_decrements: @[KeptDecrementEntry],
     site: SumRowInfo,
     flags: u32,
-    pred_valid: @[bool],
+    pred_valid: @[bool8],
     pred_block: @[u64],
     pred_ordinal: @[u8],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     dfs_stack: @mutable [u64],
     eval_tasks: @mutable [SumEvalTask],
     eval_vals: @mutable [u64]
@@ -1602,7 +1602,7 @@ public machine flow_prove_erased_unsigned_add_into(
                                             match left.found && right.found {
                                                 false -> none,
                                                 true -> {
-                                                    let fits: bool = checked_add_u64(left.value, right.value).found;
+                                                    let fits: bool8 = checked_add_u64(left.value, right.value).found;
                                                     SumBoundResult {
                                                         carrier_kind: SUM_CARRIER_UNSIGNED_SUM,
                                                         left_or_headroom: left.value,

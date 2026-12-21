@@ -8,8 +8,8 @@ use schema.omg as sch;
 public machine is_address_join(
     param: |sch|::StructuralParamDesc,
     decls: @[|sch|::StructuralTypeDesc]
-) -> bool {
-    let borrow_ok: bool = param.access == |stc|::ACCESS_SHARED_BORROW || param.access == |stc|::ACCESS_MUTABLE_BORROW || param.access == |stc|::ACCESS_WRITE_ONLY_BORROW;
+) -> bool8 {
+    let borrow_ok: bool8 = param.access == |stc|::ACCESS_SHARED_BORROW || param.access == |stc|::ACCESS_MUTABLE_BORROW || param.access == |stc|::ACCESS_WRITE_ONLY_BORROW;
     match borrow_ok && param.multiplicity == |sch|::MULT_UNRESTRICTED {
         false -> false,
         _ -> {
@@ -25,9 +25,9 @@ public machine is_address_join(
 public machine is_descriptor_join(
     param: |sch|::StructuralParamDesc,
     decls: @[|sch|::StructuralTypeDesc]
-) -> bool {
-    let access_ok: bool = |sch|::is_reading_borrow(param.access);
-    let mult_ok: bool = param.multiplicity == |sch|::MULT_UNRESTRICTED || param.multiplicity == |sch|::MULT_AFFINE;
+) -> bool8 {
+    let access_ok: bool8 = |sch|::is_reading_borrow(param.access);
+    let mult_ok: bool8 = param.multiplicity == |sch|::MULT_UNRESTRICTED || param.multiplicity == |sch|::MULT_AFFINE;
     match access_ok && mult_ok {
         false -> false,
         _ -> {
@@ -36,7 +36,7 @@ public machine is_descriptor_join(
                 false -> false,
                 _ -> {
                     let shape: u8 = decls[idx.index].shape_kind;
-                    let qual_ok: bool = param.projected_qual_count == 0u32 || (shape == |sch|::SHAPE_ELEMENT_VIEW && param.all_projected_are_element_membership);
+                    let qual_ok: bool8 = param.projected_qual_count == 0u32 || (shape == |sch|::SHAPE_ELEMENT_VIEW && param.all_projected_are_element_membership);
                     |sch|::is_view_descriptor_shape(shape) && qual_ok
                 }
             }
@@ -46,14 +46,14 @@ public machine is_descriptor_join(
 
 public machine is_static_projection(
     path: @[|sch|::PathSegment]
-) -> bool {
+) -> bool8 {
     static_proj_loop(path, 0u64)
 }
 
 machine static_proj_loop(
     path: @[|sch|::PathSegment],
     i: u64
-) -> bool
+) -> bool8
     requires i <= path.length
     terminates by path.length - i {
     match i < path.length {
@@ -70,14 +70,14 @@ machine static_proj_loop(
 
 public machine is_address_projection(
     path: @[|sch|::PathSegment]
-) -> bool {
+) -> bool8 {
     addr_proj_loop(path, 0u64)
 }
 
 machine addr_proj_loop(
     path: @[|sch|::PathSegment],
     i: u64
-) -> bool
+) -> bool8
     requires i <= path.length
     terminates by path.length - i {
     match i < path.length {
@@ -94,8 +94,8 @@ machine addr_proj_loop(
 
 // Result of walking a borrowed projection path (may reach a declared type OR a raw byte element).
 public data ProjectionWalkResult [copy] {
-    ok: bool;
-    is_byte_element: bool;
+    ok: bool8;
+    is_byte_element: bool8;
     type_id: u64;
 }
 
@@ -103,7 +103,7 @@ public data ProjectionWalkResult [copy] {
 data BorrowStepResult [copy] {
     kind: u8; // 0 = fail, 1 = advance to next_idx, 2 = terminal byte element
     next_idx: u64;
-    is_byte_element: bool;
+    is_byte_element: bool8;
     type_id: u64;
 }
 
@@ -111,10 +111,10 @@ machine borrow_step(
     decls: @[|sch|::StructuralTypeDesc],
     fields: @[|sch|::StructuralFieldDesc],
     cur: |sch|::StructuralTypeDesc,
-    has_payload: bool,
+    has_payload: bool8,
     payload_range: |sch|::PoolRange,
     seg: |sch|::PathSegment,
-    is_last: bool
+    is_last: bool8
 ) -> BorrowStepResult {
     match seg.kind {
         0u8 -> { // SEG_FIELD
@@ -122,7 +122,7 @@ machine borrow_step(
                 true -> payload_range,
                 _ -> cur.members_range
             };
-            let shape_ok: bool = has_payload || cur.shape_kind == |sch|::SHAPE_RECORD || cur.shape_kind == |sch|::SHAPE_MIXED;
+            let shape_ok: bool8 = has_payload || cur.shape_kind == |sch|::SHAPE_RECORD || cur.shape_kind == |sch|::SHAPE_MIXED;
             match shape_ok && fr.start <= fr.end && fr.end <= fields.length {
                 false -> BorrowStepResult {
                         kind: 0u8,
@@ -309,7 +309,7 @@ machine walk_borrowed_loop(
     fields: @[|sch|::StructuralFieldDesc],
     cases: @[|sch|::StructuralCaseDesc],
     cur_idx: u64,
-    has_payload: bool,
+    has_payload: bool8,
     payload_range: |sch|::PoolRange,
     path: @[|sch|::PathSegment],
     i: u64
@@ -401,11 +401,11 @@ public machine referent_type(
 machine permission_allows_access(
     permission: u8,
     access: u8,
-    is_last_segment: bool
-) -> bool {
-    let valid_tags: bool = |sch|::is_valid_borrow_access(permission) && |sch|::is_valid_borrow_access(access);
-    let basic_ok: bool = permission == access || (permission == |stc|::ACCESS_MUTABLE_BORROW && (access == |stc|::ACCESS_SHARED_BORROW || access == |stc|::ACCESS_WRITE_ONLY_BORROW));
-    let write_only_tail_ok: bool = permission != |stc|::ACCESS_WRITE_ONLY_BORROW || is_last_segment;
+    is_last_segment: bool8
+) -> bool8 {
+    let valid_tags: bool8 = |sch|::is_valid_borrow_access(permission) && |sch|::is_valid_borrow_access(access);
+    let basic_ok: bool8 = permission == access || (permission == |stc|::ACCESS_MUTABLE_BORROW && (access == |stc|::ACCESS_SHARED_BORROW || access == |stc|::ACCESS_WRITE_ONLY_BORROW));
+    let write_only_tail_ok: bool8 = permission != |stc|::ACCESS_WRITE_ONLY_BORROW || is_last_segment;
     valid_tags && basic_ok && write_only_tail_ok
 }
 
@@ -417,7 +417,7 @@ machine check_referents_for_access(
     path: @[|sch|::PathSegment],
     access: u8,
     i: u64
-) -> bool
+) -> bool8
     requires i <= path.length
     terminates by path.length - i {
     match i < path.length {
@@ -467,7 +467,7 @@ public machine borrowed_referent_type(
 }
 
 data CeilingResult [copy] {
-    ok: bool;
+    ok: bool8;
     ceiling: u8;
 }
 
@@ -525,8 +525,8 @@ machine check_referents_and_ceiling(
 machine ceiling_permits_destination(
     ceiling: u8,
     destination: u8
-) -> bool {
-    let dest_borrow: bool = destination == |stc|::ACCESS_SHARED_BORROW || destination == |stc|::ACCESS_MUTABLE_BORROW || destination == |stc|::ACCESS_WRITE_ONLY_BORROW;
+) -> bool8 {
+    let dest_borrow: bool8 = destination == |stc|::ACCESS_SHARED_BORROW || destination == |stc|::ACCESS_MUTABLE_BORROW || destination == |stc|::ACCESS_WRITE_ONLY_BORROW;
     ((ceiling == |stc|::ACCESS_OWNED || ceiling == |stc|::ACCESS_MUTABLE_BORROW) && dest_borrow) || (ceiling == |stc|::ACCESS_SHARED_BORROW && destination == |stc|::ACCESS_SHARED_BORROW)
         || (ceiling == |stc|::ACCESS_WRITE_ONLY_BORROW && destination == |stc|::ACCESS_WRITE_ONLY_BORROW)
 }
@@ -539,7 +539,7 @@ public machine loan_access_permitted(
     path: @[|sch|::PathSegment],
     source: u8,
     destination: u8
-) -> bool {
+) -> bool8 {
     match is_address_projection(path) && |sch|::is_valid_access(source) && |sch|::is_valid_borrow_access(destination) {
         false -> false,
         _ -> {

@@ -143,7 +143,7 @@ machine vex_vmovdqu_store(
 machine append_legacy_movdqu(
     output: @mutable [u8],
     position: u64,
-    is_load: bool,
+    is_load: bool8,
     xmm_reg: u8,
     base_gpr: u8
 ) -> |sfe|::AppendResult
@@ -247,7 +247,7 @@ public machine encode_packed_mem_crypto_binary(
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
     ensures result.next_len <= output.length {
-    let valid: bool = (operation <= CRYPTO_AES_DECRYPT_LAST_ROUND || operation == CRYPTO_SHA256_MESSAGE1 || operation == CRYPTO_SHA256_MESSAGE2)
+    let valid: bool8 = (operation <= CRYPTO_AES_DECRYPT_LAST_ROUND || operation == CRYPTO_SHA256_MESSAGE1 || operation == CRYPTO_SHA256_MESSAGE2)
         && left_pointer < 16u8 && right_pointer < 16u8 && destination_pointer < 16u8;
     match valid {
         false -> fail_at(0u64),
@@ -789,7 +789,7 @@ public machine encode_packed_mem_bit_select_f32x4(
 }
 
 public machine encode_packed_mem_fma(
-    is_f64: bool,
+    is_f64: bool8,
     pointer_a: u8,
     pointer_b: u8,
     pointer_c: u8,

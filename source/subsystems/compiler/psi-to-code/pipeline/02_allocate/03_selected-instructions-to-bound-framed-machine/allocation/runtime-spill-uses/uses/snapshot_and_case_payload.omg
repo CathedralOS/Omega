@@ -52,7 +52,7 @@ public data SnapshotSourceUseResult [copy] {
 public data CaseMemoryAccess [copy] {
     inst_id: u32;
     origin_edge: u64;
-    is_read_place: bool;
+    is_read_place: bool8;
     place_id: u32;
     byte_offset: u32;
     byte_count: u32;
@@ -60,16 +60,16 @@ public data CaseMemoryAccess [copy] {
 
 public data CaseDispatchSourceSpec [copy] {
     source_kind: u8;
-    has_place: bool;
+    has_place: bool8;
     place_id: u32;
     local_slot_id: u32;
-    local_slot_found: bool;
+    local_slot_found: bool8;
     borrowed_pointer: u32;
     byte_size: u32;
 }
 
 public data FrameAddressConstraintSpec [copy] {
-    valid: bool;
+    valid: bool8;
     constraint_key: u32;
     implicit_uses_mask: u64;
     implicit_defs_mask: u64;
@@ -96,7 +96,7 @@ machine operand_span_in_bounds(
     ostart: u64,
     olen: u64,
     limit: u64
-) -> bool {
+) -> bool8 {
     ostart <= limit && olen <= limit - ostart
 }
 
@@ -106,7 +106,7 @@ machine inst_defines_reg_loop(
     olen: u64,
     target_reg: u32,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= olen
     terminates by olen - offset {
     transition offset < olen {
@@ -115,7 +115,7 @@ machine inst_defines_reg_loop(
             match pos < operands.length {
                 true -> {
                     let op: SpillInstOperand = operands[pos];
-                    let writes: bool = op.access == SNAP_ACCESS_DEF || op.access == SNAP_ACCESS_USE_DEF;
+                    let writes: bool8 = op.access == SNAP_ACCESS_DEF || op.access == SNAP_ACCESS_USE_DEF;
                     match op.virtual_register == target_reg && writes {
                         true -> true,
                         _ -> inst_defines_reg_loop(operands, ostart, olen, target_reg, offset + 1u64)
@@ -130,7 +130,7 @@ machine inst_defines_reg_loop(
 
 data DefWalkResult [copy] {
     status: u8;
-    found: bool;
+    found: bool8;
     def_index: u64;
 }
 
@@ -314,7 +314,7 @@ public machine snapshot_copy_source_use(
 machine is_clean_edge_instruction(
     inst: SpillBlockInst,
     edge: u64
-) -> bool {
+) -> bool8 {
     inst.edge_count == 1u8 && inst.edge0 == edge && inst.implicit_uses_mask == 0u64 && inst.implicit_defs_mask == 0u64 && inst.clobbers_mask == 0u64
 }
 
@@ -353,8 +353,8 @@ machine find_load_memory_access_loop(
 }
 
 data UnbudgetedDefResult [copy] {
-    ok: bool;
-    found: bool;
+    ok: bool8;
+    found: bool8;
     def_index: u64;
 }
 
@@ -397,7 +397,7 @@ machine walk_case_payload_address_loop(
     position: u64,
     pointer: u32,
     offset: u32
-) -> bool
+) -> bool8
     requires position <= insts.length
     terminates by position {
     let def_res: UnbudgetedDefResult = find_last_def_unbudgeted_loop(insts, operands, position, pointer, position);
@@ -405,7 +405,7 @@ machine walk_case_payload_address_loop(
         false -> false,
         true -> {
             let def_pos: u64 = def_res.def_index;
-            let has_def: bool = def_res.found && def_pos < position;
+            let has_def: bool8 = def_res.found && def_pos < position;
             match source.source_kind == CASE_SRC_BORROWED && pointer == source.borrowed_pointer {
                 true -> !has_def && offset == field_byte_offset,
                 _ ->
@@ -483,8 +483,8 @@ public machine case_payload_address_corresponds(
     field_byte_offset: u32,
     byte_count: u32,
     displacement: u32
-) -> bool {
-    let source_ok: bool = source.has_place && (source.source_kind == CASE_SRC_BORROWED || (source.source_kind == CASE_SRC_LOCAL && source.local_slot_found));
+) -> bool8 {
+    let source_ok: bool8 = source.has_place && (source.source_kind == CASE_SRC_BORROWED || (source.source_kind == CASE_SRC_LOCAL && source.local_slot_found));
     match !source_ok || byte_count == 0u32 || load_index >= insts.length {
         true -> false,
         _ ->
@@ -502,7 +502,7 @@ public machine case_payload_address_corresponds(
                         false -> false,
                         true -> {
                             let acc: CaseMemoryAccess = accesses[found_acc.matched_pos];
-                            let access_ok: bool = acc.origin_edge == edge && acc.is_read_place && acc.place_id == source.place_id && acc.byte_offset == field_byte_offset
+                            let access_ok: bool8 = acc.origin_edge == edge && acc.is_read_place && acc.place_id == source.place_id && acc.byte_offset == field_byte_offset
                                 && acc.byte_count == byte_count;
                             let lstart: u64 = load.operands_start as u64;
                             let lp0: u64 = index_in_bounds(lstart, 0u64, operands.length);

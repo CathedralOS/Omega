@@ -15,7 +15,7 @@ public machine run_vec256_promotion_test<const Test: Vec256PromotionTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -1119,7 +1119,7 @@ public machine test_vec256_slices_above_caps_dirty_scratch_and_fail_closed()
     mutable liveness_cursors: [u64; 40];
     mutable pred_targets: [u64; 80];
     mutable liveness_wl: [u64; 40];
-    mutable in_wl: [bool; 40];
+    mutable in_wl: [bool8; 40];
     pred_counts[0u64] = 99u64;
     require_true(|entry|::solve_vec256_chunk_liveness_worklist_with_scratch(
         @chain_blocks[..],
@@ -1289,7 +1289,7 @@ public machine test_vec256_promotion_fail_closed()
     mutable wc: [u64; 1];
     mutable pt: [u64; 2];
     mutable wl: [u64; 1];
-    mutable in_wl: [bool; 1];
+    mutable in_wl: [bool8; 1];
     require_true(!|entry|::solve_vec256_chunk_liveness_worklist_with_scratch(
         @bad_blocks[..],
         @uses[..],

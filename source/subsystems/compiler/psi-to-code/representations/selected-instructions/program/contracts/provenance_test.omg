@@ -25,7 +25,7 @@ public machine with_provenance_bufs<const Test: ProvenanceTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {

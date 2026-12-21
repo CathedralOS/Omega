@@ -24,7 +24,7 @@ public data WorkBudget [copy] {
 }
 
 public data CheckedU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -57,7 +57,7 @@ public machine checked_add_u64(
 public machine work_within(
     usage: WorkUsage,
     budget: WorkBudget
-) -> bool {
+) -> bool8 {
     usage.rule_evaluations <= budget.max_rule_evaluations && usage.candidates <= budget.max_candidates && usage.validation_steps <= budget.max_validation_steps
         && usage.commits <= budget.max_commits && usage.iterations <= budget.max_iterations
 }

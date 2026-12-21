@@ -15,7 +15,7 @@ public machine run_provider_call_validation_test<const Test: ProviderCallValidat
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -687,7 +687,7 @@ machine fill_csr_tables_sorted(
             let bid: u64 = 101u64 + i;
             let cid: u64 = 201u64 + i;
             let req_id: u64 = 9000u64 + bid;
-            let is_ext: bool = i == 0u64;
+            let is_ext: bool8 = i == 0u64;
             let sig_params: u64 = match is_ext {
                 true -> 0u64,
                 _ -> 6u64
@@ -800,7 +800,7 @@ machine fill_csr_ops_40(
         true -> {
             let slot: u64 = i % 20u64;
             let bid: u64 = 101u64 + slot;
-            let is_ext: bool = slot == 0u64;
+            let is_ext: bool8 = slot == 0u64;
             let op_kind: u64 = match is_ext {
                 true -> |ir|::OP_EXTERNAL_COMPLETION,
                 _ -> |ir|::OP_BOUNDARY_CALL

@@ -20,20 +20,20 @@ public data FlatMapRow [copy] {
 }
 
 public data OptU64 [copy] {
-    some: bool;
+    some: bool8;
     value: u64;
 }
 
 public data FlatMapInsertResult [copy] {
-    ok: bool;
-    replaced: bool;
+    ok: bool8;
+    replaced: bool8;
     previous_value: u64;
     new_count: u64;
 }
 
 public data FlatSetInsertResult [copy] {
-    ok: bool;
-    inserted: bool;
+    ok: bool8;
+    inserted: bool8;
     new_count: u64;
 }
 
@@ -41,11 +41,11 @@ public data CountedLoopSummary [copy] {
     iv_type_tag: u8;
     iv_bits: u16;
     bound_value: u64;
-    starts_at_zero: bool;
-    unit_stride_plus_one: bool;
-    strict_less_than: bool;
-    empty_cleanups: bool;
-    all_ops_allowed: bool;
+    starts_at_zero: bool8;
+    unit_stride_plus_one: bool8;
+    strict_less_than: bool8;
+    empty_cleanups: bool8;
+    all_ops_allowed: bool8;
 }
 
 public data LoopMemoryAccess [copy] {
@@ -98,7 +98,7 @@ public machine flat_map_get(
 // Checks whether a slice of `FlatMapRow` is already strictly ascending by key (O(N) fast path).
 public machine flat_map_is_strictly_sorted(
     rows: @[FlatMapRow]
-) -> bool {
+) -> bool8 {
     transition rows.length <= 1u64 {
         true -> true,
         _ -> check(rows, 1u64)
@@ -107,7 +107,7 @@ public machine flat_map_is_strictly_sorted(
     machine check(
         rows: @[FlatMapRow],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i >= 1u64 && i <= rows.length
         terminates by rows.length - i {
         transition i < rows.length {
@@ -405,7 +405,7 @@ public machine flat_set_insert(
 machine loop_memory_accesses_valid(
     accesses: @[LoopMemoryAccess],
     i: u64
-) -> bool
+) -> bool8
     requires i <= accesses.length
     terminates by accesses.length - i {
     transition i < accesses.length {
@@ -467,15 +467,15 @@ public machine check_loop_fusion_legality(
         acc1: LoopMemoryAccess,
         a2: @[LoopMemoryAccess],
         j: u64
-    ) -> bool
+    ) -> bool8
         requires j <= a2.length
         terminates by a2.length - j {
         transition j < a2.length {
             true -> {
                 let acc2: LoopMemoryAccess = a2[j];
-                let same_place: bool = acc1.root_place == acc2.root_place;
-                let any_write: bool = acc1.access_kind == ACCESS_WRITE || acc2.access_kind == ACCESS_WRITE;
-                let both_iv: bool = acc1.index_kind == INDEX_IV && acc2.index_kind == INDEX_IV;
+                let same_place: bool8 = acc1.root_place == acc2.root_place;
+                let any_write: bool8 = acc1.access_kind == ACCESS_WRITE || acc2.access_kind == ACCESS_WRITE;
+                let both_iv: bool8 = acc1.index_kind == INDEX_IV && acc2.index_kind == INDEX_IV;
                 transition same_place && any_write && !both_iv {
                     true -> false,
                     _ -> check_against_l2(acc1, a2, j + 1u64)
@@ -509,21 +509,21 @@ public data CountedLoopCandidate [copy] {
     header_pred_count: u64;
     header_pred_0: u64;
     header_pred_1: u64;
-    header_term_is_conditional: bool;
-    header_cleanups_empty: bool;
+    header_term_is_conditional: bool8;
+    header_cleanups_empty: bool8;
     body_pred_count: u64;
     body_pred_0: u64;
-    body_term_is_jump_to_header: bool;
-    body_cleanups_empty: bool;
-    preheader_edge_valid_and_clean: bool;
-    header_ops_pure: bool;
-    has_less_than_iv_bound: bool;
-    iv_is_integer_header_param: bool;
-    bound_defined_in_body: bool;
-    iv_init_is_zero_const: bool;
-    has_unit_add_increment: bool;
-    other_header_scalars_invariant: bool;
-    header_structural_params_invariant: bool;
+    body_term_is_jump_to_header: bool8;
+    body_cleanups_empty: bool8;
+    preheader_edge_valid_and_clean: bool8;
+    header_ops_pure: bool8;
+    has_less_than_iv_bound: bool8;
+    iv_is_integer_header_param: bool8;
+    bound_defined_in_body: bool8;
+    iv_init_is_zero_const: bool8;
+    has_unit_add_increment: bool8;
+    other_header_scalars_invariant: bool8;
+    header_structural_params_invariant: bool8;
 }
 
 public data BodyOpForwardingRow [copy] {
@@ -532,8 +532,8 @@ public data BodyOpForwardingRow [copy] {
     root_place: u64;
     scalar_type_tag: u64;
     written_value: u64;
-    has_scalar_write_value: bool;
-    uses_iv2_next: bool;
+    has_scalar_write_value: bool8;
+    uses_iv2_next: bool8;
 }
 
 public data ForwardedPair [copy] {
@@ -543,7 +543,7 @@ public data ForwardedPair [copy] {
 }
 
 public data SsaForwardingPlan [copy] {
-    valid: bool;
+    valid: bool8;
     forwarded_count: u64;
     forwarded: [ForwardedPair; 16];
     skipped_count: u64;
@@ -553,13 +553,13 @@ public data SsaForwardingPlan [copy] {
 // Mirrors `recognize_counted_loop` structural & loop-invariance checks.
 public machine recognize_counted_loop_candidate(
     cand: @CountedLoopCandidate
-) -> bool {
-    let header_preds_ok: bool = cand.header_pred_count == 2u64 && ((cand.header_pred_0 == cand.body_block_id && cand.header_pred_1 == cand.preheader_block_id
+) -> bool8 {
+    let header_preds_ok: bool8 = cand.header_pred_count == 2u64 && ((cand.header_pred_0 == cand.body_block_id && cand.header_pred_1 == cand.preheader_block_id
         && cand.header_pred_1 != cand.body_block_id) || (cand.header_pred_1 == cand.body_block_id && cand.header_pred_0 == cand.preheader_block_id
         && cand.header_pred_0 != cand.body_block_id));
-    let blocks_distinct: bool = cand.header_block_id != cand.entry_block_id && cand.body_block_id != cand.entry_block_id && cand.body_block_id != cand.header_block_id
+    let blocks_distinct: bool8 = cand.header_block_id != cand.entry_block_id && cand.body_block_id != cand.entry_block_id && cand.body_block_id != cand.header_block_id
         && cand.exit_block_id != cand.header_block_id && cand.exit_block_id != cand.body_block_id && cand.preheader_block_id != cand.header_block_id;
-    let body_preds_ok: bool = cand.body_pred_count == 1u64 && cand.body_pred_0 == cand.header_block_id;
+    let body_preds_ok: bool8 = cand.body_pred_count == 1u64 && cand.body_pred_0 == cand.header_block_id;
     blocks_distinct && header_preds_ok && body_preds_ok && cand.header_term_is_conditional && cand.header_cleanups_empty && cand.body_term_is_jump_to_header
         && cand.body_cleanups_empty && cand.preheader_edge_valid_and_clean && cand.header_ops_pure && cand.has_less_than_iv_bound && cand.iv_is_integer_header_param
         && !cand.bound_defined_in_body && cand.iv_init_is_zero_const && cand.has_unit_add_increment && cand.other_header_scalars_invariant && cand.header_structural_params_invariant
@@ -636,7 +636,7 @@ public machine bounds_provably_equal(
     bridge_places: @[FlatMapRow],
     l1_body_places: @[FlatMapRow],
     l1_entry_places: @[FlatMapRow]
-) -> bool {
+) -> bool8 {
     transition b1_origin == b2_origin {
         true -> true,
         false -> {
@@ -665,13 +665,13 @@ public machine bounds_provably_equal(
 // rejects if any two distinct parameters resolve to the same canonical root.
 public machine check_structural_params_alias_free(
     resolved_roots: @[u64]
-) -> bool {
+) -> bool8 {
     outer(resolved_roots, 0u64)
 
     machine outer(
         roots: @[u64],
         left_index: u64
-    ) -> bool
+    ) -> bool8
         requires left_index <= roots.length
         terminates by roots.length - left_index {
         transition left_index < roots.length {
@@ -689,7 +689,7 @@ public machine check_structural_params_alias_free(
         roots: @[u64],
         target_root: u64,
         right_index: u64
-    ) -> bool
+    ) -> bool8
         requires right_index <= roots.length
         terminates by roots.length - right_index {
         transition right_index < roots.length {
@@ -706,7 +706,7 @@ public machine check_structural_params_alias_free(
 
 // Mirrors `remap_bridge_op_for_hoist` operand dependence gate.
 public machine check_bridge_hoist_operands_ok(
-    op_is_pure_header: bool,
+    op_is_pure_header: bool8,
     used_values: @[u64],
     l1_iv_header: u64,
     l1_iv_body: u64,
@@ -716,7 +716,7 @@ public machine check_bridge_hoist_operands_ok(
     l1_body_block: u64,
     hoist_scalar_map: @[FlatMapRow],
     value_def_blocks: @[FlatMapRow]
-) -> bool {
+) -> bool8 {
     transition !op_is_pure_header {
         true -> false,
         false -> scan(used_values, 0u64, l1_iv_header, l1_iv_body, l1_iv_next, l1_cond, l1_header_block, l1_body_block, hoist_scalar_map, value_def_blocks)
@@ -733,14 +733,14 @@ public machine check_bridge_hoist_operands_ok(
         b1_blk: u64,
         smap: @[FlatMapRow],
         defs: @[FlatMapRow]
-    ) -> bool
+    ) -> bool8
         requires val_index <= values.length
         terminates by values.length - val_index {
         transition val_index < values.length {
             false -> true,
             true -> {
                 let v: u64 = values[val_index];
-                let forbidden_l1: bool = v == iv_h || v == iv_b || v == iv_n || v == cond_val;
+                let forbidden_l1: bool8 = v == iv_h || v == iv_b || v == iv_n || v == cond_val;
                 transition forbidden_l1 {
                     true -> false,
                     false -> {
@@ -766,18 +766,18 @@ public data LiveForwardEntry [copy] {
     root_place: u64;
     written_value: u64;
     scalar_type_tag: u64;
-    active: bool;
+    active: bool8;
 }
 
 public data SsaForwardingSummary [copy] {
     forwarded_count: u64;
     skipped_count: u64;
-    valid: bool;
+    valid: bool8;
 }
 
 data CollectWritesResult [copy] {
     count: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 machine find_live_forward_loop(
@@ -986,7 +986,7 @@ machine body_ops_valid(
     ops: @[BodyOpForwardingRow],
     count: u64,
     op_index: u64
-) -> bool
+) -> bool8
     requires op_index <= count && count <= ops.length
     terminates by count - op_index {
     transition op_index < count {
@@ -1150,7 +1150,7 @@ public machine check_cross_loop_dependence_flat_map(
             true -> {
                 let access: LoopMemoryAccess = accesses[access_index];
                 let found: OptU64 = flat_map_get(loop1_flags, access.root_place);
-                let has_conflict: bool = match found.some {
+                let has_conflict: bool8 = match found.some {
                     false -> false,
                     true -> {
                         let flags: u64 = found.value;
@@ -1188,34 +1188,34 @@ public const TAIL_CHAIN_ERR_STRUCT_ALIASING: u8 = 5u8;
 public const MAX_EXIT_CHAIN_HOPS: u64 = 4u64;
 
 public data SingleLoopMachineCandidate [copy] {
-    result_is_unit: bool;
-    block_entry_claims_empty: bool;
-    entry_ops_pure: bool;
-    entry_cleanup_empty: bool;
-    header_distinct_from_entry: bool;
+    result_is_unit: bool8;
+    block_entry_claims_empty: bool8;
+    entry_ops_pure: bool8;
+    entry_cleanup_empty: bool8;
+    header_distinct_from_entry: bool8;
     header_pred_count: u64;
-    header_ops_pure: bool;
-    header_cond_is_iv_lt_bound: bool;
-    header_cleanups_only_retire_home: bool;
-    body_is_header_pred: bool;
-    body_distinct_from_entry_and_header: bool;
-    body_backedge_targets_header: bool;
-    body_backedge_cleanup_only_retire_home: bool;
-    body_ops_allowed: bool;
-    iv_step_is_plus_one: bool;
-    other_scalar_params_invariant: bool;
-    structural_params_invariant: bool;
+    header_ops_pure: bool8;
+    header_cond_is_iv_lt_bound: bool8;
+    header_cleanups_only_retire_home: bool8;
+    body_is_header_pred: bool8;
+    body_distinct_from_entry_and_header: bool8;
+    body_backedge_targets_header: bool8;
+    body_backedge_cleanup_only_retire_home: bool8;
+    body_ops_allowed: bool8;
+    iv_step_is_plus_one: bool8;
+    other_scalar_params_invariant: bool8;
+    structural_params_invariant: bool8;
     exit_chain_hops: u64;
     exit_kind: u8;
-    exit_cleanup_empty: bool;
-    tail_call_unit_clean: bool;
+    exit_cleanup_empty: bool8;
+    tail_call_unit_clean: bool8;
 }
 
 public data TailChainCandidate [copy] {
     f1_machine_id: u64;
     f2_machine_id: u64;
     entry_machine_id: u64;
-    f1_address_taken: bool;
+    f1_address_taken: bool8;
     f1_iv_type_tag: u8;
     f1_iv_bits: u16;
     f2_iv_type_tag: u8;
@@ -1223,33 +1223,33 @@ public data TailChainCandidate [copy] {
     f2_exit_kind: u8;
     f2_tail_call_arg_count: u64;
     f2_tail_call_struct_arg_count: u64;
-    f2_tail_callee_is_noop: bool;
-    f2_init_arg_is_zero_const: bool;
-    f2_bound_arg_equals_f1_bound_header: bool;
+    f2_tail_callee_is_noop: bool8;
+    f2_init_arg_is_zero_const: bool8;
+    f2_bound_arg_equals_f1_bound_header: bool8;
     f2_struct_param_count: u64;
 }
 
 public data TailCallStructArgRow [copy] {
-    path_is_empty: bool;
-    maps_to_f1_struct_param: bool;
+    path_is_empty: bool8;
+    maps_to_f1_struct_param: bool8;
     f1_struct_idx: u64;
 }
 
 public data Body2PureOpRow [copy] {
-    is_pure: bool;
-    has_def: bool;
+    is_pure: bool8;
+    has_def: bool8;
     def_val: u64;
-    has_use0: bool;
+    has_use0: bool8;
     use0: u64;
-    has_use1: bool;
+    has_use1: bool8;
     use1: u64;
 }
 
 // 1:1 with `recognize_single_loop_machine` in `loop_fusion.rs`.
 public machine recognize_single_loop_machine_candidate(
     c: SingleLoopMachineCandidate
-) -> bool {
-    let exit_ok: bool = match c.exit_kind == MACHINE_EXIT_RETURN_UNIT {
+) -> bool8 {
+    let exit_ok: bool8 = match c.exit_kind == MACHINE_EXIT_RETURN_UNIT {
         true -> c.exit_cleanup_empty,
         false ->
             match c.exit_kind == MACHINE_EXIT_TAIL_CALL {
@@ -1265,14 +1265,14 @@ public machine recognize_single_loop_machine_candidate(
 
 // 1:1 with `is_noop_return_unit_machine` in `loop_fusion.rs`.
 public machine is_noop_return_unit_machine_candidate(
-    result_is_unit: bool,
+    result_is_unit: bool8,
     scalar_param_count: u64,
     structural_param_count: u64,
     block_entry_claim_count: u64,
     block_count: u64,
     entry_op_count: u64,
-    single_op_is_empty_return_unit: bool
-) -> bool {
+    single_op_is_empty_return_unit: bool8
+) -> bool8 {
     result_is_unit && scalar_param_count == 0u64 && structural_param_count == 0u64 && block_entry_claim_count == 0u64 && block_count == 1u64 && entry_op_count == 1u64
         && single_op_is_empty_return_unit
 }
@@ -1280,7 +1280,7 @@ public machine is_noop_return_unit_machine_candidate(
 machine flat_set_strictly_sorted(
     items: @[u64],
     count: u64
-) -> bool
+) -> bool8
     requires count <= items.length {
     match count <= 1u64 {
         true -> true,
@@ -1291,7 +1291,7 @@ machine flat_set_strictly_sorted(
         items: @[u64],
         count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= items.length && idx >= 1u64 && idx <= count
         terminates by count - idx {
         transition idx < count {
@@ -1310,7 +1310,7 @@ public machine flat_set_contains(
     items: @[u64],
     count: u64,
     key: u64
-) -> bool
+) -> bool8
     requires count <= items.length {
     match flat_set_strictly_sorted(items, count) {
         false -> false,
@@ -1322,7 +1322,7 @@ public machine flat_set_contains(
         lo: u64,
         hi: u64,
         key: u64
-    ) -> bool
+    ) -> bool8
         requires lo <= hi && hi <= items.length
         terminates by hi - lo {
         transition lo < hi {
@@ -1357,14 +1357,14 @@ public machine flat_set_contains(
 // in `loop_fusion.rs:2636-2730`.
 public machine check_tail_chain_fusion_legality(
     c: TailChainCandidate,
-    f1_caller_iv_starts_zero: @[bool],
+    f1_caller_iv_starts_zero: @[bool8],
     call_struct_args: @[TailCallStructArgRow],
     used_f1_sidx_scratch: @mutable [u64]
 ) -> u8 {
     match c.f1_machine_id == c.entry_machine_id || c.f1_address_taken {
         true -> TAIL_CHAIN_ERR_ENTRY_OR_ADDR_TAKEN,
         false -> {
-            let f2_exits_cleanly: bool = match c.f2_exit_kind == MACHINE_EXIT_RETURN_UNIT {
+            let f2_exits_cleanly: bool8 = match c.f2_exit_kind == MACHINE_EXIT_RETURN_UNIT {
                 true -> true,
                 false ->
                     match c.f2_exit_kind == MACHINE_EXIT_TAIL_CALL {
@@ -1375,7 +1375,7 @@ public machine check_tail_chain_fusion_legality(
             match c.f2_machine_id == c.f1_machine_id || !f2_exits_cleanly {
                 true -> TAIL_CHAIN_ERR_SELF_OR_BAD_EXIT,
                 false -> {
-                    let iv_and_bound_ok: bool = c.f1_iv_type_tag == c.f2_iv_type_tag && c.f1_iv_bits == c.f2_iv_bits && c.f2_init_arg_is_zero_const
+                    let iv_and_bound_ok: bool8 = c.f1_iv_type_tag == c.f2_iv_type_tag && c.f1_iv_bits == c.f2_iv_bits && c.f2_init_arg_is_zero_const
                         && c.f2_bound_arg_equals_f1_bound_header;
                     match !iv_and_bound_ok {
                         true -> TAIL_CHAIN_ERR_IV_OR_BOUND_MISMATCH,
@@ -1399,9 +1399,9 @@ public machine check_tail_chain_fusion_legality(
     }
 
     machine all_callers_zero(
-        callers: @[bool],
+        callers: @[bool8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= callers.length
         terminates by callers.length - idx {
         transition idx < callers.length {
@@ -1419,7 +1419,7 @@ public machine check_tail_chain_fusion_legality(
         idx: u64,
         used_set: @mutable [u64],
         used_count: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= args.length && used_count <= used_set.length
         terminates by args.length - idx {
         transition idx < args.length {
@@ -1448,9 +1448,9 @@ public machine check_tail_chain_fusion_legality(
 // overflows or lengths disagree (fail-closed).
 public machine mark_dead_pure_b2_ops(
     ops: @[Body2PureOpRow],
-    skip_flags: @mutable [bool],
+    skip_flags: @mutable [bool8],
     live_scratch: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match ops.length != skip_flags.length {
         true -> false,
         false -> walk_rev(ops, skip_flags, live_scratch, 0u64, ops.length)
@@ -1458,11 +1458,11 @@ public machine mark_dead_pure_b2_ops(
 
     machine walk_rev(
         ops: @[Body2PureOpRow],
-        skip_flags: @mutable [bool],
+        skip_flags: @mutable [bool8],
         live_scratch: @mutable [u64],
         live_count: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires ops.length == skip_flags.length && remaining <= ops.length && live_count <= live_scratch.length
         terminates by remaining {
         transition remaining > 0u64 {
@@ -1473,7 +1473,7 @@ public machine mark_dead_pure_b2_ops(
                     true -> walk_rev(ops, skip_flags, live_scratch, live_count, idx),
                     false -> {
                         let op: Body2PureOpRow = ops[idx];
-                        let dead_pure: bool = op.is_pure && op.has_def && !flat_set_contains(@live_scratch[..], live_count, op.def_val);
+                        let dead_pure: bool8 = op.is_pure && op.has_def && !flat_set_contains(@live_scratch[..], live_count, op.def_val);
                         match dead_pure {
                             true -> {
                                 skip_flags[idx] = true;

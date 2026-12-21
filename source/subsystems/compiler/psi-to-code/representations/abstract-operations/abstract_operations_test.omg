@@ -43,7 +43,7 @@ public trait AbstractOperationsTests {
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -114,7 +114,7 @@ public machine test_linear_write_read_and_overwritten_refusal(
             joins_modification_order: false
         }
     ];
-    let dom: [bool; 1] = [true];
+    let dom: [bool8; 1] = [true];
     let alts: [|ac|::AtomicResidencySource; 0] = [];
 
     let reached_len: u64 = |ac|::compute_reaching_writes(@blocks[..], @ops[..], @preds[..], 0u64, 0u64, 2u64, 1u32, @mutable bufs.ws);
@@ -225,7 +225,7 @@ public machine test_diamond_path_alternatives_and_incomplete_frontier(
         }
     ];
     // 4x4 dominance matrix (only 0 dominates all; 1 does not dominate 3).
-    let dom: [bool; 16] = [
+    let dom: [bool8; 16] = [
         true,
         true,
         true,
@@ -351,7 +351,7 @@ public machine test_residency_claim_order_and_exact_coverage(
             alt_count: sources.length,
             ..
         };
-        let dominance: [bool; 1] = [true];
+        let dominance: [bool8; 1] = [true];
         |ac|::residency_edge_violation(true, 0u32, 1u32, 1u32, edge, events, sources, @dominance[..], 1u64, workspace, reached_count)
     }
 
@@ -398,7 +398,7 @@ public machine test_reaching_writes_preserve_unknown_predecessors_and_loop_write
     let initial: |ac|::AtomicResidencyEdge = |ac|::AtomicResidencyEdge { kind: |ac|::EDGE_INITIAL_RESIDENCY, .. };
     let events: [|ac|::AtomicEventInfo; 0] = [];
     let alternatives: [|ac|::AtomicResidencySource; 0] = [];
-    let dominance: [bool; 4] = [true, true, false, true];
+    let dominance: [bool8; 4] = [true, true, false, true];
     require_ok(|ac|::residency_edge_violation(true, 1u32, 0u32, 1u32, initial, @events[..], @alternatives[..], @dominance[..], 2u64, @buffers.ws, partial) == |ac|::VIOL_INITIAL_AFTER_WRITE);
 
     let incoming: [u64; 2] = [0u64, 1u64];
@@ -492,7 +492,7 @@ public machine test_after_effect_and_membership_refusals(
     let preds: [u64; 0] = [];
     let events: [|ac|::AtomicEventInfo; 0] = [];
     let alts: [|ac|::AtomicResidencySource; 0] = [];
-    let dom: [bool; 1] = [true];
+    let dom: [bool8; 1] = [true];
 
     let reached_len: u64 = |ac|::compute_reaching_writes(@blocks[..], @ops[..], @preds[..], 0u64, 0u64, 1u64, 2u32, @mutable bufs.ws);
     require_ok(reached_len == 1u64);
@@ -1664,11 +1664,11 @@ public machine test_atomic_coherence_unbounded_72_blocks_and_70_alternatives(
     mutable preds: [u64; 140];
     mutable events: [|ac|::AtomicEventInfo; 70];
     mutable alts: [|ac|::AtomicResidencySource; 70];
-    mutable visited: [bool; 72];
+    mutable visited: [bool8; 72];
     mutable pending: [u64; 73];
     mutable reached: [|ac|::ReachingWrite; 70];
     mutable covered: [u8; 70];
-    let empty_dom: [bool; 0] = [];
+    let empty_dom: [bool8; 0] = [];
 
     blocks[0u64] = |ac|::BlockSpan {
         op_start: 0u64,

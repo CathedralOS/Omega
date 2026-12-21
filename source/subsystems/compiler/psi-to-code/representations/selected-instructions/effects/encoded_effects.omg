@@ -121,13 +121,13 @@ public data EncodedEffects {
 
 public data EncodedEffectBytes {
     len: u64;
-    failed: bool;
+    failed: bool8;
     bytes: [u8; 256];
 }
 
 public data EncodedEffectSliceResult [copy] {
     len: u64;
-    failed: bool;
+    failed: bool8;
 }
 
 machine slice_mark_failed(

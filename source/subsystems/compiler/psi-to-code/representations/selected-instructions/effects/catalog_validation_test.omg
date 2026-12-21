@@ -27,7 +27,7 @@ public machine with_catalog_validation_bufs<const Test: CatalogValidationTestFn>
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {

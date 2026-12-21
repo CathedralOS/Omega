@@ -13,20 +13,20 @@ public const A64_PRED_U64_LE: u8 = 3u8;
 public const A64_PRED_U64_GT: u8 = 4u8;
 
 public data A64MovzImm [copy] {
-    matched: bool;
+    matched: bool8;
     register: u32;
     value: u64;
 }
 
 public data A64EntryBound [copy] {
-    matched: bool;
+    matched: bool8;
     input_register: u32;
     maximum: u64;
-    accepted_on_taken: bool;
+    accepted_on_taken: bool8;
 }
 
 public data A64SingleUseResult [copy] {
-    valid: bool;
+    valid: bool8;
     single_use_mask: u32;
 }
 
@@ -106,12 +106,12 @@ public machine is_redundant_unsigned_reg_guard(
     predicate_tag: u8,
     input_reg: u32,
     bound_reg: u32
-) -> bool {
-    let pred_ok: bool = predicate_tag == A64_PRED_U64_GE || predicate_tag == A64_PRED_U64_GT;
+) -> bool8 {
+    let pred_ok: bool8 = predicate_tag == A64_PRED_U64_GE || predicate_tag == A64_PRED_U64_GT;
     match pred_ok && input_reg < 31u32 && bound_reg < 31u32 {
         false -> false,
         true -> {
-            let cmp_ok: bool = (compare_word & 0xffe0_ffffu32) == (0xeb00_001fu32 | (input_reg <<% 5u32));
+            let cmp_ok: bool8 = (compare_word & 0xffe0_ffffu32) == (0xeb00_001fu32 | (input_reg <<% 5u32));
             let rm: u32 = (compare_word >> 16u32) & 31u32;
             cmp_ok && rm == bound_reg
         }

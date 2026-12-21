@@ -34,28 +34,28 @@ public const INST_PACKED_BIT_OR_U8X16: u8 = 16u8;
 public const INST_PACKED_BIT_AND_U8X16: u8 = 17u8;
 
 public data DirectCallTargetResult [copy] {
-    found: bool;
+    found: bool8;
     machine_id: u32;
 }
 
 public data CallGraphEdge [copy] {
     caller_index: u64;
     callee_index: u64;
-    is_tail_call: bool;
+    is_tail_call: bool8;
 }
 
 public data ModuleFunctionVzeroupperInfo [copy] {
-    directly_dirties_ymm: bool;
-    has_indirect_callable_call: bool;
-    is_callable_root: bool;
-    is_entry_machine: bool;
-    is_asm_boundary: bool;
+    directly_dirties_ymm: bool8;
+    has_indirect_callable_call: bool8;
+    is_callable_root: bool8;
+    is_entry_machine: bool8;
+    is_asm_boundary: bool8;
 }
 
 public data ModuleVzeroupperAnalysis [copy] {
-    any_dirty_ymm: bool;
-    may_dirty_ymm: [bool; 16];
-    returns_to_foreign: [bool; 16];
+    any_dirty_ymm: bool8;
+    may_dirty_ymm: [bool8; 16];
+    returns_to_foreign: [bool8; 16];
 }
 
 public data BlockInstructionItem [copy] {
@@ -64,13 +64,13 @@ public data BlockInstructionItem [copy] {
     call_target_kind: u8;
     call_target_machine: u32;
     boundary_operation_id: u32;
-    has_boundary_operation: bool;
-    has_fixed_view: bool;
-    has_tied_operand: bool;
-    has_obligations: bool;
-    has_origin_dependent: bool;
-    flags_read_downstream: bool;
-    in_settlement_block: bool;
+    has_boundary_operation: bool8;
+    has_fixed_view: bool8;
+    has_tied_operand: bool8;
+    has_obligations: bool8;
+    has_origin_dependent: bool8;
+    flags_read_downstream: bool8;
+    in_settlement_block: bool8;
     operand_0: u32;
     operand_1: u32;
     operand_2: u32;
@@ -78,31 +78,31 @@ public data BlockInstructionItem [copy] {
 }
 
 public data VzeroupperSliceResult [copy] {
-    inserted: bool;
-    overflow: bool;
+    inserted: bool8;
+    overflow: bool8;
     instruction_count: u64;
     next_instruction_id: u32;
 }
 
 public data VzeroupperBlockResult [copy] {
-    inserted: bool;
-    overflow: bool;
+    inserted: bool8;
+    overflow: bool8;
     instruction_count: u64;
     instructions: [BlockInstructionItem; 16];
     next_instruction_id: u32;
 }
 
 public data MovemaskFusionSliceResult [copy] {
-    changed: bool;
-    overflow: bool;
+    changed: bool8;
+    overflow: bool8;
     instruction_count: u64;
     next_instruction_id: u32;
     next_vreg_id: u32;
 }
 
 public data MovemaskFusionBlockResult [copy] {
-    changed: bool;
-    overflow: bool;
+    changed: bool8;
+    overflow: bool8;
     instruction_count: u64;
     instructions: [BlockInstructionItem; 16];
     next_instruction_id: u32;
@@ -112,8 +112,8 @@ public data MovemaskFusionBlockResult [copy] {
 public machine needs_vzeroupper_before_inst(
     kind_tag: u8,
     call_target_kind: u8
-) -> bool {
-    let is_call_variant: bool = kind_tag == INST_CALL_UNIT || kind_tag == INST_CALL_SCALAR || kind_tag == INST_CALL_AGGREGATE || kind_tag == INST_INVOKE_NO_NORMAL
+) -> bool8 {
+    let is_call_variant: bool8 = kind_tag == INST_CALL_UNIT || kind_tag == INST_CALL_SCALAR || kind_tag == INST_CALL_AGGREGATE || kind_tag == INST_INVOKE_NO_NORMAL
         || kind_tag == INST_TAIL_CALL;
     match is_call_variant {
         true -> call_target_kind != CALL_TARGET_DIRECT_MACHINE,
@@ -126,7 +126,7 @@ public machine direct_call_target(
     call_target_kind: u8,
     call_target_machine: u32
 ) -> DirectCallTargetResult {
-    let is_call_variant: bool = kind_tag == INST_CALL_UNIT || kind_tag == INST_CALL_SCALAR || kind_tag == INST_CALL_AGGREGATE || kind_tag == INST_INVOKE_NO_NORMAL
+    let is_call_variant: bool8 = kind_tag == INST_CALL_UNIT || kind_tag == INST_CALL_SCALAR || kind_tag == INST_CALL_AGGREGATE || kind_tag == INST_INVOKE_NO_NORMAL
         || kind_tag == INST_TAIL_CALL;
     match is_call_variant && call_target_kind == CALL_TARGET_DIRECT_MACHINE {
         true -> DirectCallTargetResult { found: true, machine_id: call_target_machine },
@@ -137,8 +137,8 @@ public machine direct_call_target(
 public machine is_indirect_callable_call(
     kind_tag: u8,
     call_target_kind: u8
-) -> bool {
-    let is_call_variant: bool = kind_tag == INST_CALL_UNIT || kind_tag == INST_CALL_SCALAR || kind_tag == INST_CALL_AGGREGATE || kind_tag == INST_INVOKE_NO_NORMAL
+) -> bool8 {
+    let is_call_variant: bool8 = kind_tag == INST_CALL_UNIT || kind_tag == INST_CALL_SCALAR || kind_tag == INST_CALL_AGGREGATE || kind_tag == INST_INVOKE_NO_NORMAL
         || kind_tag == INST_TAIL_CALL;
     is_call_variant && call_target_kind == CALL_TARGET_INDIRECT_CALLABLE
 }
@@ -148,7 +148,7 @@ public machine is_indirect_callable_call(
 // =========================================================================
 
 machine clear_bool_slice_loop(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     idx: u64,
     count: u64
 )
@@ -166,14 +166,14 @@ machine clear_bool_slice_loop(
 machine seed_dirty_ymm_loop(
     functions: @[ModuleFunctionVzeroupperInfo],
     function_index: u64,
-    may_dirty_ymm: @mutable [bool],
-    any_dirty: bool
-) -> bool
+    may_dirty_ymm: @mutable [bool8],
+    any_dirty: bool8
+) -> bool8
     requires function_index <= functions.length && functions.length <= may_dirty_ymm.length
     terminates by functions.length - function_index {
     transition function_index < functions.length {
         true -> {
-            let direct_dirty: bool = functions[function_index].directly_dirties_ymm;
+            let direct_dirty: bool8 = functions[function_index].directly_dirties_ymm;
             may_dirty_ymm[function_index] = direct_dirty;
             seed_dirty_ymm_loop(functions, function_index + 1u64, may_dirty_ymm, any_dirty || direct_dirty)
         },
@@ -184,7 +184,7 @@ machine seed_dirty_ymm_loop(
 machine mark_indirect_dirty_loop(
     functions: @[ModuleFunctionVzeroupperInfo],
     function_index: u64,
-    may_dirty_ymm: @mutable [bool]
+    may_dirty_ymm: @mutable [bool8]
 )
     requires function_index <= functions.length && functions.length <= may_dirty_ymm.length
     terminates by functions.length - function_index {
@@ -206,9 +206,9 @@ machine propagate_dirty_edges_once(
     edges: @[CallGraphEdge],
     edge_index: u64,
     function_count: u64,
-    may_dirty_ymm: @mutable [bool],
-    changed: bool
-) -> bool
+    may_dirty_ymm: @mutable [bool8],
+    changed: bool8
+) -> bool8
     requires edge_index <= edges.length && function_count <= may_dirty_ymm.length
     terminates by edges.length - edge_index {
     transition edge_index < edges.length {
@@ -235,13 +235,13 @@ machine propagate_dirty_fixpoint(
     edges: @[CallGraphEdge],
     function_count: u64,
     remaining_rounds: u64,
-    may_dirty_ymm: @mutable [bool]
+    may_dirty_ymm: @mutable [bool8]
 )
     requires function_count <= may_dirty_ymm.length
     terminates by remaining_rounds {
     transition remaining_rounds > 0u64 {
         true -> {
-            let changed: bool = propagate_dirty_edges_once(edges, 0u64, function_count, may_dirty_ymm, false);
+            let changed: bool8 = propagate_dirty_edges_once(edges, 0u64, function_count, may_dirty_ymm, false);
             match changed {
                 true -> propagate_dirty_fixpoint(edges, function_count, remaining_rounds - 1u64, may_dirty_ymm),
                 _ -> {}
@@ -252,7 +252,7 @@ machine propagate_dirty_fixpoint(
 }
 
 machine set_bool_slice_true_loop(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     idx: u64,
     count: u64
 )
@@ -271,7 +271,7 @@ machine call_edges_in_bounds(
     edges: @[CallGraphEdge],
     function_count: u64,
     edge_index: u64
-) -> bool
+) -> bool8
     requires edge_index <= edges.length
     terminates by edges.length - edge_index {
     transition edge_index < edges.length {
@@ -290,7 +290,7 @@ machine mark_internal_callers_loop(
     edges: @[CallGraphEdge],
     edge_index: u64,
     function_count: u64,
-    has_internal_caller: @mutable [bool]
+    has_internal_caller: @mutable [bool8]
 )
     requires edge_index <= edges.length && function_count <= has_internal_caller.length
     terminates by edges.length - edge_index {
@@ -312,9 +312,9 @@ machine mark_internal_callers_loop(
 machine seed_foreign_returns_loop(
     functions: @[ModuleFunctionVzeroupperInfo],
     function_index: u64,
-    has_execution_contracts: bool,
-    has_internal_caller: @[bool],
-    returns_to_foreign: @mutable [bool]
+    has_execution_contracts: bool8,
+    has_internal_caller: @[bool8],
+    returns_to_foreign: @mutable [bool8]
 )
     requires function_index <= functions.length && functions.length <= has_internal_caller.length && functions.length <= returns_to_foreign.length
     terminates by functions.length - function_index {
@@ -326,7 +326,7 @@ machine seed_foreign_returns_loop(
                 },
                 false -> {
                     let info: ModuleFunctionVzeroupperInfo = functions[function_index];
-                    let is_root: bool = info.is_callable_root || info.is_entry_machine || !has_internal_caller[function_index];
+                    let is_root: bool8 = info.is_callable_root || info.is_entry_machine || !has_internal_caller[function_index];
                     returns_to_foreign[function_index] = is_root || info.is_asm_boundary;
                 }
             };
@@ -340,9 +340,9 @@ machine propagate_tail_returns_once(
     edges: @[CallGraphEdge],
     edge_index: u64,
     function_count: u64,
-    returns_to_foreign: @mutable [bool],
-    changed: bool
-) -> bool
+    returns_to_foreign: @mutable [bool8],
+    changed: bool8
+) -> bool8
     requires edge_index <= edges.length && function_count <= returns_to_foreign.length
     terminates by edges.length - edge_index {
     transition edge_index < edges.length {
@@ -369,13 +369,13 @@ machine propagate_tail_returns_fixpoint(
     edges: @[CallGraphEdge],
     function_count: u64,
     remaining_rounds: u64,
-    returns_to_foreign: @mutable [bool]
+    returns_to_foreign: @mutable [bool8]
 )
     requires function_count <= returns_to_foreign.length
     terminates by remaining_rounds {
     transition remaining_rounds > 0u64 {
         true -> {
-            let changed: bool = propagate_tail_returns_once(edges, 0u64, function_count, returns_to_foreign, false);
+            let changed: bool8 = propagate_tail_returns_once(edges, 0u64, function_count, returns_to_foreign, false);
             match changed {
                 true -> propagate_tail_returns_fixpoint(edges, function_count, remaining_rounds - 1u64, returns_to_foreign),
                 _ -> {}
@@ -388,11 +388,11 @@ machine propagate_tail_returns_fixpoint(
 public machine propagate_module_ymm_dirty_and_foreign_returns_into(
     functions: @[ModuleFunctionVzeroupperInfo],
     edges: @[CallGraphEdge],
-    has_execution_contracts: bool,
-    may_dirty_ymm: @mutable [bool],
-    returns_to_foreign: @mutable [bool],
-    has_internal_caller: @mutable [bool]
-) -> bool
+    has_execution_contracts: bool8,
+    may_dirty_ymm: @mutable [bool8],
+    returns_to_foreign: @mutable [bool8],
+    has_internal_caller: @mutable [bool8]
+) -> bool8
     requires functions.length <= may_dirty_ymm.length
     requires functions.length <= returns_to_foreign.length
     requires functions.length <= has_internal_caller.length {
@@ -404,7 +404,7 @@ public machine propagate_module_ymm_dirty_and_foreign_returns_into(
         },
         true -> {
             clear_bool_slice_loop(returns_to_foreign, 0u64, functions.length);
-            let any_dirty: bool = seed_dirty_ymm_loop(functions, 0u64, may_dirty_ymm, false);
+            let any_dirty: bool8 = seed_dirty_ymm_loop(functions, 0u64, may_dirty_ymm, false);
             match !any_dirty {
                 true -> false,
                 false -> {
@@ -429,11 +429,11 @@ public machine propagate_module_ymm_dirty_and_foreign_returns_into(
 public machine propagate_module_ymm_dirty_and_foreign_returns(
     functions: @[ModuleFunctionVzeroupperInfo],
     edges: @[CallGraphEdge],
-    has_execution_contracts: bool
+    has_execution_contracts: bool8
 ) -> ModuleVzeroupperAnalysis
     requires functions.length <= MAX_MODULE_FUNCTIONS {
     mutable analysis: ModuleVzeroupperAnalysis;
-    mutable has_internal_caller: [bool; 16];
+    mutable has_internal_caller: [bool8; 16];
     analysis.any_dirty_ymm = propagate_module_ymm_dirty_and_foreign_returns_into(
         functions,
         edges,
@@ -536,7 +536,7 @@ machine shift_pos_map_from_loop(
 }
 
 machine record_pos_if_tracked(
-    track_pos_map: bool,
+    track_pos_map: bool8,
     pos_map: @mutable [u32],
     old_index: u64,
     new_pos: u64
@@ -555,8 +555,8 @@ machine insert_vzeroupper_block_loop(
     out_items: @mutable [BlockInstructionItem],
     out_count: u64,
     next_instruction_id: u32,
-    inserted: bool,
-    track_pos_map: bool,
+    inserted: bool8,
+    track_pos_map: bool8,
     pos_map: @mutable [u32]
 ) -> VzeroupperSliceResult
     requires input_index <= input_items.length && out_count <= out_items.length
@@ -565,17 +565,17 @@ machine insert_vzeroupper_block_loop(
     transition input_index < input_items.length {
         true -> {
             let inst: BlockInstructionItem = input_items[input_index];
-            let needs_zero: bool = needs_vzeroupper_before_inst(inst.kind_tag, inst.call_target_kind);
+            let needs_zero: bool8 = needs_vzeroupper_before_inst(inst.kind_tag, inst.call_target_kind);
             match needs_zero {
                 true -> {
-                    let is_foreign_with_op: bool = inst.kind_tag == INST_NORMALIZED_FOREIGN_CALL && inst.has_boundary_operation;
+                    let is_foreign_with_op: bool8 = inst.kind_tag == INST_NORMALIZED_FOREIGN_CALL && inst.has_boundary_operation;
                     let save_index: u64 = match is_foreign_with_op {
                         true -> find_matching_save_fp_reverse(out_items, out_count, inst.boundary_operation_id, out_count),
                         false -> out_count
                     };
                     match save_index < out_count {
                         true -> {
-                            let already_zeroed: bool = match save_index > 0u64 {
+                            let already_zeroed: bool8 = match save_index > 0u64 {
                                 true -> out_items[save_index - 1u64].kind_tag == INST_VZEROUPPER,
                                 false -> false
                             };
@@ -649,7 +649,7 @@ machine insert_vzeroupper_block_loop(
                             }
                         },
                         false -> {
-                            let last_is_vzeroupper: bool = match out_count > 0u64 {
+                            let last_is_vzeroupper: bool8 = match out_count > 0u64 {
                                 true -> out_items[out_count - 1u64].kind_tag == INST_VZEROUPPER,
                                 false -> false
                             };
@@ -759,8 +759,8 @@ machine insert_vzeroupper_block_loop(
 // each original instruction and of the block terminator (`input_items.length`).
 public machine insert_late_vzeroupper_block_with_settlements_into(
     input_items: @[BlockInstructionItem],
-    emit_before_return: bool,
-    block_ends_in_return: bool,
+    emit_before_return: bool8,
+    block_ends_in_return: bool8,
     next_instruction_id: u32,
     out_items: @mutable [BlockInstructionItem],
     pos_map: @mutable [u32]
@@ -771,7 +771,7 @@ public machine insert_late_vzeroupper_block_with_settlements_into(
     match summary.overflow {
         true -> summary,
         false -> {
-            let last_is_vzeroupper: bool = match summary.instruction_count > 0u64 {
+            let last_is_vzeroupper: bool8 = match summary.instruction_count > 0u64 {
                 true -> out_items[summary.instruction_count - 1u64].kind_tag == INST_VZEROUPPER,
                 false -> false
             };
@@ -814,8 +814,8 @@ public machine remap_settlement_index(
 
 public machine insert_late_vzeroupper_block_into(
     input_items: @[BlockInstructionItem],
-    emit_before_return: bool,
-    block_ends_in_return: bool,
+    emit_before_return: bool8,
+    block_ends_in_return: bool8,
     next_instruction_id: u32,
     out_items: @mutable [BlockInstructionItem]
 ) -> VzeroupperSliceResult
@@ -834,7 +834,7 @@ public machine insert_late_vzeroupper_block_into(
     match summary.overflow {
         true -> summary,
         false -> {
-            let last_is_vzeroupper: bool = match summary.instruction_count > 0u64 {
+            let last_is_vzeroupper: bool8 = match summary.instruction_count > 0u64 {
                 true -> out_items[summary.instruction_count - 1u64].kind_tag == INST_VZEROUPPER,
                 false -> false
             };
@@ -862,8 +862,8 @@ public machine insert_late_vzeroupper_block_into(
 
 public machine insert_late_vzeroupper_block(
     input_items: @[BlockInstructionItem],
-    emit_before_return: bool,
-    block_ends_in_return: bool,
+    emit_before_return: bool8,
+    block_ends_in_return: bool8,
     next_instruction_id: u32
 ) -> VzeroupperBlockResult
     ensures result.instruction_count <= MAX_BLOCK_INSTRUCTIONS {
@@ -887,13 +887,13 @@ public machine insert_late_vzeroupper_block(
 // =========================================================================
 
 public data MovemaskChainEntry [copy] {
-    valid: bool;
+    valid: bool8;
     source_vec_vreg: u32;
     chain_mask: u64;
 }
 
 public data FusedRewriteSite [copy] {
-    valid: bool;
+    valid: bool8;
     vec_kind_tag: u8;
     vec_lhs: u32;
     vec_rhs: u32;
@@ -935,8 +935,8 @@ machine clear_fused_sites_loop(
 machine scan_movemask_fusion_loop(
     input_items: @[BlockInstructionItem],
     instruction_index: u64,
-    supports_vec_or: bool,
-    supports_vec_and: bool,
+    supports_vec_or: bool8,
+    supports_vec_and: bool8,
     vreg_use_counts: @[u32],
     multi_def_vreg_mask: u64,
     mm_defs: @mutable [MovemaskChainEntry],
@@ -973,8 +973,8 @@ machine scan_movemask_fusion_loop(
                             let dst: u64 = inst.operand_1 as u64;
                             match src < 64u64 && dst < 64u64 && dst < vreg_use_counts.length && dst < mm_defs.length {
                                 true -> {
-                                    let src_multi: bool = (multi_def_vreg_mask & |vp|::bit_u64(src)) != 0u64;
-                                    let dst_multi: bool = (multi_def_vreg_mask & |vp|::bit_u64(dst)) != 0u64;
+                                    let src_multi: bool8 = (multi_def_vreg_mask & |vp|::bit_u64(src)) != 0u64;
+                                    let dst_multi: bool8 = (multi_def_vreg_mask & |vp|::bit_u64(dst)) != 0u64;
                                     match !src_multi && !dst_multi && vreg_use_counts[dst] == 1u32 {
                                         true -> {
                                             mm_defs[dst] = MovemaskChainEntry {
@@ -1009,7 +1009,7 @@ machine scan_movemask_fusion_loop(
                                     let dst: u64 = inst.operand_1 as u64;
                                     match src < mm_defs.length && dst < 64u64 && dst < vreg_use_counts.length && dst < mm_defs.length {
                                         true -> {
-                                            let dst_multi: bool = (multi_def_vreg_mask & |vp|::bit_u64(dst)) != 0u64;
+                                            let dst_multi: bool8 = (multi_def_vreg_mask & |vp|::bit_u64(dst)) != 0u64;
                                             let src_entry: MovemaskChainEntry = mm_defs[src];
                                             match !dst_multi && vreg_use_counts[dst] == 1u32 && src_entry.valid {
                                                 true -> {
@@ -1039,8 +1039,8 @@ machine scan_movemask_fusion_loop(
                                     )
                                 },
                                 false -> {
-                                    let is_or: bool = inst.kind_tag == INST_BITWISE_OR_I64 && supports_vec_or;
-                                    let is_and: bool = inst.kind_tag == INST_BITWISE_AND_I64 && supports_vec_and;
+                                    let is_or: bool8 = inst.kind_tag == INST_BITWISE_OR_I64 && supports_vec_or;
+                                    let is_and: bool8 = inst.kind_tag == INST_BITWISE_AND_I64 && supports_vec_and;
                                     match (is_or || is_and) && !inst.has_tied_operand && !inst.flags_read_downstream && next_instruction_id < 4294967295u32
                                             && next_vreg_id < 4294967295u32 {
                                         true -> {
@@ -1055,7 +1055,7 @@ machine scan_movemask_fusion_loop(
                                                     let entry_a: MovemaskChainEntry = mm_defs[lhs];
                                                     let entry_b: MovemaskChainEntry = mm_defs[rhs];
                                                     let merged_mask: u64 = entry_a.chain_mask | entry_b.chain_mask;
-                                                    let chains_disjoint: bool = (entry_a.chain_mask & entry_b.chain_mask) == 0u64;
+                                                    let chains_disjoint: bool8 = (entry_a.chain_mask & entry_b.chain_mask) == 0u64;
                                                     match entry_a.valid && entry_b.valid && chains_disjoint && (merged_mask & deleted_inst_mask) == 0u64 {
                                                         true -> {
                                                             fused_sites[instruction_index] = FusedRewriteSite {
@@ -1167,7 +1167,7 @@ machine rebuild_movemask_block_loop(
     out_count: u64,
     next_instruction_id: u32,
     next_vreg_id: u32,
-    changed: bool
+    changed: bool8
 ) -> MovemaskFusionSliceResult
     requires input_items.length <= 64u64 && instruction_index <= input_items.length && input_items.length <= fused_sites.length && out_count <= out_items.length
     ensures result.instruction_count <= out_items.length
@@ -1290,7 +1290,7 @@ machine rebuild_movemask_block_loop(
 machine block_has_settlement_loop(
     items: @[BlockInstructionItem],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     transition idx < items.length {
@@ -1305,8 +1305,8 @@ machine block_has_settlement_loop(
 
 public machine fuse_movemask_bitwise_block_into(
     input_items: @[BlockInstructionItem],
-    supports_vec_or: bool,
-    supports_vec_and: bool,
+    supports_vec_or: bool8,
+    supports_vec_and: bool8,
     vreg_use_counts: @[u32],
     multi_def_vreg_mask: u64,
     next_instruction_id: u32,
@@ -1377,8 +1377,8 @@ public machine fuse_movemask_bitwise_block_into(
 
 public machine fuse_movemask_bitwise_block(
     input_items: @[BlockInstructionItem],
-    supports_vec_or: bool,
-    supports_vec_and: bool,
+    supports_vec_or: bool8,
+    supports_vec_and: bool8,
     vreg_use_counts: @[u32],
     multi_def_vreg_mask: u64,
     next_instruction_id: u32,
@@ -1416,15 +1416,15 @@ public machine fuse_movemask_bitwise_block(
 public machine propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
     functions: @[ModuleFunctionVzeroupperInfo],
     edges: @[CallGraphEdge],
-    has_execution_contracts: bool,
-    may_dirty_ymm: @mutable [bool],
-    returns_to_foreign: @mutable [bool],
-    has_internal_caller: @mutable [bool],
+    has_execution_contracts: bool8,
+    may_dirty_ymm: @mutable [bool8],
+    returns_to_foreign: @mutable [bool8],
+    has_internal_caller: @mutable [bool8],
     scratch_counts: @mutable [u64],
     scratch_offsets: @mutable [u64],
     scratch_targets: @mutable [u64],
     scratch_worklist: @mutable [u64]
-) -> bool
+) -> bool8
     requires functions.length <= may_dirty_ymm.length
     requires functions.length <= returns_to_foreign.length
     requires functions.length <= has_internal_caller.length
@@ -1441,7 +1441,7 @@ public machine propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
         },
         true -> {
             clear_bool_slice_loop(returns_to_foreign, 0u64, n);
-            let any_dirty: bool = seed_dirty_ymm_loop(functions, 0u64, may_dirty_ymm, false);
+            let any_dirty: bool8 = seed_dirty_ymm_loop(functions, 0u64, may_dirty_ymm, false);
             match !any_dirty {
                 true -> false,
                 false -> {
@@ -1666,7 +1666,7 @@ public machine propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
     }
 
     machine seed_true_flags(
-        flags: @[bool],
+        flags: @[bool8],
         n: u64,
         worklist: @mutable [u64],
         idx: u64,
@@ -1698,7 +1698,7 @@ public machine propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
         cursor: u64,
         end_pos: u64,
         n: u64,
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         worklist: @mutable [u64],
         stack_len: u64
     ) -> u64
@@ -1729,7 +1729,7 @@ public machine propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
         offsets: @[u64],
         targets: @[u64],
         n: u64,
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         worklist: @mutable [u64],
         stack_len: u64,
         budget: u64
@@ -1761,11 +1761,11 @@ public machine propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
 public machine propagate_module_ymm_dirty_and_foreign_returns_bfs(
     functions: @[ModuleFunctionVzeroupperInfo],
     edges: @[CallGraphEdge],
-    has_execution_contracts: bool
+    has_execution_contracts: bool8
 ) -> ModuleVzeroupperAnalysis
     requires functions.length <= MAX_MODULE_FUNCTIONS && edges.length <= MAX_CALL_EDGES {
     mutable analysis: ModuleVzeroupperAnalysis;
-    mutable has_internal_caller: [bool; 16];
+    mutable has_internal_caller: [bool8; 16];
     mutable scratch_counts: [u64; 16];
     mutable scratch_offsets: [u64; 17];
     mutable scratch_targets: [u64; 32];
@@ -1793,7 +1793,7 @@ public machine propagate_module_ymm_dirty_and_foreign_returns_bfs(
 public const NO_CHAIN_INST: u32 = 4294967295u32;
 
 public data MovemaskChainNode [copy] {
-    valid: bool;
+    valid: bool8;
     source_vec_vreg: u32;
     head_inst: u32;
     root_inst: u32;
@@ -1801,7 +1801,7 @@ public data MovemaskChainNode [copy] {
 }
 
 public data FusedRewriteSiteUnbounded [copy] {
-    valid: bool;
+    valid: bool8;
     vec_kind_tag: u8;
     vec_lhs: u32;
     vec_rhs: u32;
@@ -1862,10 +1862,10 @@ machine clear_fused_sites_unbounded_loop(
 machine chain_has_deleted_loop(
     head: u32,
     chain_prev: @[u32],
-    deleted_insts: @[bool],
+    deleted_insts: @[bool8],
     limit: u64,
     budget: u64
-) -> bool
+) -> bool8
     requires limit <= chain_prev.length && limit <= deleted_insts.length
     terminates by budget {
     transition head == NO_CHAIN_INST || budget == 0u64 {
@@ -1887,7 +1887,7 @@ machine chain_has_deleted_loop(
 machine mark_chain_deleted_loop(
     head: u32,
     chain_prev: @[u32],
-    deleted_insts: @mutable [bool],
+    deleted_insts: @mutable [bool8],
     limit: u64,
     budget: u64
 )
@@ -1911,18 +1911,18 @@ machine mark_chain_deleted_loop(
 machine scan_movemask_fusion_unbounded_loop(
     input_items: @[BlockInstructionItem],
     instruction_index: u64,
-    supports_vec_or: bool,
-    supports_vec_and: bool,
+    supports_vec_or: bool8,
+    supports_vec_and: bool8,
     vreg_use_counts: @[u32],
-    multi_def_vregs: @[bool],
+    multi_def_vregs: @[bool8],
     mm_defs: @mutable [MovemaskChainNode],
     chain_prev: @mutable [u32],
-    deleted_insts: @mutable [bool],
+    deleted_insts: @mutable [bool8],
     fused_sites: @mutable [FusedRewriteSiteUnbounded],
-    any_fused: bool,
+    any_fused: bool8,
     next_instruction_id: u32,
     next_vreg_id: u32
-) -> bool
+) -> bool8
     requires input_items.length < 4294967295u64
         && instruction_index <= input_items.length
         && input_items.length <= chain_prev.length
@@ -1997,7 +1997,7 @@ machine scan_movemask_fusion_unbounded_loop(
                                     match src < mm_defs.length && dst < multi_def_vregs.length && dst < vreg_use_counts.length && dst < mm_defs.length {
                                         true -> {
                                             let src_entry: MovemaskChainNode = mm_defs[src];
-                                            let prev_head_ok: bool = src_entry.head_inst != NO_CHAIN_INST && (src_entry.head_inst as u64) < instruction_index;
+                                            let prev_head_ok: bool8 = src_entry.head_inst != NO_CHAIN_INST && (src_entry.head_inst as u64) < instruction_index;
                                             match !multi_def_vregs[dst] && vreg_use_counts[dst] == 1u32 && src_entry.valid && prev_head_ok {
                                                 true -> {
                                                     chain_prev[instruction_index] = src_entry.head_inst;
@@ -2031,8 +2031,8 @@ machine scan_movemask_fusion_unbounded_loop(
                                     )
                                 },
                                 false -> {
-                                    let is_or: bool = inst.kind_tag == INST_BITWISE_OR_I64 && supports_vec_or;
-                                    let is_and: bool = inst.kind_tag == INST_BITWISE_AND_I64 && supports_vec_and;
+                                    let is_or: bool8 = inst.kind_tag == INST_BITWISE_OR_I64 && supports_vec_or;
+                                    let is_and: bool8 = inst.kind_tag == INST_BITWISE_AND_I64 && supports_vec_and;
                                     match (is_or || is_and) && !inst.has_tied_operand && !inst.flags_read_downstream && next_instruction_id < 4294967295u32
                                             && next_vreg_id < 4294967295u32 {
                                         true -> {
@@ -2048,8 +2048,8 @@ machine scan_movemask_fusion_unbounded_loop(
                                                     let entry_b: MovemaskChainNode = mm_defs[rhs];
                                                     // Because `chain_prev[k] < k` forms a forest of rooted trees,
                                                     // two chains share an instruction iff they share the same root.
-                                                    let roots_disjoint: bool = entry_a.valid && entry_b.valid && entry_a.root_inst != entry_b.root_inst;
-                                                    let chains_live: bool = match roots_disjoint {
+                                                    let roots_disjoint: bool8 = entry_a.valid && entry_b.valid && entry_a.root_inst != entry_b.root_inst;
+                                                    let chains_live: bool8 = match roots_disjoint {
                                                         false -> false,
                                                         true ->
                                                             !chain_has_deleted_loop(
@@ -2170,13 +2170,13 @@ machine scan_movemask_fusion_unbounded_loop(
 machine rebuild_movemask_block_unbounded_loop(
     input_items: @[BlockInstructionItem],
     instruction_index: u64,
-    deleted_insts: @[bool],
+    deleted_insts: @[bool8],
     fused_sites: @[FusedRewriteSiteUnbounded],
     out_items: @mutable [BlockInstructionItem],
     out_count: u64,
     next_instruction_id: u32,
     next_vreg_id: u32,
-    changed: bool
+    changed: bool8
 ) -> MovemaskFusionSliceResult
     requires instruction_index <= input_items.length
         && input_items.length <= deleted_insts.length
@@ -2295,15 +2295,15 @@ machine rebuild_movemask_block_unbounded_loop(
 
 public machine fuse_movemask_bitwise_block_unbounded_into(
     input_items: @[BlockInstructionItem],
-    supports_vec_or: bool,
-    supports_vec_and: bool,
+    supports_vec_or: bool8,
+    supports_vec_and: bool8,
     vreg_use_counts: @[u32],
-    multi_def_vregs: @[bool],
+    multi_def_vregs: @[bool8],
     next_instruction_id: u32,
     next_vreg_id: u32,
     mm_defs_scratch: @mutable [MovemaskChainNode],
     chain_prev_scratch: @mutable [u32],
-    deleted_insts_scratch: @mutable [bool],
+    deleted_insts_scratch: @mutable [bool8],
     fused_sites_scratch: @mutable [FusedRewriteSiteUnbounded],
     out_items: @mutable [BlockInstructionItem]
 ) -> MovemaskFusionSliceResult
@@ -2319,7 +2319,7 @@ public machine fuse_movemask_bitwise_block_unbounded_into(
                 next_vreg_id: next_vreg_id
             },
         false -> {
-            let any_fused: bool = match block_has_settlement_loop(input_items, 0u64) {
+            let any_fused: bool8 = match block_has_settlement_loop(input_items, 0u64) {
                 true -> false,
                 false -> {
                     clear_mm_nodes_loop(mm_defs_scratch, 0u64);

@@ -50,7 +50,7 @@ public const F64_INF_BITS: u64 = 9218868437227405312u64;
 
 public data ScalarTypeDesc [copy] {
     tag: u64;
-    signed: bool;
+    signed: bool8;
     bits: u64;
 }
 
@@ -59,7 +59,7 @@ public data ScalarTypeDesc [copy] {
 machine matches_view_integer(
     integer: ScalarTypeDesc,
     other: ScalarTypeDesc
-) -> bool {
+) -> bool8 {
     match {
         integer.tag != SCALAR_INT -> false,
         other.tag == SCALAR_BOOL -> integer.bits == 8u64,
@@ -72,13 +72,13 @@ machine matches_view_integer(
 public machine can_widen_int(
     source: ScalarTypeDesc,
     target: ScalarTypeDesc
-) -> bool {
+) -> bool8 {
     source.tag == SCALAR_INT && target.tag == SCALAR_INT && source.bits > 0u64 && source.bits < target.bits && (!source.signed || target.signed)
 }
 
 public machine is_word_integer(
     scalar: ScalarTypeDesc
-) -> bool {
+) -> bool8 {
     scalar.tag == SCALAR_INT && scalar.bits > 0u64 && scalar.bits <= 64u64
 }
 
@@ -142,13 +142,13 @@ public machine conversion_normalization(
 // ============================================================================
 
 public data FloatPolicySelection [copy] {
-    ok: bool;
-    is_f64: bool;
+    ok: bool8;
+    is_f64: bool8;
     policy_kind: u64;
 }
 
 public machine select_float_result_policy(
-    is_f64: bool,
+    is_f64: bool8,
     policy_kind: u64,
     result_type_tag: u64,
     operand_type_tags: @[u64]
@@ -158,7 +158,7 @@ public machine select_float_result_policy(
         false -> SCALAR_F32
     };
     // Psi operand order is [raw_result] or [eligible, raw_result].
-    let operands_valid: bool = match {
+    let operands_valid: bool8 = match {
         policy_kind == FLOAT_POLICY_TRAPPING && operand_type_tags.length == 1u64 -> operand_type_tags[0u64] == expected_tag,
         policy_kind == FLOAT_POLICY_SATURATING && operand_type_tags.length == 2u64 ->
             operand_type_tags[0u64] == SCALAR_BOOL && operand_type_tags[1u64] == expected_tag,
@@ -177,21 +177,21 @@ public machine select_float_result_policy(
 machine signed_lt_u64(
     a: u64,
     b: u64
-) -> bool {
+) -> bool8 {
     (a ^ SIGN_BIT_U64) < (b ^ SIGN_BIT_U64)
 }
 
 machine signed_le_u64(
     a: u64,
     b: u64
-) -> bool {
+) -> bool8 {
     (a ^ SIGN_BIT_U64) <= (b ^ SIGN_BIT_U64)
 }
 
 machine choose_bound(
     raw: u64,
     bound: u64,
-    predicate: bool
+    predicate: bool8
 ) -> u64 {
     let mask: u64 = match predicate {
         true -> 18446744073709551615u64,
@@ -203,7 +203,7 @@ machine choose_bound(
 }
 
 public machine saturation_maximum(
-    signed: bool,
+    signed: bool8,
     bits: u64
 ) -> u64
     requires bits >= 1 && bits <= 63 {
@@ -216,7 +216,7 @@ public machine saturation_maximum(
 
 public machine clamp_saturating_word(
     raw: u64,
-    signed: bool,
+    signed: bool8,
     bits: u64
 ) -> u64
     requires bits >= 1u64 && bits <= 63u64 {
@@ -224,12 +224,12 @@ public machine clamp_saturating_word(
     let after_min: u64 = match signed {
         true -> {
             let minimum: u64 = maximum ^ 18446744073709551615u64;
-            let below: bool = signed_lt_u64(raw, minimum);
+            let below: bool8 = signed_lt_u64(raw, minimum);
             choose_bound(raw, minimum, below)
         },
         false -> raw
     };
-    let above: bool = match signed {
+    let above: bool8 = match signed {
         true -> signed_lt_u64(maximum, after_min),
         false -> maximum < after_min
     };
@@ -242,7 +242,7 @@ public machine clamp_saturating_word(
 
 machine float_signed_bits(
     bits: u64,
-    is_f64: bool
+    is_f64: bool8
 ) -> u64 {
     match is_f64 {
         true -> bits,
@@ -259,17 +259,17 @@ machine float_is_ordered(
     signed: u64,
     pos_inf: u64,
     neg_inf: u64
-) -> bool {
+) -> bool8 {
     signed_le_u64(signed, pos_inf) && raw <= neg_inf
 }
 
 public machine ieee_float_compare(
     relation: u64,
-    is_f64: bool,
+    is_f64: bool8,
     left_bits: u64,
     right_bits: u64
-) -> bool {
-    let swap_lr: bool = relation == FLOAT_REL_GT || relation == FLOAT_REL_GE;
+) -> bool8 {
+    let swap_lr: bool8 = relation == FLOAT_REL_GT || relation == FLOAT_REL_GE;
     let lhs: u64 = match swap_lr {
         true -> right_bits,
         false -> left_bits
@@ -289,22 +289,22 @@ public machine ieee_float_compare(
     let neg_inf: u64 = sign | pos_inf;
     let lhs_signed: u64 = float_signed_bits(lhs, is_f64);
     let rhs_signed: u64 = float_signed_bits(rhs, is_f64);
-    let ordered: bool = float_is_ordered(lhs, lhs_signed, pos_inf, neg_inf) && float_is_ordered(rhs, rhs_signed, pos_inf, neg_inf);
-    let lhs_zero: bool = lhs == 0u64 || lhs == sign;
-    let rhs_zero: bool = rhs == 0u64 || rhs == sign;
-    let eq_val: bool = ordered && (lhs == rhs || (lhs_zero && rhs_zero));
+    let ordered: bool8 = float_is_ordered(lhs, lhs_signed, pos_inf, neg_inf) && float_is_ordered(rhs, rhs_signed, pos_inf, neg_inf);
+    let lhs_zero: bool8 = lhs == 0u64 || lhs == sign;
+    let rhs_zero: bool8 = rhs == 0u64 || rhs == sign;
+    let eq_val: bool8 = ordered && (lhs == rhs || (lhs_zero && rhs_zero));
     match relation == FLOAT_REL_EQ {
         true -> eq_val,
         false ->
             match relation == FLOAT_REL_NE {
                 true -> !eq_val,
                 false -> {
-                    let lhs_neg: bool = signed_lt_u64(lhs_signed, 0u64);
-                    let rhs_neg: bool = signed_lt_u64(rhs_signed, 0u64);
-                    let both_neg: bool = lhs_neg && rhs_neg;
-                    let slt: bool = signed_lt_u64(lhs_signed, rhs_signed);
-                    let raw_less: bool = slt != both_neg;
-                    let less: bool = ordered && raw_less && !eq_val;
+                    let lhs_neg: bool8 = signed_lt_u64(lhs_signed, 0u64);
+                    let rhs_neg: bool8 = signed_lt_u64(rhs_signed, 0u64);
+                    let both_neg: bool8 = lhs_neg && rhs_neg;
+                    let slt: bool8 = signed_lt_u64(lhs_signed, rhs_signed);
+                    let raw_less: bool8 = slt != both_neg;
+                    let less: bool8 = ordered && raw_less && !eq_val;
                     match {
                         relation == FLOAT_REL_LE || relation == FLOAT_REL_GE -> less || eq_val,
                         relation == FLOAT_REL_LT || relation == FLOAT_REL_GT -> less,

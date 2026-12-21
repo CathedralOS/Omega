@@ -13,7 +13,7 @@ public machine run_runtime_spill_selection_test<const Test: RuntimeSpillSelectio
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -251,8 +251,8 @@ public machine test_dense_attempt_progression_and_roster_removal()
     require_ok(|sel|::next_no_candidate_recovery_action(@mutable attempted[..], 1u32) == |sel|::ACTION_TRY_STANDARD);
 
     mutable active_pos: [u32; 3] = [0u32, 1u32, 2u32];
-    let split_inadmissible: [bool; 3] = [false, true, false];
-    let remat_inadmissible: [bool; 3] = [false, false, true];
+    let split_inadmissible: [bool8; 3] = [false, true, false];
+    let remat_inadmissible: [bool8; 3] = [false, false, true];
     let s0: |sel|::RosterSummary = |sel|::RosterSummary { remaining_split: 2u64, remaining_remat: 2u64 };
     let s1: |sel|::RosterSummary = |sel|::roster_remove_register(@mutable active_pos[..], @split_inadmissible[..], @remat_inadmissible[..], s0, 1u32);
     require_ok(s1.remaining_split == 2u64);

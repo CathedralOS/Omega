@@ -32,7 +32,7 @@ public data WideLocationSpec [copy] {
     value_byte_offset: u64;
     byte_size: u64;
     alignment: u64;
-    has_copy_stack: bool;
+    has_copy_stack: bool8;
     copy_stack_byte_offset: u64;
 }
 
@@ -43,7 +43,7 @@ public data WideTailChunk [copy] {
 }
 
 public data WideMemoryTransferPlan [copy] {
-    valid: bool;
+    valid: bool8;
     total_bytes: u64;
     full_limbs: u64;
     tail_bytes: u64;
@@ -51,7 +51,7 @@ public data WideMemoryTransferPlan [copy] {
     // The pointer already includes each scaled index. The field displacement
     // still applies to every limb and tail chunk of both loads and stores.
     base_byte_offset: u64;
-    needs_canonicalize: bool;
+    needs_canonicalize: bool8;
 }
 
 public data WideSlotRecord [copy] {
@@ -77,12 +77,12 @@ public data WideCallArgPlan [copy] {
 }
 
 public data WideCallResultPlan [copy] {
-    valid: bool;
-    is_indirect: bool;
+    valid: bool8;
+    is_indirect: bool8;
     total_operands: u64;
     result_reg_count: u64;
     selector_insert_index: u64;
-    needs_post_call_stores: bool;
+    needs_post_call_stores: bool8;
 }
 
 public data WideReturnPlan [copy] {
@@ -92,14 +92,14 @@ public data WideReturnPlan [copy] {
 }
 
 public data WideEdgeCopyPlan [copy] {
-    valid: bool;
+    valid: bool8;
     limb_copies: u64;
 }
 
 public machine is_wide_integer(
-    is_fixed: bool,
+    is_fixed: bool8,
     bit_width: u64
-) -> bool {
+) -> bool8 {
     is_fixed && bit_width > 64u64 && bit_width <= 4096u64
 }
 
@@ -131,7 +131,7 @@ public machine wide_mem_bytes(
 
 public machine needs_top_limb_canonicalize(
     bit_width: u64
-) -> bool {
+) -> bool8 {
     match bit_width > 64u64 && bit_width <= 4096u64 {
         true -> (bit_width % 64u64) != 0u64,
         false -> false
@@ -180,7 +180,7 @@ machine plan_tail_chunks(
 public machine plan_wide_memory_transfer(
     bit_width: u64,
     base_byte_offset: u64,
-    is_store: bool,
+    is_store: bool8,
     out_chunks: @mutable [WideTailChunk]
 ) -> WideMemoryTransferPlan {
     let invalid: WideMemoryTransferPlan = WideMemoryTransferPlan {
@@ -225,7 +225,7 @@ machine has_wide_slot_entry(
     slot_len: u64,
     slot_index: u64,
     value_id: u64
-) -> bool
+) -> bool8
     requires slot_len <= slots.length
     requires slot_index <= slot_len
     terminates by slot_len - slot_index {
@@ -248,7 +248,7 @@ public machine ensure_wide_slot(
     match slot_len > slots.length || !is_wide_integer(true, bit_width) {
         true -> slot_len,
         false -> {
-            let exists: bool = has_wide_slot_entry(slots, slot_len, 0u64, value_id);
+            let exists: bool8 = has_wide_slot_entry(slots, slot_len, 0u64, value_id);
             match exists {
                 true -> slot_len,
                 false ->
@@ -269,7 +269,7 @@ public machine ensure_wide_slot(
 }
 
 data SplitScanResult [copy] {
-    valid: bool;
+    valid: bool8;
     reg_count: u64;
     stack_count: u64;
     min_stack: u64;
@@ -334,7 +334,7 @@ machine scan_split_locations(
                         false ->
                             match location.kind == LOC_KIND_STACK {
                                 true -> {
-                                    let too_large: bool = location.stack_byte_offset > 1073741824u64 || location.byte_size > 1073741824u64;
+                                    let too_large: bool8 = location.stack_byte_offset > 1073741824u64 || location.byte_size > 1073741824u64;
                                     match too_large {
                                         true -> invalid,
                                         false -> {
@@ -602,7 +602,7 @@ public machine plan_wide_call_argument(
 machine are_all_register_locations(
     locations: @[WideLocationSpec],
     location_index: u64
-) -> bool
+) -> bool8
     requires location_index <= locations.length
     terminates by locations.length - location_index {
     match location_index >= locations.length {
@@ -616,11 +616,11 @@ machine are_all_register_locations(
 }
 
 public machine plan_wide_call_result(
-    shape_matches: bool,
-    has_structural_result: bool,
-    is_indirect: bool,
+    shape_matches: bool8,
+    has_structural_result: bool8,
+    is_indirect: bool8,
     locations: @[WideLocationSpec],
-    has_selector: bool,
+    has_selector: bool8,
     arg_operand_count: u64
 ) -> WideCallResultPlan {
     let invalid: WideCallResultPlan = WideCallResultPlan {
@@ -676,8 +676,8 @@ public machine plan_wide_call_result(
 public machine plan_wide_return(
     actual_bits: u64,
     expected_bits: u64,
-    shape_matches: bool,
-    is_indirect: bool,
+    shape_matches: bool8,
+    is_indirect: bool8,
     locations: @[WideLocationSpec]
 ) -> WideReturnPlan {
     let invalid: WideReturnPlan = WideReturnPlan {

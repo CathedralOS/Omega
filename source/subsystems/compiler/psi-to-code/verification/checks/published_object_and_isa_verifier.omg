@@ -72,20 +72,20 @@ public data PublishedContainerDescriptor [copy] {
 }
 
 public data DomainCheckResult [copy] {
-    passed: bool;
+    passed: bool8;
     status_code: u32;
     detail_code: u32;
 }
 
 public data PublishedObjectCustodyInput [copy] {
-    has_original_encoding: bool;
+    has_original_encoding: bool8;
     original_identity: u64;
     machine_identity: u64;
-    encoding_pointer_matches: bool;
+    encoding_pointer_matches: bool8;
     retained_inputs_match: |published_objects|::RetainedInputsMatch;
-    emission_facts_ok: bool;
-    cpu_origins_match: bool;
-    fault_origins_match: bool;
+    emission_facts_ok: bool8;
+    cpu_origins_match: bool8;
+    fault_origins_match: bool8;
     target_join: |published_objects|::RetainedTargetJoin;
     physical_replay: |published_objects|::PhysicalReplayGates;
     resident_carrier: u32;
@@ -95,7 +95,7 @@ public data PublishedObjectCustodyInput [copy] {
     entry_machine: u32;
     origin_start_machine: u32;
     origin_start_id: u32;
-    strict_fact_transport: bool;
+    strict_fact_transport: bool8;
 }
 
 public data IsaConformanceInput [copy] {
@@ -108,8 +108,8 @@ public data IsaConformanceInput [copy] {
     float_form: |float_policy|::FloatResultPolicyForm;
     float_roster: |float_policy|::FloatPolicyRegisterRoster;
     float_stream: |isa_conformance|::ByteStream;
-    check_float_mutations: bool;
-    check_linux_syscall: bool;
+    check_float_mutations: bool8;
+    check_linux_syscall: bool8;
     syscall_views: |isa_conformance|::RegisterViewList;
     syscall_number: i64;
     syscall_stream: |isa_conformance|::ByteStream;
@@ -122,12 +122,12 @@ public data RuntimePublicationCustodyInput [copy] {
     actual_semantic: [u8; 32];
     root_psi: [u8; 32];
     runtime_input: |runtime_provisions|::RuntimeInputSummary;
-    provider_artifact_matches: bool;
+    provider_artifact_matches: bool8;
     provider_scope_hash: u64;
     bindings_digest: [u8; 32];
     expected_target_hash: u64;
-    has_installation: bool;
-    check_host_requirement: bool;
+    has_installation: bool8;
+    check_host_requirement: bool8;
     host_boundary_id: u64;
     host_boundary_identity_hash: u64;
     host_selected_requirement_hash: u64;
@@ -168,7 +168,7 @@ machine read_u32_le(
 
 machine is_power_of_two_u32(
     alignment: u32
-) -> bool
+) -> bool8
     ensures !result || alignment >= 1u32 {
     alignment != 0u32 && (alignment & (alignment - 1u32)) == 0u32
 }
@@ -187,7 +187,7 @@ machine verify_elf64_container(
                 detail_code: header_bytes.length as u32
             },
         false -> {
-            let magic_ok: bool = header_bytes[0u64] == 127u8 && header_bytes[1u64] == 69u8 && header_bytes[2u64] == 76u8 && header_bytes[3u64] == 70u8;
+            let magic_ok: bool8 = header_bytes[0u64] == 127u8 && header_bytes[1u64] == 69u8 && header_bytes[2u64] == 76u8 && header_bytes[3u64] == 70u8;
             transition !magic_ok {
                 true -> DomainCheckResult {
                         passed: false,
@@ -196,7 +196,7 @@ machine verify_elf64_container(
                     },
                 false -> {
                     // ELFCLASS64 = 2, ELFDATA2LSB = 1, EV_CURRENT = 1.
-                    let class_endian_ok: bool = header_bytes[4u64] == 2u8 && header_bytes[5u64] == 1u8 && header_bytes[6u64] == 1u8;
+                    let class_endian_ok: bool8 = header_bytes[4u64] == 2u8 && header_bytes[5u64] == 1u8 && header_bytes[6u64] == 1u8;
                     transition !class_endian_ok {
                         true -> DomainCheckResult {
                                 passed: false,
@@ -219,7 +219,7 @@ machine verify_elf64_container(
                                     },
                                 false -> {
                                     // ET_REL=1, ET_EXEC=2, ET_DYN=3; e_ehsize == 64.
-                                    let fields_ok: bool = (elf_type == 1u16 || elf_type == 2u16 || elf_type == 3u16) && elf_header_size == 64u16;
+                                    let fields_ok: bool8 = (elf_type == 1u16 || elf_type == 2u16 || elf_type == 3u16) && elf_header_size == 64u16;
                                     transition !fields_ok {
                                         true ->
                                             DomainCheckResult {
@@ -286,7 +286,7 @@ machine verify_pe32_plus_container(
             },
         false -> {
             // DOS MZ magic: 0x4D, 0x5A.
-            let dos_ok: bool = header_bytes[0u64] == 77u8 && header_bytes[1u64] == 90u8;
+            let dos_ok: bool8 = header_bytes[0u64] == 77u8 && header_bytes[1u64] == 90u8;
             transition !dos_ok {
                 true -> DomainCheckResult {
                         passed: false,
@@ -304,7 +304,7 @@ machine verify_pe32_plus_container(
                         false -> {
                             let pe_header: @[u8] = @header_bytes[pe_offset..pe_offset + 26u64];
                             // "PE\0\0" signature.
-                            let pe_sig_ok: bool = pe_header[0u64] == 80u8 && pe_header[1u64] == 69u8 && pe_header[2u64] == 0u8 && pe_header[3u64] == 0u8;
+                            let pe_sig_ok: bool8 = pe_header[0u64] == 80u8 && pe_header[1u64] == 69u8 && pe_header[2u64] == 0u8 && pe_header[3u64] == 0u8;
                             transition !pe_sig_ok {
                                 true -> DomainCheckResult {
                                         passed: false,
@@ -335,7 +335,7 @@ machine verify_pe32_plus_container(
                                                         detail_code: opt_magic as u32
                                                     },
                                                 false -> {
-                                                    let align_ok: bool = is_power_of_two_u32(file_alignment) && file_alignment >= 512u32 && is_power_of_two_u32(section_alignment)
+                                                    let align_ok: bool8 = is_power_of_two_u32(file_alignment) && file_alignment >= 512u32 && is_power_of_two_u32(section_alignment)
                                                         && section_alignment >= file_alignment;
                                                     transition !align_ok {
                                                         true ->
@@ -421,7 +421,7 @@ machine verify_macho64_container(
                             let command_count: u32 = read_u32_le(header_bytes, 16u64);
                             let sizeof_commands: u32 = read_u32_le(header_bytes, 20u64);
                             // MH_OBJECT=1, MH_EXECUTE=2, MH_DYLIB=6.
-                            let fields_ok: bool = (file_type == 1u32 || file_type == 2u32 || file_type == 6u32) && command_count > 0u32 && sizeof_commands > 0u32;
+                            let fields_ok: bool8 = (file_type == 1u32 || file_type == 2u32 || file_type == 6u32) && command_count > 0u32 && sizeof_commands > 0u32;
                             transition !fields_ok {
                                 true -> DomainCheckResult {
                                         passed: false,
@@ -567,8 +567,8 @@ public machine verify_published_object_custody(
     upstream_count: u64,
     downstream_tokens: @[|fact_transport|::ExactOperationTokenRecord],
     downstream_count: u64,
-    retained_flags: @mutable [bool],
-    upstream_invalid: @mutable [bool]
+    retained_flags: @mutable [bool8],
+    upstream_invalid: @mutable [bool8]
 ) -> DomainCheckResult
     requires upstream_count <= upstream_tokens.length
     requires downstream_count <= downstream_tokens.length
@@ -770,7 +770,7 @@ public machine verify_isa_conformance_descriptors(
                                 detail_code: float_exact.failure_code
                             },
                         false -> {
-                            let mutation_ok: bool = match input.check_float_mutations {
+                            let mutation_ok: bool8 = match input.check_float_mutations {
                                 true -> |float_policy|::verify_rejects_corrupted_and_substituted_streams(architecture).passed,
                                 false -> true
                             };
@@ -829,7 +829,7 @@ public machine verify_runtime_publication_custody(
     component_calls: @[|runtime_pub|::ComponentCallProvision],
     visit_states: @mutable [u8],
     dfs_stack_indices: @mutable [u64],
-    dfs_stack_returns: @mutable [bool],
+    dfs_stack_returns: @mutable [bool8],
     children_scratch: @mutable [u64],
     sorted_boundary_ids: @[u64],
     host_provision: @mutable |runtime_provisions|::HostProvisionInput,
@@ -837,7 +837,12 @@ public machine verify_runtime_publication_custody(
 ) -> DomainCheckResult
     requires components.length <= visit_states.length
     requires dfs_stack_indices.length == dfs_stack_returns.length {
-    let reload_ok: bool = |runtime_pub|::validate_spilled_reload(input.expected_manifest, input.expected_semantic, input.actual_manifest, input.actual_semantic);
+    let reload_ok: bool8 = |runtime_pub|::validate_spilled_reload(
+        input.expected_manifest,
+        input.expected_semantic,
+        input.actual_manifest,
+        input.actual_semantic
+    );
     transition !reload_ok {
         true -> DomainCheckResult {
                 passed: false,
@@ -901,7 +906,7 @@ public machine verify_runtime_publication_custody(
                                                 detail_code: host_prov_status as u32
                                             },
                                         false -> {
-                                            let host_req_ok: bool = match input.check_host_requirement {
+                                            let host_req_ok: bool8 = match input.check_host_requirement {
                                                 false -> true,
                                                 true ->
                                                     |runtime_provisions|::matches_host_requirement_sorted(

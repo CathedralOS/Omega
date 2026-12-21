@@ -5,7 +5,7 @@ use {compiler_foundation}/language-core/machine/native_arch.omg as na;
 use {psi_layouts_geometry}/scalar_fragments.omg as sf;
 
 public data OptU16 [copy] {
-    some: bool;
+    some: bool8;
     value: u16;
 }
 
@@ -34,10 +34,10 @@ public machine callback_field_bytes(
                         let frag: |sf|::ScalarFragment = res.fragment;
                         let count: u32 = (frag.container_width_bits / 8u16) as u32;
                         let off: u64 = frag.container_byte_offset;
-                        let whole: bool = frag.destination_lsb == 0u16 && frag.width == frag.container_width_bits;
+                        let whole: bool8 = frag.destination_lsb == 0u16 && frag.width == frag.container_width_bits;
                         transition count >= 1u32 && count <= 8u32 {
                             true -> {
-                                let is_pow2: bool = count == 1u32 || count == 2u32 || count == 4u32 || count == 8u32;
+                                let is_pow2: bool8 = count == 1u32 || count == 2u32 || count == 4u32 || count == 8u32;
                                 transition is_pow2 {
                                     true -> {
                                         let stride: u64 = count as u64;
@@ -84,7 +84,7 @@ public machine callback_field_bytes(
     }
 
     machine step_bytes(
-        whole: bool,
+        whole: bool8,
         load: u32,
         store: u32
     ) -> u32
