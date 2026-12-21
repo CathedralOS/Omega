@@ -341,7 +341,11 @@ impl TerminalExecution<'_> {
                     bytes
                 }
             };
-            dest[window].copy_from_slice(incoming.bytes());
+            let destination = dest.get_mut(window).ok_or(malformed())?;
+            if destination.len() != incoming.bytes().len() {
+                return Err(malformed());
+            }
+            destination.copy_from_slice(incoming.bytes());
         }
         change.commit(&mut self.provider_storage, binding, path)
     }
