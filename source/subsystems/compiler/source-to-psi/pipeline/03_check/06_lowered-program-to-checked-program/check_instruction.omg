@@ -1062,7 +1062,7 @@ machine check_instruction(
                                     ),
                                 inst.imm_u64 == 0 -> {
                                     |domain_checks|::check_integer_cast(program, facts, inst, machine_idx, block_idx, inst_slot, workspace, verdict);
-                                    match inst.type_id == |lowered_types|::TYPE_BOOL && inst.arg_a > 0u32 && (inst.arg_a as u64) <= verdict.ranges.length {
+                                    match |lowered_types|::is_boolean_type(@facts.pool, inst.type_id) && inst.arg_a > 0u32 && (inst.arg_a as u64) <= verdict.ranges.length {
                                         true -> {
                                             let src_iv: |cverdict|::Interval = verdict.ranges[(inst.arg_a - 1u32) as u64];
                                             match src_iv.known {
@@ -1358,7 +1358,7 @@ machine check_instruction(
                                         inst_id,
                                         inst.arg_a,
                                         inst.arg_b,
-                                        match inst.type_id == |lowered_types|::TYPE_BOOL {
+                                        match |lowered_types|::is_boolean_type(@facts.pool, inst.type_id) {
                                             true -> |cverdict|::unsigned_interval(0, 1),
                                             false -> carrier
                                         },
