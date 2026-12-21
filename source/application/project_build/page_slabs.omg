@@ -2,7 +2,7 @@ use {system}/virtual_memory/pages.omg;
 // OS-page-backed storage for retained source syntax and analysis pages.
 // Keeping the four per-page tables out of `build_sources::Workspace` keeps
 // `Project` and command workspaces well under the 4 GiB single-struct native
-// layout ceiling while allowing each command to size its page capacity cleanly.
+// layout ceiling. Project commands share the same allocation policy.
 use {omega}/language/core/memory/extent.omg;
 use {omega}/language/core/memory/run.omg;
 use {system}/virtual_memory/virtual_memory.omg as vm;
@@ -234,46 +234,43 @@ machine allocate_with_prepared(
     }
 }
 
+// Root and child evaluations can retry on a larger slab. A suspended Build
+// keeps its query slab for the whole invocation. Reserve the hosted tier
+// here because packed syntax columns can fill before the file directory.
 public machine allocate_project(
-    root_pages: u64,
-    child_pages: u64,
-    query_pages: u64
 ) -> ProjectAllocation
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate(root_pages) {
+    transition allocate(DEFAULT_PAGE_CAPACITY) {
         Allocation::Failed -> ProjectAllocation::Failed,
-        Allocation::Ready { slabs as root } -> allocate_project_with_root(move root, child_pages, query_pages)
+        Allocation::Ready { slabs as root } -> allocate_project_with_root(move root)
     }
 }
 
 machine allocate_project_with_root(
-    root: PageStorage,
-    child_pages: u64,
-    query_pages: u64
+    root: PageStorage
 ) -> ProjectAllocation
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate(child_pages) {
+    transition allocate(DEFAULT_PAGE_CAPACITY) {
         Allocation::Failed -> {
             release(move root);
             ProjectAllocation::Failed
         },
-        Allocation::Ready { slabs as child } -> allocate_project_with_child(move root, move child, query_pages)
+        Allocation::Ready { slabs as child } -> allocate_project_with_child(move root, move child)
     }
 }
 
 machine allocate_project_with_child(
     root: PageStorage,
-    child: PageStorage,
-    query_pages: u64
+    child: PageStorage
 ) -> ProjectAllocation
     reaches |vm|::OsPageMemory
     crashes? Trap
     crashes? Abort {
-    transition allocate(query_pages) {
+    transition allocate(HOSTED_PAGE_CAPACITY) {
         Allocation::Failed -> {
             release(move root);
             release(move child);
