@@ -26,7 +26,6 @@ use inspection/inspection_records.omg as records;
 use inspection/module_inspection.omg as mod_insp;
 use inspection/module_psi_report.omg as report;
 use publication/closed_module.omg as closed;
-use publication/canonical_publish.omg;
 
 public data MachineSummary [copy] {
     callable_parameter: u64;
@@ -50,16 +49,6 @@ public data Inspection {
     case RecordRefusal(reason: |records|::InspectionRecords);
     case UnsupportedShape;
     case MissingEntry(fingerprint: [u8; 32]);
-}
-
-public machine read(
-    bytes: @[u8],
-    limits: |closed|::PsiLoadLimits,
-    parameters: @mutable [|scalar|::ScalarValue],
-    operations: @mutable [|scalar|::ScalarOperation]
-) -> Inspection {
-    mutable arguments: [u64; |canonical_publish|::CANONICAL_MAX_ARGS];
-    read_with_arguments(bytes, limits, parameters, operations, @mutable arguments[..])
 }
 
 public machine read_with_arguments(

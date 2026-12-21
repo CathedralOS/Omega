@@ -78,6 +78,7 @@ public machine verify_scalar(
     let length: u64 = seal(workspace, bytes);
     mutable parameters: [|scalar|::ScalarValue; 16];
     mutable decoded: [|scalar|::ScalarOperation; 16];
+    mutable arguments: [u64; 16];
     transition length <= bytes.length {
         false -> {
             crash Trap;
@@ -87,7 +88,8 @@ public machine verify_scalar(
                 @bytes[..length],
                 |closed|::default_load_limits(),
                 @mutable parameters[..],
-                @mutable decoded[..]
+                @mutable decoded[..],
+                @mutable arguments[..]
             );
             check(verified.ok && verified.machine_count == 3 && verified.entry_machine_id == 1);
             check(decoded[0].kind == |scalar|::SCALAR_CALL && decoded[0].callee == 2);

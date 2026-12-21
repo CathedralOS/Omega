@@ -44,6 +44,8 @@ machine build(
     _ = builder.tests.group::<|ctest|::CodecTests::run, |ctest|::with_codec_bufs>();
     _ = builder.tests.group::<|itest|::IntegerEvidenceTests::run>();
     _ = builder.tests.group::<|ctest|::PublishTests::run, |ctest|::with_publish_bufs>();
+    _ = builder.tests.group::<|ctest|::PublishTests::argument_capacity, |ctest|::with_publish_bufs>();
+    _ = builder.tests.group::<|ctest|::DispatchTests::run, |ctest|::with_dispatch_bufs>();
     _ = builder.tests.group::<|ctest|::PublicationEntryTests::run, |ctest|::with_publish_bufs>();
     _ = builder.tests.group::<|ctest|::ScalarViewTests::run, |ctest|::with_publish_bufs>();
     _ = builder.tests.group::<|ctest|::CanonicalPublishSealTests::run, |ctest|::with_publish_bufs>();

@@ -1,3 +1,4 @@
+use {psi_artifact_codec}/publication/canonical_publish.omg as canonical;
 use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
 // A default Build selects main in the named file. Use its checked publication
 // for each target. The general scalar compiler also accepts non-application
@@ -21,7 +22,7 @@ use {omega_source}/source.omg as text;
 
 // Use the same artifact envelope as hosted run and inspect. The caller's
 // output quota applies to the written prefix, independently of workspace size.
-public const MAX_ARTIFACT_BYTES: u64 = 8388608u64;
+public const MAX_ARTIFACT_BYTES: u64 = |canonical|::CANONICAL_MAX_ARTIFACT_BYTES;
 
 // A portable batch owns a single unpublished product. Compare the complete
 // canonical bytes as well as the identity before the CLI touches its path.
