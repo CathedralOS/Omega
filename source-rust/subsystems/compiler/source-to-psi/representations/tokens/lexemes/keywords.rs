@@ -10,7 +10,7 @@ macro_rules! define_keywords {
             $($kind,)*
         }
         impl KeywordKind {
-            pub(super) const IN_CODE_ORDER: &[Self] = &[$(Self::$kind,)*];
+            pub const IN_CODE_ORDER: &[Self] = &[$(Self::$kind,)*];
 
             pub fn from_lexeme(lexeme: &str) -> Option<Self> {
                 match lexeme {
@@ -18,7 +18,7 @@ macro_rules! define_keywords {
                     _ => None,
                 }
             }
-            pub fn lexeme(self) -> &'static str {
+            pub const fn lexeme(self) -> &'static str {
                 match self {
                     $(Self::$kind => $spelling,)*
                 }

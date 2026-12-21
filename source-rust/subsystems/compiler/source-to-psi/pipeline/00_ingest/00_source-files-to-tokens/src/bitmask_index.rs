@@ -1,4 +1,4 @@
-// Builds the Stage-1-only 1-bit/byte `BitmaskTokenIndex` over 64-byte chunks and provides
+// Builds the Stage 00 1-bit/byte `BitmaskTokenIndex` over 64-byte chunks and provides
 // the zero-allocation `BitmaskTokenCursor` that classifies token spans on demand.
 
 use std::sync::Mutex;
@@ -9,9 +9,9 @@ use tokens::{
     CommentKind, IntegerLiteralKind, NumericBase, NumericLiteralKind, PunctuationKind, TokenKind,
 };
 
+use crate::compact_prefixes::{FAST_TOKEN_KIND, classify_ident_or_keyword, is_punctuation_pair};
 use crate::{
-    ByteScanner, FAST_TOKEN_KIND, KEYWORD_HASH_TABLE, LexError, all_ascii_digits,
-    classify_ident_or_keyword, fast_multi_slot, is_identifier_continue, resolve_thread_count,
+    ByteScanner, LexError, all_ascii_digits, is_identifier_continue, resolve_thread_count,
     scan_multi_punct, simd,
 };
 
@@ -1134,9 +1134,8 @@ fn fixup_mm_pairs(
             bytes[punctuation_byte_index],
             bytes[punctuation_byte_index + 1],
         ]);
-        let kw = KEYWORD_HASH_TABLE[fast_multi_slot(punctuation_word, 2)];
-        let is_op2 = (kw.len == 2) & ((kw.word as u16) == punctuation_word);
-        if is_op2 {
+        let is_pair = is_punctuation_pair(punctuation_word);
+        if is_pair {
             *starts &= !(1u64 << (punctuation_offset + 1));
             pm &= !(1u64 << (punctuation_offset + 1));
         } else if punctuation_word == u16::from_le_bytes(*b"..") {

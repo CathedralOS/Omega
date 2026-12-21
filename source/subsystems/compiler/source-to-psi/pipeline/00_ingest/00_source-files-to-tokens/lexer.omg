@@ -244,11 +244,7 @@ public machine lex_unit_reusing(
                                 let word: u64 = |bytes|::load_u64_le(source, position);
                                 |prefixes|::short_identifier_kind(word, width)
                             },
-                            false ->
-                                match width <= 8u64 || width == 10u64 || width == 18u64 {
-                                    true -> identifier_kind(@source[position..next]),
-                                    false -> |tokens_ir|::KIND_IDENTIFIER
-                                }
+                            false -> identifier_kind(@source[position..next])
                         }
                 };
                 tokens.kinds[index] = code;
