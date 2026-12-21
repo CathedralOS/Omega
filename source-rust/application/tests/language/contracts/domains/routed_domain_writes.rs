@@ -1024,6 +1024,18 @@ machine read_native(counter: @mutable Counter, input: Input) -> bool8 {
     Change::update(counter, values)
 }
 
+machine forward_native(counter: @mutable Counter, input: Input) -> bool8 {
+    let values: @[u32] = |unsafe|::borrow_slice_at::<u32>(input.base, 2);
+    verify(counter, values)
+}
+
+machine verify(counter: @mutable Counter, values: @[u32]) -> bool8 {
+    transition values.length > 0 && values[0] == 7 {
+        true -> forward(counter, values),
+        false -> false
+    }
+}
+
 public machine main()
     reaches |unsafe|::RawMemoryRead + |unsafe|::ForeignCodeExecution
     crashes? Trap {
@@ -1052,6 +1064,16 @@ public machine main()
             "native",
             "read_native(@mutable counter, Input { base: address_of(@scratch.amount[0]) as u64 })",
             true,
+        ),
+        (
+            "forwarded-native",
+            "forward_native(@mutable counter, Input { base: address_of(@scratch.amount[0]) as u64 })",
+            true,
+        ),
+        (
+            "forwarded-restricted",
+            "verify(@mutable counter, @fixed.amount[..])",
+            false,
         ),
     ] {
         let main = source
