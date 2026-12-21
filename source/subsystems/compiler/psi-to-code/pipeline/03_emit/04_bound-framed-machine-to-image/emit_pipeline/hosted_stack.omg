@@ -164,11 +164,7 @@ public machine finish(
                         !backing.ok -> failed,
                         backing.mapping_bytes == 0 -> Entry { reserve: 0, ok: true, offset: body, length: length },
                         _ -> {
-                            let arch: u64 = match profile == |profiles|::PROFILE_LINUX_X64 {
-                                true -> |enc|::ARCH_X86_64,
-                                false -> |enc|::ARCH_AARCH64
-                            };
-                            let emitted: |enc|::EncodeResult = |enc|::encode_linux_entry(arch, backing.mapping_bytes, text, length, body);
+                            let emitted: |enc|::EncodeResult = |enc|::encode_linux_entry(target.architecture, backing.mapping_bytes, text, length, body);
                             Entry {
                                 reserve: 0,
                                 ok: emitted.ok,

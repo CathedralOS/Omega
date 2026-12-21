@@ -5,6 +5,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "encoding_and_layout_entry_encoders" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../../targets/target" }));
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../../../../representations/bound-framed-machine/physical-recipes" })

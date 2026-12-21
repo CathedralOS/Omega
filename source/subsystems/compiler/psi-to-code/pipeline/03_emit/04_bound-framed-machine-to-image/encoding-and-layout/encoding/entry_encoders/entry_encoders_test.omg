@@ -1,3 +1,4 @@
+use {backend_target}/target_profile.omg as tp;
 use {physical_recipes}/hosted_entry.omg as recipe;
 use entry_encoders.omg as ee;
 
@@ -74,15 +75,15 @@ public machine test_hosted_entry_and_stack_switch_encoders()
     assert_true(!|ee|::encode_hosted_x86_reference(|recipe|::X86_REF_ADDRESS, 15u8, @mutable buf[..], 0u64).ok);
 
     // Hosted x86_64 failure branch forward patch (+10 bytes from end of branch).
-    let fb_x86: |ee|::FailureBranchResult = |ee|::encode_hosted_failure_branch(|ee|::ARCH_X86_64, |recipe|::FAIL_ZERO, @mutable buf[..], 0u64);
+    let fb_x86: |ee|::FailureBranchResult = |ee|::encode_hosted_failure_branch(|tp|::ARCH_X86_64, |recipe|::FAIL_ZERO, @mutable buf[..], 0u64);
     assert_true(fb_x86.ok && fb_x86.patch_offset == 2u64 && fb_x86.next_pos == 6u64 && buf[0u64] == 0x0fu8 && buf[1u64] == 0x84u8);
-    assert_true(|ee|::patch_hosted_failure_branch(|ee|::ARCH_X86_64, @mutable buf[..], fb_x86.patch_offset, 16u64));
+    assert_true(|ee|::patch_hosted_failure_branch(|tp|::ARCH_X86_64, @mutable buf[..], fb_x86.patch_offset, 16u64));
     assert_true(buf[2u64] == 10u8 && buf[3u64] == 0u8);
 
     // Hosted AArch64 failure branch forward patch (+3 words from branch word at offset 4 -> target 16).
-    let fb_arm: |ee|::FailureBranchResult = |ee|::encode_hosted_failure_branch(|ee|::ARCH_AARCH64, |recipe|::FAIL_NOT_EQUAL, @mutable buf[..], 0u64);
+    let fb_arm: |ee|::FailureBranchResult = |ee|::encode_hosted_failure_branch(|tp|::ARCH_AARCH64, |recipe|::FAIL_NOT_EQUAL, @mutable buf[..], 0u64);
     assert_true(fb_arm.ok && fb_arm.patch_offset == 4u64 && fb_arm.next_pos == 8u64 && buf[0u64] == 0x40u8 && buf[3u64] == 0x54u8);
-    assert_true(|ee|::patch_hosted_failure_branch(|ee|::ARCH_AARCH64, @mutable buf[..], fb_arm.patch_offset, 16u64));
+    assert_true(|ee|::patch_hosted_failure_branch(|tp|::ARCH_AARCH64, @mutable buf[..], fb_arm.patch_offset, 16u64));
     assert_true(buf[4u64] == 3u8 && buf[7u64] == 0x14u8);
 
     // AArch64 address + count encoding.
@@ -247,7 +248,7 @@ public machine test_encode_hosted_entry_programs()
     mutable failures: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     let rx: |ee|::HostedEntryEncodeResult = |ee|::encode_hosted_entry(
-        |ee|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
         @x86_ops[..],
         @init_pool[..],
         @mutable out[..],
@@ -285,7 +286,7 @@ public machine test_encode_hosted_entry_programs()
         |recipe|::HostedEntryOperation::A64Fixed { template: |recipe|::A64_TMPL_WINDOWS_OBSERVER_FAILURE }
     ];
     let ra: |ee|::HostedEntryEncodeResult = |ee|::encode_hosted_entry(
-        |ee|::ARCH_AARCH64,
+        |tp|::ARCH_AARCH64,
         @a64_ops[..],
         @init_pool[..],
         @mutable out[..],
@@ -299,15 +300,15 @@ public machine test_encode_hosted_entry_programs()
     assert_true(out[36u64] == 3u8 && out[37u64] == 0u8 && out[38u64] == 0u8 && out[39u64] == 0x14u8);
 
     // Negative twins: unsupported arch, duplicate failure label, missing failure label.
-    assert_true(|ee|::encode_hosted_entry(99u64, @x86_ops[..], @init_pool[..], @mutable out[..], @mutable fixups[..], @mutable failures[..]).status == |ee|::HOSTED_ENCODE_ERR_ARCH);
+    assert_true(|ee|::encode_hosted_entry(99u8, @x86_ops[..], @init_pool[..], @mutable out[..], @mutable fixups[..], @mutable failures[..]).status == |ee|::HOSTED_ENCODE_ERR_ARCH);
     let dup_label_ops: [|recipe|::HostedEntryOperation; 2] = [
         |recipe|::HostedEntryOperation::FailureLabel,
         |recipe|::HostedEntryOperation::FailureLabel
     ];
-    assert_true(|ee|::encode_hosted_entry(|ee|::ARCH_X86_64, @dup_label_ops[..], @init_pool[..], @mutable out[..], @mutable fixups[..], @mutable failures[..]).status == |ee|::HOSTED_ENCODE_ERR_DUP_FAILURE_LABEL);
+    assert_true(|ee|::encode_hosted_entry(|tp|::ARCH_X86_64, @dup_label_ops[..], @init_pool[..], @mutable out[..], @mutable fixups[..], @mutable failures[..]).status == |ee|::HOSTED_ENCODE_ERR_DUP_FAILURE_LABEL);
     let missing_label_ops: [|recipe|::HostedEntryOperation; 1] = [|recipe|::HostedEntryOperation::Failure { condition: 0u8 }];
     assert_true(|ee|::encode_hosted_entry(
-        |ee|::ARCH_X86_64,
+        |tp|::ARCH_X86_64,
         @missing_label_ops[..],
         @init_pool[..],
         @mutable out[..],
@@ -321,12 +322,12 @@ public machine test_linux_initial_and_guarded_stacks()
     crashes? Trap {
     mutable buf: [u8; 104];
     buf[0] = 42;
-    let initial: |ee|::EncodeResult = |ee|::encode_linux_stack(|ee|::ARCH_X86_64, 0, @mutable buf[..], 0);
+    let initial: |ee|::EncodeResult = |ee|::encode_linux_stack(|tp|::ARCH_X86_64, 0, @mutable buf[..], 0);
     assert_true(initial.ok && initial.next_pos == 0 && buf[0] == 42);
-    let mapped: |ee|::EncodeResult = |ee|::encode_linux_stack(|ee|::ARCH_X86_64, 0x1122334455660000u64, @mutable buf[..], 0);
+    let mapped: |ee|::EncodeResult = |ee|::encode_linux_stack(|tp|::ARCH_X86_64, 0x1122334455660000u64, @mutable buf[..], 0);
     assert_true(mapped.ok && mapped.next_pos == 97 && buf[0] == 0x57 && buf[8] == 0x66 && buf[13] == 0x11 && buf[96] == 0x0b);
-    let arm: |ee|::EncodeResult = |ee|::encode_linux_stack(|ee|::ARCH_AARCH64, 0x1122334455660000u64, @mutable buf[..], 0);
+    let arm: |ee|::EncodeResult = |ee|::encode_linux_stack(|tp|::ARCH_AARCH64, 0x1122334455660000u64, @mutable buf[..], 0);
     assert_true(arm.ok && arm.next_pos == 104 && buf[0] == 0xe0 && buf[8] == 0xc1 && buf[9] == 0xac && buf[17] == 0x24 && buf[103] == 0xd4);
-    assert_true(!|ee|::encode_linux_stack(|ee|::ARCH_X86_64, 65537, @mutable buf[..], 0).ok);
-    assert_true(!|ee|::encode_linux_stack(|ee|::ARCH_AARCH64, 16842752, @mutable buf[..103], 0).ok);
+    assert_true(!|ee|::encode_linux_stack(|tp|::ARCH_X86_64, 65537, @mutable buf[..], 0).ok);
+    assert_true(!|ee|::encode_linux_stack(|tp|::ARCH_AARCH64, 16842752, @mutable buf[..103], 0).ok);
 }

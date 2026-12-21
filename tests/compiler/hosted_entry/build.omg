@@ -5,6 +5,7 @@ machine build(
     builder: @mutable BuildPlan
 ) {
     builder.product = BuildProduct::Package { name: "hosted_entry_tests" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source/subsystems/compiler/psi-to-code/targets/target" }));
     _ = Build::dependency(
         builder,
         |dependency|::from_source(Source::Path {
