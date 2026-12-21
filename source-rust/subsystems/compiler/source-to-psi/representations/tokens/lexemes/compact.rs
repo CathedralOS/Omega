@@ -1,4 +1,4 @@
-// Lossless 1-byte compact token kind codec (`0..120`) and compile-time 256-entry decode
+// Lossless 1-byte compact token kind codec (`0..120`) and compile-time decode
 // table shared by the lexer and parser.
 
 use crate::{
@@ -21,13 +21,13 @@ impl CompactTokenKind {
     /// Keywords occupy `5..33` (`28` variants).
     pub const KEYWORD_BASE: u8 = 5;
     /// Punctuation occupies `33..96` (`63` variants).
-    pub const PUNCT_BASE: u8 = 33;
+    pub const PUNCT_BASE: u8 = Self::KEYWORD_BASE + KeywordKind::IN_CODE_ORDER.len() as u8;
     /// Integer literals occupy `96..112` (`4` bases * `2` empty_digits * `2` has_suffix = `16`).
-    pub const INT_BASE: u8 = 96;
+    pub const INT_BASE: u8 = Self::PUNCT_BASE + PunctuationKind::IN_CODE_ORDER.len() as u8;
     /// Float literals occupy `112..120` (`2` has_exponent * `2` empty_exponent * `2` has_suffix = `8`).
-    pub const FLOAT_BASE: u8 = 112;
+    pub const FLOAT_BASE: u8 = Self::INT_BASE + BASES.len() as u8 * 4;
     const FLOAT_COUNT: u8 = 8;
-    const COUNT: u8 = Self::FLOAT_BASE + Self::FLOAT_COUNT;
+    pub(crate) const COUNT: u8 = Self::FLOAT_BASE + Self::FLOAT_COUNT;
 
     pub const KEYWORD_SELF_VALUE: u8 = Self::encode_keyword(KeywordKind::SelfValue);
 
@@ -63,7 +63,13 @@ impl CompactTokenKind {
         Self(code)
     }
 
-    /// Decodes back to the exact [`TokenKind`] in O(1) via a 256-entry lookup table.
+    /// Decode an untrusted byte without assigning a meaning to reserved codes.
+    #[inline]
+    pub fn try_to_token_kind(self) -> Option<TokenKind> {
+        DECODE_TOKEN_KIND.get(self.0 as usize).copied()
+    }
+
+    /// Decode a known token code. Panics on a reserved code.
     #[inline(always)]
     pub const fn to_token_kind(self) -> TokenKind {
         DECODE_TOKEN_KIND[self.0 as usize]
@@ -72,20 +78,20 @@ impl CompactTokenKind {
     /// Encodes a keyword into its compact 1-byte code.
     #[inline(always)]
     pub const fn encode_keyword(keyword: KeywordKind) -> u8 {
-        Self::KEYWORD_BASE + encode_keyword_offset(keyword)
+        Self::KEYWORD_BASE + keyword as u8
     }
 
     /// Encodes punctuation into its compact 1-byte code.
     #[inline(always)]
     pub const fn encode_punctuation(punctuation: PunctuationKind) -> u8 {
-        Self::PUNCT_BASE + encode_punctuation_offset(punctuation)
+        Self::PUNCT_BASE + punctuation as u8
     }
 
     /// Decodes punctuation directly without going through [`TokenKind`].
     #[inline(always)]
     pub const fn decode_punctuation(self) -> Option<PunctuationKind> {
         if self.0 >= Self::PUNCT_BASE && self.0 < Self::INT_BASE {
-            Some(PUNCTS[(self.0 - Self::PUNCT_BASE) as usize])
+            Some(PunctuationKind::IN_CODE_ORDER[(self.0 - Self::PUNCT_BASE) as usize])
         } else {
             None
         }
@@ -172,206 +178,6 @@ impl CompactTokenKind {
     }
 }
 
-// @Volatile: keep offsets in sync with `KeywordKind` in `keywords.rs` and `KEYWORDS` below.
-const fn encode_keyword_offset(keyword: KeywordKind) -> u8 {
-    match keyword {
-        KeywordKind::As => 0,
-        KeywordKind::CallingConvention => 1,
-        KeywordKind::Capability => 2,
-        KeywordKind::Contains => 3,
-        KeywordKind::Data => 4,
-        KeywordKind::Else => 5,
-        KeywordKind::False => 6,
-        KeywordKind::Foreign => 7,
-        KeywordKind::Host => 8,
-        KeywordKind::If => 9,
-        KeywordKind::Let => 10,
-        KeywordKind::Library => 11,
-        KeywordKind::Loop => 12,
-        KeywordKind::Machine => 13,
-        KeywordKind::Match => 14,
-        KeywordKind::Owns => 15,
-        KeywordKind::Platform => 16,
-        KeywordKind::Public => 17,
-        KeywordKind::Return => 18,
-        KeywordKind::SelfValue => 19,
-        KeywordKind::State => 20,
-        KeywordKind::Struct => 21,
-        KeywordKind::Target => 22,
-        KeywordKind::Transition => 23,
-        KeywordKind::True => 24,
-        KeywordKind::Use => 25,
-        KeywordKind::When => 26,
-        KeywordKind::While => 27,
-    }
-}
-
-// @Volatile: keep offsets in sync with `PunctuationKind` in `punctuation.rs` and `PUNCTS` below.
-const fn encode_punctuation_offset(punctuation: PunctuationKind) -> u8 {
-    match punctuation {
-        PunctuationKind::PlusWrapping => 0,
-        PunctuationKind::PlusSaturating => 1,
-        PunctuationKind::PlusTrapping => 2,
-        PunctuationKind::PlusEqual => 3,
-        PunctuationKind::Plus => 4,
-        PunctuationKind::MinusWrapping => 5,
-        PunctuationKind::MinusSaturating => 6,
-        PunctuationKind::MinusTrapping => 7,
-        PunctuationKind::Arrow => 8,
-        PunctuationKind::MinusEqual => 9,
-        PunctuationKind::Minus => 10,
-        PunctuationKind::AsteriskWrapping => 11,
-        PunctuationKind::AsteriskSaturating => 12,
-        PunctuationKind::AsteriskTrapping => 13,
-        PunctuationKind::AsteriskEqual => 14,
-        PunctuationKind::Asterisk => 15,
-        PunctuationKind::SlashWrapping => 16,
-        PunctuationKind::SlashSaturating => 17,
-        PunctuationKind::SlashTrapping => 18,
-        PunctuationKind::SlashEqual => 19,
-        PunctuationKind::Slash => 20,
-        PunctuationKind::PercentWrapping => 21,
-        PunctuationKind::PercentSaturating => 22,
-        PunctuationKind::PercentTrapping => 23,
-        PunctuationKind::PercentEqual => 24,
-        PunctuationKind::Percent => 25,
-        PunctuationKind::LessLessWrapping => 26,
-        PunctuationKind::LessLessSaturating => 27,
-        PunctuationKind::LessLessTrapping => 28,
-        PunctuationKind::LessLess => 29,
-        PunctuationKind::LessEqual => 30,
-        PunctuationKind::Less => 31,
-        PunctuationKind::ColonColon => 32,
-        PunctuationKind::Colon => 33,
-        PunctuationKind::DotDotEqual => 34,
-        PunctuationKind::DotDot => 35,
-        PunctuationKind::Dot => 36,
-        PunctuationKind::EqualEqual => 37,
-        PunctuationKind::Equal => 38,
-        PunctuationKind::ExclamationEqual => 39,
-        PunctuationKind::Exclamation => 40,
-        PunctuationKind::GreaterEqual => 41,
-        PunctuationKind::Greater => 42,
-        PunctuationKind::Backslash => 43,
-        PunctuationKind::Dollar => 44,
-        PunctuationKind::At => 45,
-        PunctuationKind::AndAnd => 46,
-        PunctuationKind::Ampersand => 47,
-        PunctuationKind::PipePipe => 48,
-        PunctuationKind::Pipe => 49,
-        PunctuationKind::Apostrophe => 50,
-        PunctuationKind::Caret => 51,
-        PunctuationKind::Comma => 52,
-        PunctuationKind::Hash => 53,
-        PunctuationKind::LeftBrace => 54,
-        PunctuationKind::LeftBracket => 55,
-        PunctuationKind::LeftParen => 56,
-        PunctuationKind::RightBrace => 57,
-        PunctuationKind::RightBracket => 58,
-        PunctuationKind::RightParen => 59,
-        PunctuationKind::Semicolon => 60,
-        PunctuationKind::Question => 61,
-        PunctuationKind::Tilde => 62,
-    }
-}
-
-const KEYWORDS: [KeywordKind; 28] = [
-    KeywordKind::As,
-    KeywordKind::CallingConvention,
-    KeywordKind::Capability,
-    KeywordKind::Contains,
-    KeywordKind::Data,
-    KeywordKind::Else,
-    KeywordKind::False,
-    KeywordKind::Foreign,
-    KeywordKind::Host,
-    KeywordKind::If,
-    KeywordKind::Let,
-    KeywordKind::Library,
-    KeywordKind::Loop,
-    KeywordKind::Machine,
-    KeywordKind::Match,
-    KeywordKind::Owns,
-    KeywordKind::Platform,
-    KeywordKind::Public,
-    KeywordKind::Return,
-    KeywordKind::SelfValue,
-    KeywordKind::State,
-    KeywordKind::Struct,
-    KeywordKind::Target,
-    KeywordKind::Transition,
-    KeywordKind::True,
-    KeywordKind::Use,
-    KeywordKind::When,
-    KeywordKind::While,
-];
-
-const PUNCTS: [PunctuationKind; 63] = [
-    PunctuationKind::PlusWrapping,
-    PunctuationKind::PlusSaturating,
-    PunctuationKind::PlusTrapping,
-    PunctuationKind::PlusEqual,
-    PunctuationKind::Plus,
-    PunctuationKind::MinusWrapping,
-    PunctuationKind::MinusSaturating,
-    PunctuationKind::MinusTrapping,
-    PunctuationKind::Arrow,
-    PunctuationKind::MinusEqual,
-    PunctuationKind::Minus,
-    PunctuationKind::AsteriskWrapping,
-    PunctuationKind::AsteriskSaturating,
-    PunctuationKind::AsteriskTrapping,
-    PunctuationKind::AsteriskEqual,
-    PunctuationKind::Asterisk,
-    PunctuationKind::SlashWrapping,
-    PunctuationKind::SlashSaturating,
-    PunctuationKind::SlashTrapping,
-    PunctuationKind::SlashEqual,
-    PunctuationKind::Slash,
-    PunctuationKind::PercentWrapping,
-    PunctuationKind::PercentSaturating,
-    PunctuationKind::PercentTrapping,
-    PunctuationKind::PercentEqual,
-    PunctuationKind::Percent,
-    PunctuationKind::LessLessWrapping,
-    PunctuationKind::LessLessSaturating,
-    PunctuationKind::LessLessTrapping,
-    PunctuationKind::LessLess,
-    PunctuationKind::LessEqual,
-    PunctuationKind::Less,
-    PunctuationKind::ColonColon,
-    PunctuationKind::Colon,
-    PunctuationKind::DotDotEqual,
-    PunctuationKind::DotDot,
-    PunctuationKind::Dot,
-    PunctuationKind::EqualEqual,
-    PunctuationKind::Equal,
-    PunctuationKind::ExclamationEqual,
-    PunctuationKind::Exclamation,
-    PunctuationKind::GreaterEqual,
-    PunctuationKind::Greater,
-    PunctuationKind::Backslash,
-    PunctuationKind::Dollar,
-    PunctuationKind::At,
-    PunctuationKind::AndAnd,
-    PunctuationKind::Ampersand,
-    PunctuationKind::PipePipe,
-    PunctuationKind::Pipe,
-    PunctuationKind::Apostrophe,
-    PunctuationKind::Caret,
-    PunctuationKind::Comma,
-    PunctuationKind::Hash,
-    PunctuationKind::LeftBrace,
-    PunctuationKind::LeftBracket,
-    PunctuationKind::LeftParen,
-    PunctuationKind::RightBrace,
-    PunctuationKind::RightBracket,
-    PunctuationKind::RightParen,
-    PunctuationKind::Semicolon,
-    PunctuationKind::Question,
-    PunctuationKind::Tilde,
-];
-
 const BASES: [NumericBase; 4] = [
     NumericBase::Binary,
     NumericBase::Octal,
@@ -379,10 +185,10 @@ const BASES: [NumericBase; 4] = [
     NumericBase::Hexadecimal,
 ];
 
-// Full 256-entry table padded with `TokenKind::Whitespace` for unused codes `120..=255`
-// so `to_token_kind` indexes directly by `u8` with no runtime bounds check.
-const DECODE_TOKEN_KIND: [TokenKind; 256] = {
-    let mut token_kinds_by_tag = [TokenKind::Whitespace; 256];
+// Only live codes have an entry. Padding the table with whitespace made
+// unused codes look like trivia to consumers of the decoded token.
+const DECODE_TOKEN_KIND: [TokenKind; CompactTokenKind::COUNT as usize] = {
+    let mut token_kinds_by_tag = [TokenKind::Whitespace; CompactTokenKind::COUNT as usize];
     token_kinds_by_tag[CompactTokenKind::IDENTIFIER as usize] = TokenKind::Identifier;
     token_kinds_by_tag[CompactTokenKind::STRING_LITERAL as usize] = TokenKind::StringLiteral;
     token_kinds_by_tag[CompactTokenKind::WHITESPACE as usize] = TokenKind::Whitespace;
@@ -392,16 +198,16 @@ const DECODE_TOKEN_KIND: [TokenKind; 256] = {
         TokenKind::Comment(CommentKind::Block);
 
     let mut keyword_index = 0;
-    while keyword_index < KEYWORDS.len() {
+    while keyword_index < KeywordKind::IN_CODE_ORDER.len() {
         token_kinds_by_tag[CompactTokenKind::KEYWORD_BASE as usize + keyword_index] =
-            TokenKind::Keyword(KEYWORDS[keyword_index]);
+            TokenKind::Keyword(KeywordKind::IN_CODE_ORDER[keyword_index]);
         keyword_index += 1;
     }
 
     let mut punctuation_index = 0;
-    while punctuation_index < PUNCTS.len() {
+    while punctuation_index < PunctuationKind::IN_CODE_ORDER.len() {
         token_kinds_by_tag[CompactTokenKind::PUNCT_BASE as usize + punctuation_index] =
-            TokenKind::Punctuation(PUNCTS[punctuation_index]);
+            TokenKind::Punctuation(PunctuationKind::IN_CODE_ORDER[punctuation_index]);
         punctuation_index += 1;
     }
 
@@ -434,6 +240,7 @@ mod tests {
             assert_eq!(encoded.0, next_code, "unexpected compact code for {kind:?}");
             next_code += 1;
             assert_eq!(encoded.to_token_kind(), kind);
+            assert_eq!(encoded.try_to_token_kind(), Some(kind));
             assert_eq!(encoded.is_trivia(), kind.is_trivia());
             assert_eq!(encoded.is_keyword(), kind.keyword().is_some());
             assert_eq!(encoded.is_punctuation(), kind.punctuation().is_some());
@@ -477,10 +284,10 @@ mod tests {
         check_kind(TokenKind::Whitespace);
         check_kind(TokenKind::Comment(CommentKind::Line));
         check_kind(TokenKind::Comment(CommentKind::Block));
-        for keyword in KEYWORDS {
+        for &keyword in KeywordKind::IN_CODE_ORDER {
             check_kind(TokenKind::Keyword(keyword));
         }
-        for punctuation in PUNCTS {
+        for &punctuation in PunctuationKind::IN_CODE_ORDER {
             check_kind(TokenKind::Punctuation(punctuation));
         }
         for base in BASES {
@@ -513,6 +320,10 @@ mod tests {
         assert_eq!(next_code, 120);
         for code in next_code..=u8::MAX {
             let unused = CompactTokenKind(code);
+            assert_eq!(unused.try_to_token_kind(), None);
+            assert!(!unused.is_trivia());
+            assert!(!unused.is_keyword());
+            assert!(!unused.is_punctuation());
             assert!(!unused.is_numeric());
             assert!(!unused.is_integer());
             assert!(!unused.is_float());

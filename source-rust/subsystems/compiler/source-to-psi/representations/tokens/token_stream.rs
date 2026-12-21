@@ -174,10 +174,18 @@ impl<'source> TokenStream<'source> {
         );
     }
 
-    /// Appends a pre-encoded compact token kind and its byte start offset.
+    /// Append a non-string compact code. Quoted tokens must commit a payload.
     #[inline(always)]
     pub fn push_raw(&mut self, kind_code: u8, start: usize) {
         self.require_building();
+        assert!(
+            kind_code < CompactTokenKind::COUNT,
+            "invalid compact token code"
+        );
+        assert!(
+            kind_code != CompactTokenKind::STRING_LITERAL,
+            "quoted literals require decoded bytes"
+        );
         self.kinds.push(kind_code);
         self.starts.push(start as u32);
     }
@@ -185,14 +193,10 @@ impl<'source> TokenStream<'source> {
     /// Appends a non-string token kind and its byte start offset.
     #[inline(always)]
     pub fn push_kind(&mut self, kind: TokenKind, start: usize) {
-        assert!(
-            kind != TokenKind::StringLiteral,
-            "quoted literals require decoded bytes"
-        );
         self.push_raw(CompactTokenKind::from_token_kind(kind).0, start);
     }
 
-    /// Extends the raw `kinds` and `starts` buffers directly inside a closure.
+    /// The SIMD lexer appends paired starts and valid non-string codes directly.
     #[inline(always)]
     pub fn extend_raw_with<R>(
         &mut self,
@@ -357,14 +361,16 @@ impl<'source> TokenStream<'source> {
         }
     }
 
-    /// Returns no token until the stream is finished, or for an invalid index.
+    /// Return no token before finish, outside the stream, or for a reserved code.
     #[inline(always)]
     pub fn get(&self, index: usize) -> Option<Token> {
-        if self.has_span(index) {
-            Some(self.token(index))
-        } else {
-            None
+        if !self.has_span(index) {
+            return None;
         }
+        Some(Token {
+            kind: self.compact_kind(index).try_to_token_kind()?,
+            span: self.span(index),
+        })
     }
 
     /// Returns `true` if token `index` is whitespace or a comment.

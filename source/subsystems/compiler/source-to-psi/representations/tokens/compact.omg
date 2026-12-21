@@ -251,19 +251,19 @@ public machine compact_is_numeric(
 // --- Lossless encode / decode covering all 120 dense variants ---
 
 public machine compact_encode_keyword(
-    kw_index: u8
+    keyword_index: u8
 ) -> u8 {
-    match kw_index < KEYWORD_COUNT {
-        true -> KEYWORD_BASE + kw_index,
+    match keyword_index < KEYWORD_COUNT {
+        true -> KEYWORD_BASE + keyword_index,
         _ -> TAG_INVALID
     }
 }
 
 public machine compact_encode_punctuation(
-    punct_index: u8
+    punctuation_index: u8
 ) -> u8 {
-    match punct_index < PUNCT_COUNT {
-        true -> PUNCT_BASE + punct_index,
+    match punctuation_index < PUNCT_COUNT {
+        true -> PUNCT_BASE + punctuation_index,
         _ -> TAG_INVALID
     }
 }

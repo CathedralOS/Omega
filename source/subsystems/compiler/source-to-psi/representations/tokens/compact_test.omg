@@ -41,6 +41,18 @@ machine require_true(
     }
 }
 
+public machine test_keyword_candidates_require_exact_spelling(
+    bufs: @mutable CompactTestBufs
+)
+    satisfies CompactTests::run
+    crashes? Trap {
+    require_true(!|keywords|::keyword_from_lexeme("march").found);
+    require_true(!|keywords|::keyword_from_lexeme("wheel").found);
+    require_true(!|keywords|::keyword_from_lexeme("calling_conventioN").found);
+    require_true(|keywords|::keyword_lexeme(|keywords|::KW_COUNT).length == 0u64);
+    require_true(|punctuation|::punctuation_lexeme(|punctuation|::PUNCT_COUNT).length == 0u64);
+}
+
 public machine test_all_120_compact_codes_round_trip_and_classify(
     bufs: @mutable CompactTestBufs
 )
@@ -50,15 +62,27 @@ public machine test_all_120_compact_codes_round_trip_and_classify(
     check_all(0u8);
 
     require_true(|cm|::COMPACT_KIND_COUNT == 120u8);
-    let invalid_code: u8 = |cm|::COMPACT_KIND_COUNT;
-    require_true(!|cm|::stream_push_raw(@mutable bufs.stream, invalid_code, 0u32));
+    require_true(!|cm|::stream_push_raw(@mutable bufs.stream, |cm|::KIND_STRING_LITERAL, 0u32));
+    reject_reserved(@mutable bufs.stream, |cm|::COMPACT_KIND_COUNT);
     require_true(bufs.stream.token_len == 0u64);
-    require_true(|cm|::compact_decode(invalid_code) in |cm|::TokenKind::Invalid);
-    require_true(|cm|::compact_decode(255u8) in |cm|::TokenKind::Invalid);
-    require_true(!|cm|::compact_is_trivia(invalid_code));
-    require_true(!|cm|::compact_is_keyword(invalid_code));
-    require_true(!|cm|::compact_is_punctuation(invalid_code));
-    require_true(!|cm|::compact_is_numeric(invalid_code));
+
+    machine reject_reserved(
+        stream: @mutable |cm|::CompactTokenStream,
+        code: u8
+    )
+        crashes? Trap
+        terminates by 255u8 - code {
+        require_true(!|cm|::stream_push_raw(stream, code, 0u32));
+        require_true(|cm|::compact_decode(code) in |cm|::TokenKind::Invalid);
+        require_true(!|cm|::compact_is_trivia(code));
+        require_true(!|cm|::compact_is_keyword(code));
+        require_true(!|cm|::compact_is_punctuation(code));
+        require_true(!|cm|::compact_is_numeric(code));
+        transition code < 255u8 {
+            true -> reject_reserved(stream, code + 1u8),
+            false -> {}
+        }
+    }
 
     machine check_all(
         code: u8
