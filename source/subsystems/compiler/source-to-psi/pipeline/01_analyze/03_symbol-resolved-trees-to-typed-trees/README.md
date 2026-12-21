@@ -6,6 +6,14 @@ The [package entrypoints](type_syntax_entrypoints.omg) also use this interface.
 All helpers below belong to the [same package](build.omg). They read frozen
 syntax and record results and refusals in the shared typed side table.
 
+## Follow a computed width
+
+[Type declarations](types/type_declarations.omg) pass the argument of a closed
+`bool<N>` to [closed extents](types/closed_extents.omg). The evaluator checks
+exact unsigned arithmetic and records the type of each operator on that page.
+The declaration interns the resulting positive width. Application publication
+can then check every expression without re-evaluating the width.
+
 ## Follow a field
 
 1. The [batch driver](../../../driver/source_batch/type_source_batch.omg) passes

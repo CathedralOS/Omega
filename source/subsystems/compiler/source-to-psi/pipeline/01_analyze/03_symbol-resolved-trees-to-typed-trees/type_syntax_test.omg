@@ -4094,6 +4094,28 @@ machine build_left_deep_add_chain_step(
     }
 }
 
+public machine test_extent_operands_must_belong_to_the_current_generation()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap {
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    tables.expressions.nodes[0] = addition_chain_leaf();
+    tables.expressions.nodes[1] = addition_chain_leaf();
+    mutable right: |rel|::PageHandle = make_handle(1);
+    right.generation = right.generation +% 1;
+    tables.expressions.nodes[2] = |exprs|::ExpressionNode::Binary {
+        expression: |exprs|::TableBinaryExpression {
+            left: make_handle(0),
+            right: right,
+            operator: |exprs|::BinaryOperator::Multiply,
+            policy: |numeric|::ARITH_EXACT,
+            ..
+        }
+    };
+    tables.expressions.count = 3;
+    require_ok(|type_declarations|::closed_extent(@tables.expressions, make_handle(2)) in |tside|::IndexValue::Unknown);
+}
+
 public machine test_closed_extent_into_exceeds_legacy_64_stack_and_fails_closed()
     satisfies TypeSyntaxTests::run
     crashes? Trap {

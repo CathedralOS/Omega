@@ -7,7 +7,7 @@ use declarations/mathematical_predicates.omg as predicates;
 use {typed_trees_static_operand_binding}/static_operand_binding.omg as binding;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
-use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
+use types/closed_extents.omg;
 use {compiler_foundation}/numerics/arithmetic.omg as numeric;
 use {compiler_foundation}/semantic-records/scalars/scalars.omg;
 use {syntax_trees_text}/declarations.omg as decl;
@@ -662,7 +662,7 @@ machine value_argument(
         _ ->
             match tables.expressions.nodes[id - 1] {
                 |exprs|::ExpressionNode::Integer { value,.. } ->
-                    match unsigned_extent(value) {
+                    match |closed_extents|::unsigned_extent(value) {
                         true -> |tside|::intern_u64_argument(@mutable typed.pool, value.magnitude),
                         false -> |tside|::TYPE_UNIT
                     },
@@ -742,7 +742,7 @@ machine open_const_application(
                 true ->
                     match tables.type_references.nodes[index - 1] {
                         |types|::TypeReferenceNode::ConstExpression { expression } if expression.generation == argument.generation ->
-                            closed_extent(@tables.expressions, expression),
+                            |closed_extents|::width(@tables.expressions, expression, typed),
                         _ -> |tside|::IndexValue::Unknown
                     },
                 false -> |tside|::IndexValue::Unknown
@@ -950,7 +950,7 @@ machine lower_static_type(
                             },
                         |exprs|::StaticMachineArgument::TypeReference { type_reference } -> get_type_ref_type(typed, type_reference),
                         |exprs|::StaticMachineArgument::ConstLiteral { value,.. } ->
-                            match unsigned_extent(value) {
+                            match |closed_extents|::unsigned_extent(value) {
                                 true -> |tside|::intern_u64_argument(@mutable typed.pool, value.magnitude),
                                 false -> |tside|::TYPE_NONE
                             },
@@ -1622,14 +1622,6 @@ machine apply_array_alias(
         |tside|::FixedArrayLength::Literal { value } -> |substitution|::close_array_alias(typed, alias, value),
         _ -> open_const_application(tables, resolved, alias, arguments, typed)
     }
-}
-
-machine unsigned_extent(
-    literal: |numbers|::IntegerLiteral
-) -> bool {
-    let landed: |numbers|::LandedIntegerType = literal.landing.landed_type;
-    !literal.negative && !literal.is_large && (!literal.has_landing || (landed.kind == |numbers|::LANDED_FIXED && landed.carrier.sign == |carrier|::SIGN_UNSIGNED
-        && landed.carrier.width == 64))
 }
 
 // Lowers a `data Alias = Target;` declaration and detects direct/indirect cycles.
@@ -3350,47 +3342,8 @@ public machine closed_extent_into(
     handle: |rel|::PageHandle,
     pending: @mutable [|rel|::PageHandle]
 ) -> |tside|::IndexValue {
-    transition pending.length == 0u64 {
-        true -> |tside|::IndexValue::Unknown,
-        false -> {
-            pending[0] = handle;
-            sum(page, pending, 1u64, 0u64, page.count)
-        }
-    }
-
-    machine sum(
-        page: @|exprs|::ExpressionTable,
-        pending: @mutable [|rel|::PageHandle],
-        count: u64,
-        total: u64,
-        remaining: u64
-    ) -> |tside|::IndexValue
-        terminates by remaining {
-        transition {
-            count == 0u64 -> |tside|::IndexValue::Literal { value: total },
-            remaining == 0u64 || count > pending.length -> |tside|::IndexValue::Unknown,
-            _ -> {
-                let handle: |rel|::PageHandle = pending[count - 1u64];
-                let id: u64 = handle.arena_index as u64;
-                transition id > 0u64 && id <= page.count && id <= page.nodes.length {
-                    false -> |tside|::IndexValue::Unknown,
-                    true -> {
-                        let node: |exprs|::ExpressionNode = page.nodes[id - 1u64];
-                        transition node {
-                            |exprs|::ExpressionNode::Integer { value,.. } if unsigned_extent(value) && value.magnitude <= 18446744073709551615u64 - total ->
-                                sum(page, pending, count - 1u64, total +| value.magnitude, remaining - 1u64),
-                            |exprs|::ExpressionNode::Binary { expression } if expression.operator in |exprs|::BinaryOperator::Add && expression.policy == |numeric|::ARITH_EXACT && count < pending.length && expression.left.generation == handle.generation && expression.right.generation == handle.generation -> {
-                                pending[count - 1u64] = expression.left;
-                                pending[count] = expression.right;
-                                sum(page, pending, count + 1u64, total, remaining - 1u64)
-                            },
-                            _ -> |tside|::IndexValue::Unknown
-                        }
-                    }
-                }
-            }
-        }
-    }
+    mutable no_types: [u32; 0];
+    |closed_extents|::evaluate(page, handle, pending, @mutable no_types[..])
 }
 
 machine bind_atomic_domain(
