@@ -15,6 +15,7 @@ type Branches = FlatMap<(Subject, Check), ()>;
 pub(super) struct UnrestrictedBranches {
     shards: Box<[Mutex<Branches>]>,
     shard_limit: usize,
+    pub(super) parameters: super::BareParameters,
 }
 
 impl UnrestrictedBranches {
@@ -26,7 +27,19 @@ impl UnrestrictedBranches {
         Self {
             shards: (0..SHARDS).map(|_| Mutex::default()).collect(),
             shard_limit: 256.max(machine_count.saturating_mul(12) / SHARDS),
+            parameters: super::BareParameters::default(),
         }
+    }
+
+    // A bare input has no producer whose initial state depends on the
+    // instruction. Its substitution visits the same incoming calls at
+    // every use. Only the completed proof key uses the entry position;
+    // the active walk and all rule routes retain the actual instruction.
+    fn key(&self, mut subject: Subject, check: Check) -> (Subject, Check) {
+        if let Some((entry, _)) = self.parameters.get(&subject) {
+            subject.position = (entry, 0);
+        }
+        (subject, check)
     }
 
     fn shard(&self, key: &(Subject, Check)) -> std::sync::MutexGuard<'_, Branches> {
@@ -104,8 +117,10 @@ impl<'a> CallerWalk<'a> {
             if self.visited.rows.is_empty() {
                 return Ok(Some(subject));
             }
-            let key = (subject, self.check);
+            let position = subject.position;
+            let mut key = self.branches.key(subject, self.check);
             if self.branches.shard(&key).get(&key).is_none() {
+                key.0.position = position;
                 return Ok(Some(key.0));
             }
         }
@@ -148,7 +163,7 @@ impl<'a> CallerWalk<'a> {
             let (_, subject, state) = &mut self.visited.rows[member];
             *state = State::Complete { unrestricted };
             if unrestricted && member != 0 {
-                let key = (subject.clone(), self.check);
+                let key = self.branches.key(subject.clone(), self.check);
                 let mut shard = self.branches.shard(&key);
                 if shard.rows.len() == self.branches.shard_limit {
                     // Forgetting a completed proof only causes a fresh walk.
