@@ -17,33 +17,33 @@ machine Main::main(@mutable self) {
     self.compiler.parser.sources.single(source.len);
     self.compiler.entry_unit = 0;
     self.compiler.reset_construction_directory();
-    self.prefix(65534);
+    self.prefix(262142);
     self.compiler.index_construction_units(source, "last");
     assert self.compiler.construction.active == 1;
     assert self.compiler.construction.compact_parameters == 1;
-    assert self.compiler.construction.total.root_parameters == 65535;
+    assert self.compiler.construction.total.root_parameters == 262143;
     assert self.compiler.construction.max_nested_parameters == 1;
     self.compiler.load_construction_unit(source, 0, 1);
     self.complete();
     assert self.compiler.parser.machine_parameter_count == 2;
-    assert self.compiler.state_first_parameter(0) == 65534;
-    assert self.compiler.state_first_parameter(1) == 65535;
-    assert self.compiler.parameter_syntax_row(65534) == 0;
-    assert self.compiler.parameter_syntax_row(65535) == 1;
-    assert self.compiler.construction.parameter_states[65535] == 1;
-    let first: i32 = self.compiler.parameter_type(source, 65534);
+    assert self.compiler.state_first_parameter(0) == 262142;
+    assert self.compiler.state_first_parameter(1) == 262143;
+    assert self.compiler.parameter_syntax_row(262142) == 0;
+    assert self.compiler.parameter_syntax_row(262143) == 1;
+    assert self.compiler.construction.parameter_states[262143] == 1;
+    let first: i32 = self.compiler.parameter_type(source, 262142);
     assert self.compiler.fixed_array_row(first) == 49152;
-    assert self.compiler.parameter_type(source, 65534) == first;
+    assert self.compiler.parameter_type(source, 262142) == first;
     assert self.compiler.construction.parameter_shape_count == 1;
     assert self.compiler.array_count(source, 49152) == 2;
 
     self.compiler.reset_construction_directory();
-    self.prefix(65535);
+    self.prefix(262143);
     self.compiler.index_construction_units(source, "last");
     assert self.compiler.construction.active == 0;
     self.incomplete();
-    self.deferred(65534);
-    self.deferred(65535);
+    self.deferred(262142);
+    self.deferred(262143);
     self.observation();
     self.switch_files();
     self.console.exit_process(42);
@@ -77,13 +77,13 @@ machine Main::observation(@mutable self) {
     self.compiler.parser.sources.units[0].path.start = 2;
     self.compiler.parser.sources.units[0].path.end = 21;
     self.compiler.reset_construction_directory();
-    self.prefix(65535);
+    self.prefix(262143);
     self.compiler.index_construction_units(source, "trailing_zeros_u64");
     assert self.compiler.construction.active == 1;
     self.compiler.load_construction_unit(source, 0, 1);
     self.complete();
-    assert self.compiler.state_first_parameter(0) == 65535;
-    assert self.compiler.parameter_syntax_row(65535) == 0;
+    assert self.compiler.state_first_parameter(0) == 262143;
+    assert self.compiler.parameter_syntax_row(262143) == 0;
     transition self.compiler.byte_observation(source, self.compiler.parser.machine_items[0]) {
         OmegaByteObservation::TrailingZerosU64 -> {}
         _ -> self.console.exit_process(12)
@@ -151,17 +151,17 @@ machine Main::deferred(@mutable self, prefix_count: i32) {
     assert self.compiler.construction.total.state_count == 2;
     assert self.compiler.construction.units[1].nested_parameter_len == 0;
     self.compiler.load_construction_unit(source, 1, 1);
-    transition prefix_count == 65534 { true -> fits(source) _ -> overflow() }
+    transition prefix_count == 262142 { true -> fits(source) _ -> overflow() }
     machine fits(source: @[u8]) {
         self.complete();
         assert self.compiler.construction.units[1].nested_parameter_len == 1;
-        assert self.compiler.state_first_parameter(3) == 65535;
-        assert self.compiler.construction.parameter_states[65535] == 3;
-        let kind: i32 = self.compiler.parameter_type(source, 65535);
-        self.compiler.parameter_types[65535] = kind;
-        self.compiler.cell_types[65536] = 32;
-        assert self.compiler.view_cell_type(65535) == 8;
-        assert self.compiler.view_cell_type(65536) == 32;
+        assert self.compiler.state_first_parameter(3) == 262143;
+        assert self.compiler.construction.parameter_states[262143] == 3;
+        let kind: i32 = self.compiler.parameter_type(source, 262143);
+        self.compiler.parameter_types[262143] = kind;
+        self.compiler.cell_types[262144] = 32;
+        assert self.compiler.view_cell_type(262143) == 8;
+        assert self.compiler.view_cell_type(262144) == 32;
     }
     machine overflow() {
         transition self.compiler.parser.status {
