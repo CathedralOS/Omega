@@ -195,7 +195,7 @@ machine below(
 ) -> bool8 {
     let id: u64 = machine_id as u64;
     transition {
-        id == 0 || id > program.machines.length || machine_id > program.machine_count || value.local == 0 || program.comparison_count == 0 -> false,
+        id == 0 || id > program.machines.length || machine_id > program.machine_count || value.local == 0 -> false,
         _ -> {
             let row: |ir|::LoweredMachine = program.machines[id - 1];
             let query: Query = Query {
@@ -213,8 +213,26 @@ machine below(
                         Limit::Parameter { local, length } -> bit(program, query, local, length),
                         Limit::Any -> 18446744073709551615u64
                     };
-                    let initial: Bounds = seed(program, query, value, edges, positive, negative, Bounds { .. }, 0);
-                    (close(program, query, initial).below & mask) != 0
+                    // A machine can establish the order entirely in its body,
+                    // even when the program has no entry comparisons.
+                    let direct: Bounds = close(program, query, seed(program, query, value, edges, positive, negative, Bounds { .. }, 0));
+                    transition {
+                        (direct.below & mask) != 0 -> true,
+                        mask == 0 || value.delta != 1i128 -> false,
+                        _ -> {
+                            // The affine operand comes from exact arithmetic.
+                            // i < n proves i + 1 <= n. Only a guard on the
+                            // successor itself can exclude that last position.
+                            let base: |branches|::Operand = |branches|::Operand { local: value.local, .. };
+                            let prior: Bounds = close(program, query, seed(program, query, base, edges, positive, negative, Bounds { .. }, 0));
+                            let advanced: Bounds = Bounds {
+                                at_most: direct.at_most | prior.below,
+                                below: direct.below | (prior.below & direct.different),
+                                different: direct.different
+                            };
+                            (close(program, query, advanced).below & mask) != 0
+                        }
+                    }
                 }
             }
         }
