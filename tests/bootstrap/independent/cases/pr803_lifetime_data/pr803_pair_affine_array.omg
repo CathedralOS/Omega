@@ -1,0 +1,3 @@
+public data Pair<'left,'right> { x: @'left u8; y: @'right u8; }
+data Result<'a,'b> { case Stored(value: [Pair<'b,'a>; 2]); }
+machine main() -> u8 { 42 }

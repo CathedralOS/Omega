@@ -1,0 +1,3 @@
+data Slabs<'p> { buf: @'p mutable [u8]; }
+data Bad<'p> [copy] { s: Slabs<'p>; }
+machine main() -> u8 { 42 }

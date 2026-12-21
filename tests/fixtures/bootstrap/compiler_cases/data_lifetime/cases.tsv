@@ -1,6 +1,6 @@
 local-type-binder-lifetime-arity	refuse	2	1	region
-valid-field-lifetime-application	refuse	2	1	a,
-repeated-field-lifetime-argument	refuse	2	1	a,
+valid-field-lifetime-application	exit	42
+repeated-field-lifetime-argument	exit	42
 undeclared-payload-lifetime	refuse	1	1	unbound
 too-few-field-lifetimes	refuse	1	1	|
 too-many-field-lifetimes	refuse	1	1	|

@@ -426,6 +426,7 @@ machine OmegaScalarCompiler::public_type(@mutable self, source: @[u8], index: i3
     let row: OmegaTypeReferenceSyntax = self.parser.type_references[index];
     transition row.kind {
         OmegaTypeReferenceKind::Named -> named(row)
+        OmegaTypeReferenceKind::NamedWithLifetimes -> named(row)
         OmegaTypeReferenceKind::Applied -> application(row)
         OmegaTypeReferenceKind::AppliedValue -> application(row)
         OmegaTypeReferenceKind::Unit -> OmegaTypeVisibility::Public

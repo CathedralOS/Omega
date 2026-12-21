@@ -1,0 +1,3 @@
+data Priv<'a> [copy] { bytes: @'a [u8]; }
+public data Pub<'a> [copy] { v: Priv<'a>; }
+machine main() -> u8 { 42 }

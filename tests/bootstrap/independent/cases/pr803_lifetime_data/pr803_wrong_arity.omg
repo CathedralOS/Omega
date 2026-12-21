@@ -1,0 +1,3 @@
+data Pair<'a, 'b> [copy] { x: @'a u8; y: @'b u8; }
+data Bad<'a> [copy] { p: Pair<'a>; }
+machine main() -> u8 { 42 }

@@ -1,0 +1,10 @@
+pr803_lifetime_ok	exit	42
+pr803_public_ref_private	refuse	1	78	Priv
+pr803_copy_mut_slice	refuse	2	7	Bad
+pr803_copy_mut_sum	refuse	2	36	A
+pr803_unbound_lifetime	refuse	1	31	missing
+pr803_unlifetimed_ref	refuse	2	7	Bad
+pr803_wrong_arity	refuse	1	83	Pair
+pr803_mixed_generic_lt	refuse	2	17	T
+pr803_copy_holds_affine_slabs	refuse	2	49	Bad
+pr803_pair_affine_array	exit	42
