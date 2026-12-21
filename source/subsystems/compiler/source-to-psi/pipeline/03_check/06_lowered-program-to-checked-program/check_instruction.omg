@@ -2,6 +2,7 @@ use proofs/bounds/parameter_order.omg as order_proof;
 use entry_guards.omg as guards;
 use proofs/bounds/branch_bounds.omg;
 use proofs/bounds/record_index.omg;
+use proofs/bounds/record_limits.omg;
 use proofs/bounds/subtraction.omg;
 use result_fields.omg;
 use call_progress.omg;
@@ -98,6 +99,42 @@ machine atomic_update_preserves_domain(
                         }
                     }
             }
+        }
+    }
+}
+
+// A cursor strictly below a u64 parameter or field can advance once
+// without overflowing. The bound must describe this exact predecessor.
+machine successor_fits(
+    program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
+    verdict: @|cverdict|::CheckedProgramVerdict,
+    machine_idx: u32,
+    inst: |lpir|::LoweredInst,
+    branches: @[|branch_bounds|::Branch],
+    dominators: @|check_workspace|::Dominators
+) -> bool8 {
+    transition inst.op == |lpir|::OP_ADD && inst.type_id == |lowered_types|::TYPE_U64 {
+        false -> false,
+        true -> {
+            let base: u32 = |order_proof|::successor_base(program, inst);
+            base != 0 && (|order_proof|::below(
+                program,
+                machine_idx,
+                |branch_bounds|::affine_operand(program, facts, verdict, base),
+                |order_proof|::Limit::Any,
+                branches,
+                @dominators.positive,
+                @dominators.negative
+            ) || |record_limits|::bounded_cursor(
+                program,
+                machine_idx,
+                |branch_bounds|::stable_local(program, base),
+                |record_limits|::CursorLimit::Step,
+                branches,
+                @dominators.positive,
+                @dominators.negative
+            ))
         }
     }
 }
@@ -588,16 +625,14 @@ machine check_instruction(
                     // establish that this instruction cannot trap.
                     let trapping: bool8 = inst.imm_u64 == 3u64 && workspace.normal_path && |cverdict|::is_ok(verdict);
                     let covered: bool8 = trapping && |crash_contracts|::contract_for(workspace, machine_idx).trap.unconditional;
-                    // The same strict upper bound proves that a successor
-                    // fits exact addition and cannot wrap under wrapping addition.
-                    let step_fits: bool8 = |cverdict|::is_ok(verdict) && op == |lpir|::OP_ADD && inst.type_id == |lowered_types|::TYPE_U64 && |order_proof|::below(
+                    let step_fits: bool8 = |cverdict|::is_ok(verdict) && successor_fits(
                         program,
+                        facts,
+                        verdict,
                         machine_idx,
-                        |branch_bounds|::affine_operand(program, facts, verdict, |order_proof|::successor_base(program, inst)),
-                        |order_proof|::Limit::Any,
+                        inst,
                         @workspace.branches[..],
-                        @workspace.dominators[block_local_slot].positive,
-                        @workspace.dominators[block_local_slot].negative
+                        @workspace.dominators[block_local_slot]
                     );
                     match |cverdict|::is_ok(verdict) && (inst.imm_u64 == 0u64 || (trapping && !covered)) && inst.arg_a > 0u32 && inst.arg_b > 0u32
                             && ((inst.arg_a - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES && ((inst.arg_b - 1u32) as u64) < |cverdict|::MAX_CHECKED_VALUES {
@@ -614,6 +649,7 @@ machine check_instruction(
                                     |subtraction|::order(
                                         program,
                                         facts,
+                                        verdict,
                                         machine_idx,
                                         block_idx,
                                         inst,

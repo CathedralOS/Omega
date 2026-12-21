@@ -4707,11 +4707,21 @@ machine compound(
         |exprs|::BinaryOperator::GreaterOrEqual -> |ir|::OP_GE,
         _ -> 0
     };
+    // Normalize both spellings of cursor <= record.field. A strict
+    // comparison cannot be represented by an Ordered entry guard.
+    let upper_slot: u64 = match comparison == |ir|::OP_GE {
+        true -> test.left,
+        false -> test.right
+    };
     transition {
         !test.valid || comparison == 0 || test.left >= typed.expr_types.length || test.right >= typed.expr_types.length || !(target in Target::Machine) -> false,
-        comparison == |ir|::OP_LE && typed.expr_types[test.left] == typed.expr_types[test.right] && test.right < typed.member_fields.length && typed.member_fields[test.right] != 0 && |tside|::type_kind(@typed.pool, typed.expr_types[test.left]) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, typed.expr_types[test.left]) == 0 && |tside|::type_data_b(@typed.pool, typed.expr_types[test.left]) <= 64 -> {
-            let lower: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, test.left);
-            let upper: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, test.right);
+        (comparison == |ir|::OP_LE || comparison == |ir|::OP_GE) && typed.expr_types[test.left] == typed.expr_types[test.right] && upper_slot < typed.member_fields.length && typed.member_fields[upper_slot] != 0 && |tside|::type_kind(@typed.pool, typed.expr_types[test.left]) == |tside|::TY_KIND_INT && |tside|::type_data_a(@typed.pool, typed.expr_types[test.left]) == 0 && |tside|::type_data_b(@typed.pool, typed.expr_types[test.left]) <= 64 -> {
+            let lower_slot: u64 = match comparison == |ir|::OP_GE {
+                true -> test.right,
+                false -> test.left
+            };
+            let lower: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, lower_slot);
+            let upper: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, upper_slot);
             lower.local != 0 && upper.local != 0 && upper.field != 0 && retain_guard(
                 program,
                 target,
