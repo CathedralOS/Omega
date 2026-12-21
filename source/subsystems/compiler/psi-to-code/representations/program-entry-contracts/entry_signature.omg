@@ -411,8 +411,8 @@ public machine compute_signature_identity(
                 |de|::dde_u64(e, p.visible_parameter_index);
                 dde_span(e, p.type_identity, t);
                 dde_shape(e, p.value_shape);
-                |de|::dde_bool(e, p.is_const);
-                |de|::dde_bool(e, p.is_mutable);
+                |de|::dde_bool(e, p.is_const == true);
+                |de|::dde_bool(e, p.is_mutable == true);
                 match p.has_extent {
                     true -> {
                         dde_shape(e, p.extent.shape);

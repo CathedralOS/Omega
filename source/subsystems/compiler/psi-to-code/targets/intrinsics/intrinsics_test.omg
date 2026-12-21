@@ -200,7 +200,7 @@ public machine test_checked_register_identity_and_encoding(
                 let id8: u8 = register_index as u8;
                 let rd: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ro|::REGOP_SYSTEM_READ, id8);
                 let wr: |ti|::CheckedRegisterIdentity = |ti|::checked_register_identity(|ro|::REGOP_SYSTEM_WRITE, id8);
-                let writable: bool8 = |ro|::sysreg_is_writable(id8);
+                let writable: bool8 = |ro|::sysreg_is_writable(id8) == true;
                 require_true(rd.found && rd.tag == |ti|::TAG_BUILTIN_FUNCTION && wr.found == writable);
                 walk_sysreg_identities(register_index + 1u64)
             },

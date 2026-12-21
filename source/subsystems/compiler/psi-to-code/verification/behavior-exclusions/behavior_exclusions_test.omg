@@ -471,7 +471,7 @@ public machine test_receipt_sealing_integrity_and_saved_publication(
 
     mutable h_valid: |blake3|::Hasher = |blake3|::init();
     mutable h_ref: |blake3|::Hasher = |blake3|::init();
-    require_true(|blake3|::update_field_span_checked(@mutable h_valid, @sample[..], 1u64, 2u64));
+    require_true(|blake3|::update_field_span_checked(@mutable h_valid, @sample[..], 1u64, 2u64) == true);
     |blake3|::update_field(@mutable h_ref, @sample[1..3]);
     require_true(|rcpt|::digest32_eq(|blake3|::finalize(@h_valid), |blake3|::finalize(@h_ref)));
 

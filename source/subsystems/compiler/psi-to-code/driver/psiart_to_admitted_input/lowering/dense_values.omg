@@ -428,7 +428,7 @@ machine operands(
         false -> arguments(map, args, 0),
         true -> {
             let op: |body|::ScalarOperation = ops[i];
-            let local: bool8 = |body|::local_record_operation(op.kind);
+            let local: bool8 = |body|::local_record_operation(op.kind) == true;
             let use_left: bool8 = !local && op.left != 0;
             let use_right: bool8 = (!local || op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
                 || op.kind == |structural|::OP_ELEMENT_VIEW_WRITE) && op.right != 0;

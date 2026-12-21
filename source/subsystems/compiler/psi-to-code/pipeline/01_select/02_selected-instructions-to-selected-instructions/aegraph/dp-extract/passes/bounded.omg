@@ -2476,7 +2476,7 @@ public machine solve_roots_for_bytes(
     model: |cm|::TargetCostModel,
     ws: @mutable BytesSolveWorkspace
 ) -> BytesSolveResult {
-    let exact_enabled: bool8 = |selections|::opt_selections_contains(selected, |catalog|::OPT_SELECTED_BOUNDED_EXACT_EXTRACTION);
+    let exact_enabled: bool8 = |selections|::opt_selections_contains(selected, |catalog|::OPT_SELECTED_BOUNDED_EXACT_EXTRACTION) == true;
     let fail: BytesSolveResult = BytesSolveResult {
         ok: false,
         route_kind: ROUTE_NONE,

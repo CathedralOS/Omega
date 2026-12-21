@@ -1955,10 +1955,11 @@ public machine emit_byte_copy(
                 true -> 64u32,
                 false -> 32u32
             };
-            let has_vec_wide: bool8 = st.allow_vector128_copy && byte_size >= VECTOR128_MIN_BYTES && st.arch == ARCH_X86_64 && match use_zmm {
+            let has_wide_keys: bool8 = match use_zmm {
                 true -> keys.has_packed_512,
                 false -> keys.has_packed_256
             };
+            let has_vec_wide: bool8 = st.allow_vector128_copy && byte_size >= VECTOR128_MIN_BYTES && st.arch == ARCH_X86_64 && has_wide_keys;
             let has_vec_128: bool8 = st.allow_vector128_copy && byte_size >= VECTOR128_MIN_BYTES && (st.arch == ARCH_AARCH64 || st.arch == ARCH_X86_64)
                 && keys.has_packed_128;
             let max_width: u32 = match has_vec_wide {

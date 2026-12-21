@@ -1804,10 +1804,11 @@ machine validate_structural_bindings_loop(
                                                 true -> {
                                                     let owned_contract_ok: bool8 = b.param_access != |oar|::ACCESS_OWNED || (b.arg_path_len > 0u64
                                                         || b.value_input_multiplicity == b.param_multiplicity);
-                                                    let type_ok: bool8 = b.argument_type_found && match b.param_access == |oar|::ACCESS_OWNED {
+                                                    let access_type_matches: bool8 = match b.param_access == |oar|::ACCESS_OWNED {
                                                         true -> b.argument_type == b.param_type || b.descriptor_value_transfer_matches,
                                                         false -> b.borrowed_referent_matches
                                                     };
+                                                    let type_ok: bool8 = b.argument_type_found && access_type_matches;
                                                     let cross_status: u8 = crosses_loan_leaf_loop(
                                                         refs,
                                                         ref_count,

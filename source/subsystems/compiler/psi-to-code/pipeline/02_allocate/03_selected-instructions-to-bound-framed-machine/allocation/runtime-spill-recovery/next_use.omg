@@ -1235,7 +1235,7 @@ machine pick_min_unsettled(
             };
             pick_min_unsettled(entries, count, idx + 1u64, next_state)
         },
-        _ -> |cb|::OptU64 { some: state.found, value: state.best_idx }
+        _ -> |cb|::OptU64 { some: state.found == true, value: state.best_idx }
     }
 }
 

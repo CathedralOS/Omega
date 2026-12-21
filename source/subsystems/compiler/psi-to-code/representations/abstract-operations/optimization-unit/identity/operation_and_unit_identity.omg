@@ -806,8 +806,8 @@ machine encode_referents_loop(
             let r: WireReferentRow = rows[idx];
             |de|::dde_u64(enc, r.id);
             |de|::dde_u32(enc, r.identity);
-            |de|::dde_bool(enc, r.foreign_descriptor);
-            |de|::dde_bool(enc, r.abstract_opaque);
+            |de|::dde_bool(enc, r.foreign_descriptor == true);
+            |de|::dde_bool(enc, r.abstract_opaque == true);
             encode_referents_loop(enc, rows, idx + 1u64)
         }
     }

@@ -410,10 +410,11 @@ public machine select_byte_copy_width(
         true -> COPY_MODE_BULK,
         false -> {
             let use_zmm: bool8 = byte_size == 64u64 && has_avx512f;
-            let has_wide_vec: bool8 = allow_vector128_copy && byte_size >= 16u64 && is_x86_64 && match use_zmm {
+            let has_wide_keys: bool8 = match use_zmm {
                 true -> has_vec512_keys,
                 false -> has_vec256_keys
             };
+            let has_wide_vec: bool8 = allow_vector128_copy && byte_size >= 16u64 && is_x86_64 && has_wide_keys;
             match has_wide_vec {
                 true ->
                     match use_zmm {

@@ -6172,8 +6172,8 @@ public machine rewrite_selected_instructions(
         _ -> {
             mutable constants: ConstantTrackTable;
             init_constant_track(@mutable constants);
-            constants.fold_booleans = |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_CONSTANT_BOOLEAN_FOLD);
-            constants.fold_branches = |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_CONSTANT_BRANCH_FOLD);
+            constants.fold_booleans = |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_CONSTANT_BOOLEAN_FOLD) == true;
+            constants.fold_branches = |selections|::opt_selections_contains(selections, |catalog|::OPT_SELECTED_CONSTANT_BRANCH_FOLD) == true;
             // Alpha shares control flow and liveness but has no hosted
             // addressing modes, flags or conditional selects.
             let status: u32 = match alpha {

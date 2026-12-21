@@ -2218,7 +2218,7 @@ public machine emit_program(
                 _ -> {
                     let lower_all: LowerFunctionResult = lower_all_machines_loop(summary, summary.function_count, 0, 0, 0, workspace);
                     let command: bool8 = match mode {
-                        CoreEntry::Component { surface } -> surface in ComponentExport::Command,
+                        CoreEntry::Component { surface } -> (surface in ComponentExport::Command) == true,
                         _ -> false
                     };
                     let process_entry: bool8 = command || mode in CoreEntry::Process;
@@ -2230,7 +2230,7 @@ public machine emit_program(
                         true -> summary.function_count + 1,
                         false -> summary.function_count
                     };
-                    let component: bool8 = mode in CoreEntry::Component;
+                    let component: bool8 = (mode in CoreEntry::Component) == true;
                     let lowered: LowerFunctionResult = match component && wrapped.status == WASM_COMPILE_OK && helper <= MAX_FUNCTIONS + 1 {
                         true -> lower_realloc(summary.function_count, helper, wrapped, workspace),
                         false -> wrapped
@@ -2357,7 +2357,7 @@ public machine emit_component(
     component_output: @mutable [u8],
     wit_output: @mutable [u8]
 ) -> CompiledWasmComponent {
-    let command: bool8 = surface in ComponentExport::Command;
+    let command: bool8 = (surface in ComponentExport::Command) == true;
     mutable name: [u8; 128];
     let normalized: |leb|::EncodeResult = match command {
         true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, .. },

@@ -891,9 +891,9 @@ machine check_boolean_load(
 )
     requires insts.length >= 3
     crashes? Trap {
-    assert_true(insts[1].kind in |pl|::PrimLocalInstKind::CompareI64Zero);
+    assert_true((insts[1].kind in |pl|::PrimLocalInstKind::CompareI64Zero) == true);
     assert_true(insts[1].constraint_key == 31 && insts[1].op0 == insts[0].op1);
-    assert_true(insts[2].kind in |pl|::PrimLocalInstKind::MaterializeBooleanNotEqual);
+    assert_true((insts[2].kind in |pl|::PrimLocalInstKind::MaterializeBooleanNotEqual) == true);
     assert_true(insts[2].constraint_key == 32 && insts[2].op0 == truth && truth != insts[0].op1);
 }
 
@@ -1001,7 +1001,7 @@ public machine test_primitive_locals_read_routes_observe_location_and_gdt_fx()
         flag
     );
     assert_true(direct.status == |als|::ST_OK && st.inst_len == 3);
-    assert_true(insts[0].kind in |pl|::PrimLocalInstKind::Load8);
+    assert_true((insts[0].kind in |pl|::PrimLocalInstKind::Load8) == true);
     check_boolean_load(@insts[..], direct.vreg);
     flag.has_uniform_block_param_codec = false;
     st = mk_pl_state(true);
@@ -1015,7 +1015,7 @@ public machine test_primitive_locals_read_routes_observe_location_and_gdt_fx()
         flag
     );
     assert_true(encoded.status == |als|::ST_OK && st.inst_len == 3);
-    assert_true(insts[0].kind in |pl|::PrimLocalInstKind::EncodedScalarRead);
+    assert_true((insts[0].kind in |pl|::PrimLocalInstKind::EncodedScalarRead) == true);
     check_boolean_load(@insts[..], encoded.vreg);
 
     // 2. Referent dereference + odd-width (3B) encoded read -> Load64 + EncodedScalarRead.

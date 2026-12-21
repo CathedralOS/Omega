@@ -1403,7 +1403,7 @@ machine pass2_vreg_origins_slice(
                 false -> {
                     let inst_ok: bool8 = !v.has_origin_inst || match inst_ids_contiguous {
                         true -> (v.origin_inst as u64) < seen_insts,
-                        false -> |sc|::stamp_set_contains_from(live_insts_state, live_insts_stamps, live_insts_overflow, v.origin_inst)
+                        false -> |sc|::stamp_set_contains_from(live_insts_state, live_insts_stamps, live_insts_overflow, v.origin_inst) == true
                     };
                     match !inst_ok {
                         true ->

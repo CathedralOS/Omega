@@ -664,8 +664,8 @@ machine select_integer_arithmetic(
     let add_sub: bool8 = op == |integer|::OP_ADD || op == |integer|::OP_SUBTRACT;
     let immediate: bool8 = add_sub && operation.has_immediate;
     let allow_imm: bool8 = match op {
-        |integer|::OP_ADD -> |selections|::opt_selections_contains(state.selections, |catalog|::OPT_SELECTED_INCOMING_U12_EXACT_ADD_IMMEDIATE),
-        |integer|::OP_SUBTRACT -> |selections|::opt_selections_contains(state.selections, |catalog|::OPT_SELECTED_INCOMING_U12_EXACT_SUBTRACT_IMMEDIATE),
+        |integer|::OP_ADD -> |selections|::opt_selections_contains(state.selections, |catalog|::OPT_SELECTED_INCOMING_U12_EXACT_ADD_IMMEDIATE) == true,
+        |integer|::OP_SUBTRACT -> |selections|::opt_selections_contains(state.selections, |catalog|::OPT_SELECTED_INCOMING_U12_EXACT_SUBTRACT_IMMEDIATE) == true,
         _ -> false
     };
     let inline_imm: bool8 = allow_imm && immediate && immediate_fits_add_sub(

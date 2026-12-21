@@ -1515,6 +1515,7 @@ public machine test_packed_primitive_map_and_vector_consumer_admission()
     assert_true(|ppm|::packed_instruction_primitive(|ppm|::NO_PRIMITIVE) == |ppm|::NO_PRIMITIVE);
 
     assert_true(|ppm|::packed_instruction_primitive(|ppm|::OP_BIT_SELECT_F32X8) == |ppm|::OP_BIT_SELECT_F32X8);
+    assert_true(|ppm|::packed_instruction_primitive(|ppm|::MAPPED_OPERATION_COUNT) == |ppm|::NO_PRIMITIVE);
     assert_true(|ppm|::is_f32x8_op_id(|ppm|::OP_LOW_HALF_F32X8));
     assert_true(|ppm|::is_f32x8_op_id(|ppm|::OP_CMP_LE_F32X8));
     assert_true(!|ppm|::is_f32x8_op_id(|ppm|::OP_CONCAT_PAIR_I32X4_TO_I32X8));
@@ -1789,6 +1790,12 @@ public machine test_packed_integer_crypto_rounds_and_route_dispatch()
         }
     };
     match |pi128|::classify_packed_route(3u64) {
+        |pi128|::PackedDispatchRoute::RouteInvalid -> {},
+        _ -> {
+            crash Trap;
+        }
+    };
+    match |pi128|::classify_packed_route(|ppm|::MAPPED_OPERATION_COUNT) {
         |pi128|::PackedDispatchRoute::RouteInvalid -> {},
         _ -> {
             crash Trap;

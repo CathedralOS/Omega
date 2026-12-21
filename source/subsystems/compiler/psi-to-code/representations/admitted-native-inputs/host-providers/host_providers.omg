@@ -240,7 +240,7 @@ public machine target_provider_installation_attach(
     artifact: CanonicalArtifactHeader,
     profile: u32
 ) -> AttachOutcome {
-    let same_artifact: bool8 = |auth|::artifact_identity_eq(@installation.artifact, @artifact.manifest_identity);
+    let same_artifact: bool8 = |auth|::artifact_identity_eq(@installation.artifact, @artifact.manifest_identity) == true;
     transition (!same_artifact) {
         true -> AttachOutcome {
                 status: HOST_PROVIDER_ERR_DIFFERENT_ARTIFACT,

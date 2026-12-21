@@ -26,7 +26,7 @@ machine emit_x86_jmp_target(
         true -> text_len,
         false -> {
             let target_off: u64 = |patches|::find_block_text_offset(workspace, emitted_block_count, target_block);
-            let relax_rel8: bool8 = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8);
+            let relax_rel8: bool8 = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8) == true;
             match relax_rel8 && target_off <= text_len && text_len - target_off <= 126u64 {
                 true -> {
                     // Backward short `JMP rel8` (0xEB rel8, 2 bytes instead of 5; no patch entry needed).
@@ -62,7 +62,7 @@ machine emit_x86_jcc_target(
         true -> text_len,
         false -> {
             let target_off: u64 = |patches|::find_block_text_offset(workspace, emitted_block_count, target_block);
-            let relax_rel8: bool8 = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8);
+            let relax_rel8: bool8 = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8) == true;
             match relax_rel8 && target_off <= text_len && text_len - target_off <= 126u64 {
                 true -> {
                     // Backward short `Jcc rel8` (0x70|cc rel8, 2 bytes instead of 6; no patch entry needed).
@@ -127,7 +127,7 @@ machine encode_terminator(
 ) -> |text|::EncodeCursor
     requires emitted_block_count <= |bound_ir|::MAX_BOUND_BLOCKS {
     let kind: u8 = term.terminator_kind;
-    let elide_fallthrough: bool8 = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS);
+    let elide_fallthrough: bool8 = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS) == true;
     transition {
         kind == |machine_forms|::TERM_JUMP -> {
             // Fallthrough jump elision: when the jump target is the immediately following block,

@@ -434,7 +434,7 @@ public machine x64_append_unwind_info(
                             false -> UnwindEmitResult { ok: false, written: pos },
                             _ -> {
                                 let r2: |cb|::WriteResult = |cb|::write_u32(out, r1.next_pos, parent_info);
-                                UnwindEmitResult { ok: r2.ok, written: r2.next_pos }
+                                UnwindEmitResult { ok: r2.ok == true, written: r2.next_pos }
                             }
                         }
                     }
@@ -950,7 +950,7 @@ public machine arm64_append_xdata(
                                                             false -> UnwindEmitResult { ok: false, written: pos },
                                                             _ -> {
                                                                 let rc: |cb|::WriteResult = write_code_slice(codes, 0u64, padded_len, out, rsc.next_pos);
-                                                                UnwindEmitResult { ok: rc.ok, written: rc.next_pos }
+                                                                UnwindEmitResult { ok: rc.ok == true, written: rc.next_pos }
                                                             }
                                                         }
                                                     }

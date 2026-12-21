@@ -166,7 +166,7 @@ machine publish_trapping(
         @mutable bufs.publish_scratch,
         @mutable bufs.psiart_bytes[..]
     );
-    require_ok(pub_res.ok);
+    require_ok(pub_res.ok == true);
     pub_res.written
 }
 
@@ -210,9 +210,9 @@ public machine test_trapping_shift_reaches_checked_x86_emission_without_wrapping
         @mutable bufs.ids[..],
         @mutable bufs.inspection
     );
-    require_ok(inspected_status in |scalar_inspection|::InspectionStatus::Program);
+    require_ok((inspected_status in |scalar_inspection|::InspectionStatus::Program) == true);
     require_ok(bufs.inspection.summary.count == 1);
-    require_ok(bufs.inspection.summary.machines[0].body.has_trapping_integer);
+    require_ok(bufs.inspection.summary.machines[0].body.has_trapping_integer == true);
     require_ok(!|scalar_body|::supports_scalar_output(@bufs.inspection.summary.machines[0].body));
     let result: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
         bytes,

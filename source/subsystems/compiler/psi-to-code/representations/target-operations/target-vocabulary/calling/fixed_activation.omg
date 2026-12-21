@@ -228,7 +228,7 @@ machine put_u32(
 ) -> EncodeResult
     requires pos <= out.length {
     let r: |cb|::WriteResult = |cb|::write_u32(out, pos, v);
-    EncodeResult { ok: r.ok, len: r.next_pos }
+    EncodeResult { ok: r.ok == true, len: r.next_pos }
 }
 
 machine put_u64(
@@ -238,7 +238,7 @@ machine put_u64(
 ) -> EncodeResult
     requires pos <= out.length {
     let r: |cb|::WriteResult = |cb|::write_u64(out, pos, v);
-    EncodeResult { ok: r.ok, len: r.next_pos }
+    EncodeResult { ok: r.ok == true, len: r.next_pos }
 }
 
 machine put_field(

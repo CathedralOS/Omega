@@ -2187,7 +2187,7 @@ public machine schedule_placement(
                                                 128u64
                                             );
                                             // Pass 2: if a repair introduced a new producer, revisit earlier consumers.
-                                            let revisit: bool8 = |selections|::opt_selections_contains(selected, |catalog|::OPT_SELECTED_PLACEMENT_REVISITING);
+                                            let revisit: bool8 = |selections|::opt_selections_contains(selected, |catalog|::OPT_SELECTED_PLACEMENT_REVISITING) == true;
                                             match changed && revisit {
                                                 true -> {
                                                     repair_pass_loop(

@@ -3594,7 +3594,7 @@ machine carrier_proof_matches_exact(
                             let up_idx: u64 = upstream_proof.subject_index as u64;
                             let down_idx: u64 = downstream_proof.subject_index as u64;
                             match up_idx < upstream_subjects.length && down_idx < downstream_subjects.length {
-                                true -> |ft|::subject_eq(upstream_subjects[up_idx], downstream_subjects[down_idx]),
+                                true -> |ft|::subject_eq(upstream_subjects[up_idx], downstream_subjects[down_idx]) == true,
                                 _ -> false
                             }
                         },

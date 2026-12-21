@@ -302,7 +302,7 @@ machine append_x86_mov_imm64(
     match text_len > |text|::REL32_SPAN {
         true -> text_len,
         false -> {
-            let allow_xor_zero: bool8 = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION);
+            let allow_xor_zero: bool8 = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION) == true;
             let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_materialize_i64(
                 dst,
                 imm,

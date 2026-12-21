@@ -614,9 +614,9 @@ public machine encode_structural_type_header(
     |de|::dde_u64(enc, hdr.id);
     |de|::dde_u64(enc, hdr.identity);
     |de|::dde_u64(enc, hdr.declaration_identity);
-    |de|::dde_bool(enc, hdr.owns_linear_claim);
-    |de|::dde_bool(enc, hdr.no_code_affine_cleanup);
-    |de|::dde_bool(enc, hdr.descriptor_cleanup);
+    |de|::dde_bool(enc, hdr.owns_linear_claim == true);
+    |de|::dde_bool(enc, hdr.no_code_affine_cleanup == true);
+    |de|::dde_bool(enc, hdr.descriptor_cleanup == true);
     encode_multiplicity(enc, hdr.multiplicity);
     encode_nominal_cleanup_opt(enc, hdr.has_nominal_cleanup, hdr.nominal_cleanup_decl, hdr.nominal_cleanup_machine);
 }
@@ -627,7 +627,7 @@ machine encode_nominal_cleanup_opt(
     decl_id: u64,
     machine_id: u64
 ) {
-    |de|::dde_bool(enc, some);
+    |de|::dde_bool(enc, some == true);
     transition some {
         true -> {
             |de|::dde_u64(enc, decl_id);
@@ -645,7 +645,7 @@ public machine encode_element_view_shape(
 ) {
     |de|::dde_byte(enc, SHAPE_ELEMENT_VIEW);
     |de|::dde_u64(enc, element_type);
-    |de|::dde_bool(enc, has_access_ceiling);
+    |de|::dde_bool(enc, has_access_ceiling == true);
     transition has_access_ceiling {
         true -> encode_access(enc, access),
         _ -> {}
@@ -1008,8 +1008,8 @@ public machine encode_access_input(
     |de|::dde_u64(enc, inp.source_state_identity);
     |de|::dde_u64(enc, inp.source_parameter_identity);
     encode_access(enc, inp.access);
-    |de|::dde_bool(enc, inp.binding_is_const);
-    |de|::dde_bool(enc, inp.binding_is_mutable);
+    |de|::dde_bool(enc, inp.binding_is_const == true);
+    |de|::dde_bool(enc, inp.binding_is_mutable == true);
     |de|::dde_u64(enc, inp.view_identity);
     |de|::dde_u64(enc, inp.policy_identity);
     |de|::dde_u64(enc, inp.policy_plan_machine_identity);

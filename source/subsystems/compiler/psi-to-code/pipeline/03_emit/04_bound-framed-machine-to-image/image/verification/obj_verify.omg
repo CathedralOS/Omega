@@ -181,7 +181,7 @@ machine read_u16_le_at(
         false -> ReadU16 { ok: false, value: 0u16 },
         true -> {
             let r: |cb|::OptU16 = |cb|::u16_at(bytes, base + delta);
-            ReadU16 { ok: r.some, value: r.value }
+            ReadU16 { ok: r.some == true, value: r.value }
         }
     }
 }
@@ -195,7 +195,7 @@ machine read_u32_le_at(
         false -> ReadU32 { ok: false, value: 0u32 },
         true -> {
             let r: |cb|::OptU32 = |cb|::u32_at(bytes, base + delta);
-            ReadU32 { ok: r.some, value: r.value }
+            ReadU32 { ok: r.some == true, value: r.value }
         }
     }
 }
@@ -220,7 +220,7 @@ machine read_u64_le_at(
         false -> ReadU64 { ok: false, value: 0u64 },
         true -> {
             let r: |cb|::OptU64 = |cb|::u64_at(bytes, base + delta);
-            ReadU64 { ok: r.some, value: r.value }
+            ReadU64 { ok: r.some == true, value: r.value }
         }
     }
 }

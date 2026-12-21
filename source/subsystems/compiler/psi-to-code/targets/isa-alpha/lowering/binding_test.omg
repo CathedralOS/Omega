@@ -246,7 +246,7 @@ public machine test_wired_all_isa_alpha_entrypoints()
     mutable t: |tape|::Tape;
     t.writing = true;
     mutable out: [u8; 64];
-    require_true(|iae|::alpha_encode(@bad_prog, @mutable out[..]) in |enc|::Outcome::Unsupported);
+    require_true((|iae|::alpha_encode(@bad_prog, @mutable out[..]) in |enc|::Outcome::Unsupported) == true);
     let empty_syms: [|enc|::AlphaPackageSymbol; 0] = [];
     mutable out_syms: [|enc|::AlphaPackageSymbol; 1];
     mutable out_patches: [|enc|::AlphaCallPatch; 1];
@@ -331,7 +331,7 @@ machine test_alpha_link_bounds()
     };
     program.entry_machine_id = 8;
     let absent: |link|::Outcome = |link|::append(@program, 0, 1, prior, @mutable output[..], @mutable symbols[..], @mutable patches[..]);
-    require_true(absent in |link|::Outcome::InvalidSpan);
+    require_true((absent in |link|::Outcome::InvalidSpan) == true);
 }
 
 // Compile the group once. Each case still starts with fresh local storage.

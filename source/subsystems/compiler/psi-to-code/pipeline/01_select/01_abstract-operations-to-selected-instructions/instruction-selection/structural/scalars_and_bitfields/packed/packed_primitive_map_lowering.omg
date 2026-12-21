@@ -76,6 +76,8 @@ public const OP_CMP_EQ_F32X8: u64 = |primitives|::PACKED_CMP_EQ_F32X8 as u64;
 public const OP_CMP_LT_F32X8: u64 = |primitives|::PACKED_CMP_LT_F32X8 as u64;
 public const OP_CMP_LE_F32X8: u64 = |primitives|::PACKED_CMP_LE_F32X8 as u64;
 public const OP_BIT_SELECT_F32X8: u64 = |primitives|::PACKED_BIT_SELECT_F32X8 as u64;
+// Both lowering tables cover the catalog through BitSelectF32x8. Reject unmapped operations before indexing.
+public const MAPPED_OPERATION_COUNT: u64 = OP_BIT_SELECT_F32X8 + 1u64;
 
 public data PackedShuffleFastPattern [copy] {
     case None;
@@ -802,7 +804,7 @@ const REG_EQUIV_TABLE: [[u16; 2]; SEL_KIND_COUNT] = [
     [0u16, 0u16] // PackedCmpLeF64x2Reg -> None
 ];
 
-const CONSUMER_VECTOR_TABLE: [[u16; 4]; NO_PRIMITIVE] = [
+const CONSUMER_VECTOR_TABLE: [[u16; 4]; MAPPED_OPERATION_COUNT] = [
     [1u16, 16u16, 16u16, 0u16], // [0] WrappingAddI16x8 -> PackedAddI16x8
     [3u16, 16u16, 16u16, 0u16], // [1] WrappingSubI16x8 -> PackedSubI16x8
     [7u16, 16u16, 16u16, 0u16], // [2] UnpackLowWords -> PackedShuffleI16x8
@@ -1199,7 +1201,7 @@ public machine is_f32x8_op_id(
 public machine packed_instruction_primitive(
     op_id: u64
 ) -> u64 {
-    transition op_id >= NO_PRIMITIVE || (op_id >= 3u64 && op_id <= 7u64) {
+    transition op_id >= MAPPED_OPERATION_COUNT || (op_id >= 3u64 && op_id <= 7u64) {
         true -> NO_PRIMITIVE,
         false ->
             match op_id == OP_AVG_U8X8 {
@@ -1278,7 +1280,7 @@ public machine packed_consumer_admits_vector(
     reg_keys: @[u32],
     arch: |ssb|::TargetArchKind
 ) -> bool8 {
-    transition !packed_register_path_supported(arch, inst.op_id) || is_f32x8_op_id(inst.op_id) || inst.result_place == target || inst.op_id >= NO_PRIMITIVE {
+    transition !packed_register_path_supported(arch, inst.op_id) || is_f32x8_op_id(inst.op_id) || inst.result_place == target || inst.op_id >= MAPPED_OPERATION_COUNT {
         true -> false,
         false -> {
             let row: [u16; 4] = CONSUMER_VECTOR_TABLE[inst.op_id];

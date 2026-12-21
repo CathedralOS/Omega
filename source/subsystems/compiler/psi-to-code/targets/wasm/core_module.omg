@@ -14,8 +14,8 @@ machine plan_exports(
 ) -> u64 {
     let memory: @[u8] = "memory";
     let realloc: @[u8] = "cabi_realloc";
-    let has_memory: bool8 = state.memory in |emit|::LinearMemory::Private;
-    let component: bool8 = mode in |emit|::CoreEntry::Component;
+    let has_memory: bool8 = (state.memory in |emit|::LinearMemory::Private) == true;
+    let component: bool8 = (mode in |emit|::CoreEntry::Component) == true;
     let slot: u64 = match has_memory {
         true -> 1,
         false -> 0

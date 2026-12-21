@@ -63,7 +63,7 @@ public machine test_vocabulary_and_physical_model_validation(
     require_true(!|rv|::u16_slice_contains_sorted(@raw[0u64..4u64], 3u16));
 
     // Invalid SliceRange must fail closed in encode_string_range and encode_u16_range.
-    require_true(|rmi|::encode_string_range(@mutable bufs.scratch[..], 0u64, |rv|::SliceRange { start: 0u64, end: 2u64 }, "ab").ok);
+    require_true(|rmi|::encode_string_range(@mutable bufs.scratch[..], 0u64, |rv|::SliceRange { start: 0u64, end: 2u64 }, "ab").ok == true);
     require_true(!|rmi|::encode_string_range(@mutable bufs.scratch[..], 0u64, |rv|::SliceRange { start: 2u64, end: 1u64 }, "ab").ok);
     require_true(!|rmi|::encode_string_range(@mutable bufs.scratch[..], 0u64, |rv|::SliceRange { start: 0u64, end: 3u64 }, "ab").ok);
     require_true(|rmi|::encode_u16_range(@mutable bufs.scratch[..], 0u64, |rv|::SliceRange { start: 0u64, end: 2u64 }, @raw[0u64..4u64]).ok);

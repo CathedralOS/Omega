@@ -368,7 +368,7 @@ public const MK_PACKED_FMA_F32X4: u16 = 130u16;
 public const MK_PACKED_FMA_F64X2: u16 = 131u16;
 public const MK_PACKED_BIT_SELECT_F32X4: u16 = 132u16;
 
-const PACKED_128_OP_TABLE: [[u16; 6]; |ppm|::NO_PRIMITIVE] = [
+const PACKED_128_OP_TABLE: [[u16; 6]; |ppm|::MAPPED_OPERATION_COUNT] = [
     [1u16, 1u16, 16u16, 16u16, 0u16, 0u16], // [0] WrappingAddI16x8 -> PackedAddI16x8
     [3u16, 2u16, 16u16, 16u16, 0u16, 0u16], // [1] WrappingSubI16x8 -> PackedSubI16x8
     [7u16, 58u16, 16u16, 16u16, 0u16, 0u16], // [2] UnpackLowWords -> PackedShuffleI16x8
@@ -698,7 +698,7 @@ const PACKED_128_OP_TABLE: [[u16; 6]; |ppm|::NO_PRIMITIVE] = [
 public machine classify_packed_route(
     op_id: u64
 ) -> PackedDispatchRoute {
-    transition op_id >= |ppm|::NO_PRIMITIVE || (op_id >= 3u64 && op_id <= 7u64) {
+    transition op_id >= |ppm|::MAPPED_OPERATION_COUNT || (op_id >= 3u64 && op_id <= 7u64) {
         true -> PackedDispatchRoute::RouteInvalid,
         false -> {
             transition |ppm|::is_f32x8_op_id(op_id) {
@@ -1864,7 +1864,7 @@ public machine emit_packed_integer(
     reg_keys: @[u32],
     row: Packed128RowSpec
 ) -> u8 {
-    transition row.op_id >= |ppm|::NO_PRIMITIVE || !row.result_type_ok {
+    transition row.op_id >= |ppm|::MAPPED_OPERATION_COUNT || !row.result_type_ok {
         true -> |pf8|::PF_ERR_INVALID,
         false -> {
             let entry: [u16; 6] = PACKED_128_OP_TABLE[row.op_id];

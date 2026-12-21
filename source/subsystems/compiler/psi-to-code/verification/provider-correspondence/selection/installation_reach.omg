@@ -338,12 +338,7 @@ public machine resolve_installation_reach(
                         && row.deps_len <= scratch.length {
                     true -> {
                         resolve_row_deps(rows, publishers, requirements, row.deps_start, row.deps_len, row.plan_id, scratch, 0);
-                        let added: bool8 = |reach|::reach_add_row(
-                            workspace,
-                            @fixed_pool[row.fixed_start..row.fixed_start + row.fixed_len],
-                            @scratch[0..row.deps_len]
-                        );
-                        match added {
+                        match |reach|::reach_add_row(workspace, @fixed_pool[row.fixed_start..row.fixed_start + row.fixed_len], @scratch[0..row.deps_len]) {
                             true -> load_rows(workspace, rows, publishers, fixed_pool, requirements, scratch, row_index + 1),
                             _ -> |reach|::ReachResult {
                                     status: |reach|::REACH_ERR_CAPACITY,

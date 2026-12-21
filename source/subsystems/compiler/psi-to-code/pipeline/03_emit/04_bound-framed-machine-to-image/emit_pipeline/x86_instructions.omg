@@ -198,7 +198,7 @@ machine encode_x86_64_instruction(
                     let allow_xor_zero: bool8 = |selections|::opt_selections_contains(
                         workspace.selections,
                         |catalog|::OPT_X86_SELECT_XOR_ZERO_I64_MATERIALIZATION
-                    );
+                    ) == true;
                     let enc: |x86_selected|::AppendResult = |x86_scalar|::encode_materialize_i64(
                         dst,
                         inst.immediate_value,

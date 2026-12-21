@@ -114,7 +114,7 @@ machine append_boundary(
 machine is_external_completion(
     exit: |scalar_body|::ScalarExit
 ) -> bool8 {
-    exit in |scalar_body|::ScalarExit::ExternalCompletion
+    (exit in |scalar_body|::ScalarExit::ExternalCompletion) == true
 }
 
 machine uses_exit(

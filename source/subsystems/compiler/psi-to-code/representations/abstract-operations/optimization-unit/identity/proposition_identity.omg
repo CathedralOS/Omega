@@ -388,7 +388,7 @@ machine encode_float_sem_op(
         },
         _ -> {
             |de|::dde_byte(enc, c.op_kind);
-            |de|::dde_bool(enc, c.carrier_signed);
+            |de|::dde_bool(enc, c.carrier_signed == true);
             |de|::dde_u64(enc, c.carrier_width);
         }
     }
@@ -674,7 +674,7 @@ machine step_scalar_term(
                 },
                 n.kind == STERM_BOOL -> {
                     |de|::dde_byte(enc, STERM_BOOL);
-                    |de|::dde_bool(enc, n.bool_val);
+                    |de|::dde_bool(enc, n.bool_val == true);
                     StepOutcome { ok: true, sp: sp }
                 },
                 n.kind == STERM_INT -> {
@@ -697,7 +697,7 @@ machine step_scalar_term(
                             transition !encode_integer_type(enc, n.int_type_a) {
                                 true -> StepOutcome { ok: false, sp: sp },
                                 _ -> {
-                                    |de|::dde_bool(enc, n.bool_val);
+                                    |de|::dde_bool(enc, n.bool_val == true);
                                     |de|::dde_u64(enc, l);
                                     encode_u64_words_loop(enc, wide_words, s, s + l);
                                     StepOutcome { ok: true, sp: sp }
@@ -859,7 +859,7 @@ machine step_math_term(
             transition {
                 n.kind == MTERM_LITERAL -> {
                     |de|::dde_byte(enc, MTERM_LITERAL);
-                    |de|::dde_bool(enc, n.is_negative);
+                    |de|::dde_bool(enc, n.is_negative == true);
                     |de|::dde_u64(enc, n.lit_lo);
                     |de|::dde_u64(enc, n.lit_hi);
                     StepOutcome { ok: true, sp: sp }

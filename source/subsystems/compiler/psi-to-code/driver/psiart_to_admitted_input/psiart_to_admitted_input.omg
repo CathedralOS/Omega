@@ -70,7 +70,7 @@ machine map_scalar_type(
     match {
         scalar_type.tag == |scalar_body|::unit_result_type().tag -> |abstract_ir|::SCALAR_TYPE_UNIT,
         scalar_type.tag == |scalar_body|::boolean_type().tag -> |abstract_ir|::SCALAR_TYPE_BOOL,
-        _ -> |abstract_ir|::integer_type(scalar_type.width, scalar_type.signed)
+        _ -> |abstract_ir|::integer_type(scalar_type.width, scalar_type.signed == true)
     }
 }
 
@@ -454,7 +454,7 @@ machine lower_one_scalar_op(
         // Shifts and trapping integers both read an independently typed
         // operand. Only Convert uses its left input as that operand.
         |scalar_body|::is_trapping_integer(@op) || op_kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_LEFT || op_kind == |scalar_body|::WRAPPING_INTEGER_SHIFT_RIGHT || op_kind == |structural|::OP_EXACT_INTEGER_SHIFT_LEFT || op_kind == |structural|::OP_EXACT_INTEGER_SHIFT_RIGHT -> {
-            let convert: bool8 = |scalar_body|::is_trapping_conversion(@op);
+            let convert: bool8 = |scalar_body|::is_trapping_conversion(@op) == true;
             let left_raw: |scalar_body|::ScalarType = |value_types|::get(types, op.left);
             let operand: |scalar_body|::ScalarType = match convert {
                 true -> left_raw,

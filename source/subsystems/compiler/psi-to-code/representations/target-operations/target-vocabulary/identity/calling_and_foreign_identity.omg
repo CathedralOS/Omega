@@ -954,7 +954,7 @@ public machine encode_scalar_source(
             |de|::dde_byte(enc, SCALAR_SRC_BOOL_IMM);
             |de|::dde_u64(enc, src.defining_op_or_block);
             |de|::dde_u64(enc, src.source_value);
-            |de|::dde_bool(enc, src.bool_value);
+            |de|::dde_bool(enc, src.bool_value == true);
         },
         _ -> {
             |de|::dde_byte(enc, SCALAR_SRC_HOME);

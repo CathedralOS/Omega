@@ -399,14 +399,20 @@ public machine encode_component_description_slices(
                 match write_tail_pos.ok && write_tail_pos.next_pos <= output_bytes.length {
                     true -> {
                         let write_digest_pos: |codec_bytes|::WriteResult = write_raw32(output_bytes, write_tail_pos.next_pos, @header.realization_identity[..]);
-                        EncodeResult { ok: write_digest_pos.ok, written: write_digest_pos.next_pos }
+                        EncodeResult {
+                            ok: write_digest_pos.ok == true,
+                            written: write_digest_pos.next_pos
+                        }
                     },
                     _ -> EncodeResult { ok: false, written: 0u64 }
                 }
             },
             _ -> {
                 let write_tail_pos: |codec_bytes|::WriteResult = |codec_bytes|::write_byte(output_bytes, write_pos, 0u8);
-                EncodeResult { ok: write_tail_pos.ok, written: write_tail_pos.next_pos }
+                EncodeResult {
+                    ok: write_tail_pos.ok == true,
+                    written: write_tail_pos.next_pos
+                }
             }
         }
     }

@@ -374,7 +374,7 @@ machine store_field(
             let count: u64 = locals.homes[home].tracked_count;
             // A narrow integer store proves only its low bytes. Keep the
             // Boolean extension fact separate from integer normalization.
-            let boolean: bool8 = |body|::is_boolean(|body|::local_field_type(@locals.layout, field.place, field.position));
+            let boolean: bool8 = |body|::is_boolean(|body|::local_field_type(@locals.layout, field.place, field.position)) == true;
             transition source_id == 0u64 || source_id >= locals.known_zero_ext.length || count > 64u64 {
                 true -> false,
                 false -> {
@@ -497,7 +497,7 @@ machine store_indexed_record(
     let source: u64 = op.right;
     let target: u64 = op.left;
     let index: |body|::RuntimeIndex = op.runtime_index;
-    let is_view: bool8 = |sets|::contains (locals.layout.byte_views, target);
+    let is_view: bool8 = |sets|::contains (locals.layout.byte_views, target) == true;
     let field_count: u64 = match is_view {
         true -> op.constant_high,
         false -> op.constant
@@ -1623,7 +1623,7 @@ machine field_type(
 ) -> u8 {
     match |body|::is_boolean(scalar) {
         true -> |ir|::SCALAR_TYPE_BOOL,
-        false -> |ir|::integer_type(scalar.width, scalar.signed)
+        false -> |ir|::integer_type(scalar.width, scalar.signed == true)
     }
 }
 
@@ -1895,7 +1895,7 @@ machine array_address(
                     locals.next_register = zero + 1;
                     let ty: u8 = match |body|::is_boolean(scalar) {
                         true -> |ir|::SCALAR_TYPE_BOOL,
-                        false -> |ir|::integer_type(scalar.width, scalar.signed)
+                        false -> |ir|::integer_type(scalar.width, scalar.signed == true)
                     };
                     let step: FieldStep = emit_read(zero, ty, $cursor, false, 0, scalar, operations);
                     $cursor = step.next_dest;
@@ -2872,7 +2872,7 @@ public machine lower(
         },
         |body|::record_copy(op.kind) -> {
             mutable cursor: u64 = dest;
-            let view: bool8 = |sets|::contains (locals.layout.byte_views, op.left);
+            let view: bool8 = |sets|::contains (locals.layout.byte_views, op.left) == true;
             let view_replace: bool8 = view && op.kind != |structural|::OP_STRUCTURAL_LEAF_COPY && op.runtime_index.value != 0 && op.runtime_index.extent == 0;
             let whole: bool8 = !view || view_replace || (op.constant == 2 && op.constant_high == 0 && |sets|::contains (locals.layout.byte_views, op.right));
             let ok: bool8 = unit && whole && copy_leaves(locals, @op, arguments, @mutable out_input.operations[..], @mutable cursor);
@@ -2889,7 +2889,7 @@ public machine lower(
             let base: u64 = op.argument_start;
             let count: u64 = op.argument_count;
             let width: u64 = count +| (op.record_arguments.fields as u64);
-            let tagged: bool8 = |body|::case_constructor(op.kind);
+            let tagged: bool8 = |body|::case_constructor(op.kind) == true;
             transition {
                 !unit || op.right == 0 || base > arguments.length || count > arguments.length - base -> rejected,
                 op.constant_high > op.constant || width > op.constant - op.constant_high -> rejected,

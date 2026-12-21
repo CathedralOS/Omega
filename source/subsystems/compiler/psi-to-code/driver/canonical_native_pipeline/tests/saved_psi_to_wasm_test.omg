@@ -876,7 +876,7 @@ public machine test_saved_psi_constant_arith_bitwise_compare_to_core_wasm(
     require_true(compiled.function_count == 1u64);
     require_true(compiled.section_count == 4u64); // Type, Function, Export, Code
     require_true(compiled.entry_has_result && compiled.entry_result_val_type == 0x7Eu8);
-    require_true(|closed_module|::digest32_eq(@compiled.program_fingerprint, @published.fingerprint));
+    require_true(|closed_module|::digest32_eq(@compiled.program_fingerprint, @published.fingerprint) == true);
     require_true(compiled.wasm_byte_length > 8u64 && compiled.wasm_byte_length <= 8192u64);
 
     // Verify exact core Wasm v1 preamble (`\0asm\x01\x00\x00\x00`).
@@ -1326,7 +1326,7 @@ public machine test_saved_psi_to_wasm_component_and_wit_interface(
     require_true(comp_result.kebab_export_length == 17u64);
     require_true(comp_result.component_byte_length > 8u64 && comp_result.component_byte_length <= 16384u64);
     require_true(comp_result.wit_byte_length > 0u64 && comp_result.wit_byte_length <= 1024u64);
-    require_true(|closed_module|::digest32_eq(@comp_result.program_fingerprint, @published_param.fingerprint));
+    require_true(|closed_module|::digest32_eq(@comp_result.program_fingerprint, @published_param.fingerprint) == true);
 
     // Verify Component Model magic/version (`\0asm\x0d\x00\x01\x00`).
     let expected_comp_hdr: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x0Du8, 0x00u8, 0x01u8, 0x00u8];

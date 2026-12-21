@@ -542,7 +542,7 @@ public machine build_base_relocations(
         transition odd {
             true -> {
                 let r: |cb|::WriteResult = |cb|::write_u16(out, pos, REL_BASED_ABSOLUTE << 12u16);
-                RelocEmitResult { ok: r.ok, written: r.next_pos }
+                RelocEmitResult { ok: r.ok == true, written: r.next_pos }
             },
             _ -> RelocEmitResult { ok: true, written: pos }
         }

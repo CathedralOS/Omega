@@ -1246,7 +1246,7 @@ public machine review_closure_leaves(
         terminates by leaves.length - i {
         transition i < leaves.length {
             true -> {
-                transition leaves[i].permitted.some != has_policy {
+                transition leaves[i].permitted.some != (has_policy == true) {
                     true -> true,
                     _ -> has_axis_mismatch(leaves, has_policy, i + 1u64)
                 }

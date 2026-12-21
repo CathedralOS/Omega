@@ -181,19 +181,23 @@ public machine validate_hosted_receiver_image(
                         false -> STATUS_UNIQUE_REGION_FAILED,
                         _ -> {
                             let format_matches_target: bool8 = target_matches_object_format(check.target_kind, check.object_format);
-                            let entry_selected: bool8 = format_matches_target && match check.object_format == OBJECT_FORMAT_MACHO {
-                                true -> check.macho_main_points_to_offset,
-                                _ -> {
-                                    match check.object_format == OBJECT_FORMAT_COFF {
-                                        true -> check.pe_entry_points_to_offset,
+                            let entry_selected: bool8 = match format_matches_target {
+                                false -> false,
+                                true ->
+                                    match check.object_format == OBJECT_FORMAT_MACHO {
+                                        true -> check.macho_main_points_to_offset,
                                         _ -> {
-                                            match check.object_format == OBJECT_FORMAT_ELF {
-                                                true -> elf_entry_points_to(check.text_address, check.shim_offset, image_bytes),
-                                                _ -> false
+                                            match check.object_format == OBJECT_FORMAT_COFF {
+                                                true -> check.pe_entry_points_to_offset,
+                                                _ -> {
+                                                    match check.object_format == OBJECT_FORMAT_ELF {
+                                                        true -> elf_entry_points_to(check.text_address, check.shim_offset, image_bytes),
+                                                        _ -> false
+                                                    }
+                                                }
                                             }
                                         }
                                     }
-                                }
                             };
                             match entry_selected {
                                 false -> STATUS_ENTRY_SELECTION_FAILED,

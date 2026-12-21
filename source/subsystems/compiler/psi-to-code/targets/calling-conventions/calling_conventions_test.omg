@@ -252,7 +252,7 @@ public machine test_vocabulary_shapes_clobbers_and_state_plan(
         0u8
     ];
     let wr: |voc|::OptU32 = |voc|::OptU32 {
-        some: |voc|::encode_state_plan_identity(@mutable enc_buf[..], 0u64, sp).ok,
+        some: |voc|::encode_state_plan_identity(@mutable enc_buf[..], 0u64, sp).ok == true,
         value: 0u32
     };
     assert_true(wr.some);
@@ -2062,7 +2062,7 @@ public machine test_calling_conventions_fail_closed(
     mutable enc_buf: [u8; 32];
     let empty_regs: [|na|::MachineRegister; 0] = [];
     let good_sp: |voc|::StatePlan = |pl|::ordinary_boundary_state_plan(|voc|::POLICY_SYSTEM_V_AMD64, @empty_regs[..]);
-    assert_true(|voc|::encode_state_plan_identity(@mutable enc_buf[..], 0u64, good_sp).ok);
+    assert_true(|voc|::encode_state_plan_identity(@mutable enc_buf[..], 0u64, good_sp).ok == true);
     mutable bad_regime_sp: |voc|::StatePlan = good_sp;
     bad_regime_sp.initial_regime.kind = 99u8;
     assert_true(!|voc|::encode_state_plan_identity(@mutable enc_buf[..], 0u64, bad_regime_sp).ok);

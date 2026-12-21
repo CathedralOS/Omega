@@ -31,7 +31,7 @@ machine describe(
     core: @|emit|::CompiledWasmModule,
     signature: @mutable Signature
 ) -> bool8 {
-    signature.command = surface in |emit|::ComponentExport::Command;
+    signature.command = (surface in |emit|::ComponentExport::Command) == true;
     signature.count = 0;
     signature.result = Scalar { .. };
     let count: u64 = core.entry_param_count;

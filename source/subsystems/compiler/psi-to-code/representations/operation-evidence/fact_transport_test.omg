@@ -379,8 +379,8 @@ public machine test_many_to_one_carrier_merge_and_drop(
     );
     require_true(merged.ok);
     require_true(merged.entry_count == 1u64 && merged.subject_count == 2u64 && merged.proof_count == 2u64);
-    require_true(|ft|::subject_eq(bufs.up_carrier_subjects[0u64], first_subject));
-    require_true(|ft|::subject_eq(bufs.up_carrier_subjects[1u64], second_subject));
+    require_true(|ft|::subject_eq(bufs.up_carrier_subjects[0u64], first_subject) == true);
+    require_true(|ft|::subject_eq(bufs.up_carrier_subjects[1u64], second_subject) == true);
     require_true(bufs.up_carrier_proofs[0u64].obligation_id == 1u64 && bufs.up_carrier_proofs[0u64].subject_index == 0u32);
     require_true(bufs.up_carrier_proofs[1u64].obligation_id == 2u64 && bufs.up_carrier_proofs[1u64].subject_index == 1u32);
 

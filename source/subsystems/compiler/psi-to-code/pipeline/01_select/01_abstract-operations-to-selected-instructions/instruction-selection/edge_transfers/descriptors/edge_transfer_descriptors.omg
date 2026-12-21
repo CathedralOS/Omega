@@ -736,12 +736,11 @@ public machine choose_descriptor_copy_strategy(
                 TargetArchitectureKind::Aarch64 -> true,
                 TargetArchitectureKind::Other -> false
             };
-            let has_wide_x86_keys: bool8 = allow_vector128_copy && byte_size >= 32u32 && is_x86_64 && (
-                match use_zmm {
-                    true -> has_packed_512_keys,
-                    false -> has_packed_256_keys
-                }
-            );
+            let has_packed_keys: bool8 = match use_zmm {
+                true -> has_packed_512_keys,
+                false -> has_packed_256_keys
+            };
+            let has_wide_x86_keys: bool8 = allow_vector128_copy && byte_size >= 32u32 && is_x86_64 && has_packed_keys;
             let has_vec128: bool8 = allow_vector128_copy && byte_size >= 32u32 && supports_vec128_arch && has_packed_128_keys;
             let maximum_chunk_width: u32 = match has_wide_x86_keys {
                 true ->
