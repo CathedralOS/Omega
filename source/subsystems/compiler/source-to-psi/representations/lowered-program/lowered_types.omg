@@ -1,7 +1,6 @@
 // Stage 05 freezes the type IDs used by instructions, their concrete storage
 // and the contracts visible to the checker. No syntax pages survive here.
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
-use {psi_default_integer_layouts}/default_integer_layouts.omg as integers;
 
 public const MAX_TYPES: u64 = 65535u64;
 public const MAX_TYPE_ARGS: u64 = 131072u64;
@@ -81,6 +80,8 @@ public data FixedArrayLength [copy] {
 }
 
 public data TypePool {
+    standalone: [PrimitiveGeometry; MAX_TYPES];
+    fields: [PrimitiveGeometry; MAX_TYPES];
     lengths: [FixedArrayLength; MAX_TYPES];
     length_count: u32;
     kind: [u8; MAX_TYPES];
@@ -345,37 +346,11 @@ public machine primitive_geometry(
     subject: u32,
     field: bool
 ) -> PrimitiveGeometry {
-    let wrapper: u8 = type_kind(pool, subject);
-    let wrapped: bool = wrapper == TY_KIND_POLICY_INTEGER || wrapper == TY_KIND_CONST_INTEGER;
-    let carrier: u32 = match wrapped {
-        true -> type_data_a(pool, subject),
-        false -> subject
-    };
-    let kind: u8 = type_kind(pool, carrier);
-    let bits: u64 = match kind == TY_KIND_BOOL {
-        true -> boolean_width(pool, carrier),
-        false -> type_data_b(pool, carrier) as u64
-    };
+    let key: u64 = subject as u64;
     transition {
-        (kind == TY_KIND_INT || (kind == TY_KIND_BOOL && !wrapped)) && bits > 0 && bits <= (|integers|::MAX_INTEGER_BITS as u64) -> {
-            let layout: |integers|::OptionalGeometry = match field {
-                true -> |integers|::field_integer_geometry(bits as u16),
-                false -> |integers|::standalone_integer_geometry(bits as u16)
-            };
-            match layout.present {
-                true -> PrimitiveGeometry::Known {
-                        size: layout.geometry.byte_size,
-                        align: layout.geometry.byte_alignment
-                    },
-                false -> PrimitiveGeometry::Unknown
-            }
-        },
-        wrapped -> PrimitiveGeometry::Unknown,
-        kind == TY_KIND_UNIT -> PrimitiveGeometry::Known { size: 0, align: 1 },
-        kind == TY_KIND_BOOL && bits == 0 && type_data_a(pool, carrier) == 0 -> PrimitiveGeometry::Known { size: 1, align: 1 },
-        kind == TY_KIND_FLOAT && type_data_a(pool, carrier) == 32 -> PrimitiveGeometry::Known { size: 4, align: 4 },
-        kind == TY_KIND_FLOAT && type_data_a(pool, carrier) == 64 -> PrimitiveGeometry::Known { size: 8, align: 8 },
-        _ -> PrimitiveGeometry::Unknown
+        key == 0 || key >(pool.count as u64) || key > pool.fields.length -> PrimitiveGeometry::Unknown,
+        field -> pool.fields[key - 1],
+        _ -> pool.standalone[key - 1]
     }
 }
 

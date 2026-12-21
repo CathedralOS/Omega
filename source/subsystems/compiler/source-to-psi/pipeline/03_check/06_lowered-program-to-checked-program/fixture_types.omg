@@ -46,6 +46,12 @@ public machine intern_type(
                 true -> found,
                 false -> {
                     pool.kind[index] = kind;
+                    let layout: |facts|::PrimitiveGeometry = match kind == |facts|::TY_KIND_INT && (second == 8 || second == 16 || second == 32 || second == 64) {
+                        true -> |facts|::PrimitiveGeometry::Known { size: (second as u64) >> 3, align: (second as u64) >> 3 },
+                        false -> |facts|::PrimitiveGeometry::Unknown
+                    };
+                    pool.standalone[index] = layout;
+                    pool.fields[index] = layout;
                     pool.data_a[index] = first;
                     pool.data_b[index] = second;
                     pool.data_c[index] = third;

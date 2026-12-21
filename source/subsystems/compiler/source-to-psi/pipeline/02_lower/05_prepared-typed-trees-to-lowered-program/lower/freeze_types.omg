@@ -88,6 +88,9 @@ machine types_into(
             output.pool.data_a[index] = input.pool.data_a[index];
             output.pool.data_b[index] = input.pool.data_b[index];
             output.pool.data_c[index] = input.pool.data_c[index];
+            let subject: u32 = (index + 1) as u32;
+            output.pool.standalone[index] = geometry(|tside|::primitive_geometry(@input.pool, subject, false));
+            output.pool.fields[index] = geometry(|tside|::primitive_geometry(@input.pool, subject, true));
             types_into(input, output, index + 1, count)
         }
     }
@@ -237,5 +240,14 @@ machine clear_tail(
             output.domain_predicates[index] = |frozen|::DomainPredicate { .. };
             clear_tail(output, index + 1, count)
         }
+    }
+}
+
+machine geometry(
+    layout: |tside|::PrimitiveGeometry
+) -> |frozen|::PrimitiveGeometry {
+    match layout {
+        |tside|::PrimitiveGeometry::Unknown -> |frozen|::PrimitiveGeometry::Unknown,
+        |tside|::PrimitiveGeometry::Known { size, align } -> |frozen|::PrimitiveGeometry::Known { size: size, align: align }
     }
 }
