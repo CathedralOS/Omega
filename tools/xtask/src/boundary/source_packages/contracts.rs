@@ -85,9 +85,25 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
     }
 
     match (consumer, input) {
+        ("source-to-psi/driver/core_store", WIRE) => {
+            [
+                "interface_summary.omg",
+                "loading_and_sections.omg",
+                "codecs/values/semantic_prefix.omg",
+            ]
+            .iter()
+            .any(|module| {
+                reads_from("/interface_summary_store.omg", module)
+                    || reads_from("/interface_wire_test.omg", module)
+            }) || reads_from(
+                "/interface_summary_store.omg",
+                "codecs/sections/interface/rows.omg",
+            )
+        }
         ("source-to-psi/driver/core_store", "build/inputs/source/core-artifact-store") => {
             reads_from("/interface_summary_store.omg", "core_artifact_store.omg")
                 || reads_from("/source_key.omg", "core_artifact_store.omg")
+                || reads_from("/interface_wire_test.omg", "core_artifact_store.omg")
         }
         ("source-to-psi/representations/evaluation-receipts", "build/build-time") => {
             reads(&["receipts.omg"])
@@ -384,11 +400,38 @@ mod tests {
     }
 
     #[test]
+    fn interface_store_reads_only_summary_tables_and_load_inputs() {
+        let owner = format!("{COMPILER}source-to-psi/driver/core_store");
+        let provider = format!("{COMPILER}psi/artifact/wire");
+        assert!(permits(&owner, &provider, "build.omg", None));
+        let file = format!("{owner}/interface_summary_store.omg");
+        for module in [
+            "interface_summary.omg",
+            "loading_and_sections.omg",
+            "codecs/values/semantic_prefix.omg",
+            "codecs/sections/interface/rows.omg",
+        ] {
+            assert!(permits(&owner, &provider, &file, Some(module)));
+            assert!(!permits(
+                &owner,
+                &provider,
+                &format!("{owner}/source_key.omg"),
+                Some(module)
+            ));
+        }
+        assert!(!permits(&owner, &provider, &file, Some("wire.omg")));
+    }
+
+    #[test]
     fn interface_store_uses_artifact_framing_without_declaration_queries() {
         let owner = format!("{COMPILER}source-to-psi/driver/core_store");
         let provider = format!("{COMPILER}build/inputs/source/core-artifact-store");
         assert!(permits(&owner, &provider, "build.omg", None));
-        for module in ["source_key.omg", "interface_summary_store.omg"] {
+        for module in [
+            "source_key.omg",
+            "interface_summary_store.omg",
+            "interface_wire_test.omg",
+        ] {
             let file = format!("{owner}/{module}");
             assert!(permits(
                 &owner,
