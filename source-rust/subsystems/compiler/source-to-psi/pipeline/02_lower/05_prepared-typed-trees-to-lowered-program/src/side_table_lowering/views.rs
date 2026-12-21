@@ -170,18 +170,23 @@ pub(super) fn placed(
     else {
         return Ok(None);
     };
+    // Only LayoutStorage uses a schema and a placement plan. Other
+    // resolved carriers keep their ordinary domain operation rules.
+    if !library_member(
+        context,
+        std::slice::from_ref(base_name),
+        LAYOUT,
+        "LayoutStorage",
+    ) {
+        return Ok(None);
+    }
     let [schema_ref, layout_ref] = types.type_reference_handles(*arguments) else {
         return Err(fail());
     };
     let TypeReferenceNode::Named(layout) = types.type_reference(*layout_ref) else {
         return Err(fail());
     };
-    if !library_member(
-        context,
-        std::slice::from_ref(base_name),
-        LAYOUT,
-        "LayoutStorage",
-    ) || context
+    if context
         .resolved
         .type_symbol(context.dense_index, *schema_ref)
         .is_none_or(|schema| {
