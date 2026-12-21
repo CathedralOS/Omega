@@ -184,7 +184,7 @@ machine body(
     alignment: u32
 ) -> |demand|::StackDemandResult {
     |demand|::StackDemandResult {
-        entry: worker,
+        root: |demand|::StackEntry::Primary { primary: worker },
         target_id: |tp|::PROFILE_LINUX_X64 as u32,
         known_stack_bytes: ceiling,
         stack_alignment: alignment,
@@ -793,6 +793,12 @@ public machine test_native_call_and_stack_contracts()
     );
     bad = job;
     bad.full_body.target_id = |tp|::PROFILE_LINUX_X64 as u32;
+    assert_eq_u64(
+        |fa|::measure_activation_storage(bad, @parameters[..], @flags[..], @rows[..], @mutable index[..], @mutable sites[..]).status,
+        |fa|::FIX_STATUS_INVALID_DEMAND
+    );
+    bad = job;
+    bad.full_body.root = |demand|::StackEntry::Cohort { primary: 7, member: 1 };
     assert_eq_u64(
         |fa|::measure_activation_storage(bad, @parameters[..], @flags[..], @rows[..], @mutable index[..], @mutable sites[..]).status,
         |fa|::FIX_STATUS_INVALID_DEMAND
