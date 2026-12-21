@@ -127,9 +127,11 @@ machine scope_matches_retained(
     let assumptions_ok: bool8 = received.installation_assumptions_count == 0u32 || (received.installation_assumptions_count == retained.installation_assumptions_count
         && received.installation_assumptions_hash == retained.installation_assumptions_hash);
     let ack_ok: bool8 = received.has_ack_application == retained.has_ack_application && (!received.has_ack_application || received.ack_application == retained.ack_application);
+    let fatal_ok: bool8 = received.fatal_entry_count <= retained.fatal_entry_count && (received.fatal_entry_count == 0u32 || received.has_delivery_assumption);
     received.service_hash == retained.service_hash && received.boundary_hash == retained.boundary_hash && received.arguments_hash == retained.arguments_hash
         && received.table_type == retained.table_type && received.context_type == retained.context_type && received.validator_hash == retained.validator_hash
-        && received.work_hash == retained.work_hash && received.completion_hash == retained.completion_hash && ack_ok && anchor_ok && assumptions_ok
+        && received.work_hash == retained.work_hash && received.completion_hash == retained.completion_hash && ack_ok && fatal_ok && anchor_ok
+        && assumptions_ok
 }
 
 // Mirrors `AdmittedInstalledEntryExecution::check_current`.
