@@ -1,0 +1,21 @@
+data Selections [copy] { mask: u128; }
+data Record [copy] { count: u64; selections: Selections; }
+data Output [copy] { record: Record; }
+
+machine clear(output: @mutable Output) {
+    output.record = Record { .. };
+}
+
+machine main() crashes? Trap {
+    mutable output = Output {
+        record: Record {
+            count: 7u64,
+            selections: Selections { mask: 18446744073709551617u128 },
+        },
+    };
+    clear(@mutable output);
+    match output.record.count == 0u64 && output.record.selections.mask == 0u128 {
+        true -> {},
+        false -> { crash Trap; },
+    }
+}
