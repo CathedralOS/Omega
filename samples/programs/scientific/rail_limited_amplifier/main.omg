@@ -200,13 +200,13 @@ machine equilibrium_row(
     |console|::Console::write("E,");
     |output|::integer(phase);
     |console|::Console::write(",");
-    let lower_exists: bool = main.equilibrium.lower_exists;
+    let lower_exists: bool8 = main.equilibrium.lower_exists;
     flag(main, lower_exists);
-    let interior_exists: bool = main.equilibrium.interior_exists;
+    let interior_exists: bool8 = main.equilibrium.interior_exists;
     flag(main, interior_exists);
-    let upper_exists: bool = main.equilibrium.upper_exists;
+    let upper_exists: bool8 = main.equilibrium.upper_exists;
     flag(main, upper_exists);
-    let continuum: bool = main.equilibrium.continuum;
+    let continuum: bool8 = main.equilibrium.continuum;
     flag(main, continuum);
     |output|::voltage(main.equilibrium.interior);
     |console|::Console::write(",");
@@ -223,7 +223,7 @@ machine equilibrium_row(
 
 machine flag(
     main: @mutable Main,
-    flag: bool
+    flag: bool8
 )
     terminates?
     reaches |process_authority|::StandardOutput {

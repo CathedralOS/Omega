@@ -186,7 +186,7 @@ machine parse(
 machine prefix(
     bytes: @[u8],
     pattern: @[PatternByte]
-) -> bool
+) -> bool8
     terminates?
     crashes? Trap {
     transition pattern.length == 0 {
@@ -197,7 +197,7 @@ machine prefix(
     machine available(
         bytes: @[u8],
         pattern: @[PatternByte]
-    ) -> bool
+    ) -> bool8
         requires pattern.length > 0
         terminates?
         crashes? Trap {
@@ -210,7 +210,7 @@ machine prefix(
     machine compare(
         bytes: @[u8],
         pattern: @[PatternByte]
-    ) -> bool
+    ) -> bool8
         requires bytes.length > 0 && pattern.length > 0
         terminates?
         crashes? Trap {
@@ -285,7 +285,7 @@ machine scan(
 machine count_is(
     parsed: |option|::Optional<u64>,
     expected: u64
-) -> bool
+) -> bool8
     terminates?
     crashes? Trap {
     transition parsed {
@@ -296,7 +296,7 @@ machine count_is(
 
 machine rejected(
     parsed: |option|::Optional<u64>
-) -> bool
+) -> bool8
     terminates?
     crashes? Trap {
     transition parsed {
@@ -309,24 +309,24 @@ machine main()
     terminates?
     crashes? Trap {
     mutable pattern: [PatternByte; 3];
-    let parsed: bool = count_is(parse("4???7F", @mutable pattern[..]), 3);
-    let masks: bool = pattern[0].value == 64 && pattern[0].mask == 240 && pattern[1].value == 0 && pattern[1].mask == 0 && pattern[2].value == 127
+    let parsed: bool8 = count_is(parse("4???7F", @mutable pattern[..]), 3);
+    let masks: bool8 = pattern[0].value == 64 && pattern[0].mask == 240 && pattern[1].value == 0 && pattern[1].mask == 0 && pattern[2].value == 127
         && pattern[2].mask == 255;
     let bytes: [u8; 7] = [65, 0, 127, 79, 170, 127, 79];
     mutable positions: [u64; 4] = [99, 99, 99, 99];
     let count: u64 = scan(@bytes[..], @pattern[..], @mutable positions[..]);
-    let matches: bool = count == 2 && positions[0] == 0 && positions[1] == 3 && positions[2] == 99 && positions[3] == 99;
-    let exact: bool = count_is(parse("4141", @mutable pattern[..]), 2);
+    let matches: bool8 = count == 2 && positions[0] == 0 && positions[1] == 3 && positions[2] == 99 && positions[3] == 99;
+    let exact: bool8 = count_is(parse("4141", @mutable pattern[..]), 2);
     let overlap: u64 = scan("AAAA", @pattern[..2], @mutable positions[..]);
-    let overlapping: bool = overlap == 3 && positions[0] == 0 && positions[1] == 1 && positions[2] == 2 && positions[3] == 99;
-    let wildcard: bool = count_is(parse("??", @mutable pattern[..]), 1);
+    let overlapping: bool8 = overlap == 3 && positions[0] == 0 && positions[1] == 1 && positions[2] == 2 && positions[3] == 99;
+    let wildcard: bool8 = count_is(parse("??", @mutable pattern[..]), 1);
     let limited: u64 = scan(@bytes[..], @pattern[..1], @mutable positions[..2]);
     let empty: u64 = scan("", @pattern[..1], @mutable positions[..]);
-    let lower: bool = count_is(parse("fF", @mutable pattern[..]), 1) && pattern[0].value == 255 && pattern[0].mask == 255;
-    let empty_parse: bool = count_is(parse("", @mutable pattern[..0]), 0);
-    let invalid: bool = rejected(parse("G0", @mutable pattern[..]));
-    let odd: bool = rejected(parse("0", @mutable pattern[..]));
-    let full: bool = rejected(parse("0000", @mutable pattern[..1]));
+    let lower: bool8 = count_is(parse("fF", @mutable pattern[..]), 1) && pattern[0].value == 255 && pattern[0].mask == 255;
+    let empty_parse: bool8 = count_is(parse("", @mutable pattern[..0]), 0);
+    let invalid: bool8 = rejected(parse("G0", @mutable pattern[..]));
+    let odd: bool8 = rejected(parse("0", @mutable pattern[..]));
+    let full: bool8 = rejected(parse("0000", @mutable pattern[..1]));
     transition parsed && masks && matches && exact && overlapping && wildcard && limited == 2 && empty == 0 && lower && empty_parse && invalid
             && odd && full {
         true -> done(),

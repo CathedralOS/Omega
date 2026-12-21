@@ -76,7 +76,7 @@ machine prefer(
     second: @Weight,
     first_path: u64,
     second_path: u64
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> limb(first, second, first_path, second_path, 32)
@@ -88,7 +88,7 @@ machine prefer(
         first_path: u64,
         second_path: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index < 33
         terminates? {
         transition first.digits[index] == second.digits[index] {
@@ -103,7 +103,7 @@ machine prefer(
         first_path: u64,
         second_path: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index < 33
         terminates? {
         transition index > 0 {
@@ -278,7 +278,7 @@ public machine viterbi(
         paths: @mutable Paths,
         result: @mutable |inference|::Inference,
         step: u64,
-        first: bool
+        first: bool8
     )
         requires model.count >= 1
         requires model.count <= 16

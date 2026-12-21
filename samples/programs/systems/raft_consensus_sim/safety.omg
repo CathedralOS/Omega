@@ -3,7 +3,7 @@ use raft.omg;
 machine equal(
     left: @|raft|::Entry,
     right: @|raft|::Entry
-) -> bool {
+) -> bool8 {
     (left.term == right.term && left.command == right.command)
 }
 
@@ -13,9 +13,9 @@ machine prefixes(
     right: @|raft|::Node
 )
     crashes? Trap {
-    let first: bool = equal(@left.log[1], @right.log[1]);
-    let second: bool = first && equal(@left.log[2], @right.log[2]);
-    let third: bool = second && equal(@left.log[3], @right.log[3]);
+    let first: bool8 = equal(@left.log[1], @right.log[1]);
+    let second: bool8 = first && equal(@left.log[2], @right.log[2]);
+    let third: bool8 = second && equal(@left.log[3], @right.log[3]);
     |raft|::check(left.committed < 1 || right.committed < 1 || first);
     |raft|::check(left.committed < 2 || right.committed < 2 || second);
     |raft|::check(left.committed < 3 || right.committed < 3 || third);
@@ -95,7 +95,7 @@ machine audit(
 public machine step(
     cluster: @mutable |raft|::Cluster,
     source: u64,
-    election: bool,
+    election: bool8,
     expected: u64
 )
     requires source < 5

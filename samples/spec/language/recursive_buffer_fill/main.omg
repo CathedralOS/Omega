@@ -37,7 +37,7 @@ machine main()
     mutable bytes: [u8; 4];
     let field_count: u64 = fill_field(@mutable cells, 0);
     let array_count: u64 = fill_array(@mutable bytes, 0);
-    let array_filled: bool = bytes[0] == 5 && bytes[3] == 5;
+    let array_filled: bool8 = bytes[0] == 5 && bytes[3] == 5;
     let slice_count: u64 = fill_slice(@mutable bytes[..], 0);
     transition field_count == 8 && cells.bytes[0] == 7 && cells.bytes[7] == 7 && array_count == 4 && array_filled && slice_count == 4 && bytes[0] == 3
             && bytes[3] == 3 {

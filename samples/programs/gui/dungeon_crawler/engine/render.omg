@@ -121,7 +121,7 @@ public machine pixel(
         y: i32
     ) -> i32
         requires x >= -512 && x <= 512 && y >= -512 && y <= 512 {
-        let shape: bool = (y >= 2 && y <= 5 && ((x >= 1 && x <= 3) || (x >= 5 && x <= 7))) || (y >= 4 && y <= 7 && x >= 1 && x <= 7) || (y == 8
+        let shape: bool8 = (y >= 2 && y <= 5 && ((x >= 1 && x <= 3) || (x >= 5 && x <= 7))) || (y >= 4 && y <= 7 && x >= 1 && x <= 7) || (y == 8
             && x >= 2 && x <= 6) || (y == 9 && x >= 3 && x <= 5) || (y == 10 && x == 4);
         transition shape {
             true -> heart_color(frame.subject.vitality.current > index),
@@ -130,7 +130,7 @@ public machine pixel(
     }
 
     machine heart_color(
-        filled: bool
+        filled: bool8
     ) -> i32 {
         transition filled {
             true -> (15356527),
@@ -321,8 +321,8 @@ public machine pixel(
         requires x >= -512 && x <= 512 && y >= -512 && y <= 512 {
         let dx: i32 = x - frame.subject.position.x;
         let dy: i32 = y - frame.subject.position.y;
-        let vertical: bool = (frame.subject.facing == 0 && dy >= -25 && dy <= -9) || (frame.subject.facing == 2 && dy >= 7 && dy <= 24);
-        let horizontal: bool = (frame.subject.facing == 1 && dx >= 7 && dx <= 24) || (frame.subject.facing == 3 && dx >= -25 && dx <= -9);
+        let vertical: bool8 = (frame.subject.facing == 0 && dy >= -25 && dy <= -9) || (frame.subject.facing == 2 && dy >= 7 && dy <= 24);
+        let horizontal: bool8 = (frame.subject.facing == 1 && dx >= 7 && dx <= 24) || (frame.subject.facing == 3 && dx >= -25 && dx <= -9);
         transition frame.subject.attack.remaining > 5 && ((vertical && dx >= -1 && dx <= 1) || (horizontal && dy >= -1 && dy <= 1)) {
             true -> (14479852),
             _ -> enemy(frame, x, y)
@@ -658,7 +658,7 @@ public machine letter_pixel(
     character: u8,
     x: i32,
     y: i32
-) -> bool {
+) -> bool8 {
     transition x >= 0 && x < 5 && y >= 0 && y < 5 {
         true -> glyph(character, x, y),
         _ -> (false)
@@ -668,7 +668,7 @@ public machine letter_pixel(
         character: u8,
         x: i32,
         y: i32
-    ) -> bool
+    ) -> bool8
         requires x >= 0 && x < 5 && y >= 0 && y < 5 {
         let bits: u32 = glyph_bits(character);
         let offset: u32 = (y * 5 + x) as u32;

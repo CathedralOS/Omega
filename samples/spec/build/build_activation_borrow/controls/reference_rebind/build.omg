@@ -8,7 +8,7 @@ machine rebind<'activation>(
 ) {
     mutable configuration: Configuration = Configuration { builder: builder };
     configuration.builder = builder;
-    let observed: bool = configuration.builder.tests.disabled;
+    let observed: bool8 = configuration.builder.tests.disabled;
 }
 
 machine build(

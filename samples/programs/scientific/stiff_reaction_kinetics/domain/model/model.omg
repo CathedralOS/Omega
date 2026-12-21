@@ -30,7 +30,7 @@ public data Problem [copy] {
 
 public machine valid(
     input: @|input|::Input
-) -> bool {
+) -> bool8 {
     input.valid && input.count == 40 && input.values[1] > 0 && input.values[3] > 0 && input.values[5] > 0 && input.values[25] > 0 && input.values[27] > 0
         && input.values[29] > 0 && input.values[31] > 0 && input.values[33] > 0 && input.values[35] > 0 && input.values[37] > 0 && input.values[6] <= 2
         && input.values[7] <= 2 && input.values[8] <= 2 && input.values[9] <= 2 && input.values[10] <= 2 && input.values[11] <= 2 && input.values[12] <= 2

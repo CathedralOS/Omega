@@ -61,8 +61,8 @@ machine open_total<T [copy], Length: u64, Total: u64, NextLength: u64, NextTotal
 
 machine main()
     crashes? Trap {
-    let nil [erased]: Vector<bool, 0, 0> = Vector::Nil;
-    let total: u64 = open_total::<bool, 0, 0, 1, 7>(nil, true);
+    let nil [erased]: Vector<bool8, 0, 0> = Vector::Nil;
+    let total: u64 = open_total::<bool8, 0, 0, 1, 7>(nil, true);
     let remaining: u64 = 80u64 - total;
     transition remaining == 73 {
         true -> done(),

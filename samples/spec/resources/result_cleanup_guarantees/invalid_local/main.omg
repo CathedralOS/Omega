@@ -1,9 +1,9 @@
 // Breaking the carried readiness fact must reject normal cleanup.
 data Seed [copy] {
-    ready: bool;
+    ready: bool8;
 }
 data Token dropped by drop_token {
-    ready: bool;
+    ready: bool8;
     value: u64;
 }
 

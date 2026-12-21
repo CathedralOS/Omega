@@ -4,7 +4,7 @@ use {omega}/language/core/types/reflect.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 data Subject {
     first: u64;
-    second: bool;
+    second: bool8;
     proof [erased]: u64;
 }
 data Counts [copy] {
@@ -12,7 +12,7 @@ data Counts [copy] {
     erased: u64;
     order: u64;
     evaluations: u64;
-    valid: bool;
+    valid: bool8;
 }
 
 machine once<'input>(
@@ -26,7 +26,7 @@ machine describe<Kind>(
     counts: @mutable Counts,
     field: @|reflect|::FieldInfo
 )
-    requires Kind == u64 || Kind == bool {
+    requires Kind == u64 || Kind == bool8 {
     counts.fields = ((counts.fields as u64 + |numeric_policy|::Wrapping) + (1u64 as u64 + |numeric_policy|::Wrapping)) as - |numeric_policy|::Wrapping;
     counts.order = ((counts.order as u64 + |numeric_policy|::Wrapping) * (131u64 as u64 + |numeric_policy|::Wrapping) + ((field.declaration_position as u64 + |numeric_policy|::Wrapping) + (1u64 as u64 + |numeric_policy|::Wrapping))) as - |numeric_policy|::Wrapping;
     counts.valid = counts.valid && field.owner_identity.length > 0u64 && field.owner_application.length > 0u64 && field.member_identity.length > 0u64
@@ -48,7 +48,7 @@ machine describe<Kind>(
 
 machine valid(
     counts: @Counts
-) -> bool {
+) -> bool8 {
     counts.fields == 3u64 && counts.erased == 1u64 && counts.order == 17426u64 && counts.evaluations == 1u64 && counts.valid
 }
 

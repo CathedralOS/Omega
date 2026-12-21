@@ -2,7 +2,7 @@
 // Expected exit: 0
 
 machine choose(
-) -> bool
+) -> bool8
     ensures result == true {
     true
 }

@@ -21,7 +21,7 @@ data Main {
     status: i32 in |numeric_policy|::Wrapping;
     previous: i32 in |numeric_policy|::Wrapping;
     uncertain_start: i32 in |numeric_policy|::Wrapping;
-    eof: bool;
+    eof: bool8;
 }
 
 // Newline-separated windows, each 1..32 ASCII digits, at most 16 windows.

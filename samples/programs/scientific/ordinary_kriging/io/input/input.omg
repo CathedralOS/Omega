@@ -13,7 +13,7 @@ public data Raw {
 // digit caps bound execution even on an unterminated hostile stream.
 public machine read(
     raw: @mutable Raw
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardInput
     invokes |console|::Console
     blocks?
@@ -27,12 +27,12 @@ public machine read(
         bytes: u64,
         accumulator: f64,
         scale: f64,
-        negative: bool,
-        active: bool,
-        fraction: bool,
+        negative: bool8,
+        active: bool8,
+        fraction: bool8,
         digits: u64,
         decimals: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition bytes < 2048 {
@@ -46,12 +46,12 @@ public machine read(
         bytes: u64,
         accumulator: f64,
         scale: f64,
-        negative: bool,
-        active: bool,
-        fraction: bool,
+        negative: bool8,
+        active: bool8,
+        fraction: bool8,
         digits: u64,
         decimals: u64
-    ) -> bool
+    ) -> bool8
         requires bytes < 2048
         blocks?
         terminates? {
@@ -68,13 +68,13 @@ public machine read(
         bytes: u64,
         accumulator: f64,
         scale: f64,
-        negative: bool,
-        active: bool,
-        fraction: bool,
+        negative: bool8,
+        active: bool8,
+        fraction: bool8,
         digits: u64,
         decimals: u64,
         character: i32
-    ) -> bool
+    ) -> bool8
         requires bytes < 2048
         blocks?
         terminates? {
@@ -94,12 +94,12 @@ public machine read(
         bytes: u64,
         accumulator: f64,
         scale: f64,
-        negative: bool,
-        fraction: bool,
+        negative: bool8,
+        fraction: bool8,
         digits: u64,
         decimals: u64,
         character: i32
-    ) -> bool
+    ) -> bool8
         requires bytes < 2048, digits < 12, decimals < 8
         blocks?
         terminates? {
@@ -115,10 +115,10 @@ public machine read(
         bytes: u64,
         accumulator: f64,
         scale: f64,
-        negative: bool,
-        active: bool,
+        negative: bool8,
+        active: bool8,
         digits: u64
-    ) -> bool
+    ) -> bool8
         requires bytes < 2048
         blocks?
         terminates? {
@@ -132,20 +132,20 @@ public machine read(
         raw: @mutable Raw,
         accumulator: f64,
         scale: f64,
-        negative: bool,
-        active: bool,
+        negative: bool8,
+        active: bool8,
         digits: u64
-    ) -> bool {
+    ) -> bool8 {
         !active || append_token(raw, accumulator, scale, negative, digits)
     }
 
     machine good(
-    ) -> bool {
+    ) -> bool8 {
         true
     }
 
     machine bad(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }
@@ -154,9 +154,9 @@ machine append_token(
     raw: @mutable Raw,
     accumulator: f64,
     scale: f64,
-    negative: bool,
+    negative: bool8,
     digits: u64
-) -> bool {
+) -> bool8 {
     transition raw.count < 45 && digits > 0 {
         true -> store(raw, accumulator, scale, negative),
         false -> bad()
@@ -166,8 +166,8 @@ machine append_token(
         raw: @mutable Raw,
         accumulator: f64,
         scale: f64,
-        negative: bool
-    ) -> bool
+        negative: bool8
+    ) -> bool8
         requires raw.count < 45 {
         raw.values[raw.count] = sign(accumulator / scale, negative);
         raw.count = raw.count + 1;
@@ -175,14 +175,14 @@ machine append_token(
     }
 
     machine bad(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }
 
 machine sign(
     accumulator: f64,
-    negative: bool
+    negative: bool8
 ) -> f64 {
     transition negative {
         true -> minus(accumulator),
@@ -205,7 +205,7 @@ machine sign(
 public machine decode(
     raw: @Raw,
     problem: @mutable |kriging|::Problem
-) -> bool {
+) -> bool8 {
     let observation_count: f64 = raw.values[0];
     let query_count: f64 = raw.values[1];
     let count: u64 in |numeric_policy|::Saturating = |float_operations|::U64::from_f64(observation_count);
@@ -222,7 +222,7 @@ public machine decode(
         problem: @mutable |kriging|::Problem,
         count: u64,
         queries: u64
-    ) -> bool
+    ) -> bool8
         requires count <= 8, queries <= 8 {
         problem.count = count;
         problem.queries = queries;
@@ -238,7 +238,7 @@ public machine decode(
         raw: @Raw,
         problem: @mutable |kriging|::Problem,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates by index -> |nat|::Nat::IncreasingTo(8) {
         transition index < problem.count && index < 8 {
             true -> observation(raw, problem, index),
@@ -250,7 +250,7 @@ public machine decode(
         raw: @Raw,
         problem: @mutable |kriging|::Problem,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index < 8
         terminates by index -> |nat|::Nat::IncreasingTo(8) {
         problem.x[index] = raw.values[5 + index * 3];
@@ -265,7 +265,7 @@ public machine decode(
         raw: @Raw,
         problem: @mutable |kriging|::Problem,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates by index -> |nat|::Nat::IncreasingTo(8) {
         transition index < problem.queries && index < 8 && problem.count <= 8 {
             true -> query(raw, problem, index),
@@ -277,7 +277,7 @@ public machine decode(
         raw: @Raw,
         problem: @mutable |kriging|::Problem,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index < 8, problem.count <= 8
         terminates by index -> |nat|::Nat::IncreasingTo(8) {
         problem.query_x[index] = raw.values[5 + problem.count * 3 + index * 2];
@@ -288,12 +288,12 @@ public machine decode(
     }
 
     machine good(
-    ) -> bool {
+    ) -> bool8 {
         true
     }
 
     machine bad(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }

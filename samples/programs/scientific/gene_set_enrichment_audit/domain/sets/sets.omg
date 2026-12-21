@@ -6,7 +6,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 public data Parsed [copy] {
     mask: u64 in |numeric_policy|::Wrapping;
     duplicates: u64 in |numeric_policy|::Wrapping;
-    valid: bool;
+    valid: bool8;
 }
 
 public machine power(
@@ -32,7 +32,7 @@ public machine power(
 public machine member(
     mask: u64 in |numeric_policy|::Wrapping,
     gene: u64 in |numeric_policy|::Wrapping
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> step(mask, gene)
@@ -41,7 +41,7 @@ public machine member(
     machine step(
         mask: u64 in |numeric_policy|::Wrapping,
         gene: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition gene == 0 {
             true -> (mask % 2 == 1),
@@ -200,7 +200,7 @@ public machine read_set(
 }
 
 public machine end_input(
-) -> bool
+) -> bool8
     terminates?
     reaches |process_authority|::StandardInput
     invokes |console|::Console

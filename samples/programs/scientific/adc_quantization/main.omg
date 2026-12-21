@@ -17,7 +17,7 @@ machine main(
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
     crashes? Trap {
     mutable configuration: |settings|::Settings;
-    let accepted: bool = blocks? |settings|::settings(@mutable configuration);
+    let accepted: bool8 = blocks? |settings|::settings(@mutable configuration);
     transition accepted {
         true -> blocks? header(@configuration),
         _ -> invalid()

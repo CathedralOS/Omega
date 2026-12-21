@@ -17,7 +17,7 @@ machine lend<'storage>(
 machine store(
     target: @mutable Cell,
     value: i64
-) -> bool
+) -> bool8
     requires value == 41 {
     target.value = value;
     target.value == 41
@@ -26,7 +26,7 @@ machine store(
 machine consume<'storage>(
     loan: Loan<'storage>,
     value: i64
-) -> bool
+) -> bool8
     requires value == 41 {
     transition loan {
         Loan::Active { target } -> (store(target, value)),
@@ -35,11 +35,11 @@ machine consume<'storage>(
 }
 
 machine exercise(
-) -> bool {
+) -> bool8 {
     mutable backing: Cell = Cell { value: 17 };
     let sibling: Cell = Cell { value: 19 };
     let loan: Loan = lend(@mutable backing);
-    let written: bool = consume(loan, 41);
+    let written: bool8 = consume(loan, 41);
     written && backing.value == 41 && sibling.value == 19
 }
 

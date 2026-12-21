@@ -51,7 +51,7 @@ machine number(
 }
 
 machine report_lid(
-    closed: bool
+    closed: bool8
 )
     reaches |process_authority|::StandardOutput {
     transition closed {

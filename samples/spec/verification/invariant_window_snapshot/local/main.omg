@@ -28,7 +28,7 @@ public machine inspect(
     pair: @mutable Pair,
     incoming: i32,
     expected_initial: i32,
-    choose: bool
+    choose: bool8
 ) -> i32
     crashes? Trap
     requires incoming == -1 {

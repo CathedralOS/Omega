@@ -72,11 +72,11 @@ machine roll_item(
 ) -> |items|::ItemKind {
     let roll: u32 in |numeric_policy|::Wrapping = |random|::range(@mutable reward_tables.rng, random, 100u32 as + |numeric_policy|::Wrapping) as + |numeric_policy|::Wrapping;
 
-    let is_early_dagger: bool = depth <= 2 && roll < 50;
-    let is_early_buckler: bool = depth <= 3 && roll < 75;
-    let is_healing_charm: bool = roll < 85;
-    let is_ember_blade: bool = depth >= 5 && roll < 96;
-    let is_deep_key: bool = depth >= 8;
+    let is_early_dagger: bool8 = depth <= 2 && roll < 50;
+    let is_early_buckler: bool8 = depth <= 3 && roll < 75;
+    let is_healing_charm: bool8 = roll < 85;
+    let is_ember_blade: bool8 = depth >= 5 && roll < 96;
+    let is_deep_key: bool8 = depth >= 8;
 
     transition {
         is_early_dagger -> |items|::ItemKind::RustedDagger,

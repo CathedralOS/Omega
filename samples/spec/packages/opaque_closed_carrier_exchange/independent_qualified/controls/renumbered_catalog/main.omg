@@ -12,7 +12,7 @@ public data AddressPair {
 machine consume(
     first: |producer|::InternetAddress in |producer|::InternetAddress::Classified,
     second: |producer|::InternetAddress
-) -> bool
+) -> bool8
     reaches |producer|::AddressParts, |producer|::AddressBridge {
     mutable pair: AddressPair = AddressPair { first: first, second: second };
     let old_host: u32 = |producer|::AddressBridge::classified_host(pair.first);
@@ -24,12 +24,12 @@ machine consume(
 
 machine marker_accepted(
     marker: |producer|::AdmissionMarker in |producer|::AdmissionMarker::Observed
-) -> bool {
+) -> bool8 {
     marker.accepted
 }
 
 machine observe(
-) -> bool
+) -> bool8
     reaches |producer|::AddressParts, |producer|::AddressBridge {
     let marker: |producer|::AdmissionMarker in |producer|::AdmissionMarker::Observed = |producer|::AdmissionMarker {
         accepted: |producer|::AddressBridge::host (|producer|::AddressBridge::make(10, 66051)) == 66051

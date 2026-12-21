@@ -11,7 +11,7 @@ data Block {
 public machine compress(
     input: @[u8],
     writer: @mutable |bits|::Writer
-) -> bool
+) -> bool8
     terminates? {
     mutable block: Block;
     block.tree.weights = [1, 1, 1, 1, 0, 0, 0];
@@ -26,7 +26,7 @@ public machine compress(
         block: @mutable Block,
         position: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition position < input.length && position < 64 && count < 64 {
             true -> tokenize(input, writer, block, position, count),
@@ -40,7 +40,7 @@ public machine compress(
         block: @mutable Block,
         position: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         requires position < input.length && position < 64 && count < 64
         terminates? {
         let token: |lz77|::Token = |lz77|::longest(input, position);
@@ -58,7 +58,7 @@ public machine compress(
         position: u64,
         count: u64,
         symbol: u64
-    ) -> bool
+    ) -> bool8
         requires symbol < 4
         terminates? {
         let weight: u64 = block.tree.weights[symbol];
@@ -76,7 +76,7 @@ public machine compress(
         count: u64,
         symbol: u64,
         weight: u64
-    ) -> bool
+    ) -> bool8
         requires symbol < 4
         terminates? {
         block.tree.weights[symbol] = weight;
@@ -90,9 +90,9 @@ public machine compress(
         block: @mutable Block,
         size: u64,
         count: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
-        let valid: bool = |huffman|::construct(@mutable block.tree, @mutable block.book);
+        let valid: bool8 = |huffman|::construct(@mutable block.tree, @mutable block.book);
         |bits|::put(writer, size, 8);
         |bits|::put(writer, block.book.lengths[0], 2);
         |bits|::put(writer, block.book.lengths[1], 2);
@@ -109,7 +109,7 @@ public machine compress(
         block: @mutable Block,
         count: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index < count && index < 64 {
             true -> code(writer, block, count, index),
@@ -122,7 +122,7 @@ public machine compress(
         block: @mutable Block,
         count: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index < 64
         terminates? {
         let token: |lz77|::Token = block.tokens[index];
@@ -138,7 +138,7 @@ public machine compress(
         count: u64,
         next: u64,
         token: |lz77|::Token
-    ) -> bool
+    ) -> bool8
         requires token.symbol < 4
         terminates? {
         |bits|::put(writer, block.book.codes[token.symbol], block.book.lengths[token.symbol]);
@@ -155,7 +155,7 @@ public machine compress(
         count: u64,
         next: u64,
         value: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         |bits|::put(writer, value, 8);
         transition {
@@ -169,7 +169,7 @@ public machine compress(
         count: u64,
         next: u64,
         token: |lz77|::Token
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition token.payload >= 1 && token.span >= 3 {
             true -> pair(writer, block, count, next, token.payload - 1, token.span - 3),
@@ -184,7 +184,7 @@ public machine compress(
         next: u64,
         distance: u64,
         length: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         |bits|::put(writer, distance, 4);
         |bits|::put(writer, length, 4);

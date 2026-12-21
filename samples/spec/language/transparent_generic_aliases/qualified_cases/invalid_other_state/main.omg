@@ -12,7 +12,7 @@ machine inspect(
 }
 
 machine relay(
-    pick: bool,
+    pick: bool8,
     value: u64
 ) -> |choices|::Chosen<u64> {
     transition {
@@ -20,7 +20,7 @@ machine relay(
     }
 
     machine onward(
-        pick: bool,
+        pick: bool8,
         value: u64
     ) -> |choices|::Chosen<u64> {
         transition pick {

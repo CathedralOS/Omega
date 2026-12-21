@@ -23,7 +23,7 @@ machine main(
     blocks?
     terminates?
     crashes? Trap {
-    let valid: bool = blocks? |protocol|::read(@mutable main.protocol);
+    let valid: bool8 = blocks? |protocol|::read(@mutable main.protocol);
     transition valid {
         true -> validate(main),
         false -> syntax(main)

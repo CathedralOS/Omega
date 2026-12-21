@@ -54,7 +54,7 @@ machine main(
         clearance: @mutable Clearance
     )
         terminates? {
-        let valid: bool = |parse|::parse(@clearance.input, @mutable clearance.plan);
+        let valid: bool8 = |parse|::parse(@clearance.input, @mutable clearance.plan);
         transition valid {
             true -> route(clearance),
             false -> invalid(clearance)

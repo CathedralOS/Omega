@@ -67,7 +67,7 @@ public data Solution [copy] {
     accepted: u64;
     rejected: u64;
     attempts: u64;
-    success: bool;
+    success: bool8;
     full: |newton|::Newton;
     half: |newton|::Newton;
     fine: |newton|::Newton;

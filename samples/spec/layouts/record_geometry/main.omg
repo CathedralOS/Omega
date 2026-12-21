@@ -24,7 +24,7 @@ machine row_bytes(
 }
 
 machine choose_bytes(
-    large: bool
+    large: bool8
 ) -> u64
     ensures result <= size_of::<Row>() {
     transition large {

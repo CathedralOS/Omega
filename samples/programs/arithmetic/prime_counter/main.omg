@@ -19,7 +19,7 @@ data Main
     n: i32;
     d: i32;
     count: i32;
-    is_prime: bool;
+    is_prime: bool8;
 }
 
 machine main(

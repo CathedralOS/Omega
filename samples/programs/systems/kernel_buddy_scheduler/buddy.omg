@@ -180,7 +180,7 @@ machine node_for_block(
 machine ancestors_clear(
     pool: @Buddy,
     node_index: u64
-) -> bool
+) -> bool8
     terminates?
     requires node_index < 15 {
     transition node_index > 0 {
@@ -191,7 +191,7 @@ machine ancestors_clear(
     machine check_parent(
         pool: @Buddy,
         node_index: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires node_index > 0 && node_index < 15 {
         let parent_index: u64 = (node_index - 1) / 2;
@@ -400,7 +400,7 @@ public machine free(
     pool: @mutable Buddy,
     page: u64,
     order: u64
-) -> bool
+) -> bool8
     terminates? {
     let node_index: u64 = node_for_block(page, order);
     transition order <= 3 && node_index < 15 {
@@ -412,7 +412,7 @@ public machine free(
         pool: @mutable Buddy,
         node_index: u64,
         order: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires order <= 3 && node_index < 15 {
         let block_size: u64 = order_size(order);
@@ -426,7 +426,7 @@ public machine free(
         pool: @mutable Buddy,
         node_index: u64,
         block_size: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires node_index < 15 && block_size <= 8 && pool.free_pages <= 8 && pool.free_pages + block_size <= 8 {
         pool.nodes[node_index] = 0;

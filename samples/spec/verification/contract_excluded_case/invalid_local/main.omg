@@ -1,9 +1,9 @@
 // The generic match in extract_int must cover Boolean because its contract
-// allows T == bool. The integer-only calls in main still require that check.
+// allows T == bool8. The integer-only calls in main still require that check.
 data Value<T> [copy]
-    requires ((self in Value::Integer) && T == i32) || ((self in Value::Boolean) && T == bool) {
+    requires ((self in Value::Integer) && T == i32) || ((self in Value::Boolean) && T == bool8) {
     case Integer(value: i32);
-    case Boolean(value: bool);
+    case Boolean(value: bool8);
 }
 
 machine extract_int<T>(
@@ -17,7 +17,7 @@ machine extract_int<T>(
 machine extract_flag<T>(
     v: Value<T>
 ) -> T
-    requires T == bool {
+    requires T == bool8 {
     match v {
         Value::Boolean { value } -> value
     }
@@ -27,8 +27,8 @@ machine main()
     crashes? Trap {
     let number: Value<i32> = Value::Integer { value: 7 };
     let other_number: Value<i32> = Value::Integer { value: 9 };
-    let flag: Value<bool> = Value::Boolean { value: true };
-    let other_flag: Value<bool> = Value::Boolean { value: false };
+    let flag: Value<bool8> = Value::Boolean { value: true };
+    let other_flag: Value<bool8> = Value::Boolean { value: false };
     transition extract_int(number) == 7 && extract_int(other_number) == 9 && extract_flag(flag) == true && extract_flag(other_flag) == false {
         true -> done(),
         _ -> bad()

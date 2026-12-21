@@ -25,10 +25,10 @@ public data Tour {
     peak: i32 in |numeric_policy|::Saturating;
     waiting: i32 in |numeric_policy|::Saturating;
     legs: [Leg; 1];
-    picked_a: bool;
-    picked_b: bool;
-    dropped_a: bool;
-    dropped_b: bool;
+    picked_a: bool8;
+    picked_b: bool8;
+    dropped_a: bool8;
+    dropped_b: bool8;
     route: [u64; 4];
     arrivals: [i32 in |numeric_policy|::Saturating; 4];
 }

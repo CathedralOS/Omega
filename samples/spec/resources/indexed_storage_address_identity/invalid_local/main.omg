@@ -2,7 +2,7 @@
 // Invalid: the shared query overlaps a live exclusive loan.
 machine probe(
     input: u64
-) -> bool
+) -> bool8
     requires input < 2 {
     mutable items: [u64; 2] = [7, 11];
     let index: u64 = input;
@@ -20,8 +20,8 @@ machine probe(
 
 machine main()
     crashes? Trap {
-    let zero: bool = probe(0);
-    let one: bool = probe(1);
+    let zero: bool8 = probe(0);
+    let one: bool8 = probe(1);
     transition zero && one {
         true -> done(),
         false -> bad()

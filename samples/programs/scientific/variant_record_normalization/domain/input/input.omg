@@ -9,7 +9,7 @@ public data Input {
     source: u64 in |numeric_policy|::Wrapping;
     removed: |sequence|::Sequence;
     inserted: |sequence|::Sequence;
-    valid: bool;
+    valid: bool8;
 }
 
 machine character(
@@ -149,7 +149,7 @@ public machine parse(
         base: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        let accepted: bool = |sequence|::sequence_append(@mutable input.removed, base);
+        let accepted: bool8 = |sequence|::sequence_append(@mutable input.removed, base);
         transition accepted && input.removed.length <= 8 {
             true -> sequence(line, count, input, index + 1, 0 as + |numeric_policy|::Wrapping),
             _ -> stop()
@@ -164,7 +164,7 @@ public machine parse(
         base: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        let accepted: bool = |sequence|::sequence_append(@mutable input.inserted, base);
+        let accepted: bool8 = |sequence|::sequence_append(@mutable input.inserted, base);
         transition accepted && input.inserted.length <= 4 {
             true -> sequence(line, count, input, index + 1, 1 as + |numeric_policy|::Wrapping),
             _ -> stop()

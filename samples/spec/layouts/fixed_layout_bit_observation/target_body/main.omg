@@ -4,7 +4,7 @@ use {omega}/language/core/memory/layout.omg;
 public domain u3::Delivered requires self >= 5u3 && self <= 7u3;
 public domain u4::Nibble requires self <= 15u4;
 public data PackedFlags [copy] {
-    present: bool;
+    present: bool8;
     mode: u3 in Delivered;
     code: u4 in Nibble;
 }

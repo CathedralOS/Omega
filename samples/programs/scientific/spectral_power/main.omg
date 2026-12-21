@@ -155,7 +155,7 @@ machine main(
         crashes? Trap
         terminates?
         blocks? {
-        let complete: bool = blocks? |input|::ended(@mutable application.reader);
+        let complete: bool8 = blocks? |input|::ended(@mutable application.reader);
         transition complete {
             true -> initialize(application),
             _ -> invalid(application)

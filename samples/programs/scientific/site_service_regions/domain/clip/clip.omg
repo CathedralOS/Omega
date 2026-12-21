@@ -7,7 +7,7 @@ public machine append(
     polygon: @mutable |model|::Polygon,
     x: f64,
     y: f64
-) -> bool {
+) -> bool8 {
     transition polygon.count < 32 {
         true -> store(polygon, x, y),
         false -> (false)
@@ -17,7 +17,7 @@ public machine append(
         polygon: @mutable |model|::Polygon,
         x: f64,
         y: f64
-    ) -> bool
+    ) -> bool8
         requires polygon.count < 32 {
         polygon.x[polygon.count] = x;
         polygon.y[polygon.count] = y;
@@ -32,7 +32,7 @@ public machine clip(
     a: f64,
     b: f64,
     c: f64
-) -> bool {
+) -> bool8 {
     output.count = 0;
     transition {
         _ -> edge(input, output, a, b, c, 0)
@@ -45,7 +45,7 @@ public machine clip(
         b: f64,
         c: f64,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates by index -> |nat|::Nat::IncreasingTo(32) {
         let count: u64 = input.count;
         transition count > 0 && count <= 32 && index < count && index < 32 {
@@ -62,7 +62,7 @@ public machine clip(
         c: f64,
         index: u64,
         next: u64
-    ) -> bool
+    ) -> bool8
         requires index < 32 && next < 32
         terminates by index -> |nat|::Nat::IncreasingTo(32) {
         let start: f64 = a * input.x[index] + b * input.y[index] - c;
@@ -83,13 +83,13 @@ public machine clip(
         next: u64,
         start: f64,
         finish: f64
-    ) -> bool
+    ) -> bool8
         requires index < 32 && next < 32
         terminates by index -> |nat|::Nat::IncreasingTo(32) {
         let fraction: f64 = start / (start - finish);
         let x: f64 = input.x[index] + fraction * (input.x[next] - input.x[index]);
         let y: f64 = input.y[index] + fraction * (input.y[next] - input.y[index]);
-        let stored: bool = append(output, x, y);
+        let stored: bool8 = append(output, x, y);
         transition stored {
             true -> endpoint(input, output, a, b, c, index, next, finish),
             false -> (false)
@@ -105,7 +105,7 @@ public machine clip(
         index: u64,
         next: u64,
         finish: f64
-    ) -> bool
+    ) -> bool8
         requires index < 32 && next < 32
         terminates by index -> |nat|::Nat::IncreasingTo(32) {
         transition finish <= 0.0 {
@@ -122,10 +122,10 @@ public machine clip(
         c: f64,
         index: u64,
         next: u64
-    ) -> bool
+    ) -> bool8
         requires index < 32 && next < 32
         terminates by index -> |nat|::Nat::IncreasingTo(32) {
-        let stored: bool = append(output, input.x[next], input.y[next]);
+        let stored: bool8 = append(output, input.x[next], input.y[next]);
         transition stored {
             true -> edge(input, output, a, b, c, index + 1),
             false -> (false)
@@ -201,7 +201,7 @@ public machine construct(
         let b: f64 = 2.0 * (partition.site_y[other] - partition.site_y[index]);
         let c: f64 = partition.site_x[other] * partition.site_x[other] + partition.site_y[other] * partition.site_y[other] - partition.site_x[index] * partition.site_x[index] - partition.site_y[index] * partition.site_y[index];
         mutable output: |model|::Polygon;
-        let success: bool = clip(@partition.cells[index], @mutable output, a, b, c);
+        let success: bool8 = clip(@partition.cells[index], @mutable output, a, b, c);
         partition.cells[index] = output;
         transition success {
             true -> competitor(partition, index, other + 1),

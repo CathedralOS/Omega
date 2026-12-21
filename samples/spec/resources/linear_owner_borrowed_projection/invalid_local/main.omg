@@ -61,7 +61,7 @@ data Observation [copy] {
 machine exercise_case(
     initial_cleanup: u64,
     expected_cleanup: u64,
-    choose: bool,
+    choose: bool8,
     expected_route: u64
 )
     crashes? Trap {

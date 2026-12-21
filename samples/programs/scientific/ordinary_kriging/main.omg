@@ -15,7 +15,7 @@ machine main(
     blocks?
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
     mutable raw: |input|::Raw;
-    let accepted: bool = blocks? |input|::read(@mutable raw);
+    let accepted: bool8 = blocks? |input|::read(@mutable raw);
     transition accepted {
         true -> validate(@raw),
         false -> invalid()

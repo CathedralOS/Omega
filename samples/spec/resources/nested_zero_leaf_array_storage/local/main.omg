@@ -18,7 +18,7 @@ public boundary trait ZeroLeafProvider {
 
 machine empty_row(
     row: @[u8; 0]
-) -> bool {
+) -> bool8 {
     let view: @[u8] = @row[..];
     view.length == 0
 }
@@ -26,7 +26,7 @@ machine empty_row(
 machine consume(
     first: Packet,
     copied: Packet
-) -> bool
+) -> bool8
     reaches ZeroLeafProvider {
     let shifted: Packet = ZeroLeafProvider::shift(copied);
     first.before == 17 && first.after == 31 && shifted.before == 28 && shifted.after == 60 && shifted.empty.length == 512 && shifted.empty[511].length == 512
@@ -34,7 +34,7 @@ machine consume(
 }
 
 machine observe(
-) -> bool
+) -> bool8
     reaches ZeroLeafProvider {
     let first: Packet = ZeroLeafProvider::make();
     let local: Packet = first;

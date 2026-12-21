@@ -35,7 +35,7 @@ public machine magnitude(
 
 public machine valid(
     segment: Segment
-) -> bool {
+) -> bool8 {
     // For 0.001-scaled integer inputs, b + 2*c*T is an even integer
     // divided by 1,000,000: every nonzero derivative is at least 2e-6.
     // The 1e-12 zero guard exceeds binary64 roundoff within the declared
@@ -52,7 +52,7 @@ public machine valid(
 public machine inside(
     segment: Segment,
     temperature: f64
-) -> bool {
+) -> bool8 {
     transition {
         _ -> (temperature >= segment.low && temperature <= segment.high)
     }
@@ -67,7 +67,7 @@ machine bisect(
     high: f64
 ) -> f64
     terminates? {
-    let increasing: bool = voltage(segment, high) > voltage(segment, low);
+    let increasing: bool8 = voltage(segment, high) > voltage(segment, low);
     transition {
         _ -> step(segment, target, low, high, increasing, 0)
     }
@@ -77,7 +77,7 @@ machine bisect(
         target: f64,
         low: f64,
         high: f64,
-        increasing: bool,
+        increasing: bool8,
         iteration: i32
     ) -> f64
         terminates? {
@@ -92,7 +92,7 @@ machine bisect(
         target: f64,
         low: f64,
         high: f64,
-        increasing: bool,
+        increasing: bool8,
         iteration: i32
     ) -> f64
         terminates?

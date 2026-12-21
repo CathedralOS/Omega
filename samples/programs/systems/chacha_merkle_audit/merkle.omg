@@ -3,7 +3,7 @@ use {omega}/language/core/cryptography/sha256.omg;
 public machine equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length == right.length {
         true -> compare(left, right, 0),
         _ -> {
@@ -15,7 +15,7 @@ public machine equal(
         left: @[u8],
         right: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= left.length, left.length == right.length
         terminates by left.length - index {
         transition index < left.length {
@@ -97,7 +97,7 @@ machine verify(
     position: u64,
     proof: @Proof,
     root: @[u8; 32]
-) -> bool
+) -> bool8
     requires record.length == 16, position < 4 {
     let digest: [u8; 32] = leaf(record);
     let pair: [u8; 32] = match (position & 1) == 0 {
@@ -113,7 +113,7 @@ machine verify(
 
 public machine audit(
     block: @[u8; 64]
-) -> bool {
+) -> bool8 {
     let first: [u8; 32] = leaf(@block[0..16]);
     let second: [u8; 32] = leaf(@block[16..32]);
     let third: [u8; 32] = leaf(@block[32..48]);
@@ -157,14 +157,14 @@ public machine audit(
     ];
     let second_proof: Proof = Proof { sibling: first, opposite_pair: right };
     mutable third_proof: Proof = Proof { sibling: fourth, opposite_pair: left };
-    let second_ok: bool = verify(@block[16..32], 1, @second_proof, @root);
-    let third_ok: bool = verify(@block[32..48], 2, @third_proof, @root);
-    let misplaced: bool = verify(@block[32..48], 3, @third_proof, @root);
+    let second_ok: bool8 = verify(@block[16..32], 1, @second_proof, @root);
+    let third_ok: bool8 = verify(@block[32..48], 2, @third_proof, @root);
+    let misplaced: bool8 = verify(@block[32..48], 3, @third_proof, @root);
     mutable changed: [u8; 16];
     copy_into(@mutable changed[..], 0, @block[32..48]);
     changed[0] = changed[0] ^ 1;
-    let altered_record: bool = verify(@changed[..], 2, @third_proof, @root);
+    let altered_record: bool8 = verify(@changed[..], 2, @third_proof, @root);
     third_proof.opposite_pair[31] = third_proof.opposite_pair[31] ^ 1;
-    let altered_path: bool = verify(@block[32..48], 2, @third_proof, @root);
+    let altered_path: bool8 = verify(@block[32..48], 2, @third_proof, @root);
     equal(@root[..], @expected[..]) && second_ok && third_ok && !misplaced && !altered_record && !altered_path
 }

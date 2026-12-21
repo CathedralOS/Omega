@@ -39,7 +39,7 @@ public WindowsGuiProvider satisfies |app|::Gui {
     machine window_destroy(
         window: |macos_gui|::Window,
         device: u64
-    ) -> bool
+    ) -> bool8
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
         transition device != 0 {
             true -> release(window, device),
@@ -49,7 +49,7 @@ public WindowsGuiProvider satisfies |app|::Gui {
         machine release(
             window: |macos_gui|::Window,
             device: u64
-        ) -> bool {
+        ) -> bool8 {
             let released: i32 = |windows_gui_host|::WindowsGuiHost::release_dc(window.window, device);
             transition {
                 _ -> destroy(window, released == 1)
@@ -58,10 +58,10 @@ public WindowsGuiProvider satisfies |app|::Gui {
 
         machine destroy(
             window: |macos_gui|::Window,
-            released: bool
-        ) -> bool {
-            let destroyed: bool = |windows_gui_host|::WindowsGuiHost::window_destroy(window.window);
-            let alive: bool = |windows_gui_host|::WindowsGuiHost::is_window(window.window);
+            released: bool8
+        ) -> bool8 {
+            let destroyed: bool8 = |windows_gui_host|::WindowsGuiHost::window_destroy(window.window);
+            let alive: bool8 = |windows_gui_host|::WindowsGuiHost::is_window(window.window);
             released && destroyed && !alive
         }
     }
@@ -77,10 +77,10 @@ public WindowsGuiProvider satisfies |app|::Gui {
     machine pump_message(
         window_state: @mutable |macos_gui|::Window,
         message: @mutable |windows_gui_host|::WindowsMessage,
-        close_requested: @mutable bool
+        close_requested: @mutable bool8
     ) -> u32
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
-        let present: bool = |windows_gui_host|::WindowsGuiHost::pump_message(message);
+        let present: bool8 = |windows_gui_host|::WindowsGuiHost::pump_message(message);
         transition present {
             true -> inspect(window_state, message, close_requested),
             _ -> (0)
@@ -89,7 +89,7 @@ public WindowsGuiProvider satisfies |app|::Gui {
         machine inspect(
             window_state: @|macos_gui|::Window,
             message: @|windows_gui_host|::WindowsMessage,
-            close_requested: @mutable bool
+            close_requested: @mutable bool8
         ) -> u32 {
             let target: u64 = |windows_gui_host|::windows_message_window(message);
             let kind: u64 = |windows_gui_host|::windows_message_kind(message);
@@ -103,7 +103,7 @@ public WindowsGuiProvider satisfies |app|::Gui {
         }
 
         machine cancel(
-            close_requested: @mutable bool
+            close_requested: @mutable bool8
         ) -> u32 {
             $close_requested = true;
             1
@@ -115,7 +115,7 @@ public WindowsGuiProvider satisfies |app|::Gui {
         window: u64
     ) -> u32
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
-        let alive: bool = |windows_gui_host|::WindowsGuiHost::is_window(window);
+        let alive: bool8 = |windows_gui_host|::WindowsGuiHost::is_window(window);
         transition alive {
             true -> (1),
             _ -> (0)
@@ -217,7 +217,7 @@ public MacosGuiProvider satisfies |app|::Gui {
     machine window_destroy(
         window: |macos_gui|::Window,
         device: u64
-    ) -> bool
+    ) -> bool8
         reaches GlobalInputObservation + ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
         transition window.pool != 0 {
             true -> close(window),
@@ -226,7 +226,7 @@ public MacosGuiProvider satisfies |app|::Gui {
 
         machine close(
             window: |macos_gui|::Window
-        ) -> bool {
+        ) -> bool8 {
             |macos_gui|::macos_window_destroy(window);
             true
         }
@@ -242,7 +242,7 @@ public MacosGuiProvider satisfies |app|::Gui {
     machine pump_message(
         window_state: @mutable |macos_gui|::Window,
         message: @mutable |windows_gui_host|::WindowsMessage,
-        close_requested: @mutable bool
+        close_requested: @mutable bool8
     ) -> u32
         reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
         let scratch: [u64; 6] = [0, 0, 0, 0, 0, 0];

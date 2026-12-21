@@ -317,7 +317,7 @@ public machine advance(
 public machine valid(
     model: @Model,
     initial_x: i64
-) -> bool {
+) -> bool8 {
     transition model.birth >= 0.0 && model.translation >= 0.0 && model.decay_x >= 0.0 && model.decay_y >= 0.0 && initial_x >= 0 && initial_x <= 100000
             && model.seed > 0 && model.seed < 2147483647 {
         true -> accepted(),
@@ -325,12 +325,12 @@ public machine valid(
     }
 
     machine accepted(
-    ) -> bool {
+    ) -> bool8 {
         true
     }
 
     machine refused(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }

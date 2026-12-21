@@ -10,7 +10,7 @@ public data Raw {
 // digit caps bound execution even on an unterminated hostile stream.
 public machine read(
     raw: @mutable Raw
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardInput
     invokes |console|::Console
     blocks?
@@ -25,12 +25,12 @@ public machine read(
         bytes: u64,
         accumulator: f64,
         scale: f64,
-        negative: bool,
-        active: bool,
-        fraction: bool,
+        negative: bool8,
+        active: bool8,
+        fraction: bool8,
         digits: u64,
         decimals: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -45,12 +45,12 @@ public machine read(
         bytes: u64,
         accumulator: f64,
         scale: f64,
-        negative: bool,
-        active: bool,
-        fraction: bool,
+        negative: bool8,
+        active: bool8,
+        fraction: bool8,
         digits: u64,
         decimals: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -68,13 +68,13 @@ public machine read(
         bytes: u64,
         accumulator: f64,
         scale: f64,
-        negative: bool,
-        active: bool,
-        fraction: bool,
+        negative: bool8,
+        active: bool8,
+        fraction: bool8,
         digits: u64,
         decimals: u64,
         character: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -95,12 +95,12 @@ public machine read(
         bytes: u64,
         accumulator: f64,
         scale: f64,
-        negative: bool,
-        fraction: bool,
+        negative: bool8,
+        fraction: bool8,
         digits: u64,
         decimals: u64,
         character: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -117,10 +117,10 @@ public machine read(
         bytes: u64,
         accumulator: f64,
         scale: f64,
-        negative: bool,
-        active: bool,
+        negative: bool8,
+        active: bool8,
         digits: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -135,10 +135,10 @@ public machine read(
         raw: @mutable Raw,
         accumulator: f64,
         scale: f64,
-        negative: bool,
-        active: bool,
+        negative: bool8,
+        active: bool8,
         digits: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -153,10 +153,10 @@ public machine read(
         bytes: u64,
         accumulator: f64,
         scale: f64,
-        negative: bool,
+        negative: bool8,
         digits: u64,
-        finished: bool
-    ) -> bool
+        finished: bool8
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -172,9 +172,9 @@ public machine read(
         bytes: u64,
         accumulator: f64,
         scale: f64,
-        negative: bool,
-        finished: bool
-    ) -> bool
+        negative: bool8,
+        finished: bool8
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -189,19 +189,19 @@ public machine read(
     }
 
     machine good(
-    ) -> bool {
+    ) -> bool8 {
         true
     }
 
     machine bad(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }
 
 machine sign(
     accumulator: f64,
-    negative: bool
+    negative: bool8
 ) -> f64 {
     transition negative {
         true -> minus(accumulator),

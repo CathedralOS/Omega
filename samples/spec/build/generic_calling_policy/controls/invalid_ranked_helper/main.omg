@@ -7,7 +7,7 @@ public data Box<Element> {
 boundary trait ValuePlan {
     machine plan(
         signature: |calling|::BoundarySignature,
-        allow_vectors: bool,
+        allow_vectors: bool8,
         width: u64
     ) -> |calling|::BoundaryPlanResult
         reaches none;
@@ -15,7 +15,7 @@ boundary trait ValuePlan {
 SysVValuePlan satisfies ValuePlan {
     machine plan(
         signature: |calling|::BoundarySignature,
-        allow_vectors: bool,
+        allow_vectors: bool8,
         width: u64
     ) -> |calling|::BoundaryPlanResult {
         scalar_plan(signature, allow_vectors, checked_width(width), |calling|::MachineRegister::X86Rax, |calling|::MachineRegime::X86Long64, 0)
@@ -24,7 +24,7 @@ SysVValuePlan satisfies ValuePlan {
 MicrosoftValuePlan satisfies ValuePlan {
     machine plan(
         signature: |calling|::BoundarySignature,
-        allow_vectors: bool,
+        allow_vectors: bool8,
         width: u64
     ) -> |calling|::BoundaryPlanResult {
         scalar_plan(signature, allow_vectors, checked_width(width), |calling|::MachineRegister::X86Rax, |calling|::MachineRegime::X86Long64, 32)
@@ -33,7 +33,7 @@ MicrosoftValuePlan satisfies ValuePlan {
 AapcsValuePlan satisfies ValuePlan {
     machine plan(
         signature: |calling|::BoundarySignature,
-        allow_vectors: bool,
+        allow_vectors: bool8,
         width: u64
     ) -> |calling|::BoundaryPlanResult {
         scalar_plan(
@@ -99,7 +99,7 @@ LocalMap satisfies LocalEntry {
 
 machine scalar_plan(
     signature: |calling|::BoundarySignature,
-    allow_vectors: bool,
+    allow_vectors: bool8,
     width: u64,
     register: |calling|::MachineRegister,
     regime: |calling|::MachineRegime,
@@ -113,7 +113,7 @@ machine scalar_plan(
     machine select_result(
         signature: |calling|::BoundarySignature,
         result: u64,
-        allow_vectors: bool,
+        allow_vectors: bool8,
         width: u64,
         register: |calling|::MachineRegister,
         regime: |calling|::MachineRegime,
@@ -128,7 +128,7 @@ machine scalar_plan(
     machine accept(
         signature: |calling|::BoundarySignature,
         result: u64,
-        allow_vectors: bool,
+        allow_vectors: bool8,
         width: u64,
         register: |calling|::MachineRegister,
         regime: |calling|::MachineRegime,

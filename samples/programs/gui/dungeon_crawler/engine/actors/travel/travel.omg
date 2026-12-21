@@ -7,7 +7,7 @@ public machine move_actor<const Rooms: u64>(
     actor: |actor_state|::Actor<Rooms>,
     dungeon: @|rooms|::Dungeon<Rooms>,
     direction: i32,
-    key: bool
+    key: bool8
 ) -> |actor_state|::Actor<Rooms>
     requires Rooms >= 1 && actor.room < Rooms && direction >= -1 && direction < 4 {
     transition direction >= 0 && actor.active && actor.vitality.current > 0 {
@@ -19,7 +19,7 @@ public machine move_actor<const Rooms: u64>(
         actor: |actor_state|::Actor<Rooms>,
         dungeon: @|rooms|::Dungeon<Rooms>,
         direction: i32,
-        key: bool
+        key: bool8
     ) -> |actor_state|::Actor<Rooms>
         requires Rooms >= 1 && actor.room < Rooms && direction >= 0 && direction < 4 {
         let x: i32 = |coordinates|::step_x(actor.position, direction, actor.speed);
@@ -32,7 +32,7 @@ machine resolve_step<const Rooms: u64>(
     actor: |actor_state|::Actor<Rooms>,
     dungeon: @|rooms|::Dungeon<Rooms>,
     direction: i32,
-    key: bool,
+    key: bool8,
     x: i32,
     y: i32
 ) -> |actor_state|::Actor<Rooms>
@@ -44,7 +44,7 @@ machine resolve_step<const Rooms: u64>(
         && x < |coordinates|::STEP_X_LIMIT
         && y >= |coordinates|::STEP_MIN
         && y < |coordinates|::STEP_Y_LIMIT {
-    let crossing: bool = (direction == 0 && y <= |configuration|::COLLIDER_RADIUS) || (direction == 1 && x >= |configuration|::ROOM_WIDTH - |configuration|::COLLIDER_RADIUS - 1)
+    let crossing: bool8 = (direction == 0 && y <= |configuration|::COLLIDER_RADIUS) || (direction == 1 && x >= |configuration|::ROOM_WIDTH - |configuration|::COLLIDER_RADIUS - 1)
         || (direction == 2 && y >= |configuration|::ROOM_HEIGHT - |configuration|::COLLIDER_RADIUS - 1) || (direction == 3 && x <= |configuration|::COLLIDER_RADIUS);
     transition crossing {
         true -> door(actor, dungeon, direction, key),
@@ -55,7 +55,7 @@ machine resolve_step<const Rooms: u64>(
         actor: |actor_state|::Actor<Rooms>,
         dungeon: @|rooms|::Dungeon<Rooms>,
         direction: i32,
-        key: bool
+        key: bool8
     ) -> |actor_state|::Actor<Rooms>
         requires Rooms >= 1 && actor.room < Rooms && direction >= 0 && direction < 4 {
         let room: u64 = actor.room;
@@ -76,7 +76,7 @@ machine resolve_step<const Rooms: u64>(
         actor: |actor_state|::Actor<Rooms>,
         dungeon: @|rooms|::Dungeon<Rooms>,
         direction: i32,
-        key: bool,
+        key: bool8,
         x: i32,
         y: i32
     ) -> |actor_state|::Actor<Rooms>
@@ -91,7 +91,7 @@ machine resolve_step<const Rooms: u64>(
         actor: |actor_state|::Actor<Rooms>,
         dungeon: @|rooms|::Dungeon<Rooms>,
         direction: i32,
-        key: bool,
+        key: bool8,
         x: i32,
         y: i32
     ) -> |actor_state|::Actor<Rooms>
@@ -113,7 +113,7 @@ machine resolve_step<const Rooms: u64>(
         actor: |actor_state|::Actor<Rooms>,
         dungeon: @|rooms|::Dungeon<Rooms>,
         direction: i32,
-        key: bool,
+        key: bool8,
         x: i32,
         y: i32
     ) -> |actor_state|::Actor<Rooms>

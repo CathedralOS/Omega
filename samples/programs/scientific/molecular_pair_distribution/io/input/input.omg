@@ -4,7 +4,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 
 public data InputReader {
     remaining: i32 in |numeric_policy|::Wrapping;
-    exhausted: bool;
+    exhausted: bool8;
 }
 public data Token {
     case Invalid;
@@ -113,7 +113,7 @@ public machine token(
         byte: i32,
         magnitude: i32 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     ) -> Token
         blocks?
         crashes? Trap
@@ -129,7 +129,7 @@ public machine token(
         byte: i32,
         magnitude: i32 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     ) -> Token
         blocks?
         crashes? Trap
@@ -145,7 +145,7 @@ public machine token(
         reader: @mutable InputReader,
         magnitude: i32 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     ) -> Token
         blocks?
         crashes? Trap
@@ -163,7 +163,7 @@ public machine token(
         byte: i32,
         magnitude: i32 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     ) -> Token
         blocks?
         crashes? Trap
@@ -177,7 +177,7 @@ public machine token(
     machine finish(
         magnitude: i32 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     ) -> Token {
         transition digits > 0 {
             true -> signed_value(magnitude, negative),
@@ -187,7 +187,7 @@ public machine token(
 
     machine signed_value(
         magnitude: i32 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     ) -> Token {
         transition negative {
             true -> Token::Number { value: (0 - magnitude) as - |numeric_policy|::Wrapping },

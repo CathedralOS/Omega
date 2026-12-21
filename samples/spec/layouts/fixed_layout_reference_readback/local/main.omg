@@ -78,7 +78,7 @@ machine update<'source, 'storage, const Marker: u64>(
 machine observe<'source, 'storage>(
     pointer: @'source |layout|::LayoutStorage<Payload, PayloadLayout<7u64>>,
     storage: @'storage u64
-) -> bool {
+) -> bool8 {
     let result: Readback<'source, |layout|::LayoutStorage<Payload, PayloadLayout<7u64>>> = update::<7u64>(pointer, storage);
     result.value == 7u64 && result.pointer.value == 43u64
 }
@@ -88,7 +88,7 @@ machine main()
     mutable pointee: |layout|::LayoutStorage<Payload, PayloadLayout<7u64>>;
     pointee.value = 43u64;
     let storage: u64 = 23u64;
-    let result: bool = observe(@pointee, @storage);
+    let result: bool8 = observe(@pointee, @storage);
     transition result && pointee.value == 43u64 {
         true -> done(),
         _ -> bad()

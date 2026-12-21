@@ -29,7 +29,7 @@ machine first_slot(
 
 machine attempt(
     token: Token,
-    succeed: bool,
+    succeed: bool8,
     observed: u64
 ) -> Outcome {
     transition succeed {
@@ -68,7 +68,7 @@ machine observe(
 
 machine repair(
     holder: @mutable Holder,
-    succeed: bool
+    succeed: bool8
 ) {
     let alias: @mutable Token = @mutable holder.tokens[first_slot()];
     let first: Outcome = attempt($alias, succeed, observe(@mutable holder.sibling));
@@ -86,7 +86,7 @@ machine main()
     };
     repair(@mutable holder, false);
     repair(@mutable holder, true);
-    let correct: bool = holder.tokens[first_slot()].value == 44 && holder.sibling == 19 && holder.tokens[1].value == 7;
+    let correct: bool8 = holder.tokens[first_slot()].value == 44 && holder.sibling == 19 && holder.tokens[1].value == 7;
     |drop|::drop(holder.tokens[first_slot()]);
     |drop|::drop(holder.tokens[1]);
     transition correct {

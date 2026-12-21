@@ -25,7 +25,7 @@ machine apply<const Count: u64, const Callback: CountedCallback<Count>>(
 machine hold(
     first: u64,
     second: u64
-) -> bool
+) -> bool8
     requires first == 4
     requires second == 2 {
     true

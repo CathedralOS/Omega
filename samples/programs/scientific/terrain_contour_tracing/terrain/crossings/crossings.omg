@@ -78,7 +78,7 @@ public machine crossings(
         end: u64,
         column: u64,
         row: u64,
-        is_horizontal: bool
+        is_horizontal: bool8
     )
         terminates? {
         transition start < 9 && end < 9 && edge_index < 12 {
@@ -95,7 +95,7 @@ public machine crossings(
         end: u64,
         column: u64,
         row: u64,
-        is_horizontal: bool
+        is_horizontal: bool8
     )
         terminates?
         requires start < 9
@@ -117,7 +117,7 @@ public machine crossings(
         b: i32 in |numeric_policy|::Wrapping,
         column: u64,
         row: u64,
-        is_horizontal: bool
+        is_horizontal: bool8
     )
         terminates?
         requires edge_index < 12 {
@@ -136,7 +136,7 @@ public machine crossings(
         denominator: i32 in |numeric_policy|::Wrapping,
         column: u64,
         row: u64,
-        is_horizontal: bool
+        is_horizontal: bool8
     )
         terminates?
         requires edge_index < 12

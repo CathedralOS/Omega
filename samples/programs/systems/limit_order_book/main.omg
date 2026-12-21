@@ -27,7 +27,7 @@ machine scenario(
     let cheap: u64 = |audit|::depth(ledger, false, 100);
     let queue: u64 = |audit|::depth(ledger, false, 101);
     let bids: u64 = |audit|::depth(ledger, true, 99);
-    let valid: bool = |audit|::balanced(ledger, 0, 0, 16);
+    let valid: bool8 = |audit|::balanced(ledger, 0, 0, 16);
     transition valid && cheap == 2 && queue == 8 && bids == 6 && ledger.orders[7].removed == 1 {
         true -> cross(ledger),
         _ -> fail(1)
@@ -40,7 +40,7 @@ machine scenario(
         crashes? Trap {
         |console|::Console::write_line("asks 100x2 101x8, bid 99x6");
         |book|::submit(ledger, 0, true, 101, 5);
-        let valid: bool = |audit|::balanced(ledger, 5, 503, 11);
+        let valid: bool8 = |audit|::balanced(ledger, 5, 503, 11);
         let depth: u64 = |audit|::depth(ledger, false, 101);
         transition valid && depth == 5 && ledger.orders[5].filled == 2 && ledger.orders[7].open_units == 1 && ledger.orders[2].filled == 0 && ledger.orders[0].cents == 503 {
             true -> increase(ledger),
@@ -57,7 +57,7 @@ machine scenario(
         |book|::modify(ledger, 7, 101, 3);
         |book|::submit(ledger, 3, true, 0, 2);
         |book|::cancel(ledger, 2);
-        let valid: bool = |audit|::balanced(ledger, 7, 705, 9);
+        let valid: bool8 = |audit|::balanced(ledger, 7, 705, 9);
         let depth: u64 = |audit|::depth(ledger, false, 101);
         transition valid && depth == 3 && ledger.orders[2].removed == 2 && ledger.orders[2].filled == 2 && ledger.orders[7].open_units == 3 {
             true -> reprice(ledger),
@@ -72,7 +72,7 @@ machine scenario(
         crashes? Trap {
         |console|::Console::write_line("replacement loses priority, cancellation removes 2");
         |book|::modify(ledger, 7, 98, 8);
-        let valid: bool = |audit|::balanced(ledger, 13, 1299, 2);
+        let valid: bool8 = |audit|::balanced(ledger, 13, 1299, 2);
         let depth: u64 = |audit|::depth(ledger, false, 98);
         transition valid && depth == 2 && ledger.orders[1].cents == 594 && ledger.orders[7].filled == 9 {
             true -> limited_buy(ledger),
@@ -88,7 +88,7 @@ machine scenario(
         |console|::Console::write_line("repriced ask sells 6 at 99, rests 2 at 98");
         |book|::submit(ledger, 11, false, 102, 1);
         |book|::submit(ledger, 4, true, 100, 5);
-        let valid: bool = |audit|::balanced(ledger, 15, 1495, 4);
+        let valid: bool8 = |audit|::balanced(ledger, 15, 1495, 4);
         let asks: u64 = |audit|::depth(ledger, false, 102);
         let bids: u64 = |audit|::depth(ledger, true, 100);
         transition valid && asks == 1 && bids == 3 && ledger.orders[4].cents == 196 {
@@ -107,7 +107,7 @@ machine scenario(
         |book|::submit(ledger, 6, true, 100, 4);
         |book|::submit(ledger, 8, true, 101, 2);
         |book|::submit(ledger, 9, false, 0, 4);
-        let valid: bool = |audit|::balanced(ledger, 19, 1897, 5);
+        let valid: bool8 = |audit|::balanced(ledger, 19, 1897, 5);
         let depth: u64 = |audit|::depth(ledger, true, 100);
         transition valid && depth == 5 && ledger.orders[4].open_units == 1 && ledger.orders[6].open_units == 4 && ledger.orders[8].filled == 2
                 && ledger.orders[9].cents == 402 {
@@ -123,7 +123,7 @@ machine scenario(
         crashes? Trap {
         |console|::Console::write_line("sell 4 for 402 cents, bid depth at 100 is 5");
         |book|::submit(ledger, 10, false, 0, 7);
-        let valid: bool = |audit|::balanced(ledger, 24, 2397, 0);
+        let valid: bool8 = |audit|::balanced(ledger, 24, 2397, 0);
         let depth: u64 = |audit|::depth(ledger, true, 100);
         transition valid && depth == 0 && ledger.orders[10].removed == 2 && ledger.orders[10].filled == 5 && ledger.orders[10].cents == 500 {
             true -> success(),

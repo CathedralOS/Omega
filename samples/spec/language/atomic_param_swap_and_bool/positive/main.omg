@@ -2,10 +2,10 @@
 use {omega}/language/core/memory/layout.omg;
 
 domain < const Bound: u32 > u32::AtMost<Bound> requires self <= Bound;
-domain bool::FalseOnly requires self == false;
+domain bool8::FalseOnly requires self == false;
 data Cells {
     level: Atomic<u32 in AtMost<100>>;
-    flag: Atomic<bool in FalseOnly>;
+    flag: Atomic<bool8 in FalseOnly>;
 }
 
 machine swap_level(
@@ -33,18 +33,18 @@ machine main()
     let previous: u32 = swap_level(@cells.level, 42 as + AtMost<100>);
 
     let matched: |layout|::AtomicCompareExchangeOutcome<u32 in AtMost<100>> = exchange_level(@cells.level, 42 as + AtMost<100>, 73 as + AtMost<100>);
-    let exchanged: bool = match matched {
+    let exchanged: bool8 = match matched {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> true,
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> false
     };
     let missed: |layout|::AtomicCompareExchangeOutcome<u32 in AtMost<100>> = exchange_level(@cells.level, 42 as + AtMost<100>, 99 as + AtMost<100>);
-    let saw_resident: bool = match missed {
+    let saw_resident: bool8 = match missed {
         |layout|::AtomicCompareExchangeOutcome::Exchanged -> false,
         |layout|::AtomicCompareExchangeOutcome::Mismatched { observed } -> (observed as - AtMost<100>) == 73
     };
     let current: u32 = cells.level.load(Receive) as - AtMost<100>;
     cells.flag.store(false as + FalseOnly, NoOrdering);
-    let flag: bool = cells.flag.load(NoOrdering) as - FalseOnly;
+    let flag: bool8 = cells.flag.load(NoOrdering) as - FalseOnly;
     transition previous == 10 && exchanged && saw_resident && current == 73 && !flag {
         true -> done(),
         _ -> bad()

@@ -71,7 +71,7 @@ machine select_slot<'table>(
     slots: @'table [PacketSlot; 4],
     primary_index: u64,
     fallback_index: u64,
-    use_primary: bool
+    use_primary: bool8
 ) -> @'table PacketSlot
     requires primary_index < 4u64 && fallback_index < 4u64 {
     transition use_primary {
@@ -142,7 +142,7 @@ machine process_request(
     table: @mutable PacketTable,
     primary_index: u64,
     fallback_index: u64,
-    use_primary: bool,
+    use_primary: bool8,
     start_offset: u64,
     end_offset: u64
 )

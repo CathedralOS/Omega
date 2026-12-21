@@ -6,17 +6,17 @@ machine halt(
     crash Abort;
 }
 
-data StepCallback = machine(ready: bool) -> u32 reaches none crashes? Abort;
+data StepCallback = machine(ready: bool8) -> u32 reaches none crashes? Abort;
 
 machine apply<const Callback: StepCallback>(
-    ready: bool
+    ready: bool8
 ) -> u32
     crashes? Abort {
     Callback(ready)
 }
 
 machine safe_step(
-    ready: bool
+    ready: bool8
 ) -> u32 {
     transition ready {
         true -> pass(),
@@ -35,7 +35,7 @@ machine safe_step(
 }
 
 machine aborting_step(
-    ready: bool
+    ready: bool8
 ) -> u32
     crashes? Abort {
     transition ready {

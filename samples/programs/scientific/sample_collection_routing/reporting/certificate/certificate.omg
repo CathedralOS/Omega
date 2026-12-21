@@ -70,7 +70,7 @@ machine chosen_span<'row>(
 machine span_starts<'row>(
     span: RouteSpan<'row>,
     expected: u64
-) -> bool
+) -> bool8
     requires span.events.length >= 1 {
     span.events[0] == expected
 }
@@ -107,8 +107,8 @@ public machine report(
         let head_length: u64 = head.events.length;
         let nested: Shelf = Shelf { span: chosen_span(@certificate.best.route, 1) };
         let field_length: u64 = nested.span.events.length;
-        let parameter_ok: bool = span_starts(head, certificate.best.route[0]);
-        let call_ok: bool = span_starts(chosen_span(@certificate.best.route, 0), certificate.best.route[0]);
+        let parameter_ok: bool8 = span_starts(head, certificate.best.route[0]);
+        let call_ok: bool8 = span_starts(chosen_span(@certificate.best.route, 0), certificate.best.route[0]);
         transition head_length == 1 && field_length == 3 && parameter_ok && call_ok {
             true -> emit_optimal(certificate),
             false -> corrupt_span()

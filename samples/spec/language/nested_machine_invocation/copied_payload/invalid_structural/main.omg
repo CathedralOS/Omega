@@ -16,7 +16,7 @@ data Holder {
 
 machine take(
     holder: @mutable Holder
-) -> bool {
+) -> bool8 {
     transition holder.choice {
         Choice::Present { value } -> clear(holder, value),
         Choice::Empty -> false
@@ -25,7 +25,7 @@ machine take(
     machine clear(
         holder: @mutable Holder,
         captured: Contents
-    ) -> bool {
+    ) -> bool8 {
         holder.choice = Choice::Empty;
         captured.first == 17 && captured.second == 25 && holder.head == 641 && holder.tail == 967
     }
@@ -38,8 +38,8 @@ machine main()
         choice: Choice::Present { value: Contents { first: 17, second: 25 } },
         tail: 967
     };
-    let captured: bool = take(@mutable holder);
-    let empty: bool = take(@mutable holder);
+    let captured: bool8 = take(@mutable holder);
+    let empty: bool8 = take(@mutable holder);
     transition captured && !empty && holder.head == 641 && holder.tail == 967 {
         true -> done(),
         false -> bad()

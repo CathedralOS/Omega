@@ -4,7 +4,7 @@ machine integral(
     span: f64,
     panels: u64,
     contrast: f64,
-    difference: bool
+    difference: bool8
 ) -> f64
     requires panels >= 1 && panels <= 320 {
     lower + span + contrast

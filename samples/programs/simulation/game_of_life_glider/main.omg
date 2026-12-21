@@ -89,7 +89,7 @@ machine main(
     )
         terminates?
         blocks? {
-        let rendered: bool = main_render(main);
+        let rendered: bool8 = main_render(main);
         transition rendered {
             true -> blocks? advance(main, generation),
             _ -> blocks? bad(main)
@@ -103,7 +103,7 @@ machine main(
         terminates?
         blocks? {
         blocks? |clock|::Clock::sleep(90);
-        let advanced: bool = advance_generation(@mutable main.grid);
+        let advanced: bool8 = advance_generation(@mutable main.grid);
         transition advanced {
             true -> blocks? next_generation(main, generation),
             _ -> blocks? bad(main)
@@ -163,7 +163,7 @@ machine main(
 // It stays private until every cell has been computed from the original grid.
 machine advance_generation(
     grid: @mutable [i32; 364]
-) -> bool
+) -> bool8
     terminates? {
     mutable next: [i32; 364];
     transition {
@@ -174,7 +174,7 @@ machine advance_generation(
         grid: @mutable [i32; 364],
         next: @mutable [i32; 364],
         cell_index: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition cell_index >= 0 && cell_index < 364 {
             true -> locate_cell(grid, next, cell_index),
@@ -186,7 +186,7 @@ machine advance_generation(
         grid: @mutable [i32; 364],
         next: @mutable [i32; 364],
         cell_index: i32
-    ) -> bool
+    ) -> bool8
         requires cell_index >= 0 && cell_index < 364
         terminates? {
         let row: i32 = cell_index / 26;
@@ -201,7 +201,7 @@ machine advance_generation(
         grid: @mutable [i32; 364],
         next: @mutable [i32; 364],
         cell_index: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition cell_index >= 0 && cell_index < 364 {
             true -> apply_rules(grid, next, cell_index),
@@ -213,7 +213,7 @@ machine advance_generation(
         grid: @mutable [i32; 364],
         next: @mutable [i32; 364],
         cell_index: i32
-    ) -> bool
+    ) -> bool8
         requires cell_index >= 0 && cell_index < 364
         terminates? {
         let count: i32 = live_neighbors(grid, cell_index);
@@ -229,7 +229,7 @@ machine advance_generation(
         next: @mutable [i32; 364],
         cell_index: i32,
         cell: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition cell_index >= 0 && cell_index < 364 {
             true -> store_cell(grid, next, cell_index, cell),
@@ -242,7 +242,7 @@ machine advance_generation(
         next: @mutable [i32; 364],
         cell_index: i32,
         cell: i32
-    ) -> bool
+    ) -> bool8
         requires cell_index >= 0 && cell_index < 364
         terminates? {
         next[cell_index] = cell;
@@ -255,7 +255,7 @@ machine advance_generation(
         grid: @mutable [i32; 364],
         next: @mutable [i32; 364],
         cell_index: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition cell_index >= 0 && cell_index < 364 {
             true -> copy_cell(grid, next, cell_index),
@@ -267,7 +267,7 @@ machine advance_generation(
         grid: @mutable [i32; 364],
         next: @mutable [i32; 364],
         cell_index: i32
-    ) -> bool
+    ) -> bool8
         requires cell_index >= 0 && cell_index < 364
         terminates? {
         let cell: i32 = next[cell_index];
@@ -278,12 +278,12 @@ machine advance_generation(
     }
 
     machine done(
-    ) -> bool {
+    ) -> bool8 {
         true
     }
 
     machine invalid(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }
@@ -407,7 +407,7 @@ machine live_neighbors(
 // in Main; row/column positions travel as values on the edges that use them.
 machine main_render(
     main: @mutable Main
-) -> bool
+) -> bool8
     terminates?
     reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     mutable home: [u8; 3] = "XXX";
@@ -424,7 +424,7 @@ machine main_render(
         main: @mutable Main,
         line: @mutable [u8; 24],
         row: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition row >= 1 && row <= 12 {
             true -> render_column(main, line, row, 0),
@@ -437,7 +437,7 @@ machine main_render(
         line: @mutable [u8; 24],
         row: i32,
         column: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition column >= 0 && column < 24 {
             true -> cell_bounds(main, line, row, column),
@@ -450,7 +450,7 @@ machine main_render(
         line: @mutable [u8; 24],
         row: i32,
         column: i32
-    ) -> bool
+    ) -> bool8
         requires column >= 0 && column < 24
         terminates? {
         transition row >= 1 && row <= 12 {
@@ -464,7 +464,7 @@ machine main_render(
         line: @mutable [u8; 24],
         row: i32,
         column: i32
-    ) -> bool
+    ) -> bool8
         requires row >= 1 && row <= 12 && column >= 0 && column < 24
         terminates? {
         let cell_index: i32 = row * 26 + (column + 1);
@@ -480,7 +480,7 @@ machine main_render(
         row: i32,
         column: i32,
         cell_index: i32
-    ) -> bool
+    ) -> bool8
         requires cell_index >= 0 && cell_index < 364 && column >= 0 && column < 24
         terminates? {
         let cell: i32 = main.grid[cell_index];
@@ -496,7 +496,7 @@ machine main_render(
         row: i32,
         column: i32,
         cell: i32
-    ) -> bool
+    ) -> bool8
         requires column >= 0 && column < 24
         terminates? {
         transition cell == 1 {
@@ -510,7 +510,7 @@ machine main_render(
         line: @mutable [u8; 24],
         row: i32,
         column: i32
-    ) -> bool
+    ) -> bool8
         requires column >= 0 && column < 24
         terminates? {
         line[column] = 35; // '#', an ASCII byte.
@@ -524,7 +524,7 @@ machine main_render(
         line: @mutable [u8; 24],
         row: i32,
         column: i32
-    ) -> bool
+    ) -> bool8
         requires column >= 0 && column < 24
         terminates? {
         line[column] = 32; // Space, an ASCII byte.
@@ -538,7 +538,7 @@ machine main_render(
         line: @mutable [u8; 24],
         row: i32,
         column: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition column >= 0 && column < 24 {
             true -> advance_column(main, line, row, column),
@@ -551,7 +551,7 @@ machine main_render(
         line: @mutable [u8; 24],
         row: i32,
         column: i32
-    ) -> bool
+    ) -> bool8
         requires column >= 0 && column < 24
         terminates? {
         transition {
@@ -563,7 +563,7 @@ machine main_render(
         main: @mutable Main,
         line: @mutable [u8; 24],
         row: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         |console|::Console::write_line(@line[..]);
         transition row >= 0 && row <= 12 {
@@ -576,7 +576,7 @@ machine main_render(
         main: @mutable Main,
         line: @mutable [u8; 24],
         row: i32
-    ) -> bool
+    ) -> bool8
         requires row >= 0 && row <= 12
         terminates? {
         transition {
@@ -585,12 +585,12 @@ machine main_render(
     }
 
     machine done(
-    ) -> bool {
+    ) -> bool8 {
         true
     }
 
     machine invalid(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }

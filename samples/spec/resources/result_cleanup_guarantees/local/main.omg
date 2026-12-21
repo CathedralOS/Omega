@@ -1,10 +1,10 @@
 // The shared Seed.ready == true observation survives each place into make_token(@seed), whose completed result is ready for normal shared-call cleanup.
 // Expected exit: 0
 data Seed [copy] {
-    ready: bool;
+    ready: bool8;
 }
 data Token dropped by drop_token {
-    ready: bool;
+    ready: bool8;
     value: u64;
 }
 

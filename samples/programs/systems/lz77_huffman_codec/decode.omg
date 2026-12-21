@@ -37,7 +37,7 @@ machine lookup(
 public machine decompress(
     bytes: @[u8],
     output: @mutable [u8]
-) -> bool
+) -> bool8
     terminates? {
     mutable state: Decoder;
     state.size = |bits|::take(bytes, @mutable state.reader, 8);
@@ -45,7 +45,7 @@ public machine decompress(
     state.book.lengths[1] = |bits|::take(bytes, @mutable state.reader, 2);
     state.book.lengths[2] = |bits|::take(bytes, @mutable state.reader, 2);
     state.book.lengths[3] = |bits|::take(bytes, @mutable state.reader, 2);
-    let valid: bool = |huffman|::canonical(@mutable state.book);
+    let valid: bool8 = |huffman|::canonical(@mutable state.book);
     transition valid && state.size == output.length && state.size <= 64 {
         true -> next(bytes, output, @mutable state, 0),
         _ -> false
@@ -56,7 +56,7 @@ public machine decompress(
         output: @mutable [u8],
         state: @mutable Decoder,
         position: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition state.reader.failed {
             true -> false,
@@ -69,7 +69,7 @@ public machine decompress(
         output: @mutable [u8],
         state: @mutable Decoder,
         position: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition position < output.length {
             true -> prefix(bytes, output, state, position, 0, 0),
@@ -80,7 +80,7 @@ public machine decompress(
     machine padding(
         bytes: @[u8],
         state: @mutable Decoder
-    ) -> bool
+    ) -> bool8
         terminates? {
         let width: u64 = (8 - state.reader.count % 8) % 8;
         let tail: u64 = |bits|::take(bytes, @mutable state.reader, width);
@@ -96,7 +96,7 @@ public machine decompress(
         position: u64,
         width: u64,
         code: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition width < 3 && code < 4 {
             true -> extend(bytes, output, state, position, width + 1, code),
@@ -111,7 +111,7 @@ public machine decompress(
         position: u64,
         width: u64,
         code: u64
-    ) -> bool
+    ) -> bool8
         requires code < 4
         terminates? {
         let bit: u64 = |bits|::take(bytes, @mutable state.reader, 1);
@@ -131,7 +131,7 @@ public machine decompress(
         output: @mutable [u8],
         state: @mutable Decoder,
         position: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         let value: u64 = |bits|::take(bytes, @mutable state.reader, 8);
         transition value < 256 {
@@ -146,7 +146,7 @@ public machine decompress(
         state: @mutable Decoder,
         position: u64,
         value: u8
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition position < output.length {
             true -> append(bytes, output, state, position, value),
@@ -160,7 +160,7 @@ public machine decompress(
         state: @mutable Decoder,
         position: u64,
         value: u8
-    ) -> bool
+    ) -> bool8
         requires position < output.length
         terminates? {
         output[position] = value;
@@ -174,7 +174,7 @@ public machine decompress(
         output: @mutable [u8],
         state: @mutable Decoder,
         position: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         let offset: u64 = |bits|::take(bytes, @mutable state.reader, 4);
         let extra: u64 = |bits|::take(bytes, @mutable state.reader, 4);
@@ -191,7 +191,7 @@ public machine decompress(
         position: u64,
         distance: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition remaining == 0 {
             true -> next(bytes, output, state, position),
@@ -206,7 +206,7 @@ public machine decompress(
         position: u64,
         distance: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition position < output.length && distance <= position && remaining > 0 {
             true -> copy_byte(bytes, output, state, position, distance, remaining),
@@ -221,7 +221,7 @@ public machine decompress(
         position: u64,
         distance: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires position < output.length && distance <= position && remaining > 0
         terminates? {
         let value: u8 = output[position - distance];

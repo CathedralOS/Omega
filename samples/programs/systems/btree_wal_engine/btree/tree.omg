@@ -4,8 +4,8 @@ public data Tree {
     pages: [|page|::Page; 64];
     root: u64;
     next: u64;
-    merged: bool;
-    rotated: bool;
+    merged: bool8;
+    rotated: bool8;
 }
 
 public machine initialize(
@@ -76,7 +76,7 @@ public machine put(
     tree: @mutable Tree,
     key: u64,
     value: u64
-) -> bool
+) -> bool8
     terminates? {
     transition key > 0 && value > 0 && tree.root < 64 {
         true -> start(tree, tree.root, key, value),
@@ -88,7 +88,7 @@ public machine put(
         root: u64,
         key: u64,
         value: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires root < 64 {
         transition {
@@ -104,7 +104,7 @@ public machine put(
         parent: u64,
         key: u64,
         value: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires root < 64 && parent < 63 {
         tree.pages[parent] = |page|::single(root, |page|::blank());
@@ -121,7 +121,7 @@ public machine put(
         index: u64,
         key: u64,
         value: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index < 64 {
         let slot: u64 = |page|::position(@tree.pages[index], key);
@@ -141,7 +141,7 @@ public machine put(
         key: u64,
         value: u64,
         right: u64
-    ) -> bool {
+    ) -> bool8 {
         |page|::replace(page, slot, |page|::Entry { key: key, value: value, right: right });
         true
     }
@@ -151,7 +151,7 @@ public machine put(
         slot: u64,
         key: u64,
         value: u64
-    ) -> bool {
+    ) -> bool8 {
         |page|::insert(page, slot, |page|::Entry { key: key, value: value, right: 0 });
         true
     }
@@ -163,7 +163,7 @@ public machine put(
         child: u64,
         key: u64,
         value: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires parent < 64 && child < 64 {
         transition {
@@ -181,7 +181,7 @@ public machine put(
         right: u64,
         key: u64,
         value: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires parent < 64 && child < 64 && right < 64 {
         tree.next = right + 1;
@@ -276,7 +276,7 @@ machine balance(
 machine extreme(
     tree: @Tree,
     index: u64,
-    maximum: bool
+    maximum: bool8
 ) -> |page|::Entry
     terminates? {
     transition index > 0 && index < 64 {
@@ -287,7 +287,7 @@ machine extreme(
     machine step(
         tree: @Tree,
         index: u64,
-        maximum: bool
+        maximum: bool8
     ) -> |page|::Entry
         terminates?
         requires index < 64 {
@@ -304,7 +304,7 @@ machine extreme(
 public machine erase(
     tree: @mutable Tree,
     key: u64
-) -> bool
+) -> bool8
     terminates? {
     transition key > 0 && tree.root < 64 {
         true -> visit(tree, tree.root, key),
@@ -315,7 +315,7 @@ public machine erase(
         tree: @mutable Tree,
         index: u64,
         key: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index < 64 {
         let slot: u64 = |page|::position(@tree.pages[index], key);
@@ -331,7 +331,7 @@ public machine erase(
     machine discard(
         page: @mutable |page|::Page,
         slot: u64
-    ) -> bool {
+    ) -> bool8 {
         |page|::remove(page, slot);
         true
     }
@@ -343,7 +343,7 @@ public machine erase(
         child: u64,
         entry: |page|::Entry,
         key: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires parent < 64 && child < 64 {
         transition {
@@ -360,8 +360,8 @@ public machine erase(
         left: u64,
         right: u64,
         key: u64,
-        found: bool
-    ) -> bool
+        found: bool8
+    ) -> bool8
         terminates?
         requires parent < 64 {
         transition left > 0 && left < 64 && right > 0 && right < 64 {
@@ -377,8 +377,8 @@ public machine erase(
         left: u64,
         right: u64,
         key: u64,
-        found: bool
-    ) -> bool
+        found: bool8
+    ) -> bool8
         terminates?
         requires parent < 64 && left < 64 && right < 64 {
         transition {
@@ -394,8 +394,8 @@ public machine erase(
         slot: u64,
         child: u64,
         right: u64,
-        maximum: bool
-    ) -> bool
+        maximum: bool8
+    ) -> bool8
         terminates?
         requires parent < 64 && child < 64 {
         let replacement: |page|::Entry = extreme(tree, child, maximum);
@@ -412,7 +412,7 @@ public machine erase(
         left: u64,
         right: u64,
         key: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires parent < 64 && left < 64 && right < 64 {
         let child: u64 = balance(tree, parent, slot, left, right);

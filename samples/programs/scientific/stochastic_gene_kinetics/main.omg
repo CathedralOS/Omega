@@ -173,7 +173,7 @@ machine main(
         main: @mutable Main
     )
         terminates? {
-        let accepted: bool = |kinetics|::valid(@main.model, main.initial_x);
+        let accepted: bool8 = |kinetics|::valid(@main.model, main.initial_x);
         transition accepted {
             true -> initialize(main),
             _ -> invalid_model(main)

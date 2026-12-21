@@ -10,7 +10,7 @@ public data Pedigree {
 
 public machine valid(
     pedigree: @Pedigree
-) -> bool
+) -> bool8
     terminates? {
     transition pedigree.count >= 1 && pedigree.count <= 6 {
         true -> person(pedigree, 0 as + |numeric_policy|::Wrapping),
@@ -20,7 +20,7 @@ public machine valid(
     machine person(
         pedigree: @Pedigree,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < pedigree.count && index < 6 {
             true -> inspect(pedigree, index),
@@ -31,7 +31,7 @@ public machine valid(
     machine inspect(
         pedigree: @Pedigree,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 6
         terminates? {
         let father: i32 = pedigree.father[index as - |numeric_policy|::Wrapping];

@@ -5,7 +5,7 @@ machine main()
     mutable backing: [u8; 1] = [19];
     let windows: [@mutable [u8]; 1] = [@mutable backing[..]];
     let length: u64 = windows[0].length;
-    let observed: bool = windows[0][0] == 19 && length == 1;
+    let observed: bool8 = windows[0][0] == 19 && length == 1;
     transition observed {
         true -> done(),
         false -> bad()

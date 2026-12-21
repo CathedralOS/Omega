@@ -17,7 +17,7 @@ public machine read_number(
 
     machine scan(
         accumulated: i32 in |numeric_policy|::Saturating,
-        seen: bool,
+        seen: bool8,
         digits: u64
     ) -> i32 in |numeric_policy|::Saturating
         terminates?
@@ -32,7 +32,7 @@ public machine read_number(
 
     machine classify(
         accumulated: i32 in |numeric_policy|::Saturating,
-        seen: bool,
+        seen: bool8,
         digits: u64,
         byte: i32
     ) -> i32 in |numeric_policy|::Saturating
@@ -46,7 +46,7 @@ public machine read_number(
 
     machine separator(
         accumulated: i32 in |numeric_policy|::Saturating,
-        seen: bool,
+        seen: bool8,
         digits: u64
     ) -> i32 in |numeric_policy|::Saturating
         terminates?
@@ -87,7 +87,7 @@ public machine read_number(
 
     machine finish(
         accumulated: i32 in |numeric_policy|::Saturating,
-        seen: bool
+        seen: bool8
     ) -> i32 in |numeric_policy|::Saturating {
         transition seen {
             true -> (accumulated),
@@ -97,7 +97,7 @@ public machine read_number(
 }
 
 public machine require_end(
-) -> bool
+) -> bool8
     terminates?
     reaches |process_authority|::StandardInput
     invokes |console|::Console
@@ -112,7 +112,7 @@ public machine require_end(
 
     machine separator(
         value: i32
-    ) -> bool
+    ) -> bool8
         terminates?
         blocks? {
         transition value == 32 || value == 10 {
@@ -122,7 +122,7 @@ public machine require_end(
     }
 
     machine again(
-    ) -> bool
+    ) -> bool8
         terminates?
         blocks? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();

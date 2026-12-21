@@ -10,7 +10,7 @@ public data Input {
     bytes: u64 in |numeric_policy|::Wrapping;
     length: u64 in |numeric_policy|::Wrapping;
     token: [i32 in |numeric_policy|::Wrapping; 64];
-    valid: bool;
+    valid: bool8;
 }
 
 public machine read(
@@ -155,8 +155,8 @@ machine input_flush(
         input: @mutable Input,
         index: u64 in |numeric_policy|::Wrapping,
         value: f64,
-        negative: bool,
-        dot: bool,
+        negative: bool8,
+        dot: bool8,
         digits: u64 in |numeric_policy|::Wrapping,
         fraction: u64 in |numeric_policy|::Wrapping
     )
@@ -171,8 +171,8 @@ machine input_flush(
         input: @mutable Input,
         index: u64 in |numeric_policy|::Wrapping,
         value: f64,
-        negative: bool,
-        dot: bool,
+        negative: bool8,
+        dot: bool8,
         digits: u64 in |numeric_policy|::Wrapping,
         fraction: u64 in |numeric_policy|::Wrapping
     )
@@ -191,8 +191,8 @@ machine input_flush(
         input: @mutable Input,
         index: u64 in |numeric_policy|::Wrapping,
         value: f64,
-        negative: bool,
-        dot: bool,
+        negative: bool8,
+        dot: bool8,
         digits: u64 in |numeric_policy|::Wrapping,
         fraction: u64 in |numeric_policy|::Wrapping,
         byte: i32 in |numeric_policy|::Wrapping
@@ -208,7 +208,7 @@ machine input_flush(
     machine end_mantissa(
         input: @mutable Input,
         value: f64,
-        negative: bool,
+        negative: bool8,
         digits: u64 in |numeric_policy|::Wrapping,
         fraction: u64 in |numeric_policy|::Wrapping
     ) {
@@ -228,7 +228,7 @@ machine input_flush(
         input: @mutable Input,
         index: u64 in |numeric_policy|::Wrapping,
         value: f64,
-        negative: bool,
+        negative: bool8,
         fraction: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
@@ -242,7 +242,7 @@ machine input_flush(
         input: @mutable Input,
         index: u64 in |numeric_policy|::Wrapping,
         value: f64,
-        negative: bool,
+        negative: bool8,
         fraction: u64 in |numeric_policy|::Wrapping
     )
         requires index < 64
@@ -258,9 +258,9 @@ machine input_flush(
         input: @mutable Input,
         index: u64 in |numeric_policy|::Wrapping,
         value: f64,
-        negative: bool,
+        negative: bool8,
         fraction: u64 in |numeric_policy|::Wrapping,
-        minus: bool,
+        minus: bool8,
         power: i32 in |numeric_policy|::Wrapping,
         digits: u64 in |numeric_policy|::Wrapping
     )
@@ -275,9 +275,9 @@ machine input_flush(
         input: @mutable Input,
         index: u64 in |numeric_policy|::Wrapping,
         value: f64,
-        negative: bool,
+        negative: bool8,
         fraction: u64 in |numeric_policy|::Wrapping,
-        minus: bool,
+        minus: bool8,
         power: i32 in |numeric_policy|::Wrapping,
         digits: u64 in |numeric_policy|::Wrapping
     )
@@ -293,9 +293,9 @@ machine input_flush(
     machine exponent_end(
         input: @mutable Input,
         value: f64,
-        negative: bool,
+        negative: bool8,
         fraction: u64 in |numeric_policy|::Wrapping,
-        minus: bool,
+        minus: bool8,
         power: i32 in |numeric_policy|::Wrapping,
         digits: u64 in |numeric_policy|::Wrapping
     ) {
@@ -308,9 +308,9 @@ machine input_flush(
     machine signed_power(
         input: @mutable Input,
         value: f64,
-        negative: bool,
+        negative: bool8,
         fraction: u64 in |numeric_policy|::Wrapping,
-        minus: bool,
+        minus: bool8,
         power: i32 in |numeric_policy|::Wrapping
     ) {
         transition minus {
@@ -334,7 +334,7 @@ machine input_flush(
     machine scale(
         input: @mutable Input,
         value: f64,
-        negative: bool,
+        negative: bool8,
         power: i32 in |numeric_policy|::Wrapping
     ) {
         let exponent: i64 in |numeric_policy|::Wrapping = |numeric_conversion|::widen_i32_to_i64(power as - |numeric_policy|::Wrapping) as + |numeric_policy|::Wrapping;
@@ -348,8 +348,8 @@ machine input_flush(
     machine scale_steps(
         input: @mutable Input,
         value: f64,
-        negative: bool,
-        divide: bool,
+        negative: bool8,
+        divide: bool8,
         remaining: u64
     )
         terminates by remaining -> |nat|::Nat::Descending {
@@ -363,7 +363,7 @@ machine input_flush(
     machine signed_value(
         input: @mutable Input,
         value: f64,
-        negative: bool
+        negative: bool8
     ) {
         transition value - value == 0.0 {
             true -> sign(input, value, negative),
@@ -374,7 +374,7 @@ machine input_flush(
     machine sign(
         input: @mutable Input,
         value: f64,
-        negative: bool
+        negative: bool8
     ) {
         transition negative {
             true -> save(input, 0.0 - value),

@@ -19,5 +19,5 @@ public data EchoResult [copy] {
 }
 public data Token [copy] {
     value: i64 in |numeric_policy|::Saturating;
-    valid: bool;
+    valid: bool8;
 }

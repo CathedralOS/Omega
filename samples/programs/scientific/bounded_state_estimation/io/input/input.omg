@@ -4,7 +4,7 @@ use {omega}/language/core/float/float_operations.omg;
 // or M\n. Single digit fields bound resources and reject ambiguous parsing.
 public machine digit(
     value: u8
-) -> bool {
+) -> bool8 {
     transition {
         _ -> (value >= 48 && value <= 57)
     }
@@ -13,7 +13,7 @@ public machine digit(
 public machine configuration(
     line: @[u8; 16],
     count: u64
-) -> bool {
+) -> bool8 {
     transition {
         _ ->
             (count == 8 && line[0] == 67 && line[1] == 32 && line[2] >= 49 && line[2] <= 51 && line[3] == 32 && line[4] >= 48 && line[4] <= 51
@@ -24,7 +24,7 @@ public machine configuration(
 public machine reading(
     line: @[u8; 16],
     count: u64
-) -> bool {
+) -> bool8 {
     transition {
         _ -> (count == 5 && (line[0] == 80 || line[0] == 86) && line[1] == 32 && (line[2] == 43 || line[2] == 45) && digit(line[3]) && line[4] == 10)
     }

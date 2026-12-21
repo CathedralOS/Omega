@@ -54,7 +54,7 @@ These bodies intentionally return the same semantic results on every target;
 this row does not claim different per-OS runtime result discrimination.
 
 The [shadowing control](shadowed_scope/main.omg) retains independent same-spelled
-bool locals/parameters beside the u64 contract operands. Its
+bool8 locals/parameters beside the u64 contract operands. Its
 [foreign-scope twin](shadowed_scope/invalid/main.omg) still rejects an undeclared
 read of another machine's number. The [bounded callback control](controls/callback_capability/main.omg)
 accepts a callback usable through 512; its [twin](controls/callback_capability/invalid/main.omg)
@@ -89,7 +89,7 @@ demands callback capability through 1024 and must reject against the published
   Unsupported captured applications may still conservatively refuse when their
   substitution is unavailable; no broader generic-refinement closure is claimed.
 - Terminal and native realization must preserve exact static callback selection,
-  Item references, integer arguments, bool results and selected implementation
+  Item references, integer arguments, bool8 results and selected implementation
   identity through the ordinary provider/calling pipeline. Actual matching-host
   execution is required; authored target rows alone do not prove other hosts.
 

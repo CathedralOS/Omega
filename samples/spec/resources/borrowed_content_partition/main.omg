@@ -89,7 +89,7 @@ machine main()
     mutable strategy: Strategy = Strategy { tail: issue(), remaining: 48 };
     let first: Region in Owned = carve(@mutable strategy, 48, 16);
     let second: Region in Owned = carve(@mutable strategy, 32, 8);
-    let correct: bool = first.length == 16 && second.length == 8 && strategy.tail.length == 24 && strategy.remaining == 24;
+    let correct: bool8 = first.length == 16 && second.length == 8 && strategy.tail.length == 24 && strategy.remaining == 24;
     |drop|::drop(first);
     |drop|::drop(second);
     |drop|::drop(strategy.tail);

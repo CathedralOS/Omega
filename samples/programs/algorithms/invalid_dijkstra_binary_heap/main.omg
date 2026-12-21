@@ -11,12 +11,12 @@ data Popped<T [copy]> [copy] {
     value: T;
 }
 
-data HeapOrder<T> = machine(left: @T, right: @T) -> bool;
+data HeapOrder<T> = machine(left: @T, right: @T) -> bool8;
 
 machine ent_less(
     left: @u64,
     right: @u64
-) -> bool {
+) -> bool8 {
     $left < $right
 }
 

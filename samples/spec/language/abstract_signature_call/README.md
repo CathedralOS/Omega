@@ -16,7 +16,7 @@ from `true` to `false` and rejects `premise(kept)`. This folder covers all nine
 places.
 
 Every place copies that sentence and the same operation. The abstract signature
-`apply<machine Observe>(kept: bool) -> bool` carries the premise call
+`apply<machine Observe>(kept: bool8) -> bool8` carries the premise call
 `requires premise(kept);` beside its own callable contract. `witness`
 publishes `ensures result == true`, and `apply` authors
 `ensures Observe::ensures(kept, result)`, so instantiating `apply<witness>`
@@ -46,7 +46,7 @@ landed local plus twin came from the item's pin commit `49bf309359c`.
 ## Constant-initializer production
 
 The same fact also originates in the closed application
-`const DIRECT: bool = apply<witness>(true)`. The
+`const DIRECT: bool8 = apply<witness>(true)`. The
 [`constant_initializer/main.omg`](constant_initializer/main.omg) root preserves
 its frozen authored source, including `hold(DIRECT)` through its local read;
 its [twin](constant_initializer/invalid/main.omg) changes only `premise`'s result
@@ -203,7 +203,7 @@ repaired under [Forwarded applied provider](#forwarded-applied-provider).
 
 The next production keeps the same premise,
 selected body and `hold` operation, and supplies the callback's explicit static
-tuple: `const DIRECT: bool = apply<witness<1>>(true)`, with
+tuple: `const DIRECT: bool8 = apply<witness<1>>(true)`, with
 `witness<const Marker: u64>`. The unused parameter still owes its declared kind,
 carrier and bounds. The original [root](constant_initializer/applied_callback/main.omg)
 used for the historical observations below had source SHA-256
@@ -458,7 +458,7 @@ fact, so the refusal names both the instantiation and the specialized body.
    the instantiated application. The caller reads that record through
    `hold(direct)`; nothing re-establishes `direct == true` in the caller with a
    post-hoc equality guard.
-2. **Identity and lifetime:** the premise subject is one exact `bool` identity
+2. **Identity and lifetime:** the premise subject is one exact `bool8` identity
    per place (entry local, record field, explicit parameter, call result, match
    join, named constant, successor-state argument, forwarded parameter, target
    body local). The abstract signature `apply<machine Observe>` keeps its
@@ -484,7 +484,7 @@ fact, so the refusal names both the instantiation and the specialized body.
 6. **Provider settlement, layout geometry, and ABI calling plans (`Omega 00–02`):**
    every place and twin binds `ProgramEntry` for the four hosted targets; the
    corpus check leg realizes `macos_arm64` from those bindings. The premise
-   subject and the recorded result are `bool` scalars passed in registers; the
+   subject and the recorded result are `bool8` scalars passed in registers; the
    abstract application realizes its selected body as a direct call and creates
    no runtime dictionary.
 7. **Instruction selection, register homes, and activation frame realization
@@ -567,8 +567,8 @@ actual. The signature records that call's result, and the caller reads the
 record.
 
 `apply<T, machine Observe>` requires `premise<T>(kept)`. The call
-`apply<bool, witness<bool>>(kept)` substitutes that premise with the exact
-actual `bool`. `hold(direct)` requires `direct == true` and returns `direct`,
+`apply<bool8, witness<bool8>>(kept)` substitutes that premise with the exact
+actual `bool8`. `hold(direct)` requires `direct == true` and returns `direct`,
 so a lowered value other than true takes `bad()` (`crash Trap`). Each twin
 changes only `premise`'s body from `true` to `false`.
 
@@ -594,8 +594,8 @@ nine twins reject the premise. Windows, macOS, and QEMU were not run.
 
 - **Establishment:** `premise<T>(kept)` is an obligation of the abstract
   signature. The body `true` discharges it only after `T` is the exact actual.
-- **Identity:** the value subject is one `bool` per place. The type actual is
-  the enclosing binder `T` at the signature and `bool` at the call.
+- **Identity:** the value subject is one `bool8` per place. The type actual is
+  the enclosing binder `T` at the signature and `bool8` at the call.
 - **Composition:** `hold(direct)` reads the recorded result. No caller guard
   re-establishes `direct == true`.
 - **Soundness:** each twin is structurally false on `premise<T>(kept)`.

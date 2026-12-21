@@ -338,7 +338,7 @@ machine build_positions(
 machine order_matches(
     t: @Topo,
     expected: @[u64; 8]
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> loop_(t, expected, 0)
@@ -348,7 +348,7 @@ machine order_matches(
         t: @Topo,
         expected: @[u64; 8],
         i: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition i < 8 {
             true -> check(t, expected, i),
@@ -360,7 +360,7 @@ machine order_matches(
         t: @Topo,
         expected: @[u64; 8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i < 8
         terminates? {
         transition t.order[i] == expected[i] {
@@ -374,7 +374,7 @@ machine order_matches(
 machine edges_ordered(
     g: @Graph,
     positions: @Positions
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> nodes(g, positions, 0)
@@ -384,7 +384,7 @@ machine edges_ordered(
         g: @Graph,
         positions: @Positions,
         u: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition u < 8 && u < g.node_count {
             true -> edges(g, positions, u, g.offsets[u], g.offsets[u + 1]),
@@ -398,7 +398,7 @@ machine edges_ordered(
         u: u64,
         e: u64,
         stop: u64
-    ) -> bool
+    ) -> bool8
         requires u < 8
         terminates? {
         transition e < stop && e < 16 {
@@ -413,7 +413,7 @@ machine edges_ordered(
         u: u64,
         e: u64,
         stop: u64
-    ) -> bool
+    ) -> bool8
         requires u < 8 && e < 16
         terminates? {
         let v: u64 = g.targets[e];
@@ -430,7 +430,7 @@ machine edges_ordered(
         e: u64,
         stop: u64,
         v: u64
-    ) -> bool
+    ) -> bool8
         requires u < 8 && e < 16 && v < 8
         terminates? {
         transition positions.at[u] < positions.at[v] {
@@ -444,7 +444,7 @@ machine verify(
     t: @Topo,
     g: @Graph,
     positions: @mutable Positions
-) -> bool
+) -> bool8
     terminates? {
     transition t.emitted_count == 8 {
         true -> build(t, g, positions),
@@ -455,7 +455,7 @@ machine verify(
         t: @Topo,
         g: @Graph,
         positions: @mutable Positions
-    ) -> bool
+    ) -> bool8
         terminates? {
         let expected: [u64; 8] = [0, 5, 2, 4, 1, 6, 3, 7];
         build_positions(t, positions);
@@ -496,12 +496,12 @@ machine main(
     init(@mutable main.topo_dag);
     compute_indeg(@mutable main.topo_dag, @main.graph_dag);
     sort(@mutable main.topo_dag, @main.graph_dag);
-    let dag_ok: bool = verify(@main.topo_dag, @main.graph_dag, @mutable main.positions);
+    let dag_ok: bool8 = verify(@main.topo_dag, @main.graph_dag, @mutable main.positions);
 
     init(@mutable main.topo_cyc);
     compute_indeg(@mutable main.topo_cyc, @main.graph_cyc);
     sort(@mutable main.topo_cyc, @main.graph_cyc);
-    let cyc_ok: bool = main.topo_cyc.emitted_count == 1 && main.topo_cyc.order[0] == 3;
+    let cyc_ok: bool8 = main.topo_cyc.emitted_count == 1 && main.topo_cyc.order[0] == 3;
 
     transition dag_ok && cyc_ok {
         true -> pass(),

@@ -24,7 +24,7 @@ public machine point(
 public machine same(
     first: Point,
     second: Point
-) -> bool {
+) -> bool8 {
     first.east == second.east && first.north == second.north
 }
 
@@ -48,7 +48,7 @@ public machine distance_squared(
 public machine append(
     polygon: @mutable Polygon,
     vertex: Point
-) -> bool {
+) -> bool8 {
     let index: u64 = polygon.count;
     transition index < 20 {
         true -> store(polygon, index, vertex),
@@ -59,7 +59,7 @@ public machine append(
         polygon: @mutable Polygon,
         index: u64,
         vertex: Point
-    ) -> bool
+    ) -> bool8
         requires index < 20 {
         polygon.vertices[index] = vertex;
         polygon.count = index + 1;

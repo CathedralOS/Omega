@@ -1,13 +1,13 @@
 use bytecode.omg;
 
 public data Span [copy] {
-    present: bool;
+    present: bool8;
     start: u64;
     end: u64;
 }
 
 public data Captures [copy] {
-    matched: bool;
+    matched: bool8;
     first: Span;
     second: Span;
 }
@@ -21,7 +21,7 @@ data Thread [copy] {
 data List {
     pending: [Thread; 64];
     depth: u64;
-    seen: [bool; 64];
+    seen: [bool8; 64];
     threads: [Thread; 64];
     count: u64;
     winner: Captures;
@@ -222,7 +222,7 @@ machine expand(
         target: u64,
         position: u64,
         captures: Captures,
-        closing: bool
+        closing: bool8
     )
         terminates?
         crashes? Trap {
@@ -238,7 +238,7 @@ machine record(
     captures: @mutable Captures,
     number: u8,
     position: u64,
-    closing: bool
+    closing: bool8
 ) {
     transition number == 1 {
         true -> update(@mutable captures.first, position, closing),
@@ -248,7 +248,7 @@ machine record(
     machine update(
         span: @mutable Span,
         position: u64,
-        closing: bool
+        closing: bool8
     ) {
         transition closing {
             true -> finish(span, position),
@@ -330,7 +330,7 @@ machine step(
 machine reset(
     list: @mutable List
 ) {
-    mutable clear: [bool; 64];
+    mutable clear: [bool8; 64];
     list.seen = clear;
     list.count = 0;
     mutable empty: Captures;
@@ -360,7 +360,7 @@ machine scan(
     buffers: @mutable Buffers,
     input: @[u8],
     position: u64,
-    even: bool
+    even: bool8
 ) -> Captures
     terminates?
     crashes? Trap {
@@ -371,7 +371,7 @@ machine scan(
 
     machine result(
         buffers: @Buffers,
-        even: bool
+        even: bool8
     ) -> Captures {
         transition even {
             true -> (buffers.even.winner),
@@ -384,7 +384,7 @@ machine scan(
         buffers: @mutable Buffers,
         input: @[u8],
         position: u64,
-        even: bool
+        even: bool8
     ) -> Captures
         requires position < input.length
         terminates?
@@ -400,7 +400,7 @@ machine scan(
         buffers: @mutable Buffers,
         byte: u8,
         position: u64,
-        even: bool
+        even: bool8
     )
         terminates?
         crashes? Trap {

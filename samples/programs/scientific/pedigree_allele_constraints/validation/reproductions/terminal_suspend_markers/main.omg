@@ -2,30 +2,30 @@
 // Marked terminal machine calls retain their ordinary operational envelope.
 // Contextual acknowledgement words followed by '(' remain callable names.
 public machine wait(
-) -> bool
+) -> bool8
     blocks? {
     true
 }
 
 public machine park(
-) -> bool
+) -> bool8
     suspends?
     blocks? {
     true
 }
 
 machine block(
-) -> bool {
+) -> bool8 {
     true
 }
 
 machine suspend(
-) -> bool {
+) -> bool8 {
     true
 }
 
 public machine relay_block(
-) -> bool
+) -> bool8
     blocks? {
     transition {
         _ -> blocks? wait()
@@ -33,7 +33,7 @@ public machine relay_block(
 }
 
 public machine relay_both(
-) -> bool
+) -> bool8
     suspends?
     blocks? {
     transition true {
@@ -43,14 +43,14 @@ public machine relay_both(
 }
 
 machine contextual(
-) -> bool {
+) -> bool8 {
     transition {
         _ -> block()
     }
 }
 
 machine contextual_suspend(
-) -> bool {
+) -> bool8 {
     transition {
         _ -> suspend()
     }
@@ -60,10 +60,10 @@ machine main()
     crashes? Trap
     suspends?
     blocks? {
-    let waited: bool = blocks? relay_block();
-    let parked: bool = suspends? blocks? relay_both();
-    let named: bool = contextual();
-    let named_suspend: bool = contextual_suspend();
+    let waited: bool8 = blocks? relay_block();
+    let parked: bool8 = suspends? blocks? relay_both();
+    let named: bool8 = contextual();
+    let named_suspend: bool8 = contextual_suspend();
     transition waited && parked && named && named_suspend {
         true -> done(),
         _ -> bad()

@@ -1,12 +1,12 @@
 public data Writer {
     bytes: [u8; 90];
     count: u64;
-    failed: bool;
+    failed: bool8;
 }
 
 public data Reader {
     count: u64;
-    failed: bool;
+    failed: bool8;
 }
 
 public machine put(

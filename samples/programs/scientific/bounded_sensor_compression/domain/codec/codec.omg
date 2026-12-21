@@ -18,7 +18,7 @@ public machine quantize(
 public machine encode(
     records: @|model|::SensorBlock,
     stream: @mutable |model|::SensorStream
-) -> bool
+) -> bool8
     terminates? {
     stream.length = 0;
     transition records.count >= 1 && records.count <= 16 && records.tolerance >= 0 && records.tolerance <= 7 {
@@ -29,7 +29,7 @@ public machine encode(
     machine header(
         records: @|model|::SensorBlock,
         stream: @mutable |model|::SensorStream
-    ) -> bool
+    ) -> bool8
         requires records.count >= 1 && records.count <= 16 && records.tolerance >= 0 && records.tolerance <= 7
         terminates? {
         stream.bytes[0] = 83;
@@ -48,7 +48,7 @@ public machine encode(
         index: i32,
         previous: i32,
         cursor: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < records.count && index < 16 && previous >= 0 && previous <= 4095 && cursor >= 5 && cursor <= 50 && records.tolerance >= 0
                 && records.tolerance <= 7 {
@@ -63,7 +63,7 @@ public machine encode(
         index: i32,
         previous: i32,
         cursor: i32
-    ) -> bool
+    ) -> bool8
         requires index >= 0
             && index < 16
             && previous >= 0
@@ -87,7 +87,7 @@ public machine encode(
         previous: i32,
         cursor: i32,
         value: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition value >= 0 && value <= 4095 && previous >= 0 && previous <= 4095 && index >= 0 && index < 16 && cursor >= 5 && cursor <= 50 {
             true -> difference(records, stream, index, cursor, value, value - previous),
@@ -102,7 +102,7 @@ public machine encode(
         cursor: i32,
         value: i32,
         delta: i32
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 16 && cursor >= 5 && cursor <= 50 && value >= 0 && value <= 4095
         terminates? {
         transition delta >= -127 && delta <= 127 {
@@ -118,7 +118,7 @@ public machine encode(
         cursor: i32,
         value: i32,
         delta: i32
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 16 && cursor >= 5 && cursor <= 50 && delta >= -127 && delta <= 127
         terminates? {
         stream.bytes[cursor] = (delta + 127) as u8;
@@ -133,7 +133,7 @@ public machine encode(
         index: i32,
         cursor: i32,
         value: i32
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 16 && cursor >= 5 && cursor <= 50 && value >= 0 && value <= 4095
         terminates? {
         stream.bytes[cursor] = 255;
@@ -149,7 +149,7 @@ public machine encode(
         stream: @mutable |model|::SensorStream,
         index: i32,
         cursor: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index == records.count && cursor >= 5 && cursor <= 53 {
             true -> complete(stream, cursor),
@@ -160,14 +160,14 @@ public machine encode(
     machine complete(
         stream: @mutable |model|::SensorStream,
         cursor: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         stream.length = cursor;
         true
     }
 
     machine invalid(
-    ) -> bool
+    ) -> bool8
         terminates? {
         false
     }
@@ -178,7 +178,7 @@ public machine encode(
 public machine decode(
     stream: @|model|::SensorStream,
     records: @mutable |model|::SensorBlock
-) -> bool
+) -> bool8
     terminates? {
     records.count = 0;
     transition stream.length >= 6 && stream.length <= 53 {
@@ -189,7 +189,7 @@ public machine decode(
     machine header(
         stream: @|model|::SensorStream,
         records: @mutable |model|::SensorBlock
-    ) -> bool
+    ) -> bool8
         terminates? {
         let count: i32 = stream.bytes[3] as i32;
         let tolerance: i32 = stream.bytes[4] as i32;
@@ -204,7 +204,7 @@ public machine decode(
         records: @mutable |model|::SensorBlock,
         count: i32,
         tolerance: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         records.count = count;
         records.tolerance = tolerance;
@@ -219,7 +219,7 @@ public machine decode(
         index: i32,
         previous: i32,
         cursor: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < records.count && index < 16 && cursor >= 5 && cursor < stream.length && cursor < 53 && previous >= 0
                 && previous <= 4095 {
@@ -234,7 +234,7 @@ public machine decode(
         index: i32,
         previous: i32,
         cursor: i32
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 16 && cursor >= 5 && cursor < 53 && previous >= 0 && previous <= 4095
         terminates? {
         let code: i32 = stream.bytes[cursor] as i32;
@@ -250,7 +250,7 @@ public machine decode(
         index: i32,
         previous: i32,
         cursor: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition cursor >= 5 && cursor <= 50 && cursor + 2 < stream.length {
             true -> absolute(stream, records, index, previous, cursor),
@@ -264,7 +264,7 @@ public machine decode(
         index: i32,
         previous: i32,
         cursor: i32
-    ) -> bool
+    ) -> bool8
         requires cursor >= 5 && cursor <= 50
         terminates? {
         let value: i32 = (stream.bytes[cursor + 1] as i32) + (stream.bytes[cursor + 2] as i32) * 256;
@@ -281,7 +281,7 @@ public machine decode(
         cursor: i32,
         value: i32,
         delta: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition delta < -127 || delta > 127 {
             true -> reconstructed(stream, records, index, cursor, value),
@@ -295,7 +295,7 @@ public machine decode(
         index: i32,
         cursor: i32,
         value: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < 16 && value >= 0 && value <= 4095 {
             true -> store(stream, records, index, cursor, value),
@@ -309,7 +309,7 @@ public machine decode(
         index: i32,
         cursor: i32,
         value: i32
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 16
         terminates? {
         records.values[index] = value;
@@ -323,13 +323,13 @@ public machine decode(
         records: @mutable |model|::SensorBlock,
         index: i32,
         cursor: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         index == records.count && cursor == stream.length
     }
 
     machine invalid(
-    ) -> bool
+    ) -> bool8
         terminates? {
         false
     }

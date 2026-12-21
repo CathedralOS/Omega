@@ -12,7 +12,7 @@ data View<'storage> {
 machine observe(
     left: @Cell,
     right: @Cell
-) -> bool {
+) -> bool8 {
     mutable view: View = View { cell: left };
     view.cell = right;
     view.cell.value == 9

@@ -48,7 +48,7 @@ machine decimal(
 
 machine map(
     cavity: @|fill|::Cavity,
-    phase: bool
+    phase: bool8
 )
     reaches |process_authority|::StandardOutput
     terminates? {
@@ -58,7 +58,7 @@ machine map(
 
     machine cell(
         cavity: @|fill|::Cavity,
-        phase: bool,
+        phase: bool8,
         index: i32 in |numeric_policy|::Wrapping,
         bit: i32 in |numeric_policy|::Wrapping
     )
@@ -71,7 +71,7 @@ machine map(
 
     machine symbol(
         cavity: @|fill|::Cavity,
-        phase: bool,
+        phase: bool8,
         index: i32 in |numeric_policy|::Wrapping,
         bit: i32 in |numeric_policy|::Wrapping
     )
@@ -87,7 +87,7 @@ machine map(
 
     machine phase_cell(
         cavity: @|fill|::Cavity,
-        phase: bool,
+        phase: bool8,
         index: i32 in |numeric_policy|::Wrapping,
         bit: i32 in |numeric_policy|::Wrapping
     )
@@ -101,7 +101,7 @@ machine map(
 
     machine character(
         cavity: @|fill|::Cavity,
-        phase: bool,
+        phase: bool8,
         index: i32 in |numeric_policy|::Wrapping,
         bit: i32 in |numeric_policy|::Wrapping,
         value: i32
@@ -115,7 +115,7 @@ machine map(
 
     machine arrival(
         cavity: @|fill|::Cavity,
-        phase: bool,
+        phase: bool8,
         index: i32 in |numeric_policy|::Wrapping,
         bit: i32 in |numeric_policy|::Wrapping
     )
@@ -129,7 +129,7 @@ machine map(
 
     machine separator(
         cavity: @|fill|::Cavity,
-        phase: bool,
+        phase: bool8,
         index: i32 in |numeric_policy|::Wrapping,
         bit: i32 in |numeric_policy|::Wrapping
     )
@@ -142,7 +142,7 @@ machine map(
 
     machine newline(
         cavity: @|fill|::Cavity,
-        phase: bool,
+        phase: bool8,
         index: i32 in |numeric_policy|::Wrapping,
         bit: i32 in |numeric_policy|::Wrapping
     )
@@ -155,7 +155,7 @@ machine map(
 
     machine space(
         cavity: @|fill|::Cavity,
-        phase: bool,
+        phase: bool8,
         index: i32 in |numeric_policy|::Wrapping,
         bit: i32 in |numeric_policy|::Wrapping
     )

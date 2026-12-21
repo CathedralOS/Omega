@@ -25,7 +25,7 @@ public machine number(
     machine digits(
         value: i32 in |numeric_policy|::Wrapping,
         divisor: u32,
-        started: bool
+        started: bool8
     )
         requires divisor > 0 && divisor <= 100000000
         terminates by divisor -> |nat|::Nat::Descending {
@@ -52,7 +52,7 @@ public machine number(
     machine next(
         value: i32 in |numeric_policy|::Wrapping,
         divisor: u32,
-        started: bool
+        started: bool8
     )
         requires divisor > 0 && divisor <= 100000000
         terminates by divisor -> |nat|::Nat::Descending {

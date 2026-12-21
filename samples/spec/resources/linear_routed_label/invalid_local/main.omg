@@ -32,7 +32,7 @@ machine consume(
 }
 
 machine exercise(
-    select: bool
+    select: bool8
 ) -> u64 {
     let claim: Claim in Issued = Claim { value: 29 } as + Issued;
     let tagged: Claim in Tagged = claim as = Issued + Label;

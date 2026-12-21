@@ -20,7 +20,7 @@ machine main(
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
     blocks?
     terminates? {
-    let parsed: bool = blocks? |protocol|::protocol_read(@mutable main.protocol);
+    let parsed: bool8 = blocks? |protocol|::protocol_read(@mutable main.protocol);
     transition parsed {
         true -> metadata(main, 0, 0 as + |numeric_policy|::Wrapping),
         false -> syntax(main)
@@ -134,7 +134,7 @@ machine main(
     machine normalization(
         main: @mutable Main
     ) {
-        let valid: bool = |model|::normalize(@mutable main.study);
+        let valid: bool8 = |model|::normalize(@mutable main.study);
         transition valid {
             true -> factors(main, 0),
             false -> absent(main)

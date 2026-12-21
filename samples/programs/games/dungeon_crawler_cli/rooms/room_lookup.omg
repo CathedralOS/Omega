@@ -28,9 +28,9 @@ machine find_room(
     )
         requires room_count <= 16, index < 16, rooms.length == 16
         terminates? {
-        let found: bool = rooms[index as - |numeric_policy|::Wrapping].cell == cell;
+        let found: bool8 = rooms[index as - |numeric_policy|::Wrapping].cell == cell;
         let next_index: u64 in |numeric_policy|::Wrapping = index + 1;
-        let has_next: bool = next_index < room_count;
+        let has_next: bool8 = next_index < room_count;
 
         // A level holds at most 16 rooms, so `next_index < 16` whenever
         // has_next holds; the conjunct admits it into the index contract.
@@ -88,9 +88,9 @@ machine find_room_mut(
     ) -> @mutable |rooms|::Room
         requires room_count <= 16, index < 16, rooms.length == 16
         terminates? {
-        let found: bool = rooms[index as - |numeric_policy|::Wrapping].cell == cell;
+        let found: bool8 = rooms[index as - |numeric_policy|::Wrapping].cell == cell;
         let next_index: u64 in |numeric_policy|::Wrapping = index + 1;
-        let has_next: bool = next_index < room_count;
+        let has_next: bool8 = next_index < room_count;
 
         transition {
             found -> @mutable rooms[index as - |numeric_policy|::Wrapping],

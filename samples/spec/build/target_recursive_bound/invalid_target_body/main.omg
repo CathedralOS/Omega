@@ -1,7 +1,7 @@
 // An acknowledged selected tail-recursive countdown carries its result bound of at most 60 into exact subtraction 60 - result.
 // Invalid: only the supplied bound changes from 60 to 61.
 public machine tick(
-) -> bool
+) -> bool8
     blocks? {
     true
 }
@@ -51,7 +51,7 @@ machine count(
         requires remaining > 0 && remaining <= 4 && value <= 60
         ensures result <= 60
         blocks? {
-        let ready: bool = blocks? tick();
+        let ready: bool8 = blocks? tick();
         transition ready {
             true -> blocks? count(remaining - 1, value),
             false -> (value)

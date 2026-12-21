@@ -22,7 +22,7 @@ public machine collision(
     arm: @|arm|::Arm,
     center: |arm|::Vector,
     radius: f64
-) -> bool
+) -> bool8
     terminates? {
     let envelope: f64 = radius + 0.02;
     transition {
@@ -34,7 +34,7 @@ public machine collision(
         center: |arm|::Vector,
         threshold: f64,
         joint: i32
-    ) -> bool
+    ) -> bool8
         requires joint >= 0 && joint < 6
         terminates? {
         let segment: |arm|::Vector = |arm|::difference(arm.points[joint + 1], arm.points[joint]);
@@ -49,13 +49,13 @@ public machine collision(
     }
 
     machine hit(
-    ) -> bool
+    ) -> bool8
         terminates? {
         true
     }
 
     machine clear(
-    ) -> bool
+    ) -> bool8
         terminates? {
         false
     }
@@ -64,7 +64,7 @@ public machine collision(
 public machine track(
     arm: @mutable |arm|::Arm,
     target: |arm|::Vector
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> iterate(arm, target, 6)
@@ -74,7 +74,7 @@ public machine track(
         arm: @mutable |arm|::Arm,
         target: |arm|::Vector,
         remaining: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         |arm|::forward(arm);
         transition remaining > 0 {
@@ -87,7 +87,7 @@ public machine track(
         arm: @mutable |arm|::Arm,
         target: |arm|::Vector,
         remaining: i32
-    ) -> bool
+    ) -> bool8
         requires remaining > 0
         terminates? {
         |arm|::step(arm, target);
@@ -99,7 +99,7 @@ public machine track(
     machine check(
         arm: @|arm|::Arm,
         target: |arm|::Vector
-    ) -> bool
+    ) -> bool8
         terminates? {
         let residual: |arm|::Vector = |arm|::difference(target, arm.points[6]);
         |arm|::dot(residual, residual) < 0.000000000001

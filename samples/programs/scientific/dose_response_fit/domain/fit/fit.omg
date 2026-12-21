@@ -454,8 +454,8 @@ machine curvature(
         candidate: @|model|::Candidate,
         sums: @mutable Curvature
     ) {
-        let low_free: bool = query.fixed != 0 && candidate.low > 0.00000001 && candidate.low < 99.99999999;
-        let high_free: bool = query.fixed != 1 && candidate.high > 0.00000001 && candidate.high < 99.99999999;
+        let low_free: bool8 = query.fixed != 0 && candidate.low > 0.00000001 && candidate.low < 99.99999999;
+        let high_free: bool8 = query.fixed != 1 && candidate.high > 0.00000001 && candidate.high < 99.99999999;
         transition low_free && high_free {
             true -> both(observations, query, candidate, sums),
             _ -> one(observations, query, candidate, sums, low_free, high_free)
@@ -499,8 +499,8 @@ machine curvature(
         query: @|model|::Profile,
         candidate: @|model|::Candidate,
         sums: @mutable Curvature,
-        low_free: bool,
-        high_free: bool
+        low_free: bool8,
+        high_free: bool8
     ) {
         transition low_free && sums.low_low > 1.0e-20 {
             true -> subtract_low(observations, query, candidate, sums),
@@ -527,7 +527,7 @@ machine curvature(
         query: @|model|::Profile,
         candidate: @|model|::Candidate,
         sums: @mutable Curvature,
-        high_free: bool
+        high_free: bool8
     ) {
         transition high_free && sums.high_high > 1.0e-20 {
             true -> subtract_high(observations, query, candidate, sums),
@@ -1345,7 +1345,7 @@ machine profile_endpoint(
     fit: @mutable |model|::Fit,
     position: u64,
     side: u64
-) -> bool
+) -> bool8
     requires position < 4 && side <= 1 {
     let edge: f64 = domain_edge(observations, position, side);
     let center: f64 = parameter(@fit.candidate, position);
@@ -1362,7 +1362,7 @@ machine profile_endpoint(
         side: u64,
         center: f64,
         edge: f64
-    ) -> bool
+    ) -> bool8
         requires position < 4 && side <= 1 {
         let query: |model|::Profile = |model|::Profile { fixed: position as i32, value: edge };
         mutable candidate: |model|::Candidate;
@@ -1381,7 +1381,7 @@ machine profile_endpoint(
         inside: f64,
         outside: f64,
         iteration: u64
-    ) -> bool
+    ) -> bool8
         requires position < 4 && side <= 1 && iteration <= 22
         terminates by iteration -> |nat|::Nat::IncreasingTo(22) {
         let middle: f64 = (inside + outside) / 2.0;
@@ -1401,7 +1401,7 @@ machine profile_endpoint(
         outside: f64,
         middle: f64,
         iteration: u64
-    ) -> bool
+    ) -> bool8
         requires position < 4 && side <= 1 && iteration <= 22
         terminates by iteration -> |nat|::Nat::IncreasingTo(22) {
         let query: |model|::Profile = |model|::Profile { fixed: position as i32, value: middle };
@@ -1423,7 +1423,7 @@ machine profile_endpoint(
         middle: f64,
         error: f64,
         iteration: u64
-    ) -> bool
+    ) -> bool8
         requires position < 4 && side <= 1 && iteration <= 22
         terminates by iteration -> |nat|::Nat::IncreasingTo(22) {
         transition iteration >= 22 {
@@ -1442,7 +1442,7 @@ machine profile_endpoint(
         middle: f64,
         error: f64,
         iteration: u64
-    ) -> bool
+    ) -> bool8
         requires position < 4 && side <= 1 && iteration < 22
         terminates by iteration -> |nat|::Nat::IncreasingTo(22) {
         transition error > fit.cutoff {
@@ -1457,7 +1457,7 @@ machine profile_endpoint(
         side: u64,
         value: f64,
         error: f64
-    ) -> bool
+    ) -> bool8
         requires position < 4 && side <= 1 {
         let slot: u64 = position * 2 + side;
         transition position < 4 && slot < 8 {
@@ -1473,7 +1473,7 @@ machine profile_endpoint(
         side: u64,
         value: f64,
         error: f64
-    ) -> bool
+    ) -> bool8
         requires position < 4 && slot < 8 {
         fit.endpoint_sse[slot] = error;
         transition side == 0 {
@@ -1486,7 +1486,7 @@ machine profile_endpoint(
         fit: @mutable |model|::Fit,
         position: u64,
         value: f64
-    ) -> bool
+    ) -> bool8
         requires position < 4 {
         fit.lower[position] = value;
         true
@@ -1496,7 +1496,7 @@ machine profile_endpoint(
         fit: @mutable |model|::Fit,
         position: u64,
         value: f64
-    ) -> bool
+    ) -> bool8
         requires position < 4 {
         fit.upper[position] = value;
         true
@@ -1571,7 +1571,7 @@ public machine fit_curve(
     )
         requires position < 4 && side <= 1
         terminates by position * 2 + side -> |nat|::Nat::IncreasingTo(9) {
-        let closed: bool = profile_endpoint(observations, fit, position, side);
+        let closed: bool8 = profile_endpoint(observations, fit, position, side);
         transition closed {
             true -> next(observations, fit, position, side),
             _ -> unidentified(fit)

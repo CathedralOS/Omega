@@ -46,13 +46,13 @@ machine consume(
 
 machine receive(
     value: Transform
-) -> bool
+) -> bool8
     reaches AffineTransforms {
     consume(value, value) == 0
 }
 
 machine observe(
-) -> bool
+) -> bool8
     reaches AffineTransforms {
     let first: Transform = AffineTransforms::make(1.25, -2.5, 3.75, -4.0, 5.5, -6.25);
     let local: Transform = first;

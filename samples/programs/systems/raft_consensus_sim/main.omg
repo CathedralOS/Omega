@@ -24,8 +24,8 @@ machine main()
     // A repeated RequestVote is idempotent. A different equally fresh candidate loses.
     let first: |raft|::Node = cluster.nodes[0];
     let rival: |raft|::Node = cluster.nodes[1];
-    let retry: bool = |raft|::request_vote(@mutable cluster.nodes[4], @first, 1);
-    let second_vote: bool = |raft|::request_vote(@mutable cluster.nodes[4], @rival, 2);
+    let retry: bool8 = |raft|::request_vote(@mutable cluster.nodes[4], @first, 1);
+    let second_vote: bool8 = |raft|::request_vote(@mutable cluster.nodes[4], @rival, 2);
     |raft|::check(retry && !second_vote && cluster.nodes[4].voted_for == 1);
     |raft|::propose(@mutable cluster.nodes[0], 10);
     |safety|::step(@mutable cluster, 0, false, 5);

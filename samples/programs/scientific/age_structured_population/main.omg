@@ -18,7 +18,7 @@ machine main(
     blocks?
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput
     crashes? Trap {
-    let verified: bool = |oracles|::reference_checks();
+    let verified: bool8 = |oracles|::reference_checks();
     transition verified {
         true -> blocks? read_input(),
         false -> oracle_error()
@@ -47,7 +47,7 @@ machine main(
         let migration0: |input|::Parsed = blocks? |input|::read_number();
         let migration1: |input|::Parsed = blocks? |input|::read_number();
         let migration2: |input|::Parsed = blocks? |input|::read_number();
-        let complete: bool = blocks? |input|::input_complete();
+        let complete: bool8 = blocks? |input|::input_complete();
         let census: |model|::Census = |model|::Census {
             newborn: newborn.value,
             juvenile: juvenile.value,

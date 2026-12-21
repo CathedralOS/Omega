@@ -9,7 +9,7 @@ machine read_first(
 machine read_both<'first, 'second>(
     first: @'first [u8],
     second: @'second [u8]
-) -> bool
+) -> bool8
     requires first.length == 1 && second.length == 1 {
     mutable cursor: @[u8] = first;
     let initial: u8 = read_first(cursor);

@@ -77,10 +77,10 @@ machine entry_start()
     ];
     mutable block: [u8; 64] = plaintext;
     |chacha|::apply(@mutable block);
-    let encrypted: bool = |merkle|::equal(@block[..], @expected[..]);
-    let audited: bool = |merkle|::audit(@block);
+    let encrypted: bool8 = |merkle|::equal(@block[..], @expected[..]);
+    let audited: bool8 = |merkle|::audit(@block);
     |chacha|::apply(@mutable block);
-    let decrypted: bool = |merkle|::equal(@block[..], @plaintext[..]);
+    let decrypted: bool8 = |merkle|::equal(@block[..], @plaintext[..]);
     transition encrypted && audited && decrypted {
         true -> {
             |console|::Console::write_line("ChaCha20 verified 64 bytes and recovered the plaintext");

@@ -4,7 +4,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 public data Raster {
     heights: [i32 in |numeric_policy|::Wrapping; 25];
     filled: [i32 in |numeric_policy|::Wrapping; 25];
-    settled: [bool; 25];
+    settled: [bool8; 25];
     outlets: [i32 in |numeric_policy|::Wrapping; 25];
     parents: [i32 in |numeric_policy|::Wrapping; 25];
     volumes: [i32 in |numeric_policy|::Wrapping; 25];

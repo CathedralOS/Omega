@@ -212,7 +212,7 @@ machine main()
 
 machine transport(
     storage: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant,
-    choose: bool
+    choose: bool8
 ) -> |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant
     crashes? Trap {
     let retained: |extent|::Extent in |extent|::Extent::Granted & |extent|::Extent::Vacant = storage;

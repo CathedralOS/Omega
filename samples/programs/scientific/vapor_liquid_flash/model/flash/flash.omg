@@ -370,7 +370,7 @@ machine compose(
 public machine verify(
     feed: @|input|::Feed,
     solution: @Solution
-) -> bool {
+) -> bool8 {
     transition {
         _ -> scan(feed, solution, 0, 0.0, 0.0)
     }
@@ -381,7 +381,7 @@ public machine verify(
         position: u32,
         liquid_sum: f64,
         vapor_sum: f64
-    ) -> bool
+    ) -> bool8
         terminates by position -> |nat|::Nat::IncreasingTo(8) {
         transition position < feed.count && position < 8 {
             true -> row(feed, solution, position, liquid_sum, vapor_sum),
@@ -395,7 +395,7 @@ public machine verify(
         position: u32,
         liquid_sum: f64,
         vapor_sum: f64
-    ) -> bool
+    ) -> bool8
         requires position < 8
         terminates by position -> |nat|::Nat::IncreasingTo(8) {
         transition solution.closure[position] <= 0.0000000001 {
@@ -408,13 +408,13 @@ public machine verify(
         solution: @Solution,
         liquid_sum: f64,
         vapor_sum: f64
-    ) -> bool {
+    ) -> bool8 {
         (solution.beta == 1.0 || (liquid_sum >= 0.99999999 && liquid_sum <= 1.00000001)) && (solution.beta == 0.0 || (vapor_sum >= 0.99999999
             && vapor_sum <= 1.00000001))
     }
 
     machine bad(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }

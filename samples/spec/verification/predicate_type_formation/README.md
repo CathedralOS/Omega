@@ -1,12 +1,12 @@
 # Predicate type formation
 
-Case membership `Boolean` plus the formed default domain recovers `T == bool`,
-so the Boolean payload is a `bool`.
+Case membership `Boolean` plus the formed default domain recovers `T == bool8`,
+so the Boolean payload is a `bool8`.
 
 Parent: `domain default predicate unification` in
 [TASKS.md](../../../../../TASKS.md). This witness is formation of that
 predicate. `Value::Boolean { value: true }` and `Value::Boolean { value: false }`
-are `Value<bool>`. The match reads only `Boolean` because `T == bool` refutes
+are `Value<bool8>`. The match reads only `Boolean` because `T == bool8` refutes
 `Integer`.
 
 | Place | Positive | Reject twin |
@@ -24,7 +24,7 @@ are `Value<bool>`. The match reads only `Boolean` because `T == bool` refutes
 
 Every positive binds the four hosted targets. The native/Psi comparison requires
 native and Terminal Psi agreement on exit 0. Each twin changes only the `true`
-formation to `Value::Integer { value: 1 }`; `Value<bool>` cannot hold
+formation to `Value::Integer { value: 1 }`; `Value<bool8>` cannot hold
 `Integer`, so formation must reject at the construction gate.
 
 The formed value reaches `payload` through each place. `field` surrounds it with
@@ -38,12 +38,12 @@ payload read changes the result.
 Requirement evidence:
 
 - **Establishment:** construction proves the complete default domain before it
-  produces the value. `Integer` fails `T == i32` on `Value<bool>`, and no caller
+  produces the value. `Integer` fails `T == i32` on `Value<bool8>`, and no caller
   guard supplies it.
 - **Composition:** the same formation is judged at a local, a field, an
   argument, a return, a join, a constant, a nested machine, another machine and
   a selected implementation.
-- **Psi 06-08 and Omega 00-09:** the formed `Value<bool>` executes through the
+- **Psi 06-08 and Omega 00-09:** the formed `Value<bool8>` executes through the
   existing layouts, calls and entry bindings; no new ABI or provider mechanism
   is claimed.
 

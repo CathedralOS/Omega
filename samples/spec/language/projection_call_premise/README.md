@@ -3,11 +3,11 @@
 A call precondition is a projection term. The call records that projection
 fact, and the caller reads the record.
 
-`project(mark: Mark) -> bool` carries `requires mark.kept`: its precondition is
+`project(mark: Mark) -> bool8` carries `requires mark.kept`: its precondition is
 the parameter projection `mark.kept`, and its body returns that projection. The
 call is admitted from the projection term, and the admission records the
 resulting fact (`direct == true`) on the call's result. The consumer
-`hold(direct: bool) requires direct == true` reads that record; the caller never
+`hold(direct: bool8) requires direct == true` reads that record; the caller never
 re-derives the fact from the carrier's bytes and never re-establishes it with a
 post-hoc equality guard.
 
@@ -132,7 +132,7 @@ drift apart.
 6. **Provider settlement, layout geometry, and ABI calling plans (`Omega 00–02`):**
    Target realization joins Build companion rows (`ProgramEntry`,
    `ProviderPlan`, `CompilerBuiltinExecution`) across all four hosted targets.
-   `Mark` (a copyable one-field record) and the `bool` result are laid out per
+   `Mark` (a copyable one-field record) and the `bool8` result are laid out per
    target, and `CallPlan`/`StatePlan` place the calls' arguments and results.
 7. **Instruction selection, register homes, and activation frame realization
    (`Omega 03–06`):** Backend lowering selects target ISA instructions for the

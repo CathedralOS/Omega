@@ -43,7 +43,7 @@ machine evaluate(
 
 machine rejected(
     pattern: @[u8]
-) -> bool
+) -> bool8
     terminates?
     crashes? Trap {
     mutable tree: |parser|::Tree;
@@ -55,7 +55,7 @@ machine span(
     actual: |vm|::Span,
     start: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     actual.present && actual.start == start && actual.end == end
 }
 
@@ -73,14 +73,14 @@ machine entry_start()
     let prefix: |vm|::Captures = evaluate("ab", "abc");
     let empty: |vm|::Captures = evaluate("(a*)", "");
     let limit: |vm|::Captures = evaluate("abcdefghijklmnop", "abcdefghijklmnop");
-    let offsets: bool = unicode.matched && span(unicode.first, 4, 7) && span(unicode.second, 7, 9);
-    let longest: bool = greedy.matched && span(greedy.first, 0, 3) && span(greedy.second, 3, 3);
-    let ordered: bool = priority.matched && span(priority.first, 0, 1) && span(priority.second, 1, 2);
-    let alternatives: bool = fallback.matched && span(fallback.first, 0, 2);
-    let isolated: bool = nested.matched && span(nested.first, 0, 2) && !nested.second.present;
-    let nullable: bool = cycle.matched && !cycle.first.present && empty.matched && span(empty.first, 0, 0);
-    let malformed: bool = rejected("(ab") && rejected("a|") && rejected("a**") && rejected("a)") && rejected("()");
-    let bounded: bool = limit.matched && rejected("abcdefghijklmnopq") && rejected("(a)(b)(c)");
+    let offsets: bool8 = unicode.matched && span(unicode.first, 4, 7) && span(unicode.second, 7, 9);
+    let longest: bool8 = greedy.matched && span(greedy.first, 0, 3) && span(greedy.second, 3, 3);
+    let ordered: bool8 = priority.matched && span(priority.first, 0, 1) && span(priority.second, 1, 2);
+    let alternatives: bool8 = fallback.matched && span(fallback.first, 0, 2);
+    let isolated: bool8 = nested.matched && span(nested.first, 0, 2) && !nested.second.present;
+    let nullable: bool8 = cycle.matched && !cycle.first.present && empty.matched && span(empty.first, 0, 0);
+    let malformed: bool8 = rejected("(ab") && rejected("a|") && rejected("a**") && rejected("a)") && rejected("()");
+    let bounded: bool8 = limit.matched && rejected("abcdefghijklmnopq") && rejected("(a)(b)(c)");
     transition offsets && longest && ordered && alternatives && isolated && nullable && !missing.matched && !prefix.matched && malformed && bounded {
         true -> report(),
         _ -> wrong()

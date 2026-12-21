@@ -60,7 +60,7 @@ machine main(
     )
         terminates?
         requires tick < 24 {
-        let okay: bool = |model|::propagate(tree, model, tick as - |numeric_policy|::Saturating);
+        let okay: bool8 = |model|::propagate(tree, model, tick as - |numeric_policy|::Saturating);
         transition okay {
             true -> emit(tree, model, tick, horizon),
             false -> failed()

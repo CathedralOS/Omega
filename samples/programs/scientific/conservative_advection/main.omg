@@ -22,7 +22,7 @@ machine main(
     terminates? {
     mutable input: |input|::Input;
     mutable field: |transport|::Field;
-    let parsed: bool = blocks? |input|::parse(@mutable input);
+    let parsed: bool8 = blocks? |input|::parse(@mutable input);
     transition parsed && input.count > 0 {
         true -> validate(@input, @mutable field),
         false -> bad_input()

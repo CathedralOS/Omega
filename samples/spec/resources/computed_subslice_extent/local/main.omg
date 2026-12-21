@@ -3,7 +3,7 @@
 machine can_window(
     items: @[u8],
     low: u64
-) -> bool {
+) -> bool8 {
     items.length == 4 && low <= 2
 }
 

@@ -18,7 +18,7 @@ public machine number(
     machine digit(
         value: i32,
         divisor: i32,
-        started: bool
+        started: bool8
     )
         terminates? {
         transition divisor >= 1 && divisor <= 10000 && value >= 0 && value <= 99999 {
@@ -30,7 +30,7 @@ public machine number(
     machine decide(
         value: i32,
         divisor: i32,
-        started: bool
+        started: bool8
     )
         requires divisor >= 1 && divisor <= 10000 && value >= 0 && value <= 99999
         terminates? {
@@ -55,7 +55,7 @@ public machine number(
     machine next(
         value: i32,
         divisor: i32,
-        started: bool
+        started: bool8
     )
         requires divisor >= 1 && divisor <= 10000
         terminates? {

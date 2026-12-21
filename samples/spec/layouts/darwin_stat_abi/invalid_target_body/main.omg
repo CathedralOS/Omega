@@ -67,7 +67,7 @@ machine receive(
 
 machine observe(
     value: |macos_arm64_filesystem_abi|::DarwinStat
-) -> bool
+) -> bool8
     reaches StatExchange {
     value.dev == -2147483647i32 && value.mode == 33188u16 && value.nlink == 3u16 && value.ino == 4294967298u64 && value.uid == 123u32 && value.gid == 456u32
         && value.rdev == -123456789i32 && value.atime.seconds == -17i64 && value.atime.nanoseconds == 123456789i64 && value.mtime.seconds == 42i64

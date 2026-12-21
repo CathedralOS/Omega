@@ -131,7 +131,7 @@ machine main(
         blocks?
         terminates? {
         |filter|::predict(@mutable main.filter);
-        let accepted: bool = |filter|::observe(@mutable main.filter, |input|::measured_value(@main.line), main.line[0] == 80);
+        let accepted: bool8 = |filter|::observe(@mutable main.filter, |input|::measured_value(@main.line), main.line[0] == 80);
         transition accepted {
             true -> blocks? checked(main, step),
             false -> singular(main, step)

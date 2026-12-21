@@ -12,19 +12,19 @@ public data Input {
     mantissas: [f64; 69];
     powers: [i32 in |numeric_policy|::Wrapping; 69];
     coefficients: [u64 in |numeric_policy|::Wrapping; 69];
-    negative: [bool; 69];
+    negative: [bool8; 69];
     count: u32 in |numeric_policy|::Saturating;
     coefficient: u64 in |numeric_policy|::Wrapping;
     fraction: i32 in |numeric_policy|::Wrapping;
     exponent: i32 in |numeric_policy|::Wrapping;
     digits: u32 in |numeric_policy|::Saturating;
     exponent_digits: u32 in |numeric_policy|::Saturating;
-    active: bool;
-    decimal: bool;
-    exponent_mode: bool;
-    negative_token: bool;
-    exponent_negative: bool;
-    exponent_sign: bool;
+    active: bool8;
+    decimal: bool8;
+    exponent_mode: bool8;
+    negative_token: bool8;
+    exponent_negative: bool8;
+    exponent_sign: bool8;
 }
 
 machine reset(
@@ -46,7 +46,7 @@ machine reset(
 
 public machine parse(
     input: @mutable Input
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardInput
     invokes |console|::Console
     blocks?
@@ -61,7 +61,7 @@ public machine parse(
     machine read(
         input: @mutable Input,
         bytes: u32 in |numeric_policy|::Saturating
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition bytes <= 4096 {
@@ -73,7 +73,7 @@ public machine parse(
     machine receive(
         input: @mutable Input,
         bytes: u32 in |numeric_policy|::Saturating
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
@@ -88,7 +88,7 @@ public machine parse(
         input: @mutable Input,
         bytes: u32 in |numeric_policy|::Saturating,
         character: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition bytes < 4096 {
@@ -101,7 +101,7 @@ public machine parse(
         input: @mutable Input,
         bytes: u32 in |numeric_policy|::Saturating,
         character: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition character >= 48 && character <= 57 {
@@ -114,7 +114,7 @@ public machine parse(
         input: @mutable Input,
         bytes: u32 in |numeric_policy|::Saturating,
         character: i32
-    ) -> bool
+    ) -> bool8
         requires character >= 48 && character <= 57
         blocks?
         terminates? {
@@ -130,7 +130,7 @@ public machine parse(
         input: @mutable Input,
         bytes: u32 in |numeric_policy|::Saturating,
         value: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition input.digits < 18 {
@@ -143,7 +143,7 @@ public machine parse(
         input: @mutable Input,
         bytes: u32 in |numeric_policy|::Saturating,
         value: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         // At most18 decimal digits: coefficient <1e18, safely inside u64.
@@ -162,7 +162,7 @@ public machine parse(
         input: @mutable Input,
         bytes: u32 in |numeric_policy|::Saturating,
         value: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         let digit: i32 = |numeric_conversion|::narrow_u64_to_i32_wrapping(value as - |numeric_policy|::Wrapping);
@@ -177,7 +177,7 @@ public machine parse(
         input: @mutable Input,
         bytes: u32 in |numeric_policy|::Saturating,
         next: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         input.exponent = next;
@@ -191,7 +191,7 @@ public machine parse(
         input: @mutable Input,
         bytes: u32 in |numeric_policy|::Saturating,
         character: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition character {
@@ -211,8 +211,8 @@ public machine parse(
     machine sign(
         input: @mutable Input,
         bytes: u32 in |numeric_policy|::Saturating,
-        negative: bool
-    ) -> bool
+        negative: bool8
+    ) -> bool8
         blocks?
         terminates? {
         transition !input.active {
@@ -224,8 +224,8 @@ public machine parse(
     machine leading_sign(
         input: @mutable Input,
         bytes: u32 in |numeric_policy|::Saturating,
-        negative: bool
-    ) -> bool
+        negative: bool8
+    ) -> bool8
         blocks?
         terminates? {
         input.active = true;
@@ -238,8 +238,8 @@ public machine parse(
     machine exponent_sign(
         input: @mutable Input,
         bytes: u32 in |numeric_policy|::Saturating,
-        negative: bool
-    ) -> bool
+        negative: bool8
+    ) -> bool8
         blocks?
         terminates? {
         transition input.exponent_mode && input.exponent_digits == 0 && !input.exponent_sign {
@@ -251,8 +251,8 @@ public machine parse(
     machine signed_exponent(
         input: @mutable Input,
         bytes: u32 in |numeric_policy|::Saturating,
-        negative: bool
-    ) -> bool
+        negative: bool8
+    ) -> bool8
         blocks?
         terminates? {
         input.exponent_sign = true;
@@ -265,7 +265,7 @@ public machine parse(
     machine point(
         input: @mutable Input,
         bytes: u32 in |numeric_policy|::Saturating
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition !input.decimal && !input.exponent_mode {
@@ -277,7 +277,7 @@ public machine parse(
     machine decimal(
         input: @mutable Input,
         bytes: u32 in |numeric_policy|::Saturating
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         input.active = true;
@@ -290,7 +290,7 @@ public machine parse(
     machine power_step(
         input: @mutable Input,
         bytes: u32 in |numeric_policy|::Saturating
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition input.digits > 0 && !input.exponent_mode {
@@ -302,7 +302,7 @@ public machine parse(
     machine scientific(
         input: @mutable Input,
         bytes: u32 in |numeric_policy|::Saturating
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         input.exponent_mode = true;
@@ -314,7 +314,7 @@ public machine parse(
     machine separate(
         input: @mutable Input,
         bytes: u32 in |numeric_policy|::Saturating
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition input.active {
@@ -325,7 +325,7 @@ public machine parse(
 
     machine finish(
         input: @mutable Input
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition input.active {
@@ -337,8 +337,8 @@ public machine parse(
     machine store(
         input: @mutable Input,
         bytes: u32 in |numeric_policy|::Saturating,
-        ending: bool
-    ) -> bool
+        ending: bool8
+    ) -> bool8
         blocks?
         terminates? {
         transition input.count < 69 && input.digits > 0 && (!input.exponent_mode || input.exponent_digits > 0) {
@@ -350,8 +350,8 @@ public machine parse(
     machine save(
         input: @mutable Input,
         bytes: u32 in |numeric_policy|::Saturating,
-        ending: bool
-    ) -> bool
+        ending: bool8
+    ) -> bool8
         blocks?
         terminates?
         requires input.count < 69 {
@@ -380,13 +380,13 @@ public machine parse(
     }
 
     machine good(
-    ) -> bool
+    ) -> bool8
         terminates? {
         true
     }
 
     machine bad(
-    ) -> bool
+    ) -> bool8
         terminates? {
         false
     }

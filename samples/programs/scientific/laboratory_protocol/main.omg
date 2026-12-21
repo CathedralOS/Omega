@@ -116,7 +116,7 @@ machine main(
 
     machine commit(
         main: @mutable Main,
-        final: bool
+        final: bool8
     )
         blocks?
         terminates? {
@@ -128,7 +128,7 @@ machine main(
 
     machine grammar(
         main: @mutable Main,
-        final: bool
+        final: bool8
     )
         blocks?
         terminates? {
@@ -142,7 +142,7 @@ machine main(
 
     machine interpret(
         main: @mutable Main,
-        final: bool
+        final: bool8
     )
         requires main.second >= 48 && main.second <= 57
         blocks?
@@ -156,7 +156,7 @@ machine main(
 
     machine report(
         main: @mutable Main,
-        final: bool
+        final: bool8
     )
         blocks?
         terminates? {

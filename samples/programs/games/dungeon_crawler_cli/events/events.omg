@@ -20,5 +20,5 @@ data RoomEvent [copy] {
     kind: RoomEventKind;
     enemy: |enemies|::Enemy;
     reward: |rewards|::Reward;
-    consumed: bool;
+    consumed: bool8;
 }

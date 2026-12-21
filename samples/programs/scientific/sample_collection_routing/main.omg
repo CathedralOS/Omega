@@ -54,7 +54,7 @@ machine main(
         collection: @mutable Collection
     )
         terminates? {
-        let valid: bool = |parse|::parse(@collection.input, @mutable collection.plan);
+        let valid: bool8 = |parse|::parse(@collection.input, @mutable collection.plan);
         transition valid {
             true -> route(collection),
             false -> invalid(collection)

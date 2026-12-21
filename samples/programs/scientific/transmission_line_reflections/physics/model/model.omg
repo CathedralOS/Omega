@@ -9,7 +9,7 @@ public data LineModel [copy] {
     load_reflection: f64;
     first_delay: u64;
     second_delay: u64;
-    alternate: bool;
+    alternate: bool8;
 }
 
 public machine preset(
@@ -81,7 +81,7 @@ public machine preset(
 
 public machine excitation(
     tick: u64,
-    alternate: bool
+    alternate: bool8
 ) -> f64 {
     transition tick < 2 {
         true -> (1.0),
@@ -90,7 +90,7 @@ public machine excitation(
 
     machine later(
         tick: u64,
-        alternate: bool
+        alternate: bool8
     ) -> f64 {
         transition alternate && (tick == 4 || tick == 5) {
             true -> (-1.0),
@@ -138,7 +138,7 @@ public machine propagate(
     tree: @mutable ReflectionTree,
     model: @LineModel,
     tick: u64
-) -> bool {
+) -> bool8 {
     transition tick < 24 && model.first_delay >= 1 && model.first_delay <= 3 && model.second_delay >= 1 && model.second_delay <= 3 {
         true -> schedule(tree, model, tick, tick + model.first_delay, tick + model.second_delay),
         false -> (false)
@@ -150,7 +150,7 @@ public machine propagate(
         tick: u64,
         first_arrival: u64,
         second_arrival: u64
-    ) -> bool {
+    ) -> bool8 {
         transition tick < 64 && first_arrival < 64 && second_arrival < 64 {
             true -> scatter(tree, model, tick, first_arrival, second_arrival),
             false -> (false)
@@ -163,7 +163,7 @@ public machine propagate(
         tick: u64,
         first_arrival: u64,
         second_arrival: u64
-    ) -> bool
+    ) -> bool8
         requires tick < 64 && first_arrival < 64 && second_arrival < 64 {
         let left: f64 = tree.to_junction_left[tick];
         let right: f64 = tree.to_junction_right[tick];

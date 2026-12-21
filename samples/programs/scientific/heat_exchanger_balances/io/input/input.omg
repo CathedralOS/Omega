@@ -20,7 +20,7 @@ public data Input {
 
 public machine parse(
     raw: @mutable Raw
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardInput
     invokes |console|::Console
     blocks?
@@ -33,9 +33,9 @@ public machine parse(
     machine read(
         raw: @mutable Raw,
         accumulator: u32 in |numeric_policy|::Saturating,
-        active: bool,
+        active: bool8,
         bytes: u32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -48,9 +48,9 @@ public machine parse(
     machine receive(
         raw: @mutable Raw,
         accumulator: u32 in |numeric_policy|::Saturating,
-        active: bool,
+        active: bool8,
         bytes: u32
-    ) -> bool
+    ) -> bool8
         requires bytes < 256
         blocks?
         terminates?
@@ -66,10 +66,10 @@ public machine parse(
     machine classify(
         raw: @mutable Raw,
         accumulator: u32 in |numeric_policy|::Saturating,
-        active: bool,
+        active: bool8,
         bytes: u32,
         character: i32
-    ) -> bool
+    ) -> bool8
         requires bytes < 256
         blocks?
         terminates?
@@ -85,7 +85,7 @@ public machine parse(
         accumulator: u32 in |numeric_policy|::Saturating,
         bytes: u32,
         character: i32
-    ) -> bool
+    ) -> bool8
         requires bytes < 256
         blocks?
         terminates?
@@ -101,10 +101,10 @@ public machine parse(
     machine delimiter(
         raw: @mutable Raw,
         accumulator: u32 in |numeric_policy|::Saturating,
-        active: bool,
+        active: bool8,
         bytes: u32,
         character: i32
-    ) -> bool
+    ) -> bool8
         requires bytes < 256
         blocks?
         terminates?
@@ -118,9 +118,9 @@ public machine parse(
     machine separate(
         raw: @mutable Raw,
         accumulator: u32 in |numeric_policy|::Saturating,
-        active: bool,
+        active: bool8,
         bytes: u32
-    ) -> bool
+    ) -> bool8
         requires bytes < 256
         blocks?
         terminates?
@@ -135,7 +135,7 @@ public machine parse(
         raw: @mutable Raw,
         accumulator: u32 in |numeric_policy|::Saturating,
         bytes: u32
-    ) -> bool
+    ) -> bool8
         requires bytes < 256
         blocks?
         terminates?
@@ -150,7 +150,7 @@ public machine parse(
         raw: @mutable Raw,
         accumulator: u32 in |numeric_policy|::Saturating,
         bytes: u32
-    ) -> bool
+    ) -> bool8
         requires bytes < 256 && raw.count < 16
         blocks?
         terminates?
@@ -165,8 +165,8 @@ public machine parse(
     machine finish(
         raw: @mutable Raw,
         accumulator: u32 in |numeric_policy|::Saturating,
-        active: bool
-    ) -> bool {
+        active: bool8
+    ) -> bool8 {
         transition active {
             true -> final_capacity(raw, accumulator),
             false -> good()
@@ -176,7 +176,7 @@ public machine parse(
     machine final_capacity(
         raw: @mutable Raw,
         accumulator: u32 in |numeric_policy|::Saturating
-    ) -> bool {
+    ) -> bool8 {
         transition raw.count < 16 {
             true -> final_store(raw, accumulator),
             false -> bad()
@@ -186,7 +186,7 @@ public machine parse(
     machine final_store(
         raw: @mutable Raw,
         accumulator: u32 in |numeric_policy|::Saturating
-    ) -> bool
+    ) -> bool8
         requires raw.count < 16 {
         raw.values[raw.count] = accumulator as - |numeric_policy|::Saturating;
         raw.count = raw.count + 1;
@@ -196,12 +196,12 @@ public machine parse(
     }
 
     machine good(
-    ) -> bool {
+    ) -> bool8 {
         true
     }
 
     machine bad(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }
@@ -209,7 +209,7 @@ public machine parse(
 public machine validate(
     raw: @Raw,
     input: @mutable Input
-) -> bool
+) -> bool8
     terminates? {
     transition raw.count >= 9 && raw.values[0] == 1 && raw.values[1] >= 1 && raw.values[1] <= 8 && raw.values[2] >= 1 && raw.values[2] <= 100
             && raw.values[3] >= 1 && raw.values[3] <= 100 && raw.values[4] >= 1 && raw.values[4] <= 100 && raw.values[5] >= 1 && raw.values[5] <= 100
@@ -221,7 +221,7 @@ public machine validate(
     machine initialize(
         raw: @Raw,
         input: @mutable Input
-    ) -> bool
+    ) -> bool8
         terminates? {
         input.stages = raw.values[1];
         input.hot_capacity = |float_operations|::F64::from_u32(raw.values[2]) * |float_operations|::F64::from_u32(raw.values[3]);
@@ -237,7 +237,7 @@ public machine validate(
         raw: @Raw,
         input: @mutable Input,
         position: u32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition position < input.stages && position < 8 {
             true -> load(raw, input, position),
@@ -249,7 +249,7 @@ public machine validate(
         raw: @Raw,
         input: @mutable Input,
         position: u32
-    ) -> bool
+    ) -> bool8
         requires position < 8
         terminates? {
         let conductance: f64 = |float_operations|::F64::from_u32(raw.values[position + 8]);
@@ -264,7 +264,7 @@ public machine validate(
         raw: @Raw,
         position: u32,
         conductance: f64
-    ) -> bool
+    ) -> bool8
         requires position < 8
         terminates? {
         input.conductance[position] = conductance;
@@ -274,12 +274,12 @@ public machine validate(
     }
 
     machine good(
-    ) -> bool {
+    ) -> bool8 {
         true
     }
 
     machine bad(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }

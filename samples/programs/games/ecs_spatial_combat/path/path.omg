@@ -1,7 +1,7 @@
 // Six columns, five rows. Cell 30 is outside the arena.
 public machine wall(
     cell: u64
-) -> bool {
+) -> bool8 {
     cell == 2 || cell == 3 || cell == 26 || cell == 27
 }
 
@@ -33,7 +33,7 @@ data Frontier {
     cost: [u64; 30];
     priority: [u64; 30];
     first_step: [u64; 30];
-    closed: [bool; 30];
+    closed: [bool8; 30];
 }
 
 // Zero denotes undiscovered. Store g + 1 so the start has cost one.

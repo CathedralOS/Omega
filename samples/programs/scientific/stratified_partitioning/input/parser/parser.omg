@@ -8,8 +8,8 @@ public data Tokens {
     count: i32 in |numeric_policy|::Saturating;
     value: i32 in |numeric_policy|::Saturating;
     bytes: i32 in |numeric_policy|::Saturating;
-    digits: bool;
-    valid: bool;
+    digits: bool8;
+    valid: bool8;
 }
 
 public machine tokens_read(

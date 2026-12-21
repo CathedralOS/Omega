@@ -50,7 +50,7 @@ machine relay(
 data Main {}
 
 machine observe(
-) -> bool
+) -> bool8
     reaches AddressParts {
     let pair: AddressPair = AddressPair {
         first: relay(AddressParts::make(10, 66051)),
@@ -62,7 +62,7 @@ machine observe(
 }
 
 machine observe_replacement(
-) -> bool
+) -> bool8
     reaches AddressParts {
     mutable pair: AddressPair = AddressPair {
         first: AddressParts::make(10, 66051),

@@ -30,7 +30,7 @@ public machine integer(
     machine digits(
         value: i64 in |numeric_policy|::Wrapping,
         divisor: i64 in |numeric_policy|::Wrapping,
-        started: bool
+        started: bool8
     )
         terminates?
         crashes? Trap
@@ -59,7 +59,7 @@ public machine integer(
     machine advance(
         value: i64 in |numeric_policy|::Wrapping,
         divisor: i64 in |numeric_policy|::Wrapping,
-        started: bool
+        started: bool8
     )
         terminates?
         crashes? Trap {
@@ -72,7 +72,7 @@ public machine integer(
     machine next(
         value: i64 in |numeric_policy|::Wrapping,
         divisor: i64 in |numeric_policy|::Wrapping,
-        started: bool
+        started: bool8
     )
         terminates?
         crashes? Trap

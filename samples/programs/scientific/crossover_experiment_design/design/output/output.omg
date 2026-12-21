@@ -160,7 +160,7 @@ public machine emit(
         request: @|model|::Request,
         allocation: @|model|::Allocation,
         row: i32 in |numeric_policy|::Wrapping,
-        carry: bool
+        carry: bool8
     )
         terminates? {
         transition row >= 0 && row < 3 && row < request.treatments {
@@ -174,7 +174,7 @@ public machine emit(
         allocation: @|model|::Allocation,
         row: i32 in |numeric_policy|::Wrapping,
         column: i32 in |numeric_policy|::Wrapping,
-        carry: bool
+        carry: bool8
     )
         terminates? {
         transition column >= 0 && column < 3 && column < request.treatments {
@@ -188,7 +188,7 @@ public machine emit(
         allocation: @|model|::Allocation,
         row: i32 in |numeric_policy|::Wrapping,
         column: i32 in |numeric_policy|::Wrapping,
-        carry: bool,
+        carry: bool8,
         index: i32 in |numeric_policy|::Wrapping
     )
         terminates? {
@@ -203,7 +203,7 @@ public machine emit(
         allocation: @|model|::Allocation,
         row: i32 in |numeric_policy|::Wrapping,
         column: i32 in |numeric_policy|::Wrapping,
-        carry: bool,
+        carry: bool8,
         index: i32 in |numeric_policy|::Wrapping
     )
         requires index >= 0 && index < 9
@@ -219,7 +219,7 @@ public machine emit(
         allocation: @|model|::Allocation,
         row: i32 in |numeric_policy|::Wrapping,
         column: i32 in |numeric_policy|::Wrapping,
-        carry: bool,
+        carry: bool8,
         index: i32 in |numeric_policy|::Wrapping
     )
         requires index >= 0 && index < 9
@@ -236,7 +236,7 @@ public machine emit(
         allocation: @|model|::Allocation,
         row: i32 in |numeric_policy|::Wrapping,
         column: i32 in |numeric_policy|::Wrapping,
-        carry: bool,
+        carry: bool8,
         index: i32 in |numeric_policy|::Wrapping
     )
         requires index >= 0 && index < 9
@@ -252,7 +252,7 @@ public machine emit(
         request: @|model|::Request,
         allocation: @|model|::Allocation,
         row: i32 in |numeric_policy|::Wrapping,
-        carry: bool
+        carry: bool8
     )
         terminates? {
         |console|::Console::write_line("");
@@ -264,7 +264,7 @@ public machine emit(
     machine next_matrix(
         request: @|model|::Request,
         allocation: @|model|::Allocation,
-        carry: bool
+        carry: bool8
     )
         terminates? {
         transition carry {

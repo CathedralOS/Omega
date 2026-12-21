@@ -79,9 +79,9 @@ public machine normalize(
     )
         terminates? {
         result.haplotype.length = 0 as + |numeric_policy|::Wrapping;
-        let prefix: bool = |sequence|::copy_range(reference, 0 as + |numeric_policy|::Wrapping, position, @mutable result.haplotype);
-        let middle: bool = |sequence|::copy_range(inserted, 0 as + |numeric_policy|::Wrapping, inserted.length, @mutable result.haplotype);
-        let suffix: bool = |sequence|::copy_range(reference, position + removed.length, reference.length - position - removed.length, @mutable result.haplotype);
+        let prefix: bool8 = |sequence|::copy_range(reference, 0 as + |numeric_policy|::Wrapping, position, @mutable result.haplotype);
+        let middle: bool8 = |sequence|::copy_range(inserted, 0 as + |numeric_policy|::Wrapping, inserted.length, @mutable result.haplotype);
+        let suffix: bool8 = |sequence|::copy_range(reference, position + removed.length, reference.length - position - removed.length, @mutable result.haplotype);
         transition prefix && middle && suffix {
             true -> classify(reference, result),
             _ -> stop()
@@ -93,7 +93,7 @@ public machine normalize(
         result: @mutable Normalization
     )
         terminates? {
-        let unchanged: bool = |sequence|::equal(reference, @result.haplotype);
+        let unchanged: bool8 = |sequence|::equal(reference, @result.haplotype);
         transition unchanged {
             true -> noop(result),
             _ -> start(reference, result)
@@ -179,7 +179,7 @@ public machine normalize(
         inserted: u64 in |numeric_policy|::Wrapping
     )
         terminates? {
-        let equivalent: bool = equivalent_edit(reference, @result.haplotype, position, removed, inserted);
+        let equivalent: bool8 = equivalent_edit(reference, @result.haplotype, position, removed, inserted);
         transition equivalent {
             true -> save(reference, result, position, removed, inserted),
             _ -> width_scan(reference, result, position, removed + 1)
@@ -197,7 +197,7 @@ public machine normalize(
         result.canonical.position = position;
         result.canonical.removed = removed;
         result.canonical.inserted.length = 0 as + |numeric_policy|::Wrapping;
-        let copied: bool = |sequence|::copy_range(@result.haplotype, position, inserted, @mutable result.canonical.inserted);
+        let copied: bool8 = |sequence|::copy_range(@result.haplotype, position, inserted, @mutable result.canonical.inserted);
         result.cost = removed + inserted;
         transition copied {
             true -> width_scan(reference, result, position, removed + 1),
@@ -231,7 +231,7 @@ machine equivalent_edit(
     position: u64 in |numeric_policy|::Wrapping,
     removed: u64 in |numeric_policy|::Wrapping,
     inserted: u64 in |numeric_policy|::Wrapping
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> prefix(reference, haplotype, position, removed, inserted, 0 as + |numeric_policy|::Wrapping)
@@ -244,7 +244,7 @@ machine equivalent_edit(
         removed: u64 in |numeric_policy|::Wrapping,
         inserted: u64 in |numeric_policy|::Wrapping,
         index: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index < position {
             true -> prefix_item(reference, haplotype, position, removed, inserted, index),
@@ -259,7 +259,7 @@ machine equivalent_edit(
         removed: u64 in |numeric_policy|::Wrapping,
         inserted: u64 in |numeric_policy|::Wrapping,
         index: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         let first: u64 in |numeric_policy|::Wrapping = |sequence|::sequence_base(reference, index);
         let second: u64 in |numeric_policy|::Wrapping = |sequence|::sequence_base(haplotype, index);
@@ -276,7 +276,7 @@ machine equivalent_edit(
         removed: u64 in |numeric_policy|::Wrapping,
         inserted: u64 in |numeric_policy|::Wrapping,
         index: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition position + removed + index < reference.length {
             true -> suffix_item(reference, haplotype, position, removed, inserted, index),
@@ -291,7 +291,7 @@ machine equivalent_edit(
         removed: u64 in |numeric_policy|::Wrapping,
         inserted: u64 in |numeric_policy|::Wrapping,
         index: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         let first: u64 in |numeric_policy|::Wrapping = |sequence|::sequence_base(reference, position + removed + index);
         let second: u64 in |numeric_policy|::Wrapping = |sequence|::sequence_base(haplotype, position + inserted + index);

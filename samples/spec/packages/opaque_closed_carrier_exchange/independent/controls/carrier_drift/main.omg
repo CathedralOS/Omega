@@ -21,7 +21,7 @@ public data AddressPair {
 machine consume(
     first: |producer|::InternetAddress,
     second: |producer|::InternetAddress
-) -> bool
+) -> bool8
     reaches |producer|::AddressParts, |producer|::AddressBridge {
     mutable pair: AddressPair = AddressPair { first: first, second: second };
     let old_host: u32 = |producer|::AddressBridge::host (pair.first);
@@ -32,7 +32,7 @@ machine consume(
 }
 
 machine observe(
-) -> bool
+) -> bool8
     reaches |producer|::AddressParts, |producer|::AddressBridge {
     let first: |producer|::InternetAddress = |producer|::AddressBridge::make(10, 66051);
     let moved: |producer|::InternetAddress = first;

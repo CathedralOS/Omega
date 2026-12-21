@@ -36,14 +36,14 @@ data PumpCase [copy] {
 }
 
 data CaptureOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     exit_code: u32;
     stdout_len: u64;
     stderr_len: u64;
 }
 
 data DrainProgress [copy] {
-    ok: bool;
+    ok: bool8;
     length: u64;
 }
 
@@ -51,13 +51,13 @@ data JsonStr [copy] {
     start: u64;
     len: u64;
     next_pos: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 data JsonUint [copy] {
     value: u64;
     next_pos: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 domain PumpWorkspace::Storage;
@@ -90,14 +90,14 @@ data PumpWorkspace {
 
 machine is_ws(
     ch: u8
-) -> bool {
+) -> bool8 {
     ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 13u8
 }
 
 machine slice_eq(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length == right.length {
         false -> false,
         true -> cmp(left, right, 0)
@@ -107,7 +107,7 @@ machine slice_eq(
         left: @[u8],
         right: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && index <= left.length
         terminates by left.length - index {
         transition index < left.length {
@@ -322,7 +322,7 @@ machine j_parse_raw_string(
         buf: @[u8],
         content_start: u64,
         cur: u64,
-        escaped: bool
+        escaped: bool8
     ) -> JsonStr
         requires content_start <= buf.length && cur >= content_start && cur <= buf.length
         ensures result.next_pos <= buf.length
@@ -368,7 +368,7 @@ machine j_parse_uint(
         buf: @[u8],
         cur: u64,
         accum: u64,
-        saw: bool
+        saw: bool8
     ) -> JsonUint
         requires cur <= buf.length
         ensures result.next_pos <= buf.length
@@ -533,7 +533,7 @@ machine unescape_json_to_pool(
 machine parse_expected_json(
     ws: @mutable PumpWorkspace,
     json_len: u64
-) -> bool
+) -> bool8
     requires json_len <= JSON_CAP
     terminates? {
     let p0: u64 = j_skip_ws(@ws.json_buf[0..json_len], 0);
@@ -578,7 +578,7 @@ machine parse_expected_json(
                                     false -> limit,
                                     true -> {
                                         let vp: u64 = j_skip_ws(@ws.json_buf[0..limit], colon + 1);
-                                        let is_cases: bool = slice_eq(@ws.json_buf[key.start..key.start + key.len], "cases");
+                                        let is_cases: bool8 = slice_eq(@ws.json_buf[key.start..key.start + key.len], "cases");
                                         let nxt: u64 = match is_cases {
                                             true -> parse_cases_arr(ws, limit, vp),
                                             false -> j_skip_value(@ws.json_buf[0..limit], vp)
@@ -698,10 +698,10 @@ machine parse_expected_json(
                                             false -> limit,
                                             true -> {
                                                 let vp: u64 = j_skip_ws(@ws.json_buf[0..limit], colon + 1);
-                                                let is_name: bool = slice_eq(@ws.json_buf[fk.start..fk.start + fk.len], "name");
-                                                let is_input: bool = slice_eq(@ws.json_buf[fk.start..fk.start + fk.len], "input");
-                                                let is_stdout: bool = slice_eq(@ws.json_buf[fk.start..fk.start + fk.len], "stdout");
-                                                let is_exit: bool = slice_eq(@ws.json_buf[fk.start..fk.start + fk.len], "exit");
+                                                let is_name: bool8 = slice_eq(@ws.json_buf[fk.start..fk.start + fk.len], "name");
+                                                let is_input: bool8 = slice_eq(@ws.json_buf[fk.start..fk.start + fk.len], "input");
+                                                let is_stdout: bool8 = slice_eq(@ws.json_buf[fk.start..fk.start + fk.len], "stdout");
+                                                let is_exit: bool8 = slice_eq(@ws.json_buf[fk.start..fk.start + fk.len], "exit");
                                                 let nxt: u64 = match is_name {
                                                     true -> {
                                                         let s: JsonStr = j_parse_raw_string(@ws.json_buf[0..limit], vp);
@@ -799,7 +799,7 @@ machine spawn_capture(
     arguments: @[@[u8]],
     working_dir: @[u8],
     stdin_bytes: @[u8],
-    use_stdin: bool,
+    use_stdin: bool8,
     stdout_buf: @mutable [u8],
     stderr_buf: @mutable [u8]
 ) -> CaptureOutcome
@@ -848,7 +848,7 @@ machine spawn_capture(
     machine drive_child(
         child: |cp|::SpawnedChild,
         stdin_bytes: @[u8],
-        use_stdin: bool,
+        use_stdin: bool8,
         stdout_buf: @mutable [u8],
         stderr_buf: @mutable [u8]
     ) -> CaptureOutcome
@@ -893,7 +893,7 @@ machine spawn_capture(
         let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
         let out_prog: DrainProgress = blocks? drain_pipe(out_pipe, stdout_buf, out_len);
         let err_prog: DrainProgress = blocks? drain_pipe(err_pipe, stderr_buf, err_len);
-        let both_ok: bool = out_prog.ok && err_prog.ok;
+        let both_ok: bool8 = out_prog.ok && err_prog.ok;
         transition state {
             |cp|::WaitPollOutcome::Error { .. } -> CaptureOutcome { .. },
             |cp|::WaitPollOutcome::Exited { status } ->
@@ -1006,7 +1006,7 @@ machine fs_read_file(
 machine fs_write_file(
     path: @[u8],
     bytes: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -1018,7 +1018,7 @@ machine fs_write_file(
     machine do_write(
         path: @[u8],
         bytes: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path)
         blocks?
         terminates?
@@ -1032,7 +1032,7 @@ machine fs_write_file(
 
 machine fs_ensure_dir(
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
     transition |byte_obs|::no_nul(path) {
@@ -1042,7 +1042,7 @@ machine fs_ensure_dir(
 
     machine do_mkdir(
         path: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path)
         blocks?
         reaches |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -1093,7 +1093,7 @@ machine verify_frozen_sha(
     ws: @mutable PumpWorkspace,
     freeze_len: u64,
     json_len: u64
-) -> bool
+) -> bool8
     requires freeze_len <= 512 && json_len <= JSON_CAP {
     // Format: "<64-hex>  expected.json\n"
     let p0: u64 = j_skip_ws(@ws.freeze_buf[0..freeze_len], 0);
@@ -1102,7 +1102,7 @@ machine verify_frozen_sha(
         true -> {
             let p1: u64 = j_skip_ws(@ws.freeze_buf[0..freeze_len], p0 + 64);
             let name_end: u64 = scan_non_ws(@ws.freeze_buf[0..freeze_len], p1);
-            let name_ok: bool = slice_eq(@ws.freeze_buf[p1..name_end], "expected.json");
+            let name_ok: bool8 = slice_eq(@ws.freeze_buf[p1..name_end], "expected.json");
             |sha256|::digest_slice(@mutable ws.sha_state, @ws.json_buf[0..json_len]);
             mutable computed_hex: [u8; 64];
             format_sha256_hex(@ws.sha_state.out32, @mutable computed_hex);
@@ -1205,14 +1205,14 @@ machine run_validation(
         let ps0: u64 = copy_to_512(@ws.scratch_path[0..sc_len], @mutable psi_dir);
         let psi_dir_len: u64 = path_append(@mutable psi_dir, ps0, "/psi");
 
-        let dir_ok: bool = blocks? fs_ensure_dir(@ws.scratch_path[0..sc_len]) && blocks? fs_ensure_dir(@inputs_dir[0..in_dir_len]);
+        let dir_ok: bool8 = blocks? fs_ensure_dir(@ws.scratch_path[0..sc_len]) && blocks? fs_ensure_dir(@inputs_dir[0..in_dir_len]);
         transition !dir_ok {
             true -> {
                 |stderr|::ErrorConsole::write_line("failed to create scratch directories");
                 1
             },
             false -> {
-                let native_ok: bool = blocks? run_native_cases(ws, @inputs_dir[0..in_dir_len], 0);
+                let native_ok: bool8 = blocks? run_native_cases(ws, @inputs_dir[0..in_dir_len], 0);
                 transition !native_ok {
                     true -> 1,
                     false -> {
@@ -1263,7 +1263,7 @@ machine run_validation(
         ws: @mutable PumpWorkspace,
         inputs_dir: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= MAX_CASES
         blocks?
         terminates?
@@ -1280,7 +1280,7 @@ machine run_validation(
                         let p1: u64 = path_append(@mutable stdin_path, p0, "/");
                         let p2: u64 = path_append_u64(@mutable stdin_path, p1, index);
                         let p3: u64 = path_append(@mutable stdin_path, p2, ".stdin");
-                        let wrote: bool = blocks? fs_write_file(@stdin_path[0..p3], @ws.pool[c.input_off..c.input_off + c.input_len]);
+                        let wrote: bool8 = blocks? fs_write_file(@stdin_path[0..p3], @ws.pool[c.input_off..c.input_off + c.input_len]);
                         transition !wrote {
                             true -> {
                                 |stderr|::ErrorConsole::write_line("failed to write case stdin file");
@@ -1301,7 +1301,7 @@ machine run_validation(
                                     @mutable ws.stdout_buf[..],
                                     @mutable ws.stderr_buf[..]
                                 );
-                                let matched: bool = cap.ok && cap.exit_code == c.exit_code && cap.stderr_len == 0 && cap.stdout_len <= IO_CAP
+                                let matched: bool8 = cap.ok && cap.exit_code == c.exit_code && cap.stderr_len == 0 && cap.stdout_len <= IO_CAP
                                     && slice_eq(@ws.stdout_buf[0..cap.stdout_len], @ws.pool[c.stdout_off..c.stdout_off + c.stdout_len]);
                                 transition !matched {
                                     true -> {
@@ -1341,8 +1341,8 @@ machine run_validation(
                             true -> first_nl + 1,
                             false -> tsv_len
                         };
-                        let rows_ok: bool = blocks? check_tsv_rows(ws, psi_dir, tsv_len, start_rows, 0);
-                        let all_seen: bool = rows_ok && check_all_seen(ws, 0);
+                        let rows_ok: bool8 = blocks? check_tsv_rows(ws, psi_dir, tsv_len, start_rows, 0);
+                        let all_seen: bool8 = rows_ok && check_all_seen(ws, 0);
                         transition !all_seen {
                             true -> {
                                 |stderr|::ErrorConsole::write_line("Psi results did not match every frozen pump case");
@@ -1387,7 +1387,7 @@ machine run_validation(
         machine check_all_seen(
             ws: @PumpWorkspace,
             index: u64
-        ) -> bool
+        ) -> bool8
             requires index <= MAX_CASES
             terminates by MAX_CASES - index {
             transition index < ws.case_count && index < MAX_CASES {
@@ -1407,7 +1407,7 @@ machine run_validation(
             tsv_len: u64,
             pos: u64,
             row_count: u64
-        ) -> bool
+        ) -> bool8
             requires tsv_len <= IO_CAP && pos <= tsv_len
             blocks?
             terminates?
@@ -1437,7 +1437,7 @@ machine run_validation(
                                 false -> false,
                                 true -> {
                                     let id_p: JsonUint = parse_decimal_exact(@ws.tsv_buf[pos..t1]);
-                                    let term_ok: bool = slice_eq(@ws.tsv_buf[t1 + 1..t2], "exit");
+                                    let term_ok: bool8 = slice_eq(@ws.tsv_buf[t1 + 1..t2], "exit");
                                     let det_end: u64 = find_byte(@ws.tsv_buf[0..line_end], 9u8, t2 + 1);
                                     let det_p: JsonUint = parse_decimal_exact(@ws.tsv_buf[t2 + 1..det_end]);
                                     transition id_p.ok && term_ok && det_p.ok && id_p.value < ws.case_count && id_p.value < MAX_CASES {
@@ -1459,7 +1459,7 @@ machine run_validation(
                                                     let ep3: u64 = path_append(@mutable out_p, op2, ".stderr");
                                                     let r_err: |fs|::IoResult = blocks? fs_read_file(@out_p[0..ep3], @mutable ws.stderr_buf[..]);
                                                     let exp_end: u64 = c.stdout_off +| c.stdout_len;
-                                                    let files_ok: bool = match r_out {
+                                                    let files_ok: bool8 = match r_out {
                                                         |fs|::IoResult::Ok { count as olen } ->
                                                             match r_err {
                                                                 |fs|::IoResult::Ok { count as elen } ->
@@ -1489,7 +1489,7 @@ machine run_validation(
 
 machine parse_cli(
     ws: @mutable PumpWorkspace
-) -> bool
+) -> bool8
     terminates?
     reaches |proc_auth|::ProcessArguments {
     ws.omega_len = copy_to_512("omega", @mutable ws.omega_path);

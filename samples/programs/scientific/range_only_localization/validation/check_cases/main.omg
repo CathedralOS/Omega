@@ -28,7 +28,7 @@ const POLL_MILLIS: u32 = 2;
 data FixtureCase [copy] {
     name_off: u64;
     name_len: u64;
-    has_input_sha: bool;
+    has_input_sha: bool8;
     input_sha: [u8; 64];
     stdout_sha: [u8; 64];
     exit_code: u32;
@@ -42,14 +42,14 @@ data CaseInputEntry [copy] {
 }
 
 data CaptureOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     exit_code: u32;
     stdout_len: u64;
     stderr_len: u64;
 }
 
 data DrainProgress [copy] {
-    ok: bool;
+    ok: bool8;
     length: u64;
 }
 
@@ -57,13 +57,13 @@ data JsonStr [copy] {
     start: u64;
     len: u64;
     next_pos: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 data JsonUint [copy] {
     value: u64;
     next_pos: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 domain RangeWorkspace::Storage;
@@ -74,7 +74,7 @@ data RangeWorkspace {
     pool_len: u64;
 
     cases_sha256: [u8; 64];
-    has_cases_sha256: bool;
+    has_cases_sha256: bool8;
 
     cases: [FixtureCase; 64];
     case_count: u64;
@@ -101,14 +101,14 @@ data RangeWorkspace {
 
 machine is_ws(
     ch: u8
-) -> bool {
+) -> bool8 {
     ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 13u8
 }
 
 machine slice_eq(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length == right.length {
         false -> false,
         true -> cmp(left, right, 0)
@@ -118,7 +118,7 @@ machine slice_eq(
         left: @[u8],
         right: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && index <= left.length
         terminates by left.length - index {
         transition index < left.length {
@@ -136,7 +136,7 @@ machine slice_eq(
 machine ends_with(
     haystack: @[u8],
     suffix: @[u8]
-) -> bool {
+) -> bool8 {
     transition suffix.length <= haystack.length {
         false -> false,
         true -> slice_eq(@haystack[haystack.length - suffix.length..haystack.length], suffix)
@@ -176,7 +176,7 @@ machine copy_to_512(
 machine copy_64(
     src: @[u8],
     dst: @mutable [u8; 64]
-) -> bool {
+) -> bool8 {
     transition src.length == 64 {
         false -> false,
         true -> {
@@ -338,7 +338,7 @@ machine verify_sha256(
     sha_state: @mutable |sha256|::Sha256,
     data: @[u8],
     expected_hex: @[u8; 64]
-) -> bool {
+) -> bool8 {
     |sha256|::digest_slice(sha_state, data);
     mutable actual_hex: [u8; 64];
     format_sha256_hex(@sha_state.out32, @mutable actual_hex);
@@ -383,7 +383,7 @@ machine j_parse_raw_string(
         buf: @[u8],
         content_start: u64,
         cur: u64,
-        escaped: bool
+        escaped: bool8
     ) -> JsonStr
         requires content_start <= buf.length && cur >= content_start && cur <= buf.length
         ensures result.next_pos <= buf.length
@@ -429,7 +429,7 @@ machine j_parse_uint(
         buf: @[u8],
         cur: u64,
         accum: u64,
-        saw: bool
+        saw: bool8
     ) -> JsonUint
         requires cur <= buf.length
         ensures result.next_pos <= buf.length
@@ -611,7 +611,7 @@ machine find_case_by_name(
             true -> {
                 let c: FixtureCase = ws.cases[index];
                 let end_p: u64 = c.name_off +| c.name_len;
-                let eq: bool = c.name_off <= end_p && end_p <= POOL_CAP && slice_eq(@ws.pool[c.name_off..end_p], name);
+                let eq: bool8 = c.name_off <= end_p && end_p <= POOL_CAP && slice_eq(@ws.pool[c.name_off..end_p], name);
                 transition eq {
                     true -> index,
                     false -> search(ws, name, index + 1)
@@ -641,7 +641,7 @@ machine find_case_input_by_name(
             true -> {
                 let entry: CaseInputEntry = ws.case_inputs[index];
                 let end_p: u64 = entry.name_off +| entry.name_len;
-                let eq: bool = entry.name_off <= end_p && end_p <= POOL_CAP && slice_eq(@ws.pool[entry.name_off..end_p], name);
+                let eq: bool8 = entry.name_off <= end_p && end_p <= POOL_CAP && slice_eq(@ws.pool[entry.name_off..end_p], name);
                 transition eq {
                     true -> index,
                     false -> search(ws, name, index + 1)
@@ -703,10 +703,10 @@ machine parse_fixture_case_obj(
                                     false -> limit,
                                     true -> {
                                         let vp: u64 = j_skip_ws(@ws.json_buf[0..limit], colon + 1);
-                                        let is_name: bool = slice_eq(@ws.json_buf[fk.start..fk.start + fk.len], "name");
-                                        let is_exit: bool = slice_eq(@ws.json_buf[fk.start..fk.start + fk.len], "exit");
-                                        let is_in_sha: bool = slice_eq(@ws.json_buf[fk.start..fk.start + fk.len], "input_sha256");
-                                        let is_out_sha: bool = slice_eq(@ws.json_buf[fk.start..fk.start + fk.len], "stdout_sha256");
+                                        let is_name: bool8 = slice_eq(@ws.json_buf[fk.start..fk.start + fk.len], "name");
+                                        let is_exit: bool8 = slice_eq(@ws.json_buf[fk.start..fk.start + fk.len], "exit");
+                                        let is_in_sha: bool8 = slice_eq(@ws.json_buf[fk.start..fk.start + fk.len], "input_sha256");
+                                        let is_out_sha: bool8 = slice_eq(@ws.json_buf[fk.start..fk.start + fk.len], "stdout_sha256");
                                         let nxt: u64 = match is_name {
                                             true -> {
                                                 let s: JsonStr = j_parse_raw_string(@ws.json_buf[0..limit], vp);
@@ -746,7 +746,7 @@ machine parse_fixture_case_obj(
                                                                         match e64 <= JSON_CAP {
                                                                             true -> {
                                                                                 mutable tmp: [u8; 64];
-                                                                                let ok: bool = copy_64(@ws.json_buf[s.start..e64], @mutable tmp);
+                                                                                let ok: bool8 = copy_64(@ws.json_buf[s.start..e64], @mutable tmp);
                                                                                 ws.cases[slot].input_sha = tmp;
                                                                                 ws.cases[slot].has_input_sha = ok;
                                                                             },
@@ -801,7 +801,7 @@ machine parse_fixture_case_obj(
 machine parse_manifest_json(
     ws: @mutable RangeWorkspace,
     json_len: u64
-) -> bool
+) -> bool8
     requires json_len <= JSON_CAP
     terminates? {
     let p0: u64 = j_skip_ws(@ws.json_buf[0..json_len], 0);
@@ -846,8 +846,8 @@ machine parse_manifest_json(
                                     false -> limit,
                                     true -> {
                                         let vp: u64 = j_skip_ws(@ws.json_buf[0..limit], colon + 1);
-                                        let is_csha: bool = slice_eq(@ws.json_buf[fk.start..fk.start + fk.len], "cases_sha256");
-                                        let is_cases: bool = slice_eq(@ws.json_buf[fk.start..fk.start + fk.len], "cases");
+                                        let is_csha: bool8 = slice_eq(@ws.json_buf[fk.start..fk.start + fk.len], "cases_sha256");
+                                        let is_cases: bool8 = slice_eq(@ws.json_buf[fk.start..fk.start + fk.len], "cases");
                                         let nxt: u64 = match is_csha {
                                             true -> {
                                                 let s: JsonStr = j_parse_raw_string(@ws.json_buf[0..limit], vp);
@@ -857,7 +857,7 @@ machine parse_manifest_json(
                                                         match e64 <= JSON_CAP {
                                                             true -> {
                                                                 mutable tmp: [u8; 64];
-                                                                let ok: bool = copy_64(@ws.json_buf[s.start..e64], @mutable tmp);
+                                                                let ok: bool8 = copy_64(@ws.json_buf[s.start..e64], @mutable tmp);
                                                                 ws.cases_sha256 = tmp;
                                                                 ws.has_cases_sha256 = ok;
                                                             },
@@ -940,7 +940,7 @@ machine parse_manifest_json(
 machine parse_cases_inputs_json(
     ws: @mutable RangeWorkspace,
     json_len: u64
-) -> bool
+) -> bool8
     requires json_len <= JSON_CAP
     terminates? {
     let p0: u64 = j_skip_ws(@ws.json_buf[0..json_len], 0);
@@ -1034,8 +1034,8 @@ machine parse_cases_inputs_json(
                                         false -> limit,
                                         true -> {
                                             let vp: u64 = j_skip_ws(@ws.json_buf[0..limit], colon + 1);
-                                            let is_name: bool = slice_eq(@ws.json_buf[fk.start..fk.start + fk.len], "name");
-                                            let is_input: bool = slice_eq(@ws.json_buf[fk.start..fk.start + fk.len], "input");
+                                            let is_name: bool8 = slice_eq(@ws.json_buf[fk.start..fk.start + fk.len], "name");
+                                            let is_input: bool8 = slice_eq(@ws.json_buf[fk.start..fk.start + fk.len], "input");
                                             let nxt: u64 = match is_name {
                                                 true -> {
                                                     let s: JsonStr = j_parse_raw_string(@ws.json_buf[0..limit], vp);
@@ -1187,7 +1187,7 @@ machine spawn_capture(
         let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
         let out_prog: DrainProgress = blocks? drain_pipe(out_pipe, stdout_buf, out_len);
         let err_prog: DrainProgress = blocks? drain_pipe(err_pipe, stderr_buf, err_len);
-        let both_ok: bool = out_prog.ok && err_prog.ok;
+        let both_ok: bool8 = out_prog.ok && err_prog.ok;
         transition state {
             |cp|::WaitPollOutcome::Error { .. } -> CaptureOutcome { .. },
             |cp|::WaitPollOutcome::Exited { status } ->
@@ -1328,7 +1328,7 @@ machine parse_decimal_exact(
 machine verify_stdin_coverage(
     ws: @mutable RangeWorkspace,
     data_dir: @[u8]
-) -> bool
+) -> bool8
     blocks?
     terminates?
     reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -1340,7 +1340,7 @@ machine verify_stdin_coverage(
     machine open_and_scan(
         ws: @mutable RangeWorkspace,
         data_dir: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(data_dir)
         blocks?
         terminates?
@@ -1349,7 +1349,7 @@ machine verify_stdin_coverage(
             |fs|::OpenDirResult::Error { .. } -> false,
             |fs|::OpenDirResult::Ok { directory } -> {
                 mutable dir: |fs|::ReadDir = move directory;
-                let ok: bool = blocks? scan_dir(ws, @mutable dir);
+                let ok: bool8 = blocks? scan_dir(ws, @mutable dir);
                 _ = blocks? |fs|::Filesystem::close_dir(move dir);
                 ok && all_stdin_seen(ws, 0)
             }
@@ -1359,7 +1359,7 @@ machine verify_stdin_coverage(
     machine scan_dir(
         ws: @mutable RangeWorkspace,
         dir: @mutable |fs|::ReadDir
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |fs_auth|::DirectoryEnumeration + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemMetadataQuery {
@@ -1368,7 +1368,7 @@ machine verify_stdin_coverage(
             |fs|::DirEntryResult::End -> true,
             |fs|::DirEntryResult::Ok { entry } -> {
                 let nlen: u64 = entry.name_len;
-                let valid: bool = match nlen <= 765 && ends_with(@entry.name[0..nlen], ".stdin") && nlen > 6 {
+                let valid: bool8 = match nlen <= 765 && ends_with(@entry.name[0..nlen], ".stdin") && nlen > 6 {
                     false -> true,
                     true -> {
                         let stem_len: u64 = nlen - 6;
@@ -1393,7 +1393,7 @@ machine verify_stdin_coverage(
     machine all_stdin_seen(
         ws: @RangeWorkspace,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= MAX_CASES
         terminates by MAX_CASES - index {
         transition index < ws.case_count && index < MAX_CASES {
@@ -1423,7 +1423,7 @@ machine run_validation(
     // 1. oracle_manifest.json
     let p1: u64 = path_append(@mutable pbuf, copy_to_512(@ws.data_dir[0..dlen], @mutable pbuf), "/oracle_manifest.json");
     let r1: |fs|::IoResult = blocks? fs_read_file(@pbuf[0..p1], @mutable ws.json_buf[..]);
-    let ok1: bool = match r1 {
+    let ok1: bool8 = match r1 {
         |fs|::IoResult::Ok { count } -> count <= JSON_CAP && parse_manifest_json(ws, count) && ws.has_cases_sha256,
         _ -> false
     };
@@ -1436,7 +1436,7 @@ machine run_validation(
             // 2. cases.json (verify against cases_sha256)
             let p2: u64 = path_append(@mutable pbuf, copy_to_512(@ws.data_dir[0..dlen], @mutable pbuf), "/cases.json");
             let r2: |fs|::IoResult = blocks? fs_read_file(@pbuf[0..p2], @mutable ws.json_buf[..]);
-            let ok2: bool = match r2 {
+            let ok2: bool8 = match r2 {
                 |fs|::IoResult::Ok { count } ->
                     count <= JSON_CAP && verify_sha256(@mutable ws.sha_state, @ws.json_buf[0..count], @ws.cases_sha256) && parse_cases_inputs_json(ws, count),
                 _ -> false
@@ -1450,7 +1450,7 @@ machine run_validation(
                     // 3. protocol_manifest.json
                     let p3: u64 = path_append(@mutable pbuf, copy_to_512(@ws.data_dir[0..dlen], @mutable pbuf), "/protocol_manifest.json");
                     let r3: |fs|::IoResult = blocks? fs_read_file(@pbuf[0..p3], @mutable ws.json_buf[..]);
-                    let ok3: bool = match r3 {
+                    let ok3: bool8 = match r3 {
                         |fs|::IoResult::Ok { count } -> count <= JSON_CAP && parse_manifest_json(ws, count),
                         _ -> false
                     };
@@ -1463,7 +1463,7 @@ machine run_validation(
                             // 4. wide_bands.oracle.json
                             let p4: u64 = path_append(@mutable pbuf, copy_to_512(@ws.data_dir[0..dlen], @mutable pbuf), "/wide_bands.oracle.json");
                             let r4: |fs|::IoResult = blocks? fs_read_file(@pbuf[0..p4], @mutable ws.json_buf[..]);
-                            let ok4: bool = match r4 {
+                            let ok4: bool8 = match r4 {
                                 |fs|::IoResult::Ok { count } -> {
                                     match count <= JSON_CAP {
                                         true -> {
@@ -1484,7 +1484,7 @@ machine run_validation(
                                 false -> {
                                     mutable dcopy: [u8; 512];
                                     let dc_len: u64 = copy_to_512(@ws.data_dir[0..dlen], @mutable dcopy);
-                                    let cov_ok: bool = blocks? verify_stdin_coverage(ws, @dcopy[0..dc_len]);
+                                    let cov_ok: bool8 = blocks? verify_stdin_coverage(ws, @dcopy[0..dc_len]);
                                     transition !cov_ok {
                                         true -> {
                                             |stderr|::ErrorConsole::write_line("the frozen manifests and stdin files cover different cases");
@@ -1523,7 +1523,7 @@ machine run_validation(
     machine all_psi_seen(
         ws: @RangeWorkspace,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= MAX_CASES
         terminates by MAX_CASES - index {
         transition index < ws.case_count && index < MAX_CASES {
@@ -1562,7 +1562,7 @@ machine run_validation(
                             true -> nl + 1,
                             false -> tsv_len
                         };
-                        let rows_ok: bool = blocks? walk_rows(ws, tsv_len, start, 0);
+                        let rows_ok: bool8 = blocks? walk_rows(ws, tsv_len, start, 0);
                         transition !rows_ok || !all_psi_seen(ws, 0) {
                             true -> {
                                 |stderr|::ErrorConsole::write_line("localization validation failed");
@@ -1591,7 +1591,7 @@ machine run_validation(
         tsv_len: u64,
         pos: u64,
         seen_count: u64
-    ) -> bool
+    ) -> bool8
         requires tsv_len <= IO_CAP && pos <= tsv_len
         blocks?
         terminates?
@@ -1620,7 +1620,7 @@ machine run_validation(
                             false -> false,
                             true -> {
                                 let idx: u64 = find_case_by_name(ws, @ws.tsv_buf[pos..t1]);
-                                let term_ok: bool = slice_eq(@ws.tsv_buf[t1 + 1..t2], "exit");
+                                let term_ok: bool8 = slice_eq(@ws.tsv_buf[t1 + 1..t2], "exit");
                                 let det_end: u64 = find_byte(@ws.tsv_buf[0..line_end], 9u8, t2 + 1);
                                 let det_p: JsonUint = parse_decimal_exact(@ws.tsv_buf[t2 + 1..det_end]);
                                 transition idx < ws.case_count && idx < MAX_CASES && term_ok && det_p.ok && ws.psi_seen[idx] == 0u8 {
@@ -1631,7 +1631,7 @@ machine run_validation(
                                             false -> false,
                                             true -> {
                                                 ws.psi_seen[idx] = 1u8;
-                                                let ok: bool = blocks? verify_one_case(ws, idx);
+                                                let ok: bool8 = blocks? verify_one_case(ws, idx);
                                                 transition ok {
                                                     true -> blocks? walk_rows(ws, tsv_len, next_pos, seen_count +| 1),
                                                     false -> false
@@ -1651,7 +1651,7 @@ machine run_validation(
     machine verify_one_case(
         ws: @mutable RangeWorkspace,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx < MAX_CASES
         blocks?
         terminates?
@@ -1676,7 +1676,7 @@ machine run_validation(
                             false -> false,
                             true -> {
                                 // Verify stdin against input_sha256 or cases.json
-                                let in_ok: bool = match c.has_input_sha {
+                                let in_ok: bool8 = match c.has_input_sha {
                                     true -> verify_sha256(@mutable ws.sha_state, @ws.stdin_buf[0..in_len], @c.input_sha),
                                     false -> {
                                         let ci: u64 = find_case_input_by_name(ws, @ws.pool[c.name_off..name_end]);
@@ -1721,7 +1721,7 @@ machine run_validation(
                                                             @mutable ws.actual_stdout_buf[..],
                                                             @mutable ws.stderr_buf[..]
                                                         );
-                                                        let nat_ok: bool = cap.ok && cap.exit_code == c.exit_code && cap.stderr_len == 0 && cap.stdout_len <= IO_CAP
+                                                        let nat_ok: bool8 = cap.ok && cap.exit_code == c.exit_code && cap.stderr_len == 0 && cap.stdout_len <= IO_CAP
                                                             && slice_eq(@ws.actual_stdout_buf[0..cap.stdout_len], @ws.expected_stdout_buf[0..exp_len]);
                                                         transition !nat_ok {
                                                             true -> {
@@ -1779,7 +1779,7 @@ machine run_validation(
 
 machine parse_cli(
     ws: @mutable RangeWorkspace
-) -> bool
+) -> bool8
     terminates?
     reaches |proc_auth|::ProcessArguments {
     ws.data_dir_len = copy_to_512("samples/programs/scientific/range_only_localization/data", @mutable ws.data_dir);

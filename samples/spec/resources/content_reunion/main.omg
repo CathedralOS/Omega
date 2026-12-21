@@ -233,7 +233,7 @@ machine rejoin_anonymous(
 
 machine exercise(
     requested: u64
-) -> bool
+) -> bool8
     requires requested <= 48 {
     let local: Region in Owned = rejoin_local(issue(), requested) as + Owned;
     let field: Region in Owned = rejoin_field(issue(), requested) as + Owned;
@@ -242,7 +242,7 @@ machine exercise(
     let composed: Region in Owned = rejoin_call_result(issue(), requested) as + Owned;
     let returned_local: Region in Owned = rejoin_return_local(issue(), requested) as + Owned;
     let anonymous: Region in Owned = rejoin_anonymous(issue(), requested) as + Owned;
-    let correct: bool = local.base == 10 && local.length == 48 && field.base == 10 && field.length == 48 && state_result.base == 10 && state_result.length == 48
+    let correct: bool8 = local.base == 10 && local.length == 48 && field.base == 10 && field.length == 48 && state_result.base == 10 && state_result.length == 48
         && nested.base == 10 && nested.length == 48 && composed.base == 10 && composed.length == 48 && returned_local.base == 10 && returned_local.length == 48
         && anonymous.base == 10 && anonymous.length == 48;
     |drop|::drop(local);
@@ -257,9 +257,9 @@ machine exercise(
 
 machine main()
     crashes? Trap {
-    let empty: bool = exercise(0);
-    let interior: bool = exercise(16);
-    let full: bool = exercise(48);
+    let empty: bool8 = exercise(0);
+    let interior: bool8 = exercise(16);
+    let full: bool8 = exercise(48);
     transition empty && interior && full {
         true -> done(),
         _ -> bad()

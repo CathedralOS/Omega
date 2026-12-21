@@ -14,7 +14,7 @@ public data Schedule {
     starts: [i32 in |numeric_policy|::Wrapping; 4];
     ends: [i32 in |numeric_policy|::Wrapping; 4];
     makespan: i32 in |numeric_policy|::Wrapping;
-    feasible: bool;
+    feasible: bool8;
 }
 
 public machine reset_schedule(
@@ -40,7 +40,7 @@ public machine reset_schedule(
 public machine predecessor(
     mask: i32 in |numeric_policy|::Wrapping,
     task: i32 in |numeric_policy|::Wrapping
-) -> bool {
+) -> bool8 {
     transition task {
         0 -> (mask % 2 == 1),
         1 -> ((mask / 2) % 2 == 1),

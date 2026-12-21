@@ -162,7 +162,7 @@ machine main(
         crashes? Trap
         terminates?
         blocks? {
-        let ended: bool = blocks? |input|::require_end();
+        let ended: bool8 = blocks? |input|::require_end();
         transition ended {
             true -> report_nodes(main, 0, 0 as + |numeric_policy|::Saturating, 0 as + |numeric_policy|::Saturating, 0 as + |numeric_policy|::Saturating),
             false -> invalid(main)

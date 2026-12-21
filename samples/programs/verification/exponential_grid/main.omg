@@ -20,7 +20,7 @@ machine emit(
     reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     let index: u64 = 512 - remaining;
     let value: u64 = |exponential|::exp_q8_billionths(index);
-    let valid: bool = |row_snapshot|::accepts(value, index);
+    let valid: bool8 = |row_snapshot|::accepts(value, index);
     present(value, valid);
     transition {
         remaining == 0 -> done(),
@@ -33,7 +33,7 @@ machine emit(
 
 machine present(
     value: u64,
-    valid: bool
+    valid: bool8
 )
     reaches |process_exit|::ProcessExit + |process_authority|::StandardOutput {
     transition valid {

@@ -7,12 +7,12 @@ public data Paths {
     vertices: [u64; 16];
     offsets: [u64; 8];
     lengths: [u64; 8];
-    closed: [bool; 8];
+    closed: [bool8; 8];
     count: u64;
     size: u64;
     boundary: u64 in |numeric_policy|::Wrapping;
     loops: u64 in |numeric_policy|::Wrapping;
-    valid: bool;
+    valid: bool8;
 }
 
 public machine stitch(
@@ -98,7 +98,7 @@ public machine stitch(
         graph: @mutable |model|::Contours,
         paths: @mutable Paths,
         vertex: u64,
-        open_phase: bool
+        open_phase: bool8
     )
         terminates? {
         transition vertex < 12 {
@@ -111,7 +111,7 @@ public machine stitch(
         graph: @mutable |model|::Contours,
         paths: @mutable Paths,
         vertex: u64,
-        open_phase: bool
+        open_phase: bool8
     )
         terminates?
         requires vertex < 12 {
@@ -125,7 +125,7 @@ public machine stitch(
         graph: @mutable |model|::Contours,
         paths: @mutable Paths,
         vertex: u64,
-        open_phase: bool,
+        open_phase: bool8,
         segment: u64
     )
         terminates?
@@ -140,7 +140,7 @@ public machine stitch(
         graph: @mutable |model|::Contours,
         paths: @mutable Paths,
         vertex: u64,
-        open_phase: bool,
+        open_phase: bool8,
         segment: u64
     )
         terminates?
@@ -155,7 +155,7 @@ public machine stitch(
         graph: @mutable |model|::Contours,
         paths: @mutable Paths,
         vertex: u64,
-        open_phase: bool,
+        open_phase: bool8,
         segment: u64
     )
         terminates? {
@@ -169,7 +169,7 @@ public machine stitch(
         graph: @mutable |model|::Contours,
         paths: @mutable Paths,
         vertex: u64,
-        open_phase: bool,
+        open_phase: bool8,
         segment: u64
     )
         terminates?
@@ -190,7 +190,7 @@ public machine stitch(
         paths: @mutable Paths,
         origin: u64,
         current: u64,
-        open_phase: bool,
+        open_phase: bool8,
         segment: u64
     )
         terminates? {
@@ -205,7 +205,7 @@ public machine stitch(
         paths: @mutable Paths,
         origin: u64,
         current: u64,
-        open_phase: bool,
+        open_phase: bool8,
         segment: u64
     )
         terminates?
@@ -224,7 +224,7 @@ public machine stitch(
         paths: @mutable Paths,
         origin: u64,
         current: u64,
-        open_phase: bool
+        open_phase: bool8
     )
         terminates? {
         transition paths.count < 8 && paths.size < 16 {
@@ -238,7 +238,7 @@ public machine stitch(
         paths: @mutable Paths,
         origin: u64,
         current: u64,
-        open_phase: bool
+        open_phase: bool8
     )
         terminates?
         requires paths.count < 8
@@ -255,7 +255,7 @@ public machine stitch(
         paths: @mutable Paths,
         origin: u64,
         current: u64,
-        open_phase: bool,
+        open_phase: bool8,
         length: u64
     )
         terminates?
@@ -276,7 +276,7 @@ public machine stitch(
         paths: @mutable Paths,
         origin: u64,
         current: u64,
-        open_phase: bool,
+        open_phase: bool8,
         segment: u64
     )
         terminates? {
@@ -291,7 +291,7 @@ public machine stitch(
         paths: @mutable Paths,
         origin: u64,
         current: u64,
-        open_phase: bool,
+        open_phase: bool8,
         segment: u64
     )
         terminates?
@@ -306,7 +306,7 @@ public machine stitch(
         graph: @mutable |model|::Contours,
         paths: @mutable Paths,
         origin: u64,
-        open_phase: bool
+        open_phase: bool8
     )
         terminates? {
         transition paths.count < 8 {
@@ -319,7 +319,7 @@ public machine stitch(
         graph: @mutable |model|::Contours,
         paths: @mutable Paths,
         origin: u64,
-        open_phase: bool
+        open_phase: bool8
     )
         terminates?
         requires paths.count < 8 {
@@ -334,7 +334,7 @@ public machine stitch(
         graph: @mutable |model|::Contours,
         paths: @mutable Paths,
         origin: u64,
-        open_phase: bool
+        open_phase: bool8
     )
         terminates? {
         transition paths.count < 8 && origin < 12 {
@@ -347,7 +347,7 @@ public machine stitch(
         graph: @mutable |model|::Contours,
         paths: @mutable Paths,
         origin: u64,
-        open_phase: bool
+        open_phase: bool8
     )
         terminates?
         requires paths.count < 8
@@ -361,7 +361,7 @@ public machine stitch(
     machine phase(
         graph: @mutable |model|::Contours,
         paths: @mutable Paths,
-        open_phase: bool
+        open_phase: bool8
     )
         terminates? {
         transition open_phase {

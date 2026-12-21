@@ -233,7 +233,7 @@ machine main(
         terminates by count
         requires count > 0 && count <= 16 {
         let top: u8 = main.operators[count - 1];
-        let reduce: bool = match mode {
+        let reduce: bool8 = match mode {
             Reduction::Close -> top != 40,
             Reduction::Operator -> top != 40 && precedence(top) >= precedence(main.byte),
             Reduction::Drain -> true

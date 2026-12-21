@@ -1,4 +1,4 @@
 public machine enabled(
-) -> bool {
+) -> bool8 {
     true
 }

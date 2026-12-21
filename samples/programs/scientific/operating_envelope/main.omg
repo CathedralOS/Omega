@@ -22,7 +22,7 @@ machine main(
     mutable packet: |mod|::Packet;
     |mod|::parse(@mutable packet, @bytes);
     mutable envelope: |geometry_mod|::Envelope;
-    let admitted: bool = |geometry_mod|::load(@mutable envelope, @packet);
+    let admitted: bool8 = |geometry_mod|::load(@mutable envelope, @packet);
     transition admitted {
         true -> calculate(main, @mutable envelope),
         _ -> invalid(main)

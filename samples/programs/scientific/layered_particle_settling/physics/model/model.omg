@@ -4,7 +4,7 @@
 public data Layer [copy] {
     density: f64;
     drag: f64;
-    quadratic: bool;
+    quadratic: bool8;
 }
 public data Particle [copy] {
     depth: f64;

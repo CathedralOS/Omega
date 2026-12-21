@@ -58,7 +58,7 @@ public machine strike<const Rooms: u64>(
     ) -> |actor_state|::Actor<Rooms> {
         let dx: i32 = victim.position.x - attacker.position.x;
         let dy: i32 = victim.position.y - attacker.position.y;
-        let forward: bool = (attacker.facing == 0 && dy < 0) || (attacker.facing == 1 && dx > 0) || (attacker.facing == 2 && dy > 0) || (attacker.facing == 3
+        let forward: bool8 = (attacker.facing == 0 && dy < 0) || (attacker.facing == 1 && dx > 0) || (attacker.facing == 2 && dy > 0) || (attacker.facing == 3
             && dx < 0);
         transition forward && dx >= - |configuration|::MELEE_REACH && dx <= |configuration|::MELEE_REACH && dy >= - |configuration|::MELEE_REACH
                 && dy <= |configuration|::MELEE_REACH {

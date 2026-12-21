@@ -12,7 +12,7 @@ machine expose(
 }
 
 machine probe(
-) -> bool {
+) -> bool8 {
     mutable value: Pair = Pair { left: 7, right: 11 };
     let original: address = address_of(@value);
     let forwarded: address = expose(@value);

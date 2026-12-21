@@ -9,9 +9,9 @@ public data Protocol {
     position: i32;
     length: i32 in |numeric_policy|::Wrapping;
     accumulator: i32 in |numeric_policy|::Wrapping;
-    negative: bool;
-    digits: bool;
-    started: bool;
+    negative: bool8;
+    digits: bool8;
+    started: bool8;
 }
 
 // Exactly nine bounded signed decimal integers separated by spaces or tabs.
@@ -19,7 +19,7 @@ public data Protocol {
 // reads at most 160 bytes, and rejects rather than wrapping decimal overflow.
 public machine read(
     protocol: @mutable Protocol
-) -> bool
+) -> bool8
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput
     blocks?
     terminates?
@@ -36,7 +36,7 @@ public machine read(
 
     machine scan_input(
         protocol: @mutable Protocol
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -48,7 +48,7 @@ public machine read(
 
     machine observe(
         protocol: @mutable Protocol
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -64,7 +64,7 @@ public machine read(
     machine character(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -77,7 +77,7 @@ public machine read(
     machine digit(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -90,7 +90,7 @@ public machine read(
     machine accumulate(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -106,7 +106,7 @@ public machine read(
     machine punctuation(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -118,7 +118,7 @@ public machine read(
 
     machine minus(
         protocol: @mutable Protocol
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -132,7 +132,7 @@ public machine read(
     machine separator(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -145,7 +145,7 @@ public machine read(
     machine whitespace(
         protocol: @mutable Protocol,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -157,7 +157,7 @@ public machine read(
 
     machine finish(
         protocol: @mutable Protocol
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -168,8 +168,8 @@ public machine read(
 
     machine commit(
         protocol: @mutable Protocol,
-        final: bool
-    ) -> bool
+        final: bool8
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -181,8 +181,8 @@ public machine read(
 
     machine empty(
         protocol: @mutable Protocol,
-        final: bool
-    ) -> bool
+        final: bool8
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -194,8 +194,8 @@ public machine read(
 
     machine guarded_store(
         protocol: @mutable Protocol,
-        final: bool
-    ) -> bool
+        final: bool8
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -208,9 +208,9 @@ public machine read(
 
     machine store(
         protocol: @mutable Protocol,
-        final: bool,
+        final: bool8,
         position: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -223,9 +223,9 @@ public machine read(
 
     machine negative(
         protocol: @mutable Protocol,
-        final: bool,
+        final: bool8,
         position: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -238,9 +238,9 @@ public machine read(
 
     machine positive(
         protocol: @mutable Protocol,
-        final: bool,
+        final: bool8,
         position: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -253,9 +253,9 @@ public machine read(
 
     machine reset(
         protocol: @mutable Protocol,
-        final: bool,
+        final: bool8,
         position: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap
@@ -272,8 +272,8 @@ public machine read(
 
     machine after(
         protocol: @mutable Protocol,
-        final: bool
-    ) -> bool
+        final: bool8
+    ) -> bool8
         blocks?
         terminates?
         crashes? Trap {
@@ -285,12 +285,12 @@ public machine read(
 
     machine complete(
         protocol: @mutable Protocol
-    ) -> bool {
+    ) -> bool8 {
         protocol.position == 9
     }
 
     machine rejected(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }
@@ -321,7 +321,7 @@ public machine integer(
         protocol: @mutable Protocol,
         value: i32 in |numeric_policy|::Wrapping,
         divisor: i32,
-        started: bool
+        started: bool8
     )
         terminates?
         requires divisor >= 1 {
@@ -352,7 +352,7 @@ public machine integer(
         protocol: @mutable Protocol,
         value: i32 in |numeric_policy|::Wrapping,
         divisor: i32,
-        started: bool
+        started: bool8
     )
         terminates?
         requires divisor >= 1 {
@@ -366,7 +366,7 @@ public machine integer(
         protocol: @mutable Protocol,
         value: i32 in |numeric_policy|::Wrapping,
         divisor: i32,
-        started: bool
+        started: bool8
     )
         terminates?
         requires divisor >= 1 {

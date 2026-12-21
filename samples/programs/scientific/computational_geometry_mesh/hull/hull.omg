@@ -8,7 +8,7 @@ machine before(
     pivot: |geometry|::Point,
     first: |geometry|::Point,
     second: |geometry|::Point
-) -> bool {
+) -> bool8 {
     let determinant: i64 in |numeric_policy|::Wrapping = |geometry|::turn(pivot, first, second);
     determinant > 0 || (determinant == 0 && |geometry|::distance_squared(pivot, first) < |geometry|::distance_squared(pivot, second))
 }
@@ -16,7 +16,7 @@ machine before(
 machine push_turn(
     hull: @mutable |geometry|::Polygon,
     vertex: |geometry|::Point
-) -> bool
+) -> bool8
     terminates? {
     let count: u64 = hull.count;
     transition {
@@ -29,7 +29,7 @@ machine push_turn(
         hull: @mutable |geometry|::Polygon,
         vertex: |geometry|::Point,
         count: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires count >= 2 && count <= 20 {
         transition |geometry|::turn(hull.vertices[count - 2], hull.vertices[count - 1], vertex) <= 0 {
@@ -42,7 +42,7 @@ machine push_turn(
         hull: @mutable |geometry|::Polygon,
         vertex: |geometry|::Point,
         count: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires count >= 2 {
         hull.count = count - 1;
@@ -55,7 +55,7 @@ machine push_turn(
 public machine graham(
     points: @[|geometry|::Point],
     hull: @mutable |geometry|::Polygon
-) -> bool
+) -> bool8
     terminates? {
     hull.count = 0;
     transition points.length > 0 {
@@ -68,7 +68,7 @@ public machine graham(
         hull: @mutable |geometry|::Polygon,
         pivot: |geometry|::Point,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index < points.length {
             true -> compare(points, hull, pivot, index, points[index]),
@@ -82,7 +82,7 @@ public machine graham(
         pivot: |geometry|::Point,
         index: u64,
         candidate: |geometry|::Point
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index < points.length {
         transition candidate.north < pivot.north || (candidate.north == pivot.north && candidate.east < pivot.east) {
@@ -95,7 +95,7 @@ public machine graham(
         points: @[|geometry|::Point],
         hull: @mutable |geometry|::Polygon,
         pivot: |geometry|::Point
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition |geometry|::append(hull, pivot) {
             true -> select_ray(points, hull, pivot, pivot, pivot, 0),
@@ -110,7 +110,7 @@ public machine graham(
         previous: |geometry|::Point,
         best: |geometry|::Point,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition {
             index < points.length -> consider(points, hull, pivot, previous, best, index, points[index]),
@@ -127,7 +127,7 @@ public machine graham(
         best: |geometry|::Point,
         index: u64,
         candidate: |geometry|::Point
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index < points.length {
         transition before(pivot, previous, candidate) && (|geometry|::same(best, pivot) || before(pivot, candidate, best)) {
@@ -141,7 +141,7 @@ public machine graham(
         hull: @mutable |geometry|::Polygon,
         pivot: |geometry|::Point,
         best: |geometry|::Point
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition push_turn(hull, best) {
             true -> select_ray(points, hull, pivot, best, pivot, 0),

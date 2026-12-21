@@ -27,7 +27,7 @@ machine main(
     blocks?
     terminates?
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let valid: bool = blocks? |protocol|::read(@mutable main.protocol);
+    let valid: bool8 = blocks? |protocol|::read(@mutable main.protocol);
     transition valid {
         true -> validate(main),
         false -> bad_syntax(main)

@@ -64,7 +64,7 @@ ArmBodyCheck satisfies SelectedBodyCheck {
 
 boundary trait SelectedSelected {
     machine selected(
-        flag: bool
+        flag: bool8
     ) -> i32
         reaches SelectedBodyCheck
         invokes SelectedBodyCheck
@@ -73,7 +73,7 @@ boundary trait SelectedSelected {
 
 X86Selected satisfies SelectedSelected {
     machine selected(
-        flag: bool
+        flag: bool8
     ) -> i32
         reaches SelectedBodyCheck
         invokes SelectedBodyCheck
@@ -91,7 +91,7 @@ X86Selected satisfies SelectedSelected {
 
 ArmSelected satisfies SelectedSelected {
     machine selected(
-        flag: bool
+        flag: bool8
     ) -> i32
         reaches SelectedBodyCheck
         invokes SelectedBodyCheck
@@ -109,7 +109,7 @@ ArmSelected satisfies SelectedSelected {
 
 machine verify(
     result: i32,
-    flag: bool
+    flag: bool8
 )
     crashes? Trap {
     transition (flag && result == 41) || (!flag && result == 42) {
@@ -127,7 +127,7 @@ machine verify(
 }
 
 machine run(
-    flag: bool
+    flag: bool8
 )
     crashes? Trap {
     let result: i32 = SelectedSelected::selected(flag);

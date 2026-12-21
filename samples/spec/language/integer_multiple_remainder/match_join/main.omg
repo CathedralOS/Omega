@@ -14,7 +14,7 @@ machine observe(
 
 machine joined(
     count: u64,
-    choose: bool
+    choose: bool8
 ) -> u16
     requires count > 0 && count < 4096 {
     let length: u16 = match choose {

@@ -39,7 +39,7 @@ public machine integer(
     machine digits(
         value: i32 in |numeric_policy|::Wrapping,
         divisor: i32 in |numeric_policy|::Wrapping,
-        started: bool
+        started: bool8
     )
         terminates? {
         transition divisor > 0 {
@@ -51,7 +51,7 @@ public machine integer(
     machine quotient(
         value: i32 in |numeric_policy|::Wrapping,
         divisor: i32 in |numeric_policy|::Wrapping,
-        started: bool
+        started: bool8
     )
         terminates?
         requires divisor > 0 {

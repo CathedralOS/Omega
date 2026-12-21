@@ -69,7 +69,7 @@ machine trial(
 public machine solve(
     input: @|input|::Input,
     solution: @mutable Solution
-) -> bool
+) -> bool8
     terminates? {
     mutable base: Pair;
     base.hot = input.hot_in;
@@ -89,7 +89,7 @@ public machine solve(
         solution: @mutable Solution,
         base: f64,
         slope: f64
-    ) -> bool
+    ) -> bool8
         terminates? {
         mutable pair: Pair;
         pair.hot = input.hot_in;
@@ -107,7 +107,7 @@ public machine solve(
         solution: @mutable Solution,
         pair: @mutable Pair,
         position: u32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition position < input.stages && position < 8 {
             true -> stage(input, solution, pair, position),
@@ -120,7 +120,7 @@ public machine solve(
         solution: @mutable Solution,
         pair: @mutable Pair,
         position: u32
-    ) -> bool
+    ) -> bool8
         requires position < 8
         terminates? {
         let heat: f64 = transfer(input, pair, position);
@@ -137,7 +137,7 @@ public machine solve(
         input: @|input|::Input,
         solution: @mutable Solution,
         position: u32
-    ) -> bool {
+    ) -> bool8 {
         transition position < 9 {
             true -> verify(input, solution, position),
             false -> bad()
@@ -148,7 +148,7 @@ public machine solve(
         input: @|input|::Input,
         solution: @mutable Solution,
         position: u32
-    ) -> bool
+    ) -> bool8
         requires position < 9 {
         let hot_balance: f64 = input.hot_capacity * (input.hot_in - solution.hot[position]) - solution.total;
         let cold_balance: f64 = input.cold_capacity * (solution.cold[0] - input.cold_in) - solution.total;
@@ -161,12 +161,12 @@ public machine solve(
     }
 
     machine good(
-    ) -> bool {
+    ) -> bool8 {
         true
     }
 
     machine bad(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }

@@ -8,10 +8,10 @@ public data Input {
     count: u64;
     magnitude: i64 in |numeric_policy|::Wrapping;
     digits: u64;
-    negative: bool;
-    active: bool;
-    digit_seen: bool;
-    accepted: bool;
+    negative: bool8;
+    active: bool8;
+    digit_seen: bool8;
+    accepted: bool8;
 }
 
 // One record, at most 96 consumed bytes and at most nine signed decimal
@@ -152,7 +152,7 @@ public machine read(
 
     machine store(
         input: @mutable Input,
-        finished: bool
+        finished: bool8
     )
         blocks?
         terminates?
@@ -165,7 +165,7 @@ public machine read(
 
     machine save(
         input: @mutable Input,
-        finished: bool
+        finished: bool8
     )
         blocks?
         terminates?
@@ -179,7 +179,7 @@ public machine read(
 
     machine negative(
         input: @mutable Input,
-        finished: bool
+        finished: bool8
     )
         blocks?
         terminates?
@@ -193,7 +193,7 @@ public machine read(
 
     machine positive(
         input: @mutable Input,
-        finished: bool
+        finished: bool8
     )
         blocks?
         terminates?
@@ -207,7 +207,7 @@ public machine read(
 
     machine advance(
         input: @mutable Input,
-        finished: bool
+        finished: bool8
     )
         blocks?
         terminates?

@@ -10,14 +10,14 @@ public data Circuit [copy] {
     upper: f64;
 }
 public data Equilibrium [copy] {
-    lower_exists: bool;
-    interior_exists: bool;
-    upper_exists: bool;
+    lower_exists: bool8;
+    interior_exists: bool8;
+    upper_exists: bool8;
     interior: f64;
-    continuum: bool;
-    unique: bool;
+    continuum: bool8;
+    unique: bool8;
     selected: f64;
-    stable: bool;
+    stable: bool8;
     multiplier: f64;
 }
 public data Observation [copy] {

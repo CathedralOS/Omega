@@ -127,7 +127,7 @@ public machine try_offset(
 public machine valid_readonly(
     layout: @Layout2,
     backing_length: u64
-) -> bool {
+) -> bool8 {
     transition layout.rows == 0 || layout.columns == 0 {
         true -> (layout.origin <= backing_length),
         false -> nonempty(layout, backing_length)
@@ -136,7 +136,7 @@ public machine valid_readonly(
     machine nonempty(
         layout: @Layout2,
         backing_length: u64
-    ) -> bool {
+    ) -> bool8 {
         let row: u64 in |numeric_policy|::Wrapping = (layout.rows as + |numeric_policy|::Wrapping) - 1;
         let column: u64 in |numeric_policy|::Wrapping = (layout.columns as + |numeric_policy|::Wrapping) - 1;
         let selected: IndexResult = try_offset(layout, backing_length, row as - |numeric_policy|::Wrapping, column as - |numeric_policy|::Wrapping);
@@ -161,8 +161,8 @@ machine greatest_common_divisor(
 public machine valid_mutable(
     layout: @Layout2,
     backing_length: u64
-) -> bool {
-    let bounded: bool = valid_readonly(layout, backing_length);
+) -> bool8 {
+    let bounded: bool8 = valid_readonly(layout, backing_length);
     transition bounded {
         true -> injective(layout),
         false -> false
@@ -170,7 +170,7 @@ public machine valid_mutable(
 
     machine injective(
         layout: @Layout2
-    ) -> bool {
+    ) -> bool8 {
         transition layout.rows == 0 || layout.columns == 0 {
             true -> true,
             false -> strides(layout)
@@ -179,7 +179,7 @@ public machine valid_mutable(
 
     machine strides(
         layout: @Layout2
-    ) -> bool {
+    ) -> bool8 {
         transition (layout.rows > 1 && layout.row_stride == 0) || (layout.columns > 1 && layout.column_stride == 0) {
             true -> false,
             false -> axes(layout)
@@ -188,7 +188,7 @@ public machine valid_mutable(
 
     machine axes(
         layout: @Layout2
-    ) -> bool {
+    ) -> bool8 {
         transition layout.rows <= 1 || layout.columns <= 1 {
             true -> true,
             false -> collision(layout)
@@ -197,7 +197,7 @@ public machine valid_mutable(
 
     machine collision(
         layout: @Layout2
-    ) -> bool {
+    ) -> bool8 {
         let divisor: u64 = greatest_common_divisor(layout.row_stride, layout.column_stride);
         transition divisor > 0 {
             true -> compare(layout, divisor),
@@ -208,7 +208,7 @@ public machine valid_mutable(
     machine compare(
         layout: @Layout2,
         divisor: u64
-    ) -> bool
+    ) -> bool8
         requires divisor > 0 {
         let row_delta: u64 = layout.column_stride / divisor;
         let column_delta: u64 = layout.row_stride / divisor;
@@ -242,7 +242,7 @@ public machine try_read(
     row: u64,
     column: u64
 ) -> ReadResult {
-    let admitted: bool = valid_readonly(layout, backing.length);
+    let admitted: bool8 = valid_readonly(layout, backing.length);
     transition admitted {
         true -> locate(backing, layout, row, column),
         false -> ReadResult::Invalid
@@ -286,8 +286,8 @@ public machine try_write(
     row: u64,
     column: u64,
     value: i32
-) -> bool {
-    let admitted: bool = valid_mutable(layout, backing.length);
+) -> bool8 {
+    let admitted: bool8 = valid_mutable(layout, backing.length);
     transition admitted {
         true -> locate(backing, layout, row, column, value),
         false -> false
@@ -299,7 +299,7 @@ public machine try_write(
         row: u64,
         column: u64,
         value: i32
-    ) -> bool {
+    ) -> bool8 {
         let selected: IndexResult = try_offset(layout, backing.length, row, column);
         transition selected {
             IndexResult::Ok { index } -> bounded(backing, index, value),
@@ -311,7 +311,7 @@ public machine try_write(
         backing: @mutable [i32],
         index: u64,
         value: i32
-    ) -> bool {
+    ) -> bool8 {
         transition index < backing.length {
             true -> store(backing, index, value),
             false -> false
@@ -322,7 +322,7 @@ public machine try_write(
         backing: @mutable [i32],
         index: u64,
         value: i32
-    ) -> bool
+    ) -> bool8
         requires index < backing.length {
         backing[index] = value;
         true

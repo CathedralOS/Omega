@@ -9,7 +9,7 @@ data Slot {
 
 machine choose(
     counter: @mutable u64
-) -> bool
+) -> bool8
     requires $counter == 0 {
     $counter = 1;
     true

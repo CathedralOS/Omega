@@ -24,7 +24,7 @@ public machine patch(
     history: @mutable History,
     address: u64,
     value: u64
-) -> bool
+) -> bool8
     terminates? {
     let index: u64 = history.cursor;
     let before: u64 = |memory|::read(image, address, 2);
@@ -40,10 +40,10 @@ public machine patch(
         address: u64,
         before: u64,
         value: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index < 16 {
-        let written: bool = |memory|::write(image, address, value);
+        let written: bool8 = |memory|::write(image, address, value);
         transition written {
             true -> commit(history, index, address, before, value),
             false -> false
@@ -56,7 +56,7 @@ public machine patch(
         address: u64,
         before: u64,
         value: u64
-    ) -> bool
+    ) -> bool8
         requires index < 16 {
         history.entries[index] = Diff { address: address, before: before, after: value };
         history.cursor = index + 1;
@@ -68,8 +68,8 @@ public machine patch(
 public machine travel(
     image: @mutable |memory|::Image,
     history: @mutable History,
-    redo: bool
-) -> bool
+    redo: bool8
+) -> bool8
     terminates? {
     let cursor: u64 = history.cursor;
     transition {
@@ -82,7 +82,7 @@ public machine travel(
         image: @mutable |memory|::Image,
         history: @mutable History,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index < 16 {
         let edit: Diff = history.entries[index];
@@ -95,7 +95,7 @@ public machine travel(
         image: @mutable |memory|::Image,
         history: @mutable History,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index < 16 {
         let edit: Diff = history.entries[index];
@@ -111,7 +111,7 @@ public machine travel(
         expected: u64,
         value: u64,
         cursor: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         let current: u64 = |memory|::read(image, address, 2);
         transition current == expected {
@@ -126,9 +126,9 @@ public machine travel(
         address: u64,
         value: u64,
         cursor: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
-        let written: bool = |memory|::write(image, address, value);
+        let written: bool8 = |memory|::write(image, address, value);
         transition written {
             true -> moved(history, cursor),
             false -> false
@@ -138,7 +138,7 @@ public machine travel(
     machine moved(
         history: @mutable History,
         cursor: u64
-    ) -> bool {
+    ) -> bool8 {
         history.cursor = cursor;
         true
     }
@@ -150,7 +150,7 @@ public machine freeze(
     history: @mutable History,
     address: u64,
     value: u64
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> check(image, history, address, value, 0)
@@ -162,7 +162,7 @@ public machine freeze(
         address: u64,
         value: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition {
             index >= 4 -> false,
@@ -177,7 +177,7 @@ public machine freeze(
         address: u64,
         value: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index < 4 {
         let other: u64 = history.targets[index].address;
@@ -193,10 +193,10 @@ public machine freeze(
         address: u64,
         value: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index < 4 {
-        let changed: bool = patch(image, history, address, value);
+        let changed: bool8 = patch(image, history, address, value);
         transition changed {
             true -> save(history, address, value, index),
             false -> false
@@ -208,7 +208,7 @@ public machine freeze(
         address: u64,
         value: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index < 4 {
         history.targets[index] = Target { address: address, value: value };
         history.count = index + 1;
@@ -248,7 +248,7 @@ public machine tick(
         terminates?
         requires index < 4, repaired < 4 {
         let target: Target = history.targets[index];
-        let changed: bool = patch(image, history, target.address, target.value);
+        let changed: bool8 = patch(image, history, target.address, target.value);
         transition changed {
             true -> visit(image, history, index + 1, repaired + 1),
             false -> visit(image, history, index + 1, repaired)

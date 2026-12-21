@@ -6,7 +6,7 @@ public data Planner {
     clearances: [i64 in |numeric_policy|::Wrapping; 36];
     distances: [i64 in |numeric_policy|::Wrapping; 6];
     parents: [i32 in |numeric_policy|::Wrapping; 6];
-    settled: [bool; 6];
+    settled: [bool8; 6];
     route: [i32 in |numeric_policy|::Wrapping; 6];
     route_count: i32 in |numeric_policy|::Wrapping;
     clearance: i64 in |numeric_policy|::Wrapping;
@@ -250,7 +250,7 @@ public machine build(
 // independent of zero handles; every published parent is a node ordinal.
 public machine solve(
     planner: @mutable Planner
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> scan(planner, 0, -1, 1000000 as + |numeric_policy|::Wrapping)
@@ -261,7 +261,7 @@ public machine solve(
         index: i32,
         best: i32,
         cost: i64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < 6 {
             true -> consider(planner, index, best, cost),
@@ -274,7 +274,7 @@ public machine solve(
         index: i32,
         best: i32,
         cost: i64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index >= 0 && index < 6 {
         let distance: i64 in |numeric_policy|::Wrapping = planner.distances[index];
@@ -287,7 +287,7 @@ public machine solve(
     machine select(
         planner: @mutable Planner,
         best: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition best >= 0 && best < 6 {
             true -> settle(planner, best),
@@ -298,7 +298,7 @@ public machine solve(
     machine settle(
         planner: @mutable Planner,
         best: i32
-    ) -> bool
+    ) -> bool8
         terminates?
         requires best >= 0 && best < 6 {
         planner.settled[best] = true;
@@ -313,7 +313,7 @@ public machine solve(
         planner: @mutable Planner,
         best: i32,
         next: i32
-    ) -> bool
+    ) -> bool8
         terminates?
         requires best >= 0 && best < 6 {
         transition next >= 0 && next < 6 {
@@ -327,7 +327,7 @@ public machine solve(
         best: i32,
         next: i32,
         position: i32
-    ) -> bool
+    ) -> bool8
         terminates?
         requires best >= 0 && best < 6 && next >= 0 && next < 6 && position >= 0 && position < 36 {
         let weight: i64 in |numeric_policy|::Wrapping = planner.weights[position];
@@ -343,7 +343,7 @@ public machine solve(
         best: i32,
         next: i32,
         candidate: i64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates?
         requires best >= 0 && best < 6 && next >= 0 && next < 6 {
         planner.distances[next] = candidate;
@@ -357,7 +357,7 @@ public machine solve(
         planner: @mutable Planner,
         node: i32,
         count: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition node >= 0 && node < 6 && count >= 0 && count < 6 {
             true -> append(planner, node, count),
@@ -369,7 +369,7 @@ public machine solve(
         planner: @mutable Planner,
         node: i32,
         count: i32
-    ) -> bool
+    ) -> bool8
         terminates?
         requires node >= 0 && node < 6 && count >= 0 && count < 6 {
         planner.route[count] = node as + |numeric_policy|::Wrapping;
@@ -386,7 +386,7 @@ public machine solve(
         node: i32,
         count: i32,
         previous: i32
-    ) -> bool
+    ) -> bool8
         terminates?
         requires node >= 0 && node < 6 && count >= 0 && count < 6 {
         transition previous >= 0 && previous < 6 {
@@ -400,7 +400,7 @@ public machine solve(
         position: i32,
         previous: i32,
         count: i32
-    ) -> bool
+    ) -> bool8
         terminates?
         requires position >= 0 && position < 36 && count >= 0 && count < 6 {
         let min_clear: i64 in |numeric_policy|::Wrapping = |geometry|::minimum(planner.clearance, planner.clearances[position]);

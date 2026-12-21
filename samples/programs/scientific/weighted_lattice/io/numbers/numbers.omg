@@ -15,7 +15,7 @@ public machine decimal(
         value: u64,
         divisor: u64,
         remaining: u64,
-        started: bool
+        started: bool8
     )
         terminates by remaining -> Nat::Descending
         crashes? Trap {
@@ -29,13 +29,13 @@ public machine decimal(
         value: u64,
         divisor: u64,
         remaining: u64,
-        started: bool
+        started: bool8
     )
         requires remaining > 0 && divisor > 0
         terminates by remaining -> Nat::Descending
         crashes? Trap {
         let digit: u64 = value / divisor % 10;
-        let visible: bool = started || digit != 0 || divisor == 1;
+        let visible: bool8 = started || digit != 0 || divisor == 1;
         emit(digit, visible);
         transition {
             _ -> places(value, divisor / 10, remaining - 1, visible)
@@ -44,7 +44,7 @@ public machine decimal(
 
     machine emit(
         digit: u64,
-        visible: bool
+        visible: bool8
     )
         requires digit < 10
         crashes? Trap {

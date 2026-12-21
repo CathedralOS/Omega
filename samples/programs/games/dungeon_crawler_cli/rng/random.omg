@@ -42,7 +42,7 @@ machine chance(
     state: @mutable |random_state|::RandomState,
     numerator: u32 in |numeric_policy|::Wrapping,
     denominator: u32 in |numeric_policy|::Wrapping
-) -> bool
+) -> bool8
     requires denominator > 0 {
     let roll: u32 in |numeric_policy|::Wrapping = range(random, state, denominator) as + |numeric_policy|::Wrapping;
 

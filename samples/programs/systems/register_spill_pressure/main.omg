@@ -279,7 +279,7 @@ machine run_spill_workload(
 }
 
 machine select_branch(
-    take_primary: bool,
+    take_primary: bool8,
     wide_a: u64 in |numeric_policy|::Wrapping,
     wide_b: u64 in |numeric_policy|::Wrapping,
     signed_a: i64 in |numeric_policy|::Wrapping,

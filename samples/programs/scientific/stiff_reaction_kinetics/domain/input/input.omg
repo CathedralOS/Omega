@@ -8,8 +8,8 @@ public data Input {
     count: u64;
     bytes: u64;
     number: u64 in |numeric_policy|::Wrapping;
-    active: bool;
-    valid: bool;
+    active: bool8;
+    valid: bool8;
     index: u64;
 }
 

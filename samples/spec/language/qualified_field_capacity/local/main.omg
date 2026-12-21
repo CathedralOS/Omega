@@ -42,7 +42,7 @@ machine split(
 machine allocate(
     strategy: Strategy,
     length: u64,
-    select: bool
+    select: bool8
 ) -> Issued
     requires length <= strategy.remaining {
     let tail: Tail in Tracked & Partitionable = strategy.tail;

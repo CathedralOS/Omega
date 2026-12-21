@@ -28,7 +28,7 @@ machine coordinate(
 }
 
 public machine segment(
-    kind: bool,
+    kind: bool8,
     x: i32 in |numeric_policy|::Wrapping,
     y: i32 in |numeric_policy|::Wrapping,
     z: i32 in |numeric_policy|::Wrapping,

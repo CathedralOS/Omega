@@ -80,7 +80,7 @@ public machine number(
 machine unsigned(
     value: u64 in |numeric_policy|::Wrapping,
     divisor: u64 in |numeric_policy|::Wrapping,
-    decimal: bool
+    decimal: bool8
 )
     invokes |console|::Console
     reaches |process_authority|::StandardOutput
@@ -93,7 +93,7 @@ machine unsigned(
     machine digit(
         value: u64 in |numeric_policy|::Wrapping,
         divisor: u64 in |numeric_policy|::Wrapping,
-        decimal: bool
+        decimal: bool8
     )
         requires divisor > 0
         terminates? {

@@ -8,7 +8,7 @@ data Pair {
 }
 
 machine choose(
-) -> bool
+) -> bool8
     ensures result == true {
     true
 }

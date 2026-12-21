@@ -61,7 +61,7 @@ public machine area(
 // This rejects repeated vertices, collinearity, self-intersections and CW order.
 public machine boundary_valid(
     polygon: @|model|::Polygon
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> edge(polygon, 0)
@@ -70,7 +70,7 @@ public machine boundary_valid(
     machine edge(
         polygon: @|model|::Polygon,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         let count: u64 = polygon.count;
         transition count > 0 && count <= 32 && index < count && index < 32 {
@@ -84,7 +84,7 @@ public machine boundary_valid(
         index: u64,
         next: u64,
         other: u64
-    ) -> bool
+    ) -> bool8
         requires index < 32 && next < 32
         terminates? {
         transition other < polygon.count && other < 32 {
@@ -98,7 +98,7 @@ public machine boundary_valid(
         index: u64,
         next: u64,
         other: u64
-    ) -> bool
+    ) -> bool8
         requires index < 32 && next < 32 && other < 32
         terminates? {
         let cross: f64 = (polygon.x[next] - polygon.x[index]) * (polygon.y[other] - polygon.y[index]) - (polygon.y[next] - polygon.y[index]) * (polygon.x[other] - polygon.x[index]);
@@ -111,7 +111,7 @@ public machine boundary_valid(
     machine advance(
         polygon: @|model|::Polygon,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index < 32
         terminates? {
         transition {
@@ -122,7 +122,7 @@ public machine boundary_valid(
 
 public machine sites_valid(
     partition: @|model|::Partition
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> site(partition, 0, 0)
@@ -132,7 +132,7 @@ public machine sites_valid(
         partition: @|model|::Partition,
         index: u64,
         edge: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index < partition.site_count && index < 8 {
             true -> boundary(partition, index, edge),
@@ -144,7 +144,7 @@ public machine sites_valid(
         partition: @|model|::Partition,
         index: u64,
         edge: u64
-    ) -> bool
+    ) -> bool8
         requires index < 8
         terminates? {
         let count: u64 = partition.boundary.count;
@@ -159,7 +159,7 @@ public machine sites_valid(
         index: u64,
         edge: u64,
         next: u64
-    ) -> bool
+    ) -> bool8
         requires index < 8 && edge < 32 && next < 32
         terminates? {
         let cross: f64 = (partition.boundary.x[next] - partition.boundary.x[edge]) * (partition.site_y[index] - partition.boundary.y[edge]) - (partition.boundary.y[next] - partition.boundary.y[edge]) * (partition.site_x[index] - partition.boundary.x[edge]);
@@ -173,7 +173,7 @@ public machine sites_valid(
         partition: @|model|::Partition,
         index: u64,
         other: u64
-    ) -> bool
+    ) -> bool8
         requires index < 8
         terminates? {
         transition other < index && other < 8 {
@@ -186,7 +186,7 @@ public machine sites_valid(
         partition: @|model|::Partition,
         index: u64,
         other: u64
-    ) -> bool
+    ) -> bool8
         requires index < 8 && other < 8
         terminates? {
         transition partition.site_x[index] != partition.site_x[other] || partition.site_y[index] != partition.site_y[other] {

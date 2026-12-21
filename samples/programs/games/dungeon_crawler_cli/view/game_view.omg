@@ -30,10 +30,10 @@ machine render_room(
     game_view: @mutable GameView,
     level: |rooms|::Level,
     cell: |map|::CellId,
-    treasure_taken: bool,
-    gold_taken: bool,
-    fountain_used: bool,
-    enemy_defeated: bool,
+    treasure_taken: bool8,
+    gold_taken: bool8,
+    fountain_used: bool8,
+    enemy_defeated: bool8,
     line: @mutable |buffer|::TextBuffer
 )
     reaches |process_authority|::StandardOutput
@@ -52,10 +52,10 @@ machine render_look(
     game_view: @mutable GameView,
     level: |rooms|::Level,
     cell: |map|::CellId,
-    treasure_taken: bool,
-    gold_taken: bool,
-    fountain_used: bool,
-    enemy_defeated: bool,
+    treasure_taken: bool8,
+    gold_taken: bool8,
+    fountain_used: bool8,
+    enemy_defeated: bool8,
     line: @mutable |buffer|::TextBuffer
 )
     reaches |process_authority|::StandardOutput
@@ -82,10 +82,10 @@ machine render_exits(
 // whole buffer.
 machine write_cell_event(
     cell: |map|::CellId,
-    treasure_taken: bool,
-    gold_taken: bool,
-    fountain_used: bool,
-    enemy_defeated: bool,
+    treasure_taken: bool8,
+    gold_taken: bool8,
+    fountain_used: bool8,
+    enemy_defeated: bool8,
     out_line: @mutable |buffer|::TextBuffer
 )
     terminates? {
@@ -98,7 +98,7 @@ machine write_cell_event(
     }
 
     machine maybe_treasure_event(
-        treasure_taken: bool,
+        treasure_taken: bool8,
         out_line: @mutable |buffer|::TextBuffer
     )
         terminates? {
@@ -109,7 +109,7 @@ machine write_cell_event(
     }
 
     machine maybe_enemy_event(
-        enemy_defeated: bool,
+        enemy_defeated: bool8,
         out_line: @mutable |buffer|::TextBuffer
     )
         terminates? {
@@ -120,7 +120,7 @@ machine write_cell_event(
     }
 
     machine maybe_fountain_event(
-        fountain_used: bool,
+        fountain_used: bool8,
         out_line: @mutable |buffer|::TextBuffer
     )
         terminates? {
@@ -131,7 +131,7 @@ machine write_cell_event(
     }
 
     machine maybe_gold_event(
-        gold_taken: bool,
+        gold_taken: bool8,
         out_line: @mutable |buffer|::TextBuffer
     )
         terminates? {

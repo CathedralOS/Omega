@@ -18,9 +18,9 @@ public machine number(
 
     machine scan(
         magnitude: i64 in |numeric_policy|::Wrapping,
-        negative: bool,
-        started: bool,
-        digits: bool
+        negative: bool8,
+        started: bool8,
+        digits: bool8
     ) -> i64 in |numeric_policy|::Wrapping
         terminates?
         blocks? {
@@ -34,9 +34,9 @@ public machine number(
 
     machine classify(
         magnitude: i64 in |numeric_policy|::Wrapping,
-        negative: bool,
-        started: bool,
-        digits: bool,
+        negative: bool8,
+        started: bool8,
+        digits: bool8,
         character: i32
     ) -> i64 in |numeric_policy|::Wrapping
         terminates?
@@ -49,9 +49,9 @@ public machine number(
 
     machine space(
         magnitude: i64 in |numeric_policy|::Wrapping,
-        negative: bool,
-        started: bool,
-        digits: bool
+        negative: bool8,
+        started: bool8,
+        digits: bool8
     ) -> i64 in |numeric_policy|::Wrapping
         terminates?
         blocks? {
@@ -63,9 +63,9 @@ public machine number(
 
     machine symbol(
         magnitude: i64 in |numeric_policy|::Wrapping,
-        negative: bool,
-        started: bool,
-        digits: bool,
+        negative: bool8,
+        started: bool8,
+        digits: bool8,
         character: i32
     ) -> i64 in |numeric_policy|::Wrapping
         terminates?
@@ -78,7 +78,7 @@ public machine number(
 
     machine digit(
         magnitude: i64 in |numeric_policy|::Wrapping,
-        negative: bool,
+        negative: bool8,
         character: i32
     ) -> i64 in |numeric_policy|::Wrapping
         terminates?
@@ -91,7 +91,7 @@ public machine number(
 
     machine accumulate(
         magnitude: i64 in |numeric_policy|::Wrapping,
-        negative: bool,
+        negative: bool8,
         character: i32
     ) -> i64 in |numeric_policy|::Wrapping
         terminates?
@@ -105,8 +105,8 @@ public machine number(
 
     machine finish(
         magnitude: i64 in |numeric_policy|::Wrapping,
-        negative: bool,
-        digits: bool
+        negative: bool8,
+        digits: bool8
     ) -> i64 in |numeric_policy|::Wrapping {
         transition digits {
             true -> sign(magnitude, negative),
@@ -115,7 +115,7 @@ public machine number(
     }
 
     machine empty(
-        negative: bool
+        negative: bool8
     ) -> i64 in |numeric_policy|::Wrapping {
         transition negative {
             true -> (2001 as + |numeric_policy|::Wrapping),
@@ -125,7 +125,7 @@ public machine number(
 
     machine sign(
         magnitude: i64 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     ) -> i64 in |numeric_policy|::Wrapping {
         transition negative {
             true -> (0 - magnitude),

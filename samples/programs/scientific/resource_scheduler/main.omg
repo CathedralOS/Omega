@@ -48,7 +48,7 @@ machine main(
     )
         terminates? {
         mutable tokens: |input|::Tokens;
-        let accepted: bool = |input|::parse(input, count, @mutable tokens);
+        let accepted: bool8 = |input|::parse(input, count, @mutable tokens);
         transition accepted {
             true -> model(main, @tokens),
             _ -> invalid(main)
@@ -61,7 +61,7 @@ machine main(
     )
         terminates? {
         mutable problem: |model|::Problem;
-        let valid: bool = |input|::decode(tokens, @mutable problem);
+        let valid: bool8 = |input|::decode(tokens, @mutable problem);
         transition valid {
             true -> schedule(main, @problem),
             _ -> invalid(main)
@@ -74,7 +74,7 @@ machine main(
     )
         terminates? {
         mutable result: |model|::Schedule;
-        let possible: bool = |solver|::solve(problem, @mutable result);
+        let possible: bool8 = |solver|::solve(problem, @mutable result);
         transition possible {
             true -> verify_result(main, problem, @result),
             _ -> impossible(main)
@@ -87,7 +87,7 @@ machine main(
         result: @|model|::Schedule
     )
         terminates? {
-        let valid: bool = |verify|::verify(problem, result);
+        let valid: bool8 = |verify|::verify(problem, result);
         transition valid {
             true -> render(main, problem, result, 0 as + |numeric_policy|::Wrapping),
             _ -> internal_failure(main)

@@ -96,8 +96,8 @@ machine main(
         raster: @mutable |raster|::Raster
     )
         terminates? {
-        let filled: bool = |fill|::fill(raster);
-        let summed: bool = |fill|::sum_volumes(raster);
+        let filled: bool8 = |fill|::fill(raster);
+        let summed: bool8 = |fill|::sum_volumes(raster);
         transition filled && summed {
             true -> emit(main, raster),
             _ -> internal_error(main)

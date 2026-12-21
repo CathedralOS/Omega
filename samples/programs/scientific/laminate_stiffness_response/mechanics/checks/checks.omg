@@ -10,7 +10,7 @@ data Expected {
 public machine matches(
     actual: @|model|::Laminate,
     mode: u8
-) -> bool {
+) -> bool8 {
     mutable computed: [f64; 81];
     mutable expected: Expected;
     computed[0] = actual.stiffness[0][0][0];
@@ -107,7 +107,7 @@ public machine matches(
     machine case_0(
         computed: @[f64; 81],
         expected: @mutable Expected
-    ) -> bool {
+    ) -> bool8 {
         expected.values = [
             12.0,
             1.0,
@@ -199,7 +199,7 @@ public machine matches(
     machine case_1(
         computed: @[f64; 81],
         expected: @mutable Expected
-    ) -> bool {
+    ) -> bool8 {
         expected.values = [
             4.0,
             1.0,
@@ -291,7 +291,7 @@ public machine matches(
     machine case_2(
         computed: @[f64; 81],
         expected: @mutable Expected
-    ) -> bool {
+    ) -> bool8 {
         expected.values = [
             12.0,
             1.0,
@@ -383,7 +383,7 @@ public machine matches(
     machine case_3(
         computed: @[f64; 81],
         expected: @mutable Expected
-    ) -> bool {
+    ) -> bool8 {
         expected.values = [
             6.5,
             2.5,
@@ -475,7 +475,7 @@ public machine matches(
     machine case_4(
         computed: @[f64; 81],
         expected: @mutable Expected
-    ) -> bool {
+    ) -> bool8 {
         expected.values = [
             5.4976,
             2.3824,
@@ -567,7 +567,7 @@ public machine matches(
     machine case_5(
         computed: @[f64; 81],
         expected: @mutable Expected
-    ) -> bool {
+    ) -> bool8 {
         expected.values = [
             0.0,
             0.0,
@@ -660,7 +660,7 @@ public machine matches(
         computed: @[f64; 81],
         expected: @[f64; 81],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= 80
         terminates by index -> |nat|::Nat::IncreasingTo(80) {
         transition |model|::absolute(computed[index] - expected[index]) <= 0.00000001 {
@@ -673,7 +673,7 @@ public machine matches(
         computed: @[f64; 81],
         expected: @[f64; 81],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= 80
         terminates by index -> |nat|::Nat::IncreasingTo(80) {
         let next: u64 = index + 1;
@@ -684,12 +684,12 @@ public machine matches(
     }
 
     machine valid(
-    ) -> bool {
+    ) -> bool8 {
         true
     }
 
     machine invalid(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }

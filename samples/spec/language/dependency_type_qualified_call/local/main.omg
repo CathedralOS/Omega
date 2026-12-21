@@ -7,7 +7,7 @@ use {lib}/ops/ops.omg;
 
 machine hold(
     total: u64
-) -> bool
+) -> bool8
     requires total == 260 {
     true
 }

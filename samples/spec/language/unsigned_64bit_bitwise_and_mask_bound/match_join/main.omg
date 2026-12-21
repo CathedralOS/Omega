@@ -25,7 +25,7 @@ machine exercise(
 
     machine step(
         m: u64,
-        flag: bool
+        flag: bool8
     ) -> u64
         requires m >= 40u64 && m <= 63u64 {
         let joined: u64 = match flag {

@@ -36,13 +36,13 @@ public data Audit [copy] {
 public machine bounded(
     value: i32 in |numeric_policy|::Saturating,
     limit: i32 in |numeric_policy|::Saturating
-) -> bool {
+) -> bool8 {
     value >= 0 - limit && value <= limit
 }
 
 public machine valid(
     assembly: @Assembly
-) -> bool
+) -> bool8
     terminates? {
     transition bounded(assembly.temperature_low, 100 as + |numeric_policy|::Saturating) && bounded(
             assembly.temperature_high,
@@ -64,7 +64,7 @@ public machine valid(
     machine scan(
         assembly: @Assembly,
         index: u32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index < 3 {
             true -> item(assembly, index),
@@ -75,7 +75,7 @@ public machine valid(
     machine item(
         assembly: @Assembly,
         index: u32
-    ) -> bool
+    ) -> bool8
         requires index < 3
         terminates? {
         let value: Contributor = assembly.contributors[index];
@@ -106,7 +106,7 @@ public machine lower_choice(
 // this machine returns.
 public machine observe_span(
     count: u64
-) -> bool
+) -> bool8
     requires embed(count) == 3 {
     transition {
         _ -> (true)
@@ -118,7 +118,7 @@ public machine contributor_span(
 ) -> u32
     requires embed(contributors.length) == 3 {
     let count: u64 = contributors.length;
-    let accepted: bool = observe_span(count);
+    let accepted: bool8 = observe_span(count);
     transition accepted {
         true -> (3),
         false -> (0)

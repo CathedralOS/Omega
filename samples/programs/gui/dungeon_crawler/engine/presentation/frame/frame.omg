@@ -14,9 +14,9 @@ public data Frame
     subject: |actor_state|::Actor<6>;
     enemy: |actor_state|::Actor<6>;
     clock: |clock|::FrameClock;
-    visited: [bool; 6];
-    key: bool;
-    treasure: bool;
-    won: bool;
+    visited: [bool8; 6];
+    key: bool8;
+    treasure: bool8;
+    won: bool8;
     room_data: |rooms|::Room<6>;
 }

@@ -21,7 +21,7 @@ machine main(
     let first: |sets|::Parsed = blocks? |sets|::read_set();
     let second: |sets|::Parsed = blocks? |sets|::read_set();
     let third: |sets|::Parsed = blocks? |sets|::read_set();
-    let ended: bool = blocks? |sets|::end_input();
+    let ended: bool8 = blocks? |sets|::end_input();
     transition ended && universe.valid && query.valid && first.valid && second.valid && third.valid {
         true -> validate(context, universe, query, first, second, third),
         false -> reject(context)

@@ -29,7 +29,7 @@ data ReadOutcome {
 
 machine receive(
     line: @mutable [u8; 64],
-    end: bool
+    end: bool8
 ) -> ReadOutcome {
     line[0] = 37;
     match end {
@@ -40,16 +40,16 @@ machine receive(
 
 machine exercise(
     application: @mutable Application,
-    end: bool
-) -> bool {
+    end: bool8
+) -> bool8 {
     transition {
         _ -> read(application, end)
     }
 
     machine read(
         application: @mutable Application,
-        end: bool
-    ) -> bool {
+        end: bool8
+    ) -> bool8 {
         mutable line: [u8; 64];
         let result: ReadOutcome = receive(@mutable line, end);
         transition result {
@@ -64,7 +64,7 @@ machine exercise(
         application: @mutable Application,
         line: @[u8; 64],
         count: u64
-    ) -> bool {
+    ) -> bool8 {
         application.ledger.count = count as u64 + |numeric_policy|::Wrapping;
         ((line[0] as u64 + |numeric_policy|::Wrapping) + application.ledger.count) == 42
     }
@@ -74,10 +74,10 @@ machine main()
     crashes? Trap {
     mutable application: Application;
     application.ledger.count = 99u64 as + |numeric_policy|::Wrapping;
-    let complete: bool = exercise(@mutable application, false);
+    let complete: bool8 = exercise(@mutable application, false);
     let completed_count: u64 in |numeric_policy|::Wrapping = application.ledger.count;
     application.ledger.count = 99u64 as + |numeric_policy|::Wrapping;
-    let ended: bool = exercise(@mutable application, true);
+    let ended: bool8 = exercise(@mutable application, true);
     transition complete && completed_count == 5 && ended && application.ledger.count == 5 {
         true -> done(),
         false -> wrong()

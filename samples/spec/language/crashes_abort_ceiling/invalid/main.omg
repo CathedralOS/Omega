@@ -5,7 +5,7 @@ machine halt()
 }
 
 public machine guard(
-    ok: bool
+    ok: bool8
 ) {
     transition ok {
         true -> done(),

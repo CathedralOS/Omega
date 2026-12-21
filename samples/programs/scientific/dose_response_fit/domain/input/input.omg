@@ -8,7 +8,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 
 public data InputReader {
     remaining: i32 in |numeric_policy|::Wrapping;
-    exhausted: bool;
+    exhausted: bool8;
 }
 data Token {
     case Invalid;
@@ -112,7 +112,7 @@ machine token(
         byte: i32,
         magnitude: i32 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     ) -> Token
         blocks?
         terminates? {
@@ -127,7 +127,7 @@ machine token(
         byte: i32,
         magnitude: i32 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     ) -> Token
         blocks?
         terminates? {
@@ -142,7 +142,7 @@ machine token(
         reader: @mutable InputReader,
         magnitude: i32 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     ) -> Token
         blocks?
         terminates? {
@@ -159,7 +159,7 @@ machine token(
         byte: i32,
         magnitude: i32 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     ) -> Token
         blocks?
         terminates? {
@@ -172,7 +172,7 @@ machine token(
     machine finish(
         magnitude: i32 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     ) -> Token {
         transition digits > 0 {
             true -> signed_value(magnitude, negative),
@@ -182,7 +182,7 @@ machine token(
 
     machine signed_value(
         magnitude: i32 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     ) -> Token {
         transition negative {
             true -> Token::Number { value: (0 - magnitude) as - |numeric_policy|::Wrapping },
@@ -200,7 +200,7 @@ data Row {
 public machine read_input(
     reader: @mutable InputReader,
     observations: @mutable |model|::Observations
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardInput
     invokes |console|::Console
     blocks?
@@ -215,7 +215,7 @@ public machine read_input(
         reader: @mutable InputReader,
         observations: @mutable |model|::Observations,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         observations.direction = value;
@@ -228,7 +228,7 @@ public machine read_input(
     machine size(
         reader: @mutable InputReader,
         observations: @mutable |model|::Observations
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         let item: Token = blocks? token(reader);
@@ -242,7 +242,7 @@ public machine read_input(
         reader: @mutable InputReader,
         observations: @mutable |model|::Observations,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition value >= 8 && value <= 32 {
@@ -255,7 +255,7 @@ public machine read_input(
         reader: @mutable InputReader,
         observations: @mutable |model|::Observations,
         value: i32
-    ) -> bool
+    ) -> bool8
         requires value >= 8 && value <= 32
         blocks?
         terminates? {
@@ -268,7 +268,7 @@ public machine read_input(
     machine noise(
         reader: @mutable InputReader,
         observations: @mutable |model|::Observations
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         let item: Token = blocks? token(reader);
@@ -282,7 +282,7 @@ public machine read_input(
         reader: @mutable InputReader,
         observations: @mutable |model|::Observations,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         observations.sigma = |float_operations|::F64::from_i32(value) / 1000.0;
@@ -295,7 +295,7 @@ public machine read_input(
     machine begin(
         reader: @mutable InputReader,
         observations: @mutable |model|::Observations
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         mutable row: Row;
@@ -310,7 +310,7 @@ public machine read_input(
         row: @mutable Row,
         position: u64,
         field: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         let item: Token = blocks? token(reader);
@@ -326,7 +326,7 @@ public machine read_input(
         observations: @|model|::Observations,
         position: u64,
         field: i32 in |numeric_policy|::Wrapping
-    ) -> bool {
+    ) -> bool8 {
         transition position == observations.count && field == 0 && !reader.exhausted {
             true -> validate_design(observations),
             _ -> false
@@ -340,7 +340,7 @@ public machine read_input(
         position: u64,
         field: i32 in |numeric_policy|::Wrapping,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition position < 32 && position < observations.count {
@@ -356,7 +356,7 @@ public machine read_input(
         position: u64,
         field: i32 in |numeric_policy|::Wrapping,
         value: i32
-    ) -> bool
+    ) -> bool8
         requires position < 32
         blocks?
         terminates? {
@@ -374,7 +374,7 @@ public machine read_input(
         row: @mutable Row,
         position: u64,
         value: i32
-    ) -> bool
+    ) -> bool8
         requires position < 32
         blocks?
         terminates? {
@@ -391,7 +391,7 @@ public machine read_input(
         row: @mutable Row,
         position: u64,
         value: i32
-    ) -> bool
+    ) -> bool8
         requires position < 32
         blocks?
         terminates? {
@@ -408,7 +408,7 @@ public machine read_input(
         row: @mutable Row,
         position: u64,
         value: i32
-    ) -> bool
+    ) -> bool8
         requires position < 32
         blocks?
         terminates? {
@@ -425,7 +425,7 @@ public machine read_input(
         row: @mutable Row,
         position: u64,
         value: i32
-    ) -> bool
+    ) -> bool8
         requires position < 32
         blocks?
         terminates? {
@@ -441,7 +441,7 @@ public machine read_input(
         row: @mutable Row,
         position: u64,
         value: i32
-    ) -> bool
+    ) -> bool8
         requires position < 32
         blocks?
         terminates? {
@@ -461,7 +461,7 @@ public machine read_input(
 // Each row checks up to 32 earlier rows before advancing to the next row.
 machine validate_design(
     observations: @|model|::Observations
-) -> bool {
+) -> bool8 {
     transition {
         _ -> scan(observations, 0, 0 as + |numeric_policy|::Wrapping)
     }
@@ -470,7 +470,7 @@ machine validate_design(
         observations: @|model|::Observations,
         position: u64,
         distinct: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires position <= 32
         terminates by position * 33 -> |nat|::Nat::IncreasingTo(1056) {
         transition position < 32 && position < observations.count {
@@ -484,8 +484,8 @@ machine validate_design(
         position: u64,
         prior: u64,
         distinct: i32 in |numeric_policy|::Wrapping,
-        seen_dose: bool
-    ) -> bool
+        seen_dose: bool8
+    ) -> bool8
         requires position < 32 && prior <= 32
         terminates by position * 33 + prior -> |nat|::Nat::IncreasingTo(1056) {
         transition prior < 32 && prior < position {
@@ -499,11 +499,11 @@ machine validate_design(
         position: u64,
         prior: u64,
         distinct: i32 in |numeric_policy|::Wrapping,
-        seen_dose: bool
-    ) -> bool
+        seen_dose: bool8
+    ) -> bool8
         requires position < 32 && prior < 32
         terminates by position * 33 + prior -> |nat|::Nat::IncreasingTo(1056) {
-        let same: bool = observations.dose[position] == observations.dose[prior] && observations.role[position] == observations.role[prior];
+        let same: bool8 = observations.dose[position] == observations.dose[prior] && observations.role[position] == observations.role[prior];
         transition same && observations.replicate[position] == observations.replicate[prior] {
             true -> false,
             _ -> compare(observations, position, prior + 1, distinct, seen_dose || same)
@@ -514,8 +514,8 @@ machine validate_design(
         observations: @|model|::Observations,
         position: u64,
         distinct: i32 in |numeric_policy|::Wrapping,
-        seen_dose: bool
-    ) -> bool
+        seen_dose: bool8
+    ) -> bool8
         requires position < 32
         terminates by position * 33 + 32 -> |nat|::Nat::IncreasingTo(1056) {
         transition observations.role[position] == 0 && !seen_dose {

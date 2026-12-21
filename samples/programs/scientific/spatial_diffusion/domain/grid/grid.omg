@@ -16,7 +16,7 @@ public data Grid {
     reaction: f64;
     kind: [i32; 4];
     boundary_count: u64;
-    linear: bool;
+    linear: bool8;
     maximum: u64 in |numeric_policy|::Saturating;
     tolerance: f64;
     offsets: [u64; 145];
@@ -38,7 +38,7 @@ public data Grid {
 
 public machine finite(
     value: f64
-) -> bool {
+) -> bool8 {
     value - value == 0.0
 }
 
@@ -52,7 +52,7 @@ public machine magnitude(
 }
 
 public machine exact(
-    linear: bool,
+    linear: bool8,
     horizontal: f64,
     vertical: f64
 ) -> f64 {
@@ -64,7 +64,7 @@ public machine exact(
 
 public machine valid(
     grid: @Grid
-) -> bool {
+) -> bool8 {
     finite(grid.diffusion) && grid.diffusion > 0.0 && grid.diffusion <= 100.0 && finite(grid.reaction) && grid.reaction >= 0.0 && grid.reaction <= 100.0
         && grid.n >= 2 && grid.n <= 12 && grid.boundary_count == 4 && grid.kind[0] >= 0 && grid.kind[0] <= 1 && grid.kind[1] >= 0 && grid.kind[1] <= 1
         && grid.kind[2] >= 0 && grid.kind[2] <= 1 && grid.kind[3] >= 0 && grid.kind[3] <= 1 && (grid.kind[0] == 0 || grid.kind[1] == 0 || grid.kind[2] == 0

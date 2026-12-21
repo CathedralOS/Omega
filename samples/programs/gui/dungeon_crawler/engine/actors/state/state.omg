@@ -39,7 +39,7 @@ public data Actor<const Rooms: u64> [copy]
     faction: u32;
     kind: ActorKind;
     traversal: Traversal;
-    active: bool;
+    active: bool8;
 }
 
 public data ActorSet<const Capacity: u64, const Rooms: u64>

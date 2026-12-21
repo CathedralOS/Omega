@@ -3,7 +3,7 @@ use {system}/console/console.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
 
 public data Request [copy] {
-    valid: bool;
+    valid: bool8;
     identifier: u64 in |numeric_policy|::Saturating;
     horizon: u64 in |numeric_policy|::Saturating;
 }

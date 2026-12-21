@@ -6,7 +6,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 
 public data InputReader {
     remaining: i32 in |numeric_policy|::Wrapping;
-    exhausted: bool;
+    exhausted: bool8;
 }
 data Token {
     case Invalid;
@@ -119,7 +119,7 @@ machine token(
         byte: i32,
         magnitude: i32 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     ) -> Token
         blocks?
         crashes? Trap
@@ -135,7 +135,7 @@ machine token(
         byte: i32,
         magnitude: i32 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     ) -> Token
         blocks?
         crashes? Trap
@@ -151,7 +151,7 @@ machine token(
         reader: @mutable InputReader,
         magnitude: i32 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     ) -> Token
         blocks?
         crashes? Trap
@@ -169,7 +169,7 @@ machine token(
         byte: i32,
         magnitude: i32 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     ) -> Token
         blocks?
         crashes? Trap
@@ -183,7 +183,7 @@ machine token(
     machine finish(
         magnitude: i32 in |numeric_policy|::Wrapping,
         digits: i32 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     ) -> Token
         terminates? {
         transition digits > 0 {
@@ -194,7 +194,7 @@ machine token(
 
     machine signed_value(
         magnitude: i32 in |numeric_policy|::Wrapping,
-        negative: bool
+        negative: bool8
     ) -> Token
         terminates? {
         transition negative {
@@ -207,7 +207,7 @@ machine token(
 public machine read_input(
     reader: @mutable InputReader,
     chromatogram: @mutable |model|::Chromatogram
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardInput
     invokes |console|::Console
     blocks?
@@ -221,7 +221,7 @@ public machine read_input(
         reader: @mutable InputReader,
         chromatogram: @mutable |model|::Chromatogram,
         position: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         blocks?
         crashes? Trap
         terminates? {
@@ -238,7 +238,7 @@ public machine read_input(
         chromatogram: @mutable |model|::Chromatogram,
         position: i32 in |numeric_policy|::Wrapping,
         value: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         crashes? Trap
         terminates? {
@@ -253,7 +253,7 @@ public machine read_input(
         chromatogram: @mutable |model|::Chromatogram,
         position: i32 in |numeric_policy|::Wrapping,
         value: f64
-    ) -> bool
+    ) -> bool8
         blocks?
         crashes? Trap
         terminates? {
@@ -268,7 +268,7 @@ public machine read_input(
         chromatogram: @mutable |model|::Chromatogram,
         position: i32 in |numeric_policy|::Wrapping,
         value: f64
-    ) -> bool
+    ) -> bool8
         requires position >= 0 && position < 5
         blocks?
         crashes? Trap
@@ -285,7 +285,7 @@ public machine read_input(
         position: i32 in |numeric_policy|::Wrapping,
         value: f64,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         blocks?
         crashes? Trap
         terminates? {
@@ -301,7 +301,7 @@ public machine read_input(
         position: i32 in |numeric_policy|::Wrapping,
         value: f64,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 5
         blocks?
         crashes? Trap
@@ -318,7 +318,7 @@ public machine read_input(
         position: i32 in |numeric_policy|::Wrapping,
         value: f64,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         blocks?
         crashes? Trap
         terminates? {
@@ -334,7 +334,7 @@ public machine read_input(
         position: i32 in |numeric_policy|::Wrapping,
         value: f64,
         index: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 5
         blocks?
         crashes? Trap

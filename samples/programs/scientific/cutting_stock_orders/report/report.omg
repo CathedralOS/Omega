@@ -18,7 +18,7 @@ machine number(
 public machine emit(
     orders: @|model|::Orders,
     plan: @|model|::Plan
-) -> bool
+) -> bool8
     terminates?
     reaches |process_authority|::StandardOutput
     invokes |console|::Console {
@@ -39,7 +39,7 @@ public machine emit(
         plan: @|model|::Plan,
         index: i32,
         code: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < 4 {
             true -> row(orders, plan, index, code, index + 3),
@@ -53,7 +53,7 @@ public machine emit(
         index: i32,
         code: i32 in |numeric_policy|::Wrapping,
         order_index: i32
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index >= 0 && index < 4 && order_index >= 3 && order_index < 7 {
         |console|::Console::write("order ");
@@ -73,7 +73,7 @@ public machine emit(
         kerf: i32 in |numeric_policy|::Wrapping,
         reusable: i32 in |numeric_policy|::Wrapping,
         scrap: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition source >= 0 && source < 3 {
             true -> capacity(orders, plan, source, kerf, reusable, scrap),
@@ -88,7 +88,7 @@ public machine emit(
         kerf: i32 in |numeric_policy|::Wrapping,
         reusable: i32 in |numeric_policy|::Wrapping,
         scrap: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates?
         requires source >= 0 && source < 3 {
         transition source == 2 {
@@ -105,7 +105,7 @@ public machine emit(
         kerf: i32 in |numeric_policy|::Wrapping,
         reusable: i32 in |numeric_policy|::Wrapping,
         scrap: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates?
         requires source >= 0 && source < 3 {
         let loss: i32 in |numeric_policy|::Wrapping = plan.counts[source] * orders.values[2];
@@ -129,7 +129,7 @@ public machine emit(
         kerf: i32 in |numeric_policy|::Wrapping,
         reusable: i32 in |numeric_policy|::Wrapping,
         scrap: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates?
         requires source >= 0 && source < 3 {
         number(remaining);
@@ -145,7 +145,7 @@ public machine emit(
         kerf: i32 in |numeric_policy|::Wrapping,
         reusable: i32 in |numeric_policy|::Wrapping,
         scrap: i32 in |numeric_policy|::Wrapping
-    ) -> bool {
+    ) -> bool8 {
         |console|::Console::write("certificate ");
         number(plan.opened);
         number(plan.useful);

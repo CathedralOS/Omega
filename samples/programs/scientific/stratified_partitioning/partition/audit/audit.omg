@@ -8,7 +8,7 @@ public data Audit {
     counts: [i32 in |numeric_policy|::Saturating; 3];
     test_count: i32 in |numeric_policy|::Saturating;
     leakage: i32 in |numeric_policy|::Saturating;
-    valid: bool;
+    valid: bool8;
 }
 
 public machine check(
@@ -42,7 +42,7 @@ public machine check(
     )
         terminates?
         requires index >= 0 && index < 16 {
-        let included: bool = |allocation|::selected(result.mask, sample_data.records[index as - |numeric_policy|::Saturating].group);
+        let included: bool8 = |allocation|::selected(result.mask, sample_data.records[index as - |numeric_policy|::Saturating].group);
         transition included {
             true -> test(audit, sample_data, result, index),
             _ -> train(audit, sample_data, result, index)

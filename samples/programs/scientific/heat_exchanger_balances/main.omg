@@ -22,7 +22,7 @@ machine main(
     terminates?
     crashes? Trap
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let parsed: bool = blocks? |input|::parse(@mutable main.raw);
+    let parsed: bool8 = blocks? |input|::parse(@mutable main.raw);
     transition parsed {
         true -> validate_input(main),
         false -> invalid()

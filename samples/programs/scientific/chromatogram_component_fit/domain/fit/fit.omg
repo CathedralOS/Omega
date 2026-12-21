@@ -111,7 +111,7 @@ machine consider(
     mask: i32,
     a: f64,
     b: f64,
-    eligible: bool
+    eligible: bool8
 )
     terminates? {
     transition eligible && a >= 0.0 && b >= 0.0 && ((mask == 1 && a > 0.0) || (mask == 2 && b > 0.0) || (mask == 3 && a > 0.0 && b > 0.0)) {
@@ -183,7 +183,7 @@ machine finish_fit(
 public machine fit_components(
     chromatogram: @|model|::Chromatogram,
     fit: @mutable |model|::Fit
-) -> bool
+) -> bool8
     crashes? Trap
     terminates? {
     mutable sums: Moments;
@@ -197,7 +197,7 @@ public machine fit_components(
         chromatogram: @|model|::Chromatogram,
         fit: @mutable |model|::Fit,
         sums: @Moments
-    ) -> bool
+    ) -> bool8
         crashes? Trap
         terminates? {
         fit.amount_a = 0.0;
@@ -220,7 +220,7 @@ public machine fit_components(
         fit: @mutable |model|::Fit,
         sums: @Moments,
         determinant: f64
-    ) -> bool
+    ) -> bool8
         terminates? {
         fit.nonidentifiable = false;
         let numerator_a: f64 = sums.ay * sums.bb - sums.by * sums.ab;
@@ -236,7 +236,7 @@ public machine fit_components(
     machine ambiguous(
         chromatogram: @|model|::Chromatogram,
         fit: @mutable |model|::Fit
-    ) -> bool
+    ) -> bool8
         crashes? Trap
         terminates? {
         // Proportional profiles span the same ray. A alone is the earliest

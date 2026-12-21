@@ -8,15 +8,15 @@ data Outcome [copy] {
 
 machine choose(
     counter: @mutable u64,
-    flag: bool
-) -> bool
+    flag: bool8
+) -> bool8
     requires $counter == 0 {
     $counter = 1;
     flag
 }
 
 machine store(
-    flag: bool
+    flag: bool8
 ) -> Outcome
     crashes? Trap {
     mutable chosen: [i64; 4] = [3, 17, 18, 19];

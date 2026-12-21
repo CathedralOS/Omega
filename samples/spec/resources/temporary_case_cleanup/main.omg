@@ -23,22 +23,22 @@ machine tick(
 
 machine observe(
     event: @Event
-) -> bool {
+) -> bool8 {
     event.omitted == 0 && event.details.value == 2
 }
 
 machine selected(
-    enabled: bool,
+    enabled: bool8,
     count: @mutable u64
-) -> bool {
+) -> bool8 {
     enabled && observe(Event { kind: Event::Kind::Treasure { gold: tick(count).value }, details: tick(count),.. })
 }
 
 machine main()
     crashes? Trap {
     mutable count: u64 = 0;
-    let skipped: bool = selected(false, @mutable count);
-    let completed: bool = selected(true, @mutable count);
+    let skipped: bool8 = selected(false, @mutable count);
+    let completed: bool8 = selected(true, @mutable count);
     transition skipped == false && completed && count == 2 {
         true -> done(),
         _ -> bad()

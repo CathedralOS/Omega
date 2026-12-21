@@ -13,9 +13,9 @@ data Main {}
 data Application {
     first_reference: |sequence|::Sequence;
     second_reference: |sequence|::Sequence;
-    first_defined: bool;
-    second_defined: bool;
-    locked: bool;
+    first_defined: bool8;
+    second_defined: bool8;
+    locked: bool8;
     ledger: |ledger|::Ledger;
     line_number: u64 in |numeric_policy|::Wrapping;
     rejected: u64 in |numeric_policy|::Wrapping;
@@ -66,7 +66,7 @@ machine main(
         application: @mutable Application,
         line: [u8; 64],
         count: u64 in |numeric_policy|::Wrapping,
-        last: bool
+        last: bool8
     )
         blocks?
         terminates? {
@@ -91,7 +91,7 @@ machine main(
         application: @mutable Application,
         line: [u8; 64],
         count: u64 in |numeric_policy|::Wrapping,
-        last: bool
+        last: bool8
     )
         blocks?
         terminates? {
@@ -107,7 +107,7 @@ machine main(
 
     machine reject(
         application: @mutable Application,
-        last: bool,
+        last: bool8,
         reason: u64 in |numeric_policy|::Wrapping
     )
         blocks?
@@ -125,7 +125,7 @@ machine main(
 
     machine next(
         application: @mutable Application,
-        last: bool
+        last: bool8
     )
         blocks?
         terminates? {

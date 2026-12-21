@@ -16,10 +16,10 @@ public data Lab {
     horizon: f64;
     restitution: f64;
     time: f64;
-    valid: bool;
+    valid: bool8;
     first: u64;
     second: u64;
-    selected: bool;
+    selected: bool8;
     delay: f64;
     candidate: f64;
     impulse: f64;

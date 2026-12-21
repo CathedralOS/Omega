@@ -11,7 +11,7 @@ data Message<'storage> {
 machine replace<'storage>(
     message: @mutable Message<'storage>,
     incoming: @'storage mutable Cell
-) -> bool {
+) -> bool8 {
     message.body = incoming;
     true
 }
@@ -19,20 +19,20 @@ machine replace<'storage>(
 machine store(
     target: @mutable Cell,
     value: i32
-) -> bool
+) -> bool8
     requires value == 41 {
     target.value = value;
     target.value == 41
 }
 
 machine exercise(
-) -> bool {
+) -> bool8 {
     mutable original: Cell = Cell { value: 17 };
     mutable incoming: Cell = Cell { value: 19 };
     let sibling: Cell = Cell { value: 7 };
     mutable message: Message = Message { body: @mutable original };
-    let replaced: bool = replace(@mutable message, @mutable incoming);
-    let written: bool = store(@mutable message.body, 41);
+    let replaced: bool8 = replace(@mutable message, @mutable incoming);
+    let written: bool8 = store(@mutable message.body, 41);
     replaced && written && original.value == 17 && incoming.value == 41 && sibling.value == 7
 }
 

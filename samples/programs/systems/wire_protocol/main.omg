@@ -88,7 +88,7 @@ machine main(
 
     packet_decode(@mutable decoded, @main.buffer, @mutable main.read, @mutable main.verdict);
 
-    let ok_and_sizes: bool = main.verdict == PacketVerdict::Sound && main.written == 13 && main.read == 13;
+    let ok_and_sizes: bool8 = main.verdict == PacketVerdict::Sound && main.written == 13 && main.read == 13;
     transition ok_and_sizes {
         true -> blocks? check_fields(main, decoded),
         false -> blocks? bad_sizes(main)
@@ -101,10 +101,10 @@ machine main(
         blocks?
         terminates? {
         // Check the documented wire format as well as round-trip agreement.
-        let bytes_ok: bool = main.buffer[0u64] == 0u8 && main.buffer[1u64] == 0u8 && main.buffer[2u64] == 3u8 && main.buffer[3u64] == 0u8 && main.buffer[4u64] == 172u8
+        let bytes_ok: bool8 = main.buffer[0u64] == 0u8 && main.buffer[1u64] == 0u8 && main.buffer[2u64] == 3u8 && main.buffer[3u64] == 0u8 && main.buffer[4u64] == 172u8
             && main.buffer[5u64] == 2u8 && main.buffer[6u64] == 1u8 && main.buffer[7u64] == 3u8 && main.buffer[8u64] == 172u8 && main.buffer[9u64] == 2u8
             && main.buffer[10u64] == 3u8 && main.buffer[11u64] == 2u8 && main.buffer[12u64] == 127u8;
-        let fields_ok: bool = decoded.header.room_id == 300 && decoded.samples.count == 2 && decoded.samples.values[0] == 150 && decoded.samples.values[1] == 0 - 2
+        let fields_ok: bool8 = decoded.header.room_id == 300 && decoded.samples.count == 2 && decoded.samples.values[0] == 150 && decoded.samples.values[1] == 0 - 2
             && decoded.depth == 0 - 64;
         transition bytes_ok && fields_ok {
             true -> blocks? good(main),
@@ -176,7 +176,7 @@ data Plan {
     fields: [FieldPlan; 32];
     entry_count: i64;
     size_fixed: i64;
-    size_is_dynamic: bool;
+    size_is_dynamic: bool8;
     align: i64;
 }
 
@@ -601,17 +601,17 @@ machine packet_decode<const N: u64>(
 // The explicit 32-slot budget belongs to this authored example policy. It is
 // not a reflection or codec limit (the library's 40-field witness exceeds it).
 data PolicyKind [copy] {
-    supported: bool;
+    supported: bool8;
     kind: FieldKind;
 }
 data PolicyCapture {
     schema: WireSchema;
-    valid: bool;
+    valid: bool8;
 }
-const POLICY_ACCEPTED: bool = selected_policy_is_valid();
+const POLICY_ACCEPTED: bool8 = selected_policy_is_valid();
 
 machine policy_gate(
-    valid: bool
+    valid: bool8
 )
     requires valid {
 }
@@ -647,7 +647,7 @@ machine describe_policy_member<Kind>(
 }
 
 machine selected_policy_is_valid(
-) -> bool {
+) -> bool8 {
     mutable capture: PolicyCapture;
     capture.valid = true;
     |reflect|::inspect_record_fields::<SensorPacket, describe_policy_member>(@mutable capture);
@@ -659,7 +659,7 @@ machine selected_policy_is_valid(
 machine policy_kind<Kind>(
 ) -> PolicyKind {
     transition {
-        Kind == u32 || Kind == i32 || Kind == bool -> PolicyKind { supported: true, kind: FieldKind::Scalar },
+        Kind == u32 || Kind == i32 || Kind == bool8 -> PolicyKind { supported: true, kind: FieldKind::Scalar },
         Kind == RoomHeader -> PolicyKind { supported: true, kind: FieldKind::Nested },
         Kind == SensorReadings -> PolicyKind { supported: true, kind: FieldKind::Repeated },
         _ -> PolicyKind { supported: false, kind: FieldKind::Scalar }
@@ -671,7 +671,7 @@ machine policy_matches(
     plan: @Plan,
     index: u64,
     remaining_steps: u64
-) -> bool
+) -> bool8
     requires remaining_steps > 0u64
     terminates by remaining_steps {
     transition {
@@ -685,7 +685,7 @@ machine policy_matches(
         plan: @Plan,
         index: u64,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         requires index < schema.field_count && index < 32u64 && remaining_steps > 1u64 {
         transition policy_member_matches(
                 @schema.fields[index].kind,
@@ -702,7 +702,7 @@ machine policy_member_matches(
     kind: @FieldKind,
     placement: @FieldPlan,
     number: u64
-) -> bool {
+) -> bool8 {
     transition placement {
         FieldPlan::Varint { tag } -> (tag == number && $kind == FieldKind::Scalar),
         FieldPlan::LengthPrefixed { tag } -> (tag == number && $kind != FieldKind::Scalar),

@@ -14,7 +14,7 @@ public data AddressPair {
 machine consume(
     first: |renamed|::InternetAddress in |renamed|::InternetAddress::Classified::Ready,
     second: |renamed|::InternetAddress
-) -> bool
+) -> bool8
     reaches |renamed|::AddressParts, |renamed|::AddressBridge {
     mutable pair: AddressPair = AddressPair {
         left_guard: 305419896,
@@ -30,7 +30,7 @@ machine consume(
 }
 
 machine observe(
-) -> bool
+) -> bool8
     reaches |renamed|::AddressParts, |renamed|::AddressBridge {
     let first: |renamed|::InternetAddress in |renamed|::InternetAddress::Classified::Ready = |renamed|::AddressBridge::classified_make(10, 66051);
     let moved: |renamed|::InternetAddress in |renamed|::InternetAddress::Classified::Ready = first;

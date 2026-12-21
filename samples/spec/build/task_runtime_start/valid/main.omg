@@ -24,7 +24,7 @@ machine main()
         20u32
     );
     let outcome: |task|::TaskOutcome<u32> = suspends? blocks? |task|::TaskLifecycle::finish::<u32>(move handle);
-    let ok: bool = match outcome {
+    let ok: bool8 = match outcome {
         |task|::TaskOutcome::Returned { value } -> value == 41u32,
         |task|::TaskOutcome::Failed { .. } -> false,
         |task|::TaskOutcome::Cancelled -> false

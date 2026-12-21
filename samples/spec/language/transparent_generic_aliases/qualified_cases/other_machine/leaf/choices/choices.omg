@@ -8,7 +8,7 @@ public data Choice<T [copy]> [copy] {
 public data Chosen<T [copy]> = Choice<T>;
 
 public machine produce(
-    pick: bool,
+    pick: bool8,
     value: u64
 ) -> Chosen<u64> {
     transition pick {

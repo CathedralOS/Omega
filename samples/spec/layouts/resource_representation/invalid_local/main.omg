@@ -147,7 +147,7 @@ machine encode_sufficient<'buffer, Frame, Error, const Selected: BufferedEncodin
 machine observe<'buffer>(
     output: @'buffer mutable [u8],
     value: Pair
-) -> bool
+) -> bool8
     requires output.length >= 3u64 {
     let encoded: |conversion|::Result<FirstFrame<'buffer>, Failure<'buffer>> = encode_sufficient::<FirstFrame<'buffer>, Failure<'buffer>, WriteFirst<'buffer>>(Request {
         value: value,
@@ -162,7 +162,7 @@ machine observe<'buffer>(
 machine compose_and_observe<'buffer>(
     frame: FirstFrame<'buffer>,
     value: Pair
-) -> bool {
+) -> bool8 {
     let converted: |conversion|::Result<SecondFrame<'buffer>, Failure<'buffer>> = |conversion|::compose::<FirstFrame<'buffer>, Request<'buffer, Pair>, SecondFrame<'buffer>, Failure<'buffer>, ReadFirst<'buffer>, WriteSecond<'buffer>>(frame);
     transition converted {
         |conversion|::Result::Err { error as failure } -> false,
@@ -173,7 +173,7 @@ machine compose_and_observe<'buffer>(
 machine inspect_second<'buffer>(
     frame: SecondFrame<'buffer>,
     value: Pair
-) -> bool {
+) -> bool8 {
     transition frame.output.length >= 3u64 {
         true -> (frame.output[0u64] == 90u8 && frame.output[1u64] == value.last && frame.output[2u64] == value.first),
         false -> false
@@ -182,7 +182,7 @@ machine inspect_second<'buffer>(
 
 machine short_output<'buffer>(
     output: @'buffer mutable [u8]
-) -> bool {
+) -> bool8 {
     let encoded: |conversion|::Result<FirstFrame<'buffer>, Failure<'buffer>> = |conversion|::convert::<Request<'buffer, Pair>, FirstFrame<'buffer>, Failure<'buffer>, WriteFirst<'buffer>>(Request {
         value: Pair { first: 17u8, last: 42u8 },
         output: output
@@ -195,7 +195,7 @@ machine short_output<'buffer>(
 
 machine inspect_short<'buffer>(
     failure: Failure<'buffer>
-) -> bool {
+) -> bool8 {
     transition failure.output.length == 2u64 && failure.reason in Reason::Exhausted {
         true -> (failure.output[0u64] == 61u8 && failure.output[1u64] == 62u8),
         false -> false
@@ -204,7 +204,7 @@ machine inspect_short<'buffer>(
 
 machine malformed<'buffer>(
     output: @'buffer mutable [u8]
-) -> bool {
+) -> bool8 {
     let converted: |conversion|::Result<SecondFrame<'buffer>, Failure<'buffer>> = |conversion|::compose::<FirstFrame<'buffer>, Request<'buffer, Pair>, SecondFrame<'buffer>, Failure<'buffer>, ReadFirst<'buffer>, WriteSecond<'buffer>>(FirstFrame {
         output: output
     });
@@ -216,7 +216,7 @@ machine malformed<'buffer>(
 
 machine inspect_malformed<'buffer>(
     failure: Failure<'buffer>
-) -> bool {
+) -> bool8 {
     transition failure.output.length == 3u64 && failure.reason in Reason::InvalidTag {
         true -> (failure.output[0u64] == 0u8 && failure.output[1u64] == 17u8 && failure.output[2u64] == 42u8),
         false -> false
@@ -226,16 +226,16 @@ machine inspect_malformed<'buffer>(
 machine main()
     crashes? Trap {
     mutable storage: [u8; 5] = [81u8, 1u8, 2u8, 3u8, 82u8];
-    let ordinary: bool = observe(@mutable storage[1u64..4u64], Pair { first: 17u8, last: 42u8 });
-    let first_bytes: bool = storage[0u64] == 81u8 && storage[1u64] == 90u8 && storage[2u64] == 42u8 && storage[3u64] == 17u8 && storage[4u64] == 82u8;
-    let endpoints: bool = observe(@mutable storage[1u64..4u64], Pair { first: 0u8, last: 255u8 });
-    let edge_bytes: bool = storage[0u64] == 81u8 && storage[1u64] == 90u8 && storage[2u64] == 255u8 && storage[3u64] == 0u8 && storage[4u64] == 82u8;
+    let ordinary: bool8 = observe(@mutable storage[1u64..4u64], Pair { first: 17u8, last: 42u8 });
+    let first_bytes: bool8 = storage[0u64] == 81u8 && storage[1u64] == 90u8 && storage[2u64] == 42u8 && storage[3u64] == 17u8 && storage[4u64] == 82u8;
+    let endpoints: bool8 = observe(@mutable storage[1u64..4u64], Pair { first: 0u8, last: 255u8 });
+    let edge_bytes: bool8 = storage[0u64] == 81u8 && storage[1u64] == 90u8 && storage[2u64] == 255u8 && storage[3u64] == 0u8 && storage[4u64] == 82u8;
     mutable short: [u8; 4] = [91u8, 61u8, 62u8, 92u8];
-    let exhausted: bool = short_output(@mutable short[1u64..3u64]);
-    let unchanged: bool = short[0u64] == 91u8 && short[1u64] == 61u8 && short[2u64] == 62u8 && short[3u64] == 92u8;
+    let exhausted: bool8 = short_output(@mutable short[1u64..3u64]);
+    let unchanged: bool8 = short[0u64] == 91u8 && short[1u64] == 61u8 && short[2u64] == 62u8 && short[3u64] == 92u8;
     mutable invalid: [u8; 5] = [71u8, 0u8, 17u8, 42u8, 72u8];
-    let rejected: bool = malformed(@mutable invalid[1u64..4u64]);
-    let retained: bool = invalid[0u64] == 71u8 && invalid[1u64] == 0u8 && invalid[2u64] == 17u8 && invalid[3u64] == 42u8 && invalid[4u64] == 72u8;
+    let rejected: bool8 = malformed(@mutable invalid[1u64..4u64]);
+    let retained: bool8 = invalid[0u64] == 71u8 && invalid[1u64] == 0u8 && invalid[2u64] == 17u8 && invalid[3u64] == 42u8 && invalid[4u64] == 72u8;
     transition ordinary && first_bytes && endpoints && edge_bytes && exhausted && unchanged && rejected && retained {
         true -> done(),
         false -> bad()

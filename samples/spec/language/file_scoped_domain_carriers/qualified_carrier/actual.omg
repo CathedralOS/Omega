@@ -1,6 +1,6 @@
 use decoy.omg as supplier;
 data BuildSeal [copy] {
-    unrelated: bool;
+    unrelated: bool8;
 }
 domain |supplier|::BuildSeal::Issued;
 

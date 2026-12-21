@@ -22,7 +22,7 @@ data Batch {
     extent: i64 in |numeric_policy|::Wrapping;
     limiting: i64 in |numeric_policy|::Wrapping;
     cap_limited: i64 in |numeric_policy|::Wrapping;
-    overflow: bool;
+    overflow: bool8;
 }
 
 // Species count selects which coefficient signature a call produces.

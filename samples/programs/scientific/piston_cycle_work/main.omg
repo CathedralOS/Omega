@@ -99,7 +99,7 @@ machine main(
         terminates?
         requires index <= 3 {
         |fixtures|::load(application.selection, index, @mutable application.stage);
-        let valid: bool = |model|::evaluate(@mutable application.stage);
+        let valid: bool8 = |model|::evaluate(@mutable application.stage);
         transition valid {
             true -> boundary(application, index),
             _ -> invalid_stage()

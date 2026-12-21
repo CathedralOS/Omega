@@ -8,7 +8,7 @@ public data Phase {
 }
 
 public data Pending [copy] {
-    active: bool;
+    active: bool8;
     request_id: u64;
     service: u8;
     expected: u64;
@@ -103,7 +103,7 @@ public machine route(
     let kind: u8 = header[1];
     let service: u8 = header[2];
     let request_id: u64 = |codec|::read(@header[4..6]);
-    let control: bool = service == 0 && request_id == 0 && payload.length == 0;
+    let control: bool8 = service == 0 && request_id == 0 && payload.length == 0;
     transition {
         kind == 1 && control && connection.phase == Phase::Waiting -> {
             connection.phase = Phase::Open;

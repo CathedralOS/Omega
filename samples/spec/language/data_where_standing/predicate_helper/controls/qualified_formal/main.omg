@@ -3,7 +3,7 @@ domain i32::Nonnegative requires self >= 0;
 
 machine bounded(
     value: i32 in Nonnegative
-) -> bool {
+) -> bool8 {
     (value as - Nonnegative) <= 60
 }
 

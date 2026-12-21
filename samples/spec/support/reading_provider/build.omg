@@ -7,7 +7,7 @@ machine build(
     configure::<true, (8u64 + 9u64)>(builder);
 }
 
-machine configure<const Flag: bool, const Tag: u64>(
+machine configure<const Flag: bool8, const Tag: u64>(
     builder: @mutable BuildPlan
 ) {
     Build::select_provider::<|provider|::Reading<Tag>, |provider|::FirstReading<[|provider|::Holder<u64>; 2], Tag>>(builder, windows_x86_64);

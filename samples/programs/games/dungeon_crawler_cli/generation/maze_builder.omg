@@ -355,9 +355,9 @@ machine should_carve(
     maze_builder: @mutable MazeBuilder,
     random: @mutable |random_state|::RandomState,
     depth: u32 in |numeric_policy|::Wrapping
-) -> bool {
+) -> bool8 {
     let carve_probability: u32 in |numeric_policy|::Wrapping = |math|::max_u32(15, (80 - depth * 6) as - |numeric_policy|::Wrapping) as + |numeric_policy|::Wrapping;
-    let rolled: bool = |random|::chance(@mutable maze_builder.rng, random, carve_probability, 100u32 as + |numeric_policy|::Wrapping);
+    let rolled: bool8 = |random|::chance(@mutable maze_builder.rng, random, carve_probability, 100u32 as + |numeric_policy|::Wrapping);
 
     transition {
         _ -> rolled

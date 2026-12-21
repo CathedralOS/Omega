@@ -5,7 +5,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 public machine contains_events(
     assignment: i32,
     term: i32
-) -> bool
+) -> bool8
     terminates? {
     assignment % 2 >= term % 2 && (assignment / 2) % 2 >= (term / 2) % 2 && (assignment / 4) % 2 >= (term / 4) % 2
 }
@@ -14,7 +14,7 @@ public machine fails(
     terms: @[i32; 4],
     count: i32,
     assignment: i32
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> scan(terms, count, assignment, 0)
@@ -25,7 +25,7 @@ public machine fails(
         count: i32,
         assignment: i32,
         index: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index >= 0 && index < 4 && index < count {
             true -> test(terms, count, assignment, index),
@@ -38,7 +38,7 @@ public machine fails(
         count: i32,
         assignment: i32,
         index: i32
-    ) -> bool
+    ) -> bool8
         requires index >= 0 && index < 4
         terminates? {
         transition contains_events(assignment, terms[index]) {
@@ -54,7 +54,7 @@ public machine minimal_cut(
     terms: @[i32; 4],
     count: i32,
     candidate: i32
-) -> bool
+) -> bool8
     terminates? {
     transition fails(terms, count, candidate) {
         true -> scan(terms, count, candidate, 0),
@@ -66,7 +66,7 @@ public machine minimal_cut(
         count: i32,
         candidate: i32,
         subset: i32
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition subset >= 0 && subset < 8 {
             true -> test(terms, count, candidate, subset),
@@ -79,7 +79,7 @@ public machine minimal_cut(
         count: i32,
         candidate: i32,
         subset: i32
-    ) -> bool
+    ) -> bool8
         requires subset >= 0 && subset < 8
         terminates? {
         transition subset != candidate && contains_events(candidate, subset) && fails(terms, count, subset) {
@@ -92,7 +92,7 @@ public machine minimal_cut(
 public machine force_event(
     assignment: i32,
     event: i32,
-    present: bool
+    present: bool8
 ) -> i32
     terminates? {
     transition event {
@@ -104,11 +104,11 @@ public machine force_event(
     machine change(
         assignment: i32,
         bit: i32,
-        present: bool
+        present: bool8
     ) -> i32
         requires bit > 0
         terminates? {
-        let occupied: bool = (assignment / bit) % 2 == 1;
+        let occupied: bool8 = (assignment / bit) % 2 == 1;
         transition occupied == present {
             true -> assignment,
             _ -> alter(assignment, bit, present)
@@ -118,7 +118,7 @@ public machine force_event(
     machine alter(
         assignment: i32,
         bit: i32,
-        present: bool
+        present: bool8
     ) -> i32
         terminates? {
         transition present {

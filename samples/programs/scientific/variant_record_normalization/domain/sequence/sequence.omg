@@ -27,7 +27,7 @@ public machine sequence_base(
 public machine sequence_append(
     sequence: @mutable Sequence,
     value: u64 in |numeric_policy|::Wrapping
-) -> bool {
+) -> bool8 {
     let position: u64 in |numeric_policy|::Wrapping = sequence.length;
     transition position < 12 && value > 0 && value <= 4 {
         true -> store(sequence, position, value),
@@ -38,7 +38,7 @@ public machine sequence_append(
         sequence: @mutable Sequence,
         position: u64 in |numeric_policy|::Wrapping,
         value: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires position < 12 {
         sequence.bases[position as - |numeric_policy|::Wrapping] = value;
         sequence.length = position + 1;
@@ -51,7 +51,7 @@ public machine copy_range(
     start: u64 in |numeric_policy|::Wrapping,
     count: u64 in |numeric_policy|::Wrapping,
     destination: @mutable Sequence
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> copy(source, start, count, destination, 0 as + |numeric_policy|::Wrapping)
@@ -63,7 +63,7 @@ public machine copy_range(
         count: u64 in |numeric_policy|::Wrapping,
         destination: @mutable Sequence,
         index: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index < count {
             true -> append(source, start, count, destination, index),
@@ -77,10 +77,10 @@ public machine copy_range(
         count: u64 in |numeric_policy|::Wrapping,
         destination: @mutable Sequence,
         index: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         let value: u64 in |numeric_policy|::Wrapping = sequence_base(source, start + index);
-        let stored: bool = sequence_append(destination, value);
+        let stored: bool8 = sequence_append(destination, value);
         transition stored {
             true -> copy(source, start, count, destination, index + 1),
             _ -> false
@@ -91,7 +91,7 @@ public machine copy_range(
 public machine equal(
     left: @Sequence,
     right: @Sequence
-) -> bool
+) -> bool8
     terminates? {
     transition left.length == right.length {
         true -> compare(left, right, 0 as + |numeric_policy|::Wrapping),
@@ -102,7 +102,7 @@ public machine equal(
         left: @Sequence,
         right: @Sequence,
         index: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index < left.length {
             true -> item(left, right, index),
@@ -114,7 +114,7 @@ public machine equal(
         left: @Sequence,
         right: @Sequence,
         index: u64 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         terminates? {
         let first: u64 in |numeric_policy|::Wrapping = sequence_base(left, index);
         let second: u64 in |numeric_policy|::Wrapping = sequence_base(right, index);

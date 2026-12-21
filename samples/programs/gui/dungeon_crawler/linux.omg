@@ -353,18 +353,18 @@ data X11State {
     window: u32;
     gc: u32;
     depth: u8;
-    focused: bool;
-    escape_down: bool;
-    restart_down: bool;
-    swing_down: bool;
-    up_down: bool;
-    w_down: bool;
-    right_down: bool;
-    d_down: bool;
-    down_down: bool;
-    s_down: bool;
-    left_down: bool;
-    a_down: bool;
+    focused: bool8;
+    escape_down: bool8;
+    restart_down: bool8;
+    swing_down: bool8;
+    up_down: bool8;
+    w_down: bool8;
+    right_down: bool8;
+    d_down: bool8;
+    down_down: bool8;
+    s_down: bool8;
+    left_down: bool8;
+    a_down: bool8;
     small_buf: [u8; 256];
     read_buf: [u8; 4096];
     strip_buf: [u8; 65560];
@@ -452,7 +452,7 @@ machine linux_now_ns(
 machine try_connect_display(
     digit1: u8,
     digit2: u8,
-    has_second: bool
+    has_second: bool8
 ) -> i32
     reaches WindowManagement {
     let raw_fd: i64 = LinuxX11Syscall::socket(1, 1, 0);
@@ -465,7 +465,7 @@ machine try_connect_display(
         fd: i32,
         digit1: u8,
         digit2: u8,
-        has_second: bool
+        has_second: bool8
     ) -> i32 {
         mutable addr: [u8; 110];
         addr[0] = 1;
@@ -555,7 +555,7 @@ machine open_x11_socket(
 
 machine x11_handshake(
     x11: @mutable X11State
-) -> bool
+) -> bool8
     reaches WindowManagement + WindowEventObservation + SurfacePresentation {
     // Little-endian X11R11 setup request without auth.
     x11.small_buf[0] = 108;
@@ -573,7 +573,7 @@ machine x11_handshake(
 
     machine read_reply(
         x11: @mutable X11State
-    ) -> bool {
+    ) -> bool8 {
         let got: i64 = LinuxX11Syscall::read(x11.fd, @mutable x11.read_buf, 4096);
         transition got >= 80 && got <= 4096 && x11.read_buf[0] == 1 {
             true -> parse_setup(x11, got as u64),
@@ -584,7 +584,7 @@ machine x11_handshake(
     machine parse_setup(
         x11: @mutable X11State,
         got: u64
-    ) -> bool
+    ) -> bool8
         requires got >= 80 && got <= 4096 {
         let resource_base: u32 = read_u32_le(@x11.read_buf, 12);
         let vendor_len: u64 = read_u16_le(@x11.read_buf, 24) as u64;
@@ -601,7 +601,7 @@ machine x11_handshake(
         x11: @mutable X11State,
         resource_base: u32,
         screen_off: u64
-    ) -> bool
+    ) -> bool8
         requires screen_off <= 4056 {
         let root_window: u32 = read_u32_le(@x11.read_buf, screen_off);
         let root_visual: u32 = read_u32_le(@x11.read_buf, screen_off + 32);
@@ -681,7 +681,7 @@ machine x11_handshake(
 machine apply_key(
     x11: @mutable X11State,
     keycode: u8,
-    down: bool
+    down: bool8
 ) {
     transition keycode {
         9 -> set_esc(x11, down),
@@ -700,77 +700,77 @@ machine apply_key(
 
     machine set_esc(
         x11: @mutable X11State,
-        down: bool
+        down: bool8
     ) {
         x11.escape_down = down;
     }
 
     machine set_restart(
         x11: @mutable X11State,
-        down: bool
+        down: bool8
     ) {
         x11.restart_down = down;
     }
 
     machine set_swing(
         x11: @mutable X11State,
-        down: bool
+        down: bool8
     ) {
         x11.swing_down = down;
     }
 
     machine set_up(
         x11: @mutable X11State,
-        down: bool
+        down: bool8
     ) {
         x11.up_down = down;
     }
 
     machine set_w(
         x11: @mutable X11State,
-        down: bool
+        down: bool8
     ) {
         x11.w_down = down;
     }
 
     machine set_right(
         x11: @mutable X11State,
-        down: bool
+        down: bool8
     ) {
         x11.right_down = down;
     }
 
     machine set_d(
         x11: @mutable X11State,
-        down: bool
+        down: bool8
     ) {
         x11.d_down = down;
     }
 
     machine set_down(
         x11: @mutable X11State,
-        down: bool
+        down: bool8
     ) {
         x11.down_down = down;
     }
 
     machine set_s(
         x11: @mutable X11State,
-        down: bool
+        down: bool8
     ) {
         x11.s_down = down;
     }
 
     machine set_left(
         x11: @mutable X11State,
-        down: bool
+        down: bool8
     ) {
         x11.left_down = down;
     }
 
     machine set_a(
         x11: @mutable X11State,
-        down: bool
+        down: bool8
     ) {
         x11.a_down = down;
     }
@@ -781,7 +781,7 @@ machine apply_key(
 
 machine pump_events(
     x11: @mutable X11State,
-    close_requested: @mutable bool
+    close_requested: @mutable bool8
 )
     reaches WindowEventObservation + ExecutionDelay
     terminates? {
@@ -795,7 +795,7 @@ machine pump_events(
 
     machine check_hup(
         revents: i16,
-        close_requested: @mutable bool
+        close_requested: @mutable bool8
     ) {
         transition (revents & 24) != 0 {
             true -> set_closed(close_requested),
@@ -805,7 +805,7 @@ machine pump_events(
 
     machine read_batch(
         x11: @mutable X11State,
-        close_requested: @mutable bool
+        close_requested: @mutable bool8
     )
         terminates? {
         let got: i64 = LinuxX11Syscall::read(x11.fd, @mutable x11.read_buf, 4096);
@@ -817,7 +817,7 @@ machine pump_events(
 
     machine check_size(
         x11: @mutable X11State,
-        close_requested: @mutable bool,
+        close_requested: @mutable bool8,
         got: i64
     )
         requires got > 0
@@ -830,7 +830,7 @@ machine pump_events(
 
     machine walk(
         x11: @mutable X11State,
-        close_requested: @mutable bool,
+        close_requested: @mutable bool8,
         off: u64,
         limit: u64
     )
@@ -844,7 +844,7 @@ machine pump_events(
 
     machine handle(
         x11: @mutable X11State,
-        close_requested: @mutable bool,
+        close_requested: @mutable bool8,
         off: u64,
         limit: u64
     )
@@ -864,7 +864,7 @@ machine pump_events(
 
     machine on_press(
         x11: @mutable X11State,
-        close_requested: @mutable bool,
+        close_requested: @mutable bool8,
         off: u64,
         limit: u64,
         keycode: u8
@@ -879,7 +879,7 @@ machine pump_events(
 
     machine on_release(
         x11: @mutable X11State,
-        close_requested: @mutable bool,
+        close_requested: @mutable bool8,
         off: u64,
         limit: u64,
         keycode: u8
@@ -894,7 +894,7 @@ machine pump_events(
 
     machine on_focus_in(
         x11: @mutable X11State,
-        close_requested: @mutable bool,
+        close_requested: @mutable bool8,
         off: u64,
         limit: u64
     )
@@ -908,7 +908,7 @@ machine pump_events(
 
     machine on_focus_out(
         x11: @mutable X11State,
-        close_requested: @mutable bool,
+        close_requested: @mutable bool8,
         off: u64,
         limit: u64
     )
@@ -921,13 +921,13 @@ machine pump_events(
     }
 
     machine on_close(
-        close_requested: @mutable bool
+        close_requested: @mutable bool8
     ) {
         $close_requested = true;
     }
 
     machine set_closed(
-        close_requested: @mutable bool
+        close_requested: @mutable bool8
     ) {
         $close_requested = true;
     }
@@ -1016,7 +1016,7 @@ machine fill_scaled_row(
 machine present_frame(
     x11: @mutable X11State,
     pixels: @[i32; |configuration|::FRAME_PIXELS]
-) -> bool
+) -> bool8
     reaches SurfacePresentation
     terminates? {
     transition {
@@ -1027,7 +1027,7 @@ machine present_frame(
         x11: @mutable X11State,
         pixels: @[i32; |configuration|::FRAME_PIXELS],
         strip: u64
-    ) -> bool
+    ) -> bool8
         requires strip <= STRIP_COUNT
         terminates? {
         transition strip < STRIP_COUNT {
@@ -1040,7 +1040,7 @@ machine present_frame(
         x11: @mutable X11State,
         pixels: @[i32; |configuration|::FRAME_PIXELS],
         strip: u64
-    ) -> bool
+    ) -> bool8
         requires strip < STRIP_COUNT
         terminates? {
         // PutImage header (24 bytes): opcode=72, format=2 (ZPixmap), len=16390 words
@@ -1067,7 +1067,7 @@ machine present_frame(
         pixels: @[i32; |configuration|::FRAME_PIXELS],
         strip: u64,
         sub: u64
-    ) -> bool
+    ) -> bool8
         requires strip < STRIP_COUNT && sub <= STRIP_SRC_ROWS
         terminates? {
         transition sub < STRIP_SRC_ROWS {
@@ -1081,7 +1081,7 @@ machine present_frame(
         pixels: @[i32; |configuration|::FRAME_PIXELS],
         strip: u64,
         sub: u64
-    ) -> bool
+    ) -> bool8
         requires strip < STRIP_COUNT && sub < STRIP_SRC_ROWS
         terminates? {
         let src_row: u64 = strip * STRIP_SRC_ROWS + sub;
@@ -1099,7 +1099,7 @@ machine present_frame(
         x11: @mutable X11State,
         pixels: @[i32; |configuration|::FRAME_PIXELS],
         strip: u64
-    ) -> bool
+    ) -> bool8
         requires strip < STRIP_COUNT
         terminates? {
         let sent: i64 = LinuxX11Syscall::write_strip(x11.fd, @x11.strip_buf, STRIP_BYTES);
@@ -1241,7 +1241,7 @@ machine linux_loop(
     )
         terminates? {
         |app|::render_frame(main);
-        let shown: bool = present_frame(x11, @main.pixels);
+        let shown: bool8 = present_frame(x11, @main.pixels);
         transition shown {
             true -> wait_next(main, pacer, x11),
             _ -> close_x11(x11)
@@ -1277,7 +1277,7 @@ public machine entry_start()
     reaches WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
     terminates? {
     mutable main: |app|::Main;
-    let ready: bool = |app|::prepare(@mutable main);
+    let ready: bool8 = |app|::prepare(@mutable main);
     transition ready {
         true -> open(@mutable main),
         _ -> fail()
@@ -1320,7 +1320,7 @@ public machine entry_start()
         x11.s_down = false;
         x11.left_down = false;
         x11.a_down = false;
-        let ok: bool = x11_handshake(@mutable x11);
+        let ok: bool8 = x11_handshake(@mutable x11);
         transition ok {
             true -> start_loop(main, @mutable x11),
             _ -> fail_close(fd)

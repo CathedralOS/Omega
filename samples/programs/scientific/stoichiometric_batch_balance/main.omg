@@ -365,7 +365,7 @@ machine read(
         context: @mutable Main,
         input: @mutable Input,
         value: i64 in |numeric_policy|::Wrapping,
-        digits: bool,
+        digits: bool8,
         consumed: i64 in |numeric_policy|::Wrapping
     )
         terminates?
@@ -382,7 +382,7 @@ machine read(
         context: @mutable Main,
         input: @mutable Input,
         value: i64 in |numeric_policy|::Wrapping,
-        digits: bool,
+        digits: bool8,
         consumed: i64 in |numeric_policy|::Wrapping,
         byte: i32
     )
@@ -398,7 +398,7 @@ machine read(
         context: @mutable Main,
         input: @mutable Input,
         value: i64 in |numeric_policy|::Wrapping,
-        digits: bool,
+        digits: bool8,
         consumed: i64 in |numeric_policy|::Wrapping,
         byte: i32
     )
@@ -431,7 +431,7 @@ machine read(
         context: @mutable Main,
         input: @mutable Input,
         value: i64 in |numeric_policy|::Wrapping,
-        digits: bool,
+        digits: bool8,
         consumed: i64 in |numeric_policy|::Wrapping,
         byte: i32
     )
@@ -447,7 +447,7 @@ machine read(
         context: @mutable Main,
         input: @mutable Input,
         value: i64 in |numeric_policy|::Wrapping,
-        digits: bool,
+        digits: bool8,
         consumed: i64 in |numeric_policy|::Wrapping
     )
         terminates?
@@ -494,7 +494,7 @@ machine read(
         context: @mutable Main,
         input: @mutable Input,
         value: i64 in |numeric_policy|::Wrapping,
-        digits: bool
+        digits: bool8
     ) {
         transition digits {
             true -> finish(input, value),

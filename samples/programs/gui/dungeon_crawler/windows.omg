@@ -45,10 +45,10 @@ machine windows_advance_pacer(
 machine pump_one(
     window: u64,
     message: @mutable |windows_gui_host|::WindowsMessage,
-    close_requested: @mutable bool
-) -> bool
+    close_requested: @mutable bool8
+) -> bool8
     reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit {
-    let available: bool = |windows_gui_host|::WindowsGuiHost::pump_message(message);
+    let available: bool8 = |windows_gui_host|::WindowsGuiHost::pump_message(message);
     transition available {
         true -> inspect(window, message, close_requested),
         _ -> (false)
@@ -57,8 +57,8 @@ machine pump_one(
     machine inspect(
         window: u64,
         message: @|windows_gui_host|::WindowsMessage,
-        close_requested: @mutable bool
-    ) -> bool {
+        close_requested: @mutable bool8
+    ) -> bool8 {
         let target: u64 = |windows_gui_host|::windows_message_window(message);
         let kind: u64 = |windows_gui_host|::windows_message_kind(message);
         let command: u64 = |windows_gui_host|::windows_message_word_parameter(message) & 0xFFFF;
@@ -70,8 +70,8 @@ machine pump_one(
     }
 
     machine cancel(
-        close_requested: @mutable bool
-    ) -> bool {
+        close_requested: @mutable bool8
+    ) -> bool8 {
         $close_requested = true;
         true
     }
@@ -80,7 +80,7 @@ machine pump_one(
 machine present_frame(
     device: u64,
     pixels: @[i32; |configuration|::FRAME_PIXELS]
-) -> bool
+) -> bool8
     reaches SurfacePresentation + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation {
     let width: i32 = |configuration|::FRAME_WIDTH as i32;
     let height: i32 = |configuration|::FRAME_HEIGHT as i32;
@@ -125,7 +125,7 @@ machine windows_loop(
         device: u64
     )
         terminates? {
-        let available: bool = pump_one(window, @mutable main.message, @mutable main.close_requested);
+        let available: bool8 = pump_one(window, @mutable main.message, @mutable main.close_requested);
         transition available && !main.close_requested && main.pumped < |configuration|::EVENT_BUDGET {
             true -> pump_next(main, pacer, window, device),
             _ -> visible(main, pacer, window, device)
@@ -153,7 +153,7 @@ machine windows_loop(
         device: u64
     )
         terminates? {
-        let alive: bool = |windows_gui_host|::WindowsGuiHost::is_window(window);
+        let alive: bool8 = |windows_gui_host|::WindowsGuiHost::is_window(window);
         transition alive && !main.close_requested {
             true -> focus(main, pacer, window, device),
             _ -> close(window, device)
@@ -316,9 +316,9 @@ machine windows_loop(
         device: u64
     )
         terminates? {
-        let shown: bool = present_frame(device, @main.pixels);
+        let shown: bool8 = present_frame(device, @main.pixels);
         let flushed: i32 = WindowsDisplaySync::flush();
-        let synced: bool = flushed == 0 || flushed != 0;
+        let synced: bool8 = flushed == 0 || flushed != 0;
         transition shown && synced {
             true -> windows_loop(main, pacer, window, device),
             _ -> close(window, device)
@@ -350,7 +350,7 @@ public machine entry_start()
     reaches ForeignCodeExecution + WindowManagement + SurfacePresentation + WindowEventObservation + WindowEventDispatch + GlobalInputObservation + ClockObservation + ExecutionDelay + FilesystemContentRead + FilesystemContentWrite + FilesystemMetadataQuery + FilesystemMetadataMutation + DirectoryEnumeration + FilesystemNamespaceMutation + |process_authority|::StandardInput + |process_authority|::StandardOutput + |process_exit|::ProcessExit
     terminates? {
     mutable main: |app|::Main;
-    let ready: bool = |app|::prepare(@mutable main);
+    let ready: bool8 = |app|::prepare(@mutable main);
     transition ready {
         true -> open(@mutable main),
         _ -> fail()

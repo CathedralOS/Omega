@@ -16,7 +16,7 @@ data Main {
     node: u64;
     gate: u64;
     row: u64;
-    inertial: bool;
+    inertial: bool8;
     fall: u64;
     glitches: u64;
     output_changes: u64;
@@ -65,7 +65,7 @@ machine main(
     machine setup(
         main: @mutable Main,
         delay: u64,
-        inertial: bool,
+        inertial: bool8,
         changes: u64,
         trace: u64
     )
@@ -161,7 +161,7 @@ machine main(
     )
         terminates?
         requires main.gate < 9 {
-        let result: bool = |netlist|::evaluate(@main.network, main.gate);
+        let result: bool8 = |netlist|::evaluate(@main.network, main.gate);
         main.network.values[main.gate] = result;
         main.gate = (main.gate % 9) + 1;
         transition {
@@ -173,7 +173,7 @@ machine main(
         main: @mutable Main
     )
         terminates? {
-        let expected: bool = (main.network.values[0] && main.network.values[1]) || (!main.network.values[0] && main.network.values[2]);
+        let expected: bool8 = (main.network.values[0] && main.network.values[1]) || (!main.network.values[0] && main.network.values[2]);
         transition main.network.values[6] == expected && main.network.values[8] == expected {
             true -> truth_report(main),
             false -> failed(main)
@@ -252,7 +252,7 @@ machine main(
     )
         terminates?
         requires main.gate < 9 {
-        let result: bool = |netlist|::evaluate(@main.network, main.gate);
+        let result: bool8 = |netlist|::evaluate(@main.network, main.gate);
         main.network.values[main.gate] = result;
         main.network.desired[main.gate] = result;
         main.gate = (main.gate % 9) + 1;
@@ -324,7 +324,7 @@ machine main(
         requires slot < 640 && main.node < 9
         terminates? {
         main.calendar[slot] = 0;
-        let value: bool = event == 2;
+        let value: bool8 = event == 2;
         transition main.network.values[main.node] != value {
             true -> changed(main, value),
             false -> next_node(main)
@@ -333,7 +333,7 @@ machine main(
 
     machine changed(
         main: @mutable Main,
-        value: bool
+        value: bool8
     )
         requires main.node < 9
         terminates? {
@@ -449,7 +449,7 @@ machine main(
     )
         requires main.gate < 9
         terminates? {
-        let value: bool = |netlist|::evaluate(@main.network, main.gate);
+        let value: bool8 = |netlist|::evaluate(@main.network, main.gate);
         transition value != main.network.desired[main.gate] {
             true -> schedule(main, value),
             false -> next_gate(main)
@@ -458,7 +458,7 @@ machine main(
 
     machine schedule(
         main: @mutable Main,
-        value: bool
+        value: bool8
     )
         requires main.gate < 9
         terminates? {
@@ -471,7 +471,7 @@ machine main(
 
     machine cancel(
         main: @mutable Main,
-        value: bool
+        value: bool8
     )
         requires main.gate < 9
         terminates? {
@@ -484,7 +484,7 @@ machine main(
 
     machine clear(
         main: @mutable Main,
-        value: bool,
+        value: bool8,
         previous: u64
     )
         requires previous < 640 && main.gate < 9
@@ -497,7 +497,7 @@ machine main(
 
     machine enqueue(
         main: @mutable Main,
-        value: bool
+        value: bool8
     )
         requires main.gate < 9
         terminates? {

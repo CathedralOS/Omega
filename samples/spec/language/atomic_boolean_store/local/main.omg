@@ -8,7 +8,7 @@ data Cell {
 
 machine publish(
     cell: @Cell,
-    value: bool
+    value: bool8
 ) {
     cell.value.store(value, Publish);
 }
@@ -18,7 +18,7 @@ machine main()
     let cell: Cell;
     publish(@cell, true);
     |atomic|::fence(|fence_ordering|::FenceOrdering::Receive);
-    let observed: bool = cell.value.load(Receive);
+    let observed: bool8 = cell.value.load(Receive);
     transition observed {
         true -> done(),
         _ -> bad()

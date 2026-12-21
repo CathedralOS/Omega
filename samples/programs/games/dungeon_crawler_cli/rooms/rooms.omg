@@ -18,7 +18,7 @@ data Room [copy] {
     exits: [Exit; 4];
     exit_count: u64 in |numeric_policy|::Wrapping;
     event: |events|::RoomEvent;
-    discovered: bool;
+    discovered: bool8;
 }
 
 data Level [copy]

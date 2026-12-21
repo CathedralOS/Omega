@@ -60,7 +60,7 @@ data Frame {
 machine rotate(
     frame: @mutable Frame,
     angle: f64,
-    pitch: bool
+    pitch: bool8
 ) -> Vector {
     let cosine: f64 = |math|::cos(angle);
     let sine: f64 = |math|::sin(angle);

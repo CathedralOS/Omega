@@ -12,7 +12,7 @@ public data AddressPair {
 machine consume(
     first: |renamed|::InternetAddress in |renamed|::InternetAddress::Classified,
     second: |renamed|::InternetAddress
-) -> bool
+) -> bool8
     reaches |renamed|::AddressParts, |renamed|::AddressBridge {
     mutable pair: AddressPair = AddressPair { first: first, second: second };
     let old_host: u32 = |renamed|::AddressBridge::classified_host(pair.first);
@@ -23,7 +23,7 @@ machine consume(
 }
 
 machine observe(
-) -> bool
+) -> bool8
     reaches |renamed|::AddressParts, |renamed|::AddressBridge {
     let first: |renamed|::InternetAddress in |renamed|::InternetAddress::Classified = |renamed|::classify(|renamed|::AddressBridge::make(10, 66051));
     let moved: |renamed|::InternetAddress in |renamed|::InternetAddress::Classified = first;

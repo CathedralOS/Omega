@@ -72,7 +72,7 @@ machine count(
 
 machine perform(
     counter: @mutable u64,
-    active: bool
+    active: bool8
 )
     crashes? Trap {
     let outer: u64 = match active {
@@ -91,7 +91,7 @@ machine main()
     crashes? Trap {
     mutable counter: u64 = 3;
     perform(@mutable counter, true);
-    let traversed: bool = counter == 7;
+    let traversed: bool8 = counter == 7;
     perform(@mutable counter, false);
     transition traversed && counter == 7 {
         true -> done(),

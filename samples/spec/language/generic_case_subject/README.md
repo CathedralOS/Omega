@@ -1,6 +1,6 @@
 # Generic case subject
 
-Matching `Choice<u64>` retains its exact payload type beside `Choice<bool>`, so
+Matching `Choice<u64>` retains its exact payload type beside `Choice<bool8>`, so
 the selected payload returns as `u64`.
 
 Parent: Build-owned target selection, preserving the existing

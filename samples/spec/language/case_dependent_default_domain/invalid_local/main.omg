@@ -1,15 +1,15 @@
 // Case membership and the complete predicate recover the payload type and ordered bounds through the transported value.
 // Expected exit: 0.
 data Value<T> [copy]
-    requires ((self in Value::Integer) && T == i32) || ((self in Value::Boolean) && T == bool) {
+    requires ((self in Value::Integer) && T == i32) || ((self in Value::Boolean) && T == bool8) {
     case Integer(value: i32);
-    case Boolean(value: bool);
+    case Boolean(value: bool8);
 }
 data NamedValue [copy] {
     case Integer(value: i32);
-    case Boolean(value: bool);
+    case Boolean(value: bool8);
 }
-domain<T> NamedValue::Typed<T> requires ((self in NamedValue::Integer) && T == i32) || ((self in NamedValue::Boolean) && T == bool);
+domain<T> NamedValue::Typed<T> requires ((self in NamedValue::Integer) && T == i32) || ((self in NamedValue::Boolean) && T == bool8);
 data Interval<const Bound: u64> [copy]
     requires (self in Interval::Empty) || ((self in Interval::Range) && self.lo <= self.hi) {
     case Empty;
@@ -110,10 +110,10 @@ machine width_range(
 data Bundle [copy] {
     front: u64;
     number: Value<i32>;
-    flag: Value<bool>;
+    flag: Value<bool8>;
     span: Interval<32>;
     named_number: NamedValue in Typed<i32>;
-    named_flag: NamedValue in Typed<bool>;
+    named_flag: NamedValue in Typed<bool8>;
     named_span: NamedInterval in Ordered<32>;
     back: u64;
 }
@@ -121,15 +121,15 @@ data Bundle [copy] {
 machine observe(
     value: Bundle,
     expected_number: i32,
-    expected_flag: bool,
+    expected_flag: bool8,
     expected_width: u64,
     expected_named_number: i32,
-    expected_named_flag: bool,
+    expected_named_flag: bool8,
     expected_named_width: u64
-) -> bool {
-    value.front == 0x0123_4567 && value.back == 0xFEDC_BA98 && pick::<i32>(value.number) == expected_number && pick::<bool>(value.flag) == expected_flag
-        && width(value.span) == expected_width && pick_named::<i32>(value.named_number) == expected_named_number && pick_named::<bool>(value.named_flag) == expected_named_flag
-        && width_named(value.named_span) == expected_named_width && raw_case(value.named_number as - Typed<i32>) == 1 && raw_case(value.named_flag as - Typed<bool>) == 2
+) -> bool8 {
+    value.front == 0x0123_4567 && value.back == 0xFEDC_BA98 && pick::<i32>(value.number) == expected_number && pick::<bool8>(value.flag) == expected_flag
+        && width(value.span) == expected_width && pick_named::<i32>(value.named_number) == expected_named_number && pick_named::<bool8>(value.named_flag) == expected_named_flag
+        && width_named(value.named_span) == expected_named_width && raw_case(value.named_number as - Typed<i32>) == 1 && raw_case(value.named_flag as - Typed<bool8>) == 2
 }
 
 machine first(
@@ -140,7 +140,7 @@ machine first(
         flag: Value::Boolean { value: true },
         span: Interval::Range { lo: 17, hi: 21 },
         named_number: (NamedValue::Integer { value: -7 }) as + Typed<i32>,
-        named_flag: (NamedValue::Boolean { value: false }) as + Typed<bool>,
+        named_flag: (NamedValue::Boolean { value: false }) as + Typed<bool8>,
         named_span: (NamedInterval::Range { lo: 3, hi: 9 }) as + Ordered<32>,
         back: 0xFEDC_BA98
     }
@@ -154,7 +154,7 @@ machine second(
         flag: Value::Boolean { value: false },
         span: Interval::Empty,
         named_number: (NamedValue::Integer { value: 23 }) as + Typed<i32>,
-        named_flag: (NamedValue::Boolean { value: true }) as + Typed<bool>,
+        named_flag: (NamedValue::Boolean { value: true }) as + Typed<bool8>,
         named_span: NamedInterval::Empty as + Ordered<32>,
         back: 0xFEDC_BA98
     }

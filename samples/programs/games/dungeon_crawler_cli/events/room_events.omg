@@ -26,9 +26,9 @@ machine roll_event(
 machine event_action(
     roll: u32 in |numeric_policy|::Wrapping
 ) -> |events|::RoomEventAction {
-    let is_quiet: bool = roll < 20;
-    let is_fountain: bool = roll < 30;
-    let is_reward: bool = roll < 60;
+    let is_quiet: bool8 = roll < 20;
+    let is_fountain: bool8 = roll < 30;
+    let is_reward: bool8 = roll < 60;
 
     transition {
         is_quiet -> |events|::RoomEventAction::Quiet,

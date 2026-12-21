@@ -38,7 +38,7 @@ machine replace<'carrier, 'input>(
 
 machine replaced(
     values: @[Cell]
-) -> bool {
+) -> bool8 {
     transition values.length == 2 {
         true -> inspect(values),
         false -> false
@@ -46,7 +46,7 @@ machine replaced(
 
     machine inspect(
         values: @[Cell]
-    ) -> bool
+    ) -> bool8
         requires values.length == 2 {
         values[0].value == 42 && values[0].tag == 7 && values[1].value == 19 && values[1].tag == 29
     }
@@ -54,7 +54,7 @@ machine replaced(
 
 machine unchanged(
     values: @[Cell]
-) -> bool {
+) -> bool8 {
     transition values.length == 1 {
         true -> inspect(values),
         false -> false
@@ -62,7 +62,7 @@ machine unchanged(
 
     machine inspect(
         values: @[Cell]
-    ) -> bool
+    ) -> bool8
         requires values.length == 1 {
         values[0].value == 31 && values[0].tag == 41
     }
@@ -71,11 +71,11 @@ machine unchanged(
 machine check(
     windows: @mutable [Window],
     original: @mutable [Cell; 1]
-) -> bool
+) -> bool8
     requires windows.length == 2 {
     original[0].value = 9;
-    let valid: bool = replaced(windows[0].values);
-    let adjacent: bool = unchanged(windows[1].values);
+    let valid: bool8 = replaced(windows[0].values);
+    let adjacent: bool8 = unchanged(windows[1].values);
     valid && adjacent && original[0].value == 9 && original[0].tag == 17
 }
 

@@ -85,7 +85,7 @@ public machine write_scaled(
         integral: i64,
         fractional: i64,
         divisor: i64,
-        started: bool
+        started: bool8
     )
         requires integral >= 0
         requires integral < 1000000000000
@@ -128,7 +128,7 @@ public machine write_scaled(
         integral: i64,
         fractional: i64,
         divisor: i64,
-        started: bool
+        started: bool8
     )
         requires integral >= 0
         requires integral < 1000000000000

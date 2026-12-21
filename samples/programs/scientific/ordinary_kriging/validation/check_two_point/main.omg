@@ -34,34 +34,34 @@ data QueryPred [copy] {
 }
 
 data CaptureOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     exit_code: u32;
     stdout_len: u64;
     stderr_len: u64;
 }
 
 data DrainProgress [copy] {
-    ok: bool;
+    ok: bool8;
     length: u64;
 }
 
 data ParsedF64 [copy] {
     value: f64;
     next_pos: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 data JsonStr [copy] {
     start: u64;
     len: u64;
     next_pos: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 data JsonUint [copy] {
     value: u64;
     next_pos: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 domain KrigingWorkspace::Storage;
@@ -80,7 +80,7 @@ data KrigingWorkspace {
     preds: [QueryPred; 16];
     pred_count: u64;
 
-    check_oracle: bool;
+    check_oracle: bool8;
     sample_path: [u8; 512];
     sample_len: u64;
     checker_path: [u8; 512];
@@ -93,14 +93,14 @@ data KrigingWorkspace {
 
 machine is_ws(
     ch: u8
-) -> bool {
+) -> bool8 {
     ch == 32u8 || ch == 9u8 || ch == 10u8 || ch == 13u8
 }
 
 machine slice_eq(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length == right.length {
         false -> false,
         true -> cmp(left, right, 0)
@@ -110,7 +110,7 @@ machine slice_eq(
         left: @[u8],
         right: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && index <= left.length
         terminates by left.length - index {
         transition index < left.length {
@@ -308,7 +308,7 @@ machine is_close(
     actual: f64,
     expected: f64,
     tol: f64
-) -> bool {
+) -> bool8 {
     let diff: f64 = abs_f64(actual - expected);
     |float_ops|::F64::is_finite(actual) && diff <= tol
 }
@@ -343,7 +343,7 @@ machine parse_f64_at(
     transition p0 < buf.length {
         false -> ParsedF64 { value: 0.0, next_pos: p0, ok: false },
         true -> {
-            let neg: bool = buf[p0] == 45u8;
+            let neg: bool8 = buf[p0] == 45u8;
             let p1: u64 = match buf[p0] == 45u8 || buf[p0] == 43u8 {
                 true -> p0 + 1,
                 false -> p0
@@ -355,9 +355,9 @@ machine parse_f64_at(
     machine parse_int(
         buf: @[u8],
         cur: u64,
-        neg: bool,
+        neg: bool8,
         accum: f64,
-        saw: bool
+        saw: bool8
     ) -> ParsedF64
         requires cur <= buf.length
         ensures result.next_pos <= buf.length
@@ -385,10 +385,10 @@ machine parse_f64_at(
     machine parse_frac(
         buf: @[u8],
         cur: u64,
-        neg: bool,
+        neg: bool8,
         accum: f64,
         scale: f64,
-        saw: bool
+        saw: bool8
     ) -> ParsedF64
         requires cur <= buf.length
         ensures result.next_pos <= buf.length
@@ -411,9 +411,9 @@ machine parse_f64_at(
     machine parse_exp(
         buf: @[u8],
         cur: u64,
-        neg: bool,
+        neg: bool8,
         accum: f64,
-        saw: bool
+        saw: bool8
     ) -> ParsedF64
         requires cur <= buf.length
         ensures result.next_pos <= buf.length
@@ -425,7 +425,7 @@ machine parse_f64_at(
                 transition p1 < buf.length {
                     false -> ParsedF64 { value: 0.0, next_pos: p1, ok: false },
                     true -> {
-                        let exp_neg: bool = buf[p1] == 45u8;
+                        let exp_neg: bool8 = buf[p1] == 45u8;
                         let p2: u64 = match buf[p1] == 45u8 || buf[p1] == 43u8 {
                             true -> p1 + 1,
                             false -> p1
@@ -440,11 +440,11 @@ machine parse_f64_at(
     machine scan_exp(
         buf: @[u8],
         cur: u64,
-        neg: bool,
+        neg: bool8,
         accum: f64,
-        exp_neg: bool,
+        exp_neg: bool8,
         exp_val: u64,
-        saw_exp: bool
+        saw_exp: bool8
     ) -> ParsedF64
         requires cur <= buf.length
         ensures result.next_pos <= buf.length
@@ -468,12 +468,12 @@ machine parse_f64_at(
     }
 
     machine apply_exp(
-        neg: bool,
+        neg: bool8,
         accum: f64,
-        exp_neg: bool,
+        exp_neg: bool8,
         exp_val: u64,
         cur: u64,
-        saw_exp: bool
+        saw_exp: bool8
     ) -> ParsedF64
         ensures result.next_pos == cur
         terminates? {
@@ -495,7 +495,7 @@ machine parse_f64_at(
 
     machine scale_pow10(
         val: f64,
-        exp_neg: bool,
+        exp_neg: bool8,
         rem: u64
     ) -> f64
         terminates by rem {
@@ -512,10 +512,10 @@ machine parse_f64_at(
     }
 
     machine finish(
-        neg: bool,
+        neg: bool8,
         accum: f64,
         cur: u64,
-        saw: bool
+        saw: bool8
     ) -> ParsedF64
         ensures result.next_pos == cur {
         let signed: f64 = match neg {
@@ -533,7 +533,7 @@ machine append_f64_6(
 ) -> u64
     requires cur_len <= 512
     ensures result <= 512 {
-    let is_neg: bool = value < 0.0;
+    let is_neg: bool8 = value < 0.0;
     let mag: f64 = match is_neg {
         true -> 0.0 - value,
         false -> value
@@ -571,7 +571,7 @@ machine append_f64_6(
 machine compute_two_point_predictions(
     ws: @mutable KrigingWorkspace,
     in_len: u64
-) -> bool
+) -> bool8
     requires in_len <= 4096
     terminates? {
     let p0: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], 0);
@@ -586,7 +586,7 @@ machine compute_two_point_predictions(
     let p9: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], p8.next_pos);
     let p10: ParsedF64 = parse_f64_at(@ws.input_buf[0..in_len], p9.next_pos);
 
-    let header_ok: bool = p0.ok && p1.ok && p2.ok && p3.ok && p4.ok && p5.ok && p6.ok && p7.ok && p8.ok && p9.ok && p10.ok && p0.value == 2.0
+    let header_ok: bool8 = p0.ok && p1.ok && p2.ok && p3.ok && p4.ok && p5.ok && p6.ok && p7.ok && p8.ok && p9.ok && p10.ok && p0.value == 2.0
         && p1.value >= 1.0 && p1.value <= 16.0 && p3.value > 0.0;
     transition !header_ok {
         true -> false,
@@ -632,7 +632,7 @@ machine compute_two_point_predictions(
         x2: f64,
         y2: f64,
         z2: f64
-    ) -> bool
+    ) -> bool8
         requires in_len <= 4096 && pos <= in_len && index <= MAX_QUERIES
         terminates? {
         transition index < queries && index < MAX_QUERIES {
@@ -683,7 +683,7 @@ machine j_parse_string(
         buf: @[u8],
         cstart: u64,
         cur: u64,
-        esc: bool
+        esc: bool8
     ) -> JsonStr
         requires cstart <= buf.length && cur >= cstart && cur <= buf.length
         ensures result.next_pos <= buf.length
@@ -748,7 +748,7 @@ machine find_substr(
 machine check_against_frozen_json(
     ws: @KrigingWorkspace,
     json_len: u64
-) -> bool
+) -> bool8
     requires json_len <= JSON_CAP
     terminates? {
     let tp_pos: u64 = find_substr(@ws.json_buf[0..json_len], "\"two_point\":", 0);
@@ -768,7 +768,7 @@ machine check_against_frozen_json(
         limit: u64,
         pos: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= JSON_CAP && pos <= limit && index <= MAX_QUERIES
         terminates? {
         transition index < ws.pred_count && index < MAX_QUERIES {
@@ -806,7 +806,7 @@ machine check_against_frozen_json(
                                                 let fpred: ParsedF64 = parse_f64_at(@ws.json_buf[sp.start..sp.start + sp.len], 0);
                                                 let fvar: ParsedF64 = parse_f64_at(@ws.json_buf[sv.start..sv.start + sv.len], 0);
                                                 let ref_q: QueryPred = ws.preds[index];
-                                                let ok: bool = fw1.ok && fw2.ok && fpred.ok && fvar.ok && is_close(ref_q.w1, fw1.value, 1.0e-7)
+                                                let ok: bool8 = fw1.ok && fw2.ok && fpred.ok && fvar.ok && is_close(ref_q.w1, fw1.value, 1.0e-7)
                                                     && is_close(ref_q.w2, fw2.value, 1.0e-7) && is_close(ref_q.prediction, fpred.value, 1.0e-7)
                                                     && is_close(ref_q.variance, fvar.value, 1.0e-7);
                                                 transition ok {
@@ -922,7 +922,7 @@ machine spawn_capture(
         let state: |cp|::WaitPollOutcome = |cp|::ConsoleProcessService::try_wait(move child);
         let out_prog: DrainProgress = blocks? drain_pipe(out_pipe, stdout_buf, out_len);
         let err_prog: DrainProgress = blocks? drain_pipe(err_pipe, stderr_buf, err_len);
-        let both_ok: bool = out_prog.ok && err_prog.ok;
+        let both_ok: bool8 = out_prog.ok && err_prog.ok;
         transition state {
             |cp|::WaitPollOutcome::Error { .. } -> CaptureOutcome { .. },
             |cp|::WaitPollOutcome::Exited { status } ->
@@ -1030,7 +1030,7 @@ machine fs_read_file(
 
 machine fs_exists(
     path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |fs_auth|::FilesystemMetadataQuery {
     transition |byte_obs|::no_nul(path) {
@@ -1040,7 +1040,7 @@ machine fs_exists(
 
     machine do_exists(
         path: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(path)
         blocks?
         reaches |fs_auth|::FilesystemMetadataQuery {
@@ -1104,7 +1104,7 @@ machine check_checker_rows(
     out_len: u64,
     pos: u64,
     row_idx: u64
-) -> bool
+) -> bool8
     requires out_len <= IO_CAP && pos <= out_len && row_idx <= MAX_QUERIES
     terminates? {
     transition pos < out_len {
@@ -1127,7 +1127,7 @@ machine check_checker_rows(
                     let p2: ParsedF64 = parse_f64_at(@ws.checker_stdout[0..line_end], p1.next_pos);
                     let p3: ParsedF64 = parse_f64_at(@ws.checker_stdout[0..line_end], p2.next_pos);
                     let ref_q: QueryPred = ws.preds[row_idx];
-                    let ok: bool = p0.ok && p1.ok && p2.ok && p3.ok && is_close(p0.value, ref_q.prediction, 1.0e-7) && is_close(
+                    let ok: bool8 = p0.ok && p1.ok && p2.ok && p3.ok && is_close(p0.value, ref_q.prediction, 1.0e-7) && is_close(
                         p1.value,
                         ref_q.variance,
                         1.0e-7
@@ -1155,7 +1155,7 @@ machine run_validation(
     mutable pbuf: [u8; 512];
     let tp_in_len: u64 = path_append(@mutable pbuf, copy_to_512(@ws.sample_path[0..slen], @mutable pbuf), "/data/two_point.stdin");
     let r_in: |fs|::IoResult = blocks? fs_read_file(@pbuf[0..tp_in_len], @mutable ws.input_buf[..]);
-    let in_ok: bool = match r_in {
+    let in_ok: bool8 = match r_in {
         |fs|::IoResult::Ok { count } -> count <= 4096 && compute_two_point_predictions(ws, count),
         _ -> false
     };
@@ -1167,7 +1167,7 @@ machine run_validation(
         false -> {
             let fr_len: u64 = path_append(@mutable pbuf, copy_to_512(@ws.sample_path[0..slen], @mutable pbuf), "/validation/frozen.json");
             let r_fr: |fs|::IoResult = blocks? fs_read_file(@pbuf[0..fr_len], @mutable ws.json_buf[..]);
-            let fr_ok: bool = match r_fr {
+            let fr_ok: bool8 = match r_fr {
                 |fs|::IoResult::Ok { count } -> count <= JSON_CAP && check_against_frozen_json(ws, count),
                 _ -> false
             };
@@ -1266,7 +1266,7 @@ machine run_validation(
                                     true -> nl + 1,
                                     false -> tsv_len
                                 };
-                                let ok: bool = blocks? verify_tsv(ws, tsv_len, start, false, false);
+                                let ok: bool8 = blocks? verify_tsv(ws, tsv_len, start, false, false);
                                 match ok {
                                     true -> 0,
                                     false -> 1
@@ -1287,9 +1287,9 @@ machine run_validation(
         ws: @mutable KrigingWorkspace,
         tsv_len: u64,
         pos: u64,
-        saw_empty: bool,
-        saw_two_point: bool
-    ) -> bool
+        saw_empty: bool8,
+        saw_two_point: bool8
+    ) -> bool8
         requires tsv_len <= 16384 && pos <= tsv_len
         blocks?
         terminates?
@@ -1317,9 +1317,9 @@ machine run_validation(
                         transition t1 < line_end && t2 < line_end {
                             false -> false,
                             true -> {
-                                let is_empty: bool = slice_eq(@ws.tsv_buf[pos..t1], "empty");
-                                let is_tp: bool = slice_eq(@ws.tsv_buf[pos..t1], "two_point");
-                                let term_ok: bool = slice_eq(@ws.tsv_buf[t1 + 1..t2], "exit");
+                                let is_empty: bool8 = slice_eq(@ws.tsv_buf[pos..t1], "empty");
+                                let is_tp: bool8 = slice_eq(@ws.tsv_buf[pos..t1], "two_point");
+                                let term_ok: bool8 = slice_eq(@ws.tsv_buf[t1 + 1..t2], "exit");
                                 let det_end: u64 = find_byte(@ws.tsv_buf[0..line_end], 9u8, t2 + 1);
                                 let det_p: JsonUint = parse_decimal_exact(@ws.tsv_buf[t2 + 1..det_end]);
                                 let wanted_exit: u32 = match is_empty {
@@ -1332,7 +1332,7 @@ machine run_validation(
                                         false
                                     },
                                     true -> {
-                                        let case_ok: bool = blocks? verify_case(ws, is_empty, wanted_exit);
+                                        let case_ok: bool8 = blocks? verify_case(ws, is_empty, wanted_exit);
                                         transition case_ok {
                                             false -> false,
                                             true -> blocks? verify_tsv(ws, tsv_len, next_pos, saw_empty || is_empty, saw_two_point || is_tp)
@@ -1349,9 +1349,9 @@ machine run_validation(
 
     machine verify_case(
         ws: @mutable KrigingWorkspace,
-        is_empty: bool,
+        is_empty: bool8,
         wanted_exit: u32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |proc_auth|::StandardError + |launch_auth|::ProgramLaunch + |time_host|::TimeHost + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemNamespaceMutation {
@@ -1403,7 +1403,7 @@ machine run_validation(
                                             @mutable ws.native_stdout[..],
                                             @mutable ws.native_stderr[..]
                                         );
-                                        let nat_ok: bool = nat.ok && nat.exit_code == wanted_exit && nat.stderr_len == 0 && nat.stdout_len <= IO_CAP
+                                        let nat_ok: bool8 = nat.ok && nat.exit_code == wanted_exit && nat.stderr_len == 0 && nat.stdout_len <= IO_CAP
                                             && slice_eq(@ws.native_stdout[0..nat.stdout_len], @ws.psi_stdout[0..psi_out_len]);
                                         transition !nat_ok {
                                             true -> {
@@ -1445,7 +1445,7 @@ machine run_validation(
 
 machine parse_cli(
     ws: @mutable KrigingWorkspace
-) -> bool
+) -> bool8
     terminates?
     reaches |proc_auth|::ProcessArguments {
     ws.sample_len = copy_to_512("samples/programs/scientific/ordinary_kriging", @mutable ws.sample_path);

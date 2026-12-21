@@ -34,7 +34,7 @@ trait ValueConversion<Source, Destination, Error> = |conversion|::TryFrom<Source
 trait FrameValidity<Frame> {
     machine valid(
         frame: Frame
-    ) -> bool
+    ) -> bool8
         reaches none;
 }
 trait PairAgreement<Frame, const Encode: ValueConversion<Pair, Frame, Failure>, const Decode: ValueConversion<Frame, Pair, Failure>, const Validity: FrameValidity<Frame>> {
@@ -99,7 +99,7 @@ ReadFirst satisfies |conversion|::TryFrom<FirstFrame, Pair, Failure> {
 FirstValidity satisfies FrameValidity<FirstFrame> {
     machine valid(
         frame: FirstFrame
-    ) -> bool
+    ) -> bool8
         reaches none {
         frame.tag == 165u8
     }
@@ -128,7 +128,7 @@ ReadSecond satisfies |conversion|::TryFrom<SecondFrame, Pair, Failure> {
 SecondValidity satisfies FrameValidity<SecondFrame> {
     machine valid(
         frame: SecondFrame
-    ) -> bool
+    ) -> bool8
         reaches none {
         frame.tag == 90u8
     }
@@ -246,7 +246,7 @@ machine use_agreement<Frame [copy], const Encode: ValueConversion<Pair, Frame, F
 machine observe<Frame, const Encode: |conversion|::TryFrom<Pair, Frame, Failure>, const Decode: |conversion|::TryFrom<Frame, Pair, Failure>>(
     value: Pair,
     malformed: Frame
-) -> bool {
+) -> bool8 {
     let encoded: |conversion|::Result<Frame, Failure> = |conversion|::convert::<Pair, Frame, Failure, Encode>(value);
     transition encoded {
         |conversion|::Result::Err { error as failure } -> false,
@@ -259,7 +259,7 @@ machine inspect<Frame, const Decode: |conversion|::TryFrom<Frame, Pair, Failure>
     value: Pair,
     frame: Frame,
     malformed: Frame
-) -> bool {
+) -> bool8 {
     let decoded: |conversion|::Result<Pair, Failure> = |conversion|::convert::<Frame, Pair, Failure, Decode>(frame);
     transition decoded {
         |conversion|::Result::Err { error as failure } -> false,
@@ -272,7 +272,7 @@ machine reject_malformed<Frame, const Decode: |conversion|::TryFrom<Frame, Pair,
     value: Pair,
     restored: Pair,
     malformed: Frame
-) -> bool {
+) -> bool8 {
     let refused: |conversion|::Result<Pair, Failure> = |conversion|::convert::<Frame, Pair, Failure, Decode>(malformed);
     transition refused {
         |conversion|::Result::Err { error as failure } -> (restored.first == value.first && restored.last == value.last),
@@ -309,7 +309,7 @@ machine pair_same<'left, 'right>(
 FirstModel satisfies |representation|::RepresentationModel<Pair, FirstFrame> {
     machine valid<'view>(
         frame: @'view FirstFrame
-    ) -> bool
+    ) -> bool8
         reaches none {
         frame.tag == 165u8
     }
@@ -317,7 +317,7 @@ FirstModel satisfies |representation|::RepresentationModel<Pair, FirstFrame> {
     machine represents<'view, 'value>(
         frame: @'view FirstFrame,
         value: @'value Pair
-    ) -> bool
+    ) -> bool8
         reaches none {
         frame.first == value.first && frame.last == value.last
     }
@@ -337,7 +337,7 @@ FirstModel satisfies |representation|::RepresentationModel<Pair, FirstFrame> {
 SecondModel satisfies |representation|::RepresentationModel<Pair, SecondFrame> {
     machine valid<'view>(
         frame: @'view SecondFrame
-    ) -> bool
+    ) -> bool8
         reaches none {
         frame.tag == 90u8
     }
@@ -345,7 +345,7 @@ SecondModel satisfies |representation|::RepresentationModel<Pair, SecondFrame> {
     machine represents<'view, 'value>(
         frame: @'view SecondFrame,
         value: @'value Pair
-    ) -> bool
+    ) -> bool8
         reaches none {
         frame.first == value.last && frame.last == value.first
     }
@@ -581,7 +581,7 @@ machine standard_pair_matches(
     decoded: |conversion|::Result<Pair, Failure>,
     first: u8,
     last: u8
-) -> bool {
+) -> bool8 {
     transition decoded {
         |conversion|::Result::Err { error as error } -> false,
         |conversion|::Result::Ok { value as restored } -> (restored.first == first && restored.last == last)
@@ -592,7 +592,7 @@ machine standard_encoded_matches<Frame, const Decode: |conversion|::TryFrom<Fram
     encoded: |conversion|::Result<Frame, Failure>,
     first: u8,
     last: u8
-) -> bool {
+) -> bool8 {
     transition encoded {
         |conversion|::Result::Err { error as error } -> false,
         |conversion|::Result::Ok { value as frame } -> standard_pair_matches(Decode::try_from(frame), first, last)
@@ -603,7 +603,7 @@ machine standard_decoded_matches(
     decoded: |conversion|::Result<|representation|::RepresentationRequest<Pair, NoResources>, Failure>,
     first: u8,
     last: u8
-) -> bool {
+) -> bool8 {
     transition decoded {
         |conversion|::Result::Err { error as error } -> false,
         |conversion|::Result::Ok { value as restored } -> (restored.value.first == first && restored.value.last == last)
@@ -612,7 +612,7 @@ machine standard_decoded_matches(
 
 machine standard_rejects(
     decoded: |conversion|::Result<|representation|::RepresentationRequest<Pair, NoResources>, Failure>
-) -> bool {
+) -> bool8 {
     transition decoded {
         |conversion|::Result::Err { error as error } -> true,
         |conversion|::Result::Ok { value as unexpected } -> false
@@ -625,19 +625,19 @@ machine observe_standard<'value, 'frame, Frame, const Encode: |conversion|::TryF
     malformed: @'frame Frame,
     first: u8,
     last: u8
-) -> bool {
+) -> bool8 {
     let encoded: |conversion|::Result<Frame, Failure> = Encode::try_from(|representation|::RepresentationRequest { value: value, resources: NoResources { } });
-    let encoded_ok: bool = standard_encoded_matches::<Frame, OriginalDecode>(encoded, first, last);
+    let encoded_ok: bool8 = standard_encoded_matches::<Frame, OriginalDecode>(encoded, first, last);
     let decoded: |conversion|::Result<|representation|::RepresentationRequest<Pair, NoResources>, Failure> = Decode::try_from(|representation|::RepresentationDecodeRequest {
         frame: frame,
         resources: NoResources {}
     });
-    let decoded_ok: bool = standard_decoded_matches(decoded, first, last);
+    let decoded_ok: bool8 = standard_decoded_matches(decoded, first, last);
     let invalid: |conversion|::Result<|representation|::RepresentationRequest<Pair, NoResources>, Failure> = Decode::try_from(|representation|::RepresentationDecodeRequest {
         frame: malformed,
         resources: NoResources {}
     });
-    let invalid_ok: bool = standard_rejects(invalid);
+    let invalid_ok: bool8 = standard_rejects(invalid);
     encoded_ok && decoded_ok && invalid_ok
 }
 
@@ -647,7 +647,7 @@ machine standard_agreement<'value, 'frame, Frame, const Model: |representation|:
     malformed: @'frame Frame,
     first: u8,
     last: u8
-) -> bool
+) -> bool8
     requires Model::valid(frame)
     requires Model::represents(frame, value)
     requires !Model::valid(malformed) {
@@ -660,7 +660,7 @@ machine standard_first<'value, 'frame>(
     malformed: @'frame FirstFrame,
     first: u8,
     last: u8
-) -> bool
+) -> bool8
     requires FirstModel::valid(frame)
     requires FirstModel::represents(frame, value)
     requires !FirstModel::valid(malformed) {
@@ -679,7 +679,7 @@ machine standard_second<'value, 'frame>(
     malformed: @'frame SecondFrame,
     first: u8,
     last: u8
-) -> bool
+) -> bool8
     requires SecondModel::valid(frame)
     requires SecondModel::represents(frame, value)
     requires !SecondModel::valid(malformed) {
@@ -696,17 +696,17 @@ machine consume(
     value: Pair,
     expected_first: u8,
     expected_last: u8
-) -> bool {
+) -> bool8 {
     let first: FirstFrame = FirstFrame { tag: 165u8, first: value.first, last: value.last };
     let second: SecondFrame = SecondFrame { tag: 90u8, first: value.last, last: value.first };
     let malformed_first: FirstFrame = FirstFrame { tag: 0u8, first: value.first, last: value.last };
     let malformed_second: SecondFrame = SecondFrame { tag: 0u8, first: value.last, last: value.first };
     use_agreement::<FirstFrame, WriteFirst, ReadFirst, FirstValidity, FirstAgreement>(value, first, malformed_first);
     use_agreement::<SecondFrame, WriteSecond, ReadSecond, SecondValidity, SecondAgreement>(value, second, malformed_second);
-    let first_ok: bool = observe::<FirstFrame, WriteFirst, ReadFirst>(value, malformed_first);
-    let second_ok: bool = observe::<SecondFrame, WriteSecond, ReadSecond>(value, malformed_second);
-    let standard_first_ok: bool = standard_first(@value, @first, @malformed_first, expected_first, expected_last);
-    let standard_second_ok: bool = standard_second(@value, @second, @malformed_second, expected_first, expected_last);
+    let first_ok: bool8 = observe::<FirstFrame, WriteFirst, ReadFirst>(value, malformed_first);
+    let second_ok: bool8 = observe::<SecondFrame, WriteSecond, ReadSecond>(value, malformed_second);
+    let standard_first_ok: bool8 = standard_first(@value, @first, @malformed_first, expected_first, expected_last);
+    let standard_second_ok: bool8 = standard_second(@value, @second, @malformed_second, expected_first, expected_last);
     first_ok && second_ok && standard_first_ok && standard_second_ok && value.first == expected_first && value.last == expected_last
 }
 
@@ -714,8 +714,8 @@ machine main()
     crashes? Trap {
     let saved: Pair = Pair { first: 17u8, last: 42u8 };
     let edge: Pair = Pair { first: 0u8, last: 255u8 };
-    let observed: bool = consume(saved, 17u8, 42u8);
-    let endpoint: bool = consume(edge, 0u8, 255u8);
+    let observed: bool8 = consume(saved, 17u8, 42u8);
+    let endpoint: bool8 = consume(edge, 0u8, 255u8);
     transition observed && endpoint {
         true -> done(),
         false -> bad()

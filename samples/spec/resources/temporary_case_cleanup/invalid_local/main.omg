@@ -16,13 +16,13 @@ data Event
 
 machine observe(
     event: @Event
-) -> bool {
+) -> bool8 {
     event.omitted == 0 && event.details.value == 2
 }
 
 machine consume(
     value: Bonus
-) -> bool
+) -> bool8
     requires value.value == 2 {
     observe(Event { details: value, kind: Event::Kind::Treasure { gold: 1 },.. })
 }
@@ -30,7 +30,7 @@ machine consume(
 machine main()
     crashes? Trap {
     let value: Bonus = Bonus { value: 1 };
-    let accepted: bool = consume(value);
+    let accepted: bool8 = consume(value);
     transition accepted {
         true -> done(),
         false -> bad()

@@ -12,7 +12,7 @@ public data Raw {
 // digit caps bound execution even on an unterminated hostile stream.
 public machine read(
     raw: @mutable Raw
-) -> bool
+) -> bool8
     reaches |process_authority|::StandardInput
     invokes |console|::Console
     blocks?
@@ -26,12 +26,12 @@ public machine read(
         bytes: u64,
         accumulator: f64,
         scale: f64,
-        negative: bool,
-        active: bool,
-        fraction: bool,
+        negative: bool8,
+        active: bool8,
+        fraction: bool8,
         digits: u64,
         decimals: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition bytes < 2048 {
@@ -45,12 +45,12 @@ public machine read(
         bytes: u64,
         accumulator: f64,
         scale: f64,
-        negative: bool,
-        active: bool,
-        fraction: bool,
+        negative: bool8,
+        active: bool8,
+        fraction: bool8,
         digits: u64,
         decimals: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
@@ -66,13 +66,13 @@ public machine read(
         bytes: u64,
         accumulator: f64,
         scale: f64,
-        negative: bool,
-        active: bool,
-        fraction: bool,
+        negative: bool8,
+        active: bool8,
+        fraction: bool8,
         digits: u64,
         decimals: u64,
         character: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition {
@@ -91,12 +91,12 @@ public machine read(
         bytes: u64,
         accumulator: f64,
         scale: f64,
-        negative: bool,
-        fraction: bool,
+        negative: bool8,
+        fraction: bool8,
         digits: u64,
         decimals: u64,
         character: i32
-    ) -> bool
+    ) -> bool8
         requires digits < 12 && decimals < 8
         blocks?
         terminates? {
@@ -112,10 +112,10 @@ public machine read(
         bytes: u64,
         accumulator: f64,
         scale: f64,
-        negative: bool,
-        active: bool,
+        negative: bool8,
+        active: bool8,
         digits: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition active {
@@ -128,10 +128,10 @@ public machine read(
         raw: @mutable Raw,
         accumulator: f64,
         scale: f64,
-        negative: bool,
-        active: bool,
+        negative: bool8,
+        active: bool8,
         digits: u64
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition active {
@@ -145,10 +145,10 @@ public machine read(
         bytes: u64,
         accumulator: f64,
         scale: f64,
-        negative: bool,
+        negative: bool8,
         digits: u64,
-        finished: bool
-    ) -> bool
+        finished: bool8
+    ) -> bool8
         blocks?
         terminates? {
         transition raw.count < 113 && digits > 0 {
@@ -162,9 +162,9 @@ public machine read(
         bytes: u64,
         accumulator: f64,
         scale: f64,
-        negative: bool,
-        finished: bool
-    ) -> bool
+        negative: bool8,
+        finished: bool8
+    ) -> bool8
         requires raw.count < 113
         blocks?
         terminates? {
@@ -178,19 +178,19 @@ public machine read(
     }
 
     machine good(
-    ) -> bool {
+    ) -> bool8 {
         true
     }
 
     machine bad(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }
 
 machine sign(
     accumulator: f64,
-    negative: bool
+    negative: bool8
 ) -> f64 {
     transition negative {
         true -> minus(accumulator),
@@ -213,7 +213,7 @@ machine sign(
 public machine decode(
     raw: @Raw,
     problem: @mutable |registration|::Problem
-) -> bool
+) -> bool8
     terminates? {
     let count: u64 in |numeric_policy|::Saturating = |float_operations|::U64::from_f64(raw.values[0]);
     transition count >= 3 && count <= 16 && |float_operations|::F64::from_u64(count as - |numeric_policy|::Saturating) == raw.values[0] && raw.count == 1 + (count as - |numeric_policy|::Saturating) * 7 {
@@ -225,7 +225,7 @@ public machine decode(
         raw: @Raw,
         problem: @mutable |registration|::Problem,
         count: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         problem.count = count;
         transition {
@@ -237,7 +237,7 @@ public machine decode(
         raw: @Raw,
         problem: @mutable |registration|::Problem,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index < problem.count && index < 16 {
             true -> row(raw, problem, index),
@@ -249,7 +249,7 @@ public machine decode(
         raw: @Raw,
         problem: @mutable |registration|::Problem,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index < 16
         terminates? {
         let offset: u64 = 1 + index * 7;
@@ -265,7 +265,7 @@ public machine decode(
         problem: @mutable |registration|::Problem,
         index: u64,
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires index < 16, offset <= 106
         terminates? {
         problem.source[index * 3] = raw.values[offset];
@@ -281,18 +281,18 @@ public machine decode(
     }
 
     machine good(
-    ) -> bool {
+    ) -> bool8 {
         true
     }
 
     machine bad(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }
 
 machine bounded(
     accumulator: f64
-) -> bool {
+) -> bool8 {
     |float_operations|::F64::is_finite(accumulator) && accumulator >= -1000.0 && accumulator <= 1000.0
 }

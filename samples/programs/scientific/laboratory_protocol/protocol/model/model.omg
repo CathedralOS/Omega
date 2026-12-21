@@ -4,7 +4,7 @@ use {omega}/language/core/numeric/numeric_policy.omg;
 public data Laboratory [copy] {
     owner: i32;
     phase: i32;
-    closed: bool;
+    closed: bool8;
     elapsed: i32 in |numeric_policy|::Saturating;
     completed: i32 in |numeric_policy|::Saturating;
     aborted: i32 in |numeric_policy|::Saturating;

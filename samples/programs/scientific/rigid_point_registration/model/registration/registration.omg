@@ -38,7 +38,7 @@ machine diagonal<const Extent: u64>(
 // the optimum is identifiable. Source rank two admits noncollinear planes.
 public machine solve(
     problem: @mutable Problem
-) -> bool
+) -> bool8
     terminates? {
     centers(problem, 0);
     normalize_centers(problem);
@@ -52,7 +52,7 @@ public machine solve(
 
     machine diagonalize(
         problem: @mutable Problem
-    ) -> bool
+    ) -> bool8
         terminates? {
         initialize(problem);
         sweeps(problem, 0);
@@ -65,7 +65,7 @@ public machine solve(
         problem: @mutable Problem,
         best: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires best < 4
         terminates? {
         transition index < 4 {
@@ -78,7 +78,7 @@ public machine solve(
         problem: @mutable Problem,
         best: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires best < 4, index < 4
         terminates? {
         transition problem.matrix.values[index * 4 + index] > problem.matrix.values[best * 4 + best] {
@@ -91,7 +91,7 @@ public machine solve(
         problem: @mutable Problem,
         best: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires best < 4
         terminates? {
         transition index < 4 {
@@ -104,7 +104,7 @@ public machine solve(
         problem: @mutable Problem,
         best: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires best < 4, index < 4
         terminates? {
         transition index == best || problem.matrix.values[best * 4 + best] - problem.matrix.values[index * 4 + index] > 0.000000000001 * magnitude(problem.matrix.values[best * 4 + best]) {
@@ -116,7 +116,7 @@ public machine solve(
     machine result(
         problem: @mutable Problem,
         best: u64
-    ) -> bool
+    ) -> bool8
         requires best < 4 {
         problem.quaternion[0] = problem.vectors.values[0 + best];
         problem.quaternion[1] = problem.vectors.values[4 + best];
@@ -127,7 +127,7 @@ public machine solve(
     }
 
     machine bad(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }

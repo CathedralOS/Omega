@@ -36,14 +36,14 @@ machine main(
         row_stride: 1,
         column_stride: 4
     };
-    let padded_valid: bool = |matrix_layout|::valid_mutable(@padded, 9);
-    let unusual_valid: bool = |matrix_layout|::valid_mutable(@unusual, 9);
-    let overlap_readable: bool = |matrix_layout|::valid_readonly(@overlap, 9);
-    let overlap_rejected: bool = !|matrix_layout|::valid_mutable(@overlap, 9);
-    let bounds_rejected: bool = !|matrix_layout|::valid_readonly(@outside, 9);
-    let wrote: bool = |matrix_layout|::try_write(@mutable backing[..], @padded, 1, 2, 60);
-    let refused: bool = !|matrix_layout|::try_write(@mutable backing[..], @overlap, 0, 0, 88);
-    let refused_bounds: bool = !|matrix_layout|::try_write(@mutable backing[..], @outside, 0, 0, 88);
+    let padded_valid: bool8 = |matrix_layout|::valid_mutable(@padded, 9);
+    let unusual_valid: bool8 = |matrix_layout|::valid_mutable(@unusual, 9);
+    let overlap_readable: bool8 = |matrix_layout|::valid_readonly(@overlap, 9);
+    let overlap_rejected: bool8 = !|matrix_layout|::valid_mutable(@overlap, 9);
+    let bounds_rejected: bool8 = !|matrix_layout|::valid_readonly(@outside, 9);
+    let wrote: bool8 = |matrix_layout|::try_write(@mutable backing[..], @padded, 1, 2, 60);
+    let refused: bool8 = !|matrix_layout|::try_write(@mutable backing[..], @overlap, 0, 0, 88);
+    let refused_bounds: bool8 = !|matrix_layout|::try_write(@mutable backing[..], @outside, 0, 0, 88);
     transition padded_valid && unusual_valid && overlap_readable && overlap_rejected && bounds_rejected && wrote && refused && refused_bounds
             && backing[0] == 1 && backing[1] == 4 && backing[2] == 99 && backing[3] == 2 && backing[4] == 5 && backing[5] == 99 && backing[6] == 3
             && backing[7] == 60 && backing[8] == 99 {

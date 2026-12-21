@@ -8,7 +8,7 @@ data Carrier [copy] {
 
 machine journey(
     expected: u64,
-    select: bool,
+    select: bool8,
     expected_tag: u64
 )
     reaches |provider|::Reading<17u64>

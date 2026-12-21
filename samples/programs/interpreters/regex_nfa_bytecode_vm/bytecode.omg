@@ -25,7 +25,7 @@ machine encode(
         program: @mutable Program,
         offset: u64,
         number: u64,
-        closing: bool,
+        closing: bool8,
         target: u64
     )
         requires offset <= 189

@@ -26,7 +26,7 @@ public data Problem {
 public machine decode(
     raw: @|input|::Raw,
     problem: @mutable Problem
-) -> bool
+) -> bool8
     terminates? {
     let count: u64 in |numeric_policy|::Saturating = |float_operations|::U64::from_f64(raw.values[1]);
     let count_plain: u64 = count as - |numeric_policy|::Saturating;
@@ -40,7 +40,7 @@ public machine decode(
         raw: @|input|::Raw,
         problem: @mutable Problem,
         count: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         problem.count = count;
         problem.wavelength = raw.values[0];
@@ -55,7 +55,7 @@ public machine decode(
         problem: @mutable Problem,
         index: u64,
         previous: f64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index < problem.count && index < 6 {
             true -> angle(raw, problem, index, previous),
@@ -68,7 +68,7 @@ public machine decode(
         problem: @mutable Problem,
         index: u64,
         previous: f64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index < 6 {
         let observed: f64 = raw.values[index + 3];
@@ -83,7 +83,7 @@ public machine decode(
         raw: @|input|::Raw,
         index: u64,
         observed: f64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index < 6 {
         problem.angles[index] = observed;
@@ -95,12 +95,12 @@ public machine decode(
     }
 
     machine good(
-    ) -> bool {
+    ) -> bool8 {
         true
     }
 
     machine bad(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }
@@ -200,7 +200,7 @@ public machine allowed(
     h: u64,
     k: u64,
     l: u64
-) -> bool
+) -> bool8
     requires h < 5, k < 5, l < 5 {
     kind == 0 || (kind == 1 && (h + k + l) % 2 == 0) || (kind == 2 && h % 2 == k % 2 && k % 2 == l % 2)
 }
@@ -211,7 +211,7 @@ public machine allowed(
 machine represented(
     kind: u64,
     squared: u64
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> scan(kind, squared, 0, 0, 0)
@@ -223,7 +223,7 @@ machine represented(
         h: u64,
         k: u64,
         l: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition h < 5 && k < 5 && l < 5 {
             true -> test(kind, squared, h, k, l),
@@ -237,7 +237,7 @@ machine represented(
         h: u64,
         k: u64,
         l: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires h < 5, k < 5, l < 5 {
         transition h >= k && k >= l && h * h + k * k + l * l == squared && allowed(kind, h, k, l) {
@@ -252,7 +252,7 @@ machine represented(
         h: u64,
         k: u64,
         l: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires h < 5, k < 5, l < 5 {
         transition {
@@ -263,12 +263,12 @@ machine represented(
     }
 
     machine yes(
-    ) -> bool {
+    ) -> bool8 {
         true
     }
 
     machine no(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }
@@ -481,7 +481,7 @@ machine choose(
 // scale does not minimize angle residuals; angles separately decide admission.
 machine fit(
     problem: @mutable Problem
-) -> bool
+) -> bool8
     terminates? {
     transition {
         _ -> accumulate(problem, 0, 0.0, 0.0)
@@ -492,7 +492,7 @@ machine fit(
         index: u64,
         numerator: f64,
         denominator: f64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index < problem.count && index < 6 {
             true -> term(problem, index, numerator, denominator),
@@ -505,7 +505,7 @@ machine fit(
         index: u64,
         numerator: f64,
         denominator: f64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index < 6 {
         let squared: f64 = |float_operations|::F64::from_u64(problem.assignments[index]);
@@ -518,7 +518,7 @@ machine fit(
         problem: @mutable Problem,
         numerator: f64,
         denominator: f64
-    ) -> bool
+    ) -> bool8
         terminates? {
         problem.scale = numerator / denominator;
         problem.lattice = 1.0 / |float_operations|::F64::square_root(problem.scale);
@@ -531,7 +531,7 @@ machine fit(
     machine residual(
         problem: @mutable Problem,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates? {
         transition index < problem.count && index < 6 {
             true -> predict(problem, index),
@@ -542,7 +542,7 @@ machine fit(
     machine predict(
         problem: @mutable Problem,
         index: u64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index < 6 {
         let argument: f64 = problem.wavelength * |float_operations|::F64::square_root(problem.scale * |float_operations|::F64::from_u64(problem.assignments[index])) * 0.5;
@@ -556,7 +556,7 @@ machine fit(
         problem: @mutable Problem,
         index: u64,
         argument: f64
-    ) -> bool
+    ) -> bool8
         terminates?
         requires index < 6 {
         let predicted: f64 = 360.0 * inverse_sine(argument) / 3.14159265358979323846;
@@ -570,12 +570,12 @@ machine fit(
     }
 
     machine yes(
-    ) -> bool {
+    ) -> bool8 {
         true
     }
 
     machine no(
-    ) -> bool {
+    ) -> bool8 {
         false
     }
 }

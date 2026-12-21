@@ -1,7 +1,7 @@
 public data Command [copy]
     requires direction >= -1 && direction < 4 {
     direction: i32;
-    attack: bool;
+    attack: bool8;
 }
 
 public data ControlSource<const Actors: u64> [copy]

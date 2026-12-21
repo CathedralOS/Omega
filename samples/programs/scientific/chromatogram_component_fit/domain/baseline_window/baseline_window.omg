@@ -50,7 +50,7 @@ machine scale_peak(
 // The caller binds the returned record, writes through its field, and passes
 // that field onward. The peak record is the call result of the same hold.
 public machine baseline_ready(
-) -> bool
+) -> bool8
     terminates? {
     mutable trace: [f64; 4] = [1.0, 2.0, 3.0, 4.0];
     write_baseline(hold(window(@mutable trace, 0)).values);
@@ -63,7 +63,7 @@ public machine baseline_ready(
 
     machine peak(
         trace: @mutable [f64; 4]
-    ) -> bool
+    ) -> bool8
         terminates? {
         let selected: @mutable [f64] = window(trace, 1);
         let trailing: Held = hold(selected);

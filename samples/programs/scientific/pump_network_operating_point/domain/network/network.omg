@@ -17,7 +17,7 @@ public data Network [copy] {
 
 public machine valid(
     network: @Network
-) -> bool {
+) -> bool8 {
     let a: i64 = network.a as - |numeric_policy|::Wrapping;
     let b: i64 = network.b as - |numeric_policy|::Wrapping;
     let c: i64 = network.c as - |numeric_policy|::Wrapping;
@@ -42,7 +42,7 @@ public machine residual(
 public machine opposite(
     left: i64 in |numeric_policy|::Wrapping,
     right: i64 in |numeric_policy|::Wrapping
-) -> bool {
+) -> bool8 {
     let l: i64 = left as - |numeric_policy|::Wrapping;
     let r: i64 = right as - |numeric_policy|::Wrapping;
     (l < 0 && r > 0) || (l > 0 && r < 0)

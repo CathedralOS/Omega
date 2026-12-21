@@ -53,7 +53,7 @@ machine main(
     )
         terminates? {
         mutable orders: |model|::Orders;
-        let valid: bool = |input|::parse(@bytes, @mutable orders);
+        let valid: bool8 = |input|::parse(@bytes, @mutable orders);
         transition valid {
             true -> plan(main, orders),
             _ -> invalid(main)
@@ -67,7 +67,7 @@ machine main(
         terminates? {
         mutable best: |model|::Plan;
         |planner|::solve(@orders, @mutable best);
-        let conserved: bool = |report|::emit(@orders, @best);
+        let conserved: bool8 = |report|::emit(@orders, @best);
         transition conserved {
             true -> done(main),
             _ -> internal(main)

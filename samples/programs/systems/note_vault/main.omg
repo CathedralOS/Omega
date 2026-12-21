@@ -381,7 +381,7 @@ machine main(
     )
         terminates?
         blocks? {
-        let present: bool = blocks? |fs|::Filesystem::exists("omega_vault" as + |paths|::Path);
+        let present: bool8 = blocks? |fs|::Filesystem::exists("omega_vault" as + |paths|::Path);
         transition present {
             true -> done(context, passed),
             _ -> finish(context, passed)

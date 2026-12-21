@@ -91,9 +91,9 @@ public machine finish(
     strategy: Strategy,
     first: Region in Owned,
     second: Region in Owned
-) -> bool
+) -> bool8
     requires first.length == 16 && second.length == 8 && strategy.tail.length == 24 && strategy.remaining == 24 {
-    let correct: bool = first.length == 16 && second.length == 8 && strategy.tail.length == 24 && strategy.remaining == 24;
+    let correct: bool8 = first.length == 16 && second.length == 8 && strategy.tail.length == 24 && strategy.remaining == 24;
     |drop|::drop(first);
     |drop|::drop(second);
     |drop|::drop(strategy.tail);

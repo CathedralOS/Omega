@@ -17,7 +17,7 @@ public data Image {
 }
 data Token {
     value: i32 in |numeric_policy|::Wrapping;
-    valid: bool;
+    valid: bool8;
 }
 
 // Strict unsigned decimal scanner, bounded to three digits. EOF after a
@@ -125,7 +125,7 @@ machine token(
 
 public machine read_image(
     image: @mutable Image
-) -> bool
+) -> bool8
     invokes |console|::Console
     reaches |process_authority|::StandardInput
     blocks?
@@ -141,7 +141,7 @@ public machine read_image(
 
     machine height(
         image: @mutable Image
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         mutable number: Token;
@@ -155,7 +155,7 @@ public machine read_image(
 
     machine threshold(
         image: @mutable Image
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         mutable number: Token;
@@ -169,7 +169,7 @@ public machine read_image(
 
     machine connectivity(
         image: @mutable Image
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         mutable number: Token;
@@ -185,7 +185,7 @@ public machine read_image(
     machine pixels(
         image: @mutable Image,
         position: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition position >= 0 && position < 64 && position < image.length {
@@ -197,7 +197,7 @@ public machine read_image(
     machine store(
         image: @mutable Image,
         position: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires position >= 0 && position < 64
         blocks?
         terminates? {
@@ -213,7 +213,7 @@ public machine read_image(
         image: @mutable Image,
         position: i32 in |numeric_policy|::Wrapping,
         value: i32 in |numeric_policy|::Wrapping
-    ) -> bool
+    ) -> bool8
         requires position >= 0 && position < 64
         blocks?
         terminates? {
@@ -225,7 +225,7 @@ public machine read_image(
     }
 
     machine trailing(
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         let observed: |console|::ByteRead = blocks? |console|::Console::read_byte();
@@ -238,7 +238,7 @@ public machine read_image(
 
     machine whitespace(
         character: i32
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates? {
         transition character == 32 || character == 9 || character == 10 || character == 13 {

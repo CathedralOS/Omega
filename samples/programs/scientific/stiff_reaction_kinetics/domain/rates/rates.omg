@@ -112,7 +112,7 @@ public machine evaluate(
 
 public machine physical(
     value: @|model|::Vector
-) -> bool {
+) -> bool8 {
     value.a >= 0.0 && value.b >= 0.0 && value.c >= 0.0 && value.a < 1e100 && value.b < 1e100 && value.c < 1e100
 }
 

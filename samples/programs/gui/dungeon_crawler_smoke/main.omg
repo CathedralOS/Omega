@@ -86,7 +86,7 @@ machine smoke_main(
         smoke: @mutable Smoke
     ) {
         |console|::Console::write_line("check: rules");
-        let rules: bool = |game|::verify(@mutable smoke.game);
+        let rules: bool8 = |game|::verify(@mutable smoke.game);
         transition rules {
             true -> pixels(smoke),
             _ -> failed()

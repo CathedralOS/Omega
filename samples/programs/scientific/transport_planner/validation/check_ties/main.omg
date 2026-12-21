@@ -22,18 +22,18 @@ data OutBuf {
 }
 
 data ReadRes [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
 data ParseIntRes [copy] {
-    ok: bool;
+    ok: bool8;
     val: i64;
     next: u64;
 }
 
 data Problem [copy] {
-    ok: bool;
+    ok: bool8;
     s0: i64;
     s1: i64;
     s2: i64;
@@ -46,7 +46,7 @@ data Problem [copy] {
 data SearchState [copy] {
     feasible: u64;
     ties: u64;
-    has_best: bool;
+    has_best: bool8;
     min_cost: i64;
     best: [i64; 9];
 }
@@ -54,7 +54,7 @@ data SearchState [copy] {
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     reaches none
     terminates? {
     transition a.length == b.length {
@@ -66,7 +66,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length
         terminates? {
         transition i < a.length {
@@ -79,7 +79,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && i < a.length
         terminates? {
         transition a[i] == b[i] {
@@ -91,7 +91,7 @@ machine bytes_eq(
 
 machine is_ws(
     c: u8
-) -> bool
+) -> bool8
     reaches none {
     c == 32 || c == 9 || c == 10 || c == 13
 }
@@ -167,9 +167,9 @@ machine parse_next_i64(
     machine digits(
         s: @[u8],
         i: u64,
-        neg: bool,
+        neg: bool8,
         acc: i64,
-        any: bool
+        any: bool8
     ) -> ParseIntRes
         requires i <= s.length && acc >= 0 && acc <= 1000000000
         ensures result.next <= s.length
@@ -183,9 +183,9 @@ machine parse_next_i64(
     machine step(
         s: @[u8],
         i: u64,
-        neg: bool,
+        neg: bool8,
         acc: i64,
-        any: bool
+        any: bool8
     ) -> ParseIntRes
         requires i < s.length && acc >= 0 && acc <= 1000000000
         ensures result.next <= s.length
@@ -199,9 +199,9 @@ machine parse_next_i64(
 
     machine finish(
         i: u64,
-        neg: bool,
+        neg: bool8,
         acc: i64,
-        any: bool
+        any: bool8
     ) -> ParseIntRes
         requires acc >= 0 && acc <= 1000000000
         ensures result.next == i
@@ -220,8 +220,8 @@ machine parse_problem(
     reaches none
     terminates? {
     mutable vals: [i64; 15];
-    let ok: bool = read_n(src, 0, 0, @mutable vals);
-    let bounds_ok: bool = ok && vals[0] >= 0 && vals[0] <= 20 && vals[1] >= 0 && vals[1] <= 20 && vals[2] >= 0 && vals[2] <= 20;
+    let ok: bool8 = read_n(src, 0, 0, @mutable vals);
+    let bounds_ok: bool8 = ok && vals[0] >= 0 && vals[0] <= 20 && vals[1] >= 0 && vals[1] <= 20 && vals[2] >= 0 && vals[2] <= 20;
     let costs: [i64; 9] = [
         vals[6],
         vals[7],
@@ -249,7 +249,7 @@ machine parse_problem(
         pos: u64,
         idx: u64,
         dst: @mutable [i64; 15]
-    ) -> bool
+    ) -> bool8
         requires pos <= src.length && idx <= 15
         terminates? {
         transition idx < 15 {
@@ -263,7 +263,7 @@ machine parse_problem(
         pos: u64,
         idx: u64,
         dst: @mutable [i64; 15]
-    ) -> bool
+    ) -> bool8
         requires pos <= src.length && idx < 15
         terminates? {
         let r: ParseIntRes = parse_next_i64(src, pos);
@@ -279,7 +279,7 @@ machine parse_problem(
         idx: u64,
         v: i64,
         dst: @mutable [i64; 15]
-    ) -> bool
+    ) -> bool8
         requires next_pos <= src.length && idx < 15
         terminates? {
         dst[idx] = v;
@@ -584,7 +584,7 @@ machine enumerate(
                 && c1 <= p.s2 - c0
             terminates? {
             let c2: i64 = (p.s2 - c0) - c1;
-            let ok_cols: bool = (a0 + b0 + c0 == p.d0) && (a1 + b1 + c1 == p.d1) && (a2 + b2 + c2 == p.d2);
+            let ok_cols: bool8 = (a0 + b0 + c0 == p.d0) && (a1 + b1 + c1 == p.d1) && (a2 + b2 + c2 == p.d2);
             match ok_cols {
                 true -> consider(p, a0, a1, a2, b0, b1, b2, c0, c1, c2, st),
                 _ -> {}
@@ -650,7 +650,7 @@ machine enumerate(
         t8: i64
     ) -> i64
         reaches none {
-        let ok: bool = t0 >= -20000000 && t0 <= 20000000 && t1 >= -20000000 && t1 <= 20000000 && t2 >= -20000000 && t2 <= 20000000 && t3 >= -20000000
+        let ok: bool8 = t0 >= -20000000 && t0 <= 20000000 && t1 >= -20000000 && t1 <= 20000000 && t2 >= -20000000 && t2 <= 20000000 && t3 >= -20000000
             && t3 <= 20000000 && t4 >= -20000000 && t4 <= 20000000 && t5 >= -20000000 && t5 <= 20000000 && t6 >= -20000000 && t6 <= 20000000 && t7 >= -20000000
             && t7 <= 20000000 && t8 >= -20000000 && t8 <= 20000000;
         transition ok {
@@ -829,7 +829,7 @@ machine push_signed_4(
 )
     reaches none
     terminates? {
-    let neg: bool = v < 0;
+    let neg: bool8 = v < 0;
     let mag: u64 = match neg && v > - 1000000000 {
         true -> (0 - v) as u64,
         _ ->
@@ -1031,7 +1031,7 @@ public machine main()
     blocks?
     terminates?
     reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |proc_exit|::ProcessExit + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
-    let ok: bool = blocks? run_check();
+    let ok: bool8 = blocks? run_check();
     let code: i32 = match ok {
         true -> 0,
         _ -> 1
@@ -1039,7 +1039,7 @@ public machine main()
     |proc_exit|::ProcessExit::exit_process(code);
 
     machine run_check(
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
@@ -1053,7 +1053,7 @@ public machine main()
 
     machine solve_and_verify(
         src: @[u8]
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
@@ -1066,7 +1066,7 @@ public machine main()
 
     machine check_solved(
         p: @Problem
-    ) -> bool
+    ) -> bool8
         requires p.s0 >= 0 && p.s0 <= 20 && p.s1 >= 0 && p.s1 <= 20 && p.s2 >= 0 && p.s2 <= 20
         blocks?
         terminates?
@@ -1081,7 +1081,7 @@ public machine main()
 
     machine compare_expected(
         st: @SearchState
-    ) -> bool
+    ) -> bool8
         blocks?
         terminates?
         reaches |proc_auth|::StandardOutput + |proc_auth|::StandardError + |fs_auth|::FilesystemContentRead + |fs_auth|::FilesystemContentWrite + |fs_auth|::FilesystemMetadataMutation + |fs_auth|::FilesystemMetadataQuery + |fs_auth|::FilesystemNamespaceMutation {
@@ -1090,7 +1090,7 @@ public machine main()
         mutable exp: FileBuf;
         let r_exp: ReadRes = blocks? read_file_all("/samples/programs/scientific/transport_planner/data/ties.expected.txt", @mutable exp.bytes);
         let rlen: u64 = rep.len;
-        let matched: bool = r_exp.ok && r_exp.len <= FILE_CAP && rlen <= 512 && bytes_eq(@rep.bytes[0..rlen], @exp.bytes[0..r_exp.len]);
+        let matched: bool8 = r_exp.ok && r_exp.len <= FILE_CAP && rlen <= 512 && bytes_eq(@rep.bytes[0..rlen], @exp.bytes[0..r_exp.len]);
         transition matched {
             true -> print_summary(st),
             _ -> fail("authored report differs from enumerated optimum")
@@ -1099,7 +1099,7 @@ public machine main()
 
     machine print_summary(
         st: @SearchState
-    ) -> bool
+    ) -> bool8
         reaches |proc_auth|::StandardOutput
         terminates? {
         mutable line: OutBuf;
@@ -1190,7 +1190,7 @@ public machine main()
 
     machine fail(
         msg: @[u8]
-    ) -> bool
+    ) -> bool8
         reaches |proc_auth|::StandardError {
         |stderr|::ErrorConsole::write_line(msg);
         false

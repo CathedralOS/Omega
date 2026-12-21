@@ -26,13 +26,13 @@ public machine single(
 
 public machine full(
     page: @Page
-) -> bool {
+) -> bool8 {
     page.high.key != 0
 }
 
 public machine spare(
     page: @Page
-) -> bool {
+) -> bool8 {
     page.middle.key != 0
 }
 

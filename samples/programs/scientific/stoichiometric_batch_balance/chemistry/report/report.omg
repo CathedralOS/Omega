@@ -18,7 +18,7 @@ machine number(
     machine place(
         value: i64 in |numeric_policy|::Wrapping,
         divisor: i64 in |numeric_policy|::Wrapping,
-        started: bool
+        started: bool8
     )
         terminates? {
         transition divisor > 0 {
@@ -30,7 +30,7 @@ machine number(
     machine digit(
         value: i64 in |numeric_policy|::Wrapping,
         divisor: i64 in |numeric_policy|::Wrapping,
-        started: bool
+        started: bool8
     )
         terminates?
         requires divisor > 0 {

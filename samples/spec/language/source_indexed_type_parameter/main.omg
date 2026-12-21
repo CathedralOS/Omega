@@ -42,16 +42,16 @@ machine bounded<T [copy], Length: u64, Total: u64>(
 
 machine main()
     crashes? Trap {
-    let nil [erased]: Vector<bool, 0, 0> = Vector::Nil;
-    let one [erased]: Vector<bool, 1, 7> = Vector::Cons {
+    let nil [erased]: Vector<bool8, 0, 0> = Vector::Nil;
+    let one [erased]: Vector<bool8, 1, 7> = Vector::Cons {
         previous: 0,
         previous_total: 0,
         head: 7,
         marker: true,
         tail: nil
     };
-    let kept [erased]: Vector<bool, 1, 7> = one;
-    let result: u64 = bounded::<bool, 1, 7>(kept);
+    let kept [erased]: Vector<bool8, 1, 7> = one;
+    let result: u64 = bounded::<bool8, 1, 7>(kept);
     transition result == 73 {
         true -> done(),
         _ -> bad()

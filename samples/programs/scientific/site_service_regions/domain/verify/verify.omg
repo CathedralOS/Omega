@@ -9,7 +9,7 @@ public machine nearest(
     owner: u64,
     x: f64,
     y: f64
-) -> bool
+) -> bool8
     requires owner < 8
     terminates? {
     let own: f64 = |geometry|::distance(x, y, partition.site_x[owner], partition.site_y[owner]);
@@ -24,7 +24,7 @@ public machine nearest(
         y: f64,
         own: f64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires owner < 8
         terminates? {
         transition index < partition.site_count && index < 8 {
@@ -40,7 +40,7 @@ public machine nearest(
         y: f64,
         own: f64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires owner < 8 && index < 8
         terminates? {
         let rival: f64 = |geometry|::distance(x, y, partition.site_x[index], partition.site_y[index]);
@@ -57,7 +57,7 @@ public machine shared(
     partition: @|model|::Partition,
     owner: u64,
     rival: u64
-) -> bool
+) -> bool8
     requires owner < 8 && rival < 8
     terminates? {
     transition owner == rival {
@@ -70,7 +70,7 @@ public machine shared(
         owner: u64,
         rival: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires owner < 8 && rival < 8
         terminates? {
         let count: u64 = partition.cells[owner].count;
@@ -86,7 +86,7 @@ public machine shared(
         rival: u64,
         index: u64,
         next: u64
-    ) -> bool
+    ) -> bool8
         requires owner < 8 && rival < 8 && index < 32 && next < 32
         terminates? {
         let x: f64 = partition.cells[owner].x[index];
@@ -171,8 +171,8 @@ public machine verify(
     )
         requires owner < 8 && index < 32 && next < 32
         terminates? {
-        let vertex_ok: bool = nearest(partition, owner, partition.cells[owner].x[index], partition.cells[owner].y[index]);
-        let middle_ok: bool = nearest(
+        let vertex_ok: bool8 = nearest(partition, owner, partition.cells[owner].x[index], partition.cells[owner].y[index]);
+        let middle_ok: bool8 = nearest(
             partition,
             owner,
             (partition.cells[owner].x[index] + partition.cells[owner].x[next]) * 0.5,
@@ -204,7 +204,7 @@ public machine verify(
     )
         requires owner < 8 && rival < 8
         terminates? {
-        let connected: bool = shared(partition, owner, rival);
+        let connected: bool8 = shared(partition, owner, rival);
         partition.adjacency[owner * 8 + rival] = connected;
         transition {
             _ -> adjacent(partition, owner, rival + 1)

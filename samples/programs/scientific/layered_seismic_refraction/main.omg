@@ -20,7 +20,7 @@ machine main(
     blocks?
     terminates?
     reaches |process_exit|::ProcessExit + |process_authority|::StandardInput + |process_authority|::StandardOutput {
-    let valid: bool = blocks? |protocol|::read(@mutable main.protocol);
+    let valid: bool8 = blocks? |protocol|::read(@mutable main.protocol);
     transition valid && main.protocol.position >= 2 {
         true -> header(main),
         false -> syntax(main)

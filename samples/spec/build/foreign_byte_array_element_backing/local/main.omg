@@ -8,7 +8,7 @@ public boundary trait Text {
 }
 
 machine demand(
-    result: bool
+    result: bool8
 )
     crashes? Trap {
     transition result {

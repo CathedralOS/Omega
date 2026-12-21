@@ -51,7 +51,7 @@ machine main(
         result: @mutable |local|::Alignment
     )
         terminates? {
-        let valid: bool = |local|::align(first, second, result);
+        let valid: bool8 = |local|::align(first, second, result);
         transition valid {
             true -> emit(main, result),
             false -> internal(main)

@@ -5,8 +5,8 @@ public data Input {
     tokens: [u64; 28];
     count: u64;
     bytes: u64;
-    separator: bool;
-    valid: bool;
+    separator: bool8;
+    valid: bool8;
 }
 
 // One digit per token, 28 tokens, at most 256 input bytes. EOF is required.

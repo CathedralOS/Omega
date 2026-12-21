@@ -2,7 +2,7 @@
 // Place: local (invalid twin). The left operand is a local bound to the Boolean. The left operand is true, so bump runs and the counter is no longer known to be 0.
 machine bump(
     counter: @mutable u64
-) -> bool
+) -> bool8
     requires $counter <= 1000u64 {
     $counter = $counter + 1u64;
     true
@@ -19,8 +19,8 @@ machine untouched(
 machine main()
     crashes? Trap {
     mutable counter: u64 = 0u64;
-    let ready: bool = true;
-    let first: bool = ready && bump(@mutable counter);
+    let ready: bool8 = true;
+    let first: bool8 = ready && bump(@mutable counter);
     let kept: u64 = untouched(counter);
     transition first {
         true -> bad(),

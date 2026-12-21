@@ -161,7 +161,7 @@ machine find_item_at(
     ) -> u64
         requires index < items.length
         terminates? {
-        let found: bool = items[index as - |numeric_policy|::Wrapping].kind == kind;
+        let found: bool8 = items[index as - |numeric_policy|::Wrapping].kind == kind;
         let next_index: u64 in |numeric_policy|::Wrapping = index + 1;
 
         transition found {

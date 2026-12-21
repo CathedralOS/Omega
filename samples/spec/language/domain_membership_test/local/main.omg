@@ -21,20 +21,20 @@ domain Word::SmallRecord requires self.bits < 8u32 access Observe;
 
 machine small_scalar(
     value: u32
-) -> bool {
+) -> bool8 {
     value in SmallWord
 }
 
 machine small_record(
     value: Word
-) -> bool {
+) -> bool8 {
     value in SmallRecord
 }
 
 public machine main()
     crashes? Trap {
-    let scalar: bool = small_scalar(7u32) && !small_scalar(8u32);
-    let record: bool = small_record(Word { bits: 7u32 }) && !small_record(Word { bits: 8u32 });
+    let scalar: bool8 = small_scalar(7u32) && !small_scalar(8u32);
+    let record: bool8 = small_record(Word { bits: 7u32 }) && !small_record(Word { bits: 8u32 });
     transition scalar && record {
         true -> done(),
         false -> wrong()

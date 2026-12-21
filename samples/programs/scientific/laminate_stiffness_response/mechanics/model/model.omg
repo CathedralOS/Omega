@@ -15,7 +15,7 @@ public data Laminate {
     augmented: [[f64; 7]; 6];
     response: [f64; 6];
     stress: [[f64; 3]; 4];
-    singular: bool;
+    singular: bool8;
 }
 
 public machine absolute(

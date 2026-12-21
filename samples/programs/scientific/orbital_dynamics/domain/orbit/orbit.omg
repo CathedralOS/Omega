@@ -16,8 +16,8 @@ public data Orbit {
     initial_momentum: f64;
     previous_radial: f64;
     event_fraction: f64;
-    collision: bool;
-    periapsis: bool;
+    collision: bool8;
+    periapsis: bool8;
 }
 
 public machine coordinate(

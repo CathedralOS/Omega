@@ -13,14 +13,14 @@ machine inspect(
 
 boundary trait SelectedCases {
     machine produce(
-        pick: bool,
+        pick: bool8,
         value: u64
     ) -> |choices|::Chosen<u64>
         reaches none;
 }
 CaseFactory satisfies SelectedCases {
     machine produce(
-        pick: bool,
+        pick: bool8,
         value: u64
     ) -> |choices|::Chosen<u64> {
         transition pick {

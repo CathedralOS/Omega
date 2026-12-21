@@ -42,7 +42,7 @@ machine update<'source, const N: u64>(
 
 machine valid(
     value: @Subject
-) -> bool {
+) -> bool8 {
     transition value.items.length == 2u64 {
         true -> inspect(value),
         false -> false
@@ -50,7 +50,7 @@ machine valid(
 
     machine inspect(
         value: @Subject
-    ) -> bool
+    ) -> bool8
         requires value.items.length == 2u64 {
         value.items[0u64] == 31u8 && value.items[1u64] == 47u8
     }
