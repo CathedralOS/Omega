@@ -68,7 +68,7 @@ public data OutputReader {
     block_counter: u64;
     current_block: [u8; 64];
     position_in_block: u64;
-    has_current_block: bool;
+    has_current_block: bool8;
 }
 
 public data ChunkState {
@@ -1346,14 +1346,14 @@ public machine hash_from_bytes(
 public machine hash_eq(
     left_hash: @Hash,
     right_hash: @Hash
-) -> bool {
+) -> bool8 {
     compare_loop(@left_hash.bytes, @right_hash.bytes, 0u64)
 
     machine compare_loop(
         left_bytes: @[u8; 32],
         right_bytes: @[u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {

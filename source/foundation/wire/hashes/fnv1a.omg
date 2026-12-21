@@ -41,7 +41,7 @@ public machine fnv1a_byte(
 
 public machine fnv1a_flag(
     hasher: @mutable Fnv1a,
-    value: bool
+    value: bool8
 ) {
     let b: u8 = match value {
         true -> 1u8,

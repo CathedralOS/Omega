@@ -44,7 +44,7 @@ public machine hierarchy_len(
 
 public machine hierarchy_is_empty(
     hier: @HierarchyArena
-) -> bool {
+) -> bool8 {
     hier.slots.active_count == 0u64
 }
 
@@ -203,8 +203,8 @@ public machine hierarchy_child_at(
 }
 
 data LinkCheckResult [copy] {
-    ok: bool;
-    strictly_top_down: bool;
+    ok: bool8;
+    strictly_top_down: bool8;
 }
 
 // Validates live parent handles, live child spans, child->parent backpointer
@@ -217,7 +217,7 @@ public machine hierarchy_validate(
     parents_scratch: @mutable [u32],
     state_scratch: @mutable [u8],
     chain_scratch: @mutable [u64]
-) -> bool
+) -> bool8
     requires |sa|::ARENA_MAX_SLOTS <= parents_scratch.length && |sa|::ARENA_MAX_SLOTS <= state_scratch.length && |sa|::ARENA_MAX_SLOTS <= chain_scratch.length {
     match hier.slots.len > |sa|::ARENA_MAX_SLOTS || hier.slots.active_count > hier.slots.len {
         true -> false,
@@ -245,13 +245,13 @@ public machine hierarchy_validate(
         slot_index: u64,
         slot_count: u64,
         live_count: u64,
-        strictly_top_down: bool
+        strictly_top_down: bool8
     ) -> LinkCheckResult
         requires slot_index <= slot_count && live_count <= slot_index && slot_count <= |sa|::ARENA_MAX_SLOTS && |sa|::ARENA_MAX_SLOTS <= parents_scratch.length
         terminates by slot_count - slot_index {
         transition slot_index < slot_count {
             true -> {
-                let live: bool = match hierarchy.slots.implicit_slot_metadata {
+                let live: bool8 = match hierarchy.slots.implicit_slot_metadata {
                     true -> true,
                     _ -> hierarchy.slots.occupied[slot_index]
                 };
@@ -268,20 +268,20 @@ public machine hierarchy_validate(
                         let self_index: u32 = (slot_index + 1u64) as u32;
                         let self_handle: |h|::Handle = |h|::handle_from_parts(self_index, generation);
                         let parent_handle: |h|::Handle = hierarchy.links[slot_index].parent;
-                        let parent_valid: bool = |h|::handle_is_valid(parent_handle);
-                        let parent_ok: bool = match parent_valid {
+                        let parent_valid: bool8 = |h|::handle_is_valid(parent_handle);
+                        let parent_ok: bool8 = match parent_valid {
                             true -> |sa|::slot_arena_is_valid(@hierarchy.slots, parent_handle),
                             _ -> true
                         };
                         let children: |h|::HandleSpan = hierarchy.links[slot_index].children;
-                        let children_ok: bool = match |h|::span_is_empty(children) {
+                        let children_ok: bool8 = match |h|::span_is_empty(children) {
                             true -> true,
                             _ -> |sa|::slot_arena_span_valid(@hierarchy.slots, children) && check_children_parent(hierarchy, self_handle, children, 0u32)
                         };
                         match parent_ok && children_ok {
                             true -> {
                                 parents_scratch[slot_index] = parent_handle.arena_index;
-                                let next_top_down: bool = strictly_top_down && (!parent_valid || parent_handle.arena_index < self_index);
+                                let next_top_down: bool8 = strictly_top_down && (!parent_valid || parent_handle.arena_index < self_index);
                                 check_links(hierarchy, parents_scratch, slot_index + 1u64, slot_count, live_count + 1u64, next_top_down)
                             },
                             _ -> LinkCheckResult { ok: false, strictly_top_down: false }
@@ -301,7 +301,7 @@ public machine hierarchy_validate(
         parent: |h|::Handle,
         span: |h|::HandleSpan,
         child_offset: u32
-    ) -> bool
+    ) -> bool8
         requires child_offset <= span.count
         terminates by span.count - child_offset {
         transition child_offset < span.count {

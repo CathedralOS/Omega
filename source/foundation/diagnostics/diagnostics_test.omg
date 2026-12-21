@@ -30,7 +30,7 @@ public machine with_diag_test_bufs<const Test: DiagTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -51,7 +51,7 @@ machine bytes_eq(
     left: @[u8],
     left_len: u64,
     right: @[u8]
-) -> bool {
+) -> bool8 {
     match left_len <= left.length && left_len == right.length {
         true -> cmp(left, right, left_len, 0),
         _ -> false
@@ -62,7 +62,7 @@ machine bytes_eq(
         right: @[u8],
         compare_len: u64,
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires compare_len <= left.length && compare_len <= right.length && byte_index <= compare_len
         terminates by compare_len - byte_index {
         transition byte_index < compare_len {

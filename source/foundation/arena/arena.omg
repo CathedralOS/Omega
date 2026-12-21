@@ -26,7 +26,7 @@ use tables/ordered_roots.omg as ord;
 // 0. {wire}/wire.omg
 public machine arena_wire_accessor_kind_is_valid(
     accessor_kind: u8
-) -> bool {
+) -> bool8 {
     |we|::wire_accessor_kind_is_valid(accessor_kind)
 }
 
@@ -41,7 +41,7 @@ public machine arena_out_view_append_slice(
     bytes: @mutable [u8],
     src_bytes: @[u8],
     src_length: u64
-) -> bool {
+) -> bool8 {
     |slab|::out_view_append_slice(view, bytes, src_bytes, src_length)
 }
 
@@ -51,7 +51,7 @@ public machine arena_img_view_copy_slice(
     dst_offset: u64,
     src_bytes: @[u8],
     src_length: u64
-) -> bool {
+) -> bool8 {
     |slab|::img_view_copy_slice(view, bytes, dst_offset, src_bytes, src_length)
 }
 
@@ -108,7 +108,7 @@ public machine arena_frontier_default(
 
 public machine arena_frontier_is_valid(
     frontier: |pg|::PagedArenaFrontier
-) -> bool {
+) -> bool8 {
     |pg|::frontier_is_valid(frontier)
 }
 
@@ -179,7 +179,7 @@ public machine arena_norm_set_len(
 public machine arena_norm_set_from_slice(
     out: @mutable |ns|::NormalizedIdentitySet,
     ids: @[u64]
-) -> bool {
+) -> bool8 {
     |ns|::norm_set_from_slice(out, ids)
 }
 

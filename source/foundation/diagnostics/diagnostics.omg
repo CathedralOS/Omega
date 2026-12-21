@@ -83,7 +83,7 @@ public machine coverage_form_from_resource(
 public machine is_valid_identity(
     family: u8,
     code: u16
-) -> bool {
+) -> bool8 {
     |rids|::is_valid_identity(family, code)
 }
 

@@ -1,7 +1,7 @@
 // Unit & parity tests for `source/foundation/record-storage/`.
 // Ports the core contract tests from `source-rust/foundation/record-storage/tests.rs`:
 // roundtrips, shared-object identity & external reservation, forward/cyclic/wrong-type
-// rejection, byte/allocation/element/depth limits, UTF-8/bool/duration/nonzero
+// rejection, byte/allocation/element/depth limits, UTF-8/bool8/duration/nonzero
 // validation, canonical renumbering, generation remapping, and multi-frame budgets.
 
 use limits.omg as lim;
@@ -32,7 +32,7 @@ public machine with_record_test_bufs<const Test: RecordTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -500,10 +500,10 @@ public machine test_values_codecs_and_canonical_order(
     require_true(|val|::sort_keyed_entries_in_place(@blob[..], @mutable tied_keyed[..], 3u64));
     require_true(tied_keyed[0u64].payload_id == 10u64 && tied_keyed[1u64].payload_id == 30u64 && tied_keyed[2u64].payload_id == 20u64);
 
-    // Bulk u32, u64, and bool slice codecs round-trip and report exact invalid bool byte position.
+    // Bulk u32, u64, and bool8 slice codecs round-trip and report exact invalid bool8 byte position.
     let u32_src: [u32; 3] = [10u32, 0x1234_5678u32, 4294967295u32];
     let u64_src: [u64; 2] = [0x0102_0304_0506_0708u64, 18446744073709551615u64];
-    let bool_src: [bool; 4] = [true, false, true, true];
+    let bool_src: [bool8; 4] = [true, false, true, true];
     |wr|::rw_init(@mutable bufs.writer, limits);
     require_true(|entrypoints|::rw_write_u32_slice(@mutable bufs.writer, @mutable bufs.buf[..], @u32_src[..]).code == |lim|::REC_OK);
     require_true(|entrypoints|::rw_write_u64_slice(@mutable bufs.writer, @mutable bufs.buf[..], @u64_src[..]).code == |lim|::REC_OK);
@@ -512,7 +512,7 @@ public machine test_values_codecs_and_canonical_order(
 
     mutable u32_dst: [u32; 4];
     mutable u64_dst: [u64; 4];
-    mutable bool_dst: [bool; 4];
+    mutable bool_dst: [bool8; 4];
     require_true(|rd|::rr_init(@mutable bufs.reader, 35u64, limits).code == |lim|::REC_OK);
     let r_u32: |val|::ReadSliceLenRes = |entrypoints|::rr_read_u32_slice(@mutable bufs.reader, @bufs.buf[0..35], @mutable u32_dst[..]);
     let r_u64: |val|::ReadSliceLenRes = |entrypoints|::rr_read_u64_slice(@mutable bufs.reader, @bufs.buf[0..35], @mutable u64_dst[..]);
@@ -522,7 +522,7 @@ public machine test_values_codecs_and_canonical_order(
     require_true(r_bool.status.code == |lim|::REC_OK && r_bool.count == 4u64 && bool_dst[0u64] && !bool_dst[1u64] && bool_dst[2u64] && bool_dst[3u64]);
     require_true(|rd|::rr_finish(@bufs.reader, @bufs.buf[0..35]).code == |lim|::REC_OK);
 
-    // Reject invalid bool byte in bulk bool slice at exact 1-based byte offset (4), report zero count,
+    // Reject invalid bool8 byte in bulk bool8 slice at exact 1-based byte offset (4), report zero count,
     // and leave destination `bool_dst` untouched (atomic decode).
     bool_dst[0u64] = false;
     bool_dst[1u64] = true;

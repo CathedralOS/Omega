@@ -22,14 +22,14 @@ public data ExceededProvision [copy] {
 }
 
 public data TextWriteResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_pos: u64;
 }
 
 machine bytes_eq_slice(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     match left.length == right.length {
         true -> cmp(left, right, 0),
         _ -> false
@@ -39,7 +39,7 @@ machine bytes_eq_slice(
         left: @[u8],
         right: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left.length == right.length && byte_index <= left.length
         terminates by left.length - byte_index {
         transition byte_index < left.length {
@@ -302,7 +302,7 @@ public machine provision_exceeded(
 // Validate retained-record consistency (`provision.rs::ExceededProvision::read`).
 public machine provision_validate_retained(
     p: ExceededProvision
-) -> bool {
+) -> bool8 {
     match p.form >= 1u8 && p.form <= 10u8 {
         true ->
             match p.form == COV_PROOF_INDEX_EXPANSION_TERMS {

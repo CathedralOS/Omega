@@ -21,7 +21,7 @@ public const FNV_INSERT_INVALID_TEXT_SPAN: u8 = 3u8;
 // Returns true iff `value` is a non-zero power of two.
 public machine fnv_is_power_of_two(
     value: u64
-) -> bool {
+) -> bool8 {
     value > 0u64 && (value & (value - 1u64)) == 0u64
 }
 
@@ -98,7 +98,7 @@ public machine fnv_recommended_buckets(
 public machine fnv_needs_grow(
     entry_count: u64,
     bucket_count: u64
-) -> bool {
+) -> bool8 {
     transition bucket_count == 0u64 || !fnv_is_power_of_two(bucket_count) {
         true -> true,
         false -> entry_count >= (bucket_count >> 1u64)
@@ -237,14 +237,14 @@ public data FlatFnvMapHeader [copy] {
 }
 
 public data FlatFnvLookup [copy] {
-    found: bool;
+    found: bool8;
     entry_index: u64;
     value: u64;
 }
 
 public data FlatFnvInsertOutcome [copy] {
     status: u8;
-    replaced: bool;
+    replaced: bool8;
     entry_index: u64;
     previous_value: u64;
 }
@@ -275,7 +275,7 @@ machine byte_slice_equals_pool(
     text_start: u64,
     text_len: u64,
     query: @[u8]
-) -> bool {
+) -> bool8 {
     transition text_len == query.length && text_start <= text_pool.length && text_len <= text_pool.length - text_start {
         false -> false,
         true -> eq_loop(text_pool, text_start, query, 0u64)
@@ -286,7 +286,7 @@ machine byte_slice_equals_pool(
         text_start: u64,
         query: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires text_start <= text_pool.length && query.length <= text_pool.length - text_start && byte_index <= query.length
         terminates by query.length - byte_index {
         transition byte_index < query.length {
@@ -378,7 +378,7 @@ public machine flat_fnv_u64_contains_key(
     entries: @[FlatFnvU64Entry],
     buckets: @[u32],
     key: u64
-) -> bool {
+) -> bool8 {
     flat_fnv_u64_get(header, entries, buckets, key).found
 }
 
@@ -403,7 +403,7 @@ public machine flat_fnv_u64_rehash(
         encoded: u32,
         slot_index: u64,
         probes_remaining: u64
-    ) -> bool
+    ) -> bool8
         requires new_buckets.length > 0u64 && slot_index < new_buckets.length
         terminates by probes_remaining {
         transition {
@@ -600,7 +600,7 @@ public machine flat_fnv_pair_u32_contains_key(
     buckets: @[u32],
     key_a: u32,
     key_b: u32
-) -> bool {
+) -> bool8 {
     flat_fnv_pair_u32_get(header, entries, buckets, key_a, key_b).found
 }
 
@@ -624,7 +624,7 @@ public machine flat_fnv_pair_u32_rehash(
         encoded: u32,
         slot_index: u64,
         probes_remaining: u64
-    ) -> bool
+    ) -> bool8
         requires new_buckets.length > 0u64 && slot_index < new_buckets.length
         terminates by probes_remaining {
         transition {
@@ -843,7 +843,7 @@ public machine flat_fnv_bytes_contains_key(
     text_pool: @[u8],
     scope: u32,
     query: @[u8]
-) -> bool {
+) -> bool8 {
     flat_fnv_bytes_get(header, entries, buckets, text_pool, scope, query).found
 }
 
@@ -873,7 +873,7 @@ public machine flat_fnv_bytes_rehash(
         entry_count: u64,
         text_pool: @[u8],
         entry_index: u64
-    ) -> bool
+    ) -> bool8
         requires entry_count <= entries.length && entry_index <= entry_count
         terminates by entry_count - entry_index {
         transition entry_index < entry_count {
@@ -893,7 +893,7 @@ public machine flat_fnv_bytes_rehash(
         encoded: u32,
         slot_index: u64,
         probes_remaining: u64
-    ) -> bool
+    ) -> bool8
         requires new_buckets.length > 0u64 && slot_index < new_buckets.length
         terminates by probes_remaining {
         transition {

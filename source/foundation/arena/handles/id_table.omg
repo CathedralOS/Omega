@@ -19,7 +19,7 @@ public data IdTableRange [copy] {
 }
 
 public data IdTablePushResult [copy] {
-    ok: bool;
+    ok: bool8;
     range: IdTableRange;
     id: u64;
 }
@@ -32,7 +32,7 @@ public data IdTableCheckResult [copy] {
 }
 
 public data OptU64 [copy] {
-    some: bool;
+    some: bool8;
     value: u64;
 }
 
@@ -254,12 +254,12 @@ public machine id_table_validate_with_gaps(
 }
 
 data OverflowSearch [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 data OverflowMergeResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -437,7 +437,7 @@ public machine idset_clear(
 public machine idset_contains(
     set: @IdSet,
     id: u64
-) -> bool {
+) -> bool8 {
     match id < IDSET_DENSE_BIT_LIMIT {
         true -> {
             let word_index: u64 = id >> 6u64;
@@ -455,8 +455,8 @@ public machine idset_contains(
 }
 
 public data IdSetInsertResult [copy] {
-    ok: bool;
-    inserted: bool;
+    ok: bool8;
+    inserted: bool8;
 }
 
 public machine idset_insert(
@@ -468,7 +468,7 @@ public machine idset_insert(
             let word_index: u64 = id >> 6u64;
             let mask: u64 = 1u64 << (id & 63u64);
             let current: u64 = set.words[word_index];
-            let absent: bool = (current & mask) == 0u64;
+            let absent: bool8 = (current & mask) == 0u64;
             set.words[word_index] = current | mask;
             IdSetInsertResult { ok: true, inserted: absent }
         },
@@ -500,13 +500,13 @@ public machine idset_insert(
 public machine idset_remove(
     set: @mutable IdSet,
     id: u64
-) -> bool {
+) -> bool8 {
     match id < IDSET_DENSE_BIT_LIMIT {
         true -> {
             let word_index: u64 = id >> 6u64;
             let mask: u64 = 1u64 << (id & 63u64);
             let current: u64 = set.words[word_index];
-            let present: bool = (current & mask) != 0u64;
+            let present: bool8 = (current & mask) != 0u64;
             set.words[word_index] = current & ~mask;
             present
         },
@@ -536,7 +536,7 @@ public machine idset_remove(
 public machine idset_union_with(
     dst: @mutable IdSet,
     other: @IdSet
-) -> bool {
+) -> bool8 {
     let left_len: u64 = dst.overflow_len;
     let right_len: u64 = other.overflow_len;
     match left_len <= IDSET_OVERFLOW_CAP && right_len <= IDSET_OVERFLOW_CAP {
@@ -602,7 +602,7 @@ public machine idset_union_with(
 
 public machine idset_is_empty(
     set: @IdSet
-) -> bool {
+) -> bool8 {
     match set.overflow_len == 0u64 {
         true -> scan_empty(set, 0u64),
         _ -> false
@@ -611,7 +611,7 @@ public machine idset_is_empty(
     machine scan_empty(
         set: @IdSet,
         word_index: u64
-    ) -> bool
+    ) -> bool8
         requires word_index <= IDSET_WORDS
         terminates by IDSET_WORDS - word_index {
         transition word_index < IDSET_WORDS {
@@ -676,7 +676,7 @@ public machine idset_len(
 public machine idset_eq(
     left: @IdSet,
     right: @IdSet
-) -> bool {
+) -> bool8 {
     let left_len: u64 = left.overflow_len;
     match left_len == right.overflow_len && left_len <= IDSET_OVERFLOW_CAP {
         true -> eq_words(left, right, 0u64) && eq_overflow(left, right, 0u64, left_len),
@@ -687,7 +687,7 @@ public machine idset_eq(
         left: @IdSet,
         right: @IdSet,
         word_index: u64
-    ) -> bool
+    ) -> bool8
         requires word_index <= IDSET_WORDS
         terminates by IDSET_WORDS - word_index {
         transition word_index < IDSET_WORDS {
@@ -705,7 +705,7 @@ public machine idset_eq(
         right: @IdSet,
         idx: u64,
         len: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= len && len <= IDSET_OVERFLOW_CAP
         terminates by len - idx {
         transition idx < len {
@@ -886,7 +886,7 @@ public machine idset_view_contains(
     view: @IdSetView,
     words: @[u64],
     id: u64
-) -> bool {
+) -> bool8 {
     let word_index: u64 = id >> 6u64;
     let bit_mask: u64 = 1u64 << (id & 63u64);
     transition word_index < view.word_count && word_index < words.length {
@@ -901,7 +901,7 @@ public machine idset_view_insert(
     view: @mutable IdSetView,
     words: @mutable [u64],
     id: u64
-) -> bool {
+) -> bool8 {
     let word_index: u64 = id >> 6u64;
     let bit_mask: u64 = 1u64 << (id & 63u64);
     transition word_index < view.word_count && word_index < words.length {
@@ -929,7 +929,7 @@ public machine idset_view_remove(
     view: @mutable IdSetView,
     words: @mutable [u64],
     id: u64
-) -> bool {
+) -> bool8 {
     let word_index: u64 = id >> 6u64;
     let bit_mask: u64 = 1u64 << (id & 63u64);
     transition word_index < view.word_count && word_index < words.length {
@@ -959,7 +959,7 @@ public machine idset_view_grow(
     view: @mutable IdSetView,
     old_words: @[u64],
     new_words: @mutable [u64]
-) -> bool {
+) -> bool8 {
     transition view.word_count <= old_words.length && view.word_count <= new_words.length {
         false -> false,
         true -> {

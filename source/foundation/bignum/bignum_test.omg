@@ -30,7 +30,7 @@ public machine with_bignum_bufs<const Test: BignumTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -51,7 +51,7 @@ machine bytes_equal(
     a: @[u8],
     a_len: u64,
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a_len <= a.length && a_len == b.length {
         true -> loop_cmp(a, b, a_len, 0),
         _ -> false
@@ -62,7 +62,7 @@ machine bytes_equal(
         b: @[u8],
         len: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires len <= a.length && len <= b.length && i <= len
         terminates by len - i {
         transition i < len {

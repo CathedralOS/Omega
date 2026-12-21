@@ -19,49 +19,49 @@ public data Cursor [copy] {
 }
 
 public data TakeRangeResult [copy] {
-    ok: bool;
+    ok: bool8;
     start: u64;
     end: u64;
 }
 
 public data ReadU8Result [copy] {
-    ok: bool;
+    ok: bool8;
     value: u8;
 }
 
 public data ReadU16Result [copy] {
-    ok: bool;
+    ok: bool8;
     value: u16;
 }
 
 public data ReadU32Result [copy] {
-    ok: bool;
+    ok: bool8;
     value: u32;
 }
 
 public data ReadU64Result [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
 public data ReadU128Result [copy] {
-    ok: bool;
+    ok: bool8;
     lo: u64;
     hi: u64;
 }
 
 public data ReadI32Result [copy] {
-    ok: bool;
+    ok: bool8;
     value: i32;
 }
 
 public data ReadI64Result [copy] {
-    ok: bool;
+    ok: bool8;
     value: i64;
 }
 
 public data ReadI128Result [copy] {
-    ok: bool;
+    ok: bool8;
     lo: u64;
     hi: i64;
 }

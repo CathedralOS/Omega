@@ -26,7 +26,7 @@ public machine rr_init(
 
 public machine is_unicode_scalar(
     code_point: u32
-) -> bool {
+) -> bool8 {
     |values|::is_unicode_scalar(code_point)
 }
 
@@ -106,7 +106,7 @@ public machine rw_shared_identity_slice(
 public machine rw_shared_table_needs_grow(
     count: u64,
     slot_cap: u64
-) -> bool
+) -> bool8
     reaches none {
     |writer|::rw_shared_table_needs_grow(count, slot_cap)
 }
@@ -122,7 +122,7 @@ public machine rw_shared_table_clear(
 public machine rw_shared_table_rehash(
     old_slots: @[|writer|::SharedKeyEntry],
     new_slots: @mutable [|writer|::SharedKeyEntry]
-) -> bool
+) -> bool8
     reaches none {
     |writer|::rw_shared_table_rehash(old_slots, new_slots)
 }
@@ -226,7 +226,7 @@ public machine rr_read_u64_slice(
 public machine rw_write_bool_slice(
     w: @mutable |writer|::RecordWriter,
     buf: @mutable [u8],
-    items: @[bool]
+    items: @[bool8]
 ) -> |limits|::RecordStatus {
     |values|::rw_write_bool_slice(w, buf, items)
 }
@@ -234,7 +234,7 @@ public machine rw_write_bool_slice(
 public machine rr_read_bool_slice(
     r: @mutable |reader|::RecordReader,
     bytes: @[u8],
-    out: @mutable [bool]
+    out: @mutable [bool8]
 ) -> |values|::ReadSliceLenRes {
     |values|::rr_read_bool_slice(r, bytes, out)
 }

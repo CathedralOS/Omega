@@ -16,25 +16,25 @@ public data TaggedVariant [copy] {
 }
 
 public data TagLookupResult [copy] {
-    found: bool;
+    found: bool8;
     ordinal: u16;
     wire_tag: u8;
     unknown_tag: u8;
 }
 
 public data NameLookupResult [copy] {
-    found: bool;
+    found: bool8;
     name_offset: u64;
     name_length: u64;
 }
 
 public data ReadTagResult [copy] {
-    ok: bool;
+    ok: bool8;
     wire_tag: u8;
 }
 
 public data CopyNameResult [copy] {
-    ok: bool;
+    ok: bool8;
     written_length: u64;
 }
 
@@ -97,13 +97,13 @@ public machine vocabulary_validate(
         transition variant_index < variant_table.length {
             true -> {
                 let entry: TaggedVariant = variant_table[variant_index];
-                let ordinal_matches: bool = (entry.ordinal as u64) == variant_index;
+                let ordinal_matches: bool8 = (entry.ordinal as u64) == variant_index;
                 match ordinal_matches {
                     true -> {
                         let tag_slot: u64 = entry.wire_tag as u64;
                         match seen_table[tag_slot] == 0u8 {
                             true -> {
-                                let name_in_bounds: bool = entry.name_offset <= pool_length && entry.name_length <= pool_length - entry.name_offset;
+                                let name_in_bounds: bool8 = entry.name_offset <= pool_length && entry.name_length <= pool_length - entry.name_offset;
                                 match name_in_bounds {
                                     true -> {
                                         seen_table[tag_slot] = 1u8;
@@ -306,7 +306,7 @@ machine label_matches(
     name_offset: u64,
     name_length: u64,
     target_name: @[u8]
-) -> bool {
+) -> bool8 {
     match name_offset <= label_pool.length && name_length <= label_pool.length - name_offset && name_length == target_name.length {
         true -> compare_loop(label_pool, name_offset, target_name, 0u64),
         _ -> false
@@ -317,7 +317,7 @@ machine label_matches(
         base_offset: u64,
         wanted_bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= wanted_bytes.length
         requires base_offset <= pool_bytes.length && wanted_bytes.length <= pool_bytes.length - base_offset
         terminates by wanted_bytes.length - byte_index {

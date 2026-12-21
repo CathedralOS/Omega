@@ -22,14 +22,14 @@ public data RetainedPageMeta [copy] {
 }
 
 public data PageLookupResult [copy] {
-    found: bool;
-    in_appended: bool;
+    found: bool8;
+    in_appended: bool8;
     page_index: u64;
     page_start: u64;
 }
 
 public data SplitSliceResult [copy] {
-    has_overlap: bool;
+    has_overlap: bool8;
     local_lo: u64;
     local_hi: u64;
 }
@@ -378,7 +378,7 @@ machine check_pages_fit_loop(
     count: u64,
     max_rows: u64,
     page_index: u64
-) -> bool
+) -> bool8
     requires page_index <= count && count <= pages.length
     terminates by count - page_index {
     match page_index < count {
@@ -396,7 +396,7 @@ public machine retained_pages_fit(
     page_count: u64,
     appended_len: u64,
     max_rows: u64
-) -> bool {
+) -> bool8 {
     match appended_len <= max_rows {
         true ->
             match page_count <= pages.length {
@@ -455,7 +455,7 @@ machine check_dense_gen_loop(
     count: u64,
     target_gen: u32,
     page_index: u64
-) -> bool
+) -> bool8
     requires page_index <= count && count <= pages.length
     terminates by count - page_index {
     match page_index < count {
@@ -478,7 +478,7 @@ public machine has_dense_generation_meta(
     appended_live: u64,
     appended_fresh_gen: u32,
     appended_max_gen: u32
-) -> bool {
+) -> bool8 {
     match page_count <= pages.length && appended_live == appended_len {
         false -> false,
         true ->

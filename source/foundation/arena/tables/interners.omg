@@ -31,13 +31,13 @@ public data TextPrefixMeta [copy] {
 }
 
 public data PrefixSlotResult [copy] {
-    found: bool;
+    found: bool8;
     storage_id: u64;
     local_slot: u64;
 }
 
 public data IndexProbeResult [copy] {
-    found: bool;
+    found: bool8;
     slot: u64;
     position: u64;
 }
@@ -238,7 +238,7 @@ machine insert_word_loop(
     word: u64,
     bucket_position: u64,
     probe_steps: u64
-) -> bool
+) -> bool8
     requires mask < words.length && probe_steps <= words.length
     terminates by words.length - probe_steps {
     match probe_steps < words.length {
@@ -260,7 +260,7 @@ machine insert_word_loop(
 public machine text_index_insert(
     words: @mutable [u64],
     word: u64
-) -> bool {
+) -> bool8 {
     transition {
         (word & 0xFFFF_FFFFu64) == 0u64 -> false,
         words.length == 0u64 || (words.length & (words.length - 1u64)) != 0u64 -> false,
@@ -494,7 +494,7 @@ public machine shared_prefix_skip(
 }
 
 machine zero_seen_loop(
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     count: u64,
     entry_index: u64
 )
@@ -512,9 +512,9 @@ machine zero_seen_loop(
 machine check_renumber_loop(
     numbers: @[u32],
     count: u64,
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_index <= count && count <= numbers.length
     requires count <= seen.length
     terminates by count - entry_index {
@@ -541,8 +541,8 @@ machine check_renumber_loop(
 public machine validate_renumbering(
     numbers: @[u32],
     count: u64,
-    seen_scratch: @mutable [bool]
-) -> bool {
+    seen_scratch: @mutable [bool8]
+) -> bool8 {
     match numbers.length == count {
         false -> false,
         true ->
@@ -559,13 +559,13 @@ public machine validate_renumbering(
 // Mirrors the zero-allocation identity fast path in `OwnedTextInterner::write_renumbered`.
 public machine is_identity_renumbering(
     numbers: @[u32]
-) -> bool {
+) -> bool8 {
     check(numbers, 0u64)
 
     machine check(
         numbers: @[u32],
         slot: u64
-    ) -> bool
+    ) -> bool8
         requires slot <= numbers.length
         terminates by numbers.length - slot {
         transition slot < numbers.length {
@@ -584,8 +584,8 @@ public machine is_identity_renumbering(
 public machine validate_renumbering_fast(
     numbers: @[u32],
     count: u64,
-    seen_scratch: @mutable [bool]
-) -> bool {
+    seen_scratch: @mutable [bool8]
+) -> bool8 {
     match numbers.length == count {
         false -> false,
         true ->

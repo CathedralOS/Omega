@@ -14,12 +14,12 @@ public data HandleSpan [copy] {
 }
 
 public data OptHandle [copy] {
-    some: bool;
+    some: bool8;
     handle: Handle;
 }
 
 public data OptHandleSpan [copy] {
-    some: bool;
+    some: bool8;
     span: HandleSpan;
 }
 
@@ -30,7 +30,7 @@ public data SpanHandlesIter [copy] {
 }
 
 public data SpanHandlesStep [copy] {
-    some: bool;
+    some: bool8;
     handle: Handle;
     rest: SpanHandlesIter;
 }
@@ -55,7 +55,7 @@ public machine handle_from_parts(
 
 public machine handle_is_valid(
     h: Handle
-) -> bool {
+) -> bool8 {
     h.arena_index != 0u32
 }
 
@@ -68,7 +68,7 @@ public machine handle_packed(
 public machine handle_eq(
     a: Handle,
     b: Handle
-) -> bool {
+) -> bool8 {
     handle_packed(a) == handle_packed(b)
 }
 
@@ -107,14 +107,14 @@ public machine span_from_parts_or_empty(
 
 public machine span_is_empty(
     span: HandleSpan
-) -> bool {
+) -> bool8 {
     span.count == 0u32
 }
 
 public machine span_eq(
     a: HandleSpan,
     b: HandleSpan
-) -> bool {
+) -> bool8 {
     handle_eq(a.start, b.start) && a.count == b.count
 }
 
@@ -184,7 +184,7 @@ public machine span_join_adjacent(
 // Mirrors `HandleSpan::read` wire validation (`count == 0 || (start.is_valid() && start + (count - 1) <= u32::MAX)`).
 public machine span_validate_record(
     span: HandleSpan
-) -> bool {
+) -> bool8 {
     match span.count == 0u32 {
         true -> true,
         false ->

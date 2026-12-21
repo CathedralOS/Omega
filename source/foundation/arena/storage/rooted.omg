@@ -9,7 +9,7 @@ public const ASSOCIATIONS_PER_PAGE: u64 = 128u64;
 public data RecordAddress [copy] {
     batch: u32;
     row: u32;
-    exclusive: bool;
+    exclusive: bool8;
 }
 
 public data ExtendSharedPlan [copy] {
@@ -19,8 +19,8 @@ public data ExtendSharedPlan [copy] {
 }
 
 public data ShareAddressResult [copy] {
-    ok: bool;
-    detached: bool;
+    ok: bool8;
+    detached: bool8;
     address: RecordAddress;
 }
 
@@ -30,13 +30,13 @@ public data RootRowsRange [copy] {
 }
 
 public data SplitLastResult [copy] {
-    some: bool;
+    some: bool8;
     last_slot: u64;
     prefix: RootRowsRange;
 }
 
 public data IterStepResult [copy] {
-    some: bool;
+    some: bool8;
     slot: u64;
     rest: RootRowsRange;
 }
@@ -136,11 +136,11 @@ public machine share_address_slot(
 
 machine validate_span_slots_loop(
     generations: @[u32],
-    occupied: @[bool],
+    occupied: @[bool8],
     target_gen: u32,
     slot_index: u64,
     end: u64
-) -> bool
+) -> bool8
     requires slot_index <= end && end <= generations.length
     requires end <= occupied.length
     terminates by end - slot_index {
@@ -158,12 +158,12 @@ machine validate_span_slots_loop(
 // otherwise checks slot occupancy and generation across all spanned association slots.
 public machine validate_rooted_span(
     length: u64,
-    fresh: bool,
+    fresh: bool8,
     fresh_generation: u32,
     generations: @[u32],
-    occupied: @[bool],
+    occupied: @[bool8],
     span: |h|::HandleSpan
-) -> bool {
+) -> bool8 {
     match span.count == 0u32 {
         true -> true,
         false -> {
@@ -262,7 +262,7 @@ machine batches_prefix_covers_loop(
     shorter: @[u64],
     shorter_len: u64,
     batch_index: u64
-) -> bool
+) -> bool8
     requires batch_index <= shorter_len
     requires shorter_len <= longer.length
     requires shorter_len <= shorter.length
@@ -284,7 +284,7 @@ public machine batches_share_prefix_symmetric(
     left_batch_count: u64,
     right_batch_ids: @[u64],
     right_batch_count: u64
-) -> bool {
+) -> bool8 {
     match left_batch_count <= left_batch_ids.length {
         false -> false,
         true ->
@@ -305,7 +305,7 @@ machine compare_range_slots_loop(
     slot_index: u64,
     page_end: u64,
     comparisons: @mutable u64
-) -> bool
+) -> bool8
     requires slot_index <= page_end
     requires page_end <= left_values.length
     requires page_end <= right_values.length
@@ -336,7 +336,7 @@ machine starts_with_shared_pages_loop(
     slot_index: u64,
     end: u64,
     comparisons: @mutable u64
-) -> bool
+) -> bool8
     requires slot_index <= end
     requires end <= left_values.length
     requires end <= right_values.length
@@ -352,7 +352,7 @@ machine starts_with_shared_pages_loop(
                 true -> slot_index + remaining_in_page,
                 false -> end
             };
-            let shared_page: bool = match page_index < left_page_ids.length {
+            let shared_page: bool8 = match page_index < left_page_ids.length {
                 true ->
                     match page_index < right_page_ids.length {
                         true -> left_page_ids[page_index] != 0u64 && left_page_ids[page_index] == right_page_ids[page_index],
@@ -453,7 +453,7 @@ public machine rows_eq_shared(
     right_page_ids: @[u64],
     right_values: @[u64],
     comparisons: @mutable u64
-) -> bool {
+) -> bool8 {
     match left_range.len == right_range.len {
         false -> false,
         true ->
@@ -486,7 +486,7 @@ public machine rows_starts_with_shared(
     right_page_ids: @[u64],
     right_values: @[u64],
     comparisons: @mutable u64
-) -> bool {
+) -> bool8 {
     transition {
         right_range.len > left_range.len -> false,
         right_range.len == 0u64 -> true,

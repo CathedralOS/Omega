@@ -11,11 +11,11 @@ public data RowEntry [copy] {
     handle: |h|::Handle;
     value: u64;
     cell_identity: u64;
-    live: bool;
+    live: bool8;
 }
 
 public data SearchResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -25,7 +25,7 @@ public data RetainResult [copy] {
 }
 
 public data OptRowValue [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
@@ -294,7 +294,7 @@ machine starts_with_shared_loop(
     prefix_len: u64,
     row_index: u64,
     comparisons: @mutable u64
-) -> bool
+) -> bool8
     requires row_index <= prefix_len
     requires prefix_len <= left_order.length
     requires prefix_len <= right_order.length
@@ -305,7 +305,7 @@ machine starts_with_shared_loop(
             let right_handle: |h|::Handle = right_order[row_index];
             let left_cell_id: u64 = resolve_row_cell_id(left_records, left_handle);
             let right_cell_id: u64 = resolve_row_cell_id(right_records, right_handle);
-            let same_cell: bool = left_cell_id != 0u64 && left_cell_id == right_cell_id;
+            let same_cell: bool8 = left_cell_id != 0u64 && left_cell_id == right_cell_id;
             match same_cell {
                 true -> starts_with_shared_loop(left_records, left_order, right_records, right_order, prefix_len, row_index + 1u64, comparisons),
                 false -> {
@@ -343,14 +343,14 @@ public machine roster_starts_with_shared(
     right_order: @[|h|::Handle],
     right_len: u64,
     comparisons: @mutable u64
-) -> bool {
+) -> bool8 {
     match right_len == 0u64 {
         true -> true,
         false ->
             match left_len < right_len || left_len > left_order.length || right_len > right_order.length {
                 true -> false,
                 false -> {
-                    let shared_all: bool = left_roster_id != 0u64 && left_roster_id == right_roster_id && left_records_id != 0u64 && left_records_id == right_records_id;
+                    let shared_all: bool8 = left_roster_id != 0u64 && left_roster_id == right_roster_id && left_records_id != 0u64 && left_records_id == right_records_id;
                     match shared_all {
                         true -> true,
                         false -> starts_with_shared_loop(left_records, left_order, right_records, right_order, right_len, 0u64, comparisons)
@@ -373,7 +373,7 @@ public machine roster_eq_shared(
     right_order: @[|h|::Handle],
     right_len: u64,
     comparisons: @mutable u64
-) -> bool {
+) -> bool8 {
     left_len == right_len && roster_starts_with_shared(
         left_roster_id,
         left_records_id,

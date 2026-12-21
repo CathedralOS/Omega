@@ -9,19 +9,19 @@ public data SlotArena {
     len: u64;
     active_count: u64;
     fresh_generation: u32;
-    fresh: bool;
-    implicit_slot_metadata: bool;
+    fresh: bool8;
+    implicit_slot_metadata: bool8;
     revision: u64;
     rewrite_revision: u64;
     generations: [u32; 256];
-    occupied: [bool; 256];
+    occupied: [bool8; 256];
     free_indices: [u32; 256];
     free_len: u64;
 }
 
 public data SlotResolveResult [copy] {
-    valid: bool;
-    is_zero: bool;
+    valid: bool8;
+    is_zero: bool8;
     storage_index: u64;
 }
 
@@ -276,7 +276,7 @@ public machine slot_arena_resolve(
 public machine slot_arena_is_valid(
     arena: @SlotArena,
     handle: |h|::Handle
-) -> bool {
+) -> bool8 {
     let resolved: SlotResolveResult = slot_arena_resolve(arena, handle);
     resolved.valid
 }
@@ -284,7 +284,7 @@ public machine slot_arena_is_valid(
 public machine slot_arena_span_valid(
     arena: @SlotArena,
     span: |h|::HandleSpan
-) -> bool {
+) -> bool8 {
     match |h|::span_is_empty(span) {
         true -> true,
         _ ->
@@ -310,7 +310,7 @@ public machine slot_arena_span_valid(
         slot_index: u64,
         end: u64,
         generation: u32
-    ) -> bool
+    ) -> bool8
         requires slot_index <= end && end <= ARENA_MAX_SLOTS
         terminates by end - slot_index {
         transition slot_index < end {
@@ -327,7 +327,7 @@ public machine slot_arena_span_valid(
 public machine slot_arena_free(
     arena: @mutable SlotArena,
     handle: |h|::Handle
-) -> bool {
+) -> bool8 {
     let resolved: SlotResolveResult = slot_arena_resolve(arena, handle);
     match !resolved.valid || resolved.storage_index >= ARENA_MAX_SLOTS || arena.len > ARENA_MAX_SLOTS || arena.free_len >= ARENA_MAX_SLOTS {
         true -> false,
@@ -415,7 +415,7 @@ public machine slot_arena_clear(
 }
 
 public data HierarchyAcyclicStats [copy] {
-    acyclic: bool;
+    acyclic: bool8;
     chain_pushes: u64;
 }
 
@@ -578,7 +578,7 @@ public machine hierarchy_parents_acyclic(
     parents: @[u32],
     state: @mutable [u8],
     chain: @mutable [u64]
-) -> bool
+) -> bool8
     requires parents.length <= state.length && parents.length <= chain.length {
     hierarchy_parents_acyclic_with_stats(parents, state, chain).acyclic
 }
@@ -597,12 +597,12 @@ public const SLOT_STORAGE_ERR_NONUNIFORM_NO_SLOTS: u8 = 8u8;
 
 public machine slot_arena_validate_storage(
     item_count: u64,
-    has_slots: bool,
+    has_slots: bool8,
     generations: @[u32],
-    occupied: @[bool],
+    occupied: @[bool8],
     free_indices: @[u32],
     fresh_generation: u32,
-    fresh: bool
+    fresh: bool8
 ) -> u8 {
     match fresh_generation == 0u32 || item_count > ARENA_MAX_SLOTS {
         true -> SLOT_STORAGE_ERR_INVALID_GEN,
@@ -646,7 +646,7 @@ public machine slot_arena_validate_storage(
         generations: @[u32],
         fresh_generation: u32,
         idx: u64,
-        all_fresh: bool
+        all_fresh: bool8
     ) -> u8
         requires idx <= generations.length
         terminates by generations.length - idx {
@@ -667,10 +667,10 @@ public machine slot_arena_validate_storage(
     }
 
     machine has_false(
-        occupied: @[bool],
+        occupied: @[bool8],
         idx: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= end && end <= occupied.length
         terminates by end - idx {
         transition idx < end {
@@ -684,7 +684,7 @@ public machine slot_arena_validate_storage(
     }
 
     machine count_vacant(
-        occupied: @[bool],
+        occupied: @[bool8],
         idx: u64,
         acc: u64
     ) -> u64
@@ -702,7 +702,7 @@ public machine slot_arena_validate_storage(
 
     machine check_free_list(
         item_count: u64,
-        occupied: @[bool],
+        occupied: @[bool8],
         free_indices: @[u32]
     ) -> u8
         requires item_count <= ARENA_MAX_SLOTS && occupied.length == item_count {
@@ -749,7 +749,7 @@ public machine slot_arena_validate_storage(
 
     machine scan_free_bitset(
         item_count: u64,
-        occupied: @[bool],
+        occupied: @[bool8],
         free_indices: @[u32],
         seen_free: @mutable [u64; 4],
         idx: u64
@@ -791,8 +791,8 @@ public data SlotArenaView [copy] {
     len: u64;
     active_count: u64;
     fresh_generation: u32;
-    fresh: bool;
-    implicit_slot_metadata: bool;
+    fresh: bool8;
+    implicit_slot_metadata: bool8;
     revision: u64;
     rewrite_revision: u64;
     free_len: u64;
@@ -801,7 +801,7 @@ public data SlotArenaView [copy] {
 
 public machine slot_arena_view_init(
     generations: @mutable [u32],
-    occupied: @mutable [bool],
+    occupied: @mutable [bool8],
     free_indices: @mutable [u32]
 ) -> SlotArenaView {
     let cap_a: u64 = match generations.length <= occupied.length {
@@ -827,7 +827,7 @@ public machine slot_arena_view_init(
 
     machine zero_slots(
         generations: @mutable [u32],
-        occupied: @mutable [bool],
+        occupied: @mutable [bool8],
         free_indices: @mutable [u32],
         slot_index: u64,
         capacity: u64
@@ -861,7 +861,7 @@ machine slot_view_bump_revision(
 machine slot_view_materialize_metadata(
     view: @mutable SlotArenaView,
     generations: @mutable [u32],
-    occupied: @mutable [bool]
+    occupied: @mutable [bool8]
 ) {
     transition view.implicit_slot_metadata && view.len <= generations.length && view.len <= occupied.length {
         true -> {
@@ -873,7 +873,7 @@ machine slot_view_materialize_metadata(
 
     machine fill_meta(
         generations: @mutable [u32],
-        occupied: @mutable [bool],
+        occupied: @mutable [bool8],
         slot_index: u64,
         slot_count: u64,
         generation: u32
@@ -894,7 +894,7 @@ machine slot_view_materialize_metadata(
 public machine slot_arena_view_alloc(
     view: @mutable SlotArenaView,
     generations: @mutable [u32],
-    occupied: @mutable [bool],
+    occupied: @mutable [bool8],
     free_indices: @mutable [u32]
 ) -> |h|::OptHandle {
     transition view.len <= view.cap && view.free_len <= view.cap && view.cap <= generations.length && view.cap <= occupied.length && view.cap <= free_indices.length {
@@ -971,7 +971,7 @@ public machine slot_arena_view_alloc(
 public machine slot_arena_view_resolve(
     view: @SlotArenaView,
     generations: @[u32],
-    occupied: @[bool],
+    occupied: @[bool8],
     handle: |h|::Handle
 ) -> SlotResolveResult {
     match handle.arena_index == 0u32 {
@@ -1010,10 +1010,10 @@ public machine slot_arena_view_resolve(
 public machine slot_arena_view_free(
     view: @mutable SlotArenaView,
     generations: @mutable [u32],
-    occupied: @mutable [bool],
+    occupied: @mutable [bool8],
     free_indices: @mutable [u32],
     handle: |h|::Handle
-) -> bool {
+) -> bool8 {
     transition view.len <= view.cap && view.cap <= generations.length && view.cap <= occupied.length && view.cap <= free_indices.length {
         false -> false,
         true -> {
@@ -1063,12 +1063,12 @@ public machine slot_arena_view_free(
 public machine slot_arena_view_grow(
     view: @mutable SlotArenaView,
     old_generations: @[u32],
-    old_occupied: @[bool],
+    old_occupied: @[bool8],
     old_free_indices: @[u32],
     new_generations: @mutable [u32],
-    new_occupied: @mutable [bool],
+    new_occupied: @mutable [bool8],
     new_free_indices: @mutable [u32]
-) -> bool {
+) -> bool8 {
     let cap_a: u64 = match new_generations.length <= new_occupied.length {
         true -> new_generations.length,
         _ -> new_occupied.length
@@ -1093,9 +1093,9 @@ public machine slot_arena_view_grow(
 
     machine copy_meta(
         src_gen: @[u32],
-        src_occ: @[bool],
+        src_occ: @[bool8],
         dst_gen: @mutable [u32],
-        dst_occ: @mutable [bool],
+        dst_occ: @mutable [bool8],
         slot_index: u64,
         slot_count: u64
     )

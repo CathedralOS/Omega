@@ -9,7 +9,7 @@ use bignum.omg as bn;
 
 public machine f32_is_nan_bits(
     bits: u32
-) -> bool {
+) -> bool8 {
     let exp: u32 = (bits >> 23) & 255u32;
     let frac: u32 = bits & 8388607u32; // 0x007f_ffff
     exp == 255u32 && frac != 0u32
@@ -17,7 +17,7 @@ public machine f32_is_nan_bits(
 
 public machine f64_is_nan_bits(
     bits: u64
-) -> bool {
+) -> bool8 {
     let exp: u64 = (bits >> 52) & 2047u64;
     let frac: u64 = bits & 4503599627370495u64; // 0x000f_ffff_ffff_ffff
     exp == 2047u64 && frac != 0u64
@@ -25,7 +25,7 @@ public machine f64_is_nan_bits(
 
 public machine f32_is_inf_bits(
     bits: u32
-) -> bool {
+) -> bool8 {
     let exp: u32 = (bits >> 23) & 255u32;
     let frac: u32 = bits & 8388607u32;
     exp == 255u32 && frac == 0u32
@@ -33,7 +33,7 @@ public machine f32_is_inf_bits(
 
 public machine f64_is_inf_bits(
     bits: u64
-) -> bool {
+) -> bool8 {
     let exp: u64 = (bits >> 52) & 2047u64;
     let frac: u64 = bits & 4503599627370495u64;
     exp == 2047u64 && frac == 0u64
@@ -41,27 +41,27 @@ public machine f64_is_inf_bits(
 
 public machine f32_is_finite_bits(
     bits: u32
-) -> bool {
+) -> bool8 {
     let exp: u32 = (bits >> 23) & 255u32;
     exp < 255u32
 }
 
 public machine f64_is_finite_bits(
     bits: u64
-) -> bool {
+) -> bool8 {
     let exp: u64 = (bits >> 52) & 2047u64;
     exp < 2047u64
 }
 
 public machine f32_is_neg_zero_bits(
     bits: u32
-) -> bool {
+) -> bool8 {
     bits == 2147483648u32 // 0x8000_0000
 }
 
 public machine f64_is_neg_zero_bits(
     bits: u64
-) -> bool {
+) -> bool8 {
     bits == 9223372036854775808u64 // 0x8000_0000_0000_0000
 }
 

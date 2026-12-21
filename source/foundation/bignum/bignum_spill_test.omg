@@ -30,7 +30,7 @@ public machine with_spill_bufs<const Test: BignumSpillTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -282,7 +282,7 @@ public machine test_growable_spill_slice_migration(
     require_true(recommended >= 64u64 && recommended >= pool.required_limbs);
 
     // Migrate active spilled limbs to the larger `storage` slice; prior `p1024` handle stays valid!
-    let migrated: bool = |bs|::spill_pool_migrate(@bufs.small_storage[..], @mutable bufs.storage[..], @mutable pool);
+    let migrated: bool8 = |bs|::spill_pool_migrate(@bufs.small_storage[..], @mutable bufs.storage[..], @mutable pool);
     require_true(migrated && !|bs|::spill_pool_needs_grow(pool, 4096u64));
     require_true(|bs|::bi_spill_bit_length(p1024, @bufs.storage[..]) == 1025u64);
 

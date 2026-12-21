@@ -35,7 +35,7 @@ public const X86_FEATURE_TAGS: [u8; X86_FEATURE_COUNT] = [
 public machine is_valid(
     architecture: u8,
     tag: u8
-) -> bool
+) -> bool8
     reaches none {
     transition {
         tag == 0 -> false,

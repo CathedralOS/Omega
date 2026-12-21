@@ -10,26 +10,26 @@ const HSET_BUCKET_MASK: u64 = 511u64;
 
 public data HandleSet {
     len: u64;
-    spilled: bool;
+    spilled: bool8;
     items: [|h|::Handle; 256];
     // Open-addressed table storing `item_index + 1`, or `0` for empty.
     buckets: [u32; 512];
 }
 
 public data HandleInsertResult [copy] {
-    ok: bool;
-    inserted: bool;
+    ok: bool8;
+    inserted: bool8;
 }
 
 public data HandleCountResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 public machine hset_clear(
     set: @mutable HandleSet
 ) {
-    let had_items: bool = set.len > 0u64;
+    let had_items: bool8 = set.len > 0u64;
     set.len = 0u64;
     match set.spilled && had_items {
         true -> zero_buckets(set, 0u64),
@@ -78,7 +78,7 @@ public machine hset_reset(
 public machine hset_contains(
     set: @HandleSet,
     handle: |h|::Handle
-) -> bool {
+) -> bool8 {
     match set.len == 0u64 || set.len > HSET_MAX_ITEMS {
         true -> false,
         _ ->
@@ -96,7 +96,7 @@ public machine hset_contains(
         handle: |h|::Handle,
         item_index: u64,
         item_count: u64
-    ) -> bool
+    ) -> bool8
         requires item_index <= item_count && item_count <= HSET_MAX_ITEMS
         terminates by item_count - item_index {
         transition item_index < item_count {
@@ -115,7 +115,7 @@ public machine hset_contains(
         bucket_slot: u64,
         probe_steps: u64,
         item_count: u64
-    ) -> bool
+    ) -> bool8
         requires bucket_slot < HSET_BUCKET_COUNT && probe_steps <= HSET_BUCKET_COUNT && item_count <= HSET_MAX_ITEMS
         terminates by HSET_BUCKET_COUNT - probe_steps {
         transition probe_steps < HSET_BUCKET_COUNT {
@@ -141,7 +141,7 @@ machine insert_bucket(
     set: @mutable HandleSet,
     handle: |h|::Handle,
     item_entry: u32
-) -> bool {
+) -> bool8 {
     let start_slot: u64 = |h|::handle_hash(handle) & HSET_BUCKET_MASK;
     probe_empty(set, start_slot, 0u64, item_entry)
 
@@ -150,7 +150,7 @@ machine insert_bucket(
         bucket_slot: u64,
         probe_steps: u64,
         item_entry: u32
-    ) -> bool
+    ) -> bool8
         requires bucket_slot < HSET_BUCKET_COUNT && probe_steps <= HSET_BUCKET_COUNT
         terminates by HSET_BUCKET_COUNT - probe_steps {
         transition probe_steps < HSET_BUCKET_COUNT {
@@ -169,13 +169,13 @@ machine insert_bucket(
 
 machine spill_set(
     set: @mutable HandleSet
-) -> bool {
+) -> bool8 {
     match set.len <= HSET_MAX_ITEMS {
         false -> false,
         true -> {
             let item_count: u64 = set.len;
             zero_buckets(set, 0u64);
-            let ok: bool = rehash_all(set, 0u64, item_count);
+            let ok: bool8 = rehash_all(set, 0u64, item_count);
             match ok {
                 true -> {
                     set.spilled = true;
@@ -205,7 +205,7 @@ machine spill_set(
         set: @mutable HandleSet,
         item_index: u64,
         item_count: u64
-    ) -> bool
+    ) -> bool8
         requires item_index <= item_count && item_count <= HSET_MAX_ITEMS
         terminates by item_count - item_index {
         transition item_index < item_count {
@@ -234,7 +234,7 @@ public machine hset_insert(
                     match set.len >= HSET_MAX_ITEMS {
                         true -> HandleInsertResult { ok: false, inserted: false },
                         _ -> {
-                            let spill_ok: bool = match !set.spilled && set.len >= HSET_INLINE_LIMIT {
+                            let spill_ok: bool8 = match !set.spilled && set.len >= HSET_INLINE_LIMIT {
                                 true -> spill_set(set),
                                 _ -> true
                             };
@@ -269,7 +269,7 @@ public machine hset_insert(
 public machine hset_eq(
     a: @HandleSet,
     b: @HandleSet
-) -> bool {
+) -> bool8 {
     match a.len == b.len && a.len <= HSET_MAX_ITEMS {
         true ->
             match check_same_order(a, b, 0u64, a.len) {
@@ -288,7 +288,7 @@ public machine hset_eq(
         right: @HandleSet,
         item_index: u64,
         item_count: u64
-    ) -> bool
+    ) -> bool8
         requires item_index <= item_count && item_count <= HSET_MAX_ITEMS
         terminates by item_count - item_index {
         transition item_index < item_count {
@@ -306,7 +306,7 @@ public machine hset_eq(
         right: @HandleSet,
         item_index: u64,
         item_count: u64
-    ) -> bool
+    ) -> bool8
         requires item_index <= item_count && item_count <= HSET_MAX_ITEMS
         terminates by item_count - item_index {
         transition item_index < item_count {
@@ -403,7 +403,7 @@ public machine hset_retain_max_index(
             let original_count: u64 = set.len;
             let kept: u64 = compact(set, max_arena_index, 0u64, original_count, 0u64);
             set.len = kept;
-            let rebuild_ok: bool = match set.spilled && kept != original_count {
+            let rebuild_ok: bool8 = match set.spilled && kept != original_count {
                 true -> spill_set(set),
                 _ -> true
             };
@@ -444,7 +444,7 @@ public machine hset_retain_max_index(
 // Mirrors the zero-sort fast path in `HandleSet::Record::write`.
 public machine hset_is_sorted_canonical(
     set: @HandleSet
-) -> bool {
+) -> bool8 {
     match set.len <= HSET_MAX_ITEMS {
         false -> false,
         true ->
@@ -464,7 +464,7 @@ public machine hset_is_sorted_canonical(
         set: @HandleSet,
         item_index: u64,
         item_count: u64
-    ) -> bool
+    ) -> bool8
         requires item_index >= 1u64 && item_index <= item_count && item_count <= HSET_MAX_ITEMS
         terminates by item_count - item_index {
         transition item_index < item_count {
@@ -488,14 +488,14 @@ public machine hset_extend_slice(
         true -> HandleCountResult { ok: false, count: 0u64 },
         _ -> {
             let remaining: u64 = HSET_MAX_ITEMS - set.len;
-            let fits: bool = match incoming.length <= remaining {
+            let fits: bool8 = match incoming.length <= remaining {
                 true -> true,
                 _ -> new_handles_fit(set, incoming, 0u64, 0u64, remaining)
             };
             match fits {
                 false -> HandleCountResult { ok: false, count: 0u64 },
                 true -> {
-                    let spill_ok: bool = match !set.spilled && incoming.length > 0u64 && set.len <= HSET_INLINE_LIMIT && incoming.length > HSET_INLINE_LIMIT - set.len {
+                    let spill_ok: bool8 = match !set.spilled && incoming.length > 0u64 && set.len <= HSET_INLINE_LIMIT && incoming.length > HSET_INLINE_LIMIT - set.len {
                         true -> spill_set(set),
                         _ -> true
                     };
@@ -513,7 +513,7 @@ public machine hset_extend_slice(
         target: |h|::Handle,
         scan_index: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires scan_index <= limit && limit <= handles.length
         terminates by limit - scan_index {
         transition scan_index < limit {
@@ -532,7 +532,7 @@ public machine hset_extend_slice(
         handle_index: u64,
         new_count: u64,
         remaining: u64
-    ) -> bool
+    ) -> bool8
         requires handle_index <= handles.length && new_count <= remaining
         terminates by handles.length - handle_index {
         transition handle_index < handles.length {
@@ -602,7 +602,7 @@ public machine unique_handles_in_order(
         set: @mutable HandleSet,
         handles: @[|h|::Handle],
         handle_index: u64
-    ) -> bool
+    ) -> bool8
         requires handle_index <= handles.length
         terminates by handles.length - handle_index {
         transition handle_index < handles.length {
@@ -637,7 +637,7 @@ public machine unique_handles_in_order(
 // spill and 2x grow/rehash into caller-supplied backing slices (zero 256-item cap).
 public data HandleSetView [copy] {
     len: u64;
-    spilled: bool;
+    spilled: bool8;
     item_cap: u64;
     bucket_cap: u64;
 }
@@ -646,7 +646,7 @@ public machine hset_view_init(
     items: @[|h|::Handle],
     buckets: @mutable [u32]
 ) -> HandleSetView {
-    let is_pow2: bool = buckets.length >= 2u64 && ((buckets.length & (buckets.length - 1u64)) == 0u64);
+    let is_pow2: bool8 = buckets.length >= 2u64 && ((buckets.length & (buckets.length - 1u64)) == 0u64);
     transition items.length > 0u64 && is_pow2 {
         true -> {
             zero_buckets(buckets, 0u64);
@@ -680,7 +680,7 @@ public machine hset_view_clear(
     view: @mutable HandleSetView,
     buckets: @mutable [u32]
 ) {
-    let had_items: bool = view.len > 0u64;
+    let had_items: bool8 = view.len > 0u64;
     let bucket_count: u64 = match view.bucket_cap <= buckets.length {
         true -> view.bucket_cap,
         _ -> buckets.length
@@ -713,8 +713,8 @@ public machine hset_view_contains(
     items: @[|h|::Handle],
     buckets: @[u32],
     handle: |h|::Handle
-) -> bool {
-    let is_pow2: bool = view.bucket_cap >= 2u64 && ((view.bucket_cap & (view.bucket_cap - 1u64)) == 0u64);
+) -> bool8 {
+    let is_pow2: bool8 = view.bucket_cap >= 2u64 && ((view.bucket_cap & (view.bucket_cap - 1u64)) == 0u64);
     transition view.len > 0u64 && view.len <= view.item_cap && view.len <= items.length {
         false -> false,
         true ->
@@ -738,7 +738,7 @@ public machine hset_view_contains(
         handle: |h|::Handle,
         item_index: u64,
         item_count: u64
-    ) -> bool
+    ) -> bool8
         requires item_index <= item_count && item_count <= items.length
         terminates by item_count - item_index {
         transition item_index < item_count {
@@ -760,7 +760,7 @@ public machine hset_view_contains(
         item_count: u64,
         bucket_cap: u64,
         mask: u64
-    ) -> bool
+    ) -> bool8
         requires bucket_slot < bucket_cap && bucket_cap <= buckets.length
         requires probe_steps <= bucket_cap && item_count <= items.length
         requires mask == bucket_cap - 1u64
@@ -799,7 +799,7 @@ machine hset_view_insert_bucket_entry(
     bucket_cap: u64,
     handle: |h|::Handle,
     item_index: u64
-) -> bool
+) -> bool8
     requires bucket_cap >= 2u64 && bucket_cap <= buckets.length
     requires item_index < 4294967295u64 {
     let mask: u64 = bucket_cap - 1u64;
@@ -816,7 +816,7 @@ machine hset_view_insert_bucket_entry(
         encoded_entry: u32,
         bucket_cap: u64,
         mask: u64
-    ) -> bool
+    ) -> bool8
         requires bucket_slot < bucket_cap && bucket_cap <= buckets.length
         requires probe_steps <= bucket_cap
         requires mask == bucket_cap - 1u64
@@ -846,7 +846,7 @@ machine hset_view_rehash_all(
     buckets: @mutable [u32],
     item_count: u64,
     bucket_cap: u64
-) -> bool
+) -> bool8
     requires item_count <= items.length
     requires bucket_cap >= 2u64 && bucket_cap <= buckets.length {
     zero_buckets(buckets, 0u64, bucket_cap);
@@ -874,7 +874,7 @@ machine hset_view_rehash_all(
         item_index: u64,
         item_count: u64,
         bucket_cap: u64
-    ) -> bool
+    ) -> bool8
         requires item_index <= item_count && item_count <= items.length
         requires bucket_cap >= 2u64 && bucket_cap <= buckets.length
         terminates by item_count - item_index {
@@ -902,7 +902,7 @@ public machine hset_view_insert(
     buckets: @mutable [u32],
     handle: |h|::Handle
 ) -> HandleInsertResult {
-    let is_pow2: bool = view.bucket_cap >= 2u64 && ((view.bucket_cap & (view.bucket_cap - 1u64)) == 0u64);
+    let is_pow2: bool8 = view.bucket_cap >= 2u64 && ((view.bucket_cap & (view.bucket_cap - 1u64)) == 0u64);
     transition view.item_cap > 0u64 && view.item_cap <= items.length && view.len <= view.item_cap && is_pow2 && view.bucket_cap <= buckets.length {
         false -> HandleInsertResult { ok: false, inserted: false },
         true ->
@@ -925,7 +925,7 @@ public machine hset_view_insert(
                                             match view.len + 1u64 <= view.bucket_cap / 2u64 {
                                                 false -> HandleInsertResult { ok: false, inserted: false },
                                                 true -> {
-                                                    let spilled_ok: bool = hset_view_rehash_all(items, buckets, view.len, view.bucket_cap);
+                                                    let spilled_ok: bool8 = hset_view_rehash_all(items, buckets, view.len, view.bucket_cap);
                                                     match spilled_ok {
                                                         false -> HandleInsertResult { ok: false, inserted: false },
                                                         true -> {
@@ -975,15 +975,15 @@ public machine hset_view_grow(
     old_items: @[|h|::Handle],
     new_items: @mutable [|h|::Handle],
     new_buckets: @mutable [u32]
-) -> bool {
-    let new_pow2: bool = new_buckets.length >= 2u64 && ((new_buckets.length & (new_buckets.length - 1u64)) == 0u64);
-    let rehash_fits: bool = !view.spilled || (view.len < new_buckets.length && view.len <= 4294967295u64);
+) -> bool8 {
+    let new_pow2: bool8 = new_buckets.length >= 2u64 && ((new_buckets.length & (new_buckets.length - 1u64)) == 0u64);
+    let rehash_fits: bool8 = !view.spilled || (view.len < new_buckets.length && view.len <= 4294967295u64);
     transition view.len <= old_items.length && view.len <= new_items.length && new_items.length >= view.item_cap && new_pow2 && new_buckets.length >= view.bucket_cap
             && rehash_fits {
         false -> false,
         true -> {
             copy_items(old_items, new_items, 0u64, view.len);
-            let rehash_ok: bool = match view.spilled {
+            let rehash_ok: bool8 = match view.spilled {
                 true -> hset_view_rehash_all(new_items, new_buckets, view.len, new_buckets.length),
                 _ -> {
                     zero_buckets(new_buckets, 0u64);

@@ -112,7 +112,7 @@ public machine bi_shr_bits(
             true -> |bn|::bi_from_u64(shifted),
             _ -> {
                 let mask: u64 = (1u64 << (bit_shift as u8)) - 1u64;
-                let discarded: bool = (limb & mask) != 0u64;
+                let discarded: bool8 = (limb & mask) != 0u64;
                 let magnitude: u64 = match discarded && shifted < 18446744073709551615u64 {
                     true -> shifted + 1u64,
                     _ -> shifted
@@ -144,7 +144,7 @@ public machine bi_shr_bits(
             },
             _ -> {}
         };
-        let discarded: bool = value.neg != 0 && (has_low_words(value, word_shift, 0) || has_low_bits(value, word_shift, bit_shift));
+        let discarded: bool8 = value.neg != 0 && (has_low_words(value, word_shift, 0) || has_low_bits(value, word_shift, bit_shift));
         match discarded {
             true -> |bn|::bi_sub(signed, |bn|::bi_one()),
             _ -> signed
@@ -163,7 +163,7 @@ public machine bi_shr_bits(
         value: |bn|::BigInt,
         word_shift: u64,
         limb_index: u64
-    ) -> bool
+    ) -> bool8
         requires word_shift < 16 && limb_index <= word_shift
         terminates by word_shift - limb_index {
         transition limb_index < word_shift {
@@ -180,7 +180,7 @@ public machine bi_shr_bits(
         value: |bn|::BigInt,
         word_shift: u64,
         bit_shift: u64
-    ) -> bool
+    ) -> bool8
         requires word_shift < 16 && bit_shift < 64 {
         match bit_shift != 0 {
             true -> {
@@ -257,9 +257,9 @@ public machine bi_bitwise(
             true -> max_limbs + 1,
             _ -> 16
         };
-        let left_neg: bool = left.neg != 0;
-        let right_neg: bool = right.neg != 0;
-        let result_neg: bool = match operation {
+        let left_neg: bool8 = left.neg != 0;
+        let right_neg: bool8 = right.neg != 0;
+        let result_neg: bool8 = match operation {
             0u8 -> left_neg && right_neg,
             1u8 -> left_neg || right_neg,
             _ -> left_neg != right_neg
@@ -268,7 +268,7 @@ public machine bi_bitwise(
         combine(left, right, operation, @mutable result_int, 0, word_count, left_neg, right_neg);
         match result_neg {
             true -> {
-                let final_carry: bool = twos_negate(@mutable result_int, 0, word_count, true);
+                let final_carry: bool8 = twos_negate(@mutable result_int, 0, word_count, true);
                 match final_carry && word_count == 16 {
                     true -> |bn|::bi_overflow(),
                     _ -> finish_neg(result_int, word_count, final_carry)
@@ -285,7 +285,7 @@ public machine bi_bitwise(
     machine finish_neg(
         initial_int: |bn|::BigInt,
         word_count: u64,
-        final_carry: bool
+        final_carry: bool8
     ) -> |bn|::BigInt
         requires word_count <= 16 {
         mutable result_int: |bn|::BigInt = initial_int;
@@ -312,8 +312,8 @@ public machine bi_bitwise(
     machine tc_word(
         operand: |bn|::BigInt,
         limb_index: u64,
-        carry: bool,
-        next_carry: @mutable bool
+        carry: bool8,
+        next_carry: @mutable bool8
     ) -> u64
         requires limb_index < 16 {
         let limb_word: u64 = match limb_index < (operand.len as u64) {
@@ -345,8 +345,8 @@ public machine bi_bitwise(
         result_int: @mutable |bn|::BigInt,
         limb_index: u64,
         word_count: u64,
-        left_carry: bool,
-        right_carry: bool
+        left_carry: bool8,
+        right_carry: bool8
     )
         requires word_count >= 1 && word_count <= 16 && limb_index <= word_count
         terminates by 2 * (word_count - limb_index) + 1 {
@@ -363,13 +363,13 @@ public machine bi_bitwise(
         result_int: @mutable |bn|::BigInt,
         limb_index: u64,
         word_count: u64,
-        left_carry: bool,
-        right_carry: bool
+        left_carry: bool8,
+        right_carry: bool8
     )
         requires word_count >= 1 && word_count <= 16 && limb_index < word_count
         terminates by 2 * (word_count - limb_index) {
-        mutable next_left_carry: bool = false;
-        mutable next_right_carry: bool = false;
+        mutable next_left_carry: bool8 = false;
+        mutable next_right_carry: bool8 = false;
         let left_word: u64 = tc_word(left, limb_index, left_carry, @mutable next_left_carry);
         let right_word: u64 = tc_word(right, limb_index, right_carry, @mutable next_right_carry);
         let combined_word: u64 = match operation {
@@ -385,8 +385,8 @@ public machine bi_bitwise(
         result_int: @mutable |bn|::BigInt,
         limb_index: u64,
         word_count: u64,
-        carry: bool
-    ) -> bool
+        carry: bool8
+    ) -> bool8
         requires word_count <= 16 && limb_index <= word_count
         terminates by word_count - limb_index {
         transition limb_index < word_count {
@@ -397,7 +397,7 @@ public machine bi_bitwise(
                     _ -> 0
                 };
                 let twos_word: u64 = u64_wrap_add(inverted_word, carry_value);
-                let next_carry: bool = carry && inverted_word == 18446744073709551615u64;
+                let next_carry: bool8 = carry && inverted_word == 18446744073709551615u64;
                 result_int.limbs[limb_index] = twos_word;
                 twos_negate(result_int, limb_index + 1, word_count, next_carry)
             },

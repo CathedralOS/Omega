@@ -22,7 +22,7 @@ public data SharedKeyEntry [copy] {
 public data SharedIdentityResult [copy] {
     status: |lim|::RecordStatus;
     identity: u64;
-    first: bool;
+    first: bool8;
 }
 
 public data RenumberResult [copy] {
@@ -36,10 +36,10 @@ public data RecordWriterHeader [copy] {
     remaining_elements: u64;
     remaining_depth: u64;
     shared_count: u64;
-    has_external: bool;
+    has_external: bool8;
     external_type_tag: u64;
     external_ptr_id: u64;
-    has_renumber: bool;
+    has_renumber: bool8;
     renumber_type_tag: u64;
     renumber_owner: u64;
     renumber_len: u64;
@@ -52,10 +52,10 @@ public data RecordWriter {
     remaining_depth: u64;
     shared_count: u64;
     shared_keys: [SharedKeyEntry; 64];
-    has_external: bool;
+    has_external: bool8;
     external_type_tag: u64;
     external_ptr_id: u64;
-    has_renumber: bool;
+    has_renumber: bool8;
     renumber_type_tag: u64;
     renumber_owner: u64;
     renumber_len: u64;
@@ -280,7 +280,7 @@ public machine rw_reset_scratch(
 
 public machine rw_is_renumbering(
     w: @RecordWriter
-) -> bool {
+) -> bool8 {
     w.has_renumber
 }
 
@@ -450,7 +450,7 @@ machine write_sequence_length(
     writer: @mutable RecordWriter,
     output: @mutable [u8],
     length: u64,
-    fixed: bool
+    fixed: bool8
 ) -> |lim|::RecordStatus {
     transition length <= writer.remaining_elements {
         true -> {
@@ -530,7 +530,7 @@ public machine rw_write_i64(
 public machine rw_write_bool(
     w: @mutable RecordWriter,
     out: @mutable [u8],
-    value: bool
+    value: bool8
 ) -> |lim|::RecordStatus {
     let encoded_byte: u8 = match value {
         true -> 1u8,
@@ -775,7 +775,7 @@ machine hash_shared_key(
 
 machine is_pow2_slots(
     slot_cap: u64
-) -> bool
+) -> bool8
     reaches none {
     slot_cap >= 2u64 && (slot_cap & (slot_cap - 1u64)) == 0u64
 }
@@ -785,7 +785,7 @@ machine is_pow2_slots(
 public machine rw_shared_table_needs_grow(
     count: u64,
     slot_cap: u64
-) -> bool
+) -> bool8
     reaches none {
     transition !is_pow2_slots(slot_cap) || count >= slot_cap {
         true -> true,
@@ -854,7 +854,7 @@ machine insert_rehashed_entry(
     entry: SharedKeyEntry,
     slot_idx: u64,
     probes: u64
-) -> bool
+) -> bool8
     requires dst.length >= 2u64 && mask == dst.length - 1u64 && slot_idx < dst.length && probes <= dst.length
     reaches none
     terminates by dst.length - probes {
@@ -885,13 +885,13 @@ machine insert_rehashed_entry(
 public machine rw_shared_table_rehash(
     old_slots: @[SharedKeyEntry],
     new_slots: @mutable [SharedKeyEntry]
-) -> bool
+) -> bool8
     reaches none {
     transition new_slots.length < 2u64 || !is_pow2_slots(new_slots.length) {
         true -> false,
         false -> {
             let live_count: u64 = count_live(old_slots, 0u64, 0u64);
-            let fits_load_cap: bool = live_count < new_slots.length && live_count <= 1844674407370955161u64 && new_slots.length <= 1844674407370955161u64
+            let fits_load_cap: bool8 = live_count < new_slots.length && live_count <= 1844674407370955161u64 && new_slots.length <= 1844674407370955161u64
                 && live_count * 10u64 <= new_slots.length * 7u64;
             match fits_load_cap {
                 false -> false,
@@ -945,7 +945,7 @@ public machine rw_shared_table_rehash(
         new_slots: @mutable [SharedKeyEntry],
         mask: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires new_slots.length >= 2u64 && mask == new_slots.length - 1u64 && idx <= old_slots.length
         reaches none
         terminates by old_slots.length - idx {

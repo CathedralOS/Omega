@@ -18,15 +18,15 @@ public data PageEntry [copy] {
 }
 
 public data SplitPagesResult [copy] {
-    ok: bool;
+    ok: bool8;
     kept_count: u64;
     taken_count: u64;
     taken_active: u64;
 }
 
 public data PagedLocateResult [copy] {
-    found: bool;
-    in_first: bool;
+    found: bool8;
+    in_first: bool8;
     additional_index: u64;
     offset_in_page: u64;
 }
@@ -38,7 +38,7 @@ public machine frontier_default(
 
 public machine frontier_is_valid(
     frontier: PagedArenaFrontier
-) -> bool {
+) -> bool8 {
     frontier.generation > 0u32 && frontier.next_arena_index > 0u32
 }
 
@@ -46,7 +46,7 @@ public machine frontier_is_valid(
 public machine frontier_contains(
     frontier: PagedArenaFrontier,
     handle: |h|::Handle
-) -> bool {
+) -> bool8 {
     match handle.generation > frontier.generation {
         true -> true,
         false -> handle.generation == frontier.generation && handle.arena_index >= frontier.next_arena_index
@@ -168,7 +168,7 @@ machine fill_positions_loop(
     page_positions: @mutable [u32],
     span: u64,
     page_index: u64
-) -> bool
+) -> bool8
     requires page_index <= additional_count && additional_count <= additional_pages.length
     requires span <= page_positions.length
     terminates by additional_count - page_index {
@@ -202,7 +202,7 @@ machine validate_strictly_ascending_pages(
     additional_count: u64,
     page_index: u64,
     previous_generation: u32
-) -> bool
+) -> bool8
     requires page_index <= additional_count && additional_count <= additional_pages.length
     terminates by additional_count - page_index {
     transition page_index < additional_count {
@@ -225,7 +225,7 @@ public machine index_page_positions(
     page_positions: @mutable [u32],
     positions_len_out: @mutable u64,
     page_base_out: @mutable u32
-) -> bool {
+) -> bool8 {
     match additional_count == 0u64 {
         true -> {
             $positions_len_out = 0u64;
@@ -365,7 +365,7 @@ public machine remember_page_position(
     page_base: u32,
     generation: u32,
     page_index: u64
-) -> bool {
+) -> bool8 {
     match page_base > 0u32 && generation >= page_base && page_index < 0xFFFF_FFFEu64 && $positions_len <= page_positions.length {
         false -> false,
         true -> {
@@ -403,7 +403,7 @@ public machine insert_page_sorted(
     page_base: @mutable u32,
     first_generation: u32,
     entry: PageEntry
-) -> bool {
+) -> bool8 {
     let count: u64 = $additional_count;
     match first_generation > 0u32 && entry.generation > first_generation && entry.live_count <= entry.storage_len && $positions_len <= page_positions.length {
         false -> false,
@@ -411,7 +411,7 @@ public machine insert_page_sorted(
             match count < additional_pages.length {
                 false -> false,
                 true -> {
-                    let existing_valid: bool = match count == 0u64 {
+                    let existing_valid: bool8 = match count == 0u64 {
                         true -> true,
                         false ->
                             additional_pages[0u64].generation > first_generation && validate_strictly_ascending_pages(
@@ -424,7 +424,7 @@ public machine insert_page_sorted(
                     match existing_valid {
                         false -> false,
                         true -> {
-                            let is_append: bool = match count == 0u64 {
+                            let is_append: bool8 = match count == 0u64 {
                                 true -> true,
                                 false -> entry.generation > additional_pages[count - 1u64].generation
                             };
@@ -461,7 +461,7 @@ public machine insert_page_sorted(
                                     match insert_position <= count {
                                         false -> false,
                                         true -> {
-                                            let duplicate: bool = match insert_position < count {
+                                            let duplicate: bool8 = match insert_position < count {
                                                 true -> additional_pages[insert_position].generation == entry.generation,
                                                 false -> false
                                             };
@@ -473,7 +473,7 @@ public machine insert_page_sorted(
                                                         false -> additional_pages[0u64].generation
                                                     };
                                                     let last_gen: u32 = additional_pages[count - 1u64].generation;
-                                                    let fits: bool = last_gen >= first_gen && ((last_gen - first_gen) as u64) + 1u64 <= page_positions.length
+                                                    let fits: bool8 = last_gen >= first_gen && ((last_gen - first_gen) as u64) + 1u64 <= page_positions.length
                                                         && count < 0xFFFF_FFFEu64;
                                                     match fits {
                                                         false -> false,
@@ -558,7 +558,7 @@ public machine take_pages_from(
                         taken_active: 0u64
                     },
                 true -> {
-                    let order_valid: bool = match count == 0u64 {
+                    let order_valid: bool8 = match count == 0u64 {
                         true -> true,
                         false ->
                             additional_pages[0u64].generation > first_generation && validate_strictly_ascending_pages(
@@ -608,17 +608,17 @@ public machine take_pages_from(
                                                 false -> {
                                                     let taken_first_gen: u32 = additional_pages[split_index].generation;
                                                     let taken_last_gen: u32 = additional_pages[count - 1u64].generation;
-                                                    let taken_fits: bool = taken_last_gen >= taken_first_gen && ((taken_last_gen - taken_first_gen) as u64) + 1u64 <= taken_positions.length
+                                                    let taken_fits: bool8 = taken_last_gen >= taken_first_gen && ((taken_last_gen - taken_first_gen) as u64) + 1u64 <= taken_positions.length
                                                         && taken_count <= 0xFFFF_FFFEu64;
-                                                    let kept_fits: bool = match split_index == 0u64 {
+                                                    let kept_fits: bool8 = match split_index == 0u64 {
                                                         true -> true,
                                                         false -> {
                                                             let kept_first_gen: u32 = additional_pages[0u64].generation;
                                                             let kept_last_gen: u32 = additional_pages[split_index - 1u64].generation;
                                                             let base: u32 = $page_base;
-                                                            let fast_ok: bool = base > 0u32 && base == kept_first_gen && kept_last_gen >= base
+                                                            let fast_ok: bool8 = base > 0u32 && base == kept_first_gen && kept_last_gen >= base
                                                                 && $positions_len <= page_positions.length && ((kept_last_gen - base) as u64) + 1u64 <= $positions_len;
-                                                            let rebuild_ok: bool = kept_last_gen >= kept_first_gen && ((kept_last_gen - kept_first_gen) as u64) + 1u64 <= page_positions.length
+                                                            let rebuild_ok: bool8 = kept_last_gen >= kept_first_gen && ((kept_last_gen - kept_first_gen) as u64) + 1u64 <= page_positions.length
                                                                 && split_index <= 0xFFFF_FFFEu64;
                                                             fast_ok || rebuild_ok
                                                         }
@@ -640,7 +640,7 @@ public machine take_pages_from(
                                                                 0u64
                                                             );
                                                             $additional_count = split_index;
-                                                            let kept_ok: bool = match split_index == 0u64 {
+                                                            let kept_ok: bool8 = match split_index == 0u64 {
                                                                 true -> {
                                                                     $positions_len = 0u64;
                                                                     $page_base = 0u32;
@@ -679,7 +679,7 @@ public machine take_pages_from(
                                                                     }
                                                                 }
                                                             };
-                                                            let taken_ok: bool = index_page_positions(
+                                                            let taken_ok: bool8 = index_page_positions(
                                                                 taken_pages,
                                                                 taken_count,
                                                                 taken_positions,
@@ -713,7 +713,7 @@ machine validate_pages_loop(
     previous_generation: u32,
     live_accumulator: u64,
     expected_live: u64
-) -> bool
+) -> bool8
     requires page_index <= count && count <= pages.length
     requires live_accumulator <= expected_live
     terminates by count - page_index {
@@ -743,7 +743,7 @@ public machine validate_decoded_pages(
     additional_pages: @[PageEntry],
     additional_count: u64,
     expected_active_count: u64
-) -> bool {
+) -> bool8 {
     match first_generation == 0u32 {
         true -> false,
         false ->

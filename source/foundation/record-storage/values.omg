@@ -9,13 +9,13 @@ use reader.omg as rd;
 
 public data ReadOptionU64Res [copy] {
     status: |lim|::RecordStatus;
-    some: bool;
+    some: bool8;
     value: u64;
 }
 
 public data ReadResultU64U32Res [copy] {
     status: |lim|::RecordStatus;
-    is_ok: bool;
+    is_ok: bool8;
     ok_value: u64;
     err_value: u32;
 }
@@ -44,7 +44,7 @@ public data ReadSliceLenRes [copy] {
 // Mirrors `char::from_u32` Unicode scalar validation (`<= 0x10FFFF` and not surrogate `0xD800..=0xDFFF`).
 public machine is_unicode_scalar(
     code_point: u32
-) -> bool {
+) -> bool8 {
     match code_point > 0x10_FFFFu32 {
         true -> false,
         false -> code_point < 0xD800u32 || code_point > 0xDFFFu32
@@ -84,7 +84,7 @@ public machine rr_read_char(
 public machine rw_write_option_u64(
     w: @mutable |wr|::RecordWriter,
     buf: @mutable [u8],
-    some: bool,
+    some: bool8,
     value: u64
 ) -> |lim|::RecordStatus {
     let enter: |lim|::RecordStatus = |wr|::rw_enter_record(w);
@@ -162,7 +162,7 @@ public machine rr_read_option_u64(
 public machine rw_write_result_u64_u32(
     w: @mutable |wr|::RecordWriter,
     buf: @mutable [u8],
-    is_ok: bool,
+    is_ok: bool8,
     ok_value: u64,
     err_value: u32
 ) -> |lim|::RecordStatus {
@@ -457,7 +457,7 @@ machine cmp_spans_loop(
 public const KEY_CMP_INVALID: i8 = -2i8;
 
 public data KeySpanCmp [copy] {
-    valid: bool;
+    valid: bool8;
     ord: i8;
 }
 
@@ -510,7 +510,7 @@ machine order_index_less_than(
     spans: @[KeyByteSpan],
     left_index: u64,
     right_index: u64
-) -> bool {
+) -> bool8 {
     match left_index < spans.length && right_index < spans.length {
         false -> left_index < right_index,
         true -> {
@@ -625,7 +625,7 @@ machine sort_order_heapsort(
 machine key_span_valid(
     blob: @[u8],
     span: KeyByteSpan
-) -> bool {
+) -> bool8 {
     span.start <= span.end && span.end <= blob.length
 }
 
@@ -634,7 +634,7 @@ machine all_key_spans_valid(
     spans: @[KeyByteSpan],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count && count <= spans.length
     terminates by count - idx {
     transition idx < count {
@@ -652,7 +652,7 @@ machine all_entry_key_spans_valid(
     entries: @[KeyedEntry],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count && count <= entries.length
     terminates by count - idx {
     transition idx < count {
@@ -670,7 +670,7 @@ machine spans_already_sorted_loop(
     spans: @[KeyByteSpan],
     count: u64,
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_index <= count && count <= spans.length
     terminates by count - entry_index {
     match entry_index < count {
@@ -693,7 +693,7 @@ public machine canonical_key_order_is_sorted(
     blob: @[u8],
     spans: @[KeyByteSpan],
     count: u64
-) -> bool {
+) -> bool8 {
     transition {
         count > spans.length -> false,
         !all_key_spans_valid(blob, spans, count, 0u64) -> false,
@@ -709,7 +709,7 @@ public machine canonical_key_order(
     spans: @[KeyByteSpan],
     count: u64,
     order_out: @mutable [u64]
-) -> bool {
+) -> bool8 {
     transition {
         count > spans.length || count > order_out.length -> false,
         !all_key_spans_valid(blob, spans, count, 0u64) -> false,
@@ -733,7 +733,7 @@ machine check_distinct_loop(
     count: u64,
     last_index: u64,
     entry_index: u64
-) -> bool
+) -> bool8
     requires count <= spans.length && entry_index <= last_index && last_index < order.length
     terminates by last_index - entry_index {
     match entry_index < last_index {
@@ -761,7 +761,7 @@ public machine sort_keyed_entries_in_place(
     blob: @[u8],
     entries: @mutable [KeyedEntry],
     count: u64
-) -> bool {
+) -> bool8 {
     transition {
         count > entries.length -> false,
         !all_entry_key_spans_valid(blob, @entries[..], count, 0u64) -> false,
@@ -777,7 +777,7 @@ public machine sort_keyed_entries_in_place(
         entries: @[KeyedEntry],
         count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= count && count <= entries.length
         terminates by count - idx {
         transition idx < count {
@@ -798,7 +798,7 @@ public machine sort_keyed_entries_in_place(
         blob: @[u8],
         left: KeyedEntry,
         right: KeyedEntry
-    ) -> bool {
+    ) -> bool8 {
         let cmp: i8 = compare_key_spans(blob, left.key_span, right.key_span);
         cmp < 0i8 || (cmp == 0i8 && left.payload_id < right.payload_id)
     }
@@ -906,7 +906,7 @@ public machine sorted_keys_are_distinct(
     spans: @[KeyByteSpan],
     order: @[u64],
     count: u64
-) -> bool {
+) -> bool8 {
     transition {
         count > spans.length || count > order.length -> false,
         !all_key_spans_valid(blob, spans, count, 0u64) -> false,
@@ -1209,7 +1209,7 @@ public machine rr_read_u64_slice(
 machine write_bool_direct_loop(
     buf: @mutable [u8],
     base: u64,
-    items: @[bool],
+    items: @[bool8],
     idx: u64
 )
     requires idx <= items.length
@@ -1227,11 +1227,11 @@ machine write_bool_direct_loop(
     }
 }
 
-// Mirrors `Vec<bool>::write` with single upfront byte-limit/capacity check and single cursor advance.
+// Mirrors the Rust Boolean vector writer with single upfront byte-limit/capacity check and single cursor advance.
 public machine rw_write_bool_slice(
     w: @mutable |wr|::RecordWriter,
     buf: @mutable [u8],
-    items: @[bool]
+    items: @[bool8]
 ) -> |lim|::RecordStatus {
     let enter: |lim|::RecordStatus = |wr|::rw_enter_record(w);
     match enter.code == |lim|::REC_OK {
@@ -1297,7 +1297,7 @@ machine validate_bool_bytes_loop(
 machine copy_bool_direct_loop(
     bytes: @[u8],
     base: u64,
-    out: @mutable [bool],
+    out: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -1313,11 +1313,11 @@ machine copy_bool_direct_loop(
     }
 }
 
-// Mirrors `Vec<bool>::read` with upfront validation, exact error position, atomic `out`, and single cursor advance.
+// Mirrors the Rust Boolean vector reader with upfront validation, exact error position, atomic `out`, and single cursor advance.
 public machine rr_read_bool_slice(
     r: @mutable |rd|::RecordReader,
     bytes: @[u8],
-    out: @mutable [bool]
+    out: @mutable [bool8]
 ) -> ReadSliceLenRes {
     let enter: |lim|::RecordStatus = |rd|::rr_enter_record(r);
     match enter.code == |lim|::REC_OK {

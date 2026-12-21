@@ -39,7 +39,7 @@ public machine ordered_roots_len(
 
 public machine ordered_roots_is_empty(
     arena: @OrderedRootArena
-) -> bool {
+) -> bool8 {
     arena.root_len == 0u64
 }
 
@@ -103,14 +103,14 @@ public machine ordered_roots_last(
 public data RetainOutcome [copy] {
     kept_count: u64;
     moved_handles: u64;
-    prefix_truncated: bool;
+    prefix_truncated: bool8;
 }
 
 // Retains roots for which `keep_flags[i]` is true and reports whether the
 // operation took the zero-copy prefix-truncation fast path (dropping only a tail).
 public machine ordered_roots_retain_with_stats(
     arena: @mutable OrderedRootArena,
-    keep_flags: @[bool]
+    keep_flags: @[bool8]
 ) -> RetainOutcome {
     transition arena.root_len <= |sa|::ARENA_MAX_SLOTS {
         false -> RetainOutcome {
@@ -143,7 +143,7 @@ public machine ordered_roots_retain_with_stats(
 
     machine compact_stats(
         arena: @mutable OrderedRootArena,
-        keep_flags: @[bool],
+        keep_flags: @[bool8],
         read_index: u64,
         write_index: u64,
         moved: u64,
@@ -180,7 +180,7 @@ public machine ordered_roots_retain_with_stats(
 public machine ordered_roots_contains(
     arena: @OrderedRootArena,
     handle: |h|::Handle
-) -> bool {
+) -> bool8 {
     transition arena.root_len <= |sa|::ARENA_MAX_SLOTS {
         false -> false,
         true -> scan(arena, handle, 0u64, arena.root_len)
@@ -191,7 +191,7 @@ public machine ordered_roots_contains(
         handle: |h|::Handle,
         root_index: u64,
         root_count: u64
-    ) -> bool
+    ) -> bool8
         requires root_index <= root_count && root_count <= |sa|::ARENA_MAX_SLOTS
         terminates by root_count - root_index {
         transition root_index < root_count {
@@ -210,7 +210,7 @@ public machine ordered_roots_contains(
 // and only bumps `revision` if at least one root was dropped.
 public machine ordered_roots_retain_flags(
     arena: @mutable OrderedRootArena,
-    keep_flags: @[bool]
+    keep_flags: @[bool8]
 ) -> u64 {
     transition arena.root_len <= |sa|::ARENA_MAX_SLOTS {
         false -> arena.root_len,
@@ -235,7 +235,7 @@ public machine ordered_roots_retain_flags(
 
     machine compact(
         arena: @mutable OrderedRootArena,
-        keep_flags: @[bool],
+        keep_flags: @[bool8],
         read_index: u64,
         write_index: u64,
         root_count: u64
@@ -268,7 +268,7 @@ public machine ordered_roots_retain_flags(
 public machine ordered_roots_validate(
     arena: @OrderedRootArena,
     seen: @mutable |hs|::HandleSet
-) -> bool {
+) -> bool8 {
     match arena.root_len <= |sa|::ARENA_MAX_SLOTS {
         false -> false,
         true -> check_ascending(arena, seen, 0u64, 0u32, arena.root_len)
@@ -280,7 +280,7 @@ public machine ordered_roots_validate(
         root_index: u64,
         prev_index: u32,
         root_count: u64
-    ) -> bool
+    ) -> bool8
         requires root_index <= root_count && root_count <= |sa|::ARENA_MAX_SLOTS
         terminates by root_count - root_index {
         transition root_index < root_count {
@@ -310,7 +310,7 @@ public machine ordered_roots_validate(
         seen: @mutable |hs|::HandleSet,
         idx: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= end && end <= |sa|::ARENA_MAX_SLOTS
         terminates by end - idx {
         transition idx < end {
@@ -330,7 +330,7 @@ public machine ordered_roots_validate(
         seen: @mutable |hs|::HandleSet,
         root_index: u64,
         root_count: u64
-    ) -> bool
+    ) -> bool8
         requires root_index <= root_count && root_count <= |sa|::ARENA_MAX_SLOTS
         terminates by root_count - root_index {
         transition root_index < root_count {

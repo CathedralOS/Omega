@@ -39,13 +39,13 @@ public data ExtentLedger [copy] {
     active_extents: u64;
     next_extent_id: u32;
     err_code: u8;
-    ok: bool;
+    ok: bool8;
 }
 
 public data SlabExtent [copy] {
     bytes: u64;
     id: u32;
-    in_use: bool;
+    in_use: bool8;
 }
 
 public machine extent_ledger_init(
@@ -99,7 +99,7 @@ public machine extent_grant(
 public machine extent_release(
     ledger: @mutable ExtentLedger,
     extent: @mutable SlabExtent
-) -> bool {
+) -> bool8 {
     transition ledger.ok && extent.in_use && extent.id > 0u32 && ledger.active_extents > 0u64 && ledger.active_bytes >= extent.bytes && ledger.released_bytes <= U64_MAX - extent.bytes {
         true -> do_release(ledger, extent),
         _ -> fail_release(ledger)
@@ -108,7 +108,7 @@ public machine extent_release(
     machine do_release(
         ledger: @mutable ExtentLedger,
         extent: @mutable SlabExtent
-    ) -> bool
+    ) -> bool8
         requires ledger.active_extents > 0u64
         requires ledger.active_bytes >= extent.bytes
         requires ledger.released_bytes <= U64_MAX - extent.bytes {
@@ -121,7 +121,7 @@ public machine extent_release(
 
     machine fail_release(
         ledger: @mutable ExtentLedger
-    ) -> bool {
+    ) -> bool8 {
         ledger.ok = false;
         ledger.err_code = SLAB_ERR_DOUBLE_FREE;
         false
@@ -163,7 +163,7 @@ public machine extent_grow_2x(
 public machine extent_verify_conservation(
     ledger: @ExtentLedger
 ) -> u8 {
-    let conserved: bool = ledger.ok && ledger.active_extents == 0u64 && ledger.active_bytes == 0u64 && ledger.released_bytes == ledger.granted_bytes;
+    let conserved: bool8 = ledger.ok && ledger.active_extents == 0u64 && ledger.active_bytes == 0u64 && ledger.released_bytes == ledger.granted_bytes;
     match conserved {
         true -> SLAB_ERR_NONE,
         _ -> SLAB_ERR_CONSERVATION
@@ -179,7 +179,7 @@ public data TokenStreamView [copy] {
     extent_id: u32;
     mode: u8;
     err_code: u8;
-    ok: bool;
+    ok: bool8;
 }
 
 public machine ts_view_init(
@@ -217,7 +217,7 @@ public machine ts_view_push(
     token_kind: u16,
     byte_start: u64,
     byte_length: u64
-) -> bool {
+) -> bool8 {
     transition view.ok && view.count < U64_MAX {
         true -> check_cap(view, kinds, starts, lengths, token_kind, byte_start, byte_length),
         _ -> fail_push(view)
@@ -231,7 +231,7 @@ public machine ts_view_push(
         token_kind: u16,
         byte_start: u64,
         byte_length: u64
-    ) -> bool
+    ) -> bool8
         requires view.count < U64_MAX {
         let next_index: u64 = view.count + 1u64;
         transition next_index < view.cap && next_index < kinds.length && next_index < starts.length && next_index < lengths.length {
@@ -249,7 +249,7 @@ public machine ts_view_push(
         token_kind: u16,
         byte_start: u64,
         byte_length: u64
-    ) -> bool
+    ) -> bool8
         requires slot_index < kinds.length && slot_index < starts.length && slot_index < lengths.length {
         kinds[slot_index] = token_kind;
         starts[slot_index] = byte_start;
@@ -260,7 +260,7 @@ public machine ts_view_push(
 
     machine fail_push(
         view: @mutable TokenStreamView
-    ) -> bool {
+    ) -> bool8 {
         view.ok = false;
         view.err_code = SLAB_ERR_CAPACITY;
         false
@@ -276,7 +276,7 @@ public machine ts_view_grow_copy(
     dst_starts: @mutable [u64],
     dst_lengths: @mutable [u64],
     new_extent_id: u32
-) -> bool {
+) -> bool8 {
     let new_capacity: u64 = dst_kinds.length;
     let copy_count: u64 = match view.count < U64_MAX {
         true -> view.count + 1u64,
@@ -300,7 +300,7 @@ public machine ts_view_grow_copy(
         copy_count: u64,
         new_capacity: u64,
         new_extent_id: u32
-    ) -> bool
+    ) -> bool8
         requires slot_index <= copy_count && copy_count <= src_kinds.length && copy_count <= src_starts.length && copy_count <= src_lengths.length
         requires copy_count <= new_capacity && new_capacity <= dst_kinds.length && new_capacity <= dst_starts.length && new_capacity <= dst_lengths.length
         terminates by copy_count - slot_index {
@@ -331,7 +331,7 @@ public machine ts_view_grow_copy(
         view: @mutable TokenStreamView,
         new_capacity: u64,
         new_extent_id: u32
-    ) -> bool {
+    ) -> bool8 {
         view.mode = SLAB_MODE_EXTENT;
         view.cap = new_capacity;
         view.extent_id = new_extent_id;
@@ -344,7 +344,7 @@ public machine ts_view_grow_copy(
 
     machine fail_grow(
         view: @mutable TokenStreamView
-    ) -> bool {
+    ) -> bool8 {
         view.ok = false;
         view.err_code = SLAB_ERR_INVALID_GROW;
         false
@@ -361,7 +361,7 @@ public data ProgramView [copy] {
     growth_count: u32;
     extent_id: u32;
     err_code: u8;
-    ok: bool;
+    ok: bool8;
 }
 
 public machine prog_view_init(
@@ -370,7 +370,7 @@ public machine prog_view_init(
     bucket_capacity: u32,
     extent_id: u32
 ) -> ProgramView {
-    let is_pow2: bool = bucket_capacity >= 2u32 && ((bucket_capacity & (bucket_capacity - 1u32)) == 0u32);
+    let is_pow2: bool8 = bucket_capacity >= 2u32 && ((bucket_capacity & (bucket_capacity - 1u32)) == 0u32);
     transition decl_capacity >= 2u32 && is_pow2 {
         true ->
             ProgramView {
@@ -411,7 +411,7 @@ public machine prog_view_push_decl(
     };
     let next_index: u64 = next_id as u64;
     let bucket_cap: u64 = view.bucket_cap as u64;
-    let is_pow2: bool = view.bucket_cap >= 2u32 && ((view.bucket_cap & (view.bucket_cap - 1u32)) == 0u32);
+    let is_pow2: bool8 = view.bucket_cap >= 2u32 && ((view.bucket_cap & (view.bucket_cap - 1u32)) == 0u32);
     transition view.ok && next_id > 0u32 && next_id < view.decl_cap && next_index < decl_kinds.length && next_index < decl_hashes.length && is_pow2
             && bucket_cap <= buckets.length {
         true -> do_push(view, decl_kinds, decl_hashes, buckets, next_id, decl_kind, name_hash, bucket_cap),
@@ -484,7 +484,7 @@ public machine prog_view_lookup_hash(
     name_hash: u64
 ) -> u32 {
     let bucket_cap: u64 = view.bucket_cap as u64;
-    let is_pow2: bool = view.bucket_cap >= 2u32 && ((view.bucket_cap & (view.bucket_cap - 1u32)) == 0u32);
+    let is_pow2: bool8 = view.bucket_cap >= 2u32 && ((view.bucket_cap & (view.bucket_cap - 1u32)) == 0u32);
     transition view.ok && is_pow2 && bucket_cap <= buckets.length {
         true -> start_probe(decl_hashes, buckets, name_hash, view.decl_count, bucket_cap),
         _ -> 0u32
@@ -545,11 +545,11 @@ public machine prog_view_grow_copy(
     new_decl_cap: u32,
     new_bucket_cap: u32,
     new_extent_id: u32
-) -> bool {
+) -> bool8 {
     let decl_count: u64 = view.decl_count as u64;
     let new_decl_cap_u64: u64 = new_decl_cap as u64;
     let new_bucket_cap_u64: u64 = new_bucket_cap as u64;
-    let is_pow2: bool = new_bucket_cap >= 2u32 && ((new_bucket_cap & (new_bucket_cap - 1u32)) == 0u32);
+    let is_pow2: bool8 = new_bucket_cap >= 2u32 && ((new_bucket_cap & (new_bucket_cap - 1u32)) == 0u32);
     transition view.ok && new_decl_cap > view.decl_cap && new_bucket_cap >= view.bucket_cap && is_pow2 && decl_count < new_decl_cap_u64 && decl_count < new_bucket_cap_u64
             && decl_count < src_kinds.length && decl_count < src_hashes.length && new_decl_cap_u64 <= dst_kinds.length && new_decl_cap_u64 <= dst_hashes.length
             && new_bucket_cap_u64 <= dst_buckets.length {
@@ -584,7 +584,7 @@ public machine prog_view_grow_copy(
         new_extent_id: u32,
         bucket_index: u64,
         new_bucket_cap_u64: u64
-    ) -> bool
+    ) -> bool8
         requires decl_count <= 4294967295u64 && decl_count < src_kinds.length && decl_count < src_hashes.length
         requires decl_count < dst_kinds.length && decl_count < dst_hashes.length
         requires bucket_index <= new_bucket_cap_u64 && new_bucket_cap_u64 > 0u64 && new_bucket_cap_u64 <= dst_buckets.length
@@ -638,7 +638,7 @@ public machine prog_view_grow_copy(
         new_bucket_cap: u32,
         new_extent_id: u32,
         new_bucket_cap_u64: u64
-    ) -> bool
+    ) -> bool8
         requires decl_count <= 4294967295u64 && decl_index <= decl_count + 1u64
         requires decl_count < src_kinds.length && decl_count < src_hashes.length
         requires decl_count < dst_kinds.length && decl_count < dst_hashes.length
@@ -650,7 +650,7 @@ public machine prog_view_grow_copy(
                 dst_kinds[decl_index] = src_kinds[decl_index];
                 dst_hashes[decl_index] = hash_val;
                 let mask: u64 = new_bucket_cap_u64 - 1u64;
-                let inserted: bool = insert_bucket(dst_buckets, decl_index as u32, hash_val & mask, mask, 0u64, new_bucket_cap_u64);
+                let inserted: bool8 = insert_bucket(dst_buckets, decl_index as u32, hash_val & mask, mask, 0u64, new_bucket_cap_u64);
                 transition inserted {
                     true ->
                         copy_and_rehash(
@@ -681,7 +681,7 @@ public machine prog_view_grow_copy(
         mask: u64,
         probe_step: u64,
         new_bucket_cap_u64: u64
-    ) -> bool
+    ) -> bool8
         requires probe_step <= new_bucket_cap_u64 && new_bucket_cap_u64 <= dst_buckets.length
         terminates by new_bucket_cap_u64 - probe_step {
         transition probe_step < new_bucket_cap_u64 && slot < new_bucket_cap_u64 {
@@ -702,7 +702,7 @@ public machine prog_view_grow_copy(
         new_decl_cap: u32,
         new_bucket_cap: u32,
         new_extent_id: u32
-    ) -> bool {
+    ) -> bool8 {
         view.mode = SLAB_MODE_EXTENT;
         view.decl_cap = new_decl_cap;
         view.bucket_cap = new_bucket_cap;
@@ -716,7 +716,7 @@ public machine prog_view_grow_copy(
 
     machine fail_grow(
         view: @mutable ProgramView
-    ) -> bool {
+    ) -> bool8 {
         view.ok = false;
         view.err_code = SLAB_ERR_INVALID_GROW;
         false
@@ -734,7 +734,7 @@ public data OutputView [copy] {
     extent_id: u32;
     mode: u8;
     err_code: u8;
-    ok: bool;
+    ok: bool8;
 }
 
 public machine out_view_init(
@@ -776,7 +776,7 @@ public machine out_view_init(
 public machine out_view_record_file_write(
     view: @mutable OutputView,
     written_bytes: u64
-) -> bool {
+) -> bool8 {
     transition view.ok && view.mode == SLAB_MODE_FILE && written_bytes <= U64_MAX - view.len {
         true -> {
             view.len = view.len + written_bytes;
@@ -794,7 +794,7 @@ public machine out_view_push_u8(
     view: @mutable OutputView,
     bytes: @mutable [u8],
     byte_value: u8
-) -> bool {
+) -> bool8 {
     transition view.ok && view.len < view.cap && view.len < bytes.length {
         true -> {
             let pos: u64 = view.len;
@@ -814,7 +814,7 @@ machine out_view_can_append(
     view: @OutputView,
     bytes: @[u8],
     needed: u64
-) -> bool {
+) -> bool8 {
     view.ok && view.len <= view.cap && needed <= view.cap - view.len && view.len <= bytes.length && needed <= bytes.length - view.len
 }
 
@@ -850,13 +850,13 @@ machine sleb_u64_encoded_len(
         requires byte_count <= 10u64
         terminates by 10u64 - byte_count {
         let low_bits: u8 = (current & 127u64) as u8;
-        let sign_bit: bool = (low_bits & 64u8) != 0u8;
-        let negative: bool = (current & 9223372036854775808u64) != 0u64;
+        let sign_bit: bool8 = (low_bits & 64u8) != 0u8;
+        let negative: bool8 = (current & 9223372036854775808u64) != 0u64;
         let shifted: u64 = match negative {
             true -> (current >> 7u8) | 18302628885633695744u64,
             _ -> current >> 7u8
         };
-        let done: bool = (shifted == 0u64 && !sign_bit) || (shifted == U64_MAX && sign_bit);
+        let done: bool8 = (shifted == 0u64 && !sign_bit) || (shifted == U64_MAX && sign_bit);
         transition {
             byte_count >= 10u64 -> 10u64,
             done -> byte_count + 1u64,
@@ -869,7 +869,7 @@ public machine out_view_push_u32_le(
     view: @mutable OutputView,
     bytes: @mutable [u8],
     value: u32
-) -> bool {
+) -> bool8 {
     transition out_view_can_append(view, @bytes[..], 4u64) {
         false -> {
             view.ok = false;
@@ -889,7 +889,7 @@ public machine out_view_push_u64_le(
     view: @mutable OutputView,
     bytes: @mutable [u8],
     value: u64
-) -> bool {
+) -> bool8 {
     transition out_view_can_append(view, @bytes[..], 8u64) {
         false -> {
             view.ok = false;
@@ -904,7 +904,7 @@ public machine out_view_push_leb_u64(
     view: @mutable OutputView,
     bytes: @mutable [u8],
     value: u64
-) -> bool {
+) -> bool8 {
     transition out_view_can_append(view, @bytes[..], leb_u64_encoded_len(value)) {
         false -> {
             view.ok = false;
@@ -919,7 +919,7 @@ public machine out_view_push_leb_u64(
         bytes: @mutable [u8],
         remaining: u64,
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 10u64
         terminates by 2u64 * (10u64 - byte_index) + 1u64 {
         let low_bits: u8 = (remaining & 127u64) as u8;
@@ -937,7 +937,7 @@ public machine out_view_push_leb_u64(
         next_val: u64,
         byte_index: u64,
         low_bits: u8
-    ) -> bool
+    ) -> bool8
         requires byte_index < 10u64
         terminates by 2u64 * (10u64 - byte_index) {
         transition out_view_push_u8(view, bytes, low_bits | 128u8) {
@@ -951,7 +951,7 @@ public machine out_view_push_leb_u32(
     view: @mutable OutputView,
     bytes: @mutable [u8],
     value: u32
-) -> bool {
+) -> bool8 {
     out_view_push_leb_u64(view, bytes, value as u64)
 }
 
@@ -959,7 +959,7 @@ public machine out_view_push_sleb_u64(
     view: @mutable OutputView,
     bytes: @mutable [u8],
     raw_bits: u64
-) -> bool {
+) -> bool8 {
     transition out_view_can_append(view, @bytes[..], sleb_u64_encoded_len(raw_bits)) {
         false -> {
             view.ok = false;
@@ -974,17 +974,17 @@ public machine out_view_push_sleb_u64(
         bytes: @mutable [u8],
         current: u64,
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 10u64
         terminates by 2u64 * (10u64 - byte_index) + 1u64 {
         let low_bits: u8 = (current & 127u64) as u8;
-        let sign_bit: bool = (low_bits & 64u8) != 0u8;
-        let negative: bool = (current & 9223372036854775808u64) != 0u64;
+        let sign_bit: bool8 = (low_bits & 64u8) != 0u8;
+        let negative: bool8 = (current & 9223372036854775808u64) != 0u64;
         let shifted: u64 = match negative {
             true -> (current >> 7u8) | 18302628885633695744u64,
             _ -> current >> 7u8
         };
-        let done: bool = (shifted == 0u64 && !sign_bit) || (shifted == U64_MAX && sign_bit);
+        let done: bool8 = (shifted == 0u64 && !sign_bit) || (shifted == U64_MAX && sign_bit);
         transition {
             !view.ok || byte_index >= 10u64 -> false,
             done -> out_view_push_u8(view, bytes, low_bits),
@@ -998,7 +998,7 @@ public machine out_view_push_sleb_u64(
         shifted: u64,
         byte_index: u64,
         low_bits: u8
-    ) -> bool
+    ) -> bool8
         requires byte_index < 10u64
         terminates by 2u64 * (10u64 - byte_index) {
         transition out_view_push_u8(view, bytes, low_bits | 128u8) {
@@ -1012,8 +1012,8 @@ public machine out_view_push_sleb_u32(
     view: @mutable OutputView,
     bytes: @mutable [u8],
     raw_bits: u32
-) -> bool {
-    let negative: bool = (raw_bits & 2147483648u32) != 0u32;
+) -> bool8 {
+    let negative: bool8 = (raw_bits & 2147483648u32) != 0u32;
     let extended: u64 = match negative {
         true -> (raw_bits as u64) | 18446744069414584320u64,
         _ -> raw_bits as u64
@@ -1026,7 +1026,7 @@ public machine out_view_push_str(
     bytes: @mutable [u8],
     text: @[u8],
     text_length: u64
-) -> bool {
+) -> bool8 {
     let prefix_len: u64 = leb_u64_encoded_len(text_length);
     transition text_length <= 4294967295u64 && text_length <= text.length && prefix_len <= U64_MAX - text_length && out_view_can_append(
             view,
@@ -1045,7 +1045,7 @@ public machine out_view_push_str(
 public machine out_view_has_room(
     view: @OutputView,
     extra_bytes: u64
-) -> bool {
+) -> bool8 {
     view.ok && extra_bytes <= view.cap && view.len <= view.cap - extra_bytes
 }
 
@@ -1054,7 +1054,7 @@ public machine out_view_put_u8(
     bytes: @mutable [u8],
     offset: u64,
     byte_value: u8
-) -> bool {
+) -> bool8 {
     transition view.ok && offset < view.len && offset < bytes.length {
         true -> {
             bytes[offset] = byte_value;
@@ -1073,7 +1073,7 @@ public machine out_view_put_u32_le(
     bytes: @mutable [u8],
     offset: u64,
     value: u32
-) -> bool {
+) -> bool8 {
     transition view.ok && view.len >= 4u64 && offset <= view.len - 4u64 && bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
         true -> {
             bytes[offset] = (value & 255u32) as u8;
@@ -1098,7 +1098,7 @@ public machine out_view_push_fixup(
     fixup_kind: u8,
     patch_position: u32,
     target_id: u32
-) -> bool {
+) -> bool8 {
     let fixup_index: u64 = view.fixup_count;
     transition view.ok && fixup_index < view.fixup_cap && fixup_index < fixup_kinds.length && fixup_index < fixup_positions.length && fixup_index < fixup_targets.length {
         true -> {
@@ -1159,7 +1159,7 @@ public machine out_view_append_slice(
     bytes: @mutable [u8],
     src_bytes: @[u8],
     src_length: u64
-) -> bool {
+) -> bool8 {
     let dst_offset: u64 = view.len;
     transition view.ok && src_length <= src_bytes.length && dst_offset <= view.cap && src_length <= view.cap - dst_offset && dst_offset <= bytes.length
             && src_length <= bytes.length - dst_offset {
@@ -1182,7 +1182,7 @@ public machine out_view_grow_copy(
     src_bytes: @[u8],
     dst_bytes: @mutable [u8],
     new_extent_id: u32
-) -> bool {
+) -> bool8 {
     let current_len: u64 = view.len;
     let new_capacity: u64 = dst_bytes.length;
     transition view.ok && new_capacity > view.cap && current_len <= src_bytes.length && current_len <= new_capacity {
@@ -1218,7 +1218,7 @@ public machine out_view_grow_ledger(
                 true -> new_extent,
                 _ -> {
                     mutable rollback: SlabExtent = new_extent;
-                    let _released: bool = extent_release(ledger, @mutable rollback);
+                    let _released: bool8 = extent_release(ledger, @mutable rollback);
                     SlabExtent { id: 0u32, bytes: 0u64, in_use: false }
                 }
             },
@@ -1238,7 +1238,7 @@ public machine out_view_grow_fixups(
     dst_kinds: @mutable [u8],
     dst_positions: @mutable [u32],
     dst_targets: @mutable [u32]
-) -> bool {
+) -> bool8 {
     let fixup_count: u64 = view.fixup_count;
     let new_capacity: u64 = dst_kinds.length;
     transition view.ok && new_capacity > view.fixup_cap && new_capacity <= dst_positions.length && new_capacity <= dst_targets.length && fixup_count <= src_kinds.length
@@ -1258,7 +1258,7 @@ public machine out_view_grow_fixups(
         fixup_count: u64,
         new_capacity: u64,
         fixup_index: u64
-    ) -> bool
+    ) -> bool8
         requires fixup_index <= fixup_count && fixup_count <= src_kinds.length && fixup_count <= src_positions.length && fixup_count <= src_targets.length
         requires fixup_count <= dst_kinds.length && fixup_count <= dst_positions.length && fixup_count <= dst_targets.length
         terminates by fixup_count - fixup_index {
@@ -1282,7 +1282,7 @@ public machine out_view_grow_fixups(
 
     machine fail_grow(
         view: @mutable OutputView
-    ) -> bool {
+    ) -> bool8 {
         view.ok = false;
         view.err_code = SLAB_ERR_INVALID_GROW;
         false
@@ -1297,7 +1297,7 @@ public data ImageView [copy] {
     extent_id: u32;
     mode: u8;
     err_code: u8;
-    ok: bool;
+    ok: bool8;
 }
 
 public machine img_view_init(
@@ -1330,7 +1330,7 @@ public machine img_view_put_u8(
     bytes: @mutable [u8],
     offset: u64,
     value: u8
-) -> bool {
+) -> bool8 {
     transition view.ok && offset < view.cap && offset < bytes.length {
         true -> {
             bytes[offset] = value;
@@ -1349,7 +1349,7 @@ public machine img_view_put_u16_le(
     bytes: @mutable [u8],
     offset: u64,
     value: u16
-) -> bool {
+) -> bool8 {
     transition view.ok && view.cap >= 2u64 && offset <= view.cap - 2u64 && bytes.length >= 2u64 && offset <= bytes.length - 2u64 {
         true -> {
             bytes[offset] = (value & 255u16) as u8;
@@ -1369,7 +1369,7 @@ public machine img_view_put_u32_le(
     bytes: @mutable [u8],
     offset: u64,
     value: u32
-) -> bool {
+) -> bool8 {
     transition view.ok && view.cap >= 4u64 && offset <= view.cap - 4u64 && bytes.length >= 4u64 && offset <= bytes.length - 4u64 {
         true -> {
             bytes[offset] = (value & 255u32) as u8;
@@ -1391,7 +1391,7 @@ public machine img_view_put_u64_le(
     bytes: @mutable [u8],
     offset: u64,
     value: u64
-) -> bool {
+) -> bool8 {
     transition view.ok && view.cap >= 8u64 && offset <= view.cap - 8u64 && bytes.length >= 8u64 && offset <= bytes.length - 8u64 {
         true -> {
             bytes[offset] = (value & 255u64) as u8;
@@ -1418,7 +1418,7 @@ public machine img_view_copy_slice(
     dst_offset: u64,
     src_bytes: @[u8],
     src_length: u64
-) -> bool {
+) -> bool8 {
     transition view.ok && src_length <= src_bytes.length && dst_offset <= view.cap && src_length <= view.cap - dst_offset && dst_offset <= bytes.length
             && src_length <= bytes.length - dst_offset {
         true -> {
@@ -1439,7 +1439,7 @@ public machine img_view_zero_range(
     bytes: @mutable [u8],
     start_offset: u64,
     end_offset: u64
-) -> bool {
+) -> bool8 {
     transition view.ok && start_offset <= end_offset && end_offset <= view.cap && end_offset <= bytes.length {
         true -> walk(bytes, start_offset, end_offset),
         _ -> {
@@ -1453,7 +1453,7 @@ public machine img_view_zero_range(
         bytes: @mutable [u8],
         byte_index: u64,
         end_offset: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= end_offset && end_offset <= bytes.length
         terminates by end_offset - byte_index {
         transition {
@@ -1518,7 +1518,7 @@ public machine img_view_grow_copy(
     dst_bytes: @mutable [u8],
     copy_len: u64,
     new_extent_id: u32
-) -> bool {
+) -> bool8 {
     let new_capacity: u64 = dst_bytes.length;
     transition view.ok && new_capacity > view.cap && copy_len <= src_bytes.length && copy_len <= new_capacity {
         true -> {
@@ -1550,7 +1550,7 @@ public machine img_view_grow_ledger(
                 true -> new_extent,
                 _ -> {
                     mutable rollback: SlabExtent = new_extent;
-                    let _released: bool = extent_release(ledger, @mutable rollback);
+                    let _released: bool8 = extent_release(ledger, @mutable rollback);
                     SlabExtent { id: 0u32, bytes: 0u64, in_use: false }
                 }
             },
