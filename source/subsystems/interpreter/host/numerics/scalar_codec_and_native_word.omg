@@ -17,6 +17,7 @@ public const PAYLOAD_FIELD_OTHER: u8 = 0u8;
 public const PAYLOAD_FIELD_SCALAR: u8 = 1u8;
 public const PAYLOAD_FIELD_STRUCTURAL: u8 = 2u8;
 public const PAYLOAD_FIELD_ATOMIC: u8 = 3u8;
+public const PAYLOAD_FIELD_ATOMIC_BOUNDED_INTEGER: u8 = 4u8;
 
 public const PAYLOAD_PATH_OK: u8 = 0u8;
 public const PAYLOAD_PATH_ERR_CYCLIC: u8 = 1u8;
@@ -701,7 +702,7 @@ machine resolve_scalar_payload_marked_loop(
                                                 false -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_WRONG_FIELD_COUNT, path_len: 0u64 },
                                                 true -> {
                                                     let field: NativeWordFieldDecl = fields[relevant.field_index];
-                                                    match field.has_authored_storage || field.field_kind == PAYLOAD_FIELD_ATOMIC {
+                                                    match field.has_authored_storage || field.field_kind == PAYLOAD_FIELD_ATOMIC || field.field_kind == PAYLOAD_FIELD_ATOMIC_BOUNDED_INTEGER {
                                                         true -> ScalarPayloadPathResult { status: PAYLOAD_PATH_ERR_ATOMIC_OR_ENCODED, path_len: 0u64 },
                                                         false ->
                                                             match path_len < out_field_ids.length {
