@@ -119,7 +119,7 @@ machine arguments_match(
                 true -> {
                     let formal: |decl|::TypeParameter = roots.tables.generics.types[p -| 1];
                     let implementation: u64 = local_root(table, root_syms, actual, |symbols|::KIND_CONFORMANCE);
-                    transition {
+                    match {
                         implementation >= roots.count || implementation >= roots.items.length -> mismatch(typed, formal.name),
                         _ ->
                             match formal.kind {

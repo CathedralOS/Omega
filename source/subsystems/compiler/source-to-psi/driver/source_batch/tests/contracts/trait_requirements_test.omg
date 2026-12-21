@@ -228,6 +228,19 @@ public machine test_boundary_requirement_preconditions_discharge_and_fail_closed
         @mutable workspace
     );
 
+    // The second clause alone excludes 8. Each clause needs its own row.
+    expect_check(
+        "boundary trait Checked { machine read(x: u64) -> u64 reaches none requires x > 0 requires x < 8; } machine caller() -> u64 reaches Checked invokes Checked { Checked::read(7) }",
+        |verdict|::CHECK_REFUSAL_NONE,
+        @mutable workspace
+    );
+    check(workspace.lowered.boundary_requires_count == 2);
+    expect_check(
+        "boundary trait Checked { machine read(x: u64) -> u64 reaches none requires x > 0 requires x < 8; } machine caller() -> u64 reaches Checked invokes Checked { Checked::read(8) }",
+        |verdict|::CHECK_REFUSAL_PRECONDITION,
+        @mutable workspace
+    );
+
     // Zero-origin field precondition (`boundary_zero_origin/local` and `invalid_local`).
     expect_check(
         "data Request { internal: u64; } const ZERO: u64 = 0; boundary trait Io { machine acquire(request: @mutable Request) -> i32 reaches none requires request.internal == ZERO; } Actual satisfies Io { machine acquire(request: @mutable Request) -> i32 requires request.internal == ZERO { request.internal = 9; 7 } } machine main() crashes? Trap { mutable request: Request; let status: i32 = Io::acquire(@mutable request); transition status == 7 { true -> done(), _ -> bad() } machine done() {} machine bad() crashes Trap { crash Trap; } }",
