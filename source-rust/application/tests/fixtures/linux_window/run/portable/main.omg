@@ -1,3 +1,4 @@
+use {window}/platforms/linux/wayland/wayland.omg;
 use {window}/input.omg;
 use {window}/window.omg as api;
 use {omega}/language/core/authority/filesystem_authority.omg as fs;
@@ -14,6 +15,7 @@ public machine main()
     blocks?
     terminates? {
     check_keyboard();
+    check_configure();
     mutable window: |api|::Window;
     let woke: bool8 = blocks? |api|::WindowHost::wait(@window);
     transition |api|::WindowHost::open(@mutable window, 128, 96) {
@@ -32,7 +34,7 @@ public machine main()
             let correct: bool8 = resized && !woke && idle && reported && event.kind != |api|::DISCONNECTED && first && second && (window.backend != 1 || !busy);
             |api|::WindowHost::close(@mutable window);
             transition correct && !|api|::WindowHost::resize_surface(@mutable window, 64, 48) && window.backend == 0 && window.display_size.width == 0
-                    && window.display_size.height == 0 && startup(@mutable window) {
+                    && window.display_size.height == 0 && window.client_width == 0 && window.client_height == 0 && startup(@mutable window) {
                 true -> {},
                 false -> {
                     crash Trap;
@@ -51,18 +53,48 @@ machine resize(
     original: @[u32]
 ) -> bool8
     terminates? {
+    let client_width: u32 = window.client_width;
+    let client_height: u32 = window.client_height;
     let repeated: bool8 = |api|::WindowHost::resize_surface(window, 128, 96) && (window.backend != 1 || !|api|::WindowHost::present(window, original));
     let invalid: bool8 = !|api|::WindowHost::resize_surface(window, 0, 96) && !|api|::WindowHost::resize_surface(window, 128, 8193);
     let unchanged: bool8 = repeated && invalid && window.width == 128 && window.height == 96;
     mutable smaller: [u32; 3072];
     smaller[0] = 0xFF441188;
     let changed: bool8 = |api|::WindowHost::resize_surface(window, 64, 48) && window.width == 64 && window.height == 48;
-    let resized: bool8 = !|api|::WindowHost::present(window, original) && |api|::WindowHost::present(window, @smaller[..]) && |api|::WindowHost::present(
-        window,
-        @smaller[..]
-    );
+    let resized: bool8 = client_width > 0 && client_height > 0 && window.client_width == client_width && window.client_height == client_height
+        && !|api|::WindowHost::present(window, original) && |api|::WindowHost::present(window, @smaller[..]) && |api|::WindowHost::present(window, @smaller[..]);
     let restored: bool8 = |api|::WindowHost::resize_surface(window, 128, 96) && !|api|::WindowHost::present(window, @smaller[..]);
     unchanged && changed && resized && restored && |api|::WindowHost::present(window, original)
+}
+
+// Exercise the same toplevel proposal and surface acknowledgement paths
+// without depending on the host compositor choosing a particular size.
+machine check_configure()
+    crashes? Trap {
+    mutable window: |api|::Window;
+    mutable event: |api|::Event;
+    window.width = 128;
+    window.height = 96;
+    window.client_width = 128;
+    window.client_height = 96;
+    |wayland|::propose_size(@mutable window, 640, 480);
+    |wayland|::propose_size(@mutable window, 800, 0);
+    let deferred: bool8 = !window.configured && window.client_width == 128 && window.client_height == 96;
+    |wayland|::accept_size(@mutable window, @mutable event);
+    let initial: bool8 = window.configured && event.kind == |api|::RESIZED && event.width == 800 && event.height == 96;
+    |wayland|::propose_size(@mutable window, 0, 600);
+    |wayland|::propose_size(@mutable window, 0xFFFFFFFF, 480);
+    let previous: bool8 = window.client_width == 800 && window.client_height == 96;
+    |wayland|::accept_size(@mutable window, @mutable event);
+    let changed: bool8 = event.kind == |api|::RESIZED && event.width == 800 && event.height == 600;
+    |wayland|::accept_size(@mutable window, @mutable event);
+    transition deferred && initial && previous && changed && event.kind == |api|::REDRAW && window.client_width == 800 && window.client_height == 600
+            && window.width == 128 && window.height == 96 {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    }
 }
 
 machine check_keyboard()
@@ -110,8 +142,8 @@ machine startup(
         !|api|::WindowHost::open_hidden(window, "Omega Δ", bounds) -> false,
         _ -> {
             mutable pixels: [u32; 12288];
-            let prepared: bool8 = window.hidden && window.width == 128 && window.height == 96 && !|api|::WindowHost::open_hidden(window, "replacement", bounds)
-                && (window.backend != 1 || !|api|::WindowHost::present(window, @pixels[..]));
+            let prepared: bool8 = window.hidden && window.client_width > 0 && window.client_height > 0 && window.width == 128 && window.height == 96
+                && !|api|::WindowHost::open_hidden(window, "replacement", bounds) && (window.backend != 1 || !|api|::WindowHost::present(window, @pixels[..]));
             let shown: bool8 = |api|::WindowHost::show(window) && !window.hidden && |api|::WindowHost::show(window);
             let submitted: bool8 = |api|::WindowHost::present(window, @pixels[..]);
             |api|::WindowHost::close(window);

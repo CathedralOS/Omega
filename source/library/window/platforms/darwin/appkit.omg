@@ -26,6 +26,7 @@ public data Window {
     release_selector: u64;
     dispatch_selector: u64;
     visible_selector: u64;
+    bounds_selector: u64;
     key_window_selector: u64;
     pool: u64;
 }
@@ -132,6 +133,7 @@ public machine open<const Count: u64>(
         release_selector: release_selector,
         dispatch_selector: dispatch_selector,
         visible_selector: visible_selector,
+        bounds_selector: |cocoa|::macos_objc_selector("bounds"),
         key_window_selector: key_window_selector,
         pool: pool
     }
@@ -190,6 +192,30 @@ public machine dispatch(
 ) -> u64
     reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit {
     |cocoa|::ObjectiveC::send_scalar(window_state.app, window_state.dispatch_selector, window_state.current_event)
+}
+
+public data ClientSize [copy] {
+    width: u32;
+    height: u32;
+}
+
+public machine client_size(
+    window: @Window
+) -> ClientSize {
+    let bounds: |cocoa|::ViewBounds = |cocoa|::AppKitView::bounds(window.view, window.bounds_selector);
+    ClientSize {
+        width: dimension(bounds.width),
+        height: dimension(bounds.height)
+    }
+
+    machine dimension(
+        points: f64
+    ) -> u32 {
+        transition points == points && points >= 1.0 && points < 4294967296.0 {
+            true -> |float_operations|::U32::from_f64(points),
+            false -> 0
+        }
+    }
 }
 
 public machine is_visible(

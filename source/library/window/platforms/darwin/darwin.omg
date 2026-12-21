@@ -51,6 +51,7 @@ public AppKitWindowHost satisfies |api|::WindowHost {
             window.backend != 4 || window.hidden -> false,
             window.text_index < window.text_length -> |events|::next_scalar(window, event),
             focused != window.input.focused -> |api|::focus(@mutable window.input, event, focused),
+            resized(window, event) -> true,
             |appkit|::poll(@mutable window.mac) == 0 -> false,
             _ -> {
                 let delivered: bool8 = |events|::decode(window, event);
@@ -75,6 +76,7 @@ public AppKitWindowHost satisfies |api|::WindowHost {
             window.text_index < window.text_length -> true,
             |appkit|::is_visible(@window.mac) == 0 -> true,
             (|appkit|::key_window(@window.mac) == window.handle) != window.input.focused -> true,
+            size_changed(window) -> true,
             // nextEventMatchingMask:untilDate:inMode:dequeue: with dequeue:NO
             _ -> |appkit|::wait(@window.mac)
         }
@@ -108,6 +110,8 @@ public AppKitWindowHost satisfies |api|::WindowHost {
                 |appkit|::close(previous);
                 window.display_size.width = 0;
                 window.display_size.height = 0;
+                window.client_width = 0;
+                window.client_height = 0;
                 window.handle = 0;
                 window.hidden = false;
                 window.backend = 0;
@@ -115,6 +119,23 @@ public AppKitWindowHost satisfies |api|::WindowHost {
             false -> {}
         }
     }
+}
+
+// A modal resize can finish inside sendEvent:. Check the content view
+// before dequeuing another event and before sleeping on an empty queue.
+machine resized(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event
+) -> bool8 {
+    let size: |appkit|::ClientSize = |appkit|::client_size(@window.mac);
+    |api|::report_resize(window, event, size.width, size.height)
+}
+
+machine size_changed(
+    window: @|api|::Window
+) -> bool8 {
+    let size: |appkit|::ClientSize = |appkit|::client_size(@window.mac);
+    |api|::client_size_changed(window, size.width, size.height)
 }
 
 machine create(
@@ -138,6 +159,8 @@ machine create(
                     window.hidden = !visible;
                     window.width = width;
                     window.height = height;
+                    window.client_width = width;
+                    window.client_height = height;
                     mutable fresh: |input|::State;
                     window.input = fresh;
                     window.text_index = 0;

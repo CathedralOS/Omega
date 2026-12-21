@@ -579,25 +579,16 @@ machine handle(
         words[0] == 8 && words[1] == 0xC0000 -> {
             transition reply(window.descriptor, 8, 4, words[2]) {
                 true -> {
-                    window.configured = true;
-                    event.kind = |api|::REDRAW;
+                    accept_size(window, event);
                 },
                 false -> {
                     event.kind = |api|::DISCONNECTED;
                 }
             }
         },
-        // xdg_toplevel.configure suggests a new client size, not a
-        // replacement shm pool. Zero means the client chooses that axis.
-        words[0] == 9 && (words[1] & 65535) == 0 && (words[1] >> 16) >= 20 && words[2] > 0 && words[3] > 0 && words[2] <= 2147483647 && words[3] <= 2147483647 -> {
-            transition !window.configured {
-                true -> {},
-                false -> {
-                    event.width = words[2];
-                    event.height = words[3];
-                    event.kind = |api|::RESIZED;
-                }
-            }
+        // The latest proposal takes effect only after xdg_surface.configure.
+        words[0] == 9 && (words[1] & 65535) == 0 && (words[1] >> 16) >= 20 -> {
+            propose_size(window, words[2], words[3]);
         },
         words[0] == 9 && words[1] == 0x80001 -> {
             event.kind = |api|::CLOSE_REQUESTED;
@@ -610,6 +601,47 @@ machine handle(
         },
         _ -> {}
     }
+}
+
+// A zero axis leaves that choice to the client. Negative signed sizes
+// are invalid and cannot replace the last complete proposal.
+public machine propose_size(
+    window: @mutable |api|::Window,
+    width: u32,
+    height: u32
+) {
+    transition width <= 2147483647 && height <= 2147483647 {
+        true -> {
+            window.pending_width = width;
+            window.pending_height = height;
+        },
+        false -> {}
+    }
+}
+
+// Only a successful acknowledgement advances the client geometry.
+// The initial event is consumed by open, which exposes the size directly.
+public machine accept_size(
+    window: @mutable |api|::Window,
+    event: @mutable |api|::Event
+) {
+    let width: u32 = match window.pending_width == 0 {
+        true -> window.client_width,
+        false -> window.pending_width
+    };
+    let height: u32 = match window.pending_height == 0 {
+        true -> window.client_height,
+        false -> window.pending_height
+    };
+    window.pending_width = 0;
+    window.pending_height = 0;
+    window.configured = true;
+    match |api|::report_resize(window, event, width, height) {
+        true -> {},
+        false -> {
+            event.kind = |api|::REDRAW;
+        }
+    };
 }
 
 machine buffer_request_size(
@@ -839,6 +871,11 @@ public machine wayland_close(
             window.selection = fresh;
             window.display_size.width = 0;
             window.display_size.height = 0;
+            window.client_width = 0;
+            window.client_height = 0;
+            window.pending_width = 0;
+            window.pending_height = 0;
+            window.configured = false;
             window.hidden = false;
             window.backend = 0;
             transition window.pool >= 0 {
@@ -938,6 +975,10 @@ public machine wayland_open(
                     window.pool = -1;
                     window.width = width;
                     window.height = height;
+                    window.client_width = width;
+                    window.client_height = height;
+                    window.pending_width = 0;
+                    window.pending_height = 0;
                     window.shell = 0;
                     window.compositor = 0;
                     window.shared_memory = 0;

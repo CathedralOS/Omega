@@ -243,6 +243,8 @@ public Win32WindowHost satisfies |api|::WindowHost {
                 window.win32_dispatched = false;
                 window.display_size.width = 0;
                 window.display_size.height = 0;
+                window.client_width = 0;
+                window.client_height = 0;
                 window.hidden = false;
                 window.backend = 0;
             },
@@ -299,14 +301,7 @@ machine resized(
 ) -> bool8 {
     transition client_size(window) {
         ClientSize::Unchanged -> false,
-        ClientSize::Changed { width, height } -> {
-            window.client_width = width;
-            window.client_height = height;
-            event.kind = |api|::RESIZED;
-            event.width = width;
-            event.height = height;
-            true
-        }
+        ClientSize::Changed { width, height } -> |api|::report_resize(window, event, width, height)
     }
 }
 
@@ -324,7 +319,7 @@ machine client_size(
         true -> {
             let width: i32 = client.right;
             let height: i32 = client.bottom;
-            transition width > 0 && height > 0 && (width as u32 != window.client_width || height as u32 != window.client_height) {
+            transition width > 0 && height > 0 && |api|::client_size_changed(window, width as u32, height as u32) {
                 true -> ClientSize::Changed { width: width as u32, height: height as u32 },
                 false -> ClientSize::Unchanged
             }

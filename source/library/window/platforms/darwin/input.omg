@@ -142,7 +142,7 @@ public machine decode(
             event.kind = |input|::SCROLL;
             event.input.scroll_position = |input|::ScrollPosition::Client {
                 x: point.horizontal,
-                y: |floats|::F64::from_u32(window.height) - point.vertical
+                y: |floats|::F64::from_u32(window.client_height) - point.vertical
             };
             event.input.horizontal = 0.0 - |native|::AppKitInput::delta(record, window.selectors.delta_x);
             event.input.vertical = |native|::AppKitInput::delta(record, window.selectors.delta_y);
@@ -155,7 +155,7 @@ public machine decode(
         kind >= 1 && kind <= 7 || kind >= 25 && kind <= 27 -> {
             let point: |native|::Point = |native|::AppKitInput::point(record, window.selectors.position);
             event.input.horizontal = point.horizontal;
-            event.input.vertical = |floats|::F64::from_u32(window.height) - point.vertical;
+            event.input.vertical = |floats|::F64::from_u32(window.client_height) - point.vertical;
             transition kind == 5 || kind == 6 || kind == 7 || kind == 27 {
                 true -> {
                     // Use the dequeued event. A later mouse-up may already

@@ -1,3 +1,4 @@
+use {omega}/language/core/memory/c_layout.omg;
 use text/terminated.omg;
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/authority/filesystem_authority.omg as authority;
@@ -19,6 +20,23 @@ public boundary trait AppKit {
     machine load(
     ) -> bool8
         reaches |native_execution|::NativeImageLoad + |unsafe|::ForeignCodeExecution + |presentation|::WindowManagement + |presentation|::SurfacePresentation + |presentation|::WindowEventObservation + |presentation|::WindowEventDispatch + |presentation|::GlobalInputObservation + |time|::ClockObservation + |time|::ExecutionDelay + |authority|::FilesystemContentRead + |authority|::FilesystemContentWrite + |authority|::FilesystemMetadataQuery + |authority|::FilesystemMetadataMutation + |authority|::DirectoryEnumeration + |authority|::FilesystemNamespaceMutation + |process|::StandardInput + |process|::StandardOutput + |process_exit|::ProcessExit;
+}
+
+// NSView.bounds returns NSRect with a CGPoint origin and CGSize dimensions.
+public data Rectangle {
+    x: f64;
+    y: f64;
+    width: f64;
+    height: f64;
+}
+public data ViewBounds = |c_layout|::CLayout<Rectangle>;
+
+public boundary trait AppKitView {
+    machine bounds(
+        view: u64,
+        selector: u64
+    ) -> ViewBounds
+        reaches |unsafe|::ForeignCodeExecution + |presentation|::WindowEventObservation;
 }
 
 // These two selectors return void. Keep the typed dispatch private so
