@@ -35,12 +35,40 @@ machine Main::main(@mutable self) {
 
     self.compiler.release_unit_syntax();
     self.compiler.reset_construction_directory();
-    self.compiler.construction.total.machine_count = 16384;
+    self.compiler.construction.total.machine_count = 65536;
     self.compiler.index_construction_units(source, "last");
     assert self.compiler.construction.active == 0;
     assert self.compiler.construction.ineligible_coordinate == 0;
+    self.provider_rows();
     self.field_index();
     self.console.exit_process(42);
+}
+
+// Appended inline members share the directory with ordinary free machines.
+// Retain a selected provider in the last slot, then try it past the end.
+machine Main::provider_rows(@mutable self) {
+    let source: @[u8] = "public boundary trait Target {machine value()->u8 reaches none;} public First satisfies Target {machine value()->u8 reaches none{42}}";
+    self.compiler.parser.sources.single(source.len);
+    self.compiler.build.selected_provider_count = 1;
+    self.compiler.build.selected_providers[0].service.start = 22;
+    self.compiler.build.selected_providers[0].implementation.start = 72;
+    self.compiler.reset_construction_directory();
+    self.compiler.construction.total.machine_count = 65535;
+    self.compiler.index_construction_units(source, "last");
+    assert self.compiler.construction.active == 1;
+    assert self.compiler.parser.machine_count == 65536;
+    assert self.compiler.inline_member(65535) == 1;
+    assert self.compiler.inline_member(65536) == 0;
+    assert self.compiler.construction.member_blocks[0].first == 65535;
+    assert self.compiler.construction.member_blocks[0].end == 65536;
+    assert self.compiler.product_providers_ready() == 1;
+
+    self.compiler.reset_construction_directory();
+    self.compiler.construction.total.machine_count = 65536;
+    self.compiler.index_construction_units(source, "last");
+    assert self.compiler.construction.active == 0;
+    assert self.compiler.construction.ineligible_coordinate == 0;
+    self.compiler.build.selected_provider_count = 0;
 }
 
 machine Main::queued(@mutable self) {
