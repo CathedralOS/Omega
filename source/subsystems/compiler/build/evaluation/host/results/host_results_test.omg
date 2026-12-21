@@ -5,7 +5,6 @@ use programs/program_installation.omg;
 use programs/program_result.omg;
 use binding_tickets.omg as hr_bt;
 use service_catalog.omg as hr_sc;
-use results.omg as hr_ep;
 
 public trait BuildEvaluationHostResultsTests {
     machine run()
@@ -16,8 +15,7 @@ machine require_true(
     condition: bool
 )
     crashes? Trap
-    ensures condition
-{
+    ensures condition {
     match condition {
         true -> {},
         false -> {
@@ -28,8 +26,7 @@ machine require_true(
 
 public machine test_file_result_admission_and_error_dispatch()
     satisfies BuildEvaluationHostResultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let full_error_cases: [|file_result|::ErrorKindCaseCandidate; 11] = [
         |file_result|::ErrorKindCaseCandidate {
             name_tag: |file_result|::ERROR_CASE_NAME_NOT_FOUND,
@@ -118,8 +115,7 @@ public machine test_file_result_admission_and_error_dispatch()
 
 public machine test_program_result_shape_and_byte_views()
     satisfies BuildEvaluationHostResultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let candidates: [|program_result|::LauncherCaseCandidate; 4] = [
         |program_result|::LauncherCaseCandidate {
             name_tag: |program_result|::LAUNCHER_CASE_NAME_EXITED,
@@ -167,8 +163,7 @@ public machine test_program_result_shape_and_byte_views()
 
 public machine test_host_network_datagrams_and_program_input_budget()
     satisfies BuildEvaluationHostResultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let valid_cases: [|network_and_files|::DatagramCaseCandidate; 3] = [
         |network_and_files|::DatagramCaseCandidate {
             name_tag: |network_and_files|::DATAGRAM_CASE_NAME_RECEIVED,
@@ -215,8 +210,7 @@ public machine test_host_network_datagrams_and_program_input_budget()
 
 public machine test_host_filesystem_and_bindings_dispatch()
     satisfies BuildEvaluationHostResultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     let fs_actions: [u8; 3] = [
         |filesystem_and_bindings_dispatch|::FS_ACTION_READ_FILE,
         |filesystem_and_bindings_dispatch|::FS_ACTION_MEMORY_WRITE,
@@ -306,8 +300,7 @@ public machine test_host_filesystem_and_bindings_dispatch()
 
 public machine test_program_installation_admission_delegation_and_dispatch()
     satisfies BuildEvaluationHostResultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. Pre-entry ProgramInstallation::admit (`programs/admission.rs`).
     let imports: [u32; 2] = [10u32, 20u32];
     let calls_ok: [|program_installation|::BuildCallSite; 3] = [
@@ -549,30 +542,29 @@ public machine test_program_installation_admission_delegation_and_dispatch()
     require_true(clean_del_out[0u64].child_path_id == 7777u64);
 }
 
-public machine test_wired_all_host_results_entrypoints()
+public machine test_empty_activation_and_host_result_classification()
     satisfies BuildEvaluationHostResultsTests::run
-    crashes? Trap
-{
+    crashes? Trap {
     // 1. binding_tickets + service_catalog
     mutable act: |hr_bt|::Activation;
     act.count = 0u64;
-    |hr_ep|::hr_discard_unissued_pairs(@mutable act, 0u64);
+    |hr_bt|::discard_unissued_pairs(@mutable act, 0u64);
     require_true(act.count == 0u64);
     mutable cat: |hr_sc|::Catalog;
     cat.count = 0u64;
-    require_true(|hr_ep|::hr_service_catalog_identity(@cat, 1u64) == 0u32);
+    require_true(|hr_sc|::identity(@cat, 1u64) == 0u32);
 
     // 2. file_result + filesystem_and_bindings_dispatch
-    require_true(|hr_ep|::hr_operation_requires_file_operand(|file_result|::FILESYSTEM_OPERATION_READ_FILE));
-    require_true(!|hr_ep|::hr_operation_requires_file_operand(|file_result|::FILESYSTEM_OPERATION_OPEN_FILE));
-    require_true(|hr_ep|::hr_is_installed_filesystem_operation(|filesystem_and_bindings_dispatch|::FS_ACTION_READ_FILE));
-    require_true(!|hr_ep|::hr_is_installed_filesystem_operation(255u8));
+    require_true(|file_result|::operation_requires_file_operand(|file_result|::FILESYSTEM_OPERATION_READ_FILE));
+    require_true(!|file_result|::operation_requires_file_operand(|file_result|::FILESYSTEM_OPERATION_OPEN_FILE));
+    require_true(|filesystem_and_bindings_dispatch|::is_installed_filesystem_operation(|filesystem_and_bindings_dispatch|::FS_ACTION_READ_FILE));
+    require_true(!|filesystem_and_bindings_dispatch|::is_installed_filesystem_operation(255u8));
 
     // 3. network_and_files + program_installation + program_result
-    require_true(|hr_ep|::hr_validate_datagram_send(true, 16u64, 64u16) == |network_and_files|::DATAGRAM_SEND_OK);
-    require_true(|hr_ep|::hr_validate_datagram_send(false, 16u64, 64u16) != |network_and_files|::DATAGRAM_SEND_OK);
-    require_true(|hr_ep|::hr_select_used_table_mode(1u64, false, false) == |program_installation|::USED_TABLE_LAUNCHED);
-    require_true(|hr_ep|::hr_select_used_table_mode(0u64, false, false) == |program_installation|::USED_TABLE_EMPTY);
+    require_true(|network_and_files|::validate_datagram_send(true, 16u64, 64u16) == |network_and_files|::DATAGRAM_SEND_OK);
+    require_true(|network_and_files|::validate_datagram_send(false, 16u64, 64u16) != |network_and_files|::DATAGRAM_SEND_OK);
+    require_true(|program_installation|::select_used_table_mode(1u64, false, false) == |program_installation|::USED_TABLE_LAUNCHED);
+    require_true(|program_installation|::select_used_table_mode(0u64, false, false) == |program_installation|::USED_TABLE_EMPTY);
     let shape: |program_result|::LauncherResultShape = |program_result|::LauncherResultShape {
         status: 0u8,
         exited_case: 10u64,
@@ -581,5 +573,5 @@ public machine test_wired_all_host_results_entrypoints()
         abnormal_case: 30u64,
         timeout_case: 40u64
     };
-    require_true(|hr_ep|::hr_select_run_status_case(shape, 0u8) == 10u64);
+    require_true(|program_result|::select_run_status_case(shape, 0u8) == 10u64);
 }

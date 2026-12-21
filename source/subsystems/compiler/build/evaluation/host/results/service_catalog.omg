@@ -8,6 +8,8 @@ use {build_host_requests}/workspace_catalogs.omg as paths;
 public data Catalog {
     count: u64;
     ids: [u64; 128];
+    // One-based positions in identity order, at most half full for a module.
+    index_slots: [u64; 256];
     services: [|options|::ServiceNode; 128];
     // Parallel to services in application identity order. These spans
     // address the activation's service_paths after the inspected module
@@ -28,44 +30,12 @@ machine hash_service_id(
     mixed ^ (mixed >> 16u64) ^ (mixed >> 32u64)
 }
 
-machine slot(
-    ids: @[u64],
-    service: u64,
-    index: u64
-) -> u64
-    requires index <= ids.length
-    terminates by ids.length - index
-{
-    transition {
-        index == ids.length || ids[index] == service -> index,
-        _ -> slot(ids, service, index + 1)
-    }
-}
-
-public machine identity_slices(
-    ids: @[u64],
-    services: @[|options|::ServiceNode],
-    service: u64
-) -> u32 {
-    transition {
-        service == 0 || ids.length != services.length -> 0,
-        _ -> {
-            let index: u64 = slot(ids, service, 0);
-            match index < services.length {
-                true -> services[index].identity_index,
-                false -> 0
-            }
-        }
-    }
-}
-
 machine clear_index_slots(
     index_slots: @mutable [u64],
     index: u64
 )
     requires index <= index_slots.length
-    terminates by index_slots.length - index
-{
+    terminates by index_slots.length - index {
     match index == index_slots.length {
         true -> {},
         false -> {
@@ -86,8 +56,7 @@ machine insert_id_index_slot(
     requires entry_index < ids.length && entry_index < MAX_U64
     requires index_slots.length > 0u64
     requires pos < index_slots.length
-    terminates by probes_left
-{
+    terminates by probes_left {
     transition {
         probes_left == 0u64 -> false,
         _ -> {
@@ -123,8 +92,7 @@ machine build_id_index_loop(
     requires index <= ids.length
     requires ids.length < MAX_U64
     requires index_slots.length > 0u64
-    terminates by ids.length - index
-{
+    terminates by ids.length - index {
     transition {
         index == ids.length -> true,
         _ -> {
@@ -146,7 +114,7 @@ machine build_id_index_loop(
 // Builds an arbitrary-capacity (prime or non-power-of-two allowed) open-addressed
 // index mapping `service_id -> slot + 1` over caller-owned scratch. Clears any
 // dirty scratch before inserting and rejects zero or duplicate service IDs.
-public machine build_id_index(
+machine build_id_index(
     ids: @[u64],
     index_slots: @mutable [u64]
 ) -> bool {
@@ -172,8 +140,7 @@ machine probe_slot_indexed(
 ) -> u64
     requires index_slots.length > 0u64
     requires pos < index_slots.length
-    terminates by probes_left
-{
+    terminates by probes_left {
     transition {
         probes_left == 0u64 -> ids.length,
         _ -> {
@@ -241,7 +208,7 @@ public machine identity(
     let count: u64 = catalog.count;
     transition {
         service == 0 || count > catalog.ids.length || count > catalog.services.length -> 0,
-        _ -> identity_slices(@catalog.ids[..count], @catalog.services[..count], service)
+        _ -> identity_indexed(@catalog.ids[..count], @catalog.services[..count], @catalog.index_slots[..], service)
     }
 }
 
@@ -257,8 +224,7 @@ machine validate_and_copy_rows(
 ) -> bool
     requires index <= rows.length
     requires rows.length <= dst_ids.length && rows.length <= dst_services.length
-    terminates by rows.length - index
-{
+    terminates by rows.length - index {
     transition {
         index == rows.length -> first == parent_count,
         _ -> {
@@ -287,8 +253,7 @@ machine swap_service_entries(
     b: u64
 )
     requires a < ids.length && b < ids.length
-    requires a < services.length && b < services.length
-{
+    requires a < services.length && b < services.length {
     let tmp_id: u64 = ids[a];
     ids[a] = ids[b];
     ids[b] = tmp_id;
@@ -305,8 +270,7 @@ machine sift_down_services(
 )
     requires root_index < heap_size
     requires heap_size <= ids.length && heap_size <= services.length
-    terminates by heap_size - root_index
-{
+    terminates by heap_size - root_index {
     let remaining_after_root: u64 = (heap_size - root_index) - 1u64;
     transition root_index < remaining_after_root {
         false -> {},
@@ -342,8 +306,7 @@ machine heapify_services(
 )
     requires remaining_roots <= heap_size
     requires heap_size <= ids.length && heap_size <= services.length
-    terminates by remaining_roots
-{
+    terminates by remaining_roots {
     transition remaining_roots == 0u64 {
         true -> {},
         false -> {
@@ -360,8 +323,7 @@ machine extract_heap_services(
     heap_size: u64
 )
     requires heap_size <= ids.length && heap_size <= services.length
-    terminates by heap_size
-{
+    terminates by heap_size {
     transition heap_size <= 1u64 {
         true -> {},
         false -> {
@@ -378,8 +340,7 @@ machine heapsort_services(
     services: @mutable [|options|::ServiceNode],
     len: u64
 )
-    requires len <= ids.length && len <= services.length
-{
+    requires len <= ids.length && len <= services.length {
     match len <= 1u64 {
         true -> {},
         false -> {
@@ -395,8 +356,7 @@ machine identities_strictly_increasing(
 ) -> bool
     requires index >= 1u64
     requires index <= services.length
-    terminates by services.length - index
-{
+    terminates by services.length - index {
     transition {
         index == services.length -> true,
         services[index - 1u64].identity_index >= services[index].identity_index -> false,
@@ -404,133 +364,52 @@ machine identities_strictly_increasing(
     }
 }
 
-machine bsearch_row_by_service_id(
-    rows: @[|wire|::ServiceDeclarationRow],
-    service_id: u64,
-    lo: u64,
-    hi: u64
-) -> u64
-    requires lo <= hi && hi <= rows.length
-    terminates by hi - lo
-{
-    transition lo < hi {
-        false -> rows.length,
-        true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            let mid_id: u64 = rows[mid].service_id;
-            transition {
-                mid_id == service_id -> mid,
-                mid_id < service_id -> {
-                    let next_lo: u64 = mid + 1u64;
-                    transition hi - next_lo < hi - lo {
-                        true -> bsearch_row_by_service_id(rows, service_id, next_lo, hi),
-                        false -> rows.length
-                    }
-                },
-                _ -> {
-                    transition mid - lo < hi - lo {
-                        true -> bsearch_row_by_service_id(rows, service_id, lo, mid),
-                        false -> rows.length
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine bsearch_service_by_identity(
-    services: @[|options|::ServiceNode],
-    identity_index: u32,
-    lo: u64,
-    hi: u64
-) -> u64
-    requires lo <= hi && hi <= services.length
-    terminates by hi - lo
-{
-    transition lo < hi {
-        false -> services.length,
-        true -> {
-            let mid: u64 = lo + ((hi - lo) / 2u64);
-            let mid_ident: u32 = services[mid].identity_index;
-            transition {
-                mid_ident == identity_index -> mid,
-                mid_ident < identity_index -> {
-                    let next_lo: u64 = mid + 1u64;
-                    transition hi - next_lo < hi - lo {
-                        true -> bsearch_service_by_identity(services, identity_index, next_lo, hi),
-                        false -> services.length
-                    }
-                },
-                _ -> {
-                    transition mid - lo < hi - lo {
-                        true -> bsearch_service_by_identity(services, identity_index, lo, mid),
-                        false -> services.length
-                    }
-                }
-            }
-        }
-    }
-}
-
-machine resolve_parents_sorted(
-    rows: @[|wire|::ServiceDeclarationRow],
+// Parents and checked call sites resolve through the same post-sort index.
+machine resolve_parents(
     ids: @[u64],
-    services: @[|options|::ServiceNode],
+    slots: @[u64],
     parents: @[u64],
     output: @mutable [u64],
     index: u64
 ) -> bool
-    requires index <= parents.length
-    requires ids.length == rows.length && services.length == rows.length
-    terminates by parents.length - index
-{
+    requires index <= parents.length && parents.length <= output.length
+    terminates by parents.length - index {
     transition {
         index == parents.length -> true,
-        index >= output.length -> false,
         _ -> {
-            let parent_service_id: u64 = parents[index];
-            let row_idx: u64 = bsearch_row_by_service_id(rows, parent_service_id, 0u64, rows.length);
-            transition row_idx < rows.length {
-                false -> false,
-                true -> {
-                    let slot_idx: u64 = bsearch_service_by_identity(services, rows[row_idx].identity, 0u64, services.length);
-                    transition slot_idx < services.length && ids[slot_idx] == parent_service_id {
-                        false -> false,
-                        true -> {
-                            output[index] = slot_idx;
-                            resolve_parents_sorted(rows, ids, services, parents, output, index + 1u64)
-                        }
-                    }
+            let slot: u64 = lookup_slot_indexed(ids, slots, parents[index]);
+            transition {
+                slot == ids.length -> false,
+                _ -> {
+                    output[index] = slot;
+                    resolve_parents(ids, slots, parents, output, index + 1)
                 }
             }
         }
     }
 }
 
-// An inspected module has unique declaration names and strictly
-// increasing service IDs. Reject ambiguous rows before issuing markers.
-// Sorts services by `identity_index` in O(N log N) via in-place heapsort and
-// resolves parent service IDs in O(P log N) via binary search with zero extra scratch.
+// On success ids and services have rows.length entries in identity order.
+// Keep the entire index, including empty slots, for the lifetime of those rows.
+// No output is published on failure. The destination buffers are scratch.
 public machine load_into(
     rows: @[|wire|::ServiceDeclarationRow],
     parents: @[u64],
     identity_count: u64,
     dst_ids: @mutable [u64],
     dst_services: @mutable [|options|::ServiceNode],
-    dst_parents: @mutable [u64]
+    dst_parents: @mutable [u64],
+    slots: @mutable [u64]
 ) -> bool {
     transition {
-        rows.length > dst_ids.length || rows.length > dst_services.length || parents.length > dst_parents.length -> false,
-        !validate_and_copy_rows(rows, parents.length, identity_count, dst_ids, dst_services, 0u64, 0u64, 0u64) -> false,
+        rows.length > dst_ids.length || rows.length > dst_services.length || rows.length > slots.length || parents.length > dst_parents.length -> false,
+        !validate_and_copy_rows(rows, parents.length, identity_count, dst_ids, dst_services, 0, 0, 0) -> false,
         _ -> {
             heapsort_services(dst_ids, dst_services, rows.length);
-            let unique_identities: bool = match rows.length <= 1u64 {
-                true -> true,
-                false -> identities_strictly_increasing(@dst_services[..rows.length], 1u64)
-            };
-            transition unique_identities {
-                false -> false,
-                true -> resolve_parents_sorted(rows, @dst_ids[..rows.length], @dst_services[..rows.length], parents, dst_parents, 0u64)
+            transition {
+                rows.length > 1 && !identities_strictly_increasing(@dst_services[..rows.length], 1) -> false,
+                !build_id_index(@dst_ids[..rows.length], slots) -> false,
+                _ -> resolve_parents(@dst_ids[..rows.length], slots, parents, dst_parents, 0)
             }
         }
     }
@@ -544,7 +423,8 @@ public machine load(
 ) -> bool {
     transition {
         catalog.count != 0 || catalog.parent_count != 0 -> false,
-        !load_into(rows, parents, identity_count, @mutable catalog.ids[..], @mutable catalog.services[..], @mutable catalog.parents[..]) -> false,
+        !load_into(rows, parents, identity_count, @mutable catalog.ids[..], @mutable catalog.services[..], @mutable catalog.parents[..], @mutable catalog.index_slots[..]) ->
+            false,
         _ -> {
             catalog.count = rows.length;
             catalog.parent_count = parents.length;
