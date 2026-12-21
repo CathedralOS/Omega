@@ -44,7 +44,7 @@ pub(crate) use runtime::{
     native_code, native_provider_runtime, pointer_links, provider_references,
 };
 
-pub use host_clock::read_host_clock_nanoseconds;
+pub use host_clock::{read_host_clock_nanoseconds, read_host_monotonic_nanoseconds};
 #[cfg(target_os = "macos")]
 pub use host_filesystem::DarwinFilesystem;
 #[cfg(windows)]

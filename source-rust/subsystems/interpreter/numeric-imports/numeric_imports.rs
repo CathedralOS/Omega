@@ -62,6 +62,7 @@ pub fn bind_numeric_import_slot(
 
 /// A result-aware interpreter adapter checked against a scalar or classification signature.
 pub struct NumericImport {
+    boundary: semantic_vocabulary::BoundaryMachineId,
     signature: TerminalImportSignature, // Validated boundary signature enforced on every dispatch.
     realization: NearestIeeeFloatArithmeticRealization, // Selected IEEE format and operation to execute.
     classification: Option<ClassificationResult>, // Populated only for `IeeeFloatArithmeticOperation::Classify`.
@@ -119,10 +120,28 @@ impl NumericImport {
             return Err("numeric operation does not match the expected signature");
         }
         Ok(Self {
+            boundary: declaration.id,
             signature,
             realization,
             classification,
         })
+    }
+
+    fn validate_call_header(
+        &self,
+        boundary: semantic_vocabulary::BoundaryMachineId,
+        result: &terminal_psi::BoundaryMachineResult,
+        structural_arguments: &[terminal_interpreter::TerminalStructuralValue],
+        byte_sequence_arguments: &[Option<Vec<u8>>],
+    ) -> Result<(), TerminalEffectRejection> {
+        if boundary != self.boundary
+            || *result != self.signature.result
+            || !structural_arguments.is_empty()
+            || !byte_sequence_arguments.is_empty()
+        {
+            return Err(rejected("numeric operands differ from the bound contract"));
+        }
+        Ok(())
     }
 }
 
@@ -148,16 +167,24 @@ impl TerminalEffectHandler for NumericImport {
     ) -> Result<TerminalEffectResult, TerminalEffectRejection> {
         let TerminalEffect::BoundaryCall {
             float_evaluation,
+            site,
             arguments,
             structural_arguments,
+            byte_sequence_arguments,
+            result,
             ..
         } = effect
         else {
             return Err(rejected("numeric import received a non-boundary effect"));
         };
+        self.validate_call_header(
+            site.boundary,
+            result,
+            structural_arguments,
+            byte_sequence_arguments,
+        )?;
         let arguments = arguments.as_slice();
-        if !structural_arguments.is_empty()
-            || arguments.len() != self.signature.scalar_parameters.len()
+        if arguments.len() != self.signature.scalar_parameters.len()
             || !arguments
                 .iter()
                 .zip(&self.signature.scalar_parameters)
@@ -670,5 +697,56 @@ mod tests {
             value: semantic_vocabulary::IntegerValue::Unsigned(42),
         };
         assert!(scalar_argument_admitted(&valid_u64, expected));
+    }
+
+    #[test]
+    fn numeric_import_header_rejects_wrong_boundary_result_or_byte_sequences() {
+        let f64_ty = ScalarType::IeeeFloat(IeeeFloatFormat::Binary64);
+        let boundary = semantic_vocabulary::BoundaryMachineId::new(3).unwrap();
+        let other_boundary = semantic_vocabulary::BoundaryMachineId::new(4).unwrap();
+        let expected_result = terminal_psi::BoundaryMachineResult::Scalar(f64_ty.into());
+        let adapter = NumericImport {
+            boundary,
+            signature: TerminalImportSignature {
+                completion: BoundaryCompletion::NormalReturn,
+                scalar_parameters: vec![f64_ty, f64_ty],
+                structural_parameters: Vec::new(),
+                result: expected_result.clone(),
+                normal_qualifications: Vec::new(),
+                result_reference_regions: Vec::new(),
+                result_lifetimes: None,
+            },
+            realization: NearestIeeeFloatArithmeticRealization {
+                operation: IeeeFloatArithmeticOperation::Add,
+                format: IeeeFloatFormat::Binary64,
+                x86_scalar_fma: None,
+            },
+            classification: None,
+        };
+        assert!(
+            adapter
+                .validate_call_header(boundary, &expected_result, &[], &[])
+                .is_ok()
+        );
+        assert!(
+            adapter
+                .validate_call_header(other_boundary, &expected_result, &[], &[])
+                .is_err()
+        );
+        assert!(
+            adapter
+                .validate_call_header(
+                    boundary,
+                    &terminal_psi::BoundaryMachineResult::Unit,
+                    &[],
+                    &[]
+                )
+                .is_err()
+        );
+        assert!(
+            adapter
+                .validate_call_header(boundary, &expected_result, &[], &[None])
+                .is_err()
+        );
     }
 }
