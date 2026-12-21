@@ -15,7 +15,6 @@ use lifecycle/entry_supply.omg as es;
 use lifecycle/lifecycle.omg as lc;
 use lifecycle/profiles.omg as prof;
 use lifecycle/resident_fields.omg as rf;
-use lifecycle/runs.omg;
 
 public machine mprov_ranges_intersect(
     left_start: u64,
@@ -316,106 +315,6 @@ public machine mprov_execute_resident_extraction_slices(
         extent_domain_count,
         regions,
         region_count,
-        request
-    )
-}
-
-public machine mprov_empty_run_descriptor(
-) -> |runs|::RunDescriptor {
-    |runs|::empty_run_descriptor()
-}
-
-public machine mprov_release_empty_run_plan_slice(
-    request: |runs|::EmptyRunReleaseRequest,
-    backing_domains: @[u64],
-    backing_domain_count: u64,
-    result_domains: @[u64],
-    result_domain_count: u64
-) -> u8
-    requires backing_domain_count <= backing_domains.length
-    requires result_domain_count <= result_domains.length {
-    |runs|::release_empty_run_plan_slice(request, backing_domains, backing_domain_count, result_domains, result_domain_count)
-}
-
-public machine mprov_split_run_plan_slice(
-    allocations: @[|ps|::AllocationSlotMeta],
-    residents: @mutable [|runs|::ResidentRunSlot],
-    request: |runs|::SplitRunRequest
-) -> |runs|::SplitRunSliceResult {
-    |runs|::split_run_plan_slice(allocations, residents, request)
-}
-
-public machine mprov_merge_run_plan_slice(
-    allocations: @[|ps|::AllocationSlotMeta],
-    residents: @mutable [|runs|::ResidentRunSlot],
-    request: |runs|::MergeRunRequest
-) -> |runs|::MergeRunSliceResult {
-    |runs|::merge_run_plan_slice(allocations, residents, request)
-}
-
-public machine mprov_validate_run_slice_plan_slices(
-    allocations: @[|ps|::AllocationSlotMeta],
-    residents: @[|runs|::ResidentRunSlot],
-    request: |runs|::RunSliceRequest
-) -> |runs|::RunSliceResult {
-    |runs|::validate_run_slice_plan_slices(allocations, residents, request)
-}
-
-public machine mprov_initialize_zeroed_run_plan_slice(
-    allocations: @[|ps|::AllocationSlotMeta],
-    residents: @mutable [|runs|::ResidentRunSlot],
-    backing_header: |pb|::BackingHeader,
-    backing_bytes: @mutable [u8],
-    request: |runs|::ZeroedRunInitRequest
-) -> |runs|::ZeroedRunInitSliceResult {
-    |runs|::initialize_zeroed_run_plan_slice(allocations, residents, backing_header, backing_bytes, request)
-}
-
-public machine mprov_initialize_byte_run_plan_slice(
-    allocations: @[|ps|::AllocationSlotMeta],
-    residents: @[|runs|::ResidentRunSlot],
-    backing_header: |pb|::BackingHeader,
-    backing_bytes: @[u8],
-    request: |runs|::ByteRunInitRequest
-) -> |runs|::ByteRunInitResult {
-    |runs|::initialize_byte_run_plan_slice(allocations, residents, backing_header, backing_bytes, request)
-}
-
-public machine mprov_retire_byte_run_plan_slice(
-    allocations: @[|ps|::AllocationSlotMeta],
-    residents: @mutable [|runs|::ResidentRunSlot],
-    backing_domains: @[u64],
-    backing_domain_count: u64,
-    result_domains: @[u64],
-    result_domain_count: u64,
-    request: |runs|::RetireByteRunRequest
-) -> |runs|::RetireByteRunSliceResult
-    requires backing_domain_count <= backing_domains.length
-    requires result_domain_count <= result_domains.length {
-    |runs|::retire_byte_run_plan_slice(allocations, residents, backing_domains, backing_domain_count, result_domains, result_domain_count, request)
-}
-
-public machine mprov_relocate_access_run_plan_slice(
-    allocations: @[|ps|::AllocationSlotMeta],
-    residents: @mutable [|runs|::ResidentRunSlot],
-    owner_domains: @[u64],
-    owner_domain_count: u64,
-    source_backing_header: |pb|::BackingHeader,
-    source_backing_bytes: @[u8],
-    destination_backing_header: |pb|::BackingHeader,
-    destination_backing_bytes: @mutable [u8],
-    request: |runs|::RelocateRunRequest
-) -> |runs|::RelocateRunSliceResult
-    requires owner_domain_count <= owner_domains.length {
-    |runs|::relocate_access_run_plan_slice(
-        allocations,
-        residents,
-        owner_domains,
-        owner_domain_count,
-        source_backing_header,
-        source_backing_bytes,
-        destination_backing_header,
-        destination_backing_bytes,
         request
     )
 }

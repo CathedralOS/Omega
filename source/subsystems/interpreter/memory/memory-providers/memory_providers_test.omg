@@ -3,6 +3,7 @@
 // carrier layout / little-endian & big-endian scalar value-image codecs.
 
 use memory_providers.omg as mprove;
+use lifecycle/runs.omg as run_ops;
 use lifecycle/profiles.omg as prof;
 use lifecycle/resident_fields.omg as rf;
 use backing/provider_backing.omg as pb;
@@ -272,7 +273,7 @@ public machine test_wired_all_memory_providers_entrypoints()
     assert_true(|mprove|::mprov_check_complete_stable_read_supply(regs, 0u64, 0u64));
     assert_true(!|mprove|::mprov_check_complete_stable_read_supply(regs, 0u64, 8u64));
 
-    assert_true(|mprove|::mprov_empty_run_descriptor().length == 0u64);
+    assert_true(|run_ops|::empty_run_descriptor().length == 0u64);
     let enc: |vi|::EncodedScalarBytes = |mprove|::mprov_encode_scalar_bytes(4660u64, 2u64, true);
     assert_true(enc.ok && enc.bytes[0u64] == 52u8 && enc.bytes[1u64] == 18u8);
 }

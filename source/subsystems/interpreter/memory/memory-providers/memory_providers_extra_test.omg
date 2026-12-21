@@ -1063,23 +1063,24 @@ public machine test_resident_occupancy_holes_field_access_and_extraction()
 public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocation()
     satisfies InterpreterMemoryProvidersExtraTests::run
     crashes? Trap {
-    let empty_d: |life|::DomainSet = |life|::empty_domain_set();
-    let d_granted: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(empty_d, 10u64);
-    let d_live: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(d_granted.set, 30u64);
+    let granted_domains: [u64; 1] = [10u64];
+    let live_domains: [u64; 2] = [10u64, 30u64];
 
-    // 1. Empty run release: valid vs non-zero length vs live loan.
+    // 1. Empty run release: valid vs non-zero length.
     let empty_desc: |run_ops|::RunDescriptor = |run_ops|::empty_run_descriptor();
-    let rel_ok: u8 = |run_ops|::release_empty_run_plan(|run_ops|::EmptyRunReleaseRequest {
-        has_live_loan: false,
-        requirements_satisfied: true,
-        descriptor: empty_desc,
-        claim_count: 1u64,
-        claims_match_storage_field: true,
-        receipt_count: 1u64,
-        result_has_single_root_claim: true,
-        backing_domains: d_granted.set,
-        result_domains: d_live.set
-    });
+    let rel_ok: u8 = |run_ops|::release_empty_run_plan(
+        |run_ops|::EmptyRunReleaseRequest {
+            has_live_loan: false,
+            requirements_satisfied: true,
+            descriptor: empty_desc,
+            claim_count: 1u64,
+            claims_match_storage_field: true,
+            receipt_count: 1u64,
+            result_has_single_root_claim: true
+        },
+        @granted_domains[..],
+        @live_domains[..]
+    );
     assert_true(rel_ok == |run_ops|::RUN_OK);
 
     let nonzero_desc: |run_ops|::RunDescriptor = |run_ops|::RunDescriptor {
@@ -1089,17 +1090,19 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
         has_binding: false,
         binding: |run_ops|::empty_binding()
     };
-    let rel_nonzero: u8 = |run_ops|::release_empty_run_plan(|run_ops|::EmptyRunReleaseRequest {
-        has_live_loan: false,
-        requirements_satisfied: true,
-        descriptor: nonzero_desc,
-        claim_count: 1u64,
-        claims_match_storage_field: true,
-        receipt_count: 1u64,
-        result_has_single_root_claim: true,
-        backing_domains: d_granted.set,
-        result_domains: d_live.set
-    });
+    let rel_nonzero: u8 = |run_ops|::release_empty_run_plan(
+        |run_ops|::EmptyRunReleaseRequest {
+            has_live_loan: false,
+            requirements_satisfied: true,
+            descriptor: nonzero_desc,
+            claim_count: 1u64,
+            claims_match_storage_field: true,
+            receipt_count: 1u64,
+            result_has_single_root_claim: true
+        },
+        @granted_domains[..],
+        @live_domains[..]
+    );
     assert_true(rel_nonzero == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
 
     // 2. Split and merge of a live resident run (4 elements x 4 bytes = 16 bytes).
@@ -1120,7 +1123,7 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
         compatibility_tag: 1u64
     };
     let er: |run_ops|::ResidentRunSlot = |run_ops|::empty_resident_run_slot();
-    let run_residents: [|run_ops|::ResidentRunSlot; 8] = [slot0, er, er, er, er, er, er, er];
+    mutable run_residents: [|run_ops|::ResidentRunSlot; 2] = [slot0, er];
     let run_desc: |run_ops|::RunDescriptor = |run_ops|::RunDescriptor {
         base: 4096u64,
         length: 16u64,
@@ -1134,27 +1137,46 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
             resident_slot: 0u64
         }
     };
-    let split_res: |run_ops|::SplitRunResult = |run_ops|::split_run_plan(
-        allocs,
-        run_residents,
-        |run_ops|::SplitRunRequest {
-            has_live_loan: false,
-            requirements_satisfied: true,
-            descriptor: run_desc,
-            cut: 1u64,
-            claim_count: 1u64,
-            claims_match_storage_field: true,
-            receipt_count: 1u64
-        }
-    );
+    let split_request: |run_ops|::SplitRunRequest = |run_ops|::SplitRunRequest {
+        has_live_loan: false,
+        requirements_satisfied: true,
+        descriptor: run_desc,
+        cut: 1u64,
+        claim_count: 1u64,
+        claims_match_storage_field: true,
+        receipt_count: 1u64
+    };
+    let full: |run_ops|::SplitRunResult = |run_ops|::split_run_plan(@allocs[..], @mutable run_residents[0u64..1u64], split_request);
+    assert_true(full.status == |run_ops|::RUN_ERR_CAPACITY);
+    assert_true(run_residents[0u64].kind == slot0.kind && run_residents[0u64].element_count == 4u64 && run_residents[0u64].window_length == 16u64);
+    let split_res: |run_ops|::SplitRunResult = |run_ops|::split_run_plan(@allocs[..], @mutable run_residents[..], split_request);
     assert_true(split_res.status == |run_ops|::RUN_OK);
     assert_true(split_res.left.count == 1u64 && split_res.left.length == 4u64 && split_res.left.base == 4096u64);
     assert_true(split_res.right.count == 3u64 && split_res.right.length == 12u64 && split_res.right.base == 4100u64);
     assert_true(split_res.left.binding.has_resident && split_res.right.binding.has_resident);
 
+    // Non-adjacent merge (swapping right before left) is refused.
+    let bad_merge: |run_ops|::MergeRunResult = |run_ops|::merge_run_plan(
+        @allocs[..],
+        @mutable run_residents[..],
+        |run_ops|::MergeRunRequest {
+            left_has_live_loan: false,
+            right_has_live_loan: false,
+            requirements_satisfied: true,
+            left: split_res.right,
+            right: split_res.left,
+            left_claim_count: 1u64,
+            left_claims_match_storage_field: true,
+            right_claim_count: 1u64,
+            right_claims_match_storage_field: true,
+            receipt_count: 2u64
+        }
+    );
+    assert_true(bad_merge.status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
+
     let merge_res: |run_ops|::MergeRunResult = |run_ops|::merge_run_plan(
-        allocs,
-        split_res.residents,
+        @allocs[..],
+        @mutable run_residents[..],
         |run_ops|::MergeRunRequest {
             left_has_live_loan: false,
             right_has_live_loan: false,
@@ -1172,29 +1194,10 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
     assert_true(merge_res.merged.count == 4u64 && merge_res.merged.length == 16u64 && merge_res.merged.base == 4096u64);
     assert_true(merge_res.merged.binding.has_resident);
 
-    // Non-adjacent merge (swapping right before left) is refused.
-    let bad_merge: |run_ops|::MergeRunResult = |run_ops|::merge_run_plan(
-        allocs,
-        split_res.residents,
-        |run_ops|::MergeRunRequest {
-            left_has_live_loan: false,
-            right_has_live_loan: false,
-            requirements_satisfied: true,
-            left: split_res.right,
-            right: split_res.left,
-            left_claim_count: 1u64,
-            left_claims_match_storage_field: true,
-            right_claim_count: 1u64,
-            right_claims_match_storage_field: true,
-            receipt_count: 2u64
-        }
-    );
-    assert_true(bad_merge.status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
-
     // 3. Run slice validation.
     let slice_ok: |run_ops|::RunSliceResult = |run_ops|::validate_run_slice_plan(
-        allocs,
-        merge_res.residents,
+        @allocs[..],
+        @run_residents[..],
         |run_ops|::RunSliceRequest {
             slice_op: |run_ops|::SLICE_OP_SHARED,
             view_access: |run_ops|::VIEW_ACCESS_SHARED,
@@ -1208,8 +1211,8 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
     assert_true(slice_ok.status == |run_ops|::RUN_OK && !slice_ok.is_empty_view && slice_ok.byte_length == 16u64);
 
     let slice_non_stable: |run_ops|::RunSliceResult = |run_ops|::validate_run_slice_plan(
-        allocs,
-        merge_res.residents,
+        @allocs[..],
+        @run_residents[..],
         |run_ops|::RunSliceRequest {
             slice_op: |run_ops|::SLICE_OP_MUTABLE,
             view_access: |run_ops|::VIEW_ACCESS_MUTABLE,
@@ -1223,7 +1226,7 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
     assert_true(slice_non_stable.status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
 
     // 4. Zeroed run initialization + retire plain run.
-    let dirty_bytes: [u8; 16] = [
+    mutable dirty_bytes: [u8; 16] = [
         9u8,
         9u8,
         9u8,
@@ -1241,7 +1244,9 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
         0u8,
         0u8
     ];
-    let dirty_back: |backing|::BackingState = |backing|::new_backing(1u64, 16u64, dirty_bytes);
+    let header: |backing|::BackingHeader = |backing|::new_backing_header(1u64, 16u64);
+    mutable plain: [|run_ops|::ResidentRunSlot; 1] = [er];
+    let vacant: [|run_ops|::ResidentRunSlot; 0] = [];
     let vacant_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
         allocation_slot: 0u64,
         offset: 0u64,
@@ -1249,33 +1254,43 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
         has_resident: false,
         resident_slot: 0u64
     };
+    let zero_request: |run_ops|::ZeroedRunInitRequest = |run_ops|::ZeroedRunInitRequest {
+        has_live_loan: false,
+        requirements_satisfied: true,
+        base: 4096u64,
+        length: 8u64,
+        element_size: 4u64,
+        element_alignment: 4u64,
+        is_u8_element: false,
+        has_binding: true,
+        binding: vacant_binding,
+        claim_count: 1u64,
+        receipt_count: 1u64
+    };
+    let no_space: |run_ops|::ZeroedRunInitResult = |run_ops|::initialize_zeroed_run_plan(
+        @allocs[..],
+        @mutable plain[0u64..0u64],
+        header,
+        @mutable dirty_bytes[..],
+        zero_request
+    );
+    assert_true(no_space.status == |run_ops|::RUN_ERR_CAPACITY && dirty_bytes[0u64] == 9u8 && dirty_bytes[3u64] == 9u8);
     let zero_init: |run_ops|::ZeroedRunInitResult = |run_ops|::initialize_zeroed_run_plan(
-        allocs,
-        |run_ops|::empty_resident_run_table(),
-        dirty_back,
-        |run_ops|::ZeroedRunInitRequest {
-            has_live_loan: false,
-            requirements_satisfied: true,
-            base: 4096u64,
-            length: 8u64,
-            element_size: 4u64,
-            element_alignment: 4u64,
-            is_u8_element: false,
-            has_binding: true,
-            binding: vacant_binding,
-            claim_count: 1u64,
-            receipt_count: 1u64
-        }
+        @allocs[..],
+        @mutable plain[..],
+        header,
+        @mutable dirty_bytes[..],
+        zero_request
     );
     assert_true(zero_init.status == |run_ops|::RUN_OK && zero_init.descriptor.count == 1u64);
-    assert_true(zero_init.descriptor.binding.has_resident && zero_init.backing_state.bytes[0u64] == 0u8 && zero_init.backing_state.bytes[3u64] == 0u8
-        && zero_init.backing_state.bytes[4u64] == 5u8);
+    assert_true(zero_init.descriptor.binding.has_resident && dirty_bytes[0u64] == 0u8 && dirty_bytes[3u64] == 0u8 && dirty_bytes[4u64] == 5u8);
 
     // Byte run initialization fails on dirty backing (bytes 4..8 are 5) and succeeds on zero backing.
     let byte_dirty: |run_ops|::ByteRunInitResult = |run_ops|::initialize_byte_run_plan(
-        allocs,
-        |run_ops|::empty_resident_run_table(),
-        zero_init.backing_state,
+        @allocs[..],
+        @vacant[..],
+        header,
+        @dirty_bytes[..],
         |run_ops|::ByteRunInitRequest {
             has_live_loan: false,
             requirements_satisfied: true,
@@ -1289,11 +1304,12 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
     );
     assert_true(byte_dirty.status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
 
-    let clean_back: |backing|::BackingState = |backing|::new_backing(1u64, 16u64, |backing|::zero_bytes16());
+    let clean_bytes: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     let byte_ok: |run_ops|::ByteRunInitResult = |run_ops|::initialize_byte_run_plan(
-        allocs,
-        |run_ops|::empty_resident_run_table(),
-        clean_back,
+        @allocs[..],
+        @vacant[..],
+        |backing|::new_backing_header(1u64, 8u64),
+        @clean_bytes[..],
         |run_ops|::ByteRunInitRequest {
             has_live_loan: false,
             requirements_satisfied: true,
@@ -1309,8 +1325,10 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
 
     // Retire plain run clears the plain resident slot.
     let retire_plain: |run_ops|::RetireByteRunResult = |run_ops|::retire_byte_run_plan(
-        allocs,
-        zero_init.residents,
+        @allocs[..],
+        @mutable plain[..],
+        @granted_domains[..],
+        @live_domains[..],
         |run_ops|::RetireByteRunRequest {
             retire_op: |run_ops|::RETIRE_PLAIN_RUN,
             has_live_loan: false,
@@ -1318,37 +1336,34 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
             descriptor: zero_init.descriptor,
             claim_count: 1u64,
             claims_match_storage_field: true,
-            receipt_count: 1u64,
-            backing_domains: d_granted.set,
-            result_domains: d_live.set
+            receipt_count: 1u64
         }
     );
     assert_true(retire_plain.status == |run_ops|::RUN_OK && retire_plain.has_binding && !retire_plain.cleaned_binding.has_resident);
 
     // 5. Relocation: copies bytes, moves resident handle, vacates source; rejects same-allocation overlap.
-    let src_back: |backing|::BackingState = |backing|::new_backing(
-        1u64,
-        16u64,
-        [
-            11u8,
-            22u8,
-            33u8,
-            44u8,
-            55u8,
-            66u8,
-            77u8,
-            88u8,
-            1u8,
-            2u8,
-            3u8,
-            4u8,
-            5u8,
-            6u8,
-            7u8,
-            8u8
-        ]
-    );
-    let dst_back: |backing|::BackingState = |backing|::new_backing(2u64, 16u64, |backing|::zero_bytes16());
+    let source_bytes: [u8; 16] = [
+        11u8,
+        22u8,
+        33u8,
+        44u8,
+        55u8,
+        66u8,
+        77u8,
+        88u8,
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8
+    ];
+    mutable destination_bytes: [u8; 16] = source_bytes;
+    destination_bytes[0u64] = 0u8;
+    destination_bytes[15u64] = 0u8;
+    let destination: |backing|::BackingHeader = |backing|::new_backing_header(2u64, 16u64);
     let dst_binding: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
         allocation_slot: 1u64,
         offset: 0u64,
@@ -1356,14 +1371,50 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
         has_resident: false,
         resident_slot: 0u64
     };
-    let reloc_ok: |run_ops|::RelocateRunResult = |run_ops|::relocate_access_run_plan(
-        allocs,
-        merge_res.residents,
-        src_back,
-        dst_back,
+    // Same-allocation overlapping relocation is rejected with IncompatibleSupply.
+    let overlap_dst: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
+        allocation_slot: 0u64,
+        offset: 0u64,
+        length: 16u64,
+        has_resident: false,
+        resident_slot: 0u64
+    };
+    let reloc_overlap: |run_ops|::RelocateRunResult = |run_ops|::relocate_access_run_plan(
+        @allocs[..],
+        @mutable run_residents[..],
+        @live_domains[..],
+        header,
+        @source_bytes[..],
+        header,
+        @mutable destination_bytes[..],
         |run_ops|::RelocateRunRequest {
             live_domain: 30u64,
-            owner_domains: d_live.set,
+            count: 4u64,
+            source_binding: merge_res.merged.binding,
+            destination_binding: overlap_dst,
+            plan_matches: true,
+            selected_resources_valid: true,
+            admitted_resources_valid: true,
+            new_compatibility_tag: 99u64,
+            source_claim_count: 1u64,
+            source_claims_match_expected: true,
+            destination_claim_count: 1u64,
+            destination_claims_match_expected: true,
+            receipt_count: 2u64
+        }
+    );
+    assert_true(reloc_overlap.status == |run_ops|::RUN_STATUS_REJECTED && reloc_overlap.rejection_kind == |life|::REJECTION_INCOMPATIBLE_SUPPLY);
+    assert_true(destination_bytes[0u64] == 0u8 && destination_bytes[15u64] == 0u8);
+    let reloc_ok: |run_ops|::RelocateRunResult = |run_ops|::relocate_access_run_plan(
+        @allocs[..],
+        @mutable run_residents[..],
+        @live_domains[..],
+        header,
+        @source_bytes[..],
+        destination,
+        @mutable destination_bytes[..],
+        |run_ops|::RelocateRunRequest {
+            live_domain: 30u64,
             count: 4u64,
             source_binding: merge_res.merged.binding,
             destination_binding: dst_binding,
@@ -1381,39 +1432,7 @@ public machine test_runs_empty_release_split_merge_slice_byte_zeroed_and_relocat
     assert_true(reloc_ok.status == |run_ops|::RUN_OK);
     assert_true(!reloc_ok.vacated_source_binding.has_resident);
     assert_true(reloc_ok.relocated_destination_binding.has_resident);
-    assert_true(reloc_ok.destination_backing.bytes[0u64] == 11u8 && reloc_ok.destination_backing.bytes[15u64] == 8u8);
-
-    // Same-allocation overlapping relocation is rejected with IncompatibleSupply.
-    let overlap_dst: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
-        allocation_slot: 0u64,
-        offset: 0u64,
-        length: 16u64,
-        has_resident: false,
-        resident_slot: 0u64
-    };
-    let reloc_overlap: |run_ops|::RelocateRunResult = |run_ops|::relocate_access_run_plan(
-        allocs,
-        merge_res.residents,
-        src_back,
-        src_back,
-        |run_ops|::RelocateRunRequest {
-            live_domain: 30u64,
-            owner_domains: d_live.set,
-            count: 4u64,
-            source_binding: merge_res.merged.binding,
-            destination_binding: overlap_dst,
-            plan_matches: true,
-            selected_resources_valid: true,
-            admitted_resources_valid: true,
-            new_compatibility_tag: 99u64,
-            source_claim_count: 1u64,
-            source_claims_match_expected: true,
-            destination_claim_count: 1u64,
-            destination_claims_match_expected: true,
-            receipt_count: 2u64
-        }
-    );
-    assert_true(reloc_overlap.status == |run_ops|::RUN_STATUS_REJECTED && reloc_overlap.rejection_kind == |life|::REJECTION_INCOMPATIBLE_SUPPLY);
+    assert_true(destination_bytes[0u64] == 11u8 && destination_bytes[15u64] == 8u8);
 }
 
 public machine test_memory_providers_fail_closed_invariants()
@@ -1627,10 +1646,32 @@ public machine test_memory_providers_fail_closed_invariants()
         has_resident: false,
         resident_slot: 0u64
     };
+    mutable vacant: [|run_ops|::ResidentRunSlot; 0] = [];
+    let header: |backing|::BackingHeader = |backing|::new_backing_header(1u64, 16u64);
+    let source_bytes: [u8; 16] = [
+        1u8,
+        2u8,
+        3u8,
+        4u8,
+        5u8,
+        6u8,
+        7u8,
+        8u8,
+        9u8,
+        10u8,
+        11u8,
+        12u8,
+        13u8,
+        14u8,
+        15u8,
+        16u8
+    ];
+    mutable destination_bytes: [u8; 16] = source_bytes;
     assert_true(|run_ops|::initialize_zeroed_run_plan(
-        allocs,
-        |run_ops|::empty_resident_run_table(),
-        back,
+        @allocs[..],
+        @mutable vacant[..],
+        header,
+        @mutable destination_bytes[..],
         |run_ops|::ZeroedRunInitRequest {
             has_live_loan: false,
             requirements_satisfied: true,
@@ -1646,11 +1687,14 @@ public machine test_memory_providers_fail_closed_invariants()
         }
     ).status == |run_ops|::RUN_ERR_MALFORMED);
 
-    let granted: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(|life|::empty_domain_set(), 10u64);
-    let d_live: |life|::DomainUpdateOutcome = |life|::domain_set_insert_sorted(granted.set, 30u64);
+    let granted_domains: [u64; 1] = [10u64];
+    let live_domains: [u64; 2] = [10u64, 30u64];
+
     assert_true(|run_ops|::retire_byte_run_plan(
-        allocs,
-        |run_ops|::empty_resident_run_table(),
+        @allocs[..],
+        @mutable vacant[..],
+        @granted_domains[..],
+        @live_domains[..],
         |run_ops|::RetireByteRunRequest {
             retire_op: 99u8,
             has_live_loan: false,
@@ -1658,9 +1702,7 @@ public machine test_memory_providers_fail_closed_invariants()
             descriptor: |run_ops|::empty_run_descriptor(),
             claim_count: 1u64,
             claims_match_storage_field: true,
-            receipt_count: 1u64,
-            backing_domains: granted.set,
-            result_domains: d_live.set
+            receipt_count: 1u64
         }
     ).status == |run_ops|::RUN_ERR_MALFORMED);
 
@@ -1688,8 +1730,7 @@ public machine test_memory_providers_fail_closed_invariants()
         initialized_by: 78u64,
         compatibility_tag: 1u64
     };
-    let er: |run_ops|::ResidentRunSlot = |run_ops|::empty_resident_run_slot();
-    let both_residents: [|run_ops|::ResidentRunSlot; 8] = [slot0, slot1, er, er, er, er, er, er];
+    mutable both_residents: [|run_ops|::ResidentRunSlot; 2] = [slot0, slot1];
     let occ_src: |storage|::ProviderStorageBinding = |storage|::ProviderStorageBinding {
         allocation_slot: 0u64,
         offset: 0u64,
@@ -1705,13 +1746,15 @@ public machine test_memory_providers_fail_closed_invariants()
         resident_slot: 1u64
     };
     assert_true(|run_ops|::relocate_access_run_plan(
-        allocs,
-        both_residents,
-        back,
-        back,
+        @allocs[..],
+        @mutable both_residents[..],
+        @live_domains[..],
+        header,
+        @source_bytes[..],
+        |backing|::new_backing_header(2u64, 16u64),
+        @mutable destination_bytes[..],
         |run_ops|::RelocateRunRequest {
             live_domain: 30u64,
-            owner_domains: d_live.set,
             count: 4u64,
             source_binding: occ_src,
             destination_binding: occ_dst,
@@ -2641,10 +2684,10 @@ machine fill_bytes_pattern(
     }
 }
 
-public machine test_runs_unbounded_slices_over_legacy_caps()
+public machine test_runs_use_caller_storage()
     satisfies InterpreterMemoryProvidersExtraTests::run
     crashes? Trap {
-    // 1. 20 domains (> legacy MAX_DOMAINS = 16) for release_empty_run_plan_slice.
+    // 1. Release checks the actual domain slices in both directions.
     mutable backing_domains: [u64; 18];
     mutable result_domains: [u64; 20];
     let back_fill: |life|::SliceCountOutcome = insert_descending_domains(@mutable backing_domains[..], 0u64, 18u64, 0u64);
@@ -2658,14 +2701,12 @@ public machine test_runs_unbounded_slices_over_legacy_caps()
         claim_count: 1u64,
         claims_match_storage_field: true,
         receipt_count: 1u64,
-        result_has_single_root_claim: true,
-        backing_domains: |life|::empty_domain_set(),
-        result_domains: |life|::empty_domain_set()
+        result_has_single_root_claim: true
     };
-    assert_true(|mpe|::mprov_release_empty_run_plan_slice(release_request, @backing_domains[..], 18u64, @result_domains[..], 20u64) == |run_ops|::RUN_OK);
-    assert_true(|mpe|::mprov_release_empty_run_plan_slice(release_request, @result_domains[..], 20u64, @backing_domains[..], 18u64) == |run_ops|::RUN_ERR_CLAIM_TRANSFER);
+    assert_true(|run_ops|::release_empty_run_plan(release_request, @backing_domains[..], @result_domains[..]) == |run_ops|::RUN_OK);
+    assert_true(|run_ops|::release_empty_run_plan(release_request, @result_domains[..], @backing_domains[..]) == |run_ops|::RUN_ERR_CLAIM_TRANSFER);
 
-    // 2. 14 allocation/resident slots (> legacy MAX_SLOTS = 8) & 32-byte backing (> legacy MAX_BACKING_BYTES = 16).
+    // 2. Use 14 allocation and resident slots with a 32-byte backing.
     mutable allocations: [|storage|::AllocationSlotMeta; 14];
     mutable residents: [|run_ops|::ResidentRunSlot; 14];
     fill_empty_alloc_slots(@mutable allocations[..], 0u64, 14u64);
@@ -2703,7 +2744,7 @@ public machine test_runs_unbounded_slices_over_legacy_caps()
         claim_count: 1u64,
         receipt_count: 1u64
     };
-    let zero_outcome: |run_ops|::ZeroedRunInitSliceResult = |mpe|::mprov_initialize_zeroed_run_plan_slice(
+    let zero_outcome: |run_ops|::ZeroedRunInitResult = |run_ops|::initialize_zeroed_run_plan(
         @allocations[..],
         @mutable residents[..],
         source_header,
@@ -2724,7 +2765,7 @@ public machine test_runs_unbounded_slices_over_legacy_caps()
         claim_count: 1u64,
         receipt_count: 1u64
     };
-    let byte_ok: |run_ops|::ByteRunInitResult = |mpe|::mprov_initialize_byte_run_plan_slice(
+    let byte_ok: |run_ops|::ByteRunInitResult = |run_ops|::initialize_byte_run_plan(
         @allocations[..],
         @residents[..],
         source_header,
@@ -2734,7 +2775,7 @@ public machine test_runs_unbounded_slices_over_legacy_caps()
     assert_true(byte_ok.status == |run_ops|::RUN_OK && byte_ok.descriptor.count == 24u64);
 
     source_backing_bytes[27u64] = 9u8;
-    let byte_dirty: |run_ops|::ByteRunInitResult = |mpe|::mprov_initialize_byte_run_plan_slice(
+    let byte_dirty: |run_ops|::ByteRunInitResult = |run_ops|::initialize_byte_run_plan(
         @allocations[..],
         @residents[..],
         source_header,
@@ -2752,7 +2793,7 @@ public machine test_runs_unbounded_slices_over_legacy_caps()
         has_binding: true,
         binding: zero_outcome.descriptor.binding
     };
-    let split_outcome: |run_ops|::SplitRunSliceResult = |mpe|::mprov_split_run_plan_slice(
+    let split_outcome: |run_ops|::SplitRunResult = |run_ops|::split_run_plan(
         @allocations[..],
         @mutable residents[..],
         |run_ops|::SplitRunRequest {
@@ -2768,7 +2809,7 @@ public machine test_runs_unbounded_slices_over_legacy_caps()
     assert_true(split_outcome.status == |run_ops|::RUN_OK && split_outcome.left.binding.resident_slot == 10u64 && split_outcome.right.binding.resident_slot == 11u64
         && split_outcome.left.length == 6u64 && split_outcome.right.length == 18u64);
 
-    let merge_outcome: |run_ops|::MergeRunSliceResult = |mpe|::mprov_merge_run_plan_slice(
+    let merge_outcome: |run_ops|::MergeRunResult = |run_ops|::merge_run_plan(
         @allocations[..],
         @mutable residents[..],
         |run_ops|::MergeRunRequest {
@@ -2787,7 +2828,7 @@ public machine test_runs_unbounded_slices_over_legacy_caps()
     assert_true(merge_outcome.status == |run_ops|::RUN_OK && merge_outcome.merged.binding.resident_slot == 10u64 && merge_outcome.merged.count == 4u64
         && residents[11u64].kind == |run_ops|::RUN_RESIDENT_EMPTY);
 
-    let slice_outcome: |run_ops|::RunSliceResult = |mpe|::mprov_validate_run_slice_plan_slices(
+    let slice_outcome: |run_ops|::RunSliceResult = |run_ops|::validate_run_slice_plan(
         @allocations[..],
         @residents[..],
         |run_ops|::RunSliceRequest {
@@ -2811,18 +2852,16 @@ public machine test_runs_unbounded_slices_over_legacy_caps()
         has_resident: false,
         resident_slot: 0u64
     };
-    let relocate_outcome: |run_ops|::RelocateRunSliceResult = |mpe|::mprov_relocate_access_run_plan_slice(
+    let relocate_outcome: |run_ops|::RelocateRunResult = |run_ops|::relocate_access_run_plan(
         @allocations[..],
         @mutable residents[..],
         @result_domains[..],
-        20u64,
         source_header,
         @source_backing_bytes[..],
         destination_header,
         @mutable destination_backing_bytes[..],
         |run_ops|::RelocateRunRequest {
             live_domain: 190u64,
-            owner_domains: |life|::empty_domain_set(),
             count: 4u64,
             source_binding: merge_outcome.merged.binding,
             destination_binding: destination_binding,
@@ -2848,13 +2887,11 @@ public machine test_runs_unbounded_slices_over_legacy_caps()
         has_binding: true,
         binding: relocate_outcome.relocated_destination_binding
     };
-    let retire_outcome: |run_ops|::RetireByteRunSliceResult = |mpe|::mprov_retire_byte_run_plan_slice(
+    let retire_outcome: |run_ops|::RetireByteRunResult = |run_ops|::retire_byte_run_plan(
         @allocations[..],
         @mutable residents[..],
         @backing_domains[..],
-        18u64,
         @result_domains[..],
-        20u64,
         |run_ops|::RetireByteRunRequest {
             retire_op: |run_ops|::RETIRE_PLAIN_RUN,
             has_live_loan: false,
@@ -2862,9 +2899,7 @@ public machine test_runs_unbounded_slices_over_legacy_caps()
             descriptor: relocated_desc,
             claim_count: 1u64,
             claims_match_storage_field: true,
-            receipt_count: 1u64,
-            backing_domains: |life|::empty_domain_set(),
-            result_domains: |life|::empty_domain_set()
+            receipt_count: 1u64
         }
     );
     assert_true(retire_outcome.status == |run_ops|::RUN_OK && !retire_outcome.cleaned_binding.has_resident && residents[10u64].kind == |run_ops|::RUN_RESIDENT_EMPTY);
@@ -3052,16 +3087,12 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
         initialized_by: 77u64,
         compatibility_tag: 5u64
     };
-    let empty_slot: |run_ops|::ResidentRunSlot = |run_ops|::empty_resident_run_slot();
-    let residents_array: [|run_ops|::ResidentRunSlot; 8] = [
+    mutable merge_residents: [|run_ops|::ResidentRunSlot; 5] = [
         complete_resident,
         vacant_resident,
         right_resident_bad_compat,
         right_resident_bad_count,
-        right_resident_ok,
-        empty_slot,
-        empty_slot,
-        empty_slot
+        right_resident_ok
     ];
     let unbound_empty: |run_ops|::RunDescriptor = |run_ops|::RunDescriptor {
         base: 4104u64,
@@ -3116,7 +3147,7 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
         }
     };
 
-    // Dead binding merged with unbound empty run must fail in both fixed and slice paths.
+    // Dead binding merged with unbound empty run must fail.
     let dead_asym_req: |run_ops|::MergeRunRequest = |run_ops|::MergeRunRequest {
         left_has_live_loan: false,
         right_has_live_loan: false,
@@ -3129,9 +3160,7 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
         right_claims_match_storage_field: true,
         receipt_count: 2u64
     };
-    assert_true(|run_ops|::merge_run_plan(allocs_array, residents_array, dead_asym_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
-    mutable residents_slice: [|run_ops|::ResidentRunSlot; 8] = residents_array;
-    assert_true(|run_ops|::merge_run_plan_slice(@allocs_array[..], @mutable residents_slice[..], dead_asym_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
+    assert_true(|run_ops|::merge_run_plan(@allocs_array[..], @mutable merge_residents[..], dead_asym_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
 
     // Incomplete resident (vacant field) merged with unbound empty run on either side must fail.
     let vacant_right_asym_req: |run_ops|::MergeRunRequest = |run_ops|::MergeRunRequest {
@@ -3146,8 +3175,7 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
         right_claims_match_storage_field: true,
         receipt_count: 2u64
     };
-    assert_true(|run_ops|::merge_run_plan(allocs_array, residents_array, vacant_right_asym_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
-    assert_true(|run_ops|::merge_run_plan_slice(@allocs_array[..], @mutable residents_slice[..], vacant_right_asym_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
+    assert_true(|run_ops|::merge_run_plan(@allocs_array[..], @mutable merge_residents[..], vacant_right_asym_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
 
     // Valid complete resident merged with unbound empty run succeeds.
     let valid_asym_req: |run_ops|::MergeRunRequest = |run_ops|::MergeRunRequest {
@@ -3162,8 +3190,7 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
         right_claims_match_storage_field: true,
         receipt_count: 2u64
     };
-    assert_true(|run_ops|::merge_run_plan(allocs_array, residents_array, valid_asym_req).status == |run_ops|::RUN_OK);
-    assert_true(|run_ops|::merge_run_plan_slice(@allocs_array[..], @mutable residents_slice[..], valid_asym_req).status == |run_ops|::RUN_OK);
+    assert_true(|run_ops|::merge_run_plan(@allocs_array[..], @mutable merge_residents[..], valid_asym_req).status == |run_ops|::RUN_OK);
 
     // 4. Both-bound merge refuses nonzero-length zero-count sides, leaked residents,
     // mismatched compatibility tags, and mismatched resident element counts.
@@ -3192,8 +3219,7 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
         right_claims_match_storage_field: true,
         receipt_count: 2u64
     };
-    assert_true(|run_ops|::merge_run_plan(allocs_array, residents_array, bad_empty_side_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
-    assert_true(|run_ops|::merge_run_plan_slice(@allocs_array[..], @mutable residents_slice[..], bad_empty_side_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
+    assert_true(|run_ops|::merge_run_plan(@allocs_array[..], @mutable merge_residents[..], bad_empty_side_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
 
     let bound_right_bad_compat: |run_ops|::RunDescriptor = |run_ops|::RunDescriptor {
         base: 4104u64,
@@ -3220,8 +3246,7 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
         right_claims_match_storage_field: true,
         receipt_count: 2u64
     };
-    assert_true(|run_ops|::merge_run_plan(allocs_array, residents_array, bad_compat_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
-    assert_true(|run_ops|::merge_run_plan_slice(@allocs_array[..], @mutable residents_slice[..], bad_compat_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
+    assert_true(|run_ops|::merge_run_plan(@allocs_array[..], @mutable merge_residents[..], bad_compat_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
 
     let bound_right_bad_count: |run_ops|::RunDescriptor = |run_ops|::RunDescriptor {
         base: 4104u64,
@@ -3248,10 +3273,9 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
         right_claims_match_storage_field: true,
         receipt_count: 2u64
     };
-    assert_true(|run_ops|::merge_run_plan(allocs_array, residents_array, bad_count_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
-    assert_true(|run_ops|::merge_run_plan_slice(@allocs_array[..], @mutable residents_slice[..], bad_count_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
+    assert_true(|run_ops|::merge_run_plan(@allocs_array[..], @mutable merge_residents[..], bad_count_req).status == |run_ops|::RUN_ERR_CONTENT_MISMATCH);
 
-    // Matching compatibility tags and element counts succeed in both fixed and slice paths.
+    // Matching compatibility tags and element counts succeed.
     let bound_right_ok: |run_ops|::RunDescriptor = |run_ops|::RunDescriptor {
         base: 4104u64,
         length: 8u64,
@@ -3277,8 +3301,6 @@ public machine test_flat_spans_dynamic_supply_and_run_merge_invariants()
         right_claims_match_storage_field: true,
         receipt_count: 2u64
     };
-    let merged_fixed: |run_ops|::MergeRunResult = |run_ops|::merge_run_plan(allocs_array, residents_array, good_both_req);
-    assert_true(merged_fixed.status == |run_ops|::RUN_OK && merged_fixed.merged.count == 4u64 && merged_fixed.merged.length == 16u64);
-    let merged_slice: |run_ops|::MergeRunSliceResult = |run_ops|::merge_run_plan_slice(@allocs_array[..], @mutable residents_slice[..], good_both_req);
-    assert_true(merged_slice.status == |run_ops|::RUN_OK && merged_slice.merged.count == 4u64 && merged_slice.merged.length == 16u64);
+    let merged: |run_ops|::MergeRunResult = |run_ops|::merge_run_plan(@allocs_array[..], @mutable merge_residents[..], good_both_req);
+    assert_true(merged.status == |run_ops|::RUN_OK && merged.merged.count == 4u64 && merged.merged.length == 16u64);
 }
