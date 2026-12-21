@@ -43,7 +43,11 @@ pub(super) struct Dependency {
 }
 
 pub(super) fn read(root: &Path, violations: &mut Vec<String>) -> Vec<Module> {
-    let directory = root.join("source/subsystems");
+    read_tree(root, "source/subsystems", violations)
+}
+
+pub(super) fn read_tree(root: &Path, tree: &str, violations: &mut Vec<String>) -> Vec<Module> {
+    let directory = root.join(tree);
     if !directory.is_dir() {
         return Vec::new();
     }
@@ -84,7 +88,7 @@ pub(super) fn read(root: &Path, violations: &mut Vec<String>) -> Vec<Module> {
             product: None,
             paths: Vec::new(),
         };
-        let manifest = path.ends_with("build.omg");
+        let manifest = path.ends_with("build.omg") || path.ends_with("product.omg");
         // Helpers outside the entry file can issue registrations, too. Only
         // an unconditional call in the actual entry grants a static edge.
         if manifest || source.contains("dependency") {
@@ -236,7 +240,8 @@ impl Module {
         let parent = Path::new(&self.file)
             .parent()
             .expect("subsystem build root");
-        let manifest = Path::new(&self.file).ends_with("build.omg");
+        let manifest = self.file.starts_with("source/subsystems/")
+            && Path::new(&self.file).ends_with("build.omg");
         let mut has_product = false;
         let dependency_modules = self
             .imports
@@ -342,6 +347,39 @@ mod tests {
     impl Drop for Project {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn application_cannot_register_storage_or_import_an_inline_stage() {
+        let project = Project::new("application");
+        project.package("compiler/source-to-psi", "compiler_source_to_psi", &[]);
+        project.package(
+            "compiler/source-to-psi/representations/syntax-trees",
+            "syntax_trees_text",
+            &[],
+        );
+        let application = "../application/commands/rewrite";
+        project.write(
+            &format!("{application}/product.omg"),
+            &build_fixture(
+                "example",
+                &["../../../subsystems/compiler/source-to-psi/representations/syntax-trees"],
+            ),
+        );
+        project.write(
+            &format!("{application}/example.omg"),
+            "use {compiler_source_to_psi}/pipeline/00_ingest/01_tokens-to-syntax-trees/parser.omg;\nuse {syntax_trees_text}/storage/owner.omg;",
+        );
+        let findings = project.findings();
+        for expected in ["product.omg:", "example.omg:1:", "example.omg:2:"] {
+            assert!(
+                findings
+                    .iter()
+                    .any(|message| message.contains(expected)
+                        && message.contains("private compiler")),
+                "{findings:?}"
+            );
         }
     }
 
