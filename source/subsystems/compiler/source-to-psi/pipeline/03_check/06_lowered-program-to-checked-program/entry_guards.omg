@@ -169,6 +169,7 @@ machine proved_on_edge(
 // A true conjunction establishes both operands. A false one establishes neither.
 machine edge_conjunct(
     program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
     history: @|projections|::History,
     verdict: @|checks|::CheckedProgramVerdict,
     call: |ir|::LoweredInst,
@@ -186,9 +187,9 @@ machine edge_conjunct(
             let first: |ir|::LoweredInst = instruction(program, left);
             let second: |ir|::LoweredInst = instruction(program, right);
             transition {
-                first.type_id != |types|::TYPE_BOOL || second.type_id != |types|::TYPE_BOOL -> false,
+                !|types|::is_boolean_type(@facts.pool, first.type_id) || !|types|::is_boolean_type(@facts.pool, second.type_id) -> false,
                 proved_on_edge(program, history, verdict, call, guard, second.op, second.arg_a, second.arg_b) -> true,
-                _ -> edge_conjunct(program, history, verdict, call, guard, first.op, first.arg_a, first.arg_b, depth - 1)
+                _ -> edge_conjunct(program, facts, history, verdict, call, guard, first.op, first.arg_a, first.arg_b, depth - 1)
             }
         }
     }
@@ -196,6 +197,7 @@ machine edge_conjunct(
 
 machine dominates(
     program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
     history: @|projections|::History,
     verdict: @|checks|::CheckedProgramVerdict,
     call: |ir|::LoweredInst,
@@ -211,6 +213,7 @@ machine dominates(
             let edge: |bounds|::Branch = branches[remaining - 1];
             transition |bounds|::has_block(positive, remaining - 1) && edge_conjunct(
                     program,
+                    facts,
                     history,
                     verdict,
                     call,
@@ -221,7 +224,7 @@ machine dominates(
                     12
                 ) {
                 true -> true,
-                false -> dominates(program, history, verdict, call, guard, branches, positive, remaining - 1)
+                false -> dominates(program, facts, history, verdict, call, guard, branches, positive, remaining - 1)
             }
         }
     }
@@ -525,6 +528,7 @@ public machine admits(
                     || verdict.ranges[id - 1].minimum > value);
                 subject.field == 0 && passed != 0 && instruction(program, passed).type_id == guard.carrier && (range_disjoint || not_equal_by_branch(
                     program,
+                    facts,
                     history,
                     verdict,
                     call,
@@ -535,9 +539,9 @@ public machine admits(
                     positive,
                     positive.limit,
                     true
-                ) || not_equal_by_branch(program, history, verdict, call, guard.carrier, subject, value, branches, negative, negative.limit, false))
+                ) || not_equal_by_branch(program, facts, history, verdict, call, guard.carrier, subject, value, branches, negative, negative.limit, false))
             },
-            _ -> dominates(program, history, verdict, call, guard, branches, positive, positive.limit)
+            _ -> dominates(program, facts, history, verdict, call, guard, branches, positive, positive.limit)
         }
     }
 
@@ -579,6 +583,7 @@ public machine admits(
 
     machine edge_proves_not_equal(
         program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
         history: @|projections|::History,
         verdict: @|checks|::CheckedProgramVerdict,
         call: |ir|::LoweredInst,
@@ -600,9 +605,24 @@ public machine admits(
                 let first: |ir|::LoweredInst = instruction(program, left);
                 let second: |ir|::LoweredInst = instruction(program, right);
                 transition {
-                    first.type_id != |types|::TYPE_BOOL || second.type_id != |types|::TYPE_BOOL -> false,
+                    !|types|::is_boolean_type(@facts.pool, first.type_id) || !|types|::is_boolean_type(@facts.pool, second.type_id) -> false,
                     edge_atom_not_equal(program, history, verdict, call, carrier, subject, expected, second.op, second.arg_a, second.arg_b, true) -> true,
-                    _ -> edge_proves_not_equal(program, history, verdict, call, carrier, subject, expected, first.op, first.arg_a, first.arg_b, true, depth - 1)
+                    _ ->
+                        edge_proves_not_equal(
+                            program,
+                            facts,
+                            history,
+                            verdict,
+                            call,
+                            carrier,
+                            subject,
+                            expected,
+                            first.op,
+                            first.arg_a,
+                            first.arg_b,
+                            true,
+                            depth - 1
+                        )
                 }
             }
         }
@@ -610,6 +630,7 @@ public machine admits(
 
     machine not_equal_by_branch(
         program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
         history: @|projections|::History,
         verdict: @|checks|::CheckedProgramVerdict,
         call: |ir|::LoweredInst,
@@ -617,7 +638,7 @@ public machine admits(
         subject: |ir|::GuardSubject,
         expected: i128,
         branches: @[|bounds|::Branch],
-        facts: @|bounds|::BlockSet,
+        branch_facts: @|bounds|::BlockSet,
         remaining: u64,
         is_positive: bool8
     ) -> bool8
@@ -626,8 +647,9 @@ public machine admits(
             false -> false,
             true -> {
                 let edge: |bounds|::Branch = branches[remaining - 1];
-                transition |bounds|::has_block(facts, remaining - 1) && edge_proves_not_equal(
+                transition |bounds|::has_block(branch_facts, remaining - 1) && edge_proves_not_equal(
                         program,
+                        facts,
                         history,
                         verdict,
                         call,
@@ -641,7 +663,21 @@ public machine admits(
                         12
                     ) {
                     true -> true,
-                    false -> not_equal_by_branch(program, history, verdict, call, carrier, subject, expected, branches, facts, remaining - 1, is_positive)
+                    false ->
+                        not_equal_by_branch(
+                            program,
+                            facts,
+                            history,
+                            verdict,
+                            call,
+                            carrier,
+                            subject,
+                            expected,
+                            branches,
+                            branch_facts,
+                            remaining - 1,
+                            is_positive
+                        )
                 }
             }
         }
@@ -1067,7 +1103,11 @@ public machine operand_subject(
                 false -> |ir|::GuardSubject { .. }
             }
         },
-        false -> |ir|::GuardSubject { local: |bounds|::stable_local(program, value), field: 0u32, is_length: false }
+        false -> |ir|::GuardSubject {
+                local: |bounds|::stable_local(program, value),
+                field: 0u32,
+                is_length: false
+            }
     }
 }
 
@@ -1128,14 +1168,8 @@ machine is_sub_of(
     let slot: u64 = (unwrapped as u64) -| 1u64;
     let row: |ir|::LoweredInst = instruction(program, unwrapped);
     unwrapped != 0u32 && slot < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[slot] && row.op == |ir|::OP_SUB && (row.imm_u64 == 0u64
-        || row.imm_u64 == 3u64) && row.type_id == carrier && same_difference_operand(program, facts, verdict, row.arg_a, upper, upper_is_length) && same_difference_operand(
-        program,
-        facts,
-        verdict,
-        row.arg_b,
-        lower,
-        lower_is_length
-    )
+        || row.imm_u64 == 3u64) && row.type_id == carrier && same_difference_operand(program, facts, verdict, row.arg_a, upper, upper_is_length)
+        && same_difference_operand(program, facts, verdict, row.arg_b, lower, lower_is_length)
 }
 
 machine branch_proves_difference(
@@ -1185,28 +1219,10 @@ machine branch_proves_difference(
                     let eq_edge: bool8 = (yes && op == |ir|::OP_EQ) || (!yes && op == |ir|::OP_NE);
                     let left_le_right: bool8 = eq_edge || (yes && (op == |ir|::OP_LE || op == |ir|::OP_LT)) || (!yes && (op == |ir|::OP_GT || op == |ir|::OP_GE));
                     let right_le_left: bool8 = eq_edge || (yes && (op == |ir|::OP_GE || op == |ir|::OP_GT)) || (!yes && (op == |ir|::OP_LT || op == |ir|::OP_LE));
-                    let direct: bool8 = left_le_right && same_difference_operand(program, facts, verdict, edge.left_value, val_id, val_is_length) && is_sub_of(
-                        program,
-                        facts,
-                        verdict,
-                        edge.right_value,
-                        carrier,
-                        upper_id,
-                        upper_is_length,
-                        lower_id,
-                        lower_is_length
-                    );
-                    let reversed: bool8 = right_le_left && same_difference_operand(program, facts, verdict, edge.right_value, val_id, val_is_length) && is_sub_of(
-                        program,
-                        facts,
-                        verdict,
-                        edge.left_value,
-                        carrier,
-                        upper_id,
-                        upper_is_length,
-                        lower_id,
-                        lower_is_length
-                    );
+                    let direct: bool8 = left_le_right && same_difference_operand(program, facts, verdict, edge.left_value, val_id, val_is_length)
+                        && is_sub_of(program, facts, verdict, edge.right_value, carrier, upper_id, upper_is_length, lower_id, lower_is_length);
+                    let reversed: bool8 = right_le_left && same_difference_operand(program, facts, verdict, edge.right_value, val_id, val_is_length)
+                        && is_sub_of(program, facts, verdict, edge.left_value, carrier, upper_id, upper_is_length, lower_id, lower_is_length);
                     transition direct || reversed {
                         true -> true,
                         false ->
@@ -1251,8 +1267,7 @@ machine inherited_difference_bound(
             let matched: bool8 = guard.machine_id == machine_idx && guard.carrier == carrier && match guard.predicate {
                 |ir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
                     value.field == 0 && lower.field == 0 && upper.field == 0 && value.local == val_subj.local && value.is_length == val_subj.is_length
-                        && lower.local == lower_subj.local && lower.is_length == lower_subj.is_length && upper.local == upper_subj.local
-                        && upper.is_length == upper_subj.is_length,
+                        && lower.local == lower_subj.local && lower.is_length == lower_subj.is_length && upper.local == upper_subj.local && upper.is_length == upper_subj.is_length,
                 _ -> false
             };
             transition matched {
@@ -1280,15 +1295,27 @@ machine difference_bound_proved(
     negative: @|bounds|::BlockSet
 ) -> bool8 {
     let v_subj: |ir|::GuardSubject = match v_is_length {
-        true -> |ir|::GuardSubject { local: |bounds|::stable_collection_local(program, facts, v_arg), field: 0u32, is_length: true },
+        true -> |ir|::GuardSubject {
+                local: |bounds|::stable_collection_local(program, facts, v_arg),
+                field: 0u32,
+                is_length: true
+            },
         false -> operand_subject(program, facts, v_arg)
     };
     let l_subj: |ir|::GuardSubject = match l_is_length {
-        true -> |ir|::GuardSubject { local: |bounds|::stable_collection_local(program, facts, l_arg), field: 0u32, is_length: true },
+        true -> |ir|::GuardSubject {
+                local: |bounds|::stable_collection_local(program, facts, l_arg),
+                field: 0u32,
+                is_length: true
+            },
         false -> operand_subject(program, facts, l_arg)
     };
     let u_subj: |ir|::GuardSubject = match u_is_length {
-        true -> |ir|::GuardSubject { local: |bounds|::stable_collection_local(program, facts, u_arg), field: 0u32, is_length: true },
+        true -> |ir|::GuardSubject {
+                local: |bounds|::stable_collection_local(program, facts, u_arg),
+                field: 0u32,
+                is_length: true
+            },
         false -> operand_subject(program, facts, u_arg)
     };
     let limit: u64 = match positive.limit > negative.limit {
@@ -1341,22 +1368,8 @@ public machine sum_bounded_by(
         b_subj,
         u_subj,
         program.guard_count
-    ) || branch_proves_difference(
-        program,
-        facts,
-        verdict,
-        carrier,
-        b_val,
-        false,
-        a_val,
-        false,
-        upper_val,
-        false,
-        branches,
-        positive,
-        negative,
-        limit
-    ) || branch_proves_difference(program, facts, verdict, carrier, a_val, false, b_val, false, upper_val, false, branches, positive, negative, limit)
+    ) || branch_proves_difference(program, facts, verdict, carrier, b_val, false, a_val, false, upper_val, false, branches, positive, negative, limit)
+        || branch_proves_difference(program, facts, verdict, carrier, a_val, false, b_val, false, upper_val, false, branches, positive, negative, limit)
 }
 
 public machine difference_bound_fits_sum(
@@ -1386,9 +1399,9 @@ public machine difference_bound_fits_sum(
                 let guard: |ir|::EntryGuard = program.guards[remaining - 1u64];
                 let matched: bool8 = guard.machine_id == machine_idx && guard.carrier == carrier && match guard.predicate {
                     |ir|::ScalarGuard::DifferenceBound { value, lower, upper } ->
-                        value.field == 0 && lower.field == 0 && upper.field == 0 && upper.local != 0u32 && ((value.local == b_subj.local
-                            && value.is_length == b_subj.is_length && lower.local == a_subj.local && lower.is_length == a_subj.is_length) || (value.local == a_subj.local
-                            && value.is_length == a_subj.is_length && lower.local == b_subj.local && lower.is_length == b_subj.is_length)),
+                        value.field == 0 && lower.field == 0 && upper.field == 0 && upper.local != 0u32 && ((value.local == b_subj.local && value.is_length == b_subj.is_length
+                            && lower.local == a_subj.local && lower.is_length == a_subj.is_length) || (value.local == a_subj.local && value.is_length == a_subj.is_length
+                            && lower.local == b_subj.local && lower.is_length == b_subj.is_length)),
                     _ -> false
                 };
                 transition matched {

@@ -298,6 +298,7 @@ machine call_argument_id(
 // Zero means that every exclusive argument remains a possible write target.
 machine selected_reference(
     program: @|lpir|::LoweredProgram,
+    facts: @|lowered_types|::LoweredTypes,
     call: |lpir|::LoweredInst,
     callee: |lpir|::LoweredMachine,
     current: u32,
@@ -317,10 +318,10 @@ machine selected_reference(
             transition {
                 end > program.insts.length || !pure_block(program, start, end, match row.terminator_kind == |lpir|::TERM_RETURN { true -> row.term_val_a, false -> 0 }) ->
                     0,
-                row.terminator_kind == |lpir|::TERM_JUMP -> selected_reference(program, call, callee, row.term_target_true, remaining - 1),
+                row.terminator_kind == |lpir|::TERM_JUMP -> selected_reference(program, facts, call, callee, row.term_target_true, remaining - 1),
                 value <= start || value > end || value == 0 || value > program.insts.length -> 0,
                 row.terminator_kind == |lpir|::TERM_BRANCH -> {
-                    let condition: u32 = boolean_value(program, call, callee, value);
+                    let condition: u32 = boolean_value(program, facts, call, callee, value);
                     transition condition == 0 {
                         true -> 0,
                         false -> {
@@ -328,7 +329,7 @@ machine selected_reference(
                                 true -> row.term_target_true,
                                 false -> row.term_target_false
                             };
-                            selected_reference(program, call, callee, successor, remaining - 1)
+                            selected_reference(program, facts, call, callee, successor, remaining - 1)
                         }
                     }
                 },
@@ -344,7 +345,7 @@ machine selected_reference(
                                 !forwards_parameters(program, callee, result, result.imm_u64) -> 0,
                                 _ -> {
                                     let next: |lpir|::LoweredMachine = program.machines[target -1];
-                                    selected_reference(program, call, next, next.entry_block, remaining - 1)
+                                    selected_reference(program, facts, call, next, next.entry_block, remaining - 1)
                                 }
                             }
                         }
@@ -413,6 +414,7 @@ machine selected_reference(
     // Zero denotes unknown, one false and two true.
     machine boolean_value(
         program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
         call: |lpir|::LoweredInst,
         callee: |lpir|::LoweredMachine,
         value: u64
@@ -422,11 +424,11 @@ machine selected_reference(
             _ -> {
                 let comparison: |lpir|::LoweredInst = program.insts[value - 1];
                 transition {
-                    comparison.type_id != |lowered_types|::TYPE_BOOL -> 0,
-                    comparison.op != |lpir|::OP_EQ && comparison.op != |lpir|::OP_NE -> boolean_operand(program, call, callee, value),
+                    !|lowered_types|::is_boolean_type(@facts.pool, comparison.type_id) -> 0,
+                    comparison.op != |lpir|::OP_EQ && comparison.op != |lpir|::OP_NE -> boolean_operand(program, facts, call, callee, value),
                     _ -> {
-                        let left: u32 = boolean_operand(program, call, callee, comparison.arg_a as u64);
-                        let right: u32 = boolean_operand(program, call, callee, comparison.arg_b as u64);
+                        let left: u32 = boolean_operand(program, facts, call, callee, comparison.arg_a as u64);
+                        let right: u32 = boolean_operand(program, facts, call, callee, comparison.arg_b as u64);
                         match {
                             left == 0 || right == 0 -> 0,
                             (left == right) == (comparison.op == |lpir|::OP_EQ) -> 2,
@@ -440,6 +442,7 @@ machine selected_reference(
 
     machine boolean_operand(
         program: @|lpir|::LoweredProgram,
+        facts: @|lowered_types|::LoweredTypes,
         call: |lpir|::LoweredInst,
         callee: |lpir|::LoweredMachine,
         value: u64
@@ -449,7 +452,7 @@ machine selected_reference(
             _ -> {
                 let definition: |lpir|::LoweredInst = program.insts[value - 1];
                 transition {
-                    definition.type_id != |lowered_types|::TYPE_BOOL -> 0,
+                    !|lowered_types|::is_boolean_type(@facts.pool, definition.type_id) -> 0,
                     definition.op == |lpir|::OP_CONST_BOOL ->
                         match definition.imm_u64 == 0 {
                             true -> 1,
@@ -485,7 +488,7 @@ machine expose_reference_arguments(
     transition {
         |lowered_types|::type_kind(@facts.pool, call.type_id) != |lowered_types|::TY_KIND_REFERENCE || !|instruction_shapes|::reference_allows_write(facts, call.type_id) -> {},
         _ -> {
-            let selected: u32 = selected_reference(program, call, callee, callee.entry_block, |lpir|::MAX_LOWERED_BLOCKS);
+            let selected: u32 = selected_reference(program, facts, call, callee, callee.entry_block, |lpir|::MAX_LOWERED_BLOCKS);
             invalidate(program, facts, call, selected, states, workspace, call.imm_u64)
         }
     }
@@ -621,7 +624,19 @@ machine finish_call_borrows(
                             match |lpir|::record_for(program, |lowered_types|::type_data_a(@facts.pool, carrier)) {
                                 |lpir|::SourceRecord::Fields { first, count } -> {
                                     let pushed: u64 = match is_instance {
-                                        true -> push_instance_fields(program, facts, carrier, arg_start, arg_count, first as u64, count as u64, stack, next_top, false),
+                                        true ->
+                                            push_instance_fields(
+                                                program,
+                                                facts,
+                                                carrier,
+                                                arg_start,
+                                                arg_count,
+                                                first as u64,
+                                                count as u64,
+                                                stack,
+                                                next_top,
+                                                false
+                                            ),
                                         false -> push_fields(program, first as u64, count as u64, stack, next_top)
                                     };
                                     transition pushed <= stack.length {
@@ -634,7 +649,18 @@ machine finish_call_borrows(
                                         true -> false,
                                         false -> {
                                             let pushed: u64 = match is_instance {
-                                                true -> push_instance_cases(program, facts, carrier, arg_start, arg_count, first as u64, count as u64, stack, next_top),
+                                                true ->
+                                                    push_instance_cases(
+                                                        program,
+                                                        facts,
+                                                        carrier,
+                                                        arg_start,
+                                                        arg_count,
+                                                        first as u64,
+                                                        count as u64,
+                                                        stack,
+                                                        next_top
+                                                    ),
                                                 false -> push_cases(program, first as u64, count as u64, stack, next_top)
                                             };
                                             transition pushed <= stack.length {
@@ -697,7 +723,18 @@ machine finish_call_borrows(
                                 true -> stack.length +| 1u64,
                                 false -> {
                                     stack[top] = applied;
-                                    push_instance_fields(program, facts, carrier, arg_start, arg_count, first + 1u64, remaining - 1u64, stack, top + 1u64, pushed_params)
+                                    push_instance_fields(
+                                        program,
+                                        facts,
+                                        carrier,
+                                        arg_start,
+                                        arg_count,
+                                        first + 1u64,
+                                        remaining - 1u64,
+                                        stack,
+                                        top + 1u64,
+                                        pushed_params
+                                    )
                                 }
                             }
                         },
@@ -706,7 +743,18 @@ machine finish_call_borrows(
                                 true -> stack.length +| 1u64,
                                 false -> {
                                     stack[top] = field.type_id;
-                                    push_instance_fields(program, facts, carrier, arg_start, arg_count, first + 1u64, remaining - 1u64, stack, top + 1u64, pushed_params)
+                                    push_instance_fields(
+                                        program,
+                                        facts,
+                                        carrier,
+                                        arg_start,
+                                        arg_count,
+                                        first + 1u64,
+                                        remaining - 1u64,
+                                        stack,
+                                        top + 1u64,
+                                        pushed_params
+                                    )
                                 }
                             }
                         },
@@ -716,7 +764,8 @@ machine finish_call_borrows(
                                 false -> push_type_args(facts, arg_start, arg_count, stack, top)
                             };
                             transition next_top <= stack.length {
-                                true -> push_instance_fields(program, facts, carrier, arg_start, arg_count, first + 1u64, remaining - 1u64, stack, next_top, true),
+                                true ->
+                                    push_instance_fields(program, facts, carrier, arg_start, arg_count, first + 1u64, remaining - 1u64, stack, next_top, true),
                                 false -> stack.length +| 1u64
                             }
                         },
@@ -744,7 +793,18 @@ machine finish_call_borrows(
                 first >= program.cases.length || first >= program.case_count -> stack.length +| 1u64,
                 _ -> {
                     let variant: |lpir|::SourceCase = program.cases[first];
-                    let next_top: u64 = push_instance_fields(program, facts, carrier, arg_start, arg_count, variant.first as u64, variant.count as u64, stack, top, false);
+                    let next_top: u64 = push_instance_fields(
+                        program,
+                        facts,
+                        carrier,
+                        arg_start,
+                        arg_count,
+                        variant.first as u64,
+                        variant.count as u64,
+                        stack,
+                        top,
+                        false
+                    );
                     transition next_top <= stack.length {
                         true -> push_instance_cases(program, facts, carrier, arg_start, arg_count, first + 1u64, remaining - 1u64, stack, next_top),
                         false -> stack.length +| 1u64

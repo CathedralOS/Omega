@@ -215,7 +215,8 @@ machine valid_case_test(
 ) -> bool8 {
     let subject: u64 = inst.arg_a as u64;
     transition {
-        inst.type_id != |lowered_types|::TYPE_BOOL || inst.arg_b != 0 || inst.imm_u64 == 0 || inst.imm_u64 > |lowered_types|::MAX_SYMBOLS -> false,
+        !|lowered_types|::is_boolean_type(@facts.pool, inst.type_id) || inst.arg_b != 0 || inst.imm_u64 == 0 || inst.imm_u64 > |lowered_types|::MAX_SYMBOLS ->
+            false,
         subject == 0 || subject >(program.inst_count as u64) || subject > program.insts.length -> false,
         _ ->
             |lowered_types|::case_matches_subject(
