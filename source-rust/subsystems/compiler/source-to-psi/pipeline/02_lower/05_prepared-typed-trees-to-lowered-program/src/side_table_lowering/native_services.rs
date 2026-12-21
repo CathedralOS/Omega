@@ -10,18 +10,26 @@ use symbol_resolved_trees::side_table::ResolvedSideTable;
 use syntax_trees::DenseSyntaxIndex;
 use syntax_trees::types::{TypeReferenceHandle, TypeReferenceNode};
 
-pub(super) fn declared_types(
+fn runtime_parameters(
     syntax: &SyntaxTrees,
     parameters: arena::HandleSpan<syntax_trees::item::StateParameterHandle>,
-    result: TypeReferenceHandle,
-) -> Result<(Vec<String>, Option<String>), &'static str> {
-    let parameter_types = syntax
+) -> impl Iterator<Item = TypeReferenceHandle> {
+    syntax
         .items
         .state_parameters(parameters)
         .iter()
         .map(|&handle| syntax.items.state_parameter(handle))
         .filter(|parameter| parameter.relevance != language_core::BindingRelevance::Erased)
-        .map(|parameter| declared_type(syntax, parameter.type_reference))
+        .map(|parameter| parameter.type_reference)
+}
+
+pub(super) fn declared_types(
+    syntax: &SyntaxTrees,
+    parameters: arena::HandleSpan<syntax_trees::item::StateParameterHandle>,
+    result: TypeReferenceHandle,
+) -> Result<(Vec<String>, Option<String>), &'static str> {
+    let parameter_types = runtime_parameters(syntax, parameters)
+        .map(|reference| declared_type(syntax, reference))
         .collect::<Result<Vec<_>, _>>()?;
     let result_type = result
         .is_valid()
@@ -205,6 +213,48 @@ pub struct DeclaredBoundaryMethod {
 }
 
 impl DeclaredBoundaryMethod {
+    /// Keep each published type identity paired with the canonical type of
+    /// the same runtime formal. Erased parameters have no arrival storage.
+    pub fn physical_types(
+        self,
+        syntax: &SyntaxTrees,
+        dense: &DenseSyntaxIndex,
+        typed: &typed_trees::side_table::TypedSideTable,
+    ) -> Result<
+        (
+            Vec<super::PhysicalEntryType>,
+            Option<super::PhysicalEntryType>,
+        ),
+        &'static str,
+    > {
+        let declaration = syntax.items.state_signature(self.requirement.signature);
+        let entry_type = |name: String, reference| {
+            dense
+                .type_reference_slot(reference)
+                .and_then(|slot| typed.type_reference_type(slot))
+                .map(|ty| (name, ty))
+                .ok_or("physical arrival lost its declared type")
+        };
+        let parameters = runtime_parameters(syntax, declaration.parameters);
+        let mut names = self.parameter_types.into_iter();
+        let types = parameters
+            .map(|reference| {
+                entry_type(
+                    names.next().ok_or("physical arrival lost a parameter")?,
+                    reference,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        if names.next().is_some() {
+            return Err("physical arrival has excess parameter types");
+        }
+        let result = self
+            .result_type
+            .map(|name| entry_type(name, declaration.return_type))
+            .transpose()?;
+        Ok((types, result))
+    }
+
     pub(crate) fn requirement_identity_for_signature(
         syntax: &SyntaxTrees,
         definition: &syntax_trees::item::TraitDefinition,

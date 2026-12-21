@@ -279,6 +279,9 @@ pub struct SideTableLoweringInput<'a> {
     pub entry_specialization: Option<SpecId>,
 }
 
+/// The published type spelling and its Stage 03 identity.
+pub type PhysicalEntryType = (String, typed_trees::side_table::TypeId);
+
 /// Target entry-contract metadata attached to a side-table [`Elaboration`] so
 /// `TerminalModule::program_entry_contract`, `TerminalModule::service_schema`,
 /// and `CallingPolicyRequest` resolve the bound entry schema and target calling
@@ -291,8 +294,8 @@ pub struct SideTableEntryContractInput<'a> {
     pub entry_schema: semantic_vocabulary::ProgramEntrySchema,
     pub semantic_arrival_requirement: &'a str, // Qualified requirement name for the semantic program entry.
     pub physical_arrival_requirement: Option<&'a str>, // Optional distinct physical entry requirement when hosted ABI differs.
-    pub physical_parameters: &'a [&'a str], // Surface type names for `physical_arrival_requirement` parameters.
-    pub physical_result: Option<&'a str>, // Surface type name for `physical_arrival_requirement` result, or `None` for Unit.
+    pub physical_parameters: &'a [PhysicalEntryType], // Surface type names for `physical_arrival_requirement` parameters.
+    pub physical_result: Option<&'a PhysicalEntryType>, // Surface type name for `physical_arrival_requirement` result, or `None` for Unit.
     pub physical_source_digest: [u8; 32], // Must be non-zero; anchors the physical entry declaration.
     pub policy_machine: Option<MachineId>, // Lowered calling-policy machine, when this target binds a custom policy.
     pub custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody, // Package or toolchain custody for proof-scope attribution.
@@ -769,6 +772,22 @@ pub fn populate_side_table_proof_scope(
     elaboration.module.scalars.scalar_applications.proof_scope = scope;
 }
 
+fn arrival_integer(
+    ty: typed_trees::side_table::TypeId,
+    address: IntegerType,
+) -> Option<IntegerType> {
+    use semantic_vocabulary::IntegerSign;
+    use typed_trees::side_table::TypeId;
+    match ty {
+        TypeId::ADDRESS => Some(address),
+        TypeId::I32 => IntegerType::new(IntegerSign::Signed, 32).ok(),
+        TypeId::I64 => IntegerType::new(IntegerSign::Signed, 64).ok(),
+        TypeId::U32 => IntegerType::new(IntegerSign::Unsigned, 32).ok(),
+        TypeId::U64 => IntegerType::new(IntegerSign::Unsigned, 64).ok(),
+        _ => None,
+    }
+}
+
 // An omitted result is the canonical Unit type. An explicitly empty
 // type identity is malformed and must be rejected by the encoder.
 fn declared_service_signature(
@@ -948,9 +967,9 @@ pub fn attach_side_table_program_entry_contracts(
                     entry
                         .physical_parameters
                         .iter()
-                        .map(|&name| name.to_owned())
+                        .map(|(name, _)| name.clone())
                         .collect(),
-                    entry.physical_result.map(str::to_owned),
+                    entry.physical_result.map(|(name, _)| name.clone()),
                     None,
                 )
             }
@@ -1175,18 +1194,35 @@ pub fn attach_side_table_program_entry_contracts(
                 storage_grant_carrier_key = Some(carrier_key);
             }
         }
-        let semantic_param_refs: Vec<&str> =
-            semantic_param_names.iter().map(String::as_str).collect();
+        use typed_trees::side_table::TypeId;
+        fn physical_type((name, ty): &(String, TypeId)) -> (&str, Option<TypeId>) {
+            (name, Some(*ty))
+        }
+        let physical_params: Vec<_> = entry
+            .physical_parameters
+            .iter()
+            .map(physical_type)
+            .collect();
+        let semantic_params: Vec<_> = semantic_param_names
+            .iter()
+            .map(|name| (name.as_str(), None))
+            .collect();
         let arrivals = std::iter::once((
             entry.semantic_arrival_requirement,
-            semantic_param_refs.as_slice(),
-            semantic_result_name.as_deref(),
+            semantic_params.as_slice(),
+            semantic_result_name.as_deref().map(|name| (name, None)),
         ))
         .chain(
             entry
                 .physical_arrival_requirement
                 .filter(|&name| name != entry.semantic_arrival_requirement)
-                .map(|name| (name, entry.physical_parameters, entry.physical_result)),
+                .map(|name| {
+                    (
+                        name,
+                        physical_params.as_slice(),
+                        entry.physical_result.map(physical_type),
+                    )
+                }),
         );
         let declaration_id = identities.intern(&entry.schema_identity());
         let application_id = identities.intern(entry.boundary_schema);
@@ -1216,11 +1252,11 @@ pub fn attach_side_table_program_entry_contracts(
                 {
                     continue;
                 }
-                let is_physical_hosted = entry.physical_arrival_requirement == Some(requirement)
-                    && requirement != entry.semantic_arrival_requirement;
-                let format_surface_type = |raw: &str| -> String {
-                    if is_physical_hosted
-                        && matches!(raw, "address" | "i32" | "u32" | "u64" | "i64")
+                let format_surface_type = |(raw, ty): (&str, Option<TypeId>)| {
+                    if !raw.is_empty()
+                        && ty
+                            .and_then(|ty| arrival_integer(ty, address_type))
+                            .is_some()
                     {
                         format!("named(name({raw}))")
                     } else {
@@ -1228,8 +1264,8 @@ pub fn attach_side_table_program_entry_contracts(
                     }
                 };
                 let formatted_params: Vec<String> =
-                    params.iter().map(|p| format_surface_type(p)).collect();
-                let formatted_result = result.map(&format_surface_type);
+                    params.iter().copied().map(format_surface_type).collect();
+                let formatted_result = result.map(format_surface_type);
                 let parameter_type_identities: Vec<_> = formatted_params
                     .iter()
                     .map(|param| surface.identities.intern(param))
@@ -1414,17 +1450,32 @@ pub fn attach_side_table_program_entry_contracts(
                     if is_direct_physical {
                         return Err("direct program arrival has no typed machine signature");
                     }
-                    let mut storage_type_with_access = |name: &str| -> (
-                        semantic_vocabulary::StructuralTypeId,
-                        terminal_psi::StructuralAccess,
-                    ) {
-                        // Synthetic startup surfaces have no source record to look up here.
-                        let mut storage_type = |name: &str| {
+                    let mut storage_type_with_access =
+                        |(name, ty): (&str, Option<TypeId>)| -> Result<_, &'static str> {
+                            if let Some(ty) = ty {
+                                let integer = arrival_integer(ty, address_type)
+                                    .ok_or("physical arrival has no supported scalar storage")?;
+                                let storage = ensure_side_table_structural_scalar(
+                                    &mut elaboration.module.types.structural_types,
+                                    &mut identities,
+                                    semantic_vocabulary::ScalarType::Integer(integer),
+                                    name,
+                                );
+                                return Ok((storage, terminal_psi::StructuralAccess::Owned));
+                            }
+                            if !is_linux_cli {
+                                let storage = ensure_side_table_extent_structural_type(
+                                    &mut elaboration.module.types.structural_types,
+                                    &mut elaboration.module.layouts.native_layouts,
+                                    &mut identities,
+                                    address_type,
+                                );
+                                return Ok((storage, terminal_psi::StructuralAccess::Owned));
+                            }
                             use semantic_vocabulary::{IntegerSign, ScalarType};
-                            if Some(name) == cli_arg_type.as_deref() {
-                                if let Some((existing_id, _)) = existing_cli_type {
-                                    return existing_id;
-                                }
+                            let storage = if let Some((existing_id, _)) = existing_cli_type {
+                                existing_id
+                            } else {
                                 let byte_ty = ensure_side_table_structural_scalar(
                                     &mut elaboration.module.types.structural_types,
                                     &mut identities,
@@ -1489,42 +1540,18 @@ pub fn attach_side_table_program_entry_contracts(
                                         requires: Vec::new(),
                                     },
                                 );
-                                return outer_id;
-                            }
-                            let integer = match name {
-                                "Extent" => {
-                                    return ensure_side_table_extent_structural_type(
-                                        &mut elaboration.module.types.structural_types,
-                                        &mut elaboration.module.layouts.native_layouts,
-                                        &mut identities,
-                                        address_type,
-                                    );
-                                }
-                                "address" => address_type,
-                                "i32" => IntegerType::new(IntegerSign::Signed, 32).expect("i32"),
-                                "u64" => IntegerType::new(IntegerSign::Unsigned, 64).expect("u64"),
-                                _ => IntegerType::new(IntegerSign::Unsigned, 32).expect("u32"),
+                                outer_id
                             };
-                            let scalar = ScalarType::Integer(integer);
-                            ensure_side_table_structural_scalar(
-                                &mut elaboration.module.types.structural_types,
-                                &mut identities,
-                                scalar,
-                                name,
-                            )
+                            Ok((storage, terminal_psi::StructuralAccess::SharedBorrow))
                         };
-                        let access = if Some(name) == cli_arg_type.as_deref() {
-                            terminal_psi::StructuralAccess::SharedBorrow
-                        } else {
-                            terminal_psi::StructuralAccess::Owned
-                        };
-                        (storage_type(name), access)
-                    };
-                    let result = result.map(|name| storage_type_with_access(name).0);
+                    let result = result
+                        .map(&mut storage_type_with_access)
+                        .transpose()?
+                        .map(|(storage, _)| storage);
                     let mut parameters = Vec::with_capacity(names.len());
                     let mut formals = Vec::with_capacity(names.len());
                     for (idx, &name) in names.iter().enumerate() {
-                        let (structural_type, access) = storage_type_with_access(name);
+                        let (structural_type, access) = storage_type_with_access(name)?;
                         parameters.push(terminal_psi::CallingAbiParameter {
                             structural_type,
                             callback_backing: Some(structural_type),
@@ -8644,9 +8671,7 @@ pub fn lower_side_table_declaration_forms_for_sources(
                                 kind,
                                 IntrinsicDeclaration::Signed | IntrinsicDeclaration::Unsigned
                             )
-                        })
-                        || (arg.path.len() == 1
-                            && matches!(arg.path[0].as_str(context.syntax), "u" | "i"));
+                        });
                     if is_width_ctor && let [width] = &app.arguments[..] {
                         if width.type_reference.is_valid() {
                             let selected = match context

@@ -189,36 +189,30 @@ pub(in crate::side_table_lowering) fn is_abstract_trait_law(
     abstract_trait_law_info(context, machine).is_some()
 }
 
-fn split_trait_call<'syntax>(
+fn trait_call_members<'syntax>(
     syntax: &'syntax syntax_trees::SyntaxTrees,
     call: &'syntax syntax_trees::expression::TableCallExpression,
     default_trait_param: Option<&'syntax str>,
 ) -> Option<(&'syntax str, &'syntax str)> {
-    let target = call.target.as_str(syntax);
-    if !target.is_empty() {
-        if let Some((prefix, leaf)) = target.rsplit_once("::") {
-            return Some((prefix, leaf));
-        }
-        if call.target_is_static
-            && call.receiver.is_valid()
-            && let ExpressionNode::Name { members, .. } =
-                syntax.expressions.expression(call.receiver)
-            && let [prefix] = syntax.expressions.identifier_path_members(*members)
-        {
-            return Some((prefix.as_str(syntax), target));
-        }
-        return Some((default_trait_param?, target));
+    if call.target_is_static
+        && call.receiver.is_valid()
+        && let ExpressionNode::Name { members, .. } = syntax.expressions.expression(call.receiver)
+        && let [owner] = syntax.expressions.identifier_path_members(*members)
+        && !call.target.as_str(syntax).is_empty()
+    {
+        return Some((owner.as_str(syntax), call.target.as_str(syntax)));
     }
     if call.callee.is_valid()
         && let ExpressionNode::Name { members, .. } = syntax.expressions.expression(call.callee)
     {
         return match syntax.expressions.identifier_path_members(*members) {
             [only] => Some((default_trait_param?, only.as_str(syntax))),
-            [prefix, leaf] => Some((prefix.as_str(syntax), leaf.as_str(syntax))),
+            [owner, method] => Some((owner.as_str(syntax), method.as_str(syntax))),
             _ => None,
         };
     }
-    None
+    let target = call.target.as_str(syntax);
+    (!target.is_empty()).then_some((default_trait_param?, target))
 }
 
 fn lower_abstract_trait_term(
@@ -245,7 +239,7 @@ fn lower_abstract_trait_term(
             )
         }
         ExpressionNode::Call(call) => {
-            let (qualifier, method_name) = split_trait_call(syntax, call, default_trait_param)?;
+            let (qualifier, method_name) = trait_call_members(syntax, call, default_trait_param)?;
             let &(_, _, decl_index, arity) = op_decls
                 .iter()
                 .find(|(trait_param, op, _, _)| trait_param == qualifier && op == method_name)?;
@@ -560,7 +554,8 @@ pub(super) fn append_abstract_trait_law(
         let ExpressionNode::Call(call) = syntax.expressions.expression(call_expr) else {
             return Err(invalid());
         };
-        let (qualifier, method_name) = split_trait_call(syntax, call, None).ok_or_else(invalid)?;
+        let (qualifier, method_name) =
+            trait_call_members(syntax, call, None).ok_or_else(invalid)?;
         let arg_handles = syntax.expressions.expression_handles(call.arguments);
         let &(_, _, stmt_pos, arity) = law_decls
             .iter()

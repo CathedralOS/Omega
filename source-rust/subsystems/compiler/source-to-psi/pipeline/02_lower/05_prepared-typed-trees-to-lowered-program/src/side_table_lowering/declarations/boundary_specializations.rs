@@ -2195,106 +2195,30 @@ pub(in super::super) fn resolve_callback_bound_signature_handle(
         .type_reference(type_reference)
     {
         syntax_trees::types::TypeReferenceNode::Callable { signature } => Some(*signature),
-        syntax_trees::types::TypeReferenceNode::Named(ident) => {
-            let sym = context
+        syntax_trees::types::TypeReferenceNode::Named(_)
+        | syntax_trees::types::TypeReferenceNode::StaticSelection(_) => {
+            let symbol = context
                 .resolved
-                .type_symbol(context.dense_index, type_reference);
-            if let Some(symbol) = sym
-                && let Some(item_handle) = context.item_for_symbol(symbol.raw())
-            {
-                match context.syntax.items.item(item_handle) {
-                    syntax_trees::item::Item::Data(data) => {
-                        if let Some(alias_ref) = data.generic_instance {
-                            return resolve_callback_bound_signature_handle(context, alias_ref);
-                        }
-                    }
-                    syntax_trees::item::Item::TypeAlias(alias) => {
-                        let target_ref = if alias.expansion.is_valid() {
-                            alias.expansion
-                        } else {
-                            alias.authored_expansion
-                        };
-                        return resolve_callback_bound_signature_handle(context, target_ref);
-                    }
-                    _ => {}
+                .type_symbol(context.dense_index, type_reference)?;
+            if let Some((owner, ordinal)) = context.resolved.trait_method(symbol) {
+                let definition = context.trait_definition(owner)?;
+                return context
+                    .syntax
+                    .items
+                    .state_signatures(definition.machines)
+                    .get(ordinal as usize)
+                    .copied();
+            }
+            let handle = context.item_for_symbol(symbol.raw())?;
+            let target = match context.syntax.items.item(handle) {
+                syntax_trees::item::Item::Data(data) => data.generic_instance?,
+                syntax_trees::item::Item::TypeAlias(alias) if alias.expansion.is_valid() => {
+                    alias.expansion
                 }
-            }
-            let target_name = ident.as_str(context.syntax);
-            if let Some((trait_part, method_name)) = target_name.rsplit_once("::") {
-                let trait_name = trait_part
-                    .rsplit_once("::")
-                    .map_or(trait_part, |(_, name)| name);
-                for &item_handle in &context.syntax.roots.items {
-                    if let syntax_trees::item::Item::Trait(trait_def) =
-                        context.syntax.items.item(item_handle)
-                        && trait_def.name.as_str(context.syntax) == trait_name
-                    {
-                        for &sig_handle in context.syntax.items.state_signatures(trait_def.machines)
-                        {
-                            let sig = context.syntax.items.state_signature(sig_handle);
-                            if sig.name.as_str(context.syntax) == method_name {
-                                return Some(sig_handle);
-                            }
-                        }
-                    }
-                }
-            }
-            for &item_handle in &context.syntax.roots.items {
-                match context.syntax.items.item(item_handle) {
-                    syntax_trees::item::Item::Data(data)
-                        if data.name.as_str(context.syntax) == target_name =>
-                    {
-                        if let Some(alias_ref) = data.generic_instance {
-                            return resolve_callback_bound_signature_handle(context, alias_ref);
-                        }
-                    }
-                    syntax_trees::item::Item::TypeAlias(alias)
-                        if alias.name.as_str(context.syntax) == target_name =>
-                    {
-                        let target_ref = if alias.expansion.is_valid() {
-                            alias.expansion
-                        } else {
-                            alias.authored_expansion
-                        };
-                        return resolve_callback_bound_signature_handle(context, target_ref);
-                    }
-                    _ => {}
-                }
-            }
-            None
-        }
-        syntax_trees::types::TypeReferenceNode::StaticSelection(path) => {
-            let members = &path.path;
-            if members.len() >= 2 {
-                let method_name = members[members.len() - 1].as_str(context.syntax);
-                let trait_name = members[members.len() - 2].as_str(context.syntax);
-                for &item_handle in &context.syntax.roots.items {
-                    if let syntax_trees::item::Item::Trait(trait_def) =
-                        context.syntax.items.item(item_handle)
-                        && trait_def.name.as_str(context.syntax) == trait_name
-                    {
-                        for &sig_handle in context.syntax.items.state_signatures(trait_def.machines)
-                        {
-                            let sig = context.syntax.items.state_signature(sig_handle);
-                            if sig.name.as_str(context.syntax) == method_name {
-                                return Some(sig_handle);
-                            }
-                        }
-                    }
-                }
-            }
-            if let Some(symbol) = context
-                .resolved
-                .type_symbol(context.dense_index, type_reference)
-                && let Some(&(sig_handle, _)) = context
-                    .resolved
-                    .boundary_members
-                    .iter()
-                    .find(|&&(_, s)| s == symbol)
-            {
-                return Some(sig_handle);
-            }
-            None
+                syntax_trees::item::Item::TypeAlias(alias) => alias.authored_expansion,
+                _ => return None,
+            };
+            resolve_callback_bound_signature_handle(context, target)
         }
         _ => None,
     }

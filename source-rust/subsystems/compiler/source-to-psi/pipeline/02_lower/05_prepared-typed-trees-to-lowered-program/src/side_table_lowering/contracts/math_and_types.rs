@@ -46,7 +46,7 @@ pub(super) fn math_integer_cast_target(
     }
     match context.syntax.type_references.type_reference(type_ref) {
         syntax_trees::types::TypeReferenceNode::Named(ident) => {
-            if ident.as_str(context.syntax) == "Int" {
+            if context.type_reference_type(type_ref) == Some(TypeId::UNTYPED_INT) {
                 Some(MathIntegerCastTarget::Int)
             } else if super::super::access::library_member(
                 context,
@@ -2476,6 +2476,17 @@ fn resolve_static_arg_u64(
     None
 }
 
+fn integer_constructor_sign(
+    context: &SideTableContext<'_>,
+    expression: ExpressionHandle,
+) -> Option<u32> {
+    match intrinsic_expression(context, expression)? {
+        IntrinsicDeclaration::Unsigned => Some(0),
+        IntrinsicDeclaration::Signed => Some(1),
+        _ => None,
+    }
+}
+
 fn try_compare_applied_type_expr(
     context: &SideTableContext<'_>,
     scope: &ClauseScope<'_>,
@@ -2483,7 +2494,7 @@ fn try_compare_applied_type_expr(
     other_expr: ExpressionHandle,
 ) -> Option<bool> {
     let ExpressionNode::Name {
-        members,
+        members: _,
         application: Some(app),
     } = context.syntax.expressions.expression(applied_expr)
     else {
@@ -2491,9 +2502,7 @@ fn try_compare_applied_type_expr(
     };
     let (other_ty, _) = resolve_type_expr_to_type_id(context, scope, other_expr)?;
     let other_row = context.typed.type_pool.row(other_ty)?;
-    let idents = context.syntax.expressions.identifier_path_members(*members);
-    if idents.len() == 1 && matches!(idents[0].as_str(context.syntax), "u" | "i") {
-        let want_signed = u32::from(idents[0].as_str(context.syntax) == "i");
+    if let Some(want_signed) = integer_constructor_sign(context, applied_expr) {
         if app.arguments.len() != 1 {
             return None;
         }
@@ -2674,7 +2683,7 @@ pub(super) fn type_equation_mismatch(
         // `T` is `Second<6>` and explicit `N` is `5`.
         for (subject, applied) in [(binary.left, binary.right), (binary.right, binary.left)] {
             let ExpressionNode::Name {
-                members,
+                members: _,
                 application: Some(app),
             } = context.syntax.expressions.expression(applied)
             else {
@@ -2687,12 +2696,9 @@ pub(super) fn type_equation_mismatch(
             let Some(other_row) = context.typed.type_pool.row(other_ty) else {
                 continue;
             };
-            let idents = context.syntax.expressions.identifier_path_members(*members);
-            if idents.len() == 1
-                && matches!(idents[0].as_str(context.syntax), "u" | "i")
+            if let Some(want_signed) = integer_constructor_sign(context, applied)
                 && app.arguments.len() == 1
             {
-                let want_signed = u32::from(idents[0].as_str(context.syntax) == "i");
                 let actual_bits = if other_row.kind == TypeKind::Int
                     && other_row.data_first == want_signed
                     && other_row.data_second > 0

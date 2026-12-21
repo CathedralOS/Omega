@@ -124,6 +124,25 @@ fn resolve_provider(
     is_subject: bool,
     target: Option<source_text::SourceId>,
 ) -> Option<SideTableProviderSelectionIdentity> {
+    let requested_member = semantic_vocabulary::SourceLocator::parse(path)
+        .filter(|locator| locator.alias.is_none())
+        .and_then(|locator| locator.direct_member());
+    let owns_member = |owner: SymbolId, name: &str, machines| {
+        requested_member.is_some_and(|(requested_owner, member)| {
+            name == requested_owner
+                && syntax
+                    .items
+                    .state_signatures(machines)
+                    .iter()
+                    .any(|&signature| {
+                        syntax.items.state_signature(signature).name.as_str(syntax) == member
+                            && resolved
+                                .boundary_member(signature)
+                                .and_then(|symbol| resolved.trait_method(symbol))
+                                .is_some_and(|(selected, _)| selected == owner)
+                    })
+        })
+    };
     let mut matches = syntax
         .root_item_handles()
         .iter()
@@ -135,17 +154,11 @@ fn resolve_provider(
                     if is_subject
                         && definition.is_boundary
                         && (definition.name.as_str(syntax) == path
-                            || path.rsplit_once("::").is_some_and(|(owner, member)| {
-                                definition.name.as_str(syntax) == owner
-                                    && syntax
-                                        .items
-                                        .state_signatures(definition.machines)
-                                        .iter()
-                                        .any(|&sig| {
-                                            syntax.items.state_signature(sig).name.as_str(syntax)
-                                                == member
-                                        })
-                            })) =>
+                            || owns_member(
+                                symbol,
+                                definition.name.as_str(syntax),
+                                definition.machines,
+                            )) =>
                 {
                     definition.name.source_span()
                 }

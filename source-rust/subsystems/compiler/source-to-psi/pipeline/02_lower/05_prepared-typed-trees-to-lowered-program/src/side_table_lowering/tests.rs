@@ -775,7 +775,7 @@ fn service_signatures_reject_missing_types_and_preserve_omitted_results() {
         entry_schema: semantic_vocabulary::ProgramEntrySchema::HostedApplication,
         semantic_arrival_requirement: "Startup::arrive",
         physical_arrival_requirement: Some("Startup::enter"),
-        physical_parameters: &[""],
+        physical_parameters: &[("".into(), TypeId::U32)],
         physical_result: None,
         physical_source_digest: [0; 32],
         policy_machine: None,
@@ -1073,6 +1073,53 @@ fn attach_provider_selections_publishes_calling_policy_inherited_receivers_and_u
 }
 
 #[test]
+fn hosted_arrival_uses_declared_signed_width_even_for_an_alias() {
+    use semantic_vocabulary::{IntegerSign, IntegerType, ScalarType};
+    let mut elaboration = lowered_addition();
+    let entry = super::MachineId::new(1).unwrap();
+    elaboration.module.entry = Some(terminal_psi::TargetMachineCallable::Machine(entry));
+    let physical_parameters = [("Offset".into(), TypeId::I64)];
+    let contract = super::SideTableEntryContractInput {
+        calling_origin: None,
+        target_name: "linux_x86_64",
+        entry_machine: None,
+        boundary_schema: "Startup",
+        entry_schema: semantic_vocabulary::ProgramEntrySchema::HostedApplication,
+        semantic_arrival_requirement: "Startup::arrive",
+        physical_arrival_requirement: Some("Startup::enter"),
+        physical_parameters: &physical_parameters,
+        physical_result: None,
+        physical_source_digest: [1; 32],
+        policy_machine: Some(entry),
+        custody: semantic_vocabulary::compiler_evaluation::DeclarationCustody::Toolchain,
+    };
+    super::attach_side_table_program_entry_contracts(
+        &mut elaboration,
+        &[contract],
+        IntegerType::supported_address_representation(),
+    )
+    .unwrap();
+    let storage = elaboration
+        .module
+        .interfaces
+        .calling_abi_signatures
+        .iter()
+        .map(|signature| signature.storage.as_ref().unwrap())
+        .find(|storage| storage.parameters.len() == 1)
+        .unwrap();
+    let declared = elaboration
+        .module
+        .structural_type(storage.parameters[0].structural_type)
+        .unwrap();
+    assert_eq!(
+        declared.shape,
+        terminal_psi::StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(
+            IntegerType::new(IntegerSign::Signed, 64).unwrap()
+        ))
+    );
+}
+
+#[test]
 fn entry_signatures_keep_complete_structural_backing() {
     use semantic_vocabulary::compiler_evaluation::DeclarationCustody;
 
@@ -1089,8 +1136,12 @@ fn entry_signatures_keep_complete_structural_backing() {
             entry_schema: semantic_vocabulary::ProgramEntrySchema::HostedApplication,
             semantic_arrival_requirement: "Startup::arrive",
             physical_arrival_requirement: Some("Startup::enter"),
-            physical_parameters: &["u64", "address", "i32"],
-            physical_result: Some("i32"),
+            physical_parameters: &[
+                ("u64".into(), TypeId::U64),
+                ("address".into(), TypeId::ADDRESS),
+                ("i32".into(), TypeId::I32),
+            ],
+            physical_result: Some(&("i32".into(), TypeId::I32)),
             physical_source_digest: [1; 32],
             policy_machine: Some(entry),
             custody: DeclarationCustody::Toolchain,
@@ -1176,7 +1227,10 @@ fn entry_signatures_deduplicate_shared_semantic_arrival_across_targets() {
                 entry_schema: semantic_vocabulary::ProgramEntrySchema::ProgramStorageApplication,
                 semantic_arrival_requirement: "ProgramStorageEntry::enter",
                 physical_arrival_requirement: Some("LinuxX86_64Arrival::arrive"),
-                physical_parameters: &["u64", "address"],
+                physical_parameters: &[
+                    ("u64".into(), TypeId::U64),
+                    ("address".into(), TypeId::ADDRESS),
+                ],
                 physical_result: None,
                 physical_source_digest: [1; 32],
                 policy_machine: Some(entry),
@@ -1191,7 +1245,7 @@ fn entry_signatures_deduplicate_shared_semantic_arrival_across_targets() {
                 semantic_arrival_requirement: "ProgramStorageEntry::enter",
                 physical_arrival_requirement: Some("WindowsX86_64Arrival::arrive"),
                 physical_parameters: &[],
-                physical_result: Some("u32"),
+                physical_result: Some(&("u32".into(), TypeId::U32)),
                 physical_source_digest: [2; 32],
                 policy_machine: Some(entry),
                 custody: DeclarationCustody::Toolchain,
@@ -10275,8 +10329,8 @@ fn direct_arrival_preserves_the_typed_scalar_order_and_result() {
             boundary_schema: "Startup",
             semantic_arrival_requirement: "Startup::enter",
             physical_arrival_requirement: Some("Startup::enter"),
-            physical_parameters: &["Alias", "Alias"],
-            physical_result: Some("Alias"),
+            physical_parameters: &[("Alias".into(), TypeId::I32), ("Alias".into(), TypeId::I32)],
+            physical_result: Some(&("Alias".into(), TypeId::I32)),
             physical_source_digest: [1; 32],
             policy_machine: Some(entry),
             custody: DeclarationCustody::Toolchain,
