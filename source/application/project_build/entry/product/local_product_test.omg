@@ -1,3 +1,4 @@
+use host/installed_requests.omg as installed;
 use product/declarations/imported_member.omg as imported;
 use host/provider_requests.omg as selections;
 use host/provider_requests_test.omg as provider_fixture;
@@ -40,6 +41,56 @@ public trait LocalCaptureTests {
     )
         terminates?
         crashes? Trap;
+}
+
+machine returned_application(
+    storage: @|buffers|::Buffers
+) -> |local|::Admission
+    crashes? Trap {
+    mutable selected: |local|::SelectedRoots;
+    mutable policy: |providers|::Targeted;
+    let result: |receiver|::Invocation = |receiver|::Invocation::Completed {
+        receiver_type: 12,
+        root_id: 41,
+        proof: |receiver|::ProofLimit::Absent,
+        destination: |product|::Destination::Named { variant: |role|::PRODUCT_VARIANT_APPLICATION, length: 4 },
+        tests_disabled: true
+    };
+    let admitted: |local|::Admission = |local|::admit(
+        result,
+        @storage.session,
+        "demo",
+        @storage.companion,
+        |targets|::PROFILE_ALPHA_BOOTSTRAP,
+        @mutable policy,
+        @mutable selected
+    );
+    |fixture|::check(selected.count == 0 && policy.target == |catalog|::TARGET_NONE);
+    admitted
+}
+
+public machine test_site_free_application_needs_a_binding_without_reusing_a_previous_owner(
+    storage: @mutable |buffers|::Buffers
+)
+    satisfies LocalCaptureTests::run
+    terminates?
+    crashes? Trap {
+    storage.companion.entry_id = 2;
+    let fingerprint: [u8; 32] = storage.companion.fingerprint;
+    |fixture|::check(|installed|::install(@storage.companion, 2, @fingerprint, @mutable storage.session));
+    storage.session.host.receiver_type = 12;
+    |fixture|::check(storage.session.last_activation == 0 && !storage.session.host.roots.active);
+    |fixture|::check(returned_application(storage) in |local|::Admission::MissingBinding);
+    storage.session.last_activation = 8;
+    |fixture|::check(returned_application(storage) in |local|::Admission::MissingBinding);
+    storage.session.host.receiver_type = 13;
+    |fixture|::check(returned_application(storage) in |local|::Admission::InvalidReceiver);
+    storage.session.host.receiver_type = 12;
+    storage.companion.fingerprint[0] = 1u8;
+    |fixture|::check(returned_application(storage) in |local|::Admission::InvalidReceiver);
+    storage.companion.fingerprint[0] = 0u8;
+    storage.companion.roots.count = 1;
+    |fixture|::check(returned_application(storage) in |local|::Admission::InvalidReceiver);
 }
 
 public machine test_executed_paths_survive_publication_reuse_only_for_the_returning_owner(
@@ -417,6 +468,18 @@ public machine test_two_targets_select_different_local_machines(
     |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_WINDOWS_X64, 2) in |local|::Selection::Missing);
     |fixture|::check(select(@roots, @build_file, "other", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::Refused);
     |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 1) in |local|::Selection::Refused);
+    // An Alpha binding is selected by its executed slot, even when
+    // another target has an earlier binding on the same source page.
+    let apple: u32 = roots.rows[1].slot;
+    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "alpha_bootstrap::ProgramEntry");
+    match select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_ALPHA_BOOTSTRAP, 1) {
+        |local|::Selection::Selected { slot, symbol } -> |fixture|::check(slot.owner == |targets|::PROFILE_ALPHA_BOOTSTRAP && symbol == (primary as u64)),
+        _ -> {
+            crash Trap;
+        }
+    };
+    |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_ALPHA_BOOTSTRAP, 0) in |local|::Selection::Refused);
+    roots.rows[1].slot = apple;
     // Target selection cannot hide a malformed binding for another profile.
     typed.sym_types[main_row] = |types|::intern_type(@mutable typed.pool, |types|::TY_KIND_MACHINE, 0, 0, |types|::TYPE_U32);
     |fixture|::check(select(@roots, @build_file, "app", @member, product, @parameters[..], @typed, |targets|::PROFILE_LINUX_X64, 0) in |local|::Selection::UnexpectedResult);
@@ -638,6 +701,13 @@ public machine test_plan_requires_the_executed_build_operand()
     |fixture|::check(plan(absent, "product.omg", successor, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Refused);
     successor.run_tests = true;
     |fixture|::check(plan(entry, "product.omg", successor, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Refused);
+    let other: |local|::PlanResult = plan(entry, "build.omg", request, |targets|::PROFILE_ALPHA_BOOTSTRAP, @roots, @expressions, @mutable test);
+    |fixture|::check(
+        match other {
+            |local|::PlanResult::InvalidCount { selected } -> selected == 0,
+            _ -> false
+        }
+    );
     |fixture|::check(plan(entry, "build.omg", request, |targets|::PROFILE_MACOS_ARM64, @roots, @expressions, @mutable test) in |local|::PlanResult::InvalidCount);
     check_message(@test.product, @roots, false, "selected target `macos_arm64` has no bound required root slot `macos_arm64::ProgramEntry`");
     roots.rows[1] = roots.rows[0];
@@ -649,8 +719,19 @@ public machine test_plan_requires_the_executed_build_operand()
     expressions.nodes[4] = |values|::ExpressionNode::Call { value: call };
     expressions.count = 5;
     roots.count = 2;
-    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::InvalidCount);
+    let repeated: |local|::PlanResult = plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test);
+    |fixture|::check(
+        match repeated {
+            |local|::PlanResult::InvalidCount { selected } -> selected == 2,
+            _ -> false
+        }
+    );
     check_message(@test.product, @roots, true, "root slot `linux_x86_64::ProgramEntry` is already bound to `|app|::start`; it cannot also bind `|app|::main`");
+    roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "alpha_bootstrap::ProgramEntry");
+    |fixture|::check(plan(entry, "build.omg", request, |targets|::PROFILE_ALPHA_BOOTSTRAP, @roots, @expressions, @mutable test) in |local|::PlanResult::Planned);
+    |fixture|::check(test.product.validated.binding_count == 1 && test.product.validated.binding_indices[0] == 1);
+    |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::Planned);
+    |fixture|::check(test.product.validated.binding_count == 1 && test.product.validated.binding_indices[0] == 0);
     roots.rows[1].slot = |symbols|::intern_name(@mutable roots.names, "linux_x86_64::CliEntry");
     |fixture|::check(plan(entry, "build.omg", request, target, @roots, @expressions, @mutable test) in |local|::PlanResult::InvalidCount);
     check_message(

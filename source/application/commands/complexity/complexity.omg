@@ -761,7 +761,15 @@ machine build_and_analyze_with_slabs(
     transition |page_slabs|::allocate_project(|page_slabs|::DEFAULT_PAGE_CAPACITY, |page_slabs|::DEFAULT_PAGE_CAPACITY, |page_slabs|::DEFAULT_PAGE_CAPACITY) {
         |page_slabs|::ProjectAllocation::Failed -> fail_analysis(),
         |page_slabs|::ProjectAllocation::Ready { slabs as owned_slabs } -> {
-            mutable slabs: |page_slabs|::ProjectSlabs = move owned_slabs;
+            mutable owned_pages: |page_slabs|::ProjectStorage = move owned_slabs;
+            mutable page_loan: |page_slabs|::ProjectLoan = |page_slabs|::ProjectLoan::Idle;
+            |page_slabs|::borrow_project(@mutable owned_pages, @mutable page_loan);
+            mutable slabs: |page_slabs|::ProjectSlabs = match page_loan {
+                |page_slabs|::ProjectLoan::Active { pages as table } -> move table,
+                |page_slabs|::ProjectLoan::Idle -> {
+                    crash Trap;
+                }
+            };
             let result: SingleAnalysisOutcome = blocks? build_and_analyze_inner(
                 command,
                 display_path,
@@ -780,7 +788,7 @@ machine build_and_analyze_with_slabs(
                 frontend_workspace,
                 @mutable slabs
             );
-            |page_slabs|::release_project(move slabs);
+            |page_slabs|::release_project(move owned_pages);
             result
         }
     }
@@ -891,7 +899,15 @@ machine check_product_and_analyze_with_slabs(
     transition |page_slabs|::allocate(|page_slabs|::DEFAULT_PAGE_CAPACITY) {
         |page_slabs|::Allocation::Failed -> fail_analysis(),
         |page_slabs|::Allocation::Ready { slabs as owned_slabs } -> {
-            mutable slabs: |page_slabs|::PageSlabs = move owned_slabs;
+            mutable owned_pages: |page_slabs|::PageStorage = move owned_slabs;
+            mutable page_loan: |page_slabs|::Loan = |page_slabs|::Loan::Idle;
+            |page_slabs|::borrow_pages(@mutable owned_pages, @mutable page_loan);
+            mutable slabs: |page_slabs|::PageSlabs = match page_loan {
+                |page_slabs|::Loan::Active { pages as table } -> move table,
+                |page_slabs|::Loan::Idle -> {
+                    crash Trap;
+                }
+            };
             let check: |project|::SourceCheck = blocks? |project|::check_product(
                 |build_sources|::Origin::Product,
                 source,
@@ -902,7 +918,7 @@ machine check_product_and_analyze_with_slabs(
                 @mutable slabs,
                 frontend_workspace
             );
-            |page_slabs|::release(move slabs);
+            |page_slabs|::release(move owned_pages);
             transition !|project|::accepted(check) {
                 true -> {
                     report_check_refusal(check, display_path, frontend_workspace, request.verbose);

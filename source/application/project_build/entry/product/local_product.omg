@@ -455,7 +455,9 @@ public machine admit(
             transition {
                 !named -> Admission::NotApplication,
                 !ordinary -> Admission::UnsupportedProofLimit,
-                receiver_type == 0 || root_id == 0 || session.last_activation == 0 -> Admission::InvalidReceiver,
+                receiver_type == 0 || root_id == 0 -> Admission::InvalidReceiver,
+                |installed|::request_free_receiver(companion, session, receiver_type) -> Admission::MissingBinding,
+                session.last_activation == 0 -> Admission::InvalidReceiver,
                 session.host.roots.original.root != root_id || session.host.roots.original.record_type != receiver_type -> Admission::InvalidReceiver,
                 session.host.roots.root_count != companion.roots.count || session.host.roots.committed == 0 -> Admission::MissingBinding,
                 session.host.roots.group_count != 0 || session.host.roots.enabled_unsafe_atoms.bits != 0 -> Admission::UnsupportedRequests,
@@ -491,7 +493,7 @@ public data PlanResult [copy] {
     case NeedsPackages;
     case NeedsProviders;
     case InvalidDependencies(reason: |children|::Result);
-    case InvalidCount;
+    case InvalidCount(selected: u64);
     case Invalid(status: u8);
     case Refused;
 }
@@ -595,7 +597,7 @@ machine validate_application(
         planning.validated.evaluated_settings.proof_index_expansion_terms != |settings|::DEFAULT_PROOF_INDEX_EXPANSION_TERMS -> PlanResult::Refused,
         planning.validated.target_check_plan.status != |checked|::CHECKED_OK || bit == 0 || planning.validated.target_check_plan.realization_targets_mask != bit ->
             PlanResult::Refused,
-        planning.validated.binding_count != 1 -> PlanResult::InvalidCount,
+        planning.validated.binding_count != 1 -> PlanResult::InvalidCount { selected: planning.validated.binding_count },
         !primary.exists || planning.manifest.authored_binding_count != roots.count -> PlanResult::Refused,
         _ -> {
             let index: u64 = planning.validated.binding_indices[0];

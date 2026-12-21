@@ -3,7 +3,6 @@
 use project_build/activation.omg;
 use project_build/build_sources.omg as sources;
 use project_build/page_slabs.omg;
-use {omega}/language/core/memory/run.omg;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
 use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
@@ -147,9 +146,9 @@ machine additional(
     count: u64
 ) -> bool
     requires index <= count {
-    let additional_pages: @[|batch|::ParsedSource] = |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@slabs.additional);
-    let additional_bindings: @[|resolver|::ResolvedPage] = |run|::Run::as_slice::<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage>(@slabs.additional_bindings);
-    let typed_pages: @[|typing|::TypedPage] = |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@slabs.typed_pages);
+    let additional_pages: @[|batch|::ParsedSource] = @slabs.additional[..];
+    let additional_bindings: @[|resolver|::ResolvedPage] = @slabs.additional_bindings[..];
+    let typed_pages: @[|typing|::TypedPage] = @slabs.typed_pages[..];
     additional_loop(additional_pages, additional_bindings, typed_pages, index, count)
 }
 
@@ -178,7 +177,7 @@ public machine checked_pages(
     slabs: @|page_slabs|::PageSlabs
 ) -> bool {
     let count: u64 = inputs.requests.local_count;
-    let typed_pages: @[|typing|::TypedPage] = |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@slabs.typed_pages);
+    let typed_pages: @[|typing|::TypedPage] = @slabs.typed_pages[..];
     transition {
         count >= inputs.prepared.file_count || inputs.prepared.file_count > inputs.files.length || inputs.prepared.byte_count > inputs.pool.length || typed_pages.length == 0 ->
             false,

@@ -10,7 +10,6 @@ use arguments/build_inputs.omg as capture;
 use project_build/local_build_imports.omg as local;
 use project_build/bundled_input.omg as bundled;
 use project_build/page_slabs.omg;
-use {omega}/language/core/memory/run.omg;
 use {omega}/language/core/authority/filesystem_authority.omg as auth;
 use {system}/virtual_memory/virtual_memory.omg as vm;
 use {build_inputs_build_execution_inputs}/build_imports.omg as authored;
@@ -868,7 +867,7 @@ public machine retain_child(
     }
 }
 
-data Retained<'source, 'catalog> [copy] {
+public data Retained<'source, 'catalog> [copy] {
     case Local;
     case Bundled(bytes: @'source [u8], entries: @'catalog [|member|::Entry]);
 }
@@ -963,7 +962,7 @@ machine discover_retained<'source, 'catalog>(
     }
 }
 
-machine load_retained<'source, 'catalog>(
+public machine load_retained<'source, 'catalog>(
     requests: @|authored|::EntryImports,
     frozen: @Successors,
     origin: Retained<'source, 'catalog>,
@@ -1015,7 +1014,7 @@ public machine scan_pages<'stage, 'library>(
     end: u64
 ) -> bool
     requires index <= end {
-    let additional: @[|batch|::ParsedSource] = |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@slabs.additional);
+    let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
     scan_pages_loop(origin, workspace, additional, index, end)
 }
 
@@ -1315,14 +1314,7 @@ public machine parse_supplied(
             let parsed: |batch|::BatchResult = parse_range(workspace, slabs, first, end, used);
             transition parsed {
                 |batch|::BatchResult::Complete { .. } -> {
-                    let status: u8 = attach(
-                        workspace,
-                        |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@slabs.additional),
-                        selection,
-                        prepared,
-                        first,
-                        end
-                    );
+                    let status: u8 = attach(workspace, @slabs.additional[..], selection, prepared, first, end);
                     transition {
                         status == |prelude|::PRELUDE_OK -> parsed,
                         status == |prelude|::PRELUDE_CAPACITY -> |batch|::BatchResult::PageCapacity,
@@ -1380,7 +1372,7 @@ public machine parse_range(
 ) -> |batch|::BatchResult
     crashes? Trap {
     mutable pending: |sources|::SourceSelection;
-    let additional: @mutable [|batch|::ParsedSource] = |run|::Run::as_mut_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@mutable slabs.additional);
+    let additional: @mutable [|batch|::ParsedSource] = @mutable slabs.additional[..];
     transition {
         first == 0 || first > end || end > workspace.files.length || used > workspace.pool.length || end > pending.flags.length ->
             |batch|::BatchResult::InvalidSource,
@@ -1595,18 +1587,7 @@ public machine resolve_selected(
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
     declarations_only: bool
 ) -> |resolver|::ModuleResult {
-    let additional: @[|batch|::ParsedSource] = |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@slabs.additional);
-    resolve_selected_runs(roots, inputs, additional, @mutable slabs.additional_bindings, resolved, declarations_only)
-}
-
-machine resolve_selected_runs(
-    roots: @|parser|::ParsedRootItems,
-    inputs: @mutable Workspace,
-    additional: @[|batch|::ParsedSource],
-    bindings_run: @mutable |run|::Run<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage>,
-    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
-    declarations_only: bool
-) -> |resolver|::ModuleResult {
+    let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
     let length: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
     let units: |prelude|::PreludeSources = inputs.prepared.units;
@@ -1616,7 +1597,7 @@ machine resolve_selected_runs(
         true -> 0,
         false -> 1
     };
-    let additional_bindings: @mutable [|resolver|::ResolvedPage] = |run|::Run::as_mut_slice::<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage>(bindings_run);
+    let additional_bindings: @mutable [|resolver|::ResolvedPage] = @mutable slabs.additional_bindings[..];
     transition {
         inputs.prepared.file_count == 0 || length > used || used > inputs.pool.length -> |resolver|::ModuleResult::InvalidPage { index: 0 },
         count > additional.length || import_count > inputs.prepared.imports.length -> |resolver|::ModuleResult::Capacity,
@@ -1664,19 +1645,10 @@ public machine complete_deferred_bodies(
     slabs: @mutable |page_slabs|::PageSlabs,
     resolved: @mutable |symbols|::ResolvedSyntaxSideTable
 ) -> |resolver|::ModuleResult {
-    let additional: @[|batch|::ParsedSource] = |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@slabs.additional);
-    complete_deferred_runs(inputs, additional, @mutable slabs.additional_bindings, resolved)
-}
-
-machine complete_deferred_runs(
-    inputs: @Workspace,
-    additional: @[|batch|::ParsedSource],
-    bindings_run: @mutable |run|::Run<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage>,
-    resolved: @mutable |symbols|::ResolvedSyntaxSideTable
-) -> |resolver|::ModuleResult {
+    let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
     let used: u64 = inputs.prepared.byte_count;
     let count: u64 = additional_count(inputs);
-    let additional_bindings: @mutable [|resolver|::ResolvedPage] = |run|::Run::as_mut_slice::<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage>(bindings_run);
+    let additional_bindings: @mutable [|resolver|::ResolvedPage] = @mutable slabs.additional_bindings[..];
     transition {
         used > inputs.pool.length || count > additional.length || count > additional_bindings.length -> |resolver|::ModuleResult::Capacity,
         _ -> |resolver|::complete_deferred_bodies(@inputs.pool[..used], @additional[..count], additional_bindings, resolved)
@@ -1701,38 +1673,12 @@ public machine type_selected(
     typed: @mutable |types|::TypedSyntaxSideTable,
     declarations_only: bool
 ) -> |typing|::ModuleResult {
-    let additional: @[|batch|::ParsedSource] = |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@slabs.additional);
-    type_selected_with_additional(roots, inputs, additional, @slabs.additional_bindings, @mutable slabs.typed_pages, resolved, typed, declarations_only)
-}
-
-machine type_selected_with_additional(
-    roots: @|parser|::ParsedRootItems,
-    inputs: @mutable Workspace,
-    additional: @[|batch|::ParsedSource],
-    bindings_run: @|run|::Run<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage>,
-    typed_run: @mutable |run|::Run<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage> in |run|::Run::Live<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>,
-    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
-    typed: @mutable |types|::TypedSyntaxSideTable,
-    declarations_only: bool
-) -> |typing|::ModuleResult {
-    let additional_bindings: @[|resolver|::ResolvedPage] = |run|::Run::as_slice::<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage>(bindings_run);
-    type_selected_runs(roots, inputs, additional, additional_bindings, typed_run, resolved, typed, declarations_only)
-}
-
-machine type_selected_runs(
-    roots: @|parser|::ParsedRootItems,
-    inputs: @mutable Workspace,
-    additional: @[|batch|::ParsedSource],
-    additional_bindings: @[|resolver|::ResolvedPage],
-    typed_run: @mutable |run|::Run<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage> in |run|::Run::Live<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>,
-    resolved: @mutable |symbols|::ResolvedSyntaxSideTable,
-    typed: @mutable |types|::TypedSyntaxSideTable,
-    declarations_only: bool
-) -> |typing|::ModuleResult {
+    let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
+    let additional_bindings: @[|resolver|::ResolvedPage] = @slabs.additional_bindings[..];
     let length: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
     let count: u64 = additional_count(inputs);
-    let typed_pages: @mutable [|typing|::TypedPage] = |run|::Run::as_mut_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(typed_run);
+    let typed_pages: @mutable [|typing|::TypedPage] = @mutable slabs.typed_pages[..];
     transition {
         inputs.prepared.file_count == 0 || length > used || used > inputs.pool.length || count > additional.length || count > additional_bindings.length ->
             |typing|::ModuleResult::Capacity,

@@ -1,0 +1,268 @@
+use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
+use {compiler_source_to_psi}/driver/source_batch/resolve_source_batch.omg as resolver;
+use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
+use {compiler_source_to_psi}/driver/source_batch/prepare_source_batch.omg as preparation;
+use {pm_bundled_build_store}/member.omg;
+// The request has already admitted the snapshot ranges. Reuse the same
+// captured-source evaluator and returned receiver as the hosted coordinator.
+// A request edge never substitutes for a registration by a running Build.
+use {alpha_entry}/alpha_entry.omg as request;
+use {checked_program_to_psi}/production/build_requests.omg as published;
+use {backend_target}/target_profile.omg as targets;
+use {build_entry}/activation/receiver_inputs.omg as receiver;
+use {build_entry}/activation/returned_plan.omg as returned;
+use {build_entry}/host/bundled_leaf.omg as leaf;
+use {build_entry}/host/installed_requests.omg as installed;
+use {build_entry}/host/staged_children.omg as children;
+use {build_entry}/product/local_product.omg as product;
+use {compiler_build_manifest_planner}/manifest_planner.omg as planner;
+use {compiler_source_to_psi}/source_to_psi_envelope.omg as frontend;
+use arguments/build_inputs.omg as capture;
+use project_build/activation.omg;
+use project_build/bound_product.omg as bound;
+use project_build/build_sources.omg;
+use project_build/page_slabs.omg;
+use project_build/project_build.omg as project;
+
+public data Result [copy] {
+    case Incomplete;
+    case MissingEntry;
+    case Captured;
+}
+
+public machine activate(
+    bytes: @[u8],
+    subject: |request|::BuildSubject,
+    sources: @|request|::BuildSources,
+    order: @[u32]
+) -> Result
+    crashes? Trap
+    crashes? Abort
+    terminates? {
+    mutable application: |bound|::Workspace;
+    transition {
+        subject.package_count == 0 || subject.package_count > order.length || subject.package_count > sources.owners.length -> Result::Incomplete,
+        subject.member_count == 0 || subject.member_count > sources.members.length || order[subject.package_count - 1] != subject.root -> Result::Incomplete,
+        _ -> with_pages(bytes, subject, sources, @order[..subject.package_count], @mutable application)
+    }
+}
+
+machine with_pages(
+    bytes: @[u8],
+    subject: |request|::BuildSubject,
+    sources: @|request|::BuildSources,
+    order: @[u32],
+    application: @mutable |bound|::Workspace
+) -> Result
+    crashes? Trap
+    crashes? Abort
+    terminates? {
+    |bound|::begin(application);
+    application.selected.count = 0;
+    // Alpha has no virtual-memory service. Reuse the same four
+    // tables across every Build, bounded by the ordinary page budget.
+    mutable additional: [|batch|::ParsedSource; |page_slabs|::DEFAULT_PAGE_CAPACITY];
+    mutable additional_bindings: [|resolver|::ResolvedPage; |page_slabs|::DEFAULT_PAGE_CAPACITY];
+    mutable typed_pages: [|typing|::TypedPage; |page_slabs|::DEFAULT_PAGE_CAPACITY];
+    mutable prepared_pages: [|preparation|::PreparedPage; |page_slabs|::DEFAULT_PAGE_CAPACITY];
+    mutable slabs: |page_slabs|::PageSlabs = |page_slabs|::PageSlabs {
+        additional: @mutable additional[..],
+        additional_bindings: @mutable additional_bindings[..],
+        typed_pages: @mutable typed_pages[..],
+        prepared_pages: @mutable prepared_pages[..]
+    };
+    evaluate(bytes, subject, sources, order, @mutable slabs, application)
+}
+
+machine evaluate(
+    bytes: @[u8],
+    subject: |request|::BuildSubject,
+    sources: @|request|::BuildSources,
+    order: @[u32],
+    slabs: @mutable |page_slabs|::PageSlabs,
+    application: @mutable |bound|::Workspace
+) -> Result
+    crashes? Trap
+    terminates? {
+    mutable inputs: |build_sources|::Workspace;
+    mutable checked: |frontend|::Stage06Workspace;
+    mutable publication: |frontend|::ApplicationPublicationWorkspace;
+    mutable execution: |activation|::InterpreterWorkspace;
+    mutable artifact: [u8; 8388608];
+    let arguments: |capture|::BuildArguments = |capture|::BuildArguments { .. };
+    owners(
+        bytes,
+        subject,
+        sources,
+        order,
+        0,
+        @arguments,
+        @mutable inputs,
+        slabs,
+        @mutable checked,
+        @mutable publication,
+        @mutable artifact[..],
+        @mutable execution,
+        application
+    )
+}
+
+machine owners(
+    bytes: @[u8],
+    subject: |request|::BuildSubject,
+    sources: @|request|::BuildSources,
+    order: @[u32],
+    index: u64,
+    arguments: @|capture|::BuildArguments,
+    inputs: @mutable |build_sources|::Workspace,
+    slabs: @mutable |page_slabs|::PageSlabs,
+    checked: @mutable |frontend|::Stage06Workspace,
+    publication: @mutable |frontend|::ApplicationPublicationWorkspace,
+    artifact: @mutable [u8],
+    execution: @mutable |activation|::InterpreterWorkspace,
+    application: @mutable |bound|::Workspace
+) -> Result
+    crashes? Trap
+    terminates? {
+    transition {
+        index >= order.length || (order[index] as u64) >= sources.owners.length -> Result::Incomplete,
+        _ -> {
+            let owner: u32 = order[index];
+            let range: |request|::BuildRange = sources.owners[owner as u64];
+            transition {
+                range.first >= range.end || range.end > subject.member_count || range.end > sources.members.length -> Result::Incomplete,
+                _ -> {
+                    let result: |project|::BuildInputResult = |project|::evaluate_child(
+                        range.entry,
+                        bytes,
+                        @sources.members[range.first..range.end],
+                        |targets|::PROFILE_ALPHA_BOOTSTRAP,
+                        arguments,
+                        inputs,
+                        slabs,
+                        checked,
+                        publication,
+                        artifact,
+                        execution
+                    );
+                    transition result {
+                        |project|::BuildInputResult::Activation { result as invocation,.. } -> {
+                            transition {
+                                owner == subject.root && index + 1 == order.length ->
+                                    plan(
+                                        subject,
+                                        invocation,
+                                        inputs,
+                                        checked,
+                                        publication,
+                                        execution,
+                                        bytes,
+                                        @sources.members[range.first..range.end],
+                                        application
+                                    ),
+                                owner == subject.root || !closed_supplier(invocation, execution) -> Result::Incomplete,
+                                _ ->
+                                    owners(
+                                        bytes,
+                                        subject,
+                                        sources,
+                                        order,
+                                        index + 1,
+                                        arguments,
+                                        inputs,
+                                        slabs,
+                                        checked,
+                                        publication,
+                                        artifact,
+                                        execution,
+                                        application
+                                    )
+                            }
+                        },
+                        _ -> Result::Incomplete
+                    }
+                }
+            }
+        }
+    }
+}
+
+machine closed_supplier(
+    invocation: |receiver|::Invocation,
+    execution: @|activation|::InterpreterWorkspace
+) -> bool {
+    transition invocation {
+        |receiver|::Invocation::Completed { destination,.. } ->
+            |returned|::product_kind(destination) == |planner|::PRODUCT_KIND_PACKAGE && |leaf|::closed(@execution.dependencies),
+        _ -> false
+    }
+}
+
+machine plan(
+    subject: |request|::BuildSubject,
+    invocation: |receiver|::Invocation,
+    inputs: @|build_sources|::Workspace,
+    checked: @|frontend|::Stage06Workspace,
+    publication: @|frontend|::ApplicationPublicationWorkspace,
+    execution: @|activation|::InterpreterWorkspace,
+    bytes: @[u8],
+    entries_in_snapshot: @[|member|::Entry],
+    application: @mutable |bound|::Workspace
+) -> Result {
+    let target: u8 = |targets|::PROFILE_ALPHA_BOOTSTRAP;
+    // Never turn an unjoined registration or an unaccounted request edge
+    // into an entry diagnostic. Only the completed, closed receiver can
+    // establish the absence of an executed binding.
+    let sites: @|published|::Companions = |frontend|::build_request_sites(publication);
+    let admitted: |product|::Admission = |product|::admit(
+        invocation,
+        @execution.dependencies,
+        @execution.product_text[..],
+        sites,
+        target,
+        @mutable application.planning.providers,
+        @mutable application.selected
+    );
+    transition {
+        subject.product_edge_count != 0 || subject.build_edge_count != 0 || |installed|::pending(@execution.dependencies) != 0 -> Result::Incomplete,
+        admitted in |product|::Admission::MissingBinding && execution.dependencies.host.roots.root_count == sites.roots.count && |leaf|::closed(@execution.dependencies) ->
+            Result::MissingEntry,
+        !(admitted in |product|::Admission::Accepted) || inputs.source_length > inputs.pool.length -> Result::Incomplete,
+        _ -> {
+            let entries: |planner|::EntryDeclarations = |project|::entered_declarations(
+                @inputs.pool[..inputs.source_length],
+                @checked.parsed,
+                inputs.entered_machine
+            );
+            mutable candidates: |children|::Workspace;
+            let result: |product|::PlanResult = |product|::plan(
+                entries,
+                "build.omg",
+                |planner|::default_plan_request(),
+                target,
+                invocation,
+                @execution.product_text[..],
+                @application.selected,
+                @checked.parsed.roots.tables.expressions,
+                @execution.dependencies.host,
+                @mutable candidates,
+                @mutable application.planning
+            );
+            transition result {
+                // A valid binding for another target is still a committed
+                // registration. Only planning has filtered the roots here.
+                |product|::PlanResult::InvalidCount { selected } ->
+                    match selected == 0 && execution.dependencies.host.roots.provider_count == 0 && execution.dependencies.native.count == 0 {
+                        true -> Result::MissingEntry,
+                        false -> Result::Incomplete
+                    },
+                |product|::PlanResult::Planned ->
+                    match |bound|::capture_snapshot(inputs, @checked.parsed.roots, bytes, entries_in_snapshot, application) {
+                        |bound|::Member::Captured -> Result::Captured,
+                        _ -> Result::Incomplete
+                    },
+                _ -> Result::Incomplete
+            }
+        }
+    }
+}

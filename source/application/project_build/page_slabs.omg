@@ -29,7 +29,77 @@ public const HOSTED_PAGE_CAPACITY: u64 = 384u64;
 public const PRODUCT_PAGE_CAPACITY: u64 = 2432u64;
 public const MAX_PAGE_CAPACITY: u64 = |sources|::SRC_MAX_FILES;
 
-public data PageSlabs [linear] {
+// Stage code borrows only these tables. The owner keeps the backing
+// storage live until the final consumer returns.
+public data PageSlabs<'pages> {
+    additional: @'pages mutable [|batch|::ParsedSource];
+    additional_bindings: @'pages mutable [|resolver|::ResolvedPage];
+    typed_pages: @'pages mutable [|typing|::TypedPage];
+    prepared_pages: @'pages mutable [|preparation|::PreparedPage];
+}
+
+public data ProjectSlabs<'pages> {
+    root: PageSlabs<'pages>;
+    child: PageSlabs<'pages>;
+    query: PageSlabs<'pages>;
+}
+
+// Keep each Run projection in the caller's loan. Its backing is the
+// mapped allocation, distinct from the descriptor stored in PageStorage.
+public data Loan<'pages> {
+    case Idle;
+    case Active(pages: PageSlabs<'pages>);
+}
+
+public machine borrow_pages<'pages>(
+    storage: @'pages mutable PageStorage,
+    loan: @mutable Loan<'pages>
+) {
+    $loan = Loan::Active {
+        pages: PageSlabs {
+            additional: |run|::Run::as_mut_slice::<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource>(@mutable storage.additional),
+            additional_bindings: |run|::Run::as_mut_slice::<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage>(@mutable storage.additional_bindings),
+            typed_pages: |run|::Run::as_mut_slice::<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage>(@mutable storage.typed_pages),
+            prepared_pages: |run|::Run::as_mut_slice::<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage>(@mutable storage.prepared_pages)
+        }
+    };
+}
+
+public data ProjectLoan<'pages> {
+    case Idle;
+    case Active(pages: ProjectSlabs<'pages>);
+}
+
+public machine borrow_project<'pages>(
+    storage: @'pages mutable ProjectStorage,
+    loan: @mutable ProjectLoan<'pages>
+)
+    crashes? Trap {
+    $loan = ProjectLoan::Active {
+        pages: ProjectSlabs {
+            root: PageSlabs {
+                additional: |run|::Run::as_mut_slice::<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource>(@mutable storage.root.additional),
+                additional_bindings: |run|::Run::as_mut_slice::<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage>(@mutable storage.root.additional_bindings),
+                typed_pages: |run|::Run::as_mut_slice::<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage>(@mutable storage.root.typed_pages),
+                prepared_pages: |run|::Run::as_mut_slice::<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage>(@mutable storage.root.prepared_pages)
+            },
+            child: PageSlabs {
+                additional: |run|::Run::as_mut_slice::<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource>(@mutable storage.child.additional),
+                additional_bindings: |run|::Run::as_mut_slice::<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage>(@mutable storage.child.additional_bindings),
+                typed_pages: |run|::Run::as_mut_slice::<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage>(@mutable storage.child.typed_pages),
+                prepared_pages: |run|::Run::as_mut_slice::<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage>(@mutable storage.child.prepared_pages)
+            },
+            query: PageSlabs {
+                additional: |run|::Run::as_mut_slice::<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource>(@mutable storage.query.additional),
+                additional_bindings: |run|::Run::as_mut_slice::<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage>(@mutable storage.query.additional_bindings),
+                typed_pages: |run|::Run::as_mut_slice::<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage>(@mutable storage.query.typed_pages),
+                prepared_pages: |run|::Run::as_mut_slice::<|preparation|::PreparedPage in PreparedSlabMemory, |preparation|::PreparedPage>(@mutable storage.query.prepared_pages)
+            }
+        }
+    };
+}
+
+public data PageStorage [linear] {
     additional: |run|::Run<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource> in |run|::Run::Live<|batch|::ParsedSource in ParsedSlabMemory, |batch|::ParsedSource>;
     additional_bindings: |run|::Run<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in ResolvedSlabMemory, |resolver|::ResolvedPage>;
     typed_pages: |run|::Run<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage> in |run|::Run::Live<|typing|::TypedPage in TypedSlabMemory, |typing|::TypedPage>;
@@ -37,23 +107,23 @@ public data PageSlabs [linear] {
 }
 
 public data Allocation {
-    case Ready(slabs: PageSlabs);
+    case Ready(slabs: PageStorage);
     case Failed;
 }
 
-public data ProjectSlabs [linear] {
-    root: PageSlabs;
-    child: PageSlabs;
-    query: PageSlabs;
+public data ProjectStorage [linear] {
+    root: PageStorage;
+    child: PageStorage;
+    query: PageStorage;
 }
 
 public data ProjectAllocation {
-    case Ready(slabs: ProjectSlabs);
+    case Ready(slabs: ProjectStorage);
     case Failed;
 }
 
 public machine release(
-    slabs: PageSlabs
+    slabs: PageStorage
 )
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -66,7 +136,7 @@ public machine release(
 }
 
 public machine release_project(
-    slabs: ProjectSlabs
+    slabs: ProjectStorage
 )
     reaches |vm|::OsPageMemory
     crashes? Trap
@@ -153,7 +223,7 @@ machine allocate_with_prepared(
         },
         PreparedAllocation::Ready { storage as prepared_pages } ->
             Allocation::Ready {
-                slabs: PageSlabs {
+                slabs: PageStorage {
                     additional: move additional,
                     additional_bindings: move additional_bindings,
                     typed_pages: move typed_pages,
@@ -178,7 +248,7 @@ public machine allocate_project(
 }
 
 machine allocate_project_with_root(
-    root: PageSlabs,
+    root: PageStorage,
     child_pages: u64,
     query_pages: u64
 ) -> ProjectAllocation
@@ -195,8 +265,8 @@ machine allocate_project_with_root(
 }
 
 machine allocate_project_with_child(
-    root: PageSlabs,
-    child: PageSlabs,
+    root: PageStorage,
+    child: PageStorage,
     query_pages: u64
 ) -> ProjectAllocation
     reaches |vm|::OsPageMemory
@@ -209,7 +279,7 @@ machine allocate_project_with_child(
             ProjectAllocation::Failed
         },
         Allocation::Ready { slabs as query } -> ProjectAllocation::Ready {
-                slabs: ProjectSlabs { root: move root, child: move child, query: move query }
+                slabs: ProjectStorage { root: move root, child: move child, query: move query }
             }
     }
 }

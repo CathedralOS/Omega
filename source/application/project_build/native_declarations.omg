@@ -2,7 +2,6 @@
 // import. Only positions in that pinned member survive reuse of Stage 03.
 use project_build/bundled_query.omg as query;
 use project_build/page_slabs.omg;
-use {omega}/language/core/memory/run.omg;
 use {build_entry}/product/native/native_requirements.omg as contracts;
 use {build_entry}/host/native_sites.omg as sites;
 use {build_entry}/host/query_subject.omg as subject;
@@ -39,7 +38,7 @@ public machine resolve(
     work: @mutable |contracts|::Storage
 ) -> Anchor
     crashes? Trap {
-    let typed_pages: @[|typing|::TypedPage] = |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@scratch_slabs.typed_pages);
+    let typed_pages: @[|typing|::TypedPage] = @scratch_slabs.typed_pages[..];
     resolve_with_typed_pages(package, row, names, scratch, typed_pages, product, work)
 }
 

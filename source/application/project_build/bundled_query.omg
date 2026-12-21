@@ -256,7 +256,7 @@ machine answer_one(
                                                         entry,
                                                         artifact,
                                                         publication,
-                                                        |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@input_slabs.additional),
+                                                        @input_slabs.additional[..],
                                                         build,
                                                         member,
                                                         used,
@@ -408,22 +408,12 @@ machine resolve_member(
     slabs: @mutable |page_slabs|::PageSlabs,
     product: @mutable |frontend|::Stage03Workspace
 ) -> |resolver|::ModuleResult {
-    let additional: @[|batch|::ParsedSource] = |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@slabs.additional);
-    resolve_member_runs(name, inputs, additional, @mutable slabs.additional_bindings, product)
-}
-
-machine resolve_member_runs(
-    name: @[u8],
-    inputs: @mutable |sources|::Workspace,
-    additional: @[|batch|::ParsedSource],
-    bindings_run: @mutable |run|::Run<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage> in |run|::Run::Live<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage>,
-    product: @mutable |frontend|::Stage03Workspace
-) -> |resolver|::ModuleResult {
+    let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
     let length: u64 = inputs.source_length;
     let used: u64 = inputs.prepared.byte_count;
     let count: u64 = |sources|::additional_count(inputs);
     let edges: u64 = inputs.prepared.import_count;
-    let additional_bindings: @mutable [|resolver|::ResolvedPage] = |run|::Run::as_mut_slice::<|resolver|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolver|::ResolvedPage>(bindings_run);
+    let additional_bindings: @mutable [|resolver|::ResolvedPage] = @mutable slabs.additional_bindings[..];
     transition {
         !inputs.captured.product || inputs.prepared.file_count == 0 || inputs.prepared.file_count > inputs.files.length ->
             |resolver|::ModuleResult::InvalidPage { index: 0 },
@@ -527,7 +517,7 @@ machine reply(
     product: @mutable |frontend|::Stage03Workspace
 ) -> |receiver|::Invocation
     terminates? {
-    let typed_pages: @[|typing|::TypedPage] = |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@work_slabs.typed_pages);
+    let typed_pages: @[|typing|::TypedPage] = @work_slabs.typed_pages[..];
     reply_with_typed_pages(entry, artifact, publication, author, build, member, used, execution, work, typed_pages, product)
 }
 

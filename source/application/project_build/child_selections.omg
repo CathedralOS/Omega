@@ -2,7 +2,6 @@
 // across child VM reuse, then bind loaded Product symbols into LoweredProgram.
 use project_build/build_sources.omg as sources;
 use project_build/page_slabs.omg;
-use {omega}/language/core/memory/run.omg;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
 use {build_entry}/host/package_closure.omg as packages;
 use {build_inputs}/dependency_graph.omg as graph;
@@ -139,7 +138,7 @@ machine resolve_operand_path(
     retained: @mutable Retained,
     output: @mutable Operand
 ) -> bool {
-    let additional: @[|batch|::ParsedSource] = |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@input_slabs.additional);
+    let additional: @[|batch|::ParsedSource] = @input_slabs.additional[..];
     resolve_operand_path_with_additional(inputs, additional, root_parsed, source_id, operand, names, is_requirement, retained, output)
 }
 
@@ -678,7 +677,7 @@ machine lookup_root_symbol(
     name: @[u8],
     kind: u8
 ) -> u32 {
-    let additional_bindings: @[|resolution|::ResolvedPage] = |run|::Run::as_slice::<|resolution|::ResolvedPage in |page_slabs|::ResolvedSlabMemory, |resolution|::ResolvedPage>(@page_slabs.additional_bindings);
+    let additional_bindings: @[|resolution|::ResolvedPage] = @page_slabs.additional_bindings[..];
     lookup_root_symbol_in_bindings(pages, additional_bindings, limit, page_index, resolved, name, kind)
 }
 

@@ -5,7 +5,6 @@
 use project_build/activation.omg;
 use project_build/build_sources.omg as sources;
 use project_build/page_slabs.omg;
-use {omega}/language/core/memory/run.omg;
 use {compiler_source_to_psi}/driver/source_batch/parse_source_batch.omg as batch;
 use {compiler_source_to_psi}/driver/source_batch/type_source_batch.omg as typing;
 use {build_entry}/host/query_requests.omg as queries;
@@ -57,8 +56,8 @@ machine locate(
     slabs: @|page_slabs|::PageSlabs,
     output: @mutable |authored|::EntryImports
 ) -> Request {
-    let additional: @[|batch|::ParsedSource] = |run|::Run::as_slice::<|batch|::ParsedSource in |page_slabs|::ParsedSlabMemory, |batch|::ParsedSource>(@slabs.additional);
-    let typed_pages: @[|typing|::TypedPage] = |run|::Run::as_slice::<|typing|::TypedPage in |page_slabs|::TypedSlabMemory, |typing|::TypedPage>(@slabs.typed_pages);
+    let additional: @[|batch|::ParsedSource] = @slabs.additional[..];
+    let typed_pages: @[|typing|::TypedPage] = @slabs.typed_pages[..];
     locate_in_slabs(call, publication, roots, inputs, additional, typed_pages, output)
 }
 
