@@ -35,6 +35,7 @@ public const INV_ERR_INVENTORY_DIGEST_MISMATCH: u8 = 14u8;
 public const INV_ERR_CAPACITY: u8 = 15u8;
 public const INV_ERR_INVALID_SYMBOL_SPAN: u8 = 16u8;
 public const INV_ERR_INVALID_ORIGIN: u8 = 17u8;
+public const INV_ERR_REGION_COUNT_MISMATCH: u8 = 18u8;
 
 // `FinalExecutableRegionOrigin` wire tags (`executable_regions.rs:82-88`)
 public const EXEC_ORIGIN_COMPILER_FUNCTION: u8 = 1u8;
@@ -1023,6 +1024,48 @@ machine replay_exec_regions_loop(
     }
 }
 
+// Validate the published summary and the complete byte extent before
+// trusting any region evidence. Replay uses exactly the published rows.
+machine check_extent(
+    enc: @mutable |de|::DomainDigestEncoder,
+    domain: @[u8],
+    summary: @PlacedInventorySummary,
+    region_count: u64,
+    bytes: @[u8]
+) -> u8 {
+    transition {
+        summary.status != INV_OK -> summary.status,
+        summary.region_count != region_count -> INV_ERR_REGION_COUNT_MISMATCH,
+        summary.byte_count != bytes.length -> INV_ERR_BYTE_COUNT_MISMATCH,
+        !inv_digest32_eq(summary.extent_digest, digest_domain_bytes(enc, domain, bytes)) -> INV_ERR_EXTENT_DIGEST_MISMATCH,
+        summary.extent_report_fingerprint == byte_report_fp(bytes) -> INV_OK,
+        _ -> INV_ERR_EXTENT_FP_MISMATCH
+    }
+}
+
+machine check_partition(
+    summary: @PlacedInventorySummary,
+    walked: ReplayWalkState,
+    gap_count: u64
+) -> u8 {
+    transition {
+        walked.status != INV_OK -> walked.status,
+        walked.gaps_ok && walked.gap_index == gap_count && summary.gap_count == gap_count -> INV_OK,
+        _ -> INV_ERR_GAP_PARTITION_MISMATCH
+    }
+}
+
+machine check_inventory(
+    summary: @PlacedInventorySummary,
+    evidence: InventoryEvidenceResult
+) -> u8 {
+    transition {
+        summary.inventory_report_fingerprint != evidence.fingerprint -> INV_ERR_INVENTORY_FP_MISMATCH,
+        inv_digest32_eq(summary.inventory_digest, evidence.digest) -> INV_OK,
+        _ -> INV_ERR_INVENTORY_DIGEST_MISMATCH
+    }
+}
+
 // 1:1 port of `validate_placed_executable_region_inventory`.
 public machine validate_placed_executable_region_inventory(
     enc: @mutable |de|::DomainDigestEncoder,
@@ -1032,62 +1075,44 @@ public machine validate_placed_executable_region_inventory(
     gaps: @[PlacedRegionGapRow],
     final_text_bytes: @[u8]
 ) -> u8 {
-    match summary.byte_count != final_text_bytes.length {
-        true -> INV_ERR_BYTE_COUNT_MISMATCH,
+    let extent_domain: [u8; 38] = "omega.final-executable-text.blake3.v1\0";
+    let region_domain: [u8; 47] = "omega.placed-executable-region-bytes.blake3.v1\0";
+    let gap_domain: [u8; 44] = "omega.placed-executable-gap-bytes.blake3.v1\0";
+    let status: u8 = check_extent(enc, @extent_domain[..], summary, regions.length, final_text_bytes);
+    transition status != INV_OK {
+        true -> status,
         false -> {
-            let extent_domain: [u8; 38] = "omega.final-executable-text.blake3.v1\0";
-            let region_domain: [u8; 47] = "omega.placed-executable-region-bytes.blake3.v1\0";
-            let gap_domain: [u8; 44] = "omega.placed-executable-gap-bytes.blake3.v1\0";
-            let expected_ext_dig: [u8; 32] = digest_domain_bytes(enc, @extent_domain[..], final_text_bytes);
-            match !inv_digest32_eq(summary.extent_digest, expected_ext_dig) {
-                true -> INV_ERR_EXTENT_DIGEST_MISMATCH,
+            let walked: ReplayWalkState = replay_exec_regions_loop(
+                enc,
+                @region_domain[..],
+                @gap_domain[..],
+                summary.base_address,
+                final_text_bytes,
+                regions,
+                symbol_pool,
+                gaps,
+                0,
+                0,
+                0,
+                true
+            );
+            let partition: u8 = check_partition(summary, walked, gaps.length);
+            transition partition != INV_OK {
+                true -> partition,
                 false ->
-                    match summary.extent_report_fingerprint != byte_report_fp(final_text_bytes) {
-                        true -> INV_ERR_EXTENT_FP_MISMATCH,
-                        false -> {
-                            let walked: ReplayWalkState = replay_exec_regions_loop(
-                                enc,
-                                @region_domain[..],
-                                @gap_domain[..],
-                                summary.base_address,
-                                final_text_bytes,
-                                regions,
-                                symbol_pool,
-                                gaps,
-                                0u64,
-                                0u64,
-                                0u64,
-                                true
-                            );
-                            match walked.status != INV_OK {
-                                true -> walked.status,
-                                false ->
-                                    match !walked.gaps_ok || walked.gap_index != gaps.length {
-                                        true -> INV_ERR_GAP_PARTITION_MISMATCH,
-                                        false -> {
-                                            let ev: InventoryEvidenceResult = compute_exec_inventory_evidence(
-                                                enc,
-                                                summary.base_address,
-                                                summary.byte_count,
-                                                summary.extent_digest,
-                                                summary.extent_report_fingerprint,
-                                                regions,
-                                                symbol_pool,
-                                                gaps
-                                            );
-                                            match summary.inventory_report_fingerprint != ev.fingerprint {
-                                                true -> INV_ERR_INVENTORY_FP_MISMATCH,
-                                                false ->
-                                                    match inv_digest32_eq(summary.inventory_digest, ev.digest) {
-                                                        true -> INV_OK,
-                                                        false -> INV_ERR_INVENTORY_DIGEST_MISMATCH
-                                                    }
-                                            }
-                                        }
-                                    }
-                            }
-                        }
-                    }
+                    check_inventory(
+                        summary,
+                        compute_exec_inventory_evidence(
+                            enc,
+                            summary.base_address,
+                            summary.byte_count,
+                            summary.extent_digest,
+                            summary.extent_report_fingerprint,
+                            regions,
+                            symbol_pool,
+                            gaps
+                        )
+                    )
             }
         }
     }
@@ -1792,62 +1817,44 @@ public machine validate_placed_data_region_inventory(
     gaps: @[PlacedRegionGapRow],
     final_data_bytes: @[u8]
 ) -> u8 {
-    match summary.byte_count != final_data_bytes.length {
-        true -> INV_ERR_BYTE_COUNT_MISMATCH,
+    let extent_domain: [u8; 39] = "omega.final-initialized-data.blake3.v1\0";
+    let region_domain: [u8; 41] = "omega.placed-data-region-bytes.blake3.v1\0";
+    let gap_domain: [u8; 38] = "omega.placed-data-gap-bytes.blake3.v1\0";
+    let status: u8 = check_extent(enc, @extent_domain[..], summary, regions.length, final_data_bytes);
+    transition status != INV_OK {
+        true -> status,
         false -> {
-            let extent_domain: [u8; 39] = "omega.final-initialized-data.blake3.v1\0";
-            let region_domain: [u8; 41] = "omega.placed-data-region-bytes.blake3.v1\0";
-            let gap_domain: [u8; 38] = "omega.placed-data-gap-bytes.blake3.v1\0";
-            let expected_ext_dig: [u8; 32] = digest_domain_bytes(enc, @extent_domain[..], final_data_bytes);
-            match !inv_digest32_eq(summary.extent_digest, expected_ext_dig) {
-                true -> INV_ERR_EXTENT_DIGEST_MISMATCH,
+            let walked: ReplayWalkState = replay_data_regions_loop(
+                enc,
+                @region_domain[..],
+                @gap_domain[..],
+                summary.base_address,
+                final_data_bytes,
+                regions,
+                symbol_pool,
+                gaps,
+                0,
+                0,
+                0,
+                true
+            );
+            let partition: u8 = check_partition(summary, walked, gaps.length);
+            transition partition != INV_OK {
+                true -> partition,
                 false ->
-                    match summary.extent_report_fingerprint != byte_report_fp(final_data_bytes) {
-                        true -> INV_ERR_EXTENT_FP_MISMATCH,
-                        false -> {
-                            let walked: ReplayWalkState = replay_data_regions_loop(
-                                enc,
-                                @region_domain[..],
-                                @gap_domain[..],
-                                summary.base_address,
-                                final_data_bytes,
-                                regions,
-                                symbol_pool,
-                                gaps,
-                                0u64,
-                                0u64,
-                                0u64,
-                                true
-                            );
-                            match walked.status != INV_OK {
-                                true -> walked.status,
-                                false ->
-                                    match !walked.gaps_ok || walked.gap_index != gaps.length {
-                                        true -> INV_ERR_GAP_PARTITION_MISMATCH,
-                                        false -> {
-                                            let ev: InventoryEvidenceResult = compute_data_inventory_evidence(
-                                                enc,
-                                                summary.base_address,
-                                                summary.byte_count,
-                                                summary.extent_digest,
-                                                summary.extent_report_fingerprint,
-                                                regions,
-                                                symbol_pool,
-                                                gaps
-                                            );
-                                            match summary.inventory_report_fingerprint != ev.fingerprint {
-                                                true -> INV_ERR_INVENTORY_FP_MISMATCH,
-                                                false ->
-                                                    match inv_digest32_eq(summary.inventory_digest, ev.digest) {
-                                                        true -> INV_OK,
-                                                        false -> INV_ERR_INVENTORY_DIGEST_MISMATCH
-                                                    }
-                                            }
-                                        }
-                                    }
-                            }
-                        }
-                    }
+                    check_inventory(
+                        summary,
+                        compute_data_inventory_evidence(
+                            enc,
+                            summary.base_address,
+                            summary.byte_count,
+                            summary.extent_digest,
+                            summary.extent_report_fingerprint,
+                            regions,
+                            symbol_pool,
+                            gaps
+                        )
+                    )
             }
         }
     }
