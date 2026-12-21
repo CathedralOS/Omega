@@ -1,0 +1,8 @@
+machine bad(x: i128) -> i128 {
+    mutable bound: i128 = 8i128;
+    bound = x;
+    let alias: i128 = bound;
+    -alias
+}
+
+machine main() -> u8 { 42u8 }

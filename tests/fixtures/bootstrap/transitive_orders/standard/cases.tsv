@@ -2194,3 +2194,6 @@ rank-bounded-zero-step	refuse	2	0	walk(link - 1, link - 0)
 constant-bound-narrowing	exit	42
 constant-bound-overrun	refuse	2	0	link(65536u32)
 constant-bound-high-limb	refuse	2	0	requires entry_id <= (HUGE as u32) {
+negate-limit-guard	exit	42
+negate-limit-min	refuse	2	0	-alias
+negate-limit-mutated	refuse	2	0	-alias
