@@ -11533,6 +11533,45 @@ machine OmegaScalarCompiler::prove_expr_le_slice_minus(
             true -> check_call_diff_args(vsrc, callee, crow, offset, b,
                 self.parser.call_arguments[crow.first_argument + b.outer_field],
                 self.parser.call_arguments[crow.first_argument + b.param_offset])
+            _ -> check_call_plus_row(vsrc, callee, crow, offset, b)
+        }
+    }
+    machine check_call_plus_row(vsrc: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32, b: OmegaResultFieldBound) {
+        let m_lit: i32 = self.interval_literal(sub_expr);
+        transition (b.field == -1) && (b.is_slice_len == 10) && (b.outer_field == 0) &&
+            (b.strict == 0) && (b.guard_value >= 0) && (m_lit >= 0) &&
+            (b.guard_value <= 2147483647 - m_lit) &&
+            (b.param_offset >= 0) && (b.param_offset < crow.argument_count) {
+            true -> check_call_plus_arg(vsrc, callee, crow, offset,
+                self.parser.call_arguments[crow.first_argument + b.param_offset], m_lit + b.guard_value)
+            _ -> check_call_diff_scan(vsrc, callee, crow, offset + 1)
+        }
+    }
+    machine check_call_plus_arg(vsrc: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
+        p_arg: i32, need_c: i32) {
+        let psrc: i32 = self.immutable_value_source(p_arg);
+        let p_ok: i32 = (vsrc == val_expr) || (self.stable_predicate(state_index, p_arg) == 1);
+        transition (p_ok == 1) && (psrc >= 0) {
+            true -> check_call_plus_kind(vsrc, callee, crow, offset, psrc, need_c)
+            _ -> check_call_diff_scan(vsrc, callee, crow, offset + 1)
+        }
+    }
+    machine check_call_plus_kind(vsrc: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
+        psrc: i32, need_c: i32) {
+        transition self.value_kinds[psrc] {
+            OmegaCheckedValueKind::Place -> check_call_plus_place(vsrc, callee, crow, offset,
+                psrc, self.place_roots[psrc], need_c)
+            _ -> check_call_diff_scan(vsrc, callee, crow, offset + 1)
+        }
+    }
+    machine check_call_plus_place(vsrc: i32, callee: i32, crow: OmegaCallExpressionSyntax, offset: i32,
+        psrc: i32, p_slot: i32, need_c: i32) {
+        transition (self.place_offsets[psrc] == 0) && (self.place_fields[psrc] < 0) &&
+            (self.place_indirect[psrc] == 0) &&
+            (self.preserve_entry_place(state_index, before, p_slot, 0) == 1) &&
+            (self.preserve_entry_place(state_index, before, slice_slot, 8) == 1) &&
+            (self.entry_param_plus_const_le_slice(state_index, p_slot, need_c, slice_slot) == 1) {
+            true -> 1
             _ -> check_call_diff_scan(vsrc, callee, crow, offset + 1)
         }
     }
@@ -12718,7 +12757,69 @@ machine OmegaScalarCompiler::prove_call_slice_slack_order(
         transition idx < self.bound_count[state_index] {
             true -> inspect_bound(rslot, p_arg, req_total, idx,
                 self.entry_bounds[self.bound_first[state_index] + idx])
+            _ -> check_call_plus(rslot, self.immutable_value_source(p_arg), req_total)
+        }
+    }
+    machine check_call_plus(rslot: i32, vsrc: i32, req_total: i32) {
+        transition (vsrc >= 0) && (req_total >= 0) {
+            true -> check_call_plus_kind(rslot, vsrc, req_total)
             _ -> 0
+        }
+    }
+    machine check_call_plus_kind(rslot: i32, vsrc: i32, req_total: i32) {
+        transition self.value_kinds[vsrc] {
+            OmegaCheckedValueKind::Call -> check_call_plus_callee(rslot, self.value_payloads[vsrc],
+                self.parser.call_expressions[self.parser.expressions[vsrc].payload0], req_total)
+            _ -> 0
+        }
+    }
+    machine check_call_plus_callee(rslot: i32, callee: i32, crow: OmegaCallExpressionSyntax, req_total: i32) {
+        transition (callee >= 0) && (callee < self.program_state_count()) {
+            true -> check_call_plus_scan(rslot, callee, crow, req_total, 0)
+            _ -> 0
+        }
+    }
+    machine check_call_plus_scan(rslot: i32, callee: i32, crow: OmegaCallExpressionSyntax, req_total: i32, offset: i32) {
+        transition offset < self.result_field_bound_count[callee] {
+            true -> check_call_plus_row(rslot, callee, crow, req_total, offset,
+                self.result_field_bounds[self.result_field_bound_first[callee] + offset])
+            _ -> 0
+        }
+    }
+    machine check_call_plus_row(rslot: i32, callee: i32, crow: OmegaCallExpressionSyntax, req_total: i32,
+        offset: i32, b: OmegaResultFieldBound) {
+        transition (b.field == -1) && (b.is_slice_len == 10) && (b.outer_field == 0) &&
+            (b.strict == 0) && (b.guard_value >= 0) && (b.guard_value <= 2147483647 - req_total) &&
+            (b.param_offset >= 0) && (b.param_offset < crow.argument_count) {
+            true -> check_call_plus_arg(rslot, callee, crow, req_total, offset,
+                self.immutable_value_source(self.parser.call_arguments[crow.first_argument + b.param_offset]),
+                req_total + b.guard_value)
+            _ -> check_call_plus_scan(rslot, callee, crow, req_total, offset + 1)
+        }
+    }
+    machine check_call_plus_arg(rslot: i32, callee: i32, crow: OmegaCallExpressionSyntax, req_total: i32,
+        offset: i32, psrc: i32, need_c: i32) {
+        transition psrc >= 0 {
+            true -> check_call_plus_arg_kind(rslot, callee, crow, req_total, offset, psrc, need_c)
+            _ -> check_call_plus_scan(rslot, callee, crow, req_total, offset + 1)
+        }
+    }
+    machine check_call_plus_arg_kind(rslot: i32, callee: i32, crow: OmegaCallExpressionSyntax, req_total: i32,
+        offset: i32, psrc: i32, need_c: i32) {
+        transition self.value_kinds[psrc] {
+            OmegaCheckedValueKind::Place -> check_call_plus_place(rslot, callee, crow, req_total, offset,
+                psrc, self.place_roots[psrc], need_c)
+            _ -> check_call_plus_scan(rslot, callee, crow, req_total, offset + 1)
+        }
+    }
+    machine check_call_plus_place(rslot: i32, callee: i32, crow: OmegaCallExpressionSyntax, req_total: i32,
+        offset: i32, psrc: i32, p_slot: i32, need_c: i32) {
+        transition (self.place_offsets[psrc] == 0) && (self.place_fields[psrc] < 0) &&
+            (self.place_indirect[psrc] == 0) &&
+            (self.preserve_entry_place(state_index, before, p_slot, 0) == 1) &&
+            (self.entry_param_plus_const_le_slice(state_index, p_slot, need_c, rslot) == 1) {
+            true -> 1
+            _ -> check_call_plus_scan(rslot, callee, crow, req_total, offset + 1)
         }
     }
     machine inspect_bound(rslot: i32, p_arg: i32, req_total: i32, idx: i32, bound: OmegaEntryBound) {
@@ -15358,5 +15459,69 @@ machine OmegaScalarCompiler::place_matches_eq_term(
                 (p_fld >= 0) && (slot == p_root) && (offset == p_off) && (field == p_fld)
             _ -> 0
         }
+    }
+}
+
+machine OmegaScalarCompiler::entry_param_plus_const_le_slice(
+    @mutable self, state_index: i32, p_slot: i32, need_c: i32, slice_slot: i32
+) -> i32 {
+    transition true { true -> scan(0) }
+    machine scan(idx: i32) {
+        transition idx < self.bound_count[state_index] {
+            true -> row_kind(idx, self.entry_bounds[self.bound_first[state_index] + idx])
+            _ -> 0
+        }
+    }
+    machine row_kind(idx: i32, row: OmegaEntryBound) {
+        transition row.kind {
+            OmegaEntryBoundKind::SliceExtent{term, relation, width} ->
+                ext(idx, row, term, relation, width)
+            _ -> scan(idx + 1)
+        }
+    }
+    machine ext(idx: i32, row: OmegaEntryBound, term: i32, relation: OmegaSumRelation, width: i32) {
+        transition (row.root == slice_slot) && (row.offset == 8) && (width == 64) {
+            true -> rel(idx, term, relation)
+            _ -> scan(idx + 1)
+        }
+    }
+    machine rel(idx: i32, term: i32, relation: OmegaSumRelation) {
+        transition relation {
+            OmegaSumRelation::AtMost -> add(idx, self.equation_terms[term])
+            OmegaSumRelation::Equal -> add(idx, self.equation_terms[term])
+            _ -> scan(idx + 1)
+        }
+    }
+    machine add(idx: i32, node: OmegaEquationTerm) {
+        transition node {
+            OmegaEquationTerm::Addition{left, right} -> check_pair(idx, left, right)
+            _ -> scan(idx + 1)
+        }
+    }
+    machine check_pair(idx: i32, lt: i32, rt: i32) {
+        transition (self.term_is_param_slot(lt, p_slot) == 1) && (self.term_const_at_least(rt, need_c) == 1) {
+            true -> 1
+            _ -> check_pair_rev(idx, lt, rt)
+        }
+    }
+    machine check_pair_rev(idx: i32, lt: i32, rt: i32) {
+        transition (self.term_is_param_slot(rt, p_slot) == 1) && (self.term_const_at_least(lt, need_c) == 1) {
+            true -> 1
+            _ -> scan(idx + 1)
+        }
+    }
+}
+
+machine OmegaScalarCompiler::term_is_param_slot(@mutable self, term: i32, p_slot: i32) -> i32 {
+    transition self.equation_terms[term] {
+        OmegaEquationTerm::Parameter{slot} -> slot == p_slot
+        _ -> 0
+    }
+}
+
+machine OmegaScalarCompiler::term_const_at_least(@mutable self, term: i32, need_c: i32) -> i32 {
+    transition self.equation_terms[term] {
+        OmegaEquationTerm::Constant{value} -> value >= need_c
+        _ -> 0
     }
 }

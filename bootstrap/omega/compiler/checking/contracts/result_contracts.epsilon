@@ -963,7 +963,7 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
     machine record_sum_eq_left_const(kind: i32, add: OmegaBinaryExpressionSyntax, b_enc: i32) {
         transition (b_enc >= 0) && (self.resolve_exit_const_word(source, state_index, add.left, kind) == 1) &&
             (self.literal_high == 0) && (self.literal_value >= 0) {
-            true -> apply_small_only(OmegaBinaryOperatorKind::GreaterEqual, self.literal_value, 0)
+            true -> record_sum_eq_const_emit(b_enc, self.literal_value)
             _ -> {}
         }
     }
@@ -974,15 +974,33 @@ machine OmegaScalarCompiler::record_result_exit_bounds(@mutable self, source: @[
         let mask: i32 = (a_enc & 1) + ((b_enc & 1) * 2);
         transition (b_enc >= 0) && (a_slot >= first) && (b_slot >= first) {
             true -> push_nested_field_bound(a_slot - first, -2, b_slot - first, 5, mask)
-            _ -> record_sum_eq_right_const(kind, add)
+            _ -> record_sum_eq_right_const(kind, add, a_enc)
         }
     }
-    machine record_sum_eq_right_const(kind: i32, add: OmegaBinaryExpressionSyntax) {
+    machine record_sum_eq_right_const(kind: i32, add: OmegaBinaryExpressionSyntax, a_enc: i32) {
         transition (self.resolve_exit_const_word(source, state_index, add.right, kind) == 1) &&
             (self.literal_high == 0) && (self.literal_value >= 0) {
-            true -> apply_small_only(OmegaBinaryOperatorKind::GreaterEqual, self.literal_value, 0)
+            true -> record_sum_eq_const_emit(a_enc, self.literal_value)
             _ -> {}
         }
+    }
+    machine record_sum_eq_const_emit(p_enc: i32, delta: i32) {
+        let first: i32 = self.state_first_parameter(state_index);
+        let p_slot: i32 = p_enc / 2;
+        transition ((p_enc & 1) == 0) && (p_slot >= first) && (self.result_field_bound_total < 16384) {
+            true -> record_sum_eq_const_both(p_slot - first, delta)
+            _ -> apply_small_only(OmegaBinaryOperatorKind::GreaterEqual, delta, 0)
+        }
+    }
+    machine record_sum_eq_const_both(param_off: i32, delta: i32) {
+        self.result_field_bounds[self.result_field_bound_total].outer_field = 0;
+        self.result_field_bounds[self.result_field_bound_total].field = -1;
+        self.result_field_bounds[self.result_field_bound_total].param_offset = param_off;
+        self.result_field_bounds[self.result_field_bound_total].is_slice_len = 10;
+        self.result_field_bounds[self.result_field_bound_total].strict = 0;
+        self.result_field_bounds[self.result_field_bound_total].guard_value = delta;
+        self.result_field_bound_total = self.result_field_bound_total + 1;
+        transition true { true -> apply_small_only(OmegaBinaryOperatorKind::GreaterEqual, delta, 0) }
     }
     machine path_or_const(kind: i32, row: OmegaBinaryExpressionSyntax) {
         transition self.resolve_exit_const_word(source, state_index, row.right, kind) {
