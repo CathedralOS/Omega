@@ -1,0 +1,161 @@
+// Completed schema nodes are keyed by both structural type and public ABI
+// shape. The shape ID and the node index may each be zero. Type IDs cannot.
+// Mirrors record_shape.rs. entry_index.omg owns slot growth and placement.
+
+use native_provider/entry_index.omg;
+
+public data CompletedShapeEntry [copy] {
+    structural_type_id: u64;
+    public_shape_id: u16;
+    node_index: u64;
+}
+
+public data CompletedShapeLookup [copy] {
+    found: bool8;
+    node_index: u64;
+}
+
+public machine lookup(
+    header: |entry_index|::Header,
+    entries: @[CompletedShapeEntry],
+    slots: @[u32],
+    structural_type_id: u64,
+    public_shape_id: u16
+) -> CompletedShapeLookup
+    reaches none {
+    match structural_type_id != 0u64 && header.entry_count <= entries.length {
+        false -> CompletedShapeLookup { found: false, node_index: 0u64 },
+        true -> {
+            let row: u64 = find_row(@entries[0u64..header.entry_count], slots, header.slot_count, structural_type_id, public_shape_id);
+            match row < header.entry_count {
+                true -> CompletedShapeLookup { found: true, node_index: entries[row].node_index },
+                false -> CompletedShapeLookup { found: false, node_index: 0u64 }
+            }
+        }
+    }
+}
+
+public machine insert(
+    header: @mutable |entry_index|::Header,
+    entries: @mutable [CompletedShapeEntry],
+    slots: @mutable [u32],
+    structural_type_id: u64,
+    public_shape_id: u16,
+    node_index: u64
+) -> bool8
+    reaches none {
+    let count: u64 = header.entry_count;
+    match structural_type_id != 0u64 && count <= entries.length {
+        false -> false,
+        true -> {
+            let row: u64 = find_row(@entries[0u64..count], @slots[..], header.slot_count, structural_type_id, public_shape_id);
+            match row < count {
+                true -> {
+                    entries[row].node_index = node_index;
+                    true
+                },
+                false ->
+                    match count < entries.length {
+                        false -> false,
+                        true -> {
+                            entries[count] = CompletedShapeEntry {
+                                structural_type_id: structural_type_id,
+                                public_shape_id: public_shape_id,
+                                node_index: node_index
+                            };
+                            let next_count: u64 = count + 1u64;
+                            let active_slots: u64 = index_append(@entries[0u64..next_count], slots, header.slot_count);
+                            header.entry_count = next_count;
+                            header.slot_count = active_slots;
+                            true
+                        }
+                    }
+            }
+        }
+    }
+}
+
+machine shape_hash(
+    structural_type_id: u64,
+    public_shape_id: u16
+) -> u64
+    reaches none {
+    let key: u64 = (structural_type_id *% 0x9e3779b97f4a7c15u64) ^ ((public_shape_id as u64) *% 0xbf58476d1ce4e5b9u64);
+    |entry_index|::mix_u64(key)
+}
+
+machine find_row(
+    entries: @[CompletedShapeEntry],
+    slots: @[u32],
+    slot_count: u64,
+    structural_type_id: u64,
+    public_shape_id: u16
+) -> u64
+    reaches none {
+    let width: u64 = |entry_index|::lookup_width(slot_count, slots.length);
+    let start: u64 = match width == 0u64 {
+        true -> 0u64,
+        false -> shape_hash(structural_type_id, public_shape_id)
+    };
+    probe(entries, @slots[0u64..width], structural_type_id, public_shape_id, start, entries.length)
+}
+
+machine probe(
+    entries: @[CompletedShapeEntry],
+    slots: @[u32],
+    structural_type_id: u64,
+    public_shape_id: u16,
+    cursor: u64,
+    remaining: u64
+) -> u64
+    reaches none
+    terminates by remaining {
+    let row: u64 = |entry_index|::candidate_row(slots, cursor, entries.length);
+    match remaining > 0u64 && row < entries.length {
+        false -> entries.length,
+        true -> {
+            let entry: CompletedShapeEntry = entries[row];
+            match entry.structural_type_id == structural_type_id && entry.public_shape_id == public_shape_id {
+                true -> row,
+                false -> probe(entries, slots, structural_type_id, public_shape_id, cursor +% 1u64, remaining - 1u64)
+            }
+        }
+    }
+}
+
+machine index_append(
+    entries: @[CompletedShapeEntry],
+    slots: @mutable [u32],
+    slot_count: u64
+) -> u64
+    requires entries.length > 0u64
+    reaches none {
+    let plan: |entry_index|::AppendPlan = |entry_index|::prepare_append(entries.length, slot_count, slots);
+    match plan.slot_count > 0u64 && entries.length <= |entry_index|::MAX_INDEXED_ROWS {
+        false -> 0u64,
+        true -> index_rows(entries, @mutable slots[0u64..plan.slot_count], plan.first_row)
+    }
+}
+
+machine index_rows(
+    entries: @[CompletedShapeEntry],
+    slots: @mutable [u32],
+    row: u64
+) -> u64
+    requires entries.length <= |entry_index|::MAX_INDEXED_ROWS
+    requires slots.length > 0u64
+    requires row <= entries.length
+    reaches none
+    terminates by entries.length - row {
+    match row == entries.length {
+        true -> slots.length,
+        false -> {
+            let entry: CompletedShapeEntry = entries[row];
+            let hash: u64 = shape_hash(entry.structural_type_id, entry.public_shape_id);
+            match |entry_index|::place_row(slots, row, hash) {
+                false -> 0u64,
+                true -> index_rows(entries, slots, row + 1u64)
+            }
+        }
+    }
+}

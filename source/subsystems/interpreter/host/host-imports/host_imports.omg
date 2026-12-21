@@ -6,8 +6,8 @@
 // - `io/`: descriptor/process I/O, filesystem/stdio, macOS/Windows GUI and
 //   network adapters, numerics I/O, launch policy, and Windows handles.
 //   The guest descriptor table belongs to ../filesystem/guest_descriptors.omg.
-// - `native_provider/`: native provider codecs, original_home_table.omg for root lookup, reference
-//   outputs, shapes, and Linux static args.
+// - `native_provider/`: codecs, reference outputs, shapes, and Linux static args.
+//   original_home_table.omg and completed_shape_table.omg share entry_index.omg.
 // - `wasm/`: WASI preview1/preview2, clocks, topology, and Wasm intrinsics.
 
 use host_imports_dispatch.omg as hid;
@@ -23,6 +23,8 @@ use native_provider/linux_static_args_and_owned_provider.omg as lsa;
 use native_provider/native_provider_codecs.omg as npc;
 use native_provider/native_provider_original_homes.omg as npoh;
 use native_provider/original_home_table.omg as home_table;
+use native_provider/entry_index.omg;
+use native_provider/completed_shape_table.omg as shape_table;
 use native_provider/native_provider_reference_outputs.omg as npro;
 use native_provider/native_provider_shapes.omg as nps;
 use serial_synchronization.omg as ssyn;
@@ -203,7 +205,7 @@ public machine hi_translate_wasi_errno_to_preview2(
 }
 
 public machine hi_original_home_table_get_slice(
-    header: |home_table|::OriginalHomeTableHeader,
+    header: |entry_index|::Header,
     entries: @[|home_table|::OriginalHomeEntry],
     slots: @[u32],
     namespace_id: u64,
@@ -213,7 +215,7 @@ public machine hi_original_home_table_get_slice(
 }
 
 public machine hi_original_home_table_insert_slice(
-    header: @mutable |home_table|::OriginalHomeTableHeader,
+    header: @mutable |entry_index|::Header,
     entries: @mutable [|home_table|::OriginalHomeEntry],
     slots: @mutable [u32],
     namespace_id: u64,
@@ -224,22 +226,22 @@ public machine hi_original_home_table_insert_slice(
 }
 
 public machine hi_completed_shape_table_get_slice(
-    hdr: |nps|::CompletedShapeTableHeader,
-    entries: @[|nps|::CompletedShapeEntry],
+    header: |entry_index|::Header,
+    entries: @[|shape_table|::CompletedShapeEntry],
     slots: @[u32],
-    semantic_type_id: u64,
+    structural_type_id: u64,
     public_shape_id: u16
-) -> |nps|::CompletedShapeLookup {
-    |nps|::completed_shape_table_get_slice(hdr, entries, slots, semantic_type_id, public_shape_id)
+) -> |shape_table|::CompletedShapeLookup {
+    |shape_table|::lookup(header, entries, slots, structural_type_id, public_shape_id)
 }
 
 public machine hi_completed_shape_table_insert_slice(
-    hdr: @mutable |nps|::CompletedShapeTableHeader,
-    entries: @mutable [|nps|::CompletedShapeEntry],
+    header: @mutable |entry_index|::Header,
+    entries: @mutable [|shape_table|::CompletedShapeEntry],
     slots: @mutable [u32],
-    semantic_type_id: u64,
+    structural_type_id: u64,
     public_shape_id: u16,
     node_index: u64
 ) -> bool8 {
-    |nps|::completed_shape_table_insert_slice(hdr, entries, slots, semantic_type_id, public_shape_id, node_index)
+    |shape_table|::insert(header, entries, slots, structural_type_id, public_shape_id, node_index)
 }

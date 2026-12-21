@@ -2,6 +2,7 @@
 // record and array storage, validating declarations beneath zero-length arrays
 // while enumerating only live leaves.
 
+use super::entry_index::{EntryIndex, mix_u64};
 use super::original_homes::rejection;
 use semantic_vocabulary::{
     CanonicalStructuralPathSegment as Path, ScalarType, StructuralFieldId, StructuralTypeId,
@@ -85,82 +86,30 @@ enum SchemaVisit<'declaration> {
     Complete(usize, &'declaration StructuralTypeDeclaration),
 }
 
-const IDENTITY_NODE_INLINE_LIMIT: usize = 16;
-
-#[inline]
-fn splitmix64(mut value: u64) -> u64 {
-    value = value.wrapping_add(0x9e37_79b9_7f4a_7c15);
-    value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    value ^ (value >> 31)
+fn identity_hash(type_id: StructuralTypeId) -> u64 {
+    mix_u64(type_id.get().wrapping_add(0x9e37_79b9_7f4a_7c15))
 }
-
-const EMPTY_SLOT: u32 = u32::MAX;
 
 #[derive(Default)]
 struct IdentityNodeTable {
     entries: Vec<(StructuralTypeId, usize)>,
-    slots: Option<Box<[u32]>>,
+    index: EntryIndex,
 }
 
 impl IdentityNodeTable {
     fn get(&self, type_id: StructuralTypeId) -> Option<usize> {
-        let Some(slots) = self.slots.as_deref() else {
-            return self
-                .entries
-                .iter()
-                .find(|(existing_id, _)| *existing_id == type_id)
-                .map(|(_, node_index)| *node_index);
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (splitmix64(type_id.get()) as usize) & slot_mask;
-        loop {
-            let raw_index = slots[slot_position];
-            if raw_index == EMPTY_SLOT {
-                return None;
-            }
-            let entry_index = raw_index as usize;
-            if self.entries[entry_index].0 == type_id {
-                return Some(self.entries[entry_index].1);
-            }
-            slot_position = (slot_position + 1) & slot_mask;
-        }
-    }
-
-    fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
-        let slot_mask = slot_count - 1;
-        for (entry_index, &(type_id, _)) in self.entries.iter().enumerate() {
-            let slot_value = u32::try_from(entry_index).expect("identity node table exceeds u32");
-            let mut slot_position = (splitmix64(type_id.get()) as usize) & slot_mask;
-            while slots[slot_position] != EMPTY_SLOT {
-                slot_position = (slot_position + 1) & slot_mask;
-            }
-            slots[slot_position] = slot_value;
-        }
-        self.slots = Some(slots);
+        let row = self.index.find(
+            &self.entries,
+            || identity_hash(type_id),
+            |&(entry_type, _)| entry_type == type_id,
+        )?;
+        Some(self.entries[row].1)
     }
 
     fn insert(&mut self, type_id: StructuralTypeId, node_index: usize) {
-        let entry_index = self.entries.len();
         self.entries.push((type_id, node_index));
-        if let Some(slots) = self.slots.as_deref_mut() {
-            if self.entries.len() * 2 >= slots.len() {
-                let next_slot_count = (slots.len() * 2).max(32);
-                self.rebuild_slots(next_slot_count);
-            } else {
-                let slot_value =
-                    u32::try_from(entry_index).expect("identity node table exceeds u32");
-                let slot_mask = slots.len() - 1;
-                let mut slot_position = (splitmix64(type_id.get()) as usize) & slot_mask;
-                while slots[slot_position] != EMPTY_SLOT {
-                    slot_position = (slot_position + 1) & slot_mask;
-                }
-                slots[slot_position] = slot_value;
-            }
-        } else if self.entries.len() > IDENTITY_NODE_INLINE_LIMIT {
-            self.rebuild_slots(64);
-        }
+        self.index
+            .index_append(&self.entries, |&(entry_type, _)| identity_hash(entry_type));
     }
 }
 
@@ -475,7 +424,7 @@ mod identity_node_table_tests {
             let type_id = StructuralTypeId::new(step).expect("nonzero type id");
             table.insert(type_id, (step * 5) as usize);
         }
-        assert!(table.slots.is_some());
+        assert_eq!(table.index.slot_count(), 128);
         for step in 1u64..=36 {
             let type_id = StructuralTypeId::new(step).expect("nonzero type id");
             assert_eq!(table.get(type_id), Some((step * 5) as usize));

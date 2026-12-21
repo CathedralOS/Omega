@@ -1,6 +1,7 @@
 // We join an owned aggregate's public ABI graph to its semantic tree and
 // storage codec, and match fixed integer-record/array layouts for native imports.
 
+use super::entry_index::{EntryIndex, mix_u64};
 use super::{StorageCodec, rejection, validate_scalar_shape};
 use calling_conventions::{BoundarySignatureGeometry, BoundaryValueClass, BoundaryValueShape};
 use runtime_abi::NativeBorrowedStorageLayout;
@@ -44,95 +45,48 @@ enum SchemaVisit<'declaration> {
     },
 }
 
-const COMPLETED_SHAPE_INLINE_LIMIT: usize = 16;
-
-#[inline]
-fn completed_shape_hash(semantic: StructuralTypeId, public: u16) -> u64 {
-    let mut value = semantic.get().wrapping_mul(0x9e37_79b9_7f4a_7c15)
-        ^ u64::from(public).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    value ^ (value >> 31)
+// A semantic type can have several public ABI shapes. Reuse a completed
+// node only for the same pair, even when two layouts have the same size.
+fn completed_shape_hash(structural_type: StructuralTypeId, public_shape: u16) -> u64 {
+    mix_u64(
+        structural_type.get().wrapping_mul(0x9e37_79b9_7f4a_7c15)
+            ^ u64::from(public_shape).wrapping_mul(0xbf58_476d_1ce4_e5b9),
+    )
 }
-
-const EMPTY_SLOT: u32 = u32::MAX;
 
 #[derive(Default)]
 struct CompletedShapeTable {
     entries: Vec<(StructuralTypeId, u16, usize)>,
-    slots: Option<Box<[u32]>>,
+    index: EntryIndex,
 }
 
 impl CompletedShapeTable {
-    fn find_entry(&self, semantic: StructuralTypeId, public: u16) -> Option<usize> {
-        let Some(slots) = self.slots.as_deref() else {
-            return self
-                .entries
-                .iter()
-                .position(|&(existing_ty, existing_public, _)| {
-                    existing_ty == semantic && existing_public == public
-                });
-        };
-        let slot_mask = slots.len() - 1;
-        let mut slot_position = (completed_shape_hash(semantic, public) as usize) & slot_mask;
-        loop {
-            let raw_index = slots[slot_position];
-            if raw_index == EMPTY_SLOT {
-                return None;
-            }
-            let entry_index = raw_index as usize;
-            let (existing_ty, existing_public, _) = self.entries[entry_index];
-            if existing_ty == semantic && existing_public == public {
-                return Some(entry_index);
-            }
-            slot_position = (slot_position + 1) & slot_mask;
-        }
+    fn find_entry(&self, structural_type: StructuralTypeId, public_shape: u16) -> Option<usize> {
+        self.index.find(
+            &self.entries,
+            || completed_shape_hash(structural_type, public_shape),
+            |&(entry_type, entry_shape, _)| {
+                entry_type == structural_type && entry_shape == public_shape
+            },
+        )
     }
 
-    fn rebuild_slots(&mut self, slot_count: usize) {
-        let mut slots = vec![EMPTY_SLOT; slot_count].into_boxed_slice();
-        let slot_mask = slot_count - 1;
-        for (entry_index, &(semantic, public, _)) in self.entries.iter().enumerate() {
-            let slot_value = u32::try_from(entry_index).expect("completed shape table exceeds u32");
-            let mut slot_position = (completed_shape_hash(semantic, public) as usize) & slot_mask;
-            while slots[slot_position] != EMPTY_SLOT {
-                slot_position = (slot_position + 1) & slot_mask;
-            }
-            slots[slot_position] = slot_value;
-        }
-        self.slots = Some(slots);
+    fn get(&self, structural_type: StructuralTypeId, public_shape: u16) -> Option<usize> {
+        let row = self.find_entry(structural_type, public_shape)?;
+        Some(self.entries[row].2)
     }
 
-    fn get(&self, semantic: StructuralTypeId, public: u16) -> Option<usize> {
-        let entry_index = self.find_entry(semantic, public)?;
-        Some(self.entries[entry_index].2)
-    }
-
-    fn insert(&mut self, semantic: StructuralTypeId, public: u16, node_index: usize) {
-        if let Some(entry_index) = self.find_entry(semantic, public) {
-            self.entries[entry_index].2 = node_index;
+    fn insert(&mut self, structural_type: StructuralTypeId, public_shape: u16, node_index: usize) {
+        if let Some(row) = self.find_entry(structural_type, public_shape) {
+            self.entries[row].2 = node_index;
             return;
         }
-        let entry_index = self.entries.len();
-        self.entries.push((semantic, public, node_index));
-        if let Some(slots) = self.slots.as_deref_mut() {
-            if self.entries.len() * 2 >= slots.len() {
-                let next_slot_count = (slots.len() * 2).max(32);
-                self.rebuild_slots(next_slot_count);
-            } else {
-                let slot_value =
-                    u32::try_from(entry_index).expect("completed shape table exceeds u32");
-                let slot_mask = slots.len() - 1;
-                let mut slot_position =
-                    (completed_shape_hash(semantic, public) as usize) & slot_mask;
-                while slots[slot_position] != EMPTY_SLOT {
-                    slot_position = (slot_position + 1) & slot_mask;
-                }
-                slots[slot_position] = slot_value;
-            }
-        } else if self.entries.len() > COMPLETED_SHAPE_INLINE_LIMIT {
-            self.rebuild_slots(64);
-        }
+        self.entries
+            .push((structural_type, public_shape, node_index));
+        self.index
+            .index_append(&self.entries, |&(entry_type, entry_shape, _)| {
+                completed_shape_hash(entry_type, entry_shape)
+            });
     }
 }
 
@@ -1035,6 +989,27 @@ mod completed_shape_table_tests {
     use super::*;
 
     #[test]
+    fn distinct_public_shapes_for_one_type_survive_growth() {
+        let mut table = CompletedShapeTable::default();
+        let structural_type = StructuralTypeId::new(2000).unwrap();
+        for public_shape in 0u16..96 {
+            table.insert(structural_type, public_shape, usize::from(public_shape));
+        }
+        table.insert(structural_type, 4, 999);
+        assert_eq!(table.entries.len(), 96);
+        assert_eq!(table.index.slot_count(), 256);
+        for public_shape in 0u16..96 {
+            let node = if public_shape == 4 {
+                999
+            } else {
+                usize::from(public_shape)
+            };
+            assert_eq!(table.get(structural_type, public_shape), Some(node));
+        }
+        assert_eq!(table.get(structural_type, 96), None);
+    }
+
+    #[test]
     fn completed_shape_table_rehashes_and_overwrites_cleanly() {
         let mut table = CompletedShapeTable::default();
         for step in (1u64..=36).rev() {
@@ -1043,7 +1018,8 @@ mod completed_shape_table_tests {
             table.insert(type_id, shape_id, (step * 4) as usize);
             table.insert(type_id, shape_id, (step * 4 + 1) as usize);
         }
-        assert!(table.slots.is_some());
+        assert_eq!(table.index.slot_count(), 128);
+        assert_eq!(table.entries.len(), 36);
         for step in 1u64..=36 {
             let type_id = StructuralTypeId::new(step).expect("nonzero type id");
             let shape_id = (step % 7) as u16;

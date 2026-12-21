@@ -2,10 +2,8 @@
 // root in the native provider sponsor process, backing resident scalars and
 // worker-linked pointer slots so parent mapping addresses never cross IPC.
 
-mod entry_index;
-
 use super::super::scalar_codec::{decode, encode, scalar_extent};
-use entry_index::EntryIndex;
+use super::entry_index::{EntryIndex, mix_u64};
 use native_provider_runtime::{
     NativeHomeId, NativePointerSlot, NativePointerTarget, NativeProviderError,
     NativeProviderProcess,
@@ -175,12 +173,6 @@ pub(in super::super) struct NativeContext {
     addresses: Arc<Mutex<super::super::allocation::AllocationValues>>,
 }
 
-fn mix_u64(mut value: u64) -> u64 {
-    value = (value ^ (value >> 30)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-    value = (value ^ (value >> 27)).wrapping_mul(0x94d0_49bb_1331_11eb);
-    value ^ (value >> 31)
-}
-
 fn hash_root_key(key: (u64, u64)) -> u64 {
     mix_u64(key.0.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ key.1)
 }
@@ -214,8 +206,11 @@ struct OriginalHomeTable {
 
 impl OriginalHomeTable {
     fn find_index(&self, key: (u64, u64)) -> Option<usize> {
-        self.index
-            .find(&self.entries, hash_root_key(key), |home| home.key() == key)
+        self.index.find(
+            &self.entries,
+            || hash_root_key(key),
+            |home| home.key() == key,
+        )
     }
 
     // The namespace and allocation select a candidate. Only a matching
@@ -281,10 +276,11 @@ impl<V> Default for CoordinateEntryTable<V> {
 
 impl<V> CoordinateEntryTable<V> {
     fn find_index_with_hash(&self, key_hash: u64, segments: &[Path]) -> Option<usize> {
-        self.index
-            .find(&self.entries, key_hash, |(entry_hash, existing, _)| {
-                *entry_hash == key_hash && existing.as_slice() == segments
-            })
+        self.index.find(
+            &self.entries,
+            || key_hash,
+            |(entry_hash, existing, _)| *entry_hash == key_hash && existing.as_slice() == segments,
+        )
     }
 
     fn get(&self, segments: &[Path]) -> Option<&V> {
@@ -333,7 +329,7 @@ impl<'req> EstablishedScalarSet<'req> {
         self.index
             .find(
                 &self.entries,
-                key_hash,
+                || key_hash,
                 |&(entry_hash, entry_namespace, entry_allocation, path)| {
                     entry_hash == key_hash
                         && entry_namespace == namespace
