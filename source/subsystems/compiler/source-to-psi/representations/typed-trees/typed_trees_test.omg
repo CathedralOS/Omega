@@ -4,7 +4,6 @@ use package_openings.omg as po;
 use plan_laid_schema.omg as pls;
 use selection/selection_exclusions.omg as se;
 use storage/symbol_rebinding.omg as sr;
-use typed_trees.omg as tte;
 
 public data TypedTreesTestBufs {
     proj: |po|::PackageProjectionTable;
@@ -50,6 +49,10 @@ public machine test_package_projections_tail_fast_path_and_conflicts(
 )
     satisfies TypedTreesTests::run
     crashes? Trap {
+    let first_key: |po|::HandleKey = |po|::HandleKey { arena_index: 1, generation: 1 };
+    let second_key: |po|::HandleKey = |po|::HandleKey { arena_index: 2, generation: 1 };
+    require_true(|po|::handle_key_cmp(first_key, first_key) == 1 && |po|::handle_key_cmp(first_key, second_key) == 0);
+
     |po|::projection_table_init(@mutable bufs.proj);
     let row_1: |po|::OpenedPackageField = |po|::OpenedPackageField {
         expression: |po|::HandleKey { arena_index: 2u32, generation: 1u32 },
@@ -148,7 +151,7 @@ public machine test_plan_laid_schema_and_fixed_storage_plan_twins(
 
     // Positive twin 1: single direct placement succeeds with exact offset.
     let direct_entries: [|pls|::LayoutPlacementEntry; 1] = [|pls|::LayoutPlacementEntry { has_member_identity: true, member_identity: 500u64, field_name_id: 1u32, placement_kind: |pls|::PLACEMENT_DIRECT_OFFSET, direct_byte_offset: 8u64, container_byte_offset: 0u64, container_width_bits: 0u16, destination_lsb: 0u16, source_lsb: 0u16, bit_width: 0u16 }];
-    let direct_res: |pls|::RecordStorageResolution = |tte|::tte_resolve_plan_laid_record_storage(field, 1u32, @direct_entries[..]);
+    let direct_res: |pls|::RecordStorageResolution = |pls|::resolve_plan_laid_record_storage(field, 1u32, @direct_entries[..]);
     require_true(direct_res.status == |pls|::STORAGE_OK_DIRECT && direct_res.direct_byte_offset == 8u64);
 
     // Positive twin 2: two bit fragments succeed as fragmented storage.
@@ -178,16 +181,16 @@ public machine test_plan_laid_schema_and_fixed_storage_plan_twins(
             bit_width: 4u16
         }
     ];
-    let frag_res: |pls|::RecordStorageResolution = |tte|::tte_resolve_plan_laid_record_storage(field, 1u32, @frag_entries[..]);
+    let frag_res: |pls|::RecordStorageResolution = |pls|::resolve_plan_laid_record_storage(field, 1u32, @frag_entries[..]);
     require_true(frag_res.status == |pls|::STORAGE_OK_FRAGMENTED && frag_res.fragment_count == 2u64);
 
     // Negative twin 1: missing field fails closed with STORAGE_ERR_OMITTED_FIELD.
     let empty_entries: [|pls|::LayoutPlacementEntry; 0] = [];
-    require_true(|tte|::tte_resolve_plan_laid_record_storage(field, 1u32, @empty_entries[..]).status == |pls|::STORAGE_ERR_OMITTED_FIELD);
+    require_true(|pls|::resolve_plan_laid_record_storage(field, 1u32, @empty_entries[..]).status == |pls|::STORAGE_ERR_OMITTED_FIELD);
 
     // Negative twin 2: mixed direct + bit-fragment fails closed.
     let mixed_entries: [|pls|::LayoutPlacementEntry; 2] = [direct_entries[0u64], frag_entries[0u64]];
-    require_true(|tte|::tte_resolve_plan_laid_record_storage(field, 1u32, @mixed_entries[..]).status == |pls|::STORAGE_ERR_MIXED_OR_REPEATED_WHOLE_FIELD);
+    require_true(|pls|::resolve_plan_laid_record_storage(field, 1u32, @mixed_entries[..]).status == |pls|::STORAGE_ERR_MIXED_OR_REPEATED_WHOLE_FIELD);
 
     // FixedStoragePlan record & extent checks.
     let record_plan: |pls|::FixedStoragePlanHeader = |pls|::FixedStoragePlanHeader {
@@ -211,13 +214,13 @@ public machine test_plan_laid_schema_and_fixed_storage_plan_twins(
         byte_alignment: 8u64,
         overlay_member_count: 0u64
     };
-    require_true(|tte|::tte_fixed_storage_plan_require_record(record_plan) == |pls|::PLAN_RECORD_OK);
-    require_true(|tte|::tte_fixed_storage_plan_require_record(overlay_plan) == |pls|::PLAN_RECORD_ERR_OVERLAY);
-    require_true(|tte|::tte_fixed_storage_plan_require_record(tagged_plan) == |pls|::PLAN_RECORD_ERR_TAGGED);
-    let rec_ext: |pls|::StorageGeometry = |tte|::tte_fixed_storage_plan_extent(record_plan);
+    require_true(|pls|::fixed_storage_plan_require_record(record_plan) == |pls|::PLAN_RECORD_OK);
+    require_true(|pls|::fixed_storage_plan_require_record(overlay_plan) == |pls|::PLAN_RECORD_ERR_OVERLAY);
+    require_true(|pls|::fixed_storage_plan_require_record(tagged_plan) == |pls|::PLAN_RECORD_ERR_TAGGED);
+    let rec_ext: |pls|::StorageGeometry = |pls|::fixed_storage_plan_extent(record_plan);
     require_true(rec_ext.known && rec_ext.byte_size == 16u64 && rec_ext.byte_alignment == 8u64);
-    require_true(!|tte|::tte_fixed_storage_plan_extent(overlay_plan).known);
-    let tag_ext: |pls|::StorageGeometry = |tte|::tte_fixed_storage_plan_extent(tagged_plan);
+    require_true(!|pls|::fixed_storage_plan_extent(overlay_plan).known);
+    let tag_ext: |pls|::StorageGeometry = |pls|::fixed_storage_plan_extent(tagged_plan);
     require_true(tag_ext.known && tag_ext.byte_size == 24u64);
 }
 
@@ -230,36 +233,36 @@ public machine test_selection_exclusions_unbounded_slices_and_heapsort_compactio
     mutable occurrences: [u64; 160];
     fill_duplicated_descending(@mutable occurrences[..], 0u64);
     mutable count: u64 = 160u64;
-    require_true(|tte|::tte_exclusions_compact_slice(@mutable occurrences[..], @mutable count));
+    require_true(|se|::exclusions_compact_slice(@mutable occurrences[..], @mutable count));
     require_true(count == 80u64);
     verify_sorted_evens(@occurrences[..], 0u64);
 
     // 2. Binary lookup and unbounded sorted insert beyond legacy 64 cap.
-    require_true(|tte|::tte_exclusions_contains_slice(@occurrences[..], count, 2u64));
-    require_true(|tte|::tte_exclusions_contains_slice(@occurrences[..], count, 160u64));
-    require_true(!|tte|::tte_exclusions_contains_slice(@occurrences[..], count, 81u64));
+    require_true(|se|::exclusions_contains_slice(@occurrences[..], count, 2u64));
+    require_true(|se|::exclusions_contains_slice(@occurrences[..], count, 160u64));
+    require_true(!|se|::exclusions_contains_slice(@occurrences[..], count, 81u64));
 
     // Insert interior odd value (81), tail value (200), and duplicate (81).
-    require_true(|tte|::tte_exclusions_insert_slice(@mutable occurrences[..], @mutable count, 81u64));
-    require_true(|tte|::tte_exclusions_insert_slice(@mutable occurrences[..], @mutable count, 200u64));
-    require_true(|tte|::tte_exclusions_insert_slice(@mutable occurrences[..], @mutable count, 81u64));
+    require_true(|se|::exclusions_insert_slice(@mutable occurrences[..], @mutable count, 81u64));
+    require_true(|se|::exclusions_insert_slice(@mutable occurrences[..], @mutable count, 200u64));
+    require_true(|se|::exclusions_insert_slice(@mutable occurrences[..], @mutable count, 81u64));
     require_true(count == 82u64);
-    require_true(|tte|::tte_exclusions_contains_slice(@occurrences[..], count, 81u64));
-    require_true(|tte|::tte_exclusions_contains_slice(@occurrences[..], count, 200u64));
+    require_true(|se|::exclusions_contains_slice(@occurrences[..], count, 81u64));
+    require_true(|se|::exclusions_contains_slice(@occurrences[..], count, 200u64));
 
     // Strictly-sorted fast path is idempotent.
-    require_true(|tte|::tte_exclusions_compact_slice(@mutable occurrences[..], @mutable count));
+    require_true(|se|::exclusions_compact_slice(@mutable occurrences[..], @mutable count));
     require_true(count == 82u64);
 
     // 3. Fail-closed bounds: full slice rejects new key, accepts existing key, rejects bad count.
     mutable tiny: [u64; 2] = [10u64, 30u64];
     mutable tiny_count: u64 = 2u64;
-    require_true(|tte|::tte_exclusions_insert_slice(@mutable tiny[..], @mutable tiny_count, 10u64));
-    require_true(!|tte|::tte_exclusions_insert_slice(@mutable tiny[..], @mutable tiny_count, 20u64));
+    require_true(|se|::exclusions_insert_slice(@mutable tiny[..], @mutable tiny_count, 10u64));
+    require_true(!|se|::exclusions_insert_slice(@mutable tiny[..], @mutable tiny_count, 20u64));
     require_true(tiny_count == 2u64 && tiny[0u64] == 10u64 && tiny[1u64] == 30u64);
     mutable bad_count: u64 = 3u64;
-    require_true(!|tte|::tte_exclusions_compact_slice(@mutable tiny[..], @mutable bad_count));
-    require_true(!|tte|::tte_exclusions_contains_slice(@tiny[..], 3u64, 10u64));
+    require_true(!|se|::exclusions_compact_slice(@mutable tiny[..], @mutable bad_count));
+    require_true(!|se|::exclusions_contains_slice(@tiny[..], 3u64, 10u64));
 
     machine fill_duplicated_descending(
         dst: @mutable [u64],
@@ -304,15 +307,15 @@ public machine test_package_openings_unbounded_slices_and_heapsort_compaction(
     mutable rows: [|po|::OpenedPackageField; 162];
     fill_descending_dup_projections(@mutable rows[..], 0u64);
     mutable count: u64 = 160u64;
-    require_true(|tte|::tte_compact_package_projections_slice(@mutable rows[..], @mutable count) == |po|::RETAIN_OK);
+    require_true(|po|::compact_package_projections_slice(@mutable rows[..], @mutable count) == |po|::RETAIN_OK);
     require_true(count == 80u64);
     verify_sorted_projections(@rows[..], 0u64);
 
     // 2. Binary lookups and unbounded retain beyond legacy 64 cap.
     let first_key: |po|::HandleKey = |po|::HandleKey { arena_index: 1u32, generation: 1u32 };
     let last_key: |po|::HandleKey = |po|::HandleKey { arena_index: 80u32, generation: 1u32 };
-    let found_first: |po|::ProjectionLookup = |tte|::tte_find_package_projection_slice(@rows[..], 80u64, first_key);
-    let found_last: |po|::ProjectionLookup = |tte|::tte_find_package_projection_slice(@rows[..], 80u64, last_key);
+    let found_first: |po|::ProjectionLookup = |po|::find_package_projection_slice(@rows[..], 80u64, first_key);
+    let found_last: |po|::ProjectionLookup = |po|::find_package_projection_slice(@rows[..], 80u64, last_key);
     require_true(found_first.found && found_first.position == 0u64);
     require_true(found_last.found && found_last.position == 79u64);
 
@@ -335,27 +338,27 @@ public machine test_package_openings_unbounded_slices_and_heapsort_compaction(
         opening: 999u64,
         result_type: 1042u64
     };
-    require_true(|tte|::tte_retain_package_projection_slice(@mutable rows[..], @mutable count, tail_row) == |po|::RETAIN_OK);
-    require_true(|tte|::tte_retain_package_projection_slice(@mutable rows[..], @mutable count, mid_row) == |po|::RETAIN_OK);
-    require_true(|tte|::tte_retain_package_projection_slice(@mutable rows[..], @mutable count, mid_row) == |po|::RETAIN_OK);
-    require_true(|tte|::tte_retain_package_projection_slice(@mutable rows[..], @mutable count, conflict_row) == |po|::RETAIN_CONFLICT);
+    require_true(|po|::retain_package_projection_slice(@mutable rows[..], @mutable count, tail_row) == |po|::RETAIN_OK);
+    require_true(|po|::retain_package_projection_slice(@mutable rows[..], @mutable count, mid_row) == |po|::RETAIN_OK);
+    require_true(|po|::retain_package_projection_slice(@mutable rows[..], @mutable count, mid_row) == |po|::RETAIN_OK);
+    require_true(|po|::retain_package_projection_slice(@mutable rows[..], @mutable count, conflict_row) == |po|::RETAIN_CONFLICT);
     require_true(count == 82u64);
 
     // Strictly-sorted fast path on already-compacted table succeeds idempotently.
-    require_true(|tte|::tte_compact_package_projections_slice(@mutable rows[..], @mutable count) == |po|::RETAIN_OK);
+    require_true(|po|::compact_package_projections_slice(@mutable rows[..], @mutable count) == |po|::RETAIN_OK);
     require_true(count == 82u64);
 
     // 3. Bulk compaction detects conflicting duplicate keys and refuses invalid/full slices.
     mutable conflict_batch: [|po|::OpenedPackageField; 2] = [mid_row, conflict_row];
     mutable conflict_count: u64 = 2u64;
-    require_true(|tte|::tte_compact_package_projections_slice(@mutable conflict_batch[..], @mutable conflict_count) == |po|::RETAIN_CONFLICT);
+    require_true(|po|::compact_package_projections_slice(@mutable conflict_batch[..], @mutable conflict_count) == |po|::RETAIN_CONFLICT);
     require_true(conflict_count == 2u64);
 
     mutable full_slice: [|po|::OpenedPackageField; 1] = [mid_row];
     mutable full_count: u64 = 1u64;
-    require_true(|tte|::tte_retain_package_projection_slice(@mutable full_slice[..], @mutable full_count, tail_row) == |po|::RETAIN_FULL);
+    require_true(|po|::retain_package_projection_slice(@mutable full_slice[..], @mutable full_count, tail_row) == |po|::RETAIN_FULL);
     mutable bad_count: u64 = 2u64;
-    require_true(|tte|::tte_compact_package_projections_slice(@mutable full_slice[..], @mutable bad_count) == |po|::RETAIN_FULL);
+    require_true(|po|::compact_package_projections_slice(@mutable full_slice[..], @mutable bad_count) == |po|::RETAIN_FULL);
 
     machine fill_descending_dup_projections(
         dst: @mutable [|po|::OpenedPackageField],
@@ -411,28 +414,28 @@ public machine test_symbol_rebinding_unbounded_slices_and_sorted_lookup(
     fill_descending_with_overrides(@mutable pairs[..], 0u64);
     mutable count: u64 = 160u64;
 
-    require_true(|tte|::tte_rebinding_finalize_first_wins_slices(@mutable pairs[..], @mutable count, @mutable order[..]));
+    require_true(|sr|::rebinding_finalize_first_wins_slices(@mutable pairs[..], @mutable count, @mutable order[..]));
     require_true(count == 80u64);
     verify_declaration_order_and_sorted_lookup(@pairs[..], @order[..], 0u64);
 
     // Unbound source returns REBIND_NONE on lookup and itself on remapped.
-    require_true(|tte|::tte_rebinding_lookup_sorted_slice(@pairs[..], @order[..], count, 999u64) == |sr|::REBIND_NONE);
-    require_true(|tte|::tte_rebinding_remapped_sorted_slice(@pairs[..], @order[..], count, 999u64) == 999u64);
+    require_true(|sr|::rebinding_lookup_sorted_slice(@pairs[..], @order[..], count, 999u64) == |sr|::REBIND_NONE);
+    require_true(|sr|::rebinding_remapped_sorted_slice(@pairs[..], @order[..], count, 999u64) == 999u64);
 
     // 2. Unbounded insert_slice beyond legacy 64 cap preserves first-match-wins and fails closed when full.
-    let fresh: |sr|::RebindInsertOutcome = |tte|::tte_rebinding_insert_slice(@mutable pairs[..], @mutable count, 500u64, 1500u64);
+    let fresh: |sr|::RebindInsertOutcome = |sr|::rebinding_insert_slice(@mutable pairs[..], @mutable count, 500u64, 1500u64);
     require_true(fresh.ok && fresh.previous == |sr|::REBIND_NONE && count == 81u64);
-    let dup: |sr|::RebindInsertOutcome = |tte|::tte_rebinding_insert_slice(@mutable pairs[..], @mutable count, 500u64, 9500u64);
+    let dup: |sr|::RebindInsertOutcome = |sr|::rebinding_insert_slice(@mutable pairs[..], @mutable count, 500u64, 9500u64);
     require_true(dup.ok && dup.previous == 1500u64 && count == 81u64);
-    require_true(|tte|::tte_rebinding_lookup_slice(@pairs[..], count, 500u64) == 1500u64);
+    require_true(|sr|::rebinding_lookup_slice(@pairs[..], count, 500u64) == 1500u64);
 
     // Fail-closed bounds on undersized slices and full buffers.
     mutable tiny: [|sr|::SymbolPair; 1] = [|sr|::SymbolPair { source: 7u64, target: 17u64 }];
     mutable tiny_count: u64 = 1u64;
-    let full_res: |sr|::RebindInsertOutcome = |tte|::tte_rebinding_insert_slice(@mutable tiny[..], @mutable tiny_count, 8u64, 18u64);
+    let full_res: |sr|::RebindInsertOutcome = |sr|::rebinding_insert_slice(@mutable tiny[..], @mutable tiny_count, 8u64, 18u64);
     require_true(!full_res.ok && tiny_count == 1u64);
     mutable tiny_order: [u64; 0] = [];
-    require_true(!|tte|::tte_rebinding_finalize_first_wins_slices(@mutable tiny[..], @mutable tiny_count, @mutable tiny_order[..]));
+    require_true(!|sr|::rebinding_finalize_first_wins_slices(@mutable tiny[..], @mutable tiny_count, @mutable tiny_order[..]));
 
     machine fill_descending_with_overrides(
         dst: @mutable [|sr|::SymbolPair],
@@ -465,8 +468,8 @@ public machine test_symbol_rebinding_unbounded_slices_and_sorted_lookup(
                 let expected_src: u64 = (80u64 - idx) * 2u64;
                 let expected_dst: u64 = expected_src + 1000u64;
                 require_true(vals[idx].source == expected_src && vals[idx].target == expected_dst);
-                require_true(|tte|::tte_rebinding_lookup_sorted_slice(vals, ord, 80u64, expected_src) == expected_dst);
-                require_true(|tte|::tte_rebinding_remapped_sorted_slice(vals, ord, 80u64, expected_src) == expected_dst);
+                require_true(|sr|::rebinding_lookup_sorted_slice(vals, ord, 80u64, expected_src) == expected_dst);
+                require_true(|sr|::rebinding_remapped_sorted_slice(vals, ord, 80u64, expected_src) == expected_dst);
                 verify_declaration_order_and_sorted_lookup(vals, ord, idx + 1u64)
             }
         }

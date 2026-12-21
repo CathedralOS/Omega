@@ -63,6 +63,8 @@ public machine test_pattern_component_chains_matches_and_cycles(
 )
     satisfies PatternServiceTests::run
     crashes? Trap {
+    assert_ok(|pc|::pattern_coordinate_slot_hash(1, 2) != |pc|::pattern_coordinate_slot_hash(2, 2));
+
     // Node 0: SavedSubject with Case component (valid source).
     bufs.graph.nodes[0u64] = |pc|::PatternExprNode {
         valid: true,
