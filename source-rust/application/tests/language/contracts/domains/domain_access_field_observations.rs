@@ -300,7 +300,7 @@ public FrameAccess satisfies"#,
     program::assert_silent_return(&source);
     let denied = source.replace(
         "let s2: u32 = view.status;",
-        "let s2: u32 = view.transmit as u32;",
+        "let denied: u8 = view.transmit; let s2: u32 = denied as u32;",
     );
     let (output, report) = program::invoke(&denied, &["run"]);
     assert!(

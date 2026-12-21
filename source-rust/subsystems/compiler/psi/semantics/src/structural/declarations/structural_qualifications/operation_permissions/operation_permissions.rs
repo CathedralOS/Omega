@@ -2130,7 +2130,14 @@ impl<'a> Permissions<'_, 'a> {
             ) {
                 if has_operation_rules(self.module, id) {
                     if !allow_boundary_authority
-                        || !self.boundary_authorizes_access(header, id, formal.access)
+                        || !(self.boundary_authorizes_access(header, id, formal.access)
+                            || (formal.access == terminal_psi::StructuralAccess::SharedBorrow
+                                && crate::shared_mutation_indexed(
+                                    types,
+                                    formal.structural_type,
+                                    &[],
+                                ) == crate::SharedMutation::None
+                                && self.permits_shared_read(id)))
                     {
                         return Ok(false);
                     }
@@ -2339,6 +2346,29 @@ impl<'a> Permissions<'_, 'a> {
                         .iter()
                         .any(|(_, route)| Self::boundary_route_matches(header, route))
                 })
+            })
+    }
+
+    // A shared operand with no interior mutation can expose any of its
+    // fields to the boundary. Prove the whole read, including exposure,
+    // without inferring callable authority from field permissions.
+    fn permits_shared_read(&self, domain_id: StructuralDomainId) -> bool {
+        use access_vocabulary::{AccessExposure, ObservationDemand};
+        domain(self.module, domain_id)
+            .and_then(|entry| entry.access_policy.as_ref())
+            .is_some_and(|policy| {
+                policy.readers.is_empty()
+                    && policy.reach.services().len() == 0
+                    && !policy.observations.is_empty()
+                    && policy.observations.iter().all(|(_, demand)| {
+                        matches!(
+                            demand,
+                            Some((
+                                ObservationDemand::Stable { read: true, .. },
+                                AccessExposure::Exported
+                            ))
+                        )
+                    })
             })
     }
 
