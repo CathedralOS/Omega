@@ -219,6 +219,11 @@ public machine test_supplied_rejoin()
     mutable bad_undemanded_kind: |seb|::PrepareInput = make_valid_input();
     bad_undemanded_kind.plan_rows[3].binding_kind = 3;
     require_true(|seb|::prepare_source_evaluated_bindings(@bad_undemanded_kind).status == |seb|::SEB_ERR_INVALID_BINDING_KIND);
+
+    // 9. Zero same_stack_bytes in supplied settlement fails closed with SEB_ERR_SAME_STACK_REFUSED.
+    mutable zero_stack_sup: |seb|::PrepareInput = sup_ok;
+    zero_stack_sup.supplied[0].same_stack_bytes = 0;
+    require_true(|seb|::prepare_source_evaluated_bindings(@zero_stack_sup).status == |seb|::SEB_ERR_SAME_STACK_REFUSED);
 }
 
 machine fill_unbounded_fixture(
@@ -673,4 +678,24 @@ public machine test_indexed_inline_bitmask_and_unsorted_syscalls_64()
         @mutable out_settlements[..]
     );
     require_true(hdr_ambig_sys.status == |seb|::SEB_ERR_SYSCALL_AMBIGUOUS && hdr_ambig_sys.settlement_count == 0);
+
+    // (e) Zero same_stack_bytes in supplied settlement caught by inline rejoin path -> SEB_ERR_SAME_STACK_REFUSED.
+    fill_indexed_64_fixture(@mutable demanded[..], @mutable plan_rows[..], @mutable supplied[..], 0);
+    supplied[0].same_stack_bytes = 0;
+    let hdr_zero_stack: |seb|::PrepareHeader = |seb|::prepare_source_evaluated_bindings_indexed_into(
+        @demanded[..],
+        64,
+        @plan_rows[..],
+        64,
+        @supplied[..],
+        48,
+        @empty_ids[..],
+        0,
+        true,
+        @mutable exact_scratch[..],
+        @mutable row_reqs_scratch[..],
+        @mutable tiny_seen[..],
+        @mutable out_settlements[..]
+    );
+    require_true(hdr_zero_stack.status == |seb|::SEB_ERR_SAME_STACK_REFUSED && hdr_zero_stack.settlement_count == 0);
 }
