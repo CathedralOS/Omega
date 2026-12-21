@@ -193,14 +193,14 @@ impl SimdProfile {
     // https://uops.info/csv/instructions.csv identifies the VEX forms by
     // row in https://uops.info/csv/ZEN4-Measurements.csv (fields 1 and 3).
     // VPMULLW/D followed by VPADDW/D or VPSUBW/D has no fused equivalent.
-    // Widening high uses VPUNPCKHQDQ before VPMOVSXWD. Keep four front-end
-    // slots as a conservative loop estimate across x86-64 profiles.
+    // Widening high uses VPUNPCKHQDQ before VPMOVSXWD. AMD Zen 4 SOG
+    // §§2.9.8, 2.10.2 and 2.12 describe dispatch and the shared AGUs.
     pub const X86_64_ZEN4: Self = Self {
         registers: RegisterBudget {
             gpr: 12,
             vector: 14,
             gpr_spill_cycles: 6,
-            vector_spill_cycles: 9,
+            vector_spill_cycles: 6, // Direct L1 spill estimate, plus one for YMM.
         },
         frontend: FrontendBudget {
             issue_width: 6,
@@ -236,10 +236,10 @@ impl SimdProfile {
         lane_extract_reg: OpCost::new(3, 2),
         lane_extract_mem: OpCost::new(3, 4),
         shuffle_ports: 2,
-        loads: 2,
-        stores: 1,
+        loads: 3,
+        stores: 2,
         transfers: 3,
-        dispatch: 4,
+        dispatch: 6,
     };
 
     // https://uops.info/csv/SKL-Measurements.csv
@@ -277,6 +277,10 @@ impl SimdProfile {
         lane_extract_reg: OpCost::new(3, 4),
         lane_extract_mem: OpCost::new(3, 4),
         shuffle_ports: 1,
+        loads: 2,
+        stores: 1,
+        transfers: 3,
+        dispatch: 4,
         ..Self::X86_64_ZEN4
     };
 
@@ -578,30 +582,35 @@ mod tests {
         // Three Q loads in one cycle must not cost three quarter cycles.
         assert_eq!(SimdProfile::ARM64_NEOVERSE_V2.loop_issue_q4(3, 0, 3), 4);
         assert_eq!(SimdProfile::ARM64_NEOVERSE_V2.loop_issue_q4(3, 1, 4), 6);
-        assert_eq!(SimdProfile::X86_64_ZEN4.loop_issue_q4(3, 0, 3), 6);
+        let zen4 = SimdProfile::X86_64_ZEN4;
+        assert_eq!(zen4.loop_issue_q4(0, 0, 6), 4);
+        assert_eq!(zen4.loop_issue_q4(3, 0, 3), 4);
+        assert_eq!(zen4.loop_issue_q4(2, 1, 3), 4);
+        assert_eq!(zen4.loop_issue_q4(0, 2, 2), 4);
+        assert_eq!(zen4.loop_issue_q4(3, 1, 4), 6);
+        let skylake = SimdProfile::X86_64_SKYLAKE;
+        let alder_lake = SimdProfile::X86_64_ALDER_LAKE_P;
+        assert_eq!(skylake.loop_issue_q4(3, 0, 3), 6);
+        assert_eq!(skylake.loop_issue_q4(0, 2, 2), 8);
+        assert_eq!(alder_lake.loop_issue_q4(3, 2, 5), 5);
+        for intel in [skylake, alder_lake] {
+            assert_eq!(intel.loop_issue_q4(0, 0, 6), 6);
+            assert_eq!(intel.loop_registers(false).vector_spill_cycles, 5);
+            assert_eq!(intel.loop_registers(true).vector_spill_cycles, 6);
+        }
         assert_eq!(
             SimdProfile::ARM64_NEOVERSE_V2.recurrent_mla_i32(),
             OpCost::new(1, 2)
         );
-        assert_eq!(
-            SimdProfile::X86_64_ZEN4
-                .loop_registers(true)
-                .vector_spill_cycles,
-            10
-        );
-        assert_eq!(
-            SimdProfile::X86_64_ZEN4
-                .loop_registers(false)
-                .vector_spill_cycles,
-            9
-        );
+        assert_eq!(zen4.loop_registers(true).vector_spill_cycles, 7);
+        assert_eq!(zen4.loop_registers(false).vector_spill_cycles, 6);
         assert_eq!(
             SimdProfile::X86_64_ZEN4.loop_issue_q4(u32::MAX, 0, 0),
-            u32::MAX.div_ceil(2)
+            u32::MAX.div_ceil(3)
         );
         assert_eq!(
             SimdProfile::X86_64_ZEN4.loop_issue_q4(0, u32::MAX, 0),
-            u32::MAX
+            u32::MAX.div_ceil(2)
         );
         assert_eq!(
             SimdProfile::RISCV64_RVV.recurrent_mla_i32(),

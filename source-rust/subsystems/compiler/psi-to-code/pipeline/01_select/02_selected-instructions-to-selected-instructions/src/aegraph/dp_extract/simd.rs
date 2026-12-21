@@ -321,7 +321,7 @@ mod tests {
             assert_eq!(graph_score(&graph, &plan, &model, &schedule, &[root]), 16);
             // Four inputs are simultaneously live at entry.
             model.target_vec_reg_budget = 3;
-            assert_eq!(graph_score(&graph, &plan, &model, &schedule, &[root]), 52);
+            assert_eq!(graph_score(&graph, &plan, &model, &schedule, &[root]), 40);
         }
     }
 
@@ -485,7 +485,7 @@ mod tests {
             (NativeTarget::macos_arm64(), 5, 3, 7),
             (NativeTarget::linux_arm64(), 6, 5, 8),
             (NativeTarget::windows_arm64(), 6, 5, 8),
-            (NativeTarget::linux_x64(), 4, 5, 9),
+            (NativeTarget::linux_x64(), 4, 5, 6),
         ] {
             let mut model = TargetCostModel::for_target(target);
             // Both multiplies can start together. The fused alternative

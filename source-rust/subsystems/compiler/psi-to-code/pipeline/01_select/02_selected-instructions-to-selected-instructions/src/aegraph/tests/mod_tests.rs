@@ -844,7 +844,8 @@ fn calibrated_cost_tables_match_aarch64_m4_and_x86_64_zen4_specs() {
         simd.mul_i16.recip_throughput_q4 + simd.int_alu.recip_throughput_q4
     );
     assert!(x86.spill_penalty_per_reg >= arm.spill_penalty_per_reg);
-    assert!(x86.vec_spill_penalty_per_reg >= arm.vec_spill_penalty_per_reg);
+    assert_eq!(x86.vec_spill_penalty_per_reg, 6);
+    assert_eq!(arm.vec_spill_penalty_per_reg, 7);
 }
 
 #[test]
