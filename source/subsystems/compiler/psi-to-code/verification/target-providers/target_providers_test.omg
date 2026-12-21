@@ -3575,3 +3575,181 @@ public machine test_wired_unbounded_composition_and_admission_slices(
     );
     require_true(prov_bad_target.status != |tp|::TP_OK);
 }
+
+public machine test_zero_identity_rejection_in_selection_and_catalog(
+    bufs: @mutable TargetProvidersTestBufs
+)
+    satisfies TargetProvidersTests::run
+    crashes? Trap {
+    let receivers: [|si|::ReceiverApplicationSpec; 1] = [|si|::ReceiverApplicationSpec { application_id: ID_SERVICE_A, trait_name_id: ID_SERVICE_A, has_trait_package: false, trait_package_key: |si|::digest_zero(), arg_count: 0u64, lifetime_arg_count: 0u64, req_start: 0u64, req_len: 1u64 }];
+    let receiver_reqs: [u64; 1] = [ID_SERVICE_A_RUN];
+    let methods: [|si|::ServiceMethodSpec; 1] = [|si|::ServiceMethodSpec { name_id: ID_RUN, requirement_owner_id: ID_SERVICE_A, requirement_identity: ID_SERVICE_A_RUN, parameter_count: 0u64, invocations_start: 0u64, invocations_len: 0u64 }];
+    let empty_inv: [|si|::ServiceSynchronousInvocation; 0] = [];
+    let empty_groups: [|sel|::ProviderInstanceRequirementGroup; 0] = [];
+    let empty_insts: [|sel|::RequiredProviderInstance; 0] = [];
+    let empty_b: [|comp|::BoundaryDeclSpec; 0] = [];
+    let empty_s: [|comp|::ServiceDeclSpec; 0] = [];
+    let empty_u64: [u64; 0] = [];
+    let empty_folded: [|comp|::FoldedConstantDependencySpec; 0] = [];
+    let machines: [|comp|::MachineCallNode; 1] = [|comp|::MachineCallNode { machine_id: 500u64, callees_start: 0u64, callees_len: 0u64, boundaries_start: 0u64, boundaries_len: 0u64, sync_entries_start: 0u64, sync_entries_len: 0u64, callback_entries_start: 0u64, callback_entries_len: 0u64 }];
+    let schemas: [|comp|::ServiceSchemaEntry; 1] = [|comp|::ServiceSchemaEntry { schema_declaration_id: ID_SERVICE_A, schema_application_id: 0u64, application_id: 0u64, trait_name_id: ID_SERVICE_A, has_trait_package: false, trait_package_key: |si|::digest_zero(), surface_digest: |si|::digest_from_u64(370u64), receivers_start: 0u64, receivers_len: 1u64 }];
+    let plans: [|si|::ProviderPlanSpec; 1] = [|si|::ProviderPlanSpec { name_id: ID_PLAN_A_NAME, target_id: TGT_MACOS_ARM64, provider_type_id: ID_PROVIDER_A, has_provider_declaration: true, provider_declaration_id: ID_MAP_A, has_provider_type_package: false, provider_type_package_key: |si|::digest_zero(), has_application_identity: false, application_identity: 0u64, has_origin_package: false, origin_package_key: |si|::digest_zero(), plan_digest: |si|::digest_from_u64(70u64), report_fingerprint: |si|::digest_from_u64(170u64), plan_identity_preimage: |si|::digest_from_u64(1070u64), schema_trait_name_id: ID_SERVICE_A, has_schema_trait_package: false, schema_trait_package_key: |si|::digest_zero(), schema_slot_digest: |si|::digest_from_u64(270u64), schema_surface_digest: |si|::digest_from_u64(370u64), receivers_start: 0u64, receivers_len: 1u64, methods_start: 0u64, methods_len: 1u64, rows_start: 0u64, rows_len: 1u64 }];
+    let rows_ok: [|si|::PlanRowSpec; 1] = [|si|::PlanRowSpec { method_name_id: ID_RUN, requirement_identity: ID_SERVICE_A_RUN, declared_requirement_identity: ID_SERVICE_A_RUN, binding_kind: |si|::BINDING_CHECKED_ADAPTER, machine_identity: ID_PROVIDER_A_RUN, has_machine_package: false, machine_package_key: |si|::digest_zero() }];
+    let cands_ok: [|sel|::ProviderCandidateConformance; 1] = [|sel|::ProviderCandidateConformance { boundary_id: 901u64, requirement_identity: ID_SERVICE_A_RUN, source_requirement_identity: ID_SERVICE_A_RUN, declaration_application_id: 0u64, receiving_application_id: 0u64, provider_identity: ID_PROVIDER_A, provider_declaration_id: ID_MAP_A, candidate_identity: ID_PROVIDER_A_RUN, source_candidate_identity: ID_PROVIDER_A_RUN, has_source_candidate_package: false, source_candidate_package_key: |si|::digest_zero(), candidate_machine_id: 500u64 }];
+    let callables: [|sel|::ProofCallableAssociation; 1] = [|sel|::ProofCallableAssociation { declaration_id: 1u32, machine_id: 500u64 }];
+    let headers_ok: [|sel|::ProofCallableHeader; 1] = [|sel|::ProofCallableHeader { declaration_id: 1u32, callable_ok: true, callable_id: ID_PROVIDER_A_RUN, has_package: false, package_key: |si|::digest_zero(), product_eligible: true, supplies_checked_body: true, type_parameter_count: 0u32 }];
+
+    // 1. Positive baseline: invocation rows succeed with nonzero identities.
+    mutable inv_row_count: u64 = 0u64;
+    mutable inv_cand_count: u64 = 0u64;
+    let st_base: u8 = |sel|::selected_checked_invocation_rows(
+        @plans[..],
+        @rows_ok[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @cands_ok[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @callables[..],
+        @headers_ok[..],
+        @mutable bufs.tp_scratch.comp_scratch.sel_scratch,
+        @mutable bufs.inv_rows[..],
+        @mutable inv_row_count,
+        @mutable bufs.inv_cands[..],
+        @mutable inv_cand_count
+    );
+    require_true(st_base == |sel|::SEL_OK && inv_row_count == 1u64 && inv_cand_count == 1u64);
+
+    // 2. Candidate with zero boundary_id is excluded from candidate matching.
+    let cands_zero_boundary: [|sel|::ProviderCandidateConformance; 1] = [|sel|::ProviderCandidateConformance { boundary_id: 0u64, requirement_identity: ID_SERVICE_A_RUN, source_requirement_identity: ID_SERVICE_A_RUN, declaration_application_id: 0u64, receiving_application_id: 0u64, provider_identity: ID_PROVIDER_A, provider_declaration_id: ID_MAP_A, candidate_identity: ID_PROVIDER_A_RUN, source_candidate_identity: ID_PROVIDER_A_RUN, has_source_candidate_package: false, source_candidate_package_key: |si|::digest_zero(), candidate_machine_id: 500u64 }];
+    inv_row_count = 0u64;
+    inv_cand_count = 0u64;
+    let st_zb: u8 = |sel|::selected_checked_invocation_rows(
+        @plans[..],
+        @rows_ok[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @cands_zero_boundary[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @callables[..],
+        @headers_ok[..],
+        @mutable bufs.tp_scratch.comp_scratch.sel_scratch,
+        @mutable bufs.inv_rows[..],
+        @mutable inv_row_count,
+        @mutable bufs.inv_cands[..],
+        @mutable inv_cand_count
+    );
+    require_true(st_zb == |sel|::SEL_OK && inv_cand_count == 0u64);
+    mutable zero_boundary_roster: [|sel|::ProviderInstallationSelection; 4];
+    mutable zero_boundary_roster_count: u64 = 0u64;
+    mutable zb_proj_rows: [|sel|::ProjectedRowSlice; 4];
+    mutable zb_proj_pos: [u64; 4];
+    let st_zb_roster: u8 = |sel|::checked_candidate_roster_slices(
+        @plans[..],
+        @rows_ok[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @cands_zero_boundary[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @mutable zb_proj_rows[..],
+        @mutable zb_proj_pos[..],
+        @mutable zero_boundary_roster[..],
+        @mutable zero_boundary_roster_count
+    );
+    require_true(st_zb_roster == |sel|::SEL_ERR_NO_CANDIDATE && zero_boundary_roster_count == 0u64);
+
+    // 3. Candidate with zero candidate_identity is refused even if header callable_id is also 0.
+    let cands_zero_ident: [|sel|::ProviderCandidateConformance; 1] = [|sel|::ProviderCandidateConformance { boundary_id: 901u64, requirement_identity: ID_SERVICE_A_RUN, source_requirement_identity: ID_SERVICE_A_RUN, declaration_application_id: 0u64, receiving_application_id: 0u64, provider_identity: ID_PROVIDER_A, provider_declaration_id: ID_MAP_A, candidate_identity: 0u64, source_candidate_identity: ID_PROVIDER_A_RUN, has_source_candidate_package: false, source_candidate_package_key: |si|::digest_zero(), candidate_machine_id: 500u64 }];
+    let headers_zero_ident: [|sel|::ProofCallableHeader; 1] = [|sel|::ProofCallableHeader { declaration_id: 1u32, callable_ok: true, callable_id: 0u64, has_package: false, package_key: |si|::digest_zero(), product_eligible: true, supplies_checked_body: true, type_parameter_count: 0u32 }];
+    let st_zi: u8 = |sel|::selected_checked_invocation_rows(
+        @plans[..],
+        @rows_ok[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @cands_zero_ident[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @callables[..],
+        @headers_zero_ident[..],
+        @mutable bufs.tp_scratch.comp_scratch.sel_scratch,
+        @mutable bufs.inv_rows[..],
+        @mutable inv_row_count,
+        @mutable bufs.inv_cands[..],
+        @mutable inv_cand_count
+    );
+    require_true(st_zi == |sel|::SEL_ERR_HEADER_MISMATCH);
+
+    // 4. Row with zero machine_identity is refused even if candidate source_candidate_identity is 0.
+    let rows_zero_machine: [|si|::PlanRowSpec; 1] = [|si|::PlanRowSpec { method_name_id: ID_RUN, requirement_identity: ID_SERVICE_A_RUN, declared_requirement_identity: ID_SERVICE_A_RUN, binding_kind: |si|::BINDING_CHECKED_ADAPTER, machine_identity: 0u64, has_machine_package: false, machine_package_key: |si|::digest_zero() }];
+    let cands_zero_src_machine: [|sel|::ProviderCandidateConformance; 1] = [|sel|::ProviderCandidateConformance { boundary_id: 901u64, requirement_identity: ID_SERVICE_A_RUN, source_requirement_identity: ID_SERVICE_A_RUN, declaration_application_id: 0u64, receiving_application_id: 0u64, provider_identity: ID_PROVIDER_A, provider_declaration_id: ID_MAP_A, candidate_identity: ID_PROVIDER_A_RUN, source_candidate_identity: 0u64, has_source_candidate_package: false, source_candidate_package_key: |si|::digest_zero(), candidate_machine_id: 500u64 }];
+    let st_zm: u8 = |sel|::selected_checked_invocation_rows(
+        @plans[..],
+        @rows_zero_machine[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @cands_zero_src_machine[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @callables[..],
+        @headers_ok[..],
+        @mutable bufs.tp_scratch.comp_scratch.sel_scratch,
+        @mutable bufs.inv_rows[..],
+        @mutable inv_row_count,
+        @mutable bufs.inv_cands[..],
+        @mutable inv_cand_count
+    );
+    require_true(st_zm == |sel|::SEL_ERR_EMPTY_CALLABLE);
+
+    // 5. Row with zero requirement_identity (matching via declared_requirement_identity) is refused in specialization closure.
+    let rows_zero_template_req: [|si|::PlanRowSpec; 1] = [|si|::PlanRowSpec { method_name_id: ID_RUN, requirement_identity: 0u64, declared_requirement_identity: ID_SERVICE_A_RUN, binding_kind: |si|::BINDING_CHECKED_ADAPTER, machine_identity: ID_PROVIDER_A_RUN, has_machine_package: false, machine_package_key: |si|::digest_zero() }];
+    mutable proj_rows_scratch: [|sel|::ProjectedRowSlice; 4];
+    mutable proj_pos_scratch: [u64; 4];
+    mutable specs_out: [|sel|::SelectedRequirementSpecialization; 4];
+    mutable spec_count: u64 = 0u64;
+    let st_zr: u8 = |tp|::target_providers_close_checked_provider_specializations_slices(
+        @plans[..],
+        @rows_zero_template_req[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @cands_ok[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @mutable proj_rows_scratch[..],
+        @mutable proj_pos_scratch[..],
+        @mutable specs_out[..],
+        @mutable spec_count
+    );
+    require_true(st_zr == |sel|::SEL_ERR_EMPTY_ASSOCIATION_IDENTITY);
+
+    // 6. Catalog admission refuses supplied installations with zero boundary_id even when a candidate also has boundary_id == 0.
+    let supplied_zero_boundary: [|sel|::ProviderInstallationSelection; 1] = [|sel|::ProviderInstallationSelection { boundary_id: 0u64, candidate_machine_id: 500u64, provider_identity: ID_PROVIDER_A, provider_declaration_id: ID_MAP_A }];
+    let cat_zb: |tp|::TargetProviderAdmitResult = |tp|::admit_checked_roster(
+        TGT_MACOS_ARM64,
+        @plans[..],
+        @rows_ok[..],
+        @receivers[..],
+        @receiver_reqs[..],
+        @methods[..],
+        @empty_inv[..],
+        @cands_zero_boundary[..],
+        @empty_groups[..],
+        @empty_insts[..],
+        @machines[..],
+        @empty_b[..],
+        @empty_s[..],
+        @schemas[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        @empty_u64[..],
+        false,
+        0u64,
+        @empty_folded[..],
+        @supplied_zero_boundary[..],
+        1u64,
+        @mutable bufs.tp_scratch.comp_scratch,
+        @mutable bufs.preimages[..]
+    );
+    require_true(cat_zb.status == |tp|::TP_ERR_CATALOG_ADMISSION);
+}

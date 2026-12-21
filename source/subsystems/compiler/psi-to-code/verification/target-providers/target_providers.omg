@@ -143,7 +143,8 @@ machine installation_in_candidates_loop(
     transition i < candidates.length {
         true -> {
             let c: |sel|::ProviderCandidateConformance = candidates[i];
-            let ok: bool8 = c.boundary_id == inst.boundary_id && c.candidate_machine_id == inst.candidate_machine_id && c.provider_identity == inst.provider_identity
+            let ok: bool8 = inst.boundary_id != 0u64 && inst.candidate_machine_id != 0u64 && inst.provider_identity != 0u64 && inst.provider_declaration_id != 0u64
+                && c.boundary_id == inst.boundary_id && c.candidate_machine_id == inst.candidate_machine_id && c.provider_identity == inst.provider_identity
                 && c.provider_declaration_id == inst.provider_declaration_id;
             transition ok {
                 true -> true,
