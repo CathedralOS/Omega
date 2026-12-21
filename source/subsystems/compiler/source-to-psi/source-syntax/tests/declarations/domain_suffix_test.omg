@@ -323,41 +323,37 @@ public machine test_domain_selections_retain_arguments_alongside_predicates()
     satisfies DomainSuffixTests::run
     crashes? Trap {
     mutable file: |syntax|::ParsedText;
-    let source: @[u8] = "domain T::Owned satisfies ProgressProfile dropped by Release::drop<X> requires self > 0 access |layout|::IssuedByAny<2, [|reflect|::callable(A::f), |reflect|::callable(B::g)]>;";
+    let source: @[u8] = "domain T::Owned satisfies ProgressProfile requires self > 0 access |layout|::IssuedByAny<2, [|reflect|::callable(A::f), |reflect|::callable(B::g)]>;";
     check(|syntax|::parse_text(source, @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.expressions.static_count == 5 && file.roots.tables.type_references.count == 2);
+    check(file.roots.tables.expressions.static_count == 3 && file.roots.tables.type_references.count == 2);
     match file.roots.items[0] {
         |parser|::Root::Domain { declaration } -> {
             check(declaration.requires_facts.count == 1u32);
             check(declaration.classification in |decl|::DomainClassification::ProgressProfile);
-            check(declaration.cleanup_selection.arena_index == 2 && declaration.access_policy.arena_index == 5);
+            check(declaration.access_policy.arena_index == 3);
         },
         _ -> check(false)
     };
-    match file.roots.tables.expressions.static_arguments[1] {
-        |values|::StaticMachineArgument::Name { path, application } -> check(path.count == 2 && application.arguments.count == 1),
-        _ -> check(false)
-    };
-    match file.roots.tables.expressions.static_arguments[4] {
+    match file.roots.tables.expressions.static_arguments[2] {
         |values|::StaticMachineArgument::Name { path, application } ->
-            check(path.count == 1 && application.arguments.start.arena_index == 3 && application.arguments.count == 2),
+            check(path.count == 1 && application.arguments.start.arena_index == 1 && application.arguments.count == 2),
         _ -> check(false)
     };
-    check(file.roots.tables.expressions.static_arguments[2] in |values|::StaticMachineArgument::ConstLiteral);
-    check(file.roots.tables.expressions.static_arguments[3] in |values|::StaticMachineArgument::TypeReference);
+    check(file.roots.tables.expressions.static_arguments[0] in |values|::StaticMachineArgument::ConstLiteral);
+    check(file.roots.tables.expressions.static_arguments[1] in |values|::StaticMachineArgument::TypeReference);
     check(file.roots.tables.type_references.nodes[1] in |types|::TypeReferenceNode::ConstExpression);
 }
 
-public machine test_invalid_policy_rewinds_cleanup_and_facts()
+public machine test_invalid_policy_rewinds_facts()
     satisfies DomainSuffixTests::run
     crashes? Trap {
     mutable file: |syntax|::ParsedText;
-    check(|syntax|::parse_text("domain Buffer::Ready dropped by release requires self > 0 access Policy<Key, acquire::<Buffer>(), 1 + >;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("domain Buffer::Ready requires self > 0 access Policy<Key, acquire::<Buffer>(), 1 + >;", @mutable file) in |syntax|::ParseResult::Parse);
     check(file.roots.count == 0 && file.roots.clauses.fact_count == 0);
     check(file.roots.tables.expressions.static_count == 0 && file.roots.tables.expressions.path_count == 0);
     check(file.roots.tables.type_references.count == 0 && file.roots.tables.expressions.count == 0);
-    check(|syntax|::parse_text("domain Buffer::Ready dropped by release access Policy<Key, acquire::<Buffer>(), (42)>;", @mutable file) in |syntax|::ParseResult::Complete);
-    check(file.roots.tables.expressions.static_count == 6);
+    check(|syntax|::parse_text("domain Buffer::Ready access Policy<Key, acquire::<Buffer>(), (42)>;", @mutable file) in |syntax|::ParseResult::Complete);
+    check(file.roots.tables.expressions.static_count == 5);
 }
 
 public machine test_domain_clauses_follow_the_declaration_head()
@@ -366,14 +362,17 @@ public machine test_domain_clauses_follow_the_declaration_head()
     mutable file: |syntax|::ParsedText;
     check(|syntax|::parse_text("domain T::D satisfies Unknown;", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("domain T::D satisfies ProgressProfile satisfies ProgressProfile;", @mutable file) in |syntax|::ParseResult::Parse);
+    // Retired `dropped by` syntax is rejected on all domain positions.
+    check(|syntax|::parse_text("domain T::D dropped by release;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("domain T::D requires self > 0 dropped by release;", @mutable file) in |syntax|::ParseResult::Parse);
+    check(|syntax|::parse_text("domain T::D access Policy dropped by release;", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("domain T::D dropped by f satisfies ProgressProfile;", @mutable file) in |syntax|::ParseResult::Parse);
-    check(|syntax|::parse_text("domain T::D dropped by f<T>::member;", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("domain T::D access P<1>", @mutable file) in |syntax|::ParseResult::Parse);
     check(|syntax|::parse_text("domain T::D;", @mutable file) in |syntax|::ParseResult::Complete);
     match file.roots.items[0] {
         |parser|::Root::Domain { declaration } -> {
             check(declaration.classification in |decl|::DomainClassification::Absent);
-            check(declaration.cleanup_selection.arena_index == 0 && declaration.access_policy.arena_index == 0);
+            check(declaration.access_policy.arena_index == 0);
         },
         _ -> check(false)
     }

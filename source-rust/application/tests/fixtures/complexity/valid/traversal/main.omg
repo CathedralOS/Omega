@@ -1,3 +1,6 @@
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
 machine search(
     remaining: u64,
     key: u64
@@ -87,7 +90,7 @@ machine pairs(
     }
 }
 
-data Ticket dropped by release {
+data Ticket access |layout|::DroppedBy<|reflect|::callable(release)> {
     value: u64;
 }
 machine release(

@@ -51,6 +51,8 @@ pub(super) fn scalar_policy() -> StructuralDomainAccessPlan {
         issuance: None,
         readers: vec![((root_node, Some(Vec::new())), Vec::new())],
         writers: Vec::new(),
+        consumers: Vec::new(),
+        auto_cleanup: None,
         observations: Vec::new(),
         reach: Default::default(),
     }

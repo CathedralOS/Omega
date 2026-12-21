@@ -64,8 +64,10 @@ fn review_keeps_domain_removal_in_a_comparison() {
 fn review_requires_the_cleanup_body_for_the_exact_record() {
     for (owner, accepted) in [("Token", true), ("Other", false)] {
         let api = format!(
-            "data Other {{ ready: bool8; }}
-             data Token dropped by dispose {{ ready: bool8; }}
+            "use {{omega}}/language/core/memory/layout.omg;
+             use {{omega}}/language/core/types/reflect.omg;
+             data Other {{ ready: bool8; }}
+             data Token access |layout|::DroppedBy<|reflect|::callable(dispose)> {{ ready: bool8; }}
              machine dispose(token: {owner}) requires token.ready {{
                  let {owner} {{ ready as _ }} = move token;
              }}"

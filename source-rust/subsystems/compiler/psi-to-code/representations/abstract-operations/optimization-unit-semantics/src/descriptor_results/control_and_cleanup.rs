@@ -93,7 +93,7 @@ where
             let declaration = self.type_index.find(cleanup.structural_type)?;
             let selection = declaration.nominal_cleanup.as_ref()?;
             if selection.declaration.identity() != declaration.identity
-                || selection.cleanup_machine != cleanup.cleanup_machine
+                || selection.cleanup_machine != Some(cleanup.cleanup_machine)
                 || cleanup.subject.access != StructuralAccess::Owned
                 || cleanup
                     .subject

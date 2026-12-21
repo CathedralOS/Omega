@@ -22,9 +22,11 @@ fn a_machine_of_the_records_package_takes_it_apart_in_native_code_and_psi() {
 #[test]
 fn unmatched_owned_sum_disposes_only_active_case_in_native_code_and_psi() {
     let source = r#"
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 data Counter { value: u64; }
 data Token { id: u64; }
-data Lease<'view> dropped by release { counter: @'view mutable Counter; value: u64; }
+data Lease<'view> access |layout|::DroppedBy<|reflect|::callable(release)> { counter: @'view mutable Counter; value: u64; }
 data Choice<'view> {
     case A(left: Token, right: Lease<'view>);
     case B(left: Token, right: Token);
@@ -69,10 +71,13 @@ machine main() crashes? Trap {
 #[test]
 fn owned_cleanup_lifecycle_direct_calls_into_parts_nested_construction_and_ignored_components() {
     let source = r#"
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
+use {omega}/language/core/types/reflect.omg;
 data Counter { value: u64 in |numeric_policy|::Wrapping; }
 
-data Inner<'v> dropped by drop_inner {
+data Inner<'v> access |layout|::DroppedBy<|reflect|::callable(drop_inner)> {
     counter: @'v mutable Counter;
 }
 machine drop_inner<'v>(inner: Inner<'v>) {
@@ -80,7 +85,7 @@ machine drop_inner<'v>(inner: Inner<'v>) {
     counter.value = counter.value + 1u64;
 }
 
-data Helper<'v> dropped by drop_helper {
+data Helper<'v> access |layout|::DroppedBy<|reflect|::callable(drop_helper)> {
     counter: @'v mutable Counter;
 }
 machine drop_helper<'v>(helper: Helper<'v>) {
@@ -88,11 +93,23 @@ machine drop_helper<'v>(helper: Helper<'v>) {
     counter.value = counter.value + 1u64;
 }
 
-data Outer<'o, 'i, 'h> dropped by drop_outer {
+data Outer<'o, 'i, 'h> access OuterAccess {
     outer_counter: @'o mutable Counter;
     child: Inner<'i>;
     helper_counter: @'h mutable Counter;
     kept: u64;
+}
+OuterAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_consumers(@mutable plan, [
+            |reflect|::callable(drop_outer),
+            |reflect|::callable(into_parts),
+            |reflect|::callable(take_kept_rest)
+        ]);
+        |access|::auto_cleanup(@mutable plan, |reflect|::callable(drop_outer));
+        plan
+    }
 }
 machine drop_outer<'o, 'i, 'h>(outer: Outer<'o, 'i, 'h>) {
     let Outer { outer_counter, child, helper_counter, kept as _ } = move outer;
@@ -183,8 +200,10 @@ machine main() crashes? Trap {
 #[test]
 fn address_stable_subject_and_backing_stay_in_place_through_cleanup_in_native_and_psi() {
     let source = r#"
+use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
-data Flag dropped by clear_flag {
+use {omega}/language/core/types/reflect.omg;
+data Flag access |layout|::DroppedBy<|reflect|::callable(clear_flag)> {
     held: AtomicU32;
 }
 machine clear_flag(flag: Flag) {
@@ -194,7 +213,7 @@ machine clear_flag(flag: Flag) {
 
 data Observe { in_cleanup: address; }
 data Backing { value: u64 in |numeric_policy|::Wrapping; }
-data Guard<'b, 'o> dropped by release_guard {
+data Guard<'b, 'o> access |layout|::DroppedBy<|reflect|::callable(release_guard)> {
     backing: @'b mutable Backing;
     obs: @'o mutable Observe;
 }
@@ -236,12 +255,14 @@ machine main() crashes? Trap {
 #[test]
 fn owning_some_package_cleanup_runs_in_native_and_psi_and_rejects_without_selection() {
     let source = r#"
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 data Owner<T> [linear] {
     storage: u64;
     provider: u64;
 }
 data Finish<T> = machine(owner: Owner<T>) reaches none;
-data Job<some S> [linear] dropped by close_job {
+data Job<some S> [linear] access |layout|::DroppedBy<|reflect|::callable(close_job)> {
     owner: Owner<S>;
     finish: Finish<S>;
 }
@@ -262,8 +283,11 @@ machine main() {
 "#;
     program::assert_silent_return(source);
 
-    // Negative twin 1: without `dropped by`, the owning package stays linear.
-    let without_cleanup = source.replace(" dropped by close_job", "");
+    // Negative twin 1: without `DroppedBy`, the owning package stays linear.
+    let without_cleanup = source.replace(
+        " access |layout|::DroppedBy<|reflect|::callable(close_job)>",
+        "",
+    );
     let (output, report) = program::invoke(&without_cleanup, &["--check"]);
     assert!(!output.status.success(), "{report}");
     assert!(
@@ -293,7 +317,9 @@ machine main() {
 #[test]
 fn invalid_owned_cleanup_patterns_and_signatures_reject() {
     let self_die_whole = r#"
-data Token dropped by drop_token { value: u64; }
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+data Token access |layout|::DroppedBy<|reflect|::callable(drop_token)> { value: u64; }
 machine drop_token(token: Token) {}
 machine main() {
     let token: Token = Token { value: 1u64 };
@@ -307,7 +333,9 @@ machine main() {
     );
 
     let by_reference_cleanup = r#"
-data Token dropped by drop_token { value: u64; }
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+data Token access |layout|::DroppedBy<|reflect|::callable(drop_token)> { value: u64; }
 machine drop_token(token: @mutable Token) {}
 machine main() {
     let token: Token = Token { value: 1u64 };
@@ -323,8 +351,10 @@ machine main() {
     );
 
     let projected_move = r#"
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 data Inner { value: u64; }
-data Outer dropped by drop_outer { inner: Inner; }
+data Outer access |layout|::DroppedBy<|reflect|::callable(drop_outer)> { inner: Inner; }
 machine drop_outer(outer: Outer) {
     let Outer { inner as _ } = move outer;
 }
@@ -343,10 +373,21 @@ machine main() {
     );
 
     let vanishing_capacity_claim = r#"
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/memory/measure.omg;
 use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/math/nat.omg;
-data Region [linear] dropped by drop_region { base: address; length: u64; }
+use {omega}/language/core/types/reflect.omg;
+data Region [linear] access RegionAccess { base: address; length: u64; }
+RegionAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_consumers(@mutable plan, [|reflect|::callable(drop_region), |reflect|::callable(lose_claim)]);
+        |access|::auto_cleanup(@mutable plan, |reflect|::callable(drop_region));
+        plan
+    }
+}
 machine drop_region(region: Region) {
     let Region { base as _, length as _ } = move region;
 }
@@ -382,7 +423,9 @@ machine build(build: @mutable BuildPlan) {
 }
 "#;
     let owner_main = r#"
-public data Lease dropped by finish { mark: u8; }
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+public data Lease access |layout|::DroppedBy<|reflect|::callable(finish)> { mark: u8; }
 machine finish(lease: Lease) {
     let Lease { mark as _ } = move lease;
 }
@@ -432,7 +475,7 @@ machine main() {
     assert!(!ok, "foreign package decomposition must reject");
     assert!(
         report
-            .contains("only the carrier's declaring package or selected cleanup may decompose it"),
+            .contains("only an authorized consumer in the carrier's access plan may decompose it"),
         "expected package authority refusal, got:\n{report}"
     );
 
@@ -494,7 +537,220 @@ machine main() {
     assert!(!ok, "foreign generic helper decomposition must reject");
     assert!(
         report
-            .contains("only the carrier's declaring package or selected cleanup may decompose it"),
+            .contains("only an authorized consumer in the carrier's access plan may decompose it"),
         "expected package authority refusal, got:\n{report}"
     );
+}
+
+#[test]
+fn consumed_by_any_authorizes_exact_consumers_and_rejects_same_package_or_implicit_drop() {
+    let valid = r#"
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+data Transaction [linear]
+    access |layout|::ConsumedByAny<2, [|reflect|::callable(commit), |reflect|::callable(rollback)]>
+{
+    id: u64;
+}
+
+machine commit(tx: Transaction) -> u64 {
+    let Transaction { id } = move tx;
+    id
+}
+
+machine rollback(tx: Transaction) -> u64 {
+    let Transaction { id as _ } = move tx;
+    0u64
+}
+
+machine main() crashes? Trap {
+    let first: u64 = commit(Transaction { id: 42u64 });
+    let second: u64 = rollback(Transaction { id: 99u64 });
+    transition first == 42u64 && second == 0u64 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    program::assert_silent_return(valid);
+
+    // Negative 1: an unlisted machine in the SAME package cannot destructure Transaction.
+    let same_package_unauthorized = r#"
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+data Transaction [linear]
+    access |layout|::ConsumedByAny<2, [|reflect|::callable(commit), |reflect|::callable(rollback)]>
+{
+    id: u64;
+}
+
+machine commit(tx: Transaction) -> u64 {
+    let Transaction { id } = move tx;
+    id
+}
+
+machine rollback(tx: Transaction) -> u64 {
+    let Transaction { id as _ } = move tx;
+    0u64
+}
+
+machine steal(tx: Transaction) -> u64 {
+    let Transaction { id } = move tx;
+    id
+}
+
+machine main() {
+    let _x: u64 = steal(Transaction { id: 1u64 });
+}
+"#;
+    let (output, report) = program::invoke(same_package_unauthorized, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+    assert!(
+        report
+            .contains("only an authorized consumer in the carrier's access plan may decompose it"),
+        "expected unauthorized consumer refusal, got:\n{report}"
+    );
+
+    // Negative 2: an affine carrier with `ConsumedBy` (no `auto_cleanup`) cannot be dropped implicitly.
+    let implicit_drop_without_auto_cleanup = r#"
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+data AffineTx access |layout|::ConsumedBy<|reflect|::callable(commit)> {
+    id: u64;
+}
+
+machine commit(tx: AffineTx) {
+    let AffineTx { id as _ } = move tx;
+}
+
+machine main() {
+    let _tx: AffineTx = AffineTx { id: 7u64 };
+}
+"#;
+    let (output, report) = program::invoke(implicit_drop_without_auto_cleanup, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+}
+
+#[test]
+fn custom_access_policy_validates_auto_cleanup_membership_and_default_domain_issuance() {
+    // Positive: `IssuedBy` on a `data` declaration restricts construction to the named issuer.
+    let valid_issuance = r#"
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+data Secret access |layout|::IssuedBy<|reflect|::callable(make_secret)> {
+    code: u64;
+}
+
+machine make_secret(code: u64) -> Secret {
+    Secret { code: code }
+}
+
+machine main() crashes? Trap {
+    let secret: Secret = make_secret(17u64);
+    transition secret.code == 17u64 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    program::assert_silent_return(valid_issuance);
+
+    // Negative 1: unauthorized machine cannot construct a `data` restricted by `IssuedBy`.
+    let forged_issuance = valid_issuance.replace("make_secret(17u64)", "Secret { code: 17u64 }");
+    let (output, report) = program::invoke(&forged_issuance, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+
+    // Negative 2: `auto_cleanup` without `allow_consumers` authorizing the cleanup rejects.
+    let auto_cleanup_without_consumer = r#"
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+data Ticket access BadPolicy { id: u64; }
+BadPolicy satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::auto_cleanup(@mutable plan, |reflect|::callable(close_ticket));
+        plan
+    }
+}
+machine close_ticket(ticket: Ticket) { let Ticket { id as _ } = move ticket; }
+machine main() { let _t: Ticket = Ticket { id: 1u64 }; }
+"#;
+    let (output, report) = program::invoke(auto_cleanup_without_consumer, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+
+    // Negative 3: `auto_cleanup` not belonging to `allow_consumers` rejects.
+    let auto_cleanup_disjoint = r#"
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+data Ticket access BadPolicy { id: u64; }
+BadPolicy satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_consumers(@mutable plan, [|reflect|::callable(other_consumer)]);
+        |access|::auto_cleanup(@mutable plan, |reflect|::callable(close_ticket));
+        plan
+    }
+}
+machine other_consumer(ticket: Ticket) { let Ticket { id as _ } = move ticket; }
+machine close_ticket(ticket: Ticket) { let Ticket { id as _ } = move ticket; }
+machine main() { let _t: Ticket = Ticket { id: 1u64 }; }
+"#;
+    let (output, report) = program::invoke(auto_cleanup_disjoint, &["--check"]);
+    assert!(!output.status.success(), "{report}");
+
+    // Negative 4: retired `dropped by` syntax rejects on both `data` and `domain`.
+    for retired in [
+        "data Ticket dropped by close { id: u64; }\nmachine close(t: Ticket) { let Ticket { id as _ } = move t; }\nmachine main() {}",
+        "data Guard { id: u64; }\ndomain Guard::Held dropped by close;\nmachine close(g: Guard) {}\nmachine main() {}",
+    ] {
+        let (output, report) = program::invoke(retired, &["--check"]);
+        assert!(!output.status.success(), "{report}");
+        assert!(
+            report.contains("`dropped by` is retired"),
+            "expected retired syntax refusal, got:\n{report}"
+        );
+    }
+}
+
+#[test]
+fn named_domain_allow_consumers_gates_domain_removal() {
+    let valid = r#"
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
+data Guard { code: u64; }
+domain Guard::Held access |layout|::ConsumedBy<|reflect|::callable(unlock)>;
+
+machine unlock(guard: Guard in Held) -> Guard {
+    guard as -Held
+}
+
+machine main() crashes? Trap {
+    let held: Guard in Held = Guard { code: 11u64 } as +Held;
+    let plain: Guard = unlock(held);
+    transition plain.code == 11u64 {
+        true -> done(),
+        false -> wrong()
+    }
+    machine done() {}
+    machine wrong() crashes Trap { crash Trap; }
+}
+"#;
+    program::assert_silent_return(valid);
+
+    let unauthorized = valid.replace("unlock(held)", "held as -Held");
+    let (output, report) = program::invoke(&unauthorized, &["--check"]);
+    assert!(!output.status.success(), "{report}");
 }

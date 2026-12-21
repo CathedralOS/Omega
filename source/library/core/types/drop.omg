@@ -1,8 +1,8 @@
 // Explicit early disposal (`drop<T>`).
 //
 // Consumes `value` to run its scope-exit cleanup immediately: calls the
-// type's `dropped by` machine if it has one, or drops its fields in order.
-// Erased fields exist only for checking and need no runtime cleanup.
+// type's selected `auto_cleanup` machine if it has one, or drops its fields in
+// order. Erased fields exist only for checking and need no runtime cleanup.
 //
 // The body is empty because cleanup runs automatically when `value` goes out
 // of scope at function return.

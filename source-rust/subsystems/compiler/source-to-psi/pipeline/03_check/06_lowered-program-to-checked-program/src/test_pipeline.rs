@@ -95,17 +95,66 @@ pub(crate) fn build_request_with_core(
         ("proof/algebra.omg", CORE_ALGEBRA_SOURCE),
         ("math/nat.omg", CORE_NAT_SOURCE),
     ];
-    let mut all_core: Vec<(&str, &str)> = default_core.to_vec();
+    let mut all_core: Vec<(String, String)> = default_core
+        .iter()
+        .map(|(rel, text)| ((*rel).to_owned(), (*text).to_owned()))
+        .collect();
     if source.contains("numeric_policy") {
-        all_core.push(("numeric/integer.omg", CORE_INTEGER_SOURCE));
-        all_core.push(("numeric/numeric_policy.omg", CORE_NUMERIC_POLICY_SOURCE));
+        all_core.push((
+            "numeric/integer.omg".to_owned(),
+            CORE_INTEGER_SOURCE.to_owned(),
+        ));
+        all_core.push((
+            "numeric/numeric_policy.omg".to_owned(),
+            CORE_NUMERIC_POLICY_SOURCE.to_owned(),
+        ));
     }
-    all_core.extend_from_slice(extra_core);
-    for (rel, text) in all_core {
+    for (rel, text) in extra_core {
+        all_core.push(((*rel).to_owned(), (*text).to_owned()));
+    }
+    if source.contains("memory/layout.omg")
+        || source.contains("memory/access.omg")
+        || source.contains("types/reflect.omg")
+    {
+        let core_disk_root =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../../../../../source/library/core");
+        let mut loaded: std::collections::BTreeSet<String> =
+            all_core.iter().map(|(rel, _)| rel.clone()).collect();
+        let mut queue: std::collections::VecDeque<String> = [
+            "memory/layout.omg",
+            "memory/access.omg",
+            "types/reflect.omg",
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        while let Some(rel) = queue.pop_front() {
+            if !loaded.insert(rel.clone()) {
+                continue;
+            }
+            let text = std::fs::read_to_string(core_disk_root.join(&rel))
+                .unwrap_or_else(|err| panic!("read core file {rel}: {err}"));
+            for line in text.lines() {
+                let trimmed = line.trim();
+                if let Some(rest) = trimmed.strip_prefix("use ") {
+                    let target = rest
+                        .split_whitespace()
+                        .next()
+                        .unwrap_or("")
+                        .trim_end_matches(';');
+                    if !target.is_empty() && !target.starts_with('{') && !loaded.contains(target) {
+                        queue.push_back(target.to_owned());
+                    }
+                }
+            }
+            all_core.push((rel, text));
+        }
+    }
+    for (rel, text) in &all_core {
         let core_id = sources
             .add_checked_instance(
                 core_root.join(rel),
-                text,
+                text.as_str(),
                 core_root.to_path_buf(),
                 None,
                 source_admission::SourceOrigin::Toolchain,
@@ -115,8 +164,13 @@ pub(crate) fn build_request_with_core(
             .source_id;
         let mut scratch = tokens::TokenScratch::default();
         let lexed = source_lexer::lex_unit_reusing(text, &mut scratch).expect("lex bundled core");
-        source_parser::parse_with_shared_source(&mut syntax, core_id, Arc::from(text), &lexed)
-            .expect("parse bundled core");
+        source_parser::parse_with_shared_source(
+            &mut syntax,
+            core_id,
+            Arc::from(text.as_str()),
+            &lexed,
+        )
+        .expect("parse bundled core");
     }
 
     crate::resolution::ResolutionRequest {

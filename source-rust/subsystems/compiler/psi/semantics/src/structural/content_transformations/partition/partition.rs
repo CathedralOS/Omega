@@ -881,6 +881,8 @@ mod tests {
             issuance: Some(Vec::new()),
             readers: Vec::new(),
             writers: Vec::new(),
+            consumers: Vec::new(),
+            auto_cleanup: None,
             observations: Vec::new(),
             reach: Default::default(),
         };
@@ -896,6 +898,8 @@ mod tests {
             issuance: None,
             readers: vec![((root, Some(Vec::new())), Vec::new())],
             writers: Vec::new(),
+            consumers: Vec::new(),
+            auto_cleanup: None,
             observations: Vec::new(),
             reach: Default::default(),
         };

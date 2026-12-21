@@ -134,6 +134,8 @@ fn byte_literals_and_defaults_do_not_establish_extra_theory_or_access_rules() {
         issuance: None,
         readers: vec![((root, Some(Vec::new())), Vec::new())],
         writers: Vec::new(),
+        consumers: Vec::new(),
+        auto_cleanup: None,
         observations: Vec::new(),
         reach: Default::default(),
     });

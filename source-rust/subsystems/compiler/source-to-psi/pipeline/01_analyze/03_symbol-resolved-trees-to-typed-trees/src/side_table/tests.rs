@@ -603,7 +603,7 @@ fn types_declarations_coercions_calls_and_member_fields_zero_copy() {
         conformance_bounds: Vec::new(),
         properties: DataProperties::default(),
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: HandleSpan::empty(),
         members: HandleSpan::from_parts(field_x, 2),
     }));

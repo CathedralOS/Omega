@@ -1021,6 +1021,12 @@ public machine test_standard_builtins_and_conformance_member_lookup()
     require_ok(|resolver|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, size_of_name, |rside|::NS_BUILTIN_FUNCTION) != 0u32);
     let issued_by_name: u32 = |resolver|::lookup_name_id(@resolved.names, "IssuedBy");
     require_ok(|resolver|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, issued_by_name, |rside|::NS_CONFORMANCE) != 0u32);
+    let consumed_by_name: u32 = |resolver|::lookup_name_id(@resolved.names, "ConsumedBy");
+    require_ok(|resolver|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, consumed_by_name, |rside|::NS_CONFORMANCE) != 0u32);
+    let consumed_by_any_name: u32 = |resolver|::lookup_name_id(@resolved.names, "ConsumedByAny");
+    require_ok(|resolver|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, consumed_by_any_name, |rside|::NS_CONFORMANCE) != 0u32);
+    let dropped_by_name: u32 = |resolver|::lookup_name_id(@resolved.names, "DroppedBy");
+    require_ok(|resolver|::lookup_lexical(@resolved, |rside|::ROOT_SYMBOL, dropped_by_name, |rside|::NS_CONFORMANCE) != 0u32);
 
     // Conformance-qualified member expression `UnitCombine::combine` resolves to the
     // conformance's machine symbol; missing member `UnitCombine::missing` still refuses.

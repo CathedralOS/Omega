@@ -8,7 +8,7 @@ use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg;
 data Units {}
 data Payload {}
-data Region [linear] dropped by cleanup_region {
+data Region [linear] access |layout|::DroppedBy<|reflect|::callable(cleanup_region)> {
     amount: u64;
 }
 

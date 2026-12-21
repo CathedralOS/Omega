@@ -96,7 +96,7 @@ machine symbols_into(
             output.publication.build_role[index] = build_role(resolved, index, name);
             output.publication.protocol_id[index] = protocol_id(resolved, index, name);
             output.publication.installed_core[index] = installed_core(resolved, index);
-            output.has_cleanup[index] = input.cleanup_selections[index].application.arena_index != 0;
+            output.has_cleanup[index] = input.access_policies[index].application.arena_index != 0;
             output.boundary_types.methods[index] = match input.boundary_types.methods[index] {
                 |tside|::DeclaredBoundary::Absent -> |frozen|::DeclaredBoundary::Absent,
                 |tside|::DeclaredBoundary::Unsupported -> |frozen|::DeclaredBoundary::Unsupported,

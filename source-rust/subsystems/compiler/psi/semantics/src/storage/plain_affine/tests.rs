@@ -2136,7 +2136,8 @@ fn ended_nominal_wrapper_disposes_only_remaining_components_in_reverse_order() {
     let mut types = reconvergence_types();
     types[0].nominal_cleanup = Some(terminal_psi::NominalCleanupSelection {
         declaration: terminal_psi::NominalDeclarationIdentity::new(types[0].identity),
-        cleanup_machine: id(9),
+        cleanup_machine: Some(id(9)),
+        authorized_consumers: vec![id(9)],
     });
     types[0].no_code_affine_cleanup = false;
     types[0].descriptor_cleanup = false;
@@ -2473,7 +2474,8 @@ fn nominal_reference_components_end_only_after_the_wrapper_is_decomposed() {
     let mut types = reconvergence_types();
     types[0].nominal_cleanup = Some(terminal_psi::NominalCleanupSelection {
         declaration: terminal_psi::NominalDeclarationIdentity::new(types[0].identity),
-        cleanup_machine: id(9),
+        cleanup_machine: Some(id(9)),
+        authorized_consumers: vec![id(9)],
     });
     types[1].shape = StructuralTypeShape::Reference {
         referent: id(3),
@@ -3950,7 +3952,8 @@ fn qualified_root_allows_whole_nominal_cleanup_but_refuses_component_cleanup() {
     let mut types = reconvergence_types();
     types[0].nominal_cleanup = Some(terminal_psi::NominalCleanupSelection {
         declaration: terminal_psi::NominalDeclarationIdentity::new(types[0].identity),
-        cleanup_machine: id(9),
+        cleanup_machine: Some(id(9)),
+        authorized_consumers: vec![id(9)],
     });
     types[0].no_code_affine_cleanup = false;
     types[0].descriptor_cleanup = false;
@@ -4174,7 +4177,8 @@ fn component_cleanup_transfers_only_the_qualifications_inside_its_owned_subject(
     };
     types[1].nominal_cleanup = Some(terminal_psi::NominalCleanupSelection {
         declaration: terminal_psi::NominalDeclarationIdentity::new(types[1].identity),
-        cleanup_machine: id(9),
+        cleanup_machine: Some(id(9)),
+        authorized_consumers: vec![id(9)],
     });
     types[1].no_code_affine_cleanup = false;
     types[1].descriptor_cleanup = false;
@@ -4224,7 +4228,8 @@ fn missing_module_handoffs_and_borrowed_window_join_violations_classify_precisel
     let mut types = reconvergence_types();
     types[0].nominal_cleanup = Some(terminal_psi::NominalCleanupSelection {
         declaration: terminal_psi::NominalDeclarationIdentity::new(types[0].identity),
-        cleanup_machine: id(9),
+        cleanup_machine: Some(id(9)),
+        authorized_consumers: vec![id(9)],
     });
     let machine = transferring(&[id(1)], &[], Vec::new());
     assert!(matches!(
@@ -4433,7 +4438,8 @@ fn decomposition_and_borrowed_move_classify_violations_and_malformed_ir() {
     cleanup_types[0].no_code_affine_cleanup = false;
     cleanup_types[0].nominal_cleanup = Some(terminal_psi::NominalCleanupSelection {
         declaration: terminal_psi::NominalDeclarationIdentity::new(cleanup_types[0].identity),
-        cleanup_machine: id(99),
+        cleanup_machine: Some(id(99)),
+        authorized_consumers: vec![id(99)],
     });
     let mut cleanup_module = TerminalModule::declarations();
     cleanup_module.types.structural_types = cleanup_types.to_vec();

@@ -611,6 +611,8 @@ public machine test_access_plan_normalization_and_placement_admission()
         issuance_len: 1u64,
         readers_len: 2u64,
         writers_len: 0u64,
+        consumers_len: 0u64,
+        has_auto_cleanup: false,
         observations_len: 2u64,
         reach_services_len: 0u64
     };
@@ -621,6 +623,32 @@ public machine test_access_plan_normalization_and_placement_admission()
         issuance_len: 1u64,
         readers_len: 0u64,
         writers_len: 0u64,
+        consumers_len: 0u64,
+        has_auto_cleanup: false,
+        observations_len: 0u64,
+        reach_services_len: 0u64
+    };
+    let plan_consumers_only: |pl|::AccessPlanSummary = |pl|::AccessPlanSummary {
+        root_handle: 1u32,
+        has_issuance: false,
+        issuance_start: 0u64,
+        issuance_len: 0u64,
+        readers_len: 0u64,
+        writers_len: 0u64,
+        consumers_len: 1u64,
+        has_auto_cleanup: false,
+        observations_len: 0u64,
+        reach_services_len: 0u64
+    };
+    let plan_auto_cleanup_only: |pl|::AccessPlanSummary = |pl|::AccessPlanSummary {
+        root_handle: 1u32,
+        has_issuance: false,
+        issuance_start: 0u64,
+        issuance_len: 0u64,
+        readers_len: 0u64,
+        writers_len: 0u64,
+        consumers_len: 0u64,
+        has_auto_cleanup: true,
         observations_len: 0u64,
         reach_services_len: 0u64
     };
@@ -641,12 +669,13 @@ public machine test_access_plan_normalization_and_placement_admission()
     mutable snap_bad: |pl|::PlacementSnapshotSummary = snap_ok;
     snap_bad.snapshot_access_len = 2u64;
 
-    require_true(|pl|::access_plan_has_operation_rules(plan_ok) && !|pl|::access_plan_has_operation_rules(plan_issuer_only) && |pl|::access_plan_requires_observation_backing(@obs_ok[..])
-        && !|pl|::access_plan_requires_observation_backing(@obs_none_demand[..]) && s_ok == |pl|::PLAN_OK && s_bad_caller == |pl|::PLAN_ERR_BAD_CALLER
-        && s_bad_region == |pl|::PLAN_ERR_MISSING_REGION && s_bad_erased == |pl|::PLAN_ERR_ERASED_OBSERVATION && s_bad_obs == |pl|::PLAN_ERR_MISSING_OBS_FIELD
-        && v_ok.status == |vp|::VALIDATE_PLACEMENT_OK && |pl|::placement_id_fingerprint(v_ok.validated.identity) != 0u64 && v_ok.validated.interpretation_id != 0u64
-        && |pl|::placement_id_fingerprint(v_ok.validated.identity) != |pl|::placement_id_fingerprint(v_ok_other_reach.validated.identity) && v_bad_access.status == |vp|::VALIDATE_PLACEMENT_ERR_ACCESS
-        && v_bad_zero.status == |vp|::VALIDATE_PLACEMENT_ERR_ZERO_IDENTITY && |pl|::validate_placement_snapshot_cardinality(snap_ok) == |pl|::PLAN_OK
+    require_true(|pl|::access_plan_has_operation_rules(plan_ok) && !|pl|::access_plan_has_operation_rules(plan_issuer_only) && !|pl|::access_plan_has_operation_rules(plan_consumers_only)
+        && !|pl|::access_plan_has_operation_rules(plan_auto_cleanup_only) && |pl|::access_plan_has_consumer_rules(plan_consumers_only) && |pl|::access_plan_has_consumer_rules(plan_auto_cleanup_only)
+        && !|pl|::access_plan_has_consumer_rules(plan_issuer_only) && |pl|::access_plan_requires_observation_backing(@obs_ok[..]) && !|pl|::access_plan_requires_observation_backing(@obs_none_demand[..])
+        && s_ok == |pl|::PLAN_OK && s_bad_caller == |pl|::PLAN_ERR_BAD_CALLER && s_bad_region == |pl|::PLAN_ERR_MISSING_REGION && s_bad_erased == |pl|::PLAN_ERR_ERASED_OBSERVATION
+        && s_bad_obs == |pl|::PLAN_ERR_MISSING_OBS_FIELD && v_ok.status == |vp|::VALIDATE_PLACEMENT_OK && |pl|::placement_id_fingerprint(v_ok.validated.identity) != 0u64
+        && v_ok.validated.interpretation_id != 0u64 && |pl|::placement_id_fingerprint(v_ok.validated.identity) != |pl|::placement_id_fingerprint(v_ok_other_reach.validated.identity)
+        && v_bad_access.status == |vp|::VALIDATE_PLACEMENT_ERR_ACCESS && v_bad_zero.status == |vp|::VALIDATE_PLACEMENT_ERR_ZERO_IDENTITY && |pl|::validate_placement_snapshot_cardinality(snap_ok) == |pl|::PLAN_OK
         && |pl|::validate_placement_snapshot_cardinality(snap_bad) == |pl|::PLAN_ERR_SNAPSHOT_CARDINALITY);
 
     // Sparse endpoint/interior/out-of-range governed field lookups (handles 10, 20, 30).

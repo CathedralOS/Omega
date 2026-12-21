@@ -96,7 +96,8 @@ fn replacing_an_owned_root_requires_its_prior_contents_to_be_discardable() {
     module.types.structural_types[0].owns_linear_claim = false;
     module.types.structural_types[0].nominal_cleanup = Some(NominalCleanupSelection {
         declaration: NominalDeclarationIdentity::new(TerminalIdentityIndex(1)),
-        cleanup_machine: MachineId::new(2).unwrap(),
+        cleanup_machine: Some(MachineId::new(2).unwrap()),
+        authorized_consumers: vec![MachineId::new(2).unwrap()],
     });
     assert!(!admitted(&module, &machine));
 }

@@ -34,7 +34,7 @@ machine observe_cell(
     cell.value as - ResidentValue
 }
 
-public data Buffer<'cells, 'cleanup> [linear] dropped by cleanup_buffer {
+public data Buffer<'cells, 'cleanup> [linear] access |layout|::DroppedBy<|reflect|::callable(cleanup_buffer)> {
     marker: u64;
     route: u64;
     cells: @'cells mutable [Cell in Cell::Issued; 3];

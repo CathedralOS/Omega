@@ -1,3 +1,6 @@
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+
 data Stock { value: u32; }
 
 machine scalar(branch: bool8) -> u32 {
@@ -49,7 +52,7 @@ machine nested_field(first: bool8, second: bool8) -> u32 {
 // selected arm. The markers record which subjects were constructed.
 data Flag { case On; case Off; }
 data Marker { retired: bool8; }
-data MarkedFlag<'m> dropped by retire_flag { flag: Flag; marker: @'m mutable Marker; }
+data MarkedFlag<'m> access |layout|::DroppedBy<|reflect|::callable(retire_flag)> { flag: Flag; marker: @'m mutable Marker; }
 
 machine retire_flag<'m>(subject: MarkedFlag<'m>) {
     let { flag as _, marker } = move subject;

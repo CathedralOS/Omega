@@ -1,10 +1,12 @@
 // A free entry owns and cleans an ordinary local tally of 7, and the hosted contract supplies no provisioned ZII context.
 // Place: local.
 // Expected exit: 0
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 data Tally {
     total: u64;
 }
-data Mark < 'view > dropped by drop_mark {
+data Mark < 'view > access |layout|::DroppedBy<|reflect|::callable(drop_mark)> {
     slot: @'view mutable Tally;
     code: u64;
 }

@@ -819,6 +819,30 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                     let carrier = operand
                         .result
                         .ok_or_else(|| super::super::access::unsupported(self.machine_id))?;
+                    if entry.kind == CastEntryKind::Remove
+                        && let Some(definition) = definition
+                    {
+                        let is_borrow = matches!(operand.kind, ExpressionKind::Borrow { .. })
+                            || matches!(
+                                carrier,
+                                ValueType::Record(rec, ..)
+                                    if matches!(
+                                        self.context.records.get(rec).map(|row| &row.shape),
+                                        Some(
+                                            StorageShape::Reference { .. }
+                                                | StorageShape::ElementView { .. }
+                                                | StorageShape::ByteSequence(_)
+                                        )
+                                    )
+                            );
+                        super::super::access::authorize_domain_removal(
+                            self.context,
+                            self.machine_id,
+                            definition,
+                            is_borrow,
+                            source,
+                        )?;
+                    }
                     // Removing a scalar domain observes its protected value.
                     // Scalar operation policies cannot yet be published.
                     // Report the unsupported removal at the consuming cast.
@@ -1763,11 +1787,17 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 format!("undeclared domain `{raw}` in slice-element cast"),
             ));
         };
-        if definition.cleanup_selection.is_some() && entry.kind == CastEntryKind::Remove {
+        if entry.kind == CastEntryKind::Remove
+            && definition
+                .access_policy
+                .as_deref()
+                .and_then(|policy| super::super::access::policy_plan(self.context, policy))
+                .is_some_and(|plan| plan.auto_cleanup.is_some() || !plan.consumers.is_empty())
+        {
             return Err(crate::reject(
                 self.machine_id,
                 source,
-                "cannot remove a cleanup domain from a slice element",
+                "cannot remove a consumer-restricted or cleanup domain from a slice element",
             ));
         }
 
@@ -1804,7 +1834,6 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                 } else if !definition.facts.is_empty()
                     && definition.access_policy.is_none()
                     && definition.alias.is_none()
-                    && definition.cleanup_selection.is_none()
                     && let Some(symbol) =
                         super::super::access::domain_symbol(self.context, definition)
                     && self

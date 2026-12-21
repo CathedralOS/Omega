@@ -1002,8 +1002,9 @@ pub(crate) struct SideTableContext<'a> {
     /// Declaration-owned `(parameter symbol, value)` const bindings while expanding a generic
     /// `Item::TypeAlias` whose RHS computes a `FixedArrayExtent::Expression`.
     active_alias_const_params: Vec<(SymbolId, u64)>,
-    /// Data records declared with `dropped by <cleanup>` waiting for machine signatures to finish.
-    pub(crate) pending_cleanups: Vec<(StructuralTypeId, SymbolId, source_text::SourceSpan)>,
+    /// Data records declared with `access <Policy>` declaring consumer or
+    /// automatic cleanup rules, waiting for machine signatures to finish.
+    pub(crate) pending_cleanups: Vec<PendingRecordCleanup>,
     /// Lowered logical theorem parameters attached to machines with theorem-typed value binders.
     pub(crate) theorem_parameters: Vec<terminal_psi::TheoremParameter>,
     /// Mapping `(machine_id, type_param_index, param_name, proof_position)` for theorem parameters.
@@ -1011,6 +1012,14 @@ pub(crate) struct SideTableContext<'a> {
     /// Prepared Build-selected provider entries for matching applied generic schemas and
     /// supplying extra conformance type parameters not present on the boundary trait.
     pub(crate) prepared_provider_selections: &'a [super::PreparedProviderSelection],
+}
+
+#[derive(Clone)]
+pub(crate) struct PendingRecordCleanup {
+    pub record: StructuralTypeId,
+    pub auto_cleanup: Option<(SymbolId, source_text::SourceSpan)>,
+    pub consumer_rows: Vec<Vec<(SymbolId, source_text::SourceSpan)>>,
+    pub policy_span: source_text::SourceSpan,
 }
 
 impl<'a> SideTableContext<'a> {

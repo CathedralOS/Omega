@@ -2198,7 +2198,8 @@ fn decomposition_observes_contained_descriptors_without_consuming_them() {
     );
     nominal.nominal_cleanup = Some(terminal_psi::NominalCleanupSelection {
         declaration: terminal_psi::NominalDeclarationIdentity::new(nominal.identity),
-        cleanup_machine: body.id,
+        cleanup_machine: Some(body.id),
+        authorized_consumers: vec![body.id],
     });
     let mut module = TerminalModule::declarations();
     module.types.structural_types = vec![

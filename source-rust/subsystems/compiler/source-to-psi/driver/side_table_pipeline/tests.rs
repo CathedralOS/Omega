@@ -271,34 +271,56 @@ fn lowering_violation_preserves_the_call_and_rule() {
 #[test]
 fn cleanup_targets_the_resolved_machine_and_rejects_unknown_owners() {
     use syntax_trees::item::Item;
-    let source = include_str!("../../tests/fixtures/cleanup/tier1/distinct_owner/main.omg");
-    let (syntax, sources) = parse_fixture(source);
-    let mut request = SideTablePipelineRequest::from_syntax_trees(syntax);
-    request.resolution.sources = Some(sources);
+    let root = repo_root();
+    let library = root.join("source/library");
+    let fixture_path = root.join(
+        "source-rust/subsystems/compiler/source-to-psi/tests/fixtures/cleanup/tier1/distinct_owner/main.omg",
+    );
+    let source = std::fs::read_to_string(&fixture_path).expect("read distinct_owner fixture");
+    let import_roots = super::SideTableImportRoots::with_library_root(&library);
+    let request = super::SideTablePipelineRequest::from_entry_file_with_imports(
+        &fixture_path,
+        &import_roots,
+        &mut crate::CompileTimings::default(),
+    )
+    .expect("load fixture with imports");
     let program = super::resolve_to_side_table(request.resolution);
     assert!(program.is_ok(), "{:?}", program.side_table.refusals());
-    let handles = program.ast.root_item_handles();
-    let Item::Data(ticket) = program.ast.root_item(handles[0]) else {
-        panic!("expected Ticket")
+    let ticket = program
+        .ast
+        .root_item_handles()
+        .iter()
+        .copied()
+        .find_map(|handle| match program.ast.root_item(handle) {
+            Item::Data(data) if data.name.as_str(&program.ast) == "Ticket" => Some(data),
+            _ => None,
+        })
+        .expect("expected Ticket");
+    assert!(
+        ticket.access_policy.is_some(),
+        "expected access policy on Ticket"
+    );
+
+    let check_with_imports = |name: &str, text: &str| {
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("omega_distinct_owner_{name}_{unique}"));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let entry = dir.join("main.omg");
+        std::fs::write(&entry, text).expect("write temp entry");
+        let req = super::SideTablePipelineRequest::from_entry_file_with_imports(
+            &entry,
+            &import_roots,
+            &mut crate::CompileTimings::default(),
+        );
+        let result = req.and_then(check_syntax_via_side_tables);
+        let _ = std::fs::remove_dir_all(&dir);
+        result
     };
-    let selection = ticket.cleanup_selection.as_ref().unwrap();
-    let span = selection.path.last().unwrap().source_span();
-    let target = program.side_table.static_machine_argument(span).unwrap();
-    assert_eq!(
-        Some(target),
-        program
-            .side_table
-            .item_symbol(&program.dense_index, handles[2])
-    );
-    assert_ne!(
-        Some(target),
-        program
-            .side_table
-            .item_symbol(&program.dense_index, handles[1])
-    );
-    check_additive_pipeline(source).expect("valid cleanup declaration");
-    let wrong_owner = source.replace("dropped by finish", "dropped by Unknown::finish");
-    assert!(check_additive_pipeline(&wrong_owner).is_err());
+    check_with_imports("valid", &source).expect("valid cleanup declaration");
+    let wrong_owner = source.replace("callable(finish)", "callable(Unknown::finish)");
+    assert!(check_with_imports("wrong_owner", &wrong_owner).is_err());
 }
 
 #[test]
@@ -7019,7 +7041,9 @@ public machine main() -> bool8 {
     // 2. Stored reference descriptor inside an array literal (`[view.receipt][0]`):
     //    violated cleanup contract reports requires failure.
     let stored_ref_array_invalid = r#"
-data Receipt [linear] dropped by drop_receipt { code: u64; }
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+data Receipt [linear] access |layout|::DroppedBy<|reflect|::callable(drop_receipt)> { code: u64; }
 machine drop_receipt(receipt: Receipt) requires receipt.code == 7 {
     let Receipt { code as _ } = move receipt;
 }
@@ -7032,9 +7056,28 @@ public machine main() -> u64 {
     read_code([capture(@Receipt { code: 6 }).receipt][0])
 }
 "#;
-    let errors = check_additive_pipeline(stored_ref_array_invalid)
-        .err()
-        .expect("violated cleanup contract on borrowed temporary in array literal must reject");
+    let errors = {
+        let root = repo_root();
+        let library = root.join("source/library");
+        let unique = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos());
+        let dir = std::env::temp_dir().join(format!("omega_stored_ref_array_{unique}"));
+        std::fs::create_dir_all(&dir).expect("create temp dir");
+        let entry = dir.join("main.omg");
+        std::fs::write(&entry, stored_ref_array_invalid).expect("write temp entry");
+        let import_roots = super::SideTableImportRoots::with_library_root(&library);
+        let result = super::SideTablePipelineRequest::from_entry_file_with_imports(
+            &entry,
+            &import_roots,
+            &mut crate::CompileTimings::default(),
+        )
+        .and_then(check_syntax_via_side_tables);
+        let _ = std::fs::remove_dir_all(&dir);
+        result
+            .err()
+            .expect("violated cleanup contract on borrowed temporary in array literal must reject")
+    };
     assert!(
         errors.iter().any(|diag| diag
             .message

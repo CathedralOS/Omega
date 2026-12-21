@@ -454,7 +454,7 @@ mod tests {
             conformance_bounds: Vec::new(),
             properties: Default::default(),
             quotient: None,
-            cleanup_selection: None,
+            access_policy: None,
             requires_facts: HandleSpan::empty(),
             members: HandleSpan::from_parts(member_first, 2),
         }));
@@ -822,7 +822,7 @@ machine compute_extent() -> i64 {
             conformance_bounds: Vec::new(),
             properties: Default::default(),
             quotient: None,
-            cleanup_selection: None,
+            access_policy: None,
             requires_facts: Default::default(),
             members: HandleSpan::from_parts(inner_m1, 2),
         }));
@@ -858,7 +858,7 @@ machine compute_extent() -> i64 {
             conformance_bounds: Vec::new(),
             properties: Default::default(),
             quotient: None,
-            cleanup_selection: None,
+            access_policy: None,
             requires_facts: Default::default(),
             members: HandleSpan::from_parts(outer_m1, 2),
         }));
@@ -884,7 +884,7 @@ machine compute_extent() -> i64 {
             conformance_bounds: Vec::new(),
             properties: Default::default(),
             quotient: None,
-            cleanup_selection: None,
+            access_policy: None,
             requires_facts: Default::default(),
             members: HandleSpan::from_parts(rec_m1, 1),
         }));

@@ -44,11 +44,13 @@ fn selected_cleanup_changes_structural_identity() {
             descriptor_cleanup: false,
             has_erased_lifetimes: false,
             nominal_cleanup: selected.map(|(identity, machine)| {
+                let machine_id = MachineId::new(machine).unwrap();
                 terminal_psi::NominalCleanupSelection {
                     declaration: terminal_psi::NominalDeclarationIdentity::new(
                         terminal_psi::TerminalIdentityIndex(identity),
                     ),
-                    cleanup_machine: MachineId::new(machine).unwrap(),
+                    cleanup_machine: Some(machine_id),
+                    authorized_consumers: vec![machine_id],
                 }
             }),
             multiplicity: terminal_psi::StructuralMultiplicity::Affine,

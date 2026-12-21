@@ -59,7 +59,7 @@ impl<'a> Analysis<'a> {
             crate::nominal_cleanup::decomposition(module, current, subject).map_err(|detail| {
                 match detail {
                     "nominal decomposition requires owned storage without a borrow crossing"
-                    | "only the carrier's declaring package or selected cleanup may decompose it" => {
+                    | "only an authorized consumer in the carrier's access plan may decompose it" => {
                         Error::Violation { detail, site: None }
                     }
                     "decomposition machine is absent"
@@ -800,6 +800,12 @@ impl<'a> Analysis<'a> {
             ))?;
         if region.whole {
             if let Some(selection) = &declaration.nominal_cleanup {
+                let Some(cleanup_machine) = selection.cleanup_machine else {
+                    return Err(Error::Violation {
+                        detail: "consumer-restricted value without automatic cleanup cannot be implicitly discarded",
+                        site: None,
+                    });
+                };
                 let module = self
                     .module
                     .ok_or(Error::malformed("owned cleanup requires its exact module"))?;
@@ -810,7 +816,7 @@ impl<'a> Analysis<'a> {
                         access: StructuralAccess::Owned,
                     },
                     structural_type,
-                    cleanup_machine: selection.cleanup_machine,
+                    cleanup_machine,
                     claim_transfers: Vec::new(),
                     requirement_obligations: Vec::new(),
                 };

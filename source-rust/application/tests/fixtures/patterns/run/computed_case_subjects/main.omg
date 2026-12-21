@@ -1,6 +1,8 @@
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 data Flag { case On; case Off; }
 data Marker { retired: bool8; }
-data MarkedFlag<'m> dropped by retire_flag { flag: Flag; marker: @'m mutable Marker; }
+data MarkedFlag<'m> access |layout|::DroppedBy<|reflect|::callable(retire_flag)> { flag: Flag; marker: @'m mutable Marker; }
 
 machine retire_flag<'m>(subject: MarkedFlag<'m>) {
     let { flag as _, marker } = move subject;

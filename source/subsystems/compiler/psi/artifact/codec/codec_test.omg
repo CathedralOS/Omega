@@ -812,7 +812,7 @@ public machine test_inspection_reads_independent_records(
     crashes? Trap {
     // Contains the module header and empty interned identity only. A record
     // reader can advance to the first theorem table without closing a module.
-    let semantic: [u8; 21] = "PSITERM\0G\x01\x8F\0\0\x01\0\0\0\0\0\0\0";
+    let semantic: [u8; 21] = "PSITERM\0H\x01\x8F\0\0\x01\0\0\0\0\0\0\0";
     |de|::dde_init(@mutable bufs.enc, "psi-terminal-semantic-fingerprint\0");
     |de|::dde_bytes(@mutable bufs.enc, @semantic[..]);
     let fp: [u8; 32] = |de|::dde_finish(@bufs.enc);
@@ -906,7 +906,7 @@ public machine test_scalar_inspection_refusals(
             _ -> false
         }
     );
-    let semantic: [u8; 21] = "PSITERM\0G\x01\x8F\0\0\x01\0\0\0\0\0\0\0";
+    let semantic: [u8; 21] = "PSITERM\0H\x01\x8F\0\0\x01\0\0\0\0\0\0\0";
     |de|::dde_init(@mutable bufs.enc, "psi-terminal-semantic-fingerprint\0");
     |de|::dde_bytes(@mutable bufs.enc, @semantic[..]);
     let fp: [u8; 32] = |de|::dde_finish(@bufs.enc);

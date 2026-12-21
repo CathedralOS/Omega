@@ -582,19 +582,66 @@ impl<'a> SideTableContext<'a> {
             case_names,
             case_field_names,
         });
-        if let Some(selection) = definition.cleanup_selection.as_deref() {
-            let span = selection
+        if let Some(policy) = definition.access_policy.as_deref() {
+            let policy_span = policy
                 .path
                 .last()
                 .map_or(definition.name.source_span(), |member| member.source_span());
-            let symbol = self.resolved.static_machine_argument(span).ok_or_else(|| {
+            let plan = super::super::access::policy_plan(self, policy).ok_or_else(|| {
                 crate::reject(
                     machine_id,
-                    crate::SourceOrigin::of(span),
-                    "cleanup must resolve to a machine declaration",
+                    crate::SourceOrigin::of(policy_span),
+                    "data access policy could not be resolved",
                 )
             })?;
-            self.pending_cleanups.push((record_id, symbol, span));
+            let auto_cleanup = plan
+                .auto_cleanup
+                .map(|expr| {
+                    super::super::access::callable_symbol(self, expr).ok_or_else(|| {
+                        crate::reject(
+                            machine_id,
+                            crate::SourceOrigin::of(policy_span),
+                            "auto_cleanup must resolve to a machine declaration",
+                        )
+                    })
+                })
+                .transpose()?;
+            let mut consumer_rows = Vec::with_capacity(plan.consumers.len());
+            for row in plan.consumers {
+                let mut resolved_row = Vec::with_capacity(row.len());
+                for expr in row {
+                    let entry =
+                        super::super::access::callable_symbol(self, expr).ok_or_else(|| {
+                            crate::reject(
+                                machine_id,
+                                crate::SourceOrigin::of(policy_span),
+                                "allow_consumers entry must resolve to a machine declaration",
+                            )
+                        })?;
+                    resolved_row.push(entry);
+                }
+                consumer_rows.push(resolved_row);
+            }
+            if let Some((cleanup_symbol, cleanup_span)) = auto_cleanup
+                && (consumer_rows.is_empty()
+                    || !consumer_rows
+                        .iter()
+                        .all(|row| row.iter().any(|&(sym, _)| sym == cleanup_symbol)))
+            {
+                return Err(crate::reject(
+                    machine_id,
+                    crate::SourceOrigin::of(cleanup_span),
+                    "auto_cleanup requires an explicit allow_consumers rule authorizing the cleanup machine",
+                ));
+            }
+            if auto_cleanup.is_some() || !consumer_rows.is_empty() {
+                self.pending_cleanups.push(super::PendingRecordCleanup {
+                    record: record_id,
+                    auto_cleanup,
+                    consumer_rows,
+                    policy_span,
+                });
+            }
         }
         Ok(record_id)
     }
@@ -2066,7 +2113,6 @@ impl<'a> SideTableContext<'a> {
                             && has_concrete_const_args
                             && definition.access_policy.is_none()
                             && definition.alias.is_none()
-                            && definition.cleanup_selection.is_none()
                     })
             })
         {

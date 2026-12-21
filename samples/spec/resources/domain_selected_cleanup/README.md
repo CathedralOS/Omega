@@ -94,7 +94,7 @@ machine. Its declaration is resolved lexically before flattening; it is not
 translated into a source `state`.
 
 The baseline `e06334c63dc4a811b0bcf9f530cbc91b14b23eac`, freshly built in this
-session, rejected `dropped by` at parsing. The repair retains an ordinary static
+session, rejected cleanup-selection syntax at parsing (now expressed via `access |layout|::DroppedBy<...>` / `AccessPolicy`). The repair retains an ordinary static
 machine application and its exact owned subject through typing, normalization,
 cleanup selection and executable specialization. Whole-subject inherited and
 conjoined identical applications coalesce; fields remain separate subjects.

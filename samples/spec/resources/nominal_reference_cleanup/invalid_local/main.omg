@@ -1,13 +1,15 @@
 // A nominal owner retains its exclusive output reference through a shared call, then normal cleanup writes captured code 7 to the original backing.
 // Place: local.
 // Expected rejection: cleanup retains its code 7 requirement.
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 data Seed [copy] {
     code: u64;
 }
 data Counter {
     value: u64;
 }
-data Keeper < 'view > dropped by drop_keeper {
+data Keeper < 'view > access |layout|::DroppedBy<|reflect|::callable(drop_keeper)> {
     output: @'view mutable Counter;
     code: u64;
 }

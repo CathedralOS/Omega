@@ -1,6 +1,8 @@
+use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/memory/representation.omg;
+use {omega}/language/core/types/reflect.omg;
 public boundary data Token;
-public data Word dropped by destroy { bits: u32; }
+public data Word access |layout|::DroppedBy<|reflect|::callable(destroy)> { bits: u32; }
 machine destroy(word: Word) { let Word { bits as _ } = move word; }
 public data Layer<Value> { value: Value; }
 public TokenStorage satisfies |representation|::OpaqueRepresentation<Token, Layer<Layer<Word>>> { }

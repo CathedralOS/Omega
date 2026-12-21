@@ -58,6 +58,10 @@ fn an_alias_with_a_carry_list_or_a_cleanup_is_refused() {
         ),
         (
             "data Held dropped by finish = Lease;",
+            "`dropped by` is retired",
+        ),
+        (
+            "data Held access LeaseAccess = Lease;",
             "it may assert only `copy` or `linear`",
         ),
     ] {

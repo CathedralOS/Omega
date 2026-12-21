@@ -5,6 +5,8 @@
 // checksum. Zero, odd and even rounds select the corresponding job.
 
 use {omega}/language/core/numeric/numeric_policy.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 data Worker {
     identifier: u32;
     last_round: u32;
@@ -13,7 +15,7 @@ data Workers {
     first: Worker;
     second: Worker;
 }
-public data Ticket [linear] dropped by drop_ticket {
+public data Ticket [linear] access |layout|::DroppedBy<|reflect|::callable(drop_ticket)> {
     number: u32;
 }
 

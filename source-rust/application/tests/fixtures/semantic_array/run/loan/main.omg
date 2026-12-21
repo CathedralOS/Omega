@@ -1,4 +1,6 @@
-public data Token [linear] dropped by retire { word: u13; }
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+public data Token [linear] access |layout|::DroppedBy<|reflect|::callable(retire)> { word: u13; }
 public machine retire(token: Token) { let Token { word as _ } = move token; }
 data Pair { left: Token; right: Token; }
 machine consume<T>(value: T) -> T reaches none { move value }

@@ -369,7 +369,7 @@ pub(crate) fn lower_declarations_and_signatures(
             continue;
         };
         let is_imported_data = Some(definition.name.source_span().source_id) != primary_source_id;
-        if is_imported_data && (declaration_roots || definition.cleanup_selection.is_none()) {
+        if is_imported_data && (declaration_roots || definition.access_policy.is_none()) {
             continue;
         }
         if !reachability::collect_array_extent_machine_symbols_in_data(context, definition)
@@ -1246,10 +1246,11 @@ pub(crate) fn lower_declarations_and_signatures(
                 continue;
             };
             let is_operator = decl.spelling.is_some();
-            let is_pending_cleanup = context
-                .pending_cleanups
-                .iter()
-                .any(|&(_, cleanup, _)| cleanup.raw() == symbol_id);
+            let is_pending_cleanup = context.pending_cleanups.iter().any(|pending| {
+                pending
+                    .auto_cleanup
+                    .is_some_and(|(cleanup, _)| cleanup.raw() == symbol_id)
+            });
             if is_imported_proof_machine(context, decl) {
                 if !context.erased_private_machines.contains(&symbol_id) {
                     context.erased_private_machines.push(symbol_id);
@@ -1567,39 +1568,88 @@ pub(crate) fn lower_declarations_and_signatures(
         calling_policy_specs,
     )?;
 
-    // Pass 5: Wire `dropped by <cleanup>` selections onto their lowered `RecordType`s
-    // after all machine signatures have been lowered, enforcing the spec cleanup signature
-    // contract (exactly one owned value of the selected type and Unit return).
+    // Pass 5: Wire `access <Policy>` consumer allowlists and optional
+    // `auto_cleanup` selections onto their lowered `RecordType`s after all
+    // machine signatures have been lowered, enforcing the spec cleanup
+    // signature contract (exactly one owned value of the selected type and
+    // Unit return) and requiring `auto_cleanup` to belong to the effective
+    // `allow_consumers` intersection.
     let pending_cleanups = std::mem::take(&mut context.pending_cleanups);
-    for (record, symbol, span) in pending_cleanups {
-        let invalid = || {
+    for pending in pending_cleanups {
+        let record = pending.record;
+        let cleanup_machine = if let Some((symbol, span)) = pending.auto_cleanup {
+            let invalid = || {
+                crate::reject(
+                    bootstrap_machine,
+                    crate::SourceOrigin::of(span),
+                    "a cleanup machine must take exactly one owned value of the selected type and return Unit",
+                )
+            };
+            let source = context
+                .machine_source_for_symbol(symbol.raw())
+                .ok_or_else(invalid)?;
+            let mut matches = context.machine_plans.iter().filter(|plan| {
+                plan.source == source
+                    && plan.state_index == 0
+                    && signatures.get(plan.machine_id).is_some_and(|signature| {
+                        matches!(signature.parameters.as_slice(),
+                            [crate::body::ValueType::Record(owner, ..)] if *owner == record)
+                            && signature.borrowed.is_empty()
+                            && signature.erased.is_empty()
+                            && signature.result.is_none()
+                    })
+            });
+            let (Some(plan), None) = (matches.next(), matches.next()) else {
+                return Err(invalid());
+            };
+            Some(plan.machine_id)
+        } else {
+            None
+        };
+        let mut consumer_symbols: Vec<symbol_resolved_trees::SymbolId> = Vec::new();
+        if let Some((first, rest)) = pending.consumer_rows.split_first() {
+            for &(sym, _) in first {
+                if !consumer_symbols.contains(&sym) {
+                    consumer_symbols.push(sym);
+                }
+            }
+            for row in rest {
+                consumer_symbols.retain(|sym| row.iter().any(|&(other, _)| other == *sym));
+            }
+        }
+        let mut authorized_consumers: Vec<MachineId> = Vec::new();
+        for sym in consumer_symbols {
+            if let Some(source) = context.machine_source_for_symbol(sym.raw()) {
+                let sources = super::access::machine_and_nested_sources(context, source);
+                for plan in &context.machine_plans {
+                    if sources.contains(&plan.source) {
+                        authorized_consumers.push(plan.machine_id);
+                    }
+                }
+            }
+        }
+        authorized_consumers.sort_unstable();
+        authorized_consumers.dedup();
+        if let Some(machine) = cleanup_machine
+            && !authorized_consumers.contains(&machine)
+        {
+            return Err(crate::reject(
+                bootstrap_machine,
+                crate::SourceOrigin::of(pending.policy_span),
+                "auto_cleanup requires an explicit allow_consumers rule authorizing the cleanup machine",
+            ));
+        }
+        let declaration = context.records.get_mut(record).ok_or_else(|| {
             crate::reject(
                 bootstrap_machine,
-                crate::SourceOrigin::of(span),
-                "a cleanup machine must take exactly one owned value of the selected type and return Unit",
+                crate::SourceOrigin::of(pending.policy_span),
+                "missing record declaration for access policy",
             )
-        };
-        let source = context
-            .machine_source_for_symbol(symbol.raw())
-            .ok_or_else(invalid)?;
-        let mut matches = context.machine_plans.iter().filter(|plan| {
-            plan.source == source
-                && plan.state_index == 0
-                && signatures.get(plan.machine_id).is_some_and(|signature| {
-                    matches!(signature.parameters.as_slice(),
-                        [crate::body::ValueType::Record(owner, ..)] if *owner == record)
-                        && signature.borrowed.is_empty()
-                        && signature.erased.is_empty()
-                        && signature.result.is_none()
-                })
-        });
-        let (Some(plan), None) = (matches.next(), matches.next()) else {
-            return Err(invalid());
-        };
-        let declaration = context.records.get_mut(record).ok_or_else(invalid)?;
+        })?;
         declaration.cleanup = Some(crate::body::RecordCleanup {
             declaration_identity: declaration.identity.clone(),
-            machine: plan.machine_id,
+            machine: cleanup_machine,
+            authorized_consumers,
         });
     }
     // Primary-file helpers stay checked even when folding has erased their

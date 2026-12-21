@@ -10,13 +10,20 @@ pub struct StructuralAffineDiscard {
     pub structural_type: StructuralTypeId,
 }
 
-/// The carrier's declaration selects an exact ordinary cleanup machine.
-/// Keep the original declaration separate from a closed type application:
-/// instantiation does not change who may end the nominal wrapper.
+/// The carrier's access policy restricts who may dismantle the nominal wrapper
+/// (`allow_consumers`) and may select a single automatic scope-exit cleanup
+/// machine (`auto_cleanup`). Keep the original declaration separate from a
+/// closed type application: instantiation does not widen who may end the
+/// nominal wrapper.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct NominalCleanupSelection {
     pub declaration: NominalDeclarationIdentity,
-    pub cleanup_machine: MachineId,
+    /// Optional automatic scope-exit cleanup machine. When `Some(machine)`,
+    /// `authorized_consumers` must contain `machine`.
+    pub cleanup_machine: Option<MachineId>,
+    /// Exact authorized consumer machines (from `AccessPlan::allow_consumers`).
+    /// Empty denies all dismantling.
+    pub authorized_consumers: Vec<MachineId>,
 }
 
 /// A death edge transfers its subject to an ordinary owned parameter.

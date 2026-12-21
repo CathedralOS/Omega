@@ -9,6 +9,8 @@ pub struct AccessPolicyPlan<Operand> {
     pub issuance: Issuance<Operand>,
     pub readers: Vec<(PolicyRegion, Vec<Operand>)>,
     pub writers: Vec<(PolicyRegion, Vec<Operand>)>,
+    pub consumers: Vec<Vec<Operand>>,
+    pub auto_cleanup: Option<Operand>,
     pub observations: Vec<(
         PolicyRegion,
         Option<(
@@ -58,6 +60,15 @@ impl<Operand> AccessPolicyPlan<Operand> {
             },
             readers: rules(&self.readers)?,
             writers: rules(&self.writers)?,
+            consumers: self
+                .consumers
+                .iter()
+                .map(|values| operands(values))
+                .collect::<Option<Vec<_>>>()?,
+            auto_cleanup: match &self.auto_cleanup {
+                Some(value) => Some(convert(value)?),
+                None => None,
+            },
             observations: self.observations.clone(),
         })
     }

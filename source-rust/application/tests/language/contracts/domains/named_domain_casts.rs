@@ -617,9 +617,11 @@ machine main() crashes? Trap {
         ),
         (
             "cleanup_domain_removal_by_value",
-            "data Guard { v: i32; }
+            "use {omega}/language/core/memory/layout.omg;
+             use {omega}/language/core/types/reflect.omg;
+             data Guard { v: i32; }
              machine release_guard(g: Guard) { let _v: i32 = g.v; }
-             domain Guard::Held dropped by release_guard;
+             domain Guard::Held access |layout|::DroppedBy<|reflect|::callable(release_guard)>;
              machine main() {
                  let g: Guard in Held = Guard { v: 1 } as +Held;
                  let _p: Guard = g as -Held;
@@ -627,9 +629,11 @@ machine main() crashes? Trap {
         ),
         (
             "cleanup_domain_removal_mut_ref",
-            "data Guard { v: i32; }
+            "use {omega}/language/core/memory/layout.omg;
+             use {omega}/language/core/types/reflect.omg;
+             data Guard { v: i32; }
              machine release_guard(g: Guard) { let _v: i32 = g.v; }
-             domain Guard::Held dropped by release_guard;
+             domain Guard::Held access |layout|::DroppedBy<|reflect|::callable(release_guard)>;
              machine main() {
                  mutable g: Guard in Held = Guard { v: 1 } as +Held;
                  let _r: @mutable Guard = @mutable g as -Held;
@@ -776,9 +780,11 @@ machine main() crashes? Trap {
         ),
         (
             "cleanup_domain_removal",
-            "data Guard { v: i32; }
+            "use {omega}/language/core/memory/layout.omg;
+             use {omega}/language/core/types/reflect.omg;
+             data Guard { v: i32; }
              machine release_guard(g: Guard) { let _v: i32 = g.v; }
-             domain Guard::Held dropped by release_guard;
+             domain Guard::Held access |layout|::DroppedBy<|reflect|::callable(release_guard)>;
              machine bad<'a>(s: @'a [Guard in Held]) -> @'a [Guard] {
                  s as [-Held]
              }

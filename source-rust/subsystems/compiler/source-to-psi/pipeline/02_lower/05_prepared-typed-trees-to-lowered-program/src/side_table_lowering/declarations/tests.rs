@@ -42,7 +42,7 @@ fn data_item(name: Identifier, members: HandleSpan<DataMember>) -> Item {
         conformance_bounds: Vec::new(),
         properties: DataProperties::default(),
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: Default::default(),
         members,
     })
@@ -290,7 +290,7 @@ fn resolves_multi_param_generic_borrowed_formal_by_declared_ordinal() {
         conformance_bounds: Vec::new(),
         properties: Default::default(),
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: Default::default(),
         members: arena::HandleSpan::from_parts(subj_field, 1),
     }));
@@ -316,7 +316,7 @@ fn resolves_multi_param_generic_borrowed_formal_by_declared_ordinal() {
         conformance_bounds: Vec::new(),
         properties: Default::default(),
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: Default::default(),
         members: arena::HandleSpan::from_parts(counts_field, 1),
     }));
@@ -623,7 +623,7 @@ fn build_prelude_does_not_publish_a_synthetic_service_boundary() {
         conformance_bounds: Vec::new(),
         properties: Default::default(),
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: Default::default(),
         members: HandleSpan::empty(),
     }));
@@ -637,7 +637,7 @@ fn build_prelude_does_not_publish_a_synthetic_service_boundary() {
         conformance_bounds: Vec::new(),
         properties: Default::default(),
         quotient: None,
-        cleanup_selection: None,
+        access_policy: None,
         requires_facts: Default::default(),
         members: HandleSpan::empty(),
     }));

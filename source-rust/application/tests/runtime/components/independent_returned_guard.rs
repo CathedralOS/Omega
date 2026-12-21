@@ -320,9 +320,12 @@ fn psi_runs_the_worker_using_the_returned_cell() {
 
 #[test]
 fn returned_guards_publish_their_destructor_and_its_called_body() {
-    let source = SOURCE.replace(
-        "BorrowedCell<'storage> { cell:",
-        "BorrowedCell<'storage> dropped by unlock { cell:",
+    let source = format!(
+        "use {{omega}}/language/core/memory/layout.omg;\nuse {{omega}}/language/core/types/reflect.omg;\n{}",
+        SOURCE.replace(
+            "BorrowedCell<'storage> { cell:",
+            "BorrowedCell<'storage> access |layout|::DroppedBy<|reflect|::callable(unlock)> { cell:",
+        )
     );
     let source = format!(
         "{source}\nmachine unlock<'storage>(guard: BorrowedCell<'storage>) {{
@@ -349,7 +352,7 @@ fn returned_guards_publish_their_destructor_and_its_called_body() {
         .iter()
         .find_map(|ty| ty.nominal_cleanup.as_ref())
         .unwrap();
-    let unlock = module.machine(destructor.cleanup_machine).unwrap();
+    let unlock = module.machine(destructor.cleanup_machine.unwrap()).unwrap();
     assert!(unlock.module_invocations().any(|call| {
         module.machine(call.inputs.callee).is_some_and(|helper| {
             helper.operations().any(|op| {

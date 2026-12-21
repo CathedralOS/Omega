@@ -1073,6 +1073,10 @@ public machine test_evaluate_domain_selected_family_and_negative_twins()
     let text_reader_count: [u8; 12] = "reader_count";
     let text_writers: [u8; 7] = "writers";
     let text_writer_count: [u8; 12] = "writer_count";
+    let text_consumers: [u8; 9] = "consumers";
+    let text_consumer_count: [u8; 14] = "consumer_count";
+    let text_cleanup: [u8; 7] = "cleanup";
+    let text_none: [u8; 4] = "None";
     let text_reach: [u8; 5] = "reach";
     let text_services: [u8; 8] = "services";
     let text_service_count: [u8; 13] = "service_count";
@@ -1124,9 +1128,13 @@ public machine test_evaluate_domain_selected_family_and_negative_twins()
     let span_sel_bad: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 342u64, @text_sel_bad[..]);
     let span_owner: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 358u64, @text_owner[..]);
     let span_app: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 376u64, @text_app[..]);
+    let span_consumers: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 392u64, @text_consumers[..]);
+    let span_consumer_count: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 404u64, @text_consumer_count[..]);
+    let span_cleanup: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 420u64, @text_cleanup[..]);
+    let span_none: |reflection|::ByteSpan = copy_bytes_into(@mutable byte_pool[..], 430u64, @text_none[..]);
 
     mutable nodes: [|reflection|::ValueNode; 32];
-    mutable fields: [|reflection|::NamedFieldSlot; 48];
+    mutable fields: [|reflection|::NamedFieldSlot; 64];
     mutable array_elements: [u32; 140];
 
     // Node 0: Text(ticket_img), Node 1: Struct(TypeSchema { storage: Node 0 }).
@@ -1278,6 +1286,17 @@ public machine test_evaluate_domain_selected_family_and_negative_twins()
         bool_value: false
     };
 
+    // Node 17: Case("None" {}) (AutoCleanup::None)
+    nodes[17u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_CASE,
+        tag: span_none,
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+
     // Node 14: AccessPlan struct (issuance = Node 10 Only([stamp, stamp]))
     fields[8u64] = |reflection|::NamedFieldSlot { field_name: span_schema, value_node: 1u32 };
     fields[9u64] = |reflection|::NamedFieldSlot { field_name: span_issuance, value_node: 10u32 };
@@ -1287,52 +1306,61 @@ public machine test_evaluate_domain_selected_family_and_negative_twins()
     fields[13u64] = |reflection|::NamedFieldSlot { field_name: span_reader_count, value_node: 2u32 };
     fields[14u64] = |reflection|::NamedFieldSlot { field_name: span_writers, value_node: 3u32 };
     fields[15u64] = |reflection|::NamedFieldSlot { field_name: span_writer_count, value_node: 2u32 };
-    fields[16u64] = |reflection|::NamedFieldSlot { field_name: span_reach, value_node: 4u32 };
+    fields[16u64] = |reflection|::NamedFieldSlot { field_name: span_consumers, value_node: 3u32 };
+    fields[17u64] = |reflection|::NamedFieldSlot { field_name: span_consumer_count, value_node: 2u32 };
+    fields[18u64] = |reflection|::NamedFieldSlot { field_name: span_cleanup, value_node: 17u32 };
+    fields[19u64] = |reflection|::NamedFieldSlot { field_name: span_reach, value_node: 4u32 };
     nodes[14u64] = |reflection|::ValueNode {
         kind: |reflection|::VALUE_KIND_STRUCT,
         tag: span_access_plan,
         payload_start: 8u64,
-        payload_length: 9u64,
+        payload_length: 12u64,
         int_value: 0u64,
         int_overflow: false,
         bool_value: false
     };
 
     // Node 15: AccessPlan struct (issuance = Node 11 Unrestricted)
-    fields[17u64] = |reflection|::NamedFieldSlot { field_name: span_schema, value_node: 1u32 };
-    fields[18u64] = |reflection|::NamedFieldSlot { field_name: span_issuance, value_node: 11u32 };
-    fields[19u64] = |reflection|::NamedFieldSlot { field_name: span_fields, value_node: 3u32 };
-    fields[20u64] = |reflection|::NamedFieldSlot { field_name: span_field_count, value_node: 2u32 };
-    fields[21u64] = |reflection|::NamedFieldSlot { field_name: span_readers, value_node: 3u32 };
-    fields[22u64] = |reflection|::NamedFieldSlot { field_name: span_reader_count, value_node: 2u32 };
-    fields[23u64] = |reflection|::NamedFieldSlot { field_name: span_writers, value_node: 3u32 };
-    fields[24u64] = |reflection|::NamedFieldSlot { field_name: span_writer_count, value_node: 2u32 };
-    fields[25u64] = |reflection|::NamedFieldSlot { field_name: span_reach, value_node: 4u32 };
+    fields[20u64] = |reflection|::NamedFieldSlot { field_name: span_schema, value_node: 1u32 };
+    fields[21u64] = |reflection|::NamedFieldSlot { field_name: span_issuance, value_node: 11u32 };
+    fields[22u64] = |reflection|::NamedFieldSlot { field_name: span_fields, value_node: 3u32 };
+    fields[23u64] = |reflection|::NamedFieldSlot { field_name: span_field_count, value_node: 2u32 };
+    fields[24u64] = |reflection|::NamedFieldSlot { field_name: span_readers, value_node: 3u32 };
+    fields[25u64] = |reflection|::NamedFieldSlot { field_name: span_reader_count, value_node: 2u32 };
+    fields[26u64] = |reflection|::NamedFieldSlot { field_name: span_writers, value_node: 3u32 };
+    fields[27u64] = |reflection|::NamedFieldSlot { field_name: span_writer_count, value_node: 2u32 };
+    fields[28u64] = |reflection|::NamedFieldSlot { field_name: span_consumers, value_node: 3u32 };
+    fields[29u64] = |reflection|::NamedFieldSlot { field_name: span_consumer_count, value_node: 2u32 };
+    fields[30u64] = |reflection|::NamedFieldSlot { field_name: span_cleanup, value_node: 17u32 };
+    fields[31u64] = |reflection|::NamedFieldSlot { field_name: span_reach, value_node: 4u32 };
     nodes[15u64] = |reflection|::ValueNode {
         kind: |reflection|::VALUE_KIND_STRUCT,
         tag: span_access_plan,
-        payload_start: 17u64,
-        payload_length: 9u64,
+        payload_start: 20u64,
+        payload_length: 12u64,
         int_value: 0u64,
         int_overflow: false,
         bool_value: false
     };
 
     // Node 16: AccessPlan struct (issuance = Node 13 Only([]))
-    fields[26u64] = |reflection|::NamedFieldSlot { field_name: span_schema, value_node: 1u32 };
-    fields[27u64] = |reflection|::NamedFieldSlot { field_name: span_issuance, value_node: 13u32 };
-    fields[28u64] = |reflection|::NamedFieldSlot { field_name: span_fields, value_node: 3u32 };
-    fields[29u64] = |reflection|::NamedFieldSlot { field_name: span_field_count, value_node: 2u32 };
-    fields[30u64] = |reflection|::NamedFieldSlot { field_name: span_readers, value_node: 3u32 };
-    fields[31u64] = |reflection|::NamedFieldSlot { field_name: span_reader_count, value_node: 2u32 };
-    fields[32u64] = |reflection|::NamedFieldSlot { field_name: span_writers, value_node: 3u32 };
-    fields[33u64] = |reflection|::NamedFieldSlot { field_name: span_writer_count, value_node: 2u32 };
-    fields[34u64] = |reflection|::NamedFieldSlot { field_name: span_reach, value_node: 4u32 };
+    fields[32u64] = |reflection|::NamedFieldSlot { field_name: span_schema, value_node: 1u32 };
+    fields[33u64] = |reflection|::NamedFieldSlot { field_name: span_issuance, value_node: 13u32 };
+    fields[34u64] = |reflection|::NamedFieldSlot { field_name: span_fields, value_node: 3u32 };
+    fields[35u64] = |reflection|::NamedFieldSlot { field_name: span_field_count, value_node: 2u32 };
+    fields[36u64] = |reflection|::NamedFieldSlot { field_name: span_readers, value_node: 3u32 };
+    fields[37u64] = |reflection|::NamedFieldSlot { field_name: span_reader_count, value_node: 2u32 };
+    fields[38u64] = |reflection|::NamedFieldSlot { field_name: span_writers, value_node: 3u32 };
+    fields[39u64] = |reflection|::NamedFieldSlot { field_name: span_writer_count, value_node: 2u32 };
+    fields[40u64] = |reflection|::NamedFieldSlot { field_name: span_consumers, value_node: 3u32 };
+    fields[41u64] = |reflection|::NamedFieldSlot { field_name: span_consumer_count, value_node: 2u32 };
+    fields[42u64] = |reflection|::NamedFieldSlot { field_name: span_cleanup, value_node: 17u32 };
+    fields[43u64] = |reflection|::NamedFieldSlot { field_name: span_reach, value_node: 4u32 };
     nodes[16u64] = |reflection|::ValueNode {
         kind: |reflection|::VALUE_KIND_STRUCT,
         tag: span_access_plan,
-        payload_start: 26u64,
-        payload_length: 9u64,
+        payload_start: 32u64,
+        payload_length: 12u64,
         int_value: 0u64,
         int_overflow: false,
         bool_value: false
@@ -1393,8 +1421,8 @@ public machine test_evaluate_domain_selected_family_and_negative_twins()
         expected_selection_identity: span_sel_ok,
         schema_node_index: 1u32,
         revision_span: span_rev1,
-        next_node_count: 17u64,
-        next_field_count: 35u64
+        next_node_count: 18u64,
+        next_field_count: 44u64
     };
 
     mutable targets_buf: [|reflection|::SymbolKey; 4];
@@ -1404,6 +1432,7 @@ public machine test_evaluate_domain_selected_family_and_negative_twins()
     mutable caller_pool: [|reflection|::CallableDescription; 16];
     mutable readers: [|returned_plan|::CallerRuleRow; 8];
     mutable writers: [|returned_plan|::CallerRuleRow; 8];
+    mutable consumers: [|returned_plan|::CallerRuleRow; 8];
     mutable observations: [|returned_plan|::ObservationRow; 8];
     mutable reach_services: [u64; 8];
     mutable scratch_regions: [u32; 8];
@@ -1470,6 +1499,7 @@ public machine test_evaluate_domain_selected_family_and_negative_twins()
         @mutable caller_pool[..],
         @mutable readers[..],
         @mutable writers[..],
+        @mutable consumers[..],
         @mutable observations[..],
         @mutable reach_services[..],
         @mutable scratch_regions[..],
@@ -1540,6 +1570,7 @@ public machine test_evaluate_domain_selected_family_and_negative_twins()
         @mutable caller_pool[..],
         @mutable readers[..],
         @mutable writers[..],
+        @mutable consumers[..],
         @mutable observations[..],
         @mutable reach_services[..],
         @mutable scratch_regions[..],
@@ -1614,6 +1645,7 @@ public machine test_evaluate_domain_selected_family_and_negative_twins()
         @mutable caller_pool[..],
         @mutable readers[..],
         @mutable writers[..],
+        @mutable consumers[..],
         @mutable observations[..],
         @mutable reach_services[..],
         @mutable scratch_regions[..],
@@ -1656,6 +1688,7 @@ public machine test_evaluate_domain_selected_family_and_negative_twins()
         @mutable caller_pool[..],
         @mutable readers[..],
         @mutable writers[..],
+        @mutable consumers[..],
         @mutable observations[..],
         @mutable reach_services[..],
         @mutable scratch_regions[..],
@@ -1722,6 +1755,7 @@ public machine test_evaluate_domain_selected_family_and_negative_twins()
         @mutable caller_pool[..],
         @mutable readers[..],
         @mutable writers[..],
+        @mutable consumers[..],
         @mutable observations[..],
         @mutable reach_services[..],
         @mutable scratch_regions[..],
@@ -1782,6 +1816,7 @@ public machine test_evaluate_domain_selected_family_and_negative_twins()
         @mutable caller_pool[..],
         @mutable readers[..],
         @mutable writers[..],
+        @mutable consumers[..],
         @mutable observations[..],
         @mutable reach_services[..],
         @mutable scratch_regions[..],

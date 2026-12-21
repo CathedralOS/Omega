@@ -6,7 +6,7 @@ use {omega}/language/core/types/drop.omg;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg;
 public data ByteUnit {}
-public data Buffer [linear] dropped by drop_buffer {
+public data Buffer [linear] access |layout|::DroppedBy<|reflect|::callable(drop_buffer)> {
     value: u64;
 }
 
@@ -88,7 +88,7 @@ public boundary trait Reader {
         reaches none
         crashes? Trap;
 }
-data Envelope [linear] dropped by drop_envelope {
+data Envelope [linear] access |layout|::DroppedBy<|reflect|::callable(drop_envelope)> {
     prefix: u64;
     payload: Buffer in Buffer::Owned;
 }

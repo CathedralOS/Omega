@@ -500,7 +500,8 @@ fn initialize_record_rejects_erased_lifetimes_cleanup_quotient_and_duplicate_fie
     nominal_cleanup.types.structural_types[0].nominal_cleanup =
         Some(terminal_psi::NominalCleanupSelection {
             declaration: terminal_psi::NominalDeclarationIdentity::new(TerminalIdentityIndex(1)),
-            cleanup_machine: semantic_vocabulary::MachineId::new(1).unwrap(),
+            cleanup_machine: Some(semantic_vocabulary::MachineId::new(1).unwrap()),
+            authorized_consumers: vec![semantic_vocabulary::MachineId::new(1).unwrap()],
         });
     assert_eq!(
         initialize_record(

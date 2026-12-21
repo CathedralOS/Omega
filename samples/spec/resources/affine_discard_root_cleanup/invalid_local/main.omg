@@ -1,11 +1,13 @@
 // Fact: an unconsumed nominal resource whose drop contract requires valid == 1u64 executes deterministic affine scope-exit cleanup while preserving result <= 50u64 so 50u64 - result succeeds.
 // Expected exit: 0
 
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 data Counter {
     value: u64;
 }
 
-data Resource < 'view > dropped by drop_resource {
+data Resource < 'view > access |layout|::DroppedBy<|reflect|::callable(drop_resource)> {
     dropped: @'view mutable Counter;
     valid: u64;
     value: u64;

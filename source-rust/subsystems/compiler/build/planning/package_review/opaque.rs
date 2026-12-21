@@ -139,7 +139,7 @@ pub(super) fn candidate(
         };
         if !data.is_public
             || data.supply_mode != expected
-            || data.cleanup_selection.is_some()
+            || data.access_policy.is_some()
             || !arity_matches
             || !data.lifetime_parameters.is_empty()
         {

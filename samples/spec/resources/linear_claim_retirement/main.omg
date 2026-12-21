@@ -2,7 +2,9 @@
 // Expected exit: 0
 
 use {omega}/language/core/types/drop.omg;
-data Token [linear] dropped by drop_token {
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+data Token [linear] access |layout|::DroppedBy<|reflect|::callable(drop_token)> {
     value: u64;
 }
 

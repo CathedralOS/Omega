@@ -1,10 +1,12 @@
 // Seed.code == 7 survives into the unconsumed element of a returned array owner; consuming element zero preserves the original residual claim.
 // Expected exit: 0
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 const SEED_CODE: u64 = 8;
 data Seed [copy] {
     code: u64;
 }
-data Receipt [linear] dropped by drop_receipt {
+data Receipt [linear] access |layout|::DroppedBy<|reflect|::callable(drop_receipt)> {
     code: u64;
 }
 

@@ -8,9 +8,15 @@ public data StructuralAffineDiscard [copy] {
     structural_type: u64;
 }
 
+public data OptionalMachineId [copy] {
+    case None;
+    case Some(machine_id: u64);
+}
+
 public data NominalCleanupSelection [copy] {
     declaration_identity: u32;
-    cleanup_machine: u64;
+    cleanup_machine: OptionalMachineId;
+    authorized_consumers: |borrows|::Span;
 }
 
 public data StructuralArgumentRef [copy] {
@@ -40,11 +46,6 @@ public data TerminalAffineCleanupAction [copy] {
     case DiscardResidual(discard: StructuralAffineDiscard);
     case InvokeOwned(cleanup: OwnedCleanupInvocation);
     case RetireHome(place: u64);
-}
-
-public data OptionalMachineId [copy] {
-    case None;
-    case Some(machine_id: u64);
 }
 
 public machine owned_cleanup_module_invocation(

@@ -1,5 +1,16 @@
 // Expected exit: 0
-data Lease dropped by finish { mark: u8; }
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+data Lease access LeaseAccess { mark: u8; }
+LeaseAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_consumers(@mutable plan, [|reflect|::callable(finish), |reflect|::callable(release)]);
+        |access|::auto_cleanup(@mutable plan, |reflect|::callable(finish));
+        plan
+    }
+}
 machine finish(x: Lease) { let { mark as _ } = move x; }
 machine release(y: Lease) -> u8 { let { mark } = move y; mark }
 machine main() crashes? Trap {

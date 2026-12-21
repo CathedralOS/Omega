@@ -592,6 +592,7 @@ pub(crate) fn declare<'a, 'b>(
                         identities.intern(&cleanup.declaration_identity),
                     ),
                     cleanup_machine: cleanup.machine,
+                    authorized_consumers: cleanup.authorized_consumers.clone(),
                 });
         let nominal_decl = record.declaration_identity.declaration();
         structural_types.push(StructuralTypeDeclaration {

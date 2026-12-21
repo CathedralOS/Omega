@@ -67,8 +67,10 @@ machine main() crashes? Trap {
 #[test]
 fn measuring_a_field_finishes_its_temporary_owner() {
     program::assert_silent_return(
-        r#"data Counter { value: u64; }
-data Envelope<'view> dropped by finish { counter: @'view mutable Counter; rows: [u8; 2]; }
+        r#"use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+data Counter { value: u64; }
+data Envelope<'view> access |layout|::DroppedBy<|reflect|::callable(finish)> { counter: @'view mutable Counter; rows: [u8; 2]; }
 machine finish(envelope: Envelope) {
     let { counter, rows as _ } = move envelope;
     counter.value = 19u64;

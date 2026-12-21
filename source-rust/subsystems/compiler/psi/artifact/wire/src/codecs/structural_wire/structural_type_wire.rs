@@ -58,13 +58,15 @@ struct NominalCleanup;
 impl Field<NominalCleanupSelection> for NominalCleanup {
     fn write(writer: &mut Writer, value: &NominalCleanupSelection) -> Result<(), CodecError> {
         writer.u32(value.declaration.identity().0);
-        writer.id(value.cleanup_machine);
+        Optional::<Id>::write(writer, &value.cleanup_machine)?;
+        List::<Id>::write(writer, &value.authorized_consumers)?;
         Ok(())
     }
     fn read(reader: &mut Reader<'_>) -> Result<NominalCleanupSelection, CodecError> {
         Ok(NominalCleanupSelection {
             declaration: NominalDeclarationIdentity::new(TerminalIdentityIndex(reader.u32()?)),
-            cleanup_machine: reader.id("MachineId")?,
+            cleanup_machine: Optional::<Id>::read(reader)?,
+            authorized_consumers: List::<Id>::read(reader)?,
         })
     }
 }
@@ -549,17 +551,26 @@ mod tests {
     #[test]
     fn selected_cleanup_retains_exact_declaration_and_application() {
         let mut encodings = Vec::new();
-        for selected in [None, Some((2, 3)), Some((4, 3)), Some((2, 5))] {
+        for selected in [
+            None,
+            Some((2, Some(3), vec![3])),
+            Some((4, Some(3), vec![3, 7])),
+            Some((2, None, vec![5])),
+        ] {
             let mut declaration = invariant_record(StructuralRecordStorage::Packed);
-            declaration.nominal_cleanup =
-                selected.map(
-                    |(identity, machine)| terminal_psi::NominalCleanupSelection {
-                        declaration: terminal_psi::NominalDeclarationIdentity::new(
-                            TerminalIdentityIndex(identity),
-                        ),
-                        cleanup_machine: semantic_vocabulary::MachineId::new(machine).unwrap(),
-                    },
-                );
+            declaration.nominal_cleanup = selected.map(|(identity, machine, consumers)| {
+                terminal_psi::NominalCleanupSelection {
+                    declaration: terminal_psi::NominalDeclarationIdentity::new(
+                        TerminalIdentityIndex(identity),
+                    ),
+                    cleanup_machine: machine
+                        .map(|id| semantic_vocabulary::MachineId::new(id).unwrap()),
+                    authorized_consumers: consumers
+                        .into_iter()
+                        .map(|id| semantic_vocabulary::MachineId::new(id).unwrap())
+                        .collect(),
+                }
+            });
             let mut writer = Writer::default();
             encode_structural_type(&mut writer, &declaration).unwrap();
             let bytes = writer.finish();

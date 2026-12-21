@@ -661,19 +661,17 @@ machine cleanup(
     stack: @mutable |refs|::Stack
 ) -> Result
     crashes? Trap {
-    transition parse_cleanup_selection(source, stream, cursor, generation, tables, stack) {
-        Selection::Incomplete -> Result::Incomplete,
-        Selection::Refused { error } -> Result::Refused { error: error },
-        Selection::Parsed { handle, rest } -> {
-            mutable owner: |decl|::DomainDefinition = declaration;
-            owner.cleanup_selection = handle;
-            transition owner.requires_facts.count > 0u32 && |input|::cursor_code(stream, rest) == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL {
-                true -> Result::Refused {
-                        error: |expected|::domain_error(stream, rest, |expected|::DomainError::RefinementAlias)
-                    },
-                false -> predicate(source, stream, rest, generation, owner, clauses, tables, stack)
-            }
-        }
+    let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
+    transition {
+        |keywords|::lexeme_equals(word, "dropped") ->
+            Result::Refused {
+                error: |expected|::domain_error(stream, cursor, |expected|::DomainError::RetiredDroppedBy)
+            },
+        declaration.requires_facts.count > 0u32 && |input|::cursor_code(stream, cursor) == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL ->
+            Result::Refused {
+                error: |expected|::domain_error(stream, cursor, |expected|::DomainError::RefinementAlias)
+            },
+        _ -> predicate(source, stream, cursor, generation, declaration, clauses, tables, stack)
     }
 }
 
@@ -683,9 +681,10 @@ public data Selection [copy] {
     case Incomplete;
 }
 
-// Data and domain declarations both select a cleanup machine after
-// their header. An absent clause consumes no tokens or syntax rows.
-public machine parse_cleanup_selection(
+// Data declarations may select an access policy before `=` / `requires` / `{`
+// or after `requires` (and on `boundary data` before `;`). An absent clause
+// consumes no tokens or syntax rows; retired `dropped by` is refused.
+public machine parse_data_access_policy(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
     cursor: |input|::ParserCursor,
@@ -694,16 +693,26 @@ public machine parse_cleanup_selection(
     stack: @mutable |refs|::Stack
 ) -> Selection {
     let word: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, cursor.pos));
-    transition |keywords|::lexeme_equals(word, "dropped") {
-        false -> Selection::Parsed { handle: |spans|::PageHandle { .. }, rest: cursor },
-        true -> {
-            let by_word: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
-            transition |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, by_word.pos)), "by") {
-                false -> Selection::Refused {
-                        error: |expected|::domain_error(stream, by_word, |expected|::DomainError::ExpectedBy)
-                    },
-                true ->
-                    selection(source, stream, |input|::cursor_advance(stream, by_word), generation, tables, stack, |expected|::DomainError::CleanupApplication)
+    transition {
+        |keywords|::lexeme_equals(word, "dropped") ->
+            Selection::Refused {
+                error: |expected|::domain_error(stream, cursor, |expected|::DomainError::RetiredDroppedBy)
+            },
+        !|keywords|::lexeme_equals(word, "access") -> Selection::Parsed { handle: |spans|::PageHandle { .. }, rest: cursor },
+        _ -> {
+            let after: |input|::ParserCursor = |input|::cursor_advance(stream, cursor);
+            transition selection(source, stream, after, generation, tables, stack, |expected|::DomainError::PolicyApplication) {
+                Selection::Incomplete -> Selection::Incomplete,
+                Selection::Refused { error } -> Selection::Refused { error: error },
+                Selection::Parsed { handle, rest } -> {
+                    let trailing: @[u8] = |text|::spelling(source, |tokens|::stream_span(stream, rest.pos));
+                    transition |keywords|::lexeme_equals(trailing, "dropped") {
+                        true -> Selection::Refused {
+                                error: |expected|::domain_error(stream, rest, |expected|::DomainError::RetiredDroppedBy)
+                            },
+                        false -> Selection::Parsed { handle: handle, rest: rest }
+                    }
+                }
             }
         }
     }
@@ -755,6 +764,10 @@ machine access_policy(
                 |keywords|::lexeme_equals(word, "established") ->
                     Result::Refused {
                         error: |expected|::domain_error(stream, rest, |expected|::DomainError::RetiredEstablished)
+                    },
+                |keywords|::lexeme_equals(word, "dropped") ->
+                    Result::Refused {
+                        error: |expected|::domain_error(stream, rest, |expected|::DomainError::RetiredDroppedBy)
                     },
                 _ -> Result::Refused {
                         error: |expected|::token(stream, rest, |input|::PUNCT_SEMICOLON)
@@ -824,8 +837,9 @@ machine finish(
                 error: |expected|::domain_error(stream, cursor, |expected|::DomainError::RetiredEstablished)
             },
         |keywords|::lexeme_equals(word, "access") -> access_policy(source, stream, after, generation, declaration, tables, stack),
-        |keywords|::lexeme_equals(word, "dropped") -> Result::Refused {
-                error: |expected|::domain_error(stream, cursor, |expected|::DomainError::ExpectedEnd)
+        |keywords|::lexeme_equals(word, "dropped") ->
+            Result::Refused {
+                error: |expected|::domain_error(stream, cursor, |expected|::DomainError::RetiredDroppedBy)
             },
         // Never drop a body or late requires clause.
         code == |tokens|::PUNCT_BASE + |punct|::PUNCT_EQUAL -> parse_alias_targets(source, stream, after, generation, declaration, tables, stack, 64),

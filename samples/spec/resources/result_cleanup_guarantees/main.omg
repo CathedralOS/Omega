@@ -1,7 +1,9 @@
 // A completed result's readiness guarantee satisfies its normal cleanup prerequisite.
 // Expected exit: 0
 use {omega}/language/core/numeric/numeric_policy.omg;
-data Token dropped by drop_token {
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+data Token access |layout|::DroppedBy<|reflect|::callable(drop_token)> {
     ready: bool8;
     value: u64;
 }

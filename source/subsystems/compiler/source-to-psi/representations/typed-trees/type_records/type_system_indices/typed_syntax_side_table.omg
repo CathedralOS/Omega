@@ -224,7 +224,7 @@ public data DomainPredicate [copy] {
 
 // Indexed by data or domain symbol. The static argument and its resolved
 // binding live on the owner's page. A zero handle means no selection.
-public data CleanupSelection [copy] {
+public data AccessPolicySelection [copy] {
     application: |rel|::PageHandle;
     subject: u32;
 }
@@ -524,7 +524,7 @@ public data TypedSyntaxSideTable {
     variant_arity: [u32; MAX_TYPED_SYMBOLS];
     // Retain page coordinates so lowering can replay the checked facts without copying syntax.
     domain_predicates: [DomainPredicate; MAX_TYPED_SYMBOLS];
-    cleanup_selections: [CleanupSelection; MAX_TYPED_SYMBOLS];
+    access_policies: [AccessPolicySelection; MAX_TYPED_SYMBOLS];
     ranking_expression_custody: [RankingExpressionCustody; MAX_TYPED_SYMBOLS];
     domain_indices: [DomainIndex; |types|::TYPE_NODE_CAPACITY];
     fact_indices: [|rel|::PageHandleSpan; |machines|::CONTRACT_ROW_CAPACITY];
@@ -2600,7 +2600,7 @@ public machine init_typed_side_table(
             typed.variant_owner = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
             typed.variant_arity = zero_value::<[u32; MAX_TYPED_SYMBOLS]>();
             typed.domain_predicates = zero_value::<[DomainPredicate; MAX_TYPED_SYMBOLS]>();
-            typed.cleanup_selections = zero_value::<[CleanupSelection; MAX_TYPED_SYMBOLS]>();
+            typed.access_policies = zero_value::<[AccessPolicySelection; MAX_TYPED_SYMBOLS]>();
             typed.ranking_expression_custody = zero_value::<[RankingExpressionCustody; MAX_TYPED_SYMBOLS]>();
             typed.membership_domains = zero_value::<[u32; MAX_EXPR_TYPES]>();
             typed.fact_targets = zero_value::<[u32; |machines|::CONTRACT_ROW_CAPACITY]>();

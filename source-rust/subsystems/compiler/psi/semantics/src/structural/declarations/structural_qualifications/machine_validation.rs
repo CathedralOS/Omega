@@ -86,16 +86,33 @@ pub(super) fn validate_change(
         );
     }
     if removed {
-        if held.iter().any(|id| {
-            !shown.contains(id)
-                && domain(module, id.0)
-                    .and_then(|row| row.access_policy.as_ref())
-                    .is_some_and(|plan| plan.has_operation_rules())
-        }) {
-            return malformed(
-                machine,
-                "removing this domain would lose its memory access rules",
-            );
+        for id in held.iter().filter(|id| !shown.contains(id)) {
+            if let Some(plan) = domain(module, id.0).and_then(|row| row.access_policy.as_ref()) {
+                if plan.has_operation_rules() {
+                    return malformed(
+                        machine,
+                        "removing this domain would lose its memory access rules",
+                    );
+                }
+                if !plan.consumers.is_empty() {
+                    let authorized = plan.consumers.iter().all(|row| {
+                        row.iter().any(|caller| {
+                            caller_matching::caller_matches_machine(
+                                module,
+                                places.machine.id,
+                                caller,
+                            )
+                            .unwrap_or(false)
+                        })
+                    });
+                    if !authorized {
+                        return malformed(
+                            machine,
+                            "removing this domain requires an authorized consumer",
+                        );
+                    }
+                }
+            }
         }
         if !change.establishments.is_empty() {
             return malformed(machine, "a structural erasure cannot establish a domain");

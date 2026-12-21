@@ -447,7 +447,7 @@ pub(in crate::side_table_lowering) fn qualify_cleanup_owners(
         );
         let identity = match nominal {
             Ok(nominal) => nominal.identity(None),
-            Err(error) if definition.cleanup_selection.is_some() => return Err(error),
+            Err(error) if definition.access_policy.is_some() => return Err(error),
             Err(_) => continue,
         };
         if let Some(cleanup) = &mut record.cleanup {

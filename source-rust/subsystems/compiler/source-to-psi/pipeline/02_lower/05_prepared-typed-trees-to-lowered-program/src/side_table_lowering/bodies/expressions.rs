@@ -1917,6 +1917,12 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         )
                     })?
                     .clone();
+                super::super::access::authorize_data_construction(
+                    self.context,
+                    self.machine_id,
+                    metadata.owner,
+                    source,
+                )?;
                 let literal_fields = self
                     .context
                     .syntax

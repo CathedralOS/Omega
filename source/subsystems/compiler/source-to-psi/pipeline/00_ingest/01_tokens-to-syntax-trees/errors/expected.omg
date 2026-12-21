@@ -43,8 +43,7 @@ public data DomainError [copy] {
     case UnknownClassification(name: |spans|::SyntaxSpan);
     case DuplicateClassification;
     case LateClassification;
-    case ExpectedBy;
-    case CleanupApplication;
+    case RetiredDroppedBy;
     case PolicyApplication;
     case ExpectedEnd;
 }
@@ -52,7 +51,8 @@ public data DomainError [copy] {
 public data DataError [copy] {
     case ReservedSlice;
     case AliasSome;
-    case AliasCleanup;
+    case AliasAccessPolicy;
+    case DuplicateAccess;
     case CallableParameters;
     case CallableTerminator;
     case CallableBound;
@@ -624,11 +624,7 @@ machine expected_name(
         Reason::Identifier -> "identifier",
         Reason::ExpectedCallback -> "`callback`",
         Reason::ExpectedFrom -> "`from`",
-        Reason::Domain { issue } ->
-            match issue {
-                DomainError::ExpectedBy -> "`by`",
-                _ -> "token"
-            },
+        Reason::Domain { .. } -> "token",
         Reason::Conformance { .. } -> "`satisfies`",
         Reason::Member { issue } ->
             match issue {
@@ -907,8 +903,9 @@ machine data_message(
         DataError::CallableTerminator -> |src|::append_bytes(out, 0, "expected `;` after the callable alias signature"),
         DataError::CallableBound ->
             |src|::append_bytes(out, 0, "`reaches <= Bound` is installation-selected and cannot appear on a structural machine parameter"),
-        DataError::AliasCleanup ->
-            |src|::append_bytes(out, 0, "a transparent type alias inherits its expansion's cleanup; it may assert only `copy` or `linear`"),
+        DataError::AliasAccessPolicy ->
+            |src|::append_bytes(out, 0, "a transparent type alias inherits its expansion's access policy; it may assert only `copy` or `linear`"),
+        DataError::DuplicateAccess -> |src|::append_bytes(out, 0, "duplicate `access` clause on data declaration"),
         DataError::AliasSome -> |src|::append_bytes(out, 0, "a transparent type alias cannot introduce a `some` binder"),
         DataError::ReservedSlice -> |src|::append_bytes(out, 0, "data name `Slice` is reserved: `Slice<T>` is the slice type (alias of `[T]`)"),
         DataError::IdentityOverflow -> |src|::append_bytes(out, 0, "stable identity must be a nonnegative u64 value"),
@@ -1064,8 +1061,12 @@ public machine error_message(
                 DomainError::DuplicateClassification -> |src|::append_bytes(out, 0, "a domain may select at most one compiler-owned classification"),
                 DomainError::LateClassification ->
                     |src|::append_bytes(out, 0, "a domain classification must appear immediately after the domain head, before `requires`"),
-                DomainError::ExpectedBy -> expected_token(source, error, out),
-                DomainError::CleanupApplication -> |src|::append_bytes(out, 0, "dropped by requires a complete static machine application"),
+                DomainError::RetiredDroppedBy ->
+                    |src|::append_bytes(
+                        out,
+                        0,
+                        "`dropped by` is retired; use `access |layout|::DroppedBy<|reflect|::callable(...)>` or an `AccessPolicy` with `allow_consumers` and `auto_cleanup`"
+                    ),
                 DomainError::PolicyApplication -> |src|::append_bytes(out, 0, "access requires a complete policy application"),
                 DomainError::ExpectedEnd -> |src|::append_bytes(out, 0, "expected `;` to end the domain declaration or an `access` clause")
             },

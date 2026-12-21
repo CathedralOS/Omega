@@ -1014,7 +1014,7 @@ pub(crate) fn lower_cleanup_calls(
                 .nominal_cleanup
                 .as_ref()
                 .is_none_or(|selection| {
-                    selection.cleanup_machine != cleanup.cleanup_machine
+                    selection.cleanup_machine != Some(cleanup.cleanup_machine)
                         || selection.declaration.identity() != declaration.identity
                 })
                 || cleanup.subject.access != StructuralAccess::Owned

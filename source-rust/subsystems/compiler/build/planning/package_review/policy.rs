@@ -655,16 +655,10 @@ pub(super) fn project(
                 if data.supply_mode == language_core::DataSupplyMode::BoundaryOpaque {
                     opaque.push(identity.clone());
                 }
-                if let Some(selection) = &data.cleanup_selection {
-                    let symbol = selection
-                        .path
-                        .last()
-                        .and_then(|member| {
-                            syntax
-                                .resolved
-                                .static_machine_argument(member.source_span())
-                        })
-                        .ok_or_else(|| unavailable("the resolved cleanup machine"))?;
+                if let Some(policy) = data.access_policy.as_deref()
+                    && let Some(symbol) =
+                        super::domains::data_auto_cleanup_symbol(declarations, files, policy)?
+                {
                     let owner = syntax
                         .resolved
                         .item_symbol(&syntax.dense_index, handle)
@@ -705,7 +699,7 @@ pub(super) fn project(
         let mut bodies = declarations
             .bodies
             .iter()
-            .filter(|(candidate, _)| *candidate == symbol.raw());
+            .filter(|(candidate, _)| *candidate == symbol);
         let (Some((_, body)), None) = (bodies.next(), bodies.next()) else {
             return Err(incomplete());
         };
@@ -727,7 +721,7 @@ pub(super) fn project(
         let reference = ast.items.state_parameter(*parameter).type_reference;
         let mut selections = module.types.structural_types.iter().filter_map(|record| {
             record.nominal_cleanup.as_ref().filter(|cleanup| {
-                cleanup.cleanup_machine == *body
+                cleanup.cleanup_machine == Some(*body)
                     && cleanup.declaration.identity() == record.identity
             })
         });
@@ -2250,7 +2244,6 @@ fn domain_shape(
     if !definition.is_public
         || !definition.type_parameters.is_empty()
         || !definition.index_arguments.is_empty()
-        || definition.cleanup_selection.is_some()
         || (definition.alias.is_none() && !definition.target_type.is_valid())
     {
         return Err(domain_err());

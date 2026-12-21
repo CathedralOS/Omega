@@ -1717,8 +1717,7 @@ machine supported_domain(
     let fact: u64 = declaration.requires_facts.start.arena_index as u64;
     transition {
         !direct || declaration.generics.lifetime_parameters.count != 0 -> false,
-        !(declaration.classification in |syntax_decl|::DomainClassification::Absent) || declaration.cleanup_selection.arena_index != 0 || declaration.access_policy.arena_index != 0 ->
-            false,
+        !(declaration.classification in |syntax_decl|::DomainClassification::Absent) || declaration.access_policy.arena_index != 0 -> false,
         // Typing has already identified the sealed whole-subject predicate.
         // Membership still needs the matching checked cast at publication.
         (|tside|::type_kind(@workspace.typed.pool, carrier) == |tside|::TY_KIND_ARRAY || |tside|::type_kind(@workspace.typed.pool, carrier) == |tside|::TY_KIND_SLICE) && |tside|::type_data_a(@workspace.typed.pool, carrier) == |tside|::TYPE_U8 ->

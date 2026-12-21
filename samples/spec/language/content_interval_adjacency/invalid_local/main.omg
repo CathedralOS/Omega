@@ -7,7 +7,7 @@ use {omega}/language/core/math/nat.omg;
 use {omega}/language/core/types/drop.omg;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg;
-data Region [linear] dropped by drop_region {
+data Region [linear] access |layout|::DroppedBy<|reflect|::callable(drop_region)> {
     base: u64;
     length: u64;
 }

@@ -119,15 +119,27 @@ fn assert_project_native_psi_parity(case_name: &str, files: &[(&str, &str)]) {
 #[test]
 fn affine_cleanup_runs_exactly_once_across_early_returns_and_nested_branches() {
     let source = r#"
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
+use {omega}/language/core/types/reflect.omg;
 
 data Counter {
     value: u64 in |numeric_policy|::Wrapping;
 }
 
-data Handle<'view> dropped by release_handle {
+data Handle<'view> access HandleAccess {
     counter: @'view mutable Counter;
     weight: u64;
+}
+
+HandleAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_consumers(@mutable plan, [|reflect|::callable(release_handle), |reflect|::callable(dismantle_handle)]);
+        |access|::auto_cleanup(@mutable plan, |reflect|::callable(release_handle));
+        plan
+    }
 }
 
 machine release_handle<'view>(handle: Handle<'view>) {
@@ -234,15 +246,27 @@ machine main() crashes? Trap {
 #[test]
 fn affine_cleanup_and_restoration_windows_across_loop_iterations() {
     let source = r#"
+use {omega}/language/core/memory/access.omg;
+use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
+use {omega}/language/core/types/reflect.omg;
 
 data Counter {
     value: u64 in |numeric_policy|::Wrapping;
 }
 
-data Handle<'view> dropped by release_handle {
+data Handle<'view> access HandleAccess {
     counter: @'view mutable Counter;
     weight: u64;
+}
+
+HandleAccess satisfies |layout|::AccessPolicy {
+    machine plan(schema: |reflect|::TypeSchema) -> |layout|::AccessPlan reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_consumers(@mutable plan, [|reflect|::callable(release_handle), |reflect|::callable(dismantle_handle)]);
+        |access|::auto_cleanup(@mutable plan, |reflect|::callable(release_handle));
+        plan
+    }
 }
 
 data PairHolder<'a, 'b> {
@@ -384,13 +408,15 @@ machine main() crashes? Trap {
 #[test]
 fn restoration_windows_with_linear_handles_and_unmatched_sum_transitions() {
     let source = r#"
+use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/numeric/numeric_policy.omg;
+use {omega}/language/core/types/reflect.omg;
 
 data Counter {
     value: u64 in |numeric_policy|::Wrapping;
 }
 
-data Handle<'view> dropped by release_handle {
+data Handle<'view> access |layout|::DroppedBy<|reflect|::callable(release_handle)> {
     counter: @'view mutable Counter;
     weight: u64;
 }
@@ -1156,7 +1182,9 @@ machine main() { step(2u64, Token { id: 7u64 }); }
         &[(
             "main.omg",
             r#"
-data Handle dropped by drop_handle { id: u64; }
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+data Handle access |layout|::DroppedBy<|reflect|::callable(drop_handle)> { id: u64; }
 machine drop_handle(handle: Handle) { let Handle { id as _ } = move handle; }
 machine take_handle(handle: Handle) { let _h: Handle = move handle; }
 machine main() {
@@ -1193,7 +1221,9 @@ machine main() {
         &[(
             "main.omg",
             r#"
-data Handle dropped by drop_handle { id: u64; }
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+data Handle access |layout|::DroppedBy<|reflect|::callable(drop_handle)> { id: u64; }
 machine drop_handle(handle: Handle) { let Handle { id as _ } = move handle; }
 machine take_handle(handle: Handle) { let _h: Handle = move handle; }
 machine main() -> u64 {
@@ -1322,8 +1352,10 @@ machine main() {}
         &[(
             "main.omg",
             r#"
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
 data Payload { code: u64; }
-data Guard dropped by drop_guard { payload: Payload; tag: u64; }
+data Guard access |layout|::DroppedBy<|reflect|::callable(drop_guard)> { payload: Payload; tag: u64; }
 machine drop_guard(guard: Guard) { let Guard { payload as _, tag as _ } = move guard; }
 machine broken(guard: Guard) -> Payload {
     move guard.payload
@@ -1420,7 +1452,9 @@ machine main()
         &[(
             "main.omg",
             r#"
-data LoopGuard dropped by drop_loop { id: u64; }
+use {omega}/language/core/memory/layout.omg;
+use {omega}/language/core/types/reflect.omg;
+data LoopGuard access |layout|::DroppedBy<|reflect|::callable(drop_loop)> { id: u64; }
 machine drop_loop(guard: LoopGuard) {
     let _unused: LoopGuard = move guard;
 }

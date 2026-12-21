@@ -218,9 +218,9 @@ pub(super) fn collect_reachable_machine_sources(
             }
         }
     }
-    // Seed monomorphic operator machines (`machine == ...`) and data cleanup machines
-    // (`data T dropped by drop_t`) so they are not pruned as unreachable when lowering
-    // from an explicit entry specialization.
+    // Seed monomorphic operator machines (`machine == ...`) and data automatic
+    // cleanup machines (`data T access DroppedBy<drop_t>`) so they are not
+    // pruned as unreachable when lowering from an explicit entry specialization.
     let mut cleanup_symbols: Vec<_> = context
         .syntax
         .root_items()
@@ -228,10 +228,10 @@ pub(super) fn collect_reachable_machine_sources(
             let Item::Data(definition) = item else {
                 return None;
             };
-            let member = definition.cleanup_selection.as_ref()?.path.last()?;
-            context
-                .resolved
-                .static_machine_argument(member.source_span())
+            let policy = definition.access_policy.as_deref()?;
+            let plan = super::super::access::policy_plan(context, policy)?;
+            let cleanup = plan.auto_cleanup?;
+            super::super::access::callable_symbol(context, cleanup).map(|(sym, _)| sym)
         })
         .collect();
     // Also seed zero-argument machines referenced in fixed-array length expressions

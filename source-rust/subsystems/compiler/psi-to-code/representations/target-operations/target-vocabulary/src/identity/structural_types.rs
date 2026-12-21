@@ -300,7 +300,14 @@ pub fn encode_structural_type(bytes: &mut Vec<u8>, declaration: &StructuralTypeD
     bytes.push(u8::from(declaration.nominal_cleanup.is_some()));
     if let Some(selection) = &declaration.nominal_cleanup {
         bytes.extend_from_slice(&selection.declaration.identity().0.to_le_bytes());
-        bytes.extend_from_slice(&selection.cleanup_machine.get().to_le_bytes());
+        bytes.push(u8::from(selection.cleanup_machine.is_some()));
+        if let Some(machine) = selection.cleanup_machine {
+            bytes.extend_from_slice(&machine.get().to_le_bytes());
+        }
+        bytes.extend_from_slice(&(selection.authorized_consumers.len() as u32).to_le_bytes());
+        for &consumer in &selection.authorized_consumers {
+            bytes.extend_from_slice(&consumer.get().to_le_bytes());
+        }
     }
     match &declaration.shape {
         // This tag distinguishes hash inputs; executable codecs reject open storage.
@@ -630,11 +637,13 @@ fn nominal_cleanup_selection_changes_structural_type_identity() {
             descriptor_cleanup: false,
             has_erased_lifetimes: false,
             nominal_cleanup: selection.map(|(identity, machine)| {
+                let machine_id = semantic_vocabulary::MachineId::new(machine).unwrap();
                 terminal_psi::NominalCleanupSelection {
                     declaration: terminal_psi::NominalDeclarationIdentity::new(
                         terminal_psi::TerminalIdentityIndex(identity),
                     ),
-                    cleanup_machine: semantic_vocabulary::MachineId::new(machine).unwrap(),
+                    cleanup_machine: Some(machine_id),
+                    authorized_consumers: vec![machine_id],
                 }
             }),
             multiplicity: terminal_psi::StructuralMultiplicity::Affine,

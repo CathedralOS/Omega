@@ -37,7 +37,7 @@ ordinary named implementation with a real inline body and explicit member calls.
 `Transfer` is an ordinary checked trait, so Build provider selection cannot choose
 its evidence. The `target_body` path remains the migration witness; this shared
 computation needs no invented boundary facade or OS split. The independent
-`cleanup_region` operation is selected by the data default's `dropped by` clause.
+`cleanup_region` operation is selected by the data declaration's `access |layout|::DroppedBy<|reflect|::callable(cleanup_region)>` policy.
 Its behavior remains a no-op, so this row claims no observable cleanup side effect.
 
 ## Requirements exercised

@@ -2,7 +2,7 @@ use {omega}/language/core/types/drop.omg;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg;
 
-data Claim [linear] dropped by drop_claim {
+data Claim [linear] access |layout|::DroppedBy<|reflect|::callable(drop_claim)> {
     value: u64;
 }
 domain Claim::Issued access |layout|::IssuedBy<|reflect|::callable(issue)>;

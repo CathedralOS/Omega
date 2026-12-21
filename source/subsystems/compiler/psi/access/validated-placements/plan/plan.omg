@@ -40,6 +40,8 @@ public data AccessPlanSummary [copy] {
     issuance_len: u64;
     readers_len: u64;
     writers_len: u64;
+    consumers_len: u64;
+    has_auto_cleanup: bool8;
     observations_len: u64;
     reach_services_len: u64;
 }
@@ -69,6 +71,13 @@ public machine access_plan_has_operation_rules(
     plan: AccessPlanSummary
 ) -> bool8 {
     plan.readers_len > 0u64 || plan.writers_len > 0u64 || plan.observations_len > 0u64 || plan.reach_services_len > 0u64
+}
+
+// Mirrors `AccessPlan::has_consumer_rules`.
+public machine access_plan_has_consumer_rules(
+    plan: AccessPlanSummary
+) -> bool8 {
+    plan.consumers_len > 0u64 || plan.has_auto_cleanup
 }
 
 // Mirrors `AccessPlan::requires_observation_backing`.

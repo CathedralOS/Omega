@@ -602,7 +602,7 @@ fn constant_argument_origin_survives_deep_copy_and_root_extension() {
     );
 
     source.push_root_item(Item::Data(DataDefinition {
-        cleanup_selection: None,
+        access_policy: None,
         name: Identifier::generated("Buffer<2>"),
         is_public: false,
         supply_mode: language_core::DataSupplyMode::CheckedShape,
@@ -781,7 +781,7 @@ fn syntax_copy_preserves_generic_instance_origin() {
         arguments,
     });
     source.push_root_item(Item::Data(DataDefinition {
-        cleanup_selection: None,
+        access_policy: None,
         name: Identifier::generated("irrelevant synthetic name"),
         is_public: false,
         supply_mode: language_core::DataSupplyMode::CheckedShape,
@@ -827,7 +827,7 @@ fn syntax_trees_extend_from_preserves_trait_and_data_visibility() {
         refinement_clauses: Vec::new(),
     }));
     file.push_root_item(Item::Data(DataDefinition {
-        cleanup_selection: None,
+        access_policy: None,
         name: Identifier::generated("PublicData"),
         is_public: true,
         members: HandleSpan::empty(),

@@ -25,7 +25,7 @@ source homes and their complements. They share this row's requirement and
 operation and each has its own duplicate-use twin and fixture pins.
 The [bypass composition](controls/bypass_with_sibling/main.omg) skips the entire
 selected production on a short-circuit path; a nonselected `Watch` parameter
-must still execute its canonical `dropped by` cleanup once per call. The
+must still execute its canonical `access |layout|::DroppedBy<...>` cleanup once per call. The
 [earlier partial move](controls/earlier_partial_with_sibling/main.omg) consumes a
 disjoint child before the selection and also retains that unrelated parameter's
 cleanup. Their twins reuse an already consumed source field. Counter totals 4

@@ -14,10 +14,10 @@ use memory/extent.omg;
 // whenever their alignment, backing, rights, lifetime, and reclamation match,
 // even if they came from separate calls.
 //
-// Automatic reclamation via `dropped by` must be infallible, non-blocking,
-// and terminating (`reaches none crashes none terminates`). Allocators whose
-// release can fail, block, suspend, or coordinate with other tasks use
-// explicit `deallocate` instead.
+// Automatic reclamation via an `AccessPlan`'s `auto_cleanup` (such as
+// `DroppedBy`) must be infallible, non-blocking, and terminating
+// (`reaches none`). Allocators whose release can fail, block, suspend, or
+// coordinate with other tasks use explicit `deallocate` instead.
 
 public data ReadOnly {}
 public data WriteOnly {}
@@ -89,8 +89,8 @@ public machine merge_allocations<'lifetime, Backing, Rights, Reclamation>(
     Allocation { extent: combined, align: left_align }
 }
 
-// Scope-exit reclamation trait for `dropped by`. Implementations must finish
-// without crashing, blocking, or suspending.
+// Scope-exit reclamation trait for `auto_cleanup` / `DroppedBy`.
+// Implementations must finish without crashing, blocking, or suspending.
 public trait ImplicitReclaimer<Backing, Rights> {
     machine reclaim<'lifetime>(
         allocation: Allocation<'lifetime, Backing, Rights, ImplicitReclaim>

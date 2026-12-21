@@ -833,6 +833,7 @@ public machine evaluate_domain(
     caller_pool: @mutable [|reflection|::CallableDescription],
     readers: @mutable [|returned_plan|::CallerRuleRow],
     writers: @mutable [|returned_plan|::CallerRuleRow],
+    consumers: @mutable [|returned_plan|::CallerRuleRow],
     observations: @mutable [|returned_plan|::ObservationRow],
     reach_services: @mutable [u64],
     scratch_regions: @mutable [u32],
@@ -893,6 +894,7 @@ public machine evaluate_domain(
                                                                                 caller_pool,
                                                                                 readers,
                                                                                 writers,
+                                                                                consumers,
                                                                                 observations,
                                                                                 reach_services,
                                                                                 scratch_regions

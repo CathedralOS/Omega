@@ -16,7 +16,7 @@ public const ERR_INVALID_TAG: u32 = 7u32;
 public const ERR_INVALID_BOOL: u32 = 8u32;
 public const ERR_COUNT_EXCEEDS_REMAINING: u32 = 9u32;
 
-public const FORMAT_MARKER: u16 = 327u16;
+public const FORMAT_MARKER: u16 = 328u16;
 public const VOCABULARY_MARKER_CURRENT: u16 = 143u16;
 
 // Multiplicity wire tags (matching psi_declaration_encoding::results::Multiplicity: 1..=3).

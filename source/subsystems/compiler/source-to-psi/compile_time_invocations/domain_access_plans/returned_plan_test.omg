@@ -109,6 +109,11 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
     let str_reader_count: [u8; 12] = "reader_count";
     let str_writers: [u8; 7] = "writers";
     let str_writer_count: [u8; 12] = "writer_count";
+    let str_consumers: [u8; 9] = "consumers";
+    let str_consumer_count: [u8; 14] = "consumer_count";
+    let str_cleanup: [u8; 7] = "cleanup";
+    let str_none: [u8; 4] = "None";
+    let str_bogus: [u8; 5] = "Bogus";
     let str_reach: [u8; 5] = "reach";
     let str_services: [u8; 8] = "services";
     let str_service_count: [u8; 13] = "service_count";
@@ -216,10 +221,15 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
     let s_m_app: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 704u64, @str_m_app[..]);
     let s_r_decl: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 726u64, @str_r_decl[..]);
     let s_r_app: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 750u64, @str_r_app[..]);
+    let s_consumers: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 780u64, @str_consumers[..]);
+    let s_consumer_count: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 792u64, @str_consumer_count[..]);
+    let s_cleanup: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 810u64, @str_cleanup[..]);
+    let s_none: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 820u64, @str_none[..]);
+    let s_bogus: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 828u64, @str_bogus[..]);
 
     mutable nodes: [|reflection|::ValueNode; 64];
     mutable fields: [|reflection|::NamedFieldSlot; 96];
-    mutable elems: [u32; 192];
+    mutable elems: [u32; 256];
 
     // Basic scalar nodes
     nodes[0u64] = |reflection|::ValueNode {
@@ -670,21 +680,103 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
         bool_value: false
     };
 
-    // Node 40: AccessPlan struct
-    fields[38u64] = |reflection|::NamedFieldSlot { field_name: s_schema, value_node: 1u32 };
-    fields[39u64] = |reflection|::NamedFieldSlot { field_name: s_issuance, value_node: 39u32 };
-    fields[40u64] = |reflection|::NamedFieldSlot { field_name: s_fields, value_node: 36u32 };
-    fields[41u64] = |reflection|::NamedFieldSlot { field_name: s_field_count, value_node: 4u32 };
-    fields[42u64] = |reflection|::NamedFieldSlot { field_name: s_readers, value_node: 34u32 };
-    fields[43u64] = |reflection|::NamedFieldSlot { field_name: s_reader_count, value_node: 5u32 };
-    fields[44u64] = |reflection|::NamedFieldSlot { field_name: s_writers, value_node: 35u32 };
-    fields[45u64] = |reflection|::NamedFieldSlot { field_name: s_writer_count, value_node: 3u32 };
-    fields[46u64] = |reflection|::NamedFieldSlot { field_name: s_reach, value_node: 38u32 };
+    // ConsumerRule nodes & 32-element consumers array at offsets 170..202:
+    // Node 41: ConsumerRule { callers: [machine, req] }
+    fields[38u64] = |reflection|::NamedFieldSlot { field_name: s_callers, value_node: 21u32 };
+    nodes[41u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_STRUCT,
+        tag: s_consumers,
+        payload_start: 38u64,
+        payload_length: 1u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 42: ConsumerRule { callers: [machine] }
+    fields[39u64] = |reflection|::NamedFieldSlot { field_name: s_callers, value_node: 22u32 };
+    nodes[42u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_STRUCT,
+        tag: s_consumers,
+        payload_start: 39u64,
+        payload_length: 1u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    fill_u32_range(@mutable elems[..], 170u64, 32u64, 2u32);
+    elems[170u64] = 41u32;
+    elems[171u64] = 42u32;
+    // Node 43: 32-element consumers array
+    nodes[43u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_ARRAY,
+        tag: |reflection|::empty_byte_span(),
+        payload_start: 170u64,
+        payload_length: 32u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 44: AutoCleanup::Machine { cleanup: 11 (machine) } (in both consumer rules!)
+    fields[40u64] = |reflection|::NamedFieldSlot { field_name: s_cleanup, value_node: 11u32 };
+    nodes[44u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_CASE,
+        tag: s_machine,
+        payload_start: 40u64,
+        payload_length: 1u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 45: AutoCleanup::Machine { cleanup: 14 (req) } (in rule 0, NOT in rule 1!)
+    fields[41u64] = |reflection|::NamedFieldSlot { field_name: s_cleanup, value_node: 14u32 };
+    nodes[45u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_CASE,
+        tag: s_machine,
+        payload_start: 41u64,
+        payload_length: 1u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 46: AutoCleanup::None {}
+    nodes[46u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_CASE,
+        tag: s_none,
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+    // Node 47: Invalid AutoCleanup variant "Bogus"
+    nodes[47u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_CASE,
+        tag: s_bogus,
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
+
+    // Node 40: 12-field AccessPlan struct (fields[42..54])
+    fields[42u64] = |reflection|::NamedFieldSlot { field_name: s_schema, value_node: 1u32 };
+    fields[43u64] = |reflection|::NamedFieldSlot { field_name: s_issuance, value_node: 39u32 };
+    fields[44u64] = |reflection|::NamedFieldSlot { field_name: s_fields, value_node: 36u32 };
+    fields[45u64] = |reflection|::NamedFieldSlot { field_name: s_field_count, value_node: 4u32 };
+    fields[46u64] = |reflection|::NamedFieldSlot { field_name: s_readers, value_node: 34u32 };
+    fields[47u64] = |reflection|::NamedFieldSlot { field_name: s_reader_count, value_node: 5u32 };
+    fields[48u64] = |reflection|::NamedFieldSlot { field_name: s_writers, value_node: 35u32 };
+    fields[49u64] = |reflection|::NamedFieldSlot { field_name: s_writer_count, value_node: 3u32 };
+    fields[50u64] = |reflection|::NamedFieldSlot { field_name: s_consumers, value_node: 43u32 };
+    fields[51u64] = |reflection|::NamedFieldSlot { field_name: s_consumer_count, value_node: 4u32 };
+    fields[52u64] = |reflection|::NamedFieldSlot { field_name: s_cleanup, value_node: 44u32 };
+    fields[53u64] = |reflection|::NamedFieldSlot { field_name: s_reach, value_node: 38u32 };
     nodes[40u64] = |reflection|::ValueNode {
         kind: |reflection|::VALUE_KIND_STRUCT,
         tag: s_access_plan,
-        payload_start: 38u64,
-        payload_length: 9u64,
+        payload_start: 42u64,
+        payload_length: 12u64,
         int_value: 0u64,
         int_overflow: false,
         bool_value: false
@@ -731,9 +823,10 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
     };
 
     mutable sorted_members: [|returned_plan|::SchemaFieldRecord; 4];
-    mutable caller_pool: [|reflection|::CallableDescription; 16];
+    mutable caller_pool: [|reflection|::CallableDescription; 32];
     mutable readers: [|returned_plan|::CallerRuleRow; 8];
     mutable writers: [|returned_plan|::CallerRuleRow; 8];
+    mutable consumers: [|returned_plan|::CallerRuleRow; 8];
     mutable observations: [|returned_plan|::ObservationRow; 8];
     mutable reach_services: [u64; 8];
     mutable scratch_regions: [u32; 8];
@@ -759,6 +852,7 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
         @mutable caller_pool[..],
         @mutable readers[..],
         @mutable writers[..],
+        @mutable consumers[..],
         @mutable observations[..],
         @mutable reach_services[..],
         @mutable scratch_regions[..]
@@ -771,6 +865,9 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
     assert_true(readers[1u64].region_handle == 10u32 && readers[1u64].callers_length == 0u64);
     assert_true(readers[2u64].region_handle == 10u32 && readers[2u64].callers_length == 1u64);
     assert_true(ok_norm.writer_row_count == 1u64 && writers[0u64].callers_length == 0u64);
+    assert_true(ok_norm.consumer_row_count == 2u64);
+    assert_true(ok_norm.has_auto_cleanup && ok_norm.auto_cleanup_index < 32u64);
+    assert_true(|reflection|::callable_descriptions_equal(@pool[..], caller_pool[ok_norm.auto_cleanup_index], @pool[..], known_callables[0u64]));
     assert_true(ok_norm.observation_count == 2u64);
     assert_true(!observations[0u64].has_demand);
     assert_true(observations[1u64].has_demand && observations[1u64].demand_kind == |returned_plan|::OBSERVATION_KIND_STABLE);
@@ -799,6 +896,7 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
         @mutable caller_pool[..],
         @mutable readers[..],
         @mutable writers[..],
+        @mutable consumers[..],
         @mutable observations[..],
         @mutable reach_services[..],
         @mutable scratch_regions[..]
@@ -827,6 +925,7 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
         @mutable caller_pool[..],
         @mutable readers[..],
         @mutable writers[..],
+        @mutable consumers[..],
         @mutable observations[..],
         @mutable reach_services[..],
         @mutable scratch_regions[..]
@@ -856,6 +955,7 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
         @mutable caller_pool[..],
         @mutable readers[..],
         @mutable writers[..],
+        @mutable consumers[..],
         @mutable observations[..],
         @mutable reach_services[..],
         @mutable scratch_regions[..]
@@ -884,6 +984,7 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
         @mutable caller_pool[..],
         @mutable readers[..],
         @mutable writers[..],
+        @mutable consumers[..],
         @mutable observations[..],
         @mutable reach_services[..],
         @mutable scratch_regions[..]
@@ -912,12 +1013,163 @@ public machine test_observed_plan_normalization_zero_tails_and_refusals()
         @mutable caller_pool[..],
         @mutable readers[..],
         @mutable writers[..],
+        @mutable consumers[..],
         @mutable observations[..],
         @mutable reach_services[..],
         @mutable scratch_regions[..]
     );
     assert_true(err_auth.status == |returned_plan|::PLAN_ERR_CALLABLE_UNAUTHENTICATED);
     nodes[11u64].tag = s_machine;
+
+    // Negative twin 6: AutoCleanup::Machine with consumer_count == 0 -> PLAN_ERR_UNAUTHORIZED_AUTO_CLEANUP.
+    fields[51u64].value_node = 2u32;
+    let err_no_consumers: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
+        ok_receipt,
+        @call_args[..],
+        schema_header,
+        @schema_fields[..],
+        @pool[..],
+        1u32,
+        @pool[..],
+        s_rev1,
+        @empty_collections[..],
+        @known_callables[..],
+        @pool[..],
+        @nodes[..],
+        @fields[..],
+        @elems[..],
+        @pool[..],
+        @mutable sorted_members[..],
+        @mutable caller_pool[..],
+        @mutable readers[..],
+        @mutable writers[..],
+        @mutable consumers[..],
+        @mutable observations[..],
+        @mutable reach_services[..],
+        @mutable scratch_regions[..]
+    );
+    assert_true(err_no_consumers.status == |returned_plan|::PLAN_ERR_UNAUTHORIZED_AUTO_CLEANUP);
+    fields[51u64].value_node = 4u32;
+
+    // Negative twin 7: AutoCleanup::Machine not permitted by every consumer rule -> PLAN_ERR_UNAUTHORIZED_AUTO_CLEANUP.
+    fields[52u64].value_node = 45u32;
+    let err_partial_consumer: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
+        ok_receipt,
+        @call_args[..],
+        schema_header,
+        @schema_fields[..],
+        @pool[..],
+        1u32,
+        @pool[..],
+        s_rev1,
+        @empty_collections[..],
+        @known_callables[..],
+        @pool[..],
+        @nodes[..],
+        @fields[..],
+        @elems[..],
+        @pool[..],
+        @mutable sorted_members[..],
+        @mutable caller_pool[..],
+        @mutable readers[..],
+        @mutable writers[..],
+        @mutable consumers[..],
+        @mutable observations[..],
+        @mutable reach_services[..],
+        @mutable scratch_regions[..]
+    );
+    assert_true(err_partial_consumer.status == |returned_plan|::PLAN_ERR_UNAUTHORIZED_AUTO_CLEANUP);
+    fields[52u64].value_node = 44u32;
+
+    // Negative twin 8: 31-element consumers array -> PLAN_ERR_STORAGE_NOT_32.
+    nodes[43u64].payload_length = 31u64;
+    let err_consumers_31: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
+        ok_receipt,
+        @call_args[..],
+        schema_header,
+        @schema_fields[..],
+        @pool[..],
+        1u32,
+        @pool[..],
+        s_rev1,
+        @empty_collections[..],
+        @known_callables[..],
+        @pool[..],
+        @nodes[..],
+        @fields[..],
+        @elems[..],
+        @pool[..],
+        @mutable sorted_members[..],
+        @mutable caller_pool[..],
+        @mutable readers[..],
+        @mutable writers[..],
+        @mutable consumers[..],
+        @mutable observations[..],
+        @mutable reach_services[..],
+        @mutable scratch_regions[..]
+    );
+    assert_true(err_consumers_31.status == |returned_plan|::PLAN_ERR_STORAGE_NOT_32);
+    nodes[43u64].payload_length = 32u64;
+
+    // Negative twin 9: invalid AutoCleanup variant -> PLAN_ERR_CLEANUP_CHOICE.
+    fields[52u64].value_node = 47u32;
+    let err_cleanup_choice: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
+        ok_receipt,
+        @call_args[..],
+        schema_header,
+        @schema_fields[..],
+        @pool[..],
+        1u32,
+        @pool[..],
+        s_rev1,
+        @empty_collections[..],
+        @known_callables[..],
+        @pool[..],
+        @nodes[..],
+        @fields[..],
+        @elems[..],
+        @pool[..],
+        @mutable sorted_members[..],
+        @mutable caller_pool[..],
+        @mutable readers[..],
+        @mutable writers[..],
+        @mutable consumers[..],
+        @mutable observations[..],
+        @mutable reach_services[..],
+        @mutable scratch_regions[..]
+    );
+    assert_true(err_cleanup_choice.status == |returned_plan|::PLAN_ERR_CLEANUP_CHOICE);
+    fields[52u64].value_node = 44u32;
+
+    // Negative twin 10: retired 9-field AccessPlan roster -> PLAN_ERR_ROSTER_MISMATCH.
+    nodes[40u64].payload_length = 9u64;
+    let err_old_roster: |returned_plan|::NormalizedAccessPlan = |returned_plan|::normalize_for_schema(
+        ok_receipt,
+        @call_args[..],
+        schema_header,
+        @schema_fields[..],
+        @pool[..],
+        1u32,
+        @pool[..],
+        s_rev1,
+        @empty_collections[..],
+        @known_callables[..],
+        @pool[..],
+        @nodes[..],
+        @fields[..],
+        @elems[..],
+        @pool[..],
+        @mutable sorted_members[..],
+        @mutable caller_pool[..],
+        @mutable readers[..],
+        @mutable writers[..],
+        @mutable consumers[..],
+        @mutable observations[..],
+        @mutable reach_services[..],
+        @mutable scratch_regions[..]
+    );
+    assert_true(err_old_roster.status == |returned_plan|::PLAN_ERR_ROSTER_MISMATCH);
+    nodes[40u64].payload_length = 12u64;
 }
 
 // Tests B3 + B4 + Atomic/External observations + Erased field guard + UTF-8 validation.
@@ -994,6 +1246,7 @@ public machine test_field_collections_scalar_u32_erased_fields_and_utf8()
         }
     ];
     mutable writers: [|returned_plan|::CallerRuleRow; 1] = [|returned_plan|::CallerRuleRow { region_handle: 1u32, callers_start: 0u64, callers_length: 0u64 }];
+    mutable consumers: [|returned_plan|::CallerRuleRow; 1] = [|returned_plan|::CallerRuleRow { region_handle: 1u32, callers_start: 0u64, callers_length: 1u64 }];
     mutable observations: [|returned_plan|::ObservationRow; 2] = [
         // Erased field with Inaccessible -> ALLOWED
         |returned_plan|::ObservationRow {
@@ -1032,6 +1285,10 @@ public machine test_field_collections_scalar_u32_erased_fields_and_utf8()
         1u64,
         @mutable writers[..],
         1u64,
+        @mutable consumers[..],
+        0u64,
+        false,
+        0u64,
         @mutable observations[..],
         2u64,
         @mutable reach_services[..],
@@ -1065,6 +1322,10 @@ public machine test_field_collections_scalar_u32_erased_fields_and_utf8()
         1u64,
         @mutable writers[..],
         1u64,
+        @mutable consumers[..],
+        0u64,
+        false,
+        0u64,
         @mutable observations[..],
         2u64,
         @mutable reach_services[..],
@@ -1088,6 +1349,10 @@ public machine test_field_collections_scalar_u32_erased_fields_and_utf8()
         2u64,
         @mutable writers[..],
         1u64,
+        @mutable consumers[..],
+        0u64,
+        false,
+        0u64,
         @mutable observations[..],
         2u64,
         @mutable reach_services[..],
@@ -1110,6 +1375,10 @@ public machine test_field_collections_scalar_u32_erased_fields_and_utf8()
         1u64,
         @mutable writers[..],
         1u64,
+        @mutable consumers[..],
+        0u64,
+        false,
+        0u64,
         @mutable observations[..],
         2u64,
         @mutable reach_services[..],
@@ -1131,6 +1400,10 @@ public machine test_fields_collection_scalar_u32_and_precondition_refusals()
     let str_reader_count: [u8; 12] = "reader_count";
     let str_writers: [u8; 7] = "writers";
     let str_writer_count: [u8; 12] = "writer_count";
+    let str_consumers: [u8; 9] = "consumers";
+    let str_consumer_count: [u8; 14] = "consumer_count";
+    let str_cleanup: [u8; 7] = "cleanup";
+    let str_none: [u8; 4] = "None";
     let str_reach: [u8; 5] = "reach";
     let str_services: [u8; 8] = "services";
     let str_service_count: [u8; 13] = "service_count";
@@ -1178,6 +1451,10 @@ public machine test_fields_collection_scalar_u32_and_precondition_refusals()
     let s_mem_plain: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 276u64, @str_mem_plain[..]);
     let s_mem_case: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 290u64, @str_mem_case[..]);
     let s_case_tag: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 304u64, @str_case_tag[..]);
+    let s_consumers: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 316u64, @str_consumers[..]);
+    let s_consumer_count: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 328u64, @str_consumer_count[..]);
+    let s_cleanup: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 344u64, @str_cleanup[..]);
+    let s_none: |reflection|::ByteSpan = copy_bytes_into(@mutable pool[..], 356u64, @str_none[..]);
 
     mutable nodes: [|reflection|::ValueNode; 32];
     mutable fields: [|reflection|::NamedFieldSlot; 48];
@@ -1334,6 +1611,16 @@ public machine test_fields_collection_scalar_u32_and_precondition_refusals()
         int_overflow: false,
         bool_value: false
     };
+    // Node 15: AutoCleanup::None {}
+    nodes[15u64] = |reflection|::ValueNode {
+        kind: |reflection|::VALUE_KIND_CASE,
+        tag: s_none,
+        payload_start: 0u64,
+        payload_length: 0u64,
+        int_value: 0u64,
+        int_overflow: false,
+        bool_value: false
+    };
     // Node 14: AccessPlan
     fields[9u64] = |reflection|::NamedFieldSlot { field_name: s_schema, value_node: 1u32 };
     fields[10u64] = |reflection|::NamedFieldSlot { field_name: s_issuance, value_node: 13u32 };
@@ -1343,12 +1630,15 @@ public machine test_fields_collection_scalar_u32_and_precondition_refusals()
     fields[14u64] = |reflection|::NamedFieldSlot { field_name: s_reader_count, value_node: 3u32 };
     fields[15u64] = |reflection|::NamedFieldSlot { field_name: s_writers, value_node: 10u32 };
     fields[16u64] = |reflection|::NamedFieldSlot { field_name: s_writer_count, value_node: 3u32 };
-    fields[17u64] = |reflection|::NamedFieldSlot { field_name: s_reach, value_node: 12u32 };
+    fields[17u64] = |reflection|::NamedFieldSlot { field_name: s_consumers, value_node: 11u32 };
+    fields[18u64] = |reflection|::NamedFieldSlot { field_name: s_consumer_count, value_node: 2u32 };
+    fields[19u64] = |reflection|::NamedFieldSlot { field_name: s_cleanup, value_node: 15u32 };
+    fields[20u64] = |reflection|::NamedFieldSlot { field_name: s_reach, value_node: 12u32 };
     nodes[14u64] = |reflection|::ValueNode {
         kind: |reflection|::VALUE_KIND_STRUCT,
         tag: s_access_plan,
         payload_start: 9u64,
-        payload_length: 9u64,
+        payload_length: 12u64,
         int_value: 0u64,
         int_overflow: false,
         bool_value: false
@@ -1434,6 +1724,7 @@ public machine test_fields_collection_scalar_u32_and_precondition_refusals()
     mutable caller_pool: [|reflection|::CallableDescription; 8];
     mutable readers: [|returned_plan|::CallerRuleRow; 8];
     mutable writers: [|returned_plan|::CallerRuleRow; 8];
+    mutable consumers: [|returned_plan|::CallerRuleRow; 8];
     mutable observations: [|returned_plan|::ObservationRow; 8];
     mutable reach_services: [u64; 8];
     mutable scratch_regions: [u32; 8];
@@ -1459,6 +1750,7 @@ public machine test_fields_collection_scalar_u32_and_precondition_refusals()
         @mutable caller_pool[..],
         @mutable readers[..],
         @mutable writers[..],
+        @mutable consumers[..],
         @mutable observations[..],
         @mutable reach_services[..],
         @mutable scratch_regions[..]
@@ -1489,6 +1781,7 @@ public machine test_fields_collection_scalar_u32_and_precondition_refusals()
         @mutable caller_pool[..],
         @mutable readers[..],
         @mutable writers[..],
+        @mutable consumers[..],
         @mutable observations[..],
         @mutable reach_services[..],
         @mutable scratch_regions[..]
@@ -1533,6 +1826,7 @@ public machine test_fields_collection_scalar_u32_and_precondition_refusals()
         @mutable caller_pool[..],
         @mutable readers[..],
         @mutable writers[..],
+        @mutable consumers[..],
         @mutable observations[..],
         @mutable reach_services[..],
         @mutable scratch_regions[..]
@@ -1561,6 +1855,7 @@ public machine test_fields_collection_scalar_u32_and_precondition_refusals()
         @mutable caller_pool[..],
         @mutable readers[..],
         @mutable writers[..],
+        @mutable consumers[..],
         @mutable observations[..],
         @mutable reach_services[..],
         @mutable scratch_regions[..]

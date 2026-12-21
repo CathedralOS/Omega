@@ -116,6 +116,7 @@ public machine test_domain_fact_boundaries()
     assert_true(|rules|::domain_requires_terminator(@name[..], "access", true, false));
     assert_true(|rules|::domain_requires_terminator(@name[..], "satisfies", true, false));
     assert_true(|rules|::domain_requires_terminator(@name[..], "established", true, false));
+    assert_true(|rules|::domain_requires_terminator(@name[..], "dropped", true, false));
     assert_true(|rules|::domain_requires_terminator(@name[..], "operator", false, false));
     assert_true(!|rules|::domain_requires_terminator(@name[..], "operator", true, false));
     assert_true(|rules|::domain_requires_terminator(@name[..], "domain", false, false));
@@ -142,6 +143,7 @@ public machine test_domain_access_policy()
     assert_true(|rules|::classify_domain_access_policy(@name[..], "access", true, false) in |rules|::DomainAccess::Policy);
     assert_true(|rules|::classify_domain_access_policy(@name[..], "satisfies", true, false) in |rules|::DomainAccess::LateSatisfies);
     assert_true(|rules|::classify_domain_access_policy(@name[..], "established", true, false) in |rules|::DomainAccess::RetiredEstablished);
+    assert_true(|rules|::classify_domain_access_policy(@name[..], "dropped", true, false) in |rules|::DomainAccess::RetiredDroppedBy);
     assert_true(|rules|::classify_domain_access_policy(@declaration[..], "machine", true, false) in |rules|::DomainAccess::NextDeclaration);
     assert_true(|rules|::classify_domain_access_policy(@declaration[..], "machine", false, false) in |rules|::DomainAccess::ExpectedSemicolon);
     assert_true(|rules|::classify_domain_access_policy(@name[..0u64], "", true, false) in |rules|::DomainAccess::NextDeclaration);

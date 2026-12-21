@@ -6,8 +6,20 @@ use {omega}/language/core/proof/foundation.omg as proof;
 use {omega}/language/core/types/drop.omg;
 use {omega}/language/core/memory/layout.omg;
 use {omega}/language/core/types/reflect.omg;
+use {omega}/language/core/memory/access.omg;
 data ByteUnit {}
-data Region [linear] dropped by drop_region {
+RegionAccess satisfies |layout|::AccessPolicy {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> |layout|::AccessPlan
+        reaches none {
+        mutable plan: |layout|::AccessPlan = |access|::new_plan(@schema, |layout|::Issuance::Unrestricted);
+        |access|::allow_consumers(@mutable plan, [|reflect|::callable(drop_region), |reflect|::callable(partition)]);
+        |access|::auto_cleanup(@mutable plan, |reflect|::callable(drop_region));
+        plan
+    }
+}
+data Region [linear] access RegionAccess {
     length: u64;
 }
 domain Region::Owned access |layout|::IssuedBy<|reflect|::callable(RegionRoots::grant)>;

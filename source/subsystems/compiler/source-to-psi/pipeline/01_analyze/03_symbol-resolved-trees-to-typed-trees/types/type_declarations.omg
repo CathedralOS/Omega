@@ -1832,7 +1832,7 @@ public machine type_domain_declaration(
             set_sym_type(typed, symbol, target);
             let subject: u32 = |rside|::find_child_by_decl_and_kind(resolved, symbol, 0, |rside|::KIND_PARAMETER);
             set_sym_type(typed, subject, target);
-            retain_cleanup_selection(tables, resolved, declaration.cleanup_selection, symbol, target, typed);
+            retain_access_policy(tables, resolved, declaration.access_policy, symbol, target, typed);
             bind_const_parameters(tables, resolved, symbol, declaration.generics.type_parameters, 0, typed);
             let kind: u8 = |tside|::type_kind(@typed.pool, target);
             let policy: u8 = arithmetic_policy(resolved, typed, symbol);
@@ -1962,9 +1962,10 @@ machine bind_const_parameters(
     }
 }
 
-// declarations/items/domain.rs::lower_cleanup_selection. An explicit
-// lifetime list binds the selected machine's lifetime parameters in order.
-machine retain_cleanup_selection(
+// Retains a data or domain `access` policy selection alongside its lowered
+// subject type. An explicit lifetime list binds the selected policy's
+// lifetime parameters in order.
+machine retain_access_policy(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
     selection: |rel|::PageHandle,
@@ -1975,7 +1976,7 @@ machine retain_cleanup_selection(
     let index: u64 = selection.arena_index as u64;
     transition {
         index == 0 || !|tside|::is_ok(typed) -> {},
-        owner == 0 || (owner as u64) > typed.cleanup_selections.length || index >(tables.expressions.static_count as u64) || index > tables.expressions.static_arguments.length || index > resolved.static_syms.length || selection.generation == 0 || selection.generation != tables.text.sources[0].generation ->
+        owner == 0 || (owner as u64) > typed.access_policies.length || index >(tables.expressions.static_count as u64) || index > tables.expressions.static_arguments.length || index > resolved.static_syms.length || selection.generation == 0 || selection.generation != tables.text.sources[0].generation ->
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
         _ ->
             match tables.expressions.static_arguments[index - 1] {
@@ -1983,7 +1984,7 @@ machine retain_cleanup_selection(
                     let lifetimes: |rel|::PageHandleSpan = application.lifetime_arguments;
                     let supplied: u32 = lifetimes.count;
                     let expected: u32 = match supplied > 0 {
-                        true -> machine_lifetimes(resolved, resolved.static_syms[index - 1]),
+                        true -> selection_lifetimes(resolved, resolved.static_syms[index - 1]),
                         false -> 0
                     };
                     transition {
@@ -1992,7 +1993,7 @@ machine retain_cleanup_selection(
                             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, 0),
                         supplied != expected -> |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_INVALID_LIFETIME_ARGUMENT, 0, 0, expected, supplied),
                         _ -> {
-                            typed.cleanup_selections[(owner - 1) as u64] = |tside|::CleanupSelection { application: selection, subject: subject };
+                            typed.access_policies[(owner - 1) as u64] = |tside|::AccessPolicySelection { application: selection, subject: subject };
                         }
                     }
                 },
@@ -2010,13 +2011,14 @@ machine retain_cleanup_selection(
         first > 0 && arguments.start.generation == generation && limit <= expressions.lifetimes.length && first <= limit && (arguments.count as u64) <= limit - (first - 1)
     }
 
-    machine machine_lifetimes(
+    machine selection_lifetimes(
         resolved: @|rside|::ResolvedSyntaxSideTable,
         symbol: u32
     ) -> u32 {
         transition {
             symbol == 0 || (symbol as u64) > |rside|::MAX_SYMBOLS -> 0,
-            resolved.symbol_kind[(symbol - 1) as u64] == |rside|::KIND_MACHINE -> resolved.generic_binders[(symbol - 1) as u64].lifetimes,
+            resolved.symbol_kind[(symbol - 1) as u64] == |rside|::KIND_CONFORMANCE || resolved.symbol_kind[(symbol - 1) as u64] == |rside|::KIND_MACHINE ->
+                resolved.generic_binders[(symbol - 1) as u64].lifetimes,
             _ -> 0
         }
     }
@@ -2177,10 +2179,10 @@ public machine type_data_definition(
         true -> {},
         false -> {
             // Capture parameter identities before const binders acquire their value types.
-            match definition.cleanup_selection.arena_index != 0 || definition.requires_facts.count > 0 {
+            match definition.access_policy.arena_index != 0 || definition.requires_facts.count > 0 {
                 true -> {
                     let subject: u32 = data_subject(tables, resolved, data_sym, definition.generics.type_parameters, typed);
-                    retain_cleanup_selection(tables, resolved, definition.cleanup_selection, data_sym, subject, typed);
+                    retain_access_policy(tables, resolved, definition.access_policy, data_sym, subject, typed);
                     match definition.requires_facts.count > 0 {
                         true -> {
                             let receiver: u32 = |rside|::find_child_by_decl_and_kind(resolved, data_sym, 0, |rside|::KIND_PARAMETER);

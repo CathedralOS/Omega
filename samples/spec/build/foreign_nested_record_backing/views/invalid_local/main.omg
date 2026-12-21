@@ -23,7 +23,7 @@ machine observe_cell(
     cell.value as - ResidentValue
 }
 
-public data Buffer<'cells> [linear] dropped by drop_buffer<'cells> {
+public data Buffer<'cells> [linear] access |layout|::DroppedBy<|reflect|::callable(drop_buffer)> {
     marker: u64;
     cells: @'cells mutable [Cell in Cell::Issued; 3];
 }

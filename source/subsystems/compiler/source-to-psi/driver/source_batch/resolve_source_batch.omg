@@ -418,9 +418,12 @@ public machine demand_members(
     definition: |decl|::DataDefinition
 ) -> bool8 {
     owner == |rside|::SYMBOL_NONE || symbol <= |rside|::ROOT_SYMBOL || owner == symbol || definition.generics.type_parameters.count != 0 || definition.generics.lifetime_parameters.count != 0
-        || definition.requires_facts.count != 0 || definition.cleanup_selection.arena_index != 0 || definition.quotient.carrier.arena_index != 0
-        || definition.quotient.relation.arena_index != 0 || definition.retired.count != 0 || definition.supply_mode != |semantics|::SUPPLY_CHECKED_SHAPE
-        || predicate_carrier(resolved, symbol, resolved.domain_count)
+        || definition.requires_facts.count != 0 || definition.access_policy.arena_index != 0 || definition.quotient.carrier.arena_index != 0 || definition.quotient.relation.arena_index != 0
+        || definition.retired.count != 0 || definition.supply_mode != |semantics|::SUPPLY_CHECKED_SHAPE || predicate_carrier(
+        resolved,
+        symbol,
+        resolved.domain_count
+    )
 }
 
 // An attached predicate reads the carrier just like an inline invariant.

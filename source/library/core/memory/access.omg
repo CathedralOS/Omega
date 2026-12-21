@@ -13,7 +13,7 @@ public machine new_plan<'text>(
     issuance: |layout|::Issuance<'text>
 ) -> |layout|::AccessPlan<'text>
     reaches none
-    ensures result.field_count == 0, result.reader_count == 0, result.writer_count == 0, result.reach.service_count == 0 {
+    ensures result.field_count == 0, result.reader_count == 0, result.writer_count == 0, result.consumer_count == 0, result.reach.service_count == 0 {
     mutable plan: |layout|::AccessPlan<'text>;
     plan.schema = |reflect|::TypeSchema { storage: schema.storage };
     plan.issuance = issuance;
@@ -175,6 +175,31 @@ public machine allow_writers<'text>(
         callers: callers
     };
     plan.writer_count = index + 1;
+}
+
+// Appends a whole-subject consumer restriction. An empty `callers` list denies
+// dismantling or retiring the subject; omitting a rule adds no consumer
+// restriction unless `auto_cleanup` is selected. Multiple rules intersect.
+public machine allow_consumers<'text>(
+    plan: @mutable |layout|::AccessPlan<'text>,
+    callers: [|reflect|::CallableInfo<'text>]
+)
+    reaches none
+    requires plan.consumer_count < 32
+    ensures embed(plan.consumer_count) == embed(old(plan.consumer_count)) + 1 {
+    let index: u64 = plan.consumer_count;
+    plan.consumers[index] = |layout|::ConsumerRule { callers: callers };
+    plan.consumer_count = index + 1;
+}
+
+// Selects the single static automatic scope-exit cleanup machine for an owned
+// subject. Validation requires `cleanup` to be permitted by `allow_consumers`.
+public machine auto_cleanup<'text>(
+    plan: @mutable |layout|::AccessPlan<'text>,
+    cleanup: |reflect|::CallableInfo<'text>
+)
+    reaches none {
+    plan.cleanup = |layout|::AutoCleanup::Machine { cleanup: cleanup };
 }
 
 // Appends a field access requirement for `field`. Repeated entries for the

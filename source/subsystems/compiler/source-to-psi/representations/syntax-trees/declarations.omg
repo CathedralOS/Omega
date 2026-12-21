@@ -87,8 +87,7 @@ public data DomainDefinition [copy] {
     carrier: |ids|::Identifier;
     target_type: |spans|::PageHandle;
     index_arguments: |spans|::PageHandleSpan;
-    // Optional StaticMachineArgument::Name roots on the expression page.
-    cleanup_selection: |spans|::PageHandle;
+    // Optional StaticMachineArgument::Name root on the expression page.
     access_policy: |spans|::PageHandle;
     // Each written requires clause has at least one entry in the file's ClausePage.
     requires_facts: |spans|::PageHandleSpan;
@@ -122,8 +121,8 @@ public data QuotientDefinition [copy] {
 public data DataDefinition [copy] {
     quotient: QuotientDefinition;
     retired: |spans|::PageHandleSpan;
-    // Optional static machine selection on the expression page.
-    cleanup_selection: |spans|::PageHandle;
+    // Optional static access policy selection on the expression page.
+    access_policy: |spans|::PageHandle;
     supply_mode: u8;
     requires_facts: |spans|::PageHandleSpan;
     generics: GenericParameters;

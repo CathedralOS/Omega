@@ -275,12 +275,23 @@ public data AccessCallerRule<'text> {
     callers: [|reflect|::CallableInfo<'text>];
 }
 
+public data ConsumerRule<'text> {
+    callers: [|reflect|::CallableInfo<'text>];
+}
+
+// Optional automatic scope-exit cleanup target. `None` is first so zero-initialized
+// plans select no automatic cleanup.
+public data AutoCleanup<'text> {
+    case None;
+    case Machine(cleanup: |reflect|::CallableInfo<'text>);
+}
+
 // Complete access policy for a type. Memory layout is chosen separately
 // through `Layout`, and neither plan supplies backing memory. The array
 // capacities bound plan construction size; overflow is rejected rather than
 // truncated.
 public data AccessPlan<'text>
-    requires field_count <= 32, reader_count <= 32, writer_count <= 32 {
+    requires field_count <= 32, reader_count <= 32, writer_count <= 32, consumer_count <= 32 {
     schema: |reflect|::TypeSchema<'text>;
     issuance: Issuance<'text>;
     fields: [AccessFieldEntry<'text>; 32];
@@ -289,6 +300,9 @@ public data AccessPlan<'text>
     reader_count: u64;
     writers: [AccessCallerRule<'text>; 32];
     writer_count: u64;
+    consumers: [ConsumerRule<'text>; 32];
+    consumer_count: u64;
+    cleanup: AutoCleanup<'text>;
     reach: BoundaryReach;
 }
 
@@ -307,6 +321,40 @@ public IssuedByAny<const N: u64, const Routes: [|reflect|::CallableInfo; N]> sat
     ) -> AccessPlan
         reaches none {
         |access|::new_plan(@schema, Issuance::Only { routes: Routes })
+    }
+}
+
+public ConsumedBy<const R: |reflect|::CallableInfo> satisfies AccessPolicy {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> AccessPlan
+        reaches none {
+        mutable plan: AccessPlan = |access|::new_plan(@schema, Issuance::Unrestricted);
+        |access|::allow_consumers(@mutable plan, [R]);
+        plan
+    }
+}
+
+public ConsumedByAny<const N: u64, const Routes: [|reflect|::CallableInfo; N]> satisfies AccessPolicy {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> AccessPlan
+        reaches none {
+        mutable plan: AccessPlan = |access|::new_plan(@schema, Issuance::Unrestricted);
+        |access|::allow_consumers(@mutable plan, Routes);
+        plan
+    }
+}
+
+public DroppedBy<const Cleanup: |reflect|::CallableInfo> satisfies AccessPolicy {
+    machine plan(
+        schema: |reflect|::TypeSchema
+    ) -> AccessPlan
+        reaches none {
+        mutable plan: AccessPlan = |access|::new_plan(@schema, Issuance::Unrestricted);
+        |access|::allow_consumers(@mutable plan, [Cleanup]);
+        |access|::auto_cleanup(@mutable plan, Cleanup);
+        plan
     }
 }
 

@@ -135,7 +135,6 @@ pub(super) fn placed(
         || !definition.index_arguments.is_empty()
         || !definition.facts.is_empty()
         || definition.alias.is_some()
-        || definition.cleanup_selection.is_some()
         || !definition.type_parameters.is_empty()
     {
         return Err(fail());
