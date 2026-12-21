@@ -1,0 +1,80 @@
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+use {symbol_table}/source_selection.omg as sources;
+use {typed_trees_type_system_indices}/typed_syntax_side_table.omg as types;
+use {syntax_trees_text}/storage/relocation.omg as rel;
+use {build_inputs_build_execution_inputs}/execution_and_snapshot.omg as execution;
+
+// Project the typed declaration at the end of typing, before preparation.
+// A symbol ID indexes the signature and declaration in the same batch.
+public data Entry [copy] {
+    result: |execution|::BuildMachineSelectResult;
+    machine_row: |execution|::TypedMachineCandidate;
+    kind: u8;
+}
+
+machine refused(
+    status: u8
+) -> Entry {
+    Entry {
+        result: |execution|::BuildMachineSelectResult { status: status, .. },
+        ..
+    }
+}
+
+public machine select(
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    typed: @|types|::TypedSyntaxSideTable,
+    selection: @|sources|::SourceSelection,
+    source_id: u64,
+    start: u64,
+    end: u64
+) -> Entry {
+    let count: u64 = resolved.symbol_count as u64;
+    let selected: bool8 = selection.kind == |sources|::SEL_ALL || (selection.kind == |sources|::SEL_EXPLICIT && selection.flag_len <= |sources|::SRC_MAX_FILES
+        && source_id < |sources|::SRC_MAX_FILES && |sources|::source_selection_includes(selection, source_id as u32));
+    transition {
+        !selected || start >= end || !|symbols|::is_ok(resolved) || !|types|::is_ok(typed) || count > |symbols|::MAX_SYMBOLS || count > |types|::MAX_TYPED_SYMBOLS || (typed.pool.count as u64) > |types|::MAX_TYPES ->
+            refused(|execution|::ADMIT_ERR_NO_MATCH),
+        _ -> scan(resolved, typed, source_id, start, end, 0, count, refused(|execution|::ADMIT_ERR_NO_MATCH))
+    }
+
+    machine scan(
+        resolved: @|symbols|::ResolvedSyntaxSideTable,
+        typed: @|types|::TypedSyntaxSideTable,
+        source_id: u64,
+        start: u64,
+        end: u64,
+        slot: u64,
+        count: u64,
+        found: Entry
+    ) -> Entry
+        requires slot <= count && count <= |symbols|::MAX_SYMBOLS && count <= |types|::MAX_TYPED_SYMBOLS
+        terminates by count - slot {
+        transition slot == count {
+            true -> found,
+            false -> {
+                let name: |rel|::SyntaxSourceSpan = resolved.machine_name_spans[slot];
+                transition {
+                    name.source_id != source_id || name.span.start != start || name.span.end != end || resolved.symbol_kind[slot] != |symbols|::KIND_MACHINE || |types|::type_kind(@typed.pool, typed.sym_types[slot]) != |types|::TY_KIND_MACHINE ->
+                        scan(resolved, typed, source_id, start, end, slot + 1, count, found),
+                    found.result.status == |execution|::ADMIT_OK -> refused(|execution|::ADMIT_ERR_AMBIGUOUS),
+                    _ -> {
+                        let entry: Entry = Entry {
+                            result: |execution|::BuildMachineSelectResult { status: |execution|::ADMIT_OK, symbol_id: slot + 1 },
+                            kind: resolved.symbol_kind[slot],
+                            machine_row: |execution|::TypedMachineCandidate {
+                                symbol_id: slot + 1,
+                                source_is_selected: true,
+                                has_source_span: true,
+                                source_id: name.source_id,
+                                span_start: name.span.start,
+                                span_end: name.span.end
+                            }
+                        };
+                        scan(resolved, typed, source_id, start, end, slot + 1, count, entry)
+                    }
+                }
+            }
+        }
+    }
+}

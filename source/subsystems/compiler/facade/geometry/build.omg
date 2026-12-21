@@ -1,0 +1,15 @@
+use {omega}/build/dependency.omg;
+use geometry_test.omg as tests;
+
+machine build(
+    builder: @mutable BuildPlan
+) {
+    builder.product = BuildProduct::Package { name: "compiler_facade_geometry" };
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi-to-code/targets/calling-conventions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi/artifact/declaration-encoding" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi/artifact/wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi/artifact/wire/codecs/structural/field_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../psi/artifact/wire/codecs/structural/type_wire" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../source/analysis" }));
+    _ = builder.tests.group::<|tests|::AnalysisGeometryTests::run>();
+}

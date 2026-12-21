@@ -8,7 +8,7 @@ use {build_inputs_import_resolution}/import_bindings.omg as bindings;
 use {source_admission}/custody.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
 use {build_inputs_declarations_and_library}/build_library.omg as vocabulary;
-use {symbol_table}/source_selection.omg as sources;
+use {compiler_facade_build_inputs}/selection.omg as sources;
 
 // Keep declaration and namespace coordinates stable. Follow them with the
 // distinct core sources imported by the Build vocabulary (assembly/toolchain.rs).
@@ -239,7 +239,7 @@ public machine prelude_selected(
     units: @PreludeSources,
     selection: @|sources|::SourceSelection
 ) -> bool8 {
-    prelude_selected_slices(units, selection.kind, @selection.flags[..], selection.flag_len)
+    prelude_selected_slices(units, |sources|::kind(selection), |sources|::flags(selection), |sources|::length(selection))
 }
 
 // Run before resolution. Only activate files already admitted by source
@@ -266,7 +266,8 @@ public machine install_prelude(
     selection: @mutable |sources|::SourceSelection
 ) -> PreludeSources {
     mutable scratch: [bool8; |sources|::SRC_MAX_FILES];
-    install_prelude_slices(decision, entry_source_id, files, bytes, selection.kind, @mutable selection.flags[..], selection.flag_len, @mutable scratch[..])
+    let length: u64 = |sources|::length(selection);
+    install_prelude_slices(decision, entry_source_id, files, bytes, |sources|::kind(selection), |sources|::flags_mut(selection), length, @mutable scratch[..])
 }
 
 machine activate_units_slices(
@@ -447,7 +448,7 @@ machine retain_supplied_core_core(
         terminates by rows.length - index {
         transition {
             index == rows.length -> false,
-            rows[index].importer_source_id == id && rows[index].import_ordinal == ordinal -> true,
+            |sources|::importer(rows[index]) == id && |sources|::ordinal(rows[index]) == ordinal -> true,
             _ -> occupied(rows, id, ordinal, index + 1)
         }
     }
@@ -501,9 +502,9 @@ public machine retain_supplied_core(
         page,
         req_hdr,
         @requests.edges[..],
-        selection.kind,
-        @selection.flags[..],
-        selection.flag_len,
+        |sources|::kind(selection),
+        |sources|::flags(selection),
+        |sources|::length(selection),
         @mutable prepared.imports[..],
         @mutable prep_hdr,
         |imports|::IMPORT_CAPACITY
@@ -525,7 +526,7 @@ machine retain_namespaces(
     terminates by |installed|::UNIT_COUNT - slot {
     transition {
         slot == |installed|::UNIT_COUNT -> true,
-        slot == 0 || slot >= units.source_ids.length || slot > roots.namespaces.length -> false,
+        slot == 0 || slot >= units.source_ids.length -> false,
         _ -> {
             let id: u64 = units.source_ids[slot];
             transition id < files.length {
@@ -540,13 +541,10 @@ machine retain_namespaces(
                             && suffix.length <= end {
                         false -> false,
                         true -> {
-                            roots.namespaces[slot - 1] = |sources|::SourceNamespace {
-                                source_id: id,
-                                name_start: start,
-                                name_end: end - suffix.length
-                            };
-                            roots.namespace_count = slot;
-                            retain_namespaces(files, byte_count, units, roots, slot + 1)
+                            transition |sources|::retain_namespace(roots, slot, id, start, end - suffix.length) {
+                                false -> false,
+                                true -> retain_namespaces(files, byte_count, units, roots, slot + 1)
+                            }
                         }
                     }
                 }
@@ -839,11 +837,7 @@ machine retain_imports_slices(
         transition i < rows.length {
             false -> {},
             true -> {
-                imports_out[i] = |sources|::SourceImportBinding {
-                    importer_source_id: rows[i].importer_source_id,
-                    import_ordinal: rows[i].alias_id,
-                    declaration_source_id: rows[i].declaration_source_id
-                };
+                imports_out[i] = |sources|::binding(rows[i].importer_source_id, rows[i].alias_id, rows[i].declaration_source_id);
                 publish(rows, imports_out, i + 1)
             }
         }
@@ -1057,8 +1051,7 @@ public machine prepare_sources_slices(
                                                                 byte_count: used,
                                                                 ..
                                                             };
-                                                            prepared.roots.deferred_bodies = |sources|::DeferredBodies::Imported;
-                                                            prepared.roots.shared_count = 1;
+                                                            |sources|::share_prelude(@mutable prepared.roots);
                                                             transition retain_namespaces(@files[..count], used, @units, @mutable prepared.roots, 1)
                                                                     && retain_imports_slices(
                                                                     entry_source_id,
@@ -1120,7 +1113,7 @@ public machine prepare_sources(
         local_count: imports_in.local_count,
         package_count: imports_in.package_count
     };
-    mutable flag_len: u64 = selection.flag_len;
+    mutable flag_len: u64 = |sources|::length(selection);
     mutable pending_flags: [bool8; |sources|::SRC_MAX_FILES];
     mutable scratch_flags: [bool8; |sources|::SRC_MAX_FILES];
     mutable selection_active: [bool8; |imports|::CATALOG_FILE_COUNT];
@@ -1140,8 +1133,8 @@ public machine prepare_sources(
         file_count,
         bytes,
         byte_count,
-        selection.kind,
-        @mutable selection.flags[..],
+        |sources|::kind(selection),
+        |sources|::flags_mut(selection),
         @mutable flag_len,
         @mutable pending_flags[..],
         @mutable scratch_flags[..],
@@ -1153,7 +1146,7 @@ public machine prepare_sources(
         @mutable retained_buf[..],
         @mutable out.imports[..]
     );
-    selection.flag_len = flag_len;
+    |sources|::resize(selection, flag_len);
     out.units = hdr.units;
     out.roots = hdr.roots;
     out.file_count = hdr.file_count;

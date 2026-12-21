@@ -3,12 +3,12 @@
 // imports do not acquire a toolchain identity by sharing a relative path.
 use source_bytes.omg;
 use {source_admission}/custody.omg;
-use {symbol_table}/source_selection.omg as sources;
+use {compiler_facade_build_inputs}/selection.omg as sources;
 use installed/installed_prelude.omg as installed;
 use installed/installed_core.omg as core;
 use installed/installed_library.omg as optional_files;
 use {build_inputs_import_resolution}/file_imports.omg as files;
-use {syntax_trees_text}/names/identifiers.omg as ids;
+use {compiler_facade_build_inputs}/imports.omg as ids;
 use {build_inputs}/package_construction.omg as bytes;
 use {build_inputs}/dependency_graph.omg as graph;
 
@@ -193,30 +193,29 @@ public machine select_import_slices(
         false -> |files|::SCOPE_PRODUCT
     };
     let at: u64 = header.count;
-    let start: u64 = root.source_span.span.start;
-    let end: u64 = root.source_span.span.end;
+    let location: |ids|::Location = |ids|::locate(source.length, source_id, generation, root);
+    let start: u64 = location.start;
+    let end: u64 = location.end;
     transition {
-        root.kind != |ids|::IDENT_KIND_MISSING && (!valid(source.length, source_id, generation, root) || start >= end || end > source.length) -> false,
+        !location.missing && !location.valid -> false,
         context in Scope::Product && (header.entry_length == 0 || source_id > header.local_count || source_id > owners.length) -> false,
         header.capture_only && scope != |files|::SCOPE_BUILD -> false,
-        header.capture_only && root.kind != |ids|::IDENT_KIND_MISSING -> true,
+        header.capture_only && !location.missing -> true,
         members.length == 0 || !valid_members(source.length, source_id, generation, members, 0) -> false,
         _ -> {
             mutable text: |ids|::IdentifierTextArena;
-            let path: |ids|::Identifier = |ids|::ident_join_path_with(source, @mutable text, members, "/");
-            let length: u64 = text.owned_len;
-            transition path.kind == |ids|::IDENT_KIND_OWNED && length > 0 && length <= text.owned_bytes.length {
+            let name: @[u8] = |ids|::join(source, @mutable text, members);
+            transition name.length > 0 {
                 false -> false,
                 true -> {
-                    let name: @[u8] = @text.owned_bytes[..length];
                     let owner: u64 = match context in Scope::Product && source_id > 0 && source_id <= owners.length {
                         true -> owners[source_id - 1],
                         false -> 0
                     };
                     transition {
                         owner > packages.length -> false,
-                        root.kind == |ids|::IDENT_KIND_MISSING ->
-                            local_path_slices(name, source_id, ordinal, owner, header, edges_buf, paths, local_paths, owners),
+                        location.missing -> local_path_slices(name, source_id, ordinal, owner, header, edges_buf, paths, local_paths, owners),
+                        start >= end || end > source.length -> false,
                         !|bytes|::bytes_equal(@source[start..end], "omega") ->
                             match context {
                                 Scope::Build -> pending_package_slices(@source[start..end], name, source_id, generation, ordinal, header, paths, packages_buf),
@@ -259,16 +258,6 @@ public machine select_import_slices(
         }
     }
 
-    machine valid(
-        length: u64,
-        source_id: u64,
-        generation: u32,
-        id: |ids|::Identifier
-    ) -> bool8 {
-        id.kind == |ids|::IDENT_KIND_SOURCE_BACKED && id.source_gen == generation && id.source_span.source_id == source_id && id.source_span.span.start < id.source_span.span.end
-            && id.source_span.span.end <= length
-    }
-
     machine valid_members(
         length: u64,
         source_id: u64,
@@ -280,7 +269,7 @@ public machine select_import_slices(
         terminates by members.length - index {
         transition {
             index == members.length -> true,
-            !valid(length, source_id, generation, members[index]) -> false,
+            !|ids|::locate(length, source_id, generation, members[index]).valid -> false,
             _ -> valid_members(length, source_id, generation, members, index + 1)
         }
     }

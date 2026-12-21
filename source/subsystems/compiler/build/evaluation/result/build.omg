@@ -8,10 +8,7 @@ machine build(
     builder.product = BuildProduct::Package { name: "build_evaluation_result" };
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../foundation/record-storage" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../host/results" }));
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../facade/build_inputs" })
-    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../facade/build_inputs" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../psi/artifact/wire" }));
     _ = builder.tests.group::<|bindings|::ExecutedBindingTests::run>();
     _ = builder.tests.group::<|test|::BuildEvaluationResultTests::run>();

@@ -4,13 +4,21 @@ use {symbol_table}/resolved_syntax_side_table.omg as names;
 
 public data NamePool = |names|::NamePool;
 
-public machine intern_name(pool: @mutable NamePool, text: @[u8]) -> u32 {
+public machine intern_name(
+    pool: @mutable NamePool,
+    text: @[u8]
+) -> u32 {
     |names|::intern_name(pool, text)
 }
 
-public machine name_equals(pool: @NamePool, id: u32, text: @[u8]) -> bool {
+public machine name_equals(
+    pool: @NamePool,
+    id: u32,
+    text: @[u8]
+) -> bool8 {
     |names|::name_equals(pool, id, text)
 }
+
 public machine path(
     names: @NamePool,
     id: u32
@@ -29,3 +37,21 @@ public machine path(
     }
 }
 
+public machine clear(
+    pool: @mutable NamePool
+) {
+    pool.count = 0;
+    pool.byte_len = 0;
+}
+
+public machine count(
+    pool: @NamePool
+) -> u32 {
+    pool.count
+}
+
+public machine empty(
+    pool: @NamePool
+) -> bool8 {
+    pool.count == 0 && pool.byte_len == 0
+}

@@ -20,8 +20,7 @@ machine clear(
     output: @mutable Executed
 ) {
     output.count = 0;
-    output.names.count = 0;
-    output.names.byte_len = 0;
+    |symbols|::clear(@mutable output.names);
 }
 
 public machine retain(

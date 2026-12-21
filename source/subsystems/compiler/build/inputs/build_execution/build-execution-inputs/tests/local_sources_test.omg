@@ -3,11 +3,10 @@ use source_bytes.omg;
 use build_imports.omg as authored;
 use prelude_sources.omg as prelude;
 use local_sources.omg;
-use {symbol_table}/source_selection.omg as sources;
+use {compiler_facade_build_inputs}/selection.omg as sources;
 use {source_admission}/custody.omg;
 use {compiler_foundation}/source-provenance/source_provenance.omg as provenance;
-use {syntax_trees_text}/names/identifiers.omg as ids;
-use {syntax_trees_text}/storage/relocation.omg as rel;
+use {compiler_facade_build_inputs}/imports.omg as ids;
 
 public trait LocalSourceTests {
     machine run()
@@ -71,7 +70,7 @@ machine request(
     ordinal: u64,
     work: @mutable |authored|::EntryImports
 ) -> bool8 {
-    let path: [|ids|::Identifier; 1] = [|ids|::ident_source_backed(generation, |rel|::SyntaxSourceSpan { source_id: source, span: |rel|::SyntaxSpan { start: 0, end: name.length } })];
+    let path: [|ids|::Identifier; 1] = [|ids|::source_name(generation, source, 0, name.length)];
     |authored|::request(name, source, generation, |ids|::ident_missing(), @path[..], ordinal, work)
 }
 
@@ -105,11 +104,11 @@ public machine test_aliases_and_cycles_share_one_page_per_captured_path()
     mutable rows: |prelude|::PreparedSources;
     check(|local_sources|::prepare(@input, @files[..], pool, @mutable rows));
     check(rows.file_count == 3 && rows.byte_count == pool.length && rows.import_count == 4);
-    check(rows.units.count == 0 && rows.roots.shared_count == 0 && rows.roots.namespace_count == 0);
-    check(rows.imports[0].import_ordinal == 1 && rows.imports[0].declaration_source_id == 1);
-    check(rows.imports[1].import_ordinal == 3 && rows.imports[1].declaration_source_id == 1);
-    check(rows.imports[2].importer_source_id == 1 && rows.imports[2].declaration_source_id == 2);
-    check(rows.imports[3].importer_source_id == 2 && rows.imports[3].declaration_source_id == 1);
+    check(rows.units.count == 0 && |sources|::shared_count(@rows.roots) == 0 && |sources|::namespace_count(@rows.roots) == 0);
+    check(|sources|::ordinal(rows.imports[0]) == 1 && |sources|::declaration(rows.imports[0]) == 1);
+    check(|sources|::ordinal(rows.imports[1]) == 3 && |sources|::declaration(rows.imports[1]) == 1);
+    check(|sources|::importer(rows.imports[2]) == 1 && |sources|::declaration(rows.imports[2]) == 2);
+    check(|sources|::importer(rows.imports[3]) == 2 && |sources|::declaration(rows.imports[3]) == 1);
     input.edges[3].target = |authored|::Target::Installed { slot: 0 };
     check(!|local_sources|::prepare(@input, @files[..], pool, @mutable rows));
     check(rows.file_count == 0 && rows.import_count == 0 && rows.byte_count == 0);
@@ -136,11 +135,11 @@ public machine test_self_imports_and_back_edges_bind_the_captured_entry()
     |source_bytes|::copy(@mutable pool[..], "main.omga.omg");
     check(|local_sources|::assemble(@input, @mutable files[..], 2, @mutable pool[..], 13, @mutable rows));
     check(rows.file_count == 2 && rows.byte_count == 13 && rows.import_count == 4);
-    check(rows.roots.deferred_bodies in |sources|::DeferredBodies::None);
-    check(rows.imports[0].importer_source_id == 0 && rows.imports[0].import_ordinal == 1 && rows.imports[0].declaration_source_id == 0);
-    check(rows.imports[1].importer_source_id == 0 && rows.imports[1].declaration_source_id == 1);
-    check(rows.imports[2].importer_source_id == 1 && rows.imports[2].import_ordinal == 0 && rows.imports[2].declaration_source_id == 0);
-    check(rows.imports[3].importer_source_id == 1 && rows.imports[3].import_ordinal == 3 && rows.imports[3].declaration_source_id == 0);
+    check(|sources|::deferred(@rows.roots) in |sources|::DeferredBodies::None);
+    check(|sources|::importer(rows.imports[0]) == 0 && |sources|::ordinal(rows.imports[0]) == 1 && |sources|::declaration(rows.imports[0]) == 0);
+    check(|sources|::importer(rows.imports[1]) == 0 && |sources|::declaration(rows.imports[1]) == 1);
+    check(|sources|::importer(rows.imports[2]) == 1 && |sources|::ordinal(rows.imports[2]) == 0 && |sources|::declaration(rows.imports[2]) == 0);
+    check(|sources|::importer(rows.imports[3]) == 1 && |sources|::ordinal(rows.imports[3]) == 3 && |sources|::declaration(rows.imports[3]) == 0);
     mutable build: |authored|::Selection;
     check(!|authored|::select(@input, @mutable build));
     check(!|local_sources|::prepare(@input, @files[..], "else.omga.omg", @mutable rows));
@@ -182,7 +181,7 @@ machine token(
     start: u64,
     end: u64
 ) -> |ids|::Identifier {
-    |ids|::ident_source_backed(1, |rel|::SyntaxSourceSpan { source_id: 0, span: |rel|::SyntaxSpan { start: start, end: end } })
+    |ids|::source_name(1, 0, start, end)
 }
 
 machine entry(
@@ -228,15 +227,15 @@ public machine test_bound_member_selects_core_without_opening_another_local_file
     check(prepared.file_count == 0 && prepared.import_count == 0);
     check(|local_sources|::assemble_member(@input, @mutable files[..], @mutable bytes[..], 8, @mutable prepared));
     check(prepared.file_count >= 3 && prepared.import_count >= 2 && prepared.units.count == 0);
-    check(prepared.roots.deferred_bodies in |sources|::DeferredBodies::Installed);
-    check(prepared.imports[0].declaration_source_id == 1 && prepared.imports[1].declaration_source_id == 2);
-    check(prepared.imports[1].import_ordinal == 2 && files[1].origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN);
+    check(|sources|::deferred(@prepared.roots) in |sources|::DeferredBodies::Installed);
+    check(|sources|::declaration(prepared.imports[0]) == 1 && |sources|::declaration(prepared.imports[1]) == 2);
+    check(|sources|::ordinal(prepared.imports[1]) == 2 && files[1].origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN);
     check(files[2].dependency_scope == |provenance|::DEP_SCOPE_PRODUCT);
     let original: |authored|::EntryImports = input;
     check(request("main", 0, 1, 3, @mutable input));
     check(!|local_sources|::assemble_member(@input, @mutable files[..], @mutable bytes[..], 8, @mutable prepared));
     check(prepared.file_count == 0 && prepared.import_count == 0);
-    check(prepared.roots.deferred_bodies in |sources|::DeferredBodies::None);
+    check(|sources|::deferred(@prepared.roots) in |sources|::DeferredBodies::None);
     input = original;
     check(request("helper", 0, 1, 3, @mutable input));
     check(!|local_sources|::assemble_member(@input, @mutable files[..], @mutable bytes[..], 8, @mutable prepared));
@@ -260,15 +259,15 @@ public machine test_product_core_aliases_share_a_page_and_retain_nested_imports(
     mutable rows: |prelude|::PreparedSources;
     check(|local_sources|::assemble(@input, @mutable files[..], 1, @mutable bytes[..], 8, @mutable rows));
     check(rows.file_count == 4 && rows.import_count == 4 && rows.byte_count > 8 && rows.byte_count <= bytes.length);
-    check(rows.roots.deferred_bodies in |sources|::DeferredBodies::Installed);
-    check(rows.units.count == 0 && rows.roots.shared_count == 0 && rows.roots.namespace_count == 0);
-    let first: u64 = rows.imports[0].declaration_source_id;
-    let io: u64 = rows.imports[2].declaration_source_id;
-    let authority: u64 = rows.imports[3].declaration_source_id;
-    check(rows.imports[0].importer_source_id == 0 && rows.imports[0].import_ordinal == 1);
-    check(rows.imports[1].importer_source_id == 0 && rows.imports[1].import_ordinal == 3 && rows.imports[1].declaration_source_id == first);
-    check(rows.imports[2].importer_source_id == 0 && rows.imports[2].import_ordinal == 4);
-    check(rows.imports[3].importer_source_id == io && rows.imports[3].import_ordinal == 0);
+    check(|sources|::deferred(@rows.roots) in |sources|::DeferredBodies::Installed);
+    check(rows.units.count == 0 && |sources|::shared_count(@rows.roots) == 0 && |sources|::namespace_count(@rows.roots) == 0);
+    let first: u64 = |sources|::declaration(rows.imports[0]);
+    let io: u64 = |sources|::declaration(rows.imports[2]);
+    let authority: u64 = |sources|::declaration(rows.imports[3]);
+    check(|sources|::importer(rows.imports[0]) == 0 && |sources|::ordinal(rows.imports[0]) == 1);
+    check(|sources|::importer(rows.imports[1]) == 0 && |sources|::ordinal(rows.imports[1]) == 3 && |sources|::declaration(rows.imports[1]) == first);
+    check(|sources|::importer(rows.imports[2]) == 0 && |sources|::ordinal(rows.imports[2]) == 4);
+    check(|sources|::importer(rows.imports[3]) == io && |sources|::ordinal(rows.imports[3]) == 0);
     check(first < files.length && io < files.length && authority < files.length);
     installed(files[first], @bytes[..rows.byte_count], first, "language/core/types/drop.omg");
     installed(files[io], @bytes[..rows.byte_count], io, "language/core/sandbox/streams.omg");
@@ -277,7 +276,7 @@ public machine test_product_core_aliases_share_a_page_and_retain_nested_imports(
     // The missing nested page must invalidate even the earlier alias rows.
     check(!|local_sources|::assemble(@input, @mutable files[..3], 1, @mutable bytes[..], 8, @mutable rows));
     check(rows.import_count == 0 && rows.file_count == 0 && rows.byte_count == 0);
-    check(rows.roots.deferred_bodies in |sources|::DeferredBodies::None);
+    check(|sources|::deferred(@rows.roots) in |sources|::DeferredBodies::None);
 
     machine installed(
         page: |custody|::SourceFile,
@@ -313,7 +312,7 @@ public machine test_product_rejects_unavailable_and_build_only_imports()
     mutable rows: |prelude|::PreparedSources;
     check(!|local_sources|::assemble(@input, @mutable files[..], 1, @mutable bytes[..], 8, @mutable rows));
     check(rows.import_count == 0 && rows.file_count == 0 && rows.byte_count == 0);
-    check(rows.roots.deferred_bodies in |sources|::DeferredBodies::None);
+    check(|sources|::deferred(@rows.roots) in |sources|::DeferredBodies::None);
 }
 
 public machine test_named_product_keeps_one_owner_across_imports()
@@ -340,8 +339,8 @@ public machine test_named_product_keeps_one_owner_across_imports()
     mutable rows: |prelude|::PreparedSources;
     check(|local_sources|::assemble_package(key, @input, @mutable files[..], 2, @mutable pool[..], 13, @mutable rows));
     check(rows.file_count == 3 && rows.import_count == 2 && rows.byte_count > 13);
-    check(rows.roots.deferred_bodies in |sources|::DeferredBodies::Installed);
-    check(rows.imports[0].declaration_source_id == 1 && rows.imports[1].declaration_source_id == 2);
+    check(|sources|::deferred(@rows.roots) in |sources|::DeferredBodies::Installed);
+    check(|sources|::declaration(rows.imports[0]) == 1 && |sources|::declaration(rows.imports[1]) == 2);
     check(files[0].has_package_identity && |provenance|::package_key_eq(files[0].package_identity, key));
     check(files[1].has_package_identity && |provenance|::package_key_eq(files[1].package_identity, key));
     check(files[2].origin == |custody|::SOURCE_ORIGIN_TOOLCHAIN && !files[2].has_package_identity);
@@ -403,7 +402,7 @@ public machine test_product_paths_are_scoped_to_the_issuing_package()
     check(input.local_count == 2 && input.owners[1] == 3);
     check(!qualified("libmain", 2, 3, 0, @packages[..], @edges[..], @mutable input));
     check(!qualified("libmain", 3, 4, 0, @packages[..], @edges[..], @mutable input));
-    let local: [|ids|::Identifier; 1] = [|ids|::ident_source_backed(2, |rel|::SyntaxSourceSpan { source_id: 1, span: |rel|::SyntaxSpan { start: 0, end: 4 } })];
+    let local: [|ids|::Identifier; 1] = [|ids|::source_name(2, 1, 0, 4)];
     check(|authored|::select_import("main", 1, 2, |ids|::ident_missing(), @local[..], 1, @mutable input, scope, @packages[..], @edges[..], "libtwo"));
     check(input.local_count == 2 && input.count == 4 && input.package_count == 0);
     check(input.edges[3].ordinal == 1);
@@ -437,8 +436,8 @@ public machine test_product_paths_are_scoped_to_the_issuing_package()
     check(!|local_sources|::assemble_package(key, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
     check(|local_sources|::assemble_product(key, @packages[..], 0, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
     check(output.file_count == 3 && output.import_count == 4);
-    check(output.imports[0].declaration_source_id == 1 && output.imports[1].declaration_source_id == 1);
-    check(output.imports[2].declaration_source_id == 2 && output.imports[3].declaration_source_id == 1);
+    check(|sources|::declaration(output.imports[0]) == 1 && |sources|::declaration(output.imports[1]) == 1);
+    check(|sources|::declaration(output.imports[2]) == 2 && |sources|::declaration(output.imports[3]) == 1);
     // The first file is selected only by Build. Its own imports still
     // discover the second file. No synthesized entry import is needed.
     let first: |authored|::Occurrence = input.edges[0];
@@ -448,12 +447,12 @@ public machine test_product_paths_are_scoped_to_the_issuing_package()
     input.count = 2;
     check(!|local_sources|::assemble_product(key, @packages[..], 0, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
     check(|local_sources|::assemble_product(key, @packages[..], 1, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
-    check(output.roots.private_count == 1 && output.import_count == 2 && output.imports[0].importer_source_id == 1);
+    check(|sources|::private_count(@output.roots) == 1 && output.import_count == 2 && |sources|::importer(output.imports[0]) == 1);
     input.count = 0;
     check(!|local_sources|::assemble_product(key, @packages[..], 1, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
     check(!|local_sources|::assemble_product(key, @packages[..], 3, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
     check(|local_sources|::assemble_product(key, @packages[..], 2, @input, @mutable files[..], 3, @mutable pool[..], 24, @mutable output));
-    check(output.roots.private_count == 2 && output.import_count == 0);
+    check(|sources|::private_count(@output.roots) == 2 && output.import_count == 0);
     input.edges[0] = first;
     input.edges[1] = second;
     input.count = 4;
@@ -473,11 +472,8 @@ public machine test_product_paths_are_scoped_to_the_issuing_package()
         edges: @[|graph|::PackageDependencyEdge],
         imports: @mutable |authored|::EntryImports
     ) -> bool8 {
-        let root: |ids|::Identifier = |ids|::ident_source_backed(
-            generation,
-            |rel|::SyntaxSourceSpan { source_id: id, span: |rel|::SyntaxSpan { start: 0, end: 3 } }
-        );
-        let path: [|ids|::Identifier; 1] = [|ids|::ident_source_backed(generation, |rel|::SyntaxSourceSpan { source_id: id, span: |rel|::SyntaxSpan { start: 3, end: text.length } })];
+        let root: |ids|::Identifier = |ids|::source_name(generation, id, 0, 3);
+        let path: [|ids|::Identifier; 1] = [|ids|::source_name(generation, id, 3, text.length)];
         packages.length > 0 && |authored|::select_import(
             text,
             id,

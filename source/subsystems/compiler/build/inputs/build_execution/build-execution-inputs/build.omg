@@ -21,15 +21,7 @@ machine build(
         builder,
         |dependency|::from_source(Source::Path { location: "../../../../source-to-psi/representations/source-files/bundled-declarations" })
     );
-    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../source-to-psi/representations/syntax-trees" }));
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../../source-to-psi/representations/symbol-resolved-trees/symbol-table" })
-    );
-    _ = Build::dependency(
-        builder,
-        |dependency|::from_source(Source::Path { location: "../../../../source-to-psi/representations/typed-trees/type_records/type_system_indices" })
-    );
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../facade/build_inputs" }));
     _ = builder.tests.group::<|locals|::LocalSourceTests::run>();
     _ = builder.tests.group::<|test|::BuildExecutionInputsTests::run>();
     _ = builder.tests.group::<|checked_units|::CheckedUnitsTests::run>();

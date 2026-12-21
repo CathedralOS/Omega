@@ -13,6 +13,7 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/codec" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi/artifact/wire" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi-to-code/targets/target" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi-to-code" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../psi-to-code/driver/canonical_native_pipeline" }));
     _ = builder.tests.group::<|facade_tests|::CompilerFacadeTests::run>();
     _ = builder.tests.group::<|facade_tests|::CompilerFacadePipelineTests::run, |facade_tests|::with_facade_test_buffers>();

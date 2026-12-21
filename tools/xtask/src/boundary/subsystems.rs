@@ -505,3 +505,16 @@ pub(super) fn source_subsystem_violations(root: &Path) -> Vec<String> {
     violations.sort();
     violations
 }
+
+#[test]
+fn compiler_facade_and_build_follow_package_contracts() {
+    let root = crate::repo_root().expect("repository root");
+    let findings: Vec<_> = source_violations(&root)
+        .into_iter()
+        .filter(|finding| {
+            finding.contains("source/subsystems/compiler/facade/")
+                || finding.contains("source/subsystems/compiler/build/")
+        })
+        .collect();
+    assert!(findings.is_empty(), "{}", findings.join("\n"));
+}

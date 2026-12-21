@@ -1,3 +1,4 @@
+use {compiler_facade_build_entry}/build_entry.omg as admission;
 use {build_entry}/product/service_declarations.omg;
 use {build_entry}/host/package_closure.omg as packages;
 use {build_entry}/host/bundled_entry.omg as entered;
@@ -1709,41 +1710,16 @@ public machine select_entry(
     resolved: @|symbols|::ResolvedSyntaxSideTable,
     typed: @|types|::TypedSyntaxSideTable
 ) -> |execution|::BuildMachineSelectResult {
-    mutable candidates: [|execution|::TypedMachineCandidate; 4096];
-    let count: u64 = |execution|::typed_machine_candidates(resolved, typed, @inputs.selection, @mutable candidates[..]);
-    let selected: |execution|::BuildMachineSelectResult = |execution|::select_unique_build_machine(
-        @candidates[..],
-        count,
+    let entry: |admission|::Entry = |admission|::select(
+        resolved,
+        typed,
+        @inputs.selection,
         plan.authored_entry.source_id,
         plan.authored_entry.span_start,
         plan.authored_entry.span_end
     );
-    inputs.selected = selected;
-    inputs.entered_machine = |execution|::TypedMachineCandidate { .. };
-    inputs.entered_kind = 0;
-    let id: u64 = selected.symbol_id;
-    transition selected.status == |execution|::ADMIT_OK && id > 0 && id <= resolved.symbol_kind.length && count <= candidates.length {
-        true -> {
-            inputs.entered_kind = resolved.symbol_kind[id - 1];
-            inputs.entered_machine = admitted_machine(@candidates[..count], id, 0);
-            selected
-        },
-        false -> selected
-    }
-}
-
-// Keep the typed row from this selection. The publication has its own
-// machine IDs and cannot identify the original source span by itself.
-machine admitted_machine(
-    rows: @[|execution|::TypedMachineCandidate],
-    id: u64,
-    index: u64
-) -> |execution|::TypedMachineCandidate
-    requires index <= rows.length
-    terminates by rows.length - index {
-    transition {
-        index >= rows.length -> |execution|::TypedMachineCandidate { .. },
-        rows[index].symbol_id == id -> rows[index],
-        _ -> admitted_machine(rows, id, index + 1)
-    }
+    inputs.selected = entry.result;
+    inputs.entered_machine = entry.machine_row;
+    inputs.entered_kind = entry.kind;
+    entry.result
 }

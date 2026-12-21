@@ -1,0 +1,91 @@
+// Negative registration tests invalidate checked facts and simulate the
+// publisher's group sites. No fixture operation can grant a verdict.
+use {compiler_source_to_psi}/driver/source_batch/entry/test_entry.omg as driver;
+use {checked_program_to_psi}/production/build_requests.omg as publication;
+use {symbol_table}/resolved_syntax_side_table.omg as symbols;
+
+public machine revoke(
+    product: @mutable |driver|::CheckedProduct
+) {
+    product.verdict.admitted = false;
+}
+
+public machine admitted(
+    product: @|driver|::CheckedProduct
+) -> bool8 {
+    product.verdict.admitted
+}
+
+public machine published_symbol(
+    product: @|driver|::CheckedProduct,
+    machine_id: u64
+) -> u32 {
+    transition machine_id > 0 && machine_id <= product.lowered.machines.length {
+        true -> product.lowered.machines[machine_id - 1].sym_id,
+        false -> 0
+    }
+}
+
+public machine remove_requirement(
+    product: @mutable |driver|::CheckedProduct,
+    machine_id: u64
+) -> bool8 {
+    transition machine_id > 0 && machine_id <= product.lowered.machine_requirement.length {
+        false -> false,
+        true -> {
+            let present: bool8 = product.lowered.machine_requirement[machine_id - 1] != 0;
+            product.lowered.machine_requirement[machine_id - 1] = 0;
+            present
+        }
+    }
+}
+
+public machine group_sites(
+    build: @|driver|::CheckedProduct,
+    issuer: u32,
+    fingerprint: [u8; 32],
+    first: @[u8],
+    second: @[u8],
+    companion: @mutable |publication|::Companions
+) -> bool8 {
+    transition issuer > 0 && (issuer as u64) <= |symbols|::MAX_SYMBOLS && build.typed.selection_count == 2 {
+        false -> false,
+        true -> {
+            companion.fingerprint = fingerprint;
+            companion.groups.count = 2;
+            companion.groups.rows[0].selecting_machine = build.resolved.machine_name_spans[(issuer - 1) as u64];
+            companion.groups.rows[1].selecting_machine = companion.groups.rows[0].selecting_machine;
+            companion.groups.rows[0].request = build.typed.selections[0].operands;
+            companion.groups.rows[1].request = build.typed.selections[1].operands;
+            companion.groups.rows[0].request.subject.name = |symbols|::intern_name(@mutable companion.groups.names, first);
+            companion.groups.rows[1].request.subject.name = |symbols|::intern_name(@mutable companion.groups.names, second);
+            companion.groups.rows[0].request.subject.name != 0 && companion.groups.rows[1].request.subject.name != 0
+        }
+    }
+}
+
+public data Clause [copy] {
+    case Precondition;
+    case Postcondition;
+}
+
+public machine leave_obligation(
+    product: @mutable |driver|::CheckedProduct,
+    machine_id: u64,
+    clause: Clause
+) -> bool8 {
+    transition machine_id > 0 && machine_id <= product.lowered.residual_requires.length && machine_id <= product.lowered.residual_ensures.length {
+        false -> false,
+        true -> {
+            match clause {
+                Clause::Precondition -> {
+                    product.lowered.residual_requires[machine_id - 1] = true;
+                },
+                Clause::Postcondition -> {
+                    product.lowered.residual_ensures[machine_id - 1] = true;
+                }
+            };
+            true
+        }
+    }
+}

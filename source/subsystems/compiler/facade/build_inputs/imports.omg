@@ -4,20 +4,54 @@ use {syntax_trees_text}/storage/relocation.omg as spans;
 
 public data Identifier = |names|::Identifier;
 public data IdentifierTextArena = |names|::IdentifierTextArena;
-public data SyntaxSpan = |spans|::SyntaxSpan;
-public data SyntaxSourceSpan = |spans|::SyntaxSourceSpan;
-public const IDENT_KIND_MISSING: u8 = |names|::IDENT_KIND_MISSING;
-public const IDENT_KIND_OWNED: u8 = |names|::IDENT_KIND_OWNED;
-public const IDENT_KIND_SOURCE_BACKED: u8 = |names|::IDENT_KIND_SOURCE_BACKED;
 
-public machine ident_missing() -> Identifier {
+public machine ident_missing(
+) -> Identifier {
     |names|::ident_missing()
 }
 
-public machine ident_source_backed(generation: u32, span: SyntaxSourceSpan) -> Identifier {
-    |names|::ident_source_backed(generation, span)
+public machine source_name(
+    generation: u32,
+    source_id: u64,
+    start: u64,
+    end: u64
+) -> Identifier {
+    |names|::ident_source_backed(generation, |spans|::SyntaxSourceSpan { source_id: source_id, span: |spans|::SyntaxSpan { start: start, end: end } })
 }
 
-public machine ident_join_path_with(source: @[u8], arena: @mutable IdentifierTextArena, members: @[Identifier], separator: @[u8]) -> Identifier {
-    |names|::ident_join_path_with(source, arena, members, separator)
+public data Location [copy] {
+    missing: bool8;
+    valid: bool8;
+    start: u64;
+    end: u64;
+}
+
+public machine locate(
+    length: u64,
+    source_id: u64,
+    generation: u32,
+    id: Identifier
+) -> Location {
+    let start: u64 = id.source_span.span.start;
+    let end: u64 = id.source_span.span.end;
+    Location {
+        missing: id.kind == |names|::IDENT_KIND_MISSING,
+        valid: id.kind == |names|::IDENT_KIND_SOURCE_BACKED && id.source_gen == generation && id.source_span.source_id == source_id && start < end
+            && end <= length,
+        start: start,
+        end: end
+    }
+}
+
+public machine join(
+    source: @[u8],
+    arena: @mutable IdentifierTextArena,
+    members: @[Identifier]
+) -> @[u8] {
+    let path: Identifier = |names|::ident_join_path_with(source, arena, members, "/");
+    let length: u64 = arena.owned_len;
+    transition path.kind == |names|::IDENT_KIND_OWNED && length > 0 && length <= arena.owned_bytes.length {
+        true -> @arena.owned_bytes[..length],
+        false -> ""
+    }
 }

@@ -1,0 +1,115 @@
+// Native image compilation starts from saved Psi or a verified program.
+// Keep allocation inspection tied to the workspace that emitted the image.
+use {canonical_native_pipeline}/canonical_native_pipeline.omg as pipeline;
+use {canonical_native_pipeline}/psiart_to_canonical_native.omg as bridge;
+use {compiler_psi_to_code}/driver/psi_to_native.omg as driver;
+use {psi_artifact_codec}/inspection/scalar_inspection.omg;
+use {psi_artifact_codec}/publication/closed_module.omg;
+use {psi_artifact_wire}/codecs/machines/scalar_machine_body.omg as scalar_body;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg;
+
+public data Workspace = |bridge|::PsiartCanonicalNativeWorkspace;
+public data ExternalImports = |bridge|::ExternalImports;
+public data Emission [copy] {
+    admitted: bool8;
+    failed_stage: u8;
+    status_code: u32;
+    refusal_site: u64;
+    entry_machine_id: u64;
+    machine_count: u64;
+    abstract_operation_count: u64;
+    selected_instruction_count: u64;
+    allocated_vreg_count: u64;
+    encoded_instruction_count: u64;
+    target_profile: u8;
+    object_format: u8;
+    architecture: u8;
+    text_byte_length: u64;
+    image_byte_length: u64;
+    // The WIT companion occupies the tail of a component's wit-world section.
+    wit_byte_length: u64;
+    program_fingerprint: [u8; 32];
+}
+
+machine emission(
+    result: |pipeline|::CanonicalNativeResult
+) -> Emission {
+    Emission {
+        admitted: result.admitted,
+        failed_stage: result.failed_stage,
+        status_code: result.status_code,
+        refusal_site: result.refusal_site,
+        entry_machine_id: result.entry_machine_id,
+        machine_count: result.machine_count,
+        abstract_operation_count: result.abstract_operation_count,
+        selected_instruction_count: result.selected_instruction_count,
+        allocated_vreg_count: result.allocated_vreg_count,
+        encoded_instruction_count: result.encoded_instruction_count,
+        target_profile: result.target_profile,
+        object_format: result.object_format,
+        architecture: result.architecture,
+        text_byte_length: result.text_byte_length,
+        image_byte_length: result.image_byte_length,
+        wit_byte_length: result.wit_byte_length,
+        program_fingerprint: result.program_fingerprint
+    }
+}
+
+public data AllocationSummary [copy] {
+    admitted: bool8;
+    function_count: u64;
+    allocated_vreg_count: u64;
+}
+
+public machine allocation_summary(
+    workspace: @Workspace
+) -> AllocationSummary {
+    let summary: |pipeline|::AllocationSummary = |pipeline|::allocation_summary(@workspace.pipeline_workspace);
+    AllocationSummary {
+        admitted: summary.admitted,
+        function_count: summary.function_count,
+        allocated_vreg_count: summary.allocated_vreg_count
+    }
+}
+
+public machine no_imports(
+) -> ExternalImports {
+    |bridge|::no_imports()
+}
+
+public machine compile_saved_psi_to_native(
+    artifact_bytes: @[u8],
+    limits: |closed_module|::PsiLoadLimits,
+    profile: u8,
+    imports: ExternalImports,
+    workspace: @mutable Workspace,
+    output: @mutable [u8],
+    identities: @mutable [|semantic_prefix|::IdentitySlot],
+    scratch: @mutable |scalar_inspection|::InspectionWorkspace
+) -> Emission {
+    emission(|driver|::compile_saved_psi_to_native(artifact_bytes, limits, profile, imports, workspace, output, identities, scratch))
+}
+
+public machine compile_verified_psi_program(
+    profile: u8,
+    program: @mutable |scalar_inspection|::ScalarProgram,
+    parameters: @mutable [|scalar_body|::ScalarValue],
+    operations: @mutable [|scalar_body|::ScalarOperation],
+    arguments: @mutable [u64],
+    workspace: @mutable Workspace,
+    output: @mutable [u8]
+) -> Emission {
+    emission(|driver|::compile_verified_psi_program(profile, program, parameters, operations, arguments, workspace, output))
+}
+
+public const STAGE_NONE: u8 = |pipeline|::STAGE_NONE;
+public const STAGE_ADMIT: u8 = |pipeline|::STAGE_ADMIT;
+public const STAGE_SELECT: u8 = |pipeline|::STAGE_SELECT;
+public const STAGE_REWRITE: u8 = |pipeline|::STAGE_REWRITE;
+public const STAGE_ALLOCATE: u8 = |pipeline|::STAGE_ALLOCATE;
+public const STAGE_EMIT: u8 = |pipeline|::STAGE_EMIT;
+public const EMIT_REFUSAL_BUFFER_TOO_SMALL: u32 = |pipeline|::EMIT_REFUSAL_BUFFER_TOO_SMALL;
+public const BRIDGE_STAGE_DECODE: u8 = |bridge|::BRIDGE_STAGE_DECODE;
+public const BRIDGE_ERR_UNSUPPORTED_SHAPE: u32 = |bridge|::BRIDGE_ERR_UNSUPPORTED_SHAPE;
+public const BRIDGE_ERR_UNSUPPORTED_OP: u32 = |bridge|::BRIDGE_ERR_UNSUPPORTED_OP;
+public const BRIDGE_ERR_UNSUPPORTED_PROFILE: u32 = |bridge|::BRIDGE_ERR_UNSUPPORTED_PROFILE;
