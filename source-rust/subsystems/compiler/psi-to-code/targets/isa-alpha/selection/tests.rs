@@ -103,6 +103,7 @@ fn returned_literal_survives_reuse_of_the_callee_frame() {
     let first = Label::Function(MachineId::new(1).unwrap());
     let second = Label::Function(MachineId::new(2).unwrap());
     let saved = Fixed(16);
+    let slot = PlaceId::new(1).unwrap();
     let expected = b"first\0literal crossing a chunk";
     let mut code = vec![
         Instruction::Call(first),
@@ -123,13 +124,13 @@ fn returned_literal_survives_reuse_of_the_callee_frame() {
     ]);
     for (label, bytes) in [(first, expected.as_slice()), (second, b"other")] {
         let mut sel = selector();
-        sel.locals.push((p(1), 0));
+        sel.locals.push((slot, 0));
         sel.byte_locals
-            .push((p(1), LocalByteSequence::ViewSlot { writable: false }));
+            .push((slot, LocalByteSequence::ViewSlot { writable: false }));
         sel.code
             .extend([Instruction::Label(label), Instruction::EnterFrame]);
-        sel.establish_byte_sequence_literal(p(1), bytes).unwrap();
-        sel.byte_sequence_backing_ptr(p(1), RESULT).unwrap();
+        sel.establish_byte_sequence_literal(slot, bytes).unwrap();
+        sel.byte_sequence_backing_ptr(slot, RESULT).unwrap();
         sel.code
             .extend([Instruction::LeaveFrame, Instruction::Return]);
         code.extend(sel.code);
