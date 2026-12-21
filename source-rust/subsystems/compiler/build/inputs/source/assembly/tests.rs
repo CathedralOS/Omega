@@ -770,3 +770,96 @@ fn alternate_build_entry_excludes_sibling_root_build_entry_from_product_scope() 
         "{diagnostics:?}"
     );
 }
+
+#[test]
+fn implicit_catalog_reuse_preserves_build_judgment_and_requires_identical_sources() {
+    let root = fixture_repository::root()
+        .join("tests/fixtures/calls/run/scalar_contract_route_exit/build.omg")
+        .canonicalize()
+        .unwrap();
+    let mut catalogue = source_compiler::CompilationSources::default();
+    let mut timings = CompileTimings::default();
+    let checkpoint = ImmutableSourceParseCheckpoint::prepare_from_sources(
+        &root,
+        None,
+        None,
+        &mut timings,
+        &mut catalogue,
+    )
+    .unwrap();
+    let (_, build) = checkpoint
+        .assemble(None, &Default::default(), &mut timings, &mut catalogue)
+        .unwrap();
+    let stage = build.build_stage_source().unwrap();
+    let mut checked = stage.implicit_build_catalog().unwrap();
+    let judge = |stage: source_compiler::BuildStageSource| {
+        let mut timings = CompileTimings::default();
+        stage
+            .prepare_side_table(&Default::default(), &mut timings)
+            .unwrap()
+            .judge_and_publish(
+                source_compiler::BuildEntry::Selected,
+                terminal_codec::TerminalPublication::Invocation,
+                &mut timings,
+            )
+            .unwrap()
+    };
+    let full = judge(stage.clone());
+    let mut repeated = stage.clone();
+    repeated.reuse_build_catalog(&checked);
+    assert!(Arc::ptr_eq(&repeated.parsed.files, &stage.parsed.files));
+    let projected = judge(repeated);
+    assert!(projected.stats.syntax.total_node_count < full.stats.syntax.total_node_count);
+    assert_eq!(projected.stats.lowered_psi, full.stats.lowered_psi);
+    assert_eq!(projected.invocation.entry_name, full.invocation.entry_name);
+
+    checked[0].source = Arc::from("");
+    let mut changed = stage.clone();
+    changed.reuse_build_catalog(&checked);
+    assert_eq!(changed.parsed.syntax, stage.parsed.syntax);
+}
+
+#[test]
+fn explicit_float_types_literals_and_imports_keep_the_full_catalog() {
+    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "build-float-demand",
+        false,
+    )
+    .unwrap();
+    let root = directory.path().join("build.omg");
+    for (import, statement) in [
+        ("", "let value: f64 = 1u8 as f64;"),
+        ("", "let value: bool = 0.5 < 1.0;"),
+        (
+            "use {omega}/language/core/float/float_operations.omg as fp;",
+            "let value: |fp|::FloatClass = |fp|::FloatClass::NaN;",
+        ),
+    ] {
+        std::fs::write(
+            &root,
+            format!("{import}\nmachine build(builder: @mutable BuildPlan) {{ {statement} }}"),
+        )
+        .unwrap();
+        let mut catalogue = source_compiler::CompilationSources::default();
+        let mut timings = CompileTimings::default();
+        let checkpoint = ImmutableSourceParseCheckpoint::prepare_from_sources(
+            &root,
+            None,
+            None,
+            &mut timings,
+            &mut catalogue,
+        )
+        .unwrap();
+        let (_, build) = checkpoint
+            .assemble(None, &Default::default(), &mut timings, &mut catalogue)
+            .unwrap();
+        let mut stage = build.build_stage_source().unwrap();
+        if import.is_empty() {
+            let catalog = stage.implicit_build_catalog().unwrap();
+            stage.reuse_build_catalog(&catalog);
+            assert_eq!(stage.parsed.syntax, build.parsed.syntax);
+        } else {
+            assert!(stage.implicit_build_catalog().is_none());
+        }
+    }
+}
