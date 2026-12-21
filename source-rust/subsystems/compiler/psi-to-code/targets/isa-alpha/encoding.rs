@@ -12,10 +12,12 @@ const FIRST_CONSTANT_POOL: u8 = 32; // Dynamic constant pool uses any unused reg
 #[derive(Default)]
 pub(crate) struct Tape {
     bytes: Vec<u8>,
+    literals: Vec<u8>,
+    literal_fixups: Vec<(usize, usize)>, // Immediate slot and byte offset in the literal suffix.
     function_offsets: Vec<(MachineId, usize)>, // Sorted by `MachineId`; absolute byte offsets.
     block_offsets: Vec<((MachineId, BlockId), usize)>, // Sorted by `(MachineId, BlockId)`.
     local_offsets: Vec<((MachineId, usize), usize)>, // Sorted by `(MachineId, local_id)`.
-    indirect_dispatch_offset: Option<usize>,   // Single shared indirect-call dispatch stub offset.
+    indirect_dispatch_offset: Option<usize>, // Single shared indirect-call dispatch stub offset.
     indirect_dispatch_node_offsets: Vec<(usize, usize)>, // Sorted by binary-search node index.
     runtime_helper_offsets: Vec<(AlphaRuntimeHelper, usize)>, // Sorted by helper variant.
     runtime_helper_local_offsets: Vec<((AlphaRuntimeHelper, usize), usize)>, // Sorted by `(helper, local)`.
@@ -112,6 +114,19 @@ impl Tape {
                         return Err(format!("duplicate Alpha label {label:?}"));
                     }
                 }
+                Instruction::LiteralAddress(number) => {
+                    self.bytes.extend([0x01, physical(number)?]);
+                    self.literal_fixups
+                        .push((self.bytes.len(), self.literals.len()));
+                    self.bytes.extend([0; 8]);
+                }
+                Instruction::LiteralBytes { bytes, used } => {
+                    self.literals.extend_from_slice(
+                        bytes
+                            .get(..usize::from(used))
+                            .ok_or("invalid Alpha literal chunk")?,
+                    );
+                }
                 Instruction::Imm(number, bits) => {
                     self.bytes.extend([0x01, physical(number)?]);
                     self.bytes.extend(bits.to_le_bytes());
@@ -172,7 +187,7 @@ impl Tape {
                     ));
                 }
             }
-            if self.bytes.len() > MAX_TAPE_BYTES {
+            if self.bytes.len() + self.literals.len() > MAX_TAPE_BYTES {
                 return Err("Alpha tape exceeds the seed loader limit".into());
             }
         }
@@ -506,6 +521,13 @@ impl Tape {
                 .ok_or_else(|| format!("unresolved Alpha label {label:?}"))?;
             self.bytes[index..index + 8].copy_from_slice(&(offset as u64).to_le_bytes());
         }
+        // Absolute Alpha addresses start at tape byte zero. Only now do
+        // we know the size of every compacted function and helper.
+        for (slot, offset) in self.literal_fixups {
+            let address = (self.bytes.len() + offset) as u64;
+            self.bytes[slot..slot + 8].copy_from_slice(&address.to_le_bytes());
+        }
+        self.bytes.extend(self.literals);
         Ok(self.bytes)
     }
 }
@@ -559,7 +581,10 @@ fn is_dead_in_block(register: Register, rest: &[Instruction], in_runtime_helper:
     let limit = rest.len().min(MAX_DEADNESS_SCAN);
     for &instruction in &rest[..limit] {
         match instruction {
-            Instruction::Imm(destination, _) | Instruction::Read(destination) => {
+            Instruction::LiteralBytes { .. } => {}
+            Instruction::LiteralAddress(destination)
+            | Instruction::Imm(destination, _)
+            | Instruction::Read(destination) => {
                 if destination == register {
                     return true;
                 }
@@ -651,6 +676,8 @@ fn forward_dead_scratch(
             Some(Instruction::LoadByte(target, address))
         }
         Instruction::Label(_)
+        | Instruction::LiteralAddress(_)
+        | Instruction::LiteralBytes { .. }
         | Instruction::Imm(_, _)
         | Instruction::Mov(_, _)
         | Instruction::Add(_, _)
@@ -711,6 +738,8 @@ fn fold_constant_operand(
         }
         Instruction::Write(source) if source == scratch => Some(Instruction::Write(const_register)),
         Instruction::Label(_)
+        | Instruction::LiteralAddress(_)
+        | Instruction::LiteralBytes { .. }
         | Instruction::Imm(_, _)
         | Instruction::Mov(_, _)
         | Instruction::Add(_, _)
@@ -763,7 +792,9 @@ fn update_frame_address_cache(
             *last_r3_disp = None;
             *last_r8_disp = None;
         }
-        Instruction::Imm(destination, _)
+        Instruction::LiteralBytes { .. } => {}
+        Instruction::LiteralAddress(destination)
+        | Instruction::Imm(destination, _)
         | Instruction::Mov(destination, _)
         | Instruction::Add(destination, _)
         | Instruction::Sub(destination, _)
@@ -882,7 +913,9 @@ fn mark_used_registers(instruction: Instruction, used: &mut [bool; 256]) {
         | Instruction::LeaveFrame
         | Instruction::LocalAddress(_)
         | Instruction::IncomingStackAddress(_) => {}
-        Instruction::Imm(register, _)
+        Instruction::LiteralBytes { .. } => {}
+        Instruction::LiteralAddress(register)
+        | Instruction::Imm(register, _)
         | Instruction::JumpZero(register, _)
         | Instruction::Read(register)
         | Instruction::Write(register)

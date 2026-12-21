@@ -229,6 +229,8 @@ impl Binding<'_> {
                 ]);
             }
             Imm(destination, bits) => self.write(destination, |target| Imm(target, bits))?,
+            LiteralAddress(destination) => self.write(destination, LiteralAddress)?,
+            LiteralBytes { .. } => self.code.push(instruction),
             Mov(destination, source) => self.copy(destination, source)?,
             Add(destination, source) => self.arithmetic(destination, source, Add)?,
             Sub(destination, source) => self.arithmetic(destination, source, Sub)?,
