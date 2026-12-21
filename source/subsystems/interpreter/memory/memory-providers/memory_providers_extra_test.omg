@@ -4,6 +4,7 @@
 use {interpreter_memory_materialization}/fragment_writes.omg as fw;
 use {interpreter_memory_materialization}/materialization.omg as mat;
 use backing/provider_backing.omg as backing;
+use backing/value_image_codec.omg as vi;
 use backing/provider_storage.omg as storage;
 use lifecycle/lifecycle.omg as life;
 use lifecycle/entry_supply.omg as supply;
@@ -3739,6 +3740,8 @@ public machine test_access_image_roundtrip_with_full_domain_table()
     fill_bytes_pattern(@mutable image[..], 0u64, 24u64, 9u8);
     fill_bytes_pattern(@mutable output[..], 0u64, 24u64, 0u8);
     image[23u64] = 42u8;
+    let scalar_bits: u128 = (227u128 << 120u128) | 4660u128;
+    assert_true(|vi|::encode_scalar_bytes(scalar_bits, 16u64, false, @mutable image[4u64..20u64]));
     let ready: |life|::InitializationPlanOutcome = |life|::complete_access_initialization_plan(
         |life|::InitializationPlanInput {
             granted_domain: 10u64,
@@ -3846,6 +3849,8 @@ public machine test_access_image_roundtrip_with_full_domain_table()
         request
     );
     assert_true(done.status == |resident|::RESIDENT_OK && done.extracted_length == 24u64 && !residents[9u64].live);
+    let decoded: |vi|::DecodedScalarBits = |vi|::decode_scalar_bytes(@output[4u64..20u64], 16u64, false);
+    assert_true(decoded.ok && decoded.bits == scalar_bits && output[4u64] == 227u8 && output[19u64] == 52u8);
     assert_true(output[0u64] == 9u8 && output[23u64] == 42u8 && done.updated_extent_domain_count == 20u64);
     assert_true(verify_sorted_domains(@domains[..], 20u64, 0u64));
 }

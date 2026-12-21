@@ -20,11 +20,7 @@ use {interpreter_memory_custody}/field_stores.omg as mcust_store;
 use {interpreter_memory_extents}/extent.omg as mext;
 use {interpreter_memory_extents}/loans_and_claims.omg as mext_lc;
 use {interpreter_memory_extents}/mapping.omg as mext_map;
-use {interpreter_memory_primitives}/memory_primitives.omg as mprim_ep;
-use {interpreter_memory_providers}/memory_providers.omg as mprov_ep;
-use {interpreter_memory_providers}/backing/value_image_codec.omg as mprov_vi;
 use {interpreter_memory_references}/views/aggregate_views.omg as mref_av;
-use {interpreter_memory_references}/memory_references.omg as mref_ep;
 use {interpreter_memory_references}/placed/placed.omg as mref_placed;
 use {interpreter_memory_references}/views/reference_returns.omg as mref_ret;
 use {interpreter_memory_storage}/memory_storage.omg as mstor_ep;
@@ -72,7 +68,6 @@ public const MEMORY_ERR_STRUCTURAL_STORAGE_GUARD: u8 = 14u8;
 public const MEMORY_ERR_STRUCTURAL_COPY_OBSERVE: u8 = 15u8;
 public const MEMORY_ERR_STRUCTURAL_MUTATE: u8 = 16u8;
 public const MEMORY_ERR_MEMORY_STORAGE_SUBSYSTEM: u8 = 17u8;
-public const MEMORY_ERR_PRIMITIVES_PROVIDERS_OR_REFS: u8 = 18u8;
 
 public data MemoryExtentAndHomeRequest [copy] {
     root_base: u64;
@@ -1077,52 +1072,6 @@ public machine execute_memory_storage_subsystem_roundtrip(
                 decoded_rep_bits: ev_res.decoded_scalar_bits,
                 live_binding_token: ars_res.live_binding_token,
                 arena_loaded_u64: arena_res.loaded_u64
-            }
-    }
-}
-
-public data MemoryPrimitivesProvidersRefsOutcome [copy] {
-    status: u8;
-    aligned_offset: u64;
-    encoded_lsb: u8;
-    ranges_intersect: bool8;
-    access_covered: bool8;
-}
-
-// Exercises all 27 modules across `memory-primitives` (11), `memory-providers` (8), and
-// `memory-references` (8) via their package entrypoints facades.
-public machine verify_memory_primitives_providers_and_references(
-    unaligned_offset: u64,
-    alignment: u64,
-    load_ordering: u8,
-    scalar_bits: u64,
-    available_access: u8,
-    requested_access: u8,
-    backing_type_size: u64
-) -> MemoryPrimitivesProvidersRefsOutcome {
-    let aligned: u64 = |mprim_ep|::mp_align_up_u64(unaligned_offset, alignment);
-    let load_ok: bool8 = |mprim_ep|::mp_ordering_valid_for_load(load_ordering);
-    let intersect: bool8 = |mprov_ep|::mprov_ranges_intersect(0u64, 8u64, 4u64, 12u64);
-    let encoded: |mprov_vi|::EncodedScalarBytes = |mprov_ep|::mprov_encode_scalar_bytes(scalar_bits, 2u64, true);
-    let covers: bool8 = |mref_ep|::mref_access_covers(available_access, requested_access);
-    let view: |mref_av|::AggregateViewRegion = |mref_av|::AggregateViewRegion { structural_type: 1u64, byte_offset: 0u64, byte_length: 8u64 };
-    let fits: bool8 = |mref_ep|::mref_region_fits(view, 8u64, backing_type_size);
-    match load_ok && encoded.ok && covers && fits {
-        true ->
-            MemoryPrimitivesProvidersRefsOutcome {
-                status: MEMORY_OK,
-                aligned_offset: aligned,
-                encoded_lsb: encoded.bytes[0u64],
-                ranges_intersect: intersect,
-                access_covered: covers
-            },
-        false ->
-            MemoryPrimitivesProvidersRefsOutcome {
-                status: MEMORY_ERR_PRIMITIVES_PROVIDERS_OR_REFS,
-                aligned_offset: aligned,
-                encoded_lsb: encoded.bytes[0u64],
-                ranges_intersect: intersect,
-                access_covered: covers
             }
     }
 }

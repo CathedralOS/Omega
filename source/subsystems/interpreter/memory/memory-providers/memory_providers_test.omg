@@ -2,7 +2,7 @@
 // read/write/retire, single-lookup liveness + prepare_view admission, and
 // carrier layout / little-endian & big-endian scalar value-image codecs.
 
-use memory_providers.omg as mprove;
+use lifecycle/entry_supply.omg as supply;
 use lifecycle/runs.omg as run_ops;
 use lifecycle/profiles.omg as prof;
 use lifecycle/resident_fields.omg as rf;
@@ -143,16 +143,44 @@ public machine test_value_image_carrier_and_endian_codecs()
     let overflow: |vi|::TargetCarrierLayout = |vi|::build_carrier_layout(|vi|::U64_MAX_VI, 8u64, 4u64, 4u64);
     assert_true(layout.ok && layout.descriptor_byte_size == 16u64 && !overflow.ok);
 
-    let val: u64 = 305419896u64;
-    let enc_le: |vi|::EncodedScalarBytes = |vi|::encode_scalar_bytes(val, 4u64, true);
-    let enc_be: |vi|::EncodedScalarBytes = |vi|::encode_scalar_bytes(val, 4u64, false);
-    assert_true(enc_le.ok && enc_le.bytes[0u64] == 120u8 && enc_le.bytes[3u64] == 18u8);
-    assert_true(enc_be.ok && enc_be.bytes[0u64] == 18u8 && enc_be.bytes[3u64] == 120u8);
-
-    let dec_le: |vi|::DecodedScalarBits = |vi|::decode_scalar_bytes(enc_le.bytes, 4u64, true);
-    let dec_be: |vi|::DecodedScalarBits = |vi|::decode_scalar_bytes(enc_be.bytes, 4u64, false);
-    assert_true(dec_le.ok && dec_le.bits == val);
-    assert_true(dec_be.ok && dec_be.bits == val);
+    let val: u128 = 305419896u128;
+    mutable buf: [u8; 18] = [
+        7u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        9u8
+    ];
+    assert_true(|vi|::encode_scalar_bytes(val, 4u64, true, @mutable buf[1u64..5u64]));
+    assert_true(buf[1u64] == 120u8 && buf[4u64] == 18u8 && |vi|::decode_scalar_bytes(@buf[1u64..5u64], 4u64, true).bits == val);
+    assert_true(|vi|::encode_scalar_bytes(val, 4u64, false, @mutable buf[1u64..5u64]));
+    assert_true(buf[1u64] == 18u8 && buf[4u64] == 120u8 && |vi|::decode_scalar_bytes(@buf[1u64..5u64], 4u64, false).bits == val);
+    let odd: u128 = (171u128 << 64u128) | 4660u128;
+    assert_true(|vi|::encode_scalar_bytes(odd, 9u64, false, @mutable buf[1u64..10u64]));
+    assert_true(buf[1u64] == 171u8 && buf[8u64] == 18u8 && buf[9u64] == 52u8 && |vi|::decode_scalar_bytes(@buf[1u64..10u64], 9u64, false).bits == odd);
+    let wide: u128 = (254u128 << 120u128) | odd;
+    assert_true(|vi|::encode_scalar_bytes(wide, 16u64, true, @mutable buf[1u64..17u64]));
+    assert_true(buf[1u64] == 52u8 && buf[9u64] == 171u8 && buf[16u64] == 254u8 && |vi|::decode_scalar_bytes(@buf[1u64..17u64], 16u64, true).bits == wide);
+    assert_true(|vi|::encode_scalar_bytes(wide, 16u64, false, @mutable buf[1u64..17u64]));
+    assert_true(buf[1u64] == 254u8 && buf[8u64] == 171u8 && buf[16u64] == 52u8 && |vi|::decode_scalar_bytes(@buf[1u64..17u64], 16u64, false).bits == wide);
+    assert_true(!|vi|::encode_scalar_bytes(0u128, 0u64, true, @mutable buf[0u64..0u64]));
+    assert_true(!|vi|::encode_scalar_bytes(0u128, 17u64, true, @mutable buf[0u64..17u64]));
+    assert_true(!|vi|::encode_scalar_bytes(0u128, 16u64, true, @mutable buf[1u64..16u64]));
+    assert_true(!|vi|::decode_scalar_bytes(@buf[1u64..17u64], 8u64, false).ok && !|vi|::decode_scalar_bytes(@buf[..], 18u64, true).ok);
+    assert_true(buf[0u64] == 7u8 && buf[1u64] == 254u8 && buf[16u64] == 52u8 && buf[17u64] == 9u8);
 }
 
 public machine test_replacement_receipt_sorted_validation()
@@ -202,11 +230,11 @@ public machine test_replacement_receipt_sorted_validation()
     assert_true(!|ps|::validate_replacement_receipts_sorted(@unsorted_projected[..], 2u64, @unsorted_receipts[..], 2u64));
 }
 
-public machine test_wired_all_memory_providers_entrypoints()
+public machine test_provider_ranges_bindings_and_empty_tables()
     satisfies InterpreterMemoryProvidersTests::run
     crashes? Trap {
-    assert_true(|mprove|::mprov_ranges_intersect(0u64, 8u64, 4u64, 12u64));
-    assert_true(!|mprove|::mprov_ranges_intersect(0u64, 4u64, 4u64, 8u64));
+    assert_true(|supply|::ranges_overlap(0u64, 8u64, 4u64, 12u64));
+    assert_true(!|supply|::ranges_overlap(0u64, 4u64, 4u64, 8u64));
 
     let b1: |ps|::ProviderStorageBinding = |ps|::ProviderStorageBinding {
         allocation_slot: 1u64,
@@ -222,20 +250,18 @@ public machine test_wired_all_memory_providers_entrypoints()
         has_resident: false,
         resident_slot: 0u64
     };
-    assert_true(|mprove|::mprov_bindings_equal(b1, b1));
-    assert_true(!|mprove|::mprov_bindings_equal(b1, b2));
+    assert_true(|prof|::bindings_equal(b1, b1));
+    assert_true(!|prof|::bindings_equal(b1, b2));
 
     let no_proj: [|ps|::ProjectedClaimRow; 0] = [];
     let no_rcpt: [|ps|::CompletionReceiptRow; 0] = [];
-    assert_true(|mprove|::mprov_validate_replacement_receipts_sorted(@no_proj[..], 0u64, @no_rcpt[..], 0u64));
+    assert_true(|ps|::validate_replacement_receipts_sorted(@no_proj[..], 0u64, @no_rcpt[..], 0u64));
 
     let regs: [|prof|::ResourceRegion; 0] = [];
     assert_true(|rf|::check_complete_stable_read_supply(@regs[..], 0u64));
     assert_true(!|rf|::check_complete_stable_read_supply(@regs[..], 8u64));
 
     assert_true(|run_ops|::empty_run_descriptor().length == 0u64);
-    let enc: |vi|::EncodedScalarBytes = |mprove|::mprov_encode_scalar_bytes(4660u64, 2u64, true);
-    assert_true(enc.ok && enc.bytes[0u64] == 52u8 && enc.bytes[1u64] == 18u8);
 }
 
 public machine test_provider_backing_unbounded_slices()
@@ -472,7 +498,7 @@ public machine test_profiles_unbounded_decode_and_heapsort_reach()
     fill_profile_decode_inputs_loop(@mutable raw_ext[..], @mutable raw_atom[..], 0u64);
 
     mutable out_ext: [|prof|::TransferRule; 24] = zero_value::<[|prof|::TransferRule; 24]>();
-    let ext_ok: |prof|::DecodeExternalHeaderOutcome = |mprove|::mprov_decode_external_capability_into(
+    let ext_ok: |prof|::DecodeExternalHeaderOutcome = |prof|::decode_external_capability_into(
         2u64,
         1u64,
         3u64,
@@ -490,7 +516,7 @@ public machine test_profiles_unbounded_decode_and_heapsort_reach()
 
     // Negative twin: undersized 16-entry output slice returns PROFILE_ERR_CAPACITY.
     mutable small_ext: [|prof|::TransferRule; 16] = zero_value::<[|prof|::TransferRule; 16]>();
-    let ext_cap: |prof|::DecodeExternalHeaderOutcome = |mprove|::mprov_decode_external_capability_into(
+    let ext_cap: |prof|::DecodeExternalHeaderOutcome = |prof|::decode_external_capability_into(
         2u64,
         1u64,
         3u64,
@@ -506,7 +532,7 @@ public machine test_profiles_unbounded_decode_and_heapsort_reach()
     assert_true(ext_cap.status == |prof|::PROFILE_ERR_CAPACITY);
 
     mutable out_atom: [|prof|::AtomicTransferRule; 24] = zero_value::<[|prof|::AtomicTransferRule; 24]>();
-    let atom_ok: |prof|::DecodeAtomicHeaderOutcome = |mprove|::mprov_decode_atomic_capability_into(
+    let atom_ok: |prof|::DecodeAtomicHeaderOutcome = |prof|::decode_atomic_capability_into(
         2u64,
         1u64,
         1u64,
@@ -521,7 +547,7 @@ public machine test_profiles_unbounded_decode_and_heapsort_reach()
 
     // Negative twin: undersized 16-entry atomic output slice returns PROFILE_ERR_CAPACITY.
     mutable small_atom: [|prof|::AtomicTransferRule; 16] = zero_value::<[|prof|::AtomicTransferRule; 16]>();
-    let atom_cap: |prof|::DecodeAtomicHeaderOutcome = |mprove|::mprov_decode_atomic_capability_into(
+    let atom_cap: |prof|::DecodeAtomicHeaderOutcome = |prof|::decode_atomic_capability_into(
         2u64,
         1u64,
         1u64,
@@ -537,18 +563,18 @@ public machine test_profiles_unbounded_decode_and_heapsort_reach()
     mutable raw_reach: [u64; 48] = zero_value::<[u64; 48]>();
     fill_unsorted_reach_48_loop(@mutable raw_reach[..], 0u64);
     mutable out_reach: [u64; 48] = zero_value::<[u64; 48]>();
-    let reach_ok: |prof|::DecodeReachHeaderOutcome = |mprove|::mprov_decode_boundary_reach_into(48u64, 48u64, @raw_reach[..], @mutable out_reach[..]);
+    let reach_ok: |prof|::DecodeReachHeaderOutcome = |prof|::decode_boundary_reach_into(48u64, 48u64, @raw_reach[..], @mutable out_reach[..]);
     assert_true(reach_ok.status == |prof|::PROFILE_OK && reach_ok.service_count == 40u64);
     assert_true(out_reach[0u64] == 1u64 && out_reach[19u64] == 20u64 && out_reach[39u64] == 40u64);
 
     // Negative twin: undersized 32-entry output slice returns PROFILE_ERR_CAPACITY.
     mutable small_reach: [u64; 32] = zero_value::<[u64; 32]>();
-    let reach_cap: |prof|::DecodeReachHeaderOutcome = |mprove|::mprov_decode_boundary_reach_into(48u64, 48u64, @raw_reach[..], @mutable small_reach[..]);
+    let reach_cap: |prof|::DecodeReachHeaderOutcome = |prof|::decode_boundary_reach_into(48u64, 48u64, @raw_reach[..], @mutable small_reach[..]);
     assert_true(reach_cap.status == |prof|::PROFILE_ERR_CAPACITY);
 
     // Negative twin: zero service id at slot 47 fails closed with PROFILE_ERR_CONTENT_MISMATCH.
     raw_reach[47u64] = 0u64;
-    let reach_zero: |prof|::DecodeReachHeaderOutcome = |mprove|::mprov_decode_boundary_reach_into(48u64, 48u64, @raw_reach[..], @mutable out_reach[..]);
+    let reach_zero: |prof|::DecodeReachHeaderOutcome = |prof|::decode_boundary_reach_into(48u64, 48u64, @raw_reach[..], @mutable out_reach[..]);
     assert_true(reach_zero.status == |prof|::PROFILE_ERR_CONTENT_MISMATCH);
 }
 
