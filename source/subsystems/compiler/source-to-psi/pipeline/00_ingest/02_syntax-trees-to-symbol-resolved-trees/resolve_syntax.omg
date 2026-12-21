@@ -3776,7 +3776,7 @@ machine enqueue_application(
         tables: @|trees|::SyntaxTreeTables,
         target: u32,
         formals: |rel|::PageHandleSpan,
-        arguments: |rel|::PageHandleSpan,
+        inputs: |rel|::PageHandleSpan,
         scope: u32,
         stack: @mutable WorkStack,
         resolved: @mutable ResolvedSyntaxSideTable,
@@ -3787,24 +3787,32 @@ machine enqueue_application(
             false -> {},
             true -> {
                 let offset: u32 = remaining - 1;
-                let slot: u64 = ((arguments.start.arena_index as u64) -| 1) + (offset as u64);
+                let slot: u64 = ((inputs.start.arena_index as u64) -| 1) + (offset as u64);
                 transition {
-                    arguments.start.generation != tables.text.sources[0].generation || arguments.start.arena_index == 0 || slot >= tables.type_references.argument_count || slot >= tables.type_references.arguments.length ->
+                    inputs.start.generation != tables.text.sources[0].generation || inputs.start.arena_index == 0 || slot >= tables.type_references.argument_count || slot >= tables.type_references.arguments.length ->
                         record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, scope, 0),
                     _ -> {
                         let handle: |rel|::PageHandle = tables.type_references.arguments[slot];
                         // The declaration can belong to another syntax page.
                         // Read its indexed binder, never the caller's type parameters.
                         let binder: u32 = |rside|::formal_binder(resolved, target, offset);
-                        let complete: bool8 = arguments.count == formals.count;
+                        let complete: bool8 = inputs.count == formals.count;
                         let handled_impl: bool8 = complete && |implementations|::argument(source, tables, target, binder, handle, scope, resolved);
                         match handled_impl {
                             true -> {
                                 let id: u64 = handle.arena_index as u64;
-                                match is_ok(resolved) && id > 0 && id <= resolved.type_syms.length {
+                                match is_ok(resolved) && id > 0 && id <= resolved.type_syms.length && id <= tables.type_references.nodes.length {
                                     true -> {
                                         let selected: u32 = resolved.type_syms[id - 1];
                                         request_implementation(resolved, selected);
+                                        // The provider is selected in the conformance namespace.
+                                        // Its type arguments still belong to the caller's scope.
+                                        match tables.type_references.nodes[id - 1] {
+                                            |types|::TypeReferenceNode::Generic { arguments,.. } ->
+                                                enqueue_handle_slice(@tables.type_references.arguments[..], arguments, WORK_TYPE, scope, stack, resolved),
+                                            |types|::TypeReferenceNode::Named { .. } -> {},
+                                            _ -> record_refusal(resolved, REFUSAL_INVALID_HANDLE, 0, 0, scope, selected)
+                                        };
                                     },
                                     false -> {}
                                 };
@@ -3822,7 +3830,7 @@ machine enqueue_application(
                                 push_work(stack, work_kind, handle, scope, resolved);
                             }
                         };
-                        push_arguments(source, tables, target, formals, arguments, scope, stack, resolved, offset)
+                        push_arguments(source, tables, target, formals, inputs, scope, stack, resolved, offset)
                     }
                 }
             }

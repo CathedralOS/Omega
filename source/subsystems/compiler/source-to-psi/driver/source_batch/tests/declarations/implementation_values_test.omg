@@ -56,7 +56,6 @@ machine check_value(
     check(|types|::type_data_a(@typed.pool, instance) == data_owner && |types|::type_data_c(@typed.pool, instance) == 2);
     // A local provider symbol has no portable artifact identity yet.
     check(|types|::structured_argument(symbols, @typed.pool, instance) == |types|::TYPE_NONE);
-    check_provider(typed, provider, bound, |types|::TYPE_U8, false);
     let start: u64 = |types|::type_data_b(@typed.pool, instance) as u64;
     match start < typed.pool.args.length && start + 1 < typed.pool.args.length {
         false -> {
@@ -73,8 +72,9 @@ machine check_value(
 }
 
 data ApplicationResult [copy] {
-    case Stored;
-    case Projected;
+    case Stored(applied: bool8);
+    case Projected(applied: bool8);
+    case WrongArity;
     case Mismatch;
 }
 
@@ -139,19 +139,29 @@ machine application(
                         false -> first.root_syms[1]
                     };
                     match expected {
-                        ApplicationResult::Stored -> check_value(@symbols, @typed, alias, bindings[0].root_syms[1], provider, bindings[0].root_syms[0]),
-                        ApplicationResult::Projected -> {
-                            check_provider(@typed, provider, bindings[0].root_syms[0], |types|::TYPE_U8, false);
+                        ApplicationResult::Stored { applied } -> {
+                            check_provider(@typed, provider, bindings[0].root_syms[0], |types|::TYPE_U8, applied);
+                            check_value(@symbols, @typed, alias, bindings[0].root_syms[1], provider, bindings[0].root_syms[0]);
+                        },
+                        ApplicationResult::Projected { applied } -> {
+                            check_provider(@typed, provider, bindings[0].root_syms[0], |types|::TYPE_U8, applied);
                             check(symbol_type(@typed, alias) == |types|::TYPE_U8);
                             check_targets(@typed, alias, 0, 0);
                         },
-                        ApplicationResult::Mismatch -> {
+                        _ -> {
                             crash Trap;
                         }
                     }
                 },
                 |type_batch|::ModuleResult::Refused { source_id, refusal } -> {
-                    check(expected in ApplicationResult::Mismatch && source_id == 0 && refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH);
+                    check(source_id == 0);
+                    match expected {
+                        ApplicationResult::Mismatch -> check(refusal.kind == |types|::TYPE_REFUSAL_CONTRACT_MISMATCH),
+                        ApplicationResult::WrongArity -> check(refusal.kind == |types|::TYPE_REFUSAL_ARITY_MISMATCH),
+                        _ -> {
+                            crash Trap;
+                        }
+                    }
                 },
                 _ -> {
                     crash Trap;
@@ -170,7 +180,7 @@ public machine test_data_implementation_values_match_the_applied_trait()
         "use policy.omg as p; public Local satisfies |p|::Layout<u8> {} public data View = |p|::Storage<u8, Local>;",
         policy,
         false,
-        ApplicationResult::Stored
+        ApplicationResult::Stored { applied: false }
     );
     application(
         "use policy.omg as p; public Local satisfies |p|::Layout<i8> {} public data View = |p|::Storage<u8, Local>;",
@@ -182,9 +192,9 @@ public machine test_data_implementation_values_match_the_applied_trait()
         "use policy.omg as p; public Local<T> satisfies |p|::Layout<u8> {} public data View = |p|::Storage<u8, Local>;",
         policy,
         false,
-        ApplicationResult::Mismatch
+        ApplicationResult::WrongArity
     );
-    application("use policy.omg as p; public data View = |p|::Storage<u8, |p|::Local>;", supplied, true, ApplicationResult::Stored);
+    application("use policy.omg as p; public data View = |p|::Storage<u8, |p|::Local>;", supplied, true, ApplicationResult::Stored { applied: false });
     application("use policy.omg as p; public data View = |p|::Storage<i8, |p|::Local>;", supplied, true, ApplicationResult::Mismatch);
 }
 
@@ -197,7 +207,7 @@ public machine test_alias_implementation_bound_survives_projection()
         "use policy.omg as p; public Local satisfies |p|::Layout<u8> {} public data View = |p|::Projection<u8, Local>;",
         policy,
         false,
-        ApplicationResult::Projected
+        ApplicationResult::Projected { applied: false }
     );
     application(
         "use policy.omg as p; public Local satisfies |p|::Layout<u8> {} public data View = |p|::Projection<i8, Local>;",
@@ -205,7 +215,7 @@ public machine test_alias_implementation_bound_survives_projection()
         false,
         ApplicationResult::Mismatch
     );
-    application("use policy.omg as p; public data View = |p|::Projection<|p|::Local, u8>;", supplied, true, ApplicationResult::Projected);
+    application("use policy.omg as p; public data View = |p|::Projection<|p|::Local, u8>;", supplied, true, ApplicationResult::Projected { applied: false });
     application("use policy.omg as p; public data View = |p|::Projection<|p|::Local, i8>;", supplied, true, ApplicationResult::Mismatch);
 }
 
@@ -213,12 +223,63 @@ public machine test_each_alias_provider_follows_its_declared_subject()
     satisfies ImplementationValueTests::run
     crashes? Trap {
     let policy: @[u8] = "public trait Layout<T> {} public data Pick<const L: Layout<A>, B, const R: Layout<B>, A> = A; public BytePolicy satisfies Layout<u8> {} public SignedPolicy satisfies Layout<i8> {}";
-    application("use policy.omg as p; public data View = |p|::Pick<|p|::BytePolicy, i8, |p|::SignedPolicy, u8>;", policy, true, ApplicationResult::Projected);
+    application(
+        "use policy.omg as p; public data View = |p|::Pick<|p|::BytePolicy, i8, |p|::SignedPolicy, u8>;",
+        policy,
+        true,
+        ApplicationResult::Projected { applied: false }
+    );
     application("use policy.omg as p; public data View = |p|::Pick<|p|::SignedPolicy, i8, |p|::SignedPolicy, u8>;", policy, true, ApplicationResult::Mismatch);
     application("use policy.omg as p; public data View = |p|::Pick<|p|::BytePolicy, i8, |p|::BytePolicy, u8>;", policy, true, ApplicationResult::Mismatch);
     let shared: @[u8] = "public trait Layout<T> {} public data Pick<T, const L: Layout<T>, const R: Layout<T>> = T; public BytePolicy satisfies Layout<u8> {} public SignedPolicy satisfies Layout<i8> {}";
-    application("use policy.omg as p; public data View = |p|::Pick<u8, |p|::BytePolicy, |p|::BytePolicy>;", shared, true, ApplicationResult::Projected);
+    application(
+        "use policy.omg as p; public data View = |p|::Pick<u8, |p|::BytePolicy, |p|::BytePolicy>;",
+        shared,
+        true,
+        ApplicationResult::Projected { applied: false }
+    );
     application("use policy.omg as p; public data View = |p|::Pick<u8, |p|::BytePolicy, |p|::SignedPolicy>;", shared, true, ApplicationResult::Mismatch);
+}
+
+public machine test_applied_provider_binds_its_explicit_subject()
+    satisfies ImplementationValueTests::run
+    crashes? Trap {
+    let alias: @[u8] = "public trait Layout<T> {} public data Pick<T, const P: Layout<T>> = T; public Local<U> satisfies Layout<U> {} public data Byte = i8;";
+    application("use policy.omg as p; public data View = |p|::Pick<u8, |p|::Local<u8>>;", alias, true, ApplicationResult::Projected { applied: true });
+    application(
+        "use policy.omg as p; public data View = |p|::Pick<u8, |p|::Local<Byte>>; public data Byte = u8;",
+        alias,
+        true,
+        ApplicationResult::Projected { applied: true }
+    );
+    application("use policy.omg as p; public data View = |p|::Pick<u8, |p|::Local<i8>>;", alias, true, ApplicationResult::Mismatch);
+    application("use policy.omg as p; public data View = |p|::Pick<u8, |p|::Local>;", alias, true, ApplicationResult::WrongArity);
+    application("use policy.omg as p; public data View = |p|::Pick<u8, |p|::Local<u8, i8>>;", alias, true, ApplicationResult::WrongArity);
+    let policy: @[u8] = "public trait Layout<T> {} public boundary data Storage<T, const P: Layout<T>>;";
+    application(
+        "use policy.omg as p; public Local<U> satisfies |p|::Layout<U> {} public data View = |p|::Storage<u8, Local<u8>>;",
+        policy,
+        false,
+        ApplicationResult::Stored { applied: true }
+    );
+    application(
+        "use policy.omg as p; public Local<U> satisfies |p|::Layout<U> {} public data View = |p|::Storage<i8, Local<u8>>;",
+        policy,
+        false,
+        ApplicationResult::Mismatch
+    );
+    application(
+        "use policy.omg as p; public Local<U> satisfies |p|::Layout<i8> {} public data View = |p|::Storage<u8, Local<u8>>;",
+        policy,
+        false,
+        ApplicationResult::Mismatch
+    );
+    application(
+        "use policy.omg as p; public Local satisfies |p|::Layout<u8> {} public data View = |p|::Storage<u8, Local<u8>>;",
+        policy,
+        false,
+        ApplicationResult::WrongArity
+    );
 }
 
 data AliasResult [copy] {

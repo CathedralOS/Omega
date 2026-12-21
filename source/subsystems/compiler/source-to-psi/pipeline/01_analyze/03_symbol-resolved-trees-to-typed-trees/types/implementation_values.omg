@@ -60,7 +60,8 @@ machine requirement(
     transition {
         id == 0 || id > |symbols|::MAX_SYMBOLS || supplied == 0 || supplied > |symbols|::MAX_SYMBOLS -> empty,
         binder == 0 || binder > table.implementation_heads.length || table.generic_binders[id - 1].lifetimes != 0 -> empty,
-        table.generic_binders[supplied - 1].lifetimes != 0 || table.type_parameters[supplied - 1].count != 0 -> empty,
+        table.generic_binders[supplied - 1].lifetimes != 0 || table.type_parameters[supplied - 1].count > 1 -> empty,
+        table.type_parameters[supplied - 1].count != 0 && !table.generic_binders[supplied - 1].plain_types -> empty,
         _ -> {
             let bound: |symbols|::ImplementationHead = table.implementation_heads[binder - 1];
             let actual: |symbols|::ImplementationHead = table.implementation_heads[supplied - 1];
@@ -95,6 +96,48 @@ machine named_symbol(
             match tables.type_references.nodes[id - 1] {
                 |refs|::TypeReferenceNode::Named { .. } -> resolved.type_syms[id - 1],
                 _ -> 0
+            }
+    }
+}
+
+// The representation of a closed implementation records its provider,
+// selected trait and subject. For P<X> satisfying Trait<X>, that subject
+// also identifies the complete argument list of P.
+data Selection [copy] {
+    provider: u32;
+    count: u32;
+    argument: u32;
+    lifetimes: u32;
+}
+
+machine selection(
+    tables: @|trees|::SyntaxTreeTables,
+    resolved: @|symbols|::ResolvedSyntaxSideTable,
+    handle: |spans|::PageHandle
+) -> Selection {
+    let id: u64 = handle.arena_index as u64;
+    transition {
+        handle.generation == 0 || handle.generation != tables.text.sources[0].generation -> Selection { .. },
+        id == 0 || id > tables.type_references.count || id > tables.type_references.nodes.length || id > resolved.type_syms.length -> Selection { .. },
+        !has_kind(resolved, resolved.type_syms[id - 1], |symbols|::KIND_CONFORMANCE) -> Selection { .. },
+        _ ->
+            match tables.type_references.nodes[id - 1] {
+                |refs|::TypeReferenceNode::Named { .. } -> Selection { provider: resolved.type_syms[id - 1], .. },
+                |refs|::TypeReferenceNode::Generic { arguments, lifetime_arguments,.. } -> {
+                    let first: u64 = arguments.start.arena_index as u64;
+                    let argument: u32 = match {
+                        arguments.count != 1 || arguments.start.generation != handle.generation -> 0,
+                        first == 0 || first > tables.type_references.argument_count || first > tables.type_references.arguments.length -> 0,
+                        _ -> subject_declaration(resolved, named_symbol(tables, resolved, tables.type_references.arguments[first - 1]))
+                    };
+                    Selection {
+                        provider: resolved.type_syms[id - 1],
+                        count: arguments.count,
+                        argument: argument,
+                        lifetimes: lifetime_arguments.count
+                    }
+                },
+                _ -> Selection { .. }
             }
     }
 }
@@ -150,8 +193,10 @@ public machine prepare(
             remaining == 0 || slot >= tables.type_references.argument_count || slot >= tables.type_references.arguments.length -> {},
             _ -> {
                 let handle: |spans|::PageHandle = tables.type_references.arguments[slot];
-                let provider: u32 = named_symbol(tables, resolved, handle);
-                match has_kind(resolved, provider, |symbols|::KIND_CONFORMANCE) {
+                let supplied: Selection = selection(tables, resolved, handle);
+                let provider: u32 = supplied.provider;
+                let symbol: u64 = provider as u64;
+                match symbol > 0 && symbol <= |symbols|::MAX_SYMBOLS {
                     true -> {
                         let bound: Requirement = requirement(resolved, owner, remaining - 1, provider);
                         let subject_slot: u64 = (start as u64) + ((bound.position -| 1) as u64);
@@ -160,10 +205,21 @@ public machine prepare(
                                 0,
                             _ -> subject_declaration(resolved, named_symbol(tables, resolved, tables.type_references.arguments[subject_slot]))
                         };
+                        let expected: u32 = resolved.type_parameters[symbol - 1].count;
+                        let actual: u32 = match {
+                            expected == 0 -> bound.subject,
+                            expected == 1 && bound.subject != 0 && bound.subject == |symbols|::formal_binder(resolved, provider, 0) -> supplied.argument,
+                            _ -> 0
+                        };
                         let index: u64 = subject as u64;
                         let at: u64 = handle.arena_index as u64;
                         match {
-                            index == 0 || index > typed.sym_types.length || subject != bound.subject || !closed_declaration(resolved, subject, typed) ->
+                            supplied.count != expected -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_ARITY_MISMATCH, 0, 0, expected, supplied.count),
+                            supplied.lifetimes != 0 -> |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0, 0, owner, provider),
+                            // Forwarding the same open binder must leave the expansion
+                            // available for substitution at the eventual closed use.
+                            expected == 1 && bound.selected != 0 && subject == supplied.argument && has_kind(resolved, subject, |symbols|::KIND_GENERIC_PARAM) -> {},
+                            index == 0 || index > typed.sym_types.length || subject != actual || !closed_declaration(resolved, subject, typed) ->
                                 |types|::record_refusal(typed, |types|::TYPE_REFUSAL_CONTRACT_MISMATCH, 0, 0, owner, provider),
                             at == 0 || at > typed.type_ref_types.length || typed.sym_types[index - 1] == |types|::TYPE_NONE ->
                                 |types|::record_refusal(typed, |types|::TYPE_REFUSAL_INVALID_HANDLE, 0, 0, owner, provider),
