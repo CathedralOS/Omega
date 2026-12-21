@@ -1,7 +1,6 @@
 // 1:1 port of instruction-selection `selection/call_abi/call_abi.rs`:
 //   - `scalar_stack_placement` (single aligned stack slot for scalar ABI values)
-//   - `register_argument_count`, `register_argument_order`,
-//     `compute_argument_operand_starts`, `call_uses_vector128_arg_bank`
+//   - plan_register_arguments (register order, operand starts, count and bank)
 //   - `argument_uses_vector128_bank`, `result_uses_vector128_bank`
 //   - `select_invocation_key_family` (Aggregate / Scalar / Unit+Mixed)
 //   - `integer_carrier_normalization`, `incoming_float_transfer`,
@@ -105,168 +104,96 @@ public machine scalar_stack_placement(
     }
 }
 
-public machine register_argument_count(
-    arguments: @[CallArgumentAbiDesc]
-) -> u64 {
-    sum_regs(arguments, 0u64, 0u64)
-
-    machine sum_regs(
-        args: @[CallArgumentAbiDesc],
-        arg_index: u64,
-        total: u64
-    ) -> u64
-        requires arg_index <= args.length
-        terminates by args.length - arg_index {
-        transition (arg_index < args.length) {
-            false -> total,
-            true -> {
-                let count: u64 = args[arg_index].register_location_count;
-                let next_total: u64 = match count <= 16u64 && total <= 1000000u64 {
-                    true -> total + count,
-                    false -> total
-                };
-                sum_regs(args, arg_index + 1u64, next_total)
-            }
-        }
-    }
+public data RegisterArgumentPlan [copy] {
+    case Planned(ordered_count: u64, register_count: u64, uses_vector_bank: bool8);
+    case CapacityError;
+    case OperandOverflow;
 }
 
-// Orders register-bearing arguments: non-FP/Vec arguments first, then Float/Vector128.
-// Also populates `operand_starts_out[arg_index]` with each argument's starting operand
-// slot (or `ARG_OPERAND_ABSENT` for stack-only arguments) in O(args).
-public machine plan_register_argument_order_and_starts(
+// The call catalog places integer and pointer registers before float and
+// vector registers. Argument order is stable within each bank. Measure first
+// so a short output slice cannot turn a prefix into an accepted call.
+public machine plan_register_arguments(
     arguments: @[CallArgumentAbiDesc],
-    order_out: @mutable [u64],
-    operand_starts_out: @mutable [u64],
-    max_order_len: u64
-) -> u64
-    requires max_order_len == order_out.length
-    requires arguments.length == operand_starts_out.length
-    ensures result <= max_order_len {
-    init_absent(operand_starts_out, 0u64);
-    let after_non_fp: u64 = collect_pass(arguments, false, order_out, max_order_len, 0u64, 0u64);
-    let total_ordered: u64 = collect_pass(arguments, true, order_out, max_order_len, 0u64, after_non_fp);
-    populate_starts(arguments, @order_out[..], total_ordered, operand_starts_out, 0u64, 0u64);
-    total_ordered
-
-    machine init_absent(
-        starts: @mutable [u64],
-        arg_index: u64
-    )
-        requires arg_index <= starts.length
-        terminates by starts.length - arg_index {
-        transition (arg_index < starts.length) {
-            false -> {},
-            true -> {
-                starts[arg_index] = ARG_OPERAND_ABSENT;
-                init_absent(starts, arg_index + 1u64)
-            }
-        }
-    }
-
-    machine maybe_push_order(
-        out: @mutable [u64],
-        written: u64,
-        cap: u64,
-        should_push: bool8,
-        arg_index: u64
-    ) -> u64
-        requires cap == out.length
-        requires written <= cap
-        ensures result <= cap {
-        transition (should_push && written < cap) {
-            true -> {
-                out[written] = arg_index;
-                written + 1u64
-            },
-            false -> written
-        }
-    }
-
-    machine collect_pass(
-        args: @[CallArgumentAbiDesc],
-        want_fp_or_vec: bool8,
-        out: @mutable [u64],
-        cap: u64,
-        arg_index: u64,
-        written: u64
-    ) -> u64
-        requires cap == out.length
-        requires arg_index <= args.length
-        requires written <= cap
-        ensures result <= cap
-        terminates by args.length - arg_index {
-        transition (arg_index < args.length) {
-            false -> written,
-            true -> {
-                let arg: CallArgumentAbiDesc = args[arg_index];
-                let take: bool8 = arg.register_location_count > 0u64 && is_fp_or_vec_class(arg.value_class) == want_fp_or_vec;
-                let next_written: u64 = maybe_push_order(out, written, cap, take, arg_index);
-                collect_pass(args, want_fp_or_vec, out, cap, arg_index + 1u64, next_written)
-            }
-        }
-    }
-
-    machine bounded_add(
-        running: u64,
-        delta: u64
-    ) -> u64 {
-        transition (delta <= 16u64 && running <= 1000000u64) {
-            true -> {
-                running + delta
-            },
-            false -> running
-        }
-    }
-
-    machine populate_starts(
-        args: @[CallArgumentAbiDesc],
-        order: @[u64],
-        order_len: u64,
-        starts: @mutable [u64],
-        order_index: u64,
-        running_operand: u64
-    )
-        requires args.length == starts.length
-        requires order_len <= order.length
-        requires order_index <= order_len
-        terminates by order_len - order_index {
-        transition (order_index < order_len) {
-            false -> {},
-            true -> {
-                let arg_index: u64 = order[order_index];
-                transition (arg_index < starts.length) {
-                    false -> populate_starts(args, order, order_len, starts, order_index + 1u64, running_operand),
-                    true -> {
-                        starts[arg_index] = running_operand;
-                        let reg_count: u64 = args[arg_index].register_location_count;
-                        let next_running: u64 = bounded_add(running_operand, reg_count);
-                        populate_starts(args, order, order_len, starts, order_index + 1u64, next_running)
-                    }
+    order: @mutable [u64],
+    starts: @mutable [u64]
+) -> RegisterArgumentPlan {
+    let plan: RegisterArgumentPlan = measure(arguments, 0u64, 0u64, 0u64, false);
+    match plan {
+        RegisterArgumentPlan::Planned { ordered_count, register_count, uses_vector_bank } -> {
+            transition ordered_count <= order.length && arguments.length <= starts.length {
+                false -> RegisterArgumentPlan::CapacityError,
+                true -> {
+                    write_bank(arguments, order, starts, 1u64, 0u64, 0u64, 0u64, plan)
                 }
             }
+        },
+        _ -> plan
+    }
+}
+
+machine measure(
+    args: @[CallArgumentAbiDesc],
+    index: u64,
+    ordered: u64,
+    total: u64,
+    vector_bank: bool8
+) -> RegisterArgumentPlan
+    requires ordered <= index && index <= args.length
+    terminates by args.length - index {
+    transition index < args.length {
+        false -> RegisterArgumentPlan::Planned {
+                ordered_count: ordered,
+                register_count: total,
+                uses_vector_bank: vector_bank
+            },
+        true -> {
+            let arg: CallArgumentAbiDesc = args[index];
+            let count: u64 = arg.register_location_count;
+            transition {
+                count == 0u64 -> measure(args, index + 1u64, ordered, total, vector_bank),
+                count > 18446744073709551615u64 - total -> RegisterArgumentPlan::OperandOverflow,
+                _ -> measure(args, index + 1u64, ordered + 1u64, total + count, vector_bank || arg.value_class == CLASS_VECTOR128)
+            }
         }
     }
 }
 
-public machine call_uses_vector128_arg_bank(
-    arguments: @[CallArgumentAbiDesc]
-) -> bool8 {
-    scan_vec(arguments, 0u64)
-
-    machine scan_vec(
-        args: @[CallArgumentAbiDesc],
-        arg_index: u64
-    ) -> bool8
-        requires arg_index <= args.length
-        terminates by args.length - arg_index {
-        transition (arg_index < args.length) {
-            false -> false,
-            true -> {
-                let arg: CallArgumentAbiDesc = args[arg_index];
-                transition (arg.value_class == CLASS_VECTOR128 && arg.register_location_count > 0u64) {
-                    true -> true,
-                    false -> scan_vec(args, arg_index + 1u64)
+machine write_bank(
+    args: @[CallArgumentAbiDesc],
+    order: @mutable [u64],
+    starts: @mutable [u64],
+    later_banks: u64,
+    index: u64,
+    written: u64,
+    operand: u64,
+    plan: RegisterArgumentPlan
+) -> RegisterArgumentPlan
+    requires index <= args.length && args.length <= starts.length
+    terminates by (later_banks, args.length - index) {
+    transition index < args.length {
+        false -> {
+            transition later_banks == 0u64 {
+                true -> plan,
+                false -> write_bank(args, order, starts, later_banks - 1u64, 0u64, written, operand, plan)
+            }
+        },
+        true -> {
+            let arg: CallArgumentAbiDesc = args[index];
+            let count: u64 = arg.register_location_count;
+            transition {
+                is_fp_or_vec_class(arg.value_class) != (later_banks == 0u64) ->
+                    write_bank(args, order, starts, later_banks, index + 1u64, written, operand, plan),
+                count == 0u64 -> {
+                    starts[index] = ARG_OPERAND_ABSENT;
+                    write_bank(args, order, starts, later_banks, index + 1u64, written, operand, plan)
+                },
+                written >= order.length -> RegisterArgumentPlan::CapacityError,
+                count > 18446744073709551615u64 - operand -> RegisterArgumentPlan::OperandOverflow,
+                _ -> {
+                    starts[index] = operand;
+                    order[written] = index;
+                    write_bank(args, order, starts, later_banks, index + 1u64, written + 1u64, operand + count, plan)
                 }
             }
         }

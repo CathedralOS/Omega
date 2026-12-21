@@ -1,7 +1,6 @@
 use storage_and_arrival_inputs.omg as sa;
 use storage_origin_input.omg as soi;
 use primitive_local_input.omg as pli;
-use storage_and_arrival_inputs_entrypoints.omg as saie;
 
 public trait StorageAndArrivalInputsTests {
     machine run()
@@ -217,29 +216,25 @@ public machine test_storage_origin_inventory_and_resolution()
             is_origin: false,
             is_storage_origin: false,
             has_unknown_storage: false,
-            has_scalar_width: true,
-            scalar_width_bytes: 4u64
+            scalar_width_bytes: 4u32
         },
         |soi|::OriginNodeFacts {
             is_origin: false,
             is_storage_origin: false,
             has_unknown_storage: false,
-            has_scalar_width: false,
-            scalar_width_bytes: 0u64
+            scalar_width_bytes: 0u32
         },
         |soi|::OriginNodeFacts {
             is_origin: true,
             is_storage_origin: true,
             has_unknown_storage: false,
-            has_scalar_width: false,
-            scalar_width_bytes: 0u64
+            scalar_width_bytes: 0u32
         },
         |soi|::OriginNodeFacts {
             is_origin: true,
             is_storage_origin: false,
             has_unknown_storage: true,
-            has_scalar_width: false,
-            scalar_width_bytes: 0u64
+            scalar_width_bytes: 0u32
         }
     ];
     let deps: [|soi|::OriginDependency; 3] = [
@@ -259,17 +254,93 @@ public machine test_storage_origin_inventory_and_resolution()
             is_scalar_width_edge: true
         }
     ];
-    mutable reached: [bool8; 4] = [false, false, false, false];
-    assert_true(|soi|::validate_origin_inventory(@nodes[..], @deps[..], @mutable reached[..]));
-
-    // Scalar origin resolution skips edge 0 -> 3 (scalar_width_edge), finds width=4 on node 0 + source on node 2!
-    mutable seen: [bool8; 4] = [false, false, false, false];
-    mutable frontier: [bool8; 4] = [false, false, false, false];
-    let ok_res: |soi|::ScalarOriginResolution = |soi|::resolve_scalar_storage_origins(@nodes[..], @deps[..], @mutable seen[..], @mutable frontier[..]);
-    assert_true(ok_res.resolved && !ok_res.unknown_storage_hit);
-    assert_true(ok_res.width_count == 1u64 && ok_res.source_count == 1u64 && ok_res.total_width_bytes == 4u64);
-
-    // If edge 0 -> 3 is NOT a scalar_width_edge, node 3's unknown storage fails resolution!
+    mutable offsets: [u64; 5];
+    mutable neighbors: [u64; 3];
+    mutable seen: [bool8; 4];
+    mutable visits: [|soi|::OriginVisit; 4];
+    mutable results: [|soi|::ScalarStorageOrigin; 2];
+    match |soi|::resolve_scalar_storage_origins(
+            @nodes[..],
+            @deps[..],
+            @mutable offsets[..],
+            @mutable neighbors[..],
+            @mutable seen[..],
+            @mutable visits[..],
+            @mutable results[..]
+        ) {
+        |soi|::ScalarOriginResolution::Resolved { count } -> assert_true(count == 2u64),
+        _ -> assert_true(false)
+    };
+    match results[0u64] {
+        |soi|::ScalarStorageOrigin::Width { bytes } -> assert_true(bytes == 4u32),
+        _ -> assert_true(false)
+    };
+    match results[1u64] {
+        |soi|::ScalarStorageOrigin::Source { node } -> assert_true(node == 2u64),
+        _ -> assert_true(false)
+    };
+    // Short workspace and unresolved backing must not write a prefix.
+    results[0u64] = |soi|::ScalarStorageOrigin::Source { node: 77u64 };
+    match |soi|::resolve_scalar_storage_origins(
+            @nodes[..],
+            @deps[..],
+            @mutable offsets[..],
+            @mutable neighbors[..],
+            @mutable seen[..],
+            @mutable visits[..],
+            @mutable results[0u64..1u64]
+        ) {
+        |soi|::ScalarOriginResolution::CapacityError -> {},
+        _ -> assert_true(false)
+    };
+    match |soi|::resolve_scalar_storage_origins(
+            @nodes[..],
+            @deps[..],
+            @mutable offsets[..],
+            @mutable neighbors[..],
+            @mutable seen[0u64..3u64],
+            @mutable visits[..],
+            @mutable results[..]
+        ) {
+        |soi|::ScalarOriginResolution::CapacityError -> {},
+        _ -> assert_true(false)
+    };
+    match |soi|::resolve_scalar_storage_origins(
+            @nodes[..],
+            @deps[..],
+            @mutable offsets[..],
+            @mutable neighbors[..],
+            @mutable seen[..],
+            @mutable visits[0u64..3u64],
+            @mutable results[..]
+        ) {
+        |soi|::ScalarOriginResolution::CapacityError -> {},
+        _ -> assert_true(false)
+    };
+    match |soi|::resolve_scalar_storage_origins(
+            @nodes[..],
+            @deps[..],
+            @mutable offsets[0u64..4u64],
+            @mutable neighbors[..],
+            @mutable seen[..],
+            @mutable visits[..],
+            @mutable results[..]
+        ) {
+        |soi|::ScalarOriginResolution::CapacityError -> {},
+        _ -> assert_true(false)
+    };
+    match |soi|::resolve_scalar_storage_origins(
+            @nodes[..],
+            @deps[..],
+            @mutable offsets[..],
+            @mutable neighbors[0u64..2u64],
+            @mutable seen[..],
+            @mutable visits[..],
+            @mutable results[..]
+        ) {
+        |soi|::ScalarOriginResolution::CapacityError -> {},
+        _ -> assert_true(false)
+    };
     let deps_unknown: [|soi|::OriginDependency; 3] = [
         |soi|::OriginDependency {
             parent_node: 0u64,
@@ -287,31 +358,25 @@ public machine test_storage_origin_inventory_and_resolution()
             is_scalar_width_edge: false
         }
     ];
-    let bad_res: |soi|::ScalarOriginResolution = |soi|::resolve_scalar_storage_origins(@nodes[..], @deps_unknown[..], @mutable seen[..], @mutable frontier[..]);
-    assert_true(!bad_res.resolved && bad_res.unknown_storage_hit);
-
-    // Disconnected node without an origin fails inventory validation.
-    let bad_nodes: [|soi|::OriginNodeFacts; 2] = [
-        |soi|::OriginNodeFacts {
-            is_origin: true,
-            is_storage_origin: true,
-            has_unknown_storage: false,
-            has_scalar_width: false,
-            scalar_width_bytes: 0u64
-        },
-        |soi|::OriginNodeFacts {
-            is_origin: false,
-            is_storage_origin: false,
-            has_unknown_storage: false,
-            has_scalar_width: false,
-            scalar_width_bytes: 0u64
-        }
-    ];
-    mutable reached2: [bool8; 2] = [false, false];
-    assert_true(!|soi|::validate_origin_inventory(@bad_nodes[..], @deps[0u64..0u64], @mutable reached2[..]));
+    match |soi|::resolve_scalar_storage_origins(
+            @nodes[..],
+            @deps_unknown[..],
+            @mutable offsets[..],
+            @mutable neighbors[..],
+            @mutable seen[..],
+            @mutable visits[..],
+            @mutable results[..]
+        ) {
+        |soi|::ScalarOriginResolution::Unresolved -> {},
+        _ -> assert_true(false)
+    };
+    match results[0u64] {
+        |soi|::ScalarStorageOrigin::Source { node } -> assert_true(node == 77u64),
+        _ -> assert_true(false)
+    };
 }
 
-public machine test_storage_origin_csr_bfs_and_dfs_parity()
+public machine test_origin_cycles_diamonds_and_invalid_edges()
     satisfies StorageAndArrivalInputsTests::run
     crashes? Trap {
     // 5-node dependency graph with a cycle (1 <-> 2), a deep chain (0 -> 1 -> 2 -> 4),
@@ -321,36 +386,31 @@ public machine test_storage_origin_csr_bfs_and_dfs_parity()
             is_origin: false,
             is_storage_origin: false,
             has_unknown_storage: false,
-            has_scalar_width: true,
-            scalar_width_bytes: 8u64
+            scalar_width_bytes: 8u32
         },
         |soi|::OriginNodeFacts {
             is_origin: false,
             is_storage_origin: false,
             has_unknown_storage: false,
-            has_scalar_width: false,
-            scalar_width_bytes: 0u64
+            scalar_width_bytes: 0u32
         },
         |soi|::OriginNodeFacts {
             is_origin: false,
             is_storage_origin: false,
             has_unknown_storage: false,
-            has_scalar_width: false,
-            scalar_width_bytes: 0u64
+            scalar_width_bytes: 0u32
         },
         |soi|::OriginNodeFacts {
             is_origin: true,
             is_storage_origin: false,
             has_unknown_storage: true,
-            has_scalar_width: false,
-            scalar_width_bytes: 0u64
+            scalar_width_bytes: 0u32
         },
         |soi|::OriginNodeFacts {
             is_origin: true,
             is_storage_origin: true,
             has_unknown_storage: false,
-            has_scalar_width: false,
-            scalar_width_bytes: 0u64
+            scalar_width_bytes: 0u32
         }
     ];
     let deps: [|soi|::OriginDependency; 5] = [
@@ -380,42 +440,31 @@ public machine test_storage_origin_csr_bfs_and_dfs_parity()
             is_scalar_width_edge: true
         }
     ];
-    mutable reached_ref: [bool8; 5] = [false, false, false, false, false];
-    mutable reached_csr: [bool8; 5] = [false, false, false, false, false];
-    mutable offsets: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable edges_csr: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable worklist: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-
-    let valid_ref: bool8 = |soi|::validate_origin_inventory(@nodes[..], @deps[..], @mutable reached_ref[..]);
-    let valid_csr: bool8 = |soi|::validate_origin_inventory_csr_bfs(
-        @nodes[..],
-        @deps[..],
-        @mutable offsets[..],
-        @mutable edges_csr[..],
-        @mutable reached_csr[..],
-        @mutable worklist[..]
-    );
-    assert_true(valid_ref && valid_csr);
-
-    mutable seen_ref: [bool8; 5] = [false, false, false, false, false];
-    mutable frontier_ref: [bool8; 5] = [false, false, false, false, false];
-    mutable seen_csr: [bool8; 5] = [false, false, false, false, false];
-    let res_ref: |soi|::ScalarOriginResolution = |soi|::resolve_scalar_storage_origins(@nodes[..], @deps[..], @mutable seen_ref[..], @mutable frontier_ref[..]);
-    let res_csr: |soi|::ScalarOriginResolution = |soi|::resolve_scalar_storage_origins_csr_dfs(
-        @nodes[..],
-        @deps[..],
-        @mutable offsets[..],
-        @mutable edges_csr[..],
-        @mutable seen_csr[..],
-        @mutable worklist[..]
-    );
-    assert_true(res_ref.resolved && res_csr.resolved);
-    assert_true(!res_ref.unknown_storage_hit && !res_csr.unknown_storage_hit);
-    assert_true(res_csr.width_count == res_ref.width_count && res_csr.width_count == 1u64);
-    assert_true(res_csr.source_count == res_ref.source_count && res_csr.source_count == 1u64);
-    assert_true(res_csr.total_width_bytes == res_ref.total_width_bytes && res_csr.total_width_bytes == 8u64);
-
-    // Negative twin: converting 0 -> 3 to a regular dependency hits unknown storage in both.
+    mutable offsets: [u64; 6];
+    mutable neighbors: [u64; 8];
+    mutable seen: [bool8; 5];
+    mutable visits: [|soi|::OriginVisit; 5];
+    mutable results: [|soi|::ScalarStorageOrigin; 5];
+    match |soi|::resolve_scalar_storage_origins(
+            @nodes[..],
+            @deps[..],
+            @mutable offsets[..],
+            @mutable neighbors[..],
+            @mutable seen[..],
+            @mutable visits[..],
+            @mutable results[..]
+        ) {
+        |soi|::ScalarOriginResolution::Resolved { count } -> assert_true(count == 2u64),
+        _ -> assert_true(false)
+    };
+    match results[0u64] {
+        |soi|::ScalarStorageOrigin::Width { bytes } -> assert_true(bytes == 8u32),
+        _ -> assert_true(false)
+    };
+    match results[1u64] {
+        |soi|::ScalarStorageOrigin::Source { node } -> assert_true(node == 4u64),
+        _ -> assert_true(false)
+    };
     let deps_unknown: [|soi|::OriginDependency; 5] = [
         deps[0u64],
         deps[1u64],
@@ -427,28 +476,32 @@ public machine test_storage_origin_csr_bfs_and_dfs_parity()
             is_scalar_width_edge: false
         }
     ];
-    let bad_csr: |soi|::ScalarOriginResolution = |soi|::resolve_scalar_storage_origins_csr_dfs(
-        @nodes[..],
-        @deps_unknown[..],
-        @mutable offsets[..],
-        @mutable edges_csr[..],
-        @mutable seen_csr[..],
-        @mutable worklist[..]
-    );
-    assert_true(!bad_csr.resolved && bad_csr.unknown_storage_hit);
-
+    match |soi|::resolve_scalar_storage_origins(
+            @nodes[..],
+            @deps_unknown[..],
+            @mutable offsets[..],
+            @mutable neighbors[..],
+            @mutable seen[..],
+            @mutable visits[..],
+            @mutable results[..]
+        ) {
+        |soi|::ScalarOriginResolution::Unresolved -> {},
+        _ -> assert_true(false)
+    };
     // Negative twin: breaking edge 2 -> 4 leaves nodes 0, 1, 2 trapped in an origin-less cycle.
     let deps_cycle_only: [|soi|::OriginDependency; 4] = [deps[0u64], deps[1u64], deps[2u64], deps[4u64]];
-    let invalid_csr: bool8 = |soi|::validate_origin_inventory_csr_bfs(
-        @nodes[..],
-        @deps_cycle_only[..],
-        @mutable offsets[..],
-        @mutable edges_csr[..],
-        @mutable reached_csr[..],
-        @mutable worklist[..]
-    );
-    assert_true(!invalid_csr);
-
+    match |soi|::resolve_scalar_storage_origins(
+            @nodes[..],
+            @deps_cycle_only[..],
+            @mutable offsets[..],
+            @mutable neighbors[..],
+            @mutable seen[..],
+            @mutable visits[..],
+            @mutable results[..]
+        ) {
+        |soi|::ScalarOriginResolution::InvalidInventory -> {},
+        _ -> assert_true(false)
+    };
     // Regression: dense diamond DAG with duplicate paths to node 3 and unknown_storage at node 4
     // previously overflowed the node_count-sized worklist and dropped node 4 before reaching it!
     let dag_nodes: [|soi|::OriginNodeFacts; 5] = [
@@ -456,36 +509,31 @@ public machine test_storage_origin_csr_bfs_and_dfs_parity()
             is_origin: false,
             is_storage_origin: false,
             has_unknown_storage: false,
-            has_scalar_width: true,
-            scalar_width_bytes: 8u64
+            scalar_width_bytes: 8u32
         },
         |soi|::OriginNodeFacts {
             is_origin: false,
             is_storage_origin: false,
             has_unknown_storage: false,
-            has_scalar_width: false,
-            scalar_width_bytes: 0u64
+            scalar_width_bytes: 0u32
         },
         |soi|::OriginNodeFacts {
             is_origin: false,
             is_storage_origin: false,
             has_unknown_storage: false,
-            has_scalar_width: false,
-            scalar_width_bytes: 0u64
+            scalar_width_bytes: 0u32
         },
         |soi|::OriginNodeFacts {
             is_origin: true,
             is_storage_origin: true,
             has_unknown_storage: false,
-            has_scalar_width: false,
-            scalar_width_bytes: 0u64
+            scalar_width_bytes: 0u32
         },
         |soi|::OriginNodeFacts {
             is_origin: true,
             is_storage_origin: false,
             has_unknown_storage: true,
-            has_scalar_width: false,
-            scalar_width_bytes: 0u64
+            scalar_width_bytes: 0u32
         }
     ];
     let dag_deps: [|soi|::OriginDependency; 8] = [
@@ -530,64 +578,159 @@ public machine test_storage_origin_csr_bfs_and_dfs_parity()
             is_scalar_width_edge: false
         }
     ];
-    mutable dag_edges_csr: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    let dag_res: |soi|::ScalarOriginResolution = |soi|::resolve_scalar_storage_origins_csr_dfs(
-        @dag_nodes[..],
-        @dag_deps[..],
-        @mutable offsets[..],
-        @mutable dag_edges_csr[..],
-        @mutable seen_csr[..],
-        @mutable worklist[..]
-    );
-    assert_true(!dag_res.resolved && dag_res.unknown_storage_hit);
-
-    // Negative twin: OOB dependency index fails closed in both inventory validation and scalar origin resolution.
+    match |soi|::resolve_scalar_storage_origins(
+            @dag_nodes[..],
+            @dag_deps[..],
+            @mutable offsets[..],
+            @mutable neighbors[..],
+            @mutable seen[..],
+            @mutable visits[..],
+            @mutable results[..]
+        ) {
+        |soi|::ScalarOriginResolution::Unresolved -> {},
+        _ -> assert_true(false)
+    };
     let oob_deps: [|soi|::OriginDependency; 1] = [|soi|::OriginDependency { parent_node: 0u64, child_node: 99u64, is_scalar_width_edge: false }];
-    assert_true(!|soi|::validate_origin_inventory(@nodes[..], @oob_deps[..], @mutable reached_ref[..]));
-    assert_true(!|soi|::validate_origin_inventory_csr_bfs(
-        @nodes[..],
-        @oob_deps[..],
-        @mutable offsets[..],
-        @mutable edges_csr[..],
-        @mutable reached_csr[..],
-        @mutable worklist[..]
-    ));
-    let oob_ref: |soi|::ScalarOriginResolution = |soi|::resolve_scalar_storage_origins(
-        @nodes[..],
-        @oob_deps[..],
-        @mutable seen_ref[..],
-        @mutable frontier_ref[..]
-    );
-    let oob_csr: |soi|::ScalarOriginResolution = |soi|::resolve_scalar_storage_origins_csr_dfs(
-        @nodes[..],
-        @oob_deps[..],
-        @mutable offsets[..],
-        @mutable edges_csr[..],
-        @mutable seen_csr[..],
-        @mutable worklist[..]
-    );
-    assert_true(!oob_ref.resolved && oob_ref.unknown_storage_hit);
-    assert_true(!oob_csr.resolved && oob_csr.unknown_storage_hit);
-
-    // Negative twin: oversized scalar_width_bytes (> 64) fails closed instead of silently dropping bytes.
+    match |soi|::resolve_scalar_storage_origins(
+            @nodes[..],
+            @oob_deps[..],
+            @mutable offsets[..],
+            @mutable neighbors[..],
+            @mutable seen[..],
+            @mutable visits[..],
+            @mutable results[..]
+        ) {
+        |soi|::ScalarOriginResolution::InvalidInventory -> {},
+        _ -> assert_true(false)
+    };
     mutable wide_nodes: [|soi|::OriginNodeFacts; 5] = nodes;
-    wide_nodes[0u64].scalar_width_bytes = 128u64;
-    let wide_ref: |soi|::ScalarOriginResolution = |soi|::resolve_scalar_storage_origins(
-        @wide_nodes[..],
-        @deps[..],
-        @mutable seen_ref[..],
-        @mutable frontier_ref[..]
-    );
-    let wide_csr: |soi|::ScalarOriginResolution = |soi|::resolve_scalar_storage_origins_csr_dfs(
-        @wide_nodes[..],
-        @deps[..],
-        @mutable offsets[..],
-        @mutable edges_csr[..],
-        @mutable seen_csr[..],
-        @mutable worklist[..]
-    );
-    assert_true(!wide_ref.resolved && wide_ref.unknown_storage_hit);
-    assert_true(!wide_csr.resolved && wide_csr.unknown_storage_hit);
+    wide_nodes[0u64].scalar_width_bytes = 9u32;
+    match |soi|::resolve_scalar_storage_origins(
+            @wide_nodes[..],
+            @deps[..],
+            @mutable offsets[..],
+            @mutable neighbors[..],
+            @mutable seen[..],
+            @mutable visits[..],
+            @mutable results[..]
+        ) {
+        |soi|::ScalarOriginResolution::InvalidInventory -> {},
+        _ -> assert_true(false)
+    };
+}
+
+public machine test_origin_order_and_empty_resolution()
+    satisfies StorageAndArrivalInputsTests::run
+    crashes? Trap {
+    // Last dependency first. The path through 2 visits 1 before its sibling 3,
+    // even though node 1 was also a direct dependency of the root.
+    let source: |soi|::OriginNodeFacts = |soi|::OriginNodeFacts {
+        is_origin: true,
+        is_storage_origin: true,
+        scalar_width_bytes: 0u32,
+        has_unknown_storage: false
+    };
+    let root: |soi|::OriginNodeFacts = |soi|::OriginNodeFacts {
+        is_origin: true,
+        is_storage_origin: false,
+        scalar_width_bytes: 0u32,
+        has_unknown_storage: false
+    };
+    let nodes: [|soi|::OriginNodeFacts; 4] = [root, source, source, source];
+    let deps: [|soi|::OriginDependency; 5] = [
+        |soi|::OriginDependency {
+            parent_node: 0u64,
+            child_node: 1u64,
+            is_scalar_width_edge: false
+        },
+        |soi|::OriginDependency {
+            parent_node: 0u64,
+            child_node: 2u64,
+            is_scalar_width_edge: false
+        },
+        |soi|::OriginDependency {
+            parent_node: 2u64,
+            child_node: 3u64,
+            is_scalar_width_edge: false
+        },
+        |soi|::OriginDependency {
+            parent_node: 2u64,
+            child_node: 1u64,
+            is_scalar_width_edge: false
+        },
+        |soi|::OriginDependency {
+            parent_node: 2u64,
+            child_node: 1u64,
+            is_scalar_width_edge: false
+        }
+    ];
+    let empty_nodes: [|soi|::OriginNodeFacts; 0] = [];
+    let empty_deps: [|soi|::OriginDependency; 0] = [];
+    mutable offsets: [u64; 5];
+    mutable neighbors: [u64; 5];
+    mutable seen: [bool8; 4];
+    mutable visits: [|soi|::OriginVisit; 4];
+    mutable results: [|soi|::ScalarStorageOrigin; 3];
+    match |soi|::resolve_scalar_storage_origins(
+            @nodes[..],
+            @deps[..],
+            @mutable offsets[..],
+            @mutable neighbors[..],
+            @mutable seen[..],
+            @mutable visits[..],
+            @mutable results[..]
+        ) {
+        |soi|::ScalarOriginResolution::Resolved { count } -> assert_true(count == 3u64),
+        _ -> assert_true(false)
+    };
+    match results[0u64] {
+        |soi|::ScalarStorageOrigin::Source { node } -> assert_true(node == 2u64),
+        _ -> assert_true(false)
+    };
+    match results[1u64] {
+        |soi|::ScalarStorageOrigin::Source { node } -> assert_true(node == 1u64),
+        _ -> assert_true(false)
+    };
+    match results[2u64] {
+        |soi|::ScalarStorageOrigin::Source { node } -> assert_true(node == 3u64),
+        _ -> assert_true(false)
+    };
+    match |soi|::resolve_scalar_storage_origins(
+            @nodes[..],
+            @empty_deps[..],
+            @mutable offsets[..],
+            @mutable neighbors[..],
+            @mutable seen[..],
+            @mutable visits[..],
+            @mutable results[..]
+        ) {
+        |soi|::ScalarOriginResolution::Unresolved -> {},
+        _ -> assert_true(false)
+    };
+    match |soi|::resolve_scalar_storage_origins(
+            @empty_nodes[..],
+            @empty_deps[..],
+            @mutable offsets[..],
+            @mutable neighbors[..],
+            @mutable seen[..],
+            @mutable visits[..],
+            @mutable results[..]
+        ) {
+        |soi|::ScalarOriginResolution::Unresolved -> {},
+        _ -> assert_true(false)
+    };
+    match |soi|::resolve_scalar_storage_origins(
+            @empty_nodes[..],
+            @deps[..],
+            @mutable offsets[..],
+            @mutable neighbors[..],
+            @mutable seen[..],
+            @mutable visits[..],
+            @mutable results[..]
+        ) {
+        |soi|::ScalarOriginResolution::InvalidInventory -> {},
+        _ -> assert_true(false)
+    };
 }
 
 public machine test_primitive_local_codecs_and_read_geometry()
@@ -823,23 +966,23 @@ public machine test_primitive_local_codecs_and_read_geometry()
     assert_true(!|pli|::resolve_read_geometry(0u64, spec, @locals[..], @sig_params[..], @arrivals[..], @op_results[..]).found);
 }
 
-public machine test_wired_all_storage_and_arrival_inputs_entrypoints()
+public machine test_input_refusal_and_empty_local_lookup()
     satisfies StorageAndArrivalInputsTests::run
     crashes? Trap {
     // 1. storage_and_arrival_inputs.omg (positive footprint vs fail-closed oversized bytes)
-    let ok_fp: |sa|::ActivationFootprint = |saie|::sai_activation_claim_footprint(16u64, 8u64, 32u64);
+    let ok_fp: |sa|::ActivationFootprint = |sa|::activation_claim_footprint(16u64, 8u64, 32u64);
     assert_true(ok_fp.valid && ok_fp.byte_size == 56u64 && ok_fp.alignment == 8u64);
-    let bad_fp: |sa|::ActivationFootprint = |saie|::sai_activation_claim_footprint(2147483641u64, 8u64, 32u64);
+    let bad_fp: |sa|::ActivationFootprint = |sa|::activation_claim_footprint(2147483641u64, 8u64, 32u64);
     assert_true(!bad_fp.valid);
 
     // 2. storage_origin_input.omg (positive resolution/borrowed vs fail-closed unknown tags)
-    assert_true(|saie|::sai_memory_role_needs_resolution(|soi|::ROLE_READ_BYTE_SPAN));
-    assert_true(!|saie|::sai_memory_role_needs_resolution(255u8));
-    assert_true(!|saie|::sai_shape_contains_borrowed_storage(255u8));
+    assert_true(|soi|::memory_role_needs_resolution(|soi|::ROLE_READ_BYTE_SPAN));
+    assert_true(!|soi|::memory_role_needs_resolution(255u8));
+    assert_true(!|soi|::shape_contains_borrowed_storage(255u8));
 
     // 3. primitive_local_input.omg (fail-closed absent search on empty slice)
     let empty_cands: [|pli|::PrimitiveLocalCand; 0] = [];
-    let miss: |pli|::OptPrimitiveLocal = |saie|::sai_find_primitive_local(@empty_cands[..], 99u64);
+    let miss: |pli|::OptPrimitiveLocal = |pli|::find_primitive_local(@empty_cands[..], 99u64);
     assert_true(!miss.found);
 }
 
@@ -858,10 +1001,9 @@ machine fill_300_origin_chain_nodes(
                 is_origin: is_leaf,
                 is_storage_origin: is_leaf,
                 has_unknown_storage: false,
-                has_scalar_width: is_even,
                 scalar_width_bytes: match is_even {
-                    true -> 8u64,
-                    false -> 0u64
+                    true -> 8u32,
+                    false -> 0u32
                 }
             };
             fill_300_origin_chain_nodes(nodes, node_index + 1u64)
@@ -898,7 +1040,7 @@ machine fill_300_origin_chain_deps(
 public machine test_origin_inventory_and_scalar_resolution_above_256_nodes()
     satisfies StorageAndArrivalInputsTests::run
     crashes? Trap {
-    // 300-node chain (> legacy 256 cap): 0 -> 1 -> ... -> 299 (origin + storage origin).
+    // 300-node chain: 0 -> 1 -> ... -> 299 (origin + storage origin).
     // Even nodes (0, 2, ..., 298) carry 8-byte scalar widths (150 widths = 1200 bytes).
     mutable nodes: [|soi|::OriginNodeFacts; 300];
     mutable deps: [|soi|::OriginDependency; 300];
@@ -906,56 +1048,62 @@ public machine test_origin_inventory_and_scalar_resolution_above_256_nodes()
     fill_300_origin_chain_deps(@mutable deps[..], 0u64);
 
     mutable offsets: [u64; 301];
-    mutable edges_csr: [u64; 300];
-    mutable flags: [bool8; 300];
-    mutable worklist: [u64; 300];
-    // Poison scratch slots to verify dirty-scratch safety.
+    mutable neighbors: [u64; 300];
+    mutable seen: [bool8; 300];
+    mutable visits: [|soi|::OriginVisit; 300];
+    mutable results: [|soi|::ScalarStorageOrigin; 151];
     offsets[0u64] = 999u64;
-    flags[0u64] = true;
-    worklist[0u64] = 299u64;
-
-    // Positive twin: CSR BFS validates all 300 nodes reaching origin 299.
-    assert_true(|saie|::sai_validate_origin_inventory_csr_bfs(
-        @nodes[..],
-        @deps[..],
-        @mutable offsets[..],
-        @mutable edges_csr[..],
-        @mutable flags[..],
-        @mutable worklist[..]
-    ));
-
-    // Positive twin: CSR DFS resolves all 150 scalar widths (1200 bytes) + 1 storage origin.
-    let ok_res: |soi|::ScalarOriginResolution = |saie|::sai_resolve_scalar_storage_origins_csr_dfs(
-        @nodes[..],
-        @deps[..],
-        @mutable offsets[..],
-        @mutable edges_csr[..],
-        @mutable flags[..],
-        @mutable worklist[..]
-    );
-    assert_true(ok_res.resolved && !ok_res.unknown_storage_hit && ok_res.width_count == 150u64 && ok_res.source_count == 1u64 && ok_res.total_width_bytes == 1200u64);
-
-    // Negative twin 1: removing origin status from node 299 fails reverse-BFS validation.
+    seen[0u64] = true;
+    visits[0u64] = |soi|::OriginVisit { node: 299u64, previous: 2u64, next_edge: 32u64 };
+    match |soi|::resolve_scalar_storage_origins(
+            @nodes[..],
+            @deps[..],
+            @mutable offsets[..],
+            @mutable neighbors[..],
+            @mutable seen[..],
+            @mutable visits[..],
+            @mutable results[..]
+        ) {
+        |soi|::ScalarOriginResolution::Resolved { count } -> assert_true(count == 151u64),
+        _ -> assert_true(false)
+    };
+    match results[0u64] {
+        |soi|::ScalarStorageOrigin::Width { bytes } -> assert_true(bytes == 8u32),
+        _ -> assert_true(false)
+    };
+    match results[149u64] {
+        |soi|::ScalarStorageOrigin::Width { bytes } -> assert_true(bytes == 8u32),
+        _ -> assert_true(false)
+    };
+    match results[150u64] {
+        |soi|::ScalarStorageOrigin::Source { node } -> assert_true(node == 299u64),
+        _ -> assert_true(false)
+    };
     nodes[299u64].is_origin = false;
-    assert_true(!|saie|::sai_validate_origin_inventory_csr_bfs(
-        @nodes[..],
-        @deps[..],
-        @mutable offsets[..],
-        @mutable edges_csr[..],
-        @mutable flags[..],
-        @mutable worklist[..]
-    ));
-
-    // Negative twin 2: marking node 299 as unknown storage fails forward-DFS resolution closed.
+    match |soi|::resolve_scalar_storage_origins(
+            @nodes[..],
+            @deps[..],
+            @mutable offsets[..],
+            @mutable neighbors[..],
+            @mutable seen[..],
+            @mutable visits[..],
+            @mutable results[..]
+        ) {
+        |soi|::ScalarOriginResolution::InvalidInventory -> {},
+        _ -> assert_true(false)
+    };
     nodes[299u64].is_origin = true;
     nodes[299u64].has_unknown_storage = true;
-    let bad_res: |soi|::ScalarOriginResolution = |saie|::sai_resolve_scalar_storage_origins_csr_dfs(
-        @nodes[..],
-        @deps[..],
-        @mutable offsets[..],
-        @mutable edges_csr[..],
-        @mutable flags[..],
-        @mutable worklist[..]
-    );
-    assert_true(!bad_res.resolved && bad_res.unknown_storage_hit);
+    match |soi|::resolve_scalar_storage_origins(
+            @nodes[..],
+            @deps[..],
+            @mutable offsets[..],
+            @mutable neighbors[..],
+            @mutable seen[..],
+            @mutable visits[..],
+            @mutable results[..]
+        ) {
+        |soi|::ScalarOriginResolution::Unresolved -> {},
+        _ -> assert_true(false)
+    };
 }

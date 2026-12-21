@@ -1,13 +1,8 @@
 // Entry point for `call_abi_input_site_and_owned`.
 //
 // Directory map:
-// - `call_abi_input_site_and_owned.omg` — package entry point, cleanup/input site selection, and unified entrypoints
+// - `call_abi_input_site_and_owned.omg` — package entry point, cleanup and input site selection
 // - `abi/` — call ABI classification, normalized foreign shapes, and borrowed arguments (`call_abi`, `normalized_foreign`, `borrowed_argument`)
-
-use abi/borrowed_argument.omg as ba;
-use abi/call_abi.omg as cabi;
-use abi/normalized_foreign.omg as nf;
-
 // 1:1 port of instruction-selection call ABI input-site lookup and owned structural
 // argument validation (`selection/call_abi/{input_site.rs,owned_argument.rs}`) with
 // single-pass cleanup/no-normal lookup and precomputed `use_cut` reuse.
@@ -425,27 +420,4 @@ public machine validate_owned_block_parameter_source(
 ) -> bool8 {
     unique_arrival && target_block == owner_block && target_block != entry_block && target_place == semantic_place && param_access == ACCESS_OWNED
         && param_type == root_type && (path_is_empty || !has_qualifications) && declared_block_param
-}
-
-// Unified package entrypoints.
-
-public machine cabi_is_exclusive_borrow(
-    access: u8
-) -> bool8
-    reaches none {
-    |ba|::is_exclusive_borrow(access)
-}
-
-public machine cabi_register_argument_count(
-    arguments: @[|cabi|::CallArgumentAbiDesc]
-) -> u64 {
-    |cabi|::register_argument_count(arguments)
-}
-
-public machine cabi_abi_shape_integer(
-    byte_size: u32,
-    alignment: u16
-) -> |nf|::AbiValueShape
-    reaches none {
-    |nf|::abi_shape_integer(byte_size, alignment)
 }

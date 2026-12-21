@@ -12,7 +12,8 @@ exercise the transformation from abstract operations to selected instructions.
 
 | Work | Where to look |
 | --- | --- |
-| Block order, shared parameters, storage origins, hoists and tail calls | [passes](passes) |
+| Block order, shared parameters, hoists and tail calls | [passes](passes) |
+| Which scalar widths and backing sources can a coordinate reach? | [Storage origins](inputs/storage_and_arrival/storage_origin_input.omg) |
 | Argument and result placement | [inputs](inputs), [call ABI](call_abi) |
 | Integer operations, comparisons and shifts | [scalar graph](scalar_graph) |
 | Value movement between blocks | [edge transfers](edge_transfers), [transport](transport) |
