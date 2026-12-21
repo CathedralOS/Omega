@@ -185,12 +185,17 @@ public machine test_lifecycle_initialization_and_rejection_claim_transport()
         transfers: true,
         has_live_loan: false
     };
-    let transported: [|life|::TransportedClaim; 2] = [
-        |life|::TransportedClaim { path_hash: 200u64, claim_id: 2u64 },
-        |life|::TransportedClaim { path_hash: 100u64, claim_id: 1u64 }
+    let transported: [|storage|::ProjectedClaimRow; 2] = [
+        |storage|::ProjectedClaimRow { path_tag: 200u64, claim_id: 2u64 },
+        |storage|::ProjectedClaimRow { path_tag: 100u64, claim_id: 1u64 }
     ];
-    let result_hashes: [u64; 3] = [100u64, 999u64, 200u64];
-    let result_active: [bool; 3] = [true, false, true];
+    let results: [|life|::ResultClaimPath; 3] = [
+        |life|::ResultClaimPath { path_tag: 100u64, active: true },
+        |life|::ResultClaimPath { path_tag: 999u64, active: false },
+        |life|::ResultClaimPath { path_tag: 200u64, active: true }
+    ];
+    mutable staged: [|storage|::ProjectedClaimRow; 2];
+    mutable received: [u64; 2];
 
     let rej_ok: |life|::RejectionCheckOutcome = |life|::reject_access_transfer_plan(
         false,
@@ -200,13 +205,59 @@ public machine test_lifecycle_initialization_and_rejection_claim_transport()
         good_op,
         good_op,
         @transported[..],
+        @results[..],
         2u64,
-        @result_hashes[..],
-        @result_active[..],
-        3u64,
-        2u64
+        @mutable staged[..],
+        @mutable received[..]
     );
     assert_true(rej_ok.status == |life|::LIFECYCLE_OK && rej_ok.failure_tag == |life|::REJECTION_INCOMPATIBLE_SUPPLY && rej_ok.received_count == 2u64);
+
+    assert_true(received[0u64] == 1u64 && received[1u64] == 2u64);
+    mutable invalid: [|storage|::ProjectedClaimRow; 2] = transported;
+    invalid[1u64].path_tag = 200u64;
+    assert_true(|life|::reject_access_transfer_plan(
+        false,
+        false,
+        false,
+        |life|::REJECTION_OUT_OF_RANGE,
+        good_op,
+        good_op,
+        @invalid[..],
+        @results[..],
+        2u64,
+        @mutable staged[..],
+        @mutable received[..]
+    ).status == |life|::LIFECYCLE_ERR_CLAIM_TRANSFER);
+    invalid[1u64].path_tag = 100u64;
+    invalid[1u64].claim_id = 2u64;
+    assert_true(|life|::reject_access_transfer_plan(
+        false,
+        false,
+        false,
+        |life|::REJECTION_OUT_OF_RANGE,
+        good_op,
+        good_op,
+        @invalid[..],
+        @results[..],
+        2u64,
+        @mutable staged[..],
+        @mutable received[..]
+    ).status == |life|::LIFECYCLE_ERR_CLAIM_TRANSFER);
+    invalid[1u64].path_tag = 99u64;
+    invalid[1u64].claim_id = 1u64;
+    assert_true(|life|::reject_access_transfer_plan(
+        false,
+        false,
+        false,
+        |life|::REJECTION_OUT_OF_RANGE,
+        good_op,
+        good_op,
+        @invalid[..],
+        @results[..],
+        2u64,
+        @mutable staged[..],
+        @mutable received[..]
+    ).status == |life|::LIFECYCLE_ERR_CLAIM_TRANSFER);
 
     // Live loan on rejection operand is refused.
     let loaned_op: |life|::RejectionOperandInput = |life|::RejectionOperandInput {
@@ -226,16 +277,14 @@ public machine test_lifecycle_initialization_and_rejection_claim_transport()
         loaned_op,
         good_op,
         @transported[..],
+        @results[..],
         2u64,
-        @result_hashes[..],
-        @result_active[..],
-        3u64,
-        2u64
+        @mutable staged[..],
+        @mutable received[..]
     );
     assert_true(rej_loaned.status == |life|::LIFECYCLE_ERR_CONTENT_MISMATCH);
 
     // Missing drain (only 1 active result claim for 2 transported claims) is refused.
-    let partial_active: [bool; 3] = [true, false, false];
     let rej_partial: |life|::RejectionCheckOutcome = |life|::reject_access_transfer_plan(
         false,
         false,
@@ -244,11 +293,10 @@ public machine test_lifecycle_initialization_and_rejection_claim_transport()
         good_op,
         good_op,
         @transported[..],
+        @results[0u64..2u64],
         2u64,
-        @result_hashes[..],
-        @partial_active[..],
-        3u64,
-        2u64
+        @mutable staged[..],
+        @mutable received[..]
     );
     assert_true(rej_partial.status == |life|::LIFECYCLE_ERR_RECEIPT_MISMATCH);
 
@@ -276,11 +324,10 @@ public machine test_lifecycle_initialization_and_rejection_claim_transport()
         bad_rej_op,
         good_op,
         @transported[..],
+        @results[..],
         2u64,
-        @result_hashes[..],
-        @result_active[..],
-        3u64,
-        2u64
+        @mutable staged[..],
+        @mutable received[..]
     );
     assert_true(rej_bad_mult.status == |life|::LIFECYCLE_ERR_MALFORMED);
 
@@ -292,11 +339,10 @@ public machine test_lifecycle_initialization_and_rejection_claim_transport()
         good_op,
         good_op,
         @transported[..],
+        @results[..],
         2u64,
-        @result_hashes[..],
-        @result_active[..],
-        3u64,
-        2u64
+        @mutable staged[..],
+        @mutable received[..]
     );
     assert_true(rej_bad_tag.status == |life|::LIFECYCLE_ERR_MALFORMED);
 }
@@ -1756,29 +1802,23 @@ machine verify_sorted_domains(
 }
 
 machine fill_unbounded_claims(
-    inputs: @mutable [|life|::TransportedClaim],
-    result_hashes: @mutable [u64],
-    result_active: @mutable [bool],
+    inputs: @mutable [|storage|::ProjectedClaimRow],
+    results: @mutable [|life|::ResultClaimPath],
     claim_count: u64,
     claim_index: u64
 )
-    requires claim_count <= 256u64
-        && claim_count <= inputs.length
-        && claim_count <= result_hashes.length
-        && claim_count <= result_active.length
-        && claim_index <= claim_count
+    requires claim_count <= 256u64 && claim_count <= inputs.length && claim_count <= results.length && claim_index <= claim_count
     terminates by claim_count - claim_index {
     transition claim_index == claim_count {
         true -> {},
         false -> {
-            // Insert in descending hash order to exercise binary-search shifting,
+            // Insert in descending path order to exercise binary-search shifting,
             // and drain in ascending order on the result side.
-            let descending_hash: u64 = (claim_count - claim_index) * 100u64 + 7u64;
+            let descending_tag: u64 = (claim_count - claim_index) * 100u64 + 7u64;
             let claim_id: u64 = 1000u64 + (claim_count - claim_index);
-            inputs[claim_index] = |life|::TransportedClaim { path_hash: descending_hash, claim_id: claim_id };
-            result_hashes[claim_index] = (claim_index + 1u64) * 100u64 + 7u64;
-            result_active[claim_index] = true;
-            fill_unbounded_claims(inputs, result_hashes, result_active, claim_count, claim_index + 1u64)
+            inputs[claim_index] = |storage|::ProjectedClaimRow { path_tag: descending_tag, claim_id: claim_id };
+            results[claim_index] = |life|::ResultClaimPath { path_tag: (claim_index + 1u64) * 100u64 + 7u64, active: true };
+            fill_unbounded_claims(inputs, results, claim_count, claim_index + 1u64)
         }
     }
 }
@@ -1803,28 +1843,9 @@ public machine test_lifecycle_unbounded_slices_over_16_entries()
     let after_remove: u64 = |mpe|::mprov_domain_slice_remove(@mutable domains[..], 24u64, 240u64);
     assert_true(after_remove == 23u64 && !|mpe|::mprov_domain_slice_contains(@domains[..], 23u64, 240u64));
 
-    // Direct facade check of transported/received claim slice helpers.
-    mutable direct_transported: [|life|::TransportedClaim; 2];
-    let ins_t0: |life|::SliceCountOutcome = |mpe|::mprov_insert_transported_claim_slice(@mutable direct_transported[..], 0u64, 50u64, 500u64);
-    assert_true(ins_t0.status == |life|::LIFECYCLE_OK && ins_t0.count == 1u64);
-    let ins_t1: |life|::SliceCountOutcome = |mpe|::mprov_insert_transported_claim_slice(@mutable direct_transported[..], ins_t0.count, 10u64, 100u64);
-    assert_true(ins_t1.status == |life|::LIFECYCLE_OK && ins_t1.count == 2u64);
-    let rem_t: |life|::SliceRemoveOutcome = |mpe|::mprov_remove_transported_claim_slice(@mutable direct_transported[..], ins_t1.count, 10u64);
-    assert_true(rem_t.status == |life|::LIFECYCLE_OK && rem_t.claim_id == 100u64 && rem_t.count == 1u64);
-    let rem_miss: |life|::SliceRemoveOutcome = |mpe|::mprov_remove_transported_claim_slice(@mutable direct_transported[..], rem_t.count, 999u64);
-    assert_true(rem_miss.status == |life|::LIFECYCLE_ERR_CLAIM_TRANSFER);
-    mutable direct_received: [u64; 2];
-    let ins_r0: |life|::SliceCountOutcome = |mpe|::mprov_insert_received_claim_slice(@mutable direct_received[..], 0u64, 700u64);
-    assert_true(ins_r0.status == |life|::LIFECYCLE_OK && ins_r0.count == 1u64);
-    let ins_r_dup: |life|::SliceCountOutcome = |mpe|::mprov_insert_received_claim_slice(@mutable direct_received[..], ins_r0.count, 700u64);
-    assert_true(ins_r_dup.status == |life|::LIFECYCLE_ERR_CLAIM_TRANSFER);
-
-    // 2. 24 transported/received claims (> 16 legacy MAX_TRANSPORTED_CLAIMS cap) through
-    //    `reject_access_transfer_plan_with_scratch`.
-    mutable claim_inputs: [|life|::TransportedClaim; 24];
-    mutable result_hashes: [u64; 24];
-    mutable result_active: [bool; 24];
-    fill_unbounded_claims(@mutable claim_inputs[..], @mutable result_hashes[..], @mutable result_active[..], 24u64, 0u64);
+    mutable claim_inputs: [|storage|::ProjectedClaimRow; 24];
+    mutable results: [|life|::ResultClaimPath; 24];
+    fill_unbounded_claims(@mutable claim_inputs[..], @mutable results[..], 24u64, 0u64);
 
     let operand_ok: |life|::RejectionOperandInput = |life|::RejectionOperandInput {
         source_access: |life|::ACCESS_OWNED,
@@ -1835,10 +1856,10 @@ public machine test_lifecycle_unbounded_slices_over_16_entries()
         transfers: true,
         has_live_loan: false
     };
-    mutable transported_scratch: [|life|::TransportedClaim; 24];
+    mutable transported_scratch: [|storage|::ProjectedClaimRow; 24];
     mutable received_scratch: [u64; 24];
 
-    let ok_outcome: |life|::RejectionCheckOutcome = |mpe|::mprov_reject_access_transfer_plan_with_scratch(
+    let ok_outcome: |life|::RejectionCheckOutcome = |life|::reject_access_transfer_plan(
         false,
         false,
         false,
@@ -1846,10 +1867,7 @@ public machine test_lifecycle_unbounded_slices_over_16_entries()
         operand_ok,
         operand_ok,
         @claim_inputs[..],
-        24u64,
-        @result_hashes[..],
-        @result_active[..],
-        24u64,
+        @results[..],
         24u64,
         @mutable transported_scratch[..],
         @mutable received_scratch[..]
@@ -1858,7 +1876,7 @@ public machine test_lifecycle_unbounded_slices_over_16_entries()
 
     // 3. Negative twins: undersized transported_scratch (16 < 24) and undersized received_scratch (16 < 24)
     //    fail closed with LIFECYCLE_ERR_CAPACITY.
-    let small_transport: |life|::RejectionCheckOutcome = |mpe|::mprov_reject_access_transfer_plan_with_scratch(
+    let small_transport: |life|::RejectionCheckOutcome = |life|::reject_access_transfer_plan(
         false,
         false,
         false,
@@ -1866,17 +1884,14 @@ public machine test_lifecycle_unbounded_slices_over_16_entries()
         operand_ok,
         operand_ok,
         @claim_inputs[..],
-        24u64,
-        @result_hashes[..],
-        @result_active[..],
-        24u64,
+        @results[..],
         24u64,
         @mutable transported_scratch[0u64..16u64],
         @mutable received_scratch[..]
     );
     assert_true(small_transport.status == |life|::LIFECYCLE_ERR_CAPACITY);
 
-    let small_received: |life|::RejectionCheckOutcome = |mpe|::mprov_reject_access_transfer_plan_with_scratch(
+    let small_received: |life|::RejectionCheckOutcome = |life|::reject_access_transfer_plan(
         false,
         false,
         false,
@@ -1884,10 +1899,7 @@ public machine test_lifecycle_unbounded_slices_over_16_entries()
         operand_ok,
         operand_ok,
         @claim_inputs[..],
-        24u64,
-        @result_hashes[..],
-        @result_active[..],
-        24u64,
+        @results[..],
         24u64,
         @mutable transported_scratch[..],
         @mutable received_scratch[0u64..16u64]
@@ -1895,8 +1907,8 @@ public machine test_lifecycle_unbounded_slices_over_16_entries()
     assert_true(small_received.status == |life|::LIFECYCLE_ERR_CAPACITY);
 
     // 4. Negative twin: missing active result claim beyond index 16 leaves transported non-empty.
-    result_active[22u64] = false;
-    let leftover: |life|::RejectionCheckOutcome = |mpe|::mprov_reject_access_transfer_plan_with_scratch(
+    results[22u64].active = false;
+    let leftover: |life|::RejectionCheckOutcome = |life|::reject_access_transfer_plan(
         false,
         false,
         false,
@@ -1904,10 +1916,7 @@ public machine test_lifecycle_unbounded_slices_over_16_entries()
         operand_ok,
         operand_ok,
         @claim_inputs[..],
-        24u64,
-        @result_hashes[..],
-        @result_active[..],
-        24u64,
+        @results[..],
         23u64,
         @mutable transported_scratch[..],
         @mutable received_scratch[..]
