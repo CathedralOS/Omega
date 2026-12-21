@@ -233,7 +233,9 @@ impl Expression {
                 let (bytes, is_float) = match loaded.scalar {
                     ScalarType::Integer(integer) => (u64::from(integer.bits()?) / 8, false),
                     ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => (4, true),
-                    ScalarType::Boolean | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => {
+                    ScalarType::BooleanBits(_)
+                    | ScalarType::IeeeFloat(_)
+                    | ScalarType::Callable(_) => {
                         return None;
                     }
                 };
@@ -363,7 +365,7 @@ impl Expression {
                         if matches!(integer.bits(), Some(8 | 16 | 32))
                             && array.stride == u64::from(integer.bits()?) / 8 => {}
                     ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) if array.stride == 4 => {}
-                    ScalarType::Boolean
+                    ScalarType::BooleanBits(_)
                     | ScalarType::Integer(_)
                     | ScalarType::IeeeFloat(_)
                     | ScalarType::Callable(_) => return None,
@@ -776,7 +778,9 @@ impl CountedLoop {
                             .values
                             .insert(parameter.value, Value::Scalar(Uniform::Local(local, ty)));
                     }
-                    ScalarType::Boolean | ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => {}
+                    ScalarType::BooleanBits(_)
+                    | ScalarType::IeeeFloat(_)
+                    | ScalarType::Callable(_) => {}
                 }
             }
         }

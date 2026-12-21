@@ -1363,7 +1363,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         return Ok(Expression {
                             call_context: None,
                             kind: ExpressionKind::Boolean(true),
-                            result: Some(ValueType::plain(ScalarType::Boolean)),
+                            result: result_type
+                                .or_else(|| Some(ValueType::plain(ScalarType::Boolean))),
                             source,
                         });
                     }
@@ -1375,7 +1376,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                         return Ok(Expression {
                             call_context: None,
                             kind: ExpressionKind::Boolean(false),
-                            result: Some(ValueType::plain(ScalarType::Boolean)),
+                            result: result_type
+                                .or_else(|| Some(ValueType::plain(ScalarType::Boolean))),
                             source,
                         });
                     }
@@ -1499,7 +1501,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             left: Box::new(left),
                             right: Box::new(right),
                         },
-                        result: Some(ValueType::plain(ScalarType::Boolean)),
+                        result: result_type.or_else(|| Some(ValueType::plain(ScalarType::Boolean))),
                         source,
                     }),
                     BinaryOperator::Or => Ok(Expression {
@@ -1509,7 +1511,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             left: Box::new(left),
                             right: Box::new(right),
                         },
-                        result: Some(ValueType::plain(ScalarType::Boolean)),
+                        result: result_type.or_else(|| Some(ValueType::plain(ScalarType::Boolean))),
                         source,
                     }),
                     other => {
@@ -1593,7 +1595,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                 }
                             };
                             let call_result = if lower_binary_operator(other).is_comparison() {
-                                Some(ValueType::plain(ScalarType::Boolean))
+                                result_type.or_else(|| Some(ValueType::plain(ScalarType::Boolean)))
                             } else {
                                 match resolved_target {
                                     ResolvedSideTableCall::Machine(machine_id) => self
@@ -1655,7 +1657,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                     is_comparison,
                                 );
                                 let call_result = if is_comparison {
-                                    Some(ValueType::plain(ScalarType::Boolean))
+                                    result_type
+                                        .or_else(|| Some(ValueType::plain(ScalarType::Boolean)))
                                 } else {
                                     Some(float_ty)
                                 };
@@ -1724,7 +1727,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                             Policy::of_domain(binary.policy).or(operand_policy)
                         };
                         let effective_result = if strict_op.is_comparison() {
-                            Some(ValueType::plain(ScalarType::Boolean))
+                            result_type.or_else(|| Some(ValueType::plain(ScalarType::Boolean)))
                         } else {
                             let base =
                                 if matches!(strict_op, Strict::ShiftLeft | Strict::ShiftRight) {

@@ -1092,7 +1092,7 @@ impl TerminalEffectHandler for TerminalBuildRequestAdapter {
         };
         let flag = |position: usize| -> Result<bool, TerminalEffectRejection> {
             match arguments.get(position) {
-                Some(TerminalScalarValue::Boolean(value)) => Ok(*value),
+                Some(TerminalScalarValue::BooleanBits(value, _)) => Ok(*value),
                 _ => Err(refuse("Build request flag is not Boolean")),
             }
         };

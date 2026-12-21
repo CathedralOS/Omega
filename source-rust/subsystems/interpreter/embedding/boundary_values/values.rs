@@ -269,7 +269,7 @@ pub(crate) fn scalar_view_value(
             Err(malformed())
         }
         TerminalScalarValue::HostAddress { .. } => Err(host_address_mixed()),
-        TerminalScalarValue::Boolean(value) => Ok(ScalarViewValue::Boolean(*value)),
+        TerminalScalarValue::BooleanBits(value, _) => Ok(ScalarViewValue::Boolean(*value)),
         TerminalScalarValue::Integer { value, .. } => Ok(ScalarViewValue::Integer(*value)),
         TerminalScalarValue::IeeeFloat(value) => Ok(ScalarViewValue::IeeeFloat(*value)),
         TerminalScalarValue::UndeterminedNaN(_) => Err(undetermined_nan_bits()),

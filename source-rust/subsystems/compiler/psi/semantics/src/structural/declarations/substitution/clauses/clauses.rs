@@ -373,7 +373,7 @@ pub fn substitute_callback_ensures(
                         path,
                         scalar_type,
                     },
-                    ScalarType::Boolean => ScalarTerm::BooleanField {
+                    ScalarType::BooleanBits(_) => ScalarTerm::BooleanField {
                         version,
                         root,
                         path,

@@ -737,7 +737,7 @@ fn reply_result_matches(
 pub fn scalar_identity(scalar: semantic_vocabulary::ScalarType) -> Option<String> {
     use semantic_vocabulary::{IeeeFloatFormat, IntegerSign, ScalarType};
     let atom: std::borrow::Cow<'static, str> = match scalar {
-        ScalarType::Boolean => std::borrow::Cow::Borrowed("bool"),
+        ScalarType::BooleanBits(width) => std::borrow::Cow::Owned(format!("bool{}", width.bits())),
         ScalarType::Integer(i) if i.is_address() => std::borrow::Cow::Borrowed("address"),
         ScalarType::Integer(i) if i.is_unbounded() => match i.sign() {
             IntegerSign::Signed => std::borrow::Cow::Borrowed("i"),

@@ -136,6 +136,7 @@ pub enum TargetUnitScalarArgumentSource {
         value: IntegerValue,
     },
     BooleanImmediate {
+        scalar_type: ScalarType,
         defining_operation: OperationId,
         source_value: ValueId,
         value: bool,
@@ -161,7 +162,7 @@ impl TargetUnitScalarArgumentSource {
             Self::BlockParameter(parameter) => parameter.scalar_type,
             Self::Parameter { scalar_type, .. } => scalar_type,
             Self::IntegerImmediate { scalar_type, .. } => ScalarType::Integer(scalar_type),
-            Self::BooleanImmediate { .. } => ScalarType::Boolean,
+            Self::BooleanImmediate { scalar_type, .. } => scalar_type,
             Self::Home(home) => home.scalar_type,
         }
     }

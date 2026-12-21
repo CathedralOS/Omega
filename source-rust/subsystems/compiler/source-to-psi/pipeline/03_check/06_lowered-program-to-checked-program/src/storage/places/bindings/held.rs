@@ -660,7 +660,7 @@ impl crate::Bindings for Named<'_> {
                 path: path.to_vec(),
                 scalar_type,
             }),
-            ScalarType::Boolean => Ok(ScalarTerm::BooleanField {
+            ScalarType::BooleanBits(_) => Ok(ScalarTerm::BooleanField {
                 version,
                 root,
                 path: path.to_vec(),

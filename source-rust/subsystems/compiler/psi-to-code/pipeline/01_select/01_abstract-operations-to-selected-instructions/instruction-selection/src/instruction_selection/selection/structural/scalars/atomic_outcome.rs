@@ -26,7 +26,7 @@ pub(crate) fn establish(
     let custody = event.single_attempt_custody().ok_or_else(invalid)?;
     let integer = match scalar {
         semantic_vocabulary::ClosedScalarType::Integer(integer) => integer,
-        semantic_vocabulary::ClosedScalarType::Boolean => {
+        semantic_vocabulary::ClosedScalarType::BooleanBits(_) => {
             semantic_vocabulary::ClosedIntegerType::new(
                 semantic_vocabulary::IntegerSign::Unsigned,
                 8,

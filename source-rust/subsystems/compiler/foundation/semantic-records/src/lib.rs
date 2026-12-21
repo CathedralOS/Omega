@@ -107,7 +107,7 @@ pub use float_meaning_clauses::{
     FloatMeaningClauseOperand, FloatMeaningClauseValue, FloatMeaningSlot,
 };
 pub use proposition::{
-    CanonicalStructuralPathSegment, IeeeFloatComparisonKind, IeeeFloatFormat,
+    BooleanWidth, CanonicalStructuralPathSegment, IeeeFloatComparisonKind, IeeeFloatFormat,
     IeeeFloatStructuralField, IeeeFloatValue, IntegerCarrier, IntegerMathLiteral, IntegerMathTerm,
     IntegerSign, IntegerType, IntegerValue, IntegerWidth, MAXIMUM_FIXED_INTEGER_WIDTH,
     MathematicalArgument, ProofFormalScope, ProofTerm, ProofTermField, Proposition,

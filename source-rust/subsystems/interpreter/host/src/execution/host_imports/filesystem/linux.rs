@@ -658,7 +658,7 @@ impl TerminalEffectHandler for LinuxFilesystemImport {
                     } if ScalarType::Integer(*scalar_type) == *expected => {
                         i64::try_from(*value).map_err(|_| invalid())?
                     }
-                    TerminalScalarValue::Boolean(_)
+                    TerminalScalarValue::BooleanBits(_, _)
                     | TerminalScalarValue::Integer { .. }
                     | TerminalScalarValue::WideInteger { .. }
                     | TerminalScalarValue::IeeeFloat(_)

@@ -633,7 +633,7 @@ impl crate::substitution::clauses::ClauseBindings for Rerooted {
                 path,
                 scalar_type,
             },
-            ScalarType::Boolean => ScalarTerm::BooleanField {
+            ScalarType::BooleanBits(_) => ScalarTerm::BooleanField {
                 version,
                 root,
                 path,

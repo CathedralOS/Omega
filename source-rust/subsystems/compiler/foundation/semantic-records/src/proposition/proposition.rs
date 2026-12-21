@@ -31,7 +31,7 @@ pub use integer_types::{
 pub use proof_terms::{MathematicalArgument, ProofFormalScope, ProofTerm, ProofTermField};
 pub use propositions::{Proposition, PropositionContext, PropositionError};
 pub use scalar_terms::{
-    CanonicalStructuralPathSegment, IeeeFloatComparisonKind, IeeeFloatFormat,
+    BooleanWidth, CanonicalStructuralPathSegment, IeeeFloatComparisonKind, IeeeFloatFormat,
     IeeeFloatStructuralField, IeeeFloatValue, ScalarReadProjection, ScalarTerm, ScalarType,
     StructuralCaseSubject,
 };

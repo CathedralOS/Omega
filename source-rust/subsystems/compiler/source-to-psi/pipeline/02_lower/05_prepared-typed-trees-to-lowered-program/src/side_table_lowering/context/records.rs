@@ -2,21 +2,6 @@
 
 use super::*;
 
-// Every target must supply the bit. A direct byte would give padding
-// observable meaning and overwrite it on assignment.
-fn one_bit_placement(
-    layout: &prepared_source::side_table::PreparedFixedLayoutEntry,
-    position: u32,
-) -> bool {
-    let storage = layout
-        .field_storages
-        .iter()
-        .find(|field| field.declaration_position == position)
-        .map(|field| &field.storage);
-    matches!(storage, Some(semantic_vocabulary::AuthoredFieldStorage::Fragmented(recipe))
-        if recipe.validate(1, layout.byte_size).is_ok())
-}
-
 impl<'a> SideTableContext<'a> {
     fn format_canonical_generic_arg(&self, arg: &CanonicalGenericArg) -> String {
         use application_identity::type_identity::encoding::{atom, compound};
@@ -231,7 +216,7 @@ impl<'a> SideTableContext<'a> {
             && let &[value_raw, policy_raw] = type_args
             && let Some(value_ty) = TypeId::new(value_raw)
             && let Some(ValueType::Record(schema_record_id, _, _)) =
-                self.lower_schema_type(machine_id, value_ty, spec_type_args)?
+                self.lower_type(machine_id, value_ty, spec_type_args)?
             && let (Some(schema_record), Some(schema_meta)) = (
                 self.records.get(schema_record_id).cloned(),
                 self.record_metadata_for(schema_record_id).cloned(),
@@ -319,30 +304,11 @@ impl<'a> SideTableContext<'a> {
                         })
                         .unwrap_or((0, Vec::new()))
                 };
-            let mut layouts = self
-                .prepared
-                .fixed_layouts
-                .iter()
-                .filter(|entry| {
-                    entry.value_symbol_id == value_symbol_id
-                        && entry.policy_symbol_id == policy_symbol_id
-                        && entry.policy_const_args == policy_const_args
-                })
-                .peekable();
-            if let Some(positions) = self.packed_boolean_fields.get(schema_record_id.get())
-                && (layouts.peek().is_none()
-                    || !layouts.clone().all(|layout| {
-                        positions
-                            .iter()
-                            .all(|&position| one_bit_placement(layout, position))
-                    }))
-            {
-                return Err(refuse(
-                    machine_id,
-                    Construct::Machine,
-                    Unserved::Type("bool1 fields require an explicit one-bit layout"),
-                ));
-            }
+            let mut layouts = self.prepared.fixed_layouts.iter().filter(|entry| {
+                entry.value_symbol_id == value_symbol_id
+                    && entry.policy_symbol_id == policy_symbol_id
+                    && entry.policy_const_args == policy_const_args
+            });
             let is_overlay = layouts.any(|entry| entry.is_overlay);
             let record_id = self.records.push(RecordType {
                 multiplicity,
@@ -431,7 +397,6 @@ impl<'a> SideTableContext<'a> {
             == language_core::DataSupplyMode::BoundaryOpaque
             && owner_intrinsic
                 == Some(symbol_resolved_trees::side_table::IntrinsicDeclaration::ActivationClaim);
-        let mut packed_bits = Vec::new();
         let mut erased_structural = Vec::new();
         let shape_result = if definition.supply_mode
             == language_core::DataSupplyMode::BoundaryOpaque
@@ -471,7 +436,6 @@ impl<'a> SideTableContext<'a> {
                 definition,
                 type_args,
                 &mut erased,
-                &mut packed_bits,
                 &mut erased_structural,
             )
         };
@@ -561,10 +525,6 @@ impl<'a> SideTableContext<'a> {
             has_erased_lifetimes,
             erased,
         });
-        if !packed_bits.is_empty() {
-            self.packed_boolean_fields
-                .insert(record_id.get(), packed_bits);
-        }
         if !erased_structural.is_empty() {
             self.erased_structural_fields
                 .insert(record_id.get(), erased_structural);
@@ -1725,7 +1685,6 @@ impl<'a> SideTableContext<'a> {
         definition: &DataDefinition,
         type_args: &[u32],
         erased: &mut Vec<crate::body::ErasedField>,
-        packed_bits: &mut Vec<u32>,
         erased_structural: &mut Vec<semantic_vocabulary::StructuralFieldId>,
     ) -> Checked<(StorageShape, Vec<String>, Vec<String>, CaseFieldNames)> {
         let members = self.syntax.items.data_members(definition.members);
@@ -1916,18 +1875,8 @@ impl<'a> SideTableContext<'a> {
                                 Unserved::Type("record field missing TypeId in TypedSideTable"),
                             )
                         })?;
-                let lowered_value = if self.is_bit_boolean(field_type_id)
-                    && matches!(
-                        self.syntax
-                            .type_references
-                            .type_reference(field.type_reference),
-                        syntax_trees::types::TypeReferenceNode::Named(_)
-                            | syntax_trees::types::TypeReferenceNode::Generic { .. }
-                    ) {
-                    packed_bits.push(fields.len() as u32);
-                    ValueType::plain(ScalarType::Boolean)
-                } else {
-                    self.lower_type_for_reference(
+                let lowered_value = self
+                    .lower_type_for_reference(
                         machine_id,
                         field.type_reference,
                         field_type_id,
@@ -1939,8 +1888,7 @@ impl<'a> SideTableContext<'a> {
                             Construct::Machine,
                             Unserved::Type("unit field in data record"),
                         )
-                    })?
-                };
+                    })?;
                 let effective_field_type =
                     self.substitute_generic_field_type(field_type_id, type_args);
                 let value_type = self.stored_field_type(

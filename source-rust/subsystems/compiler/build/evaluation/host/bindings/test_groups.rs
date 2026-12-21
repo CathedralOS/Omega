@@ -51,7 +51,7 @@ impl RegisteredTestGroup {
         account: Option<&build_model::accounting::EvaluationInvocationAccount>,
     ) -> Result<ExecutedBuildSelection, String> {
         let boolean = |cell: &TerminalInvocationScalar| match cell.read().map_err(|e| e.reason)? {
-            TerminalScalarValue::Boolean(value) => Ok(value),
+            TerminalScalarValue::BooleanBits(value, _) => Ok(value),
             TerminalScalarValue::Integer { .. }
             | TerminalScalarValue::WideInteger { .. }
             | TerminalScalarValue::IeeeFloat(_)
@@ -356,7 +356,7 @@ impl TerminalBuildBindingAdapter {
                 value: IntegerValue::Unsigned(value),
                 ..
             } => u64::try_from(*value).map_err(|_| refuse("test engine selector is too large")),
-            TerminalScalarValue::Boolean(_)
+            TerminalScalarValue::BooleanBits(_, _)
             | TerminalScalarValue::Integer { .. }
             | TerminalScalarValue::WideInteger { .. }
             | TerminalScalarValue::IeeeFloat(_)

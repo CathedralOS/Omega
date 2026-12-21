@@ -733,14 +733,34 @@ machine open_const_application(
         },
         false -> 0
     };
-    transition symbol != 0 && (symbol as u64) <= resolved.parameter_role.length && resolved.parameter_role[(symbol - 1) as u64] == |rside|::PARAMETER_VALUE
-            && lookup_symbol_kind(resolved, symbol) == |rside|::KIND_GENERIC_PARAM && get_sym_type(typed, symbol) == |tside|::TYPE_U64 {
-        false -> {
+    transition {
+        boolean_family(resolved, family) && arguments.count == 1 && first > 0 && first <= tables.type_references.argument_count && first <= tables.type_references.arguments.length && symbol == 0 -> {
+            let argument: |rel|::PageHandle = tables.type_references.arguments[first - 1];
+            let index: u64 = argument.arena_index as u64;
+            let width: |tside|::IndexValue = match argument.generation == tables.text.sources[0].generation && index > 0 && index <= tables.type_references.count
+                    && index <= tables.type_references.nodes.length {
+                true ->
+                    match tables.type_references.nodes[index - 1] {
+                        |types|::TypeReferenceNode::ConstExpression { expression } if expression.generation == argument.generation ->
+                            closed_extent(@tables.expressions, expression),
+                        _ -> |tside|::IndexValue::Unknown
+                    },
+                false -> |tside|::IndexValue::Unknown
+            };
+            transition width {
+                |tside|::IndexValue::Literal { value } if value > 0 -> fixed_boolean_type(value, typed),
+                _ -> {
+                    |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, |tside|::TYPE_U64, 0);
+                    |tside|::TYPE_NONE
+                }
+            }
+        },
+        !(symbol != 0 && (symbol as u64) <= resolved.parameter_role.length && resolved.parameter_role[(symbol - 1) as u64] == |rside|::PARAMETER_VALUE && lookup_symbol_kind(resolved, symbol) == |rside|::KIND_GENERIC_PARAM && get_sym_type(typed, symbol) == |tside|::TYPE_U64) -> {
             let actual: u32 = get_sym_type(typed, symbol);
             |tside|::record_refusal(typed, |tside|::TYPE_REFUSAL_TYPE_MISMATCH, 0, 0, |tside|::TYPE_U64, actual);
             |tside|::TYPE_NONE
         },
-        true -> {
+        _ -> {
             let argument: u32 = |tside|::intern_type(@mutable typed.pool, |tside|::TY_KIND_GENERIC_PARAM, symbol, 0, 0);
             let start: u32 = typed.pool.args_count;
             append_type_argument(argument, typed);

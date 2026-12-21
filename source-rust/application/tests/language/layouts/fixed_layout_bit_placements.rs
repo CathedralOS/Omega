@@ -131,11 +131,27 @@ fn split_bits_share_a_byte_and_preserve_their_neighbors_in_native_and_saved_psi(
     );
 }
 
+#[test]
+fn sized_boolean_results_and_array_stride_agree_in_native_and_psi() {
+    let program = project::stage(
+        "sized-booleans",
+        &[
+            (
+                "main.omg",
+                include_str!("../../fixtures/layouts/run/sized_booleans/main.omg"),
+            ),
+            ("build.omg", BUILD),
+            ("expected_native_exit.txt", "0"),
+        ],
+    );
+    declared_exit::assert_declared_exit(program.path(), "build.omg");
+}
+
 const PACKED: &str =
     include_str!("../../../../../samples/spec/layouts/fixed_layout_bit_observation/local/main.omg");
 
 #[test]
-fn bit_boolean_needs_the_field_placement() {
+fn bit_boolean_retains_width_in_packed_and_direct_fields() {
     let source = PACKED.replace("present: bool1;", "present: bool<1>;");
     let placed = project::stage(
         "placed-boolean",
@@ -147,26 +163,25 @@ fn bit_boolean_needs_the_field_placement() {
     );
     declared_exit::assert_declared_exit(placed.path(), "build.omg");
 
-    // The same declaration may describe a layout without granting a
-    // default representation to unrelated locals.
     let unplaced = source.replace(
         "    let original:",
         "    mutable raw: PackedFlags;\n    raw.present = true;\n    let original:",
     );
-    // This record has a packed integer beside a direct Boolean field.
-    // Only the placement of the Boolean itself can establish its width.
     let direct = SOURCE
         .replace("marker: u8;", "marker: bool1;")
         .replace("header.marker = 166u8;", "header.marker = true;")
-        .replace("header.marker == 166u8", "header.marker");
-    for (name, invalid) in [("unplaced-boolean", unplaced), ("direct-boolean", direct)] {
-        let plain = project::stage(name, &[("main.omg", &invalid), ("build.omg", BUILD)]);
-        let check = project::omega(plain.path(), &["--check", "build.omg"]);
-        let (ok, stderr) = project::status(&check);
-        assert!(
-            !ok && stderr.contains("bool1 fields require an explicit one-bit layout"),
-            "{name}: {check:?}"
+        .replace("header.marker == 166u8", "header.marker")
+        .replace("bytes[1] == 166u8", "(bytes[1] & 1u8) == 1u8");
+    for (name, program) in [("unplaced-boolean", unplaced), ("direct-boolean", direct)] {
+        let plain = project::stage(
+            name,
+            &[
+                ("main.omg", &program),
+                ("build.omg", BUILD),
+                ("expected_native_exit.txt", "0"),
+            ],
         );
+        declared_exit::assert_declared_exit(plain.path(), "build.omg");
     }
 }
 

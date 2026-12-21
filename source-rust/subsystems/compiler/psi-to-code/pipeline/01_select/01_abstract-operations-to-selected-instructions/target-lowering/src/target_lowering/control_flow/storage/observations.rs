@@ -374,6 +374,7 @@ pub(crate) fn lower(
         AbstractOperation::BooleanEqual {
             psi_operation,
             result,
+            result_type,
             left,
             right,
         } => {
@@ -400,13 +401,14 @@ pub(crate) fn lower(
             (
                 *psi_operation,
                 *result,
-                ScalarType::Boolean,
+                *result_type,
                 known.into_expression(*result)?,
             )
         }
         AbstractOperation::BooleanNot {
             psi_operation,
             result,
+            result_type,
             operand,
         } => {
             let known_operand = values
@@ -421,7 +423,7 @@ pub(crate) fn lower(
             (
                 *psi_operation,
                 *result,
-                ScalarType::Boolean,
+                *result_type,
                 TargetScalarExpression::Boolean(TargetBooleanExpression::Not {
                     psi_operation: *psi_operation,
                     operand: Box::new(operand_expression),
@@ -431,6 +433,7 @@ pub(crate) fn lower(
         abstract_operations::integer_equal_less_pair_pattern!(
             psi_operation,
             result,
+            result_type,
             left,
             right,
             ..
@@ -438,6 +441,7 @@ pub(crate) fn lower(
         | AbstractOperation::IntegerLessOrEqual {
             psi_operation,
             result,
+            result_type,
             left,
             right,
         } => {
@@ -471,7 +475,7 @@ pub(crate) fn lower(
             (
                 *psi_operation,
                 *result,
-                ScalarType::Boolean,
+                *result_type,
                 known.into_expression(*result)?,
             )
         }
@@ -486,7 +490,7 @@ pub(crate) fn lower(
         shape,
     };
     match scalar_type {
-        ScalarType::Callable(_) | ScalarType::IeeeFloat(_) | ScalarType::Boolean => {
+        ScalarType::Callable(_) | ScalarType::IeeeFloat(_) | ScalarType::BooleanBits(_) => {
             live.scalar_homes.insert(result, home);
         }
         ScalarType::Integer(_) => {
@@ -553,7 +557,7 @@ impl<'a> ScalarValues<'a> {
             return Some(inserted_value.clone());
         }
         if let Some(parameter) = self.live.scalar_block_parameters.get(value)
-            && parameter.scalar_type == ScalarType::Boolean
+            && matches!(parameter.scalar_type, ScalarType::BooleanBits(_))
             && parameter.value == *value
         {
             return Some(KnownScalar::BooleanRuntime(
@@ -561,13 +565,13 @@ impl<'a> ScalarValues<'a> {
             ));
         }
         if let Some(home) = self.live.scalar_homes.get(value)
-            && home.scalar_type == ScalarType::Boolean
+            && matches!(home.scalar_type, ScalarType::BooleanBits(_))
         {
             return Some(KnownScalar::BooleanRuntime(
                 TargetBooleanExpression::ScalarHome(*home),
             ));
         }
-        if let Some((_, immediate)) = self.live.booleans.get(value) {
+        if let Some((_, immediate, _)) = self.live.booleans.get(value) {
             return Some(KnownScalar::Boolean(*immediate));
         }
         if let Some(known) = self.live.integers.get(value) {
@@ -623,7 +627,9 @@ impl<'a> ScalarValues<'a> {
             });
         }
         for (parameter_index, parameter) in self.parameters.iter().enumerate() {
-            if parameter.value == *value && parameter.scalar_type == ScalarType::Boolean {
+            if parameter.value == *value
+                && matches!(parameter.scalar_type, ScalarType::BooleanBits(_))
+            {
                 let location = scalar_parameter_location(
                     &AbstractParameter {
                         value: parameter.value,

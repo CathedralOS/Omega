@@ -737,7 +737,7 @@ pub(super) fn arm_compatible_with_intervals(
 
 pub(super) fn scalar_type_extremal(ty: ScalarType, upper: bool) -> Option<ScalarTerm> {
     match ty {
-        ScalarType::Boolean => Some(ScalarTerm::Boolean(upper)),
+        ScalarType::BooleanBits(_) => Some(ScalarTerm::Boolean(upper)),
         ScalarType::Integer(integer) if integer.bits().is_some() => {
             Interval::carrier_endpoint(integer, upper)?.scalar(integer)
         }

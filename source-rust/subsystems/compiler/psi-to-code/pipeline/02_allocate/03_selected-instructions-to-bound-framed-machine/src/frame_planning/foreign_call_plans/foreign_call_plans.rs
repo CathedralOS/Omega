@@ -197,7 +197,13 @@ fn scalar_result_normalization_kind(
         ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary64) => {
             Some(Kind::Float64ToBits)
         }
-        ScalarType::Boolean => Some(Kind::ZeroExtendU8),
+        ScalarType::BooleanBits(width) => match width.bits() {
+            8 => Some(Kind::ZeroExtendU8),
+            16 => Some(Kind::ZeroExtendU16),
+            32 => Some(Kind::ZeroExtendU32),
+            64 => Some(Kind::CopyI64),
+            _ => None,
+        },
         ScalarType::Integer(integer) => match (integer.sign(), integer.bits()) {
             (IntegerSign::Unsigned, Some(8)) => Some(Kind::ZeroExtendU8),
             (IntegerSign::Unsigned, Some(16)) => Some(Kind::ZeroExtendU16),

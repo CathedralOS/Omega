@@ -64,7 +64,7 @@ impl<'a> SideTableContext<'a> {
                     path,
                     scalar_type,
                 },
-                ScalarType::Boolean => semantic_vocabulary::ScalarTerm::BooleanField {
+                ScalarType::BooleanBits(_) => semantic_vocabulary::ScalarTerm::BooleanField {
                     version: semantic_vocabulary::ContentPlaceVersion::Current,
                     root: root_place,
                     path,
@@ -828,7 +828,7 @@ impl<'a> SideTableContext<'a> {
                             scalar_type,
                         }
                     }
-                    ScalarType::Boolean => semantic_vocabulary::ScalarTerm::BooleanField {
+                    ScalarType::BooleanBits(_) => semantic_vocabulary::ScalarTerm::BooleanField {
                         version: semantic_vocabulary::ContentPlaceVersion::Current,
                         root: root_place,
                         path,
@@ -2493,14 +2493,6 @@ impl<'a> SideTableContext<'a> {
         }
     }
 
-    pub(in super::super) fn is_bit_boolean(&self, ty: TypeId) -> bool {
-        self.typed
-            .type_pool
-            .row(ty)
-            .and_then(|row| row.boolean_width())
-            == Some(1)
-    }
-
     pub(in super::super) fn boolean_scalar(&self, type_id: TypeId) -> Option<ScalarType> {
         let row = self.typed.type_pool.row(type_id)?;
         if row.is_truth_only_boolean() {
@@ -2859,27 +2851,6 @@ impl<'a> SideTableContext<'a> {
         Ok(contract_id)
     }
     pub(crate) fn lower_type(
-        &mut self,
-        machine_id: MachineId,
-        type_id: TypeId,
-        spec_type_args: &[u32],
-    ) -> Checked<Option<ValueType>> {
-        let value = self.lower_schema_type(machine_id, type_id, spec_type_args)?;
-        if let Some(ValueType::Record(record, ..)) = value
-            && self.packed_boolean_fields.contains_key(record.get())
-        {
-            return Err(refuse(
-                machine_id,
-                Construct::Machine,
-                Unserved::Type("bool1 fields require an explicit one-bit layout"),
-            ));
-        }
-        Ok(value)
-    }
-
-    // LayoutStorage needs the declaration before it can attach its placements.
-    // A schema alone does not authorize a slot, parameter or machine result.
-    pub(super) fn lower_schema_type(
         &mut self,
         machine_id: MachineId,
         type_id: TypeId,
@@ -4442,7 +4413,7 @@ impl<'a> SideTableContext<'a> {
                 | language_core::ReferenceAccess::WriteOnly => StructuralMultiplicity::Affine,
             });
         }
-        match self.lower_schema_type(machine, value, spec_type_args)? {
+        match self.lower_type(machine, value, spec_type_args)? {
             Some(ValueType::Scalar(..)) => Ok(StructuralMultiplicity::Unrestricted),
             Some(ValueType::Record(record, ..)) => self
                 .records

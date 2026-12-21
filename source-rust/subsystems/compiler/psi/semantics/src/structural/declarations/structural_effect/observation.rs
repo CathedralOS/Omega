@@ -923,7 +923,7 @@ pub fn structural_effect_leaf_observation(
                 ScalarType::IeeeFloat(format) => {
                     ScalarTerm::ieee_float_field_path(*source, field_path, format)
                 }
-                ScalarType::Boolean => ScalarTerm::boolean_field_path(*source, field_path),
+                ScalarType::BooleanBits(_) => ScalarTerm::boolean_field_path(*source, field_path),
             };
             StructuralEffectObservation::ScalarFieldEquation(Proposition::Equal(
                 ScalarTerm::value(result.id, result.scalar_type),

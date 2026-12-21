@@ -669,7 +669,7 @@ pub(crate) fn emit_convert_with_policy(
 ) -> Result<(), SelectedInstructionError> {
     let dst_int = match result.scalar_type {
         ClosedScalarType::Integer(i) => i,
-        ClosedScalarType::Boolean
+        ClosedScalarType::BooleanBits(_)
         | ClosedScalarType::IeeeFloat(_)
         | ClosedScalarType::Callable(_) => return Err(SelectedInstructionError::custody()),
     };

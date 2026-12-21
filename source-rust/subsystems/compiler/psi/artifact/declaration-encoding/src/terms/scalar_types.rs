@@ -12,6 +12,10 @@ use crate::wire::{Reader, Writer};
 pub fn encode_scalar_type(writer: &mut Writer, scalar_type: ScalarType) -> Result<(), CodecError> {
     match scalar_type {
         ScalarType::Boolean => writer.u8(1),
+        ScalarType::BooleanBits(width) => {
+            writer.u8(5);
+            writer.u16(width.bits());
+        }
         ScalarType::Integer(integer_type) => {
             writer.u8(2);
             encode_integer_type(writer, integer_type)?;
@@ -86,6 +90,12 @@ pub fn decode_scalar_type(reader: &mut Reader<'_>) -> Result<ScalarType, CodecEr
             semantic_vocabulary::CallableContractId::new(reader.u64()?)
                 .ok_or(CodecError::ZeroIdentity("CallableContractId"))?,
         ),
+        5 => {
+            let width = reader.u16()?;
+            ScalarType::boolean_storage_type(u64::from(width))
+                .filter(|&carrier| carrier != ScalarType::Boolean)
+                .ok_or(CodecError::InvalidTag("BooleanWidth", 5))?
+        }
         tag => return Err(CodecError::InvalidTag("ScalarType", tag)),
     })
 }
@@ -131,5 +141,32 @@ impl crate::fields::Field<semantic_vocabulary::ScalarType> for Scalar {
     }
     fn read(reader: &mut Reader<'_>) -> Result<semantic_vocabulary::ScalarType, CodecError> {
         decode_scalar_type(reader)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn boolean_width_has_one_canonical_encoding() {
+        for (width, expected) in [
+            (1, &[5, 1, 0][..]),
+            (8, &[1]),
+            (9, &[5, 9, 0]),
+            (257, &[5, 1, 1]),
+        ] {
+            let scalar = ScalarType::boolean_storage_type(width).unwrap();
+            let mut writer = Writer::default();
+            encode_scalar_type(&mut writer, scalar).unwrap();
+            assert_eq!(writer.finish(), expected);
+            assert_eq!(
+                decode_scalar_type(&mut Reader::new(expected)).unwrap(),
+                scalar
+            );
+        }
+        for invalid in [&[5, 0, 0][..], &[5, 8, 0], &[5, 1]] {
+            assert!(decode_scalar_type(&mut Reader::new(invalid)).is_err());
+        }
     }
 }

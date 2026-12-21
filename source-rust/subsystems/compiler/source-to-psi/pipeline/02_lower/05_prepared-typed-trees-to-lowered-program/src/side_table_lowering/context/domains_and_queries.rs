@@ -1195,7 +1195,10 @@ impl<'a> SideTableContext<'a> {
 
     fn closed_scalar_geometry(&self, scalar: ScalarType) -> Option<(u64, u64)> {
         match scalar {
-            ScalarType::Boolean => Some((1, 1)),
+            ScalarType::BooleanBits(width) => Some((
+                u64::from(width.bytes()),
+                u64::from(width.bytes().next_power_of_two().min(16)),
+            )),
             ScalarType::Callable(_) => None,
             ScalarType::IeeeFloat(format) => {
                 let bytes = match format {

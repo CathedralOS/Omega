@@ -375,7 +375,7 @@ pub(in crate::storage::places) fn provider_value_scalar(scalar: ScalarType) -> b
     match scalar {
         ScalarType::Integer(integer) if integer.is_address() => true,
         ScalarType::Callable(_) => false,
-        ScalarType::Boolean | ScalarType::Integer(_) | ScalarType::IeeeFloat(_) => matches!(
+        ScalarType::BooleanBits(_) | ScalarType::Integer(_) | ScalarType::IeeeFloat(_) => matches!(
             terminal_semantics::reference_storage_byte_width(scalar),
             Some(1..=8)
         ),

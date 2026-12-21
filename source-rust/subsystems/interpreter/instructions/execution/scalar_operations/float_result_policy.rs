@@ -50,7 +50,7 @@ pub(crate) fn operand_meaning_ref(
     match *value {
         TerminalScalarValue::IeeeFloat(bits) => Ok(meaning(bits)),
         TerminalScalarValue::UndeterminedNaN(_) => Ok(FloatMeaning::NaN),
-        TerminalScalarValue::Boolean(_)
+        TerminalScalarValue::BooleanBits(_, _)
         | TerminalScalarValue::Integer { .. }
         | TerminalScalarValue::WideInteger { .. }
         | TerminalScalarValue::Callable { .. }
@@ -86,7 +86,7 @@ impl TerminalExecution<'_> {
             }
             FloatResultPolicy::Saturating { eligible, .. } => {
                 let eligible = match self.values.get(eligible) {
-                    Some(TerminalScalarValue::Boolean(eligible)) => *eligible,
+                    Some(TerminalScalarValue::BooleanBits(eligible, _)) => *eligible,
                     Some(_) => return Err(malformed()),
                     None => {
                         return Err(TerminalInterpretError::VerifiedValueMissing(*eligible));

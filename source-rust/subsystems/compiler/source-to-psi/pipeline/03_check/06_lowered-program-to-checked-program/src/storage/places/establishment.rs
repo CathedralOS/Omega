@@ -445,7 +445,7 @@ impl<'a> Storage<'a> {
             }
             Reached::Zero(scalar_type) => {
                 let term = match scalar_type {
-                    ScalarType::Boolean => ScalarTerm::Boolean(false),
+                    ScalarType::BooleanBits(_) => ScalarTerm::Boolean(false),
                     ScalarType::Integer(integer) => ScalarTerm::Integer {
                         scalar_type: integer,
                         value: semantic_vocabulary::IntegerValue::for_sign(integer.sign(), 0)

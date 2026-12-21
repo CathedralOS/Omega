@@ -827,8 +827,15 @@ machine scalar_footprint(
     scalar: |places|::ScalarTypeWire
 ) -> u64 {
     transition {
-        // Boolean truth uses one selected bit in a fragment, one byte in a slot.
-        scalar.tag == |places|::SCALAR_BOOLEAN -> (1u64 << 16u64) | 1u64,
+        scalar.tag == |places|::SCALAR_BOOLEAN -> (8u64 << 16u64) | 1u64,
+        scalar.tag == |places|::SCALAR_BOOLEAN_BITS -> {
+            let bits: u64 = scalar.width_bits as u64;
+            let extent: u64 = match bits > 0 && bits <= 128 {
+                true -> (bits + 7) / 8,
+                false -> UNKNOWN_WIDTH
+            };
+            (bits << 16u64) | extent
+        },
         scalar.tag == |places|::SCALAR_CALLABLE -> 8,
         scalar.tag == |places|::SCALAR_IEEE_FLOAT -> float_footprint(scalar.sub_tag),
         scalar.tag == |places|::SCALAR_INTEGER -> {

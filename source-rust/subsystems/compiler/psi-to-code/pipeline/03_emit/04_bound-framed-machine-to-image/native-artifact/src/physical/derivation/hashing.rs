@@ -386,6 +386,10 @@ fn hash_scalar_type(
             digest.raw(&contract.get().to_le_bytes());
         }
         ScalarType::Boolean => digest.byte(1),
+        ScalarType::BooleanBits(width) => {
+            digest.byte(5);
+            digest.raw(&width.bits().to_le_bytes());
+        }
         ScalarType::Integer(integer) => {
             digest.byte(2);
             digest.byte(match integer.sign() {

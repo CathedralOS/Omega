@@ -315,7 +315,10 @@ impl<'a> ImmediateConstants<'a> {
                     continue;
                 };
                 if fixed_integer_word(result.scalar_type).is_none()
-                    && result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean
+                    && !matches!(
+                        result.scalar_type,
+                        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
+                    )
                 {
                     continue;
                 }
@@ -774,8 +777,10 @@ fn match_compare_immediate<'a>(
         return None;
     };
     let result = instruction.result?;
-    if result.scalar_type != semantic_vocabulary::ClosedScalarType::Boolean
-        || operand_type != right_operand_type
+    if !matches!(
+        result.scalar_type,
+        semantic_vocabulary::ClosedScalarType::BooleanBits(_)
+    ) || operand_type != right_operand_type
         || super::boolean_value::comparison_signedness(operand_type, predicate).is_none()
     {
         return None;
@@ -1316,8 +1321,10 @@ pub(crate) fn emit(
     )]
     Ok(match &operation.kind {
         LegalizedScalarInstructionKind::Constant(value) => {
-            if scalar_type == semantic_vocabulary::ClosedScalarType::Boolean
-                && !matches!(value, IntegerValue::Unsigned(0 | 1))
+            if matches!(
+                scalar_type,
+                semantic_vocabulary::ClosedScalarType::BooleanBits(_)
+            ) && !matches!(value, IntegerValue::Unsigned(0 | 1))
             {
                 return Err(invalid());
             }
@@ -1333,12 +1340,6 @@ pub(crate) fn emit(
                         semantic_vocabulary::IeeeFloatFormat::Binary64
                     )
                 ) && !matches!(value, IntegerValue::Unsigned(bits) if *bits <= u128::from(u64::MAX))
-            {
-                return Err(invalid());
-            }
-            // @Cleanup: this Boolean check duplicates the identical check right above the float check.
-            if scalar_type == semantic_vocabulary::ClosedScalarType::Boolean
-                && !matches!(value, IntegerValue::Unsigned(0 | 1))
             {
                 return Err(invalid());
             }

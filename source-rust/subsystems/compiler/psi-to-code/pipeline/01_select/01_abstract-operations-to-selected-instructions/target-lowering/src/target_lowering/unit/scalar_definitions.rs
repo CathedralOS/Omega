@@ -178,20 +178,26 @@ pub(crate) fn lower_boolean_constant(
     machine: MachineId,
     psi_operation: OperationId,
     result: ValueId,
+    result_type: ScalarType,
     value: bool,
     nonreturning_boundary: bool,
-    boolean_constants: &mut ScopedDenseIdMap<ValueId, (OperationId, bool)>,
+    boolean_constants: &mut ScopedDenseIdMap<
+        ValueId,
+        (OperationId, bool, semantic_vocabulary::ScalarType),
+    >,
     operations: &mut Vec<TargetUnitOperation>,
     provenance: &mut TerminalPsiProvenance,
 ) -> Result<(), LoweringError> {
     if nonreturning_boundary
+        || !matches!(result_type, ScalarType::BooleanBits(_))
         || boolean_constants
-            .insert(result, (psi_operation, value))
+            .insert(result, (psi_operation, value, result_type))
             .is_some()
     {
         return Err(LoweringError::UnsupportedOperationInUnitFunction(machine));
     }
     operations.push(TargetUnitOperation::BooleanConstant {
+        result_type,
         psi_operation,
         result,
         value,

@@ -244,7 +244,7 @@ fn word_class(scalar: ScalarType) -> Result<BoundaryValueClass, TerminalRuntimeE
             Ok(BoundaryValueClass::Integer)
         }
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => Ok(BoundaryValueClass::Float),
-        ScalarType::Boolean
+        ScalarType::BooleanBits(_)
         | ScalarType::Integer(_)
         | ScalarType::IeeeFloat(_)
         | ScalarType::Callable(_) => Err(TerminalRuntimeError::InvalidProvision(

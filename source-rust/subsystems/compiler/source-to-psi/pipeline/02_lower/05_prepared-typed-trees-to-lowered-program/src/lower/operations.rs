@@ -391,7 +391,7 @@ impl Lowering<'_> {
                 path,
                 scalar_type,
             },
-            ScalarType::Boolean => ScalarTerm::BooleanField {
+            ScalarType::BooleanBits(_) => ScalarTerm::BooleanField {
                 version,
                 root,
                 path,
@@ -1304,7 +1304,7 @@ impl Lowering<'_> {
                 conjunction,
                 left,
                 right,
-            } => self.short_circuit(*conjunction, left, right),
+            } => self.short_circuit(*conjunction, left, right, self.result_type(expression)?),
             ExpressionKind::Call {
                 callee,
                 required_contract,
@@ -1588,7 +1588,7 @@ impl Lowering<'_> {
             Strict::BitwiseOr => OperationKind::IntegerBitwiseOr { left, right },
             Strict::BitwiseXor => OperationKind::IntegerBitwiseXor { left, right },
             Strict::Equal | Strict::NotEqual => match operand_type {
-                ScalarType::Boolean => OperationKind::BooleanEqual { left, right },
+                ScalarType::BooleanBits(_) => OperationKind::BooleanEqual { left, right },
                 ScalarType::Integer(_) => OperationKind::IntegerEqual { left, right },
                 ScalarType::IeeeFloat(_) => OperationKind::IeeeFloatCompare {
                     comparison: semantic_vocabulary::IeeeFloatComparisonOperation::Equal,

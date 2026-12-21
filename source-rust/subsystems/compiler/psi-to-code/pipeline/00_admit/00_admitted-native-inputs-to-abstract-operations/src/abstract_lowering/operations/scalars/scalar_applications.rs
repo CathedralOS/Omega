@@ -46,7 +46,8 @@ pub(crate) fn lower(
                 reason: "compile-time arithmetic did not determine NaN representation bits",
             });
         }
-        TerminalScalarValue::Boolean(value) => AbstractOperation::BooleanConstant {
+        TerminalScalarValue::BooleanBits(value, _) => AbstractOperation::BooleanConstant {
+            result_type: operation.result.expect_scalar().scalar_type,
             psi_operation: operation.id,
             result: result.id,
             value,

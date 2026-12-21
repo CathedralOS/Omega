@@ -44,7 +44,7 @@ pub(crate) fn is_wide_integer(scalar: ClosedScalarType) -> Option<ClosedIntegerT
         {
             Some(integer)
         }
-        ClosedScalarType::Boolean
+        ClosedScalarType::BooleanBits(_)
         | ClosedScalarType::Integer(_)
         | ClosedScalarType::IeeeFloat(_)
         | ClosedScalarType::Callable(_) => None,

@@ -552,7 +552,7 @@ impl<'a> StructuralLayouts<'a> {
                         {
                             u32::from(int.bits().div_ceil(8))
                         }
-                        ClosedScalarType::Boolean
+                        ClosedScalarType::BooleanBits(_)
                         | ClosedScalarType::Integer(_)
                         | ClosedScalarType::IeeeFloat(_)
                         | ClosedScalarType::Callable(_) => 8,
@@ -1479,8 +1479,14 @@ fn scalar_field_shape(
         StructuralFieldType::Atomic(ScalarType::Callable(_)) => {
             Err(TerminalLayoutError::UnknownStructuralType(owner))
         }
-        StructuralFieldType::Scalar(ScalarType::Boolean)
-        | StructuralFieldType::Atomic(ScalarType::Boolean) => Ok(ValueShape::integer(1, 1)),
+        StructuralFieldType::Scalar(ScalarType::BooleanBits(width)) => Ok(ValueShape::integer(
+            u32::from(width.bytes()),
+            width.bytes().next_power_of_two().min(16),
+        )),
+        StructuralFieldType::Atomic(ScalarType::Boolean) => Ok(ValueShape::integer(1, 1)),
+        StructuralFieldType::Atomic(ScalarType::BooleanBits(_)) => {
+            Err(TerminalLayoutError::UnknownStructuralType(owner))
+        }
         StructuralFieldType::Scalar(ScalarType::Integer(integer))
         | StructuralFieldType::Atomic(ScalarType::Integer(integer)) => {
             Ok(ValueShape::field_integer(closed_integer(*integer)?))
@@ -1561,7 +1567,7 @@ pub fn scalar_shape(scalar: ScalarType) -> Result<ValueShape, TerminalLayoutErro
         .map_err(|_| TerminalLayoutError::UnclosedScalarType(scalar))?;
     Ok(match closed {
         ClosedScalarType::Callable(_) => ValueShape::integer(8, 8),
-        ClosedScalarType::Boolean => ValueShape::integer(1, 1),
+        ClosedScalarType::BooleanBits(width) => ValueShape::boolean(width),
         ClosedScalarType::Integer(integer) => ValueShape::standalone_integer(integer),
         ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => ValueShape::float(4),
         ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => ValueShape::float(8),

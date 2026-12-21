@@ -43,6 +43,7 @@ public const BOOLEAN_STORAGE_BITS: u16 = 8u16;
 public const SCALAR_INTEGER: u8 = 2u8;
 public const SCALAR_IEEE_FLOAT: u8 = 3u8;
 public const SCALAR_CALLABLE: u8 = 4u8;
+public const SCALAR_BOOLEAN_BITS: u8 = 5u8;
 
 public const FLOAT_BINARY32: u8 = 1u8;
 public const FLOAT_BINARY64: u8 = 2u8;
@@ -164,13 +165,42 @@ public machine encode_integer_type_wire(
     }
 }
 
+public machine boolean_width(
+    scalar: ScalarTypeWire
+) -> u16 {
+    transition {
+        scalar.sub_tag != 0 || scalar.contract_id != 0 -> 0,
+        scalar.tag == SCALAR_BOOLEAN && scalar.width_bits == 0 -> BOOLEAN_STORAGE_BITS,
+        scalar.tag == SCALAR_BOOLEAN_BITS && scalar.width_bits <= 4096 && scalar.width_bits != BOOLEAN_STORAGE_BITS -> scalar.width_bits,
+        _ -> 0
+    }
+}
+
 public machine encode_scalar_type_wire(
     writer: @mutable |w|::WireWriter,
     buf: @mutable [u8],
     scalar: ScalarTypeWire
 ) -> u8 {
     match scalar.tag {
-        1u8 -> |w|::write_u8(writer, buf, SCALAR_BOOLEAN),
+        1u8 ->
+            match scalar.width_bits == 0 && scalar.sub_tag == 0 && scalar.contract_id == 0 {
+                true -> |w|::write_u8(writer, buf, SCALAR_BOOLEAN),
+                false -> |err|::CODEC_ERR_INVALID_TAG
+            },
+        5u8 -> {
+            transition {
+                scalar.width_bits == 0 || scalar.width_bits > 4096 || scalar.width_bits == BOOLEAN_STORAGE_BITS || scalar.sub_tag != 0 || scalar.contract_id != 0 ->
+                    |err|::CODEC_ERR_INVALID_TAG,
+                writer.offset > buf.length || 3 > buf.length - writer.offset -> |err|::CODEC_ERR_UNEXPECTED_END,
+                _ -> {
+                    let status: u8 = |w|::write_u8(writer, buf, SCALAR_BOOLEAN_BITS);
+                    transition status == |err|::CODEC_OK {
+                        true -> |w|::write_u16(writer, buf, scalar.width_bits),
+                        false -> status
+                    }
+                }
+            }
+        },
         2u8 -> {
             let kind: u8 = scalar.sub_tag;
             let needed: u64 = match kind <= INT_WIRE_ADDRESS {
@@ -234,6 +264,18 @@ public machine decode_scalar_type_wire(
                             contract_id: 0u64
                         }
                     },
+                5u8 -> {
+                    let width: |w|::ReadU16Result = |w|::read_u16(reader, bytes);
+                    transition {
+                        width.status != |err|::CODEC_OK -> ReadScalarTypeResult { status: width.status, value: zero },
+                        width.value == 0 || width.value > 4096 || width.value == BOOLEAN_STORAGE_BITS ->
+                            ReadScalarTypeResult { status: |err|::CODEC_ERR_INVALID_TAG, value: zero },
+                        _ -> ReadScalarTypeResult {
+                                status: |err|::CODEC_OK,
+                                value: ScalarTypeWire { tag: SCALAR_BOOLEAN_BITS, width_bits: width.value, .. }
+                            }
+                    }
+                },
                 2u8 -> decode_integer_type_wire(reader, bytes),
                 3u8 -> {
                     let rfmt: |w|::ReadU8Result = |w|::read_u8(reader, bytes);

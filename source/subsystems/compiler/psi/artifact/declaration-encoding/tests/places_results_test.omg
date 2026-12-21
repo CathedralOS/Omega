@@ -36,6 +36,25 @@ machine assert_check(
     }
 }
 
+public machine test_boolean_width_framing()
+    satisfies PlacesResultsTests::run
+    crashes? Trap {
+    mutable bufs: PlacesResultsTestBufs;
+    let bytes: @[u8] = "\x05\x09\x00\x01";
+    mutable reader: |w|::WireReader = |w|::reader_new();
+    let sized: |pl|::ReadScalarTypeResult = |pl|::decode_scalar_type_wire(@mutable reader, bytes);
+    assert_check(sized.status == |err|::CODEC_OK && sized.value.tag == |pl|::SCALAR_BOOLEAN_BITS && sized.value.width_bits == 9 && reader.offset == 3);
+    let byte: |pl|::ReadScalarTypeResult = |pl|::decode_scalar_type_wire(@mutable reader, bytes);
+    assert_check(byte.status == |err|::CODEC_OK && byte.value.tag == |pl|::SCALAR_BOOLEAN && reader.offset == bytes.length);
+    mutable writer: |w|::WireWriter = |w|::writer_new();
+    assert_check(|pl|::encode_scalar_type_wire(@mutable writer, @mutable bufs.wire_buf[..], sized.value) == |err|::CODEC_OK);
+    assert_check(writer.offset == 3 && bufs.wire_buf[0] == 5 && bufs.wire_buf[1] == 9 && bufs.wire_buf[2] == 0);
+    reader = |w|::reader_new();
+    assert_check(|pl|::decode_scalar_type_wire(@mutable reader, "\x05\x00\x00").status == |err|::CODEC_ERR_INVALID_TAG);
+    reader = |w|::reader_new();
+    assert_check(|pl|::decode_scalar_type_wire(@mutable reader, "\x05\x08\x00").status == |err|::CODEC_ERR_INVALID_TAG);
+}
+
 public machine test_scalar_integer_width_framing()
     satisfies PlacesResultsTests::run
     crashes? Trap {

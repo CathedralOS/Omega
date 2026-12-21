@@ -371,7 +371,7 @@ pub(crate) mod tests {
         assert!(matches!(
             execution.resume(&mut meter, &mut NoEffects).unwrap(),
             TerminalExecutionStatus::Complete(TerminalExecutionResult::Scalar(
-                TerminalScalarValue::Boolean(true)
+                TerminalScalarValue::BooleanBits(true, semantic_vocabulary::BooleanWidth::BYTE)
             ))
         ));
         assert_eq!(

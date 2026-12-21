@@ -126,7 +126,7 @@ pub(super) fn lower_integer_math_relation_with_carrier(
             IntegerMathTerm::MathValue { source_type, .. } => Some(*source_type),
             IntegerMathTerm::Embed(term) => match term.scalar_type() {
                 ScalarType::Integer(integer) if exact_ring_carrier(&integer) => Some(integer),
-                ScalarType::Boolean
+                ScalarType::BooleanBits(_)
                 | ScalarType::Integer(_)
                 | ScalarType::IeeeFloat(_)
                 | ScalarType::Callable(_) => None,

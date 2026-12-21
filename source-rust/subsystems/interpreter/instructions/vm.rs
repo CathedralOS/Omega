@@ -89,6 +89,7 @@ pub(crate) enum CompiledOp {
         value: IntegerValue,
     },
     BooleanConstant {
+        width: semantic_vocabulary::BooleanWidth,
         dst: usize,
         value: bool,
     },
@@ -101,6 +102,7 @@ pub(crate) enum CompiledOp {
         obligation: Option<ObligationId>,
     },
     IntCmp {
+        width: semantic_vocabulary::BooleanWidth,
         op: FastIntCmpOp,
         dst: usize,
         lhs: usize,
@@ -119,10 +121,12 @@ pub(crate) enum CompiledOp {
         obligation: Option<ObligationId>,
     },
     BoolNot {
+        width: semantic_vocabulary::BooleanWidth,
         dst: usize,
         src: usize,
     },
     BoolEq {
+        width: semantic_vocabulary::BooleanWidth,
         dst: usize,
         lhs: usize,
         rhs: usize,
@@ -803,36 +807,46 @@ fn compile_op(
         }
         OperationKind::BooleanConstant { value } => {
             if let Some(res) = operation.result.scalar()
-                && res.scalar_type == ScalarType::Boolean
+                && let ScalarType::BooleanBits(width) = res.scalar_type
                 && let Some(dst) = dense(res.id)
             {
-                return CompiledOp::BooleanConstant { dst, value: *value };
+                return CompiledOp::BooleanConstant {
+                    width,
+                    dst,
+                    value: *value,
+                };
             }
         }
         OperationKind::BooleanNot { operand } => {
             if let Some(res) = operation.result.scalar()
-                && res.scalar_type == ScalarType::Boolean
+                && let ScalarType::BooleanBits(width) = res.scalar_type
                 && let (Some(dst), Some(src)) = (dense(res.id), dense(*operand))
             {
-                return CompiledOp::BoolNot { dst, src };
+                return CompiledOp::BoolNot { width, dst, src };
             }
         }
         OperationKind::BooleanEqual { left, right } => {
             if let Some(res) = operation.result.scalar()
-                && res.scalar_type == ScalarType::Boolean
+                && let ScalarType::BooleanBits(width) = res.scalar_type
                 && let (Some(dst), Some(lhs), Some(rhs)) =
                     (dense(res.id), dense(*left), dense(*right))
             {
-                return CompiledOp::BoolEq { dst, lhs, rhs };
+                return CompiledOp::BoolEq {
+                    width,
+                    dst,
+                    lhs,
+                    rhs,
+                };
             }
         }
         OperationKind::IntegerEqual { left, right } => {
             if let Some(res) = operation.result.scalar()
-                && res.scalar_type == ScalarType::Boolean
+                && let ScalarType::BooleanBits(width) = res.scalar_type
                 && let (Some(dst), Some(lhs), Some(rhs)) =
                     (dense(res.id), dense(*left), dense(*right))
             {
                 return CompiledOp::IntCmp {
+                    width,
                     op: FastIntCmpOp::Eq,
                     dst,
                     lhs,
@@ -842,11 +856,12 @@ fn compile_op(
         }
         OperationKind::IntegerLessThan { left, right } => {
             if let Some(res) = operation.result.scalar()
-                && res.scalar_type == ScalarType::Boolean
+                && let ScalarType::BooleanBits(width) = res.scalar_type
                 && let (Some(dst), Some(lhs), Some(rhs)) =
                     (dense(res.id), dense(*left), dense(*right))
             {
                 return CompiledOp::IntCmp {
+                    width,
                     op: FastIntCmpOp::Lt,
                     dst,
                     lhs,
@@ -856,11 +871,12 @@ fn compile_op(
         }
         OperationKind::IntegerLessOrEqual { left, right } => {
             if let Some(res) = operation.result.scalar()
-                && res.scalar_type == ScalarType::Boolean
+                && let ScalarType::BooleanBits(width) = res.scalar_type
                 && let (Some(dst), Some(lhs), Some(rhs)) =
                     (dense(res.id), dense(*left), dense(*right))
             {
                 return CompiledOp::IntCmp {
+                    width,
                     op: FastIntCmpOp::Le,
                     dst,
                     lhs,
@@ -1721,30 +1737,44 @@ impl TerminalExecution<'_> {
                 )?;
                 Ok(Some(OperationFlow::Advance))
             }
-            CompiledOp::BooleanConstant { dst, value } => {
+            CompiledOp::BooleanConstant { width, dst, value } => {
                 self.values
-                    .set_dense(*dst, TerminalScalarValue::Boolean(*value))?;
+                    .set_dense(*dst, TerminalScalarValue::BooleanBits(*value, *width))?;
                 Ok(Some(OperationFlow::Advance))
             }
-            CompiledOp::BoolNot { dst, src } => {
-                let Some(TerminalScalarValue::Boolean(v)) = self.values.get_dense(*src) else {
-                    return Ok(None);
-                };
-                self.values
-                    .set_dense(*dst, TerminalScalarValue::Boolean(!*v))?;
-                Ok(Some(OperationFlow::Advance))
-            }
-            CompiledOp::BoolEq { dst, lhs, rhs } => {
-                let (Some(TerminalScalarValue::Boolean(l)), Some(TerminalScalarValue::Boolean(r))) =
-                    (self.values.get_dense(*lhs), self.values.get_dense(*rhs))
+            CompiledOp::BoolNot { width, dst, src } => {
+                let Some(TerminalScalarValue::BooleanBits(v, _)) = self.values.get_dense(*src)
                 else {
                     return Ok(None);
                 };
                 self.values
-                    .set_dense(*dst, TerminalScalarValue::Boolean(*l == *r))?;
+                    .set_dense(*dst, TerminalScalarValue::BooleanBits(!*v, *width))?;
                 Ok(Some(OperationFlow::Advance))
             }
-            CompiledOp::IntCmp { op, dst, lhs, rhs } => {
+            CompiledOp::BoolEq {
+                width,
+                dst,
+                lhs,
+                rhs,
+            } => {
+                let (
+                    Some(TerminalScalarValue::BooleanBits(l, _)),
+                    Some(TerminalScalarValue::BooleanBits(r, _)),
+                ) = (self.values.get_dense(*lhs), self.values.get_dense(*rhs))
+                else {
+                    return Ok(None);
+                };
+                self.values
+                    .set_dense(*dst, TerminalScalarValue::BooleanBits(*l == *r, *width))?;
+                Ok(Some(OperationFlow::Advance))
+            }
+            CompiledOp::IntCmp {
+                width,
+                op,
+                dst,
+                lhs,
+                rhs,
+            } => {
                 let (
                     Some(TerminalScalarValue::Integer {
                         scalar_type: lt,
@@ -1774,7 +1804,7 @@ impl TerminalExecution<'_> {
                     FastIntCmpOp::Le => !ordering.is_gt(),
                 };
                 self.values
-                    .set_dense(*dst, TerminalScalarValue::Boolean(res))?;
+                    .set_dense(*dst, TerminalScalarValue::BooleanBits(res, *width))?;
                 Ok(Some(OperationFlow::Advance))
             }
             CompiledOp::IntBitNot { dst, src, ty } => {
@@ -3031,6 +3061,7 @@ mod tests {
         reject(|code| code.blocks[0].ops.clear());
         reject(|code| {
             code.blocks[0].ops[0] = CompiledOp::BooleanConstant {
+                width: semantic_vocabulary::BooleanWidth::BYTE,
                 dst: 0,
                 value: true,
             }

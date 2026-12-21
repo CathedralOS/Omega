@@ -451,7 +451,7 @@ fn retained_element_view_reads_use_the_exact_descriptor_index_and_leaf() {
                         scalar_type,
                         expression: read!(TargetIntegerExpression::ElementViewRead),
                     },
-                    ScalarType::Boolean => TargetScalarExpression::Boolean(read!(
+                    ScalarType::BooleanBits(_) => TargetScalarExpression::Boolean(read!(
                         TargetBooleanExpression::ElementViewRead
                     )),
                     ScalarType::IeeeFloat(format) => {

@@ -207,7 +207,9 @@ pub(crate) fn close_with_shared_requirements<Shared: Borrow<Proposition>>(
                 ScalarType::Integer(integer) => {
                     ScalarTerm::integer_field_path(predicate.subject, path, integer)
                 }
-                ScalarType::Boolean => ScalarTerm::boolean_field_path(predicate.subject, path),
+                ScalarType::BooleanBits(_) => {
+                    ScalarTerm::boolean_field_path(predicate.subject, path)
+                }
                 ScalarType::IeeeFloat(_) | ScalarType::Callable(_) => continue,
             };
             equations.push(Proposition::Equal(observed, value.clone()));

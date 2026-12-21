@@ -2686,7 +2686,10 @@ impl<'input> SideTableTyper<'input> {
         let first = self.refusal_messages.len();
         // The checked initializer returns the declared carrier even if no
         // product machine uses the constant.
-        let result = self.type_at_destination(initializer, expected, Destination::Result);
+        let result = match expected {
+            Some(_) => self.type_at_destination(initializer, expected, Destination::Result),
+            None => self.inferred_constant_type(initializer),
+        };
         // A direct query always demands native metadata. Nested calls stay
         // subject to the evaluator's control flow and crash checks.
         if self

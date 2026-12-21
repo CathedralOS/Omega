@@ -108,7 +108,7 @@ pub(crate) fn scalar_field_accepts_zero(field_type: &StructuralFieldType) -> boo
     }
     let zero = match carrier {
         ScalarType::Callable(_) => unreachable!("checked above"),
-        ScalarType::Boolean => ScalarTerm::Boolean(false),
+        ScalarType::BooleanBits(_) => ScalarTerm::Boolean(false),
         ScalarType::Integer(integer) => ScalarTerm::Integer {
             scalar_type: integer,
             value: integer.zero(),
@@ -169,7 +169,7 @@ pub fn scalar_domain_admits_zero(domain: &terminal_psi::ScalarDomainDeclaration)
     }
     let zero = match domain.carrier {
         ScalarType::Callable(_) => return false,
-        ScalarType::Boolean => ScalarTerm::Boolean(false),
+        ScalarType::BooleanBits(_) => ScalarTerm::Boolean(false),
         ScalarType::Integer(integer) => ScalarTerm::Integer {
             scalar_type: integer,
             value: integer.zero(),

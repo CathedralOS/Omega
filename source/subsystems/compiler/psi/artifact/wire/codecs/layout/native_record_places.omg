@@ -110,6 +110,7 @@ machine local_scalar(
     let bits: u16 = value.width_bits;
     transition {
         value.tag == |places|::SCALAR_BOOLEAN -> true,
+        value.tag == |places|::SCALAR_BOOLEAN_BITS -> bits > 0 && bits <= 64 && bits != |places|::BOOLEAN_STORAGE_BITS,
         value.tag != |places|::SCALAR_INTEGER -> false,
         value.sub_tag == |places|::INT_WIRE_UNSIGNED || value.sub_tag == |places|::INT_WIRE_SIGNED -> bits > 0 && bits <= 64,
         _ -> false

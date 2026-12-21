@@ -269,7 +269,7 @@ impl<'a> KnownBitTable<'a> {
     // Filling unknown bits proposes a candidate only for replaying a match arm.
     fn literal(&self, id: ValueId, fill: Option<bool>) -> Option<ScalarTerm> {
         match self.types.scalar_type(id)? {
-            ScalarType::Boolean => self
+            ScalarType::BooleanBits(_) => self
                 .bools
                 .get(id)
                 .and_then(|slot| *slot)

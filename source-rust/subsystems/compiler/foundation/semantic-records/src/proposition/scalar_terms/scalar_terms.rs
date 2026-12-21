@@ -25,20 +25,44 @@ mod validation;
 mod value_queries;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
+pub struct BooleanWidth(u16);
+
+impl BooleanWidth {
+    pub const BYTE: Self = Self(8);
+
+    pub fn new(bits: u64) -> Option<Self> {
+        u16::try_from(bits)
+            .ok()
+            .filter(|&width| width != 0 && width <= 4096)
+            .map(Self)
+    }
+
+    pub const fn bits(self) -> u16 {
+        self.0
+    }
+
+    pub const fn bytes(self) -> u16 {
+        self.0.div_ceil(8)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, record_storage::Record)]
 pub enum ScalarType {
-    Boolean,
+    BooleanBits(BooleanWidth),
     Integer(IntegerType),
     IeeeFloat(IeeeFloatFormat),
     Callable(crate::CallableContractId),
 }
 
 impl ScalarType {
-    /// Boolean terms denote truth. The materialized Boolean scalar has
-    /// exactly eight value bits, implicit in the scalar tag.
+    /// Truth terms and legacy byte slots retain the original wire spelling.
+    #[allow(non_upper_case_globals)]
+    pub const Boolean: Self = Self::BooleanBits(BooleanWidth::BYTE);
+
     pub const BOOLEAN_STORAGE_BITS: u16 = 8;
 
     pub fn boolean_storage_type(width: u64) -> Option<Self> {
-        (width == u64::from(Self::BOOLEAN_STORAGE_BITS)).then_some(Self::Boolean)
+        BooleanWidth::new(width).map(Self::BooleanBits)
     }
 
     /// The scalar representation of a retained numeric operand or result.
@@ -810,7 +834,7 @@ impl ScalarTerm {
     }
 
     pub fn boolean_not(operand: ScalarTerm) -> Result<Self, PropositionError> {
-        if operand.scalar_type() != ScalarType::Boolean {
+        if !matches!(operand.scalar_type(), ScalarType::BooleanBits(_)) {
             return Err(PropositionError::BooleanNotTypeMismatch(
                 operand.scalar_type(),
             ));
@@ -821,7 +845,9 @@ impl ScalarTerm {
     }
 
     pub fn boolean_equal(left: ScalarTerm, right: ScalarTerm) -> Result<Self, PropositionError> {
-        if left.scalar_type() != ScalarType::Boolean || right.scalar_type() != ScalarType::Boolean {
+        if !matches!(left.scalar_type(), ScalarType::BooleanBits(_))
+            || !matches!(right.scalar_type(), ScalarType::BooleanBits(_))
+        {
             return Err(PropositionError::BooleanEqualTypeMismatch {
                 left: left.scalar_type(),
                 right: right.scalar_type(),

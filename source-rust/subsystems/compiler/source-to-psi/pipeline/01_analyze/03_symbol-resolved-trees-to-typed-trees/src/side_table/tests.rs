@@ -6181,6 +6181,20 @@ fn contextual_boolean_logic_preserves_stored_operand_widths() {
 }
 
 #[test]
+fn inferred_constants_need_a_determined_boolean_width() {
+    for value in ["true", "!false", "true && false", "1u8 < 2u8"] {
+        let source = format!("const flag = {value}; machine run() {{}}");
+        let program = parse_resolve_and_type(&source);
+        assert!(program.resolved.is_ok(), "{source}");
+        assert!(!program.typed.is_ok(), "{source}");
+        let annotated = source.replace("flag =", "flag: bool8 =");
+        assert!(parse_resolve_and_type(&annotated).is_ok(), "{annotated}");
+    }
+    let fixed = "const flag = ready(); machine ready() -> bool<8> { true } machine read() -> bool8 { flag }";
+    assert!(parse_resolve_and_type(fixed).is_ok());
+}
+
+#[test]
 fn contextual_boolean_truth_does_not_convert_integers_or_stored_values() {
     for source in [
         "machine bad() -> u8 { true }",
@@ -6325,6 +6339,28 @@ fn named_boolean_width_closes_at_an_explicit_call() {
         let program = parse_resolve_and_type(source);
         assert!(program.resolved.is_ok(), "{source}");
         assert!(!program.typed.is_ok(), "{source}");
+    }
+}
+
+#[test]
+fn closed_boolean_indices_require_positive_static_u64_values() {
+    for width in ["4 + 4", "8u64", "2u64 + 6u64"] {
+        let source = format!("machine keep(flag: bool<{width}>) -> bool8 {{ flag }}");
+        let program = parse_resolve_and_type(&source);
+        assert!(
+            program.is_ok(),
+            "{source}: {:?}",
+            program.typing_diagnostics()
+        );
+    }
+    for width in [
+        "0 + 0",
+        "8u8",
+        "4u8 + 4u8",
+        "18446744073709551615u64 + 1u64",
+    ] {
+        let source = format!("machine keep(flag: bool<{width}>) {{}}");
+        assert!(!parse_resolve_and_type(&source).is_ok(), "{source}");
     }
 }
 

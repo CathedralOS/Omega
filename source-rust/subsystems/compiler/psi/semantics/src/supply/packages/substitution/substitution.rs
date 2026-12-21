@@ -449,7 +449,7 @@ fn primitive_domain_argument(shape: &StructuralTypeShape, storage: &str, argumen
         return false;
     };
     let name = match scalar {
-        ScalarType::Boolean => "bool".to_owned(),
+        ScalarType::BooleanBits(width) => format!("bool{}", width.bits()),
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => "f32".to_owned(),
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => "f64".to_owned(),
         ScalarType::Integer(integer) if integer.carrier() == IntegerCarrier::Fixed => {

@@ -210,6 +210,10 @@ fn write_callable_result_bytes(
             sink(&buf);
         }
         ClosedConformanceCallableResult::Scalar(ScalarType::Boolean) => sink(&[2, 1]),
+        ClosedConformanceCallableResult::Scalar(ScalarType::BooleanBits(width)) => {
+            let [low, high] = width.bits().to_le_bytes();
+            sink(&[2, 5, low, high]);
+        }
         ClosedConformanceCallableResult::Scalar(ScalarType::Callable(contract)) => {
             let mut buf = [0u8; 10];
             buf[0] = 2;

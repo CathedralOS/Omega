@@ -781,7 +781,12 @@ pub(crate) fn integer_carrier_normalization(
     scalar_type: semantic_vocabulary::ClosedScalarType,
 ) -> SelectedInstructionKind {
     match scalar_type {
-        semantic_vocabulary::ClosedScalarType::Boolean => SelectedInstructionKind::ZeroExtendU8,
+        semantic_vocabulary::ClosedScalarType::BooleanBits(width) => match width.bytes() {
+            1 => SelectedInstructionKind::ZeroExtendU8,
+            2 => SelectedInstructionKind::ZeroExtendU16,
+            3..=4 => SelectedInstructionKind::ZeroExtendU32,
+            _ => SelectedInstructionKind::CopyI64,
+        },
         semantic_vocabulary::ClosedScalarType::Integer(integer) => {
             match (integer.sign(), integer.bits()) {
                 (IntegerSign::Unsigned, 8) => SelectedInstructionKind::ZeroExtendU8,
@@ -836,7 +841,7 @@ pub(crate) fn incoming_float_transfer(
             SelectedInstructionKind::Float64ToBits,
             keys.float64_to_bits?,
         )),
-        ScalarType::Boolean | ScalarType::Integer(_) | ScalarType::Callable(_) => None,
+        ScalarType::BooleanBits(_) | ScalarType::Integer(_) | ScalarType::Callable(_) => None,
     }
 }
 
@@ -853,7 +858,7 @@ pub(crate) fn outgoing_float_transfer(
             SelectedInstructionKind::BitsToFloat64,
             keys.bits_to_float64?,
         )),
-        ScalarType::Boolean | ScalarType::Integer(_) | ScalarType::Callable(_) => None,
+        ScalarType::BooleanBits(_) | ScalarType::Integer(_) | ScalarType::Callable(_) => None,
     }
 }
 

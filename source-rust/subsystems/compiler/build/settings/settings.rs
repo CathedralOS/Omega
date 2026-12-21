@@ -341,7 +341,7 @@ fn read_fields(
 fn decode_scalar_contents(contents: TerminalStorageContents) -> Result<BuildTimeValue, String> {
     match contents {
         TerminalStorageContents::Scalar {
-            value: TerminalScalarValue::Boolean(value),
+            value: TerminalScalarValue::BooleanBits(value, _),
             ..
         } => Ok(BuildTimeValue::Bool(value)),
         TerminalStorageContents::Scalar {

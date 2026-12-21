@@ -808,9 +808,6 @@ pub(crate) struct SideTableContext<'a> {
     pub(super) boundary_requires: Vec<Option<(Vec<String>, Vec<crate::ClauseText>)>>,
     pub(super) boundary_display_names: Vec<(BoundaryMachineId, String)>,
     pub(super) finite_contracts: Vec<(StructuralTypeId, Vec<(u64, CallableContractId)>)>,
-    /// Live declaration positions requiring one-bit fragments. A schema with
-    /// these fields describes truth values but has no default storage yet.
-    packed_boolean_fields: FlatFnvMap<u64, Vec<u32>>,
     /// Structural field IDs declared `[erased]` on a record or sum case whose
     /// carrier is itself an erased zero-byte custody record (e.g. `Region`).
     pub(super) erased_structural_fields:
@@ -1048,7 +1045,6 @@ impl<'a> SideTableContext<'a> {
         Self {
             member_parameters,
             finite_contracts: Vec::new(),
-            packed_boolean_fields: FlatFnvMap::new(),
             erased_structural_fields: FlatFnvMap::new(),
             layout_storage_records: Vec::new(),
             deferred_const_initializers: Vec::new(),

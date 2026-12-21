@@ -322,7 +322,7 @@ impl TerminalExecution<'_> {
                 };
                 (width, u64::try_from(raw).map_err(|_| malformed())?)
             }
-            crate::TerminalScalarValue::Boolean(_)
+            crate::TerminalScalarValue::BooleanBits(_, _)
             | crate::TerminalScalarValue::Integer { .. }
             | crate::TerminalScalarValue::WideInteger { .. }
             | crate::TerminalScalarValue::IeeeFloat(_)

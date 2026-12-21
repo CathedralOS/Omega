@@ -647,7 +647,8 @@ machine zero_scalar_for_type(
     value: |places|::ScalarTypeWire
 ) -> |vals|::ScalarVal {
     match value.tag {
-        |places|::SCALAR_BOOLEAN -> |vals|::bool_val(false),
+        |places|::SCALAR_BOOLEAN -> |vals|::bool_val_from_type(value, false),
+        |places|::SCALAR_BOOLEAN_BITS -> |vals|::bool_val_from_type(value, false),
         |places|::SCALAR_INTEGER -> |vals|::int_val_from_type(value, 0, 0),
         |places|::SCALAR_IEEE_FLOAT -> float_zero(value.sub_tag),
         _ -> |vals|::zero_val()
@@ -2463,19 +2464,19 @@ machine exec_scalar_binary_arith(
         8u8 -> |vals|::int_mul(a, b, sign, w, 1u8),
         10u8 -> |vals|::ArithResult {
                 status: |vals|::ARITH_OK,
-                val: |vals|::bool_val(a.lo == b.lo)
+                val: |vals|::bool_val_from_type(res_ty, (a.lo != 0 || a.hi != 0) == (b.lo != 0 || b.hi != 0))
             },
         11u8 -> |vals|::ArithResult {
                 status: |vals|::ARITH_OK,
-                val: |vals|::bool_val(|vals|::int_eq(a, b))
+                val: |vals|::bool_val_from_type(res_ty, |vals|::int_eq(a, b))
             },
         12u8 -> |vals|::ArithResult {
                 status: |vals|::ARITH_OK,
-                val: |vals|::bool_val(|vals|::int_lt(a, b))
+                val: |vals|::bool_val_from_type(res_ty, |vals|::int_lt(a, b))
             },
         13u8 -> |vals|::ArithResult {
                 status: |vals|::ARITH_OK,
-                val: |vals|::bool_val(|vals|::int_le(a, b))
+                val: |vals|::bool_val_from_type(res_ty, |vals|::int_le(a, b))
             },
         14u8 -> |vals|::ArithResult {
                 status: |vals|::ARITH_OK,
@@ -2972,7 +2973,7 @@ machine exec_op_payload(
             transition b.status == |codec|::CODEC_OK && has_sres {
                 false -> yield_op(RunEvent::Malformed { code: 12u8 }),
                 true ->
-                    match |st|::frame_set_scalar(vm, sres_id, |vals|::bool_val(b.value)) {
+                    match |st|::frame_set_scalar(vm, sres_id, |vals|::bool_val_from_type(sres_ty, b.value)) {
                         true -> cont_op(),
                         false -> yield_op(RunEvent::Malformed { code: 13u8 })
                     }
@@ -2985,7 +2986,7 @@ machine exec_op_payload(
             transition aid.status == |codec|::CODEC_OK && got.found && has_sres {
                 false -> yield_op(RunEvent::Malformed { code: 14u8 }),
                 true ->
-                    match |st|::frame_set_scalar(vm, sres_id, |vals|::bool_val(got.val.lo == 0u64)) {
+                    match |st|::frame_set_scalar(vm, sres_id, |vals|::bool_val_from_type(sres_ty, got.val.lo == 0u64 && got.val.hi == 0u64)) {
                         true -> cont_op(),
                         false -> yield_op(RunEvent::Malformed { code: 15u8 })
                     }
@@ -3494,7 +3495,7 @@ machine exec_op_payload(
                 true -> {
                     let full_p: |st|::PathKey = |st|::path_concat_loop(pl.binding.path, pr.path, 0u64);
                     let cur: |st|::CaseLookupResult = |st|::case_get(vm, pl.binding.root_id, full_p);
-                    match cur.found && |st|::frame_set_scalar(vm, sres_id, |vals|::bool_val(cur.case_id == cid.value)) {
+                    match cur.found && |st|::frame_set_scalar(vm, sres_id, |vals|::bool_val_from_type(sres_ty, cur.case_id == cid.value)) {
                         true -> cont_op(),
                         false -> yield_op(RunEvent::Malformed { code: 61u8 })
                     }
@@ -3596,11 +3597,11 @@ machine exec_op_payload(
                 true -> eval_byte_sequence_operand(r, semantic, stypes, vm),
                 false -> StructArgRead { status: left.status, binding: |st|::empty_place() }
             };
-            transition right.status == |codec|::CODEC_OK && has_sres && sres_ty.tag == 1u8 {
+            transition right.status == |codec|::CODEC_OK && has_sres && |places|::boolean_width(sres_ty) != 0 {
                 false -> yield_op(RunEvent::Malformed { code: 66u8 }),
                 true -> {
                     let eq: bool = |st|::place_bytes_equal(semantic, vm, left.binding, left.binding.len, right.binding, right.binding.len);
-                    match |st|::frame_set_scalar(vm, sres_id, |vals|::bool_val(eq)) {
+                    match |st|::frame_set_scalar(vm, sres_id, |vals|::bool_val_from_type(sres_ty, eq)) {
                         true -> cont_op(),
                         false -> yield_op(RunEvent::Malformed { code: 67u8 })
                     }
@@ -3942,7 +3943,7 @@ machine exec_ieee_float_compare(
     let both_f32: bool = left_val.val.tag == |vals|::VAL_FLOAT32 && right_val.val.tag == |vals|::VAL_FLOAT32;
     let both_f64: bool = left_val.val.tag == |vals|::VAL_FLOAT64 && right_val.val.tag == |vals|::VAL_FLOAT64;
     transition right_id.status == |codec|::CODEC_OK && comparison_tag.value <= |num_imp|::CMP_GREATER_OR_EQUAL && left_val.found && right_val.found
-            && has_sres && sres_ty.tag == 1u8 && (both_f32 || both_f64) {
+            && has_sres && |places|::boolean_width(sres_ty) != 0 && (both_f32 || both_f64) {
         false -> yield_op(RunEvent::Malformed { code: 152u8 }),
         true -> {
             let float_format: u8 = match both_f32 {
@@ -3955,7 +3956,7 @@ machine exec_ieee_float_compare(
                 float_format,
                 comparison_tag.value
             );
-            match |st|::frame_set_scalar(vm, sres_id, |vals|::bool_val(verdict)) {
+            match |st|::frame_set_scalar(vm, sres_id, |vals|::bool_val_from_type(sres_ty, verdict)) {
                 true -> cont_op(),
                 false -> yield_op(RunEvent::Malformed { code: 153u8 })
             }
@@ -4335,9 +4336,9 @@ machine exec_byte_sequence_predicate_op(
                 operand.binding,
                 operand.binding.len,
                 canonical_kind,
-                sres_ty.tag == 1u8
+                |places|::boolean_width(sres_ty) != 0
             );
-            match outcome.status == |bs_pred|::PREDICATE_OK && |st|::frame_set_scalar(vm, sres_id, |vals|::bool_val(outcome.verdict)) {
+            match outcome.status == |bs_pred|::PREDICATE_OK && |st|::frame_set_scalar(vm, sres_id, |vals|::bool_val_from_type(sres_ty, outcome.verdict)) {
                 true -> cont_op(),
                 false -> yield_op(RunEvent::Malformed { code: 174u8 })
             }
@@ -4837,8 +4838,8 @@ machine exec_elem_view_read(
                             let resolved_val: |vals|::ScalarVal = match cell.found {
                                 true -> cell.val,
                                 false ->
-                                    match sres_ty.tag == 1u8 {
-                                        true -> |vals|::bool_val(false),
+                                    match |places|::boolean_width(sres_ty) != 0 {
+                                        true -> |vals|::bool_val_from_type(sres_ty, false),
                                         false -> |vals|::int_val_from_type(sres_ty, 0u64, 0u64)
                                     }
                             };

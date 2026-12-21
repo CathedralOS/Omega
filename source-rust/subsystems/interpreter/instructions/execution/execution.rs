@@ -674,7 +674,7 @@ impl<'artifact> TerminalExecution<'artifact> {
                         when_true,
                         when_false,
                     } => {
-                        if let Some(TerminalScalarValue::Boolean(cond)) =
+                        if let Some(TerminalScalarValue::BooleanBits(cond, _)) =
                             self.values.get_dense(*cond_slot)
                         {
                             let selected = if *cond { when_true } else { when_false };

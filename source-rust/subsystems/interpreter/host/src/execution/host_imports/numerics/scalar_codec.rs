@@ -42,7 +42,10 @@ pub(in crate::execution::host_imports) fn scalar_extent(
 
 fn closed_scalar_extent(scalar: ClosedScalarType) -> Result<usize, TerminalEffectRejection> {
     match scalar {
-        ClosedScalarType::Boolean => Ok(1),
+        ClosedScalarType::BooleanBits(width) if width.bits() <= 128 => {
+            Ok(usize::from(width.bytes()))
+        }
+        ClosedScalarType::BooleanBits(_) => Err(invalid_operands()),
         ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => Ok(4),
         ClosedScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => Ok(8),
         ClosedScalarType::Integer(integer)
@@ -65,7 +68,11 @@ pub(in crate::execution::host_imports) fn encode(
     closed_scalar_extent(closed_storage)?;
     let mut bytes = [0; 16];
     match (value, storage) {
-        (TerminalScalarValue::Boolean(value), ScalarType::Boolean) => bytes[0] = u8::from(value),
+        (TerminalScalarValue::BooleanBits(value, width), ScalarType::BooleanBits(stored))
+            if width == stored =>
+        {
+            bytes[0] = u8::from(value)
+        }
         (
             TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary32(bits)),
             ScalarType::IeeeFloat(IeeeFloatFormat::Binary32),
@@ -109,10 +116,15 @@ pub(in crate::execution::host_imports) fn decode(
         return Err(invalid_operands());
     }
     match (storage, logical) {
-        // This carrier has one byte of value bits. Observe truth without
-        // rewriting the native home. Encoding a new assignment writes 0 or 1.
-        (ScalarType::Boolean, ScalarType::Boolean) => {
-            Ok(TerminalScalarValue::Boolean(bytes[0] != 0))
+        (ScalarType::BooleanBits(width), ScalarType::BooleanBits(declared))
+            if width == declared =>
+        {
+            let (last, prefix) = bytes.split_last().ok_or_else(invalid_operands)?;
+            let mask = u8::MAX >> ((8 - width.bits() % 8) % 8);
+            Ok(TerminalScalarValue::BooleanBits(
+                prefix.iter().any(|byte| *byte != 0) || last & mask != 0,
+                width,
+            ))
         }
         (
             ScalarType::IeeeFloat(IeeeFloatFormat::Binary32),
@@ -265,6 +277,19 @@ mod tests {
             assert!(decode(&[0], storage, ScalarType::Integer(integer(64))).is_err());
         }
         assert_eq!(boundary_scalar_extent(address), Ok(8));
+    }
+
+    #[test]
+    fn boolean_foreign_storage_checks_width_and_ignores_padding() {
+        let flag = ScalarType::boolean_storage_type(9).unwrap();
+        let wider = ScalarType::boolean_storage_type(16).unwrap();
+        for (bytes, expected) in [([0, 0xfe], 0), ([0, 0xff], 1), ([128, 0], 1)] {
+            let observed = decode(&bytes, flag, flag).unwrap();
+            assert_eq!(observed.scalar_type(), flag);
+            assert!(encode(observed.clone(), wider).is_err());
+            assert_eq!(&encode(observed, flag).unwrap()[..2], &[expected, 0]);
+            assert!(decode(&bytes, flag, wider).is_err());
+        }
     }
 
     #[test]

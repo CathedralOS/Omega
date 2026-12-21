@@ -124,7 +124,9 @@ fn scalar_placement(
                 .ok_or(StorageGeometryError::UnsupportedScalar(scalar))?;
             Ok((layout.byte_size, layout.byte_alignment))
         }
-        ScalarType::Boolean => Ok((1, 1)),
+        ScalarType::BooleanBits(width) => integer_geometry(width.bits())
+            .map(|geometry| (geometry.byte_size, geometry.byte_alignment))
+            .ok_or(StorageGeometryError::UnsupportedScalar(scalar)),
         ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32) => Ok((4, 4)),
         ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary64) => Ok((8, 8)),
         ScalarType::Callable(_) => Ok((8, 8)),
@@ -221,7 +223,7 @@ pub(crate) fn reference_field_representation_width<'types>(
         // Code references keep their contract and custody; numeric fragments
         // cannot represent that association.
         ScalarType::Callable(_) => None,
-        ScalarType::Boolean => Some(1),
+        ScalarType::BooleanBits(width) => Some(u64::from(width.bits())),
         ScalarType::Integer(integer) => Some(u64::from(integer.bits()?)),
         ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32) => Some(32),
         ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary64) => Some(64),
@@ -1038,7 +1040,7 @@ where
             source,
             &mut Vec::new(),
             &|scalar| match scalar {
-                ScalarType::Boolean | ScalarType::IeeeFloat(_) => true,
+                ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) => true,
                 ScalarType::Integer(integer) => !integer.is_address(),
                 ScalarType::Callable(_) => false,
             },

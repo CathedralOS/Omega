@@ -182,7 +182,7 @@ impl std::hash::Hash for ClosedIntegerType {
 /// A view of a scalar after width closure, with no independent type identity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ClosedScalarType {
-    Boolean,
+    BooleanBits(crate::BooleanWidth),
     Integer(ClosedIntegerType),
     IeeeFloat(IeeeFloatFormat),
     Callable(CallableContractId),
@@ -193,7 +193,7 @@ impl TryFrom<ScalarType> for ClosedScalarType {
 
     fn try_from(scalar: ScalarType) -> Result<Self, Self::Error> {
         Ok(match scalar {
-            ScalarType::Boolean => Self::Boolean,
+            ScalarType::BooleanBits(width) => Self::BooleanBits(width),
             ScalarType::Integer(integer) => Self::Integer(integer.try_into()?),
             ScalarType::IeeeFloat(format) => Self::IeeeFloat(format),
             ScalarType::Callable(contract) => Self::Callable(contract),
@@ -202,16 +202,19 @@ impl TryFrom<ScalarType> for ClosedScalarType {
 }
 
 impl ClosedScalarType {
+    #[allow(non_upper_case_globals)]
+    pub const Boolean: Self = Self::BooleanBits(crate::BooleanWidth::BYTE);
+
     pub const fn as_integer(self) -> Option<ClosedIntegerType> {
         match self {
             Self::Integer(integer) => Some(integer),
-            Self::Boolean | Self::IeeeFloat(_) | Self::Callable(_) => None,
+            Self::BooleanBits(_) | Self::IeeeFloat(_) | Self::Callable(_) => None,
         }
     }
 
     pub fn as_checking(self) -> ScalarType {
         match self {
-            Self::Boolean => ScalarType::Boolean,
+            Self::BooleanBits(width) => ScalarType::BooleanBits(width),
             Self::Integer(integer) => ScalarType::Integer(integer.as_checking()),
             Self::IeeeFloat(format) => ScalarType::IeeeFloat(format),
             Self::Callable(contract) => ScalarType::Callable(contract),

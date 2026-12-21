@@ -35,7 +35,7 @@ pub(crate) fn integer_parameters(
         .iter()
         .enumerate()
         .filter_map(|(parameter_index, parameter)| match parameter.scalar_type {
-            ScalarType::Callable(_) | ScalarType::Boolean | ScalarType::IeeeFloat(_) => None,
+            ScalarType::Callable(_) | ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_) => None,
             ScalarType::Integer(scalar_type) => Some(
                 u32::try_from(parameter_index)
                     .map(|parameter_index| {

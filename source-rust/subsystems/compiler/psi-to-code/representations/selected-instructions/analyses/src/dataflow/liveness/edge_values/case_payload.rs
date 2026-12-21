@@ -43,7 +43,7 @@ pub(super) fn observed_source<'a>(
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => {
             (SelectedInstructionKind::BitsToFloat64, 8u64, true)
         }
-        ScalarType::Boolean | ScalarType::Callable(_) => return None,
+        ScalarType::BooleanBits(_) | ScalarType::Callable(_) => return None,
     };
     let (owner, normalization, position) = index.unique_instruction(instruction)?;
     if normalization.kind != kind

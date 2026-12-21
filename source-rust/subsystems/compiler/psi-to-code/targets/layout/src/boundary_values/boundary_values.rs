@@ -504,7 +504,9 @@ impl<'module> TerminalBoundaryRecipes<'module> {
             ClosedScalarType::Callable(_) => {
                 return Err("local machine value requires an admitted boundary proxy".into());
             }
-            ClosedScalarType::Boolean => BoundaryValueRecipe::Integer { byte_size: 1 },
+            ClosedScalarType::BooleanBits(width) => BoundaryValueRecipe::Integer {
+                byte_size: width.bytes(),
+            },
             ClosedScalarType::Integer(integer) if integer.bits() % 8 == 0 => {
                 BoundaryValueRecipe::Integer {
                     byte_size: integer.bits() / 8,

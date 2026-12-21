@@ -1168,7 +1168,7 @@ impl Prover<'_> {
             }
             let ty = self.values.scalar_type(id)?;
             match ty {
-                ScalarType::Boolean => Some(ScalarTerm::Boolean(upper)),
+                ScalarType::BooleanBits(_) => Some(ScalarTerm::Boolean(upper)),
                 ScalarType::Integer(integer) if integer.bits().is_some() => {
                     // The failed proof may already have tightened an input through
                     // another input, such as x <= limit. Try that endpoint and

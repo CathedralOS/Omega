@@ -718,7 +718,7 @@ impl<'artifact> ScalarApplicationObservations<'artifact> {
                 value: IntegerValue::Unsigned(value),
                 ..
             } => Ok(BigInt::from_u128(value)),
-            TerminalScalarValue::Boolean(_)
+            TerminalScalarValue::BooleanBits(_, _)
             | TerminalScalarValue::WideInteger { .. }
             | TerminalScalarValue::IeeeFloat(_)
             | TerminalScalarValue::UndeterminedNaN(_)
@@ -844,7 +844,7 @@ fn validate_value(value: &TerminalScalarValue, expected: ScalarType) -> Result<(
                 return Err("scalar observation does not fit its integer carrier".into());
             }
         }
-        TerminalScalarValue::Boolean(_)
+        TerminalScalarValue::BooleanBits(_, _)
         | TerminalScalarValue::IeeeFloat(_)
         | TerminalScalarValue::UndeterminedNaN(_)
         | TerminalScalarValue::HostAddress { .. }

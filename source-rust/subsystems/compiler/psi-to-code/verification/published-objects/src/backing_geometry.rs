@@ -256,6 +256,7 @@ mod incoming_calls {
 
             fn constant(id: u64) -> AbstractOperation {
                 AbstractOperation::BooleanConstant {
+                    result_type: semantic_vocabulary::ScalarType::Boolean,
                     psi_operation: OperationId::new(id).unwrap(),
                     result: ValueId::new(id).unwrap(),
                     value: true,

@@ -567,7 +567,9 @@ fn scalar_bool(
     index: usize,
 ) -> Result<bool, TerminalEffectRejection> {
     match arguments.get(index) {
-        Some(TerminalScalarValue::Boolean(value)) => Ok(*value),
+        Some(TerminalScalarValue::BooleanBits(value, semantic_vocabulary::BooleanWidth::BYTE)) => {
+            Ok(*value)
+        }
         _ => Err(TerminalEffectRejection::new(
             "macOS GUI expected bool scalar argument",
         )),
@@ -844,6 +846,26 @@ impl TerminalEffectHandler for MacosGuiImport {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn boolean_foreign_storage_requires_the_declared_gui_byte() {
+        let arguments = [
+            TerminalScalarValue::Boolean(true),
+            TerminalScalarValue::BooleanBits(
+                true,
+                semantic_vocabulary::BooleanWidth::new(1).unwrap(),
+            ),
+            TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary64(1.0_f64.to_bits())),
+        ];
+        assert!(scalar_bool(&arguments, 0).unwrap());
+        assert!(scalar_bool(&arguments, 1).is_err());
+        assert!(scalar_bool(&arguments, 2).is_err());
+        assert!(scalar_f64(&arguments, 0).is_err());
+        assert_eq!(
+            scalar_f64(&arguments, 2).unwrap().to_bits(),
+            1.0_f64.to_bits()
+        );
+    }
 
     fn macho_locator(
         install_name: &[u8],

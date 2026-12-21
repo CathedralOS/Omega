@@ -608,32 +608,12 @@ public machine boundary_parameter(
 
 public data TypeMap {
     ids: [u64; |typed_table|::MAX_TYPES];
-    // A packed-only schema can describe multiple selected records. Keep
-    // its type by structural slot, never in the ordinary storage map.
-    bit_schemas: [u32; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_TYPES];
     pending: [Frame; |canonical_publish|::CANONICAL_MAX_STRUCTURAL_TYPES];
 }
 
 public data Frame [copy] {
     ty: u32;
     next: u64;
-    selected_record: u32;
-    has_bit_fields: bool;
-    bit_schema_id: u64;
-}
-
-machine bit_schema_id(
-    slots: @[u32],
-    ty: u32,
-    index: u64
-) -> u64
-    requires index <= slots.length
-    terminates by slots.length - index {
-    transition {
-        index == slots.length -> 0,
-        slots[index] == ty -> index + 1,
-        _ -> bit_schema_id(slots, ty, index + 1)
-    }
 }
 
 // An array or a borrowed slice depends on its nominal element layout.
@@ -811,20 +791,17 @@ machine visit(
                             Declaration::Unsupported,
                         key >= map.ids.length || schema > typed.pool.count || !|applications|::is_record(resolved, typed, schema) || |selected|::schema(@program.record_plans, schema) != 0 ->
                             Declaration::Unsupported,
-                        map.ids[key] == 0 && frame.bit_schema_id == 0 -> {
+                        map.ids[key] == 0 -> {
                             transition depth < map.pending.length {
                                 false -> Declaration::Full,
                                 true -> {
-                                    map.pending[depth] = Frame { ty: schema, selected_record: frame.ty, .. };
+                                    map.pending[depth] = Frame { ty: schema, .. };
                                     visit(resolved, typed, program, map, input, depth + 1, fuel - 1)
                                 }
                             }
                         },
                         _ -> {
-                            let semantic: u64 = match frame.bit_schema_id != 0 {
-                                true -> frame.bit_schema_id,
-                                false -> map.ids[key]
-                            };
+                            let semantic: u64 = map.ids[key];
                             let result: Declaration = |selected|::declare(resolved, @program.record_plans, frame.ty, semantic, input);
                             transition result {
                                 Declaration::Ready { id } -> {
@@ -903,20 +880,6 @@ machine visit(
                     let key: u64 = (child as u64) -| 1;
                     transition {
                         child == 0 || key >= map.ids.length -> Declaration::Unsupported,
-                        |typed_table|::boolean_width(@typed.pool, child) == 1 -> {
-                            transition i < row.end && row.case_start == row.case_end && |selected|::one_bit_field(
-                                    @program.record_plans,
-                                    frame.selected_record,
-                                    frame.next
-                                ) {
-                                false -> Declaration::Unsupported,
-                                true -> {
-                                    map.pending[depth - 1].has_bit_fields = true;
-                                    map.pending[depth - 1].next = frame.next +| 1;
-                                    visit(resolved, typed, program, map, input, depth, fuel - 1)
-                                }
-                            }
-                        },
                         map.ids[key] != 0 || scalar_field(typed, child) -> {
                             map.pending[depth - 1].next = frame.next +| 1;
                             visit(resolved, typed, program, map, input, depth, fuel - 1)
@@ -986,48 +949,23 @@ machine visit(
                     }
                 },
                 _ -> {
-                    // Recheck every field for the current selection before
-                    // reusing a schema from another policy or a failed retry.
-                    let cached: u64 = match frame.has_bit_fields && input.structural_type_count <= map.bit_schemas.length {
-                        true -> bit_schema_id(@map.bit_schemas[..input.structural_type_count], frame.ty, 0),
-                        false -> 0
-                    };
-                    let result: Declaration = match cached != 0 {
-                        true -> Declaration::Ready { id: cached },
-                        false ->
-                            aggregate(
-                                resolved,
-                                typed,
-                                frame.ty,
-                                owner,
-                                row.start,
-                                @program.fields[row.start..row.end],
-                                @program.cases[row.case_start..row.case_end],
-                                frame.has_bit_fields,
-                                map,
-                                input
-                            )
-                    };
+                    let result: Declaration = aggregate(
+                        resolved,
+                        typed,
+                        frame.ty,
+                        owner,
+                        row.start,
+                        @program.fields[row.start..row.end],
+                        @program.cases[row.case_start..row.case_end],
+                        map,
+                        input
+                    );
                     transition result {
                         Declaration::Ready { id } -> {
-                            transition {
-                                frame.has_bit_fields -> {
-                                    transition depth > 1 && id > 0 && id <= map.bit_schemas.length {
-                                        false -> Declaration::Unsupported,
-                                        true -> {
-                                            map.bit_schemas[id - 1] = frame.ty;
-                                            map.pending[depth - 2].bit_schema_id = id;
-                                            visit(resolved, typed, program, map, input, depth - 1, fuel - 1)
-                                        }
-                                    }
-                                },
-                                _ -> {
-                                    map.ids[ty - 1] = id;
-                                    transition depth == 1 {
-                                        true -> result,
-                                        false -> visit(resolved, typed, program, map, input, depth - 1, fuel - 1)
-                                    }
-                                }
+                            map.ids[ty - 1] = id;
+                            transition depth == 1 {
+                                true -> result,
+                                false -> visit(resolved, typed, program, map, input, depth - 1, fuel - 1)
                             }
                         },
                         _ -> result
@@ -1042,7 +980,6 @@ machine visit(
 // fields across all alternatives. Here a single resolved binder is supported.
 // A nested application needs region evidence before it can prove erasure.
 data StoredApplication {
-    has_bit_fields: bool;
     receiver: u32;
     owner: u32;
     witnessed: bool;
@@ -1057,7 +994,6 @@ machine aggregate(
     base: u64,
     fields: @[|lowered_ir|::SourceField],
     cases: @[|lowered_ir|::SourceCase],
-    has_bit_fields: bool,
     map: @TypeMap,
     input: @mutable |canonical_publish|::CanonicalPublishInput
 ) -> Declaration {
@@ -1102,7 +1038,6 @@ machine aggregate(
                 name.len == 0 || multiplicity == 0 -> Declaration::Unsupported,
                 _ -> {
                     mutable application: StoredApplication = StoredApplication {
-                        has_bit_fields: has_bit_fields,
                         receiver: receiver,
                         owner: match resolved.data_lifetime_count[index] == 1 {
                             true -> owner,
@@ -1274,14 +1209,13 @@ machine members(
                 view && (application.owner == 0 || (!nominal_ref && resolved.stored_view_owner[index] != application.owner)) -> Declaration::Unsupported,
                 _ -> {
                     let name: Name = push_name(resolved, field.symbol, "", input);
-                    let bit: bool = application.has_bit_fields && |typed_table|::boolean_width(@typed.pool, applied) == 1;
                     let child: u64 = map.ids[ty - 1];
                     let domain: u32 = typed.byte_field_domains[index];
                     let bits: u8 = byte_predicate(resolved, typed, owner, domain);
                     transition {
                         name.full -> Declaration::Full,
                         name.len == 0 || child > input.structural_type_count || child > input.structural_types.length -> Declaration::Unsupported,
-                        child == 0 && !bit && !scalar_field(typed, applied) -> Declaration::Unsupported,
+                        child == 0 && !scalar_field(typed, applied) -> Declaration::Unsupported,
                         domain != 0 && (!|field_wire|::is_valid_nonempty_predicate_bits(bits) || !|views|::shared_bytes(@typed.pool, applied) || child == 0 || input.structural_types[child - 1].shape_tag != |type_wire|::TAG_BYTE_SEQUENCE) ->
                             Declaration::Unsupported,
                         _ -> {
@@ -1317,12 +1251,7 @@ machine members(
                                 },
                                 false ->
                                     |field_wire|::FieldType::Scalar {
-                                        value: |canonical_publish|::publication_type(
-                                            match bit {
-                                                true -> |scalar_body|::boolean_type(),
-                                                false -> scalar_type_for_type_id(typed, applied)
-                                            }
-                                        )
+                                        value: |canonical_publish|::publication_type(scalar_type_for_type_id(typed, applied))
                                     }
                             };
                             input.structural_fields[at] = |canonical_publish|::PublishedStructuralField {

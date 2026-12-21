@@ -147,7 +147,37 @@ pub fn emit_scalar_load(
     // Wasm alignment hints.
     let mem0 = MemArg { align: 0, offset };
     match scalar {
-        ScalarType::Boolean => out.push(Instruction::I32Load8U(mem0)),
+        ScalarType::BooleanBits(width) => {
+            match width.bytes().next_power_of_two() {
+                1 => out.push(Instruction::I32Load8U(mem0)),
+                2 => out.push(Instruction::I32Load16U(mem0)),
+                4 => out.push(Instruction::I32Load(mem0)),
+                8 => {
+                    out.push(Instruction::I64Load(mem0));
+                    if width.bits() < 64 {
+                        out.push(Instruction::I64Const(
+                            (u64::MAX >> (64 - width.bits())) as i64,
+                        ));
+                        out.push(Instruction::I64And);
+                    }
+                    out.push(Instruction::I64Eqz);
+                    out.push(Instruction::I32Eqz);
+                    return;
+                }
+                _ => {
+                    out.push(Instruction::Unreachable);
+                    return;
+                }
+            }
+            if width.bits() < 32 {
+                out.push(Instruction::I32Const(
+                    (u32::MAX >> (32 - width.bits())) as i32,
+                ));
+                out.push(Instruction::I32And);
+            }
+            out.push(Instruction::I32Eqz);
+            out.push(Instruction::I32Eqz);
+        }
         ScalarType::Integer(int) => {
             if int.is_address() {
                 out.push(if is_memory64 {
@@ -190,7 +220,16 @@ pub fn emit_scalar_store(
     // :MemArgAlignZero
     let mem0 = MemArg { align: 0, offset };
     match scalar {
-        ScalarType::Boolean => out.push(Instruction::I32Store8(mem0)),
+        ScalarType::BooleanBits(width) => match width.bytes().next_power_of_two() {
+            1 => out.push(Instruction::I32Store8(mem0)),
+            2 => out.push(Instruction::I32Store16(mem0)),
+            4 => out.push(Instruction::I32Store(mem0)),
+            8 => {
+                out.push(Instruction::I64ExtendI32U);
+                out.push(Instruction::I64Store(mem0));
+            }
+            _ => out.push(Instruction::Unreachable),
+        },
         ScalarType::Integer(int) => {
             if int.is_address() {
                 out.push(if is_memory64 {

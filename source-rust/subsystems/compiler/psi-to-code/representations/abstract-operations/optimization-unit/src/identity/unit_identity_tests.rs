@@ -149,6 +149,7 @@ fn independent_plans_bind_operations_even_when_graph_provenance_and_uses_agree()
         identities: Default::default(),
         proved_value_ranges: Default::default(),
         functions: functions(Op::IntegerLessThan {
+            result_type: semantic_vocabulary::ScalarType::Boolean,
             psi_operation: site,
             result: id,
             left: id,
@@ -162,7 +163,16 @@ fn independent_plans_bind_operations_even_when_graph_provenance_and_uses_agree()
     };
     let original = identity(&plan);
     assert_eq!(original, identity(&plan.clone()));
+    plan.functions = functions(Op::IntegerLessThan {
+        result_type: semantic_vocabulary::ScalarType::boolean_storage_type(9).unwrap(),
+        psi_operation: site,
+        result: id,
+        left: id,
+        right: second,
+    });
+    assert_ne!(original, identity(&plan));
     plan.functions = functions(Op::IntegerLessOrEqual {
+        result_type: semantic_vocabulary::ScalarType::Boolean,
         psi_operation: site,
         result: id,
         left: id,
@@ -170,6 +180,7 @@ fn independent_plans_bind_operations_even_when_graph_provenance_and_uses_agree()
     });
     assert_ne!(original, identity(&plan));
     plan.functions = functions(Op::IntegerLessThan {
+        result_type: semantic_vocabulary::ScalarType::Boolean,
         psi_operation: site,
         result: id,
         left: second,

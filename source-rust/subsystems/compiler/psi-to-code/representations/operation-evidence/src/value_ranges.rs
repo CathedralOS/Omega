@@ -27,7 +27,7 @@ impl ValueRange {
     /// Returns the full representable range of a `Boolean` or `<= 64`-bit integer type.
     pub const fn from_scalar_type(scalar_type: ScalarType) -> Option<Self> {
         match scalar_type {
-            ScalarType::Boolean => Some(Self { min: 0, max: 1 }),
+            ScalarType::BooleanBits(_) => Some(Self { min: 0, max: 1 }),
             ScalarType::Integer(integer) => {
                 let Some(bits) = integer.bits() else {
                     return None;

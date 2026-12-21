@@ -20,12 +20,14 @@ pub(crate) fn lower(operation: &Operation) -> Result<AbstractOperation, Lowering
             value: *value,
         },
         OperationKind::IntegerEqual { left, right } => AbstractOperation::IntegerEqual {
+            result_type: operation.result.expect_scalar().scalar_type,
             psi_operation: operation.id,
             result: result.id,
             left: *left,
             right: *right,
         },
         OperationKind::IntegerLessThan { left, right } => AbstractOperation::IntegerLessThan {
+            result_type: operation.result.expect_scalar().scalar_type,
             psi_operation: operation.id,
             result: result.id,
             left: *left,
@@ -33,6 +35,7 @@ pub(crate) fn lower(operation: &Operation) -> Result<AbstractOperation, Lowering
         },
         OperationKind::IntegerLessOrEqual { left, right } => {
             AbstractOperation::IntegerLessOrEqual {
+                result_type: operation.result.expect_scalar().scalar_type,
                 psi_operation: operation.id,
                 result: result.id,
                 left: *left,

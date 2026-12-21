@@ -207,7 +207,10 @@ const fn align_up_u64(value: u64, align: u64) -> u64 {
 
 fn scalar_size_align(scalar: ScalarType, pointer_bytes: u64) -> (u64, u64) {
     match scalar {
-        ScalarType::Boolean => (1, 1),
+        ScalarType::BooleanBits(width) => {
+            let bytes = u64::from(width.bytes());
+            (bytes, bytes.next_power_of_two().min(8))
+        }
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => (4, 4),
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary64) => (8, 8),
         ScalarType::Callable(_) => (pointer_bytes.max(4), pointer_bytes.max(4)),
@@ -348,7 +351,7 @@ fn record_field_offsets(
 
 fn zero_scalar_for_type(scalar: ScalarType) -> Result<TerminalScalarValue, TerminalInterpretError> {
     match scalar {
-        ScalarType::Boolean => Ok(TerminalScalarValue::Boolean(false)),
+        ScalarType::BooleanBits(width) => Ok(TerminalScalarValue::BooleanBits(false, width)),
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => {
             Ok(TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary32(0)))
         }
@@ -405,7 +408,7 @@ fn encode_scalar_bytes(
     };
     let out = &mut *encoded;
     match value {
-        TerminalScalarValue::Boolean(b) if len >= 1 => out[0] = u8::from(*b),
+        TerminalScalarValue::BooleanBits(b, _) if len >= 1 => out[0] = u8::from(*b),
         TerminalScalarValue::IeeeFloat(IeeeFloatValue::Binary32(bits)) if len >= 4 => {
             out[..4].copy_from_slice(&bits.to_le_bytes());
         }
@@ -426,7 +429,7 @@ fn encode_scalar_bytes(
             let copy_len = len.min(8);
             out[..copy_len].copy_from_slice(&le[..copy_len]);
         }
-        TerminalScalarValue::Boolean(_)
+        TerminalScalarValue::BooleanBits(_, _)
         | TerminalScalarValue::IeeeFloat(_)
         | TerminalScalarValue::WideInteger { .. }
         | TerminalScalarValue::Callable { .. }
@@ -446,7 +449,14 @@ fn decode_scalar_bytes(
     }
     let slice = &bytes[..sz as usize];
     match scalar {
-        ScalarType::Boolean => Ok(TerminalScalarValue::Boolean(slice[0] != 0)),
+        ScalarType::BooleanBits(width) => {
+            let (last, prefix) = slice.split_last().ok_or_else(malformed)?;
+            let mask = u8::MAX >> ((8 - width.bits() % 8) % 8);
+            Ok(TerminalScalarValue::BooleanBits(
+                prefix.iter().any(|byte| *byte != 0) || last & mask != 0,
+                width,
+            ))
+        }
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => Ok(TerminalScalarValue::IeeeFloat(
             IeeeFloatValue::Binary32(u32::from_le_bytes(slice.try_into().unwrap())),
         )),

@@ -304,7 +304,7 @@ fn scalar_prefix_byte_width(
         return Err("descriptor scalar prefix closure changes its supplied type");
     }
     Ok(match closed {
-        ClosedScalarType::Boolean => 1,
+        ClosedScalarType::BooleanBits(width) => u32::from(width.bytes()),
         ClosedScalarType::IeeeFloat(format) => u32::from(format.byte_size()),
         ClosedScalarType::Integer(integer) if !integer.is_address() && integer.bits() % 8 == 0 => {
             u32::from(integer.bits() / 8)

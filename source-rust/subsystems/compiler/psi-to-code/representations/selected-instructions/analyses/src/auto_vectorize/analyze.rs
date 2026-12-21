@@ -591,7 +591,7 @@ pub(super) fn analyze_loop_at_header(
             {
                 Some(UniformScalar::Float32(source))
             }
-            ScalarType::Boolean
+            ScalarType::BooleanBits(_)
             | ScalarType::Integer(_)
             | ScalarType::IeeeFloat(_)
             | ScalarType::Callable(_) => None,

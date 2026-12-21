@@ -476,7 +476,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
     pub(super) fn zeroable_at_depth(&self, value_type: ValueType, depth: usize) -> bool {
         match value_type {
             ValueType::Scalar(
-                ScalarType::Integer(_) | ScalarType::Boolean | ScalarType::IeeeFloat(_),
+                ScalarType::Integer(_) | ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_),
                 qual,
             ) => !qual.domains.members().any(|domain| {
                 let symbol = domain.declaration.arena_index();
@@ -524,7 +524,8 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
         }
         match &record.shape {
             StorageShape::PrimitiveScalar {
-                scalar_type: ScalarType::Integer(_) | ScalarType::Boolean | ScalarType::IeeeFloat(_),
+                scalar_type:
+                    ScalarType::Integer(_) | ScalarType::BooleanBits(_) | ScalarType::IeeeFloat(_),
                 ..
             } => true,
             StorageShape::AtomicCell(_, qual) => qual.is_none(),

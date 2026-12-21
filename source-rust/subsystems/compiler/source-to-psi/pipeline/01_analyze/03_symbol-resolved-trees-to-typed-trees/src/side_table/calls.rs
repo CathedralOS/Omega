@@ -24,6 +24,7 @@ impl OverloadArgument {
 enum ArgumentUse {
     OverloadCandidate,
     ComparisonOperand,
+    InferredConstant,
 }
 
 enum MissingOperator {
@@ -3793,6 +3794,13 @@ impl<'input> SideTableTyper<'input> {
         }
     }
 
+    pub(super) fn inferred_constant_type(&mut self, handle: ExpressionHandle) -> Option<TypeId> {
+        match self.type_argument(handle, ArgumentUse::InferredConstant)? {
+            OverloadArgument::Fixed(carrier) => Some(carrier),
+            OverloadArgument::Truth => None,
+        }
+    }
+
     fn type_argument(
         &mut self,
         handle: ExpressionHandle,
@@ -3814,7 +3822,7 @@ impl<'input> SideTableTyper<'input> {
                     ..
                 })
         ) {
-            if matches!(usage, ArgumentUse::ComparisonOperand) {
+            if !matches!(usage, ArgumentUse::OverloadCandidate) {
                 self.type_expression(handle, None)?;
             }
             return Some(OverloadArgument::Truth);
@@ -3838,12 +3846,16 @@ impl<'input> SideTableTyper<'input> {
                 binary.right,
                 self.ast.expressions.source_span(handle),
             )?;
-            if matches!(usage, ArgumentUse::ComparisonOperand) {
+            if !matches!(usage, ArgumentUse::OverloadCandidate) {
                 self.record_expression_type(handle, result.inferred_type());
             }
             return Some(result);
         }
-        self.type_expression(handle, None)
+        let destination = match usage {
+            ArgumentUse::InferredConstant => Destination::Result,
+            ArgumentUse::OverloadCandidate | ArgumentUse::ComparisonOperand => Destination::Value,
+        };
+        self.type_expression_in_context(handle, None, destination)
             .map(OverloadArgument::Fixed)
     }
 

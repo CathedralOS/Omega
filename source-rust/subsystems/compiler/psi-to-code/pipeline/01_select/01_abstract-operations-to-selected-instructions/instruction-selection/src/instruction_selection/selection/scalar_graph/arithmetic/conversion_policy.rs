@@ -64,7 +64,7 @@ fn register_form_normalization(
         semantic_vocabulary::ClosedScalarType::IeeeFloat(
             semantic_vocabulary::IeeeFloatFormat::Binary64,
         ) => selected_instructions::SelectedInstructionKind::CopyI64,
-        other @ semantic_vocabulary::ClosedScalarType::Boolean
+        other @ semantic_vocabulary::ClosedScalarType::BooleanBits(_)
         | other @ semantic_vocabulary::ClosedScalarType::Integer(_)
         | other @ semantic_vocabulary::ClosedScalarType::Callable(_) => {
             crate::instruction_selection::selection::scalar_call_abi::integer_carrier_normalization(

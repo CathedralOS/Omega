@@ -172,7 +172,13 @@ pub const fn reference_storage_byte_width(stored: ScalarType) -> Option<u8> {
             }
         }
         ScalarType::Callable(_) => Some(8),
-        ScalarType::Boolean => Some((ScalarType::BOOLEAN_STORAGE_BITS / 8) as u8),
+        ScalarType::BooleanBits(width) => {
+            if width.bits() <= 128 {
+                Some(width.bytes() as u8)
+            } else {
+                None
+            }
+        }
         ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary32) => Some(4),
         ScalarType::IeeeFloat(semantic_vocabulary::IeeeFloatFormat::Binary64) => Some(8),
     }

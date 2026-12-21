@@ -416,6 +416,7 @@ pub enum TargetUnitOperation {
         value: IntegerValue,
     },
     BooleanConstant {
+        result_type: semantic_vocabulary::ScalarType,
         psi_operation: OperationId,
         result: ValueId,
         value: bool,

@@ -1750,15 +1750,41 @@ fn defined_scalar_value_and_type(op: &AbstractOperation) -> Option<(ValueId, Sca
             scalar_type,
             ..
         } => Some((*result, *scalar_type)),
-        AbstractOperation::BooleanConstant { result, .. }
-        | AbstractOperation::BooleanNot { result, .. }
-        | AbstractOperation::BooleanEqual { result, .. }
-        | AbstractOperation::IntegerEqual { result, .. }
-        | AbstractOperation::IntegerLessThan { result, .. }
-        | AbstractOperation::IntegerLessOrEqual { result, .. }
-        | AbstractOperation::IeeeFloatCompare { result, .. } => {
-            Some((*result, ScalarType::Boolean))
+        AbstractOperation::BooleanConstant {
+            result,
+            result_type,
+            ..
         }
+        | AbstractOperation::BooleanNot {
+            result,
+            result_type,
+            ..
+        }
+        | AbstractOperation::BooleanEqual {
+            result,
+            result_type,
+            ..
+        }
+        | AbstractOperation::IntegerEqual {
+            result,
+            result_type,
+            ..
+        }
+        | AbstractOperation::IntegerLessThan {
+            result,
+            result_type,
+            ..
+        }
+        | AbstractOperation::IntegerLessOrEqual {
+            result,
+            result_type,
+            ..
+        }
+        | AbstractOperation::IeeeFloatCompare {
+            result,
+            result_type,
+            ..
+        } => Some((*result, *result_type)),
         AbstractOperation::IeeeFloatConstant { result, value, .. } => {
             Some((*result, ScalarType::IeeeFloat(value.format())))
         }
@@ -4030,6 +4056,7 @@ mod tests {
             }],
             operations: vec![
                 AbstractOperation::IntegerLessThan {
+                    result_type: semantic_vocabulary::ScalarType::Boolean,
                     psi_operation: op_id(3),
                     result: v_cond1,
                     left: v_iv1,
@@ -4156,6 +4183,7 @@ mod tests {
             }],
             operations: vec![
                 AbstractOperation::IntegerLessThan {
+                    result_type: semantic_vocabulary::ScalarType::Boolean,
                     psi_operation: op_id(11),
                     result: v_cond2,
                     left: v_iv2,
@@ -4786,6 +4814,7 @@ mod tests {
             header.insert(
                 1,
                 AbstractOperation::BooleanNot {
+                    result_type: semantic_vocabulary::ScalarType::Boolean,
                     psi_operation: op_id(90),
                     result: negated,
                     operand: condition,
@@ -4794,6 +4823,7 @@ mod tests {
             header.insert(
                 2,
                 AbstractOperation::IntegerLessThan {
+                    result_type: semantic_vocabulary::ScalarType::Boolean,
                     psi_operation: op_id(91),
                     result: invariant,
                     left: val(1),
@@ -4803,6 +4833,7 @@ mod tests {
             function.blocks[5].operations.insert(
                 0,
                 AbstractOperation::BooleanNot {
+                    result_type: semantic_vocabulary::ScalarType::Boolean,
                     psi_operation: op_id(92),
                     result: val(92),
                     operand: predicate,
@@ -4834,6 +4865,7 @@ mod tests {
             operations.insert(
                 0,
                 AbstractOperation::IntegerLessThan {
+                    result_type: semantic_vocabulary::ScalarType::Boolean,
                     psi_operation: op_id(99),
                     result: val(99),
                     left: counter,
@@ -4869,6 +4901,7 @@ mod tests {
             consumer.operations.insert(
                 0,
                 AbstractOperation::IntegerLessThan {
+                    result_type: semantic_vocabulary::ScalarType::Boolean,
                     psi_operation: op_id(99),
                     result: val(99),
                     left: parameter,
@@ -5135,6 +5168,7 @@ mod tests {
                     ],
                     operations: vec![
                         AbstractOperation::IntegerLessThan {
+                            result_type: semantic_vocabulary::ScalarType::Boolean,
                             psi_operation: op_id(1),
                             result: val(5),
                             left: val(4),
@@ -5422,6 +5456,7 @@ mod tests {
                     ],
                     operations: vec![
                         AbstractOperation::IntegerLessThan {
+                            result_type: semantic_vocabulary::ScalarType::Boolean,
                             psi_operation: op_id(1),
                             result: val(5),
                             left: val(4),

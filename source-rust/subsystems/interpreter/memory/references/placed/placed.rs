@@ -380,7 +380,7 @@ impl TerminalExecution<'_> {
                         ))?
                         .ok_or(malformed())?;
                     let bits = match value {
-                        crate::TerminalScalarValue::Boolean(value) => u128::from(value),
+                        crate::TerminalScalarValue::BooleanBits(value, _) => u128::from(value),
                         crate::TerminalScalarValue::Integer {
                             value: semantic_vocabulary::IntegerValue::Unsigned(value),
                             ..

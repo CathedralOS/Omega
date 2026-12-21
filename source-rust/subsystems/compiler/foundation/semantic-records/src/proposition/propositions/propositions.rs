@@ -690,7 +690,7 @@ impl PropositionContext {
             Proposition::Equal(left, right) => {
                 let left_ty = left.validate_with_context(self)?;
                 let right_ty = right.validate_with_context(self)?;
-                if left_ty != right_ty {
+                if !compatible_equality(left, right, left_ty, right_ty) {
                     return Err(PropositionError::MismatchedScalarTypes {
                         left: left_ty,
                         right: right_ty,
@@ -1207,13 +1207,41 @@ impl PropositionContext {
     }
 }
 
+// Logical terms denote truth independently of the destination carrier.
+// Equality between two stored values still requires identical types.
+fn compatible_equality(
+    left: &ScalarTerm,
+    right: &ScalarTerm,
+    left_ty: ScalarType,
+    right_ty: ScalarType,
+) -> bool {
+    let truth = |term: &ScalarTerm| {
+        matches!(
+            term,
+            ScalarTerm::Boolean(_)
+                | ScalarTerm::BooleanField { .. }
+                | ScalarTerm::ByteSequencePredicate { .. }
+                | ScalarTerm::BooleanNot { .. }
+                | ScalarTerm::BooleanEqual { .. }
+                | ScalarTerm::IntegerEqual { .. }
+                | ScalarTerm::IntegerLessThan { .. }
+                | ScalarTerm::IntegerLessOrEqual { .. }
+        )
+    };
+    left_ty == right_ty
+        || (matches!(
+            (left_ty, right_ty),
+            (ScalarType::BooleanBits(_), ScalarType::BooleanBits(_))
+        ) && (truth(left) || truth(right)))
+}
+
 fn require_same_type(
     left: &ScalarTerm,
     right: &ScalarTerm,
 ) -> Result<ScalarType, PropositionError> {
     let left_ty = left.validate_and_type()?;
     let right_ty = right.validate_and_type()?;
-    if left_ty != right_ty {
+    if !compatible_equality(left, right, left_ty, right_ty) {
         return Err(PropositionError::MismatchedScalarTypes {
             left: left_ty,
             right: right_ty,

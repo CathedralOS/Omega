@@ -586,7 +586,7 @@ pub(crate) fn lower_machine_contracts(
 
 pub(crate) fn format_scalar_carrier_name(scalar_type: ScalarType) -> String {
     match scalar_type {
-        ScalarType::Boolean => "bool".to_owned(),
+        ScalarType::BooleanBits(width) => format!("bool{}", width.bits()),
         ScalarType::Integer(int_type) => {
             let prefix = match int_type.sign() {
                 IntegerSign::Signed => "i",

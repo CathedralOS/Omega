@@ -12,7 +12,14 @@ machine main()
     let flag: @bool8 = @byte as @bool8;
     let observed: bool8 = copy_flag::<8>($flag);
     let encoded: @u8 = @observed as @u8;
-    transition observed && byte == 128u8 && $encoded == 1u8 {
+    mutable flags: [bool8; 3] = [false, true, false];
+    flags[0] = observed;
+    flags[1] = false;
+    flags[2] = !flags[1];
+    let first: @u8 = @flags[0] as @u8;
+    let second: @u8 = @flags[1] as @u8;
+    let third: @u8 = @flags[2] as @u8;
+    transition observed && byte == 128u8 && $encoded == 1u8 && $first == 1u8 && $second == 0u8 && $third == 1u8 {
         true -> done(),
         false -> bad()
     }

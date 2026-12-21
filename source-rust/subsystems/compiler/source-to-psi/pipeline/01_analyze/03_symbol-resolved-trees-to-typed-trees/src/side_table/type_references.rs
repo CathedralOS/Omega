@@ -1435,27 +1435,34 @@ impl<'input> SideTableTyper<'input> {
                 }
                 interned
             }
-            // Stage 02 binds an unsuffixed literal application to the decimal
-            // builtin. Recover its width from the original, immutable syntax.
+            // A closed index must both type as u64 and evaluate to a positive
+            // value. Intern the value so spelling never affects identity.
             TypeReferenceNode::Generic {
                 base_name,
                 lifetime_arguments,
                 arguments,
             } if base_name.as_str(self.ast) == "bool"
                 && lifetime_arguments.is_empty()
-                && self
-                    .resolved
-                    .type_symbol(self.dense_index, handle)
-                    .is_some()
+                && let Some(family) = self.resolved.type_symbol(self.dense_index, handle)
+                && self.find_alias(family.raw()).is_none()
+                && !self.data_names.contains_key(family.raw())
                 && let [arg] = self.ast.type_references.type_reference_handles(*arguments)
                 && let TypeReferenceNode::ConstExpression(expr) =
-                    self.ast.type_references.type_reference(*arg)
-                && let ExpressionNode::Integer(literal) =
-                    self.ast.expressions.expression(*expr)
-                && literal.landing().is_none()
-                && let Some(width) = literal.value_u64().filter(|&width| width != 0) =>
+                    self.ast.type_references.type_reference(*arg) =>
             {
-                self.typed.type_pool.intern_boolean(width)
+                let index = *expr;
+                self.type_at_destination(index, Some(TypeId::U64), Destination::Argument)?;
+                if let Some(width) = self.eval_const_u64(index, 0).filter(|&width| width != 0) {
+                    self.typed.type_pool.intern_boolean(width)
+                } else {
+                    self.record_refusal(
+                        TypeRefusalKind::TypeMismatch,
+                        base_name.source_span(),
+                        Some(TypeId::U64),
+                        None,
+                    );
+                    None
+                }
             }
             TypeReferenceNode::Generic {
                 base_name,

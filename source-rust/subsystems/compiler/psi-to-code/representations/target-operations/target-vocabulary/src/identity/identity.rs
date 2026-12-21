@@ -182,6 +182,10 @@ pub fn encode_scalar_type(bytes: &mut Vec<u8>, scalar_type: semantic_vocabulary:
             crate::codec_bytes::push_encoded(bytes, contract.get().to_le_bytes());
         }
         semantic_vocabulary::ScalarType::Boolean => bytes.push(0),
+        semantic_vocabulary::ScalarType::BooleanBits(width) => {
+            bytes.push(4);
+            bytes.extend_from_slice(&width.bits().to_le_bytes());
+        }
         semantic_vocabulary::ScalarType::Integer(integer) => {
             bytes.push(1);
             encode_integer_type(bytes, integer);

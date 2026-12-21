@@ -482,6 +482,7 @@ pub fn collect_fact(operation: &AbstractOperation, facts: &mut Vec<OptimizationF
             psi_operation,
             result,
             value,
+            ..
         } => facts.push(OptimizationFact::BooleanConstant {
             value: *result,
             constant: *value,
@@ -959,11 +960,23 @@ pub fn operation_definition(operation: &AbstractOperation) -> Option<(ValueId, S
             result: abstract_operations::AbstractBoundaryResult::Scalar(result),
             ..
         } => Some((result.value, result.scalar_type)),
-        O::BooleanConstant { result, .. }
-        | abstract_operations::boolean_not_or_equal_pair_pattern!(result, ..)
-        | O::IeeeFloatCompare { result, .. }
-        | abstract_operations::integer_equal_less_pair_pattern!(result, ..)
-        | O::IntegerLessOrEqual { result, .. } => Some((*result, ScalarType::Boolean)),
+        O::BooleanConstant {
+            result,
+            result_type,
+            ..
+        }
+        | abstract_operations::boolean_not_or_equal_pair_pattern!(result, result_type, ..)
+        | O::IeeeFloatCompare {
+            result,
+            result_type,
+            ..
+        }
+        | abstract_operations::integer_equal_less_pair_pattern!(result, result_type, ..)
+        | O::IntegerLessOrEqual {
+            result,
+            result_type,
+            ..
+        } => Some((*result, *result_type)),
         abstract_operations::bitwise_not_and_pair_pattern!(result, scalar_type, ..)
         | O::IntegerBitOp {
             result,
