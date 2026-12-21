@@ -27,6 +27,8 @@ public const FIELD_STRUCTURAL: u8 = 1u8;
 public const FIELD_BYTE_SEQUENCE: u8 = 2u8;
 public const FIELD_ATOMIC: u8 = 3u8;
 public const FIELD_ERASED: u8 = 4u8;
+public const FIELD_PREDICATE_BYTE_SEQUENCE: u8 = 5u8;
+public const FIELD_ATOMIC_BOUNDED_INTEGER: u8 = 6u8;
 
 public const SHAPE_PRIMITIVE_SCALAR: u8 = 0u8;
 public const SHAPE_RECORD: u8 = 1u8;
@@ -1120,7 +1122,7 @@ machine resolve_field_row(
                             }
                         },
                         false -> {
-                            transition (field.kind == FIELD_BYTE_SEQUENCE) {
+                            transition (field.kind == FIELD_BYTE_SEQUENCE || field.kind == FIELD_PREDICATE_BYTE_SEQUENCE) {
                                 true -> {
                                     WalkState {
                                         ok: true,
