@@ -217,8 +217,17 @@ fn check_prepared_machine(
     // Check proof goals first, then decide published guarantees from exit verdicts.
     // Specialized machines reuse carried proofs from their generic form (`discharge_carrying`).
     let carrier = carried.and_then(|carried| carried.carrier(tables, lowered, module));
-    let mut layout_conditions = terminal_semantics::layout_call_conditions_in(analyses, lowered)
-        .map_err(|detail| {
+    // Layout substitution can walk the callee graph. The layout pass emits
+    // conditions and errors only for clauses zipped with requirement IDs.
+    // Include terminator and cleanup calls via the module iterator.
+    let has_call_requirements = lowered
+        .module_invocations()
+        .any(|call| !call.inputs.requirement_obligations.is_empty())
+        || lowered
+            .boundary_invocations()
+            .any(|call| !call.requirement_obligations.is_empty());
+    let mut layout_conditions = if has_call_requirements {
+        terminal_semantics::layout_call_conditions_in(analyses, lowered).map_err(|detail| {
             refusal(
                 RefusalReason::ForeignIdentity,
                 id,
@@ -226,8 +235,11 @@ fn check_prepared_machine(
                 detail,
             )
         })?
-        .into_iter()
-        .peekable();
+    } else {
+        Vec::new()
+    }
+    .into_iter()
+    .peekable();
     let return_conditions = terminal_semantics::layout_return_conditions_in(analyses, lowered)
         .map_err(|detail| {
             refusal(
@@ -1023,40 +1035,42 @@ fn check_prepared_machine(
         let mut results: Vec<_> = parallel_obligations
             .into_par_iter()
             .with_max_len(1)
-            .map(|(index, obligation, created_at, goal)| {
-                let mut local_activity = activity.continuation();
-                let mut local_counterexamples = Vec::new();
-                let mut knowledge = pool.checkout();
-                let retain = tables.obligations.get(obligation).is_none_or(|row| {
-                    keep_proof_evidence(retention, tables, obligation, &row.kind)
-                });
-                let verdict = decide_indexed(
-                    &mut super::goals::DecisionContext {
-                        context,
-                        graph,
-                        tables,
-                        knowledge: &mut knowledge,
-                        id,
-                        activity: &mut local_activity,
-                    },
-                    super::goals::ObligationTarget {
-                        obligation,
-                        point: created_at,
-                        goal,
-                        unreached,
-                    },
-                    call_witnesses,
-                    Some(&mut local_counterexamples),
-                )
-                .map(|evidence| {
-                    if retain {
-                        Discharged::ProofEvidence(Box::new(evidence))
-                    } else {
-                        Discharged::Verified
-                    }
-                });
-                (index, verdict, local_activity, local_counterexamples)
-            })
+            .map_init(
+                || pool.checkout(),
+                |knowledge, (index, obligation, created_at, goal)| {
+                    let mut local_activity = activity.continuation();
+                    let mut local_counterexamples = Vec::new();
+                    let retain = tables.obligations.get(obligation).is_none_or(|row| {
+                        keep_proof_evidence(retention, tables, obligation, &row.kind)
+                    });
+                    let verdict = decide_indexed(
+                        &mut super::goals::DecisionContext {
+                            context,
+                            graph,
+                            tables,
+                            knowledge,
+                            id,
+                            activity: &mut local_activity,
+                        },
+                        super::goals::ObligationTarget {
+                            obligation,
+                            point: created_at,
+                            goal,
+                            unreached,
+                        },
+                        call_witnesses,
+                        Some(&mut local_counterexamples),
+                    )
+                    .map(|evidence| {
+                        if retain {
+                            Discharged::ProofEvidence(Box::new(evidence))
+                        } else {
+                            Discharged::Verified
+                        }
+                    });
+                    (index, verdict, local_activity, local_counterexamples)
+                },
+            )
             .collect();
         knowledge = pool.into_index();
         for (_, _, local_activity, _) in &mut results {

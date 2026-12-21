@@ -685,8 +685,7 @@ impl<'a> Prover<'a> {
                 if let Some(proof) = self.closed_ref(goal) {
                     return Ok(proof);
                 }
-                let binders = self.width_binders();
-                let width = |value| binders.contains(&value);
+                let width = |value| self.is_width_binder(value);
                 let width_failure = if arithmetic::widths::mentions_parameter_width(left, &width)
                     || arithmetic::widths::mentions_parameter_width(right, &width)
                 {

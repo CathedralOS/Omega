@@ -263,21 +263,23 @@ impl<'machine> Analysis<'machine> {
                 let results: Vec<(usize, Option<Vec<KnowledgeId>>, bool)> = entry_queries
                     .into_par_iter()
                     .with_max_len(1)
-                    .map(|(idx, block)| {
-                        let mut local_activity = ProofSearchActivity::default();
-                        let mut guard = pool_ref.map(KnowledgeIndexPool::checkout);
-                        let (res, is_full) = refutation_entry(
-                            context,
-                            graph,
-                            tables,
-                            machine,
-                            block,
-                            points[idx].point,
-                            guard.as_deref_mut(),
-                            &mut local_activity,
-                        );
-                        (idx, res, is_full)
-                    })
+                    .map_init(
+                        || pool_ref.map(KnowledgeIndexPool::checkout),
+                        |guard, (idx, block)| {
+                            let mut local_activity = ProofSearchActivity::default();
+                            let (res, is_full) = refutation_entry(
+                                context,
+                                graph,
+                                tables,
+                                machine,
+                                block,
+                                points[idx].point,
+                                guard.as_deref_mut(),
+                                &mut local_activity,
+                            );
+                            (idx, res, is_full)
+                        },
+                    )
                     .collect();
                 for (idx, res, is_full) in results {
                     self.points[idx].rows = Some(res);

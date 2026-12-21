@@ -733,7 +733,7 @@ pub(crate) fn verify(
     id: MachineId,
     obligation: ObligationId,
     goal: Proposition,
-    hypotheses: Hypotheses,
+    mut hypotheses: Hypotheses,
     proof_evidence: ProofEvidenceEnvelope,
 ) -> Checked<Evidence> {
     let old_ambient = hypotheses.assumptions.len();
@@ -751,22 +751,17 @@ pub(crate) fn verify(
             &kept_axioms,
             &mut remapped,
         );
-        let kept_assumption_props: Vec<Proposition> = kept_assumptions
-            .iter()
-            .map(|&i| hypotheses.assumptions[i].clone())
-            .collect();
-        let kept_axiom_props: Vec<Proposition> = kept_axioms
-            .iter()
-            .map(|&i| hypotheses.axioms[i].clone())
-            .collect();
-        let axioms = formed_observation_axioms(&goal, kept_axiom_props.as_slice());
+        // Only row identities survive in Evidence. Compact the owned propositions
+        // in place while leaving the original row order and proof intact.
+        retain_sorted_indices(&mut hypotheses.assumptions, &kept_assumptions);
+        retain_sorted_indices(&mut hypotheses.axioms, &kept_axioms);
         verify_proof_evidence(
             context,
             id,
             obligation,
             &goal,
-            &kept_assumption_props,
-            &axioms,
+            &hypotheses.assumptions,
+            &hypotheses.axioms_for(&goal),
             &compacted_proof_evidence,
         )?
     } else {
@@ -1008,6 +1003,40 @@ mod tests {
     use arena::NumericId;
     use std::sync::Arc;
     use terminal_psi::{ProofNode, ProofRule};
+
+    #[test]
+    fn verification_checks_the_cited_premise_and_preserves_original_ordinals() {
+        let rows = vec![KnowledgeId::new(1).unwrap(), KnowledgeId::new(2).unwrap()];
+        let check = |index| {
+            verify(
+                &PropositionContext::default(),
+                MachineId::new(1).unwrap(),
+                ObligationId::new(1).unwrap(),
+                Proposition::Truth,
+                Hypotheses {
+                    assumption_rows: rows.clone(),
+                    assumptions: vec![Proposition::Falsehood, Proposition::Truth],
+                    axiom_rows: Vec::new(),
+                    axioms: Vec::new(),
+                },
+                ProofEvidenceEnvelope {
+                    identity: EvidenceIdentity::new(1).unwrap(),
+                    proof_system_marker: ProofSystemMarker::CURRENT,
+                    proof: ProofNode {
+                        conclusion: Proposition::Truth,
+                        rule: ProofRule::Assumption { index },
+                    },
+                },
+            )
+        };
+        let accepted = check(1).expect("the second premise establishes the goal");
+        assert_eq!(accepted.assumptions, rows);
+        assert!(matches!(
+            accepted.proof_evidence.proof.rule,
+            ProofRule::Assumption { index: 1 }
+        ));
+        assert!(check(0).is_err());
+    }
 
     #[test]
     fn proof_node_index_distributes_aligned_addresses() {

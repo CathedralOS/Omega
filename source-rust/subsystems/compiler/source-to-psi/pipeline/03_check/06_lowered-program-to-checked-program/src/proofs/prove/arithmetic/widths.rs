@@ -200,23 +200,29 @@ fn exponents(term: &IntegerMathTerm, found: &mut Vec<IntegerMathTerm>) {
 }
 
 impl Prover<'_> {
-    /// Collects all width parameters used by this machine's integer types.
-    pub(in crate::proofs::prove) fn width_binders(&self) -> Vec<ValueId> {
-        let mut binders = Vec::new();
-        for position in 0..self.values.count() {
-            let value = self
-                .values
-                .identity(position)
-                .expect("proof value owner retains each actual input identity");
-            if let Some(ScalarType::Integer(integer)) = self.values.scalar_type(value)
-                && let Some(semantic_vocabulary::IntegerWidth::Parameter(parameter)) =
-                    integer.width()
-                && !binders.contains(&parameter.value)
-            {
-                binders.push(parameter.value);
-            }
-        }
-        binders
+    /// Index widths only when a rule asks about a parameter in this value scope.
+    pub(in crate::proofs::prove) fn is_width_binder(&self, candidate: ValueId) -> bool {
+        self.width_binders
+            .get_or_init(|| {
+                let mut binders = Vec::new();
+                for position in 0..self.values.count() {
+                    let value = self
+                        .values
+                        .identity(position)
+                        .expect("proof value owner retains each actual input identity");
+                    if let Some(ScalarType::Integer(integer)) = self.values.scalar_type(value)
+                        && let Some(semantic_vocabulary::IntegerWidth::Parameter(parameter)) =
+                            integer.width()
+                    {
+                        binders.push(parameter.value);
+                    }
+                }
+                binders.sort_unstable();
+                binders.dedup();
+                binders
+            })
+            .binary_search(&candidate)
+            .is_ok()
     }
 
     /// Proves `left <= right` when a parameter width appears.

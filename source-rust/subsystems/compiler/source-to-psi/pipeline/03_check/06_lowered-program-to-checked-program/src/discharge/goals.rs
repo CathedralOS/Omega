@@ -667,7 +667,11 @@ pub(crate) fn decide_indexed_with_arrivals(
     arrival: ArrivalSlot<'_>,
     counterexamples: Option<&mut Vec<(ObligationId, prove::OrderCounterexample)>>,
 ) -> Checked<ArrivalOutcome> {
-    if target.goal == Proposition::Truth {
+    // Preserve full premise ordinals for callers retaining truth evidence.
+    // Verdict-only rounds can reuse the same checked arrival as other goals.
+    if target.goal == Proposition::Truth
+        && !matches!(arrival.disposition, ArrivalDisposition::VerifyOnly { .. })
+    {
         return decide_indexed(ctx, target, &[], counterexamples).map(ArrivalOutcome::Evidence);
     }
     let DecisionContext {

@@ -505,12 +505,10 @@ impl<'a> Prover<'a> {
                     if *id == value)
             })
         };
-        let binders = self.width_binders();
-        let width = |value| binders.contains(&value);
         if covered(
             goal,
             &|value| fixed(&self.facts, &self.equations, value),
-            &width,
+            &|value| self.is_width_binder(value),
         ) {
             return true;
         }
@@ -521,7 +519,7 @@ impl<'a> Prover<'a> {
             covered(
                 &goal,
                 &|value| fixed(&self.facts, &self.equations, value),
-                &width,
+                &|value| self.is_width_binder(value),
             )
         })
     }
