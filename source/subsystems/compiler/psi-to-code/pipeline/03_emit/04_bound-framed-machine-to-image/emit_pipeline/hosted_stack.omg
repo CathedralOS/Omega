@@ -6,19 +6,6 @@ use {native_stack_demand}/model/physical_stack.omg as physical;
 use {native_stack_demand}/model/linux_stack.omg;
 use {encoding_and_layout_entry_encoders}/entry_encoders.omg as enc;
 
-public const FUNCTIONS: u64 = 256;
-public const CALLS: u64 = 1024;
-
-public data Frames {
-    functions: [|physical|::PhysicalStackFunction; FUNCTIONS];
-    calls: [|physical|::PhysicalStackCall; CALLS];
-    current: u64;
-    nodes: [|demand|::VisitNode; FUNCTIONS];
-    stack: [|demand|::DfsFrame; FUNCTIONS];
-    path: [u64; FUNCTIONS];
-    contributors: [u64; FUNCTIONS];
-}
-
 public data Entry [copy] {
     reserve: u64;
     ok: bool8;
@@ -26,85 +13,90 @@ public data Entry [copy] {
     length: u64;
 }
 
-// The demand walk expects increasing machine identities. Layout order is
-// independent of identity, so insert the row while retaining its call span.
-public machine begin_function(
-    frames: @mutable Frames,
-    index: u64,
-    machine_id: u64,
-    frame_bytes: u64,
-    call_start: u64
+// Commit the completed frame and its text offset in machine order. Calls
+// keep their original spans, even when layout order differs from identity.
+public machine insert_function(
+    rows: @mutable [|physical|::PhysicalStackFunction],
+    offsets: @mutable [u64],
+    count: u64,
+    row: |physical|::PhysicalStackFunction,
+    offset: u64
 ) -> bool8 {
     transition {
-        index >= FUNCTIONS || call_start > CALLS || frame_bytes > 2147483647 -> false,
-        _ -> {
-            let pos: u64 = insert(@mutable frames.functions[..], index, machine_id);
-            transition pos < FUNCTIONS {
-                false -> false,
-                true -> {
-                    frames.current = pos;
-                    frames.functions[pos] = |physical|::PhysicalStackFunction {
-                        machine_id: machine_id,
-                        local: |physical|::local_finite(frame_bytes),
-                        call_start: call_start,
-                        call_count: 0,
-                        foreign_start: 0,
-                        foreign_count: 0
-                    };
-                    true
-                }
-            }
-        }
+        count >= rows.length || count >= offsets.length -> false,
+        _ -> insert(rows, offsets, count, row, offset)
     }
 
     machine insert(
         rows: @mutable [|physical|::PhysicalStackFunction],
+        offsets: @mutable [u64],
         pos: u64,
-        id: u64
-    ) -> u64
-        requires pos < rows.length
+        row: |physical|::PhysicalStackFunction,
+        offset: u64
+    ) -> bool8
+        requires pos < rows.length && pos < offsets.length
         terminates by pos {
         transition {
-            pos == 0 -> pos,
-            rows[pos - 1].machine_id <= id -> pos,
+            pos == 0 || rows[pos - 1].machine_id < row.machine_id -> {
+                rows[pos] = row;
+                offsets[pos] = offset;
+                true
+            },
+            rows[pos - 1].machine_id == row.machine_id -> false,
             _ -> {
                 rows[pos] = rows[pos - 1];
-                insert(rows, pos - 1, id)
+                offsets[pos] = offsets[pos - 1];
+                insert(rows, offsets, pos - 1, row, offset)
             }
         }
     }
 }
 
+public machine frame(
+    machine_id: u64,
+    frame_bytes: u64,
+    call_start: u64
+) -> |physical|::PhysicalStackFunction {
+    |physical|::PhysicalStackFunction {
+        machine_id: machine_id,
+        local: |physical|::local_finite(frame_bytes),
+        call_start: call_start,
+        call_count: 0,
+        foreign_start: 0,
+        foreign_count: 0
+    }
+}
+
 public machine record_call(
-    frames: @mutable Frames,
+    row: @mutable |physical|::PhysicalStackFunction,
+    calls: @mutable [|physical|::PhysicalStackCall],
     slot: u64,
     target: u64,
     outgoing: u64
 ) -> bool8 {
-    let pos: u64 = frames.current;
+    let live: u64 = row.local.bytes +% outgoing;
     transition {
-        slot >= CALLS || pos >= FUNCTIONS || outgoing > 2147483647 -> false,
+        slot >= calls.length || outgoing > 2147483647 || live < outgoing || live > 4294967295 -> false,
+        row.call_start > slot || row.call_count != slot -| row.call_start -> false,
         _ -> {
-            let row: |physical|::PhysicalStackFunction = frames.functions[pos];
-            let live: u64 = row.local.bytes +% outgoing;
-            transition {
-                row.call_start > slot || row.call_count != slot -| row.call_start || row.call_count >= CALLS || live < outgoing || live > 4294967295 -> false,
-                _ -> {
-                    frames.calls[slot] = |physical|::PhysicalStackCall {
-                        target: target,
-                        owner_id: slot,
-                        caller_live_bytes: live as u32
-                    };
-                    frames.functions[pos].call_count = (slot + 1) -| row.call_start;
-                    true
-                }
-            }
+            calls[slot] = |physical|::PhysicalStackCall {
+                target: target,
+                owner_id: slot,
+                caller_live_bytes: live as u32
+            };
+            row.call_count = (slot + 1) -| row.call_start;
+            true
         }
     }
 }
 
 public machine finish(
-    frames: @mutable Frames,
+    rows: @[|physical|::PhysicalStackFunction],
+    edges: @[|physical|::PhysicalStackCall],
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    path: @mutable [u64],
+    contributors: @mutable [u64],
     functions: u64,
     calls: u64,
     root: u64,
@@ -116,7 +108,8 @@ public machine finish(
     let failed: Entry = Entry { reserve: 0, ok: false, offset: 0, length: 0 };
     transition {
         length > text.length || body >= length -> failed,
-        functions > FUNCTIONS || calls > CALLS -> failed,
+        functions > rows.length || calls > edges.length || functions > nodes.length || functions > stack.length || functions > path.length || functions > contributors.length ->
+            failed,
         _ -> {
             let foreign: [|physical|::PhysicalForeignStackCall; 0] = [];
             let callbacks: [u64; 0] = [];
@@ -125,15 +118,15 @@ public machine finish(
                 root,
                 |demand|::StackEntry::Primary { primary: root },
                 profile as u32,
-                @frames.functions[..functions],
-                @frames.calls[..calls],
+                @rows[..functions],
+                @edges[..calls],
                 @foreign [..],
                 @callbacks[..],
                 @private_entries[..],
-                @mutable frames.nodes[..functions],
-                @mutable frames.stack[..functions],
-                @mutable frames.path[..functions],
-                @mutable frames.contributors[..functions]
+                @mutable nodes[..functions],
+                @mutable stack[..functions],
+                @mutable path[..functions],
+                @mutable contributors[..functions]
             );
             let target: |profiles|::NativeTarget = |profiles|::profile_native_target(profile, |profiles|::target_linux_x64());
             transition {

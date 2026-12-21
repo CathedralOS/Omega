@@ -1,8 +1,9 @@
-// Stage 04 entry for bound machine batches. See README.md for the encoding and image paths.
 use text_buffer.omg as text;
+// Stage 04 entry for bound machine batches. See README.md for the encoding and image paths.
 use alpha_image.omg;
 use hosted_image.omg;
-use hosted_stack.omg;
+use {native_stack_demand}/model/physical_stack.omg as physical;
+use {native_stack_demand}/stack_demand.omg as demand;
 use {compiler_foundation}/optimization-selections/selections.omg;
 use {native_machine_forms}/entry.omg as publication;
 use {omega}/language/core/cryptography/sha256.omg;
@@ -25,13 +26,13 @@ public const EMIT_REFUSAL_BUFFER_TOO_SMALL: u32 = 409u32;
 
 // Two outgoing edges per block plus the transfer from the prologue.
 const MAX_BRANCH_PATCHES: u64 = 2u64 * |bound_ir|::MAX_BOUND_BLOCKS + 1u64;
-public const DEFAULT_FUNCTION_TABLE_CAPACITY: u64 = |hosted_stack|::FUNCTIONS;
-public const DEFAULT_CALL_PATCH_CAPACITY: u64 = |hosted_stack|::CALLS;
+public const DEFAULT_FUNCTION_TABLE_CAPACITY: u64 = 256;
+public const DEFAULT_CALL_PATCH_CAPACITY: u64 = 1024;
 public const EMIT_BATCH_PENDING: u32 = 410u32;
 
 public data EmitScratch {
     selections: |selections|::OptimizationSelections;
-    frames: |hosted_stack|::Frames;
+    current_frame: |physical|::PhysicalStackFunction;
     pending_functions: u64;
     pending_total: u64;
     pending_profile: u8;
@@ -98,10 +99,14 @@ machine failed_emit(
 // table. Callers supply their text storage for the entire batch sequence.
 public data EmitPipelineWorkspace {
     text_bytes: [u8; |bound_ir|::MAX_BOUND_INSTRUCTIONS * 128u64];
-    function_ids: [u64; DEFAULT_FUNCTION_TABLE_CAPACITY];
+    functions: [|physical|::PhysicalStackFunction; DEFAULT_FUNCTION_TABLE_CAPACITY];
     function_offsets: [u64; DEFAULT_FUNCTION_TABLE_CAPACITY];
     call_patch_offsets: [u64; DEFAULT_CALL_PATCH_CAPACITY];
-    call_target_machines: [u64; DEFAULT_CALL_PATCH_CAPACITY];
+    calls: [|physical|::PhysicalStackCall; DEFAULT_CALL_PATCH_CAPACITY];
+    nodes: [|demand|::VisitNode; DEFAULT_FUNCTION_TABLE_CAPACITY];
+    stack: [|demand|::DfsFrame; DEFAULT_FUNCTION_TABLE_CAPACITY];
+    path: [u64; DEFAULT_FUNCTION_TABLE_CAPACITY];
+    contributors: [u64; DEFAULT_FUNCTION_TABLE_CAPACITY];
     alpha_symbols: [|alpha|::AlphaPackageSymbol; DEFAULT_FUNCTION_TABLE_CAPACITY];
     alpha_patches: [|alpha|::AlphaCallPatch; DEFAULT_CALL_PATCH_CAPACITY];
     state: EmitScratch;
@@ -125,6 +130,17 @@ machine imports_match_profile(
     }
 }
 
+// Keep the full hosted text span representable by relative displacements.
+machine hosted_text_length(
+    capacity: u64
+) -> u64
+    ensures result <= capacity && result <= |text|::REL32_SPAN {
+    match capacity > |text|::REL32_SPAN {
+        true -> |text|::REL32_SPAN,
+        false -> capacity
+    }
+}
+
 // A fresh request consumes any pending continuation, even on failure.
 // Keep text and relocations private until every function has an offset.
 public machine emit_batch(
@@ -133,16 +149,21 @@ public machine emit_batch(
     selected_profile: u8,
     selections: |selections|::OptimizationSelections,
     workspace: @mutable EmitScratch,
-    function_ids: @mutable [u64],
+    functions: @mutable [|physical|::PhysicalStackFunction],
     function_offsets: @mutable [u64],
     call_patch_offsets: @mutable [u64],
-    call_target_machines: @mutable [u64],
+    calls: @mutable [|physical|::PhysicalStackCall],
+    nodes: @mutable [|demand|::VisitNode],
+    stack: @mutable [|demand|::DfsFrame],
+    path: @mutable [u64],
+    contributors: @mutable [u64],
     alpha_symbols: @mutable [|alpha|::AlphaPackageSymbol],
     alpha_patches: @mutable [|alpha|::AlphaCallPatch],
     image_output: @mutable [u8],
     first: u64,
     total: u64
 ) -> EmittedNativeImage {
+    let hosted_capacity: u64 = hosted_text_length(text_store.length);
     let ready: bool8 = first == 0 || (first == workspace.pending_functions && total == workspace.pending_total && selected_profile == workspace.pending_profile
         && |selections|::opt_selections_eq(selections, workspace.selections) && bound.entry_machine_id == workspace.pending_entry && |publication|::same_entry(
         bound.entry,
@@ -162,30 +183,20 @@ public machine emit_batch(
         !bound.admitted -> failed_emit(EMIT_REFUSAL_NOT_ADMITTED, 0, selected_profile),
         !|publication|::entry_matches_profile(bound.entry, selected_profile) || !|target_profile_mod|::profile_has_native_realization(selected_profile) ->
             failed_emit(EMIT_REFUSAL_UNSUPPORTED_TARGET, selected_profile as u64, selected_profile),
-        selected_profile != |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP && text_store.length > |text|::REL32_SPAN ->
-            |hosted_image|::emit_hosted_image(
-                @mutable text_store[..|text|::REL32_SPAN],
-                bound,
-                selected_profile,
-                workspace,
-                function_ids,
-                function_offsets,
-                call_patch_offsets,
-                call_target_machines,
-                image_output,
-                first,
-                total
-            ),
         selected_profile != |target_profile_mod|::PROFILE_ALPHA_BOOTSTRAP ->
             |hosted_image|::emit_hosted_image(
-                text_store,
+                @mutable text_store[..hosted_capacity],
                 bound,
                 selected_profile,
                 workspace,
-                function_ids,
+                functions,
                 function_offsets,
                 call_patch_offsets,
-                call_target_machines,
+                calls,
+                nodes,
+                stack,
+                path,
+                contributors,
                 image_output,
                 first,
                 total
