@@ -216,23 +216,29 @@ impl ValueImageReader<'_, '_, '_> {
                 length: terminal_psi::ArrayExtent::Literal(length),
             } => {
                 let (stride, _) = self.geometry.layout(*element)?;
+                if stride == 0 {
+                    return Err(TerminalInterpretError::UnsupportedSemanticVariant(
+                        "resident zero-runtime elements require authored custody",
+                    ));
+                }
+                if length.checked_mul(stride) != Some(size) {
+                    return Err(malformed());
+                }
                 let mut bytes = zeroed(size, self.execution.account.as_ref())?;
-                if stride != 0 {
-                    for index in 0..*length {
-                        self.path.push(StructuralPathSegment::FixedIndex(index));
-                        let element = self.structure(*element)?;
-                        self.path.pop();
-                        let start = usize::try_from(index.checked_mul(stride).ok_or(malformed())?)
-                            .map_err(|_| malformed())?;
-                        let end = start
-                            .checked_add(element.bytes().len())
-                            .ok_or(malformed())?;
-                        bytes
-                            .bytes_mut()
-                            .get_mut(start..end)
-                            .ok_or(malformed())?
-                            .copy_from_slice(element.bytes());
-                    }
+                for index in 0..*length {
+                    self.path.push(StructuralPathSegment::FixedIndex(index));
+                    let element = self.structure(*element)?;
+                    self.path.pop();
+                    let start = usize::try_from(index.checked_mul(stride).ok_or(malformed())?)
+                        .map_err(|_| malformed())?;
+                    let end = start
+                        .checked_add(element.bytes().len())
+                        .ok_or(malformed())?;
+                    bytes
+                        .bytes_mut()
+                        .get_mut(start..end)
+                        .ok_or(malformed())?
+                        .copy_from_slice(element.bytes());
                 }
                 Ok(bytes)
             }
@@ -315,27 +321,33 @@ impl ValueImageReader<'_, '_, '_> {
         let mut bytes = zeroed(layout.storage.byte_size, self.execution.account.as_ref())?;
         match layout.discriminant {
             layout_plans::SumDiscriminantEncoding::Tagged => {
+                let case_offsets = layout
+                    .case_field_offsets
+                    .get(case_position)
+                    .ok_or(malformed())?;
                 layout
                     .write_tag(bytes.bytes_mut(), self.byte_order, case_position)
                     .map_err(|_| malformed())?;
                 self.sum_fields(common, &layout.common_field_offsets, &mut bytes)?;
                 self.path.push(StructuralPathSegment::Case(case.id));
-                self.sum_fields(
-                    &case.fields,
-                    &layout.case_field_offsets[case_position],
-                    &mut bytes,
-                )?;
+                self.sum_fields(&case.fields, case_offsets, &mut bytes)?;
                 self.path.pop();
             }
             layout_plans::SumDiscriminantEncoding::ZeroSentinel => {
+                if !common.is_empty() || cases.len() != 2 || case_position > 1 {
+                    return Err(malformed());
+                }
                 if case_position == 1 {
+                    let case_offsets = layout
+                        .case_field_offsets
+                        .get(case_position)
+                        .ok_or(malformed())?;
                     self.path.push(StructuralPathSegment::Case(case.id));
-                    self.sum_fields(
-                        &case.fields,
-                        &layout.case_field_offsets[case_position],
-                        &mut bytes,
-                    )?;
+                    self.sum_fields(&case.fields, case_offsets, &mut bytes)?;
                     self.path.pop();
+                    if bytes.bytes().iter().all(|&byte| byte == 0) {
+                        return Err(malformed());
+                    }
                 }
             }
         }

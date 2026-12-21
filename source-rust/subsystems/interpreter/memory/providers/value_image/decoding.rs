@@ -155,6 +155,10 @@ impl ValueImageDecoder<'_, '_> {
         case: Option<semantic_vocabulary::StructuralCaseId>,
     ) -> Result<(), TerminalInterpretError> {
         if let Some(carrier) = field.field_type.scalar_type() {
+            let value = decode_scalar(carrier, bytes, self.byte_order)?;
+            if !value.satisfies_field(&field.field_type) {
+                return Err(malformed());
+            }
             self.storage.stage_scalar_endpoint(
                 &PrimitiveStorageEndpoint::ScalarField(match case {
                     Some(_) => {
@@ -162,7 +166,7 @@ impl ValueImageDecoder<'_, '_> {
                     }
                     None => StructuralScalarRuntimeField::member(self.home.clone(), field.id),
                 }),
-                decode_scalar(carrier, bytes, self.byte_order)?,
+                value,
             )
         } else {
             if let Some(case) = case {
@@ -199,9 +203,17 @@ impl ValueImageDecoder<'_, '_> {
         }
         match &declaration.shape {
             StructuralTypeShape::PrimitiveScalar(carrier) => {
+                let value = decode_scalar(*carrier, bytes, self.byte_order)?;
+                if declaration
+                    .scalar_restriction
+                    .as_ref()
+                    .is_some_and(|restriction| !value.satisfies_field(restriction))
+                {
+                    return Err(malformed());
+                }
                 self.storage.stage_scalar_endpoint(
                     &PrimitiveStorageEndpoint::Scalar(self.home.clone()),
-                    decode_scalar(*carrier, bytes, self.byte_order)?,
+                    value,
                 )?;
             }
             StructuralTypeShape::FixedArray {
@@ -215,12 +227,24 @@ impl ValueImageDecoder<'_, '_> {
                         "resident zero-runtime elements require authored custody",
                     ));
                 }
-                if let Some(StructuralTypeShape::PrimitiveScalar(carrier)) =
-                    types.get(element).map(|row| &row.shape)
+                let expected_count = usize::try_from(*length).map_err(|_| malformed())?;
+                if expected_count.checked_mul(stride) != Some(bytes.len()) {
+                    return Err(malformed());
+                }
+                if let Some(element_decl) = types.get(element)
+                    && let StructuralTypeShape::PrimitiveScalar(carrier) = element_decl.shape
                 {
-                    let mut values = Vec::with_capacity(bytes.len() / stride);
+                    let mut values = Vec::with_capacity(expected_count);
                     for chunk in bytes.chunks_exact(stride) {
-                        values.push(decode_scalar(*carrier, chunk, self.byte_order)?);
+                        let value = decode_scalar(carrier, chunk, self.byte_order)?;
+                        if element_decl
+                            .scalar_restriction
+                            .as_ref()
+                            .is_some_and(|restriction| !value.satisfies_field(restriction))
+                        {
+                            return Err(malformed());
+                        }
+                        values.push(value);
                     }
                     self.storage
                         .stage_array(self.execution, root, &values, &self.home)?;
@@ -329,28 +353,28 @@ impl ValueImageDecoder<'_, '_> {
                             layout_plans::TagImageError::InvalidPlacement => malformed(),
                         })?;
                 let case = cases.get(case_position).ok_or(malformed())?;
+                let case_offsets = layout
+                    .case_field_offsets
+                    .get(case_position)
+                    .ok_or(malformed())?;
                 self.storage.stage_case(self.home.clone(), root, case.id)?;
                 self.sum_fields(common, &layout.common_field_offsets, bytes, None)?;
-                self.sum_fields(
-                    &case.fields,
-                    &layout.case_field_offsets[case_position],
-                    bytes,
-                    Some(case.id),
-                )
+                self.sum_fields(&case.fields, case_offsets, bytes, Some(case.id))
             }
             layout_plans::SumDiscriminantEncoding::ZeroSentinel => {
                 let width = usize::try_from(layout.storage.byte_size).map_err(|_| malformed())?;
-                let slice = bytes.get(..width).ok_or(malformed())?;
-                let case_position = usize::from(!slice.iter().all(|&byte| byte == 0));
+                if !common.is_empty() || cases.len() != 2 || bytes.len() != width {
+                    return Err(malformed());
+                }
+                let case_position = usize::from(!bytes.iter().all(|&byte| byte == 0));
                 let case = cases.get(case_position).ok_or(malformed())?;
                 self.storage.stage_case(self.home.clone(), root, case.id)?;
                 if case_position == 1 {
-                    self.sum_fields(
-                        &case.fields,
-                        &layout.case_field_offsets[case_position],
-                        bytes,
-                        Some(case.id),
-                    )?;
+                    let case_offsets = layout
+                        .case_field_offsets
+                        .get(case_position)
+                        .ok_or(malformed())?;
+                    self.sum_fields(&case.fields, case_offsets, bytes, Some(case.id))?;
                 }
                 Ok(())
             }
@@ -399,5 +423,138 @@ mod tests {
             );
             assert!(decode_scalar(carrier, &bytes[..2], order).is_err());
         }
+    }
+
+    #[test]
+    fn restore_structure_enforces_scalar_and_field_restrictions_across_scalars_arrays_and_records()
+    {
+        use crate::engine::calls::frames::tests::empty_program;
+        use semantic_vocabulary::{BoundedIntegerType, IntegerValue, StructuralFieldId};
+        use terminal_psi::{
+            ArrayExtent, BindingRelevance, StructuralFieldDeclaration, StructuralFieldType,
+            StructuralMultiplicity, StructuralRecordStorage, StructuralTypeDeclaration,
+        };
+
+        let u8_type = IntegerType::new(IntegerSign::Unsigned, 8).unwrap();
+        let bounded = StructuralFieldType::BoundedInteger(Box::new(
+            BoundedIntegerType::new(
+                u8_type,
+                IntegerValue::Unsigned(1),
+                IntegerValue::Unsigned(10),
+            )
+            .unwrap(),
+        ));
+        let restricted_scalar_id = StructuralTypeId::new(10).unwrap();
+        let restricted_array_id = StructuralTypeId::new(11).unwrap();
+        let restricted_record_id = StructuralTypeId::new(12).unwrap();
+
+        let make_decl = |id, shape, scalar_restriction| StructuralTypeDeclaration {
+            declaration_identity: Default::default(),
+            id,
+            identity: Default::default(),
+            quotient_carrier: None,
+            owns_linear_claim: false,
+            multiplicity: StructuralMultiplicity::Unrestricted,
+            no_code_affine_cleanup: true,
+            descriptor_cleanup: true,
+            has_erased_lifetimes: false,
+            nominal_cleanup: None,
+            shape,
+            scalar_restriction,
+            requires: Vec::new(),
+        };
+
+        let mut program = empty_program();
+        let module = std::sync::Arc::get_mut(&mut program)
+            .unwrap()
+            .fixture_module_mut();
+        module.types.structural_types.push(make_decl(
+            restricted_scalar_id,
+            StructuralTypeShape::PrimitiveScalar(ScalarType::Integer(u8_type)),
+            Some(bounded.clone()),
+        ));
+        module.types.structural_types.push(make_decl(
+            restricted_array_id,
+            StructuralTypeShape::FixedArray {
+                element: restricted_scalar_id,
+                length: ArrayExtent::Literal(2),
+            },
+            None,
+        ));
+        module.types.structural_types.push(make_decl(
+            restricted_record_id,
+            StructuralTypeShape::Record {
+                fields: vec![StructuralFieldDeclaration {
+                    declaration_identity: Default::default(),
+                    inline_carrier: None,
+                    id: StructuralFieldId::new(1).unwrap(),
+                    identity: Default::default(),
+                    field_type: bounded,
+                    relevance: BindingRelevance::Relevant,
+                    storage: None,
+                }],
+                storage: StructuralRecordStorage::Packed,
+            },
+            None,
+        ));
+
+        let execution = TerminalExecution::start_with_program(
+            program,
+            &[],
+            crate::TerminalStructuralInputs::default(),
+            None,
+            None,
+        )
+        .unwrap();
+        let home = StructuralRuntimePlace {
+            opaque_identity: 1,
+            path: Vec::new(),
+        };
+
+        assert!(
+            restore_structure(&execution, None, restricted_scalar_id, &[5], home.clone()).is_ok()
+        );
+        assert!(
+            restore_structure(&execution, None, restricted_scalar_id, &[0], home.clone()).is_err()
+        );
+        assert!(
+            restore_structure(&execution, None, restricted_scalar_id, &[11], home.clone()).is_err()
+        );
+
+        assert!(
+            restore_structure(
+                &execution,
+                None,
+                restricted_array_id,
+                &[1, 10],
+                home.clone()
+            )
+            .is_ok()
+        );
+        assert!(
+            restore_structure(
+                &execution,
+                None,
+                restricted_array_id,
+                &[1, 11],
+                home.clone()
+            )
+            .is_err()
+        );
+        assert!(
+            restore_structure(
+                &execution,
+                None,
+                restricted_array_id,
+                &[1, 2, 3],
+                home.clone()
+            )
+            .is_err()
+        );
+
+        assert!(
+            restore_structure(&execution, None, restricted_record_id, &[10], home.clone()).is_ok()
+        );
+        assert!(restore_structure(&execution, None, restricted_record_id, &[0], home).is_err());
     }
 }
