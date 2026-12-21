@@ -52,6 +52,8 @@ pub(crate) mod parse_source_batch;
 pub(crate) mod prepare_typed_source;
 #[cfg(feature = "publication-profile")]
 mod profile;
+#[cfg(test)]
+mod provider_publication_tests;
 pub mod registered_tests;
 pub(crate) mod rewrite_analysis;
 pub mod side_table_core_store;
@@ -149,7 +151,33 @@ mod tests {
             .expect("parse standalone fixture")
     }
 
-    fn standalone_product_inputs() -> ProductSourceInputs<'static> {
+    pub(super) fn standalone_target(
+        target: ProductTarget,
+    ) -> crate::compile_product::source_targets::SourceTarget {
+        let name = target.canonical_name();
+        crate::compile_product::source_targets::SourceTarget {
+            name,
+            entry: semantic_vocabulary::ProgramEntrySourceContract {
+                owner: name,
+                slot_name: "ProgramEntry",
+                schema: semantic_vocabulary::ProgramEntrySchema::HostedApplication,
+                semantic_arrival_requirement: "core::ProgramEntry::run",
+                visible_parameters: &[],
+            },
+            boundary_schema: None,
+            alternate_entries: Vec::new(),
+            entry_contract: None,
+            layout: None,
+            address_model: None,
+            cpu_feature_policies: None,
+            numeric_support: language_core::float_operations::NumericTargetCapabilities {
+                target: name,
+                operations: Vec::new(),
+            },
+        }
+    }
+
+    pub(super) fn standalone_product_inputs() -> ProductSourceInputs<'static> {
         ProductSourceInputs {
             reach_policy: Default::default(),
             build_accounting: None,
@@ -313,26 +341,7 @@ machine main() -> u64 { helper(41u64) }
         let package = PackageKeyIdentity::from_digest([0x72; 32]).expect("fixture package key");
         let parsed = parse_standalone_stage(source_text);
         let calling_targets = ["linux_x86_64"];
-        let targets = [crate::compile_product::source_targets::SourceTarget {
-            name: "linux_x86_64",
-            entry: semantic_vocabulary::ProgramEntrySourceContract {
-                owner: "linux_x86_64",
-                slot_name: "ProgramEntry",
-                schema: semantic_vocabulary::ProgramEntrySchema::HostedApplication,
-                semantic_arrival_requirement: "core::ProgramEntry::run",
-                visible_parameters: &[],
-            },
-            boundary_schema: None,
-            alternate_entries: Vec::new(),
-            entry_contract: None,
-            layout: None,
-            address_model: None,
-            cpu_feature_policies: None,
-            numeric_support: language_core::float_operations::NumericTargetCapabilities {
-                target: "linux_x86_64",
-                operations: Vec::new(),
-            },
-        }];
+        let targets = [standalone_target(ProductTarget::LinuxX86_64)];
         let stage = StageSource {
             parsed: Box::new(parsed),
             product: ProductSourceInputs {

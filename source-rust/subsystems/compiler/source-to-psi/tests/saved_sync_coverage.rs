@@ -191,7 +191,8 @@ fn check_unit_graph(name: &str, graph: &[&[u64]]) {
 #[test]
 fn saved_unit_calls_match_the_lean_fixture_graphs() {
     check_unit_graph(programs::UNREACHED_DEFAULT, &[&[], &[]]);
-    check_unit_graph(programs::UNREACHED_HELPER, &[&[3], &[], &[]]);
+    // The source driver emits main, its local helper, then the unused provider.
+    check_unit_graph(programs::UNREACHED_HELPER, &[&[2], &[], &[]]);
 }
 
 #[test]
@@ -273,9 +274,11 @@ fn assert_separate_format(bytes: &[u8], reason: CodecError) {
 
     // Also check the actual inner decoder of a portable artifact. The
     // semantic section must fail before any companion data is consulted.
-    let mut envelope = b"PSIART\0\0\x03\0".to_vec();
+    let mut envelope = b"PSIART\0\0\x04\0".to_vec();
     envelope.extend((bytes.len() as u64).to_le_bytes());
-    envelope.extend([0; 9]); // empty optimization section, no debug section
+    envelope.extend(0u64.to_le_bytes()); // empty optimization section
+    envelope.push(0); // no debug section
+    envelope.extend(0u64.to_le_bytes()); // empty publication section
     envelope.extend(bytes);
     assert_eq!(
         CanonicalTerminalArtifact::from_bytes(&envelope).unwrap_err(),
