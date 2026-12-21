@@ -249,42 +249,47 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
         }
         lowered.assembly_hardware_entry =
             verified_input.and_then(|facts| facts.assembly_hardware_entry(function.machine));
-        lowered.scalar_abi = scalar_abis.get(&function.machine).cloned();
-        lowered.mixed_structural_scalar_abi =
-            mixed_structural_scalar_abis.get(&function.machine).cloned();
         Ok::<TargetFunction, LoweringError>(lowered)
     };
-    let functions = if worker_budget::current_workers() > 1 && plan.functions.len() >= 2 {
-        use worker_budget::prelude::*;
-        plan.functions
-            .par_iter()
-            .zip(unit.functions.par_iter())
-            .map_init(
-                || {
-                    StructuralTypeLookup::new(
-                        &plan.structural_types,
-                        target,
-                        verified_input,
-                        borrowed_layouts.layouts(),
+    // Publication reads only the admitted plan. Report its errors after
+    // lowering, regardless of which task finishes first.
+    let publish = || crate::preparation::capture_source_publication(plan);
+    let (functions, publication) =
+        if worker_budget::current_workers() > 1 && plan.functions.len() >= 2 {
+            use worker_budget::prelude::*;
+            let lower = || {
+                plan.functions
+                    .par_iter()
+                    .zip(unit.functions.par_iter())
+                    .map_init(
+                        || {
+                            StructuralTypeLookup::new(
+                                &plan.structural_types,
+                                target,
+                                verified_input,
+                                borrowed_layouts.layouts(),
+                            )
+                            .expect("structural types already validated")
+                        },
+                        |types, pair| lower_one(types, pair),
                     )
-                    .expect("structural types already validated")
-                },
-                |types, pair| lower_one(types, pair),
-            )
-            .collect::<Result<Vec<_>, _>>()?
-    } else {
-        plan.functions
-            .iter()
-            .zip(&unit.functions)
-            .map(|pair| lower_one(&structural_types, pair))
-            .collect::<Result<Vec<_>, _>>()?
-    };
+                    .collect::<Result<Vec<_>, _>>()
+            };
+            let (functions, publication) = worker_budget::join(lower, publish);
+            (functions?, publication)
+        } else {
+            let functions = plan
+                .functions
+                .iter()
+                .zip(&unit.functions)
+                .map(|pair| lower_one(&structural_types, pair))
+                .collect::<Result<Vec<_>, _>>()?;
+            (functions, publish())
+        };
     let mut target_plan = TargetOperationPlan {
-        publication: crate::preparation::capture_source_publication(plan).map_err(|reason| {
-            LoweringError::Publication {
-                machine: plan.entry,
-                reason,
-            }
+        publication: publication.map_err(|reason| LoweringError::Publication {
+            machine: plan.entry,
+            reason,
         })?,
         borrowed_storage_layouts: borrowed_layouts.clone(),
         psi: plan.psi,
@@ -298,6 +303,81 @@ pub(crate) fn lower_to_target_operations_with_settlements_and_installation(
         functions,
         proved_value_ranges: plan.proved_value_ranges.clone(),
     };
-    super::function_contract::retain(plan, unit, &mut target_plan)?;
+    super::function_contract::retain(
+        plan,
+        unit,
+        &mut target_plan,
+        scalar_abis,
+        mixed_structural_scalar_abis,
+    )?;
     Ok(target_plan)
+}
+
+#[test]
+fn parallel_lowering_retains_each_machines_calling_contract() {
+    use crate::test_support::*;
+    use abstract_operations::{AbstractFunctionResult, AbstractResult};
+    use semantic_vocabulary::{IntegerValue, MachineId, ScalarType, WorkScheduleIdentity};
+
+    let mut names = terminal_psi::TerminalIdentityTableBuilder::default();
+    let choice = sum_type(1, names.intern("Choice"), &mut names, &[]);
+    let scalar_type = ScalarType::Integer(u64_type());
+    let mut function = function_with_body(
+        Vec::new(),
+        vec![entry(
+            1,
+            vec![
+                AbstractOperation::IntegerConstant {
+                    observed: None,
+                    psi_operation: op(1),
+                    result: val(1),
+                    scalar_type,
+                    value: IntegerValue::Unsigned(7),
+                },
+                AbstractOperation::Return {
+                    psi_edge: edge(1),
+                    result: val(2),
+                    value: val(1),
+                    scalar_type,
+                    cleanup_actions: Vec::new(),
+                },
+            ],
+        )],
+    );
+    function.result = AbstractFunctionResult::Scalar(AbstractResult {
+        value: val(2),
+        scalar_type,
+    });
+    let mut plan = plan(names, vec![choice], function.clone());
+    function.machine = MachineId::new(2).unwrap();
+    function.structural_parameters.push(parameter(ty(1)));
+    plan.functions.push(function);
+    let unit = optimization_unit::reconstruct_psi_optimization_unit_seed(
+        &plan,
+        WorkScheduleIdentity::new(1).unwrap(),
+    )
+    .unwrap();
+    let lower = |workers| {
+        worker_budget::ExecutionBudget::with_workers(workers)
+            .unwrap()
+            .run(|| {
+                lower_to_target_operations_with_settlements_and_installation(
+                    &plan,
+                    &unit,
+                    HOST(),
+                    &[],
+                    None,
+                    &[],
+                    None,
+                    false,
+                )
+                .unwrap()
+            })
+    };
+    let serial = lower(1);
+    assert!(serial.functions[0].scalar_abi.is_some());
+    assert!(serial.functions[0].mixed_structural_scalar_abi.is_none());
+    assert!(serial.functions[1].scalar_abi.is_none());
+    assert!(serial.functions[1].mixed_structural_scalar_abi.is_some());
+    assert_eq!(serial, lower(2));
 }

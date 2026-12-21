@@ -8,7 +8,9 @@ Selected cleanups take their subject by value. Each cleanup call carries every c
 
 ## The stage's output is one execution plan
 
-`lower_abstract_body` accepts Stage 02's verified abstract program, lowers it to target operations, and calls [`prepare_execution_plan`](../preparation/legalization/legalization.rs) to combine those operations with accepted proof facts, boundary origins, interrupt installations, and the sealed module's integer types. Preparation closes every scalar type written into the plan (including leaf scalars of structural declarations) against those module types, producing a sealed [`PreparedExecutionPlan`](../lower_abstract_body.rs):
+`lower_abstract_body` accepts Stage 02's verified abstract program. The worker pool computes callable reach and emission facts while it lowers functions and captures publication data. After all calls have read the ABI tables, each function takes ownership of its calling contract.
+
+[`prepare_function_rosters`](../preparation/legalization/legalization.rs) can project the lowered rows while callable reach finishes. It checks boundary origins and interrupt installations and closes scalar types against the accepted module. Callable errors still take precedence over roster errors. `seal_execution_plan` combines the rosters with the checked execution roots and publishes one [`PreparedExecutionPlan`](../lower_abstract_body.rs).
 
 | The plan carries | Where |
 | --- | --- |

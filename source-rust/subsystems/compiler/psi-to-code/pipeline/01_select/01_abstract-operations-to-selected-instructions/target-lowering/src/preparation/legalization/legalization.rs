@@ -1,16 +1,16 @@
-// We drive mandatory target-operation legalization (`prepare_execution_plan`)
+// We drive mandatory target-operation legalization
 // and the standalone plan validators (`verify_execution_plan` and
 // `verify_target_operation_plan_with_closed_module`). Each target row already
 // carries the identity and obligations of the operation it came from, so
-// `prepare_execution_plan` authorizes installed interrupts and boundary
-// origins, derives legalized function rosters, closes every scalar type
-// against the accepted module's `ModuleTypes`, builds machine-ordered function
+// `prepare_function_rosters` authorizes installed interrupts and boundary
+// origins, derives legalized function rosters and closes every scalar type
+// against the accepted module's `ModuleTypes`. `seal_execution_plan` builds machine-ordered function
 // ABIs with entry scalar codecs, attaches sealed callable-invocation facts,
 // and seals the resulting `LegalizedOperationPlan` with our validator identity
 // so downstream instruction selection reads closed types and never consults
 // earlier executable bodies.
 //
-// Ordinary compilation runs `prepare_execution_plan` and trusts predecessor
+// Ordinary compilation trusts predecessor
 // stage contracts; full row-for-row target-to-source correspondence replay
 // (`verify_execution_plan` and `verify_target_source_correspondence`) runs
 // only on explicit validator requests and in tests.
@@ -215,6 +215,7 @@ fn function_abis(
 /// needs and cannot find refuses the program here, before selection starts.
 /// Every scalar type the plan states is closed here against the accepted
 /// module's types, so selection reads closed types and asks no module.
+#[cfg(any(test, feature = "test-support"))]
 pub fn prepare_execution_plan(
     target: &TargetOperationPlan,
     evidence: PreparationEvidence<'_>,
@@ -226,6 +227,35 @@ pub fn prepare_execution_plan(
     budget_per_pass: optimization_core::OptimizationWorkBudget,
     eliminate_invariant_block_parameters: bool,
 ) -> Result<legalized_operations::PreparedExecutionPlan, LegalizationError> {
+    let rosters = prepare_function_rosters(
+        target,
+        evidence,
+        origins,
+        installed_interrupts,
+        types,
+        eliminate_invariant_block_parameters,
+    )?;
+    seal_execution_plan(
+        target,
+        evidence,
+        rosters,
+        callable_invocations,
+        types,
+        selection,
+        budget_per_pass,
+    )
+}
+
+/// Row projection needs closed types and admitted origins. It can finish
+/// before the callable solver publishes the program's execution roots.
+pub(crate) fn prepare_function_rosters(
+    target: &TargetOperationPlan,
+    evidence: PreparationEvidence<'_>,
+    origins: crate::preparation::BoundaryOriginFacts<'_>,
+    installed_interrupts: &provider_admission::AdmittedInstalledInterruptCohort,
+    types: &crate::preparation::native_geometry::ModuleTypes,
+    eliminate_invariant_block_parameters: bool,
+) -> Result<source::SourceFunctionRosters, LegalizationError> {
     crate::preparation::installed_interrupts::authorize_target(
         target,
         origins.module,
@@ -252,6 +282,18 @@ pub fn prepare_execution_plan(
             reason: "publication function roster differs from the target functions",
         });
     }
+    Ok(rosters)
+}
+
+pub(crate) fn seal_execution_plan(
+    target: &TargetOperationPlan,
+    evidence: PreparationEvidence<'_>,
+    rosters: source::SourceFunctionRosters,
+    callable_invocations: &crate::preparation::PreparedCallableInvocations,
+    types: &crate::preparation::native_geometry::ModuleTypes,
+    selection: optimization_core::OptimizationSelectionIdentity,
+    budget_per_pass: optimization_core::OptimizationWorkBudget,
+) -> Result<legalized_operations::PreparedExecutionPlan, LegalizationError> {
     let plan = LegalizedOperationPlan {
         execution: Some(
             callable_invocations

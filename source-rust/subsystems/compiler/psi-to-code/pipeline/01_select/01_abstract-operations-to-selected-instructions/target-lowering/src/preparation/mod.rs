@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 // Finishes native stage 04 by preparing the `PreparedExecutionPlan` that instruction
-// selection consumes. `prepare_execution_plan` joins lowered target operations with
+// selection consumes. Preparation joins lowered target operations with
 // the optimized program's accepted obligations and ownership facts, admitted boundary
 // origins, interrupt installations, and the sealed module.
 //
@@ -37,12 +37,12 @@ pub(crate) mod interrupt_installation;
 mod legalization;
 
 pub(crate) use legalization::LegalizationError;
-#[cfg(any(test, feature = "test-support"))]
-pub use legalization::verify_target_operation_plan_with_closed_module;
 pub use legalization::{
-    LegalizationError as TargetOperationAuditError, PreparationEvidence, prepare_execution_plan,
-    verify_execution_plan,
+    LegalizationError as TargetOperationAuditError, PreparationEvidence, verify_execution_plan,
 };
+#[cfg(any(test, feature = "test-support"))]
+pub use legalization::{prepare_execution_plan, verify_target_operation_plan_with_closed_module};
+pub(crate) use legalization::{prepare_function_rosters, seal_execution_plan};
 pub use native_geometry::accepted_types;
 
 #[cfg(test)]
