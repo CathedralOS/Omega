@@ -139,27 +139,22 @@ pub(super) fn placed(
     {
         return Err(fail());
     }
-    let source = definition.name.source_span().source_id;
     let symbol = super::access::domain_symbol(context, definition).ok_or_else(fail)?;
     let domain = DomainInstance {
         identity: SemanticDomainId(symbol),
         declaration: symbols::SymbolHandle::from_arena_index(symbol),
     };
     let mut expansion = *base_type;
-    if let TypeReferenceNode::Named(alias) = types.type_reference(expansion) {
-        let mut aliases = syntax.root_items().filter_map(|item| match item {
-            Item::TypeAlias(item)
-                if item.name.source_span().source_id == source
-                    && item.name.as_str(syntax) == alias.as_str(syntax) =>
-            {
-                Some(item)
-            }
-            _ => None,
-        });
-        let Some(item) = aliases.next() else {
+    if let TypeReferenceNode::Named(_) = types.type_reference(expansion) {
+        let Some(Item::TypeAlias(item)) = context
+            .resolved
+            .type_symbol(context.dense_index, expansion)
+            .and_then(|alias| context.item_for_symbol(alias.raw()))
+            .map(|handle| syntax.items.item(handle))
+        else {
             return Ok(None);
         };
-        if aliases.next().is_some() || !item.type_parameters.is_empty() {
+        if !item.type_parameters.is_empty() {
             return Err(fail());
         }
         expansion = item.authored_expansion;
@@ -186,8 +181,15 @@ pub(super) fn placed(
         std::slice::from_ref(base_name),
         LAYOUT,
         "LayoutStorage",
-    ) || context.format_schema_type_reference(*schema_ref)
-        != context.format_schema_type_reference(definition.target_type)
+    ) || context
+        .resolved
+        .type_symbol(context.dense_index, *schema_ref)
+        .is_none_or(|schema| {
+            Some(schema)
+                != context
+                    .resolved
+                    .type_symbol(context.dense_index, definition.target_type)
+        })
     {
         return Err(fail());
     }
@@ -213,7 +215,7 @@ pub(super) fn placed(
         return Err(fail());
     };
     let schema_fields = schema_fields.clone();
-    let placement = policy::placement(context, *layout_ref, policy, *schema_ref, &schema_fields)
+    let placement = policy::placement(context, *layout_ref, symbol, *schema_ref, &schema_fields)
         .ok_or_else(|| {
             crate::refuse(
                 machine,

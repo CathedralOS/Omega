@@ -64,3 +64,19 @@ impl<Operand> AccessPolicyPlan<Operand> {
         })
     }
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedViewAccess {
+    pub domain_symbol: u32,
+    pub schema_symbol: u32,
+    pub observations: Vec<PreparedObservation>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PreparedObservation {
+    pub slot: u32,
+    pub demand: Option<(
+        access_vocabulary::ObservationDemand,
+        access_vocabulary::AccessExposure,
+    )>,
+}

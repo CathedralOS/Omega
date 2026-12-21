@@ -119,7 +119,7 @@ pub(in crate::side_table_lowering) fn policy_plan(
 }
 
 use access_vocabulary::ObservationDemand;
-use prepared_source::view_policies::{PolicyRegion, PreparedPolicy};
+use prepared_source::view_policies::PreparedPolicy;
 use syntax_trees::expression::StaticMachineArgument;
 
 fn prepared_policy<'ctx>(
@@ -140,7 +140,7 @@ fn prepared_policy<'ctx>(
 pub(super) fn placement(
     context: &SideTableContext<'_>,
     layout_ref: TypeReferenceHandle,
-    policy: &StaticMachineArgument,
+    domain_symbol: u32,
     schema_ref: TypeReferenceHandle,
     fields: &[RecordField],
 ) -> Option<ValidatedPlacement> {
@@ -183,30 +183,17 @@ pub(super) fn placement(
         }
         placed_ranges.push((offset, field_end));
     }
-    let policy = prepared_policy(context, policy)?;
-    if !policy.placed || policy.plan.observations.len() > fields.len() {
+    let rows = &context.prepared.view_access;
+    let bound = &rows[rows
+        .binary_search_by_key(&domain_symbol, |binding| binding.domain_symbol)
+        .ok()?];
+    if bound.schema_symbol != row.schema_symbol {
         return None;
     }
-    let schema = context.format_schema_type_reference(schema_ref);
     let mut access = AccessFields::inaccessible(report).ok()?;
-    let mut seen = vec![false; fields.len()];
-    for (region, demand) in &policy.plan.observations {
-        let PolicyRegion::Field {
-            owner,
-            field: member_name,
-        } = region
-        else {
-            return None;
-        };
-        if owner != &schema {
-            return None;
-        }
-        let slot = fields
-            .iter()
-            .position(|field| &field.identity == member_name)?;
-        if std::mem::replace(&mut seen[slot], true) {
-            return None;
-        }
+    for observation in &bound.observations {
+        let slot = observation.slot as usize;
+        let member_name = &fields.get(slot)?.identity;
         let (byte_length, byte_alignment) = layout(context, &fields[slot])?;
         let is_fixed_array = matches!(
             fields[slot].value_type,
@@ -241,7 +228,7 @@ pub(super) fn placement(
             byte_length
         };
         let transfer_width_bits = u16::try_from(transfer_bytes.checked_mul(8)?).ok()?;
-        let field_access = match *demand {
+        let field_access = match observation.demand {
             None => FieldAccess::Inaccessible,
             Some((ObservationDemand::Atomic(_), _)) => return None,
             Some((

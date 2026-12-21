@@ -5,7 +5,8 @@ use super::*;
 use access_vocabulary::{AccessExposure, ExternalRead};
 use layout_plans::{LayoutFieldEntryReport, LayoutPlacementReport, LayoutPlanReport};
 use prepared_source::view_policies::{
-    AccessPolicyPlan, Issuance, PolicyRegion, PreparedPolicy, PreparedViewLayout,
+    AccessPolicyPlan, Issuance, PolicyRegion, PreparedObservation, PreparedPolicy,
+    PreparedViewAccess, PreparedViewLayout,
 };
 use symbol_resolved_trees::schema::{format_schema_type_reference, library_member_in_resolved};
 use syntax_trees::expression::ExpressionHandle;
@@ -84,6 +85,74 @@ pub(super) fn settle(
         .access_policies
         .sort_unstable_by_key(|row| row.symbol);
     prepared.view_layouts.sort_unstable_by_key(|row| row.symbol);
+    if prepared.view_layouts.is_empty() || prepared.access_policies.is_empty() {
+        return;
+    }
+    for &handle in &syntax.roots.items {
+        if let Item::Domain(domain) = syntax.items.item(handle)
+            && let Some(argument) = domain.access_policy.as_deref()
+            && argument.application.is_none()
+            && let Some(symbol) = input.resolved.item_symbol(input.dense_index, handle)
+            && let Some(policy) = input
+                .resolved
+                .static_argument_symbol(input.dense_index, argument)
+            && let Ok(position) = prepared
+                .access_policies
+                .binary_search_by_key(&policy.raw(), |row| row.symbol)
+            && let Some(schema) = input
+                .resolved
+                .type_symbol(input.dense_index, domain.target_type)
+            && let [(_, data_handle)] = index.data_items_for_symbol(schema.raw())
+            && let Item::Data(data) = syntax.items.item(*data_handle)
+            && let Some(observations) =
+                bind_fields(syntax, data, &prepared.access_policies[position])
+        {
+            prepared.view_access.push(PreparedViewAccess {
+                domain_symbol: symbol.raw(),
+                schema_symbol: schema.raw(),
+                observations,
+            });
+        }
+    }
+    prepared
+        .view_access
+        .sort_unstable_by_key(|row| row.domain_symbol);
+}
+
+// A reusable policy is applied to a specific domain's schema here. Lowering
+// needs the declaration slot even when admission sorts its keys by name.
+fn bind_fields(
+    syntax: &SyntaxTrees,
+    data: &DataDefinition,
+    policy: &PreparedPolicy,
+) -> Option<Vec<PreparedObservation>> {
+    let members = syntax.items.data_members(data.members);
+    if !policy.placed || policy.plan.observations.len() > members.len() || members.len() > 64 {
+        return None;
+    }
+    let mut seen = 0u64;
+    let mut observations = Vec::with_capacity(policy.plan.observations.len());
+    for (region, demand) in &policy.plan.observations {
+        let PolicyRegion::Field { owner, field } = region else {
+            return None;
+        };
+        if owner != data.name.as_str(syntax) {
+            return None;
+        }
+        let slot = members.iter().position(|member| {
+            matches!(member, DataMember::Field(declaration) if declaration.name.as_str(syntax) == field)
+        })?;
+        let mask = 1u64 << slot;
+        if seen & mask != 0 {
+            return None;
+        }
+        seen |= mask;
+        observations.push(PreparedObservation {
+            slot: slot as u32,
+            demand: *demand,
+        });
+    }
+    Some(observations)
 }
 struct Plan<'ctx>(PreparationInputs<'ctx>, &'ctx ConformanceItem);
 impl<'ctx> Plan<'ctx> {
@@ -665,4 +734,66 @@ impl<'ctx> Plan<'ctx> {
             align,
         })
     }
+}
+
+#[cfg(test)]
+#[test]
+fn observations_keep_declaration_order_and_reject_ambiguous_placements() {
+    use syntax_trees::item::DataField;
+    let mut syntax = SyntaxTrees::new(source_text::SourceId(1));
+    let [first, _] = ["zeta", "alpha"].map(|name| {
+        syntax
+            .items
+            .append_data_member(DataMember::Field(DataField {
+                name: Identifier::generated(name),
+                ..Default::default()
+            }))
+    });
+    let data = DataDefinition {
+        name: Identifier::generated("Subject"),
+        members: arena::HandleSpan::from_parts(first, 2),
+        is_public: true,
+        supply_mode: Default::default(),
+        lifetime_parameters: Vec::new(),
+        type_parameters: Default::default(),
+        generic_instance: None,
+        conformance_bounds: Vec::new(),
+        properties: Default::default(),
+        quotient: None,
+        cleanup_selection: None,
+        requires_facts: Default::default(),
+    };
+    let bind = |owner: &str, fields: &[&str]| {
+        bind_fields(
+            &syntax,
+            &data,
+            &PreparedPolicy {
+                placed: true,
+                symbol: 1,
+                plan: AccessPolicyPlan {
+                    issuance: Issuance::Unrestricted,
+                    readers: Vec::new(),
+                    writers: Vec::new(),
+                    has_field_entries: false,
+                    observations: fields
+                        .iter()
+                        .map(|field| {
+                            (
+                                PolicyRegion::Field {
+                                    owner: owner.to_owned(),
+                                    field: (*field).to_owned(),
+                                },
+                                None,
+                            )
+                        })
+                        .collect(),
+                },
+            },
+        )
+    };
+    let bound = bind("Subject", &["alpha", "zeta"]).unwrap();
+    assert_eq!((bound[0].slot, bound[1].slot), (1, 0));
+    assert!(bind("Subject", &["alpha", "alpha"]).is_none());
+    assert!(bind("Subject", &["absent"]).is_none());
+    assert!(bind("Other", &["alpha"]).is_none());
 }
