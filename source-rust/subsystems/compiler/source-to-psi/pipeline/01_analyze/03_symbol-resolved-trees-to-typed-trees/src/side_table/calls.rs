@@ -1175,7 +1175,7 @@ impl<'input> SideTableTyper<'input> {
                         .wrapping_mul(1024)
                         .wrapping_add(active.param_index + 1)
                         | 0x4000_0000;
-                    for entry in &mut self.generic_params {
+                    for entry in self.generic_params.iter_mut() {
                         if entry.owner_symbol == active.owner_symbol
                             && entry.param_index == active.param_index
                             && entry.param_symbol.is_none()
@@ -1310,7 +1310,7 @@ impl<'input> SideTableTyper<'input> {
                         .wrapping_mul(1024)
                         .wrapping_add(active.param_index + 1)
                         | 0x4000_0000;
-                    for entry in &mut self.generic_params {
+                    for entry in self.generic_params.iter_mut() {
                         if entry.owner_symbol == active.owner_symbol
                             && entry.param_index == active.param_index
                             && entry.param_symbol.is_none()
@@ -3418,10 +3418,9 @@ impl<'input> SideTableTyper<'input> {
                 let alias_args = self
                     .typed
                     .type_pool
-                    .arguments_slice(row.data_second, row.data_third)
-                    .to_vec();
+                    .arguments_slice(row.data_second, row.data_third);
                 let alias_bindings =
-                    generic_bindings_for_owner(&self.generic_params, row.data_first, &alias_args);
+                    generic_bindings_for_owner(&self.generic_params, row.data_first, alias_args);
                 bindings.extend(alias_bindings);
             }
             signature_type = expanded;
@@ -3444,13 +3443,21 @@ impl<'input> SideTableTyper<'input> {
             );
             return None;
         }
-        let parameter_raw_types: Vec<u32> = self
+        // Interning nested argument types can grow the pool. Keep the stable
+        // signature offsets and borrow only while reading each parameter.
+        let parameter_type = |pool: &typed_trees::side_table::TypePool, position: usize| {
+            pool.arguments_slice(signature_row.data_first, signature_row.data_second)
+                .get(position)
+                .copied()
+                .and_then(TypeId::new)
+        };
+        let parameter_count = self
             .typed
             .type_pool
             .arguments_slice(signature_row.data_first, signature_row.data_second)
-            .to_vec();
+            .len();
         let total_supplied = argument_handles.len() + usize::from(receiver.is_some());
-        if total_supplied != parameter_raw_types.len() {
+        if total_supplied != parameter_count {
             self.record_refusal(
                 TypeRefusalKind::ArityMismatch,
                 span,
@@ -3460,7 +3467,7 @@ impl<'input> SideTableTyper<'input> {
         }
 
         let arg_offset = if let Some((recv_handle, recv_ty)) = receiver {
-            if let Some(raw_formal) = parameter_raw_types.first().copied().and_then(TypeId::new) {
+            if let Some(raw_formal) = parameter_type(&self.typed.type_pool, 0) {
                 let formal = self.substitute_and_expand_aliases(raw_formal, bindings, span);
                 // Allow auto-borrow (value T passed to @T / @mutable T) in addition to standard coercions.
                 let formal_peeled = self.typed.type_pool.peel_references(formal);
@@ -3478,15 +3485,12 @@ impl<'input> SideTableTyper<'input> {
 
         let has_generic_params = generic_owner.is_some_and(|owner| {
             self.generic_params
-                .iter()
-                .any(|entry| entry.owner_symbol == owner && !entry.is_const)
+                .for_owner(owner)
+                .any(|entry| !entry.is_const)
         });
 
         for (index, &argument_handle) in argument_handles.iter().enumerate() {
-            let raw_formal = parameter_raw_types
-                .get(index + arg_offset)
-                .copied()
-                .and_then(TypeId::new);
+            let raw_formal = parameter_type(&self.typed.type_pool, index + arg_offset);
             let substituted_formal =
                 raw_formal.map(|ty| self.substitute_and_expand_aliases(ty, bindings, span));
 
@@ -3544,10 +3548,8 @@ impl<'input> SideTableTyper<'input> {
                 .state_parameters(self.ast.items.state(entry).parameters);
             for (index, &argument_handle) in argument_handles.iter().enumerate() {
                 if let Some(&parameter) = parameters.get(index + arg_offset)
-                    && let Some(raw_formal) = parameter_raw_types
-                        .get(index + arg_offset)
-                        .copied()
-                        .and_then(TypeId::new)
+                    && let Some(raw_formal) =
+                        parameter_type(&self.typed.type_pool, index + arg_offset)
                 {
                     let formal = self.substitute_and_expand_aliases(raw_formal, bindings, span);
                     self.check_binding_domains(

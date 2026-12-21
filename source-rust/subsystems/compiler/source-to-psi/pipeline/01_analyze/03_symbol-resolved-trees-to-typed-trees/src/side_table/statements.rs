@@ -3,7 +3,7 @@
 use super::*;
 
 enum DomainOperand<'a> {
-    Binding(&'a LocalBindingEntry),
+    Binding(&'a LocalBindingEntry<'a>),
     DeclaredConstant(TypeReferenceHandle),
     Expression(ExpressionHandle),
 }
@@ -13,7 +13,7 @@ impl<'input> SideTableTyper<'input> {
         &self,
         symbol: Option<SymbolId>,
         name_text: &str,
-    ) -> Option<&LocalBindingEntry> {
+    ) -> Option<&LocalBindingEntry<'input>> {
         self.local_bindings.iter().rev().find(|binding| {
             (symbol.is_some() && binding.symbol_id == symbol)
                 || (!name_text.is_empty() && binding.name_text == name_text)
@@ -81,7 +81,10 @@ impl<'input> SideTableTyper<'input> {
         self.binding_constraint(self.constrained_binding(reference, false)?, 0)
     }
 
-    pub(super) fn named_binding(&self, value: ExpressionHandle) -> Option<&LocalBindingEntry> {
+    pub(super) fn named_binding(
+        &self,
+        value: ExpressionHandle,
+    ) -> Option<&LocalBindingEntry<'input>> {
         let ExpressionNode::Name {
             members,
             application: None,
@@ -120,7 +123,7 @@ impl<'input> SideTableTyper<'input> {
                 .is_some_and(|symbol| self.is_compound_domain_symbol(symbol))
     }
 
-    fn binding_has_compound_domain(&self, binding: &LocalBindingEntry) -> bool {
+    fn binding_has_compound_domain(&self, binding: &LocalBindingEntry<'_>) -> bool {
         self.has_compound_domain_constraint(
             self.unwrap_transparent_alias_ref(binding.type_reference),
         )
@@ -1552,7 +1555,7 @@ impl<'input> SideTableTyper<'input> {
                     self.local_bindings.push(LocalBindingEntry {
                         type_reference: binding_reference,
                         symbol_id: local_symbol,
-                        name_text: local_name.to_owned(),
+                        name_text: local_name,
                         type_id: local_type,
                         domain,
                         domain_unknown,
@@ -2220,7 +2223,7 @@ impl<'input> SideTableTyper<'input> {
             self.local_bindings.push(LocalBindingEntry {
                 type_reference: destructure.application_type,
                 symbol_id: sym,
-                name_text: ident.as_str(self.ast).to_owned(),
+                name_text: ident.as_str(self.ast),
                 type_id: bound_ty,
                 domain: None,
                 domain_unknown: true,
@@ -2273,7 +2276,7 @@ impl<'input> SideTableTyper<'input> {
                         self.local_bindings.push(LocalBindingEntry {
                             type_reference: TypeReferenceHandle::invalid(),
                             symbol_id: None,
-                            name_text: bound_ident.as_str(self.ast).to_owned(),
+                            name_text: bound_ident.as_str(self.ast),
                             type_id: TypeId::UNIT,
                             domain: None,
                             domain_unknown: true,
@@ -2694,7 +2697,7 @@ impl<'input> SideTableTyper<'input> {
                     self.local_bindings.push(LocalBindingEntry {
                         type_reference: field_reference,
                         symbol_id: None,
-                        name_text: bound_name.to_owned(),
+                        name_text: bound_name,
                         type_id: field_type.unwrap_or(TypeId::UNIT),
                         domain: field_domain,
                         domain_unknown: field_domain_unknown,

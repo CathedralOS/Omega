@@ -6428,3 +6428,31 @@ fn parameter_qualifications_keep_distinct_domains_on_the_same_carrier() {
     assert_eq!(qualifications.len(), 2);
     assert_ne!(qualifications[0], qualifications[1]);
 }
+
+#[test]
+fn record_literals_check_the_declared_domain_of_each_owner() {
+    for (output, valid) in [("Plain", true), ("Checked", false)] {
+        let source = format!(
+            "data Item {{ count: u64; }}
+             domain Item::Live;
+             data Checked {{ item: Item in Item::Live; }}
+             data Plain {{ item: Item; }}
+             machine transfer(item: Item) -> {output} {{
+                 {output} {{ item: item }}
+             }}"
+        );
+        let typed = parse_resolve_and_type(&source);
+        assert!(typed.resolved.is_ok(), "{:?}", typed.resolved.refusals());
+        assert_eq!(typed.is_ok(), valid, "{:?}", typed.refusals());
+        if !valid {
+            assert!(
+                typed
+                    .refusals()
+                    .iter()
+                    .any(|refusal| refusal.kind == TypeRefusalKind::DomainConstraint)
+            );
+        }
+        let repeated = type_resolved_syntax(&typed.ast, &typed.dense_index, &typed.resolved);
+        assert_eq!(typed.typed, repeated);
+    }
+}
