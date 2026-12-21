@@ -524,6 +524,75 @@ machine aborter(value: u32) -> u32 reaches none crashes? Abort {
 "#;
 
 #[test]
+fn crash_dependencies_keep_selected_guards_at_actual_inputs() {
+    let declarations = format!(
+        r#"{CRASH_PRELUDE}
+machine zero(value: u32) -> u32 reaches none crashes? Abort value == 0u32 {{
+    transition value == 0u32 {{ true -> {{ crash Abort; }}, false -> value }}
+}}
+public machine second<const Action: OpenStep>(unused: u32, job: u32) -> u32
+reaches none crashes? Trap crashes? Abort {{
+    Action(job)
+}}
+public machine both<const Action: OpenStep>(first: u32, last: u32) -> u32
+reaches none crashes? Trap crashes? Abort {{
+    _ = Action(first);
+    Action(last)
+}}
+"#
+    );
+    let directory = platform_custody::temporary_directory::TemporaryDirectory::create(
+        "guarded-callback-contract",
+        false,
+    )
+    .unwrap();
+    let path = directory.path().join("both.psi");
+    let source =
+        format!("{declarations}\nmachine main() reaches none {{ _ = both::<zero>(1u32, 3u32); }}");
+    let (output, report) = program::invoke(&source, &["--emit-psi", path.to_str().unwrap()]);
+    assert!(output.status.success(), "{report}");
+    let artifact =
+        terminal_codec::CanonicalTerminalArtifact::from_bytes(&std::fs::read(path).unwrap())
+            .unwrap();
+    let mut wrapper = artifact
+        .semantic_module()
+        .machines
+        .iter()
+        .find(|machine| {
+            machine.closed_reach_application.is_some()
+                && machine
+                    .crash_routes
+                    .iter()
+                    .any(|bucket| bucket.alternatives.len() == 2)
+        })
+        .expect("both calls contribute guards")
+        .clone();
+    let matches = terminal_semantics::calls::operational_dependencies::declared_crash_routes_match;
+    assert!(matches(&wrapper.contract, Some(&wrapper)));
+    wrapper.crash_routes[0].alternatives.pop();
+    assert!(!matches(&wrapper.contract, Some(&wrapper)));
+
+    for (expression, accepted) in [
+        ("crash_forward::<zero>(3u32)", true),
+        ("crash_forward::<zero>(0u32)", false),
+        ("second::<zero>(0u32, 3u32)", true),
+        ("second::<zero>(3u32, 0u32)", false),
+        ("both::<zero>(1u32, 3u32)", true),
+        ("both::<zero>(0u32, 3u32)", false),
+        ("both::<zero>(3u32, 0u32)", false),
+        ("crash_forward::<aborter>(3u32)", false),
+        ("crash_compose::<safe, zero>(0u32)", false),
+    ] {
+        let source = format!("{declarations}\nmachine main() reaches none {{ _ = {expression}; }}");
+        let (output, report) = program::invoke(&source, &["--check"]);
+        assert_eq!(output.status.success(), accepted, "{expression}: {report}");
+        if !accepted {
+            assert!(report.contains("Abort"), "{expression}: {report}");
+        }
+    }
+}
+
+#[test]
 fn crash_dependencies_specialize_through_forward_compose_and_choose_and_refuse_tampering() {
     // Safe callback specializes public `crashes Trap crashes Abort` wrappers
     // and private inferred wrappers over deferred `OpenStep` to crash-free.

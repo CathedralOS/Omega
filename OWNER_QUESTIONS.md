@@ -65,4 +65,26 @@ it instantiates. A reviewer verifies those citations before the framing.
 
 ## Open questions
 
-None.
+### Q1 — Can a boundary attribute a crash to a static callback?
+
+A program launching a crash-free task through
+[`TaskRuntime::start`](source/library/core/concurrency/task.omg) still has to
+permit `Abort`. The fixed scheduler can independently trap (for example, on a
+parked worker), but its worker is the only reason it needs `Abort`.
+
+[Static binder dependencies](wiki/spec/language/effects.md#static-binder-contract-dependencies)
+derive guards from checked calls. Neither the launch requirement nor the
+[activation step](source/library/core/concurrency/activation.omg) has such a
+body. [Boundary crash contracts](wiki/spec/terminal-psi/boundary_calls.md#boundary-crash-contracts)
+keep their own published routes regardless of provider. A scalar guard can test
+a job value, but cannot ask whether the chosen worker can abort on that job.
+
+**Proposed:** let a boundary explicitly include a selected callback's published
+routes for a cause, mapped to the declared arguments (or the activation's
+retained input). Union those with any independent boundary routes. Require every
+provider to honor that bound; keep unknown inputs conservative. A safe worker
+then adds no `Abort`, a guarded one contributes its guard, and the scheduler's
+own `Trap` remains. Never infer this relationship just from a callback binder.
+
+**Alternative:** retain unconditional ceilings on these interfaces. Restricting
+the worker type to crash-free callbacks would exclude currently valid jobs.
