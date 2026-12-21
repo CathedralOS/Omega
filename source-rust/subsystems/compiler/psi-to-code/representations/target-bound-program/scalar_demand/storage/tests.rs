@@ -76,3 +76,44 @@ fn opaque_and_slice_borrows_leave_pointee_storage_out_of_formal_demand() {
         ));
     }
 }
+
+#[test]
+fn oversized_storage_identifies_the_declared_type_or_its_generated_name() {
+    use terminal_psi::{StructuralMultiplicity, StructuralTypeDeclaration, TerminalIdentityIndex};
+
+    let identities = terminal_psi::TerminalIdentityTable::from(vec![
+        String::new(),
+        "generated".into(),
+        "source/compile.omg::Workspace".into(),
+    ]);
+    let id = StructuralTypeId::new(2426).unwrap();
+    let mut row = StructuralTypeDeclaration {
+        id,
+        identity: TerminalIdentityIndex(1),
+        declaration_identity: TerminalIdentityIndex(2),
+        quotient_carrier: None,
+        owns_linear_claim: false,
+        multiplicity: StructuralMultiplicity::Unrestricted,
+        no_code_affine_cleanup: false,
+        descriptor_cleanup: false,
+        has_erased_lifetimes: false,
+        nominal_cleanup: None,
+        shape: StructuralTypeShape::Opaque,
+        scalar_restriction: None,
+        requires: Vec::new(),
+    };
+    let error = TerminalLayoutError::StructuralTypeTooLarge(id);
+    let plain = format!("native storage extent demand: {error:?}");
+    let describe = |row: &StructuralTypeDeclaration| {
+        storage_extent_error(error, &identities, std::slice::from_ref(row))
+    };
+    assert_eq!(
+        describe(&row),
+        format!("{plain} for \"source/compile.omg::Workspace\"")
+    );
+    row.declaration_identity = TerminalIdentityIndex::ABSENT;
+    assert_eq!(describe(&row), format!("{plain} for \"generated\""));
+    row.identity = TerminalIdentityIndex(u32::MAX);
+    assert_eq!(describe(&row), plain);
+    assert_eq!(storage_extent_error(error, &identities, &[]), plain);
+}
