@@ -68,7 +68,7 @@ public machine mappings_empty(
 
 public machine mappings_is_empty(
     m: @DirectoryMappings
-) -> bool
+) -> bool8
     reaches none {
     m.count == 0u64
 }
@@ -76,7 +76,7 @@ public machine mappings_is_empty(
 // Validates UTF-8 byte sequence (RFC 3629).
 machine is_valid_utf8(
     bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |st|::validate_utf8_span(bytes).ok
 }
@@ -85,8 +85,8 @@ machine is_valid_utf8(
 // segments, and optional Windows `:` rejection.
 public machine valid_components(
     spelling: @[u8],
-    reject_colon: bool
-) -> bool
+    reject_colon: bool8
+) -> bool8
     reaches none {
     match spelling.length == 0u64 {
         true -> false,
@@ -95,7 +95,7 @@ public machine valid_components(
 
     machine part_ok(
         seg: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         match seg.length == 0u64 {
             true -> false,
             false ->
@@ -110,8 +110,8 @@ public machine valid_components(
         s: @[u8],
         seg_start: u64,
         i: u64,
-        no_colon: bool
-    ) -> bool
+        no_colon: bool8
+    ) -> bool8
         requires seg_start <= i && i <= s.length
         terminates by s.length - i {
         transition i < s.length {
@@ -137,8 +137,8 @@ public machine valid_components(
 
 machine is_canonical_guest_path(
     path: @[u8],
-    reject_colon: bool
-) -> bool
+    reject_colon: bool8
+) -> bool8
     reaches none {
     match path.length == 0u64 || path[0] != 47u8 || !is_valid_utf8(path) {
         true -> false,
@@ -189,7 +189,7 @@ machine cmp_bytes(
 }
 
 data FindMountResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -315,7 +315,7 @@ public machine mappings_insert_slice(
     guest: @[u8],
     backing_id: u64,
     access: u8,
-    reject_colon: bool
+    reject_colon: bool8
 ) -> u8
     reaches none {
     match !is_canonical_guest_path(guest, reject_colon) || (access != ACCESS_READ_ONLY && access != ACCESS_READ_WRITE) {
@@ -395,7 +395,7 @@ public machine mappings_insert(
     guest: @[u8],
     backing_id: u64,
     access: u8,
-    reject_colon: bool
+    reject_colon: bool8
 ) -> u8
     reaches none {
     mutable h: DirectoryMappingsHeader = mappings_header_of(m);
@@ -411,7 +411,7 @@ public machine mappings_resolve_entry_slice(
     entries: @[MountEntry],
     pool: @[u8],
     path: @[u8],
-    reject_colon: bool
+    reject_colon: bool8
 ) -> ResolveResult
     reaches none {
     let fail_invalid: ResolveResult = ResolveResult {
@@ -456,7 +456,7 @@ public machine mappings_resolve_entry_slice(
                                 false -> fail_denied,
                                 true -> {
                                     let pred_path: @[u8] = @pool[pred.guest_start..pred.guest_start + pred.guest_len];
-                                    let is_root: bool = pred_path.length == 1u64 && pred_path[0] == 47u8;
+                                    let is_root: bool8 = pred_path.length == 1u64 && pred_path[0] == 47u8;
                                     match is_root && path.length >= 1u64 {
                                         true ->
                                             ResolveResult {
@@ -545,7 +545,7 @@ public machine mappings_resolve_entry_slice(
 public machine mappings_resolve_entry(
     m: @DirectoryMappings,
     path: @[u8],
-    reject_colon: bool
+    reject_colon: bool8
 ) -> ResolveResult
     reaches none {
     let h: DirectoryMappingsHeader = mappings_header_of(m);
@@ -558,7 +558,7 @@ public machine mappings_resolve_file_slice(
     entries: @[MountEntry],
     pool: @[u8],
     path: @[u8],
-    reject_colon: bool
+    reject_colon: bool8
 ) -> ResolveResult
     reaches none {
     let res: ResolveResult = mappings_resolve_entry_slice(h, entries, pool, path, reject_colon);
@@ -582,7 +582,7 @@ public machine mappings_resolve_file_slice(
 public machine mappings_resolve_file(
     m: @DirectoryMappings,
     path: @[u8],
-    reject_colon: bool
+    reject_colon: bool8
 ) -> ResolveResult
     reaches none {
     let h: DirectoryMappingsHeader = mappings_header_of(m);
@@ -613,7 +613,7 @@ machine trim_trailing_slashes(
 machine has_prefix_bytes(
     s: @[u8],
     pref: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match s.length < pref.length {
         true -> false,
@@ -632,7 +632,7 @@ public machine mappings_remount_slice(
     to: @[u8],
     access: u8,
     new_root_backing_id: u64,
-    reject_colon: bool,
+    reject_colon: bool8,
     dst_h: @mutable DirectoryMappingsHeader,
     dst_entries: @mutable [MountEntry],
     dst_pool: @mutable [u8],
@@ -714,7 +714,7 @@ public machine mappings_remount_slice(
         from_pref: @[u8],
         to_pref: @[u8],
         parent_access: u8,
-        reject_colon: bool,
+        reject_colon: bool8,
         dst_h: @mutable DirectoryMappingsHeader,
         dst_entries: @mutable [MountEntry],
         dst_pool: @mutable [u8],
@@ -733,7 +733,7 @@ public machine mappings_remount_slice(
                     false -> MAP_ERR_INVALID_INPUT,
                     true -> {
                         let name: @[u8] = @src_pool[e.guest_start..e.guest_start + e.guest_len];
-                        let is_desc: bool = has_prefix_bytes(name, from_pref) && name.length > from_pref.length && name.length - from_pref.length > 1u64
+                        let is_desc: bool8 = has_prefix_bytes(name, from_pref) && name.length > from_pref.length && name.length - from_pref.length > 1u64
                             && name[from_pref.length] == 47u8;
                         match !is_desc {
                             true ->
@@ -828,7 +828,7 @@ public machine mappings_remount(
     to: @[u8],
     access: u8,
     new_root_backing_id: u64,
-    reject_colon: bool,
+    reject_colon: bool8,
     dst: @mutable DirectoryMappings
 ) -> u8
     reaches none {

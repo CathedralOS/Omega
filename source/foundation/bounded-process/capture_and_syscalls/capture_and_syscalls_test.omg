@@ -7,7 +7,7 @@ public trait CaptureAndSyscallsTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -182,7 +182,7 @@ public machine test_private_root_observations_validation_and_merge()
         |cas|::PrivateFileSlice { start: 10u64, len: 11u64 },
         |cas|::PrivateFileSlice { start: 21u64, len: 17u64 }
     ];
-    mutable ro_flags: [bool; 2] = [false, false];
+    mutable ro_flags: [bool8; 2] = [false, false];
     require_true(|cas|::mark_protected_input_read_only(ok_pool, @ok_files[..], @ok_outputs[..], true, @mutable ro_flags[..]));
     require_true(ro_flags[0u64] && !ro_flags[1u64]);
     require_true(|cas|::mark_protected_input_read_only(ok_pool, @ok_files[..], @ok_outputs[..], false, @mutable ro_flags[..]));
@@ -228,7 +228,7 @@ public machine test_private_root_observations_validation_and_merge()
     require_true(p1.ok && p1.slice.start == 11u64 && p1.slice.len == 17u64);
     require_true(!p_oob.ok);
 
-    mutable flat_ro_flags: [bool; 2] = [false, false];
+    mutable flat_ro_flags: [bool8; 2] = [false, false];
     require_true(|cas|::mark_protected_input_read_only_flat(
         ok_pool,
         @ok_files[..],
@@ -299,7 +299,7 @@ public machine test_private_root_observations_validation_and_merge()
         |cas|::PrivateFileSlice { start: 10u64, len: 11u64 },
         |cas|::PrivateFileSlice { start: 30u64, len: 20u64 }
     ];
-    mutable sentinel_ro: [bool; 2] = [false, true];
+    mutable sentinel_ro: [bool8; 2] = [false, true];
     require_true(!|cas|::mark_protected_input_read_only(ok_pool, @unsorted_files[..], @ok_outputs[..], true, @mutable sentinel_ro[..]));
     require_true(!sentinel_ro[0u64] && sentinel_ro[1u64]);
     require_true(!|cas|::mark_protected_input_read_only(ok_pool, @ok_files[..], @unsorted_outputs[..], true, @mutable sentinel_ro[..]));
@@ -312,12 +312,12 @@ public machine test_private_root_observations_validation_and_merge()
         |cas|::PrivateFileSlice { start: 10u64, len: 11u64 },
         |cas|::PrivateFileSlice { start: 10u64, len: 11u64 }
     ];
-    mutable dup_ro: [bool; 2] = [false, true];
+    mutable dup_ro: [bool8; 2] = [false, true];
     require_true(|cas|::mark_protected_input_read_only(ok_pool, @ok_files[..], @dup_outputs[..], true, @mutable dup_ro[..]));
     require_true(dup_ro[0u64] && !dup_ro[1u64]);
 
     // mark_protected_input_read_only_flat rejects non-monotonic ends, out-of-bounds ends, unsorted flat outputs, and unsorted files without mutating `out_read_only`.
-    mutable flat_sentinel_ro: [bool; 2] = [false, true];
+    mutable flat_sentinel_ro: [bool8; 2] = [false, true];
     require_true(!|cas|::mark_protected_input_read_only_flat(
         ok_pool,
         @ok_files[..],

@@ -22,17 +22,17 @@ use files/record_file.omg as rf;
 
 public machine plan_bound_parent(
     relative: @[u8],
-    reject_colon: bool
+    reject_colon: bool8
 ) -> |bd|::ParentSplitResult
     reaches none {
     |bd|::plan_bound_parent(relative, reject_colon)
 }
 
 public machine classify_bound_directory_entry(
-    is_utf8_name: bool,
-    is_symlink: bool,
-    is_dir: bool,
-    is_file: bool
+    is_utf8_name: bool8,
+    is_symlink: bool8,
+    is_dir: bool8,
+    is_file: bool8
 ) -> |bd|::StagedEntryDecision
     reaches none {
     |bd|::classify_bound_directory_entry(is_utf8_name, is_symlink, is_dir, is_file)
@@ -51,8 +51,8 @@ public machine default_open_options(
 
 public machine valid_components(
     spelling: @[u8],
-    reject_colon: bool
-) -> bool
+    reject_colon: bool8
+) -> bool8
     reaches none {
     |dm|::valid_components(spelling, reject_colon)
 }
@@ -64,7 +64,7 @@ public machine mappings_insert_slice(
     guest: @[u8],
     backing_id: u64,
     access: u8,
-    reject_colon: bool
+    reject_colon: bool8
 ) -> u8
     reaches none {
     |dm|::mappings_insert_slice(h, entries, pool, guest, backing_id, access, reject_colon)
@@ -75,7 +75,7 @@ public machine mappings_resolve_entry_slice(
     entries: @[|dm|::MountEntry],
     pool: @[u8],
     path: @[u8],
-    reject_colon: bool
+    reject_colon: bool8
 ) -> |dm|::ResolveResult
     reaches none {
     |dm|::mappings_resolve_entry_slice(h, entries, pool, path, reject_colon)
@@ -86,7 +86,7 @@ public machine mappings_resolve_file_slice(
     entries: @[|dm|::MountEntry],
     pool: @[u8],
     path: @[u8],
-    reject_colon: bool
+    reject_colon: bool8
 ) -> |dm|::ResolveResult
     reaches none {
     |dm|::mappings_resolve_file_slice(h, entries, pool, path, reject_colon)
@@ -100,7 +100,7 @@ public machine mappings_remount_slice(
     to: @[u8],
     access: u8,
     new_root_backing_id: u64,
-    reject_colon: bool,
+    reject_colon: bool8,
     dst_h: @mutable |dm|::DirectoryMappingsHeader,
     dst_entries: @mutable [|dm|::MountEntry],
     dst_pool: @mutable [u8],
@@ -119,8 +119,8 @@ public machine format_staged_publication_name(
 }
 
 public machine classify_extended_acl(
-    acl_present: bool,
-    path_exists: bool,
+    acl_present: bool8,
+    path_exists: bool8,
     tags: @[i32],
     tag_count: u64
 ) -> u8 {
@@ -136,7 +136,7 @@ public machine resolve_confined_path(
 
 public machine evaluate_open_or_create_lock_file(
     create_new_outcome: u8,
-    existing_open_ok: bool
+    existing_open_ok: bool8
 ) -> |lf|::LockOpenDecision
     reaches none {
     |lf|::evaluate_open_or_create_lock_file(create_new_outcome, existing_open_ok)
@@ -144,7 +144,7 @@ public machine evaluate_open_or_create_lock_file(
 
 public machine is_single_file_name(
     path: @[u8]
-) -> bool {
+) -> bool8 {
     |rf|::is_single_file_name(path)
 }
 
@@ -166,12 +166,12 @@ public machine format_temporary_directory_name(
 
 public machine validate_windows_wide_component(
     wide_units: @[u16]
-) -> bool {
+) -> bool8 {
     |wc|::validate_windows_wide_component(wide_units)
 }
 
 public machine plan_windows_capability_open(
-    is_dot_path: bool,
+    is_dot_path: bool8,
     options: @|cap|::OpenOptionsSpec
 ) -> |wc|::WindowsOpenPlan {
     |wc|::plan_windows_capability_open(is_dot_path, options)

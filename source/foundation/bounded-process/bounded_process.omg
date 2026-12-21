@@ -24,16 +24,16 @@ public machine validate_process_limits(
 
 public machine validate_retained_descriptor(
     raw_descriptor: i32,
-    has_private_root: bool
+    has_private_root: bool8
 ) -> u8
     reaches none {
     |bp|::validate_retained_descriptor(raw_descriptor, has_private_root)
 }
 
 public machine classify_unix_kill_group_result(
-    succeeded: bool,
+    succeeded: bool8,
     raw_errno: i32,
-    already_retried: bool
+    already_retried: bool8
 ) -> u8 {
     |cwj|::classify_unix_kill_group_result(succeeded, raw_errno, already_retried)
 }
@@ -53,24 +53,24 @@ public machine host_elapsed_nanoseconds(
 }
 
 public machine build_launch_flags(
-    create_private_files: bool,
-    has_current_dir: bool,
-    has_private_root: bool
+    create_private_files: bool8,
+    has_current_dir: bool8,
+    has_private_root: bool8
 ) -> u32 {
     |lsw|::build_launch_flags(create_private_files, has_current_dir, has_private_root)
 }
 
 public machine plan_scm_rights_batches(
     retained_descriptor_count: u64,
-    has_private_root: bool,
-    has_root_sender: bool
+    has_private_root: bool8,
+    has_root_sender: bool8
 ) -> |lsw|::ScmBatchPlan {
     |lsw|::plan_scm_rights_batches(retained_descriptor_count, has_private_root, has_root_sender)
 }
 
 public machine validate_seccomp_word_byte_count(
     byte_count: u64
-) -> bool {
+) -> bool8 {
     |lt|::validate_seccomp_word_byte_count(byte_count)
 }
 

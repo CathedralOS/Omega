@@ -14,8 +14,8 @@ public const LOCK_ERR_EXISTING_OPEN_FAILED: u8 = 3u8;
 public data LockOpenDecision [copy] {
     status: u8;
     open_calls: u8;
-    used_nofollow: bool;
-    mode_private_0600: bool;
+    used_nofollow: bool8;
+    mode_private_0600: bool8;
 }
 
 // Mirrors `open_or_create_lock_file`:
@@ -26,7 +26,7 @@ public data LockOpenDecision [copy] {
 //    to open the race winner's regular file (or reject a symlink at that name).
 public machine evaluate_open_or_create_lock_file(
     create_new_outcome: u8,
-    existing_open_ok: bool
+    existing_open_ok: bool8
 ) -> LockOpenDecision
     reaches none {
     match create_new_outcome == CREATE_OUTCOME_OK {

@@ -61,13 +61,13 @@ public const RESUME_ERR_API_FAILED: u8 = 3u8;
 public const SNAPSHOT_ATTEMPT_LIMIT: u64 = 8u64;
 
 public data ContainerLifecycleState [copy] {
-    container_closed: bool;
-    reaped: bool;
-    finished: bool;
+    container_closed: bool8;
+    reaped: bool8;
+    finished: bool8;
 }
 
 public data DescriptorParseResult [copy] {
-    valid: bool;
+    valid: bool8;
     descriptor: i32;
 }
 
@@ -81,22 +81,22 @@ public data WindowsJobLimitsResult [copy] {
 
 public data WindowsJobObserverState [copy] {
     owner_key: u64;
-    primary_exited: bool;
-    active_processes_zero: bool;
+    primary_exited: bool8;
+    active_processes_zero: bool8;
     limits_reached_mask: u8;
 }
 
 public data WindowsDebugObserverState [copy] {
     child_pid: u32;
-    seen_initial_breakpoint: bool;
-    seen_initial_wx86_breakpoint: bool;
-    abnormal_termination: bool;
-    exited: bool;
+    seen_initial_breakpoint: bool8;
+    seen_initial_wx86_breakpoint: bool8;
+    abnormal_termination: bool8;
+    exited: bool8;
 }
 
 public data DebugEventStepResult [copy] {
     continue_disposition: u8;
-    should_stop: bool;
+    should_stop: bool8;
 }
 
 // --- Process Container Lifecycle (`process_child.rs`) ---
@@ -107,9 +107,9 @@ public machine container_init(
 }
 
 public machine classify_unix_kill_group_result(
-    succeeded: bool,
+    succeeded: bool8,
     raw_errno: i32,
-    already_retried: bool
+    already_retried: bool8
 ) -> u8 {
     match succeeded || raw_errno == UNIX_ERRNO_ESRCH {
         true -> TERMINATE_CLOSED,
@@ -151,7 +151,7 @@ public machine container_try_finish(
 
 public machine container_drop_needs_cleanup(
     state: @ContainerLifecycleState
-) -> bool {
+) -> bool8 {
     !state.finished
 }
 
@@ -290,7 +290,7 @@ public machine windows_job_process_notification(
 
 public machine windows_job_is_complete(
     state: @WindowsJobObserverState
-) -> bool {
+) -> bool8 {
     state.primary_exited && state.active_processes_zero
 }
 
@@ -312,7 +312,7 @@ public machine windows_debug_observer_step(
     state: @mutable WindowsDebugObserverState,
     event_code: u32,
     event_pid: u32,
-    first_chance: bool,
+    first_chance: bool8,
     exception_code: u32
 ) -> DebugEventStepResult {
     match event_code == DEBUG_EVENT_EXCEPTION {

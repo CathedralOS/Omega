@@ -17,7 +17,7 @@ public const ENTRY_KIND_DIR: u8 = 2u8;
 
 public data ParentSplitResult [copy] {
     status: u8;
-    uses_borrowed_root: bool;
+    uses_borrowed_root: bool8;
     parent_hops: u64;
     dup_syscalls: u64;
     leaf_start: u64;
@@ -35,7 +35,7 @@ public data StagedEntryDecision [copy] {
 // single-component (`uses_borrowed_root = true`) and multi-component traversals.
 public machine plan_bound_parent(
     relative: @[u8],
-    reject_colon: bool
+    reject_colon: bool8
 ) -> ParentSplitResult
     reaches none {
     let invalid: ParentSplitResult = ParentSplitResult {
@@ -81,8 +81,8 @@ public machine plan_bound_parent(
 // Mirrors `BoundDirectory::open_read`: requires regular file both on pre-open
 // `symlink_metadata` and on opened handle `metadata`.
 public machine verify_bound_open_read(
-    pre_metadata_is_file: bool,
-    opened_handle_is_file: bool
+    pre_metadata_is_file: bool8,
+    opened_handle_is_file: bool8
 ) -> u8
     reaches none {
     match pre_metadata_is_file && opened_handle_is_file {
@@ -94,9 +94,9 @@ public machine verify_bound_open_read(
 // Mirrors `BoundDirectory::open_write`: rejects existing non-regular objects
 // before opening, and rejects non-regular opened handles before truncating.
 public machine verify_bound_open_write(
-    pre_entry_exists: bool,
-    pre_metadata_is_file: bool,
-    opened_handle_is_file: bool
+    pre_entry_exists: bool8,
+    pre_metadata_is_file: bool8,
+    opened_handle_is_file: bool8
 ) -> u8
     reaches none {
     match pre_entry_exists && !pre_metadata_is_file {
@@ -112,8 +112,8 @@ public machine verify_bound_open_write(
 // Mirrors `BoundDirectory::resolve_regular_file_path`: requires canonical host
 // path containment inside `host_root` and matching OS file handle identity.
 public machine verify_resolved_regular_file(
-    canonical_within_host_root: bool,
-    same_os_handle_identity: bool
+    canonical_within_host_root: bool8,
+    same_os_handle_identity: bool8
 ) -> u8
     reaches none {
     match canonical_within_host_root && same_os_handle_identity {
@@ -125,10 +125,10 @@ public machine verify_resolved_regular_file(
 // Mirrors `BoundDirectory::list_entries`: accepts only UTF-8 regular files and
 // concrete directories; refuses symlinks and special/device nodes.
 public machine classify_bound_directory_entry(
-    is_utf8_name: bool,
-    is_symlink: bool,
-    is_dir: bool,
-    is_file: bool
+    is_utf8_name: bool8,
+    is_symlink: bool8,
+    is_dir: bool8,
+    is_file: bool8
 ) -> StagedEntryDecision
     reaches none {
     match !is_utf8_name {

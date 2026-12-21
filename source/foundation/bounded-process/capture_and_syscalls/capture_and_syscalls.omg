@@ -46,7 +46,7 @@ public machine validate_capture_limits(
     timeout_ns: u64,
     cleanup_timeout_ns: u64,
     poll_interval_ns: u64
-) -> bool {
+) -> bool8 {
     timeout_ns > 0u64 && cleanup_timeout_ns > 0u64 && poll_interval_ns > 0u64
 }
 
@@ -70,8 +70,8 @@ public data StreamCaptureState [copy] {
     stream_limit: u64;
     aggregate_used: u64;
     aggregate_ceiling: u64;
-    truncate: bool;
-    truncated: bool;
+    truncate: bool8;
+    truncated: bool8;
 }
 
 public data StreamStepOutcome [copy] {
@@ -130,11 +130,11 @@ public machine classify_poll_state(
     now_ns: u64,
     deadline_ns: u64,
     exec_deadline_ns: u64,
-    status_complete: bool,
-    input_complete: bool,
-    stdout_ready: bool,
-    stderr_ready: bool,
-    channel_disconnected: bool
+    status_complete: bool8,
+    input_complete: bool8,
+    stdout_ready: bool8,
+    stderr_ready: bool8,
+    channel_disconnected: bool8
 ) -> u8 {
     match now_ns >= deadline_ns {
         true -> POLL_TIMED_OUT,
@@ -160,7 +160,7 @@ public machine classify_poll_state(
 
 public machine purpose_requires_seccomp(
     purpose: u8
-) -> bool {
+) -> bool8 {
     match purpose {
         0u8 -> false,
         _ -> true
@@ -169,7 +169,7 @@ public machine purpose_requires_seccomp(
 
 public machine purpose_uses_synthetic_argv0(
     purpose: u8
-) -> bool {
+) -> bool8 {
     match purpose {
         0u8 -> false,
         _ -> true
@@ -180,7 +180,7 @@ machine u32_in_slice_loop(
     values: @[u32],
     remaining: u64,
     needle: u32
-) -> bool
+) -> bool8
     requires remaining <= values.length
     terminates by remaining {
     match remaining == 0u64 {
@@ -204,7 +204,7 @@ public machine evaluate_seccomp_filter_slice(
     allowed_nrs: @[u32],
     syscall_nr: u32
 ) -> u32 {
-    let arch_supported: bool = expected_arch == AUDIT_ARCH_X86_64 || expected_arch == AUDIT_ARCH_AARCH64;
+    let arch_supported: bool8 = expected_arch == AUDIT_ARCH_X86_64 || expected_arch == AUDIT_ARCH_AARCH64;
     match !arch_supported || actual_arch != expected_arch {
         true -> SECCOMP_KILL_PROCESS,
         _ ->
@@ -235,7 +235,7 @@ public machine evaluate_seccomp_filter(
 public machine descriptor_survives_exec_slice(
     fd: u32,
     retained: @[u32]
-) -> bool {
+) -> bool8 {
     // Standard streams 0..2 are inherited; descriptors >= 3 are marked CLOEXEC
     // unless explicitly cleared by retain_descriptors().
     match fd < 3u32 {
@@ -248,7 +248,7 @@ public machine descriptor_survives_exec(
     fd: u32,
     retained: @[u32; 16],
     retained_count: u64
-) -> bool
+) -> bool8
     requires retained_count <= MAX_FDS {
     descriptor_survives_exec_slice(fd, @retained[0u64..retained_count])
 }
@@ -283,7 +283,7 @@ public data PrivateFileSlice [copy] {
 }
 
 public data InitialFileLookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -291,8 +291,8 @@ machine validate_private_rel_path_loop(
     path: @[u8],
     idx: u64,
     seg_len: u64,
-    all_dots: bool
-) -> bool
+    all_dots: bool8
+) -> bool8
     requires idx <= path.length
     terminates by path.length - idx {
     match idx >= path.length {
@@ -309,7 +309,7 @@ machine validate_private_rel_path_loop(
                                 false -> validate_private_rel_path_loop(path, idx + 1u64, 0u64, true)
                             },
                         false -> {
-                            let is_dot: bool = byte == 46u8;
+                            let is_dot: bool8 = byte == 46u8;
                             match seg_len >= PRIVATE_SEGMENT_MAX_BYTES {
                                 true -> false,
                                 false -> validate_private_rel_path_loop(path, idx + 1u64, seg_len + 1u64, all_dots && is_dot)
@@ -325,7 +325,7 @@ machine validate_private_rel_path_loop(
 // length (< 4096), segment length (<= 255), empty segment, and `.`/`..` validator.
 public machine is_valid_private_relative_path(
     path: @[u8]
-) -> bool {
+) -> bool8 {
     match path.length == 0u64 || path.length >= PRIVATE_PATH_MAX_BYTES {
         true -> false,
         false -> validate_private_rel_path_loop(path, 0u64, 0u64, true)
@@ -521,7 +521,7 @@ machine check_parent_collisions_loop(
     path_start: u64,
     path_len: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires file_index <= sorted_files.length
     requires path_start <= pool.length && path_len <= pool.length - path_start
     requires cursor <= path_len
@@ -552,7 +552,7 @@ machine validate_initial_files_loop(
     file_byte_lengths: @[u64],
     idx: u64,
     running_total: u64,
-    has_previous: bool,
+    has_previous: bool8,
     previous_start: u64,
     previous_len: u64
 ) -> u8
@@ -570,14 +570,14 @@ machine validate_initial_files_loop(
             match entry_start > pool.length || entry_len > pool.length - entry_start {
                 true -> OBSERVATION_SETUP_ERR_INVALID_PATH,
                 false -> {
-                    let order_ok: bool = match has_previous {
+                    let order_ok: bool8 = match has_previous {
                         false -> true,
                         true -> compare_pool_spans(pool, previous_start, previous_len, entry_start, entry_len) == 0u8
                     };
                     match !order_ok {
                         true -> OBSERVATION_SETUP_ERR_INVALID_PATH,
                         false -> {
-                            let path_ok: bool = is_valid_private_relative_path(@pool[entry_start..entry_start + entry_len]);
+                            let path_ok: bool8 = is_valid_private_relative_path(@pool[entry_start..entry_start + entry_len]);
                             match !path_ok {
                                 true -> OBSERVATION_SETUP_ERR_INVALID_PATH,
                                 false -> {
@@ -627,17 +627,17 @@ public machine validate_sorted_initial_files_contents(
 machine pool_slices_are_bounded_and_non_decreasing(
     pool: @[u8],
     slices: @[PrivateFileSlice]
-) -> bool {
+) -> bool8 {
     check_loop(pool, slices, 0u64, false, 0u64, 0u64)
 
     machine check_loop(
         p: @[u8],
         items: @[PrivateFileSlice],
         current_index: u64,
-        has_previous: bool,
+        has_previous: bool8,
         previous_start: u64,
         previous_len: u64
-    ) -> bool
+    ) -> bool8
         requires current_index <= items.length
         requires !has_previous || (previous_start <= p.length && previous_len <= p.length - previous_start)
         terminates by items.length - current_index {
@@ -650,7 +650,7 @@ machine pool_slices_are_bounded_and_non_decreasing(
                 match entry_start > p.length || entry_len > p.length - entry_start {
                     true -> false,
                     false -> {
-                        let order_ok: bool = match has_previous {
+                        let order_ok: bool8 = match has_previous {
                             false -> true,
                             true -> compare_pool_spans(p, previous_start, previous_len, entry_start, entry_len) <= 1u8
                         };
@@ -696,11 +696,11 @@ machine mark_read_only_merge_loop(
     pool: @[u8],
     sorted_files: @[PrivateFileSlice],
     sorted_outputs: @[PrivateFileSlice],
-    protect_inputs: bool,
+    protect_inputs: bool8,
     file_idx: u64,
     out_cursor: u64,
-    out_read_only: @mutable [bool]
-) -> bool
+    out_read_only: @mutable [bool8]
+) -> bool8
     requires file_idx <= sorted_files.length
     requires sorted_files.length <= out_read_only.length
     requires out_cursor <= sorted_outputs.length
@@ -724,7 +724,7 @@ machine mark_read_only_merge_loop(
                                 false -> false,
                                 true -> {
                                     let next_cursor: u64 = advance_output_cursor_loop(pool, sorted_outputs, out_cursor, f_start, f_len);
-                                    let is_output: bool = match next_cursor < sorted_outputs.length {
+                                    let is_output: bool8 = match next_cursor < sorted_outputs.length {
                                         false -> false,
                                         true -> {
                                             let o: PrivateFileSlice = sorted_outputs[next_cursor];
@@ -756,9 +756,9 @@ public machine mark_protected_input_read_only(
     pool: @[u8],
     sorted_files: @[PrivateFileSlice],
     sorted_outputs: @[PrivateFileSlice],
-    protect_inputs: bool,
-    out_read_only: @mutable [bool]
-) -> bool {
+    protect_inputs: bool8,
+    out_read_only: @mutable [bool8]
+) -> bool8 {
     match sorted_files.length > out_read_only.length {
         true -> false,
         false ->
@@ -782,7 +782,7 @@ public data CollectEntryResult [copy] {
 // regular-file and capture-allowance accounting.
 public machine classify_collected_output_entry(
     open_error: u8,
-    is_regular_file: bool,
+    is_regular_file: bool8,
     metadata_len: u64,
     read_len: u64,
     remaining_budget: u64
@@ -824,11 +824,11 @@ public machine classify_collected_output_entry(
 public machine validate_receive_root_message(
     bytes_received: u64,
     payload_byte: u8,
-    has_ctrunc: bool,
-    has_trunc: bool,
+    has_ctrunc: bool8,
+    has_trunc: bool8,
     non_rights_cmsg_count: u64,
     received_fd_count: u64
-) -> bool {
+) -> bool8 {
     bytes_received == 1u64 && payload_byte == 82u8 && !has_ctrunc && !has_trunc && non_rights_cmsg_count == 0u64 && received_fd_count == 1u64
 }
 
@@ -837,13 +837,13 @@ public machine validate_receive_root_message(
 // =========================================================================
 
 public data FlatOutputPathsSummary [copy] {
-    ok: bool;
+    ok: bool8;
     path_count: u64;
     byte_len: u64;
 }
 
 public data FlatOutputPathSliceResult [copy] {
-    ok: bool;
+    ok: bool8;
     slice: PrivateFileSlice;
 }
 
@@ -937,7 +937,7 @@ public machine build_flat_output_paths(
         out_capacity: u64,
         idx: u64,
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= items.length
         requires cursor <= out_capacity
         terminates by items.length - idx {
@@ -986,7 +986,7 @@ public machine build_flat_output_paths(
 // Mirrors `observations.rs::FlatOutputPaths::is_empty`.
 public machine flat_output_paths_is_empty(
     path_count: u64
-) -> bool {
+) -> bool8 {
     path_count == 0u64
 }
 
@@ -1028,7 +1028,7 @@ machine flat_output_paths_are_valid_and_non_decreasing(
     output_bytes: @[u8],
     output_ends: @[u64],
     output_count: u64
-) -> bool
+) -> bool8
     requires output_count <= output_ends.length {
     check_loop(output_bytes, output_ends, output_count, 0u64, false, 0u64, 0u64)
 
@@ -1037,10 +1037,10 @@ machine flat_output_paths_are_valid_and_non_decreasing(
         ends: @[u64],
         count: u64,
         current_index: u64,
-        has_previous: bool,
+        has_previous: bool8,
         previous_start: u64,
         previous_len: u64
-    ) -> bool
+    ) -> bool8
         requires count <= ends.length
         requires current_index <= count
         requires !has_previous || (previous_start <= bytes.length && previous_len <= bytes.length - previous_start)
@@ -1052,7 +1052,7 @@ machine flat_output_paths_are_valid_and_non_decreasing(
                 transition entry.ok && entry.slice.start <= bytes.length && entry.slice.len <= bytes.length - entry.slice.start {
                     false -> false,
                     true -> {
-                        let order_ok: bool = match has_previous {
+                        let order_ok: bool8 = match has_previous {
                             false -> true,
                             true ->
                                 compare_two_byte_slices(
@@ -1079,9 +1079,9 @@ public machine mark_protected_input_read_only_flat(
     output_bytes: @[u8],
     output_ends: @[u64],
     output_count: u64,
-    protect_inputs: bool,
-    out_read_only: @mutable [bool]
-) -> bool {
+    protect_inputs: bool8,
+    out_read_only: @mutable [bool8]
+) -> bool8 {
     transition sorted_files.length <= out_read_only.length && output_count <= output_ends.length {
         false -> false,
         true ->
@@ -1128,11 +1128,11 @@ public machine mark_protected_input_read_only_flat(
         o_bytes: @[u8],
         o_ends: @[u64],
         o_count: u64,
-        protect: bool,
+        protect: bool8,
         file_idx: u64,
         out_cursor: u64,
-        ro: @mutable [bool]
-    ) -> bool
+        ro: @mutable [bool8]
+    ) -> bool8
         requires files.length <= ro.length
         requires o_count <= o_ends.length
         requires file_idx <= files.length
@@ -1153,7 +1153,7 @@ public machine mark_protected_input_read_only_flat(
                             true -> {
                                 let file_slice: @[u8] = @f_pool[f.start..f.start + f.len];
                                 let next_cursor: u64 = advance_flat_cursor(o_bytes, o_ends, o_count, out_cursor, file_slice);
-                                let is_output: bool = match next_cursor < o_count {
+                                let is_output: bool8 = match next_cursor < o_count {
                                     false -> false,
                                     true -> {
                                         let entry: FlatOutputPathSliceResult = flat_output_paths_get_slice(o_ends, o_count, o_bytes.length, next_cursor);

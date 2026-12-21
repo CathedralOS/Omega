@@ -31,7 +31,7 @@ public trait FilesystemHostTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -555,7 +555,7 @@ machine slices_match(
     left: @[u8],
     right: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= left.length
     terminates by left.length - byte_index {
     transition left.length == right.length && byte_index < left.length {
@@ -696,7 +696,7 @@ public machine test_host_capability_atomic_publication()
 machine create_test_symlink(
     target_path: @[u8],
     link_path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |fsauth|::FilesystemNamespaceMutation {
     match |byte_obs|::no_nul(target_path) && |byte_obs|::no_nul(link_path) {
@@ -707,7 +707,7 @@ machine create_test_symlink(
     machine invoke_symlink(
         checked_target: @[u8],
         checked_link: @[u8]
-    ) -> bool
+    ) -> bool8
         requires |byte_obs|::no_nul(checked_target)
         requires |byte_obs|::no_nul(checked_link)
         blocks?

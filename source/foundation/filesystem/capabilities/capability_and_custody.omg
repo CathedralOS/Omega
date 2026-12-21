@@ -72,21 +72,21 @@ public data CapabilityPathPlan [copy] {
     status: u8;
     parent_hops: u64;
     dup_syscalls: u64;
-    uses_borrowed_root: bool;
+    uses_borrowed_root: bool8;
     leaf_start: u64;
     leaf_length: u64;
 }
 
 public data OpenOptionsSpec [copy] {
-    read: bool;
-    write: bool;
-    append: bool;
-    truncate: bool;
-    create: bool;
-    create_new: bool;
-    follow_symlinks: bool;
-    nonblock: bool;
-    sync_writes: bool;
+    read: bool8;
+    write: bool8;
+    append: bool8;
+    truncate: bool8;
+    create: bool8;
+    create_new: bool8;
+    follow_symlinks: bool8;
+    nonblock: bool8;
+    sync_writes: bool8;
     mode: u32;
     custom_flags: u32;
 }
@@ -94,11 +94,11 @@ public data OpenOptionsSpec [copy] {
 public data OpenPlanResult [copy] {
     status: u8;
     posix_flags: u32;
-    clones_root_directory: bool;
+    clones_root_directory: bool8;
 }
 
 public data ObjectIdentity [copy] {
-    has_identity: bool;
+    has_identity: bool8;
     volume_id: u64;
     object_id: u64;
 }
@@ -114,7 +114,7 @@ public data CanonicalizeStepState [copy] {
 machine scan_has_nul(
     bytes: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= bytes.length
     terminates by bytes.length - byte_index {
     transition {
@@ -126,13 +126,13 @@ machine scan_has_nul(
 
 machine segment_is_dot(
     segment: @[u8]
-) -> bool {
+) -> bool8 {
     segment.length == 1u64 && segment[0u64] == 46u8
 }
 
 machine segment_is_parent_dot_dot(
     segment: @[u8]
-) -> bool {
+) -> bool8 {
     segment.length == 2u64 && segment[0u64] == 46u8 && segment[1u64] == 46u8
 }
 
@@ -150,7 +150,7 @@ machine fail_path(
 }
 
 machine finalize_path(
-    has_leaf: bool,
+    has_leaf: bool8,
     parent_hops: u64,
     leaf_start: u64,
     leaf_length: u64
@@ -180,9 +180,9 @@ machine finalize_path(
 machine walk_capability_path_loop(
     path_bytes: @[u8],
     cursor: u64,
-    in_segment: bool,
+    in_segment: bool8,
     segment_start: u64,
-    has_leaf: bool,
+    has_leaf: bool8,
     parent_hops: u64,
     leaf_start: u64,
     leaf_length: u64
@@ -300,7 +300,7 @@ public machine default_open_options(
 }
 
 public machine plan_capability_open(
-    is_dot_path: bool,
+    is_dot_path: bool8,
     options: @OpenOptionsSpec
 ) -> OpenPlanResult {
     match is_dot_path {
@@ -318,7 +318,7 @@ public machine plan_capability_open(
                     }
             },
         false -> {
-            let wants_write: bool = options.write || options.append;
+            let wants_write: bool8 = options.write || options.append;
             match !options.read && !wants_write {
                 true -> OpenPlanResult {
                         status: OPEN_ERR_NO_ACCESS_MODE,
@@ -387,7 +387,7 @@ public machine canonicalize_init(
 
 public machine canonicalize_step_parent(
     state: @mutable CanonicalizeStepState
-) -> bool {
+) -> bool8 {
     match state.resolved_depth == 0u64 {
         true -> {
             state.status = CANON_ERR_ESCAPES_ROOT;
@@ -402,9 +402,9 @@ public machine canonicalize_step_parent(
 
 public machine canonicalize_step_normal(
     state: @mutable CanonicalizeStepState,
-    is_symlink: bool,
-    target_is_absolute: bool
-) -> bool {
+    is_symlink: bool8,
+    target_is_absolute: bool8
+) -> bool8 {
     match is_symlink {
         false -> {
             match state.resolved_depth < 18446744073709551615u64 {
@@ -471,13 +471,13 @@ public machine classify_dirent_type(
 
 public machine permissions_is_readonly(
     posix_mode: u32
-) -> bool {
+) -> bool8 {
     (posix_mode & 146u32) == 0u32
 }
 
 public machine permissions_with_readonly(
     posix_mode: u32,
-    readonly: bool
+    readonly: bool8
 ) -> u32 {
     match readonly {
         true -> posix_mode & (4294967295u32 ^ 146u32),
@@ -488,7 +488,7 @@ public machine permissions_with_readonly(
 public machine same_filesystem_object_identity(
     left: @ObjectIdentity,
     right: @ObjectIdentity
-) -> bool {
+) -> bool8 {
     left.has_identity && right.has_identity && left.volume_id == right.volume_id && left.object_id == right.object_id
 }
 
@@ -508,8 +508,8 @@ public machine windows_file_identity(
 // --- macOS Extended ACL Disambiguation (`filesystem.rs`) ---
 
 public machine classify_acl_null_error(
-    error_is_not_found: bool,
-    path_exists: bool
+    error_is_not_found: bool8,
+    path_exists: bool8
 ) -> u8 {
     match error_is_not_found && path_exists {
         true -> ACL_RESULT_NO_ALLOW,

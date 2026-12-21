@@ -39,31 +39,31 @@ public const POLL_ACTION_TERMINATE_AND_REAP: u8 = 1u8;
 
 public data DecodedLaunchHeader [copy] {
     status: u8;
-    create_private_files: bool;
-    has_current_dir: bool;
-    has_private_root: bool;
+    create_private_files: bool8;
+    has_current_dir: bool8;
+    has_private_root: bool8;
     limit_count: u64;
     bytes_consumed: u64;
 }
 
 public data ScmRightsParseResult [copy] {
-    valid_marker: bool;
+    valid_marker: bool8;
     descriptors_parsed: u64;
-    overflowed_output: bool;
+    overflowed_output: bool8;
 }
 
 public data ChildRelocationPlan [copy] {
     max_target_descriptor: i32;
-    err_write_needs_relocation: bool;
+    err_write_needs_relocation: bool8;
     relocation_floor: i32;
     in_place_retained_count: u64;
     relocated_retained_count: u64;
 }
 
 public data PrivateRootHardeningPlan [copy] {
-    replace_stdio_with_tmpfiles: bool;
-    install_seccomp_filter: bool;
-    exit_immediately_after_seccomp: bool;
+    replace_stdio_with_tmpfiles: bool8;
+    install_seccomp_filter: bool8;
+    exit_immediately_after_seccomp: bool8;
     securebits_mask: u64;
     dropped_capability_count: u64;
 }
@@ -161,9 +161,9 @@ public machine decode_launch_header_and_rlimits(
                             },
                         false -> {
                             let limit_count: u64 = read_u32_le(payload, 8u64) as u64;
-                            let create_private_files: bool = (flags & |lsw|::FLAG_CREATE_PRIVATE_FILES) != 0u32;
-                            let has_current_dir: bool = (flags & |lsw|::FLAG_HAS_CURRENT_DIR) != 0u32;
-                            let has_private_root: bool = (flags & |lsw|::FLAG_HAS_PRIVATE_ROOT) != 0u32;
+                            let create_private_files: bool8 = (flags & |lsw|::FLAG_CREATE_PRIVATE_FILES) != 0u32;
+                            let has_current_dir: bool8 = (flags & |lsw|::FLAG_HAS_CURRENT_DIR) != 0u32;
+                            let has_private_root: bool8 = (flags & |lsw|::FLAG_HAS_PRIVATE_ROOT) != 0u32;
                             match limit_count > output_rlimits.length {
                                 true ->
                                     DecodedLaunchHeader {
@@ -211,9 +211,9 @@ public machine decode_launch_header_and_rlimits(
         output_rlimits: @mutable [|lsw|::LinuxRlimitEntry],
         limit_count: u64,
         limit_index: u64,
-        create_private_files: bool,
-        has_current_dir: bool,
-        has_private_root: bool
+        create_private_files: bool8,
+        has_current_dir: bool8,
+        has_private_root: bool8
     ) -> DecodedLaunchHeader
         requires limit_count <= output_rlimits.length
         requires limit_index <= limit_count
@@ -269,7 +269,7 @@ public machine decode_launch_header_and_rlimits(
 // Mirrors `read_u64_words`: byte_count must be a multiple of 8 (`EINVAL` otherwise).
 public machine validate_seccomp_word_byte_count(
     byte_count: u64
-) -> bool {
+) -> bool8 {
     (byte_count % 8u64) == 0u64
 }
 
@@ -297,7 +297,7 @@ public machine parse_scm_rights_cmsg_buffer(
         byte_offset: u64,
         output_descriptors: @mutable [i32],
         written_count: u64,
-        overflowed_output: bool
+        overflowed_output: bool8
     ) -> ScmRightsParseResult
         requires byte_offset <= control_bytes.length
         requires written_count <= output_descriptors.length
@@ -371,7 +371,7 @@ public machine parse_scm_rights_cmsg_buffer(
         byte_offset: u64,
         output_descriptors: @mutable [i32],
         written_count: u64,
-        overflowed_output: bool
+        overflowed_output: bool8
     ) -> ScmRightsParseResult
         requires byte_offset <= payload.length
         requires written_count <= output_descriptors.length
@@ -405,7 +405,7 @@ public machine plan_child_descriptor_relocation(
 ) -> ChildRelocationPlan
     requires target_descriptors.length == received_descriptors.length {
     let max_target: i32 = find_max_target(target_descriptors, 0u64, CTRL_FD);
-    let err_write_needs_relocation: bool = err_write_descriptor <= max_target;
+    let err_write_needs_relocation: bool8 = err_write_descriptor <= max_target;
     let effective_err_descriptor: i32 = match err_write_needs_relocation {
         true ->
             match max_target < 2147483647i32 {
@@ -465,7 +465,7 @@ public machine plan_child_descriptor_relocation(
         transition descriptor_index < received_descriptors.length {
             true -> {
                 let received: i32 = received_descriptors[descriptor_index];
-                let stays_in_place: bool = received > max_target && received != effective_err_descriptor;
+                let stays_in_place: bool8 = received > max_target && received != effective_err_descriptor;
                 let next_count: u64 = match stays_in_place {
                     true -> in_place_count + 1u64,
                     false -> in_place_count
@@ -482,7 +482,7 @@ public machine encode_spawn_reply_frame(
     reply_kind: i32,
     pid_or_errno: i32,
     output: @mutable [u8]
-) -> bool {
+) -> bool8 {
     match output.length < |lsw|::SPAWN_REPLY_BYTES {
         true -> false,
         false -> {
@@ -498,7 +498,7 @@ public machine encode_completion_frame(
     raw_status: i32,
     raw_rusage: @[u8; 144],
     output: @mutable [u8]
-) -> bool {
+) -> bool8 {
     match output.length < |lsw|::COMPLETION_FRAME_BYTES {
         true -> false,
         false -> {
@@ -569,7 +569,7 @@ public machine classify_trampoline_poll_revents(
 public machine plan_private_root_hardening(
     purpose: u8
 ) -> PrivateRootHardeningPlan {
-    let is_native_test: bool = purpose == |lsw|::PURPOSE_NATIVE_TEST;
+    let is_native_test: bool8 = purpose == |lsw|::PURPOSE_NATIVE_TEST;
     PrivateRootHardeningPlan {
         replace_stdio_with_tmpfiles: !is_native_test,
         install_seccomp_filter: !is_native_test,
