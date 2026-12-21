@@ -193,7 +193,7 @@ machine init_valid_effect_catalog(
         constraint_variant: 0u16,
         semantic_kind: |isa_conformance|::SEMANTIC_KIND_NORMALIZED_FOREIGN_CALL,
         call_effect_kind: |isa_conformance|::CALL_EFFECT_SUPERVISOR_NORMAL_RETURN_V1,
-        pre_call_stack_alignment: 16u16,
+        pre_call_stack_alignment: 0u16,
         encoded: |isa_conformance|::MachineEncodedEffects {
             control: |isa_conformance|::CONTROL_EFFECT_SUPERVISOR_CALL_V1,
             memory: |isa_conformance|::memory_effect_none(),

@@ -387,7 +387,11 @@ public machine run_system_call_conformance(
     forged_view: u16
 ) -> |harness|::ConformanceVerdict
     reaches none {
-    check_rows(target_profile, other_target_profile, rows, forged_view, 0u64, 0u64, 0u64)
+    let architecture: u8 = |harness|::target_architecture(target_profile);
+    match |harness|::target_supports_linux_system_call(target_profile) && (architecture == |harness|::ARCH_X86_64 || architecture == |harness|::ARCH_AARCH64) {
+        false -> |harness|::verdict_fail(SYSCALL_ERR_ENCODE_FAILED, 0u64, 0u64, 0u8, 0u64, 0u64),
+        true -> check_rows(target_profile, other_target_profile, rows, forged_view, 0u64, 0u64, 0u64)
+    }
 
     machine check_rows(
         primary_target: u8,
@@ -735,14 +739,14 @@ public machine validate_machine_effect_declaration(
 ) -> bool8
     reaches none {
     match row.constraint_family == |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL {
-        false -> true,
+        false -> row.constraint_family == |harness|::CONSTRAINT_FAMILY_GENERAL,
         true ->
             row.semantic_kind == |harness|::SEMANTIC_KIND_NORMALIZED_FOREIGN_CALL && row.call_effect_kind == |harness|::CALL_EFFECT_SUPERVISOR_NORMAL_RETURN_V1
-                && row.encoded.control == |harness|::CONTROL_EFFECT_SUPERVISOR_CALL_V1 && row.encoded.memory.kind == |harness|::MEMORY_EFFECT_NONE_V1
-                && row.encoded.stack.kind == |harness|::STACK_EFFECT_UNCHANGED_V1 && |harness|::register_view_lists_equal(
-                row.encoded.implicit_unit_clobbers,
-                row.expected_clobbers
-            )
+                && row.pre_call_stack_alignment == 0u16 && row.encoded.control == |harness|::CONTROL_EFFECT_SUPERVISOR_CALL_V1 && |harness|::memory_effects_equal(
+                row.encoded.memory,
+                |harness|::memory_effect_none()
+            ) && |harness|::stack_effects_equal(row.encoded.stack, |harness|::stack_effect_unchanged()) && row.encoded.trap == |harness|::TRAP_BEHAVIOR_NONE_V1
+                && |harness|::register_view_lists_equal(row.encoded.implicit_unit_clobbers, row.expected_clobbers)
     }
 }
 
@@ -799,10 +803,22 @@ public machine run_system_call_effects_conformance_slice(
     match keys_verdict.passed {
         false -> keys_verdict,
         true ->
-            match check_other_has_no_syscall(other_normalized_foreign_families, 0u64) {
+            match validate_machine_effect_catalog_slice(declarations) {
                 false ->
-                    |harness|::verdict_fail(SYSCALL_ERR_OTHER_CATALOG_HAS_SYSCALL, 0u64, 0u64, 0u8, keys_verdict.checked_cases, keys_verdict.checked_mutations),
-                true -> keys_verdict
+                    |harness|::verdict_fail(SYSCALL_ERR_CATALOG_ENCODED_MISMATCH, 0u64, 0u64, 0u8, keys_verdict.checked_cases, keys_verdict.checked_mutations),
+                true ->
+                    match check_other_has_no_syscall(other_normalized_foreign_families, 0u64) {
+                        false ->
+                            |harness|::verdict_fail(
+                                SYSCALL_ERR_OTHER_CATALOG_HAS_SYSCALL,
+                                0u64,
+                                0u64,
+                                0u8,
+                                keys_verdict.checked_cases,
+                                keys_verdict.checked_mutations
+                            ),
+                        true -> keys_verdict
+                    }
             }
     }
 
@@ -932,8 +948,14 @@ public machine run_system_call_effects_conformance_slice(
                                 match row.call_effect_kind == |harness|::CALL_EFFECT_SUPERVISOR_NORMAL_RETURN_V1 {
                                     false -> |harness|::verdict_fail(SYSCALL_ERR_CATALOG_CALL_MISMATCH, key_index, 0u64, 0u8, checked_cases, checked_mutations),
                                     true -> {
-                                        let encoded_ok: bool8 = row.encoded.control == |harness|::CONTROL_EFFECT_SUPERVISOR_CALL_V1 && row.encoded.memory.kind == |harness|::MEMORY_EFFECT_NONE_V1
-                                            && row.encoded.stack.kind == |harness|::STACK_EFFECT_UNCHANGED_V1;
+                                        let encoded_ok: bool8 = row.pre_call_stack_alignment == 0u16 && row.encoded.control == |harness|::CONTROL_EFFECT_SUPERVISOR_CALL_V1
+                                            && |harness|::memory_effects_equal(row.encoded.memory, |harness|::memory_effect_none()) && |harness|::stack_effects_equal(
+                                            row.encoded.stack,
+                                            |harness|::stack_effect_unchanged()
+                                        ) && row.encoded.trap == |harness|::TRAP_BEHAVIOR_NONE_V1 && |harness|::register_view_lists_equal(
+                                            row.encoded.implicit_unit_clobbers,
+                                            row.expected_clobbers
+                                        );
                                         match encoded_ok {
                                             false ->
                                                 |harness|::verdict_fail(
@@ -987,9 +1009,9 @@ public machine run_system_call_effects_conformance_slice(
         match key_index < families.length {
             false -> true,
             true ->
-                match families[key_index] == |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL {
-                    true -> false,
-                    false -> check_other_has_no_syscall(families, key_index + 1u64)
+                match families[key_index] == |harness|::CONSTRAINT_FAMILY_GENERAL {
+                    false -> false,
+                    true -> check_other_has_no_syscall(families, key_index + 1u64)
                 }
         }
     }
@@ -1007,21 +1029,7 @@ public machine run_system_call_effects_conformance(
     let count: u64 = catalog.declaration_count;
     let other_count: u64 = other_catalog.normalized_foreign_count;
     match count <= MAX_CATALOG_DECLARATIONS {
-        false ->
-            match key_variants.length > 0u64 {
-                true -> |harness|::verdict_fail(SYSCALL_ERR_CATALOG_ROW_MISSING, 0u64, 0u64, 0u8, 0u64, 0u64),
-                false ->
-                    match other_count <= MAX_CATALOG_DECLARATIONS {
-                        false -> |harness|::verdict_fail(SYSCALL_ERR_OTHER_CATALOG_HAS_SYSCALL, 0u64, 0u64, 0u8, 0u64, 0u64),
-                        true ->
-                            run_system_call_effects_conformance_slice(
-                                catalog.declarations[0u64..0u64],
-                                key_variants,
-                                stack_pointer,
-                                other_catalog.normalized_foreign_families[0u64..other_count]
-                            )
-                    }
-            },
+        false -> |harness|::verdict_fail(SYSCALL_ERR_CATALOG_ROW_MISSING, 0u64, 0u64, 0u8, 0u64, 0u64),
         true ->
             match other_count <= MAX_CATALOG_DECLARATIONS {
                 true ->
