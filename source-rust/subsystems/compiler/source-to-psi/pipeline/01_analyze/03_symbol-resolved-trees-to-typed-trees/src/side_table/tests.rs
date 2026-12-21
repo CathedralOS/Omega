@@ -2073,7 +2073,7 @@ fn types_bundled_core_byte_observation_and_indexing() {
     let source = "
         use {omega}/language/core/collections/byte_observation.omg;
 
-        machine check_ascii(bytes: @[u8]) -> bool
+        machine check_ascii(bytes: @[u8]) -> bool8
         requires |byte_observation|::ascii_only(bytes)
         {
             |byte_observation|::non_empty(bytes)
@@ -2099,7 +2099,7 @@ fn types_bundled_core_float_operations_stack() {
     let source = "
         use {omega}/language/core/float/float_operations.omg;
 
-        machine entry(value: f64) -> bool {
+        machine entry(value: f64) -> bool8 {
             |float_operations|::F64::is_finite(value)
         }
     ";
@@ -6596,4 +6596,46 @@ fn mathematical_decimals_preserve_exact_unlanded_operands() {
     for &landed in &operands[1..] {
         assert!(decimal(landed).is_none());
     }
+}
+
+#[test]
+fn boolean_conditions_preserve_nested_match_carrier_widths() {
+    for source in [
+        "machine choose(flag: bool8, value: bool8) -> bool8 { flag && match flag { true -> value, false -> flag } }",
+        "machine choose(flag: bool8, value: bool8) -> bool8 { flag || match flag { true -> value, false -> flag } }",
+        "machine mixed(limit_is_length: bool8, left: u64, right: u64, flag: bool8) -> bool8 { left < right && match limit_is_length { true -> flag, false -> left == right } }",
+        "machine guarded(flag: bool8, value: bool8) -> u8 requires match flag { true -> value, false -> flag } { 1u8 }",
+        "machine nested_guard(flag: bool8, value: bool8) -> bool1 { match { match flag { true -> value, false -> flag } -> true, _ -> false } }",
+    ] {
+        let program = parse_resolve_and_type(source);
+        assert!(
+            program.is_ok(),
+            "{source}: {:?}",
+            program.typing_diagnostics()
+        );
+    }
+
+    let mismatched_arms = parse_resolve_and_type(
+        "machine bad(flag: bool8, wide: bool16) -> bool8 { flag && match flag { true -> wide, false -> flag } }",
+    );
+    assert!(
+        mismatched_arms
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::TypeMismatch),
+        "{:?}",
+        mismatched_arms.typing_diagnostics()
+    );
+
+    let non_boolean = parse_resolve_and_type(
+        "machine bad(flag: bool8) -> bool8 { flag && match flag { true -> 1u8, false -> 2u8 } }",
+    );
+    assert!(
+        non_boolean
+            .refusals()
+            .iter()
+            .any(|refusal| refusal.kind == TypeRefusalKind::NonBoolCondition),
+        "{:?}",
+        non_boolean.typing_diagnostics()
+    );
 }

@@ -2713,7 +2713,9 @@ impl<'input> SideTableTyper<'input> {
     }
 
     pub(super) fn check_bool_condition(&mut self, expression: ExpressionHandle) {
-        let Some(condition_type) = self.type_expression(expression, Some(TypeId::BOOL)) else {
+        // A condition needs truth, not a fixed storage width. Passing legacy
+        // `bool` here forces nested `match` arms to reject sized booleans.
+        let Some(condition_type) = self.type_expression(expression, None) else {
             return;
         };
         if !self.is_boolean_carrier(condition_type)
