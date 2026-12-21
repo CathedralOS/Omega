@@ -17,6 +17,7 @@ use type_syntax_entrypoints.omg as entry;
 use types/type_calls_and_items.omg as call_item;
 use types/type_domains_and_patterns.omg as dom_pat;
 use types/type_packages_and_borrows.omg as pkg_bor;
+use expressions/expression_queries.omg as truth_queries;
 use types/value_destinations.omg as destinations;
 use {compiler_foundation}/semantic-records/proofs/declaration_contracts.omg as catalog;
 use {compiler_foundation}/language-core/source_semantics.omg as semantics;
@@ -5043,6 +5044,54 @@ public machine test_unify_match_arms_defers_fresh_truth_until_concrete_boolean_a
     let match_neg: |exprs|::TableMatchExpression = |exprs|::TableMatchExpression { arms: make_span(0, 2), .. };
     require_ok(|patterns|::unify_match_arms(@tables, @resolved, match_neg, |tside|::TYPE_NONE, @mutable typed) == |tside|::TYPE_NONE);
     require_ok(typed.refusal.kind == |tside|::TYPE_REFUSAL_TYPE_MISMATCH && typed.expr_types[2] == |tside|::TYPE_BOOL);
+}
+
+public machine test_boolean_destination_through_deep_block_tails()
+    satisfies TypeSyntaxTests::run
+    crashes? Trap {
+    mutable resolved: |rside|::ResolvedSyntaxSideTable;
+    |rside|::init_side_table(@mutable resolved);
+    mutable tables: |trees|::SyntaxTreeTables;
+    |trees|::clear(@mutable tables);
+    mutable typed: |tside|::TypedSyntaxSideTable;
+    |tside|::init_typed_side_table(@mutable typed);
+    let byte: u32 = |tside|::intern_boolean(@mutable typed.pool, 8);
+    tables.expressions.count = 25;
+    blocks (@mutable tables, @mutable typed, 0);
+    tables.expressions.nodes[24] = |exprs|::ExpressionNode::Boolean { value: true };
+    typed.expr_types[24] = |tside|::TYPE_BOOL;
+    let root: |rel|::PageHandle = make_handle(0);
+    tables.expressions.nodes[23] = |exprs|::ExpressionNode::Block { value: |exprs|::TableBlockExpression { tail: root,.. } };
+    require_ok(!|truth_queries|::fresh_truth(@tables, @resolved, root, @typed));
+    require_ok(|destinations|::case_destination_type(@tables, @resolved, root, byte, @mutable typed) == |tside|::TYPE_BOOL);
+    let stale: |rel|::PageHandle = |rel|::PageHandle { arena_index: 25, generation: 2 };
+    tables.expressions.nodes[23] = |exprs|::ExpressionNode::Block { value: |exprs|::TableBlockExpression { tail: stale,.. } };
+    require_ok(!|truth_queries|::fresh_truth(@tables, @resolved, root, @typed));
+    require_ok(|destinations|::case_destination_type(@tables, @resolved, root, byte, @mutable typed) == |tside|::TYPE_BOOL);
+    require_ok(typed.expr_types[0] == |tside|::TYPE_BOOL && typed.expr_types[23] == |tside|::TYPE_BOOL && typed.expr_types[24] == |tside|::TYPE_BOOL);
+    tables.expressions.nodes[23] = |exprs|::ExpressionNode::Block {
+        value: |exprs|::TableBlockExpression { tail: make_handle(24), .. }
+    };
+    require_ok(|truth_queries|::fresh_truth(@tables, @resolved, root, @typed));
+    require_ok(typed.expr_types[0] == |tside|::TYPE_BOOL && typed.expr_types[24] == |tside|::TYPE_BOOL);
+    require_ok(|destinations|::case_destination_type(@tables, @resolved, root, byte, @mutable typed) == byte);
+    require_ok(typed.expr_types[0] == byte && typed.expr_types[12] == byte && typed.expr_types[23] == byte && typed.expr_types[24] == byte);
+
+    machine
+        blocks (tables: @mutable |trees|::SyntaxTreeTables, typed: @mutable |tside|::TypedSyntaxSideTable, index: u64)
+        requires index <= 24
+        terminates by 24 - index {
+        match index < 24 {
+            true -> {
+                tables.expressions.nodes[index] = |exprs|::ExpressionNode::Block {
+                    value: |exprs|::TableBlockExpression { tail: make_handle(index + 1), .. }
+                };
+                typed.expr_types[index] = |tside|::TYPE_BOOL;
+                blocks (tables, typed, index + 1)
+            },
+            false -> {}
+        }
+    }
 }
 
 public machine test_match_arm_block_fresh_truth_twins()
