@@ -11,7 +11,7 @@ use std::sync::Arc;
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct ParsedRootItems {
     pub items: Vec<ItemHandle>, // All root items parsed from one file, in authored order.
-    pub import_range: Range<usize>, // Slice into `items` covering leading `use`/import declarations.
+    pub import_range: Range<usize>, // First through last `use`, including any intervening declarations.
 }
 
 impl ParsedRootItems {

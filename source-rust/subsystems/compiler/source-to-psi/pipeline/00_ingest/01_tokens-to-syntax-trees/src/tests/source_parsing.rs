@@ -630,6 +630,26 @@ fn file_alias_conflicts_follow_spelling_then_source_order() {
 }
 
 #[test]
+fn interleaved_imports_preserve_duplicate_sites_across_inline_capacity() {
+    for alias_count in [16, 17] {
+        let mut source = String::from("use z.omg; use z.omg; use a.omg; ");
+        for ordinal in 0..alias_count - 4 {
+            source.push_str(&format!(
+                "data Record{ordinal} {{}} use module{ordinal}.omg; "
+            ));
+        }
+        source.push_str("use last.omg as a;");
+        let error = crate::tests::parse_error(&source);
+        assert!(
+            error
+                .message
+                .contains("duplicate file import alias `a`, first imported at line 1, column 27")
+        );
+        assert_eq!(error.source_span.span.start, source.rfind("a;").unwrap());
+    }
+}
+
+#[test]
 fn invalid_file_paths_and_aliases_are_refused_at_the_import() {
     let parse_error = |text: &str| {
         let tokens = Lexer::new(text).tokenize().unwrap();

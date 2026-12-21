@@ -329,14 +329,13 @@ machine valid_imports(
     items: @[|imports|::UseItem],
     members: @[|ids|::Identifier]
 ) -> bool {
-    mutable starts: [u64; |authored|::IMPORT_CAPACITY];
-    mutable lengths: [u64; |authored|::IMPORT_CAPACITY];
-    let count: u64 = items.length;
-    transition {
-        generation == 0 || count == 0 || count > starts.length || count > lengths.length -> false,
-        _ ->
-            |imports|::check_parsed_imports(source, source_id, generation, items, members, @mutable starts[..count], @mutable lengths[..count]) in |imports|::FileImportCheck::Valid
-    }
+    generation != 0 && items.length != 0 && items.length <= |authored|::IMPORT_CAPACITY && |imports|::check_parsed_imports(
+        source,
+        source_id,
+        generation,
+        items,
+        members
+    ) in |imports|::FileImportCheck::Valid
 }
 
 machine request(

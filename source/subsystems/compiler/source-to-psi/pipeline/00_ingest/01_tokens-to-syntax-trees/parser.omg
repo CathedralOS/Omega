@@ -144,9 +144,7 @@ machine finish_imports(
 ) -> ParseResult {
     let count: u64 = roots.import_count;
     let used: u64 = roots.used as u64;
-    mutable starts: [u64; ROOT_IMPORT_CAPACITY];
-    mutable lengths: [u64; ROOT_IMPORT_CAPACITY];
-    transition count <= roots.imports.length && used <= roots.members.length && count <= starts.length && count <= lengths.length {
+    transition count <= roots.imports.length && used <= roots.members.length {
         false -> ParseResult::Incomplete,
         true -> {
             let checked: |imports|::FileImportCheck = |imports|::check_parsed_imports(
@@ -154,9 +152,7 @@ machine finish_imports(
                 source_id as u64,
                 generation,
                 @roots.imports[0..count],
-                @roots.members[0..used],
-                @mutable starts[0..count],
-                @mutable lengths[0..count]
+                @roots.members[0..used]
             );
             transition checked {
                 |imports|::FileImportCheck::Valid -> {
