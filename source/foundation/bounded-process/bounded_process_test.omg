@@ -1075,4 +1075,63 @@ public machine test_bounded_process_hardening_atomicity_and_precision()
     mutable trunc_guard_budget: |bp|::BoundedCaptureBudget = |bp|::budget_init(100u64);
     let pre_exceeded: |bp|::CaptureChunkOutcome = |bp|::capture_stream_chunk_step(11u64, 10u64, 4u64, true, @mutable trunc_guard_budget);
     require_true(pre_exceeded.status == |bp|::CAPTURE_ERR_OVERFLOW && pre_exceeded.kept_bytes == 0u64 && trunc_guard_budget.observed == 0u64);
+
+    // 12. `validate_private_root_contents` rejects declared output whose ancestor directory
+    //     collides with an initial file when `protect_inputs` is true, and allows it when false.
+    let output_conflict_pool: @[u8] = "outout/report.txta/ba/b/c";
+    let seed_out_file: [|bp|::InitialFileSpec; 1] = [|bp|::InitialFileSpec { path: |bp|::PathSpan { start: 0u64, len: 3u64 }, byte_len: 16u64 }];
+    let nested_output: [|bp|::PathSpan; 1] = [|bp|::PathSpan { start: 3u64, len: 14u64 }];
+    let protected_output_conflict: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(
+        output_conflict_pool,
+        @seed_out_file[..],
+        @nested_output[..],
+        true
+    );
+    require_true(protected_output_conflict.status == |bp|::ROOT_ERR_FILE_IS_PARENT && protected_output_conflict.total_bytes == 0u64 && protected_output_conflict.read_only_count == 0u64
+        && protected_output_conflict.writable_count == 0u64);
+
+    let unprotected_output_conflict: |bp|::PrivateRootSummary = |bp|::validate_private_root_contents(
+        output_conflict_pool,
+        @seed_out_file[..],
+        @nested_output[..],
+        false
+    );
+    require_true(unprotected_output_conflict.status == |bp|::ROOT_OK && unprotected_output_conflict.total_bytes == 16u64 && unprotected_output_conflict.read_only_count == 0u64
+        && unprotected_output_conflict.writable_count == 1u64);
+
+    let deep_seed_file: [|bp|::InitialFileSpec; 1] = [|bp|::InitialFileSpec { path: |bp|::PathSpan { start: 17u64, len: 3u64 }, byte_len: 8u64 }];
+    let deep_output: [|bp|::PathSpan; 1] = [|bp|::PathSpan { start: 20u64, len: 5u64 }];
+    require_true(|bp|::validate_private_root_contents(output_conflict_pool, @deep_seed_file[..], @deep_output[..], true).status == |bp|::ROOT_ERR_FILE_IS_PARENT);
+
+    // 13. `host_elapsed_nanoseconds` preserves exact values at `whole_seconds == MAX_SECONDS_FOR_NS`
+    //     and saturates only when `whole_ns + subsec_ns > u64::MAX` or `whole_seconds > MAX_SECONDS_FOR_NS`.
+    let max_sec_exact_start: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot { monotonic_ticks: 0u64, ticks_per_second: 1u64 };
+    let max_sec_exact_end: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot {
+        monotonic_ticks: |hspawn|::MAX_SECONDS_FOR_NS,
+        ticks_per_second: 1u64
+    };
+    require_true(|hspawn|::host_elapsed_nanoseconds(max_sec_exact_start, max_sec_exact_end) == 18446744073000000000u64);
+
+    let max_sec_over_end: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot {
+        monotonic_ticks: |hspawn|::MAX_SECONDS_FOR_NS + 1u64,
+        ticks_per_second: 1u64
+    };
+    require_true(|hspawn|::host_elapsed_nanoseconds(max_sec_exact_start, max_sec_over_end) == |hspawn|::MAX_U64_VALUE);
+
+    let tenth_rate_start: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot { monotonic_ticks: 0u64, ticks_per_second: 10u64 };
+    let tenth_rate_fit_end: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot { monotonic_ticks: 184467440737u64, ticks_per_second: 10u64 };
+    require_true(|hspawn|::host_elapsed_nanoseconds(tenth_rate_start, tenth_rate_fit_end) == 18446744073700000000u64);
+
+    let tenth_rate_sat_end: |hspawn|::HostClockSnapshot = |hspawn|::HostClockSnapshot { monotonic_ticks: 184467440738u64, ticks_per_second: 10u64 };
+    require_true(|hspawn|::host_elapsed_nanoseconds(tenth_rate_start, tenth_rate_sat_end) == |hspawn|::MAX_U64_VALUE);
+
+    // 14. `launch_configuration_bytes` charges `logical_path.length` alongside argument bytes
+    //     and still rejects NUL-containing arguments as `MAX_U64_VALUE`.
+    let empty_launch_args: [@[u8]; 0] = [];
+    require_true(|hspawn|::launch_configuration_bytes("/tools/probe", @empty_launch_args[..]) == 12u64);
+    let sample_launch_args: [@[u8]; 2] = ["--flag", "value"];
+    require_true(|hspawn|::launch_configuration_bytes("/tools/probe", @sample_launch_args[..]) == 23u64);
+    let nul_launch_arg: [u8; 3] = [97u8, 0u8, 98u8];
+    let bad_launch_args: [@[u8]; 1] = [@nul_launch_arg[..]];
+    require_true(|hspawn|::launch_configuration_bytes("/tools/probe", @bad_launch_args[..]) == |hspawn|::MAX_U64_VALUE);
 }
