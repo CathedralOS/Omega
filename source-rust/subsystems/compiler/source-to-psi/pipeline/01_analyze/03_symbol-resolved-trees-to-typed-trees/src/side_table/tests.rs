@@ -60,7 +60,7 @@ fn alias_payload_mismatch_names_the_declared_parameter() {
     assert!(
         diagnostics[0]
             .message
-            .contains("requires `Either` with `Right = u32`, but this value carries `bool8`"),
+            .contains("requires `Either` with `Right = u32`, but this value carries `bool`"),
         "{diagnostics:?}"
     );
 }

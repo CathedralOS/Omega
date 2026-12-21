@@ -60,7 +60,7 @@ fn a_block_value_must_have_the_type_of_its_sibling_arms() {
         "{ let port: u32 = 1; port }, _ -> 2, }",
         "{ let port: u32 = 1; true }, _ -> 2, }",
         &[
-            "this value has scalar carrier `bool8` but the match's common result type requires `u32`",
+            "this value has scalar carrier `bool` but the match's common result type requires `u32`",
             "main.omg:9:44",
         ],
     );

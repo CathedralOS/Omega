@@ -138,7 +138,7 @@ machine main() {{ choose(true, {argument}); }}
     let (invalid, report) = program::invoke(&program("u64", "0u64"), &["--check"]);
     assert!(!invalid.status.success(), "{report}");
     assert!(
-        report.contains("built-in equality cannot compare u64 with bool8")
+        report.contains("built-in equality cannot compare u64 with bool")
             && report.contains("main.omg:5:13"),
         "{report}"
     );

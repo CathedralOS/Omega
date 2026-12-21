@@ -190,8 +190,8 @@ fn source_obligations_keep_the_declaring_names() {
             "language/open_record_const_implementation",
             "expected a complete `Reading` implementation",
         ),
-        ("language/projection_receiver_call", "bool8::Held"),
-        ("verification/domain_predicate_call", "bool8::Held"),
+        ("language/projection_receiver_call", "bool::Held"),
+        ("verification/domain_predicate_call", "bool::Held"),
     ] {
         let path = format!("samples/spec/{case}/invalid_local/main.omg");
         let Err(errors) = publish_sample_entry_with_imports(&root, &path, &library) else {
@@ -4237,7 +4237,7 @@ fn language_rejection_twins_preserve_the_responsible_obligation() {
         (
             "nested_machine_invocation",
             "local",
-            "this value has scalar carrier `bool8` but the machine's result requires `u64`",
+            "this value has scalar carrier `bool` but the machine's result requires `u64`",
         ),
         (
             "outcome_structural_evidence",
@@ -4555,10 +4555,10 @@ fn value_indexed_data_refuses_mismatched_evidence_and_invalid_induction() {
     assert_sealed_psi_artifact(&publish_additive_portable(&source, false).unwrap());
     for (original, changed) in [
         (
-            "kept [erased]: Vector<bool8, 1, 7>",
-            "kept [erased]: Vector<bool8, 1, 8>",
+            "kept [erased]: Vector<bool, 1, 7>",
+            "kept [erased]: Vector<bool, 1, 8>",
         ),
-        ("bounded::<bool8, 1, 7>", "bounded::<bool8, 1, 8>"),
+        ("bounded::<bool, 1, 7>", "bounded::<bool, 1, 8>"),
         ("tail: nil", "tail: true"),
         (
             "::<T, previous, previous_total>(tail)",

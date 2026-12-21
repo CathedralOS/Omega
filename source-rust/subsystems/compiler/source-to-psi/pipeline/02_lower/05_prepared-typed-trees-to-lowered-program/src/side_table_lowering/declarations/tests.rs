@@ -1290,7 +1290,7 @@ fn builtin_atomic_local_only_and_nested_placements_lower_without_data_field() {
         elaboration.module.types.structural_types.iter().any(|row| {
             row.shape == terminal_psi::StructuralTypeShape::AtomicCell(AtomicCellType::Boolean)
         }),
-        "local-only [AtomicBool; 2] must materialize an AtomicCell(bool8) structural type"
+        "local-only [AtomicBool; 2] must materialize an AtomicCell(bool) structural type"
     );
 }
 

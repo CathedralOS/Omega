@@ -84,7 +84,7 @@ fn a_generic_case_constant_payload_must_carry_the_applied_argument() {
         let (output, report) = program::invoke(&source, &["--check"]);
         assert!(!output.status.success(), "{report}");
         assert!(
-            report.contains("requires `Choice` with `T = u64`, but this value carries `bool8`"),
+            report.contains("requires `Choice` with `T = u64`, but this value carries `bool`"),
             "{report}"
         );
     }

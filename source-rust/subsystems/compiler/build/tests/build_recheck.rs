@@ -220,7 +220,7 @@ machine build(builder: @mutable BuildPlan) {
     let messages = diagnostics::join_messages(&failure.into_diagnostics());
     assert!(
         messages.contains("unused_invalid")
-            && messages.contains("`bool8`")
+            && messages.contains("`bool`")
             && messages.contains("`u8`"),
         "{messages}"
     );
