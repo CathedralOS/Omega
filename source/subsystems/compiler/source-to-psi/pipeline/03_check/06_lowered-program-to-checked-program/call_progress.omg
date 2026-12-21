@@ -11,6 +11,7 @@ use {lowered_program_names}/lowered_types.omg as types;
 use {checked_program}/checked_program_verdict.omg as checked;
 use {stage06_effects}/ceilings.omg;
 use call_preconditions.omg;
+use proofs/bounds/record_limits.omg;
 
 public const MAX_CALL_EDGES: u64 = |checked|::MAX_CALL_EDGES;
 
@@ -51,12 +52,69 @@ data Rank [copy] {
     upper_local: u32;
     upper_parameter: u64;
     upper_carrier: u32;
+    upper_field_symbol: u32;
     upper_is_length: bool8;
     bounded_distance: bool8;
     fixed_limit: u64;
     positive_at_entry: bool8;
     scale: u64;
     offset: u64;
+}
+
+// For record.field - cursor, entry must prove cursor <= that same field.
+// The guard names a position in the record, the rank names a declaration.
+machine projected_distance(
+    program: @|ir|::LoweredProgram,
+    facts: @|types|::LoweredTypes,
+    owner: u32,
+    progress: |ir|::MachineProgress,
+    record_type: u32
+) -> bool8 {
+    let indexed: bool8 = |ir|::guard_index_ready(program);
+    let head: u64 = match indexed {
+        true -> |ir|::first_guard_for_machine(program, owner),
+        false -> program.guard_count
+    };
+    match |ir|::record_for(program, |types|::type_data_a(@facts.pool, record_type)) {
+        |ir|::SourceRecord::Fields { first,.. } -> scan(program, facts, owner, progress, first, indexed, head, program.guard_count),
+        _ -> false
+    }
+
+    machine scan(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
+        owner: u32,
+        progress: |ir|::MachineProgress,
+        first: u32,
+        indexed: bool8,
+        id: u64,
+        remaining: u64
+    ) -> bool8
+        terminates by remaining {
+        transition {
+            remaining == 0 || id == 0 || id > program.guard_count || id > program.guards.length -> false,
+            _ -> {
+                let guard: |ir|::EntryGuard = program.guards[id - 1];
+                let proven: bool8 = guard.machine_id == owner && guard.carrier == |types|::TYPE_U64 && match guard.predicate {
+                    |ir|::ScalarGuard::Ordered { lower, upper } -> {
+                        let field: u64 = (first as u64) + (upper.field as u64);
+                        lower.local == progress.rank_local && lower.field == 0 && !lower.is_length && upper.local == progress.rank_upper_local
+                            && !upper.is_length && |record_limits|::u64_field(program, facts, upper.local, upper.field) && field > 0 && field <= program.fields.length
+                            && program.fields[field - 1].symbol == progress.rank_upper_field_symbol
+                    },
+                    _ -> false
+                };
+                let next: u64 = match indexed {
+                    true -> |ir|::next_guard_for_machine(program, id),
+                    false -> id - 1
+                };
+                transition proven {
+                    true -> true,
+                    false -> scan(program, facts, owner, progress, first, indexed, next, remaining - 1)
+                }
+            }
+        }
+    }
 }
 
 machine rank(
@@ -71,6 +129,8 @@ machine rank(
     let start: u64 = owner.param_start as u64;
     transition {
         id <= start || id > program.locals.length || id > program.local_count as u64 || id - start > owner.param_count as u64 -> Rank { .. },
+        prog.rank_upper_field_symbol != 0 && (prog.rank_upper_local == 0 || prog.rank_upper_is_length || prog.bounded_distance || prog.fixed_limit != 0 || prog.rank_scale != 1 || prog.rank_offset != 0) ->
+            Rank { .. },
         _ -> {
             let local: |ir|::LoweredLocal = program.locals[id - 1];
             let ty: u32 = local.type_id;
@@ -98,10 +158,12 @@ machine rank(
                             let upper_ty: u32 = upper_loc.type_id;
                             let upper_is_ref: bool8 = |types|::type_kind(@facts.pool, upper_ty) == |types|::TY_KIND_REFERENCE;
                             let upper_kind: u8 = |types|::type_kind(@facts.pool, |types|::reference_carrier(@facts.pool, upper_ty));
-                            let upper_ok: bool8 = upper_loc.is_param && match prog.rank_upper_is_length {
-                                true ->
+                            let upper_ok: bool8 = upper_loc.is_param && match {
+                                prog.rank_upper_field_symbol != 0 ->
+                                    ty == |types|::TYPE_U64 && projected_distance(program, facts, (slot + 1) as u32, prog, upper_ty),
+                                prog.rank_upper_is_length ->
                                     (!upper_loc.is_mutable || upper_is_ref) && (upper_kind == |types|::TY_KIND_SLICE || upper_kind == |types|::TY_KIND_ARRAY),
-                                false -> !upper_loc.is_mutable && upper_ty == ty
+                                _ -> !upper_loc.is_mutable && upper_ty == ty
                             };
                             match upper_ok {
                                 true ->
@@ -113,6 +175,7 @@ machine rank(
                                         upper_local: upper_id as u32,
                                         upper_parameter: (upper_id - 1) - start,
                                         upper_carrier: upper_ty,
+                                        upper_field_symbol: prog.rank_upper_field_symbol,
                                         upper_is_length: prog.rank_upper_is_length,
                                         bounded_distance: prog.bounded_distance,
                                         fixed_limit: 0,
@@ -360,6 +423,8 @@ machine compare_affine_difference(
     let upper_arg: u64 = (call.arg_b as u64) +| target.upper_parameter;
     let fixed: bool8 = source.bounded_distance && source.upper_local == 0;
     transition {
+        source.upper_field_symbol != target.upper_field_symbol || (source.upper_field_symbol != 0 && source.upper_carrier != target.upper_carrier) ->
+            Comparison::Unknown,
         source.bounded_distance != target.bounded_distance || source.fixed_limit != target.fixed_limit || source.scale == 0 || source.scale != target.scale || source.upper_is_length != target.upper_is_length || source.carrier != target.carrier || target.parameter >= call.imm_u64 || cursor_arg >= program.args.length || cursor_arg >= program.arg_count as u64 ->
             Comparison::Unknown,
         !fixed && (source.upper_local == 0 || target.upper_local == 0 || target.upper_parameter >= call.imm_u64 || upper_arg >= program.args.length || upper_arg >= program.arg_count as u64) ->
@@ -1228,7 +1293,7 @@ public machine check(
                 false -> {}
             };
 
-            report_first_failure(0u64, count, @cyclic_fail[..], verdict);
+            report_first_failure(program, facts, 0u64, count, @cyclic_fail[..], verdict);
             match |checked|::is_ok(verdict) {
                 true -> retain_progress(@graph.component[..], @mutable verdict.progress_calls[..], 0, graph.compared_limit),
                 false -> {}
@@ -1394,6 +1459,8 @@ public machine check(
     }
 
     machine report_first_failure(
+        program: @|ir|::LoweredProgram,
+        facts: @|types|::LoweredTypes,
         index: u64,
         count: u64,
         cyclic_fail: @[bool8],
@@ -1403,8 +1470,13 @@ public machine check(
         terminates by count - index {
         transition {
             index == count -> {},
+            // An exact field difference must be defined before it can
+            // decrease. Distinguish missing cursor <= field from a cycle
+            // that simply preserves a valid measure.
+            cyclic_fail[index] && program.progress[index].rank_upper_field_symbol != 0 && rank(program, facts, index).local == 0 ->
+                |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_ARITHMETIC_OVERFLOW, (index + 1u64) as u32, 0u32, 0u32, 0u32),
             cyclic_fail[index] -> |checked|::record_refusal(verdict, |checked|::CHECK_REFUSAL_UNRANKED_CYCLE, (index + 1u64) as u32, 0u32, 0u32, 0u32),
-            _ -> report_first_failure(index + 1u64, count, cyclic_fail, verdict)
+            _ -> report_first_failure(program, facts, index + 1u64, count, cyclic_fail, verdict)
         }
     }
 }
@@ -1580,7 +1652,9 @@ machine refine_inherited_scc_ranks(
                                         let callee_slot: u64 = callee_one - 1u64;
                                         let src_rank: Rank = ranks[caller_slot];
                                         let dst_rank: Rank = ranks[callee_slot];
-                                        match src_rank.local != 0u32 && !src_rank.length && dst_rank.local == 0u32 && graph.component[caller_slot] != 0u64
+                                        // Forwarding the cursor alone drops a projected endpoint.
+                                        match src_rank.local != 0u32 && !src_rank.length && src_rank.upper_field_symbol == 0 && dst_rank.local == 0u32
+                                                && program.progress[callee_slot].rank_upper_field_symbol == 0 && graph.component[caller_slot] != 0u64
                                                 && graph.component[caller_slot] == graph.component[callee_slot] {
                                             false -> changed,
                                             true -> {

@@ -4673,6 +4673,23 @@ machine embedded_sum(
     }
 }
 
+// Only immutable value parameters have a field identity that survives
+// forwarding. Keep each field ordinal paired with its declaring local.
+machine record_parameter(
+    program: @|ir|::LoweredProgram,
+    typed: @|tside|::TypedSyntaxSideTable,
+    value: |ir|::GuardSubject
+) -> bool8 {
+    let id: u64 = value.local as u64;
+    transition {
+        id == 0 || id >(program.local_count as u64) || id > program.locals.length || value.field == 0 || value.is_length -> false,
+        _ -> {
+            let row: |ir|::LoweredLocal = program.locals[id - 1];
+            row.is_param && !row.is_mutable && |tside|::type_kind(@typed.pool, row.type_id) == |tside|::TY_KIND_DATA
+        }
+    }
+}
+
 machine compound(
     tables: @|trees|::SyntaxTreeTables,
     resolved: @|rside|::ResolvedSyntaxSideTable,
@@ -4719,12 +4736,8 @@ machine compound(
                 true -> {
                     let value: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, test.left);
                     let collection: |ir|::GuardSubject = subject(tables, resolved, typed, prepared, program, target, receiver - 1);
-                    value.local != 0 && value.field != 0 && collection.local != 0 && collection.field != 0 && retain_guard(
-                        program,
-                        target,
-                        |tside|::TYPE_U64,
-                        |ir|::ScalarGuard::LengthBound { value: value, collection: collection }
-                    )
+                    value.local != 0 && value.field != 0 && collection.local != 0 && (collection.field != 0 || record_parameter(program, typed, value))
+                        && retain_guard(program, target, |tside|::TYPE_U64, |ir|::ScalarGuard::LengthBound { value: value, collection: collection })
                 }
             }
         },
@@ -4733,7 +4746,10 @@ machine compound(
             let value: |ir|::GuardSubject = scalar_or_length_subject(tables, resolved, typed, prepared, program, target, test.left);
             let upper: |ir|::GuardSubject = scalar_or_length_subject(tables, resolved, typed, prepared, program, target, diff.left);
             let lower: |ir|::GuardSubject = scalar_or_length_subject(tables, resolved, typed, prepared, program, target, diff.right);
-            value.local != 0 && value.field == 0 && lower.local != 0 && lower.field == 0 && upper.local != 0 && upper.field == 0 && retain_guard(
+            let scalars: bool8 = value.field == 0 && lower.field == 0;
+            let span: bool8 = diff.suffix == 0 && typed.expr_types[test.left] == |tside|::TYPE_U64 && upper.is_length && value.local == lower.local
+                && lower.field != 0 && !lower.is_length && value.field != lower.field && record_parameter(program, typed, value);
+            value.local != 0 && lower.local != 0 && upper.local != 0 && upper.field == 0 && (scalars || span) && retain_guard(
                 program,
                 target,
                 typed.expr_types[test.left],

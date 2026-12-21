@@ -178,6 +178,9 @@ public data MachineProgress [copy] {
     derive_termination: bool8;
     rank_local: u32;
     rank_upper_local: u32;
+    // A projected endpoint retains its declaration symbol. The guard's
+    // one-based ordinal is resolved against that record at check time.
+    rank_upper_field_symbol: u32;
     rank_upper_is_length: bool8;
     bounded_distance: bool8;
     fixed_limit: u64;
