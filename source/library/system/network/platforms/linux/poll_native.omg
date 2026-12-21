@@ -19,7 +19,7 @@ boundary trait X64Io: |abi|::Calling<|views|::LinuxX86ByteViewCalling> {
         error: @mutable i32,
         length: @mutable u32
     ) -> i64
-        requires level == 1 && option == 4 && length == 4
+        requires level == 1 && option == 4 && $length == 4
         reaches |authority|::Network;
 
     machine no_delay(
@@ -138,7 +138,7 @@ boundary trait Arm64Io: |abi|::Calling<|views|::LinuxArm64ByteViewCalling> {
         error: @mutable i32,
         length: @mutable u32
     ) -> i64
-        requires level == 1 && option == 4 && length == 4
+        requires level == 1 && option == 4 && $length == 4
         reaches |authority|::Network;
 
     machine no_delay(
