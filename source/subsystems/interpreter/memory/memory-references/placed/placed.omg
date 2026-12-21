@@ -5,6 +5,7 @@
 // private entry RAM establishment/observation, resident & RAM reference capture,
 // presentation projection, and access boundary dispatch.
 
+use {compiler_foundation}/semantic-records/storage/region_geometry.omg as geometry;
 use views/capture.omg;
 use views/origin_backings.omg;
 
@@ -84,6 +85,7 @@ public data AccessViewPlanSlot [copy] {
     field_byte_offset: u64;
     region_byte_offset: u64;
     region_byte_length: u64;
+    region_byte_alignment: u64;
     access_slot: u32;
     expected_width_bits: u16;
     accessor_kind: u8;
@@ -188,6 +190,7 @@ public machine empty_plan_slot(
         field_byte_offset: 0u64,
         region_byte_offset: 0u64,
         region_byte_length: 0u64,
+        region_byte_alignment: 0u64,
         access_slot: 0u32,
         expected_width_bits: 0u16,
         accessor_kind: ACCESSOR_READ,
@@ -250,7 +253,28 @@ public machine accessor_required_structural_access(
     }
 }
 
-// Mirrors `AccessReference::authorize_ram_transfer`.
+machine ram_transfer_fits(
+    slot: AccessViewPlanSlot,
+    byte_offset: u64,
+    transfer_width_bits: u16
+) -> bool8
+    reaches none {
+    transition slot.has_field_region {
+        false -> byte_offset == slot.field_byte_offset && transfer_width_bits == slot.expected_width_bits,
+        true -> {
+            let region: |geometry|::RegionGeometry = |geometry|::RegionGeometry {
+                byte_offset: slot.region_byte_offset,
+                byte_length: slot.region_byte_length,
+                byte_alignment: slot.region_byte_alignment,
+                transfer_width_bits: slot.expected_width_bits
+            };
+            |geometry|::project_region(region, byte_offset, transfer_width_bits as u64) in |geometry|::Projection::Leaf
+        }
+    }
+}
+
+// Mirrors AccessReference::authorize_ram_transfer. Validate the borrow and
+// requested footprint before granting a stable Take or Swap.
 public machine authorize_ram_transfer(
     reference: AccessReference,
     slot: AccessViewPlanSlot,
@@ -258,50 +282,16 @@ public machine authorize_ram_transfer(
     requested_byte_offset: u64,
     requested_width_bits: u16
 ) -> u8 {
-    let valid_borrow: bool8 = reference.access == |origin_backings|::ACCESS_MUTABLE_BORROW || reference.access == |origin_backings|::ACCESS_SHARED_BORROW;
-    let valid_tags: bool8 = accessor_kind <= ACCESSOR_SWAP && slot.observation <= OBSERVATION_OPAQUE;
-    transition (!valid_borrow || !valid_tags) {
-        true -> PLACED_ERR_MALFORMED,
-        false -> {
-            let source_polarity: u8 = match reference.access == |origin_backings|::ACCESS_MUTABLE_BORROW {
-                true -> POLARITY_EXCLUSIVE,
-                false -> POLARITY_SHARED
-            };
-            let receiver_polarity: u8 = accessor_receiver_polarity(accessor_kind);
-            transition (receiver_polarity == POLARITY_EXCLUSIVE && source_polarity != POLARITY_EXCLUSIVE) {
-                true -> PLACED_ERR_ACCESS_REFERENCE,
-                false -> {
-                    transition (requested_width_bits == 0u16 || requested_width_bits % 8u16 != 0u16) {
-                        true -> PLACED_ERR_MALFORMED,
-                        false -> {
-                            let width_bytes: u64 = (requested_width_bits / 8u16) as u64;
-                            let supported_region_width: bool8 = requested_width_bits == 8u16 || requested_width_bits == 16u16 || requested_width_bits == 32u16
-                                || requested_width_bits == 64u16;
-                            let footprint_ok: bool8 = match slot.has_field_region {
-                                true -> {
-                                    supported_region_width && width_bytes != 0u64 && requested_byte_offset % width_bytes == 0u64 && requested_byte_offset >= slot.region_byte_offset
-                                        && requested_byte_offset <= PLACED_U64_MAX - width_bytes && slot.region_byte_offset <= PLACED_U64_MAX - slot.region_byte_length
-                                        && requested_byte_offset + width_bytes <= slot.region_byte_offset + slot.region_byte_length
-                                },
-                                false -> {
-                                    requested_byte_offset == slot.field_byte_offset && requested_width_bits == slot.expected_width_bits
-                                }
-                            };
-                            transition (!footprint_ok) {
-                                true -> PLACED_ERR_ACCESS_REFERENCE,
-                                false -> {
-                                    let needs_stable: bool8 = accessor_kind == ACCESSOR_TAKE || accessor_kind == ACCESSOR_SWAP;
-                                    transition (needs_stable && slot.observation != OBSERVATION_STABLE) {
-                                        true -> PLACED_ERR_MALFORMED,
-                                        false -> PLACED_ERR_OK
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    let exclusive: bool8 = reference.access == |origin_backings|::ACCESS_MUTABLE_BORROW;
+    let needs_stable: bool8 = accessor_kind == ACCESSOR_TAKE || accessor_kind == ACCESSOR_SWAP;
+    transition {
+        !exclusive && reference.access != |origin_backings|::ACCESS_SHARED_BORROW -> PLACED_ERR_MALFORMED,
+        accessor_kind > ACCESSOR_SWAP || slot.observation > OBSERVATION_OPAQUE -> PLACED_ERR_MALFORMED,
+        accessor_receiver_polarity(accessor_kind) == POLARITY_EXCLUSIVE && !exclusive -> PLACED_ERR_ACCESS_REFERENCE,
+        requested_width_bits == 0u16 || requested_width_bits % 8u16 != 0u16 -> PLACED_ERR_MALFORMED,
+        !ram_transfer_fits(slot, requested_byte_offset, requested_width_bits) -> PLACED_ERR_ACCESS_REFERENCE,
+        !needs_stable || slot.observation == OBSERVATION_STABLE -> PLACED_ERR_OK,
+        _ -> PLACED_ERR_MALFORMED
     }
 }
 

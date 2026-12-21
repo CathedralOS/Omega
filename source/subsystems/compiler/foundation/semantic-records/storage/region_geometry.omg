@@ -1,0 +1,93 @@
+// Byte and bit geometry shared by Psi placement admission and the interpreter.
+// Callers supply the admitted region. This module grants no access permissions.
+use {omega}/language/core/types/option.omg;
+
+const MAX_OFFSET: u64 = 18446744073709551615u64;
+
+public data RegionGeometry [copy] {
+    byte_offset: u64;
+    byte_length: u64;
+    byte_alignment: u64;
+    transfer_width_bits: u16;
+}
+
+public data Projection {
+    # 0 case Invalid;
+    # 1 case BitOverflow;
+    # 2 case Leaf(layout_bit_offset: u64);
+}
+
+public machine is_power_of_two(
+    value: u64
+) -> bool8
+    reaches none {
+    value > 0u64 && (value & (value - 1u64)) == 0u64
+}
+
+// Admission and projection require complete, aligned scalar transfers.
+// Zero denotes invalid geometry. It is never an admitted transfer width.
+public machine region_transfer_bytes(
+    byte_length: u64,
+    byte_alignment: u64,
+    transfer_width_bits: u16
+) -> u64
+    reaches none {
+    let width: u64 = (transfer_width_bits as u64) / 8u64;
+    transition {
+        transfer_width_bits > 128u16 || transfer_width_bits % 8u16 != 0u16 -> 0u64,
+        width == 0u64 || !is_power_of_two(width) -> 0u64,
+        byte_length == 0u64 || byte_length % width != 0u64 -> 0u64,
+        !is_power_of_two(byte_alignment) || byte_alignment % width != 0u64 -> 0u64,
+        _ -> width
+    }
+}
+
+// Check both final bits. A fragment may occupy the last bit without having
+// a representable one-past-the-end bit offset.
+public machine fragment_bit_offset(
+    container_byte_offset: u64,
+    destination_lsb: u64,
+    source_bit_offset: u64,
+    width_bits: u64
+) -> |option|::Optional<u64>
+    reaches none {
+    transition {
+        width_bits == 0u64 || container_byte_offset > MAX_OFFSET / 8u64 -> |option|::Optional::None,
+        destination_lsb > MAX_OFFSET - container_byte_offset * 8u64 -> |option|::Optional::None,
+        _ -> {
+            let start: u64 = container_byte_offset * 8u64 + destination_lsb;
+            let last_delta: u64 = width_bits - 1u64;
+            transition last_delta <= MAX_OFFSET - start && last_delta <= MAX_OFFSET - source_bit_offset {
+                true -> |option|::Optional::Some { value: start },
+                false -> |option|::Optional::None
+            }
+        }
+    }
+}
+
+// Requests use absolute offsets. Transfer boundaries start at the region origin.
+public machine project_region(
+    region: RegionGeometry,
+    byte_offset: u64,
+    transfer_width_bits: u64
+) -> Projection
+    reaches none {
+    let width: u64 = region_transfer_bytes(region.byte_length, region.byte_alignment, region.transfer_width_bits);
+    transition {
+        width == 0u64 || transfer_width_bits != (region.transfer_width_bits as u64) -> Projection::Invalid,
+        region.byte_length > MAX_OFFSET - region.byte_offset || byte_offset < region.byte_offset -> Projection::Invalid,
+        _ -> {
+            let relative_offset: u64 = byte_offset - region.byte_offset;
+            transition {
+                relative_offset % width != 0u64 -> Projection::Invalid,
+                relative_offset > region.byte_length || width > region.byte_length - relative_offset -> Projection::Invalid,
+                _ -> {
+                    transition fragment_bit_offset(byte_offset, 0u64, 0u64, transfer_width_bits) {
+                        |option|::Optional::None -> Projection::BitOverflow,
+                        |option|::Optional::Some { value } -> Projection::Leaf { layout_bit_offset: value }
+                    }
+                }
+            }
+        }
+    }
+}

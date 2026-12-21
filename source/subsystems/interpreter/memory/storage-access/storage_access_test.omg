@@ -2,6 +2,7 @@
 // ordering validation, resource profile admission, loan restriction, and
 // initialization congruence.
 
+use {compiler_foundation}/semantic-records/storage/region_geometry.omg as geometry;
 use authorization.omg as auth;
 use storage_access.omg as sa;
 
@@ -88,34 +89,69 @@ public machine test_authorization_polarity_permissions_and_ordering()
         byte_width: 4u64
     };
     assert_true(|auth|::authorize_descriptor(bad_obs, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_READ, 0u8, 0u8) == |auth|::AUTH_ERR_PERMISSION_DENIED);
+}
 
-    // Region projection width, alignment, and bounds checks.
-    let reg: |auth|::FieldRegionDescriptor = |auth|::FieldRegionDescriptor {
+machine read_projection(
+    region: |auth|::FieldRegionDescriptor,
+    offset: u64,
+    width_bits: u64
+) -> u8 {
+    |auth|::authorize_region_projection(region, offset, width_bits, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_READ, 0u8, 0u8)
+}
+
+public machine test_projected_read_requires_declared_region_geometry()
+    satisfies InterpreterStorageAccessTests::run
+    crashes? Trap {
+    mutable region: |auth|::FieldRegionDescriptor = |auth|::FieldRegionDescriptor {
         field_key: 3u64,
         observation: |auth|::OBS_STABLE,
         permissions_mask: |auth|::PERM_READ,
-        region_length: 8u64
+        geometry: |geometry|::RegionGeometry {
+            byte_offset: 0u64,
+            byte_length: 8u64,
+            byte_alignment: 8u64,
+            transfer_width_bits: 8u16
+        }
     };
-    assert_true(|auth|::authorize_region_projection(reg, 0u64, 8u64, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_READ, 0u8, 0u8) == |auth|::AUTH_OK);
-    assert_true(|auth|::authorize_region_projection(reg, 2u64, 16u64, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_READ, 0u8, 0u8) == |auth|::AUTH_OK);
-    assert_true(|auth|::authorize_region_projection(reg, 4u64, 32u64, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_READ, 0u8, 0u8) == |auth|::AUTH_OK);
-    assert_true(|auth|::authorize_region_projection(reg, 0u64, 64u64, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_READ, 0u8, 0u8) == |auth|::AUTH_OK);
-    // Out-of-bounds, non-power-of-two widths, misaligned offsets, and offset overflow fail closed.
-    assert_true(|auth|::authorize_region_projection(reg, 6u64, 32u64, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_READ, 0u8, 0u8) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
-    assert_true(|auth|::authorize_region_projection(reg, 0u64, 24u64, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_READ, 0u8, 0u8) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
-    assert_true(|auth|::authorize_region_projection(reg, 0u64, 48u64, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_READ, 0u8, 0u8) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
-    assert_true(|auth|::authorize_region_projection(reg, 2u64, 32u64, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_READ, 0u8, 0u8) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
-    assert_true(|auth|::authorize_region_projection(reg, 1u64, 16u64, |auth|::BORROW_SHARED, |auth|::BORROW_SHARED, |auth|::OP_READ, 0u8, 0u8) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
-    assert_true(|auth|::authorize_region_projection(
-        reg,
-        |sa|::U64_MAX_VALUE - 3u64,
-        32u64,
-        |auth|::BORROW_SHARED,
-        |auth|::BORROW_SHARED,
-        |auth|::OP_READ,
-        0u8,
-        0u8
-    ) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
+    assert_true(read_projection(region, 0u64, 8u64) == |auth|::AUTH_OK);
+    region.geometry.transfer_width_bits = 16u16;
+    assert_true(read_projection(region, 2u64, 16u64) == |auth|::AUTH_OK);
+    assert_true(read_projection(region, 1u64, 16u64) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
+    region.geometry.transfer_width_bits = 32u16;
+    assert_true(read_projection(region, 4u64, 32u64) == |auth|::AUTH_OK);
+    assert_true(read_projection(region, 2u64, 32u64) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
+    assert_true(read_projection(region, 6u64, 32u64) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
+    assert_true(read_projection(region, 0u64, 16u64) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
+    assert_true(read_projection(region, 0u64, 65568u64) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
+    assert_true(read_projection(region, |sa|::U64_MAX_VALUE - 3u64, 32u64) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
+    region.geometry.transfer_width_bits = 64u16;
+    assert_true(read_projection(region, 0u64, 64u64) == |auth|::AUTH_OK);
+    region.geometry.transfer_width_bits = 24u16;
+    assert_true(read_projection(region, 0u64, 24u64) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
+    region.geometry.transfer_width_bits = 48u16;
+    assert_true(read_projection(region, 0u64, 48u64) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
+
+    // A two-leaf region beginning at byte 2 has transfer starts at 2 and 18.
+    region.geometry = |geometry|::RegionGeometry {
+        byte_offset: 2u64,
+        byte_length: 32u64,
+        byte_alignment: 16u64,
+        transfer_width_bits: 128u16
+    };
+    assert_true(read_projection(region, 18u64, 128u64) == |auth|::AUTH_OK);
+    assert_true(read_projection(region, 16u64, 128u64) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
+    assert_true(read_projection(region, 0u64, 128u64) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
+    assert_true(read_projection(region, 34u64, 128u64) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
+    region.geometry.byte_alignment = 8u64;
+    assert_true(read_projection(region, 18u64, 128u64) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
+    region.geometry.byte_alignment = 16u64;
+    region.permissions_mask = 0u64;
+    assert_true(read_projection(region, 18u64, 128u64) == |auth|::AUTH_ERR_PERMISSION_DENIED);
+
+    // Reject an unrepresentable bit range even when the byte range fits.
+    region.permissions_mask = |auth|::PERM_READ;
+    region.geometry.byte_offset = (|sa|::U64_MAX_VALUE / 8u64);
+    assert_true(read_projection(region, (|sa|::U64_MAX_VALUE / 8u64), 128u64) == |auth|::AUTH_ERR_PROJECTION_BOUNDS);
 }
 
 public machine test_resource_profile_grant_and_admission()

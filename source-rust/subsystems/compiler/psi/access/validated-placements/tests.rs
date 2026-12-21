@@ -52,6 +52,46 @@ fn field_access_bit_positions_must_fit_the_logical_extent() {
 }
 
 #[test]
+fn fragment_checks_the_source_bit_range_and_nonzero_width() {
+    assert!(LogicalFieldFragment::from_layout_placement(0, 0, 0, 0).is_none());
+    assert!(LogicalFieldFragment::from_layout_placement(0, 0, u64::MAX, 1).is_some());
+    assert!(LogicalFieldFragment::from_layout_placement(0, 0, u64::MAX, 2).is_none());
+}
+
+#[test]
+fn region_projection_uses_declared_width_and_region_relative_alignment() {
+    let layout = layout_report(
+        vec![layout_field_entry(
+            "region",
+            LayoutPlacementReport::At { offset: 2 },
+        )],
+        None,
+        Some(34),
+        16,
+    );
+    let access = FieldAccess::Region {
+        byte_length: 32,
+        byte_alignment: 16,
+        transfer_width_bits: 128,
+        observation: ObservationModel::External,
+        permissions: AccessPermissions {
+            read: true,
+            ..AccessPermissions::default()
+        },
+        exposure: AccessExposure::Exported,
+    };
+    let fields =
+        validate_access_fields(access_plan(&layout, &[("region", access)]), &layout).unwrap();
+    let key = field_key(&fields, "region");
+    let last = fields.validate_region_projection(key, 18, 128).unwrap();
+    assert_eq!(last.container_byte_offset(), 18);
+    assert_eq!(last.transfer_width_bits(), 128);
+    assert!(fields.validate_region_projection(key, 2, 64).is_err());
+    assert!(fields.validate_region_projection(key, 16, 128).is_err());
+    assert!(fields.validate_region_projection(key, 34, 128).is_err());
+}
+
+#[test]
 fn region_projection_checks_the_last_layout_bit() {
     let last_byte = u64::MAX / 8;
     for start in [last_byte - 1, last_byte] {

@@ -567,6 +567,7 @@ machine fill_placed_slice_fixtures_loop(
                 field_byte_offset: idx * 4u64,
                 region_byte_offset: 0u64,
                 region_byte_length: 4u64,
+                region_byte_alignment: 4u64,
                 access_slot: idx as u32,
                 expected_width_bits: 32u16,
                 accessor_kind: |pl|::ACCESSOR_READ,
