@@ -7,7 +7,6 @@ use tables/flat_captures.omg as fc;
 use analysis/guards.omg as gd;
 use analysis/calls.omg as cl;
 use analysis/scalar_target_ranges.omg as str;
-use target_ranges.omg as tr_ep;
 
 public trait PsiSemanticsScalarTargetRangesTests {
     machine run()
@@ -176,139 +175,6 @@ public machine test_call_substitution_and_interval_range_requirements()
     assert_true(!|str|::proves_fixed_unsigned_range(@rpn[..], 9u64, @mutable stack[..], 6u64, 11u64));
 }
 
-public machine test_flat_visit_subst_and_owned_frontier()
-    satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap {
-    // SortedVisitTable: out-of-order insert succeeds (0), duplicate cycle detected (1)
-    mutable vt: |ft|::SortedVisitTable;
-    let k1: |ft|::VisitKey = |ft|::VisitKey { block_id: 2u64, op_index: 4u64, location_id: 9u64 };
-    let k2: |ft|::VisitKey = |ft|::VisitKey { block_id: 1u64, op_index: 0u64, location_id: 3u64 };
-    let k3: |ft|::VisitKey = |ft|::VisitKey { block_id: 2u64, op_index: 4u64, location_id: 5u64 };
-    assert_true(|ft|::visit_table_enter(@mutable vt, k1) == 0u8);
-    assert_true(|ft|::visit_table_enter(@mutable vt, k2) == 0u8);
-    assert_true(|ft|::visit_table_enter(@mutable vt, k3) == 0u8);
-    assert_true(|ft|::visit_table_enter(@mutable vt, k1) == 1u8);
-    assert_true(vt.len == 3u64);
-
-    // BoundarySubstTable: sorted insert, overwrite, lookup hit and miss
-    mutable bs: |ft|::BoundarySubstTable;
-    assert_true(|ft|::boundary_subst_insert(@mutable bs, 30u64, 300u64));
-    assert_true(|ft|::boundary_subst_insert(@mutable bs, 10u64, 100u64));
-    assert_true(|ft|::boundary_subst_insert(@mutable bs, 20u64, 200u64));
-    assert_true(|ft|::boundary_subst_insert(@mutable bs, 20u64, 205u64));
-    let s10: |ft|::SubstLookup = |ft|::boundary_subst_get(@bs, 10u64);
-    let s20: |ft|::SubstLookup = |ft|::boundary_subst_get(@bs, 20u64);
-    let s99: |ft|::SubstLookup = |ft|::boundary_subst_get(@bs, 99u64);
-    assert_true(s10.found && s10.target_id == 100u64);
-    assert_true(s20.found && s20.target_id == 205u64);
-    assert_true(!s99.found);
-
-    // BoundarySubstTable append-then-finalize (mirrors boundary_calls.rs::finalize_substitutions)
-    mutable bs_batch: |ft|::BoundarySubstTable;
-    assert_true(|ft|::boundary_subst_append(@mutable bs_batch, 30u64, 300u64));
-    assert_true(|ft|::boundary_subst_append(@mutable bs_batch, 10u64, 100u64));
-    assert_true(|ft|::boundary_subst_append(@mutable bs_batch, 20u64, 200u64));
-    assert_true(|ft|::boundary_subst_append(@mutable bs_batch, 20u64, 205u64));
-    assert_true(|ft|::boundary_subst_append(@mutable bs_batch, 10u64, 111u64));
-    |ft|::boundary_subst_finalize(@mutable bs_batch);
-    assert_true(bs_batch.len == 3u64);
-    let b10: |ft|::SubstLookup = |ft|::boundary_subst_get(@bs_batch, 10u64);
-    let b20: |ft|::SubstLookup = |ft|::boundary_subst_get(@bs_batch, 20u64);
-    let b30: |ft|::SubstLookup = |ft|::boundary_subst_get(@bs_batch, 30u64);
-    assert_true(b10.found && b10.target_id == 111u64);
-    assert_true(b20.found && b20.target_id == 205u64);
-    assert_true(b30.found && b30.target_id == 300u64);
-
-    // OwnedFrontierMatcher: duplicate claim refused, missing/double consume refused, exact coverage succeeds
-    mutable fm: |ft|::OwnedFrontierMatcher;
-    assert_true(|ft|::frontier_register_claim(@mutable fm, 40u64));
-    assert_true(|ft|::frontier_register_claim(@mutable fm, 15u64));
-    assert_true(!|ft|::frontier_register_claim(@mutable fm, 40u64));
-    assert_true(!|ft|::frontier_all_matched(@fm));
-    assert_true(!|ft|::frontier_consume_claim(@mutable fm, 99u64));
-    assert_true(|ft|::frontier_consume_claim(@mutable fm, 15u64));
-    assert_true(!|ft|::frontier_consume_claim(@mutable fm, 15u64));
-    assert_true(!|ft|::frontier_all_matched(@fm));
-    assert_true(|ft|::frontier_consume_claim(@mutable fm, 40u64));
-    assert_true(|ft|::frontier_all_matched(@fm));
-
-    // Unsorted visit, subst, and frontier tables fail closed instead of binary-searching corrupt data.
-    mutable bad_vt: |ft|::SortedVisitTable;
-    bad_vt.entries[0u64] = |ft|::VisitKey { block_id: 5u64, op_index: 0u64, location_id: 1u64 };
-    bad_vt.entries[1u64] = |ft|::VisitKey { block_id: 2u64, op_index: 0u64, location_id: 1u64 };
-    bad_vt.len = 2u64;
-    assert_true(|ft|::visit_table_enter(@mutable bad_vt, |ft|::VisitKey { block_id: 3u64, op_index: 0u64, location_id: 1u64 }) == 2u8);
-
-    mutable bad_bs: |ft|::BoundarySubstTable;
-    bad_bs.entries[0u64] = |ft|::PlaceSubstEntry { source_id: 30u64, target_id: 300u64 };
-    bad_bs.entries[1u64] = |ft|::PlaceSubstEntry { source_id: 10u64, target_id: 100u64 };
-    bad_bs.len = 2u64;
-    assert_true(!|ft|::boundary_subst_get(@bad_bs, 10u64).found);
-    assert_true(!|ft|::boundary_subst_insert(@mutable bad_bs, 20u64, 200u64));
-
-    mutable bad_fm: |ft|::OwnedFrontierMatcher;
-    bad_fm.claims[0u64] = 40u64;
-    bad_fm.claims[1u64] = 15u64;
-    bad_fm.len = 2u64;
-    bad_fm.matched = 3u64;
-    assert_true(!|ft|::frontier_all_matched(@bad_fm));
-    assert_true(!|ft|::frontier_register_claim(@mutable bad_fm, 25u64));
-    assert_true(!|ft|::frontier_consume_claim(@mutable bad_fm, 15u64));
-
-    // Corrupt matched bits outside 0..len fail closed in register and consume.
-    mutable corrupt_mask_fm: |ft|::OwnedFrontierMatcher;
-    assert_true(|ft|::frontier_register_claim(@mutable corrupt_mask_fm, 10u64));
-    corrupt_mask_fm.matched = 4u64;
-    assert_true(!|ft|::frontier_register_claim(@mutable corrupt_mask_fm, 20u64));
-    assert_true(!|ft|::frontier_consume_claim(@mutable corrupt_mask_fm, 10u64));
-}
-
-public machine test_frontier_matches_follow_inserted_claims()
-    satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap {
-    mutable frontier: |ft|::OwnedFrontierMatcher;
-    assert_true(|ft|::frontier_all_matched(@frontier));
-    assert_true(|ft|::frontier_register_claim(@mutable frontier, 40u64));
-    assert_true(|ft|::frontier_consume_claim(@mutable frontier, 40u64));
-    assert_true(|ft|::frontier_register_claim(@mutable frontier, 15u64));
-    assert_true(!|ft|::frontier_consume_claim(@mutable frontier, 40u64));
-    assert_true(|ft|::frontier_consume_claim(@mutable frontier, 15u64));
-    assert_true(|ft|::frontier_register_claim(@mutable frontier, 30u64));
-    assert_true(!|ft|::frontier_all_matched(@frontier));
-    assert_true(!|ft|::frontier_consume_claim(@mutable frontier, 15u64));
-    assert_true(!|ft|::frontier_consume_claim(@mutable frontier, 40u64));
-    assert_true(|ft|::frontier_consume_claim(@mutable frontier, 30u64));
-    assert_true(|ft|::frontier_all_matched(@frontier));
-}
-
-public machine test_frontier_inserts_at_capacity_boundary()
-    satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap {
-    mutable frontier: |ft|::OwnedFrontierMatcher;
-    fill(@mutable frontier, |ft|::FT_MAX_ROWS);
-    assert_true(|ft|::frontier_all_matched(@frontier));
-    assert_true(!|ft|::frontier_register_claim(@mutable frontier, 0u64));
-    assert_true(!|ft|::frontier_consume_claim(@mutable frontier, |ft|::FT_MAX_ROWS));
-    assert_true(|ft|::frontier_all_matched(@frontier));
-
-    machine fill(
-        matcher: @mutable |ft|::OwnedFrontierMatcher,
-        remaining: u64
-    )
-        crashes? Trap
-        terminates by remaining {
-        transition remaining > 0u64 {
-            true -> {
-                assert_true(|ft|::frontier_register_claim(matcher, remaining));
-                assert_true(!|ft|::frontier_all_matched(matcher));
-                assert_true(|ft|::frontier_consume_claim(matcher, remaining));
-                fill(matcher, remaining - 1u64)
-            },
-            false -> {}
-        }
-    }
-}
-
 public machine test_flat_scalar_and_resident_captures()
     satisfies PsiSemanticsScalarTargetRangesTests::run
     crashes? Trap {
@@ -370,218 +236,91 @@ public machine test_flat_scalar_and_resident_captures()
     assert_true(hit_last.found && hit_last.index == 2u64 && hit_last.status == |fc|::CAPTURE_COMPLETE && hit_last.payload_id == 51u64);
 }
 
-machine fill_storage_writes_loop(
-    table: @mutable |st|::StorageWriteTable,
-    step: u64,
-    limit: u64
-)
-    requires step <= limit && limit <= 64u64
-    terminates by limit - step
-    crashes? Trap {
-    transition step == limit {
-        true -> {},
-        false -> {
-            let at: |st|::StorageWritePos = |st|::StorageWritePos { block_id: step + 1u64, operation_index: step };
-            assert_true(|st|::storage_write_table_extend(table, at, 1u64));
-            fill_storage_writes_loop(table, step + 1u64, limit)
-        }
-    }
-}
-
-machine fill_visited_reads_loop(
-    set: @mutable |st|::VisitedReadSet,
-    step: u64,
-    limit: u64
-)
-    requires step <= limit && limit <= 64u64
-    terminates by limit - step
-    crashes? Trap {
-    transition step == limit {
-        true -> {},
-        false -> {
-            let key: |st|::VisitedReadKey = |st|::VisitedReadKey {
-                block_id: step + 1u64,
-                operation_index: step * 3u64,
-                location_id: step + 10u64
-            };
-            assert_true(|st|::visited_read_set_insert(set, key));
-            assert_true(!|st|::visited_read_set_insert(set, key));
-            fill_visited_reads_loop(set, step + 1u64, limit)
-        }
-    }
-}
-
-public machine test_storage_write_table_and_visited_read_set()
+public machine test_table_integrity()
     satisfies PsiSemanticsScalarTargetRangesTests::run
     crashes? Trap {
-    mutable writes: |st|::StorageWriteTable = |st|::storage_write_table_new();
-    fill_storage_writes_loop(@mutable writes, 0u64, 16u64);
-    assert_true(!writes.promoted && writes.entry_count == 16u64);
-    fill_storage_writes_loop(@mutable writes, 16u64, 32u64);
-    assert_true(writes.promoted && writes.entry_count == 32u64);
-    let repeat_at: |st|::StorageWritePos = |st|::StorageWritePos { block_id: 6u64, operation_index: 5u64 };
-    assert_true(|st|::storage_write_table_extend(@mutable writes, repeat_at, 2u64));
-    let hit: |st|::StorageWriteLookup = |st|::storage_write_table_get(@writes, repeat_at);
-    assert_true(hit.found && hit.write_count == 3u64);
-    let miss: |st|::StorageWriteLookup = |st|::storage_write_table_get(@writes, |st|::StorageWritePos { block_id: 999u64, operation_index: 0u64 });
-    assert_true(!miss.found);
+    mutable rows: [|ft|::PlaceSubstEntry; 3];
+    rows[0] = |ft|::PlaceSubstEntry { source_id: 30u64, target_id: 300u64 };
+    rows[1] = |ft|::PlaceSubstEntry { source_id: 10u64, target_id: 100u64 };
+    assert_true(!|ft|::boundary_subst_get(@rows[..], 2u64, 10u64).found);
+    assert_true(!|ft|::boundary_subst_insert(@mutable rows[..], 2u64, 20u64, 200u64).ok);
+    assert_true(|ft|::boundary_subst_finalize(@mutable rows[..], 2u64) == 2u64);
+    assert_true(|ft|::boundary_subst_insert(@mutable rows[..], 2u64, 20u64, 200u64).ok);
+    assert_true(!|ft|::boundary_subst_get(@rows[..], 3u64, 99u64).found);
+    assert_true(|ft|::boundary_subst_get(@rows[..], 3u64, 20u64).target_id == 200u64);
 
-    mutable visited: |st|::VisitedReadSet = |st|::visited_read_set_new();
-    fill_visited_reads_loop(@mutable visited, 0u64, 16u64);
-    assert_true(!visited.promoted && visited.entry_count == 16u64);
-    fill_visited_reads_loop(@mutable visited, 16u64, 36u64);
-    assert_true(visited.promoted && visited.entry_count == 36u64);
-    assert_true(!|st|::visited_read_set_insert(@mutable visited, |st|::VisitedReadKey { block_id: 1u64, operation_index: 0u64, location_id: 10u64 }));
+    mutable claims: [|ft|::FrontierClaim; 3];
+    claims[0] = |ft|::FrontierClaim { id: 40u64, matched: true };
+    claims[1] = |ft|::FrontierClaim { id: 15u64, matched: true };
+    assert_true(!|ft|::frontier_all_matched(@claims[..], 2u64));
+    assert_true(!|ft|::frontier_register_claim(@mutable claims[..], 2u64, 25u64).ok);
+    assert_true(!|ft|::frontier_consume_claim(@mutable claims[..], 2u64, 15u64));
+    assert_true(!|ft|::frontier_register_claim(@mutable claims[..], 1u64, 40u64).ok);
+    assert_true(!|ft|::frontier_consume_claim(@mutable claims[..], 1u64, 99u64));
+    assert_true(|ft|::frontier_register_claim(@mutable claims[..], 1u64, 15u64).ok);
+    assert_true(!|ft|::frontier_all_matched(@claims[..], 2u64));
+    assert_true(|ft|::frontier_consume_claim(@mutable claims[..], 2u64, 15u64));
+    assert_true(|ft|::frontier_all_matched(@claims[..], 2u64));
+    assert_true(!|ft|::frontier_all_matched(@claims[..], 4u64));
+
+    mutable reads: [|st|::VisitedRead; 3];
+    mutable slots: [u64; 1];
+    let first: |st|::VisitedReadKey = |st|::VisitedReadKey { block_id: 2u64, operation_index: 4u64, location_id: 9u64 };
+    let second: |st|::VisitedReadKey = |st|::VisitedReadKey { block_id: 1u64, operation_index: 0u64, location_id: 3u64 };
+    let third: |st|::VisitedReadKey = |st|::VisitedReadKey { block_id: 2u64, operation_index: 4u64, location_id: 5u64 };
+    assert_true(|st|::visited_read_set_insert(@mutable reads[..], 0u64, @mutable slots[..], first).inserted);
+    assert_true(|st|::visited_read_set_insert(@mutable reads[..], 1u64, @mutable slots[..], second).inserted);
+    assert_true(|st|::visited_read_set_insert(@mutable reads[..], 2u64, @mutable slots[..], third).inserted);
+    let duplicate: |st|::VisitedReadInsertResult = |st|::visited_read_set_insert(@mutable reads[..], 3u64, @mutable slots[..], first);
+    assert_true(duplicate.ok && !duplicate.inserted && duplicate.entry_count == 3u64);
+    assert_true(!|st|::visited_read_set_insert(@mutable reads[..], 4u64, @mutable slots[..], first).ok);
 }
 
-public machine test_wired_all_target_ranges_entrypoints()
+public machine test_substitution_and_claim_rows()
     satisfies PsiSemanticsScalarTargetRangesTests::run
     crashes? Trap {
-    // 1. calls
-    let uniq: [u64; 2] = [1u64, 2u64];
-    let dup: [u64; 2] = [2u64, 2u64];
-    assert_true(!|tr_ep|::target_ranges_has_duplicate_obligation(@uniq[..], 2u64));
-    assert_true(|tr_ep|::target_ranges_has_duplicate_obligation(@dup[..], 2u64));
-
-    // 2. flat_captures
-    mutable rows: [|fc|::FlatCaptureRow; 2] = [
-        |fc|::FlatCaptureRow {
-            position: |fc|::CapturePosition { block_id: 1u64, ordinal: 0u32 },
-            status: |fc|::CAPTURE_COMPLETE,
-            payload_id: 10u64
-        },
-        |fc|::FlatCaptureRow {
-            position: |fc|::CapturePosition { block_id: 2u64, ordinal: 0u32 },
-            status: |fc|::CAPTURE_COMPLETE,
-            payload_id: 20u64
-        }
-    ];
-    assert_true(|tr_ep|::target_ranges_canonicalize_captures(@mutable rows[..], 2u64).fast_path);
-
-    // 3. flat_tables
-    mutable vt: |ft|::SortedVisitTable;
-    let k: |ft|::VisitKey = |ft|::VisitKey { block_id: 1u64, op_index: 2u64, location_id: 3u64 };
-    assert_true(|tr_ep|::target_ranges_visit_table_enter(@mutable vt, k) == 0u8);
-    assert_true(|tr_ep|::target_ranges_visit_table_enter(@mutable vt, k) == 1u8);
-
-    // 4. guards
-    let g: |gd|::CanonicalGuard = |tr_ep|::target_ranges_canonicalize_guard_op(|gd|::OP_INT_LESS_OR_EQUAL, 5u64, 9u64, false, true);
-    assert_true(g.kind == |gd|::GUARD_COMPARISON && !g.positive);
-
-    // 5. scalar_target_ranges
-    let req: |str|::RangeRequirement = |tr_ep|::target_ranges_classify_unsigned_goal(|str|::GOAL_UNSIGNED_DIVISOR, false, 8u64, 255u64);
-    assert_true(req.applicable && !req.zero_admitted && req.min_val == 1u64);
-
-    // 6. storage
-    let writes: [|st|::StorageWriteRow; 1] = [|st|::StorageWriteRow { location_id: 1u64, is_copy: false, source_location_or_term: 42u64 }];
-    mutable pending: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable visited: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable out_terms: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    let tr_res: |st|::StorageTraceResult = |tr_ep|::target_ranges_trace_storage_sources(
-        @writes[..],
-        1u64,
-        1u64,
-        @mutable pending[..],
-        @mutable visited[..],
-        @mutable out_terms[..]
-    );
-    assert_true(tr_res.status == |st|::STORAGE_OK && tr_res.count == 1u64 && out_terms[0u64] == 42u64);
-}
-
-public machine test_unbounded_flat_tables_past_16()
-    satisfies PsiSemanticsScalarTargetRangesTests::run
-    crashes? Trap {
-    // 1. SortedVisitTable slices past FT_MAX_ROWS=16 (24 distinct keys inserted in reverse).
-    mutable visits: [|ft|::VisitKey; 24];
-    let v_len: u64 = enter_visits_desc(@mutable visits[..], 0u64, 0u64, 24u64);
-    assert_true(v_len == 24u64);
-    // Duplicate detection at head and tail returns status 1 without growing len.
-    let v_dup: |ft|::VisitEnterSliceResult = |tr_ep|::target_ranges_visit_table_enter_slices(
-        @mutable visits[..],
-        v_len,
-        |ft|::VisitKey { block_id: 1u64, op_index: 10u64, location_id: 100u64 }
-    );
-    assert_true(v_dup.status == 1u8 && v_dup.next_len == 24u64);
-    // Negative twin: 25th distinct key fails closed with status 2 without mutating len.
-    let v_ovf: |ft|::VisitEnterSliceResult = |tr_ep|::target_ranges_visit_table_enter_slices(
-        @mutable visits[..],
-        v_len,
-        |ft|::VisitKey { block_id: 99u64, op_index: 0u64, location_id: 0u64 }
-    );
-    assert_true(v_ovf.status == 2u8 && v_ovf.next_len == 24u64);
-
-    // 2. BoundarySubstTable slices past FT_MAX_ROWS=16 (26 raw appends with duplicates -> 24 finalized).
+    // Sort substitutions once (26 raw appends with duplicates -> 24 finalized).
     mutable substs: [|ft|::PlaceSubstEntry; 26];
     let raw_len: u64 = append_substs_desc(@mutable substs[..], 0u64, 0u64, 24u64);
-    let r_dup1: |ft|::SubstUpdateSliceResult = |tr_ep|::target_ranges_boundary_subst_append_slices(@mutable substs[..], raw_len, 10u64, 9010u64);
-    let r_dup2: |ft|::SubstUpdateSliceResult = |tr_ep|::target_ranges_boundary_subst_append_slices(@mutable substs[..], r_dup1.next_len, 24u64, 9024u64);
+    let r_dup1: |ft|::SubstUpdateResult = |ft|::boundary_subst_append(@mutable substs[..], raw_len, 10u64, 9010u64);
+    let r_dup2: |ft|::SubstUpdateResult = |ft|::boundary_subst_append(@mutable substs[..], r_dup1.next_len, 24u64, 9024u64);
     assert_true(r_dup1.ok && r_dup2.ok && r_dup2.next_len == 26u64);
     // Negative twin: 27th append fails closed at capacity.
-    let s_ovf: |ft|::SubstUpdateSliceResult = |tr_ep|::target_ranges_boundary_subst_append_slices(@mutable substs[..], 26u64, 99u64, 1u64);
+    let s_ovf: |ft|::SubstUpdateResult = |ft|::boundary_subst_append(@mutable substs[..], 26u64, 99u64, 1u64);
     assert_true(!s_ovf.ok && s_ovf.next_len == 26u64);
-    let fin_len: u64 = |tr_ep|::target_ranges_boundary_subst_finalize_slices(@mutable substs[..], 26u64);
+    let fin_len: u64 = |ft|::boundary_subst_finalize(@mutable substs[..], 26u64);
     assert_true(fin_len == 24u64);
     // Last-wins compaction verified for duplicated keys 10 and 24; untouched key 1 retains original target.
-    let lk10: |ft|::SubstLookup = |tr_ep|::target_ranges_boundary_subst_get_slices(@substs[..], fin_len, 10u64);
-    let lk24: |ft|::SubstLookup = |tr_ep|::target_ranges_boundary_subst_get_slices(@substs[..], fin_len, 24u64);
-    let lk1: |ft|::SubstLookup = |tr_ep|::target_ranges_boundary_subst_get_slices(@substs[..], fin_len, 1u64);
+    let lk10: |ft|::SubstLookup = |ft|::boundary_subst_get(@substs[..], fin_len, 10u64);
+    let lk24: |ft|::SubstLookup = |ft|::boundary_subst_get(@substs[..], fin_len, 24u64);
+    let lk1: |ft|::SubstLookup = |ft|::boundary_subst_get(@substs[..], fin_len, 1u64);
     assert_true(lk10.found && lk10.target_id == 9010u64);
     assert_true(lk24.found && lk24.target_id == 9024u64);
     assert_true(lk1.found && lk1.target_id == 1001u64);
     // Direct insert into free slots (len=24 -> 25) and in-place overwrite succeed.
-    let ins_new: |ft|::SubstUpdateSliceResult = |tr_ep|::target_ranges_boundary_subst_insert_slices(@mutable substs[..], fin_len, 50u64, 5000u64);
+    let ins_new: |ft|::SubstUpdateResult = |ft|::boundary_subst_insert(@mutable substs[..], fin_len, 50u64, 5000u64);
     assert_true(ins_new.ok && ins_new.next_len == 25u64);
-    let ins_upd: |ft|::SubstUpdateSliceResult = |tr_ep|::target_ranges_boundary_subst_insert_slices(@mutable substs[..], 25u64, 50u64, 5555u64);
+    let ins_upd: |ft|::SubstUpdateResult = |ft|::boundary_subst_insert(@mutable substs[..], 25u64, 50u64, 5555u64);
     assert_true(ins_upd.ok && ins_upd.next_len == 25u64);
-    assert_true(|tr_ep|::target_ranges_boundary_subst_get_slices(@substs[..], 25u64, 50u64).target_id == 5555u64);
+    assert_true(|ft|::boundary_subst_get(@substs[..], 25u64, 50u64).target_id == 5555u64);
 
-    // 3. OwnedFrontierMatcher slices past FT_MAX_ROWS=16 (24 claims with interleaved consume + insert).
-    mutable f_claims: [u64; 24];
-    mutable f_matched: [bool8; 24];
-    let f_len1: u64 = register_even_claims(@mutable f_claims[..], @mutable f_matched[..], 0u64, 0u64, 12u64);
-    assert_true(f_len1 == 12u64);
+    // Keep matches with their claims (80 claims with interleaved consume + insert).
+    mutable f_claims: [|ft|::FrontierClaim; 80];
+    let f_len1: u64 = register_claims(@mutable f_claims[..], 0u64, 0u64, 0u64, 40u64);
+    assert_true(f_len1 == 40u64);
     // Consume claim 10 before registering odd claims; its matched flag must stay attached after shifts!
-    assert_true(|tr_ep|::target_ranges_frontier_consume_claim_slices(@f_claims[..], @mutable f_matched[..], f_len1, 10u64));
-    assert_true(!|tr_ep|::target_ranges_frontier_consume_claim_slices(@f_claims[..], @mutable f_matched[..], f_len1, 10u64));
-    let f_len2: u64 = register_odd_claims(@mutable f_claims[..], @mutable f_matched[..], f_len1, 0u64, 12u64);
-    assert_true(f_len2 == 24u64);
-    // Negative twin: 25th distinct claim fails closed without mutating len.
-    let f_ovf: |ft|::FrontierRegisterSliceResult = |tr_ep|::target_ranges_frontier_register_claim_slices(
-        @mutable f_claims[..],
-        @mutable f_matched[..],
-        f_len2,
-        999u64
-    );
-    assert_true(!f_ovf.ok && f_ovf.next_len == 24u64);
-    // Claim 10 must STILL be matched after inserting 12 odd claims around it!
-    assert_true(!|tr_ep|::target_ranges_frontier_consume_claim_slices(@f_claims[..], @mutable f_matched[..], f_len2, 10u64));
-    assert_true(!|tr_ep|::target_ranges_frontier_all_matched_slices(@f_claims[..], @f_matched[..], f_len2));
-    consume_remaining_claims(@f_claims[..], @mutable f_matched[..], f_len2, 0u64, 24u64);
-    assert_true(|tr_ep|::target_ranges_frontier_all_matched_slices(@f_claims[..], @f_matched[..], f_len2));
-
-    machine enter_visits_desc(
-        entries: @mutable [|ft|::VisitKey],
-        len: u64,
-        step: u64,
-        total: u64
-    ) -> u64
-        requires step <= total && total <= 24u64
-        terminates by total - step
-        crashes? Trap {
-        transition step < total {
-            false -> len,
-            true -> {
-                let id: u64 = total - step;
-                let res: |ft|::VisitEnterSliceResult = |tr_ep|::target_ranges_visit_table_enter_slices(
-                    entries,
-                    len,
-                    |ft|::VisitKey { block_id: id, op_index: id * 10u64, location_id: id * 100u64 }
-                );
-                assert_true(res.status == 0u8 && res.next_len == step + 1u64);
-                enter_visits_desc(entries, res.next_len, step + 1u64, total)
-            }
-        }
-    }
+    assert_true(|ft|::frontier_consume_claim(@mutable f_claims[..], f_len1, 10u64));
+    assert_true(!|ft|::frontier_consume_claim(@mutable f_claims[..], f_len1, 10u64));
+    let f_len2: u64 = register_claims(@mutable f_claims[..], 1u64, f_len1, 0u64, 40u64);
+    assert_true(f_len2 == 80u64);
+    // Negative twin: 81st distinct claim fails closed without mutating len.
+    let f_ovf: |ft|::FrontierRegisterResult = |ft|::frontier_register_claim(@mutable f_claims[..], f_len2, 999u64);
+    assert_true(!f_ovf.ok && f_ovf.next_len == 80u64);
+    // Claim 10 must STILL be matched after inserting 40 odd claims around it!
+    assert_true(!|ft|::frontier_consume_claim(@mutable f_claims[..], f_len2, 10u64));
+    assert_true(!|ft|::frontier_all_matched(@f_claims[..], f_len2));
+    consume_remaining_claims(@mutable f_claims[..], f_len2, 0u64, 80u64);
+    assert_true(|ft|::frontier_all_matched(@f_claims[..], f_len2));
 
     machine append_substs_desc(
         entries: @mutable [|ft|::PlaceSubstEntry],
@@ -596,181 +335,130 @@ public machine test_unbounded_flat_tables_past_16()
             false -> len,
             true -> {
                 let src: u64 = total - step;
-                let res: |ft|::SubstUpdateSliceResult = |tr_ep|::target_ranges_boundary_subst_append_slices(entries, len, src, 1000u64 + src);
+                let res: |ft|::SubstUpdateResult = |ft|::boundary_subst_append(entries, len, src, 1000u64 + src);
                 assert_true(res.ok && res.next_len == step + 1u64);
                 append_substs_desc(entries, res.next_len, step + 1u64, total)
             }
         }
     }
 
-    machine register_even_claims(
-        claims: @mutable [u64],
-        matched: @mutable [bool8],
+    machine register_claims(
+        claims: @mutable [|ft|::FrontierClaim],
+        parity: u64,
         len: u64,
         step: u64,
         total: u64
     ) -> u64
-        requires step <= total && total <= 12u64
+        requires step <= total && total <= 40u64 && parity <= 1u64
         terminates by total - step
         crashes? Trap {
         transition step < total {
             false -> len,
             true -> {
-                let res: |ft|::FrontierRegisterSliceResult = |tr_ep|::target_ranges_frontier_register_claim_slices(claims, matched, len, step * 2u64);
-                assert_true(res.ok && res.next_len == step + 1u64);
-                register_even_claims(claims, matched, res.next_len, step + 1u64, total)
-            }
-        }
-    }
-
-    machine register_odd_claims(
-        claims: @mutable [u64],
-        matched: @mutable [bool8],
-        len: u64,
-        step: u64,
-        total: u64
-    ) -> u64
-        requires step <= total && total <= 12u64
-        terminates by total - step
-        crashes? Trap {
-        transition step < total {
-            false -> len,
-            true -> {
-                let res: |ft|::FrontierRegisterSliceResult = |tr_ep|::target_ranges_frontier_register_claim_slices(claims, matched, len, step * 2u64 + 1u64);
-                assert_true(res.ok && res.next_len == 12u64 + step + 1u64);
-                register_odd_claims(claims, matched, res.next_len, step + 1u64, total)
+                let res: |ft|::FrontierRegisterResult = |ft|::frontier_register_claim(claims, len, step * 2u64 + parity);
+                assert_true(res.ok && res.next_len == parity * total + step + 1u64);
+                register_claims(claims, parity, res.next_len, step + 1u64, total)
             }
         }
     }
 
     machine consume_remaining_claims(
-        claims: @[u64],
-        matched: @mutable [bool8],
+        claims: @mutable [|ft|::FrontierClaim],
         len: u64,
         step: u64,
         total: u64
     )
-        requires step <= total && total <= 24u64
+        requires step <= total && total <= 80u64
         terminates by total - step
         crashes? Trap {
         transition step < total {
             false -> {},
             true -> {
-                let fresh: bool8 = |tr_ep|::target_ranges_frontier_consume_claim_slices(claims, matched, len, step);
+                let fresh: bool8 = |ft|::frontier_consume_claim(claims, len, step);
                 assert_true(fresh == (step != 10u64));
-                consume_remaining_claims(claims, matched, len, step + 1u64, total)
+                consume_remaining_claims(claims, len, step + 1u64, total)
             }
         }
     }
 }
 
-public machine test_unbounded_storage_tables_past_64()
+public machine test_storage_index_promotion_and_capacity()
     satisfies PsiSemanticsScalarTargetRangesTests::run
     crashes? Trap {
-    // 1. StorageWriteTable slices past STORAGE_OPEN_MAX_ENTRIES=64 (80 entries, non-power-of-two 160 slots).
+    // 1. StorageWriteTable promotion (80 entries, non-power-of-two 160 slots).
     mutable w_entries: [|st|::StorageWriteBucket; 80];
     mutable w_slots: [u64; 160];
-    let w_mid: |st|::StorageWriteUpdateSliceResult = fill_writes_slices(@mutable w_entries[..], 0u64, @mutable w_slots[..], false, 0u64, 16u64);
-    assert_true(w_mid.ok && !w_mid.promoted && w_mid.entry_count == 16u64);
-    // Negative twin: promotion with too-small slots slice fails closed without mutating count/promoted.
+    let w_mid: |st|::StorageWriteUpdateResult = fill_writes(@mutable w_entries[..], 0u64, @mutable w_slots[..], 0u64, 16u64);
+    assert_true(w_mid.ok && w_mid.entry_count == 16u64);
+    // Negative twin: promotion with too-small slots slice fails closed without mutating the count.
     mutable tiny_slots: [u64; 8];
-    let w_bad_promo: |st|::StorageWriteUpdateSliceResult = |tr_ep|::target_ranges_storage_write_table_extend_slices(
+    let w_bad_promo: |st|::StorageWriteUpdateResult = |st|::storage_write_table_extend(
         @mutable w_entries[..],
         w_mid.entry_count,
         @mutable tiny_slots[..],
-        w_mid.promoted,
         |st|::StorageWritePos { block_id: 999u64, operation_index: 0u64 },
         1u64
     );
-    assert_true(!w_bad_promo.ok && !w_bad_promo.promoted && w_bad_promo.entry_count == 16u64);
+    assert_true(!w_bad_promo.ok && w_bad_promo.entry_count == 16u64);
     // Fill entries 16..80 (promotes on 17th entry into 160 slots).
-    let w_full: |st|::StorageWriteUpdateSliceResult = fill_writes_slices(
-        @mutable w_entries[..],
-        w_mid.entry_count,
-        @mutable w_slots[..],
-        w_mid.promoted,
-        16u64,
-        80u64
-    );
-    assert_true(w_full.ok && w_full.promoted && w_full.entry_count == 80u64);
+    let w_full: |st|::StorageWriteUpdateResult = fill_writes(@mutable w_entries[..], w_mid.entry_count, @mutable w_slots[..], 16u64, 80u64);
+    assert_true(w_full.ok && w_full.entry_count == 80u64);
     // Extend an existing promoted entry and verify lookup.
     let target_pos: |st|::StorageWritePos = |st|::StorageWritePos { block_id: 75u64, operation_index: 74u64 };
-    let w_ext: |st|::StorageWriteUpdateSliceResult = |tr_ep|::target_ranges_storage_write_table_extend_slices(
+    let w_ext: |st|::StorageWriteUpdateResult = |st|::storage_write_table_extend(
         @mutable w_entries[..],
         w_full.entry_count,
         @mutable w_slots[..],
-        w_full.promoted,
         target_pos,
         4u64
     );
     assert_true(w_ext.ok && w_ext.entry_count == 80u64);
-    let w_hit: |st|::StorageWriteLookup = |tr_ep|::target_ranges_storage_write_table_get_slices(
-        @w_entries[..],
-        w_ext.entry_count,
-        @w_slots[..],
-        w_ext.promoted,
-        target_pos
-    );
+    let w_hit: |st|::StorageWriteLookup = |st|::storage_write_table_get(@w_entries[..], w_ext.entry_count, @w_slots[..], target_pos);
     assert_true(w_hit.found && w_hit.write_count == 5u64);
-    let w_miss: |st|::StorageWriteLookup = |tr_ep|::target_ranges_storage_write_table_get_slices(
+    let w_miss: |st|::StorageWriteLookup = |st|::storage_write_table_get(
         @w_entries[..],
         w_ext.entry_count,
         @w_slots[..],
-        w_ext.promoted,
         |st|::StorageWritePos { block_id: 9999u64, operation_index: 0u64 }
     );
     assert_true(!w_miss.found);
     // Negative twins: 81st entry fails closed at capacity; u64 write_count overflow fails closed.
-    let w_ovf: |st|::StorageWriteUpdateSliceResult = |tr_ep|::target_ranges_storage_write_table_extend_slices(
+    let w_ovf: |st|::StorageWriteUpdateResult = |st|::storage_write_table_extend(
         @mutable w_entries[..],
         w_ext.entry_count,
         @mutable w_slots[..],
-        w_ext.promoted,
         |st|::StorageWritePos { block_id: 500u64, operation_index: 1u64 },
         1u64
     );
     assert_true(!w_ovf.ok && w_ovf.entry_count == 80u64);
-    let w_sum_ovf: |st|::StorageWriteUpdateSliceResult = |tr_ep|::target_ranges_storage_write_table_extend_slices(
+    let w_sum_ovf: |st|::StorageWriteUpdateResult = |st|::storage_write_table_extend(
         @mutable w_entries[..],
         w_ext.entry_count,
         @mutable w_slots[..],
-        w_ext.promoted,
         target_pos,
         18446744073709551615u64
     );
     assert_true(!w_sum_ovf.ok);
 
-    // 2. VisitedReadSet slices past STORAGE_OPEN_MAX_ENTRIES=64 (80 entries, 160 slots).
-    mutable v_hashes: [u64; 80];
-    mutable v_entries: [|st|::VisitedReadKey; 80];
+    // 2. VisitedReadSet promotion (80 entries, 160 slots).
+    mutable v_entries: [|st|::VisitedRead; 80];
     mutable v_slots: [u64; 160];
-    let v_mid: |st|::VisitedReadInsertSliceResult = fill_visited_slices(
-        @mutable v_hashes[..],
-        @mutable v_entries[..],
-        0u64,
-        @mutable v_slots[..],
-        false,
-        0u64,
-        16u64
-    );
-    assert_true(v_mid.ok && !v_mid.promoted && v_mid.entry_count == 16u64);
-    let v_full: |st|::VisitedReadInsertSliceResult = fill_visited_slices(
-        @mutable v_hashes[..],
+    let v_mid: |st|::VisitedReadInsertResult = fill_visited(@mutable v_entries[..], 0u64, @mutable v_slots[..], 0u64, 16u64);
+    assert_true(v_mid.ok && v_mid.entry_count == 16u64);
+    let failed: |st|::VisitedReadInsertResult = |st|::visited_read_set_insert(
         @mutable v_entries[..],
         v_mid.entry_count,
-        @mutable v_slots[..],
-        v_mid.promoted,
-        16u64,
-        80u64
+        @mutable tiny_slots[..],
+        |st|::VisitedReadKey { block_id: 42u64, operation_index: 1u64, location_id: 4u64 }
     );
-    assert_true(v_full.ok && v_full.promoted && v_full.entry_count == 80u64);
+    assert_true(!failed.ok && !failed.inserted && failed.entry_count == 16u64 && v_entries[16].key.block_id == 0u64);
+    let v_full: |st|::VisitedReadInsertResult = fill_visited(@mutable v_entries[..], v_mid.entry_count, @mutable v_slots[..], 16u64, 80u64);
+    assert_true(v_full.ok && v_full.entry_count == 80u64);
     // Duplicate key returns ok=true, inserted=false without mutating entry_count.
-    let v_dup: |st|::VisitedReadInsertSliceResult = |tr_ep|::target_ranges_visited_read_set_insert_slices(
-        @mutable v_hashes[..],
+    let v_dup: |st|::VisitedReadInsertResult = |st|::visited_read_set_insert(
         @mutable v_entries[..],
         v_full.entry_count,
         @mutable v_slots[..],
-        v_full.promoted,
         |st|::VisitedReadKey {
             block_id: 79u64,
             operation_index: 158u64,
@@ -779,15 +467,26 @@ public machine test_unbounded_storage_tables_past_64()
     );
     assert_true(v_dup.ok && !v_dup.inserted && v_dup.entry_count == 80u64);
     // Negative twin: 81st distinct key fails closed with ok=false.
-    let v_ovf: |st|::VisitedReadInsertSliceResult = |tr_ep|::target_ranges_visited_read_set_insert_slices(
-        @mutable v_hashes[..],
+    let v_ovf: |st|::VisitedReadInsertResult = |st|::visited_read_set_insert(
         @mutable v_entries[..],
         v_full.entry_count,
         @mutable v_slots[..],
-        v_full.promoted,
         |st|::VisitedReadKey { block_id: 800u64, operation_index: 1u64, location_id: 2u64 }
     );
     assert_true(!v_ovf.ok && !v_ovf.inserted && v_ovf.entry_count == 80u64);
+
+    // Refuse a truncated promoted index even when the key is already present.
+    assert_true(!|st|::storage_write_table_extend(@mutable w_entries[..], w_ext.entry_count, @mutable tiny_slots[..], target_pos, 1u64).ok);
+    assert_true(|st|::storage_write_table_get(@w_entries[..], w_ext.entry_count, @w_slots[..], target_pos).write_count == 5u64);
+
+    // Poison the only occupied slot. A probe must refuse it before using a later vacancy.
+    mutable corrupt: [u64; 160];
+    corrupt[0] = 18u64;
+    let zero_pos: |st|::StorageWritePos = |st|::StorageWritePos { block_id: 0u64, operation_index: 0u64 };
+    assert_true(!|st|::storage_write_table_extend(@mutable w_entries[..], 17u64, @mutable corrupt[..], zero_pos, 1u64).ok);
+    let zero_key: |st|::VisitedReadKey = |st|::VisitedReadKey { block_id: 0u64, operation_index: 0u64, location_id: 0u64 };
+    assert_true(!|st|::visited_read_set_insert(@mutable v_entries[..], 17u64, @mutable corrupt[..], zero_key).ok);
+    assert_true(corrupt[1] == 0u64);
 
     // 3. Negative twin: trace_storage_sources fails closed with STORAGE_ERR_LIMIT on out_terms overflow.
     let two_writes: [|st|::StorageWriteRow; 2] = [
@@ -805,7 +504,7 @@ public machine test_unbounded_storage_tables_past_64()
     mutable pend_1: [u64; 4];
     mutable vis_1: [u64; 4];
     mutable out_1: [u64; 1];
-    let ovf_trace: |st|::StorageTraceResult = |tr_ep|::target_ranges_trace_storage_sources(
+    let ovf_trace: |st|::StorageTraceResult = |st|::trace_storage_sources(
         @two_writes[..],
         2u64,
         1u64,
@@ -815,60 +514,49 @@ public machine test_unbounded_storage_tables_past_64()
     );
     assert_true(ovf_trace.status == |st|::STORAGE_ERR_LIMIT);
 
-    machine fill_writes_slices(
+    machine fill_writes(
         entries: @mutable [|st|::StorageWriteBucket],
         count: u64,
         slots: @mutable [u64],
-        promoted: bool8,
         step: u64,
         limit: u64
-    ) -> |st|::StorageWriteUpdateSliceResult
+    ) -> |st|::StorageWriteUpdateResult
         requires step <= limit && limit <= 80u64
         terminates by limit - step
         crashes? Trap {
         transition step == limit {
-            true -> |st|::StorageWriteUpdateSliceResult { ok: true, entry_count: count, promoted: promoted },
+            true -> |st|::StorageWriteUpdateResult { ok: true, entry_count: count },
             false -> {
-                let res: |st|::StorageWriteUpdateSliceResult = |tr_ep|::target_ranges_storage_write_table_extend_slices(
+                let res: |st|::StorageWriteUpdateResult = |st|::storage_write_table_extend(
                     entries,
                     count,
                     slots,
-                    promoted,
                     |st|::StorageWritePos { block_id: step + 1u64, operation_index: step },
                     1u64
                 );
                 assert_true(res.ok && res.entry_count == step + 1u64);
-                fill_writes_slices(entries, res.entry_count, slots, res.promoted, step + 1u64, limit)
+                fill_writes(entries, res.entry_count, slots, step + 1u64, limit)
             }
         }
     }
 
-    machine fill_visited_slices(
-        hashes: @mutable [u64],
-        entries: @mutable [|st|::VisitedReadKey],
+    machine fill_visited(
+        entries: @mutable [|st|::VisitedRead],
         count: u64,
         slots: @mutable [u64],
-        promoted: bool8,
         step: u64,
         limit: u64
-    ) -> |st|::VisitedReadInsertSliceResult
+    ) -> |st|::VisitedReadInsertResult
         requires step <= limit && limit <= 80u64
         terminates by limit - step
         crashes? Trap {
         transition step == limit {
-            true -> |st|::VisitedReadInsertSliceResult {
-                    ok: true,
-                    inserted: true,
-                    entry_count: count,
-                    promoted: promoted
-                },
+            true -> |st|::VisitedReadInsertResult { ok: true, inserted: true, entry_count: count },
             false -> {
-                let res: |st|::VisitedReadInsertSliceResult = |tr_ep|::target_ranges_visited_read_set_insert_slices(
-                    hashes,
+                let res: |st|::VisitedReadInsertResult = |st|::visited_read_set_insert(
                     entries,
                     count,
                     slots,
-                    promoted,
                     |st|::VisitedReadKey {
                         block_id: step,
                         operation_index: step * 2u64,
@@ -876,7 +564,7 @@ public machine test_unbounded_storage_tables_past_64()
                     }
                 );
                 assert_true(res.ok && res.inserted && res.entry_count == step + 1u64);
-                fill_visited_slices(hashes, entries, res.entry_count, slots, res.promoted, step + 1u64, limit)
+                fill_visited(entries, res.entry_count, slots, step + 1u64, limit)
             }
         }
     }
