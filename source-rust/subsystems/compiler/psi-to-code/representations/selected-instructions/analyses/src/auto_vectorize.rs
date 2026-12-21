@@ -72,6 +72,8 @@ mod model;
 mod narrow_integer_tests;
 mod reduction;
 mod saturating;
+mod straight_line;
+pub use straight_line::StraightLinePack;
 #[cfg(test)]
 mod tests;
 mod transform;
