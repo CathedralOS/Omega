@@ -28,39 +28,6 @@ public data ByteSeqReadResult [copy] {
     value: u64;
 }
 
-// Resident selectors identify actual storage. Field steps use terminal
-// identities, while the leaf field in the operation uses a structural ID.
-machine resident_path(
-    steps: @[|sp|::PathSegment],
-    index: u64
-) -> bool8
-    requires index <= steps.length
-    terminates by steps.length - index {
-    transition {
-        index == steps.length -> true,
-        _ -> {
-            let step: |sp|::PathSegment = steps[index];
-            let valid: bool8 = match {
-                step.kind == |sp|::SP_SEG_FIELD -> step.a != 0 && step.a <= 4294967295,
-                step.kind == |sp|::SP_SEG_CASE -> step.a != 0,
-                step.kind == |sp|::SP_SEG_REFERENT -> step.a == 0,
-                _ -> step.kind == |sp|::SP_SEG_FIXED_INDEX
-            };
-            match valid && step.b == 0 {
-                false -> false,
-                true -> resident_path(steps, index + 1)
-            }
-        }
-    }
-}
-
-machine valid_span(
-    steps: @[|sp|::PathSegment],
-    path: |sp|::PathSpan
-) -> bool8 {
-    path.start <= steps.length && path.len <= steps.length - path.start
-}
-
 // Owner rows are the live map. Zero is the missing-owner handle. A duplicate
 // nearest ancestor or invalid span cannot silently change the selected backing.
 data OwnerMatch [copy] {
@@ -82,11 +49,9 @@ machine nearest_owner(
         owners[index].place.opaque_identity != parent.opaque_identity -> nearest_owner(owners, steps, parent, index + 1, nearest),
         _ -> {
             let path: |sp|::PathSpan = owners[index].place.path;
-            let prefix: |sp|::PathSpan = |sp|::PathSpan { start: parent.path.start, len: path.len };
             match {
-                !valid_span(steps, path) -> OwnerMatch { valid: false, handle: 0 },
-                path.len > parent.path.len || !|sp|::structural_paths_select_same_location(steps, prefix, path) ->
-                    nearest_owner(owners, steps, parent, index + 1, nearest),
+                !|sp|::valid_runtime_path(steps, path, true) -> OwnerMatch { valid: false, handle: 0 },
+                !|sp|::structural_path_starts_with(steps, parent.path, path) -> nearest_owner(owners, steps, parent, index + 1, nearest),
                 nearest.handle == 0 || path.len > owners[nearest.handle - 1].place.path.len ->
                     nearest_owner(owners, steps, parent, index + 1, OwnerMatch { valid: true, handle: index + 1 }),
                 path.len == owners[nearest.handle - 1].place.path.len ->
@@ -116,7 +81,7 @@ public machine resolve_package_owner_member(
             let selected: @[|sp|::PathSegment] = @steps[path.start..path.start + path.len];
             let owner: OwnerMatch = nearest_owner(owners, steps, parent, 0, OwnerMatch { valid: true, handle: 0 });
             match {
-                !owner.valid || !resident_path(selected, 0) -> 0,
+                !owner.valid || !|sp|::valid_runtime_path(steps, path, true) -> 0,
                 owner.handle == 0 -> public_field,
                 owner.handle > owners.length -> 0,
                 _ -> {

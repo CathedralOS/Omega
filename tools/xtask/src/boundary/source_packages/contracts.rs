@@ -44,6 +44,13 @@ pub(super) fn permits(owner: &str, provider: &str, file: &str, imported: Option<
         imported.is_none_or(|name| file.strip_prefix(owner) == Some(consumer) && name == module)
     };
 
+    if owner == "source/subsystems/interpreter/memory/memory-references"
+        && provider == "source/subsystems/compiler/psi/semantics/structural/projections"
+    {
+        return reads_from("/placed/placed_transfer.omg", "static_path.omg")
+            || reads_from("/memory_references_test.omg", "static_path.omg")
+            || reads_from("/memory_references_extra_test.omg", "static_path.omg");
+    }
     // Copies read live descriptors and Psi field requirements. Only the
     // observer and its tests resolve nominal owners through Psi projections.
     if owner == "source/subsystems/interpreter/instructions/structural/structural-copy-observe" {
@@ -1110,9 +1117,30 @@ mod tests {
     }
 
     #[test]
-    fn only_observations_read_structural_projection_rows() {
+    fn observation_and_transfer_paths_read_only_static_projections() {
         let copy = "source/subsystems/interpreter/instructions/structural/structural-copy-observe";
         let projections = "source/subsystems/compiler/psi/semantics/structural/projections";
+        let memory = "source/subsystems/interpreter/memory/memory-references";
+        let transfer = format!("{memory}/placed/placed_transfer.omg");
+        assert!(permits(memory, projections, "build.omg", None));
+        assert!(permits(
+            memory,
+            projections,
+            &transfer,
+            Some("static_path.omg")
+        ));
+        assert!(!permits(
+            memory,
+            projections,
+            &transfer,
+            Some("primitive_place.omg")
+        ));
+        assert!(!permits(
+            memory,
+            projections,
+            &format!("{memory}/views/capture.omg"),
+            Some("static_path.omg")
+        ));
         assert!(permits(copy, projections, "build.omg", None));
         for file in [
             "structural_observations.omg",

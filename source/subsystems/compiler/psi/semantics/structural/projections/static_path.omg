@@ -191,80 +191,96 @@ public data StructuralCaseRow [copy] {
     fields_len: u64;
 }
 
-machine same_location_seg(
-    left: PathSegment,
-    right: PathSegment
+// Runtime fields select terminal identities. Resident paths contain only
+// materialized selectors. Projections may additionally describe a collection,
+// a runtime index with its proof, or a representation view.
+public machine valid_runtime_path(
+    steps: @[PathSegment],
+    path: PathSpan,
+    resident: bool8
 ) -> bool8 {
-    transition left.kind != right.kind {
-        true -> false,
-        false -> {
-            transition left.kind == SP_SEG_RUNTIME_INDEX {
-                // RuntimeIndex compares only index value `a`, ignoring obligation metadata `b`.
-                true -> {
-                    left.a == right.a
-                },
-                false -> {
-                    left.a == right.a && left.b == right.b
+    transition {
+        path.start > steps.length || path.len > steps.length - path.start -> false,
+        _ -> valid_steps(@steps[path.start..path.start + path.len], resident, 0)
+    }
+
+    machine valid_steps(
+        steps: @[PathSegment],
+        resident: bool8,
+        index: u64
+    ) -> bool8
+        requires index <= steps.length
+        terminates by steps.length - index {
+        transition {
+            index == steps.length -> true,
+            _ -> {
+                let step: PathSegment = steps[index];
+                let valid: bool8 = match {
+                    step.kind == SP_SEG_FIELD -> step.a != 0 && step.a <= 4294967295 && step.b == 0,
+                    step.kind == SP_SEG_CASE -> step.a != 0 && step.b == 0,
+                    step.kind == SP_SEG_FIXED_INDEX -> step.b == 0,
+                    step.kind == SP_SEG_REFERENT -> step.a == 0 && step.b == 0,
+                    resident -> false,
+                    step.kind == SP_SEG_ALL_ELEMENTS -> step.a == 0 && step.b == 0,
+                    step.kind == SP_SEG_FIXED_RANGE -> step.a <= step.b,
+                    step.kind == SP_SEG_RUNTIME_INDEX -> step.a != 0 && step.b != 0,
+                    _ -> step.kind == SP_SEG_REP_VIEW && step.a != 0
+                };
+                match valid {
+                    false -> false,
+                    true -> valid_steps(steps, resident, index + 1)
                 }
             }
         }
     }
 }
 
-machine same_location_step(
-    segs: @[PathSegment],
-    l_start: u64,
-    r_start: u64,
-    offset: u64,
-    len: u64
-) -> bool8
-    requires offset <= len
-    requires l_start <= segs.length
-    requires len <= segs.length - l_start
-    requires r_start <= segs.length
-    requires len <= segs.length - r_start
-    terminates by len - offset {
-    transition offset == len {
-        true -> true,
-        false -> {
-            transition same_location_seg(segs[l_start + offset], segs[r_start + offset]) {
-                false -> false,
-                true -> same_location_step(segs, l_start, r_start, offset + 1u64, len)
-            }
+// A location comparison can ignore a runtime index's obligation. A custody
+// prefix must match the exact claim path including the obligation.
+machine prefix_matches(
+    steps: @[PathSegment],
+    path: PathSpan,
+    prefix: PathSpan,
+    exact: bool8
+) -> bool8 {
+    transition {
+        path.start > steps.length || path.len > steps.length - path.start -> false,
+        prefix.start > steps.length || prefix.len > steps.length - prefix.start -> false,
+        prefix.len > path.len -> false,
+        _ -> compare(@steps[path.start..path.start + path.len], @steps[prefix.start..prefix.start + prefix.len], exact, 0)
+    }
+
+    machine compare(
+        path: @[PathSegment],
+        prefix: @[PathSegment],
+        exact: bool8,
+        index: u64
+    ) -> bool8
+        requires index <= prefix.length && prefix.length <= path.length
+        terminates by prefix.length - index {
+        transition {
+            index == prefix.length -> true,
+            path[index].kind != prefix[index].kind || path[index].a != prefix[index].a -> false,
+            path[index].b != prefix[index].b && (exact || path[index].kind != SP_SEG_RUNTIME_INDEX) -> false,
+            _ -> compare(path, prefix, exact, index + 1)
         }
     }
 }
 
-// Mirrors `structural_paths_select_same_location`.
+public machine structural_path_starts_with(
+    steps: @[PathSegment],
+    path: PathSpan,
+    prefix: PathSpan
+) -> bool8 {
+    prefix_matches(steps, path, prefix, true)
+}
+
 public machine structural_paths_select_same_location(
     segs: @[PathSegment],
     left: PathSpan,
     right: PathSpan
 ) -> bool8 {
-    transition left.len != right.len {
-        true -> false,
-        false -> {
-            transition left.start <= segs.length {
-                false -> false,
-                true -> {
-                    transition right.start <= segs.length {
-                        false -> false,
-                        true -> {
-                            transition left.len <= segs.length - left.start {
-                                false -> false,
-                                true -> {
-                                    transition right.len <= segs.length - right.start {
-                                        false -> false,
-                                        true -> same_location_step(segs, left.start, right.start, 0u64, left.len)
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
+    left.len == right.len && prefix_matches(segs, left, right, false)
 }
 
 machine is_element_selector(
