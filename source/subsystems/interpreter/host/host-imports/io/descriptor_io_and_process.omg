@@ -14,6 +14,7 @@ public const DESCRIPTOR_ABI_LINUX_LIBC: u8 = 3u8;
 public const LINUX_VFS_MAX_TRANSFER_BYTES: u64 = 2147418112u64;
 public const WINDOWS_CMDLINE_MAX_UTF16_UNITS: u64 = 32767u64;
 public const FIRST_LINUX_CMDLINE_FD: i64 = 1000i64;
+public const MAXIMUM_LINUX_CMDLINE_OPEN_FILES: u64 = 1024u64;
 
 public const QUOTE_STATUS_OK: u8 = 0u8;
 public const QUOTE_STATUS_BUFFER_TOO_SMALL: u8 = 1u8;
@@ -357,7 +358,7 @@ public machine linux_cmdline_open_slot(
     slots: @mutable [ModeledCmdlineSlot],
     slot_count: u64
 ) -> CmdlineOpenResult {
-    match slot_count > slots.length || slot_count > 1000000u64 {
+    match slot_count > slots.length || slot_count > MAXIMUM_LINUX_CMDLINE_OPEN_FILES {
         true -> CmdlineOpenResult { succeeded: false, file_descriptor: -1i64 },
         false -> {
             let found_index: u64 = find_closed_cmdline_slot_loop(slots, 0u64, slot_count);
@@ -1180,7 +1181,10 @@ public machine validate_linux_cmdline_openat_request(
         true -> false,
         false -> {
             let nul_pos: u64 = find_nul_byte_loop(path_bytes, 0u64);
-            proc_bytes_eq(@path_bytes[0u64..nul_pos], "/proc/self/cmdline")
+            match nul_pos < path_bytes.length {
+                true -> proc_bytes_eq(@path_bytes[0u64..nul_pos], "/proc/self/cmdline"),
+                false -> false
+            }
         }
     }
 }

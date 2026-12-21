@@ -2,6 +2,7 @@ use io/descriptor_io_and_process.omg as proc;
 use io/filesystem_and_stdio.omg as fs_stdio;
 use io/macos_gui.omg as mgui;
 use io/program_launch_policy.omg as plp;
+use io/scalar_record_and_network_address.omg as srna;
 use io/windows_network_and_gui.omg as wng;
 use host_imports_dispatch.omg as hid;
 use host_imports.omg as hie;
@@ -2031,14 +2032,41 @@ public machine test_topology_admission_and_sysctl_codecs()
         @open_order[..]
     ).status == |topo|::TOPO_ADMIT_ERR_CONTRACT);
 
-    // 3. Darwin sysctl fallback keys, C-string NUL length, and LE output encoding.
+    // 3. Darwin sysctl allowlist, fallback keys, C-string NUL length, and LE output encoding.
     let key_bytes: [u8; 5] = [97u8, 98u8, 0u8, 99u8, 100u8];
     require_true(|topo|::extract_c_string_prefix_len(@key_bytes[..]) == 2u64);
+    let terminated_key: |topo|::CStringPrefixResult = |topo|::extract_nul_terminated_c_string_prefix(@key_bytes[..]);
+    require_true(terminated_key.has_terminator && terminated_key.byte_length == 2u64);
+    let unterminated_key: [u8; 2] = [97u8, 98u8];
+    let missing_nul: |topo|::CStringPrefixResult = |topo|::extract_nul_terminated_c_string_prefix(@unterminated_key[..]);
+    require_true(!missing_nul.has_terminator && missing_nul.byte_length == 0u64);
+    require_true(|topo|::is_allowed_darwin_cpu_topology_sysctl_key("hw.physicalcpu"));
+    require_true(|topo|::is_allowed_darwin_cpu_topology_sysctl_key("hw.logicalcpu"));
+    require_true(|topo|::is_allowed_darwin_cpu_topology_sysctl_key("hw.perflevel0.physicalcpu"));
+    require_true(|topo|::is_allowed_darwin_cpu_topology_sysctl_key("hw.perflevel1.physicalcpu"));
+    require_true(|topo|::is_allowed_darwin_cpu_topology_sysctl_key("hw.cachelinesize"));
+    require_true(|topo|::is_allowed_darwin_cpu_topology_sysctl_key("hw.l1dcachesize"));
+    require_true(|topo|::is_allowed_darwin_cpu_topology_sysctl_key("hw.l2cachesize"));
+    require_true(!|topo|::is_allowed_darwin_cpu_topology_sysctl_key("-a"));
+    require_true(!|topo|::is_allowed_darwin_cpu_topology_sysctl_key("kern.boottime"));
+    require_true(!|topo|::is_allowed_darwin_cpu_topology_sysctl_key("hw.memsize"));
+    require_true(!|topo|::is_allowed_darwin_cpu_topology_sysctl_key(""));
     let q_l2: |topo|::SysctlQueryResult = |topo|::query_darwin_sysctl_fallback("hw.l2cachesize", 8u64);
     require_true(q_l2.found && q_l2.value == 524288u64);
     let q_p0: |topo|::SysctlQueryResult = |topo|::query_darwin_sysctl_fallback("hw.perflevel0.physicalcpu", 10u64);
     require_true(q_p0.found && q_p0.value == 10u64);
     require_true(!|topo|::query_darwin_sysctl_fallback("kern.unknown", 8u64).found);
+    require_true(!|topo|::query_darwin_sysctl_fallback("-a", 8u64).found);
+    // Reject topology descriptor tables larger than MAXIMUM_LINUX_TOPOLOGY_OPEN_FILES.
+    mutable small_topo_slots: [|topo|::LinuxTopologySlot; 2];
+    let over_topo_cap: |topo|::LinuxTopologyOpenResult = |topo|::linux_topology_open_slot(
+        @mutable small_topo_slots[..],
+        |topo|::MAXIMUM_LINUX_TOPOLOGY_OPEN_FILES + 1u64,
+        |topo|::LINUX_O_RDONLY_CLOEXEC,
+        "/sys/devices/system/cpu/online",
+        5u64
+    );
+    require_true(!over_topo_cap.succeeded && over_topo_cap.file_descriptor == -1i32);
 
     mutable oldp: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     mutable oldlenp_small: [u8; 8] = [4u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
@@ -2454,12 +2482,18 @@ public machine test_process_identity_and_cmdline_admission_and_codecs()
     );
     require_true(lin_open.status == |proc|::PROC_ADMIT_OK && lin_open.operation == |proc|::LINUX_CMDLINE_OP_OPENAT && lin_open.serves_contained_execution);
     require_true(|proc|::validate_linux_cmdline_openat_request(-100i64, 0i64, 0i64, "/proc/self/cmdline\0ignored"));
-    require_true(!|proc|::validate_linux_cmdline_openat_request(-100i64, 1i64, 0i64, "/proc/self/cmdline"));
+    require_true(!|proc|::validate_linux_cmdline_openat_request(-100i64, 0i64, 0i64, "/proc/self/cmdline"));
+    require_true(!|proc|::validate_linux_cmdline_openat_request(-100i64, 1i64, 0i64, "/proc/self/cmdline\0"));
 
     mutable slots: [|proc|::ModeledCmdlineSlot; 2] = [
         |proc|::ModeledCmdlineSlot { is_open: false, byte_offset: 0u64 },
         |proc|::ModeledCmdlineSlot { is_open: false, byte_offset: 0u64 }
     ];
+    let over_cmdline_cap: |proc|::CmdlineOpenResult = |proc|::linux_cmdline_open_slot(@mutable slots[..], |proc|::MAXIMUM_LINUX_CMDLINE_OPEN_FILES + 1u64);
+    require_true(!over_cmdline_cap.succeeded && over_cmdline_cap.file_descriptor == -1i64);
+    require_true(|srna|::can_mint_address_occurrence(0u64, |srna|::MAXIMUM_ADDRESS_OCCURRENCES));
+    require_true(|srna|::can_mint_address_occurrence(|srna|::MAXIMUM_ADDRESS_OCCURRENCES - 1u64, |srna|::MAXIMUM_ADDRESS_OCCURRENCES));
+    require_true(!|srna|::can_mint_address_occurrence(|srna|::MAXIMUM_ADDRESS_OCCURRENCES, |srna|::MAXIMUM_ADDRESS_OCCURRENCES + 1u64));
     let opened: |proc|::CmdlineOpenResult = |proc|::linux_cmdline_open_slot(@mutable slots[..], 2u64);
     require_true(opened.succeeded && opened.file_descriptor == |proc|::FIRST_LINUX_CMDLINE_FD);
     require_true(|proc|::linux_cmdline_close_slot(@mutable slots[..], 2u64, opened.file_descriptor) == 0i32);
