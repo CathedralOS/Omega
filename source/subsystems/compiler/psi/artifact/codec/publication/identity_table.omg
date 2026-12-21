@@ -335,11 +335,13 @@ machine intern_declaration(
             }
         }
     };
-    transition nominal.ok && nominal.length <= 8192 && parameters.ok && parameters.length <= 8192 {
+    let nominal_length: u64 = nominal.length;
+    let parameter_length: u64 = parameters.length;
+    transition nominal.ok && nominal_length <= 8192 && parameters.ok && parameter_length <= 8192 {
         true -> {
             mutable callable: [u8; 8192];
             mutable signature: |identity|::Writer = |identity|::start();
-            |identity|::named_callable(@mutable callable[..], @mutable signature, @machine_text[0..nominal.length], @coordinates[0..parameters.length], "");
+            |identity|::named_callable(@mutable callable[..], @mutable signature, @machine_text[0..nominal_length], @coordinates[0..parameter_length], "");
             transition signature.ok && signature.length <= 8192 {
                 true ->
                     intern_names(
@@ -348,7 +350,7 @@ machine intern_declaration(
                         index,
                         @input.machines[index].package_key,
                         path,
-                        @machine_text[0..nominal.length],
+                        @machine_text[0..nominal_length],
                         @callable[0..signature.length]
                     ),
                 _ -> false

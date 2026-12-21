@@ -2302,7 +2302,7 @@ machine indexed_read(
         stride != 1 && mul_at >= operations.length -> rejected,
         stride == 0 || place == 0 || place > locals.homes.length || place > locals.arrays.length -> rejected,
         measured != (index.measurement != 0) || (measured && (index.extent != 0 || shape.byte_size == 0 || shape.byte_size > 8)) -> rejected,
-        projected_view && (member || stride > 512 || op.constant_high > stride -| (shape.byte_size as u64)) -> rejected,
+        projected_view && (member || stride > 512 || (shape.byte_size as u64) > stride || op.constant_high > stride - (shape.byte_size as u64)) -> rejected,
         !projected_view && measured && op.constant_high != 0 -> rejected,
         member && record == 0 -> rejected,
         (!member && index.extent != (locals.arrays[place - 1].extent as u64)) || index.obligation == 0 || index.value == 0 || index.value >= |ir|::MAX_ABSTRACT_VREGS ->
@@ -2594,7 +2594,7 @@ machine store_view_element(
     transition {
         !projected && ((stride != 1 && stride != 2 && stride != 4 && stride != 8) || index.extent != 0 || index.projected_bytes != 0 || op.constant_high != 0) ->
             rejected,
-        projected && (index.extent != 0 || stride == 0 || stride > 512 || write_bytes == 0 || write_bytes > 8 || field_offset > stride -| write_bytes) ->
+        projected && (index.extent != 0 || stride == 0 || stride > 512 || write_bytes == 0 || write_bytes > 8 || write_bytes > stride || field_offset > stride - write_bytes) ->
             rejected,
         place == 0 || place > locals.homes.length || !|sets|::contains (locals.layout.byte_views, place) -> rejected,
         value == 0 || value >= |ir|::MAX_ABSTRACT_VREGS -> rejected,
