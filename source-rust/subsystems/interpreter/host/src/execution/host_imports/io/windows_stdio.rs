@@ -392,14 +392,20 @@ impl TerminalImportAdapter for WindowsStdIoImport<'_> {
 impl TerminalEffectHandler for WindowsStdIoImport<'_> {
     fn storage_requirements(
         &self,
-        _boundary: BoundaryMachineId,
+        boundary: BoundaryMachineId,
         _arguments: &[TerminalScalarValue],
     ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
         terminal_interpreter::TerminalCallStorageRequirements {
             original: false,
-            arguments: match self.operation {
-                WindowsStdIoOperation::ReadFile | WindowsStdIoOperation::WriteFile => &[1],
-                WindowsStdIoOperation::GetStdHandle | WindowsStdIoOperation::GetLastError => &[],
+            arguments: if boundary != self.boundary {
+                &[]
+            } else {
+                match self.operation {
+                    WindowsStdIoOperation::ReadFile | WindowsStdIoOperation::WriteFile => &[1],
+                    WindowsStdIoOperation::GetStdHandle | WindowsStdIoOperation::GetLastError => {
+                        &[]
+                    }
+                }
             },
         }
     }

@@ -372,14 +372,18 @@ impl TerminalImportAdapter for DescriptorIoImport<'_> {
 impl TerminalEffectHandler for DescriptorIoImport<'_> {
     fn storage_requirements(
         &self,
-        _boundary: semantic_vocabulary::BoundaryMachineId,
+        boundary: semantic_vocabulary::BoundaryMachineId,
         _arguments: &[terminal_interpreter::TerminalScalarValue],
     ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
         terminal_interpreter::TerminalCallStorageRequirements {
             original: false,
-            arguments: match self.contract.buffer {
-                DescriptorBuffer::Aggregate(_) => &[0],
-                DescriptorBuffer::Scalar(_) | DescriptorBuffer::Bytes => &[],
+            arguments: if boundary != self.contract.boundary {
+                &[]
+            } else {
+                match self.contract.buffer {
+                    DescriptorBuffer::Aggregate(_) => &[0],
+                    DescriptorBuffer::Scalar(_) | DescriptorBuffer::Bytes => &[],
+                }
             },
         }
     }

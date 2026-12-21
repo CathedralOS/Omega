@@ -529,12 +529,16 @@ impl TerminalEffectHandler for LinuxFilesystemImport {
 
     fn storage_requirements(
         &self,
-        _: semantic_vocabulary::BoundaryMachineId,
+        boundary: semantic_vocabulary::BoundaryMachineId,
         _: &[TerminalScalarValue],
     ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
         terminal_interpreter::TerminalCallStorageRequirements {
             original: false,
-            arguments: &self.captured_arguments,
+            arguments: if boundary == self.boundary {
+                &self.captured_arguments
+            } else {
+                &[]
+            },
         }
     }
 

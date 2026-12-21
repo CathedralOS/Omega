@@ -193,12 +193,16 @@ import_signature_via_clone!(IntegerParsingImport, contained: |_adapter| true);
 impl TerminalEffectHandler for IntegerParsingImport {
     fn storage_requirements(
         &self,
-        _: semantic_vocabulary::BoundaryMachineId,
+        boundary: semantic_vocabulary::BoundaryMachineId,
         _arguments: &[terminal_interpreter::TerminalScalarValue],
     ) -> terminal_interpreter::TerminalCallStorageRequirements<'_> {
         terminal_interpreter::TerminalCallStorageRequirements {
             original: false,
-            arguments: &[0, 1],
+            arguments: if boundary == self.boundary {
+                &[0, 1]
+            } else {
+                &[]
+            },
         }
     }
 
