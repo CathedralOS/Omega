@@ -758,7 +758,7 @@ machine emit_block_ops(
                         unsupported -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_UNSUPPORTED_TYPE),
                         !emitted.ok || call_slot >= workspace.input.ops.length || inst_slot >= program.origins.length ->
                             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
-                        borrowed && |returned_borrow|::writable(result_shape.access) && !|returned_borrow|::invalidate_sources(program, instruction, @workspace.value_places[..], @mutable workspace.changed_homes[..]) ->
+                        borrowed && |returned_borrow|::writable(result_shape.access) && !|returned_borrow|::invalidate_sources(@typed.pool, program, instruction, @workspace.value_places[..], @mutable workspace.changed_homes[..]) ->
                             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
                         opcode == |lowered_ir|::OP_CALL && !|block_state|::record_progress(@mutable workspace.input, program, state, verdict.progress_calls[inst_slot]) ->
                             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),

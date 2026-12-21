@@ -111,8 +111,8 @@ public machine settings_inputs(
     let inputs: u32 = field_type(resolved, program, owner, 1, "inputs");
     let nested: u32 = |types|::type_data_a(@typed.pool, inputs);
     transition {
-        field_count(program, owner) != 2 || field_type(resolved, program, owner, 0, "disabled") != |types|::TYPE_BOOL -> 0,
-        field_count(program, nested) != 1 || field_type(resolved, program, nested, 0, "private_filesystem") != |types|::TYPE_BOOL -> 0,
+        field_count(program, owner) != 2 || !|types|::is_boolean_type(@typed.pool, field_type(resolved, program, owner, 0, "disabled")) -> 0,
+        field_count(program, nested) != 1 || !|types|::is_boolean_type(@typed.pool, field_type(resolved, program, nested, 0, "private_filesystem")) -> 0,
         _ -> inputs
     }
 }
@@ -150,13 +150,10 @@ public machine retain(
                         |types|::SelectionReceiver::Tests { shared } -> loan.type_id == shared,
                         _ -> false
                     };
-                    valid && tests_field(resolved, typed, program, loan, value) && field_count(program, tests) == 1 && field_type(
-                        resolved,
-                        program,
-                        tests,
-                        0,
-                        "disabled"
-                    ) == |types|::TYPE_BOOL && prepare(typed, author, row.operands, slot, site, pending, bindings)
+                    valid && tests_field(resolved, typed, program, loan, value) && field_count(program, tests) == 1 && |types|::is_boolean_type(
+                        @typed.pool,
+                        field_type(resolved, program, tests, 0, "disabled")
+                    ) && prepare(typed, author, row.operands, slot, site, pending, bindings)
                 },
                 inst.arg_a != row.commit -> false,
                 _ -> {

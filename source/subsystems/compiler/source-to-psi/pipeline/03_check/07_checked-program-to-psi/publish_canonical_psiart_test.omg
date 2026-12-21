@@ -555,16 +555,31 @@ public machine test_returned_loan_excludes_only_a_proven_disjoint_home()
     bufs.workspace.value_places[0] = |projection|::Place { id: 1, access: |declaration|::ACCESS_MUTABLE_BORROW, .. };
     bufs.workspace.value_places[1] = |projection|::Place { id: 2, access: |declaration|::ACCESS_MUTABLE_BORROW, .. };
     mutable changed: [bool; 2];
-    require_ok(|returned_borrow|::invalidate_sources(@program, call, @bufs.workspace.value_places[..], @mutable changed[..]));
+    require_ok(|returned_borrow|::invalidate_sources(@typed.pool, @program, call, @bufs.workspace.value_places[..], @mutable changed[..]));
     require_ok(changed[0] && !changed[1]);
     changed[0] = false;
     bufs.workspace.value_places[1].access = |declaration|::ACCESS_WRITE_ONLY_BORROW;
     program.insts[3].imm_u64 = 0;
-    require_ok(|returned_borrow|::invalidate_sources(@program, call, @bufs.workspace.value_places[..], @mutable changed[..]));
+    require_ok(|returned_borrow|::invalidate_sources(@typed.pool, @program, call, @bufs.workspace.value_places[..], @mutable changed[..]));
     require_ok(!changed[0] && changed[1]);
     changed[1] = false;
     program.insts[3].op = |lowered_ir|::OP_LOAD_LOCAL;
-    require_ok(|returned_borrow|::invalidate_sources(@program, call, @bufs.workspace.value_places[..], @mutable changed[..]));
+    require_ok(|returned_borrow|::invalidate_sources(@typed.pool, @program, call, @bufs.workspace.value_places[..], @mutable changed[..]));
+    require_ok(changed[0] && changed[1]);
+    // Sized boolean selector (bool8) must also resolve the returned loan branch.
+    let bool8_ty: u32 = |typed_table|::intern_boolean(@mutable typed.pool, 8);
+    program.insts[3].op = |lowered_ir|::OP_CONST_BOOL;
+    program.insts[3].type_id = bool8_ty;
+    program.insts[3].imm_u64 = 1;
+    changed[0] = false;
+    changed[1] = false;
+    require_ok(|returned_borrow|::invalidate_sources(@typed.pool, @program, call, @bufs.workspace.value_places[..], @mutable changed[..]));
+    require_ok(changed[0] && !changed[1]);
+    // Non-boolean selector must stay conservative and invalidate both homes.
+    program.insts[3].type_id = |typed_table|::TYPE_U8;
+    changed[0] = false;
+    changed[1] = false;
+    require_ok(|returned_borrow|::invalidate_sources(@typed.pool, @program, call, @bufs.workspace.value_places[..], @mutable changed[..]));
     require_ok(changed[0] && changed[1]);
 }
 
