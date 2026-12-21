@@ -40,6 +40,10 @@ including nested helpers. The [lowerer](../../02_lower/05_prepared-typed-trees-t
 supplies the private ranking parameter. The checker recognizes unchanged
 immutable unsigned parameters and proved decrements by positive constants.
 For slice lengths it also recognizes checked windows on the ranked input.
+For `Nat::BoundedDistance`, a transfer must preserve the endpoint. An exact
+increase decreases the distance only when a parameter bound or the checked
+cursor interval proves that the cursor starts below the endpoint. Once the
+distance reaches zero, another increase cannot establish termination.
 An established positive start removes at least one element.
 Every cyclic call needs a tail position. Every terminating cycle must include
 a strict decrease, and every edge on it must have a proved comparison.

@@ -4793,3 +4793,15 @@ public machine test_lifetime_record_defaults_require_a_zeroable_active_case()
     require_ok(|envelope|::parse_through_check_text(borrowed, @mutable workspace) in |envelope|::ParseThroughCheckResult::CheckRefused);
     require_ok(workspace.verdict.refusal.kind == |checked|::CHECK_REFUSAL_UNINITIALIZED_LOCAL);
 }
+
+public machine test_bounded_distance_requires_a_strict_step_before_the_endpoint()
+    satisfies ResolvePipelineTests::run
+    crashes? Trap {
+    mutable workspace: |envelope|::Stage06Workspace;
+    let strict: @[u8] = "machine walk(cursor: u64) -> u64 requires cursor <= 4 terminates by (cursor, 4) -> Nat::BoundedDistance { transition cursor < 4 { true -> step(cursor), false -> cursor } } machine step(cursor: u64) -> u64 requires cursor < 4 terminates by (cursor, 4) -> Nat::BoundedDistance { walk(cursor + 1) } machine main() {}";
+    let same: @[u8] = "machine walk(cursor: u64) -> u64 requires cursor <= 4 terminates by (cursor, 4) -> Nat::BoundedDistance { transition cursor < 4 { true -> step(cursor), false -> cursor } } machine step(cursor: u64) -> u64 requires cursor < 4 terminates by (cursor, 4) -> Nat::BoundedDistance { walk(cursor) } machine main() {}";
+    let clamped: @[u8] = "machine walk(cursor: u64) -> u64 requires cursor <= 4 terminates by (cursor, 3) -> Nat::BoundedDistance { transition cursor < 4 { true -> step(cursor), false -> cursor } } machine step(cursor: u64) -> u64 requires cursor < 4 terminates by (cursor, 3) -> Nat::BoundedDistance { walk(cursor + 1) } machine main() {}";
+    require_ok(|envelope|::parse_through_check_text(strict, @mutable workspace) in |envelope|::ParseThroughCheckResult::Complete);
+    refuse_cycle(same, @mutable workspace);
+    refuse_cycle(clamped, @mutable workspace);
+}

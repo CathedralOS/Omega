@@ -43,6 +43,8 @@ derives the range from the resulting type.
 [Ranking inputs](read/proofs/ranking_inputs.omg) retain the termination opt-out and the
 parameter local selected by a direct natural or slice length ranking for
 each specialization. A built-in `length` read retains its receiver's identity.
+For `Nat::BoundedDistance`, keep both the cursor and the selected endpoint.
+A fixed endpoint retains its value. A length endpoint retains the collection parameter.
 The [lowered checker](../../03_check/06_lowered-program-to-checked-program/call_progress.omg)
 uses that local to compare the callee's argument with the caller's rank.
 Computed rankings and custom views do not supply a direct parameter identity.

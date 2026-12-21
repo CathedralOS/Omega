@@ -47,6 +47,23 @@ public machine progress(
                 derive_termination: !declaration.is_public && declaration.native_callback_parameters.count == 0,
                 ..
             },
+        // Admission above lowering accepts two subjects only for BoundedDistance.
+        declaration.ranking_subjects.count == 2 && declaration.ranking_view.count != 0 && declaration.ranking_view_arguments.count == 0 && declaration.ranking_range.arena_index == 0 -> {
+            let first: u64 = declaration.ranking_subjects.start.arena_index as u64;
+            distance_progress(
+                tables,
+                resolved,
+                typed,
+                declaration,
+                program,
+                first_local,
+                operand(tables, typed, first).handle,
+                operand(tables, typed, first + 1).handle,
+                true,
+                1,
+                0
+            )
+        },
         // Stage 06 reads rank_local as a decreasing scalar or collection length.
         // IncreasingTo measures distance to its argument, never the cursor itself.
         declaration.ranking_subjects.count != 1 || declaration.ranking_view_arguments.count != 0 || declaration.ranking_range.arena_index != 0 ->
@@ -212,39 +229,68 @@ public machine progress(
                     |exprs|::ExpressionNode::Binary { expression } ->
                         match expression.operator {
                             |exprs|::BinaryOperator::Subtract -> {
-                                let left_id: u64 = expression.left.arena_index as u64;
-                                let left_slot: u64 = left_id -| 1u64;
-                                let right_id: u64 = expression.right.arena_index as u64;
-                                let upper_is_length: bool = left_id > 0u64 && left_slot < tables.expressions.nodes.length && left_slot < typed.member_fields.length
-                                    && left_slot < typed.expr_types.length && typed.member_fields[left_slot] == 0 && typed.expr_types[left_slot] == |tside|::TYPE_U64
-                                    && (tables.expressions.nodes[left_slot] in |exprs|::ExpressionNode::Member);
-                                let upper_name_id: u64 = match upper_is_length && left_id > 0u64 && left_slot < tables.expressions.nodes.length {
-                                    true ->
-                                        match tables.expressions.nodes[left_slot] {
-                                            |exprs|::ExpressionNode::Member { value } -> value.receiver.arena_index as u64,
-                                            _ -> 0u64
-                                        },
-                                    false -> left_id
-                                };
-                                let upper_local: u32 = name_local(tables, resolved, declaration, program, first_local, upper_name_id);
-                                let cursor_local: u32 = name_local(tables, resolved, declaration, program, first_local, right_id);
-                                match upper_local != 0u32 && cursor_local != 0u32 && upper_local != cursor_local {
-                                    true ->
-                                        |lpir|::MachineProgress {
-                                            rank_local: cursor_local,
-                                            rank_upper_local: upper_local,
-                                            rank_upper_is_length: upper_is_length,
-                                            rank_scale: scl.scale_val,
-                                            rank_offset: off.offset_val,
-                                            ..
-                                        },
-                                    false -> |lpir|::MachineProgress { .. }
-                                }
+                                distance_progress(
+                                    tables,
+                                    resolved,
+                                    typed,
+                                    declaration,
+                                    program,
+                                    first_local,
+                                    expression.right,
+                                    expression.left,
+                                    false,
+                                    scl.scale_val,
+                                    off.offset_val
+                                )
                             },
                             _ -> |lpir|::MachineProgress { .. }
                         },
                     _ -> |lpir|::MachineProgress { .. }
                 }
+        }
+    }
+
+    machine distance_progress(
+        tables: @|trees|::SyntaxTreeTables,
+        resolved: @|rside|::ResolvedSyntaxSideTable,
+        typed: @|tside|::TypedSyntaxSideTable,
+        declaration: @|machines|::Machine,
+        program: @|lpir|::LoweredProgram,
+        first_local: u32,
+        cursor: |rel|::PageHandle,
+        upper: |rel|::PageHandle,
+        bounded: bool,
+        scale: u64,
+        offset: u64
+    ) -> |lpir|::MachineProgress {
+        let left_id: u64 = upper.arena_index as u64;
+        let right_id: u64 = cursor.arena_index as u64;
+        let left_slot: u64 = left_id -| 1u64;
+        let upper_is_length: bool = left_id > 0u64 && left_slot < tables.expressions.nodes.length && left_slot < typed.member_fields.length && left_slot < typed.expr_types.length
+            && typed.member_fields[left_slot] == 0 && typed.expr_types[left_slot] == |tside|::TYPE_U64 && (tables.expressions.nodes[left_slot] in |exprs|::ExpressionNode::Member);
+        let upper_name_id: u64 = match upper_is_length && left_id > 0u64 && left_slot < tables.expressions.nodes.length {
+            true ->
+                match tables.expressions.nodes[left_slot] {
+                    |exprs|::ExpressionNode::Member { value } -> value.receiver.arena_index as u64,
+                    _ -> 0u64
+                },
+            false -> left_id
+        };
+        let upper_local: u32 = name_local(tables, resolved, declaration, program, first_local, upper_name_id);
+        let cursor_local: u32 = name_local(tables, resolved, declaration, program, first_local, right_id);
+        match (upper_local != 0u32 || (bounded && is_integer_literal(tables, upper))) && cursor_local != 0u32 && upper_local != cursor_local {
+            true ->
+                |lpir|::MachineProgress {
+                    rank_local: cursor_local,
+                    bounded_distance: bounded,
+                    fixed_limit: integer_literal_u64(tables, upper),
+                    rank_upper_local: upper_local,
+                    rank_upper_is_length: upper_is_length,
+                    rank_scale: scale,
+                    rank_offset: offset,
+                    ..
+                },
+            false -> |lpir|::MachineProgress { .. }
         }
     }
 }

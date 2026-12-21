@@ -179,6 +179,8 @@ public data MachineProgress [copy] {
     rank_local: u32;
     rank_upper_local: u32;
     rank_upper_is_length: bool;
+    bounded_distance: bool;
+    fixed_limit: u64;
     rank_scale: u64;
     rank_offset: u64;
 }
