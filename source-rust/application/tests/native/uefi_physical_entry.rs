@@ -873,6 +873,43 @@ terminates?
     let artifact = CanonicalTerminalArtifact::from_bytes(&std::fs::read(&psi_path).unwrap())
         .expect("saved UEFI handoff Psi artifact must reopen cleanly");
     let module = artifact.semantic_module();
+    let runtime_domain = module
+        .types
+        .structural_domains
+        .iter()
+        .find(|domain| {
+            module
+                .identities
+                .text(domain.identity)
+                .is_some_and(|name| name.contains("EfiRuntimeServicesFirmwareTable"))
+        })
+        .expect("runtime table domain");
+    let runtime_policy = runtime_domain
+        .access_policy
+        .as_ref()
+        .expect("runtime field rules");
+    assert_eq!(runtime_policy.observations.len(), 14);
+    for ((_, path), demand) in &runtime_policy.observations {
+        assert!(matches!(
+            path.as_deref(),
+            Some([terminal_psi::StructuralPathSegment::Field(_)])
+        ));
+        let (observation, _) = demand.expect("read-only runtime field");
+        let (_, permissions) = observation.stored_permissions();
+        assert!(permissions.read && !permissions.write && !permissions.take && !permissions.swap);
+    }
+    // A boundary taking the whole shared table cannot assume that every
+    // field remains readable after narrowing even one observation.
+    terminal_semantics::structural_qualifications::validate(module).unwrap();
+    let mut narrowed = module.clone();
+    let restricted = narrowed
+        .types
+        .structural_domains
+        .iter_mut()
+        .find(|domain| domain.id == runtime_domain.id)
+        .unwrap();
+    restricted.access_policy.as_mut().unwrap().observations[0].1 = None;
+    assert!(terminal_semantics::structural_qualifications::validate(&narrowed).is_err());
     // An access-only domain may narrow the borrowed Ready referent. It
     // cannot also issue an authority seal or assert facts about the bytes.
     let (plan, policy) = module

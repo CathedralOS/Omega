@@ -54,7 +54,7 @@ pub(super) fn settle(
             .type_reference_handles(item.trait_arguments);
         if arguments.is_empty()
             && library_member(input, path, LAYOUT, "AccessPolicy")
-            && let Some((plan, placed)) = plan.policy_plan()
+            && let Some((plan, placed)) = plan.policy_plan(index)
             && let Some(plan) =
                 plan.map_operands(|&operand| input.dense_index.expression_slot(operand))
         {
@@ -171,13 +171,24 @@ impl<'ctx> Plan<'ctx> {
         let syntax = self.0.syntax;
         let (owner, field) = match path {
             [owner, member] => (owner.as_str(syntax), member.as_str(syntax)),
+            [alias, owner, member]
+                if semantic_vocabulary::SourceLocator::alias_component(alias.as_str(syntax))
+                    .is_some() =>
+            {
+                return Some(PolicyRegion::Field {
+                    owner: format!("{}::{}", alias.as_str(syntax), owner.as_str(syntax)),
+                    field: member.as_str(syntax).to_owned(),
+                });
+            }
             [owner, case_name, member] => {
                 return Some(PolicyRegion::Field {
                     owner: owner.as_str(syntax).to_owned(),
                     field: format!("{}::{}", case_name.as_str(syntax), member.as_str(syntax)),
                 });
             }
-            [qualified] => qualified.as_str(syntax).split_once("::")?,
+            [qualified] => {
+                semantic_vocabulary::SourceLocator::qualified_member(qualified.as_str(syntax))?
+            }
             _ => return None,
         };
         Some(PolicyRegion::Field {
@@ -251,14 +262,65 @@ impl<'ctx> Plan<'ctx> {
         None
     }
 
-    fn policy_plan(&self) -> Option<(AccessPolicyPlan<ExpressionHandle>, bool)> {
+    fn field_entry(
+        &self,
+        index: &DeclarationIndex,
+        value: ExpressionHandle,
+    ) -> Option<(ExpressionHandle, ExpressionHandle)> {
+        let entry = |expression| self.fields(expression, "AccessFieldEntry", ["field", "access"]);
+        if let Some([field, access]) = entry(value) {
+            return Some((field, access));
+        }
+        // A single-expression constructor may forward its field parameter.
+        // Resolve the actual declaration and require a closed permission value.
+        let ExpressionNode::Call(call) = self.node(value)? else {
+            return None;
+        };
+        let syntax = self.0.syntax;
+        let [argument] = syntax.expressions.expression_handles(call.arguments) else {
+            return None;
+        };
+        let symbol = self
+            .0
+            .resolved
+            .expression_symbol(self.0.dense_index, call.callee)?;
+        let machine = index.machine_syntax(syntax, index.machine_by_symbol(symbol.raw())?)?;
+        let items = &syntax.items;
+        let [state] = items.state_handles(machine.states) else {
+            return None;
+        };
+        let state = items.state(*state);
+        if !call.machine_arguments.is_empty()
+            || !machine.type_parameters.is_empty()
+            || !machine.contracts.is_empty()
+            || !state.contracts.is_empty()
+        {
+            return None;
+        }
+        let [parameter] = items.state_parameters(state.parameters) else {
+            return None;
+        };
+        let [result] = items.statements(state.statements) else {
+            return None;
+        };
+        let [field, access] = entry(self.result(*result)?)?;
+        self.local(field, items.state_parameter(*parameter).name.as_str(syntax))?;
+        Some((*argument, access))
+    }
+
+    fn policy_plan(
+        &self,
+        index: &DeclarationIndex,
+    ) -> Option<(AccessPolicyPlan<ExpressionHandle>, bool)> {
         use language_core::ReferenceAccess;
         let syntax = self.0.syntax;
         let (parameter, statements) = self.body("AccessPolicy")?;
         let mut readers = Vec::new();
         let mut writers = Vec::new();
-        let mut observations = Vec::new();
-        let mut has_field_entries = false;
+        // observe appends at field_count. Indexed writes can arrive out of
+        // order or replace a slot before the plan returns.
+        let mut entries = [None; 32];
+        let mut count = 0;
         let mut placed = false;
         let value = match statements {
             [result] => self.result(*result)?,
@@ -266,7 +328,7 @@ impl<'ctx> Plan<'ctx> {
                 let StatementNode::LocalData(plan) = syntax.statements.statement(*binding) else {
                     return None;
                 };
-                placed = plan.is_mutable && rules.len() <= 32;
+                placed = plan.is_mutable;
                 let plan_name = plan.name.as_str(syntax);
                 self.local(self.result(*result)?, plan_name)?;
                 if !rules.is_empty() && !plan.is_mutable {
@@ -280,9 +342,8 @@ impl<'ctx> Plan<'ctx> {
                                     return None;
                                 };
                                 self.borrow(*target, ReferenceAccess::Mutable, plan_name)?;
-                                let region = self.region(*region_expr, parameter)?;
-                                let demand = self.observation_demand(*permissions)?;
-                                observations.push((region, demand));
+                                *entries.get_mut(count)? = Some((*region_expr, *permissions));
+                                count += 1;
                                 continue;
                             }
                             placed = false;
@@ -313,7 +374,6 @@ impl<'ctx> Plan<'ctx> {
                             }
                         }
                         StatementNode::Assignment(assign) => {
-                            placed = false;
                             let is_schema_assign =
                                 matches!(
                                     self.node(assign.target),
@@ -322,27 +382,34 @@ impl<'ctx> Plan<'ctx> {
                                             && member.member.as_str(syntax) == "schema"
                                 ) && self.local(assign.value, parameter).is_some();
                             if is_schema_assign {
+                                placed = false;
                                 continue;
                             }
-                            let is_plan_field_entry = match self.node(assign.target) {
-                                Some(ExpressionNode::Indexed(indexed)) => {
-                                    matches!(
-                                        self.node(indexed.collection),
-                                        Some(ExpressionNode::Member(member))
-                                            if self.local(member.receiver, plan_name).is_some()
-                                                && member.member.as_str(syntax) == "fields"
-                                    )
+                            let target = self.node(assign.target)?;
+                            if let ExpressionNode::Indexed(indexed) = target {
+                                let ExpressionNode::Member(member) =
+                                    self.node(indexed.collection)?
+                                else {
+                                    return None;
+                                };
+                                self.local(member.receiver, plan_name)?;
+                                if member.member.as_str(syntax) != "fields" {
+                                    return None;
                                 }
-                                Some(ExpressionNode::Member(member)) => {
-                                    self.local(member.receiver, plan_name).is_some()
-                                        && member.member.as_str(syntax) == "field_count"
+                                let slot = usize::try_from(self.integer(indexed.index)?).ok()?;
+                                *entries.get_mut(slot)? =
+                                    Some(self.field_entry(index, assign.value)?);
+                            } else if let ExpressionNode::Member(member) = target
+                                && member.member.as_str(syntax) == "field_count"
+                            {
+                                self.local(member.receiver, plan_name)?;
+                                count = usize::try_from(self.integer(assign.value)?).ok()?;
+                                if count > entries.len() {
+                                    return None;
                                 }
-                                _ => false,
-                            };
-                            if !is_plan_field_entry {
+                            } else {
                                 return None;
                             }
-                            has_field_entries = true;
                         }
                         StatementNode::Assembly(_)
                         | StatementNode::RootBinding(_)
@@ -407,6 +474,12 @@ impl<'ctx> Plan<'ctx> {
             self.borrow(*schema, ReferenceAccess::Shared, parameter)?;
             parse_issuance(*issuance_expr)?
         };
+        let mut observations = Vec::with_capacity(count);
+        for entry in &entries[..count] {
+            let (field, permissions) = (*entry)?;
+            let region = self.region(field, parameter)?;
+            observations.push((region, self.observation_demand(permissions)?));
+        }
         placed &= matches!(issuance, Issuance::Unrestricted);
         Some((
             AccessPolicyPlan {
@@ -414,7 +487,6 @@ impl<'ctx> Plan<'ctx> {
                 readers,
                 writers,
                 observations,
-                has_field_entries,
             },
             placed,
         ))
@@ -774,7 +846,6 @@ fn observations_keep_declaration_order_and_reject_ambiguous_placements() {
                     issuance: Issuance::Unrestricted,
                     readers: Vec::new(),
                     writers: Vec::new(),
-                    has_field_entries: false,
                     observations: fields
                         .iter()
                         .map(|field| {

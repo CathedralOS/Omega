@@ -16,7 +16,6 @@ pub struct AccessPolicyPlan<Operand> {
             access_vocabulary::AccessExposure,
         )>,
     )>,
-    pub has_field_entries: bool,
 }
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Issuance<Operand> {
@@ -60,7 +59,6 @@ impl<Operand> AccessPolicyPlan<Operand> {
             readers: rules(&self.readers)?,
             writers: rules(&self.writers)?,
             observations: self.observations.clone(),
-            has_field_entries: self.has_field_entries,
         })
     }
 }

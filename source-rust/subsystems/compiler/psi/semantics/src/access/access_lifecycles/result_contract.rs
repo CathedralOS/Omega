@@ -129,7 +129,7 @@ pub(crate) fn access_result_contract_with<'module>(
             if returned.owns_linear_claim
                 || !matches!(&returned.shape, StructuralTypeShape::Record { fields, .. } if fields.is_empty())
                 || !result.projected_qualifications.iter().all(|qualification| {
-                    // A shared, target-laid borrow may carry a vacuous marker on
+                    // A shared, target-laid borrow may carry field restrictions on
                     // its Ready referent. It cannot mint a seal, authorize an
                     // operation, prove data-dependent facts or claim content.
                     plan.target.is_some()
@@ -145,7 +145,20 @@ pub(crate) fn access_result_contract_with<'module>(
                             .structural_domain(qualification.domain)
                             .is_some_and(|domain| {
                                 domain.carrier == *referent
-                                    && domain.is_pure_predicate()
+                                    && domain.complete_predicate_theory
+                                    && domain.has_no_required_memberships()
+                                    && domain.establishment_routes.is_none()
+                                    && domain.content_projection.is_none()
+                                    && (domain.is_pure_predicate() || domain.access_policy.as_ref().is_some_and(|policy| {
+                                        policy.issuance.is_none()
+                                            && policy.readers.is_empty()
+                                            && policy.writers.is_empty()
+                                            && policy.reach.services().len() == 0
+                                            && policy.observations.iter().all(|(_, demand)| matches!(demand,
+                                                None | Some((access_vocabulary::ObservationDemand::Stable {
+                                                    take: false, write: false, swap: false, ..
+                                                }, _))))
+                                    }))
                                     && domain.byte_predicate.is_none()
                                     && domain.predicate.as_ref().is_some_and(|predicate| {
                                         predicate.proposition

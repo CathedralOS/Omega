@@ -851,6 +851,26 @@ impl<'a> Permissions<'_, 'a> {
             .then_some(param0.access)
     }
 
+    fn borrowed_provider_access(
+        &self,
+        id: semantic_vocabulary::BoundaryMachineId,
+    ) -> Option<terminal_psi::StructuralAccess> {
+        use language_core::sealed_intrinsics::RunSliceOperation;
+        if let terminal_psi::CheckedBoundaryExecution::RunSlice(operation) = self
+            .module
+            .boundary_machine(id)?
+            .declaration
+            .as_ref()?
+            .execution
+        {
+            return Some(match operation {
+                RunSliceOperation::Shared => terminal_psi::StructuralAccess::SharedBorrow,
+                RunSliceOperation::Mutable => terminal_psi::StructuralAccess::MutableBorrow,
+            });
+        }
+        self.is_extent_access_view_boundary(id)
+    }
+
     fn resolve_callers(&mut self, subject: &Subject) -> Judged<SubjectCallers> {
         // Literal storage has no lending activation. Its declaration can be in
         // another machine, so its place cannot be looked up in this frame.
@@ -2074,10 +2094,17 @@ impl<'a> Permissions<'_, 'a> {
             || !header.membership_requires.is_empty()
             || !header.scalar_domain_requirements.is_empty()
             || !header.content_guarantees.is_empty()
-            || header
-                .requires
-                .iter()
-                .any(|requirement| has_operation_rules(self.module, requirement.domain))
+            // A root requirement repeated on a shared formal is proved
+            // against that exact operand below. Other governed requirements
+            // still need an independently checked frame.
+            || header.requires.iter().any(|requirement| {
+                has_operation_rules(self.module, requirement.domain)
+                    && !(requirement.path.is_empty()
+                        && header.structural_parameters.iter().any(|formal| {
+                            formal.position == requirement.argument_index
+                                && self.permits_shared_read(formal, requirement.domain)
+                        }))
+            })
         {
             return Ok(false);
         }
@@ -2129,8 +2156,9 @@ impl<'a> Permissions<'_, 'a> {
                     .map(|row| row.domain),
             ) {
                 if has_operation_rules(self.module, id) {
-                    if !allow_boundary_authority
-                        || !self.boundary_authorizes_access(header, id, formal.access)
+                    if !self.permits_shared_read(formal, id)
+                        && (!allow_boundary_authority
+                            || !self.boundary_authorizes_access(header, id, formal.access))
                     {
                         return Ok(false);
                     }
@@ -2342,6 +2370,40 @@ impl<'a> Permissions<'_, 'a> {
             })
     }
 
+    // A shared operand with no interior mutation can expose any of its
+    // fields to the boundary. Prove the whole read, including exposure,
+    // without inferring callable authority from field permissions.
+    fn permits_shared_read(
+        &self,
+        formal: &terminal_psi::StructuralParameterDeclaration,
+        domain_id: StructuralDomainId,
+    ) -> bool {
+        use access_vocabulary::{AccessExposure, ObservationDemand};
+        formal.access == terminal_psi::StructuralAccess::SharedBorrow
+            && formal.qualifications.contains(&domain_id)
+            && crate::shared_mutation_indexed(
+                self.analysis.type_index(),
+                formal.structural_type,
+                &[],
+            ) == crate::SharedMutation::None
+            && domain(self.module, domain_id)
+                .and_then(|entry| entry.access_policy.as_ref())
+                .is_some_and(|policy| {
+                    policy.readers.is_empty()
+                        && policy.reach.services().len() == 0
+                        && !policy.observations.is_empty()
+                        && policy.observations.iter().all(|(_, demand)| {
+                            matches!(
+                                demand,
+                                Some((
+                                    ObservationDemand::Stable { read: true, .. },
+                                    AccessExposure::Exported
+                                ))
+                            )
+                        })
+                })
+    }
+
     fn boundary_authorizes_access(
         &self,
         header: &terminal_psi::BoundaryMachineDeclaration,
@@ -2420,6 +2482,54 @@ impl<'a> Permissions<'_, 'a> {
         may_write: bool,
     ) -> Judged<bool> {
         self.query_is_ungoverned_outside(machine, position, query, may_write, &[])
+    }
+
+    // Run slices and extent views both return a borrowed projection. Only
+    // accept the projection if every possible origin is a checked provider.
+    fn borrowed_provider_origins(
+        &mut self,
+        machine: MachineId,
+        position: DescriptorPosition,
+        query: &DescriptorContentsQuery,
+    ) -> Option<Vec<DescriptorSourceOrigin>> {
+        query
+            .steps
+            .iter()
+            .position(|step| {
+                matches!(
+                    step,
+                    DescriptorContentsStep::Element { .. }
+                        | DescriptorContentsStep::Address(
+                            crate::descriptor_lifetimes::DescriptorPathSegment::Referent
+                        )
+                )
+            })
+            .and_then(|index| {
+                let root_type = *self
+                    .descriptor(machine)
+                    .ok()?
+                    .place_types
+                    .get(&query.root)?;
+                let layout = query.inline_layout_indexed(self.analysis.type_index(), root_type)?;
+                if layout.tail_start > index + 1 {
+                    return None;
+                }
+                let prefix = DescriptorContentsQuery {
+                    root: query.root,
+                    steps: query.steps[..index].to_vec(),
+                };
+                let origins = self
+                    .analysis
+                    .symbolic_contents_origins(machine, position, &prefix)?;
+                (!origins.is_empty()
+                    && origins.iter().all(|origin| {
+                        let DescriptorSourceOrigin::Provider(provider) = origin else {
+                            return false;
+                        };
+                        self.borrowed_provider_access(provider.boundary).is_some()
+                    }))
+                .then_some(origins)
+            })
     }
 
     fn query_is_ungoverned_outside(
@@ -2558,49 +2668,7 @@ impl<'a> Permissions<'_, 'a> {
                     }
                     return Ok(true);
                 }
-                let run_slice_origins = query
-                    .steps
-                    .iter()
-                    .position(|step| {
-                        matches!(
-                            step,
-                            DescriptorContentsStep::Element { .. }
-                                | DescriptorContentsStep::Address(
-                                    crate::descriptor_lifetimes::DescriptorPathSegment::Referent
-                                )
-                        )
-                    })
-                    .and_then(|index| {
-                        let layout =
-                            query.inline_layout_indexed(self.analysis.type_index(), root_type)?;
-                        if layout.tail_start > index + 1 {
-                            return None;
-                        }
-                        let prefix = DescriptorContentsQuery {
-                            root: query.root,
-                            steps: query.steps[..index].to_vec(),
-                        };
-                        let origins = self
-                            .analysis
-                            .symbolic_contents_origins(machine, position, &prefix)?;
-                        (!origins.is_empty()
-                            && origins.iter().all(|origin| {
-                                let DescriptorSourceOrigin::Provider(provider) = origin else {
-                                    return false;
-                                };
-                                self.module
-                                    .boundary_machine(provider.boundary)
-                                    .and_then(|boundary| boundary.declaration.as_ref())
-                                    .is_some_and(|decl| {
-                                        matches!(
-                                            decl.execution,
-                                            terminal_psi::CheckedBoundaryExecution::RunSlice(_)
-                                        )
-                                    })
-                            }))
-                        .then_some(origins)
-                    });
-                let Some(origins) = run_slice_origins else {
+                let Some(origins) = self.borrowed_provider_origins(machine, position, query) else {
                     return Ok(false);
                 };
                 for source in origins {
@@ -2682,12 +2750,9 @@ impl<'a> Permissions<'_, 'a> {
                 )?;
             } else if let DescriptorSourceOrigin::Provider(provider) = &subject.source
                 && let Some(boundary) = self.module.boundary_machine(provider.boundary)
-                && let Some(terminal_psi::CheckedBoundaryExecution::RunSlice(slice_op)) =
-                    boundary.declaration.as_ref().map(|decl| decl.execution)
+                && let Some(access) = self.borrowed_provider_access(provider.boundary)
             {
-                if slice_op == language_core::sealed_intrinsics::RunSliceOperation::Shared
-                    && may_write
-                {
+                if access == terminal_psi::StructuralAccess::SharedBorrow && may_write {
                     return Ok(false);
                 }
                 if let terminal_psi::BoundaryMachineResult::Structural(result) = &boundary.result {
@@ -2952,57 +3017,7 @@ impl<'a> Permissions<'_, 'a> {
                     self.rules(&subject, &subject, operation, requirements)?;
                     return Ok(());
                 }
-                let run_slice_origins = query
-                    .steps
-                    .iter()
-                    .position(|step| {
-                        matches!(
-                            step,
-                            DescriptorContentsStep::Element { .. }
-                                | DescriptorContentsStep::Address(
-                                    crate::descriptor_lifetimes::DescriptorPathSegment::Referent
-                                )
-                        )
-                    })
-                    .and_then(|index| {
-                        let root_type = *self
-                            .descriptor(machine)
-                            .ok()?
-                            .place_types
-                            .get(&query.root)?;
-                        let layout =
-                            query.inline_layout_indexed(self.analysis.type_index(), root_type)?;
-                        if layout.tail_start > index + 1 {
-                            return None;
-                        }
-                        let prefix = DescriptorContentsQuery {
-                            root: query.root,
-                            steps: query.steps[..index].to_vec(),
-                        };
-                        let origins = self
-                            .analysis
-                            .symbolic_contents_origins(machine, position, &prefix)?;
-                        (!origins.is_empty()
-                            && origins.iter().all(|origin| {
-                                let DescriptorSourceOrigin::Provider(provider) = origin else {
-                                    return false;
-                                };
-                                self.module
-                                    .boundary_machine(provider.boundary)
-                                    .and_then(|boundary| boundary.declaration.as_ref())
-                                    .is_some_and(|decl| {
-                                        matches!(
-                                            decl.execution,
-                                            terminal_psi::CheckedBoundaryExecution::RunSlice(_)
-                                        )
-                                    })
-                                    || self
-                                        .is_extent_access_view_boundary(provider.boundary)
-                                        .is_some()
-                            }))
-                        .then_some(origins)
-                    });
-                if let Some(origins) = run_slice_origins {
+                if let Some(origins) = self.borrowed_provider_origins(machine, position, &query) {
                     for source in origins {
                         check_source(self, source)?;
                     }

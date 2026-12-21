@@ -74,10 +74,3 @@ framework or a list of unimplemented features.
 10. **Verifying costs more than writing.** You waited longer than you worked.
 
 ## Entries
-
-### Field-entry assignments collapse to a flag before access policy publication
-- Category: A verdict with nothing behind it.
-- Where: [policy.rs:325](source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/views/policy.rs#L325), [views.rs:126](source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/side_table_lowering/views.rs#L126), [qualifications.rs:698](source-rust/subsystems/compiler/source-to-psi/pipeline/02_lower/05_prepared-typed-trees-to-lowered-program/src/publication/qualifications.rs#L698).
-- Saw: The policy reader records writes to `plan.fields` and `field_count` as `has_field_entries`, but view selection tests observations alone. The saved UEFI handoff's runtime table domain has no operation rules despite 14 explicit read-only entries.
-- Cost: The shared loan prevents writes here, but a downstream consumer cannot distinguish these field restrictions from a plain marker. Preserve the evaluated entries through publication and check a denied read alongside an allowed sibling on the same layout.
-- Reported: 2026-12-19, Codex, while reopening the UEFI handoff artifact.
