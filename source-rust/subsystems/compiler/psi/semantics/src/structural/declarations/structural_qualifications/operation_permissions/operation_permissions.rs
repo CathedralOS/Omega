@@ -375,7 +375,30 @@ enum IncomingAccess<'a> {
     Prepared(DescriptorActualInputs<'a>),
 }
 
+// During one validation the descriptor graph, incoming arguments and public
+// contracts are fixed. Share only the direct substitutions for an exact
+// subject. Each access still walks these edges under its own policy, with
+// its own principal, recursion and retained-owner state.
+#[derive(Default)]
+struct CallerShard {
+    edges: FlatMap<Subject, std::sync::Arc<SubjectCallers>>,
+    subjects: usize,
+}
+
+impl CallerShard {
+    fn remember(&mut self, subject: &Subject, callers: &std::sync::Arc<SubjectCallers>) {
+        // Bound both keys and fan-out. The per-machine table still covers
+        // leaves, large substitutions and the remainder of a full shard.
+        let cost = 1 + callers.subjects.len();
+        if cost <= 1024 - self.subjects && self.edges.get(subject).is_none() {
+            self.edges.insert(subject.clone(), callers.clone());
+            self.subjects += cost;
+        }
+    }
+}
+
 struct PermissionsContext<'a> {
+    shared_callers: Box<[std::sync::Mutex<CallerShard>]>,
     unrestricted: UnrestrictedBranches,
     module: &'a TerminalModule,
     any_scalar_rules: bool,
@@ -410,7 +433,7 @@ struct PermissionsContext<'a> {
 struct Permissions<'ctx, 'a> {
     ctx: &'ctx PermissionsContext<'a>,
     analysis: DescriptorAnalysis<'a>,
-    subject_callers: FlatMap<Subject, SubjectCallers>,
+    subject_callers: FlatMap<Subject, std::sync::Arc<SubjectCallers>>,
 }
 
 impl<'a> std::ops::Deref for Permissions<'_, 'a> {
@@ -881,13 +904,31 @@ impl<'a> Permissions<'_, 'a> {
         if let Some(known) = self.subject_callers.get(subject) {
             #[cfg(feature = "publication-profile")]
             let _copy = crate::publication_profile::CALLER_HIT.start(known.subjects.len());
-            return Ok(known.clone());
+            return Ok(known.as_ref().clone());
         }
-        #[cfg(feature = "publication-profile")]
-        let _solve = crate::publication_profile::CALLER_SOLVE.start(1);
-        let result = self.resolve_callers(subject)?;
+
+        let shards = &self.ctx.shared_callers;
+        // FlatMap uses the low bits for its own probe sequence.
+        let index = (arena::BuildIndexHasher.hash_one(subject) >> 32) as usize % shards.len();
+        let shard = || shards[index].lock().expect("caller shard poisoned");
+        // Never hold a lock while resolving descriptors or copying paths.
+        // Concurrent misses may compute the same complete answer.
+        let known = shard().edges.get(subject).cloned();
+        let result = if let Some(known) = known {
+            #[cfg(feature = "publication-profile")]
+            let _hit = crate::publication_profile::CALLER_HIT.start(known.subjects.len());
+            known
+        } else {
+            #[cfg(feature = "publication-profile")]
+            let _solve = crate::publication_profile::CALLER_SOLVE.start(1);
+            let resolved = std::sync::Arc::new(self.resolve_callers(subject)?);
+            if !resolved.subjects.is_empty() {
+                shard().remember(subject, &resolved);
+            }
+            resolved
+        };
         self.subject_callers.insert(subject.clone(), result.clone());
-        Ok(result)
+        Ok(result.as_ref().clone())
     }
 
     fn is_extent_access_view_boundary(
@@ -3809,6 +3850,7 @@ fn validate_collecting(
         private_helpers.dedup();
     }
     let mut ctx = PermissionsContext {
+        shared_callers: (0..256).map(|_| std::sync::Mutex::default()).collect(),
         unrestricted: UnrestrictedBranches::new(),
         module,
         checked_boundaries: std::sync::OnceLock::new(),
