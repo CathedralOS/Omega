@@ -614,6 +614,28 @@ mod tests {
     }
 
     #[test]
+    fn structural_type_positions_respect_active_rows_and_unordered_declarations() {
+        assert!(StructuralTypeId::new(0).is_none());
+        let mut types = [1, 2, 7, u64::MAX].map(|id| record(id, &[]));
+        let second = types[1].id;
+        let sparse = types[2].id;
+        let largest = types[3].id;
+        let missing = StructuralTypeId::new(3).unwrap();
+        assert_eq!(structural_type_position(&types, second), Some(1));
+        assert_eq!(structural_type_position(&types, missing), None);
+        assert_eq!(structural_type_position(&types, sparse), Some(2));
+        assert_eq!(structural_type_position(&types[..3], largest), None);
+        assert_eq!(structural_type_position(&types, largest), Some(3));
+        assert!(unique_structural_declaration(&types, sparse, &[sparse]).is_none());
+
+        types.swap(1, 3);
+        assert_eq!(structural_type_position(&types, largest), Some(1));
+        types[1].id = second;
+        assert_eq!(structural_type_position(&types, second), Some(1));
+        assert!(unique_structural_declaration(&types, second, &[]).is_none());
+    }
+
+    #[test]
     fn contains_walks_handle_leaves_cycles_and_overflow_above_inline_cap() {
         let scalar = StructuralTypeId::new(1).unwrap();
         let param = StructuralTypeId::new(2).unwrap();

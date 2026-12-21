@@ -15,57 +15,59 @@ public const WALK_MODE_REFERENCE: u8 = 0u8;
 public const WALK_MODE_CONCRETE_REFERENCE: u8 = 1u8;
 public const WALK_MODE_BORROWED_STORAGE: u8 = 2u8;
 
-// O(1) slot fast-path when `types[id - 1].id == id` and monotonic, else linear scan.
-machine find_type_linear_step(
+// Zero is an absent StructuralTypeId. Only inspect the active prefix,
+// including on a fallback scan of declarations still under construction.
+machine scan_type(
     types: @[|f|::StructuralTypeDecl],
-    type_index: u64,
-    type_count: u64,
+    cursor: u64,
     id: u64
 ) -> u64
-    requires type_index <= type_count
-    requires type_count <= types.length
-    terminates by type_count - type_index {
-    transition type_index == type_count {
-        true -> NOT_FOUND,
-        false -> {
-            let declaration: |f|::StructuralTypeDecl = types[type_index];
-            transition declaration.id == id {
-                true -> type_index,
-                false -> find_type_linear_step(types, type_index + 1u64, type_count, id)
-            }
-        }
+    requires cursor <= types.length
+    terminates by types.length - cursor {
+    transition {
+        cursor == types.length -> NOT_FOUND,
+        types[cursor].id == id -> cursor,
+        _ -> scan_type(types, cursor + 1, id)
     }
 }
 
+// Mirrors queries.rs::structural_type_position. Dense IDs usually select
+// their own slot. Sparse, ordered declarations use a lower bound.
 public machine find_structural_type(
     types: @[|f|::StructuralTypeDecl],
     type_count: u64,
     id: u64
 ) -> u64
     requires type_count <= types.length {
-    transition id >= 1u64 {
-        false -> find_type_linear_step(types, 0u64, type_count, id),
-        true -> {
-            let slot: u64 = id - 1u64;
-            transition slot < type_count {
-                false -> find_type_linear_step(types, 0u64, type_count, id),
-                true -> {
-                    let candidate: |f|::StructuralTypeDecl = types[slot];
-                    transition candidate.id == id {
-                        false -> find_type_linear_step(types, 0u64, type_count, id),
-                        true -> {
-                            transition slot == 0u64 {
-                                true -> slot,
-                                false -> {
-                                    let prev: |f|::StructuralTypeDecl = types[slot - 1u64];
-                                    transition prev.id < id {
-                                        true -> slot,
-                                        false -> find_type_linear_step(types, 0u64, type_count, id)
-                                    }
-                                }
-                            }
-                        }
-                    }
+    transition {
+        id == 0 || type_count == 0 -> NOT_FOUND,
+        types[0].id == id -> 0,
+        id > 1 && id <= type_count && types[id - 1].id == id && types[id - 2].id < id -> id - 1,
+        _ -> {
+            let position: u64 = lower_bound(types, id, 0, type_count);
+            transition position < type_count && types[position].id == id {
+                true -> position,
+                false -> scan_type(@types[..type_count], 0, id)
+            }
+        }
+    }
+
+    machine lower_bound(
+        types: @[|f|::StructuralTypeDecl],
+        id: u64,
+        start: u64,
+        end: u64
+    ) -> u64
+        requires start <= end, end <= types.length
+        terminates by end - start {
+        transition start == end {
+            true -> start,
+            false -> {
+                let middle: u64 = start + (end - start) / 2;
+                transition {
+                    middle >= end -> end,
+                    types[middle].id < id -> lower_bound(types, id, middle + 1, end),
+                    _ -> lower_bound(types, id, start, middle)
                 }
             }
         }
@@ -210,19 +212,16 @@ public machine unique_structural_declaration(
 ) -> u64
     requires type_count <= types.length
     requires visiting_len <= visiting.length {
-    transition contains_u64_step(visiting, 0u64, visiting_len, id) {
+    // Uniqueness needs the first occurrence even in an unordered table.
+    transition id == 0 || contains_u64_step(visiting, 0, visiting_len, id) {
         true -> NOT_FOUND,
         false -> {
-            let first: u64 = find_type_linear_step(types, 0u64, type_count, id);
-            transition first < type_count {
-                false -> NOT_FOUND,
-                true -> {
-                    let second: u64 = find_type_linear_step(types, first + 1u64, type_count, id);
-                    transition second < type_count {
-                        true -> NOT_FOUND,
-                        false -> first
-                    }
-                }
+            let active: @[|f|::StructuralTypeDecl] = @types[..type_count];
+            let first: u64 = scan_type(active, 0, id);
+            transition {
+                first >= active.length -> NOT_FOUND,
+                scan_type(active, first + 1, id) != NOT_FOUND -> NOT_FOUND,
+                _ -> first
             }
         }
     }
