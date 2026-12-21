@@ -357,6 +357,9 @@ public machine test_callable_entry_with_large_evaluated_plan()
     mutable ranges: [|cp|::ByteInterval; 96];
     mutable stack: [|cp|::ByteInterval; 96];
     init(@mutable ordinals[..], @mutable shapes[..], @mutable codecs[..], 0);
+    // Empty by-value parameters retain their ordinal. Borrowed ones still carry an address.
+    shapes[1] = |cc|::shape_integer(0, 1);
+    shapes[2] = |cc|::shape_borrowed_reference(0, 1);
     let plan: |cp|::CallPlanSummary = |cp|::evaluate_call_plan(
         |cc|::POLICY_SYSTEM_V_AMD64,
         @shapes[..],
@@ -370,8 +373,13 @@ public machine test_callable_entry_with_large_evaluated_plan()
     );
     require_true(plan.error == |cp|::PLAN_OK && plan.param_count == 72);
 
+    require_true(params[1].locations.start == params[1].locations.end && params[2].locations.start < params[2].locations.end);
     let ok: |be|::CallableContext = check_plan(plan, @params[..], @locations[..], @clobbers[..], @ordinals[..], @codecs[..], @mutable out[..]);
     require_true(|be|::valid_context(ok) && ok.is_identity_transport && out[71].inbound_ordinal == 71);
+    let pointer: |pi|::PlacementRef = params[2];
+    params[2].locations.end = params[2].locations.start;
+    require_true(check_plan(plan, @params[..], @locations[..], @clobbers[..], @ordinals[..], @codecs[..], @mutable out[..]).error == |be|::ENTRY_REQ_ERR_PLAN);
+    params[2] = pointer;
     ordinals[68] = 71;
     require_true(check_plan(plan, @params[..], @locations[..], @clobbers[..], @ordinals[..], @codecs[..], @mutable out[..]).error == |be|::ENTRY_REQ_ERR_NOT_PERMUTATION
         && out[68].inbound_ordinal == 68);
@@ -395,7 +403,8 @@ public machine test_callable_entry_with_large_evaluated_plan()
         let fields: [u64; 0] = [];
         mutable seen: [bool8; 72];
         let n: u64 = plan.clobber_count;
-        transition n <= clobbers.length {
+        let used: u64 = plan.loc_count;
+        transition n <= clobbers.length && used <= locations.length {
             false -> {
                 crash Trap;
             },
@@ -403,12 +412,12 @@ public machine test_callable_entry_with_large_evaluated_plan()
                 |be|::plan_callable_entry(
                     plan,
                     params,
-                    locations,
+                    @locations[..used],
                     @clobbers[..n],
                     @callbacks[..],
                     plan,
                     params,
-                    locations,
+                    @locations[..used],
                     @clobbers[..n],
                     @callbacks[..],
                     @fields[..],

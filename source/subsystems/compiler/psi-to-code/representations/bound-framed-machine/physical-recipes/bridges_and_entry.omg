@@ -176,7 +176,7 @@ machine valid_placement(
     placement: |pi|::PlacementRef,
     count: u64
 ) -> bool8 {
-    placement.locations.start < placement.locations.end && placement.locations.end <= count
+    placement.locations.start <= placement.locations.end && placement.locations.end <= count && ((placement.locations.start == placement.locations.end) == |cp|::is_zst_by_value(placement.shape))
 }
 
 machine valid_rows(
