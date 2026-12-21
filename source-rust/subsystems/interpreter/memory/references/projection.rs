@@ -3,6 +3,14 @@
 use super::*;
 use crate::storage::byte_sequences::binding::ByteSequenceBinding;
 
+#[derive(Default)]
+struct ProjectionStart<'a> {
+    view: Option<AggregateViewRegion>,
+    placed: Option<AccessReference>,
+    array: Option<crate::storage::element_views::ElementView>,
+    capture: Option<&'a ReferenceReferent>,
+}
+
 fn find_captured_byte_owner<'a>(
     mut captures: impl Iterator<Item = &'a ReferenceReferent>,
     identity: u64,
@@ -438,17 +446,7 @@ impl TerminalExecution<'_> {
         initial_array: Option<crate::storage::element_views::ElementView>,
         package_endpoint: Option<StructuralTypeId>,
     ) -> Result<Option<ResolvedStructuralProjection>, TerminalInterpretError> {
-        let types = self.structural_types();
-        let mut value = owner.clone();
-        let mut remaining = path;
-        let mut aggregate_view = initial_view;
-        let mut primitive_storage = None;
-        let mut collection_home: Option<(
-            &crate::storage::element_views::ElementView,
-            &[StructuralPathSegment],
-        )> = None;
-        let mut array_loan = initial_array;
-        let mut placed = initial_access.or_else(|| {
+        let placed = initial_access.or_else(|| {
             self.access_view_occurrences
                 .values()
                 .find(|occurrence| {
@@ -457,6 +455,74 @@ impl TerminalExecution<'_> {
                 })
                 .and_then(|occurrence| occurrence.ram.clone())
         });
+        self.resolve_projection_from(
+            owner,
+            path,
+            access,
+            expected,
+            leaf_type,
+            ProjectionStart {
+                view: initial_view,
+                placed,
+                array: initial_array,
+                capture: None,
+            },
+            package_endpoint,
+        )
+    }
+
+    /// Only the descriptor in the constructor is unpublished. Once it is
+    /// dereferenced, subsequent hops use the ordinary live reference table.
+    pub(crate) fn resolve_staged_case_carrier(
+        &self,
+        descriptor: &TerminalStructuralValue,
+        captured: &ReferenceReferent,
+        path: &[StructuralPathSegment],
+    ) -> Result<TerminalStructuralValue, TerminalInterpretError> {
+        if path.first() != Some(&StructuralPathSegment::Referent) {
+            return Err(malformed());
+        }
+        self.resolve_projection_from(
+            descriptor,
+            path,
+            None,
+            None,
+            terminal_psi::StructuralFieldType::canonical_leaf_type,
+            ProjectionStart {
+                capture: Some(captured),
+                ..Default::default()
+            },
+            None,
+        )?
+        .map(|projection| projection.value)
+        .ok_or_else(malformed)
+    }
+
+    fn resolve_projection_from(
+        &self,
+        owner: &TerminalStructuralValue,
+        path: &[StructuralPathSegment],
+        access: Option<StructuralAccess>,
+        expected: Option<StructuralTypeId>,
+        leaf_type: impl Fn(
+            &terminal_psi::StructuralFieldType,
+        ) -> Option<terminal_psi::StructuralFieldType>
+        + Copy,
+        start: ProjectionStart<'_>,
+        package_endpoint: Option<StructuralTypeId>,
+    ) -> Result<Option<ResolvedStructuralProjection>, TerminalInterpretError> {
+        let types = self.structural_types();
+        let mut value = owner.clone();
+        let mut remaining = path;
+        let mut aggregate_view = start.view;
+        let mut primitive_storage = None;
+        let mut collection_home: Option<(
+            &crate::storage::element_views::ElementView,
+            &[StructuralPathSegment],
+        )> = None;
+        let mut array_loan = start.array;
+        let mut placed = start.placed;
+        let mut staged_capture = start.capture;
         loop {
             if aggregate_view.is_none()
                 && placed.is_none()
@@ -685,7 +751,10 @@ impl TerminalExecution<'_> {
                 let home = StructuralRuntimePlace::from(&value);
                 let (declared_referent, authority) =
                     self.reference_contract(value.structural_type)?;
-                let captured = self.reference_referents.get(&home).ok_or(malformed())?;
+                let captured = staged_capture
+                    .take()
+                    .or_else(|| self.reference_referents.get(&home))
+                    .ok_or_else(malformed)?;
                 // A package return origin can name an opaque witness field directly; only at
                 // the final `Referent` hop do we unwrap to the captured concrete referent type.
                 let referent_type = if package_endpoint == Some(declared_referent)
