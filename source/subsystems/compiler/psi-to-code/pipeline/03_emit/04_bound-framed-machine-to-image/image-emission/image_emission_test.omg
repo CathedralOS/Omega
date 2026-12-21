@@ -7,13 +7,24 @@ use image/validation/unwind_check.omg as uw;
 use image_emission.omg as ie;
 use {backend_target}/target_profile.omg;
 use {image_emission_body_footprint}/body_footprint.omg as ie_bf;
+use {image_emission_boundary_result_and_bytes}/boundary_result_and_bytes.omg as ie_brb;
 use {image_emission_completion_receipts}/completion_receipts.omg as ie_cr;
+use {image_emission_component_object_and_shared}/component_object_and_shared.omg as ie_cos;
+use {image_emission_dynamic_elf}/dynamic_elf.omg as ie_delf;
+use {image_emission_entry_effects}/entry_effects.omg as ie_ee;
+use {image_emission_function_fragment_production}/function_fragment_production.omg as ie_ffp;
 use {image_emission_hosted_boundary_settlements}/hosted_boundary_settlements.omg as ie_hbs;
+use {image_emission_hosted_entry_storage}/hosted_entry_storage.omg as ie_hes;
 use {image_emission_hosted_program}/hosted_program.omg as ie_hp;
+use {image_emission_hosted_receiver_custody}/hosted_receiver_custody.omg as ie_hrc;
+use {image_emission_hosted_receiver_instructions}/hosted_receiver_instructions.omg as ie_hri;
 use {image_emission_hosted_unit_entry}/hosted_unit_entry.omg as ie_hue;
 use {image_emission_hosted_unit_stacks}/hosted_unit_stacks.omg as ie_hus;
+use {image_emission_installed_stack}/installed_stack.omg as ie_is;
 use {image_emission_internal_calls}/internal_calls.omg as ie_ic;
 use {image_emission_layout_selections}/layout_selections.omg as ie_ls;
+use {image_emission_object_carriers_and_faults}/object_carriers_and_faults.omg as ie_ocf;
+use {image_emission_physical_entry}/physical_entry.omg as ie_pe;
 use {image_emission_port_effects}/port_effects.omg as ie_port;
 use {image_emission_private_entry_origin}/private_entry_origin.omg as ie_peo;
 use {image_emission_private_object_composition}/private_object_composition.omg as ie_poc;
@@ -652,45 +663,11 @@ public machine test_final_image_validation_and_unwind_check(
     require_ok(|uw|::validate_unwind_frames_match(@f_exp[..], @f_bad[..]) == |uw|::UW_ERR_FRAME_MISMATCH);
 }
 
-public machine test_image_emission_stage04_envelope(
+public machine test_entry_call_bytes_and_root_checks(
     bufs: @mutable IeTestBufs
 )
     satisfies ImageEmissionTests::run
     crashes? Trap {
-    let zero_commitment: [u8; 32] = [
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8,
-        0u8
-    ];
     let final_text: [u8; 8] = [0xe8u8, 0x10u8, 0x00u8, 0x00u8, 0x00u8, 0xc3u8, 0x90u8, 0x90u8];
     let bad_final_text: [u8; 8] = [0xe8u8, 0x11u8, 0x00u8, 0x00u8, 0x00u8, 0xc3u8, 0x90u8, 0x90u8];
     // ELF64 header with e_entry = 4096 (0x0000000000001000) at bytes 24..32.
@@ -762,23 +739,57 @@ public machine test_image_emission_stage04_envelope(
         0u8,
         0u8
     ];
-    let installed_ids: [u64; 3] = [1u64, 5u64, 9u64];
-    let copy_entries: [|ie_ic|::InstructionSpanEntry; 1] = [|ie_ic|::InstructionSpanEntry { instruction_id: 10u64, row_index: 0u64, code_offset: 0u64, byte_count: 4u64 }];
-    let copy_ext_ids: [u64; 1] = [10u64];
-    let copy_tr_ids: [u64; 1] = [10u64];
-    let empty_copy_ext_ids: [u64; 0] = [];
-    mutable copy_ext_scratch: [|ie_ic|::ByteSpan; 1] = [|ie_ic|::ByteSpan { offset: 0u64, size: 0u64 }];
-    mutable copy_tr_scratch: [|ie_ic|::TransferRow; 1] = [|ie_ic|::TransferRow { row_index: 0u64, offset: 0u64, size: 0u64 }];
-    let nop_pad: [u8; 2] = [0x66u8, 0x90u8];
-    let port_addrs: [|ie_port|::ImageAddressRow; 0] = [];
-    let port_pool: [u64; 0] = [];
-    let origins: [|ie_peo|::EntryOriginRow; 1] = [|ie_peo|::EntryOriginRow { identity: 1u64, entry_hash: 11u64, entry_psi: 1u64, entry_target: 1u64, entry_machine: 1u64, entry_inbound_hash: 0u64, entry_ordinals_hash: 0u64, installed: false, has_plan: false, plan_kind: |ie_peo|::PLAN_NONE, plan_payload: 0u64, has_assumption: false, assumption_id: 0u64, has_scope: false, scope_id: 0u64 }];
-    let empty_origins: [|ie_peo|::EntryOriginRow; 0] = [];
-    let call_owner: |ie_peb|::CallSiteOwner = |ie_peb|::CallSiteOwner {
-        kind: |ie_peb|::OWNER_OPERATION,
-        primary_id: 7u64,
-        action_ordinal: 0u64
-    };
+
+    require_ok(|ie_bf|::is_valid_internal_call_transport(|ie_bf|::ARCH_X86_64, |ie_bf|::FIXUP_X86_CALL_REL32));
+    require_ok(|ie_ee|::validate_body_call_target(|ie_ee|::ARCH_X86_64, @final_text[..], 0, 1, 21) == |ie_ee|::STATUS_OK);
+    require_ok(|ie_ee|::validate_body_call_target(|ie_ee|::ARCH_X86_64, @bad_final_text[..], 0, 1, 21) != |ie_ee|::STATUS_OK);
+    let target: |ie_hri|::U64Result = |ie_hri|::rip_relative(@final_text[..], 4096, 1);
+    require_ok(target.ok && target.value == 4117);
+    require_ok(|ie_hrc|::elf_entry_points_to(4096, 0, @elf_hdr[..]));
+    require_ok(!|ie_hrc|::elf_entry_points_to(4096, 0, @bad_elf_hdr[..]));
+    require_ok(|ie_delf|::require_ordinary_image_root(false) == |ie_delf|::STATUS_OK);
+    require_ok(|ie_delf|::require_ordinary_image_root(true) != |ie_delf|::STATUS_OK);
+}
+
+public machine test_hosted_settlement_and_completion(
+    bufs: @mutable IeTestBufs
+)
+    satisfies ImageEmissionTests::run
+    crashes? Trap {
+    let zero_commitment: [u8; 32] = [
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8,
+        0u8
+    ];
     let exit_check: |ie_hbs|::HostedExitProcessCheck = |ie_hbs|::HostedExitProcessCheck {
         expected_machine_id: 1u32,
         proposed_machine_id: 1u32,
@@ -877,6 +888,80 @@ public machine test_image_emission_stage04_envelope(
         runtime_scalar_argument_count: 1u32,
         first_runtime_argument: scalar_arg
     };
+
+    require_ok(|ie_cos|::slot_commitment_is_zero(@zero_commitment));
+    require_ok(|ie_cr|::execution_realization_pair_is_exact(|ie_cr|::EXEC_ADMITTED_PROVIDER, 0, |ie_cr|::REALIZATION_HOSTED_WRITE_BYTE_I32));
+    require_ok(|ie_hbs|::validate_hosted_exit_process_settlement(exit_check) == |ie_hbs|::STATUS_OK);
+    require_ok(|ie_hbs|::validate_hosted_exit_process_settlement(bad_exit_check) != |ie_hbs|::STATUS_OK);
+    require_ok(|ie_rsc|::settlement_carries_only_runtime_scalars(scalar_settlement));
+    require_ok(!|ie_rsc|::settlement_carries_only_runtime_scalars(bad_scalar_settlement));
+    require_ok(|ie_hp|::mode_matches_backing(|ie_hp|::MODE_LOADER_STACK, |ie_hp|::BACKING_LOADER));
+}
+
+public machine test_internal_call_extent_and_ownership(
+    bufs: @mutable IeTestBufs
+)
+    satisfies ImageEmissionTests::run
+    crashes? Trap {
+    let copy_entries: [|ie_ic|::InstructionSpanEntry; 1] = [|ie_ic|::InstructionSpanEntry { instruction_id: 10u64, row_index: 0u64, code_offset: 0u64, byte_count: 4u64 }];
+    let copy_ext_ids: [u64; 1] = [10u64];
+    let copy_tr_ids: [u64; 1] = [10u64];
+    let empty_copy_ext_ids: [u64; 0] = [];
+    mutable copy_ext_scratch: [|ie_ic|::ByteSpan; 1] = [|ie_ic|::ByteSpan { offset: 0u64, size: 0u64 }];
+    mutable copy_tr_scratch: [|ie_ic|::TransferRow; 1] = [|ie_ic|::TransferRow { row_index: 0u64, offset: 0u64, size: 0u64 }];
+    let origins: [|ie_peo|::EntryOriginRow; 1] = [|ie_peo|::EntryOriginRow { identity: 1u64, entry_hash: 11u64, entry_psi: 1u64, entry_target: 1u64, entry_machine: 1u64, entry_inbound_hash: 0u64, entry_ordinals_hash: 0u64, installed: false, has_plan: false, plan_kind: |ie_peo|::PLAN_NONE, plan_payload: 0u64, has_assumption: false, assumption_id: 0u64, has_scope: false, scope_id: 0u64 }];
+    let empty_origins: [|ie_peo|::EntryOriginRow; 0] = [];
+    let call_owner: |ie_peb|::CallSiteOwner = |ie_peb|::CallSiteOwner {
+        kind: |ie_peb|::OWNER_OPERATION,
+        primary_id: 7u64,
+        action_ordinal: 0u64
+    };
+
+    require_ok(|ie_peb|::map_call_site_owner(call_owner).status == |ie_peb|::STATUS_OK);
+    require_ok(|ie_peo|::lookup_entry_origin(@origins[..], origins.length, 1).found);
+    require_ok(!|ie_peo|::lookup_entry_origin(@empty_origins[..], 0, 1).found);
+    require_ok(|ie_ic|::compute_copy_argument_extent(
+        @copy_entries[..],
+        @copy_ext_ids[..],
+        @copy_tr_ids[..],
+        @mutable copy_ext_scratch[..],
+        @mutable copy_tr_scratch[..]
+    ).status == |ie_ic|::STATUS_OK);
+    require_ok(|ie_ic|::compute_copy_argument_extent(
+        @copy_entries[..],
+        @empty_copy_ext_ids[..],
+        @copy_tr_ids[..],
+        @mutable copy_ext_scratch[..],
+        @mutable copy_tr_scratch[..]
+    ).status != |ie_ic|::STATUS_OK);
+}
+
+public machine test_placement_and_layout_checks(
+    bufs: @mutable IeTestBufs
+)
+    satisfies ImageEmissionTests::run
+    crashes? Trap {
+    let nop_pad: [u8; 2] = [0x66u8, 0x90u8];
+    let port_addrs: [|ie_port|::ImageAddressRow; 0] = [];
+    let port_pool: [u64; 0] = [];
+
+    require_ok(|ie_brb|::x86_64_write_line_layout(5).valid);
+    require_ok(|ie_hes|::is_power_of_two_u64(16));
+    require_ok(|ie_ls|::image_address_is_indexed(|ie_ls|::REF_KIND_CODE_DESCRIPTOR));
+    require_ok(|ie_ocf|::is_canonical_x86_64_nop_padding(@nop_pad[..]));
+    let physical: |ie_pe|::U64Result = |ie_pe|::align_pow2(20, 16);
+    let section: |ie_poc|::AlignmentResult = |ie_poc|::align_16_section_offset(|ie_poc|::SECTION_TEXT, 19);
+    require_ok(physical.ok && physical.value == 32);
+    require_ok(section.status == |ie_poc|::COMP_OK && section.aligned_offset == 32);
+    require_ok(|ie_port|::validate_native_code_layout_selections(@port_addrs[..], false, @port_pool[..], 0, 0, 0, false) == |ie_port|::STATUS_OK);
+}
+
+public machine test_stack_and_call_linkage(
+    bufs: @mutable IeTestBufs
+)
+    satisfies ImageEmissionTests::run
+    crashes? Trap {
+    let installed_ids: [u64; 3] = [1u64, 5u64, 9u64];
     let stack_spec: |ie_sc|::StackEnvelopeSpec = |ie_sc|::StackEnvelopeSpec {
         is_unit: true,
         frame_bytes: 32u64,
@@ -899,375 +984,13 @@ public machine test_image_emission_stage04_envelope(
     let demand_foreign: [|ie_sd|::ForeignStackCallRow; 0] = [];
     let incoming_homes: [|ie_sv|::IncomingHomeRow; 0] = [];
 
-    // Positive path through all 27 wired Stage 04 image-emission sub-packages.
-    let ok_res: |ie|::ImageEmissionEnvelopeResult = |ie|::validate_stage04_image_emission_envelope(
-        |ie_bf|::ARCH_X86_64,
-        0u32,
-        |ie_bf|::FIXUP_X86_CALL_REL32,
-        5u64,
-        |ie_cr|::EXEC_ADMITTED_PROVIDER,
-        0u32,
-        |ie_cr|::REALIZATION_HOSTED_WRITE_BYTE_I32,
-        @zero_commitment,
-        false,
-        @final_text[..],
-        16u64,
-        |ie_hp|::MODE_LOADER_STACK,
-        |ie_hp|::BACKING_LOADER,
-        @elf_hdr[..],
-        |ie_hue|::TARGET_LINUX_X64,
-        |ie_hus|::TARGET_LINUX_X64,
-        @installed_ids[..],
-        @copy_entries[..],
-        @copy_ext_ids[..],
-        @copy_tr_ids[..],
-        @mutable copy_ext_scratch[..],
-        @mutable copy_tr_scratch[..],
-        |ie_ls|::REF_KIND_CODE_DESCRIPTOR,
-        @nop_pad[..],
-        20u64,
-        16u64,
-        @port_addrs[..],
-        @port_pool[..],
-        @origins[..],
-        |ie_poc|::SECTION_TEXT,
-        19u64,
-        call_owner,
-        exit_check,
-        scalar_settlement,
-        stack_spec,
-        @stack_calls[..],
-        @stack_rows[..],
-        @demand_fns[..],
-        @demand_calls[..],
-        @demand_foreign[..],
-        @incoming_homes[..]
-    );
-    require_ok(ok_res.status == |ie|::IE_OK);
-    require_ok(ok_res.commitment_is_zero);
-    require_ok(ok_res.unit_call_overhead == 8u64);
-    require_ok(ok_res.aligned_physical_bytes == 32u64);
-    require_ok(ok_res.aligned_section_offset == 32u64);
-    require_ok(ok_res.indexed_layout_ref);
-    require_ok(ok_res.rip_target_value == 4117u64);
-
-    // Negative twin: installed private root forbidden for dynamic ELF.
-    let bad_root: |ie|::ImageEmissionEnvelopeResult = |ie|::validate_stage04_image_emission_envelope(
-        |ie_bf|::ARCH_X86_64,
-        0u32,
-        |ie_bf|::FIXUP_X86_CALL_REL32,
-        5u64,
-        |ie_cr|::EXEC_ADMITTED_PROVIDER,
-        0u32,
-        |ie_cr|::REALIZATION_HOSTED_WRITE_BYTE_I32,
-        @zero_commitment,
-        true,
-        @final_text[..],
-        16u64,
-        |ie_hp|::MODE_LOADER_STACK,
-        |ie_hp|::BACKING_LOADER,
-        @elf_hdr[..],
-        |ie_hue|::TARGET_LINUX_X64,
-        |ie_hus|::TARGET_LINUX_X64,
-        @installed_ids[..],
-        @copy_entries[..],
-        @copy_ext_ids[..],
-        @copy_tr_ids[..],
-        @mutable copy_ext_scratch[..],
-        @mutable copy_tr_scratch[..],
-        |ie_ls|::REF_KIND_CODE_DESCRIPTOR,
-        @nop_pad[..],
-        20u64,
-        16u64,
-        @port_addrs[..],
-        @port_pool[..],
-        @origins[..],
-        |ie_poc|::SECTION_TEXT,
-        19u64,
-        call_owner,
-        exit_check,
-        scalar_settlement,
-        stack_spec,
-        @stack_calls[..],
-        @stack_rows[..],
-        @demand_fns[..],
-        @demand_calls[..],
-        @demand_foreign[..],
-        @incoming_homes[..]
-    );
-    require_ok(bad_root.status == |ie|::IE_ERR_DYNAMIC_ELF_ROOT);
-
-    // Negative twins for each of the 6 newly enforced fail-closed Stage 04 checks.
-    let bad_target: |ie|::ImageEmissionEnvelopeResult = |ie|::validate_stage04_image_emission_envelope(
-        |ie_bf|::ARCH_X86_64,
-        0u32,
-        |ie_bf|::FIXUP_X86_CALL_REL32,
-        5u64,
-        |ie_cr|::EXEC_ADMITTED_PROVIDER,
-        0u32,
-        |ie_cr|::REALIZATION_HOSTED_WRITE_BYTE_I32,
-        @zero_commitment,
-        false,
-        @bad_final_text[..],
-        16u64,
-        |ie_hp|::MODE_LOADER_STACK,
-        |ie_hp|::BACKING_LOADER,
-        @elf_hdr[..],
-        |ie_hue|::TARGET_LINUX_X64,
-        |ie_hus|::TARGET_LINUX_X64,
-        @installed_ids[..],
-        @copy_entries[..],
-        @copy_ext_ids[..],
-        @copy_tr_ids[..],
-        @mutable copy_ext_scratch[..],
-        @mutable copy_tr_scratch[..],
-        |ie_ls|::REF_KIND_CODE_DESCRIPTOR,
-        @nop_pad[..],
-        20u64,
-        16u64,
-        @port_addrs[..],
-        @port_pool[..],
-        @origins[..],
-        |ie_poc|::SECTION_TEXT,
-        19u64,
-        call_owner,
-        exit_check,
-        scalar_settlement,
-        stack_spec,
-        @stack_calls[..],
-        @stack_rows[..],
-        @demand_fns[..],
-        @demand_calls[..],
-        @demand_foreign[..],
-        @incoming_homes[..]
-    );
-    require_ok(bad_target.status == |ie|::IE_ERR_BODY_CALL_TARGET);
-
-    let bad_exit: |ie|::ImageEmissionEnvelopeResult = |ie|::validate_stage04_image_emission_envelope(
-        |ie_bf|::ARCH_X86_64,
-        0u32,
-        |ie_bf|::FIXUP_X86_CALL_REL32,
-        5u64,
-        |ie_cr|::EXEC_ADMITTED_PROVIDER,
-        0u32,
-        |ie_cr|::REALIZATION_HOSTED_WRITE_BYTE_I32,
-        @zero_commitment,
-        false,
-        @final_text[..],
-        16u64,
-        |ie_hp|::MODE_LOADER_STACK,
-        |ie_hp|::BACKING_LOADER,
-        @elf_hdr[..],
-        |ie_hue|::TARGET_LINUX_X64,
-        |ie_hus|::TARGET_LINUX_X64,
-        @installed_ids[..],
-        @copy_entries[..],
-        @copy_ext_ids[..],
-        @copy_tr_ids[..],
-        @mutable copy_ext_scratch[..],
-        @mutable copy_tr_scratch[..],
-        |ie_ls|::REF_KIND_CODE_DESCRIPTOR,
-        @nop_pad[..],
-        20u64,
-        16u64,
-        @port_addrs[..],
-        @port_pool[..],
-        @origins[..],
-        |ie_poc|::SECTION_TEXT,
-        19u64,
-        call_owner,
-        bad_exit_check,
-        scalar_settlement,
-        stack_spec,
-        @stack_calls[..],
-        @stack_rows[..],
-        @demand_fns[..],
-        @demand_calls[..],
-        @demand_foreign[..],
-        @incoming_homes[..]
-    );
-    require_ok(bad_exit.status == |ie|::IE_ERR_EXIT_SETTLEMENT);
-
-    let bad_elf: |ie|::ImageEmissionEnvelopeResult = |ie|::validate_stage04_image_emission_envelope(
-        |ie_bf|::ARCH_X86_64,
-        0u32,
-        |ie_bf|::FIXUP_X86_CALL_REL32,
-        5u64,
-        |ie_cr|::EXEC_ADMITTED_PROVIDER,
-        0u32,
-        |ie_cr|::REALIZATION_HOSTED_WRITE_BYTE_I32,
-        @zero_commitment,
-        false,
-        @final_text[..],
-        16u64,
-        |ie_hp|::MODE_LOADER_STACK,
-        |ie_hp|::BACKING_LOADER,
-        @bad_elf_hdr[..],
-        |ie_hue|::TARGET_LINUX_X64,
-        |ie_hus|::TARGET_LINUX_X64,
-        @installed_ids[..],
-        @copy_entries[..],
-        @copy_ext_ids[..],
-        @copy_tr_ids[..],
-        @mutable copy_ext_scratch[..],
-        @mutable copy_tr_scratch[..],
-        |ie_ls|::REF_KIND_CODE_DESCRIPTOR,
-        @nop_pad[..],
-        20u64,
-        16u64,
-        @port_addrs[..],
-        @port_pool[..],
-        @origins[..],
-        |ie_poc|::SECTION_TEXT,
-        19u64,
-        call_owner,
-        exit_check,
-        scalar_settlement,
-        stack_spec,
-        @stack_calls[..],
-        @stack_rows[..],
-        @demand_fns[..],
-        @demand_calls[..],
-        @demand_foreign[..],
-        @incoming_homes[..]
-    );
-    require_ok(bad_elf.status == |ie|::IE_ERR_ELF_ENTRY_POINT);
-
-    let bad_copy: |ie|::ImageEmissionEnvelopeResult = |ie|::validate_stage04_image_emission_envelope(
-        |ie_bf|::ARCH_X86_64,
-        0u32,
-        |ie_bf|::FIXUP_X86_CALL_REL32,
-        5u64,
-        |ie_cr|::EXEC_ADMITTED_PROVIDER,
-        0u32,
-        |ie_cr|::REALIZATION_HOSTED_WRITE_BYTE_I32,
-        @zero_commitment,
-        false,
-        @final_text[..],
-        16u64,
-        |ie_hp|::MODE_LOADER_STACK,
-        |ie_hp|::BACKING_LOADER,
-        @elf_hdr[..],
-        |ie_hue|::TARGET_LINUX_X64,
-        |ie_hus|::TARGET_LINUX_X64,
-        @installed_ids[..],
-        @copy_entries[..],
-        @empty_copy_ext_ids[..],
-        @copy_tr_ids[..],
-        @mutable copy_ext_scratch[..],
-        @mutable copy_tr_scratch[..],
-        |ie_ls|::REF_KIND_CODE_DESCRIPTOR,
-        @nop_pad[..],
-        20u64,
-        16u64,
-        @port_addrs[..],
-        @port_pool[..],
-        @origins[..],
-        |ie_poc|::SECTION_TEXT,
-        19u64,
-        call_owner,
-        exit_check,
-        scalar_settlement,
-        stack_spec,
-        @stack_calls[..],
-        @stack_rows[..],
-        @demand_fns[..],
-        @demand_calls[..],
-        @demand_foreign[..],
-        @incoming_homes[..]
-    );
-    require_ok(bad_copy.status == |ie|::IE_ERR_COPY_ARGUMENT_EXTENT);
-
-    let bad_origin: |ie|::ImageEmissionEnvelopeResult = |ie|::validate_stage04_image_emission_envelope(
-        |ie_bf|::ARCH_X86_64,
-        0u32,
-        |ie_bf|::FIXUP_X86_CALL_REL32,
-        5u64,
-        |ie_cr|::EXEC_ADMITTED_PROVIDER,
-        0u32,
-        |ie_cr|::REALIZATION_HOSTED_WRITE_BYTE_I32,
-        @zero_commitment,
-        false,
-        @final_text[..],
-        16u64,
-        |ie_hp|::MODE_LOADER_STACK,
-        |ie_hp|::BACKING_LOADER,
-        @elf_hdr[..],
-        |ie_hue|::TARGET_LINUX_X64,
-        |ie_hus|::TARGET_LINUX_X64,
-        @installed_ids[..],
-        @copy_entries[..],
-        @copy_ext_ids[..],
-        @copy_tr_ids[..],
-        @mutable copy_ext_scratch[..],
-        @mutable copy_tr_scratch[..],
-        |ie_ls|::REF_KIND_CODE_DESCRIPTOR,
-        @nop_pad[..],
-        20u64,
-        16u64,
-        @port_addrs[..],
-        @port_pool[..],
-        @empty_origins[..],
-        |ie_poc|::SECTION_TEXT,
-        19u64,
-        call_owner,
-        exit_check,
-        scalar_settlement,
-        stack_spec,
-        @stack_calls[..],
-        @stack_rows[..],
-        @demand_fns[..],
-        @demand_calls[..],
-        @demand_foreign[..],
-        @incoming_homes[..]
-    );
-    require_ok(bad_origin.status == |ie|::IE_ERR_ENTRY_ORIGIN);
-
-    let bad_scalar: |ie|::ImageEmissionEnvelopeResult = |ie|::validate_stage04_image_emission_envelope(
-        |ie_bf|::ARCH_X86_64,
-        0u32,
-        |ie_bf|::FIXUP_X86_CALL_REL32,
-        5u64,
-        |ie_cr|::EXEC_ADMITTED_PROVIDER,
-        0u32,
-        |ie_cr|::REALIZATION_HOSTED_WRITE_BYTE_I32,
-        @zero_commitment,
-        false,
-        @final_text[..],
-        16u64,
-        |ie_hp|::MODE_LOADER_STACK,
-        |ie_hp|::BACKING_LOADER,
-        @elf_hdr[..],
-        |ie_hue|::TARGET_LINUX_X64,
-        |ie_hus|::TARGET_LINUX_X64,
-        @installed_ids[..],
-        @copy_entries[..],
-        @copy_ext_ids[..],
-        @copy_tr_ids[..],
-        @mutable copy_ext_scratch[..],
-        @mutable copy_tr_scratch[..],
-        |ie_ls|::REF_KIND_CODE_DESCRIPTOR,
-        @nop_pad[..],
-        20u64,
-        16u64,
-        @port_addrs[..],
-        @port_pool[..],
-        @origins[..],
-        |ie_poc|::SECTION_TEXT,
-        19u64,
-        call_owner,
-        exit_check,
-        bad_scalar_settlement,
-        stack_spec,
-        @stack_calls[..],
-        @stack_rows[..],
-        @demand_fns[..],
-        @demand_calls[..],
-        @demand_foreign[..],
-        @incoming_homes[..]
-    );
-    require_ok(bad_scalar.status == |ie|::IE_ERR_RUNTIME_SCALAR_CUSTODY);
-    require_ok(bufs.scratch_bytes.length == 192u64);
+    require_ok(|ie_is|::check_unique_strictly_sorted(@installed_ids[..]));
+    require_ok(|ie_sd|::is_canonical_stack_program(@demand_fns[..], @demand_calls[..], @demand_foreign[..]));
+    require_ok(|ie_sv|::validate_incoming_homes(@incoming_homes[..]) == |ie_sv|::STATUS_OK);
+    require_ok(|ie_sc|::validate_shared_function_stack(stack_spec, @stack_calls[..], @stack_rows[..]) == |ie_sc|::STATUS_OK);
+    require_ok(|ie_ffp|::call_linkage_bytes(|ie_ffp|::ARCH_X86_64) == 8);
+    require_ok(|ie_hue|::call_overhead(|ie_hue|::TARGET_LINUX_X64) == 8);
+    require_ok(|ie_hus|::call_overhead(|ie_hus|::TARGET_LINUX_X64) == 8);
 }
 
 machine fit_put_u32_le(
@@ -1959,19 +1682,19 @@ public machine test_validate_terminal_image_end_to_end(
     require_ok(r_bl.status == |tiv|::TIV_ERR_BYTE_LITERAL_TARGETS && r_bl.sub_status == |fit|::FIT_ERR_ADDRESS_MISMATCH);
 }
 
-public machine test_wired_all_image_emission_direct_modules(
+public machine test_validation_and_callback_inputs(
     bufs: @mutable IeTestBufs
 )
     satisfies ImageEmissionTests::run
     crashes? Trap {
     // 1. attribution_and_receipts
     let empty_attr: [|ar|::SemanticAttributionRow; 0] = [];
-    require_ok(|ie|::ie_validate_attributions_canonical(@empty_attr[..], 0u64));
+    require_ok(|ar|::validate_attributions_canonical(@empty_attr[..], 0u64));
 
     // 2. callback_stack
     let cb_in: [u64; 3] = [7u64, 7u64, 11u64];
     mutable cb_out: [u64; 3] = [0u64, 0u64, 0u64];
-    let cb_n: u64 = |ie|::ie_dedup_callbacks(@cb_in[..], @mutable cb_out[..]);
+    let cb_n: u64 = |cs|::dedup_callbacks(@cb_in[..], @mutable cb_out[..]);
     require_ok(cb_n == 2u64 && cb_out[0u64] == 7u64 && cb_out[1u64] == 11u64);
 
     // 3. final_image_targets
@@ -1980,7 +1703,7 @@ public machine test_wired_all_image_emission_direct_modules(
     let empty_cd_cells: [|fit|::CodeDescriptorCellRow; 0] = [];
     let empty_fns: [|fit|::ObjectFunctionRow; 0] = [];
     let empty_bytes: [u8; 0] = [];
-    require_ok(|ie|::ie_validate_code_descriptor_targets(
+    require_ok(|fit|::validate_code_descriptor_targets(
         @empty_cd_addrs[..],
         @empty_cd_descs[..],
         @empty_cd_cells[..],
@@ -1995,9 +1718,9 @@ public machine test_wired_all_image_emission_direct_modules(
 
     // 4. final_image_validation
     let x86_rel: [u8; 4] = [4u8, 0u8, 0u8, 0u8];
-    let tgt_ok: |fiv|::TargetAddrResult = |ie|::ie_decode_x86_relative_target(0x1000u64, @x86_rel[..], 0u64);
+    let tgt_ok: |fiv|::TargetAddrResult = |fiv|::decode_x86_relative_target(0x1000u64, @x86_rel[..], 0u64);
     require_ok(tgt_ok.status == |fiv|::FIV_OK && tgt_ok.address == 0x1008u64);
-    require_ok(|ie|::ie_decode_x86_relative_target(0x1000u64, @x86_rel[..], 2u64).status != |fiv|::FIV_OK);
+    require_ok(|fiv|::decode_x86_relative_target(0x1000u64, @x86_rel[..], 2u64).status != |fiv|::FIV_OK);
 
     // 5. terminal_image_validation (non-ordinary root fails closed with TIV_ERR_NOT_ORDINARY_ROOT)
     mutable inp: |tiv|::TerminalImageValidationInput;
@@ -2014,7 +1737,7 @@ public machine test_wired_all_image_emission_direct_modules(
     let empty_cb_calls: [|fit|::CallbackForeignCallRow; 0] = [];
     let empty_cb_addrs: [|fit|::CallbackAddressRow; 0] = [];
     mutable seen: [u8; 1] = [0u8];
-    let tiv_res: |tiv|::TerminalImageValidationResult = |ie|::ie_validate_terminal_image(
+    let tiv_res: |tiv|::TerminalImageValidationResult = |tiv|::validate_terminal_image(
         @inp,
         @empty_bytes[..],
         @empty_relocs[..],
@@ -2041,18 +1764,18 @@ public machine test_wired_all_image_emission_direct_modules(
     );
     require_ok(tiv_res.status == |tiv|::TIV_ERR_NOT_ORDINARY_ROOT);
 
-    // 6. unwind_check + Mach-O target/validation wrappers
-    let macho_ok: |fit|::MachoImportPaddedResult = |ie|::ie_macho_referenced_import_data_len(0u8, 16u64, @empty_bytes[..], @empty_relocs[..], @mutable seen[..]);
+    // 6. unwind_check and Mach-O imports
+    let macho_ok: |fit|::MachoImportPaddedResult = |fit|::macho_referenced_import_data_len(0u8, 16u64, @empty_bytes[..], @empty_relocs[..], @mutable seen[..]);
     require_ok(macho_ok.status == |fit|::FIT_OK && macho_ok.referenced_imports == 0u64);
-    let pad_ok: |fiv|::TargetAddrResult = |ie|::ie_macho_import_padded_data_len(16u64, 2u64);
+    let pad_ok: |fiv|::TargetAddrResult = |fiv|::macho_import_padded_data_len(16u64, 2u64);
     require_ok(pad_ok.status == |fiv|::FIV_OK && pad_ok.address >= 16u64);
-    let rva_ok: |uw|::PeTextRvaResult = |ie|::ie_compute_pe_text_rva(0x140001000u64, 0x140000000u64);
+    let rva_ok: |uw|::PeTextRvaResult = |uw|::compute_pe_text_rva(0x140001000u64, 0x140000000u64);
     require_ok(rva_ok.status == |uw|::UW_OK && rva_ok.text_rva == 0x1000u32);
-    let rva_bad: |uw|::PeTextRvaResult = |ie|::ie_compute_pe_text_rva(0x1000u64, 0x140000000u64);
+    let rva_bad: |uw|::PeTextRvaResult = |uw|::compute_pe_text_rva(0x1000u64, 0x140000000u64);
     require_ok(rva_bad.status != |uw|::UW_OK);
-    let reg_ok: |uw|::UnwindRegResult = |ie|::ie_parse_unwind_register("rbx");
+    let reg_ok: |uw|::UnwindRegResult = |uw|::parse_unwind_register("rbx");
     require_ok(reg_ok.status == |uw|::UW_OK);
-    let reg_bad: |uw|::UnwindRegResult = |ie|::ie_parse_unwind_register("not_a_reg");
+    let reg_bad: |uw|::UnwindRegResult = |uw|::parse_unwind_register("not_a_reg");
     require_ok(reg_bad.status != |uw|::UW_OK);
     let _touch_bufs: u64 = bufs.dedup_out.length;
     require_ok(_touch_bufs > 0u64);
@@ -2190,7 +1913,7 @@ public machine test_callback_stack_unbounded_96_nodes_hash_dedup_and_fail_closed
     mutable dedup_out: [u64; 40];
     mutable buckets: [u64; 128];
     fill_dedup_inputs(@mutable raw_ids[..], 0u64);
-    let unique_count: u64 = |ie|::ie_dedup_callbacks_unbounded(@raw_ids[..], @mutable dedup_out[..], @mutable buckets[..]);
+    let unique_count: u64 = |cs|::dedup_callbacks_unbounded(@raw_ids[..], @mutable dedup_out[..], @mutable buckets[..]);
     require_ok(unique_count == 24u64);
     verify_dedup_order(@dedup_out[..], 0u64);
 
@@ -2215,7 +1938,7 @@ public machine test_callback_stack_unbounded_96_nodes_hash_dedup_and_fail_closed
     mutable node_bytes: [u64; 96];
     mutable node_align: [u64; 96];
     mutable sorted_index: [u64; 96];
-    let sorted_res: |cs|::CallbackStackUnboundedResult = |ie|::ie_derive_callback_stack_demand_unbounded(
+    let sorted_res: |cs|::CallbackStackUnboundedResult = |cs|::derive_callback_stack_demand_unbounded(
         @roster[..],
         @edges[..],
         0u64,
@@ -2231,7 +1954,7 @@ public machine test_callback_stack_unbounded_96_nodes_hash_dedup_and_fail_closed
     require_ok(sorted_res.status == |cs|::STATUS_OK && sorted_res.total_bytes == 3024u64 && sorted_res.stack_alignment == 16u64);
 
     // 3. Fail-closed: undersized states slice returns STATUS_CAPACITY.
-    let small_states: |cs|::CallbackStackUnboundedResult = |ie|::ie_derive_callback_stack_demand_unbounded(
+    let small_states: |cs|::CallbackStackUnboundedResult = |cs|::derive_callback_stack_demand_unbounded(
         @roster[..],
         @edges[..],
         0u64,
@@ -2258,7 +1981,7 @@ public machine test_callback_stack_unbounded_96_nodes_hash_dedup_and_fail_closed
         callback_count: 0u64
     };
     // Fail-closed when sorted_index is omitted on an unsorted >8 roster.
-    let no_idx_unsorted: |cs|::CallbackStackUnboundedResult = |ie|::ie_derive_callback_stack_demand_unbounded(
+    let no_idx_unsorted: |cs|::CallbackStackUnboundedResult = |cs|::derive_callback_stack_demand_unbounded(
         @roster[..],
         @edges[..],
         94u64,
@@ -2272,7 +1995,7 @@ public machine test_callback_stack_unbounded_96_nodes_hash_dedup_and_fail_closed
     );
     require_ok(no_idx_unsorted.status == |cs|::STATUS_CAPACITY);
 
-    let unsorted_res: |cs|::CallbackStackUnboundedResult = |ie|::ie_derive_callback_stack_demand_unbounded(
+    let unsorted_res: |cs|::CallbackStackUnboundedResult = |cs|::derive_callback_stack_demand_unbounded(
         @roster[..],
         @edges[..],
         94u64,
@@ -2290,7 +2013,7 @@ public machine test_callback_stack_unbounded_96_nodes_hash_dedup_and_fail_closed
     edges[94u64] = 1000u64;
     roster[0u64].callback_start = 94u64;
     roster[0u64].callback_count = 1u64;
-    let cyc_res: |cs|::CallbackStackUnboundedResult = |ie|::ie_derive_callback_stack_demand_unbounded(
+    let cyc_res: |cs|::CallbackStackUnboundedResult = |cs|::derive_callback_stack_demand_unbounded(
         @roster[..],
         @edges[..],
         94u64,
@@ -2306,7 +2029,7 @@ public machine test_callback_stack_unbounded_96_nodes_hash_dedup_and_fail_closed
 
     // 6. Fail-closed: missing target identity reports STATUS_MISSING_BODY.
     edges[94u64] = 999999u64;
-    let miss_res: |cs|::CallbackStackUnboundedResult = |ie|::ie_derive_callback_stack_demand_unbounded(
+    let miss_res: |cs|::CallbackStackUnboundedResult = |cs|::derive_callback_stack_demand_unbounded(
         @roster[..],
         @edges[..],
         94u64,
@@ -2323,7 +2046,7 @@ public machine test_callback_stack_unbounded_96_nodes_hash_dedup_and_fail_closed
     // 7. Fail-closed: invalid non-power-of-two alignment reports STATUS_INVALID_ALIGNMENT.
     roster[0u64].callback_count = 0u64;
     roster[0u64].stack_alignment = 12u64;
-    let bad_align: |cs|::CallbackStackUnboundedResult = |ie|::ie_derive_callback_stack_demand_unbounded(
+    let bad_align: |cs|::CallbackStackUnboundedResult = |cs|::derive_callback_stack_demand_unbounded(
         @roster[..],
         @edges[..],
         94u64,
