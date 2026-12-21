@@ -4972,3 +4972,26 @@ public machine test_shared_field_aliases_keep_their_abi_positions_and_required_l
     require_ok(ops[0].result.scalar_type.width == 8 && ops[1].left == 1 && ops[2].obligation == 1);
     require_ok(ops[3].kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE && ops[3].left == 1 && ops[3].right == 64);
 }
+
+// Both calls must forward their results. The first version still
+// computes after the call, so inspection must reject the cycle.
+public machine test_checked_mutual_transfers_reach_linux_emission(
+    bufs: @mutable PsiartMultifuncTestBufs
+)
+    satisfies PsiartMultifuncBridgeTests::run
+    crashes? Trap {
+    direct_call_input(bufs);
+    bufs.publish_input.machines[0].promises.termination = false;
+    bufs.publish_input.machines[1].promises.termination = false;
+    bufs.publish_input.ops[3] = bufs.publish_input.ops[0];
+    bufs.publish_input.ops[3].callee = 1;
+    require_ok(!compile_helper(bufs));
+
+    bufs.publish_input.ops[1] = bufs.publish_input.ops[3];
+    bufs.publish_input.op_count = 2;
+    bufs.publish_input.machines[0].result = bufs.publish_input.ops[0].result;
+    bufs.publish_input.blocks.rows[0].op_count = 1;
+    bufs.publish_input.blocks.rows[0].exit = |scalar_body|::ScalarExit::Return { edge: 1, value: 3146 };
+    bufs.publish_input.blocks.rows[1].first_op = 1;
+    require_ok(compile_helper(bufs));
+}
