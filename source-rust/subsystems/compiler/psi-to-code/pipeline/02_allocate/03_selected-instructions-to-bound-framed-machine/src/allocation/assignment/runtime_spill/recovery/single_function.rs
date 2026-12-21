@@ -758,25 +758,28 @@ fn recover_single_function_pass(
             && let Some(func_ranges) = current_facts.range_functions().get(pressured)
             && let Some(batch_index) = batch_indices.get(pressured).and_then(Option::as_ref)
         {
-            let mut cold_candidates: Vec<VirtualRegisterId> = dom.members.clone();
-            for &(reg, _) in &dom.direct_pressure {
-                if !cold_candidates.contains(&reg) {
-                    cold_candidates.push(reg);
-                }
-            }
-            // Prefer splitting the hottest loop-carried registers around the
-            // cold call so they stay in caller-saved registers on the hot path.
-            cold_candidates.sort_by(|&a, &b| {
-                let la = batch_index.loop_uses_of(func_ranges, a);
-                let lb = batch_index.loop_uses_of(func_ranges, b);
-                lb.cmp(&la).then_with(|| a.cmp(&b))
-            });
+            let cold_candidates = || {
+                // The score and register ID give a total order. Equal IDs become
+                // adjacent, so forming the union needs no growing linear search.
+                let mut candidates =
+                    Vec::with_capacity(dom.members.len() + dom.direct_pressure.len());
+                candidates.extend_from_slice(&dom.members);
+                candidates.extend(dom.direct_pressure.iter().map(|&(register, _)| register));
+                candidates.sort_unstable_by_key(|&register| {
+                    (
+                        std::cmp::Reverse(batch_index.loop_uses_of(func_ranges, register)),
+                        register,
+                    )
+                });
+                candidates.dedup();
+                candidates
+            };
             let step_dom = step_dominance(&mut dominance, &selected, pressured)?;
             crate::allocation::runtime_spill_and_split::cold_call_split::try_split_cold_call_register(
                 &selected,
                 pressured,
                 func_ranges,
-                &cold_candidates,
+                cold_candidates,
                 &batch_index.components,
                 environment,
                 step_dom,

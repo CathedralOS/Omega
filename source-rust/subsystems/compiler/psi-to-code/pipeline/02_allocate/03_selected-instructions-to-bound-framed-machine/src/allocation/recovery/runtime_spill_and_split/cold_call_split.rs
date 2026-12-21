@@ -621,14 +621,11 @@ pub(crate) fn try_split_cold_call_register(
     source: &impl ValidatedSelectedAnalysis,
     function_index: usize,
     ranges: &FunctionLiveRanges,
-    candidates: &[VirtualRegisterId],
+    candidates: impl FnOnce() -> Vec<VirtualRegisterId>,
     same_home: &SameHomeComponents,
     environment: &ValidatedTargetRegisterEnvironment,
     dominance: &BlockDominance,
 ) -> Option<(VirtualRegisterId, SelectedProgram)> {
-    if candidates.is_empty() {
-        return None;
-    }
     let plan = source.selected_plan();
     let func = plan.functions.get(function_index)?;
     let cold_blocks = conditional_loop_blocks(func, dominance);
@@ -722,7 +719,7 @@ pub(crate) fn try_split_cold_call_register(
     }
 
     let mut block_call_indices: Vec<usize> = Vec::new();
-    for &candidate in candidates {
+    for candidate in candidates() {
         let Some(vreg) = func.virtual_register(candidate) else {
             continue;
         };
@@ -1578,7 +1575,7 @@ mod tests {
                 &program,
                 0,
                 function,
-                &[VirtualRegisterId(victim)],
+                || vec![VirtualRegisterId(victim)],
                 &SameHomeComponents::from_ranges(function),
                 &environment,
                 &dominance,
@@ -2048,7 +2045,7 @@ mod tests {
                 &program,
                 0,
                 &ranges.plan().functions[0],
-                &[VirtualRegisterId(0)],
+                || vec![VirtualRegisterId(0)],
                 &same_home,
                 &env,
                 &dominance,

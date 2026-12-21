@@ -3,7 +3,48 @@
 // and the sequential single-function fallback loop.
 
 use super::*;
+use crate::allocation::home_assignment::compute::{
+    PlacementInputs, PlacementScratch, compute_function_with_avoided_views_and_scratch,
+};
+use crate::allocation::{FunctionRegisterHomes, RegisterHomeError};
 use crate::register_mask::RegisterMask;
+
+type PressureSite = (usize, RegisterHomeError, Vec<RegisterHomeError>);
+
+fn probe_placement(
+    scratch: &mut PlacementScratch,
+    inputs: PlacementInputs<'_>,
+) -> (
+    Result<FunctionRegisterHomes, RegisterHomeError>,
+    Vec<RegisterHomeError>,
+) {
+    let mut pressure = Vec::new();
+    let result =
+        compute_function_with_avoided_views_and_scratch(inputs, Some(&mut pressure), scratch);
+    (result, pressure)
+}
+
+fn collect_placement(
+    index: usize,
+    (result, mut pressure): (
+        Result<FunctionRegisterHomes, RegisterHomeError>,
+        Vec<RegisterHomeError>,
+    ),
+    failing: &mut Vec<PressureSite>,
+) -> Result<Option<FunctionRegisterHomes>, RuntimeSpillAllocationError> {
+    match result {
+        Ok(homes) => Ok(Some(homes)),
+        Err(error) if error.admits_runtime_recovery() => {
+            pressure.reverse();
+            pressure.pop();
+            failing.push((index, error, pressure));
+            Ok(None)
+        }
+        Err(error) => Err(RuntimeSpillAllocationError::Homes(
+            remap_home_error_function(error, index),
+        )),
+    }
+}
 
 fn single_function_program(
     base_plan: &SelectedInstructionPlan,
@@ -242,6 +283,10 @@ fn recover_over_unsealed(
             })
             .flatten();
         let env_id = environment.identity();
+        // Only interprocedural allocation reads previously placed callees.
+        // Otherwise queue the misses after checking both kinds of reuse.
+        let parallel = ipra_ctx.is_none() && worker_budget::current_workers() > 1;
+        let mut pending = Vec::new();
         let mut failing = Vec::new();
         let mut probe_function = |index: usize,
                                   ipra_eligible: bool,
@@ -303,49 +348,41 @@ fn recover_over_unsealed(
                 failing.push((index, remapped_err, local_pressure));
                 return Ok(());
             }
-            let effective_legality = refined.as_ref().unwrap_or(legality.as_ref());
-            let mut local_pressure = Vec::new();
-            match crate::allocation::assignment::home_assignment::compute::compute_function_with_avoided_views_and_scratch(
-                    crate::allocation::assignment::home_assignment::compute::PlacementInputs {
-                        function: 0,
-                        legality: effective_legality,
-                        ranges,
-                        selected,
+            if parallel {
+                pending.push(index);
+                return Ok(());
+            }
+            let placement = probe_placement(
+                home_reuse.scratch_mut(),
+                PlacementInputs {
+                    function: 0,
+                    legality: refined.as_ref().unwrap_or(legality),
+                    ranges,
+                    selected,
+                    physical,
+                    avoid_mask,
+                    avoid_views,
+                },
+            );
+            if let Some(homes) = collect_placement(index, placement, &mut failing)? {
+                if ipra_eligible && let (Some(ctx), Some(sel)) = (&ipra_ctx, selected) {
+                    home_reuse.ipra_mut().record_function(
+                        sel,
+                        &homes,
                         physical,
-                        avoid_mask,
-                        avoid_views,
-                    },
-                    Some(&mut local_pressure),
-                    home_reuse.scratch_mut(),
-                ) {
-                    Ok(homes) => {
-                        if ipra_eligible
-                            && let (Some(ctx), Some(sel)) = (&ipra_ctx, selected)
-                        {
-                            home_reuse
-                                .ipra_mut()
-                                .record_function(sel, &homes, physical, ctx, selected_plan.uses_private_windows_x64(sel.machine));
-                        }
-                        home_reuse.insert_cached(
-                            env_id,
-                            index,
-                            std::sync::Arc::clone(legality),
-                            refined.map(std::sync::Arc::new),
-                            std::sync::Arc::clone(ranges),
-                            homes,
-                        );
-                    }
-                    Err(err) if err.admits_runtime_recovery() => {
-                        local_pressure.reverse();
-                        local_pressure.pop();
-                        failing.push((index, err, local_pressure));
-                    }
-                    Err(err) => {
-                        return Err(RuntimeSpillAllocationError::Homes(
-                            remap_home_error_function(err, index),
-                        ));
-                    }
+                        ctx,
+                        selected_plan.uses_private_windows_x64(sel.machine),
+                    );
                 }
+                home_reuse.insert_cached(
+                    env_id,
+                    index,
+                    std::sync::Arc::clone(legality),
+                    refined.map(std::sync::Arc::new),
+                    std::sync::Arc::clone(ranges),
+                    homes,
+                );
+            }
             Ok(())
         };
         if ipra_ctx.is_some() {
@@ -357,9 +394,51 @@ fn recover_over_unsealed(
                 probe_function(entry.index, entry.ipra_eligible, entry.preserve_arg_regs)?;
             }
         } else {
-            for index in 0..count {
-                probe_function(index, false, false)?;
+            let checked = (0..count).try_for_each(|index| probe_function(index, false, false));
+            if !pending.is_empty() {
+                use worker_budget::prelude::*;
+                let coalesce = home_reuse.scratch_mut().post_coloring_coalescing;
+                let placements: Vec<_> = pending
+                    .into_par_iter()
+                    .map_init(
+                        || {
+                            let mut scratch = PlacementScratch::default();
+                            scratch.post_coloring_coalescing = coalesce;
+                            scratch
+                        },
+                        |scratch, index| {
+                            let placement = probe_placement(
+                                scratch,
+                                PlacementInputs {
+                                    function: 0,
+                                    legality: &legality_functions[index],
+                                    ranges: &range_functions[index],
+                                    selected: selected_plan.functions.get(index),
+                                    physical,
+                                    avoid_mask: RegisterMask::EMPTY,
+                                    avoid_views: &[],
+                                },
+                            );
+                            (index, placement)
+                        },
+                    )
+                    .collect();
+                // Publish in roster order, including errors before a later
+                // machine mismatch that stopped the scan above.
+                for (index, placement) in placements {
+                    if let Some(homes) = collect_placement(index, placement, &mut failing)? {
+                        home_reuse.insert_cached(
+                            env_id,
+                            index,
+                            std::sync::Arc::clone(&legality_functions[index]),
+                            None,
+                            std::sync::Arc::clone(&range_functions[index]),
+                            homes,
+                        );
+                    }
+                }
             }
+            checked?;
         }
         if failing.is_empty() {
             return publish_recovery(source, rewrite, initial_facts, &mut home_reuse, &recorded);

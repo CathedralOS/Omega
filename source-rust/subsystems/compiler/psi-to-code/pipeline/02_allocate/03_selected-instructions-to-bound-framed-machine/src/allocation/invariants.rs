@@ -170,13 +170,10 @@ pub fn verify_post_allocation_invariants(
     }
 
     let footprints = ViewUnitFootprints::from_model(environment.physical().model());
-    let mut assigned: StampMap<RegisterViewId> = StampMap::new();
-    for ((function, function_ranges), function_homes) in selected
-        .functions
-        .iter()
-        .zip(ranges.functions.iter())
-        .zip(homes.functions.iter())
-    {
+    let verify = |assigned: &mut StampMap<RegisterViewId>, index: usize| {
+        let function = &selected.functions[index];
+        let function_ranges = &ranges.functions[index];
+        let function_homes = &homes.functions[index];
         if function.machine != function_ranges.machine || function.machine != function_homes.machine
         {
             return Err(PostAllocationInvariantError::FunctionMachineMismatch {
@@ -191,11 +188,26 @@ pub fn verify_post_allocation_invariants(
             function_homes,
             environment,
             &footprints,
-            &mut assigned,
-        )?;
+            assigned,
+        )
+    };
+    let indices = 0..selected.functions.len();
+    if indices.len() > 1 && worker_budget::current_workers() > 1 {
+        use worker_budget::prelude::*;
+        // Check every function with private scratch and report the first
+        // violation in declaration order, independent of worker scheduling.
+        indices
+            .into_par_iter()
+            .map_init(StampMap::new, verify)
+            .collect::<Result<Vec<_>, _>>()
+            .map(|_| ())
+    } else {
+        let mut assigned = StampMap::new();
+        for index in indices {
+            verify(&mut assigned, index)?;
+        }
+        Ok(())
     }
-
-    Ok(())
 }
 
 /// Verifies physical register home completeness and non-overlap for one function

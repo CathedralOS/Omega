@@ -1970,7 +1970,7 @@ pub(crate) fn bits_transport<'source>(
     victim: &VirtualRegister,
     carrier_class: RegisterClassId,
 ) -> Result<BitsConversion<'source>, RuntimeSpillError> {
-    let keys = environment.selected_keys();
+    let keys = environment.selected_keys_ref();
     let (to_key, from_key, to_kind, from_kind) = match victim.scalar_type {
         ScalarType::IeeeFloat(IeeeFloatFormat::Binary32) => (
             keys.float32_to_bits,

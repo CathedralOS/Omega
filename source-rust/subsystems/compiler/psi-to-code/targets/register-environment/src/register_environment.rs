@@ -352,8 +352,13 @@ impl ValidatedTargetRegisterEnvironment {
             .then_some(&self.parts.selected_keys)
     }
 
+    /// Borrow the validated constraint inventory for read-only instruction queries.
+    pub fn selected_keys_ref(&self) -> &SelectedConstraintKeys {
+        &self.parts.selected_keys
+    }
+
     pub fn selected_keys(&self) -> SelectedConstraintKeys {
-        self.parts.selected_keys.clone()
+        self.selected_keys_ref().clone()
     }
 
     #[doc(hidden)]
