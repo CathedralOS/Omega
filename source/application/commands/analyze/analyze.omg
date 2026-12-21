@@ -84,7 +84,9 @@ use {omega_source}/source.omg as src;
 const WRITE_CHUNK_BYTES: u64 = 16384u64;
 const OP_ESTABLISH_ACTIVATION_CLAIM: u8 = 127;
 const MAX_TYPES: u64 = 256u64;
-const MAX_FIELDS: u64 = 2048u64;
+// One field budget covers the input spans, measured placements, and the
+// worst case where every measured field appears in the padding report.
+const MAX_FIELDS: u64 = 4096;
 const MAX_BLOCKS: u64 = |control_cycles|::MAX_BLOCKS;
 const MAX_EDGES: u64 = |control_cycles|::MAX_EDGES;
 
@@ -102,21 +104,22 @@ public data AnalyzeScratch {
     // Geometry & padding inputs
     type_shapes: [|geometry|::Shape; 256];
     declarations: [|layout|::RecordDeclSpec; 256];
-    field_specs: [|layout|::FieldSpec; 2048];
-    field_identities: [u32; 2048];
-    field_struct_types: [u64; 2048];
+    field_specs: [|layout|::FieldSpec; MAX_FIELDS];
+    field_identities: [u32; MAX_FIELDS];
+    field_struct_types: [u64; MAX_FIELDS];
     constraint_nodes: [|constraints|::ConstraintNode; 256];
-    constraint_field_refs: [|constraints|::ConstraintFieldRef; 2048];
+    constraint_field_refs: [|constraints|::ConstraintFieldRef; MAX_FIELDS];
     entry_bodies: [|sa|::EntryJumpBody; 512];
     machine_names: [|model|::TextSlice; 512];
     // Layout / constraint / padding scratch
     records_scratch: [|layout|::MeasuredRecord; 256];
-    placements_scratch: [|ordering|::Placement; 2048];
-    pending_scratch: [u64; 2048];
+    placements_scratch: [|ordering|::Placement; MAX_FIELDS];
+    // External and intrinsic roots each contribute at most one entry per type.
+    // A visited record adds its edges once. Single-child nodes reuse their slot.
+    pending_scratch: [u64; MAX_FIELDS + MAX_TYPES + MAX_TYPES];
     visited_scratch: [bool; 256];
     constrained_scratch: [bool; 16384];
-    placement_work: [|ordering|::Placement; 256];
-    order_work: [u32; 256];
+    order_work: [u32; MAX_FIELDS];
     dp_work: [|ordering|::SubsetBest; 4096];
     // Decoded wire slots and the shared graph query's packed cycle spans.
     blk_ids: [u64; MAX_BLOCKS];
@@ -149,8 +152,8 @@ public data AnalyzeScratch {
     // Report & wire buffers
     text_pool: [u8; 262144];
     findings: [|model|::Finding; 512];
-    padding_fields: [|model|::Field; 4096];
-    padding_orders: [u32; 4096];
+    padding_fields: [|model|::Field; MAX_FIELDS];
+    padding_orders: [u32; MAX_FIELDS];
     sparse_fields: [|model|::TextSlice; 2048];
     wire_strings: [|model|::TextSlice; 4096];
     wire_identities: [|sa_wire|::WireIdentityEntry; 1024];
@@ -287,8 +290,10 @@ machine append_u64_text(
 // ============================================================================
 
 data ExtractState [copy] {
+    padding: bool;
+    failed: bool;
     text_used: u32;
-    field_used: u64;
+    field_count: u64;
     constraint_count: u64;
 }
 
@@ -314,13 +319,15 @@ machine extract_case_field_refs_loop(
     extraction: @mutable ExtractState
 )
     terminates by remaining_cases {
-    transition remaining_cases == 0u64 {
+    transition extraction.failed || remaining_cases == 0 {
         true -> {},
         false -> {
             mutable reader: |wire|::WireReader = |wire|::WireReader { offset: offset };
             let field_count: |wire|::ReadU64Result = |structural|::read_case_field_count(@mutable reader, semantic);
             transition field_count.status != |codec|::CODEC_OK {
-                true -> {},
+                true -> {
+                    extraction.failed = true;
+                },
                 false -> {
                     let after: u64 = extract_constraint_fields(semantic, reader.offset, field_count.value, scratch, extraction);
                     extract_case_field_refs_loop(semantic, after, remaining_cases - 1u64, scratch, extraction)
@@ -338,13 +345,16 @@ machine extract_constraint_fields(
     extraction: @mutable ExtractState
 ) -> u64
     terminates by remaining {
-    transition remaining == 0u64 {
+    transition extraction.failed || remaining == 0 {
         true -> offset,
         false -> {
             mutable field: |sfield|::FieldDeclaration;
             let code: u8 = |sfield|::decode_field(semantic, offset, @mutable field);
             transition code != |codec|::CODEC_OK {
-                true -> offset,
+                true -> {
+                    extraction.failed = true;
+                    offset
+                },
                 false -> {
                     _ = add_field_constraint(@field, scratch, extraction);
                     extract_constraint_fields(semantic, field.end, remaining - 1u64, scratch, extraction)
@@ -364,15 +374,18 @@ machine add_field_constraint(
         |sfield|::FieldType::Structural { type_id } -> type_id,
         _ -> 0
     };
-    match target != 0 && extraction.constraint_count < MAX_FIELDS {
-        true -> {
+    match {
+        !extraction.padding || target == 0 -> {},
+        extraction.constraint_count >= MAX_FIELDS -> {
+            extraction.failed = true;
+        },
+        _ -> {
             scratch.constraint_field_refs[extraction.constraint_count] = |constraints|::ConstraintFieldRef {
                 has_structural_type: true,
                 structural_type_id: target
             };
             extraction.constraint_count = extraction.constraint_count + 1;
-        },
-        false -> {}
+        }
     };
     target
 }
@@ -390,9 +403,11 @@ machine extract_declaration_fields(
     let lists: |structural|::DeclarationFields = |structural|::declaration_fields(semantic, row);
     // Only record fields need names and geometry for access and padding
     // reports. A sum contributes constraint edges from both field lists.
-    transition |stype|::is_record_storage_tag(row.header.shape.shape_tag) {
-        true -> extract_record_fields_scratch(semantic, id_count, type_count, lists.fields_start, 0, lists.field_count, scratch, extraction),
-        false -> {
+    transition {
+        |stype|::is_record_storage_tag(row.header.shape.shape_tag) ->
+            extract_record_fields_scratch(semantic, id_count, type_count, lists.fields_start, 0, lists.field_count, scratch, extraction),
+        !extraction.padding -> {},
+        _ -> {
             _ = extract_constraint_fields(semantic, lists.fields_start, lists.field_count, scratch, extraction);
             extract_case_field_refs_loop(semantic, lists.cases_start, lists.case_count, scratch, extraction)
         }
@@ -409,7 +424,7 @@ machine build_decl_specs_loop(
 )
     requires type_count <= MAX_TYPES, id_count <= 16384u64, idx <= type_count
     terminates? {
-    transition idx >= type_count {
+    transition extraction.failed || idx >= type_count {
         true -> {},
         false -> {
             let row: |structural|::StructuralRow = scratch.tables.structural_types[idx];
@@ -453,7 +468,7 @@ machine build_decl_specs_loop(
                     fallback.slice
                 }
             };
-            let fields_start: u64 = extraction.field_used;
+            let fields_start: u64 = extraction.field_count;
             let constraints_start: u64 = extraction.constraint_count;
             extract_declaration_fields(row, semantic, id_count, type_count, scratch, extraction);
             let has_decl_id: bool = row.header.declaration_identity != 0u32;
@@ -471,7 +486,7 @@ machine build_decl_specs_loop(
                 },
                 shape_kind: shape_kind,
                 fields_start: fields_start,
-                fields_count: extraction.field_used -| fields_start
+                fields_count: extraction.field_count -| fields_start
             };
             scratch.constraint_nodes[idx] = |constraints|::ConstraintNode {
                 type_id: row.header.type_id,
@@ -500,17 +515,19 @@ machine extract_record_fields_scratch(
 )
     requires type_count <= MAX_TYPES, id_count <= 16384u64, ordinal <= total_fields
     terminates? {
-    transition ordinal >= total_fields {
+    transition extraction.failed || ordinal >= total_fields {
         true -> {},
         false -> {
             mutable field: |sfield|::FieldDeclaration;
             let code: u8 = |sfield|::decode_field(semantic, offset, @mutable field);
             transition code != |codec|::CODEC_OK {
-                true -> {},
+                true -> {
+                    extraction.failed = true;
+                },
                 false -> {
                     let is_erased: bool = |layout_reader|::erased_field(@field);
                     let structural_type: u64 = add_field_constraint(@field, scratch, extraction);
-                    match extraction.field_used < MAX_FIELDS && ordinal <= 4294967295u64 {
+                    match extraction.field_count < MAX_FIELDS && ordinal <= 4294967295u64 {
                         true -> {
                             let field_shape: |geometry|::Shape = match is_erased {
                                 true -> |geometry|::Shape { ok: true, size: 0u32, alignment: 1u32 },
@@ -545,7 +562,7 @@ machine extract_record_fields_scratch(
                                     fallback.slice
                                 }
                             };
-                            scratch.field_specs[extraction.field_used] = |layout|::FieldSpec {
+                            scratch.field_specs[extraction.field_count] = |layout|::FieldSpec {
                                 field_id: field.header.field_id,
                                 ordinal: ordinal as u32,
                                 name: field_name,
@@ -554,11 +571,13 @@ machine extract_record_fields_scratch(
                                 byte_size: field_shape.size,
                                 alignment: field_shape.alignment
                             };
-                            scratch.field_identities[extraction.field_used] = field.header.identity;
-                            scratch.field_struct_types[extraction.field_used] = structural_type;
-                            extraction.field_used = extraction.field_used + 1u64;
+                            scratch.field_identities[extraction.field_count] = field.header.identity;
+                            scratch.field_struct_types[extraction.field_count] = structural_type;
+                            extraction.field_count = extraction.field_count + 1u64;
                         },
-                        false -> {}
+                        false -> {
+                            extraction.failed = true;
+                        }
                     };
                     extract_record_fields_scratch(semantic, id_count, type_count, field.end, ordinal + 1u64, total_fields, scratch, extraction)
                 }
@@ -3517,6 +3536,152 @@ machine profile_to_layout_family(
     }
 }
 
+// Only a complete layout may feed sparse access or publish padding advice.
+data LayoutPass [copy] {
+    status: u8;
+    records: SparseLayoutContext;
+    text_used: u32;
+    finding_count: u32;
+}
+
+machine analyze_layout(
+    trace: @mutable |timings|::Trace,
+    config: |model|::Config,
+    target_family: u8,
+    semantic: @[u8],
+    counts: @|catalog|::ModuleSectionCounts,
+    type_count: u64,
+    identity_count: u64,
+    text_used: u32,
+    scratch: @mutable AnalyzeScratch
+) -> LayoutPass
+    requires type_count <= MAX_TYPES, identity_count <= 16384
+    reaches |time_host|::TimeHost
+    terminates? {
+    transition {
+        !config.padding && !config.sparse -> LayoutPass { status: |layout|::LAYOUT_OK, text_used: text_used, .. },
+        !|layout|::target_is_hosted_native(target_family) -> LayoutPass { status: |layout|::LAYOUT_ERR_UNSUPPORTED_TARGET, .. },
+        _ -> {
+            mutable extraction: ExtractState = ExtractState { padding: config.padding, text_used: text_used, .. };
+            |layout_reader|::resolve_type_shapes(semantic, @scratch.tables.structural_types[..type_count], @mutable scratch.type_shapes[..type_count]);
+            build_decl_specs_loop(0, type_count, semantic, identity_count, scratch, @mutable extraction);
+            transition extraction.failed || extraction.field_count > MAX_FIELDS || extraction.constraint_count > MAX_FIELDS {
+                true -> LayoutPass { status: |layout|::LAYOUT_ERR_CAPACITY, .. },
+                false -> {
+                    measure_layout(trace, config, target_family, semantic, counts, type_count, identity_count, extraction, scratch)
+                }
+            }
+        }
+    }
+}
+
+machine measure_layout(
+    trace: @mutable |timings|::Trace,
+    config: |model|::Config,
+    target_family: u8,
+    semantic: @[u8],
+    counts: @|catalog|::ModuleSectionCounts,
+    type_count: u64,
+    identity_count: u64,
+    extraction: ExtractState,
+    scratch: @mutable AnalyzeScratch
+) -> LayoutPass
+    requires type_count <= MAX_TYPES, identity_count <= 16384
+    requires extraction.field_count <= MAX_FIELDS, extraction.constraint_count <= MAX_FIELDS
+    reaches |time_host|::TimeHost
+    terminates? {
+    let layout_start: |timings|::Sample = |timings|::sample(trace.enabled);
+    let built: |layout|::BuildLayoutsOutcome = |layout|::build_layouts(
+        target_family,
+        @scratch.declarations[..type_count],
+        type_count,
+        @scratch.field_specs[..extraction.field_count],
+        @mutable scratch.records_scratch[..],
+        @mutable scratch.placements_scratch[..]
+    );
+    |timings|::record(@mutable trace.parts.layout, layout_start, 0);
+    let records: SparseLayoutContext = SparseLayoutContext {
+        type_count: type_count,
+        record_count: built.record_count,
+        first_type_id: built.first_type_id
+    };
+    transition {
+        built.status != |layout|::LAYOUT_OK -> LayoutPass { status: built.status, .. },
+        built.record_count > MAX_TYPES || built.placement_count > MAX_FIELDS -> LayoutPass { status: |layout|::LAYOUT_ERR_CAPACITY, .. },
+        !config.padding -> LayoutPass {
+                status: |layout|::LAYOUT_OK,
+                records: records,
+                text_used: extraction.text_used,
+                ..
+            },
+        _ -> analyze_padding(trace, config, semantic, counts, identity_count, extraction, records, built.placement_count, scratch)
+    }
+}
+
+machine analyze_padding(
+    trace: @mutable |timings|::Trace,
+    config: |model|::Config,
+    semantic: @[u8],
+    counts: @|catalog|::ModuleSectionCounts,
+    identity_count: u64,
+    extraction: ExtractState,
+    records: SparseLayoutContext,
+    placement_count: u64,
+    scratch: @mutable AnalyzeScratch
+) -> LayoutPass
+    requires records.type_count <= MAX_TYPES, records.record_count <= MAX_TYPES, identity_count <= 16384
+    requires extraction.field_count <= MAX_FIELDS, extraction.constraint_count <= MAX_FIELDS, placement_count <= MAX_FIELDS
+    reaches |time_host|::TimeHost
+    terminates? {
+    let type_count: u64 = records.type_count;
+    let padding_start: |timings|::Sample = |timings|::sample(trace.enabled);
+    mutable external_roots: [u64; MAX_TYPES];
+    let root_count: u64 = |constraint_roots|::collect(semantic, @scratch.tables, counts, @mutable external_roots[..type_count]);
+    let constrained: |constraints|::ConstraintsOutcome = |constraints|::collect_constrained_declarations(
+        @scratch.constraint_nodes[..type_count],
+        type_count,
+        @scratch.constraint_field_refs[..extraction.constraint_count],
+        @external_roots[..root_count],
+        root_count,
+        identity_count,
+        @mutable scratch.pending_scratch[..],
+        @mutable scratch.visited_scratch[..type_count],
+        @mutable scratch.constrained_scratch[..identity_count],
+        0
+    );
+    transition constrained.ok {
+        false -> LayoutPass { status: |layout|::LAYOUT_ERR_CAPACITY, .. },
+        true -> {
+            let padding: |layout|::PaddingCollectOutcome = |layout|::collect_padding_findings(
+                @scratch.declarations[..type_count],
+                @scratch.field_specs[..extraction.field_count],
+                @scratch.records_scratch[..records.record_count],
+                records.record_count,
+                @scratch.placements_scratch[..placement_count],
+                @scratch.constrained_scratch[..identity_count],
+                identity_count,
+                config,
+                @mutable scratch.order_work[..],
+                @mutable scratch.dp_work[..],
+                @mutable scratch.findings[..],
+                0,
+                @mutable scratch.padding_fields[..],
+                0,
+                @mutable scratch.padding_orders[..],
+                0,
+                constrained.peak_scratch_bytes
+            );
+            |timings|::record(@mutable trace.parts.padding, padding_start, padding.peak_scratch_bytes);
+            LayoutPass {
+                status: |layout|::LAYOUT_OK,
+                records: records,
+                text_used: extraction.text_used,
+                finding_count: padding.finding_count
+            }
+        }
+    }
+}
+
 machine run_analysis_on_module(
     trace: @mutable |timings|::Trace,
     req: |args|::AnalyzeRequest,
@@ -3555,107 +3720,37 @@ machine run_analysis_on_module(
             };
             let target_family: u8 = profile_to_layout_family(target_profile);
             let target_name: @[u8] = |targets|::profile_target_name(target_profile);
-            transition (config.padding || config.sparse) && !|layout|::target_is_hosted_native(target_family) {
-                true -> {
+            let target_text: |model|::AppendTextOutcome = |model|::append_text_bytes(@mutable scratch.text_pool[..], 0, target_name);
+            let layouts: LayoutPass = analyze_layout(
+                trace,
+                config,
+                target_family,
+                @artifact_bytes[sem_start..sem_start + sem_len],
+                @summary.counts,
+                type_count,
+                id_count,
+                target_text.next_used,
+                scratch
+            );
+            transition {
+                layouts.status == |layout|::LAYOUT_ERR_UNSUPPORTED_TARGET -> {
                     |err|::ErrorConsole::write("cannot analyze program: record analysis requires a hosted native target, got ");
                     |err|::ErrorConsole::write_line(target_name);
                     1i32
                 },
-                false -> {
-                    let target_text: |model|::AppendTextOutcome = |model|::append_text_bytes(@mutable scratch.text_pool[..], 0u32, target_name);
-                    mutable est: ExtractState = ExtractState {
-                        text_used: target_text.next_used,
-                        field_used: 0u64,
-                        constraint_count: 0u64
-                    };
-                    // 1. Resolve all structural type shapes & build RecordDeclSpec/FieldSpec/ConstraintNode
-                    |layout_reader|::resolve_type_shapes(
-                        @artifact_bytes[sem_start..sem_start + sem_len],
-                        @scratch.tables.structural_types[..type_count],
-                        @mutable scratch.type_shapes[..type_count]
-                    );
-                    build_decl_specs_loop(0u64, type_count, @artifact_bytes[sem_start..sem_start + sem_len], id_count, scratch, @mutable est);
-                    est.text_used = populate_machine_names_loop(
-                        0u64,
+                layouts.status != |layout|::LAYOUT_OK || layouts.records.record_count > MAX_TYPES || layouts.records.type_count > MAX_TYPES -> {
+                    |err|::ErrorConsole::write_line("cannot analyze program: record layout exceeds hosted analysis capacity");
+                    1i32
+                },
+                _ -> {
+                    let text_used: u32 = populate_machine_names_loop(
+                        0,
                         machine_count,
                         @artifact_bytes[sem_start..sem_start + sem_len],
                         id_count,
                         scratch,
-                        est.text_used
+                        layouts.text_used
                     );
-                    // 2. Run layout + constraints + padding findings
-                    mutable finding_count: u32 = 0u32;
-                    mutable pfields_used: u32 = 0u32;
-                    mutable porders_used: u32 = 0u32;
-                    let layout_start: |timings|::Sample = |timings|::sample(trace.enabled && (config.padding || config.sparse));
-                    let built: |layout|::BuildLayoutsOutcome = match config.padding || config.sparse {
-                        true ->
-                            |layout|::build_layouts(
-                                target_family,
-                                @scratch.declarations[..type_count],
-                                type_count,
-                                @scratch.field_specs[..],
-                                @mutable scratch.records_scratch[..],
-                                @mutable scratch.placements_scratch[..]
-                            ),
-                        false -> |layout|::BuildLayoutsOutcome {
-                                status: |layout|::LAYOUT_OK,
-                                first_type_id: 0u64,
-                                record_count: 0u64,
-                                placement_count: 0u64
-                            }
-                    };
-                    |timings|::record(@mutable trace.parts.layout, layout_start, 0);
-                    match config.padding && built.status == |layout|::LAYOUT_OK && built.record_count <= MAX_TYPES {
-                        true -> {
-                            let padding_start: |timings|::Sample = |timings|::sample(trace.enabled);
-                            mutable external_roots: [u64; MAX_TYPES];
-                            let root_count: u64 = |constraint_roots|::collect(
-                                @artifact_bytes[sem_start..sem_start + sem_len],
-                                @scratch.tables,
-                                @summary.counts,
-                                @mutable external_roots[..type_count]
-                            );
-                            let cres: |constraints|::ConstraintsOutcome = |constraints|::collect_constrained_declarations(
-                                @scratch.constraint_nodes[..type_count],
-                                type_count,
-                                @scratch.constraint_field_refs[..],
-                                @external_roots[..root_count],
-                                root_count,
-                                id_count,
-                                @mutable scratch.pending_scratch[..],
-                                @mutable scratch.visited_scratch[..type_count],
-                                @mutable scratch.constrained_scratch[..id_count],
-                                0u64
-                            );
-                            let pad: |layout|::PaddingCollectOutcome = |layout|::collect_padding_findings(
-                                @scratch.declarations[..type_count],
-                                @scratch.field_specs[..],
-                                @scratch.records_scratch[..],
-                                built.record_count,
-                                @scratch.placements_scratch[..],
-                                @scratch.constrained_scratch[..],
-                                id_count,
-                                config,
-                                @mutable scratch.placement_work[..],
-                                @mutable scratch.order_work[..],
-                                @mutable scratch.dp_work[..],
-                                @mutable scratch.findings[..],
-                                finding_count,
-                                @mutable scratch.padding_fields[..],
-                                pfields_used,
-                                @mutable scratch.padding_orders[..],
-                                porders_used,
-                                cres.peak_scratch_bytes
-                            );
-                            |timings|::record(@mutable trace.parts.padding, padding_start, pad.peak_scratch_bytes);
-                            finding_count = pad.finding_count;
-                            pfields_used = pad.padding_fields_used;
-                            porders_used = pad.padding_orders_used;
-                        },
-                        false -> {}
-                    };
-                    // 3. Control-flow cycles + allocation findings when sparse or allocations enabled
                     let raw_boundary_count: u64 = summary.counts.boundary_machine_count;
                     let boundary_count: u64 = match raw_boundary_count <= 512u64 {
                         true -> raw_boundary_count,
@@ -3668,16 +3763,7 @@ machine run_analysis_on_module(
                         @artifact_bytes[sem_start..sem_start + sem_len],
                         scratch
                     );
-                    let rec_cnt_safe: u64 = match built.status == |layout|::LAYOUT_OK && built.record_count <= MAX_TYPES {
-                        true -> built.record_count,
-                        false -> 0u64
-                    };
-                    let lctx: SparseLayoutContext = SparseLayoutContext {
-                        type_count: type_count,
-                        record_count: rec_cnt_safe,
-                        first_type_id: built.first_type_id
-                    };
-                    let cyc_res: CyclePassState = match {
+                    let cycle_results: CyclePassState = match {
                         claims.failed_machine != 0 -> CyclePassState {
                                 failed_machine: claims.failed_machine,
                                 literal_failure: true,
@@ -3691,13 +3777,13 @@ machine run_analysis_on_module(
                                 boundary_count,
                                 id_count,
                                 claims.count,
-                                lctx,
+                                layouts.records,
                                 config,
                                 @artifact_bytes[sem_start..sem_start + sem_len],
                                 CyclePassState {
                                     cycles: 0u64,
-                                    finding_count: finding_count,
-                                    text_used: est.text_used,
+                                    finding_count: layouts.finding_count,
+                                    text_used: text_used,
                                     sparse_fields_used: 0u32,
                                     ..
                                 },
@@ -3705,20 +3791,18 @@ machine run_analysis_on_module(
                             ),
                         _ -> CyclePassState {
                                 cycles: 0u64,
-                                finding_count: finding_count,
-                                text_used: est.text_used,
+                                finding_count: layouts.finding_count,
+                                text_used: text_used,
                                 sparse_fields_used: 0u32,
                                 ..
                             }
                     };
-                    let total_cycles: u64 = cyc_res.cycles;
-                    finding_count = cyc_res.finding_count;
-                    est.text_used = cyc_res.text_used;
+                    let total_cycles: u64 = cycle_results.cycles;
                     // 4. Sort and deduplicate findings
                     let report_start: |timings|::Sample = |timings|::sample(trace.enabled);
-                    let before_cnt: u64 = finding_count as u64;
+                    let unsorted_count: u64 = cycle_results.finding_count as u64;
                     mutable empty_paths: [|model|::TextSlice; 1];
-                    let after_cnt: u64 = match before_cnt <= scratch.findings.length {
+                    let unique_count: u64 = match unsorted_count <= scratch.findings.length {
                         true -> {
                             |sa|::sort_findings_display_order(
                                 @scratch.text_pool[..],
@@ -3727,7 +3811,7 @@ machine run_analysis_on_module(
                                 @scratch.sparse_fields[..],
                                 @mutable scratch.findings[..],
                                 0u64,
-                                before_cnt
+                                unsorted_count
                             );
                             |sa|::dedup_sorted_findings(
                                 @scratch.text_pool[..],
@@ -3741,21 +3825,21 @@ machine run_analysis_on_module(
                                 @mutable scratch.findings[..],
                                 0u64,
                                 0u64,
-                                before_cnt
+                                unsorted_count
                             )
                         },
                         false -> 0u64
                     };
                     |timings|::record(@mutable trace.parts.report, report_start, 0);
-                    let duplicates: u64 = before_cnt - after_cnt;
+                    let duplicates: u64 = unsorted_count - unique_count;
                     // 5. Check --finding bounds
                     transition {
-                        cyc_res.failed_machine != 0 -> report_cycle_failure(cyc_res),
-                        req.view_kind == |args|::ANALYZE_VIEW_FINDING && req.finding_number > after_cnt -> {
+                        cycle_results.failed_machine != 0 -> report_cycle_failure(cycle_results),
+                        req.view_kind == |args|::ANALYZE_VIEW_FINDING && req.finding_number > unique_count -> {
                             |err|::ErrorConsole::write("cannot analyze program: no finding #");
                             write_err_u64(req.finding_number);
                             |err|::ErrorConsole::write(" (");
-                            write_err_u64(after_cnt);
+                            write_err_u64(unique_count);
                             |err|::ErrorConsole::write_line(" findings)");
                             1i32
                         },
@@ -3769,7 +3853,7 @@ machine run_analysis_on_module(
                                 has_source_lines: has_source_lines,
                                 source_lines: source_lines,
                                 duplicates: duplicates,
-                                finding_count: after_cnt as u32
+                                finding_count: unique_count as u32
                             };
                             // 6. Render report in memory before optional --wire verification & write
                             |timings|::begin(trace, |timings|::Stage::Render);

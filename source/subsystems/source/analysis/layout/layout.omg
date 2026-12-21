@@ -479,27 +479,6 @@ public machine padding_meets_threshold(
     }
 }
 
-machine copy_placements_slice(
-    source: @[|ordering|::Placement],
-    start: u64,
-    cursor: u64,
-    count: u64,
-    destination: @mutable [|ordering|::Placement]
-)
-    requires start <= source.length
-    requires count <= source.length - start
-    requires count <= destination.length
-    requires cursor <= count
-    terminates by count - cursor {
-    transition cursor == count {
-        true -> {},
-        false -> {
-            destination[cursor] = source[start + cursor];
-            copy_placements_slice(source, start, cursor + 1u64, count, destination)
-        }
-    }
-}
-
 machine emit_padding_fields(
     placements: @[|ordering|::Placement],
     decl_fields: @[FieldSpec],
@@ -625,7 +604,7 @@ machine try_emit_padding_finding(
     record: MeasuredRecord,
     storage: u32,
     alternative_size: u32,
-    placement_scratch: @[|ordering|::Placement],
+    record_placements: @[|ordering|::Placement],
     order_scratch: @[u32],
     findings_out: @mutable [|model|::Finding],
     finding_count: u32,
@@ -635,14 +614,14 @@ machine try_emit_padding_finding(
     padding_orders_used: u32
 ) -> PaddingEmitOutcome
     requires record.placements_count > 0u64
-    requires record.placements_count <= placement_scratch.length
+    requires record.placements_count <= record_placements.length
     requires record.placements_count <= order_scratch.length {
     let unchanged: PaddingEmitOutcome = PaddingEmitOutcome {
         finding_count: finding_count,
         padding_fields_used: padding_fields_used,
         padding_orders_used: padding_orders_used
     };
-    let last_placement: |ordering|::Placement = placement_scratch[record.placements_count - 1u64];
+    let last_placement: |ordering|::Placement = record_placements[record.placements_count - 1u64];
     let last_end: |ordering|::CheckedU32 = |ordering|::checked_add_u32(last_placement.offset, last_placement.size);
     let fields_start_u64: u64 = padding_fields_used as u64;
     let orders_start_u64: u64 = padding_orders_used as u64;
@@ -681,7 +660,7 @@ machine try_emit_padding_finding(
                                                                         _ -> 0u32
                                                                     };
                                                                     emit_padding_fields(
-                                                                        placement_scratch,
+                                                                        record_placements,
                                                                         field_specs,
                                                                         decl.fields_start,
                                                                         decl.fields_count,
@@ -753,7 +732,6 @@ machine collect_padding_step(
     placements: @[|ordering|::Placement],
     constrained: @[bool],
     config: |model|::Config,
-    placement_scratch: @mutable [|ordering|::Placement],
     order_scratch: @mutable [u32],
     dp_scratch: @mutable [|ordering|::SubsetBest],
     findings_out: @mutable [|model|::Finding],
@@ -788,7 +766,6 @@ machine collect_padding_step(
                         placements,
                         constrained,
                         config,
-                        placement_scratch,
                         order_scratch,
                         dp_scratch,
                         findings_out,
@@ -803,7 +780,7 @@ machine collect_padding_step(
                     let decl: RecordDeclSpec = declarations[record.decl_index];
                     let is_constrained: bool = !decl.has_declaration_identity || (decl.declaration_identity as u64) >= constrained.length || constrained[decl.declaration_identity as u64];
                     transition is_constrained || record.placements_start > placements.length || record.placements_count > placements.length - record.placements_start
-                            || record.placements_count > placement_scratch.length || record.placements_count > order_scratch.length {
+                            || record.placements_count > order_scratch.length {
                         true ->
                             collect_padding_step(
                                 declarations,
@@ -814,7 +791,6 @@ machine collect_padding_step(
                                 placements,
                                 constrained,
                                 config,
-                                placement_scratch,
                                 order_scratch,
                                 dp_scratch,
                                 findings_out,
@@ -847,7 +823,6 @@ machine collect_padding_step(
                                         placements,
                                         constrained,
                                         config,
-                                        placement_scratch,
                                         order_scratch,
                                         dp_scratch,
                                         findings_out,
@@ -859,9 +834,9 @@ machine collect_padding_step(
                                         order_peak_bytes
                                     ),
                                 false -> {
-                                    copy_placements_slice(placements, record.placements_start, 0u64, record.placements_count, placement_scratch);
+                                    let record_placements: @[|ordering|::Placement] = @placements[record.placements_start..record.placements_start + record.placements_count];
                                     let cand: |ordering|::CandidateOutcome = |ordering|::candidate_ordering(
-                                        @placement_scratch[..],
+                                        record_placements,
                                         record.placements_count,
                                         record.alignment,
                                         lower_bound.value,
@@ -880,7 +855,6 @@ machine collect_padding_step(
                                                 placements,
                                                 constrained,
                                                 config,
-                                                placement_scratch,
                                                 order_scratch,
                                                 dp_scratch,
                                                 findings_out,
@@ -898,7 +872,7 @@ machine collect_padding_step(
                                                 record,
                                                 storage_sum.value,
                                                 cand.size,
-                                                @placement_scratch[..],
+                                                record_placements,
                                                 @order_scratch[..],
                                                 findings_out,
                                                 finding_count,
@@ -916,7 +890,6 @@ machine collect_padding_step(
                                                 placements,
                                                 constrained,
                                                 config,
-                                                placement_scratch,
                                                 order_scratch,
                                                 dp_scratch,
                                                 findings_out,
@@ -949,7 +922,6 @@ public machine collect_padding_findings(
     constrained: @[bool],
     constrained_count: u64,
     config: |model|::Config,
-    placement_scratch: @mutable [|ordering|::Placement],
     order_scratch: @mutable [u32],
     dp_scratch: @mutable [|ordering|::SubsetBest],
     findings_out: @mutable [|model|::Finding],
@@ -974,7 +946,6 @@ public machine collect_padding_findings(
         placements,
         @constrained[0u64..effective_constrained_count],
         config,
-        placement_scratch,
         order_scratch,
         dp_scratch,
         findings_out,
