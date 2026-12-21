@@ -373,7 +373,8 @@ public machine write_pooled_fragment(
         false -> {
             mutable member: Identifier = members[0];
             let span: |rel|::SyntaxSpan = member.source_span.span;
-            let text: @[u8] = |strings|::read(bytes, entries, span.start, span.end);
+            let item: |strings|::Occurrence = |strings|::occurrence_at(entries, span.start);
+            let text: @[u8] = |strings|::read(bytes, item, span.start, span.end);
             transition member.kind == IDENT_KIND_SOURCE_BACKED && text.length == 0 {
                 true -> PathWrite::Invalid,
                 false -> {
