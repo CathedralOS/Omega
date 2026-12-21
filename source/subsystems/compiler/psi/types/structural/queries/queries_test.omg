@@ -57,6 +57,36 @@ machine record_decl(
     d
 }
 
+public machine test_structural_type_positions()
+    satisfies PsiTypesStructuralQueriesTests::run
+    crashes? Trap {
+    let largest: u64 = 18446744073709551615;
+    mutable types: [|f|::StructuralTypeDecl; 4];
+    let visiting: [u64; 1] = [7];
+    // A default row has no type ID, even when included in the active slice.
+    require_true(|q|::find_structural_type(@types[..], 1, 0) == |q|::NOT_FOUND);
+    require_true(|q|::unique_structural_declaration(@types[..], 1, 0, @visiting[..], 0) == |q|::NOT_FOUND);
+
+    types[0] = record_decl(1, 0, 0);
+    types[1] = record_decl(2, 0, 0);
+    types[2] = record_decl(7, 0, 0);
+    types[3] = record_decl(largest, 0, 0);
+    require_true(|q|::find_structural_type(@types[..], 4, 2) == 1);
+    require_true(|q|::find_structural_type(@types[..], 4, 3) == |q|::NOT_FOUND);
+    require_true(|q|::find_structural_type(@types[..], 4, 7) == 2);
+    require_true(|q|::find_structural_type(@types[..], 3, largest) == |q|::NOT_FOUND);
+    require_true(|q|::find_structural_type(@types[..], 4, largest) == 3);
+    require_true(|q|::unique_structural_declaration(@types[..], 4, 7, @visiting[..], 1) == |q|::NOT_FOUND);
+
+    // A table under construction can be unordered or contain duplicates.
+    types[1].id = largest;
+    types[3].id = 2;
+    require_true(|q|::find_structural_type(@types[..], 4, largest) == 1);
+    types[1].id = 2;
+    require_true(|q|::find_structural_type(@types[..], 4, 2) == 1);
+    require_true(|q|::unique_structural_declaration(@types[..], 4, 2, @visiting[..], 0) == |q|::NOT_FOUND);
+}
+
 machine struct_field(
     id: u64,
     identity: u32,
