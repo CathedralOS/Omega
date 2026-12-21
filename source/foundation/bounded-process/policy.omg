@@ -54,7 +54,7 @@ public machine validate_process_limits(
     limits: BoundedProcessLimits
 ) -> u8
     reaches none {
-    let inconsistent: bool = limits.cpu_seconds == 0u64 || limits.address_space_bytes == 0u64 || limits.file_size_bytes == 0u64 || limits.open_files < 3u64
+    let inconsistent: bool8 = limits.cpu_seconds == 0u64 || limits.address_space_bytes == 0u64 || limits.file_size_bytes == 0u64 || limits.open_files < 3u64
         || limits.active_processes == 0u64 || limits.process_memory_bytes == 0u64 || limits.aggregate_memory_bytes < limits.process_memory_bytes;
     match inconsistent {
         true -> PREP_ERR_INVALID_LIMITS,
@@ -64,7 +64,7 @@ public machine validate_process_limits(
 
 public machine validate_retained_descriptor(
     raw_descriptor: i32,
-    has_private_root: bool
+    has_private_root: bool8
 ) -> u8
     reaches none {
     match raw_descriptor < 3i32 {
@@ -78,7 +78,7 @@ public machine validate_retained_descriptor(
 }
 
 public machine validate_prepared_command_budget(
-    streams_configured: bool,
+    streams_configured: bool8,
     argument_count: u64,
     environment_entry_count: u64,
     configuration_bytes: u64
@@ -110,7 +110,7 @@ public data BoundedCaptureBudget [copy] {
 }
 
 public data BoundedCaptureChargeResult [copy] {
-    ok: bool;
+    ok: bool8;
     ceiling: u64;
     attempted: u64;
 }
@@ -155,9 +155,9 @@ public machine budget_charge(
 // --- Process resource limits ---
 
 public data RlimitPair [copy] {
-    has_current: bool;
+    has_current: bool8;
     current: u64;
-    has_maximum: bool;
+    has_maximum: bool8;
     maximum: u64;
 }
 
@@ -196,25 +196,25 @@ public machine intersect_rlimit(
 // --- Platform-neutral exit status ---
 
 public data BoundedProcessExitStatus [copy] {
-    success: bool;
-    has_code: bool;
+    success: bool8;
+    has_code: bool8;
     code: i32;
-    has_unix_signal: bool;
+    has_unix_signal: bool8;
     unix_signal: i32;
-    abnormal_termination: bool;
+    abnormal_termination: bool8;
 }
 
 public machine exit_status_from_unix_wait(
     raw_status: u32,
-    observed_abnormal: bool
+    observed_abnormal: bool8
 ) -> BoundedProcessExitStatus
     reaches none {
     let sig: u32 = raw_status & 127u32;
-    let exited_normally: bool = sig == 0u32;
+    let exited_normally: bool8 = sig == 0u32;
     let exit_code_u32: u32 = (raw_status >> 8u32) & 255u32;
-    let has_signal: bool = sig != 0u32 && sig != 127u32;
-    let abnormal: bool = has_signal || observed_abnormal;
-    let success: bool = !abnormal && exited_normally && exit_code_u32 == 0u32;
+    let has_signal: bool8 = sig != 0u32 && sig != 127u32;
+    let abnormal: bool8 = has_signal || observed_abnormal;
+    let success: bool8 = !abnormal && exited_normally && exit_code_u32 == 0u32;
     let code_i32: i32 = match exited_normally {
         true -> exit_code_u32 as i32,
         false -> 0i32
@@ -236,7 +236,7 @@ public machine exit_status_from_unix_wait(
 // --- Kernel resource-usage conversions ---
 
 public data OptionU64 [copy] {
-    some: bool;
+    some: bool8;
     value: u64;
 }
 
@@ -270,8 +270,8 @@ machine checked_mul_u64(
         transition y > 0u64 {
             false -> some_u64(acc),
             true -> {
-                let odd: bool = (y & 1u64) != 0u64;
-                let overflow_add: bool = odd && x > 18446744073709551615u64 - acc;
+                let odd: bool8 = (y & 1u64) != 0u64;
+                let overflow_add: bool8 = odd && x > 18446744073709551615u64 - acc;
                 match overflow_add {
                     true -> none_u64(),
                     false -> {
@@ -326,7 +326,7 @@ public machine rusage_timeval_to_ns(
 
 public machine rusage_maxrss_bytes(
     ru_maxrss: i64,
-    is_macos: bool
+    is_macos: bool8
 ) -> OptionU64
     reaches none {
     match ru_maxrss < 0i64 {
@@ -345,7 +345,7 @@ public machine rusage_maxrss_bytes(
 
 machine is_dot_or_dotdot(
     seg: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match seg.length == 1u64 {
         true -> seg[0u64] == 46u8,
@@ -359,7 +359,7 @@ machine is_dot_or_dotdot(
 
 machine is_valid_segment(
     seg: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match seg.length == 0u64 || seg.length > PRIVATE_SEGMENT_MAX_LEN {
         true -> false,
@@ -369,7 +369,7 @@ machine is_valid_segment(
 
 public machine validate_private_relative_path(
     path: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     match path.length == 0u64 || path.length > PRIVATE_PATH_MAX_LEN {
         true -> false,
@@ -380,7 +380,7 @@ public machine validate_private_relative_path(
         p: @[u8],
         idx: u64,
         seg_start: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= p.length && seg_start <= idx
         terminates by p.length - idx {
         match idx == p.length {
@@ -469,7 +469,7 @@ machine binary_search_initial(
     files: @[InitialFileSpec],
     upper_bound: u64,
     needle: @[u8]
-) -> bool
+) -> bool8
     requires upper_bound <= files.length
     reaches none {
     match upper_bound == 0u64 {
@@ -525,7 +525,7 @@ machine binary_search_initial(
         n: @[u8],
         lo: u64,
         hi: u64
-    ) -> bool
+    ) -> bool8
         requires lo <= hi && hi <= fs.length
         terminates by hi - lo {
         match lo < hi {
@@ -567,7 +567,7 @@ machine binary_search_initial(
 }
 
 data OutputMatchResult [copy] {
-    matched: bool;
+    matched: bool8;
     next_cursor: u64;
 }
 
@@ -608,7 +608,7 @@ machine has_parent_in_initial(
     files: @[InitialFileSpec],
     file_index: u64,
     path: @[u8]
-) -> bool
+) -> bool8
     requires file_index <= files.length
     reaches none {
     match file_index == 0u64 {
@@ -622,7 +622,7 @@ machine has_parent_in_initial(
         upper: u64,
         s: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires upper <= fs.length && idx <= s.length
         terminates by s.length - idx {
         match idx == s.length {
@@ -697,7 +697,7 @@ machine has_output_parent_in_initial(
     pool: @[u8],
     files: @[InitialFileSpec],
     outputs: @[PathSpan]
-) -> bool
+) -> bool8
     reaches none {
     scan(pool, files, outputs, 0u64)
 
@@ -706,7 +706,7 @@ machine has_output_parent_in_initial(
         initial_files: @[InitialFileSpec],
         declared_outputs: @[PathSpan],
         output_index: u64
-    ) -> bool
+    ) -> bool8
         requires output_index <= declared_outputs.length
         terminates by declared_outputs.length - output_index {
         transition output_index < declared_outputs.length {
@@ -735,7 +735,7 @@ public machine validate_private_root_contents(
     pool: @[u8],
     files: @[InitialFileSpec],
     outputs: @[PathSpan],
-    protect_inputs: bool
+    protect_inputs: bool8
 ) -> PrivateRootSummary
     reaches none {
     let out_status: u8 = verify_outputs_sorted_and_valid(pool, outputs);
@@ -753,7 +753,7 @@ public machine validate_private_root_contents(
         pool_bytes: @[u8],
         initial_files: @[InitialFileSpec],
         declared_outputs: @[PathSpan],
-        protect: bool,
+        protect: bool8,
         file_index: u64,
         output_cursor: u64,
         total_bytes: u64,
@@ -803,7 +803,7 @@ public machine validate_private_root_contents(
                                     writable_count: 0u64
                                 },
                             true -> {
-                                let order_ok: bool = match file_index > 0u64 {
+                                let order_ok: bool8 = match file_index > 0u64 {
                                     false -> true,
                                     true -> {
                                         let previous_span: PathSpan = initial_files[file_index - 1u64].path;
@@ -845,7 +845,7 @@ public machine validate_private_root_contents(
                                                             true -> match_output_cursor(pool_bytes, declared_outputs, output_cursor, current_path),
                                                             false -> OutputMatchResult { matched: false, next_cursor: output_cursor }
                                                         };
-                                                        let is_read_only: bool = protect && !out_match.matched;
+                                                        let is_read_only: bool8 = protect && !out_match.matched;
                                                         match is_read_only {
                                                             true ->
                                                                 step(
@@ -899,7 +899,7 @@ public data CaptureChunkOutcome [copy] {
     status: u8;
     new_len: u64;
     kept_bytes: u64;
-    truncated: bool;
+    truncated: bool8;
 }
 
 public machine validate_capture_limits(
@@ -926,7 +926,7 @@ public machine capture_stream_chunk_step(
     current_len: u64,
     stream_limit: u64,
     chunk_bytes: u64,
-    truncate: bool,
+    truncate: bool8,
     budget: @mutable BoundedCaptureBudget
 ) -> CaptureChunkOutcome
     reaches none {
@@ -1032,17 +1032,17 @@ public data BoundedChildPolicyRequest [copy] {
     chunk_len: u64;
     now_ns: u64;
     deadline_ns: u64;
-    status_complete: bool;
-    input_complete: bool;
-    stdout_ready: bool;
-    stderr_ready: bool;
-    channel_disconnected: bool;
+    status_complete: bool8;
+    input_complete: bool8;
+    stdout_ready: bool8;
+    stderr_ready: bool8;
+    channel_disconnected: bool8;
     purpose: u8;
     expected_arch: u32;
     actual_arch: u32;
     syscall_nr: u32;
     probe_fd: u32;
-    expect_probe_fd_closed: bool;
+    expect_probe_fd_closed: bool8;
 }
 
 public data BoundedChildPolicyVerdict [copy] {
@@ -1051,10 +1051,10 @@ public data BoundedChildPolicyVerdict [copy] {
     capture_code: u8;
     kept_bytes: u64;
     poll_state: u8;
-    requires_seccomp: bool;
-    synthetic_argv0: bool;
+    requires_seccomp: bool8;
+    synthetic_argv0: bool8;
     seccomp_verdict: u32;
-    probe_fd_survives: bool;
+    probe_fd_survives: bool8;
 }
 
 // Fail-closed combined policy gate composing `bounded_process_capture_and_syscalls`:
@@ -1124,8 +1124,8 @@ public machine admit_bounded_child_capture_and_syscall_policy(
                         probe_fd_survives: false
                     },
                 false -> {
-                    let req_seccomp: bool = |cas|::purpose_requires_seccomp(req.purpose);
-                    let synth_argv0: bool = |cas|::purpose_uses_synthetic_argv0(req.purpose);
+                    let req_seccomp: bool8 = |cas|::purpose_requires_seccomp(req.purpose);
+                    let synth_argv0: bool8 = |cas|::purpose_uses_synthetic_argv0(req.purpose);
                     let seccomp_verdict: u32 = |cas|::evaluate_seccomp_filter(
                         req.expected_arch,
                         req.actual_arch,
@@ -1147,7 +1147,7 @@ public machine admit_bounded_child_capture_and_syscall_policy(
                                 probe_fd_survives: false
                             },
                         false -> {
-                            let survives: bool = |cas|::descriptor_survives_exec(req.probe_fd, retained_fds, retained_fd_count);
+                            let survives: bool8 = |cas|::descriptor_survives_exec(req.probe_fd, retained_fds, retained_fd_count);
                             match req.expect_probe_fd_closed && survives {
                                 true ->
                                     BoundedChildPolicyVerdict {

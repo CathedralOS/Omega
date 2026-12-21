@@ -28,14 +28,14 @@ public const HOST_ERR_TRUNCATED: u8 = 9u8;
 public data CapabilityRoot [copy] {
     path_bytes: [u8; 512];
     path_length: u64;
-    valid: bool;
+    valid: bool8;
 }
 
 public data ResolvedHostPath [copy] {
     status: u8;
     bytes: [u8; 512];
     length: u64;
-    is_dot: bool;
+    is_dot: bool8;
 }
 
 public data HostOpenOutcome {
@@ -60,10 +60,10 @@ public data HostStatOutcome [copy] {
     os_error: |sys_fs|::ErrorKind;
     file_type: u8;
     size_bytes: u64;
-    readonly: bool;
+    readonly: bool8;
     nlink: u64;
     modified_seconds: i64;
-    has_identity: bool;
+    has_identity: bool8;
     identity: |cap|::ObjectIdentity;
 }
 
@@ -122,13 +122,13 @@ machine trim_trailing_slashes(
 
 machine root_is_dot(
     root: @CapabilityRoot
-) -> bool {
+) -> bool8 {
     root.valid && root.path_length == 1u64 && root.path_bytes[0u64] == 46u8
 }
 
 machine root_is_slash(
     root: @CapabilityRoot
-) -> bool {
+) -> bool8 {
     root.valid && root.path_length == 1u64 && root.path_bytes[0u64] == 47u8
 }
 
@@ -472,7 +472,7 @@ public machine resolve_confined_path(
                         resolved_direct
                     },
                     false -> {
-                        let needs_separator: bool = !root_is_slash(checked_root);
+                        let needs_separator: bool8 = !root_is_slash(checked_root);
                         let separator_bytes: u64 = match needs_separator {
                             true -> 1u64,
                             false -> 0u64
@@ -521,7 +521,7 @@ data NormalizedLengthOutcome [copy] {
 machine has_windows_escape_byte(
     path_bytes: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= path_bytes.length
     terminates by path_bytes.length - byte_index {
     transition byte_index < path_bytes.length {
@@ -937,7 +937,7 @@ public machine open_file_with(
 
     machine open_resolved_path(
         host_path: @[u8],
-        is_root_dot: bool,
+        is_root_dot: bool8,
         open_options: @|cap|::OpenOptionsSpec
     ) -> HostOpenOutcome
         blocks?
@@ -950,7 +950,7 @@ public machine open_file_with(
 
     machine check_symlink_then_open(
         host_path: @[u8],
-        is_root_dot: bool,
+        is_root_dot: bool8,
         open_options: @|cap|::OpenOptionsSpec
     ) -> HostOpenOutcome
         requires |byte_obs|::no_nul(host_path)
@@ -985,7 +985,7 @@ public machine open_file_with(
     machine open_and_verify_identity(
         host_path: @[u8],
         open_options: @|cap|::OpenOptionsSpec,
-        had_pre_stat: bool,
+        had_pre_stat: bool8,
         pre_stat: @HostStatOutcome
     ) -> HostOpenOutcome
         requires |byte_obs|::no_nul(host_path)
@@ -1200,7 +1200,7 @@ public machine stat_open_file(
 public machine stat_path(
     root: @CapabilityRoot,
     relative_path: @[u8],
-    follow_symlinks: bool
+    follow_symlinks: bool8
 ) -> HostStatOutcome
     blocks?
     reaches |fsauth|::FilesystemMetadataQuery {
@@ -1237,7 +1237,7 @@ public machine stat_path(
 
     machine stat_resolved_path(
         host_path: @[u8],
-        use_metadata_path: bool
+        use_metadata_path: bool8
     ) -> HostStatOutcome
         blocks?
         reaches |fsauth|::FilesystemMetadataQuery {
@@ -1249,7 +1249,7 @@ public machine stat_path(
 
     machine query_host_metadata(
         host_path: @[u8],
-        use_metadata_path: bool
+        use_metadata_path: bool8
     ) -> HostStatOutcome
         requires |byte_obs|::no_nul(host_path)
         blocks?
@@ -1268,7 +1268,7 @@ public machine stat_path(
 public machine path_exists(
     root: @CapabilityRoot,
     relative_path: @[u8]
-) -> bool
+) -> bool8
     blocks?
     reaches |fsauth|::FilesystemMetadataQuery {
     let stat_result: HostStatOutcome = blocks? stat_path(root, relative_path, false);
@@ -1765,7 +1765,7 @@ public machine summarize_directory(
 
     machine enumerate_resolved_dir(
         host_path: @[u8],
-        is_root_dot: bool
+        is_root_dot: bool8
     ) -> HostDirSummary
         blocks?
         terminates?
@@ -1785,7 +1785,7 @@ public machine summarize_directory(
 
     machine check_leaf_then_open(
         host_path: @[u8],
-        is_root_dot: bool
+        is_root_dot: bool8
     ) -> HostDirSummary
         requires |byte_obs|::no_nul(host_path)
         blocks?

@@ -26,7 +26,7 @@ public trait WorkerHostSystemTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -40,18 +40,14 @@ machine require_true(
 public DeterministicTestThreadHost satisfies |sys_thread|::ThreadHost {
     machine logical_cpu_count(
     ) -> u64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         8u64
     }
 
     machine spawn_worker(
         pool: @|sys_pool_state|::WorkerPoolState
     ) -> u64
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake {
         let _unused_pool: @|sys_pool_state|::WorkerPoolState = pool;
         0u64
     }
@@ -60,17 +56,13 @@ public DeterministicTestThreadHost satisfies |sys_thread|::ThreadHost {
         handle: u64
     )
         reaches |core_wait|::WaitWake
-        blocks?
-        crashes? Trap
-        crashes? Abort {
+        blocks? {
         let _unused_handle: u64 = handle;
     }
 
     machine set_high_priority_hint(
-    ) -> bool
-        reaches |core_wait|::WaitWake
-        crashes? Trap
-        crashes? Abort {
+    ) -> bool8
+        reaches |core_wait|::WaitWake {
         true
     }
 }
@@ -78,9 +70,7 @@ public DeterministicTestThreadHost satisfies |sys_thread|::ThreadHost {
 public DeterministicTestCpuTopologyHost satisfies |sys_topo|::CpuTopologyHost {
     machine query(
     ) -> |sys_topo|::CpuTopology
-        reaches |core_wait|::WaitWake + |fsauth|::FilesystemContentRead
-        crashes? Trap
-        crashes? Abort {
+        reaches |core_wait|::WaitWake + |fsauth|::FilesystemContentRead {
         |sys_topo|::CpuTopology {
             physical_cores: 6u64,
             logical_cores: 8u64,
@@ -186,7 +176,7 @@ public machine test_host_topology_thread_probes_and_worker_pool_dispatch()
     require_true(physical_cpus == 6u64);
     let performance_cpus: u64 = |whost|::probe_performance_concurrency();
     require_true(performance_cpus == 4u64);
-    let priority_ok: bool = |whost|::hint_current_worker_high_priority();
+    let priority_ok: bool8 = |whost|::hint_current_worker_high_priority();
     require_true(priority_ok);
 
     let topology: |whost|::HostTopologyProfile = |whost|::probe_host_topology();

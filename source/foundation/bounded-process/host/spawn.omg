@@ -54,8 +54,8 @@ public data HostSpawnOutcome [copy] {
     container_state: |cwj|::ContainerLifecycleState;
     stdout_bytes: u64;
     stderr_bytes: u64;
-    stdout_truncated: bool;
-    stderr_truncated: bool;
+    stdout_truncated: bool8;
+    stderr_truncated: bool8;
     elapsed_ns: u64;
     cpu_ns: u64;
     peak_rss_bytes: u64;
@@ -98,7 +98,7 @@ machine scale_remainder_ticks_to_ns(
     }
 
     machine mod_add_if(
-        cond: bool,
+        cond: bool8,
         a: u64,
         b: u64,
         d: u64
@@ -140,14 +140,14 @@ machine scale_remainder_ticks_to_ns(
             true -> q,
             false -> {
                 let shift: u64 = remaining_bits - 1u64;
-                let bit_set: bool = ((NANOSECONDS_PER_SECOND >>(shift as u8)) & 1u64) != 0u64;
-                let dbl_carry: bool = rem >= d - rem;
+                let bit_set: bool8 = ((NANOSECONDS_PER_SECOND >>(shift as u8)) & 1u64) != 0u64;
+                let dbl_carry: bool8 = rem >= d - rem;
                 let rem1: u64 = mod_add_rem(rem, rem, d);
                 let q1: u64 = (q + q) + match dbl_carry {
                     true -> 1u64,
                     false -> 0u64
                 };
-                let add_carry: bool = bit_set && rem1 >= d - r;
+                let add_carry: bool8 = bit_set && rem1 >= d - r;
                 let rem2: u64 = mod_add_if(bit_set, rem1, r, d);
                 let q2: u64 = q1 + match add_carry {
                     true -> 1u64,
@@ -270,7 +270,7 @@ public machine grant_bounded_read_path(
     table: @mutable |sys_launch|::LaunchTable,
     logical_path: @[u8],
     read_path: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |sys_launch|::add_read_grant(table, logical_path, read_path)
 }
@@ -279,7 +279,7 @@ public machine grant_bounded_write_path(
     table: @mutable |sys_launch|::LaunchTable,
     logical_path: @[u8],
     write_path: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     |sys_launch|::add_write_grant(table, logical_path, write_path)
 }
@@ -291,7 +291,7 @@ public machine delegate_bounded_subset(
     remap_from: @[u8],
     remap_to: @[u8],
     child_timeout_ms: u64
-) -> bool
+) -> bool8
     reaches none {
     |sys_launch|::delegate_subset(parent_table, child_table, logical_path, remap_from, remap_to, child_timeout_ms)
 }
@@ -434,7 +434,7 @@ public machine admit_bounded_launch(
 }
 
 machine empty_exit_status(
-    abnormal: bool
+    abnormal: bool8
 ) -> |bp|::BoundedProcessExitStatus
     reaches none {
     |bp|::BoundedProcessExitStatus {
@@ -560,7 +560,7 @@ public machine classify_captured_result(
     let agg_charge_out: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable aggregate_budget, captured.stdout_len);
     let agg_charge_err: |bp|::BoundedCaptureChargeResult = |bp|::budget_charge(@mutable aggregate_budget, captured.stderr_len);
     let base: HostSpawnOutcome = classify_run_result(captured.outcome, effective_elapsed_ns);
-    let budget_ok: bool = stdout_charge.ok && stderr_charge.ok && agg_charge_out.ok && agg_charge_err.ok && !captured.stdout_truncated && !captured.stderr_truncated;
+    let budget_ok: bool8 = stdout_charge.ok && stderr_charge.ok && agg_charge_out.ok && agg_charge_err.ok && !captured.stdout_truncated && !captured.stderr_truncated;
     let final_status: u8 = match !budget_ok {
         true -> HOST_SPAWN_ERR_CAPTURE_OVERFLOW,
         false -> base.status

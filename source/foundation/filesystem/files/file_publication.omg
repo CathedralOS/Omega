@@ -20,8 +20,8 @@ public const ACL_TAG_EXTENDED_DENY: i32 = 2i32;
 
 public data StagedInstallMember [copy] {
     destination_id: u64;
-    install_succeeds: bool;
-    replay_succeeds: bool;
+    install_succeeds: bool8;
+    replay_succeeds: bool8;
 }
 
 public data BatchInstallOutcome [copy] {
@@ -191,8 +191,8 @@ machine scan_acl_tags_loop(
 
 // Mirrors Darwin `extended_acl_has_allow_entry` disambiguation and entry-tag scan.
 public machine classify_extended_acl(
-    acl_present: bool,
-    path_exists: bool,
+    acl_present: bool8,
+    path_exists: bool8,
     tags: @[i32],
     tag_count: u64
 ) -> u8 {

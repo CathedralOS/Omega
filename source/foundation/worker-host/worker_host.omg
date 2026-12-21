@@ -31,8 +31,8 @@ public data HostTopologyProfile [copy] {
 public data WorkerHostConfig [copy] {
     requested_workers: u64;
     max_workers: u64;
-    prefer_performance_cores: bool;
-    set_high_priority: bool;
+    prefer_performance_cores: bool8;
+    set_high_priority: bool8;
 }
 
 public data WorkerBatchPlan [copy] {
@@ -40,7 +40,7 @@ public data WorkerBatchPlan [copy] {
     chunk_size: u64;
     total_chunks: u64;
     active_workers: u64;
-    runs_inline: bool;
+    runs_inline: bool8;
 }
 
 public data WorkerDispatchSummary [copy] {
@@ -48,13 +48,13 @@ public data WorkerDispatchSummary [copy] {
     total_tickets: u64;
     completed_tickets: u64;
     shared_sum: u64;
-    executed_inline: bool;
+    executed_inline: bool8;
 }
 
 public data WorkerPoolSession {
     handles: |sys_pool_state|::WorkerPoolHandles;
     configured_workers: u64;
-    active: bool;
+    active: bool8;
 }
 
 // --- Budget clamping and indexed batch planning ---
@@ -94,7 +94,7 @@ public machine clamp_pool_workers(
 }
 
 public machine resolve_worker_count(
-    has_override: bool,
+    has_override: bool8,
     override_workers: u64,
     available_cores: u64,
     max_workers: u64
@@ -212,7 +212,7 @@ public machine probe_host_topology(
 }
 
 public machine hint_current_worker_high_priority(
-) -> bool
+) -> bool8
     reaches |core_wait|::WaitWake
     crashes? Trap
     crashes? Abort {
@@ -280,7 +280,7 @@ public machine load_worker_result(
 public machine start_worker_pool(
     pool_state: @|sys_pool_state|::WorkerPoolState,
     requested_workers: u64,
-    high_priority_hint: bool
+    high_priority_hint: bool8
 ) -> WorkerPoolSession
     reaches |core_wait|::WaitWake
     blocks?
@@ -289,7 +289,7 @@ public machine start_worker_pool(
     crashes? Abort {
     match high_priority_hint {
         true -> {
-            let _hinted: bool = |sys_thread|::set_current_thread_high_priority();
+            let _hinted: bool8 = |sys_thread|::set_current_thread_high_priority();
         },
         false -> {}
     };
@@ -306,7 +306,7 @@ public machine start_worker_pool(
 public machine start_task_worker_pool(
     pool_state: @|sys_pool_state|::WorkerPoolState,
     requested_workers: u64,
-    high_priority_hint: bool
+    high_priority_hint: bool8
 ) -> WorkerPoolSession
     reaches |core_wait|::WaitWake
     blocks?
@@ -315,7 +315,7 @@ public machine start_task_worker_pool(
     crashes? Abort {
     match high_priority_hint {
         true -> {
-            let _hinted: bool = |sys_thread|::set_current_thread_high_priority();
+            let _hinted: bool8 = |sys_thread|::set_current_thread_high_priority();
         },
         false -> {}
     };

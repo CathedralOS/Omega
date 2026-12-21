@@ -37,7 +37,7 @@ public data BoundedReserveResult [copy] {
 machine scan_single_name_loop(
     path: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= path.length
     terminates by path.length - byte_index {
     transition byte_index < path.length {
@@ -55,7 +55,7 @@ machine scan_single_name_loop(
 // Validate a single-component relative filename (`single_file_name`).
 public machine is_single_file_name(
     path: @[u8]
-) -> bool {
+) -> bool8 {
     match path.length == 0u64 {
         true -> false,
         false ->
@@ -100,13 +100,13 @@ public machine bounded_read_reserve_hint(
 }
 
 public machine verify_regular_file_identity(
-    path_is_symlink: bool,
-    path_is_file: bool,
-    handle_is_file: bool,
+    path_is_symlink: bool8,
+    path_is_file: bool8,
+    handle_is_file: bool8,
     path_id: FileIdentity,
     handle_id: FileIdentity
 ) -> u8 {
-    let matches_identity: bool = !path_is_symlink && path_is_file && handle_is_file && path_id.volume == handle_id.volume && path_id.object == handle_id.object;
+    let matches_identity: bool8 = !path_is_symlink && path_is_file && handle_is_file && path_id.volume == handle_id.volume && path_id.object == handle_id.object;
     match matches_identity {
         true -> REC_FILE_OK,
         false -> REC_FILE_ERR_NOT_REGULAR
@@ -117,7 +117,7 @@ machine bytes_equal_loop(
     expected_bytes: @[u8],
     actual_bytes: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires expected_bytes.length == actual_bytes.length
     requires byte_index <= expected_bytes.length
     terminates by expected_bytes.length - byte_index {
@@ -254,14 +254,14 @@ public machine format_record_stage_name(
 public machine needs_second_directory_sync(
     destination_dir_id: u64,
     staging_dir_id: u64
-) -> bool {
+) -> bool8 {
     destination_dir_id != staging_dir_id
 }
 
 // Mirrors `verify_exact_file_bytes` replay error classification: unexpected EOF
 // during replay indicates concurrent truncation (`REC_FILE_ERR_CONTENTS_CHANGED`).
 public machine classify_replay_read_error(
-    is_unexpected_eof: bool
+    is_unexpected_eof: bool8
 ) -> u8 {
     match is_unexpected_eof {
         true -> REC_FILE_ERR_CONTENTS_CHANGED,
@@ -289,24 +289,24 @@ public const PUBLICATION_PHASE_PRE_MUTATION: u8 = 0u8;
 public const PUBLICATION_PHASE_POST_MUTATION: u8 = 1u8;
 
 public data RecordLockAttempt [copy] {
-    path_exists: bool;
-    pre_open_is_symlink: bool;
-    pre_open_is_file: bool;
-    pre_lock_identity_valid: bool;
+    path_exists: bool8;
+    pre_open_is_symlink: bool8;
+    pre_open_is_file: bool8;
+    pre_lock_identity_valid: bool8;
     try_lock_outcome: u8;
-    post_lock_identity_valid: bool;
+    post_lock_identity_valid: bool8;
 }
 
 public data OutputPublicationAttempt [copy] {
-    destination_exists: bool;
-    destination_is_symlink: bool;
-    destination_is_file: bool;
+    destination_exists: bool8;
+    destination_is_symlink: bool8;
+    destination_is_file: bool8;
     pre_stage_digested_bytes: u64;
     pre_stage_expected_bytes: u64;
     post_stage_digested_bytes: u64;
     post_stage_expected_bytes: u64;
-    digests_match: bool;
-    post_stage_identity_valid: bool;
+    digests_match: bool8;
+    post_stage_identity_valid: bool8;
 }
 
 // Mirrors `record_file/lock.rs::RecordFileRoot::try_lock`:
@@ -402,8 +402,8 @@ public machine map_publication_stage_error(
 // Mirrors `record_file.rs::write_new_in` hard-link error mapping (`AlreadyExists`
 // becomes `REC_FILE_ERR_DEST_EXISTS`).
 public machine classify_hard_link_outcome(
-    linked_ok: bool,
-    already_exists: bool
+    linked_ok: bool8,
+    already_exists: bool8
 ) -> u8 {
     match linked_ok {
         true -> REC_FILE_OK,

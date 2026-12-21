@@ -39,7 +39,7 @@ public const REPARSE_ERR_UNSUPPORTED_TAG: u8 = 2u8;
 public const REPARSE_ERR_INVALID_BOUNDS: u8 = 3u8;
 
 public data WindowsFileTimeUnixResult [copy] {
-    is_before_unix_epoch: bool;
+    is_before_unix_epoch: bool8;
     seconds: u64;
     nanoseconds: u32;
 }
@@ -48,15 +48,15 @@ public data WindowsOpenPlan [copy] {
     status: u8;
     create_disposition: u32;
     create_options: u32;
-    defer_truncate: bool;
-    reject_reparse_after_open: bool;
+    defer_truncate: bool8;
+    reject_reparse_after_open: bool8;
 }
 
 public data ReparseTargetSlice [copy] {
     status: u8;
     start_byte_offset: u64;
     byte_length: u64;
-    strips_nt_prefix: bool;
+    strips_nt_prefix: bool8;
 }
 
 // --- UTF-16 Component Validation (`encode_wide_component`) ---
@@ -64,7 +64,7 @@ public data ReparseTargetSlice [copy] {
 machine validate_wide_component_loop(
     wide_units: @[u16],
     unit_index: u64
-) -> bool
+) -> bool8
     requires unit_index <= wide_units.length
     terminates by wide_units.length - unit_index {
     transition {
@@ -81,7 +81,7 @@ machine validate_wide_component_loop(
 
 public machine validate_windows_wide_component(
     wide_units: @[u16]
-) -> bool {
+) -> bool8 {
     match wide_units.length == 0u64 || wide_units.length > 32767u64 {
         true -> false,
         false -> validate_wide_component_loop(wide_units, 0u64)
@@ -105,7 +105,7 @@ public machine classify_windows_attributes_file_type(
 
 public machine update_windows_readonly_attribute(
     current_attributes: u32,
-    readonly: bool
+    readonly: bool8
 ) -> u32 {
     match readonly {
         true -> current_attributes | FILE_ATTRIBUTE_READONLY,
@@ -155,7 +155,7 @@ public machine windows_filetime_to_unix_offset(
 // --- `NtCreateFile` Open Plan & Deferred Truncate (`open_with`) ---
 
 public machine plan_windows_capability_open(
-    is_dot_path: bool,
+    is_dot_path: bool8,
     options: @|cap|::OpenOptionsSpec
 ) -> WindowsOpenPlan {
     match is_dot_path {
@@ -178,8 +178,8 @@ public machine plan_windows_capability_open(
                         reject_reparse_after_open: false
                     },
                 false -> {
-                    let nofollow: bool = !options.follow_symlinks;
-                    let defer_truncate: bool = options.truncate && nofollow;
+                    let nofollow: bool8 = !options.follow_symlinks;
+                    let defer_truncate: bool8 = options.truncate && nofollow;
                     let disposition: u32 = match options.create_new {
                         true -> NT_FILE_CREATE,
                         false ->
@@ -241,7 +241,7 @@ machine read_le_u32(
 
 machine has_nt_question_prefix(
     target_slice: @[u8]
-) -> bool {
+) -> bool8 {
     match target_slice.length < 8u64 {
         true -> false,
         false ->

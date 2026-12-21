@@ -37,7 +37,7 @@ public data ScmBatchPlan [copy] {
 }
 
 public data LaunchEncodeResult [copy] {
-    ok: bool;
+    ok: bool8;
     bytes_written: u64;
 }
 
@@ -48,21 +48,21 @@ public data SpawnReplyResult [copy] {
 }
 
 public data CompletionFrameResult [copy] {
-    valid: bool;
+    valid: bool8;
     raw_exit_status: i32;
     rusage_offset: u64;
     rusage_length: u64;
 }
 
 public data ProgramCandidatePlan [copy] {
-    is_direct_path: bool;
+    is_direct_path: bool8;
     candidate_count: u64;
 }
 
 public machine build_launch_flags(
-    create_private_files: bool,
-    has_current_dir: bool,
-    has_private_root: bool
+    create_private_files: bool8,
+    has_current_dir: bool8,
+    has_private_root: bool8
 ) -> u32 {
     let f0: u32 = match create_private_files {
         true -> FLAG_CREATE_PRIVATE_FILES,
@@ -82,14 +82,14 @@ public machine build_launch_flags(
 // skip `fcntl(F_DUPFD_CLOEXEC, 4)` + `close`.
 public machine descriptor_needs_relocation(
     raw_descriptor: i32
-) -> bool {
+) -> bool8 {
     raw_descriptor < RESERVED_CHILD_FD_FLOOR
 }
 
 public machine plan_scm_rights_batches(
     retained_descriptor_count: u64,
-    has_private_root: bool,
-    has_root_sender: bool
+    has_private_root: bool8,
+    has_root_sender: bool8
 ) -> ScmBatchPlan {
     let extra_for_root: u64 = match has_private_root {
         true ->
@@ -265,7 +265,7 @@ public machine decode_completion_frame_header(
 machine contains_slash_loop(
     bytes: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires byte_index <= bytes.length
     terminates by bytes.length - byte_index {
     transition {
@@ -295,7 +295,7 @@ machine count_colons_loop(
 
 public machine plan_program_lookup_candidates(
     program_bytes: @[u8],
-    has_path_env: bool,
+    has_path_env: bool8,
     path_bytes: @[u8]
 ) -> ProgramCandidatePlan {
     match program_bytes.length == 0u64 || contains_slash_loop(program_bytes, 0u64) {
