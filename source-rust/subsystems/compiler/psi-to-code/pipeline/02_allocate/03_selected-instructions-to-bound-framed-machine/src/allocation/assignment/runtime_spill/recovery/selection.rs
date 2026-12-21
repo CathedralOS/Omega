@@ -1163,6 +1163,7 @@ struct SpillCandidateRank {
     has_outside_views: bool, // True when the candidate has legal physical units outside `failed_unit_mask` (e.g. caller-saved temps vs a call-crossing callee-saved shortage).
     next_use: Option<(u32, u64)>,
     weighted_uses: u64,
+    static_accesses: u32,
     live_points: u64,
     not_member: bool,
     direct_relief: usize,
@@ -1201,8 +1202,14 @@ impl Ord for SpillCandidateRank {
                 let rhs = u128::from(other.weighted_uses) * u128::from(self_span);
                 lhs.cmp(&rhs)
             })
-            // Outside loops all use densities can be zero. Repeated
-            // occurrences suggest extra reloads when densities tie.
+            // A spill rewrites the whole range. For x86-64, use static
+            // density only to break loop-density ties so post-loop uses
+            // cannot outweigh a store and reload on every iteration.
+            .then_with(|| {
+                let lhs = u64::from(self.static_accesses) * other_span;
+                let rhs = u64::from(other.static_accesses) * self_span;
+                lhs.cmp(&rhs)
+            })
             .then_with(|| self.extra_occurrences.cmp(&other.extra_occurrences))
             .then_with(|| self.not_member.cmp(&other.not_member))
             .then_with(|| other.direct_relief.cmp(&self.direct_relief))
@@ -1222,6 +1229,7 @@ fn retention_preserves_direct_pressure_and_positive_relief_priority() {
         has_outside_views: false,
         next_use: None,
         weighted_uses: 0,
+        static_accesses: 0,
         live_points: 16,
         not_member: false,
         direct_relief: 1,
@@ -1260,11 +1268,24 @@ impl PartialOrd for SpillCandidateRank {
     }
 }
 
+#[cfg(test)]
 pub(super) fn select_roster_candidate(
     failure: &crate::allocation::RegisterHomeError,
     roster: &FunctionRoster,
     domain: Option<&FailedDomain<'_>>,
 ) -> Option<(usize, VirtualRegisterId)> {
+    select_spill(failure, roster, domain).map(|(function, register, _)| (function, register))
+}
+
+pub(super) fn select_spill(
+    failure: &crate::allocation::RegisterHomeError,
+    roster: &FunctionRoster,
+    domain: Option<&FailedDomain<'_>>,
+) -> Option<(
+    usize,
+    VirtualRegisterId,
+    Option<selected_instructions::SelectedBlockId>,
+)> {
     let failed = match failure {
         crate::allocation::RegisterHomeError::NoCompatibleHome { register, .. } => {
             VirtualRegisterId(*register)
@@ -1279,7 +1300,8 @@ pub(super) fn select_roster_candidate(
                 return None;
             }
             let pos = roster.active_position(VirtualRegisterId(*register))?;
-            return Some(roster.entries[pos as usize]);
+            let (function, register) = roster.entries[pos as usize];
+            return Some((function, register, None));
         }
         crate::allocation::RegisterHomeError::RootMismatch
         | crate::allocation::RegisterHomeError::FunctionMismatch { .. }
@@ -1329,15 +1351,6 @@ pub(super) fn select_roster_candidate(
             let live_points = domain.live_points_of(reg);
             let occurrences = domain.occurrence_count_of(reg);
             let loop_uses = domain.loop_uses_of(reg);
-            let weighted_uses = if rank_by_density {
-                // Charge at least one store and reload even outside loops.
-                // Use the same eightfold step as the loop nesting weights.
-                loop_uses
-                    .saturating_mul(8)
-                    .saturating_add(u64::from(occurrences.max(2)))
-            } else {
-                loop_uses
-            };
             let key = SpillCandidateRank {
                 #[cfg(feature = "allocation-research")]
                 retain: roster.retention.protects(reg, live_points),
@@ -1357,7 +1370,12 @@ pub(super) fn select_roster_candidate(
                     let (exits, steps) = site.distance(range)?;
                     Some((exits, if rank_by_density { 0 } else { steps }))
                 }),
-                weighted_uses,
+                weighted_uses: loop_uses,
+                static_accesses: if rank_by_density {
+                    occurrences.max(2)
+                } else {
+                    0
+                },
                 live_points,
                 not_member: !is_member,
                 direct_relief,
@@ -1400,7 +1418,10 @@ pub(super) fn select_roster_candidate(
         ));
         chosen
     };
-    Some((roster.function, selected))
+    let pressure_block = site
+        .filter(|_| rank_by_density)
+        .map(|site| site.block.block);
+    Some((roster.function, selected, pressure_block))
 }
 
 type ColdHeadroomKey = (

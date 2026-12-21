@@ -35,12 +35,12 @@ use batch_loop::{recover_before_legality as recover_before_legality_loop, recove
 use candidates::is_recovery_candidate;
 pub(crate) use candidates::{BatchFunctionIndex, candidates, transformations};
 pub(crate) use selection::FailedDomain;
-#[cfg(test)]
-use selection::candidate_position;
 use selection::{
     FunctionRoster, admissible_rematerialization_indexed, admissible_split_indexed,
-    select_cold_headroom_candidates, select_roster_candidate, step_dominance,
+    select_cold_headroom_candidates, select_spill, step_dominance,
 };
+#[cfg(test)]
+use selection::{candidate_position, select_roster_candidate};
 use single_function::SingleFunctionNoCandidateRecovered;
 #[cfg(test)]
 pub(crate) use single_function::{
@@ -58,8 +58,7 @@ use crate::allocation::assignment::home_assignment::compute::FunctionHomeReuse;
 use crate::allocation::{
     BlockDominance, RuntimeSpillError, RuntimeSpillSpanPolicy, StagedOptimizedSelectedReanalysis,
     materialize_selected_fixed_occurrences, rematerialize_selected_runtime_value,
-    spill_selected_runtime_value, spill_selected_runtime_value_with_crossing_status,
-    split_selected_runtime_value,
+    spill_selected_runtime_value_with_crossing_status, split_selected_runtime_value,
 };
 use crate::allocation::{
     ValidatedRuntimeRematerialization, ValidatedRuntimeSpill, ValidatedRuntimeSplit,

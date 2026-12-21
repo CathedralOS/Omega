@@ -103,9 +103,9 @@ pub use rewrites::{
     ValidatedPressureRematerialization, ValidatedRuntimeRematerialization, ValidatedRuntimeSpill,
     ValidatedRuntimeSplit, materialize_selected_fixed_occurrences,
     probe_optimized_fixed_precolored_segment_homes, rematerialize_selected_active_resident,
-    rematerialize_selected_runtime_value, spill_selected_runtime_value,
-    spill_selected_runtime_value_with_crossing_status, split_selected_runtime_value,
-    stage_optimized_fixed_precolored_segment_homes, stage_optimized_fixed_view_copies,
+    rematerialize_selected_runtime_value, spill_selected_runtime_value_with_crossing_status,
+    split_selected_runtime_value, stage_optimized_fixed_precolored_segment_homes,
+    stage_optimized_fixed_view_copies,
 };
 pub use selected_input::ValidatedSelectedAnalysis;
 

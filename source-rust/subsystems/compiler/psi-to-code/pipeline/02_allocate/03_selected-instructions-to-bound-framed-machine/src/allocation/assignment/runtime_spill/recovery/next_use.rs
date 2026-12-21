@@ -164,8 +164,8 @@ impl<'a> ConnectorLookup<'a> {
 pub(super) struct PressureSite<'a> {
     ranges: &'a FunctionLiveRanges, // Function live ranges being queried.
     topology: &'a super::candidates::LoopTopology, // Loop depths and sorted exit edges for lexicographic exit weighting.
-    block: BlockPointDomain, // Block containing the failed register's deepest loop definition.
-    point: LiveRangePoint,   // Live-range point of that deepest loop definition.
+    pub(super) block: BlockPointDomain, // Block containing the failed register's deepest loop definition.
+    point: LiveRangePoint,              // Live-range point of that deepest loop definition.
     scratch: RefCell<DistanceScratch>, // Reusable generation-stamped Dijkstra state across candidate queries.
 }
 

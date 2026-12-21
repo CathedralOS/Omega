@@ -692,8 +692,8 @@ fn recover_over_unsealed(
             roster.remove_register(candidate.1);
             RuntimeSpillStepRewrite::Rematerialization(remat)
         } else {
-            let Some((function, register)) =
-                select_roster_candidate(&failure, roster, domain.as_ref())
+            let Some((function, register, pressure_block)) =
+                select_spill(&failure, roster, domain.as_ref())
             else {
                 if *selected.selected_plan() != *analysis_source.selected().selected_plan() {
                     drop(domain);
@@ -777,17 +777,24 @@ fn recover_over_unsealed(
             ) {
                 Ok(rewrite) => RuntimeSpillStepRewrite::Rematerialization(rewrite),
                 Err(_) => {
-                    let mut bounded_already = None;
-                    if allow_shared && pending_pressure.is_empty() && round_had_single_failure {
-                        match spill_selected_runtime_value_with_crossing_status(
+                    let spill = |span_policy| {
+                        crate::allocation::rewrites::runtime_spill::rewrite::spill_at_pressure(
                             &selected,
                             function,
                             register,
                             environment,
-                            budget,
-                            RuntimeSpillSpanPolicy::UnitWriteCrossing,
                             dominance,
-                        ) {
+                            crate::allocation::rewrites::runtime_spill::RuntimeSpillOptions {
+                                span_policy,
+                                budget,
+                                pressure_block,
+                                excluded_slots: &[],
+                            },
+                        )
+                    };
+                    let mut bounded_already = None;
+                    if allow_shared && pending_pressure.is_empty() && round_had_single_failure {
+                        match spill(RuntimeSpillSpanPolicy::UnitWriteCrossing) {
                             Ok((crossing, false)) => {
                                 bounded_already = Some(crossing);
                             }
@@ -837,27 +844,12 @@ fn recover_over_unsealed(
                         performed_spill = true;
                         RuntimeSpillStepRewrite::Spill(rewrite)
                     } else {
-                        let spill_result = if allow_shared {
-                            spill_selected_runtime_value(
-                                &selected,
-                                function,
-                                register,
-                                environment,
-                                budget,
-                                dominance,
-                            )
+                        let spill_result = spill(if allow_shared {
+                            RuntimeSpillSpanPolicy::UnitWriteBounded
                         } else {
-                            spill_selected_runtime_value_with_crossing_status(
-                                &selected,
-                                function,
-                                register,
-                                environment,
-                                budget,
-                                RuntimeSpillSpanPolicy::PerUse,
-                                dominance,
-                            )
-                            .map(|(rewrite, _)| rewrite)
-                        };
+                            RuntimeSpillSpanPolicy::PerUse
+                        })
+                        .map(|(rewrite, _)| rewrite);
                         match spill_result {
                             Ok(rewrite) => {
                                 performed_spill = true;
