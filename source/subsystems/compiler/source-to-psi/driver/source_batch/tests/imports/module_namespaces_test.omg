@@ -194,6 +194,7 @@ machine check_import(
         ) {
         |resolve_batch|::ModuleResult::Complete -> {
             check(accepted && bindings[1].module_scope > |side|::ROOT_SYMBOL);
+            check(|side|::name_equals(@symbols.names, symbols.build_names.member_register_bundled_dependency, "register_bundled_dependency"));
             check(bindings[0].root_syms[0] != 0 && bindings[1].type_syms[0] == bindings[0].root_syms[0]);
             mutable typed: |types|::TypedSyntaxSideTable;
             mutable output: [|type_batch|::TypedPage; 3];
