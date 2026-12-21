@@ -38,13 +38,33 @@ public machine publish_for_inspection(
     custody.selection_target_id = request.target as u32;
     custody.package_key = request.package_key;
     let published: |publisher|::CanonicalPsiCustodyPublishResult = match subject {
-        InspectionSubject::Program -> |publisher|::publish_canonical_psiart_with_custody(
-            @checked.resolved, @checked.typed, @checked.lowered, @checked.verdict, @custody, @mutable workspace.publication, output
-        ),
-        InspectionSubject::Machine { machine_id, symbol } -> |publisher|::publish_checked_callable(
-            @checked.resolved, @checked.typed, @checked.lowered, @checked.verdict, @custody,
-            |publisher|::CallablePurpose::Inspection, machine_id, symbol, @mutable workspace.publication, output
-        )
+        InspectionSubject::Program ->
+            |publisher|::publish_canonical_psiart_with_custody(
+                @checked.resolved,
+                @checked.typed,
+                @checked.lowered,
+                @checked.verdict,
+                @custody,
+                @mutable workspace.publication,
+                output
+            ),
+        InspectionSubject::Machine { machine_id, symbol } ->
+            |publisher|::publish_checked_callable(
+                @checked.resolved,
+                @checked.typed,
+                @checked.lowered,
+                @checked.verdict,
+                @custody,
+                |publisher|::CallablePurpose::Inspection,
+                machine_id,
+                symbol,
+                @mutable workspace.publication,
+                output
+            )
     };
-    InspectionArtifact { ok: published.result.ok, written: published.result.written, fingerprint: published.fingerprint }
+    InspectionArtifact {
+        ok: published.result.ok,
+        written: published.result.written,
+        fingerprint: published.fingerprint
+    }
 }

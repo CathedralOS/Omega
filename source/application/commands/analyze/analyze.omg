@@ -4123,7 +4123,13 @@ machine publish_and_analyze_checked(
     terminates?
     crashes? Trap {
     |timings|::begin(trace, |timings|::Stage::Publication);
-    let published: |publication_api|::InspectionArtifact = |publication_api|::publish_for_inspection(workspace, |publication_api|::inspection_request(target_profile), |publication_api|::InspectionSubject::Program, publication, @mutable analysis.artifact_bytes[..]);
+    let published: |publication_api|::InspectionArtifact = |publication_api|::publish_for_inspection(
+        workspace,
+        |publication_api|::inspection_request(target_profile),
+        |publication_api|::InspectionSubject::Program,
+        publication,
+        @mutable analysis.artifact_bytes[..]
+    );
     let artifact_length: u64 = |inspection|::published_length(published.ok, published.written, analysis.artifact_bytes.length);
     transition artifact_length > 0u64 {
         false -> {

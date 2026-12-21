@@ -533,7 +533,13 @@ machine publish_for_analysis(
                 true -> |publication_api|::InspectionSubject::Machine { machine_id: selected_id, symbol: selected_symbol },
                 false -> |publication_api|::InspectionSubject::Program
             };
-            let published: |publication_api|::InspectionArtifact = |publication_api|::publish_for_inspection(checked, |publication_api|::inspection_request(target), subject, publication, artifact_bytes);
+            let published: |publication_api|::InspectionArtifact = |publication_api|::publish_for_inspection(
+                checked,
+                |publication_api|::inspection_request(target),
+                subject,
+                publication,
+                artifact_bytes
+            );
             transition |inspection|::published_length(published.ok, published.written, artifact_bytes.length) {
                 0u64 -> {
                     let reason: @[u8] = match request.has_machine {
