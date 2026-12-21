@@ -64,14 +64,14 @@ fn authorize_artifact(
 
 fn compile_test_program<'a>(
     stage: &'a ProductStage<'a>,
-    target: TargetProfile,
+    cohort: &CohortKey,
     assumptions: &[InstallationEnvironmentAssumption],
     roots: &[&PlannedTestRoot],
 ) -> Result<(Program<'a>, Vec<semantic_vocabulary::MachineId>), Vec<Diagnostic>> {
     use source_compiler::registered_tests::TestBinding;
-    let root = roots[0];
+    let target = cohort.target;
     let mut source = stage.source();
-    source.product.policy.executed = &root.policy;
+    source.product.policy.executed = &cohort.policy;
     let target_name = target.target_name();
     let target_slice = [target_name];
     let bindings = roots
@@ -109,17 +109,16 @@ fn compile_test_program<'a>(
                 .map_err(|reason| vec![Diagnostic::error(reason)])?;
         }
     }
-    let grant = provider_admission::IsolatedExecutionGrant::captured_process(
-        target,
-        super::standard_input(&root.inputs, target).is_some(),
-        root.inputs.private_filesystem,
-    );
     let deployment = source_compiler::CheckedDeployment {
         compiled: Arc::new(compiled),
         subject: source.product.subject,
     };
-    let program =
-        stage.program_for_deployment(target, deployment, assumptions.to_vec(), Some(grant))?;
+    let program = stage.program_for_deployment(
+        target,
+        deployment,
+        assumptions.to_vec(),
+        cohort.runner_grant(),
+    )?;
     Ok((program, entries))
 }
 
@@ -158,18 +157,30 @@ pub(super) struct CohortKey {
 }
 
 impl CohortKey {
+    // An unavailable test still needs a checked Product and a binding report.
+    // Only scheduled engines have an execution grant to check against the
+    // admitted provider closure.
+    fn runner_grant(&self) -> Option<provider_admission::IsolatedExecutionGrant> {
+        (self.compile_native || self.run_psi).then(|| {
+            provider_admission::IsolatedExecutionGrant::captured_process(
+                self.target,
+                self.finite_input,
+                self.private_filesystem,
+            )
+        })
+    }
+
     pub(super) fn matches_root(
         &self,
         root: &PlannedTestRoot,
         target: TargetProfile,
-        request: TestExecution,
+        engines: Engines,
     ) -> bool {
-        let (_, compile_native, run_psi) = PlannedTest::engines_for(root, target, request);
         self.target == target
             && self.tags == root.tags
             && self.private_filesystem == root.inputs.private_filesystem
-            && self.compile_native == compile_native
-            && self.run_psi == run_psi
+            && self.compile_native == engines.native.is_some_and(Destination::scheduled)
+            && self.run_psi == engines.psi.scheduled()
             && self.finite_input == super::standard_input(&root.inputs, target).is_some()
             && self.policy == root.policy
             && self.adapted == root.adapter.is_some()
@@ -235,17 +246,11 @@ impl PlannedTest {
         root: &PlannedTestRoot,
         target: TargetProfile,
         request: TestExecution,
-    ) -> (Engines, bool, bool) {
-        let missing_adapter = |available: bool| {
-            (root.inputs.private_filesystem && !available)
-                .then_some("the target has no private filesystem adapter")
-        };
-        let psi_missing_adapter = missing_adapter(super::psi::supports_private_filesystem(target));
-        let native_missing_adapter =
-            missing_adapter(super::native::supports_private_filesystem(target));
+    ) -> Engines {
+        let capabilities = super::capabilities::Capabilities::for_target(target);
         let psi = Destination {
             policy: root.engines.psi,
-            unavailable: psi_missing_adapter,
+            unavailable: capabilities.psi.unavailable(&root.inputs),
         };
         let native = match (request, root.engines.native) {
             (TestExecution::Interpret, TestEnginePolicy::Required) => Some(Destination {
@@ -255,26 +260,17 @@ impl PlannedTest {
             (TestExecution::Interpret, _) => None,
             (_, policy) => Some(Destination {
                 policy,
-                unavailable: if TargetProfile::host_if_supported() == Some(target)
-                    || target.is_wasm()
-                {
-                    native_missing_adapter
-                } else {
-                    Some("its target does not execute on this host")
-                },
+                unavailable: capabilities.native.unavailable(&root.inputs),
             }),
         };
-        let compile_native = native.is_some_and(Destination::scheduled);
-        let run_psi = psi.scheduled();
-        (Engines { psi, native }, compile_native, run_psi)
+        Engines { psi, native }
     }
 
     pub(super) fn cohort_key(
         root: &PlannedTestRoot,
         target: TargetProfile,
-        request: TestExecution,
+        engines: Engines,
     ) -> CohortKey {
-        let (_, compile_native, run_psi) = Self::engines_for(root, target, request);
         CohortKey {
             policy: Arc::clone(&root.policy),
             target,
@@ -282,8 +278,8 @@ impl PlannedTest {
             adapted: root.adapter.is_some(),
             private_filesystem: root.inputs.private_filesystem,
             finite_input: super::standard_input(&root.inputs, target).is_some(),
-            compile_native,
-            run_psi,
+            compile_native: engines.native.is_some_and(Destination::scheduled),
+            run_psi: engines.psi.scheduled(),
         }
     }
 
@@ -298,13 +294,18 @@ impl PlannedTest {
     pub(super) fn prepare_cohort(
         stage: &ProductStage<'_>,
         items: Vec<(usize, PlannedTestRoot)>,
-        target: TargetProfile,
+        cohort: CohortKey,
         assumptions: &[InstallationEnvironmentAssumption],
         request: TestExecution,
         keep_in_memory: &mut bool,
         stats: &mut StageTimingStats,
     ) -> Vec<TestBatch> {
-        let (_, compile_native, run_psi) = Self::engines_for(&items[0].1, target, request);
+        let CohortKey {
+            compile_native,
+            run_psi,
+            target,
+            ..
+        } = cohort;
         let cohort_attempt = (|| -> Result<_, Vec<Diagnostic>> {
             if items.iter().any(|(_, root)| {
                 !root.inputs.private_filesystem
@@ -316,7 +317,7 @@ impl PlannedTest {
             }
             let roots: Vec<_> = items.iter().map(|(_, root)| root).collect();
             let started = Instant::now();
-            let (program, entries) = compile_test_program(stage, target, assumptions, &roots)?;
+            let (program, entries) = compile_test_program(stage, &cohort, assumptions, &roots)?;
             stats.cohort_source_to_psi += started.elapsed();
             let mut natives: Vec<_> = (0..entries.len()).map(|_| None).collect();
             let started = Instant::now();
@@ -370,7 +371,7 @@ impl PlannedTest {
                     .zip(entries)
                     .zip(staged_natives)
                     .map(|(((roster_index, root), entry), native)| {
-                        let (engines, ..) = Self::engines_for(&root, target, request);
+                        let engines = Self::engines_for(&root, target, request);
                         Self {
                             roster_index,
                             root,
@@ -431,7 +432,13 @@ impl PlannedTest {
         keep_in_memory: &mut bool,
         stats: &mut StageTimingStats,
     ) -> TestBatch {
-        let (engines, compile_native, run_psi) = Self::engines_for(&root, target, request);
+        let engines = Self::engines_for(&root, target, request);
+        let cohort = Self::cohort_key(&root, target, engines);
+        let CohortKey {
+            compile_native,
+            run_psi,
+            ..
+        } = cohort;
         let mut prepare = || {
             if !root.inputs.private_filesystem
                 && (!root.inputs.files.is_empty() || !root.expected.files.is_empty())
@@ -444,7 +451,7 @@ impl PlannedTest {
                 ]);
             }
             let t_src = Instant::now();
-            let (program, _) = compile_test_program(stage, target, assumptions, &[&root])?;
+            let (program, _) = compile_test_program(stage, &cohort, assumptions, &[&root])?;
             stats.single_source_to_psi += t_src.elapsed();
             let request = match compile_native {
                 true => CompileRequest::Native {
@@ -640,15 +647,29 @@ mod tests {
         };
         let target = TargetProfile::LinuxX64;
         let request = TestExecution::Interpret;
-        let key = PlannedTest::cohort_key(&root, target, request);
+        let engines = PlannedTest::engines_for(&root, target, request);
+        let key = PlannedTest::cohort_key(&root, target, engines);
         root.name = "second".into();
-        assert!(key.matches_root(&root, target, request));
-        assert!(!key.matches_root(&root, TargetProfile::LinuxArm64, request));
+        assert!(key.matches_root(&root, target, engines));
+        assert!(!key.matches_root(&root, TargetProfile::LinuxArm64, engines));
         root.tags.push("other".into());
-        assert!(!key.matches_root(&root, target, request));
+        assert!(!key.matches_root(&root, target, engines));
         root.tags.clear();
         root.inputs.private_filesystem = true;
-        assert!(!key.matches_root(&root, target, request));
+        let bare = TargetProfile::Wasm32Freestanding;
+        let unavailable = PlannedTest::engines_for(&root, bare, request);
+        assert!(
+            PlannedTest::cohort_key(&root, bare, unavailable)
+                .runner_grant()
+                .is_none()
+        );
+        let available = PlannedTest::engines_for(&root, target, request);
+        assert!(
+            PlannedTest::cohort_key(&root, target, available)
+                .runner_grant()
+                .is_some()
+        );
+        assert!(!key.matches_root(&root, target, engines));
     }
 
     #[test]
