@@ -141,7 +141,13 @@ pub fn admit_private_entry_ram(
 ) -> Result<CheckedPrivateEntryRamRecipe, String> {
     let module = artifact.module();
     if recipe.input.machine != entry
-        || !module.access.access_view_inputs.contains(&recipe.input)
+        || module
+            .access
+            .access_view_inputs
+            .iter()
+            .filter(|row| *row == &recipe.input)
+            .count()
+            != 1
         || !matches!(
             recipe.input.access,
             terminal_psi::StructuralAccess::SharedBorrow
@@ -158,16 +164,21 @@ pub fn admit_private_entry_ram(
     {
         return Err("private entry RAM does not supply qualifications or linear custody".into());
     }
+    if !layouts.target_facts().little_endian {
+        return Err("private entry RAM requires a little-endian target".into());
+    }
     let geometry = layouts
         .geometry(artifact)
         .map_err(|reason| format!("private entry RAM lost selected geometry: {reason:?}"))?;
     let declarations = geometry.declarations().cloned().collect::<Vec<_>>();
-    let plan = module
+    let mut matching_plans = module
         .access
         .access_view_plans
         .iter()
-        .find(|plan| plan.carrier == parameter.structural_type)
-        .ok_or("private entry RAM has no exact placed plan")?;
+        .filter(|plan| plan.carrier == parameter.structural_type);
+    let (Some(plan), None) = (matching_plans.next(), matching_plans.next()) else {
+        return Err("private entry RAM has no exact unique placed plan".into());
+    };
     let correspondence = terminal_semantics::access_ram_plan_correspondence(
         &declarations,
         &module.access.access_view_plans,
@@ -177,6 +188,9 @@ pub fn admit_private_entry_ram(
     let (byte_count, schema_alignment) =
         terminal_semantics::reference_storage_layout(declarations.iter(), plan.schema)
             .ok_or("private entry RAM schema has no complete storage")?;
+    if !schema_alignment.is_power_of_two() {
+        return Err("private entry RAM schema alignment is not a power of two".into());
+    }
     if !correspondence.required_base.admits(0) {
         return Err(
             "private entry RAM cannot meet a nonzero base congruence at its original typed root"
@@ -406,7 +420,8 @@ fn initialize_record(
         })?;
         match logical {
             ClosedScalarType::BooleanBits(carrier) => {
-                if bytes.len() != usize::from(carrier.bytes())
+                if bytes.is_empty()
+                    || bytes.len() != usize::from(carrier.bytes())
                     || bytes[0] > 1
                     || bytes[1..].iter().any(|byte| *byte != 0)
                 {
@@ -414,7 +429,8 @@ fn initialize_record(
                 }
             }
             ClosedScalarType::Integer(integer) => {
-                if integer.is_address() || integer.bits() % 8 != 0 {
+                if integer.is_address() || integer.bits() == 0 || !integer.bits().is_multiple_of(8)
+                {
                     return Err(
                         "private entry RAM requires ordinary whole-byte integer fields".into(),
                     );
@@ -423,9 +439,26 @@ fn initialize_record(
             ClosedScalarType::IeeeFloat(_) | ClosedScalarType::Callable(_) => {}
         }
         let value = match stored {
-            ClosedScalarType::BooleanBits(_) => ScalarTerm::Boolean(bytes.first() == Some(&1)),
+            ClosedScalarType::BooleanBits(stored_carrier) => {
+                let ClosedScalarType::BooleanBits(_) = logical else {
+                    return Err("private entry RAM codec changes scalar class".into());
+                };
+                if bytes.is_empty()
+                    || bytes.len() != usize::from(stored_carrier.bytes())
+                    || bytes[0] > 1
+                    || bytes[1..].iter().any(|byte| *byte != 0)
+                {
+                    return Err("private entry RAM boolean initialization is not canonical".into());
+                }
+                ScalarTerm::Boolean(bytes[0] == 1)
+            }
             ClosedScalarType::Integer(stored)
-                if width <= 16 && !stored.is_address() && stored.bits() % 8 == 0 =>
+                if width > 0
+                    && width <= 16
+                    && !stored.is_address()
+                    && stored.bits() > 0
+                    && stored.bits().is_multiple_of(8)
+                    && usize::from(stored.bits() / 8) == width =>
             {
                 let mut encoded = [0u8; 16];
                 encoded[..width].copy_from_slice(bytes);
