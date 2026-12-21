@@ -7000,6 +7000,10 @@ fn boolean_conditions_preserve_nested_match_carrier_widths() {
 #[test]
 fn match_defers_fresh_truth_arms_until_a_concrete_boolean_arm_arrives() {
     for source in [
+        "machine f(cond: bool8, a: u64, b: u64, flag: bool8) -> bool8 { a < b && match cond { true -> { a == b }, false -> flag } }",
+        "machine f(cond: bool8, a: u64, b: u64, flag: bool8) -> bool8 { a < b && match cond { true -> { a == b && flag }, false -> flag } }",
+        "machine f(cond: bool8, a: u64, b: u64, flag: bool8) -> bool8 { a < b && match cond { true -> flag, false -> { let k: u64 = a; k == b } } }",
+        "machine f(cond: bool8, flag: bool8) -> bool8 { cond && match cond { true -> { false }, false -> flag } }",
         "machine f(cond: bool8, a: u64, b: u64, flag: bool8) -> bool8 { a < b && match cond { true -> a == 0 && flag, false -> flag } }",
         "machine f(cond: bool8, a: u64, b: u64, flag: bool8) -> bool8 { a < b && match cond { true -> a == b, false -> flag } }",
         "machine f(cond: bool8, a: u64, b: u64, flag: bool8) -> bool8 { a < b && match cond { true -> false, false -> flag } }",
@@ -7013,9 +7017,37 @@ fn match_defers_fresh_truth_arms_until_a_concrete_boolean_arm_arrives() {
             "{source}: {:?}",
             program.typing_diagnostics()
         );
+        for (handle, node) in program.ast.expressions.iter_expressions() {
+            if let ExpressionNode::Block(block) = node {
+                let carrier = program.expression_type(handle).unwrap();
+                assert_eq!(
+                    program.expression_type(block.tail),
+                    Some(carrier),
+                    "{source}"
+                );
+                assert_eq!(
+                    program
+                        .typed
+                        .type_pool
+                        .row(carrier)
+                        .unwrap()
+                        .boolean_width(),
+                    Some(8),
+                    "{source}"
+                );
+            }
+        }
     }
 
     for invalid in [
+        "machine f(cond: bool8, flag8: bool8, flag16: bool16) -> bool8 {
+             cond && match cond { true -> { flag16 }, false -> flag8 }
+         }",
+        "domain f64::Marked;
+         machine == Marked::same(a: f64 in Marked, b: f64 in Marked) -> bool16 { true }
+         machine f(cond: bool8, left: f64 in Marked, right: f64 in Marked, flag: bool8) -> bool8 {
+             cond && match cond { true -> { left == right }, false -> flag }
+         }",
         "domain f64::Marked;
          machine == Marked::same(a: f64 in Marked, b: f64 in Marked) -> bool16 { true }
          machine f(cond: bool8, left: f64 in Marked, right: f64 in Marked, flag: bool8) -> bool8 {
