@@ -35,7 +35,7 @@ public data ValueRange [copy] {
 }
 
 public data OptValueRange [copy] {
-    some: bool;
+    some: bool8;
     value: ValueRange;
 }
 
@@ -59,7 +59,7 @@ public data SelectedValueRanges {
 }
 
 public data SelectedFunctionBounds {
-    ids_are_positions: bool;
+    ids_are_positions: bool8;
     virtual_register_ids: [u32; 64];
     virtual_register_count: u64;
     block_ids: [u32; 32];
@@ -88,14 +88,14 @@ public machine i128_from_u64(
 public machine i128_eq(
     a: I128,
     b: I128
-) -> bool {
+) -> bool8 {
     a.hi == b.hi && a.lo == b.lo
 }
 
 public machine i128_gt(
     a: I128,
     b: I128
-) -> bool {
+) -> bool8 {
     match a.hi == b.hi {
         true -> a.lo > b.lo,
         false -> a.hi > b.hi
@@ -105,7 +105,7 @@ public machine i128_gt(
 public machine i128_lt(
     a: I128,
     b: I128
-) -> bool {
+) -> bool8 {
     match a.hi == b.hi {
         true -> a.lo < b.lo,
         false -> a.hi < b.hi
@@ -154,13 +154,13 @@ public machine value_range_intersect(
 public machine value_range_eq(
     a: ValueRange,
     b: ValueRange
-) -> bool {
+) -> bool8 {
     i128_eq(a.min, b.min) && i128_eq(a.max, b.max)
 }
 
 public machine is_empty(
     ranges: @SelectedValueRanges
-) -> bool {
+) -> bool8 {
     ranges.register_range_count == 0u64 && ranges.block_entry_count == 0u64
 }
 
@@ -354,9 +354,9 @@ machine verify_sorted_register_ranges_slice(
         entries: @[RegisterRangeEntry],
         idx: u64,
         end: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_reg: u32,
-        unsorted: bool
+        unsorted: bool8
     ) -> u8
         requires end <= entries.length && idx <= end
         terminates by end - idx {
@@ -371,7 +371,7 @@ machine verify_sorted_register_ranges_slice(
                 match i128_gt(entry.range.min, entry.range.max) {
                     true -> SVR_ERR_INVERTED_BOUNDS,
                     false -> {
-                        let next_unsorted: bool = unsorted || (has_prev && prev_reg >= entry.register);
+                        let next_unsorted: bool8 = unsorted || (has_prev && prev_reg >= entry.register);
                         scan(entries, idx + 1u64, end, true, entry.register, next_unsorted)
                     }
                 }
@@ -472,7 +472,7 @@ machine u32_slice_strictly_sorted(
     ids: @[u32],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= ids.length && idx <= count
     terminates by count - idx {
     match idx < count {
@@ -496,7 +496,7 @@ machine binary_search_u32_slice(
     low_index: u64,
     remaining_span: u64,
     target: u32
-) -> bool
+) -> bool8
     requires low_index <= ids.length && remaining_span <= ids.length - low_index
     terminates by remaining_span {
     match remaining_span > 0u64 {
@@ -534,7 +534,7 @@ machine linear_contains_u32_slice(
     idx: u64,
     count: u64,
     target: u32
-) -> bool
+) -> bool8
     requires count <= ids.length && idx <= count
     terminates by count - idx {
     match idx < count {
@@ -548,12 +548,12 @@ machine linear_contains_u32_slice(
 }
 
 machine register_declared_slice(
-    ids_are_positions: bool,
-    vregs_sorted: bool,
+    ids_are_positions: bool8,
+    vregs_sorted: bool8,
     virtual_register_ids: @[u32],
     virtual_register_count: u64,
     register: u32
-) -> bool
+) -> bool8
     requires virtual_register_count <= virtual_register_ids.length {
     match ids_are_positions {
         true -> (register as u64) < virtual_register_count,
@@ -569,7 +569,7 @@ machine blocks_are_dense_slice(
     block_ids: @[u32],
     idx: u64,
     block_count: u64
-) -> bool
+) -> bool8
     requires block_count <= block_ids.length && idx <= block_count
     terminates by block_count - idx {
     match idx < block_count {
@@ -592,7 +592,7 @@ public machine verify_for_function_slices(
     block_offset_count: u64,
     block_entries: @[RegisterRangeEntry],
     block_entry_count: u64,
-    ids_are_positions: bool,
+    ids_are_positions: bool8,
     virtual_register_ids: @[u32],
     virtual_register_count: u64,
     block_ids: @[u32],
@@ -607,7 +607,7 @@ public machine verify_for_function_slices(
     match inv == SVR_OK {
         false -> inv,
         true -> {
-            let vregs_sorted: bool = match ids_are_positions {
+            let vregs_sorted: bool8 = match ids_are_positions {
                 true -> true,
                 false -> u32_slice_strictly_sorted(virtual_register_ids, 0u64, virtual_register_count)
             };
@@ -658,12 +658,12 @@ public machine verify_for_function_slices(
     machine check_entries_declared(
         entries: @[RegisterRangeEntry],
         count: u64,
-        ids_are_positions: bool,
-        vregs_sorted: bool,
+        ids_are_positions: bool8,
+        vregs_sorted: bool8,
         virtual_register_ids: @[u32],
         virtual_register_count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= entries.length && virtual_register_count <= virtual_register_ids.length && idx <= count
         terminates by count - idx {
         match idx < count {

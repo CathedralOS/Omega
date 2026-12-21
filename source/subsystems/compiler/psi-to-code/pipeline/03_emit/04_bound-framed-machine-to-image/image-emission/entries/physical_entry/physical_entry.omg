@@ -57,10 +57,10 @@ public data ScopePair [copy] {
 }
 
 public data InstalledInterruptEntry [copy] {
-    has_interrupt_bridge: bool;
-    has_admitted_parent: bool;
+    has_interrupt_bridge: bool8;
+    has_admitted_parent: bool8;
     scope: ScopePair;
-    owner_and_protocol_valid: bool;
+    owner_and_protocol_valid: bool8;
 }
 
 public data CpuRequirementResult [copy] {
@@ -69,12 +69,12 @@ public data CpuRequirementResult [copy] {
 }
 
 public data U64Result [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
 data SearchResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -228,7 +228,7 @@ machine is_aligned_offset(
     bss_address: u64,
     offset: u64,
     alignment: u64
-) -> bool {
+) -> bool8 {
     match alignment == 0u64 {
         true -> false,
         false -> {
@@ -252,10 +252,10 @@ public machine validate_bss_alignment(
     alignment: u64,
     partitions: PhysicalEntryPartitions,
     emitted_bss_bytes: u64
-) -> bool {
+) -> bool8 {
     let saved_end: U64Result = checked_add_u64(partitions.saved_state_offset, 24u64);
     let computed_end: U64Result = checked_add_u64(partitions.stack_offset, partitions.stack_byte_count);
-    let monotonic: bool = partitions.retained_start_offset <= partitions.saved_state_offset && saved_end.ok && saved_end.value <= partitions.stack_offset
+    let monotonic: bool8 = partitions.retained_start_offset <= partitions.saved_state_offset && saved_end.ok && saved_end.value <= partitions.stack_offset
         && computed_end.ok && computed_end.value == partitions.end_offset;
     monotonic && partitions.end_offset == emitted_bss_bytes && is_aligned_offset(bss_address, partitions.saved_state_offset, alignment) && is_aligned_offset(
         bss_address,
@@ -347,14 +347,14 @@ public machine resolve_fixup_rel32(
 machine scope_less(
     a: ScopePair,
     b: ScopePair
-) -> bool {
+) -> bool8 {
     a.machine_id < b.machine_id || (a.machine_id == b.machine_id && a.operation_id < b.operation_id)
 }
 
 machine scope_equal(
     a: ScopePair,
     b: ScopePair
-) -> bool {
+) -> bool8 {
     a.machine_id == b.machine_id && a.operation_id == b.operation_id
 }
 
@@ -439,7 +439,7 @@ machine verify_cpu_entries_loop(
                                                     },
                                                 false -> {
                                                     let bit: u64 = 1u64 << found.index;
-                                                    let already: bool = (state.observed_mask & bit) != 0u64;
+                                                    let already: bool8 = (state.observed_mask & bit) != 0u64;
                                                     let next_mask: u64 = state.observed_mask | bit;
                                                     let next_rem: u64 = match !already &&
                                                     state.remaining > 0u64 {
@@ -470,7 +470,7 @@ machine verify_cpu_entries_loop(
 machine scopes_strictly_sorted(
     scopes: @[ScopePair],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= scopes.length
     terminates by scopes.length - idx {
     match idx < scopes.length {
@@ -488,7 +488,7 @@ machine scopes_strictly_sorted(
 }
 
 public machine verify_installed_cpu_requirements(
-    is_x86_64: bool,
+    is_x86_64: bool8,
     scopes: @[ScopePair],
     entries: @[InstalledInterruptEntry]
 ) -> CpuRequirementResult {

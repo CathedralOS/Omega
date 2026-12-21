@@ -21,7 +21,7 @@ public data DirectSelectionOutcome [copy] {
 // out-of-range indices. Delegates to `backend_direct_boundaries::check_nominees`.
 public machine check_nominees(
     nominees: @[u64],
-    matches: @[bool]
+    matches: @[bool8]
 ) -> u8 {
     let status: u8 = |db_scoped|::check_nominees(nominees, matches);
     match status {

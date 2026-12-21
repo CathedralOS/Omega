@@ -15,7 +15,7 @@ public machine run_source_imports_test<const Test: SourceImportsTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {

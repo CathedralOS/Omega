@@ -19,7 +19,7 @@ public machine pressure_remat_validate_dense_instruction_ids(
     ids: @[u64],
     expected_count: u64,
     seen_words: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |cs|::validate_dense_instruction_ids(ids, expected_count, seen_words)
 }
 

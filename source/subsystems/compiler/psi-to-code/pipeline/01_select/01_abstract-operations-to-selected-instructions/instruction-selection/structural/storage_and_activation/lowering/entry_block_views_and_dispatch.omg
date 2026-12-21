@@ -79,7 +79,7 @@ public data StructuralTransportFrag [copy] {
     byte_offset: u32;
     byte_size: u32;
     vreg: u32;
-    is_vec128: bool;
+    is_vec128: bool8;
 }
 
 public data SortedViewEntry [copy] {
@@ -116,7 +116,7 @@ public data BoundarySettlementEntry [copy] {
 
 public data StructuralTransportState [copy] {
     keys: StructuralDispatchKeys;
-    is_x86_64: bool;
+    is_x86_64: bool8;
     max_add_shifted_left: u8;
     max_scalar_disp: u32;
     max_vector_disp: u32;
@@ -136,8 +136,8 @@ public data StructuralTransportState [copy] {
 
 public data BlockParamSpec [copy] {
     place: u64;
-    is_joined: bool;
-    shape_valid: bool;
+    is_joined: bool8;
+    shape_valid: bool8;
     byte_size: u32;
     alignment: u16;
 }
@@ -165,12 +165,12 @@ public data EntryParamPlacementKind [copy] {
 }
 
 public data EntryInlineLoc [copy] {
-    is_stack: bool;
+    is_stack: bool8;
     stack_byte_offset: u32;
     value_byte_offset: u32;
     byte_size: u32;
-    is_vec128: bool;
-    fixed_reg_valid: bool;
+    is_vec128: bool8;
+    fixed_reg_valid: bool8;
     fixed_reg_id: u32;
 }
 
@@ -178,25 +178,25 @@ public data EntryParamSpec [copy] {
     place: u64;
     position: u32;
     access: StructuralAccessKind;
-    is_linear: bool;
-    referent_used: bool;
-    needs_owned_home: bool;
+    is_linear: bool8;
+    referent_used: bool8;
+    needs_owned_home: bool8;
     shape_byte_size: u32;
     shape_alignment: u16;
     placement_kind: EntryParamPlacementKind;
-    call_plan_matches: bool;
+    call_plan_matches: bool8;
     stack_ptr_offset: u32;
-    reg_ptr_fixed_valid: bool;
+    reg_ptr_fixed_valid: bool8;
     reg_ptr_fixed_id: u32;
     loc_start: u64;
     loc_len: u64;
 }
 
 public data EntryUnitSpec [copy] {
-    has_structural: bool;
+    has_structural: bool8;
     hardware_entry: HardwareEntryKind;
     hardware_frame_bytes: u32;
-    accepts_graph: bool;
+    accepts_graph: bool8;
     scalar_param_count: u64;
 }
 
@@ -289,15 +289,15 @@ public data StructuralOpRowSpec [copy] {
     block_id: u64;
     block_start: u64;
     operation: u64;
-    has_result: bool;
-    upgrade_target_is_view_descriptor: bool;
-    settlement_operation_matches: bool;
-    settlement_metadata_matches: bool;
+    has_result: bool8;
+    upgrade_target_is_view_descriptor: bool8;
+    settlement_operation_matches: bool8;
+    settlement_metadata_matches: bool8;
 }
 
 public data StructuralDispatchResult [copy] {
     status: u8;
-    handled: bool;
+    handled: bool8;
     target: StructuralDispatchTarget;
 }
 
@@ -308,18 +308,18 @@ public data DisplacedPtrResult [copy] {
 }
 
 public data ViewLookupResult [copy] {
-    found: bool;
+    found: bool8;
     entry: SortedViewEntry;
 }
 
 data StPtrLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
     vreg: u32;
 }
 
 data StCacheLookup [copy] {
-    found: bool;
+    found: bool8;
     vreg: u32;
 }
 
@@ -430,7 +430,7 @@ machine st_push_frag(
     byte_offset: u32,
     byte_size: u32,
     vreg: u32,
-    is_vec128: bool
+    is_vec128: bool8
 ) -> u8 {
     let idx: u64 = st.frag_len;
     transition idx >= frags.length {
@@ -599,7 +599,7 @@ public machine push_sorted_view(
     transition len >= views.length {
         true -> len,
         false -> {
-            let append_fast: bool = len == 0u64 || views[len - 1u64].place <= entry.place;
+            let append_fast: bool8 = len == 0u64 || views[len - 1u64].place <= entry.place;
             transition append_fast {
                 true -> {
                     views[len] = entry;
@@ -802,8 +802,8 @@ machine emit_hw_entry_loop(
     expected_frame_bytes: u32,
     params: @[EntryParamSpec],
     idx: u64,
-    saw_frame: bool,
-    saw_ack: bool
+    saw_frame: bool8,
+    saw_ack: bool8
 ) -> u8
     requires idx <= params.length
     terminates by params.length - idx {
@@ -819,17 +819,17 @@ machine emit_hw_entry_loop(
             },
         false -> {
             let p: EntryParamSpec = params[idx];
-            let is_borrow: bool = match p.access {
+            let is_borrow: bool8 = match p.access {
                 StructuralAccessKind::SharedBorrow -> true,
                 StructuralAccessKind::MutableBorrow -> true,
                 _ -> false
             };
-            let is_frame: bool = is_borrow && expected_frame_bytes > 0u32 && p.shape_byte_size == expected_frame_bytes;
-            let is_owned: bool = match p.access {
+            let is_frame: bool8 = is_borrow && expected_frame_bytes > 0u32 && p.shape_byte_size == expected_frame_bytes;
+            let is_owned: bool8 = match p.access {
                 StructuralAccessKind::Owned -> true,
                 _ -> false
             };
-            let is_unused_linear_ack: bool = is_owned && p.is_linear && !p.referent_used;
+            let is_unused_linear_ack: bool8 = is_owned && p.is_linear && !p.referent_used;
             transition is_frame && !saw_frame && !saw_ack {
                 true -> {
                     let s_f: u8 = match p.referent_used {
@@ -893,7 +893,7 @@ machine verify_inline_stack_locs_loop(
     base: u32,
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires end <= locs.length
     requires idx <= end
     terminates by end - idx {
@@ -901,7 +901,7 @@ machine verify_inline_stack_locs_loop(
         true -> true,
         false -> {
             let loc: EntryInlineLoc = locs[idx];
-            let ok: bool = loc.is_stack && loc.stack_byte_offset >= base && (loc.stack_byte_offset - base) == loc.value_byte_offset;
+            let ok: bool8 = loc.is_stack && loc.stack_byte_offset >= base && (loc.stack_byte_offset - base) == loc.value_byte_offset;
             transition !ok {
                 true -> false,
                 false -> verify_inline_stack_locs_loop(locs, base, idx + 1u64, end)
@@ -929,7 +929,7 @@ machine emit_inline_reg_locs_loop(
             transition loc.is_stack || !loc.fixed_reg_valid {
                 true -> |als|::ST_ERR_INVALID,
                 false -> {
-                    let is_v128: bool = loc.is_vec128 && loc.value_byte_offset == 0u32 && loc.byte_size == 16u32;
+                    let is_v128: bool8 = loc.is_vec128 && loc.value_byte_offset == 0u32 && loc.byte_size == 16u32;
                     let key: u32 = match is_v128 {
                         true -> st.keys.packed_copy_128_reg,
                         false -> st.keys.copy_i64
@@ -1002,7 +1002,7 @@ machine emit_retain_inline_locs_loop(
             transition !flk.found {
                 true -> |als|::ST_ERR_INVALID,
                 false -> {
-                    let is_v128: bool = loc.is_vec128 && loc.value_byte_offset == 0u32 && loc.byte_size == 16u32;
+                    let is_v128: bool8 = loc.is_vec128 && loc.value_byte_offset == 0u32 && loc.byte_size == 16u32;
                     let key: u32 = match is_v128 {
                         true -> st.keys.packed_store_128,
                         false -> st.keys.store_home
@@ -1195,11 +1195,11 @@ machine emit_normal_entry_param(
     p: EntryParamSpec,
     locs: @[EntryInlineLoc]
 ) -> u8 {
-    let is_owned: bool = match p.access {
+    let is_owned: bool8 = match p.access {
         StructuralAccessKind::Owned -> true,
         _ -> false
     };
-    let is_inline: bool = match p.placement_kind {
+    let is_inline: bool8 = match p.placement_kind {
         EntryParamPlacementKind::InlineStack -> true,
         EntryParamPlacementKind::InlineRegisters -> true,
         _ -> false
@@ -1230,7 +1230,7 @@ machine emit_entry_owned_inline(
                 EntryParamPlacementKind::InlineStack -> {
                     let k_fa: u32 = st.keys.frame_address;
                     let base: u32 = locs[p.loc_start].stack_byte_offset;
-                    let locs_ok: bool = verify_inline_stack_locs_loop(locs, base, p.loc_start, end);
+                    let locs_ok: bool8 = verify_inline_stack_locs_loop(locs, base, p.loc_start, end);
                     transition !p.call_plan_matches || !locs_ok || k_fa == 0u32 || scalar_param_count > 4294967295u64 || param_idx > 4294967295u64 - scalar_param_count {
                         true -> |als|::ST_ERR_INVALID,
                         false -> {
@@ -1288,9 +1288,9 @@ machine emit_entry_indirect_or_borrow(
     param_idx: u64,
     p: EntryParamSpec,
     locs: @[EntryInlineLoc],
-    is_owned: bool
+    is_owned: bool8
 ) -> u8 {
-    let has_owned_ptr: bool = is_owned && match p.placement_kind {
+    let has_owned_ptr: bool8 = is_owned && match p.placement_kind {
         EntryParamPlacementKind::StackIndirectPointer -> true,
         EntryParamPlacementKind::RegisterIndirectPointer -> true,
         _ -> false
@@ -1390,7 +1390,7 @@ machine emit_entry_reg_ptr(
     frags: @[StructuralTransportFrag],
     p: EntryParamSpec,
     locs: @[EntryInlineLoc],
-    is_owned: bool
+    is_owned: bool8
 ) -> u8 {
     let k_cp: u32 = st.keys.copy_i64;
     transition !p.reg_ptr_fixed_valid || k_cp == 0u32 {
@@ -1565,7 +1565,7 @@ machine find_unique_home_loop(
         true -> UniqueHomeLookup { count: found_count, slot: found_slot, byte_size: found_bytes },
         false -> {
             let s: |als|::SelectedLocalSlot = slots[idx];
-            let matches_place: bool = match s.id.kind {
+            let matches_place: bool8 = match s.id.kind {
                 |als|::LocalSlotKind::StructuralLocal -> s.id.place_or_arg == place,
                 _ -> false
             };
@@ -1592,8 +1592,8 @@ public machine emit_place_pointer_at_site(
     offset_cache: @mutable [OffsetAddrCacheEntry],
     place: u64,
     byte_offset: u32,
-    work_empty: bool,
-    has_single_origin: bool
+    work_empty: bool8,
+    has_single_origin: bool8
 ) -> |als|::VregEmitResult {
     let ptr_count: u64 = st.ptr_len;
     let slot_count: u64 = st.slot_len;
@@ -1679,7 +1679,7 @@ machine emit_unique_home_pointer(
     insts: @mutable [StructuralInst],
     fps: @mutable [|als|::StorageFootprint],
     place: u64,
-    has_single_origin: bool
+    has_single_origin: bool8
 ) -> |als|::VregEmitResult
     requires slot_count <= slots.length {
     let home: UniqueHomeLookup = find_unique_home_loop(slots, slot_count, place, 0u64, 0u8, st_zero_slot(), 0u32);
@@ -1721,7 +1721,7 @@ public machine admits_memory_displacement(
     st: @StructuralTransportState,
     byte_offset: u32,
     byte_size: u32
-) -> bool {
+) -> bool8 {
     displacement_fits(st.max_vector_disp, st.max_scalar_disp, byte_offset, byte_size)
 }
 
@@ -1730,8 +1730,8 @@ machine displacement_fits(
     scalar_limit: u32,
     byte_offset: u32,
     byte_size: u32
-) -> bool {
-    let is_vec: bool = byte_size == 16u32 || byte_size == 32u32 || byte_size == 64u32;
+) -> bool8 {
+    let is_vec: bool8 = byte_size == 16u32 || byte_size == 32u32 || byte_size == 64u32;
     match is_vec {
         true -> byte_offset <= vector_limit,
         false -> byte_offset <= scalar_limit
@@ -1746,7 +1746,7 @@ public machine emit_memory_pointer(
     pointer: u32,
     byte_offset: u32,
     byte_size: u32,
-    work_empty: bool
+    work_empty: bool8
 ) -> DisplacedPtrResult {
     transition displacement_fits(st.max_vector_disp, st.max_scalar_disp, byte_offset, byte_size) {
         true -> DisplacedPtrResult {
@@ -1884,7 +1884,7 @@ public machine emit_scale_by_stride_lazy(
     place: u64,
     index_vreg: u32,
     stride: u64,
-    pure: bool
+    pure: bool8
 ) -> |als|::VregEmitResult {
     transition stride == 1u64 {
         true -> |als|::VregEmitResult { status: |als|::ST_OK, vreg: index_vreg },
@@ -2033,7 +2033,7 @@ public machine emit_add_scaled_stride_lazy(
     base: u32,
     index_vreg: u32,
     stride: u64,
-    pure: bool
+    pure: bool8
 ) -> |als|::VregEmitResult {
     let a_len: u64 = st.scaled_addr_cache_len;
     transition a_len > scaled_addr_cache.length {
@@ -2409,7 +2409,7 @@ public machine dispatch_structural_operation(
 }
 
 machine dispatch_noop_structural(
-    has_result: bool
+    has_result: bool8
 ) -> StructuralDispatchResult {
     match has_result {
         true -> StructuralDispatchResult {
@@ -2430,7 +2430,7 @@ machine dispatch_boundary_settlement(
     settlements: @mutable [BoundarySettlementEntry],
     row: StructuralOpRowSpec
 ) -> StructuralDispatchResult {
-    let valid: bool = !row.has_result && row.settlement_operation_matches && row.settlement_metadata_matches && st.inst_len >= row.block_start
+    let valid: bool8 = !row.has_result && row.settlement_operation_matches && row.settlement_metadata_matches && st.inst_len >= row.block_start
         && (st.inst_len - row.block_start) <= 4294967295u64;
     transition !valid {
         true -> StructuralDispatchResult {

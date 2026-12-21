@@ -36,7 +36,7 @@ public data BoundedBudget [copy] {
 }
 
 public data BoundedChoice [copy] {
-    has_node: bool;
+    has_node: bool8;
     node_id: u32;
     bytes: u32;
     needs: Mask128;
@@ -73,9 +73,9 @@ public data BoundedWorkspace {
     entries_cost: [u64; 32768];
     entries_pos: [u64; 32768];
     survivors: [u64; 128];
-    selected_has: [bool; 128];
+    selected_has: [bool8; 128];
     selected_node: [u32; 128];
-    backup_has: [bool; 128];
+    backup_has: [bool8; 128];
     backup_node: [u32; 128];
 }
 
@@ -93,7 +93,7 @@ public machine mask128_all(
 
 public machine mask128_is_empty(
     mask: Mask128
-) -> bool {
+) -> bool8 {
     mask.lo == 0u64 && mask.hi == 0u64
 }
 
@@ -113,7 +113,7 @@ public machine mask128_bit(
 public machine mask128_has(
     mask: Mask128,
     class_index: u64
-) -> bool {
+) -> bool8 {
     match class_index < 64u64 {
         true -> (mask.lo & (1u64 << class_index)) != 0u64,
         _ ->
@@ -318,7 +318,7 @@ machine clear_domains(
 }
 
 machine clear_selection(
-    selected_has: @mutable [bool],
+    selected_has: @mutable [bool8],
     selected_node: @mutable [u32],
     count: u64,
     slot_index: u64
@@ -336,9 +336,9 @@ machine clear_selection(
 }
 
 machine copy_selection(
-    src_has: @[bool],
+    src_has: @[bool8],
     src_node: @[u32],
-    dst_has: @mutable [bool],
+    dst_has: @mutable [bool8],
     dst_node: @mutable [u32],
     count: u64,
     slot_index: u64
@@ -405,7 +405,7 @@ machine step_row_index(
 }
 
 data MinDegreePick [copy] {
-    found: bool;
+    found: bool8;
     class_index: u64;
     degree: u64;
 }
@@ -477,7 +477,7 @@ machine update_neighbors_for_elim(
 }
 
 data BoundaryState [copy] {
-    needed: bool;
+    needed: bool8;
     absent: Mask128;
 }
 
@@ -502,7 +502,7 @@ machine eval_boundary_neighbors(
                     let next_state: BoundaryState = match dom.start <= 1152u64 && pos <= 1152u64 && dom.start + pos < choices.length {
                         true -> {
                             let choice: BoundedChoice = choices[dom.start + pos];
-                            let next_needed: bool = state.needed || !mask128_is_empty(mask128_and(choice.needs, eliminated_bit));
+                            let next_needed: bool8 = state.needed || !mask128_is_empty(mask128_and(choice.needs, eliminated_bit));
                             let next_absent: Mask128 = match !choice.has_node {
                                 true -> mask128_or(state.absent, mask128_bit(neighbor)),
                                 _ -> state.absent
@@ -581,7 +581,7 @@ machine eval_class_positions(
     class_index: u64,
     dom: BoundedDomain,
     choices: @[BoundedChoice],
-    needed: bool,
+    needed: bool8,
     absent: Mask128,
     bucket: Mask128,
     steps: @[EliminationStep],
@@ -599,7 +599,7 @@ machine eval_class_positions(
             let next_best: BestChoiceEntry = match dom.start <= choices.length && pos_index < choices.length - dom.start {
                 true -> {
                     let choice: BoundedChoice = choices[dom.start + pos_index];
-                    let forbidden_choice: bool = (needed && !choice.has_node) || !mask128_is_empty(mask128_and(choice.needs, absent));
+                    let forbidden_choice: bool8 = (needed && !choice.has_node) || !mask128_is_empty(mask128_and(choice.needs, absent));
                     match forbidden_choice {
                         true -> best,
                         _ -> {
@@ -723,7 +723,7 @@ machine backtrace_steps(
     choices: @[BoundedChoice],
     entries_pos: @[u64],
     assignment: @mutable [u64],
-    selected_has: @mutable [bool],
+    selected_has: @mutable [bool8],
     selected_node: @mutable [u32]
 )
     requires remaining <= steps.length && domains.length == 129u64 && assignment.length == 129u64
@@ -948,7 +948,7 @@ machine choice_ranks_before(
     right: BoundedChoice,
     right_pos: u64,
     preferred_node: u32
-) -> bool {
+) -> bool8 {
     match left.bytes != right.bytes {
         true -> left.bytes < right.bytes,
         _ -> {
@@ -957,8 +957,8 @@ machine choice_ranks_before(
             match left_needs != right_needs {
                 true -> left_needs < right_needs,
                 _ -> {
-                    let left_not_pref: bool = !left.has_node || left.node_id != preferred_node;
-                    let right_not_pref: bool = !right.has_node || right.node_id != preferred_node;
+                    let left_not_pref: bool8 = !left.has_node || left.node_id != preferred_node;
+                    let right_not_pref: bool8 = !right.has_node || right.node_id != preferred_node;
                     match left_not_pref != right_not_pref {
                         true -> !left_not_pref && right_not_pref,
                         _ -> left_pos < right_pos
@@ -976,7 +976,7 @@ machine choice_is_dominated(
     option_pos: u64,
     preferred_node: u32,
     other_pos: u64
-) -> bool
+) -> bool8
     requires dom_start <= choices.length && dom_count <= choices.length - dom_start
     requires option_pos < dom_count && other_pos <= dom_count
     terminates by dom_count - other_pos {
@@ -984,7 +984,7 @@ machine choice_is_dominated(
         true -> {
             let option: BoundedChoice = choices[dom_start + option_pos];
             let other: BoundedChoice = choices[dom_start + other_pos];
-            let is_subset: bool = mask128_is_empty(mask128_and_not(other.needs, option.needs));
+            let is_subset: bool8 = mask128_is_empty(mask128_and_not(other.needs, option.needs));
             match is_subset && choice_ranks_before(other, other_pos, option, option_pos, preferred_node) {
                 true -> true,
                 _ -> choice_is_dominated(choices, dom_start, dom_count, option_pos, preferred_node, other_pos + 1u64)
@@ -1004,8 +1004,8 @@ public machine bounded_extract(
     classes: @[|dp|::EClassSpan],
     nodes: @[|dp|::ENodeRecord],
     tree_costs: @[|dp|::ClassCost],
-    reachable: @[bool],
-    can_emit: @[bool],
+    reachable: @[bool8],
+    can_emit: @[bool8],
     prices: @[u32],
     ws: @mutable BoundedWorkspace
 ) -> BoundedOutcome
@@ -1199,8 +1199,8 @@ public machine bounded_extract(
         classes: @[|dp|::EClassSpan],
         nodes: @[|dp|::ENodeRecord],
         tree_costs: @[|dp|::ClassCost],
-        reachable: @[bool],
-        can_emit: @[bool],
+        reachable: @[bool8],
+        can_emit: @[bool8],
         prices: @[u32],
         ws: @mutable BoundedWorkspace,
         tiles_left: @mutable u64,
@@ -1332,7 +1332,7 @@ public machine bounded_extract(
         span_len: u64,
         nodes: @[|dp|::ENodeRecord],
         tree_costs: @[|dp|::ClassCost],
-        can_emit: @[bool],
+        can_emit: @[bool8],
         prices: @[u32],
         ws: @mutable BoundedWorkspace,
         choices_len: @mutable u64,
@@ -1805,7 +1805,7 @@ public machine bounded_extract(
                 match class_index < 128u64 {
                     true -> {
                         let dom: BoundedDomain = domains[class_index];
-                        let eligible: bool = dom.count == 2u64 && dom.start < 1151u64 && mask128_is_empty(choices[dom.start].needs) && !choices[dom.start + 1u64].has_node;
+                        let eligible: bool8 = dom.count == 2u64 && dom.start < 1151u64 && mask128_is_empty(choices[dom.start].needs) && !choices[dom.start + 1u64].has_node;
                         let next_best: MinDegreePick = match eligible {
                             true -> {
                                 let deg: u64 = mask128_popcount(links[class_index]);
@@ -1858,7 +1858,7 @@ public const ROUTE_BOUNDED_ERR: u8 = 4u8;
 public const ROUTE_RECONSTRUCTION_ERR: u8 = 5u8;
 
 public data BytesSolveResult [copy] {
-    ok: bool;
+    ok: bool8;
     route_kind: u8;
     exact_width: u8;
     exact_error: u8;
@@ -1872,11 +1872,11 @@ public data BytesSolveWorkspace {
     tree: [|dp|::ClassCost; 128];
     marks: [|dp|::ForestClass; 128];
     shared_u64: [u64; 128];
-    reachable_bool: [bool; 128];
-    shared_bool: [bool; 128];
+    reachable_bool: [bool8; 128];
+    shared_bool: [bool8; 128];
     last_parent: [u64; 128];
     avail_u64: [u64; 128];
-    emitted: [bool; 128];
+    emitted: [bool8; 128];
     stack: [|dp|::StackFrame; 256];
     sched: [u32; 128];
     bounded_ws: BoundedWorkspace;
@@ -1902,7 +1902,7 @@ machine copy_class_costs_loop(
 machine count_emittable_in_span(
     span_start: u64,
     span_len: u64,
-    can_emit: @[bool],
+    can_emit: @[bool8],
     offset: u64,
     acc: u64
 ) -> u64
@@ -1928,9 +1928,9 @@ machine has_competing_class_loop(
     order: @[u32],
     class_count: u64,
     classes: @[|dp|::EClassSpan],
-    can_emit: @[bool],
+    can_emit: @[bool8],
     order_index: u64
-) -> bool
+) -> bool8
     requires class_count <= classes.length && order_index <= order.length
     terminates by order.length - order_index {
     transition order_index < order.length {
@@ -1954,10 +1954,10 @@ machine has_competing_class_loop(
 machine span_all_emittable_priced(
     span_start: u64,
     span_len: u64,
-    can_emit: @[bool],
-    has_price: @[bool],
+    can_emit: @[bool8],
+    has_price: @[bool8],
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= span_len
     terminates by span_len - offset {
     transition offset < span_len {
@@ -1978,10 +1978,10 @@ machine all_emittable_priced_loop(
     order: @[u32],
     class_count: u64,
     classes: @[|dp|::EClassSpan],
-    can_emit: @[bool],
-    has_price: @[bool],
+    can_emit: @[bool8],
+    has_price: @[bool8],
     order_index: u64
-) -> bool
+) -> bool8
     requires class_count <= classes.length && order_index <= order.length
     terminates by order.length - order_index {
     transition order_index < order.length {
@@ -2007,7 +2007,7 @@ machine all_roots_ready_loop(
     class_count: u64,
     costs: @[|dp|::ClassCost],
     root_index: u64
-) -> bool
+) -> bool8
     requires class_count <= costs.length && root_index <= roots.length
     terminates by roots.length - root_index {
     transition root_index < roots.length {
@@ -2023,8 +2023,8 @@ machine all_roots_ready_loop(
 }
 
 machine reset_sharing_arrays_loop(
-    reachable_bool: @mutable [bool],
-    shared_bool: @mutable [bool],
+    reachable_bool: @mutable [bool8],
+    shared_bool: @mutable [bool8],
     last_parent: @mutable [u64],
     class_index: u64
 )
@@ -2045,7 +2045,7 @@ machine reset_sharing_arrays_loop(
 machine mark_roots_bool_loop(
     roots: @[u32],
     class_count: u64,
-    target: @mutable [bool],
+    target: @mutable [bool8],
     root_index: u64
 )
     requires class_count <= 128u64 && target.length == 128u64 && root_index <= roots.length
@@ -2069,11 +2069,11 @@ machine node_children_all_ready(
     node: |dp|::ENodeRecord,
     class_count: u64,
     tree: @[|dp|::ClassCost]
-) -> bool
+) -> bool8
     requires class_count <= tree.length {
-    let ok0: bool = node.arity < 1u8 || ((node.c0 as u64) < class_count && tree[node.c0 as u64].ready);
-    let ok1: bool = node.arity < 2u8 || ((node.c1 as u64) < class_count && tree[node.c1 as u64].ready);
-    let ok2: bool = node.arity < 3u8 || ((node.c2 as u64) < class_count && tree[node.c2 as u64].ready);
+    let ok0: bool8 = node.arity < 1u8 || ((node.c0 as u64) < class_count && tree[node.c0 as u64].ready);
+    let ok1: bool8 = node.arity < 2u8 || ((node.c1 as u64) < class_count && tree[node.c1 as u64].ready);
+    let ok2: bool8 = node.arity < 3u8 || ((node.c2 as u64) < class_count && tree[node.c2 as u64].ready);
     ok0 && ok1 && ok2
 }
 
@@ -2081,8 +2081,8 @@ machine mark_child_edge_sharing(
     child_class: u64,
     parent_class: u64,
     class_count: u64,
-    reachable_bool: @mutable [bool],
-    shared_bool: @mutable [bool],
+    reachable_bool: @mutable [bool8],
+    shared_bool: @mutable [bool8],
     last_parent: @mutable [u64]
 )
     requires class_count <= 128u64 && reachable_bool.length == 128u64 && shared_bool.length == 128u64 && last_parent.length == 128u64 {
@@ -2111,10 +2111,10 @@ machine mark_realizable_alts_loop(
     span_len: u64,
     class_count: u64,
     nodes: @[|dp|::ENodeRecord],
-    can_emit: @[bool],
+    can_emit: @[bool8],
     tree: @[|dp|::ClassCost],
-    reachable_bool: @mutable [bool],
-    shared_bool: @mutable [bool],
+    reachable_bool: @mutable [bool8],
+    shared_bool: @mutable [bool8],
     last_parent: @mutable [u64],
     offset: u64
 )
@@ -2176,10 +2176,10 @@ machine mark_reachable_shared_reverse(
     class_count: u64,
     classes: @[|dp|::EClassSpan],
     nodes: @[|dp|::ENodeRecord],
-    can_emit: @[bool],
+    can_emit: @[bool8],
     tree: @[|dp|::ClassCost],
-    reachable_bool: @mutable [bool],
-    shared_bool: @mutable [bool],
+    reachable_bool: @mutable [bool8],
+    shared_bool: @mutable [bool8],
     last_parent: @mutable [u64],
     remaining: u64
 )
@@ -2218,17 +2218,17 @@ machine mark_reachable_shared_reverse(
 
 machine has_paid_shared_class(
     class_count: u64,
-    shared_bool: @[bool],
+    shared_bool: @[bool8],
     tree: @[|dp|::ClassCost],
-    use_prices: bool,
+    use_prices: bool8,
     class_index: u64
-) -> bool
+) -> bool8
     requires class_count <= 128u64 && shared_bool.length == 128u64 && class_count <= tree.length
     requires class_index <= class_count
     terminates by class_count - class_index {
     transition class_index < class_count {
         true -> {
-            let hit: bool = shared_bool[class_index] && tree[class_index].ready && (tree[class_index].cycle_cost > 0u32 || (use_prices && tree[class_index].subtree_bytes != 0u64));
+            let hit: bool8 = shared_bool[class_index] && tree[class_index].ready && (tree[class_index].cycle_cost > 0u32 || (use_prices && tree[class_index].subtree_bytes != 0u64));
             match hit {
                 true -> true,
                 _ -> has_paid_shared_class(class_count, shared_bool, tree, use_prices, class_index + 1u64)
@@ -2239,7 +2239,7 @@ machine has_paid_shared_class(
 }
 
 machine bool_flags_to_shared_u64(
-    flags: @[bool],
+    flags: @[bool8],
     out_u64: @mutable [u64],
     count: u64,
     class_index: u64
@@ -2259,7 +2259,7 @@ machine bool_flags_to_shared_u64(
 }
 
 machine clear_bool_slice(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64
 )
     requires idx <= buf.length
@@ -2277,7 +2277,7 @@ machine schedule_multi_roots_loop(
     roots: @[u32],
     nodes: @[|dp|::ENodeRecord],
     costs: @[|dp|::ClassCost],
-    emitted: @mutable [bool],
+    emitted: @mutable [bool8],
     stack: @mutable [|dp|::StackFrame],
     out_sched: @mutable [u32],
     out_len: u64,
@@ -2305,8 +2305,8 @@ machine analyze_winner_schedule_loop(
     class_count: u64,
     nodes: @[|dp|::ENodeRecord],
     winner: @[|dp|::ClassCost],
-    reachable_bool: @mutable [bool],
-    shared_bool: @mutable [bool],
+    reachable_bool: @mutable [bool8],
+    shared_bool: @mutable [bool8],
     last_parent: @mutable [u64],
     pos_index: u64
 )
@@ -2394,10 +2394,10 @@ machine sched_has_private_work(
     sched: @[u32],
     sched_len: u64,
     class_count: u64,
-    shared_bool: @[bool],
+    shared_bool: @[bool8],
     winner: @[|dp|::ClassCost],
     pos_index: u64
-) -> bool
+) -> bool8
     requires sched_len <= sched.length && class_count <= 128u64 && shared_bool.length == 128u64 && class_count <= winner.length
     requires pos_index <= sched_len
     terminates by sched_len - pos_index {
@@ -2418,11 +2418,11 @@ machine sched_has_nonroot_shared_work(
     sched: @[u32],
     sched_len: u64,
     class_count: u64,
-    shared_bool: @[bool],
-    is_root: @[bool],
+    shared_bool: @[bool8],
+    is_root: @[bool8],
     winner: @[|dp|::ClassCost],
     pos_index: u64
-) -> bool
+) -> bool8
     requires sched_len <= sched.length && class_count <= 128u64 && shared_bool.length == 128u64 && is_root.length == 128u64 && class_count <= winner.length
     requires pos_index <= sched_len
     terminates by sched_len - pos_index {
@@ -2441,17 +2441,17 @@ machine sched_has_nonroot_shared_work(
 
 machine exact_matches_winner_loop(
     class_count: u64,
-    selected_has: @[bool],
+    selected_has: @[bool8],
     selected_node: @[u32],
     winner: @[|dp|::ClassCost],
     class_index: u64
-) -> bool
+) -> bool8
     requires class_count <= 128u64 && selected_has.length == 128u64 && selected_node.length == 128u64 && class_count <= winner.length
     requires class_index <= class_count
     terminates by class_count - class_index {
     transition class_index < class_count {
         true -> {
-            let matches: bool = !selected_has[class_index] || (winner[class_index].ready && winner[class_index].best_node == selected_node[class_index]);
+            let matches: bool8 = !selected_has[class_index] || (winner[class_index].ready && winner[class_index].best_node == selected_node[class_index]);
             match !matches {
                 true -> false,
                 _ -> exact_matches_winner_loop(class_count, selected_has, selected_node, winner, class_index + 1u64)
@@ -2469,14 +2469,14 @@ public machine solve_roots_for_bytes(
     classes: @[|dp|::EClassSpan],
     nodes: @[|dp|::ENodeRecord],
     roots: @[u32],
-    can_emit: @[bool],
-    has_price: @[bool],
+    can_emit: @[bool8],
+    has_price: @[bool8],
     prices: @[u32],
-    has_const_val: @[bool],
+    has_const_val: @[bool8],
     model: |cm|::TargetCostModel,
     ws: @mutable BytesSolveWorkspace
 ) -> BytesSolveResult {
-    let exact_enabled: bool = |selections|::opt_selections_contains(selected, |catalog|::OPT_SELECTED_BOUNDED_EXACT_EXTRACTION);
+    let exact_enabled: bool8 = |selections|::opt_selections_contains(selected, |catalog|::OPT_SELECTED_BOUNDED_EXACT_EXTRACTION) == true;
     let fail: BytesSolveResult = BytesSolveResult {
         ok: false,
         route_kind: ROUTE_NONE,
@@ -2489,15 +2489,15 @@ public machine solve_roots_for_bytes(
         true -> fail,
         _ -> {
             let empty_u64: [u64; 1] = [0u64];
-            let empty_bool: [bool; 1] = [false];
+            let empty_bool: [bool8; 1] = [false];
             let empty_u32: [u32; 1] = [0u32];
-            let competing: bool = has_competing_class_loop(topo, class_count, classes, can_emit, 0u64);
-            let use_prices: bool = competing && all_emittable_priced_loop(topo, class_count, classes, can_emit, has_price, 0u64);
+            let competing: bool8 = has_competing_class_loop(topo, class_count, classes, can_emit, 0u64);
+            let use_prices: bool8 = competing && all_emittable_priced_loop(topo, class_count, classes, can_emit, has_price, 0u64);
             let active_prices: @[u32] = match use_prices {
                 true -> prices,
                 _ -> @empty_u32[0u64..0u64]
             };
-            let tree_ok: bool = |dp|::solve_dp_extraction_priced(
+            let tree_ok: bool8 = |dp|::solve_dp_extraction_priced(
                 topo,
                 classes,
                 nodes,
@@ -2586,7 +2586,7 @@ public machine solve_roots_for_bytes(
                                     };
                                     bool_flags_to_shared_u64(@ws.shared_bool[0u64..class_count], @mutable ws.avail_u64[0u64..class_count], class_count, 0u64);
                                     mutable score: |dp|::ForestScore = tree_score;
-                                    let prop_ok: bool = |dp|::solve_dp_extraction_priced(
+                                    let prop_ok: bool8 = |dp|::solve_dp_extraction_priced(
                                         topo,
                                         classes,
                                         nodes,
@@ -2658,7 +2658,7 @@ public machine solve_roots_for_bytes(
                                                 @mutable ws.last_parent[..],
                                                 0u64
                                             );
-                                            let has_private: bool = sched_has_private_work(
+                                            let has_private: bool8 = sched_has_private_work(
                                                 @ws.sched[..],
                                                 sched_len,
                                                 class_count,
@@ -2673,7 +2673,7 @@ public machine solve_roots_for_bytes(
                                                 class_count,
                                                 0u64
                                             );
-                                            let reuse_a_ok: bool = |dp|::solve_dp_extraction_priced(
+                                            let reuse_a_ok: bool8 = |dp|::solve_dp_extraction_priced(
                                                 topo,
                                                 classes,
                                                 nodes,
@@ -2723,7 +2723,7 @@ public machine solve_roots_for_bytes(
                                                         class_count,
                                                         0u64
                                                     );
-                                                    let reuse_b_ok: bool = |dp|::solve_dp_extraction_priced(
+                                                    let reuse_b_ok: bool8 = |dp|::solve_dp_extraction_priced(
                                                         topo,
                                                         classes,
                                                         nodes,
@@ -2788,7 +2788,7 @@ public machine solve_roots_for_bytes(
                                                                 class_count,
                                                                 0u64
                                                             );
-                                                            let out_ok: bool = |dp|::solve_dp_extraction_priced(
+                                                            let out_ok: bool8 = |dp|::solve_dp_extraction_priced(
                                                                 topo,
                                                                 classes,
                                                                 nodes,
@@ -2883,7 +2883,7 @@ public machine solve_roots_for_bytes(
                                                                     0u64
                                                                 ) {
                                                                 true -> {
-                                                                    let cand_ok: bool = |dp|::solve_dp_extraction_priced(
+                                                                    let cand_ok: bool8 = |dp|::solve_dp_extraction_priced(
                                                                         topo,
                                                                         classes,
                                                                         nodes,

@@ -64,18 +64,18 @@ public data ParamDecl [copy] {
     multiplicity: u8;
     placement_id: u64;
     backing_size: u64;
-    is_address_join_type: bool;
+    is_address_join_type: bool8;
 }
 
 public data HomeEntry [copy] {
     place: u64;
-    is_block_param: bool;
+    is_block_param: bool8;
     owner_block: u64;
     producer_op: u64;
     structural_type: u64;
     access: u8;
     multiplicity: u8;
-    has_claims: bool;
+    has_claims: bool8;
     backing_size: u64;
 }
 
@@ -86,9 +86,9 @@ public data BlockParamEntry [copy] {
     access: u8;
     multiplicity: u8;
     backing_size: u64;
-    is_address_join_type: bool;
-    in_address_joins: bool;
-    in_block_views: bool;
+    is_address_join_type: bool8;
+    in_address_joins: bool8;
+    in_block_views: bool8;
 }
 
 public data ResolvedRoot [copy] {
@@ -224,7 +224,7 @@ public machine resolve_argument_root(
                     match bidx < block_params.length {
                         true -> {
                             let bp: BlockParamEntry = block_params[bidx];
-                            let is_join: bool = bp.in_address_joins;
+                            let is_join: bool8 = bp.in_address_joins;
                             match is_join || bp.in_block_views {
                                 true ->
                                     match is_join && !bp.is_address_join_type {
@@ -311,7 +311,7 @@ public machine match_owned_block_home(
 // ---------------------------------------------------------------------------
 
 public data PlacementLocation [copy] {
-    is_register: bool;
+    is_register: bool8;
     value_byte_offset: u64;
     byte_size: u64;
 }
@@ -325,10 +325,10 @@ public data CallResultRow [copy] {
     loc_start: u64;
     loc_count: u64;
     multiplicity: u8;
-    is_aggregate: bool;
-    is_integer_class: bool;
-    has_qualifications: bool;
-    has_claims: bool;
+    is_aggregate: bool8;
+    is_integer_class: bool8;
+    has_qualifications: bool8;
+    has_claims: bool8;
 }
 
 machine fold_fragments_range_loop(
@@ -338,7 +338,7 @@ machine fold_fragments_range_loop(
     idx: u64,
     cursor: u64,
     target_size: u64
-) -> bool
+) -> bool8
     requires start <= locs.length && count <= locs.length - start && idx <= count && cursor <= target_size && target_size <= U32_MAX
     terminates by count - idx {
     transition idx < count {
@@ -355,10 +355,10 @@ machine fold_fragments_range_loop(
 }
 
 public machine covers_placement(
-    is_integer_class: bool,
+    is_integer_class: bool8,
     placement_byte_size: u64,
     locs: @[PlacementLocation]
-) -> bool {
+) -> bool8 {
     match !is_integer_class || placement_byte_size == 0u64 || placement_byte_size > U32_MAX {
         true -> false,
         _ -> fold_fragments_range_loop(locs, 0u64, locs.length, 0u64, 0u64, placement_byte_size)
@@ -368,7 +368,7 @@ public machine covers_placement(
 public machine has_store_fragments(
     row: @CallResultRow,
     locations: @[PlacementLocation]
-) -> bool {
+) -> bool8 {
     match row.is_integer_class && row.placement_byte_size > 0u64 && row.placement_byte_size <= U32_MAX && row.loc_start <= locations.length && row.loc_count <= locations.length - row.loc_start {
         true -> fold_fragments_range_loop(locations, row.loc_start, row.loc_count, 0u64, 0u64, row.placement_byte_size),
         _ -> false
@@ -379,7 +379,7 @@ machine call_row_matches_projected(
     row: @CallResultRow,
     locations: @[PlacementLocation],
     place: u64
-) -> bool {
+) -> bool8 {
     match row.is_aggregate && row.place == place && row.home_producer == row.psi_operation && row.shape_byte_size == row.placement_byte_size && row.multiplicity == MULT_AFFINE
             && !row.has_qualifications && !row.has_claims {
         true -> has_store_fragments(row, locations),
@@ -445,14 +445,14 @@ public data FieldStoreRequest [copy] {
     structural_type: u64;
     access: u8;
     multiplicity: u8;
-    has_ref_dest: bool;
+    has_ref_dest: bool8;
     ref_carrier_type: u64;
-    dest_is_view: bool;
+    dest_is_view: bool8;
     dest_shape_size: u64;
     carrier_byte_offset: u64;
     scalar_byte_offset: u64;
     field_byte_size: u64;
-    source_matches_exact: bool;
+    source_matches_exact: bool8;
 }
 
 public data FieldStoreResult [copy] {
@@ -465,7 +465,7 @@ public data FieldStoreResult [copy] {
 
 machine is_writable_access(
     access: u8
-) -> bool {
+) -> bool8 {
     access == ACCESS_OWNED || access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW
 }
 
@@ -564,7 +564,7 @@ public machine validate_scalar_field_store(
             match hidx < homes.length {
                 true -> {
                     let h: HomeEntry = homes[hidx];
-                    let matches_prod: bool = !h.is_block_param && h.producer_op == req.producer_op && h.structural_type == req.structural_type;
+                    let matches_prod: bool8 = !h.is_block_param && h.producer_op == req.producer_op && h.structural_type == req.structural_type;
                     match req.has_ref_dest {
                         true ->
                             match matches_prod && req.ref_carrier_type == req.structural_type {
@@ -731,7 +731,7 @@ public machine validate_write_only_primitive_dest(
     access: u8,
     multiplicity: u8,
     expected_shape_size: u64,
-    path_empty: bool
+    path_empty: bool8
 ) -> ResolvedRoot {
     match dest_kind {
         0u8 ->
@@ -748,7 +748,7 @@ public machine validate_write_only_primitive_dest(
                         backing_size: 0u64
                     },
                 _ -> {
-                    let check_blocks: bool = access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW;
+                    let check_blocks: bool8 = access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW;
                     let bidx: u64 = match check_blocks {
                         true -> find_block_param_slice_loop(block_params, place, 0u64),
                         _ -> block_params.length
@@ -948,14 +948,14 @@ public machine validate_write_only_primitive_dest(
 public data RawPointerSlot [copy] {
     byte_offset: u64;
     index_count: u64;
-    scalar_descriptor: bool;
+    scalar_descriptor: bool8;
 }
 
 public data PreparedPointerSlot [copy] {
     byte_offset: u64;
     index_start: u64;
     index_end: u64;
-    scalar_descriptor: bool;
+    scalar_descriptor: bool8;
 }
 
 machine prepare_slots_loop(
@@ -994,7 +994,7 @@ machine prepare_slots_loop(
 }
 
 public machine prepare_pointer_slots(
-    readable: bool,
+    readable: bool8,
     raw: @[RawPointerSlot],
     out: @mutable [PreparedPointerSlot]
 ) -> u8 {
@@ -1007,7 +1007,7 @@ public machine prepare_pointer_slots(
 
 public data DeclaredCaseField [copy] {
     field_id: u64;
-    is_erased: bool;
+    is_erased: bool8;
     scalar_type: u64;
 }
 
@@ -1042,7 +1042,7 @@ public data CaseArmSpec [copy] {
 public data CaseLoweringSummary [copy] {
     error: u8;
     edge_clones_skipped: u64;
-    all_edges_trivial: bool;
+    all_edges_trivial: bool8;
     total_payloads: u64;
     payload_offset_checksum: u64;
 }
@@ -1062,7 +1062,7 @@ public data CaseSourceResolution [copy] {
 
 machine is_reading_borrow_access(
     access: u8
-) -> bool {
+) -> bool8 {
     access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW
 }
 
@@ -1072,8 +1072,8 @@ machine resolve_structural_case_parameter_root_from(
     declared_access: u8,
     declared_multiplicity: u8,
     declared_structural_type: u64,
-    parameter_is_borrowed_reference_class: bool,
-    layout_shape_matches_parameter: bool
+    parameter_is_borrowed_reference_class: bool8,
+    layout_shape_matches_parameter: bool8
 ) -> CaseSourceResolution {
     let parameter_index: u64 = find_param_slice_loop(params, place, 0u64);
     match parameter_index < params.length {
@@ -1087,9 +1087,9 @@ machine resolve_structural_case_parameter_root_from(
                         backing_size: 0u64
                     },
                 _ -> {
-                    let borrowed: bool = is_reading_borrow_access(declared_access);
-                    let declarations_match: bool = (borrowed || declared_access == ACCESS_OWNED) && parameter_decl.access == declared_access && parameter_decl.multiplicity == declared_multiplicity
-                        && parameter_decl.structural_type == declared_structural_type;
+                    let borrowed: bool8 = is_reading_borrow_access(declared_access);
+                    let declarations_match: bool8 = (borrowed || declared_access == ACCESS_OWNED) && parameter_decl.access == declared_access
+                        && parameter_decl.multiplicity == declared_multiplicity && parameter_decl.structural_type == declared_structural_type;
                     match !declarations_match {
                         true -> CaseSourceResolution {
                                 error: ERR_ACCESS_MISMATCH,
@@ -1156,8 +1156,8 @@ public machine resolve_structural_case_source(
     declared_access: u8,
     declared_multiplicity: u8,
     declared_structural_type: u64,
-    parameter_is_borrowed_reference_class: bool,
-    layout_shape_matches_parameter: bool
+    parameter_is_borrowed_reference_class: bool8,
+    layout_shape_matches_parameter: bool8
 ) -> CaseSourceResolution {
     let home_index: u64 = find_home_slice_loop(homes, place, 0u64);
     match home_index < homes.length {
@@ -1241,7 +1241,7 @@ machine count_non_erased_fields_range(
 
 // Find non-erased ordinal & field type for `field_id` in one allocation-free scan.
 public data FieldLookup [copy] {
-    found: bool;
+    found: bool8;
     non_erased_ordinal: u64;
     scalar_type: u64;
 }
@@ -1521,26 +1521,26 @@ public data BorrowedArrivalSlot [copy] {
     place: u64;
     source_start: u64;
     source_count: u64;
-    has_sources: bool;
+    has_sources: bool8;
 }
 
 public data ArrivalMergeResult [copy] {
     merged_source_count: u64;
-    merged: bool;
-    ok: bool;
+    merged: bool8;
+    ok: bool8;
 }
 
 machine origin_less(
     a: BorrowedOrigin,
     b: BorrowedOrigin
-) -> bool {
+) -> bool8 {
     a.root_id < b.root_id || (a.root_id == b.root_id && a.access < b.access)
 }
 
 machine origin_eq(
     a: BorrowedOrigin,
     b: BorrowedOrigin
-) -> bool {
+) -> bool8 {
     a.root_id == b.root_id && a.access == b.access
 }
 
@@ -1549,7 +1549,7 @@ machine contains_origin_range_loop(
     cur: u64,
     end: u64,
     target: BorrowedOrigin
-) -> bool
+) -> bool8
     requires cur <= end && end <= arr.length
     terminates by end - cur {
     transition cur < end {
@@ -1566,7 +1566,7 @@ machine is_sorted_origins_range_loop(
     arr: @[BorrowedOrigin],
     cur: u64,
     end: u64
-) -> bool
+) -> bool8
     requires cur <= end && end <= arr.length
     terminates by end - cur {
     transition end > 1u64 && cur < end - 1u64 {
@@ -1711,7 +1711,7 @@ machine sort_origins_range(
 
 data AppendOriginsOutcome [copy] {
     end: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 machine append_unique_origins_range(
@@ -1723,7 +1723,7 @@ machine append_unique_origins_range(
     inc_start: u64,
     inc_count: u64,
     idx: u64,
-    added: bool
+    added: bool8
 ) -> AppendOriginsOutcome
     requires dst_start <= dst_end
         && dst_end <= dst_end_cap
@@ -1909,7 +1909,7 @@ machine incoming_has_new_origin_loop(
     right_start: u64,
     right_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires left_start <= left_end && left_end <= left_sources.length
     requires right_start <= right_sources.length && right_count <= right_sources.length - right_start
     requires idx <= right_count
@@ -1930,7 +1930,7 @@ machine arrivals_need_merge(
     right_slots: @[BorrowedArrivalSlot],
     right_sources: @[BorrowedOrigin],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= left_slots.length
     terminates by left_slots.length - idx {
     transition idx < left_slots.length {

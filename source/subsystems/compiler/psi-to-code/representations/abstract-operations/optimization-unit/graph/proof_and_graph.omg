@@ -40,7 +40,7 @@ public data AcceptedObligationFactRecord [copy] {
     obligation: u64;
     prop_offset: u64;
     prop_len: u64;
-    has_scalar_receiving: bool;
+    has_scalar_receiving: bool8;
     recv_offset: u64;
     recv_len: u64;
 }
@@ -89,7 +89,7 @@ public data StructuralTypeEntry [copy] {
 
 public data StructuralFieldEntry [copy] {
     field_id: u64;
-    is_structural: bool;
+    is_structural: bool8;
     next_type_id: u64;
 }
 
@@ -105,7 +105,7 @@ public data PathSegment [copy] {
 }
 
 public data DescentResult [copy] {
-    found: bool;
+    found: bool8;
     pos_kind: u8;
     id_or_case_idx: u64;
 }
@@ -113,7 +113,7 @@ public data DescentResult [copy] {
 public machine bytes32_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool {
+) -> bool8 {
     |fi|::bytes_equal(@a[..], @b[..])
 }
 
@@ -129,7 +129,7 @@ public machine accepted_obligation_fact_identity(
     owner_id: u64,
     obligation: u64,
     proposition: @[u8],
-    has_scalar_receiving: bool,
+    has_scalar_receiving: bool8,
     receiving_bytes: @[u8]
 ) -> [u8; 32]
     requires proposition.length <= 1048576u64 && receiving_bytes.length <= 1048576u64 {
@@ -204,7 +204,7 @@ public machine checked_integer_fact(
 machine fact_key_lt(
     a: AcceptedObligationFactRecord,
     b: AcceptedObligationFactRecord
-) -> bool {
+) -> bool8 {
     match a.machine != b.machine {
         true -> a.machine < b.machine,
         _ ->
@@ -222,14 +222,14 @@ machine fact_key_lt(
 machine fact_key_eq(
     a: AcceptedObligationFactRecord,
     b: AcceptedObligationFactRecord
-) -> bool {
+) -> bool8 {
     a.
 
     machine == b.machine && a.owner_kind == b.owner_kind && a.owner_id == b.owner_id && a.obligation == b.obligation
 }
 
 public data ObligationLookup [copy] {
-    found: bool;
+    found: bool8;
     identity: [u8; 32];
 }
 
@@ -308,8 +308,8 @@ machine validate_and_copy_facts(
                     match f.owner_kind > OWNER_TERMINATOR {
                         true -> ATTACH_INVALID_IDENTITY,
                         _ -> {
-                            let prop_ok: bool = f.prop_offset <= prop_arena.length && f.prop_len <= prop_arena.length - f.prop_offset && f.prop_len <= 1048576u64;
-                            let recv_ok: bool = match f.has_scalar_receiving {
+                            let prop_ok: bool8 = f.prop_offset <= prop_arena.length && f.prop_len <= prop_arena.length - f.prop_offset && f.prop_len <= 1048576u64;
+                            let recv_ok: bool8 = match f.has_scalar_receiving {
                                 true -> f.recv_offset <= recv_arena.length && f.recv_len <= recv_arena.length - f.recv_offset && f.recv_len <= 1048576u64,
                                 _ -> true
                             };
@@ -471,7 +471,7 @@ machine check_dup_facts(
     out_sorted: @[AcceptedObligationFactRecord],
     d: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires limit < out_sorted.length && d <= limit
     terminates by limit - d {
     transition d < limit {
@@ -488,7 +488,7 @@ machine check_dup_facts(
 // owners, mirroring `proof.rs::attach_accepted_obligation_facts`.
 public machine attach_accepted_obligation_facts(
     enc: @mutable |de|::DomainDigestEncoder,
-    already_attached: bool,
+    already_attached: bool8,
     unit_psi: |fi|::TerminalPsiIdentity,
     facts: @[AcceptedObligationFactRecord],
     prop_arena: @[u8],
@@ -545,7 +545,7 @@ machine cleanup_key_lt(
     b_machine: u64,
     b_edge: u64,
     b_ord: u32
-) -> bool {
+) -> bool8 {
     match a_machine != b_machine {
         true -> a_machine < b_machine,
         _ ->
@@ -559,7 +559,7 @@ machine cleanup_key_lt(
 machine check_cleanup_order(
     rows: @[SourceOwnedCleanupRow],
     i: u64
-) -> bool
+) -> bool8
     requires rows.length > 1u64 && i <= rows.length - 1u64
     terminates by rows.length - 1u64 - i {
     transition i < rows.length - 1u64 {
@@ -581,7 +581,7 @@ public machine cleanup_catalog_valid(
     catalog_psi: |fi|::TerminalPsiIdentity,
     unit_psi: |fi|::TerminalPsiIdentity,
     rows: @[SourceOwnedCleanupRow]
-) -> bool {
+) -> bool8 {
     match !|fi|::terminal_identity_equals(catalog_psi, unit_psi) {
         true -> false,
         _ ->
@@ -601,7 +601,7 @@ machine owns_cleanup_loop(
     lo: u64,
     hi: u64,
     rem: u64
-) -> bool
+) -> bool8
     requires lo <= hi && hi <= rows.length
     terminates by rem {
     transition lo < hi && rem > 0u64 {
@@ -628,7 +628,7 @@ public machine owns_cleanup(
     edge: u64,
     action_ordinal: u32,
     invocation_digest: [u8; 32]
-) -> bool {
+) -> bool8 {
     owns_cleanup_loop(rows, machine_id, edge, action_ordinal, invocation_digest, 0u64, rows.length, rows.length)
 }
 
@@ -637,7 +637,7 @@ machine check_fn_blocks_sorted(
     offset: u64,
     count: u64,
     b_idx: u64
-) -> bool
+) -> bool8
     requires count > 1u64 && offset <= all_blocks.length && count <= all_blocks.length - offset && b_idx <= count - 1u64
     terminates by count - 1u64 - b_idx {
     transition b_idx < count - 1u64 {

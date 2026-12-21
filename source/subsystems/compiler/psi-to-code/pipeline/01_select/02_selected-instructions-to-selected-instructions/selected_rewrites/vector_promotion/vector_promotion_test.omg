@@ -23,7 +23,7 @@ public machine run_vector_promotion_test<const Test: VectorPromotionTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -201,14 +201,14 @@ public machine test_vzeroupper_module_propagation_and_contracts()
         |vz|::CallGraphEdge { caller_index: 15u64, callee_index: 16u64, is_tail_call: true },
         |vz|::CallGraphEdge { caller_index: 16u64, callee_index: 17u64, is_tail_call: true }
     ];
-    mutable dirty18: [bool; 18];
-    mutable foreign18: [bool; 18];
-    mutable internal18: [bool; 18];
+    mutable dirty18: [bool8; 18];
+    mutable foreign18: [bool8; 18];
+    mutable internal18: [bool8; 18];
     mutable counts18: [u64; 18];
     mutable offsets19: [u64; 19];
     mutable targets17: [u64; 17];
     mutable worklist18: [u64; 18];
-    let any18: bool = |vpe|::vp_propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
+    let any18: bool8 = |vpe|::vp_propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
         @fns18[..],
         @edges17[..],
         true,
@@ -221,10 +221,10 @@ public machine test_vzeroupper_module_propagation_and_contracts()
         @mutable worklist18[..]
     );
     require_true(any18 && dirty18[0u64] && dirty18[17u64] && foreign18[0u64] && foreign18[17u64]);
-    mutable dirty18_fp: [bool; 18];
-    mutable foreign18_fp: [bool; 18];
-    mutable internal18_fp: [bool; 18];
-    let any18_fp: bool = |vpe|::vp_propagate_module_ymm_dirty_and_foreign_returns_into(
+    mutable dirty18_fp: [bool8; 18];
+    mutable foreign18_fp: [bool8; 18];
+    mutable internal18_fp: [bool8; 18];
+    let any18_fp: bool8 = |vpe|::vp_propagate_module_ymm_dirty_and_foreign_returns_into(
         @fns18[..],
         @edges17[..],
         true,
@@ -460,7 +460,7 @@ public machine test_chunk_liveness_and_scc_with_dirty_scratch()
     mutable live_in: [u64; 4] = [999u64, 999u64, 999u64, 999u64];
     mutable pred_masks: [u64; 4] = [15u64, 15u64, 15u64, 15u64];
     mutable worklist: [u64; 4] = [3u64, 3u64, 3u64, 3u64];
-    mutable in_worklist: [bool; 4] = [true, true, true, true];
+    mutable in_worklist: [bool8; 4] = [true, true, true, true];
     |vpe|::vp_compute_chunk_liveness_with_scratch(
         4u64,
         @succ_masks[..],
@@ -479,7 +479,7 @@ public machine test_chunk_liveness_and_scc_with_dirty_scratch()
     let call_mask: u64 = 226u64;
     mutable disc: [u64; 8] = [7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64];
     mutable low: [u64; 8] = [7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64];
-    mutable on_stack: [bool; 8] = [true, true, true, true, true, true, true, true];
+    mutable on_stack: [bool8; 8] = [true, true, true, true, true, true, true, true];
     mutable dfs_node: [u64; 8] = [7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64];
     mutable dfs_next_target: [u64; 8] = [7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64];
     mutable tarjan_stack: [u64; 8] = [7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64, 7u64];
@@ -684,7 +684,7 @@ public machine test_wired_vector_promotion_subpackage_entrypoints()
     require_true(|vpe|::vp_if_convert_invert_select_condition(0u8) != 0u8);
 
     // 14. scalar/encoded-scalar-specialization
-    let settled_flags: [bool; 2] = [false, true];
+    let settled_flags: [bool8; 2] = [false, true];
     require_true(|vpe|::vp_can_specialize_encoded_scalar_block(true, @settled_flags[..], 0u32, true));
     require_true(!|vpe|::vp_can_specialize_encoded_scalar_block(true, @settled_flags[..], 1u32, true));
     require_true(!|vpe|::vp_can_specialize_encoded_scalar_block(false, @settled_flags[..], 0u32, false));
@@ -747,9 +747,9 @@ public machine test_wired_vector_promotion_subpackage_entrypoints()
     require_true(cb_res.groups == 0u64 && cb_res.length == 0u64);
 
     mutable x86_insts: [|addr_x86|::X86MemAluInst; 1];
-    mutable x86_rem: [bool; 1];
+    mutable x86_rem: [bool8; 1];
     let x86_uses: [u8; 1] = [1u8];
-    let x86_multi: [bool; 1] = [false];
+    let x86_multi: [bool8; 1] = [false];
     let x86_spills: [u32; 0] = [];
     mutable x86_caps: |addr_x86|::X86MemAluCapabilities;
     let x86_settled: |addr_x86|::X86MemAluFoldSummary = |vpe|::vp_fold_x86_memory_alu_block_guarded(
@@ -765,7 +765,7 @@ public machine test_wired_vector_promotion_subpackage_entrypoints()
         true
     );
     require_true(x86_settled.ok && x86_settled.folded_count == 0u32);
-    mutable x86_rem_short: [bool; 0];
+    mutable x86_rem_short: [bool8; 0];
     let x86_short: |addr_x86|::X86MemAluFoldSummary = |vpe|::vp_fold_x86_memory_alu_block_guarded(
         @mutable x86_insts[..],
         @mutable x86_rem_short[..],
@@ -872,10 +872,10 @@ public machine test_movemask_fusion_unbounded_beyond_64_insts_and_vregs()
     // 72-instruction block (> 64-instruction cap) using vregs 70..76 (> 64-vreg cap).
     mutable items: [|vz|::BlockInstructionItem; 72];
     mutable use_counts: [u32; 80];
-    mutable multi_def: [bool; 80];
+    mutable multi_def: [bool8; 80];
     mutable mm_defs: [|vz|::MovemaskChainNode; 80];
     mutable chain_prev: [u32; 72];
-    mutable deleted_insts: [bool; 72];
+    mutable deleted_insts: [bool8; 72];
     mutable fused_sites: [|vz|::FusedRewriteSiteUnbounded; 72];
     mutable out_items: [|vz|::BlockInstructionItem; 72];
 
@@ -1039,7 +1039,7 @@ public machine test_movemask_fusion_unbounded_beyond_64_insts_and_vregs()
 
     machine init_vregs(
         use_counts: @mutable [u32],
-        multi_def: @mutable [bool],
+        multi_def: @mutable [bool8],
         i: u64
     )
         requires use_counts.length == 80u64 && multi_def.length == 80u64 && i <= 80u64
@@ -1065,11 +1065,11 @@ public machine test_in_call_cycle_scc_csr_beyond_64_blocks_and_fail_closed()
     // Self-loop call block: 71 -> 71 with has_call[71] = true -> true
     mutable succ_offsets: [u64; 73];
     mutable succ_targets: [u64; 72];
-    mutable has_call: [bool; 72];
-    mutable in_cycle: [bool; 72];
+    mutable has_call: [bool8; 72];
+    mutable in_cycle: [bool8; 72];
     mutable disc: [u64; 72];
     mutable low: [u64; 72];
-    mutable on_stack: [bool; 72];
+    mutable on_stack: [bool8; 72];
     mutable dfs_node: [u64; 72];
     mutable dfs_cursor: [u64; 72];
     mutable tarjan_stack: [u64; 72];
@@ -1110,7 +1110,7 @@ public machine test_in_call_cycle_scc_csr_beyond_64_blocks_and_fail_closed()
     has_call[71u64] = true;
 
     // Positive: 72-block CSR Tarjan finds exact call cycles past block 64.
-    let ok1: bool = |vpe|::vp_compute_in_call_cycle_scc_csr(
+    let ok1: bool8 = |vpe|::vp_compute_in_call_cycle_scc_csr(
         72u64,
         @succ_offsets[..],
         @succ_targets[..],
@@ -1131,7 +1131,7 @@ public machine test_in_call_cycle_scc_csr_beyond_64_blocks_and_fail_closed()
 
     // Negative twin 1: self-loop without call is NOT in a call cycle.
     has_call[71u64] = false;
-    let ok2: bool = |vpe|::vp_compute_in_call_cycle_scc_csr(
+    let ok2: bool8 = |vpe|::vp_compute_in_call_cycle_scc_csr(
         72u64,
         @succ_offsets[..],
         @succ_targets[..],
@@ -1148,7 +1148,7 @@ public machine test_in_call_cycle_scc_csr_beyond_64_blocks_and_fail_closed()
 
     // Negative twin 2: out-of-bounds CSR target (72 >= 72) fails closed, marking every block in_cycle = true.
     succ_targets[71u64] = 72u64;
-    let bad_tgt: bool = |vpe|::vp_compute_in_call_cycle_scc_csr(
+    let bad_tgt: bool8 = |vpe|::vp_compute_in_call_cycle_scc_csr(
         72u64,
         @succ_offsets[..],
         @succ_targets[..],
@@ -1166,7 +1166,7 @@ public machine test_in_call_cycle_scc_csr_beyond_64_blocks_and_fail_closed()
 
     // Negative twin 3: non-monotonic CSR offsets fail closed.
     succ_offsets[71u64] = 73u64;
-    let bad_off: bool = |vpe|::vp_compute_in_call_cycle_scc_csr(
+    let bad_off: bool8 = |vpe|::vp_compute_in_call_cycle_scc_csr(
         72u64,
         @succ_offsets[..],
         @succ_targets[..],
@@ -1184,7 +1184,7 @@ public machine test_in_call_cycle_scc_csr_beyond_64_blocks_and_fail_closed()
     machine init_spine(
         succ_offsets: @mutable [u64],
         succ_targets: @mutable [u64],
-        has_call: @mutable [bool],
+        has_call: @mutable [bool8],
         i: u64
     )
         requires succ_offsets.length == 73u64 && succ_targets.length == 72u64 && has_call.length == 72u64 && i <= 65u64
@@ -1219,7 +1219,7 @@ public machine test_chunk_liveness_csr_beyond_64_blocks_and_fail_closed()
     mutable pred_offsets: [u64; 73];
     mutable pred_targets: [u64; 72];
     mutable worklist: [u64; 72];
-    mutable in_worklist: [bool; 72];
+    mutable in_worklist: [bool8; 72];
 
     init_spine(@mutable succ_offsets[..], @mutable succ_targets[..], @mutable use_masks[..], @mutable kill_masks[..], @mutable edge_reads[..], 0u64);
 
@@ -1237,7 +1237,7 @@ public machine test_chunk_liveness_csr_beyond_64_blocks_and_fail_closed()
     use_masks[71u64] = 1u64;
 
     // Positive: 72-block CSR worklist liveness converges with exact bitmasks across kill & loop back-edge.
-    let ok: bool = |vpe|::vp_compute_chunk_liveness_csr(
+    let ok: bool8 = |vpe|::vp_compute_chunk_liveness_csr(
         72u64,
         @succ_offsets[..],
         @succ_targets[..],
@@ -1262,7 +1262,7 @@ public machine test_chunk_liveness_csr_beyond_64_blocks_and_fail_closed()
 
     // Negative twin 1: out-of-bounds CSR target (72 >= 72) fails closed (all chunks live everywhere).
     succ_targets[71u64] = 72u64;
-    let bad_tgt: bool = |vpe|::vp_compute_chunk_liveness_csr(
+    let bad_tgt: bool8 = |vpe|::vp_compute_chunk_liveness_csr(
         72u64,
         @succ_offsets[..],
         @succ_targets[..],
@@ -1281,7 +1281,7 @@ public machine test_chunk_liveness_csr_beyond_64_blocks_and_fail_closed()
 
     // Negative twin 2: undersized pred_targets scratch (< 72) fails closed.
     mutable short_preds: [u64; 64];
-    let bad_buf: bool = |vpe|::vp_compute_chunk_liveness_csr(
+    let bad_buf: bool8 = |vpe|::vp_compute_chunk_liveness_csr(
         72u64,
         @succ_offsets[..],
         @succ_targets[..],

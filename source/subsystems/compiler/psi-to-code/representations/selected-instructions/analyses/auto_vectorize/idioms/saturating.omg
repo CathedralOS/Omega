@@ -45,7 +45,7 @@ public data ScaleInstSpec {
 }
 
 public data ScaleParseResult {
-    ok: bool;
+    ok: bool8;
     bias: u32;
     shift: u8;
     result_vreg: u32;
@@ -53,14 +53,14 @@ public data ScaleParseResult {
 
 public data EntryConstInstSpec {
     kind: u8;
-    has_def: bool;
+    has_def: bool8;
     def_vreg: u32;
     src_vreg: u32;
     immediate: i64;
 }
 
 public data EntryConstResult {
-    found: bool;
+    found: bool8;
     value: i64;
 }
 
@@ -72,7 +72,7 @@ public data CompareInstSpec {
 }
 
 public data SelectInstSpec {
-    is_select_i64: bool;
+    is_select_i64: bool8;
     condition: u8;
     yes_vreg: u32;
     no_vreg: u32;
@@ -80,14 +80,14 @@ public data SelectInstSpec {
 }
 
 public data BoundResult {
-    ok: bool;
-    lower: bool;
+    ok: bool8;
+    lower: bool8;
     endpoint: i64;
     result_vreg: u32;
 }
 
 public data ClampResult {
-    ok: bool;
+    ok: bool8;
     range: u8;
     result_vreg: u32;
 }
@@ -111,9 +111,9 @@ public machine saturating_scale_parse(
     extend_inst: @ScaleInstSpec,
     shift_inst: @ScaleInstSpec
 ) -> ScaleParseResult {
-    let kinds_ok: bool = add_inst.kind == SCALE_INST_ADDRESS_OFFSET && extend_inst.kind == SCALE_INST_SIGN_EXTEND_I32 && shift_inst.kind == SCALE_INST_SHIFT_RIGHT_IMM
+    let kinds_ok: bool8 = add_inst.kind == SCALE_INST_ADDRESS_OFFSET && extend_inst.kind == SCALE_INST_SIGN_EXTEND_I32 && shift_inst.kind == SCALE_INST_SHIFT_RIGHT_IMM
         && shift_inst.param >= 1u32 && shift_inst.param <= 31u32;
-    let chain_ok: bool = add_inst.src_vreg == input_vreg && extend_inst.src_vreg == add_inst.dst_vreg && shift_inst.src_vreg == extend_inst.dst_vreg;
+    let chain_ok: bool8 = add_inst.src_vreg == input_vreg && extend_inst.src_vreg == add_inst.dst_vreg && shift_inst.src_vreg == extend_inst.dst_vreg;
     match kinds_ok && chain_ok {
         false -> ScaleParseResult { ok: false, bias: 0u32, shift: 0u8, result_vreg: 0u32 },
         true -> ScaleParseResult {
@@ -126,10 +126,10 @@ public machine saturating_scale_parse(
 }
 
 public machine saturating_scale_supported(
-    has_when: bool,
+    has_when: bool8,
     caps: u32
-) -> bool {
-    let base_ok: bool = (caps & CAP_SCALE_BROADCAST_GPR) != 0u32 && (caps & CAP_SCALE_ADD_U32X4) != 0u32 && (caps & CAP_SCALE_SHIFT_RIGHT_I32X4) != 0u32;
+) -> bool8 {
+    let base_ok: bool8 = (caps & CAP_SCALE_BROADCAST_GPR) != 0u32 && (caps & CAP_SCALE_ADD_U32X4) != 0u32 && (caps & CAP_SCALE_SHIFT_RIGHT_I32X4) != 0u32;
     match base_ok {
         false -> false,
         true ->
@@ -151,7 +151,7 @@ machine entry_constant_loop(
         true -> EntryConstResult { found: false, value: 0i64 },
         false -> {
             let idx: u64 = remaining - 1u64;
-            let defines_reg: bool = entry_insts[idx].has_def && entry_insts[idx].def_vreg == register;
+            let defines_reg: bool8 = entry_insts[idx].has_def && entry_insts[idx].def_vreg == register;
             match !defines_reg {
                 true -> entry_constant_loop(entry_insts, idx, register),
                 false ->
@@ -176,20 +176,20 @@ public machine entry_constant_lookup(
 }
 
 machine bool_xor(
-    a: bool,
-    b: bool
-) -> bool {
+    a: bool8,
+    b: bool8
+) -> bool8 {
     a != b
 }
 
 machine saturating_bound_check_values(
-    lower: bool,
-    includes_equal: bool,
+    lower: bool8,
+    includes_equal: bool8,
     threshold: i64,
     endpoint: i64,
     result_vreg: u32
 ) -> BoundResult {
-    let need_inc: bool = lower == includes_equal;
+    let need_inc: bool8 = lower == includes_equal;
     match need_inc {
         true -> {
             transition threshold < 9223372036854775807i64 && endpoint < 9223372036854775807i64 {
@@ -241,29 +241,29 @@ public machine saturating_bound(
     word: u32,
     fallback: u32
 ) -> BoundResult {
-    let cond_ok: bool = select.is_select_i64 && (select.condition == COND_I64_LT || select.condition == COND_I64_LE || select.condition == COND_I64_GT
+    let cond_ok: bool8 = select.is_select_i64 && (select.condition == COND_I64_LT || select.condition == COND_I64_LE || select.condition == COND_I64_GT
         || select.condition == COND_I64_GE);
     match !cond_ok {
         true -> bound_fail(),
         false -> {
-            let below: bool = select.condition == COND_I64_LT || select.condition == COND_I64_LE;
-            let inclusive: bool = select.condition == COND_I64_LE || select.condition == COND_I64_GE;
-            let fb_matches_no: bool = select.no_vreg == fallback;
-            let fb_matches_yes: bool = !fb_matches_no && select.yes_vreg == fallback;
+            let below: bool8 = select.condition == COND_I64_LT || select.condition == COND_I64_LE;
+            let inclusive: bool8 = select.condition == COND_I64_LE || select.condition == COND_I64_GE;
+            let fb_matches_no: bool8 = select.no_vreg == fallback;
+            let fb_matches_yes: bool8 = !fb_matches_no && select.yes_vreg == fallback;
             match !fb_matches_no && !fb_matches_yes {
                 true -> bound_fail(),
                 false -> {
-                    let inverted: bool = fb_matches_yes;
+                    let inverted: bool8 = fb_matches_yes;
                     let endpoint_vreg: u32 = match inverted {
                         true -> select.no_vreg,
                         false -> select.yes_vreg
                     };
-                    let left_is_val: bool = compare.left_vreg == word || compare.left_vreg == fallback;
-                    let right_is_val: bool = compare.right_vreg == word || compare.right_vreg == fallback;
-                    let cmp_reg_fwd: bool = compare.kind == CMP_KIND_COMPARE_I64 && left_is_val;
-                    let cmp_reg_rev: bool = compare.kind == CMP_KIND_COMPARE_I64 && !left_is_val && right_is_val;
-                    let cmp_imm: bool = compare.kind == CMP_KIND_COMPARE_I64_IMM && left_is_val;
-                    let cmp_zero: bool = compare.kind == CMP_KIND_COMPARE_I64_ZERO && left_is_val;
+                    let left_is_val: bool8 = compare.left_vreg == word || compare.left_vreg == fallback;
+                    let right_is_val: bool8 = compare.right_vreg == word || compare.right_vreg == fallback;
+                    let cmp_reg_fwd: bool8 = compare.kind == CMP_KIND_COMPARE_I64 && left_is_val;
+                    let cmp_reg_rev: bool8 = compare.kind == CMP_KIND_COMPARE_I64 && !left_is_val && right_is_val;
+                    let cmp_imm: bool8 = compare.kind == CMP_KIND_COMPARE_I64_IMM && left_is_val;
+                    let cmp_zero: bool8 = compare.kind == CMP_KIND_COMPARE_I64_ZERO && left_is_val;
                     match !cmp_reg_fwd && !cmp_reg_rev && !cmp_imm && !cmp_zero {
                         true -> bound_fail(),
                         false -> {
@@ -271,9 +271,9 @@ public machine saturating_bound(
                             match !ep_res.found {
                                 true -> bound_fail(),
                                 false -> {
-                                    let reversed: bool = cmp_reg_rev;
-                                    let lower: bool = bool_xor(bool_xor(below, reversed), inverted);
-                                    let includes_equal: bool = bool_xor(inclusive, inverted);
+                                    let reversed: bool8 = cmp_reg_rev;
+                                    let lower: bool8 = bool_xor(bool_xor(below, reversed), inverted);
+                                    let includes_equal: bool8 = bool_xor(inclusive, inverted);
                                     match cmp_reg_fwd || cmp_reg_rev {
                                         true -> {
                                             let thr_vreg: u32 = match reversed {

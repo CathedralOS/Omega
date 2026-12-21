@@ -24,7 +24,7 @@ public machine run_published_objects_test<const Test: PublishedObjectsTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -620,8 +620,8 @@ public machine test_fact_transport_classification_and_exact_tokens()
             right_value_id: 10u64
         }
     ];
-    mutable retained_flags: [bool; 4] = [false, false, false, false];
-    mutable invalid_flags: [bool; 4] = [false, false, false, false];
+    mutable retained_flags: [bool8; 4] = [false, false, false, false];
+    mutable invalid_flags: [bool8; 4] = [false, false, false, false];
     let clean_report: |ft|::FactTransportAuditReport = |ft|::audit_exact_token_records(
         @mutable upstream_ok[..],
         2u64,
@@ -722,7 +722,7 @@ public machine test_fact_transport_provenance_and_sealed_index_orders()
         |ft|::ObligationProvenanceKey { machine_id: 1u64, obligation_id: 4u64 },
         |ft|::ObligationProvenanceKey { machine_id: 3u64, obligation_id: 99u64 }
     ];
-    mutable obs_flags: [bool; 3] = [false, false, false];
+    mutable obs_flags: [bool8; 3] = [false, false, false];
     let prov_report: |ft|::FactTransportAuditReport = |ft|::audit_selected_provenance_obligations(
         @mutable up_prov[..],
         3u64,
@@ -774,10 +774,10 @@ public machine test_fact_transport_provenance_and_sealed_index_orders()
             accepted_fact: fact_2
         }
     ];
-    mutable m0: [bool; 4] = [false, false, false, false];
-    mutable f0: [bool; 4] = [false, false, false, false];
-    mutable m4: [bool; 4] = [false, false, false, false];
-    mutable m6: [bool; 4] = [false, false, false, false];
+    mutable m0: [bool8; 4] = [false, false, false, false];
+    mutable f0: [bool8; 4] = [false, false, false, false];
+    mutable m4: [bool8; 4] = [false, false, false, false];
+    mutable m6: [bool8; 4] = [false, false, false, false];
     let seal_ok: |ft|::FactTransportAuditReport = |ft|::audit_sealed_index_orders_across_stages(
         true,
         @expected_s00[..],
@@ -1054,7 +1054,7 @@ public machine test_fact_transport_reused_field_reads_and_slice_lengths()
         orig_arg_access: 2u8
     };
     let elim_blocks_ok: [|ft|::EliminatedDescriptorBlock; 2] = [blk_entry, blk_header];
-    let elim_valid: bool = |ft|::verify_eliminated_slice_parameter(1u64, 2u64, 1u64, 2u64, true, 2u8, true, @elim_blocks_ok[..], 2u64);
+    let elim_valid: bool8 = |ft|::verify_eliminated_slice_parameter(1u64, 2u64, 1u64, 2u64, true, 2u8, true, @elim_blocks_ok[..], 2u64);
     require_true(elim_valid);
 
     // Negative twins for eliminated descriptor: mismatched contract, unsupported op use, wrong backedge place, or missing lowered edge.
@@ -1559,10 +1559,10 @@ public machine test_exact_word_operations_preserve_signedness()
 
     machine check_width(
         width: u16,
-        is_signed: bool,
+        is_signed: bool8,
         operator_kind: u8,
         selected_kind: u8,
-        expected: bool,
+        expected: bool8,
         fact: @[u8; 32],
         zero_viol: |ft|::FactTransportViolationRecord
     )
@@ -1573,7 +1573,7 @@ public machine test_exact_word_operations_preserve_signedness()
         mutable report: |ft|::FactTransportAuditReport = |ft|::empty_fact_transport_audit_report();
         mutable violations: [|ft|::FactTransportViolationRecord; 1] = [zero_viol];
         mutable count: u64 = 0u64;
-        let accepted: bool = |ft|::audit_selected_word(
+        let accepted: bool8 = |ft|::audit_selected_word(
             @defs[..],
             1u64,
             1u64,
@@ -1655,7 +1655,7 @@ public machine test_inlined_callee_inventory_requires_verified_stage04_evidence(
         }
     ];
     mutable edges: [|ft|::VerifiedInliningEdge; 4] = [zero_edge, zero_edge, zero_edge, zero_edge];
-    mutable reachable: [bool; 3] = [false, false, false];
+    mutable reachable: [bool8; 3] = [false, false, false];
     mutable report: |ft|::FactTransportAuditReport = |ft|::empty_fact_transport_audit_report();
     mutable violations: [|ft|::FactTransportViolationRecord; 8] = [
         zero_viol,
@@ -1889,13 +1889,13 @@ machine make_constant_record(
 
 machine run_single_reconcile(
     upstream_token: |ft|::ExactOperationTokenRecord,
-    has_upstream: bool,
+    has_upstream: bool8,
     backed_facts: @[|ft|::BackedNonExactFact],
     backed_count: u64,
     constants: @[|ft|::IntegerConstantRecord],
     constant_count: u64,
     selected_token: |ft|::SelectedExactTokenRecord,
-    strict: bool
+    strict: bool8
 ) -> |ft|::FactTransportAuditReport
     requires backed_count <= 4u64 && backed_count <= backed_facts.length
     requires constant_count <= 4u64 && constant_count <= constants.length {
@@ -1919,8 +1919,8 @@ machine run_single_reconcile(
     copy_consts(constants, constant_count, 0u64, @mutable const_buf[..]);
     let sel_buf: [|ft|::SelectedExactTokenRecord; 1] = [selected_token];
     mutable remaining_scratch: [|ft|::ExactOperationTokenRecord; 1] = [upstream_token];
-    mutable retained_flags: [bool; 1] = [false];
-    mutable invalid_flags: [bool; 1] = [false];
+    mutable retained_flags: [bool8; 1] = [false];
+    mutable invalid_flags: [bool8; 1] = [false];
     |ft|::reconcile_selected_exact_tokens(
         @mutable up_buf[..],
         up_count,

@@ -13,7 +13,7 @@ public machine run_liveness_flow_test<const Test: LivenessFlowTestFn>()
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -73,7 +73,7 @@ public machine test_multiword_loop_and_edge_substitution()
     mutable unit_exit: [u64; 3] = [0u64, 0u64, 0u64];
     mutable scratch_exit: [u64; 3] = [0u64, 0u64, 0u64];
     mutable scratch_param: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable pending: [bool; 3] = [false, false, false];
+    mutable pending: [bool8; 3] = [false, false, false];
     mutable queue: [u64; 3] = [0u64, 0u64, 0u64];
 
     let res: |lf|::FlowSolveResult = |lf|::solve_sparse_liveness_flow(
@@ -109,10 +109,10 @@ public machine test_multiword_loop_and_edge_substitution()
         64u64
     );
 
-    let b0_ok: bool = entry_lo[0] == 0u64 && entry_hi[0] == 1u64 && entry_bits[0] == (1u64 << 1u64) && entry_bits[1] == 0u64 && entry_bits[2] == 0u64;
-    let b1_ok: bool = entry_lo[1] == 2u64 && entry_hi[1] == 3u64 && entry_bits[3] == 0u64 && entry_bits[4] == 0u64 && entry_bits[5] == ((1u64 << 2u64) | (1u64 << 22u64));
-    let b2_ok: bool = entry_lo[2] == 2u64 && entry_hi[2] == 3u64 && entry_bits[8] == ((1u64 << 2u64) | (1u64 << 22u64));
-    let units_ok: bool = unit_entry[2] == 4u64 && unit_exit[1] == 6u64 && unit_entry[1] == 2u64 && unit_exit[0] == 2u64 && unit_entry[0] == 2u64;
+    let b0_ok: bool8 = entry_lo[0] == 0u64 && entry_hi[0] == 1u64 && entry_bits[0] == (1u64 << 1u64) && entry_bits[1] == 0u64 && entry_bits[2] == 0u64;
+    let b1_ok: bool8 = entry_lo[1] == 2u64 && entry_hi[1] == 3u64 && entry_bits[3] == 0u64 && entry_bits[4] == 0u64 && entry_bits[5] == ((1u64 << 2u64) | (1u64 << 22u64));
+    let b2_ok: bool8 = entry_lo[2] == 2u64 && entry_hi[2] == 3u64 && entry_bits[8] == ((1u64 << 2u64) | (1u64 << 22u64));
+    let units_ok: bool8 = unit_entry[2] == 4u64 && unit_exit[1] == 6u64 && unit_entry[1] == 2u64 && unit_exit[0] == 2u64 && unit_entry[0] == 2u64;
     require_ok(res.status == |lf|::FLOW_OK && res.iterations >= 3u64 && b0_ok && b1_ok && b2_ok && units_ok);
 }
 
@@ -145,7 +145,7 @@ public machine test_invalid_live_register_rejected()
     mutable unit_exit: [u64; 2] = [0u64, 0u64];
     mutable scratch_exit: [u64; 2] = [0u64, 0u64];
     mutable scratch_param: [u64; 2] = [0u64, 0u64];
-    mutable pending: [bool; 2] = [false, false];
+    mutable pending: [bool8; 2] = [false, false];
     mutable queue: [u64; 2] = [0u64, 0u64];
 
     let res: |lf|::FlowSolveResult = |lf|::solve_sparse_liveness_flow(
@@ -192,20 +192,20 @@ public machine test_sorted_unit_union_diff_and_incoming_arg()
     mutable out: [u16; 8] = [0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16, 0u16];
     let res: |lf|::SortedUnitUnionResult = |lf|::sorted_unit_union_diff(@exit_units[..], 4u64, @kills[..], 2u64, @uses[..], 3u64, @mutable out[..]);
     // ( {10,130,140,200} \ {130,190} ) U {5,130,200} = {5, 10, 130, 140, 200}
-    let units_ok: bool = res.ok && res.len == 5u64 && out[0] == 5u16 && out[1] == 10u16 && out[2] == 130u16 && out[3] == 140u16 && out[4] == 200u16;
+    let units_ok: bool8 = res.ok && res.len == 5u64 && out[0] == 5u16 && out[1] == 10u16 && out[2] == 130u16 && out[3] == 140u16 && out[4] == 200u16;
 
     // Negative twin: undersized output buffer fails closed instead of silently dropping live register units.
     let ov_res: |lf|::SortedUnitUnionResult = |lf|::sorted_unit_union_diff(@exit_units[..], 4u64, @kills[..], 2u64, @uses[..], 3u64, @mutable out[0..3]);
-    let ov_ok: bool = !ov_res.ok && ov_res.len == 3u64;
+    let ov_ok: bool8 = !ov_res.ok && ov_res.len == 3u64;
     let ov_tail: |lf|::SortedUnitUnionResult = |lf|::sorted_unit_union_diff(@exit_units[0..0], 0u64, @kills[0..0], 0u64, @uses[..], 3u64, @mutable out[0..2]);
-    let ov_tail_ok: bool = !ov_tail.ok && ov_tail.len == 2u64;
+    let ov_tail_ok: bool8 = !ov_tail.ok && ov_tail.len == 2u64;
 
     let subs: [|lf|::EdgeSub; 3] = [
         |lf|::EdgeSub { parameter: 4u32, argument: 40u32 },
         |lf|::EdgeSub { parameter: 12u32, argument: 120u32 },
         |lf|::EdgeSub { parameter: 99u32, argument: 990u32 }
     ];
-    let arg_ok: bool = |lf|::incoming_argument(@subs[..], 3u64, 12u32) == 120u32 && |lf|::incoming_argument(@subs[..], 3u64, 99u32) == 990u32
+    let arg_ok: bool8 = |lf|::incoming_argument(@subs[..], 3u64, 12u32) == 120u32 && |lf|::incoming_argument(@subs[..], 3u64, 99u32) == 990u32
         && |lf|::incoming_argument(@subs[..], 3u64, 50u32) == 50u32;
 
     // Unsorted or duplicate inputs to sorted_unit_union_diff fail closed.
@@ -220,7 +220,7 @@ public machine test_sorted_unit_union_diff_and_incoming_arg()
         |lf|::EdgeSub { parameter: 4u32, argument: 40u32 },
         |lf|::EdgeSub { parameter: 12u32, argument: 120u32 }
     ];
-    let unsorted_arg_ok: bool = |lf|::incoming_argument(@unsorted_subs[..], 3u64, 4u32) == 40u32 && |lf|::incoming_argument(@unsorted_subs[..], 3u64, 12u32) == 120u32;
+    let unsorted_arg_ok: bool8 = |lf|::incoming_argument(@unsorted_subs[..], 3u64, 4u32) == 40u32 && |lf|::incoming_argument(@unsorted_subs[..], 3u64, 12u32) == 120u32;
 
     require_ok(units_ok && ov_ok && ov_tail_ok && arg_ok && !bad_u1.ok && !bad_u2.ok && unsorted_arg_ok);
 }
@@ -262,7 +262,7 @@ public machine test_sparse_liveness_flow_fail_closed_inputs()
     mutable unit_exit: [u64; 2] = [0u64, 0u64];
     mutable scratch_exit: [u64; 2] = [99u64, 99u64];
     mutable scratch_param: [u64; 2] = [99u64, 99u64];
-    mutable pending: [bool; 2] = [false, false];
+    mutable pending: [bool8; 2] = [false, false];
     mutable queue: [u64; 2] = [0u64, 0u64];
 
     // 1. Out-of-bounds edge_sub_offsets rejects with FLOW_ERR_CAPACITY_EXCEEDED.

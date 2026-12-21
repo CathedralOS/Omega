@@ -21,7 +21,7 @@ public machine run_pressure_order_test<const Test: PressureOrderTestFn>()
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -548,7 +548,7 @@ public machine test_pairwise_interaction_screening()
     mutable comparisons: [|inter|::InteractionRecord; 28];
 
     // 1. Enabling pair: baseline=12, single0=12, single1=12, both=8 -> winner=3, bonus=+4, requires_both=true.
-    let has_4: [bool; 4] = [true, true, true, true];
+    let has_4: [bool8; 4] = [true, true, true, true];
     let c_enabling: [u64; 4] = [12u64, 12u64, 12u64, 8u64];
     let d1: |inter|::DiscoveryResult = |inter|::screen_rule_interactions(2u64, 4u64, @has_4[..], @c_enabling[..], @mutable comparisons[..]);
     require_true(d1.valid && d1.winner_mask == 3u64 && d1.comparison_count == 1u64);
@@ -579,7 +579,7 @@ public machine test_pairwise_interaction_screening()
     ));
 
     // 5. Missing evidence or insufficient budget -> invalid.
-    let has_missing: [bool; 4] = [true, true, true, false];
+    let has_missing: [bool8; 4] = [true, true, true, false];
     let d_miss: |inter|::DiscoveryResult = |inter|::screen_rule_interactions(2u64, 4u64, @has_missing[..], @c_enabling[..], @mutable comparisons[..]);
     require_true(!d_miss.valid);
     let d_budget: |inter|::DiscoveryResult = |inter|::screen_rule_interactions(3u64, 6u64, @has_4[..], @c_enabling[..], @mutable comparisons[..]);
@@ -1566,7 +1566,7 @@ machine fill_unbounded_call_xor_chain(
 machine dirty_po_scratch(
     def_positions: @mutable [u32],
     use_counts: @mutable [u64],
-    defined_flags: @mutable [bool],
+    defined_flags: @mutable [bool8],
     leaves_a: @mutable [u32],
     leaves_b: @mutable [u32],
     idx: u64
@@ -1601,7 +1601,7 @@ public machine test_pressure_order_unbounded_slices()
 
     mutable def_positions: [u32; 257];
     mutable use_counts: [u64; 257];
-    mutable defined_flags: [bool; 257];
+    mutable defined_flags: [bool8; 257];
     mutable leaves_a: [u32; 257];
     mutable leaves_b: [u32; 257];
     mutable leaf_inputs: [|po|::LeafInput; 257];
@@ -1778,9 +1778,9 @@ public machine test_latency_and_feedback_unbounded_slices()
     // 2. Feedback callee serial work over 80 registers (> MAX_CALLEE_REGS=64) and 40 rows (> MAX_CALLEE_ROWS=32).
     mutable callee_rows: [|fb|::CalleeRow; 40];
     fill_callee_or_chain(@mutable callee_rows[..], 0u64, 40u64);
-    mutable has_depth: [bool; 80];
+    mutable has_depth: [bool8; 80];
     mutable depths: [u64; 80];
-    mutable small_has_depth: [bool; 32];
+    mutable small_has_depth: [bool8; 32];
     mutable small_depths: [u64; 32];
     // Dirty scratch before call to verify clear_depth_scratch resets it cleanly.
     has_depth[79u64] = true;
@@ -2075,7 +2075,7 @@ public machine test_interactions_and_predicates_unbounded_slices()
     fill_predicate_tests_40(@mutable tests40[..], 0u64, 40u64);
     let empty_lazy: [u32; 0] = [];
     mutable event_test_slots: [u64; 300];
-    mutable test_ready: [bool; 40];
+    mutable test_ready: [bool8; 40];
     mutable out_steps: [|pred|::PredicateStep; 340];
 
     // Legacy fixed-cap API rejects 300 events / 40 tests.

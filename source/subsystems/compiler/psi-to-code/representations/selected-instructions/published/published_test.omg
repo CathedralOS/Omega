@@ -20,7 +20,7 @@ public machine with_selected_body_bufs<const Test: SelectedBodyTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

@@ -21,39 +21,39 @@ public data SortedCompositeMapHeader [copy] {
 }
 
 public data BinarySearchResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 public data SortedMapMutateResult [copy] {
     status: u8;
     header: SortedCompositeMapHeader;
-    had_previous: bool;
+    had_previous: bool8;
     previous_payload: u64;
 }
 
 public data OpenCoordinateSlot [copy] {
-    occupied: bool;
+    occupied: bool8;
     key: CompositeKey;
 }
 
 public data OpenCoordinateInsertResult [copy] {
     status: u8;
     entry_count: u64;
-    was_absent: bool;
+    was_absent: bool8;
 }
 
 public machine composite_key_less(
     left_key: CompositeKey,
     right_key: CompositeKey
-) -> bool {
+) -> bool8 {
     left_key.primary < right_key.primary || (left_key.primary == right_key.primary && left_key.secondary < right_key.secondary)
 }
 
 public machine composite_key_equal(
     left_key: CompositeKey,
     right_key: CompositeKey
-) -> bool {
+) -> bool8 {
     left_key.primary == right_key.primary && left_key.secondary == right_key.secondary
 }
 
@@ -66,7 +66,7 @@ machine verify_strictly_ascending_loop(
     entries: @[SortedCompositeEntry],
     entry_count: u64,
     cursor_index: u64
-) -> bool
+) -> bool8
     requires entry_count >= 1u64 && entry_count <= entries.length
     requires cursor_index <= entry_count - 1u64
     terminates by entry_count - cursor_index {
@@ -83,7 +83,7 @@ machine verify_strictly_ascending_loop(
 public machine sorted_composite_map_is_strictly_ascending(
     header: SortedCompositeMapHeader,
     entries: @[SortedCompositeEntry]
-) -> bool {
+) -> bool8 {
     match header.entry_count <= entries.length {
         false -> false,
         true ->
@@ -150,7 +150,7 @@ public machine sorted_composite_map_contains_key(
     header: SortedCompositeMapHeader,
     entries: @[SortedCompositeEntry],
     target_key: CompositeKey
-) -> bool {
+) -> bool8 {
     sorted_composite_map_get(header, entries, target_key).found
 }
 
@@ -287,7 +287,7 @@ machine key_seen_before_loop(
     limit_index: u64,
     scan_index: u64,
     target_key: CompositeKey
-) -> bool
+) -> bool8
     requires scan_index <= limit_index && limit_index <= source_entries.length
     terminates by limit_index - scan_index {
     match scan_index == limit_index {
@@ -306,7 +306,7 @@ machine distinct_keys_fit_capacity_loop(
     cursor_index: u64,
     distinct_count: u64,
     max_capacity: u64
-) -> bool
+) -> bool8
     requires cursor_index <= source_count && source_count <= source_entries.length
     requires distinct_count <= max_capacity
     terminates by source_count - cursor_index {
@@ -384,7 +384,7 @@ machine compare_sorted_entries_loop(
     right_entries: @[SortedCompositeEntry],
     entry_count: u64,
     cursor_index: u64
-) -> bool
+) -> bool8
     requires cursor_index <= entry_count && entry_count <= left_entries.length && entry_count <= right_entries.length
     terminates by entry_count - cursor_index {
     match cursor_index == entry_count {
@@ -405,7 +405,7 @@ public machine sorted_composite_map_equals_canonical(
     left_entries: @[SortedCompositeEntry],
     right_header: SortedCompositeMapHeader,
     right_entries: @[SortedCompositeEntry]
-) -> bool {
+) -> bool8 {
     match left_header.entry_count <= left_entries.length && right_header.entry_count <= right_entries.length && sorted_composite_map_is_strictly_ascending(
             left_header,
             left_entries

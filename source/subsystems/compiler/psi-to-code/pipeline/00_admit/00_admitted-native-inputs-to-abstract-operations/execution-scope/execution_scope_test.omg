@@ -9,9 +9,9 @@ use execution_scope.omg as es;
 public data Trap [copy] {}
 
 public data ScopeTestBufs {
-    visited: [bool; 8];
-    reached_boundaries: [bool; 8];
-    reached_callbacks: [bool; 8];
+    visited: [bool8; 8];
+    reached_boundaries: [bool8; 8];
+    reached_callbacks: [bool8; 8];
     pending: [u64; 24];
     machines: [u64; 8];
     boundaries: [u64; 8];
@@ -38,7 +38,7 @@ public machine with_scope_bufs<const Test: ScopeTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     ensures ok
     crashes? Trap {
@@ -789,8 +789,8 @@ machine init_150_scope_chain_loop(
         true -> {
             // Assign descending IDs (1000 - idx) so canonical sorting in derive_target_reach is exercised.
             let mid: u64 = 1000u64 - idx;
-            let has_next: bool = idx + 1u64 < 150u64;
-            let has_op: bool = idx < 140u64;
+            let has_next: bool8 = idx + 1u64 < 150u64;
+            let has_op: bool8 = idx < 140u64;
             let op_start: u64 = match has_op {
                 true -> idx,
                 false -> 0u64
@@ -965,9 +965,9 @@ public machine test_large_assembly_edges_and_target_reach(
     let empty_adps: [|es|::ScopeSelectedAdapter; 0] = [];
     let empty_helpers: [|es|::ScopeInstalledHelper; 0] = [];
 
-    mutable visited_machines: [bool; 150];
-    mutable reached_boundaries: [bool; 140];
-    mutable reached_callbacks: [bool; 70];
+    mutable visited_machines: [bool8; 150];
+    mutable reached_boundaries: [bool8; 140];
+    mutable reached_callbacks: [bool8; 70];
     mutable pending: [u64; 256];
     mutable out_machines: [u64; 150];
     mutable out_boundaries: [u64; 140];

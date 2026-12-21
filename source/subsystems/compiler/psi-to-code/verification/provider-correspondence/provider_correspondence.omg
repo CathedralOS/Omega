@@ -56,7 +56,7 @@ public machine pc_select_boundary_applications(
 public machine pc_select_callback_declarations(
     uses: @[|cbr|::CallbackUseRecord],
     calling_requirements: @[u32],
-    providers_prepared: bool,
+    providers_prepared: bool8,
     prepared_rows: @[|cbr|::PreparedCallbackProviderRow],
     out_roots: @mutable [u32],
     out_diags: @mutable [u32]
@@ -73,7 +73,7 @@ public machine pc_expected_callback_thunk_identity(
 
 public machine pc_execution_is_numeric(
     exec_id: u32
-) -> bool {
+) -> bool8 {
     |ep|::execution_is_numeric(exec_id)
 }
 
@@ -109,7 +109,7 @@ public machine pc_lookup_plan_range(
 
 public machine pc_check_nominees(
     nominees: @[u64],
-    matches: @[bool]
+    matches: @[bool8]
 ) -> u8 {
     |ss|::check_nominees(nominees, matches)
 }

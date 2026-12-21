@@ -8,7 +8,7 @@
 use graph/enode.omg as en;
 
 public data ValueRange [copy] {
-    has: bool;
+    has: bool8;
     min_v: i64;
     max_v: i64;
 }
@@ -98,7 +98,7 @@ public data AeGraphMeta [copy] {
     class_count: u64;
     hc_count: u64;
     reach_epoch: u64;
-    has_shared_actions: bool;
+    has_shared_actions: bool8;
 }
 
 public machine meta_empty(
@@ -173,7 +173,7 @@ machine uf_compress_loop(
 }
 
 machine select_u64(
-    cond: bool,
+    cond: bool8,
     t: u64,
     f: u64
 ) -> u64 {
@@ -184,7 +184,7 @@ machine select_u64(
 }
 
 machine uf_find_const_if(
-    cond: bool,
+    cond: bool8,
     parent: @[u64],
     id: u64,
     fallback: u64
@@ -203,7 +203,7 @@ public machine enode_canonicalize_const(
     let ca: u64 = uf_find_const_if(arity >= 1u8, parent, node.a, node.a);
     let cb: u64 = uf_find_const_if(arity >= 2u8, parent, node.b, node.b);
     let cc: u64 = uf_find_const_if(arity >= 3u8, parent, node.c, node.c);
-    let swap: bool = arity >= 2u8 && |en|::enode_ab_commutative(node.kind) && ca > cb;
+    let swap: bool8 = arity >= 2u8 && |en|::enode_ab_commutative(node.kind) && ca > cb;
     let oa: u64 = select_u64(swap, cb, ca);
     let ob: u64 = select_u64(swap, ca, cb);
     |en|::ENode {
@@ -334,7 +334,7 @@ public machine hashcons_insert_if_absent(
     node_count: u64,
     node_id: u64,
     hash: u64
-) -> bool {
+) -> bool8 {
     hashcons_try_insert(slots, nodes, node_count, node_id, hash) == HASHCONS_INSERTED
 }
 
@@ -376,12 +376,12 @@ machine hashcons_try_insert_loop(
 // ---------- Generation-Stamped Reachability DFS ----------
 
 public data ReachResult [copy] {
-    reached: bool;
+    reached: bool8;
     epoch: u64;
 }
 
 data PushMarkResult [copy] {
-    overflow: bool;
+    overflow: bool8;
     sp: u64;
 }
 
@@ -426,7 +426,7 @@ machine reaches_dfs_loop(
     stack: @mutable [u64],
     sp: u64,
     rem_unmarked: u64
-) -> bool
+) -> bool8
     requires sp <= stack.length && sp <= 1048576u64 && stack.length <= 1048576u64 && rem_unmarked <= 1048576u64
     terminates by 2u64 * rem_unmarked + sp {
     transition (sp == 0u64) {
@@ -491,12 +491,12 @@ machine reaches_dfs_loop(
 }
 
 data ScanHit [copy] {
-    hit: bool;
+    hit: bool8;
     sp: u64;
 }
 
 machine push_if_unmarked_when(
-    cond: bool,
+    cond: bool8,
     c: u64,
     epoch: u64,
     marks: @mutable [u64],
@@ -565,7 +565,7 @@ machine scan_class_children_for_targets(
                     let n: |en|::ENode = nodes[nid];
                     let arity: u8 = |en|::enode_arity(n.kind);
                     let ca: u64 = uf_find_const_if(arity >= 1u8, parent, n.a, |en|::EMPTY_SLOT);
-                    let hit_a: bool = arity >= 1u8 && (ca == target1 || ca == target2);
+                    let hit_a: bool8 = arity >= 1u8 && (ca == target1 || ca == target2);
                     transition (hit_a) {
                         true -> ScanHit { hit: true, sp: sp },
                         false -> {
@@ -574,7 +574,7 @@ machine scan_class_children_for_targets(
                                 true -> ScanHit { hit: true, sp: p1.sp },
                                 false -> {
                                     let cb: u64 = uf_find_const_if(arity >= 2u8, parent, n.b, |en|::EMPTY_SLOT);
-                                    let hit_b: bool = arity >= 2u8 && (cb == target1 || cb == target2);
+                                    let hit_b: bool8 = arity >= 2u8 && (cb == target1 || cb == target2);
                                     transition (hit_b) {
                                         true -> ScanHit { hit: true, sp: p1.sp },
                                         false -> {
@@ -583,7 +583,7 @@ machine scan_class_children_for_targets(
                                                 true -> ScanHit { hit: true, sp: p2.sp },
                                                 false -> {
                                                     let cc: u64 = uf_find_const_if(arity >= 3u8, parent, n.c, |en|::EMPTY_SLOT);
-                                                    let hit_c: bool = arity >= 3u8 && (cc == target1 || cc == target2);
+                                                    let hit_c: bool8 = arity >= 3u8 && (cc == target1 || cc == target2);
                                                     transition (hit_c) {
                                                         true -> ScanHit { hit: true, sp: p2.sp },
                                                         false -> {
@@ -653,7 +653,7 @@ public machine reaches_either(
                                 true -> marks_cap - p0.sp,
                                 false -> 0u64
                             };
-                            let hit: bool = reaches_dfs_loop(parent, nodes, class_head, node_next, rt1, rt2, next_epoch, marks, stack, p0.sp, rem);
+                            let hit: bool8 = reaches_dfs_loop(parent, nodes, class_head, node_next, rt1, rt2, next_epoch, marks, stack, p0.sp, rem);
                             ReachResult { reached: hit, epoch: next_epoch }
                         }
                     }
@@ -683,7 +683,7 @@ public machine children_reach_target(
             let ca: u64 = uf_find_const(parent, canon.a);
             let cb: u64 = uf_find_const_if(arity >= 2u8, parent, canon.b, |en|::EMPTY_SLOT);
             let cc: u64 = uf_find_const_if(arity >= 3u8, parent, canon.c, |en|::EMPTY_SLOT);
-            let direct: bool = ca == rt || (arity >= 2u8 && cb == rt) || (arity >= 3u8 && cc == rt);
+            let direct: bool8 = ca == rt || (arity >= 2u8 && cb == rt) || (arity >= 3u8 && cc == rt);
             transition (direct) {
                 true -> ReachResult { reached: true, epoch: epoch },
                 false -> {
@@ -709,7 +709,7 @@ public machine children_reach_target(
                                                         true -> marks_cap - p3.sp,
                                                         false -> 0u64
                                                     };
-                                                    let hit: bool = reaches_dfs_loop(
+                                                    let hit: bool8 = reaches_dfs_loop(
                                                         parent,
                                                         nodes,
                                                         class_head,
@@ -828,7 +828,7 @@ machine unsigned_field_range(
     match input.has {
         false -> range_new(0i64, mask_i64),
         true -> {
-            let same_period: bool = match period_shift == 64u64 {
+            let same_period: bool8 = match period_shift == 64u64 {
                 true -> (input.min_v < 0i64) == (input.max_v < 0i64),
                 _ -> arith_shift_right_bits(input.min_v, period_shift) == arith_shift_right_bits(input.max_v, period_shift)
             };
@@ -1015,7 +1015,7 @@ public data AddResult [copy] {
 }
 
 public data MutBoolResult [copy] {
-    changed: bool;
+    changed: bool8;
     meta: AeGraphMeta;
 }
 
@@ -1060,9 +1060,9 @@ public machine aegraph_add(
     parent: @mutable [u64],
     class_head: @mutable [u64],
     class_tail: @mutable [u64],
-    const_has: @mutable [bool],
+    const_has: @mutable [bool8],
     const_val: @mutable [u64],
-    is_vec_zero: @mutable [bool],
+    is_vec_zero: @mutable [bool8],
     ranges: @mutable [ValueRange],
     hc_slots: @mutable [u64],
     raw_node: |en|::ENode
@@ -1078,7 +1078,7 @@ public machine aegraph_add(
         false -> {
             let cid: u64 = meta.class_count;
             let nid: u64 = meta.node_count;
-            let fits: bool = nid < nodes.length && nid < node_class.length && nid < node_next.length && cid < parent.length && cid < class_head.length
+            let fits: bool8 = nid < nodes.length && nid < node_class.length && nid < node_next.length && cid < parent.length && cid < class_head.length
                 && cid < class_tail.length && cid < const_has.length && cid < const_val.length && cid < is_vec_zero.length && cid < ranges.length;
             transition (fits) {
                 false -> AddResult { class_id: |en|::EMPTY_SLOT, meta: meta },
@@ -1095,7 +1095,7 @@ public machine aegraph_add(
                     is_vec_zero[cid] = canon.kind == |en|::ENODE_VEC_ZERO;
                     ranges[cid] = derived;
                     let new_nc: u64 = nid + 1u64;
-                    let inserted: bool = hashcons_insert_if_absent(hc_slots, nodes, new_nc, nid, hash);
+                    let inserted: bool8 = hashcons_insert_if_absent(hc_slots, nodes, new_nc, nid, hash);
                     let new_hc: u64 = select_u64(inserted, sat_add_u64(meta.hc_count, 1u64), meta.hc_count);
                     AddResult {
                         class_id: cid,
@@ -1121,9 +1121,9 @@ public machine aegraph_union_acyclic(
     parent: @mutable [u64],
     class_head: @mutable [u64],
     class_tail: @mutable [u64],
-    const_has: @mutable [bool],
+    const_has: @mutable [bool8],
     const_val: @mutable [u64],
-    is_vec_zero: @mutable [bool],
+    is_vec_zero: @mutable [bool8],
     ranges: @mutable [ValueRange],
     reach_marks: @mutable [u64],
     reach_stack: @mutable [u64],
@@ -1151,7 +1151,7 @@ public machine aegraph_union_acyclic(
                         }
                     },
                 false -> {
-                    let filter_cyclic: bool = r_ab.reached || r_ba.reached;
+                    let filter_cyclic: bool8 = r_ab.reached || r_ba.reached;
                     let smaller: u64 = select_u64(ra < rb, ra, rb);
                     let keep: u64 = select_u64(r_ab.reached, rb, select_u64(r_ba.reached, ra, smaller));
                     let drop: u64 = select_u64(keep == ra, rb, ra);
@@ -1221,10 +1221,10 @@ machine take_class_head(
 }
 
 machine copy_const_fact_if(
-    cond: bool,
+    cond: bool8,
     keep: u64,
     drop: u64,
-    const_has: @mutable [bool],
+    const_has: @mutable [bool8],
     const_val: @mutable [u64]
 ) -> u64 {
     transition (cond && keep < const_has.length && keep < const_val.length && drop < const_val.length) {
@@ -1238,9 +1238,9 @@ machine copy_const_fact_if(
 }
 
 machine set_bool_if(
-    cond: bool,
+    cond: bool8,
     idx: u64,
-    buf: @mutable [bool]
+    buf: @mutable [bool8]
 ) -> u64 {
     transition (cond && idx < buf.length) {
         true -> {
@@ -1254,19 +1254,19 @@ machine set_bool_if(
 machine merge_class_facts(
     keep: u64,
     drop: u64,
-    const_has: @mutable [bool],
+    const_has: @mutable [bool8],
     const_val: @mutable [u64],
-    is_vec_zero: @mutable [bool],
+    is_vec_zero: @mutable [bool8],
     ranges: @mutable [ValueRange]
 ) -> u64 {
-    let ok: bool = keep < const_has.length && drop < const_has.length && keep < const_val.length && drop < const_val.length && keep < is_vec_zero.length
+    let ok: bool8 = keep < const_has.length && drop < const_has.length && keep < const_val.length && drop < const_val.length && keep < is_vec_zero.length
         && drop < is_vec_zero.length && keep < ranges.length && drop < ranges.length;
     transition (ok) {
         false -> 0u64,
         true -> {
-            let copy_const: bool = !const_has[keep] && const_has[drop];
+            let copy_const: bool8 = !const_has[keep] && const_has[drop];
             _ = copy_const_fact_if(copy_const, keep, drop, const_has, const_val);
-            let vz: bool = is_vec_zero[drop];
+            let vz: bool8 = is_vec_zero[drop];
             _ = set_bool_if(vz, keep, is_vec_zero);
             ranges[keep] = range_refine(ranges[keep], ranges[drop]);
             1u64
@@ -1275,7 +1275,7 @@ machine merge_class_facts(
 }
 
 machine check_dropped_node_cycle(
-    filter_cyclic: bool,
+    filter_cyclic: bool8,
     parent: @[u64],
     nodes: @[|en|::ENode],
     class_head: @[u64],
@@ -1294,7 +1294,7 @@ machine check_dropped_node_cycle(
 }
 
 machine keep_moved_node_if(
-    keep_it: bool,
+    keep_it: bool8,
     nid: u64,
     keep: u64,
     node_class: @mutable [u64],
@@ -1321,7 +1321,7 @@ machine move_dropped_nodes(
     nid: u64,
     keep: u64,
     drop: u64,
-    filter_cyclic: bool,
+    filter_cyclic: bool8,
     epoch: u64,
     reach_marks: @mutable [u64],
     reach_stack: @mutable [u64],
@@ -1399,10 +1399,10 @@ machine node_children_reach_either(
 }
 
 machine set_const_val_if(
-    cond: bool,
+    cond: bool8,
     target: u64,
     val: u64,
-    const_has: @mutable [bool],
+    const_has: @mutable [bool8],
     const_val: @mutable [u64]
 ) -> u64 {
     transition (cond && target < const_has.length && target < const_val.length) {
@@ -1421,7 +1421,7 @@ machine class_contains_canon_node(
     node_next: @[u64],
     needle: |en|::ENode,
     visited: u64
-) -> bool
+) -> bool8
     requires visited <= nodes.length
     terminates by nodes.length - visited {
     transition nid == |en|::EMPTY_SLOT {
@@ -1447,7 +1447,7 @@ machine class_contains_canon_node_const(
     node_next: @[u64],
     needle: |en|::ENode,
     visited: u64
-) -> bool
+) -> bool8
     requires visited <= nodes.length
     terminates by nodes.length - visited {
     transition nid == |en|::EMPTY_SLOT {
@@ -1473,7 +1473,7 @@ machine classes_share_expression_inner(
     nodes: @[|en|::ENode],
     node_next: @[u64],
     visited_b: u64
-) -> bool
+) -> bool8
     requires visited_b <= nodes.length
     terminates by nodes.length - visited_b {
     transition nid_b == |en|::EMPTY_SLOT {
@@ -1498,7 +1498,7 @@ machine classes_share_expression(
     nodes: @[|en|::ENode],
     node_next: @[u64],
     visited_a: u64
-) -> bool
+) -> bool8
     requires visited_a <= nodes.length
     terminates by nodes.length - visited_a {
     transition nid_a == |en|::EMPTY_SLOT {
@@ -1525,18 +1525,18 @@ machine append_equivalent_node(
     parent: @[u64],
     class_head: @mutable [u64],
     class_tail: @mutable [u64],
-    const_has: @mutable [bool],
+    const_has: @mutable [bool8],
     const_val: @mutable [u64],
-    is_vec_zero: @mutable [bool],
+    is_vec_zero: @mutable [bool8],
     ranges: @mutable [ValueRange],
     hc_slots: @mutable [u64],
     target: u64,
     canon: |en|::ENode,
     hash: u64,
-    insert_hc: bool
+    insert_hc: bool8
 ) -> MutBoolResult {
     let nid: u64 = meta.node_count;
-    let fits: bool = nid < nodes.length && nid < node_class.length && nid < node_next.length && target < const_has.length && target < const_val.length
+    let fits: bool8 = nid < nodes.length && nid < node_class.length && nid < node_next.length && target < const_has.length && target < const_val.length
         && target < is_vec_zero.length && target < ranges.length;
     transition (fits) {
         false -> MutBoolResult { changed: false, meta: meta },
@@ -1549,7 +1549,7 @@ machine append_equivalent_node(
             let derived: ValueRange = derive_node_range(parent, ranges, canon);
             ranges[target] = range_refine(ranges[target], derived);
             let new_nc: u64 = nid + 1u64;
-            let inserted: bool = match insert_hc {
+            let inserted: bool8 = match insert_hc {
                 true -> hashcons_insert_if_absent(hc_slots, nodes, new_nc, nid, hash),
                 false -> false
             };
@@ -1576,9 +1576,9 @@ public machine aegraph_add_equivalent(
     parent: @mutable [u64],
     class_head: @mutable [u64],
     class_tail: @mutable [u64],
-    const_has: @mutable [bool],
+    const_has: @mutable [bool8],
     const_val: @mutable [u64],
-    is_vec_zero: @mutable [bool],
+    is_vec_zero: @mutable [bool8],
     ranges: @mutable [ValueRange],
     hc_slots: @mutable [u64],
     reach_marks: @mutable [u64],
@@ -1592,7 +1592,7 @@ public machine aegraph_add_equivalent(
     // already present in `target`, so skip the O(V+E) acyclicity DFS.
     let hash: u64 = |en|::enode_fast_hash(canon);
     let existing: u64 = hashcons_lookup_with_hash(hc_slots, nodes, meta.node_count, canon, hash);
-    let has_existing: bool = existing != |en|::EMPTY_SLOT && existing < node_class.length;
+    let has_existing: bool8 = existing != |en|::EMPTY_SLOT && existing < node_class.length;
     transition (has_existing) {
         true -> {
             let existing_class: u64 = uf_find(parent, node_class[existing]);
@@ -1643,7 +1643,7 @@ public machine aegraph_add_equivalent(
                                     // Rebuild can leave a congruent spelling in two distinct
                                     // classes. Rediscovering a member of `target` is a no-op,
                                     // not a reason to coalesce its checked result with another.
-                                    let already_in_target: bool = target < class_head.length && class_contains_canon_node_const(
+                                    let already_in_target: bool8 = target < class_head.length && class_contains_canon_node_const(
                                         class_head[target],
                                         parent,
                                         nodes,
@@ -1654,7 +1654,7 @@ public machine aegraph_add_equivalent(
                                     transition already_in_target {
                                         true -> MutBoolResult { changed: false, meta: meta1 },
                                         false -> {
-                                            let shares_expr: bool = target < class_head.length && existing_class < class_head.length && classes_share_expression(
+                                            let shares_expr: bool8 = target < class_head.length && existing_class < class_head.length && classes_share_expression(
                                                 class_head[target],
                                                 class_head[existing_class],
                                                 nodes,
@@ -1808,7 +1808,7 @@ machine topo_start_dfs(
     let dc_cap: u64 = dfs_class.length;
     let dn_cap: u64 = dfs_nid.length;
     let n_cap: u64 = nodes.length;
-    let can_push: bool = c < st_cap && c < class_head.length && dc_cap > 0u64 && dn_cap > 0u64 && st_cap <= 1048576u64 && dc_cap <= 1048576u64
+    let can_push: bool8 = c < st_cap && c < class_head.length && dc_cap > 0u64 && dn_cap > 0u64 && st_cap <= 1048576u64 && dc_cap <= 1048576u64
         && n_cap <= 1048576u64;
     transition can_push {
         false -> out_len,
@@ -1851,8 +1851,8 @@ machine topo_outer_loop(
 }
 
 data TopoChildStep [copy] {
-    pushed: bool;
-    overflow: bool;
+    pushed: bool8;
+    overflow: bool8;
     sp: u64;
 }
 
@@ -1871,7 +1871,7 @@ machine topo_emit_out(
 }
 
 machine topo_try_push_child(
-    cond: bool,
+    cond: bool8,
     child: u64,
     parent: @[u64],
     class_head: @[u64],
@@ -2038,7 +2038,7 @@ machine topo_dfs_loop(
 // ---------- Rebuild (Canonicalize + Deduplicate + Bottom-Up Range Propagation) ----------
 
 machine hashcons_clear_if(
-    cond: bool,
+    cond: bool8,
     slots: @mutable [u64]
 ) -> u64 {
     transition cond {
@@ -2049,7 +2049,7 @@ machine hashcons_clear_if(
 
 data RebuildState [copy] {
     hc_count: u64;
-    has_shared_actions: bool;
+    has_shared_actions: bool8;
 }
 
 public machine aegraph_rebuild(
@@ -2138,7 +2138,7 @@ machine rebuild_classes_loop(
 }
 
 machine rebuild_keep_node(
-    self_ref: bool,
+    self_ref: bool8,
     c: u64,
     nid: u64,
     canon: |en|::ENode,
@@ -2163,7 +2163,7 @@ machine rebuild_keep_node(
                     // A different owner can need the same expression for its own
                     // demanded output and exact arithmetic proof. Only drop duplicates
                     // within the same class.
-                    let same_class: bool = (ins.existing_nid < node_class.length && node_class[ins.existing_nid] == c) || class_contains_canon_node(
+                    let same_class: bool8 = (ins.existing_nid < node_class.length && node_class[ins.existing_nid] == c) || class_contains_canon_node(
                         class_head[c],
                         nodes,
                         node_next,
@@ -2212,7 +2212,7 @@ machine rebuild_one_class(
             let next_nid: u64 = node_next[nid];
             let canon: |en|::ENode = enode_canonicalize_const(parent, nodes[nid]);
             let arity: u8 = |en|::enode_arity(canon.kind);
-            let self_ref: bool = (arity >= 1u8 && canon.a == c) || (arity >= 2u8 && canon.b == c) || (arity >= 3u8 && canon.c == c);
+            let self_ref: bool8 = (arity >= 1u8 && canon.a == c) || (arity >= 2u8 && canon.b == c) || (arity >= 3u8 && canon.c == c);
             let next_state: RebuildState = rebuild_keep_node(
                 self_ref,
                 c,
@@ -2296,7 +2296,7 @@ machine fold_class_ranges(
 // 1:1 Omega mirror of Rust `ClassNodes` (4-inline small class buffer + in-place compaction).
 public data InlineClassNodes [copy] {
     node_count: u64;
-    spilled: bool;
+    spilled: bool8;
     item0: u64;
     item1: u64;
     item2: u64;

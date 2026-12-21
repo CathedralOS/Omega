@@ -13,7 +13,7 @@ public machine run_forward_fixed_views_test<const Test: ForwardFixedViewsTestFn>
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -71,7 +71,7 @@ machine make_call_using(
     ret: u64,
     ret_view: u64,
     ret_mask: u64,
-    normalized: bool
+    normalized: bool8
 ) -> |ffv|::InstEntry {
     |ffv|::InstEntry {
         kind: match normalized {
@@ -179,7 +179,7 @@ public machine test_entry_param_forward_and_dead_copy_compaction()
     ];
     mutable sources: [|ffv|::FixedSourceEntry; 4] = [empty_src(), empty_src(), empty_src(), empty_src()];
     mutable aliases: [|ffv|::FixedAliasEntry; 4] = [empty_alias(), empty_alias(), empty_alias(), empty_alias()];
-    mutable dead_copies: [bool; 4] = [false, false, false, false];
+    mutable dead_copies: [bool8; 4] = [false, false, false, false];
     mutable prefix: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
 
     let summary: |ffv|::ForwardSummary = |ffv|::forward_fixed_views_block(
@@ -275,7 +275,7 @@ public machine test_clobber_and_normalized_foreign_call_guards()
     ];
     mutable sources: [|ffv|::FixedSourceEntry; 4] = [empty_src(), empty_src(), empty_src(), empty_src()];
     mutable aliases: [|ffv|::FixedAliasEntry; 4] = [empty_alias(), empty_alias(), empty_alias(), empty_alias()];
-    mutable dead_copies: [bool; 4] = [false, false, false, false];
+    mutable dead_copies: [bool8; 4] = [false, false, false, false];
     mutable prefix: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
 
     let blocked: |ffv|::ForwardSummary = |ffv|::forward_fixed_views_block(
@@ -484,7 +484,7 @@ public machine test_multi_view_dst_invalidation_and_no_view_guard()
     ];
     mutable sources: [|ffv|::FixedSourceEntry; 4] = [empty_src(), empty_src(), empty_src(), empty_src()];
     mutable aliases: [|ffv|::FixedAliasEntry; 4] = [empty_alias(), empty_alias(), empty_alias(), empty_alias()];
-    mutable dead_copies: [bool; 5] = [false, false, false, false, false];
+    mutable dead_copies: [bool8; 5] = [false, false, false, false, false];
     mutable prefix: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
 
     let res: |ffv|::ForwardSummary = |ffv|::forward_fixed_views_block(
@@ -564,7 +564,7 @@ public machine test_fail_closed_oob_and_zero_mask_guards()
     ];
     mutable sources: [|ffv|::FixedSourceEntry; 4] = [empty_src(), empty_src(), empty_src(), empty_src()];
     mutable aliases: [|ffv|::FixedAliasEntry; 4] = [empty_alias(), empty_alias(), empty_alias(), empty_alias()];
-    mutable dead_copies: [bool; 4] = [false, false, false, false];
+    mutable dead_copies: [bool8; 4] = [false, false, false, false];
     mutable prefix: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
 
     let zero_res: |ffv|::ForwardSummary = |ffv|::forward_fixed_views_block(
@@ -639,7 +639,7 @@ public machine test_entry_defined_guards_in_forward_fixed_views()
     crashes? Trap {
     mutable sources: [|ffv|::FixedSourceEntry; 4] = [empty_src(), empty_src(), empty_src(), empty_src()];
     mutable aliases: [|ffv|::FixedAliasEntry; 4] = [empty_alias(), empty_alias(), empty_alias(), empty_alias()];
-    mutable dead_copies: [bool; 4] = [false, false, false, false];
+    mutable dead_copies: [bool8; 4] = [false, false, false, false];
     mutable prefix: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
 
     // 1. Entry-defined copy destination v1 is NOT deleted as a dead copy even after v2 forwards to v0.

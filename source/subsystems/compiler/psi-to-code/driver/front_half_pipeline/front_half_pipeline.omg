@@ -19,7 +19,7 @@ public const FRONT_HALF_STAGE_SELECT: u8 = 2u8;
 public const FRONT_HALF_STAGE_REWRITE: u8 = 3u8;
 
 public data FrontHalfPipelineResult [copy] {
-    admitted: bool;
+    admitted: bool8;
     failed_stage: u8;
     status_code: u32;
     refusal_site: u64;

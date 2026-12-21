@@ -12,7 +12,7 @@ public data SelectTarget [copy] {
 
 public data FoldResult [copy] {
     kept_len: u64;
-    changed: bool;
+    changed: bool8;
     term: |fs|::TermRec;
 }
 
@@ -33,7 +33,7 @@ machine clear_u8_val(
 }
 
 machine clear_bool_limit(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     elem_index: u64,
     limit: u64
 ) -> u64
@@ -100,15 +100,15 @@ machine dec_use_if_read(
 // ---------- Case 1: Scan Downstream Flag Consumers Before Next Flag Write ----------
 
 data ConsumerScan [copy] {
-    can_fold: bool;
-    hit_flag_write: bool;
+    can_fold: bool8;
+    hit_flag_write: bool8;
     target_len: u64;
 }
 
 machine mapped_select_cond(
     sel_cond: u8,
     orig_cond: u8,
-    nonzero_is_true: bool
+    nonzero_is_true: bool8
 ) -> u8 {
     transition sel_cond == |fs|::COND_NE {
         true -> {
@@ -136,7 +136,7 @@ machine scan_flag_consumers_loop(
     inst_count: u64,
     scan_index: u64,
     orig_cond: u8,
-    nonzero_is_true: bool,
+    nonzero_is_true: bool8,
     targets: @mutable [SelectTarget],
     t_len: u64
 ) -> ConsumerScan
@@ -178,7 +178,7 @@ machine scan_flag_consumers_loop(
 machine select_mapped_if(
     cand: |fs|::InstRec,
     orig_cond: u8,
-    nonzero_is_true: bool
+    nonzero_is_true: bool8
 ) -> u8 {
     transition cand.kind == |fs|::INST_SELECT_I64 {
         true -> mapped_select_cond(cand.cond, orig_cond, nonzero_is_true),
@@ -189,7 +189,7 @@ machine select_mapped_if(
 machine eval_term_new_cond(
     term: |fs|::TermRec,
     orig_cond: u8,
-    nonzero_is_true: bool
+    nonzero_is_true: bool8
 ) -> u8 {
     transition term.has_operands || term.has_op_cont {
         true -> |fs|::COND_NONE,
@@ -198,7 +198,7 @@ machine eval_term_new_cond(
             transition raw == |fs|::COND_NE || raw == |fs|::COND_EQ {
                 true -> raw,
                 false -> {
-                    let branchable_cmp: bool = raw == |fs|::COND_ULT || raw == |fs|::COND_ILT || raw == |fs|::COND_UGE || raw == |fs|::COND_IGE
+                    let branchable_cmp: bool8 = raw == |fs|::COND_ULT || raw == |fs|::COND_ILT || raw == |fs|::COND_UGE || raw == |fs|::COND_IGE
                         || raw == |fs|::COND_ULE || raw == |fs|::COND_UGT;
                     transition branchable_cmp && !term.has_case_dispatch_cont {
                         true -> raw,
@@ -213,7 +213,7 @@ machine eval_term_new_cond(
 machine term_raw_cond(
     kind: u8,
     orig_cond: u8,
-    nonzero_is_true: bool
+    nonzero_is_true: bool8
 ) -> u8 {
     transition kind == |fs|::TERM_CBR_NONZERO {
         true -> {
@@ -422,7 +422,7 @@ machine set_u8_if_valid(
 // ---------- Forward Pass Loop ----------
 
 data PassState [copy] {
-    block_changed: bool;
+    block_changed: bool8;
     term: |fs|::TermRec;
     live_cmp: |fs|::LiveCompare;
 }
@@ -435,7 +435,7 @@ machine forward_scan_loop(
     const_01: @mutable [u8],
     bool_producers: @mutable [u8],
     targets: @mutable [SelectTarget],
-    delete_flags: @mutable [bool],
+    delete_flags: @mutable [bool8],
     st: PassState
 ) -> PassState
     requires inst_index <= insts.length
@@ -460,11 +460,11 @@ machine forward_scan_loop(
                                 targets,
                                 0u64
                             );
-                            let succ_blocks: bool = !scan.hit_flag_write && |fs|::term_succ_reads_nzcv(st.term);
-                            let need_term: bool = !scan.hit_flag_write && st.term.reads_nzcv;
+                            let succ_blocks: bool8 = !scan.hit_flag_write && |fs|::term_succ_reads_nzcv(st.term);
+                            let need_term: bool8 = !scan.hit_flag_write && st.term.reads_nzcv;
                             let term_cond: u8 = eval_term_cond_if(scan.can_fold && !succ_blocks && need_term, st.term, orig_cond, bcmp.nonzero_is_true);
-                            let term_ok: bool = !need_term || term_cond != |fs|::COND_NONE;
-                            let do_fold: bool = scan.can_fold && !succ_blocks && term_ok && (scan.target_len > 0u64 || term_cond != |fs|::COND_NONE);
+                            let term_ok: bool8 = !need_term || term_cond != |fs|::COND_NONE;
+                            let do_fold: bool8 = scan.can_fold && !succ_blocks && term_ok && (scan.target_len > 0u64 || term_cond != |fs|::COND_NONE);
                             transition do_fold {
                                 true -> {
                                     _ = apply_select_targets_loop(insts, targets, scan.target_len, 0u64);
@@ -511,7 +511,7 @@ machine forward_scan_loop(
 }
 
 machine get_orig_cond_if(
-    enabled: bool,
+    enabled: bool8,
     bool_producers: @[u8],
     v: u64
 ) -> u8 {
@@ -522,10 +522,10 @@ machine get_orig_cond_if(
 }
 
 machine eval_term_cond_if(
-    need_term: bool,
+    need_term: bool8,
     term: |fs|::TermRec,
     orig_cond: u8,
-    nonzero_is_true: bool
+    nonzero_is_true: bool8
 ) -> u8 {
     transition need_term {
         true -> eval_term_new_cond(term, orig_cond, nonzero_is_true),
@@ -539,7 +539,7 @@ machine forward_step_case2_and_3(
     use_counts: @mutable [u64],
     const_01: @mutable [u8],
     bool_producers: @mutable [u8],
-    delete_flags: @mutable [bool],
+    delete_flags: @mutable [bool8],
     st: PassState
 ) -> PassState {
     let cur_cmp: |fs|::LiveCompare = |fs|::extract_live_compare(ins, inst_index);
@@ -584,7 +584,7 @@ machine advance_nzcv_write(
 
 machine is_dce_eligible_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == |fs|::INST_MAT_BOOL || kind == |fs|::INST_SELECT_I64 || kind == |fs|::INST_COPY_I64 || kind == |fs|::INST_ZEXT_U8 || kind == |fs|::INST_MAT_I64
 }
 
@@ -594,15 +594,15 @@ machine sole_def_vreg(
     transition ins.op_count == 0u8 || ins.op_count > 3u8 {
         true -> |fs|::EMPTY_IDX,
         false -> {
-            let ud0: bool = ins.op_count >= 1u8 && ins.op0_access == |fs|::ACCESS_USE_DEF;
-            let ud1: bool = ins.op_count >= 2u8 && ins.op1_access == |fs|::ACCESS_USE_DEF;
-            let ud2: bool = ins.op_count >= 3u8 && ins.op2_access == |fs|::ACCESS_USE_DEF;
+            let ud0: bool8 = ins.op_count >= 1u8 && ins.op0_access == |fs|::ACCESS_USE_DEF;
+            let ud1: bool8 = ins.op_count >= 2u8 && ins.op1_access == |fs|::ACCESS_USE_DEF;
+            let ud2: bool8 = ins.op_count >= 3u8 && ins.op2_access == |fs|::ACCESS_USE_DEF;
             transition ud0 || ud1 || ud2 {
                 true -> |fs|::EMPTY_IDX,
                 false -> {
-                    let d0: bool = ins.op_count >= 1u8 && ins.op0_access == |fs|::ACCESS_DEF;
-                    let d1: bool = ins.op_count >= 2u8 && ins.op1_access == |fs|::ACCESS_DEF;
-                    let d2: bool = ins.op_count >= 3u8 && ins.op2_access == |fs|::ACCESS_DEF;
+                    let d0: bool8 = ins.op_count >= 1u8 && ins.op0_access == |fs|::ACCESS_DEF;
+                    let d1: bool8 = ins.op_count >= 2u8 && ins.op1_access == |fs|::ACCESS_DEF;
+                    let d2: bool8 = ins.op_count >= 3u8 && ins.op2_access == |fs|::ACCESS_DEF;
                     transition d0 && !d1 && !d2 {
                         true -> ins.op0,
                         false -> {
@@ -624,10 +624,10 @@ machine sole_def_vreg(
 }
 
 machine has_later_kept(
-    delete_flags: @[bool],
+    delete_flags: @[bool8],
     flag_index: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires flag_index <= delete_flags.length
     terminates by delete_flags.length - flag_index {
     transition flag_index >= limit || flag_index >= delete_flags.length {
@@ -642,9 +642,9 @@ machine has_later_kept(
 }
 
 machine is_multi_def_at(
-    is_multi_def: @[bool],
+    is_multi_def: @[bool8],
     v: u64
-) -> bool {
+) -> bool8 {
     transition v < is_multi_def.length {
         true -> is_multi_def[v],
         false -> true
@@ -666,9 +666,9 @@ machine backward_dce_loop(
     inst_count: u64,
     insts: @[|fs|::InstRec],
     term: |fs|::TermRec,
-    is_multi_def: @[bool],
+    is_multi_def: @[bool8],
     use_counts: @mutable [u64],
-    delete_flags: @mutable [bool]
+    delete_flags: @mutable [bool8]
 ) -> u64
     terminates by rem {
     transition rem == 0u64 {
@@ -680,9 +680,9 @@ machine backward_dce_loop(
                 false -> {
                     let ins: |fs|::InstRec = insts[inst_index];
                     let def_v: u64 = sole_def_vreg(ins);
-                    let basic_ok: bool = is_dce_eligible_kind(ins.kind) && !ins.has_mem_access && !ins.writes_nzcv && ins.unprotected && !ins.other_origin_dep
+                    let basic_ok: bool8 = is_dce_eligible_kind(ins.kind) && !ins.has_mem_access && !ins.writes_nzcv && ins.unprotected && !ins.other_origin_dep
                         && def_v != |fs|::EMPTY_IDX && !is_multi_def_at(is_multi_def, def_v) && use_count_at(use_counts, def_v) == 0u64;
-                    let host_ok: bool = has_later_kept(delete_flags, inst_index + 1u64, inst_count) || (!ins.has_edge_prov && (term.can_transfer_work
+                    let host_ok: bool8 = has_later_kept(delete_flags, inst_index + 1u64, inst_count) || (!ins.has_edge_prov && (term.can_transfer_work
                         || !ins.has_work_prov));
                     _ = delete_dead_if(basic_ok && host_ok, inst_index, ins, use_counts, delete_flags);
                     backward_dce_loop(inst_index, inst_count, insts, term, is_multi_def, use_counts, delete_flags)
@@ -693,11 +693,11 @@ machine backward_dce_loop(
 }
 
 machine delete_dead_if(
-    ok: bool,
+    ok: bool8,
     i: u64,
     ins: |fs|::InstRec,
     use_counts: @mutable [u64],
-    delete_flags: @mutable [bool]
+    delete_flags: @mutable [bool8]
 ) -> u64 {
     transition ok && i < delete_flags.length {
         true -> {
@@ -713,7 +713,7 @@ machine delete_dead_if(
 
 machine compact_insts_loop(
     insts: @mutable [|fs|::InstRec],
-    delete_flags: @[bool],
+    delete_flags: @[bool8],
     inst_count: u64,
     read_index: u64,
     write_index: u64
@@ -755,8 +755,8 @@ machine backward_dead_compare_loop(
     insts: @[|fs|::InstRec],
     term: |fs|::TermRec,
     use_counts: @mutable [u64],
-    delete_flags: @mutable [bool],
-    flags_live: bool
+    delete_flags: @mutable [bool8],
+    flags_live: bool8
 ) -> u64
     terminates by rem {
     transition rem == 0u64 {
@@ -768,9 +768,9 @@ machine backward_dead_compare_loop(
                 false -> {
                     let ins: |fs|::InstRec = insts[inst_index];
                     let lc: |fs|::LiveCompare = |fs|::extract_live_compare(ins, inst_index);
-                    let host_ok: bool = has_later_kept(delete_flags, inst_index + 1u64, inst_count) || (!ins.has_edge_prov && (term.can_transfer_work
+                    let host_ok: bool8 = has_later_kept(delete_flags, inst_index + 1u64, inst_count) || (!ins.has_edge_prov && (term.can_transfer_work
                         || !ins.has_work_prov));
-                    let can_delete: bool = lc.kind != |fs|::LCMP_NONE && !flags_live && !ins.has_mem_access && !ins.other_origin_dep && host_ok;
+                    let can_delete: bool8 = lc.kind != |fs|::LCMP_NONE && !flags_live && !ins.has_mem_access && !ins.other_origin_dep && host_ok;
                     transition can_delete {
                         true -> {
                             _ = dec_use_if_read(use_counts, ins.op0, ins.op0_access);
@@ -779,7 +779,7 @@ machine backward_dead_compare_loop(
                             backward_dead_compare_loop(inst_index, inst_count, insts, term, use_counts, delete_flags, false)
                         },
                         false -> {
-                            let next_live: bool = match ins.reads_nzcv {
+                            let next_live: bool8 = match ins.reads_nzcv {
                                 true -> true,
                                 false ->
                                     match ins.writes_nzcv {
@@ -805,8 +805,8 @@ machine account_spill_vreg_uses_loop(
     spill_vregs: @[u64],
     idx: u64,
     use_counts: @mutable [u64],
-    all_ok: bool
-) -> bool
+    all_ok: bool8
+) -> bool8
     requires idx <= spill_vregs.length
     terminates by spill_vregs.length - idx {
     transition idx >= spill_vregs.length {
@@ -832,7 +832,7 @@ machine account_spill_vreg_uses_loop(
 public machine account_spill_vreg_uses(
     spill_vregs: @[u64],
     use_counts: @mutable [u64]
-) -> bool {
+) -> bool8 {
     account_spill_vreg_uses_loop(spill_vregs, 0u64, use_counts, true)
 }
 
@@ -843,13 +843,13 @@ public machine fold_block_flag_reuse_guarded(
     insts: @mutable [|fs|::InstRec],
     inst_count: u64,
     term: |fs|::TermRec,
-    block_has_settlement: bool,
-    is_multi_def: @[bool],
+    block_has_settlement: bool8,
+    is_multi_def: @[bool8],
     use_counts: @mutable [u64],
     const_01: @mutable [u8],
     bool_producers: @mutable [u8],
     targets: @mutable [SelectTarget],
-    delete_flags: @mutable [bool]
+    delete_flags: @mutable [bool8]
 ) -> FoldResult {
     transition block_has_settlement || inst_count < 2u64 || inst_count > insts.length || inst_count > delete_flags.length {
         true -> FoldResult { changed: false, kept_len: inst_count, term: term },
@@ -876,7 +876,7 @@ public machine fold_block_flag_reuse_guarded(
                 true -> FoldResult { changed: false, kept_len: inst_count, term: st.term },
                 false -> {
                     _ = backward_dce_loop(inst_count, inst_count, insts, st.term, is_multi_def, use_counts, delete_flags);
-                    let exit_flags_live: bool = st.term.reads_nzcv || |fs|::term_succ_reads_nzcv(st.term);
+                    let exit_flags_live: bool8 = st.term.reads_nzcv || |fs|::term_succ_reads_nzcv(st.term);
                     _ = backward_dead_compare_loop(inst_count, inst_count, insts, st.term, use_counts, delete_flags, exit_flags_live);
                     let kept: u64 = compact_insts_loop(insts, delete_flags, inst_count, 0u64, 0u64);
                     FoldResult { changed: true, kept_len: kept, term: st.term }
@@ -890,12 +890,12 @@ public machine fold_block_flag_reuse(
     insts: @mutable [|fs|::InstRec],
     inst_count: u64,
     term: |fs|::TermRec,
-    is_multi_def: @[bool],
+    is_multi_def: @[bool8],
     use_counts: @mutable [u64],
     const_01: @mutable [u8],
     bool_producers: @mutable [u8],
     targets: @mutable [SelectTarget],
-    delete_flags: @mutable [bool]
+    delete_flags: @mutable [bool8]
 ) -> FoldResult {
     fold_block_flag_reuse_guarded(insts, inst_count, term, false, is_multi_def, use_counts, const_01, bool_producers, targets, delete_flags)
 }

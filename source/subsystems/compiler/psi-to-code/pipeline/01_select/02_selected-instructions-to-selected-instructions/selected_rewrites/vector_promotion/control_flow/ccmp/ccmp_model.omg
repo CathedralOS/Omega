@@ -61,12 +61,12 @@ public data InstRec [copy] {
     op0_access: u8;
     op1_access: u8;
     op2_access: u8;
-    reads_nzcv: bool;
-    writes_nzcv: bool;
-    simple: bool;
-    other_origin_dep: bool;
-    has_work_prov: bool;
-    has_edge_prov: bool;
+    reads_nzcv: bool8;
+    writes_nzcv: bool8;
+    simple: bool8;
+    other_origin_dep: bool8;
+    has_work_prov: bool8;
+    has_edge_prov: bool8;
 }
 
 public machine inst_empty(
@@ -102,7 +102,7 @@ public data ChainMeta [copy] {
 }
 
 public data ActiveBoolChain [copy] {
-    valid: bool;
+    valid: bool8;
     vreg: u64;
     mat_idx: u64;
     first_idx: u64;
@@ -113,7 +113,7 @@ public data ActiveBoolChain [copy] {
 public data CcmpFormMatch [copy] {
     form_kind: u8;
     imm5: u8;
-    swap: bool;
+    swap: bool8;
     eff_cond: u8;
 }
 
@@ -156,7 +156,7 @@ public machine cond_swap_operands(
 // Mirrors `materialize_boolean_kind(cond).is_some()` in ccmp.rs.
 public machine cond_can_materialize_boolean(
     cond: u8
-) -> bool {
+) -> bool8 {
     cond == COND_EQ || cond == COND_ULT || cond == COND_ILT || cond == COND_ULE || cond == COND_ILE
 }
 
@@ -187,25 +187,25 @@ public machine cond_aarch64_nzcv_false(
 
 public machine is_valid_cond(
     cond: u8
-) -> bool {
+) -> bool8 {
     cond <= COND_IGT
 }
 
 public machine is_valid_combine_op(
     combine_op: u8
-) -> bool {
+) -> bool8 {
     combine_op == OP_OR || combine_op == OP_AND
 }
 
 public machine is_plain_compare(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == INST_CMP_PAIR || kind == INST_CMP_ZERO || kind == INST_CMP_IMM
 }
 
 public machine is_ccmp(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == INST_CCMP_REG || kind == INST_CCMP_IMM
 }
 
@@ -223,7 +223,7 @@ public machine combine_uniform_op(
 public machine ccmp_form_for(
     ins: InstRec,
     cond: u8,
-    allow_swap: bool
+    allow_swap: bool8
 ) -> CcmpFormMatch {
     transition !is_valid_cond(cond) {
         true -> CcmpFormMatch {
@@ -285,11 +285,11 @@ public machine nzcv_live_after_with_exit(
     insts: @[InstRec],
     inst_count: u64,
     after_idx: u64,
-    term_reads_nzcv: bool,
-    term_writes_nzcv: bool,
-    succ_reads_nzcv: bool
-) -> bool {
-    let exit_reads_nzcv: bool = term_reads_nzcv || (!term_writes_nzcv && succ_reads_nzcv);
+    term_reads_nzcv: bool8,
+    term_writes_nzcv: bool8,
+    succ_reads_nzcv: bool8
+) -> bool8 {
+    let exit_reads_nzcv: bool8 = term_reads_nzcv || (!term_writes_nzcv && succ_reads_nzcv);
     transition inst_count > insts.length || after_idx >= inst_count {
         true -> true,
         false -> nzcv_live_loop(insts, inst_count, after_idx + 1u64, exit_reads_nzcv)
@@ -300,8 +300,8 @@ public machine nzcv_live_after(
     insts: @[InstRec],
     inst_count: u64,
     after_idx: u64,
-    term_reads_nzcv: bool
-) -> bool {
+    term_reads_nzcv: bool8
+) -> bool8 {
     nzcv_live_after_with_exit(insts, inst_count, after_idx, term_reads_nzcv, false, false)
 }
 
@@ -309,8 +309,8 @@ machine nzcv_live_loop(
     insts: @[InstRec],
     inst_count: u64,
     inst_index: u64,
-    term_reads_nzcv: bool
-) -> bool
+    term_reads_nzcv: bool8
+) -> bool8
     requires inst_count <= insts.length
     requires inst_index <= inst_count
     terminates by inst_count - inst_index {

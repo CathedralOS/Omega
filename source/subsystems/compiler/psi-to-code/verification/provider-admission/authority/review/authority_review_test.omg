@@ -13,7 +13,7 @@ public machine run_authority_review_test<const Test: AuthorityReviewTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

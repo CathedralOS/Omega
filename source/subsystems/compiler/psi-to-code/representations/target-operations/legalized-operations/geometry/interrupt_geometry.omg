@@ -16,18 +16,18 @@ public data InstalledInterruptInputs [copy] {
     table_bytes: u32;
     gdt_bytes: u32;
     tss_bytes: u32;
-    stack_record_valid: bool;
+    stack_record_valid: bool8;
     stack_size: u32;
     stack_align: u16;
     stack_words_offset: u32;
     stack_ist_offset: u32;
-    arrival_record_valid: bool;
+    arrival_record_valid: bool8;
     arrival_size: u32;
     arrival_align: u16;
     arrival_vector_offset: u32;
     arrival_frame_offset: u32;
     frame_case_count: u32;
-    frame_all_cases_empty: bool;
+    frame_all_cases_empty: bool8;
     frame_tag_byte_offset: u32;
     frame_tag_byte_size: u32;
 }
@@ -49,7 +49,7 @@ public data InstalledInterruptOperandLayout [copy] {
 }
 
 data AlignRes [copy] {
-    ok: bool;
+    ok: bool8;
     value: u32;
 }
 
@@ -100,7 +100,7 @@ machine err_layout(
 public machine derive_installed_interrupt_layout(
     inp: InstalledInterruptInputs
 ) -> InstalledInterruptOperandLayout {
-    let extent_bad: bool = inp.table_bytes == 0u32 || inp.table_bytes > 4096u32 || (inp.table_bytes % 16u32) != 0u32 || inp.gdt_bytes < 16u32
+    let extent_bad: bool8 = inp.table_bytes == 0u32 || inp.table_bytes > 4096u32 || (inp.table_bytes % 16u32) != 0u32 || inp.gdt_bytes < 16u32
         || inp.gdt_bytes > 65536u32 || (inp.gdt_bytes % 8u32) != 0u32 || inp.tss_bytes != 104u32;
     transition extent_bad {
         true -> err_layout(INT_GEOM_ERR_EXTENT),
@@ -111,7 +111,7 @@ public machine derive_installed_interrupt_layout(
                     transition !inp.arrival_record_valid {
                         true -> err_layout(INT_GEOM_ERR_ARRIVAL_RECORD),
                         _ -> {
-                            let frame_bad: bool = inp.frame_case_count != 3u32 || !inp.frame_all_cases_empty || inp.frame_tag_byte_offset != 0u32
+                            let frame_bad: bool8 = inp.frame_case_count != 3u32 || !inp.frame_all_cases_empty || inp.frame_tag_byte_offset != 0u32
                                 || (inp.frame_tag_byte_size as u64) != |tp|::CASE_TAG_BYTE_SIZE;
                             transition frame_bad {
                                 true -> err_layout(INT_GEOM_ERR_ARRIVAL_FRAME),

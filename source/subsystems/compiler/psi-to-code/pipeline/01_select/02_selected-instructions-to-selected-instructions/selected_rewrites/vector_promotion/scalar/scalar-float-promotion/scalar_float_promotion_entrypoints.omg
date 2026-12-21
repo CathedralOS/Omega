@@ -6,14 +6,14 @@ use scalar_float_promotion.omg as sfp;
 
 public machine scalar_float_promotion_can_promote_in_function(
     boundary_settlement_count: u64,
-    has_scalar_float_keys: bool
-) -> bool {
+    has_scalar_float_keys: bool8
+) -> bool8 {
     |bp|::can_promote_scalar_floats_in_function(boundary_settlement_count, has_scalar_float_keys)
 }
 
 public machine scalar_float_promotion_is_supported_binary(
     op: u8
-) -> bool {
+) -> bool8 {
     |sfp|::is_supported_binary(op)
 }
 
@@ -22,9 +22,9 @@ public machine scalar_float_promotion_compute_rpo_into(
     block_count: u64,
     entry_idx: u64,
     out_rpo: @mutable [u32],
-    visited_scratch: @mutable [bool],
+    visited_scratch: @mutable [bool8],
     stack_node_scratch: @mutable [u64],
-    stack_expanded_scratch: @mutable [bool],
+    stack_expanded_scratch: @mutable [bool8],
     post_order_scratch: @mutable [u32]
 ) -> u64 {
     |sfp|::compute_rpo_into(blocks, block_count, entry_idx, out_rpo, visited_scratch, stack_node_scratch, stack_expanded_scratch, post_order_scratch)
@@ -51,8 +51,8 @@ public machine scalar_float_promotion_lookup_float_param_csr_span(
 public machine scalar_float_promotion_collect_non_escaping_frame_addrs_with_scratch(
     insts: @[|sfp|::FrameAddrInst],
     inst_count: u64,
-    non_escaping_slot: @[bool],
-    multi_def: @[bool],
+    non_escaping_slot: @[bool8],
+    multi_def: @[bool8],
     out_addrs: @mutable [|sfp|::FrameAddrEntry],
     worklist: @mutable [u64],
     edge_counts: @mutable [u64],

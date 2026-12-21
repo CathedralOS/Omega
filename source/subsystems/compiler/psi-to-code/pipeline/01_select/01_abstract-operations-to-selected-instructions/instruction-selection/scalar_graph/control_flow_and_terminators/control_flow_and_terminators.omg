@@ -48,9 +48,9 @@ public const EXIT_ROUTE_HOSTED_BUILTIN: u64 = 3u64;
 // ============================================================================
 
 public data FloatBranchPred [copy] {
-    ok: bool;
+    ok: bool8;
     predicate: u64;
-    flip_invert: bool;
+    flip_invert: bool8;
 }
 
 public machine lower_float_branch_predicate(
@@ -107,8 +107,8 @@ public data BranchSelection [copy] {
 
 public machine select_conditional_branch(
     predicate: u64,
-    signed: bool,
-    inverted: bool,
+    signed: bool8,
+    inverted: bool8,
     orig_true: u64,
     orig_false: u64
 ) -> BranchSelection {
@@ -150,8 +150,8 @@ public machine select_conditional_branch(
                             }
                     },
                 false -> {
-                    let is_le: bool = predicate == BPRED_LESS_OR_EQUAL;
-                    let prefer_ge: bool = is_le != inverted;
+                    let is_le: bool8 = predicate == BPRED_LESS_OR_EQUAL;
+                    let prefer_ge: bool8 = is_le != inverted;
                     let when_less: u64 = match is_le {
                         true -> when_false,
                         false -> when_true
@@ -186,12 +186,12 @@ public machine select_conditional_branch(
 }
 
 public machine validate_privilege_exit(
-    kind_restores_block: bool,
-    has_restored_regs: bool,
-    all_operands_u64_non_addr: bool,
-    indices_match: bool,
-    has_scalar_descriptor_slot: bool
-) -> bool {
+    kind_restores_block: bool8,
+    has_restored_regs: bool8,
+    all_operands_u64_non_addr: bool8,
+    indices_match: bool8,
+    has_scalar_descriptor_slot: bool8
+) -> bool8 {
     kind_restores_block == has_restored_regs && all_operands_u64_non_addr && (!has_restored_regs || (indices_match && !has_scalar_descriptor_slot))
 }
 
@@ -200,7 +200,7 @@ public machine validate_privilege_exit(
 // ============================================================================
 
 public data OpControlRegion [copy] {
-    ok: bool;
+    ok: bool8;
     entry_block: u64;
     body_block: u64;
     test_block: u64;
@@ -263,15 +263,15 @@ public machine plan_while_nonzero_blocks(
 // ============================================================================
 
 public machine classify_process_exit_route(
-    is_process_exit: bool,
+    is_process_exit: bool8,
     arg_count: u64,
-    arg_is_i32_signed: bool,
+    arg_is_i32_signed: bool8,
     structural_arg_count: u64,
-    has_checked_call: bool,
-    boundary_matches: bool,
-    execution_admitted: bool,
-    is_normalized_foreign: bool,
-    is_hosted_builtin: bool
+    has_checked_call: bool8,
+    boundary_matches: bool8,
+    execution_admitted: bool8,
+    is_normalized_foreign: bool8,
+    is_hosted_builtin: bool8
 ) -> u64 {
     match !is_process_exit || arg_count != 1u64 || !arg_is_i32_signed || structural_arg_count != 0u64 {
         true -> EXIT_ROUTE_INVALID,
@@ -296,17 +296,17 @@ public machine classify_process_exit_route(
 }
 
 public data NoNormalResultPlan [copy] {
-    ok: bool;
-    adds_local_slot: bool;
+    ok: bool8;
+    adds_local_slot: bool8;
     extra_operands: u64;
 }
 
 public machine plan_no_normal_result_operands(
-    has_result_placement: bool,
-    is_indirect_result: bool,
-    duplicate_local_slot: bool,
+    has_result_placement: bool8,
+    is_indirect_result: bool8,
+    duplicate_local_slot: bool8,
     location_count: u64,
-    all_defs_valid: bool
+    all_defs_valid: bool8
 ) -> NoNormalResultPlan {
     match !has_result_placement {
         true -> NoNormalResultPlan { ok: true, adds_local_slot: false, extra_operands: 0u64 },
@@ -345,13 +345,13 @@ public const PINNED_OPERAND_ACTION_COPY_SCRATCH: u64 = 2u64;
 public const PINNED_OPERAND_ACTION_REJECT: u64 = 3u64;
 
 public data ValueDefinitionSlot [copy] {
-    occupied: bool;
+    occupied: bool8;
     virtual_register_id: u32;
 }
 
 public data OperandConstraintSummary [copy] {
-    is_use_access: bool;
-    has_fixed_view: bool;
+    is_use_access: bool8;
+    has_fixed_view: bool8;
 }
 
 // Mirrors `ValueDefinitionTable::push` (first-definition-wins dense O(1) slot).
@@ -359,7 +359,7 @@ public machine insert_first_value_definition(
     table: @mutable [ValueDefinitionSlot],
     value_id: u64,
     virtual_register_id: u32
-) -> bool {
+) -> bool8 {
     transition value_id < table.length {
         false -> false,
         true -> {
@@ -390,13 +390,13 @@ public machine lookup_value_definition(
 // fixed-view `Use` requiring copy materialization before emission.
 public machine has_any_pinned_use_operand(
     operands: @[OperandConstraintSummary]
-) -> bool {
+) -> bool8 {
     scan_pinned(operands, 0u64)
 
     machine scan_pinned(
         operands: @[OperandConstraintSummary],
         operand_index: u64
-    ) -> bool
+    ) -> bool8
         requires operand_index <= operands.length
         terminates by operands.length - operand_index {
         transition operand_index < operands.length {

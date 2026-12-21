@@ -39,11 +39,11 @@ public data ReachingWrite [copy] {
 
 public data AtomicOpRow [copy] {
     psi_operation: u32;
-    is_atomic_event: bool;
-    observes_resident: bool;
-    joins_modification_order: bool;
+    is_atomic_event: bool8;
+    observes_resident: bool8;
+    joins_modification_order: bool8;
     location_id: u32;
-    invalidates_location: bool;
+    invalidates_location: bool8;
 }
 
 public data BlockSpan [copy] {
@@ -75,21 +75,21 @@ public data AtomicEventInfo [copy] {
     block_idx: u32;
     position: u32;
     location_id: u32;
-    joins_modification_order: bool;
+    joins_modification_order: bool8;
 }
 
 public data AtomicWorkspace {
-    visited_block: [bool; 16];
+    visited_block: [bool8; 16];
     pending_block: [u64; MAX_PENDING];
     initial_end: u64;
-    unresolved_predecessor: bool;
+    unresolved_predecessor: bool8;
     reached: [ReachingWrite; 32];
 }
 
 machine write_lt(
     a: ReachingWrite,
     b: ReachingWrite
-) -> bool {
+) -> bool8 {
     match a.kind != b.kind {
         true -> a.kind < b.kind,
         _ -> {
@@ -104,14 +104,14 @@ machine write_lt(
 machine write_eq(
     a: ReachingWrite,
     b: ReachingWrite
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.block_or_op == b.block_or_op && a.position == b.position
 }
 
 machine source_lt(
     left: AtomicResidencySource,
     right: AtomicResidencySource
-) -> bool {
+) -> bool8 {
     left.kind < right.kind || (left.kind == right.kind && left.operation < right.operation)
 }
 
@@ -158,7 +158,7 @@ machine writes_strictly_sorted(
     buf: @[ReachingWrite],
     count: u64,
     entry_index: u64
-) -> bool
+) -> bool8
     requires count <= buf.length && entry_index >= 1u64 && entry_index <= count
     terminates by count - entry_index {
     match entry_index < count {
@@ -289,14 +289,14 @@ public machine sort_dedup_writes(
 
 public data ReachingWritesOutcome [copy] {
     count: u64;
-    capacity_exceeded: bool;
+    capacity_exceeded: bool8;
 }
 
 machine append_write_compacting_checked(
     buf: @mutable [ReachingWrite],
     len: u64,
     value: ReachingWrite,
-    overflowed: @mutable bool
+    overflowed: @mutable bool8
 ) -> u64
     requires len <= buf.length
     ensures result <= buf.length {
@@ -328,7 +328,7 @@ machine append_write_compacting_checked(
 }
 
 machine clear_visited_loop(
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     count: u64,
     idx: u64
 ) -> u64
@@ -360,7 +360,7 @@ machine clear_covered_loop(
 }
 
 data BlockScanHit [copy] {
-    stopped: bool;
+    stopped: bool8;
     write: ReachingWrite;
 }
 
@@ -431,9 +431,9 @@ machine push_predecessors_slices(
     predecessors: @[u64],
     start: u64,
     remaining: u64,
-    visited_block: @mutable [bool],
+    visited_block: @mutable [bool8],
     pending_block: @mutable [u64],
-    unresolved_predecessor: @mutable bool,
+    unresolved_predecessor: @mutable bool8,
     tail: u64
 ) -> u64
     requires block_count <= visited_block.length && tail <= pending_block.length
@@ -475,11 +475,11 @@ machine reaching_writes_loop_slices(
     entry_block: u64,
     location_id: u32,
     initial_end: u64,
-    visited_block: @mutable [bool],
+    visited_block: @mutable [bool8],
     pending_block: @mutable [u64],
     reached_out: @mutable [ReachingWrite],
-    unresolved_predecessor: @mutable bool,
-    reached_overflow: @mutable bool,
+    unresolved_predecessor: @mutable bool8,
+    reached_overflow: @mutable bool8,
     head: u64,
     tail: u64,
     reached_count: u64
@@ -636,7 +636,7 @@ public machine compute_reaching_writes_with_scratch(
     block_index: u64,
     operation_index: u64,
     location_id: u32,
-    visited_block: @mutable [bool],
+    visited_block: @mutable [bool8],
     pending_block: @mutable [u64],
     reached_out: @mutable [ReachingWrite]
 ) -> ReachingWritesOutcome
@@ -652,8 +652,8 @@ public machine compute_reaching_writes_with_scratch(
                 false -> {}
             };
             pending_block[0u64] = block_index;
-            mutable unresolved_predecessor: bool = false;
-            mutable reached_overflow: bool = false;
+            mutable unresolved_predecessor: bool8 = false;
+            mutable reached_overflow: bool8 = false;
             let count: u64 = reaching_writes_loop_slices(
                 blocks,
                 operations,
@@ -728,14 +728,14 @@ public machine compute_reaching_writes(
 // Only the first lookup needs to establish order for an increasing run of claims.
 data EventCursor [copy] {
     handle: u64;
-    ordered: bool;
+    ordered: bool8;
 }
 
 machine find_unique_event(
     events: @[AtomicEventInfo],
     claimed: u32,
     previous: EventCursor,
-    more_writes: bool
+    more_writes: bool8
 ) -> EventCursor {
     transition {
         claimed == 0u32 -> EventCursor { .. },
@@ -747,9 +747,9 @@ machine find_unique_event(
         events: @[AtomicEventInfo],
         claimed: u32,
         index: u64,
-        resume: bool,
+        resume: bool8,
         handle: u64,
-        ordered: bool
+        ordered: bool8
     ) -> EventCursor
         requires index <= events.length
         terminates by events.length - index {
@@ -764,7 +764,7 @@ machine find_unique_event(
                             true -> index + 1u64,
                             _ -> handle
                         };
-                        let in_order: bool = ordered && (resume || index == 0u64 || events[index - 1u64].psi_operation <= operation);
+                        let in_order: bool8 = ordered && (resume || index == 0u64 || events[index - 1u64].psi_operation <= operation);
                         scan(events, claimed, index + 1u64, resume, found, in_order)
                     }
                 }
@@ -778,7 +778,7 @@ data ClaimedWriteResult [copy] {
     violation: u32;
     writer_block: u32;
     writer_position: u32;
-    in_reached: bool;
+    in_reached: bool8;
     reached_index: u64;
 }
 
@@ -799,7 +799,7 @@ machine resolve_claimed_write(
                 position: event.position
             };
             let idx: u64 = find_reaching_write_index(@reached[0u64..reached_count], 0u64, reached_count, target);
-            let in_reached: bool = idx < reached_count;
+            let in_reached: bool8 = idx < reached_count;
             match event.joins_modification_order && (event.location_id == reader_location || in_reached) {
                 true ->
                     ClaimedWriteResult {
@@ -819,7 +819,7 @@ machine resolve_claimed_write(
 machine sources_strictly_sorted(
     sources: @[AtomicResidencySource],
     index: u64
-) -> bool
+) -> bool8
     requires index <= sources.length
     terminates by sources.length - index {
     transition index < sources.length {
@@ -846,7 +846,7 @@ machine check_path_alternatives_slices(
     reader_location: u32,
     reached: @[ReachingWrite],
     reached_count: u64,
-    reached_invalid: bool,
+    reached_invalid: bool8,
     covered_scratch: @mutable [u8]
 ) -> u32
     requires reached_count <= reached.length {
@@ -857,7 +857,7 @@ machine check_path_alternatives_slices(
                 false -> covered_scratch.length
             };
             clear_covered_loop(covered_scratch, clear_len, 0u64);
-            let scratch_invalid: bool = reached_invalid || covered_scratch.length < reached_count;
+            let scratch_invalid: bool8 = reached_invalid || covered_scratch.length < reached_count;
             check_coverage(sources, 0u64, events, EventCursor { .. }, reader_location, reached, reached_count, scratch_invalid, covered_scratch, 0u64, false)
         },
         _ -> VIOL_INVALID_PATH_ALTERNATIVES
@@ -871,10 +871,10 @@ machine check_path_alternatives_slices(
         reader_location: u32,
         reached: @[ReachingWrite],
         reached_count: u64,
-        scratch_invalid: bool,
+        scratch_invalid: bool8,
         covered_scratch: @mutable [u8],
         unique_covered: u64,
-        has_extra: bool
+        has_extra: bool8
     ) -> u32
         requires index <= sources.length && reached_count <= reached.length
         terminates by sources.length - index {
@@ -883,7 +883,7 @@ machine check_path_alternatives_slices(
                 let source: AtomicResidencySource = sources[index];
                 let writer: EventCursor = match source.kind == SOURCE_WRITE {
                     true -> {
-                        let more_writes: bool = index + 1u64 < sources.length && sources[index + 1u64].kind == SOURCE_WRITE;
+                        let more_writes: bool8 = index + 1u64 < sources.length && sources[index + 1u64].kind == SOURCE_WRITE;
                         find_unique_event(events, source.operation, cursor, more_writes)
                     },
                     _ -> cursor
@@ -947,7 +947,7 @@ machine reached_is_singleton(
     reached: @[ReachingWrite],
     reached_len: u64,
     expected: ReachingWrite
-) -> bool
+) -> bool8
     requires reached_len <= reached.length {
     reached_len == 1u64 && write_eq(reached[0u64], expected)
 }
@@ -957,22 +957,22 @@ machine reached_is_singleton(
 // `covered_scratch` (length >= reached_count). Fails closed when
 // `reached_capacity_exceeded` is true or `reached[0..reached_count]` is unsorted.
 public machine residency_edge_violation_with_scratch(
-    is_member: bool,
+    is_member: bool8,
     reader_block: u32,
     reader_position: u32,
     reader_location: u32,
     edge: AtomicResidencyEdge,
     events: @[AtomicEventInfo],
     alternatives: @[AtomicResidencySource],
-    dominance: @[bool],
+    dominance: @[bool8],
     block_count: u64,
     reached: @[ReachingWrite],
     reached_count: u64,
-    reached_capacity_exceeded: bool,
+    reached_capacity_exceeded: bool8,
     covered_scratch: @mutable [u8]
 ) -> u32
     requires reached_count <= reached.length {
-    let reached_invalid: bool = reached_capacity_exceeded || (reached_count > 1u64 && !writes_strictly_sorted(reached, reached_count, 1u64));
+    let reached_invalid: bool8 = reached_capacity_exceeded || (reached_count > 1u64 && !writes_strictly_sorted(reached, reached_count, 1u64));
     transition {
         !is_member && edge.kind != EDGE_NONE -> VIOL_NON_MEMBER_EDGE,
         !is_member -> VIOL_NONE,
@@ -1023,9 +1023,9 @@ public machine residency_edge_violation_with_scratch(
         claim: ClaimedWriteResult,
         reader_block: u32,
         reader_position: u32,
-        dominance: @[bool],
+        dominance: @[bool8],
         block_count: u64
-    ) -> bool {
+    ) -> bool8 {
         let writer: u64 = claim.writer_block as u64;
         let reader: u64 = reader_block as u64;
         transition {
@@ -1042,14 +1042,14 @@ public machine residency_edge_violation_with_scratch(
 // Mirrors residency_edge_violation in atomic.rs. The dominance matrix is
 // row-major, with one row per potential writer block.
 public machine residency_edge_violation(
-    is_member: bool,
+    is_member: bool8,
     reader_block: u32,
     reader_position: u32,
     reader_location: u32,
     edge: AtomicResidencyEdge,
     events: @[AtomicEventInfo],
     alternatives: @[AtomicResidencySource],
-    dominance: @[bool],
+    dominance: @[bool8],
     block_count: u64,
     workspace: @AtomicWorkspace,
     reached_count: u64
@@ -1091,29 +1091,29 @@ public data PublicationTraceRow [copy] {
     location_id: u32;
     // Zero is initial residency or a write with no predecessor.
     reads_from: u32;
-    preceded_by_publish_fence: bool;
-    followed_by_receive_fence: bool;
+    preceded_by_publish_fence: bool8;
+    followed_by_receive_fence: bool8;
 }
 
 machine event_receives_publication(
     row: PublicationTraceRow
-) -> bool {
-    let is_reader: bool = row.event_kind == PUB_EVENT_LOAD || row.event_kind == PUB_EVENT_RMW;
-    let strong_receive: bool = row.ordering == ORDER_RECEIVE || row.ordering == ORDER_RECEIVE_PUBLISH || row.ordering == ORDER_GLOBAL;
+) -> bool8 {
+    let is_reader: bool8 = row.event_kind == PUB_EVENT_LOAD || row.event_kind == PUB_EVENT_RMW;
+    let strong_receive: bool8 = row.ordering == ORDER_RECEIVE || row.ordering == ORDER_RECEIVE_PUBLISH || row.ordering == ORDER_GLOBAL;
     (is_reader && strong_receive) || (row.event_kind == PUB_EVENT_LOAD && row.ordering == ORDER_NO_ORDERING && row.followed_by_receive_fence)
 }
 
 machine event_heads_publication(
     row: PublicationTraceRow
-) -> bool {
-    let is_writer: bool = row.event_kind == PUB_EVENT_STORE || row.event_kind == PUB_EVENT_RMW;
-    let strong_publish: bool = row.ordering == ORDER_PUBLISH || row.ordering == ORDER_RECEIVE_PUBLISH || row.ordering == ORDER_GLOBAL;
+) -> bool8 {
+    let is_writer: bool8 = row.event_kind == PUB_EVENT_STORE || row.event_kind == PUB_EVENT_RMW;
+    let strong_publish: bool8 = row.ordering == ORDER_PUBLISH || row.ordering == ORDER_RECEIVE_PUBLISH || row.ordering == ORDER_GLOBAL;
     (is_writer && strong_publish) || (row.event_kind == PUB_EVENT_STORE && row.ordering == ORDER_NO_ORDERING && row.preceded_by_publish_fence)
 }
 
 machine event_joins_modification_order(
     row: PublicationTraceRow
-) -> bool {
+) -> bool8 {
     row.event_kind == PUB_EVENT_STORE || row.event_kind == PUB_EVENT_RMW
 }
 
@@ -1155,7 +1155,7 @@ machine lower_bound_trace_span(
 machine trace_is_sorted(
     trace: @[PublicationTraceRow],
     index: u64
-) -> bool
+) -> bool8
     requires index <= trace.length
     terminates by trace.length - index {
     transition {
@@ -1168,7 +1168,7 @@ machine trace_is_sorted(
 // As in Rust, equal operation IDs resolve to the first input row.
 machine find_trace_index(
     trace: @[PublicationTraceRow],
-    sorted: bool,
+    sorted: bool8,
     operation_id: u32
 ) -> u64
     ensures result <= trace.length {
@@ -1203,13 +1203,13 @@ machine find_trace_index(
 // rows and use Brent's power-of-two checkpoints to catch short cycles early.
 machine walk_publication_chain(
     trace: @[PublicationTraceRow],
-    sorted: bool,
+    sorted: bool8,
     publisher_id: u32,
     location_id: u32,
     current_id: u32,
     checkpoint: u32,
     steps: u64
-) -> bool
+) -> bool8
     requires steps <= trace.length
     terminates by trace.length - steps {
     transition {
@@ -1245,10 +1245,10 @@ public machine publication_synchronizes_with(
     trace_count: u64,
     publisher_id: u32,
     observer_id: u32
-) -> bool
+) -> bool8
     requires trace_count <= trace.length {
     let active: @[PublicationTraceRow] = @trace[0u64..trace_count];
-    let sorted: bool = trace_is_sorted(active, 0u64);
+    let sorted: bool8 = trace_is_sorted(active, 0u64);
     let index: u64 = find_trace_index(active, sorted, observer_id);
     transition {
         publisher_id == 0u32 || observer_id == 0u32 || index >= active.length -> false,

@@ -45,7 +45,7 @@ public machine run_encoding_and_layout_test<const Test: EncodingAndLayoutTestFn>
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -804,7 +804,7 @@ public machine test_branch_patching_widening_and_order()
     mutable jump_target: [u64; 40];
     mutable chain_head: [u64; 40];
     mutable chain_tail: [u64; 40];
-    mutable visited: [bool; 40];
+    mutable visited: [bool8; 40];
     mutable wide_out: [u64; 40];
     visited[0u64] = true;
     visited[39u64] = true;
@@ -826,7 +826,7 @@ public machine test_branch_patching_widening_and_order()
     require_true(wide_out[0u64] == 40u64 && wide_out[1u64] == 39u64 && wide_out[39u64] == 1u64);
 
     // Undersized scratch fails closed with false.
-    mutable tiny_visited: [bool; 8];
+    mutable tiny_visited: [bool8; 8];
     require_true(!|el_ep|::el_derive_block_order_with_scratch(
         @wide_blocks[..],
         40u64,
@@ -1270,10 +1270,10 @@ public machine test_spill_reload_matchers_escape_and_cfg_dataflow()
             written_mask: 0u32
         }
     ];
-    mutable in_init: [bool; 4];
+    mutable in_init: [bool8; 4];
     mutable in_states: [|sr|::SlotState; 4];
     mutable wq: [u64; 16];
-    mutable inq: [bool; 4];
+    mutable inq: [bool8; 4];
     mutable rewrites: [|sr|::SpillRewriteOut; 7];
 
     let df: |sr|::SpillDataflowResult = |sr|::run_spill_reload_dataflow(
@@ -1948,7 +1948,7 @@ public machine test_post_alloc_liveness_worklist_matches_fixpoint()
     mutable pred_offsets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     mutable pred_targets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable worklist: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable in_worklist: [bool; 4] = [false, false, false, false];
+    mutable in_worklist: [bool8; 4] = [false, false, false, false];
     let pops: u64 = |pdl|::solve_block_liveness_worklist(
         @rows[..],
         @succ_targets[..],
@@ -2255,10 +2255,10 @@ public machine test_spill_reload_fail_closed_sp_writes_untracked_copy_and_oob_su
     ];
     let single_block: [|sr|::SpillBlockSpec; 1] = [|sr|::SpillBlockSpec { row_start: 0u64, row_len: 3u64, succ_start: 0u64, succ_len: 0u64 }];
     let no_succs: [u64; 0] = [];
-    mutable in_init: [bool; 1] = [false];
+    mutable in_init: [bool8; 1] = [false];
     mutable in_states: [|sr|::SlotState; 1] = [|sr|::slot_state_empty()];
     mutable work_queue: [u64; 1] = [0u64];
-    mutable in_queue: [bool; 1] = [false];
+    mutable in_queue: [bool8; 1] = [false];
     let zero_rw: |sr|::SpillRewriteOut = |sr|::SpillRewriteOut { kind: |sr|::REWRITE_NONE, src_reg: 0u8, dst_reg: 0u8 };
     mutable rewrites: [|sr|::SpillRewriteOut; 3] = [zero_rw, zero_rw, zero_rw];
     let res_sp: |sr|::SpillDataflowResult = |sr|::run_spill_reload_dataflow(
@@ -2398,7 +2398,7 @@ public machine test_post_alloc_decode_and_liveness_fail_closed()
     mutable po1: [u64; 2] = [0u64, 0u64];
     mutable pt1: [u64; 1] = [0u64];
     mutable wl1: [u64; 1] = [0u64];
-    mutable in_wl1: [bool; 1] = [false];
+    mutable in_wl1: [bool8; 1] = [false];
     let _p1: u64 = |pdl|::solve_block_liveness_worklist(
         @oob_target_rows[..],
         @oob_targets[..],
@@ -2416,7 +2416,7 @@ public machine test_post_alloc_decode_and_liveness_fail_closed()
     mutable po2: [u64; 3] = [0u64, 0u64, 0u64];
     mutable pt2: [u64; 1] = [0u64];
     mutable wl2: [u64; 2] = [0u64, 0u64];
-    mutable in_wl2: [bool; 2] = [false, false];
+    mutable in_wl2: [bool8; 2] = [false, false];
     let _p2: u64 = |pdl|::solve_block_liveness_worklist(
         @oob_span_rows[..],
         @edge_0_to_1[..],
@@ -3677,7 +3677,7 @@ public machine test_jump_threading_heapsort_and_in_place_path_compression()
                             47u64 -> 46u64,
                             _ -> logical + 1u64
                         };
-                        let is_landing: bool = logical == 41u64;
+                        let is_landing: bool8 = logical == 41u64;
                         let bkind: u8 = match is_landing {
                             true -> |br|::BRANCH_NONE,
                             false -> |br|::BRANCH_JUMP
@@ -4299,7 +4299,7 @@ public machine test_unbounded_post_alloc_liveness_worklist()
     mutable pred_offsets: [u64; 1101];
     mutable pred_targets: [u64; 1099];
     mutable worklist: [u64; 1100];
-    mutable in_worklist: [bool; 1100];
+    mutable in_worklist: [bool8; 1100];
     let pops: u64 = |el_ep|::el_solve_block_liveness_worklist(
         @rows[..],
         @succ_targets[..],

@@ -16,7 +16,7 @@ use storage_binding.omg as sb;
 
 public machine pec_is_power_of_two_u16(
     value: u16
-) -> bool {
+) -> bool8 {
     |es|::is_power_of_two_u16(value)
 }
 
@@ -27,7 +27,7 @@ public machine pec_canonical_extent_layout(
 
 public machine pec_supports_hosted_receiver_profile(
     profile: u8
-) -> bool {
+) -> bool8 {
     |hr|::supports_hosted_receiver_profile(profile)
 }
 

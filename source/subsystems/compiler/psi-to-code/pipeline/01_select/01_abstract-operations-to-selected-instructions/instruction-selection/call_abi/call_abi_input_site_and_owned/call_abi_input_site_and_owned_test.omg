@@ -16,7 +16,7 @@ public machine run_call_abi_input_site_and_owned_test<const Test: CallAbiInputSi
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

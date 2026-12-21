@@ -13,7 +13,7 @@ public machine run_shifted_alu_fusion_test<const Test: ShiftedAluFusionTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -29,7 +29,7 @@ machine make_shift(
     amount: u64,
     src: u64,
     dst: u64,
-    has_work: bool
+    has_work: bool8
 ) -> |saf|::SelectedInstRow {
     |saf|::SelectedInstRow {
         kind: kind,
@@ -101,10 +101,10 @@ public machine test_aarch64_commutative_lhs_and_sub_rhs_fusion()
     crashes? Trap {
     mutable defs: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable uses: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable pinned: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable pinned: [bool8; 8] = [false, false, false, false, false, false, false, false];
     mutable sh_pos: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable last_wr: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable deleted: [bool; 4] = [false, false, false, false];
+    mutable deleted: [bool8; 4] = [false, false, false, false];
     mutable prefix: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     let no_extra: [u64; 1] = [7u64];
 
@@ -161,10 +161,10 @@ public machine test_negative_guards_and_barriers()
     crashes? Trap {
     mutable defs: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable uses: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable pinned: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable pinned: [bool8; 8] = [false, false, false, false, false, false, false, false];
     mutable sh_pos: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable last_wr: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable deleted: [bool; 4] = [false, false, false, false];
+    mutable deleted: [bool8; 4] = [false, false, false, false];
     mutable prefix: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     let no_extra: [u64; 1] = [7u64];
 
@@ -317,10 +317,10 @@ public machine test_skips_entry_defined_and_spill_address_shift_destinations()
     crashes? Trap {
     mutable defs: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable uses: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable pinned: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable pinned: [bool8; 8] = [false, false, false, false, false, false, false, false];
     mutable sh_pos: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable last_wr: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-    mutable deleted: [bool; 4] = [false, false, false, false];
+    mutable deleted: [bool8; 4] = [false, false, false, false];
     mutable prefix: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     let no_extra: [u64; 0] = [];
 

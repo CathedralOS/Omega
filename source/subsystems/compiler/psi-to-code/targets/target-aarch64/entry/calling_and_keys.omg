@@ -145,14 +145,14 @@ public const INSN_SYSTEM_REGISTER_WRITE: u32 = 903u32;
 public const INSN_PACKED_CONVERT_F16X8_F32X8_REG: u32 = 1269u32;
 
 public data OptKey [copy] {
-    some: bool;
+    some: bool8;
     key: |cc|::RegisterConstraintKey;
 }
 
 public data TargetCallKeyCounts [copy] {
-    valid: bool;
+    valid: bool8;
     abi: u8;
-    reserves_x18: bool;
+    reserves_x18: bool8;
     call_unit_count: u64;
     call_unit_mixed_count: u64;
     call_scalar_count: u64;
@@ -161,13 +161,13 @@ public data TargetCallKeyCounts [copy] {
     return_aggregate_count: u64;
     return_float_count: u64;
     ordinary_call_count: u64;
-    has_hosted_io: bool;
+    has_hosted_io: bool8;
     return_i64: |cc|::RegisterConstraintKey;
     return_unit: |cc|::RegisterConstraintKey;
 }
 
 public data CallRowPoolCursor [copy] {
-    ok: bool;
+    ok: bool8;
     row_len: u64;
     op_len: u64;
     unit_len: u64;
@@ -196,7 +196,7 @@ public machine aarch64_selected_abi(
 
 public machine aarch64_reserves_platform_register(
     target: |tp|::NativeTarget
-) -> bool {
+) -> bool8 {
     aarch64_selected_abi(target) == ABI_DARWIN
 }
 
@@ -251,7 +251,7 @@ public machine aarch64_target_call_key_counts(
                 return_unit: key_ret(0u32)
             },
         _ -> {
-            let darwin: bool = abi == ABI_DARWIN;
+            let darwin: bool8 = abi == ABI_DARWIN;
             let syscalls: u64 = match target.object_format == |tp|::FMT_ELF {
                 true -> LINUX_SYSCALL_KEY_COUNT,
                 _ -> 0u64
@@ -269,7 +269,7 @@ public machine aarch64_target_call_key_counts(
                 true -> key_ret(RET_DARWIN_UNIT),
                 _ -> key_ret(RET_AAPCS64_UNIT)
             };
-            let hosted_io: bool = |tp|::native_target_eq(target, |tp|::target_linux_arm64()) || |tp|::native_target_eq(target, |tp|::target_macos_arm64());
+            let hosted_io: bool8 = |tp|::native_target_eq(target, |tp|::target_linux_arm64()) || |tp|::native_target_eq(target, |tp|::target_macos_arm64());
             TargetCallKeyCounts {
                 valid: true,
                 abi: abi,
@@ -293,7 +293,7 @@ public machine aarch64_target_call_key_counts(
 // --- Key-index lookups (O(1), matching `calling/*.rs` exactly) ---
 
 public machine register_call_key_at(
-    darwin: bool,
+    darwin: bool8,
     idx: u64
 ) -> |cc|::RegisterConstraintKey
     requires idx < REG_CALL_KEY_COUNT {
@@ -325,7 +325,7 @@ public machine register_call_key_at(
 }
 
 public machine register_unit_call_key_at(
-    darwin: bool,
+    darwin: bool8,
     idx: u64
 ) -> |cc|::RegisterConstraintKey
     requires idx < REG_UNIT_CALL_KEY_COUNT {
@@ -337,7 +337,7 @@ public machine register_unit_call_key_at(
 }
 
 public machine register_aggregate_call_key_at(
-    darwin: bool,
+    darwin: bool8,
     idx: u64
 ) -> |cc|::RegisterConstraintKey
     requires idx < REG_AGG_CALL_KEY_COUNT {
@@ -360,7 +360,7 @@ public machine register_aggregate_call_key_at(
 }
 
 public machine register_aggregate_return_key_at(
-    darwin: bool,
+    darwin: bool8,
     idx: u64
 ) -> |cc|::RegisterConstraintKey
     requires idx < REG_AGG_RET_KEY_COUNT {
@@ -372,7 +372,7 @@ public machine register_aggregate_return_key_at(
 }
 
 public machine mixed_unit_call_key_at(
-    darwin: bool,
+    darwin: bool8,
     idx: u64
 ) -> |cc|::RegisterConstraintKey
     requires idx < MIXED_UNIT_CALL_KEY_COUNT {
@@ -384,7 +384,7 @@ public machine mixed_unit_call_key_at(
 }
 
 public machine mixed_aggregate_call_key_at(
-    darwin: bool,
+    darwin: bool8,
     idx: u64
 ) -> |cc|::RegisterConstraintKey
     requires idx < MIXED_AGG_CALL_KEY_COUNT {
@@ -396,7 +396,7 @@ public machine mixed_aggregate_call_key_at(
 }
 
 public machine float_scalar_call_key_at(
-    darwin: bool,
+    darwin: bool8,
     idx: u64
 ) -> |cc|::RegisterConstraintKey
     requires idx < FLOAT_SCALAR_CALL_KEY_COUNT {
@@ -408,7 +408,7 @@ public machine float_scalar_call_key_at(
 }
 
 public machine float_scalar_return_key(
-    darwin: bool
+    darwin: bool8
 ) -> |cc|::RegisterConstraintKey {
     match darwin {
         true -> key_ret(RET_FLOAT_DARWIN),
@@ -417,7 +417,7 @@ public machine float_scalar_return_key(
 }
 
 public machine indirect_aggregate_call_key_at(
-    darwin: bool,
+    darwin: bool8,
     idx: u64
 ) -> |cc|::RegisterConstraintKey
     requires idx < INDIRECT_AGG_CALL_KEY_COUNT {
@@ -436,7 +436,7 @@ public machine linux_system_call_key_at(
 }
 
 public machine vector128_unit_call_key_at(
-    darwin: bool,
+    darwin: bool8,
     idx: u64
 ) -> |cc|::RegisterConstraintKey
     requires idx < VEC128_UNIT_CALL_KEY_COUNT {
@@ -448,7 +448,7 @@ public machine vector128_unit_call_key_at(
 }
 
 public machine vector128_scalar_call_key_at(
-    darwin: bool,
+    darwin: bool8,
     idx: u64
 ) -> |cc|::RegisterConstraintKey
     requires idx < VEC128_SCALAR_CALL_KEY_COUNT {
@@ -460,7 +460,7 @@ public machine vector128_scalar_call_key_at(
 }
 
 public machine vector128_aggregate_call_key_at(
-    darwin: bool,
+    darwin: bool8,
     idx: u64
 ) -> |cc|::RegisterConstraintKey
     requires idx < VEC128_AGG_CALL_KEY_COUNT {
@@ -472,7 +472,7 @@ public machine vector128_aggregate_call_key_at(
 }
 
 public machine vector128_return_key(
-    darwin: bool
+    darwin: bool8
 ) -> |cc|::RegisterConstraintKey {
     match darwin {
         true -> key_ret(RET_VEC128_DARWIN),
@@ -481,7 +481,7 @@ public machine vector128_return_key(
 }
 
 public machine normalized_foreign_call_key(
-    darwin: bool
+    darwin: bool8
 ) -> |cc|::RegisterConstraintKey {
     match darwin {
         true -> key_call(CALL_NORM_FOREIGN_DARWIN),
@@ -522,7 +522,7 @@ machine fail_cur(
 }
 
 data FilterClobbersResult [copy] {
-    ok: bool;
+    ok: bool8;
     end_pos: u64;
 }
 
@@ -552,7 +552,7 @@ machine copy_filtered_clobbers(
         transition unit_index < src_end {
             true -> {
                 let u: u16 = unit_pool[unit_index];
-                let drop: bool = u >= drop_lo && u <= drop_hi;
+                let drop: bool8 = u >= drop_lo && u <= drop_hi;
                 transition drop {
                     true -> walk(unit_pool, unit_index + 1u64, src_end, out_pos, drop_lo, drop_hi),
                     _ -> {
@@ -620,8 +620,8 @@ public machine append_bank_unit_call_rows(
     unit_cap: u64,
     cur: CallRowPoolCursor,
     base_row: |cc|::RegisterInstructionConstraint,
-    darwin: bool,
-    is_vector128: bool
+    darwin: bool8,
+    is_vector128: bool8
 ) -> CallRowPoolCursor
     requires cur.row_len <= rows.length && cur.op_len <= op_pool.length && cur.unit_len <= unit_cap
     ensures result.row_len <= rows.length && result.op_len <= op_pool.length && result.unit_len <= unit_cap {
@@ -633,8 +633,8 @@ public machine append_bank_unit_call_rows(
         unit_cap: u64,
         cur: CallRowPoolCursor,
         base_row: |cc|::RegisterInstructionConstraint,
-        darwin: bool,
-        is_vector128: bool,
+        darwin: bool8,
+        is_vector128: bool8,
         g_count: u64,
         ordinal: u64
     ) -> CallRowPoolCursor
@@ -659,8 +659,8 @@ public machine append_bank_unit_call_rows(
         unit_cap: u64,
         cur: CallRowPoolCursor,
         base_row: |cc|::RegisterInstructionConstraint,
-        darwin: bool,
-        is_vector128: bool,
+        darwin: bool8,
+        is_vector128: bool8,
         g_count: u64,
         v_count: u64,
         ordinal: u64
@@ -738,7 +738,7 @@ public machine append_bank_unit_call_rows(
         op_base: u64,
         vec_index: u64,
         count: u64,
-        is_vector128: bool
+        is_vector128: bool8
     )
         requires base <= 1000000008u64 && op_base <= 8u64 && count <= 8u64 && vec_index <= count && base + count <= op_pool.length
         terminates by count - vec_index {
@@ -772,7 +772,7 @@ public machine derive_call_row_with_extra_ops(
     extra_count: u8,
     extra0: |cc|::RegisterOperandConstraint,
     extra1: |cc|::RegisterOperandConstraint,
-    strip_clobbers: bool,
+    strip_clobbers: bool8,
     drop_lo: u16,
     drop_hi: u16
 ) -> CallRowPoolCursor
@@ -902,7 +902,7 @@ public machine derive_call_row_with_extra_ops(
         op_end: u64,
         cs: u64,
         ce: u64,
-        strip_clobbers: bool,
+        strip_clobbers: bool8,
         drop_lo: u16,
         drop_hi: u16
     ) -> CallRowPoolCursor

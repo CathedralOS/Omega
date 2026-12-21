@@ -23,7 +23,7 @@ public trait WasmSimdEmitTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -40,7 +40,7 @@ machine bytes_equal_loop(
     start_offset: u64,
     expected_bytes: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires start_offset <= actual_bytes.length
     requires expected_bytes.length <= actual_bytes.length - start_offset
     requires byte_index <= expected_bytes.length
@@ -1299,7 +1299,7 @@ public machine test_mul_high_i16x8_u16x8_uses_i32x4_extmul_subopcodes(
         b0: u8,
         b1: u8,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= bytes.length
         terminates by bytes.length - idx {
         transition bytes.length >= 3u64 && idx <= bytes.length - 3u64 {

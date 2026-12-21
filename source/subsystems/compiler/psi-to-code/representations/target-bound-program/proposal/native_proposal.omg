@@ -23,7 +23,7 @@ public const SUPPLIER_FOREIGN_EXPORT: u8 = 1u8;
 public data EntryTableSupplier [copy] {
     kind: u8;
     machine_id: u64;
-    has_boundary: bool;
+    has_boundary: bool8;
     boundary_id: u64;
 }
 
@@ -34,7 +34,7 @@ public data ProviderCandidateEntry [copy] {
 }
 
 public data SharedExportEntry [copy] {
-    is_resolved: bool;
+    is_resolved: bool8;
     machine_id: u64;
 }
 
@@ -57,7 +57,7 @@ public data CallbackOccurrenceCheckRow [copy] {
     requirement_hash: u64;
     contract_commitment: u64;
     registrar_binding_kind: u8;
-    has_native_binding: bool;
+    has_native_binding: bool8;
     expected_selected_req_hash: u64;
     expected_plan_digest: u64;
     expected_machine_hash: u64;
@@ -135,7 +135,7 @@ machine collect_shared_exports_loop(
 public machine collect_entry_table_suppliers(
     root_kind: u8,
     program_entry_machine: u64,
-    has_physical_adapter: bool,
+    has_physical_adapter: bool8,
     adapter_machine: u64,
     physical_abi_hash: u64,
     candidates: @[ProviderCandidateEntry],
@@ -218,7 +218,7 @@ machine count_matching_checked_adapters_loop(
         true -> acc,
         false -> {
             let a: CheckedAdapterSummary = adapters[idx];
-            let matched: bool = a.requirement_hash == req_hash && a.selected_requirement_hash == sel_req_hash && a.plan_digest == plan_digest
+            let matched: bool8 = a.requirement_hash == req_hash && a.selected_requirement_hash == sel_req_hash && a.plan_digest == plan_digest
                 && a.machine_hash == machine_hash;
             let next_acc: u64 = match matched {
                 true -> acc + 1u64,
@@ -394,7 +394,7 @@ public machine project_callback_occurrences(
 public machine permission_less(
     a: AuthorityPermissionRow,
     b: AuthorityPermissionRow
-) -> bool {
+) -> bool8 {
     transition (a.service_schema_key < b.service_schema_key) {
         true -> true,
         false -> {

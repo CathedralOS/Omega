@@ -107,25 +107,25 @@ public machine assumption_from_interrupt_delivery(
 
 public machine is_bootstrap(
     row: @InstallationEnvironmentAssumption
-) -> bool {
+) -> bool8 {
     row.condition_tag == CONDITION_BOOTSTRAP
 }
 
 public machine is_interrupt_delivery(
     row: @InstallationEnvironmentAssumption
-) -> bool {
+) -> bool8 {
     row.condition_tag == CONDITION_INTERRUPT_DELIVERY
 }
 
 public machine digest_is_zero(
     digest: @[u8; 32]
-) -> bool {
+) -> bool8 {
     scan(digest, 0u64)
 
     machine scan(
         digest: @[u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32u64
         terminates by 32u64 - i {
         transition i < 32u64 {
@@ -141,14 +141,14 @@ public machine digest_is_zero(
 
 machine is_unicode_whitespace(
     cp: u32
-) -> bool {
+) -> bool8 {
     cp == 0x20u32 || (cp >= 0x09u32 && cp <= 0x0du32) || cp == 0x85u32 || cp == 0xa0u32 || cp == 0x1680u32 || (cp >= 0x2000u32 && cp <= 0x200au32)
         || cp == 0x2028u32 || cp == 0x2029u32 || cp == 0x202fu32 || cp == 0x205fu32 || cp == 0x3000u32
 }
 
 machine is_unicode_control(
     cp: u32
-) -> bool {
+) -> bool8 {
     cp <= 0x1fu32 || (cp >= 0x7fu32 && cp <= 0x9fu32)
 }
 
@@ -168,7 +168,7 @@ public machine validate_provenance_range(
 data Utf8Step [copy] {
     status: u8;
     advance: u64;
-    non_ws: bool;
+    non_ws: bool8;
 }
 
 public machine validate_provenance_slice(
@@ -186,7 +186,7 @@ public machine validate_provenance_slice(
     machine scan(
         slice: @[u8],
         pos: u64,
-        has_non_ws: bool
+        has_non_ws: bool8
     ) -> u8
         requires slice.length <= 4096u64 && pos <= slice.length
         terminates by slice.length - pos {
@@ -220,7 +220,7 @@ public machine validate_provenance_slice(
     machine step(
         slice: @[u8],
         pos: u64,
-        has_non_ws: bool
+        has_non_ws: bool8
     ) -> Utf8Step
         requires slice.length <= 4096u64 && pos < slice.length {
         let b0: u8 = slice[pos];
@@ -233,7 +233,7 @@ public machine validate_provenance_slice(
                             non_ws: has_non_ws
                         },
                     _ -> {
-                        let non_ws: bool = has_non_ws || (b0 != 0x20u8);
+                        let non_ws: bool8 = has_non_ws || (b0 != 0x20u8);
                         Utf8Step { status: DESC_OK, advance: 1u64, non_ws: non_ws }
                     }
                 },
@@ -245,7 +245,7 @@ public machine validate_provenance_slice(
         slice: @[u8],
         pos: u64,
         b0: u8,
-        has_non_ws: bool
+        has_non_ws: bool8
     ) -> Utf8Step
         requires slice.length <= 4096u64 && pos < slice.length {
         match b0 >= 0xc2u8 && b0 <= 0xdfu8 {
@@ -270,7 +270,7 @@ public machine validate_provenance_slice(
         slice: @[u8],
         pos: u64,
         b0: u8,
-        has_non_ws: bool
+        has_non_ws: bool8
     ) -> Utf8Step
         requires slice.length <= 4096u64 && pos < slice.length {
         match pos + 1u64 < slice.length {
@@ -286,7 +286,7 @@ public machine validate_provenance_slice(
                                     non_ws: has_non_ws
                                 },
                             _ -> {
-                                let non_ws: bool = has_non_ws || (!is_unicode_whitespace(cp));
+                                let non_ws: bool8 = has_non_ws || (!is_unicode_whitespace(cp));
                                 Utf8Step { status: DESC_OK, advance: 2u64, non_ws: non_ws }
                             }
                         }
@@ -310,14 +310,14 @@ public machine validate_provenance_slice(
         slice: @[u8],
         pos: u64,
         b0: u8,
-        has_non_ws: bool
+        has_non_ws: bool8
     ) -> Utf8Step
         requires slice.length <= 4096u64 && pos < slice.length {
         match pos + 2u64 < slice.length {
             true -> {
                 let b1: u8 = slice[pos + 1u64];
                 let b2: u8 = slice[pos + 2u64];
-                let valid_b1: bool = match b0 == 0xe0u8 {
+                let valid_b1: bool8 = match b0 == 0xe0u8 {
                     true -> b1 >= 0xa0u8 && b1 <= 0xbfu8,
                     _ ->
                         match b0 == 0xedu8 {
@@ -328,7 +328,7 @@ public machine validate_provenance_slice(
                 match valid_b1 && (b2 & 0xc0u8) == 0x80u8 {
                     true -> {
                         let cp: u32 = (((b0 & 0x0fu8) as u32) << 12u8) | (((b1 & 0x3fu8) as u32) << 6u8) | ((b2 & 0x3fu8) as u32);
-                        let non_ws: bool = has_non_ws || (!is_unicode_whitespace(cp));
+                        let non_ws: bool8 = has_non_ws || (!is_unicode_whitespace(cp));
                         Utf8Step { status: DESC_OK, advance: 3u64, non_ws: non_ws }
                     },
                     _ -> Utf8Step {
@@ -350,7 +350,7 @@ public machine validate_provenance_slice(
         slice: @[u8],
         pos: u64,
         b0: u8,
-        has_non_ws: bool
+        has_non_ws: bool8
     ) -> Utf8Step
         requires slice.length <= 4096u64 && pos < slice.length {
         match pos + 3u64 < slice.length {
@@ -358,7 +358,7 @@ public machine validate_provenance_slice(
                 let b1: u8 = slice[pos + 1u64];
                 let b2: u8 = slice[pos + 2u64];
                 let b3: u8 = slice[pos + 3u64];
-                let valid_b1: bool = match b0 == 0xf0u8 {
+                let valid_b1: bool8 = match b0 == 0xf0u8 {
                     true -> b1 >= 0x90u8 && b1 <= 0xbfu8,
                     _ ->
                         match b0 == 0xf4u8 {

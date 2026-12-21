@@ -32,26 +32,26 @@ public data EntryTableSupplier [copy] {
 }
 
 public data BindingContractCheck [copy] {
-    target_matches: bool;
-    schema_commitment_nonzero: bool;
-    schema_commitment_matches: bool;
-    is_specialized: bool;
-    has_capture: bool;
-    template_matches_entry: bool;
+    target_matches: bool8;
+    schema_commitment_nonzero: bool8;
+    schema_commitment_matches: bool8;
+    is_specialized: bool8;
+    has_capture: bool8;
+    template_matches_entry: bool8;
     method_arg_count: u64;
-    completion_matches: bool;
-    boundary_unconditional_termination: bool;
-    method_terminates_guarantee: bool;
-    method_termination_premises_empty: bool;
-    may_suspend_matches: bool;
-    may_block_matches: bool;
+    completion_matches: bool8;
+    boundary_unconditional_termination: bool8;
+    method_terminates_guarantee: bool8;
+    method_termination_premises_empty: bool8;
+    may_suspend_matches: bool8;
+    may_block_matches: bool8;
     method_param_count: u64;
     declared_param_count: u64;
-    method_has_result: bool;
-    result_is_unit: bool;
-    method_result_type_valid: bool;
-    signature_nonzero: bool;
-    signature_matches: bool;
+    method_has_result: bool8;
+    result_is_unit: bool8;
+    method_result_type_valid: bool8;
+    signature_nonzero: bool8;
+    signature_matches: bool8;
 }
 
 machine bindings_digest_domain(
@@ -93,7 +93,7 @@ machine bindings_digest_domain(
 }
 
 public data BindingsDigestResult [copy] {
-    ok: bool;
+    ok: bool8;
     digest: [u8; 32];
 }
 
@@ -138,7 +138,7 @@ public machine identity_digest(
         encoder: @mutable |de|::DomainDigestEncoder,
         entries: @[EntryTableSupplier],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= entries.length
         terminates by entries.length - index {
         transition index < entries.length {
@@ -173,7 +173,7 @@ public const BOUNDARY_UNIQUE_CAPACITY: u8 = 2u8;
 machine u64_slice_is_strictly_ascending(
     ids: @[u64],
     boundary_index: u64
-) -> bool
+) -> bool8
     requires ids.length >= 1u64 && boundary_index >= 1u64 && boundary_index <= ids.length
     terminates by ids.length - boundary_index {
     transition boundary_index < ids.length {
@@ -189,7 +189,7 @@ machine u64_slice_is_strictly_ascending(
 machine u64_slice_unique_linear(
     ids: @[u64],
     outer_index: u64
-) -> bool
+) -> bool8
     requires outer_index <= ids.length
     terminates by ids.length - outer_index {
     transition outer_index < ids.length {
@@ -205,7 +205,7 @@ machine u64_slice_unique_linear(
         xs: @[u64],
         val: u64,
         scan_index: u64
-    ) -> bool
+    ) -> bool8
         requires scan_index <= xs.length
         terminates by xs.length - scan_index {
         transition scan_index < xs.length {
@@ -326,7 +326,7 @@ machine u64_sorted_has_dup(
     xs: @[u64],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i >= 1u64 && i <= n && n <= xs.length
     terminates by n - i {
     transition i < n {
@@ -341,7 +341,7 @@ machine u64_sorted_has_dup(
 
 public machine check_unique_boundaries(
     boundary_ids: @[u64]
-) -> bool {
+) -> bool8 {
     match boundary_ids.length <= 1u64 {
         true -> true,
         _ ->
@@ -398,7 +398,7 @@ public machine validate_binding_contract(
             match !c.schema_commitment_nonzero || !c.schema_commitment_matches {
                 true -> ADMIT_SCHEMA_COMMITMENT_INVALID,
                 _ -> {
-                    let spec_ok: bool = match c.is_specialized {
+                    let spec_ok: bool8 = match c.is_specialized {
                         true -> !c.has_capture && c.template_matches_entry && c.method_arg_count > 0,
                         _ -> c.method_arg_count == 0
                     };
@@ -437,9 +437,9 @@ public machine validate_binding_contract(
 
 // Mirrors `result_erasure::validate_erased_structural_result`.
 public machine validate_erased_structural_result(
-    erased_by_external: bool,
-    proved_empty: bool
-) -> bool {
+    erased_by_external: bool8,
+    proved_empty: bool8
+) -> bool8 {
     erased_by_external || proved_empty
 }
 
@@ -477,38 +477,38 @@ public data RetainedCallingAppEntry [copy] {
 }
 
 public data CallingApplicationCheck [copy] {
-    abi_matches: bool;
-    target_matches: bool;
-    has_dispatch_only_formal: bool;
-    is_function_field_binding: bool;
+    abi_matches: bool8;
+    target_matches: bool8;
+    has_dispatch_only_formal: bool8;
+    is_function_field_binding: bool8;
     requirement_hash: u64;
     abi_hash: u64;
     report_fingerprint: u64;
     commitment_hash: u64;
     promise_hash: u64;
-    telescope_matches: bool;
+    telescope_matches: bool8;
     expected_binder_count: u64;
-    callback_context_closed: bool;
+    callback_context_closed: bool8;
     actual_binder_count: u64;
-    binders_match: bool;
+    binders_match: bool8;
     callback_materialization_count: u64;
-    commitments_complete: bool;
+    commitments_complete: bool8;
 }
 
 public data BindingRealizationCheck [copy] {
-    entry_plan_matches: bool;
-    entry_mechanism_valid: bool;
+    entry_plan_matches: bool8;
+    entry_mechanism_valid: bool8;
     binding_kind: u8;
     mechanism_kind: u8;
-    stack_matches: bool;
-    target_matches: bool;
-    receipt_matches: bool;
-    requirement_identity_matches: bool;
-    locator_or_syscall_matches: bool;
-    byte_offset_matches: bool;
-    table_operand_matches: bool;
-    dispatch_only_matches: bool;
-    execution_matches: bool;
+    stack_matches: bool8;
+    target_matches: bool8;
+    receipt_matches: bool8;
+    requirement_identity_matches: bool8;
+    locator_or_syscall_matches: bool8;
+    byte_offset_matches: bool8;
+    table_operand_matches: bool8;
+    dispatch_only_matches: bool8;
+    execution_matches: bool8;
 }
 
 public data OpaqueCustodyRow [copy] {
@@ -517,7 +517,7 @@ public data OpaqueCustodyRow [copy] {
     selected_commitment: u64;
     conformance_commitment: u64;
     schema_version: u32;
-    checked_semantic_copy: bool;
+    checked_semantic_copy: bool8;
 }
 
 // Mirrors `bindings.rs::validate_native_calling`.
@@ -551,7 +551,7 @@ public machine validate_native_calling_gates(
         c: CallingApplicationCheck,
         apps: @[RetainedCallingAppEntry],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= apps.length
         terminates by apps.length - i {
         transition i < apps.length {
@@ -579,7 +579,7 @@ public machine validate_native_binding_realization(
     match !r.entry_plan_matches || !r.entry_mechanism_valid {
         true -> REALIZE_ERR_PLAN_INVALID,
         _ -> {
-            let mech_ok: bool = match r.binding_kind == r.mechanism_kind {
+            let mech_ok: bool8 = match r.binding_kind == r.mechanism_kind {
                 false -> false,
                 _ ->
                     match r.binding_kind {
@@ -605,12 +605,12 @@ public machine validate_foreign_reference_shape(
     actual_class: u8,
     actual_byte_size: u32,
     actual_alignment: u16,
-    is_scalar_referent: bool,
+    is_scalar_referent: bool8,
     native_addr_bytes: u32,
     native_addr_align: u16,
     canonical_byte_size: u32,
     canonical_alignment: u16
-) -> bool {
+) -> bool8 {
     let expected_size: u32 = match is_scalar_referent {
         true -> native_addr_bytes,
         _ -> canonical_byte_size
@@ -627,7 +627,7 @@ const OPAQUE_LINEAR_LIMIT: u64 = 8u64;
 machine opaque_row_eq(
     a: OpaqueCustodyRow,
     b: OpaqueCustodyRow
-) -> bool {
+) -> bool8 {
     a.shape_root == b.shape_root && a.report_fingerprint == b.report_fingerprint && a.selected_commitment == b.selected_commitment && a.conformance_commitment == b.conformance_commitment
         && a.schema_version == b.schema_version && a.checked_semantic_copy == b.checked_semantic_copy
 }
@@ -635,7 +635,7 @@ machine opaque_row_eq(
 machine opaque_row_lt(
     a: OpaqueCustodyRow,
     b: OpaqueCustodyRow
-) -> bool {
+) -> bool8 {
     let ac: u8 = match a.checked_semantic_copy {
         true -> 1u8,
         _ -> 0u8
@@ -653,7 +653,7 @@ machine opaque_rows_equal_and_strictly_sorted(
     expected: @[OpaqueCustodyRow],
     actual: @[OpaqueCustodyRow],
     i: u64
-) -> bool
+) -> bool8
     requires expected.length == actual.length && i <= actual.length
     terminates by actual.length - i {
     transition i < actual.length {
@@ -669,7 +669,7 @@ machine opaque_rows_equal_and_strictly_sorted(
 machine opaque_rows_nondecreasing(
     xs: @[OpaqueCustodyRow],
     i: u64
-) -> bool
+) -> bool8
     requires xs.length >= 1u64 && i >= 1u64 && i <= xs.length
     terminates by xs.length - i {
     transition i < xs.length {
@@ -686,7 +686,7 @@ machine opaque_rows_sorted_has_dup(
     xs: @[OpaqueCustodyRow],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i >= 1u64 && i <= n && n <= xs.length
     terminates by n - i {
     transition i < n {
@@ -846,7 +846,7 @@ machine bsearch_opaque_row(
 }
 
 machine clear_bool_prefix(
-    xs: @mutable [bool],
+    xs: @mutable [bool8],
     i: u64,
     n: u64
 )
@@ -883,7 +883,7 @@ machine validate_opaque_against_sorted_actual_inline(
         len: u64,
         i: u64,
         seen_mask: u64,
-        saw_dup: bool
+        saw_dup: bool8
     ) -> u8
         requires exp.length == len && len <= act.length && len <= 64u64 && i <= len
         terminates by len - i {
@@ -894,7 +894,7 @@ machine validate_opaque_against_sorted_actual_inline(
                     true -> OPAQUE_ERR_MISSING_CUSTODY,
                     _ -> {
                         let bit: u64 = 1u64 << idx;
-                        let next_dup: bool = saw_dup || ((seen_mask & bit) != 0u64);
+                        let next_dup: bool8 = saw_dup || ((seen_mask & bit) != 0u64);
                         scan(exp, act, len, i + 1u64, seen_mask | bit, next_dup)
                     }
                 }
@@ -912,7 +912,7 @@ machine validate_opaque_against_sorted_actual_buf(
     expected: @[OpaqueCustodyRow],
     sorted_actual: @[OpaqueCustodyRow],
     n: u64,
-    seen_scratch: @mutable [bool]
+    seen_scratch: @mutable [bool8]
 ) -> u8
     requires expected.length == n && n <= sorted_actual.length && n <= seen_scratch.length {
     clear_bool_prefix(seen_scratch, 0u64, n);
@@ -930,9 +930,9 @@ machine validate_opaque_against_sorted_actual_buf(
         exp: @[OpaqueCustodyRow],
         act: @[OpaqueCustodyRow],
         len: u64,
-        seen: @mutable [bool],
+        seen: @mutable [bool8],
         i: u64,
-        saw_dup: bool
+        saw_dup: bool8
     ) -> u8
         requires exp.length == len && len <= act.length && len <= seen.length && i <= len
         terminates by len - i {
@@ -942,7 +942,7 @@ machine validate_opaque_against_sorted_actual_buf(
                 match idx >= len {
                     true -> OPAQUE_ERR_MISSING_CUSTODY,
                     _ -> {
-                        let next_dup: bool = saw_dup || seen[idx];
+                        let next_dup: bool8 = saw_dup || seen[idx];
                         seen[idx] = true;
                         scan(exp, act, len, seen, i + 1u64, next_dup)
                     }
@@ -961,7 +961,7 @@ machine opaque_contains_row(
     xs: @[OpaqueCustodyRow],
     target: OpaqueCustodyRow,
     i: u64
-) -> bool
+) -> bool8
     requires i <= xs.length
     terminates by xs.length - i {
     transition i < xs.length {
@@ -978,7 +978,7 @@ machine opaque_all_expected_present(
     expected: @[OpaqueCustodyRow],
     actual: @[OpaqueCustodyRow],
     i: u64
-) -> bool
+) -> bool8
     requires i <= expected.length
     terminates by expected.length - i {
     transition i < expected.length {
@@ -995,7 +995,7 @@ machine opaque_all_actual_unique_and_matched(
     actual: @[OpaqueCustodyRow],
     expected: @[OpaqueCustodyRow],
     i: u64
-) -> bool
+) -> bool8
     requires i <= actual.length
     terminates by actual.length - i {
     transition i < actual.length {
@@ -1046,7 +1046,7 @@ public machine validate_opaque_applications_roster_into(
     expected: @[OpaqueCustodyRow],
     actual: @[OpaqueCustodyRow],
     actual_scratch: @mutable [OpaqueCustodyRow],
-    seen_scratch: @mutable [bool]
+    seen_scratch: @mutable [bool8]
 ) -> u8 {
     match actual.length != expected.length {
         true -> OPAQUE_ERR_LEN_MISMATCH,
@@ -1123,7 +1123,7 @@ public const RESULT_GEOM_ERR_MISMATCH: u8 = 4u8;
 public machine entry_table_supplier_less(
     left: EntryTableSupplier,
     right: EntryTableSupplier
-) -> bool {
+) -> bool8 {
     match left.kind != right.kind {
         true -> left.kind < right.kind,
         _ ->
@@ -1141,7 +1141,7 @@ public machine entry_table_supplier_less(
 public machine entry_table_supplier_equal(
     left: EntryTableSupplier,
     right: EntryTableSupplier
-) -> bool {
+) -> bool8 {
     left.kind == right.kind && left.machine_id == right.machine_id && (left.kind != SUPPLIER_PHYSICAL_ENTRY || left.boundary_id == right.boundary_id)
 }
 
@@ -1174,7 +1174,7 @@ public machine sort_and_dedup_entry_table_suppliers(
     machine is_strictly_sorted(
         xs: @[EntryTableSupplier],
         supplier_index: u64
-    ) -> bool
+    ) -> bool8
         requires xs.length >= 1u64 && supplier_index >= 1u64 && supplier_index <= xs.length
         terminates by xs.length - supplier_index {
         transition supplier_index < xs.length {
@@ -1190,7 +1190,7 @@ public machine sort_and_dedup_entry_table_suppliers(
     machine is_nondecreasing(
         xs: @[EntryTableSupplier],
         supplier_index: u64
-    ) -> bool
+    ) -> bool8
         requires xs.length >= 1u64 && supplier_index >= 1u64 && supplier_index <= xs.length
         terminates by xs.length - supplier_index {
         transition supplier_index < xs.length {
@@ -1309,11 +1309,11 @@ public machine sort_and_dedup_entry_table_suppliers(
 // `result_erasure::validate_erased_structural_result`.
 public machine validate_native_geometry_result(
     boundary_result_kind: u8,
-    has_signature_result: bool,
-    scalar_shape_valid: bool,
-    structural_shape_valid: bool,
-    erased_by_external: bool,
-    proved_empty: bool
+    has_signature_result: bool8,
+    scalar_shape_valid: bool8,
+    structural_shape_valid: bool8,
+    erased_by_external: bool8,
+    proved_empty: bool8
 ) -> u8 {
     match boundary_result_kind {
         0u8 ->

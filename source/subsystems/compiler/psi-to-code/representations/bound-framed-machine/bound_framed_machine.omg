@@ -17,15 +17,15 @@ use entries.omg as ent;
 public data PlannedFunctionBodySummary [copy] {
     function_count: u32;
     max_frame_bytes: u32;
-    frame_origin_valid: bool;
-    import_origin_valid: bool;
+    frame_origin_valid: bool8;
+    import_origin_valid: bool8;
 }
 
 // Summary of `BoundEncodingRequirements<Publication>`.
 public data BoundEncodingRequirementsSummary [copy] {
     publication_digest: [u8; 32];
     obligation_count: u32;
-    requires_stack_check: bool;
+    requires_stack_check: bool8;
 }
 
 // The checked frame, its selected entry recipes, bound fixed-activation plans,
@@ -69,8 +69,8 @@ public machine bound_function_body_requirements(
 public machine bound_function_body_is_valid(
     body: BoundFunctionBody,
     fixed_activations: @[|ent|::BoundFixedActivationCall]
-) -> bool {
-    let base_ok: bool = |iss|::origin_is_valid(body.origin) && body.program.frame_origin_valid && body.program.import_origin_valid && body.fixed_activation_count == fixed_activations.length;
+) -> bool8 {
+    let base_ok: bool8 = |iss|::origin_is_valid(body.origin) && body.program.frame_origin_valid && body.program.import_origin_valid && body.fixed_activation_count == fixed_activations.length;
     transition !base_ok {
         true -> false,
         _ -> check_activations(fixed_activations, 0u64)
@@ -79,7 +79,7 @@ public machine bound_function_body_is_valid(
     machine check_activations(
         items: @[|ent|::BoundFixedActivationCall],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= items.length
         terminates by items.length - i {
         transition i < items.length {

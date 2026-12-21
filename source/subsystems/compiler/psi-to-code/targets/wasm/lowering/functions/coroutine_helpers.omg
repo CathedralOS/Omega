@@ -16,13 +16,13 @@ public data CoroParkHeaderSpec [copy] {
     pub_ptr_local: u32;
     anchor_offset: u64;
     anchor_bytes: u32;
-    has_lease: bool;
+    has_lease: bool8;
     payload_ptr_local: u32;
     lease_meta_u64: u64;
     reply_type_id: u64;
     reply_bytes: u64;
     park_id: u32;
-    is_memory64: bool;
+    is_memory64: bool8;
 }
 
 machine push_op(
@@ -43,7 +43,7 @@ machine push_op(
 
 machine wasm_op_addr_const(
     value: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::WasmOp {
     match is_memory64 {
         true -> |am|::wasm_op_i64(|am|::OP_I64_CONST, value),
@@ -52,7 +52,7 @@ machine wasm_op_addr_const(
 }
 
 machine wasm_op_addr_add(
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::WasmOp {
     match is_memory64 {
         true -> |am|::wasm_op_simple(|am|::OP_I64_ADD),
@@ -312,7 +312,7 @@ machine emit_ptr_plus_off(
     start_cursor: u64,
     ptr_local: u32,
     offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -344,7 +344,7 @@ public machine emit_nested_coro_resume_reply_copy(
     sub_ctrl_local: u32,
     reply_offset: u64,
     sub_reply_offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -559,7 +559,7 @@ public machine emit_local_restore_insns(
 
 machine wasm_op_addr_load(
     offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::WasmOp {
     match is_memory64 {
         true -> |am|::wasm_op_mem(|am|::OP_I64_LOAD, 0u32, offset),
@@ -569,7 +569,7 @@ machine wasm_op_addr_load(
 
 machine wasm_op_addr_store(
     offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::WasmOp {
     match is_memory64 {
         true -> |am|::wasm_op_mem(|am|::OP_I64_STORE, 0u32, offset),
@@ -585,7 +585,7 @@ public machine emit_load_owner_ctrl_ptr(
     start_cursor: u64,
     proj_offset: u64,
     ctrl_ptr_local: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -605,7 +605,7 @@ machine emit_copy_coro_u64_to_addr_field(
     src_u64_offset: u64,
     sret_ptr_local: u32,
     dst_addr_offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -647,7 +647,7 @@ public machine emit_store_retained_slice_direct(
     ctrl_ptr_local: u32,
     sret_ptr_local: u32,
     dst_slice_offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length && dst_slice_offset <= 0xFFFFFFFFFFFFFFF7u64
     ensures result.count <= out_ops.length {
@@ -688,7 +688,7 @@ public machine emit_lease_get_direct(
     sret_ptr_local: u32,
     lease_holder_ptr_local: u32,
     ref_addr_offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -730,7 +730,7 @@ machine emit_ctrl_nonzero_if_i32(
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64,
     ctrl_ptr_local: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -792,7 +792,7 @@ public machine emit_open_lease_guard(
     permit_anchor_local: u32,
     expected_lease_meta: u64,
     expected_reply_type: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -844,7 +844,7 @@ public machine emit_resume_guard(
     permit_anchor_local: u32,
     expected_reply_type: u64,
     expected_reply_bytes: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -900,7 +900,7 @@ public machine emit_step_exec_buffer_stores(
     ctrl_ptr_local: u32,
     exec_ptr_local: u32,
     exec_len_local: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {

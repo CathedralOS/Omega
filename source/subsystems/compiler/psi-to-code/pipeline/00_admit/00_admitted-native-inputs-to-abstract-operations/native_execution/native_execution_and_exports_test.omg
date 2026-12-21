@@ -13,7 +13,7 @@ public machine run_admit_native_execution_and_exports_test<const Test: AdmitNati
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {

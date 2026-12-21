@@ -24,7 +24,7 @@ public machine run_alpha_binding_test<const Test: AlphaBindingTestFn>()
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -246,18 +246,18 @@ public machine test_wired_all_isa_alpha_entrypoints()
     mutable t: |tape|::Tape;
     t.writing = true;
     mutable out: [u8; 64];
-    require_true(|iae|::alpha_encode(@bad_prog, @mutable out[..]) in |enc|::Outcome::Unsupported);
+    require_true((|iae|::alpha_encode(@bad_prog, @mutable out[..]) in |enc|::Outcome::Unsupported) == true);
     let empty_syms: [|enc|::AlphaPackageSymbol; 0] = [];
     mutable out_syms: [|enc|::AlphaPackageSymbol; 1];
     mutable out_patches: [|enc|::AlphaCallPatch; 1];
-    require_true(|iae|::alpha_encode_package_relocatable(
+    require_true((|iae|::alpha_encode_package_relocatable(
         @bad_prog,
         |tape|::ENTRY_STUB_BYTES,
         @empty_syms[..],
         @mutable out[..],
         @mutable out_syms[..],
         @mutable out_patches[..]
-    ) in |enc|::RelocatablePackageOutcome::Unsupported);
+    ) in |enc|::RelocatablePackageOutcome::Unsupported) == true);
     let empty_patches: [|enc|::AlphaCallPatch; 0] = [];
     require_true(|iae|::alpha_patch_package_calls(@mutable out[..], 0u64, @empty_patches[..], @empty_syms[..]));
     let bad_targets: [|enc|::IndirectDispatchTarget; 2] = [
@@ -331,7 +331,7 @@ machine test_alpha_link_bounds()
     };
     program.entry_machine_id = 8;
     let absent: |link|::Outcome = |link|::append(@program, 0, 1, prior, @mutable output[..], @mutable symbols[..], @mutable patches[..]);
-    require_true(absent in |link|::Outcome::InvalidSpan);
+    require_true((absent in |link|::Outcome::InvalidSpan) == true);
 }
 
 // Compile the group once. Each case still starts with fresh local storage.

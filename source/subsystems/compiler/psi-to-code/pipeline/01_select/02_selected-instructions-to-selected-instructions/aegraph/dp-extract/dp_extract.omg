@@ -33,7 +33,7 @@ public machine dpe_mask128_bit(
 public machine dpe_mask128_has(
     mask: |bd|::Mask128,
     index: u64
-) -> bool {
+) -> bool8 {
     |bd|::mask128_has(mask, index)
 }
 
@@ -55,7 +55,7 @@ public machine dpe_oracle_verify(
     choices: @[|bo|::OracleChoice],
     child_edges: @[u32],
     roots: @[u32],
-    plan_has: @[bool],
+    plan_has: @[bool8],
     plan_choice: @[u64],
     ws: @mutable |bo|::OracleWorkspace
 ) -> |bo|::OracleOutcome {
@@ -64,7 +64,7 @@ public machine dpe_oracle_verify(
 
 public machine dpe_copy_bytes_for_class(
     copy: |bp|::CopyBytes,
-    is_vector: bool
+    is_vector: bool8
 ) -> |bp|::CopyPrice {
     |bp|::copy_bytes_for_class(copy, is_vector)
 }
@@ -100,7 +100,7 @@ public machine dpe_quantize_spill_roundtrip(
 public machine dpe_forest_score_lt(
     left: |dp|::ForestScore,
     right: |dp|::ForestScore
-) -> bool {
+) -> bool8 {
     |dp|::forest_score_lt(left, right)
 }
 
@@ -111,10 +111,10 @@ public machine dpe_noltis_tile(
     child_edges: @[u32],
     interior: @[u32],
     roots: @[u32],
-    fixed: @[bool],
-    reverse_ties: bool,
+    fixed: @[bool8],
+    reverse_ties: bool8,
     ws: @mutable |nc|::NoltisCoverWorkspace
-) -> bool {
+) -> bool8 {
     |nc|::noltis_tile(class_count, classes, choices, child_edges, interior, roots, fixed, reverse_ties, ws)
 }
 
@@ -179,7 +179,7 @@ public machine dpe_width_certify(
     tiles: @[|we|::WidthTile],
     child_edges: @[u32],
     roots: @[u32],
-    prune: bool,
+    prune: bool8,
     domain_states: @mutable [|we|::WidthState],
     table_costs: @mutable [u64],
     tables_a: @mutable [|we|::WidthTable],
@@ -243,7 +243,7 @@ public machine dpe_oracle_minimum_costs_u32(
     child_edges: @[u32],
     roots: @[u32],
     minimum: @mutable [u32],
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     incoming: @mutable [u32],
     pending: @mutable [u32]
 ) -> u8 {
@@ -258,10 +258,10 @@ public machine dpe_oracle_solve_u32(
     roots: @[u32],
     budget: u64,
     minimum: @mutable [u32],
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     incoming: @mutable [u32],
     pending: @mutable [u32],
-    demanded: @mutable [bool],
+    demanded: @mutable [bool8],
     order: @mutable [u32],
     plan_choice: @mutable [u32],
     best_choice: @mutable [u32],
@@ -293,8 +293,8 @@ public machine dpe_oracle_verify_u32(
     child_edges: @[u32],
     roots: @[u32],
     plan_choice: @[u32],
-    active: @mutable [bool],
-    complete: @mutable [bool],
+    active: @mutable [bool8],
+    complete: @mutable [bool8],
     verify_stack: @mutable [|bo|::OracleVerifyFrameU32]
 ) -> |bo|::OracleOutcome {
     |bo|::oracle_verify_u32(class_count, classes, choices, child_edges, roots, plan_choice, active, complete, verify_stack)
@@ -307,8 +307,8 @@ public machine dpe_noltis_tile_intrusive_u32(
     child_edges: @[u32],
     interior: @[u32],
     roots: @[u32],
-    fixed: @[bool],
-    reverse_ties: bool,
+    fixed: @[bool8],
+    reverse_ties: bool8,
     costs: @mutable [i64],
     best_choice: @mutable [u32],
     plan_choice: @mutable [u32],
@@ -343,8 +343,8 @@ public machine dpe_noltis_run_intrusive_u32(
     child_edges: @[u32],
     interior: @[u32],
     roots: @[u32],
-    reverse_ties: bool,
-    fixed: @mutable [bool],
+    reverse_ties: bool8,
+    fixed: @mutable [bool8],
     costs: @mutable [i64],
     best_choice: @mutable [u32],
     plan_choice: @mutable [u32],
@@ -381,8 +381,8 @@ public machine dpe_cover_orient_csr_u32(
     adj_neighbors: @mutable [u32],
     side_state: @mutable [u8],
     pending: @mutable [u32],
-    left_side: @mutable [bool]
-) -> bool {
+    left_side: @mutable [bool8]
+) -> bool8 {
     |nc|::cover_orient_csr_u32(vertex_count, edges, edge_count, adj_offsets, adj_cursor, adj_neighbors, side_state, pending, left_side)
 }
 
@@ -392,15 +392,15 @@ public machine dpe_cover_matching_unit_csr_u32(
     edge_count: u64,
     unit_weight: i64,
     weight: @[i64],
-    left_side: @[bool],
+    left_side: @[bool8],
     adj_offsets: @mutable [u32],
     adj_cursor: @mutable [u32],
     adj_neighbors: @mutable [u32],
     mate: @mutable [u32],
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     via: @mutable [u32],
     queue: @mutable [u32],
-    selected: @mutable [bool]
+    selected: @mutable [bool8]
 ) -> |nc|::MatchingResult {
     |nc|::cover_matching_unit_csr_u32(
         vertex_count,
@@ -425,7 +425,7 @@ public machine dpe_simd_vector_roots(
     costs: @[|dp|::ClassCost],
     model: |cm|::TargetCostModel,
     roots: @[u32]
-) -> bool {
+) -> bool8 {
     |sm|::simd_vector_roots(canonical, costs, model, roots)
 }
 

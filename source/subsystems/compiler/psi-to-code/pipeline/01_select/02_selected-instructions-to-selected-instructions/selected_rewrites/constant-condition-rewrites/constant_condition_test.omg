@@ -25,7 +25,7 @@ public machine with_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -526,7 +526,7 @@ public machine test_dead_redundant_and_equivalent_compare_rewrites(
         per_unit_base: 6u64,
         cone_elements: 2u64
     };
-    mutable visited: [bool; 8];
+    mutable visited: [bool8; 8];
     mutable blk_frontier: [u32; 8];
 
     let dead_ok: |dc|::DeadCompareAdmission = |dc|::admit_dead_compare(
@@ -583,7 +583,7 @@ public machine test_dead_redundant_and_equivalent_compare_rewrites(
     let written_vregs: [u32; 1] = [1u32];
     let pred_edges: [|dc|::PredEdgeInfo; 1] = [|dc|::PredEdgeInfo { pred_block_index: 0u32, target_block_id: 101u32, param_start: 0u32, param_len: 1u32 }];
     let edge_params: [u32; 1] = [2u32];
-    let vreg_has_lit: [bool; 4] = [false, false, true, false];
+    let vreg_has_lit: [bool8; 4] = [false, false, true, false];
     let vreg_lit_bits: [u64; 4] = [0u64, 0u64, 0u64, 7u64];
     mutable unit_sites_scratch: [|dc|::EventSite; 4];
     mutable audited_scratch: [u32; 4];
@@ -848,7 +848,7 @@ public machine test_dead_compare_heapsort_compaction_and_bsearch(
     let written_vregs: [u32; 0] = [];
     let pred_edges: [|dc|::PredEdgeInfo; 0] = [];
     let edge_params: [u32; 0] = [];
-    let vreg_has_lit: [bool; 4] = [false, false, false, false];
+    let vreg_has_lit: [bool8; 4] = [false, false, false, false];
     let vreg_lit_bits: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     let acc: |dc|::DeadCompareAccounting = |dc|::DeadCompareAccounting {
         rewrite_scan: 10u64,
@@ -865,7 +865,7 @@ public machine test_dead_compare_heapsort_compaction_and_bsearch(
     mutable out_units: [u16; 4];
     mutable unit_sites_48: [|dc|::EventSite; 48];
     mutable audited: [u32; 8];
-    mutable visited: [bool; 64];
+    mutable visited: [bool8; 64];
     mutable frontier: [|dc|::EventSite; 64];
 
     let ok_shadow: |dc|::DeadCompareAdmission = |dc|::admit_shadowed_compare(

@@ -13,7 +13,7 @@ public machine run_provider_custody_test<const Test: ProviderCustodyTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

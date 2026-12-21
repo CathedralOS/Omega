@@ -16,7 +16,7 @@ public data RowOperand [copy] {
     operand: u16;
     access: u8;
     reg_class: u16;
-    admitted: bool;
+    admitted: bool8;
 }
 
 public data CfgInst [copy] {
@@ -34,17 +34,17 @@ public data CfgBlock [copy] {
 
 public machine equality_sensing_reader(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == KIND_MAT_BOOL_EQ || kind == KIND_MAT_BOOL_NE || kind == KIND_BRANCH_NONZERO || kind == KIND_BRANCH_ZERO
 }
 
 data BlockScanResult [copy] {
-    ok: bool;
-    killed: bool;
+    ok: bool8;
+    killed: bool8;
 }
 
 machine clear_visited_slice(
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     limit_count: u64,
     idx: u64
 )
@@ -72,7 +72,7 @@ machine scan_block_for_equality_readers(
         true -> BlockScanResult { ok: true, killed: false },
         _ -> {
             let inst: CfgInst = insts[inst_index];
-            let reads_unit: bool = (inst.uses_unit_mask & unit_mask) != 0u64;
+            let reads_unit: bool8 = (inst.uses_unit_mask & unit_mask) != 0u64;
             transition reads_unit && !equality_sensing_reader(inst.kind) {
                 true -> BlockScanResult { ok: false, killed: false },
                 _ -> {
@@ -88,14 +88,14 @@ machine scan_block_for_equality_readers(
 
 data PushSuccsResult [copy] {
     len: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 machine push_succs_dfs(
     succs: @[u32],
     succ_index: u64,
     succ_end: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     frontier: @mutable [u32],
     f_len: u64
 ) -> PushSuccsResult
@@ -135,11 +135,11 @@ machine equality_dfs_loop(
     insts: @[CfgInst],
     succs: @[u32],
     unit_mask: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     frontier: @mutable [u32],
     f_len: u64,
     rem_unvisited: u64
-) -> bool
+) -> bool8
     requires f_len <= frontier.length && frontier.length <= 1048576u64 && rem_unvisited <= 1048576u64
     terminates by 2u64 * rem_unvisited + f_len {
     transition f_len == 0u64 {
@@ -203,9 +203,9 @@ public machine swapped_unit_readers_equality_only(
     block_index: u64,
     consumer_offset: u64,
     unit_mask: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     frontier: @mutable [u32]
-) -> bool {
+) -> bool8 {
     let vis_cap: u64 = visited.length;
     transition unit_mask == 0u64 || block_index >= blocks.length || vis_cap < blocks.length || vis_cap > 1048576u64 || frontier.length > 1048576u64 {
         true -> false,
@@ -257,7 +257,7 @@ machine validate_row_operands_loop(
     op_index: u64,
     survives: u64,
     first_class: u16
-) -> bool
+) -> bool8
     requires op_index <= operands.length
     terminates by operands.length - op_index {
     transition op_index >= operands.length {
@@ -265,7 +265,7 @@ machine validate_row_operands_loop(
         _ -> {
             let op: RowOperand = operands[op_index];
             let want_access: u8 = expected_row_access(op_index, survives);
-            let ok: bool = (op.operand as u64) == op_index && op.access == want_access && op.admitted && op.reg_class == first_class;
+            let ok: bool8 = (op.operand as u64) == op_index && op.access == want_access && op.admitted && op.reg_class == first_class;
             transition !ok {
                 true -> false,
                 _ -> validate_row_operands_loop(operands, op_index + 1u64, survives, first_class)
@@ -286,12 +286,12 @@ machine expected_row_access(
 
 public machine validate_immediate_row(
     operands: @[RowOperand],
-    binds_surviving: bool,
-    binds_result: bool,
-    scalar_result: bool,
-    implicit_defs_empty: bool,
-    row_units_admitted: bool
-) -> bool {
+    binds_surviving: bool8,
+    binds_result: bool8,
+    scalar_result: bool8,
+    implicit_defs_empty: bool8,
+    row_units_admitted: bool8
+) -> bool8 {
     let survives: u64 = bool_to_u64(binds_surviving);
     let expected_len: u64 = expected_row_len(binds_surviving, binds_result);
     transition operands.length != expected_len || implicit_defs_empty != scalar_result || !row_units_admitted {
@@ -306,8 +306,8 @@ public machine validate_immediate_row(
 }
 
 machine expected_row_len(
-    binds_surviving: bool,
-    binds_result: bool
+    binds_surviving: bool8,
+    binds_result: bool8
 ) -> u64 {
     transition binds_surviving {
         true -> {
@@ -326,7 +326,7 @@ machine expected_row_len(
 }
 
 machine bool_to_u64(
-    v: bool
+    v: bool8
 ) -> u64 {
     transition v {
         true -> 1u64,

@@ -32,18 +32,18 @@ public data VectorEmitConfig [copy] {
     bound: |vs|::VectorUniform;
     target: |vs|::VectorLoopTarget;
     lane_bytes: u64;
-    is_float: bool;
+    is_float: bool8;
 }
 
 public data VectorEmitResult [copy] {
-    ok: bool;
+    ok: bool8;
     op_count: u64;
     next_local: u32;
     allocated_locals: u64;
 }
 
 data LocalAlloc [copy] {
-    ok: bool;
+    ok: bool8;
     next_local: u32;
     allocated: u64;
 }
@@ -61,13 +61,13 @@ data StreamAndAlloc [copy] {
 data GroupLocals [copy] {
     elem_index: u32;
     elem_limit: u32;
-    has_off_s2: bool;
+    has_off_s2: bool8;
     off_s2: u32;
-    has_off_s4: bool;
+    has_off_s4: bool8;
     off_s4: u32;
-    has_packed: bool;
+    has_packed: bool8;
     packed: u32;
-    has_abs_scratch: bool;
+    has_abs_scratch: bool8;
     abs_left: u32;
     abs_right: u32;
     acc0: u32;
@@ -410,7 +410,7 @@ machine alloc_pair_locals_loop(
     out_local_types: @mutable [u8],
     nodes: @[|vs|::VectorNode],
     node_count: u64,
-    pair_has: @mutable [bool],
+    pair_has: @mutable [bool8],
     pair_locals: @mutable [u32],
     cursor: u64,
     al: LocalAlloc
@@ -438,9 +438,9 @@ machine alloc_pair_locals_loop(
 
 machine alloc_saved_locals_loop(
     out_local_types: @mutable [u8],
-    reused: @[bool],
+    reused: @[bool8],
     node_count: u64,
-    saved_has: @mutable [bool],
+    saved_has: @mutable [bool8],
     saved_locals: @mutable [u32],
     cursor: u64,
     al: LocalAlloc
@@ -505,8 +505,8 @@ machine emit_load_widening_i16_to_i32(
     gl: GroupLocals,
     base_local: u32,
     arr_offset: u64,
-    signed: bool,
-    has_pair: bool,
+    signed: bool8,
+    has_pair: bool8,
     pair_local: u32,
     copy: u64,
     width: u32
@@ -559,8 +559,8 @@ machine emit_load_widening_i8_to_i16(
     gl: GroupLocals,
     base_local: u32,
     arr_offset: u64,
-    signed: bool,
-    has_pair: bool,
+    signed: bool8,
+    has_pair: bool8,
     pair_local: u32,
     copy: u64,
     width: u32
@@ -613,8 +613,8 @@ machine emit_load_widening_i8_to_i32(
     gl: GroupLocals,
     base_local: u32,
     arr_offset: u64,
-    signed: bool,
-    has_pair: bool,
+    signed: bool8,
+    has_pair: bool8,
     pair_local: u32,
     copy: u64,
     width: u32
@@ -677,7 +677,7 @@ machine emit_load_node(
     gl: GroupLocals,
     node: |vs|::VectorNode,
     base_local: u32,
-    has_pair: bool,
+    has_pair: bool8,
     pair_local: u32,
     lanes: u32,
     copy: u64,
@@ -753,7 +753,7 @@ machine emit_abs_diff_node(
     s: |am|::EmitStreamResult,
     gl: GroupLocals,
     lane_bytes: u64,
-    signed: bool
+    signed: bool8
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -856,7 +856,7 @@ machine emit_compute_node(
     gl: GroupLocals,
     node: |vs|::VectorNode,
     base_local: u32,
-    has_pair: bool,
+    has_pair: bool8,
     pair_local: u32,
     lanes: u32,
     copy: u64,
@@ -927,9 +927,9 @@ machine emit_expression_loop(
     steps: @[|vs|::VectorScheduleStep],
     step_count: u64,
     load_bases: @[u32],
-    pair_has: @[bool],
+    pair_has: @[bool8],
     pair_locals: @[u32],
-    saved_has: @[bool],
+    saved_has: @[bool8],
     saved_locals: @[u32],
     splat_locals: @[u32],
     broadcast_count: u64,
@@ -1113,9 +1113,9 @@ machine emit_group_copies_loop(
     steps: @[|vs|::VectorScheduleStep],
     step_count: u64,
     load_bases: @[u32],
-    pair_has: @[bool],
+    pair_has: @[bool8],
     pair_locals: @[u32],
-    saved_has: @[bool],
+    saved_has: @[bool8],
     saved_locals: @[u32],
     splat_locals: @[u32],
     broadcast_count: u64,
@@ -1258,9 +1258,9 @@ machine emit_group(
     steps: @[|vs|::VectorScheduleStep],
     step_count: u64,
     load_bases: @[u32],
-    pair_has: @[bool],
+    pair_has: @[bool8],
     pair_locals: @[u32],
-    saved_has: @[bool],
+    saved_has: @[bool8],
     saved_locals: @[u32],
     splat_locals: @[u32],
     broadcast_count: u64,
@@ -1379,7 +1379,7 @@ machine emit_horizontal_sum(
 machine emit_acc_zero_if(
     out_ops: @mutable [|am|::WasmOp],
     out_local_types: @mutable [u8],
-    enabled: bool,
+    enabled: bool8,
     s: |am|::EmitStreamResult,
     al: LocalAlloc
 ) -> AllocOne
@@ -1393,7 +1393,7 @@ machine emit_acc_zero_if(
 
 machine emit_acc_zero_op(
     out_ops: @mutable [|am|::WasmOp],
-    enabled: bool,
+    enabled: bool8,
     local: u32,
     s: |am|::EmitStreamResult
 ) -> |am|::EmitStreamResult
@@ -1460,13 +1460,13 @@ machine setup_prologue_and_locals(
     sched: @|vs|::VectorScheduleResult,
     nodes: @[|vs|::VectorNode],
     node_count: u64,
-    reused: @[bool],
+    reused: @[bool8],
     broadcasts: @[|vs|::VectorUniform],
     load_bases: @mutable [u32],
     splat_locals: @mutable [u32],
-    pair_has: @mutable [bool],
+    pair_has: @mutable [bool8],
     pair_locals: @mutable [u32],
-    saved_has: @mutable [bool],
+    saved_has: @mutable [bool8],
     saved_locals: @mutable [u32],
     out_ops: @mutable [|am|::WasmOp],
     out_local_types: @mutable [u8],
@@ -1481,7 +1481,7 @@ machine setup_prologue_and_locals(
     ensures result.stream.count <= out_ops.length && result.alloc.allocated <= out_local_types.length {
     let a_idx: AllocOne = alloc_local(out_local_types, al0, VALTYPE_I32);
     let a_lim: AllocOne = alloc_local(out_local_types, a_idx.alloc, VALTYPE_I32);
-    let narrow: bool = cfg.target.kind == |vs|::TARGET_MAP && cfg.target.output.stride != cfg.lane_bytes;
+    let narrow: bool8 = cfg.target.kind == |vs|::TARGET_MAP && cfg.target.output.stride != cfg.lane_bytes;
     let a_pack: AllocOne = match narrow {
         true -> alloc_local(out_local_types, a_lim.alloc, VALTYPE_V128),
         false -> AllocOne { alloc: a_lim.alloc, local: 0u32 }
@@ -1520,7 +1520,7 @@ machine setup_prologue_and_locals(
         true -> alloc_local(out_local_types, a_absl.alloc, VALTYPE_V128),
         false -> AllocOne { alloc: a_absl.alloc, local: 0u32 }
     };
-    let is_red: bool = cfg.target.kind == |vs|::TARGET_REDUCTION;
+    let is_red: bool8 = cfg.target.kind == |vs|::TARGET_REDUCTION;
     let a_acc0: AllocOne = emit_acc_zero_if(out_ops, out_local_types, is_red, sa_splats.stream, a_absr.alloc);
     let a_acc1: AllocOne = emit_acc_zero_if(out_ops, out_local_types, is_red && sched.width >= 2u32, sa_splats.stream, a_acc0.alloc);
     let a_acc2: AllocOne = emit_acc_zero_if(out_ops, out_local_types, is_red && sched.width >= 3u32, sa_splats.stream, a_acc1.alloc);
@@ -1562,7 +1562,7 @@ public machine emit_counted_loop(
     nodes: @[|vs|::VectorNode],
     node_count: u64,
     steps: @[|vs|::VectorScheduleStep],
-    reused: @[bool],
+    reused: @[bool8],
     broadcasts: @[|vs|::VectorUniform],
     start_local: u32,
     out_ops: @mutable [|am|::WasmOp],
@@ -1587,9 +1587,9 @@ public machine emit_counted_loop(
                 false -> {
                     mutable load_bases: [u32; 64] = zero_value::<[u32; 64]>();
                     mutable splat_locals: [u32; 64] = zero_value::<[u32; 64]>();
-                    mutable pair_has: [bool; 64] = zero_value::<[bool; 64]>();
+                    mutable pair_has: [bool8; 64] = zero_value::<[bool8; 64]>();
                     mutable pair_locals: [u32; 64] = zero_value::<[u32; 64]>();
-                    mutable saved_has: [bool; 64] = zero_value::<[bool; 64]>();
+                    mutable saved_has: [bool8; 64] = zero_value::<[bool8; 64]>();
                     mutable saved_locals: [u32; 64] = zero_value::<[u32; 64]>();
                     let s0: |am|::EmitStreamResult = |am|::EmitStreamResult { ok: true, count: start_op_cursor };
                     let al0: LocalAlloc = LocalAlloc { ok: true, next_local: start_local, allocated: 0u64 };
@@ -1611,7 +1611,7 @@ public machine emit_counted_loop(
                         s0,
                         al0
                     );
-                    let is_red: bool = cfg.target.kind == |vs|::TARGET_REDUCTION;
+                    let is_red: bool8 = cfg.target.kind == |vs|::TARGET_REDUCTION;
                     let s_main: |am|::EmitStreamResult = match sched.width > 1u32 {
                         true -> {
                             let g1: |am|::EmitStreamResult = emit_group(

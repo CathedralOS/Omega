@@ -62,15 +62,15 @@ public data DirectBoundaryRecord [copy] {
     callable_identifier: u64;
     canonical_requirement_identifier: u64;
     execution_kind: u64;
-    has_canonical_declaration: bool;
-    has_checked_float_candidate: bool;
+    has_canonical_declaration: bool8;
+    has_checked_float_candidate: bool8;
 }
 
 public data ServiceSchemaMethodRecord [copy] {
     requirement_identifier: u64;
     completion_kind: u64;
-    terminates_guarantee: bool;
-    has_result: bool;
+    terminates_guarantee: bool8;
+    has_result: bool8;
     result_type_identifier: u64;
 }
 
@@ -86,8 +86,8 @@ public data NumericLeafRecord [copy] {
     boundary_identifier: u64;
     callable_identifier: u64;
     target_identifier: u64;
-    is_numeric_primitive: bool;
-    has_target_realization: bool;
+    is_numeric_primitive: bool8;
+    has_target_realization: bool8;
 }
 
 public data NumericReviewSummary [copy] {
@@ -109,7 +109,7 @@ public data ReachedRequirementRecord [copy] {
     boundary_identifier: u64;
     requirement_identifier: u64;
     service_declaration_digest: u64;
-    has_non_intrinsic_external_provider: bool;
+    has_non_intrinsic_external_provider: bool8;
 }
 
 public data ProviderInputValidationSummary [copy] {
@@ -130,7 +130,7 @@ data RequirementMatchSummary [copy] {
 
 public machine calling_custody_valid(
     method: ServiceSchemaMethodRecord
-) -> bool {
+) -> bool8 {
     transition method.has_result {
         true -> {
             method.result_type_identifier != 0u64
@@ -143,12 +143,12 @@ public machine calling_custody_valid(
 
 public machine target_supports_linux_syscall(
     target_identifier: u64
-) -> bool {
+) -> bool8 {
     target_identifier == TARGET_LINUX_X64 || target_identifier == TARGET_LINUX_ARM64
 }
 
 data DuplicateCheck [copy] {
-    found: bool;
+    found: bool8;
     identifier: u64;
 }
 
@@ -551,7 +551,7 @@ machine has_duplicate_callable_among_requested(
     requested_boundaries: @[u64],
     inner_index: u64,
     outer_callable_identifier: u64
-) -> bool
+) -> bool8
     requires inner_index <= requested_boundaries.length
     terminates by (requested_boundaries.length - inner_index) -> |nat|::Nat::Descending {
     transition inner_index >= requested_boundaries.length {
@@ -645,7 +645,7 @@ machine review_numeric_bindings_loop(
                                     }
                                 },
                                 false -> {
-                                    let valid_additional: bool = boundary.execution_kind == EXECUTION_NUMERIC_CATALOG_INTRINSIC || (boundary.execution_kind == EXECUTION_NUMERIC_CHECKED_MACHINE
+                                    let valid_additional: bool8 = boundary.execution_kind == EXECUTION_NUMERIC_CATALOG_INTRINSIC || (boundary.execution_kind == EXECUTION_NUMERIC_CHECKED_MACHINE
                                         && boundary.has_checked_float_candidate);
                                     transition !valid_additional {
                                         true -> {
@@ -770,7 +770,7 @@ machine binding_already_supplied_earlier(
     requirement_identifier: u64,
     earlier_index: u64,
     current_index: u64
-) -> bool
+) -> bool8
     requires earlier_index <= current_index
     requires current_index <= materializations.length
     terminates by (current_index - earlier_index) -> |nat|::Nat::Descending {
@@ -983,22 +983,22 @@ public const REVIEW_BINDING_ERR_UNUSED_NON_IMPORT: u64 = 4u64;
 
 public data ProviderDemandTrustCheck [copy] {
     demand_kind: u64;
-    requires_host_trust: bool;
-    has_host_producer_trust: bool;
+    requires_host_trust: bool8;
+    has_host_producer_trust: bool8;
     authorized_manifest_identity_hash: u64;
     demanded_manifest_identity_hash: u64;
 }
 
 public data ReviewBindingApplicationRow [copy] {
     boundary_identifier: u64;
-    has_checked_declaration: bool;
-    has_callable_identity: bool;
-    normalization_ok: bool;
+    has_checked_declaration: bool8;
+    has_callable_identity: bool8;
+    normalization_ok: bool8;
 }
 
 public data ReviewUnusedGenericImportRow [copy] {
     requirement_identifier: u64;
-    normalization_ok: bool;
+    normalization_ok: bool8;
     normalized_locator_kind: u64;
 }
 
@@ -1014,7 +1014,7 @@ public data ReviewBindingsValidationSummary [copy] {
 public machine admit_provider_demand_trust(
     check: ProviderDemandTrustCheck
 ) -> u64 {
-    let valid_kind: bool = check.demand_kind == DEMAND_KIND_UNSCOPED || check.demand_kind == DEMAND_KIND_TARGET;
+    let valid_kind: bool8 = check.demand_kind == DEMAND_KIND_UNSCOPED || check.demand_kind == DEMAND_KIND_TARGET;
     match valid_kind {
         false -> PROVIDER_TRUST_ERR_INVALID_DEMAND_KIND,
         true -> {

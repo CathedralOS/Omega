@@ -11,7 +11,7 @@ public data RefStorageRow [copy] {
 }
 
 public data TableOpResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -20,7 +20,7 @@ public machine key_lt(
     a_path: u64,
     b_place: u32,
     b_path: u64
-) -> bool {
+) -> bool8 {
     a_place < b_place || (a_place == b_place && a_path < b_path)
 }
 
@@ -29,7 +29,7 @@ public machine key_eq(
     a_path: u64,
     b_place: u32,
     b_path: u64
-) -> bool {
+) -> bool8 {
     a_place == b_place && a_path == b_path
 }
 
@@ -70,7 +70,7 @@ machine rows_strictly_sorted_loop(
     rows: @[RefStorageRow],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= rows.length && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -185,7 +185,7 @@ machine is_moved_loop(
     place: u32,
     path_hash: u64,
     i: u64
-) -> bool
+) -> bool8
     requires moved_places.length == moved_paths.length && i <= moved_places.length
     terminates by moved_places.length - i {
     transition i < moved_places.length {
@@ -245,7 +245,7 @@ machine has_dup_dest_inner(
     paths: @[u64],
     i: u64,
     j: u64
-) -> bool
+) -> bool8
     requires places.length == paths.length && i < places.length && j <= places.length
     terminates by places.length - j {
     transition j < places.length {
@@ -262,7 +262,7 @@ machine has_dup_dest_outer(
     places: @[u32],
     paths: @[u64],
     i: u64
-) -> bool
+) -> bool8
     requires places.length == paths.length && i <= places.length
     terminates by places.length - i {
     transition i < places.length {
@@ -278,7 +278,7 @@ machine has_dup_dest_outer(
 public machine destinations_are_disjoint(
     places: @[u32],
     paths: @[u64]
-) -> bool
+) -> bool8
     requires places.length == paths.length {
     !has_dup_dest_outer(places, paths, 0u64)
 }

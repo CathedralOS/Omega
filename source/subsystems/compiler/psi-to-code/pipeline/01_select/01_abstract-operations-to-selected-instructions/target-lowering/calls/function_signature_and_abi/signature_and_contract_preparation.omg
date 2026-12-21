@@ -101,14 +101,14 @@ public data FunctionResultInput [copy] {
     scalar_value_id: u32;
     scalar_type: |abi_shapes|::ScalarTypeDescriptor;
     structural_type: u32;
-    structural_home_valid: bool;
+    structural_home_valid: bool8;
     structural_home_shape: |abi_shapes|::ValueShape;
 }
 
 public data EvaluatedCallPlan [copy] {
     calling_policy: u8;
     parameter_count: u64;
-    has_result: bool;
+    has_result: bool8;
     result_shape: |abi_shapes|::ValueShape;
 }
 
@@ -132,7 +132,7 @@ public data PreparedSignatureResult [copy] {
     status: u8;
     scalar_count: u64;
     structural_count: u64;
-    has_result: bool;
+    has_result: bool8;
     result_shape: |abi_shapes|::ValueShape;
     offending_id: u32;
 }
@@ -140,7 +140,7 @@ public data PreparedSignatureResult [copy] {
 public data FixedScalarAbiResult [copy] {
     status: u8;
     parameter_count: u64;
-    has_result: bool;
+    has_result: bool8;
     result_value_id: u32;
     result_shape: |abi_shapes|::ValueShape;
     offending_id: u32;
@@ -156,7 +156,7 @@ public data MixedStructuralScalarAbiResult [copy] {
 }
 
 public data OptimizationNodeSummary [copy] {
-    has_psi_operation: bool;
+    has_psi_operation: bool8;
     psi_operation: u32;
     definition_count: u32;
     single_definition_value: u32;
@@ -167,14 +167,14 @@ public data OptimizationNodeSummary [copy] {
 }
 
 public data TargetOperationSummary [copy] {
-    is_cleanup_call: bool;
+    is_cleanup_call: bool8;
     operation_tag: u32;
 }
 
 public data RetainedInstructionRow [copy] {
-    has_source: bool;
+    has_source: bool8;
     psi_operation: u32;
-    has_result: bool;
+    has_result: bool8;
     result_value: u32;
     work_units: u64;
     effect_input: u32;
@@ -193,7 +193,7 @@ public data FunctionContractInput [copy] {
     source_machine: u32;
     unit_machine: u32;
     target_machine: u32;
-    has_mixed_structural_scalar_abi: bool;
+    has_mixed_structural_scalar_abi: bool8;
     graph_parameter_count: u32;
     declared_place_count: u32;
 }
@@ -204,7 +204,7 @@ public data FunctionContractResult [copy] {
 }
 
 public data BoundaryCallOperationEntry [copy] {
-    is_boundary_call: bool;
+    is_boundary_call: bool8;
     psi_operation: u32;
     boundary_id: u32;
     scalar_argument_count: u32;
@@ -224,7 +224,7 @@ public data SettlementRealizationEntry [copy] {
 }
 
 public data UnsupportedScalarCallResult [copy] {
-    found_unsupported: bool;
+    found_unsupported: bool8;
     psi_operation: u32;
     boundary_id: u32;
 }
@@ -493,7 +493,7 @@ machine write_structural_placements_loop(
 public machine prepare_function_signature(
     machine_id: u32,
     target_calling_policy: u8,
-    disable_x86_64_internal_vector128: bool,
+    disable_x86_64_internal_vector128: bool8,
     scalar_inputs: @[ScalarParameterInput],
     scalar_count: u64,
     structural_inputs: @[StructuralParameterInput],
@@ -501,7 +501,7 @@ public machine prepare_function_signature(
     function_result: FunctionResultInput,
     type_catalog: @[|abi_shapes|::StructuralTypeLayoutEntry],
     catalog_count: u64,
-    has_scalar_abi: bool,
+    has_scalar_abi: bool8,
     active_plan: EvaluatedCallPlan,
     active_plan_shapes: @[|abi_shapes|::ValueShape],
     scratch_scalar_shapes: @mutable [|abi_shapes|::ValueShape],
@@ -590,7 +590,7 @@ public machine prepare_function_signature(
                                         }
                                     },
                                 true -> {
-                                    let has_expected_result: bool = function_result.result_kind != FUNCTION_RESULT_UNIT;
+                                    let has_expected_result: bool8 = function_result.result_kind != FUNCTION_RESULT_UNIT;
                                     let expected_result_shape: |abi_shapes|::ValueShape = match {
                                         function_result.result_kind == FUNCTION_RESULT_UNIT -> |abi_shapes|::empty_value_shape(),
                                         function_result.result_kind == FUNCTION_RESULT_STRUCTURAL -> {
@@ -599,7 +599,7 @@ public machine prepare_function_signature(
                                                 catalog_count,
                                                 function_result.structural_type
                                             );
-                                            let is_vector128: bool = catalog_entry.found && catalog_entry.entry.is_internal_vector128;
+                                            let is_vector128: bool8 = catalog_entry.found && catalog_entry.entry.is_internal_vector128;
                                             |abi_shapes|::internal_owned_value_shape(
                                                 target_calling_policy,
                                                 function_result.structural_home_shape,
@@ -746,7 +746,7 @@ machine collect_fixed_scalar_shapes_loop(
     scalar_count: u64,
     parameter_index: u64,
     scratch_scalar_shapes: @mutable [|abi_shapes|::ValueShape]
-) -> bool
+) -> bool8
     requires parameter_index <= scalar_count && scalar_count <= scalar_inputs.length && scalar_count <= scratch_scalar_shapes.length
     terminates by scalar_count - parameter_index {
     match parameter_index == scalar_count {
@@ -846,8 +846,8 @@ public machine derive_fixed_scalar_function_abi(
                                                         offending_id: 0u32
                                                     },
                                                 true -> {
-                                                    let wants_result: bool = function_result.result_kind == FUNCTION_RESULT_SCALAR;
-                                                    let result_matches: bool = match wants_result {
+                                                    let wants_result: bool8 = function_result.result_kind == FUNCTION_RESULT_SCALAR;
+                                                    let result_matches: bool8 = match wants_result {
                                                         false -> !active_plan.has_result,
                                                         true ->
                                                             active_plan.has_result && |abi_shapes|::value_shapes_equal(
@@ -927,7 +927,7 @@ public machine derive_fixed_scalar_function_abi(
 public machine derive_mixed_structural_scalar_function_abi(
     machine_id: u32,
     target_calling_policy: u8,
-    disable_x86_64_internal_vector128: bool,
+    disable_x86_64_internal_vector128: bool8,
     scalar_inputs: @[ScalarParameterInput],
     scalar_count: u64,
     structural_inputs: @[StructuralParameterInput],
@@ -1205,7 +1205,7 @@ machine retain_function_contracts_loop(
     entries: @[FunctionContractInput],
     function_count: u64,
     function_index: u64,
-    output_has_structural_contract: @mutable [bool]
+    output_has_structural_contract: @mutable [bool8]
 ) -> FunctionContractResult
     requires function_index <= function_count && function_count <= entries.length && function_count <= output_has_structural_contract.length
     terminates by function_count - function_index {
@@ -1234,7 +1234,7 @@ public machine retain_plan_function_contracts(
     unit_count: u64,
     target_count: u64,
     entries: @[FunctionContractInput],
-    output_has_structural_contract: @mutable [bool]
+    output_has_structural_contract: @mutable [bool8]
 ) -> FunctionContractResult {
     match source_count == unit_count && source_count == target_count {
         false -> FunctionContractResult {
@@ -1255,7 +1255,7 @@ public machine retain_plan_function_contracts(
 public machine realization_allows_scalar_boundary_arguments(
     realization_family: u8,
     builtin_kind: u8
-) -> bool {
+) -> bool8 {
     match {
         realization_family == REALIZATION_FAMILY_NORMALIZED_FOREIGN_CALL -> true,
         realization_family == REALIZATION_FAMILY_BUILTIN ->
@@ -1273,7 +1273,7 @@ machine selected_calls_contains_loop(
     psi_operation: u32,
     boundary_id: u32,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= selected_call_count && selected_call_count <= selected_calls.length
     terminates by selected_call_count - scan_index {
     match scan_index == selected_call_count {
@@ -1294,7 +1294,7 @@ machine settlement_allows_scalar_arguments_loop(
     settlement_count: u64,
     boundary_id: u32,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= settlement_count && settlement_count <= settlements.length
     terminates by settlement_count - scan_index {
     match scan_index == settlement_count {
@@ -1344,7 +1344,7 @@ machine find_unsupported_scalar_call_loop(
                         operation_index + 1u64
                     ),
                 true -> {
-                    let covered_by_selected: bool = selected_calls_contains_loop(
+                    let covered_by_selected: bool8 = selected_calls_contains_loop(
                         selected_calls,
                         selected_call_count,
                         machine_id,

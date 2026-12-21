@@ -111,8 +111,8 @@ public const STATE_BIT_EXTENDED: u16 = 256u16;
 
 public data DecodedBoundaryPlanHeader [copy] {
     status: u8;
-    accepted: bool;
-    has_dispatch: bool;
+    accepted: bool8;
+    has_dispatch: bool8;
     dispatch_parameter: u64;
 }
 
@@ -143,7 +143,7 @@ public data DecodedValueLocation [copy] {
     reg_family: u8;
     reg_index: u8;
     pointer_kind: u8;
-    has_copy: bool;
+    has_copy: bool8;
     stack_byte_offset: u32;
     value_byte_offset: u32;
     byte_size: u32;
@@ -160,15 +160,15 @@ public data DecodedEntryControl [copy] {
 }
 
 public data MachineStateFlags [copy] {
-    general_registers: bool;
-    vector_registers: bool;
-    flags: bool;
-    instruction_pointer: bool;
-    stack_pointer: bool;
-    segment_state: bool;
-    control_state: bool;
-    debug_state: bool;
-    extended_state: bool;
+    general_registers: bool8;
+    vector_registers: bool8;
+    flags: bool8;
+    instruction_pointer: bool8;
+    stack_pointer: bool8;
+    segment_state: bool8;
+    control_state: bool8;
+    debug_state: bool8;
+    extended_state: bool8;
 }
 
 public data DecodedStatePlan [copy] {
@@ -206,7 +206,7 @@ public machine decode_boundary_plan_header(
     result_variant: u8,
     table_args_variant: u8,
     dispatch_param_id: u64,
-    rejection_utf8_valid: bool
+    rejection_utf8_valid: bool8
 ) -> DecodedBoundaryPlanHeader {
     match result_variant == PLAN_RESULT_ACCEPTED {
         true ->
@@ -322,7 +322,7 @@ public machine decode_callback_materialization_target(
         slots: @[u64],
         index: u64,
         end: u64
-    ) -> bool
+    ) -> bool8
         requires index <= end && end <= slots.length
         terminates by end - index {
         transition {
@@ -407,8 +407,8 @@ public machine decode_value_shape(
                                 false ->
                                     match class_tag == VALUE_CLASS_SYSV_AGGREGATE {
                                         true -> {
-                                            let first_ok: bool = sysv_first == EIGHTBYTE_INTEGER || sysv_first == EIGHTBYTE_SSE;
-                                            let second_ok: bool = sysv_second == EIGHTBYTE_INTEGER || sysv_second == EIGHTBYTE_SSE;
+                                            let first_ok: bool8 = sysv_first == EIGHTBYTE_INTEGER || sysv_first == EIGHTBYTE_SSE;
+                                            let second_ok: bool8 = sysv_second == EIGHTBYTE_INTEGER || sysv_second == EIGHTBYTE_SSE;
                                             match first_ok && second_ok {
                                                 true ->
                                                     DecodedValueShape {
@@ -483,7 +483,7 @@ public machine decode_value_location(
     reg_family: u8,
     reg_index_u64: u64,
     pointer_kind: u8,
-    has_copy: bool,
+    has_copy: bool8,
     stack_byte_offset_u64: u64,
     value_byte_offset_u64: u64,
     byte_size_u64: u64,
@@ -612,7 +612,7 @@ public machine decode_entry_control_and_policy(
     number_reg_family: u8,
     number_reg_index_u64: u64,
     immediate_u64: u64,
-    target_has_native_syscall: bool
+    target_has_native_syscall: bool8
 ) -> DecodedEntryControl {
     match kind == ENTRY_CTRL_CALL_RETURN || kind == ENTRY_CTRL_INTERRUPT_RETURN {
         true ->
@@ -736,10 +736,10 @@ public machine decode_state_plan(
     preemption_kind: u8,
     preemption_max_depth_u64: u64
 ) -> DecodedStatePlan {
-    let regime_valid: bool = regime_kind == REGIME_X86_LONG64 || regime_kind == REGIME_AARCH64_A64 || regime_kind == REGIME_WASM32_LINEAR || regime_kind == REGIME_WASM64_LINEAR
+    let regime_valid: bool8 = regime_kind == REGIME_X86_LONG64 || regime_kind == REGIME_AARCH64_A64 || regime_kind == REGIME_WASM32_LINEAR || regime_kind == REGIME_WASM64_LINEAR
         || regime_kind == REGIME_ALPHA || regime_kind == REGIME_RISCV64;
-    let stack_valid: bool = stack_kind == STACK_INTERRUPTED || stack_kind == STACK_DEDICATED || stack_kind == STACK_PROVIDER_SELECTED;
-    let preempt_valid: bool = preemption_kind == PREEMPT_NOT_APPLICABLE || preemption_kind == PREEMPT_MASKED || preemption_kind == PREEMPT_NESTABLE
+    let stack_valid: bool8 = stack_kind == STACK_INTERRUPTED || stack_kind == STACK_DEDICATED || stack_kind == STACK_PROVIDER_SELECTED;
+    let preempt_valid: bool8 = preemption_kind == PREEMPT_NOT_APPLICABLE || preemption_kind == PREEMPT_MASKED || preemption_kind == PREEMPT_NESTABLE
         || preemption_kind == PREEMPT_PROVIDER_DEFINED;
     match !(regime_valid && stack_valid && preempt_valid) {
         true -> DecodedStatePlan { status: DECODE_ERR_UNKNOWN_VARIANT, .. },

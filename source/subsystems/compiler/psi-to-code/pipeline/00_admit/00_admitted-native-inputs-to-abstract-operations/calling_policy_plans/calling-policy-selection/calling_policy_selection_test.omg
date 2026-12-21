@@ -13,7 +13,7 @@ public machine run_admit_calling_policy_selection_test<const Test: AdmitCallingP
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {

@@ -5,11 +5,11 @@ use floats_scalars_and_interrupts.omg as fsi;
 use scalar_expressions_and_views.omg as sev;
 
 public machine floats_scalars_can_widen_int(
-    src_signed: bool,
+    src_signed: bool8,
     src_bits: u16,
-    dst_signed: bool,
+    dst_signed: bool8,
     dst_bits: u16
-) -> bool {
+) -> bool8 {
     |fsi|::can_widen_int(src_signed, src_bits, dst_signed, dst_bits)
 }
 
@@ -155,13 +155,13 @@ public machine floats_scalars_lower_integer_widen_into(
     integers: @mutable [|fsi|::ScalarDefEntry],
     scalar_homes: @mutable [|fsi|::ScalarDefEntry],
     counts: @mutable |fsi|::ScalarHomeCounts,
-    nonreturning_boundary: bool,
+    nonreturning_boundary: bool8,
     psi_operation: u64,
     result_value: u64,
     operand_value: u64,
-    src_signed: bool,
+    src_signed: bool8,
     src_bits: u16,
-    dst_signed: bool,
+    dst_signed: bool8,
     dst_bits: u16
 ) -> u8
     requires counts.int_count <= integers.length
@@ -187,12 +187,12 @@ public machine floats_scalars_lower_integer_constant_u64_into(
     integers: @mutable [|fsi|::ScalarDefEntry],
     scalar_homes: @mutable [|fsi|::ScalarDefEntry],
     counts: @mutable |fsi|::ScalarHomeCounts,
-    nonreturning_boundary: bool,
+    nonreturning_boundary: bool8,
     psi_operation: u64,
     result_value: u64,
-    int_signed: bool,
+    int_signed: bool8,
     int_bits: u16,
-    admits_value: bool
+    admits_value: bool8
 ) -> u8
     requires counts.int_count <= integers.length
     requires counts.home_count <= scalar_homes.length

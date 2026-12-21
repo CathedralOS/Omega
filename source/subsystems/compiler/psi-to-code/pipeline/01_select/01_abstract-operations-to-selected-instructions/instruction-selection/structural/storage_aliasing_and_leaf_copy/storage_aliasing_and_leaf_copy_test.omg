@@ -7,7 +7,7 @@ public trait StorageAliasingAndLeafCopyTests {
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -434,7 +434,7 @@ machine make_base_leaf_copy_input(
 
 machine lc_status_is_ok(
     s: |lcl|::LcStatus
-) -> bool {
+) -> bool8 {
     match s {
         |lcl|::LcStatus::Ok -> true,
         _ -> false
@@ -443,7 +443,7 @@ machine lc_status_is_ok(
 
 machine lc_status_is_invalid(
     s: |lcl|::LcStatus
-) -> bool {
+) -> bool8 {
     match s {
         |lcl|::LcStatus::InvalidError -> true,
         _ -> false
@@ -452,7 +452,7 @@ machine lc_status_is_invalid(
 
 machine lc_status_is_custody(
     s: |lcl|::LcStatus
-) -> bool {
+) -> bool8 {
     match s {
         |lcl|::LcStatus::CustodyError -> true,
         _ -> false
@@ -955,7 +955,7 @@ public machine test_sorted_membership()
 
 machine lc_status_is_capacity(
     s: |lcl|::LcStatus
-) -> bool {
+) -> bool8 {
     match s {
         |lcl|::LcStatus::CapacityError -> true,
         _ -> false
@@ -1017,7 +1017,7 @@ machine emit_local_slot_copies_20(
     pending_ops: @mutable [|lcl|::LcPendingOperation],
     scratch: @mutable [|aliasing|::TransportFragmentEntry],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 20u64
     terminates by 20u64 - idx {
     transition idx < 20u64 {

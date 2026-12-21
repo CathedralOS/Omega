@@ -25,19 +25,19 @@ public const CONSUMER_REJECT_CROSS_TYPE_ALL_OPERANDS: u8 = 2u8;
 public const CONSUMER_REJECT_BOTH_ALL_OPERANDS: u8 = 3u8;
 
 public data AliasDefinitionRow [copy] {
-    is_dead_elidable_scalar: bool;
-    has_ownership_events: bool;
+    is_dead_elidable_scalar: bool8;
+    has_ownership_events: bool8;
     // Zero means the instruction has no scalar result.
     result_value_id: u64;
     definition_kind: u8;
-    has_empty_path_or_indices: bool;
-    has_case_filter: bool;
+    has_empty_path_or_indices: bool8;
+    has_case_filter: bool8;
     source_type: |aps|::ScalarTypeDesc;
     result_type: |aps|::ScalarTypeDesc;
 }
 
 public data AliasConsumerRow [copy] {
-    is_dead_elidable_scalar: bool;
+    is_dead_elidable_scalar: bool8;
     consumer_policy: u8;
     stored_value_id: u64;
     operand_start: u64;
@@ -46,7 +46,7 @@ public data AliasConsumerRow [copy] {
 
 public machine is_alias_candidate(
     row: AliasDefinitionRow
-) -> bool {
+) -> bool8 {
     match row.is_dead_elidable_scalar || row.has_ownership_events || row.result_value_id == 0u64 {
         true -> false,
         false ->
@@ -86,14 +86,14 @@ machine alias_state(
 public machine can_alias(
     states: @[u8],
     value_id: u64
-) -> bool {
+) -> bool8 {
     (alias_state(states, value_id) & ALIAS_CROSS_TYPE_BIT) != 0u8
 }
 
 public machine can_alias_same_type(
     states: @[u8],
     value_id: u64
-) -> bool {
+) -> bool8 {
     (alias_state(states, value_id) & ALIAS_SAME_TYPE_BIT) != 0u8
 }
 
@@ -102,8 +102,8 @@ machine update_permissions(
     states: @mutable [u8],
     value_id: u64,
     bits: u8,
-    enable: bool
-) -> bool
+    enable: bool8
+) -> bool8
     requires bits <= ALIAS_BOTH_BITS {
     transition value_id > 0u64 {
         false -> false,
@@ -139,7 +139,7 @@ machine reject_both_and_count(
     value_id: u64,
     remaining_aliasable: u64
 ) -> u64 {
-    let changed: bool = update_permissions(states, value_id, ALIAS_BOTH_BITS, false);
+    let changed: bool8 = update_permissions(states, value_id, ALIAS_BOTH_BITS, false);
     transition changed && remaining_aliasable > 0u64 {
         true -> remaining_aliasable - 1u64,
         false -> remaining_aliasable
@@ -197,7 +197,7 @@ public machine analyze_conversion_alias_plan(
     ) -> u64
         requires count <= limit
         ensures result <= limit {
-        let added: bool = update_permissions(states, value_id, ALIAS_BOTH_BITS, true);
+        let added: bool8 = update_permissions(states, value_id, ALIAS_BOTH_BITS, true);
         transition added && count < limit {
             true -> count + 1u64,
             false -> count

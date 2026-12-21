@@ -13,7 +13,7 @@ public machine run_driver_dispatch_and_runtime_test<const Test: NativeDriverDisp
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {

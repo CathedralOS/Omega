@@ -64,7 +64,7 @@ public data IntraBlockFloatInterval [copy] {
     value_id: u32;
     def_index: u32;
     last_use_index: u32;
-    eligible: bool;
+    eligible: bool8;
 }
 
 public data Float64CandidateRow [copy] {
@@ -73,9 +73,9 @@ public data Float64CandidateRow [copy] {
     block_index: u32;
     def_index: u32;
     last_use_index: u32;
-    used_in_other_block: bool;
-    has_fp_use: bool;
-    unsupported: bool;
+    used_in_other_block: bool8;
+    has_fp_use: bool8;
+    unsupported: bool8;
 }
 
 public data Float64BindingEdge [copy] {
@@ -86,7 +86,7 @@ public data Float64BindingEdge [copy] {
 public data LiveFloatEntry [copy] {
     value_id: u32;
     register_id: u32;
-    vec_only: bool;
+    vec_only: bool8;
 }
 
 // Mirrors target residency cap constants (lines 24-41, 767-770, 1129-1145).
@@ -94,7 +94,7 @@ public machine target_float_residency_caps(
     architecture: u8,
     object_format: u8
 ) -> FloatResidencyCaps {
-    let valid_format: bool = object_format == FMT_ELF || object_format == FMT_MACHO || object_format == FMT_COFF;
+    let valid_format: bool8 = object_format == FMT_ELF || object_format == FMT_MACHO || object_format == FMT_COFF;
     match !valid_format {
         true ->
             FloatResidencyCaps {
@@ -155,20 +155,20 @@ public machine target_float_residency_caps(
 
 // Mirrors `is_register_float_placement` (lines 305-315).
 public machine is_register_float_placement(
-    is_float_class: bool,
+    is_float_class: bool8,
     location_count: u64,
-    is_single_register: bool,
+    is_single_register: bool8,
     value_byte_offset: u32,
     location_byte_size: u32,
     shape_byte_size: u32
-) -> bool {
+) -> bool8 {
     is_float_class && location_count == 1u64 && is_single_register && value_byte_offset == 0u32 && location_byte_size == shape_byte_size && (location_byte_size == 4u32
         || location_byte_size == 8u32)
 }
 
 // Mirrors `classify_supported_float_op` (lines 381-421).
 public machine classify_supported_float_op(
-    supports_target: bool,
+    supports_target: bool8,
     op_kind: u8,
     argument_count: u64
 ) -> u8 {
@@ -206,9 +206,9 @@ public machine classify_supported_float_op(
 public machine propagate_barrier_to_block_entries_with_scratch(
     blocks: @[CfgBlockSuccessors],
     succ_pool: @[u64],
-    block_has_barrier: @[bool],
-    after_barrier_at_entry: @mutable [bool],
-    queued: @mutable [bool],
+    block_has_barrier: @[bool8],
+    after_barrier_at_entry: @mutable [bool8],
+    queued: @mutable [bool8],
     worklist: @mutable [u64]
 ) -> u64
     requires
@@ -239,7 +239,7 @@ public machine propagate_barrier_to_block_entries_with_scratch(
         succ_start: u64,
         succ_count: u64,
         edge_index: u64
-    ) -> bool
+    ) -> bool8
         requires succ_start <= succ_pool.length && succ_count <= succ_pool.length - succ_start && edge_index <= succ_count
         terminates by succ_count - edge_index {
         transition edge_index < succ_count {
@@ -256,7 +256,7 @@ public machine propagate_barrier_to_block_entries_with_scratch(
         blocks: @[CfgBlockSuccessors],
         succ_pool: @[u64],
         block_index: u64
-    ) -> bool
+    ) -> bool8
         requires block_index <=
         blocks.length
         terminates by
@@ -278,7 +278,7 @@ public machine propagate_barrier_to_block_entries_with_scratch(
     }
 
     machine mark_all_after_barrier(
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         block_index: u64
     )
         requires block_index <= flags.length
@@ -293,9 +293,9 @@ public machine propagate_barrier_to_block_entries_with_scratch(
     }
 
     machine seed_barriers(
-        block_has_barrier: @[bool],
-        flags: @mutable [bool],
-        queued: @mutable [bool],
+        block_has_barrier: @[bool8],
+        flags: @mutable [bool8],
+        queued: @mutable [bool8],
         worklist: @mutable [u64],
         block_index: u64,
         tail_index: u64
@@ -328,8 +328,8 @@ public machine propagate_barrier_to_block_entries_with_scratch(
         succ_pool: @[u64],
         succ_start: u64,
         succ_count: u64,
-        after_barrier: @mutable [bool],
-        queued: @mutable [bool],
+        after_barrier: @mutable [bool8],
+        queued: @mutable [bool8],
         worklist: @mutable [u64],
         edge_index: u64,
         tail_index: u64
@@ -365,8 +365,8 @@ public machine propagate_barrier_to_block_entries_with_scratch(
     machine walk_worklist(
         blocks: @[CfgBlockSuccessors],
         succ_pool: @[u64],
-        after_barrier: @mutable [bool],
-        queued: @mutable [bool],
+        after_barrier: @mutable [bool8],
+        queued: @mutable [bool8],
         worklist: @mutable [u64],
         head_index: u64,
         tail_index: u64
@@ -410,8 +410,8 @@ public machine propagate_barrier_to_block_entries_with_scratch(
 public machine propagate_barrier_to_block_entries(
     blocks: @[CfgBlockSuccessors],
     succ_pool: @[u64],
-    block_has_barrier: @[bool],
-    after_barrier_at_entry: @mutable [bool]
+    block_has_barrier: @[bool8],
+    after_barrier_at_entry: @mutable [bool8]
 ) -> u64
     requires
     blocks.length <= 256u64
@@ -419,7 +419,7 @@ public machine propagate_barrier_to_block_entries(
     blocks.length == block_has_barrier.length
     requires
     blocks.length == after_barrier_at_entry.length {
-    mutable queued: [bool; 256];
+    mutable queued: [bool8; 256];
     mutable worklist: [u64; 256];
     propagate_barrier_to_block_entries_with_scratch(blocks, succ_pool, block_has_barrier, after_barrier_at_entry, @mutable queued[..], @mutable worklist[..])
 }
@@ -522,7 +522,7 @@ public machine pack_intra_block_float_candidates_with_order(
         intervals: @[IntraBlockFloatInterval],
         a_idx: u64,
         b_idx: u64
-    ) -> bool
+    ) -> bool8
         requires a_idx < intervals.length && b_idx < intervals.length {
         let a_def: u32 = intervals[a_idx].def_index;
         let b_def: u32 = intervals[b_idx].def_index;
@@ -534,7 +534,7 @@ public machine pack_intra_block_float_candidates_with_order(
         order: @[u64],
         count: u64,
         pos: u64
-    ) -> bool
+    ) -> bool8
         requires count <= order.length && pos <= count
         terminates by count - pos {
         transition (pos < count) {
@@ -564,7 +564,7 @@ public machine pack_intra_block_float_candidates_with_order(
         intervals: @[IntraBlockFloatInterval],
         left_slot: u64,
         right_slot: u64
-    ) -> bool {
+    ) -> bool8 {
         left_slot < intervals.length && right_slot < intervals.length && index_less_than(intervals, left_slot, right_slot)
     }
 
@@ -679,7 +679,7 @@ public machine pack_intra_block_float_candidates_with_order(
         cap: u64,
         cursor: u64,
         end_exclusive: u64
-    ) -> bool
+    ) -> bool8
         requires cursor <= end_exclusive && end_exclusive <= pressure.length
         terminates by end_exclusive - cursor {
         transition (cursor < end_exclusive) {
@@ -778,7 +778,7 @@ public machine pack_intra_block_float_candidates_with_order(
                         let item: IntraBlockFloatInterval = intervals[idx];
                         let start: u64 = item.def_index as u64;
                         let end: u64 = item.last_use_index as u64;
-                        let range_valid: bool = start <= end && end < block_inst_count && end + 1u64 <= pressure.length;
+                        let range_valid: bool8 = start <= end && end < block_inst_count && end + 1u64 <= pressure.length;
                         match range_valid {
                             false -> selected_count,
                             true ->
@@ -805,7 +805,7 @@ public machine pack_intra_block_float_candidates_with_scratch(
     intervals: @[IntraBlockFloatInterval],
     block_inst_count: u64,
     pressure_cap: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     pressure_scratch: @mutable [u64],
     selected_out: @mutable [u32]
 ) -> u64
@@ -830,9 +830,9 @@ public machine pack_intra_block_float_candidates_with_scratch(
     machine intervals_in_def_order(
         intervals: @[IntraBlockFloatInterval],
         scan_index: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_def: u32
-    ) -> bool
+    ) -> bool8
         requires scan_index <= intervals.length
         terminates by intervals.length - scan_index {
         transition (scan_index < intervals.length) {
@@ -874,7 +874,7 @@ public machine pack_intra_block_float_candidates_with_scratch(
                     true -> {
                         let start: u64 = item.def_index as u64;
                         let end: u64 = item.last_use_index as u64;
-                        let range_valid: bool = start <= end && end < block_inst_count && end + 1u64 <= pressure.length;
+                        let range_valid: bool8 = start <= end && end < block_inst_count && end + 1u64 <= pressure.length;
                         match range_valid {
                             false -> selected_count,
                             true ->
@@ -911,7 +911,7 @@ public machine pack_intra_block_float_candidates_with_scratch(
     }
 
     machine init_visited(
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         count: u64,
         slot_index: u64
     )
@@ -928,9 +928,9 @@ public machine pack_intra_block_float_candidates_with_scratch(
 
     machine find_next_earliest(
         intervals: @[IntraBlockFloatInterval],
-        visited: @[bool],
+        visited: @[bool8],
         scan_index: u64,
-        has_best: bool,
+        has_best: bool8,
         best_index: u64
     ) -> u64
         requires intervals.length <= visited.length
@@ -948,7 +948,7 @@ public machine pack_intra_block_float_candidates_with_scratch(
                 match visited[scan_index] || !row.eligible {
                     true -> find_next_earliest(intervals, visited, scan_index + 1u64, has_best, best_index),
                     false -> {
-                        let take_current: bool = match !has_best {
+                        let take_current: bool8 = match !has_best {
                             true -> true,
                             false -> row.def_index < intervals[best_index].def_index
                         };
@@ -967,7 +967,7 @@ public machine pack_intra_block_float_candidates_with_scratch(
         cap: u64,
         cursor: u64,
         end_exclusive: u64
-    ) -> bool
+    ) -> bool8
         requires cursor <= end_exclusive && end_exclusive <= pressure.length
         terminates by end_exclusive - cursor {
         transition (cursor < end_exclusive) {
@@ -1005,7 +1005,7 @@ public machine pack_intra_block_float_candidates_with_scratch(
         intervals: @[IntraBlockFloatInterval],
         block_inst_count: u64,
         cap: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         pressure: @mutable [u64],
         selected_out: @mutable [u32],
         max_selected: u64,
@@ -1027,7 +1027,7 @@ public machine pack_intra_block_float_candidates_with_scratch(
                         let item: IntraBlockFloatInterval = intervals[best_index];
                         let start: u64 = item.def_index as u64;
                         let end: u64 = item.last_use_index as u64;
-                        let range_valid: bool = start <= end && end < block_inst_count && end + 1u64 <= pressure.length;
+                        let range_valid: bool8 = start <= end && end < block_inst_count && end + 1u64 <= pressure.length;
                         let next_selected: u64 = match range_valid {
                             false -> selected_count,
                             true ->
@@ -1151,7 +1151,7 @@ public machine propagate_float64_fp_uses_with_scratch(
                 let edge: Float64BindingEdge = binding_edges[edge_index];
                 let arg_slot: u64 = edge.arg_slot as u64;
                 let param_slot: u64 = edge.param_slot as u64;
-                let is_valid: bool = arg_slot < candidates.length && param_slot < candidates.length && !candidates[arg_slot].unsupported && !candidates[param_slot].unsupported;
+                let is_valid: bool8 = arg_slot < candidates.length && param_slot < candidates.length && !candidates[arg_slot].unsupported && !candidates[param_slot].unsupported;
                 match is_valid {
                     true -> {
                         let offset_slot: u64 = param_slot + 1u64;
@@ -1300,8 +1300,8 @@ public machine propagate_float64_fp_uses_with_scratch(
         binding_edges: @[Float64BindingEdge],
         candidates: @mutable [Float64CandidateRow],
         edge_index: u64,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires edge_index <= binding_edges.length
         terminates by binding_edges.length - edge_index {
         transition (edge_index < binding_edges.length) {
@@ -1310,7 +1310,7 @@ public machine propagate_float64_fp_uses_with_scratch(
                 let edge: Float64BindingEdge = binding_edges[edge_index];
                 let arg_slot: u64 = edge.arg_slot as u64;
                 let param_slot: u64 = edge.param_slot as u64;
-                let should_propagate: bool = arg_slot < candidates.length && param_slot < candidates.length && !candidates[arg_slot].unsupported
+                let should_propagate: bool8 = arg_slot < candidates.length && param_slot < candidates.length && !candidates[arg_slot].unsupported
                     && !candidates[param_slot].unsupported && candidates[param_slot].has_fp_use && !candidates[arg_slot].has_fp_use;
                 match should_propagate {
                     true -> {
@@ -1333,7 +1333,7 @@ public machine propagate_float64_fp_uses_with_scratch(
         transition (budget == 0u64) {
             true -> rounds_done,
             false -> {
-                let changed: bool = sweep_edges(binding_edges, candidates, 0u64, false);
+                let changed: bool8 = sweep_edges(binding_edges, candidates, 0u64, false);
                 let next_rounds: u64 = match rounds_done < 18446744073709551615u64 {
                     true -> rounds_done + 1u64,
                     false -> rounds_done
@@ -1486,7 +1486,7 @@ machine entry_floats_sorted(
     entries: @[LiveFloatEntry],
     entry_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length && idx <= entry_count
     terminates by entry_count - idx {
     transition idx < entry_count {
@@ -1646,14 +1646,14 @@ public machine lookup_entry_float_sorted(
 public machine allow_float64_residency(
     architecture: u8,
     object_format: u8,
-    has_copy_float64: bool,
-    has_call: bool,
-    all_calls_microsoft_x64: bool,
-    has_normalized_foreign_call: bool,
-    has_unconditional_barrier: bool
-) -> bool {
-    let known_format: bool = object_format == FMT_COFF || object_format == FMT_ELF || object_format == FMT_MACHO;
-    let clobbers_xmm: bool = has_unconditional_barrier || (has_call && (!all_calls_microsoft_x64 || object_format != FMT_COFF)) || (has_normalized_foreign_call
+    has_copy_float64: bool8,
+    has_call: bool8,
+    all_calls_microsoft_x64: bool8,
+    has_normalized_foreign_call: bool8,
+    has_unconditional_barrier: bool8
+) -> bool8 {
+    let known_format: bool8 = object_format == FMT_COFF || object_format == FMT_ELF || object_format == FMT_MACHO;
+    let clobbers_xmm: bool8 = has_unconditional_barrier || (has_call && (!all_calls_microsoft_x64 || object_format != FMT_COFF)) || (has_normalized_foreign_call
         && object_format != FMT_COFF);
     has_copy_float64 && known_format && (architecture == ARCH_AARCH64 || (architecture == ARCH_X86_64 && !clobbers_xmm))
 }

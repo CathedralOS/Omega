@@ -26,7 +26,7 @@ public data DeadInstKind [copy] {
 }
 
 public machine zero_extended_width_for_constant(
-    is_negative: bool,
+    is_negative: bool8,
     magnitude: u64
 ) -> u64 {
     match is_negative {
@@ -50,9 +50,9 @@ public machine zero_extended_width_for_constant(
 public machine can_forward_local_slot_load(
     stored_size: u64,
     load_size: u64,
-    from_exact_load: bool,
+    from_exact_load: bool8,
     known_zero_ext_bytes: u64
-) -> bool {
+) -> bool8 {
     load_size > 0u64 && stored_size == load_size && (from_exact_load || load_size == 8u64 || (known_zero_ext_bytes > 0u64 && known_zero_ext_bytes <= load_size))
 }
 
@@ -61,7 +61,7 @@ public machine ranges_intersect(
     a_size: u64,
     b_offset: u64,
     b_size: u64
-) -> bool {
+) -> bool8 {
     match a_size == 0u64 || b_size == 0u64 {
         true -> false,
         false ->
@@ -74,7 +74,7 @@ public machine ranges_intersect(
 
 public machine can_take_return_fixed_use(
     origin: VregOriginKind
-) -> bool {
+) -> bool8 {
     match origin {
         VregOriginKind::InstructionScratch -> false,
         VregOriginKind::ActivationOwner -> false,
@@ -97,12 +97,12 @@ public machine callee_saved_fp_registers(
 public machine can_delete_dead_view_or_copy(
     kind: DeadInstKind,
     use_count: u64,
-    is_entry_fixed: bool,
-    has_clobbers_or_implicits: bool,
-    belongs_to_foreign_call: bool,
-    is_view_descriptor_read: bool,
-    has_accesses_or_provenance: bool
-) -> bool {
+    is_entry_fixed: bool8,
+    has_clobbers_or_implicits: bool8,
+    belongs_to_foreign_call: bool8,
+    is_view_descriptor_read: bool8,
+    has_accesses_or_provenance: bool8
+) -> bool8 {
     match use_count != 0u64 || is_entry_fixed || has_clobbers_or_implicits || belongs_to_foreign_call {
         true -> false,
         false ->
@@ -117,9 +117,9 @@ public machine can_delete_dead_view_or_copy(
 public machine select_copy_kind(
     reg_class: u64,
     copy_i64_class: u64,
-    has_float64: bool,
+    has_float64: bool8,
     copy_float64_class: u64,
-    has_vec128: bool,
+    has_vec128: bool8,
     copy_vec128_class: u64
 ) -> CopyKind {
     match reg_class == copy_i64_class {
@@ -137,14 +137,14 @@ public machine select_copy_kind(
 }
 
 public machine can_contract_jump_target(
-    is_self_loop: bool,
-    is_entry_block: bool,
+    is_self_loop: bool8,
+    is_entry_block: bool8,
     pred_count: u64,
-    has_structural_bindings: bool,
-    has_structural_case: bool,
-    all_params_copyable: bool,
-    cross_source_block_access_conflict: bool
-) -> bool {
+    has_structural_bindings: bool8,
+    has_structural_case: bool8,
+    all_params_copyable: bool8,
+    cross_source_block_access_conflict: bool8
+) -> bool8 {
     !is_self_loop && !is_entry_block && pred_count == 1u64 && !has_structural_bindings && !has_structural_case && all_params_copyable && !cross_source_block_access_conflict
 }
 
@@ -154,7 +154,7 @@ machine dominates_walk_loop(
     ancestor: u64,
     node: u64,
     depth: u64
-) -> bool
+) -> bool8
     requires entry < idom.length
     requires node < idom.length
     requires depth <= idom.length
@@ -180,7 +180,7 @@ public machine dominates_in_tree(
     entry: u64,
     ancestor: u64,
     node: u64
-) -> bool
+) -> bool8
     requires entry < idom.length
     requires node < idom.length {
     dominates_walk_loop(idom, entry, ancestor, node, 0u64)
@@ -268,7 +268,7 @@ public data AddrEdge [copy] {
 }
 
 public data LocalAddrState [copy] {
-    valid: bool;
+    valid: bool8;
     slot_index: u64;
     byte_offset: u64;
 }
@@ -278,7 +278,7 @@ machine seed_narrow_widths_loop(
     vreg_count: u64,
     widths: @[u64],
     copy_offsets: @[u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u64],
     queue_len: u64
 ) -> u64
@@ -315,7 +315,7 @@ machine relax_width_edges_step(
     copy_offsets: @[u64],
     copy_targets: @[u64],
     widths: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u64],
     queue_head: u64,
     queue_len: u64
@@ -417,7 +417,7 @@ machine drain_width_worklist_loop(
     copy_offsets: @[u64],
     copy_targets: @[u64],
     widths: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u64],
     queue_head: u64,
     queue_len: u64,
@@ -504,7 +504,7 @@ public machine propagate_zero_ext_widths_csr(
     copy_offsets: @[u64],
     copy_targets: @[u64],
     widths: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist: @mutable [u64]
 )
     requires vreg_count >= 1u64
@@ -554,11 +554,11 @@ machine relax_local_addr_edges_step(
     src_state: LocalAddrState,
     vreg_count: u64,
     slot_count: u64,
-    is_ssa_eligible: @[bool],
+    is_ssa_eligible: @[bool8],
     addr_offsets: @[u64],
     addr_edges: @[AddrEdge],
     local_addrs: @mutable [LocalAddrState],
-    escaped: @mutable [bool],
+    escaped: @mutable [bool8],
     worklist: @mutable [u64],
     queue_tail: u64
 ) -> u64
@@ -740,11 +740,11 @@ machine relax_local_addr_edges_step(
 machine drain_local_addr_bfs_loop(
     vreg_count: u64,
     slot_count: u64,
-    is_ssa_eligible: @[bool],
+    is_ssa_eligible: @[bool8],
     addr_offsets: @[u64],
     addr_edges: @[AddrEdge],
     local_addrs: @mutable [LocalAddrState],
-    escaped: @mutable [bool],
+    escaped: @mutable [bool8],
     worklist: @mutable [u64],
     queue_head: u64,
     queue_tail: u64
@@ -862,11 +862,11 @@ machine drain_local_addr_bfs_loop(
 public machine propagate_local_addr_offsets_csr(
     vreg_count: u64,
     slot_count: u64,
-    is_ssa_eligible: @[bool],
+    is_ssa_eligible: @[bool8],
     addr_offsets: @[u64],
     addr_edges: @[AddrEdge],
     local_addrs: @mutable [LocalAddrState],
-    escaped: @mutable [bool],
+    escaped: @mutable [bool8],
     worklist: @mutable [u64]
 )
     requires vreg_count <= 4294967295u64

@@ -19,7 +19,7 @@ public data NormalizedElfInterpreterPlan [copy] {
 
 public machine target_supports_elf_interpreter(
     target: u8
-) -> bool {
+) -> bool8 {
     target == |tp|::PROFILE_LINUX_ARM64 || target == |tp|::PROFILE_LINUX_X64
 }
 
@@ -38,8 +38,7 @@ machine find_nul_byte(
     byte_index: u64
 ) -> u64
     requires byte_index <= bytes.length
-    terminates by bytes.length - byte_index
-{
+    terminates by bytes.length - byte_index {
     transition byte_index < bytes.length {
         true -> {
             transition bytes[byte_index] == 0u8 {

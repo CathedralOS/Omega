@@ -31,13 +31,13 @@ public data PlaceResult [copy] {
 }
 
 public data AlignResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
 public machine is_power_of_two_u64(
     v: u64
-) -> bool {
+) -> bool8 {
     match v == 0u64 {
         true -> false,
         false -> (v & (v - 1u64)) == 0u64
@@ -90,7 +90,7 @@ machine place_private_ram_loop(
     recipes: @[PrivateRamRecipe],
     idx: u64,
     end_offset: u64,
-    write_placements: bool,
+    write_placements: bool8,
     out_placements: @mutable [PrivateRamPlacement]
 ) -> AlignResult
     requires idx <= recipes.length
@@ -134,7 +134,7 @@ public machine place_hosted_entry_partitions(
     stack_byte_count: u64,
     existing_bss: u64,
     recipes: @[PrivateRamRecipe],
-    write_placements: bool,
+    write_placements: bool8,
     out_placements: @mutable [PrivateRamPlacement]
 ) -> PlaceResult {
     match (stack_byte_count & 15u64) != 0u64 || (write_placements && out_placements.length < recipes.length) {
@@ -255,7 +255,7 @@ public machine compute_bss_alignment(
 }
 
 public machine validate_hosted_entry_partitions(
-    has_demand_ceiling: bool,
+    has_demand_ceiling: bool8,
     demand_ceiling_bytes: u64,
     partitions: HostedEntryPartitions,
     original_bss_bytes: u64,
@@ -314,7 +314,7 @@ machine place_private_ram_soa_loop(
     observation_header_bytes: @[u64],
     idx: u64,
     end_offset: u64,
-    write_placements: bool,
+    write_placements: bool8,
     out_offsets: @mutable [u64],
     out_header_offsets: @mutable [u64],
     out_ends: @mutable [u64]
@@ -376,13 +376,13 @@ public machine place_hosted_entry_partitions_soa(
     alignments: @[u64],
     contents_bytes: @[u64],
     observation_header_bytes: @[u64],
-    write_placements: bool,
+    write_placements: bool8,
     out_offsets: @mutable [u64],
     out_header_offsets: @mutable [u64],
     out_ends: @mutable [u64]
 ) -> PlaceResult {
-    let cols_match: bool = alignments.length == contents_bytes.length && alignments.length == observation_header_bytes.length;
-    let out_fits: bool = !write_placements || (out_offsets.length >= alignments.length && out_header_offsets.length >= alignments.length && out_ends.length >= alignments.length);
+    let cols_match: bool8 = alignments.length == contents_bytes.length && alignments.length == observation_header_bytes.length;
+    let out_fits: bool8 = !write_placements || (out_offsets.length >= alignments.length && out_header_offsets.length >= alignments.length && out_ends.length >= alignments.length);
     match !cols_match || !out_fits || (stack_byte_count & 15u64) != 0u64 {
         true -> PlaceResult {
                 status: ERR_INVALID_BACKING,

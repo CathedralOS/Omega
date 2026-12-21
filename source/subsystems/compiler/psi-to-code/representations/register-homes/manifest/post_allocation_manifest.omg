@@ -53,9 +53,9 @@ public data PostAllocationOptimizationManifest [copy] {
     budget_per_pass: |bud|::OptimizationWorkBudget;
     target: |tp|::NativeTarget;
     selected_handle: u64;
-    has_selected_lowering_output: bool;
+    has_selected_lowering_output: bool8;
     selected_lowering_output_handle: u64;
-    has_pre_allocation_output: bool;
+    has_pre_allocation_output: bool8;
     pre_allocation_output_handle: u64;
     selected_transformations: |rv|::SliceRange;
     register_environment: [u8; 32];
@@ -77,14 +77,14 @@ public data AllocationPublicationFacts [copy] {
 public machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     walk(a, b, 0u64)
 
     machine walk(
         a: @[u8; 32],
         b: @[u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32u64
         terminates by 32u64 - i {
         transition i < 32u64 {
@@ -101,7 +101,7 @@ public machine digest32_eq(
 public machine statistics_eq(
     a: @PostAllocationStatistics,
     b: @PostAllocationStatistics
-) -> bool {
+) -> bool8 {
     a.functions == b.functions && a.assignments == b.assignments && a.distinct_physical_views == b.distinct_physical_views && a.virtual_interferences == b.virtual_interferences
         && a.fixed_view_transitions == b.fixed_view_transitions
 }
@@ -111,7 +111,7 @@ machine u8_range_eq(
     pool_a: @[u8],
     rb: |rv|::SliceRange,
     pool_b: @[u8]
-) -> bool {
+) -> bool8 {
     match |rv|::range_valid(ra, pool_a.length) && |rv|::range_valid(rb, pool_b.length) {
         true -> |tp|::bytes_eq(@pool_a[ra.start..ra.end], @pool_b[rb.start..rb.end]),
         _ -> false
@@ -125,7 +125,7 @@ public machine manifest_eq(
     b: @PostAllocationOptimizationManifest,
     xforms_a: @[u8],
     xforms_b: @[u8]
-) -> bool {
+) -> bool8 {
     a.stage == b.stage && digest32_eq(@a.optimization_unit, @b.optimization_unit) && digest32_eq(@a.selection, @b.selection) && |bud|::budget_equals(
         a.budget_per_pass,
         b.budget_per_pass
@@ -158,6 +158,6 @@ public machine allocation_publication_facts_retain(
 public machine allocation_publication_facts_eq(
     a: @AllocationPublicationFacts,
     b: @AllocationPublicationFacts
-) -> bool {
+) -> bool8 {
     a.manifest_handle == b.manifest_handle && digest32_eq(@a.selections_identity, @b.selections_identity) && |bud|::budget_equals(a.budget, b.budget)
 }

@@ -44,7 +44,7 @@ public machine empty_traffic_totals(
 
 public machine is_copy_instruction_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == |sc|::INST_COPY_I64 || kind == |sc|::INST_COPY_F64 || kind == |sc|::INST_PACKED_COPY128 || kind == |sc|::INST_PACKED_COPY256 || kind == |sc|::INST_PACKED_COPY512
 }
 
@@ -83,7 +83,7 @@ machine finish_window_with_scratch(
     totals: @mutable TrafficTotals,
     requests: @[|sch|::SpillRequest],
     req_len: u64,
-    overflowed: bool,
+    overflowed: bool8,
     slots: @mutable [u32],
     dp_a: @mutable [|sch|::StateEntry],
     dp_b: @mutable [|sch|::StateEntry]
@@ -138,7 +138,7 @@ public machine measure_block_traffic_with_scratch(
 
     machine add_spill(
         totals: @mutable TrafficTotals,
-        writes: bool,
+        writes: bool8,
         bytes: u64
     ) {
         match writes {
@@ -158,7 +158,7 @@ public machine measure_block_traffic_with_scratch(
         idx: u64,
         requests: @mutable [|sch|::SpillRequest],
         req_len: u64,
-        overflowed: bool,
+        overflowed: bool8,
         slots: @mutable [u32],
         dp_a: @mutable [|sch|::StateEntry],
         dp_b: @mutable [|sch|::StateEntry],
@@ -269,7 +269,7 @@ public data CopyInstRow [copy] {
 }
 
 public data InitialCopiesBuildOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     total_copies: u64;
 }
 
@@ -280,7 +280,7 @@ public data CopyMetrics [copy] {
 }
 
 public data LocalSlotRow [copy] {
-    is_spill: bool;
+    is_spill: bool8;
     byte_size: u32;
 }
 
@@ -301,7 +301,7 @@ machine u32_is_sorted_range(
     ids: @[u32],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires idx <= end && end <= ids.length
     terminates by end - idx {
     transition end > 0u64 && idx < end - 1u64 {
@@ -511,7 +511,7 @@ machine bsearch_u32_range(
     target: u32,
     lo: u64,
     span: u64
-) -> bool
+) -> bool8
     requires lo <= ids.length && span <= ids.length - lo
     terminates by span {
     transition span > 0u64 {
@@ -550,7 +550,7 @@ public machine initial_copies_contains(
     ids: @[u32],
     function_index: u64,
     target: u32
-) -> bool {
+) -> bool8 {
     transition offsets.length > 0u64 && function_index < offsets.length - 1u64 {
         false -> false,
         true -> {
@@ -611,10 +611,10 @@ public machine count_copy_metrics(
                 match is_copy_instruction_kind(row.kind) {
                     false -> scan_copies(rows, vreg_views, initial_offsets, initial_ids, function_index, idx + 1u64, copies, coalesced, inserted),
                     true -> {
-                        let was_initial: bool = initial_copies_contains(initial_offsets, initial_ids, function_index, row.instruction_id);
+                        let was_initial: bool8 = initial_copies_contains(initial_offsets, initial_ids, function_index, row.instruction_id);
                         let src_view: u32 = lookup_vreg_view(vreg_views, row.source_vreg);
                         let dst_view: u32 = lookup_vreg_view(vreg_views, row.dest_vreg);
-                        let is_coalesced: bool = src_view != NO_VIEW_ASSIGNED && src_view == dst_view;
+                        let is_coalesced: bool8 = src_view != NO_VIEW_ASSIGNED && src_view == dst_view;
                         let next_copies: u64 = sat_add(copies, 1u64);
                         let next_inserted: u64 = match was_initial {
                             true -> inserted,
@@ -731,7 +731,7 @@ public machine count_recovery_rewrites(
 
 public machine traffic_is_direct_frame_access(
     kind: u8
-) -> bool {
+) -> bool8 {
     |sc|::is_direct_frame_access(kind)
 }
 
@@ -748,14 +748,14 @@ public machine traffic_schedule_better(
     cand_reloads: u64,
     cur_stores: u64,
     cur_reloads: u64
-) -> bool
+) -> bool8
     requires cand_stores <= 1048576u64 && cand_reloads <= 1048576u64 && cur_stores <= 1048576u64 && cur_reloads <= 1048576u64 {
     |sch|::traffic_better(cand_stores, cand_reloads, cur_stores, cur_reloads)
 }
 
 public machine traffic_is_copy_instruction_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     is_copy_instruction_kind(kind)
 }
 

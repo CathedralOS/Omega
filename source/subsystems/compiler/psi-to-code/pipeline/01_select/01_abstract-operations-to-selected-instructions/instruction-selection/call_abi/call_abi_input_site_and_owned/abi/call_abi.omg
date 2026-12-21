@@ -44,7 +44,7 @@ public data CallArgumentAbiDesc [copy] {
 }
 
 public data ScalarStackSlotResult [copy] {
-    matched: bool;
+    matched: bool8;
     stack_byte_offset: u64;
     byte_size: u64;
     alignment: u64;
@@ -53,7 +53,7 @@ public data ScalarStackSlotResult [copy] {
 machine is_aligned_power_of_two(
     offset: u64,
     alignment: u64
-) -> bool {
+) -> bool8 {
     transition (alignment > 0u64) {
         false -> false,
         true -> {
@@ -64,19 +64,19 @@ machine is_aligned_power_of_two(
 
 machine is_integer_class(
     value_class: u8
-) -> bool {
+) -> bool8 {
     value_class == CLASS_INTEGER || value_class == CLASS_INTEGER_AGGREGATE
 }
 
 machine is_fp_or_vec_class(
     value_class: u8
-) -> bool {
+) -> bool8 {
     value_class == CLASS_FLOAT || value_class == CLASS_VECTOR128
 }
 
 public machine scalar_stack_placement(
     location_count: u64,
-    is_stack_location: bool,
+    is_stack_location: bool8,
     value_byte_offset: u64,
     stack_byte_offset: u64,
     byte_size: u64,
@@ -85,9 +85,9 @@ public machine scalar_stack_placement(
     shape_byte_size: u64,
     shape_alignment: u64
 ) -> ScalarStackSlotResult {
-    let class_ok: bool = shape_class == CLASS_FLOAT || is_integer_class(shape_class);
-    let size_ok: bool = byte_size == 4u64 || byte_size == 8u64 || (is_integer_class(shape_class) && (byte_size == 1u64 || byte_size == 2u64));
-    let ok: bool = location_count == 1u64 && is_stack_location && value_byte_offset == 0u64 && class_ok && size_ok && byte_size == shape_byte_size
+    let class_ok: bool8 = shape_class == CLASS_FLOAT || is_integer_class(shape_class);
+    let size_ok: bool8 = byte_size == 4u64 || byte_size == 8u64 || (is_integer_class(shape_class) && (byte_size == 1u64 || byte_size == 2u64));
+    let ok: bool8 = location_count == 1u64 && is_stack_location && value_byte_offset == 0u64 && class_ok && size_ok && byte_size == shape_byte_size
         && alignment >= shape_alignment && is_aligned_power_of_two(stack_byte_offset, alignment);
     match ok {
         true -> ScalarStackSlotResult {
@@ -168,7 +168,7 @@ public machine plan_register_argument_order_and_starts(
         out: @mutable [u64],
         written: u64,
         cap: u64,
-        should_push: bool,
+        should_push: bool8,
         arg_index: u64
     ) -> u64
         requires cap == out.length
@@ -185,7 +185,7 @@ public machine plan_register_argument_order_and_starts(
 
     machine collect_pass(
         args: @[CallArgumentAbiDesc],
-        want_fp_or_vec: bool,
+        want_fp_or_vec: bool8,
         out: @mutable [u64],
         cap: u64,
         arg_index: u64,
@@ -200,7 +200,7 @@ public machine plan_register_argument_order_and_starts(
             false -> written,
             true -> {
                 let arg: CallArgumentAbiDesc = args[arg_index];
-                let take: bool = arg.register_location_count > 0u64 && is_fp_or_vec_class(arg.value_class) == want_fp_or_vec;
+                let take: bool8 = arg.register_location_count > 0u64 && is_fp_or_vec_class(arg.value_class) == want_fp_or_vec;
                 let next_written: u64 = maybe_push_order(out, written, cap, take, arg_index);
                 collect_pass(args, want_fp_or_vec, out, cap, arg_index + 1u64, next_written)
             }
@@ -251,13 +251,13 @@ public machine plan_register_argument_order_and_starts(
 
 public machine call_uses_vector128_arg_bank(
     arguments: @[CallArgumentAbiDesc]
-) -> bool {
+) -> bool8 {
     scan_vec(arguments, 0u64)
 
     machine scan_vec(
         args: @[CallArgumentAbiDesc],
         arg_index: u64
-    ) -> bool
+    ) -> bool8
         requires arg_index <= args.length
         terminates by args.length - arg_index {
         transition (arg_index < args.length) {
@@ -275,21 +275,21 @@ public machine call_uses_vector128_arg_bank(
 
 public machine argument_uses_vector128_bank(
     value_class: u8,
-    call_uses_vec_bank: bool
-) -> bool {
+    call_uses_vec_bank: bool8
+) -> bool8 {
     value_class == CLASS_VECTOR128 || (call_uses_vec_bank && value_class == CLASS_FLOAT)
 }
 
 public machine result_uses_vector128_bank(
     value_class: u8
-) -> bool {
+) -> bool8 {
     value_class == CLASS_VECTOR128
 }
 
 public machine select_invocation_key_family(
-    structural_result: bool,
-    has_result_placement: bool,
-    empty_result: bool
+    structural_result: bool8,
+    has_result_placement: bool8,
+    empty_result: bool8
 ) -> u8 {
     match structural_result && !empty_result {
         true -> KEY_FAMILY_AGGREGATE,
@@ -302,9 +302,9 @@ public machine select_invocation_key_family(
 }
 
 public machine integer_carrier_normalization(
-    is_boolean: bool,
-    is_integer: bool,
-    is_signed: bool,
+    is_boolean: bool8,
+    is_integer: bool8,
+    is_signed: bool8,
     bits: u64
 ) -> u8 {
     match is_boolean {
@@ -346,10 +346,10 @@ public machine integer_carrier_normalization(
 }
 
 public machine classify_float_transfer(
-    is_f32: bool,
-    is_f64: bool,
-    has_f32_key: bool,
-    has_f64_key: bool
+    is_f32: bool8,
+    is_f64: bool8,
+    has_f32_key: bool8,
+    has_f64_key: bool8
 ) -> u8 {
     match is_f32 && has_f32_key {
         true -> FLOAT_TRANSFER_F32,

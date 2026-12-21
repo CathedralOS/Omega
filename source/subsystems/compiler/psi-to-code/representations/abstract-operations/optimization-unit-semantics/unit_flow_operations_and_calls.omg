@@ -145,16 +145,16 @@ public data StructuralParameterRow [copy] {
 public data StructuralTypeMetadataRow [copy] {
     type_id: u64;
     identity_index: u32;
-    is_descriptor: bool;
-    is_view_descriptor: bool;
-    is_reference: bool;
-    is_borrowed_descriptor: bool;
-    is_access_record: bool;
-    is_owned_element_sequence: bool;
-    is_inline_collection: bool;
-    has_erased_lifetimes: bool;
-    contains_case: bool;
-    has_unknown_contents: bool;
+    is_descriptor: bool8;
+    is_view_descriptor: bool8;
+    is_reference: bool8;
+    is_borrowed_descriptor: bool8;
+    is_access_record: bool8;
+    is_owned_element_sequence: bool8;
+    is_inline_collection: bool8;
+    has_erased_lifetimes: bool8;
+    contains_case: bool8;
+    has_unknown_contents: bool8;
     view_slot_count: u64;
     reference_slot_count: u64;
     borrowed_slot_count: u64;
@@ -163,7 +163,7 @@ public data StructuralTypeMetadataRow [copy] {
     zeroed_case_count: u64;
     sum_case_offset: u64;
     sum_case_count: u64;
-    has_nominal_cleanup: bool;
+    has_nominal_cleanup: bool8;
     cleanup_declaration_identity: u32;
     cleanup_machine_id: u64;
     declared_owned_multiplicity: u8;
@@ -177,13 +177,13 @@ public data ZeroedCaseTemplateRow [copy] {
 public data SumCaseSlotRow [copy] {
     case_id: u64;
     slot_path_hash: u64;
-    has_slot: bool;
+    has_slot: bool8;
 }
 
 public data DescriptorPlaceRow [copy] {
     place_id: u64;
     structural_type_id: u64;
-    has_producer: bool;
+    has_producer: bool8;
     producer_block_id: u64;
     producer_node_index: u32;
     definition_kind: u8;
@@ -201,11 +201,11 @@ public data DescriptorFlowStepRow [copy] {
     authority_derivation_count: u64;
     successor_start: u64;
     successor_count: u64;
-    may_escape: bool;
-    has_byte_write: bool;
-    has_payload_invalidation: bool;
-    has_unresolved_contents_write: bool;
-    has_scalar_postconditions: bool;
+    may_escape: bool8;
+    has_byte_write: bool8;
+    has_payload_invalidation: bool8;
+    has_unresolved_contents_write: bool8;
+    has_scalar_postconditions: bool8;
 }
 
 public data DescriptorCasePredicateRow [copy] {
@@ -213,16 +213,16 @@ public data DescriptorCasePredicateRow [copy] {
     node_index: u32;
     subject_place_id: u64;
     subject_path_hash: u64;
-    is_contents_query: bool;
+    is_contents_query: bool8;
     selector_value_id: u64;
     case_id: u64;
-    truth: bool;
+    truth: bool8;
 }
 
 public data DescriptorInvocationRow [copy] {
     block_id: u64;
     node_index: u32;
-    represented: bool;
+    represented: bool8;
     owner_kind: u8;
     owner_id: u64;
     action_ordinal: u32;
@@ -242,13 +242,13 @@ public data DescriptorOriginationRow [copy] {
 public data DescriptorFlowEdgeRow [copy] {
     source_block_id: u64;
     source_node_index: u32;
-    has_psi_edge: bool;
+    has_psi_edge: bool8;
     psi_edge_id: u64;
     target_block_id: u64;
     target_node_index: u32;
     definition_count: u64;
     binding_count: u64;
-    has_runtime_index_capture: bool;
+    has_runtime_index_capture: bool8;
 }
 
 public data UnsignedIndexLiteralRow [copy] {
@@ -261,7 +261,7 @@ public data StorageDerivationRow [copy] {
     node_index: u32;
     source_place_id: u64;
     destination_place_id: u64;
-    coordinates_preserved: bool;
+    coordinates_preserved: bool8;
 }
 
 public data NormalExitRow [copy] {
@@ -283,22 +283,22 @@ public data UnresolvedWriteRow [copy] {
 public data CleanupActionInputRow [copy] {
     edge_id: u64;
     action_ordinal: u32;
-    is_invoke_owned: bool;
+    is_invoke_owned: bool8;
     subject_place_id: u64;
     subject_access: u8;
-    subject_has_referent_segment: bool;
+    subject_has_referent_segment: bool8;
     subject_tip_type_id: u64;
     declared_structural_type_id: u64;
     cleanup_machine_id: u64;
-    has_nonzero_claim_transfer: bool;
-    has_unresolved_argument: bool;
+    has_nonzero_claim_transfer: bool8;
+    has_unresolved_argument: bool8;
 }
 
 public data StructuralBindingInputRow [copy] {
     parameter_place_id: u64;
     argument_place_id: u64;
     argument_access: u8;
-    argument_exact_location: bool;
+    argument_exact_location: bool8;
     // One ValueId per argument path segment in binding_indices. Zero marks a static segment.
     argument_path_offset: u64;
     argument_path_count: u64;
@@ -309,14 +309,14 @@ public data CaseSuccessorInputRow [copy] {
     target_block_id: u64;
     case_id: u64;
     payload_count: u64;
-    payloads_match_target_scalars: bool;
+    payloads_match_target_scalars: bool8;
 }
 
 public data SuccessorEdgeInputRow [copy] {
     psi_edge_id: u64;
     target_block_id: u64;
     scalar_binding_count: u64;
-    scalar_bindings_match_target: bool;
+    scalar_bindings_match_target: bool8;
     structural_binding_offset: u64;
     structural_binding_count: u64;
     cleanup_offset: u64;
@@ -328,9 +328,9 @@ public data CallArgumentInputRow [copy] {
     access: u8;
     shared_mutation_kind: u8;
     tip_shape_kind: u8;
-    tip_is_descriptor: bool;
-    storage_is_closed: bool;
-    may_write_indirect_contents: bool;
+    tip_is_descriptor: bool8;
+    storage_is_closed: bool8;
+    may_write_indirect_contents: bool8;
     writable_slot_count: u64;
 }
 
@@ -347,19 +347,19 @@ public data BoundaryDeclarationRow [copy] {
     boundary_id: u64;
     execution_kind: u8;
     access_view_slot_path_hash: u64;
-    completion_preserves_descriptor_storage: bool;
-    has_reference_outputs: bool;
+    completion_preserves_descriptor_storage: bool8;
+    has_reference_outputs: bool8;
 }
 
 public data FunctionSummaryInputRow [copy] {
     machine_id: u64;
     entry_block_id: u64;
-    is_unit_result: bool;
-    has_structural_result: bool;
+    is_unit_result: bool8;
+    has_structural_result: bool8;
     return_structural_type_id: u64;
-    has_scalar_result: bool;
+    has_scalar_result: bool8;
     return_scalar_type_id: u64;
-    has_verified_contract: bool;
+    has_verified_contract: bool8;
     erased_scalar_formal_count: u64;
     erased_proof_formal_count: u64;
     scalar_parameter_offset: u64;
@@ -385,7 +385,7 @@ public data UnitNodeInputRow [copy] {
     node_index: u32;
     operation_kind: u8;
     psi_operation_id: u64;
-    has_structural_result: bool;
+    has_structural_result: bool8;
     result_place_id: u64;
     result_type_id: u64;
     result_case_id: u64;
@@ -396,33 +396,33 @@ public data UnitNodeInputRow [copy] {
     source_place_id: u64;
     source_path_hash: u64;
     source_access: u8;
-    source_has_referent: bool;
-    source_exact_location: bool;
-    source_has_runtime_index_prefix: bool;
+    source_has_referent: bool8;
+    source_exact_location: bool8;
+    source_has_runtime_index_prefix: bool8;
     destination_place_id: u64;
-    destination_exact_location: bool;
-    destination_is_whole_place: bool;
+    destination_exact_location: bool8;
+    destination_is_whole_place: bool8;
     overwritten_slot_count: u64;
     fixed_runtime_alternatives_count: u64;
-    is_selected_copy: bool;
+    is_selected_copy: bool8;
     exact_structural_initializer_count: u64;
-    inexact_structural_initializer_present: bool;
+    inexact_structural_initializer_present: bool8;
     callee_machine_id: u64;
     boundary_id: u64;
-    callable_invalidates_contents: bool;
+    callable_invalidates_contents: bool8;
     call_argument_offset: u64;
     call_argument_count: u64;
-    call_arguments_all_exact: bool;
-    has_claim_transfers: bool;
-    has_scalar_call_result: bool;
+    call_arguments_all_exact: bool8;
+    has_claim_transfers: bool8;
+    has_scalar_call_result: bool8;
     scalar_call_result_value_id: u64;
     scalar_call_result_type_id: u64;
     scalar_argument_offset: u64;
     scalar_argument_count: u64;
-    has_boundary_preservation: bool;
-    is_native_borrow_expired: bool;
-    has_element_count: bool;
-    coordinates_preserved: bool;
+    has_boundary_preservation: bool8;
+    is_native_borrow_expired: bool8;
+    has_element_count: bool8;
+    coordinates_preserved: bool8;
     unsigned_value_id: u64;
     unsigned_literal_value: u64;
     case_selector_value_id: u64;
@@ -432,16 +432,16 @@ public data UnitNodeInputRow [copy] {
     successor_count: u64;
     cleanup_offset: u64;
     cleanup_count: u64;
-    writes_payload_bytes: bool;
+    writes_payload_bytes: bool8;
 }
 
 public data TypeLookupResult [copy] {
-    found: bool;
+    found: bool8;
     type_index: u64;
 }
 
 public data PlaceIndexLookupResult [copy] {
-    found: bool;
+    found: bool8;
     place_index: u64;
 }
 
@@ -476,18 +476,18 @@ public data NodeFlowStepAccumulator [copy] {
     definition_count: u64;
     derivation_count: u64;
     authority_derivation_count: u64;
-    may_escape: bool;
-    has_byte_write: bool;
-    has_payload_invalidation: bool;
-    has_unresolved_contents_write: bool;
-    has_scalar_postconditions: bool;
+    may_escape: bool8;
+    has_byte_write: bool8;
+    has_payload_invalidation: bool8;
+    has_unresolved_contents_write: bool8;
+    has_scalar_postconditions: bool8;
 }
 
 public data UnitGraphOutput {
     machine_id: u64;
     entry_block_id: u64;
-    tracks_returns: bool;
-    track_native_address_effects: bool;
+    tracks_returns: bool8;
+    track_native_address_effects: bool8;
     status: u8;
     places: [DescriptorPlaceRow; 64];
     place_count: u64;
@@ -521,20 +521,20 @@ public data UnitGraphOutput {
 
 public machine slot_kind_tracks_views(
     slot_kind: u8
-) -> bool {
+) -> bool8 {
     slot_kind == SLOT_KIND_VIEWS || slot_kind == SLOT_KIND_BORROWED_STORAGE
 }
 
 public machine slot_kind_tracks_references(
     slot_kind: u8
-) -> bool {
+) -> bool8 {
     slot_kind == SLOT_KIND_REFERENCES || slot_kind == SLOT_KIND_BORROWED_STORAGE
 }
 
 public machine slot_kind_is_slot(
     slot_kind: u8,
     type_row: StructuralTypeMetadataRow
-) -> bool {
+) -> bool8 {
     match slot_kind == SLOT_KIND_VIEWS {
         true -> type_row.is_view_descriptor,
         _ ->
@@ -578,7 +578,7 @@ public machine slot_kind_slot_count_for_type(
 public machine slot_kind_tracks_returned_value(
     slot_kind: u8,
     type_row: StructuralTypeMetadataRow
-) -> bool {
+) -> bool8 {
     slot_kind_slot_count_for_type(slot_kind, type_row) > 0u64 || type_row.has_unknown_contents || type_row.contains_case
 }
 
@@ -600,8 +600,8 @@ public machine reset_unit_graph_output(
     output: @mutable UnitGraphOutput,
     machine_id: u64,
     entry_block_id: u64,
-    tracks_returns: bool,
-    track_native_address_effects: bool
+    tracks_returns: bool8,
+    track_native_address_effects: bool8
 )
     ensures output.place_count <= MAX_UNIT_PLACES
     ensures output.flow_step_count <= MAX_FLOW_STEPS
@@ -848,7 +848,7 @@ machine has_flow_step_at_loop(
     block_id: u64,
     node_index: u32,
     scan_index: u64
-) -> bool
+) -> bool8
     requires output.flow_step_count <= MAX_FLOW_STEPS
     requires scan_index <= output.flow_step_count
     terminates by output.flow_step_count - scan_index {
@@ -866,7 +866,7 @@ public machine has_flow_step_at(
     output: @UnitGraphOutput,
     block_id: u64,
     node_index: u32
-) -> bool
+) -> bool8
     requires output.flow_step_count <= MAX_FLOW_STEPS {
     has_flow_step_at_loop(output, block_id, node_index, 0u64)
 }
@@ -876,7 +876,7 @@ machine has_call_entry_at_loop(
     block_id: u64,
     node_index: u32,
     scan_index: u64
-) -> bool
+) -> bool8
     requires output.call_count <= MAX_CALL_ENTRIES
     requires scan_index <= output.call_count
     terminates by output.call_count - scan_index {
@@ -894,7 +894,7 @@ public machine has_call_entry_at(
     output: @UnitGraphOutput,
     block_id: u64,
     node_index: u32
-) -> bool
+) -> bool8
     requires output.call_count <= MAX_CALL_ENTRIES {
     has_call_entry_at_loop(output, block_id, node_index, 0u64)
 }
@@ -904,7 +904,7 @@ machine has_normal_exit_at_loop(
     block_id: u64,
     node_index: u32,
     scan_index: u64
-) -> bool
+) -> bool8
     requires output.normal_exit_count <= MAX_NORMAL_EXITS
     requires scan_index <= output.normal_exit_count
     terminates by output.normal_exit_count - scan_index {
@@ -922,7 +922,7 @@ public machine has_normal_exit_at(
     output: @UnitGraphOutput,
     block_id: u64,
     node_index: u32
-) -> bool
+) -> bool8
     requires output.normal_exit_count <= MAX_NORMAL_EXITS {
     has_normal_exit_at_loop(output, block_id, node_index, 0u64)
 }
@@ -932,7 +932,7 @@ machine has_unresolved_write_at_loop(
     block_id: u64,
     node_index: u32,
     scan_index: u64
-) -> bool
+) -> bool8
     requires output.unresolved_contents_write_count <= MAX_UNRESOLVED_WRITES
     requires scan_index <= output.unresolved_contents_write_count
     terminates by output.unresolved_contents_write_count - scan_index {
@@ -984,7 +984,7 @@ machine strip_self_originations_loop(
     transition read_index < initial_count {
         true -> {
             let entry: DescriptorOriginationRow = output.originations[read_index];
-            let is_matching_whole_self: bool = entry.block_id == block_id && entry.node_index == node_index && entry.place_id == place_id && entry.path_hash == 0u64;
+            let is_matching_whole_self: bool8 = entry.block_id == block_id && entry.node_index == node_index && entry.place_id == place_id && entry.path_hash == 0u64;
             match is_matching_whole_self {
                 true -> strip_self_originations_loop(output, block_id, node_index, place_id, read_index + 1u64, write_index, initial_count),
                 _ -> {
@@ -1166,14 +1166,14 @@ public machine append_flow_edge(
 
 public machine invocation_owner_is_direct(
     owner_kind: u8
-) -> bool {
+) -> bool8 {
     owner_kind == INVOCATION_OWNER_OPERATION || owner_kind == INVOCATION_OWNER_INVOKE_NO_NORMAL
 }
 
 public machine invocation_row_comes_before(
     left_row: DescriptorInvocationRow,
     right_row: DescriptorInvocationRow
-) -> bool {
+) -> bool8 {
     match left_row.block_id != right_row.block_id {
         true -> left_row.block_id < right_row.block_id,
         _ ->
@@ -1341,7 +1341,7 @@ public machine insert_unrepresented_call_sentinel(
 // permission already stored in that slot (`operations.rs:478-489`).
 public machine operation_copies_authority_derivations(
     operation_kind: u8
-) -> bool {
+) -> bool8 {
     operation_kind != OPERATION_ESTABLISH_ACCESS_REFERENCE && operation_kind != OPERATION_ESTABLISH_ELEMENT_VIEW && operation_kind != OPERATION_ESTABLISH_REFERENCE
         && operation_kind != OPERATION_BORROW_AT && operation_kind != OPERATION_UPGRADE_MUTABILITY
 }
@@ -1349,9 +1349,9 @@ public machine operation_copies_authority_derivations(
 // `operations.rs::payload_query`: ElementView without a field appends an
 // `any_element` step; descriptor ByteSequence without a field is opaque (`None`).
 public machine classify_payload_query(
-    has_field: bool,
+    has_field: bool8,
     tip_shape_kind: u8,
-    tip_is_descriptor: bool
+    tip_is_descriptor: bool8
 ) -> u8 {
     match has_field {
         true -> PAYLOAD_QUERY_EXACT,
@@ -1372,7 +1372,7 @@ public machine classify_call_argument_invalidation(
     argument_access: u8,
     shared_mutation_kind: u8,
     tip_shape_kind: u8,
-    tip_is_descriptor: bool
+    tip_is_descriptor: bool8
 ) -> u8 {
     match shared_mutation_kind == SHARED_MUTATION_UNBOUNDED {
         true -> INVALIDATION_OPAQUE,
@@ -1465,7 +1465,7 @@ machine scalar_arguments_match_formals_loop(
     parameter_count: u64,
     result_value_id: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires formal_offset <= formal_parameters.length
     requires parameter_count <= formal_parameters.length - formal_offset
     requires actual_offset <= actual_arguments.length
@@ -1503,13 +1503,13 @@ public machine validate_scalar_call_guarantees(
     result_scalar_type_id: u64,
     actual_offset: u64,
     actual_count: u64
-) -> bool {
+) -> bool8 {
     let callee_lookup: FunctionLookupResult = find_unique_function_by_machine_id(cohort_functions, callee_machine_id);
     match callee_lookup.match_count != 1u64 {
         true -> false,
         _ -> {
             let callee: FunctionSummaryInputRow = cohort_functions[callee_lookup.function_index];
-            let contract_header_valid: bool = callee.has_verified_contract && callee.has_scalar_result && callee.return_scalar_type_id == result_scalar_type_id
+            let contract_header_valid: bool8 = callee.has_verified_contract && callee.has_scalar_result && callee.return_scalar_type_id == result_scalar_type_id
                 && callee.scalar_parameter_count == actual_count && callee.erased_scalar_formal_count == 0u64 && callee.erased_proof_formal_count == 0u64;
             match !contract_header_valid {
                 true -> false,
@@ -1600,7 +1600,7 @@ machine any_call_argument_writes_indirect_contents_loop(
     argument_offset: u64,
     argument_count: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires argument_offset <= call_arguments.length
     requires argument_count <= call_arguments.length - argument_offset
     requires scan_index <= argument_count
@@ -1620,7 +1620,7 @@ machine all_call_arguments_closed_loop(
     argument_offset: u64,
     argument_count: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires argument_offset <= call_arguments.length
     requires argument_count <= call_arguments.length - argument_offset
     requires scan_index <= argument_count
@@ -1745,7 +1745,7 @@ public machine adapt_module_call_flow(
                             }
                         },
                         _ -> {
-                            let storage_is_closed: bool = !node.has_structural_result && !node.has_claim_transfers && all_call_arguments_closed_loop(
+                            let storage_is_closed: bool8 = !node.has_structural_result && !node.has_claim_transfers && all_call_arguments_closed_loop(
                                 call_arguments,
                                 node.call_argument_offset,
                                 node.call_argument_count,
@@ -1834,7 +1834,7 @@ machine record_boundary_access_origination(
 
 machine record_boundary_escape_if_unpreserved(
     output: @mutable UnitGraphOutput,
-    is_preserved: bool,
+    is_preserved: bool8,
     call_arguments: @[CallArgumentInputRow],
     argument_offset: u64,
     argument_count: u64,
@@ -1873,21 +1873,21 @@ public machine adapt_boundary_call_flow(
     match node.call_argument_offset <= call_arguments.length && node.call_argument_count <= call_arguments.length - node.call_argument_offset {
         true -> {
             let boundary_lookup: BoundaryLookupResult = find_unique_boundary_by_id(boundaries, node.boundary_id);
-            let boundary_found: bool = boundary_lookup.match_count > 0u64;
-            let boundary_unique: bool = boundary_lookup.match_count == 1u64;
+            let boundary_found: bool8 = boundary_lookup.match_count > 0u64;
+            let boundary_unique: bool8 = boundary_lookup.match_count == 1u64;
             let origin_status: u8 = record_boundary_access_origination(output, types, boundaries, boundary_lookup, slot_kind, node);
             match origin_status != ADAPT_STATUS_OK {
                 true -> origin_status,
                 _ -> {
-                    let completion_preserves: bool = match boundary_unique {
+                    let completion_preserves: bool8 = match boundary_unique {
                         true -> boundaries[boundary_lookup.boundary_index].completion_preserves_descriptor_storage,
                         _ -> false
                     };
-                    let is_lease_get: bool = match boundary_found {
+                    let is_lease_get: bool8 = match boundary_found {
                         true -> boundaries[boundary_lookup.boundary_index].execution_kind == BOUNDARY_EXECUTION_LEASE_GET,
                         _ -> false
                     };
-                    let is_preserved: bool = completion_preserves || is_lease_get || (slot_kind_tracks_references(slot_kind) && node.has_boundary_preservation);
+                    let is_preserved: bool8 = completion_preserves || is_lease_get || (slot_kind_tracks_references(slot_kind) && node.has_boundary_preservation);
                     let escape_status: u8 = record_boundary_escape_if_unpreserved(
                         output,
                         is_preserved,
@@ -1916,7 +1916,7 @@ public machine adapt_boundary_call_flow(
                                                 0u64
                                             ),
                                         _ -> {
-                                            let is_reference_view_or_lease: bool = slot_kind == SLOT_KIND_REFERENCES && (boundary_row.execution_kind == BOUNDARY_EXECUTION_VIEW
+                                            let is_reference_view_or_lease: bool8 = slot_kind == SLOT_KIND_REFERENCES && (boundary_row.execution_kind == BOUNDARY_EXECUTION_VIEW
                                                 || boundary_row.execution_kind == BOUNDARY_EXECUTION_LEASE_GET);
                                             match boundary_row.has_reference_outputs && slot_kind != SLOT_KIND_ACCESS_ORIGINS && !is_reference_view_or_lease {
                                                 true ->
@@ -1953,7 +1953,7 @@ public machine validate_owned_cleanup_action(
     types: @[StructuralTypeMetadataRow],
     cohort_functions: @[FunctionSummaryInputRow],
     output: @UnitGraphOutput
-) -> bool
+) -> bool8
     requires output.place_count <= MAX_UNIT_PLACES {
     // Invariant 1-3: type exists, has nominal cleanup, declaration identity & cleanup machine match.
     let type_lookup: TypeLookupResult = find_structural_type_index(types, action.declared_structural_type_id);
@@ -1961,13 +1961,13 @@ public machine validate_owned_cleanup_action(
         true -> false,
         _ -> {
             let type_row: StructuralTypeMetadataRow = types[type_lookup.type_index];
-            let nominal_valid: bool = type_row.has_nominal_cleanup && type_row.cleanup_declaration_identity == type_row.identity_index && type_row.cleanup_machine_id == action.cleanup_machine_id;
+            let nominal_valid: bool8 = type_row.has_nominal_cleanup && type_row.cleanup_declaration_identity == type_row.identity_index && type_row.cleanup_machine_id == action.cleanup_machine_id;
             // Invariant 4-6: owned access, no Referent segment, no nonzero claim transfers.
-            let subject_valid: bool = action.subject_access == |storage_access|::ACCESS_OWNED && !action.subject_has_referent_segment && !action.has_nonzero_claim_transfer
+            let subject_valid: bool8 = action.subject_access == |storage_access|::ACCESS_OWNED && !action.subject_has_referent_segment && !action.has_nonzero_claim_transfer
                 && !action.has_unresolved_argument;
             // Invariant 7: subject place exists and runtime path tip matches declared structural type.
             let place_lookup: PlaceIndexLookupResult = find_registered_place_binary(output, action.subject_place_id);
-            let tip_valid: bool = place_lookup.found && action.subject_tip_type_id == action.declared_structural_type_id;
+            let tip_valid: bool8 = place_lookup.found && action.subject_tip_type_id == action.declared_structural_type_id;
             // Invariant 8-10: unique callee in cohort with Unit result, 0 scalar params,
             // 1 owned structural param at position 0 matching type & declared multiplicity.
             let callee_lookup: FunctionLookupResult = find_unique_function_by_machine_id(cohort_functions, action.cleanup_machine_id);
@@ -2195,7 +2195,7 @@ machine record_normal_exit_handbacks_loop(
     transition scan_index < function_structural_parameters.length {
         true -> {
             let parameter: StructuralParameterRow = function_structural_parameters[scan_index];
-            let is_exclusive_borrow: bool = parameter.access == |storage_access|::ACCESS_MUTABLE_BORROW || parameter.access == |storage_access|::ACCESS_WRITE_ONLY_BORROW;
+            let is_exclusive_borrow: bool8 = parameter.access == |storage_access|::ACCESS_MUTABLE_BORROW || parameter.access == |storage_access|::ACCESS_WRITE_ONLY_BORROW;
             match is_exclusive_borrow {
                 true -> {
                     let type_lookup: TypeLookupResult = find_structural_type_index(types, parameter.structural_type_id);
@@ -2410,14 +2410,14 @@ machine find_unique_structural_binding_loop(
 data EdgeBindingCheckOutcome [copy] {
     status: u8;
     definition_count: u64;
-    has_runtime_index_capture: bool;
+    has_runtime_index_capture: bool8;
 }
 
 machine path_has_runtime_index(
     binding_indices: @[u64],
     cursor: u64,
     end: u64
-) -> bool
+) -> bool8
     requires cursor <= end
     requires end <= binding_indices.length
     terminates by end - cursor {
@@ -2442,7 +2442,7 @@ machine verify_edge_structural_bindings_loop(
     binding_count: u64,
     scan_index: u64,
     definition_count: u64,
-    has_runtime_index_capture: bool,
+    has_runtime_index_capture: bool8,
     step_state: @mutable NodeFlowStepAccumulator
 ) -> EdgeBindingCheckOutcome
     requires output.place_count <= MAX_UNIT_PLACES
@@ -2495,7 +2495,7 @@ machine verify_edge_structural_bindings_loop(
                                 true -> saturating_add_u64(definition_count, 1u64),
                                 _ -> definition_count
                             };
-                            let next_capture: bool = has_runtime_index_capture || (!binding.argument_exact_location && path_has_runtime_index(
+                            let next_capture: bool8 = has_runtime_index_capture || (!binding.argument_exact_location && path_has_runtime_index(
                                 binding_indices,
                                 start,
                                 start + count
@@ -2533,7 +2533,7 @@ machine verify_edge_cleanup_places_loop(
     cleanup_offset: u64,
     cleanup_count: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires output.place_count <= MAX_UNIT_PLACES
     requires cleanup_offset <= cleanup_actions.length
     requires cleanup_count <= cleanup_actions.length - cleanup_offset
@@ -2582,7 +2582,7 @@ machine adapt_explicit_successors_loop(
                     match target_block.structural_parameter_count != edge.structural_binding_count {
                         true -> ADAPT_STATUS_INVALID_SUCCESSOR_OR_BINDING,
                         _ -> {
-                            let scalar_bindings_valid: bool = match node.operation_kind == OPERATION_STRUCTURAL_CASE {
+                            let scalar_bindings_valid: bool8 = match node.operation_kind == OPERATION_STRUCTURAL_CASE {
                                 true ->
                                     match node.case_successor_offset <= case_successors.length && node.case_successor_count <= case_successors.length - node.case_successor_offset {
                                         true -> {
@@ -2873,7 +2873,7 @@ machine validate_sum_case_exists_loop(
     sum_count: u64,
     selected_case_id: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires sum_offset <= sum_case_slots.length
     requires sum_count <= sum_case_slots.length - sum_offset
     requires scan_index <= sum_count
@@ -3030,7 +3030,7 @@ machine adapt_reference_or_view_derivation(
                     step_state.derivation_count = saturating_add_u64(step_state.derivation_count, 1u64);
                     let source_type_id: u64 = output.places[source_place_index].structural_type_id;
                     let source_type_lookup: TypeLookupResult = find_structural_type_index(types, source_type_id);
-                    let captures_storage: bool = operation_kind == OPERATION_ESTABLISH_REFERENCE || (operation_kind == OPERATION_ESTABLISH_ELEMENT_VIEW
+                    let captures_storage: bool8 = operation_kind == OPERATION_ESTABLISH_REFERENCE || (operation_kind == OPERATION_ESTABLISH_ELEMENT_VIEW
                         && source_type_lookup.found && types[source_type_lookup.type_index].is_inline_collection);
                     match slot_kind_tracks_references(slot_kind) && captures_storage {
                         true ->
@@ -3391,7 +3391,7 @@ machine adapt_operation_body_second_half(
     match operation_kind == OPERATION_BORROW_AT {
         true -> {
             let type_lookup: TypeLookupResult = find_structural_type_index(types, node.result_type_id);
-            let guarded_active: bool = match node.has_element_count {
+            let guarded_active: bool8 = match node.has_element_count {
                 true -> type_lookup.found && slot_kind_is_slot(slot_kind, types[type_lookup.type_index]),
                 _ -> slot_kind_tracks_references(slot_kind)
             };
@@ -3768,7 +3768,7 @@ machine maybe_insert_node_unrepresented_call_sentinel(
 ) -> u8
     requires output.call_count <= MAX_CALL_ENTRIES
     ensures output.call_count <= MAX_CALL_ENTRIES {
-    let is_call_operation: bool = node.operation_kind == OPERATION_CALL_SCALAR || node.operation_kind == OPERATION_CALL_MODULE || node.operation_kind == OPERATION_CALL_CALLABLE
+    let is_call_operation: bool8 = node.operation_kind == OPERATION_CALL_SCALAR || node.operation_kind == OPERATION_CALL_MODULE || node.operation_kind == OPERATION_CALL_CALLABLE
         || node.operation_kind == OPERATION_BOUNDARY_CALL || node.operation_kind == OPERATION_INVOKE_NO_NORMAL;
     match is_call_operation {
         true -> insert_unrepresented_call_sentinel(output, node.block_id, node.node_index),

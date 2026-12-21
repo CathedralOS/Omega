@@ -15,7 +15,7 @@ public data InstUnitDesc [copy] {
     unit_uses_mask: u64;
     unit_defs_mask: u64;
     unit_clobbers_mask: u64;
-    may_preserve_clobbers: bool;
+    may_preserve_clobbers: bool8;
 }
 
 public data CfgEdge [copy] {
@@ -33,14 +33,14 @@ public machine extra_units_mask(
 public machine inst_reads_any(
     inst: InstUnitDesc,
     units_mask: u64
-) -> bool {
+) -> bool8 {
     (inst.unit_uses_mask & units_mask) != 0u64
 }
 
 public machine inst_rewrites_every(
     inst: InstUnitDesc,
     units_mask: u64
-) -> bool {
+) -> bool8 {
     let kill_mask: u64 = match inst.may_preserve_clobbers {
         true -> inst.unit_defs_mask,
         _ -> inst.unit_defs_mask | inst.unit_clobbers_mask
@@ -93,7 +93,7 @@ public machine compute_block_and_suffix_effects(
 machine seed_reads_loop(
     block_effects: @[u8],
     idx: u64,
-    live_in: @mutable [bool],
+    live_in: @mutable [bool8],
     worklist: @mutable [u32],
     wl_len: u64
 ) -> u64
@@ -128,7 +128,7 @@ machine propagate_preds_loop(
     edges: @[CfgEdge],
     succ_node: u32,
     edge_idx: u64,
-    live_in: @mutable [bool],
+    live_in: @mutable [bool8],
     worklist: @mutable [u32],
     wl_len: u64
 ) -> u64
@@ -160,7 +160,7 @@ machine propagate_preds_loop(
 machine worklist_loop(
     block_effects: @[u8],
     edges: @[CfgEdge],
-    live_in: @mutable [bool],
+    live_in: @mutable [bool8],
     worklist: @mutable [u32],
     q_head: u64,
     q_tail: u64
@@ -183,7 +183,7 @@ machine worklist_loop(
 machine block_effects_valid_loop(
     block_effects: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= block_effects.length
     terminates by block_effects.length - idx {
     transition idx < block_effects.length {
@@ -200,7 +200,7 @@ machine cfg_edges_valid_loop(
     block_count: u64,
     edges: @[CfgEdge],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= edges.length
     terminates by edges.length - idx {
     transition idx < edges.length {
@@ -216,7 +216,7 @@ machine cfg_edges_valid_loop(
 }
 
 machine fill_all_live_loop(
-    live_in_out: @mutable [bool],
+    live_in_out: @mutable [bool8],
     len: u64,
     idx: u64
 )
@@ -234,7 +234,7 @@ machine fill_all_live_loop(
 public machine compute_unit_liveness_worklist(
     block_effects: @[u8],
     edges: @[CfgEdge],
-    live_in_out: @mutable [bool]
+    live_in_out: @mutable [bool8]
 )
     requires block_effects.length <= 16u64 && block_effects.length <= live_in_out.length {
     match !block_effects_valid_loop(block_effects, 0u64) || !cfg_edges_valid_loop(block_effects.length, edges, 0u64) {
@@ -274,16 +274,16 @@ public machine compute_unit_liveness_worklist(
 machine any_succ_live_loop(
     block_id: u32,
     edges: @[CfgEdge],
-    live_in: @[bool],
+    live_in: @[bool8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= edges.length
     terminates by edges.length - idx {
     transition idx < edges.length {
         true -> {
             let e: CfgEdge = edges[idx];
             let dst64: u64 = e.dst as u64;
-            let succ_live: bool = match dst64 < live_in.length {
+            let succ_live: bool8 = match dst64 < live_in.length {
                 true -> live_in[dst64],
                 false -> true
             };
@@ -300,8 +300,8 @@ public machine is_live_after_instruction(
     block_id: u32,
     suffix_effect: u8,
     edges: @[CfgEdge],
-    live_in: @[bool]
-) -> bool {
+    live_in: @[bool8]
+) -> bool8 {
     match suffix_effect == EFFECT_READS {
         true -> true,
         _ ->
@@ -357,7 +357,7 @@ machine compute_fn_suffix_blocks_loop(
     block_idx: u64,
     block_effects_out: @mutable [u8],
     suffix_effects_out: @mutable [u8]
-) -> bool
+) -> bool8
     requires block_count < block_inst_offsets.length
         && block_idx <= block_count
         && block_count <= block_effects_out.length
@@ -388,7 +388,7 @@ public machine compute_function_suffix_effects_csr(
     units_mask: u64,
     block_effects_out: @mutable [u8],
     suffix_effects_out: @mutable [u8]
-) -> bool {
+) -> bool8 {
     transition block_inst_offsets.length > 0u64 {
         false -> false,
         true -> {
@@ -403,16 +403,16 @@ public machine compute_function_suffix_effects_csr(
 
 data SeedCsrOutcome [copy] {
     wl_len: u64;
-    has_transparent: bool;
+    has_transparent: bool8;
 }
 
 machine seed_csr_worklist_loop(
     block_effects: @[u8],
     idx: u64,
-    live_in: @mutable [bool],
+    live_in: @mutable [bool8],
     worklist: @mutable [u32],
     wl_len: u64,
-    has_transparent: bool
+    has_transparent: bool8
 ) -> SeedCsrOutcome
     requires idx <= block_effects.length
         && block_effects.length <= live_in.length
@@ -433,7 +433,7 @@ machine seed_csr_worklist_loop(
                 },
                 false -> {
                     live_in[idx] = false;
-                    let next_has_trans: bool = has_transparent || eff == EFFECT_TRANSPARENT;
+                    let next_has_trans: bool8 = has_transparent || eff == EFFECT_TRANSPARENT;
                     seed_csr_worklist_loop(block_effects, idx + 1u64, live_in, worklist, wl_len, next_has_trans)
                 }
             }
@@ -446,7 +446,7 @@ machine validate_succ_targets_range_loop(
     succ_targets: @[u32],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires idx <= end && end <= succ_targets.length
     terminates by end - idx {
     transition idx < end {
@@ -464,7 +464,7 @@ machine validate_succ_csr_loop(
     succ_offsets: @[u32],
     succ_targets: @[u32],
     block_idx: u64
-) -> bool
+) -> bool8
     requires block_count < succ_offsets.length && block_idx <= block_count
     terminates by block_count - block_idx {
     transition block_idx < block_count {
@@ -505,7 +505,7 @@ machine count_transparent_succ_range_loop(
     idx: u64,
     end: u64,
     pred_counts: @mutable [u32]
-) -> bool
+) -> bool8
     requires idx <= end && end <= succ_targets.length
     terminates by end - idx {
     transition idx < end {
@@ -535,7 +535,7 @@ machine count_transparent_preds_loop(
     succ_targets: @[u32],
     block_idx: u64,
     pred_counts: @mutable [u32]
-) -> bool
+) -> bool8
     requires block_effects.length < succ_offsets.length && block_idx <= block_effects.length && block_effects.length <= pred_counts.length
     terminates by block_effects.length - block_idx {
     transition block_idx < block_effects.length {
@@ -560,7 +560,7 @@ machine count_transparent_preds_loop(
 }
 
 data PrefixSumOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     total: u64;
 }
 
@@ -598,7 +598,7 @@ machine fill_transparent_succ_range_loop(
     end: u64,
     pred_cursors: @mutable [u32],
     pred_blocks: @mutable [u32]
-) -> bool
+) -> bool8
     requires idx <= end && end <= succ_targets.length
     terminates by end - idx {
     transition idx < end {
@@ -630,7 +630,7 @@ machine fill_transparent_preds_loop(
     block_idx: u64,
     pred_cursors: @mutable [u32],
     pred_blocks: @mutable [u32]
-) -> bool
+) -> bool8
     requires block_effects.length < succ_offsets.length
         && block_effects.length <= 4294967294u64
         && block_idx <= block_effects.length
@@ -662,7 +662,7 @@ machine propagate_pred_csr_range_loop(
     idx: u64,
     end: u64,
     block_count: u64,
-    live_in: @mutable [bool],
+    live_in: @mutable [bool8],
     worklist: @mutable [u32],
     wl_tail: u64
 ) -> u64
@@ -694,7 +694,7 @@ machine csr_worklist_loop(
     block_count: u64,
     pred_offsets: @[u32],
     pred_blocks: @[u32],
-    live_in: @mutable [bool],
+    live_in: @mutable [bool8],
     worklist: @mutable [u32],
     q_head: u64,
     q_tail: u64
@@ -722,9 +722,9 @@ machine csr_worklist_loop(
 }
 
 machine fail_closed_live_in(
-    live_in_out: @mutable [bool],
+    live_in_out: @mutable [bool8],
     block_count: u64
-) -> bool {
+) -> bool8 {
     let fill_len: u64 = match block_count <= live_in_out.length {
         true -> block_count,
         false -> live_in_out.length
@@ -744,12 +744,12 @@ public machine compute_unit_liveness_csr(
     block_effects: @[u8],
     succ_offsets: @[u32],
     succ_targets: @[u32],
-    live_in_out: @mutable [bool],
+    live_in_out: @mutable [bool8],
     pred_offsets_scratch: @mutable [u32],
     pred_counts_scratch: @mutable [u32],
     pred_blocks_scratch: @mutable [u32],
     worklist_scratch: @mutable [u32]
-) -> bool {
+) -> bool8 {
     let block_count: u64 = block_effects.length;
     transition block_count <= live_in_out.length && block_count <= worklist_scratch.length && block_count <= 4294967294u64 && succ_offsets.length == block_count + 1u64 {
         false -> fail_closed_live_in(live_in_out, block_count),
@@ -823,15 +823,15 @@ machine any_succ_csr_live_loop(
     succ_targets: @[u32],
     idx: u64,
     end: u64,
-    live_in: @[bool]
-) -> bool
+    live_in: @[bool8]
+) -> bool8
     requires idx <= end && end <= succ_targets.length
     terminates by end - idx {
     transition idx < end {
         false -> false,
         true -> {
             let succ: u64 = succ_targets[idx] as u64;
-            let succ_live: bool = match succ < live_in.length {
+            let succ_live: bool8 = match succ < live_in.length {
                 true -> live_in[succ],
                 false -> true
             };
@@ -852,8 +852,8 @@ public machine is_live_after_instruction_csr(
     suffix_effects: @[u8],
     succ_offsets: @[u32],
     succ_targets: @[u32],
-    live_in: @[bool]
-) -> bool {
+    live_in: @[bool8]
+) -> bool8 {
     transition block_inst_offsets.length > 0u64 && block_index < block_inst_offsets.length - 1u64 {
         false -> true,
         true -> {

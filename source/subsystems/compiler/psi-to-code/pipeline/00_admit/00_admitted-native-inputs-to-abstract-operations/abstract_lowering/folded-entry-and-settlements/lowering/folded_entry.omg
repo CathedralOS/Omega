@@ -18,13 +18,13 @@ public const FOLD_ERR_WRONG_PLAN_TARGET: u64 = 9u64;
 public const FOLD_ERR_OUTPUT_CAPACITY: u64 = 10;
 
 public data FoldedCloseInput [copy] {
-    already_has_folded_target: bool;
-    has_optimizations: bool;
-    folded_closure_valid: bool;
-    has_publication_metadata: bool;
-    has_accepted_evidence: bool;
-    accepted_matches_published: bool;
-    evidence_module_matches: bool;
+    already_has_folded_target: bool8;
+    has_optimizations: bool8;
+    folded_closure_valid: bool8;
+    has_publication_metadata: bool8;
+    has_accepted_evidence: bool8;
+    accepted_matches_published: bool8;
+    evidence_module_matches: bool8;
 }
 
 public data BodyBindingPair [copy] {
@@ -40,14 +40,14 @@ public machine empty_body_binding(
 public machine body_binding_eq(
     left: BodyBindingPair,
     right: BodyBindingPair
-) -> bool {
+) -> bool8 {
     left.boundary_id == right.boundary_id && left.machine_id == right.machine_id
 }
 
 public machine body_binding_lt(
     left: BodyBindingPair,
     right: BodyBindingPair
-) -> bool {
+) -> bool8 {
     match left.boundary_id != right.boundary_id {
         true -> left.boundary_id < right.boundary_id,
         false -> left.machine_id < right.machine_id
@@ -141,7 +141,7 @@ public machine body_bindings_equal(
     left_len: u64,
     right: @[BodyBindingPair],
     right_len: u64
-) -> bool
+) -> bool8
     requires left_len <= left.length && right_len <= right.length {
     match left_len != right_len {
         true -> false,
@@ -153,7 +153,7 @@ public machine body_bindings_equal(
         right: @[BodyBindingPair],
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= left.length && len <= right.length && idx <= len
         terminates by len - idx {
         transition idx < len {
@@ -203,7 +203,7 @@ machine count_executable_machines(
 }
 
 public machine capture_folded_entry_roots(
-    has_program_entry_contract: bool,
+    has_program_entry_contract: bool8,
     program_entry_contract_count: u64,
     machines: @[MachineBodySummary]
 ) -> FoldedEntryCaptureSummary {
@@ -225,7 +225,7 @@ public machine contains_identifier(
     identifiers: @[u64],
     needle: u64,
     identifier_index: u64
-) -> bool
+) -> bool8
     requires identifier_index <= identifiers.length
     terminates by (identifiers.length - identifier_index) -> |nat|::Nat::Descending {
     transition identifier_index >= identifiers.length {
@@ -251,9 +251,9 @@ public machine contains_identifier(
 public data FoldedEntryReach [copy] {
     program: u64;
     target: u64;
-    has_applications: bool;
-    has_scalar_applications: bool;
-    only_layout_observations: bool;
+    has_applications: bool8;
+    has_scalar_applications: bool8;
+    only_layout_observations: bool8;
 }
 
 public data FoldedClosure [copy] {
@@ -275,7 +275,7 @@ public machine bind_folded_entry_closure(
     selected: @[BodyBindingPair],
     reached: @[u64],
     plans: @[|si|::ProviderPlanSpec],
-    independent: @[bool],
+    independent: @[bool8],
     rows: @[|sel|::SelectedCheckedInvocationRow],
     choices: @[|sel|::SelectedCheckedInvocationCandidate],
     candidates: @[|sel|::ProviderCandidateConformance],
@@ -287,7 +287,7 @@ public machine bind_folded_entry_closure(
         !reach.has_scalar_applications -> FoldedClosure { .. },
         plans.length != independent.length -> FoldedClosure { status: FOLD_ERR_INVALID_CLOSURE, .. },
         _ -> {
-            let layout: bool = reach.only_layout_observations && reached.length == 0;
+            let layout: bool8 = reach.only_layout_observations && reached.length == 0;
             let result: FoldedClosure = collect(target, layout, reached, plans, independent, rows, choices, candidates, bodies, output, 0, FoldedClosure { .. });
             transition {
                 result.status != FOLD_OK -> result,
@@ -302,10 +302,10 @@ public machine bind_folded_entry_closure(
 
 machine collect(
     target: u64,
-    layout: bool,
+    layout: bool8,
     reached: @[u64],
     plans: @[|si|::ProviderPlanSpec],
-    independent: @[bool],
+    independent: @[bool8],
     rows: @[|sel|::SelectedCheckedInvocationRow],
     choices: @[|sel|::SelectedCheckedInvocationCandidate],
     candidates: @[|sel|::ProviderCandidateConformance],
@@ -349,8 +349,8 @@ machine collect(
 
 machine bind_row(
     plan: |si|::ProviderPlanSpec,
-    independent: bool,
-    layout: bool,
+    independent: bool8,
+    layout: bool8,
     reached: @[u64],
     choices: @[|sel|::SelectedCheckedInvocationCandidate],
     candidates: @[|sel|::ProviderCandidateConformance],
@@ -418,7 +418,7 @@ machine bind_row(
 machine precedes(
     a: |fc|::FoldedConstantDependencySpec,
     b: |fc|::FoldedConstantDependencySpec
-) -> bool {
+) -> bool8 {
     match {
         a.requirement_id != b.requirement_id -> a.requirement_id < b.requirement_id,
         !|si|::digest_eq(a.plan_digest, b.plan_digest) -> |si|::digest_lt(a.plan_digest, b.plan_digest),

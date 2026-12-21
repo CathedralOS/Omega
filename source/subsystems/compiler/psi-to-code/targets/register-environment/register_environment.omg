@@ -41,12 +41,12 @@ const I32_MAX_U32: u32 = 2147483647u32;
 const I32_MAX_U64: u64 = 2147483647u64;
 
 public data OptU8 [copy] {
-    some: bool;
+    some: bool8;
     value: u8;
 }
 
 public data OptPreservationSlot [copy] {
-    some: bool;
+    some: bool8;
     kind: u8;
     slot: u64;
 }
@@ -62,7 +62,7 @@ public data EnvironmentAssemblyResult [copy] {
 public data TargetExitAbi [copy] {
     target: |tp|::NativeTarget;
     physical_model_identity: [u8; 32];
-    has_preservation: bool;
+    has_preservation: bool8;
     preservation_kind: u8;
     preservation_slot: u64;
     system_call_keys: [u32; 16];
@@ -104,7 +104,7 @@ public machine admits_pointer_displacement(
     target: |tp|::NativeTarget,
     byte_offset: u32,
     byte_size: u32
-) -> bool {
+) -> bool8 {
     match byte_size == 1u32 || byte_size == 2u32 || byte_size == 4u32 || byte_size == 8u32 {
         false -> false,
         _ ->
@@ -128,7 +128,7 @@ public machine admits_packed_vector_displacement(
     target: |tp|::NativeTarget,
     byte_offset: u32,
     byte_size: u32
-) -> bool {
+) -> bool8 {
     match target.architecture == |tp|::ARCH_X86_64 {
         true -> (byte_size == 4u32 || byte_size == 8u32 || byte_size == 16u32 || byte_size == 32u32 || byte_size == 64u32) && byte_offset <= I32_MAX_U32,
         _ ->
@@ -147,7 +147,7 @@ public machine admits_packed_vector_displacement(
 public machine admits_scalar_unsigned_immediate(
     target: |tp|::NativeTarget,
     immediate: u64
-) -> bool {
+) -> bool8 {
     match target.architecture == |tp|::ARCH_X86_64 {
         true -> immediate <= I32_MAX_U64,
         _ ->
@@ -166,7 +166,7 @@ public machine admits_scalar_unsigned_immediate(
 public machine admits_scalar_add_offset(
     target: |tp|::NativeTarget,
     offset: i32
-) -> bool {
+) -> bool8 {
     match target.architecture == |tp|::ARCH_X86_64 {
         true -> true,
         _ ->
@@ -187,14 +187,14 @@ public machine admits_scalar_add_offset(
 public machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     walk(a, b, 0u64)
 
     machine walk(
         a: @[u8; 32],
         b: @[u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         match byte_index < 32u64 {
@@ -211,21 +211,21 @@ public machine digest32_eq(
 machine overlays_contain_aarch64_platform(
     active_overlays: @[|rv|::SliceRange],
     active_name_pool: @[u8]
-) -> bool {
+) -> bool8 {
     walk(active_overlays, active_name_pool, 0u64)
 
     machine walk(
         overlays: @[|rv|::SliceRange],
         pool: @[u8],
         overlay_index: u64
-    ) -> bool
+    ) -> bool8
         requires overlay_index <= overlays.length
         terminates by overlays.length - overlay_index {
         match overlay_index < overlays.length {
             false -> false,
             _ -> {
                 let r: |rv|::SliceRange = overlays[overlay_index];
-                let hit: bool = match r.start <= r.end && r.end <= pool.length {
+                let hit: bool8 = match r.start <= r.end && r.end <= pool.length {
                     true -> |tp|::bytes_eq(@pool[r.start..r.end], |cat|::aarch64_platform_reservation_overlay()),
                     _ -> false
                 };
@@ -239,7 +239,7 @@ machine overlays_contain_aarch64_platform(
 }
 
 public data EnvironmentIdentityResult [copy] {
-    ok: bool;
+    ok: bool8;
     identity: [u8; 32];
 }
 
@@ -449,14 +449,14 @@ public machine target_exit_abi_preservation_slot(
 public machine target_exit_abi_allows_system_call_slice(
     system_call_keys: @[u32],
     constraint_key: u32
-) -> bool {
+) -> bool8 {
     scan(system_call_keys, constraint_key, 0u64)
 
     machine scan(
         keys: @[u32],
         key: u32,
         key_index: u64
-    ) -> bool
+    ) -> bool8
         requires key_index <= keys.length
         terminates by keys.length - key_index {
         match key_index < keys.length {
@@ -474,7 +474,7 @@ public machine target_exit_abi_allows_system_call_slice(
 public machine target_exit_abi_allows_system_call(
     abi: @TargetExitAbi,
     constraint_key: u32
-) -> bool {
+) -> bool8 {
     match abi.system_call_count <= CAP_EXIT_SYSCALL_KEYS {
         true -> target_exit_abi_allows_system_call_slice(@abi.system_call_keys[0u64..abi.system_call_count], constraint_key),
         _ -> false
@@ -506,6 +506,6 @@ public machine register_environment_build_riscv64_model(
 
 public machine register_environment_aarch64_reserves_platform_register(
     target: |tp|::NativeTarget
-) -> bool {
+) -> bool8 {
     |cat|::aarch64_reserves_platform_register(target)
 }

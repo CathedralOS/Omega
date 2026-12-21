@@ -7,8 +7,8 @@ use {native_machine_forms}/entry.omg as publication;
 public machine complete_imports(
     table: @mutable |publication|::ExternalImportTable,
     target: u8,
-    uses_exit: bool
-) -> bool {
+    uses_exit: bool8
+) -> bool8 {
     transition {
         table.has_process_exit || table.count > table.entries.length || table.name_len > table.name_pool.length -> false,
         !uses_exit -> true,
@@ -38,12 +38,12 @@ public machine append_import(
     spec: |publication|::ExternalImportEntry,
     library: @[u8],
     symbol: @[u8]
-) -> bool {
+) -> bool8 {
     let slot: u64 = table.count;
     let start: u64 = table.name_len;
     let capacity: u64 = table.name_pool.length;
     mutable entry: |publication|::ExternalImportEntry = spec;
-    let syscall: bool = spec.is_linux_syscall;
+    let syscall: bool8 = spec.is_linux_syscall;
     // Reserve both names together. A refusal leaves the complete prefix intact.
     transition slot >= table.entries.length || (!syscall && (library.length == 0 || symbol.length == 0)) || start > capacity || library.length > capacity - start
             || symbol.length > capacity - start - library.length {

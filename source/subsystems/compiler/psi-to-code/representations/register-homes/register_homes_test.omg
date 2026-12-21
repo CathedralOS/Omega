@@ -45,7 +45,7 @@ public machine with_register_homes_bufs<const Test: RegisterHomesTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {

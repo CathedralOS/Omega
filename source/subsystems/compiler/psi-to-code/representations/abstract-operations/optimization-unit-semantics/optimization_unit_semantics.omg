@@ -12,10 +12,10 @@ use unit_flow_operations_and_calls.omg as ufoc;
 
 // 1. cleanup_and_callable_contracts.omg
 public machine ous_classify_callable_definition_kind(
-    is_select_machine: bool,
-    is_opened_primitive_read: bool,
-    has_primary_invocation: bool,
-    has_stored_definition: bool
+    is_select_machine: bool8,
+    is_opened_primitive_read: bool8,
+    has_primary_invocation: bool8,
+    has_stored_definition: bool8
 ) -> u64
     reaches none {
     |ccc|::classify_callable_definition_kind(is_select_machine, is_opened_primitive_read, has_primary_invocation, has_stored_definition)
@@ -30,7 +30,7 @@ public machine ous_agree_interpretations(
 
 public machine ous_build_kv_slices(
     src: @[|rc|::KvPair],
-    last_wins: bool,
+    last_wins: bool8,
     out: @mutable [|rc|::KvPair],
     scratch: @mutable [|rc|::KvPair]
 ) -> |rc|::KvBuildResult
@@ -64,7 +64,7 @@ public machine ous_trace_case_condition_slices(
 public machine ous_structural_access_can_supply(
     source: u8,
     presented: u8
-) -> bool {
+) -> bool8 {
     |sa|::structural_access_can_supply(source, presented)
 }
 
@@ -72,29 +72,29 @@ public machine ous_compute_loan_freedom_slices(
     types: @[|sa|::LoanTypeDecl],
     fields: @[|sa|::LoanFieldDecl],
     cases: @[|sa|::LoanCaseDecl],
-    loan_free: @mutable [bool]
-) -> bool {
+    loan_free: @mutable [bool8]
+) -> bool8 {
     |sa|::compute_loan_freedom_slices(types, fields, cases, loan_free)
 }
 
 public machine ous_query_loan_freedom_slices(
     types: @[|sa|::LoanTypeDecl],
-    loan_free: @[bool],
+    loan_free: @[bool8],
     type_id: u64
-) -> bool {
+) -> bool8 {
     |sa|::query_loan_freedom_slices(types, loan_free, type_id)
 }
 
 // 4. unit_flow_adapter.omg
 public machine ous_cohort_tracks_native_address_effects(
     cohort_nodes: @[|ufoc|::UnitNodeInputRow]
-) -> bool {
+) -> bool8 {
     |ufa|::cohort_tracks_native_address_effects(cohort_nodes)
 }
 
 // 5. unit_flow_operations_and_calls.omg
 public machine ous_slot_kind_tracks_views(
     slot_kind: u8
-) -> bool {
+) -> bool8 {
     |ufoc|::slot_kind_tracks_views(slot_kind)
 }

@@ -29,12 +29,12 @@ public data MemoryEffectClass [copy] {
 }
 
 public data SelectedMemoryFootprint [copy] {
-    ok: bool;
+    ok: bool8;
     encoded_length: u64;
     read_mask: u8;
     write_mask: u8;
-    uses_stack_pointer: bool;
-    may_fault: bool;
+    uses_stack_pointer: bool8;
+    may_fault: bool8;
     effect_class: MemoryEffectClass;
     access_bytes: u16;
 }
@@ -58,7 +58,7 @@ machine slices_equal(
     left: @[u8],
     right: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires left.length == right.length && byte_index <= left.length
     terminates by left.length - byte_index {
     transition byte_index < left.length {
@@ -78,7 +78,7 @@ public machine frame_slot_policy_valid(
     displacement: u32,
     alignment_bytes: u16,
     byte_offset: u32
-) -> bool {
+) -> bool8 {
     transition {
         frame_kind == |cjm|::FRAME_ADDRESS ->
             match slot_class {
@@ -226,7 +226,7 @@ public machine validate_selected_frame_form(
 
 // Mirrors `PackedLoad128FramePair` / `PackedStore128FramePair` slot policy + footprint + encoding.
 public machine encode_selected_frame_pair_with_footprint(
-    is_load: bool,
+    is_load: bool8,
     slot_class: FrameSlotClass,
     first_vec: u8,
     second_vec: u8,
@@ -237,7 +237,7 @@ public machine encode_selected_frame_pair_with_footprint(
     output: @mutable [u8]
 ) -> SelectedMemoryFootprint
     ensures result.encoded_length <= output.length {
-    let slot_ok: bool = match slot_class {
+    let slot_ok: bool8 = match slot_class {
         FrameSlotClass::ActivationBaseSlot -> false,
         FrameSlotClass::IncomingSlot -> is_load,
         FrameSlotClass::LocalSlot -> true
@@ -289,9 +289,9 @@ public machine encode_selected_frame_pair_with_footprint(
 
 // Mirrors `Load{8,16,32,64}Indexed` and `LoadIndexed`/`StoreIndexed` displacement/scale checks and footprints.
 public machine encode_selected_indexed_memory_with_footprint(
-    is_store: bool,
-    sign_extend: bool,
-    scaled_legacy_load: bool,
+    is_store: bool8,
+    sign_extend: bool8,
+    scaled_legacy_load: bool8,
     byte_size: u8,
     scale: u8,
     byte_offset: u32,
@@ -358,7 +358,7 @@ public machine encode_selected_indexed_memory_with_footprint(
 
 // Mirrors `Load{8,16,32,64}` / `Store` displacement==byte_offset checks, encoding, and byte validation.
 public machine encode_selected_pointer_memory_with_footprint(
-    is_store: bool,
+    is_store: bool8,
     byte_size: u8,
     byte_offset: u32,
     displacement: i64,

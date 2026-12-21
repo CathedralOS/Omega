@@ -19,7 +19,7 @@ public data MergeRunResult [copy] {
 }
 
 public data ByteSliceAliasResult [copy] {
-    matched: bool;
+    matched: bool8;
     sequence_id: u64;
     base_offset: u64;
 }
@@ -87,7 +87,7 @@ machine clamp_and_merge_sorted_loop(
 machine sorted_ranges_valid_loop(
     sorted_ranges: @[ByteRange],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= sorted_ranges.length
     terminates by sorted_ranges.length - idx {
     match idx >= sorted_ranges.length {
@@ -127,7 +127,7 @@ public machine is_whole_shape_covered(
     merged: @[ByteRange],
     merged_len: u64,
     byte_size: u64
-) -> bool
+) -> bool8
     requires merged_len <= merged.length {
     match byte_size == 0u64 {
         true -> true,
@@ -184,7 +184,7 @@ machine merged_ranges_disjoint_sorted_loop(
     merged: @[ByteRange],
     merged_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires merged_len <= merged.length
     requires idx <= merged_len
     terminates by merged_len - idx {
@@ -240,7 +240,7 @@ machine count_uncovered_chunks_loop(
             };
             let end: u64 = offset + width;
             let next_cursor: u64 = advance_cursor_loop(merged, merged_len, cursor, offset);
-            let covered: bool = match next_cursor < merged_len {
+            let covered: bool8 = match next_cursor < merged_len {
                 true -> merged[next_cursor].start <= offset && end <= merged[next_cursor].end,
                 false -> false
             };
@@ -269,13 +269,13 @@ public machine count_uncovered_zero_chunks(
 
 public machine can_establish_record_in_fragments(
     byte_size: u64,
-    has_claims: bool,
-    has_qualifications: bool,
-    is_unrestricted_or_affine: bool,
-    is_view_descriptor: bool,
-    is_fragment_eligible: bool,
+    has_claims: bool8,
+    has_qualifications: bool8,
+    is_unrestricted_or_affine: bool8,
+    is_view_descriptor: bool8,
+    is_fragment_eligible: bool8,
     field_count: u64
-) -> bool {
+) -> bool8 {
     byte_size > 0u64 && byte_size <= 16u64 && !has_claims && !has_qualifications && is_unrestricted_or_affine && !is_view_descriptor && is_fragment_eligible
         && field_count > 0u64
 }
@@ -284,7 +284,7 @@ public machine fragment_field_fits_single_bucket(
     offset: u64,
     field_bytes: u64,
     record_bytes: u64
-) -> bool
+) -> bool8
     requires offset <= 16u64
     requires field_bytes <= 16u64
     requires record_bytes <= 16u64 {
@@ -298,12 +298,12 @@ public machine fragment_field_fits_single_bucket(
 }
 
 public machine can_pool_byte_literal(
-    literal_place_matches: bool,
+    literal_place_matches: bool8,
     literal_bytes_len: u64,
     shape_byte_size: u64,
     literal_alignment: u64,
     shape_alignment: u64
-) -> bool {
+) -> bool8 {
     literal_place_matches && literal_bytes_len == shape_byte_size && literal_alignment >= shape_alignment
 }
 
@@ -312,7 +312,7 @@ machine match_contiguous_reads_loop(
     idx: u64,
     seq_id: u64,
     base_offset: u64
-) -> bool
+) -> bool8
     requires idx <= reads.length
     requires base_offset <= 1073741824u64
     requires reads.length <= 1048576u64
@@ -413,14 +413,14 @@ public machine compute_merge_run(
 
 machine is_power_of_two(
     v: u64
-) -> bool {
+) -> bool8 {
     v >= 1u64 && (v & (v - 1u64)) == 0u64
 }
 
 public machine compute_init_byte_run_count(
     base: u64,
     length: u64,
-    has_element_layout: bool,
+    has_element_layout: bool8,
     elem_size: u64,
     elem_align: u64
 ) -> u64
@@ -428,8 +428,8 @@ public machine compute_init_byte_run_count(
     match has_element_layout {
         false -> length,
         true -> {
-            let size_ok: bool = elem_size <= length;
-            let align_ok: bool = is_power_of_two(elem_align) && (base & (elem_align - 1u64)) == 0u64;
+            let size_ok: bool8 = elem_size <= length;
+            let align_ok: bool8 = is_power_of_two(elem_align) && (base & (elem_align - 1u64)) == 0u64;
             match size_ok && align_ok {
                 true -> 1u64,
                 false -> 0u64
@@ -440,11 +440,11 @@ public machine compute_init_byte_run_count(
 
 // Mirrors `record.rs::establish` wrapper-record fragment forwarding guards.
 public machine can_forward_wrapper_record_fragments(
-    is_fragment_eligible: bool,
-    result_is_vector128: bool,
-    has_source_fragments: bool,
-    any_source_fragment_non_gpr: bool
-) -> bool {
+    is_fragment_eligible: bool8,
+    result_is_vector128: bool8,
+    has_source_fragments: bool8,
+    any_source_fragment_non_gpr: bool8
+) -> bool8 {
     is_fragment_eligible && !result_is_vector128 && has_source_fragments && !any_source_fragment_non_gpr
 }
 
@@ -452,7 +452,7 @@ public machine can_forward_wrapper_record_fragments(
 public machine is_single_range_fully_covering(
     covered_ranges: @[ByteRange],
     shape_byte_size: u64
-) -> bool {
+) -> bool8 {
     match shape_byte_size == 0u64 {
         true -> true,
         false ->
@@ -464,15 +464,15 @@ public machine is_single_range_fully_covering(
 }
 
 public data StackLocationSpec [copy] {
-    is_stack: bool;
+    is_stack: bool8;
     stack_byte_offset: u64;
     byte_size: u64;
     alignment: u64;
 }
 
 public data OutgoingStackSpan [copy] {
-    valid: bool;
-    has_stack_locations: bool;
+    valid: bool8;
+    has_stack_locations: bool8;
     stack_base: u64;
     byte_size: u64;
     alignment: u64;
@@ -481,7 +481,7 @@ public data OutgoingStackSpan [copy] {
 machine scan_outgoing_stack_loop(
     locations: @[StackLocationSpec],
     location_index: u64,
-    found_any: bool,
+    found_any: bool8,
     min_base: u64,
     max_end: u64,
     max_alignment: u64
@@ -538,11 +538,11 @@ machine scan_outgoing_stack_loop(
 // Mirrors single-pass outgoing stack span & Microsoft x64 indirect alignment in `aggregate_argument.rs::transport`.
 public machine compute_outgoing_stack_span(
     locations: @[StackLocationSpec],
-    is_indirect: bool,
+    is_indirect: bool8,
     indirect_offset: u64,
     shape_byte_size: u64,
     shape_alignment: u64,
-    is_microsoft_x64: bool
+    is_microsoft_x64: bool8
 ) -> OutgoingStackSpan {
     let invalid: OutgoingStackSpan = OutgoingStackSpan {
         valid: false,
@@ -605,9 +605,9 @@ public machine select_outgoing_stack_chunk_kind(
     byte_size: u64,
     inline_max_bytes: u64,
     vector128_min_bytes: u64,
-    has_copy_bytes_key: bool,
-    has_vector256_keys: bool,
-    has_vector128_keys: bool
+    has_copy_bytes_key: bool8,
+    has_vector256_keys: bool8,
+    has_vector128_keys: bool8
 ) -> StackChunkCopyKind {
     match byte_size > inline_max_bytes && has_copy_bytes_key {
         true -> StackChunkCopyKind::BulkCopyBytes,

@@ -13,7 +13,7 @@ public machine run_wide_integer_arithmetic_and_shifts_test<const Test: WideInteg
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

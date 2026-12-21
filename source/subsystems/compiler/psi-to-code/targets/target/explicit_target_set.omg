@@ -17,7 +17,7 @@ public data NameRange [copy] {
 }
 
 public data ExplicitTargetSetResult [copy] {
-    ok: bool;
+    ok: bool8;
     error_count: u64;
     first_error: u8;
     mask: u32;
@@ -74,15 +74,14 @@ public machine explicit_target_set_from_names(
         first_err: u8
     ) -> ExplicitTargetSetResult
         requires name_index <= names.length, err_count <= name_index
-        terminates by names.length - name_index
-    {
+        terminates by names.length - name_index {
         transition name_index < names.length {
             true -> {
                 let nr: NameRange = names[name_index];
                 transition nr.start <= name_pool.length && nr.len <= name_pool.length - nr.start {
                     true -> {
                         let slice: @[u8] = name_pool[nr.start..nr.start + nr.len];
-                        let is_wild: bool = |tp|::bytes_eq(slice, "all") || |tp|::bytes_eq(slice, "*");
+                        let is_wild: bool8 = |tp|::bytes_eq(slice, "all") || |tp|::bytes_eq(slice, "*");
                         transition is_wild {
                             true -> {
                                 let next_first: u8 = match first_err == TSET_ERR_NONE {
@@ -174,8 +173,7 @@ public machine explicit_target_set_from_names(
         written: u64
     ) -> u64
         requires out.length == 15u64, profile_index <= 15u64, written <= profile_index
-        terminates by 15u64 - profile_index
-    {
+        terminates by 15u64 - profile_index {
         transition profile_index < 15u64 {
             true -> {
                 let p: u8 = |tp|::PROFILE_ALL_ORDER[profile_index];

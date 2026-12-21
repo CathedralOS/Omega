@@ -21,7 +21,7 @@ public machine db_empty_projected_schema(
 
 public machine db_check_nominees(
     nominees: @[u64],
-    leaf_matches: @[bool]
+    leaf_matches: @[bool8]
 ) -> u8 {
     |sc|::check_nominees(nominees, leaf_matches)
 }

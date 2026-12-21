@@ -28,24 +28,24 @@ public data WasmEnvelopeResult [copy] {
 public data WasmClosureSpec [copy] {
     boundary_id_a: u64;
     boundary_id_b: u64;
-    include_proc_exit: bool;
-    require_proc_exit: bool;
+    include_proc_exit: bool8;
+    require_proc_exit: bool8;
     arith_value_kind: u64;
     arith_operator: u64;
-    arith_signed: bool;
+    arith_signed: bool8;
     range_start: u64;
     range_end: u64;
     fixed_length: u64;
     element_stride_bytes: u64;
-    is_foreign_shared_library: bool;
-    has_entry_machine: bool;
-    is_component_target: bool;
-    entry_has_result: bool;
-    require_start_wrapper: bool;
+    is_foreign_shared_library: bool8;
+    has_entry_machine: bool8;
+    is_component_target: bool8;
+    entry_has_result: bool8;
+    require_start_wrapper: bool8;
     indirect_table_entries: u64;
     atomic_scalar_kind: u64;
     atomic_bit_width: u64;
-    atomic_signed: bool;
+    atomic_signed: bool8;
 }
 
 public machine default_wasm_closure_spec(
@@ -88,7 +88,7 @@ public machine admit_wasm_closure(
         true -> |wasm_ids|::import_plan_push(@mutable import_plan, 999u64, |wasm_ids|::WASI_SNAPSHOT_PREVIEW1_MODULE_ID, |wasm_ids|::WASI_PROC_EXIT_NAME_ID),
         false -> {}
     };
-    mutable has_proc_exit: bool = false;
+    mutable has_proc_exit: bool8 = false;
     mutable proc_exit_func: u64 = 0u64;
     |wasm_ids|::import_plan_proc_exit_func(@import_plan, @mutable has_proc_exit, @mutable proc_exit_func);
 
@@ -104,7 +104,7 @@ public machine admit_wasm_closure(
         true -> 2u64,
         false -> 1u64
     };
-    let imports_ok: bool = import_plan.entry_count == expected_entries && import_plan.unique_import_count == expected_unique && lowered_sig.ok
+    let imports_ok: bool8 = import_plan.entry_count == expected_entries && import_plan.unique_import_count == expected_unique && lowered_sig.ok
         && lowered_sig.param_count == 1u64 && (!spec.require_proc_exit || (has_proc_exit && proc_exit_func == 1u64));
 
     match imports_ok {
@@ -115,8 +115,8 @@ public machine admit_wasm_closure(
         true -> {
             // 2. backend_wasm_lower_ops: opcode selection, fixed element-view range bounds, and compact bswap.
             let arith_opcode: u64 = |wasm_ops|::select_integer_arithmetic_opcode(spec.arith_value_kind, spec.arith_operator, spec.arith_signed);
-            let range_args_valid: bool = spec.range_start <= 0x00000000FFFFFFFFu64 && spec.element_stride_bytes <= 0x00000000FFFFFFFFu64;
-            let range_ok: bool = match range_args_valid {
+            let range_args_valid: bool8 = spec.range_start <= 0x00000000FFFFFFFFu64 && spec.element_stride_bytes <= 0x00000000FFFFFFFFu64;
+            let range_ok: bool8 = match range_args_valid {
                 false -> false,
                 true -> {
                     let range_plan: |wasm_ops|::ElementViewFixedRangePlan = |wasm_ops|::plan_element_view_fixed_range(
@@ -130,7 +130,7 @@ public machine admit_wasm_closure(
                     !range_plan.emits_unconditional_trap && !range_plan.needs_runtime_end_check
                 }
             };
-            let bswap_ok: bool = |wasm_ops|::eval_compact_bswap32(0x12345678u32) == 0x78563412u32;
+            let bswap_ok: bool8 = |wasm_ops|::eval_compact_bswap32(0x12345678u32) == 0x78563412u32;
             match arith_opcode != |wasm_ops|::OPCODE_NONE && range_ok && bswap_ok {
                 false -> WasmEnvelopeResult {
                         status: WASM_ENVELOPE_ERR_OP_LOWERING,
@@ -145,7 +145,7 @@ public machine admit_wasm_closure(
                         spec.entry_has_result,
                         has_proc_exit
                     );
-                    let table_ok: bool = match spec.indirect_table_entries <= 1000000u64 {
+                    let table_ok: bool8 = match spec.indirect_table_entries <= 1000000u64 {
                         false -> false,
                         true -> {
                             let table_plan: |wasm_emit|::IndirectCallTablePlan = |wasm_emit|::plan_indirect_call_table(spec.indirect_table_entries);
@@ -156,7 +156,7 @@ public machine admit_wasm_closure(
                             }
                         }
                     };
-                    let wrapper_ok: bool = (!spec.require_start_wrapper || wrapper_policy != |wasm_emit|::ENTRY_WRAPPER_NONE) && table_ok;
+                    let wrapper_ok: bool8 = (!spec.require_start_wrapper || wrapper_policy != |wasm_emit|::ENTRY_WRAPPER_NONE) && table_ok;
                     match wrapper_ok {
                         false -> WasmEnvelopeResult {
                                 status: WASM_ENVELOPE_ERR_WRAPPER_POLICY,
@@ -185,7 +185,7 @@ public machine admit_wasm_closure(
 }
 
 public machine validate_wasm_envelope(
-    enabled: bool
+    enabled: bool8
 ) -> WasmEnvelopeResult
     reaches none {
     transition !enabled {
@@ -201,7 +201,7 @@ public machine verify_wasm_direct_modules_readiness(
     value_to_encode: u32,
     align_input: u64,
     section_id: u8
-) -> bool
+) -> bool8
     requires align_input <= 1073741824u64 {
     mutable enc_buf: [u8; 8];
     let enc_res: |leb|::EncodeResult = |wasm_ep|::wasm_encode_u32(@mutable enc_buf[..], 0u64, value_to_encode);

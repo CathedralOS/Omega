@@ -20,7 +20,7 @@ public data SourceRegisterOriginKind [copy] {
 }
 
 public data DescriptorBindingInput [copy] {
-    is_whole_value: bool;
+    is_whole_value: bool8;
     source_origin_kind: SourceRegisterOriginKind;
     source_instruction_id: u32;
     source_byte_offset: u32;
@@ -29,7 +29,7 @@ public data DescriptorBindingInput [copy] {
 
 public data MemoryAccessRecord [copy] {
     instruction_id: u32;
-    is_address_local: bool;
+    is_address_local: bool8;
     local_slot_id: u32;
 }
 
@@ -44,14 +44,14 @@ public data ResolvedBindingEntry [copy] {
     binding_index: u64;
     source_byte_offset: u32;
     destination_slot_id: u32;
-    needs_memory_lookup: bool;
+    needs_memory_lookup: bool8;
     lookup_instruction_id: u32;
     state: ResolvedSlotState;
     resolved_slot_id: u32;
 }
 
 public data DirectDescriptorPlanResult [copy] {
-    direct_allowed: bool;
+    direct_allowed: bool8;
     stored_binding_count: u64;
 }
 
@@ -69,8 +69,8 @@ public machine empty_resolved_binding_entry(
 }
 
 data CollectBindingsResult [copy] {
-    all_supported: bool;
-    needs_memory_scan: bool;
+    all_supported: bool8;
+    needs_memory_scan: bool8;
     stored_count: u64;
 }
 
@@ -81,7 +81,7 @@ public machine plan_direct_descriptor_stores(
     bindings: @[DescriptorBindingInput],
     memory_accesses: @[MemoryAccessRecord],
     scratch_entries: @mutable [ResolvedBindingEntry],
-    self_noop_flags_out: @mutable [bool]
+    self_noop_flags_out: @mutable [bool8]
 ) -> DirectDescriptorPlanResult
     requires scratch_entries.length >= bindings.length
     requires self_noop_flags_out.length >= bindings.length {
@@ -122,7 +122,7 @@ public machine plan_direct_descriptor_stores(
     machine lookup_key_less(
         left: ResolvedBindingEntry,
         right: ResolvedBindingEntry
-    ) -> bool {
+    ) -> bool8 {
         match left.needs_memory_lookup == right.needs_memory_lookup {
             false -> !left.needs_memory_lookup && right.needs_memory_lookup,
             true -> left.lookup_instruction_id < right.lookup_instruction_id
@@ -215,7 +215,7 @@ public machine plan_direct_descriptor_stores(
 
     machine is_unique_slot_state(
         state: ResolvedSlotState
-    ) -> bool {
+    ) -> bool8 {
         match state {
             ResolvedSlotState::UniqueSlot -> true,
             ResolvedSlotState::Parameter -> false,
@@ -227,9 +227,9 @@ public machine plan_direct_descriptor_stores(
     machine resolved_slot_key_less(
         left: ResolvedBindingEntry,
         right: ResolvedBindingEntry
-    ) -> bool {
-        let left_unique: bool = is_unique_slot_state(left.state);
-        let right_unique: bool = is_unique_slot_state(right.state);
+    ) -> bool8 {
+        let left_unique: bool8 = is_unique_slot_state(left.state);
+        let right_unique: bool8 = is_unique_slot_state(right.state);
         match left_unique == right_unique {
             false -> !left_unique && right_unique,
             true -> left.resolved_slot_id < right.resolved_slot_id
@@ -321,7 +321,7 @@ public machine plan_direct_descriptor_stores(
     }
 
     machine maybe_resolve_memory_accesses(
-        needs_memory_scan: bool,
+        needs_memory_scan: bool8,
         memory_accesses: @[MemoryAccessRecord],
         scratch_entries: @mutable [ResolvedBindingEntry],
         stored_count: u64
@@ -337,7 +337,7 @@ public machine plan_direct_descriptor_stores(
     }
 
     machine clear_flags(
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         count: u64,
         flag_index: u64
     )
@@ -358,7 +358,7 @@ public machine plan_direct_descriptor_stores(
         scratch_entries: @mutable [ResolvedBindingEntry],
         binding_index: u64,
         stored_count: u64,
-        needs_memory_scan: bool
+        needs_memory_scan: bool8
     ) -> CollectBindingsResult
         requires scratch_entries.length >= bindings.length
         requires binding_index <= bindings.length
@@ -471,7 +471,7 @@ public machine plan_direct_descriptor_stores(
                     true -> {
                         let mid: u64 = low_index + half_span;
                         let entry: ResolvedBindingEntry = entries[mid];
-                        let before_target: bool = !entry.needs_memory_lookup || entry.lookup_instruction_id < instruction_id;
+                        let before_target: bool8 = !entry.needs_memory_lookup || entry.lookup_instruction_id < instruction_id;
                         match before_target {
                             true -> {
                                 let next_low: u64 = mid + 1u64;
@@ -540,7 +540,7 @@ public machine plan_direct_descriptor_stores(
 
     machine is_resolved_state(
         state: ResolvedSlotState
-    ) -> bool {
+    ) -> bool8 {
         match state {
             ResolvedSlotState::Unseen -> false,
             ResolvedSlotState::Ambiguous -> false,
@@ -553,7 +553,7 @@ public machine plan_direct_descriptor_stores(
         entries: @[ResolvedBindingEntry],
         stored_count: u64,
         entry_index: u64
-    ) -> bool
+    ) -> bool8
         requires stored_count <= entries.length
         requires entry_index <= stored_count
         terminates by stored_count - entry_index {
@@ -590,7 +590,7 @@ public machine plan_direct_descriptor_stores(
                     true -> {
                         let mid: u64 = low_index + half_span;
                         let entry: ResolvedBindingEntry = entries[mid];
-                        let before_target: bool = !is_unique_slot_state(entry.state) || entry.resolved_slot_id < target_slot_id;
+                        let before_target: bool8 = !is_unique_slot_state(entry.state) || entry.resolved_slot_id < target_slot_id;
                         match before_target {
                             true -> {
                                 let next_low: u64 = mid + 1u64;
@@ -611,7 +611,7 @@ public machine plan_direct_descriptor_stores(
     machine entry_reads_exact_unique_slot(
         entry: ResolvedBindingEntry,
         target_slot_id: u32
-    ) -> bool {
+    ) -> bool8 {
         is_unique_slot_state(entry.state) && entry.resolved_slot_id == target_slot_id
     }
 
@@ -619,7 +619,7 @@ public machine plan_direct_descriptor_stores(
         entries: @[ResolvedBindingEntry],
         stored_count: u64,
         owner_index: u64
-    ) -> bool
+    ) -> bool8
         requires stored_count <= entries.length
         requires owner_index <= stored_count
         terminates by stored_count - owner_index {
@@ -628,7 +628,7 @@ public machine plan_direct_descriptor_stores(
             true -> {
                 let destination_slot_id: u32 = entries[owner_index].destination_slot_id;
                 let first_reader: u64 = bsearch_first_resolved_slot(entries, stored_count, destination_slot_id, 0u64, stored_count);
-                let has_conflict: bool = match first_reader < stored_count && entry_reads_exact_unique_slot(entries[first_reader], destination_slot_id) {
+                let has_conflict: bool8 = match first_reader < stored_count && entry_reads_exact_unique_slot(entries[first_reader], destination_slot_id) {
                     false -> false,
                     true ->
                         match first_reader != owner_index {
@@ -652,7 +652,7 @@ public machine plan_direct_descriptor_stores(
 
     machine entry_is_self_noop(
         entry: ResolvedBindingEntry
-    ) -> bool {
+    ) -> bool8 {
         let state: ResolvedSlotState = entry.state;
         match entry.source_byte_offset == 0u32 {
             false -> false,
@@ -669,7 +669,7 @@ public machine plan_direct_descriptor_stores(
     machine mark_self_noops(
         entries: @[ResolvedBindingEntry],
         stored_count: u64,
-        self_noop_flags_out: @mutable [bool],
+        self_noop_flags_out: @mutable [bool8],
         entry_index: u64
     )
         requires stored_count <= entries.length
@@ -703,7 +703,7 @@ public data TargetArchitectureKind [copy] {
 }
 
 public data DescriptorCopyPlan [copy] {
-    use_bulk_copy: bool;
+    use_bulk_copy: bool8;
     maximum_chunk_width: u32;
 }
 
@@ -716,33 +716,32 @@ public data CopyChunk [copy] {
 public machine choose_descriptor_copy_strategy(
     byte_size: u32,
     architecture: TargetArchitectureKind,
-    allow_vector128_copy: bool,
-    allow_vector512_copy: bool,
-    has_packed_128_keys: bool,
-    has_packed_256_keys: bool,
-    has_packed_512_keys: bool
+    allow_vector128_copy: bool8,
+    allow_vector512_copy: bool8,
+    has_packed_128_keys: bool8,
+    has_packed_256_keys: bool8,
+    has_packed_512_keys: bool8
 ) -> DescriptorCopyPlan {
     match byte_size > 64u32 {
         true -> DescriptorCopyPlan { use_bulk_copy: true, maximum_chunk_width: 0u32 },
         false -> {
-            let use_zmm: bool = byte_size == 64u32 && allow_vector512_copy;
-            let is_x86_64: bool = match architecture {
+            let use_zmm: bool8 = byte_size == 64u32 && allow_vector512_copy;
+            let is_x86_64: bool8 = match architecture {
                 TargetArchitectureKind::X86_64 -> true,
                 TargetArchitectureKind::Aarch64 -> false,
                 TargetArchitectureKind::Other -> false
             };
-            let supports_vec128_arch: bool = match architecture {
+            let supports_vec128_arch: bool8 = match architecture {
                 TargetArchitectureKind::X86_64 -> true,
                 TargetArchitectureKind::Aarch64 -> true,
                 TargetArchitectureKind::Other -> false
             };
-            let has_wide_x86_keys: bool = allow_vector128_copy && byte_size >= 32u32 && is_x86_64 && (
-                match use_zmm {
-                    true -> has_packed_512_keys,
-                    false -> has_packed_256_keys
-                }
-            );
-            let has_vec128: bool = allow_vector128_copy && byte_size >= 32u32 && supports_vec128_arch && has_packed_128_keys;
+            let has_packed_keys: bool8 = match use_zmm {
+                true -> has_packed_512_keys,
+                false -> has_packed_256_keys
+            };
+            let has_wide_x86_keys: bool8 = allow_vector128_copy && byte_size >= 32u32 && is_x86_64 && has_packed_keys;
+            let has_vec128: bool8 = allow_vector128_copy && byte_size >= 32u32 && supports_vec128_arch && has_packed_128_keys;
             let maximum_chunk_width: u32 = match has_wide_x86_keys {
                 true ->
                     match use_zmm {
@@ -851,7 +850,7 @@ public data PointerMaterializationKind [copy] {
 public machine address_transfer_requires_computation(
     base_kind: AddressBaseKind,
     byte_offset: u32
-) -> bool {
+) -> bool8 {
     match base_kind {
         AddressBaseKind::LocalSlot -> true,
         AddressBaseKind::Register -> byte_offset != 0u32

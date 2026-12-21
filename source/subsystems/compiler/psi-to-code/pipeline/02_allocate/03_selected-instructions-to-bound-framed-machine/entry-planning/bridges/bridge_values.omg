@@ -40,7 +40,7 @@ const MAX_U32_U64: u64 = 4294967295u64;
 const MAX_I32_U64: u64 = 2147483647u64;
 
 public data CheckedU32 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u32;
 }
 
@@ -50,12 +50,12 @@ public data ValueLocationSpec [copy] {
     stack_byte_offset: u32;
     value_byte_offset: u32;
     byte_size: u32;
-    indirect_ptr_is_reg: bool;
-    indirect_has_copy: bool;
+    indirect_ptr_is_reg: bool8;
+    indirect_has_copy: bool8;
 }
 
 public data ValuePiece [copy] {
-    is_register: bool;
+    is_register: bool8;
     reg_id: u64;
     stack_offset: u32;
     value_byte_offset: u32;
@@ -74,7 +74,7 @@ public data AdapterOpRow [copy] {
     base_reg_id: u64;
     offset: u32;
     size_or_bits: u16;
-    load: bool;
+    load: bool8;
     alignment: u16;
     member: u32;
     const_val: u64;
@@ -99,7 +99,7 @@ public data AllocHomeResult [copy] {
 }
 
 public data FindAlignedHomeResult [copy] {
-    found: bool;
+    found: bool8;
     home: AlignedHome;
 }
 
@@ -178,7 +178,7 @@ public machine widest_word(
 
 public machine is_pow2_u16(
     value: u16
-) -> bool {
+) -> bool8 {
     let v: u64 = value as u64;
     match v == 0u64 {
         true -> false,
@@ -239,7 +239,7 @@ machine collect_location_pieces_step(
     locations: @[ValueLocationSpec],
     cursor: u64,
     end: u64,
-    is_borrowed: bool,
+    is_borrowed: bool8,
     written: u64,
     out_pieces: @mutable [ValuePiece]
 ) -> BuildPiecesResult
@@ -254,7 +254,7 @@ machine collect_location_pieces_step(
             match loc.loc_kind {
                 0u64 -> {
                     let sz: u64 = loc.byte_size as u64;
-                    let valid_sz: bool = sz == 1u64 || sz == 2u64 || sz == 4u64 || sz == 8u64;
+                    let valid_sz: bool8 = sz == 1u64 || sz == 2u64 || sz == 4u64 || sz == 8u64;
                     match valid_sz {
                         false -> BuildPiecesResult {
                                 status: BR_STATUS_UNSUPPORTED_TRANSPORT,
@@ -332,7 +332,7 @@ machine pieces_sorted_step(
     pieces: @[ValuePiece],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= pieces.length
     requires idx >= 1u64
     requires idx <= count
@@ -472,7 +472,7 @@ machine verify_piece_coverage_step(
 // Expands ValueLocation specs into sorted, contiguous ValuePiece records covering [0..byte_size).
 public machine build_value_pieces(
     locations: @[ValueLocationSpec],
-    is_borrowed: bool,
+    is_borrowed: bool8,
     byte_size: u32,
     out_pieces: @mutable [ValuePiece]
 ) -> BuildPiecesResult {
@@ -677,14 +677,14 @@ public machine validate_memory(
     reg_id: u64,
     offset: u32,
     size: u8
-) -> bool {
+) -> bool8 {
     let sz: u64 = size as u64;
-    let is_vec: bool = reg_id >= REG_VECTOR_BASE;
-    let valid_width: bool = match is_vec {
+    let is_vec: bool8 = reg_id >= REG_VECTOR_BASE;
+    let valid_width: bool8 = match is_vec {
         true -> sz == 4u64 || sz == 8u64 || sz == 16u64,
         false -> sz == 1u64 || sz == 2u64 || sz == 4u64 || sz == 8u64
     };
-    let arch_ok: bool = match arch {
+    let arch_ok: bool8 = match arch {
         0u64 -> (offset as u64) <= MAX_I32_U64,
         1u64 -> sz != 16u64 || ((offset as u64) % 16u64) == 0u64,
         _ -> false
@@ -770,7 +770,7 @@ public machine emit_memory(
     reg_id: u64,
     offset: u32,
     size: u8,
-    load: bool,
+    load: bool8,
     ops: @mutable [AdapterOpRow],
     op_count: u64
 ) -> EmitOpsResult
@@ -841,7 +841,7 @@ public machine emit_pointer_memory(
     cfg: EncodingConfig,
     offset: u32,
     size: u8,
-    load: bool,
+    load: bool8,
     ops: @mutable [AdapterOpRow],
     op_count: u64
 ) -> EmitOpsResult {
@@ -893,7 +893,7 @@ public machine emit_copy_indirect_at_step(
     member: u32,
     offset: u32,
     remaining: u32,
-    load: bool,
+    load: bool8,
     ops: @mutable [AdapterOpRow],
     op_count: u64
 ) -> EmitOpsResult

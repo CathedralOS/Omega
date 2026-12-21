@@ -73,7 +73,7 @@ public data FloatPolicyTriple [copy] {
 }
 
 public data FloatPolicyExpected [copy] {
-    traps: bool;
+    traps: bool8;
     payload: u64;
 }
 
@@ -118,14 +118,14 @@ public machine form_by_index(
 
 public machine form_is_binary32(
     form: FloatResultPolicyForm
-) -> bool
+) -> bool8
     reaches none {
     form.format == IEEE_FORMAT_BINARY32
 }
 
 public machine form_can_trap(
     form: FloatResultPolicyForm
-) -> bool
+) -> bool8
     reaches none {
     form.policy == FLOAT_POLICY_TRAPPING
 }
@@ -158,15 +158,15 @@ public machine form_ordinal(
 public machine form_equals(
     left: FloatResultPolicyForm,
     right: FloatResultPolicyForm
-) -> bool
+) -> bool8
     reaches none {
     left.policy == right.policy && left.format == right.format
 }
 
 public machine is_finite_bits(
-    wide: bool,
+    wide: bool8,
     bits: u64
-) -> bool
+) -> bool8
     reaches none {
     match wide {
         true -> (bits & F64_EXPONENT_MASK) != F64_EXPONENT_MASK,
@@ -175,9 +175,9 @@ public machine is_finite_bits(
 }
 
 public machine is_infinite_bits(
-    wide: bool,
+    wide: bool8,
     bits: u64
-) -> bool
+) -> bool8
     reaches none {
     match wide {
         true -> (bits & F64_EXPONENT_MASK) == F64_EXPONENT_MASK && (bits & F64_MANTISSA_MASK) == 0u64,
@@ -186,7 +186,7 @@ public machine is_infinite_bits(
 }
 
 public machine maximum_bits(
-    wide: bool
+    wide: bool8
 ) -> u64
     reaches none {
     match wide {
@@ -196,7 +196,7 @@ public machine maximum_bits(
 }
 
 public machine sign_bit_bits(
-    wide: bool
+    wide: bool8
 ) -> u64
     reaches none {
     match wide {
@@ -211,7 +211,7 @@ public machine expected_result(
     triple: FloatPolicyTriple
 ) -> FloatPolicyExpected
     reaches none {
-    let wide: bool = !form_is_binary32(form);
+    let wide: bool8 = !form_is_binary32(form);
     match form_can_trap(form) {
         true ->
             match is_finite_bits(wide, triple.raw) {
@@ -219,7 +219,7 @@ public machine expected_result(
                 false -> FloatPolicyExpected { traps: true, payload: 0u64 }
             },
         false -> {
-            let overflow: bool = is_finite_bits(wide, triple.left) && is_finite_bits(wide, triple.right) && is_infinite_bits(wide, triple.raw);
+            let overflow: bool8 = is_finite_bits(wide, triple.left) && is_finite_bits(wide, triple.right) && is_infinite_bits(wide, triple.raw);
             let result_payload: u64 = match overflow {
                 true -> maximum_bits(wide) | (triple.raw & sign_bit_bits(wide)),
                 false -> triple.raw
@@ -235,7 +235,7 @@ public machine build_inputs(
     triple: FloatPolicyTriple
 ) -> FloatPolicyInputs
     reaches none {
-    let wide: bool = !form_is_binary32(form);
+    let wide: bool8 = !form_is_binary32(form);
     match form_can_trap(form) {
         true -> FloatPolicyInputs { count: 1u64, words: [triple.raw, 0u64] },
         false -> {
@@ -260,7 +260,7 @@ public machine build_inputs(
 
 // 1:1 port of `float_result_policy::cases` (all 16 binary32 or binary64 triples).
 public machine build_cases(
-    wide: bool,
+    wide: bool8,
     output: @mutable FloatPolicyCaseList
 )
     reaches none {
@@ -336,7 +336,7 @@ public machine encode_reference_float_policy_stream(
         true -> 2u64,
         false -> 3u64
     };
-    let inputs_valid: bool = (architecture == |harness|::ARCH_X86_64 || architecture == |harness|::ARCH_AARCH64) && (form.policy == FLOAT_POLICY_TRAPPING
+    let inputs_valid: bool8 = (architecture == |harness|::ARCH_X86_64 || architecture == |harness|::ARCH_AARCH64) && (form.policy == FLOAT_POLICY_TRAPPING
         || form.policy == FLOAT_POLICY_SATURATING) && (form.format == IEEE_FORMAT_BINARY32 || form.format == IEEE_FORMAT_BINARY64) && roster.count == expected_operands
         && roster.count <= 4u64;
     match inputs_valid {
@@ -370,7 +370,7 @@ public machine validate_reference_float_policy_stream(
     form: FloatResultPolicyForm,
     roster: FloatPolicyRegisterRoster,
     stream: |harness|::ByteStream
-) -> bool
+) -> bool8
     reaches none {
     let expected_stream: |harness|::ByteStream = encode_reference_float_policy_stream(architecture, form, roster);
     expected_stream.length > 0u64 && |harness|::byte_streams_equal(expected_stream, stream)

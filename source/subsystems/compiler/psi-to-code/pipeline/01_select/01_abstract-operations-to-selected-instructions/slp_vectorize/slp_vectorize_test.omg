@@ -66,7 +66,7 @@ public machine alternating_four_lanes()
     ];
     mutable facts: [|slp|::NodeFacts; 12];
     prepare_facts(@mutable facts[..], 0u64);
-    mutable used: [bool; 12];
+    mutable used: [bool8; 12];
     mutable packed: [|slp|::PackedRow; 4];
     let count: u64 = |slp|::pack_window(true, true, @nodes[..], @facts[..], @stores[..], @mutable used[..], @mutable packed[..]);
     transition count == 4u64 && packed[0u64].op == |slp|::LOAD && packed[0u64].offset == 0u32 && packed[1u64].op == |slp|::LOAD && packed[1u64].offset == 16u32
@@ -117,7 +117,7 @@ machine prepare_facts(
 }
 
 machine require_cond(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -248,7 +248,7 @@ public machine slp_fail_closed_guards()
             stable_base: true
         }
     ];
-    mutable used6: [bool; 6];
+    mutable used6: [bool8; 6];
     mutable packed4: [|slp|::PackedRow; 4];
     require_cond(|slp|::pack_window(true, true, @alias_nodes[..], @disjoint_facts[..], @wide_stores[..], @mutable used6[..], @mutable packed4[..]) == 0u64);
 
@@ -323,8 +323,8 @@ machine fill_byte_lanes(
     nodes: @mutable [|slp|::TreeNode],
     stores: @mutable [|slp|::Store],
     op: u8,
-    with_bridge: bool,
-    swap_odd: bool,
+    with_bridge: bool8,
+    swap_odd: bool8,
     lane: u64
 )
     requires nodes.length == 64u64 && stores.length == 16u64 && lane <= 16u64
@@ -339,7 +339,7 @@ machine fill_byte_lanes(
             let off: u32 = lane as u32;
             nodes[base_idx] = load(off);
             nodes[base_idx + 1u64] = load(16u32 + off);
-            let odd: bool = (lane % 2u64) == 1u64;
+            let odd: bool8 = (lane % 2u64) == 1u64;
             let lhs: u64 = match swap_odd && odd {
                 true -> base_idx + 1u64,
                 _ -> base_idx
@@ -382,7 +382,7 @@ machine fill_deep_byte_chain(
             nodes[base_idx + 3u64] = load(48u32 + off);
             nodes[base_idx + 4u64] = load(64u32 + off);
             nodes[base_idx + 5u64] = binary_node(|slp|::XOR, base_idx + 3u64, base_idx + 4u64);
-            let odd: bool = (lane % 2u64) == 1u64;
+            let odd: bool8 = (lane % 2u64) == 1u64;
             let lhs: u64 = match odd {
                 true -> base_idx + 5u64,
                 _ -> base_idx + 2u64
@@ -408,7 +408,7 @@ public machine byte_packs_bitwise_bridges_and_unbounded_window()
     mutable nodes64: [|slp|::TreeNode; 64];
     mutable stores16: [|slp|::Store; 16];
     mutable facts64: [|slp|::NodeFacts; 64];
-    mutable used64: [bool; 64];
+    mutable used64: [bool8; 64];
     mutable packed16: [|slp|::PackedRow; 16];
     prepare_facts(@mutable facts64[..], 0u64);
     fill_byte_lanes(@mutable nodes64[..], @mutable stores16[..], |slp|::ADD, true, true, 0u64);
@@ -535,7 +535,7 @@ public machine byte_packs_bitwise_bridges_and_unbounded_window()
     // 6. Unbounded window > 128 nodes (144 nodes across 16 byte lanes) packs without any 16KB table.
     mutable nodes144: [|slp|::TreeNode; 144];
     mutable facts144: [|slp|::NodeFacts; 144];
-    mutable used144: [bool; 144];
+    mutable used144: [bool8; 144];
     prepare_facts(@mutable facts144[..], 0u64);
     fill_deep_byte_chain(@mutable nodes144[..], @mutable stores16[..], 0u64);
     let deep_count: u64 = |slp|::pack_window(true, true, @nodes144[..], @facts144[..], @stores16[..], @mutable used144[..], @mutable packed16[..]);

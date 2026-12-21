@@ -16,14 +16,14 @@ public data BoundaryApplicationCandidate [copy] {
     requirement_id: u32;
     application_id: u32;
     selection_identity_id: u32;
-    has_selection_package: bool;
+    has_selection_package: bool8;
     selection_package_id: u32;
-    has_target: bool;
+    has_target: bool8;
     target_id: u32;
     body_machine_id: u32;
     body_state_id: u32;
     body_contract_digest: u64;
-    has_specialization: bool;
+    has_specialization: bool8;
     specialization_template_id: u32;
     specialization_commitment: u64;
 }
@@ -34,11 +34,11 @@ public data CheckedBodySelectionOutcome [copy] {
 }
 
 machine opt_u32_eq(
-    has_a: bool,
+    has_a: bool8,
     a: u32,
-    has_b: bool,
+    has_b: bool8,
     b: u32
-) -> bool {
+) -> bool8 {
     transition (has_a != has_b) {
         true -> false,
         false -> {
@@ -57,7 +57,7 @@ machine find_checked_body_iter(
     requirement_id: u32,
     application_id: u32,
     callable_id: u32,
-    has_package: bool,
+    has_package: bool8,
     package_id: u32,
     target_id: u32,
     idx: u64,
@@ -75,8 +75,8 @@ machine find_checked_body_iter(
         },
         false -> {
             let cand: BoundaryApplicationCandidate = candidates[idx];
-            let target_ok: bool = !cand.has_target || cand.target_id == target_id;
-            let matched: bool = cand.requirement_id == requirement_id && cand.application_id == application_id && cand.selection_identity_id == callable_id
+            let target_ok: bool8 = !cand.has_target || cand.target_id == target_id;
+            let matched: bool8 = cand.requirement_id == requirement_id && cand.application_id == application_id && cand.selection_identity_id == callable_id
                 && opt_u32_eq(cand.has_selection_package, cand.selection_package_id, has_package, package_id) && target_ok;
             transition (!matched) {
                 true ->
@@ -125,7 +125,7 @@ public machine select_terminal_checked_body(
     transition (row.binding_kind != |ep|::BINDING_CHECKED_ADAPTER) {
         true -> CheckedBodySelectionOutcome { status: BODY_ERR_NOT_CHECKED_ADAPTER, candidate_index: 0u64 },
         false -> {
-            let pkg_ok: bool = opt_u32_eq(row.has_adapter_package, row.adapter_package_id, plan.has_origin_package, plan.origin_package_id);
+            let pkg_ok: bool8 = opt_u32_eq(row.has_adapter_package, row.adapter_package_id, plan.has_origin_package, plan.origin_package_id);
             transition (!pkg_ok) {
                 true -> CheckedBodySelectionOutcome { status: BODY_ERR_PACKAGE_MISMATCH, candidate_index: 0u64 },
                 false ->
@@ -151,9 +151,9 @@ public machine selected_external_execution(
     requirement_decl_id: u32,
     plan: |ep|::PlanSummary,
     row: |ep|::PlanRowSummary,
-    has_retained: bool,
+    has_retained: bool8,
     retained_exec: u32,
-    has_realization: bool,
+    has_realization: bool8,
     realization_id: u32
 ) -> |ep|::ExecutionOutcome {
     let sealed_sel: |ep|::ExternalSelectionOutcome = |ep|::selected_sealed_native_provider(
@@ -207,7 +207,7 @@ public machine selected_external_execution(
                         false -> {
                             transition (!num_sel.found || num_sel.provider_index >= external_providers.length) {
                                 true -> {
-                                    let nonnumeric_retained: bool = has_retained && !|ep|::execution_is_numeric(retained_exec);
+                                    let nonnumeric_retained: bool8 = has_retained && !|ep|::execution_is_numeric(retained_exec);
                                     transition (nonnumeric_retained) {
                                         true ->
                                             |ep|::ExecutionOutcome {

@@ -32,7 +32,7 @@ public const RES_REG_AND_ZERO: u8 = 3u8;
 public const SIGN_BIT_U64: u64 = 9223372036854775808u64;
 
 public data ConditionRule [copy] {
-    valid: bool;
+    valid: bool8;
     producer: u8;
     consumer: u8;
     resolution: u8;
@@ -45,24 +45,24 @@ public data BoolConsumerInfo [copy] {
     instruction_index: u32;
     operand_count: u16;
     operand0_index: u16;
-    operand0_is_def: bool;
-    operand0_plain: bool;
-    result_vreg_exists: bool;
+    operand0_is_def: bool8;
+    operand0_plain: bool8;
+    result_vreg_exists: bool8;
     result_class: u16;
-    consumer_row_valid: bool;
-    rewritten_row_valid: bool;
+    consumer_row_valid: bool8;
+    rewritten_row_valid: bool8;
     rewritten_row_class: u16;
-    rewritten_row_clean_units: bool;
+    rewritten_row_clean_units: bool8;
     implicit_uses_start: u32;
     implicit_uses_len: u32;
     implicit_defs_len: u32;
     clobbers_len: u32;
-    effects_admitted: bool;
+    effects_admitted: bool8;
 }
 
 public data ReachingCompare [copy] {
     unit: u16;
-    has_single_event: bool;
+    has_single_event: bool8;
     event_block: u32;
     event_position: u32;
 }
@@ -73,9 +73,9 @@ public data ProducerInfo [copy] {
     semantic_kind: u8;
     implicit_defs_start: u32;
     implicit_defs_len: u32;
-    has_left_literal: bool;
+    has_left_literal: bool8;
     left_bits: u64;
-    has_right_literal: bool;
+    has_right_literal: bool8;
     right_bits: u64;
     immediate_bits: u64;
 }
@@ -93,7 +93,7 @@ public machine condition_materialization_rule(
     producer: u8,
     consumer: u8
 ) -> ConditionRule {
-    let valid_consumer: bool = consumer >= SEM_MAT_BOOL_EQ && consumer <= SEM_MAT_BOOL_I64_LE;
+    let valid_consumer: bool8 = consumer >= SEM_MAT_BOOL_EQ && consumer <= SEM_MAT_BOOL_I64_LE;
     transition !valid_consumer {
         true -> ConditionRule {
                 valid: false,
@@ -134,7 +134,7 @@ public machine condition_materialization_rule(
 
 public machine declared_bool_consumer(
     semantic_kind: u8
-) -> bool {
+) -> bool8 {
     semantic_kind >= SEM_MAT_BOOL_EQ && semantic_kind <= SEM_MAT_BOOL_I64_LE
 }
 
@@ -146,7 +146,7 @@ public machine decided_boolean_value(
 ) -> u64 {
     let s_left: u64 = left ^ SIGN_BIT_U64;
     let s_right: u64 = right ^ SIGN_BIT_U64;
-    let holds: bool = decided_boolean_holds(consumer, left, right, s_left, s_right);
+    let holds: bool8 = decided_boolean_holds(consumer, left, right, s_left, s_right);
     transition holds {
         true -> 1u64,
         _ -> 0u64
@@ -159,7 +159,7 @@ machine decided_boolean_holds(
     right: u64,
     s_left: u64,
     s_right: u64
-) -> bool {
+) -> bool8 {
     transition consumer {
         4u8 -> {
             left == right
@@ -185,7 +185,7 @@ public machine slice_contains_u16(
     start: u64,
     end: u64,
     needle: u16
-) -> bool
+) -> bool8
     requires start <= end
     requires end <= buf.length
     terminates by end - start {
@@ -207,7 +207,7 @@ machine subset_u16_loop(
     b: @[u16],
     b_start: u64,
     b_end: u64
-) -> bool
+) -> bool8
     requires a_index <= a_end
     requires a_end <= a.length
     requires b_start <= b_end
@@ -216,7 +216,7 @@ machine subset_u16_loop(
     transition a_index >= a_end {
         true -> true,
         _ -> {
-            let found: bool = slice_contains_u16(b, b_start, b_end, a[a_index]);
+            let found: bool8 = slice_contains_u16(b, b_start, b_end, a[a_index]);
             transition !found {
                 true -> false,
                 _ -> subset_u16_loop(a, a_index + 1u64, a_end, b, b_start, b_end)
@@ -233,11 +233,11 @@ public machine same_unit_set(
     b: @[u16],
     b_start: u64,
     b_len: u64
-) -> bool {
+) -> bool8 {
     transition a_start > a.length || a_len > a.length - a_start || b_start > b.length || b_len > b.length - b_start {
         true -> false,
         _ -> {
-            let ab: bool = subset_u16_loop(a, a_start, a_start + a_len, b, b_start, b_start + b_len);
+            let ab: bool8 = subset_u16_loop(a, a_start, a_start + a_len, b, b_start, b_start + b_len);
             transition !ab {
                 true -> false,
                 _ -> subset_u16_loop(b, b_start, b_start + b_len, a, a_start, a_start + a_len)
@@ -265,9 +265,9 @@ machine find_reaching_for_unit(
 }
 
 public data FlagScanResult [copy] {
-    ok: bool;
-    has_flag_use: bool;
-    has_plain_use: bool;
+    ok: bool8;
+    has_flag_use: bool8;
+    has_plain_use: bool8;
     event_block: u32;
     event_position: u32;
 }
@@ -278,8 +278,8 @@ machine scan_bool_implicit_uses(
     unit_end: u64,
     flag_universe: @[u16],
     events: @[ReachingCompare],
-    has_flag: bool,
-    has_plain: bool,
+    has_flag: bool8,
+    has_plain: bool8,
     ev_block: u32,
     ev_pos: u32
 ) -> FlagScanResult
@@ -296,7 +296,7 @@ machine scan_bool_implicit_uses(
             },
         _ -> {
             let u: u16 = units_pool[unit_index];
-            let is_flag: bool = slice_contains_u16(flag_universe, 0u64, flag_universe.length, u);
+            let is_flag: bool8 = slice_contains_u16(flag_universe, 0u64, flag_universe.length, u);
             transition !is_flag {
                 true -> scan_bool_implicit_uses(units_pool, unit_index + 1u64, unit_end, flag_universe, events, has_flag, true, ev_block, ev_pos),
                 _ -> {
@@ -312,7 +312,7 @@ machine scan_bool_implicit_uses(
                         _ -> {
                             let dup_i: u64 = find_reaching_for_unit(events, u, ev_i + 1u64);
                             let ev: ReachingCompare = events[ev_i];
-                            let conflict: bool = dup_i < events.length || !ev.has_single_event || (has_flag && (ev.event_block != ev_block || ev.event_position != ev_pos));
+                            let conflict: bool8 = dup_i < events.length || !ev.has_single_event || (has_flag && (ev.event_block != ev_block || ev.event_position != ev_pos));
                             transition conflict {
                                 true -> FlagScanResult {
                                         ok: false,
@@ -349,7 +349,7 @@ machine all_flag_uses_defined_by_producer(
     flag_universe: @[u16],
     prod_defs_start: u64,
     prod_defs_end: u64
-) -> bool
+) -> bool8
     requires unit_index <= unit_end
     requires unit_end <= units_pool.length
     requires prod_defs_start <= prod_defs_end
@@ -359,11 +359,11 @@ machine all_flag_uses_defined_by_producer(
         true -> true,
         _ -> {
             let u: u16 = units_pool[unit_index];
-            let is_flag: bool = slice_contains_u16(flag_universe, 0u64, flag_universe.length, u);
+            let is_flag: bool8 = slice_contains_u16(flag_universe, 0u64, flag_universe.length, u);
             transition !is_flag {
                 true -> all_flag_uses_defined_by_producer(units_pool, unit_index + 1u64, unit_end, flag_universe, prod_defs_start, prod_defs_end),
                 _ -> {
-                    let defd: bool = slice_contains_u16(units_pool, prod_defs_start, prod_defs_end, u);
+                    let defd: bool8 = slice_contains_u16(units_pool, prod_defs_start, prod_defs_end, u);
                     transition !defd {
                         true -> false,
                         _ -> all_flag_uses_defined_by_producer(units_pool, unit_index + 1u64, unit_end, flag_universe, prod_defs_start, prod_defs_end)
@@ -375,7 +375,7 @@ machine all_flag_uses_defined_by_producer(
 }
 
 public data ResolvedPair [copy] {
-    ok: bool;
+    ok: bool8;
     left: u64;
     right: u64;
 }
@@ -432,7 +432,7 @@ public machine admit_constant_boolean(
     step_cost: u64,
     budget_limit: u64
 ) -> ConstantBooleanAdmission {
-    let shape_ok: bool = declared_bool_consumer(consumer.semantic_kind) && consumer.operand_count == 1u16 && consumer.implicit_uses_len > 0u32
+    let shape_ok: bool8 = declared_bool_consumer(consumer.semantic_kind) && consumer.operand_count == 1u16 && consumer.implicit_uses_len > 0u32
         && consumer.implicit_defs_len == 0u32 && consumer.clobbers_len == 0u32 && consumer.operand0_index == 0u16 && consumer.operand0_is_def
         && consumer.operand0_plain;
     transition !shape_ok {
@@ -441,7 +441,7 @@ public machine admit_constant_boolean(
             transition !consumer.result_vreg_exists {
                 true -> cb_err(CB_ERR_UNSUPPORTED_USE),
                 _ -> {
-                    let row_ok: bool = consumer.consumer_row_valid && consumer.rewritten_row_valid && consumer.rewritten_row_class == consumer.result_class
+                    let row_ok: bool8 = consumer.consumer_row_valid && consumer.rewritten_row_valid && consumer.rewritten_row_class == consumer.result_class
                         && consumer.rewritten_row_clean_units;
                     transition !row_ok {
                         true -> cb_err(CB_ERR_CONSTRAINT_MISMATCH),
@@ -466,17 +466,17 @@ machine admit_bool_reaching(
     let u_len: u64 = consumer.implicit_uses_len as u64;
     let p_start: u64 = producer.implicit_defs_start as u64;
     let p_len: u64 = producer.implicit_defs_len as u64;
-    let bounds_bad: bool = u_start > units_pool.length || u_len > units_pool.length - u_start || p_start > units_pool.length || p_len > units_pool.length - p_start;
+    let bounds_bad: bool8 = u_start > units_pool.length || u_len > units_pool.length - u_start || p_start > units_pool.length || p_len > units_pool.length - p_start;
     transition bounds_bad {
         true -> cb_err(CB_ERR_SOURCE_MISMATCH),
         _ -> {
             let scan: FlagScanResult = scan_bool_implicit_uses(units_pool, u_start, u_start + u_len, flag_universe, events, false, false, 0u32, 0u32);
             // Because MaterializeI64 has empty implicit_uses, any plain_use fails resolved_unit_surface!
-            let site_ok: bool = scan.ok && scan.has_flag_use && !scan.has_plain_use && scan.event_block == producer.block_index && scan.event_position == producer.position;
+            let site_ok: bool8 = scan.ok && scan.has_flag_use && !scan.has_plain_use && scan.event_block == producer.block_index && scan.event_position == producer.position;
             transition !site_ok {
                 true -> cb_err(CB_ERR_UNSUPPORTED_USE),
                 _ -> {
-                    let all_defd: bool = all_flag_uses_defined_by_producer(units_pool, u_start, u_start + u_len, flag_universe, p_start, p_start + p_len);
+                    let all_defd: bool8 = all_flag_uses_defined_by_producer(units_pool, u_start, u_start + u_len, flag_universe, p_start, p_start + p_len);
                     transition !all_defd {
                         true -> cb_err(CB_ERR_UNSUPPORTED_USE),
                         _ -> {

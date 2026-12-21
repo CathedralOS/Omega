@@ -29,8 +29,8 @@ public data ImmutableByteSeqSetHeader [copy] {
     inline_words: [u64; 4];
     overflow_len: u64;
     overflow_slot_count: u64;
-    has_overflow_slots: bool;
-    non_empty: bool;
+    has_overflow_slots: bool8;
+    non_empty: bool8;
 }
 
 public data ImmutableByteSeqSet [copy] {
@@ -39,13 +39,13 @@ public data ImmutableByteSeqSet [copy] {
     overflow_len: u64;
     overflow_slots: [u32; 512];
     overflow_slot_count: u64;
-    has_overflow_slots: bool;
-    non_empty: bool;
+    has_overflow_slots: bool8;
+    non_empty: bool8;
 }
 
 public data ImmutableSetInsertResult [copy] {
-    ok: bool;
-    inserted: bool;
+    ok: bool8;
+    inserted: bool8;
 }
 
 public machine hash_place_id(
@@ -78,7 +78,7 @@ public machine immutable_byte_seq_set_header_new(
 
 public machine immutable_byte_seq_set_header_is_empty(
     hdr: @ImmutableByteSeqSetHeader
-) -> bool {
+) -> bool8 {
     !hdr.non_empty
 }
 
@@ -95,7 +95,7 @@ public machine immutable_byte_seq_set_new(
 
 public machine immutable_byte_seq_set_is_empty(
     set: @ImmutableByteSeqSet
-) -> bool {
+) -> bool8 {
     !set.non_empty
 }
 
@@ -104,7 +104,7 @@ machine overflow_entries_contains(
     count: u64,
     place_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= entries.length
     requires idx <= count
     terminates by count - idx {
@@ -127,7 +127,7 @@ machine probe_overflow_contains_slices(
     slot_pos: u64,
     slot_mask: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires overflow_len <= overflow_entries.length
     requires overflow_slot_count > 0u64 && overflow_slot_count <= overflow_slots.length
     requires slot_mask == overflow_slot_count - 1u64
@@ -176,7 +176,7 @@ public machine immutable_byte_seq_set_contains_slices(
     overflow_entries: @[u64],
     overflow_slots: @[u32],
     place_id: u64
-) -> bool {
+) -> bool8 {
     transition place_id < 256u64 {
         true -> {
             let word_index: u64 = place_id / 64u64;
@@ -224,7 +224,7 @@ machine clear_overflow_slots(
     slots: @mutable [u32],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= slots.length
     requires idx <= count
     terminates by count - idx {
@@ -292,7 +292,7 @@ machine probe_and_place_slot(
     slot_pos: u64,
     entry_slot: u32,
     remaining: u64
-) -> bool
+) -> bool8
     requires slot_count > 0u64 && slot_count <= slots.length
     requires slot_mask == slot_count - 1u64
     requires slot_pos < slot_count
@@ -321,7 +321,7 @@ machine place_overflow_slot_slices(
     overflow_entries: @[u64],
     overflow_slots: @mutable [u32],
     entry_index: u64
-) -> bool {
+) -> bool8 {
     let overflow_len: u64 = hdr.overflow_len;
     let slot_count: u64 = hdr.overflow_slot_count;
     transition entry_index < overflow_len && overflow_len <= overflow_entries.length && entry_index <= 4294967294u64 && slot_count > 0u64 && slot_count <= overflow_slots.length {
@@ -344,7 +344,7 @@ machine rehash_entries_loop_slices(
     overflow_slots: @mutable [u32],
     count: u64,
     entry_index: u64
-) -> bool
+) -> bool8
     requires count <= overflow_entries.length
     requires entry_index <= count
     terminates by count - entry_index {
@@ -362,7 +362,7 @@ machine rehash_overflow_slices(
     hdr: @mutable ImmutableByteSeqSetHeader,
     overflow_entries: @[u64],
     overflow_slots: @mutable [u32]
-) -> bool {
+) -> bool8 {
     let count: u64 = hdr.overflow_len;
     transition count <= overflow_entries.length {
         false -> false,
@@ -459,7 +459,7 @@ machine immutable_byte_seq_set_header_from_legacy(
 public machine immutable_byte_seq_set_contains(
     set: @ImmutableByteSeqSet,
     place_id: u64
-) -> bool {
+) -> bool8 {
     let hdr: ImmutableByteSeqSetHeader = immutable_byte_seq_set_header_from_legacy(set);
     immutable_byte_seq_set_contains_slices(@hdr, @set.overflow_entries[..], @set.overflow_slots[..], place_id)
 }
@@ -504,7 +504,7 @@ public data SaStructuralParam [copy] {
     place_id: u64;
     param_access: SaStructuralAccess;
     carrier: SaByteSeqCarrier;
-    has_carrier_access: bool;
+    has_carrier_access: bool8;
     carrier_access: SaStructuralAccess;
 }
 
@@ -525,29 +525,29 @@ public data SaBlockSpan [copy] {
 
 public data SaInstructionRow [copy] {
     operation_id: u32;
-    has_result: bool;
+    has_result: bool8;
     result_value_id: u32;
-    result_is_u8: bool;
-    has_ownership: bool;
+    result_is_u8: bool8;
+    has_ownership: bool8;
     kind: SaInstructionKind;
     place_id: u64;
     source_place_id: u64;
-    source_path_empty: bool;
-    indices_empty: bool;
+    source_path_empty: bool8;
+    indices_empty: bool8;
     byte_offset: u32;
     constant_u64: u64;
     index_value_id: u32;
     length_value_id: u32;
     elem_start: u64;
     elem_len: u64;
-    unrestricted_multiplicity: bool;
-    has_claims: bool;
-    has_qual_establishments: bool;
-    element_is_u8: bool;
+    unrestricted_multiplicity: bool8;
+    has_claims: bool8;
+    has_qual_establishments: bool8;
+    element_is_u8: bool8;
     shape_byte_size: u64;
     shape_alignment: u64;
-    is_immutable_result: bool;
-    has_byte_literal: bool;
+    is_immutable_result: bool8;
+    has_byte_literal: bool8;
 }
 
 public data ByteSliceArrayAlias [copy] {
@@ -557,14 +557,14 @@ public data ByteSliceArrayAlias [copy] {
 }
 
 public data ByteSliceAliasLookup [copy] {
-    found: bool;
+    found: bool8;
     alias: ByteSliceArrayAlias;
 }
 
 public data ByteSliceArrayAliasPlanHeader [copy] {
     alias_len: u64;
     elidable_read_len: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 public data ByteSliceArrayAliasPlan [copy] {
@@ -572,7 +572,7 @@ public data ByteSliceArrayAliasPlan [copy] {
     alias_len: u64;
     elidable_reads: [u32; 256];
     elidable_read_len: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 public data ValueConstEntry [copy] {
@@ -586,7 +586,7 @@ public data PlaceEdge64 [copy] {
 }
 
 data ConstLookup [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
@@ -618,17 +618,17 @@ public machine byte_slice_alias_plan_empty(
 
 machine is_shared_byte_slice_param(
     param: SaStructuralParam
-) -> bool {
-    let is_borrowed_carrier: bool = match param.carrier {
+) -> bool8 {
+    let is_borrowed_carrier: bool8 = match param.carrier {
         SaByteSeqCarrier::BorrowedView -> true,
         SaByteSeqCarrier::BoundedView -> true,
         _ -> false
     };
-    let carrier_shared: bool = is_borrowed_carrier && param.has_carrier_access && match param.carrier_access {
+    let carrier_shared: bool8 = is_borrowed_carrier && param.has_carrier_access && match param.carrier_access {
         SaStructuralAccess::SharedBorrow -> true,
         _ -> false
     };
-    let param_shared: bool = is_borrowed_carrier && match param.param_access {
+    let param_shared: bool8 = is_borrowed_carrier && match param.param_access {
         SaStructuralAccess::SharedBorrow -> true,
         _ -> false
     };
@@ -641,7 +641,7 @@ machine seed_immutable_params_loop_slices(
     set_hdr: @mutable ImmutableByteSeqSetHeader,
     overflow_entries: @mutable [u64],
     overflow_slots: @mutable [u32]
-) -> bool
+) -> bool8
     requires idx <= params.length
     terminates by params.length - idx {
     transition idx < params.length {
@@ -663,11 +663,11 @@ machine seed_immutable_params_loop_slices(
 }
 
 data ScanScratchHeader [copy] {
-    has_u8_array: bool;
+    has_u8_array: bool8;
     const_len: u64;
     edge_len: u64;
     written_len: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 data ScanScratch [copy] {
@@ -683,7 +683,7 @@ machine scan_instructions_loop_slices(
     constants: @mutable [ValueConstEntry],
     derived_edges: @mutable [PlaceEdge64],
     written_seqs: @mutable [u64]
-) -> bool
+) -> bool8
     requires idx <= rows.length
     terminates by rows.length - idx {
     transition idx < rows.length {
@@ -791,7 +791,7 @@ machine constants_is_sorted_loop(
     arr: @[ValueConstEntry],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= arr.length
     requires idx > 0u64
     requires idx <= len
@@ -938,15 +938,15 @@ machine bsearch_constant(
 }
 
 data FixpointSweepResult [copy] {
-    ok: bool;
-    added: bool;
+    ok: bool8;
+    added: bool8;
 }
 
 machine sweep_derived_edges_64_slices(
     edges: @[PlaceEdge64],
     edge_len: u64,
     idx: u64,
-    added: bool,
+    added: bool8,
     set_hdr: @mutable ImmutableByteSeqSetHeader,
     overflow_entries: @mutable [u64],
     overflow_slots: @mutable [u32]
@@ -979,7 +979,7 @@ machine run_derived_fixpoint_slices(
     set_hdr: @mutable ImmutableByteSeqSetHeader,
     overflow_entries: @mutable [u64],
     overflow_slots: @mutable [u32]
-) -> bool
+) -> bool8
     requires edge_len <= edges.length
     terminates by remaining_rounds {
     transition remaining_rounds > 0u64 {
@@ -1005,7 +1005,7 @@ machine any_written_seq_is_immutable_slices(
     set_hdr: @ImmutableByteSeqSetHeader,
     overflow_entries: @[u64],
     overflow_slots: @[u32]
-) -> bool
+) -> bool8
     requires written_len <= written.length
     requires idx <= written_len
     terminates by written_len - idx {
@@ -1023,7 +1023,7 @@ machine is_function_param_value(
     param_values: @[u32],
     target_value: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= param_values.length
     terminates by param_values.length - idx {
     transition idx < param_values.length {
@@ -1041,7 +1041,7 @@ machine block_reads_is_sorted_loop(
     arr: @[BlockRead64],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= arr.length
     requires idx > 0u64
     requires idx <= len
@@ -1149,7 +1149,7 @@ machine sort_block_reads(
 }
 
 data BlockRead64Lookup [copy] {
-    found: bool;
+    found: bool8;
     entry: BlockRead64;
 }
 
@@ -1219,7 +1219,7 @@ machine bsearch_block_read_64(
 }
 
 data MatchBlockElementsResult [copy] {
-    matched: bool;
+    matched: bool8;
     sequence_place_id: u64;
     base_offset: u32;
 }
@@ -1231,7 +1231,7 @@ machine match_block_elements_loop(
     reads: @[BlockRead64],
     read_len: u64,
     ordinal: u64,
-    has_base: bool,
+    has_base: bool8,
     matched_seq: u64,
     base_offset: u64,
     read_ops_out: @mutable [u32]
@@ -1316,7 +1316,7 @@ machine append_elidable_reads_loop_slices(
     idx: u64,
     plan_hdr: @mutable ByteSliceArrayAliasPlanHeader,
     elidable_reads: @mutable [u32]
-) -> bool
+) -> bool8
     requires count <= read_ops.length
     requires idx <= count
     terminates by count - idx {
@@ -1338,7 +1338,7 @@ machine append_elidable_reads_loop_slices(
 
 data BlockMatchScratchHeader [copy] {
     block_read_len: u64;
-    block_reads_sorted: bool;
+    block_reads_sorted: bool8;
 }
 
 data BlockMatchScratch [copy] {
@@ -1350,8 +1350,8 @@ machine is_block_read_still_sorted(
     reads: @[BlockRead64],
     r_len: u64,
     next_value_id: u32,
-    was_sorted: bool
-) -> bool
+    was_sorted: bool8
+) -> bool8
     requires r_len <= reads.length {
     transition r_len > 0u64 {
         false -> was_sorted,
@@ -1380,7 +1380,7 @@ machine process_block_instructions_loop_slices(
     plan_hdr: @mutable ByteSliceArrayAliasPlanHeader,
     aliases: @mutable [ByteSliceArrayAlias],
     elidable_reads: @mutable [u32]
-) -> bool
+) -> bool8
     requires const_len <= constants.length
     requires end_idx <= rows.length
     requires idx <= end_idx
@@ -1391,7 +1391,7 @@ machine process_block_instructions_loop_slices(
             let row: SaInstructionRow = rows[idx];
             match row.kind {
                 SaInstructionKind::ByteSequenceRead -> {
-                    let qualifies: bool = row.has_result && row.result_is_u8 && !row.has_ownership && row.source_path_empty && row.indices_empty
+                    let qualifies: bool8 = row.has_result && row.result_is_u8 && !row.has_ownership && row.source_path_empty && row.indices_empty
                         && immutable_byte_seq_set_contains_slices(immutable_hdr, immutable_overflow_entries, immutable_overflow_slots, row.source_place_id)
                         && !is_function_param_value(param_values, row.length_value_id, 0u64);
                     match qualifies {
@@ -1480,8 +1480,8 @@ machine process_block_instructions_loop_slices(
                     }
                 },
                 SaInstructionKind::EstablishScalarArray -> {
-                    let shape_ok: bool = |svt|::is_byte_slice_array_candidate_shape(row.elem_len, row.element_is_u8, row.shape_byte_size, row.shape_alignment);
-                    let guard_ok: bool = shape_ok && !row.has_result && !row.has_ownership && row.unrestricted_multiplicity && !row.has_claims
+                    let shape_ok: bool8 = |svt|::is_byte_slice_array_candidate_shape(row.elem_len, row.element_is_u8, row.shape_byte_size, row.shape_alignment);
+                    let guard_ok: bool8 = shape_ok && !row.has_result && !row.has_ownership && row.unrestricted_multiplicity && !row.has_claims
                         && !row.has_qual_establishments && scratch.block_read_len >= row.elem_len && row.is_immutable_result && !row.has_byte_literal
                         && row.elem_start <= element_pool.length && row.elem_len <= element_pool.length - row.elem_start;
                     match guard_ok {
@@ -1631,7 +1631,7 @@ machine process_blocks_loop_slices(
     plan_hdr: @mutable ByteSliceArrayAliasPlanHeader,
     aliases: @mutable [ByteSliceArrayAlias],
     elidable_reads: @mutable [u32]
-) -> bool
+) -> bool8
     requires const_len <= constants.length
     requires block_idx <=
     blocks.length
@@ -1697,7 +1697,7 @@ machine aliases_is_sorted_loop(
     arr: @[ByteSliceArrayAlias],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= arr.length
     requires idx > 0u64
     requires idx <= len
@@ -1809,7 +1809,7 @@ machine u32_is_sorted_loop(
     arr: @[u32],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= arr.length
     requires idx > 0u64
     requires idx <= len
@@ -1950,7 +1950,7 @@ machine dedup_u32_loop(
 }
 
 public machine analyze_byte_slice_array_aliases_slices(
-    has_structural: bool,
+    has_structural: bool8,
     structural_params: @[SaStructuralParam],
     function_param_values: @[u32],
     blocks: @[SaBlockSpan],
@@ -1996,7 +1996,7 @@ public machine analyze_byte_slice_array_aliases_slices(
                                                 false -> byte_slice_alias_plan_header_overflowed(),
                                                 true -> {
                                                     sort_constants(constants_scratch, const_len);
-                                                    let fp_ok: bool = match edge_len > 0u64 {
+                                                    let fp_ok: bool8 = match edge_len > 0u64 {
                                                         false -> true,
                                                         true ->
                                                             match edge_len < 18446744073709551615u64 {
@@ -2084,7 +2084,7 @@ public machine analyze_byte_slice_array_aliases_slices(
 }
 
 public machine analyze_byte_slice_array_aliases(
-    has_structural: bool,
+    has_structural: bool8,
     structural_params: @[SaStructuralParam],
     function_param_values: @[u32],
     blocks: @[SaBlockSpan],
@@ -2185,7 +2185,7 @@ machine bsearch_u32(
     target: u32,
     low: u64,
     rem: u64
-) -> bool
+) -> bool8
     requires len <= arr.length
     requires low <= len
     requires rem <= len - low
@@ -2240,7 +2240,7 @@ public machine plan_is_aliased_array_slices(
     hdr: ByteSliceArrayAliasPlanHeader,
     aliases: @[ByteSliceArrayAlias],
     operation_id: u32
-) -> bool {
+) -> bool8 {
     plan_lookup_alias_slices(hdr, aliases, operation_id).found
 }
 
@@ -2248,7 +2248,7 @@ public machine plan_is_elidable_read_slices(
     hdr: ByteSliceArrayAliasPlanHeader,
     elidable_reads: @[u32],
     operation_id: u32
-) -> bool {
+) -> bool8 {
     transition !hdr.overflowed && hdr.elidable_read_len <= elidable_reads.length {
         false -> false,
         true -> bsearch_u32(elidable_reads, hdr.elidable_read_len, operation_id, 0u64, hdr.elidable_read_len)
@@ -2275,14 +2275,14 @@ public machine plan_lookup_alias(
 public machine plan_is_aliased_array(
     plan: @ByteSliceArrayAliasPlan,
     operation_id: u32
-) -> bool {
+) -> bool8 {
     plan_is_aliased_array_slices(byte_slice_alias_plan_header_from_legacy(plan), @plan.aliases[..], operation_id)
 }
 
 public machine plan_is_elidable_read(
     plan: @ByteSliceArrayAliasPlan,
     operation_id: u32
-) -> bool {
+) -> bool8 {
     plan_is_elidable_read_slices(byte_slice_alias_plan_header_from_legacy(plan), @plan.elidable_reads[..], operation_id)
 }
 
@@ -2318,7 +2318,7 @@ public data SaEmittedInstruction [copy] {
     constraint_key: u32;
     element_value_id: u32;
     scalar_type_id: u32;
-    is_write: bool;
+    is_write: bool8;
 }
 
 public data SaLocalSlot [copy] {
@@ -2341,13 +2341,13 @@ public data SaTransportView [copy] {
 
 public data SaValueBinding [copy] {
     value_id: u32;
-    is_wide: bool;
+    is_wide: bool8;
     reg_or_slot: u32;
     scalar_type_id: u32;
 }
 
 public data SaByteLiteral [copy] {
-    present: bool;
+    present: bool8;
     place_id: u64;
     byte_len: u32;
     alignment: u16;
@@ -2369,7 +2369,7 @@ public data SaEstablishInput [copy] {
 public data SaEmitStateHeader [copy] {
     next_reg: u32;
     next_slot: u32;
-    has_byte_literal_image_address_key: bool;
+    has_byte_literal_image_address_key: bool8;
     byte_literal_image_address_key: u32;
     inst_len: u64;
     local_slot_len: u64;
@@ -2383,7 +2383,7 @@ public data SaEmitStateHeader [copy] {
 public data SaEmitState [copy] {
     next_reg: u32;
     next_slot: u32;
-    has_byte_literal_image_address_key: bool;
+    has_byte_literal_image_address_key: bool8;
     byte_literal_image_address_key: u32;
     insts: [SaEmittedInstruction; 64];
     inst_len: u64;
@@ -2481,7 +2481,7 @@ machine register_pointer_slices(
 }
 
 data RegLookup [copy] {
-    found: bool;
+    found: bool8;
     reg: u32;
 }
 
@@ -2524,7 +2524,7 @@ machine lookup_view_loop(
 }
 
 data ValueLookup [copy] {
-    found: bool;
+    found: bool8;
     binding: SaValueBinding;
 }
 
@@ -2618,7 +2618,7 @@ machine emit_elements_loop_slices(
                                                         },
                                                         false -> {
                                                             let w: u32 = input.element_scalar_width;
-                                                            let width_ok: bool = w == 1u32 || w == 2u32 || w == 4u32 || w == 8u32;
+                                                            let width_ok: bool8 = w == 1u32 || w == 2u32 || w == 4u32 || w == 8u32;
                                                             match width_ok {
                                                                 false -> SaEstablishStatus::CustodyError,
                                                                 true -> {
@@ -2808,7 +2808,7 @@ public machine emit_scalar_array_establish_slices(
     // 1. Pooled constant byte literal fast path.
     match input.literal.present {
         true -> {
-            let lit_ok: bool = input.literal.place_id == input.established_place_id && input.literal.byte_len == input.shape_byte_size && input.literal.alignment >= input.shape_alignment
+            let lit_ok: bool8 = input.literal.place_id == input.established_place_id && input.literal.byte_len == input.shape_byte_size && input.literal.alignment >= input.shape_alignment
                 && st.has_byte_literal_image_address_key;
             match lit_ok {
                 false -> SaEstablishStatus::CustodyError,

@@ -115,10 +115,10 @@ public const STATUS_ERR_ACCESSOR_BACKING_ORIGIN: u64 = 27;
 
 public data StructuralFieldRow [copy] {
     field_id: u64;
-    is_erased: bool;
-    has_structural_child: bool;
+    is_erased: bool8;
+    has_structural_child: bool8;
     child_type_id: u64;
-    reference_storage_size_is_zero: bool;
+    reference_storage_size_is_zero: bool8;
 }
 
 public data StructuralSchemaRow [copy] {
@@ -130,7 +130,7 @@ public data StructuralSchemaRow [copy] {
     case_fields: [StructuralFieldRow; 8];
     array_element_type_id: u64;
     array_length: u64;
-    array_length_is_literal_zero: bool;
+    array_length_is_literal_zero: bool8;
 }
 
 public data AccessLifecyclePlanRow [copy] {
@@ -138,17 +138,17 @@ public data AccessLifecyclePlanRow [copy] {
     execution_kind: u64;
     operation_kind: u64;
     schema_type_id: u64;
-    view_content_valid: bool;
+    view_content_valid: bool8;
     image_field_count: u64;
     image_fields: [u64; 8];
     profile_type_id: u64;
     profile_requirement_count: u64;
     profile_requirement_boundaries: [u64; 4];
     boundary_first_param_access: u64;
-    has_owner_storage_path: bool;
+    has_owner_storage_path: bool8;
     owner_storage_segment: u64;
-    policy_allowed: bool;
-    catalog_present: bool;
+    policy_allowed: bool8;
+    catalog_present: bool8;
 }
 
 public data InstalledProviderCallRow [copy] {
@@ -156,8 +156,8 @@ public data InstalledProviderCallRow [copy] {
     invocation_site_kind: u64;
     invocation_site_id: u64;
     boundary_id: u64;
-    result_matches_producer: bool;
-    result_is_structural: bool;
+    result_matches_producer: bool8;
+    result_is_structural: bool8;
     result_place_id: u64;
     result_structural_type_id: u64;
     structural_argument_count: u64;
@@ -178,18 +178,18 @@ public data StructuralArgumentRow [copy] {
 public data LifecycleOperandSpec [copy] {
     storage_argument_index: u64;
     profile_argument_index: u64;
-    occupied: bool;
+    occupied: bool8;
 }
 
 public data MoveStagingStepRow [copy] {
     destination_place_id: u64;
-    has_unique_producer: bool;
-    is_owned_move: bool;
+    has_unique_producer: bool8;
+    is_owned_move: bool8;
     source_place_id: u64;
     source_path_len: u64;
     source_path: [u64; 8];
     move_position_id: u64;
-    unchanged_since_move: bool;
+    unchanged_since_move: bool8;
 }
 
 public data ConsumedStorageTraceResult [copy] {
@@ -208,10 +208,10 @@ public data LocalStoreInitStepRow [copy] {
     direct_payload_root: u64;
     store_position_id: u64;
     source_place_id: u64;
-    direct_producer_ok: bool;
-    is_unique_structural_local: bool;
-    has_unique_vacant_whole_store: bool;
-    unchanged_since_store: bool;
+    direct_producer_ok: bool8;
+    is_unique_structural_local: bool8;
+    has_unique_vacant_whole_store: bool8;
+    unchanged_since_store: bool8;
 }
 
 public data ProfileProducerTraceResult [copy] {
@@ -236,7 +236,7 @@ public data ProfileBindingInput [copy] {
     local_steps: [LocalStoreInitStepRow; 16];
     move_step_count: u64;
     move_steps: [MoveStagingStepRow; 16];
-    unchanged_from_producer_to_observed: bool;
+    unchanged_from_producer_to_observed: bool8;
 }
 
 public data CompactPlansResult [copy] {
@@ -264,8 +264,8 @@ public data LifecycleCallSiteRow [copy] {
     machine_id: u64;
     operation_id: u64;
     boundary_id: u64;
-    reached: bool;
-    profile_binding_ok: bool;
+    reached: bool8;
+    profile_binding_ok: bool8;
 }
 
 public data LifecycleSettlementResult [copy] {
@@ -278,11 +278,11 @@ public data LifecycleSettlementResult [copy] {
 
 public data EmptyReleaseBoundaryRow [copy] {
     boundary_id: u64;
-    declared: bool;
+    declared: bool8;
     execution_kind: u64;
-    contract_ok: bool;
-    policy_allowed: bool;
-    catalog_present: bool;
+    contract_ok: bool8;
+    policy_allowed: bool8;
+    catalog_present: bool8;
 }
 
 public data EmptyReleaseSettlementResult [copy] {
@@ -294,13 +294,13 @@ public data EmptyReleaseSettlementResult [copy] {
 
 public data GeneratedAccessorRow [copy] {
     boundary_id: u64;
-    demand_valid: bool;
+    demand_valid: bool8;
     accessor_kind: u64;
-    uses_stable_observation: bool;
-    container_complete: bool;
-    backing_origins_ok: bool;
-    policy_allowed: bool;
-    catalog_present: bool;
+    uses_stable_observation: bool8;
+    container_complete: bool8;
+    backing_origins_ok: bool8;
+    policy_allowed: bool8;
+    catalog_present: bool8;
 }
 
 public data AccessorSettlementResult [copy] {
@@ -308,7 +308,7 @@ public data AccessorSettlementResult [copy] {
     settlement_count: u64;
     settlements: [BoundarySettlementRow; 16];
     error_boundary_id: u64;
-    skipped_empty_plans_fast_path: bool;
+    skipped_empty_plans_fast_path: bool8;
 }
 
 data DedupedIdList [copy] {
@@ -324,7 +324,7 @@ machine plans_are_sorted(
     plans: @[AccessLifecyclePlanRow],
     check_index: u64,
     plan_count: u64
-) -> bool
+) -> bool8
     requires check_index <= plan_count && plan_count <= plans.length
     terminates by plan_count - check_index {
     transition check_index < plan_count {
@@ -479,7 +479,7 @@ machine schemas_have_duplicate_id_loop(
     schemas: @[StructuralSchemaRow],
     schema_count: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= schema_count && schema_count <= schemas.length
     terminates by schema_count - scan_index {
     transition scan_index < schema_count {
@@ -497,7 +497,7 @@ machine field_id_exists_loop(
     field_count: u64,
     target_field_id: u64,
     field_index: u64
-) -> bool
+) -> bool8
     requires field_index <= field_count && field_count <= fields.length
     terminates by field_count - field_index {
     transition field_index < field_count {
@@ -516,7 +516,7 @@ machine check_image_fields_loop(
     image_fields: @[u64],
     image_field_count: u64,
     image_index: u64
-) -> bool
+) -> bool8
     requires record_field_count <= record_fields.length
     requires image_index <= image_field_count && image_field_count <= image_fields.length
     terminates by image_field_count - image_index {
@@ -1022,7 +1022,7 @@ public machine require_image_contract(
                                                         visited_nodes: 0
                                                     },
                                                 true -> {
-                                                    let image_fields_ok: bool = match plan.operation_kind == LIFECYCLE_OPERATION_INITIALIZE {
+                                                    let image_fields_ok: bool8 = match plan.operation_kind == LIFECYCLE_OPERATION_INITIALIZE {
                                                         true ->
                                                             check_image_fields_loop(
                                                                 @schema.fields[..],
@@ -1083,7 +1083,7 @@ machine selected_profile_call_loop(
     transition call_index < call_count {
         true -> {
             let entry: InstalledProviderCallRow = calls[call_index];
-            let is_match: bool = entry.caller_machine_id == caller_machine_id && entry.invocation_site_kind == INVOCATION_SITE_OPERATION && entry.invocation_site_id == producer_operation_id;
+            let is_match: bool8 = entry.caller_machine_id == caller_machine_id && entry.invocation_site_kind == INVOCATION_SITE_OPERATION && entry.invocation_site_id == producer_operation_id;
             match is_match {
                 true ->
                     selected_profile_call_loop(
@@ -1150,7 +1150,7 @@ machine paths_equal_loop(
     right_path: @[u64],
     path_len: u64,
     segment_index: u64
-) -> bool
+) -> bool8
     requires segment_index <= path_len && path_len <= left_path.length && path_len <= right_path.length
     terminates by path_len - segment_index {
     transition segment_index < path_len {
@@ -1168,7 +1168,7 @@ machine paths_equal(
     left_len: u64,
     right_path: @[u64],
     right_len: u64
-) -> bool
+) -> bool8
     requires left_len <= left_path.length
     requires right_len <= right_path.length {
     match left_len == right_len {
@@ -1182,7 +1182,7 @@ machine place_in_visited_loop(
     visited_count: u64,
     place_id: u64,
     visit_index: u64
-) -> bool
+) -> bool8
     requires visit_index <= visited_count && visited_count <= visited.length
     terminates by visited_count - visit_index {
     transition visit_index < visited_count {
@@ -1272,7 +1272,12 @@ machine trace_consumed_storage_loop(
     terminates by MAX_TRACE_STEPS - step_count {
     transition step_count < MAX_TRACE_STEPS {
         true -> {
-            let matches_supplied: bool = current_place_id == supplied_root && paths_equal(@current_path[..], current_path_len, supplied_path, supplied_path_len);
+            let matches_supplied: bool8 = current_place_id == supplied_root && paths_equal(
+                @current_path[..],
+                current_path_len,
+                supplied_path,
+                supplied_path_len
+            );
             match matches_supplied {
                 true ->
                     ConsumedStorageTraceResult {
@@ -1308,7 +1313,7 @@ machine trace_consumed_storage_loop(
                                         steps_taken: step_count
                                     },
                                 _ -> {
-                                    let duplicate_move: bool = find_move_step_loop(move_steps, move_step_count, current_place_id, step_index + 1) < move_step_count;
+                                    let duplicate_move: bool8 = find_move_step_loop(move_steps, move_step_count, current_place_id, step_index + 1) < move_step_count;
                                     let step: MoveStagingStepRow = move_steps[step_index];
                                     match duplicate_move || !step.has_unique_producer || !step.is_owned_move {
                                         true ->
@@ -1727,7 +1732,7 @@ machine settle_lifecycle_sites_loop(
     schema_count: u64,
     call_sites: @[LifecycleCallSiteRow],
     call_site_count: u64,
-    has_installation: bool,
+    has_installation: bool8,
     site_index: u64,
     verified_plan_mask: u64,
     settled_plan_mask: u64,
@@ -1780,7 +1785,7 @@ machine settle_lifecycle_sites_loop(
                         _ -> {
                             let plan: AccessLifecyclePlanRow = plans[plan_index];
                             let plan_bit: u64 = 1 << plan_index;
-                            let needs_image_check: bool = (verified_plan_mask & plan_bit) == 0;
+                            let needs_image_check: bool8 = (verified_plan_mask & plan_bit) == 0;
                             let next_checks: u64 = match needs_image_check {
                                 true -> image_checks_performed + 1,
                                 _ -> image_checks_performed
@@ -1902,7 +1907,7 @@ public machine settle_native_lifecycles(
     schema_count: u64,
     call_sites: @[LifecycleCallSiteRow],
     call_site_count: u64,
-    has_installation: bool
+    has_installation: bool8
 ) -> LifecycleSettlementResult
     requires raw_plan_count <= MAX_PLANS && raw_plan_count <= raw_plans.length
     requires schema_count <= MAX_SCHEMAS && schema_count <= schemas.length
@@ -1955,7 +1960,7 @@ machine u64_list_is_sorted(
     values: @[u64],
     check_index: u64,
     value_count: u64
-) -> bool
+) -> bool8
     requires check_index <= value_count && value_count <= values.length
     terminates by value_count - check_index {
     transition check_index < value_count {
@@ -2092,7 +2097,7 @@ machine find_empty_release_boundary_loop(
 
 machine is_run_custody_execution(
     execution_kind: u64
-) -> bool {
+) -> bool8 {
     execution_kind >= CHECKED_EXECUTION_EMPTY_RUN_RELEASE && execution_kind <= CHECKED_EXECUTION_ZEROED_RUN
 }
 
@@ -2255,7 +2260,7 @@ public machine is_generated_accessor_boundary(
     accessor_rows: @[GeneratedAccessorRow],
     accessor_count: u64,
     boundary_id: u64
-) -> bool
+) -> bool8
     requires accessor_count <= accessor_rows.length {
     find_accessor_row_loop(accessor_rows, accessor_count, boundary_id, 0) < accessor_count
 }
@@ -2265,7 +2270,7 @@ machine u64_list_contains_loop(
     value_count: u64,
     target: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= value_count && value_count <= values.length
     terminates by value_count - scan_index {
     transition scan_index < value_count {
@@ -2393,8 +2398,8 @@ machine settle_accessors_loop(
                 },
                 _ -> {
                     let row: GeneratedAccessorRow = accessor_rows[row_index];
-                    let valid_kind: bool = row.accessor_kind >= ACCESSOR_KIND_READ && row.accessor_kind <= ACCESSOR_KIND_SWAP;
-                    let requires_stable: bool = row.accessor_kind == ACCESSOR_KIND_TAKE || row.accessor_kind == ACCESSOR_KIND_SWAP;
+                    let valid_kind: bool8 = row.accessor_kind >= ACCESSOR_KIND_READ && row.accessor_kind <= ACCESSOR_KIND_SWAP;
+                    let requires_stable: bool8 = row.accessor_kind == ACCESSOR_KIND_TAKE || row.accessor_kind == ACCESSOR_KIND_SWAP;
                     match !valid_kind || !row.demand_valid {
                         true -> {
                             result.status = STATUS_ERR_CONTRACT_REFUSED;
@@ -2538,7 +2543,7 @@ public data DensePlaceIdSet [copy] {
     words: [u64; 4];
     overflow: [u64; 16];
     overflow_count: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 public machine dense_place_id_set_empty(
@@ -2549,7 +2554,7 @@ public machine dense_place_id_set_empty(
 
 public machine dense_place_id_set_overflowed(
     set: @DensePlaceIdSet
-) -> bool
+) -> bool8
     reaches none {
     set.overflowed || set.overflow_count > DENSE_PLACE_OVERFLOW_LIMIT
 }
@@ -2559,7 +2564,7 @@ machine dense_place_overflow_contains(
     target_id: u64,
     entry_index: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires limit <= DENSE_PLACE_OVERFLOW_LIMIT
     requires entry_index <= limit
     reaches none
@@ -2577,7 +2582,7 @@ machine dense_place_overflow_contains(
 public machine dense_place_id_set_contains(
     set: @DensePlaceIdSet,
     place_id: u64
-) -> bool
+) -> bool8
     reaches none {
     match place_id < DENSE_PLACE_INLINE_BITS {
         true -> {
@@ -2596,7 +2601,7 @@ public machine dense_place_id_set_contains(
 public machine dense_place_id_set_insert(
     set: @mutable DensePlaceIdSet,
     place_id: u64
-) -> bool
+) -> bool8
     reaches none {
     match place_id < DENSE_PLACE_INLINE_BITS {
         true -> {
@@ -2678,7 +2683,7 @@ public data UnboundedBoundarySettlementSummary [copy] {
 machine al_key_gt(
     a: AlKeyIndex,
     b: AlKeyIndex
-) -> bool {
+) -> bool8 {
     transition a.key > b.key {
         true -> true,
         _ -> (a.key == b.key && a.row_idx > b.row_idx)
@@ -2967,7 +2972,7 @@ machine al_u64_strictly_increasing(
     arr: @[u64],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= arr.length
     terminates by n - i {
     transition i < n {
@@ -3031,7 +3036,7 @@ machine al_schemas_strictly_sorted(
     schemas: @[StructuralSchemaRow],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= schemas.length
     terminates by n - i {
     transition i < n {
@@ -3092,7 +3097,7 @@ machine al_bsearch_schemas(
 
 machine al_lookup_schema_row(
     schemas: @[StructuralSchemaRow],
-    schemas_direct: bool,
+    schemas_direct: bool8,
     schema_idx: @[AlKeyIndex],
     schema_idx_n: u64,
     type_id: u64
@@ -3116,7 +3121,7 @@ machine al_record_has_field_id(
     i: u64,
     n: u64,
     fid: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= fields.length
     terminates by n - i {
     transition i < n {
@@ -3135,7 +3140,7 @@ machine al_all_image_fields_present(
     img_n: u64,
     fields: @[StructuralFieldRow],
     field_n: u64
-) -> bool
+) -> bool8
     requires i <= img_n && img_n <= image_fields.length && field_n <= fields.length
     terminates by img_n - i {
     transition i < img_n {
@@ -3151,7 +3156,7 @@ machine al_all_image_fields_present(
 // Iterative DAG DFS with shared schema_flags (0=unvisited, 1=active/cycle, 2=verified across plans).
 machine al_runtime_value_dfs(
     schemas: @[StructuralSchemaRow],
-    schemas_direct: bool,
+    schemas_direct: bool8,
     schema_idx: @[AlKeyIndex],
     schema_idx_n: u64,
     schema_flags: @mutable [u8],
@@ -3488,7 +3493,7 @@ machine al_runtime_value_dfs(
 
 machine al_require_image_contract_unbounded(
     schemas: @[StructuralSchemaRow],
-    schemas_direct: bool,
+    schemas_direct: bool8,
     schema_idx: @[AlKeyIndex],
     schema_idx_n: u64,
     plan: @AccessLifecyclePlanRow,
@@ -3586,13 +3591,13 @@ machine al_settle_lifecycle_sites_unbounded_loop(
     plan_idx: @[AlKeyIndex],
     plan_idx_n: u64,
     schemas: @[StructuralSchemaRow],
-    schemas_direct: bool,
+    schemas_direct: bool8,
     schema_idx: @[AlKeyIndex],
     schema_idx_n: u64,
     call_sites: @[LifecycleCallSiteRow],
     i: u64,
     sites_n: u64,
-    has_installation: bool,
+    has_installation: bool8,
     plan_flags: @mutable [u8],
     schema_flags: @mutable [u8],
     dfs_stack: @mutable [AlDfsFrame],
@@ -3652,7 +3657,7 @@ machine al_settle_lifecycle_sites_unbounded_loop(
                             let p_row: u64 = plan_idx[p_slot].row_idx;
                             let plan: AccessLifecyclePlanRow = raw_plans[p_row];
                             let p_flag: u8 = plan_flags[p_slot];
-                            let needs_img: bool = (p_flag & 1u8) == 0u8;
+                            let needs_img: bool8 = (p_flag & 1u8) == 0u8;
                             let img_st: u64 = match needs_img {
                                 true -> {
                                     match summary.image_checks_performed < 4611686018427387903 {
@@ -3770,7 +3775,7 @@ public machine settle_native_lifecycles_unbounded(
     raw_plans: @[AccessLifecyclePlanRow],
     schemas: @[StructuralSchemaRow],
     call_sites: @[LifecycleCallSiteRow],
-    has_installation: bool,
+    has_installation: bool8,
     plan_idx_scratch: @mutable [AlKeyIndex],
     plan_flags: @mutable [u8],
     schema_idx_scratch: @mutable [AlKeyIndex],
@@ -3804,7 +3809,7 @@ public machine settle_native_lifecycles_unbounded(
                                     al_heapsort_key(plan_idx_scratch, prim_n);
                                     let compact_n: u64 = al_dedup_key_last_wins(plan_idx_scratch, 0, 0, prim_n);
                                     let schemas_n: u64 = schemas.length;
-                                    let schemas_direct: bool = schemas_n <= 1 || al_schemas_strictly_sorted(schemas, 1, schemas_n);
+                                    let schemas_direct: bool8 = schemas_n <= 1 || al_schemas_strictly_sorted(schemas, 1, schemas_n);
                                     match compact_n > plan_flags.length || schemas_n > schema_flags.length || (!schemas_direct && schema_idx_scratch.length < schemas_n) {
                                         true -> {
                                             summary.status = STATUS_ERR_CAPACITY;
@@ -3871,7 +3876,7 @@ machine al_er_boundaries_strictly_sorted(
     arr: @[EmptyReleaseBoundaryRow],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= arr.length
     terminates by n - i {
     transition i < n {
@@ -3932,7 +3937,7 @@ machine al_bsearch_er_boundaries(
 
 machine al_lookup_er_boundary(
     boundaries: @[EmptyReleaseBoundaryRow],
-    direct: bool,
+    direct: bool8,
     idx: @[AlKeyIndex],
     idx_n: u64,
     bid: u64
@@ -3956,7 +3961,7 @@ machine al_settle_empty_releases_loop(
     i: u64,
     unique_n: u64,
     boundaries: @[EmptyReleaseBoundaryRow],
-    b_direct: bool,
+    b_direct: bool8,
     b_idx: @[AlKeyIndex],
     b_idx_n: u64,
     out_settlements: @mutable [BoundarySettlementRow],
@@ -4045,8 +4050,8 @@ public machine settle_empty_releases_unbounded(
         },
         _ -> {
             let b_n: u64 = boundaries.length;
-            let reached_direct: bool = reached_n <= 1 || al_u64_strictly_increasing(reached_boundary_ids, 1, reached_n);
-            let b_direct: bool = b_n <= 1 || al_er_boundaries_strictly_sorted(boundaries, 1, b_n);
+            let reached_direct: bool8 = reached_n <= 1 || al_u64_strictly_increasing(reached_boundary_ids, 1, reached_n);
+            let b_direct: bool8 = b_n <= 1 || al_er_boundaries_strictly_sorted(boundaries, 1, b_n);
             match (!reached_direct && reached_scratch.length < reached_n) || (!b_direct && boundary_idx_scratch.length < b_n) {
                 true -> {
                     summary.status = STATUS_ERR_CAPACITY;
@@ -4232,8 +4237,8 @@ machine al_emit_seen_accessors_loop(
                         },
                         _ -> {
                             let row: GeneratedAccessorRow = accessor_rows[entry.row_idx];
-                            let valid_kind: bool = row.accessor_kind >= ACCESSOR_KIND_READ && row.accessor_kind <= ACCESSOR_KIND_SWAP;
-                            let requires_stable: bool = row.accessor_kind == ACCESSOR_KIND_TAKE || row.accessor_kind == ACCESSOR_KIND_SWAP;
+                            let valid_kind: bool8 = row.accessor_kind >= ACCESSOR_KIND_READ && row.accessor_kind <= ACCESSOR_KIND_SWAP;
+                            let requires_stable: bool8 = row.accessor_kind == ACCESSOR_KIND_TAKE || row.accessor_kind == ACCESSOR_KIND_SWAP;
                             match !valid_kind || !row.demand_valid {
                                 true -> {
                                     summary.status = STATUS_ERR_CONTRACT_REFUSED;
@@ -4342,7 +4347,7 @@ public machine settle_native_accessors_unbounded(
                         },
                         _ -> {
                             let s_n: u64 = already_settled_boundaries.length;
-                            let s_direct: bool = s_n <= 1 || u64_list_is_sorted(already_settled_boundaries, 1, s_n);
+                            let s_direct: bool8 = s_n <= 1 || u64_list_is_sorted(already_settled_boundaries, 1, s_n);
                             match !s_direct && settled_ids_scratch.length < s_n {
                                 true -> {
                                     summary.status = STATUS_ERR_CAPACITY;

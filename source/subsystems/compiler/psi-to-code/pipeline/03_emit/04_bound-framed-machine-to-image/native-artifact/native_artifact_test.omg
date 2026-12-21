@@ -46,7 +46,7 @@ public trait NativeArtifactTests {
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -136,7 +136,7 @@ public machine test_runtime_code_layout_decoding_and_uniqueness(
     put_u64_le(@mutable bufs.data_buf[..], 48u64, 65792u64); // 0x10100
     put_u64_le(@mutable bufs.data_buf[..], 56u64, 64u64);
 
-    let ok: bool = |rl|::read_runtime_code_layout(65536u64, 1024u64, 131072u64, @bufs.data_buf[..], 7u64, 8u64, @mutable bufs.layout);
+    let ok: bool8 = |rl|::read_runtime_code_layout(65536u64, 1024u64, 131072u64, @bufs.data_buf[..], 7u64, 8u64, @mutable bufs.layout);
     require_ok(ok);
     require_ok(bufs.layout.machine_id == 7u64 && bufs.layout.entry == 65600u64 && bufs.layout.region_count == 2u64);
     require_ok(bufs.layout.region_bases[0u64] == 65536u64 && bufs.layout.region_lengths[0u64] == 128u64);

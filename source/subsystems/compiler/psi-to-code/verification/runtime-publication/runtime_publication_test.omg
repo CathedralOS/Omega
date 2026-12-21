@@ -15,7 +15,7 @@ public machine run_runtime_publication_test<const Test: RuntimePublicationTestFn
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -93,7 +93,7 @@ public machine test_roster_dag_cycles_and_refusals()
 
     mutable states: [u8; 8];
     mutable stack_idx: [u64; 16];
-    mutable stack_ret: [bool; 16];
+    mutable stack_ret: [bool8; 16];
     mutable scratch: [u64; 8];
 
     // 1. Valid chain: root -> A -> B.
@@ -397,7 +397,7 @@ public machine test_sorted_component_index_and_external_binding_index()
     ];
     mutable states: [u8; 8];
     mutable stack_idx: [u64; 16];
-    mutable stack_ret: [bool; 16];
+    mutable stack_ret: [bool8; 16];
     mutable scratch: [u64; 8];
     require_true(|pub_mod|::validate_component_roster(
         psi_root,
@@ -662,7 +662,7 @@ public machine test_validate_component_roster_indexed_large_fanout_and_dirty_mar
     mutable states: [u8; 40];
     mutable seen_marks: [u32; 40];
     mutable stack_idx: [u64; 64];
-    mutable stack_ret: [bool; 64];
+    mutable stack_ret: [bool8; 64];
     mutable scratch: [u64; 40];
 
     // Pre-dirtied seen_marks (containing exact generation IDs 1..40) must be cleared and succeed.

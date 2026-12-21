@@ -80,7 +80,7 @@ machine fail_model(
 machine check_unit_ids_sequential(
     units: @[|rv|::RegisterUnit],
     unit_index: u64
-) -> bool
+) -> bool8
     requires unit_index <= units.length
     terminates by units.length - unit_index {
     transition unit_index < units.length {
@@ -97,7 +97,7 @@ machine check_unit_ids_sequential(
 machine check_view_ids_sequential(
     views: @[|rv|::RegisterView],
     view_index: u64
-) -> bool
+) -> bool8
     requires view_index <= views.length
     terminates by views.length - view_index {
     transition view_index < views.length {
@@ -114,7 +114,7 @@ machine check_view_ids_sequential(
 machine check_class_ids_sequential(
     classes: @[|rv|::RegisterClass],
     class_index: u64
-) -> bool
+) -> bool8
     requires class_index <= classes.length
     terminates by classes.length - class_index {
     transition class_index < classes.length {
@@ -132,7 +132,7 @@ machine name_slice_eq(
     a: |rv|::SliceRange,
     b: |rv|::SliceRange,
     pool: @[u8]
-) -> bool {
+) -> bool8 {
     transition a.start <= a.end && a.end <= pool.length && b.start <= b.end && b.end <= pool.length {
         true -> |rv|::bytes_eq(pool[a.start..a.end], pool[b.start..b.end]),
         _ -> false
@@ -155,7 +155,7 @@ machine unique_unit_names(
     units: @[|rv|::RegisterUnit],
     pool: @[u8],
     outer_index: u64
-) -> bool
+) -> bool8
     requires outer_index <= units.length {
     match outer_index < units.length {
         false -> true,
@@ -201,7 +201,7 @@ machine unique_unit_names(
         units: @[|rv|::RegisterUnit],
         pool: @[u8],
         scan_index: u64
-    ) -> bool
+    ) -> bool8
         requires scan_index <= units.length
         terminates by units.length - scan_index {
         transition scan_index < units.length {
@@ -220,7 +220,7 @@ machine unique_unit_names(
         pool: @[u8],
         outer_index: u64,
         inner_index: u64
-    ) -> bool
+    ) -> bool8
         requires outer_index < units.length && inner_index <= units.length
         terminates by units.length - inner_index {
         transition inner_index < units.length {
@@ -239,7 +239,7 @@ machine unique_view_names(
     views: @[|rv|::RegisterView],
     pool: @[u8],
     outer_index: u64
-) -> bool
+) -> bool8
     requires outer_index <= views.length {
     match outer_index < views.length {
         false -> true,
@@ -284,7 +284,7 @@ machine unique_view_names(
         views: @[|rv|::RegisterView],
         pool: @[u8],
         scan_index: u64
-    ) -> bool
+    ) -> bool8
         requires scan_index <= views.length
         terminates by views.length - scan_index {
         transition scan_index < views.length {
@@ -303,7 +303,7 @@ machine unique_view_names(
         pool: @[u8],
         outer_index: u64,
         inner_index: u64
-    ) -> bool
+    ) -> bool8
         requires outer_index < views.length && inner_index <= views.length
         terminates by views.length - inner_index {
         transition inner_index < views.length {
@@ -322,7 +322,7 @@ machine unique_class_names(
     classes: @[|rv|::RegisterClass],
     pool: @[u8],
     outer_index: u64
-) -> bool
+) -> bool8
     requires outer_index <= classes.length {
     match outer_index < classes.length {
         false -> true,
@@ -367,7 +367,7 @@ machine unique_class_names(
         classes: @[|rv|::RegisterClass],
         pool: @[u8],
         scan_index: u64
-    ) -> bool
+    ) -> bool8
         requires scan_index <= classes.length
         terminates by classes.length - scan_index {
         transition scan_index < classes.length {
@@ -386,7 +386,7 @@ machine unique_class_names(
         pool: @[u8],
         outer_index: u64,
         inner_index: u64
-    ) -> bool
+    ) -> bool8
         requires outer_index < classes.length && inner_index <= classes.length
         terminates by classes.length - inner_index {
         transition inner_index < classes.length {
@@ -405,7 +405,7 @@ machine unique_conv_names(
     convs: @[PreservationConvention],
     pool: @[u8],
     outer_index: u64
-) -> bool
+) -> bool8
     requires outer_index <= convs.length {
     match outer_index < convs.length {
         false -> true,
@@ -450,7 +450,7 @@ machine unique_conv_names(
         convs: @[PreservationConvention],
         pool: @[u8],
         scan_index: u64
-    ) -> bool
+    ) -> bool8
         requires scan_index <= convs.length
         terminates by convs.length - scan_index {
         transition scan_index < convs.length {
@@ -469,7 +469,7 @@ machine unique_conv_names(
         pool: @[u8],
         outer_index: u64,
         inner_index: u64
-    ) -> bool
+    ) -> bool8
         requires outer_index < convs.length && inner_index <= convs.length
         terminates by convs.length - inner_index {
         transition inner_index < convs.length {
@@ -488,7 +488,7 @@ machine unique_res_names(
     res: @[RegisterReservationOverlay],
     pool: @[u8],
     outer_index: u64
-) -> bool
+) -> bool8
     requires outer_index <= res.length {
     match outer_index < res.length {
         false -> true,
@@ -533,7 +533,7 @@ machine unique_res_names(
         res: @[RegisterReservationOverlay],
         pool: @[u8],
         scan_index: u64
-    ) -> bool
+    ) -> bool8
         requires scan_index <= res.length
         terminates by res.length - scan_index {
         transition scan_index < res.length {
@@ -552,7 +552,7 @@ machine unique_res_names(
         pool: @[u8],
         outer_index: u64,
         inner_index: u64
-    ) -> bool
+    ) -> bool8
         requires outer_index < res.length && inner_index <= res.length
         terminates by res.length - inner_index {
         transition inner_index < res.length {
@@ -570,7 +570,7 @@ machine unique_res_names(
 machine any_zero_width_unit(
     units: @[|rv|::RegisterUnit],
     unit_index: u64
-) -> bool
+) -> bool8
     requires unit_index <= units.length
     terminates by units.length - unit_index {
     transition unit_index < units.length {
@@ -646,7 +646,7 @@ machine check_ordered_views(
     ordered: @[u16],
     view_count: u64
 ) -> PhysicalModelValidationResult {
-    let duplicate: bool = match |rv|::u16_slice_is_strictly_sorted(ordered) {
+    let duplicate: bool8 = match |rv|::u16_slice_is_strictly_sorted(ordered) {
         true -> false,
         false -> {
             mutable seen: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
@@ -701,7 +701,7 @@ machine check_ordered_views(
     machine has_dup(
         vals: @[u16],
         element_index: u64
-    ) -> bool
+    ) -> bool8
         requires element_index <= vals.length
         terminates by vals.length - element_index {
         transition element_index < vals.length {
@@ -736,7 +736,7 @@ machine check_ordered_views(
 }
 
 machine clear_flags(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     count: u64,
     flag_index: u64
 )
@@ -752,7 +752,7 @@ machine clear_flags(
 }
 
 machine mark_flags(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     set: @[u16],
     element_index: u64
 )
@@ -768,7 +768,7 @@ machine mark_flags(
     }
 
     machine set_if_in_bounds(
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         unit_slot: u64
     ) {
         transition unit_slot < flags.length {
@@ -805,7 +805,7 @@ machine all_units_in_sorted(
     sub: @[u16],
     sup: @[u16],
     element_index: u64
-) -> bool
+) -> bool8
     requires element_index <= sub.length
     terminates by sub.length - element_index {
     transition element_index < sub.length {
@@ -823,13 +823,13 @@ machine any_non_zero_unit(
     set: @[u16],
     units: @[|rv|::RegisterUnit],
     element_index: u64
-) -> bool
+) -> bool8
     requires element_index <= set.length
     terminates by set.length - element_index {
     transition element_index < set.length {
         true -> {
             let unit_slot: u64 = set[element_index] as u64;
-            let is_zero: bool = match unit_slot < units.length {
+            let is_zero: bool8 = match unit_slot < units.length {
                 true -> units[unit_slot].kind == |rv|::UNIT_KIND_ZERO,
                 _ -> false
             };
@@ -843,7 +843,7 @@ machine any_non_zero_unit(
 }
 
 machine mark_partition_checked(
-    flags: @mutable [bool],
+    flags: @mutable [bool8],
     set: @[u16],
     element_index: u64
 ) -> PhysicalModelValidationResult
@@ -871,7 +871,7 @@ machine mark_partition_checked(
 }
 
 machine first_unset_flag(
-    flags: @[bool],
+    flags: @[bool8],
     count: u64,
     flag_index: u64
 ) -> u64
@@ -1252,7 +1252,7 @@ public machine compute_physical_register_model_identity(
 public machine validate_physical_register_model(
     enc: @mutable |dde|::DomainDigestEncoder,
     scratch: @mutable [u8],
-    flags_scratch: @mutable [bool],
+    flags_scratch: @mutable [bool8],
     architecture: u8,
     units: @[|rv|::RegisterUnit],
     views: @[|rv|::RegisterView],
@@ -1322,7 +1322,7 @@ public machine validate_physical_register_model(
     machine check_names_and_body(
         enc: @mutable |dde|::DomainDigestEncoder,
         scratch: @mutable [u8],
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         architecture: u8,
         units: @[|rv|::RegisterUnit],
         views: @[|rv|::RegisterView],
@@ -1334,7 +1334,7 @@ public machine validate_physical_register_model(
         view_pool: @[u16]
     ) -> PhysicalModelValidationResult
         requires units.length <= flags.length {
-        let names_ok: bool = unique_unit_names(units, name_pool, 0u64) && unique_view_names(views, name_pool, 0u64) && unique_class_names(
+        let names_ok: bool8 = unique_unit_names(units, name_pool, 0u64) && unique_view_names(views, name_pool, 0u64) && unique_class_names(
             classes,
             name_pool,
             0u64
@@ -1420,7 +1420,7 @@ public machine validate_physical_register_model(
     }
 
     machine check_views(
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         units: @[|rv|::RegisterUnit],
         views: @[|rv|::RegisterView],
         class_count: u64,
@@ -1461,8 +1461,8 @@ public machine validate_physical_register_model(
                                                                         transition !all_units_in_sorted(vu, vw, 0u64) {
                                                                             true -> fail_model(REG_MODEL_ERR_WRITE_FOOTPRINT_MISMATCH, v.id),
                                                                             _ -> {
-                                                                                let same: bool = |rv|::u16_slices_eq(vu, vw);
-                                                                                let bad_sem: bool = (v.write_semantics == |rv|::WRITE_SEM_EXACT_VIEW && !same)
+                                                                                let same: bool8 = |rv|::u16_slices_eq(vu, vw);
+                                                                                let bad_sem: bool8 = (v.write_semantics == |rv|::WRITE_SEM_EXACT_VIEW && !same)
                                                                                     || (v.write_semantics == |rv|::WRITE_SEM_ZERO_EXTENDS_PARENT && same)
                                                                                     || (v.write_semantics == |rv|::WRITE_SEM_DISCARDS && any_non_zero_unit(
                                                                                     vu,
@@ -1542,7 +1542,7 @@ public machine validate_physical_register_model(
             views: @[|rv|::RegisterView],
             cid: u16,
             class_view_index: u64
-        ) -> bool
+        ) -> bool8
             requires class_view_index <= cv.length
             terminates by cv.length - class_view_index {
             transition class_view_index < cv.length {
@@ -1592,7 +1592,7 @@ public machine validate_physical_register_model(
     }
 
     machine check_conventions(
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         units: @[|rv|::RegisterUnit],
         view_count: u64,
         conventions: @[PreservationConvention],

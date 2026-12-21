@@ -96,7 +96,7 @@ machine bind(
 // writes nor the storage address. Caller and callee share this decision.
 public machine by_address(
     row: |inputs|::Input
-) -> bool {
+) -> bool8 {
     row.view_element == 0 && (row.reference || row.array_extent != 0 || |inputs|::writable(row.access) || (row.access == |selectors|::ACCESS_SHARED_BORROW
         && row.observes_address))
 }
@@ -139,7 +139,7 @@ machine record_parameters(
     slot: u64,
     remaining: u64,
     first: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> first == map.count,
@@ -251,7 +251,7 @@ machine parameters(
     map: @mutable Registers,
     values: @mutable [|body|::ScalarValue],
     i: u64
-) -> bool
+) -> bool8
     requires i <= values.length
     terminates by values.length - i {
     transition i < values.length {
@@ -272,7 +272,7 @@ machine block_parameters(
     blocks: @mutable |body|::ScalarBlocks,
     i: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,
@@ -342,7 +342,7 @@ machine block_results(
             let wire: u64 = op.result.id;
             // Reserve a consecutive register range for the fields of a
             // returned record. Its place ordinal is never a wire ValueId.
-            let record: bool = op.record_result.place != 0;
+            let record: bool8 = op.record_result.place != 0;
             let count: u64 = op.record_result.count;
             let last: u64 = map.count;
             let reg: u64 = match {
@@ -381,7 +381,7 @@ machine results(
     ops: @mutable [|body|::ScalarOperation],
     index: u64,
     first: u64
-) -> bool
+) -> bool8
     requires index <=
     blocks.length, first <= ops.length
     terminates by
@@ -421,16 +421,16 @@ machine operands(
     args: @mutable [u64],
     base: u64,
     i: u64
-) -> bool
+) -> bool8
     requires i <= ops.length
     terminates by ops.length - i {
     transition i < ops.length {
         false -> arguments(map, args, 0),
         true -> {
             let op: |body|::ScalarOperation = ops[i];
-            let local: bool = |body|::local_record_operation(op.kind);
-            let use_left: bool = !local && op.left != 0;
-            let use_right: bool = (!local || op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
+            let local: bool8 = |body|::local_record_operation(op.kind) == true;
+            let use_left: bool8 = !local && op.left != 0;
+            let use_right: bool8 = (!local || op.kind == |structural|::OP_STRUCTURAL_SCALAR_FIELD_STORE || op.kind == |structural|::OP_WRITE_ONLY_PRIMITIVE_STORE_PROJECTED
                 || op.kind == |structural|::OP_ELEMENT_VIEW_WRITE) && op.right != 0;
             let left: u64 = match use_left {
                 true -> lookup(map, op.left),
@@ -497,7 +497,7 @@ machine runtime_parameters(
     map: @mutable Registers,
     params: @mutable [|body|::ScalarValue],
     position: u64
-) -> bool {
+) -> bool8 {
     transition {
         position == 0 -> parameters(map, params, 0),
         position > params.length || params[position - 1].scalar_type.contract_id == 0 -> false,
@@ -530,7 +530,7 @@ machine arguments(
     map: @Registers,
     values: @mutable [u64],
     i: u64
-) -> bool
+) -> bool8
     requires i <= values.length
     terminates by values.length - i {
     transition i < values.length {
@@ -551,14 +551,14 @@ machine exits(
     blocks: @mutable |body|::ScalarBlocks,
     i: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,
         i >= blocks.rows.length -> false,
         _ -> {
             let exit: |body|::ScalarExit = blocks.rows[i].exit;
-            let ok: bool = match exit {
+            let ok: bool8 = match exit {
                 |body|::ScalarExit::Return { edge, value } -> {
                     let reg: u64 = lookup(map, value);
                     blocks.rows[i].exit = |body|::ScalarExit::Return { edge: edge, value: reg };

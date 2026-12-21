@@ -11,15 +11,15 @@ use retained_call.omg;
 public machine entry_dispatch_check_loader_stack_supply(
     known_stack_bytes: u64,
     adapter_bytes: u64,
-    has_supply: bool,
+    has_supply: bool8,
     supply_bytes: u64,
     headroom_bytes: u64
-) -> bool {
+) -> bool8 {
     |hosted_program|::check_loader_stack_supply(known_stack_bytes, adapter_bytes, has_supply, supply_bytes, headroom_bytes)
 }
 
 public machine entry_dispatch_plan_hosted_storage(
-    has_finite_stack: bool,
+    has_finite_stack: bool8,
     finite_stack_bytes: u64,
     call_overhead: u64,
     recipes: @[|hosted_program|::PrivateRamExtent]

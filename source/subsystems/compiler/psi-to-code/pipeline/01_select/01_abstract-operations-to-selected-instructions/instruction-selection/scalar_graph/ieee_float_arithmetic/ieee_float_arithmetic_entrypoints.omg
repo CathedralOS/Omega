@@ -12,7 +12,7 @@ public machine ieee_float_target_residency_caps(
 
 public machine ieee_float_status_is_ok(
     status: |ifl|::FloatStatus
-) -> bool {
+) -> bool8 {
     |ifl|::float_status_is_ok(status)
 }
 
@@ -34,9 +34,9 @@ public machine ieee_float_pack_intra_block_with_order(
 public machine ieee_float_propagate_barrier_to_block_entries_with_scratch(
     blocks: @[|ifa|::CfgBlockSuccessors],
     succ_pool: @[u64],
-    block_has_barrier: @[bool],
-    after_barrier_at_entry: @mutable [bool],
-    queued: @mutable [bool],
+    block_has_barrier: @[bool8],
+    after_barrier_at_entry: @mutable [bool8],
+    queued: @mutable [bool8],
     worklist: @mutable [u64]
 ) -> u64
     requires
@@ -54,7 +54,7 @@ public machine ieee_float_pack_intra_block_with_scratch(
     intervals: @[|ifa|::IntraBlockFloatInterval],
     block_inst_count: u64,
     pressure_cap: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     pressure_scratch: @mutable [u64],
     selected_out: @mutable [u32]
 ) -> u64

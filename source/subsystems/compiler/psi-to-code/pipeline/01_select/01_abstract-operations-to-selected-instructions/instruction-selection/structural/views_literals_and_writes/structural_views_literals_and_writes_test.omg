@@ -16,7 +16,7 @@ public machine run_structural_views_literals_and_writes_test<const Test: Structu
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

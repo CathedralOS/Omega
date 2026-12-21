@@ -78,12 +78,12 @@ public const INST_JMP_INDIRECT_RIP: u8 = 56u8;
 public const INST_UNRESOLVED_RIP_ADDR: u8 = 57u8;
 
 public data DecodedInst [copy] {
-    ok: bool;
+    ok: bool8;
     kind: u8;
     length: u64;
     reg_a: u8;
     reg_b: u8;
-    has_index: bool;
+    has_index: bool8;
     index_reg: u8;
     aux_u8: u8;
     bits: u16;
@@ -113,7 +113,7 @@ machine mk_inst(
     length: u64,
     reg_a: u8,
     reg_b: u8,
-    has_index: bool,
+    has_index: bool8,
     index_reg: u8,
     aux_u8: u8,
     bits: u16,
@@ -179,8 +179,8 @@ machine modrm_reg(
 }
 
 machine atomic_width_bits(
-    operand_sized: bool,
-    wide: bool
+    operand_sized: bool8,
+    wide: bool8
 ) -> u16 {
     transition operand_sized {
         true -> 16u16,
@@ -463,7 +463,7 @@ public machine decode_one(
                         }
                     },
                     _ -> {
-                        let is_alu: bool = opcode == 137u8 || opcode == 133u8 || opcode == 57u8 || opcode == 49u8 || opcode == 41u8 || opcode == 1u8
+                        let is_alu: bool8 = opcode == 137u8 || opcode == 133u8 || opcode == 57u8 || opcode == 49u8 || opcode == 41u8 || opcode == 1u8
                             || opcode == 33u8 || opcode == 9u8 || opcode == 25u8 || opcode == 247u8 || opcode == 211u8;
                         transition is_alu {
                             true -> {
@@ -567,7 +567,7 @@ public machine decode_one(
                             true -> malformed(),
                             _ -> {
                                 let base: u8 = base_low | (rex_b << 3u8);
-                                let has_idx: bool = !(index_low == 4u8 && rex_x == 0u8);
+                                let has_idx: bool8 = !(index_low == 4u8 && rex_x == 0u8);
                                 let idx_r: u8 = match has_idx {
                                     true -> {
                                         index_low | (rex_x << 3u8)
@@ -595,7 +595,7 @@ public machine decode_one(
         cur: u64,
         dst: u8,
         base: u8,
-        has_idx: bool,
+        has_idx: bool8,
         idx_r: u8
     ) -> DecodedInst
         requires cur <= 4u64 && cur <= bytes.length {
@@ -624,12 +624,12 @@ public machine decode_one(
         bytes: @[u8]
     ) -> DecodedInst
         requires bytes.length >= 1u64 {
-        let op_sized: bool = bytes[0u64] == 102u8;
+        let op_sized: bool8 = bytes[0u64] == 102u8;
         let c1: u64 = match op_sized {
             true -> 1u64,
             _ -> 0u64
         };
-        let locked: bool = c1 < bytes.length && bytes[c1] == 240u8;
+        let locked: bool8 = c1 < bytes.length && bytes[c1] == 240u8;
         let c2: u64 = match locked {
             true -> {
                 c1 + 1u64
@@ -639,7 +639,7 @@ public machine decode_one(
         transition c2 >= bytes.length {
             true -> malformed(),
             _ -> {
-                let has_rex: bool = bytes[c2] >= 64u8 && bytes[c2] <= 79u8;
+                let has_rex: bool8 = bytes[c2] >= 64u8 && bytes[c2] <= 79u8;
                 let rex: u8 = match has_rex {
                     true -> bytes[c2],
                     _ -> 64u8
@@ -661,8 +661,8 @@ public machine decode_one(
     machine decode_atomic_op(
         bytes: @[u8],
         cur: u64,
-        op_sized: bool,
-        locked: bool,
+        op_sized: bool8,
+        locked: bool8,
         rex: u8
     ) -> DecodedInst
         requires cur <= 3u64 && cur < bytes.length {
@@ -681,8 +681,8 @@ public machine decode_one(
     machine decode_atomic_0f(
         bytes: @[u8],
         cur: u64,
-        op_sized: bool,
-        locked: bool,
+        op_sized: bool8,
+        locked: bool8,
         rex: u8
     ) -> DecodedInst
         requires cur <= 3u64 && cur < bytes.length {
@@ -707,7 +707,7 @@ public machine decode_one(
                                     _ -> {
                                         let reg: u8 = modrm_reg(modrm, rex);
                                         let base: u8 = modrm_rm(modrm, rex);
-                                        let need_sib: bool = (modrm & 7u8) == 4u8;
+                                        let need_sib: bool8 = (modrm & 7u8) == 4u8;
                                         let disp_pos: u64 = match need_sib {
                                             true -> {
                                                 cur + 4u64
@@ -809,12 +809,12 @@ public machine decode_one(
         cur: u64,
         opcode: u8,
         modrm: u8,
-        op_sized: bool,
-        locked: bool,
+        op_sized: bool8,
+        locked: bool8,
         rex: u8
     ) -> DecodedInst
         requires cur <= 3u64 && cur + 1u64 < bytes.length {
-        let is_bw: bool = opcode == 32u8 || opcode == 33u8 || opcode == 8u8 || opcode == 9u8 || opcode == 48u8 || opcode == 49u8;
+        let is_bw: bool8 = opcode == 32u8 || opcode == 33u8 || opcode == 8u8 || opcode == 9u8 || opcode == 48u8 || opcode == 49u8;
         transition is_bw && !locked && (modrm >> 6u8) == 3u8 {
             true -> {
                 transition (rex & 8u8) != 0u8 && (opcode & 1u8) != 0u8 && !op_sized {
@@ -839,12 +839,12 @@ public machine decode_one(
                 }
             },
             _ -> {
-                let is_mem: bool = opcode == 139u8 || opcode == 136u8 || opcode == 137u8 || opcode == 134u8 || opcode == 135u8;
+                let is_mem: bool8 = opcode == 139u8 || opcode == 136u8 || opcode == 137u8 || opcode == 134u8 || opcode == 135u8;
                 transition is_mem && (modrm >> 6u8) == 2u8 {
                     true -> {
                         let reg: u8 = modrm_reg(modrm, rex);
                         let base: u8 = modrm_rm(modrm, rex);
-                        let need_sib: bool = (modrm & 7u8) == 4u8;
+                        let need_sib: bool8 = (modrm & 7u8) == 4u8;
                         let disp_pos: u64 = match need_sib {
                             true -> {
                                 cur + 3u64
@@ -860,7 +860,7 @@ public machine decode_one(
                                     true -> malformed(),
                                     _ -> {
                                         let end_pos: u64 = disp_pos + 4u64;
-                                        let wide: bool = (rex & 8u8) != 0u8;
+                                        let wide: bool8 = (rex & 8u8) != 0u8;
                                         let wbits: u16 = atomic_width_bits(op_sized, wide);
                                         let lbits: u16 = match wide {
                                             true -> 64u16,

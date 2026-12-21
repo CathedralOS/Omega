@@ -63,24 +63,24 @@ public const CB_DEST_OUTGOING_STACK: u8 = 1u8;
 public const CB_DEST_RECORD_FIELD: u8 = 2u8;
 
 public data AppendResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_len: u64;
 }
 
 public data SmallForm [copy] {
-    ok: bool;
+    ok: bool8;
     error: u8;
     len: u8;
     bytes: [u8; 8];
 }
 
 public data HostedExitEncoded [copy] {
-    ok: bool;
+    ok: bool8;
     bytes: [u8; 12];
 }
 
 public data LabeledStep [copy] {
-    has_label: bool;
+    has_label: bool8;
     label: u8;
     kind: u8;
     r0: u8;
@@ -113,7 +113,7 @@ public data CallbackMatFixup [copy] {
 }
 
 public data ForeignCallResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_len: u64;
     opcode_byte_offset: u16;
     patch_byte_offset: u16;
@@ -243,7 +243,7 @@ machine push_i32_le(
 // ---- Core x86-64 encoding primitives (`emit.rs`) ----
 
 public machine rex(
-    w: bool,
+    w: bool8,
     r: u8,
     x: u8,
     b: u8
@@ -731,7 +731,7 @@ public machine encode_jump(
 public machine validate_jump(
     displacement: i64,
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     let enc: SmallForm = encode_jump(displacement);
     enc.ok && bytes.length == 5u64 && bytes[0u64] == enc.bytes[0u64] && bytes[1u64] == enc.bytes[1u64] && bytes[2u64] == enc.bytes[2u64] && bytes[3u64] == enc.bytes[3u64]
         && bytes[4u64] == enc.bytes[4u64]
@@ -739,7 +739,7 @@ public machine validate_jump(
 
 public machine encode_branch(
     cc: u8,
-    near: bool,
+    near: bool8,
     displacement: i64
 ) -> SmallForm
     requires cc < 16u8 {
@@ -793,7 +793,7 @@ public machine encode_branch(
 
 public machine validate_branch(
     cc: u8,
-    near: bool,
+    near: bool8,
     displacement: i64,
     bytes: @[u8]
 ) -> u8
@@ -891,9 +891,9 @@ machine atomic_append_prefixes(
     out: @mutable [u8],
     pos: u64,
     bits: u16,
-    locked: bool,
-    operand_sized: bool,
-    wide: bool,
+    locked: bool8,
+    operand_sized: bool8,
+    wide: bool8,
     reg: u8,
     base: u8
 ) -> AppendResult
@@ -970,7 +970,7 @@ machine atomic_op_expected_regs(
 machine atomic_regs_valid(
     op: u8,
     regs: @[u8]
-) -> bool {
+) -> bool8 {
     let expected: u64 = atomic_op_expected_regs(op);
     transition expected == 0u64 || regs.length != expected {
         true -> false,
@@ -978,8 +978,8 @@ machine atomic_regs_valid(
             transition !all_gpr(regs, 0u64) {
                 true -> false,
                 _ -> {
-                    let is_cas: bool = op == ATOMIC_CMPXCHG || op == ATOMIC_CMPXCHG_ONCE;
-                    let is_bit: bool = op == ATOMIC_FETCH_AND || op == ATOMIC_FETCH_OR || op == ATOMIC_FETCH_XOR;
+                    let is_cas: bool8 = op == ATOMIC_CMPXCHG || op == ATOMIC_CMPXCHG_ONCE;
+                    let is_bit: bool8 = op == ATOMIC_FETCH_AND || op == ATOMIC_FETCH_OR || op == ATOMIC_FETCH_XOR;
                     transition is_cas && regs.length >= 2u64 && regs[1u64] != 0u8 {
                         true -> false,
                         _ -> {
@@ -997,7 +997,7 @@ machine atomic_regs_valid(
     machine all_gpr(
         regs: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= regs.length
         terminates by regs.length - i {
         transition i < regs.length {
@@ -1016,7 +1016,7 @@ machine atomic_regs_valid(
         i: u64,
         limit: u64,
         val: u8
-    ) -> bool
+    ) -> bool8
         requires limit <= regs.length && i <= limit
         terminates by limit - i {
         transition i < limit {
@@ -1033,7 +1033,7 @@ machine atomic_regs_valid(
     machine check_outputs(
         op: u8,
         regs: @[u8]
-    ) -> bool {
+    ) -> bool8 {
         transition {
             op == ATOMIC_LOAD && regs.length == 2u64 -> {
                 regs[0u64] != regs[1u64]
@@ -1060,7 +1060,7 @@ public machine encode_atomic(
     out: @mutable [u8]
 ) -> AppendResult
     ensures result.next_len <= out.length {
-    let width_ok: bool = bits == 8u16 || bits == 16u16 || bits == 32u16 || bits == 64u16;
+    let width_ok: bool8 = bits == 8u16 || bits == 16u16 || bits == 32u16 || bits == 64u16;
     transition !width_ok || !atomic_regs_valid(op, regs) {
         true -> AppendResult { ok: false, next_len: 0u64 },
         _ -> {
@@ -1413,8 +1413,8 @@ public machine encode_hosted_write_byte(
 public machine encode_float_bits(
     float_reg: u8,
     bits_reg: u8,
-    to_bits: bool,
-    wide: bool
+    to_bits: bool8,
+    wide: bool8
 ) -> SmallForm
     requires float_reg < 16u8 && bits_reg < 16u8 {
     let r_bar: u8 = match float_reg < 8u8 {
@@ -1462,8 +1462,8 @@ public machine encode_float_bits(
 public machine validate_float_bits(
     float_reg: u8,
     bits_reg: u8,
-    to_bits: bool,
-    wide: bool,
+    to_bits: bool8,
+    wide: bool8,
     bytes: @[u8]
 ) -> u8
     requires float_reg < 16u8 && bits_reg < 16u8 {
@@ -1492,7 +1492,7 @@ public machine validate_float_bits(
 }
 
 public machine encode_floating_control(
-    restore: bool,
+    restore: bool8,
     displacement: i64
 ) -> |ifl|::MxcsrEncoded {
     transition displacement < 0i64 || displacement > 2147483647i64 || (displacement % 8i64) != 0i64 {
@@ -1583,10 +1583,10 @@ machine cb_reg_bin(
 machine cb_mem(
     out: @mutable [u8],
     pos: u64,
-    two_byte: bool,
+    two_byte: bool8,
     op0: u8,
     op1: u8,
-    wide: bool,
+    wide: bool8,
     reg: u8,
     root: u8,
     offset: u32
@@ -1752,17 +1752,17 @@ public machine append_callback_field_fragment(
     let src: u8 = 11u8;
     let frag: u8 = 10u8;
     let cont: u8 = 0u8;
-    let bad_regs: bool = root == src || root == frag || root == cont;
+    let bad_regs: bool8 = root == src || root == frag || root == cont;
     let off: u32 = placement.container_byte_offset;
     let cw: u16 = placement.container_width_bits;
-    let bad_geom: bool = cw == 0u16 || (cw % 8u16) != 0u16 || cw > 64u16 || placement.width_bits == 0u8 || placement.width_bits > 64u8 || (placement.destination_lsb as u16) + (placement.width_bits as u16) > cw
+    let bad_geom: bool8 = cw == 0u16 || (cw % 8u16) != 0u16 || cw > 64u16 || placement.width_bits == 0u8 || placement.width_bits > 64u8 || (placement.destination_lsb as u16) + (placement.width_bits as u16) > cw
         || (placement.source_lsb as u16) + (placement.width_bits as u16) > 64u16;
     transition !bad_regs && !bad_geom && off <= 2147483639u32 {
         true -> {
             let cbytes: u8 = ((cw / 8u16) & 15u16) as u8;
             transition cbytes > 0u8 && cbytes <= 8u8 {
                 true -> {
-                    let whole: bool = placement.destination_lsb == 0u8 && (placement.width_bits as u16) == cw;
+                    let whole: bool8 = placement.destination_lsb == 0u8 && (placement.width_bits as u16) == cw;
                     let r0: AppendResult = match !whole {
                         true -> {
                             let l0: AppendResult = cb_load(out, pos, cont, frag, root, off, cbytes);
@@ -1952,7 +1952,7 @@ machine append_callback_group(
 }
 
 public machine encode_normalized_foreign_call_template(
-    fixed: bool,
+    fixed: bool8,
     dests: @[CallbackDest],
     placements: @[CallbackFieldPlacement],
     out: @mutable [u8],

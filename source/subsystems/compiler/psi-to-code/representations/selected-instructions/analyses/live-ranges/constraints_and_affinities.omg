@@ -14,7 +14,7 @@ public const TIE_OK: u8 = 0u8;
 public const TIE_ERR_UNSUPPORTED: u8 = 1u8;
 
 public data CopyAffinity [copy] {
-    has_affinity: bool;
+    has_affinity: bool8;
     block: u32;
     instruction: u32;
     source: u32;
@@ -22,7 +22,7 @@ public data CopyAffinity [copy] {
 }
 
 public data ConsecutiveTuple [copy] {
-    valid: bool;
+    valid: bool8;
     count: u8;
     r0: u32;
     r1: u32;
@@ -35,7 +35,7 @@ public data TiedOperandSpec [copy] {
     virtual_register: u32;
     access: u8;
     class_id: u16;
-    has_tied_to: bool;
+    has_tied_to: bool8;
     tied_to: u16;
 }
 
@@ -181,7 +181,7 @@ public machine validate_tied_pair(
     def_op: TiedOperandSpec,
     use_op: TiedOperandSpec
 ) -> u8 {
-    let invalid: bool = !def_op.has_tied_to || def_op.tied_to != use_op.operand || def_op.access != |fr|::ACCESS_DEF || use_op.access != |fr|::ACCESS_USE
+    let invalid: bool8 = !def_op.has_tied_to || def_op.tied_to != use_op.operand || def_op.access != |fr|::ACCESS_DEF || use_op.access != |fr|::ACCESS_USE
         || def_op.operand <= use_op.operand || def_op.virtual_register == use_op.virtual_register || def_op.class_id != use_op.class_id || use_op.has_tied_to;
     transition (invalid) {
         true -> TIE_ERR_UNSUPPORTED,
@@ -191,7 +191,7 @@ public machine validate_tied_pair(
 
 machine accumulate_receipt_loop(
     fresh: @[LiveRangeFunctionCounts],
-    carried: @[bool],
+    carried: @[bool8],
     previous: @[LiveRangeFunctionCounts],
     fn_len: u64,
     idx: u64,
@@ -228,7 +228,7 @@ machine sat_add_u64(
 
 machine pick_function_counts(
     fresh: @[LiveRangeFunctionCounts],
-    carried: @[bool],
+    carried: @[bool8],
     previous: @[LiveRangeFunctionCounts],
     idx: u64
 ) -> LiveRangeFunctionCounts
@@ -241,7 +241,7 @@ machine pick_function_counts(
 
 public machine accumulate_live_range_receipt(
     fresh: @[LiveRangeFunctionCounts],
-    carried: @[bool],
+    carried: @[bool8],
     previous: @[LiveRangeFunctionCounts],
     fn_len: u64
 ) -> LiveRangeFunctionCounts {
@@ -251,7 +251,7 @@ public machine accumulate_live_range_receipt(
 public data UnitLowMask128 [copy] {
     low_bits: u64;
     mid_bits: u64;
-    has_high: bool;
+    has_high: bool8;
 }
 
 machine slice_contains_unit_loop(
@@ -259,7 +259,7 @@ machine slice_contains_unit_loop(
     limit_count: u64,
     target_unit: u16,
     cursor_index: u64
-) -> bool
+) -> bool8
     requires limit_count <= units.length && cursor_index <= limit_count
     terminates by limit_count - cursor_index {
     transition (cursor_index >= limit_count) {
@@ -279,7 +279,7 @@ machine build_unit_mask_loop(
     cursor_index: u64,
     low_bits: u64,
     mid_bits: u64,
-    has_high: bool
+    has_high: bool8
 ) -> UnitLowMask128
     requires unit_count <= units.length && cursor_index <= unit_count
     terminates by unit_count - cursor_index {
@@ -320,7 +320,7 @@ public machine unit_in_mask_or_slice(
     units: @[u16],
     unit_count: u64,
     mask: UnitLowMask128
-) -> bool
+) -> bool8
     requires unit_count <= units.length {
     match unit_id < 64u16 {
         true -> (mask.low_bits & (1u64 << (unit_id as u64))) != 0u64,
@@ -474,11 +474,11 @@ public data FixedConstraintNode [copy] {
 public data FixedConstraintBuilder [copy] {
     register_count: u64;
     node_count: u64;
-    initialized: bool;
+    initialized: bool8;
 }
 
 public data FixedMaterializeOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -516,7 +516,7 @@ public machine fixed_constraints_push(
     fixed_nodes: @mutable [FixedConstraintNode],
     reg_index: u64,
     item: FixedConstraintItem
-) -> bool {
+) -> bool8 {
     transition (reg_index < builder.register_count && builder.register_count <= fixed_head.length && builder.register_count <= fixed_tail.length
             && builder.node_count < fixed_nodes.length && builder.node_count < 4294967295u64) {
         false -> false,
@@ -561,7 +561,7 @@ public machine fixed_constraints_push(
 machine materialize_fixed_chain_loop(
     fixed_nodes: @[FixedConstraintNode],
     node_count: u64,
-    skip_entry: bool,
+    skip_entry: bool8,
     cursor: u32,
     out_items: @mutable [FixedConstraintItem],
     written: u64,
@@ -614,7 +614,7 @@ public machine fixed_constraints_materialize(
     fixed_head: @[u32],
     fixed_nodes: @[FixedConstraintNode],
     reg_index: u64,
-    skip_entry: bool,
+    skip_entry: bool8,
     out_items: @mutable [FixedConstraintItem]
 ) -> FixedMaterializeOutcome {
     transition (!builder.initialized) {

@@ -53,9 +53,9 @@ public const ARTIFACT_ERR_COMPONENT_BODY: u64 = 8u64;
 
 public data NativeArtifactAdmissionResult [copy] {
     status: u64;
-    scope_requires_coverage: bool;
-    foreign_span_covered: bool;
-    internal_call_present: bool;
+    scope_requires_coverage: bool8;
+    foreign_span_covered: bool8;
+    internal_call_present: bool8;
 }
 
 public machine admit_and_validate_native_artifact(
@@ -63,7 +63,7 @@ public machine admit_and_validate_native_artifact(
     retained_attachment: u64,
     declared_scalars: @[|abi_val|::ScalarParamRow],
     retained_scalars: @[|abi_val|::ScalarParamRow],
-    has_scalar_result: bool,
+    has_scalar_result: bool8,
     declared_result: |abi_val|::ScalarParamRow,
     retained_result: |abi_val|::ScalarParamRow,
     declared_structurals: @[|abi_val|::StructuralParamRow],
@@ -103,7 +103,7 @@ public machine admit_and_validate_native_artifact(
     image_target: u32,
     application_target: u32
 ) -> NativeArtifactAdmissionResult {
-    let abi_ok: bool = |abi_val|::matches_terminal_machine_abi(
+    let abi_ok: bool8 = |abi_val|::matches_terminal_machine_abi(
         declared_attachment,
         retained_attachment,
         declared_scalars,
@@ -114,7 +114,7 @@ public machine admit_and_validate_native_artifact(
         declared_structurals,
         retained_structurals
     );
-    let needs_cov: bool = |emit_id|::scope_requires_coverage(scope_tag);
+    let needs_cov: bool8 = |emit_id|::scope_requires_coverage(scope_tag);
     match abi_ok {
         false ->
             NativeArtifactAdmissionResult {
@@ -124,7 +124,7 @@ public machine admit_and_validate_native_artifact(
                 internal_call_present: false
             },
         true -> {
-            let span_ok: bool = |fcalls|::intervals_contain_span(foreign_spans, foreign_offset, foreign_count);
+            let span_ok: bool8 = |fcalls|::intervals_contain_span(foreign_spans, foreign_offset, foreign_count);
             match span_ok {
                 false ->
                     NativeArtifactAdmissionResult {
@@ -134,7 +134,7 @@ public machine admit_and_validate_native_artifact(
                         internal_call_present: false
                     },
                 true -> {
-                    let call_present: bool = |frag_cust|::boundary_internal_call_exists(owner_kind, owner_id, unit_calls, scalar_calls);
+                    let call_present: bool8 = |frag_cust|::boundary_internal_call_exists(owner_kind, owner_id, unit_calls, scalar_calls);
                     match call_present {
                         false ->
                             NativeArtifactAdmissionResult {
@@ -144,7 +144,7 @@ public machine admit_and_validate_native_artifact(
                                 internal_call_present: false
                             },
                         true -> {
-                            let reloc_ok: bool = |op_app|::validate_checked_call_relocation(
+                            let reloc_ok: bool8 = |op_app|::validate_checked_call_relocation(
                                 expected_callee,
                                 emitted_callee,
                                 call_byte_count,
@@ -175,7 +175,11 @@ public machine admit_and_validate_native_artifact(
                                                 internal_call_present: true
                                             },
                                         true -> {
-                                            let port_ok: bool = |prov_cust|::decode_immediate_port_write_4(port_write_bytes, expected_port, expected_port_value);
+                                            let port_ok: bool8 = |prov_cust|::decode_immediate_port_write_4(
+                                                port_write_bytes,
+                                                expected_port,
+                                                expected_port_value
+                                            );
                                             match port_ok {
                                                 false ->
                                                     NativeArtifactAdmissionResult {
@@ -185,7 +189,7 @@ public machine admit_and_validate_native_artifact(
                                                         internal_call_present: true
                                                     },
                                                 true -> {
-                                                    let stack_ok: bool = |prov_replay|::validate_foreign_stack_contribution(
+                                                    let stack_ok: bool8 = |prov_replay|::validate_foreign_stack_contribution(
                                                         selected_requirement_id,
                                                         exec_plan_report_id,
                                                         contrib_requirement_id,
@@ -260,46 +264,46 @@ public machine na_component_references_requirement(
     candidates: @[|na_cd|::ProviderCandidateRow],
     provider_type_id: u64,
     requirement_id: u64
-) -> bool {
+) -> bool8 {
     |na_cd|::component_references_requirement(called_requirements, candidates, provider_type_id, requirement_id)
 }
 
 public machine na_settlement_key_eq(
     a: |na_ev|::SettlementKey,
     b: |na_ev|::SettlementKey
-) -> bool {
+) -> bool8 {
     |na_ev|::settlement_key_eq(a, b)
 }
 
 public machine na_is_local_single_component_filename(
     name: @[u8]
-) -> bool {
+) -> bool8 {
     |na_frp|::is_local_single_component_filename(name)
 }
 
 public machine na_hosted_builtin_supports_target(
     target: |na_hbsi|::TargetIdentityDescriptor
-) -> bool {
+) -> bool8 {
     |na_hbsi|::hosted_builtin_supports_target(target)
 }
 
 public machine na_terminal_psi_id_eq(
     a: |na_nar|::TerminalPsiId,
     b: |na_nar|::TerminalPsiId
-) -> bool {
+) -> bool8 {
     |na_nar|::terminal_psi_id_eq(a, b)
 }
 
 public machine na_package_root_basename_matches(
     package_root: @[u8],
     application_name: @[u8]
-) -> bool {
+) -> bool8 {
     |na_pkgpub|::package_root_basename_matches(package_root, application_name)
 }
 
 public machine na_validate_wasm_artifact_contents(
-    is_wasm_profile: bool,
-    is_wasi_p2_component: bool,
+    is_wasm_profile: bool8,
+    is_wasi_p2_component: bool8,
     file_name: @[u8],
     wasm_bytes: @[u8]
 ) -> u8 {
@@ -310,26 +314,26 @@ public machine na_req_spans_eq(
     a: |na_pe|::ReqSpan,
     b: |na_pe|::ReqSpan,
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     |na_pe|::req_spans_eq(a, b, bytes)
 }
 
 public machine na_is_supported_inplace_realization(
     realization_kind: u8
-) -> bool {
+) -> bool8 {
     |na_ps|::is_supported_inplace_realization(realization_kind)
 }
 
 public machine na_bytes32_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool {
+) -> bool8 {
     |na_pi|::bytes32_eq(a, b)
 }
 
 public machine na_validate_unique_root_descriptors(
     rows: @[|na_rl|::RootDescriptorKey]
-) -> bool {
+) -> bool8 {
     |na_rl|::validate_unique_root_descriptors(rows)
 }
 
@@ -388,7 +392,7 @@ public machine read_runtime_code_layout_slices(
     out_header: @mutable |na_rl|::RuntimeCodeLayoutHeader,
     out_region_bases: @mutable [u64],
     out_region_lengths: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |na_rl|::read_runtime_code_layout_slices(text_address, text_len, data_address, data, machine_id, offset, out_header, out_region_bases, out_region_lengths)
 }
 
@@ -398,7 +402,7 @@ public machine resolved_direct_call_matches(
     field: u64,
     callee: u64,
     architecture: u8
-) -> bool {
+) -> bool8 {
     match {
         text.length < 4 || field > text.length - 4 || callee >= text.length -> false,
         architecture == |target_profile|::ARCH_AARCH64 ->

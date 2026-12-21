@@ -28,7 +28,7 @@ public data ActiveHome [copy] {
 public data ContenderRow [copy] {
     virtual_register: u32;
     exclusive_end: u32;
-    has_reclaimed: bool;
+    has_reclaimed: bool8;
     reclaimed_view: u16;
 }
 
@@ -38,7 +38,7 @@ public data InterferencePair [copy] {
 }
 
 public data FreeViewChoice [copy] {
-    found: bool;
+    found: bool8;
     view: u16;
 }
 
@@ -57,7 +57,7 @@ machine binary_search_u16_slice_loop(
     lo: u64,
     span: u64,
     needle: u16
-) -> bool
+) -> bool8
     requires lo <= buf.length && span <= buf.length - lo
     terminates by span {
     transition (span > 0u64) {
@@ -90,7 +90,7 @@ public machine binary_search_u16_slice(
     start: u64,
     len: u64,
     needle: u16
-) -> bool {
+) -> bool8 {
     transition (len == 0u64 || start > buf.length || len > buf.length - start) {
         true -> false,
         false -> binary_search_u16_slice_loop(buf, start, len, needle)
@@ -139,7 +139,7 @@ machine pair_less(
     a_hi: u32,
     b_lo: u32,
     b_hi: u32
-) -> bool {
+) -> bool8 {
     transition (a_lo != b_lo) {
         true -> {
             a_lo < b_lo
@@ -156,7 +156,7 @@ machine interferes_bs_loop(
     remaining_span: u64,
     target_lo: u32,
     target_hi: u32
-) -> bool
+) -> bool8
     requires low_index <= pairs.length && remaining_span <= pairs.length - low_index
     terminates by remaining_span {
     transition remaining_span > 0u64 {
@@ -194,7 +194,7 @@ machine pairs_sorted_loop(
     pairs: @[InterferencePair],
     pair_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires pair_len <= pairs.length && idx <= pair_len
     terminates by pair_len - idx {
     transition (idx >= pair_len) {
@@ -225,7 +225,7 @@ public machine registers_interfere(
     right: u32,
     pairs: @[InterferencePair],
     pair_len: u64
-) -> bool {
+) -> bool8 {
     transition (left == right) {
         true -> false,
         false -> {
@@ -256,7 +256,7 @@ machine footprints_overlap(
     view_masks: @[u64],
     a: u16,
     b: u16
-) -> bool {
+) -> bool8 {
     let ai: u64 = a as u64;
     let bi: u64 = b as u64;
     transition (ai < view_masks.length && bi < view_masks.length) {
@@ -273,12 +273,12 @@ machine view_blocked_by_active(
     active: @[ActiveHome],
     active_len: u64,
     idx: u64,
-    has_omitted: bool,
+    has_omitted: bool8,
     omitted: u32,
     pairs: @[InterferencePair],
     pair_len: u64,
     view_masks: @[u64]
-) -> bool
+) -> bool8
     requires idx <= active.length
     terminates by active.length - idx {
     transition (active_len > active.length || (cand_view as u64) >= view_masks.length) {
@@ -288,7 +288,7 @@ machine view_blocked_by_active(
                 true -> false,
                 false -> {
                     let entry: ActiveHome = active[idx];
-                    let skip: bool = has_omitted && entry.virtual_register == omitted;
+                    let skip: bool8 = has_omitted && entry.virtual_register == omitted;
                     transition (skip) {
                         true -> view_blocked_by_active(incoming, cand_view, active, active_len, idx + 1u64, has_omitted, omitted, pairs, pair_len, view_masks),
                         false -> {
@@ -327,7 +327,7 @@ public machine first_free_view(
     c_len: u64,
     active: @[ActiveHome],
     active_len: u64,
-    has_omitted: bool,
+    has_omitted: bool8,
     omitted: u32,
     pairs: @[InterferencePair],
     pair_len: u64,
@@ -344,7 +344,7 @@ machine first_free_view_loop(
     offset: u64,
     active: @[ActiveHome],
     active_len: u64,
-    has_omitted: bool,
+    has_omitted: bool8,
     omitted: u32,
     pairs: @[InterferencePair],
     pair_len: u64,
@@ -406,7 +406,7 @@ machine expire_active_loop(
 machine active_less(
     a: ActiveHome,
     b: ActiveHome
-) -> bool {
+) -> bool8 {
     transition (a.end != b.end) {
         true -> {
             a.end < b.end
@@ -441,7 +441,7 @@ machine insert_active_sorted(
 }
 
 data ContenderCollectResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -521,7 +521,7 @@ machine pick_victim_loop(
         true -> best_vreg,
         false -> {
             let c: ContenderRow = contenders[idx];
-            let better: bool = c.exclusive_end > best_end || (c.exclusive_end == best_end && c.virtual_register > best_vreg);
+            let better: bool8 = c.exclusive_end > best_end || (c.exclusive_end == best_end && c.virtual_register > best_vreg);
             transition (better) {
                 true -> pick_victim_loop(contenders, len, idx + 1u64, c.exclusive_end, c.virtual_register),
                 false -> pick_victim_loop(contenders, len, idx + 1u64, best_end, best_vreg)
@@ -536,7 +536,7 @@ machine cand_views_in_bounds_loop(
     c_len: u64,
     offset: u64,
     view_count: u64
-) -> bool
+) -> bool8
     requires c_start <= cand_pool.length && c_len <= cand_pool.length - c_start && offset <= c_len
     terminates by c_len - offset {
     transition (offset >= c_len) {
@@ -556,7 +556,7 @@ machine intervals_candidates_valid_loop(
     idx: u64,
     cand_pool: @[u16],
     view_count: u64
-) -> bool
+) -> bool8
     requires int_len <= intervals.length && idx <= int_len
     terminates by int_len - idx {
     transition (idx >= int_len) {
@@ -732,7 +732,7 @@ machine scan_intervals_loop(
 }
 
 public machine compute_function_spill_choice(
-    has_tied_pairs: bool,
+    has_tied_pairs: bool8,
     sorted_intervals: @[VregInterval],
     int_len: u64,
     cand_pool: @[u16],

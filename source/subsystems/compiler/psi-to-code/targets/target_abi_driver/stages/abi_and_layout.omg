@@ -30,7 +30,7 @@ public const INTRINSIC_QUERY_FLOAT_BINARY: u8 = 1u8;
 public const INTRINSIC_QUERY_CHECKED_REGISTER: u8 = 2u8;
 
 public data HostedTargetPlan [copy] {
-    ok: bool;
+    ok: bool8;
     refusal: u8;
     detail: u8;
     profile: u8;
@@ -41,22 +41,22 @@ public data HostedTargetPlan [copy] {
     fat_descriptor_layout: |target_layout|::TypeLayout;
     loader_stack_supply_bytes: u64;
     entry_stack_residue_bytes: u32;
-    has_process_entry_plan: bool;
+    has_process_entry_plan: bool8;
 }
 
 public data BoundaryLayoutPlan [copy] {
-    ok: bool;
+    ok: bool8;
     refusal: u8;
     detail: u8;
     record_byte_size: u32;
     record_alignment: u16;
     data_layout_id: u64;
     slot_layout_id: u64;
-    structural_match: bool;
+    structural_match: bool8;
 }
 
 public data RuntimeAbiPlan [copy] {
-    ok: bool;
+    ok: bool8;
     refusal: u8;
     detail: u8;
     owner_bytes: u32;
@@ -76,16 +76,16 @@ public data IntrinsicCheckRequest [copy] {
 }
 
 public data IntrinsicCheckResult [copy] {
-    ok: bool;
+    ok: bool8;
     refusal: u8;
     detail: u8;
     identity_length: u64;
-    is_numeric: bool;
+    is_numeric: bool8;
 }
 
 public machine is_hosted_native_profile(
     profile: u8
-) -> bool {
+) -> bool8 {
     profile == |target_profile|::PROFILE_LINUX_X64 || profile == |target_profile|::PROFILE_WINDOWS_X64 || profile == |target_profile|::PROFILE_MACOS_X64
         || profile == |target_profile|::PROFILE_LINUX_ARM64 || profile == |target_profile|::PROFILE_WINDOWS_ARM64 || profile == |target_profile|::PROFILE_MACOS_ARM64
 }
@@ -117,7 +117,7 @@ machine fail_hosted_target_plan(
 // target's canonical calling policy or architecture.
 public machine plan_hosted_target_profile(
     profile: u8,
-    enforce_policy_override: bool,
+    enforce_policy_override: bool8,
     policy_override: u8
 ) -> HostedTargetPlan {
     transition !|target_profile|::profile_is_valid(profile) {
@@ -139,7 +139,7 @@ public machine plan_hosted_target_profile(
                                     let calling_policy: u8 = |calling_vocabulary|::policy_native_for_target(native_target);
                                     let syscall_policy: u8 = |calling_vocabulary|::policy_native_syscall_for_target(native_target);
                                     let policy_arch: u8 = |calling_vocabulary|::policy_architecture(calling_policy);
-                                    let override_conflict: bool = enforce_policy_override && (policy_override != calling_policy || |calling_vocabulary|::policy_architecture(policy_override) != native_target.architecture);
+                                    let override_conflict: bool8 = enforce_policy_override && (policy_override != calling_policy || |calling_vocabulary|::policy_architecture(policy_override) != native_target.architecture);
                                     transition policy_arch != native_target.architecture || override_conflict {
                                         true -> fail_hosted_target_plan(|refusals|::ABI_DRIVER_ERR_ARCH_ABI_MISMATCH, calling_policy),
                                         _ -> {
@@ -149,7 +149,7 @@ public machine plan_hosted_target_profile(
                                             transition !stack_supply.some || !stack_residue.some || !entry_slot.exists {
                                                 true -> fail_hosted_target_plan(|refusals|::ABI_DRIVER_ERR_TARGET_REALIZATION_MISMATCH, 2u8),
                                                 _ -> {
-                                                    let has_linux_entry: bool = match profile == |target_profile|::PROFILE_LINUX_X64 {
+                                                    let has_linux_entry: bool8 = match profile == |target_profile|::PROFILE_LINUX_X64 {
                                                         true -> |process_entry|::linux_x86_64_entry_plan().policy == |calling_vocabulary|::POLICY_SYSTEM_V_AMD64,
                                                         _ ->
                                                             match profile == |target_profile|::PROFILE_LINUX_ARM64 {
@@ -235,7 +235,7 @@ public machine plan_and_verify_boundary_layout(
             |boundary_values|::init_boundary_layout(layout_state, native_target);
             let field_scalar: |boundary_values|::BoundaryValueRecipe = |boundary_values|::recipe_integer(4u16);
             let field_descriptor: |boundary_values|::BoundaryValueRecipe = |boundary_values|::recipe_reference(true);
-            let use_explicit_storage: bool = record_storage_override_alignment != 0u64;
+            let use_explicit_storage: bool8 = record_storage_override_alignment != 0u64;
             let explicit_size: u64 = match use_explicit_storage {
                 true -> 24u64,
                 _ -> 0u64
@@ -267,7 +267,7 @@ public machine plan_and_verify_boundary_layout(
                     transition shape_count == 0u64 || shape_count > |boundary_values|::BOUNDARY_VALUE_SHAPE_CAPACITY || field_count > |boundary_values|::BOUNDARY_VALUE_FIELD_CAPACITY {
                         true -> fail_boundary_layout_plan(|refusals|::ABI_DRIVER_ERR_BOUNDARY_LAYOUT_INVALID, 255u8),
                         _ -> {
-                            let matched: bool = |boundary_values|::matches_value(
+                            let matched: bool8 = |boundary_values|::matches_value(
                                 layout_state,
                                 layout_result.root,
                                 @layout_state.shapes[0u64..shape_count],
@@ -516,7 +516,7 @@ machine fail_intrinsic_check(
 
 machine is_wasm_only_intrinsic_tag(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag == |native_intrinsics|::TAG_WASM_MEMORY_GROW || tag == |native_intrinsics|::TAG_WASM_ATOMIC_WAIT32 || tag == |native_intrinsics|::TAG_WASM_ATOMIC_WAIT64
         || tag == |native_intrinsics|::TAG_WASM_ATOMIC_NOTIFY
 }
@@ -525,7 +525,7 @@ machine register_operation_supported_on_architecture(
     architecture: u8,
     operation_kind: u8,
     subcode: u8
-) -> bool {
+) -> bool8 {
     // Portable across both x86-64 and AArch64: CPU pause (24), prefetch (25).
     transition operation_kind == 24u8 || operation_kind == 25u8 {
         true -> architecture == |target_profile|::ARCH_X86_64 || architecture == |target_profile|::ARCH_AARCH64,
@@ -575,7 +575,7 @@ public machine verify_target_intrinsic_availability(
                     transition tag == |native_intrinsics|::TAG_RETIRED_6 || tag == |native_intrinsics|::TAG_RETIRED_16 {
                         true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_INVALID_OR_RETIRED, tag),
                         _ -> {
-                            let is_native_arch: bool = native_target.architecture == |target_profile|::ARCH_X86_64 || native_target.architecture == |target_profile|::ARCH_AARCH64;
+                            let is_native_arch: bool8 = native_target.architecture == |target_profile|::ARCH_X86_64 || native_target.architecture == |target_profile|::ARCH_AARCH64;
                             transition is_native_arch && is_wasm_only_intrinsic_tag(tag) {
                                 true -> fail_intrinsic_check(|refusals|::ABI_DRIVER_ERR_INTRINSIC_UNSUPPORTED_FOR_TARGET, tag),
                                 _ -> {

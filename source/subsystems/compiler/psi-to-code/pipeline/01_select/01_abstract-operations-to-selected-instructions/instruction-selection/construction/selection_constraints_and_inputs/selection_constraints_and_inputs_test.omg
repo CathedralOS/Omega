@@ -17,7 +17,7 @@ public machine run_selection_constraints_and_inputs_test<const Test: SelectionCo
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -887,7 +887,7 @@ public machine test_caller_ranges_forwarding_dag_and_block_inputs()
     mutable edges: [|fwd|::ForwardingEdge; 32];
     mutable join_scratch: [|cr|::JoinSiteInput; 8];
     mutable ready: [u64; 16];
-    mutable seen: [bool; 16];
+    mutable seen: [bool8; 16];
     mutable order: [u64; 16];
     mutable dfs_stack: [|fwd|::DfsFrame; 64];
     mutable owner: [u64; 16];
@@ -1166,7 +1166,7 @@ public machine test_caller_ranges_forwarding_cycles_and_negative_controls()
     mutable edges: [|fwd|::ForwardingEdge; 16];
     mutable join_scratch: [|cr|::JoinSiteInput; 8];
     mutable ready: [u64; 8];
-    mutable seen: [bool; 8];
+    mutable seen: [bool8; 8];
     mutable order: [u64; 8];
     mutable dfs_stack: [|fwd|::DfsFrame; 32];
     mutable owner: [u64; 8];
@@ -1437,7 +1437,7 @@ public machine test_caller_ranges_forwarding_cycles_and_negative_controls()
         copies: u64,
         from: u64,
         to: u64
-    ) -> bool
+    ) -> bool8
         requires from < 3u64 && to < 3u64 {
         let shift: u64 = from * 3u64 + to;
         ((copies >> shift) & 1u64) != 0u64
@@ -1449,7 +1449,7 @@ public machine test_caller_ranges_forwarding_cycles_and_negative_controls()
         target: |fwd|::ForwardingParameter,
         expected: |cr|::CallerRange,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires n <= chgs.length && idx <= n
         terminates by n - idx {
         match idx >= n {
@@ -1472,7 +1472,7 @@ public machine test_caller_ranges_forwarding_cycles_and_negative_controls()
         es: @mutable [|fwd|::ForwardingEdge],
         js: @mutable [|cr|::JoinSiteInput],
         rdy: @mutable [u64],
-        vis: @mutable [bool],
+        vis: @mutable [bool8],
         ord: @mutable [u64],
         stk: @mutable [|fwd|::DfsFrame],
         own: @mutable [u64],
@@ -1504,7 +1504,7 @@ public machine test_caller_ranges_forwarding_cycles_and_negative_controls()
         es: @mutable [|fwd|::ForwardingEdge],
         js: @mutable [|cr|::JoinSiteInput],
         rdy: @mutable [u64],
-        vis: @mutable [bool],
+        vis: @mutable [bool8],
         ord: @mutable [u64],
         stk: @mutable [|fwd|::DfsFrame],
         own: @mutable [u64],
@@ -1661,7 +1661,7 @@ machine sg_op_spec(
     access: u64,
     cls: u64,
     fixed_view: u64,
-    early_clobber: bool
+    early_clobber: bool8
 ) -> |sci|::ConstraintOperandSpec {
     |sci|::ConstraintOperandSpec {
         operand: idx,
@@ -2452,7 +2452,7 @@ machine record_reverse_params_loop(
     state: @mutable |fwd|::ForwardingState,
     slot_index: u64,
     total_count: u64
-) -> bool
+) -> bool8
     requires total_count <= 40u64 && slot_index <= total_count
     terminates by total_count - slot_index {
     transition slot_index < total_count {
@@ -2520,7 +2520,7 @@ public machine test_caller_ranges_forwarding_heapsort_large_inputs()
     assert_true(record_reverse_params_loop(word, byte, @mutable entries[..], @mutable edges[..], @mutable join_scratch[..], @mutable st, 0u64, 36u64));
 
     mutable ready: [u64; 48];
-    mutable seen: [bool; 48];
+    mutable seen: [bool8; 48];
     mutable order: [u64; 48];
     mutable dfs_stack: [|fwd|::DfsFrame; 96];
     mutable owner: [u64; 48];

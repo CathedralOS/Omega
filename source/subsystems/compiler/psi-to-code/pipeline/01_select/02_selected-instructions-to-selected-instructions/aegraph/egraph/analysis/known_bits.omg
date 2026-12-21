@@ -45,7 +45,7 @@ public machine from_bounds(
 
 public machine is_consistent(
     bits: KnownBits
-) -> bool {
+) -> bool8 {
     (bits.known_zeros & bits.known_ones) == 0u64
 }
 
@@ -132,7 +132,7 @@ machine binary_op(
 machine is_low_projection(
     kind: u8,
     width: u64
-) -> bool {
+) -> bool8 {
     kind == |en|::ENODE_AND_MASK || (kind == |en|::ENODE_ZEXT && (width == 8u64 || width == 16u64 || width == 32u64))
 }
 
@@ -190,15 +190,15 @@ machine arithmetic_shift(
 
 public data Rewrite [copy] {
     operand: u64;
-    union_operand: bool;
-    offer_or: bool;
+    union_operand: bool8;
+    offer_or: bool8;
 }
 
 machine identity(
     op: u8,
     x: KnownBits,
     y: KnownBits
-) -> bool {
+) -> bool8 {
     transition op {
         14u8 -> (((x.known_zeros ^ ALL_BITS) & (y.known_ones ^ ALL_BITS)) == 0u64),
         15u8 -> (((y.known_zeros ^ ALL_BITS) & (x.known_ones ^ ALL_BITS)) == 0u64),
@@ -353,7 +353,7 @@ machine analyze_class(
 public data ClassRewrite [copy] {
     identity: Rewrite;
     constant_value: u64;
-    offer_constant: bool;
+    offer_constant: bool8;
 }
 
 // Collect candidates against the facts snapshot. The caller applies them with
@@ -362,7 +362,7 @@ public machine class_rewrite(
     parent: @[u64],
     facts: @[KnownBits],
     class_id: u64,
-    already_constant: bool,
+    already_constant: bool8,
     node: |en|::ENode
 ) -> ClassRewrite {
     let result: KnownBits = facts_at(parent, facts, class_id);

@@ -51,7 +51,7 @@ public data RunPartitionInst [copy] {
     op1: u32;
     op2: u32;
     op3: u32;
-    settles_work: bool;
+    settles_work: bool8;
 }
 
 public data RunPartitionState [copy] {
@@ -67,7 +67,7 @@ public data SplitRunSpec [copy] {
     operation: u64;
     result_place: u64;
     source_place: u64;
-    cut_resolved: bool;
+    cut_resolved: bool8;
     cut_vreg: u32;
     source_base_offset: u32;
     source_length_offset: u32;
@@ -111,7 +111,7 @@ public data InitializeByteRunSpec [copy] {
     result_count_offset: u32;
     result_byte_size: u32;
     result_alignment: u32;
-    has_element_layout: bool;
+    has_element_layout: bool8;
     elem_size: u64;
     elem_align: u32;
 }
@@ -127,7 +127,7 @@ public data EstablishRunSliceSpec [copy] {
 }
 
 data RpPtrLookup [copy] {
-    found: bool;
+    found: bool8;
     vreg: u32;
 }
 

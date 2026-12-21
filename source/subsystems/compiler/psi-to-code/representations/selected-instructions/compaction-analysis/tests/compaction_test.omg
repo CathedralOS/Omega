@@ -20,7 +20,7 @@ public data CompactionTestBufs {
     call_insts: [u32; 1];
     mem_access_count: u64;
     mem_access_insts: [u32; 1];
-    mem_access_has_slot: [bool; 1];
+    mem_access_has_slot: [bool8; 1];
     mem_access_slots: [u32; 1];
     settlement_count: u64;
     settlement_blocks: [u32; 1];
@@ -48,7 +48,7 @@ public machine with_compaction_bufs<const Test: CompactionTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -67,7 +67,7 @@ machine require_true(
 
 machine prune_fixture(
     bufs: @mutable CompactionTestBufs
-) -> bool
+) -> bool8
     crashes? Trap {
     match bufs.block_count <= 2u64 && bufs.inst_count <= 3u64 && bufs.operand_count <= 2u64 && bufs.succ_count <= 1u64 && bufs.slot_count <= 3u64
             && bufs.vreg_count <= 6u64 && bufs.mem_access_count <= 1u64 {
@@ -106,7 +106,7 @@ machine prune_fixture(
 
 machine renumber_fixture(
     bufs: @mutable CompactionTestBufs
-) -> bool
+) -> bool8
     crashes? Trap {
     match bufs.block_count <= 2u64 && bufs.inst_count <= 3u64 && bufs.succ_count <= 1u64 && bufs.vreg_count <= 6u64 && bufs.call_inst_count <= 1u64
             && bufs.mem_access_count <= 1u64 && bufs.settlement_count <= 1u64 {
@@ -146,9 +146,9 @@ machine renumber_fixture(
 
 machine prune_flags_fixture(
     bufs: @mutable CompactionTestBufs,
-    register_flags: @mutable [bool],
+    register_flags: @mutable [bool8],
     flags_len: u64,
-    flags_scratch: @mutable [bool]
+    flags_scratch: @mutable [bool8]
 ) -> |comp|::PruneMetadataWithFlagsResult
     requires flags_len <= register_flags.length
     crashes? Trap {
@@ -578,8 +578,8 @@ public machine test_dangling_origin_block_param_origin_index_rebind_and_flags(
 
     // 2. prune_dead_metadata_with_register_flags (monotone in-place compaction):
     // Drops vreg 1 (dead block 7 param), keeps live dangling vreg 0 and live vregs 2, 3, 4.
-    mutable flags: [bool; 8] = [true, false, true, false, true, false, false, false];
-    mutable flags_scratch: [bool; 8];
+    mutable flags: [bool8; 8] = [true, false, true, false, true, false, false, false];
+    mutable flags_scratch: [bool8; 8];
     let pf: |comp|::PruneMetadataWithFlagsResult = prune_flags_fixture(bufs, @mutable flags[..], 5u64, @mutable flags_scratch[..]);
     require_true(pf.ok && pf.new_flags_len == 4u64 && bufs.vreg_count == 4u64);
     require_true(bufs.vregs[0u64].origin_inst_or_block == 99u32);
@@ -672,7 +672,7 @@ public machine test_unbounded_compaction_beyond_legacy_caps(
     mutable vregs: [|comp|::VirtualRegister; 160];
     mutable call_insts: [u32; 80];
     mutable mem_access_insts: [u32; 80];
-    mutable mem_access_has_slot: [bool; 80];
+    mutable mem_access_has_slot: [bool8; 80];
     mutable mem_access_slots: [u32; 80];
     mutable settlement_blocks: [u32; 80];
 
@@ -683,8 +683,8 @@ public machine test_unbounded_compaction_beyond_legacy_caps(
     mutable renum_a: [u32; 1200];
     mutable renum_b: [u32; 1200];
     mutable old_vreg_ids: [u32; 160];
-    mutable reg_flags: [bool; 1200];
-    mutable flags_scratch: [bool; 1200];
+    mutable reg_flags: [bool8; 1200];
+    mutable flags_scratch: [bool8; 1200];
     mutable pairs: [|comp|::OriginInstructionPair; 160];
 
     // Bitset and renumbering slice primitives above legacy caps.
@@ -1043,7 +1043,7 @@ public machine test_unbounded_compaction_beyond_legacy_caps(
         transition i < 160u64 {
             true -> {
                 let i32: u32 = i as u32;
-                let is_spill: bool = i >= 150u64 && i < 155u64;
+                let is_spill: bool8 = i >= 150u64 && i < 155u64;
                 let origin_kind: u8 = match is_spill {
                     true -> |comp|::ORIGIN_SPILL_ADDRESS,
                     _ -> |comp|::ORIGIN_INST_SCOPED
@@ -1071,7 +1071,7 @@ public machine test_unbounded_compaction_beyond_legacy_caps(
     machine init_refs(
         calls: @mutable [u32],
         mem_insts: @mutable [u32],
-        mem_has_slot: @mutable [bool],
+        mem_has_slot: @mutable [bool8],
         mem_slots: @mutable [u32],
         settlements: @mutable [u32],
         i: u64
@@ -1088,7 +1088,7 @@ public machine test_unbounded_compaction_beyond_legacy_caps(
                 let i32: u32 = i as u32;
                 calls[i] = 800u32 + i32;
                 mem_insts[i] = 880u32 + i32;
-                let live_prunable: bool = i >= 10u64 && i < 70u64;
+                let live_prunable: bool8 = i >= 10u64 && i < 70u64;
                 mem_has_slot[i] = live_prunable;
                 mem_slots[i] = 1050u32 + i32;
                 settlements[i] = 1030u32 + ((i % 40u64) as u32);
@@ -1099,7 +1099,7 @@ public machine test_unbounded_compaction_beyond_legacy_caps(
     }
 
     machine init_flags(
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         i: u64
     )
         requires flags.length == 1200u64 && i <= 1200u64
@@ -1125,7 +1125,7 @@ public machine test_prune_no_prunable_slots_fast_path_and_fail_closed(
     mutable succs: [|comp|::SuccBinding; 1];
     mutable slots: [|comp|::LocalSlot; 2];
     mutable vregs: [|comp|::VirtualRegister; 2];
-    mutable mem_has_slot: [bool; 1];
+    mutable mem_has_slot: [bool8; 1];
     mutable mem_slots: [u32; 1];
     mutable live_blocks_words: [u64; 1];
     mutable live_vregs_words: [u64; 1];

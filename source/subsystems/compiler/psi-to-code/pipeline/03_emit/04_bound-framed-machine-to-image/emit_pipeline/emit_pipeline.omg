@@ -43,7 +43,7 @@ public data EmitScratch {
     sha_state: |sha256|::Sha256;
     signature_scratch: [u8; 1024];
     block_base: u64;
-    dense_prefix: bool;
+    dense_prefix: bool8;
     block_ids: [u64; |bound_ir|::MAX_BOUND_BLOCKS];
     block_offsets: [u64; |bound_ir|::MAX_BOUND_BLOCKS];
     patch_text_offsets: [u64; MAX_BRANCH_PATCHES];
@@ -60,7 +60,7 @@ public data EmitScratch {
 }
 
 public data EmittedNativeImage [copy] {
-    admitted: bool;
+    admitted: bool8;
     status: u32;
     refusal_site: u64;
     target_profile: u8;
@@ -111,7 +111,7 @@ machine imports_match_profile(
     table: @|publication|::ExternalImportTable,
     profile: u8,
     index: u64
-) -> bool
+) -> bool8
     requires index <= table.entries.length
     terminates by table.entries.length - index {
     transition {
@@ -143,7 +143,7 @@ public machine emit_batch(
     first: u64,
     total: u64
 ) -> EmittedNativeImage {
-    let ready: bool = first == 0 || (first == workspace.pending_functions && total == workspace.pending_total && selected_profile == workspace.pending_profile
+    let ready: bool8 = first == 0 || (first == workspace.pending_functions && total == workspace.pending_total && selected_profile == workspace.pending_profile
         && |selections|::opt_selections_eq(selections, workspace.selections) && bound.entry_machine_id == workspace.pending_entry && |publication|::same_entry(
         bound.entry,
         workspace.pending_facts

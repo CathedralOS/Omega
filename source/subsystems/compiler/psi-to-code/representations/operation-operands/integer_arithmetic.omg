@@ -30,7 +30,7 @@ public data IntegerArithmetic [copy] {
 }
 
 public data OptIntegerArithmetic [copy] {
-    some: bool;
+    some: bool8;
     value: IntegerArithmetic;
 }
 
@@ -41,22 +41,22 @@ public data IntegerShiftPolicy [copy] {
 
 public machine operator_is_division(
     operator: u8
-) -> bool {
+) -> bool8 {
     operator == OP_DIVIDE || operator == OP_REMAINDER
 }
 
 public machine arithmetic_requires_obligation(
     policy: u8,
     operator: u8
-) -> bool {
+) -> bool8 {
     policy == OVERFLOW_EXACT || operator_is_division(operator)
 }
 
 public machine arithmetic_policy_valid(
     policy: u8,
     operator: u8,
-    has_obligation: bool
-) -> bool {
+    has_obligation: bool8
+) -> bool8 {
     policy <= OVERFLOW_SATURATING && operator <= OP_REMAINDER && arithmetic_requires_obligation(policy, operator) == has_obligation
 }
 
@@ -77,7 +77,7 @@ public machine integer_arithmetic_new(
 
 public machine shift_policy_valid(
     policy: IntegerShiftPolicy
-) -> bool {
+) -> bool8 {
     (policy.kind == SHIFT_POLICY_WRAPPING && policy.obligation == 0) || (policy.kind == SHIFT_POLICY_EXACT && policy.obligation != 0)
 }
 
@@ -85,7 +85,7 @@ public machine integer_arithmetic_is(
     arith: IntegerArithmetic,
     policy: u8,
     operator: u8
-) -> bool {
+) -> bool8 {
     arith.policy == policy && arith.operator == operator
 }
 

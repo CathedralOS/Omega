@@ -16,7 +16,7 @@ public machine run_cleanup_test<const Test: CleanupTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -34,8 +34,8 @@ machine require_true(
 }
 
 machine assert_eq_bool(
-    actual: bool,
-    expected: bool
+    actual: bool8,
+    expected: bool8
 )
     crashes? Trap {
     require_true(actual == expected);
@@ -974,7 +974,7 @@ machine verify_batch_matches_single_count(
     mutable batch_edges: [u64; 128];
     mutable batch_work: [|prov|::WorkSettlementEntry; 160];
     mutable pos_scratch: [u64; 160];
-    mutable removed_scratch: [bool; 160];
+    mutable removed_scratch: [bool8; 160];
 
     let batch_ops_res: |prov|::MergeResult = |prov|::merge_operations_transfers(
         @target_ops[..],
@@ -1072,7 +1072,7 @@ machine verify_batch_matches_single_count(
         work_tmp: @mutable [|prov|::WorkSettlementEntry],
         work_len: u64,
         p_scratch: @mutable [u64],
-        r_scratch: @mutable [bool]
+        r_scratch: @mutable [bool8]
     ) -> [u64; 3]
         requires total_count <= 64u64 && idx <= total_count
         requires total_count <= op_spans_ref.length && total_count <= work_spans_ref.length
@@ -1207,7 +1207,7 @@ public machine test_grouped_provenance_newest_ops_and_work_from_different_transf
     mutable out_edges: [u64; 8];
     mutable out_work: [|prov|::WorkSettlementEntry; 8];
     mutable pos_scratch: [u64; 8];
-    mutable removed_scratch: [bool; 8];
+    mutable removed_scratch: [bool8; 8];
 
     let r_ops: |prov|::MergeResult = |prov|::merge_operations_transfers(
         @target_ops[..],
@@ -1299,7 +1299,7 @@ machine verify_duplicate_newest_claims_count(
     mutable out_edges: [u64; 64];
     mutable out_work: [|prov|::WorkSettlementEntry; 96];
     mutable pos_scratch: [u64; 96];
-    mutable removed_scratch: [bool; 96];
+    mutable removed_scratch: [bool8; 96];
 
     let r_ops: |prov|::MergeResult = |prov|::merge_operations_transfers(
         @target_ops[..],
@@ -1383,7 +1383,7 @@ public machine test_cleanup_settlements_spill_use_counts_and_exact_flag_units()
     satisfies CleanupTests::run
     crashes? Trap {
     // 1. Settled blocks collection: empty fast path, populated marks, and OOB fail-closed.
-    mutable settled: [bool; 4] = [true, true, true, true];
+    mutable settled: [bool8; 4] = [true, true, true, true];
     let empty_blocks: [u32; 0] = [];
     assert_eq_bool(|cl|::cleanup_collect_settled_blocks_into(@empty_blocks[..], @mutable settled[..]), false);
     assert_eq_bool(settled[0u64] || settled[1u64] || settled[2u64] || settled[3u64], false);
@@ -1421,7 +1421,7 @@ public machine test_cleanup_settlements_spill_use_counts_and_exact_flag_units()
 
     // 3. Exit flag liveness + exact flag-unit backward step (non-flag clobber keeps flags live!).
     // Successor reads flags on entry, terminator neither reads nor writes flags -> live!
-    let live_exit: bool = |cl|::initial_flags_live_at_block_exit(false, false, false, false);
+    let live_exit: bool8 = |cl|::initial_flags_live_at_block_exit(false, false, false, false);
     assert_eq_bool(live_exit, true);
     // Terminator writes flags -> dead on entry to terminator even if successor reads flags.
     assert_eq_bool(|cl|::initial_flags_live_at_block_exit(false, false, true, false), false);
@@ -1504,7 +1504,7 @@ public machine test_provenance_inlined_obligations_and_zero_unit_work_guard()
     ];
     mutable small_out: [|prov|::InlinedObligationEntry; 16];
     mutable small_pos: [u64; 16];
-    mutable small_rem: [bool; 16];
+    mutable small_rem: [bool8; 16];
     let r_small: |prov|::MergeResult = |prov|::merge_inlined_obligation_transfers(
         @target_inlined[..],
         @small_pool[..],
@@ -1536,7 +1536,7 @@ public machine test_provenance_inlined_obligations_and_zero_unit_work_guard()
     ];
     mutable large_out: [|prov|::InlinedObligationEntry; 32];
     mutable large_pos: [u64; 32];
-    mutable large_rem: [bool; 32];
+    mutable large_rem: [bool8; 32];
     let r_large: |prov|::MergeResult = |prov|::merge_inlined_obligation_transfers(
         @target_inlined[..],
         @large_pool[..],
@@ -1699,10 +1699,10 @@ public machine test_dead_local_stores_cfg_csr_unbounded()
     mutable pred_cursor: [u64; 24];
     mutable pred_sources: [u64; 23];
     mutable worklist: [u64; 24];
-    mutable in_worklist: [bool; 24];
+    mutable in_worklist: [bool8; 24];
     mutable live_in: [u64; 24];
     mutable live_out: [u64; 24];
-    mutable removed_flags: [bool; 18];
+    mutable removed_flags: [bool8; 18];
 
     // 1. Positive twin: 6 dead stores in block 0 (slots 6..11) are eliminated and provenance transfers to terminator.
     let res: |dls|::DeadStoreCsrPassSummary = |cl|::cleanup_eliminate_dead_local_stores_cfg_csr(
@@ -1898,7 +1898,7 @@ public machine test_wired_dls_unbounded_liveness_entrypoints()
     mutable pv_live_out: [u64; 2];
     mutable pv_pred: [u64; 2];
     mutable pv_wl: [u64; 2];
-    mutable pv_in_wl: [bool; 2];
+    mutable pv_in_wl: [bool8; 2];
     |cl|::cleanup_solve_protected_vreg_liveness_worklist_with_scratch(
         @succ_masks[..],
         @block_params[..],
@@ -1962,7 +1962,7 @@ public machine test_wired_dls_unbounded_liveness_entrypoints()
     mutable pred_cursor: [u64; 2];
     mutable pred_sources: [u64; 1];
     mutable wl: [u64; 2];
-    mutable in_wl: [bool; 2];
+    mutable in_wl: [bool8; 2];
     mutable live_in: [u64; 2];
     mutable live_out: [u64; 2];
     assert_eq_bool(

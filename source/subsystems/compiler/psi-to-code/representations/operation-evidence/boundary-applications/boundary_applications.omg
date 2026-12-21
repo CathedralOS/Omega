@@ -25,7 +25,7 @@ public machine boundary_applications_opaque_apps_init(
 
 public machine boundary_applications_digest32_is_nonzero(
     d: @[u8; 32]
-) -> bool {
+) -> bool8 {
     |real|::digest32_is_nonzero(d)
 }
 

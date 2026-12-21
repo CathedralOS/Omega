@@ -13,13 +13,13 @@ public data ExecutionOwnerHome [copy] {
 }
 
 public data OptExecutionOwnerHome [copy] {
-    some: bool;
+    some: bool8;
     value: ExecutionOwnerHome;
 }
 
 machine is_power_of_two_u16(
     x: u16
-) -> bool {
+) -> bool8 {
     x != 0u16 && (x & (x - 1u16)) == 0u16
 }
 

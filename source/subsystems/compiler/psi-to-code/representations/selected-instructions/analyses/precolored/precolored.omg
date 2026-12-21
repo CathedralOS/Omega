@@ -30,6 +30,6 @@ public machine precolored_binary_search_u16_slice(
     start: u64,
     len: u64,
     needle: u16
-) -> bool {
+) -> bool8 {
     |fpsr|::binary_search_u16_slice(buf, start, len, needle)
 }

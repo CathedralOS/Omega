@@ -44,7 +44,7 @@ public machine with_dataflow_bufs<const Test: DataflowTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -1175,7 +1175,7 @@ public machine test_liveness_multiword_worklist_past_64_vregs(
     mutable pred_offsets: [u32; 5];
     mutable pred_cursors: [u32; 4];
     mutable pred_entries: [u32; 5];
-    mutable pending: [bool; 4];
+    mutable pending: [bool8; 4];
     mutable work_stack: [u32; 4];
     mutable scratch_exit: [u64; 3];
     mutable scratch_param: [u64; 3];

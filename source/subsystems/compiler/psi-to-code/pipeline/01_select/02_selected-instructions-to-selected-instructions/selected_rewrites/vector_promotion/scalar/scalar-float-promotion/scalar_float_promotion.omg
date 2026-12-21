@@ -36,11 +36,11 @@ public const ADDR_KIND_OFFSET: u8 = 1u8;
 public const ADDR_KIND_INDEXED: u8 = 2u8;
 
 public data HsumPlan [copy] {
-    matched: bool;
+    matched: bool8;
     shuf1: u8;
-    swap_vadd: bool;
+    swap_vadd: bool8;
     shuf2: u8;
-    swap_sadd: bool;
+    swap_sadd: bool8;
 }
 
 public data FrameAddrInst [copy] {
@@ -52,31 +52,31 @@ public data FrameAddrInst [copy] {
 }
 
 public data FrameAddrEntry [copy] {
-    known: bool;
+    known: bool8;
     slot: u32;
     byte_offset: u32;
 }
 
 public data GprXmmEntry [copy] {
-    active: bool;
+    active: bool8;
     gpr: u32;
-    is_double: bool;
+    is_double: bool8;
     xmm: u32;
 }
 
 public data PendingLoadEntry [copy] {
-    active: bool;
+    active: bool8;
     gpr: u32;
     addr_kind: u8;
     base: u32;
     index: u32;
     byte_offset: u32;
     shift: u8;
-    is_double: bool;
+    is_double: bool8;
 }
 
 public data LocalVec128StoreEntry [copy] {
-    active: bool;
+    active: bool8;
     slot: u32;
     byte_offset: u32;
     vec_vreg: u32;
@@ -90,26 +90,26 @@ public data CfgBlockEdges [copy] {
 
 public machine is_supported_binary(
     op: u8
-) -> bool {
+) -> bool8 {
     op == OP_ADD || op == OP_SUBTRACT || op == OP_MULTIPLY || op == OP_DIVIDE || op == OP_MINIMUM || op == OP_MAXIMUM
 }
 
 public machine is_supported_unary(
     op: u8
-) -> bool {
+) -> bool8 {
     op == OP_SQUARE_ROOT || op == OP_CONVERT_FORMAT
 }
 
 public machine is_supported_compare(
     op: u8
-) -> bool {
+) -> bool8 {
     op == OP_COMPARE_EQ || op == OP_COMPARE_NE || op == OP_COMPARE_LT || op == OP_COMPARE_LE || op == OP_COMPARE_GT || op == OP_COMPARE_GE
 }
 
 public machine unary_source_is_double(
     op: u8,
-    dst_double: bool
-) -> bool {
+    dst_double: bool8
+) -> bool8 {
     match op == OP_CONVERT_FORMAT {
         true -> !dst_double,
         _ -> dst_double
@@ -121,7 +121,7 @@ public machine ranges_overlap(
     len_a: u32,
     off_b: u32,
     len_b: u32
-) -> bool {
+) -> bool8 {
     let a0: u64 = off_a as u64;
     let b0: u64 = off_b as u64;
     let end_a: u64 = a0 + (len_a as u64);
@@ -227,12 +227,12 @@ public machine match_f32x4_hsum_tree(
 
 // Mirrors `ScalarFloatKeys::resolve` bridging-mode selection.
 public machine resolve_bridge_mode(
-    has_scalar_ops: bool,
-    bits_use_vec128: bool,
-    bits_use_float64: bool,
-    has_packed_gpr_bridge: bool,
-    ops_match_vec128: bool,
-    ops_match_float64: bool
+    has_scalar_ops: bool8,
+    bits_use_vec128: bool8,
+    bits_use_float64: bool8,
+    has_packed_gpr_bridge: bool8,
+    ops_match_vec128: bool8,
+    ops_match_float64: bool8
 ) -> u8 {
     match !has_scalar_ops {
         true -> BRIDGE_UNSUPPORTED,
@@ -266,8 +266,8 @@ public machine resolve_bridge_mode(
 public machine collect_non_escaping_frame_addrs_with_scratch(
     insts: @[FrameAddrInst],
     inst_count: u64,
-    non_escaping_slot: @[bool],
-    multi_def: @[bool],
+    non_escaping_slot: @[bool8],
+    multi_def: @[bool8],
     out_addrs: @mutable [FrameAddrEntry],
     worklist: @mutable [u64],
     edge_counts: @mutable [u64],
@@ -279,7 +279,7 @@ public machine collect_non_escaping_frame_addrs_with_scratch(
     requires inst_count <= insts.length && out_addrs.length <= multi_def.length {
     let out_len: u64 = out_addrs.length;
     clear_out(out_addrs, 0u64);
-    let csr_ok: bool = out_len <= worklist.length && out_len <= edge_counts.length && out_len < edge_offsets.length && out_len <= write_cursors.length
+    let csr_ok: bool8 = out_len <= worklist.length && out_len <= edge_counts.length && out_len < edge_offsets.length && out_len <= write_cursors.length
         && inst_count <= edge_dsts.length && inst_count <= edge_deltas.length;
     match csr_ok {
         true -> {
@@ -336,8 +336,8 @@ public machine collect_non_escaping_frame_addrs_with_scratch(
     machine seed_frame_addrs_worklist(
         insts: @[FrameAddrInst],
         n: u64,
-        non_escaping_slot: @[bool],
-        multi_def: @[bool],
+        non_escaping_slot: @[bool8],
+        multi_def: @[bool8],
         out_addrs: @mutable [FrameAddrEntry],
         worklist: @mutable [u64],
         i: u64,
@@ -376,7 +376,7 @@ public machine collect_non_escaping_frame_addrs_with_scratch(
         n: u64,
         vreg_count: u64,
         edge_cap: u64,
-        multi_def: @[bool],
+        multi_def: @[bool8],
         i: u64,
         edge_counts: @mutable [u64]
     )
@@ -439,7 +439,7 @@ public machine collect_non_escaping_frame_addrs_with_scratch(
         n: u64,
         vreg_count: u64,
         edge_cap: u64,
-        multi_def: @[bool],
+        multi_def: @[bool8],
         i: u64,
         write_cursors: @mutable [u64],
         edge_dsts: @mutable [u64],
@@ -577,8 +577,8 @@ public machine collect_non_escaping_frame_addrs_with_scratch(
     machine seed_frame_addrs(
         insts: @[FrameAddrInst],
         n: u64,
-        non_escaping_slot: @[bool],
-        multi_def: @[bool],
+        non_escaping_slot: @[bool8],
+        multi_def: @[bool8],
         out_addrs: @mutable [FrameAddrEntry],
         i: u64
     )
@@ -608,11 +608,11 @@ public machine collect_non_escaping_frame_addrs_with_scratch(
     machine propagate_pass(
         insts: @[FrameAddrInst],
         n: u64,
-        multi_def: @[bool],
+        multi_def: @[bool8],
         out_addrs: @mutable [FrameAddrEntry],
         i: u64,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires n <= insts.length && i <= n && out_addrs.length <= multi_def.length
         terminates by n - i {
         transition i < n {
@@ -620,7 +620,7 @@ public machine collect_non_escaping_frame_addrs_with_scratch(
                 let row: FrameAddrInst = insts[i];
                 let src_idx: u64 = row.src_vreg as u64;
                 let dst_idx: u64 = row.dst_vreg as u64;
-                let did_change: bool = match src_idx < out_addrs.length && dst_idx < out_addrs.length {
+                let did_change: bool8 = match src_idx < out_addrs.length && dst_idx < out_addrs.length {
                     true ->
                         match !multi_def[dst_idx] && !out_addrs[dst_idx].known && out_addrs[src_idx].known {
                             true -> {
@@ -663,7 +663,7 @@ public machine collect_non_escaping_frame_addrs_with_scratch(
     machine propagate(
         insts: @[FrameAddrInst],
         n: u64,
-        multi_def: @[bool],
+        multi_def: @[bool8],
         out_addrs: @mutable [FrameAddrEntry],
         rem: u64
     )
@@ -684,8 +684,8 @@ public machine collect_non_escaping_frame_addrs_with_scratch(
 public machine collect_non_escaping_frame_addrs(
     insts: @[FrameAddrInst],
     inst_count: u64,
-    non_escaping_slot: @[bool],
-    multi_def: @[bool],
+    non_escaping_slot: @[bool8],
+    multi_def: @[bool8],
     out_addrs: @mutable [FrameAddrEntry]
 )
     requires inst_count <= insts.length && out_addrs.length <= multi_def.length {
@@ -753,7 +753,7 @@ public machine invalidate_vreg(
         transition i < pending_loads.length {
             true -> {
                 let row: PendingLoadEntry = pending_loads[i];
-                let drop_row: bool = row.active && (row.gpr == vreg || (row.addr_kind == ADDR_KIND_OFFSET && row.base == vreg) || (row.addr_kind == ADDR_KIND_INDEXED
+                let drop_row: bool8 = row.active && (row.gpr == vreg || (row.addr_kind == ADDR_KIND_OFFSET && row.base == vreg) || (row.addr_kind == ADDR_KIND_INDEXED
                     && (row.base == vreg || row.index == vreg)) || row.addr_kind == ADDR_KIND_NONE || row.addr_kind > ADDR_KIND_INDEXED);
                 match drop_row {
                     true -> {
@@ -809,7 +809,7 @@ public machine invalidate_store_at_frame(
     local_stores: @mutable [LocalVec128StoreEntry]
 ) {
     let base_idx: u64 = store_base as u64;
-    let known_base: bool = match base_idx < frame_addrs.length {
+    let known_base: bool8 = match base_idx < frame_addrs.length {
         true -> frame_addrs[base_idx].known,
         _ -> false
     };
@@ -817,7 +817,7 @@ public machine invalidate_store_at_frame(
         true -> {
             let base_entry: FrameAddrEntry = frame_addrs[base_idx];
             let total64: u64 = (base_entry.byte_offset as u64) + (store_offset as u64);
-            let total_ok: bool = total64 <= 4294967295u64;
+            let total_ok: bool8 = total64 <= 4294967295u64;
             let total_off: u32 = match total_ok {
                 true -> total64 as u32,
                 _ -> 0u32
@@ -830,7 +830,7 @@ public machine invalidate_store_at_frame(
 
     machine evict_stores(
         slot: u32,
-        total_ok: bool,
+        total_ok: bool8,
         total_off: u32,
         store_len: u32,
         local_stores: @mutable [LocalVec128StoreEntry],
@@ -841,7 +841,7 @@ public machine invalidate_store_at_frame(
         transition i < local_stores.length {
             true -> {
                 let row: LocalVec128StoreEntry = local_stores[i];
-                let drop_row: bool = match row.active && row.slot == slot {
+                let drop_row: bool8 = match row.active && row.slot == slot {
                     true ->
                         match total_ok {
                             true -> ranges_overlap(row.byte_offset, 16u32, total_off, store_len),
@@ -872,7 +872,7 @@ public machine invalidate_store_at_frame(
         transition i < pending_loads.length {
             true -> {
                 let row: PendingLoadEntry = pending_loads[i];
-                let drop_row: bool = match row.active {
+                let drop_row: bool8 = match row.active {
                     true ->
                         match row.addr_kind == ADDR_KIND_OFFSET || row.addr_kind == ADDR_KIND_INDEXED {
                             true -> {
@@ -939,9 +939,9 @@ public machine compute_rpo_into(
     block_count: u64,
     entry_idx: u64,
     out_rpo: @mutable [u32],
-    visited_scratch: @mutable [bool],
+    visited_scratch: @mutable [bool8],
     stack_node_scratch: @mutable [u64],
-    stack_expanded_scratch: @mutable [bool],
+    stack_expanded_scratch: @mutable [bool8],
     post_order_scratch: @mutable [u32]
 ) -> u64 {
     transition block_count == 0u64 || block_count > blocks.length || block_count > out_rpo.length || block_count > visited_scratch.length || block_count > post_order_scratch.length
@@ -977,7 +977,7 @@ public machine compute_rpo_into(
     }
 
     machine clear_bools(
-        buf: @mutable [bool],
+        buf: @mutable [bool8],
         len: u64,
         idx: u64
     )
@@ -995,9 +995,9 @@ public machine compute_rpo_into(
     machine dfs(
         blocks: @[CfgBlockEdges],
         block_count: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         stack_node: @mutable [u64],
-        stack_expanded: @mutable [bool],
+        stack_expanded: @mutable [bool8],
         sp: u64,
         post_order: @mutable [u32],
         post_len: u64,
@@ -1017,7 +1017,7 @@ public machine compute_rpo_into(
             true -> {
                 let top: u64 = sp - 1u64;
                 let u: u64 = stack_node[top];
-                let expanded: bool = stack_expanded[top];
+                let expanded: bool8 = stack_expanded[top];
                 match expanded {
                     true ->
                         match u < block_count && post_len < post_order.length {
@@ -1093,7 +1093,7 @@ public machine compute_rpo_into(
     }
 
     machine append_unvisited(
-        visited: @[bool],
+        visited: @[bool8],
         block_count: u64,
         out_rpo: @mutable [u32],
         i: u64,
@@ -1124,9 +1124,9 @@ public machine compute_rpo(
 ) -> u64
     requires block_count <=
     blocks.length && block_count <= out_rpo.length && block_count <= 8u64 && (block_count == 0u64 || entry_idx < block_count) {
-    mutable visited: [bool; 8];
+    mutable visited: [bool8; 8];
     mutable stack_node: [u64; 32];
-    mutable stack_expanded: [bool; 32];
+    mutable stack_expanded: [bool8; 32];
     mutable post_order: [u32; 8];
     compute_rpo_into(
         blocks,
@@ -1147,7 +1147,7 @@ public data SortedVec128StoreEntry [copy] {
 }
 
 public data Vec128LaneLookupResult [copy] {
-    matched: bool;
+    matched: bool8;
     vector_vreg: u32;
     lane_index: u8;
 }
@@ -1156,7 +1156,7 @@ machine vec128_store_key_less(
     entry: SortedVec128StoreEntry,
     slot_id: u32,
     byte_offset: u32
-) -> bool {
+) -> bool8 {
     match entry.slot_id != slot_id {
         true -> entry.slot_id < slot_id,
         false -> entry.byte_offset < byte_offset
@@ -1213,7 +1213,7 @@ machine vec128_stores_strictly_sorted_loop(
     entries: @[SortedVec128StoreEntry],
     entry_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length && idx >= 1u64 && idx <= entry_count
     terminates by entry_count - idx {
     transition idx < entry_count {
@@ -1229,7 +1229,7 @@ machine vec128_stores_strictly_sorted_loop(
 machine vec128_stores_strictly_sorted(
     entries: @[SortedVec128StoreEntry],
     entry_count: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length {
     match entry_count <= 1u64 {
         true -> true,

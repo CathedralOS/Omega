@@ -32,7 +32,7 @@ public machine run_target_operations_test<const Test: TargetOperationsTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

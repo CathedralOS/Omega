@@ -5,7 +5,7 @@
 use encoding/immediate_offset.omg as io;
 
 public data WriteLineEncoded [copy] {
-    ok: bool;
+    ok: bool8;
     total_len: u64;
     data_start: u64;
     data_end: u64;
@@ -40,7 +40,7 @@ public machine encode_linux_write_line_literal(
     transition literal.length <= 1048574u64 {
         true -> {
             let payload_len: u64 = literal.length + 1u64;
-            let wide_len: bool = payload_len > 65535u64;
+            let wide_len: bool8 = payload_len > 65535u64;
             let data_offset: u64 = match wide_len {
                 true -> 52u64,
                 _ -> 48u64

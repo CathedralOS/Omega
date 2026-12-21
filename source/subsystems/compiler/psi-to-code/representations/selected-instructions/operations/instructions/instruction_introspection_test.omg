@@ -23,7 +23,7 @@ public machine with_introspection_bufs<const Test: IntrospectionTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {

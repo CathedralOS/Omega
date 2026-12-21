@@ -89,27 +89,27 @@ public machine exclusions_empty(
 
 public machine exclusions_is_empty(
     ex: BehaviorExclusions
-) -> bool {
+) -> bool8 {
     ex.crash_mask == 0u8 && ex.physical_mask == 0u16 && ex.service_count == 0u64 && ex.absent_service_count == 0u64
 }
 
 public machine exclusions_has_semantic(
     ex: BehaviorExclusions
-) -> bool {
+) -> bool8 {
     ex.crash_mask != 0u8 || ex.service_count != 0u64 || ex.absent_service_count != 0u64
 }
 
 public machine excludes_crash_cause(
     ex: BehaviorExclusions,
     cause: u8
-) -> bool {
+) -> bool8 {
     (ex.crash_mask & crash_cause_bit(cause)) != 0u8
 }
 
 public machine excludes_physical_authority_class(
     ex: BehaviorExclusions,
     class_tag: u8
-) -> bool {
+) -> bool8 {
     (ex.physical_mask & |auth|::authority_class_bit(class_tag)) != 0u16
 }
 
@@ -117,7 +117,7 @@ public machine sorted_u64_contains(
     items: @[u64],
     count: u64,
     needle: u64
-) -> bool
+) -> bool8
     requires count <= items.length {
     bsearch(items, 0u64, count, needle)
 
@@ -126,7 +126,7 @@ public machine sorted_u64_contains(
         low_index: u64,
         remaining_span: u64,
         needle: u64
-    ) -> bool
+    ) -> bool8
         requires low_index <= items.length
         requires remaining_span <= items.length - low_index
         terminates by remaining_span {
@@ -166,7 +166,7 @@ public machine excludes_service_slice(
     services: @[u64],
     service_count: u64,
     service_id: u64
-) -> bool {
+) -> bool8 {
     match service_count <= services.length {
         true -> sorted_u64_contains(services, service_count, service_id),
         false -> false
@@ -176,7 +176,7 @@ public machine excludes_service_slice(
 public machine excludes_service(
     ex: BehaviorExclusions,
     service_id: u64
-) -> bool {
+) -> bool8 {
     let n: u64 = ex.service_count;
     transition n > MAX_EXCLUDED_SERVICES {
         true -> false,
@@ -213,19 +213,19 @@ public machine exclusions_with_physical_class(
 }
 
 public data ExclusionUpdateResult [copy] {
-    ok: bool;
+    ok: bool8;
     exclusions: BehaviorExclusions;
 }
 
 public data InsertSortedResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 machine u64_slice_strictly_sorted(
     arr: @[u64],
     count: u64
-) -> bool
+) -> bool8
     requires count <= arr.length {
     match count <= 1u64 {
         true -> true,
@@ -236,7 +236,7 @@ machine u64_slice_strictly_sorted(
         xs: @[u64],
         i: u64,
         n: u64
-    ) -> bool
+    ) -> bool8
         requires i >= 1u64 && i <= n && n <= xs.length
         terminates by n - i {
         transition i < n {
@@ -361,7 +361,7 @@ public machine exclusions_with_service_into(
     services: @mutable [u64],
     counts: @mutable ExclusionCounts,
     service_id: u64
-) -> bool {
+) -> bool8 {
     let res: InsertSortedResult = insert_sorted_unique_u64_into(services, counts.service_count, service_id);
     match res.ok {
         true -> {
@@ -376,7 +376,7 @@ public machine exclusions_with_absent_service_into(
     absent_services: @mutable [u64],
     counts: @mutable ExclusionCounts,
     identity_token: u64
-) -> bool {
+) -> bool8 {
     let res: InsertSortedResult = insert_sorted_unique_u64_into(absent_services, counts.absent_service_count, identity_token);
     match res.ok {
         true -> {
@@ -388,7 +388,7 @@ public machine exclusions_with_absent_service_into(
 }
 
 data UnionCountResult [copy] {
-    ok: bool;
+    ok: bool8;
     total: u64;
 }
 
@@ -553,7 +553,7 @@ public machine exclusions_union_into(
     rhs_services: @[u64],
     rhs_absent: @[u64],
     rhs_counts: ExclusionCounts
-) -> bool {
+) -> bool8 {
     let dst_s: u64 = dst_counts.service_count;
     let dst_a: u64 = dst_counts.absent_service_count;
     let rhs_s: u64 = rhs_counts.service_count;
@@ -679,7 +679,7 @@ public machine exclusions_union_checked(
                 service_count: right.service_count,
                 absent_service_count: right.absent_service_count
             };
-            let ok: bool = exclusions_union_into(
+            let ok: bool8 = exclusions_union_into(
                 @mutable svcs[..],
                 @mutable abs[..],
                 @mutable dst_counts,
@@ -724,7 +724,7 @@ public machine service_for_exclusion(
         services: @[ServiceDeclRow],
         token: u64,
         i: u64,
-        found: bool,
+        found: bool8,
         found_id: u64
     ) -> ServiceLookupResult
         requires i <= services.length

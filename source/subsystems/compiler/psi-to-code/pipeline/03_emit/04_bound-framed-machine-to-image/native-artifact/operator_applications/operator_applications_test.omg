@@ -13,7 +13,7 @@ public machine run_operator_applications_test<const Test: OperatorApplicationsTe
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

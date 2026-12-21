@@ -13,7 +13,7 @@ use return_transport.omg as fc_rt;
 public machine fc_digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     |fc_admit|::digest32_eq(a, b)
 }
 
@@ -29,7 +29,7 @@ public machine fc_template_init_slice(
     bytes: @[u8],
     fixup: |fc_admit|::FixupHeader,
     callbacks: @[|fc_admit|::CallbackFixup]
-) -> bool
+) -> bool8
     reaches none {
     |fc_admit|::template_init_slice(
         header_out,
@@ -49,7 +49,7 @@ public machine fc_template_init_slice(
 public machine fc_restates_spill(
     victim: |fc_rt|::VirtualRegisterOrigin,
     reload: |fc_rt|::VirtualRegisterOrigin
-) -> bool {
+) -> bool8 {
     |fc_rt|::restates_spill(victim, reload)
 }
 
@@ -106,6 +106,6 @@ public machine fc_reloads_argument_slice(
     rows: @|fc_rt|::SpillRows,
     source: u32,
     scalar_type: u8
-) -> bool {
+) -> bool8 {
     |fc_rt|::reloads_argument_slice(virtual_registers, local_storage_slots, memory_access_instructions, instructions, position, rows, source, scalar_type)
 }

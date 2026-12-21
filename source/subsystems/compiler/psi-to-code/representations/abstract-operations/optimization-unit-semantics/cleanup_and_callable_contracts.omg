@@ -38,20 +38,20 @@ public const INVOCATION_SITE_OPERATION: u64 = 2u64;
 public data OwnedCleanupActionSummary [copy] {
     structural_type_id: u64;
     declaration_identity: u64;
-    has_nominal_cleanup: bool;
+    has_nominal_cleanup: bool8;
     nominal_declaration_identity: u64;
     nominal_cleanup_machine_id: u64;
     cleanup_machine_id: u64;
     subject_access: u8;
-    path_contains_referent: bool;
-    has_nonzero_claim_transfer_index: bool;
+    path_contains_referent: bool8;
+    has_nonzero_claim_transfer_index: bool8;
     tip_structural_type_id: u64;
     declared_owned_multiplicity: u8;
 }
 
 public data CleanupCalleeSummary [copy] {
     machine_id: u64;
-    returns_unit: bool;
+    returns_unit: bool8;
     scalar_parameter_count: u64;
     structural_parameter_count: u64;
     first_formal_position: u64;
@@ -73,11 +73,11 @@ public data BlockNodeSourceRow [copy] {
     structural_type_id: u64;
     multiplicity: u8;
     access: u8;
-    contract_valid: bool;
+    contract_valid: bool8;
 }
 
 public data ResolvedSourceContract [copy] {
-    found: bool;
+    found: bool8;
     structural_type_id: u64;
     multiplicity: u8;
     access: u8;
@@ -118,7 +118,7 @@ public machine validate_owned_cleanup_contract(
         action: OwnedCleanupActionSummary,
         candidates: @[CleanupCalleeSummary],
         candidate_index: u64,
-        has_match: bool,
+        has_match: bool8,
         matched_index: u64
     ) -> u64
         requires candidate_index <= candidates.length
@@ -201,9 +201,9 @@ public machine resolve_structural_source_contract(
         nodes: @[BlockNodeSourceRow],
         place_id: u64,
         node_index: u64,
-        has_trivial_affine: bool,
+        has_trivial_affine: bool8,
         trivial_affine_type: u64,
-        has_byte_literal: bool,
+        has_byte_literal: bool8,
         byte_literal_type: u64
     ) -> ResolvedSourceContract
         requires node_index <= nodes.length
@@ -247,12 +247,12 @@ public machine resolve_structural_source_contract(
                             access: row.access
                         },
                     false -> {
-                        let next_has_affine: bool = has_trivial_affine || (row.place_id == place_id && row.node_kind == SOURCE_NODE_TRIVIAL_AFFINE_LOCAL);
+                        let next_has_affine: bool8 = has_trivial_affine || (row.place_id == place_id && row.node_kind == SOURCE_NODE_TRIVIAL_AFFINE_LOCAL);
                         let next_affine_type: u64 = match !has_trivial_affine && row.place_id == place_id && row.node_kind == SOURCE_NODE_TRIVIAL_AFFINE_LOCAL {
                             true -> row.structural_type_id,
                             false -> trivial_affine_type
                         };
-                        let next_has_literal: bool = has_byte_literal || (row.place_id == place_id && row.node_kind == SOURCE_NODE_BYTE_SEQUENCE_LITERAL);
+                        let next_has_literal: bool8 = has_byte_literal || (row.place_id == place_id && row.node_kind == SOURCE_NODE_BYTE_SEQUENCE_LITERAL);
                         let next_literal_type: u64 = match !has_byte_literal && row.place_id == place_id && row.node_kind == SOURCE_NODE_BYTE_SEQUENCE_LITERAL {
                             true -> row.structural_type_id,
                             false -> byte_literal_type
@@ -267,10 +267,10 @@ public machine resolve_structural_source_contract(
 
 // 1:1 mirror of callable definition & invocation-site classification in `callable_values.rs`.
 public machine classify_callable_definition_kind(
-    is_select_machine: bool,
-    is_opened_primitive_read: bool,
-    has_primary_invocation: bool,
-    has_stored_definition: bool
+    is_select_machine: bool8,
+    is_opened_primitive_read: bool8,
+    has_primary_invocation: bool8,
+    has_stored_definition: bool8
 ) -> u64
     reaches none {
     match is_select_machine {
@@ -292,8 +292,8 @@ public machine classify_callable_definition_kind(
 }
 
 public machine classify_callable_invocation_site(
-    is_invoke_no_normal: bool,
-    is_external_completion: bool
+    is_invoke_no_normal: bool8,
+    is_external_completion: bool8
 ) -> u64
     reaches none {
     match is_invoke_no_normal {

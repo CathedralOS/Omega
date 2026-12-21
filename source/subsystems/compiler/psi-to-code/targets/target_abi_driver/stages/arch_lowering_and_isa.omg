@@ -54,20 +54,20 @@ public data IsaEncodingScratch {
 
 public data ArchLoweringRequest [copy] {
     callback_root_index: u8;
-    empty_callback_placements: bool;
+    empty_callback_placements: bool8;
     frame_size_bytes: u64;
     frame_slot_offset_bytes: u64;
     frame_probe_touches_override: u32;
-    use_probe_touches_override: bool;
-    corrupt_model_identity: bool;
-    corrupt_generated_entry: bool;
+    use_probe_touches_override: bool8;
+    corrupt_model_identity: bool8;
+    corrupt_generated_entry: bool8;
 }
 
 public data ArchLoweringReport [copy] {
-    ok: bool;
+    ok: bool8;
     refusal: u8;
     detail: u8;
-    has_direct_exit_syscall: bool;
+    has_direct_exit_syscall: bool8;
     exit_syscall_number: u32;
     callback_predicted_bytes: u16;
     callback_fragment_bytes: u64;
@@ -75,7 +75,7 @@ public data ArchLoweringReport [copy] {
     epilogue_bytes_len: u64;
     entry_instruction_count: u64;
     float_arith_min_bytes: u16;
-    isa_round_trip_verified: bool;
+    isa_round_trip_verified: bool8;
 }
 
 machine fail_arch_lowering(
@@ -142,9 +142,9 @@ machine verify_x86_64_lowering_and_isa(
 ) -> ArchLoweringReport {
     // 1. Hosted kernel syscall agreement (Linux / macOS have direct syscalls; Windows does not).
     let kernel_opt: |x86_hosted_kernel|::OptHostedKernel = |x86_hosted_kernel|::hosted_kernel(native_target);
-    let syscall_supported: bool = |x86_hosted_kernel|::hosted_syscall_target(native_target);
+    let syscall_supported: bool8 = |x86_hosted_kernel|::hosted_syscall_target(native_target);
     let exit_syscall_opt: |x86_hosted_kernel|::OptU32 = |x86_hosted_kernel|::hosted_exit_syscall_number(native_target);
-    let expected_direct_syscall: bool = native_target.object_format == |target_profile|::FMT_ELF || native_target.object_format == |target_profile|::FMT_MACHO;
+    let expected_direct_syscall: bool8 = native_target.object_format == |target_profile|::FMT_ELF || native_target.object_format == |target_profile|::FMT_MACHO;
     transition syscall_supported != expected_direct_syscall || kernel_opt.some != expected_direct_syscall || exit_syscall_opt.some != expected_direct_syscall {
         true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_ARCH_ABI_MISMATCH, 10u8),
         _ -> {
@@ -198,7 +198,7 @@ machine verify_x86_64_lowering_and_isa(
                                         },
                                         _ -> {}
                                     };
-                                    let model_matches: bool = |refusals|::digest32_equal(@supplied_identity, @physical_model_identity);
+                                    let model_matches: bool8 = |refusals|::digest32_equal(@supplied_identity, @physical_model_identity);
                                     let frame_valid: u8 = |x86_target_frame|::validate_x86_64_frame_protocol(
                                         model_matches,
                                         request.frame_size_bytes,
@@ -254,11 +254,11 @@ machine verify_x86_64_lowering_and_isa(
                                                                     // 6. Real ISA encoding round-trip across `isa-x86_64` and `x86_64-encoding`.
                                                                     let jump_form: |x86_selected_form|::SmallForm = |x86_selected_form|::encode_jump(16i64);
                                                                     let jump_len: u64 = jump_form.len as u64;
-                                                                    let jump_valid: bool = match jump_form.ok && jump_len > 0u64 && jump_len <= 8u64 {
+                                                                    let jump_valid: bool8 = match jump_form.ok && jump_len > 0u64 && jump_len <= 8u64 {
                                                                         true -> |x86_selected_form|::validate_jump(16i64, @jump_form.bytes[0u64..jump_len]),
                                                                         _ -> false
                                                                     };
-                                                                    let exit_enc_ok: bool = match expected_direct_syscall {
+                                                                    let exit_enc_ok: bool8 = match expected_direct_syscall {
                                                                         true -> |x86_selected_form|::encode_hosted_exit_process(native_target, 0u8).ok,
                                                                         _ -> !|x86_selected_form|::encode_hosted_exit_process(native_target, 0u8).ok
                                                                     };
@@ -269,7 +269,7 @@ machine verify_x86_64_lowering_and_isa(
                                                                     };
                                                                     let crypto_enc: |x86_packed_types|::EncodedInsn = |x86_crypto_encoding|::encode_crypto_instruction(crypto_insn);
                                                                     let crypto_len: u64 = crypto_enc.len as u64;
-                                                                    let crypto_round_trip: bool = match crypto_enc.ok && crypto_len > 0u64 && crypto_len <= 15u64 {
+                                                                    let crypto_round_trip: bool8 = match crypto_enc.ok && crypto_len > 0u64 && crypto_len <= 15u64 {
                                                                         true -> {
                                                                             let crypto_dec: |x86_crypto_encoding|::DecodedCryptoInsn = |x86_crypto_encoding|::decode_crypto_instruction(@crypto_enc.bytes[0u64..crypto_len]);
                                                                             crypto_dec.ok && crypto_dec.consumed == crypto_len && crypto_dec.insn.operation == crypto_insn.operation
@@ -289,7 +289,7 @@ machine verify_x86_64_lowering_and_isa(
                                                                     };
                                                                     let packed_enc: |x86_packed_types|::EncodedInsn = |x86_packed_integer|::encode_instruction(packed_insn);
                                                                     let packed_len: u64 = packed_enc.len as u64;
-                                                                    let packed_round_trip: bool = match packed_enc.ok && packed_len > 0u64 && packed_len <= 15u64 {
+                                                                    let packed_round_trip: bool8 = match packed_enc.ok && packed_len > 0u64 && packed_len <= 15u64 {
                                                                         true -> {
                                                                             let packed_dec: |x86_packed_types|::DecodedInsn = |x86_packed_integer|::decode_instruction(@packed_enc.bytes[0u64..packed_len]);
                                                                             packed_dec.ok && packed_dec.consumed == packed_len && |x86_packed_types|::packed_insn_eq(
@@ -401,7 +401,7 @@ machine verify_aarch64_lowering_and_isa(
                                 },
                                 _ -> {}
                             };
-                            let model_matches: bool = |refusals|::digest32_equal(@supplied_identity, @physical_model_identity);
+                            let model_matches: bool8 = |refusals|::digest32_equal(@supplied_identity, @physical_model_identity);
                             let frame_plan: |aarch64_target_frame|::Aarch64FramePlanResult = |aarch64_target_frame|::plan_aapcs64_frame_protocol(
                                 model_matches,
                                 request.frame_size_bytes,
@@ -473,12 +473,12 @@ machine verify_aarch64_lowering_and_isa(
                                                                 call_bytes[2u64],
                                                                 call_bytes[3u64]
                                                             );
-                                                            let encoding_ok: bool = movz_x0_42 == 0xd280_0540u32 && call_res.ok && call_res.next_len == 4u64
+                                                            let encoding_ok: bool8 = movz_x0_42 == 0xd280_0540u32 && call_res.ok && call_res.next_len == 4u64
                                                                 && call_word == |aarch64_selected_form|::BL_ZERO && jump_res.ok && jump_res.next_len == 4u64;
                                                             transition !encoding_ok {
                                                                 true -> fail_arch_lowering(|refusals|::ABI_DRIVER_ERR_ISA_ENCODING_MISMATCH, 2u8),
                                                                 _ -> {
-                                                                    let is_linux: bool = native_target.object_format == |target_profile|::FMT_ELF;
+                                                                    let is_linux: bool8 = native_target.object_format == |target_profile|::FMT_ELF;
                                                                     let exit_num: u32 = match is_linux {
                                                                         true -> 94u32, // Linux AArch64 exit_group
                                                                         _ -> 0u32
@@ -521,15 +521,15 @@ public machine arch_x86_interrupt_return_bytes(
 }
 
 public machine arch_x86_validate_return_home(
-    is_aggregate: bool,
+    is_aggregate: bool8,
     fragment_count: u8,
     register_codes: @[u8]
-) -> bool {
+) -> bool8 {
     |x86_isa_entry|::x86_validate_return_home(is_aggregate, fragment_count, register_codes)
 }
 
 public machine arch_x86_encode_avx2_zero_or_copy_256(
-    is_zero: bool,
+    is_zero: bool8,
     source_ymm: u8,
     destination_ymm: u8,
     output: @mutable [u8]
@@ -560,7 +560,7 @@ public machine arch_aarch64_pairable_registers(
     first_num: u8,
     second_kind: u8,
     second_num: u8
-) -> bool {
+) -> bool8 {
     |aarch64_isa_entry|::aarch64_pairable_registers(first_kind, first_num, second_kind, second_num)
 }
 

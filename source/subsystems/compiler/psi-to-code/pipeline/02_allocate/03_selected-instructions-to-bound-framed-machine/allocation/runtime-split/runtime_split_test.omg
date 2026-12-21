@@ -18,7 +18,7 @@ public machine run_runtime_split_test<const Test: Stage03RuntimeSplitTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -93,7 +93,7 @@ public machine test_def_split_admission_payload_and_structural_rejection()
     let edges: [|ad|::EdgeBindingRow; 1] = [|ad|::EdgeBindingRow { block_idx: 1u64, argument_vreg: 4u64, parameter_vreg: 9u64, semantic_value: 10u64, semantic_scalar_kind: |ad|::SCALAR_FLOAT }];
     let no_refs: [|ad|::StructuralRefRow; 1] = [|ad|::StructuralRefRow { block_idx: 0u64, vreg: 99u64 }];
     // 2x2 dominance matrix: block 0 dominates 0 and 1; block 1 dominates 1.
-    let dom: [bool; 4] = [true, true, false, true];
+    let dom: [bool8; 4] = [true, true, false, true];
     mutable use_blocks: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
     let ok: |ad|::SplitAdmissionResult = |ad|::admit_def_split(
@@ -215,7 +215,7 @@ public machine test_def_split_dominance_and_edge_parameter_rejection()
     let no_edges: [|ad|::EdgeBindingRow; 1] = [|ad|::EdgeBindingRow { block_idx: 0u64, argument_vreg: 99u64, parameter_vreg: 98u64, semantic_value: 0u64, semantic_scalar_kind: 0u64 }];
     let no_refs: [|ad|::StructuralRefRow; 1] = [|ad|::StructuralRefRow { block_idx: 0u64, vreg: 99u64 }];
     // Block 1 does NOT dominate block 0 -> ERR_UNSUPPORTED_USE!
-    let dom: [bool; 4] = [true, true, false, true];
+    let dom: [bool8; 4] = [true, true, false, true];
     mutable use_blocks: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
     let undom: |ad|::SplitAdmissionResult = |ad|::admit_def_split(
@@ -236,7 +236,7 @@ public machine test_def_split_dominance_and_edge_parameter_rejection()
 
     // Edge binding naming victim as destination `parameter_vreg` -> ERR_UNSUPPORTED_USE!
     let bad_edges: [|ad|::EdgeBindingRow; 1] = [|ad|::EdgeBindingRow { block_idx: 1u64, argument_vreg: 1u64, parameter_vreg: 3u64, semantic_value: 7u64, semantic_scalar_kind: |ad|::SCALAR_INT }];
-    let dom_all: [bool; 4] = [true, true, true, true];
+    let dom_all: [bool8; 4] = [true, true, true, true];
     let param_bad: |ad|::SplitAdmissionResult = |ad|::admit_def_split(
         victim,
         copy_i64,
@@ -398,7 +398,7 @@ public machine test_before_fixed_use_split_and_tied_rejection()
         valid_def_site: true,
         has_fixed_def: false
     };
-    let block_ok: [bool; 2] = [false, true];
+    let block_ok: [bool8; 2] = [false, true];
     mutable operands: [|ad|::SplitOperandRow; 2] = [
         // Block 0 is non-source/non-op -> skipped!
         |ad|::SplitOperandRow {
@@ -544,7 +544,7 @@ public machine test_fail_closed_identity_overflow_and_invalid_admission_guards()
     ];
     let no_edges: [|ad|::EdgeBindingRow; 1] = [|ad|::EdgeBindingRow { block_idx: 0u64, argument_vreg: 99u64, parameter_vreg: 98u64, semantic_value: 0u64, semantic_scalar_kind: 0u64 }];
     let no_refs: [|ad|::StructuralRefRow; 1] = [|ad|::StructuralRefRow { block_idx: 0u64, vreg: 99u64 }];
-    let dom: [bool; 1] = [true];
+    let dom: [bool8; 1] = [true];
     mutable use_blocks: [u64; 2] = [0u64, 0u64];
 
     // Admission rejects aliasing next_vreg_id == victim.vreg and saturated IDs.
@@ -637,7 +637,7 @@ public machine test_fail_closed_identity_overflow_and_invalid_admission_guards()
     assert_true(ovf_rw.status == |ad|::ERR_IDENTITY_OVERFLOW && mut_ops[1u64].vreg == 4u64 && mut_edges[0u64].argument_vreg == 4u64 && max_settlements[0u64].instruction_index == |ad|::U64_MAX);
 
     // split_before_fixed_use refuses aliasing vreg, saturated fresh ID, and overflowing settlement without mutating operands.
-    let block_ok: [bool; 1] = [true];
+    let block_ok: [bool8; 1] = [true];
     let bu_alias: |rw|::BeforeUseResult = |rw|::split_before_fixed_use(
         victim,
         copy_i64,

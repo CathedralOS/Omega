@@ -44,7 +44,7 @@ public trait SavedPsiToNativeTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -188,7 +188,7 @@ machine build_constant_add_psiart_v4(
     buffers: @mutable SavedPsiTestBuffers,
     first_constant: u64,
     second_constant: u64,
-    include_entry: bool
+    include_entry: bool8
 ) -> |canonical_publish|::CanonicalPublishResult {
     |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
     buffers.publish_input.entry = match include_entry {
@@ -255,7 +255,7 @@ public machine test_saved_psi_to_elf64_and_pe64_x86_64(
     require_true(elf_result.entry_address == 4198400u64); // 0x401000
     // The register pipeline folds both constants before emission.
     require_true(elf_result.text_byte_length == 16 && elf_result.image_byte_length == 4112);
-    require_true(|closed_module|::digest32_eq(@elf_result.program_fingerprint, @published.fingerprint));
+    require_true(|closed_module|::digest32_eq(@elf_result.program_fingerprint, @published.fingerprint) == true);
 
     // Verify ELF64 header fields.
     require_true(buffers.image_output[0u64] == 127u8 && buffers.image_output[1u64] == 69u8 && buffers.image_output[2u64] == 76u8 && buffers.image_output[3u64] == 70u8);
@@ -1611,7 +1611,7 @@ public machine test_saved_psi_dormant_blocking_contract(
     crashes? Trap {
     // A second machine is present in the image but never called by main.
     let base: |canonical_publish|::CanonicalPublishResult = build_constant_add_psiart_v4(buffers, 19u64, 23u64, true);
-    require_true(base.ok);
+    require_true(base.ok == true);
     let dormant_name: u64 = |canonical_publish|::push_name_bytes(@mutable buffers.publish_input, "root::idle");
     buffers.publish_input.blocks.rows[1] = |scalar_body|::ScalarBlock {
         id: 1,
@@ -1637,7 +1637,7 @@ public machine test_saved_psi_dormant_blocking_contract(
 
     machine check_image(
         buffers: @mutable SavedPsiTestBuffers,
-        allowed: bool
+        allowed: bool8
     )
         crashes? Trap {
         let published: |canonical_publish|::CanonicalPublishResult = publish(buffers);
@@ -1650,7 +1650,7 @@ public machine test_saved_psi_dormant_blocking_contract(
         buffers: @mutable SavedPsiTestBuffers,
         length: u64,
         profile: u8,
-        allowed: bool
+        allowed: bool8
     )
         requires length <= 16384
         crashes? Trap {
@@ -2104,7 +2104,7 @@ public machine test_saved_psi_saturating_integer_arithmetic(
         mask: u32,
         expected: u32,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= text.length && idx <= len
         terminates by len - idx {
         transition len < 4u64 || idx > len - 4u64 {
@@ -2123,9 +2123,9 @@ public machine test_saved_psi_saturating_integer_arithmetic(
 machine text_contains(
     text: @[u8],
     sequence: @[u8],
-    word_aligned: bool,
+    word_aligned: bool8,
     index: u64
-) -> bool
+) -> bool8
     requires index <= text.length
     terminates by text.length - index {
     transition {

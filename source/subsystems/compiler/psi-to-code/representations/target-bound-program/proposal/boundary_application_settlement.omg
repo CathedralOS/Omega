@@ -26,13 +26,13 @@ public data NativeBindingCandidate [copy] {
     declaration_identity: u64;
     abi_hash: u64;
     target_id: u32;
-    execution_valid: bool;
+    execution_valid: bool8;
     receipt_hash: u64;
 }
 
 public data OpaqueCallingRow [copy] {
     abi_hash: u64;
-    requirement_in_table: bool;
+    requirement_in_table: bool8;
     opaque_count: u32;
 }
 
@@ -106,7 +106,7 @@ data OpaqueProjectionResult [copy] {
 
 machine is_valid_application_kind(
     application_kind: u8
-) -> bool {
+) -> bool8 {
     application_kind == BAS_APP_EMPTY || application_kind == BAS_APP_APPLIED
 }
 
@@ -114,7 +114,7 @@ machine validate_demand_kinds_loop(
     demands: @[BoundaryDemandRow],
     demand_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires demand_count <= demands.length && idx <= demand_count
     terminates by demand_count - idx {
     transition (idx >= demand_count) {
@@ -178,7 +178,7 @@ machine split_demands_loop(
     binding_count: u64,
     calling: @[OpaqueCallingRow],
     calling_count: u64,
-    has_profile: bool,
+    has_profile: bool8,
     profile_target_id: u32,
     idx: u64,
     native_len: u64,
@@ -358,7 +358,7 @@ public machine settle_boundary_applications(
     binding_count: u64,
     calling: @[OpaqueCallingRow],
     calling_count: u64,
-    has_profile: bool,
+    has_profile: bool8,
     profile_target_id: u32,
     out_native_ops: @mutable [u64],
     out_provider_ops: @mutable [u64]

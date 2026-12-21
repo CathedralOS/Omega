@@ -4,9 +4,9 @@
 
 public data BoundaryArgSpec [copy] {
     place_id: u32;
-    path_empty: bool;
-    is_owned: bool;
-    is_linear: bool;
+    path_empty: bool8;
+    is_owned: bool8;
+    is_linear: bool8;
     structural_type: u32;
     position: u32;
     qual_hash: u64;
@@ -25,7 +25,7 @@ public data ReceiptSpec [copy] {
 machine entry_claim_lt(
     a: EntryClaimSpec,
     b: EntryClaimSpec
-) -> bool {
+) -> bool8 {
     match a.claim_id != b.claim_id {
         true -> a.claim_id < b.claim_id,
         _ -> a.place_id < b.place_id
@@ -35,7 +35,7 @@ machine entry_claim_lt(
 machine receipt_lt(
     a: ReceiptSpec,
     b: ReceiptSpec
-) -> bool {
+) -> bool8 {
     match a.claim_id != b.claim_id {
         true -> a.claim_id < b.claim_id,
         _ -> a.argument_index < b.argument_index
@@ -45,12 +45,12 @@ machine receipt_lt(
 machine claims_strictly_sorted(
     claims: @[EntryClaimSpec],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= claims.length
     terminates by claims.length - idx {
     transition idx < claims.length {
         true -> {
-            let ok: bool = match idx == 0u64 {
+            let ok: bool8 = match idx == 0u64 {
                 true -> true,
                 _ -> entry_claim_lt(claims[idx - 1u64], claims[idx])
             };
@@ -66,12 +66,12 @@ machine claims_strictly_sorted(
 machine receipts_strictly_sorted(
     receipts: @[ReceiptSpec],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= receipts.length
     terminates by receipts.length - idx {
     transition idx < receipts.length {
         true -> {
-            let ok: bool = match idx == 0u64 {
+            let ok: bool8 = match idx == 0u64 {
                 true -> true,
                 _ -> receipt_lt(receipts[idx - 1u64], receipts[idx])
             };
@@ -88,7 +88,7 @@ machine claims_equal_entry_claims(
     sources: @[EntryClaimSpec],
     entry_claims: @[EntryClaimSpec],
     idx: u64
-) -> bool
+) -> bool8
     requires sources.length == entry_claims.length && idx <= sources.length
     terminates by sources.length - idx {
     transition idx < sources.length {
@@ -108,15 +108,15 @@ machine check_boundary_args_loop(
     caller_args: @[BoundaryArgSpec],
     boundary_params: @[BoundaryArgSpec],
     idx: u64
-) -> bool
+) -> bool8
     requires caller_args.length == boundary_params.length && idx <= caller_args.length
     terminates by caller_args.length - idx {
     transition idx < caller_args.length {
         true -> {
             let a: BoundaryArgSpec = caller_args[idx];
             let p: BoundaryArgSpec = boundary_params[idx];
-            let pos_ok: bool = idx <= 4294967295u64 && p.position == (idx as u32);
-            let ok: bool = a.path_empty && a.is_owned && p.is_owned && a.is_linear && p.is_linear && pos_ok && a.structural_type == p.structural_type
+            let pos_ok: bool8 = idx <= 4294967295u64 && p.position == (idx as u32);
+            let ok: bool8 = a.path_empty && a.is_owned && p.is_owned && a.is_linear && p.is_linear && pos_ok && a.structural_type == p.structural_type
                 && a.qual_hash == p.qual_hash;
             match ok {
                 true -> check_boundary_args_loop(caller_args, boundary_params, idx + 1u64),
@@ -132,7 +132,7 @@ machine receipts_contain(
     arg_idx: u32,
     claim_id: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= receipts.length
     terminates by receipts.length - idx {
     transition idx < receipts.length {
@@ -148,7 +148,7 @@ machine receipts_contain(
 }
 
 data ExpectedMatch [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -208,21 +208,21 @@ machine match_all_boundary_args(
 // Mirrors boundary_settlements.rs::claim_completion_only_boundary_is_exact
 // with zero BTreeSet or canonical-source Vec allocations.
 public machine claim_completion_only_boundary_is_exact(
-    has_scalar_args: bool,
-    result_is_unit: bool,
-    has_ceilings: bool,
+    has_scalar_args: bool8,
+    result_is_unit: bool8,
+    has_ceilings: bool8,
     caller_args: @[BoundaryArgSpec],
     boundary_params: @[BoundaryArgSpec],
     entry_claims: @[EntryClaimSpec],
     sources: @[EntryClaimSpec],
     receipts: @[ReceiptSpec]
-) -> bool {
-    let header_ok: bool = !has_scalar_args && result_is_unit && !has_ceilings && caller_args.length > 0u64 && caller_args.length == boundary_params.length
+) -> bool8 {
+    let header_ok: bool8 = !has_scalar_args && result_is_unit && !has_ceilings && caller_args.length > 0u64 && caller_args.length == boundary_params.length
         && receipts.length > 0u64 && sources.length == entry_claims.length && claims_strictly_sorted(sources, 0u64) && receipts_strictly_sorted(receipts, 0u64);
     match header_ok {
         true -> {
-            let args_ok: bool = check_boundary_args_loop(caller_args, boundary_params, 0u64);
-            let claims_ok: bool = claims_equal_entry_claims(sources, entry_claims, 0u64);
+            let args_ok: bool8 = check_boundary_args_loop(caller_args, boundary_params, 0u64);
+            let claims_ok: bool8 = claims_equal_entry_claims(sources, entry_claims, 0u64);
             match args_ok && claims_ok {
                 true -> {
                     let matched: ExpectedMatch = match_all_boundary_args(caller_args, sources, receipts, 0u64, 0u64);
@@ -249,10 +249,10 @@ public data AdmittedCallbackRow [copy] {
     terminal_operation: u32;
     placement_index: u32;
     thunk_placement_index: u32;
-    callback_valid: bool;
-    commitment_nonzero: bool;
-    is_field_destination: bool;
-    has_field_placements: bool;
+    callback_valid: bool8;
+    commitment_nonzero: bool8;
+    is_field_destination: bool8;
+    has_field_placements: bool8;
     destination_param: u32;
     application_param: u32;
     materialization_count: u32;
@@ -311,8 +311,8 @@ machine count_matching_calls(
 
 machine callback_row_application_is_exact(
     row: AdmittedCallbackRow
-) -> bool {
-    let dest_ok: bool = match row.is_field_destination {
+) -> bool8 {
+    let dest_ok: bool8 = match row.is_field_destination {
         true -> row.has_field_placements && row.destination_param == row.application_param,
         _ -> !row.has_field_placements && row.destination_param == row.application_param
     };

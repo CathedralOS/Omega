@@ -487,7 +487,7 @@ const UNPACK_SHUFFLE_HIGH_QWORDS: u8 = 8u8;
 public data SimdScratchState [copy] {
     next_local_index: u32;
     allocated_local_count: u64;
-    is_memory64: bool;
+    is_memory64: bool8;
 }
 
 /// Result returned by every packed SIMD bytecode emitter.
@@ -524,7 +524,7 @@ data SimdByteStream [copy] {
 }
 
 data ScratchAllocOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     local_index: u32;
     next_local_index: u32;
     allocated_local_count: u64;
@@ -532,7 +532,7 @@ data ScratchAllocOutcome [copy] {
 
 public machine simd_scratch_init(
     first_local_index: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> SimdScratchState
     ensures result.allocated_local_count == 0u64 {
     SimdScratchState {
@@ -544,7 +544,7 @@ public machine simd_scratch_init(
 
 public machine simd_scratch_from_result(
     previous_result: SimdEmitResult,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> SimdScratchState
     ensures result.allocated_local_count == previous_result.allocated_local_count {
     SimdScratchState {
@@ -2024,7 +2024,7 @@ public machine emit_clmul_step_u64x2(
 machine emit_shift_lanes_16x8_loop(
     out_bytes: @mutable [u8],
     stream: SimdByteStream,
-    is_signed: bool,
+    is_signed: bool8,
     extract_value_subopcode: u32,
     left_vector_local: u32,
     right_vector_local: u32,
@@ -2134,7 +2134,7 @@ public machine emit_shift_lanes_16x8_wasm(
     start_cursor: u64,
     allocated_local_types: @mutable [u8],
     scratch: SimdScratchState,
-    is_signed: bool,
+    is_signed: bool8,
     left_pointer: u32,
     right_pointer: u32,
     destination_pointer: u32
@@ -2235,11 +2235,11 @@ machine emit_reduce_int_step_stream(
 }
 
 data ReduceIntPlan [copy] {
-    valid: bool;
+    valid: bool8;
     step_count: u8;
     combine_subopcode: u32;
     extract_subopcode: u32;
-    has_mask: bool;
+    has_mask: bool8;
     result_mask: u32;
 }
 
@@ -2452,7 +2452,7 @@ public machine emit_reduce_float_wasm(
     requires scratch.allocated_local_count <= allocated_local_types.length
     ensures result.next_cursor <= out_bytes.length
     ensures result.allocated_local_count <= allocated_local_types.length {
-    let is_valid: bool = (operation_kind == OP_FLOAT_UNARY_HSUM_F32X4) || (operation_kind == OP_FLOAT_UNARY_HMIN_F32X4) || (operation_kind == OP_FLOAT_UNARY_HMAX_F32X4)
+    let is_valid: bool8 = (operation_kind == OP_FLOAT_UNARY_HSUM_F32X4) || (operation_kind == OP_FLOAT_UNARY_HMIN_F32X4) || (operation_kind == OP_FLOAT_UNARY_HMAX_F32X4)
         || (operation_kind == OP_FLOAT_UNARY_HSUM_F64X2) || (operation_kind == OP_FLOAT_UNARY_HMIN_F64X2) || (operation_kind == OP_FLOAT_UNARY_HMAX_F64X2);
     match is_valid {
         false -> fail_emit(SIMD_STATUS_UNKNOWN_OPERATION, start_cursor, scratch, out_bytes.length, allocated_local_types.length),
@@ -2607,7 +2607,7 @@ public machine emit_reduce_float_wasm(
 
 machine is_int_unary_copy_128(
     operation_kind: u16
-) -> bool {
+) -> bool8 {
     (operation_kind == OP_INT_UNARY_LOAD_LE_U32X4) || (operation_kind == OP_INT_UNARY_LOAD_LE_I16X8) || (operation_kind == OP_INT_UNARY_STORE_LE_I16X8)
         || (operation_kind == OP_INT_UNARY_LOAD_LE_U16X8) || (operation_kind == OP_INT_UNARY_STORE_LE_U16X8) || (operation_kind == OP_INT_UNARY_LOAD_LE_I32X4)
         || (operation_kind == OP_INT_UNARY_STORE_LE_I32X4) || (operation_kind == OP_INT_UNARY_STORE_LE_U32X4) || (operation_kind == OP_INT_UNARY_CAST_U16X8_TO_I16X8)
@@ -2618,13 +2618,13 @@ machine is_int_unary_copy_128(
 
 machine is_int_unary_high_half_256(
     operation_kind: u16
-) -> bool {
+) -> bool8 {
     (operation_kind == OP_INT_UNARY_HIGH_HALF_U8X32) || (operation_kind == OP_INT_UNARY_HIGH_HALF_I16X16) || (operation_kind == OP_INT_UNARY_HIGH_HALF_I32X8)
 }
 
 machine is_int_unary_copy_256(
     operation_kind: u16
-) -> bool {
+) -> bool8 {
     (operation_kind == OP_INT_UNARY_LOAD_LE_I32X8) || (operation_kind == OP_INT_UNARY_BITCAST_I32X8_TO_U8X32) || (operation_kind == OP_INT_UNARY_BITCAST_I16X16_TO_U8X32)
 }
 
@@ -2707,7 +2707,7 @@ machine emit_int_unary_byte_shift(
     start_cursor: u64,
     local_capacity: u64,
     scratch: SimdScratchState,
-    is_left: bool,
+    is_left: bool8,
     shift_count: u8,
     source_pointer: u32,
     destination_pointer: u32
@@ -2773,7 +2773,7 @@ machine emit_int_unary_narrow_sat(
     allocated_local_types: @mutable [u8],
     scratch: SimdScratchState,
     narrow_subopcode: u32,
-    store_32_bits: bool,
+    store_32_bits: bool8,
     source_pointer: u32,
     destination_pointer: u32
 ) -> SimdEmitResult
@@ -2811,7 +2811,7 @@ machine emit_int_unary_rounding_shr_narrow(
     start_cursor: u64,
     allocated_local_types: @mutable [u8],
     scratch: SimdScratchState,
-    is_signed_input: bool,
+    is_signed_input: bool8,
     shift_count: u8,
     source_pointer: u32,
     destination_pointer: u32
@@ -3362,7 +3362,7 @@ machine lookup_int_binary_simple_bitwise_subop(
 
 machine is_int_binary_andnot_128(
     operation_kind: u16
-) -> bool {
+) -> bool8 {
     (operation_kind == OP_INT_BINARY_BIT_AND_NOT_I16X8) || (operation_kind == OP_INT_BINARY_BIT_AND_NOT_U32X4) || (operation_kind == OP_INT_BINARY_BIT_AND_NOT_I32X4)
         || (operation_kind == OP_INT_BINARY_BIT_AND_NOT_U16X8) || (operation_kind == OP_INT_BINARY_BIT_AND_NOT_I8X16) || (operation_kind == OP_INT_BINARY_BIT_AND_NOT_U8X16)
 }
@@ -3552,7 +3552,7 @@ machine emit_mul_add_bytes_chunk(
 machine emit_permute_var_i32x8_loop(
     out_bytes: @mutable [u8],
     stream: SimdByteStream,
-    is_memory64: bool,
+    is_memory64: bool8,
     left_pointer: u32,
     right_pointer: u32,
     destination_pointer: u32,
@@ -3906,7 +3906,7 @@ machine emit_int_binary_special_part_two(
             finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, out_bytes.length, allocated_local_types.length)
         },
         (kind == OP_INT_BINARY_MUL_HIGH_I16X8) || (kind == OP_INT_BINARY_MUL_HIGH_U16X8) || (kind == OP_INT_BINARY_MUL_HIGH_I16X16) -> {
-            let is_unsigned: bool = kind == OP_INT_BINARY_MUL_HIGH_U16X8;
+            let is_unsigned: bool8 = kind == OP_INT_BINARY_MUL_HIGH_U16X8;
             let extmul_low: u32 = match is_unsigned {
                 true -> SUBOP_I32X4_EXTMUL_LOW_I16X8_U,
                 _ -> SUBOP_I32X4_EXTMUL_LOW_I16X8_S
@@ -4522,8 +4522,8 @@ public machine emit_packed_integer_ternary(
             finish_emit(stream, scratch.next_local_index, scratch.allocated_local_count, out_bytes.length, allocated_local_types.length)
         },
         (operation_kind == OP_INT_TERNARY_UDOT_ADD_U8X16_TO_U32X4) || (operation_kind == OP_INT_TERNARY_SDOT_ADD_I8X16_TO_I32X4) || (operation_kind == OP_INT_TERNARY_SDOT_ADD_I8X32_TO_I32X8) || (operation_kind == OP_INT_TERNARY_USDOT_ADD_U8_I8X16_TO_I32X4) || (operation_kind == OP_INT_TERNARY_USDOT_ADD_U8_I8X32_TO_I32X8) || (operation_kind == OP_INT_TERNARY_USDOT_ADD_U8_I8X64_TO_I32X16) -> {
-            let first_signed: bool = (operation_kind == OP_INT_TERNARY_SDOT_ADD_I8X16_TO_I32X4) || (operation_kind == OP_INT_TERNARY_SDOT_ADD_I8X32_TO_I32X8);
-            let second_signed: bool = operation_kind != OP_INT_TERNARY_UDOT_ADD_U8X16_TO_U32X4;
+            let first_signed: bool8 = (operation_kind == OP_INT_TERNARY_SDOT_ADD_I8X16_TO_I32X4) || (operation_kind == OP_INT_TERNARY_SDOT_ADD_I8X32_TO_I32X8);
+            let second_signed: bool8 = operation_kind != OP_INT_TERNARY_UDOT_ADD_U8X16_TO_U32X4;
             let first_ext_low: u32 = match first_signed {
                 true -> SUBOP_I16X8_EXTEND_LOW_I8X16_S,
                 _ -> SUBOP_I16X8_EXTEND_LOW_I8X16_U
@@ -4860,8 +4860,8 @@ public machine emit_packed_float_binary(
             match second_alloc.ok {
                 false -> fail_emit(SIMD_STATUS_LOCAL_CAPACITY_EXCEEDED, start_cursor, scratch, out_bytes.length, allocated_local_types.length),
                 _ -> {
-                    let is_f64: bool = (operation_kind == OP_FLOAT_BINARY_MIN_F64X2) || (operation_kind == OP_FLOAT_BINARY_MAX_F64X2);
-                    let is_max: bool = (operation_kind == OP_FLOAT_BINARY_MAX_F32X4) || (operation_kind == OP_FLOAT_BINARY_MAX_F64X2) || (operation_kind == OP_FLOAT_BINARY_MAX_F32X8);
+                    let is_f64: bool8 = (operation_kind == OP_FLOAT_BINARY_MIN_F64X2) || (operation_kind == OP_FLOAT_BINARY_MAX_F64X2);
+                    let is_max: bool8 = (operation_kind == OP_FLOAT_BINARY_MAX_F32X4) || (operation_kind == OP_FLOAT_BINARY_MAX_F64X2) || (operation_kind == OP_FLOAT_BINARY_MAX_F32X8);
                     let minmax_subop: u32 = match is_f64 {
                         true ->
                             match is_max {
@@ -4878,7 +4878,7 @@ public machine emit_packed_float_binary(
                         true -> SUBOP_F64X2_EQ,
                         _ -> SUBOP_F32X4_EQ
                     };
-                    let is_wide_256: bool = (operation_kind == OP_FLOAT_BINARY_MIN_F32X8) || (operation_kind == OP_FLOAT_BINARY_MAX_F32X8);
+                    let is_wide_256: bool8 = (operation_kind == OP_FLOAT_BINARY_MIN_F32X8) || (operation_kind == OP_FLOAT_BINARY_MAX_F32X8);
                     mutable stream: SimdByteStream = stream_start(start_cursor, out_bytes.length);
                     stream = emit_float_minmax_chunk_stream(
                         out_bytes,

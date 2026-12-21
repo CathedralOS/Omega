@@ -44,8 +44,8 @@ public data InstalledHelperRootsOutcome [copy] {
 public data PreparedCallbackProviderRow [copy] {
     requirement_identity_id: u32;
     binding_kind: u8;
-    adapter_body_ok: bool;
-    adapter_supplies_checked_body: bool;
+    adapter_body_ok: bool8;
+    adapter_supplies_checked_body: bool8;
 }
 
 public data CallbackUseRecord [copy] {
@@ -53,8 +53,8 @@ public data CallbackUseRecord [copy] {
     requirement_id: u32;
     registration_kind: u8;
     external_identity_id: u32;
-    has_checked_entry: bool;
-    satisfaction_is_boundary: bool;
+    has_checked_entry: bool8;
+    satisfaction_is_boundary: bool8;
 }
 
 public data SelectCallbacksOutcome [copy] {
@@ -174,9 +174,9 @@ machine find_three_helper_apps_iter(
 machine find_three_helper_bodies_iter(
     machines: @[|cb|::CallbackMachineRecord],
     body1: |cb|::CallbackBodyIdentity,
-    check2: bool,
+    check2: bool8,
     body2: |cb|::CallbackBodyIdentity,
-    check3: bool,
+    check3: bool8,
     body3: |cb|::CallbackBodyIdentity,
     idx: u64,
     acc: ThreeHelperBodies
@@ -190,9 +190,9 @@ machine find_three_helper_bodies_iter(
             let next: ThreeHelperBodies = match m.has_declaration {
                 false -> acc,
                 true -> {
-                    let hit1: bool = |cb|::body_identity_eq(m.declaration, body1);
-                    let hit2: bool = check2 && |cb|::body_identity_eq(m.declaration, body2);
-                    let hit3: bool = check3 && |cb|::body_identity_eq(m.declaration, body3);
+                    let hit1: bool8 = |cb|::body_identity_eq(m.declaration, body1);
+                    let hit2: bool8 = check2 && |cb|::body_identity_eq(m.declaration, body2);
+                    let hit3: bool8 = check3 && |cb|::body_identity_eq(m.declaration, body3);
                     let c1: u64 = match hit1 {
                         true ->
                             match acc.cnt1 == 0u64 {
@@ -263,8 +263,8 @@ machine resolve_registration_helpers(
             },
         false -> {
             let b1: |cb|::CallbackBodyIdentity = applications[apps.idx1].body_identity;
-            let has2: bool = apps.cnt2 == 1u64 && apps.idx2 < applications.length;
-            let has3: bool = apps.cnt3 == 1u64 && apps.idx3 < applications.length;
+            let has2: bool8 = apps.cnt2 == 1u64 && apps.idx2 < applications.length;
+            let has3: bool8 = apps.cnt3 == 1u64 && apps.idx3 < applications.length;
             let b2: |cb|::CallbackBodyIdentity = match has2 {
                 true -> applications[apps.idx2].body_identity,
                 _ -> b1
@@ -357,7 +357,7 @@ machine resolve_registration_helpers(
 machine helper_entry_lt(
     a: InstalledHelperRootsEntry,
     b: InstalledHelperRootsEntry
-) -> bool {
+) -> bool8 {
     a.machine_id < b.machine_id || (a.machine_id == b.machine_id && a.operation_id < b.operation_id)
 }
 
@@ -365,7 +365,7 @@ machine is_strictly_sorted_helper_entries(
     buf: @[InstalledHelperRootsEntry],
     len: u64,
     entry_index: u64
-) -> bool
+) -> bool8
     requires len <= buf.length && entry_index >= 1u64 && entry_index <= len
     terminates by len - entry_index {
     transition (entry_index >= len) {
@@ -477,7 +477,7 @@ machine dedup_and_mark_duplicates_iter(
         false -> {
             let cur: InstalledHelperRootsEntry = buf[read_idx];
             let prev: InstalledHelperRootsEntry = buf[write_idx - 1u64];
-            let same_key: bool = cur.machine_id == prev.machine_id && cur.operation_id == prev.operation_id;
+            let same_key: bool8 = cur.machine_id == prev.machine_id && cur.operation_id == prev.operation_id;
             transition (same_key) {
                 true -> {
                     buf[write_idx - 1u64] = InstalledHelperRootsEntry {
@@ -595,9 +595,9 @@ machine count_calling_matches_iter(
 }
 
 data ForeignEvalOutcome [copy] {
-    has_error: bool;
+    has_error: bool8;
     error_code: u32;
-    is_foreign: bool;
+    is_foreign: bool8;
 }
 
 machine evaluate_registration_foreign(
@@ -820,7 +820,7 @@ machine select_callbacks_iter(
 public machine select_callback_declarations(
     uses: @[CallbackUseRecord],
     calling_requirements: @[u32],
-    providers_prepared: bool,
+    providers_prepared: bool8,
     prepared_rows: @[PreparedCallbackProviderRow],
     out_roots: @mutable [u32],
     out_diags: @mutable [u32]

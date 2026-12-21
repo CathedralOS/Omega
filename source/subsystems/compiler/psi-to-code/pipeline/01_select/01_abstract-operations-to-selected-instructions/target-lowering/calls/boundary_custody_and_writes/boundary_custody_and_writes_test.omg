@@ -17,7 +17,7 @@ public machine run_boundary_custody_and_writes_test<const Test: BoundaryCustodyA
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -559,7 +559,7 @@ public machine test_unbounded_boundary_custody_and_operation_dispatch()
     mutable ops: [|odl|::EmittedTargetOp; 64];
 
     // Push 20 scalar-array homes (> MAX_ROW_HOMES = 16) each with 24 elements (> MAX_ARRAY_ELEMS = 16)
-    mutable arr_res24: [bool; 24];
+    mutable arr_res24: [bool8; 24];
     mutable arr_sc24: [u8; 24];
     fill_array_elems(@mutable arr_res24[..], @mutable arr_sc24[..], 0u64);
     require_true(push_20_scalar_arrays(@mutable counts, @mutable homes[..], @mutable ops[..], @arr_res24[..], @arr_sc24[..], 0u64));
@@ -691,7 +691,7 @@ public machine test_unbounded_boundary_custody_and_operation_dispatch()
     }
 
     machine fill_array_elems(
-        resolved: @mutable [bool],
+        resolved: @mutable [bool8],
         scalars: @mutable [u8],
         idx: u64
     )
@@ -711,10 +711,10 @@ public machine test_unbounded_boundary_custody_and_operation_dispatch()
         counts: @mutable |odl|::RowSiteCounts,
         homes: @mutable [|odl|::RowHomeEntry],
         ops: @mutable [|odl|::EmittedTargetOp],
-        resolved: @[bool],
+        resolved: @[bool8],
         scalars: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires resolved.length == scalars.length && idx <= 20u64
         terminates by 20u64 - idx {
         transition idx < 20u64 {
@@ -742,10 +742,10 @@ public machine test_unbounded_boundary_custody_and_operation_dispatch()
         views: @mutable [|odl|::RowViewEntry],
         scalars: @mutable [|odl|::RowScalarEntry],
         ops: @mutable [|odl|::EmittedTargetOp],
-        arr_res: @[bool],
+        arr_res: @[bool8],
         arr_sc: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires arr_res.length == arr_sc.length && idx <= 20u64
         terminates by 20u64 - idx {
         transition idx < 20u64 {

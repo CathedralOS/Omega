@@ -13,16 +13,16 @@ public data ObjectPublicationView [copy] {
     contracts_handle: u64;
     object_handle: u64;
     text_handle: u64;
-    native_layouts_ok: bool;
+    native_layouts_ok: bool8;
     native_layouts_handle: u64;
     body_handle: u64;
     fixed_activations_handle: u64;
-    needs_installed_branch_checks: bool;
+    needs_installed_branch_checks: bool8;
 }
 
 public data PlacedFunctionTextView [copy] {
     encoding_subject_hash: u64;
-    has_installed_branch_checks: bool;
+    has_installed_branch_checks: bool8;
     contracts_handle: u64;
     text_handle: u64;
     fixed_activations_handle: u64;
@@ -31,7 +31,7 @@ public data PlacedFunctionTextView [copy] {
 public data PublishedFunctionObjectView [copy] {
     publication: ObjectPublicationView;
     sections_handle: u64;
-    has_replay: bool;
+    has_replay: bool8;
     replay_handle: u64;
 }
 
@@ -45,23 +45,23 @@ public data StagedObjectContainerView [copy] {
 public machine object_publication_same_issuance(
     a: @ObjectPublicationView,
     b: @ObjectPublicationView
-) -> bool {
+) -> bool8 {
     a.object_handle == b.object_handle
 }
 
 public machine object_publication_same_text(
     a: @ObjectPublicationView,
     b: @ObjectPublicationView,
-    text_structurally_eq: bool,
-    fixed_activations_structurally_eq: bool
-) -> bool {
+    text_structurally_eq: bool8,
+    fixed_activations_structurally_eq: bool8
+) -> bool8 {
     (a.text_handle == b.text_handle || text_structurally_eq) && (a.fixed_activations_handle == b.fixed_activations_handle || fixed_activations_structurally_eq)
 }
 
 public machine object_publication_eq(
     a: @ObjectPublicationView,
     b: @ObjectPublicationView
-) -> bool {
+) -> bool8 {
     a.object_handle == b.object_handle && a.text_handle == b.text_handle && a.fixed_activations_handle == b.fixed_activations_handle && a.contracts_handle == b.contracts_handle
         && a.body_handle == b.body_handle && a.native_layouts_ok == b.native_layouts_ok && a.native_layouts_handle == b.native_layouts_handle
         && a.needs_installed_branch_checks == b.needs_installed_branch_checks
@@ -84,11 +84,11 @@ public machine staged_container_published_object(
 public machine verify_placement(
     container: @StagedObjectContainerView,
     placed: @PlacedFunctionTextView,
-    bound_subject_ok: bool,
+    bound_subject_ok: bool8,
     bound_subject_hash: u64,
-    contracts_structurally_eq: bool,
-    text_structurally_eq: bool,
-    fixed_activations_structurally_eq: bool
+    contracts_structurally_eq: bool8,
+    text_structurally_eq: bool8,
+    fixed_activations_structurally_eq: bool8
 ) -> u8 {
     match container.publication.needs_installed_branch_checks == placed.has_installed_branch_checks && (container.publication.text_handle == placed.text_handle
             || text_structurally_eq) && (container.publication.fixed_activations_handle == placed.fixed_activations_handle || fixed_activations_structurally_eq)

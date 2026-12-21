@@ -42,7 +42,7 @@ public data MachOPlanInputs [copy] {
     dylib_commands_size: u64;
     code_signature_identifier_len: u64;
     isa: u8;
-    is_dylib: bool;
+    is_dylib: bool8;
     identity_command_size: u64;
     export_size: u64;
     symtab_size: u64;
@@ -50,10 +50,10 @@ public data MachOPlanInputs [copy] {
 }
 
 public data MachOImagePlan [copy] {
-    ok: bool;
-    has_dyld_info: bool;
-    has_data_segment: bool;
-    has_data_segment_index: bool;
+    ok: bool8;
+    has_dyld_info: bool8;
+    has_data_segment: bool8;
+    has_data_segment_index: bool8;
     data_segment_index: u8;
     command_count: u64;
     sizeofcmds: u64;
@@ -89,7 +89,7 @@ public machine macho_dylib_command_size(
 public machine macho_data_segment_index(
     data_len: u64,
     bss_size: u64,
-    is_dylib: bool
+    is_dylib: bool8
 ) -> u8
     reaches none {
     match data_len == 0u64 && bss_size == 0u64 {
@@ -121,8 +121,8 @@ public machine plan_macho_container(
         && inp.code_signature_identifier_len <= |cs|::MAX_IDENT_LEN
     reaches none {
     let page_size: u64 = |misa|::macho_isa_page_size(inp.isa);
-    let has_imports: bool = inp.import_count > 0u64;
-    let has_dyld_info: bool = inp.rebase_size > 0u64 || has_imports;
+    let has_imports: bool8 = inp.import_count > 0u64;
+    let has_dyld_info: bool8 = inp.rebase_size > 0u64 || has_imports;
     let has_data_bytes: u64 = match inp.data_len > 0u64 {
         true -> 1u64,
         false -> 0u64
@@ -132,7 +132,7 @@ public machine plan_macho_container(
         false -> 0u64
     };
     let data_section_count: u64 = has_data_bytes + has_bss_bytes;
-    let has_data_segment: bool = data_section_count > 0u64;
+    let has_data_segment: bool8 = data_section_count > 0u64;
     let root_commands: u64 = match inp.is_dylib {
         true -> 2u64,
         false -> 3u64
@@ -178,12 +178,12 @@ public machine plan_macho_container(
         false -> MACHO_EXECUTABLE_BASE + bind_offset
     };
     let linkedit_offset: u64 = rebase_offset;
-    let isa_valid: bool = inp.isa == |misa|::MACHO_ISA_AARCH64 || inp.isa == |misa|::MACHO_ISA_X86_64;
-    let bss_align_pow2: bool = (inp.bss_alignment & (inp.bss_alignment - 1u64)) == 0u64;
-    let rebases_valid: bool = inp.rebase_size == 0u64 || has_data_segment;
+    let isa_valid: bool8 = inp.isa == |misa|::MACHO_ISA_AARCH64 || inp.isa == |misa|::MACHO_ISA_X86_64;
+    let bss_align_pow2: bool8 = (inp.bss_alignment & (inp.bss_alignment - 1u64)) == 0u64;
+    let rebases_valid: bool8 = inp.rebase_size == 0u64 || has_data_segment;
     // A bind stream needs LC_DYLD_INFO_ONLY, a target segment and a dylib ordinal.
-    let binds_valid: bool = has_imports == (inp.bind_size > 0u64) && (!has_imports || (has_data_segment && inp.dylib_count > 0u64));
-    let plan_ok: bool = isa_valid && bss_align_pow2 && rebases_valid && binds_valid && code_signature_offset <= 268435456u64 && code_signature_offset >= linkedit_offset
+    let binds_valid: bool8 = has_imports == (inp.bind_size > 0u64) && (!has_imports || (has_data_segment && inp.dylib_count > 0u64));
+    let plan_ok: bool8 = isa_valid && bss_align_pow2 && rebases_valid && binds_valid && code_signature_offset <= 268435456u64 && code_signature_offset >= linkedit_offset
         && code_signature_offset - linkedit_offset <= 1073741824u64;
     let cs_limit: u64 = match code_signature_offset <= 268435456u64 {
         true -> code_signature_offset,

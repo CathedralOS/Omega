@@ -84,7 +84,7 @@ public data ComponentExport [copy] {
 public data CoreEntry [copy] {
     case Component(surface: ComponentExport);
     case Function;
-    case Process(memory64: bool);
+    case Process(memory64: bool8);
 }
 
 public data CompiledWasmModule [copy] {
@@ -97,7 +97,7 @@ public data CompiledWasmModule [copy] {
     section_count: u64;
     wasm_byte_length: u64;
     validator_status: u8;
-    entry_has_result: bool;
+    entry_has_result: bool8;
     entry_result_val_type: u8;
     entry_result_scalar_type: u8;
     entry_param_count: u64;
@@ -122,12 +122,12 @@ public data CompiledWasmComponent [copy] {
 }
 
 data ScalarValTypeMapping [copy] {
-    ok: bool;
+    ok: bool8;
     val_type: u8;
     scalar_kind: u8;
     bit_width: u16;
-    is_signed: bool;
-    is_unit: bool;
+    is_signed: bool8;
+    is_unit: bool8;
     wasm_value_kind: u64;
 }
 
@@ -360,7 +360,7 @@ machine store_integer_result(
 ) -> u64
     requires ops.length >= MAX_OPS_POOL && cursor <= MAX_OPS_POOL + 1
     ensures result <= MAX_OPS_POOL + 1u64 {
-    let wide: bool = destination.val_type == |atomics|::VALTYPE_I64;
+    let wide: bool8 = destination.val_type == |atomics|::VALTYPE_I64;
     let word: u64 = match wide {
         true -> 64,
         false -> 32
@@ -401,7 +401,7 @@ machine store_integer_result(
 machine integer_constant(
     ops: @mutable [|atomics|::WasmOp],
     cursor: u64,
-    wide: bool,
+    wide: bool8,
     bits: u64
 ) -> u64
     requires ops.length >= MAX_OPS_POOL && cursor <= MAX_OPS_POOL + 1
@@ -424,7 +424,7 @@ machine wrapping_shift_count(
     requires ops.length >= MAX_OPS_POOL && cursor <= MAX_OPS_POOL + 1
     ensures result <= MAX_OPS_POOL + 1 {
     let width: u64 = |ir|::integer_bits(value.scalar) as u64;
-    let wide: bool = value.val_type == |atomics|::VALTYPE_I64;
+    let wide: bool8 = value.val_type == |atomics|::VALTYPE_I64;
     transition {
         width == 0 -> MAX_OPS_POOL + 1,
         (width & (width - 1)) == 0 -> {
@@ -511,7 +511,7 @@ machine plan_module_signatures(
                                 result_start: end,
                                 result_count: n
                             };
-                            mutable replaced: bool = false;
+                            mutable replaced: bool8 = false;
                             mutable previous: u64 = 0;
                             |wasm_ids|::flat_id_map_insert(@mutable workspace.machine_func_map, f.row.machine_id, index, @mutable replaced, @mutable previous);
                             transition replaced {
@@ -529,7 +529,7 @@ machine plan_module_signatures(
         types: @[u8],
         out: @mutable [u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= types.length && types.length == out.length
         terminates by types.length - i {
         transition i < types.length {
@@ -555,7 +555,7 @@ data FunctionBindingsPlan [copy] {
 machine bind_function_locals(
     program: @|ir|::AbstractOperationProgram,
     f: |ir|::AbstractFunctionEntry,
-    dispatch: bool,
+    dispatch: bool8,
     locals_start: u64,
     workspace: @mutable WasmWorkspace
 ) -> FunctionBindingsPlan {
@@ -586,10 +586,10 @@ machine bind_function_locals(
     machine bind(
         id: u64,
         ty: u8,
-        parameter: bool,
+        parameter: bool8,
         plan: @mutable FunctionBindingsPlan,
         state: @mutable WasmWorkspace
-    ) -> bool {
+    ) -> bool8 {
         let mapped: ScalarValTypeMapping = classify_scalar_type_for_wasm32(ty);
         let slot: u64 = plan.binding_count;
         let cursor: u64 = plan.next_locals_cursor;
@@ -623,7 +623,7 @@ machine bind_function_locals(
         plan: @mutable FunctionBindingsPlan,
         state: @mutable WasmWorkspace,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= types.length
         terminates by types.length - i {
         transition {
@@ -639,7 +639,7 @@ machine bind_function_locals(
         end: u64,
         plan: @mutable FunctionBindingsPlan,
         state: @mutable WasmWorkspace
-    ) -> bool
+    ) -> bool8
         requires i <= end && end <= |ir|::MAX_ABSTRACT_BLOCKS
         terminates by end - i {
         transition i < end {
@@ -664,7 +664,7 @@ machine bind_function_locals(
         plan: @mutable FunctionBindingsPlan,
         state: @mutable WasmWorkspace,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= ops.length
         terminates by ops.length - i {
         transition {
@@ -680,7 +680,7 @@ machine bind_function_locals(
         plan: @mutable FunctionBindingsPlan,
         state: @mutable WasmWorkspace,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= span.count
         terminates by span.count - i {
         let at: u64 = span.start +| i;
@@ -697,7 +697,7 @@ machine push_integer_operand(
     ops: @mutable [|atomics|::WasmOp],
     cursor: u64,
     source: LocalBinding,
-    wide: bool
+    wide: bool8
 ) -> u64
     requires ops.length >= MAX_OPS_POOL && cursor <= MAX_OPS_POOL + 1
     ensures result <= MAX_OPS_POOL + 1 {
@@ -719,7 +719,7 @@ machine compare_integers(
 ) -> u64
     requires ops.length >= MAX_OPS_POOL && cursor <= MAX_OPS_POOL
     ensures result <= MAX_OPS_POOL + 3 {
-    let wide: bool = left.val_type == |atomics|::VALTYPE_I64 || right.val_type == |atomics|::VALTYPE_I64;
+    let wide: bool8 = left.val_type == |atomics|::VALTYPE_I64 || right.val_type == |atomics|::VALTYPE_I64;
     let word: u64 = match wide {
         true -> |lower_ops|::WASM_VALUE_I64,
         false -> |lower_ops|::WASM_VALUE_I32
@@ -747,7 +747,7 @@ machine compare_integers(
                         true -> left,
                         false -> right
                     };
-                    let is64: bool = signed.val_type == |atomics|::VALTYPE_I64;
+                    let is64: bool8 = signed.val_type == |atomics|::VALTYPE_I64;
                     let load: u64 = push_integer_operand(ops, raw, signed, is64);
                     let zero: u64 = integer_constant(ops, load, is64, 0);
                     let less: u8 = match is64 {
@@ -864,7 +864,7 @@ machine lower_scalar_operation_to_wasm(
             transition destination.value_id == 0 || source.value_id == 0 || destination.val_type != source.val_type {
                 true -> MAX_OPS_POOL + 2,
                 false -> {
-                    let small: bool = destination.val_type == |atomics|::VALTYPE_I32;
+                    let small: bool8 = destination.val_type == |atomics|::VALTYPE_I32;
                     let mask: |atomics|::WasmOp = match small {
                         true -> |atomics|::wasm_op_u32(|atomics|::OP_I32_CONST, 0xFFFFFFFFu32),
                         false -> |atomics|::wasm_op_i64(|atomics|::OP_I64_CONST, 0xFFFFFFFFFFFFFFFFu64)
@@ -930,7 +930,7 @@ machine lower_scalar_operation_to_wasm(
         kind == |ir|::ADMIT_OP_INTEGER_WIDEN || kind == |ir|::ADMIT_OP_COPY_VALUE -> {
             let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result_value_id);
             let source: LocalBinding = lookup_value_binding(workspace, binding_count, operation.left_value_id);
-            let wide: bool = destination.val_type == |atomics|::VALTYPE_I64;
+            let wide: bool8 = destination.val_type == |atomics|::VALTYPE_I64;
             transition {
                 destination.value_id == 0 || source.value_id == 0 -> MAX_OPS_POOL + 2,
                 !wide && source.val_type != destination.val_type -> MAX_OPS_POOL + 3,
@@ -943,7 +943,7 @@ machine lower_scalar_operation_to_wasm(
         kind == |ir|::ADMIT_OP_ZEXT || kind == |ir|::ADMIT_OP_SEXT -> {
             let destination: LocalBinding = lookup_value_binding(workspace, binding_count, operation.result_value_id);
             let source: LocalBinding = lookup_value_binding(workspace, binding_count, operation.left_value_id);
-            let wide: bool = destination.val_type == |atomics|::VALTYPE_I64;
+            let wide: bool8 = destination.val_type == |atomics|::VALTYPE_I64;
             transition {
                 destination.value_id == 0 || source.value_id == 0 -> MAX_OPS_POOL + 2,
                 !wide && source.val_type != destination.val_type -> MAX_OPS_POOL + 3,
@@ -960,7 +960,7 @@ machine lower_scalar_operation_to_wasm(
             }
         },
         kind == |ir|::ADMIT_OP_CALL_MACHINE -> {
-            mutable callee_found: bool = false;
+            mutable callee_found: bool8 = false;
             mutable callee_func_u64: u64 = 0u64;
             |wasm_ids|::flat_id_map_get(@workspace.machine_func_map, operation.call_target_id, @mutable callee_found, @mutable callee_func_u64);
             transition !callee_found || callee_func_u64 >= MAX_FUNCTIONS {
@@ -1019,14 +1019,14 @@ machine lower_scalar_operation_to_wasm(
     machine emit_extend_op(
         ops: @mutable [|atomics|::WasmOp],
         cursor: u64,
-        is_signed_extend: bool,
+        is_signed_extend: bool8,
         explicit_width: u64,
         source: LocalBinding,
         destination: LocalBinding
     ) -> u64
         requires ops.length >= MAX_OPS_POOL && cursor <= MAX_OPS_POOL
         ensures result <= MAX_OPS_POOL + 1u64 {
-        let wide: bool = destination.val_type == |atomics|::VALTYPE_I64;
+        let wide: bool8 = destination.val_type == |atomics|::VALTYPE_I64;
         let carrier_bits: u64 = match wide {
             true -> 64u64,
             false -> 32u64
@@ -1262,7 +1262,7 @@ machine transfer(
     pos: u64,
     target: u64,
     edge: |ir|::ScalarEdge,
-    conditional: bool,
+    conditional: bool8,
     cursor: u64,
     state: @mutable WasmWorkspace
 ) -> OpCursorResult
@@ -1312,7 +1312,7 @@ machine transfer(
         count: u64,
         out: @mutable WasmWorkspace,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= rows.length
         terminates by rows.length - i {
         transition {
@@ -1350,7 +1350,7 @@ public machine validate_function_wasm_ops(
         && ops_start <= MAX_OPS_POOL
         && ops_count <= MAX_OPS_POOL - ops_start
         && function_count <= MAX_FUNCTIONS {
-    let has_result: bool = func_type.result_count == 1u64;
+    let has_result: bool8 = func_type.result_count == 1u64;
     let result_val_type: u8 = match has_result && func_type.result_start < MAX_VAL_TYPES {
         true -> workspace.val_type_pool[func_type.result_start],
         false -> 0u8
@@ -1524,7 +1524,7 @@ public machine validate_function_wasm_ops(
         match state.memory {
             LinearMemory::Absent -> mismatch(stack),
             LinearMemory::Private { layout } -> {
-                let valid: bool = match op.kind {
+                let valid: bool8 = match op.kind {
                     |atomics|::OP_MEMORY_COPY -> op.imm0 == 0 && op.imm1 == 0 && op.imm_len == 2 && op.prefix == |atomics|::PREFIX_MISC_FC && op.subopcode == 10,
                     |atomics|::OP_GLOBAL_GET -> op.imm_u32 <= |atomics|::GLOBAL_HEAP_CURSOR,
                     |atomics|::OP_GLOBAL_SET -> op.imm_u32 <= |atomics|::GLOBAL_HEAP_CURSOR,
@@ -1553,7 +1553,7 @@ public machine validate_function_wasm_ops(
             _ -> |validator|::CTRL_KIND_BLOCK
         };
         let end: u8 = op.block_type;
-        let typed: bool = end != |atomics|::BLOCK_EMPTY;
+        let typed: bool8 = end != |atomics|::BLOCK_EMPTY;
         transition typed && end != |atomics|::BLOCK_VAL_I32 && end != |atomics|::BLOCK_VAL_I64 {
             true -> mismatch(stack),
             false -> {
@@ -1568,7 +1568,7 @@ public machine validate_function_wasm_ops(
 
     machine step_ops(
         function_type: |module_codec|::WasmFuncTypeSpan,
-        has_ret: bool,
+        has_ret: bool8,
         ret_ty: u8,
         loc_start: u64,
         loc_count: u64,
@@ -1764,7 +1764,7 @@ machine lower_one_machine_to_wasm(
     let count: u64 = f.row.blocks_len;
     let entry: u64 = f.row.entry_block_id;
     mutable flow: |structure|::Plan;
-    let ready: bool = entry > first && entry - first <= count && first <= program.terminators.length && count <= program.terminators.length - first
+    let ready: bool8 = entry > first && entry - first <= count && first <= program.terminators.length && count <= program.terminators.length - first
         && |structure|::structure(@program.terminators[first..first + count], first, entry - first - 1, @mutable flow);
     let reachable: u64 = flow.count;
     let plan: FunctionBindingsPlan = bind_function_locals(program, f, flow.dispatch, locals_start, workspace);
@@ -1903,7 +1903,7 @@ machine brackets(
     flow: @|structure|::Plan,
     i: u64,
     count: u64,
-    opening: bool
+    opening: bool8
 ) -> u64
     requires ops.length >= MAX_OPS_POOL && cursor <= MAX_OPS_POOL + 1
     ensures result <= MAX_OPS_POOL + 1
@@ -2031,7 +2031,7 @@ public machine validate_component_wasm_binary(
 // The physical entry calls the admitted function. A command returns the
 // result discriminant. A core process traps when the same test is true.
 machine lower_entry(
-    command: bool,
+    command: bool8,
     entry: u64,
     count: u64,
     cursor: LowerFunctionResult,
@@ -2044,7 +2044,7 @@ machine lower_entry(
         true -> state.val_type_pool[sig.result_start],
         false -> 0
     };
-    let wide: bool = result_type == |atomics|::VALTYPE_I64;
+    let wide: bool8 = result_type == |atomics|::VALTYPE_I64;
     let start: u64 = cursor.next_ops_cursor;
     let locals: u64 = cursor.next_locals_cursor;
     let types: u64 = state.val_type_count;
@@ -2208,7 +2208,7 @@ public machine emit_program(
             failed_module(WASM_COMPILE_ERR_UNSUPPORTED_PSI_SHAPE, |validator|::VALIDATE_OK),
         _ -> {
             let sig_status: u8 = plan_module_signatures(summary, workspace, 0, 0);
-            mutable found: bool = false;
+            mutable found: bool8 = false;
             mutable index: u64 = 0;
             |wasm_ids|::flat_id_map_get(@workspace.machine_func_map, id, @mutable found, @mutable index);
             transition {
@@ -2217,11 +2217,11 @@ public machine emit_program(
                     failed_module(WASM_COMPILE_ERR_MISSING_ENTRY_MACHINE, |validator|::VALIDATE_OK),
                 _ -> {
                     let lower_all: LowerFunctionResult = lower_all_machines_loop(summary, summary.function_count, 0, 0, 0, workspace);
-                    let command: bool = match mode {
-                        CoreEntry::Component { surface } -> surface in ComponentExport::Command,
+                    let command: bool8 = match mode {
+                        CoreEntry::Component { surface } -> (surface in ComponentExport::Command) == true,
                         _ -> false
                     };
-                    let process_entry: bool = command || mode in CoreEntry::Process;
+                    let process_entry: bool8 = command || mode in CoreEntry::Process;
                     let wrapped: LowerFunctionResult = match process_entry && lower_all.status == WASM_COMPILE_OK && index < summary.function_count {
                         true -> lower_entry(command, index, summary.function_count, lower_all, workspace),
                         false -> lower_all
@@ -2230,7 +2230,7 @@ public machine emit_program(
                         true -> summary.function_count + 1,
                         false -> summary.function_count
                     };
-                    let component: bool = mode in CoreEntry::Component;
+                    let component: bool8 = (mode in CoreEntry::Component) == true;
                     let lowered: LowerFunctionResult = match component && wrapped.status == WASM_COMPILE_OK && helper <= MAX_FUNCTIONS + 1 {
                         true -> lower_realloc(summary.function_count, helper, wrapped, workspace),
                         false -> wrapped
@@ -2357,7 +2357,7 @@ public machine emit_component(
     component_output: @mutable [u8],
     wit_output: @mutable [u8]
 ) -> CompiledWasmComponent {
-    let command: bool = surface in ComponentExport::Command;
+    let command: bool8 = (surface in ComponentExport::Command) == true;
     mutable name: [u8; 128];
     let normalized: |leb|::EncodeResult = match command {
         true -> |leb|::EncodeResult { status: |leb|::CODEC_OK, .. },

@@ -85,20 +85,20 @@ public data BevConstraintKeys [copy] {
     word_binary: u32;
     extend_integer_word: u32;
     load8: u32;
-    has_load8: bool;
+    has_load8: bool8;
     load16: u32;
-    has_load16: bool;
+    has_load16: bool8;
     load32: u32;
-    has_load32: bool;
+    has_load32: bool8;
     load64: u32;
-    has_load64: bool;
+    has_load64: bool8;
     load8_indexed: u32;
-    has_load8_indexed: bool;
+    has_load8_indexed: bool8;
     store: u32;
     scan_byte_sequence: u32;
-    has_scan_byte_sequence: bool;
+    has_scan_byte_sequence: bool8;
     compare_byte_sequences: u32;
-    has_compare_byte_sequences: bool;
+    has_compare_byte_sequences: bool8;
 }
 
 public data BevEmittedInst [copy] {
@@ -123,7 +123,7 @@ public data BevEmittedFootprint [copy] {
     place: u64;
     byte_offset: u32;
     byte_count: u32;
-    dynamic_extent: bool;
+    dynamic_extent: bool8;
     index_value: u64;
     length_value: u64;
     obligation: u64;
@@ -144,7 +144,7 @@ public data ActiveByteView [copy] {
 
 public data ActiveElementView [copy] {
     backing_pointer: u32;
-    has_byte_offset: bool;
+    has_byte_offset: bool8;
     byte_offset: u32;
     element_length: u32;
     element_stride: u32;
@@ -165,7 +165,7 @@ public data BevEmitState [copy] {
 public data BevVregResult [copy] {
     status: u8;
     vreg: u32;
-    zero_offset_folded: bool;
+    zero_offset_folded: bool8;
 }
 
 // Low-level emission helpers.
@@ -354,7 +354,7 @@ machine emit_load_width(
     byte_count: u32
 ) -> BevVregResult {
     let keys: BevConstraintKeys = st.keys;
-    let ok: bool = match byte_count {
+    let ok: bool8 = match byte_count {
         1u32 -> keys.has_load8,
         2u32 -> keys.has_load16,
         4u32 -> keys.has_load32,
@@ -620,7 +620,7 @@ machine emit_root_spans_loop(
 machine emit_charge_backing_roots(
     st: @mutable BevEmitState,
     fps: @mutable [BevEmittedFootprint],
-    path_is_empty: bool,
+    path_is_empty: bool8,
     roots: @[BackingRootRow],
     span_role: u8,
     seq_role: u8,
@@ -657,11 +657,11 @@ machine emit_charge_backing_roots(
 public machine emit_backing_index_for_view(
     st: @mutable BevEmitState,
     insts: @mutable [BevEmittedInst],
-    has_active_view: bool,
+    has_active_view: bool8,
     view: ActiveByteView,
-    has_index_vreg: bool,
+    has_index_vreg: bool8,
     index_vreg: u32,
-    has_folded_imm: bool,
+    has_folded_imm: bool8,
     folded_imm: u64
 ) -> BevVregResult {
     let keys: BevConstraintKeys = st.keys;
@@ -740,19 +740,19 @@ public machine emit_backing_index_for_view(
 // ============================================================================
 public data ByteSequenceWriteSpec [copy] {
     place: u64;
-    has_result: bool;
-    path_is_empty: bool;
-    runtime_indices_match: bool;
-    index_is_u64: bool;
-    value_is_unsigned_int: bool;
+    has_result: bool8;
+    path_is_empty: bool8;
+    runtime_indices_match: bool8;
+    index_is_u64: bool8;
+    value_is_unsigned_int: bool8;
     value_bits: u64;
-    has_active_view: bool;
+    has_active_view: bool8;
     active_view: ActiveByteView;
     direct_backing_vreg: u32;
     projected_backing_vreg: u32;
-    has_index_vreg: bool;
+    has_index_vreg: bool8;
     index_vreg: u32;
-    has_folded_imm: bool;
+    has_folded_imm: bool8;
     folded_imm: u64;
     value_vreg: u32;
     index_value: u64;
@@ -784,7 +784,7 @@ public machine emit_byte_sequence_write(
     transition spec.has_result || !spec.runtime_indices_match || !spec.index_is_u64 || width == 0u8 {
         true -> BEV_ERR_INVALID,
         false -> {
-            let use_active: bool = spec.path_is_empty && spec.has_active_view;
+            let use_active: bool8 = spec.path_is_empty && spec.has_active_view;
             let pointer: u32 = match use_active {
                 true -> spec.active_view.backing_pointer,
                 false ->
@@ -840,21 +840,21 @@ public machine emit_byte_sequence_write(
 
 public data ByteSequenceReadSpec [copy] {
     place: u64;
-    has_result: bool;
-    path_is_empty: bool;
-    runtime_indices_match: bool;
-    index_is_u64: bool;
-    result_is_unsigned_int: bool;
+    has_result: bool8;
+    path_is_empty: bool8;
+    runtime_indices_match: bool8;
+    index_is_u64: bool8;
+    result_is_unsigned_int: bool8;
     result_bits: u64;
-    has_active_view: bool;
+    has_active_view: bool8;
     active_view: ActiveByteView;
     direct_backing_vreg: u32;
     projected_backing_vreg: u32;
-    has_index_vreg: bool;
+    has_index_vreg: bool8;
     index_vreg: u32;
-    has_folded_imm: bool;
+    has_folded_imm: bool8;
     folded_imm: u64;
-    is_owner_layout_place: bool;
+    is_owner_layout_place: bool8;
     index_value: u64;
     length_value: u64;
     obligation: u64;
@@ -889,7 +889,7 @@ public machine emit_byte_sequence_read(
                 zero_offset_folded: false
             },
         false -> {
-            let use_active: bool = spec.path_is_empty && spec.has_active_view;
+            let use_active: bool8 = spec.path_is_empty && spec.has_active_view;
             let pointer: u32 = match use_active {
                 true -> spec.active_view.backing_pointer,
                 false ->
@@ -992,16 +992,16 @@ public machine emit_byte_sequence_read(
 
 public data ByteSequenceLengthSpec [copy] {
     place: u64;
-    has_result: bool;
-    result_is_u64: bool;
-    is_bounded_view: bool;
+    has_result: bool8;
+    result_is_u64: bool8;
+    is_bounded_view: bool8;
     bounded_capacity: u64;
-    is_bounded_owned: bool;
+    is_bounded_owned: bool8;
     length_byte_offset: u32;
-    path_is_empty: bool;
-    has_active_view: bool;
+    path_is_empty: bool8;
+    has_active_view: bool8;
     active_view: ActiveByteView;
-    can_alias_length: bool;
+    can_alias_length: bool8;
     source_ptr_vreg: u32;
 }
 
@@ -1082,9 +1082,9 @@ public machine emit_byte_sequence_length(
 
 // Mirrors `byte_views.rs::byte_predicate`.
 public data BytePredicateSpec [copy] {
-    has_result: bool;
-    result_is_bool: bool;
-    count_is_u64: bool;
+    has_result: bool8;
+    result_is_bool: bool8;
+    count_is_u64: bool8;
     predicate_tag: u8;
     base_vreg: u32;
     count_vreg: u32;
@@ -1149,10 +1149,10 @@ public machine emit_byte_sequence_predicate(
 
 // Mirrors `byte_views.rs::byte_equal`.
 public data ByteEqualSpec [copy] {
-    has_result: bool;
-    result_is_bool: bool;
-    left_count_is_u64: bool;
-    right_count_is_u64: bool;
+    has_result: bool8;
+    result_is_bool: bool8;
+    left_count_is_u64: bool8;
+    right_count_is_u64: bool8;
     left_base_vreg: u32;
     left_count_vreg: u32;
     left_span_offset: u32;
@@ -1225,11 +1225,11 @@ public machine emit_byte_sequence_equal(
 // ============================================================================
 public data ElementViewReadSpec [copy] {
     place: u64;
-    has_result: bool;
-    index_is_u64: bool;
-    path_is_empty: bool;
-    runtime_indices_match: bool;
-    has_active_view: bool;
+    has_result: bool8;
+    index_is_u64: bool8;
+    path_is_empty: bool8;
+    runtime_indices_match: bool8;
+    has_active_view: bool8;
     active_view: ActiveElementView;
     fallback_stride: u32;
     fallback_backing_vreg: u32;
@@ -1282,12 +1282,12 @@ public machine emit_element_view_read(
     fps: @mutable [BevEmittedFootprint],
     spec: ElementViewReadSpec
 ) -> BevVregResult {
-    let use_active: bool = spec.path_is_empty && spec.has_active_view;
+    let use_active: bool8 = spec.path_is_empty && spec.has_active_view;
     let stride: u32 = match use_active {
         true -> spec.active_view.element_stride,
         false -> spec.fallback_stride
     };
-    let width_ok: bool = spec.byte_count == 1u32 || spec.byte_count == 2u32 || spec.byte_count == 4u32 || spec.byte_count == 8u32;
+    let width_ok: bool8 = spec.byte_count == 1u32 || spec.byte_count == 2u32 || spec.byte_count == 4u32 || spec.byte_count == 8u32;
     transition !spec.has_result || !spec.index_is_u64 || !spec.runtime_indices_match || stride == 0u32 || !width_ok {
         true -> BevVregResult {
                 status: BEV_ERR_INVALID,
@@ -1338,7 +1338,7 @@ public machine emit_element_view_read(
             transition addr.status != BEV_OK {
                 true -> addr,
                 false -> {
-                    let direct_disp: bool = |vlw|::admits_memory_displacement(st.arch, spec.byte_offset, spec.byte_count);
+                    let direct_disp: bool8 = |vlw|::admits_memory_displacement(st.arch, spec.byte_offset, spec.byte_count);
                     let load_base: BevVregResult = match direct_disp {
                         true -> addr,
                         false -> emit_addr_off(st, insts, addr.vreg, spec.byte_offset)
@@ -1385,13 +1385,13 @@ public machine emit_element_view_read(
 
 public data ElementViewLengthSpec [copy] {
     place: u64;
-    has_result: bool;
-    result_is_u64: bool;
+    has_result: bool8;
+    result_is_u64: bool8;
     length_byte_offset: u32;
-    path_is_empty: bool;
-    has_active_view: bool;
+    path_is_empty: bool8;
+    has_active_view: bool8;
     active_view: ActiveElementView;
-    can_alias_length: bool;
+    can_alias_length: bool8;
     source_ptr_vreg: u32;
 }
 
@@ -1472,7 +1472,7 @@ public machine emit_element_backing_pointer(
     fps: @mutable [BevEmittedFootprint],
     ptrs: @[|vlw|::ViewPlacePointer],
     place: u64,
-    has_active_view: bool,
+    has_active_view: bool8,
     active_backing_vreg: u32
 ) -> BevVregResult {
     transition has_active_view {
@@ -1522,16 +1522,16 @@ public data EstablishElementViewSpec [copy] {
     operation: u64;
     destination: u64;
     source_place: u64;
-    has_scalar_result: bool;
-    result_matches_destination: bool;
+    has_scalar_result: bool8;
+    result_matches_destination: bool8;
     result_multiplicity: u8;
-    has_qualifications: bool;
-    projected_quals_all_elements: bool;
-    has_claims: bool;
+    has_qualifications: bool8;
+    projected_quals_all_elements: bool8;
+    has_claims: bool8;
     source_access: u64;
-    place_matches_op_result: bool;
-    shape_matches_element: bool;
-    runtime_indices_match: bool;
+    place_matches_op_result: bool8;
+    shape_matches_element: bool8;
+    runtime_indices_match: bool8;
     descriptor_kind: u8;
     storage_kind: u8;
     extent_kind: u8;
@@ -1539,16 +1539,16 @@ public data EstablishElementViewSpec [copy] {
     live_length_header: u32;
     field_offset: u32;
     region_kind: u8;
-    has_accepted_fact: bool;
-    has_completed_words: bool;
+    has_accepted_fact: bool8;
+    has_completed_words: bool8;
     completed_backing_vreg: u32;
     completed_length_vreg: u32;
     source_base_vreg: u32;
     length_scale: u64;
-    source_length_is_u64: bool;
+    source_length_is_u64: bool8;
     source_length_vreg: u32;
-    start_is_u64: bool;
-    end_is_u64: bool;
+    start_is_u64: bool8;
+    end_is_u64: bool8;
     start_vreg: u32;
     end_vreg: u32;
     element_stride: u32;
@@ -1565,10 +1565,10 @@ machine resolve_region_backing_and_length(
     insts: @mutable [BevEmittedInst],
     fps: @mutable [BevEmittedFootprint],
     spec: EstablishElementViewSpec,
-    has_base: bool,
+    has_base: bool8,
     base_vreg: u32,
     backing_in: u32,
-    has_indices: bool
+    has_indices: bool8
 ) -> BackingAndLength {
     let keys: BevConstraintKeys = st.keys;
     transition spec.region_kind == REGION_WHOLE_COLLECTION {
@@ -1782,7 +1782,7 @@ machine resolve_region_backing_and_length(
                                                         false -> {
                                                             let str_r: BevVregResult = emit_mat_i64(st, insts, spec.element_stride as u64);
                                                             let len_r: BevVregResult = alloc_vreg(st);
-                                                            let need_x86_hi: bool = st.arch == |vlw|::ARCH_X86_64;
+                                                            let need_x86_hi: bool8 = st.arch == |vlw|::ARCH_X86_64;
                                                             let hi_r: BevVregResult = match need_x86_hi {
                                                                 true -> alloc_vreg(st),
                                                                 false -> BevVregResult { status: BEV_OK, vreg: 0u32, zero_offset_folded: false }
@@ -1862,13 +1862,13 @@ public machine emit_establish_element_view(
         true -> BEV_ERR_CAPACITY,
         false -> {
             let dup: |vlw|::ViewVregResult = |vlw|::lookup_place_pointer(ptrs, plen, spec.destination);
-            let mult_ok: bool = spec.result_multiplicity == |vlw|::MULT_UNRESTRICTED || spec.result_multiplicity == |vlw|::MULT_AFFINE;
-            let access_ok: bool = spec.source_access == |sv|::ACCESS_SHARED_BORROW || spec.source_access == |sv|::ACCESS_MUTABLE_BORROW;
-            let fixed_zero_whole: bool = spec.extent_kind == EXTENT_FIXED && spec.fixed_length == 0u64 && (spec.region_kind == REGION_WHOLE_COLLECTION
+            let mult_ok: bool8 = spec.result_multiplicity == |vlw|::MULT_UNRESTRICTED || spec.result_multiplicity == |vlw|::MULT_AFFINE;
+            let access_ok: bool8 = spec.source_access == |sv|::ACCESS_SHARED_BORROW || spec.source_access == |sv|::ACCESS_MUTABLE_BORROW;
+            let fixed_zero_whole: bool8 = spec.extent_kind == EXTENT_FIXED && spec.fixed_length == 0u64 && (spec.region_kind == REGION_WHOLE_COLLECTION
                 || spec.region_kind == REGION_WHOLE_REPRESENTATION);
-            let completed_bad: bool = !fixed_zero_whole && spec.has_completed_words && (spec.storage_kind != STORAGE_BORROWED || spec.field_offset != 0u32
+            let completed_bad: bool8 = !fixed_zero_whole && spec.has_completed_words && (spec.storage_kind != STORAGE_BORROWED || spec.field_offset != 0u32
                 || indices.length > 0u64);
-            let valid: bool = !spec.has_scalar_result && spec.result_matches_destination && mult_ok && !spec.has_qualifications && spec.projected_quals_all_elements
+            let valid: bool8 = !spec.has_scalar_result && spec.result_matches_destination && mult_ok && !spec.has_qualifications && spec.projected_quals_all_elements
                 && !spec.has_claims && access_ok && dup.status != |vlw|::VLW_OK && spec.place_matches_op_result && spec.shape_matches_element
                 && spec.runtime_indices_match && !completed_bad;
             transition !valid {
@@ -1877,7 +1877,7 @@ public machine emit_establish_element_view(
                     transition slen >= slots.length || plen >= ptrs.length {
                         true -> BEV_ERR_CAPACITY,
                         false -> {
-                            let use_completed: bool = !fixed_zero_whole && spec.has_completed_words;
+                            let use_completed: bool8 = !fixed_zero_whole && spec.has_completed_words;
                             let base_r: BevVregResult = match use_completed {
                                 true -> BevVregResult { status: BEV_OK, vreg: 0u32, zero_offset_folded: false },
                                 false ->

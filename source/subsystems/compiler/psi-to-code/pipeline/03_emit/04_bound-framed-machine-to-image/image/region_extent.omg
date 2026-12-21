@@ -46,7 +46,7 @@ public data FinalImageLayout [copy] {
 }
 
 public data FinalImageSymbol [copy] {
-    valid: bool;
+    valid: bool8;
     kind: u8;
     section: u8;
     offset: u64;
@@ -54,7 +54,7 @@ public data FinalImageSymbol [copy] {
 }
 
 public data OptAddr [copy] {
-    some: bool;
+    some: bool8;
     address: u64;
 }
 
@@ -62,7 +62,7 @@ public data SharedLibraryExport [copy] {
     symbol_index: u64;
     name_start: u64;
     name_len: u64;
-    has_ordinal: bool;
+    has_ordinal: bool8;
     ordinal: u16;
 }
 
@@ -168,7 +168,7 @@ machine slice_eq(
     l1: u64,
     s2: u64,
     l2: u64
-) -> bool {
+) -> bool8 {
     match l1 == l2 && s1 <= pool.length && l1 <= pool.length - s1 && s2 <= pool.length && l2 <= pool.length - s2 {
         true -> cmp(@pool[s1..s1 + l1], @pool[s2..s2 + l2], 0u64),
         _ -> false
@@ -178,7 +178,7 @@ machine slice_eq(
         a: @[u8],
         b: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && i <= a.length
         terminates by a.length - i {
         transition i < a.length {
@@ -196,7 +196,7 @@ machine slice_contains_nul(
     pool: @[u8],
     start: u64,
     len: u64
-) -> bool {
+) -> bool8 {
     match start <= pool.length && len <= pool.length - start {
         true -> scan(@pool[start..start + len], 0u64),
         _ -> true
@@ -205,7 +205,7 @@ machine slice_contains_nul(
     machine scan(
         s: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= s.length
         terminates by s.length - i {
         transition i < s.length {
@@ -268,7 +268,7 @@ public machine validate_shared_library_exports(
     data_len: u64,
     name_pool: @[u8],
     exports: @[SharedLibraryExport],
-    allow_ordinals: bool
+    allow_ordinals: bool8
 ) -> u8 {
     match exports.length == 0u64 {
         true -> EXP_ERR_EMPTY_ROSTER,
@@ -280,7 +280,7 @@ public machine validate_shared_library_exports(
         limit: u64,
         prior_index: u64,
         ord: u16
-    ) -> bool
+    ) -> bool8
         requires limit <= exports.length && prior_index <= limit
         terminates by limit - prior_index {
         transition prior_index < limit {
@@ -300,7 +300,7 @@ public machine validate_shared_library_exports(
         prior_index: u64,
         ns: u64,
         nl: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= exports.length && prior_index <= limit
         terminates by limit - prior_index {
         transition prior_index < limit {
@@ -319,15 +319,15 @@ public machine validate_shared_library_exports(
         data_len: u64,
         name_pool: @[u8],
         exports: @[SharedLibraryExport],
-        allow_ordinals: bool,
+        allow_ordinals: bool8,
         export_index: u64,
-        has_previous_ordinal: bool,
+        has_previous_ordinal: bool8,
         previous_ordinal: u16,
-        ordinals_strict: bool,
-        has_previous_name: bool,
+        ordinals_strict: bool8,
+        has_previous_name: bool8,
         previous_name_start: u64,
         previous_name_len: u64,
-        names_strict: bool
+        names_strict: bool8
     ) -> u8
         requires export_index <= exports.length
         terminates by exports.length - export_index {
@@ -416,21 +416,21 @@ public machine validate_shared_library_exports(
                                     false -> EXP_ERR_INVALID_SYMBOL,
                                     _ -> {
                                         let sym: FinalImageSymbol = symbols[ex.symbol_index];
-                                        let sym_ok: bool = sym.valid && sym.size > 0u64 && ((sym.kind == SYM_KIND_FUNCTION && sym.section == |rel|::SEC_TEXT
+                                        let sym_ok: bool8 = sym.valid && sym.size > 0u64 && ((sym.kind == SYM_KIND_FUNCTION && sym.section == |rel|::SEC_TEXT
                                             && sym.offset <= text_len && sym.size <= text_len - sym.offset) || (sym.kind == SYM_KIND_OBJECT && sym.section == |rel|::SEC_DATA
                                             && sym.offset <= data_len && sym.size <= data_len - sym.offset));
                                         match sym_ok {
                                             true -> {
-                                                let next_has_ordinal: bool = has_previous_ordinal || ex.has_ordinal;
+                                                let next_has_ordinal: bool8 = has_previous_ordinal || ex.has_ordinal;
                                                 let next_ordinal: u16 = match ex.has_ordinal {
                                                     true -> ex.ordinal,
                                                     _ -> previous_ordinal
                                                 };
-                                                let next_ordinals_strict: bool = match ex.has_ordinal && has_previous_ordinal {
+                                                let next_ordinals_strict: bool8 = match ex.has_ordinal && has_previous_ordinal {
                                                     true -> ordinals_strict && ex.ordinal > previous_ordinal,
                                                     _ -> ordinals_strict
                                                 };
-                                                let next_has_name: bool = has_previous_name || ex.name_len > 0u64;
+                                                let next_has_name: bool8 = has_previous_name || ex.name_len > 0u64;
                                                 let next_name_start: u64 = match ex.name_len > 0u64 {
                                                     true -> ex.name_start,
                                                     _ -> previous_name_start
@@ -439,7 +439,7 @@ public machine validate_shared_library_exports(
                                                     true -> ex.name_len,
                                                     _ -> previous_name_len
                                                 };
-                                                let next_names_strict: bool = match ex.name_len > 0u64 && has_previous_name {
+                                                let next_names_strict: bool8 = match ex.name_len > 0u64 && has_previous_name {
                                                     true -> names_strict && name_order == 1u8,
                                                     _ -> names_strict
                                                 };
@@ -476,14 +476,14 @@ public machine validate_shared_library_exports(
 machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     scan(a, b, 0u64)
 
     machine scan(
         a: @[u8; 32],
         b: @[u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32u64
         terminates by 32u64 - i {
         transition i < 32u64 {
@@ -919,7 +919,7 @@ public machine replay_extent_slices(
         region_index: u64,
         cursor: u64,
         gap_index: u64,
-        gaps_ok: bool
+        gaps_ok: bool8
     ) -> u8
         requires header.region_count <= placed_regions.length
             && header.gap_count <= placed_gaps.length
@@ -961,7 +961,7 @@ public machine replay_extent_slices(
                                         match gap_res == EXTENT_ERR_ADDRESS_OVERFLOW {
                                             true -> EXTENT_ERR_ADDRESS_OVERFLOW,
                                             _ -> {
-                                                let next_gaps_ok: bool = gaps_ok && gap_res == EXTENT_OK;
+                                                let next_gaps_ok: bool8 = gaps_ok && gap_res == EXTENT_OK;
                                                 match r.section_offset > 18446744073709551615u64 - header.base_address {
                                                     true -> EXTENT_ERR_ADDRESS_OVERFLOW,
                                                     _ ->

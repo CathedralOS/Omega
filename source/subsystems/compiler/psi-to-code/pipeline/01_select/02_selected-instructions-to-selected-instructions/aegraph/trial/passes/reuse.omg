@@ -12,20 +12,20 @@ public data ReuseSnapshotKey [copy] {
     input_sig: u64;
     env_sig: u64;
     class_id: u32;
-    has_ranges: bool;
+    has_ranges: bool8;
 }
 
 public data ReuseSnapshot [copy] {
     key: ReuseSnapshotKey;
     output_sig: u64;
-    changed: bool;
+    changed: bool8;
 }
 
 public data ReuseLookupResult [copy] {
     index: u64;
     output_sig: u64;
-    hit: bool;
-    changed: bool;
+    hit: bool8;
+    changed: bool8;
 }
 
 public data ReuseCounters [copy] {
@@ -42,7 +42,7 @@ public machine reuse_empty_counters(
 public machine reuse_snapshot_key_eq(
     left: ReuseSnapshotKey,
     right: ReuseSnapshotKey
-) -> bool {
+) -> bool8 {
     left.
 
     machine == right.machine && left.class_id == right.class_id && left.model_sig == right.model_sig && left.keys_sig == right.keys_sig && left.has_ranges == right.has_ranges && left.ranges_sig == right.ranges_sig && left.input_sig == right.input_sig && left.env_sig == right.env_sig
@@ -52,7 +52,7 @@ machine u64_is_sorted_loop(
     items: @[u64],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= items.length && idx <= len
     terminates by len - idx {
     transition len < 2u64 || idx >= len - 1u64 {
@@ -173,7 +173,7 @@ machine contains_sorted_u64_loop(
     low_index: u64,
     remaining_span: u64,
     needle: u64
-) -> bool
+) -> bool8
     requires low_index <= items.length && remaining_span <= items.length - low_index
     terminates by remaining_span {
     transition remaining_span == 0u64 {
@@ -204,7 +204,7 @@ public machine reuse_contains_sorted_u64(
     items: @[u64],
     len: u64,
     needle: u64
-) -> bool
+) -> bool8
     requires len <= items.length {
     contains_sorted_u64_loop(items, 0u64, len, needle)
 }
@@ -213,7 +213,7 @@ machine snapshots_is_sorted_loop(
     rows: @[ReuseSnapshot],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= rows.length && idx <= len
     terminates by len - idx {
     transition len < 2u64 || idx >= len - 1u64 {
@@ -333,7 +333,7 @@ machine compact_non_excluded_loop(
         true -> write_idx,
         _ -> {
             let row: ReuseSnapshot = rows[read_idx];
-            let is_excluded: bool = reuse_contains_sorted_u64(excluded, excluded_len, row.key.machine);
+            let is_excluded: bool8 = reuse_contains_sorted_u64(excluded, excluded_len, row.key.machine);
             transition is_excluded {
                 true -> compact_non_excluded_loop(rows, row_count, excluded, excluded_len, read_idx + 1u64, write_idx),
                 _ -> {
@@ -478,7 +478,7 @@ public machine reuse_capture_into(
     capacity_cap: u64,
     key: ReuseSnapshotKey,
     output_sig: u64,
-    changed: bool
+    changed: bool8
 ) -> u64
     requires row_count <= rows.length
     ensures result <= rows.length {

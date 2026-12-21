@@ -89,14 +89,14 @@ public data InstallResult [copy] {
     selection_count: u64;
     selections: [AdmittedSelection; 16];
     error_boundary: u64;
-    empty_fast_path: bool;
+    empty_fast_path: bool8;
 }
 
 public data InstalledCallingApp [copy] {
     abi_id: u64;
     call_policy: u64;
-    syscall_plan_matches: bool;
-    valid_entry_mechanism: bool;
+    syscall_plan_matches: bool8;
+    valid_entry_mechanism: bool8;
 }
 
 public data RetainedNativeBindingRow [copy] {
@@ -106,18 +106,18 @@ public data RetainedNativeBindingRow [copy] {
     binding_kind: u64;
     syscall_number: u64;
     receipt_digest: u64;
-    contract_ok: bool;
-    has_identity: bool;
-    competes_with_provider: bool;
-    competes_with_builtin: bool;
-    in_execution_scope: bool;
-    mech_ok: bool;
-    dispatch_ok: bool;
+    contract_ok: bool8;
+    has_identity: bool8;
+    competes_with_provider: bool8;
+    competes_with_builtin: bool8;
+    in_execution_scope: bool8;
+    mech_ok: bool8;
+    dispatch_ok: bool8;
 }
 
 public data NativeBindingInput [copy] {
     target_native_policy: u64;
-    syscall_target_supported: bool;
+    syscall_target_supported: bool8;
     row_count: u64;
     rows: [RetainedNativeBindingRow; 16];
     calling_count: u64;
@@ -134,7 +134,7 @@ public data NativeBindingResult [copy] {
     status: u64;
     settled_count: u64;
     settled: [SettledNativeBinding; 16];
-    empty_fast_path: bool;
+    empty_fast_path: bool8;
 }
 
 // =========================================================================
@@ -143,7 +143,7 @@ public data NativeBindingResult [copy] {
 
 machine is_valid_binding_kind(
     kind: u64
-) -> bool {
+) -> bool8 {
     kind == NB_IMPORT || kind == NB_FUNCTION_FIELD || kind == NB_SYSCALL
 }
 
@@ -155,7 +155,7 @@ machine cands_is_sorted(
     arr: @[CandidateRow],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= arr.length
     terminates by n - i {
     transition i < n {
@@ -207,7 +207,7 @@ machine sel_is_sorted(
     arr: @[SelectedAdapterRow],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= arr.length
     terminates by n - i {
     transition i < n {
@@ -325,7 +325,7 @@ machine chunk_req_uniform(
     i: u64,
     end: u64,
     req: u64
-) -> bool
+) -> bool8
     requires i <= end && end <= arr.length
     terminates by end - i {
     transition i < end {
@@ -343,7 +343,7 @@ machine selected_range_matches_cand(
     j: u64,
     end: u64,
     cand: CandidateRow
-) -> bool
+) -> bool8
     requires j <= end && end <= sel.length
     terminates by end - j {
     transition j < end {
@@ -534,7 +534,7 @@ machine rows_has_dup_inner(
     target_bid: u64,
     j: u64,
     n: u64
-) -> bool
+) -> bool8
     requires j <= n && n <= rows.length
     terminates by n - j {
     transition j < n {
@@ -551,7 +551,7 @@ machine rows_has_dup_boundary(
     rows: @[RetainedNativeBindingRow],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= rows.length
     terminates by n - i {
     transition i < n {
@@ -1113,7 +1113,7 @@ machine calling_is_sorted(
     arr: @[InstalledCallingApp],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= arr.length
     terminates by n - i {
     transition i < n {
@@ -1246,7 +1246,7 @@ machine rows_boundary_strictly_increasing(
     rows: @[RetainedNativeBindingRow],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= rows.length
     terminates by n - i {
     transition i < n {
@@ -1263,7 +1263,7 @@ machine u64_has_adjacent_dup(
     arr: @[u64],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= arr.length
     terminates by n - i {
     transition i < n {
@@ -1421,8 +1421,8 @@ public machine select_provider_candidates_unbounded(
                     out
                 },
                 _ -> {
-                    let cands_direct: bool = cands_n <= 1 || cands_is_sorted(candidates, 1, cands_n);
-                    let sel_direct: bool = sel_n <= 1 || sel_is_sorted(selected, 1, sel_n);
+                    let cands_direct: bool8 = cands_n <= 1 || cands_is_sorted(candidates, 1, cands_n);
+                    let sel_direct: bool8 = sel_n <= 1 || sel_is_sorted(selected, 1, sel_n);
                     match !cands_direct && sorted_cands_scratch.length < cands_n {
                         true -> {
                             out.status = PI_ERR_CAPACITY;
@@ -1493,7 +1493,7 @@ public machine select_provider_candidates_unbounded(
 
 machine settle_nb_rows_unbounded_loop(
     target_native_policy: u64,
-    syscall_target_supported: bool,
+    syscall_target_supported: bool8,
     rows: @[RetainedNativeBindingRow],
     i: u64,
     rows_n: u64,
@@ -1534,7 +1534,7 @@ machine settle_nb_rows_unbounded_loop(
                                                     ),
                                                 _ -> {
                                                     let pos: u64 = pp_calling_lt(sorted_calling, 0, calling_n, row.abi_id);
-                                                    let is_unique: bool = match pos < calling_n && sorted_calling[pos].abi_id == row.abi_id {
+                                                    let is_unique: bool8 = match pos < calling_n && sorted_calling[pos].abi_id == row.abi_id {
                                                         true ->
                                                             match pos + 1 < calling_n && sorted_calling[pos + 1].abi_id == row.abi_id {
                                                                 true -> false,
@@ -1624,7 +1624,7 @@ machine settle_nb_rows_unbounded_loop(
 
 machine run_settle_nb_with_calling(
     target_native_policy: u64,
-    syscall_target_supported: bool,
+    syscall_target_supported: bool8,
     rows: @[RetainedNativeBindingRow],
     rows_n: u64,
     active_calling: @[InstalledCallingApp],
@@ -1658,7 +1658,7 @@ machine run_settle_nb_with_calling(
 
 public machine settle_native_bindings_unbounded(
     target_native_policy: u64,
-    syscall_target_supported: bool,
+    syscall_target_supported: bool8,
     rows: @[RetainedNativeBindingRow],
     calling: @[InstalledCallingApp],
     boundary_ids_scratch: @mutable [u64],
@@ -1674,14 +1674,14 @@ public machine settle_native_bindings_unbounded(
             out
         },
         _ -> {
-            let strictly_inc: bool = rows_n <= 1 || rows_boundary_strictly_increasing(rows, 1, rows_n);
+            let strictly_inc: bool8 = rows_n <= 1 || rows_boundary_strictly_increasing(rows, 1, rows_n);
             match !strictly_inc && boundary_ids_scratch.length < rows_n {
                 true -> {
                     out.status = NB_ERR_CAPACITY;
                     out
                 },
                 _ -> {
-                    let has_dup: bool = match strictly_inc {
+                    let has_dup: bool8 = match strictly_inc {
                         true -> false,
                         _ -> {
                             copy_row_boundary_ids_loop(rows, boundary_ids_scratch, 0, rows_n);
@@ -1696,7 +1696,7 @@ public machine settle_native_bindings_unbounded(
                         },
                         _ -> {
                             let calling_n: u64 = calling.length;
-                            let calling_direct: bool = calling_n <= 1 || calling_is_sorted(calling, 1, calling_n);
+                            let calling_direct: bool8 = calling_n <= 1 || calling_is_sorted(calling, 1, calling_n);
                             match !calling_direct && sorted_calling_scratch.length < calling_n {
                                 true -> {
                                     out.status = NB_ERR_CAPACITY;

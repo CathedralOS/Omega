@@ -13,7 +13,7 @@ public machine run_fixed_view_copy_recovery_test<const Test: FixedViewCopyRecove
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

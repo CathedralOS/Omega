@@ -15,7 +15,7 @@ public machine run_body_object_pools_test<const Test: BodyObjectPoolsTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

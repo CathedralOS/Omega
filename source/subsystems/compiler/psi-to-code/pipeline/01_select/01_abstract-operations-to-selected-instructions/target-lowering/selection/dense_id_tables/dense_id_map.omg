@@ -13,7 +13,7 @@ public const TABLE_STATUS_INVALID_HEADER: u8 = 4u8;
 const MAXIMUM_U64: u64 = 18446744073709551615u64;
 
 public data DenseIdSlot [copy] {
-    occupied: bool;
+    occupied: bool8;
     payload: u64;
 }
 
@@ -24,14 +24,14 @@ public data DenseIdMapHeader [copy] {
 }
 
 public data DenseIdLookupResult [copy] {
-    found: bool;
+    found: bool8;
     payload: u64;
 }
 
 public data DenseIdMutateResult [copy] {
     status: u8;
     header: DenseIdMapHeader;
-    had_previous: bool;
+    had_previous: bool8;
     previous_payload: u64;
 }
 
@@ -53,7 +53,7 @@ public machine dense_id_map_empty(
 public machine dense_id_map_header_valid(
     header: DenseIdMapHeader,
     backing_capacity: u64
-) -> bool {
+) -> bool8 {
     match header.slot_count <= backing_capacity && header.entry_count <= header.slot_count {
         false -> false,
         true ->
@@ -92,7 +92,7 @@ public machine dense_id_map_contains(
     header: DenseIdMapHeader,
     slots: @[DenseIdSlot],
     identity: u64
-) -> bool {
+) -> bool8 {
     dense_id_map_get(header, slots, identity).found
 }
 
@@ -524,7 +524,7 @@ machine compare_occupied_streams(
     right_slots: @[DenseIdSlot],
     right_cursor: u64,
     remaining_entries: u64
-) -> bool
+) -> bool8
     requires left_cursor <= left_slot_count && left_slot_count <= left_slots.length
     requires right_cursor <= right_slot_count && right_slot_count <= right_slots.length
     terminates by remaining_entries {
@@ -569,7 +569,7 @@ public machine dense_id_map_equals_canonical(
     left_slots: @[DenseIdSlot],
     right_header: DenseIdMapHeader,
     right_slots: @[DenseIdSlot]
-) -> bool {
+) -> bool8 {
     match dense_id_map_header_valid(left_header, left_slots.length) && dense_id_map_header_valid(right_header, right_slots.length) && left_header.slot_count <= left_slots.length
             && right_header.slot_count <= right_slots.length {
         false -> false,

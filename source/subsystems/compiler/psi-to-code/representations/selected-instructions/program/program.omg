@@ -17,7 +17,7 @@ use ranges_and_sets/value_ranges.omg as sp_vr;
 
 public machine prog_is_valid_scalar_storage_codec_word(
     word: u64
-) -> bool {
+) -> bool8 {
     |sp_pc|::is_valid_scalar_storage_codec_word(word)
 }
 
@@ -42,7 +42,7 @@ public machine prog_contracts_find_function_abi_csr(
 
 public machine prog_provenance_is_empty(
     p: @|sp_prov|::SelectedInstructionProvenance
-) -> bool {
+) -> bool8 {
     |sp_prov|::prov_is_empty(p)
 }
 
@@ -53,14 +53,14 @@ public machine prog_provenance_work_settles_slices(
     edge_count: u64,
     work: @[|sp_prov|::WorkSettlement],
     work_count: u64
-) -> bool
+) -> bool8
     requires op_count <= operations.length && edge_count <= edges.length && work_count <= work.length {
     |sp_prov|::prov_work_settles_only_claimed_sites_slices(operations, op_count, edges, edge_count, work, work_count)
 }
 
 public machine prog_fn_ids_are_positions(
     f: @|sp_sf|::SelectedFunctionSummary
-) -> bool {
+) -> bool8 {
     |sp_sf|::fn_ids_are_positions(f)
 }
 
@@ -79,14 +79,14 @@ public machine prog_fn_ids_are_positions_slice(
     vreg_len: u64,
     param_blocks: @[|sp_sf|::StructuralBlockParamEntry],
     param_block_len: u64
-) -> bool {
+) -> bool8 {
     |sp_sf|::fn_ids_are_positions_slice(block_ids, block_len, vregs, vreg_len, param_blocks, param_block_len)
 }
 
 public machine prog_fn_is_entry_register_header(
     f: @|sp_sf|::SelectedFunctionHeader,
     reg: |sp_sf|::VRegDescriptor
-) -> bool {
+) -> bool8 {
     |sp_sf|::fn_is_entry_register_header(f, reg)
 }
 
@@ -101,7 +101,7 @@ public machine prog_functions_table_push_slice(
     page_metas: @mutable [|sp_sf|::FunctionPageMeta],
     entries: @mutable [|sp_sf|::FunctionSlotRef],
     machine_id: u64
-) -> bool {
+) -> bool8 {
     |sp_sf|::functions_table_push_slice(tbl, page_metas, entries, machine_id)
 }
 
@@ -112,7 +112,7 @@ public machine prog_functions_table_replace_shared_slice(
     index: u64,
     machine_id: u64,
     new_storage_id: u64
-) -> bool {
+) -> bool8 {
     |sp_sf|::functions_table_replace_shared_slice(tbl, page_metas, entries, index, machine_id, new_storage_id)
 }
 
@@ -137,7 +137,7 @@ public machine prog_sparse_bitset_set_slice(
     header: @mutable |sp_sb|::SparseBitSetHeader,
     words: @mutable [|sp_sb|::SparseWord],
     id: u32
-) -> bool {
+) -> bool8 {
     |sp_sb|::sparse_bitset_set_slice(header, words, id)
 }
 
@@ -153,7 +153,7 @@ public machine prog_sparse_bitset_test_slice(
     words: @[|sp_sb|::SparseWord],
     len: u64,
     id: u32
-) -> bool {
+) -> bool8 {
     |sp_sb|::sparse_bitset_test_slice(words, len, id)
 }
 
@@ -177,7 +177,7 @@ public machine prog_bitset_builder_set_slice(
     dense: @mutable [u64],
     overflow: @mutable [|sp_sb|::SparseWord],
     id: u32
-) -> bool {
+) -> bool8 {
     |sp_sb|::bitset_builder_set_slice(header, dense, overflow, id)
 }
 
@@ -187,13 +187,13 @@ public machine prog_bitset_builder_finish_slice(
     overflow: @[|sp_sb|::SparseWord],
     out_header: @mutable |sp_sb|::SparseBitSetHeader,
     out_words: @mutable [|sp_sb|::SparseWord]
-) -> bool {
+) -> bool8 {
     |sp_sb|::bitset_builder_finish_slice(header, dense, overflow, out_header, out_words)
 }
 
 public machine prog_dispatch_source_local(
     local_slot: u32,
-    has_place: bool,
+    has_place: bool8,
     place_id: u64
 ) -> |sp_sc|::SelectedCaseDispatchSource {
     |sp_sc|::dispatch_source_local(local_slot, has_place, place_id)
@@ -212,7 +212,7 @@ public machine prog_case_edge_push_payload_slice(
     edge: @mutable |sp_sc|::SelectedStructuralCaseEdgeHeader,
     payloads: @mutable [|sp_sc|::SelectedCasePayloadBinding],
     binding: |sp_sc|::SelectedCasePayloadBinding
-) -> bool {
+) -> bool8 {
     |sp_sc|::case_edge_push_payload_slice(edge, payloads, binding)
 }
 
@@ -243,7 +243,7 @@ public machine prog_value_ranges_verify_for_function_slices(
     block_offset_count: u64,
     block_entries: @[|sp_vr|::RegisterRangeEntry],
     block_entry_count: u64,
-    ids_are_positions: bool,
+    ids_are_positions: bool8,
     virtual_register_ids: @[u32],
     virtual_register_count: u64,
     block_ids: @[u32],
@@ -316,7 +316,7 @@ public machine prog_contracts_record_inlined_callee_slice(
     inlined_callees: @mutable [|sp_pc|::InlinedCalleeRecord],
     count: @mutable u64,
     record: |sp_pc|::InlinedCalleeRecord
-) -> bool {
+) -> bool8 {
     |sp_pc|::contracts_record_inlined_callee_slice(inlined_callees, count, record)
 }
 
@@ -324,7 +324,7 @@ public machine prog_contracts_contains_inlined_callee_slice(
     inlined_callees: @[|sp_pc|::InlinedCalleeRecord],
     count: u64,
     record: |sp_pc|::InlinedCalleeRecord
-) -> bool {
+) -> bool8 {
     |sp_pc|::contracts_contains_inlined_callee_slice(inlined_callees, count, record)
 }
 

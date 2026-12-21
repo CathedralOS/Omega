@@ -5,10 +5,10 @@ use scalar_array_lowering.omg as sal;
 
 public machine scalar_array_is_byte_slice_candidate(
     element_count: u64,
-    element_is_u8: bool,
+    element_is_u8: bool8,
     shape_byte_size: u64,
     shape_alignment: u64
-) -> bool {
+) -> bool8 {
     |svt|::is_byte_slice_array_candidate_shape(element_count, element_is_u8, shape_byte_size, shape_alignment)
 }
 
@@ -32,12 +32,12 @@ public machine scalar_array_immutable_set_contains_slices(
     overflow_entries: @[u64],
     overflow_slots: @[u32],
     place_id: u64
-) -> bool {
+) -> bool8 {
     |sal|::immutable_byte_seq_set_contains_slices(hdr, overflow_entries, overflow_slots, place_id)
 }
 
 public machine scalar_array_analyze_byte_slice_aliases_slices(
-    has_structural: bool,
+    has_structural: bool8,
     structural_params: @[|sal|::SaStructuralParam],
     function_param_values: @[u32],
     blocks: @[|sal|::SaBlockSpan],
@@ -84,7 +84,7 @@ public machine scalar_array_plan_is_aliased_array_slices(
     hdr: |sal|::ByteSliceArrayAliasPlanHeader,
     aliases: @[|sal|::ByteSliceArrayAlias],
     operation_id: u32
-) -> bool {
+) -> bool8 {
     |sal|::plan_is_aliased_array_slices(hdr, aliases, operation_id)
 }
 
@@ -92,7 +92,7 @@ public machine scalar_array_plan_is_elidable_read_slices(
     hdr: |sal|::ByteSliceArrayAliasPlanHeader,
     elidable_reads: @[u32],
     operation_id: u32
-) -> bool {
+) -> bool8 {
     |sal|::plan_is_elidable_read_slices(hdr, elidable_reads, operation_id)
 }
 
@@ -116,9 +116,9 @@ public machine scalar_array_propagate_immutable_byte_sequences_csr(
     csr_offsets: @[u32],
     csr_destinations: @[u32],
     written_places: @[u32],
-    is_immutable_sequence: @mutable [bool],
+    is_immutable_sequence: @mutable [bool8],
     worklist: @mutable [u32]
-) -> bool {
+) -> bool8 {
     |svt|::propagate_immutable_byte_sequences_csr(csr_offsets, csr_destinations, written_places, is_immutable_sequence, worklist)
 }
 

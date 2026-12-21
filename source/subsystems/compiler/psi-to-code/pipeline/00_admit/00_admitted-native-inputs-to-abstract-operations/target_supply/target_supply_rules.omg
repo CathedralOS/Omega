@@ -100,7 +100,7 @@ public machine select_boundary_leaf_key(
     machine_identity_hash: u64,
     callable_identity_hash: u64
 ) -> DirectLeafKey {
-    let uses_semantic_declaration: bool = boundary_kind == BOUNDARY_KIND_TRAIT || execution_kind != EXECUTION_KIND_PROVIDER;
+    let uses_semantic_declaration: bool8 = boundary_kind == BOUNDARY_KIND_TRAIT || execution_kind != EXECUTION_KIND_PROVIDER;
     let declaration_hash: u64 = match uses_semantic_declaration {
         true -> semantic_declaration_hash,
         false -> machine_identity_hash
@@ -117,12 +117,12 @@ public machine select_boundary_leaf_key(
 public machine classify_calling_application_admission(
     candidate: CallingApplicationRow,
     native_target_id: u64,
-    filter_by_abi: bool,
+    filter_by_abi: bool8,
     required_abi_hash: u64,
     existing_rows: @[CallingApplicationRow]
 ) -> u64 {
-    let matches_target: bool = candidate.target_id == native_target_id;
-    let matches_abi: bool = !filter_by_abi || candidate.abi_hash == required_abi_hash;
+    let matches_target: bool8 = candidate.target_id == native_target_id;
+    let matches_abi: bool8 = !filter_by_abi || candidate.abi_hash == required_abi_hash;
     transition matches_target && matches_abi {
         false -> {
             CALLING_ADMIT_SKIP_FILTERED
@@ -136,7 +136,7 @@ public machine classify_calling_application_admission(
         incoming: CallingApplicationRow,
         rows: @[CallingApplicationRow],
         row_index: u64,
-        already_present: bool
+        already_present: bool8
     ) -> u64
         requires row_index <= rows.length
         terminates by (rows.length - row_index) -> |nat|::Nat::Descending {
@@ -149,8 +149,8 @@ public machine classify_calling_application_admission(
             },
             false -> {
                 let existing: CallingApplicationRow = rows[row_index];
-                let same_abi: bool = existing.abi_hash == incoming.abi_hash;
-                let exact_match: bool = same_abi && existing.commitment_hash == incoming.commitment_hash && existing.promise_hash == incoming.promise_hash
+                let same_abi: bool8 = existing.abi_hash == incoming.abi_hash;
+                let exact_match: bool8 = same_abi && existing.commitment_hash == incoming.commitment_hash && existing.promise_hash == incoming.promise_hash
                     && existing.target_id == incoming.target_id;
                 transition exact_match {
                     true -> {
@@ -185,8 +185,8 @@ public machine validate_plain_external_binding(
         target_row: ExternalBindingEntry,
         entries: @[ExternalBindingEntry],
         row_index: u64,
-        seen_slot: bool,
-        saw_exact_match: bool
+        seen_slot: bool8,
+        saw_exact_match: bool8
     ) -> u64
         requires row_index <= entries.length
         terminates by (entries.length - row_index) -> |nat|::Nat::Descending {
@@ -206,7 +206,7 @@ public machine validate_plain_external_binding(
             },
             false -> {
                 let entry: ExternalBindingEntry = entries[row_index];
-                let same_slot: bool = entry.requirement_identity_hash == target_row.requirement_identity_hash && entry.target_id == target_row.target_id;
+                let same_slot: bool8 = entry.requirement_identity_hash == target_row.requirement_identity_hash && entry.target_id == target_row.target_id;
                 transition same_slot {
                     false -> {
                         scan_rows(target_row, entries, row_index + 1u64, seen_slot, saw_exact_match)
@@ -217,7 +217,7 @@ public machine validate_plain_external_binding(
                                 EXTERNAL_BINDING_REFUSE_MISSING_OR_DUPLICATE
                             },
                             false -> {
-                                let exact: bool = entry.payload_digest_hash == target_row.payload_digest_hash;
+                                let exact: bool8 = entry.payload_digest_hash == target_row.payload_digest_hash;
                                 scan_rows(target_row, entries, row_index + 1u64, true, exact)
                             }
                         }
@@ -231,8 +231,8 @@ public machine validate_plain_external_binding(
 // Validate composition mode vs verified component evidence matching `SelectedProviderRealization::from_checked`.
 public machine validate_composition_mode_and_component(
     composition_mode: u64,
-    has_component: bool,
-    component_matches_plan: bool
+    has_component: bool8,
+    component_matches_plan: bool8
 ) -> u64 {
     match composition_mode {
         // COMPOSITION_MODE_FUSED
@@ -288,8 +288,8 @@ public machine count_newly_joined_primitive_leaves(
             },
             false -> {
                 let candidate: DirectLeafKey = candidates[candidate_index];
-                let already_in_direct: bool = contains_key(direct_keys, direct_keys.length, candidate, 0u64);
-                let already_in_prefix: bool = contains_key(candidates, candidate_index, candidate, 0u64);
+                let already_in_direct: bool8 = contains_key(direct_keys, direct_keys.length, candidate, 0u64);
+                let already_in_prefix: bool8 = contains_key(candidates, candidate_index, candidate, 0u64);
                 transition already_in_direct || already_in_prefix {
                     true -> {
                         scan_primitives(direct_keys, candidates, candidate_index + 1u64, joined_count)
@@ -307,7 +307,7 @@ public machine count_newly_joined_primitive_leaves(
         limit: u64,
         needle: DirectLeafKey,
         key_index: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= keys.length
         requires key_index <= limit
         terminates by (limit - key_index) -> |nat|::Nat::Descending {
@@ -317,7 +317,7 @@ public machine count_newly_joined_primitive_leaves(
             },
             false -> {
                 let entry: DirectLeafKey = keys[key_index];
-                let equal: bool = entry.declaration_identity_hash == needle.declaration_identity_hash && entry.callable_identity_hash == needle.callable_identity_hash;
+                let equal: bool8 = entry.declaration_identity_hash == needle.declaration_identity_hash && entry.callable_identity_hash == needle.callable_identity_hash;
                 transition equal {
                     true -> {
                         true
@@ -362,7 +362,7 @@ public machine direct_leaf_key_cmp(
 machine direct_leaf_keys_strictly_sorted(
     keys: @[DirectLeafKey],
     count: u64
-) -> bool
+) -> bool8
     requires count <= keys.length {
     match count <= 1u64 {
         true -> true,
@@ -373,7 +373,7 @@ machine direct_leaf_keys_strictly_sorted(
         keys: @[DirectLeafKey],
         count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= keys.length && idx >= 1u64 && idx <= count
         terminates by (count - idx) -> |nat|::Nat::Descending {
         transition idx < count {
@@ -392,7 +392,7 @@ public machine contains_sorted_direct_leaf_key(
     keys: @[DirectLeafKey],
     count: u64,
     needle: DirectLeafKey
-) -> bool {
+) -> bool8 {
     match count <= keys.length {
         true ->
             match direct_leaf_keys_strictly_sorted(keys, count) {
@@ -407,7 +407,7 @@ public machine contains_sorted_direct_leaf_key(
         needle: DirectLeafKey,
         low_index: u64,
         high_index: u64
-    ) -> bool
+    ) -> bool8
         requires low_index <= high_index && high_index <= keys.length
         terminates by (high_index - low_index) -> |nat|::Nat::Descending {
         transition low_index < high_index {
@@ -445,7 +445,7 @@ public machine insert_sorted_direct_leaf_key(
     keys: @mutable [DirectLeafKey],
     count: @mutable u64,
     needle: DirectLeafKey
-) -> bool {
+) -> bool8 {
     let n: u64 = $count;
     match n > keys.length {
         true -> false,
@@ -477,7 +477,7 @@ public machine insert_sorted_direct_leaf_key(
                                     },
                                 false -> {
                                     let pos: u64 = lower_bound(@keys[..], needle, 0u64, n);
-                                    let exists: bool = match pos < n {
+                                    let exists: bool8 = match pos < n {
                                         true -> direct_leaf_key_cmp(keys[pos], needle) == 0i8,
                                         false -> false
                                     };
@@ -554,18 +554,18 @@ machine commitment_index_valid(
     entries: @[CommitmentPositionEntry],
     n: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires n <= rows.length && n <= entries.length && idx <= n
     terminates by (n - idx) -> |nat|::Nat::Descending {
     transition idx < n {
         false -> true,
         true -> {
             let entry: CommitmentPositionEntry = entries[idx];
-            let order_ok: bool = match idx == 0u64 {
+            let order_ok: bool8 = match idx == 0u64 {
                 true -> true,
                 false -> entries[idx - 1u64].commitment_hash <= entry.commitment_hash
             };
-            let ref_ok: bool = match entry.position < n {
+            let ref_ok: bool8 = match entry.position < n {
                 true -> rows[entry.position].commitment_hash == entry.commitment_hash,
                 false -> false
             };
@@ -586,7 +586,7 @@ public machine admit_calling_application_by_commitment(
     row_count: @mutable u64,
     index: @mutable [CommitmentPositionEntry],
     incoming: CallingApplicationRow
-) -> bool {
+) -> bool8 {
     let n: u64 = $row_count;
     match n > rows.length || n > index.length {
         true -> false,
@@ -595,7 +595,7 @@ public machine admit_calling_application_by_commitment(
                 false -> false,
                 true -> {
                     let first: u64 = partition_point_commitment(@index[..], incoming.commitment_hash, 0u64, n);
-                    let exists: bool = bucket_contains(@rows[..], @index[..], n, incoming, first);
+                    let exists: bool8 = bucket_contains(@rows[..], @index[..], n, incoming, first);
                     match exists {
                         true -> false,
                         false ->
@@ -651,7 +651,7 @@ public machine admit_calling_application_by_commitment(
         n: u64,
         incoming: CallingApplicationRow,
         entry_index: u64
-    ) -> bool
+    ) -> bool8
         requires n <= rows.length && n <= entries.length && entry_index <= n
         terminates by (n - entry_index) -> |nat|::Nat::Descending {
         transition entry_index < n {
@@ -661,7 +661,7 @@ public machine admit_calling_application_by_commitment(
                 match entry.commitment_hash != incoming.commitment_hash {
                     true -> false,
                     false -> {
-                        let same_row: bool = match entry.position < n {
+                        let same_row: bool8 = match entry.position < n {
                             true -> {
                                 let row: CallingApplicationRow = rows[entry.position];
                                 row.abi_hash == incoming.abi_hash && row.commitment_hash == incoming.commitment_hash && row.promise_hash == incoming.promise_hash
@@ -707,7 +707,7 @@ public data ProviderReceiverRow [copy] {
 machine u64_slice_strictly_sorted(
     values: @[u64],
     count: u64
-) -> bool
+) -> bool8
     requires count <= values.length {
     match count <= 1u64 {
         true -> true,
@@ -718,7 +718,7 @@ machine u64_slice_strictly_sorted(
         values: @[u64],
         count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= values.length && idx >= 1u64 && idx <= count
         terminates by (count - idx) -> |nat|::Nat::Descending {
         transition idx < count {
@@ -777,7 +777,7 @@ public machine resolve_service_index_fast(
         true -> SERVICE_INDEX_NOT_FOUND,
         false -> {
             let direct_index: u64 = target_service_id - 1u64;
-            let direct_hit: bool = match direct_index < service_ids.length {
+            let direct_hit: bool8 = match direct_index < service_ids.length {
                 true -> service_ids[direct_index] == target_service_id,
                 false -> false
             };
@@ -811,10 +811,10 @@ public machine validate_empty_installation_requirements(
 public machine classify_installation_reach_candidate(
     supplied_boundary_id: u64,
     installation_requirements: @[u64],
-    has_boundary_declaration: bool,
+    has_boundary_declaration: bool8,
     boundary_identity_hash: u64,
     row_requirement_identity_hash: u64,
-    has_valid_dependency_identities: bool
+    has_valid_dependency_identities: bool8
 ) -> u64 {
     match u64_slice_strictly_sorted(installation_requirements, installation_requirements.length) {
         false -> INSTALLATION_REACH_REFUSE_UNSORTED_INPUT,
@@ -858,7 +858,7 @@ public machine validate_installation_reach_ceiling(
             false -> INSTALLATION_REACH_ADMIT,
             true -> {
                 let sid: u64 = concrete[idx];
-                let admitted: bool = match sid == 0u64 {
+                let admitted: bool8 = match sid == 0u64 {
                     true -> false,
                     false -> binary_search_sorted_u64(ceiling, 0u64, ceiling.length, sid) != SERVICE_INDEX_NOT_FOUND
                 };
@@ -876,12 +876,12 @@ public machine validate_installation_reach_ceiling(
 // target `program_entry_contract` or (when none are declared) non-empty block machines,
 // and requires every entry root to have a checked proof-scope declaration.
 public machine classify_incomplete_row_validation(
-    has_provider_proposal: bool,
+    has_provider_proposal: bool8,
     scalar_condition_count: u64,
-    has_program_entry_contract: bool,
+    has_program_entry_contract: bool8,
     program_entry_contract_count: u64,
     non_empty_machine_count: u64,
-    all_entries_have_proof_scope: bool
+    all_entries_have_proof_scope: bool8
 ) -> u64 {
     match has_provider_proposal {
         false -> INCOMPLETE_ROW_REFUSE_LOST_PROPOSAL,
@@ -911,8 +911,8 @@ public machine classify_incomplete_row_validation(
 
 // Mirrors `From<MissingTargetSupplies> for Vec<Diagnostic>` in `incomplete.rs`.
 public machine classify_missing_supply_diagnostic(
-    has_source_label: bool,
-    has_boundary_identity: bool
+    has_source_label: bool8,
+    has_boundary_identity: bool8
 ) -> u64 {
     match has_source_label {
         true -> MISSING_DIAG_SOURCE_LABEL,
@@ -930,14 +930,15 @@ public machine classify_missing_supply_diagnostic(
 // launchers do not require ordinary provider leaves.
 public machine is_runtime_handled_boundary_execution(
     execution_kind: u64,
-    is_access_view_boundary: bool,
-    is_static_interrupt: bool,
-    has_access_lifecycle_plan: bool,
-    is_hosted_program_launcher: bool
-) -> bool {
-    let is_run_or_activation: bool = execution_kind == EXECUTION_KIND_OWNED_ACTIVATION || execution_kind == EXECUTION_KIND_EMPTY_RUN_RELEASE || execution_kind == EXECUTION_KIND_RUN_PARTITION
-        || execution_kind == EXECUTION_KIND_RUN_SLICE || execution_kind == EXECUTION_KIND_BYTE_RUN || execution_kind == EXECUTION_KIND_ZEROED_RUN;
-    let is_access_lifecycle_kind: bool = execution_kind == EXECUTION_KIND_ACCESS_INITIALIZE || execution_kind == EXECUTION_KIND_ACCESS_MOVE_OUT
+    is_access_view_boundary: bool8,
+    is_static_interrupt: bool8,
+    has_access_lifecycle_plan: bool8,
+    is_hosted_program_launcher: bool8
+) -> bool8 {
+    let is_run_or_activation: bool8 = execution_kind == EXECUTION_KIND_OWNED_ACTIVATION || execution_kind == EXECUTION_KIND_EMPTY_RUN_RELEASE
+        || execution_kind == EXECUTION_KIND_RUN_PARTITION || execution_kind == EXECUTION_KIND_RUN_SLICE || execution_kind == EXECUTION_KIND_BYTE_RUN
+        || execution_kind == EXECUTION_KIND_ZEROED_RUN;
+    let is_access_lifecycle_kind: bool8 = execution_kind == EXECUTION_KIND_ACCESS_INITIALIZE || execution_kind == EXECUTION_KIND_ACCESS_MOVE_OUT
         || execution_kind == EXECUTION_KIND_ACCESS_RELOCATE || execution_kind == EXECUTION_KIND_ACCESS_VIEW;
     is_access_view_boundary || is_run_or_activation || is_static_interrupt || (is_access_lifecycle_kind && has_access_lifecycle_plan) || is_hosted_program_launcher
 }
@@ -970,7 +971,7 @@ public machine check_shared_receiver_conflicts(
         rows: @[ProviderReceiverRow],
         left_index: u64,
         right_index: u64
-    ) -> bool
+    ) -> bool8
         requires left_index < rows.length && right_index <= rows.length
         terminates by (rows.length - right_index) -> |nat|::Nat::Descending {
         transition right_index < rows.length {
@@ -978,8 +979,8 @@ public machine check_shared_receiver_conflicts(
             true -> {
                 let left: ProviderReceiverRow = rows[left_index];
                 let right: ProviderReceiverRow = rows[right_index];
-                let same_provider: bool = left.provider_identity_hash == right.provider_identity_hash && left.provider_application_hash == right.provider_application_hash;
-                let conflicting_shared_receiver: bool = !same_provider && left.shared_receiver_app_hash != 0u64 && left.shared_receiver_app_hash == right.shared_receiver_app_hash
+                let same_provider: bool8 = left.provider_identity_hash == right.provider_identity_hash && left.provider_application_hash == right.provider_application_hash;
+                let conflicting_shared_receiver: bool8 = !same_provider && left.shared_receiver_app_hash != 0u64 && left.shared_receiver_app_hash == right.shared_receiver_app_hash
                     && left.calling_promise_hash == right.calling_promise_hash;
                 match conflicting_shared_receiver {
                     true -> true,
@@ -992,8 +993,8 @@ public machine check_shared_receiver_conflicts(
 
 // Mirrors `RealizedTargetSupply::close_folded_entry` in `realized_supply.rs`.
 public machine classify_folded_entry_closure(
-    program_matches: bool,
-    has_target: bool,
+    program_matches: bool8,
+    has_target: bool8,
     dependency_count: u64
 ) -> u64 {
     match program_matches {

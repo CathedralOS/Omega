@@ -56,22 +56,22 @@ public data BoundaryDeclInput [copy] {
     sync_inv_len: u64;
     kind: u8;
     role: u8;
-    has_declaration: bool;
+    has_declaration: bool8;
     execution_kind: u8;
     hosted_op: u8;
-    has_numeric_intrinsic: bool;
-    numeric_valid: bool;
-    has_owning_service: bool;
-    has_contract_obligations: bool;
-    unconditional_termination: bool;
-    has_method_arguments: bool;
-    has_specialization: bool;
-    result_is_unit: bool;
+    has_numeric_intrinsic: bool8;
+    numeric_valid: bool8;
+    has_owning_service: bool8;
+    has_contract_obligations: bool8;
+    unconditional_termination: bool8;
+    has_method_arguments: bool8;
+    has_specialization: bool8;
+    result_is_unit: bool8;
     completion_tag: u8;
-    may_suspend: bool;
-    may_block: bool;
-    has_envelope: bool;
-    memberships_valid: bool;
+    may_suspend: bool8;
+    may_block: bool8;
+    has_envelope: bool8;
+    memberships_valid: bool8;
 }
 
 public data ServiceDeclInput [copy] {
@@ -87,13 +87,13 @@ public data ProjectedServiceSchema [copy] {
     requirement_owner_id: u64;
     requirement_identity: u64;
     parameter_count: u64;
-    has_result: bool;
+    has_result: bool8;
     result_type_id: u64;
-    has_receiver_app: bool;
+    has_receiver_app: bool8;
     completion_tag: u8;
-    may_suspend: bool;
-    may_block: bool;
-    terminates_guarantee: bool;
+    may_suspend: bool8;
+    may_block: bool8;
+    terminates_guarantee: bool8;
     service_reach_count: u64;
     sync_inv_count: u64;
     schema_fingerprint: u64;
@@ -173,7 +173,7 @@ machine check_param_types_nonempty_loop(
     start: u64,
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires start <= param_types.length && len <= param_types.length - start && i <= len
     terminates by len - i {
     transition i < len {
@@ -190,7 +190,7 @@ machine check_param_types_nonempty_loop(
 machine services_sorted_by_id_loop(
     services: @[ServiceDeclInput],
     i: u64
-) -> bool
+) -> bool8
     requires i <= services.length && i >= 1u64
     terminates by services.length - i {
     transition i < services.length {
@@ -250,7 +250,7 @@ public machine u64_nondecreasing_loop(
     arr: @[u64],
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires len <= arr.length && i <= len && i >= 1u64
     terminates by len - i {
     transition i < len {
@@ -268,7 +268,7 @@ machine u64_strictly_sorted_loop(
     arr: @[u64],
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires len <= arr.length && i <= len && i >= 1u64
     terminates by len - i {
     transition i < len {
@@ -420,7 +420,7 @@ public machine binary_search_u64_loop(
     low_index: u64,
     high_index: u64,
     target: u64
-) -> bool
+) -> bool8
     requires low_index <= high_index && high_index <= arr.length
     terminates by high_index - low_index {
     transition low_index < high_index {
@@ -510,7 +510,7 @@ machine resolve_service_names_loop(
     len: u64,
     i: u64,
     services: @[ServiceDeclInput],
-    services_sorted: bool,
+    services_sorted: bool8,
     out_names: @mutable [u64],
     out_count: @mutable u64
 ) -> u8
@@ -605,11 +605,11 @@ machine project_requirement_schema(
                                     transition pt_l > param_types.length - pt_s || sc_l > service_ceilings.length - sc_s || si_l > sync_inv_service_ids.length - si_s {
                                         true -> sch_err(SCH_ERR_CAPACITY),
                                         _ -> {
-                                            let params_ok: bool = check_param_types_nonempty_loop(param_types, pt_s, pt_l, 0u64);
+                                            let params_ok: bool8 = check_param_types_nonempty_loop(param_types, pt_s, pt_l, 0u64);
                                             transition !params_ok {
                                                 true -> sch_err(SCH_ERR_MISSING_IDENTITY),
                                                 _ -> {
-                                                    let services_sorted: bool = services.length > 8u64 && services_sorted_by_id_loop(services, 1u64);
+                                                    let services_sorted: bool8 = services.length > 8u64 && services_sorted_by_id_loop(services, 1u64);
                                                     mutable reach_count: u64 = 0u64;
                                                     let r_st: u8 = resolve_service_names_loop(
                                                         service_ceilings,
@@ -723,7 +723,7 @@ public machine hosted_requirement_schema(
                     transition operation != HOSTED_OP_PROCESS_EXIT {
                         true -> sch_err(SCH_ERR_UNSUPPORTED_HOSTED_OP),
                         _ -> {
-                            let contract_bad: bool = b.has_contract_obligations || !b.unconditional_termination || b.has_method_arguments || b.has_specialization
+                            let contract_bad: bool8 = b.has_contract_obligations || !b.unconditional_termination || b.has_method_arguments || b.has_specialization
                                 || b.param_types_len != b.parameter_order_len;
                             transition contract_bad {
                                 true -> sch_err(SCH_ERR_INCOMPLETE_CONTRACT),
@@ -794,7 +794,7 @@ machine u64_in_prefix_loop(
     len: u64,
     val: u64,
     i: u64
-) -> bool
+) -> bool8
     requires len <= arr.length && i <= len
     terminates by len - i {
     transition i < len {
@@ -825,8 +825,8 @@ machine compiler_primitive_schemas_loop(
     transition bi < boundaries.length {
         true -> {
             let b: BoundaryDeclInput = boundaries[bi];
-            let is_hosted: bool = b.has_declaration && b.execution_kind == EXEC_HOSTED_PRIMITIVE;
-            let is_numeric: bool = b.has_declaration && b.execution_kind == EXEC_NUMERIC_PRIMITIVE;
+            let is_hosted: bool8 = b.has_declaration && b.execution_kind == EXEC_HOSTED_PRIMITIVE;
+            let is_numeric: bool8 = b.has_declaration && b.execution_kind == EXEC_NUMERIC_PRIMITIVE;
             transition !is_hosted && !is_numeric {
                 true ->
                     compiler_primitive_schemas_loop(
@@ -850,7 +850,7 @@ machine compiler_primitive_schemas_loop(
                     transition sc > scratch.seen_reqs.length {
                         true -> SCH_ERR_CAPACITY,
                         _ -> {
-                            let dup: bool = u64_in_prefix_loop(@scratch.seen_reqs[..], sc, req_id, 0u64);
+                            let dup: bool8 = u64_in_prefix_loop(@scratch.seen_reqs[..], sc, req_id, 0u64);
                             transition dup {
                                 true ->
                                     compiler_primitive_schemas_loop(
@@ -915,7 +915,7 @@ machine compiler_primitive_schemas_loop(
 }
 
 machine project_one_primitive_schema(
-    is_hosted: bool,
+    is_hosted: bool8,
     b: BoundaryDeclInput,
     boundaries: @[BoundaryDeclInput],
     services: @[ServiceDeclInput],

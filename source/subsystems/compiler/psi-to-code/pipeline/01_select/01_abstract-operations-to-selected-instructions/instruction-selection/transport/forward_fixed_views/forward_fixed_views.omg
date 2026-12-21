@@ -18,14 +18,14 @@ public const INST_NORMALIZED_FOREIGN_CALL: u64 = 5u64;
 public data VregInfo [copy] {
     class_id: u64;
     scalar_type: u64;
-    is_entry_defined: bool;
+    is_entry_defined: bool8;
     entry_fixed_view: u64;
     entry_view_mask: u64;
     total_defs: u64;
     total_uses: u64;
-    single_block: bool;
-    used_in_term: bool;
-    use_ambiguous: bool;
+    single_block: bool8;
+    used_in_term: bool8;
+    use_ambiguous: bool8;
     single_use_idx: u64;
     single_use_view: u64;
     max_non_term_use_idx: u64;
@@ -36,26 +36,26 @@ public data InstEntry [copy] {
     kind: u64;
     src_reg: u64;
     dst_reg: u64;
-    has_src: bool;
-    has_dst: bool;
+    has_src: bool8;
+    has_dst: bool8;
     src_fixed_view: u64;
     src_view_mask: u64;
     dst_fixed_view: u64;
     dst_view_mask: u64;
     clobber_mask: u64;
-    has_tied_or_early: bool;
-    has_work_obl_edge_mem: bool;
+    has_tied_or_early: bool8;
+    has_work_obl_edge_mem: bool8;
 }
 
 public data FixedSourceEntry [copy] {
-    active: bool;
+    active: bool8;
     reg: u64;
     fixed_view: u64;
     view_mask: u64;
 }
 
 public data FixedAliasEntry [copy] {
-    active: bool;
+    active: bool8;
     copy_reg: u64;
     source_reg: u64;
     fixed_view: u64;
@@ -71,13 +71,13 @@ public data ForwardSummary [copy] {
 
 public machine is_pure_copy_kind(
     kind: u64
-) -> bool {
+) -> bool8 {
     kind == INST_COPY_I64 || kind == INST_COPY_F64 || kind == INST_PACKED_COPY_128
 }
 
 public machine is_call_kind(
     kind: u64
-) -> bool {
+) -> bool8 {
     kind == INST_CALL || kind == INST_NORMALIZED_FOREIGN_CALL
 }
 
@@ -86,20 +86,20 @@ public machine views_conflict(
     mask_a: u64,
     view_b: u64,
     mask_b: u64
-) -> bool {
+) -> bool8 {
     (view_a != NO_VIEW && view_a == view_b) || (mask_a & mask_b) != 0u64
 }
 
 public machine inst_clobbers_mask(
     inst: InstEntry,
     view_mask: u64
-) -> bool {
+) -> bool8 {
     is_call_kind(inst.kind) || (inst.clobber_mask & view_mask) != 0u64
 }
 
 machine is_pure_copy_inst(
     inst: InstEntry
-) -> bool {
+) -> bool8 {
     is_pure_copy_kind(inst.kind) && inst.has_src && inst.has_dst && inst.src_fixed_view == NO_VIEW && inst.dst_fixed_view == NO_VIEW && inst.clobber_mask == 0u64
         && !inst.has_tied_or_early
 }
@@ -147,7 +147,7 @@ machine clear_aliases_loop(
 }
 
 machine clear_bool_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64
 )
     requires idx <= buf.length
@@ -167,7 +167,7 @@ machine has_conflicting_source_loop(
     reg: u64,
     view: u64,
     mask: u64
-) -> bool
+) -> bool8
     requires idx <= sources.length
     terminates by sources.length - idx {
     match idx >= sources.length {
@@ -209,7 +209,7 @@ machine has_conflicting_alias_loop(
     source_reg: u64,
     view: u64,
     mask: u64
-) -> bool
+) -> bool8
     requires idx <= aliases.length
     terminates by aliases.length - idx {
     match idx >= aliases.length {
@@ -284,17 +284,17 @@ machine path_clear_loop(
     limit: u64,
     view: u64,
     view_mask: u64
-) -> bool
+) -> bool8
     requires limit <= insts.length && cur_idx <= limit
     terminates by limit - cur_idx {
     match cur_idx >= limit {
         true -> true,
         false -> {
             let mid: InstEntry = insts[cur_idx];
-            let clob: bool = inst_clobbers_mask(mid, view_mask);
-            let src_conflict: bool = mid.src_fixed_view != NO_VIEW && views_conflict(mid.src_fixed_view, mid.src_view_mask, view, view_mask);
-            let dst_conflict: bool = mid.dst_fixed_view != NO_VIEW && views_conflict(mid.dst_fixed_view, mid.dst_view_mask, view, view_mask);
-            let def_vreg_conflict: bool = mid.has_dst && (mid.dst_reg >= vregs.length || (vregs[mid.dst_reg].fixed_view_mask & view_mask) != 0u64);
+            let clob: bool8 = inst_clobbers_mask(mid, view_mask);
+            let src_conflict: bool8 = mid.src_fixed_view != NO_VIEW && views_conflict(mid.src_fixed_view, mid.src_view_mask, view, view_mask);
+            let dst_conflict: bool8 = mid.dst_fixed_view != NO_VIEW && views_conflict(mid.dst_fixed_view, mid.dst_view_mask, view, view_mask);
+            let def_vreg_conflict: bool8 = mid.has_dst && (mid.dst_reg >= vregs.length || (vregs[mid.dst_reg].fixed_view_mask & view_mask) != 0u64);
             match clob || src_conflict || dst_conflict || def_vreg_conflict {
                 true -> false,
                 false -> path_clear_loop(insts, vregs, cur_idx + 1u64, limit, view, view_mask)
@@ -497,7 +497,7 @@ machine forward_step_loop(
     vregs: @mutable [VregInfo],
     sources: @mutable [FixedSourceEntry],
     aliases: @mutable [FixedAliasEntry],
-    dead_copies: @mutable [bool],
+    dead_copies: @mutable [bool8],
     rewritten: u64
 ) -> u64
     requires len <= insts.length && len <= dead_copies.length && idx <= len && sources.length == aliases.length
@@ -507,7 +507,7 @@ machine forward_step_loop(
         false -> {
             let inst: InstEntry = insts[idx];
             mutable forwarded_view_mask: u64 = 0u64;
-            mutable has_recorded_copy: bool = false;
+            mutable has_recorded_copy: bool8 = false;
             mutable recorded_copy_reg: u64 = 0u64;
             mutable next_rewritten: u64 = rewritten;
             match is_pure_copy_inst(inst) && inst.src_reg < vregs.length && inst.dst_reg < vregs.length {
@@ -521,7 +521,7 @@ machine forward_step_loop(
                     match src_pos != NO_IDX && src_pos < sources.length {
                         true -> {
                             let s: FixedSourceEntry = sources[src_pos];
-                            let already_same: bool = !dst_v.use_ambiguous && dst_v.single_use_view == s.fixed_view;
+                            let already_same: bool8 = !dst_v.use_ambiguous && dst_v.single_use_view == s.fixed_view;
                             match !already_same && dst_v.entry_fixed_view == NO_VIEW && src_v.class_id == dst_v.class_id && src_v.scalar_type == dst_v.scalar_type
                                     && src_v.single_block && !src_v.used_in_term && !has_conflicting_alias_loop(aliases, 0u64, src, s.fixed_view, s.view_mask) {
                                 true -> {
@@ -553,8 +553,8 @@ machine forward_step_loop(
                                         false -> {},
                                         true -> {
                                             let orig_v: VregInfo = vregs[a.source_reg];
-                                            let dist_ok: bool = idx >= a.copy_inst_idx && idx - a.copy_inst_idx <= MAX_FORWARD_WINDOW;
-                                            let max_use_ok: bool = orig_v.max_non_term_use_idx == NO_IDX || orig_v.max_non_term_use_idx < idx;
+                                            let dist_ok: bool8 = idx >= a.copy_inst_idx && idx - a.copy_inst_idx <= MAX_FORWARD_WINDOW;
+                                            let max_use_ok: bool8 = orig_v.max_non_term_use_idx == NO_IDX || orig_v.max_non_term_use_idx < idx;
                                             let use_limit: u64 = dst_v.single_use_idx;
                                             match dst_v.total_uses == 1u64 && dst_v.single_block && !dst_v.use_ambiguous && dst_v.single_use_idx > idx
                                                     && dst_v.single_use_idx < len && dst_v.single_use_view == a.fixed_view && dist_ok && orig_v.class_id == dst_v.class_id
@@ -696,7 +696,7 @@ machine forward_step_loop(
 }
 
 machine build_prefix_loop(
-    dead_copies: @[bool],
+    dead_copies: @[bool8],
     len: u64,
     idx: u64,
     kept: u64,
@@ -721,7 +721,7 @@ machine build_prefix_loop(
 
 machine compact_block_loop(
     insts: @mutable [InstEntry],
-    dead_copies: @[bool],
+    dead_copies: @[bool8],
     len: u64,
     read_idx: u64,
     write_idx: u64
@@ -742,13 +742,13 @@ machine compact_block_loop(
 }
 
 public machine forward_fixed_views_block(
-    entry_has_no_preds: bool,
+    entry_has_no_preds: bool8,
     insts: @mutable [InstEntry],
     len: u64,
     vregs: @mutable [VregInfo],
     sources: @mutable [FixedSourceEntry],
     aliases: @mutable [FixedAliasEntry],
-    dead_copies: @mutable [bool],
+    dead_copies: @mutable [bool8],
     settlement_prefix: @mutable [u64]
 ) -> ForwardSummary
     requires len <= insts.length && len <= dead_copies.length && len < settlement_prefix.length && sources.length == aliases.length {

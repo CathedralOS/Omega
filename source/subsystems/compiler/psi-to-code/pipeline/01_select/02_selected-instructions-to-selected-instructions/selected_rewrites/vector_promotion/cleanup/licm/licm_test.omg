@@ -15,7 +15,7 @@ public machine run_licm_test<const Test: LicmTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -360,7 +360,7 @@ public machine test_loop_pressure_liveness_worklist_backedges_and_params()
     // Exact-sized dirty scratch reuse produces the exact same fixed point without stack 64-arrays.
     mutable pred_masks: [u64; 3] = [0xFFFFu64, 0xFFFFu64, 0xFFFFu64];
     mutable worklist: [u64; 3] = [2u64, 2u64, 2u64];
-    mutable in_worklist: [bool; 3] = [true, true, true];
+    mutable in_worklist: [bool8; 3] = [true, true, true];
     let peak_scratch: u64 = |ep|::licm_compute_loop_peak_live_bits_with_scratch(
         @blocks[..],
         3u64,
@@ -875,7 +875,7 @@ public machine test_licm_entrypoints_wiring()
     // Direct facade check of RPO backedge detection with caller scratch (cycle vs DAG).
     let cycle_succ: [u64; 3] = [1u64 << 1u64, 1u64 << 2u64, 1u64 << 1u64];
     let dag_succ: [u64; 3] = [1u64 << 1u64, 1u64 << 2u64, 0u64];
-    mutable rpo_visited: [bool; 3];
+    mutable rpo_visited: [bool8; 3];
     mutable rpo_stack_nodes: [u64; 3];
     mutable rpo_stack_cursor: [u64; 3];
     mutable rpo_postorder: [u64; 3];
@@ -920,13 +920,13 @@ public machine test_unbounded_loop_defs_and_sorted_access_pruning()
     term_insts[0u64].has_dst = true;
     term_insts[0u64].dst_vreg = 120u32;
 
-    mutable is_loop_def: [bool; 128];
-    let defs_ok: bool = |ep|::licm_collect_loop_defs_slice_with_terminators(@body_insts[..], @term_insts[..], @mutable is_loop_def[..]);
+    mutable is_loop_def: [bool8; 128];
+    let defs_ok: bool8 = |ep|::licm_collect_loop_defs_slice_with_terminators(@body_insts[..], @term_insts[..], @mutable is_loop_def[..]);
     require_true(defs_ok);
     require_true(is_loop_def[80u64] && is_loop_def[120u64] && !is_loop_def[90u64] && !is_loop_def[0u64]);
 
     // Fail-closed twin: undersized buffer (< 121) returns false.
-    let defs_small: bool = |ep|::licm_collect_loop_defs_slice_with_terminators(@body_insts[..], @term_insts[..], @mutable is_loop_def[0..100]);
+    let defs_small: bool8 = |ep|::licm_collect_loop_defs_slice_with_terminators(@body_insts[..], @term_insts[..], @mutable is_loop_def[0..100]);
     require_true(!defs_small);
 
     // 2. O(N log M) sorted memory-access pruning over 24 accesses (> MAX_MEM_ACCESSES = 16).

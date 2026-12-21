@@ -9,7 +9,7 @@ public const MAX_INTERACTION_PAIRS: u64 = 28u64;
 // Exact 128-bit signed integer (`magnitude_hi * 2^64 + magnitude_lo`, negated when `negative`).
 // Required so `(single[left] + single[right]) - (baseline + together)` never overflows even for `u64::MAX`.
 public data SignedDelta128 [copy] {
-    negative: bool;
+    negative: bool8;
     magnitude_hi: u64;
     magnitude_lo: u64;
 }
@@ -18,12 +18,12 @@ public data InteractionRecord [copy] {
     pair_mask: u64;
     extra_savings: SignedDelta128;
     // Strictly cheaper than the input and either transformation alone.
-    improves_on_both: bool;
-    requires_both: bool;
+    improves_on_both: bool8;
+    requires_both: bool8;
 }
 
 public data DiscoveryResult [copy] {
-    valid: bool;
+    valid: bool8;
     winner_mask: u64;
     winner_cost: u64;
     winner_rule_count: u64;
@@ -55,7 +55,7 @@ machine u128_add_u64_pair(
 machine u128_gte(
     left: Unsigned128,
     right: Unsigned128
-) -> bool {
+) -> bool8 {
     match left.hi != right.hi {
         true -> left.hi > right.hi,
         _ -> left.lo >= right.lo
@@ -102,9 +102,9 @@ public machine compute_extra_savings(
 public machine signed_delta_eq(
     left: SignedDelta128,
     right: SignedDelta128
-) -> bool {
-    let left_zero: bool = left.magnitude_hi == 0u64 && left.magnitude_lo == 0u64;
-    let right_zero: bool = right.magnitude_hi == 0u64 && right.magnitude_lo == 0u64;
+) -> bool8 {
+    let left_zero: bool8 = left.magnitude_hi == 0u64 && left.magnitude_lo == 0u64;
+    let right_zero: bool8 = right.magnitude_hi == 0u64 && right.magnitude_lo == 0u64;
     match left_zero && right_zero {
         true -> true,
         _ -> left.negative == right.negative && left.magnitude_hi == right.magnitude_hi && left.magnitude_lo == right.magnitude_lo
@@ -125,7 +125,7 @@ machine pick_better_candidate(
     current: BestCandidate,
     candidate: BestCandidate
 ) -> BestCandidate {
-    let better: bool = match candidate.cost != current.cost {
+    let better: bool8 = match candidate.cost != current.cost {
         true -> candidate.cost < current.cost,
         _ ->
             match candidate.rule_count != current.rule_count {
@@ -141,12 +141,12 @@ machine pick_better_candidate(
 
 machine eval_singles_loop(
     rule_count: u64,
-    has_cost: @[bool],
+    has_cost: @[bool8],
     costs: @[u64],
     single_costs: @mutable [u64],
     best: @mutable BestCandidate,
     rule_index: u64
-) -> bool
+) -> bool8
     requires rule_count <= MAX_INTERACTION_RULES && single_costs.length == 8u64 && rule_index <= rule_count
     terminates by rule_count - rule_index {
     transition rule_index < rule_count {
@@ -170,13 +170,13 @@ machine eval_pairs_inner(
     right_index: u64,
     baseline: u64,
     single_costs: @[u64],
-    has_cost: @[bool],
+    has_cost: @[bool8],
     costs: @[u64],
     best: @mutable BestCandidate,
     out_comparisons: @mutable [InteractionRecord],
     comparison_len: @mutable u64,
     left_index: u64
-) -> bool
+) -> bool8
     requires right_index < MAX_INTERACTION_RULES && single_costs.length == 8u64 && left_index <= right_index
     terminates by right_index - left_index {
     transition left_index < right_index {
@@ -189,7 +189,7 @@ machine eval_pairs_inner(
                     let left_cost: u64 = single_costs[left_index];
                     let right_cost: u64 = single_costs[right_index];
                     let cheaper_single: u64 = min_u64(left_cost, right_cost);
-                    let improves_on_both: bool = together < min_u64(baseline, cheaper_single);
+                    let improves_on_both: bool8 = together < min_u64(baseline, cheaper_single);
                     let extra: SignedDelta128 = compute_extra_savings(left_cost, right_cost, baseline, together);
                     out_comparisons[$comparison_len] = InteractionRecord {
                         pair_mask: pair_mask,
@@ -211,18 +211,18 @@ machine eval_pairs_outer(
     rule_count: u64,
     baseline: u64,
     single_costs: @[u64],
-    has_cost: @[bool],
+    has_cost: @[bool8],
     costs: @[u64],
     best: @mutable BestCandidate,
     out_comparisons: @mutable [InteractionRecord],
     comparison_len: @mutable u64,
     right_index: u64
-) -> bool
+) -> bool8
     requires rule_count <= MAX_INTERACTION_RULES && single_costs.length == 8u64 && right_index <= rule_count
     terminates by rule_count - right_index {
     transition right_index < rule_count {
         true -> {
-            let inner_ok: bool = eval_pairs_inner(right_index, baseline, single_costs, has_cost, costs, best, out_comparisons, comparison_len, 0u64);
+            let inner_ok: bool8 = eval_pairs_inner(right_index, baseline, single_costs, has_cost, costs, best, out_comparisons, comparison_len, 0u64);
             match inner_ok {
                 true -> eval_pairs_outer(rule_count, baseline, single_costs, has_cost, costs, best, out_comparisons, comparison_len, right_index + 1u64),
                 _ -> false
@@ -237,7 +237,7 @@ machine eval_pairs_outer(
 public machine screen_rule_interactions(
     rule_count: u64,
     budget: u64,
-    has_cost: @[bool],
+    has_cost: @[bool8],
     costs: @[u64],
     out_comparisons: @mutable [InteractionRecord]
 ) -> DiscoveryResult {
@@ -260,12 +260,12 @@ public machine screen_rule_interactions(
                     let baseline: u64 = costs[0u64];
                     mutable best: BestCandidate = BestCandidate { cost: baseline, rule_count: 0u64, mask: 0u64 };
                     mutable single_costs: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-                    let singles_ok: bool = eval_singles_loop(rule_count, has_cost, costs, @mutable single_costs[..], @mutable best, 0u64);
+                    let singles_ok: bool8 = eval_singles_loop(rule_count, has_cost, costs, @mutable single_costs[..], @mutable best, 0u64);
                     match !singles_ok {
                         true -> invalid,
                         _ -> {
                             mutable comparison_len: u64 = 0u64;
-                            let pairs_ok: bool = eval_pairs_outer(
+                            let pairs_ok: bool8 = eval_pairs_outer(
                                 rule_count,
                                 baseline,
                                 @single_costs[..],
@@ -301,12 +301,12 @@ public data InteractionPairRecord [copy] {
     left_rule: u64;
     right_rule: u64;
     extra_savings: SignedDelta128;
-    improves_on_both: bool;
-    requires_both: bool;
+    improves_on_both: bool8;
+    requires_both: bool8;
 }
 
 public data DenseDiscoveryResult [copy] {
-    valid: bool;
+    valid: bool8;
     winner_rule_count: u64;
     winner_left_rule: u64;
     winner_right_rule: u64;
@@ -325,7 +325,7 @@ machine pick_better_dense_candidate(
     current: DenseBestCandidate,
     candidate: DenseBestCandidate
 ) -> DenseBestCandidate {
-    let better: bool = match candidate.cost != current.cost {
+    let better: bool8 = match candidate.cost != current.cost {
         true -> candidate.cost < current.cost,
         _ ->
             match candidate.rule_count != current.rule_count {
@@ -370,7 +370,7 @@ machine eval_dense_pairs_inner_slice(
     out_comparisons: @mutable [InteractionPairRecord],
     comparison_len: @mutable u64,
     left_index: u64
-) -> bool
+) -> bool8
     requires right_index < single_costs.length && left_index <= right_index
     terminates by right_index - left_index {
     transition left_index < right_index {
@@ -391,7 +391,7 @@ machine eval_dense_pairs_inner_slice(
                     let left_cost: u64 = single_costs[left_index];
                     let right_cost: u64 = single_costs[right_index];
                     let cheaper_single: u64 = min_u64(left_cost, right_cost);
-                    let improves_on_both: bool = together_cost < min_u64(baseline_cost, cheaper_single);
+                    let improves_on_both: bool8 = together_cost < min_u64(baseline_cost, cheaper_single);
                     let extra_savings: SignedDelta128 = compute_extra_savings(left_cost, right_cost, baseline_cost, together_cost);
                     out_comparisons[pair_index] = InteractionPairRecord {
                         left_rule: left_index,
@@ -419,12 +419,21 @@ machine eval_dense_pairs_outer_slice(
     out_comparisons: @mutable [InteractionPairRecord],
     comparison_len: @mutable u64,
     right_index: u64
-) -> bool
+) -> bool8
     requires rule_count <= single_costs.length && right_index <= rule_count
     terminates by rule_count - right_index {
     transition right_index < rule_count {
         true -> {
-            let inner_ok: bool = eval_dense_pairs_inner_slice(right_index, baseline_cost, single_costs, pair_costs, best, out_comparisons, comparison_len, 0u64);
+            let inner_ok: bool8 = eval_dense_pairs_inner_slice(
+                right_index,
+                baseline_cost,
+                single_costs,
+                pair_costs,
+                best,
+                out_comparisons,
+                comparison_len,
+                0u64
+            );
             match inner_ok {
                 true ->
                     eval_dense_pairs_outer_slice(rule_count, baseline_cost, single_costs, pair_costs, best, out_comparisons, comparison_len, right_index + 1u64),
@@ -469,7 +478,7 @@ public machine screen_rule_interactions_slices(
                     };
                     eval_dense_singles_slice_loop(rule_count, single_costs, @mutable best, 0u64);
                     mutable comparison_len: u64 = 0u64;
-                    let pairs_ok: bool = eval_dense_pairs_outer_slice(
+                    let pairs_ok: bool8 = eval_dense_pairs_outer_slice(
                         rule_count,
                         baseline_cost,
                         single_costs,

@@ -13,7 +13,7 @@ public machine run_exit_requirements_test<const Test: ExitRequirementsTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

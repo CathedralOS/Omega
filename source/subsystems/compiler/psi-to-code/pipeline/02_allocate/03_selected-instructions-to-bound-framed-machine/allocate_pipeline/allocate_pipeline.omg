@@ -42,19 +42,19 @@ data VregAllocationState {
     outgoing: |frame_proto|::ScalarInputs;
     problem: SelectedDomains;
     homes: [u64; MAX_DOMAINS];
-    planned: bool;
+    planned: bool8;
     spills: |bound_ir|::SpillRegisters;
-    has_fixed_registers: bool;
+    has_fixed_registers: bool8;
     domain_of: [u64; MAX_TRACKED_VREGS];
     vregs: [u64; MAX_DOMAINS];
     graph: ControlFlow;
     return_vreg: u64;
     saved_views: u64;
-    defined: [bool; MAX_TRACKED_VREGS];
+    defined: [bool8; MAX_TRACKED_VREGS];
     assigned_preg: [u8; MAX_TRACKED_VREGS];
     assigned_spill: [u16; MAX_TRACKED_VREGS];
     pool_reg_codes: [u8; 16];
-    pool_is_callee_saved: [bool; 16];
+    pool_is_callee_saved: [bool8; 16];
     pool_in_use_by_vreg: [u64; 16];
     pool_len: u64;
     callee_saved_mask: u32;
@@ -63,15 +63,15 @@ data VregAllocationState {
     // Projected fields outlive a call, but the storage does not. Reserve
     // just the largest result area, before assigning any spill homes.
     result_storage_bytes: u16;
-    indirect_result: bool;
+    indirect_result: bool8;
     spill_slot_count: u64;
     allocated_vregs: u64;
     spilled_vregs: u64;
-    has_calls: bool;
+    has_calls: bool8;
 }
 
 data OperandBinding [copy] {
-    ok: bool;
+    ok: bool8;
     preg: u8;
     spill_slot: u16;
 }
@@ -95,7 +95,7 @@ machine fail_bound_program(
 machine abi_matches_arch(
     target_arch: u8,
     abi: u8
-) -> bool {
+) -> bool8 {
     match {
         target_arch == |selected_ir|::SEL_ARCH_ALPHA -> abi == |frame_proto|::ABI_ALPHA,
         target_arch == |selected_ir|::SEL_ARCH_X86_64 -> abi == |frame_proto|::ABI_SYSV_AMD64 || abi == |frame_proto|::ABI_MICROSOFT_X64,
@@ -109,10 +109,10 @@ machine abi_matches_arch(
 machine place_inputs(
     abi: u8,
     layout: |bound_ir|::ScalarCallLayout,
-    direct: bool,
+    direct: bool8,
     widths: @[u16],
     inputs: @mutable |frame_proto|::ScalarInputs
-) -> bool {
+) -> bool8 {
     let count: u64 = widths.length;
     inputs.stack_bytes = 0;
     transition {
@@ -127,7 +127,7 @@ machine place_inputs(
         plan: @mutable |frame_proto|::ScalarInputs,
         count: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= count && count <= |bound_ir|::MAX_PARAMETERS
         terminates by count - index {
         transition index < count {
@@ -149,7 +149,7 @@ machine parameter_inputs(
     abi: u8,
     layout: |bound_ir|::ScalarCallLayout,
     inputs: @mutable |frame_proto|::ScalarInputs
-) -> bool {
+) -> bool8 {
     mutable bits: [u16; |bound_ir|::MAX_PARAMETERS];
     let count: u64 = function.parameter_count;
     transition count <= bits.length {
@@ -199,7 +199,7 @@ machine initialize_domain_map(
 machine clear_function_vregs(
     state: @mutable VregAllocationState,
     domain: u64
-) -> bool
+) -> bool8
     requires domain <= MAX_DOMAINS
     terminates by MAX_DOMAINS - domain {
     transition {
@@ -396,7 +396,7 @@ machine mark_pool_reg_used(
 machine record_definition(
     state: @mutable VregAllocationState,
     vreg: u64,
-    parameter: bool
+    parameter: bool8
 ) {
     match vreg > 0u64 && vreg < MAX_TRACKED_VREGS {
         true -> {
@@ -464,7 +464,7 @@ machine connect_previous(
     edges: @mutable ConflictEdges,
     domain: u64,
     peer: u64
-) -> bool
+) -> bool8
     requires peer <= domain && domain < MAX_DOMAINS
     terminates by domain - peer {
     transition peer < domain {
@@ -487,7 +487,7 @@ machine connect_previous(
 machine build_domains(
     state: @mutable VregAllocationState,
     domain: u64
-) -> bool
+) -> bool8
     requires domain <= MAX_DOMAINS
     terminates by MAX_DOMAINS - domain {
     transition domain < state.problem.domain_count && domain < MAX_DOMAINS {
@@ -574,7 +574,7 @@ machine compatible(
     occupants: @DomainSet,
     conflicts: @DomainSet,
     word: u64
-) -> bool
+) -> bool8
     requires word <= DOMAIN_WORDS
     terminates by DOMAIN_WORDS - word {
     transition {
@@ -621,7 +621,7 @@ machine assign_direct(
     state: @mutable VregAllocationState,
     slots: @mutable ScalarSlots,
     domain: u64
-) -> bool
+) -> bool8
     requires domain <= MAX_DOMAINS
     terminates by MAX_DOMAINS - domain {
     transition domain < state.problem.domain_count && domain < MAX_DOMAINS {
@@ -659,7 +659,7 @@ machine assign_direct(
 machine copies_coalesced(
     state: @VregAllocationState,
     remaining: u64
-) -> bool
+) -> bool8
     requires remaining <= 1024u64
     terminates by remaining {
     transition remaining > 0u64 {
@@ -680,7 +680,7 @@ machine copies_coalesced(
 // and assignments that require pressure repair.
 machine place_with_exchanges(
     state: @mutable VregAllocationState
-) -> bool {
+) -> bool8 {
     mutable edges: ConflictEdges;
     edges.count = 0u64;
     let count: u64 = state.problem.domain_count;
@@ -711,7 +711,7 @@ machine place_with_exchanges(
         edges: @mutable ConflictEdges,
         count: u64,
         domain: u64
-    ) -> bool
+    ) -> bool8
         requires count <= MAX_DOMAINS && domain <= count
         terminates by count - domain {
         transition domain < count {
@@ -734,7 +734,7 @@ machine crossing_clique(
     graph: @ControlFlow,
     domain: u64,
     needed: u64
-) -> bool
+) -> bool8
     requires domain <= MAX_DOMAINS
     terminates by MAX_DOMAINS - domain {
     transition {
@@ -749,7 +749,7 @@ machine crossing_clique(
         graph: @ControlFlow,
         domain: u64,
         peer: u64
-    ) -> bool
+    ) -> bool8
         requires peer <= domain && domain < MAX_DOMAINS
         terminates by domain - peer {
         transition {
@@ -775,7 +775,7 @@ machine crossing_count(
 
 machine plan_registers(
     state: @mutable VregAllocationState
-) -> bool {
+) -> bool8 {
     let count: u64 = state.problem.domain_count;
     transition count > MAX_DOMAINS || count == 0u64 || state.pool_len > MAX_PHYS_POOL {
         true -> false,
@@ -844,7 +844,7 @@ data DomainSet {
 // Solve each word of the function-local interference graph independently.
 // Selection has already materialized the edge moves.
 data ControlFlow {
-    dense: bool;
+    dense: bool8;
     edges: [|flow|::LivenessEdge; MAX_FLOW_EDGES];
     edge_count: u64;
     transfers: [|flow|::BlockTransferSummary; |selected_ir|::MAX_SELECTED_BLOCKS];
@@ -861,7 +861,7 @@ machine dense_span(
     program: @|selected_ir|::SelectedInstructionProgram,
     slot: u64,
     end: u64
-) -> bool
+) -> bool8
     requires slot <= end && end <= |selected_ir|::MAX_SELECTED_BLOCKS
     terminates by end - slot {
     transition slot < end {
@@ -879,7 +879,7 @@ machine block_index(
     start: u64,
     count: u64,
     wanted: u64,
-    dense: bool
+    dense: bool8
 ) -> u64
     requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start {
     transition {
@@ -915,7 +915,7 @@ machine add_successor(
     count: u64,
     source: u64,
     target: u64
-) -> bool
+) -> bool8
     requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start {
     let successor: u64 = block_index(program, start, count, target, graph.dense);
     let edge: u64 = graph.edge_count;
@@ -940,7 +940,7 @@ machine add_terminator(
     start: u64,
     count: u64,
     source: u64
-) -> bool
+) -> bool8
     requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && source < count {
     let term: |selected_ir|::SelectedTerminatorEntry = program.terminators[start + source];
     let kind: u8 = term.terminator_kind;
@@ -1007,7 +1007,7 @@ machine scan_reverse(
     remaining: u64,
     live: u64,
     kills: u64,
-    emit: bool
+    emit: bool8
 )
     requires word < DOMAIN_WORDS
         && block < |selected_ir|::MAX_SELECTED_BLOCKS
@@ -1037,7 +1037,7 @@ machine scan_reverse(
             let high_bit: u64 = domain_bit(state, high, word);
             let written: u64 = low_bit | high_bit;
             let through: u64 = live & (~written);
-            let call: bool = op == |selected_ir|::SEL_OP_CALL_DIRECT || op == |selected_ir|::SEL_OP_CALL_EXTERNAL;
+            let call: bool8 = op == |selected_ir|::SEL_OP_CALL_DIRECT || op == |selected_ir|::SEL_OP_CALL_EXTERNAL;
             let arguments: u64 = match call {
                 false -> 0u64,
                 true -> {
@@ -1053,7 +1053,7 @@ machine scan_reverse(
             let left_v: u64 = program.instructions[idx].source_left_vreg;
             let right_v: u64 = program.instructions[idx].source_right_vreg;
             let reads: u64 = arguments | domain_bit(state, left_v, word) | domain_bit(state, right_v, word);
-            let word_pair: bool = program.target_arch == |selected_ir|::SEL_ARCH_X86_64 && |machine_forms|::word_division(op);
+            let word_pair: bool8 = program.target_arch == |selected_ir|::SEL_ARCH_X86_64 && |machine_forms|::word_division(op);
             match emit && program.target_arch != |selected_ir|::SEL_ARCH_ALPHA && (word_pair || op == |selected_ir|::SEL_OP_TRAPPING_INTEGER || op == |selected_ir|::SEL_OP_SATURATING_INTEGER) {
                 true -> {
                     let layout: |machine_forms|::IntegerRegisters = |machine_forms|::integer_registers(
@@ -1173,8 +1173,8 @@ machine scan_blocks(
     count: u64,
     word: u64,
     block: u64,
-    emit: bool
-) -> bool
+    emit: bool8
+) -> bool8
     requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && block <= count && word < DOMAIN_WORDS
     terminates by count - block {
     transition block < count && block < |selected_ir|::MAX_SELECTED_BLOCKS {
@@ -1209,7 +1209,7 @@ machine solve_words(
     start: u64,
     count: u64,
     word: u64
-) -> bool
+) -> bool8
     requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && word <= DOMAIN_WORDS
     terminates by DOMAIN_WORDS - word {
     // Even a function with no definitions needs its CFG validated once.
@@ -1226,7 +1226,7 @@ machine solve_word(
     start: u64,
     count: u64,
     word: u64
-) -> bool
+) -> bool8
     requires start <= |selected_ir|::MAX_SELECTED_BLOCKS && count <= |selected_ir|::MAX_SELECTED_BLOCKS - start && word < DOMAIN_WORDS {
     let edges: u64 = state.graph.edge_count;
     let entry: u64 = state.graph.entry;
@@ -1268,7 +1268,7 @@ machine blocks_home(
     graph: @ControlFlow,
     writer: u64,
     other: u64
-) -> bool {
+) -> bool8 {
     transition writer < MAX_DOMAINS && other < MAX_DOMAINS {
         false -> true,
         true -> (graph.conflicts[writer].words[other >> 6u64] & (1u64 << (other & 63u64))) != 0u64
@@ -1279,14 +1279,14 @@ machine conflicts(
     graph: @ControlFlow,
     left: u64,
     right: u64
-) -> bool {
+) -> bool8 {
     blocks_home(graph, left, right) || blocks_home(graph, right, left)
 }
 
 machine needs_saved_home(
     graph: @ControlFlow,
     domain: u64
-) -> bool {
+) -> bool8 {
     transition domain < MAX_DOMAINS {
         false -> true,
         true -> (graph.crossing.words[domain >> 6u64] & (1u64 << (domain & 63u64))) != 0u64
@@ -1298,7 +1298,7 @@ machine bind_call_arguments(
     vregs: @[u64],
     arguments: @mutable [|bound_ir|::CallArgument],
     i: u64
-) -> bool
+) -> bool8
     requires i <= vregs.length && vregs.length <= arguments.length
     terminates by vregs.length - i {
     transition i < vregs.length {
@@ -1445,7 +1445,7 @@ machine allocate_destination_vreg(
         domain: u64,
         preg: u8,
         peer: u64
-    ) -> bool
+    ) -> bool8
         requires domain < MAX_DOMAINS && peer <= domain
         terminates by domain - peer {
         transition peer < domain {
@@ -1466,7 +1466,7 @@ machine allocate_destination_vreg(
         state: @VregAllocationState,
         domain: u64,
         slot: u64
-    ) -> bool {
+    ) -> bool8 {
         transition slot < MAX_PHYS_POOL && domain < MAX_DOMAINS {
             false -> false,
             true -> {
@@ -1510,7 +1510,7 @@ machine unpin_crossing_parameters(
         false -> {},
         true -> {
             let vreg: u64 = state.vregs[domain];
-            let clobbered: bool = match
+            let clobbered: bool8 = match
             state.has_fixed_registers && vreg < MAX_TRACKED_VREGS {
                 true -> (pinned_mask(state, state.assigned_preg[vreg], 0) & state.problem.domain_masks[domain]) == 0, false -> false
             }
@@ -1571,7 +1571,7 @@ machine publish_parameter_moves(
 machine bind_domains(
     state: @mutable VregAllocationState,
     domain: u64
-) -> bool
+) -> bool8
     requires domain <= MAX_DOMAINS
     terminates by MAX_DOMAINS - domain {
     transition domain < state.problem.domain_count {
@@ -1602,7 +1602,7 @@ machine prebind_parameters(
     param_count: u64,
     param_index: u64,
     state: @mutable VregAllocationState
-) -> bool
+) -> bool8
     requires param_index <= param_count
     terminates by param_count - param_index {
     transition param_index < param_count {
@@ -1615,7 +1615,7 @@ machine prebind_parameters(
                     let abi_preg: u8 = state.incoming.rows[param_index].register;
                     // X13..X15 are outside the allocatable pool. Save
                     // their incoming values before any spill traffic.
-                    let relocate: bool = abi_preg == |bound_ir|::PHYS_REG_NONE || ((abi == |frame_proto|::ABI_AAPCS64 || abi == |frame_proto|::ABI_DARWIN_AAPCS64)
+                    let relocate: bool8 = abi_preg == |bound_ir|::PHYS_REG_NONE || ((abi == |frame_proto|::ABI_AAPCS64 || abi == |frame_proto|::ABI_DARWIN_AAPCS64)
                         && abi_preg >= 13);
                     match abi_preg < 32 || abi_preg == |bound_ir|::PHYS_REG_NONE {
                         false -> false,
@@ -1667,7 +1667,7 @@ machine entry_first_offset(
 // Project occupied preserved registers once, after all homes are bound.
 machine plan_preservation(
     state: @mutable VregAllocationState
-) -> bool {
+) -> bool8 {
     mutable registers: [u16; MAX_PHYS_POOL];
     mutable high: [u16; MAX_PHYS_POOL];
     mutable groups: [|frame_layout|::StorageGroupSpec; MAX_PHYS_POOL];
@@ -1899,7 +1899,7 @@ public machine allocate_selected_instructions(
         inst: |selected_ir|::SelectedInstructionEntry,
         state: @mutable VregAllocationState,
         displacement: @mutable u32
-    ) -> bool {
+    ) -> bool8 {
         let first: u64 = state.spill_slot_count;
         let count: u64 = ((inst.local_storage_bytes as u64) + 7) >> 3;
         transition {
@@ -1929,7 +1929,7 @@ public machine allocate_selected_instructions(
             true -> {
                 let islot: u64 = istart + ioffset;
                 let inst: |selected_ir|::SelectedInstructionEntry = src.instructions[islot];
-                let capture: bool = inst.opcode == |selected_ir|::SEL_OP_RESULT_POINTER;
+                let capture: bool8 = inst.opcode == |selected_ir|::SEL_OP_RESULT_POINTER;
                 let hidden: u8 = |bound_ir|::indirect_result_register(out_prog.scalar_calls, src.target_arch);
                 let left_bind: OperandBinding = match capture {
                     true ->
@@ -1947,7 +1947,7 @@ public machine allocate_selected_instructions(
                         transition !right_bind.ok {
                             true -> AllocStepResult { status: |bound_ir|::ALLOC_REFUSAL_INVALID_VREG, site: islot },
                             false -> {
-                                let is_call_op: bool = inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
+                                let is_call_op: bool8 = inst.opcode == |selected_ir|::SEL_OP_CALL_DIRECT || inst.opcode == |selected_ir|::SEL_OP_CALL_EXTERNAL;
                                 let first: u64 = out_prog.arguments.count;
                                 let span: |selected_ir|::CallArgumentSpan = match is_call_op {
                                     true -> inst.arguments,
@@ -1955,7 +1955,7 @@ public machine allocate_selected_instructions(
                                 };
                                 let count: u64 = span.count;
                                 let offset: u64 = span.start;
-                                let args_ok: bool = match count == 0u64 {
+                                let args_ok: bool8 = match count == 0u64 {
                                     true -> {
                                         state.outgoing.stack_bytes = 0;
                                         true
@@ -1980,9 +1980,9 @@ public machine allocate_selected_instructions(
                                     false -> {
                                         let dst_bind: OperandBinding = resolve_operand_vreg(state, inst.destination_vreg);
                                         let high: OperandBinding = resolve_operand_vreg(state, inst.high_result_vreg);
-                                        let invalid_pair: bool = inst.high_result_vreg != 0 && (inst.opcode != |selected_ir|::SEL_OP_CALL_DIRECT
+                                        let invalid_pair: bool8 = inst.high_result_vreg != 0 && (inst.opcode != |selected_ir|::SEL_OP_CALL_DIRECT
                                             || inst.destination_vreg == 0 || inst.high_result_vreg == inst.destination_vreg);
-                                        let invalid_storage: bool = inst.result_storage_bytes != 0 && (inst.result_storage_bytes > 512 || hidden == |bound_ir|::PHYS_REG_NONE
+                                        let invalid_storage: bool8 = inst.result_storage_bytes != 0 && (inst.result_storage_bytes > 512 || hidden == |bound_ir|::PHYS_REG_NONE
                                             || inst.opcode != |selected_ir|::SEL_OP_CALL_DIRECT || inst.high_result_vreg != 0 || inst.destination_vreg == 0);
                                         mutable displacement: u32 = inst.memory_offset;
                                         transition !dst_bind.ok || !high.ok || invalid_pair || invalid_storage || !bind_local(
@@ -2151,7 +2151,7 @@ public machine allocate_selected_instructions(
                         state.spills = |bound_ir|::spill_registers(src.target_arch);
                         state.graph.dense = dense_span(src, func.blocks_start, func.blocks_start + func.blocks_len);
                         let capacity: u64 = |bound_ir|::MAX_PARAMETERS;
-                        let p_ok: bool = func.parameter_count <= capacity && parameter_inputs(
+                        let p_ok: bool8 = func.parameter_count <= capacity && parameter_inputs(
                             @func,
                             selected_abi,
                             |bound_ir|::argument_bank(out_prog.scalar_calls, src.target_arch, func.indirect_result),
@@ -2165,7 +2165,7 @@ public machine allocate_selected_instructions(
                                     true -> live_res,
                                     false -> {
                                         state.graph.entry = block_index(src, func.blocks_start, func.blocks_len, func.entry_block_id, state.graph.dense);
-                                        let valid: bool = state.problem.domain_count <= MAX_DOMAINS && solve_words(
+                                        let valid: bool8 = state.problem.domain_count <= MAX_DOMAINS && solve_words(
                                             src,
                                             state,
                                             func.blocks_start,
@@ -2181,7 +2181,7 @@ public machine allocate_selected_instructions(
                                             },
                                             false -> {}
                                         };
-                                        let planned: bool = valid && plan_registers(state);
+                                        let planned: bool8 = valid && plan_registers(state);
                                         state.planned = planned;
                                         // Renaming slots after solving would invalidate fixed-register constraints.
                                         match !state.has_fixed_registers {

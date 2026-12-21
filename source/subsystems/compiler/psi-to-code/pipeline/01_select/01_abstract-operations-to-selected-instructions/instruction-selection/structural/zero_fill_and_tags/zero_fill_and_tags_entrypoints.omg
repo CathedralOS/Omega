@@ -4,15 +4,15 @@ use structural_zero_fill_and_tags.omg as zt;
 use zero_fill_and_tags_lowering.omg as ztl;
 
 public machine zero_fill_vector_max_width(
-    allow_vec128: bool,
-    has_vec256_keys: bool,
-    has_vec128_keys: bool
+    allow_vec128: bool8,
+    has_vec256_keys: bool8,
+    has_vec128_keys: bool8
 ) -> u64 {
     |zt|::vector_zero_max_width(allow_vec128, has_vec256_keys, has_vec128_keys)
 }
 
 public machine zero_fill_status_is_ok(
     status: |ztl|::ZtStatus
-) -> bool {
+) -> bool8 {
     |ztl|::status_is_ok(status)
 }

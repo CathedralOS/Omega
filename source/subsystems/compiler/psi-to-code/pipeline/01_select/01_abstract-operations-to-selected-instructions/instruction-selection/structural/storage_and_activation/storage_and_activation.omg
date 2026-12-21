@@ -35,7 +35,7 @@ public machine ssa_lookup_sorted_view(
 // 3. primitive_locals_lowering.omg
 public machine ssa_needs_storage_load_normalization(
     def: |pl|::PrimScalarDef
-) -> bool {
+) -> bool8 {
     |pl|::needs_storage_load_normalization(def)
 }
 
@@ -53,9 +53,9 @@ public machine ssa_emit_split_run(
 
 // 5. structural_storage_and_activation.omg
 public machine ssa_plan_activation_division(
-    is_split: bool,
+    is_split: bool8,
     tag_byte_size: u64,
-    has_ordinal_tags: bool,
+    has_ordinal_tags: bool8,
     case_count: u64,
     case0_field_count: u64
 ) -> |ss|::ActivationDivisionPlan {

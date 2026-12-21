@@ -230,7 +230,7 @@ public machine word_msub(
 }
 
 public machine word_ubfm(
-    wide: bool,
+    wide: bool8,
     rd: u8,
     rn: u8,
     immr: u8,
@@ -245,7 +245,7 @@ public machine word_ubfm(
 }
 
 public machine word_fmov_to_v(
-    double: bool,
+    double: bool8,
     vd: u8,
     rn: u8
 ) -> u32
@@ -258,7 +258,7 @@ public machine word_fmov_to_v(
 }
 
 public machine word_fmov_to_g(
-    double: bool,
+    double: bool8,
     rd: u8,
     vn: u8
 ) -> u32
@@ -271,7 +271,7 @@ public machine word_fmov_to_g(
 }
 
 public machine word_f_two(
-    double: bool,
+    double: bool8,
     op: u32,
     vd: u8,
     vn: u8,
@@ -286,7 +286,7 @@ public machine word_f_two(
 }
 
 public machine word_f_one(
-    double: bool,
+    double: bool8,
     op: u32,
     vd: u8,
     vn: u8
@@ -300,7 +300,7 @@ public machine word_f_one(
 }
 
 public machine word_fcsel(
-    double: bool,
+    double: bool8,
     vd: u8,
     vn: u8,
     vm: u8,
@@ -315,7 +315,7 @@ public machine word_fcsel(
 }
 
 public machine word_fcmp(
-    double: bool,
+    double: bool8,
     vn: u8,
     vm: u8
 ) -> u32
@@ -447,7 +447,7 @@ public machine append_canonical_materialization(
                     }
                 },
                 _ -> {
-                    let use_movn: bool = non_ones < nonzero;
+                    let use_movn: bool8 = non_ones < nonzero;
                     let skip_val: u16 = match use_movn {
                         true -> 65535u16,
                         _ -> 0u16
@@ -600,7 +600,7 @@ public machine encode_image_address(
 }
 
 public machine encode_load_store_64_pair(
-    is_store: bool,
+    is_store: bool8,
     base: u8,
     t1: u8,
     t2: u8,
@@ -661,13 +661,13 @@ machine clamp_narrow_op(
 
 machine carrier_is_signed(
     carrier: u8
-) -> bool {
+) -> bool8 {
     carrier >= CARRIER_I8 && carrier <= CARRIER_I64
 }
 
 machine carrier_is_narrow(
     carrier: u8
-) -> bool {
+) -> bool8 {
     carrier != CARRIER_U64 && carrier != CARRIER_I64
 }
 
@@ -686,7 +686,7 @@ machine carrier_bits(
 public machine saturating_needs_distinct_result(
     operation: u8,
     carrier: u8
-) -> bool {
+) -> bool8 {
     let form: |sat|::SaturatingRealization = |sat|::realization_of(operation, carrier);
     |sat|::realization_operand_count(form) == 4 || form.kind == |sat|::SAT_REAL_REMAINDER
 }
@@ -707,8 +707,8 @@ public machine encode_saturating_form(
         false -> {
             let form: |sat|::SaturatingRealization = |sat|::realization_of(operation, carrier);
             let size: u64 = |sat|::realization_byte_size(form) as u64;
-            let late: bool = |sat|::realization_operand_count(form) == 4;
-            let clash: bool = (late || form.kind == |sat|::SAT_REAL_REMAINDER) && (val == left || val == right);
+            let late: bool8 = |sat|::realization_operand_count(form) == 4;
+            let clash: bool8 = (late || form.kind == |sat|::SAT_REAL_REMAINDER) && (val == left || val == right);
             transition size > out.length || clash || (late && (scratch == left || scratch == right || scratch == val)) {
                 true -> fail_at(0),
                 false -> {
@@ -854,7 +854,7 @@ machine trap_ext_code(
 }
 
 machine trap_conversion_high_bit(
-    source_signed: bool,
+    source_signed: bool8,
     target_carrier: u8
 ) -> u8 {
     // Returns 0 when no high-bit TST check applies; otherwise the bit index (8/16/32/63).
@@ -910,7 +910,7 @@ machine push_narrow_check(
 }
 
 machine trap_convert_prefix(
-    src_signed: bool,
+    src_signed: bool8,
     carrier: u8,
     r0: u8,
     out: @mutable [u8]
@@ -934,7 +934,7 @@ machine trap_convert_prefix(
 }
 
 machine trap_add_sub_cond(
-    signed_c: bool,
+    signed_c: bool8,
     op: u8
 ) -> u8
     ensures result < 16u8 {
@@ -991,7 +991,7 @@ public machine encode_trapping_integer_form(
                 op == TRAP_OP_CONVERT_UNSIGNED || op == TRAP_OP_CONVERT_SIGNED ->
                     match r1 != r0 {
                         true -> {
-                            let src_signed: bool = op == TRAP_OP_CONVERT_SIGNED;
+                            let src_signed: bool8 = op == TRAP_OP_CONVERT_SIGNED;
                             let r_pre: |io|::AppendBytesResult = trap_convert_prefix(src_signed, carrier, r0, out);
                             transition r_pre.ok && r_pre.next_len <= out.length {
                                 true -> push_w(out, r_pre.next_len, |sfe|::word_mov(r1, r0)),
@@ -1001,9 +1001,9 @@ public machine encode_trapping_integer_form(
                         _ -> fail_at(0u64)
                     },
                 _ -> {
-                    let late_ok: bool = r2 != r0 && r2 != r1 && r3 != r0 && r3 != r1 && r2 != r3;
-                    let narrow: bool = carrier_is_narrow(carrier);
-                    let signed_c: bool = carrier_is_signed(carrier);
+                    let late_ok: bool8 = r2 != r0 && r2 != r1 && r3 != r0 && r3 != r1 && r2 != r3;
+                    let narrow: bool8 = carrier_is_narrow(carrier);
+                    let signed_c: bool8 = carrier_is_signed(carrier);
                     transition late_ok {
                         true -> {
                             transition {
@@ -1213,7 +1213,7 @@ public machine encode_atomic_form(
                             let a0: |io|::AppendBytesResult = push_w2(out, 0u64, |sfe|::DMB_ISH, word_ldxr(size, 12u8, 9u8));
                             transition a0.ok && a0.next_len <= out.length {
                                 true -> {
-                                    let is_narrow: bool = width == ATOMIC_W8 || width == ATOMIC_W16;
+                                    let is_narrow: bool8 = width == ATOMIC_W8 || width == ATOMIC_W16;
                                     let norm_op: u32 = match width == ATOMIC_W8 {
                                         true -> 1392516096u32, // 0x5300_1c00
                                         _ -> 1392524288u32 // 0x5300_3c00
@@ -1259,7 +1259,7 @@ public machine encode_atomic_form(
                             let b0: |io|::AppendBytesResult = push_w2(out, 0u64, |sfe|::DMB_ISH, word_ldxr(size, r3, r0));
                             transition b0.ok && b0.next_len <= out.length {
                                 true -> {
-                                    let is_narrow: bool = width == ATOMIC_W8 || width == ATOMIC_W16;
+                                    let is_narrow: bool8 = width == ATOMIC_W8 || width == ATOMIC_W16;
                                     let norm_op: u32 = match width == ATOMIC_W8 {
                                         true -> 1392516096u32,
                                         _ -> 1392524288u32
@@ -1386,7 +1386,7 @@ machine sysreg_selector(
 }
 
 public machine encode_system_register_access(
-    is_read: bool,
+    is_read: bool8,
     sysreg: u8,
     reg: u8,
     out: @mutable [u8]
@@ -1411,8 +1411,8 @@ public machine encode_system_register_access(
 // ---------------------------------------------------------------------------
 
 public machine encode_float_bit_transfer(
-    to_bits: bool,
-    double: bool,
+    to_bits: bool8,
+    double: bool8,
     float_reg: u8,
     bits_reg: u8,
     out: @mutable [u8]
@@ -1432,7 +1432,7 @@ public machine encode_float_bit_transfer(
 
 public machine encode_scalar_float_binary_reg(
     op: u8,
-    double: bool,
+    double: bool8,
     lhs: u8,
     rhs: u8,
     dst: u8,
@@ -1466,7 +1466,7 @@ public machine encode_scalar_float_binary_reg(
 
 public machine encode_scalar_float_unary_reg(
     op: u8,
-    double: bool,
+    double: bool8,
     src: u8,
     dst: u8,
     out: @mutable [u8]
@@ -1506,7 +1506,7 @@ machine float_rel_cond(
 
 public machine encode_scalar_float_compare_reg(
     rel: u8,
-    double: bool,
+    double: bool8,
     lhs: u8,
     rhs: u8,
     dst: u8,
@@ -1523,7 +1523,7 @@ public machine encode_scalar_float_compare_reg(
 }
 
 public machine encode_scalar_float_compare_flags(
-    double: bool,
+    double: bool8,
     lhs: u8,
     rhs: u8,
     out: @mutable [u8]
@@ -1537,7 +1537,7 @@ public machine encode_scalar_float_compare_flags(
 
 public machine encode_float_result_policy(
     policy: u8,
-    double: bool,
+    double: bool8,
     input_count: u8,
     in0: u8,
     in1: u8,
@@ -1693,7 +1693,7 @@ public machine encode_table_call_form(
 }
 
 public machine encode_hosted_exit_process_form(
-    darwin: bool,
+    darwin: bool8,
     reg: u8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
@@ -1749,7 +1749,7 @@ machine push_hosted_write_prefix(
 }
 
 public machine encode_hosted_write_byte_form(
-    darwin: bool,
+    darwin: bool8,
     reg: u8,
     disp: u32,
     out: @mutable [u8]
@@ -1801,7 +1801,7 @@ public machine encode_hosted_write_byte_form(
 // Encodes `prfm pldl1keep, [xbase]` (`streaming == false`) or `prfm pldl1strm, [xbase]` (`streaming == true`).
 public machine encode_prefetch_read(
     base: u8,
-    streaming: bool,
+    streaming: bool8,
     out: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= out.length {

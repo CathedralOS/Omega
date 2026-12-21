@@ -13,7 +13,7 @@ public data CatalogSliceKey [copy] {
     pkg_len: u64;
     exec_ptr: u64;
     exec_len: u64;
-    disable_x86_vec128: bool;
+    disable_x86_vec128: bool8;
 }
 
 public data StructuralProducer [copy] {
@@ -28,14 +28,14 @@ public data ProducerRange [copy] {
 }
 
 public data CatalogLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 public machine catalog_key_eq(
     a: CatalogSliceKey,
     b: CatalogSliceKey
-) -> bool {
+) -> bool8 {
     a.decl_ptr == b.decl_ptr && a.decl_len == b.decl_len && a.seq_ptr == b.seq_ptr && a.seq_len == b.seq_len && a.pkg_ptr == b.pkg_ptr && a.pkg_len == b.pkg_len
         && a.exec_ptr == b.exec_ptr && a.exec_len == b.exec_len && a.disable_x86_vec128 == b.disable_x86_vec128
 }
@@ -43,7 +43,7 @@ public machine catalog_key_eq(
 public machine catalog_key_lt(
     a: CatalogSliceKey,
     b: CatalogSliceKey
-) -> bool {
+) -> bool8 {
     transition a.decl_ptr != b.decl_ptr {
         true -> {
             a.decl_ptr < b.decl_ptr
@@ -133,7 +133,7 @@ public machine find_catalog_key(
         keys: @[CatalogSliceKey],
         len: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires len <= keys.length && i >= 1u64 && i <= len
         terminates by len - i {
         transition i < len {
@@ -192,9 +192,9 @@ public machine find_catalog_key(
 public machine exact_cast_has_native_carriers(
     source: |arith|::ClosedIntegerDesc,
     target: |arith|::ClosedIntegerDesc
-) -> bool {
-    let src_ok: bool = source.carrier == |arith|::CARRIER_FIXED && source.sign <= |arith|::SIGN_UNSIGNED && source.bits >= 1u16 && source.bits <= 64u16;
-    let dst_ok: bool = target.carrier == |arith|::CARRIER_FIXED && target.sign <= |arith|::SIGN_UNSIGNED && target.bits >= 1u16 && target.bits <= 64u16;
+) -> bool8 {
+    let src_ok: bool8 = source.carrier == |arith|::CARRIER_FIXED && source.sign <= |arith|::SIGN_UNSIGNED && source.bits >= 1u16 && source.bits <= 64u16;
+    let dst_ok: bool8 = target.carrier == |arith|::CARRIER_FIXED && target.sign <= |arith|::SIGN_UNSIGNED && target.bits >= 1u16 && target.bits <= 64u16;
     src_ok && dst_ok
 }
 
@@ -221,7 +221,7 @@ public machine sort_structural_producers(
         rows: @[StructuralProducer],
         len: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires len <= rows.length && i >= 1u64 && i <= len
         terminates by len - i {
         transition i < len {
@@ -328,7 +328,7 @@ public machine find_structural_producers_range(
         rows: @[StructuralProducer],
         len: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires len <= rows.length && i >= 1u64 && i <= len
         terminates by len - i {
         transition i < len {

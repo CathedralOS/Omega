@@ -286,7 +286,7 @@ machine append_aarch64_integer_input(
     src: u8,
     dst: u8,
     bits: u16,
-    signed: bool,
+    signed: bool8,
     pos: u64
 ) -> u64
     requires src <= 30 && dst <= 30 {

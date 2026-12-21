@@ -13,7 +13,7 @@ public machine run_allocate_ipra_test<const Test: AllocateIpraTestFn>()
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -253,13 +253,13 @@ machine fill_wide_chain_facts(
 machine check_wide_chain_order(
     out: @[|ipra|::CallGraphOrderEntry],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 65u64 && 65u64 <= out.length
     terminates by 65u64 - idx {
     transition idx < 65u64 {
         true -> {
             let expected_node: u32 = (64u64 - idx) as u32;
-            let expect_preserve: bool = idx == 0u64;
+            let expect_preserve: bool8 = idx == 0u64;
             let entry: |ipra|::CallGraphOrderEntry = out[idx];
             match entry.index == expected_node && entry.ipra_eligible && entry.preserve_arg_regs == expect_preserve {
                 true -> check_wide_chain_order(out, idx + 1u64),
@@ -321,8 +321,8 @@ public machine test_call_graph_widened_capacity_and_mutable_next_index()
 
     mutable out: [|ipra|::CallGraphOrderEntry; 70];
     let n: u64 = |ipra|::compute_call_graph_order(70u64, @edges[..], @functions[..], @mutable out[..]);
-    let dag_ok: bool = n == 70u64 && check_wide_chain_order(@out[..], 0u64);
-    let neg_ok: bool = out[65u64].index == 65u32 && !out[65u64].ipra_eligible && !out[65u64].preserve_arg_regs && out[66u64].index == 66u32 && !out[66u64].ipra_eligible
+    let dag_ok: bool8 = n == 70u64 && check_wide_chain_order(@out[..], 0u64);
+    let neg_ok: bool8 = out[65u64].index == 65u32 && !out[65u64].ipra_eligible && !out[65u64].preserve_arg_regs && out[66u64].index == 66u32 && !out[66u64].ipra_eligible
         && !out[66u64].preserve_arg_regs && out[67u64].index == 67u32 && !out[67u64].ipra_eligible && !out[67u64].preserve_arg_regs && out[68u64].index == 68u32
         && !out[68u64].ipra_eligible && !out[68u64].preserve_arg_regs && out[69u64].index == 69u32 && !out[69u64].ipra_eligible && !out[69u64].preserve_arg_regs;
     require_ok(dag_ok && neg_ok);
@@ -385,7 +385,7 @@ public machine test_csr_sccs_with_scratch_above_512_dirty_scratch_and_fail_close
     mutable scc_size: [u32; 520];
     mutable indices: [u32; 520];
     mutable lowlink: [u32; 520];
-    mutable on_stack: [bool; 520];
+    mutable on_stack: [bool8; 520];
     mutable tarjan_stack: [u32; 520];
     mutable frames: [|ipra|::TarjanFrame; 520];
     indices[0u64] = 77u32;
@@ -542,11 +542,11 @@ public machine test_compute_call_graph_order_into_exceeding_128_functions()
     edges159[158u64] = |ipra|::CallEdge { caller: 159u32, callee: 158u32, is_tail: false };
 
     mutable out160: [|ipra|::CallGraphOrderEntry; 160];
-    mutable has_self_loop160: [bool; 160];
-    mutable has_direct_caller160: [bool; 160];
+    mutable has_self_loop160: [bool8; 160];
+    mutable has_direct_caller160: [bool8; 160];
     mutable indices160: [u32; 160];
     mutable lowlink160: [u32; 160];
-    mutable on_stack160: [bool; 160];
+    mutable on_stack160: [bool8; 160];
     mutable tarjan_stack160: [u32; 160];
     mutable call_stack160: [|ipra|::TarjanFrame; 160];
     mutable scc_buf160: [u32; 160];

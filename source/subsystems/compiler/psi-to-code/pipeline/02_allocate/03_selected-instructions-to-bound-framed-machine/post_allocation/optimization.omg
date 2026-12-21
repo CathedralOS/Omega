@@ -160,12 +160,12 @@ public data PostAllocationAction [copy] {
 }
 
 public data RuleExecutorLookup [copy] {
-    found: bool;
+    found: bool8;
     required_architecture: u8;
 }
 
 public data DeclaredFormLookup [copy] {
-    found: bool;
+    found: bool8;
     form: AlternativeFormDesc;
 }
 
@@ -191,15 +191,15 @@ public data PostAllocationOptimizationRun [copy] {
 }
 
 data FunctionLivenessTable [copy] {
-    valid: bool;
+    valid: bool8;
     units_mask: u64;
-    live_in: [bool; 8];
+    live_in: [bool8; 8];
     suffix_effects: [u8; 64];
 }
 
 public machine may_preserve_clobbers_family(
     family: u16
-) -> bool {
+) -> bool8 {
     family == FAMILY_FRAME_ADDRESS || family == FAMILY_LOAD8_FRAME || family == FAMILY_LOAD16_FRAME || family == FAMILY_LOAD32_FRAME || family == FAMILY_LOAD64_FRAME
         || family == FAMILY_STORE8_FRAME || family == FAMILY_STORE16_FRAME || family == FAMILY_STORE32_FRAME || family == FAMILY_STORE64 || family == FAMILY_PACKED_LOAD128_FRAME
         || family == FAMILY_PACKED_STORE128_FRAME || family == FAMILY_PACKED_LOAD128_FRAME_PAIR || family == FAMILY_PACKED_STORE128_FRAME_PAIR
@@ -218,7 +218,7 @@ public machine lookup_rule_executor(
 public machine materializes_exact_zero(
     kind_tag: u8,
     immediate_value: u64
-) -> bool {
+) -> bool8 {
     (kind_tag == KIND_MATERIALIZE_I64_SIGNED || kind_tag == KIND_MATERIALIZE_I64_UNSIGNED) && immediate_value == 0u64
 }
 
@@ -508,7 +508,7 @@ machine rewrite_block_instructions_loop(
                                                     }
                                                 }
                                             };
-                                            let is_live: bool = match extra_mask == 0u64 {
+                                            let is_live: bool8 = match extra_mask == 0u64 {
                                                 true -> false,
                                                 false -> {
                                                     let flat_slot: u64 = block_index * MAX_INSTRUCTIONS + instruction_index;
@@ -749,7 +749,7 @@ machine validate_block_instruction_ids_loop(
     effect_block: @BlockEffectsRow,
     inst_count: u64,
     inst_index: u64
-) -> bool
+) -> bool8
     requires inst_count <= MAX_INSTRUCTIONS && inst_index <= inst_count
     terminates by inst_count - inst_index {
     transition inst_index < inst_count {
@@ -918,7 +918,7 @@ machine rewrite_plan_functions_loop(
 }
 
 data InstructionCountResult [copy] {
-    ok: bool;
+    ok: bool8;
     total: u64;
 }
 
@@ -987,7 +987,7 @@ public machine usage_within_budget(
     usage: OptimizationWorkUsage,
     budget: OptimizationWorkBudget,
     extent: u64
-) -> bool {
+) -> bool8 {
     let candidate_limit: u64 = scaled_budget_limit(extent, budget.max_candidates_per_instruction, budget.min_candidates);
     let validation_limit: u64 = scaled_budget_limit(extent, budget.max_validation_steps_per_instruction, budget.min_validation_steps);
     let commit_limit: u64 = scaled_budget_limit(extent, budget.max_commits_per_instruction, budget.min_commits);
@@ -1204,13 +1204,13 @@ data FlatLivenessState [copy] {
     units_mask: u64;
     inst_count: u64;
     edge_count: u64;
-    valid: bool;
+    valid: bool8;
 }
 
 data FlatPackCsrOutcome [copy] {
     inst_count: u64;
     edge_count: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 machine find_declared_form_range_loop(
@@ -1386,12 +1386,12 @@ machine build_flat_function_liveness_csr(
     suffix_effects_scratch: @mutable [u8],
     succ_offsets_scratch: @mutable [u32],
     succ_targets_scratch: @mutable [u32],
-    live_in_scratch: @mutable [bool],
+    live_in_scratch: @mutable [bool8],
     pred_offsets_scratch: @mutable [u32],
     pred_counts_scratch: @mutable [u32],
     pred_blocks_scratch: @mutable [u32],
     worklist_scratch: @mutable [u32]
-) -> bool
+) -> bool8
     requires block_start <=
     blocks.length && block_count <=
     blocks.length - block_start {
@@ -1419,7 +1419,7 @@ machine build_flat_function_liveness_csr(
             match packed.ok && packed.inst_count <= inst_descs_scratch.length && packed.inst_count <= suffix_effects_scratch.length && packed.edge_count <= succ_targets_scratch.length {
                 false -> false,
                 true -> {
-                    let suffix_ok: bool = |unit_liveness|::compute_function_suffix_effects_csr(
+                    let suffix_ok: bool8 = |unit_liveness|::compute_function_suffix_effects_csr(
                         @block_inst_offsets_scratch[0u64..block_count + 1u64],
                         @inst_descs_scratch[0u64..packed.inst_count],
                         units_mask,
@@ -1461,7 +1461,7 @@ machine validate_flat_block_instruction_ids_loop(
     eff_inst_start: u64,
     inst_count: u64,
     inst_index: u64
-) -> bool
+) -> bool8
     requires inst_start <= instructions.length
         && inst_count <= instructions.length - inst_start
         && eff_inst_start <= effect_instructions.length
@@ -1548,7 +1548,7 @@ machine rewrite_flat_block_instructions_loop(
     suffix_effects_scratch: @mutable [u8],
     succ_offsets_scratch: @mutable [u32],
     succ_targets_scratch: @mutable [u32],
-    live_in_scratch: @mutable [bool],
+    live_in_scratch: @mutable [bool8],
     pred_offsets_scratch: @mutable [u32],
     pred_counts_scratch: @mutable [u32],
     pred_blocks_scratch: @mutable [u32],
@@ -1706,8 +1706,8 @@ machine rewrite_flat_block_instructions_loop(
                                                 true -> current_steps + scanned,
                                                 _ -> 18446744073709551615u64
                                             };
-                                            let need_rebuild: bool = extra_mask != 0u64 && (!liveness_state.valid || liveness_state.units_mask != extra_mask);
-                                            let rebuild_ok: bool = match need_rebuild {
+                                            let need_rebuild: bool8 = extra_mask != 0u64 && (!liveness_state.valid || liveness_state.units_mask != extra_mask);
+                                            let rebuild_ok: bool8 = match need_rebuild {
                                                 false -> true,
                                                 true ->
                                                     build_flat_function_liveness_csr(
@@ -1750,7 +1750,7 @@ machine rewrite_flat_block_instructions_loop(
                                                         liveness_table_builds: next_builds
                                                     },
                                                 false -> {
-                                                    let is_live: bool = match extra_mask == 0u64 {
+                                                    let is_live: bool8 = match extra_mask == 0u64 {
                                                         true -> false,
                                                         false -> {
                                                             let li_insts: u64 = liveness_state.inst_count;
@@ -1910,7 +1910,7 @@ machine rewrite_flat_function_blocks_loop(
     suffix_effects_scratch: @mutable [u8],
     succ_offsets_scratch: @mutable [u32],
     succ_targets_scratch: @mutable [u32],
-    live_in_scratch: @mutable [bool],
+    live_in_scratch: @mutable [bool8],
     pred_offsets_scratch: @mutable [u32],
     pred_counts_scratch: @mutable [u32],
     pred_blocks_scratch: @mutable [u32],
@@ -2058,7 +2058,7 @@ machine rewrite_flat_plan_functions_loop(
     suffix_effects_scratch: @mutable [u8],
     succ_offsets_scratch: @mutable [u32],
     succ_targets_scratch: @mutable [u32],
-    live_in_scratch: @mutable [bool],
+    live_in_scratch: @mutable [bool8],
     pred_offsets_scratch: @mutable [u32],
     pred_counts_scratch: @mutable [u32],
     pred_blocks_scratch: @mutable [u32],
@@ -2294,7 +2294,7 @@ machine execute_flat_rules_loop(
     suffix_effects_scratch: @mutable [u8],
     succ_offsets_scratch: @mutable [u32],
     succ_targets_scratch: @mutable [u32],
-    live_in_scratch: @mutable [bool],
+    live_in_scratch: @mutable [bool8],
     pred_offsets_scratch: @mutable [u32],
     pred_counts_scratch: @mutable [u32],
     pred_blocks_scratch: @mutable [u32],
@@ -2452,7 +2452,7 @@ public machine execute_post_allocation_machine_optimizations_into(
     suffix_effects_scratch: @mutable [u8],
     succ_offsets_scratch: @mutable [u32],
     succ_targets_scratch: @mutable [u32],
-    live_in_scratch: @mutable [bool],
+    live_in_scratch: @mutable [bool8],
     pred_offsets_scratch: @mutable [u32],
     pred_counts_scratch: @mutable [u32],
     pred_blocks_scratch: @mutable [u32],

@@ -46,7 +46,7 @@ public data PeHeaderInput [copy] {
     iat_size: u32;
     reloc_directory_rva: u32;
     reloc_directory_size: u32;
-    has_reloc: bool;
+    has_reloc: bool8;
     subsystem: u16;
     file_characteristics: u16;
     stack_reserve: u64;
@@ -71,9 +71,9 @@ public machine pe_isa_machine(
 
 public machine pe_dll_characteristics(
     isa: u8,
-    has_reloc: bool
+    has_reloc: bool8
 ) -> u16 {
-    let dynamic_base: bool = has_reloc || isa == PE_ISA_AARCH64;
+    let dynamic_base: bool8 = has_reloc || isa == PE_ISA_AARCH64;
     match dynamic_base {
         true -> DLL_CHAR_NX_COMPAT | DLL_CHAR_DYNAMIC_BASE,
         _ -> DLL_CHAR_NX_COMPAT
@@ -173,7 +173,7 @@ public machine write_pe_headers(
     input: PeHeaderInput
 ) -> |cb|::WriteResult {
     let total: u64 = 264u64;
-    let valid_isa: bool = input.isa == PE_ISA_X86_64 || input.isa == PE_ISA_AARCH64;
+    let valid_isa: bool8 = input.isa == PE_ISA_X86_64 || input.isa == PE_ISA_AARCH64;
     match !valid_isa || pos > 18446744073709551351u64 || buf.length < total || pos > buf.length - total {
         true -> |cb|::WriteResult { ok: false, next_pos: pos },
         false -> {

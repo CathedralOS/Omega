@@ -13,7 +13,7 @@ public machine run_cold_call_split_test<const Test: ColdCallSplitTestFn>()
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -48,8 +48,8 @@ public machine test_find_conditional_cold_call_blocks_loop_fast_vs_cold_path()
         |ccs|::CfgEdge { src: 3u32, dst: 4u32 }
     ];
     let dom: [u64; 5] = [31u64, 30u64, 4u64, 24u64, 16u64];
-    let has_call: [bool; 5] = [false, true, true, true, true];
-    mutable cold: [bool; 5] = [false, false, false, false, false];
+    let has_call: [bool8; 5] = [false, true, true, true, true];
+    mutable cold: [bool8; 5] = [false, false, false, false, false];
     |ccs|::find_conditional_cold_call_blocks(5u64, @edges[..], @dom[..], @has_call[..], @mutable cold[..]);
     // Only block 2 is inside the natural loop, has a clobbering call, and does NOT dominate latch 3.
     require_ok(!cold[0u64] && !cold[1u64] && cold[2u64] && !cold[3u64] && !cold[4u64]);
@@ -60,9 +60,9 @@ public machine test_build_block_call_intervals_merges_adjacent_and_rejects_def_p
     crashes? Trap {
     // 6 instructions: calls at 1, 3, 5. Inst 4 touches reg, inst 2 does not.
     // Expect merged [1..3] and separate [5..5].
-    let touches: [bool; 6] = [false, false, false, false, true, false];
-    let defs_ok: [bool; 6] = [false, false, false, false, false, false];
-    let defs_bad: [bool; 6] = [false, false, false, true, false, false];
+    let touches: [bool8; 6] = [false, false, false, false, true, false];
+    let defs_ok: [bool8; 6] = [false, false, false, false, false, false];
+    let defs_bad: [bool8; 6] = [false, false, false, true, false, false];
     let calls: [u64; 3] = [1u64, 3u64, 5u64];
     let zero_iv: |ccs|::CallInterval = |ccs|::CallInterval { start_inst: 0u64, end_inst: 0u64 };
     mutable out_ok: [|ccs|::CallInterval; 3] = [zero_iv, zero_iv, zero_iv];
@@ -175,8 +175,8 @@ public machine test_fail_closed_malformed_cfg_unsorted_calls_and_inconsistent_ho
         |ccs|::CfgEdge { src: 2u32, dst: 9u32 }
     ];
     let dom: [u64; 5] = [31u64, 30u64, 4u64, 24u64, 16u64];
-    let has_call: [bool; 5] = [false, true, true, true, true];
-    mutable cold: [bool; 5] = [true, true, true, true, true];
+    let has_call: [bool8; 5] = [false, true, true, true, true];
+    mutable cold: [bool8; 5] = [true, true, true, true, true];
     |ccs|::find_conditional_cold_call_blocks(5u64, @bad_edges[..], @dom[..], @has_call[..], @mutable cold[..]);
     require_ok(!cold[0u64] && !cold[1u64] && !cold[2u64] && !cold[3u64] && !cold[4u64]);
 
@@ -189,13 +189,13 @@ public machine test_fail_closed_malformed_cfg_unsorted_calls_and_inconsistent_ho
         |ccs|::CfgEdge { src: 3u32, dst: 4u32 }
     ];
     let bad_dom: [u64; 5] = [31u64, 30u64, 0u64, 24u64, 16u64];
-    mutable cold2: [bool; 5] = [true, true, true, true, true];
+    mutable cold2: [bool8; 5] = [true, true, true, true, true];
     |ccs|::find_conditional_cold_call_blocks(5u64, @ok_edges[..], @bad_dom[..], @has_call[..], @mutable cold2[..]);
     require_ok(!cold2[0u64] && !cold2[1u64] && !cold2[2u64] && !cold2[3u64] && !cold2[4u64]);
 
     // 2. Unsorted and duplicate call_indices must return INTERVAL_REJECTED instead of overlapping intervals.
-    let touches: [bool; 6] = [false, false, false, false, false, false];
-    let defs: [bool; 6] = [false, false, false, false, false, false];
+    let touches: [bool8; 6] = [false, false, false, false, false, false];
+    let defs: [bool8; 6] = [false, false, false, false, false, false];
     let unsorted_calls: [u64; 2] = [3u64, 1u64];
     let dup_calls: [u64; 2] = [2u64, 2u64];
     let zero_iv: |ccs|::CallInterval = |ccs|::CallInterval { start_inst: 0u64, end_inst: 0u64 };
@@ -233,12 +233,12 @@ public machine test_find_conditional_cold_call_blocks_with_scratch_above_64_bloc
     // 66 -> 67, 67 -> 65 (back-edge), 67 -> 68 -> 69 (exit outside loop).
     mutable edges: [|ccs|::CfgEdge; 71];
     mutable dom_words: [u64; 140];
-    mutable has_call: [bool; 70];
-    mutable is_latch: [bool; 70];
-    mutable in_loop: [bool; 70];
-    mutable seen: [bool; 70];
+    mutable has_call: [bool8; 70];
+    mutable is_latch: [bool8; 70];
+    mutable in_loop: [bool8; 70];
+    mutable seen: [bool8; 70];
     mutable stack: [u32; 70];
-    mutable cold_out: [bool; 70];
+    mutable cold_out: [bool8; 70];
     init_large_cfg(@mutable edges[..], @mutable dom_words[..], @mutable has_call[..], @mutable is_latch[..], @mutable in_loop[..], @mutable seen[..], 0u64);
     edges[65u64] = |ccs|::CfgEdge { src: 65u32, dst: 66u32 };
     edges[66u64] = |ccs|::CfgEdge { src: 65u32, dst: 67u32 };
@@ -311,10 +311,10 @@ public machine test_find_conditional_cold_call_blocks_with_scratch_above_64_bloc
     machine init_large_cfg(
         edges: @mutable [|ccs|::CfgEdge],
         dom_words: @mutable [u64],
-        has_call: @mutable [bool],
-        is_latch: @mutable [bool],
-        in_loop: @mutable [bool],
-        seen: @mutable [bool],
+        has_call: @mutable [bool8],
+        is_latch: @mutable [bool8],
+        in_loop: @mutable [bool8],
+        seen: @mutable [bool8],
         block_index: u64
     )
         requires edges.length == 71u64

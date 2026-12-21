@@ -13,7 +13,7 @@ public machine run_x86_peephole_test<const Test: X86PeepholeTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -183,7 +183,7 @@ machine make_row(
     b3: u8,
     b4: u8,
     b5: u8,
-    is_vex_simd: bool
+    is_vex_simd: bool8
 ) -> |xp|::PeepholeSpanRow {
     mutable bytes: [u8; 16];
     bytes[0u64] = b0;
@@ -316,11 +316,11 @@ public machine test_rule_c_load_folding_into_alu_cmp_and_imul()
 }
 
 machine make_liveness(
-    is_barrier: bool,
+    is_barrier: bool8,
     reads_gpr: u16,
     writes_gpr: u16,
-    reads_flags: bool,
-    writes_flags: bool
+    reads_flags: bool8,
+    writes_flags: bool8
 ) -> |xp|::CarryRowLiveness {
     |xp|::CarryRowLiveness {
         is_barrier: is_barrier,

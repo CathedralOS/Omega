@@ -45,7 +45,7 @@ public const BASELINE_KIND_X86_64: u8 = 1u8;
 public const BASELINE_KIND_AARCH64: u8 = 2u8;
 
 public data SimdTargetFeatureRequirement [copy] {
-    valid: bool;
+    valid: bool8;
     x86_64: |xf|::X86FeatureSet;
     aarch64: |af|::Aarch64FeatureSet;
 }
@@ -57,14 +57,14 @@ public data TargetBaselineFeatures [copy] {
 }
 
 public data X86PackedPrimitiveCheckResult [copy] {
-    ok: bool;
-    valid_primitive: bool;
+    ok: bool8;
+    valid_primitive: bool8;
     missing: |xf|::X86FeatureSet;
 }
 
 public data Aarch64PackedPrimitiveCheckResult [copy] {
-    ok: bool;
-    valid_primitive: bool;
+    ok: bool8;
+    valid_primitive: bool8;
     missing: |af|::Aarch64FeatureSet;
 }
 
@@ -179,7 +179,7 @@ public machine check_packed_primitive_for_aarch64(
 public machine check_packed_primitive_for_profile_baseline(
     profile: u8,
     prim_index: u64
-) -> bool {
+) -> bool8 {
     let base: TargetBaselineFeatures = target_profile_baseline_features(profile);
     match base.kind {
         1u8 -> check_packed_primitive_for_x86(prim_index, base.x86_64).ok,

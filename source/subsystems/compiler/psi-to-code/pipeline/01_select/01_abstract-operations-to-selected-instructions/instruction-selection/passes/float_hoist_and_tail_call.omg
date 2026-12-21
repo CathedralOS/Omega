@@ -6,7 +6,7 @@ public data HoistCandidate [copy] {
     fp_key_kind: u8;
     fp_key_bits: u64;
     fp_class: u32;
-    has_mat_pair: bool;
+    has_mat_pair: bool8;
     use_count: u32;
     block_idx: u64;
     conv_pos: u64;
@@ -24,7 +24,7 @@ public data HoistSelectionResult [copy] {
 machine hoist_cand_lt(
     a: HoistCandidate,
     b: HoistCandidate
-) -> bool {
+) -> bool8 {
     match a.has_mat_pair != b.has_mat_pair {
         true -> a.has_mat_pair,
         _ -> {
@@ -130,7 +130,7 @@ machine sort_hoist_heapsort(
 machine same_hoist_key(
     a: HoistCandidate,
     b: HoistCandidate
-) -> bool {
+) -> bool8 {
     a.fp_key_kind == b.fp_key_kind && a.fp_key_bits == b.fp_key_bits && a.fp_class == b.fp_class
 }
 
@@ -139,7 +139,7 @@ machine hoisted_key_exists(
     hoisted_len: u64,
     cand: HoistCandidate,
     scan: u64
-) -> bool
+) -> bool8
     requires hoisted_len <= hoisted.length && scan <= hoisted_len
     terminates by hoisted_len - scan {
     transition scan < hoisted_len {
@@ -215,13 +215,13 @@ public data TailInstRow [copy] {
     kind: u8;
     src_vreg: u32;
     dst_vreg: u32;
-    has_mem_access: bool;
+    has_mem_access: bool8;
 }
 
 public data TailCallMatch [copy] {
-    found: bool;
+    found: bool8;
     call_idx: u64;
-    is_scalar: bool;
+    is_scalar: bool8;
 }
 
 machine vreg_use_count(
@@ -239,7 +239,7 @@ machine settlement_at_or_after(
     settlement_indices: @[u64],
     call_idx: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= settlement_indices.length
     terminates by settlement_indices.length - idx {
     transition idx < settlement_indices.length {
@@ -291,9 +291,9 @@ public machine find_tail_call_candidate(
     insts: @[TailInstRow],
     use_counts: @[u32],
     settlement_indices: @[u64],
-    ret_is_scalar: bool,
+    ret_is_scalar: bool8,
     ret_vreg: u32,
-    ret_has_mem_access: bool
+    ret_has_mem_access: bool8
 ) -> TailCallMatch {
     match ret_has_mem_access || insts.length == 0u64 {
         true -> TailCallMatch { found: false, call_idx: 0u64, is_scalar: ret_is_scalar },
@@ -319,13 +319,13 @@ public machine find_tail_call_candidate(
 // Mirrors tail_call.rs function-level promotion gate before per-block
 // candidate scanning or register use counting.
 public machine can_promote_function_tail_calls(
-    is_hardware_entry: bool,
+    is_hardware_entry: bool8,
     local_storage_slot_count: u64,
-    has_structural_result: bool,
+    has_structural_result: bool8,
     machine_call_count: u64,
-    uses_native_calling_policy: bool,
-    all_parameters_in_registers: bool
-) -> bool {
+    uses_native_calling_policy: bool8,
+    all_parameters_in_registers: bool8
+) -> bool8 {
     !is_hardware_entry && local_storage_slot_count == 0u64 && !has_structural_result && machine_call_count > 0u64 && uses_native_calling_policy
         && all_parameters_in_registers
 }
@@ -353,7 +353,7 @@ machine min_u64(
 // Mirrors float_constant_hoist.rs per-loop floating-point register hoist
 // budget calculation for call-containing and call-free loops.
 public machine compute_float_hoist_budget(
-    loop_has_machine_call: bool,
+    loop_has_machine_call: bool8,
     callee_saved_fp_register_count: u64,
     peak_live_fp_register_count: u64,
     peak_live_across_call_count: u64

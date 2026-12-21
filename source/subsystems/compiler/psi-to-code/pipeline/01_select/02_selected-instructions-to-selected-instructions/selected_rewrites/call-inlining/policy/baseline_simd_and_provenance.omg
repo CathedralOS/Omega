@@ -49,21 +49,21 @@ public data FlatFunctionCallGraphRow [copy] {
     body_call_offset: u64;
     body_call_count: u64;
     tail_call_target: u64;
-    has_tail_call_target: bool;
+    has_tail_call_target: bool8;
 }
 
 public data FunctionCallGraphRow [copy] {
     machine_id: u64;
     body_call_count: u64;
     body_call_targets: [u64; 8];
-    has_tail_call_target: bool;
+    has_tail_call_target: bool8;
     tail_call_target: u64;
 }
 
 public data BottomUpOrderResult [copy] {
     function_count: u64;
     order: [u64; 16];
-    in_cycle: [bool; 16];
+    in_cycle: [bool8; 16];
     call_counts: [u64; 16];
 }
 
@@ -73,8 +73,8 @@ public data BaselineSimdFunctionHeader [copy] {
     boundary_settlement_count: u64;
     total_instructions: u64;
     block_count: u64;
-    has_packed_op: bool;
-    has_register_access: bool;
+    has_packed_op: bool8;
+    has_register_access: bool8;
 }
 
 public data BaselineSimdFunctionProfile [copy] {
@@ -83,8 +83,8 @@ public data BaselineSimdFunctionProfile [copy] {
     boundary_settlement_count: u64;
     total_instructions: u64;
     block_count: u64;
-    has_packed_op: bool;
-    has_register_access: bool;
+    has_packed_op: bool8;
+    has_register_access: bool8;
     local_slot_count: u64;
     local_slot_byte_sizes: [u64; 8];
     structural_param_count: u64;
@@ -99,7 +99,7 @@ public data WorkSettlementRow [copy] {
 
 public data CallSiteProvenanceInput [copy] {
     call_operation_id: u64;
-    has_tail_return_edge: bool;
+    has_tail_return_edge: bool8;
     tail_return_edge_id: u64;
     edge_count: u64;
     edges: [u64; 8];
@@ -110,8 +110,8 @@ public data CallSiteProvenanceInput [copy] {
 }
 
 public data SplitCallProvenanceResult [copy] {
-    valid: bool;
-    has_entry: bool;
+    valid: bool8;
+    has_entry: bool8;
     entry_operation_id: u64;
     entry_edge_count: u64;
     entry_edges: [u64; 8];
@@ -130,7 +130,7 @@ public data SplitCallProvenanceResult [copy] {
 machine machine_entry_less(
     left_entry: MachineIndexEntry,
     right_entry: MachineIndexEntry
-) -> bool {
+) -> bool8 {
     left_entry.machine_id < right_entry.machine_id || (left_entry.machine_id == right_entry.machine_id && left_entry.function_index < right_entry.function_index)
 }
 
@@ -138,7 +138,7 @@ machine machine_entries_sorted_loop(
     entries: @[MachineIndexEntry],
     check_index: u64,
     entry_count: u64
-) -> bool
+) -> bool8
     requires check_index <= entry_count && entry_count <= entries.length
     terminates by entry_count - check_index {
     transition check_index < entry_count {
@@ -387,10 +387,10 @@ public machine lookup_machine_function(
 // =========================================================================
 
 machine set_bool_prefix(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64,
     count: u64,
-    value: bool
+    value: bool8
 )
     requires count <= buf.length && idx <= count
     terminates by count - idx {
@@ -404,7 +404,7 @@ machine set_bool_prefix(
 }
 
 machine clear_bool_prefix(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64,
     count: u64
 )
@@ -433,7 +433,7 @@ machine target_in_edge_slice_loop(
     scan_index: u64,
     end_index: u64,
     target_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= end_index && end_index <= edge_targets.length
     terminates by end_index - scan_index {
     transition scan_index < end_index {
@@ -452,9 +452,9 @@ machine record_call_edge(
     row_start: u64,
     edge_len: u64,
     edge_targets: @mutable [u64],
-    has_self_loop: @mutable [bool],
+    has_self_loop: @mutable [bool8],
     call_counts: @mutable [u64],
-    edge_overflow: @mutable bool
+    edge_overflow: @mutable bool8
 ) -> u64
     requires caller_index < has_self_loop.length && target_index < call_counts.length
     requires row_start <= edge_len && edge_len <= edge_targets.length
@@ -497,9 +497,9 @@ machine collect_body_calls_loop(
     row_start: u64,
     edge_len: u64,
     edge_targets: @mutable [u64],
-    has_self_loop: @mutable [bool],
+    has_self_loop: @mutable [bool8],
     call_counts: @mutable [u64],
-    edge_overflow: @mutable bool
+    edge_overflow: @mutable bool8
 ) -> u64
     requires caller_index < function_count && function_count <= machine_entries.length
     requires function_count <= has_self_loop.length && function_count <= call_counts.length
@@ -546,9 +546,9 @@ machine build_csr_graph_flat_loop(
     edge_len: u64,
     edge_offsets: @mutable [u64],
     edge_targets: @mutable [u64],
-    has_self_loop: @mutable [bool],
+    has_self_loop: @mutable [bool8],
     call_counts: @mutable [u64],
-    edge_overflow: @mutable bool
+    edge_overflow: @mutable bool8
 ) -> u64
     requires caller_index <= functions.length && functions.length <= machine_entries.length
     requires functions.length < edge_offsets.length
@@ -617,9 +617,9 @@ machine build_csr_graph_loop(
     edge_len: u64,
     edge_offsets: @mutable [u64],
     edge_targets: @mutable [u64],
-    has_self_loop: @mutable [bool],
+    has_self_loop: @mutable [bool8],
     call_counts: @mutable [u64],
-    edge_overflow: @mutable bool
+    edge_overflow: @mutable bool8
 ) -> u64
     requires caller_index <= functions.length && functions.length <= machine_entries.length
     requires functions.length < edge_offsets.length
@@ -687,7 +687,7 @@ public data TarjanDfsFrame [copy] {
 
 public data BottomUpOrderSliceSummary [copy] {
     function_count: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 data TarjanPopResult [copy] {
@@ -699,7 +699,7 @@ machine mark_scc_cyclic_loop(
     order: @[u64],
     mark_index: u64,
     order_len: u64,
-    in_cycle: @mutable [bool]
+    in_cycle: @mutable [bool8]
 )
     requires mark_index <= order_len && order_len <= order.length
     terminates by order_len - mark_index {
@@ -722,7 +722,7 @@ machine pop_tarjan_scc_loop(
     root_node: u64,
     tarjan_stack: @mutable [u64],
     tarjan_depth: u64,
-    on_stack: @mutable [bool],
+    on_stack: @mutable [bool8],
     order: @mutable [u64],
     order_len: u64
 ) -> TarjanPopResult
@@ -774,19 +774,19 @@ machine tarjan_dfs_loop(
     function_count: u64,
     edge_offsets: @[u64],
     edge_targets: @[u64],
-    has_self_loop: @[bool],
+    has_self_loop: @[bool8],
     next_root: u64,
     next_discovery: u64,
     discovery_index: @mutable [u64],
     lowlink: @mutable [u64],
-    on_stack: @mutable [bool],
+    on_stack: @mutable [bool8],
     tarjan_stack: @mutable [u64],
     tarjan_depth: u64,
     dfs_stack: @mutable [TarjanDfsFrame],
     dfs_depth: u64,
     order: @mutable [u64],
     order_len: u64,
-    in_cycle: @mutable [bool],
+    in_cycle: @mutable [bool8],
     remaining_steps: u64
 ) -> u64
     requires function_count < edge_offsets.length
@@ -923,7 +923,7 @@ machine tarjan_dfs_loop(
                                             match pop_res.next_order_len > scc_start {
                                                 true -> {
                                                     let scc_size: u64 = pop_res.next_order_len - scc_start;
-                                                    let is_cyclic: bool = scc_size > 1 || (scc_size == 1 && has_self_loop[current_node]);
+                                                    let is_cyclic: bool8 = scc_size > 1 || (scc_size == 1 && has_self_loop[current_node]);
                                                     match is_cyclic {
                                                         true -> {
                                                             mark_scc_cyclic_loop(order, scc_start, pop_res.next_order_len, in_cycle);
@@ -1074,17 +1074,17 @@ machine sat_add_u64(
 machine finish_bottom_up_tarjan(
     function_count: u64,
     total_edges: u64,
-    edge_overflow: bool,
+    edge_overflow: bool8,
     edge_offsets: @[u64],
     edge_targets: @[u64],
-    has_self_loop: @[bool],
+    has_self_loop: @[bool8],
     discovery_index: @mutable [u64],
     lowlink: @mutable [u64],
-    on_stack: @mutable [bool],
+    on_stack: @mutable [bool8],
     tarjan_stack: @mutable [u64],
     dfs_stack: @mutable [TarjanDfsFrame],
     order: @mutable [u64],
-    in_cycle: @mutable [bool]
+    in_cycle: @mutable [bool8]
 ) -> BottomUpOrderSliceSummary
     requires function_count < edge_offsets.length
         && function_count <= has_self_loop.length
@@ -1139,18 +1139,18 @@ public machine compute_bottom_up_order_flat_into(
     machine_entries: @mutable [MachineIndexEntry],
     edge_offsets: @mutable [u64],
     edge_targets: @mutable [u64],
-    has_self_loop: @mutable [bool],
+    has_self_loop: @mutable [bool8],
     discovery_index: @mutable [u64],
     lowlink: @mutable [u64],
-    on_stack: @mutable [bool],
+    on_stack: @mutable [bool8],
     tarjan_stack: @mutable [u64],
     dfs_stack: @mutable [TarjanDfsFrame],
     order: @mutable [u64],
-    in_cycle: @mutable [bool],
+    in_cycle: @mutable [bool8],
     call_counts: @mutable [u64]
 ) -> BottomUpOrderSliceSummary {
     let function_count: u64 = functions.length;
-    let capacity_ok: bool = function_count <= machine_entries.length && function_count < edge_offsets.length && function_count <= has_self_loop.length
+    let capacity_ok: bool8 = function_count <= machine_entries.length && function_count < edge_offsets.length && function_count <= has_self_loop.length
         && function_count <= discovery_index.length && function_count <= lowlink.length && function_count <= on_stack.length && function_count <= tarjan_stack.length
         && function_count <= dfs_stack.length && function_count <= order.length && function_count <= in_cycle.length && function_count <= call_counts.length;
     match capacity_ok {
@@ -1163,7 +1163,7 @@ public machine compute_bottom_up_order_flat_into(
             clear_bool_prefix(on_stack, 0u64, function_count);
             clear_bool_prefix(in_cycle, 0u64, function_count);
             fill_unvisited_loop(discovery_index, 0u64, function_count);
-            mutable edge_overflow: bool = false;
+            mutable edge_overflow: bool8 = false;
             let total_edges: u64 = build_csr_graph_flat_loop(
                 functions,
                 body_call_pool,
@@ -1200,18 +1200,18 @@ public machine compute_bottom_up_order_into(
     machine_entries: @mutable [MachineIndexEntry],
     edge_offsets: @mutable [u64],
     edge_targets: @mutable [u64],
-    has_self_loop: @mutable [bool],
+    has_self_loop: @mutable [bool8],
     discovery_index: @mutable [u64],
     lowlink: @mutable [u64],
-    on_stack: @mutable [bool],
+    on_stack: @mutable [bool8],
     tarjan_stack: @mutable [u64],
     dfs_stack: @mutable [TarjanDfsFrame],
     order: @mutable [u64],
-    in_cycle: @mutable [bool],
+    in_cycle: @mutable [bool8],
     call_counts: @mutable [u64]
 ) -> BottomUpOrderSliceSummary {
     let function_count: u64 = functions.length;
-    let capacity_ok: bool = function_count <= machine_entries.length && function_count < edge_offsets.length && function_count <= has_self_loop.length
+    let capacity_ok: bool8 = function_count <= machine_entries.length && function_count < edge_offsets.length && function_count <= has_self_loop.length
         && function_count <= discovery_index.length && function_count <= lowlink.length && function_count <= on_stack.length && function_count <= tarjan_stack.length
         && function_count <= dfs_stack.length && function_count <= order.length && function_count <= in_cycle.length && function_count <= call_counts.length;
     match capacity_ok {
@@ -1224,7 +1224,7 @@ public machine compute_bottom_up_order_into(
             clear_bool_prefix(on_stack, 0, function_count);
             clear_bool_prefix(in_cycle, 0, function_count);
             fill_unvisited_loop(discovery_index, 0, function_count);
-            mutable edge_overflow: bool = false;
+            mutable edge_overflow: bool8 = false;
             let total_edges: u64 = build_csr_graph_loop(
                 functions,
                 machine_entries,
@@ -1263,10 +1263,10 @@ public machine compute_bottom_up_order(
     mutable machine_entries: [MachineIndexEntry; 16];
     mutable edge_offsets: [u64; 17];
     mutable edge_targets: [u64; 128];
-    mutable has_self_loop: [bool; 16];
+    mutable has_self_loop: [bool8; 16];
     mutable discovery_index: [u64; 16];
     mutable lowlink: [u64; 16];
-    mutable on_stack: [bool; 16];
+    mutable on_stack: [bool8; 16];
     mutable tarjan_stack: [u64; 16];
     mutable dfs_stack: [TarjanDfsFrame; 16];
     let summary: BottomUpOrderSliceSummary = compute_bottom_up_order_into(
@@ -1294,7 +1294,7 @@ public machine compute_bottom_up_order(
 
 machine is_vector_byte_size(
     byte_size: u64
-) -> bool {
+) -> bool8 {
     byte_size == 16 || byte_size == 32 || byte_size == 64
 }
 
@@ -1302,7 +1302,7 @@ machine has_vector_size_loop(
     sizes: @[u64],
     size_count: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= size_count && size_count <= sizes.length
     terminates by size_count - scan_index {
     transition scan_index < size_count {
@@ -1317,14 +1317,14 @@ machine has_vector_size_loop(
 
 machine header_has_packed_or_asm(
     header: @BaselineSimdFunctionHeader
-) -> bool {
+) -> bool8 {
     header.has_packed_op || header.has_register_access
 }
 
 machine slices_have_vector_carrier(
     local_slot_byte_sizes: @[u64],
     structural_param_byte_sizes: @[u64]
-) -> bool {
+) -> bool8 {
     has_vector_size_loop(local_slot_byte_sizes, local_slot_byte_sizes.length, 0u64) || has_vector_size_loop(
         structural_param_byte_sizes,
         structural_param_byte_sizes.length,
@@ -1339,7 +1339,7 @@ public machine is_baseline_simd_candidate_slices(
     callee: @BaselineSimdFunctionHeader,
     callee_local_slot_byte_sizes: @[u64],
     callee_structural_param_byte_sizes: @[u64]
-) -> bool {
+) -> bool8 {
     match callee.call_count > 0u64 || callee.normalized_foreign_call_count > 0u64 || callee.boundary_settlement_count > 0u64 {
         true -> false,
         _ ->
@@ -1360,7 +1360,7 @@ public machine is_baseline_simd_candidate_slices(
 public machine is_baseline_simd_candidate(
     caller: @BaselineSimdFunctionProfile,
     callee: @BaselineSimdFunctionProfile
-) -> bool {
+) -> bool8 {
     transition callee.local_slot_count > MAX_SLOTS || callee.structural_param_count > MAX_SLOTS || caller.local_slot_count > MAX_SLOTS || caller.structural_param_count > MAX_SLOTS {
         true -> false,
         _ -> {
@@ -1395,14 +1395,14 @@ public machine is_baseline_simd_candidate(
 }
 
 public machine should_run_baseline_simd_normalization(
-    allows_opportunistic_vector_registers: bool,
-    target_supported: bool,
-    any_function_has_packed_op: bool,
-    selected_acyclic_inlining: bool,
-    selected_packed_vector_promotion: bool
-) -> bool {
-    let run_inline: bool = !selected_acyclic_inlining;
-    let run_promote: bool = !selected_packed_vector_promotion;
+    allows_opportunistic_vector_registers: bool8,
+    target_supported: bool8,
+    any_function_has_packed_op: bool8,
+    selected_acyclic_inlining: bool8,
+    selected_packed_vector_promotion: bool8
+) -> bool8 {
+    let run_inline: bool8 = !selected_acyclic_inlining;
+    let run_promote: bool8 = !selected_packed_vector_promotion;
     (run_inline || run_promote) && allows_opportunistic_vector_registers && target_supported && any_function_has_packed_op
 }
 
@@ -1411,9 +1411,9 @@ public machine should_run_baseline_simd_normalization(
 // =========================================================================
 
 public data SplitCallProvenanceSliceSummary [copy] {
-    valid: bool;
-    overflow: bool;
-    has_entry: bool;
+    valid: bool8;
+    overflow: bool8;
+    has_entry: bool8;
     entry_operation_id: u64;
     entry_edge_count: u64;
     entry_obligation_count: u64;
@@ -1432,7 +1432,7 @@ machine edge_in_list_loop(
     edge_count: u64,
     target_edge_id: u64,
     edge_index: u64
-) -> bool
+) -> bool8
     requires edge_index <= edge_count && edge_count <= edges.length
     terminates by edge_count - edge_index {
     transition edge_index < edge_count {
@@ -1451,7 +1451,7 @@ machine work_site_seen_before_loop(
     limit: u64,
     site_kind: u64,
     site_id: u64
-) -> bool
+) -> bool8
     requires prior_index <= limit && limit <= work.length
     terminates by limit - prior_index {
     transition prior_index < limit {
@@ -1473,15 +1473,15 @@ machine work_settles_only_claimed_sites_loop(
     entry_edges: @[u64],
     entry_edge_count: u64,
     work_index: u64
-) -> bool
+) -> bool8
     requires work_index <= work_count && work_count <= work.length
     requires entry_edge_count <= entry_edges.length
     terminates by work_count - work_index {
     transition work_index < work_count {
         true -> {
             let item: WorkSettlementRow = work[work_index];
-            let valid_item: bool = item.work_units != 0u64 && !work_site_seen_before_loop(work, 0u64, work_index, item.site_kind, item.site_id);
-            let claimed: bool = match valid_item {
+            let valid_item: bool8 = item.work_units != 0u64 && !work_site_seen_before_loop(work, 0u64, work_index, item.site_kind, item.site_id);
+            let claimed: bool8 = match valid_item {
                 false -> false,
                 true ->
                     match item.site_kind == WORK_SITE_OPERATION {
@@ -1603,7 +1603,7 @@ machine copy_work_rows_loop(
 
 public machine split_call_site_provenance_into(
     call_operation_id: u64,
-    has_tail_return_edge: bool,
+    has_tail_return_edge: bool8,
     tail_return_edge_id: u64,
     edges: @[u64],
     obligation_count: u64,
@@ -1624,7 +1624,7 @@ public machine split_call_site_provenance_into(
         entry_work_count: 0,
         tail_exit_work_count: 0
     };
-    let capacity_ok: bool = edges.length <= out_entry_edges.length && work.length <= out_entry_work.length && work.length <= out_tail_exit_work.length;
+    let capacity_ok: bool8 = edges.length <= out_entry_edges.length && work.length <= out_entry_work.length && work.length <= out_tail_exit_work.length;
     match capacity_ok {
         false ->
             SplitCallProvenanceSliceSummary {
@@ -1640,7 +1640,7 @@ public machine split_call_site_provenance_into(
             },
         true -> {
             // Check the unsplit input first so unclaimed return-edge work settlements fail closed.
-            let unsplit_claimed_ok: bool = work_settles_only_claimed_sites_loop(work, work.length, call_operation_id, edges, edges.length, 0);
+            let unsplit_claimed_ok: bool8 = work_settles_only_claimed_sites_loop(work, work.length, call_operation_id, edges, edges.length, 0);
             match unsplit_claimed_ok {
                 false -> invalid,
                 true ->
@@ -1671,7 +1671,7 @@ public machine split_call_site_provenance_into(
                                         tail_exit_work_count: counts.tail_exit_work_count
                                     },
                                 _ -> {
-                                    let claimed_ok: bool = work_settles_only_claimed_sites_loop(
+                                    let claimed_ok: bool8 = work_settles_only_claimed_sites_loop(
                                         out_entry_work,
                                         counts.entry_work_count,
                                         call_operation_id,
@@ -1715,7 +1715,7 @@ public machine split_call_site_provenance_into(
                                                 tail_exit_work_count: 0
                                             },
                                         _ -> {
-                                            let claimed_ok: bool = work_settles_only_claimed_sites_loop(
+                                            let claimed_ok: bool8 = work_settles_only_claimed_sites_loop(
                                                 work,
                                                 work.length,
                                                 call_operation_id,

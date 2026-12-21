@@ -60,7 +60,7 @@ public data AlphaNativeWorkspace {
 }
 
 public data AlphaNativeResult [copy] {
-    admitted: bool;
+    admitted: bool8;
     failed_stage: u8;
     status_code: u32;
     refusal_site: u64;

@@ -32,7 +32,7 @@ public data SeedEntryClaim [copy] {
 
 public data SeedOperationPlace [copy] {
     place_id: u64;
-    has_obligation: bool;
+    has_obligation: bool8;
 }
 
 public data SeedNodeEffectLink [copy] {
@@ -116,7 +116,7 @@ machine classify_u64_prefix_order(
     values: @[u64],
     scan_index: u64,
     count: u64,
-    has_duplicate: bool
+    has_duplicate: bool8
 ) -> u8
     requires count <= values.length && count > 1u64 && scan_index <= count - 1u64
     terminates by count - 1u64 - scan_index {
@@ -526,7 +526,7 @@ public machine reconstruct_function_seed_with_scratch(
     blocks: @[SeedBlockInput],
     structural_parameter_places: @[u64],
     block_structural_parameter_places: @[u64],
-    has_structural_result: bool,
+    has_structural_result: bool8,
     structural_result_place: u64,
     entry_claims: @[SeedEntryClaim],
     operations: @[SeedOperationPlace],
@@ -652,7 +652,7 @@ public machine reconstruct_function_seed(
     blocks: @[SeedBlockInput],
     structural_parameter_places: @[u64],
     block_structural_parameter_places: @[u64],
-    has_structural_result: bool,
+    has_structural_result: bool8,
     structural_result_place: u64,
     entry_claims: @[SeedEntryClaim],
     operations: @[SeedOperationPlace],

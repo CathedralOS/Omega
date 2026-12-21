@@ -13,7 +13,7 @@ public data OptimizationWorkBudget [copy] {
 }
 
 public data BudgetResult [copy] {
-    valid: bool;
+    valid: bool8;
     budget: OptimizationWorkBudget;
 }
 
@@ -33,7 +33,7 @@ public machine budget_new(
     iterations: u64
 ) -> BudgetResult
     reaches none {
-    let zero_axis: bool = rule_evaluations == 0u64 || candidates == 0u64 || validation_steps == 0u64 || commits == 0u64 || iterations == 0u64;
+    let zero_axis: bool8 = rule_evaluations == 0u64 || candidates == 0u64 || validation_steps == 0u64 || commits == 0u64 || iterations == 0u64;
     transition zero_axis {
         true ->
             BudgetResult {
@@ -63,7 +63,7 @@ public machine budget_new(
 public machine budget_equals(
     a: OptimizationWorkBudget,
     b: OptimizationWorkBudget
-) -> bool
+) -> bool8
     reaches none {
     a.rule_evaluations == b.rule_evaluations && a.candidates == b.candidates && a.validation_steps == b.validation_steps && a.commits == b.commits
         && a.iterations == b.iterations
@@ -135,7 +135,7 @@ public machine usage_default(
 public machine usage_within(
     usage: OptimizationWorkUsage,
     budget: OptimizationWorkBudget
-) -> bool
+) -> bool8
     reaches none {
     usage.rule_evaluations <= budget.rule_evaluations && usage.candidates <= budget.candidates && usage.validation_steps <= budget.validation_steps
         && usage.commits <= budget.commits && usage.iterations <= budget.iterations

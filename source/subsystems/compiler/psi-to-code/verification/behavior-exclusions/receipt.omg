@@ -42,14 +42,14 @@ public data ReceiptHeader [copy] {
     entry: u64;
     selected_provider_closure: [u8; 32];
     terminal_authority_closure_review: [u8; 32];
-    has_realization_identity: bool;
+    has_realization_identity: bool8;
     realization_identity: [u8; 32];
     exclusion_masks: CanonicalExclusionMasks;
     evidence_digest: [u8; 32];
 }
 
 public data ReceiptSealResult [copy] {
-    ok: bool;
+    ok: bool8;
     header: ReceiptHeader;
 }
 
@@ -61,7 +61,7 @@ public data SavedPublicationCheckHeader [copy] {
     entry: u64;
     selected_provider_closure: [u8; 32];
     terminal_authority_closure_review: [u8; 32];
-    has_realization_identity: bool;
+    has_realization_identity: bool8;
     realization_identity: [u8; 32];
 }
 
@@ -84,7 +84,7 @@ public data BehaviorExclusionReceipt [copy] {
     selected_machines: [u64; 16]; // sorted, deduplicated
     selected_provider_closure: [u8; 32];
     terminal_authority_closure_review: [u8; 32];
-    has_realization_identity: bool;
+    has_realization_identity: bool8;
     realization_identity: [u8; 32];
     exclusions: CanonicalBehaviorExclusionSet;
     evidence_digest: [u8; 32];
@@ -131,14 +131,14 @@ public machine zero_digest32(
 public machine digest32_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool {
+) -> bool8 {
     step(a, b, 0u64)
 
     machine step(
         a: [u8; 32],
         b: [u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32u64
         terminates by 32u64 - i {
         transition i < 32u64 {
@@ -158,7 +158,7 @@ machine span_bytes_eq(
     a: ByteSpan,
     pool_b: @[u8],
     b: ByteSpan
-) -> bool {
+) -> bool8 {
     let as_: u64 = a.start;
     let al: u64 = a.len;
     let bs_: u64 = b.start;
@@ -175,7 +175,7 @@ machine span_bytes_eq(
         bs_: u64,
         len: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires as_ <= pool_a.length
         requires len <= pool_a.length - as_
         requires bs_ <= pool_b.length
@@ -212,7 +212,7 @@ public machine canonical_set_covers_slice(
     req_masks: CanonicalExclusionMasks,
     req_spans: @[ByteSpan],
     req_pool: @[u8]
-) -> bool {
+) -> bool8 {
     transition (super_masks.crash_mask & 252u8) != 0u8 || (req_masks.crash_mask & 252u8) != 0u8 || (super_masks.crash_mask & req_masks.crash_mask) != req_masks.crash_mask
             || (super_masks.physical_mask & req_masks.physical_mask) != req_masks.physical_mask {
         true -> false,
@@ -226,7 +226,7 @@ public machine canonical_set_covers_slice(
         target: ByteSpan,
         req_pool: @[u8],
         j: u64
-    ) -> bool
+    ) -> bool8
         requires sn <= spans.length
         requires j <= sn
         terminates by sn - j {
@@ -249,7 +249,7 @@ public machine canonical_set_covers_slice(
         rn: u64,
         req_pool: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires sn <= super_spans.length
         requires rn <= req_spans.length
         requires i <= rn
@@ -271,7 +271,7 @@ public machine canonical_set_covers(
     super_pool: @[u8],
     required: CanonicalBehaviorExclusionSet,
     req_pool: @[u8]
-) -> bool {
+) -> bool8 {
     let rn: u64 = required.service_count;
     let sn: u64 = superset.service_count;
     transition rn > 16u64 || sn > 16u64 {
@@ -295,14 +295,14 @@ public machine canonical_set_covers(
 }
 
 public data ReceiptDigestResult [copy] {
-    ok: bool;
+    ok: bool8;
     digest: [u8; 32];
 }
 
 machine span_in_bounds(
     pool: @[u8],
     sp: ByteSpan
-) -> bool {
+) -> bool8 {
     sp.start <= pool.length && sp.len <= pool.length - sp.start
 }
 
@@ -311,7 +311,7 @@ machine all_spans_in_bounds(
     n: u64,
     pool: @[u8],
     i: u64
-) -> bool
+) -> bool8
     requires n <= spans.length
     requires i <= n
     terminates by n - i {
@@ -420,7 +420,7 @@ public machine compute_receipt_digest_checked_slice(
 
     machine feed_opt_realization(
         enc: @mutable |dde|::DomainDigestEncoder,
-        present: bool,
+        present: bool8,
         id: [u8; 32]
     ) {
         transition present {
@@ -572,7 +572,7 @@ public machine receipt_seal(
     selected_machines: [u64; 16],
     selected_provider_closure: [u8; 32],
     terminal_authority_closure_review: [u8; 32],
-    has_realization_identity: bool,
+    has_realization_identity: bool8,
     realization_identity: [u8; 32],
     exclusions: CanonicalBehaviorExclusionSet,
     text_pool: @[u8]
@@ -706,7 +706,7 @@ machine u64_slices_eq(
     na: u64,
     b: @[u64],
     nb: u64
-) -> bool
+) -> bool8
     requires na <= a.length
     requires nb <= b.length {
     transition na != nb {
@@ -719,7 +719,7 @@ machine u64_slices_eq(
         b: @[u64],
         n: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires n <= a.length
         requires n <= b.length
         requires i <= n
@@ -746,7 +746,7 @@ public data SavedPublicationCheckInputs [copy] {
     expected_scope: [u64; 16];
     selected_provider_closure: [u8; 32];
     terminal_authority_closure_review: [u8; 32];
-    has_realization_identity: bool;
+    has_realization_identity: bool8;
     realization_identity: [u8; 32];
 }
 
@@ -791,7 +791,7 @@ public machine verify_saved_publication_claim_slice(
                                                                 ) {
                                                                 true -> RCPT_ERR_AUTHORITY_REVIEW_DIFFERS,
                                                                 _ -> {
-                                                                    let real_match: bool = claimed.has_realization_identity == inputs.has_realization_identity
+                                                                    let real_match: bool8 = claimed.has_realization_identity == inputs.has_realization_identity
                                                                         && (!claimed.has_realization_identity || digest32_eq(
                                                                         claimed.realization_identity,
                                                                         inputs.realization_identity

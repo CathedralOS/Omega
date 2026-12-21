@@ -19,12 +19,12 @@ public data Block [copy] {
 }
 
 public data PlanHeader [copy] {
-    dispatch: bool;
+    dispatch: bool8;
     count: u64;
 }
 
 public data Plan {
-    dispatch: bool;
+    dispatch: bool8;
     count: u64;
     position: [u64; MAX_CFG_BLOCKS];
     rows: [Block; MAX_CFG_BLOCKS];
@@ -46,7 +46,7 @@ data AnalysisScratch {
 data GraphScratch {
     nodes: [|graph|::Node; MAX_CFG_BLOCKS];
     frames: [|graph|::Visit; MAX_CFG_BLOCKS];
-    reachable: [bool; MAX_CFG_BLOCKS];
+    reachable: [bool8; MAX_CFG_BLOCKS];
     component: [u64; MAX_CFG_BLOCKS];
     sizes: [u64; MAX_CFG_BLOCKS];
     members: [u64; MAX_CFG_BLOCKS];
@@ -82,11 +82,11 @@ public machine structure_slices(
     plan_scopes: @mutable [|cfg|::ScopeOpenEntry],
     order_block: @mutable [u64],
     order_position: @mutable [u64],
-    order_conditional: @mutable [bool],
+    order_conditional: @mutable [bool8],
     order_edges: @mutable [|cfg|::CfgEdgePair],
     nodes: @mutable [|graph|::Node],
     frames: @mutable [|graph|::Visit],
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     component: @mutable [u64],
     sizes: @mutable [u64],
     members: @mutable [u64],
@@ -94,7 +94,7 @@ public machine structure_slices(
     preds: @mutable [u64],
     loops: @mutable [|cfg|::ScopeSpan],
     forwards: @mutable [|cfg|::ScopeSpan]
-) -> bool {
+) -> bool8 {
     let total_blocks: u64 = terms.length;
     plan_header.dispatch = false;
     plan_header.count = 0;
@@ -167,12 +167,12 @@ public machine structure(
     first: u64,
     entry: u64,
     plan: @mutable Plan
-) -> bool {
+) -> bool8 {
     mutable ord: |graph|::Order;
     mutable gscratch: GraphScratch;
     mutable ascratch: AnalysisScratch;
     mutable hdr: PlanHeader;
-    let ok: bool = structure_slices(
+    let ok: bool8 = structure_slices(
         terms,
         first,
         entry,
@@ -237,14 +237,14 @@ machine install_slices(
 
 machine fallback_header(
     plan_header: @mutable PlanHeader
-) -> bool {
+) -> bool8 {
     plan_header.dispatch = true;
     true
 }
 
 machine scopes_slices(
     order_block: @[u64],
-    order_conditional: @[bool],
+    order_conditional: @[bool8],
     order_edges: @[|cfg|::CfgEdgePair],
     n: u64,
     m: u64,
@@ -259,7 +259,7 @@ machine scopes_slices(
     from: @mutable [u64],
     loops: @mutable [|cfg|::ScopeSpan],
     forwards: @mutable [|cfg|::ScopeSpan]
-) -> bool
+) -> bool8
     requires n > 0
         && n <= 1073741824
         && n <= order_block.length
@@ -308,7 +308,7 @@ machine scopes_slices(
 
 machine scan_slices(
     order_block: @[u64],
-    order_conditional: @[bool],
+    order_conditional: @[bool8],
     order_edges: @[|cfg|::CfgEdgePair],
     n: u64,
     m: u64,
@@ -319,7 +319,7 @@ machine scan_slices(
     through: @mutable [u64],
     from: @mutable [u64],
     i: u64
-) -> bool
+) -> bool8
     requires n <= order_block.length
         && n < offsets.length
         && n <= stamps.length
@@ -358,7 +358,7 @@ machine scan_slices(
                     transition block >= order_conditional.length {
                         true -> false,
                         false -> {
-                            let fallthrough: bool = v == u + 1 && !order_conditional[block];
+                            let fallthrough: bool8 = v == u + 1 && !order_conditional[block];
                             match !fallthrough && (from[v] == 0 || u + 1 < from[v]) {
                                 true -> {
                                     from[v] = u + 1;
@@ -382,7 +382,7 @@ machine collect_slices(
     counts: @mutable ScopeCounts,
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= through.length && n <= from.length && n <= loops.length && n <= forwards.length
     terminates by n - i {
     transition i == n {
@@ -418,7 +418,7 @@ machine collect_slices(
 
 machine open(
     spans: @[|cfg|::ScopeSpan],
-    loop: bool,
+    loop: bool8,
     out: @mutable [|cfg|::ScopeOpenEntry],
     i: u64
 )
@@ -451,7 +451,7 @@ machine nest_slices(
     stack: @mutable [u64],
     depth: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires n <= plan_rows.length && i <= end && end <= plan_scopes.length && depth <= stack.length
     terminates by remaining {
     transition i == end {
@@ -491,7 +491,7 @@ machine heights_slices(
     n: u64,
     first: u64,
     depth: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= plan_rows.length
     terminates by n - i {
     transition i == n {
@@ -521,7 +521,7 @@ public machine branch_depth_slices(
     plan_rows: @[Block],
     pos: u64,
     dest: u64,
-    conditional: bool
+    conditional: bool8
 ) -> u64 {
     transition {
         pos >= plan_header.count || pos >= plan_rows.length || dest >= plan_position.length -> |cfg|::NO_ENTRY_NODE,
@@ -554,7 +554,7 @@ public machine branch_depth(
     plan: @Plan,
     pos: u64,
     dest: u64,
-    conditional: bool
+    conditional: bool8
 ) -> u64 {
     let hdr: PlanHeader = PlanHeader { dispatch: plan.dispatch, count: plan.count };
     branch_depth_slices(hdr, @plan.position[..], @plan.rows[..], pos, dest, conditional)

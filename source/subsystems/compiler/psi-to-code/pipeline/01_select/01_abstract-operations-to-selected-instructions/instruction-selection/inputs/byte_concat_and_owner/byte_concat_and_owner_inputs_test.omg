@@ -15,7 +15,7 @@ public machine run_byte_concat_and_owner_inputs_test<const Test: ByteConcatAndOw
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -29,7 +29,7 @@ machine assert_true(
 public machine test_byte_concat_owner_type_and_capacity()
     satisfies ByteConcatAndOwnerInputsTests::run
     crashes? Trap {
-    let is_bounded: [bool; 4] = [false, true, false, true];
+    let is_bounded: [bool8; 4] = [false, true, false, true];
     let ops: [|bc|::ByteOwnerOpResult; 2] = [
         |bc|::ByteOwnerOpResult {
             place_id: 10u64,

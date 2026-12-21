@@ -32,14 +32,14 @@ public data AnchorEncodeOutcome [copy] {
 }
 
 public data AnchorDecodeOutcome [copy] {
-    present: bool;
+    present: bool8;
     index: u64;
 }
 
 public data RegisterInstSpan [copy] {
     start: u32;
     end: u32;
-    has_interior: bool;
+    has_interior: bool8;
 }
 
 public data SpanEncodeOutcome [copy] {
@@ -50,12 +50,12 @@ public data SpanEncodeOutcome [copy] {
 public data WorkBudgetOutcome [copy] {
     status: u8;
     steps: u64;
-    reuse_slots: bool;
+    reuse_slots: bool8;
 }
 
 public data ClassViewRow [copy] {
     view_id: u32;
-    allocatable: bool;
+    allocatable: bool8;
     units_start: u64;
     units_len: u64;
     write_units_start: u64;
@@ -65,21 +65,21 @@ public data ClassViewRow [copy] {
 public data EdgeChunkAccessRow [copy] {
     edge_id: u64;
     slot_id: u64;
-    role_matches: bool;
+    role_matches: bool8;
     byte_offset: u32;
     byte_count: u32;
     inst_id: u32;
-    in_block: bool;
+    in_block: bool8;
     inst_pos: u64;
     inst_kind: u8;
     inst_byte_offset: u32;
-    op0_is_victim: bool;
-    op0_is_use: bool;
-    op0_fixed_view: bool;
-    snapshot_matched: bool;
+    op0_is_victim: bool8;
+    op0_is_use: bool8;
+    op0_fixed_view: bool8;
+    snapshot_matched: bool8;
     snapshot_use_pos: u64;
     snapshot_use_inst_id: u32;
-    snapshot_op0_fixed: bool;
+    snapshot_op0_fixed: bool8;
 }
 
 public data StructuralUseRequest [copy] {
@@ -87,8 +87,8 @@ public data StructuralUseRequest [copy] {
     slot_id: u64;
     source_byte_offset: u32;
     byte_size: u32;
-    block_shared_reload: bool;
-    has_last_span_close: bool;
+    block_shared_reload: bool8;
+    has_last_span_close: bool8;
     last_span_close: u64;
 }
 
@@ -96,8 +96,8 @@ public data StructuralUseOutcome [copy] {
     status: u8;
     loads_len: u64;
     first_pos: u64;
-    dedicated_reload: bool;
-    sets_end_of_block: bool;
+    dedicated_reload: bool8;
+    sets_end_of_block: bool8;
 }
 
 // ---------------------------------------------------------------------------
@@ -106,12 +106,12 @@ public data StructuralUseOutcome [copy] {
 
 public machine is_byte_copy(
     inst_kind: u8
-) -> bool {
+) -> bool8 {
     inst_kind == SU_INST_COPY_BYTES || inst_kind == SU_INST_VECTOR_COPY_BYTES || inst_kind == SU_INST_STREAMING_COPY
 }
 
 public machine encode_definition_anchor(
-    has_anchor: bool,
+    has_anchor: bool8,
     index: u64
 ) -> AnchorEncodeOutcome {
     match has_anchor {
@@ -142,10 +142,10 @@ public machine register_inst_span_none(
 }
 
 public machine register_inst_span_from_detail(
-    present: bool,
+    present: bool8,
     start: u64,
     end: u64,
-    has_interior: bool
+    has_interior: bool8
 ) -> SpanEncodeOutcome {
     match present {
         false -> SpanEncodeOutcome { status: SU_OK, span: register_inst_span_none() },
@@ -169,27 +169,27 @@ public machine register_inst_span_from_detail(
 
 public machine register_inst_span_is_present(
     span: RegisterInstSpan
-) -> bool {
+) -> bool8 {
     span.start != SU_U32_MAX
 }
 
 public machine can_run_call_boundary_split(
     span_policy: u8,
-    store_writes_victim_class: bool,
-    has_access_clobbers: bool,
-    direct_frame_load: bool,
-    direct_frame_store: bool,
-    has_bits_conversion: bool,
-    self_pass_edges_empty: bool,
-    structural_uses_empty: bool,
-    resident_bindings_empty: bool
-) -> bool {
+    store_writes_victim_class: bool8,
+    has_access_clobbers: bool8,
+    direct_frame_load: bool8,
+    direct_frame_store: bool8,
+    has_bits_conversion: bool8,
+    self_pass_edges_empty: bool8,
+    structural_uses_empty: bool8,
+    resident_bindings_empty: bool8
+) -> bool8 {
     span_policy != SU_SPAN_POLICY_PER_USE && !store_writes_victim_class && !has_access_clobbers && direct_frame_load && direct_frame_store && !has_bits_conversion
         && self_pass_edges_empty && structural_uses_empty && resident_bindings_empty
 }
 
 data CheckedU64 [copy] {
-    ok: bool;
+    ok: bool8;
     val: u64;
 }
 
@@ -225,10 +225,10 @@ public machine compute_derivation_work_steps(
     store_cost: u64,
     block_count: u64,
     function_scan: u64,
-    has_access_clobbers: bool,
+    has_access_clobbers: bool8,
     memory_accesses_count: u64,
-    has_bits_conversion: bool,
-    packed: bool,
+    has_bits_conversion: bool8,
+    packed: bool8,
     local_slot_count: u64,
     ceiling: u64
 ) -> WorkBudgetOutcome {
@@ -292,7 +292,7 @@ public machine compute_derivation_work_steps(
                         false -> CheckedU64 { ok: false, val: 0u64 },
                         true -> checked_add_u64(s7.val, slot_scan.val)
                     };
-                    let reuse: bool = !packed && with_slots.ok && with_slots.val <= ceiling;
+                    let reuse: bool8 = !packed && with_slots.ok && with_slots.val <= ceiling;
                     WorkBudgetOutcome { status: SU_OK, steps: s7.val, reuse_slots: reuse }
                 }
             }
@@ -302,7 +302,7 @@ public machine compute_derivation_work_steps(
 data StoreWriteMask [copy] {
     lo: u64;
     hi: u64;
-    has_high: bool;
+    has_high: bool8;
 }
 
 machine accumulate_write_units(
@@ -341,7 +341,7 @@ machine unit_in_slice(
     units: @[u32],
     idx: u64,
     target: u32
-) -> bool
+) -> bool8
     requires idx <= units.length
     terminates by units.length - idx {
     match idx < units.length {
@@ -361,7 +361,7 @@ machine unit_written_by_store(
     addr_clobbers: @[u32],
     store_imp_defs: @[u32],
     addr_imp_defs: @[u32]
-) -> bool {
+) -> bool8 {
     match u < 64u32 {
         true -> (mask.lo & (1u64 << (u as u64))) != 0u64,
         false ->
@@ -383,7 +383,7 @@ machine any_unit_in_range_written(
     addr_clobbers: @[u32],
     store_imp_defs: @[u32],
     addr_imp_defs: @[u32]
-) -> bool
+) -> bool8
     requires end <= pool.length
     requires idx <= end
     terminates by end - idx {
@@ -408,7 +408,7 @@ machine any_class_view_written(
     addr_clobbers: @[u32],
     store_imp_defs: @[u32],
     addr_imp_defs: @[u32]
-) -> bool
+) -> bool8
     requires idx <= class_view_ids.length
     terminates by class_view_ids.length - idx {
     match idx < class_view_ids.length {
@@ -416,7 +416,7 @@ machine any_class_view_written(
         true -> {
             let vid: u32 = class_view_ids[idx];
             let vid_idx: u64 = vid as u64;
-            let hit: bool = match vid_idx < views.length {
+            let hit: bool8 = match vid_idx < views.length {
                 false -> false,
                 true -> {
                     let v: ClassViewRow = views[vid_idx];
@@ -467,7 +467,7 @@ machine any_class_view_written(
 }
 
 public machine store_writes_victim_class(
-    class_found: bool,
+    class_found: bool8,
     class_view_ids: @[u32],
     views: @[ClassViewRow],
     units_pool: @[u32],
@@ -476,7 +476,7 @@ public machine store_writes_victim_class(
     addr_clobbers: @[u32],
     store_imp_defs: @[u32],
     addr_imp_defs: @[u32]
-) -> bool {
+) -> bool8 {
     match class_found {
         false -> true,
         true -> {
@@ -543,7 +543,7 @@ machine slice_contains_u32(
     idx: u64,
     len: u64,
     target: u32
-) -> bool
+) -> bool8
     requires len <= buf.length
     requires idx <= len
     terminates by len - idx {
@@ -562,8 +562,8 @@ machine resolve_chunks_step(
     accesses: @[EdgeChunkAccessRow],
     idx: u64,
     offset: u32,
-    pinned: bool,
-    has_first: bool,
+    pinned: bool8,
+    has_first: bool8,
     first_pos: u64,
     out_loads: @mutable [u32],
     loads_len: u64,
@@ -586,9 +586,9 @@ machine resolve_chunks_step(
                         sets_end_of_block: false
                     },
                 true -> {
-                    let close_forces: bool = req.has_last_span_close && req.last_span_close >= first_pos;
-                    let multi_forces: bool = loads_len > 1u64 && (!req.block_shared_reload || pinned);
-                    let dedicated: bool = close_forces || multi_forces;
+                    let close_forces: bool8 = req.has_last_span_close && req.last_span_close >= first_pos;
+                    let multi_forces: bool8 = loads_len > 1u64 && (!req.block_shared_reload || pinned);
+                    let dedicated: bool8 = close_forces || multi_forces;
                     StructuralUseOutcome {
                         status: SU_OK,
                         loads_len: loads_len,
@@ -600,7 +600,7 @@ machine resolve_chunks_step(
             },
         true -> {
             let row: EdgeChunkAccessRow = accesses[idx];
-            let in_window: bool = row.edge_id == req.edge_id && row.slot_id == req.slot_id && row.role_matches && row.byte_offset >= req.source_byte_offset
+            let in_window: bool8 = row.edge_id == req.edge_id && row.slot_id == req.slot_id && row.role_matches && row.byte_offset >= req.source_byte_offset
                 && (row.byte_offset - req.source_byte_offset) < req.byte_size && row.in_block;
             match in_window {
                 false -> resolve_chunks_step(req, accesses, idx + 1u64, offset, pinned, has_first, first_pos, out_loads, loads_len, seen_reads, seen_len),
@@ -697,7 +697,7 @@ machine resolve_chunks_step(
                                         false -> {
                                             let expected_off: u32 = req.source_byte_offset + offset;
                                             let expected_kind: u8 = expected_load_kind_for_chunk(width);
-                                            let valid_chunk: bool = row.byte_offset == expected_off && row.byte_count == width_u32 && row.inst_kind == expected_kind
+                                            let valid_chunk: bool8 = row.byte_offset == expected_off && row.byte_count == width_u32 && row.inst_kind == expected_kind
                                                 && row.inst_byte_offset == expected_off && row.op0_is_use;
                                             match valid_chunk {
                                                 false ->

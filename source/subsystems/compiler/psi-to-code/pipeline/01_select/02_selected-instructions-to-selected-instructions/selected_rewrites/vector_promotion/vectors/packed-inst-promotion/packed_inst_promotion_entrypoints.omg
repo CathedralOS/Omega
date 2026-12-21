@@ -6,13 +6,13 @@ use packed_inst_promotion.omg as promo;
 
 public machine packed_inst_promotion_is_bitops_xor_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     |bitops|::is_bitops_xor_kind(kind)
 }
 
 public machine packed_inst_promotion_can_promote_packed_keys(
     keys: |promo|::PackedKeyAvailability,
     kind: u8
-) -> bool {
+) -> bool8 {
     |promo|::can_promote_packed_keys(keys, kind)
 }

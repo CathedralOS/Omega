@@ -58,7 +58,7 @@ public machine bit_width_u64(
 public machine admits_unsigned_imm12(
     arch: u8,
     val: u64
-) -> bool {
+) -> bool8 {
     match arch == |tp|::ARCH_AARCH64 {
         true -> val <= 4095u64,
         _ ->
@@ -356,7 +356,7 @@ machine fold_block_scalar_immediates_prepared(
         let idx: u64 = vreg as u64;
         match idx < masked_stamps.length && masked_gen != 0u32 {
             true -> {
-                let was_active: bool = masked_stamps[idx] == masked_gen;
+                let was_active: bool8 = masked_stamps[idx] == masked_gen;
                 masked_stamps[idx] = masked_gen;
                 masked_values[idx] = val;
                 match !was_active && $active_masked < 18446744073709551615u64 {
@@ -616,7 +616,7 @@ machine fold_block_scalar_immediates_prepared(
             _ -> {
                 stamp_slice_remove(consts_stamps, ins.dst);
                 stamp_slice_remove(clean_stamps, ins.dst);
-                let has_const: bool = lc.some || rc.some;
+                let has_const: bool8 = lc.some || rc.some;
                 let base_reg: u32 = match rc.some {
                     true -> ins.lhs,
                     _ -> ins.rhs

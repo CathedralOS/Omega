@@ -13,9 +13,9 @@ public data TestBufs {
     parent: [u64; 32];
     class_head: [u64; 32];
     class_tail: [u64; 32];
-    const_has: [bool; 32];
+    const_has: [bool8; 32];
     const_val: [u64; 32];
-    is_vec_zero: [bool; 32];
+    is_vec_zero: [bool8; 32];
     ranges: [|eg|::ValueRange; 32];
     hc_slots: [u64; 64];
     reach_marks: [u64; 32];
@@ -42,7 +42,7 @@ public machine with_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -1694,7 +1694,7 @@ public machine test_known_bits_contradictions_fail_closed(
 machine check_projection_facts(
     kind: u8,
     width: u64,
-    admitted: bool
+    admitted: bool8
 )
     crashes? Trap {
     let node: |en|::ENode = |en|::enode_unary(kind, 7u64, width);
@@ -1853,7 +1853,7 @@ public machine test_propagate_function_vreg_ranges_csr_and_fail_closed(
         0u32,
         0u32
     ];
-    mutable in_wl: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable in_wl: [bool8; 8] = [false, false, false, false, false, false, false, false];
     mutable pop_counts: [u8; 8] = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
     mutable worklist: [u32; 32] = [
         0u32,
@@ -1999,10 +1999,10 @@ public machine test_aegraph_admission_scalar_vector_and_barriers(
         arch: |adm|::ADM_ARCH_AARCH64
     };
     let def_count: [u32; 4] = [1u32, 1u32, 1u32, 1u32];
-    let is_gpr: [bool; 4] = [true, true, true, false];
-    let is_vec: [bool; 4] = [false, false, false, true];
-    let no_edge: [bool; 4] = [false, false, false, false];
-    let edge_dst2: [bool; 4] = [false, false, true, false];
+    let is_gpr: [bool8; 4] = [true, true, true, false];
+    let is_vec: [bool8; 4] = [false, false, false, true];
+    let no_edge: [bool8; 4] = [false, false, false, false];
+    let edge_dst2: [bool8; 4] = [false, false, true, false];
     let no_mem: [u32; 0] = [];
     let mem7: [u32; 1] = [7u32];
     let no_for: [u64; 0] = [];

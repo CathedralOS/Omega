@@ -17,7 +17,7 @@ public machine run_scalar_immediates_test<const Test: ScalarImmediatesTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

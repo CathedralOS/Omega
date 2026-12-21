@@ -31,13 +31,13 @@ public const FIX_STATUS_CAPACITY_EXCEEDED: u64 = 6u64;
 public const FIX_STATUS_UNSUPPORTED_STORAGE: u64 = 7u64;
 
 public data CheckedU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
 public data ValueHomeSpec [copy] {
-    present: bool;
-    is_borrowed_ref: bool;
+    present: bool8;
+    is_borrowed_ref: bool8;
     byte_size: u64;
     alignment: u64;
 }
@@ -76,7 +76,7 @@ public data SplitCalleeDemandRow [copy] {
 
 public data SplitPlanResult [copy] {
     status: u64;
-    root_may_suspend: bool;
+    root_may_suspend: bool8;
     retained_stack: u64;
     retained_alignment: u64;
     execution_stack_bytes: u32;
@@ -113,7 +113,7 @@ public machine checked_add_u64(
 
 public machine is_power_of_two_u64(
     value: u64
-) -> bool {
+) -> bool8 {
     match value == 0u64 {
         true -> false,
         false -> (value & (value - 1u64)) == 0u64
@@ -264,7 +264,7 @@ public machine layout_fits(
     layout: FixedActivationLayout,
     base: u64,
     available: u64
-) -> bool {
+) -> bool8 {
     match base == 0u64 || !is_power_of_two_u64(layout.alignment) {
         true -> false,
         false -> {
@@ -392,7 +392,7 @@ machine edges_fit_bitmask_step(
     edges: @[CallEdgeRow],
     cursor: u64,
     end: u64
-) -> bool
+) -> bool8
     requires end <= edges.length
     requires cursor <= end
     terminates by end - cursor {
@@ -446,7 +446,7 @@ data CollectSwitchesResult [copy] {
 
 machine unpack_may_suspend_mask(
     mask: u64,
-    out: @mutable [bool],
+    out: @mutable [bool8],
     idx: u64
 )
     requires out.length == 64u64
@@ -467,7 +467,7 @@ machine site_already_recorded_step(
     end: u64,
     caller: u64,
     callee: u64
-) -> bool
+) -> bool8
     requires end <= sites.length
     requires cursor <= end
     terminates by end - cursor {
@@ -486,7 +486,7 @@ machine site_already_recorded_step(
 machine collect_split_switches_step(
     arch: u64,
     shadow_bytes: u64,
-    may_suspend: @[bool],
+    may_suspend: @[bool8],
     demands: @[SplitCalleeDemandRow],
     cursor: u64,
     end: u64,
@@ -517,8 +517,8 @@ machine collect_split_switches_step(
                         exec_align: exec_align
                     },
                 true -> {
-                    let caller_suspends: bool = may_suspend[row.caller];
-                    let callee_suspends: bool = match row.callee < may_suspend.length {
+                    let caller_suspends: bool8 = may_suspend[row.caller];
+                    let callee_suspends: bool8 = match row.callee < may_suspend.length {
                         true -> may_suspend[row.callee],
                         false -> false
                     };
@@ -526,7 +526,7 @@ machine collect_split_switches_step(
                         true ->
                             collect_split_switches_step(arch, shadow_bytes, may_suspend, demands, cursor + 1u64, end, max_exec, exec_align, written, out_sites),
                         false -> {
-                            let already_seen: bool = site_already_recorded_step(@out_sites[..], 0u64, written, row.caller, row.callee);
+                            let already_seen: bool8 = site_already_recorded_step(@out_sites[..], 0u64, written, row.caller, row.callee);
                             match already_seen {
                                 true ->
                                     collect_split_switches_step(
@@ -645,7 +645,7 @@ machine fail_split_plan(
 
 machine finalize_split_plan(
     packed: PackLayoutResult,
-    root_may_suspend: bool,
+    root_may_suspend: bool8,
     retained_stack: u64,
     retained_alignment: u64,
     execution_stack_bytes: u32,
@@ -678,11 +678,11 @@ machine finalize_split_plan(
 }
 
 // Measures Fixed or Split activation storage for arbitrary machine counts via
-// `may_suspend: @[bool]`, lifting the legacy 64-machine bitmask cap.
+// `may_suspend: @[bool8]`, lifting the legacy 64-machine bitmask cap.
 public machine measure_activation_storage_into(
     arch: u64,
     storage: u64,
-    owner_register_clobbered: bool,
+    owner_register_clobbered: bool8,
     shadow_bytes: u64,
     call_stack_alignment: u64,
     control_bytes: u64,
@@ -694,7 +694,7 @@ public machine measure_activation_storage_into(
     full_body_alignment: u64,
     retained_body_ceiling: u64,
     retained_body_alignment: u64,
-    may_suspend: @[bool],
+    may_suspend: @[bool8],
     callee_demands: @[SplitCalleeDemandRow],
     out_sites: @mutable [SplitSwitchSiteRow]
 ) -> SplitPlanResult {
@@ -727,7 +727,7 @@ public machine measure_activation_storage_into(
                                             match entry_machine < may_suspend.length {
                                                 false -> fail_split_plan(FIX_STATUS_CAPACITY_EXCEEDED),
                                                 true -> {
-                                                    let root_suspends: bool = may_suspend[entry_machine];
+                                                    let root_suspends: bool8 = may_suspend[entry_machine];
                                                     match root_suspends {
                                                         false -> {
                                                             let aligned_exec: CheckedU64 = checked_next_multiple_of_u64(full_stack_sum.value, full_align);
@@ -831,7 +831,7 @@ public machine measure_activation_storage_into(
 public machine measure_activation_storage(
     arch: u64,
     storage: u64,
-    owner_register_clobbered: bool,
+    owner_register_clobbered: bool8,
     shadow_bytes: u64,
     call_stack_alignment: u64,
     control_bytes: u64,
@@ -847,7 +847,7 @@ public machine measure_activation_storage(
     callee_demands: @[SplitCalleeDemandRow],
     out_sites: @mutable [SplitSwitchSiteRow]
 ) -> SplitPlanResult {
-    mutable may_suspend: [bool; 64];
+    mutable may_suspend: [bool8; 64];
     unpack_may_suspend_mask(may_suspend_mask, @mutable may_suspend[..], 0u64);
     measure_activation_storage_into(
         arch,

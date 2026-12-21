@@ -34,7 +34,7 @@ public data LiteralSpan [copy] {
 }
 
 public data PackResult [copy] {
-    ok: bool;
+    ok: bool8;
     pool_len: u64;
 }
 
@@ -54,7 +54,7 @@ public data AddressRelocPair [copy] {
 
 machine is_pow2_le_16(
     align: u64
-) -> bool {
+) -> bool8 {
     align == 1u64 || align == 2u64 || align == 4u64 || align == 8u64 || align == 16u64
 }
 
@@ -81,7 +81,7 @@ machine slice_eq_loop(
     b_off: u64,
     len: u64,
     index: u64
-) -> bool
+) -> bool8
     requires a_off <= a.length && len <= a.length - a_off && b_off <= b.length && len <= b.length - b_off && index <= len
     terminates by len - index {
     match index >= len {
@@ -130,7 +130,7 @@ machine zero_bytes_loop(
 }
 
 data MatchOffset [copy] {
-    found: bool;
+    found: bool8;
     offset: u64;
 }
 
@@ -159,11 +159,11 @@ machine find_aligned_duplicate_loop(
             let prev: LiteralSpan = literals[index];
             let prev_off: u64 = offsets[index];
             let align_mask: u64 = alignment - 1u64;
-            let aligned_ok: bool = prev_off <= 0xffffffffu64 && match (alignment & align_mask) == 0u64 {
+            let aligned_ok: bool8 = prev_off <= 0xffffffffu64 && match (alignment & align_mask) == 0u64 {
                 true -> ((text_offset + prev_off) & align_mask) == 0u64,
                 false -> (text_offset + prev_off) % alignment == 0u64
             };
-            let span_valid: bool = prev.len == target_len && prev.start <= src_bytes.length && prev.len <= src_bytes.length - prev.start;
+            let span_valid: bool8 = prev.len == target_len && prev.start <= src_bytes.length && prev.len <= src_bytes.length - prev.start;
             match aligned_ok && span_valid {
                 true ->
                     match slice_eq_loop(src_bytes, prev.start, src_bytes, target_start, target_len, 0u64) {
@@ -302,7 +302,7 @@ machine validate_literals_loop(
     src_bytes: @[u8],
     literals: @[LiteralSpan],
     index: u64
-) -> bool
+) -> bool8
     requires index <= literals.length
     terminates by literals.length - index {
     transition index < literals.length {
@@ -335,8 +335,8 @@ public machine pack_byte_literals(
 }
 
 data BucketProbe [copy] {
-    found: bool;
-    exhausted: bool;
+    found: bool8;
+    exhausted: bool8;
     slot_position: u64;
     entry_index: u64;
 }
@@ -413,7 +413,7 @@ machine probe_literal_bucket(
                     },
                 true -> {
                     let entry_index: u64 = encoded - 1u64;
-                    let matched: bool = match entry_index < entry_count {
+                    let matched: bool8 = match entry_index < entry_count {
                         false -> false,
                         true -> {
                             let prior_lit_idx: u64 = entry_literals[entry_index] as u64;
@@ -532,7 +532,7 @@ machine pack_literals_indexed_loop(
                                 true -> {
                                     let existing_off: u64 = entry_offsets[probe.entry_index];
                                     let align_mask: u64 = lit_align - 1u64;
-                                    let aligned_ok: bool = existing_off <= 0xffffffffu64 && ((text_offset + existing_off) & align_mask) == 0u64;
+                                    let aligned_ok: bool8 = existing_off <= 0xffffffffu64 && ((text_offset + existing_off) & align_mask) == 0u64;
                                     match aligned_ok {
                                         true -> {
                                             out_offsets[index] = existing_off;
@@ -723,10 +723,10 @@ public machine emit_image_address_relocations(
 }
 
 public machine validate_image_residence_profile(
-    has_residence_observation: bool,
+    has_residence_observation: bool8,
     profile: u64,
     object_target: u64
-) -> bool {
+) -> bool8 {
     match has_residence_observation {
         false -> true,
         true -> profile == PROFILE_UEFI_X64 && object_target == TARGET_WINDOWS_UEFI_X64

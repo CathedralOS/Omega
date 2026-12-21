@@ -80,11 +80,11 @@ public machine is_recovery_candidate(
     origin: u8,
     scalar_kind: u8,
     integer_bits: u16,
-    is_foreign_return_transport: bool,
-    is_scalar_float_scratch_def: bool,
-    is_frame_address_def: bool,
-    is_entry_register: bool
-) -> bool {
+    is_foreign_return_transport: bool8,
+    is_scalar_float_scratch_def: bool8,
+    is_frame_address_def: bool8,
+    is_entry_register: bool8
+) -> bool8 {
     match is_foreign_return_transport {
         true -> false,
         _ ->
@@ -93,9 +93,9 @@ public machine is_recovery_candidate(
                 _ ->
                     match origin == ORIGIN_INSTRUCTION_SCRATCH {
                         true -> {
-                            let fixed_int: bool = scalar_kind == SCALAR_INTEGER && (integer_bits == 8u16 || integer_bits == 16u16 || integer_bits == 32u16
+                            let fixed_int: bool8 = scalar_kind == SCALAR_INTEGER && (integer_bits == 8u16 || integer_bits == 16u16 || integer_bits == 32u16
                                 || integer_bits == 64u16 || integer_bits == 128u16 || integer_bits == 256u16 || integer_bits == 512u16);
-                            let float_scratch: bool = scalar_kind == SCALAR_FLOAT && is_scalar_float_scratch_def;
+                            let float_scratch: bool8 = scalar_kind == SCALAR_FLOAT && is_scalar_float_scratch_def;
                             fixed_int || float_scratch || is_frame_address_def || is_entry_register
                         },
                         _ -> origin == ORIGIN_ENTRY_PARAMETER && is_entry_register
@@ -110,8 +110,8 @@ public machine is_zero_relief_range(
     points: u64,
     fragment_count: u64,
     edge_connector_count: u64,
-    in_edge_transfer: bool
-) -> bool {
+    in_edge_transfer: bool8
+) -> bool8 {
     points > 0u64 && points <= 2u64 && fragment_count == 1u64 && edge_connector_count == 0u64 && !in_edge_transfer
 }
 
@@ -209,9 +209,9 @@ public machine score_loop_uses(
 // Checks whether `reg_id` is indexed in the CSR interference table bitmap.
 public machine is_indexed_reg(
     indexed_bits: @[u64],
-    has_bitmap: bool,
+    has_bitmap: bool8,
     reg_id: u32
-) -> bool {
+) -> bool8 {
     match !has_bitmap {
         true -> true,
         _ -> {
@@ -249,7 +249,7 @@ public machine collect_sorted_neighbors(
         buf: @[u32],
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= buf.length && idx >= 1u64 && idx <= len
         terminates by len - idx {
         transition idx < len {
@@ -383,7 +383,7 @@ public machine collect_sorted_neighbors(
         low_index: u64,
         remaining_span: u64,
         target: u32
-    ) -> bool
+    ) -> bool8
         requires low_index <= buf.length && remaining_span <= buf.length - low_index
         terminates by remaining_span {
         transition remaining_span == 0u64 {
@@ -423,8 +423,8 @@ public machine collect_sorted_neighbors(
         transition i < pair_count {
             true -> {
                 let p: InterferencePair = interference[i];
-                let hit_lower: bool = p.lower == reg_id && p.higher != reg_id;
-                let hit_higher: bool = p.higher == reg_id && p.lower != reg_id;
+                let hit_lower: bool8 = p.lower == reg_id && p.higher != reg_id;
+                let hit_higher: bool8 = p.higher == reg_id && p.lower != reg_id;
                 match hit_lower || hit_higher {
                     true -> {
                         let neighbor: u32 = match hit_lower {
@@ -471,7 +471,7 @@ public machine discount_conditional_cold_call_depths(
     depths: @mutable [u32]
 )
     requires block_count <= 64u64 && block_count <= dom_masks.length && block_count <= depths.length {
-    let latch_oob: bool = match block_count < 64u64 {
+    let latch_oob: bool8 = match block_count < 64u64 {
         true -> (latch_mask >> block_count) != 0u64,
         false -> false
     };
@@ -484,7 +484,7 @@ public machine discount_conditional_cold_call_depths(
         block_count: u64,
         dom_masks: @[u64],
         block_index: u64
-    ) -> bool
+    ) -> bool8
         requires block_count <= 64u64 && block_count <= dom_masks.length && block_index <= block_count
         terminates by block_count - block_index {
         transition block_index < block_count {
@@ -503,14 +503,14 @@ public machine discount_conditional_cold_call_depths(
         latch_mask: u64,
         dom_masks: @[u64],
         latch_index: u64
-    ) -> bool
+    ) -> bool8
         requires block_count <= 64u64 && candidate_block < block_count && block_count <= dom_masks.length && latch_index <= block_count
         terminates by block_count - latch_index {
         transition latch_index < block_count {
             false -> false,
             true -> {
-                let is_latch: bool = (latch_mask & (1u64 << latch_index)) != 0u64;
-                let doms_latch: bool = is_latch && (dom_masks[latch_index] & (1u64 << candidate_block)) != 0u64;
+                let is_latch: bool8 = (latch_mask & (1u64 << latch_index)) != 0u64;
+                let doms_latch: bool8 = is_latch && (dom_masks[latch_index] & (1u64 << candidate_block)) != 0u64;
                 match doms_latch {
                     true -> true,
                     false -> dominates_any_latch(block_count, candidate_block, latch_mask, dom_masks, latch_index + 1u64)
@@ -533,7 +533,7 @@ public machine discount_conditional_cold_call_depths(
             false -> {},
             true -> {
                 let cur_depth: u32 = depths[block_index];
-                let block_has_call: bool = (has_call_mask & (1u64 << block_index)) != 0u64;
+                let block_has_call: bool8 = (has_call_mask & (1u64 << block_index)) != 0u64;
                 match cur_depth > 0u32 && block_has_call {
                     true -> {
                         match !dominates_any_latch(block_count, block_index, latch_mask, dom_masks, 0u64) {
@@ -561,7 +561,7 @@ machine euler_intervals_valid(
     dom_tin: @[u32],
     dom_tout: @[u32],
     block_index: u64
-) -> bool
+) -> bool8
     requires block_count <= dom_tin.length && block_count <= dom_tout.length && block_index <= block_count
     terminates by block_count - block_index {
     transition block_index < block_count {
@@ -569,9 +569,9 @@ machine euler_intervals_valid(
         true -> {
             let tin: u32 = dom_tin[block_index];
             let tout: u32 = dom_tout[block_index];
-            let tin_unreached: bool = tin == DOM_UNREACHED;
-            let tout_unreached: bool = tout == DOM_UNREACHED;
-            let interval_ok: bool = (tin_unreached == tout_unreached) && (tin_unreached || tin <= tout);
+            let tin_unreached: bool8 = tin == DOM_UNREACHED;
+            let tout_unreached: bool8 = tout == DOM_UNREACHED;
+            let interval_ok: bool8 = (tin_unreached == tout_unreached) && (tin_unreached || tin <= tout);
             match interval_ok {
                 true -> euler_intervals_valid(block_count, dom_tin, dom_tout, block_index + 1u64),
                 false -> false
@@ -585,7 +585,7 @@ machine euler_dominates(
     dom_tout: @[u32],
     dominator: u64,
     target: u64
-) -> bool
+) -> bool8
     requires dominator < dom_tin.length && dominator < dom_tout.length && target < dom_tin.length && target < dom_tout.length {
     let td: u32 = dom_tin[dominator];
     let tt: u32 = dom_tin[target];
@@ -621,7 +621,7 @@ public machine collect_natural_loop_latches_csr(
         dom_tout: @[u32],
         edge_idx: u64,
         edge_end: u64,
-        found_backedge: bool
+        found_backedge: bool8
     ) -> u8
         requires block_index < block_count
             && block_count <= dom_tin.length
@@ -640,7 +640,7 @@ public machine collect_natural_loop_latches_csr(
                 match header < block_count {
                     false -> 2u8,
                     true -> {
-                        let is_back: bool = found_backedge || euler_dominates(dom_tin, dom_tout, header, block_index);
+                        let is_back: bool8 = found_backedge || euler_dominates(dom_tin, dom_tout, header, block_index);
                         scan_succ_edges(block_count, block_index, succ_targets, dom_tin, dom_tout, edge_idx + 1u64, edge_end, is_back)
                     }
                 }
@@ -702,7 +702,7 @@ public machine collect_natural_loop_latches_csr(
 // any Euler interval is malformed, or any latch index is out of bounds or unreachable.
 public machine discount_conditional_cold_call_depths_euler(
     block_count: u64,
-    has_call: @[bool],
+    has_call: @[bool8],
     latches: @[u32],
     latch_count: u64,
     dom_tin: @[u32],
@@ -714,7 +714,7 @@ public machine discount_conditional_cold_call_depths_euler(
         && block_count <= dom_tin.length
         && block_count <= dom_tout.length
         && block_count <= depths.length {
-    let inputs_valid: bool = latch_count > 0u64 && euler_intervals_valid(block_count, dom_tin, dom_tout, 0u64) && latches_valid(
+    let inputs_valid: bool8 = latch_count > 0u64 && euler_intervals_valid(block_count, dom_tin, dom_tout, 0u64) && latches_valid(
         block_count,
         latches,
         latch_count,
@@ -732,7 +732,7 @@ public machine discount_conditional_cold_call_depths_euler(
         latch_count: u64,
         dom_tin: @[u32],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires latch_count <= latches.length && block_count <= dom_tin.length && idx <= latch_count
         terminates by latch_count - idx {
         transition idx < latch_count {
@@ -759,7 +759,7 @@ public machine discount_conditional_cold_call_depths_euler(
         dom_tin: @[u32],
         dom_tout: @[u32],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires candidate_block < block_count
             && latch_count <= latches.length
             && block_count <= dom_tin.length
@@ -770,7 +770,7 @@ public machine discount_conditional_cold_call_depths_euler(
             false -> false,
             true -> {
                 let latch_blk: u64 = latches[idx] as u64;
-                let doms: bool = match latch_blk < block_count {
+                let doms: bool8 = match latch_blk < block_count {
                     true -> euler_dominates(dom_tin, dom_tout, candidate_block, latch_blk),
                     false -> false
                 };
@@ -784,7 +784,7 @@ public machine discount_conditional_cold_call_depths_euler(
 
     machine scan_blocks_euler(
         block_count: u64,
-        has_call: @[bool],
+        has_call: @[bool8],
         latches: @[u32],
         latch_count: u64,
         dom_tin: @[u32],

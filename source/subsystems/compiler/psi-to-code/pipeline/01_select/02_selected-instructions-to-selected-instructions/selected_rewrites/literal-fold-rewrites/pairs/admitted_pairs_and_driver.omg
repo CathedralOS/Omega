@@ -34,10 +34,10 @@ public data TargetConstraintRow [copy] {
     key: u32;
     ops_start: u32;
     ops_len: u32;
-    implicit_uses_empty: bool;
-    implicit_defs_empty: bool;
-    clobbers_empty: bool;
-    rewritten_effects_admitted: bool;
+    implicit_uses_empty: bool8;
+    implicit_defs_empty: bool8;
+    clobbers_empty: bool8;
+    rewritten_effects_admitted: bool8;
 }
 
 public data AdmittedPair [copy] {
@@ -53,7 +53,7 @@ public data SelectAdmittedPairsResult [copy] {
 }
 
 public data AdmittedPairLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -70,7 +70,7 @@ public data WorkBudget [copy] {
 }
 
 public data WorkUsageAddResult [copy] {
-    ok: bool;
+    ok: bool8;
     usage: WorkUsage;
 }
 
@@ -80,7 +80,7 @@ public data FoldAttemptTrace [copy] {
     usage: WorkUsage;
     remaining_transitions: u64;
     post_vreg_count: u64;
-    terminal_plan_unchanged: bool;
+    terminal_plan_unchanged: bool8;
 }
 
 public data SelectedLoweringCustodySummary [copy] {
@@ -178,9 +178,9 @@ machine select_admitted_loop(
                                         count: 0u64
                                     },
                                 false -> {
-                                    let scalar_result: bool = rule.result == |prc|::RESULT_SCALAR_REGISTER;
-                                    let row_units_ok: bool = row.implicit_uses_empty && row.clobbers_empty;
-                                    let row_ok: bool = |pp|::validate_immediate_row(
+                                    let scalar_result: bool8 = rule.result == |prc|::RESULT_SCALAR_REGISTER;
+                                    let row_units_ok: bool8 = row.implicit_uses_empty && row.clobbers_empty;
+                                    let row_ok: bool8 = |pp|::validate_immediate_row(
                                         @row_ops[os..(os + ol)],
                                         roles.has_surviving_use,
                                         roles.has_scalar_def,
@@ -263,7 +263,7 @@ machine consumer_matches_rule(
     rule: |prc|::SelectedInstructionPairRule,
     consumer_sem: u8,
     consumer_carrier: u8
-) -> bool {
+) -> bool8 {
     rule.consumer == consumer_sem && rule.consumer_carrier == consumer_carrier
 }
 
@@ -275,7 +275,7 @@ machine for_consumer_loop(
     victim_operand: u16,
     literal: u64,
     idx: u64,
-    found_any: bool,
+    found_any: bool8,
     found_idx: u64
 ) -> AdmittedPairLookup
     requires idx <= pair_count && pair_count <= pairs.length
@@ -284,7 +284,7 @@ machine for_consumer_loop(
         false -> AdmittedPairLookup { found: found_any, index: found_idx },
         true -> {
             let r: |prc|::SelectedInstructionPairRule = pairs[idx].rule;
-            let matched: bool = consumer_matches_rule(r, consumer_sem, consumer_carrier) && |prc|::pair_victim_operand(r) == victim_operand && |prc|::pair_admits_immediate(
+            let matched: bool8 = consumer_matches_rule(r, consumer_sem, consumer_carrier) && |prc|::pair_victim_operand(r) == victim_operand && |prc|::pair_admits_immediate(
                 r,
                 literal
             );
@@ -415,7 +415,7 @@ public machine work_usage_add(
 public machine work_usage_within_budget(
     usage: WorkUsage,
     budget: WorkBudget
-) -> bool {
+) -> bool8 {
     usage.steps <= budget.max_steps && usage.candidates <= budget.max_candidates && usage.commits <= budget.max_commits
 }
 
@@ -424,7 +424,7 @@ public machine charge_step_measure(
     previous_measure: u64,
     applied_count: u64,
     current_measure: u64
-) -> bool {
+) -> bool8 {
     applied_count <= previous_measure && previous_measure - applied_count == current_measure
 }
 

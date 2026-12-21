@@ -99,7 +99,7 @@ public data PhysicalCarrier [copy] {
 public data RetainedProofIdentity [copy] {
     obligation_id: u64;
     accepted_fact: [u8; 32];
-    has_operation: bool;
+    has_operation: bool8;
     operation_id: u64;
     subject_index: u32;
     disposition: |ft|::BoundaryDisposition;
@@ -129,7 +129,7 @@ public data TableIndexSpan [copy] {
 }
 
 public data CarrierEntryLookup [copy] {
-    found: bool;
+    found: bool8;
     entry_index: u64;
 }
 
@@ -143,15 +143,15 @@ public data FactTransportIntegrityError [copy] {
 }
 
 public data CarrierMergeResult [copy] {
-    ok: bool;
+    ok: bool8;
     entry_count: u64;
     subject_count: u64;
     proof_count: u64;
 }
 
 public data BoundaryAccountingSummary [copy] {
-    ok: bool;
-    overflowed: bool;
+    ok: bool8;
+    overflowed: bool8;
     primary_machine_id: u64;
     inventoried_families_mask: u16;
     fact_count: u64;
@@ -167,7 +167,7 @@ public data BoundaryVerificationResult [copy] {
 }
 
 public data DownstreamProofMatch [copy] {
-    found: bool;
+    found: bool8;
     proof: RetainedProofIdentity;
 }
 
@@ -224,13 +224,13 @@ machine zero_digest(
 
 machine digest_is_zero(
     digest: @[u8]
-) -> bool {
+) -> bool8 {
     scan_zero(digest, 0u64)
 
     machine scan_zero(
         bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= bytes.length
         terminates by bytes.length - byte_index {
         transition byte_index < bytes.length {
@@ -247,7 +247,7 @@ machine digest_is_zero(
 public machine digests_equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     match left.length == right.length {
         true -> cmp_eq(left, right, 0u64),
         _ -> false
@@ -257,7 +257,7 @@ public machine digests_equal(
         lhs: @[u8],
         rhs: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= lhs.length && lhs.length == rhs.length
         terminates by lhs.length - byte_index {
         transition byte_index < lhs.length {
@@ -436,7 +436,7 @@ public machine clause_origin_declared_carrier_type(
 public machine clause_origin_eq(
     left: EntryContractClauseOrigin,
     right: EntryContractClauseOrigin
-) -> bool {
+) -> bool8 {
     match left.kind == right.kind {
         false -> false,
         true ->
@@ -516,7 +516,7 @@ public machine sealed_owner_terminator(
 public machine sealed_owner_eq(
     left: SealedSiteOwner,
     right: SealedSiteOwner
-) -> bool {
+) -> bool8 {
     left.kind == right.kind && left.site_id == right.site_id
 }
 
@@ -552,7 +552,7 @@ public machine physical_carrier_eclass(
 public machine physical_carrier_eq(
     left: PhysicalCarrier,
     right: PhysicalCarrier
-) -> bool {
+) -> bool8 {
     left.kind == right.kind && left.handle == right.handle
 }
 
@@ -695,11 +695,11 @@ public machine entry_range_provenance_for_declared_carrier(
 public machine entry_range_provenance_has_canonical_identity(
     encoder: @mutable |dde|::DomainDigestEncoder,
     row: EntryContractRangeProvenance
-) -> bool {
+) -> bool8 {
     match digest_is_zero(@row.clause_digest[..]) || |vr|::i128_gt(row.proved_range.min, row.proved_range.max) {
         true -> false,
         _ -> {
-            let invalid_clause_index: bool = match row.clause_origin.kind {
+            let invalid_clause_index: bool8 = match row.clause_origin.kind {
                 0u8 -> row.clause_origin.clause_index == |ft|::UNASSIGNED_CARRIER_ID,
                 1u8 -> row.clause_origin.clause_index == |ft|::UNASSIGNED_CARRIER_ID,
                 2u8 -> row.clause_origin.clause_index == |ft|::UNASSIGNED_CARRIER_ID,
@@ -709,7 +709,7 @@ public machine entry_range_provenance_has_canonical_identity(
             match invalid_clause_index {
                 true -> false,
                 _ -> {
-                    let declared_ok: bool = match row.clause_origin.kind == CLAUSE_ORIGIN_DECLARED_CARRIER_TYPE {
+                    let declared_ok: bool8 = match row.clause_origin.kind == CLAUSE_ORIGIN_DECLARED_CARRIER_TYPE {
                         true -> {
                             let expected_clause: [u8; 32] = declared_carrier_clause_digest(
                                 encoder,
@@ -820,11 +820,11 @@ public machine entry_order_provenance_new(
 public machine entry_order_provenance_has_canonical_identity(
     encoder: @mutable |dde|::DomainDigestEncoder,
     row: EntryContractOrderProvenance
-) -> bool {
+) -> bool8 {
     match row.left_value_id >= row.right_value_id || digest_is_zero(@row.clause_digest[..]) || row.proved_order.bits == 0u8 || row.proved_order.bits > |vr|::VALUE_ORDER_ANY {
         true -> false,
         _ -> {
-            let invalid_origin: bool = match row.clause_origin.kind {
+            let invalid_origin: bool8 = match row.clause_origin.kind {
                 0u8 -> row.clause_origin.clause_index == |ft|::UNASSIGNED_CARRIER_ID,
                 1u8 -> row.clause_origin.clause_index == |ft|::UNASSIGNED_CARRIER_ID,
                 2u8 -> row.clause_origin.clause_index == |ft|::UNASSIGNED_CARRIER_ID,
@@ -955,7 +955,7 @@ public machine compare_disposition(
 public machine disposition_eq(
     left: |ft|::BoundaryDisposition,
     right: |ft|::BoundaryDisposition
-) -> bool {
+) -> bool8 {
     compare_disposition(left, right) == 0i8
 }
 
@@ -1130,9 +1130,9 @@ public machine compare_sealed_index_order(
 }
 
 machine compare_optional_operation(
-    left_has: bool,
+    left_has: bool8,
     left_id: u64,
-    right_has: bool,
+    right_has: bool8,
     right_id: u64
 ) -> i8 {
     match left_has == right_has {
@@ -1976,7 +1976,7 @@ public machine merge_carrier_origin_batches(
             },
         _ -> {
             sort_pending_batches(pending_batches, batch_count);
-            mutable ok_flag: bool = true;
+            mutable ok_flag: bool8 = true;
             mutable entry_count: u64 = 0u64;
             mutable subject_count: u64 = 0u64;
             mutable proof_count: u64 = 0u64;
@@ -2036,7 +2036,7 @@ public machine merge_carrier_origin_batches(
         src_pos: u64,
         dst: @mutable [|ft|::FactSubjectIdentity],
         dst_count: @mutable u64,
-        ok_flag: @mutable bool
+        ok_flag: @mutable bool8
     )
         requires src_start <= src_pos && src_pos <= src_end && src_end <= src.length
         terminates by src_end - src_pos {
@@ -2063,7 +2063,7 @@ public machine merge_carrier_origin_batches(
         raw_subjs: @[|ft|::FactSubjectIdentity],
         scratch_subjs: @mutable [|ft|::FactSubjectIdentity],
         merged_count: @mutable u64,
-        ok_flag: @mutable bool
+        ok_flag: @mutable bool8
     )
         requires group_cursor <= group_end && group_end <= batches.length
         terminates by group_end - group_cursor {
@@ -2096,7 +2096,7 @@ public machine merge_carrier_origin_batches(
         proof_pos: u64,
         scratch_prfs: @mutable [RetainedProofIdentity],
         merged_proof_count: @mutable u64,
-        ok_flag: @mutable bool
+        ok_flag: @mutable bool8
     )
         requires proof_start <= proof_pos && proof_pos <= proof_end && proof_end <= raw_prfs.length
         terminates by proof_end - proof_pos {
@@ -2172,7 +2172,7 @@ public machine merge_carrier_origin_batches(
         merged_subjs: @[|ft|::FactSubjectIdentity],
         scratch_prfs: @mutable [RetainedProofIdentity],
         merged_proof_count: @mutable u64,
-        ok_flag: @mutable bool
+        ok_flag: @mutable bool8
     )
         requires group_cursor <= group_end && group_end <= batches.length
         terminates by group_end - group_cursor {
@@ -2213,7 +2213,7 @@ public machine merge_carrier_origin_batches(
         src_len: u64,
         dst: @mutable [|ft|::FactSubjectIdentity],
         dst_count: @mutable u64,
-        ok_flag: @mutable bool
+        ok_flag: @mutable bool8
     )
         requires src_pos <= src_len && src_len <= src.length
         terminates by src_len - src_pos {
@@ -2239,7 +2239,7 @@ public machine merge_carrier_origin_batches(
         src_len: u64,
         dst: @mutable [RetainedProofIdentity],
         dst_count: @mutable u64,
-        ok_flag: @mutable bool
+        ok_flag: @mutable bool8
     )
         requires src_pos <= src_len && src_len <= src.length
         terminates by src_len - src_pos {
@@ -2270,7 +2270,7 @@ public machine merge_carrier_origin_batches(
         proofs_dst: @mutable [RetainedProofIdentity],
         scratch_subjs: @mutable [|ft|::FactSubjectIdentity],
         scratch_prfs: @mutable [RetainedProofIdentity],
-        ok_flag: @mutable bool,
+        ok_flag: @mutable bool8,
         entry_cnt: @mutable u64,
         subject_cnt: @mutable u64,
         proof_cnt: @mutable u64
@@ -2338,7 +2338,7 @@ public machine merge_carrier_origin_batches(
         proofs_dst: @mutable [RetainedProofIdentity],
         scratch_subjs: @mutable [|ft|::FactSubjectIdentity],
         scratch_prfs: @mutable [RetainedProofIdentity],
-        ok_flag: @mutable bool,
+        ok_flag: @mutable bool8,
         entry_cnt: @mutable u64,
         subject_cnt: @mutable u64,
         proof_cnt: @mutable u64
@@ -2425,7 +2425,7 @@ public machine entry_range_provenance_span(
                     true -> {
                         let mid: u64 = low + half;
                         let row: EntryContractRangeProvenance = arr[mid];
-                        let less: bool = row.machine_id < m_id || (row.machine_id == m_id && row.value_id < v_id);
+                        let less: bool8 = row.machine_id < m_id || (row.machine_id == m_id && row.value_id < v_id);
                         match less {
                             true -> lower_bound(arr, m_id, v_id, mid + 1u64, span_m1 - half),
                             _ -> lower_bound(arr, m_id, v_id, low, half)
@@ -2577,7 +2577,7 @@ public machine entry_order_provenance_span(
                     true -> {
                         let mid: u64 = low + half;
                         let row: EntryContractOrderProvenance = arr[mid];
-                        let less: bool = row.machine_id < m_id || (row.machine_id == m_id && (row.left_value_id < l_id || (row.left_value_id == l_id
+                        let less: bool8 = row.machine_id < m_id || (row.machine_id == m_id && (row.left_value_id < l_id || (row.left_value_id == l_id
                             && row.right_value_id < r_id)));
                         match less {
                             true -> lower_bound(arr, m_id, l_id, r_id, mid + 1u64, span_m1 - half),
@@ -2966,7 +2966,7 @@ public machine verify_table_canonical_identities(
         transition site_index < facts.length {
             true -> {
                 let site_fact: SealedSiteFact = facts[site_index];
-                let invalid: bool = digest_is_zero(@site_fact.accepted_fact[..]) || site_fact.owner.kind > SEALED_OWNER_TERMINATOR || |ft|::fact_family_bit_mask(site_fact.fact_family) == 0u16
+                let invalid: bool8 = digest_is_zero(@site_fact.accepted_fact[..]) || site_fact.owner.kind > SEALED_OWNER_TERMINATOR || |ft|::fact_family_bit_mask(site_fact.fact_family) == 0u16
                     || !|ft|::subject_is_valid_coordinate(site_fact.subject) || |ft|::subject_is_multi(site_fact.subject) || !|ft|::scope_is_valid_coordinate(site_fact.validity_scope);
                 match invalid {
                     true ->
@@ -3008,7 +3008,7 @@ public machine verify_table_canonical_identities(
     machine proof_disposition_is_valid(
         disposition: |ft|::BoundaryDisposition,
         expected_carrier_id: u32
-    ) -> bool {
+    ) -> bool8 {
         match disposition.kind {
             0u8 -> true,
             1u8 -> |ft|::subject_is_valid_coordinate(disposition.new_subject) && !|ft|::subject_is_multi(disposition.new_subject),
@@ -3032,8 +3032,8 @@ public machine verify_table_canonical_identities(
         transition pos < end {
             true -> {
                 let proof: RetainedProofIdentity = all_proofs[pos];
-                let valid_subject_index: bool = proof.subject_index == |ft|::UNASSIGNED_CARRIER_ID || (proof.subject_index as u64) < subject_count;
-                let valid_disp: bool = proof_disposition_is_valid(proof.disposition, expected_carrier_id);
+                let valid_subject_index: bool8 = proof.subject_index == |ft|::UNASSIGNED_CARRIER_ID || (proof.subject_index as u64) < subject_count;
+                let valid_disp: bool8 = proof_disposition_is_valid(proof.disposition, expected_carrier_id);
                 match digest_is_zero(@proof.accepted_fact[..]) || !valid_subject_index || !valid_disp {
                     true ->
                         integrity_err(
@@ -3224,11 +3224,11 @@ public machine verify_proved_ranges_transport_integrity(
         transition param_index < param_limit {
             true -> {
                 let entry: |vr|::ParamRangeEntry = m_ranges.params[param_index];
-                let is_dup: bool = match param_index > 0u64 {
+                let is_dup: bool8 = match param_index > 0u64 {
                     true -> m_ranges.params[param_index - 1u64].value_id == entry.value_id,
                     _ -> false
                 };
-                let is_unsorted: bool = match param_index > 0u64 {
+                let is_unsorted: bool8 = match param_index > 0u64 {
                     true -> m_ranges.params[param_index - 1u64].value_id > entry.value_id,
                     _ -> false
                 };
@@ -3529,7 +3529,7 @@ machine non_matching_leaf_subject(
 public machine sorted_subjects_is_subset(
     required: @[|ft|::FactSubjectIdentity],
     available: @[|ft|::FactSubjectIdentity]
-) -> bool {
+) -> bool8 {
     match required.length > available.length {
         true -> false,
         _ -> scan_subset(required, available, 0u64, 0u64)
@@ -3554,7 +3554,7 @@ public machine sorted_subjects_is_subset(
         avail: @[|ft|::FactSubjectIdentity],
         req_index: u64,
         avail_index: u64
-    ) -> bool
+    ) -> bool8
         requires req_index <= req.length && avail_index <= avail.length
         terminates by req.length - req_index {
         transition req_index < req.length {
@@ -3575,8 +3575,8 @@ machine carrier_proof_matches_exact(
     upstream_proof: RetainedProofIdentity,
     downstream_subjects: @[|ft|::FactSubjectIdentity],
     downstream_proof: RetainedProofIdentity
-) -> bool {
-    let header_matches: bool = downstream_proof.obligation_id == upstream_proof.obligation_id && digests_equal(
+) -> bool8 {
+    let header_matches: bool8 = downstream_proof.obligation_id == upstream_proof.obligation_id && digests_equal(
         @downstream_proof.accepted_fact[..],
         @upstream_proof.accepted_fact[..]
     ) && compare_optional_operation(downstream_proof.has_operation, downstream_proof.operation_id, upstream_proof.has_operation, upstream_proof.operation_id) == 0i8
@@ -3584,8 +3584,8 @@ machine carrier_proof_matches_exact(
     match header_matches {
         false -> false,
         true -> {
-            let up_unbound: bool = upstream_proof.subject_index == |ft|::UNASSIGNED_CARRIER_ID;
-            let down_unbound: bool = downstream_proof.subject_index == |ft|::UNASSIGNED_CARRIER_ID;
+            let up_unbound: bool8 = upstream_proof.subject_index == |ft|::UNASSIGNED_CARRIER_ID;
+            let down_unbound: bool8 = downstream_proof.subject_index == |ft|::UNASSIGNED_CARRIER_ID;
             match up_unbound && down_unbound {
                 true -> true,
                 _ ->
@@ -3594,7 +3594,7 @@ machine carrier_proof_matches_exact(
                             let up_idx: u64 = upstream_proof.subject_index as u64;
                             let down_idx: u64 = downstream_proof.subject_index as u64;
                             match up_idx < upstream_subjects.length && down_idx < downstream_subjects.length {
-                                true -> |ft|::subject_eq(upstream_subjects[up_idx], downstream_subjects[down_idx]),
+                                true -> |ft|::subject_eq(upstream_subjects[up_idx], downstream_subjects[down_idx]) == true,
                                 _ -> false
                             }
                         },
@@ -3746,7 +3746,7 @@ machine find_downstream_carrier_proof(
 machine ledger_push_fact(
     facts_out: @mutable [|ft|::TrackedSemanticFact],
     fact_count: @mutable u64,
-    overflowed: @mutable bool,
+    overflowed: @mutable bool8,
     origin_stage: u8,
     fact_family: u8,
     subject: |ft|::FactSubjectIdentity,
@@ -3779,7 +3779,7 @@ machine ledger_push_fact(
 machine ledger_push_consumer_use(
     uses_out: @mutable [|ft|::FactConsumerUse],
     use_count: @mutable u64,
-    overflowed: @mutable bool,
+    overflowed: @mutable bool8,
     consumer_use: |ft|::FactConsumerUse
 ) {
     match $use_count < uses_out.length {
@@ -3796,7 +3796,7 @@ machine ledger_push_consumer_use(
 machine ledger_push_multi_subject(
     members_out: @mutable [|ft|::FactSubjectIdentity],
     member_count: @mutable u64,
-    overflowed: @mutable bool,
+    overflowed: @mutable bool8,
     subjects: @[|ft|::FactSubjectIdentity]
 ) -> |ft|::MultiSubjectSet {
     let start_offset: u32 = saturating_u64_to_u32($member_count);
@@ -3994,7 +3994,7 @@ machine find_downstream_sealed_index_order(
                     true -> {
                         let mid: u64 = low + half;
                         let c: |vr|::SealedIndexOrder = arr[mid];
-                        let less: bool = c.operation_id < op_id || (c.operation_id == op_id && c.obligation_id < ob_id);
+                        let less: bool8 = c.operation_id < op_id || (c.operation_id == op_id && c.obligation_id < ob_id);
                         match less {
                             true -> lower_bound_op_ob(arr, op_id, ob_id, mid + 1u64, span_m1 - half),
                             _ -> lower_bound_op_ob(arr, op_id, ob_id, low, half)
@@ -4135,7 +4135,7 @@ machine find_downstream_entry_range(
                     true -> {
                         let mid: u64 = low + half;
                         let c_cmp: i8 = compare_u64(arr[mid].contract_id, key.contract_id);
-                        let less: bool = c_cmp < 0i8 || (c_cmp == 0i8 && compare_clause_origin(arr[mid].clause_origin, key.clause_origin) < 0i8);
+                        let less: bool8 = c_cmp < 0i8 || (c_cmp == 0i8 && compare_clause_origin(arr[mid].clause_origin, key.clause_origin) < 0i8);
                         match less {
                             true -> lower_bound_origin(arr, key, mid + 1u64, span_m1 - half),
                             _ -> lower_bound_origin(arr, key, low, half)
@@ -4276,7 +4276,7 @@ machine find_downstream_entry_order(
                     true -> {
                         let mid: u64 = low + half;
                         let c_cmp: i8 = compare_u64(arr[mid].contract_id, key.contract_id);
-                        let less: bool = c_cmp < 0i8 || (c_cmp == 0i8 && compare_clause_origin(arr[mid].clause_origin, key.clause_origin) < 0i8);
+                        let less: bool8 = c_cmp < 0i8 || (c_cmp == 0i8 && compare_clause_origin(arr[mid].clause_origin, key.clause_origin) < 0i8);
                         match less {
                             true -> lower_bound_origin(arr, key, mid + 1u64, span_m1 - half),
                             _ -> lower_bound_origin(arr, key, low, half)
@@ -4362,7 +4362,7 @@ machine find_downstream_sealed_site_fact(
                     true -> {
                         let mid: u64 = low + half;
                         let o_cmp: i8 = compare_sealed_owner(arr[mid].owner, key.owner);
-                        let less: bool = o_cmp < 0i8 || (o_cmp == 0i8 && arr[mid].obligation_id < key.obligation_id);
+                        let less: bool8 = o_cmp < 0i8 || (o_cmp == 0i8 && arr[mid].obligation_id < key.obligation_id);
                         match less {
                             true -> lower_bound_owner_ob(arr, key, mid + 1u64, span_m1 - half),
                             _ -> lower_bound_owner_ob(arr, key, low, half)
@@ -4455,7 +4455,7 @@ public machine account_proved_value_ranges_boundary(
     mutable fact_count: u64 = 0u64;
     mutable member_count: u64 = 0u64;
     mutable use_count: u64 = 0u64;
-    mutable overflowed: bool = false;
+    mutable overflowed: bool8 = false;
 
     let machine_limit: u64 = match upstream_ranges.count <= |vr|::VR_MAX_MACHINES {
         true -> upstream_ranges.count,
@@ -4587,7 +4587,7 @@ public machine account_proved_value_ranges_boundary(
         f_cnt: @mutable u64,
         u_out: @mutable [|ft|::FactConsumerUse],
         u_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     ) {
         match entry.has_range {
             true -> {
@@ -4665,7 +4665,7 @@ public machine account_proved_value_ranges_boundary(
         f_cnt: @mutable u64,
         u_out: @mutable [|ft|::FactConsumerUse],
         u_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     )
         requires p_limit <= |vr|::VR_MAX_PARAMS && p_idx <= p_limit
         terminates by p_limit - p_idx {
@@ -4688,7 +4688,7 @@ public machine account_proved_value_ranges_boundary(
         f_cnt: @mutable u64,
         u_out: @mutable [|ft|::FactConsumerUse],
         u_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     ) {
         match row.ranges.has_return_range {
             true -> {
@@ -4763,7 +4763,7 @@ public machine account_proved_value_ranges_boundary(
         f_cnt: @mutable u64,
         u_out: @mutable [|ft|::FactConsumerUse],
         u_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     )
         requires m_limit <= |vr|::VR_MAX_MACHINES && m_idx <= m_limit
         terminates by m_limit - m_idx {
@@ -4797,7 +4797,7 @@ public machine account_proved_value_ranges_boundary(
         m_cnt: @mutable u64,
         u_out: @mutable [|ft|::FactConsumerUse],
         u_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     ) {
         $obs_mask = $obs_mask | |ft|::fact_family_bit_mask(|ft|::FAMILY_RELATIONAL_ORDER_EQUALITY);
         let subject: |ft|::FactSubjectIdentity = match item.left_value_id == item.right_value_id {
@@ -4881,7 +4881,7 @@ public machine account_proved_value_ranges_boundary(
         m_cnt: @mutable u64,
         u_out: @mutable [|ft|::FactConsumerUse],
         u_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     )
         requires order_index <= up_orders.length
         terminates by up_orders.length - order_index {
@@ -4903,7 +4903,7 @@ public machine account_proved_value_ranges_boundary(
         f_cnt: @mutable u64,
         u_out: @mutable [|ft|::FactConsumerUse],
         u_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     ) {
         $obs_mask = $obs_mask | |ft|::fact_family_bit_mask(|ft|::FAMILY_RELATIONAL_ORDER_EQUALITY);
         let subject: |ft|::FactSubjectIdentity = |ft|::subject_operation_site(order.machine_id, order.operation_id);
@@ -4968,7 +4968,7 @@ public machine account_proved_value_ranges_boundary(
         f_cnt: @mutable u64,
         u_out: @mutable [|ft|::FactConsumerUse],
         u_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     )
         requires order_index <= up_orders.length
         terminates by up_orders.length - order_index {
@@ -4991,7 +4991,7 @@ public machine account_proved_value_ranges_boundary(
         f_cnt: @mutable u64,
         u_out: @mutable [|ft|::FactConsumerUse],
         u_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     ) {
         $obs_mask = $obs_mask | |ft|::fact_family_bit_mask(|ft|::FAMILY_ARITHMETIC_RANGE);
         let subject: |ft|::FactSubjectIdentity = |ft|::subject_ssa_value(row.value_id);
@@ -5071,7 +5071,7 @@ public machine account_proved_value_ranges_boundary(
         f_cnt: @mutable u64,
         u_out: @mutable [|ft|::FactConsumerUse],
         u_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     )
         requires row_index <= up_rows.length
         terminates by up_rows.length - row_index {
@@ -5096,7 +5096,7 @@ public machine account_proved_value_ranges_boundary(
         m_cnt: @mutable u64,
         u_out: @mutable [|ft|::FactConsumerUse],
         u_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     ) {
         $obs_mask = $obs_mask | |ft|::fact_family_bit_mask(|ft|::FAMILY_RELATIONAL_ORDER_EQUALITY);
         let subject: |ft|::FactSubjectIdentity = match row.left_value_id == row.right_value_id {
@@ -5188,7 +5188,7 @@ public machine account_proved_value_ranges_boundary(
         m_cnt: @mutable u64,
         u_out: @mutable [|ft|::FactConsumerUse],
         u_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     )
         requires row_index <= up_rows.length
         terminates by up_rows.length - row_index {
@@ -5211,7 +5211,7 @@ public machine account_proved_value_ranges_boundary(
         f_cnt: @mutable u64,
         u_out: @mutable [|ft|::FactConsumerUse],
         u_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     ) {
         $obs_mask = $obs_mask | |ft|::fact_family_bit_mask(site_fact.fact_family);
         let up_ev: |ft|::SupportingEvidenceKind = |ft|::evidence_sealed_obligation(site_fact.accepted_fact);
@@ -5279,7 +5279,7 @@ public machine account_proved_value_ranges_boundary(
         f_cnt: @mutable u64,
         u_out: @mutable [|ft|::FactConsumerUse],
         u_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     )
         requires site_index <= up_facts.length
         terminates by up_facts.length - site_index {
@@ -5298,7 +5298,7 @@ public machine account_proved_value_ranges_boundary(
         carrier_id: u32,
         up_subjects: @[|ft|::FactSubjectIdentity],
         subj_index: u64,
-        has_down: bool,
+        has_down: bool8,
         down_subjects: @[|ft|::FactSubjectIdentity],
         b: |ft|::StageBoundary,
         obs_mask: @mutable u16,
@@ -5306,7 +5306,7 @@ public machine account_proved_value_ranges_boundary(
         f_cnt: @mutable u64,
         u_out: @mutable [|ft|::FactConsumerUse],
         u_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     )
         requires subj_index <= up_subjects.length
         terminates by up_subjects.length - subj_index {
@@ -5396,10 +5396,10 @@ public machine account_proved_value_ranges_boundary(
         carrier_id: u32,
         up_subjects: @[|ft|::FactSubjectIdentity],
         proof: RetainedProofIdentity,
-        has_down: bool,
+        has_down: bool8,
         down_subjects: @[|ft|::FactSubjectIdentity],
         down_proofs: @[RetainedProofIdentity],
-        preserves_all_subjects: bool,
+        preserves_all_subjects: bool8,
         b: |ft|::StageBoundary,
         obs_mask: @mutable u16,
         f_out: @mutable [|ft|::TrackedSemanticFact],
@@ -5408,10 +5408,10 @@ public machine account_proved_value_ranges_boundary(
         m_cnt: @mutable u64,
         u_out: @mutable [|ft|::FactConsumerUse],
         u_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     ) {
         $obs_mask = $obs_mask | |ft|::fact_family_bit_mask(|ft|::FAMILY_OPERATION_SAFETY_OBLIGATION);
-        let has_bound_up: bool = proof.subject_index != |ft|::UNASSIGNED_CARRIER_ID && (proof.subject_index as u64) < up_subjects.length;
+        let has_bound_up: bool8 = proof.subject_index != |ft|::UNASSIGNED_CARRIER_ID && (proof.subject_index as u64) < up_subjects.length;
         let bound_up: |ft|::FactSubjectIdentity = match has_bound_up {
             true -> up_subjects[proof.subject_index as u64],
             _ -> |ft|::subject_ssa_value(0u64)
@@ -5511,17 +5511,17 @@ public machine account_proved_value_ranges_boundary(
     machine compute_observed_carrier_subject(
         machine_id: u64,
         up_subjects: @[|ft|::FactSubjectIdentity],
-        has_bound_up: bool,
+        has_bound_up: bool8,
         bound_up: |ft|::FactSubjectIdentity,
         subject: |ft|::FactSubjectIdentity,
         down_subjects: @[|ft|::FactSubjectIdentity],
         candidate: RetainedProofIdentity,
-        preserves_all_subjects: bool,
+        preserves_all_subjects: bool8,
         m_out: @mutable [|ft|::FactSubjectIdentity],
         m_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     ) -> |ft|::FactSubjectIdentity {
-        let has_cand_bound: bool = candidate.subject_index != |ft|::UNASSIGNED_CARRIER_ID && (candidate.subject_index as u64) < down_subjects.length;
+        let has_cand_bound: bool8 = candidate.subject_index != |ft|::UNASSIGNED_CARRIER_ID && (candidate.subject_index as u64) < down_subjects.length;
         match has_bound_up {
             true ->
                 match has_cand_bound && |ft|::subject_eq(down_subjects[candidate.subject_index as u64], bound_up) && preserves_all_subjects {
@@ -5550,8 +5550,8 @@ public machine account_proved_value_ranges_boundary(
                         match up_subjects.length == 1u64 {
                             true -> {
                                 let single_subj: |ft|::FactSubjectIdentity = up_subjects[0u64];
-                                let matches_single: bool = preserves_all_subjects && (candidate.subject_index == |ft|::UNASSIGNED_CARRIER_ID || (has_cand_bound
-                                    && |ft|::subject_eq(down_subjects[candidate.subject_index as u64], single_subj)));
+                                let matches_single: bool8 = preserves_all_subjects && (candidate.subject_index == |ft|::UNASSIGNED_CARRIER_ID
+                                    || (has_cand_bound && |ft|::subject_eq(down_subjects[candidate.subject_index as u64], single_subj)));
                                 match matches_single {
                                     true -> single_subj,
                                     _ ->
@@ -5582,10 +5582,10 @@ public machine account_proved_value_ranges_boundary(
         up_subjects: @[|ft|::FactSubjectIdentity],
         up_proofs: @[RetainedProofIdentity],
         proof_index: u64,
-        has_down: bool,
+        has_down: bool8,
         down_subjects: @[|ft|::FactSubjectIdentity],
         down_proofs: @[RetainedProofIdentity],
-        preserves_all_subjects: bool,
+        preserves_all_subjects: bool8,
         b: |ft|::StageBoundary,
         obs_mask: @mutable u16,
         f_out: @mutable [|ft|::TrackedSemanticFact],
@@ -5594,7 +5594,7 @@ public machine account_proved_value_ranges_boundary(
         m_cnt: @mutable u64,
         u_out: @mutable [|ft|::FactConsumerUse],
         u_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     )
         requires proof_index <= up_proofs.length
         terminates by up_proofs.length - proof_index {
@@ -5662,7 +5662,7 @@ public machine account_proved_value_ranges_boundary(
         m_cnt: @mutable u64,
         u_out: @mutable [|ft|::FactConsumerUse],
         u_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     ) {
         let up_s_span: |ft|::CheckedSpanRange = |ft|::slice_span_range_checked(
             |ft|::SliceSpan { offset: entry.subject_offset, count: entry.subject_len },
@@ -5679,7 +5679,7 @@ public machine account_proved_value_ranges_boundary(
                 let up_subjects: @[|ft|::FactSubjectIdentity] = @up_all_subjects[up_s_span.start..up_s_span.end];
                 let up_proofs: @[RetainedProofIdentity] = @up_all_proofs[up_p_span.start..up_p_span.end];
                 let lookup: CarrierEntryLookup = find_carrier_entry(down_entries, entry.machine_id, entry.carrier);
-                let has_down_entry: bool = lookup.found && lookup.entry_index < down_entries.length;
+                let has_down_entry: bool8 = lookup.found && lookup.entry_index < down_entries.length;
                 let ds_span: |ft|::CheckedSpanRange = match has_down_entry {
                     true ->
                         |ft|::slice_span_range_checked(
@@ -5702,7 +5702,7 @@ public machine account_proved_value_ranges_boundary(
                         ),
                     _ -> |ft|::CheckedSpanRange { ok: false, start: 0u64, end: 0u64 }
                 };
-                let has_down: bool = ds_span.ok && dp_span.ok && ds_span.start <= ds_span.end && ds_span.end <= down_all_subjects.length && dp_span.start <= dp_span.end
+                let has_down: bool8 = ds_span.ok && dp_span.ok && ds_span.start <= ds_span.end && ds_span.end <= down_all_subjects.length && dp_span.start <= dp_span.end
                     && dp_span.end <= down_all_proofs.length;
                 let ds_start: u64 = match has_down {
                     true -> ds_span.start,
@@ -5741,7 +5741,7 @@ public machine account_proved_value_ranges_boundary(
                             ovf
                         ),
                     _ -> {
-                        let preserves_all: bool = has_down && sorted_subjects_is_subset(up_subjects, down_subjects);
+                        let preserves_all: bool8 = has_down && sorted_subjects_is_subset(up_subjects, down_subjects);
                         account_carrier_proofs_loop(
                             enc,
                             entry,
@@ -5789,7 +5789,7 @@ public machine account_proved_value_ranges_boundary(
         m_cnt: @mutable u64,
         u_out: @mutable [|ft|::FactConsumerUse],
         u_cnt: @mutable u64,
-        ovf: @mutable bool
+        ovf: @mutable bool8
     )
         requires entry_index <= up_entries.length
         terminates by up_entries.length - entry_index {

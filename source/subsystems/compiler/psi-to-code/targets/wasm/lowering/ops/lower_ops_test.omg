@@ -13,7 +13,7 @@ public machine run_wasm_lower_ops_test<const Test: BackendWasmLowerOpsTestFn>()
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {

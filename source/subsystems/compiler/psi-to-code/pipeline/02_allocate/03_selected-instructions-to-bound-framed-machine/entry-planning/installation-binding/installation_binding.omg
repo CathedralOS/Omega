@@ -20,8 +20,8 @@ public data HandlerRow [copy] {
     installation_machine: u64;
     operation: u64;
     placement_index: u64;
-    has_arrival: bool;
-    has_finite_own_bytes: bool;
+    has_arrival: bool8;
+    has_finite_own_bytes: bool8;
     body_bytes: u64;
     bridge_bytes: u64;
     call_stack_bias: u64;
@@ -44,7 +44,7 @@ public data GuardMatchResult [copy] {
 }
 
 public data CheckedSum [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -60,14 +60,14 @@ public machine checked_add_u64(
 
 public machine is_power_of_two(
     v: u64
-) -> bool {
+) -> bool8 {
     v > 0u64 && (v & (v - 1u64)) == 0u64
 }
 
 public machine handler_key_lt(
     a: HandlerRow,
     b: HandlerRow
-) -> bool {
+) -> bool8 {
     a.installation_machine < b.installation_machine || (a.installation_machine == b.installation_machine && a.operation < b.operation) || (a.installation_machine == b.installation_machine
         && a.operation == b.operation && a.placement_index < b.placement_index)
 }
@@ -75,14 +75,14 @@ public machine handler_key_lt(
 public machine handler_key_eq(
     a: HandlerRow,
     b: HandlerRow
-) -> bool {
+) -> bool8 {
     a.installation_machine == b.installation_machine && a.operation == b.operation && a.placement_index == b.placement_index
 }
 
 machine non_arrival_eq(
     a: HandlerRow,
     b: HandlerRow
-) -> bool {
+) -> bool8 {
     handler_key_eq(a, b) && a.has_finite_own_bytes == b.has_finite_own_bytes && a.body_bytes == b.body_bytes && a.bridge_bytes == b.bridge_bytes
         && a.call_stack_bias == b.call_stack_bias && a.alignment == b.alignment && a.psi_id == b.psi_id && a.target_id == b.target_id && a.entry_machine == b.entry_machine
         && a.fault_exclusion_id == b.fault_exclusion_id
@@ -196,7 +196,7 @@ machine heapsort_rows(
 machine validate_measurements_step(
     input_rows: @[HandlerRow],
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= input_rows.length
     terminates by input_rows.length - row_index {
     match row_index < input_rows.length {
@@ -215,7 +215,7 @@ machine row_key_matches_later_step(
     input_rows: @[HandlerRow],
     target: HandlerRow,
     other_index: u64
-) -> bool
+) -> bool8
     requires other_index <= input_rows.length
     terminates by input_rows.length - other_index {
     match other_index < input_rows.length {
@@ -231,7 +231,7 @@ machine row_key_matches_later_step(
 machine has_duplicate_keys_step(
     input_rows: @[HandlerRow],
     row_index: u64
-) -> bool
+) -> bool8
     requires row_index <= input_rows.length
     terminates by input_rows.length - row_index {
     match row_index < input_rows.length {
@@ -248,7 +248,7 @@ machine catalog_strictly_sorted_step(
     rows: @[HandlerRow],
     count: u64,
     row_index: u64
-) -> bool
+) -> bool8
     requires count <= rows.length
     requires row_index >= 1u64 && row_index <= count
     terminates by count - row_index {
@@ -265,7 +265,7 @@ machine catalog_strictly_sorted_step(
 machine catalog_strictly_sorted(
     rows: @[HandlerRow],
     count: u64
-) -> bool
+) -> bool8
     requires count <= rows.length {
     match count <= 1u64 {
         true -> true,
@@ -449,12 +449,12 @@ public machine measure_guard(
 }
 
 machine seen_fixed_before_step(
-    call_has_fixed: @[bool],
+    call_has_fixed: @[bool8],
     call_binding_ids: @[u64],
     limit: u64,
     target_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires call_has_fixed.length == call_binding_ids.length
     requires limit <= call_has_fixed.length
     requires idx <= limit
@@ -470,11 +470,11 @@ machine seen_fixed_before_step(
 }
 
 machine fixed_bindings_fit_step(
-    call_has_fixed: @[bool],
+    call_has_fixed: @[bool8],
     call_binding_ids: @[u64],
     call_index: u64,
     rem: u64
-) -> bool
+) -> bool8
     requires call_has_fixed.length == call_binding_ids.length
     requires call_index <= call_has_fixed.length
     terminates by call_has_fixed.length - call_index {
@@ -501,7 +501,7 @@ machine contains_u64_step(
     count: u64,
     value: u64,
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_index <= buf.length
     terminates by buf.length - entry_index {
     match entry_index < count && entry_index < buf.length {
@@ -515,7 +515,7 @@ machine contains_u64_step(
 }
 
 machine dedup_fixed_activations_step(
-    call_has_fixed: @[bool],
+    call_has_fixed: @[bool8],
     call_binding_ids: @[u64],
     out_bindings: @mutable [u64],
     call_index: u64,
@@ -552,7 +552,7 @@ machine dedup_fixed_activations_step(
 // Deduplicate fixed-activation call bindings in first-seen order.
 // Returns `U64_MAX` without mutating `out_bindings` on mismatched input lengths or capacity overflow.
 public machine dedup_fixed_activation_bindings(
-    call_has_fixed: @[bool],
+    call_has_fixed: @[bool8],
     call_binding_ids: @[u64],
     out_bindings: @mutable [u64]
 ) -> u64 {

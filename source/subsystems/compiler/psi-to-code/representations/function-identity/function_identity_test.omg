@@ -16,7 +16,7 @@ public machine run_function_identity_test<const Test: FunctionIdentityTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {

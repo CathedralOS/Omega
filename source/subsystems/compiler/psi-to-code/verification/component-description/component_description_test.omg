@@ -27,7 +27,7 @@ public machine with_component_description_bufs<const Test: ComponentDescriptionT
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     ensures ok
     crashes? Trap {
@@ -1023,7 +1023,7 @@ machine init_cd_unbounded_methods_48(
     sealed: @mutable [|ver|::SealedRequirementRow],
     exports: @mutable [|ver|::CheckedExportCandidate],
     plan_digest: @[u8],
-    reverse_reqs: bool,
+    reverse_reqs: bool8,
     i: u64
 )
     requires methods.length == 48u64
@@ -1059,7 +1059,7 @@ machine init_cd_unbounded_methods_48(
                 calling_app_start: 0u64,
                 calling_app_count: 0u64
             };
-            let is_called: bool = i % 2u64 == 0u64;
+            let is_called: bool8 = i % 2u64 == 0u64;
             raw_rows[i] = |rp|::RawProviderRow {
                 name_id: name_id,
                 requirement_id: req_id,

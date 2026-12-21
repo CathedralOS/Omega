@@ -105,7 +105,7 @@ public machine verify_published_objects_keyed_homes_roster(
 
 public machine verify_published_objects_exact_commutative(
     op_kind: u8
-) -> bool {
+) -> bool8 {
     |ver|::verify_published_objects_exact_commutative(op_kind)
 }
 
@@ -117,7 +117,7 @@ public machine verify_provider_correspondence_direct_source(
 
 public machine verify_provider_correspondence_nominees(
     nominees: @[u64],
-    matches: @[bool]
+    matches: @[bool8]
 ) -> u8 {
     |ver|::verify_provider_correspondence_nominees(nominees, matches)
 }

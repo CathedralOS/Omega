@@ -12,13 +12,13 @@ public data SameHomeRelation [copy] {
 }
 
 public data MemberRange [copy] {
-    in_component: bool;
+    in_component: bool8;
     start: u64;
     end: u64;
 }
 
 public data BuildSummary [copy] {
-    ok: bool;
+    ok: bool8;
     register_count: u64;
 }
 
@@ -149,7 +149,7 @@ machine dedup_sorted_u32_loop(
     transition read_idx < len {
         true -> {
             let v: u32 = arr[read_idx];
-            let keep: bool = write_len == 0u64 || arr[write_len - 1u64] != v;
+            let keep: bool8 = write_len == 0u64 || arr[write_len - 1u64] != v;
             match keep {
                 true -> {
                     arr[write_len] = v;
@@ -470,7 +470,7 @@ machine relations_fit_buffers(
     rels: @[SameHomeRelation],
     root_by_id_len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= rels.length
     terminates by rels.length - idx {
     transition idx < rels.length {
@@ -564,7 +564,7 @@ public machine same_home_has_multiple_members(
     root_by_id: @[u32],
     member_offsets: @[u32],
     vreg: u32
-) -> bool
+) -> bool8
     requires member_offsets.length > reg_count {
     let id64: u64 = vreg as u64;
     match id64 < root_by_id.length {

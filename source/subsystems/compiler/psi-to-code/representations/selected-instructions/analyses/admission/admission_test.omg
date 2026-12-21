@@ -46,7 +46,7 @@ public machine with_admission_bufs<const Test: AdmissionTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

@@ -55,14 +55,14 @@ public data SelectIndicesResult [copy] {
 public machine digest32_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool {
+) -> bool8 {
     loop_eq(a, b, 0u64)
 
     machine loop_eq(
         a: [u8; 32],
         b: [u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -79,14 +79,14 @@ public machine digest32_eq(
 machine digest32_lt(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool {
+) -> bool8 {
     loop_lt(a, b, 0u64)
 
     machine loop_lt(
         a: [u8; 32],
         b: [u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -102,7 +102,7 @@ machine digest32_lt(
 
 public machine is_power_of_two_u32(
     v: u32
-) -> bool {
+) -> bool8 {
     v != 0u32 && (v & (v - 1u32)) == 0u32
 }
 
@@ -110,7 +110,7 @@ public machine is_power_of_two_u32(
 public machine validate_same_stack(
     component: RuntimeComponentView,
     call: ComponentCallProvision
-) -> bool {
+) -> bool8 {
     digest32_eq(call.same_stack_plan, component.plan_commitment) && call.same_stack_bytes == component.stack_bytes && call.same_stack_alignment == (component.stack_alignment as u64)
         && call.same_stack_frames_hash == component.hosted_frames_hash
 }
@@ -121,7 +121,7 @@ public machine validate_spilled_reload(
     expected_semantic: [u8; 32],
     actual_manifest: [u8; 32],
     actual_semantic: [u8; 32]
-) -> bool {
+) -> bool8 {
     digest32_eq(expected_manifest, actual_manifest) && digest32_eq(expected_semantic, actual_semantic)
 }
 
@@ -133,7 +133,7 @@ machine component_key_lt(
     right_boundary: u64,
     right_candidate: u64,
     right_commitment: [u8; 32]
-) -> bool {
+) -> bool8 {
     match left_boundary != right_boundary {
         true -> left_boundary < right_boundary,
         _ ->
@@ -147,7 +147,7 @@ machine component_key_lt(
 machine component_key_eq_call(
     comp: RuntimeComponentView,
     call: ComponentCallProvision
-) -> bool {
+) -> bool8 {
     comp.receiving_boundary == call.boundary_id && comp.candidate_machine == call.candidate_machine && digest32_eq(
         comp.application_commitment,
         call.application_commitment
@@ -157,7 +157,7 @@ machine component_key_eq_call(
 // Checks whether `components` is non-decreasing in `(receiving_boundary, candidate_machine, application_commitment)`.
 public machine components_sorted_by_lookup_key(
     components: @[RuntimeComponentView]
-) -> bool {
+) -> bool8 {
     transition components.length <= 1u64 {
         true -> true,
         _ -> check(components, 1u64)
@@ -166,7 +166,7 @@ public machine components_sorted_by_lookup_key(
     machine check(
         comps: @[RuntimeComponentView],
         component_index: u64
-    ) -> bool
+    ) -> bool8
         requires 1u64 <= component_index && component_index <= comps.length
         terminates by comps.length - component_index {
         transition component_index < comps.length {
@@ -194,7 +194,7 @@ machine component_matches_call(
     receiver_psi: [u8; 32],
     call: ComponentCallProvision,
     comp: RuntimeComponentView
-) -> bool {
+) -> bool8 {
     comp.receiving_boundary == call.boundary_id && comp.candidate_machine == call.candidate_machine && comp.entry_plan_hash == call.entry_plan_hash
         && digest32_eq(comp.receiver_psi, receiver_psi) && digest32_eq(comp.provider_psi, call.provider_psi) && digest32_eq(
         comp.locator_digest,
@@ -333,7 +333,7 @@ machine select_component_indices_core(
     receiver_psi: [u8; 32],
     calls: @[ComponentCallProvision],
     components: @[RuntimeComponentView],
-    components_are_sorted: bool,
+    components_are_sorted: bool8,
     out_indices: @mutable [u64]
 ) -> SelectIndicesResult {
     match calls.length == 0u64 {
@@ -358,7 +358,7 @@ machine select_component_indices_core(
         receiver_psi: [u8; 32],
         calls: @[ComponentCallProvision],
         comps: @[RuntimeComponentView],
-        comps_sorted: bool,
+        comps_sorted: bool8,
         call_index: u64
     ) -> SelectIndicesResult
         requires call_index <= calls.length
@@ -394,7 +394,7 @@ machine select_component_indices_core(
         receiver_psi: [u8; 32],
         calls: @[ComponentCallProvision],
         comps: @[RuntimeComponentView],
-        comps_sorted: bool,
+        comps_sorted: bool8,
         out: @mutable [u64],
         call_index: u64
     )
@@ -418,11 +418,11 @@ machine select_component_indices_core(
         receiver_psi: [u8; 32],
         calls: @[ComponentCallProvision],
         comps: @[RuntimeComponentView],
-        comps_sorted: bool,
+        comps_sorted: bool8,
         limit: u64,
         target_comp: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= calls.length && idx <= limit
         terminates by limit - idx {
         transition idx < limit {
@@ -449,7 +449,7 @@ public machine select_component_indices(
     components: @[RuntimeComponentView],
     out_indices: @mutable [u64]
 ) -> SelectIndicesResult {
-    let use_sorted: bool = calls.length > 1u64 && components.length > 4u64 && components_sorted_by_lookup_key(components);
+    let use_sorted: bool8 = calls.length > 1u64 && components.length > 4u64 && components_sorted_by_lookup_key(components);
     select_component_indices_core(receiver_psi, calls, components, use_sorted, out_indices)
 }
 
@@ -459,7 +459,7 @@ public machine select_component_indices_indexed(
     receiver_psi: [u8; 32],
     calls: @[ComponentCallProvision],
     components: @[RuntimeComponentView],
-    components_are_sorted: bool,
+    components_are_sorted: bool8,
     seen_marks: @mutable [u32],
     seen_generation: u32,
     out_indices: @mutable [u64]
@@ -472,7 +472,7 @@ public machine select_component_indices_indexed(
             match calls.length > out_indices.length {
                 true -> SelectIndicesResult { status: ROSTER_ERR_SCRATCH_SMALL, count: 0u64 },
                 _ -> {
-                    let use_sorted: bool = components_are_sorted && components_sorted_by_lookup_key(components);
+                    let use_sorted: bool8 = components_are_sorted && components_sorted_by_lookup_key(components);
                     let check_res: SelectIndicesResult = validate_calls(receiver_psi, calls, components, use_sorted, seen_marks, seen_generation, 0u64);
                     match check_res.status == ROSTER_OK {
                         false -> {
@@ -492,7 +492,7 @@ public machine select_component_indices_indexed(
         receiver_psi: [u8; 32],
         calls: @[ComponentCallProvision],
         comps: @[RuntimeComponentView],
-        comps_sorted: bool,
+        comps_sorted: bool8,
         marks: @mutable [u32],
         mark_generation: u32,
         call_index: u64
@@ -556,7 +556,7 @@ public machine select_component_indices_indexed(
         receiver_psi: [u8; 32],
         calls: @[ComponentCallProvision],
         comps: @[RuntimeComponentView],
-        comps_sorted: bool,
+        comps_sorted: bool8,
         out: @mutable [u64],
         call_index: u64
     )
@@ -586,12 +586,12 @@ public machine validate_component_roster(
     component_calls: @[ComponentCallProvision],
     states: @mutable [u8],
     stack_idx: @mutable [u64],
-    stack_ret: @mutable [bool],
+    stack_ret: @mutable [bool8],
     children_scratch: @mutable [u64]
 ) -> u8
     requires components.length <= states.length
     requires stack_idx.length == stack_ret.length {
-    let comps_sorted: bool = components.length > 4u64 && components_sorted_by_lookup_key(components);
+    let comps_sorted: bool8 = components.length > 4u64 && components_sorted_by_lookup_key(components);
     let root_sel: SelectIndicesResult = select_component_indices_core(root_psi, root_calls, components, comps_sorted, children_scratch);
     match root_sel.status != ROSTER_OK {
         true -> root_sel.status,
@@ -654,7 +654,7 @@ public machine validate_component_roster(
         children: @[u64],
         count: u64,
         stack_indices: @mutable [u64],
-        stack_returns: @mutable [bool],
+        stack_returns: @mutable [bool8],
         stack_depth: u64,
         child_index: u64
     ) -> u64
@@ -679,11 +679,11 @@ public machine validate_component_roster(
 
     machine dfs(
         comps: @[RuntimeComponentView],
-        comps_sorted: bool,
+        comps_sorted: bool8,
         all_calls: @[ComponentCallProvision],
         visit_states: @mutable [u8],
         stack_indices: @mutable [u64],
-        stack_returns: @mutable [bool],
+        stack_returns: @mutable [bool8],
         scratch: @mutable [u64],
         stack_depth: u64,
         remaining_unvisited: u64
@@ -698,7 +698,7 @@ public machine validate_component_roster(
             true -> {
                 let top: u64 = stack_depth - 1u64;
                 let component_index: u64 = stack_indices[top];
-                let returning: bool = stack_returns[top];
+                let returning: bool8 = stack_returns[top];
                 match component_index >= comps.length || component_index >= visit_states.length {
                     true -> ROSTER_ERR_NOT_COVERED,
                     _ ->
@@ -774,7 +774,7 @@ public machine validate_component_roster(
         visit_states: @[u8],
         len: u64,
         state_index: u64
-    ) -> bool
+    ) -> bool8
         requires len <= visit_states.length
         requires state_index <= len
         terminates by len - state_index {
@@ -798,7 +798,7 @@ machine select_component_indices_with_marks_fast(
     receiver_psi: [u8; 32],
     calls: @[ComponentCallProvision],
     components: @[RuntimeComponentView],
-    comps_sorted: bool,
+    comps_sorted: bool8,
     seen_marks: @mutable [u32],
     seen_generation: u32,
     out_indices: @mutable [u64]
@@ -818,7 +818,7 @@ machine select_component_indices_with_marks_fast(
         receiver_psi: [u8; 32],
         calls: @[ComponentCallProvision],
         comps: @[RuntimeComponentView],
-        comps_sorted: bool,
+        comps_sorted: bool8,
         marks: @mutable [u32],
         mark_generation: u32,
         out: @mutable [u64],
@@ -871,7 +871,7 @@ public machine validate_component_roster_indexed(
     states: @mutable [u8],
     seen_marks: @mutable [u32],
     stack_idx: @mutable [u64],
-    stack_ret: @mutable [bool],
+    stack_ret: @mutable [bool8],
     children_scratch: @mutable [u64]
 ) -> u8
     requires components.length <= states.length
@@ -881,7 +881,7 @@ public machine validate_component_roster_indexed(
         false -> ROSTER_ERR_SCRATCH_SMALL,
         true -> {
             clear_marks(seen_marks, components.length, 0u64);
-            let comps_sorted: bool = components.length > 4u64 && components_sorted_by_lookup_key(components);
+            let comps_sorted: bool8 = components.length > 4u64 && components_sorted_by_lookup_key(components);
             let root_sel: SelectIndicesResult = select_component_indices_with_marks_fast(
                 root_psi,
                 root_calls,
@@ -970,7 +970,7 @@ public machine validate_component_roster_indexed(
         children: @[u64],
         count: u64,
         stack_indices: @mutable [u64],
-        stack_returns: @mutable [bool],
+        stack_returns: @mutable [bool8],
         stack_depth: u64,
         child_index: u64
     ) -> u64
@@ -995,12 +995,12 @@ public machine validate_component_roster_indexed(
 
     machine dfs_indexed(
         comps: @[RuntimeComponentView],
-        comps_sorted: bool,
+        comps_sorted: bool8,
         all_calls: @[ComponentCallProvision],
         visit_states: @mutable [u8],
         marks: @mutable [u32],
         stack_indices: @mutable [u64],
-        stack_returns: @mutable [bool],
+        stack_returns: @mutable [bool8],
         scratch: @mutable [u64],
         stack_depth: u64,
         remaining_unvisited: u64
@@ -1017,7 +1017,7 @@ public machine validate_component_roster_indexed(
             true -> {
                 let top: u64 = stack_depth - 1u64;
                 let component_index: u64 = stack_indices[top];
-                let returning: bool = stack_returns[top];
+                let returning: bool8 = stack_returns[top];
                 match component_index >= comps.length {
                     true -> ROSTER_ERR_NOT_COVERED,
                     _ ->
@@ -1120,7 +1120,7 @@ public machine validate_component_roster_indexed(
         visit_states: @[u8],
         len: u64,
         state_index: u64
-    ) -> bool
+    ) -> bool8
         requires len <= visit_states.length && state_index <= len
         terminates by len - state_index {
         transition state_index < len {

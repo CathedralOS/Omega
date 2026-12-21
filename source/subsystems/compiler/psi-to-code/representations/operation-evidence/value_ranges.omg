@@ -27,24 +27,24 @@ public data ValueRange [copy] {
 }
 
 public data OptValueRange [copy] {
-    some: bool;
+    some: bool8;
     value: ValueRange;
 }
 
 public data OptWidth [copy] {
-    some: bool;
+    some: bool8;
     bits: u8;
 }
 
 public data OptI128 [copy] {
-    some: bool;
+    some: bool8;
     value: I128;
 }
 
 public data RefinePair [copy] {
-    has_left: bool;
+    has_left: bool8;
     left: ValueRange;
-    has_right: bool;
+    has_right: bool8;
     right: ValueRange;
 }
 
@@ -55,14 +55,14 @@ data U128 [copy] {
 
 public data ParamRangeEntry [copy] {
     value_id: u64;
-    has_range: bool;
+    has_range: bool8;
     range: ValueRange;
 }
 
 public data MachineValueRanges [copy] {
     param_count: u64;
     params: [ParamRangeEntry; 32];
-    has_return_range: bool;
+    has_return_range: bool8;
     return_range: ValueRange;
 }
 
@@ -81,8 +81,8 @@ public data ProvedValueRanges {
 // - `lhs_is_val == false`: cst <op> val (or negated if `negated == true`)
 public data RangeConstraint [copy] {
     op: u8;
-    negated: bool;
-    lhs_is_val: bool;
+    negated: bool8;
+    lhs_is_val: bool8;
     value_id: u64;
     constant: I128;
 }
@@ -119,28 +119,28 @@ public machine i128_max_val(
 public machine i128_eq(
     left: I128,
     right: I128
-) -> bool {
+) -> bool8 {
     left.hi == right.hi && left.lo == right.lo
 }
 
 public machine i128_lt(
     left: I128,
     right: I128
-) -> bool {
+) -> bool8 {
     left.hi < right.hi || (left.hi == right.hi && left.lo < right.lo)
 }
 
 public machine i128_le(
     left: I128,
     right: I128
-) -> bool {
+) -> bool8 {
     left.hi < right.hi || (left.hi == right.hi && left.lo <= right.lo)
 }
 
 public machine i128_gt(
     left: I128,
     right: I128
-) -> bool {
+) -> bool8 {
     i128_lt(right, left)
 }
 
@@ -242,13 +242,13 @@ public machine value_range_intersect(
 public machine value_range_eq(
     left: ValueRange,
     right: ValueRange
-) -> bool {
+) -> bool8 {
     i128_eq(left.min, right.min) && i128_eq(left.max, right.max)
 }
 
 public machine value_range_is_non_negative(
     range: ValueRange
-) -> bool {
+) -> bool8 {
     !i128_lt(range.min, i128_from_u64(0u64))
 }
 
@@ -320,8 +320,8 @@ public machine i128_checked_add(
         _ -> 0i64
     };
     let high_word: i64 = (left.hi +% right.hi) +% carry;
-    let overflow_pos: bool = left.hi >= 0i64 && right.hi >= 0i64 && high_word < 0i64;
-    let overflow_neg: bool = left.hi < 0i64 && right.hi < 0i64 && high_word >= 0i64;
+    let overflow_pos: bool8 = left.hi >= 0i64 && right.hi >= 0i64 && high_word < 0i64;
+    let overflow_neg: bool8 = left.hi < 0i64 && right.hi < 0i64 && high_word >= 0i64;
     match overflow_pos || overflow_neg {
         true -> i128_none(),
         _ -> OptI128 { some: true, value: I128 { hi: high_word, lo: low_word } }
@@ -338,8 +338,8 @@ public machine i128_checked_sub(
         _ -> 0i64
     };
     let high_word: i64 = (left.hi -% right.hi) -% borrow;
-    let overflow_pos: bool = left.hi >= 0i64 && right.hi < 0i64 && high_word < 0i64;
-    let overflow_neg: bool = left.hi < 0i64 && right.hi >= 0i64 && high_word >= 0i64;
+    let overflow_pos: bool8 = left.hi >= 0i64 && right.hi < 0i64 && high_word < 0i64;
+    let overflow_neg: bool8 = left.hi < 0i64 && right.hi >= 0i64 && high_word >= 0i64;
     match overflow_pos || overflow_neg {
         true -> i128_none(),
         _ -> OptI128 { some: true, value: I128 { hi: high_word, lo: low_word } }
@@ -440,7 +440,7 @@ machine i128_abs_u128(
 
 machine u128_to_i128(
     magnitude: U128,
-    is_negative: bool
+    is_negative: bool8
 ) -> OptI128 {
     let sign_bit: u64 = 9223372036854775808u64;
     let max_u64: u64 = 18446744073709551615u64;
@@ -483,7 +483,7 @@ public machine i128_checked_mul(
 ) -> OptI128 {
     let left_magnitude: U128 = i128_abs_u128(left);
     let right_magnitude: U128 = i128_abs_u128(right);
-    let is_negative: bool = (left.hi < 0i64) != (right.hi < 0i64);
+    let is_negative: bool8 = (left.hi < 0i64) != (right.hi < 0i64);
     match left_magnitude.hi != 0u64 && right_magnitude.hi != 0u64 {
         true -> i128_none(),
         _ -> {
@@ -494,9 +494,9 @@ public machine i128_checked_mul(
                 true -> i128_none(),
                 _ -> {
                     let high_after_left: u64 = base_product.hi +% cross_left.lo;
-                    let overflow_left: bool = high_after_left < base_product.hi;
+                    let overflow_left: bool8 = high_after_left < base_product.hi;
                     let high_after_right: u64 = high_after_left +% cross_right.lo;
-                    let overflow_right: bool = high_after_right < high_after_left;
+                    let overflow_right: bool8 = high_after_right < high_after_left;
                     match overflow_left || overflow_right {
                         true -> i128_none(),
                         _ -> u128_to_i128(U128 { hi: high_after_right, lo: base_product.lo }, is_negative)
@@ -510,7 +510,7 @@ public machine i128_checked_mul(
 machine u128_ge(
     left: U128,
     right: U128
-) -> bool {
+) -> bool8 {
     left.hi > right.hi || (left.hi == right.hi && left.lo >= right.lo)
 }
 
@@ -655,8 +655,8 @@ machine exclude_point(
     range: ValueRange,
     excluded_value: I128
 ) -> OptValueRange {
-    let min_matches: bool = i128_eq(range.min, excluded_value);
-    let max_matches: bool = i128_eq(range.max, excluded_value);
+    let min_matches: bool8 = i128_eq(range.min, excluded_value);
+    let max_matches: bool8 = i128_eq(range.max, excluded_value);
     match min_matches && max_matches {
         true -> vr_none(),
         _ ->
@@ -916,8 +916,8 @@ public machine value_range_bitwise_and(
     carrier: ValueRange
 ) -> ValueRange {
     let zero: I128 = i128_from_u64(0u64);
-    let left_non_negative: bool = !i128_lt(left.min, zero);
-    let right_non_negative: bool = !i128_lt(right.min, zero);
+    let left_non_negative: bool8 = !i128_lt(left.min, zero);
+    let right_non_negative: bool8 = !i128_lt(right.min, zero);
     match left_non_negative && right_non_negative {
         true -> {
             let tightened: OptValueRange = value_range_intersect(ValueRange { min: zero, max: i128_min2(left.max, right.max) }, carrier);
@@ -1004,7 +1004,7 @@ public machine value_range_shift_right(
     value_range: ValueRange,
     shift: ValueRange,
     carrier_bits: u8,
-    signed: bool
+    signed: bool8
 ) -> OptValueRange {
     let zero: I128 = i128_from_u64(0u64);
     let carrier_bit_limit: I128 = i128_from_u64(carrier_bits as u64);
@@ -1185,7 +1185,7 @@ public machine value_range_saturating_sub(
 public machine value_range_refine_equal(
     left_range: ValueRange,
     right_range: ValueRange,
-    branch_taken: bool
+    branch_taken: bool8
 ) -> RefinePair {
     match branch_taken {
         true -> {
@@ -1220,7 +1220,7 @@ public machine value_range_refine_equal(
 public machine value_range_refine_less_than(
     left_range: ValueRange,
     right_range: ValueRange,
-    branch_taken: bool
+    branch_taken: bool8
 ) -> RefinePair {
     match branch_taken {
         true -> {
@@ -1257,7 +1257,7 @@ public machine value_range_refine_less_than(
 public machine value_range_refine_less_or_equal(
     left_range: ValueRange,
     right_range: ValueRange,
-    branch_taken: bool
+    branch_taken: bool8
 ) -> RefinePair {
     match branch_taken {
         true -> {
@@ -1376,7 +1376,7 @@ public machine machine_ranges_init(
 
 public machine machine_ranges_is_empty(
     ranges: @MachineValueRanges
-) -> bool {
+) -> bool8 {
     ranges.param_count == 0u64 && !ranges.has_return_range
 }
 
@@ -1384,7 +1384,7 @@ public machine machine_ranges_push_param(
     ranges: @mutable MachineValueRanges,
     value_id: u64,
     range: ValueRange
-) -> bool {
+) -> bool8 {
     let param_index: u64 = ranges.param_count;
     match param_index < VR_MAX_PARAMS {
         true -> {
@@ -1412,7 +1412,7 @@ public machine machine_ranges_sort_params(
         requires param_count <= VR_MAX_PARAMS {
         match param_count > 1u64 {
             true -> {
-                let already_sorted: bool = params_are_sorted(ranges, param_count, 1u64);
+                let already_sorted: bool8 = params_are_sorted(ranges, param_count, 1u64);
                 match already_sorted {
                     false -> {
                         build_params_heap(ranges, param_count, param_count / 2u64);
@@ -1428,7 +1428,7 @@ public machine machine_ranges_sort_params(
             ranges: @mutable MachineValueRanges,
             param_count: u64,
             param_index: u64
-        ) -> bool
+        ) -> bool8
             requires param_count <= VR_MAX_PARAMS && param_index >= 1u64 && param_index <= param_count
             terminates by param_count - param_index {
             transition param_index < param_count {
@@ -1638,7 +1638,7 @@ public machine apply_constraints(
                 },
             _ -> constraint.op
         };
-        let effective_lhs_is_val: bool = match constraint.negated {
+        let effective_lhs_is_val: bool8 = match constraint.negated {
             true -> !constraint.lhs_is_val,
             _ -> constraint.lhs_is_val
         };
@@ -1726,7 +1726,7 @@ public machine proved_ranges_from_entries(
         requires machine_count <= VR_MAX_MACHINES {
         match machine_count > 1u64 {
             true -> {
-                let already_sorted: bool = machines_are_sorted(out_proved, machine_count, 1u64);
+                let already_sorted: bool8 = machines_are_sorted(out_proved, machine_count, 1u64);
                 match already_sorted {
                     false -> {
                         build_machines_heap(out_proved, machine_count, machine_count / 2u64);
@@ -1742,7 +1742,7 @@ public machine proved_ranges_from_entries(
             out_proved: @mutable ProvedValueRanges,
             machine_count: u64,
             row_index: u64
-        ) -> bool
+        ) -> bool8
             requires machine_count <= VR_MAX_MACHINES && row_index >= 1u64 && row_index <= machine_count
             terminates by machine_count - row_index {
             transition row_index < machine_count {
@@ -2040,13 +2040,13 @@ public machine value_range_compare_less_or_equal(
 }
 
 public data OptValueOrder [copy] {
-    some: bool;
+    some: bool8;
     value: ValueOrder;
 }
 
 public data ParameterOrderConstraint [copy] {
     op: u8;
-    negated: bool;
+    negated: bool8;
     left_value_id: u64;
     right_value_id: u64;
 }
@@ -2098,7 +2098,7 @@ public machine value_order_ordered(
 machine machine_ranges_has_param(
     ranges: @MachineValueRanges,
     target_value_id: u64
-) -> bool {
+) -> bool8 {
     let param_count: u64 = ranges.param_count;
     match param_count <= VR_MAX_PARAMS {
         true -> search(ranges, target_value_id, 0u64, param_count),
@@ -2110,7 +2110,7 @@ machine machine_ranges_has_param(
         target_value_id: u64,
         low_index: u64,
         span: u64
-    ) -> bool
+    ) -> bool8
         requires low_index <= VR_MAX_PARAMS && span <= VR_MAX_PARAMS - low_index
         terminates by span {
         transition span > 0u64 {
@@ -2147,12 +2147,12 @@ public machine apply_parameter_order_constraints(
     constraints: @[ParameterOrderConstraint],
     out_orders: @mutable [ParameterOrder],
     out_count: @mutable u64
-) -> bool {
+) -> bool8 {
     loop_constraints(machine_id, ranges, constraints, out_orders, out_count, 0u64)
 
     machine order_for_op(
         op: u8,
-        negated: bool
+        negated: bool8
     ) -> OptValueOrder {
         let base_bits: u8 = match op {
             0u8 -> VALUE_ORDER_LESS,
@@ -2180,7 +2180,7 @@ public machine apply_parameter_order_constraints(
         out_orders: @mutable [ParameterOrder],
         out_count: @mutable u64,
         constraint_index: u64
-    ) -> bool
+    ) -> bool8
         requires constraint_index <= constraints.length
         terminates by constraints.length - constraint_index {
         transition constraint_index < constraints.length {
@@ -2211,7 +2211,7 @@ public machine apply_parameter_order_constraints(
 machine parameter_order_key_lt(
     left: ParameterOrder,
     right: ParameterOrder
-) -> bool {
+) -> bool8 {
     left.machine_id < right.machine_id || (left.machine_id == right.machine_id && (left.left_value_id < right.left_value_id || (left.left_value_id == right.left_value_id
         && left.right_value_id < right.right_value_id)))
 }
@@ -2219,7 +2219,7 @@ machine parameter_order_key_lt(
 machine parameter_order_key_eq(
     left: ParameterOrder,
     right: ParameterOrder
-) -> bool {
+) -> bool8 {
     left.machine_id == right.machine_id && left.left_value_id == right.left_value_id && left.right_value_id == right.right_value_id
 }
 
@@ -2374,14 +2374,14 @@ public machine parameter_order_lookup(
         true -> order_count,
         _ -> orders.length
     };
-    let reversed: bool = left_value_id > right_value_id;
+    let reversed: bool8 = left_value_id > right_value_id;
     let query_key: ParameterOrder = value_order_ordered(machine_id, value_order_any(), left_value_id, right_value_id);
     search(orders, query_key, reversed, 0u64, limit)
 
     machine search(
         orders: @[ParameterOrder],
         query_key: ParameterOrder,
-        reversed: bool,
+        reversed: bool8,
         low_index: u64,
         span: u64
     ) -> OptValueOrder
@@ -2451,13 +2451,13 @@ machine digest32_compare(
 
 machine digest32_is_zero(
     digest: @[u8; 32]
-) -> bool {
+) -> bool8 {
     check_bytes(digest, 0u64)
 
     machine check_bytes(
         digest: @[u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -2474,7 +2474,7 @@ machine digest32_is_zero(
 machine sealed_index_order_lt(
     left: SealedIndexOrder,
     right: SealedIndexOrder
-) -> bool {
+) -> bool8 {
     match left.machine_id != right.machine_id {
         true -> left.machine_id < right.machine_id,
         _ ->
@@ -2899,7 +2899,7 @@ public const SEL_VR_MAX_ENTRIES: u64 = 64u64;
 // Stage 01_select/01 -> 01_select/02 compact value-keyed proved interval side-table.
 // Must be explicitly invalidated whenever an in-place rewrite mutates or retypes values.
 public data SelectedValueRanges {
-    ok: bool;
+    ok: bool8;
     count: u64;
     entries: [ParamRangeEntry; 64];
 }

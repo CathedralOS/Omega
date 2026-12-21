@@ -15,7 +15,7 @@ public machine run_static_interrupts_test<const Test: StaticInterruptsTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -856,7 +856,7 @@ machine reverse_sites(
 machine verify_unbounded_settlements(
     execs: @[|si|::ExecutionPair],
     i: u64
-) -> bool
+) -> bool8
     requires execs.length >= 36 && i <= 36
     terminates by 36 - i {
     transition i < 36 {
@@ -1186,16 +1186,16 @@ machine build_unbounded_cfg_skips(
 }
 
 machine verify_unbounded_cfg_reach(
-    can_reach: @[bool],
-    before_install: @[bool],
+    can_reach: @[bool8],
+    before_install: @[bool8],
     i: u64
-) -> bool
+) -> bool8
     requires can_reach.length == 40 && before_install.length == 40 && i <= 40
     terminates by 40 - i {
     transition i < 40 {
         true -> {
-            let expected_can_reach: bool = i >= 20;
-            let expected_before: bool = i == 0 || (i >= 20 && i <= 38);
+            let expected_can_reach: bool8 = i >= 20;
+            let expected_before: bool8 = i == 0 || (i >= 20 && i <= 38);
             match can_reach[i] == expected_can_reach && before_install[i] == expected_before {
                 true -> verify_unbounded_cfg_reach(can_reach, before_install, i + 1),
                 _ -> false
@@ -1220,8 +1220,8 @@ public machine test_unbounded_pre_install_reachability_csr()
     edges[74] = |si|::CfgEdge { source_block: 25, target_block: 25 };
     edges[75] = |si|::CfgEdge { source_block: 10, target_block: 10 };
 
-    mutable can_reach: [bool; 40];
-    mutable before_install: [bool; 40];
+    mutable can_reach: [bool8; 40];
+    mutable before_install: [bool8; 40];
     mutable fwd_off: [u64; 41];
     mutable rev_off: [u64; 41];
     mutable fwd_cur: [u64; 40];
@@ -1962,7 +1962,7 @@ public machine test_unbounded_admit_static_interrupts()
         apps: @[u64],
         placements: @[u64],
         entry_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires apps.length == 24u64 && placements.length == 24u64 && entry_index <= 24u64
         terminates by 24u64 - entry_index {

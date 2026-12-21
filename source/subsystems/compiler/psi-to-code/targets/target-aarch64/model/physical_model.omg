@@ -34,17 +34,17 @@ public const CONV_INDEX_AAPCS64: u64 = 0u64;
 public const CONV_INDEX_DARWIN_AAPCS64: u64 = 1u64;
 
 public data OptViewId [copy] {
-    some: bool;
+    some: bool8;
     view_id: u16;
 }
 
 public data OptConventionIndex [copy] {
-    some: bool;
+    some: bool8;
     index: u64;
 }
 
 public data A64PhysicalModelLayout [copy] {
-    ok: bool;
+    ok: bool8;
     unit_count: u64;
     view_count: u64;
     class_count: u64;
@@ -56,7 +56,7 @@ public data A64PhysicalModelLayout [copy] {
 }
 
 data PoolCursor [copy] {
-    ok: bool;
+    ok: bool8;
     units: u64;
     views: u64;
     names: u64;
@@ -65,13 +65,13 @@ data PoolCursor [copy] {
 }
 
 data AppendRange [copy] {
-    ok: bool;
+    ok: bool8;
     range: |rv|::SliceRange;
     next_len: u64;
 }
 
 data StepOut [copy] {
-    ok: bool;
+    ok: bool8;
     pos: u64;
 }
 
@@ -344,7 +344,7 @@ machine push_view(
     w_slice: @[u16],
     bits: u16,
     write_sem: u8,
-    allocatable: bool
+    allocatable: bool8
 ) -> PoolCursor
     requires cur.views <= views_out.length
         && cur.names <= name_pool.length
@@ -594,7 +594,8 @@ machine emit_v_loop(
                     let wd: AppendRange = append_u16s(unit_pool, ud.next_len, @u_pair[..]);
                     let us: AppendRange = append_u16s(unit_pool, wd.next_len, @u_low[..]);
                     let ws: AppendRange = append_u16s(unit_pool, us.next_len, @u_low[..]);
-                    let all_ok: bool = nr_low.ok && nr_high.ok && nr_q.ok && nr_d.ok && nr_s.ok && uq.ok && wq.ok && ud.ok && wd.ok && us.ok && ws.ok;
+                    let all_ok: bool8 = nr_low.ok && nr_high.ok && nr_q.ok && nr_d.ok && nr_s.ok && uq.ok && wq.ok && ud.ok && wd.ok && us.ok
+                        && ws.ok;
                     transition !all_ok {
                         true -> PoolCursor {
                                 ok: false,
@@ -779,7 +780,7 @@ machine u16_in_slice(
     vals: @[u16],
     target: u16,
     element_index: u64
-) -> bool
+) -> bool8
     requires element_index <= vals.length
     terminates by vals.length - element_index {
     transition element_index < vals.length {
@@ -899,7 +900,7 @@ machine emit_conventions_and_reservations(
             let up_acall: AppendRange = append_complement(unit_pool, up_callee.next_len, @common_fixed[..], @callee_arr[..]);
             let up_dcall: AppendRange = append_complement(unit_pool, up_acall.next_len, @darwin_fixed[..], @callee_arr[..]);
 
-            let conv_ok: bool = n_aapcs.ok && n_darwin.ok && vp_args.ok && vp_res.ok && up_cfix.ok && up_dfix.ok && up_callee.ok && up_acall.ok
+            let conv_ok: bool8 = n_aapcs.ok && n_darwin.ok && vp_args.ok && vp_res.ok && up_cfix.ok && up_dfix.ok && up_callee.ok && up_acall.ok
                 && up_dcall.ok;
             transition !conv_ok {
                 true -> PoolCursor {
@@ -1216,7 +1217,7 @@ public machine build_aarch64_physical_register_model(
 public machine validate_aarch64_physical_register_model(
     enc: @mutable |dde|::DomainDigestEncoder,
     scratch: @mutable [u8],
-    flags_scratch: @mutable [bool],
+    flags_scratch: @mutable [bool8],
     units: @[|rv|::RegisterUnit],
     views: @[|rv|::RegisterView],
     classes: @[|rv|::RegisterClass],

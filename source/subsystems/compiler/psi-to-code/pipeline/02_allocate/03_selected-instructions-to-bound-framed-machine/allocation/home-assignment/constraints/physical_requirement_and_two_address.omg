@@ -122,7 +122,7 @@ public machine referenced_insert(
 public machine referenced_contains(
     words: @[u64],
     vreg: u32
-) -> bool {
+) -> bool8 {
     let word: u64 = (vreg >> 6u32) as u64;
     let bit: u64 = (vreg & 63u32) as u64;
     match word < words.length {
@@ -159,7 +159,7 @@ public machine mark_relation_pairs(
 public machine validate_physical_requirement(
     facts: PhysicalReqFacts,
     referenced_words: @[u64],
-    has_referenced_table: bool
+    has_referenced_table: bool8
 ) -> u8 {
     match facts.legality_vreg != facts.range_vreg || facts.legality_class != facts.range_class {
         true -> REQ_ERR_VREG_MISMATCH,
@@ -171,11 +171,11 @@ public machine validate_physical_requirement(
                         true -> REQ_ERR_UNRESOLVED_ENTRY_TRANSITIONS,
                         _ -> {
                             let word: u64 = (facts.legality_vreg >> 6u32) as u64;
-                            let is_ref: bool = has_referenced_table && (word >= referenced_words.length || referenced_contains(
+                            let is_ref: bool8 = has_referenced_table && (word >= referenced_words.length || referenced_contains(
                                 referenced_words,
                                 facts.legality_vreg
                             ));
-                            let live_evidence: bool = facts.early_clobber_point_count != 0u32 || facts.occurrence_count != 0u32 || facts.fragment_count != 0u32
+                            let live_evidence: bool8 = facts.early_clobber_point_count != 0u32 || facts.occurrence_count != 0u32 || facts.fragment_count != 0u32
                                 || facts.edge_connector_count != 0u32 || facts.fixed_constraint_count != 0u32 || is_ref;
                             match live_evidence {
                                 true -> REQ_ERR_NO_LIVE_POINTS,
@@ -416,7 +416,7 @@ public machine partner_target_mask(
     partner: u32,
     partner_domain: u32,
     viable_masks: @[u64],
-    active: @[bool],
+    active: @[bool8],
     homes: @[u16],
     assigned_partner_mask: @[u64]
 ) -> u64 {
@@ -449,7 +449,7 @@ machine domain_avoid_mask_loop(
     hints: @[TwoAddressHint],
     idx: u64,
     viable_masks: @[u64],
-    active: @[bool],
+    active: @[bool8],
     homes: @[u16],
     assigned_partner_mask: @[u64],
     acc: u64
@@ -476,7 +476,7 @@ public machine domain_avoid_mask(
     entries: @[TwoAddressHint],
     domain: u64,
     viable_masks: @[u64],
-    active: @[bool],
+    active: @[bool8],
     homes: @[u16],
     assigned_partner_mask: @[u64]
 ) -> u64 {
@@ -502,7 +502,7 @@ public data PreparedHint [copy] {
 data PreparedHintsSummary [copy] {
     count: u64;
     affected: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 machine prepare_hints_loop(
@@ -512,7 +512,7 @@ machine prepare_hints_loop(
     idx: u64,
     search_mask: u64,
     viable_masks: @[u64],
-    active: @[bool],
+    active: @[bool8],
     homes: @[u16],
     assigned_partner_mask: @[u64],
     out_buf: @mutable [PreparedHint],
@@ -527,7 +527,7 @@ machine prepare_hints_loop(
             let h: TwoAddressHint = hints[idx];
             let target_mask: u64 = partner_target_mask(h.partner, h.partner_domain, viable_masks, active, homes, assigned_partner_mask) & search_mask;
             let pd: u64 = h.partner_domain as u64;
-            let partner_unassigned: bool = partner_home(homes, h.partner) == VIEW_NONE;
+            let partner_unassigned: bool8 = partner_home(homes, h.partner) == VIEW_NONE;
             let compat_mask: u64 = match h.weight > 0i16 && partner_unassigned && h.partner_domain != DOMAIN_NONE && pd < active.length && pd < viable_masks.length {
                 true ->
                     match active[pd] {
@@ -661,8 +661,8 @@ machine score_affected_bits_loop(
                 true -> score_affected_bits_loop(prepared, affected, bit_idx + 1u64, best_direct, best_compat, best_mask),
                 _ -> {
                     let sc: BitScore = score_bit_loop(prepared, bit, 0u64, 0i32, 0u32);
-                    let strictly_better: bool = sc.direct > best_direct || (sc.direct == best_direct && sc.compat > best_compat);
-                    let tied: bool = sc.direct == best_direct && sc.compat == best_compat;
+                    let strictly_better: bool8 = sc.direct > best_direct || (sc.direct == best_direct && sc.compat > best_compat);
+                    let tied: bool8 = sc.direct == best_direct && sc.compat == best_compat;
                     match strictly_better {
                         true -> score_affected_bits_loop(prepared, affected, bit_idx + 1u64, sc.direct, sc.compat, bit),
                         _ ->
@@ -687,12 +687,12 @@ public machine narrow_two_address_mask_into(
     domain: u64,
     search_mask: u64,
     viable_masks: @[u64],
-    active: @[bool],
+    active: @[bool8],
     homes: @[u16],
     assigned_partner_mask: @[u64],
     prepared_scratch: @mutable [PreparedHint]
 ) -> u64 {
-    let single_bit: bool = search_mask != 0u64 && (search_mask & (search_mask - 1u64)) == 0u64;
+    let single_bit: bool8 = search_mask != 0u64 && (search_mask & (search_mask - 1u64)) == 0u64;
     match single_bit || offsets.length < 2u64 || domain >= offsets.length - 1u64 {
         true -> search_mask,
         _ -> {
@@ -774,7 +774,7 @@ public machine narrow_two_address_mask(
     domain: u64,
     search_mask: u64,
     viable_masks: @[u64],
-    active: @[bool],
+    active: @[bool8],
     homes: @[u16],
     assigned_partner_mask: @[u64]
 ) -> u64 {

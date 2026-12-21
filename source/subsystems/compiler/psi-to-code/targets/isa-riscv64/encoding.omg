@@ -135,13 +135,13 @@ public const VEC_BIN_FMUL: u8 = 10u8;
 
 public data EncodeWordResult [copy] {
     word: u32;
-    ok: bool;
+    ok: bool8;
 }
 
 public data EncodePairResult [copy] {
     word0: u32;
     word1: u32;
-    ok: bool;
+    ok: bool8;
 }
 
 machine shl_u32(
@@ -467,7 +467,7 @@ public machine rv_branch(
     right: u8,
     offset: i64
 ) -> EncodeWordResult {
-    let odd: bool = (i64_low32(offset) & 1u32) != 0u32;
+    let odd: bool8 = (i64_low32(offset) & 1u32) != 0u32;
     transition offset < -4096i64 || offset >= 4096i64 || odd {
         true -> EncodeWordResult { word: 0u32, ok: false },
         _ -> {
@@ -493,7 +493,7 @@ public machine rv_jal(
     destination: u8,
     offset: i64
 ) -> EncodeWordResult {
-    let odd: bool = (i64_low32(offset) & 1u32) != 0u32;
+    let odd: bool8 = (i64_low32(offset) & 1u32) != 0u32;
     transition offset < -1048576i64 || offset >= 1048576i64 || odd {
         true -> EncodeWordResult { word: 0u32, ok: false },
         _ -> {
@@ -549,7 +549,7 @@ machine arith_shr12(
 
 machine fits_i32(
     value: i64
-) -> bool {
+) -> bool8 {
     value >= -2147483648i64 && value <= 2147483647i64
 }
 

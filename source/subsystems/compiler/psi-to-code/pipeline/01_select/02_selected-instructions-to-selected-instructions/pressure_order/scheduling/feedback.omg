@@ -19,16 +19,16 @@ public data FeedbackExtentInput [copy] {
     block_count: u64;
     register_count: u64;
     call_count: u64;
-    has_memory_accesses: bool;
-    has_foreign_calls: bool;
-    has_boundary_settlements: bool;
-    ids_are_positions: bool;
+    has_memory_accesses: bool8;
+    has_foreign_calls: bool8;
+    has_boundary_settlements: bool8;
+    ids_are_positions: bool8;
     total_rows_with_terminators: u64;
     xor_count: u64;
 }
 
 public data FeedbackExtentResult [copy] {
-    admitted: bool;
+    admitted: bool8;
     charge: u64;
 }
 
@@ -38,9 +38,9 @@ public data EdgeBinding [copy] {
 }
 
 public data VregOrigin [copy] {
-    is_block_param: bool;
+    is_block_param: bool8;
     block_id: u32;
-    is_inst_scratch: bool;
+    is_inst_scratch: bool8;
     scratch_inst_id: u32;
 }
 
@@ -52,7 +52,7 @@ public data CalleeRow [copy] {
 }
 
 public data FeedbackExchangePlan [copy] {
-    found: bool;
+    found: bool8;
     first_row: u64;
     early_operand: u8;
     last_row: u64;
@@ -65,7 +65,7 @@ public data FeedbackExchangePlan [copy] {
 public machine feedback_extent(
     input: FeedbackExtentInput
 ) -> FeedbackExtentResult {
-    let shape_ok: bool = input.block_count >= 2u64 && input.block_count <= 32u64 && input.register_count <= MAX_FEEDBACK_REGS && input.call_count >= 1u64
+    let shape_ok: bool8 = input.block_count >= 2u64 && input.block_count <= 32u64 && input.register_count <= MAX_FEEDBACK_REGS && input.call_count >= 1u64
         && input.call_count <= 8u64 && !input.has_memory_accesses && !input.has_foreign_calls && !input.has_boundary_settlements && input.ids_are_positions
         && input.total_rows_with_terminators <= 256u64 && input.xor_count >= 2u64;
     match shape_ok {
@@ -81,10 +81,10 @@ machine eval_serial_work_loop(
     rows: @[CalleeRow],
     idx: u64,
     row_count: u64,
-    has_depth: @mutable [bool],
+    has_depth: @mutable [bool8],
     depths: @mutable [u64],
     reg_count: u64
-) -> bool
+) -> bool8
     requires row_count <= rows.length && idx <= row_count
     requires reg_count <= has_depth.length && reg_count <= depths.length
     terminates by row_count - idx {
@@ -92,7 +92,7 @@ machine eval_serial_work_loop(
         true -> true,
         false -> {
             let row: CalleeRow = rows[idx];
-            let op_admitted: bool = row.kind == |po|::KIND_COPY_I64 || row.kind == KIND_BITWISE_AND_I64_IMM || row.kind == KIND_SHIFT_RIGHT_U64_IMM
+            let op_admitted: bool8 = row.kind == |po|::KIND_COPY_I64 || row.kind == KIND_BITWISE_AND_I64_IMM || row.kind == KIND_SHIFT_RIGHT_U64_IMM
                 || row.kind == |po|::KIND_BITWISE_OR_I64;
             match op_admitted {
                 false -> false,
@@ -103,8 +103,8 @@ machine eval_serial_work_loop(
                     };
                     let lu: u64 = row.left_use as u64;
                     let ru: u64 = row.right_use as u64;
-                    let left_has: bool = row.left_use != |po|::NO_REGISTER && lu < reg_count && has_depth[lu];
-                    let right_has: bool = row.right_use != |po|::NO_REGISTER && ru < reg_count && has_depth[ru];
+                    let left_has: bool8 = row.left_use != |po|::NO_REGISTER && lu < reg_count && has_depth[lu];
+                    let right_has: bool8 = row.right_use != |po|::NO_REGISTER && ru < reg_count && has_depth[ru];
                     let left_d: u64 = match left_has {
                         true -> depths[lu],
                         false -> 0u64
@@ -113,7 +113,7 @@ machine eval_serial_work_loop(
                         true -> depths[ru],
                         false -> 0u64
                     };
-                    let any_has: bool = left_has || right_has;
+                    let any_has: bool8 = left_has || right_has;
                     let max_d: u64 = match left_has && right_has {
                         true ->
                             match left_d >= right_d {
@@ -145,7 +145,7 @@ machine eval_serial_work_loop(
 }
 
 machine clear_depth_scratch(
-    has_depth: @mutable [bool],
+    has_depth: @mutable [bool8],
     depths: @mutable [u64],
     count: u64,
     idx: u64
@@ -167,15 +167,15 @@ machine clear_depth_scratch(
 public machine has_serial_work_slices(
     block_count: u64,
     register_count: u64,
-    ids_are_positions: bool,
+    ids_are_positions: bool8,
     entry_param_reg: u32,
     rows: @[CalleeRow],
     row_count: u64,
-    is_return: bool,
+    is_return: bool8,
     return_reg: u32,
-    has_depth: @mutable [bool],
+    has_depth: @mutable [bool8],
     depths: @mutable [u64]
-) -> bool
+) -> bool8
     requires row_count <= rows.length {
     let ep: u64 = entry_param_reg as u64;
     let rr: u64 = return_reg as u64;
@@ -186,7 +186,7 @@ public machine has_serial_work_slices(
             clear_depth_scratch(has_depth, depths, register_count, 0u64);
             has_depth[ep] = true;
             depths[ep] = 0u64;
-            let ok: bool = eval_serial_work_loop(rows, 0u64, row_count, has_depth, depths, register_count);
+            let ok: bool8 = eval_serial_work_loop(rows, 0u64, row_count, has_depth, depths, register_count);
             ok && has_depth[rr] && depths[rr] >= 2u64
         }
     }
@@ -197,18 +197,18 @@ public machine has_serial_work_slices(
 public machine has_serial_work(
     block_count: u64,
     register_count: u64,
-    ids_are_positions: bool,
+    ids_are_positions: bool8,
     entry_param_reg: u32,
     rows: @[CalleeRow],
     row_count: u64,
-    is_return: bool,
+    is_return: bool8,
     return_reg: u32
-) -> bool
+) -> bool8
     requires row_count <= rows.length {
     match register_count > MAX_CALLEE_REGS || row_count > MAX_CALLEE_ROWS {
         true -> false,
         false -> {
-            mutable has_depth: [bool; 64];
+            mutable has_depth: [bool8; 64];
             mutable depths: [u64; 64];
             has_serial_work_slices(
                 block_count,
@@ -293,7 +293,7 @@ public machine carried_input_slices(
     edge_count: u64,
     bindings: @[EdgeBinding],
     binding_count: u64,
-    header_branches_to_body: bool
+    header_branches_to_body: bool8
 ) -> u32
     requires body_count <= body_rows.length && edge_count <= edge_rows.length && binding_count <= bindings.length {
     match !header_branches_to_body || call_index >= body_count {
@@ -322,7 +322,7 @@ public machine carried_input(
     edge_count: u64,
     bindings: @[EdgeBinding],
     binding_count: u64,
-    header_branches_to_body: bool
+    header_branches_to_body: bool8
 ) -> u32
     requires body_count <= body_rows.length && edge_count <= edge_rows.length && binding_count <= bindings.length {
     match binding_count > MAX_EDGE_BINDINGS || edge_count > MAX_EDGE_ROWS {
@@ -370,14 +370,14 @@ machine window_ops_admitted_loop(
     rows: @[|po|::SelectedRow],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires end <= rows.length && idx <= end
     terminates by end - idx {
     match idx >= end {
         true -> true,
         false -> {
             let row: |po|::SelectedRow = rows[idx];
-            let ok: bool = row.kind == KIND_SHIFT_RIGHT_U64_IMM || row.kind == |po|::KIND_COPY_I64 || (row.kind == |po|::KIND_BITWISE_XOR_I64
+            let ok: bool8 = row.kind == KIND_SHIFT_RIGHT_U64_IMM || row.kind == |po|::KIND_COPY_I64 || (row.kind == |po|::KIND_BITWISE_XOR_I64
                 && row.is_movable_reduction);
             match ok {
                 false -> false,
@@ -412,7 +412,7 @@ machine find_post_window_call_loop(
 }
 
 data TraceLateResult [copy] {
-    ok: bool;
+    ok: bool8;
     late_operand: u8;
 }
 
@@ -421,7 +421,7 @@ machine trace_xor_chain_loop(
     idx: u64,
     end: u64,
     partial: u32,
-    has_late: bool,
+    has_late: bool8,
     late_op: u8
 ) -> TraceLateResult
     requires end <= rows.length && idx <= end
@@ -482,7 +482,7 @@ machine window_defs_neither_loop(
     end: u64,
     reg_a: u32,
     reg_b: u32
-) -> bool
+) -> bool8
     requires end <= rows.length && idx <= end
     terminates by end - idx {
     match idx >= end {
@@ -504,7 +504,7 @@ machine prefix_xors_private_loop(
     mentions: @[u64],
     origins: @[VregOrigin],
     reg_count: u64
-) -> bool
+) -> bool8
     requires last <= rows.length && idx <= last
     requires reg_count <= mentions.length && reg_count <= origins.length
     terminates by last - idx {
@@ -554,8 +554,8 @@ public machine plan_feedback_exchange_slices(
     edge_count: u64,
     bindings: @[EdgeBinding],
     binding_count: u64,
-    header_branches_to_body: bool,
-    callee_has_serial_work: bool,
+    header_branches_to_body: bool8,
+    callee_has_serial_work: bool8,
     mentions: @[u64],
     origins: @[VregOrigin],
     reg_count: u64
@@ -579,7 +579,7 @@ public machine plan_feedback_exchange_slices(
                                 false -> {
                                     let output_reg: u32 = body_rows[last].defined_register;
                                     let call_row: |po|::SelectedRow = body_rows[call_idx];
-                                    let call_reads_output: bool = call_row.left_use == output_reg || call_row.right_use == output_reg;
+                                    let call_reads_output: bool8 = call_row.left_use == output_reg || call_row.right_use == output_reg;
                                     match !call_reads_output {
                                         true -> empty_plan(),
                                         false -> {
@@ -597,7 +597,7 @@ public machine plan_feedback_exchange_slices(
                                                 true -> empty_plan(),
                                                 false -> {
                                                     let first_row: |po|::SelectedRow = body_rows[first];
-                                                    let early_found: bool = first_row.left_use == feedback_reg || first_row.right_use == feedback_reg;
+                                                    let early_found: bool8 = first_row.left_use == feedback_reg || first_row.right_use == feedback_reg;
                                                     let early_op: u8 = match first_row.left_use == feedback_reg {
                                                         true -> 0u8,
                                                         false -> 1u8
@@ -630,16 +630,16 @@ public machine plan_feedback_exchange_slices(
                                                                         feedback_reg,
                                                                         0u64
                                                                     );
-                                                                    let regs_valid: bool = independent_reg != |po|::NO_REGISTER && independent_reg != feedback_reg
+                                                                    let regs_valid: bool8 = independent_reg != |po|::NO_REGISTER && independent_reg != feedback_reg
                                                                         && fb_u < reg_count && ind_u < reg_count && fb_uses == 1u64;
                                                                     match !regs_valid {
                                                                         true -> empty_plan(),
                                                                         false -> {
                                                                             let fb_orig: VregOrigin = origins[fb_u];
                                                                             let ind_orig: VregOrigin = origins[ind_u];
-                                                                            let same_header: bool = fb_orig.is_block_param && ind_orig.is_block_param
+                                                                            let same_header: bool8 = fb_orig.is_block_param && ind_orig.is_block_param
                                                                                 && fb_orig.block_id == ind_orig.block_id;
-                                                                            let priv_ok: bool = same_header && window_defs_neither_loop(
+                                                                            let priv_ok: bool8 = same_header && window_defs_neither_loop(
                                                                                 body_rows,
                                                                                 first,
                                                                                 last + 1u64,
@@ -687,8 +687,8 @@ public machine plan_feedback_exchange(
     edge_count: u64,
     bindings: @[EdgeBinding],
     binding_count: u64,
-    header_branches_to_body: bool,
-    callee_has_serial_work: bool,
+    header_branches_to_body: bool8,
+    callee_has_serial_work: bool8,
     mentions: @[u64],
     origins: @[VregOrigin],
     reg_count: u64
@@ -719,7 +719,7 @@ public machine apply_feedback_exchange(
     body_rows: @mutable [|po|::SelectedRow],
     body_count: u64,
     plan: FeedbackExchangePlan
-) -> bool
+) -> bool8
     requires body_count <= body_rows.length {
     match !plan.found || plan.first_row >= body_count || plan.last_row >= body_count || plan.first_row >= plan.last_row {
         true -> false,

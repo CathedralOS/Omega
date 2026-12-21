@@ -14,11 +14,11 @@ public data NativeCallbackPlacementView [copy] {
     application_index: u32;
     static_machine_ordinal: u32;
     contract_commitment: [u8; 32];
-    has_private_materialization: bool;
+    has_private_materialization: bool8;
 }
 
 public data BoundCallbackPrivateMaterializationView [copy] {
-    registrar_invokes_callback: bool;
+    registrar_invokes_callback: bool8;
     binder_id: u64;
     destination_place: u64;
     requirement_id: u64;
@@ -51,12 +51,12 @@ public machine dest_app_field(
 
 public machine dest_app_kind_valid(
     app: PrivateCallbackDestinationApplication
-) -> bool {
+) -> bool8 {
     app.kind == DEST_APP_DIRECT || app.kind == DEST_APP_FIELD
 }
 
 public machine dest_app_has_field_placements(
     app: PrivateCallbackDestinationApplication
-) -> bool {
+) -> bool8 {
     app.kind == DEST_APP_FIELD
 }

@@ -19,9 +19,9 @@ public data CsInstruction [copy] {
     position: u32;
     operands_start: u32;
     operands_len: u32;
-    literal_valid: bool;
+    literal_valid: bool8;
     literal_bits: u64;
-    clean_units: bool;
+    clean_units: bool8;
     def_or_clobber_mask: u64;
 }
 
@@ -47,7 +47,7 @@ machine inst_defines_reg(
     op_index: u64,
     op_end: u64,
     vreg: u32
-) -> bool
+) -> bool8
     requires op_index <= op_end
     requires op_end <= operands.length
     terminates by op_end - op_index {
@@ -113,12 +113,12 @@ public machine materialized_bits(
         _ -> {
             let prod: CsInstruction = insts[scan.inst_idx];
             let start: u64 = prod.operands_start as u64;
-            let shape_ok: bool = prod.kind == CK_MATERIALIZE_I64 && prod.operands_len == 1u32 && prod.clean_units && start < operands.length;
+            let shape_ok: bool8 = prod.kind == CK_MATERIALIZE_I64 && prod.operands_len == 1u32 && prod.clean_units && start < operands.length;
             transition !shape_ok {
                 true -> MaterializedResult { status: CS_ERR_PRODUCER, bits: 0u64 },
                 _ -> {
                     let op: |af|::AfOperand = operands[start];
-                    let op_ok: bool = op.operand == 0u16 && op.access == |af|::ACCESS_DEF && op.vreg == vreg && op.plain;
+                    let op_ok: bool8 = op.operand == 0u16 && op.access == |af|::ACCESS_DEF && op.vreg == vreg && op.plain;
                     transition !op_ok {
                         true -> MaterializedResult { status: CS_ERR_PRODUCER, bits: 0u64 },
                         _ -> {
@@ -151,7 +151,7 @@ public machine constant_operands(
                         _ -> {
                             let op0: |af|::AfOperand = operands[start];
                             let op1: |af|::AfOperand = operands[start + 1u64];
-                            let ok_ops: bool = op0.operand == 0u16 && op0.access == |af|::ACCESS_USE && op0.plain && op1.operand == 1u16 && op1.access == |af|::ACCESS_USE
+                            let ok_ops: bool8 = op0.operand == 0u16 && op0.access == |af|::ACCESS_USE && op0.plain && op1.operand == 1u16 && op1.access == |af|::ACCESS_USE
                                 && op1.plain;
                             transition !ok_ops {
                                 true -> ConstantOperandsResult { status: CS_ERR_USE, left: 0u64, right: 0u64 },
@@ -184,7 +184,7 @@ public machine constant_operands(
                                 true -> ConstantOperandsResult { status: CS_ERR_USE, left: 0u64, right: 0u64 },
                                 _ -> {
                                     let op0: |af|::AfOperand = operands[start];
-                                    let ok_op: bool = op0.operand == 0u16 && op0.access == |af|::ACCESS_USE && op0.plain;
+                                    let ok_op: bool8 = op0.operand == 0u16 && op0.access == |af|::ACCESS_USE && op0.plain;
                                     transition !ok_op {
                                         true -> ConstantOperandsResult { status: CS_ERR_USE, left: 0u64, right: 0u64 },
                                         _ -> {
@@ -223,7 +223,7 @@ machine same_block_last_event_loop(
     read_pos: u32,
     unit_mask: u64,
     inst_index: u64,
-    found: bool,
+    found: bool8,
     best_pos: u32
 ) -> ReachingEventResult
     requires inst_index <= insts.length
@@ -237,7 +237,7 @@ machine same_block_last_event_loop(
         },
         _ -> {
             let inst: CsInstruction = insts[inst_index];
-            let hit: bool = inst.block_index == block_index && inst.position < read_pos && (inst.def_or_clobber_mask & unit_mask) != 0u64 && (!found
+            let hit: bool8 = inst.block_index == block_index && inst.position < read_pos && (inst.def_or_clobber_mask & unit_mask) != 0u64 && (!found
                 || inst.position >= best_pos);
             transition hit {
                 true -> same_block_last_event_loop(insts, block_index, read_pos, unit_mask, inst_index + 1u64, true, inst.position),
@@ -258,7 +258,7 @@ public machine same_block_reaching_event(
 
 data PushPredsResult [copy] {
     len: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 // Backward cone over CSR predecessor graph (pred_starts/pred_lens/preds).
@@ -266,7 +266,7 @@ machine push_preds_loop(
     preds: @[u32],
     pred_index: u64,
     pred_end: u64,
-    cone: @mutable [bool],
+    cone: @mutable [bool8],
     frontier: @mutable [u32],
     f_len: u64
 ) -> PushPredsResult
@@ -305,7 +305,7 @@ machine cone_bfs_loop(
     pred_starts: @[u32],
     pred_lens: @[u32],
     preds: @[u32],
-    cone: @mutable [bool],
+    cone: @mutable [bool8],
     frontier: @mutable [u32],
     f_len: u64,
     rem_unvisited: u64
@@ -353,7 +353,7 @@ machine cone_bfs_loop(
 }
 
 machine clear_cone_loop(
-    cone: @mutable [bool],
+    cone: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -373,7 +373,7 @@ public machine compute_backward_cone(
     pred_lens: @[u32],
     preds: @[u32],
     target_block: u32,
-    cone: @mutable [bool],
+    cone: @mutable [bool8],
     frontier: @mutable [u32]
 ) -> u8 {
     let t: u64 = target_block as u64;
@@ -401,8 +401,8 @@ public data LatticeEvent [copy] {
 }
 
 data RelaxStepResult [copy] {
-    changed: bool;
-    ok: bool;
+    changed: bool8;
+    ok: bool8;
 }
 
 public machine join_lattice_event(
@@ -421,7 +421,7 @@ public machine join_lattice_event(
                             match incoming.tag == LATTICE_MULTIPLE {
                                 true -> LatticeEvent { tag: LATTICE_MULTIPLE, block_index: 0u32, position: 0u32 },
                                 false -> {
-                                    let same_value: bool = current.tag == incoming.tag && (current.tag == LATTICE_UNKNOWN || (current.block_index == incoming.block_index
+                                    let same_value: bool8 = current.tag == incoming.tag && (current.tag == LATTICE_UNKNOWN || (current.block_index == incoming.block_index
                                         && current.position == incoming.position));
                                     match same_value {
                                         true -> current,
@@ -437,7 +437,7 @@ public machine join_lattice_event(
 machine lattice_event_equal(
     left: LatticeEvent,
     right: LatticeEvent
-) -> bool {
+) -> bool8 {
     left.tag == right.tag && left.block_index == right.block_index && left.position == right.position
 }
 
@@ -460,10 +460,10 @@ machine propagate_to_successors(
     succs: @[u32],
     succ_index: u64,
     succ_end: u64,
-    cone: @[bool],
+    cone: @[bool8],
     contribution: LatticeEvent,
     entry_events: @mutable [LatticeEvent],
-    changed: bool
+    changed: bool8
 ) -> RelaxStepResult
     requires succ_index <= succ_end && succ_end <= succs.length
     requires cone.length == entry_events.length
@@ -480,7 +480,7 @@ machine propagate_to_successors(
                         false -> {
                             let prev_event: LatticeEvent = entry_events[succ_block];
                             let next_event: LatticeEvent = join_lattice_event(prev_event, contribution);
-                            let edge_changed: bool = !lattice_event_equal(prev_event, next_event);
+                            let edge_changed: bool8 = !lattice_event_equal(prev_event, next_event);
                             entry_events[succ_block] = next_event;
                             propagate_to_successors(succs, succ_index + 1u64, succ_end, cone, contribution, entry_events, changed || edge_changed)
                         }
@@ -497,12 +497,12 @@ machine sweep_reaching_round(
     succ_starts: @[u32],
     succ_lens: @[u32],
     succs: @[u32],
-    cone: @[bool],
-    block_has_write: @[bool],
+    cone: @[bool8],
+    block_has_write: @[bool8],
     block_write_pos: @[u32],
     entry_events: @mutable [LatticeEvent],
     block_index: u64,
-    changed: bool
+    changed: bool8
 ) -> RelaxStepResult
     requires succ_starts.length <= MAX_CONDITION_STATE_BLOCKS
     requires succ_starts.length == succ_lens.length
@@ -584,12 +584,12 @@ machine run_reaching_fixpoint(
     succ_starts: @[u32],
     succ_lens: @[u32],
     succs: @[u32],
-    cone: @[bool],
-    block_has_write: @[bool],
+    cone: @[bool8],
+    block_has_write: @[bool8],
     block_write_pos: @[u32],
     entry_events: @mutable [LatticeEvent],
     remaining_rounds: u64
-) -> bool
+) -> bool8
     requires succ_starts.length <= MAX_CONDITION_STATE_BLOCKS
     requires succ_starts.length == succ_lens.length
     requires succ_starts.length == cone.length
@@ -622,8 +622,8 @@ public machine reaching_event_multi_block(
     succ_starts: @[u32],
     succ_lens: @[u32],
     succs: @[u32],
-    cone: @[bool],
-    block_has_write: @[bool],
+    cone: @[bool8],
+    block_has_write: @[bool8],
     block_write_pos: @[u32],
     entry_events: @mutable [LatticeEvent]
 ) -> ReachingEventResult
@@ -641,7 +641,7 @@ public machine reaching_event_multi_block(
             init_entry_events(entry_events, 0u64);
             entry_events[entry_index] = LatticeEvent { tag: LATTICE_UNKNOWN, block_index: 0u32, position: 0u32 };
             let max_rounds: u64 = 2u64 * succ_starts.length + 1u64;
-            let converged: bool = run_reaching_fixpoint(succ_starts, succ_lens, succs, cone, block_has_write, block_write_pos, entry_events, max_rounds);
+            let converged: bool8 = run_reaching_fixpoint(succ_starts, succ_lens, succs, cone, block_has_write, block_write_pos, entry_events, max_rounds);
             transition !converged {
                 true -> ReachingEventResult { status: CS_ERR_USE, block_index: 0u32, position: 0u32 },
                 false -> {
@@ -661,7 +661,7 @@ public machine reaching_event_multi_block(
 }
 
 data WorklistPushStep [copy] {
-    ok: bool;
+    ok: bool8;
     stack_len: u64;
 }
 
@@ -673,12 +673,12 @@ public machine reaching_event_multi_block_worklist(
     succ_starts: @[u32],
     succ_lens: @[u32],
     succs: @[u32],
-    cone: @[bool],
-    block_has_write: @[bool],
+    cone: @[bool8],
+    block_has_write: @[bool8],
     block_write_pos: @[u32],
     entry_events: @mutable [LatticeEvent],
     worklist: @mutable [u32],
-    in_worklist: @mutable [bool]
+    in_worklist: @mutable [bool8]
 ) -> ReachingEventResult
     requires succ_starts.length <= MAX_CONDITION_STATE_BLOCKS
     requires succ_starts.length == succ_lens.length
@@ -698,7 +698,7 @@ public machine reaching_event_multi_block_worklist(
             entry_events[entry_index] = LatticeEvent { tag: LATTICE_UNKNOWN, block_index: 0u32, position: 0u32 };
             let seeded_len: u64 = seed_active_blocks(cone, block_has_write, entry_index, worklist, in_worklist, 0u64, 0u64);
             let budget: u64 = 3u64 * succ_starts.length + 1u64;
-            let converged: bool = drain_reaching_worklist(
+            let converged: bool8 = drain_reaching_worklist(
                 succ_starts,
                 succ_lens,
                 succs,
@@ -729,7 +729,7 @@ public machine reaching_event_multi_block_worklist(
     }
 
     machine clear_in_worklist(
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         limit: u64,
         idx: u64
     )
@@ -745,11 +745,11 @@ public machine reaching_event_multi_block_worklist(
     }
 
     machine seed_active_blocks(
-        cone: @[bool],
-        block_has_write: @[bool],
+        cone: @[bool8],
+        block_has_write: @[bool8],
         entry_index: u64,
         worklist: @mutable [u32],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         blk: u64,
         stack_len: u64
     ) -> u64
@@ -779,11 +779,11 @@ public machine reaching_event_multi_block_worklist(
         succs: @[u32],
         succ_index: u64,
         succ_end: u64,
-        cone: @[bool],
+        cone: @[bool8],
         contribution: LatticeEvent,
         entry_events: @mutable [LatticeEvent],
         worklist: @mutable [u32],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         stack_len: u64
     ) -> WorklistPushStep
         requires succ_index <= succ_end && succ_end <= succs.length
@@ -870,15 +870,15 @@ public machine reaching_event_multi_block_worklist(
         succ_starts: @[u32],
         succ_lens: @[u32],
         succs: @[u32],
-        cone: @[bool],
-        block_has_write: @[bool],
+        cone: @[bool8],
+        block_has_write: @[bool8],
         block_write_pos: @[u32],
         entry_events: @mutable [LatticeEvent],
         worklist: @mutable [u32],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         stack_len: u64,
         budget: u64
-    ) -> bool
+    ) -> bool8
         requires succ_starts.length <= MAX_CONDITION_STATE_BLOCKS
         requires succ_starts.length == succ_lens.length
         requires succ_starts.length == cone.length

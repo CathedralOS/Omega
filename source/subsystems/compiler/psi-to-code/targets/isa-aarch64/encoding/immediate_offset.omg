@@ -13,7 +13,7 @@ public const MAX_ADDRESS_BYTES: u16 = 1032u16; // 258 * 4
 public const MAX_FPCR_SEQUENCE_BYTES: u16 = 1048u16; // (257 + 5) * 4
 
 public data AppendBytesResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_len: u64;
 }
 
@@ -47,7 +47,7 @@ public machine offset_step_word_count(
 
 public machine step_word(
     opcode: u32,
-    shifted: bool,
+    shifted: bool8,
     immediate: u64,
     destination: u8,
     base: u8
@@ -305,7 +305,7 @@ public machine append_canonical_materialization(
                     _ -> 0u8
                 }
             );
-            let use_movn: bool = nf < nz;
+            let use_movn: bool8 = nf < nz;
             let skip_val: u16 = match use_movn {
                 true -> 65535u16,
                 _ -> 0u16

@@ -163,42 +163,42 @@ public data SelectedInstructionPairRule [copy] {
 
 public data CatalogRow [copy] {
     row_index: u8;
-    is_structural: bool;
+    is_structural: bool8;
     structural_kind: u8;
     policy_bit: u32;
     pair_rule_count: u8;
 }
 
 public data RowRoles [copy] {
-    valid: bool;
-    has_surviving_use: bool;
-    has_scalar_def: bool;
+    valid: bool8;
+    has_surviving_use: bool8;
+    has_scalar_def: bool8;
 }
 
 public data OptionalU16 [copy] {
-    some: bool;
+    some: bool8;
     value: u16;
 }
 
 public data FoldImmediateResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
 public data RuleOperandMeta [copy] {
-    has_fixed_view: bool;
-    has_tied_to: bool;
-    early_clobber: bool;
+    has_fixed_view: bool8;
+    has_tied_to: bool8;
+    early_clobber: bool8;
 }
 
 public data CollectRulesResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 public machine carrier_is_signed(
     carrier: u8
-) -> bool {
+) -> bool8 {
     carrier >= CARRIER_I8 && carrier <= CARRIER_I64
 }
 
@@ -281,7 +281,7 @@ public machine pair_rewritten_row_roles(
 public machine pair_admits_immediate(
     rule: SelectedInstructionPairRule,
     value: u64
-) -> bool {
+) -> bool8 {
     transition rule.bound_kind {
         0u8 -> value <= rule.bound_value, // BOUND_ENCODING
         1u8 -> value != 0u64 && value <= rule.bound_value, // BOUND_ENCODING_NON_ZERO
@@ -349,12 +349,12 @@ public machine pair_fold_immediate(
 // fixed-width non-address integer scalar carrier of width `1..=64`.
 public machine scalar_materialize_value_admits(
     bits: u64,
-    is_integer: bool,
-    is_address: bool,
-    has_fixed_width: bool,
+    is_integer: bool8,
+    is_address: bool8,
+    has_fixed_width: bool8,
     width_bits: u16,
-    is_signed: bool
-) -> bool {
+    is_signed: bool8
+) -> bool8 {
     transition !is_integer || is_address || !has_fixed_width || width_bits == 0u16 || width_bits > 64u16 {
         true -> false,
         false -> {
@@ -385,17 +385,17 @@ public machine scalar_materialize_value_admits(
 
 machine admits_consumer_ops_loop(
     ops: @[RuleOperandMeta],
-    admits_fixed: bool,
-    admits_early: bool,
+    admits_fixed: bool8,
+    admits_early: bool8,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= ops.length
     terminates by ops.length - idx {
     transition idx < ops.length {
         false -> true,
         true -> {
             let op: RuleOperandMeta = ops[idx];
-            let ok: bool = !op.has_tied_to && (admits_fixed || !op.has_fixed_view) && (admits_early || !op.early_clobber);
+            let ok: bool8 = !op.has_tied_to && (admits_fixed || !op.has_fixed_view) && (admits_early || !op.early_clobber);
             transition !ok {
                 true -> false,
                 false -> admits_consumer_ops_loop(ops, admits_fixed, admits_early, idx + 1u64)
@@ -408,19 +408,19 @@ machine admits_consumer_ops_loop(
 public machine pair_admits_consumer_operands(
     ue: PairUnitEffects,
     ops: @[RuleOperandMeta]
-) -> bool {
-    let admits_fixed: bool = ue.consumer_fixed_view == BIND_DROPPED_WITH_OPERAND_LIST;
-    let admits_early: bool = ue.consumer_early_clobber == BIND_DROPPED_WITH_OPERAND_LIST;
+) -> bool8 {
+    let admits_fixed: bool8 = ue.consumer_fixed_view == BIND_DROPPED_WITH_OPERAND_LIST;
+    let admits_early: bool8 = ue.consumer_early_clobber == BIND_DROPPED_WITH_OPERAND_LIST;
     admits_consumer_ops_loop(ops, admits_fixed, admits_early, 0u64)
 }
 
 // Mirrors `PairUnitEffects::admits_producer`.
 public machine pair_admits_producer_operands(
-    implicit_uses_empty: bool,
-    implicit_defs_empty: bool,
-    clobbers_empty: bool,
+    implicit_uses_empty: bool8,
+    implicit_defs_empty: bool8,
+    clobbers_empty: bool8,
     ops: @[RuleOperandMeta]
-) -> bool {
+) -> bool8 {
     transition !implicit_uses_empty || !implicit_defs_empty || !clobbers_empty {
         true -> false,
         false -> admits_consumer_ops_loop(ops, false, false, 0u64)
@@ -431,12 +431,12 @@ public machine pair_admits_producer_operands(
 public machine pair_admits_consumer_obligation(
     me: PairMachineEffects,
     consumer_sem: u8,
-    provenance_has_obligation: bool
-) -> bool {
+    provenance_has_obligation: bool8
+) -> bool8 {
     transition me.fault != FAULT_DISCHARGED_BY_OBLIGATION {
         true -> true,
         false -> {
-            let obligation_kind: bool = consumer_sem == SEM_WRAPPING_REMAINDER_I64 || consumer_sem == SEM_EXACT_DIVIDE_U64 || consumer_sem == SEM_SATURATING_DIVIDE;
+            let obligation_kind: bool8 = consumer_sem == SEM_WRAPPING_REMAINDER_I64 || consumer_sem == SEM_EXACT_DIVIDE_U64 || consumer_sem == SEM_SATURATING_DIVIDE;
             obligation_kind && provenance_has_obligation
         }
     }
@@ -903,7 +903,7 @@ machine emit_sat_div_loop(
     out: @mutable [SelectedInstructionPairRule],
     cur: CollectRulesResult,
     opt_row: u8,
-    zero_dividend: bool,
+    zero_dividend: bool8,
     idx: u64
 ) -> CollectRulesResult
     requires idx <= 8u64
@@ -1697,7 +1697,7 @@ machine collect_catalog_loop(
         false -> cur,
         true -> {
             let row: CatalogRow = catalog_row(row_idx);
-            let enabled: bool = !row.is_structural && row.policy_bit != 0u32 && (policy_bits & row.policy_bit) == row.policy_bit;
+            let enabled: bool8 = !row.is_structural && row.policy_bit != 0u32 && (policy_bits & row.policy_bit) == row.policy_bit;
             let next: CollectRulesResult = match enabled {
                 true -> emit_row_rules(row_idx, out, cur),
                 false -> cur

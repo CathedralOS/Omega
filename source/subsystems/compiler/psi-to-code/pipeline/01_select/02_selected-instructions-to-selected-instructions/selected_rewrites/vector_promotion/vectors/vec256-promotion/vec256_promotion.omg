@@ -28,8 +28,8 @@ public const NO_VREG: u32 = 4294967295u32;
 public data SlotSpec [copy] {
     slot_id: u32;
     size_bytes: u32;
-    is_foreign_result_home: bool;
-    is_dedicated_local: bool;
+    is_foreign_result_home: bool8;
+    is_dedicated_local: bool8;
 }
 
 public data InstOp [copy] {
@@ -66,7 +66,7 @@ public data EscapeResult [copy] {
 public data RewriteOutcome [copy] {
     action: u8;
     forwarded_vreg: u32;
-    flushed_before: bool;
+    flushed_before: bool8;
 }
 
 public data BlockPromoSummary [copy] {
@@ -155,7 +155,7 @@ machine bit_u64(
 
 machine is_eligible_slot(
     spec: SlotSpec
-) -> bool {
+) -> bool8 {
     spec.slot_id < MAX_VEC256_SLOTS && spec.size_bytes >= 32u32 && spec.size_bytes <= 512u32 && !spec.is_foreign_result_home && !spec.is_dedicated_local
 }
 
@@ -349,7 +349,7 @@ machine propagate_wide_ptr_origins_bfs_with_scratch(
 ) -> u32 {
     let vreg_limit: u64 = min_u64(vreg_slot.length, vreg_offset.length);
     let edge_cap: u64 = min_u64(edge_dsts.length, edge_deltas.length);
-    let scratch_ok: bool = vreg_limit <= worklist.length && vreg_limit <= edge_counts.length && vreg_limit < edge_offsets.length && vreg_limit <= write_cursors.length
+    let scratch_ok: bool8 = vreg_limit <= worklist.length && vreg_limit <= edge_counts.length && vreg_limit < edge_offsets.length && vreg_limit <= write_cursors.length
         && insts.length <= edge_cap;
     match scratch_ok {
         false -> 4294967295u32,
@@ -770,8 +770,8 @@ machine apply_inst_liveness_chunks(
                     let ov: u32 = overlap_mask_32(ch.chunk_offset, op.offset, op.access_bytes);
                     match ov != 0u32 {
                         true -> {
-                            let is_load: bool = op.kind == OP_LOAD64 || op.kind == OP_PACKED_LOAD256;
-                            let is_store: bool = op.kind == OP_STORE64 || op.kind == OP_PACKED_STORE256;
+                            let is_load: bool8 = op.kind == OP_LOAD64 || op.kind == OP_PACKED_LOAD256;
+                            let is_store: bool8 = op.kind == OP_STORE64 || op.kind == OP_PACKED_STORE256;
                             match is_load {
                                 true -> {
                                     // Read before full overwrite makes chunk live-in.
@@ -1035,7 +1035,7 @@ machine seed_vec256_worklist(
     block_count: u64,
     block_index: u64,
     worklist: @mutable [u64],
-    in_worklist: @mutable [bool]
+    in_worklist: @mutable [bool8]
 )
     requires block_count <= worklist.length && block_count <= in_worklist.length && block_index <= block_count
     terminates by block_count - block_index {
@@ -1055,7 +1055,7 @@ machine enqueue_csr_predecessors(
     edge_end: u64,
     block_count: u64,
     worklist: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist_len: u64
 ) -> u64
     requires block_count <= in_worklist.length && edge_end <= pred_targets.length && edge_index <= edge_end && worklist_len <= worklist.length
@@ -1086,7 +1086,7 @@ machine cfg_blocks_valid_loop(
     blocks: @[BlockSpan],
     block_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires block_count <=
     blocks.length && idx <= block_count
     terminates by block_count - idx {
@@ -1094,8 +1094,8 @@ machine cfg_blocks_valid_loop(
         false -> true,
         true -> {
             let b: BlockSpan = blocks[idx];
-            let ok0: bool = b.succ_count == 0u32 || (b.succ0 as u64) < block_count;
-            let ok1: bool = b.succ_count < 2u32 || (b.succ1 as u64) < block_count;
+            let ok0: bool8 = b.succ_count == 0u32 || (b.succ0 as u64) < block_count;
+            let ok1: bool8 = b.succ_count < 2u32 || (b.succ1 as u64) < block_count;
             match b.succ_count <= 2u32 && ok0 && ok1 {
                 true -> cfg_blocks_valid_loop(blocks, block_count, idx + 1u64),
                 false -> false
@@ -1112,11 +1112,11 @@ machine drain_vec256_liveness_worklist(
     pred_targets: @[u64],
     block_count: u64,
     worklist: @mutable [u64],
-    in_worklist: @mutable [bool],
+    in_worklist: @mutable [bool8],
     worklist_len: u64,
     remaining_steps: u64,
     live_in: @mutable [u64]
-) -> bool
+) -> bool8
     requires block_count <=
     blocks.length && block_count < pred_offsets.length
     requires block_count <= in_worklist.length && worklist_len <= worklist.length
@@ -1202,11 +1202,11 @@ public machine solve_vec256_chunk_liveness_worklist_with_scratch(
     write_cursors: @mutable [u64],
     pred_targets: @mutable [u64],
     worklist: @mutable [u64],
-    in_worklist: @mutable [bool]
-) -> bool {
+    in_worklist: @mutable [bool8]
+) -> bool8 {
     let block_count: u64 = blocks.length;
-    let edges_needed_ok: bool = block_count <= 9223372036854775807u64 && block_count * 2u64 <= pred_targets.length;
-    let scratch_ok: bool = block_count <= use_masks.length && block_count <= kill_masks.length && block_count <= live_in.length && block_count <= pred_counts.length
+    let edges_needed_ok: bool8 = block_count <= 9223372036854775807u64 && block_count * 2u64 <= pred_targets.length;
+    let scratch_ok: bool8 = block_count <= use_masks.length && block_count <= kill_masks.length && block_count <= live_in.length && block_count <= pred_counts.length
         && block_count < pred_offsets.length && block_count <= write_cursors.length && block_count <= worklist.length && block_count <= in_worklist.length
         && edges_needed_ok && cfg_blocks_valid_loop(blocks, block_count, 0u64);
     match scratch_ok {
@@ -1226,7 +1226,7 @@ public machine solve_vec256_chunk_liveness_worklist_with_scratch(
                 true -> block_count * 65u64,
                 false -> 18446744073709551615u64
             };
-            let converged: bool = drain_vec256_liveness_worklist(
+            let converged: bool8 = drain_vec256_liveness_worklist(
                 blocks,
                 use_masks,
                 kill_masks,
@@ -1262,7 +1262,7 @@ public machine solve_vec256_chunk_liveness_worklist(
     mutable write_cursors: [u64; 32];
     mutable pred_targets: [u64; 64];
     mutable worklist: [u64; 32];
-    mutable in_worklist: [bool; 32];
+    mutable in_worklist: [bool8; 32];
     _ = solve_vec256_chunk_liveness_worklist_with_scratch(
         blocks,
         use_masks,
@@ -1473,7 +1473,7 @@ machine step_block_promo(
                     match c_idx < chunks.length && c_idx < 64u64 && c_idx < cached_vec.length && c_idx < qword_valid_mask.length {
                         true -> {
                             let c_bit: u64 = bit_u64(c_idx as u32);
-                            let was_pending: bool = (next_pending & c_bit) != 0u64;
+                            let was_pending: bool8 = (next_pending & c_bit) != 0u64;
                             cached_vec[c_idx] = op.src1;
                             qword_valid_mask[c_idx] = 15u32;
                             // Defer store if chunk is live-out; mark dead if overwritten or not live-out.
@@ -1603,12 +1603,12 @@ machine step_block_promo(
                                         false -> 0u32
                                     };
                                     let lane: u32 = rem / 8u32;
-                                    let is_aligned_qword: bool = (op.offset % 8u32) == 0u32 && op.access_bytes == 8u32 && lane < 4u32;
+                                    let is_aligned_qword: bool8 = (op.offset % 8u32) == 0u32 && op.access_bytes == 8u32 && lane < 4u32;
                                     let c_idx: u64 = find_chunk(chunks, op.slot_id, chunk_off, 0u64);
                                     match is_aligned_qword && c_idx < chunks.length && c_idx < 64u64 && c_idx < cached_vec.length && c_idx < qword_valid_mask.length {
                                         true -> {
                                             let c_bit: u64 = bit_u64(c_idx as u32);
-                                            let had_pending: bool = (next_pending & c_bit) != 0u64;
+                                            let had_pending: bool8 = (next_pending & c_bit) != 0u64;
                                             match had_pending {
                                                 true -> {
                                                     next_flushes = safe_add_u32(next_flushes, 1u32);
@@ -1768,7 +1768,7 @@ public data SortedSlotVectorEntry [copy] {
 }
 
 public data CoveringVectorQwordMatch [copy] {
-    matched: bool;
+    matched: bool8;
     vector_vreg: u32;
     qword_index: u8;
 }
@@ -1777,7 +1777,7 @@ machine slot_vector_key_less(
     entry: SortedSlotVectorEntry,
     slot_id: u32,
     chunk_offset: u32
-) -> bool {
+) -> bool8 {
     match entry.slot_id != slot_id {
         true -> entry.slot_id < slot_id,
         false -> entry.chunk_offset < chunk_offset
@@ -1788,7 +1788,7 @@ machine slot_vectors_strictly_sorted_loop(
     entries: @[SortedSlotVectorEntry],
     entry_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length && idx >= 1u64 && idx <= entry_count
     terminates by entry_count - idx {
     transition idx < entry_count {
@@ -1804,7 +1804,7 @@ machine slot_vectors_strictly_sorted_loop(
 machine slot_vectors_strictly_sorted(
     entries: @[SortedSlotVectorEntry],
     entry_count: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length {
     match entry_count <= 1u64 {
         true -> true,

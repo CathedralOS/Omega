@@ -41,26 +41,26 @@ public const STATUS_MISSING_SEMANTIC_FORMAL: u8 = 22;
 public const STATUS_CAPACITY_EXCEEDED: u8 = 23;
 
 public data CallbackPlacement [copy] {
-    has_materialization: bool;
-    registrar_invokes_callback: bool;
+    has_materialization: bool8;
+    registrar_invokes_callback: bool8;
     destination_id: u64;
     registrar_application_commitment: u64;
     binder_id: u64;
 }
 
 public data CallbackApplication [copy] {
-    entry_admitted: bool;
+    entry_admitted: bool8;
     application_index: u64;
     registrar_operation: u64;
     registrar_machine: u64;
     body_declaration_id: u64;
-    has_boundary: bool;
+    has_boundary: bool8;
     boundary_id: u64;
     calling_owner_id: u64;
 }
 
 public data EntryParameterSpec [copy] {
-    is_semantic_formal: bool;
+    is_semantic_formal: bool8;
     formal_ordinal: u64;
     parameter_identity: u64;
     native_ordinal: u64;
@@ -74,7 +74,7 @@ public data CallbackOccurrence [copy] {
     terminal_operation: u64;
     callback_thunk_id: u64;
     thunk_caller_psi: u64;
-    has_thunk_placement_index: bool;
+    has_thunk_placement_index: bool8;
     thunk_placement_index: u64;
     thunk_artifact_psi: u64;
     thunk_entry_machine: u64;
@@ -86,7 +86,7 @@ public data CallbackOccurrence [copy] {
 }
 
 public data ProjectedCallbackArgument [copy] {
-    registrar_invokes_callback: bool;
+    registrar_invokes_callback: bool8;
     registrar_machine: u64;
     terminal_operation: u64;
     placement_index: u64;
@@ -104,7 +104,7 @@ public data ProjectionResult [copy] {
 
 public data CanonicalBody [copy] {
     machine_id: u64;
-    has_declaration: bool;
+    has_declaration: bool8;
     declaration_id: u64;
     formal_count: u64;
     formals: [u64; 16];
@@ -112,13 +112,13 @@ public data CanonicalBody [copy] {
 
 public data InstalledCalling [copy] {
     abi_id: u64;
-    has_owner: bool;
+    has_owner: bool8;
     owner_id: u64;
     target_id: u64;
     commitment: u64;
     recomputed_commitment: u64;
     plan_id: u64;
-    has_dispatch_only_formal: bool;
+    has_dispatch_only_formal: bool8;
     parameter_count: u64;
     expected_parameters: [EntryParameterSpec; 16];
 }
@@ -131,7 +131,7 @@ public data BoundaryAbiBinding [copy] {
 public data AdmissionContext [copy] {
     plan_psi: u64;
     target_id: u64;
-    has_installed_interrupts: bool;
+    has_installed_interrupts: bool8;
     machine_count: u64;
     machines: [CanonicalBody; 32];
     application_count: u64;
@@ -175,14 +175,14 @@ public data FormalPair [copy] {
 }
 
 data BoundaryAbiLookup [copy] {
-    found: bool;
+    found: bool8;
     abi_id: u64;
 }
 
 machine calling_key_less_than(
     left_calling: InstalledCalling,
     right_calling: InstalledCalling
-) -> bool {
+) -> bool8 {
     let left_has_owner: u8 = match left_calling.has_owner {
         true -> 1,
         _ -> 0
@@ -198,14 +198,14 @@ machine calling_key_less_than(
 machine calling_key_equals(
     left_calling: InstalledCalling,
     right_calling: InstalledCalling
-) -> bool {
+) -> bool8 {
     left_calling.abi_id == right_calling.abi_id && left_calling.has_owner == right_calling.has_owner && (!left_calling.has_owner || left_calling.owner_id == right_calling.owner_id)
 }
 
 machine formal_pair_less_than(
     left_pair: FormalPair,
     right_pair: FormalPair
-) -> bool {
+) -> bool8 {
     left_pair.formal_ordinal < right_pair.formal_ordinal || (left_pair.formal_ordinal == right_pair.formal_ordinal && left_pair.native_ordinal < right_pair.native_ordinal)
 }
 
@@ -226,7 +226,7 @@ public machine project_native_callback_arguments(
             out
         },
         _ -> {
-            mutable seen_placements: [bool; 32];
+            mutable seen_placements: [bool8; 32];
             project_occurrence_step(
                 applications,
                 application_count,
@@ -255,7 +255,7 @@ public machine project_native_callback_arguments(
         placement_count: u64,
         occurrences: @[CallbackOccurrence],
         occurrence_count: u64,
-        seen_placements: @mutable [bool],
+        seen_placements: @mutable [bool8],
         step_index: u64,
         result_state: @mutable ProjectionResult
     )
@@ -341,8 +341,8 @@ public machine prepare_callback_entries(
             let machine_count: u64 = context.machine_count;
             let occurrence_count: u64 = context.occurrence_count;
             let calling_count: u64 = context.calling_count;
-            let need_bodies: bool = occurrence_count > 0 || context.has_installed_interrupts;
-            let bodies_ok: bool = match need_bodies {
+            let need_bodies: bool8 = occurrence_count > 0 || context.has_installed_interrupts;
+            let bodies_ok: bool8 = match need_bodies {
                 true -> {
                     initialize_index_sequence(@mutable idx.machine_order[..], machine_count, 0);
                     match machine_count > 1 && !machines_order_is_sorted(context, @idx.machine_order[..], machine_count) {
@@ -381,7 +381,7 @@ public machine prepare_callback_entries(
                                     idx
                                 },
                                 _ -> {
-                                    let apps_unique: bool = check_applications_unique(context, @idx.occurrence_order[..], occurrence_count);
+                                    let apps_unique: bool8 = check_applications_unique(context, @idx.occurrence_order[..], occurrence_count);
                                     match !apps_unique {
                                         true -> {
                                             idx.machine_order_count = 0;
@@ -439,7 +439,7 @@ public machine prepare_callback_entries(
         context: @AdmissionContext,
         order: @[u64],
         machine_count: u64
-    ) -> bool
+    ) -> bool8
         requires machine_count <= order.length, machine_count <= MAX_MACHINES {
         match machine_count <= 1 {
             true -> true,
@@ -451,7 +451,7 @@ public machine prepare_callback_entries(
             order: @[u64],
             machine_count: u64,
             item_index: u64
-        ) -> bool
+        ) -> bool8
             requires machine_count <= order.length, machine_count <= MAX_MACHINES, item_index >= 1, item_index <= machine_count
             terminates by machine_count - item_index {
             transition item_index < machine_count {
@@ -518,7 +518,7 @@ public machine prepare_callback_entries(
         order: @[u64],
         machine_count: u64,
         item_index: u64
-    ) -> bool
+    ) -> bool8
         requires machine_count <= order.length, machine_count <= MAX_MACHINES, item_index >= 1, item_index <= machine_count
         terminates by machine_count - item_index {
         transition item_index < machine_count {
@@ -538,7 +538,7 @@ public machine prepare_callback_entries(
         context: @AdmissionContext,
         order: @[u64],
         occurrence_count: u64
-    ) -> bool
+    ) -> bool8
         requires occurrence_count <= order.length, occurrence_count <= MAX_OCCURRENCES {
         match occurrence_count <= 1 {
             true -> true,
@@ -550,7 +550,7 @@ public machine prepare_callback_entries(
             order: @[u64],
             occurrence_count: u64,
             item_index: u64
-        ) -> bool
+        ) -> bool8
             requires occurrence_count <= order.length, occurrence_count <= MAX_OCCURRENCES, item_index >= 1, item_index <= occurrence_count
             terminates by occurrence_count - item_index {
             transition item_index < occurrence_count {
@@ -617,7 +617,7 @@ public machine prepare_callback_entries(
         order: @[u64],
         occurrence_count: u64,
         item_index: u64
-    ) -> bool
+    ) -> bool8
         requires occurrence_count <= order.length, occurrence_count <= MAX_OCCURRENCES, item_index >= 1, item_index <= occurrence_count
         terminates by occurrence_count - item_index {
         transition item_index < occurrence_count {
@@ -637,7 +637,7 @@ public machine prepare_callback_entries(
         context: @AdmissionContext,
         order: @[u64],
         occurrence_count: u64
-    ) -> bool
+    ) -> bool8
         requires occurrence_count <= order.length, occurrence_count <= MAX_OCCURRENCES {
         transition {
             occurrence_count <= 1 -> true,
@@ -663,7 +663,7 @@ public machine prepare_callback_entries(
             order: @[u64],
             occurrence_count: u64,
             item_index: u64
-        ) -> bool
+        ) -> bool8
             requires occurrence_count <= order.length, occurrence_count <= MAX_OCCURRENCES, item_index >= 1, item_index <= occurrence_count
             terminates by occurrence_count - item_index {
             transition item_index < occurrence_count {
@@ -746,7 +746,7 @@ public machine prepare_callback_entries(
             items: @[u64],
             value_count: u64,
             value_index: u64
-        ) -> bool
+        ) -> bool8
             requires value_count <= items.length, value_index >= 1, value_index <= value_count
             terminates by value_count - value_index {
             transition value_index < value_count {
@@ -764,7 +764,7 @@ public machine prepare_callback_entries(
         context: @AdmissionContext,
         order: @[u64],
         calling_count: u64
-    ) -> bool
+    ) -> bool8
         requires calling_count <= order.length, calling_count <= MAX_CALLING {
         match calling_count <= 1 {
             true -> true,
@@ -776,7 +776,7 @@ public machine prepare_callback_entries(
             order: @[u64],
             calling_count: u64,
             item_index: u64
-        ) -> bool
+        ) -> bool8
             requires calling_count <= order.length, calling_count <= MAX_CALLING, item_index >= 1, item_index <= calling_count
             terminates by calling_count - item_index {
             transition item_index < calling_count {
@@ -849,7 +849,7 @@ public machine prepare_callback_entries(
         order: @[u64],
         calling_count: u64,
         item_index: u64
-    ) -> bool
+    ) -> bool8
         requires calling_count <= order.length, calling_count <= MAX_CALLING, item_index >= 1, item_index <= calling_count
         terminates by calling_count - item_index {
         transition item_index < calling_count {
@@ -989,7 +989,7 @@ machine find_boundary_abi(
         boundary_abi_count: u64,
         boundary_id: u64,
         binding_index: u64,
-        found: bool,
+        found: bool8,
         abi_id: u64
     ) -> BoundaryAbiLookup
         requires boundary_abi_count <= 32, binding_index <= boundary_abi_count
@@ -1080,7 +1080,7 @@ machine u64_slices_equal(
     right_slice: @[u64],
     element_count: u64,
     element_index: u64
-) -> bool
+) -> bool8
     requires element_count <= left_slice.length, element_count <= right_slice.length, element_index <= element_count
     terminates by element_count - element_index {
     transition element_index < element_count {
@@ -1116,7 +1116,7 @@ public machine admit_callback_entries(
                     out
                 },
                 _ -> {
-                    mutable seen_occ_slots: [bool; 32];
+                    mutable seen_occ_slots: [bool8; 32];
                     admit_proposal_step(context, prepared_index, proposals, proposal_count, @mutable seen_occ_slots[..], 0, @mutable out);
                     match out.status != STATUS_OK {
                         true -> {
@@ -1134,7 +1134,7 @@ public machine admit_callback_entries(
         prepared_index: @PreparedEntriesIndex,
         proposals: @[ProjectedCallbackArgument],
         proposal_count: u64,
-        seen_occ_slots: @mutable [bool],
+        seen_occ_slots: @mutable [bool8],
         step_index: u64,
         result_state: @mutable AdmissionResult
     )
@@ -1220,7 +1220,7 @@ public machine admit_callback_entries(
         occurrence: CallbackOccurrence,
         entry_out: @mutable AdmittedCallbackEntry
     ) -> u8 {
-        let identity_ok: bool = callback_application.entry_admitted && callback_application.application_index == occurrence.application_index
+        let identity_ok: bool8 = callback_application.entry_admitted && callback_application.application_index == occurrence.application_index
             && callback_application.registrar_operation == occurrence.terminal_operation && occurrence.thunk_caller_psi == context.plan_psi && occurrence.has_thunk_placement_index
             && occurrence.thunk_placement_index == occurrence.placement_index && occurrence.thunk_artifact_psi == context.plan_psi;
         transition !identity_ok {
@@ -1235,7 +1235,7 @@ public machine admit_callback_entries(
                             true -> STATUS_CAPACITY_EXCEEDED,
                             _ -> {
                                 let formal_count: u64 = body.formal_count;
-                                let body_ok: bool = body.has_declaration && body.declaration_id == callback_application.body_declaration_id && formal_count == occurrence.thunk_formal_count
+                                let body_ok: bool8 = body.has_declaration && body.declaration_id == callback_application.body_declaration_id && formal_count == occurrence.thunk_formal_count
                                     && u64_slices_equal(@body.formals[..], @occurrence.thunk_formals[..], formal_count, 0);
                                 match !body_ok {
                                     true -> STATUS_BODY_FORMALS_DRIFT,
@@ -1303,7 +1303,7 @@ public machine admit_callback_entries(
     ) -> u8
         requires formal_count <= MAX_FORMALS {
         mutable pairs: [FormalPair; 16];
-        let params_ok: bool = collect_formal_pairs(inbound, occurrence, formal_count, 0, @mutable pairs[..]);
+        let params_ok: bool8 = collect_formal_pairs(inbound, occurrence, formal_count, 0, @mutable pairs[..]);
         transition !params_ok {
             true -> STATUS_PARAMETER_ORIGIN_OR_PLACEMENT_DRIFT,
             _ -> {
@@ -1314,7 +1314,7 @@ public machine admit_callback_entries(
                 match formal_count > 1 && formal_pairs_have_duplicate(@pairs[..], formal_count, 1) {
                     true -> STATUS_DUPLICATE_SEMANTIC_FORMAL,
                     _ -> {
-                        let mapped_ok: bool = match formal_pairs_match_body_formals(@pairs[..], @body.formals[..], formal_count, 0) {
+                        let mapped_ok: bool8 = match formal_pairs_match_body_formals(@pairs[..], @body.formals[..], formal_count, 0) {
                             true -> {
                                 copy_ordinals_in_order(@pairs[..], formal_count, 0, @mutable entry_out.inbound_ordinals[..]);
                                 true
@@ -1343,14 +1343,14 @@ public machine admit_callback_entries(
             formal_count: u64,
             formal_index: u64,
             pairs: @mutable [FormalPair]
-        ) -> bool
+        ) -> bool8
             requires formal_count <= pairs.length, formal_count <= MAX_FORMALS, formal_index <= formal_count
             terminates by formal_count - formal_index {
             transition formal_index < formal_count {
                 true -> {
                     let expected_param: EntryParameterSpec = inbound.expected_parameters[formal_index];
                     let actual_param: EntryParameterSpec = occurrence.entry_parameters[formal_index];
-                    let ok: bool = actual_param.is_semantic_formal && expected_param.is_semantic_formal && actual_param.formal_ordinal == expected_param.formal_ordinal
+                    let ok: bool8 = actual_param.is_semantic_formal && expected_param.is_semantic_formal && actual_param.formal_ordinal == expected_param.formal_ordinal
                         && actual_param.parameter_identity == expected_param.parameter_identity && actual_param.native_ordinal == expected_param.native_ordinal
                         && actual_param.placement_id == expected_param.placement_id && actual_param.shape_id == expected_param.shape_id;
                     match ok {
@@ -1371,7 +1371,7 @@ public machine admit_callback_entries(
         machine formal_pairs_are_sorted(
             pairs: @[FormalPair],
             pair_count: u64
-        ) -> bool
+        ) -> bool8
             requires pair_count <= pairs.length {
             match pair_count <= 1 {
                 true -> true,
@@ -1382,7 +1382,7 @@ public machine admit_callback_entries(
                 pairs: @[FormalPair],
                 item_count: u64,
                 item_index: u64
-            ) -> bool
+            ) -> bool8
                 requires item_count <= pairs.length, item_index >= 1, item_index <= item_count
                 terminates by item_count - item_index {
                 transition item_index < item_count {
@@ -1441,7 +1441,7 @@ public machine admit_callback_entries(
             pairs: @[FormalPair],
             pair_count: u64,
             pair_index: u64
-        ) -> bool
+        ) -> bool8
             requires pair_count <= pairs.length, pair_index >= 1, pair_index <= pair_count
             terminates by pair_count - pair_index {
             transition pair_index < pair_count {
@@ -1459,7 +1459,7 @@ public machine admit_callback_entries(
             formals: @[u64],
             pair_count: u64,
             pair_index: u64
-        ) -> bool
+        ) -> bool8
             requires pair_count <= pairs.length, pair_count <= formals.length, pair_index <= pair_count
             terminates by pair_count - pair_index {
             transition pair_index < pair_count {
@@ -1495,7 +1495,7 @@ public machine admit_callback_entries(
             pair_count: u64,
             formal_index: u64,
             destination: @mutable [u64]
-        ) -> bool
+        ) -> bool8
             requires pair_count <= pairs.length, pair_count <= formals.length, pair_count <= destination.length, formal_index <= pair_count
             terminates by pair_count - formal_index {
             transition formal_index < pair_count {
@@ -1646,7 +1646,7 @@ machine initialize_index_sequence_unbounded(
 machine unbounded_calling_key_less_than(
     left_calling: UnboundedInstalledCalling,
     right_calling: UnboundedInstalledCalling
-) -> bool {
+) -> bool8 {
     let left_has_owner: u32 = match left_calling.has_owner != 0u32 {
         true -> 1u32,
         false -> 0u32
@@ -1662,9 +1662,9 @@ machine unbounded_calling_key_less_than(
 machine unbounded_calling_key_equals(
     left_calling: UnboundedInstalledCalling,
     right_calling: UnboundedInstalledCalling
-) -> bool {
-    let left_has_owner: bool = left_calling.has_owner != 0u32;
-    let right_has_owner: bool = right_calling.has_owner != 0u32;
+) -> bool8 {
+    let left_has_owner: bool8 = left_calling.has_owner != 0u32;
+    let right_has_owner: bool8 = right_calling.has_owner != 0u32;
     left_calling.abi_id == right_calling.abi_id && left_has_owner == right_has_owner && (!left_has_owner || left_calling.owner_id == right_calling.owner_id)
 }
 
@@ -1755,7 +1755,7 @@ machine unbounded_machines_are_sorted(
     order: @[u64],
     machine_count: u64,
     order_index: u64
-) -> bool
+) -> bool8
     requires machine_count <= order.length && order_index <= machine_count
     terminates by machine_count - order_index {
     transition machine_count > 1u64 && order_index < machine_count - 1u64 {
@@ -1855,7 +1855,7 @@ machine unbounded_machines_have_duplicate(
     order: @[u64],
     machine_count: u64,
     order_index: u64
-) -> bool
+) -> bool8
     requires machine_count <= order.length && order_index <= machine_count
     terminates by machine_count - order_index {
     transition machine_count > 1u64 && order_index < machine_count - 1u64 {
@@ -1876,7 +1876,7 @@ machine unbounded_occurrences_are_sorted(
     order: @[u64],
     occurrence_count: u64,
     order_index: u64
-) -> bool
+) -> bool8
     requires occurrence_count <= order.length && order_index <= occurrence_count
     terminates by occurrence_count - order_index {
     transition occurrence_count > 1u64 && order_index < occurrence_count - 1u64 {
@@ -1976,7 +1976,7 @@ machine unbounded_occurrences_have_duplicate(
     order: @[u64],
     occurrence_count: u64,
     order_index: u64
-) -> bool
+) -> bool8
     requires occurrence_count <= order.length && order_index <= occurrence_count
     terminates by occurrence_count - order_index {
     transition occurrence_count > 1u64 && order_index < occurrence_count - 1u64 {
@@ -1997,7 +1997,7 @@ machine unbounded_applications_strictly_increasing(
     order: @[u64],
     occurrence_count: u64,
     order_index: u64
-) -> bool
+) -> bool8
     requires occurrence_count <= order.length && order_index <= occurrence_count
     terminates by occurrence_count - order_index {
     transition occurrence_count > 1u64 && order_index < occurrence_count - 1u64 {
@@ -2111,7 +2111,7 @@ machine unbounded_u64_has_duplicate(
     items: @[u64],
     value_count: u64,
     value_index: u64
-) -> bool
+) -> bool8
     requires value_count <= items.length && value_index <= value_count
     terminates by value_count - value_index {
     transition value_count > 1u64 && value_index < value_count - 1u64 {
@@ -2129,7 +2129,7 @@ machine unbounded_calling_are_sorted(
     order: @[u64],
     calling_count: u64,
     order_index: u64
-) -> bool
+) -> bool8
     requires calling_count <= order.length && order_index <= calling_count
     terminates by calling_count - order_index {
     transition calling_count > 1u64 && order_index < calling_count - 1u64 {
@@ -2229,7 +2229,7 @@ machine unbounded_calling_have_duplicate(
     order: @[u64],
     calling_count: u64,
     order_index: u64
-) -> bool
+) -> bool8
     requires calling_count <= order.length && order_index <= calling_count
     terminates by calling_count - order_index {
     transition calling_count > 1u64 && order_index < calling_count - 1u64 {
@@ -2249,7 +2249,7 @@ public machine prepare_callback_entries_unbounded(
     machines: @[UnboundedCanonicalBody],
     occurrences: @[UnboundedCallbackOccurrence],
     calling: @[UnboundedInstalledCalling],
-    has_installed_interrupts: bool,
+    has_installed_interrupts: bool8,
     machine_order: @mutable [u64],
     occurrence_order: @mutable [u64],
     calling_order: @mutable [u64],
@@ -2258,8 +2258,8 @@ public machine prepare_callback_entries_unbounded(
     let machine_count: u64 = machines.length;
     let occurrence_count: u64 = occurrences.length;
     let calling_count: u64 = calling.length;
-    let need_bodies: bool = occurrence_count > 0u64 || has_installed_interrupts;
-    let exceeds_capacity: bool = (need_bodies && machine_order.length < machine_count) || (occurrence_count > 0u64 && (occurrence_order.length < occurrence_count
+    let need_bodies: bool8 = occurrence_count > 0u64 || has_installed_interrupts;
+    let exceeds_capacity: bool8 = (need_bodies && machine_order.length < machine_count) || (occurrence_count > 0u64 && (occurrence_order.length < occurrence_count
         || calling_order.length < calling_count || app_scratch.length < occurrence_count));
     match exceeds_capacity {
         true ->
@@ -2270,7 +2270,7 @@ public machine prepare_callback_entries_unbounded(
                 status: STATUS_CAPACITY_EXCEEDED as u64
             },
         false -> {
-            let bodies_ok: bool = match need_bodies {
+            let bodies_ok: bool8 = match need_bodies {
                 true -> {
                     initialize_index_sequence_unbounded(machine_order, machine_count, 0u64);
                     match machine_count > 1u64 && !unbounded_machines_are_sorted(machines, @machine_order[..], machine_count, 0u64) {
@@ -2323,7 +2323,7 @@ public machine prepare_callback_entries_unbounded(
                                         status: STATUS_DUPLICATE_PLACEMENT as u64
                                     },
                                 false -> {
-                                    let apps_unique: bool = match occurrence_count <= 1u64 {
+                                    let apps_unique: bool8 = match occurrence_count <= 1u64 {
                                         true -> true,
                                         false ->
                                             match unbounded_applications_strictly_increasing(occurrences, @occurrence_order[..], occurrence_count, 0u64) {
@@ -2484,7 +2484,7 @@ machine unbounded_scan_boundary_abis(
     boundary_abis: @[BoundaryAbiBinding],
     boundary_id: u64,
     binding_index: u64,
-    found: bool,
+    found: bool8,
     abi_id: u64
 ) -> BoundaryAbiLookup
     requires binding_index <= boundary_abis.length
@@ -2572,7 +2572,7 @@ machine unbounded_u64_ranges_equal(
     right_start: u64,
     element_count: u64,
     element_index: u64
-) -> bool
+) -> bool8
     requires left_start <= left_slice.length
         && element_count <= left_slice.length - left_start
         && right_start <= right_slice.length
@@ -2597,7 +2597,7 @@ machine unbounded_collect_formal_pairs(
     formal_count: u64,
     formal_index: u64,
     pairs: @mutable [FormalPair]
-) -> bool
+) -> bool8
     requires expected_start <= expected_params.length
         && formal_count <= expected_params.length - expected_start
         && actual_start <= actual_params.length
@@ -2609,7 +2609,7 @@ machine unbounded_collect_formal_pairs(
         true -> {
             let expected_param: EntryParameterSpec = expected_params[expected_start + formal_index];
             let actual_param: EntryParameterSpec = actual_params[actual_start + formal_index];
-            let ok: bool = actual_param.is_semantic_formal && expected_param.is_semantic_formal && actual_param.formal_ordinal == expected_param.formal_ordinal
+            let ok: bool8 = actual_param.is_semantic_formal && expected_param.is_semantic_formal && actual_param.formal_ordinal == expected_param.formal_ordinal
                 && actual_param.parameter_identity == expected_param.parameter_identity && actual_param.native_ordinal == expected_param.native_ordinal
                 && actual_param.placement_id == expected_param.placement_id && actual_param.shape_id == expected_param.shape_id;
             match ok {
@@ -2631,7 +2631,7 @@ machine unbounded_formal_pairs_are_sorted(
     pairs: @[FormalPair],
     pair_count: u64,
     pair_index: u64
-) -> bool
+) -> bool8
     requires pair_count <= pairs.length && pair_index <= pair_count
     terminates by pair_count - pair_index {
     transition pair_count > 1u64 && pair_index < pair_count - 1u64 {
@@ -2723,7 +2723,7 @@ machine unbounded_formal_pairs_have_duplicate(
     pairs: @[FormalPair],
     pair_count: u64,
     pair_index: u64
-) -> bool
+) -> bool8
     requires pair_count <= pairs.length && pair_index <= pair_count
     terminates by pair_count - pair_index {
     transition pair_count > 1u64 && pair_index < pair_count - 1u64 {
@@ -2742,7 +2742,7 @@ machine unbounded_formal_pairs_match_body_formals(
     formal_start: u64,
     pair_count: u64,
     pair_index: u64
-) -> bool
+) -> bool8
     requires pair_count <= pairs.length && formal_start <= formals.length && pair_count <= formals.length - formal_start && pair_index <= pair_count
     terminates by pair_count - pair_index {
     transition pair_index < pair_count {
@@ -2809,7 +2809,7 @@ machine unbounded_map_ordinals_by_search(
     formal_index: u64,
     destination: @mutable [u64],
     destination_start: u64
-) -> bool
+) -> bool8
     requires pair_count <= pairs.length
         && formal_start <= formals.length
         && pair_count <= formals.length - formal_start
@@ -2860,7 +2860,7 @@ machine admit_one_unbounded(
         && entry_index < out_entries.length
         && ordinal_cursor <= out_ordinals.length
     ensures result.ordinal_count <= out_ordinals.length {
-    let identity_ok: bool = callback_application.entry_admitted && callback_application.application_index == occurrence.application_index && callback_application.registrar_operation == occurrence.terminal_operation
+    let identity_ok: bool8 = callback_application.entry_admitted && callback_application.application_index == occurrence.application_index && callback_application.registrar_operation == occurrence.terminal_operation
         && occurrence.thunk_caller_psi == plan_psi && occurrence.has_thunk_placement_index != 0u64 && occurrence.thunk_placement_index == occurrence.placement_index
         && occurrence.thunk_artifact_psi == plan_psi;
     match !identity_ok {
@@ -3004,7 +3004,7 @@ machine admit_one_unbounded(
                                                                                                                 status: STATUS_CAPACITY_EXCEEDED as u64
                                                                                                             },
                                                                                                         false -> {
-                                                                                                            let params_ok: bool = unbounded_collect_formal_pairs(
+                                                                                                            let params_ok: bool8 = unbounded_collect_formal_pairs(
                                                                                                                 calling_expected_params,
                                                                                                                 inbound_param_start,
                                                                                                                 occ_entry_params,
@@ -3053,7 +3053,7 @@ machine admit_one_unbounded(
                                                                                                                                 status: STATUS_DUPLICATE_SEMANTIC_FORMAL as u64
                                                                                                                             },
                                                                                                                         false -> {
-                                                                                                                            let mapped_ok: bool = match unbounded_formal_pairs_match_body_formals(
+                                                                                                                            let mapped_ok: bool8 = match unbounded_formal_pairs_match_body_formals(
                                                                                                                                     @pair_scratch[..],
                                                                                                                                     machine_formals,
                                                                                                                                     body_formal_start,

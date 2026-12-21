@@ -116,7 +116,7 @@ public data RelocationFreeImageAddressView [copy] {
 
 machine is_reserved_entry_name(
     name: @[u8]
-) -> bool {
+) -> bool8 {
     let m1: [u8; 4] = "main";
     let m2: [u8; 5] = "_main";
     |tm|::bytes_eq(name, @m1[..]) || |tm|::bytes_eq(name, @m2[..])
@@ -213,7 +213,7 @@ machine check_symbols(
         target_m: u64,
         j: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= syms.length
         requires j <= limit
         terminates by limit - j {
@@ -233,7 +233,7 @@ machine check_symbols(
         cur_name: @[u8],
         j: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= syms.length
         requires j <= limit
         terminates by limit - j {
@@ -299,7 +299,7 @@ machine check_symbols(
                                                                                         match next_cursor > hdr.text_byte_count {
                                                                                             true -> ERR_SYMBOL_OUTSIDE_TEXT_SECTION,
                                                                                             _ -> {
-                                                                                                let is_entry: bool = sym.machine_id == hdr.semantic_entry;
+                                                                                                let is_entry: bool8 = sym.machine_id == hdr.semantic_entry;
                                                                                                 let expected_role: u8 = match is_entry {
                                                                                                     true -> ROLE_SEMANTIC_ENTRY_V1,
                                                                                                     _ -> ROLE_PRIVATE_FUNCTION_V1
@@ -361,7 +361,7 @@ machine check_imports_and_calls(
     foreign_calls: @[RelocationFreeForeignCallView],
     fixed_activations: @[RelocationFreeFixedActivationView],
     name_pool: @[u8],
-    used_scratch: @mutable [bool]
+    used_scratch: @mutable [bool8]
 ) -> u8
     requires imports.length <= used_scratch.length {
     let imp_err: u8 = scan_imports(symbols_len, imports, name_pool, 0u64, false, 0u64, 0u32);
@@ -384,7 +384,7 @@ machine check_imports_and_calls(
         imps: @[RelocationFreeImportView],
         pool: @[u8],
         i: u64,
-        has_last: bool,
+        has_last: bool8,
         last_b: u64,
         last_o: u32
     ) -> u8
@@ -400,7 +400,7 @@ machine check_imports_and_calls(
                         match imp.symbol_id != expected_id {
                             true -> ERR_NON_CANONICAL_FOREIGN_IMPORT_ID,
                             _ -> {
-                                let ordered_ok: bool = !has_last || imp.boundary_id > last_b || (imp.boundary_id == last_b && imp.ordinal > last_o);
+                                let ordered_ok: bool8 = !has_last || imp.boundary_id > last_b || (imp.boundary_id == last_b && imp.ordinal > last_o);
                                 match !ordered_ok {
                                     true -> ERR_NON_CANONICAL_FOREIGN_IMPORT_ORDER,
                                     _ ->
@@ -439,7 +439,7 @@ machine check_imports_and_calls(
                     _ -> 255u8
                 };
                 let f: RelocationFreeFixedActivationView = fixed[i];
-                let ok: bool = expected_kind != 255u8 && f.state == RES_STATE_FIXED_ACTIVATION && f.kind == expected_kind && f.field_byte_width == 4u8
+                let ok: bool8 = expected_kind != 255u8 && f.state == RES_STATE_FIXED_ACTIVATION && f.kind == expected_kind && f.field_byte_width == 4u8
                     && f.addend == 0i64 && f.callback_count == 0u64 && f.field_section_offset <= U64_MAX - 4u64 && (f.field_section_offset + 4u64) <= hdr.text_byte_count;
                 match ok {
                     true -> check_fixed(hdr, fixed, i + 1u64),
@@ -451,7 +451,7 @@ machine check_imports_and_calls(
     }
 
     machine clear_used(
-        buf: @mutable [bool],
+        buf: @mutable [bool8],
         len: u64,
         i: u64
     )
@@ -472,7 +472,7 @@ machine check_imports_and_calls(
         base_len: u64,
         imps: @[RelocationFreeImportView],
         calls: @[RelocationFreeForeignCallView],
-        used: @mutable [bool],
+        used: @mutable [bool8],
         i: u64,
         used_count: u64
     ) -> u8
@@ -544,7 +544,7 @@ public machine validate_relocation_free_object(
     fixed_activations: @[RelocationFreeFixedActivationView],
     image_addrs: @[RelocationFreeImageAddressView],
     name_pool: @[u8],
-    used_scratch: @mutable [bool]
+    used_scratch: @mutable [bool8]
 ) -> u8
     requires imports.length <= used_scratch.length {
     let policy: |tm|::ObjectTargetPolicy = |tm|::object_target_policy(hdr.arch, hdr.object_format);

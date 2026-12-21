@@ -29,7 +29,7 @@ public data Aarch64StackProbe [copy] {
 }
 
 public data Aarch64RegDecode [copy] {
-    ok: bool;
+    ok: bool8;
     kind: u8;
     number: u8;
 }
@@ -38,7 +38,7 @@ public data Aarch64FramePlanResult [copy] {
     error: u8;
     bad_view_id: u16;
     split_lower_bytes: u64;
-    has_scratch: bool;
+    has_scratch: bool8;
     scratch: u8;
 }
 
@@ -88,14 +88,14 @@ machine fail_plan(
 
 machine is_pow2_u64(
     x: u64
-) -> bool {
+) -> bool8 {
     x > 0u64 && (x & (x - 1u64)) == 0u64
 }
 
 machine validate_probe(
     frame_size_bytes: u64,
     probe: Aarch64StackProbe
-) -> bool {
+) -> bool8 {
     transition probe.interval_bytes == 0u64 || !is_pow2_u64(probe.interval_bytes) || probe.interval_bytes > MAX_STACK_PROBE_INTERVAL_BYTES {
         true -> false,
         _ -> {
@@ -169,7 +169,7 @@ machine all_direct_scaled(
     slots: @[Aarch64FrameSlot],
     lower_bytes: u64,
     slot_index: u64
-) -> bool
+) -> bool8
     requires slot_index <= slots.length
     terminates by slots.length - slot_index {
     transition slot_index < slots.length {
@@ -188,8 +188,8 @@ machine find_scratch(
     slots: @[Aarch64FrameSlot],
     lower_bytes: u64,
     slot_index: u64,
-    x16_free: bool,
-    x17_free: bool
+    x16_free: bool8,
+    x17_free: bool8
 ) -> Aarch64FramePlanResult
     requires slot_index <= slots.length
     terminates by slots.length - slot_index {
@@ -199,11 +199,11 @@ machine find_scratch(
             transition !dec.ok {
                 true -> fail_plan(FRAME_ERR_UNKNOWN_VIEW, slots[slot_index].view_id),
                 _ -> {
-                    let next16: bool = match dec.kind == REG_KIND_X && dec.number == 16u8 {
+                    let next16: bool8 = match dec.kind == REG_KIND_X && dec.number == 16u8 {
                         true -> false,
                         _ -> x16_free
                     };
-                    let next17: bool = match dec.kind == REG_KIND_X && dec.number == 17u8 {
+                    let next17: bool8 = match dec.kind == REG_KIND_X && dec.number == 17u8 {
                         true -> false,
                         _ -> x17_free
                     };
@@ -238,7 +238,7 @@ machine find_scratch(
 }
 
 public machine plan_aapcs64_frame_protocol(
-    model_is_canonical: bool,
+    model_is_canonical: bool8,
     frame_size_bytes: u64,
     probe: Aarch64StackProbe,
     slots: @[Aarch64FrameSlot]

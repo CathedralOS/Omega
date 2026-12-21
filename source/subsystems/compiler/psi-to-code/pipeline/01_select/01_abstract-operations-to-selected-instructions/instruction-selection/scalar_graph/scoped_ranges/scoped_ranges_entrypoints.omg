@@ -7,7 +7,7 @@ use scoped_ranges.omg as sr;
 public machine is_narrow_or_boolean_entry_scalar(
     scalar_kind: |ft|::ScalarTypeKind,
     int_bits: u64
-) -> bool {
+) -> bool8 {
     |ft|::is_narrow_or_boolean_entry_scalar(scalar_kind, int_bits)
 }
 
@@ -40,11 +40,11 @@ public machine schedule_rpo_worklist_block(
     block_index: u64,
     cur_rpo_pos: u64,
     rpo_position: @[u64],
-    current_pass_active: bool,
+    current_pass_active: bool8,
     current_pass: @mutable [u64],
-    in_current_pass: @mutable [bool],
+    in_current_pass: @mutable [bool8],
     next_pass: @mutable [u64],
-    in_next_pass: @mutable [bool],
+    in_next_pass: @mutable [bool8],
     counts: |sr|::RpoWorklistCounts
 ) -> |sr|::RpoWorklistCounts
     requires counts.current_len <= current_pass.length
@@ -66,9 +66,9 @@ public machine schedule_rpo_worklist_block(
 
 public machine advance_rpo_worklist_pass(
     current_pass: @mutable [u64],
-    in_current_pass: @mutable [bool],
+    in_current_pass: @mutable [bool8],
     next_pass: @[u64],
-    in_next_pass: @mutable [bool],
+    in_next_pass: @mutable [bool8],
     counts: |sr|::RpoWorklistCounts
 ) -> |sr|::RpoWorklistCounts
     requires counts.current_len <= current_pass.length
@@ -80,7 +80,7 @@ public machine advance_rpo_worklist_pass(
 
 public machine pop_min_rpo_worklist_block(
     current_pass: @mutable [u64],
-    in_current_pass: @mutable [bool],
+    in_current_pass: @mutable [bool8],
     current_len: u64
 ) -> |sr|::RpoPopOutcome
     requires current_len <= current_pass.length
@@ -96,8 +96,8 @@ public machine compute_cfg_rpo_and_loop_headers(
     stack_nodes: @mutable [u32],
     stack_cursors: @mutable [u32],
     rpo_out: @mutable [u32],
-    reachable_out: @mutable [bool],
-    is_loop_header_out: @mutable [bool]
+    reachable_out: @mutable [bool8],
+    is_loop_header_out: @mutable [bool8]
 ) -> u64
     requires succ_spans.length <= 1073741823u64
     requires succ_pool.length <= 1073741823u64
@@ -133,17 +133,17 @@ public machine project_function_selection_transport_into(
     source_edges: @[|ft|::SourceEdgeSpec],
     def_ranges: @[|ft|::DefValueRange],
     block_refinements: @[|ft|::SourceBlockRefinement],
-    normalize_entry_integers: bool,
-    seeded_canonical: @[bool],
+    normalize_entry_integers: bool8,
+    seeded_canonical: @[bool8],
     disqualified_blocks: @[u64],
     disqualified_len: u64,
     reg_ranges_out: @mutable [|ft|::RegisterRangeEntry],
     block_offsets_out: @mutable [u64],
     block_entries_out: @mutable [|ft|::RegisterRangeEntry],
     summaries_scratch: @mutable [|ft|::RegisterDefSummary],
-    pre_trap_scratch: @mutable [bool],
-    unnormalized_scratch: @mutable [bool],
-    canonical_scratch: @mutable [bool],
+    pre_trap_scratch: @mutable [bool8],
+    unnormalized_scratch: @mutable [bool8],
+    canonical_scratch: @mutable [bool8],
     param_offsets_scratch: @mutable [u64],
     param_cursors_scratch: @mutable [u64],
     param_args_scratch: @mutable [u64],

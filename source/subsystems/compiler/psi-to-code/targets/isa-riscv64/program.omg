@@ -55,8 +55,8 @@ public data RvProgramOptimizeResult [copy] {
 }
 
 public data RvCarrierBounds [copy] {
-    valid: bool;
-    is_signed: bool;
+    valid: bool8;
+    is_signed: bool8;
     bits: u8;
     min_value: i64;
     max_value: i64;
@@ -102,7 +102,7 @@ machine optimize_blocks_rev_loop(
     remaining: u64,
     blocks: @mutable [RvBlockSpan],
     code: @[|bnd|::RvSelectedInst],
-    has_next: bool,
+    has_next: bool8,
     next_block_id: u64,
     acc_count: u64,
     elided: u64
@@ -238,7 +238,7 @@ public machine rv_select_normalize_into(
     dest: |bnd|::RvRegSpec,
     src: |bnd|::RvRegSpec,
     bits: u8,
-    is_signed: bool
+    is_signed: bool8
 ) -> u64
     requires count <= out.length
     ensures result <= out.length {

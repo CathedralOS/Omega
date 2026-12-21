@@ -13,7 +13,7 @@ public machine run_inputs_and_suppliers_test<const Test: NativeDriverInputsAndSu
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -214,7 +214,7 @@ public machine test_installation_assumptions_and_supplier_dag()
             false -> {},
             true -> {
                 let id: u64 = idx + 1u64;
-                let has_next: bool = idx + 1u64 < nodes.length;
+                let has_next: bool8 = idx + 1u64 < nodes.length;
                 let dep_count: u64 = match has_next {
                     true -> 1u64,
                     false -> 0u64
@@ -269,7 +269,7 @@ public machine test_scalars_description_mode_and_shared_library_anchors()
             is_zero_param_unit: true
         }
     ];
-    mutable has_anchor: bool = false;
+    mutable has_anchor: bool8 = false;
     mutable anchor_id: u64 = 0u64;
     |inputs_mod|::select_data_only_anchor_machine(candidates[0u64..3u64], @mutable has_anchor, @mutable anchor_id);
     require_true(has_anchor && anchor_id == 30u64);

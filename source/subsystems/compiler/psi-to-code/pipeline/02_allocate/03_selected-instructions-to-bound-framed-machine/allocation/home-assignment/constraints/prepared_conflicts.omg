@@ -77,9 +77,9 @@ const BIT64: [u64; 64] = [
 ];
 
 public data DomainPair [copy] {
-    interferes: bool;
-    left_defines: bool;
-    right_defines: bool;
+    interferes: bool8;
+    left_defines: bool8;
+    right_defines: bool8;
 }
 
 public data ConflictEdgeDesc [copy] {
@@ -95,7 +95,7 @@ public data ViewUnitMasks [copy] {
 
 public data PhysicalConflictSummary [copy] {
     max_any_physical_conflicts: u16;
-    uniform_physical_conflicts: bool;
+    uniform_physical_conflicts: bool8;
 }
 
 // =========================================================================
@@ -345,7 +345,7 @@ machine zero_u32_loop(
 machine maybe_inc_u32(
     arr: @mutable [u32],
     slot: u64
-) -> bool
+) -> bool8
     requires slot < arr.length {
     let cur: u32 = arr[slot];
     transition cur < 4294967295u32 {
@@ -362,7 +362,7 @@ machine count_edges_loop(
     domain_count: u64,
     idx: u64,
     offsets: @mutable [u32]
-) -> bool
+) -> bool8
     requires idx <= edges.length && offsets.length > domain_count
     terminates by edges.length - idx {
     transition idx < edges.length {
@@ -375,8 +375,8 @@ machine count_edges_loop(
                 true ->
                     match l != r {
                         true -> {
-                            let ok_l: bool = maybe_inc_u32(offsets, l + 1u64);
-                            let ok_r: bool = match ok_l {
+                            let ok_l: bool8 = maybe_inc_u32(offsets, l + 1u64);
+                            let ok_r: bool8 = match ok_l {
                                 true -> maybe_inc_u32(offsets, r + 1u64),
                                 false -> false
                             };
@@ -397,7 +397,7 @@ machine maybe_add_prefix_u32(
     offsets: @mutable [u32],
     slot: u64,
     prev: u32
-) -> bool
+) -> bool8
     requires slot < offsets.length {
     let cur: u32 = offsets[slot];
     transition cur <= 4294967295u32 - prev {
@@ -413,7 +413,7 @@ machine prefix_sum_u32_loop(
     offsets: @mutable [u32],
     domain_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= domain_count && offsets.length > domain_count
     terminates by domain_count - idx {
     transition idx < domain_count {
@@ -450,7 +450,7 @@ machine maybe_write_neighbor(
     entries: @mutable [u32],
     slot: u64,
     packed: u32
-) -> bool
+) -> bool8
     requires slot < cursors.length {
     let pos: u32 = cursors[slot];
     let pos64: u64 = pos as u64;
@@ -470,7 +470,7 @@ machine scatter_edges_loop(
     idx: u64,
     cursors: @mutable [u32],
     entries: @mutable [u32]
-) -> bool
+) -> bool8
     requires idx <= edges.length && domain_count <= cursors.length
     terminates by edges.length - idx {
     transition idx < edges.length {
@@ -483,8 +483,8 @@ machine scatter_edges_loop(
                 true ->
                     match l != r {
                         true -> {
-                            let ok_l: bool = maybe_write_neighbor(cursors, entries, l, pack_neighbor(e.right_domain, e.pair));
-                            let ok_r: bool = match ok_l {
+                            let ok_l: bool8 = maybe_write_neighbor(cursors, entries, l, pack_neighbor(e.right_domain, e.pair));
+                            let ok_r: bool8 = match ok_l {
                                 true -> maybe_write_neighbor(cursors, entries, r, pack_neighbor(e.left_domain, domain_pair_reversed(e.pair))),
                                 false -> false
                             };
@@ -507,7 +507,7 @@ machine normalize_all_rows_loop(
     idx: u64,
     row_ends: @mutable [u32],
     entries: @mutable [u32]
-) -> bool
+) -> bool8
     requires idx <= domain_count && domain_count <= offsets.length && domain_count <= row_ends.length
     terminates by domain_count - idx {
     transition idx < domain_count {
@@ -567,13 +567,13 @@ public machine build_domain_conflict_csr(
         },
         false -> {
             zero_u32_loop(offsets, domain_count + 1u64, 0u64);
-            let counted: bool = count_edges_loop(edges, domain_count, 0u64, offsets);
-            let summed: bool = match counted {
+            let counted: bool8 = count_edges_loop(edges, domain_count, 0u64, offsets);
+            let summed: bool8 = match counted {
                 true -> prefix_sum_u32_loop(offsets, domain_count, 0u64),
                 false -> false
             };
-            let fits: bool = summed && (offsets[domain_count] as u64) <= entries.length;
-            let built: bool = match fits {
+            let fits: bool8 = summed && (offsets[domain_count] as u64) <= entries.length;
+            let built: bool8 = match fits {
                 true -> {
                     copy_u32_loop(offsets, domain_count, 0u64, row_ends);
                     match scatter_edges_loop(edges, domain_count, 0u64, row_ends, entries) {
@@ -635,7 +635,7 @@ machine lookup_row_bsearch(
 machine row_strictly_sorted_loop(
     entries: @[u32],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64 && idx <= entries.length
     terminates by entries.length - idx {
     transition idx < entries.length {
@@ -661,7 +661,7 @@ public machine lookup_domain_pair(
         _ -> {
             let start: u64 = offsets[left] as u64;
             let end: u64 = row_ends[left] as u64;
-            let next_start_ok: bool = match left + 1u64 < offsets.length {
+            let next_start_ok: bool8 = match left + 1u64 < offsets.length {
                 true -> end <= (offsets[left + 1u64] as u64),
                 false -> true
             };
@@ -669,7 +669,7 @@ public machine lookup_domain_pair(
                 true -> {
                     let row: @[u32] = @entries[start..end];
                     let span: u64 = end - start;
-                    let sorted_ok: bool = match row.length <= 1u64 {
+                    let sorted_ok: bool8 = match row.length <= 1u64 {
                         true -> true,
                         false -> row_strictly_sorted_loop(row, 1u64)
                     };
@@ -740,12 +740,12 @@ machine fill_view_pair_inner(
         true -> {
             let rv: ViewUnitMasks = views[right_idx];
             let right_all: u64 = rv.read_units | rv.write_units;
-            let interferes: bool = (left_all & right_all) != 0u64;
-            let left_defines: bool = (left_w & rv.read_units) != 0u64;
-            let right_defines: bool = (rv.write_units & left_u) != 0u64;
+            let interferes: bool8 = (left_all & right_all) != 0u64;
+            let left_defines: bool8 = (left_w & rv.read_units) != 0u64;
+            let right_defines: bool8 = (rv.write_units & left_u) != 0u64;
             let left_bit: u64 = BIT64[left_idx];
             let base: u64 = right_idx * 8u64;
-            let has_any: bool = interferes || left_defines || right_defines;
+            let has_any: bool8 = interferes || left_defines || right_defines;
             let next_any: u64 = match has_any {
                 true -> {
                     any_acc | BIT64[right_idx]
@@ -859,9 +859,9 @@ machine summarize_counts_loop(
     used_views_mask: u64,
     idx: u64,
     max_c: u16,
-    has_first: bool,
+    has_first: bool8,
     first_c: u16,
-    uniform: bool,
+    uniform: bool8,
     out_counts: @mutable [u16]
 ) -> PhysicalConflictSummary
     requires idx <= view_count && view_count <= any_conflict_mask.length && view_count <= out_counts.length && view_count <= 64u64
@@ -876,7 +876,7 @@ machine summarize_counts_loop(
                         true -> c,
                         _ -> max_c
                     };
-                    let next_uniform: bool = match has_first {
+                    let next_uniform: bool8 = match has_first {
                         true -> uniform && c == first_c,
                         _ -> uniform
                     };
@@ -922,7 +922,7 @@ public machine query_conflict_mask(
 }
 
 data SingletonRelaxResult [copy] {
-    satisfiable: bool;
+    satisfiable: bool8;
     queue_tail: u64;
 }
 
@@ -937,8 +937,8 @@ public machine propagate_singleton_domains_csr_worklist(
     conflict_masks_flat: @[u64],
     domain_masks: @mutable [u64],
     queue: @mutable [u64],
-    processed: @mutable [bool]
-) -> bool
+    processed: @mutable [bool8]
+) -> bool8
     requires offsets.length > domain_count
     requires row_ends.length >= domain_count
     requires domain_masks.length >= domain_count
@@ -965,7 +965,7 @@ public machine propagate_singleton_domains_csr_worklist(
     }
 
     machine zero_bool_slice(
-        items: @mutable [bool],
+        items: @mutable [bool8],
         limit_count: u64,
         item_index: u64
     )
@@ -982,7 +982,7 @@ public machine propagate_singleton_domains_csr_worklist(
 
     machine is_singleton_mask(
         mask: u64
-    ) -> bool {
+    ) -> bool8 {
         mask != 0u64 && (mask & (mask - 1u64)) == 0u64
     }
 
@@ -1032,7 +1032,7 @@ public machine propagate_singleton_domains_csr_worklist(
         d_count: u64,
         masks: @[u64],
         wl: @mutable [u64],
-        done: @mutable [bool],
+        done: @mutable [bool8],
         domain_index: u64,
         tail: u64
     ) -> SingletonRelaxResult
@@ -1068,7 +1068,7 @@ public machine propagate_singleton_domains_csr_worklist(
         cm_flat: @[u64],
         masks: @mutable [u64],
         wl: @mutable [u64],
-        done: @mutable [bool],
+        done: @mutable [bool8],
         tail: u64
     ) -> SingletonRelaxResult
         requires fixed_view < 64u64
@@ -1132,11 +1132,11 @@ public machine propagate_singleton_domains_csr_worklist(
         cm_flat: @[u64],
         masks: @mutable [u64],
         wl: @mutable [u64],
-        done: @mutable [bool],
+        done: @mutable [bool8],
         head: u64,
         tail: u64,
         budget: u64
-    ) -> bool
+    ) -> bool8
         requires offs.length > d_count && ends.length >= d_count
         requires masks.length >= d_count && wl.length >= d_count && done.length >= d_count
         requires head <= tail && tail <= wl.length

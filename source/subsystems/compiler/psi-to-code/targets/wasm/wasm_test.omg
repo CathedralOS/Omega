@@ -66,7 +66,7 @@ public trait WasmTests {
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -514,7 +514,7 @@ public machine test_wasm_cfg_stackifier_copies_irreducibility_and_loops(
     require_ok(bufs.ops[2].imm_u32 == 2 && bufs.ops[3].imm_u32 == 1);
 
     // 2. Single-pass O(V + E) irreducibility check: single-entry loop is reducible, dual-entry SCC is irreducible.
-    let reach4: [bool; 4] = [true, true, true, true];
+    let reach4: [bool8; 4] = [true, true, true, true];
     let scc_of4: [u64; 4] = [0u64, 1u64, 1u64, 2u64];
     let scc_sizes3: [u64; 3] = [1u64, 2u64, 1u64];
     let reducible_edges: [|cfg|::CfgEdgePair; 4] = [
@@ -1367,7 +1367,7 @@ machine bytes_eq_loop(
     actual_bytes: @[u8],
     expected_bytes: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires expected_bytes.length <= actual_bytes.length && byte_index <= expected_bytes.length
     terminates by expected_bytes.length - byte_index {
     transition byte_index < expected_bytes.length {
@@ -2166,7 +2166,7 @@ machine has_op_kind(
     start_index: u64,
     op_count: u64,
     wanted_kind: u8
-) -> bool {
+) -> bool8 {
     transition start_index <= ops.length && op_count <= ops.length - start_index {
         false -> false,
         true -> scan_ops(ops, start_index, op_count, wanted_kind, 0u64)
@@ -2178,7 +2178,7 @@ machine has_op_kind(
         count: u64,
         target: u8,
         offset: u64
-    ) -> bool
+    ) -> bool8
         requires base <= items.length && count <= items.length - base && offset <= count
         terminates by count - offset {
         transition offset >= count {
@@ -2723,7 +2723,7 @@ public machine test_wasm_rotate_selection(
     bufs.ops[27u64] = |am|::wasm_op_simple(|am|::OP_RETURN);
 
     mutable read_counts: [u8; 16];
-    mutable removed_mask: [bool; 32];
+    mutable removed_mask: [bool8; 32];
     let new_len: u64 = |entry|::wasm_select_rotates_in_place(
         @mutable bufs.ops[..],
         28u64,
@@ -3356,7 +3356,7 @@ public machine test_wasm_vectorize_schedule(
     crashes? Trap {
     mutable nodes: [|vsched|::VectorNode; 8] = zero_value::<[|vsched|::VectorNode; 8]>();
     mutable steps: [|vsched|::VectorScheduleStep; 16] = zero_value::<[|vsched|::VectorScheduleStep; 16]>();
-    mutable reused: [bool; 8] = zero_value::<[bool; 8]>();
+    mutable reused: [bool8; 8] = zero_value::<[bool8; 8]>();
     mutable broadcasts: [|vsched|::VectorUniform; 8] = zero_value::<[|vsched|::VectorUniform; 8]>();
 
     // 1. Shifted packed store: short range, bound > count, valid, and partial overlap.
@@ -3772,7 +3772,7 @@ public machine test_wasm_vectorize_emit(
 
     mutable nodes: [|vsched|::VectorNode; 8] = zero_value::<[|vsched|::VectorNode; 8]>();
     mutable steps: [|vsched|::VectorScheduleStep; 16] = zero_value::<[|vsched|::VectorScheduleStep; 16]>();
-    mutable reused: [bool; 8] = zero_value::<[bool; 8]>();
+    mutable reused: [bool8; 8] = zero_value::<[bool8; 8]>();
     mutable broadcasts: [|vsched|::VectorUniform; 8] = zero_value::<[|vsched|::VectorUniform; 8]>();
     mutable out_ops: [|am|::WasmOp; 384] = zero_value::<[|am|::WasmOp; 384]>();
     mutable local_types: [u8; 32] = zero_value::<[u8; 32]>();
@@ -3939,7 +3939,7 @@ public machine test_wasm_vectorize_recognize_end_to_end(
     mutable tail_ops: [|vrec|::RecOpEntry; 12] = zero_value::<[|vrec|::RecOpEntry; 12]>();
     mutable nodes: [|vsched|::VectorNode; 16] = zero_value::<[|vsched|::VectorNode; 16]>();
     mutable steps: [|vsched|::VectorScheduleStep; 32] = zero_value::<[|vsched|::VectorScheduleStep; 32]>();
-    mutable reused: [bool; 16] = zero_value::<[bool; 16]>();
+    mutable reused: [bool8; 16] = zero_value::<[bool8; 16]>();
     mutable broadcasts: [|vsched|::VectorUniform; 16] = zero_value::<[|vsched|::VectorUniform; 16]>();
     mutable out_ops: [|am|::WasmOp; 384] = zero_value::<[|am|::WasmOp; 384]>();
     mutable local_types: [u8; 32] = zero_value::<[u8; 32]>();

@@ -31,24 +31,24 @@ const U32_MAX_U64: u64 = 4294967295u64;
 
 public data CallArgRow [copy] {
     kind: u8;
-    scalar_shape_matches_placement: bool;
+    scalar_shape_matches_placement: bool8;
 }
 
 public data OptAbiShape [copy] {
-    found: bool;
+    found: bool8;
     shape: |nf|::AbiValueShape;
 }
 
 public machine is_exclusive_borrow(
     access: u8
-) -> bool
+) -> bool8
     reaches none {
     access == |nf|::ACCESS_MUTABLE_BORROW || access == |nf|::ACCESS_WRITE_ONLY_BORROW
 }
 
 public machine is_reading_borrow_access(
     access: u8
-) -> bool
+) -> bool8
     reaches none {
     access == |nf|::ACCESS_SHARED_BORROW || access == |nf|::ACCESS_MUTABLE_BORROW
 }
@@ -60,7 +60,7 @@ public machine is_reading_borrow_access(
 public machine access_admits_referent(
     requested: u8,
     root_access: u8
-) -> bool
+) -> bool8
     reaches none {
     match requested {
         0u8 -> root_access == |nf|::ACCESS_OWNED,
@@ -102,7 +102,7 @@ public machine count_prior_structural_args(
 public machine has_claim_transfer_for_structural_arg(
     transfer_arg_indices: @[u64],
     structural_argument_index: u64
-) -> bool
+) -> bool8
     reaches none {
     scan(transfer_arg_indices, structural_argument_index, 0u64)
 
@@ -110,7 +110,7 @@ public machine has_claim_transfer_for_structural_arg(
         ts: @[u64],
         target: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= ts.length
         terminates by ts.length - idx
         reaches none {
@@ -127,14 +127,14 @@ public machine has_claim_transfer_for_structural_arg(
 
 // Mirrors `borrowed_argument.rs::stored_argument_placement` (lines 583-609).
 public machine stored_argument_placement_matches(
-    stored_plan_placements_valid: bool,
-    uses_direct_only_inputs: bool,
-    target_is_machine: bool,
+    stored_plan_placements_valid: bool8,
+    uses_direct_only_inputs: bool8,
+    target_is_machine: bool8,
     args: @[CallArgRow],
     call_plan_param_shapes: @[|nf|::AbiValueShape],
     argument_index: u64,
     expected_shape: |nf|::AbiValueShape
-) -> bool
+) -> bool8
     reaches none {
     match !stored_plan_placements_valid || (uses_direct_only_inputs && !target_is_machine) || argument_index >= call_plan_param_shapes.length {
         true -> false,
@@ -148,7 +148,7 @@ public machine stored_argument_placement_matches(
     machine all_scalar_args_match(
         xs: @[CallArgRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= xs.length
         terminates by xs.length - idx
         reaches none {
@@ -166,28 +166,28 @@ public machine stored_argument_placement_matches(
 }
 
 public data ProjectedLoanSpec [copy] {
-    has_arrival_parameter: bool;
+    has_arrival_parameter: bool8;
     root_access: u8;
     root_type: u64;
     semantic_access: u8;
-    path_empty: bool;
+    path_empty: bool8;
     target_type: u64;
     target_root_type: u64;
-    descriptor_reborrow_matches: bool;
+    descriptor_reborrow_matches: bool8;
     source_kind: u8;
-    has_incoming_param: bool;
-    incoming_matches_root: bool;
-    indices_empty: bool;
-    target_indices_empty: bool;
+    has_incoming_param: bool8;
+    incoming_matches_root: bool8;
+    indices_empty: bool8;
+    target_indices_empty: bool8;
     source_byte_offset: u64;
     param_shape: |nf|::AbiValueShape;
     incoming_shape: |nf|::AbiValueShape;
-    placement_matches_incoming: bool;
-    has_opaque_borrow_transport: bool;
-    runtime_proj_ok: bool;
+    placement_matches_incoming: bool8;
+    has_opaque_borrow_transport: bool8;
+    runtime_proj_ok: bool8;
     proj_referent_type: u64;
     proj_offset: u64;
-    proj_indices_match: bool;
+    proj_indices_match: bool8;
     proj_borrow_shape: |nf|::AbiValueShape;
 }
 
@@ -199,10 +199,10 @@ public machine compute_projected_loan_shape(
     match !spec.has_arrival_parameter || !access_admits_referent(spec.semantic_access, spec.root_access) {
         true -> OptAbiShape { found: false, shape: |nf|::AbiValueShape { .. } },
         false -> {
-            let whole_reborrow: bool = spec.path_empty && (spec.root_type == spec.target_type || spec.descriptor_reborrow_matches) && spec.source_kind == BSRC_PLACEMENT;
+            let whole_reborrow: bool8 = spec.path_empty && (spec.root_type == spec.target_type || spec.descriptor_reborrow_matches) && spec.source_kind == BSRC_PLACEMENT;
             match whole_reborrow {
                 true -> {
-                    let ok: bool = spec.has_incoming_param && spec.indices_empty && spec.target_indices_empty && spec.source_byte_offset == 0u64
+                    let ok: bool8 = spec.has_incoming_param && spec.indices_empty && spec.target_indices_empty && spec.source_byte_offset == 0u64
                         && spec.incoming_matches_root && spec.root_type == spec.target_root_type && |nf|::abi_shape_eq(spec.incoming_shape, spec.param_shape)
                         && spec.placement_matches_incoming;
                     match ok {
@@ -211,7 +211,7 @@ public machine compute_projected_loan_shape(
                     }
                 },
                 false -> {
-                    let ok: bool = !spec.has_opaque_borrow_transport && spec.runtime_proj_ok && spec.target_root_type == spec.root_type && spec.target_type == spec.proj_referent_type
+                    let ok: bool8 = !spec.has_opaque_borrow_transport && spec.runtime_proj_ok && spec.target_root_type == spec.root_type && spec.target_type == spec.proj_referent_type
                         && spec.source_byte_offset == spec.proj_offset && spec.proj_indices_match;
                     match ok {
                         true -> OptAbiShape { found: true, shape: spec.proj_borrow_shape },
@@ -224,92 +224,92 @@ public machine compute_projected_loan_shape(
 }
 
 public data BorrowedArgSpec [copy] {
-    use_cut_found: bool;
-    has_structural_signature: bool;
-    path_has_referent: bool;
-    reference_input_present: bool;
-    reference_producer_before_cut: bool;
-    dest_matches_stored: bool;
+    use_cut_found: bool8;
+    has_structural_signature: bool8;
+    path_has_referent: bool8;
+    reference_input_present: bool8;
+    reference_producer_before_cut: bool8;
+    dest_matches_stored: bool8;
     // Call parameter signature consistency (lines 58-73)
-    call_param_counts_and_shapes_ok: bool;
+    call_param_counts_and_shapes_ok: bool8;
     // Semantic & target identity
     semantic_place: u64;
     semantic_access: u8;
-    path_empty: bool;
-    indices_empty: bool;
+    path_empty: bool8;
+    indices_empty: bool8;
     target_place: u64;
     target_access: u8;
-    target_path_matches: bool;
+    target_path_matches: bool8;
     target_root_type: u64;
     target_type: u64;
     target_source_byte_offset: u64;
     target_shape: |nf|::AbiValueShape;
-    target_has_fixed_array_length: bool;
+    target_has_fixed_array_length: bool8;
     target_fixed_array_length: u64;
-    target_has_element_stride: bool;
+    target_has_element_stride: bool8;
     target_element_stride: u64;
     source_kind: u8;
     source_op: u64;
     source_block: u64;
     source_place: u64;
     // Candidate homes/loans
-    has_byte_field: bool;
+    has_byte_field: bool8;
     byte_field_offset: u64;
-    has_address_join: bool;
+    has_address_join: bool8;
     join_owner_block: u64;
     join_place: u64;
     join_access: u8;
     join_type: u64;
-    join_proj_ok: bool;
-    join_proj_referent_matches: bool;
+    join_proj_ok: bool8;
+    join_proj_referent_matches: bool8;
     join_proj_offset: u64;
-    join_proj_indices_match: bool;
+    join_proj_indices_match: bool8;
     join_proj_shape: |nf|::AbiValueShape;
-    has_storage_loan: bool;
+    has_storage_loan: bool8;
     storage_loan_shape: |nf|::AbiValueShape;
-    block_forward_eligible: bool;
-    has_aggregate_block_home: bool;
+    block_forward_eligible: bool8;
+    has_aggregate_block_home: bool8;
     agg_block_owner: u64;
     agg_block_place: u64;
-    agg_block_descriptor_access_ok: bool;
-    has_byte_view: bool;
+    agg_block_descriptor_access_ok: bool8;
+    has_byte_view: bool8;
     byte_view_offset: u64;
     byte_view_length: u64;
-    has_byte_owner: bool;
+    has_byte_owner: bool8;
     byte_owner_offset: u64;
     byte_owner_capacity: u64;
-    has_element_view: bool;
+    has_element_view: bool8;
     element_view_offset: u64;
     element_view_length: u64;
     element_view_stride: u64;
-    has_established_view_loan: bool;
+    has_established_view_loan: bool8;
     established_view_loan_shape: |nf|::AbiValueShape;
-    has_primitive_local: bool;
+    has_primitive_local: bool8;
     local_producer: u64;
     local_type: u64;
     local_borrow_shape: |nf|::AbiValueShape;
-    has_internal_borrow_shape: bool;
+    has_internal_borrow_shape: bool8;
     internal_target_borrow_shape: |nf|::AbiValueShape;
-    target_is_primitive_scalar: bool;
+    target_is_primitive_scalar: bool8;
     // Attachment / unit graph / source checks
-    attachment_valid: bool;
-    unit_graph_accepted: bool;
-    has_aggregate_home: bool;
+    attachment_valid: bool8;
+    unit_graph_accepted: bool8;
+    has_aggregate_home: bool8;
     agg_producer: u64;
-    has_local_loan: bool;
-    has_view_access: bool;
+    has_local_loan: bool8;
+    has_view_access: bool8;
     view_access_kind: u8;
-    completed_descriptor_matches_producer: bool;
-    producer_before_cut: bool;
-    has_sig_param: bool;
+    completed_descriptor_matches_producer: bool8;
+    producer_before_cut: bool8;
+    has_sig_param: bool8;
     sig_param_type: u64;
-    placement_matches_sig_param: bool;
-    accepts_at_ok: bool;
-    accepts_view_loan_ok: bool;
+    placement_matches_sig_param: bool8;
+    accepts_at_ok: bool8;
+    accepts_view_loan_ok: bool8;
     // Stored call plan header
-    stored_plan_placements_valid: bool;
-    uses_direct_only_inputs: bool;
-    target_is_machine: bool;
+    stored_plan_placements_valid: bool8;
+    uses_direct_only_inputs: bool8;
+    target_is_machine: bool8;
 }
 
 // Mirrors `borrowed_argument.rs::validate_reference_argument` (lines 484-504).
@@ -318,9 +318,9 @@ public machine validate_reference_argument(
     args: @[CallArgRow],
     call_plan_param_shapes: @[|nf|::AbiValueShape],
     argument_index: u64
-) -> bool
+) -> bool8
     reaches none {
-    let cut_ok: bool = spec.source_kind != BSRC_STRUCTURAL_HOME || spec.reference_producer_before_cut;
+    let cut_ok: bool8 = spec.source_kind != BSRC_STRUCTURAL_HOME || spec.reference_producer_before_cut;
     cut_ok && spec.reference_input_present && stored_argument_placement_matches(
         spec.stored_plan_placements_valid,
         spec.uses_direct_only_inputs,
@@ -338,7 +338,7 @@ public machine resolve_borrowed_argument_shape(
     projected_loan: OptAbiShape
 ) -> OptAbiShape
     reaches none {
-    let has_dest_shape: bool = projected_loan.found || spec.has_internal_borrow_shape;
+    let has_dest_shape: bool8 = projected_loan.found || spec.has_internal_borrow_shape;
     let destination_shape: |nf|::AbiValueShape = match projected_loan.found {
         true -> projected_loan.shape,
         false -> spec.internal_target_borrow_shape
@@ -346,13 +346,13 @@ public machine resolve_borrowed_argument_shape(
     match !has_dest_shape {
         true -> OptAbiShape { found: false, shape: |nf|::AbiValueShape { .. } },
         false -> {
-            let has_window: bool = spec.has_byte_view || spec.has_element_view;
+            let has_window: bool8 = spec.has_byte_view || spec.has_element_view;
             let window_offset: u64 = match spec.has_byte_view {
                 true -> spec.byte_view_offset,
                 false -> spec.element_view_offset
             };
-            let exclusive: bool = is_exclusive_borrow(spec.semantic_access);
-            let block_forward: bool = spec.block_forward_eligible && spec.path_empty && spec.target_source_byte_offset == 0u64 && spec.indices_empty
+            let exclusive: bool8 = is_exclusive_borrow(spec.semantic_access);
+            let block_forward: bool8 = spec.block_forward_eligible && spec.path_empty && spec.target_source_byte_offset == 0u64 && spec.indices_empty
                 && spec.source_kind == BSRC_BLOCK_PARAMETER;
 
             match spec.has_byte_field {
@@ -452,17 +452,17 @@ public machine resolve_borrowed_argument_shape(
 // Mirrors `borrowed_argument.rs` target source validation (lines 408-480).
 public machine validate_borrowed_argument_source(
     spec: BorrowedArgSpec
-) -> bool
+) -> bool8
     reaches none {
     match spec.has_byte_field {
         true -> true,
         false ->
             match spec.source_kind {
                 0u8 -> {
-                    let home_view: bool = spec.has_local_loan && (spec.has_byte_view || spec.has_element_view);
-                    let view_acc_ok: bool = spec.has_view_access && (spec.view_access_kind == spec.semantic_access || (spec.view_access_kind == |nf|::ACCESS_MUTABLE_BORROW
+                    let home_view: bool8 = spec.has_local_loan && (spec.has_byte_view || spec.has_element_view);
+                    let view_acc_ok: bool8 = spec.has_view_access && (spec.view_access_kind == spec.semantic_access || (spec.view_access_kind == |nf|::ACCESS_MUTABLE_BORROW
                         && spec.semantic_access == |nf|::ACCESS_SHARED_BORROW));
-                    let descriptor_home: bool = spec.has_established_view_loan && view_acc_ok && spec.completed_descriptor_matches_producer;
+                    let descriptor_home: bool8 = spec.has_established_view_loan && view_acc_ok && spec.completed_descriptor_matches_producer;
                     spec.has_aggregate_home && (spec.has_storage_loan || home_view || descriptor_home) && spec.source_op == spec.agg_producer
                         && spec.producer_before_cut
                 },
@@ -538,27 +538,27 @@ public machine validate_borrowed_argument(
                                                         ) {
                                                         true -> BA_ERR_STORED_PLACEMENT,
                                                         false -> {
-                                                            let exclusive: bool = is_exclusive_borrow(spec.semantic_access);
-                                                            let block_forward: bool = spec.block_forward_eligible && spec.path_empty && spec.target_source_byte_offset == 0u64
+                                                            let exclusive: bool8 = is_exclusive_borrow(spec.semantic_access);
+                                                            let block_forward: bool8 = spec.block_forward_eligible && spec.path_empty && spec.target_source_byte_offset == 0u64
                                                                 && spec.indices_empty && spec.source_kind == BSRC_BLOCK_PARAMETER;
-                                                            let no_indirect_home: bool = !exclusive && !block_forward && !spec.has_address_join
+                                                            let no_indirect_home: bool8 = !exclusive && !block_forward && !spec.has_address_join
                                                                 && !spec.has_storage_loan && !spec.has_byte_view && !spec.has_byte_field && !spec.has_byte_owner
                                                                 && !spec.has_element_view && !spec.has_established_view_loan && !proj_loan.found;
-                                                            let exp_has_len: bool = spec.has_byte_view || spec.has_element_view;
+                                                            let exp_has_len: bool8 = spec.has_byte_view || spec.has_element_view;
                                                             let exp_len: u64 = match spec.has_byte_view {
                                                                 true -> spec.byte_view_length,
                                                                 false -> spec.element_view_length
                                                             };
-                                                            let exp_has_stride: bool = spec.has_byte_view || spec.has_element_view;
+                                                            let exp_has_stride: bool8 = spec.has_byte_view || spec.has_element_view;
                                                             let exp_stride: u64 = match spec.has_byte_view {
                                                                 true -> 1u64,
                                                                 false -> spec.element_view_stride
                                                             };
-                                                            let len_ok: bool = spec.target_has_fixed_array_length == exp_has_len && (!exp_has_len
+                                                            let len_ok: bool8 = spec.target_has_fixed_array_length == exp_has_len && (!exp_has_len
                                                                 || spec.target_fixed_array_length == exp_len);
-                                                            let stride_ok: bool = spec.target_has_element_stride == exp_has_stride && (!exp_has_stride
+                                                            let stride_ok: bool8 = spec.target_has_element_stride == exp_has_stride && (!exp_has_stride
                                                                 || spec.target_element_stride == exp_stride);
-                                                            let header_ok: bool = spec.attachment_valid && spec.unit_graph_accepted && (!no_indirect_home
+                                                            let header_ok: bool8 = spec.attachment_valid && spec.unit_graph_accepted && (!no_indirect_home
                                                                 || (spec.semantic_access == |nf|::ACCESS_SHARED_BORROW && spec.path_empty)) && spec.target_place == spec.semantic_place
                                                                 && spec.target_access == spec.semantic_access && spec.target_path_matches && (!no_indirect_home
                                                                 || spec.target_root_type == spec.target_type) && |nf|::abi_shape_eq(

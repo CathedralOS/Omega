@@ -10,7 +10,7 @@ public const LOCAL_INIT_COVERED: u64 = 1u64;
 public const LOCAL_INIT_FULL: u64 = 2u64;
 
 public data ActivationEstablishPlan [copy] {
-    valid: bool;
+    valid: bool8;
     backing_offset: u64;
     payload_offset: u64;
     total_bytes: u64;
@@ -19,25 +19,25 @@ public data ActivationEstablishPlan [copy] {
 }
 
 public data ActivationDivisionPlan [copy] {
-    valid: bool;
+    valid: bool8;
     fields_populated: u64;
     stores_emitted: u64;
 }
 
 public data FixedArrayPresentation [copy] {
     kind: u64;
-    needs_local_slot: bool;
+    needs_local_slot: bool8;
     slot_byte_size: u64;
 }
 
 public data ByteFieldPresentation [copy] {
-    valid: bool;
+    valid: bool8;
     length_offset: u64;
     data_offset: u64;
 }
 
 public data NativeCodeLayoutPlan [copy] {
-    valid: bool;
+    valid: bool8;
     slot_bytes: u64;
     slot_align: u64;
     word_copy_count: u64;
@@ -52,7 +52,7 @@ public machine plan_establish_activation_claim(
     rejected_pos: u64,
     est_field_count: u64,
     rej_field_count: u64,
-    committed_is_u64: bool,
+    committed_is_u64: bool8,
     descriptor_offset: u64
 ) -> ActivationEstablishPlan {
     let invalid: ActivationEstablishPlan = ActivationEstablishPlan {
@@ -90,9 +90,9 @@ public machine plan_establish_activation_claim(
 }
 
 public machine plan_activation_division(
-    is_split: bool,
+    is_split: bool8,
     tag_byte_size: u64,
-    has_ordinal_tags: bool,
+    has_ordinal_tags: bool8,
     case_count: u64,
     case0_field_count: u64
 ) -> ActivationDivisionPlan {
@@ -117,7 +117,7 @@ machine contains_op_loop(
     op_len: u64,
     idx: u64,
     target_op: u64
-) -> bool
+) -> bool8
     requires op_len <= existing_ops.length
     requires idx <= op_len
     terminates by op_len - idx {
@@ -189,8 +189,8 @@ public machine plan_byte_field_presentation(
 }
 
 public machine plan_native_code_layout_establish(
-    input_valid: bool,
-    has_scalar_result: bool
+    input_valid: bool8,
+    has_scalar_result: bool8
 ) -> NativeCodeLayoutPlan {
     match input_valid && !has_scalar_result {
         true -> NativeCodeLayoutPlan {
@@ -209,8 +209,8 @@ public machine plan_native_code_layout_establish(
 }
 
 public machine plan_structural_local_establish(
-    is_deferred: bool,
-    is_overwritten_before_read: bool
+    is_deferred: bool8,
+    is_overwritten_before_read: bool8
 ) -> u64 {
     match is_deferred {
         true -> LOCAL_INIT_DEFERRED,

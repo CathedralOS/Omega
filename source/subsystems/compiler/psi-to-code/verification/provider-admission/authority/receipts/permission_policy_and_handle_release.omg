@@ -29,8 +29,8 @@ public data PermissionRow [copy] {
 public data HandleState [copy] {
     tag: u8;
     alias_mask: u64;
-    not_zero: bool;
-    not_minus_one: bool;
+    not_zero: bool8;
+    not_minus_one: bool8;
 }
 
 machine compare_perm_coord(
@@ -60,7 +60,7 @@ machine compare_perm_coord(
 machine is_strictly_sorted_perm_rows(
     rows: @[PermissionRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= rows.length
     terminates by rows.length - idx {
     transition idx < rows.length {
@@ -77,7 +77,7 @@ machine lockstep_perm_rows_match(
     retained: @[PermissionRow],
     accepted: @[PermissionRow],
     idx: u64
-) -> bool
+) -> bool8
     requires retained.length == accepted.length && idx <= retained.length
     terminates by retained.length - idx {
     transition idx < retained.length {
@@ -263,7 +263,7 @@ machine has_adjacent_dup_perm_rows(
     rows: @[PermissionRow],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= rows.length && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -545,8 +545,8 @@ public machine handle_unacquired(
 
 public machine handle_pending(
     alias_mask: u64,
-    not_zero: bool,
-    not_minus_one: bool
+    not_zero: bool8,
+    not_minus_one: bool8
 ) -> HandleState {
     HandleState {
         tag: HANDLE_PENDING,
@@ -580,14 +580,14 @@ public machine handle_invalid(
 
 machine is_terminal_settled(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag == HANDLE_FAILED || tag == HANDLE_RELEASED || tag == HANDLE_DONE
 }
 
 public machine handle_state_eq(
     a: HandleState,
     b: HandleState
-) -> bool {
+) -> bool8 {
     a.tag == b.tag && a.alias_mask == b.alias_mask && a.not_zero == b.not_zero && a.not_minus_one == b.not_minus_one
 }
 
@@ -643,9 +643,9 @@ public machine handle_state_join(
 
 public machine refine_windows_eq(
     st: HandleState,
-    is_zero: bool,
-    is_minus_one: bool,
-    is_equal: bool
+    is_zero: bool8,
+    is_minus_one: bool8,
+    is_equal: bool8
 ) -> HandleState {
     match st.tag > HANDLE_INVALID {
         true -> handle_invalid(),
@@ -683,7 +683,7 @@ public machine refine_windows_eq(
 
 public machine refine_posix_lt_zero(
     st: HandleState,
-    is_lt: bool
+    is_lt: bool8
 ) -> HandleState {
     match st.tag > HANDLE_INVALID {
         true -> handle_invalid(),
@@ -701,7 +701,7 @@ public machine refine_posix_lt_zero(
 
 public machine proves_delete_on_close_clear(
     flags_clear_mask: u64
-) -> bool {
+) -> bool8 {
     (flags_clear_mask & FILE_FLAG_DELETE_ON_CLOSE) == FILE_FLAG_DELETE_ON_CLOSE
 }
 
@@ -718,7 +718,7 @@ data AliasExpandResult [copy] {
 machine edges_sorted_by_source(
     edges: @[AliasFlowEdge],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= edges.length
     terminates by edges.length - idx {
     transition edges.length < 2u64 || idx >= edges.length - 1u64 {

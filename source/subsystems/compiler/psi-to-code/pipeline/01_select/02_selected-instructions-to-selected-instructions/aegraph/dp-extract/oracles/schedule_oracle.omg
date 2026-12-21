@@ -161,7 +161,7 @@ public machine schedule_popcount_u16(
 public machine schedule_score_lt(
     left: ScheduleScore,
     right: ScheduleScore
-) -> bool {
+) -> bool8 {
     left.primary < right.primary || (left.primary == right.primary && left.bytes < right.bytes)
 }
 
@@ -309,7 +309,7 @@ machine consumers_dominate_loop(
     right: @[u32],
     pending: u16,
     bit: u64
-) -> bool
+) -> bool8
     requires left.length == 16u64 && right.length == 16u64 && bit <= 16u64
     terminates by 16u64 - bit {
     transition bit < 16u64 {
@@ -328,7 +328,7 @@ machine consumers_dominate_loop(
 public machine schedule_state_dominates(
     left: ScheduleState,
     right: ScheduleState
-) -> bool {
+) -> bool8 {
     left.defined == right.defined && left.pending == right.pending && left.distance <= right.distance && left.product_work <= right.product_work
         && left.other_work <= right.other_work && left.bytes <= right.bytes && left.peak_scalar <= right.peak_scalar && left.peak_vector <= right.peak_vector
         && consumers_dominate_loop(@left.consumer[..], @right.consumer[..], left.pending, 0u64)
@@ -339,7 +339,7 @@ machine class_has_external_tile_loop(
     start: u64,
     len: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires start <= 4294967295u64 && len <= 4294967295u64 && offset <= len
     terminates by len - offset {
     transition offset < len {
@@ -367,7 +367,7 @@ machine compute_external_mask_loop(
         false -> acc,
         true -> {
             let span: ScheduleClassSpan = classes[class_index];
-            let has_ext: bool = class_has_external_tile_loop(tiles, span.tiles_start as u64, span.tiles_len as u64, 0u64);
+            let has_ext: bool8 = class_has_external_tile_loop(tiles, span.tiles_start as u64, span.tiles_len as u64, 0u64);
             let next_acc: u16 = match has_ext {
                 true -> acc | schedule_bit_u16(class_index),
                 false -> acc
@@ -420,7 +420,7 @@ machine frontier_is_dominated_loop(
     frontier_nodes: @[ScheduleFrontierNode],
     frontier_count: u64,
     steps_left: u64
-) -> bool
+) -> bool8
     requires frontier_count <= frontier_nodes.length
     terminates by steps_left {
     let cur: u64 = cur_u32 as u64;
@@ -533,7 +533,7 @@ machine schedule_dfs_loop(
     suffix: @mutable [u32],
     suffix_len: @mutable u64,
     remaining_work: @mutable u64,
-    has_best: @mutable bool,
+    has_best: @mutable bool8,
     best_lat: @mutable ScheduleSolution,
     best_tput: @mutable ScheduleSolution,
     best_lat_order: @mutable [u32],
@@ -553,8 +553,8 @@ machine schedule_dfs_loop(
         true -> {
             let top: u64 = $dfs_len - 1u64;
             let frame: ScheduleDfsFrame = dfs_stack[top];
-            let entered: bool = (frame.flags & 1u16) != 0u16;
-            let pushed_suffix: bool = (frame.flags & 2u16) != 0u16;
+            let entered: bool8 = (frame.flags & 1u16) != 0u16;
+            let pushed_suffix: bool8 = (frame.flags & 2u16) != 0u16;
             match !entered {
                 true -> {
                     dfs_stack[top].flags = frame.flags | 1u16;
@@ -570,7 +570,7 @@ machine schedule_dfs_loop(
                                 true -> SCHED_ERR_GRAPH_LIMIT,
                                 false -> {
                                     let dom_steps: u64 = sat_add_u64(blen, 1u64);
-                                    let dominated: bool = frontier_is_dominated_loop(
+                                    let dominated: bool8 = frontier_is_dominated_loop(
                                         bucket_head[bucket],
                                         frame.state,
                                         @frontier_nodes[..],
@@ -635,7 +635,7 @@ machine schedule_dfs_loop(
                                                         true -> {
                                                             let sc: ScheduleScorePair = schedule_state_scores(frame.state, model);
                                                             let slen: u64 = $suffix_len;
-                                                            let order_ok: bool = slen <= suffix.length && slen <= best_lat_order.length && slen <= best_tput_order.length
+                                                            let order_ok: bool8 = slen <= suffix.length && slen <= best_lat_order.length && slen <= best_tput_order.length
                                                                 && slen <= 4294967294u64;
                                                             match order_ok {
                                                                 true -> {
@@ -980,7 +980,7 @@ public machine schedule_solve_exact(
                     mutable frontier_count: u64 = 0u64;
                     mutable suffix_len: u64 = 0u64;
                     mutable remaining_work: u64 = budget;
-                    mutable has_best: bool = false;
+                    mutable has_best: bool8 = false;
                     mutable best_lat: ScheduleSolution = empty_sol;
                     mutable best_tput: ScheduleSolution = empty_sol;
                     let max_steps: u64 = match budget > 1000000u64 {

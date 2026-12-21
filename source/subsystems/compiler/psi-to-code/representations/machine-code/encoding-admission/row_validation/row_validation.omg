@@ -40,7 +40,7 @@ public const ADDR_ACCESSOR_SCALAR: u64 = 9u64;
 public data SizeKnowledge [copy] {
     kind: u64;
     exact_or_min_bytes: u64;
-    has_max_bytes: bool;
+    has_max_bytes: bool8;
     max_bytes: u64;
 }
 
@@ -67,10 +67,10 @@ public data AddressOperationSpec [copy] {
     byte_offset: i64;
     byte_size: u64;
     scale: u64;
-    mem_on_left: bool;
+    mem_on_left: bool8;
     form_id: u64;
     contract_id: u64;
-    is_ordinary_semantic: bool;
+    is_ordinary_semantic: bool8;
 }
 
 public data InstructionAddressSpec [copy] {
@@ -78,7 +78,7 @@ public data InstructionAddressSpec [copy] {
     byte_offset: i64;
     byte_size: u64;
     scale: u64;
-    mem_on_left: bool;
+    mem_on_left: bool8;
     form_id: u64;
     contract_id: u64;
 }
@@ -90,10 +90,10 @@ public data DecodedFootprintSummary [copy] {
 }
 
 public data EncodedIntegrityRoots [copy] {
-    checked_encoding_matches: bool;
+    checked_encoding_matches: bool8;
     encoding_machine: u64;
     context_plan: u64;
-    encoding_frame_matches: bool;
+    encoding_frame_matches: bool8;
     frame_post_alloc: u64;
     frame_env: u64;
     context_env: u64;
@@ -120,8 +120,8 @@ public machine validate_size(
                     match knowledge.kind == SIZE_ENCODER_RESOLVED {
                         false -> ERR_SIZE_DECLARATION_MISMATCH,
                         true -> {
-                            let min_ok: bool = actual_bytes >= knowledge.exact_or_min_bytes;
-                            let max_ok: bool = !knowledge.has_max_bytes || actual_bytes <= knowledge.max_bytes;
+                            let min_ok: bool8 = actual_bytes >= knowledge.exact_or_min_bytes;
+                            let max_ok: bool8 = !knowledge.has_max_bytes || actual_bytes <= knowledge.max_bytes;
                             match min_ok && max_ok {
                                 true -> STATUS_OK,
                                 false -> ERR_SIZE_DECLARATION_MISMATCH
@@ -135,7 +135,7 @@ public machine validate_size(
 public machine admits_address_operation(
     inst: InstructionAddressSpec,
     addr: AddressOperationSpec
-) -> bool {
+) -> bool8 {
     match inst.inst_kind {
         11u64 ->
             addr.op_kind == ADDR_ACCESSOR_SCALAR && addr.base_operand == 0u64 && inst.form_id == addr.form_id && inst.contract_id == addr.contract_id
@@ -192,7 +192,7 @@ machine external_operands_match_loop(
     operands: @[u64],
     actual_views: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= operands.length && operands.length == actual_views.length
     terminates by operands.length - idx {
     match idx >= operands.length {
@@ -215,7 +215,7 @@ public machine external_operands_match(
     slots: @[MachineOperandSlot],
     operands: @[u64],
     actual_views: @[u64]
-) -> bool {
+) -> bool8 {
     match operands.length == actual_views.length {
         false -> false,
         true -> external_operands_match_loop(slots, operands, actual_views, 0u64)
@@ -226,7 +226,7 @@ machine views_equal_loop(
     a: @[u64],
     b: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= a.length && a.length == b.length
     terminates by a.length - idx {
     match idx >= a.length {
@@ -253,7 +253,7 @@ public machine admit_decoded_parts(
     decoded_summary: DecodedFootprintSummary,
     retained_summary: DecodedFootprintSummary
 ) -> u64 {
-    let ops_ok: bool = external_operands_match(slots, effect_read_ops, decoded_reads) && external_operands_match(slots, effect_write_ops, decoded_writes);
+    let ops_ok: bool8 = external_operands_match(slots, effect_read_ops, decoded_reads) && external_operands_match(slots, effect_write_ops, decoded_writes);
     match ops_ok {
         false -> ERR_OPERAND_FOOTPRINT_MISMATCH,
         true ->
@@ -264,15 +264,15 @@ public machine admit_decoded_parts(
                     match size_rc != STATUS_OK {
                         true -> size_rc,
                         false -> {
-                            let reads_eq: bool = match retained_reads.length == decoded_reads.length {
+                            let reads_eq: bool8 = match retained_reads.length == decoded_reads.length {
                                 false -> false,
                                 true -> views_equal_loop(retained_reads, decoded_reads, 0u64)
                             };
-                            let writes_eq: bool = match retained_writes.length == decoded_writes.length {
+                            let writes_eq: bool8 = match retained_writes.length == decoded_writes.length {
                                 false -> false,
                                 true -> views_equal_loop(retained_writes, decoded_writes, 0u64)
                             };
-                            let summary_eq: bool = retained_summary.implicit_defs_hash == decoded_summary.implicit_defs_hash && retained_summary.implicit_clobbers_hash == decoded_summary.implicit_clobbers_hash
+                            let summary_eq: bool8 = retained_summary.implicit_defs_hash == decoded_summary.implicit_defs_hash && retained_summary.implicit_clobbers_hash == decoded_summary.implicit_clobbers_hash
                                 && retained_summary.encoded_effects_hash == decoded_summary.encoded_effects_hash;
                             match reads_eq && writes_eq && summary_eq {
                                 true -> STATUS_OK,
@@ -444,7 +444,7 @@ public machine counts_of(
 public machine validate_encoded_integrity(
     roots: EncodedIntegrityRoots
 ) -> u64 {
-    let ok: bool = roots.checked_encoding_matches && roots.encoding_machine == roots.context_plan && roots.encoding_frame_matches && roots.frame_post_alloc == roots.context_plan
+    let ok: bool8 = roots.checked_encoding_matches && roots.encoding_machine == roots.context_plan && roots.encoding_frame_matches && roots.frame_post_alloc == roots.context_plan
         && roots.frame_env == roots.context_env && roots.frame_phys == roots.context_phys && roots.frame_target == roots.context_target;
     match ok {
         true -> STATUS_OK,

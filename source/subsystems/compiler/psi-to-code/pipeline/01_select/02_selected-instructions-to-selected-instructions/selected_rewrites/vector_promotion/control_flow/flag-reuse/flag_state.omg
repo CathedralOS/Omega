@@ -79,13 +79,13 @@ public data InstRec [copy] {
     op0_access: u8;
     op1_access: u8;
     op2_access: u8;
-    reads_nzcv: bool;
-    writes_nzcv: bool;
-    unprotected: bool;
-    has_mem_access: bool;
-    other_origin_dep: bool;
-    has_work_prov: bool;
-    has_edge_prov: bool;
+    reads_nzcv: bool8;
+    writes_nzcv: bool8;
+    unprotected: bool8;
+    has_mem_access: bool8;
+    other_origin_dep: bool8;
+    has_work_prov: bool8;
+    has_edge_prov: bool8;
 }
 
 public machine inst_empty(
@@ -114,17 +114,17 @@ public machine inst_empty(
 public data TermRec [copy] {
     kind: u8;
     cond: u8;
-    reads_nzcv: bool;
-    writes_nzcv: bool;
-    succ_reads_nzcv: bool;
-    has_operands: bool;
-    has_op_cont: bool;
-    has_case_dispatch_cont: bool;
-    can_transfer_work: bool;
+    reads_nzcv: bool8;
+    writes_nzcv: bool8;
+    succ_reads_nzcv: bool8;
+    has_operands: bool8;
+    has_op_cont: bool8;
+    has_case_dispatch_cont: bool8;
+    can_transfer_work: bool8;
 }
 
 public machine term_other(
-    reads_nzcv: bool
+    reads_nzcv: bool8
 ) -> TermRec {
     TermRec {
         kind: TERM_OTHER,
@@ -141,7 +141,7 @@ public machine term_other(
 
 public machine term_succ_reads_nzcv(
     term: TermRec
-) -> bool {
+) -> bool8 {
     !term.writes_nzcv && term.succ_reads_nzcv
 }
 
@@ -167,14 +167,14 @@ public machine live_cmp_none(
 public machine live_cmp_eq(
     a: LiveCompare,
     b: LiveCompare
-) -> bool {
+) -> bool8 {
     a.kind != LCMP_NONE && a.kind == b.kind && a.lhs == b.lhs && a.rhs == b.rhs && a.imm == b.imm
 }
 
 public machine live_cmp_uses_vreg(
     c: LiveCompare,
     v: u64
-) -> bool {
+) -> bool8 {
     transition c.kind {
         1u8 -> {
             c.lhs == v || c.rhs == v
@@ -234,8 +234,8 @@ public machine extract_live_compare(
 
 public data BoolCmpOperand [copy] {
     vreg: u64;
-    valid: bool;
-    nonzero_is_true: bool;
+    valid: bool8;
+    nonzero_is_true: bool8;
 }
 
 public machine extract_bool_compare_operand(

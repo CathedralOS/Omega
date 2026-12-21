@@ -25,7 +25,7 @@ public machine run_home_assignment_test<const Test: HomeAssignmentTestFn>()
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -321,7 +321,7 @@ public machine test_preservation_preference_tiers_aliases_and_avoid_mask()
     require_ok(|pp|::pick_preferred_view(model, 62u64, 0u64) == 5u16);
     require_ok(|pp|::pick_preferred_view(model, 28u64, 0u64) == 2u16);
     require_ok(|pp|::pick_preferred_view(model, 28u64, 24u64) == 3u16);
-    mutable used: [bool; 6] = [false, false, false, false, false, false];
+    mutable used: [bool8; 6] = [false, false, false, false, false, false];
     require_ok(|pp|::slice_cost_for_view(model, 0u16, @used[..]) == 0u8 && |pp|::slice_cost_for_view(model, 1u16, @used[..]) == 1u8 && |pp|::slice_cost_for_view(
         model,
         2u16,
@@ -592,8 +592,8 @@ public machine test_physical_requirement_validation_and_two_address_narrow_mask(
     // Set partner_domain = 1 on domain 0's hint to vreg 1 (matching Rust fixture).
     entries[0u64].partner_domain = 1u32;
     let viable: [u64; 2] = [15u64, 7u64];
-    let active_both: [bool; 2] = [true, true];
-    let active_only0: [bool; 2] = [true, false];
+    let active_both: [bool8; 2] = [true, true];
+    let active_only0: [bool8; 2] = [true, false];
     let homes: [u16; 4] = [|pt|::VIEW_NONE, |pt|::VIEW_NONE, 0u16, 1u16];
     let empty_assigned: [u64; 0] = [];
     // Multi-hint path: view 2 (mask 4) beats view 0 (-2, 1), view 1 (0, 0), view 3 (0, 0)!
@@ -736,8 +736,8 @@ public machine test_singleton_domain_csr_propagation_worklist()
 
     mutable masks: [u64; 4] = [1u64, 3u64, 6u64, 5u64];
     mutable queue: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable processed: [bool; 4] = [false, false, false, false];
-    let sat_ok: bool = |hae|::ha_propagate_singleton_domains_csr_worklist(
+    mutable processed: [bool8; 4] = [false, false, false, false];
+    let sat_ok: bool8 = |hae|::ha_propagate_singleton_domains_csr_worklist(
         4u64,
         @offsets[..],
         @row_ends[..],
@@ -774,8 +774,8 @@ public machine test_singleton_domain_csr_propagation_worklist()
 
     mutable unsat_masks: [u64; 3] = [1u64, 3u64, 3u64];
     mutable tri_queue: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable tri_done: [bool; 3] = [false, false, false];
-    let unsat_ok: bool = |hae|::ha_propagate_singleton_domains_csr_worklist(
+    mutable tri_done: [bool8; 3] = [false, false, false];
+    let unsat_ok: bool8 = |hae|::ha_propagate_singleton_domains_csr_worklist(
         3u64,
         @tri_offsets[..],
         @tri_row_ends[..],
@@ -1191,7 +1191,7 @@ machine verify_small_chordal_masks_loop(
     workspace: @mutable |cs|::ChordalWorkspace,
     checked_chordal_count: @mutable u64,
     predicted_loss_count: @mutable u64
-) -> bool
+) -> bool8
     requires mask_value <= mask_limit
     terminates by mask_limit - mask_value {
     match mask_value < mask_limit {
@@ -1204,29 +1204,29 @@ machine verify_small_chordal_masks_loop(
             // Collect edges selected by bitmask for the 9 pairs on 5 vertices excluding (0, 1).
             match pairs.length == 9u64 {
                 true -> {
-                    let e0: bool = (mask_value & 1u64) != 0u64;
-                    let e1: bool = (mask_value & 2u64) != 0u64;
-                    let e2: bool = (mask_value & 4u64) != 0u64;
-                    let e3: bool = (mask_value & 8u64) != 0u64;
-                    let e4: bool = (mask_value & 16u64) != 0u64;
-                    let e5: bool = (mask_value & 32u64) != 0u64;
-                    let e6: bool = (mask_value & 64u64) != 0u64;
-                    let e7: bool = (mask_value & 128u64) != 0u64;
-                    let e8: bool = (mask_value & 256u64) != 0u64;
-                    let flags: [bool; 9] = [e0, e1, e2, e3, e4, e5, e6, e7, e8];
+                    let e0: bool8 = (mask_value & 1u64) != 0u64;
+                    let e1: bool8 = (mask_value & 2u64) != 0u64;
+                    let e2: bool8 = (mask_value & 4u64) != 0u64;
+                    let e3: bool8 = (mask_value & 8u64) != 0u64;
+                    let e4: bool8 = (mask_value & 16u64) != 0u64;
+                    let e5: bool8 = (mask_value & 32u64) != 0u64;
+                    let e6: bool8 = (mask_value & 64u64) != 0u64;
+                    let e7: bool8 = (mask_value & 128u64) != 0u64;
+                    let e8: bool8 = (mask_value & 256u64) != 0u64;
+                    let flags: [bool8; 9] = [e0, e1, e2, e3, e4, e5, e6, e7, e8];
                     let edge_count: u64 = collect_masked_edges_loop(pairs, @flags[..], 0u64, 0u64, @mutable before_edges[..], @mutable after_edges[..]);
                     let before_graph: |cs|::ChordalGraph = |cs|::build_chordal_graph(@before_ids[..], @before_edges[0u64..edge_count]);
                     let before_cert: |cs|::ChordalCertificate = |cs|::classify_chordal_graph(@before_graph, workspace);
-                    let step_ok: bool = match before_cert.kind == |cs|::CERT_ORDER {
+                    let step_ok: bool8 = match before_cert.kind == |cs|::CERT_ORDER {
                         false -> true,
                         true -> {
                             $checked_chordal_count = $checked_chordal_count +% 1u64;
                             let after_graph: |cs|::ChordalGraph = |cs|::build_chordal_graph(@after_ids[..], @after_edges[0u64..edge_count]);
                             let after_cert: |cs|::ChordalCertificate = |cs|::classify_chordal_graph(@after_graph, workspace);
-                            let after_valid: bool = |cs|::verify_chordal_certificate(@after_graph, @after_cert, workspace);
-                            let predicted: bool = |cs|::predict_loses_chordality(@before_graph, 0u64, 1u64);
-                            let is_hole: bool = after_cert.kind == |cs|::CERT_HOLE;
-                            let lift_ok: bool = match is_hole && after_cert.witness_len <= 4u64 {
+                            let after_valid: bool8 = |cs|::verify_chordal_certificate(@after_graph, @after_cert, workspace);
+                            let predicted: bool8 = |cs|::predict_loses_chordality(@before_graph, 0u64, 1u64);
+                            let is_hole: bool8 = after_cert.kind == |cs|::CERT_HOLE;
+                            let lift_ok: bool8 = match is_hole && after_cert.witness_len <= 4u64 {
                                 false -> true,
                                 true -> {
                                     $predicted_loss_count = $predicted_loss_count +% 1u64;
@@ -1257,7 +1257,7 @@ machine verify_small_chordal_masks_loop(
 
 machine collect_masked_edges_loop(
     pairs: @[|cs|::GraphEdge],
-    flags: @[bool],
+    flags: @[bool8],
     pair_index: u64,
     edge_count: u64,
     before_edges: @mutable [|cs|::GraphEdge],
@@ -1370,7 +1370,7 @@ public machine test_chordal_structure_certificates_prediction_and_lift()
     ];
     mutable checked_chordal_count: u64 = 0u64;
     mutable predicted_loss_count: u64 = 0u64;
-    let all_512_ok: bool = verify_small_chordal_masks_loop(
+    let all_512_ok: bool8 = verify_small_chordal_masks_loop(
         @pairs_5[..],
         0u64,
         512u64,
@@ -1384,7 +1384,7 @@ public machine test_chordal_structure_certificates_prediction_and_lift()
 machine brute_best_3_loop(
     problem: @|es|::SolverProblem,
     combo_index: u64,
-    has_best: @mutable bool,
+    has_best: @mutable bool8,
     best_saved: @mutable u64,
     best_broken: @mutable u64
 ) -> u64
@@ -1400,7 +1400,7 @@ machine brute_best_3_loop(
             let sc: |es|::ScoreResult = |es|::score_homes(problem, @homes[..]);
             match sc.valid {
                 true -> {
-                    let improves: bool = !$has_best || sc.saved_count < $best_saved || (sc.saved_count == $best_saved && sc.broken_copies < $best_broken);
+                    let improves: bool8 = !$has_best || sc.saved_count < $best_saved || (sc.saved_count == $best_saved && sc.broken_copies < $best_broken);
                     match improves {
                         true -> {
                             $has_best = true;
@@ -1487,7 +1487,7 @@ public machine test_exact_home_solver_mcs_width_and_branch_and_bound()
     prob.domain_masks[0u64] = 7u64;
     prob.domain_masks[1u64] = 3u64;
     prob.domain_masks[2u64] = 6u64;
-    mutable brute_has: bool = false;
+    mutable brute_has: bool8 = false;
     mutable brute_saved: u64 = 0u64;
     mutable brute_broken: u64 = 0u64;
     _ = brute_best_3_loop(@prob, 0u64, @mutable brute_has, @mutable brute_saved, @mutable brute_broken);
@@ -1592,7 +1592,7 @@ public machine test_exact_home_solver_mcs_width_and_branch_and_bound()
     let bad_prop_nbrs: [u32; 1] = [|pc|::pack_neighbor(1u32, pair_i)];
     mutable bad_prop_masks: [u64; 2] = [1u64, 3u64];
     mutable bad_prop_q: [u64; 2] = [0u64, 0u64];
-    mutable bad_prop_done: [bool; 2] = [false, false];
+    mutable bad_prop_done: [bool8; 2] = [false, false];
     require_ok(!|hae|::ha_propagate_singleton_domains_csr_worklist(
         2u64,
         @bad_prop_offs[..],
@@ -1645,7 +1645,7 @@ public machine test_exact_home_solver_mcs_width_and_branch_and_bound()
     require_ok(trunc_pair.interferes && trunc_pair.left_defines && trunc_pair.right_defines);
     mutable trunc_masks: [u64; 3] = [1u64, 3u64, 3u64];
     mutable trunc_q: [u64; 3] = [0u64, 0u64, 0u64];
-    mutable trunc_done: [bool; 3] = [false, false, false];
+    mutable trunc_done: [bool8; 3] = [false, false, false];
     require_ok(!|hae|::ha_propagate_singleton_domains_csr_worklist(
         3u64,
         @short_csr_offs[..],
@@ -2321,7 +2321,7 @@ machine init_48_chain_prop_step(
 machine check_alternating_48_step(
     idx: u64,
     domain_masks: @[u64]
-) -> bool
+) -> bool8
     requires 48u64 <= domain_masks.length && idx <= 48u64
     terminates by 48u64 - idx {
     transition idx == 48u64 {
@@ -2366,9 +2366,9 @@ public machine test_certificate_propagation_csr_and_saved_bound_bipartite()
     );
     require_ok(built.ok && !built.has_self_interference && built.edge_count == 94u64);
 
-    mutable processed: [bool; 48];
+    mutable processed: [bool8; 48];
     mutable queue: [u32; 48];
-    let prop_ok: bool = |hae|::ha_propagate_singleton_masks_csr(
+    let prop_ok: bool8 = |hae|::ha_propagate_singleton_masks_csr(
         48u64,
         4u64,
         @views[..],
@@ -2417,7 +2417,7 @@ public machine test_certificate_propagation_csr_and_saved_bound_bipartite()
     );
     require_ok(tri_built.ok && tri_built.edge_count == 6u64);
     mutable tri_masks: [u64; 3] = [1u64, 3u64, 3u64];
-    mutable tri_proc: [bool; 3];
+    mutable tri_proc: [bool8; 3];
     mutable tri_q: [u32; 3];
     require_ok(!|hae|::ha_propagate_singleton_masks_csr(
         3u64,
@@ -3090,7 +3090,7 @@ public machine test_unbounded_consecutive_tuples_and_two_address_hints()
     init_20_two_addr_hints_loop(@mutable hint_entries[..], @mutable hint_homes[..], 0u64);
     let hint_offsets: [u32; 2] = [0u32, 20u32];
     let hint_viable: [u64; 1] = [15u64];
-    let hint_active: [bool; 1] = [true];
+    let hint_active: [bool8; 1] = [true];
     let empty_assigned: [u64; 0] = [];
     mutable scratch20: [|pt|::PreparedHint; 20];
 
@@ -3178,7 +3178,7 @@ machine verify_80_cliques_homes_loop(
     neighbors: @[u32],
     homes: @[u16],
     idx: u64
-) -> bool
+) -> bool8
     requires offsets.length == 81u64 && neighbors.length == 240u64 && homes.length == 80u64 && idx <= 80u64
     terminates by 80u64 - idx {
     transition idx < 80u64 {
@@ -3212,7 +3212,7 @@ public machine test_unbounded_placement_csr_and_two_address_into()
         |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 2u16 },
         |pl|::PhysicalViewUnit { class_id: 0u16, has_base_unit: true, base_unit: 3u16 }
     ];
-    mutable active_scratch: [bool; 80];
+    mutable active_scratch: [bool8; 80];
     mutable viable_scratch: [u64; 80];
     mutable degrees_scratch: [u16; 80];
     mutable init_keys_scratch: [u64; 80];
@@ -3437,7 +3437,7 @@ public machine test_placement_entry_arg_hints_and_neighbor_stealing_avoidance()
 
     mutable entry_masks: [u64; 7];
     mutable pending: [u32; 7];
-    mutable active_scratch: [bool; 7];
+    mutable active_scratch: [bool8; 7];
     mutable viable_scratch: [u64; 7];
     mutable degrees_scratch: [u16; 7];
     mutable init_keys_scratch: [u64; 7];
@@ -3689,7 +3689,7 @@ machine init_unbounded_recolor_domains_loop(
     terminates by limit - idx {
     transition idx < limit {
         true -> {
-            let is_bulk_preserved: bool = idx < 70u64;
+            let is_bulk_preserved: bool8 = idx < 70u64;
             let mask: u64 = match is_bulk_preserved {
                 true -> 96u64,
                 false -> 1u64
@@ -3720,7 +3720,7 @@ machine all_range_eq_u16_loop(
     idx: u64,
     limit: u64,
     expected: u16
-) -> bool
+) -> bool8
     requires limit <= homes.length && idx <= limit
     terminates by limit - idx {
     transition idx < limit {
@@ -4078,7 +4078,7 @@ data LargeSingletonPropScratch {
     conflict_masks_flat: [u64; 512];
     domain_masks: [u64; 400];
     queue: [u64; 400];
-    processed: [bool; 400];
+    processed: [bool8; 400];
 }
 
 public machine test_unbounded_400_domain_singleton_csr_propagation()
@@ -4146,7 +4146,7 @@ public machine test_unbounded_400_domain_singleton_csr_propagation()
         row_ends: @mutable [u32],
         neighbors: @mutable [u32],
         domain_masks: @mutable [u64],
-        processed: @mutable [bool],
+        processed: @mutable [bool8],
         idx: u64,
         seed_mask: u64,
         pair_mask: u64
@@ -4163,7 +4163,7 @@ public machine test_unbounded_400_domain_singleton_csr_propagation()
                     true -> seed_mask,
                     false -> pair_mask
                 };
-                let is_last: bool = idx == 399u64;
+                let is_last: bool8 = idx == 399u64;
                 offsets[idx] = idx as u32;
                 row_ends[idx] = match is_last {
                     true -> idx as u32,

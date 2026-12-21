@@ -3,9 +3,9 @@
 
 public data CompletionClaimSource [copy] {
     claim: u64;
-    has_entry: bool;
+    has_entry: bool8;
     entry_input: u64;
-    has_content: bool;
+    has_content: bool8;
     content_root: u64;
 }
 

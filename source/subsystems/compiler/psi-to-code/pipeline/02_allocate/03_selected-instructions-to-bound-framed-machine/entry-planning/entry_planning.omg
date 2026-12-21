@@ -12,20 +12,20 @@ public machine entry_planning_fixed_activation_fits(
     layout: |ai|::FixedActivationLayout,
     base: u64,
     available: u64
-) -> bool {
+) -> bool8 {
     |ai|::fixed_activation_fits(layout, base, available)
 }
 
 public machine entry_planning_compute_may_suspend_slice(
     node_count: u64,
-    initial_suspend: @[bool],
+    initial_suspend: @[bool8],
     edges: @[|ai|::CallEdge],
-    out_may_suspend: @mutable [bool],
+    out_may_suspend: @mutable [bool8],
     offsets_scratch: @mutable [u64],
     cursors_scratch: @mutable [u64],
     rev_callers_scratch: @mutable [u64],
     queue_scratch: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |ai|::compute_may_suspend_slice(node_count, initial_suspend, edges, out_may_suspend, offsets_scratch, cursors_scratch, rev_callers_scratch, queue_scratch)
 }
 
@@ -49,7 +49,7 @@ public machine entry_planning_lookup_handler_measurement_slice(
 
 public machine entry_planning_is_pow2_u16(
     v: u16
-) -> bool {
+) -> bool8 {
     |bv|::is_pow2_u16(v)
 }
 

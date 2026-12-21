@@ -12,12 +12,12 @@ public const SEL_ERR_MISSING_RETAINED_IMPLEMENTATION: u8 = 6u8;
 
 public data SelectedRowOwnerView [copy] {
     plan_index: u64;
-    is_compiler_intrinsic: bool;
+    is_compiler_intrinsic: bool8;
     requirement_id: u64;
-    has_realization: bool;
-    realization_empty: bool;
+    has_realization: bool8;
+    realization_empty: bool8;
     realization_id: u64;
-    has_sealed_supply: bool;
+    has_sealed_supply: bool8;
     sealed_requirement_id: u64;
     sealed_package_id: u64;
     sealed_owner_id: u64;
@@ -47,8 +47,8 @@ public machine validate_retained_provider_owners(
     transition plan_err != SEL_OK {
         true -> plan_err,
         _ -> {
-            let retained_sorted: bool = retained_requirements.length > 4u64 && is_sorted_u64(retained_requirements, 1u64);
-            let external_sorted: bool = external_providers.length > 4u64 && rows.length > 1u64 && external_providers_sorted(external_providers, 1u64);
+            let retained_sorted: bool8 = retained_requirements.length > 4u64 && is_sorted_u64(retained_requirements, 1u64);
+            let external_sorted: bool8 = external_providers.length > 4u64 && rows.length > 1u64 && external_providers_sorted(external_providers, 1u64);
             check_rows(plans, rows, external_providers, external_sorted, retained_requirements, retained_sorted, 0u64)
         }
     }
@@ -73,7 +73,7 @@ public machine validate_retained_provider_owners(
     machine is_sorted_u64(
         values: @[u64],
         entry_index: u64
-    ) -> bool
+    ) -> bool8
         requires 1u64 <= entry_index && entry_index <= values.length
         terminates by values.length - entry_index {
         transition entry_index < values.length {
@@ -91,7 +91,7 @@ public machine validate_retained_provider_owners(
         left_req: u64,
         right_plan: u64,
         right_req: u64
-    ) -> bool {
+    ) -> bool8 {
         match left_plan != right_plan {
             true -> left_plan < right_plan,
             _ -> left_req < right_req
@@ -101,7 +101,7 @@ public machine validate_retained_provider_owners(
     machine external_providers_sorted(
         providers: @[ExternalProviderRow],
         provider_index: u64
-    ) -> bool
+    ) -> bool8
         requires 1u64 <= provider_index && provider_index <= providers.length
         terminates by providers.length - provider_index {
         transition provider_index < providers.length {
@@ -121,7 +121,7 @@ public machine validate_retained_provider_owners(
         retained: @[u64],
         req_id: u64,
         retained_index: u64
-    ) -> bool
+    ) -> bool8
         requires retained_index <= retained.length
         terminates by retained.length - retained_index {
         transition retained_index < retained.length {
@@ -140,7 +140,7 @@ public machine validate_retained_provider_owners(
         req_id: u64,
         low_index: u64,
         remaining_span: u64
-    ) -> bool
+    ) -> bool8
         requires low_index <= retained.length && remaining_span <= retained.length - low_index
         terminates by remaining_span {
         transition remaining_span > 0u64 {
@@ -178,7 +178,7 @@ public machine validate_retained_provider_owners(
         row: SelectedRowOwnerView,
         expected_owner: u64,
         provider_index: u64,
-        found: bool
+        found: bool8
     ) -> u8
         requires provider_index <= external_providers.length
         terminates by external_providers.length - provider_index {
@@ -186,7 +186,7 @@ public machine validate_retained_provider_owners(
         transition provider_index < external_providers.length {
             true -> {
                 let ext: ExternalProviderRow = external_providers[provider_index];
-                let matches_sel: bool = ext.matches_plan_index == row.plan_index && ext.matches_requirement_id == row.requirement_id && (!row.has_realization
+                let matches_sel: bool8 = ext.matches_plan_index == row.plan_index && ext.matches_requirement_id == row.requirement_id && (!row.has_realization
                     || ext.realization_id == row.realization_id);
                 transition matches_sel {
                     true -> {
@@ -255,7 +255,7 @@ public machine validate_retained_provider_owners(
             row: SelectedRowOwnerView,
             expected_owner: u64,
             provider_index: u64,
-            found: bool
+            found: bool8
         ) -> u8
             requires provider_index <= providers.length
             terminates by providers.length - provider_index {
@@ -292,9 +292,9 @@ public machine validate_retained_provider_owners(
         plans: @[PlanOwnerView],
         rows: @[SelectedRowOwnerView],
         external_providers: @[ExternalProviderRow],
-        external_sorted: bool,
+        external_sorted: bool8,
         retained: @[u64],
-        retained_sorted: bool,
+        retained_sorted: bool8,
         row_index: u64
     ) -> u8
         requires row_index <= rows.length
@@ -331,8 +331,8 @@ public machine validate_retained_provider_owners(
                                                         transition row.has_sealed_supply && row.sealed_owner_id != plan.provider_declaration_id {
                                                             true -> SEL_ERR_WRONG_DECLARING_OWNER,
                                                             _ -> {
-                                                                let found: bool = ext_res == 1u8 || row.has_sealed_supply;
-                                                                let req_is_retained: bool = match row.has_realization && !found && retained.length > 0u64 {
+                                                                let found: bool8 = ext_res == 1u8 || row.has_sealed_supply;
+                                                                let req_is_retained: bool8 = match row.has_realization && !found && retained.length > 0u64 {
                                                                     true ->
                                                                         match retained_sorted {
                                                                             true -> is_retained_sorted(retained, row.requirement_id, 0u64, retained.length),

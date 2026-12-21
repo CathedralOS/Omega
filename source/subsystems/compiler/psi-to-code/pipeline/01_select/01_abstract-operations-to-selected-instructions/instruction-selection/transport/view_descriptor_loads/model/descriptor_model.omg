@@ -55,11 +55,11 @@ public data BlockEdges [copy] {
 
 public data DescriptorWordEntry [copy] {
     place_id: u32;
-    has_local_slot: bool;
+    has_local_slot: bool8;
     local_slot: u32;
     byte_offset: u32;
     value_register: u32;
-    is_function_immutable: bool;
+    is_function_immutable: bool8;
 }
 
 public data PureExprKey [copy] {
@@ -74,7 +74,7 @@ public data PureExprKey [copy] {
 public machine callee_saved_fp_registers(
     arch: u8,
     object_format: u8,
-    all_calls_microsoft_x64: bool
+    all_calls_microsoft_x64: bool8
 ) -> u64 {
     match arch == ARCH_X86_64 && object_format == FMT_COFF && all_calls_microsoft_x64 {
         true -> 10u64,
@@ -103,7 +103,7 @@ public machine max_cross_call_fp_constants(
 // Mirrors `PureExpr::is_same_block_only`.
 public machine pure_expr_is_same_block_only(
     expr_kind: u8
-) -> bool {
+) -> bool8 {
     expr_kind == EXPR_MATERIALIZE_I64 || expr_kind == EXPR_BITS_TO_FLOAT64 || expr_kind == EXPR_BITS_TO_FLOAT32 || expr_kind == EXPR_MATERIALIZE_FLOAT_IMM
 }
 
@@ -115,7 +115,7 @@ public machine canonicalize_pure_expr(
     operand2: u32,
     immediate: u64
 ) -> PureExprKey {
-    let commutative_pair: bool = expr_kind == EXPR_ADD_I64 || expr_kind == EXPR_MUL_I64 || expr_kind == EXPR_BIT_AND || expr_kind == EXPR_BIT_OR
+    let commutative_pair: bool8 = expr_kind == EXPR_ADD_I64 || expr_kind == EXPR_MUL_I64 || expr_kind == EXPR_BIT_AND || expr_kind == EXPR_BIT_OR
         || expr_kind == EXPR_BIT_XOR || expr_kind == EXPR_MULTIPLY_ADD_I64;
     let lo: u32 = match commutative_pair && operand1 < operand0 {
         true -> operand1,
@@ -140,7 +140,7 @@ public machine block_dominates(
     entry_block: u64,
     ancestor: u64,
     node: u64
-) -> bool {
+) -> bool8 {
     climb(idom, entry_block, ancestor, node, idom.length)
 
     machine climb(
@@ -149,7 +149,7 @@ public machine block_dominates(
         ancestor: u64,
         curr: u64,
         budget: u64
-    ) -> bool
+    ) -> bool8
         terminates by budget {
         transition curr < idom.length && idom[curr] != UNREACHABLE_BLOCK {
             false -> false,
@@ -213,7 +213,7 @@ public machine compute_dominators_and_loops(
     rpo_count: u64,
     rpo_num: @[u64],
     idom: @mutable [u64],
-    in_loop: @mutable [bool],
+    in_loop: @mutable [bool8],
     worklist: @mutable [u64]
 ) -> u64
     requires
@@ -238,7 +238,7 @@ public machine compute_dominators_and_loops(
 
     machine init_arrays(
         idom: @mutable [u64],
-        in_loop: @mutable [bool],
+        in_loop: @mutable [bool8],
         block_index: u64
     )
         requires idom.length == in_loop.length && block_index <= idom.length
@@ -291,8 +291,8 @@ public machine compute_dominators_and_loops(
         rpo_num: @[u64],
         idom: @mutable [u64],
         rpo_pos: u64,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires
         blocks.length == rpo_num.length &&
         blocks.length == idom.length &&
@@ -313,7 +313,7 @@ public machine compute_dominators_and_loops(
                             false -> sweep_rpo(blocks, pred_pool, rpo_order, rpo_count, rpo_num, idom, rpo_pos + 1u64, changed),
                             true -> {
                                 let new_idom: u64 = compute_new_idom(pred_pool, pred_start, pred_count, 0u64, rpo_num, @idom[..], UNREACHABLE_BLOCK);
-                                let updated: bool = match new_idom != UNREACHABLE_BLOCK && idom[block_id] != new_idom {
+                                let updated: bool8 = match new_idom != UNREACHABLE_BLOCK && idom[block_id] != new_idom {
                                     true -> {
                                         idom[block_id] = new_idom;
                                         true
@@ -348,7 +348,7 @@ public machine compute_dominators_and_loops(
         transition budget > 0u64 && rpo_count > 1u64 && iters_done < 2097152u64 {
             false -> iters_done,
             true -> {
-                let changed: bool = sweep_rpo(blocks, pred_pool, rpo_order, rpo_count, rpo_num, idom, 1u64, false);
+                let changed: bool8 = sweep_rpo(blocks, pred_pool, rpo_order, rpo_count, rpo_num, idom, 1u64, false);
                 match changed {
                     false -> iters_done + 1u64,
                     true -> fixpoint_loop(blocks, pred_pool, rpo_order, rpo_count, rpo_num, idom, iters_done + 1u64, budget - 1u64)
@@ -363,7 +363,7 @@ public machine compute_dominators_and_loops(
         pred_count: u64,
         edge_index: u64,
         idom: @[u64],
-        in_loop: @mutable [bool],
+        in_loop: @mutable [bool8],
         worklist: @mutable [u64],
         work_len: u64
     ) -> u64
@@ -391,7 +391,7 @@ public machine compute_dominators_and_loops(
         blocks: @[BlockEdges],
         pred_pool: @[u64],
         idom: @[u64],
-        in_loop: @mutable [bool],
+        in_loop: @mutable [bool8],
         worklist: @mutable [u64],
         work_len: u64,
         budget: u64
@@ -435,7 +435,7 @@ public machine compute_dominators_and_loops(
         entry: u64,
         rpo_num: @[u64],
         idom: @[u64],
-        in_loop: @mutable [bool],
+        in_loop: @mutable [bool8],
         worklist: @mutable [u64],
         source_block: u64,
         succ_start: u64,
@@ -517,7 +517,7 @@ public machine compute_dominators_and_loops(
         entry: u64,
         rpo_num: @[u64],
         idom: @[u64],
-        in_loop: @mutable [bool],
+        in_loop: @mutable [bool8],
         worklist: @mutable [u64],
         block_index: u64
     )
@@ -569,7 +569,7 @@ public machine compute_dominators_and_loops(
 }
 
 data PushPredsResult [copy] {
-    ok: bool;
+    ok: bool8;
     stack_len: u64;
 }
 
@@ -578,14 +578,14 @@ data PushPredsResult [copy] {
 public machine is_call_free_from_idom(
     blocks: @[BlockEdges],
     pred_pool: @[u64],
-    block_has_call: @[bool],
-    any_block_has_call: bool,
+    block_has_call: @[bool8],
+    any_block_has_call: bool8,
     parent_block: u64,
     child_block: u64,
     reach_marks: @mutable [u32],
     epoch: u32,
     reach_stack: @mutable [u64]
-) -> bool
+) -> bool8
     requires
     blocks.length == block_has_call.length
     requires
@@ -686,13 +686,13 @@ public machine is_call_free_from_idom(
     machine dfs_back(
         blocks: @[BlockEdges],
         pred_pool: @[u64],
-        block_has_call: @[bool],
+        block_has_call: @[bool8],
         marks: @mutable [u32],
         epoch: u32,
         stack: @mutable [u64],
         stack_len: u64,
         budget: u64
-    ) -> bool
+    ) -> bool8
         requires
         blocks.length == block_has_call.length &&
         blocks.length == marks.length
@@ -739,7 +739,7 @@ public machine is_call_free_from_idom(
 public machine invalidate_descriptor_words(
     available: @mutable [DescriptorWordEntry],
     avail_count: u64,
-    has_redefined_register: bool,
+    has_redefined_register: bool8,
     redefined_register: u32,
     event_kind: u8,
     written_place_or_slot: u32
@@ -751,12 +751,12 @@ public machine invalidate_descriptor_words(
 
     machine keep_entry(
         entry: DescriptorWordEntry,
-        has_redef: bool,
+        has_redef: bool8,
         redef_reg: u32,
         event_kind: u8,
         target_id: u32
-    ) -> bool {
-        let reg_ok: bool = !(has_redef && entry.value_register == redef_reg);
+    ) -> bool8 {
+        let reg_ok: bool8 = !(has_redef && entry.value_register == redef_reg);
         match reg_ok {
             false -> false,
             true ->
@@ -782,7 +782,7 @@ public machine invalidate_descriptor_words(
     machine compact(
         entries: @mutable [DescriptorWordEntry],
         count: u64,
-        has_redef: bool,
+        has_redef: bool8,
         redef_reg: u32,
         event_kind: u8,
         target_id: u32,
@@ -813,8 +813,8 @@ public machine invalidate_descriptor_words(
 // borrowed view place and at least one candidate Load64(0|8) or CopyI64.
 public machine should_run_descriptor_cleanup(
     borrowed_view_place_count: u64,
-    has_descriptor_load_or_copy: bool
-) -> bool {
+    has_descriptor_load_or_copy: bool8
+) -> bool8 {
     borrowed_view_place_count > 0u64 && has_descriptor_load_or_copy
 }
 
@@ -824,7 +824,7 @@ public machine should_run_pure_expression_reuse(
     virtual_register_count: u64,
     block_count: u64,
     pure_expression_candidate_count: u64
-) -> bool {
+) -> bool8 {
     virtual_register_count > 0u64 && block_count > 0u64 && pure_expression_candidate_count >= 2u64
 }
 
@@ -847,14 +847,14 @@ public machine entry_block_without_predecessors(
 
 // Mirrors `CfgDominators.has_any_loop` summary flag computed alongside loop marking.
 public machine has_any_loop_block(
-    in_loop: @[bool]
-) -> bool {
+    in_loop: @[bool8]
+) -> bool8 {
     scan_loop_flags(in_loop, 0u64)
 
     machine scan_loop_flags(
-        flags: @[bool],
+        flags: @[bool8],
         block_index: u64
-    ) -> bool
+    ) -> bool8
         requires block_index <= flags.length
         terminates by flags.length - block_index {
         transition block_index < flags.length {
@@ -873,9 +873,9 @@ public machine has_any_loop_block(
 public machine should_run_float_constant_hoist(
     block_count: u64,
     virtual_register_count: u64,
-    has_float_constant: bool,
-    has_any_loop: bool
-) -> bool {
+    has_float_constant: bool8,
+    has_any_loop: bool8
+) -> bool8 {
     block_count >= 2u64 && virtual_register_count > 0u64 && has_float_constant && has_any_loop
 }
 
@@ -885,7 +885,7 @@ public machine euler_block_dominates(
     dom_tout: @[u64],
     ancestor_block: u64,
     target_block: u64
-) -> bool
+) -> bool8
     requires dom_tin.length == dom_tout.length {
     transition ancestor_block < dom_tin.length && target_block < dom_tin.length {
         false -> false,
@@ -1137,16 +1137,16 @@ public machine build_dominator_euler_tour_from_idom(
 }
 
 public data BaseViewEntry [copy] {
-    valid: bool;
+    valid: bool8;
     place_id: u32;
-    has_local_slot: bool;
+    has_local_slot: bool8;
     local_slot: u32;
 }
 
 machine base_views_equal(
     left_entry: BaseViewEntry,
     right_entry: BaseViewEntry
-) -> bool {
+) -> bool8 {
     left_entry.valid == right_entry.valid && left_entry.place_id == right_entry.place_id && left_entry.has_local_slot == right_entry.has_local_slot
         && left_entry.local_slot == right_entry.local_slot
 }
@@ -1288,7 +1288,7 @@ machine propagate_view_param_watchers_step(
     param_vregs: @[u64],
     param_remaining: @mutable [u64],
     param_agreed: @mutable [BaseViewEntry],
-    param_conflicted: @mutable [bool],
+    param_conflicted: @mutable [bool8],
     base_views: @mutable [BaseViewEntry],
     worklist: @mutable [u64],
     queue_tail: u64
@@ -1376,7 +1376,7 @@ machine propagate_view_param_watchers_step(
                                     ),
                                 true -> {
                                     let prev_agreed: BaseViewEntry = param_agreed[p_slot];
-                                    let matches_agreed: bool = match !prev_agreed.valid {
+                                    let matches_agreed: bool8 = match !prev_agreed.valid {
                                         true -> {
                                             param_agreed[p_slot] = src_view;
                                             true
@@ -1493,7 +1493,7 @@ machine drain_base_view_bfs_loop(
     param_vregs: @[u64],
     param_remaining: @mutable [u64],
     param_agreed: @mutable [BaseViewEntry],
-    param_conflicted: @mutable [bool],
+    param_conflicted: @mutable [bool8],
     base_views: @mutable [BaseViewEntry],
     worklist: @mutable [u64],
     queue_head: u64,
@@ -1641,7 +1641,7 @@ public machine propagate_base_view_worklist_csr(
     param_vregs: @[u64],
     param_remaining: @mutable [u64],
     param_agreed: @mutable [BaseViewEntry],
-    param_conflicted: @mutable [bool],
+    param_conflicted: @mutable [bool8],
     base_views: @mutable [BaseViewEntry],
     worklist: @mutable [u64]
 )
@@ -1681,7 +1681,7 @@ public machine propagate_base_view_worklist_csr(
 machine seed_exit_blocks_loop(
     block_index: u64,
     block_count: u64,
-    exits: @[bool],
+    exits: @[bool8],
     jump_pred_offsets: @[u64],
     worklist: @mutable [u64],
     queue_tail: u64
@@ -1712,7 +1712,7 @@ machine mark_jump_preds_step(
     block_count: u64,
     jump_pred_offsets: @[u64],
     jump_pred_blocks: @[u64],
-    exits: @mutable [bool],
+    exits: @mutable [bool8],
     worklist: @mutable [u64],
     queue_tail: u64
 ) -> u64
@@ -1772,7 +1772,7 @@ machine drain_exit_jump_bfs_loop(
     block_count: u64,
     jump_pred_offsets: @[u64],
     jump_pred_blocks: @[u64],
-    exits: @mutable [bool],
+    exits: @mutable [bool8],
     worklist: @mutable [u64],
     queue_head: u64,
     queue_tail: u64
@@ -1825,7 +1825,7 @@ public machine mark_exit_jump_blocks_bfs(
     block_count: u64,
     jump_pred_offsets: @[u64],
     jump_pred_blocks: @[u64],
-    exits: @mutable [bool],
+    exits: @mutable [bool8],
     worklist: @mutable [u64]
 )
     requires block_count <= MAX_VDL_ITEMS
@@ -1850,22 +1850,22 @@ public const VDL_ACCESS_USE_DEF: u8 = 2u8;
 
 public data VdlVregMeta [copy] {
     vreg_id: u32;
-    is_entry_defined: bool;
-    has_entry_fixed_view: bool;
-    is_spill_address: bool;
+    is_entry_defined: bool8;
+    has_entry_fixed_view: bool8;
+    is_spill_address: bool8;
     spill_target_vreg: u32;
 }
 
 public data VdlOperandRecord [copy] {
     vreg_id: u32;
     access: u8;
-    is_fixed: bool;
-    is_tied: bool;
+    is_fixed: bool8;
+    is_tied: bool8;
 }
 
 public data VdlEdgeRegister [copy] {
     vreg_id: u32;
-    is_parameter_def: bool;
+    is_parameter_def: bool8;
 }
 
 machine vdl_sat_inc_u32(
@@ -1890,9 +1890,9 @@ public machine vdl_collect_register_usage(
     inst_defs: @mutable [u32],
     edge_defs: @mutable [u32],
     uses: @mutable [u32],
-    use_def: @mutable [bool],
-    tied_use: @mutable [bool],
-    fixed_operand: @mutable [bool]
+    use_def: @mutable [bool8],
+    tied_use: @mutable [bool8],
+    fixed_operand: @mutable [bool8]
 )
     requires defs.length == inst_defs.length && defs.length == edge_defs.length && defs.length == uses.length
     requires defs.length == use_def.length && defs.length == tied_use.length && defs.length == fixed_operand.length {
@@ -1907,9 +1907,9 @@ public machine vdl_collect_register_usage(
         inst_defs: @mutable [u32],
         edge_defs: @mutable [u32],
         uses: @mutable [u32],
-        use_def: @mutable [bool],
-        tied_use: @mutable [bool],
-        fixed_operand: @mutable [bool],
+        use_def: @mutable [bool8],
+        tied_use: @mutable [bool8],
+        fixed_operand: @mutable [bool8],
         index: u64
     )
         requires defs.length == inst_defs.length && defs.length == edge_defs.length && defs.length == uses.length
@@ -1974,13 +1974,13 @@ public machine vdl_collect_register_usage(
 
     machine record_ops_loop(
         ops: @[VdlOperandRecord],
-        count_inst_def: bool,
+        count_inst_def: bool8,
         defs: @mutable [u32],
         inst_defs: @mutable [u32],
         uses: @mutable [u32],
-        use_def: @mutable [bool],
-        tied_use: @mutable [bool],
-        fixed_operand: @mutable [bool],
+        use_def: @mutable [bool8],
+        tied_use: @mutable [bool8],
+        fixed_operand: @mutable [bool8],
         index: u64
     )
         requires defs.length == inst_defs.length && defs.length == uses.length
@@ -2072,9 +2072,9 @@ public machine vdl_collect_register_usage(
 // Mirrors `RegisterUsage::is_ssa_value`: exactly 1 total def and no UseDef.
 public machine vdl_is_ssa_value(
     defs: @[u32],
-    use_def: @[bool],
+    use_def: @[bool8],
     vreg_id: u32
-) -> bool
+) -> bool8
     requires defs.length == use_def.length {
     let slot: u64 = vreg_id as u64;
     match slot < defs.length {
@@ -2089,9 +2089,9 @@ public machine vdl_is_edge_only_parameter(
     defs: @[u32],
     inst_defs: @[u32],
     edge_defs: @[u32],
-    use_def: @[bool],
+    use_def: @[bool8],
     vreg_id: u32
-) -> bool
+) -> bool8
     requires defs.length == inst_defs.length && defs.length == edge_defs.length && defs.length == use_def.length {
     let slot: u64 = vreg_id as u64;
     match slot < defs.length {

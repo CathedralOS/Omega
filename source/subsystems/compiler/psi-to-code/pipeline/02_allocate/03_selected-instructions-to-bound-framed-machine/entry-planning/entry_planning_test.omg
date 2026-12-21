@@ -25,7 +25,7 @@ public trait EntryPlanningTests {
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -433,7 +433,7 @@ machine insert_reverse_handlers_slice(
     rows: @mutable [|ai|::HandlerMeasurement],
     count: @mutable u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires rows.length == 48u64 && remaining <= 48u64
     terminates by remaining {
     transition remaining == 0u64 {
@@ -462,7 +462,7 @@ public machine test_activation_and_imports_unbounded_slices(
     crashes? Trap {
     // Part 1: 80-node call graph (> MAX_GRAPH_NODES=64): chain 0->1->...->75 + cycle 75->74,
     // plus non-suspending component 76->77->78->79. Only node 75 suspends initially.
-    mutable init_susp: [bool; 80];
+    mutable init_susp: [bool8; 80];
     init_susp[75u64] = true;
     mutable edges: [|ai|::CallEdge; 79];
     fill_unbounded_call_chain(@mutable edges[..], 0u64);
@@ -471,7 +471,7 @@ public machine test_activation_and_imports_unbounded_slices(
     edges[77u64] = |ai|::CallEdge { caller: 77u64, callee: 78u64 };
     edges[78u64] = |ai|::CallEdge { caller: 78u64, callee: 79u64 };
 
-    mutable out_susp: [bool; 80];
+    mutable out_susp: [bool8; 80];
     mutable offsets: [u64; 81];
     mutable cursors: [u64; 80];
     mutable rev_callers: [u64; 79];
@@ -596,7 +596,7 @@ machine alloc_24_overaligned_homes(
     homes: @mutable [|bv|::AlignedHome],
     count: @mutable u64,
     i: u64
-) -> bool
+) -> bool8
     requires i <= 24u64
     terminates by 24u64 - i {
     transition i < 24u64 {

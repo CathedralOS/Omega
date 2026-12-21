@@ -13,7 +13,7 @@ public machine run_hosted_boundary_settlements_test<const Test: HostedBoundarySe
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

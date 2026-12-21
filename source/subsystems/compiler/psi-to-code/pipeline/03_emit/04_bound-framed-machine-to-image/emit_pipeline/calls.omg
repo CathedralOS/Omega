@@ -21,7 +21,7 @@ machine outgoing_slots(
 machine append_x86_push_pop_reg(
     text_store: @mutable [u8],
     reg: u8,
-    is_pop: bool,
+    is_pop: bool8,
     text_len: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64 {
@@ -130,7 +130,7 @@ machine arm64_store_call_args_loop(
         true -> pos,
         false -> {
             let arg: |bound_ir|::CallArgument = arguments[index];
-            let stacked: bool = arg.target.register == |bound_ir|::PHYS_REG_NONE;
+            let stacked: bool8 = arg.target.register == |bound_ir|::PHYS_REG_NONE;
             let slot: u32 = (arg.spill_slot as u32) + ((total as u32) >> 3);
             let offset: u32 = (prefix as u32) + (arg.target.offset as u32);
             let reg: u8 = match arg.preg == |bound_ir|::PHYS_REG_NONE {
@@ -300,20 +300,20 @@ machine emit_call_arg_marshaling(
 machine transfer_result_pair(
     text: @mutable [u8],
     arch: u8,
-    returning: bool,
+    returning: bool8,
     low: u8,
     high: |bound_ir|::ResultHome,
     slots: u64,
     offset: u64,
     ws: @mutable |pipeline|::EmitScratch
 ) -> u64 {
-    let x86: bool = arch == |bound_ir|::BOUND_ARCH_X86_64;
+    let x86: bool8 = arch == |bound_ir|::BOUND_ARCH_X86_64;
     let second: u8 = match x86 {
         true -> 2,
         false -> 1
     };
     let scratch: |bound_ir|::SpillRegisters = |bound_ir|::spill_registers(arch);
-    let spilled: bool = high.preg == |bound_ir|::PHYS_REG_NONE;
+    let spilled: bool8 = high.preg == |bound_ir|::PHYS_REG_NONE;
     let upper: u8 = match spilled {
         true -> scratch.right,
         false -> high.preg
@@ -340,7 +340,7 @@ machine transfer_result_pair(
 
     machine parallel(
         text: @mutable [u8],
-        x86: bool,
+        x86: bool8,
         a: u8,
         b: u8,
         x: u8,
@@ -368,7 +368,7 @@ machine transfer_result_pair(
 
     machine move_word(
         text: @mutable [u8],
-        x86: bool,
+        x86: bool8,
         src: u8,
         dst: u8,
         offset: u64,

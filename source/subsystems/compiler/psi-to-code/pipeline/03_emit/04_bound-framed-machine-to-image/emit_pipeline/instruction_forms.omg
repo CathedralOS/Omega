@@ -24,13 +24,13 @@ machine encode_integer_form(
 ) -> |text|::EncodeCursor {
     let site_info: |bound_ir|::TrappingInteger = inst.trapping;
     let form: |arithmetic|::TrappingForm = site_info.form;
-    let sat: bool = inst.opcode == |machine_forms|::OP_SATURATING_INTEGER;
+    let sat: bool8 = inst.opcode == |machine_forms|::OP_SATURATING_INTEGER;
     let saturation: |arithmetic|::SaturatingForm = inst.saturating;
     let layout: |machine_forms|::IntegerRegisters = inst.integer_registers;
-    let pair: bool = layout.fixed_pair;
-    let division: bool = |machine_forms|::word_division(inst.opcode);
-    let trapping: bool = !sat && !division;
-    let unary: bool = trapping && |arithmetic|::trapping_form_source_count(form) == 1;
+    let pair: bool8 = layout.fixed_pair;
+    let division: bool8 = |machine_forms|::word_division(inst.opcode);
+    let trapping: bool8 = !sat && !division;
+    let unary: bool8 = trapping && |arithmetic|::trapping_form_source_count(form) == 1;
     let value: u8 = match {
         sat -> saturation.carrier,
         trapping -> form.carrier,
@@ -41,7 +41,7 @@ machine encode_integer_form(
         true -> site_info.operand_carrier,
         false -> value
     };
-    let x86: bool = arch == |machine_forms|::ARCH_X86_64;
+    let x86: bool8 = arch == |machine_forms|::ARCH_X86_64;
     let dst: u8 = inst.destination_preg;
     let lhs: u8 = inst.source_left_preg;
     let rhs: u8 = inst.source_right_preg;
@@ -74,9 +74,9 @@ machine encode_integer_form(
                 false -> value
             };
             let bits: u16 = |arithmetic|::saturating_carrier_bits(source);
-            let signed: bool = |arithmetic|::saturating_carrier_is_signed(source);
+            let signed: bool8 = |arithmetic|::saturating_carrier_is_signed(source);
             let operand_bits: u16 = |arithmetic|::saturating_carrier_bits(operand);
-            let operand_signed: bool = |arithmetic|::saturating_carrier_is_signed(operand);
+            let operand_signed: bool8 = |arithmetic|::saturating_carrier_is_signed(operand);
             transition {
                 arch == |machine_forms|::ARCH_AARCH64 && lhs <= 30 && layout.left <= 30 && layout.right <= 30 -> {
                     let first: u64 = |arm64_integer|::append_aarch64_integer_input(text_store, lhs, layout.left, bits, signed, cursor.text_len);
@@ -167,8 +167,8 @@ machine encode_integer_form(
                     };
                     let enc: |x86_selected|::AppendResult = match {
                         division -> {
-                            let quotient: bool = inst.opcode == |machine_forms|::OP_DIV_RR;
-                            let wrap: bool = inst.auxiliary_kind == |machine_forms|::DIV_WRAPPING_SIGNED;
+                            let quotient: bool8 = inst.opcode == |machine_forms|::OP_DIV_RR;
+                            let wrap: bool8 = inst.auxiliary_kind == |machine_forms|::DIV_WRAPPING_SIGNED;
                             let kind: u8 = match {
                                 quotient && wrap -> |x86_scalar|::DIV_WRAP_I64,
                                 quotient && signed -> |x86_scalar|::DIV_EXACT_I64,
@@ -216,8 +216,8 @@ machine encode_integer_form(
 
     machine valid_reg(
         reg: u8,
-        x86: bool
-    ) -> bool {
+        x86: bool8
+    ) -> bool8 {
         match x86 {
             true -> reg < 16 && reg != 4,
             false -> reg <= 30
@@ -235,7 +235,7 @@ machine packed_transfer(
     site: u64
 ) -> |text|::EncodeCursor {
     let at: u64 = cursor.text_len;
-    let load: bool = inst.opcode == |machine_forms|::OP_LOAD_MEM;
+    let load: bool8 = inst.opcode == |machine_forms|::OP_LOAD_MEM;
     let base: u8 = inst.source_left_preg;
     let value: u8 = match load {
         true -> inst.destination_preg,

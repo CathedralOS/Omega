@@ -20,7 +20,7 @@ public machine with_native_body_plan_bufs<const Test: NativeBodyPlanTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

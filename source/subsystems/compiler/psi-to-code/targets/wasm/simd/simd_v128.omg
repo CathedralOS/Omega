@@ -93,7 +93,7 @@ public data WasmPrefixedOp [copy] {
     subopcode: u32;
     mem_align_log2: u32;
     prefix: u8;
-    has_memarg: bool;
+    has_memarg: bool8;
     imm: PrefixedImm;
 }
 
@@ -152,7 +152,7 @@ public machine prefixed_imm_bytes16(
 
 public machine simd_instruction(
     subopcode: u32,
-    has_memarg: bool,
+    has_memarg: bool8,
     mem_align_log2: u32,
     mem_offset: u64,
     imm: PrefixedImm
@@ -288,7 +288,7 @@ public machine encode_prefixed_op(
     op: WasmPrefixedOp
 ) -> |leb|::EncodeResult
     requires start_cursor <= out_bytes.length {
-    let valid_prefix: bool = (op.prefix == |am|::PREFIX_MISC_FC) || (op.prefix == PREFIX_SIMD_FD) || (op.prefix == |am|::PREFIX_ATOMICS_FE);
+    let valid_prefix: bool8 = (op.prefix == |am|::PREFIX_MISC_FC) || (op.prefix == PREFIX_SIMD_FD) || (op.prefix == |am|::PREFIX_ATOMICS_FE);
     match valid_prefix && (op.imm.byte_len <= 16u8) {
         false -> |leb|::EncodeResult {
                 status: |mc|::CODEC_ERR_INVALID_ENCODING,
@@ -421,7 +421,7 @@ public machine emit_addr_offset_const(
     start_cursor: u64,
     addr_local: u32,
     byte_offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -461,7 +461,7 @@ public machine emit_addr_scaled_offset(
     index_addr_local: u32,
     byte_scale: u64,
     byte_disp: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {

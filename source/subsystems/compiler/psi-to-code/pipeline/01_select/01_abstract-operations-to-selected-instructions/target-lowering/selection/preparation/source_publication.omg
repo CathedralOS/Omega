@@ -41,7 +41,7 @@ public const PUBLICATION_ERR_DUPLICATE_CALL_KEY: u8 = 9u8;
 public data MachineCallEdge [copy] {
     caller_index: u64;
     callee_index: u64;
-    is_invoke_no_normal: bool;
+    is_invoke_no_normal: bool8;
 }
 
 public data EscapeAnalysisResult [copy] {
@@ -50,7 +50,7 @@ public data EscapeAnalysisResult [copy] {
 }
 
 public data AlignResult [copy] {
-    ok: bool;
+    ok: bool8;
     aligned_offset: u32;
 }
 
@@ -58,18 +58,18 @@ public data ScalarConstantSpecification [copy] {
     kind: u8;
     sign: u8;
     bits: u16;
-    is_fixed_carrier: bool;
-    is_observed: bool;
+    is_fixed_carrier: bool8;
+    is_observed: bool8;
     unsigned_low: u64;
     unsigned_high: u64;
     signed_low: u64;
     signed_high: i64;
-    bool_value: bool;
+    bool_value: bool8;
     float_bits: u64;
 }
 
 public data EncodedScalar [copy] {
-    ok: bool;
+    ok: bool8;
     byte_width: u64;
     bytes: [u8; 16];
 }
@@ -79,13 +79,13 @@ public data PlaceUseEvent [copy] {
     event_kind: u8;
     place_identifier: u32;
     target_place: u32;
-    has_target_place: bool;
-    access_is_shared: bool;
-    access_is_mutable_borrow: bool;
-    store_is_vacant_whole_owned_transfer: bool;
-    target_is_shared_borrow: bool;
-    target_is_arrival_parameter: bool;
-    callee_is_known_machine: bool;
+    has_target_place: bool8;
+    access_is_shared: bool8;
+    access_is_mutable_borrow: bool8;
+    store_is_vacant_whole_owned_transfer: bool8;
+    target_is_shared_borrow: bool8;
+    target_is_arrival_parameter: bool8;
+    callee_is_known_machine: bool8;
     callee_index: u64;
 }
 
@@ -105,7 +105,7 @@ public data ByteLiteralRow [copy] {
 
 public data PublicationCallRow [copy] {
     operation_identifier: u32;
-    callee_is_machine: bool;
+    callee_is_machine: bool8;
     callee_machine: u32;
 }
 
@@ -119,7 +119,7 @@ machine bit_for_machine(
 machine mask_has_machine(
     mask: u64,
     machine_index: u64
-) -> bool
+) -> bool8
     requires machine_index < 64u64 {
     (mask & (1u64 << machine_index)) != 0u64
 }
@@ -137,7 +137,7 @@ machine backward_escape_step_loop(
         false -> escaping_mask,
         _ -> {
             let current_edge: MachineCallEdge = call_edges[cursor];
-            let callee_escapes: bool = current_edge.caller_index < machine_count && current_edge.callee_index < machine_count && mask_has_machine(
+            let callee_escapes: bool8 = current_edge.caller_index < machine_count && current_edge.callee_index < machine_count && mask_has_machine(
                 escaping_mask,
                 current_edge.callee_index
             );
@@ -184,7 +184,7 @@ machine forward_returned_borrow_step_loop(
         false -> returned_borrow_mask,
         _ -> {
             let current_edge: MachineCallEdge = call_edges[cursor];
-            let caller_escapes_return: bool = !current_edge.is_invoke_no_normal && current_edge.caller_index < machine_count && current_edge.callee_index < machine_count
+            let caller_escapes_return: bool8 = !current_edge.is_invoke_no_normal && current_edge.caller_index < machine_count && current_edge.callee_index < machine_count
                 && mask_has_machine(returned_borrow_mask, current_edge.caller_index);
             let next_mask: u64 = match caller_escapes_return {
                 true -> returned_borrow_mask | bit_for_machine(current_edge.callee_index),
@@ -281,13 +281,13 @@ public machine checked_align_up_u32(
 // Exact port of `publication.rs::is_plain_poolable_aggregate`.
 public machine is_plain_poolable_aggregate(
     multiplicity: u8,
-    has_claims: bool,
-    has_qualification_establishments: bool,
-    has_declaration: bool,
-    no_code_affine_cleanup: bool,
-    owns_linear_claim: bool,
-    has_nominal_cleanup: bool
-) -> bool {
+    has_claims: bool8,
+    has_qualification_establishments: bool8,
+    has_declaration: bool8,
+    no_code_affine_cleanup: bool8,
+    owns_linear_claim: bool8,
+    has_nominal_cleanup: bool8
+) -> bool8 {
     match has_claims || has_qualification_establishments {
         true -> false,
         _ ->
@@ -305,7 +305,7 @@ public machine is_plain_poolable_aggregate(
 machine signed_high_fits_bits(
     signed_high: i64,
     bits: u16
-) -> bool {
+) -> bool8 {
     match bits {
         8u16 -> signed_high >= -128i64 && signed_high <= 127i64,
         16u16 -> signed_high >= -32768i64 && signed_high <= 32767i64,
@@ -323,7 +323,7 @@ machine signed_value_fits_bits(
     signed_low: u64,
     signed_high: i64,
     bits: u16
-) -> bool {
+) -> bool8 {
     match bits {
         8u16 -> (signed_high == 0i64 && signed_low <= 127u64) || (signed_high == -1i64 && signed_low >= 18446744073709551488u64),
         16u16 -> (signed_high == 0i64 && signed_low <= 32767u64) || (signed_high == -1i64 && signed_low >= 18446744073709518848u64),
@@ -349,7 +349,7 @@ machine unsigned_value_fits_bits(
     unsigned_low: u64,
     unsigned_high: u64,
     bits: u16
-) -> bool {
+) -> bool8 {
     match bits {
         8u16 -> unsigned_high == 0u64 && unsigned_low <= 255u64,
         16u16 -> unsigned_high == 0u64 && unsigned_low <= 65535u64,
@@ -621,7 +621,7 @@ machine place_in_aliases_loop(
     alias_count: u64,
     place_identifier: u32,
     cursor: u64
-) -> bool
+) -> bool8
     requires alias_count <= alias_places.length && cursor <= alias_count
     terminates by alias_count - cursor {
     transition cursor < alias_count {
@@ -635,14 +635,14 @@ machine place_in_aliases_loop(
 }
 
 data AliasStepResult [copy] {
-    still_read_only: bool;
+    still_read_only: bool8;
     alias_count: u64;
 }
 
 machine scan_place_events_once_loop(
     owner_operation_index: u64,
     current_machine_index: u64,
-    returns_shared_borrow: bool,
+    returns_shared_borrow: bool8,
     events: @[PlaceUseEvent],
     event_count: u64,
     escaping_mask: u64,
@@ -658,8 +658,8 @@ machine scan_place_events_once_loop(
         false -> AliasStepResult { still_read_only: true, alias_count: alias_count },
         _ -> {
             let current_event: PlaceUseEvent = events[cursor];
-            let source_is_alias: bool = place_in_aliases_loop(@alias_places[..], alias_count, current_event.place_identifier, 0u64);
-            let target_is_alias: bool = current_event.has_target_place && place_in_aliases_loop(
+            let source_is_alias: bool8 = place_in_aliases_loop(@alias_places[..], alias_count, current_event.place_identifier, 0u64);
+            let target_is_alias: bool8 = current_event.has_target_place && place_in_aliases_loop(
                 @alias_places[..],
                 alias_count,
                 current_event.target_place,
@@ -860,11 +860,11 @@ machine scan_place_events_once_loop(
                     },
                 6u8 -> {
                     // PLACE_EVENT_CALL_MACHINE
-                    let callee_escapes: bool = !current_event.callee_is_known_machine || current_event.callee_index >= 64u64 || mask_has_machine(
+                    let callee_escapes: bool8 = !current_event.callee_is_known_machine || current_event.callee_index >= 64u64 || mask_has_machine(
                         escaping_mask,
                         current_event.callee_index
                     );
-                    let call_forbidden: bool = target_is_alias || (source_is_alias && (!current_event.access_is_shared || callee_escapes));
+                    let call_forbidden: bool8 = target_is_alias || (source_is_alias && (!current_event.access_is_shared || callee_escapes));
                     match call_forbidden {
                         true -> AliasStepResult { still_read_only: false, alias_count: alias_count },
                         _ ->
@@ -920,7 +920,7 @@ machine scan_place_events_once_loop(
                     },
                 9u8 -> {
                     // PLACE_EVENT_RETURN_STRUCTURAL
-                    let return_escapes: bool = current_machine_index >= 64u64 || mask_has_machine(returned_borrow_mask, current_machine_index);
+                    let return_escapes: bool8 = current_machine_index >= 64u64 || mask_has_machine(returned_borrow_mask, current_machine_index);
                     match source_is_alias && returns_shared_borrow && return_escapes {
                         true -> AliasStepResult { still_read_only: false, alias_count: alias_count },
                         _ ->
@@ -1023,7 +1023,7 @@ machine scan_place_events_once_loop(
 machine alias_fixpoint_loop(
     owner_operation_index: u64,
     current_machine_index: u64,
-    returns_shared_borrow: bool,
+    returns_shared_borrow: bool8,
     events: @[PlaceUseEvent],
     event_count: u64,
     escaping_mask: u64,
@@ -1031,7 +1031,7 @@ machine alias_fixpoint_loop(
     alias_places: @mutable [u32],
     alias_count: u64,
     remaining_rounds: u64
-) -> bool
+) -> bool8
     requires event_count <= events.length && alias_count <= alias_places.length
     terminates by remaining_rounds {
     transition remaining_rounds > 0u64 {
@@ -1076,16 +1076,16 @@ machine alias_fixpoint_loop(
 // Exact port of `publication.rs::scalar_array_is_read_only`.
 public machine place_is_read_only_for_pool(
     root_place: u32,
-    is_arrival_parameter: bool,
+    is_arrival_parameter: bool8,
     owner_operation_index: u64,
     current_machine_index: u64,
-    returns_shared_borrow: bool,
+    returns_shared_borrow: bool8,
     events: @[PlaceUseEvent],
     event_count: u64,
     escaping_mask: u64,
     returned_borrow_mask: u64,
     alias_places: @mutable [u32]
-) -> bool
+) -> bool8
     requires event_count <= events.length {
     match is_arrival_parameter || alias_places.length == 0u64 || event_count == 18446744073709551615u64 {
         true -> false,
@@ -1133,7 +1133,7 @@ machine has_duplicate_site_keys_loop(
     sites: @[PublicationSiteRow],
     site_count: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires site_count <= sites.length && cursor <= site_count
     terminates by site_count - cursor {
     transition cursor < site_count {
@@ -1201,7 +1201,7 @@ machine has_duplicate_literal_keys_loop(
     literals: @[ByteLiteralRow],
     literal_count: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires literal_count <= literals.length && cursor <= literal_count
     terminates by literal_count - cursor {
     transition cursor < literal_count {
@@ -1235,7 +1235,7 @@ machine verify_literals_direction_loop(
                 false -> PUBLICATION_ERR_LITERAL_CONTENT_MISMATCH,
                 _ -> {
                     let matched_row: ByteLiteralRow = actual_literals[matched_index];
-                    let literal_matches: bool = matched_row.place_identifier == expected_literal.place_identifier && matched_row.alignment == expected_literal.alignment
+                    let literal_matches: bool8 = matched_row.place_identifier == expected_literal.place_identifier && matched_row.alignment == expected_literal.alignment
                         && matched_row.content_hash == expected_literal.content_hash && matched_row.byte_length == expected_literal.byte_length;
                     match literal_matches {
                         false -> PUBLICATION_ERR_LITERAL_CONTENT_MISMATCH,
@@ -1270,7 +1270,7 @@ machine has_duplicate_call_keys_loop(
     calls: @[PublicationCallRow],
     call_count: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires call_count <= calls.length && cursor <= call_count
     terminates by call_count - cursor {
     transition cursor < call_count {
@@ -1304,7 +1304,7 @@ machine verify_calls_direction_loop(
                 false -> PUBLICATION_ERR_CALL_TARGET_MISMATCH,
                 _ -> {
                     let matched_row: PublicationCallRow = actual_calls[matched_index];
-                    let call_matches: bool = matched_row.callee_is_machine == expected_call.callee_is_machine && matched_row.callee_machine == expected_call.callee_machine;
+                    let call_matches: bool8 = matched_row.callee_is_machine == expected_call.callee_is_machine && matched_row.callee_machine == expected_call.callee_machine;
                     match call_matches {
                         false -> PUBLICATION_ERR_CALL_TARGET_MISMATCH,
                         _ -> verify_calls_direction_loop(expected_calls, expected_call_count, actual_calls, actual_call_count, cursor + 1u64)
@@ -1444,7 +1444,7 @@ public data AggregateDependencyEdge [copy] {
 }
 
 data CsrScanStep [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -1455,10 +1455,10 @@ data CsrScanStep [copy] {
 public machine place_is_read_only_for_pool_csr_bfs(
     place_count: u64,
     root_place: u32,
-    is_arrival_parameter: bool,
+    is_arrival_parameter: bool8,
     owner_operation_index: u64,
     current_machine_index: u64,
-    returns_shared_borrow: bool,
+    returns_shared_borrow: bool8,
     events: @[PlaceUseEvent],
     event_count: u64,
     escaping_mask: u64,
@@ -1467,11 +1467,11 @@ public machine place_is_read_only_for_pool_csr_bfs(
     place_event_indices: @mutable [u64],
     alias_edge_offsets: @mutable [u64],
     alias_edge_targets: @mutable [u64],
-    is_alias: @mutable [bool],
-    event_touched: @mutable [bool],
+    is_alias: @mutable [bool8],
+    event_touched: @mutable [bool8],
     touched_events: @mutable [u64],
     bfs_queue: @mutable [u64]
-) -> bool
+) -> bool8
     requires place_count <= 256u64 && event_count <= events.length && event_count <= 512u64
     requires place_event_offsets.length >= place_count + 1u64
     requires place_event_indices.length >= event_count * 2u64
@@ -1489,16 +1489,16 @@ public machine place_is_read_only_for_pool_csr_bfs(
             zero_u64_slice(alias_edge_offsets, place_count + 1u64, 0u64);
             zero_bool_slice(is_alias, place_count, 0u64);
             zero_bool_slice(event_touched, event_count, 0u64);
-            let counted: bool = count_csr_entries(events, event_count, place_count, place_event_offsets, alias_edge_offsets, 0u64);
-            let ev_summed: bool = match counted {
+            let counted: bool8 = count_csr_entries(events, event_count, place_count, place_event_offsets, alias_edge_offsets, 0u64);
+            let ev_summed: bool8 = match counted {
                 false -> false,
                 true -> prefix_sum_offsets(place_event_offsets, place_count, place_event_indices.length, 0u64, 0u64)
             };
-            let al_summed: bool = match ev_summed {
+            let al_summed: bool8 = match ev_summed {
                 false -> false,
                 true -> prefix_sum_offsets(alias_edge_offsets, place_count, alias_edge_targets.length, 0u64, 0u64)
             };
-            let filled: bool = match al_summed {
+            let filled: bool8 = match al_summed {
                 false -> false,
                 true ->
                     fill_csr_entries(events, event_count, place_count, place_event_offsets, place_event_indices, alias_edge_offsets, alias_edge_targets, 0u64)
@@ -1566,7 +1566,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
     }
 
     machine zero_bool_slice(
-        items: @mutable [bool],
+        items: @mutable [bool8],
         limit_count: u64,
         item_index: u64
     )
@@ -1583,7 +1583,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
 
     machine is_valid_alias_transfer(
         event: PlaceUseEvent
-    ) -> bool {
+    ) -> bool8 {
         match event.event_kind {
             1u8 -> event.has_target_place && event.access_is_shared && event.target_is_shared_borrow,
             2u8 -> event.has_target_place && event.access_is_shared && event.target_is_shared_borrow && event.target_is_arrival_parameter,
@@ -1599,7 +1599,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
         ev_offsets: @mutable [u64],
         al_offsets: @mutable [u64],
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires p_count <= 256u64 && e_count <= use_events.length && e_count <= 512u64 && cursor <= e_count
         requires ev_offsets.length >= p_count + 1u64 && al_offsets.length >= p_count + 1u64
         terminates by e_count - cursor {
@@ -1609,7 +1609,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
                 let ev: PlaceUseEvent = use_events[cursor];
                 let src_idx: u64 = ev.place_identifier as u64;
                 let dst_idx: u64 = ev.target_place as u64;
-                let src_ok: bool = match src_idx < p_count {
+                let src_ok: bool8 = match src_idx < p_count {
                     false -> true,
                     true -> {
                         let count_slot: u64 = src_idx + 1u64;
@@ -1623,7 +1623,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
                         }
                     }
                 };
-                let dst_ok: bool = match src_ok {
+                let dst_ok: bool8 = match src_ok {
                     false -> false,
                     true ->
                         match ev.has_target_place && dst_idx < p_count && dst_idx != src_idx {
@@ -1641,7 +1641,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
                             }
                         }
                 };
-                let al_ok: bool = match dst_ok {
+                let al_ok: bool8 = match dst_ok {
                     false -> false,
                     true ->
                         match src_idx < p_count && dst_idx < p_count && is_valid_alias_transfer(ev) {
@@ -1673,7 +1673,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
         max_total: u64,
         place_index: u64,
         running_sum: u64
-    ) -> bool
+    ) -> bool8
         requires p_count <= 256u64 && offsets.length >= p_count + 1u64 && place_index <= p_count && running_sum <= max_total
         terminates by p_count - place_index {
         transition place_index < p_count {
@@ -1704,7 +1704,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
         al_cursors: @mutable [u64],
         al_targets: @mutable [u64],
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires p_count <= 256u64 && e_count <= use_events.length && cursor <= e_count
         requires ev_cursors.length >= p_count + 1u64 && al_cursors.length >= p_count + 1u64
         terminates by e_count - cursor {
@@ -1714,7 +1714,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
                 let ev: PlaceUseEvent = use_events[cursor];
                 let src_idx: u64 = ev.place_identifier as u64;
                 let dst_idx: u64 = ev.target_place as u64;
-                let src_ok: bool = match src_idx < p_count {
+                let src_ok: bool8 = match src_idx < p_count {
                     false -> true,
                     true -> {
                         let write_pos: u64 = ev_cursors[src_idx];
@@ -1728,7 +1728,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
                         }
                     }
                 };
-                let dst_ok: bool = match src_ok {
+                let dst_ok: bool8 = match src_ok {
                     false -> false,
                     true ->
                         match ev.has_target_place && dst_idx < p_count && dst_idx != src_idx {
@@ -1746,7 +1746,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
                             }
                         }
                 };
-                let al_ok: bool = match dst_ok {
+                let al_ok: bool8 = match dst_ok {
                     false -> false,
                     true ->
                         match src_idx < p_count && dst_idx < p_count && is_valid_alias_transfer(ev) {
@@ -1802,7 +1802,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
         ev_indices: @[u64],
         pos: u64,
         end_pos: u64,
-        ev_touched: @mutable [bool],
+        ev_touched: @mutable [bool8],
         touched_out: @mutable [u64],
         touched_len: u64
     ) -> CsrScanStep
@@ -1840,7 +1840,7 @@ public machine place_is_read_only_for_pool_csr_bfs(
         al_targets: @[u64],
         pos: u64,
         end_pos: u64,
-        alias_flags: @mutable [bool],
+        alias_flags: @mutable [bool8],
         queue: @mutable [u64],
         tail: u64
     ) -> CsrScanStep
@@ -1880,8 +1880,8 @@ public machine place_is_read_only_for_pool_csr_bfs(
         ev_indices: @[u64],
         al_offsets: @[u64],
         al_targets: @[u64],
-        alias_flags: @mutable [bool],
-        ev_touched: @mutable [bool],
+        alias_flags: @mutable [bool8],
+        ev_touched: @mutable [bool8],
         touched_out: @mutable [u64],
         queue: @mutable [u64],
         head: u64,
@@ -1967,18 +1967,18 @@ public machine place_is_read_only_for_pool_csr_bfs(
     machine verify_single_event(
         owner_op: u64,
         cur_machine: u64,
-        ret_shared_borrow: bool,
+        ret_shared_borrow: bool8,
         p_count: u64,
         ev: PlaceUseEvent,
         esc_mask: u64,
         ret_mask: u64,
-        alias_flags: @[bool]
-    ) -> bool
+        alias_flags: @[bool8]
+    ) -> bool8
         requires p_count <= alias_flags.length {
         let src_idx: u64 = ev.place_identifier as u64;
         let dst_idx: u64 = ev.target_place as u64;
-        let src_is_alias: bool = src_idx < p_count && alias_flags[src_idx];
-        let dst_is_alias: bool = ev.has_target_place && dst_idx < p_count && alias_flags[dst_idx];
+        let src_is_alias: bool8 = src_idx < p_count && alias_flags[src_idx];
+        let dst_is_alias: bool8 = ev.has_target_place && dst_idx < p_count && alias_flags[dst_idx];
         match ev.event_kind {
             0u8 -> !(src_is_alias && !ev.access_is_shared),
             1u8 ->
@@ -1995,13 +1995,13 @@ public machine place_is_read_only_for_pool_csr_bfs(
             4u8 -> !(src_is_alias || dst_is_alias),
             5u8 -> !(ev.operation_index != owner_op && src_is_alias),
             6u8 -> {
-                let callee_escapes: bool = !ev.callee_is_known_machine || ev.callee_index >= 64u64 || mask_has_machine(esc_mask, ev.callee_index);
+                let callee_escapes: bool8 = !ev.callee_is_known_machine || ev.callee_index >= 64u64 || mask_has_machine(esc_mask, ev.callee_index);
                 !(dst_is_alias || (src_is_alias && (!ev.access_is_shared || callee_escapes)))
             },
             7u8 -> !(src_is_alias || dst_is_alias),
             8u8 -> !src_is_alias,
             9u8 -> {
-                let return_escapes: bool = cur_machine >= 64u64 || mask_has_machine(ret_mask, cur_machine);
+                let return_escapes: bool8 = cur_machine >= 64u64 || mask_has_machine(ret_mask, cur_machine);
                 !(src_is_alias && ret_shared_borrow && return_escapes)
             },
             10u8 ->
@@ -2016,17 +2016,17 @@ public machine place_is_read_only_for_pool_csr_bfs(
     machine verify_touched_events(
         owner_op: u64,
         cur_machine: u64,
-        ret_shared_borrow: bool,
+        ret_shared_borrow: bool8,
         p_count: u64,
         use_events: @[PlaceUseEvent],
         e_count: u64,
         esc_mask: u64,
         ret_mask: u64,
-        alias_flags: @[bool],
+        alias_flags: @[bool8],
         touched_list: @[u64],
         touched_count: u64,
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires p_count <= alias_flags.length && e_count <= use_events.length
         requires touched_count <= touched_list.length && cursor <= touched_count
         terminates by touched_count - cursor {
@@ -2068,12 +2068,12 @@ public machine resolve_constant_aggregate_kahn_worklist(
     candidate_count: u64,
     dep_edges: @[AggregateDependencyEdge],
     dep_edge_count: u64,
-    candidate_eligible: @[bool],
+    candidate_eligible: @[bool8],
     waiter_offsets: @mutable [u64],
     waiter_candidates: @mutable [u64],
     remaining_deps: @mutable [u64],
     ready_queue: @mutable [u64],
-    resolved_flags: @mutable [bool]
+    resolved_flags: @mutable [bool8]
 ) -> u64
     requires candidate_count <= 256u64 && dep_edge_count <= dep_edges.length
     requires candidate_eligible.length >= candidate_count
@@ -2086,12 +2086,12 @@ public machine resolve_constant_aggregate_kahn_worklist(
     zero_u64_slice(waiter_offsets, candidate_count + 1u64, 0u64);
     zero_u64_slice(remaining_deps, candidate_count, 0u64);
     zero_bool_slice(resolved_flags, candidate_count, 0u64);
-    let counted: bool = count_dep_edges(candidate_count, dep_edges, dep_edge_count, waiter_offsets, remaining_deps, 0u64);
-    let summed: bool = match counted {
+    let counted: bool8 = count_dep_edges(candidate_count, dep_edges, dep_edge_count, waiter_offsets, remaining_deps, 0u64);
+    let summed: bool8 = match counted {
         false -> false,
         true -> prefix_sum_offsets(waiter_offsets, candidate_count, waiter_candidates.length, 0u64, 0u64)
     };
-    let filled: bool = match summed {
+    let filled: bool8 = match summed {
         false -> false,
         true -> fill_waiter_csr(candidate_count, dep_edges, dep_edge_count, waiter_offsets, waiter_candidates, 0u64)
     };
@@ -2140,7 +2140,7 @@ public machine resolve_constant_aggregate_kahn_worklist(
     }
 
     machine zero_bool_slice(
-        items: @mutable [bool],
+        items: @mutable [bool8],
         limit_count: u64,
         item_index: u64
     )
@@ -2162,7 +2162,7 @@ public machine resolve_constant_aggregate_kahn_worklist(
         offsets: @mutable [u64],
         rem_deps: @mutable [u64],
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires c_count <= 256u64 && e_count <= edges.length && cursor <= e_count
         requires offsets.length >= c_count + 1u64 && rem_deps.length >= c_count
         terminates by e_count - cursor {
@@ -2196,7 +2196,7 @@ public machine resolve_constant_aggregate_kahn_worklist(
         max_total: u64,
         cand_index: u64,
         running_sum: u64
-    ) -> bool
+    ) -> bool8
         requires c_count <= 256u64 && offsets.length >= c_count + 1u64 && cand_index <= c_count && running_sum <= max_total
         terminates by c_count - cand_index {
         transition cand_index < c_count {
@@ -2225,7 +2225,7 @@ public machine resolve_constant_aggregate_kahn_worklist(
         cursors: @mutable [u64],
         waiters: @mutable [u64],
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires c_count <= 256u64 && e_count <= edges.length && cursor <= e_count
         requires cursors.length >= c_count + 1u64
         terminates by e_count - cursor {
@@ -2347,12 +2347,12 @@ public machine resolve_constant_aggregate_kahn_worklist(
 
     machine drain_ready_candidates(
         c_count: u64,
-        eligible: @[bool],
+        eligible: @[bool8],
         offsets: @[u64],
         waiters: @[u64],
         rem_deps: @mutable [u64],
         queue: @mutable [u64],
-        resolved: @mutable [bool],
+        resolved: @mutable [bool8],
         head: u64,
         tail: u64,
         resolved_count: u64,
@@ -2437,9 +2437,9 @@ public machine resolve_constant_aggregate_kahn_worklist(
 // =========================================================================
 
 machine escape_fill_bool_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     len: u64,
-    val: bool,
+    val: bool8,
     idx: u64
 )
     requires len <= buf.length && idx <= len
@@ -2455,9 +2455,9 @@ machine escape_fill_bool_loop(
 
 machine escape_fail_closed(
     machine_count: u64,
-    escaping_out: @mutable [bool],
-    returned_borrow_out: @mutable [bool]
-) -> bool {
+    escaping_out: @mutable [bool8],
+    returned_borrow_out: @mutable [bool8]
+) -> bool8 {
     let esc_len: u64 = match machine_count <= escaping_out.length {
         true -> machine_count,
         false -> escaping_out.length
@@ -2476,7 +2476,7 @@ machine escape_validate_edges_loop(
     call_edges: @[MachineCallEdge],
     edge_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires edge_count <= call_edges.length && idx <= edge_count
     terminates by edge_count - idx {
     transition idx < edge_count {
@@ -2492,11 +2492,11 @@ machine escape_validate_edges_loop(
 }
 
 machine escape_seed_worklist_loop(
-    direct_escaping: @[bool],
+    direct_escaping: @[bool8],
     machine_count: u64,
     idx: u64,
-    escaping_out: @mutable [bool],
-    returned_borrow_out: @mutable [bool],
+    escaping_out: @mutable [bool8],
+    returned_borrow_out: @mutable [bool8],
     worklist: @mutable [u32],
     wl_tail: u64
 ) -> u64
@@ -2512,7 +2512,7 @@ machine escape_seed_worklist_loop(
     transition idx < machine_count {
         false -> wl_tail,
         true -> {
-            let esc: bool = direct_escaping[idx];
+            let esc: bool8 = direct_escaping[idx];
             escaping_out[idx] = esc;
             returned_borrow_out[idx] = false;
             match esc {
@@ -2527,10 +2527,10 @@ machine escape_seed_worklist_loop(
 }
 
 machine escape_copy_seed_forward_loop(
-    escaping: @[bool],
+    escaping: @[bool8],
     machine_count: u64,
     idx: u64,
-    returned_borrow_out: @mutable [bool],
+    returned_borrow_out: @mutable [bool8],
     worklist: @mutable [u32],
     wl_tail: u64
 ) -> u64
@@ -2545,7 +2545,7 @@ machine escape_copy_seed_forward_loop(
     transition idx < machine_count {
         false -> wl_tail,
         true -> {
-            let esc: bool = escaping[idx];
+            let esc: bool8 = escaping[idx];
             returned_borrow_out[idx] = esc;
             match esc {
                 true -> {
@@ -2578,10 +2578,10 @@ machine escape_count_edges_loop(
     machine_count: u64,
     call_edges: @[MachineCallEdge],
     edge_count: u64,
-    is_forward: bool,
+    is_forward: bool8,
     idx: u64,
     counts: @mutable [u32]
-) -> bool
+) -> bool8
     requires edge_count <= call_edges.length && idx <= edge_count && machine_count <= counts.length
     terminates by edge_count - idx {
     transition idx < edge_count {
@@ -2615,7 +2615,7 @@ machine escape_count_edges_loop(
 }
 
 data EscapePrefixOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     total: u64;
 }
 
@@ -2650,11 +2650,11 @@ machine escape_fill_targets_loop(
     machine_count: u64,
     call_edges: @[MachineCallEdge],
     edge_count: u64,
-    is_forward: bool,
+    is_forward: bool8,
     idx: u64,
     cursors: @mutable [u32],
     targets: @mutable [u32]
-) -> bool
+) -> bool8
     requires edge_count <= call_edges.length && idx <= edge_count && machine_count <= cursors.length && machine_count <= 4294967294u64
     terminates by edge_count - idx {
     transition idx < edge_count {
@@ -2697,7 +2697,7 @@ machine escape_visit_neighbors_loop(
     idx: u64,
     end: u64,
     machine_count: u64,
-    marks: @mutable [bool],
+    marks: @mutable [bool8],
     worklist: @mutable [u32],
     wl_tail: u64
 ) -> u64
@@ -2729,7 +2729,7 @@ machine escape_bfs_loop(
     machine_count: u64,
     offsets: @[u32],
     targets: @[u32],
-    marks: @mutable [bool],
+    marks: @mutable [bool8],
     worklist: @mutable [u32],
     q_head: u64,
     q_tail: u64
@@ -2760,14 +2760,14 @@ machine run_escape_csr_phase(
     machine_count: u64,
     call_edges: @[MachineCallEdge],
     edge_count: u64,
-    is_forward: bool,
+    is_forward: bool8,
     initial_tail: u64,
-    marks: @mutable [bool],
+    marks: @mutable [bool8],
     counts_scratch: @mutable [u32],
     offsets_scratch: @mutable [u32],
     targets_scratch: @mutable [u32],
     worklist_scratch: @mutable [u32]
-) -> bool
+) -> bool8
     requires edge_count <= call_edges.length
         && machine_count <= marks.length
         && machine_count <= counts_scratch.length
@@ -2803,16 +2803,16 @@ machine run_escape_csr_phase(
 
 public machine analyze_shared_borrow_escapes_csr(
     machine_count: u64,
-    direct_escaping: @[bool],
+    direct_escaping: @[bool8],
     call_edges: @[MachineCallEdge],
     edge_count: u64,
-    escaping_out: @mutable [bool],
-    returned_borrow_out: @mutable [bool],
+    escaping_out: @mutable [bool8],
+    returned_borrow_out: @mutable [bool8],
     counts_scratch: @mutable [u32],
     offsets_scratch: @mutable [u32],
     targets_scratch: @mutable [u32],
     worklist_scratch: @mutable [u32]
-) -> bool {
+) -> bool8 {
     transition edge_count <= call_edges.length && machine_count <= direct_escaping.length && machine_count <= escaping_out.length && machine_count <= returned_borrow_out.length
             && machine_count <= counts_scratch.length && machine_count < offsets_scratch.length && machine_count <= worklist_scratch.length && machine_count <= 4294967294u64 {
         false -> escape_fail_closed(machine_count, escaping_out, returned_borrow_out),
@@ -2907,7 +2907,7 @@ machine kahn_u32_prefix_sum(
     max_total: u64,
     idx: u64,
     running_sum: u64
-) -> bool
+) -> bool8
     requires count < offsets.length && count <= 4294967294u64 && max_total <= 4294967294u64
     requires idx <= count && running_sum <= max_total
     terminates by count - idx {
@@ -2951,12 +2951,12 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
     candidate_count: u64,
     dep_edges: @[AggregateDependencyEdge],
     dep_edge_count: u64,
-    candidate_eligible: @[bool],
+    candidate_eligible: @[bool8],
     waiter_offsets: @mutable [u32],
     waiter_candidates: @mutable [u32],
     remaining_deps: @mutable [u32],
     ready_queue: @mutable [u32],
-    resolved_flags: @mutable [bool]
+    resolved_flags: @mutable [bool8]
 ) -> u64
     ensures result <= candidate_count {
     transition candidate_count <= 4294967294u64 && dep_edge_count <= 4294967294u64 && dep_edge_count <= dep_edges.length && candidate_count <= candidate_eligible.length
@@ -3014,7 +3014,7 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
         offsets: @mutable [u32],
         rem_deps: @mutable [u32],
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires c_count <= 4294967294u64 && e_count <= 4294967294u64 && e_count <= edges.length && cursor <= e_count
         requires c_count < offsets.length && c_count <= rem_deps.length
         terminates by e_count - cursor {
@@ -3049,7 +3049,7 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
         cursors: @mutable [u32],
         waiters: @mutable [u32],
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires c_count <= 4294967294u64 && e_count <= 4294967294u64 && e_count <= edges.length && cursor <= e_count
         requires c_count < cursors.length && e_count <= waiters.length
         terminates by e_count - cursor {
@@ -3147,12 +3147,12 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
 
     machine drain_ready_u32(
         c_count: u64,
-        eligible: @[bool],
+        eligible: @[bool8],
         offsets: @[u32],
         waiters: @[u32],
         rem_deps: @mutable [u32],
         queue: @mutable [u32],
-        resolved: @mutable [bool],
+        resolved: @mutable [bool8],
         head: u64,
         tail: u64,
         resolved_count: u64,
@@ -3239,25 +3239,25 @@ public machine resolve_constant_aggregate_kahn_worklist_csr(
 
 public machine verify_read_only_alias_closure_csr(
     root_place: u32,
-    is_arrival_parameter: bool,
+    is_arrival_parameter: bool8,
     owner_operation_index: u64,
     current_machine_index: u64,
-    returns_shared_borrow: bool,
+    returns_shared_borrow: bool8,
     place_count: u64,
     events: @[PlaceUseEvent],
     event_count: u64,
     machine_count: u64,
-    escaping_machines: @[bool],
-    returned_borrow_machines: @[bool],
+    escaping_machines: @[bool8],
+    returned_borrow_machines: @[bool8],
     place_event_offsets: @mutable [u32],
     place_event_indices: @mutable [u32],
     alias_edge_offsets: @mutable [u32],
     alias_edge_targets: @mutable [u32],
-    is_alias: @mutable [bool],
-    event_touched: @mutable [bool],
+    is_alias: @mutable [bool8],
+    event_touched: @mutable [bool8],
     touched_events: @mutable [u32],
     bfs_queue: @mutable [u32]
-) -> bool {
+) -> bool8 {
     let root_index: u64 = root_place as u64;
     let max_ev_deg: u64 = match event_count <= 2147483647u64 {
         true -> event_count + event_count,
@@ -3348,7 +3348,7 @@ public machine verify_read_only_alias_closure_csr(
 
     machine is_valid_alias_transfer_u32(
         event: PlaceUseEvent
-    ) -> bool {
+    ) -> bool8 {
         match event.event_kind {
             1u8 -> event.has_target_place && event.access_is_shared && event.target_is_shared_borrow,
             2u8 -> event.has_target_place && event.access_is_shared && event.target_is_shared_borrow && event.target_is_arrival_parameter,
@@ -3365,7 +3365,7 @@ public machine verify_read_only_alias_closure_csr(
         ev_offsets: @mutable [u32],
         al_offsets: @mutable [u32],
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires p_count <= 4294967294u64 && e_count <= 2147483647u64 && max_ev_deg <= 4294967294u64
         requires e_count <= use_events.length && cursor <= e_count
         requires p_count < ev_offsets.length && p_count < al_offsets.length
@@ -3376,7 +3376,7 @@ public machine verify_read_only_alias_closure_csr(
                 let ev: PlaceUseEvent = use_events[cursor];
                 let src_idx: u64 = ev.place_identifier as u64;
                 let dst_idx: u64 = ev.target_place as u64;
-                let src_ok: bool = match src_idx < p_count {
+                let src_ok: bool8 = match src_idx < p_count {
                     false -> true,
                     true -> {
                         let count_slot: u64 = src_idx + 1u64;
@@ -3390,7 +3390,7 @@ public machine verify_read_only_alias_closure_csr(
                         }
                     }
                 };
-                let dst_ok: bool = match src_ok {
+                let dst_ok: bool8 = match src_ok {
                     false -> false,
                     true ->
                         match ev.has_target_place && dst_idx < p_count && dst_idx != src_idx {
@@ -3408,7 +3408,7 @@ public machine verify_read_only_alias_closure_csr(
                             }
                         }
                 };
-                let al_ok: bool = match dst_ok {
+                let al_ok: bool8 = match dst_ok {
                     false -> false,
                     true ->
                         match src_idx < p_count && dst_idx < p_count && is_valid_alias_transfer_u32(ev) {
@@ -3444,7 +3444,7 @@ public machine verify_read_only_alias_closure_csr(
         al_cursors: @mutable [u32],
         al_targets: @mutable [u32],
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires p_count <= 4294967294u64 && e_count <= 2147483647u64 && max_ev_deg <= 4294967294u64
         requires e_count <= use_events.length && cursor <= e_count
         requires p_count < ev_cursors.length && p_count < al_cursors.length
@@ -3456,7 +3456,7 @@ public machine verify_read_only_alias_closure_csr(
                 let ev: PlaceUseEvent = use_events[cursor];
                 let src_idx: u64 = ev.place_identifier as u64;
                 let dst_idx: u64 = ev.target_place as u64;
-                let src_ok: bool = match src_idx < p_count {
+                let src_ok: bool8 = match src_idx < p_count {
                     false -> true,
                     true -> {
                         let write_pos: u64 = ev_cursors[src_idx] as u64;
@@ -3470,7 +3470,7 @@ public machine verify_read_only_alias_closure_csr(
                         }
                     }
                 };
-                let dst_ok: bool = match src_ok {
+                let dst_ok: bool8 = match src_ok {
                     false -> false,
                     true ->
                         match ev.has_target_place && dst_idx < p_count && dst_idx != src_idx {
@@ -3488,7 +3488,7 @@ public machine verify_read_only_alias_closure_csr(
                             }
                         }
                 };
-                let al_ok: bool = match dst_ok {
+                let al_ok: bool8 = match dst_ok {
                     false -> false,
                     true ->
                         match src_idx < p_count && dst_idx < p_count && is_valid_alias_transfer_u32(ev) {
@@ -3519,7 +3519,7 @@ public machine verify_read_only_alias_closure_csr(
         ev_indices: @[u32],
         pos: u64,
         end_pos: u64,
-        ev_touched: @mutable [bool],
+        ev_touched: @mutable [bool8],
         touched_out: @mutable [u32],
         touched_len: u64
     ) -> CsrScanStep
@@ -3558,7 +3558,7 @@ public machine verify_read_only_alias_closure_csr(
         al_targets: @[u32],
         pos: u64,
         end_pos: u64,
-        alias_flags: @mutable [bool],
+        alias_flags: @mutable [bool8],
         queue: @mutable [u32],
         tail: u64
     ) -> CsrScanStep
@@ -3599,8 +3599,8 @@ public machine verify_read_only_alias_closure_csr(
         ev_indices: @[u32],
         al_offsets: @[u32],
         al_targets: @[u32],
-        alias_flags: @mutable [bool],
-        ev_touched: @mutable [bool],
+        alias_flags: @mutable [bool8],
+        ev_touched: @mutable [bool8],
         touched_out: @mutable [u32],
         queue: @mutable [u32],
         head: u64,
@@ -3686,19 +3686,19 @@ public machine verify_read_only_alias_closure_csr(
     machine verify_single_event_unbounded(
         owner_op: u64,
         cur_machine: u64,
-        ret_shared_borrow: bool,
+        ret_shared_borrow: bool8,
         p_count: u64,
         ev: PlaceUseEvent,
         m_count: u64,
-        esc_machines: @[bool],
-        ret_machines: @[bool],
-        alias_flags: @[bool]
-    ) -> bool
+        esc_machines: @[bool8],
+        ret_machines: @[bool8],
+        alias_flags: @[bool8]
+    ) -> bool8
         requires p_count <= alias_flags.length && m_count <= esc_machines.length && m_count <= ret_machines.length {
         let src_idx: u64 = ev.place_identifier as u64;
         let dst_idx: u64 = ev.target_place as u64;
-        let src_is_alias: bool = src_idx < p_count && alias_flags[src_idx];
-        let dst_is_alias: bool = ev.has_target_place && dst_idx < p_count && alias_flags[dst_idx];
+        let src_is_alias: bool8 = src_idx < p_count && alias_flags[src_idx];
+        let dst_is_alias: bool8 = ev.has_target_place && dst_idx < p_count && alias_flags[dst_idx];
         match ev.event_kind {
             0u8 -> !(src_is_alias && !ev.access_is_shared),
             1u8 ->
@@ -3715,13 +3715,13 @@ public machine verify_read_only_alias_closure_csr(
             4u8 -> !(src_is_alias || dst_is_alias),
             5u8 -> !(ev.operation_index != owner_op && src_is_alias),
             6u8 -> {
-                let callee_escapes: bool = !ev.callee_is_known_machine || ev.callee_index >= m_count || esc_machines[ev.callee_index];
+                let callee_escapes: bool8 = !ev.callee_is_known_machine || ev.callee_index >= m_count || esc_machines[ev.callee_index];
                 !(dst_is_alias || (src_is_alias && (!ev.access_is_shared || callee_escapes)))
             },
             7u8 -> !(src_is_alias || dst_is_alias),
             8u8 -> !src_is_alias,
             9u8 -> {
-                let return_escapes: bool = cur_machine >= m_count || ret_machines[cur_machine];
+                let return_escapes: bool8 = cur_machine >= m_count || ret_machines[cur_machine];
                 !(src_is_alias && ret_shared_borrow && return_escapes)
             },
             10u8 ->
@@ -3736,18 +3736,18 @@ public machine verify_read_only_alias_closure_csr(
     machine verify_touched_events_u32(
         owner_op: u64,
         cur_machine: u64,
-        ret_shared_borrow: bool,
+        ret_shared_borrow: bool8,
         p_count: u64,
         use_events: @[PlaceUseEvent],
         e_count: u64,
         m_count: u64,
-        esc_machines: @[bool],
-        ret_machines: @[bool],
-        alias_flags: @[bool],
+        esc_machines: @[bool8],
+        ret_machines: @[bool8],
+        alias_flags: @[bool8],
         touched_list: @[u32],
         touched_count: u64,
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires p_count <= alias_flags.length && e_count <= use_events.length
         requires m_count <= esc_machines.length && m_count <= ret_machines.length
         requires touched_count <= touched_list.length && cursor <= touched_count

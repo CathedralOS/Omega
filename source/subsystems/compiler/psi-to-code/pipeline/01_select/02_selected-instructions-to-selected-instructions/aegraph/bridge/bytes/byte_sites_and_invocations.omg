@@ -103,17 +103,17 @@ public data SiteInstructionInput [copy] {
     instruction_id: u32;
     block_index: u32;
     opcode_class: u8;
-    is_terminator: bool;
-    admitted: bool;
-    is_select_i64: bool;
-    clobbers_empty: bool;
+    is_terminator: bool8;
+    admitted: bool8;
+    is_select_i64: bool8;
+    clobbers_empty: bool8;
     operation_provenance_count: u8;
 }
 
 public data SiteRosterEntry [copy] {
     instruction_id: u32;
     site_tag: u8;
-    records_opcode: bool;
+    records_opcode: bool8;
     operation_provenance_count: u8;
 }
 
@@ -121,7 +121,7 @@ public data EntryInstructionRecord [copy] {
     opcode_class: u8;
     defined_vreg: u32;
     used_vreg: u32;
-    has_used_vreg: bool;
+    has_used_vreg: bool8;
     defined_vreg_count: u8;
     operation_provenance_count: u8;
     value_provenance_count: u8;
@@ -129,7 +129,7 @@ public data EntryInstructionRecord [copy] {
 }
 
 public data EntryUseAnchor [copy] {
-    matched: bool;
+    matched: bool8;
     copy_prefix_count: u64;
     copy_ordinal: u64;
     compare_opcode_class: u8;
@@ -143,9 +143,9 @@ public data ParameterAbiEntry [copy] {
 public data CallableInvocationInput [copy] {
     caller_machine_id: u64;
     operation_id: u64;
-    has_operation: bool;
-    operation_registered: bool;
-    target_is_direct_machine: bool;
+    has_operation: bool8;
+    operation_registered: bool8;
+    target_is_direct_machine: bool8;
     target_machine_id: u64;
     selected_machine_count: u64;
     first_selected_machine_id: u64;
@@ -177,13 +177,13 @@ public data ForwardedArgumentRow [copy] {
 public data ArgumentInventorySummary [copy] {
     total_scalar_arguments: u64;
     recorded_rows: u64;
-    truncated: bool;
+    truncated: bool8;
 }
 
 public data CallInstructionRecord [copy] {
     instruction_id: u32;
-    is_call: bool;
-    is_terminator: bool;
+    is_call: bool8;
+    is_terminator: bool8;
     terminator_kind: u8;
 }
 
@@ -217,26 +217,26 @@ public data ByteSitesWorkspace {
 public machine should_record_opcode(
     site_tag: u8,
     opcode_class: u8,
-    include_calls: bool,
-    include_control: bool
-) -> bool {
-    let admitted_site: bool = site_tag == SITE_PURE_NO_CLOBBER || site_tag == SITE_PURE_CLOBBER || site_tag == SITE_SELECT_CLOBBER || site_tag == SITE_SELECT_NO_CLOBBER;
-    let call_or_load_opcode: bool = opcode_class == OPCODE_CALL || opcode_class == OPCODE_LOAD_INDEXED_WIDTH || opcode_class == OPCODE_LOAD_INDEXED
+    include_calls: bool8,
+    include_control: bool8
+) -> bool8 {
+    let admitted_site: bool8 = site_tag == SITE_PURE_NO_CLOBBER || site_tag == SITE_PURE_CLOBBER || site_tag == SITE_SELECT_CLOBBER || site_tag == SITE_SELECT_NO_CLOBBER;
+    let call_or_load_opcode: bool8 = opcode_class == OPCODE_CALL || opcode_class == OPCODE_LOAD_INDEXED_WIDTH || opcode_class == OPCODE_LOAD_INDEXED
         || opcode_class == OPCODE_LOAD_FIXED_WIDTH || opcode_class == OPCODE_LOAD_FRAME;
-    let always_retained_producer: bool = opcode_class == OPCODE_MATERIALIZE_I64 || opcode_class == OPCODE_COPY_I64 || opcode_class == OPCODE_BITWISE_AND_MASK
+    let always_retained_producer: bool8 = opcode_class == OPCODE_MATERIALIZE_I64 || opcode_class == OPCODE_COPY_I64 || opcode_class == OPCODE_BITWISE_AND_MASK
         || opcode_class == OPCODE_ZERO_EXTEND_U8 || opcode_class == OPCODE_ZERO_EXTEND_U16 || opcode_class == OPCODE_ZERO_EXTEND_U32;
-    let control_opcode: bool = opcode_class == OPCODE_COMPARE_I64_ZERO || opcode_class == OPCODE_COMPARE_I64_IMMEDIATE || opcode_class == OPCODE_BRANCH_I64_LT
+    let control_opcode: bool8 = opcode_class == OPCODE_COMPARE_I64_ZERO || opcode_class == OPCODE_COMPARE_I64_IMMEDIATE || opcode_class == OPCODE_BRANCH_I64_LT
         || opcode_class == OPCODE_BRANCH_I64_GE || opcode_class == OPCODE_BRANCH_U64_LT || opcode_class == OPCODE_BRANCH_U64_GE;
     admitted_site || (include_calls && call_or_load_opcode) || always_retained_producer || (include_control && control_opcode)
 }
 
 // Mirrors byte_sites.rs::roster + inventory site tag classification.
 public machine classify_instruction_site(
-    is_terminator: bool,
-    block_is_settled: bool,
-    instruction_admitted: bool,
-    is_select_i64: bool,
-    clobbers_empty: bool
+    is_terminator: bool8,
+    block_is_settled: bool8,
+    instruction_admitted: bool8,
+    is_select_i64: bool8,
+    clobbers_empty: bool8
 ) -> u8 {
     match is_terminator {
         true -> SITE_TERMINATOR,
@@ -354,7 +354,7 @@ machine block_is_settled_loop(
     settled_blocks: @[u32],
     block_index: u32,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= settled_blocks.length
     terminates by settled_blocks.length - scan_index {
     match scan_index < settled_blocks.length {
@@ -370,8 +370,8 @@ machine block_is_settled_loop(
 machine build_site_roster_loop(
     instructions: @[SiteInstructionInput],
     settled_blocks: @[u32],
-    include_calls: bool,
-    include_control: bool,
+    include_calls: bool8,
+    include_control: bool8,
     instruction_index: u64,
     workspace: @mutable ByteSitesWorkspace
 ) -> u64
@@ -381,9 +381,9 @@ machine build_site_roster_loop(
         false -> instruction_index,
         true -> {
             let item: SiteInstructionInput = instructions[instruction_index];
-            let settled: bool = block_is_settled_loop(settled_blocks, item.block_index, 0u64);
+            let settled: bool8 = block_is_settled_loop(settled_blocks, item.block_index, 0u64);
             let tag: u8 = classify_instruction_site(item.is_terminator, settled, item.admitted, item.is_select_i64, item.clobbers_empty);
-            let keep_opcode: bool = should_record_opcode(tag, item.opcode_class, include_calls, include_control);
+            let keep_opcode: bool8 = should_record_opcode(tag, item.opcode_class, include_calls, include_control);
             let slot_index: u64 = workspace.roster_count;
             match slot_index < MAX_SITE_ROSTER_ITEMS {
                 true -> {
@@ -405,8 +405,8 @@ machine build_site_roster_loop(
 public machine build_site_roster(
     instructions: @[SiteInstructionInput],
     settled_blocks: @[u32],
-    include_calls: bool,
-    include_control: bool,
+    include_calls: bool8,
+    include_control: bool8,
     workspace: @mutable ByteSitesWorkspace
 ) -> u64 {
     workspace.roster_count = 0u64;
@@ -447,7 +447,7 @@ machine find_entry_copy_ordinal_loop(
         false -> copy_end - start_offset,
         true -> {
             let row: EntryInstructionRecord = instructions[cursor_index];
-            let matches_source: bool = row.defined_vreg_count == 1u8 && row.defined_vreg == source_vreg && row.operation_provenance_count == 0u8
+            let matches_source: bool8 = row.defined_vreg_count == 1u8 && row.defined_vreg == source_vreg && row.operation_provenance_count == 0u8
                 && row.value_provenance_count == 1u8 && row.single_value_id == formal_value_id;
             match matches_source {
                 true -> cursor_index - start_offset,
@@ -482,7 +482,7 @@ public machine match_entry_use_prefix_slice(
                 true -> {
                     let copy_end: u64 = start_offset + copy_count;
                     let compare_row: EntryInstructionRecord = instructions[copy_end];
-                    let valid_compare: bool = (compare_row.opcode_class == OPCODE_COMPARE_I64_IMMEDIATE || compare_row.opcode_class == OPCODE_COMPARE_I64_ZERO)
+                    let valid_compare: bool8 = (compare_row.opcode_class == OPCODE_COMPARE_I64_IMMEDIATE || compare_row.opcode_class == OPCODE_COMPARE_I64_ZERO)
                         && compare_row.has_used_vreg;
                     match valid_compare {
                         false -> no_match,
@@ -525,7 +525,7 @@ machine binary_search_u64_loop(
     target_value: u64,
     lower_bound: u64,
     remaining_span: u64
-) -> bool
+) -> bool8
     requires lower_bound <= sorted_values.length && remaining_span <= sorted_values.length - lower_bound
     terminates by remaining_span {
     match remaining_span == 0u64 {
@@ -554,7 +554,7 @@ machine binary_search_u64_loop(
 public machine sorted_contains_u64(
     sorted_values: @[u64],
     target_value: u64
-) -> bool {
+) -> bool8 {
     binary_search_u64_loop(sorted_values, target_value, 0u64, sorted_values.length)
 }
 
@@ -586,7 +586,7 @@ machine collect_invocation_slots_loop(
     entry_instructions: @[EntryInstructionRecord],
     sorted_caller_machines: @[u64],
     slot_index: u64,
-    truncated_flag: @mutable bool,
+    truncated_flag: @mutable bool8,
     workspace: @mutable ByteSitesWorkspace
 ) -> u64
     requires invocation.scalar_arguments_start <= scalar_arguments.length
@@ -617,7 +617,7 @@ machine collect_invocation_slots_loop(
                     match caller_entry.scalar_type_tag == formal_entry.scalar_type_tag {
                         false -> {},
                         true -> {
-                            let target_calls_others: bool = sorted_contains_u64(sorted_caller_machines, invocation.target_machine_id);
+                            let target_calls_others: bool8 = sorted_contains_u64(sorted_caller_machines, invocation.target_machine_id);
                             let entry_anchor: EntryUseAnchor = match_entry_use_prefix_slice(
                                 entry_instructions,
                                 invocation.callee_entry_start,
@@ -690,7 +690,7 @@ machine collect_forwarded_arguments_loop(
     sorted_caller_machines: @[u64],
     invocation_index: u64,
     total_arguments: @mutable u64,
-    truncated_flag: @mutable bool,
+    truncated_flag: @mutable bool8,
     workspace: @mutable ByteSitesWorkspace
 ) -> u64
     requires invocation_index <= invocations.length
@@ -699,7 +699,7 @@ machine collect_forwarded_arguments_loop(
         false -> invocation_index,
         true -> {
             let call: CallableInvocationInput = invocations[invocation_index];
-            let scalar_args_valid: bool = call.scalar_arguments_start <= scalar_arguments.length && call.scalar_arguments_len <= scalar_arguments.length - call.scalar_arguments_start;
+            let scalar_args_valid: bool8 = call.scalar_arguments_start <= scalar_arguments.length && call.scalar_arguments_len <= scalar_arguments.length - call.scalar_arguments_start;
             match scalar_args_valid {
                 true -> {
                     let prev_total: u64 = $total_arguments;
@@ -712,9 +712,9 @@ machine collect_forwarded_arguments_loop(
                     $truncated_flag = true;
                 }
             };
-            let bounds_valid: bool = scalar_args_valid && call.callee_params_start <= parameter_entries.length && call.callee_params_len <= parameter_entries.length - call.callee_params_start
+            let bounds_valid: bool8 = scalar_args_valid && call.callee_params_start <= parameter_entries.length && call.callee_params_len <= parameter_entries.length - call.callee_params_start
                 && call.caller_params_start <= parameter_entries.length && call.caller_params_len <= parameter_entries.length - call.caller_params_start;
-            let eligible_call: bool = bounds_valid && call.has_operation && call.operation_registered && call.target_is_direct_machine && call.selected_machine_count == 1u64
+            let eligible_call: bool8 = bounds_valid && call.has_operation && call.operation_registered && call.target_is_direct_machine && call.selected_machine_count == 1u64
                 && call.first_selected_machine_id == call.target_machine_id && call.scalar_arguments_len == call.callee_params_len;
             match eligible_call {
                 true -> {
@@ -758,7 +758,7 @@ public machine collect_forwarded_arguments(
 ) -> ArgumentInventorySummary {
     workspace.forwarded_count = 0u64;
     mutable total_arguments: u64 = 0u64;
-    mutable truncated_flag: bool = false;
+    mutable truncated_flag: bool8 = false;
     _ = collect_forwarded_arguments_loop(
         invocations,
         scalar_arguments,
@@ -864,7 +864,7 @@ public machine encode_sealed_hex_chunk(
 
 // Mirrors byte_sites/invocations.rs::calls location classification.
 public machine classify_call_location(
-    is_terminator: bool,
+    is_terminator: bool8,
     terminator_kind: u8
 ) -> u8 {
     match is_terminator {
@@ -920,7 +920,7 @@ public machine fingerprint_invocation_row(
     row_index: u64,
     caller_machine_id: u64,
     scalar_arguments: @[u64],
-    has_direct_target: bool,
+    has_direct_target: bool8,
     target_machine_id: u64,
     selected_machines: @[u64]
 ) -> u64 {
@@ -945,7 +945,7 @@ machine call_instruction_exists_loop(
     instructions: @[CallInstructionRecord],
     target_instruction_id: u32,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= instructions.length
     terminates by instructions.length - scan_index {
     match scan_index < instructions.length {
@@ -965,7 +965,7 @@ machine prior_contract_matches_loop(
     target_instruction_id: u32,
     limit_index: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= limit_index && limit_index <= contracts.length
     terminates by limit_index - scan_index {
     match scan_index < limit_index {
@@ -1054,14 +1054,14 @@ machine tally_call_contracts_loop(
         false -> contract_index,
         true -> {
             let contract: CallContractRecord = contracts[contract_index];
-            let has_instruction: bool = call_instruction_exists_loop(instructions, contract.instruction_id, 0u64);
+            let has_instruction: bool8 = call_instruction_exists_loop(instructions, contract.instruction_id, 0u64);
             match has_instruction {
                 false -> {
                     $orphan_count = $orphan_count +% 1u64;
                 },
                 true -> {}
             };
-            let is_duplicate: bool = prior_contract_matches_loop(contracts, contract.instruction_id, contract_index, 0u64);
+            let is_duplicate: bool8 = prior_contract_matches_loop(contracts, contract.instruction_id, contract_index, 0u64);
             match is_duplicate {
                 true -> {
                     $duplicate_count = $duplicate_count +% 1u64;

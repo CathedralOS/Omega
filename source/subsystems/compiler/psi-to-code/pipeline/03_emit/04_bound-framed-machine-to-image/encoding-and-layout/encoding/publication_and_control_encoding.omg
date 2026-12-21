@@ -41,7 +41,7 @@ public data BridgeCallRelocation [copy] {
 }
 
 public data ForeignAdapterExportResult [copy] {
-    ok: bool;
+    ok: bool8;
     export_length: u64;
     symbol_length: u64;
 }
@@ -88,8 +88,8 @@ public machine build_foreign_adapter_export(
     out_export_name: @mutable [u8],
     out_symbol_name: @mutable [u8]
 ) -> ForeignAdapterExportResult {
-    let format_ok: bool = object_format == |tp|::FMT_ELF || object_format == |tp|::FMT_MACHO || object_format == |tp|::FMT_COFF;
-    let is_macho: bool = object_format == |tp|::FMT_MACHO;
+    let format_ok: bool8 = object_format == |tp|::FMT_ELF || object_format == |tp|::FMT_MACHO || object_format == |tp|::FMT_COFF;
+    let is_macho: bool8 = object_format == |tp|::FMT_MACHO;
     let required_symbol_len: u64 = match is_macho {
         true -> FOREIGN_ADAPTER_EXPORT_LEN + 1u64,
         _ -> FOREIGN_ADAPTER_EXPORT_LEN
@@ -157,17 +157,17 @@ public data FunctionObjectPublicationInput [copy] {
     imports_target_os: u8;
     text_section_target_arch: u8;
     text_section_target_os: u8;
-    has_windows_internet: bool;
-    retains_stage_inputs: bool;
-    has_frame_application: bool;
-    has_original_encoding: bool;
+    has_windows_internet: bool8;
+    retains_stage_inputs: bool8;
+    has_frame_application: bool8;
+    has_original_encoding: bool8;
 }
 
 public machine validate_function_object_publication(
     input: FunctionObjectPublicationInput
 ) -> u8 {
-    let target_matches: bool = input.imports_target_arch == input.text_section_target_arch && input.imports_target_os == input.text_section_target_os;
-    let windows_x64_ok: bool = !input.has_windows_internet || (input.imports_target_arch == |tp|::ARCH_X86_64 && input.imports_target_os == |tp|::FAMILY_WINDOWS);
+    let target_matches: bool8 = input.imports_target_arch == input.text_section_target_arch && input.imports_target_os == input.text_section_target_os;
+    let windows_x64_ok: bool8 = !input.has_windows_internet || (input.imports_target_arch == |tp|::ARCH_X86_64 && input.imports_target_os == |tp|::FAMILY_WINDOWS);
     match target_matches && windows_x64_ok {
         false -> CONTAINER_ERR_ARTIFACT_MISMATCH,
         true ->
@@ -207,7 +207,7 @@ public const REALIZATION_ERR_ROOT_MISMATCH: u8 = 1u8;
 
 public data FrameGeometryCustody [copy] {
     frame_policy: u8;
-    frame_matches_plan: bool;
+    frame_matches_plan: bool8;
     protocol_frame_layout_id: u64;
     program_frame_layout_id: u64;
     protocol_target_id: u64;
@@ -221,7 +221,7 @@ public data FrameGeometryCustody [copy] {
 public machine validate_frame_geometry_contract(
     custody: FrameGeometryCustody
 ) -> u8 {
-    let valid: bool = custody.frame_policy == FRAME_POLICY_CANONICAL_ORDINARY_V1 && custody.frame_matches_plan && custody.protocol_frame_layout_id == custody.program_frame_layout_id
+    let valid: bool8 = custody.frame_policy == FRAME_POLICY_CANONICAL_ORDINARY_V1 && custody.frame_matches_plan && custody.protocol_frame_layout_id == custody.program_frame_layout_id
         && custody.protocol_target_id == custody.environment_target_id && custody.protocol_register_env_id == custody.environment_identity_id
         && custody.protocol_physical_model_id == custody.environment_physical_model_id;
     match valid {
@@ -231,7 +231,7 @@ public machine validate_frame_geometry_contract(
 }
 
 public data CheckedExitsCustody [copy] {
-    receipts_valid: bool;
+    receipts_valid: bool8;
     run_complete_selection_id: u64;
     selections_identity_id: u64;
     run_phase_selections_id: u64;
@@ -252,7 +252,7 @@ public data CheckedExitsCustody [copy] {
     frame_id: u64;
     exit_machine_id: u64;
     exit_pre_layout_id: u64;
-    exit_resolved_layout_matches: bool;
+    exit_resolved_layout_matches: bool8;
     exit_layout_custody_id: u64;
     expected_layout_custody_id: u64;
     exit_frame_disposition: u8;
@@ -264,12 +264,12 @@ public data CheckedExitsCustody [copy] {
 public machine validate_checked_exits_custody(
     custody: CheckedExitsCustody
 ) -> u8 {
-    let selections_ok: bool = custody.receipts_valid && custody.run_complete_selection_id == custody.selections_identity_id && custody.run_phase_selections_id == custody.post_allocation_selections_id
+    let selections_ok: bool8 = custody.receipts_valid && custody.run_complete_selection_id == custody.selections_identity_id && custody.run_phase_selections_id == custody.post_allocation_selections_id
         && custody.post_selected_id == custody.machine_selected_id && custody.machine_manifest_id == custody.post_record_id;
-    let roots_ok: bool = custody.encoding_machine_id == custody.machine_plan_id && custody.baseline_machine_id == custody.machine_plan_id && custody.baseline_pre_layout_id == custody.encoding_pre_layout_id
+    let roots_ok: bool8 = custody.encoding_machine_id == custody.machine_plan_id && custody.baseline_machine_id == custody.machine_plan_id && custody.baseline_pre_layout_id == custody.encoding_pre_layout_id
         && custody.layout_machine_id == custody.machine_plan_id && custody.layout_pre_layout_id == custody.encoding_pre_layout_id && custody.frame_machine_id == custody.machine_plan_id
         && custody.protocol_frame_id == custody.frame_id;
-    let exit_ok: bool = custody.exit_machine_id == custody.machine_plan_id && custody.exit_pre_layout_id == custody.encoding_pre_layout_id && custody.exit_resolved_layout_matches
+    let exit_ok: bool8 = custody.exit_machine_id == custody.machine_plan_id && custody.exit_pre_layout_id == custody.encoding_pre_layout_id && custody.exit_resolved_layout_matches
         && custody.exit_layout_custody_id == custody.expected_layout_custody_id && custody.exit_frame_disposition == FRAME_DISPOSITION_CANONICAL_FIXED_V1
         && custody.exit_frame_layout_id == custody.frame_id && custody.exit_frame_protocol_id == custody.program_protocol_id;
     match selections_ok && roots_ok && exit_ok {
@@ -287,21 +287,21 @@ public const RELAXATION_DISPOSITION_RETAINED: u8 = 1u8;
 public const RELAXATION_DISPOSITION_CONSUMED_BY_ELISION: u8 = 2u8;
 
 public data SettlementPlan [copy] {
-    run_jump_threading: bool;
-    retain_threaded_for_replay: bool;
-    run_branch_relaxation: bool;
+    run_jump_threading: bool8;
+    retain_threaded_for_replay: bool8;
+    run_branch_relaxation: bool8;
     relaxation_disposition: u8;
-    run_fallthrough_elision: bool;
-    run_audit_validation: bool;
+    run_fallthrough_elision: bool8;
+    run_audit_validation: bool8;
 }
 
 public machine plan_function_relative_settlement(
-    thread_direct_branches: bool,
-    relax_conditional_branches: bool,
-    elide_fallthrough_jumps: bool,
-    audit_requested: bool
+    thread_direct_branches: bool8,
+    relax_conditional_branches: bool8,
+    elide_fallthrough_jumps: bool8,
+    audit_requested: bool8
 ) -> SettlementPlan {
-    let retain_threaded: bool = audit_requested && thread_direct_branches && (relax_conditional_branches || elide_fallthrough_jumps);
+    let retain_threaded: bool8 = audit_requested && thread_direct_branches && (relax_conditional_branches || elide_fallthrough_jumps);
     let relaxation_disposition: u8 = match relax_conditional_branches {
         false -> RELAXATION_DISPOSITION_NONE,
         true ->
@@ -343,16 +343,16 @@ public const DISP_FIELD_AARCH64_BRANCH26: u8 = 3u8;
 public const DISP_FIELD_AARCH64_COND19: u8 = 4u8;
 
 public data ControlAlternativeGeometry [copy] {
-    ok: bool;
+    ok: bool8;
     baseline_field: u8;
     baseline_field_offset: u64;
     baseline_reference_offset: u64;
-    has_shortened: bool;
+    has_shortened: bool8;
     shortened_field: u8;
     shortened_field_offset: u64;
     shortened_reference_offset: u64;
     shortened_variant: u8;
-    has_widened: bool;
+    has_widened: bool8;
     widened_field: u8;
     widened_field_offset: u64;
     widened_reference_offset: u64;
@@ -380,13 +380,13 @@ public machine plan_control_alternatives(
         widened_field_offset: 0u64,
         widened_reference_offset: 0u64
     };
-    let kind_valid: bool = control_kind <= CTRL_KIND_COND_U64_GT && key_family == control_kind;
+    let kind_valid: bool8 = control_kind <= CTRL_KIND_COND_U64_GT && key_family == control_kind;
     match kind_valid {
         false -> invalid,
         true ->
             match architecture == |tp|::ARCH_X86_64 {
                 true -> {
-                    let is_cbz: bool = control_kind == CTRL_KIND_BRANCH_IF_NONZERO_I64 || control_kind == CTRL_KIND_BRANCH_IF_ZERO_I64;
+                    let is_cbz: bool8 = control_kind == CTRL_KIND_BRANCH_IF_NONZERO_I64 || control_kind == CTRL_KIND_BRANCH_IF_ZERO_I64;
                     match is_cbz {
                         true -> invalid,
                         false ->
@@ -408,7 +408,7 @@ public machine plan_control_alternatives(
                                         widened_reference_offset: 0u64
                                     },
                                 false -> {
-                                    let preserve_variant: bool = control_kind == CTRL_KIND_COND_NONZERO || control_kind == CTRL_KIND_COND_ZERO;
+                                    let preserve_variant: bool8 = control_kind == CTRL_KIND_COND_NONZERO || control_kind == CTRL_KIND_COND_ZERO;
                                     let short_variant: u8 = match preserve_variant {
                                         true -> key_variant,
                                         _ -> 1u8
@@ -454,7 +454,7 @@ public machine plan_control_alternatives(
                                         widened_reference_offset: 0u64
                                     },
                                 false -> {
-                                    let is_cbz: bool = control_kind == CTRL_KIND_BRANCH_IF_NONZERO_I64 || control_kind == CTRL_KIND_BRANCH_IF_ZERO_I64;
+                                    let is_cbz: bool8 = control_kind == CTRL_KIND_BRANCH_IF_NONZERO_I64 || control_kind == CTRL_KIND_BRANCH_IF_ZERO_I64;
                                     match is_cbz && operand_count != 1u64 {
                                         true -> invalid,
                                         false ->
@@ -517,7 +517,7 @@ public data WindowsExportEncodeResult [copy] {
 }
 
 machine patch_windows_fixups(
-    label_set: @[bool],
+    label_set: @[bool8],
     label_offsets: @[u64],
     fixups: @[WindowsBranchFixup],
     fixup_count: u64,
@@ -576,7 +576,7 @@ public machine encode_windows_internet_steps(
     out_bytes: @mutable [u8],
     fixups: @mutable [WindowsBranchFixup]
 ) -> WindowsExportEncodeResult {
-    mutable label_set: [bool; 4] = [false, false, false, false];
+    mutable label_set: [bool8; 4] = [false, false, false, false];
     mutable label_offsets: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     run_steps(steps, payload_pool, 0u64, 0u64, 0u64, @mutable label_set[..], @mutable label_offsets[..], out_bytes, fixups)
 
@@ -586,7 +586,7 @@ public machine encode_windows_internet_steps(
         step_index: u64,
         byte_pos: u64,
         fixup_count: u64,
-        label_set: @mutable [bool],
+        label_set: @mutable [bool8],
         label_offsets: @mutable [u64],
         out_bytes: @mutable [u8],
         fixups: @mutable [WindowsBranchFixup]

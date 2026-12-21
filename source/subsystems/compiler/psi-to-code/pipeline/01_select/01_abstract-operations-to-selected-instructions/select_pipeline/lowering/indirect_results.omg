@@ -12,7 +12,7 @@ public machine project(
     out: @mutable |selected|::SelectedInstructionProgram,
     pointer: u64,
     destination: u64
-) -> bool {
+) -> bool8 {
     let empty: [u64; 0] = [];
     destination > 0 && destination <= pointer && plan.count <= pointer - destination && transfer(
         plan,
@@ -32,7 +32,7 @@ public machine returned(
     pointer: u64,
     sources: @[u64],
     scratch: u64
-) -> bool {
+) -> bool8 {
     sources.length == plan.count && transfer(plan, out, pointer, sources, 0, scratch, 0, plan.count)
 }
 
@@ -45,7 +45,7 @@ machine transfer(
     scratch: u64,
     index: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         !plan.indirect || plan.count == 0 || pointer == 0 || pointer >= |selected|::MAX_SELECTED_VREGS -> false,
@@ -56,7 +56,7 @@ machine transfer(
             let bits: u16 = |ir|::integer_bits(ty);
             let bytes: u64 = ((bits as u64) + 7) >> 3;
             let offset: u64 = plan.offsets[index] as u64;
-            let loading: bool = destination != 0;
+            let loading: bool8 = destination != 0;
             mutable next: u64 = scratch;
             let value: u64 = match {
                 loading -> scratch,

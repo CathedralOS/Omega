@@ -57,14 +57,14 @@ public data InvariantOutcome [copy] {
 
 public data BlockInstRow [copy] {
     inst_id: u32;
-    writes_target_slot: bool;
+    writes_target_slot: bool8;
 }
 
 public data BlockInstRange [copy] {
     start: u32;
     len: u32;
     terminator_id: u32;
-    terminator_writes_target_slot: bool;
+    terminator_writes_target_slot: bool8;
 }
 
 public data SpillReloadSite [copy] {
@@ -146,7 +146,7 @@ public machine verify_program_function_alignment(
 public machine footprints_intersect(
     a: ViewFootprintMask,
     b: ViewFootprintMask
-) -> bool {
+) -> bool8 {
     (a.lo & b.lo) != 0u64 || (a.hi & b.hi) != 0u64
 }
 
@@ -290,9 +290,9 @@ machine check_live_ranges_assigned_loop(
             },
         true -> {
             let r: LiveRangeSummaryRow = ranges[idx];
-            let is_live: bool = r.occurrence_count > 0u32 || r.fragment_count > 0u32;
+            let is_live: bool8 = r.occurrence_count > 0u32 || r.fragment_count > 0u32;
             let vreg_idx: u64 = r.vreg as u64;
-            let missing: bool = is_live && (vreg_idx >= assigned.length || assigned[vreg_idx] == NO_VIEW_ASSIGNED);
+            let missing: bool8 = is_live && (vreg_idx >= assigned.length || assigned[vreg_idx] == NO_VIEW_ASSIGNED);
             match missing {
                 true ->
                     InvariantOutcome {
@@ -331,7 +331,7 @@ machine check_interference_edges_loop(
             let e: InterferenceEdgeRow = edges[idx];
             let lo_idx: u64 = e.lower as u64;
             let hi_idx: u64 = e.higher as u64;
-            let both_present: bool = lo_idx < assigned.length && hi_idx < assigned.length;
+            let both_present: bool8 = lo_idx < assigned.length && hi_idx < assigned.length;
             match !both_present {
                 true -> check_interference_edges_loop(edges, assigned, footprints, idx + 1u64),
                 false -> {
@@ -406,7 +406,7 @@ machine contains_u32_loop(
     items: @[u32],
     needle: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     transition idx < items.length {
@@ -472,7 +472,7 @@ machine scan_block_reverse_loop(
 }
 
 machine clear_bools_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64
 )
     requires idx <= buf.length
@@ -487,7 +487,7 @@ machine clear_bools_loop(
 }
 
 public data PushPredsResult [copy] {
-    ok: bool;
+    ok: bool8;
     new_sp: u64;
 }
 
@@ -495,7 +495,7 @@ machine push_preds_loop(
     pred_edges: @[u32],
     edge_idx: u64,
     edge_end: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     worklist: @mutable [u32],
     sp: u64
 ) -> PushPredsResult
@@ -534,7 +534,7 @@ machine walk_preds_loop(
     pred_edges: @[u32],
     victim_boundaries: @[u32],
     reload_id: u32,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     worklist: @mutable [u32],
     sp: u64,
     steps_remaining: u64
@@ -567,7 +567,7 @@ machine walk_preds_loop(
                 false -> {
                     let blk: BlockInstRange = blocks[b_idx];
                     // Check terminator first (in reverse execution order), then block body.
-                    let term_boundary: bool = contains_u32_loop(victim_boundaries, blk.terminator_id, 0u64);
+                    let term_boundary: bool8 = contains_u32_loop(victim_boundaries, blk.terminator_id, 0u64);
                     match term_boundary {
                         true ->
                             walk_preds_loop(
@@ -714,7 +714,7 @@ machine verify_reloads_loop(
     pred_edges: @[u32],
     victim_boundaries: @[u32],
     victim_reloads: @[SpillReloadSite],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     worklist: @mutable [u32],
     idx: u64
 ) -> InvariantOutcome
@@ -758,13 +758,13 @@ machine verify_reloads_loop(
                                 shared_unit: NO_SHARED_UNIT
                             },
                         false -> {
-                            let is_term: bool = blk.terminator_id == site.reload_inst_id;
+                            let is_term: bool8 = blk.terminator_id == site.reload_inst_id;
                             let blk_end: u64 = base + len;
                             let scan_end: u64 = match is_term {
                                 true -> blk_end,
                                 false -> find_inst_pos_loop(insts, base, blk_end, site.reload_inst_id, base)
                             };
-                            let found: bool = is_term || scan_end < blk_end;
+                            let found: bool8 = is_term || scan_end < blk_end;
                             match !found {
                                 true ->
                                     verify_reloads_loop(
@@ -903,7 +903,7 @@ public machine verify_spill_reload_not_clobbered(
     pred_edges: @[u32],
     victim_boundaries: @[u32],
     victim_reloads: @[SpillReloadSite],
-    visited_scratch: @mutable [bool],
+    visited_scratch: @mutable [bool8],
     worklist_scratch: @mutable [u32]
 ) -> InvariantOutcome {
     match victim_reloads.length == 0u64 {
@@ -942,12 +942,12 @@ public machine verify_spill_reload_not_clobbered(
 public data SortedScanState [copy] {
     status: u8;
     oob_slot: u32;
-    sorted: bool;
-    has_prev: bool;
+    sorted: bool8;
+    has_prev: bool8;
     prev_start: u64;
     prev_end: u64;
     prev_slot: u32;
-    has_conflict: bool;
+    has_conflict: bool8;
     conflict_first: u32;
     conflict_second: u32;
     nonempty_count: u64;
@@ -1028,7 +1028,7 @@ machine scan_frame_slots_loop(
                                                 }
                                             ),
                                         false -> {
-                                            let out_of_order: bool = s.offset < st.prev_start || (s.offset == st.prev_start && end_byte < st.prev_end);
+                                            let out_of_order: bool8 = s.offset < st.prev_start || (s.offset == st.prev_start && end_byte < st.prev_end);
                                             match out_of_order {
                                                 true ->
                                                     scan_frame_slots_loop(
@@ -1050,8 +1050,8 @@ machine scan_frame_slots_loop(
                                                         }
                                                     ),
                                                 false -> {
-                                                    let hit_now: bool = !st.has_conflict && s.offset < st.prev_end;
-                                                    let next_has_c: bool = st.has_conflict || hit_now;
+                                                    let hit_now: bool8 = !st.has_conflict && s.offset < st.prev_end;
+                                                    let next_has_c: bool8 = st.has_conflict || hit_now;
                                                     let next_c1: u32 = match hit_now {
                                                         true -> st.prev_slot,
                                                         false -> st.conflict_first
@@ -1112,7 +1112,7 @@ machine check_unsorted_pair_inner_loop(
             let b: FrameLayoutSlotRow = slots[j];
             let a_end: u64 = a.offset +| a.size;
             let b_end: u64 = b.offset +| b.size;
-            let conflicts: bool = a.size > 0u64 && b.size > 0u64 && a.offset < b_end && b.offset < a_end;
+            let conflicts: bool8 = a.size > 0u64 && b.size > 0u64 && a.offset < b_end && b.offset < a_end;
             match conflicts {
                 true ->
                     InvariantOutcome {

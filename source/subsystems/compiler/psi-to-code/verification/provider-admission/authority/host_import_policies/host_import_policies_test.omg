@@ -13,7 +13,7 @@ public machine run_host_import_policies_test<const Test: HostImportPoliciesTestF
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

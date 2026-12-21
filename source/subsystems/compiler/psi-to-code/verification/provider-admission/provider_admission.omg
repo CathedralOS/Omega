@@ -39,7 +39,7 @@ public machine provider_admission_align_up_checked(
 
 public machine provider_admission_validate_and_compose_task_stack(
     root_id: u64,
-    is_split: bool,
+    is_split: bool8,
     ctrl_bytes: u64,
     ctrl_align: u64,
     frames: @[|tse|::FrameSummary],

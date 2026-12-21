@@ -22,7 +22,7 @@ public machine with_structural_storage_bufs<const Test: StructuralStorageTestFn>
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {

@@ -33,11 +33,11 @@ public data FieldValueResult [copy] {
 
 public data ReachResult [copy] {
     status: u8;
-    reaches: bool;
+    reaches: bool8;
 }
 
 public data ReadTargetResult [copy] {
-    ok: bool;
+    ok: bool8;
     target: u64;
 }
 
@@ -310,7 +310,7 @@ machine bytes_equal_range(
     b: @[u8],
     lo: u64,
     hi: u64
-) -> bool
+) -> bool8
     requires lo <= hi
     terminates by hi - lo {
     transition (lo >= hi) {
@@ -424,7 +424,7 @@ public machine read_branch_target(
     let geom: FieldGeometry = field_geometry(field);
     let w: u64 = geom.width;
     let start: u64 = field_offset as u64;
-    let valid_arch: bool = (arch == ARCH_X86_64 && (field == FIELD_RELATIVE8 || field == FIELD_RELATIVE32)) || (arch == ARCH_AARCH64 && (field == FIELD_AARCH64_CONDITIONAL19
+    let valid_arch: bool8 = (arch == ARCH_X86_64 && (field == FIELD_RELATIVE8 || field == FIELD_RELATIVE32)) || (arch == ARCH_AARCH64 && (field == FIELD_AARCH64_CONDITIONAL19
         || field == FIELD_AARCH64_BRANCH26));
     transition (!valid_arch || w > 4u64 || len > template.length || len > bytes.length || w > len || start > len - w) {
         true -> ReadTargetResult { ok: false, target: 0u64 },

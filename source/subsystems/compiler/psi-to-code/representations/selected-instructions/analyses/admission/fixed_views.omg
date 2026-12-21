@@ -46,7 +46,7 @@ public machine binary_search_u16_slice(
     start: u64,
     len: u64,
     needle: u16
-) -> bool {
+) -> bool8 {
     transition (len == 0u64 || start > buf.length || len > buf.length - start) {
         true -> false,
         false -> binary_search_u16_slice_loop(buf, start, len, needle)
@@ -58,7 +58,7 @@ machine binary_search_u16_slice_loop(
     lo: u64,
     span: u64,
     needle: u16
-) -> bool
+) -> bool8
     requires lo <= buf.length && span <= buf.length - lo
     terminates by span {
     transition (span > 0u64) {
@@ -90,7 +90,7 @@ machine slice_is_non_decreasing_u16(
     buf: @[u16],
     lo: u64,
     hi: u64
-) -> bool
+) -> bool8
     requires lo <= hi && hi <= buf.length
     terminates by hi - lo {
     transition (hi < 2u64 || lo >= hi - 1u64) {
@@ -110,8 +110,8 @@ machine scan_pinned_owner(
     len: u64,
     offset: u64,
     owner: u16,
-    has_entry: bool
-) -> bool
+    has_entry: bool8
+) -> bool8
     requires offset <= len
     terminates by len - offset {
     transition (offset >= len) {
@@ -124,7 +124,7 @@ machine scan_pinned_owner(
                     transition (c.site_kind > SITE_OPERAND_DEF || c.view != owner) {
                         true -> false,
                         false -> {
-                            let next_entry: bool = has_entry || c.site_kind == SITE_ENTRY;
+                            let next_entry: bool8 = has_entry || c.site_kind == SITE_ENTRY;
                             scan_pinned_owner(constraints, start, len, offset + 1u64, owner, next_entry)
                         }
                     }
@@ -135,7 +135,7 @@ machine scan_pinned_owner(
 }
 
 public machine pinned_execution_owner(
-    has_owner: bool,
+    has_owner: bool8,
     owner: u16,
     available: @[u16],
     avail_start: u64,
@@ -151,7 +151,7 @@ public machine pinned_execution_owner(
             transition (!slice_is_non_decreasing_u16(available, avail_start, avail_start + avail_len)) {
                 true -> FixedViewResult { status: FIXED_NONE, view: 0u16 },
                 false -> {
-                    let owner_is_available: bool = binary_search_u16_slice(available, avail_start, avail_len, owner);
+                    let owner_is_available: bool8 = binary_search_u16_slice(available, avail_start, avail_len, owner);
                     transition (owner_is_available) {
                         true -> FixedViewResult { status: FIXED_NONE, view: 0u16 },
                         false -> {
@@ -193,7 +193,7 @@ machine combine_fixed_view(
 }
 
 public data EntryTransitionsResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -229,7 +229,7 @@ machine for_early_clobber_loop(
                     transition (c.site_kind > SITE_OPERAND_DEF) {
                         true -> FixedViewResult { status: FIXED_AMBIGUOUS, view: c.view },
                         false -> {
-                            let matches: bool = c.site_kind == SITE_OPERAND_DEF && c.position == early.position && c.instruction == early.instruction
+                            let matches: bool8 = c.site_kind == SITE_OPERAND_DEF && c.position == early.position && c.instruction == early.instruction
                                 && c.operand == early.def_operand;
                             transition (matches) {
                                 true -> for_early_clobber_loop(constraints, c_start, c_len, offset + 1u64, early, combine_fixed_view(acc, c.view)),
@@ -249,7 +249,7 @@ public machine at_live_point(
     c_len: u64,
     block: u32,
     point: u32,
-    has_entry: bool,
+    has_entry: bool8,
     entry_block: u32,
     entry_point: u32
 ) -> FixedViewResult {
@@ -283,7 +283,7 @@ machine at_live_point_loop(
     offset: u64,
     block: u32,
     point: u32,
-    has_entry: bool,
+    has_entry: bool8,
     entry_block: u32,
     entry_point: u32,
     acc: FixedViewResult
@@ -300,7 +300,7 @@ machine at_live_point_loop(
                     transition (c.site_kind > SITE_OPERAND_DEF) {
                         true -> FixedViewResult { status: FIXED_AMBIGUOUS, view: c.view },
                         false -> {
-                            let applies: bool = (c.site_kind == SITE_ENTRY && has_entry && entry_block == block && entry_point == point) || ((c.site_kind == SITE_OPERAND_USE
+                            let applies: bool8 = (c.site_kind == SITE_ENTRY && has_entry && entry_block == block && entry_point == point) || ((c.site_kind == SITE_OPERAND_USE
                                 || c.site_kind == SITE_OPERAND_DEF) && c.point == point);
                             transition (applies) {
                                 true ->
@@ -440,7 +440,7 @@ machine sort_dedup_u16(
 }
 
 data CompactAppendResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -591,7 +591,7 @@ machine has_two_distinct_views(
     c_len: u64,
     offset: u64,
     first_view: u16
-) -> bool
+) -> bool8
     requires offset <= c_len
     terminates by c_len - offset {
     transition (offset >= c_len) {
@@ -615,7 +615,7 @@ machine all_constraints_valid_site_kind(
     c_start: u64,
     c_len: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires c_start <= constraints.length && c_len <= constraints.length - c_start && offset <= c_len
     terminates by c_len - offset {
     transition (offset >= c_len) {

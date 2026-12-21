@@ -139,7 +139,7 @@ public data FunctionFieldLocation [copy] {
 }
 
 public data BitPlacementInput [copy] {
-    is_bits: bool;
+    is_bits: bool8;
     container: u64;
     container_width: u64;
     destination_lsb: u64;
@@ -327,7 +327,7 @@ data BitLoopState [copy] {
     covered: u64;
     gate: u64;
     error: u8;
-    has_gate: bool;
+    has_gate: bool8;
 }
 
 // Mirrors `interrupt_gate_address`: validates scattered 64-bit x86-64 IDT gate
@@ -352,7 +352,7 @@ public machine interrupt_gate_address(
         width: u64,
         bit_index: u64,
         covered: u64,
-        has_gate: bool,
+        has_gate: bool8,
         gate: u64
     ) -> BitLoopState
         requires width <= 64u64
@@ -443,9 +443,9 @@ public machine interrupt_gate_address(
         table_bytes: u64,
         placement_index: u64,
         covered: u64,
-        has_gate: bool,
+        has_gate: bool8,
         gate: u64,
-        has_env: bool,
+        has_env: bool8,
         env_min: u64
     ) -> InterruptGateAddressResult
         requires placement_index <= placements.length

@@ -11,13 +11,13 @@ public machine known_flags_some(
 public machine known_flags_eval(
     f: |cap|::KnownFlagOutcome,
     cond: u8
-) -> bool {
+) -> bool8 {
     |cap|::known_flags_eval(f, cond)
 }
 
 public machine is_power_of_two_u64(
     x: u64
-) -> bool {
+) -> bool8 {
     |cap|::is_power_of_two_u64(x)
 }
 

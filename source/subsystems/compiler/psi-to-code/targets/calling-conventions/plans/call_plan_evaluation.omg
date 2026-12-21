@@ -77,11 +77,11 @@ public data CallPlanSummary [copy] {
     entry_control: |voc|::EntryControl;
     error: u8;
     policy: u8;
-    has_result: bool;
+    has_result: bool8;
 }
 
 data U32Checked [copy] {
-    ok: bool;
+    ok: bool8;
     value: u32;
 }
 
@@ -127,25 +127,25 @@ data RiscvValState [copy] {
 
 public machine is_power_of_two_u16(
     v: u16
-) -> bool {
+) -> bool8 {
     v != 0u16 && (v & (v - 1u16)) == 0u16
 }
 
 public machine is_power_of_two_u32(
     v: u32
-) -> bool {
+) -> bool8 {
     v != 0u32 && (v & (v - 1u32)) == 0u32
 }
 
 public machine borrowed_class(
     class_kind: u8
-) -> bool {
+) -> bool8 {
     class_kind == |voc|::VAL_CLASS_BORROWED_REF || class_kind == |voc|::VAL_CLASS_BORROWED_SCALAR_REF
 }
 
 public machine is_zst_by_value(
     shape: |voc|::ValueShape
-) -> bool {
+) -> bool8 {
     shape.byte_size == 0u32 && !borrowed_class(shape.class_kind)
 }
 
@@ -312,7 +312,7 @@ machine register_bit(
 machine reg_bitset_contains(
     bs: RegBitset,
     reg: |na|::MachineRegister
-) -> bool {
+) -> bool8 {
     let bit: u64 = register_bit(reg);
     transition bit < 256 {
         true -> (bs.words[bit >> 6] & u64_bit_mask(bit & 63)) != 0,
@@ -340,7 +340,7 @@ machine reg_bitset_insert(
 public machine validate_signature_shapes(
     policy: u8,
     params: @[|voc|::ValueShape],
-    has_result: bool,
+    has_result: bool8,
     result: |voc|::ValueShape
 ) -> u8 {
     transition |voc|::policy_architecture(policy) == |voc|::ARCH_INVALID {
@@ -417,7 +417,7 @@ public machine validate_signature_shapes(
                             _ -> {
                                 transition {
                                     policy == |voc|::POLICY_RISCV_LP64D -> {
-                                        let ok_align: bool = shape.alignment == 4u16 || shape.alignment == 8u16;
+                                        let ok_align: bool8 = shape.alignment == 4u16 || shape.alignment == 8u16;
                                         let expected: u32 = m32 * (shape.alignment as u32);
                                         transition members > 2u8 || !ok_align || shape.byte_size != expected {
                                             true -> PLAN_ERR_BAD_RISCV_HFA,
@@ -425,7 +425,7 @@ public machine validate_signature_shapes(
                                         }
                                     },
                                     policy == |voc|::POLICY_SYSTEM_V_AMD64 -> {
-                                        let ok_align: bool = shape.alignment == 4u16 || shape.alignment == 8u16;
+                                        let ok_align: bool8 = shape.alignment == 4u16 || shape.alignment == 8u16;
                                         let expected: u32 = m32 * (shape.alignment as u32);
                                         transition members < 2u8 || shape.byte_size > 16u32 || !ok_align || shape.byte_size != expected {
                                             true -> PLAN_ERR_BAD_SYSV_HFA,
@@ -522,7 +522,7 @@ public machine validate_value_placement(
     machine interval_gt(
         a: ByteInterval,
         b: ByteInterval
-    ) -> bool {
+    ) -> bool8 {
         a.start > b.start || (a.start == b.start && a.end > b.end)
     }
 
@@ -530,7 +530,7 @@ public machine validate_value_placement(
         buf: @[ByteInterval],
         len: u64,
         interval_index: u64
-    ) -> bool
+    ) -> bool8
         requires len <= buf.length && interval_index >= 1u64 && interval_index <= len
         terminates by len - interval_index {
         transition interval_index < len {
@@ -766,12 +766,12 @@ public machine validate_call_plan_structure(
     stack_alignment: u16,
     entry_control: |voc|::EntryControl,
     plan_params: @[|pi|::PlacementRef],
-    plan_has_result: bool,
+    plan_has_result: bool8,
     plan_result: |pi|::PlacementRef,
     loc_pool: @[|voc|::ValueLocation],
     ordinary_clobbers: @[|na|::MachineRegister],
     sig_params: @[|voc|::ValueShape],
-    sig_has_result: bool,
+    sig_has_result: bool8,
     sig_result: |voc|::ValueShape,
     scratch_ranges: @mutable [ByteInterval],
     scratch_stack: @mutable [ByteInterval]
@@ -854,7 +854,7 @@ public machine validate_call_plan_structure(
         start: u32,
         end: u32,
         range_index: u64
-    ) -> bool
+    ) -> bool8
         requires count <= ranges.length && range_index <= count
         terminates by count - range_index {
         transition range_index < count {
@@ -1058,11 +1058,11 @@ public machine validate_call_plan_structure(
     // consume no register. A register argument must use its assigned home.
     machine alpha_locations_match(
         locs: @[|voc|::ValueLocation],
-        has_expected: bool,
+        has_expected: bool8,
         expected: u8,
-        allow_stack: bool,
+        allow_stack: bool8,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= locs.length
         terminates by locs.length - index {
         transition {
@@ -1106,7 +1106,7 @@ public machine validate_call_plan_structure(
                             true -> {
                                 let locs: @[|voc|::ValueLocation] = loc_pool[start_index..end_index];
                                 let verr: u8 = validate_value_placement(p.shape, locs, arch, scratch_ranges);
-                                let has_slot: bool = arch == |tp|::ARCH_ALPHA && locs.length != 0;
+                                let has_slot: bool8 = arch == |tp|::ARCH_ALPHA && locs.length != 0;
                                 let expected_reg: u8 = match alpha_slot < |alpha|::ARGUMENT_COUNT {
                                     true -> |alpha|::ARGUMENT_FIRST +% (alpha_slot as u8),
                                     false -> 0u8
@@ -1189,7 +1189,7 @@ public machine validate_call_plan_structure(
 
     machine check_tail(
         arch: u8,
-        plan_has_result: bool,
+        plan_has_result: bool8,
         plan_result: |pi|::PlacementRef,
         loc_pool: @[|voc|::ValueLocation],
         ordinary_clobbers: @[|na|::MachineRegister],
@@ -1217,7 +1217,7 @@ public machine validate_call_plan_structure(
 
     machine check_result(
         arch: u8,
-        plan_has_result: bool,
+        plan_has_result: bool8,
         plan_result: |pi|::PlacementRef,
         loc_pool: @[|voc|::ValueLocation],
         scratch_ranges: @mutable [ByteInterval]
@@ -1243,13 +1243,13 @@ public machine validate_call_plan_structure(
 
     machine riscv_caller_saved_x(
         number: u8
-    ) -> bool {
+    ) -> bool8 {
         number == 1u8 || (number >= 5u8 && number <= 7u8) || (number >= 10u8 && number <= 17u8) || (number >= 28u8 && number <= 31u8)
     }
 
     machine riscv_caller_saved_f(
         number: u8
-    ) -> bool {
+    ) -> bool8 {
         number <= 7u8 || (number >= 10u8 && number <= 17u8) || (number >= 28u8 && number <= 31u8)
     }
 
@@ -1261,19 +1261,19 @@ public machine validate_call_plan_structure(
         stack_alignment: u16,
         entry_control: |voc|::EntryControl,
         plan_params: @[|pi|::PlacementRef],
-        plan_has_result: bool,
+        plan_has_result: bool8,
         plan_result: |pi|::PlacementRef,
         loc_pool: @[|voc|::ValueLocation],
         ordinary_clobbers: @[|na|::MachineRegister]
     ) -> u8 {
-        let is_svc_a7: bool = entry_control.kind == |voc|::ENTRY_CTRL_SUPERVISOR_CALL && |voc|::reg_eq(entry_control.number_register, |na|::reg_riscv_x(17u8));
-        let process_entry: bool = is_svc_a7 && entry_control.immediate == 94u16;
-        let is_syscall_ctrl: bool = is_svc_a7 && entry_control.immediate == 0u16;
+        let is_svc_a7: bool8 = entry_control.kind == |voc|::ENTRY_CTRL_SUPERVISOR_CALL && |voc|::reg_eq(entry_control.number_register, |na|::reg_riscv_x(17u8));
+        let process_entry: bool8 = is_svc_a7 && entry_control.immediate == 94u16;
+        let is_syscall_ctrl: bool8 = is_svc_a7 && entry_control.immediate == 0u16;
         let res_start: u64 = plan_result.locations.start;
         let res_end: u64 = plan_result.locations.end;
-        let indirect_result: bool = plan_has_result && res_start < res_end && res_end - res_start == 1u64 && res_start < loc_pool.length && loc_pool[res_start].kind == |voc|::LOC_INDIRECT
+        let indirect_result: bool8 = plan_has_result && res_start < res_end && res_end - res_start == 1u64 && res_start < loc_pool.length && loc_pool[res_start].kind == |voc|::LOC_INDIRECT
             && loc_pool[res_start].pointer_kind == |voc|::INDIR_PTR_REGISTER && |voc|::reg_eq(loc_pool[res_start].register, |na|::reg_riscv_x(10u8));
-        let valid_ctrl: bool = (policy == |voc|::POLICY_RISCV_LP64D && (entry_control.kind == |voc|::ENTRY_CTRL_CALL_RETURN || process_entry))
+        let valid_ctrl: bool8 = (policy == |voc|::POLICY_RISCV_LP64D && (entry_control.kind == |voc|::ENTRY_CTRL_CALL_RETURN || process_entry))
             || (policy == |voc|::POLICY_LINUX_SYSCALL_RISCV64 && is_syscall_ctrl);
         transition !valid_ctrl {
             true -> PLAN_ERR_RISCV_ENTRY_CONTROL,
@@ -1535,8 +1535,8 @@ public machine validate_call_plan_structure(
         machine check_rv_result(
             policy: u8,
             entry_control: |voc|::EntryControl,
-            indirect_result: bool,
-            plan_has_result: bool,
+            indirect_result: bool8,
+            plan_has_result: bool8,
             plan_result: |pi|::PlacementRef,
             loc_pool: @[|voc|::ValueLocation]
         ) -> u8 {
@@ -1555,7 +1555,7 @@ public machine validate_call_plan_structure(
                             transition start_index <= end_index && end_index <= loc_pool.length {
                                 true -> {
                                     let locs: @[|voc|::ValueLocation] = loc_pool[start_index..end_index];
-                                    let uses_float: bool = locs.length > 0u64 && locs[0u64].kind == |voc|::LOC_REGISTER && locs[0u64].register.wire_class == |na|::REG_CLASS_RISCV_F;
+                                    let uses_float: bool8 = locs.length > 0u64 && locs[0u64].kind == |voc|::LOC_REGISTER && locs[0u64].register.wire_class == |na|::REG_CLASS_RISCV_F;
                                     let res_end: u8 = match entry_control.kind == |voc|::ENTRY_CTRL_CALL_RETURN {
                                         true -> 12u8,
                                         _ -> 11u8
@@ -1573,7 +1573,7 @@ public machine validate_call_plan_structure(
 
         machine walk_rv_result_locs(
             policy: u8,
-            uses_float: bool,
+            uses_float: bool8,
             res_end: u8,
             locs: @[|voc|::ValueLocation],
             loc_index: u64,
@@ -1584,7 +1584,7 @@ public machine validate_call_plan_structure(
             transition loc_index < locs.length {
                 true -> {
                     let loc: |voc|::ValueLocation = locs[loc_index];
-                    let valid: bool = match uses_float {
+                    let valid: bool8 = match uses_float {
                         true ->
                             policy == |voc|::POLICY_RISCV_LP64D && loc.kind == |voc|::LOC_REGISTER && loc.register.wire_class == |na|::REG_CLASS_RISCV_F
                                 && (loc.byte_size == 4u32 || loc.byte_size == 8u32) && res_cur < res_end && loc.register.index == res_cur,
@@ -1613,7 +1613,7 @@ public machine validate_call_plan_structure(
             transition clobber_index < clobbers.length {
                 true -> {
                     let reg: |na|::MachineRegister = clobbers[clobber_index];
-                    let valid: bool = match {
+                    let valid: bool8 = match {
                         reg.wire_class == |na|::REG_CLASS_RISCV_X -> riscv_caller_saved_x(reg.index),
                         reg.wire_class == |na|::REG_CLASS_RISCV_F -> policy == |voc|::POLICY_RISCV_LP64D && riscv_caller_saved_f(reg.index),
                         _ -> false
@@ -1736,7 +1736,7 @@ public machine policy_float_arg_count(
 public machine policy_indirect_result_consumes_arg0(
     policy: u8,
     aggregate_bytes: u64
-) -> bool {
+) -> bool8 {
     transition policy {
         0u8 -> aggregate_bytes > 8u64,
         1u8 -> aggregate_bytes > 16u64,
@@ -1748,7 +1748,7 @@ public machine policy_indirect_result_consumes_arg0(
 // Mirrors Rust `AARCH64_INTEGER_INPUTS`: X0..X7 followed by X9..X15 (skipping X8).
 machine bank_int_reg_for_bank(
     policy: u8,
-    extended_aarch64_inputs: bool,
+    extended_aarch64_inputs: bool8,
     register_index: u64
 ) -> |na|::MachineRegister {
     transition extended_aarch64_inputs && |voc|::policy_is_aapcs64(policy) {
@@ -1765,7 +1765,7 @@ machine bank_int_reg_for_bank(
 
 machine bank_int_count_for_bank(
     policy: u8,
-    extended_aarch64_inputs: bool
+    extended_aarch64_inputs: bool8
 ) -> u64
     ensures result <= 15u64 {
     transition extended_aarch64_inputs && |voc|::policy_is_aapcs64(policy) {
@@ -1854,8 +1854,8 @@ machine append_loc(
 
 machine append_reg_fragments(
     policy: u8,
-    use_float: bool,
-    use_result_int: bool,
+    use_float: bool8,
+    use_result_int: bool8,
     shape: |voc|::ValueShape,
     fragment_bytes: u32,
     first_register_index: u64,
@@ -1868,9 +1868,9 @@ machine append_reg_fragments(
 
 machine append_reg_fragments_for_bank(
     policy: u8,
-    extended_aarch64_inputs: bool,
-    use_float: bool,
-    use_result_int: bool,
+    extended_aarch64_inputs: bool8,
+    use_float: bool8,
+    use_result_int: bool8,
     shape: |voc|::ValueShape,
     fragment_bytes: u32,
     first_register_index: u64,
@@ -1883,9 +1883,9 @@ machine append_reg_fragments_for_bank(
 
     machine walk(
         policy: u8,
-        extended_aarch64_inputs: bool,
-        use_float: bool,
-        use_result_int: bool,
+        extended_aarch64_inputs: bool8,
+        use_float: bool8,
+        use_result_int: bool8,
         total_bytes: u32,
         fragment_bytes: u32,
         first_register_index: u64,
@@ -1943,9 +1943,9 @@ machine append_reg_fragments_for_bank(
 
     machine pick_reg(
         policy: u8,
-        extended_aarch64_inputs: bool,
-        use_float: bool,
-        use_result_int: bool,
+        extended_aarch64_inputs: bool8,
+        use_float: bool8,
+        use_result_int: bool8,
         register_index: u64
     ) -> |na|::MachineRegister {
         transition use_float {
@@ -2066,7 +2066,7 @@ machine reserve_indirect_copies(
     param_count: u64,
     locs_out: @mutable [|voc|::ValueLocation],
     stack_off: u32,
-    fixed_16_align: bool,
+    fixed_16_align: bool8,
     stack_alignment: u16
 ) -> u8
     requires param_count <= params_out.length {
@@ -2077,7 +2077,7 @@ machine reserve_indirect_copies(
         param_count: u64,
         locs_out: @mutable [|voc|::ValueLocation],
         stack_off: u32,
-        fixed_16_align: bool,
+        fixed_16_align: bool8,
         stack_alignment: u16,
         param_index: u64
     ) -> u8
@@ -2312,14 +2312,14 @@ machine emit_result_placement(
 
 machine eval_microsoft_x64(
     sig_params: @[|voc|::ValueShape],
-    has_sig_result: bool,
+    has_sig_result: bool8,
     sig_result: |voc|::ValueShape,
     params_out: @mutable [|pi|::PlacementRef],
     locs_out: @mutable [|voc|::ValueLocation],
     clobbers_out: @mutable [|na|::MachineRegister]
 ) -> CallPlanSummary
     requires sig_params.length <= params_out.length && clobbers_out.length >= 42u64 {
-    let indirect_res: bool = has_sig_result && sig_result.byte_size != 0u32 && sig_result.class_kind == |voc|::VAL_CLASS_INTEGER && !|voc|::is_scalar_int_width(sig_result.byte_size);
+    let indirect_res: bool8 = has_sig_result && sig_result.byte_size != 0u32 && sig_result.class_kind == |voc|::VAL_CLASS_INTEGER && !|voc|::is_scalar_int_width(sig_result.byte_size);
     let slot_base: u64 = match indirect_res {
         true -> 1u64,
         _ -> 0u64
@@ -2407,7 +2407,7 @@ machine eval_microsoft_x64(
                                                 },
                                             _ -> {
                                                 let slot: u64 = slot_base + rt_idx;
-                                                let is_indir: bool = borrowed_class(shape.class_kind) || (shape.class_kind == |voc|::VAL_CLASS_INTEGER
+                                                let is_indir: bool8 = borrowed_class(shape.class_kind) || (shape.class_kind == |voc|::VAL_CLASS_INTEGER
                                                     && !|voc|::is_scalar_int_width(shape.byte_size));
                                                 let loc: |voc|::ValueLocation = build_msx64_loc(shape, slot, is_indir);
                                                 locs_out[loc_len] = loc;
@@ -2438,7 +2438,7 @@ machine eval_microsoft_x64(
     machine build_msx64_loc(
         shape: |voc|::ValueShape,
         slot: u64,
-        is_indir: bool
+        is_indir: bool8
     ) -> |voc|::ValueLocation
         requires slot < 4u64 || slot - 4u64 <= 536870907u64 {
         transition is_indir {
@@ -2464,7 +2464,7 @@ machine eval_microsoft_x64(
     }
 
     machine finish_msx64(
-        has_sig_result: bool,
+        has_sig_result: bool8,
         sig_result: |voc|::ValueShape,
         param_count: u64,
         locs_out: @mutable [|voc|::ValueLocation],
@@ -2520,7 +2520,7 @@ machine eval_microsoft_x64(
 
 machine alloc_indirect_pointer(
     policy: u8,
-    extended_aarch64_inputs: bool,
+    extended_aarch64_inputs: bool8,
     int_idx: u64,
     stack_off: u32
 ) -> IndirPtrResult {
@@ -2578,9 +2578,9 @@ machine alloc_indirect_pointer(
 machine eval_split_bank(
     policy: u8,
     large_arguments: u8,
-    extended_aarch64_inputs: bool,
+    extended_aarch64_inputs: bool8,
     sig_params: @[|voc|::ValueShape],
-    has_sig_result: bool,
+    has_sig_result: bool8,
     sig_result: |voc|::ValueShape,
     params_out: @mutable [|pi|::PlacementRef],
     locs_out: @mutable [|voc|::ValueLocation],
@@ -2626,7 +2626,7 @@ machine eval_split_bank(
     machine walk(
         policy: u8,
         large_arguments: u8,
-        extended_aarch64_inputs: bool,
+        extended_aarch64_inputs: bool8,
         sig_params: @[|voc|::ValueShape],
         param_index: u64,
         st: SplitState,
@@ -2678,7 +2678,7 @@ machine eval_split_bank(
     machine place_one_param(
         policy: u8,
         large_arguments: u8,
-        extended_aarch64_inputs: bool,
+        extended_aarch64_inputs: bool8,
         shape: |voc|::ValueShape,
         st: SplitState,
         locs_out: @mutable [|voc|::ValueLocation]
@@ -2697,7 +2697,7 @@ machine eval_split_bank(
 
     machine place_indirect(
         policy: u8,
-        extended_aarch64_inputs: bool,
+        extended_aarch64_inputs: bool8,
         shape: |voc|::ValueShape,
         st: SplitState,
         locs_out: @mutable [|voc|::ValueLocation]
@@ -2815,13 +2815,13 @@ machine eval_split_bank(
     machine place_regular(
         policy: u8,
         large_arguments: u8,
-        extended_aarch64_inputs: bool,
+        extended_aarch64_inputs: bool8,
         shape: |voc|::ValueShape,
         st: SplitState,
         locs_out: @mutable [|voc|::ValueLocation]
     ) -> SplitState
         requires st.loc_len <= locs_out.length {
-        let is_flt: bool = shape.class_kind == |voc|::VAL_CLASS_FLOAT || shape.class_kind == |voc|::VAL_CLASS_VECTOR128 || shape.class_kind == |voc|::VAL_CLASS_HFA;
+        let is_flt: bool8 = shape.class_kind == |voc|::VAL_CLASS_FLOAT || shape.class_kind == |voc|::VAL_CLASS_VECTOR128 || shape.class_kind == |voc|::VAL_CLASS_HFA;
         let members: u8 = match shape.class_kind == |voc|::VAL_CLASS_HFA {
             true -> shape.aux_a,
             _ -> 1u8
@@ -2873,9 +2873,9 @@ machine eval_split_bank(
     machine place_non_flt_reg(
         policy: u8,
         large_arguments: u8,
-        extended_aarch64_inputs: bool,
+        extended_aarch64_inputs: bool8,
         shape: |voc|::ValueShape,
-        is_flt: bool,
+        is_flt: bool8,
         st: SplitState,
         locs_out: @mutable [|voc|::ValueLocation]
     ) -> SplitState
@@ -2907,7 +2907,7 @@ machine eval_split_bank(
 
     machine place_multi_int(
         policy: u8,
-        extended_aarch64_inputs: bool,
+        extended_aarch64_inputs: bool8,
         shape: |voc|::ValueShape,
         st: SplitState,
         locs_out: @mutable [|voc|::ValueLocation]
@@ -2961,9 +2961,9 @@ machine eval_split_bank(
 
     machine place_single_or_stack(
         policy: u8,
-        extended_aarch64_inputs: bool,
+        extended_aarch64_inputs: bool8,
         shape: |voc|::ValueShape,
-        is_flt: bool,
+        is_flt: bool8,
         st: SplitState,
         locs_out: @mutable [|voc|::ValueLocation]
     ) -> SplitState
@@ -3001,7 +3001,7 @@ machine eval_split_bank(
                             true -> 8u8,
                             _ -> st.flt_idx
                         };
-                        let darwin_pack: bool = policy == |voc|::POLICY_DARWIN_AAPCS64 && shape.class_kind != |voc|::VAL_CLASS_INTEGER_AGGREGATE
+                        let darwin_pack: bool8 = policy == |voc|::POLICY_DARWIN_AAPCS64 && shape.class_kind != |voc|::VAL_CLASS_INTEGER_AGGREGATE
                             && shape.class_kind != |voc|::VAL_CLASS_VECTOR128;
                         let align_u32: u32 = match !darwin_pack && shape.alignment < 8u16 {
                             true -> 8u32,
@@ -3071,7 +3071,7 @@ machine eval_split_bank(
 
     machine finish_split(
         policy: u8,
-        has_sig_result: bool,
+        has_sig_result: bool8,
         sig_result: |voc|::ValueShape,
         param_count: u64,
         locs_out: @mutable [|voc|::ValueLocation],
@@ -3128,7 +3128,7 @@ machine eval_split_bank(
 machine eval_syscall(
     policy: u8,
     sig_params: @[|voc|::ValueShape],
-    has_sig_result: bool,
+    has_sig_result: bool8,
     sig_result: |voc|::ValueShape,
     params_out: @mutable [|pi|::PlacementRef],
     locs_out: @mutable [|voc|::ValueLocation],
@@ -3235,7 +3235,7 @@ machine eval_syscall(
 
     machine finish_syscall(
         policy: u8,
-        has_sig_result: bool,
+        has_sig_result: bool8,
         sig_result: |voc|::ValueShape,
         param_count: u64,
         locs_out: @mutable [|voc|::ValueLocation],
@@ -3324,7 +3324,7 @@ machine eval_syscall(
 machine eval_wasm(
     policy: u8,
     sig_params: @[|voc|::ValueShape],
-    has_sig_result: bool,
+    has_sig_result: bool8,
     sig_result: |voc|::ValueShape,
     params_out: @mutable [|pi|::PlacementRef],
     locs_out: @mutable [|voc|::ValueLocation]
@@ -3443,7 +3443,7 @@ machine eval_wasm(
 
     machine finish_wasm(
         policy: u8,
-        has_sig_result: bool,
+        has_sig_result: bool8,
         sig_result: |voc|::ValueShape,
         param_count: u64,
         locs_out: @mutable [|voc|::ValueLocation],
@@ -3522,7 +3522,7 @@ machine eval_wasm(
 // indirectly (with indirect return pointer in a0).
 machine eval_riscv_scalar_call(
     sig_params: @[|voc|::ValueShape],
-    has_sig_result: bool,
+    has_sig_result: bool8,
     sig_result: |voc|::ValueShape,
     params_out: @mutable [|pi|::PlacementRef],
     locs_out: @mutable [|voc|::ValueLocation],
@@ -3530,7 +3530,7 @@ machine eval_riscv_scalar_call(
 ) -> CallPlanSummary
     requires sig_params.length <= params_out.length && clobbers_out.length >= 42u64 {
     let policy: u8 = |voc|::POLICY_RISCV_LP64D;
-    let indirect_result: bool = has_sig_result && !borrowed_class(sig_result.class_kind) && sig_result.byte_size > 16u32;
+    let indirect_result: bool8 = has_sig_result && !borrowed_class(sig_result.class_kind) && sig_result.byte_size > 16u32;
     let init_int: u64 = match indirect_result {
         true -> 1u64,
         _ -> 0u64
@@ -3606,7 +3606,7 @@ machine eval_riscv_scalar_call(
         st: SplitState
     ) -> SplitState
         requires st.loc_len <= locs_out.length {
-        let borrowed: bool = borrowed_class(shape.class_kind);
+        let borrowed: bool8 = borrowed_class(shape.class_kind);
         transition borrowed || shape.byte_size > 16u32 {
             true -> place_indirect(shape, locs_out, st),
             _ -> {
@@ -3937,7 +3937,7 @@ machine eval_riscv_scalar_call(
     }
 
     machine finish_riscv(
-        has_sig_result: bool,
+        has_sig_result: bool8,
         sig_result: |voc|::ValueShape,
         param_count: u64,
         locs_out: @mutable [|voc|::ValueLocation],
@@ -4030,7 +4030,7 @@ machine eval_riscv_scalar_call(
 // slots starting at offset 0, followed by any indirect caller-owned copies.
 machine eval_alpha(
     params: @[|voc|::ValueShape],
-    has_result: bool,
+    has_result: bool8,
     result_shape: |voc|::ValueShape,
     placements: @mutable [|pi|::PlacementRef],
     locations: @mutable [|voc|::ValueLocation],
@@ -4093,13 +4093,13 @@ machine eval_alpha(
 
     machine is_value(
         shape: |voc|::ValueShape
-    ) -> bool {
+    ) -> bool8 {
         shape.class_kind == |voc|::VAL_CLASS_INTEGER || shape.class_kind == |voc|::VAL_CLASS_FLOAT
     }
 
     machine is_argument(
         shape: |voc|::ValueShape
-    ) -> bool {
+    ) -> bool8 {
         is_value(shape) || borrowed_class(shape.class_kind)
     }
 
@@ -4108,7 +4108,7 @@ machine eval_alpha(
         refs: @mutable [|pi|::PlacementRef],
         locs: @mutable [|voc|::ValueLocation],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= shapes.length
         requires shapes.length <= refs.length && shapes.length <= locs.length
         requires shapes.length <= |alpha|::ARGUMENT_COUNT + 536870911u64
@@ -4117,7 +4117,7 @@ machine eval_alpha(
             index >= shapes.length -> true,
             !is_argument(shapes[index]) -> false,
             _ -> {
-                let is_indirect: bool = borrowed_class(shapes[index].class_kind) || shapes[index].byte_size > 8u32;
+                let is_indirect: bool8 = borrowed_class(shapes[index].class_kind) || shapes[index].byte_size > 8u32;
                 locs[index] = match index < |alpha|::ARGUMENT_COUNT {
                     true -> {
                         let reg: |na|::MachineRegister = bank_int_reg(|voc|::POLICY_ALPHA, index);
@@ -4149,7 +4149,7 @@ machine eval_alpha(
 public machine evaluate_call_plan(
     policy: u8,
     sig_params: @[|voc|::ValueShape],
-    has_sig_result: bool,
+    has_sig_result: bool8,
     sig_result: |voc|::ValueShape,
     params_out: @mutable [|pi|::PlacementRef],
     locs_out: @mutable [|voc|::ValueLocation],
@@ -4181,7 +4181,7 @@ public machine evaluate_call_plan(
 public machine evaluate_direct_only_call_plan(
     policy: u8,
     sig_params: @[|voc|::ValueShape],
-    has_sig_result: bool,
+    has_sig_result: bool8,
     sig_result: |voc|::ValueShape,
     params_out: @mutable [|pi|::PlacementRef],
     locs_out: @mutable [|voc|::ValueLocation],
@@ -4206,7 +4206,7 @@ public machine evaluate_direct_only_call_plan(
                 scratch_stack
             ),
         _ -> {
-            let extended_eligible: bool = aapcs64_extended_eligible(policy, sig_params, has_sig_result, sig_result);
+            let extended_eligible: bool8 = aapcs64_extended_eligible(policy, sig_params, has_sig_result, sig_result);
             evaluate_signature(
                 policy,
                 LARGE_ARGUMENTS_INLINE,
@@ -4226,10 +4226,10 @@ public machine evaluate_direct_only_call_plan(
     machine aapcs64_extended_eligible(
         policy: u8,
         sig_params: @[|voc|::ValueShape],
-        has_sig_result: bool,
+        has_sig_result: bool8,
         sig_result: |voc|::ValueShape
-    ) -> bool {
-        let bad_result: bool = has_sig_result && (sig_result.class_kind != |voc|::VAL_CLASS_INTEGER || !|voc|::is_scalar_int_width(sig_result.byte_size));
+    ) -> bool8 {
+        let bad_result: bool8 = has_sig_result && (sig_result.class_kind != |voc|::VAL_CLASS_INTEGER || !|voc|::is_scalar_int_width(sig_result.byte_size));
         transition !|voc|::policy_is_aapcs64(policy) || bad_result {
             true -> false,
             _ -> {
@@ -4248,11 +4248,11 @@ public machine evaluate_direct_only_call_plan(
         transition param_index < sig_params.length {
             true -> {
                 let shape: |voc|::ValueShape = sig_params[param_index];
-                let scalar_int: bool = shape.class_kind == |voc|::VAL_CLASS_INTEGER && |voc|::is_scalar_int_width(shape.byte_size);
-                let pair_int: bool = (shape.class_kind == |voc|::VAL_CLASS_INTEGER || shape.class_kind == |voc|::VAL_CLASS_INTEGER_AGGREGATE)
+                let scalar_int: bool8 = shape.class_kind == |voc|::VAL_CLASS_INTEGER && |voc|::is_scalar_int_width(shape.byte_size);
+                let pair_int: bool8 = (shape.class_kind == |voc|::VAL_CLASS_INTEGER || shape.class_kind == |voc|::VAL_CLASS_INTEGER_AGGREGATE)
                     && shape.byte_size == 16u32 && shape.alignment <= 8u16;
-                let is_borrowed: bool = borrowed_class(shape.class_kind);
-                let is_vec128: bool = shape.class_kind == |voc|::VAL_CLASS_VECTOR128 && shape.byte_size == 16u32;
+                let is_borrowed: bool8 = borrowed_class(shape.class_kind);
+                let is_vec128: bool8 = shape.class_kind == |voc|::VAL_CLASS_VECTOR128 && shape.byte_size == 16u32;
                 let step_slots: u64 = match scalar_int || is_borrowed {
                     true -> 1u64,
                     _ ->
@@ -4282,7 +4282,7 @@ public machine plan_uses_extended_aarch64_inputs(
     policy: u8,
     plan_params: @[|pi|::PlacementRef],
     loc_pool: @[|voc|::ValueLocation]
-) -> bool {
+) -> bool8 {
     transition !|voc|::policy_is_aapcs64(policy) {
         true -> false,
         _ -> scan_params(plan_params, loc_pool, 0u64)
@@ -4292,14 +4292,14 @@ public machine plan_uses_extended_aarch64_inputs(
         plan_params: @[|pi|::PlacementRef],
         loc_pool: @[|voc|::ValueLocation],
         param_index: u64
-    ) -> bool
+    ) -> bool8
         requires param_index <= plan_params.length
         terminates by plan_params.length - param_index {
         transition param_index < plan_params.length {
             true -> {
                 let range: |pi|::SliceRange = plan_params[param_index].locations;
-                let valid: bool = range.start <= range.end && range.end <= loc_pool.length;
-                let found: bool = match valid {
+                let valid: bool8 = range.start <= range.end && range.end <= loc_pool.length;
+                let found: bool8 = match valid {
                     true -> scan_locs(loc_pool, range.start, range.end),
                     _ -> false
                 };
@@ -4316,7 +4316,7 @@ public machine plan_uses_extended_aarch64_inputs(
         loc_pool: @[|voc|::ValueLocation],
         loc_index: u64,
         loc_end: u64
-    ) -> bool
+    ) -> bool8
         requires loc_end <= loc_pool.length && loc_index <= loc_end
         terminates by loc_end - loc_index {
         transition loc_index < loc_end {
@@ -4336,7 +4336,7 @@ public machine plan_uses_direct_only_inputs(
     policy: u8,
     plan_params: @[|pi|::PlacementRef],
     loc_pool: @[|voc|::ValueLocation]
-) -> bool {
+) -> bool8 {
     transition plan_uses_extended_aarch64_inputs(policy, plan_params, loc_pool) {
         true -> true,
         _ -> {
@@ -4351,13 +4351,13 @@ public machine plan_uses_direct_only_inputs(
         plan_params: @[|pi|::PlacementRef],
         loc_pool: @[|voc|::ValueLocation],
         param_index: u64
-    ) -> bool
+    ) -> bool8
         requires param_index <= plan_params.length
         terminates by plan_params.length - param_index {
         transition param_index < plan_params.length {
             true -> {
                 let range: |pi|::SliceRange = plan_params[param_index].locations;
-                let has_copy: bool = range.start < range.end && range.end - range.start == 1u64 && range.start < loc_pool.length && |voc|::loc_has_indirect_copy(loc_pool[range.start]);
+                let has_copy: bool8 = range.start < range.end && range.end - range.start == 1u64 && range.start < loc_pool.length && |voc|::loc_has_indirect_copy(loc_pool[range.start]);
                 transition has_copy {
                     true -> true,
                     _ -> scan_sysv_indirect_copies(plan_params, loc_pool, param_index + 1u64)
@@ -4371,9 +4371,9 @@ public machine plan_uses_direct_only_inputs(
 machine evaluate_signature(
     policy: u8,
     system_v_large_arguments: u8,
-    extended_aarch64_inputs: bool,
+    extended_aarch64_inputs: bool8,
     sig_params: @[|voc|::ValueShape],
-    has_sig_result: bool,
+    has_sig_result: bool8,
     sig_result: |voc|::ValueShape,
     params_out: @mutable [|pi|::PlacementRef],
     locs_out: @mutable [|voc|::ValueLocation],
@@ -4412,9 +4412,9 @@ machine evaluate_signature(
     machine dispatch_eval(
         policy: u8,
         system_v_large_arguments: u8,
-        extended_aarch64_inputs: bool,
+        extended_aarch64_inputs: bool8,
         sig_params: @[|voc|::ValueShape],
-        has_sig_result: bool,
+        has_sig_result: bool8,
         sig_result: |voc|::ValueShape,
         params_out: @mutable [|pi|::PlacementRef],
         locs_out: @mutable [|voc|::ValueLocation],
@@ -4463,7 +4463,7 @@ machine evaluate_signature(
     machine verify_evaluated(
         plan: CallPlanSummary,
         sig_params: @[|voc|::ValueShape],
-        has_sig_result: bool,
+        has_sig_result: bool8,
         sig_result: |voc|::ValueShape,
         params_out: @[|pi|::PlacementRef],
         locs_out: @[|voc|::ValueLocation],

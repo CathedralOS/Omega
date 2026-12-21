@@ -12,16 +12,16 @@ public const ALLOC_NON_CANONICAL_REQUIREMENTS: u8 = 5;
 public const POLICY_ALLOCATED_SELECTED_WRITES_INTERSECT_ABI_V1: u8 = 1;
 
 public data AllocationRootsCheck [copy] {
-    selected_matches: bool;
-    homes_matches: bool;
-    manifest_matches: bool;
-    register_env_matches: bool;
-    physical_model_matches: bool;
-    target_matches: bool;
+    selected_matches: bool8;
+    homes_matches: bool8;
+    manifest_matches: bool8;
+    register_env_matches: bool8;
+    physical_model_matches: bool8;
+    target_matches: bool8;
 }
 
 public data HomeLookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -38,10 +38,10 @@ public machine validate_allocation_roots(
 public machine validate_preservation_replay(
     roots: AllocationRootsCheck,
     policy: u8,
-    usage_matches: bool,
-    abi_matches: bool,
-    callee_saved_matches: bool,
-    functions_match: bool
+    usage_matches: bool8,
+    abi_matches: bool8,
+    callee_saved_matches: bool8,
+    functions_match: bool8
 ) -> u8 {
     let root_status: u8 = validate_allocation_roots(roots);
     match root_status != ALLOC_OK {

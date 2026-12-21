@@ -15,7 +15,7 @@ public machine run_local_slot_forwarding_test<const Test: LocalSlotForwardingTes
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -74,8 +74,8 @@ public machine test_zero_ext_propagation_and_forwarding_lookup()
             from_exact_load: true
         }
     ];
-    let can_ret: [bool; 4] = [true, true, true, false];
-    let assigned: [bool; 4] = [false, false, false, false];
+    let can_ret: [bool8; 4] = [true, true, true, false];
+    let assigned: [bool8; 4] = [false, false, false, false];
     // reg 2 has known zero-ext width 1 <= load_size 2 -> forwardable!
     let hit: |lsf|::ForwardLookupResult = |lsf|::lookup_forwardable_local_value(
         @tracked[..],
@@ -175,10 +175,10 @@ public machine test_dead_store_range_coverage()
         baddr,
         baddr
     ];
-    let oob_ssa: [bool; 3] = [true, true, true];
-    let short_entry_fixed: [bool; 1] = [false];
-    mutable oob_esc: [bool; 1] = [false];
-    mutable oob_clean: [bool; 1] = [true];
+    let oob_ssa: [bool8; 3] = [true, true, true];
+    let short_entry_fixed: [bool8; 1] = [false];
+    mutable oob_esc: [bool8; 1] = [false];
+    mutable oob_clean: [bool8; 1] = [true];
     let oob_edges: [|dse|::AddrDerivationEdge; 1] = [|dse|::AddrDerivationEdge { source_vreg: 0u32, dest_vreg: 2u32, byte_delta: 0u32 }];
     _ = |dse|::propagate_dse_local_addrs(
         @oob_edges[..],
@@ -242,10 +242,10 @@ public machine test_dse_addr_const_propagation_and_entry_escape()
     mutable addrs: [|dse|::LocalAddrOrigin; 5] = [blank_addr, blank_addr, blank_addr, blank_addr, blank_addr];
     addrs[0u64] = |dse|::LocalAddrOrigin { is_some: true, slot_index: 0u32, byte_offset: 0u32 };
     addrs[3u64] = |dse|::LocalAddrOrigin { is_some: true, slot_index: 1u32, byte_offset: 0u32 };
-    let is_ssa: [bool; 5] = [true, true, true, true, true];
-    let is_entry_fixed: [bool; 5] = [false, false, false, false, false];
-    mutable escaped: [bool; 2] = [false, false];
-    mutable addr_clean: [bool; 2] = [true, true];
+    let is_ssa: [bool8; 5] = [true, true, true, true, true];
+    let is_entry_fixed: [bool8; 5] = [false, false, false, false, false];
+    mutable escaped: [bool8; 2] = [false, false];
+    mutable addr_clean: [bool8; 2] = [true, true];
     let edges: [|dse|::AddrDerivationEdge; 2] = [
         |dse|::AddrDerivationEdge { source_vreg: 1u32, dest_vreg: 2u32, byte_delta: 4u32 },
         |dse|::AddrDerivationEdge { source_vreg: 0u32, dest_vreg: 1u32, byte_delta: 8u32 }
@@ -331,11 +331,11 @@ public machine test_dse_block_elimination_and_pure_producer_cleanup()
     let block_insts: [|dse|::DseInstruction; 4] = [i0, i1, i2, i3];
 
     let entry_fe: [u64; 1] = [3u64];
-    let escaped: [bool; 1] = [true];
-    let never_elide: [bool; 1] = [false];
-    let addr_clean: [bool; 1] = [true];
+    let escaped: [bool8; 1] = [true];
+    let never_elide: [bool8; 1] = [false];
+    let addr_clean: [bool8; 1] = [true];
     let reads: [|dse|::ReadByteRange; 1] = [|dse|::ReadByteRange { slot_index: 99u32, start_offset: 0u32, end_offset: 0u32 }];
-    let protected: [bool; 8] = [false, false, false, false, false, false, false, false];
+    let protected: [bool8; 8] = [false, false, false, false, false, false, false, false];
     let blank_w: |lsf|::WrittenByteRange = |lsf|::WrittenByteRange { slot_id: 0u32, start_offset: 0u32, end_offset: 0u32 };
     mutable w_scratch: [|lsf|::WrittenByteRange; 8] = [
         blank_w,
@@ -347,7 +347,7 @@ public machine test_dse_block_elimination_and_pure_producer_cleanup()
         blank_w,
         blank_w
     ];
-    mutable deleted: [bool; 8] = [false, false, false, false, false, false, false, false];
+    mutable deleted: [bool8; 8] = [false, false, false, false, false, false, false, false];
 
     let res: |dse|::DseBlockResult = |dse|::eliminate_dead_stores_in_block(
         @block_insts[..],
@@ -378,9 +378,9 @@ public machine test_dse_block_elimination_and_pure_producer_cleanup()
     p6.def_vreg = 2u32;
     let prod_insts: [|dse|::DseInstruction; 3] = [p4, p5, p6];
 
-    let is_ssa: [bool; 4] = [true, true, true, true];
-    let is_fixed: [bool; 4] = [false, false, false, false];
-    let edge_t: [bool; 4] = [false, false, false, false];
+    let is_ssa: [bool8; 4] = [true, true, true, true];
+    let is_fixed: [bool8; 4] = [false, false, false, false];
+    let edge_t: [bool8; 4] = [false, false, false, false];
     let blank_att: |dse|::OriginAttachment = |dse|::blank_origin_attachment();
     mutable attachments: [|dse|::OriginAttachment; 8] = [
         blank_att,
@@ -417,7 +417,7 @@ public machine test_non_escaping_slot_read_csr_and_overlap_query()
     satisfies LocalSlotForwardingTests::run
     crashes? Trap {
     // 3 slots: slot 0 non-escaping (reads [0..4), [16..24)), slot 1 escaped (ignored), slot 2 non-escaping (no reads).
-    let escaped: [bool; 3] = [false, true, false];
+    let escaped: [bool8; 3] = [false, true, false];
     let raw_reads: [|lsf|::SlotReadRecord; 3] = [
         |lsf|::SlotReadRecord { slot_index: 0u64, start_offset: 0u32, end_offset: 4u32 },
         |lsf|::SlotReadRecord { slot_index: 1u64, start_offset: 0u32, end_offset: 8u32 },
@@ -480,14 +480,14 @@ public machine test_fail_closed_csr_oob_flags_and_zero_width_propagation()
     st_oob_slot.end_offset = 8u32;
     let insts_oob_slot: [|dse|::DseInstruction; 1] = [st_oob_slot];
     let entry_fe: [u64; 1] = [1u64];
-    let escaped_1: [bool; 1] = [false];
-    let never_elide_1: [bool; 1] = [false];
-    let addr_clean_1: [bool; 1] = [true];
+    let escaped_1: [bool8; 1] = [false];
+    let never_elide_1: [bool8; 1] = [false];
+    let addr_clean_1: [bool8; 1] = [true];
     let no_reads: [|dse|::ReadByteRange; 1] = [|dse|::ReadByteRange { slot_index: 99u32, start_offset: 0u32, end_offset: 0u32 }];
-    let protected_1: [bool; 1] = [false];
+    let protected_1: [bool8; 1] = [false];
     let blank_w: |lsf|::WrittenByteRange = |lsf|::WrittenByteRange { slot_id: 0u32, start_offset: 0u32, end_offset: 0u32 };
     mutable w_scratch: [|lsf|::WrittenByteRange; 4] = [blank_w, blank_w, blank_w, blank_w];
-    mutable deleted_1: [bool; 1] = [false];
+    mutable deleted_1: [bool8; 1] = [false];
     let res_oob_slot: |dse|::DseBlockResult = |dse|::eliminate_dead_stores_in_block(
         @insts_oob_slot[..],
         1u64,
@@ -539,9 +539,9 @@ public machine test_fail_closed_csr_oob_flags_and_zero_width_propagation()
     mutable prod_oob_fixed: |dse|::DseInstruction = blank_dse_inst(0u32, |dse|::DSE_INST_PURE_PRODUCER_1OP);
     prod_oob_fixed.def_vreg = 1u32;
     let prods: [|dse|::DseInstruction; 1] = [prod_oob_fixed];
-    let is_ssa_2: [bool; 2] = [true, true];
-    let is_fixed_1: [bool; 1] = [false];
-    let edge_t_2: [bool; 2] = [false, false];
+    let is_ssa_2: [bool8; 2] = [true, true];
+    let is_fixed_1: [bool8; 1] = [false];
+    let edge_t_2: [bool8; 2] = [false, false];
     let att_clean: [|dse|::OriginAttachment; 1] = [blank_att];
     let cleaned_oob: u64 = |dse|::cleanup_dead_pure_producers_in_block(
         @prods[..],
@@ -634,11 +634,11 @@ public machine test_unbounded_range_coverage_and_dse_into()
     init_25_dse_insts(@mutable insts25[..], 0u64);
 
     let entry_fe: [u64; 1] = [0u64];
-    let escaped_1: [bool; 1] = [false];
-    let never_elide_1: [bool; 1] = [false];
-    let addr_clean_1: [bool; 1] = [true];
+    let escaped_1: [bool8; 1] = [false];
+    let never_elide_1: [bool8; 1] = [false];
+    let addr_clean_1: [bool8; 1] = [true];
     let live_read: [|dse|::ReadByteRange; 1] = [|dse|::ReadByteRange { slot_index: 0u32, start_offset: 0u32, end_offset: 96u32 }];
-    let protected_25: [bool; 25] = [
+    let protected_25: [bool8; 25] = [
         false,
         false,
         false,
@@ -666,7 +666,7 @@ public machine test_unbounded_range_coverage_and_dse_into()
         false
     ];
     mutable w_scratch32: [|lsf|::WrittenByteRange; 32];
-    mutable deleted_ok: [bool; 25] = [
+    mutable deleted_ok: [bool8; 25] = [
         false,
         false,
         false,
@@ -713,7 +713,7 @@ public machine test_unbounded_range_coverage_and_dse_into()
     require_true(r_ok.deleted_stores == 1u64 && deleted_ok[0u64]);
 
     // Negative twins: undersized 16-entry clipped_scratch and legacy facade keep the ZeroBytes store.
-    mutable deleted_short: [bool; 25] = [
+    mutable deleted_short: [bool8; 25] = [
         false,
         false,
         false,
@@ -758,7 +758,7 @@ public machine test_unbounded_range_coverage_and_dse_into()
     );
     require_true(r_short.deleted_stores == 0u64 && !deleted_short[0u64]);
 
-    mutable deleted_leg: [bool; 25] = [
+    mutable deleted_leg: [bool8; 25] = [
         false,
         false,
         false,
@@ -807,7 +807,7 @@ machine fill_byte_writes_for_coverage(
     written: @mutable [|lsf|::WrittenByteRange],
     idx: u64,
     count: u64,
-    reverse: bool,
+    reverse: bool8,
     skip_offset: u32
 )
     requires count <= 256u64 && idx <= count && count <= written.length

@@ -27,7 +27,7 @@ public trait WasmComponentValidatorTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -1105,7 +1105,7 @@ public machine test_unbounded_type_nesting_and_exact_imports_into(
 
     mutable core_stack: [u32; 32];
     mutable comp_frames: [|cv|::CompInstanceTypeFrame; 32];
-    mutable seen_allowed: [bool; 71];
+    mutable seen_allowed: [bool8; 71];
 
     // Positive 1: structure validation succeeds with 32-deep caller-owned stacks.
     let struct_ok: |cv|::ComponentValidationResult = |we|::wasm_validate_component_binary_structure_into(

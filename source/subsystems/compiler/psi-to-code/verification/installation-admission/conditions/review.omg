@@ -121,7 +121,7 @@ public machine write_assumption(
                                                     match row.condition_tag == 1u8 && row.delivery != 0u8 {
                                                         true -> review_err(REVIEW_ERR_UNKNOWN_DELIVERY, row.delivery),
                                                         _ -> {
-                                                            let spans_ok: bool = row.source_provenance.start <= row.source_provenance.end && row.source_provenance.end <= arena.length
+                                                            let spans_ok: bool8 = row.source_provenance.start <= row.source_provenance.end && row.source_provenance.end <= arena.length
                                                                 && row.caller_provenance.start <= row.caller_provenance.end && row.caller_provenance.end <= arena.length;
                                                             match spans_ok {
                                                                 true -> write_fields(row, tag, arena, w, out),
@@ -553,7 +553,7 @@ machine schema_matches(
     bytes: @[u8],
     start: u64,
     end: u64
-) -> bool {
+) -> bool8 {
     match start <= end && end <= bytes.length && end - start == 8u64 {
         true -> walk(@bytes[start..end], 0u64),
         _ -> false
@@ -562,7 +562,7 @@ machine schema_matches(
     machine walk(
         hdr: @[u8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires hdr.length == 8u64 && i <= 8u64
         terminates by 8u64 - i {
         transition i < 8u64 {

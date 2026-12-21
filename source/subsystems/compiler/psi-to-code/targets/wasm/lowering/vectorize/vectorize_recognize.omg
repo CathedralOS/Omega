@@ -64,31 +64,31 @@ public data RecOpEntry [copy] {
     arith_policy: u8;
     arith_operator: u8;
     f32_op: u8;
-    shift_right: bool;
-    shift_wrapping: bool;
+    shift_right: bool8;
+    shift_wrapping: bool8;
     imm_bits: u32;
     array: |vs|::VectorArray;
     subscript_value_id: u64;
-    callee_is_word_to_halfword: bool;
+    callee_is_word_to_halfword: bool8;
 }
 
 public data RecLoopInput [copy] {
     header_index_value_id: u64;
     body_index_value_id: u64;
-    has_const_bound: bool;
+    has_const_bound: bool8;
     const_bound_bits: u32;
     limit_value_id: u64;
     next_index_value_id: u64;
-    has_accumulator: bool;
+    has_accumulator: bool8;
     header_acc_value_id: u64;
     body_acc_value_id: u64;
     next_acc_value_id: u64;
-    has_diamond: bool;
+    has_diamond: bool8;
     diamond: |vdiff|::DiamondMatchResult;
 }
 
 public data RecLoopResult [copy] {
-    found: bool;
+    found: bool8;
     cfg: |vemit|::VectorEmitConfig;
     node_count: u64;
     root: u64;
@@ -99,18 +99,18 @@ data ValueSlot [copy] {
     kind: u8;
     uniform: |vs|::VectorUniform;
     array: |vs|::VectorArray;
-    has_offset: bool;
+    has_offset: bool8;
     offset: |vs|::VectorUniform;
     scalar_type: u8;
     node_index: u64;
 }
 
 data ExprState [copy] {
-    ok: bool;
+    ok: bool8;
     node_count: u64;
     val_count: u64;
     lane_bytes: u64;
-    is_float: bool;
+    is_float: bool8;
 }
 
 data NodePushRes [copy] {
@@ -119,28 +119,28 @@ data NodePushRes [copy] {
 }
 
 data ValueLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 data ShiftCountRes [copy] {
-    found: bool;
+    found: bool8;
     count: |vs|::VectorUniform;
 }
 
 data IncSearchRes [copy] {
-    found: bool;
+    found: bool8;
     one_pos: u64;
     inc_pos: u64;
 }
 
 data TailOutcome [copy] {
     state: ExprState;
-    has_map_store: bool;
+    has_map_store: bool8;
     map_output: |vs|::VectorArray;
     map_value_id: u64;
     map_scalar_type: u8;
-    has_red_term: bool;
+    has_red_term: bool8;
     red_term_value_id: u64;
 }
 
@@ -227,7 +227,7 @@ machine scalar_byte_width(
 machine expr_set_lane(
     st: ExprState,
     bytes: u64,
-    is_float: bool
+    is_float: bool8
 ) -> ExprState
     ensures result.node_count == st.node_count && result.val_count == st.val_count {
     transition !st.ok || (bytes != 1u64 && bytes != 2u64 && bytes != 4u64) {
@@ -376,7 +376,7 @@ machine expr_as_vector(
                         false -> {
                             transition slot.kind == VAL_LOADED {
                                 true -> {
-                                    let is_f32: bool = slot.scalar_type == SCALAR_TYPE_F32;
+                                    let is_f32: bool8 = slot.scalar_type == SCALAR_TYPE_F32;
                                     let bytes: u64 = scalar_byte_width(slot.scalar_type);
                                     transition bytes > 0u64 && slot.array.stride == bytes {
                                         false -> NodePushRes { state: fail_expr(st), node_index: 0u64 },
@@ -407,7 +407,7 @@ machine expr_as_vector(
                                         false -> NodePushRes { state: fail_expr(st), node_index: 0u64 },
                                         true -> {
                                             let u: |vs|::VectorUniform = slot.uniform;
-                                            let u_ok: bool = match st.is_float {
+                                            let u_ok: bool8 = match st.is_float {
                                                 true ->
                                                     u.kind == |vs|::UNIFORM_F32_CONSTANT || (u.kind == |vs|::UNIFORM_LOCAL && u.val_type == |vemit|::VALTYPE_F32),
                                                 false ->
@@ -435,7 +435,7 @@ machine resolve_shift_count(
     val_count: u64,
     lane_bytes: u64,
     count_value_id: u64,
-    wrapping: bool
+    wrapping: bool8
 ) -> ShiftCountRes
     requires val_count <= vals.length && lane_bytes <= 8u64 {
     let lk: ValueLookup = find_value_loop(vals, val_count, count_value_id, 0u64);
@@ -449,7 +449,7 @@ machine resolve_shift_count(
                     transition slot.kind == VAL_SCALAR {
                         false -> ShiftCountRes { found: false, count: |vs|::vector_uniform_const(0u32) },
                         true -> {
-                            let is_in_range_const: bool = slot.uniform.kind == |vs|::UNIFORM_CONSTANT && (slot.uniform.bits as u64) < lane_bytes * 8u64;
+                            let is_in_range_const: bool8 = slot.uniform.kind == |vs|::UNIFORM_CONSTANT && (slot.uniform.bits as u64) < lane_bytes * 8u64;
                             transition is_in_range_const || wrapping {
                                 true -> ShiftCountRes { found: true, count: slot.uniform },
                                 false -> ShiftCountRes { found: false, count: |vs|::vector_uniform_const(0u32) }
@@ -518,7 +518,7 @@ machine expr_apply_difference(
     requires st.node_count <= out_nodes.length && st.val_count <= vals.length
     ensures result.node_count <= out_nodes.length && result.val_count <= vals.length {
     let bytes: u64 = scalar_byte_width(diamond.scalar_type);
-    let signed: bool = |ir|::signed_integer(diamond.scalar_type);
+    let signed: bool8 = |ir|::signed_integer(diamond.scalar_type);
     let s1: ExprState = expr_set_lane(st, bytes, false);
     transition diamond.pattern_kind == |vdiff|::DIFF_PATTERN_ORDERED {
         true -> {
@@ -575,7 +575,7 @@ machine expr_apply_widen(
             let slot: ValueSlot = vals[lk.index];
             let src_bits: u16 = |ir|::integer_bits(op.source_type);
             let dst_bits: u16 = |ir|::integer_bits(op.target_type);
-            let src_signed: bool = |ir|::signed_integer(op.source_type);
+            let src_signed: bool8 = |ir|::signed_integer(op.source_type);
             transition slot.kind == VAL_LOW_HALF {
                 true -> {
                     transition src_bits == 16u16 && src_signed && dst_bits == 32u16 {
@@ -659,7 +659,7 @@ machine expr_apply_widen(
                             transition slot.kind == VAL_VECTOR && dst_bits == 32u16 && !st.is_float {
                                 false -> fail_expr(st),
                                 true -> {
-                                    let ok_pw: bool = (st.lane_bytes == 1u64 && src_bits == 8u16) || (st.lane_bytes == 2u64 && src_bits == 16u16);
+                                    let ok_pw: bool8 = (st.lane_bytes == 1u64 && src_bits == 8u16) || (st.lane_bytes == 2u64 && src_bits == 16u16);
                                     transition ok_pw {
                                         false -> fail_expr(st),
                                         true -> {
@@ -714,7 +714,7 @@ machine expr_apply_arith_or_shift(
     ensures result.node_count <= out_nodes.length && result.val_count <= vals.length {
     transition op.kind == REC_OP_INT_ARITH {
         true -> {
-            let is_offset_idx: bool = op.arith_policy == |int_op|::OVERFLOW_EXACT && op.arith_operator == |int_op|::OP_ADD && !|ir|::signed_integer(op.scalar_type)
+            let is_offset_idx: bool8 = op.arith_policy == |int_op|::OVERFLOW_EXACT && op.arith_operator == |int_op|::OP_ADD && !|ir|::signed_integer(op.scalar_type)
                 && (op.left_value_id == body_index || op.right_value_id == body_index);
             transition is_offset_idx {
                 true -> {
@@ -831,8 +831,8 @@ machine expr_apply_arith_or_shift(
                                                 true -> {
                                                     let lu: |vs|::VectorUniform = lslot.uniform;
                                                     let ru: |vs|::VectorUniform = rslot.uniform;
-                                                    let l_is_31: bool = lu.kind == |vs|::UNIFORM_CONSTANT && lu.bits == 31u32;
-                                                    let r_is_31: bool = ru.kind == |vs|::UNIFORM_CONSTANT && ru.bits == 31u32;
+                                                    let l_is_31: bool8 = lu.kind == |vs|::UNIFORM_CONSTANT && lu.bits == 31u32;
+                                                    let r_is_31: bool8 = ru.kind == |vs|::UNIFORM_CONSTANT && ru.bits == 31u32;
                                                     transition l_is_31 || r_is_31 {
                                                         false -> fail_expr(st),
                                                         true -> {
@@ -1066,7 +1066,7 @@ machine find_unit_increment(
         true -> {
             let op: RecOpEntry = ops[cursor];
             let bits: u16 = |ir|::integer_bits(op.scalar_type);
-            let is_inc: bool = op.kind == REC_OP_INT_ARITH && op.result_value_id == next_index && op.arith_policy == |int_op|::OVERFLOW_EXACT
+            let is_inc: bool8 = op.kind == REC_OP_INT_ARITH && op.result_value_id == next_index && op.arith_policy == |int_op|::OVERFLOW_EXACT
                 && op.arith_operator == |int_op|::OP_ADD && !|ir|::signed_integer(op.scalar_type) && (bits == 32u16 || bits == 64u16) && op.left_value_id == body_index;
             transition is_inc {
                 false -> find_unit_increment(ops, count, body_index, next_index, cursor + 1u64),
@@ -1097,7 +1097,7 @@ machine seed_header_params_loop(
         false -> st,
         true -> {
             let p: RecHeaderParam = params[cursor];
-            let is_scalar: bool = p.value_id != header_index && (|ir|::is_integer(p.scalar_type) || p.scalar_type == SCALAR_TYPE_F32);
+            let is_scalar: bool8 = p.value_id != header_index && (|ir|::is_integer(p.scalar_type) || p.scalar_type == SCALAR_TYPE_F32);
             transition is_scalar {
                 true -> {
                     let slot: ValueSlot = ValueSlot {
@@ -1182,12 +1182,12 @@ machine eval_tail_ops_loop(
                 true -> eval_tail_ops_loop(out_nodes, vals, tail_ops, tail_count, inp, inc, cursor + 1u64, out),
                 false -> {
                     let op: RecOpEntry = tail_ops[cursor];
-                    let is_red_add: bool = inp.has_accumulator && op.kind == REC_OP_INT_ARITH && op.result_value_id == inp.next_acc_value_id && op.arith_policy == |int_op|::OVERFLOW_WRAPPING
-                        && op.arith_operator == |int_op|::OP_ADD && |ir|::integer_bits(op.scalar_type) == 32u16;
+                    let is_red_add: bool8 = inp.has_accumulator && op.kind == REC_OP_INT_ARITH && op.result_value_id == inp.next_acc_value_id
+                        && op.arith_policy == |int_op|::OVERFLOW_WRAPPING && op.arith_operator == |int_op|::OP_ADD && |ir|::integer_bits(op.scalar_type) == 32u16;
                     transition is_red_add {
                         true -> {
-                            let acc_is_left: bool = op.left_value_id == inp.body_acc_value_id;
-                            let acc_is_right: bool = op.right_value_id == inp.body_acc_value_id;
+                            let acc_is_left: bool8 = op.left_value_id == inp.body_acc_value_id;
+                            let acc_is_right: bool8 = op.right_value_id == inp.body_acc_value_id;
                             transition (acc_is_left || acc_is_right) && !out.has_red_term {
                                 false ->
                                     TailOutcome {
@@ -1350,13 +1350,13 @@ machine finalize_recognized_loop(
                     transition tail.has_map_store {
                         false -> no_rec_loop(),
                         true -> {
-                            let is_float_out: bool = tail.map_scalar_type == SCALAR_TYPE_F32;
+                            let is_float_out: bool8 = tail.map_scalar_type == SCALAR_TYPE_F32;
                             let lk: ValueLookup = find_value_loop(@vals[..], tail.state.val_count, tail.map_value_id, 0u64);
                             transition lk.found {
                                 false -> no_rec_loop(),
                                 true -> {
                                     let slot: ValueSlot = vals[lk.index];
-                                    let ok_direct: bool = (slot.kind == VAL_VECTOR && tail.map_output.stride == tail.state.lane_bytes) || (slot.kind == VAL_LOW_HALF
+                                    let ok_direct: bool8 = (slot.kind == VAL_VECTOR && tail.map_output.stride == tail.state.lane_bytes) || (slot.kind == VAL_LOW_HALF
                                         && tail.map_output.stride == 2u64 && !tail.state.is_float);
                                     transition ok_direct && is_float_out == tail.state.is_float {
                                         true ->
@@ -1420,7 +1420,7 @@ machine finalize_recognized_loop(
 machine seed_accumulator_values(
     vals: @mutable [ValueSlot],
     st: ExprState,
-    has_accumulator: bool,
+    has_accumulator: bool8,
     header_acc_value_id: u64,
     body_acc_value_id: u64
 ) -> ExprState
@@ -1439,7 +1439,7 @@ machine maybe_apply_difference(
     out_nodes: @mutable [|vs|::VectorNode],
     vals: @mutable [ValueSlot],
     st: ExprState,
-    has_diamond: bool,
+    has_diamond: bool8,
     diamond: |vdiff|::DiamondMatchResult
 ) -> ExprState
     requires st.node_count <= out_nodes.length && st.val_count <= vals.length
@@ -1492,7 +1492,7 @@ public machine recognize_counted_loop(
                                 st0
                             );
                             let bound_lk: ValueLookup = find_value_loop(@vals[..], st1.val_count, inp.limit_value_id, 0u64);
-                            let bound_ok: bool = inp.has_const_bound || (bound_lk.found && vals[bound_lk.index].kind == VAL_SCALAR);
+                            let bound_ok: bool8 = inp.has_const_bound || (bound_lk.found && vals[bound_lk.index].kind == VAL_SCALAR);
                             transition bound_ok {
                                 false -> no_rec_loop(),
                                 true -> {
@@ -1505,7 +1505,7 @@ public machine recognize_counted_loop(
                                             }
                                     };
                                     let acc_lk: ValueLookup = find_header_param(header_params, header_param_count, inp.header_acc_value_id, 0u64);
-                                    let acc_ok: bool = !inp.has_accumulator || (acc_lk.found && header_params[acc_lk.index].val_type == |vemit|::VALTYPE_I32
+                                    let acc_ok: bool8 = !inp.has_accumulator || (acc_lk.found && header_params[acc_lk.index].val_type == |vemit|::VALTYPE_I32
                                         && |ir|::integer_bits(header_params[acc_lk.index].scalar_type) == 32u16);
                                     transition acc_ok {
                                         false -> no_rec_loop(),

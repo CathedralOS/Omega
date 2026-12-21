@@ -57,23 +57,23 @@ public data UseReloadEntry [copy] {
 }
 
 public data RecordUseReloadResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
 public data SlotLookupOutcome [copy] {
-    found: bool;
+    found: bool8;
     reload_vreg: u32;
 }
 
 data DistinctViewCount [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 data SpillScanResult [copy] {
-    ok: bool;
-    realized: bool;
+    ok: bool8;
+    realized: bool8;
 }
 
 public machine popcount_u64(
@@ -95,7 +95,7 @@ machine has_u16_loop(
     len: u64,
     target: u16,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= buf.length && idx <= len
     terminates by len - idx {
     match idx < len {
@@ -145,7 +145,7 @@ machine count_distinct_views_loop(
                             count_distinct_views_loop(assigned_views, idx + 1u64, lo_mask, next_hi, overflow_scratch, overflow_len)
                         },
                         false -> {
-                            let seen: bool = has_u16_loop(overflow_scratch, overflow_len, v, 0u64);
+                            let seen: bool8 = has_u16_loop(overflow_scratch, overflow_len, v, 0u64);
                             match seen {
                                 true -> count_distinct_views_loop(assigned_views, idx + 1u64, lo_mask, hi_mask, overflow_scratch, overflow_len),
                                 false ->
@@ -168,7 +168,7 @@ machine count_distinct_views_loop(
 machine scan_runtime_spill_loop(
     transformations: @[u8],
     idx: u64,
-    seen_spill: bool
+    seen_spill: bool8
 ) -> SpillScanResult
     requires idx <= transformations.length
     terminates by transformations.length - idx {
@@ -204,7 +204,7 @@ public machine reconstruct_manifest_statistics(
     assigned_views: @[u16],
     overflow_scratch: @mutable [u16]
 ) -> ManifestStatistics {
-    let roots_ok: bool = roots.legality_selected_id == roots.ranges_selected_id && roots.homes_selected_id == roots.ranges_selected_id && roots.homes_env_id == roots.legality_env_id
+    let roots_ok: bool8 = roots.legality_selected_id == roots.ranges_selected_id && roots.homes_selected_id == roots.ranges_selected_id && roots.homes_env_id == roots.legality_env_id
         && roots.homes_avail_id == roots.legality_avail_id && roots.homes_func_count == roots.ranges_func_count && roots.homes_func_count == roots.legality_func_count;
     match roots_ok {
         false -> reject_manifest(MANIFEST_ROOT_MISMATCH),
@@ -292,7 +292,7 @@ machine resolve_structural_reload_loop(
     len: u64,
     load_ids: @[u32],
     idx: u64,
-    has_found: bool,
+    has_found: bool8,
     found_vreg: u32
 ) -> SlotLookupOutcome
     requires len <= entries.length && idx <= load_ids.length

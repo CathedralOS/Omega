@@ -41,7 +41,7 @@ public data SlotLayoutInfo [copy] {
     structural_type_id: u32;
     access_kind: |sp|::StructuralAccessKind;
     kind_discriminant: u8;
-    address_promotable: bool;
+    address_promotable: bool8;
 }
 
 public data SlotRenamePair [copy] {
@@ -71,12 +71,12 @@ public data CopyInstRow [copy] {
     // A private register has one definition and one use, including any
     // instructions awaiting insertion on an edge.
     count_register: u32;
-    private_count: bool;
+    private_count: bool8;
     byte_count: u32;
     // CopyBytes has five operands. Its third operand reads count_register.
     // Only a whole frame address identifies a destination slot.
     source_register: u32;
-    destination_resolved: bool;
+    destination_resolved: bool8;
     destination_slot_id: u32;
 }
 
@@ -84,9 +84,9 @@ public data CopyInstRow [copy] {
 // calls. Pending edge preparation and cleanup still lie outside the blocks
 // being renamed. Neither endpoint may occur in those instructions.
 public data CopyExposure [copy] {
-    store_or_address_use: bool;
-    case_or_reference_edge: bool;
-    pending_edge_uses_either_slot: bool;
+    store_or_address_use: bool8;
+    case_or_reference_edge: bool8;
+    pending_edge_uses_either_slot: bool8;
 }
 
 public data CanonicalInvariantEntry [copy] {
@@ -99,27 +99,27 @@ public data CanonicalInvariantEntry [copy] {
 }
 
 data CanonicalLookupResult [copy] {
-    found: bool;
+    found: bool8;
     canonical_slot_index: u64;
 }
 
 machine access_kinds_equal(
     left: |sp|::StructuralAccessKind,
     right: |sp|::StructuralAccessKind
-) -> bool {
+) -> bool8 {
     |sp|::structural_access_tag(left) == |sp|::structural_access_tag(right)
 }
 
 machine is_descriptor_access(
     access_kind: |sp|::StructuralAccessKind
-) -> bool {
+) -> bool8 {
     |sp|::structural_access_tag(access_kind) != 0u8
 }
 
 machine mark_slot_promotions(
     slots: @[SlotLayoutInfo],
     roots: @[|sp|::RootLatticeValue],
-    promoted_out: @mutable [bool],
+    promoted_out: @mutable [bool8],
     slot_index: u64,
     promoted_count: u64
 ) -> u64
@@ -131,7 +131,7 @@ machine mark_slot_promotions(
         true -> {
             let slot: SlotLayoutInfo = slots[slot_index];
             let root: |sp|::RootLatticeValue = roots[slot_index];
-            let promote: bool = slot.address_promotable && root.tag == |sp|::LATTICE_INVARIANT;
+            let promote: bool8 = slot.address_promotable && root.tag == |sp|::LATTICE_INVARIANT;
             promoted_out[slot_index] = promote;
             let next_count: u64 = match promote {
                 true -> promoted_count + 1u64,
@@ -198,7 +198,7 @@ machine canonical_entry_key_compare(
 machine canonical_entry_sort_less(
     left: CanonicalInvariantEntry,
     right: CanonicalInvariantEntry
-) -> bool {
+) -> bool8 {
     let key_cmp: u8 = canonical_entry_key_compare(left, right);
     match key_cmp == KEY_CMP_LESS {
         true -> true,
@@ -213,7 +213,7 @@ machine canonical_entry_sort_less(
 machine build_sorted_canonical_invariant_index(
     slots: @[SlotLayoutInfo],
     roots: @[|sp|::RootLatticeValue],
-    promoted: @[bool],
+    promoted: @[bool8],
     canonical_table: @mutable [CanonicalInvariantEntry]
 ) -> u64
     requires roots.length == slots.length && promoted.length == slots.length
@@ -237,7 +237,7 @@ machine build_sorted_canonical_invariant_index(
     machine collect_entries(
         slots: @[SlotLayoutInfo],
         roots: @[|sp|::RootLatticeValue],
-        promoted: @[bool],
+        promoted: @[bool8],
         table: @mutable [CanonicalInvariantEntry],
         slot_index: u64,
         out_count: u64
@@ -274,7 +274,7 @@ machine build_sorted_canonical_invariant_index(
         table: @[CanonicalInvariantEntry],
         count: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires count <= table.length && index >= 1u64 && index <= count
         terminates by count - index {
         transition index < count {
@@ -451,7 +451,7 @@ machine lookup_sorted_canonical_invariant(
 machine maybe_append_rename(
     renames_out: @mutable [SlotRenamePair],
     rename_count: u64,
-    should_append: bool,
+    should_append: bool8,
     from_slot_id: u32,
     to_slot_id: u32
 ) -> u64
@@ -475,7 +475,7 @@ public machine plan_slot_sharing_and_promotions_euler(
     dom_tin: @[u32],
     dom_tout: @[u32],
     canonical_table: @mutable [CanonicalInvariantEntry],
-    promoted_out: @mutable [bool],
+    promoted_out: @mutable [bool8],
     renames_out: @mutable [SlotRenamePair]
 ) -> SharePlanResult
     requires roots.length == slots.length
@@ -506,7 +506,7 @@ public machine plan_slot_sharing_and_promotions_euler(
         roots: @[|sp|::RootLatticeValue],
         dom_tin: @[u32],
         dom_tout: @[u32],
-        promoted: @[bool],
+        promoted: @[bool8],
         canonical_table: @[CanonicalInvariantEntry],
         canonical_count: u64,
         renames_out: @mutable [SlotRenamePair],
@@ -543,7 +543,7 @@ public machine plan_slot_sharing_and_promotions_euler(
                             true -> {
                                 let lookup: CanonicalLookupResult = lookup_sorted_canonical_invariant(canonical_table, canonical_count, root.root_id, slot);
                                 let canon_idx: u64 = lookup.canonical_slot_index;
-                                let can_merge: bool = lookup.found && canon_idx < slots.length && canon_idx != slot_index && slots[canon_idx].kind_discriminant == slot.kind_discriminant;
+                                let can_merge: bool8 = lookup.found && canon_idx < slots.length && canon_idx != slot_index && slots[canon_idx].kind_discriminant == slot.kind_discriminant;
                                 let target_slot_id: u32 = match can_merge && canon_idx < slots.length {
                                     true -> slots[canon_idx].slot_id,
                                     false -> 0u32
@@ -579,8 +579,8 @@ public machine plan_slot_sharing_and_promotions_euler(
                                         ),
                                     true -> {
                                         let anchor_idx: u64 = root.root_id as u64;
-                                        let valid_anchor: bool = anchor_idx < slots.length && anchor_idx != slot_index && !promoted[anchor_idx];
-                                        let can_share_anchor: bool = match valid_anchor {
+                                        let valid_anchor: bool8 = anchor_idx < slots.length && anchor_idx != slot_index && !promoted[anchor_idx];
+                                        let can_share_anchor: bool8 = match valid_anchor {
                                             false -> false,
                                             true -> {
                                                 let anchor: SlotLayoutInfo = slots[anchor_idx];
@@ -623,9 +623,9 @@ public machine plan_slot_sharing_and_promotions_euler(
 public machine plan_slot_sharing_and_promotions(
     slots: @[SlotLayoutInfo],
     roots: @[|sp|::RootLatticeValue],
-    reachable_blocks: @[bool],
+    reachable_blocks: @[bool8],
     dom_bits: @[u64],
-    promoted_out: @mutable [bool],
+    promoted_out: @mutable [bool8],
     renames_out: @mutable [SlotRenamePair]
 ) -> SharePlanResult
     requires slots.length <= 64u64
@@ -655,9 +655,9 @@ public machine plan_slot_sharing_and_promotions(
     machine collect_renames(
         slots: @[SlotLayoutInfo],
         roots: @[|sp|::RootLatticeValue],
-        reachable_blocks: @[bool],
+        reachable_blocks: @[bool8],
         dom_bits: @[u64],
-        promoted: @[bool],
+        promoted: @[bool8],
         canonical_table: @[CanonicalInvariantEntry],
         canonical_count: u64,
         renames_out: @mutable [SlotRenamePair],
@@ -694,7 +694,7 @@ public machine plan_slot_sharing_and_promotions(
                             true -> {
                                 let lookup: CanonicalLookupResult = lookup_sorted_canonical_invariant(canonical_table, canonical_count, root.root_id, slot);
                                 let canon_idx: u64 = lookup.canonical_slot_index;
-                                let can_merge: bool = lookup.found && canon_idx < slots.length && canon_idx != slot_index && slots[canon_idx].kind_discriminant == slot.kind_discriminant;
+                                let can_merge: bool8 = lookup.found && canon_idx < slots.length && canon_idx != slot_index && slots[canon_idx].kind_discriminant == slot.kind_discriminant;
                                 let target_slot_id: u32 = match can_merge && canon_idx < slots.length {
                                     true -> slots[canon_idx].slot_id,
                                     false -> 0u32
@@ -730,8 +730,8 @@ public machine plan_slot_sharing_and_promotions(
                                         ),
                                     true -> {
                                         let anchor_idx: u64 = root.root_id as u64;
-                                        let valid_anchor: bool = anchor_idx < slots.length && anchor_idx != slot_index && !promoted[anchor_idx];
-                                        let can_share_anchor: bool = match valid_anchor {
+                                        let valid_anchor: bool8 = anchor_idx < slots.length && anchor_idx != slot_index && !promoted[anchor_idx];
+                                        let can_share_anchor: bool8 = match valid_anchor {
                                             false -> false,
                                             true -> {
                                                 let anchor: SlotLayoutInfo = slots[anchor_idx];
@@ -778,7 +778,7 @@ machine u32_slice_contains(
     values: @[u32],
     target: u32,
     value_index: u64
-) -> bool
+) -> bool8
     requires value_index <= values.length
     terminates by values.length - value_index {
     transition (value_index < values.length) {
@@ -794,15 +794,15 @@ machine u32_slice_contains(
 // 1:1 port of `SlotWriteSummary::new` + `is_unwritten` / `unwritten` for a
 // `StructuralBlockParameter` slot.
 public machine classify_slot_unwritten(
-    is_block_param_slot: bool,
+    is_block_param_slot: bool8,
     slot_id: u32,
     owner_block_id: u32,
     place_id: u32,
     access_kind: |sp|::StructuralAccessKind,
-    has_direct_store64: bool,
+    has_direct_store64: bool8,
     dissolved_operations: @[u32],
     memory_accesses: @[MemoryAccessRow]
-) -> bool {
+) -> bool8 {
     match !is_block_param_slot || has_direct_store64 {
         true -> false,
         false -> check_accesses(slot_id, owner_block_id, place_id, is_descriptor_access(access_kind), dissolved_operations, memory_accesses, 0u64)
@@ -812,18 +812,18 @@ public machine classify_slot_unwritten(
         slot_id: u32,
         owner_block_id: u32,
         place_id: u32,
-        is_descriptor: bool,
+        is_descriptor: bool8,
         dissolved_operations: @[u32],
         memory_accesses: @[MemoryAccessRow],
         access_index: u64
-    ) -> bool
+    ) -> bool8
         requires access_index <= memory_accesses.length
         terminates by memory_accesses.length - access_index {
         transition (access_index < memory_accesses.length) {
             false -> true,
             true -> {
                 let row: MemoryAccessRow = memory_accesses[access_index];
-                let ok: bool = match (row.role_kind == ACCESS_ROLE_ADDRESS_LOCAL || row.role_kind == ACCESS_ROLE_READ_LOCAL) && row.slot_id == slot_id {
+                let ok: bool8 = match (row.role_kind == ACCESS_ROLE_ADDRESS_LOCAL || row.role_kind == ACCESS_ROLE_READ_LOCAL) && row.slot_id == slot_id {
                     true ->
                         (row.origin_kind == ACCESS_ORIGIN_BLOCK && row.origin_id == owner_block_id) || (row.origin_kind == ACCESS_ORIGIN_OPERATION
                             && u32_slice_contains(dissolved_operations, row.origin_id, 0u64)),
@@ -854,14 +854,14 @@ machine check_copy_accesses_rows(
     range_end: u32,
     memory_accesses: @[MemoryAccessRow],
     access_index: u64
-) -> bool
+) -> bool8
     requires access_index <= memory_accesses.length
     terminates by memory_accesses.length - access_index {
     transition (access_index < memory_accesses.length) {
         false -> true,
         true -> {
             let row: MemoryAccessRow = memory_accesses[access_index];
-            let ok: bool = match (row.role_kind == ACCESS_ROLE_ADDRESS_LOCAL || row.role_kind == ACCESS_ROLE_READ_LOCAL) && row.slot_id == copy_slot_id {
+            let ok: bool8 = match (row.role_kind == ACCESS_ROLE_ADDRESS_LOCAL || row.role_kind == ACCESS_ROLE_READ_LOCAL) && row.slot_id == copy_slot_id {
                 true -> (row.origin_kind == ACCESS_ORIGIN_OPERATION && row.origin_id == copy_operation_id) || row.origin_kind == ACCESS_ORIGIN_EDGE,
                 false ->
                     match row.role_kind == ACCESS_ROLE_WRITE_LOCAL {
@@ -892,7 +892,7 @@ machine check_copy_sequence(
     copy_byte_size: u32,
     copy_source_register: u32,
     copy_slot_id: u32
-) -> bool
+) -> bool8
     requires index <= instructions.length && range_start < range_end
     terminates by instructions.length - index {
     transition index < instructions.length {
@@ -920,7 +920,7 @@ machine check_copy_sequence(
         block_id: u32,
         expected_id: u32,
         range_end: u32
-    ) -> bool
+    ) -> bool8
         requires index <= instructions.length && expected_id <= range_end
         terminates by instructions.length - index {
         transition {
@@ -941,7 +941,7 @@ machine check_copy_sequence(
 // Whole-value edge arguments can reuse the original slot. Case dispatch
 // and edges carrying an address or scalar reference can expose its storage.
 public machine check_owned_copy_dissolvable(
-    from_is_owned: bool,
+    from_is_owned: bool8,
     from_byte_size: u32,
     copy_byte_size: u32,
     copy_source_register: u32,
@@ -951,10 +951,10 @@ public machine check_owned_copy_dissolvable(
     range_start: u32,
     range_end: u32,
     exposure: CopyExposure,
-    from_is_unwritten: bool,
+    from_is_unwritten: bool8,
     instructions: @[CopyInstRow],
     memory_accesses: @[MemoryAccessRow]
-) -> bool {
+) -> bool8 {
     transition from_is_owned && from_byte_size > 0u32 && from_byte_size == copy_byte_size && range_start < range_end && !exposure.store_or_address_use
             && !exposure.case_or_reference_edge && !exposure.pending_edge_uses_either_slot && from_is_unwritten {
         false -> false,

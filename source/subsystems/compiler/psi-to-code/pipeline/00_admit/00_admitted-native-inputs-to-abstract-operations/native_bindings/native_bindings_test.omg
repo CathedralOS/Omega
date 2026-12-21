@@ -16,7 +16,7 @@ public machine run_native_bindings_test<const Test: NativeBindingsTestFn>()
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

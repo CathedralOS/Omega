@@ -17,7 +17,7 @@ public machine run_floats_scalars_and_interrupts_test<const Test: FloatsScalarsA
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {

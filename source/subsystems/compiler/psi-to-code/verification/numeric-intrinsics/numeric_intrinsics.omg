@@ -27,7 +27,7 @@ public machine ni_numeric_f64(
 // 3. direct.omg
 public machine ni_profile_is_x86_64(
     profile: u8
-) -> bool {
+) -> bool8 {
     |dir|::profile_is_x86_64(profile)
 }
 
@@ -44,10 +44,10 @@ public machine ni_validate_retained_provider_owners(
 // 5. signature.omg
 public machine ni_boundary_contract_matches_selected_schema(
     boundary_completion: u8,
-    boundary_unconditional_termination: bool,
+    boundary_unconditional_termination: bool8,
     plan_rows: @[|sig|::PlanRowContract],
     schema_methods: @[|sig|::SchemaMethodContract],
     requirement_id: u64
-) -> bool {
+) -> bool8 {
     |sig|::boundary_contract_matches_selected_schema(boundary_completion, boundary_unconditional_termination, plan_rows, schema_methods, requirement_id)
 }

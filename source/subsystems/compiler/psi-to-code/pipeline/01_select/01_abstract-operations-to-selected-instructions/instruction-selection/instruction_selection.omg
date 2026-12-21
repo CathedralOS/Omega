@@ -73,11 +73,11 @@ public const IS_ERR_PHASE_VECTOR_AND_STORAGE: u64 = 7u64;
 public const IS_ERR_PHASE_STRUCTURAL_AND_TRANSPORT: u64 = 8u64;
 
 public data Stage01InstructionSelectionClosureSpec [copy] {
-    scalar_storage_matches: bool;
+    scalar_storage_matches: bool8;
     float_object_format: u8;
     field_storage_bytes: u64;
     slp_op: u8;
-    has_x86_target: bool;
+    has_x86_target: bool8;
 }
 
 public data Stage01InstructionSelectionClosureResult [copy] {
@@ -92,7 +92,7 @@ public data Stage01InstructionSelectionEnvelopeResult [copy] {
     popcount: u64;
     pow2_val: u64;
     vector_zero_width: u64;
-    is_wide_128: bool;
+    is_wide_128: bool8;
 }
 
 public machine default_stage01_instruction_selection_closure_spec(
@@ -107,54 +107,54 @@ public machine default_stage01_instruction_selection_closure_spec(
 }
 
 machine check_aps_zero_scalar_no_widen(
-) -> bool {
+) -> bool8 {
     let zero_scalar: |is_aps|::ScalarTypeDesc;
     !|is_aps|::can_widen_int(zero_scalar, zero_scalar)
 }
 
 machine check_bco_empty_byte_owner(
-) -> bool {
+) -> bool8 {
     let empty_byte_ops: [|is_bco|::ByteOwnerOpResult; 0] = [];
-    let empty_bools: [bool; 0] = [];
+    let empty_bools: [bool8; 0] = [];
     !|is_bco|::find_owned_byte_seq_type(@empty_byte_ops[..], @empty_bools[..], 0u64).found
 }
 
 machine check_bvh_empty_extent_chunks(
-) -> bool {
+) -> bool8 {
     mutable empty_chunks: [|is_bvh|::ExtentChunk; 0] = [];
     |is_bvh|::plan_extent_chunks(0u64, 8u64, @mutable empty_chunks[..]) == 0u64
 }
 
 machine check_etar_empty_count(
-) -> bool {
+) -> bool8 {
     let empty_u64: [u64; 0] = [];
     |is_etar|::count_function_instructions(@empty_u64[..]) == 0u64
 }
 
 machine check_etc_empty_fallthrough(
-) -> bool {
-    let empty_bools: [bool; 0] = [];
+) -> bool8 {
+    let empty_bools: [bool8; 0] = [];
     let empty_u32: [u32; 0] = [];
     !|is_etc|::can_fall_through_directly(0u32, 0u32, 0u32, @empty_bools[..], @empty_u32[..])
 }
 
 machine check_sav_empty_immutable_prop(
-) -> bool {
+) -> bool8 {
     let empty_edges: [|is_sav|::PlaceDerivationEdge; 0] = [];
     let empty_u32: [u32; 0] = [];
-    mutable empty_immut: [bool; 0] = [];
+    mutable empty_immut: [bool8; 0] = [];
     |is_sav|::propagate_immutable_byte_sequences(@empty_edges[..], @empty_u32[..], @mutable empty_immut[..])
 }
 
 machine check_sr_zero_range_union(
-) -> bool {
+) -> bool8 {
     let zero_interval: |is_sr|::ClosedInterval;
     let joined: |is_sr|::ClosedInterval = |is_sr|::range_union(zero_interval, zero_interval);
     joined.min_value == 0i64 && joined.max_value == 0i64
 }
 
 machine check_sif_syscall_family(
-) -> bool {
+) -> bool8 {
     match |is_sif|::foreign_entry_family(|is_sif|::ForeignMechanismKind::SystemCall) {
         |is_sif|::ConstraintFamilyKind::SystemCall -> true,
         _ -> false
@@ -162,80 +162,80 @@ machine check_sif_syscall_family(
 }
 
 machine check_srar_empty_merge(
-) -> bool {
+) -> bool8 {
     let empty_ranges: [|is_srar|::ByteRange; 0] = [];
     mutable empty_ranges_out: [|is_srar|::ByteRange; 0] = [];
     |is_srar|::merge_sorted_covered_ranges(@empty_ranges[..], 0u64, @mutable empty_ranges_out[..]) == 0u64
 }
 
 machine verify_phase1_inputs_and_calls(
-    scalar_storage_matches: bool
-) -> bool {
-    let ok0: bool = |is_aaz|::validate_scalar_array_storage(false, true, false, scalar_storage_matches);
-    let ok1: bool = check_aps_zero_scalar_no_widen();
-    let ok2: bool = |is_av|::element_domain_info(0u8, 4u8).valid;
-    let ok3: bool = !|is_bbf|::is_conditional_branch(0u64);
-    let ok4: bool = |is_bvc|::comparison_signedness(|is_bvc|::SCALAR_BOOL, false, true, |is_bvc|::PRED_EQUAL).ok;
-    let ok5: bool = check_bco_empty_byte_owner();
-    let ok6: bool = check_bvh_empty_extent_chunks();
-    let ok7: bool = !|is_cai|::installation_call_slot(0u64, 0u64).found;
+    scalar_storage_matches: bool8
+) -> bool8 {
+    let ok0: bool8 = |is_aaz|::validate_scalar_array_storage(false, true, false, scalar_storage_matches);
+    let ok1: bool8 = check_aps_zero_scalar_no_widen();
+    let ok2: bool8 = |is_av|::element_domain_info(0u8, 4u8).valid;
+    let ok3: bool8 = !|is_bbf|::is_conditional_branch(0u64);
+    let ok4: bool8 = |is_bvc|::comparison_signedness(|is_bvc|::SCALAR_BOOL, false, true, |is_bvc|::PRED_EQUAL).ok;
+    let ok5: bool8 = check_bco_empty_byte_owner();
+    let ok6: bool8 = check_bvh_empty_extent_chunks();
+    let ok7: bool8 = !|is_cai|::installation_call_slot(0u64, 0u64).found;
     ok0 && ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7
 }
 
 machine verify_phase2_control_and_floats(
     float_object_format: u8
-) -> bool {
-    let ok0: bool = |is_cmd|::classify_invocation_provenance(0u64) == |is_cmd|::PROVENANCE_OPERATION;
-    let ok1: bool = |is_cft|::empty_value_use_summary().instruction_block_id == 0u64;
-    let ok2: bool = check_etar_empty_count();
-    let ok3: bool = check_etc_empty_fallthrough();
-    let ok4: bool = |is_etd|::empty_resolved_binding_entry().binding_index == 0u64;
-    let ok5: bool = !|is_ffv|::is_pure_copy_kind(0u64);
-    let ok6: bool = |is_ifa|::target_float_residency_caps(|is_ifa|::ARCH_X86_64, float_object_format).max_pure_vec_live > 0u64;
-    let ok7: bool = |is_jc|::invert_branch_for_fallthrough(0u8, false) == 0u8;
+) -> bool8 {
+    let ok0: bool8 = |is_cmd|::classify_invocation_provenance(0u64) == |is_cmd|::PROVENANCE_OPERATION;
+    let ok1: bool8 = |is_cft|::empty_value_use_summary().instruction_block_id == 0u64;
+    let ok2: bool8 = check_etar_empty_count();
+    let ok3: bool8 = check_etc_empty_fallthrough();
+    let ok4: bool8 = |is_etd|::empty_resolved_binding_entry().binding_index == 0u64;
+    let ok5: bool8 = !|is_ffv|::is_pure_copy_kind(0u64);
+    let ok6: bool8 = |is_ifa|::target_float_residency_caps(|is_ifa|::ARCH_X86_64, float_object_format).max_pure_vec_live > 0u64;
+    let ok7: bool8 = |is_jc|::invert_branch_for_fallthrough(0u8, false) == 0u8;
     ok0 && ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7
 }
 
 machine verify_phase3_places_and_ranges(
     field_storage_bytes: u64
-) -> bool {
-    let ok0: bool = !|is_lsf|::blank_local_addr().is_some;
-    let ok1: bool = |is_psc|::blank_emitted_instruction().operand_count == 0u8;
-    let ok2: bool = |is_plc|::byte_sequence_length_offset(|is_plc|::ByteSeqCarrierKind::BorrowedView).offset == 8u64;
-    let ok3: bool = match field_storage_bytes <= 1073741824u64 {
+) -> bool8 {
+    let ok0: bool8 = !|is_lsf|::blank_local_addr().is_some;
+    let ok1: bool8 = |is_psc|::blank_emitted_instruction().operand_count == 0u8;
+    let ok2: bool8 = |is_plc|::byte_sequence_length_offset(|is_plc|::ByteSeqCarrierKind::BorrowedView).offset == 8u64;
+    let ok3: bool8 = match field_storage_bytes <= 1073741824u64 {
         false -> false,
         true -> |is_rri|::place_record_field_offset(0u64, |is_rri|::FieldLayoutMode::NaturalAligned, 0u64, field_storage_bytes, 8u64, 16u64).valid
     };
-    let ok4: bool = check_sav_empty_immutable_prop();
-    let ok5: bool = check_sr_zero_range_union();
-    let ok6: bool = |is_srrq|::value_order_less().bits == 1u8;
-    let ok7: bool = |is_sci|::build_validation_receipt(3u64, 5u64).optimization_unit == 3u64;
+    let ok4: bool8 = check_sav_empty_immutable_prop();
+    let ok5: bool8 = check_sr_zero_range_union();
+    let ok6: bool8 = |is_srrq|::value_order_less().bits == 1u8;
+    let ok7: bool8 = |is_sci|::build_validation_receipt(3u64, 5u64).optimization_unit == 3u64;
     ok0 && ok1 && ok2 && ok3 && ok4 && ok5 && ok6 && ok7
 }
 
 machine verify_phase4_vector_and_storage(
     slp_op: u8
-) -> bool {
-    let ok0: bool = |is_sp|::lattice_top().tag == |is_sp|::LATTICE_TOP;
-    let ok1: bool = |is_saf|::classify_alu_kind(0u64).op == |is_saf|::ALU_NONE;
-    let ok2: bool = |is_slp|::slp_op_is_commutative(slp_op);
-    let ok3: bool = check_sif_syscall_family();
-    let ok4: bool = |is_salc|::is_aliasing_multiplicity(|is_salc|::StorageMultiplicityKind::Unrestricted);
-    let ok5: bool = |is_sai|::activation_claim_footprint(16u64, 8u64, 1u64).valid;
-    let ok6: bool = |is_sal|::decide_placement_outcome(0u64, 16u64, 8u64, 8u64, 0u64, true).ready == 1u64;
+) -> bool8 {
+    let ok0: bool8 = |is_sp|::lattice_top().tag == |is_sp|::LATTICE_TOP;
+    let ok1: bool8 = |is_saf|::classify_alu_kind(0u64).op == |is_saf|::ALU_NONE;
+    let ok2: bool8 = |is_slp|::slp_op_is_commutative(slp_op);
+    let ok3: bool8 = check_sif_syscall_family();
+    let ok4: bool8 = |is_salc|::is_aliasing_multiplicity(|is_salc|::StorageMultiplicityKind::Unrestricted);
+    let ok5: bool8 = |is_sai|::activation_claim_footprint(16u64, 8u64, 1u64).valid;
+    let ok6: bool8 = |is_sal|::decide_placement_outcome(0u64, 16u64, 8u64, 8u64, 0u64, true).ready == 1u64;
     ok0 && ok1 && ok2 && ok3 && ok4 && ok5 && ok6
 }
 
 machine verify_phase5_structural_and_transport(
-    has_x86_target: bool
-) -> bool {
-    let ok0: bool = check_srar_empty_merge();
-    let ok1: bool = |is_srd|::plan_descriptor_table_op(|is_srd|::DescriptorTableOpKind::ReadTaskRegister, 1u64, has_x86_target).valid;
-    let ok2: bool = |is_ssa|::plan_byte_field_presentation(0u64).valid;
-    let ok3: bool = |is_ssc|::plan_byte_concatenation_establish(true, 16u64, false, true, true).valid;
-    let ok4: bool = |is_svl|::plan_byte_literal_establish(false, true, true, false, 8u64).valid;
-    let ok5: bool = |is_tbp|::is_elidable_pure_scalar(false, true, 64u64, 0u64);
-    let ok6: bool = |is_tfc|::zero_extended_width_for_constant(false, 255u64) > 0u64;
+    has_x86_target: bool8
+) -> bool8 {
+    let ok0: bool8 = check_srar_empty_merge();
+    let ok1: bool8 = |is_srd|::plan_descriptor_table_op(|is_srd|::DescriptorTableOpKind::ReadTaskRegister, 1u64, has_x86_target).valid;
+    let ok2: bool8 = |is_ssa|::plan_byte_field_presentation(0u64).valid;
+    let ok3: bool8 = |is_ssc|::plan_byte_concatenation_establish(true, 16u64, false, true, true).valid;
+    let ok4: bool8 = |is_svl|::plan_byte_literal_establish(false, true, true, false, 8u64).valid;
+    let ok5: bool8 = |is_tbp|::is_elidable_pure_scalar(false, true, 64u64, 0u64);
+    let ok6: bool8 = |is_tfc|::zero_extended_width_for_constant(false, 255u64) > 0u64;
     ok0 && ok1 && ok2 && ok3 && ok4 && ok5 && ok6
 }
 
@@ -285,7 +285,7 @@ public machine admit_stage01_instruction_selection_closure(
 }
 
 public machine stage01_instruction_selection_ready(
-) -> bool {
+) -> bool8 {
     let closure: Stage01InstructionSelectionClosureResult = admit_stage01_instruction_selection_closure(default_stage01_instruction_selection_closure_spec());
     closure.status == IS_OK && |is_iig|::validate_installation_roster_len(6u64) && |is_pa|::direct_fragment_scalar_read_ok(0u32, 8u32) && |is_wis|::is_wide_integer(
         true,
@@ -354,7 +354,7 @@ public machine validate_stage01_instruction_selection_envelope(
                                     let vz_width: u64 = |is_szf|::vector_zero_max_width(true, false, true);
                                     let pop: u64 = |is_vdl|::popcount_u64(0x0fu64);
                                     let p2: u64 = |is_wia|::pow2_u64(4u64);
-                                    let wide128: bool = |is_wis|::is_wide_integer(true, 128u64);
+                                    let wide128: bool8 = |is_wis|::is_wide_integer(true, 128u64);
                                     Stage01InstructionSelectionEnvelopeResult {
                                         status: IS_OK,
                                         bit_mask: bmask,
@@ -395,8 +395,8 @@ public machine stage01_isel_can_merge_anchor_slot(
     slot_align: u16,
     slot_ty: u64,
     slot_access: u8,
-    anchor_dominates: bool
-) -> bool {
+    anchor_dominates: bool8
+) -> bool8 {
     |is_bosp|::can_merge_anchor_slot(
         anchor_kind,
         anchor_size,
@@ -415,7 +415,7 @@ public machine stage01_isel_can_merge_anchor_slot(
 public machine stage01_isel_validate_scalar_stack_placement(
     value_class: u8,
     location_count: u64,
-    is_stack_location: bool,
+    is_stack_location: bool8,
     stack_byte_offset: u32,
     value_byte_offset: u16,
     byte_size: u16,
@@ -451,7 +451,7 @@ public machine stage01_isel_validate_origin_inventory(
     origins: @[u64],
     edges: @[|is_cas|::OriginDepEdge],
     ws: @mutable |is_cas|::OriginWorkspace
-) -> bool {
+) -> bool8 {
     |is_cas|::validate_origin_inventory(node_count, origins, edges, ws)
 }
 
@@ -469,21 +469,21 @@ public machine stage01_isel_find_tail_call_candidate(
     insts: @[|is_fht|::TailInstRow],
     use_counts: @[u32],
     settlement_indices: @[u64],
-    ret_is_scalar: bool,
+    ret_is_scalar: bool8,
     ret_vreg: u32,
-    ret_has_mem_access: bool
+    ret_has_mem_access: bool8
 ) -> |is_fht|::TailCallMatch {
     |is_fht|::find_tail_call_candidate(insts, use_counts, settlement_indices, ret_is_scalar, ret_vreg, ret_has_mem_access)
 }
 
 public machine stage01_isel_can_promote_function_tail_calls(
-    is_hardware_entry: bool,
+    is_hardware_entry: bool8,
     local_storage_slot_count: u64,
-    has_structural_result: bool,
+    has_structural_result: bool8,
     machine_call_count: u64,
-    uses_native_calling_policy: bool,
-    all_parameters_in_registers: bool
-) -> bool {
+    uses_native_calling_policy: bool8,
+    all_parameters_in_registers: bool8
+) -> bool8 {
     |is_fht|::can_promote_function_tail_calls(
         is_hardware_entry,
         local_storage_slot_count,
@@ -495,7 +495,7 @@ public machine stage01_isel_can_promote_function_tail_calls(
 }
 
 public machine stage01_isel_compute_float_hoist_budget(
-    loop_has_machine_call: bool,
+    loop_has_machine_call: bool8,
     callee_saved_fp_register_count: u64,
     peak_live_fp_register_count: u64,
     peak_live_across_call_count: u64
@@ -527,7 +527,7 @@ public machine stage01_isel_admits_memory_displacement(
     st: @|is_ssa_ebv|::StructuralTransportState,
     byte_offset: u32,
     byte_size: u32
-) -> bool {
+) -> bool8 {
     |is_ssa_ebv|::admits_memory_displacement(st, byte_offset, byte_size)
 }
 
@@ -541,7 +541,7 @@ public machine stage01_isel_dispatch_structural_operation(
 
 public machine stage01_isel_needs_storage_load_normalization(
     def: |is_ssa_pl|::PrimScalarDef
-) -> bool {
+) -> bool8 {
     |is_ssa_pl|::needs_storage_load_normalization(def)
 }
 
@@ -626,7 +626,7 @@ public machine lattice_anchor(
 public machine validate_scalar_stack_placement(
     value_class: u8,
     location_count: u64,
-    is_stack_location: bool,
+    is_stack_location: bool8,
     stack_byte_offset: u32,
     value_byte_offset: u16,
     byte_size: u16,
@@ -648,13 +648,13 @@ public machine validate_scalar_stack_placement(
 }
 
 public machine can_promote_function_tail_calls(
-    is_hardware_entry: bool,
+    is_hardware_entry: bool8,
     local_storage_slot_count: u64,
-    has_structural_result: bool,
+    has_structural_result: bool8,
     machine_call_count: u64,
-    uses_native_calling_policy: bool,
-    all_parameters_in_registers: bool
-) -> bool {
+    uses_native_calling_policy: bool8,
+    all_parameters_in_registers: bool8
+) -> bool8 {
     |is_fht|::can_promote_function_tail_calls(
         is_hardware_entry,
         local_storage_slot_count,
@@ -687,19 +687,19 @@ public machine validate_origin_inventory_with_scratch(
     node_count: u64,
     origins: @[u64],
     edges: @[|is_cas|::OriginDepEdge],
-    reached: @mutable [bool]
-) -> bool {
+    reached: @mutable [bool8]
+) -> bool8 {
     |is_cas|::validate_origin_inventory_with_scratch(node_count, origins, edges, reached)
 }
 
 public machine collect_scalar_storage_origins_with_scratch(
     node_count: u64,
     edges: @[|is_cas|::OriginDepEdge],
-    has_width: @[bool],
+    has_width: @[bool8],
     widths: @[u32],
-    is_unknown: @[bool],
-    is_storage_origin: @[bool],
-    seen: @mutable [bool],
+    is_unknown: @[bool8],
+    is_storage_origin: @[bool8],
+    seen: @mutable [bool8],
     stack: @mutable [u64],
     out_widths: @mutable [u32],
     out_sources: @mutable [u64]

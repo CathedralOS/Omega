@@ -89,7 +89,7 @@ public data CallableInvocationRow [copy] {
     owner_action_ordinal: u32;
     callee_id: u32;
     contract_id: u32;
-    resolved: bool;
+    resolved: bool8;
     targets_start: u64;
     targets_count: u64;
 }
@@ -98,7 +98,7 @@ public data CallableInvocationRow [copy] {
 public data ForeignCallRow [copy] {
     inst_id: u32;
     invocation_site_id: u32;
-    is_syscall: bool;
+    is_syscall: bool8;
     declared_extent_bytes: u32;
     callbacks_start: u64;
     callbacks_count: u64;
@@ -107,7 +107,7 @@ public data ForeignCallRow [copy] {
 // Foreign call callback descriptor.
 public data ForeignCallbackRow [copy] {
     callback_function: u32;
-    registrar_invokes_callback: bool;
+    registrar_invokes_callback: bool8;
 }
 
 // Output direct/resolved physical stack call edge.
@@ -131,7 +131,7 @@ public data PhysicalForeignCallOut [copy] {
 public data PhysicalStackFunctionOut [copy] {
     machine_id: u32;
     local_peak_bytes: u64;
-    has_hosted_instruction: bool;
+    has_hosted_instruction: bool8;
     calls_start: u64;
     calls_count: u64;
     foreign_calls_start: u64;
@@ -148,7 +148,7 @@ public data PhysicalStackPlanResult [copy] {
 }
 
 data FindU64 [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -189,7 +189,7 @@ machine binary_search_u32_span(
     span: u64,
     needle: u32,
     sorted: @[u32]
-) -> bool
+) -> bool8
     requires lo <= sorted.length
     requires span <= sorted.length - lo
     terminates by span {
@@ -252,7 +252,7 @@ machine u32_slice_is_sorted_loop(
     count: u64,
     prev: u32,
     slice: @[u32]
-) -> bool
+) -> bool8
     requires idx <= count
     requires count <= slice.length
     terminates by count - idx {
@@ -271,7 +271,7 @@ machine u32_slice_is_sorted_loop(
 machine u32_slice_is_sorted(
     count: u64,
     slice: @[u32]
-) -> bool
+) -> bool8
     requires count <= slice.length {
     match count <= 1u64 {
         true -> true,
@@ -284,7 +284,7 @@ machine contains_u32_linear(
     count: u64,
     needle: u32,
     slice: @[u32]
-) -> bool
+) -> bool8
     requires idx <= count
     requires count <= slice.length
     terminates by count - idx {
@@ -300,10 +300,10 @@ machine contains_u32_linear(
 
 machine contains_reached_machine(
     count: u64,
-    is_sorted: bool,
+    is_sorted: bool8,
     needle: u32,
     slice: @[u32]
-) -> bool
+) -> bool8
     requires count <= slice.length {
     match count == 0u64 {
         true -> false,
@@ -321,7 +321,7 @@ machine contracts_are_sorted_loop(
     start: u64,
     prev_inst_id: u32,
     contracts: @[CallContractRow]
-) -> bool
+) -> bool8
     requires idx <= count
     requires start <= contracts.length
     requires count <= contracts.length - start
@@ -342,7 +342,7 @@ machine contracts_are_sorted(
     start: u64,
     count: u64,
     contracts: @[CallContractRow]
-) -> bool
+) -> bool8
     requires start <= contracts.length
     requires count <= contracts.length - start {
     match count <= 1u64 {
@@ -377,7 +377,7 @@ machine find_contract_linear(
 machine find_contract_for_inst(
     start: u64,
     count: u64,
-    is_sorted: bool,
+    is_sorted: bool8,
     inst_id: u32,
     contracts: @[CallContractRow]
 ) -> FindU64
@@ -411,7 +411,7 @@ machine functions_are_sorted_loop(
     count: u64,
     prev_id: u32,
     functions: @[StackFunctionIn]
-) -> bool
+) -> bool8
     requires idx <= count
     requires count <= functions.length
     terminates by count - idx {
@@ -430,7 +430,7 @@ machine functions_are_sorted_loop(
 machine functions_are_sorted(
     count: u64,
     functions: @[StackFunctionIn]
-) -> bool
+) -> bool8
     requires count <= functions.length {
     match count <= 1u64 {
         true -> true,
@@ -443,7 +443,7 @@ machine binary_search_function_machine_span(
     span: u64,
     needle: u32,
     functions: @[StackFunctionIn]
-) -> bool
+) -> bool8
     requires lo <= functions.length
     requires span <= functions.length - lo
     terminates by span {
@@ -476,7 +476,7 @@ machine has_function_machine(
     count: u64,
     machine_id: u32,
     functions: @[StackFunctionIn]
-) -> bool
+) -> bool8
     requires i <= count
     requires count <= functions.length
     terminates by count - i {
@@ -494,12 +494,12 @@ machine has_function_machine(
 
 machine lookup_has_function_machine(
     count: u64,
-    functions_sorted: bool,
+    functions_sorted: bool8,
     machine_id: u32,
     functions: @[StackFunctionIn]
-) -> bool
+) -> bool8
     requires count <= functions.length {
-    let one_based_hit: bool = match machine_id > 0u32 {
+    let one_based_hit: bool8 = match machine_id > 0u32 {
         true -> {
             let probe: u64 = (machine_id - 1u32) as u64;
             probe < count && functions[probe].machine_id == machine_id
@@ -528,7 +528,7 @@ machine roster_contains_inst(
     insts_start: u64,
     inst_id: u32,
     all_insts: @[SelectedInstRow]
-) -> bool
+) -> bool8
     requires i <= count
     requires insts_start <= all_insts.length
     requires count <= all_insts.length - insts_start
@@ -550,7 +550,7 @@ machine roster_has_cpu_feature_probe(
     count: u64,
     insts_start: u64,
     all_insts: @[SelectedInstRow]
-) -> bool
+) -> bool8
     requires i <= count
     requires insts_start <= all_insts.length
     requires count <= all_insts.length - insts_start
@@ -583,7 +583,7 @@ machine find_callable_invocation(
         true -> FindU64 { found: false, index: 0u64 },
         false -> {
             let inv: CallableInvocationRow = invocations[i];
-            let same: bool = inv.caller_machine_id == caller_machine && inv.owner_kind == owner_kind && inv.owner_id == owner_id && inv.owner_action_ordinal == action_ordinal;
+            let same: bool8 = inv.caller_machine_id == caller_machine && inv.owner_kind == owner_kind && inv.owner_id == owner_id && inv.owner_action_ordinal == action_ordinal;
             match same {
                 true -> FindU64 { found: true, index: i },
                 false -> find_callable_invocation(i + 1u64, count, caller_machine, owner_kind, owner_id, action_ordinal, invocations)
@@ -602,7 +602,7 @@ machine emit_callable_targets(
     local_peak: u32,
     calls_cursor: u64,
     fn_count: u64,
-    functions_sorted: bool,
+    functions_sorted: bool8,
     functions: @[StackFunctionIn],
     callable_targets: @[u32],
     out_calls: @mutable [PhysicalStackCallOut]
@@ -669,19 +669,19 @@ machine scan_function_insts(
     insts_start: u64,
     contracts_start: u64,
     contracts_count: u64,
-    contracts_sorted: bool,
+    contracts_sorted: bool8,
     machine_id: u32,
     caller_live: u32,
     local_peak: u32,
     calls_cursor: u64,
     fn_count: u64,
-    functions_sorted: bool,
+    functions_sorted: bool8,
     functions: @[StackFunctionIn],
     all_insts: @[SelectedInstRow],
     all_contracts: @[CallContractRow],
     reached_machines: @[u32],
     reached_count: u64,
-    reached_sorted: bool,
+    reached_sorted: bool8,
     invocations: @[CallableInvocationRow],
     inv_count: u64,
     callable_targets: @[u32],
@@ -739,8 +739,8 @@ machine scan_function_insts(
                                 calls_cursor: calls_cursor
                             },
                         false -> {
-                            let is_tail: bool = inst.call_kind == INST_TAIL_CALL_DIRECT || inst.call_kind == INST_TAIL_CALL_CALLABLE;
-                            let is_direct: bool = inst.call_kind == INST_CALL_DIRECT || inst.call_kind == INST_TAIL_CALL_DIRECT;
+                            let is_tail: bool8 = inst.call_kind == INST_TAIL_CALL_DIRECT || inst.call_kind == INST_TAIL_CALL_CALLABLE;
+                            let is_direct: bool8 = inst.call_kind == INST_CALL_DIRECT || inst.call_kind == INST_TAIL_CALL_DIRECT;
                             let edge_live: u32 = match is_tail {
                                 true -> 0u32,
                                 false -> caller_live
@@ -765,7 +765,7 @@ machine scan_function_insts(
                                                 false ->
                                                     match is_direct {
                                                         true -> {
-                                                            let matches_direct: bool = c.target_kind == CONTRACT_TARGET_MACHINE && c.target_machine_or_callee == inst.selected_target_or_contract;
+                                                            let matches_direct: bool8 = c.target_kind == CONTRACT_TARGET_MACHINE && c.target_machine_or_callee == inst.selected_target_or_contract;
                                                             match !matches_direct {
                                                                 true ->
                                                                     InstScanResult {
@@ -882,7 +882,7 @@ machine handle_callable_call_inst(
     insts_start: u64,
     contracts_start: u64,
     contracts_count: u64,
-    contracts_sorted: bool,
+    contracts_sorted: bool8,
     machine_id: u32,
     caller_live: u32,
     edge_live: u32,
@@ -891,13 +891,13 @@ machine handle_callable_call_inst(
     selected_contract: u32,
     c: CallContractRow,
     fn_count: u64,
-    functions_sorted: bool,
+    functions_sorted: bool8,
     functions: @[StackFunctionIn],
     all_insts: @[SelectedInstRow],
     all_contracts: @[CallContractRow],
     reached_machines: @[u32],
     reached_count: u64,
-    reached_sorted: bool,
+    reached_sorted: bool8,
     invocations: @[CallableInvocationRow],
     inv_count: u64,
     callable_targets: @[u32],
@@ -913,7 +913,7 @@ machine handle_callable_call_inst(
     requires reached_count <= reached_machines.length
     requires inv_count <= invocations.length
     terminates by count - i {
-    let matches_callable: bool = c.target_kind == CONTRACT_TARGET_CALLABLE && c.contract_id == selected_contract;
+    let matches_callable: bool8 = c.target_kind == CONTRACT_TARGET_CALLABLE && c.contract_id == selected_contract;
     match !matches_callable {
         true -> InstScanResult {
                 status: STACK_ERR_TARGET_MISMATCH,
@@ -931,7 +931,7 @@ machine handle_callable_call_inst(
                     let inv_res: FindU64 = find_callable_invocation(0u64, inv_count, machine_id, c.owner_kind, c.owner_id, c.owner_action_ordinal, invocations);
                     match !inv_res.found {
                         true -> {
-                            let reached: bool = contains_reached_machine(reached_count, reached_sorted, machine_id, reached_machines);
+                            let reached: bool8 = contains_reached_machine(reached_count, reached_sorted, machine_id, reached_machines);
                             match reached {
                                 true -> InstScanResult {
                                         status: STACK_ERR_LOST_REACHED_CALLABLE,
@@ -969,7 +969,7 @@ machine handle_callable_call_inst(
                             match inv_res.index < invocations.length {
                                 true -> {
                                     let inv: CallableInvocationRow = invocations[inv_res.index];
-                                    let same_target: bool = inv.callee_id == c.target_machine_or_callee && inv.contract_id == c.contract_id;
+                                    let same_target: bool8 = inv.callee_id == c.target_machine_or_callee && inv.contract_id == c.contract_id;
                                     match !same_target {
                                         true -> InstScanResult {
                                                 status: STACK_ERR_CHANGED_CALLABLE_TARGET,
@@ -987,7 +987,7 @@ machine handle_callable_call_inst(
                                                 false -> {
                                                     let t_start: u64 = inv.targets_start;
                                                     let t_count: u64 = inv.targets_count;
-                                                    let t_ok: bool = match t_start <= callable_targets.length {
+                                                    let t_ok: bool8 = match t_start <= callable_targets.length {
                                                         true -> t_count <= callable_targets.length - t_start,
                                                         false -> false
                                                     };
@@ -1163,7 +1163,7 @@ machine scan_foreign_calls(
                                     let committed_total: u64 = base_committed + extra_link;
                                     let cb_s: u64 = fc.callbacks_start;
                                     let cb_n: u64 = fc.callbacks_count;
-                                    let cb_ok: bool = match cb_s <= all_callbacks.length {
+                                    let cb_ok: bool8 = match cb_s <= all_callbacks.length {
                                         true -> cb_n <= all_callbacks.length - cb_s,
                                         false -> false
                                     };
@@ -1225,10 +1225,10 @@ machine scan_foreign_calls(
 machine project_functions_loop(
     fn_idx: u64,
     fn_count: u64,
-    is_aarch64: bool,
+    is_aarch64: bool8,
     linkage: u32,
-    functions_sorted: bool,
-    reached_sorted: bool,
+    functions_sorted: bool8,
+    reached_sorted: bool8,
     calls_cursor: u64,
     foreign_cursor: u64,
     cb_cursor: u64,
@@ -1267,7 +1267,7 @@ machine project_functions_loop(
             },
         false -> {
             let f: StackFunctionIn = functions[fn_idx];
-            let roster_bad: bool = f.layout_machine_id != f.machine_id || f.allocated_machine_id != f.machine_id;
+            let roster_bad: bool8 = f.layout_machine_id != f.machine_id || f.allocated_machine_id != f.machine_id;
             match roster_bad {
                 true ->
                     PhysicalStackPlanResult {
@@ -1290,8 +1290,8 @@ machine project_functions_loop(
                         false -> {
                             let frame_u32: u32 = f.frame_size_bytes as u32;
                             let temp_u32: u32 = f.max_temporary_bytes;
-                            let peak_overflow: bool = frame_u32 > 4294967295u32 - temp_u32;
-                            let link_overflow: bool = frame_u32 > 4294967295u32 - linkage;
+                            let peak_overflow: bool8 = frame_u32 > 4294967295u32 - temp_u32;
+                            let link_overflow: bool8 = frame_u32 > 4294967295u32 - linkage;
                             match peak_overflow || link_overflow {
                                 true ->
                                     PhysicalStackPlanResult {
@@ -1304,15 +1304,15 @@ machine project_functions_loop(
                                 false -> {
                                     let init_local: u32 = frame_u32 + temp_u32;
                                     let caller_live: u32 = frame_u32 + linkage;
-                                    let i_ok: bool = match f.insts_start <= all_insts.length {
+                                    let i_ok: bool8 = match f.insts_start <= all_insts.length {
                                         true -> f.insts_count <= all_insts.length - f.insts_start,
                                         false -> false
                                     };
-                                    let c_ok: bool = match f.contracts_start <= all_contracts.length {
+                                    let c_ok: bool8 = match f.contracts_start <= all_contracts.length {
                                         true -> f.contracts_count <= all_contracts.length - f.contracts_start,
                                         false -> false
                                     };
-                                    let fc_ok: bool = match f.foreign_start <= all_foreign.length {
+                                    let fc_ok: bool8 = match f.foreign_start <= all_foreign.length {
                                         true -> f.foreign_count <= all_foreign.length - f.foreign_start,
                                         false -> false
                                     };
@@ -1326,7 +1326,7 @@ machine project_functions_loop(
                                                 total_callbacks: cb_cursor
                                             },
                                         false -> {
-                                            let contracts_sorted: bool = contracts_are_sorted(f.contracts_start, f.contracts_count, all_contracts);
+                                            let contracts_sorted: bool8 = contracts_are_sorted(f.contracts_start, f.contracts_count, all_contracts);
                                             let inst_res: InstScanResult = scan_function_insts(
                                                 0u64,
                                                 f.insts_count,
@@ -1381,7 +1381,7 @@ machine project_functions_loop(
                                                         out_foreign,
                                                         out_callbacks
                                                     );
-                                                    let fc_bounds_ok: bool = fc_res.status == STACK_OK && fc_res.foreign_cursor >= foreign_cursor
+                                                    let fc_bounds_ok: bool8 = fc_res.status == STACK_OK && fc_res.foreign_cursor >= foreign_cursor
                                                         && fc_res.foreign_cursor <= out_foreign.length && fc_res.callbacks_cursor <= out_callbacks.length;
                                                     match !fc_bounds_ok {
                                                         true ->
@@ -1396,7 +1396,7 @@ machine project_functions_loop(
                                                                 total_callbacks: cb_cursor
                                                             },
                                                         false -> {
-                                                            let hosted_probe: bool = match is_aarch64 {
+                                                            let hosted_probe: bool8 = match is_aarch64 {
                                                                 true -> roster_has_cpu_feature_probe(0u64, f.insts_count, f.insts_start, all_insts),
                                                                 false -> false
                                                             };
@@ -1450,7 +1450,7 @@ machine project_functions_loop(
 }
 
 public machine plan_physical_stack_program_for_entry(
-    has_invocation_ctx: bool,
+    has_invocation_ctx: bool8,
     arch: u8,
     fn_count: u64,
     functions: @[StackFunctionIn],
@@ -1492,10 +1492,10 @@ public machine plan_physical_stack_program_for_entry(
                         total_callbacks: 0u64
                     },
                 false -> {
-                    let is_aarch64: bool = arch == ARCH_AARCH64;
+                    let is_aarch64: bool8 = arch == ARCH_AARCH64;
                     let linkage: u32 = architecture_linkage_bytes(arch);
-                    let functions_sorted: bool = functions_are_sorted(fn_count, functions);
-                    let reached_sorted: bool = u32_slice_is_sorted(reached_count, reached_machines);
+                    let functions_sorted: bool8 = functions_are_sorted(fn_count, functions);
+                    let reached_sorted: bool8 = u32_slice_is_sorted(reached_count, reached_machines);
                     project_functions_loop(
                         0u64,
                         fn_count,

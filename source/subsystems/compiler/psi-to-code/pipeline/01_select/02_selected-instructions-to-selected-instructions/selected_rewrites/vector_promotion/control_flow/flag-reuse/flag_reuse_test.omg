@@ -4,12 +4,12 @@ use flag_reuse_entrypoints.omg as ep;
 
 public data TestBufs {
     insts: [|fs|::InstRec; 16];
-    is_multi_def: [bool; 16];
+    is_multi_def: [bool8; 16];
     use_counts: [u64; 16];
     const_01: [u8; 16];
     bool_producers: [u8; 16];
     targets: [|fr|::SelectTarget; 8];
-    delete_flags: [bool; 16];
+    delete_flags: [bool8; 16];
 }
 
 public trait FlagReuseTests {
@@ -28,7 +28,7 @@ public machine with_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -47,7 +47,7 @@ machine reset_bufs(
 }
 
 machine reset_bool_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     slot_index: u64
 ) -> u64
     requires slot_index <= buf.length

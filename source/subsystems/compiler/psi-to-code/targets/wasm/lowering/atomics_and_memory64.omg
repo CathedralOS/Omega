@@ -256,15 +256,15 @@ public const OP_F64_LOAD: u8 = 137u8;
 public const OP_CALL_INDIRECT: u8 = 138u8;
 
 public data AtomicsCapabilities [copy] {
-    shared_memory: bool;
-    passive_segments: bool;
+    shared_memory: bool8;
+    passive_segments: bool8;
 }
 
 public data Memory64Config [copy] {
     initial_pages: u64;
     maximum_pages: u64;
-    is_memory64: bool;
-    has_maximum_pages: bool;
+    is_memory64: bool8;
+    has_maximum_pages: bool8;
 }
 
 public data PassiveSegmentDescriptor [copy] {
@@ -276,7 +276,7 @@ public data WasmOp [copy] {
     kind: u8;
     prefix: u8;
     block_type: u8;
-    has_memarg: bool;
+    has_memarg: bool8;
     mem_align: u32;
     mem_offset: u64;
     subopcode: u32;
@@ -292,7 +292,7 @@ public data WasmOp [copy] {
 }
 
 public data EmitStreamResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -585,11 +585,11 @@ public machine memory_size_instruction(
 // `0x00` reserved memory-order immediate byte.
 public machine atomic_instruction(
     subopcode: u32,
-    has_memarg: bool,
+    has_memarg: bool8,
     mem_align: u32,
     mem_offset: u64
 ) -> WasmOp {
-    let is_fence: bool = subopcode == SUBOP_ATOMIC_FENCE;
+    let is_fence: bool8 = subopcode == SUBOP_ATOMIC_FENCE;
     WasmOp {
         kind: OP_PREFIXED,
         prefix: PREFIX_ATOMICS_FE,
@@ -770,7 +770,7 @@ machine push_addr_const(
     out: @mutable [WasmOp],
     state: EmitStreamResult,
     address: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> EmitStreamResult
     requires state.count <= out.length
     ensures result.count <= out.length {
@@ -789,7 +789,7 @@ machine push_addr_const(
 public machine emit_trap_if_unaligned(
     addr_local: u32,
     align_bytes: u64,
-    is_memory64: bool,
+    is_memory64: bool8,
     out: @mutable [WasmOp],
     start_count: u64
 ) -> EmitStreamResult
@@ -831,7 +831,7 @@ public machine emit_atomic_wait32(
     addr_local: u32,
     expected_local: u32,
     timeout_local: u32,
-    is_memory64: bool,
+    is_memory64: bool8,
     out: @mutable [WasmOp],
     start_count: u64
 ) -> EmitStreamResult
@@ -848,7 +848,7 @@ public machine emit_atomic_wait64(
     addr_local: u32,
     expected_local: u32,
     timeout_local: u32,
-    is_memory64: bool,
+    is_memory64: bool8,
     out: @mutable [WasmOp],
     start_count: u64
 ) -> EmitStreamResult
@@ -864,7 +864,7 @@ public machine emit_atomic_wait64(
 public machine emit_atomic_notify(
     addr_local: u32,
     count_local: u32,
-    is_memory64: bool,
+    is_memory64: bool8,
     out: @mutable [WasmOp],
     start_count: u64
 ) -> EmitStreamResult
@@ -883,7 +883,7 @@ public machine emit_atomic_notify(
 public machine build_shared_memory_init_body(
     flag_addr: u64,
     passive_segments: @[PassiveSegmentDescriptor],
-    is_memory64: bool,
+    is_memory64: bool8,
     status_local: u32,
     out: @mutable [WasmOp],
     start_count: u64
@@ -933,7 +933,7 @@ public machine build_shared_memory_init_body(
     machine emit_passive_segments(
         segments: @[PassiveSegmentDescriptor],
         segment_index: u64,
-        is_memory64: bool,
+        is_memory64: bool8,
         out: @mutable [WasmOp],
         state: EmitStreamResult
     ) -> EmitStreamResult
@@ -984,7 +984,7 @@ public machine emit_checked_u64_to_i32(
 // Converts a top-of-stack `i64` byte offset or length into the target's address
 // type (`i64` on `wasm64`, checked `i32` on `wasm32`).
 public machine emit_checked_u64_to_addr(
-    is_memory64: bool,
+    is_memory64: bool8,
     scratch_i64: u32,
     out: @mutable [WasmOp],
     start_count: u64
@@ -1000,7 +1000,7 @@ public machine emit_checked_u64_to_addr(
 // Lowers `WasmMemory::grow_pages(delta_pages: u64) -> i64` backed by
 // `memory.grow 0` and synchronized with `GLOBAL_HEAP_CURSOR`.
 public machine emit_wasm_memory_grow(
-    is_memory64: bool,
+    is_memory64: bool8,
     delta_local: u32,
     old_pages_i64: u32,
     new_end_addr: u32,

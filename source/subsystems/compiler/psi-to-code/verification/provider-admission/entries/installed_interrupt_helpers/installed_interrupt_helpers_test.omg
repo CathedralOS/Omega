@@ -15,7 +15,7 @@ public machine run_installed_interrupt_helpers_test<const Test: InstalledInterru
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {

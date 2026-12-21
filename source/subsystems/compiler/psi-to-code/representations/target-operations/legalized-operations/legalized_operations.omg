@@ -34,15 +34,15 @@ public machine lo_plan_find_function_abi(
 public machine lo_catalog_key_eq(
     a: |lo_ng|::CatalogSliceKey,
     b: |lo_ng|::CatalogSliceKey
-) -> bool {
+) -> bool8 {
     |lo_ng|::catalog_key_eq(a, b)
 }
 
 public machine lo_borrow_crossing_admissible(
     granted_access: u8,
     requested_access: u8,
-    has_more_referents: bool
-) -> bool {
+    has_more_referents: bool8
+) -> bool8 {
     |lo_rg|::borrow_crossing_admissible(granted_access, requested_access, has_more_referents)
 }
 

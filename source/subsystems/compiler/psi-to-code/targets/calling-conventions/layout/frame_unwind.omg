@@ -24,7 +24,7 @@ public data FrameProtocolStep [copy] {
 }
 
 public data PushStepResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_len: u64;
 }
 
@@ -87,13 +87,13 @@ public machine effect_unchanged(
 
 public machine unwind_is_frameless(
     prologue: @[FrameProtocolStep]
-) -> bool {
+) -> bool8 {
     walk(prologue, 0u64)
 
     machine walk(
         steps: @[FrameProtocolStep],
         step_index: u64
-    ) -> bool
+    ) -> bool8
         requires step_index <= steps.length
         terminates by steps.length - step_index {
         transition step_index < steps.length {

@@ -59,7 +59,7 @@ public machine behavior_exclusions_validate_semantic_scope_into(
     service_pool: @[u64],
     realization_pool: @[u64],
     entry: u64,
-    has_selected_scope: bool,
+    has_selected_scope: bool8,
     selected_machines: @[u64],
     exclusion_counts: |ex|::ExclusionCounts,
     excluded_services: @[u64],
@@ -97,7 +97,7 @@ public machine behavior_exclusions_empty(
 
 public machine behavior_exclusions_is_empty(
     exclusions: |ex|::BehaviorExclusions
-) -> bool {
+) -> bool8 {
     |ex|::exclusions_is_empty(exclusions)
 }
 
@@ -116,7 +116,7 @@ public machine behavior_exclusions_zero_digest32(
 public machine behavior_exclusions_digest32_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool {
+) -> bool8 {
     |rcpt|::digest32_eq(a, b)
 }
 
@@ -124,7 +124,7 @@ public machine behavior_exclusions_with_service_into(
     services: @mutable [u64],
     counts: @mutable |ex|::ExclusionCounts,
     service_id: u64
-) -> bool {
+) -> bool8 {
     |ex|::exclusions_with_service_into(services, counts, service_id)
 }
 
@@ -135,7 +135,7 @@ public machine behavior_exclusions_union_into(
     rhs_services: @[u64],
     rhs_absent: @[u64],
     rhs_counts: |ex|::ExclusionCounts
-) -> bool {
+) -> bool8 {
     |ex|::exclusions_union_into(dst_services, dst_absent, dst_counts, rhs_services, rhs_absent, rhs_counts)
 }
 
@@ -177,7 +177,7 @@ public machine behavior_exclusions_excludes_service_slice(
     services: @[u64],
     service_count: u64,
     service_id: u64
-) -> bool {
+) -> bool8 {
     |ex|::excludes_service_slice(services, service_count, service_id)
 }
 
@@ -193,7 +193,7 @@ public machine behavior_exclusions_with_absent_service_into(
     absent_services: @mutable [u64],
     counts: @mutable |ex|::ExclusionCounts,
     identity_token: u64
-) -> bool {
+) -> bool8 {
     |ex|::exclusions_with_absent_service_into(absent_services, counts, identity_token)
 }
 
@@ -204,7 +204,7 @@ public machine behavior_exclusions_canonical_set_covers_slice(
     req_masks: |rcpt|::CanonicalExclusionMasks,
     req_spans: @[|rcpt|::ByteSpan],
     req_pool: @[u8]
-) -> bool {
+) -> bool8 {
     |rcpt|::canonical_set_covers_slice(super_masks, super_spans, super_pool, req_masks, req_spans, req_pool)
 }
 

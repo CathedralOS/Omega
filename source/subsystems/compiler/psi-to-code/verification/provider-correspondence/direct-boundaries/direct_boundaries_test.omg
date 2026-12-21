@@ -26,7 +26,7 @@ public machine with_direct_boundaries_bufs<const Test: DirectBoundariesTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -57,13 +57,13 @@ public machine test_scoped_selection_nominees_and_receipt_custody(
 )
     satisfies DirectBoundariesTests::run
     crashes? Trap {
-    let matches: [bool; 4] = [false, true, false, true];
+    let matches: [bool8; 4] = [false, true, false, true];
     let ok_nom: [u64; 2] = [1u64, 3u64];
     let st_ok: u8 = |sc|::check_nominees(@ok_nom[..], @matches[..]);
     require_true(st_ok == |sc|::SCOPED_OK);
 
     let empty_nom: [u64; 0] = [];
-    let no_matches: [bool; 2] = [false, false];
+    let no_matches: [bool8; 2] = [false, false];
     let st_empty: u8 = |sc|::check_nominees(@empty_nom[..], @no_matches[..]);
     require_true(st_empty == |sc|::SCOPED_OK);
 
@@ -764,10 +764,10 @@ public machine test_wired_all_direct_boundaries_entrypoints(
 
     // 3. scoped_selection
     let empty_u64: [u64; 0] = [];
-    let empty_bool: [bool; 0] = [];
+    let empty_bool: [bool8; 0] = [];
     let one_nom: [u64; 1] = [0u64];
-    let one_match: [bool; 1] = [true];
-    let one_nom_miss: [bool; 1] = [false];
+    let one_match: [bool8; 1] = [true];
+    let one_nom_miss: [bool8; 1] = [false];
     require_true(|dbe|::db_check_nominees(@empty_u64[..], @empty_bool[..]) == |sc|::SCOPED_OK);
     require_true(|dbe|::db_check_nominees(@one_nom[..], @one_match[..]) == |sc|::SCOPED_OK);
     require_true(|dbe|::db_check_nominees(@one_nom[..], @one_nom_miss[..]) != |sc|::SCOPED_OK);

@@ -9,12 +9,12 @@ public data VirtualInterferencesHeader [copy] {
 }
 
 public data PushResult [copy] {
-    ok: bool;
+    ok: bool8;
     header: VirtualInterferencesHeader;
 }
 
 public data PairLookupResult [copy] {
-    found: bool;
+    found: bool8;
     pair: |intf|::InterferencePair;
 }
 
@@ -156,7 +156,7 @@ machine run_ends_strictly_valid(
     edge_count: u64,
     run: u64,
     prev_end: u64
-) -> bool
+) -> bool8
     requires run_count <= run_ends.length && run <= run_count
     terminates by run_count - run {
     transition run < run_count {
@@ -229,7 +229,7 @@ machine linear_contains_u32(
     arr: @[u32],
     target: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= arr.length
     terminates by arr.length - idx {
     transition idx < arr.length {
@@ -250,7 +250,7 @@ machine vi_contains_linear_runs(
     edge_count: u64,
     pair: |intf|::InterferencePair,
     run: u64
-) -> bool
+) -> bool8
     requires run_count <= lower_ids.length && run_count <= run_ends.length && edge_count <= higher_ids.length && run <= run_count
     terminates by run_count - run {
     transition run < run_count {
@@ -261,7 +261,7 @@ machine vi_contains_linear_runs(
                 _ -> run_ends[run - 1u64]
             };
             let end: u64 = run_ends[run];
-            let matched_here: bool = match lower_ids[run] == pair.lower && start <= end && end <= edge_count && end <= higher_ids.length {
+            let matched_here: bool8 = match lower_ids[run] == pair.lower && start <= end && end <= edge_count && end <= higher_ids.length {
                 true -> {
                     let run_highers: @[u32] = @higher_ids[start..end];
                     linear_contains_u32(run_highers, pair.higher, 0u64)
@@ -285,7 +285,7 @@ public machine vi_contains_sorted(
     higher_ids: @[u32],
     header: VirtualInterferencesHeader,
     pair: |intf|::InterferencePair
-) -> bool {
+) -> bool8 {
     transition pair.lower == pair.higher {
         true -> false,
         _ -> {
@@ -330,7 +330,7 @@ public machine vi_contains_sorted(
 machine is_strictly_increasing_u32(
     arr: @[u32],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= arr.length
     terminates by arr.length - idx {
     transition idx < arr.length {
@@ -356,12 +356,12 @@ machine check_runs_strictly_sorted(
     edge_count: u64,
     run: u64,
     prev_end: u64
-) -> bool
+) -> bool8
     requires run_count <= lower_ids.length && run_count <= run_ends.length && edge_count <= higher_ids.length && run <= run_count
     terminates by run_count - run {
     transition run < run_count {
         true -> {
-            let lower_ok: bool = match run > 0u64 {
+            let lower_ok: bool8 = match run > 0u64 {
                 true -> lower_ids[run - 1u64] < lower_ids[run],
                 _ -> true
             };
@@ -389,7 +389,7 @@ public machine vi_is_strictly_sorted(
     run_ends: @[u64],
     higher_ids: @[u32],
     header: VirtualInterferencesHeader
-) -> bool {
+) -> bool8 {
     transition header.run_count <= lower_ids.length && header.run_count <= run_ends.length && header.edge_count <= higher_ids.length {
         true -> check_runs_strictly_sorted(lower_ids, run_ends, higher_ids, header.run_count, header.edge_count, 0u64, 0u64),
         _ -> false
@@ -401,7 +401,7 @@ const SMALL_RUN_INSERTION_SORT_LIMIT: u64 = 16u64;
 machine is_non_decreasing_u32(
     slice: @[u32],
     element_index: u64
-) -> bool
+) -> bool8
     requires element_index <= slice.length
     terminates by slice.length - element_index {
     transition element_index < slice.length {
@@ -575,7 +575,7 @@ machine compact_run_dedup(
     read_idx: u64,
     end: u64,
     write_idx: u64,
-    has_last: bool,
+    has_last: bool8,
     last_val: u32
 ) -> u64
     requires end <= higher_ids.length && read_idx <= end && write_idx <= read_idx
@@ -616,7 +616,7 @@ machine dedup_runs_in_place_loop(
             let end: u64 = run_ends[run];
             transition prev_end < end && end <= edge_count {
                 true -> {
-                    let already_strict: bool = is_strictly_increasing_u32(@higher_ids[prev_end..end], 0u64);
+                    let already_strict: bool8 = is_strictly_increasing_u32(@higher_ids[prev_end..end], 0u64);
                     match already_strict && write_idx == prev_end {
                         true -> {
                             run_ends[run] = end;

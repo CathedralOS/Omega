@@ -46,7 +46,7 @@ public data TypeDescriptor [copy] {
     shape_kind: u8;
     access: u8;
     referent: u64;
-    is_package_witness: bool;
+    is_package_witness: bool8;
     capacity: u64;
     byte_size: u32;
 }
@@ -58,7 +58,7 @@ public data ReferenceStorageRow [copy] {
 }
 
 public data OpenedReferenceField [copy] {
-    valid: bool;
+    valid: bool8;
     storage_type: u64;
     opened_type: u64;
     storage_referent: u64;
@@ -66,7 +66,7 @@ public data OpenedReferenceField [copy] {
 }
 
 public data TypeLookup [copy] {
-    found: bool;
+    found: bool8;
     idx: u64;
 }
 
@@ -165,7 +165,7 @@ public machine opened_reference_field_new(
 public machine open_reference_field(
     field: OpenedReferenceField,
     leaf: @mutable ReferenceStorageRow
-) -> bool {
+) -> bool8 {
     match field.valid && leaf.carrier_type == field.storage_type && leaf.referent == field.storage_referent {
         true -> {
             leaf.carrier_type = field.opened_type;
@@ -179,7 +179,7 @@ public machine open_reference_field(
 public machine seal_reference_field(
     field: OpenedReferenceField,
     leaf: @mutable ReferenceStorageRow
-) -> bool {
+) -> bool8 {
     match field.valid && leaf.carrier_type == field.opened_type && leaf.referent == field.opened_referent {
         true -> {
             leaf.carrier_type = field.storage_type;
@@ -198,7 +198,7 @@ public data AccessViewInputRow [copy] {
     machine: u64;
 
     runtime_position: u64;
-    demand_matches: bool;
+    demand_matches: bool8;
 }
 
 public data AccessFormalsResult [copy] {
@@ -216,7 +216,7 @@ machine contains_place_loop(
     places: @[u64],
     remaining: u64,
     place: u64
-) -> bool
+) -> bool8
     requires remaining <= places.length
     terminates by remaining {
     match remaining == 0u64 {
@@ -310,7 +310,7 @@ public data ScalarEntry [copy] {
 }
 
 public data ScalarValuesTable [copy] {
-    has_inserted: bool;
+    has_inserted: bool8;
     inserted_id: u64;
     inserted_kind: u8;
     inserted_payload: u64;
@@ -437,7 +437,7 @@ public data ScalarValuesState [copy] {
     inserted_payload: u64;
     overflow_count: u64;
     inserted_kind: u8;
-    has_inserted: bool;
+    has_inserted: bool8;
 }
 
 public machine scalar_values_state_init(
@@ -480,7 +480,7 @@ public machine scalar_values_insert_into(
     overflow: @mutable [ScalarEntry],
     live: @[ScalarEntry],
     entry: ScalarEntry
-) -> bool
+) -> bool8
     requires state.overflow_count <= overflow.length
     ensures state.overflow_count <= overflow.length {
     match entry.kind == SCALAR_NONE || entry.kind > SCALAR_INT_RUNTIME {
@@ -502,7 +502,7 @@ public machine scalar_values_insert_into(
                             match state.overflow_count < overflow.length {
                                 true -> {
                                     let current_count: u64 = state.overflow_count;
-                                    let append_at_tail: bool = match current_count == 0u64 {
+                                    let append_at_tail: bool8 = match current_count == 0u64 {
                                         true -> true,
                                         false -> overflow[current_count - 1u64].value_id < entry.value_id
                                     };
@@ -582,7 +582,7 @@ public machine scalar_values_get(
 public machine scalar_values_insert(
     table: @mutable ScalarValuesTable,
     entry: ScalarEntry
-) -> bool
+) -> bool8
     requires table.overflow_count <= MAX_VALUES
     requires table.live_count <= MAX_VALUES
     ensures table.overflow_count <= MAX_VALUES
@@ -594,7 +594,7 @@ public machine scalar_values_insert(
         inserted_kind: table.inserted_kind,
         has_inserted: table.has_inserted
     };
-    let ok: bool = scalar_values_insert_into(@mutable st, @mutable table.overflow[..], @table.live[0u64..table.live_count], entry);
+    let ok: bool8 = scalar_values_insert_into(@mutable st, @mutable table.overflow[..], @table.live[0u64..table.live_count], entry);
     table.has_inserted = st.has_inserted;
     table.inserted_id = st.inserted_id;
     table.inserted_kind = st.inserted_kind;
@@ -639,7 +639,7 @@ machine has_matching_length_op_loop(
     source_place: u64,
     field_id: u64,
     length_value: u64
-) -> bool
+) -> bool8
     requires remaining <= ops.length
     terminates by remaining {
     match remaining == 0u64 {
@@ -658,10 +658,10 @@ machine has_matching_length_op_loop(
 public machine validate_byte_sequence_field_operand(
     source_access: u8,
     authority_access: u8,
-    length_found: bool,
-    length_is_unsigned: bool,
+    length_found: bool8,
+    length_is_unsigned: bool8,
     length_bits: u16,
-    length_is_address: bool,
+    length_is_address: bool8,
     source_place: u64,
     field_id: u64,
     length_value: u64,
@@ -688,26 +688,26 @@ public data SharedOwnerViewQuery [copy] {
     path: [u8; 8];
     path_len: u64;
     declaration_access: u8;
-    declaration_is_readable_byte_view: bool;
+    declaration_is_readable_byte_view: bool8;
     declaration_multiplicity: u8;
-    declaration_has_projected_quals: bool;
-    has_source_origin: bool;
+    declaration_has_projected_quals: bool8;
+    has_source_origin: bool8;
     source_access: u8;
     source_multiplicity: u8;
-    source_has_projected_quals: bool;
-    home_has_claims_or_quals: bool;
-    pointer_slots_empty: bool;
-    selected_is_bounded_owned: bool;
+    source_has_projected_quals: bool8;
+    home_has_claims_or_quals: bool8;
+    pointer_slots_empty: bool8;
+    selected_is_bounded_owned: bool8;
     bounded_capacity: u64;
     source_byte_offset: u32;
     root_byte_size: u32;
-    destination_is_borrowed_16_8: bool;
+    destination_is_borrowed_16_8: bool8;
 }
 
 machine path_has_forbidden_segment_loop(
     path: @[u8],
     remaining: u64
-) -> bool
+) -> bool8
     requires remaining <= path.length
     terminates by remaining {
     match remaining == 0u64 {
@@ -725,7 +725,7 @@ machine path_has_forbidden_segment_loop(
 
 public machine path_has_forbidden_segment(
     path: @[u8]
-) -> bool {
+) -> bool8 {
     path_has_forbidden_segment_loop(path, path.length)
 }
 
@@ -738,14 +738,14 @@ public data SharedOwnerViewSpec [copy] {
     declaration_multiplicity: u8;
     source_access: u8;
     source_multiplicity: u8;
-    declaration_is_readable_byte_view: bool;
-    declaration_has_projected_quals: bool;
-    has_source_origin: bool;
-    source_has_projected_quals: bool;
-    home_has_claims_or_quals: bool;
-    pointer_slots_empty: bool;
-    selected_is_bounded_owned: bool;
-    destination_is_borrowed_16_8: bool;
+    declaration_is_readable_byte_view: bool8;
+    declaration_has_projected_quals: bool8;
+    has_source_origin: bool8;
+    source_has_projected_quals: bool8;
+    home_has_claims_or_quals: bool8;
+    pointer_slots_empty: bool8;
+    selected_is_bounded_owned: bool8;
+    destination_is_borrowed_16_8: bool8;
 }
 
 public machine check_shared_owner_view_with_path(
@@ -756,7 +756,7 @@ public machine check_shared_owner_view_with_path(
             || !spec.declaration_is_readable_byte_view || !spec.has_source_origin || !spec.pointer_slots_empty || !spec.selected_is_bounded_owned {
         true -> ERR_NOT_APPLICABLE,
         _ -> {
-            let access_ok: bool = match spec.source_access {
+            let access_ok: bool8 = match spec.source_access {
                 0u8 -> true,
                 1u8 -> true,
                 2u8 -> true,
@@ -765,7 +765,7 @@ public machine check_shared_owner_view_with_path(
             let root_size_u64: u64 = spec.root_byte_size as u64;
             let offset_u64: u64 = spec.source_byte_offset as u64;
             let header_end: u64 = offset_u64 + 8u64;
-            let fits: bool = header_end <= root_size_u64 && spec.bounded_capacity <= root_size_u64 - header_end;
+            let fits: bool8 = header_end <= root_size_u64 && spec.bounded_capacity <= root_size_u64 - header_end;
             match spec.home_has_claims_or_quals || !access_ok || spec.source_multiplicity != MULTIPLICITY_UNRESTRICTED || spec.source_has_projected_quals
                     || spec.declaration_multiplicity != MULTIPLICITY_UNRESTRICTED || spec.declaration_has_projected_quals || !spec.destination_is_borrowed_16_8
                     || !fits {
@@ -814,26 +814,26 @@ public data TypeChildEdge [copy] {
 }
 
 public data ReferenceBearingPropagationResult [copy] {
-    marked: [bool; 16];
+    marked: [bool8; 16];
     marked_count: u64;
 }
 
 public data ReferenceBearingSliceOutcome [copy] {
-    overflow: bool;
+    overflow: bool8;
     marked_count: u64;
 }
 
 public machine propagate_reference_bearing_types_csr_into(
     type_count: u64,
-    is_direct_seed: @[bool],
+    is_direct_seed: @[bool8],
     edges: @[TypeChildEdge],
-    marked: @mutable [bool],
+    marked: @mutable [bool8],
     worklist: @mutable [u32],
     reverse_offsets: @mutable [u64],
     write_cursors: @mutable [u64],
     reverse_parents: @mutable [u32]
 ) -> ReferenceBearingSliceOutcome {
-    let scratch_ok: bool = type_count <= 4294967295u64 && type_count <= is_direct_seed.length && type_count <= marked.length && type_count <= worklist.length
+    let scratch_ok: bool8 = type_count <= 4294967295u64 && type_count <= is_direct_seed.length && type_count <= marked.length && type_count <= worklist.length
         && type_count < reverse_offsets.length && type_count <= write_cursors.length && edges.length <= reverse_parents.length;
     match scratch_ok {
         false -> {
@@ -858,7 +858,7 @@ public machine propagate_reference_bearing_types_csr_into(
     }
 
     machine mark_all_true(
-        buf: @mutable [bool],
+        buf: @mutable [bool8],
         idx: u64
     )
         requires idx <= buf.length
@@ -874,8 +874,8 @@ public machine propagate_reference_bearing_types_csr_into(
 
     machine seed_initial_worklist(
         n: u64,
-        seeds: @[bool],
-        marked: @mutable [bool],
+        seeds: @[bool8],
+        marked: @mutable [bool8],
         worklist: @mutable [u32],
         slot_index: u64,
         tail_index: u64
@@ -1015,7 +1015,7 @@ public machine propagate_reference_bearing_types_csr_into(
         n: u64,
         offsets: @[u64],
         parents: @[u32],
-        marked: @mutable [bool],
+        marked: @mutable [bool8],
         worklist: @mutable [u32],
         head_index: u64,
         tail_index: u64
@@ -1047,7 +1047,7 @@ public machine propagate_reference_bearing_types_csr_into(
     machine visit_parents(
         n: u64,
         parents: @[u32],
-        marked: @mutable [bool],
+        marked: @mutable [bool8],
         worklist: @mutable [u32],
         edge_index: u64,
         edge_end: u64,
@@ -1075,7 +1075,7 @@ public machine propagate_reference_bearing_types_csr_into(
 
 public machine propagate_reference_bearing_types_csr(
     type_count: u64,
-    is_direct_seed: @[bool],
+    is_direct_seed: @[bool8],
     edges: @[TypeChildEdge]
 ) -> ReferenceBearingPropagationResult {
     mutable result: ReferenceBearingPropagationResult;

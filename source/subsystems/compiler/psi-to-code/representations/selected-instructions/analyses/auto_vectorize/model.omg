@@ -89,7 +89,7 @@ public data BasePointerSourceSpec [copy] {
 
 public data IndexedFieldResult [copy] {
     base: BasePointerSourceSpec;
-    valid: bool;
+    valid: bool8;
 }
 
 public data VecDagNodeSpec [copy] {
@@ -104,7 +104,7 @@ public data LoopOutputSpec [copy] {
     store_place: u32;
     multiplier: u64;
     kind: u8;
-    has_multiplier: bool;
+    has_multiplier: bool8;
 }
 
 public machine element_domain_elem_size(
@@ -144,9 +144,9 @@ public machine vector_binary_op_integer(
     scalar_kind: u8,
     lane_bytes: u8
 ) -> u8 {
-    let is_add: bool = scalar_kind == SCALAR_KIND_WRAPPING_ADD || scalar_kind == SCALAR_KIND_EXACT_ADD;
-    let is_sub: bool = scalar_kind == SCALAR_KIND_WRAPPING_SUB || scalar_kind == SCALAR_KIND_EXACT_SUB;
-    let is_mul: bool = scalar_kind == SCALAR_KIND_WRAPPING_MUL || scalar_kind == SCALAR_KIND_EXACT_MUL;
+    let is_add: bool8 = scalar_kind == SCALAR_KIND_WRAPPING_ADD || scalar_kind == SCALAR_KIND_EXACT_ADD;
+    let is_sub: bool8 = scalar_kind == SCALAR_KIND_WRAPPING_SUB || scalar_kind == SCALAR_KIND_EXACT_SUB;
+    let is_mul: bool8 = scalar_kind == SCALAR_KIND_WRAPPING_MUL || scalar_kind == SCALAR_KIND_EXACT_MUL;
     transition is_add {
         true -> {
             transition lane_bytes {
@@ -259,7 +259,7 @@ public machine base_ptr_root_vreg(
 
 public machine narrow_store_is_byte(
     conversion_kind: u8
-) -> bool {
+) -> bool8 {
     conversion_kind == NARROW_CONV_SAT_U8
 }
 
@@ -268,7 +268,7 @@ machine repeat_stores_scan(
     dag_len: u64,
     store_place: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires dag_len <= dag.length && idx <= dag_len
     terminates by dag_len - idx {
     transition idx >= dag_len {
@@ -287,7 +287,7 @@ public machine vectorizable_loop_can_repeat_stores(
     output: LoopOutputSpec,
     dag: @[VecDagNodeSpec],
     dag_len: u64
-) -> bool
+) -> bool8
     requires dag_len <= dag.length {
     transition output.kind == LOOP_OUTPUT_STORE {
         true -> repeat_stores_scan(dag, dag_len, output.store_place, 0u64),
@@ -403,8 +403,8 @@ public machine vectorizable_loop_last_uses_into(
 public machine loop_isa_for_target(
     target_profile: u8
 ) -> u8 {
-    let is_x64: bool = target_profile == TARGET_PROFILE_LINUX_X64 || target_profile == TARGET_PROFILE_MACOS_X64 || target_profile == TARGET_PROFILE_WINDOWS_X64;
-    let is_arm64: bool = target_profile == TARGET_PROFILE_MACOS_ARM64 || target_profile == TARGET_PROFILE_LINUX_ARM64 || target_profile == TARGET_PROFILE_WINDOWS_ARM64;
+    let is_x64: bool8 = target_profile == TARGET_PROFILE_LINUX_X64 || target_profile == TARGET_PROFILE_MACOS_X64 || target_profile == TARGET_PROFILE_WINDOWS_X64;
+    let is_arm64: bool8 = target_profile == TARGET_PROFILE_MACOS_ARM64 || target_profile == TARGET_PROFILE_LINUX_ARM64 || target_profile == TARGET_PROFILE_WINDOWS_ARM64;
     transition is_x64 {
         true -> LOOP_ISA_X86,
         _ -> {

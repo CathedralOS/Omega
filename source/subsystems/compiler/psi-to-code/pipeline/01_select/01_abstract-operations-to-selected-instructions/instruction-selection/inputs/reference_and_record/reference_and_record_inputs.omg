@@ -5,7 +5,7 @@ public data FieldLayoutMode [copy] {
 }
 
 public data FieldStepResult [copy] {
-    valid: bool;
+    valid: bool8;
     field_offset: u64;
     next_cursor: u64;
 }
@@ -70,15 +70,15 @@ public machine package_reference_slot_compatible(
     slot_align: u64,
     operand_bytes: u64,
     operand_align: u64
-) -> bool {
+) -> bool8 {
     slot_bytes == 16u64 && slot_align == 8u64 && operand_align == 8u64 && (operand_bytes == 8u64 || operand_bytes == 16u64)
 }
 
 public machine descriptor_field_is_readable(
     actual_access: BorrowAccessKind,
     parent_multiplicity: MultiplicityKind,
-    expected_is_shared: bool
-) -> bool {
+    expected_is_shared: bool8
+) -> bool8 {
     match actual_access {
         BorrowAccessKind::SharedBorrow -> true,
         BorrowAccessKind::MutableBorrow ->
@@ -91,7 +91,7 @@ public machine descriptor_field_is_readable(
 }
 
 public machine address_join_carrier_shape(
-    is_scalar_storage: bool
+    is_scalar_storage: bool8
 ) -> CarrierShape {
     match is_scalar_storage {
         true -> CarrierShape { byte_size: 16u64, alignment: 8u64 },
@@ -100,9 +100,9 @@ public machine address_join_carrier_shape(
 }
 
 public machine address_join_storage_bytes(
-    has_pointer_slots: bool,
-    is_scalar_descriptor: bool,
-    has_codec: bool,
+    has_pointer_slots: bool8,
+    is_scalar_descriptor: bool8,
+    has_codec: bool8,
     codec_bytes: u64,
     lent_bytes: u64
 ) -> u64 {
@@ -121,14 +121,14 @@ public machine address_join_storage_bytes(
 }
 
 public machine bounded_owner_loan_eligible(
-    path_is_empty: bool,
-    is_bounded_owner_loan: bool,
-    types_match: bool,
-    has_claims: bool,
+    path_is_empty: bool8,
+    is_bounded_owner_loan: bool8,
+    types_match: bool8,
+    has_claims: bool8,
     multiplicity: MultiplicityKind,
-    has_projected_qualifications: bool
-) -> bool {
-    let not_linear: bool = match multiplicity {
+    has_projected_qualifications: bool8
+) -> bool8 {
+    let not_linear: bool8 = match multiplicity {
         MultiplicityKind::Linear -> false,
         _ -> true
     };

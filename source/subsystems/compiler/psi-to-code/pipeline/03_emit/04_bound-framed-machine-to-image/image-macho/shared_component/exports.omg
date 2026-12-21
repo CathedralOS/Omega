@@ -25,7 +25,7 @@ public data ExportEntry [copy] {
 }
 
 public data TrieNode [copy] {
-    has_address: bool;
+    has_address: bool8;
     address: u64;
     first_edge: u64;
     edge_count: u64;
@@ -44,7 +44,7 @@ public data ExportEncodeResult [copy] {
 }
 
 public data UlebReadResult [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
     next_cursor: u64;
 }
@@ -483,15 +483,15 @@ public machine encode_export_trie_slice(
         next_offsets: @[u64],
         node_count: u64,
         idx: u64,
-        all_eq: bool
-    ) -> bool
+        all_eq: bool8
+    ) -> bool8
         requires node_count <= offsets.length && node_count <= next_offsets.length && idx <= node_count
         reaches none
         terminates by node_count - idx {
         transition idx < node_count {
             false -> all_eq,
             true -> {
-                let eq: bool = all_eq && offsets[idx] == next_offsets[idx];
+                let eq: bool8 = all_eq && offsets[idx] == next_offsets[idx];
                 offsets[idx] = next_offsets[idx];
                 offsets_equal_and_copy(offsets, next_offsets, node_count, idx + 1u64, eq)
             }
@@ -575,7 +575,7 @@ public machine encode_export_trie_slice(
             arr: @[TrieEdge],
             len: u64,
             idx: u64
-        ) -> bool
+        ) -> bool8
             requires len <= arr.length && idx >= 1u64 && idx <= len
             reaches none
             terminates by len - idx {
@@ -829,28 +829,28 @@ data InsertBytesResult [copy] {
 }
 
 data ConvergeResult [copy] {
-    ok: bool;
+    ok: bool8;
     total_bytes: u64;
 }
 
 data EmitPosResult [copy] {
-    ok: bool;
+    ok: bool8;
     pos: u64;
 }
 
 data CoverageResult [copy] {
-    ok: bool;
+    ok: bool8;
     end: u64;
 }
 
 // --- Structural Export Trie Validator ---------------------------------------
 
 public data ExportValidateScratch {
-    visited: [bool; 4096];
+    visited: [bool8; 4096];
     stack_off: [u64; 1024];
     stack_prefix_len: [u64; 1024];
     extents: [TrieExtent; 1024];
-    first_bytes: [bool; 256];
+    first_bytes: [bool8; 256];
 }
 
 public data ExportValidateResult [copy] {
@@ -863,11 +863,11 @@ public data ExportValidateResult [copy] {
 // already-sorted fast path and O(N log N) in-place heapsort extent coverage check.
 public machine validate_export_trie_structure_slice(
     bytes: @[u8],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack_off: @mutable [u64],
     stack_prefix_len: @mutable [u64],
     extents: @mutable [TrieExtent],
-    first_bytes: @mutable [bool]
+    first_bytes: @mutable [bool8]
 ) -> ExportValidateResult
     reaches none {
     let stack_cap: u64 = match stack_off.length <= stack_prefix_len.length {
@@ -905,7 +905,7 @@ public machine validate_export_trie_structure_slice(
     }
 
     machine clear_bools(
-        arr: @mutable [bool],
+        arr: @mutable [bool8],
         count: u64,
         i: u64
     )
@@ -943,7 +943,7 @@ public machine validate_export_trie_structure_slice(
         bytes: @[u8],
         stack_off: @mutable [u64],
         stack_prefix_len: @mutable [u64],
-        first_bytes: @mutable [bool],
+        first_bytes: @mutable [bool8],
         stack_cap: u64,
         prefix_len: u64,
         remaining: u64,
@@ -1018,11 +1018,11 @@ public machine validate_export_trie_structure_slice(
 
     machine walk(
         bytes: @[u8],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         stack_off: @mutable [u64],
         stack_prefix_len: @mutable [u64],
         extents: @mutable [TrieExtent],
-        first_bytes: @mutable [bool],
+        first_bytes: @mutable [bool8],
         stack_cap: u64,
         ext_cap: u64,
         sp: u64,
@@ -1081,7 +1081,7 @@ public machine validate_export_trie_structure_slice(
                                                 },
                                             false -> {
                                                 let term_end: u64 = term_sz_r.next_cursor + term_sz_r.value;
-                                                let term_ok: bool = match term_sz_r.value == 0u64 {
+                                                let term_ok: bool8 = match term_sz_r.value == 0u64 {
                                                     true -> true,
                                                     false ->
                                                         match prefix_len == 0u64 {
@@ -1182,7 +1182,7 @@ public machine validate_export_trie_structure_slice(
         arr: @[TrieExtent],
         count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= arr.length && idx >= 1u64 && idx <= count
         reaches none
         terminates by count - idx {

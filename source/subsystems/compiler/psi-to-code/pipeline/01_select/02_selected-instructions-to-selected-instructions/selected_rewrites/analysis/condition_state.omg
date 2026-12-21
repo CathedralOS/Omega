@@ -25,16 +25,16 @@ public data LatticeEvent [copy] {
 
 public data LatticeJoinResult [copy] {
     next: LatticeEvent;
-    changed: bool;
+    changed: bool8;
 }
 
 public data BlockLastWrite [copy] {
-    has_write: bool;
+    has_write: bool8;
     inst_pos: u64;
 }
 
 public data ReachingEventResult [copy] {
-    ok: bool;
+    ok: bool8;
     block_idx: u64;
     inst_pos: u64;
 }
@@ -43,7 +43,7 @@ public data ReachingEventResult [copy] {
 public machine resolution_matches_compare_kind(
     resolution: u8,
     cmp_kind: u8
-) -> bool {
+) -> bool8 {
     (resolution == RES_TWO_REG && cmp_kind == CMP_I64) || (resolution == RES_REG_IMM && cmp_kind == CMP_I64_IMM) || (resolution == RES_REG_ZERO
         && cmp_kind == CMP_I64_ZERO)
 }
@@ -51,7 +51,7 @@ public machine resolution_matches_compare_kind(
 public machine lattice_eq(
     a: LatticeEvent,
     b: LatticeEvent
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && (a.kind != LATTICE_AT || (a.block_idx == b.block_idx && a.inst_pos == b.inst_pos))
 }
 
@@ -91,12 +91,12 @@ public machine lattice_join(
 
 data PushPredsResult [copy] {
     sp: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 data RelaxResult [copy] {
-    changed: bool;
-    ok: bool;
+    changed: bool8;
+    ok: bool8;
 }
 
 // Mirrors `condition_state::backward_cone` over CSR predecessor offsets/sources.
@@ -105,9 +105,9 @@ public machine compute_backward_cone(
     pred_offsets: @[u64],
     pred_sources: @[u64],
     target: u64,
-    cone: @mutable [bool],
+    cone: @mutable [bool8],
     stack: @mutable [u64]
-) -> bool {
+) -> bool8 {
     transition block_count == 0u64 || block_count > 1048576u64 || target >= block_count || block_count > cone.length || block_count > stack.length
             || pred_offsets.length <= block_count {
         true -> false,
@@ -120,7 +120,7 @@ public machine compute_backward_cone(
     }
 
     machine clear_cone(
-        cone: @mutable [bool],
+        cone: @mutable [bool8],
         n: u64,
         i: u64
     )
@@ -139,11 +139,11 @@ public machine compute_backward_cone(
         n: u64,
         pred_offsets: @[u64],
         pred_sources: @[u64],
-        cone: @mutable [bool],
+        cone: @mutable [bool8],
         stack: @mutable [u64],
         sp: u64,
         rem_unvisited: u64
-    ) -> bool
+    ) -> bool8
         requires n <= 1048576u64 && n <= cone.length && n <= stack.length && pred_offsets.length > n && sp <= n && rem_unvisited <= n
         terminates by 2u64 * rem_unvisited + sp {
         transition sp == 0u64 {
@@ -190,7 +190,7 @@ public machine compute_backward_cone(
         pred_sources: @[u64],
         pi: u64,
         p_end: u64,
-        cone: @mutable [bool],
+        cone: @mutable [bool8],
         stack: @mutable [u64],
         sp: u64
     ) -> PushPredsResult
@@ -232,7 +232,7 @@ public machine solve_reaching_event(
     target: u64,
     succ_offsets: @[u64],
     succ_targets: @[u64],
-    cone: @[bool],
+    cone: @[bool8],
     last_writes: @[BlockLastWrite],
     entry_events: @mutable [LatticeEvent]
 ) -> ReachingEventResult {
@@ -242,7 +242,7 @@ public machine solve_reaching_event(
         _ -> {
             init_events(entry_events, block_count, entry, 0u64);
             let max_rounds: u64 = block_count + block_count + 1u64;
-            let converged: bool = iterate(block_count, succ_offsets, succ_targets, cone, last_writes, entry_events, 0u64, max_rounds);
+            let converged: bool8 = iterate(block_count, succ_offsets, succ_targets, cone, last_writes, entry_events, 0u64, max_rounds);
             transition !converged {
                 true -> ReachingEventResult { ok: false, block_idx: 0u64, inst_pos: 0u64 },
                 _ -> {
@@ -284,12 +284,12 @@ public machine solve_reaching_event(
         n: u64,
         succ_offsets: @[u64],
         succ_targets: @[u64],
-        cone: @[bool],
+        cone: @[bool8],
         last_writes: @[BlockLastWrite],
         events: @mutable [LatticeEvent],
         round: u64,
         max_rounds: u64
-    ) -> bool
+    ) -> bool8
         requires n <= cone.length && n <= last_writes.length && n <= events.length && succ_offsets.length > n && round <= max_rounds
         terminates by max_rounds - round {
         transition round >= max_rounds {
@@ -313,11 +313,11 @@ public machine solve_reaching_event(
         n: u64,
         succ_offsets: @[u64],
         succ_targets: @[u64],
-        cone: @[bool],
+        cone: @[bool8],
         last_writes: @[BlockLastWrite],
         events: @mutable [LatticeEvent],
         b: u64,
-        any_changed: bool
+        any_changed: bool8
     ) -> RelaxResult
         requires n <= cone.length && n <= last_writes.length && n <= events.length && succ_offsets.length > n && b <= n
         terminates by n - b {
@@ -358,12 +358,12 @@ public machine solve_reaching_event(
     machine relax_succs(
         n: u64,
         succ_targets: @[u64],
-        cone: @[bool],
+        cone: @[bool8],
         events: @mutable [LatticeEvent],
         contrib: LatticeEvent,
         si: u64,
         s_end: u64,
-        any_changed: bool
+        any_changed: bool8
     ) -> RelaxResult
         requires n <= cone.length && n <= events.length && si <= s_end && s_end <= succ_targets.length
         terminates by s_end - si {

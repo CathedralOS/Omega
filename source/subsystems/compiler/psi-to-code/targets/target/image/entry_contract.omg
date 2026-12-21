@@ -26,7 +26,7 @@ public const ENTRY_PKG_LINUX_RISCV64: u8 = 14u8;
 public const ENTRY_PKG_COUNT: u64 = ENTRY_PKG_LINUX_RISCV64 as u64;
 
 public data EntryContractDigest [copy] {
-    valid: bool;
+    valid: bool8;
     package: u8;
     bytes: [u8; 32];
 }
@@ -143,7 +143,7 @@ public machine verify_entry_contract_digest(
     pkg: u8,
     source_bytes: @[u8],
     published: @[u8; 32]
-) -> bool {
+) -> bool8 {
     let expected: EntryContractDigest = entry_contract_digest_for_source(enc, pkg, source_bytes);
     expected.valid && |af|::digest32_eq(@expected.bytes, published)
 }

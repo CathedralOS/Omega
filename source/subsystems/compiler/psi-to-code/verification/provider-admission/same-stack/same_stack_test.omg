@@ -27,7 +27,7 @@ public machine with_same_stack_bufs<const Test: SameStackTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -146,7 +146,7 @@ public machine test_zero_byte_provider_leaf_exact_golden(
         0xd7u8
     ];
     // 0x2c7194780071e676 == 3202504279784351350
-    let ok: bool = rc == |ss|::ERR_OK && bufs.admitted_a.bytes == 0u64 && bufs.admitted_a.alignment == 16u64 && bufs.admitted_a.receipt == 19u64
+    let ok: bool8 = rc == |ss|::ERR_OK && bufs.admitted_a.bytes == 0u64 && bufs.admitted_a.alignment == 16u64 && bufs.admitted_a.receipt == 19u64
         && |ss|::digest_eq(@bufs.admitted_a.provider_plan_commitment, @sel_comm) && bufs.admitted_a.requirement_identity == 1u32 && bufs.admitted_a.report_identity == 0x2c7194780071e676u64
         && |ss|::digest_eq(@bufs.admitted_a.commitment, @expected_comm) && bufs.admitted_a.hosted_foreign_frame_count == 0u64;
     require_true(ok);
@@ -229,7 +229,7 @@ public machine test_hosted_foreign_frames_canonical_ordering(
     // Empty receipt slice is a no-op and preserves exact commitment.
     let empty: [[u8; 32]; 0] = [];
     let rc_empty: u8 = |ss|::with_hosted_foreign_frames(@mutable bufs.enc, @mutable bufs.admitted_a, @empty[..]);
-    let empty_unchanged: bool = rc_empty == |ss|::ERR_OK && |ss|::digest_eq(@bufs.admitted_a.commitment, @base_comm) && bufs.admitted_a.hosted_foreign_frame_count == 0u64;
+    let empty_unchanged: bool8 = rc_empty == |ss|::ERR_OK && |ss|::digest_eq(@bufs.admitted_a.commitment, @base_comm) && bufs.admitted_a.hosted_foreign_frame_count == 0u64;
 
     // Order-independent, duplicate-insensitive, incremental, and idempotent commitment parity.
     let d1: [u8; 32] = filled32(1u8);
@@ -242,7 +242,7 @@ public machine test_hosted_foreign_frames_canonical_ordering(
     let rc_hb2: u8 = |ss|::with_hosted_foreign_frames(@mutable bufs.enc, @mutable bufs.admitted_b, @part_2[..]);
     let rc_hb_repeat: u8 = |ss|::with_hosted_foreign_frames(@mutable bufs.enc, @mutable bufs.admitted_b, @set_a[..]);
 
-    let ok: bool = rca == |ss|::ERR_OK && rcb == |ss|::ERR_OK && empty_unchanged && rc_ha == |ss|::ERR_OK && rc_hb1 == |ss|::ERR_OK && rc_hb2 == |ss|::ERR_OK
+    let ok: bool8 = rca == |ss|::ERR_OK && rcb == |ss|::ERR_OK && empty_unchanged && rc_ha == |ss|::ERR_OK && rc_hb1 == |ss|::ERR_OK && rc_hb2 == |ss|::ERR_OK
         && rc_hb_repeat == |ss|::ERR_OK && !|ss|::digest_eq(@bufs.admitted_a.commitment, @base_comm) && |ss|::digest_eq(
         @bufs.admitted_a.commitment,
         @bufs.admitted_b.commitment

@@ -92,13 +92,13 @@ public data HostedBuiltinCatalogEntry [copy] {
 public data HostedScalarBindingInput [copy] {
     immediate_count: u64;
     runtime_count: u64;
-    imm_is_signed_integer: bool;
-    imm_has_known_width: bool;
+    imm_is_signed_integer: bool8;
+    imm_has_known_width: bool8;
     imm_width_bits: u16;
     imm_value: i64;
     imm_destination_reg: u8;
     runtime_source_kind: u8;
-    runtime_is_signed_i32: bool;
+    runtime_is_signed_i32: bool8;
 }
 
 public data HostedBuiltinChildInput [copy] {
@@ -110,8 +110,8 @@ public data HostedBuiltinChildInput [copy] {
     completion_claim_source_count: u64;
     completion_receipt_count: u64;
     completion_provider_custody_count: u64;
-    result_is_unit: bool;
-    has_object_function: bool;
+    result_is_unit: bool8;
+    has_object_function: bool8;
     function_text_offset: u64;
     settlement_code_offset: u64;
     installed_text_offset: u64;
@@ -137,16 +137,16 @@ public data InternalScalarSourceInput [copy] {
     scratch_byte_offset: u64;
     int_signed_value: i64;
     int_unsigned_value: u64;
-    bool_value: bool;
+    bool_value: bool8;
     definition_ordinal: u64;
     home_byte_offset: u64;
 }
 
 public data BuiltinScalarArgumentInput [copy] {
-    is_present: bool;
-    is_immediate: bool;
+    is_present: bool8;
+    is_immediate: bool8;
     source_value: u64;
-    immediate_is_signed: bool;
+    immediate_is_signed: bool8;
     immediate_value: i64;
     runtime_parameter_index: u32;
     runtime_source: InternalScalarSourceInput;
@@ -156,7 +156,7 @@ public data CallSiteOwnerInput [copy] {
     kind: u8;
     id: u64;
     action_ordinal: u32;
-    installation_work_role: bool;
+    installation_work_role: bool8;
 }
 
 public data InternalCallCustodyInput [copy] {
@@ -206,17 +206,17 @@ public machine target_wire_identity_bytes(
 // with 8-byte pointers and 8-byte pointer alignment.
 public machine hosted_builtin_supports_target(
     target: TargetIdentityDescriptor
-) -> bool {
-    let arch_ok: bool = target.architecture == ARCH_AARCH64 || target.architecture == ARCH_X86_64;
-    let obj_ok: bool = target.object_format == OBJ_ELF || target.object_format == OBJ_MACHO;
+) -> bool8 {
+    let arch_ok: bool8 = target.architecture == ARCH_AARCH64 || target.architecture == ARCH_X86_64;
+    let obj_ok: bool8 = target.object_format == OBJ_ELF || target.object_format == OBJ_MACHO;
     arch_ok && obj_ok && target.pointer_size == 8u64 && target.pointer_alignment == 8u64
 }
 
 // Mirrors `hosted_builtin_settlement`: matches closed execution/realization pairs.
 public machine lookup_hosted_builtin_settlement(
-    is_compiler_builtin: bool,
+    is_compiler_builtin: bool8,
     execution_tag: u8,
-    realization_matches: bool
+    realization_matches: bool8
 ) -> HostedBuiltinCatalogEntry {
     match is_compiler_builtin && realization_matches {
         false -> HostedBuiltinCatalogEntry {
@@ -259,11 +259,11 @@ public machine process_exit_argument_destination(
 // Mirrors `signed_immediate_fits_declared` (including parameterized-width rejection
 // from `hosted_builtins/width_tests.rs`).
 public machine signed_immediate_fits_declared(
-    is_signed_integer: bool,
-    has_known_width: bool,
+    is_signed_integer: bool8,
+    has_known_width: bool8,
     width_bits: u16,
     value: i64
-) -> bool {
+) -> bool8 {
     match is_signed_integer && has_known_width {
         false -> false,
         true ->
@@ -287,7 +287,7 @@ public machine bind_hosted_scalar_form(
     match builtin_kind == HOSTED_BUILTIN_EXIT_PROCESS_I32 {
         true -> {
             let expected_dest: u8 = process_exit_argument_destination(architecture);
-            let imm_ok: bool = input.immediate_count == 1u64 && input.runtime_count == 0u64 && input.imm_is_signed_integer && input.imm_has_known_width
+            let imm_ok: bool8 = input.immediate_count == 1u64 && input.runtime_count == 0u64 && input.imm_is_signed_integer && input.imm_has_known_width
                 && input.imm_width_bits == 32u16 && signed_immediate_fits_declared(
                 input.imm_is_signed_integer,
                 input.imm_has_known_width,
@@ -297,7 +297,7 @@ public machine bind_hosted_scalar_form(
             match imm_ok {
                 true -> BOUND_SCALAR_IMMEDIATE,
                 false -> {
-                    let runtime_ok: bool = input.immediate_count == 0u64 && input.runtime_count == 1u64 && input.runtime_source_kind == SCALAR_SRC_SELECTED_PROCESS_EXIT
+                    let runtime_ok: bool8 = input.immediate_count == 0u64 && input.runtime_count == 1u64 && input.runtime_source_kind == SCALAR_SRC_SELECTED_PROCESS_EXIT
                         && input.runtime_is_signed_i32;
                     match runtime_ok {
                         true -> BOUND_SCALAR_RUNTIME,
@@ -325,7 +325,7 @@ machine bytes_range_eq_loop(
     b_off: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires a_off <= a.length && len <= a.length - a_off
     requires b_off <= b.length && len <= b.length - b_off
     requires idx <= len
@@ -345,7 +345,7 @@ machine text_relocation_intersects_loop(
     span_start: u64,
     span_end: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= relocs.length
     terminates by relocs.length - idx {
     transition idx < relocs.length {
@@ -381,7 +381,7 @@ public machine validate_hosted_builtin_child(
                         bound_scalar_kind: BOUND_SCALAR_NONE
                     },
                 false -> {
-                    let has_extra: bool = input.extra_argument_count != 0u64 || input.byte_seq_argument_count != 0u64 || input.completion_claim_source_count != 0u64
+                    let has_extra: bool8 = input.extra_argument_count != 0u64 || input.byte_seq_argument_count != 0u64 || input.completion_claim_source_count != 0u64
                         || input.completion_receipt_count != 0u64 || input.completion_provider_custody_count != 0u64;
                     match has_extra {
                         true -> HostedBuiltinValidationResult {
@@ -422,7 +422,7 @@ public machine validate_hosted_builtin_child(
                                                                         bound_scalar_kind: bound
                                                                     },
                                                                 false -> {
-                                                                    let in_bounds: bool = input.settlement_code_offset <= function_bytes.length
+                                                                    let in_bounds: bool8 = input.settlement_code_offset <= function_bytes.length
                                                                         && input.byte_count <= function_bytes.length - input.settlement_code_offset
                                                                         && input.installed_text_offset <= object_text_bytes.length && input.byte_count <= object_text_bytes.length - input.installed_text_offset
                                                                         && input.installed_text_offset <= final_image_bytes.length && input.byte_count <= final_image_bytes.length - input.installed_text_offset;
@@ -433,7 +433,7 @@ public machine validate_hosted_builtin_child(
                                                                                 bound_scalar_kind: bound
                                                                             },
                                                                         false -> {
-                                                                            let fn_eq_obj: bool = bytes_range_eq_loop(
+                                                                            let fn_eq_obj: bool8 = bytes_range_eq_loop(
                                                                                 function_bytes,
                                                                                 input.settlement_code_offset,
                                                                                 object_text_bytes,
@@ -441,7 +441,7 @@ public machine validate_hosted_builtin_child(
                                                                                 input.byte_count,
                                                                                 0u64
                                                                             );
-                                                                            let obj_eq_img: bool = bytes_range_eq_loop(
+                                                                            let obj_eq_img: bool8 = bytes_range_eq_loop(
                                                                                 object_text_bytes,
                                                                                 input.installed_text_offset,
                                                                                 final_image_bytes,
@@ -688,7 +688,7 @@ public machine hosted_builtin_settlement_identity(
         false ->
             match scalar_argument.is_immediate {
                 true -> {
-                    let fits_i32: bool = scalar_argument.immediate_is_signed && scalar_argument.immediate_value >= -2147483648i64 && scalar_argument.immediate_value <= 2147483647i64;
+                    let fits_i32: bool8 = scalar_argument.immediate_is_signed && scalar_argument.immediate_value >= -2147483648i64 && scalar_argument.immediate_value <= 2147483647i64;
                     match !fits_i32 {
                         true -> SettlementIdentityResult { status: SETTLEMENT_ID_ERR_NON_I32_IMMEDIATE, digest: zero_id },
                         false -> {

@@ -76,7 +76,7 @@ public data ExecutionFactsSealResult [copy] {
 // Check strictly increasing order on a `u64` slice.
 public machine is_strictly_ordered_u64(
     rows: @[u64]
-) -> bool {
+) -> bool8 {
     transition rows.length <= 1u64 {
         true -> true,
         _ -> check(rows, 1u64)
@@ -85,7 +85,7 @@ public machine is_strictly_ordered_u64(
     machine check(
         rows: @[u64],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i >= 1u64 && i <= rows.length
         terminates by rows.length - i {
         transition i < rows.length {
@@ -104,7 +104,7 @@ public machine is_strictly_ordered_u64(
 public machine contains_sorted_u64(
     rows: @[u64],
     target: u64
-) -> bool {
+) -> bool8 {
     transition !is_strictly_ordered_u64(rows) {
         true -> false,
         _ -> search(rows, 0u64, rows.length, target)
@@ -115,7 +115,7 @@ public machine contains_sorted_u64(
         low_index: u64,
         remaining_span: u64,
         target: u64
-    ) -> bool
+    ) -> bool8
         requires low_index <= rows.length && remaining_span <= rows.length - low_index
         terminates by remaining_span {
         transition remaining_span > 0u64 {
@@ -154,7 +154,7 @@ public machine contains_sorted_u64(
 public machine is_sorted_subset_u64(
     sub: @[u64],
     sup: @[u64]
-) -> bool {
+) -> bool8 {
     transition !is_strictly_ordered_u64(sub) || !is_strictly_ordered_u64(sup) {
         true -> false,
         _ -> scan(sub, sup, 0u64, 0u64)
@@ -165,7 +165,7 @@ public machine is_sorted_subset_u64(
         sup: @[u64],
         si: u64,
         pi: u64
-    ) -> bool
+    ) -> bool8
         requires si <= sub.length && pi <= sup.length
         terminates by sup.length - pi {
         transition si < sub.length {
@@ -197,7 +197,7 @@ public machine entry_roster_matches(
     main_roots: @[u64],
     main_entry: u64,
     entries: @[EntrySummarySpan]
-) -> bool {
+) -> bool8 {
     transition !is_strictly_ordered_u64(main_roots) {
         true -> false,
         _ -> scan(main_roots, main_entry, entries, 0u64, 0u64)
@@ -209,7 +209,7 @@ public machine entry_roster_matches(
         entries: @[EntrySummarySpan],
         ri: u64,
         ei: u64
-    ) -> bool
+    ) -> bool8
         requires ri <= main_roots.length && ei <= entries.length
         terminates by main_roots.length - ri {
         transition ri < main_roots.length {
@@ -242,7 +242,7 @@ public machine find_entry_summary(
     entries: @[EntrySummarySpan],
     entry: u64
 ) -> u64 {
-    let ordered: bool = match entries.length <= 1u64 {
+    let ordered: bool8 = match entries.length <= 1u64 {
         true -> true,
         _ -> entries_strictly_ordered(entries, 1u64)
     };
@@ -254,7 +254,7 @@ public machine find_entry_summary(
     machine entries_strictly_ordered(
         entries: @[EntrySummarySpan],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i >= 1u64 && i <= entries.length
         terminates by entries.length - i {
         transition i < entries.length {
@@ -340,7 +340,7 @@ public machine seal_execution_facts(
     transition roots.work_schedule_marker > 4294967295u64 {
         true -> ExecutionFactsSealResult { error: EXEC_FACTS_ERR_WORK_SCHEDULE_OVERFLOW, identity: zero },
         _ -> {
-            let main_ordered: bool = is_strictly_ordered_u64(main_roots) && is_strictly_ordered_u64(main_reached) && is_sorted_subset_u64(
+            let main_ordered: bool8 = is_strictly_ordered_u64(main_roots) && is_strictly_ordered_u64(main_reached) && is_sorted_subset_u64(
                 main_roots,
                 main_reached
             );
@@ -382,14 +382,14 @@ public machine seal_execution_facts(
         transition i < entries.length {
             true -> {
                 let e: EntrySummarySpan = entries[i];
-                let bounds_ok: bool = e.roots_start <= roots_pool.length && e.roots_len <= roots_pool.length - e.roots_start && e.reached_start <= reached_pool.length
+                let bounds_ok: bool8 = e.roots_start <= roots_pool.length && e.roots_len <= roots_pool.length - e.roots_start && e.reached_start <= reached_pool.length
                     && e.reached_len <= reached_pool.length - e.reached_start && e.bytes_start <= bytes_pool.length && e.bytes_len <= bytes_pool.length - e.bytes_start;
                 transition !bounds_ok {
                     true -> EXEC_FACTS_ERR_SUMMARY_UNORDERED,
                     _ -> {
                         let rs: @[u64] = roots_pool[e.roots_start..e.roots_start + e.roots_len];
                         let rc: @[u64] = reached_pool[e.reached_start..e.reached_start + e.reached_len];
-                        let ok_ord: bool = is_strictly_ordered_u64(rs) && is_strictly_ordered_u64(rc) && is_sorted_subset_u64(rs, rc);
+                        let ok_ord: bool8 = is_strictly_ordered_u64(rs) && is_strictly_ordered_u64(rc) && is_sorted_subset_u64(rs, rc);
                         transition !ok_ord {
                             true -> EXEC_FACTS_ERR_SUMMARY_UNORDERED,
                             _ -> {

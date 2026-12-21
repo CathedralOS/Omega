@@ -39,21 +39,21 @@ public const RES_CUSTODY_ERR_MISSING_DURABLE_OFFSET: u8 = 7u8;
 public const RES_CUSTODY_ERR_STRUCTURAL_CAPTURE: u8 = 8u8;
 
 public data StructuralResultLayoutCheck [copy] {
-    has_scalar_ref_codec: bool;
+    has_scalar_ref_codec: bool8;
     scalar_ref_codec: u64;
-    has_declared_codec: bool;
+    has_declared_codec: bool8;
     declared_codec: u64;
-    shape_is_integer: bool;
+    shape_is_integer: bool8;
     shape_byte_size: u32;
     shape_alignment: u16;
-    placement_is_integer: bool;
+    placement_is_integer: bool8;
     placement_byte_size: u32;
     placement_alignment: u16;
-    placement_single_register: bool;
-    placement_complete_scalar: bool;
-    operation_matches_invocation: bool;
-    result_target_declared: bool;
-    result_type_declared: bool;
+    placement_single_register: bool8;
+    placement_complete_scalar: bool8;
+    operation_matches_invocation: bool8;
+    result_target_declared: bool8;
+    result_type_declared: bool8;
     matching_slot_count: u64;
     storage_byte_size: u32;
     storage_alignment: u16;
@@ -69,45 +69,45 @@ public data CaptureInstRow [copy] {
     byte_offset: u32;
     byte_size: u32;
     imm_u64: u64;
-    has_memory_access: bool;
-    memory_access_valid: bool;
-    prov_matches_invocation: bool;
+    has_memory_access: bool8;
+    memory_access_valid: bool8;
+    prov_matches_invocation: bool8;
 }
 
 public data AbiTransportVregRow [copy] {
-    is_abi_transport: bool;
+    is_abi_transport: bool8;
     instruction_id: u32;
     target_id: u64;
     byte_offset: u32;
 }
 
 public data DirectResultLocationRow [copy] {
-    is_register: bool;
+    is_register: bool8;
     value_byte_offset: u32;
     byte_size: u32;
     result_vreg: u32;
 }
 
 public data IndirectTraceResult [copy] {
-    ok: bool;
+    ok: bool8;
     prepared_inst_id: u32;
 }
 
 public data ScalarResultCustodyInput [copy] {
     result_kind: u8;
-    has_placement: bool;
-    has_scalar_shape: bool;
+    has_placement: bool8;
+    has_scalar_shape: bool8;
     defining_operation: u64;
-    invocation_has_operation: bool;
+    invocation_has_operation: bool8;
     invocation_operation: u64;
-    home_shape_matches: bool;
-    placement_shape_matches: bool;
-    placement_complete_scalar: bool;
-    has_return_transport: bool;
-    has_normalization_inst: bool;
+    home_shape_matches: bool8;
+    placement_shape_matches: bool8;
+    placement_complete_scalar: bool8;
+    has_return_transport: bool8;
+    has_normalization_inst: bool8;
     scalar_kind: u8;
     int_bits: u16;
-    placement_is_indirect: bool;
+    placement_is_indirect: bool8;
     norm_inst_id: u32;
     norm_kind: u8;
     norm_operand_count: u8;
@@ -120,7 +120,7 @@ public data ScalarResultCustodyInput [copy] {
     norm_prov_values_len: u8;
     norm_prov_value_0: u64;
     home_source_value: u64;
-    output_origin_is_inst_result: bool;
+    output_origin_is_inst_result: bool8;
     output_origin_inst_id: u32;
     output_origin_source_value: u64;
 }
@@ -137,8 +137,8 @@ public data ScalarResultCustodyOutcome [copy] {
 
 public machine verify_structural_result_layout(
     c: StructuralResultLayoutCheck
-) -> bool {
-    let layout_matches: bool = match c.has_scalar_ref_codec {
+) -> bool8 {
+    let layout_matches: bool8 = match c.has_scalar_ref_codec {
         true ->
             c.has_declared_codec && c.declared_codec == c.scalar_ref_codec && c.shape_is_integer && c.shape_byte_size == SCALAR_REF_BYTE_SIZE
                 && c.shape_alignment == SCALAR_REF_ALIGNMENT && c.placement_is_integer && c.placement_byte_size == SCALAR_REF_ADDRESS_BYTE_SIZE
@@ -252,7 +252,7 @@ machine transport_vreg_matches(
     inst_id: u32,
     target_id: u64,
     byte_offset: u32
-) -> bool {
+) -> bool8 {
     let idx: u64 = vreg as u64;
     match idx >= vregs.length {
         true -> false,
@@ -284,7 +284,7 @@ machine verify_direct_locations_loop(
                 true -> 18446744073709551615u64,
                 false -> {
                     let cur: CaptureInstRow = block_insts[pos];
-                    let is_float_bits: bool = cur.kind == CAP_INST_FLOAT32_TO_BITS || cur.kind == CAP_INST_FLOAT64_TO_BITS;
+                    let is_float_bits: bool8 = cur.kind == CAP_INST_FLOAT32_TO_BITS || cur.kind == CAP_INST_FLOAT64_TO_BITS;
                     match is_float_bits {
                         true -> {
                             let expected_kind: u8 = match loc.byte_size == 4u32 {
@@ -295,7 +295,7 @@ machine verify_direct_locations_loop(
                                         false -> CAP_INST_OTHER
                                     }
                             };
-                            let conv_ok: bool = cur.kind == expected_kind && cur.operand_count == 2u8 && cur.op0_vreg == loc.result_vreg && transport_vreg_matches(
+                            let conv_ok: bool8 = cur.kind == expected_kind && cur.operand_count == 2u8 && cur.op0_vreg == loc.result_vreg && transport_vreg_matches(
                                 vregs,
                                 cur.op1_vreg,
                                 cur.inst_id,
@@ -307,7 +307,7 @@ machine verify_direct_locations_loop(
                                 true -> 18446744073709551615u64,
                                 false -> {
                                     let st: CaptureInstRow = block_insts[store_pos];
-                                    let st_ok: bool = (st.kind == CAP_INST_STORE || st.kind == CAP_INST_STORE_PACKED) && st.operand_count == 2u8
+                                    let st_ok: bool8 = (st.kind == CAP_INST_STORE || st.kind == CAP_INST_STORE_PACKED) && st.operand_count == 2u8
                                         && st.byte_offset == loc.value_byte_offset && st.byte_size == loc.byte_size && st.op0_vreg == pointer_vreg
                                         && st.op1_vreg == cur.op1_vreg && st.memory_access_valid;
                                     match !st_ok {
@@ -328,7 +328,7 @@ machine verify_direct_locations_loop(
                             }
                         },
                         false -> {
-                            let st_ok: bool = (cur.kind == CAP_INST_STORE || cur.kind == CAP_INST_STORE_PACKED) && cur.operand_count == 2u8 && cur.byte_offset == loc.value_byte_offset
+                            let st_ok: bool8 = (cur.kind == CAP_INST_STORE || cur.kind == CAP_INST_STORE_PACKED) && cur.operand_count == 2u8 && cur.byte_offset == loc.value_byte_offset
                                 && cur.byte_size == loc.byte_size && cur.op0_vreg == pointer_vreg && cur.op1_vreg == loc.result_vreg && cur.memory_access_valid;
                             match !st_ok {
                                 true -> 18446744073709551615u64,
@@ -362,9 +362,9 @@ public machine verify_direct_result_capture_stores(
     pointer_vreg: u32,
     expected_target_id: u64,
     shape_byte_size: u32,
-    has_scalar_ref_codec: bool,
+    has_scalar_ref_codec: bool8,
     scalar_ref_codec: u64
-) -> bool {
+) -> bool8 {
     let next_pos: u64 = verify_direct_locations_loop(block_insts, vregs, locations, 0u64, first_store_pos, pointer_vreg, expected_target_id, shape_byte_size);
     match next_pos == 18446744073709551615u64 {
         true -> false,
@@ -377,10 +377,10 @@ public machine verify_direct_result_capture_stores(
                         false -> {
                             let mat: CaptureInstRow = block_insts[next_pos];
                             let st: CaptureInstRow = block_insts[next_pos + 1u64];
-                            let mat_ok: bool = mat.kind == CAP_INST_MATERIALIZE_I64 && mat.operand_count == 1u8 && mat.imm_u64 == scalar_ref_codec
+                            let mat_ok: bool8 = mat.kind == CAP_INST_MATERIALIZE_I64 && mat.operand_count == 1u8 && mat.imm_u64 == scalar_ref_codec
                                 && transport_vreg_matches(vregs, mat.op0_vreg, mat.inst_id, expected_target_id, SCALAR_REF_CODEC_BYTE_OFFSET)
                                 && mat.prov_matches_invocation;
-                            let st_ok: bool = st.kind == CAP_INST_STORE && st.operand_count == 2u8 && st.byte_offset == SCALAR_REF_CODEC_BYTE_OFFSET
+                            let st_ok: bool8 = st.kind == CAP_INST_STORE && st.operand_count == 2u8 && st.byte_offset == SCALAR_REF_CODEC_BYTE_OFFSET
                                 && st.byte_size == SCALAR_REF_CODEC_BYTE_SIZE && st.op0_vreg == pointer_vreg && st.op1_vreg == mat.op0_vreg && st.memory_access_valid;
                             mat_ok && st_ok
                         }
@@ -438,7 +438,7 @@ public machine verify_foreign_scalar_result_custody(
                         normalization_inst_id: 0u32
                     },
                 false -> {
-                    let owner_shape_ok: bool = input.has_scalar_shape && input.invocation_has_operation && input.defining_operation == input.invocation_operation
+                    let owner_shape_ok: bool8 = input.has_scalar_shape && input.invocation_has_operation && input.defining_operation == input.invocation_operation
                         && input.home_shape_matches && input.placement_shape_matches && input.placement_complete_scalar;
                     match !owner_shape_ok {
                         true -> ScalarResultCustodyOutcome {
@@ -468,7 +468,7 @@ public machine verify_foreign_scalar_result_custody(
                                                 normalization_inst_id: 0u32
                                             },
                                         false -> {
-                                            let prov_ok: bool = input.norm_operand_count == 2u8 && input.transport_result_reg_count == 1u8 && input.transport_result_reg_0 == input.norm_input_vreg
+                                            let prov_ok: bool8 = input.norm_operand_count == 2u8 && input.transport_result_reg_count == 1u8 && input.transport_result_reg_0 == input.norm_input_vreg
                                                 && input.norm_prov_ops_len == 1u8 && input.norm_prov_op_0 == input.invocation_operation && input.norm_prov_values_len == 1u8
                                                 && input.norm_prov_value_0 == input.home_source_value && input.output_origin_is_inst_result && input.output_origin_inst_id == input.norm_inst_id
                                                 && input.output_origin_source_value == input.home_source_value;

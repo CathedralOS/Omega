@@ -25,13 +25,13 @@ public data PointerSlot [copy] {
     byte_offset: u32;
     indices_start: u64;
     indices_end: u64;
-    scalar_descriptor: bool;
+    scalar_descriptor: bool8;
 }
 
 public data ReferenceSourceGeometry [copy] {
     region_root: u64;
-    uses_borrowed_backing: bool;
-    readable: bool;
+    uses_borrowed_backing: bool8;
+    readable: bool8;
     selected: u64;
     byte_offset: u32;
     pointer_slot_count: u64;
@@ -39,17 +39,17 @@ public data ReferenceSourceGeometry [copy] {
 }
 
 public data OptU64 [copy] {
-    some: bool;
+    some: bool8;
     value: u64;
 }
 
 public data ApplyBorrowedResult [copy] {
-    ok: bool;
+    ok: bool8;
     geometry: ReferenceSourceGeometry;
 }
 
 public data CollectionWindowResult [copy] {
-    ok: bool;
+    ok: bool8;
     offset: u32;
     element_count: u64;
     extent_kind: u8;
@@ -59,13 +59,13 @@ public data CollectionWindowResult [copy] {
 
 machine is_valid_borrow_access(
     access: u8
-) -> bool {
+) -> bool8 {
     access == |ops|::ACCESS_SHARED || access == |ops|::ACCESS_EXCLUSIVE || access == |si|::ACCESS_WRITE_ONLY_BORROW
 }
 
 machine is_power_of_two_u64(
     v: u64
-) -> bool {
+) -> bool8 {
     v > 0u64 && (v & (v - 1u64)) == 0u64
 }
 
@@ -73,12 +73,12 @@ machine is_power_of_two_u64(
 public machine borrow_crossing_admissible(
     granted_access: u8,
     requested_access: u8,
-    has_more_referents: bool
-) -> bool {
+    has_more_referents: bool8
+) -> bool8 {
     transition !is_valid_borrow_access(granted_access) || !is_valid_borrow_access(requested_access) {
         true -> false,
         _ -> {
-            let access_ok: bool = granted_access == requested_access || (granted_access == |ops|::ACCESS_EXCLUSIVE && (requested_access == |ops|::ACCESS_SHARED
+            let access_ok: bool8 = granted_access == requested_access || (granted_access == |ops|::ACCESS_EXCLUSIVE && (requested_access == |ops|::ACCESS_SHARED
                 || requested_access == |si|::ACCESS_WRITE_ONLY_BORROW));
             transition access_ok {
                 false -> false,
@@ -90,19 +90,19 @@ public machine borrow_crossing_admissible(
 
 // Mirrors `bounded_byte_field_borrow` access/multiplicity/qualification guard in `byte_views.rs`.
 public machine bounded_byte_borrow_access_valid(
-    owned: bool,
+    owned: bool8,
     source_access: u8,
     arg_access: u8,
     source_mult: u8,
-    has_quals: bool,
-    has_proj_quals: bool
-) -> bool {
-    let shared_owned_storage: bool = !owned && source_access == |ops|::ACCESS_OWNED && arg_access == |ops|::ACCESS_SHARED;
-    let pair_ok: bool = shared_owned_storage || (source_access == |ops|::ACCESS_EXCLUSIVE && (arg_access == |ops|::ACCESS_SHARED || arg_access == |ops|::ACCESS_EXCLUSIVE
+    has_quals: bool8,
+    has_proj_quals: bool8
+) -> bool8 {
+    let shared_owned_storage: bool8 = !owned && source_access == |ops|::ACCESS_OWNED && arg_access == |ops|::ACCESS_SHARED;
+    let pair_ok: bool8 = shared_owned_storage || (source_access == |ops|::ACCESS_EXCLUSIVE && (arg_access == |ops|::ACCESS_SHARED || arg_access == |ops|::ACCESS_EXCLUSIVE
         || arg_access == |si|::ACCESS_WRITE_ONLY_BORROW)) || (source_access == |ops|::ACCESS_SHARED && arg_access == |ops|::ACCESS_SHARED) || (source_access == |si|::ACCESS_WRITE_ONLY_BORROW
         && arg_access == |si|::ACCESS_WRITE_ONLY_BORROW);
-    let quals_ok: bool = !has_proj_quals && !((owned || arg_access != |ops|::ACCESS_SHARED) && has_quals);
-    let write_only_ok: bool = owned || arg_access != |si|::ACCESS_WRITE_ONLY_BORROW;
+    let quals_ok: bool8 = !has_proj_quals && !((owned || arg_access != |ops|::ACCESS_SHARED) && has_quals);
+    let write_only_ok: bool8 = owned || arg_access != |si|::ACCESS_WRITE_ONLY_BORROW;
     pair_ok && source_mult == MULT_UNRESTRICTED && quals_ok && write_only_ok
 }
 
@@ -111,26 +111,26 @@ public machine collection_view_access_valid(
     source_access: u8,
     arg_access: u8,
     source_mult: u8,
-    activation_claim_bytes: bool
-) -> bool {
-    let reading_pair: bool = arg_access == |ops|::ACCESS_SHARED || arg_access == |ops|::ACCESS_EXCLUSIVE;
-    let mutating_pair: bool = arg_access == |ops|::ACCESS_EXCLUSIVE || arg_access == |si|::ACCESS_WRITE_ONLY_BORROW;
-    let access_ok: bool = (source_access == |ops|::ACCESS_EXCLUSIVE && reading_pair) || (source_access == |ops|::ACCESS_SHARED && arg_access == |ops|::ACCESS_SHARED)
+    activation_claim_bytes: bool8
+) -> bool8 {
+    let reading_pair: bool8 = arg_access == |ops|::ACCESS_SHARED || arg_access == |ops|::ACCESS_EXCLUSIVE;
+    let mutating_pair: bool8 = arg_access == |ops|::ACCESS_EXCLUSIVE || arg_access == |si|::ACCESS_WRITE_ONLY_BORROW;
+    let access_ok: bool8 = (source_access == |ops|::ACCESS_EXCLUSIVE && reading_pair) || (source_access == |ops|::ACCESS_SHARED && arg_access == |ops|::ACCESS_SHARED)
         || (source_access == |ops|::ACCESS_OWNED && (arg_access == |ops|::ACCESS_SHARED || mutating_pair));
-    let mult_valid: bool = source_mult <= MULT_LINEAR;
-    let mult_ok: bool = source_mult == MULT_UNRESTRICTED || (source_mult == MULT_AFFINE && source_access == |ops|::ACCESS_OWNED && reading_pair)
+    let mult_valid: bool8 = source_mult <= MULT_LINEAR;
+    let mult_ok: bool8 = source_mult == MULT_UNRESTRICTED || (source_mult == MULT_AFFINE && source_access == |ops|::ACCESS_OWNED && reading_pair)
         || (source_mult == MULT_AFFINE && (source_access == |ops|::ACCESS_EXCLUSIVE || source_access == |si|::ACCESS_WRITE_ONLY_BORROW)) || activation_claim_bytes;
     access_ok && mult_valid && mult_ok
 }
 
 // Mirrors `scalar_access_within_storage` in `field_access.rs`.
 public machine scalar_access_within_storage(
-    root_is_descriptor_frame: bool,
+    root_is_descriptor_frame: bool8,
     root_byte_size: u32,
     offset: u32,
     bytes: u32,
     elements: @[|si|::RuntimeElement]
-) -> bool {
+) -> bool8 {
     transition root_is_descriptor_frame {
         true -> true,
         _ -> |si|::runtime_span_within_storage(offset as u64, bytes as u64, elements, root_byte_size as u64)
@@ -143,7 +143,7 @@ public machine whole_representation_length_scale(
     source_align: u64,
     target_size: u64,
     target_align: u64,
-    layouts_match: bool
+    layouts_match: bool8
 ) -> OptU64 {
     transition source_size == 0u64 || target_size == 0u64 || !is_power_of_two_u64(source_align) || !is_power_of_two_u64(target_align) {
         true -> OptU64 { some: false, value: 0u64 },
@@ -167,7 +167,7 @@ public machine apply_borrowed_element_index(
     slots: @mutable [PointerSlot],
     elements: @mutable [|si|::RuntimeElement],
     fixed_offset: u32,
-    has_selector: bool,
+    has_selector: bool8,
     sel_el: |si|::RuntimeElement
 ) -> ApplyBorrowedResult
     requires geom.pointer_slot_count < slots.length
@@ -177,7 +177,7 @@ public machine apply_borrowed_element_index(
         true -> 1u64,
         _ -> 0u64
     };
-    let indices_fit: bool = slot_indices_can_shift(@slots[..], 0u64, geom.pointer_slot_count, count);
+    let indices_fit: bool8 = slot_indices_can_shift(@slots[..], 0u64, geom.pointer_slot_count, count);
     transition !indices_fit {
         true -> ApplyBorrowedResult { ok: false, geometry: geom },
         _ -> {
@@ -214,13 +214,13 @@ public machine apply_borrowed_element_index(
         i: u64,
         len: u64,
         delta: u64
-    ) -> bool
+    ) -> bool8
         requires i <= len && len < slots.length && delta <= 1u64
         terminates by len - i {
         transition i < len {
             true -> {
                 let s: PointerSlot = slots[i];
-                let ok_here: bool = s.indices_start <= 18446744073709551615u64 - delta && s.indices_end <= 18446744073709551615u64 - delta;
+                let ok_here: bool8 = s.indices_start <= 18446744073709551615u64 - delta && s.indices_end <= 18446744073709551615u64 - delta;
                 transition ok_here {
                     false -> false,
                     _ -> slot_indices_can_shift(slots, i + 1u64, len, delta)
@@ -296,7 +296,7 @@ public machine apply_borrowed_element_index(
         slots: @mutable [PointerSlot],
         elements: @mutable [|si|::RuntimeElement],
         new_byte_offset: u32,
-        has_selector: bool,
+        has_selector: bool8,
         sel_el: |si|::RuntimeElement
     ) -> ApplyBorrowedResult
         requires geom.pointer_slot_count < slots.length
@@ -327,7 +327,7 @@ public machine apply_borrowed_element_index(
     machine prepend_element(
         elements: @mutable [|si|::RuntimeElement],
         el_count: u64,
-        has_selector: bool,
+        has_selector: bool8,
         sel_el: |si|::RuntimeElement
     ) -> u64
         requires el_count <= elements.length
@@ -348,7 +348,7 @@ public machine apply_borrowed_element_index(
 
 // Mirrors `collection_view_region_geometry` window/extent/storage-size bounds in `collection_views.rs`.
 public machine compute_collection_window(
-    has_window: bool,
+    has_window: bool8,
     win_start: u64,
     win_end: u64,
     extent_kind: u8,
@@ -356,9 +356,9 @@ public machine compute_collection_window(
     live_length_header: u32,
     element_stride: u32,
     storage_kind: u8,
-    has_rep_source_stride: bool,
+    has_rep_source_stride: bool8,
     rep_source_stride: u64,
-    has_rep: bool,
+    has_rep: bool8,
     base_offset: u32,
     selected_size: u32
 ) -> CollectionWindowResult {
@@ -475,9 +475,9 @@ public machine compute_collection_window(
         out_extent_val: u64,
         element_stride: u32,
         storage_kind: u8,
-        has_rep_source_stride: bool,
+        has_rep_source_stride: bool8,
         rep_source_stride: u64,
-        has_rep: bool,
+        has_rep: bool8,
         base_offset: u32,
         selected_size: u32
     ) -> CollectionWindowResult {
@@ -535,9 +535,9 @@ public machine compute_collection_window(
         out_extent_kind: u8,
         element_count: u64,
         element_stride: u32,
-        has_rep_source_stride: bool,
+        has_rep_source_stride: bool8,
         rep_source_stride: u64,
-        has_rep: bool
+        has_rep: bool8
     ) -> |si|::MulU64Res {
         transition storage_kind == STORAGE_BORROWED {
             true -> {
@@ -572,7 +572,7 @@ public machine case_projection_admissible(
     geom: ReferenceSourceGeometry,
     endpoint: u64,
     slots: @[PointerSlot]
-) -> bool
+) -> bool8
     requires geom.pointer_slot_count <= slots.length {
     transition geom.selected != endpoint || !geom.readable || geom.element_count != 0u64 {
         true -> false,
@@ -583,7 +583,7 @@ public machine case_projection_admissible(
         slots: @[PointerSlot],
         i: u64,
         len: u64
-    ) -> bool
+    ) -> bool8
         requires i <= len && len <= slots.length
         terminates by len - i {
         transition i < len {

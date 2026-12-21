@@ -22,7 +22,7 @@ public data DiscoveryBlockSpan [copy] {
 
 public data EdgeUse [copy] {
     register: u32;
-    is_read_role: bool;
+    is_read_role: bool8;
 }
 
 public data ReductionSite [copy] {
@@ -30,23 +30,23 @@ public data ReductionSite [copy] {
     root_instruction_id: u32;
     kind: u8;
     depth: u64;
-    shared: bool;
-    constrained: bool;
+    shared: bool8;
+    constrained: bool8;
 }
 
 public data DiscoveryChain [copy] {
     depth: u32;
-    shared: bool;
-    constrained: bool;
-    extended: bool;
+    shared: bool8;
+    constrained: bool8;
+    extended: bool8;
 }
 
 public data DiscoveryOutcome [copy] {
     site_count: u64;
     remaining_extent: u64;
     remaining_sites: u64;
-    hit_extent_limit: bool;
-    hit_site_limit: bool;
+    hit_extent_limit: bool8;
+    hit_site_limit: bool8;
 }
 
 machine sum_block_rows_loop(
@@ -322,7 +322,7 @@ machine scan_block_rows_loop(
 data EmitResult [copy] {
     site_count: u64;
     remaining_sites: u64;
-    hit_site_limit: bool;
+    hit_site_limit: bool8;
 }
 
 machine emit_block_sites_loop(

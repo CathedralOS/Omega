@@ -20,7 +20,7 @@ public data AbstractResult [copy] {
 }
 
 public data OptAbstractResult [copy] {
-    some: bool;
+    some: bool8;
     value: AbstractResult;
 }
 
@@ -40,7 +40,7 @@ public data ValueBinding [copy] {
 public data AssemblyRegisterMaterialization [copy] {
     kind: u8;
     immediate_bits: u64;
-    immediate_signed: bool;
+    immediate_signed: bool8;
 }
 
 public data AssemblyRegisterVersion [copy] {
@@ -110,6 +110,6 @@ public machine func_result_get_scalar(
 
 public machine func_result_is_structural(
     res: AbstractFunctionResult
-) -> bool {
+) -> bool8 {
     res.kind == FUNC_RESULT_STRUCTURAL
 }

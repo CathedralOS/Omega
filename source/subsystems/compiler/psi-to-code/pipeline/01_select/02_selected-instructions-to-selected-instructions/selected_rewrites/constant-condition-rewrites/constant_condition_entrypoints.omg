@@ -8,14 +8,14 @@ use dead_compare.omg as dc;
 // 1. constant_boolean.omg
 public machine ccr_declared_bool_consumer(
     semantic_kind: u8
-) -> bool {
+) -> bool8 {
     |cb|::declared_bool_consumer(semantic_kind)
 }
 
 // 2. constant_branch.omg
 public machine ccr_declared_branch_consumer(
     semantic_kind: u8
-) -> bool {
+) -> bool8 {
     |cbr|::declared_branch_consumer(semantic_kind)
 }
 

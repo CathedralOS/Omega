@@ -20,10 +20,10 @@ public const FMA_ERR_NOT_X86_PROFILE: u8 = 1u8;
 public const FMA_ERR_REQUIRES_AVX_AND_FMA3: u8 = 2u8;
 
 public data X86ScalarFmaProvider [copy] {
-    present: bool;
+    present: bool8;
     profile: u8;
-    has_avx: bool;
-    has_fma3: bool;
+    has_avx: bool8;
+    has_fma3: bool8;
 }
 
 public data DeployedFmaResult [copy] {
@@ -33,7 +33,7 @@ public data DeployedFmaResult [copy] {
 
 public machine profile_is_x86_64(
     profile: u8
-) -> bool {
+) -> bool8 {
     profile == PROFILE_LINUX_X64 || profile == PROFILE_WINDOWS_X64 || profile == PROFILE_MACOS_X64 || profile == PROFILE_UEFI_X64
 }
 
@@ -48,7 +48,7 @@ public machine deployed_fma(
         has_avx: false,
         has_fma3: false
     };
-    let valid_fmt: bool = format == |sc|::IEEE_FMT_BINARY32 || format == |sc|::IEEE_FMT_BINARY64;
+    let valid_fmt: bool8 = format == |sc|::IEEE_FMT_BINARY32 || format == |sc|::IEEE_FMT_BINARY64;
     match !profile_is_x86_64(profile) || !valid_fmt {
         true -> DeployedFmaResult { error: FMA_ERR_NOT_X86_PROFILE, provider: empty },
         _ ->
@@ -61,7 +61,7 @@ public machine deployed_fma(
 
 public machine attach_deployed_fma(
     realization: |cat|::NearestIeeeFloatArithmeticRealization,
-    requires_x86_fma3: bool,
+    requires_x86_fma3: bool8,
     profile: u8,
     deployment: X86ScalarFmaProvider
 ) -> |cat|::OptRealization {

@@ -34,7 +34,7 @@ public data BoundAcknowledgementInterruptEntry [copy] {
     application: u32;
     gate_byte_offset: u32;
     machine_id: u64;
-    has_error_code: bool;
+    has_error_code: bool8;
 }
 
 public data BoundFatalInterruptEntry [copy] {
@@ -57,7 +57,7 @@ public data BoundInterruptEntry [copy] {
     placement_index: u64;
     application: u32;
     callback_function_hash: u64;
-    has_table_placements: bool;
+    has_table_placements: bool8;
 }
 
 public data BoundInterruptHelper [copy] {
@@ -89,7 +89,7 @@ const INLINE_MERGE_SCRATCH_CAP: u64 = 64u64;
 // Mirrors `x86_vector_has_error_code`: whether x86-64 hardware delivery pushes an error code.
 public machine x86_vector_has_error_code(
     vector: u32
-) -> bool {
+) -> bool8 {
     match vector < 32u32 {
         true -> ((X86_ERROR_CODE_VECTOR_MASK >> vector) & 1u32) != 0u32,
         _ -> false
@@ -101,7 +101,7 @@ public machine is_acknowledgement_application(
     inst: BoundInterruptInstallation,
     ack_entries: @[BoundAcknowledgementInterruptEntry],
     application: u32
-) -> bool {
+) -> bool8 {
     match inst.acknowledgement_application == application {
         true -> true,
         _ -> scan(ack_entries, application, 0u64)
@@ -111,7 +111,7 @@ public machine is_acknowledgement_application(
         entries: @[BoundAcknowledgementInterruptEntry],
         app: u32,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= entries.length
         terminates by entries.length - i {
         transition i < entries.length {
@@ -166,8 +166,8 @@ public const COLLECT_ENTRIES_OVERFLOW: u64 = 18446744073709551615u64;
 
 data GatherEntriesResult [copy] {
     count: u64;
-    already_sorted: bool;
-    overflow: bool;
+    already_sorted: bool8;
+    overflow: bool8;
 }
 
 machine gather_matching_entries(
@@ -178,7 +178,7 @@ machine gather_matching_entries(
     i: u64,
     w: u64,
     last_app: u32,
-    already_sorted: bool
+    already_sorted: bool8
 ) -> GatherEntriesResult
     requires i <= src.length
     requires w <= dst.length
@@ -191,7 +191,7 @@ machine gather_matching_entries(
                     match w < dst.length {
                         true -> {
                             let entry: BoundInterruptEntry = src[i];
-                            let next_sorted: bool = already_sorted && (w == 0u64 || last_app <= entry.application);
+                            let next_sorted: bool8 = already_sorted && (w == 0u64 || last_app <= entry.application);
                             dst[w] = entry;
                             gather_matching_entries(src, m, op, dst, i + 1u64, w + 1u64, entry.application, next_sorted)
                         },

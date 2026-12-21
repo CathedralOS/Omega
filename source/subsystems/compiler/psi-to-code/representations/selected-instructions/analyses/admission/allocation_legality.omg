@@ -70,7 +70,7 @@ public data SpanComputeResult [copy] {
 }
 
 public data FunctionCounts [copy] {
-    ok: bool;
+    ok: bool8;
     virtual_register_count: u64;
     point_count: u64;
     candidate_count: u64;
@@ -187,7 +187,7 @@ machine action_matches_block(
     idx: u64,
     block: u32,
     point: u32
-) -> bool
+) -> bool8
     requires idx <= len
     terminates by len - idx {
     transition (idx >= len || start > actions.length || idx >= actions.length - start) {
@@ -212,7 +212,7 @@ machine frag_contains_point(
     start: u64,
     fpos: u64,
     point: u32
-) -> bool {
+) -> bool8 {
     transition (fpos > 0u64 && start <= frags.length && fpos - 1u64 < frags.length - start) {
         true -> {
             let idx: u64 = start + (fpos - 1u64);
@@ -233,7 +233,7 @@ machine frag_contains_block_point(
     fpos: u64,
     block: u32,
     point: u32
-) -> bool {
+) -> bool8 {
     transition (fpos > 0u64 && start <= frags.length && fpos - 1u64 < frags.length - start) {
         true -> {
             let idx: u64 = start + (fpos - 1u64);
@@ -254,7 +254,7 @@ public machine unit_active_at_point(
     frags: @[UnitFragment],
     actions: @[UnitAction],
     point: u32
-) -> bool {
+) -> bool8 {
     transition (row.frags_start > frags.length || row.frags_len > frags.length - row.frags_start || row.actions_start > actions.length || row.actions_len > actions.length - row.actions_start) {
         true -> true,
         false -> {
@@ -281,7 +281,7 @@ public machine unit_active_in_block_at_point(
     actions: @[UnitAction],
     block: u32,
     point: u32
-) -> bool {
+) -> bool8 {
     transition (row.frags_start > frags.length || row.frags_len > frags.length - row.frags_start || row.actions_start > actions.length || row.actions_len > actions.length - row.actions_start) {
         true -> true,
         false -> {
@@ -355,7 +355,7 @@ machine arch_row_active(
     actions: @[UnitAction],
     block: u32,
     point: u32
-) -> bool {
+) -> bool8 {
     transition (ridx < arch_len && ridx < arch_units.length) {
         true -> unit_active_in_block_at_point(arch_units[ridx], frags, actions, block, point),
         false -> false
@@ -373,7 +373,7 @@ machine units_conflict_arch(
     actions: @[UnitAction],
     block: u32,
     point: u32
-) -> bool
+) -> bool8
     requires offset <= u_len
     terminates by u_len - offset {
     transition (u_start > all_units.length || u_len > all_units.length - u_start || arch_len > arch_units.length) {
@@ -401,7 +401,7 @@ machine units_any_reserved(
     offset: u64,
     reserved: @[u16],
     reserved_len: u64
-) -> bool
+) -> bool8
     requires offset <= u_len
     terminates by u_len - offset {
     transition (u_start > all_units.length || u_len > all_units.length - u_start || reserved_len > reserved.length) {
@@ -431,8 +431,8 @@ public machine view_conflicts_at_point(
     actions: @[UnitAction],
     block: u32,
     point: u32,
-    check_write_units: bool
-) -> bool {
+    check_write_units: bool8
+) -> bool8 {
     transition (reserved_len > reserved.length || !|avail|::is_non_decreasing_u16(reserved, reserved_len) || arch_len > arch_units.length) {
         true -> true,
         false -> {
@@ -474,12 +474,12 @@ public machine view_conflicts_at_point(
 }
 
 data CandidateCollectResult [copy] {
-    ok: bool;
+    ok: bool8;
     pool_len: u64;
 }
 
 machine try_push_candidate(
-    ok: bool,
+    ok: bool8,
     vid: u16,
     views: @[|avail|::RegisterViewDesc],
     view_len: u64,
@@ -492,7 +492,7 @@ machine try_push_candidate(
     actions: @[UnitAction],
     block: u32,
     point: u32,
-    check_write_units: bool,
+    check_write_units: bool8,
     out_pool: @mutable [u16],
     out_pos: u64
 ) -> CandidateCollectResult {
@@ -553,7 +553,7 @@ machine collect_unconstrained_candidates_loop(
     actions: @[UnitAction],
     block: u32,
     point: u32,
-    check_write_units: bool,
+    check_write_units: bool8,
     out_pool: @mutable [u16],
     out_pos: u64
 ) -> CandidateCollectResult
@@ -566,7 +566,7 @@ machine collect_unconstrained_candidates_loop(
                 true -> CandidateCollectResult { ok: true, pool_len: out_pos },
                 false -> {
                     let vid: u16 = class_view_ids[cv_start + offset];
-                    let ok: bool = |fv|::binary_search_u16_slice(available, avail_start, avail_len, vid);
+                    let ok: bool8 = |fv|::binary_search_u16_slice(available, avail_start, avail_len, vid);
                     let pushed: CandidateCollectResult = try_push_candidate(
                         ok,
                         vid,
@@ -624,7 +624,7 @@ machine slices_equal_u16(
     b_start: u64,
     len: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= len
     terminates by len - offset {
     transition (offset >= len) {
@@ -649,7 +649,7 @@ machine is_write_point(
     o_len: u64,
     offset: u64,
     point: u32
-) -> bool
+) -> bool8
     requires offset <= o_len
     terminates by o_len - offset {
     transition (offset >= o_len || o_start > occurrences.length || offset >= occurrences.length - o_start) {
@@ -671,7 +671,7 @@ machine prev_span_matches(
     pool: @[u16],
     cand_start: u64,
     cand_len: u64
-) -> bool {
+) -> bool8 {
     transition (span_count > frag_span_offset && span_count > 0u64 && span_count - 1u64 < out_spans.length) {
         true -> {
             let prev: LegalitySpan = out_spans[span_count - 1u64];
@@ -704,7 +704,7 @@ machine merge_or_push_span(
     cand_start: u64,
     cand_len: u64
 ) -> SpanComputeResult {
-    let can_merge: bool = prev_span_matches(out_spans, frag_span_offset, span_count, pool, cand_start, cand_len);
+    let can_merge: bool8 = prev_span_matches(out_spans, frag_span_offset, span_count, pool, cand_start, cand_len);
     transition (can_merge && span_count > 0u64 && span_count - 1u64 < out_spans.length) {
         true -> {
             let prev: LegalitySpan = out_spans[span_count - 1u64];
@@ -760,7 +760,7 @@ machine merge_or_push_span(
 machine first_vfrag_block(
     vfrags: @[VirtualFragment],
     vf_start: u64,
-    has_entry: bool
+    has_entry: bool8
 ) -> u32 {
     transition (has_entry && vf_start < vfrags.length) {
         true -> vfrags[vf_start].block,
@@ -771,7 +771,7 @@ machine first_vfrag_block(
 machine first_vfrag_start(
     vfrags: @[VirtualFragment],
     vf_start: u64,
-    has_entry: bool
+    has_entry: bool8
 ) -> u32 {
     transition (has_entry && vf_start < vfrags.length) {
         true -> vfrags[vf_start].start,
@@ -786,7 +786,7 @@ machine resolve_fixed_at_point(
     c_len: u64,
     block: u32,
     point: u32,
-    has_entry: bool,
+    has_entry: bool8,
     entry_block: u32,
     entry_point: u32
 ) -> |fv|::FixedViewResult {
@@ -801,7 +801,7 @@ machine occurrences_valid_loop(
     o_start: u64,
     o_len: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires o_start <= occurrences.length && o_len <= occurrences.length - o_start && offset <= o_len
     terminates by o_len - offset {
     transition (offset >= o_len) {
@@ -840,12 +840,12 @@ public machine compute_live_point_spans(
     occurrences: @[VirtualOccurrence],
     o_start: u64,
     o_len: u64,
-    has_owner: bool,
+    has_owner: bool8,
     owner_view: u16,
     out_spans: @mutable [LegalitySpan],
     out_pool: @mutable [u16]
 ) -> SpanComputeResult {
-    let bad_slices: bool = class_desc.views_start > class_view_ids.length || class_desc.views_len > class_view_ids.length - class_desc.views_start
+    let bad_slices: bool8 = class_desc.views_start > class_view_ids.length || class_desc.views_len > class_view_ids.length - class_desc.views_start
         || avail_start > available.length || avail_len > available.length - avail_start || view_len > views.length || reserved_len > reserved.length
         || !|avail|::is_non_decreasing_u16(reserved, reserved_len) || arch_len > arch_units.length || vf_start > vfrags.length || vf_len > vfrags.length - vf_start
         || c_start > constraints.length || c_len > constraints.length - c_start || o_start > occurrences.length || o_len > occurrences.length - o_start;
@@ -880,7 +880,7 @@ public machine compute_live_point_spans(
                         c_start,
                         c_len
                     );
-                    let has_entry: bool = vf_len > 0u64 && vf_start < vfrags.length;
+                    let has_entry: bool8 = vf_len > 0u64 && vf_start < vfrags.length;
                     let entry_block: u32 = first_vfrag_block(vfrags, vf_start, has_entry);
                     let entry_point: u32 = first_vfrag_start(vfrags, vf_start, has_entry);
                     compute_vfrags_loop(
@@ -951,7 +951,7 @@ machine compute_vfrags_loop(
     o_start: u64,
     o_len: u64,
     pinned: |fv|::FixedViewResult,
-    has_entry: bool,
+    has_entry: bool8,
     entry_block: u32,
     entry_point: u32,
     out_spans: @mutable [LegalitySpan],
@@ -1102,7 +1102,7 @@ machine compute_frag_points_loop(
     o_start: u64,
     o_len: u64,
     pinned: |fv|::FixedViewResult,
-    has_entry: bool,
+    has_entry: bool8,
     entry_block: u32,
     entry_point: u32,
     out_spans: @mutable [LegalitySpan],
@@ -1135,7 +1135,7 @@ machine compute_frag_points_loop(
                         cand_pool_len: pool_len
                     },
                 false -> {
-                    let is_write: bool = is_write_point(occurrences, o_start, o_len, 0u64, point);
+                    let is_write: bool8 = is_write_point(occurrences, o_start, o_len, 0u64, point);
                     let cand_start: u64 = pool_len;
                     transition (fixed.status == |fv|::FIXED_ONE) {
                         true -> {
@@ -1822,12 +1822,12 @@ machine zero_early_offsets_loop(
 }
 
 public data EarlyClobberCsrResult [copy] {
-    ok: bool;
+    ok: bool8;
     total_entries: u64;
 }
 
 public data ClassCellIndexResult [copy] {
-    ok: bool;
+    ok: bool8;
     index: u64;
 }
 
@@ -1837,7 +1837,7 @@ machine count_early_by_reg_loop(
     early_count: u64,
     early_offsets: @mutable [u64],
     entry_index: u64
-) -> bool
+) -> bool8
     requires early_count <= early_regs.length && reg_count < early_offsets.length && entry_index <= early_count
     terminates by early_count - entry_index {
     transition entry_index >= early_count {
@@ -1895,7 +1895,7 @@ machine scatter_early_by_reg_loop(
     write_cursors: @mutable [u64],
     flat_early_indices: @mutable [u64],
     entry_index: u64
-) -> bool
+) -> bool8
     requires early_count <= early_regs.length && reg_count <= write_cursors.length && entry_index <= early_count
     terminates by early_count - entry_index {
     transition entry_index >= early_count {

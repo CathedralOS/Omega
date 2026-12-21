@@ -21,7 +21,7 @@ public const I32_MAX_U64: u64 = 2147483647u64;
 public const AARCH64_MAX_PAYLOAD_BYTES: u64 = 1048576u64;
 
 public data WriteLineLayoutResult [copy] {
-    valid: bool;
+    valid: bool8;
     data_start: u64;
     data_end: u64;
     total_bytes: u64;
@@ -35,10 +35,10 @@ public data LinuxWriteLineSettlement [copy] {
     scalar_argument_count: u64;
     runtime_scalar_argument_count: u64;
     argument_count: u64;
-    argument_matches_custody: bool;
-    custody_argument_path_is_empty: bool;
-    custody_is_borrowed_view_byte_sequence: bool;
-    native_result_is_unit: bool;
+    argument_matches_custody: bool8;
+    custody_argument_path_is_empty: bool8;
+    custody_is_borrowed_view_byte_sequence: bool8;
+    native_result_is_unit: bool8;
     settlement_code_offset: u64;
     settlement_byte_count: u64;
     custody_code_offset: u64;
@@ -118,11 +118,11 @@ machine x86_64_rel32_target_matches(
     bytes: @[u8],
     field_offset: u64,
     expected_target: u64
-) -> bool
+) -> bool8
     requires bytes.length >= 4u64 && field_offset <= bytes.length - 4u64 {
     let raw_word: u32 = read_u32_le(bytes, field_offset);
     let next_rip: u64 = field_offset + 4u64;
-    let is_negative: bool = (raw_word & 2147483648u32) != 0u32;
+    let is_negative: bool8 = (raw_word & 2147483648u32) != 0u32;
     match is_negative {
         false -> {
             let delta_pos: u64 = raw_word as u64;
@@ -139,7 +139,7 @@ machine x86_64_rel32_target_matches(
 machine slices_equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     transition left.length == right.length {
         false -> false,
         true -> compare_byte(left, right, 0u64)
@@ -149,7 +149,7 @@ machine slices_equal(
         left: @[u8],
         right: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= left.length && left.length == right.length
         terminates by left.length - byte_index {
         transition byte_index < left.length {
@@ -168,7 +168,7 @@ machine bytes_all_zero(
     bytes: @[u8],
     start_offset: u64,
     end_offset: u64
-) -> bool
+) -> bool8
     requires start_offset <= end_offset && end_offset <= bytes.length {
     check_zero(bytes, start_offset, end_offset)
 
@@ -176,7 +176,7 @@ machine bytes_all_zero(
         bytes: @[u8],
         byte_offset: u64,
         end_offset: u64
-    ) -> bool
+    ) -> bool8
         requires byte_offset <= end_offset && end_offset <= bytes.length
         terminates by end_offset - byte_offset {
         transition byte_offset < end_offset {
@@ -195,7 +195,7 @@ machine bytes_all_zero(
 public machine x86_64_write_line_decode_matches(
     bytes: @[u8],
     expected_literal: @[u8]
-) -> bool {
+) -> bool8 {
     transition bytes.length >= X86_64_WRITE_LINE_CODE_BYTES {
         false -> false,
         true -> {
@@ -209,16 +209,16 @@ public machine x86_64_write_line_decode_matches(
                             && expected_literal.length == literal_len {
                         false -> false,
                         true -> {
-                            let prefix_ok: bool = bytes[0u64] == 191u8 && bytes[1u64] == 1u8 && bytes[2u64] == 0u8 && bytes[3u64] == 0u8 && bytes[4u64] == 0u8
+                            let prefix_ok: bool8 = bytes[0u64] == 191u8 && bytes[1u64] == 1u8 && bytes[2u64] == 0u8 && bytes[3u64] == 0u8 && bytes[4u64] == 0u8
                                 && bytes[5u64] == 72u8 && bytes[6u64] == 141u8 && bytes[7u64] == 53u8 && x86_64_rel32_target_matches(
                                 bytes,
                                 8u64,
                                 layout.data_start
                             ) && bytes[12u64] == 186u8;
-                            let syscall_loop_ok: bool = bytes[17u64] == 184u8 && bytes[18u64] == 1u8 && bytes[19u64] == 0u8 && bytes[20u64] == 0u8
+                            let syscall_loop_ok: bool8 = bytes[17u64] == 184u8 && bytes[18u64] == 1u8 && bytes[19u64] == 0u8 && bytes[20u64] == 0u8
                                 && bytes[21u64] == 0u8 && bytes[22u64] == 15u8 && bytes[23u64] == 5u8 && bytes[24u64] == 72u8 && bytes[25u64] == 133u8
                                 && bytes[26u64] == 192u8 && bytes[27u64] == 15u8 && bytes[28u64] == 142u8 && x86_64_rel32_target_matches(bytes, 29u64, 50u64);
-                            let retry_and_trap_ok: bool = bytes[33u64] == 72u8 && bytes[34u64] == 1u8 && bytes[35u64] == 198u8 && bytes[36u64] == 72u8
+                            let retry_and_trap_ok: bool8 = bytes[33u64] == 72u8 && bytes[34u64] == 1u8 && bytes[35u64] == 198u8 && bytes[36u64] == 72u8
                                 && bytes[37u64] == 41u8 && bytes[38u64] == 194u8 && bytes[39u64] == 15u8 && bytes[40u64] == 133u8 && x86_64_rel32_target_matches(
                                 bytes,
                                 41u64,
@@ -245,7 +245,7 @@ public machine x86_64_write_line_decode_matches(
 public machine aarch64_write_line_decode_matches(
     bytes: @[u8],
     expected_literal: @[u8]
-) -> bool {
+) -> bool8 {
     transition bytes.length >= 48u64 {
         false -> false,
         true -> {
@@ -255,7 +255,7 @@ public machine aarch64_write_line_decode_matches(
             transition (adr & 2667577375u32) == 268435457u32 && (low & 4292870175u32) == 3531603970u32 {
                 false -> false,
                 true -> {
-                    let has_movk: bool = (high & 4292870175u32) == 4070572034u32;
+                    let has_movk: bool8 = (high & 4292870175u32) == 4070572034u32;
                     let low_imm: u32 = (low >> 5u32) & 65535u32;
                     let length_u32: u32 = match has_movk {
                         true -> low_imm | (((high >> 5u32) & 65535u32) << 16u32),
@@ -281,14 +281,14 @@ public machine aarch64_write_line_decode_matches(
                                 false -> false,
                                 true -> {
                                     let loop_base: u64 = call_word_index * 4u64;
-                                    let loop_ok: bool = read_u32_le(bytes, loop_base) == 3531606024u32 && read_u32_le(bytes, loop_base + 4u64) == 3531604000u32
+                                    let loop_ok: bool8 = read_u32_le(bytes, loop_base) == 3531606024u32 && read_u32_le(bytes, loop_base + 4u64) == 3531604000u32
                                         && read_u32_le(bytes, loop_base + 8u64) == 3556769793u32 && read_u32_le(bytes, loop_base + 12u64) == 4043309087u32
                                         && read_u32_le(bytes, loop_base + 16u64) == 1409286317u32 && read_u32_le(bytes, loop_base + 20u64) == 2332033057u32
                                         && read_u32_le(bytes, loop_base + 24u64) == 3942645826u32 && read_u32_le(bytes, loop_base + 28u64) == 1426063169u32;
                                     let skip_branch: u32 = read_u32_le(bytes, skip_byte_offset);
                                     let brk_word: u32 = read_u32_le(bytes, brk_byte_offset);
                                     let total_words: u64 = layout.total_bytes / 4u64;
-                                    let skip_ok: bool = (skip_branch & 4227858432u32) == 335544320u32 && total_words >= skip_word_index && ((skip_branch & 67108863u32) as u64) == total_words - skip_word_index
+                                    let skip_ok: bool8 = (skip_branch & 4227858432u32) == 335544320u32 && total_words >= skip_word_index && ((skip_branch & 67108863u32) as u64) == total_words - skip_word_index
                                         && brk_word == 3558866944u32;
                                     match loop_ok && skip_ok {
                                         false -> false,
@@ -315,11 +315,11 @@ public machine aarch64_write_line_decode_matches(
 public machine linux_write_line_custody_is_exact(
     settlement: @LinuxWriteLineSettlement,
     function_bytes: @[u8],
-    has_function_bytes: bool,
+    has_function_bytes: bool8,
     expected_literal: @[u8]
-) -> bool {
-    let arch_supported: bool = settlement.architecture == ARCH_X86_64 || settlement.architecture == ARCH_AARCH64;
-    let contract_ok: bool = settlement.realization_kind == REALIZATION_LINUX_WRITE_LINE && settlement.byte_sequence_argument_count == 1u64 && settlement.object_format == OBJECT_FORMAT_ELF
+) -> bool8 {
+    let arch_supported: bool8 = settlement.architecture == ARCH_X86_64 || settlement.architecture == ARCH_AARCH64;
+    let contract_ok: bool8 = settlement.realization_kind == REALIZATION_LINUX_WRITE_LINE && settlement.byte_sequence_argument_count == 1u64 && settlement.object_format == OBJECT_FORMAT_ELF
         && arch_supported && settlement.scalar_argument_count == 0u64 && settlement.runtime_scalar_argument_count == 0u64 && settlement.argument_count == 1u64
         && settlement.argument_matches_custody && settlement.custody_argument_path_is_empty && settlement.custody_is_borrowed_view_byte_sequence
         && settlement.native_result_is_unit;
@@ -334,7 +334,7 @@ public machine linux_write_line_custody_is_exact(
                 false -> false,
                 true -> {
                     let data_len: u64 = layout.data_end - layout.data_start;
-                    let offsets_ok: bool = settlement.settlement_byte_count == layout.total_bytes && settlement.custody_code_offset == settlement.settlement_code_offset
+                    let offsets_ok: bool8 = settlement.settlement_byte_count == layout.total_bytes && settlement.custody_code_offset == settlement.settlement_code_offset
                         && settlement.custody_code_byte_count == layout.data_start && settlement.settlement_code_offset <= 18446744073709551615u64 - layout.data_start
                         && settlement.settlement_code_offset + layout.data_start == settlement.custody_data_offset && settlement.custody_data_byte_count == data_len;
                     transition offsets_ok {
@@ -375,7 +375,7 @@ machine attr_key_less(
     off_a: u64,
     m_b: u64,
     off_b: u64
-) -> bool {
+) -> bool8 {
     m_a < m_b || (m_a == m_b && off_a < off_b)
 }
 
@@ -383,7 +383,7 @@ machine attribution_offsets_sorted_soa_loop(
     machines: @[u64],
     code_offsets: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires machines.length == code_offsets.length && idx <= machines.length
     terminates by machines.length - idx {
     match idx >= machines.length {
@@ -405,7 +405,7 @@ machine attribution_offsets_sorted_soa_loop(
 public machine attribution_offsets_sorted_soa(
     machines: @[u64],
     code_offsets: @[u64]
-) -> bool {
+) -> bool8 {
     match machines.length != code_offsets.length {
         true -> false,
         false -> attribution_offsets_sorted_soa_loop(machines, code_offsets, 0u64)

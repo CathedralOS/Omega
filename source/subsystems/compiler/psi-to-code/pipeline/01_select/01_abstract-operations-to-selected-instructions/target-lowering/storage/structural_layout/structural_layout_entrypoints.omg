@@ -18,14 +18,14 @@ public machine sl_valid_value_shape(
 // 2. reference_and_primitive_projections.omg
 public machine sl_is_valid_endpoint_kind(
     endpoint_kind: u8
-) -> bool {
+) -> bool8 {
     |ref_proj|::is_valid_endpoint_kind(endpoint_kind)
 }
 
 // 3. runtime_storage_projection.omg
 public machine sl_is_valid_leaf_mode(
     leaf_mode: u8
-) -> bool {
+) -> bool8 {
     |storage_proj|::is_valid_leaf_mode(leaf_mode)
 }
 

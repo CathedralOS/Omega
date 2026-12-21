@@ -16,7 +16,7 @@ public data CopyPair [copy] {
 
 public data ParallelCopyResult [copy] {
     op_count: u64;
-    ok: bool;
+    ok: bool8;
 }
 
 public data CfgEdgePair [copy] {
@@ -94,12 +94,12 @@ public machine emit_parallel_edge_copies(
 public machine is_any_scc_irreducible(
     node_count: u64,
     scc_count: u64,
-    reachable: @[bool],
+    reachable: @[bool8],
     scc_of: @[u64],
     scc_sizes: @[u64],
     edges: @[CfgEdgePair],
     first_entry_scratch: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match (node_count > reachable.length) || (node_count > scc_of.length) || (scc_count > scc_sizes.length) || (scc_count > first_entry_scratch.length) {
         true -> true,
         _ ->
@@ -116,7 +116,7 @@ public machine is_any_scc_irreducible(
         sizes: @[u64],
         count: u64,
         scc_index: u64
-    ) -> bool
+    ) -> bool8
         requires count <= sizes.length
         requires scc_index <= count
         terminates by count - scc_index {
@@ -150,13 +150,13 @@ public machine is_any_scc_irreducible(
     machine scan_edges(
         n_nodes: u64,
         n_sccs: u64,
-        reach: @[bool],
+        reach: @[bool8],
         node_scc: @[u64],
         sizes: @[u64],
         edge_list: @[CfgEdgePair],
         first_entry: @mutable [u64],
         edge_index: u64
-    ) -> bool
+    ) -> bool8
         requires n_nodes <= reach.length
         requires n_nodes <= node_scc.length
         requires n_sccs <= sizes.length
@@ -328,14 +328,14 @@ data Frontier [copy] {
 public data ScopeOpenEntry [copy] {
     open_pos: u64;
     close_pos: u64;
-    is_loop: bool;
+    is_loop: bool8;
     label_id: u64;
 }
 
 machine scope_open_comes_after(
     left_entry: ScopeOpenEntry,
     right_entry: ScopeOpenEntry
-) -> bool {
+) -> bool8 {
     match left_entry.open_pos != right_entry.open_pos {
         true -> left_entry.open_pos > right_entry.open_pos,
         false ->
@@ -354,7 +354,7 @@ machine scope_opens_is_sorted_loop(
     entries: @[ScopeOpenEntry],
     entry_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length && idx <= entry_count
     terminates by entry_count - idx {
     transition idx >= entry_count {

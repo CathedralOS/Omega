@@ -18,7 +18,7 @@ public machine run_aegraph_trial_test<const Test: AegraphTrialTestFn>()
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -471,7 +471,7 @@ public machine test_wired_all_aegraph_trial_entrypoints()
 machine reuse_key(
     machine_id: u64,
     model_sig: u64,
-    has_ranges: bool,
+    has_ranges: bool8,
     input_sig: u64
 ) -> |ru|::ReuseSnapshotKey {
     |ru|::ReuseSnapshotKey {

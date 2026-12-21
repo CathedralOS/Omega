@@ -15,7 +15,7 @@ public machine run_provider_installation_and_bindings_test<const Test: ProviderI
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -569,7 +569,7 @@ machine fill_unbounded_nb_sorted(
     transition i < n_rows {
         true -> {
             let phase: u64 = i % 4;
-            let in_scope: bool = phase != 3;
+            let in_scope: bool8 = phase != 3;
             let kind: u64 = match phase == 0 {
                 true -> |pib|::NB_IMPORT,
                 _ ->

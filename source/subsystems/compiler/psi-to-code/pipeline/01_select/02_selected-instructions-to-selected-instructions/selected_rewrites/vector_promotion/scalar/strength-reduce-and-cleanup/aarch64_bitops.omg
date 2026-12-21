@@ -52,8 +52,8 @@ machine blend_order(
     let masked: |cp|::ProducerEntry = producer_at(producers, masked_reg, generation, PACKED_AND);
     let left: |cp|::ProducerEntry = producer_at(producers, masked.src0, generation, PACKED_XOR);
     let right: |cp|::ProducerEntry = producer_at(producers, masked.src1, generation, PACKED_XOR);
-    let left_matches: bool = left.tag == PACKED_XOR && (left.src0 == base || left.src1 == base);
-    let right_matches: bool = right.tag == PACKED_XOR && (right.src0 == base || right.src1 == base);
+    let left_matches: bool8 = left.tag == PACKED_XOR && (left.src0 == base || left.src1 == base);
+    let right_matches: bool8 = right.tag == PACKED_XOR && (right.src0 == base || right.src1 == base);
     match masked.tag == PACKED_AND && (left_matches || right_matches) {
         true -> {
             let diff: |cp|::ProducerEntry = match left_matches {
@@ -137,9 +137,9 @@ machine unchanged(
 // A fresh generation describes one block. The returned producer indices let
 // the caller transfer provenance before dead-code elimination.
 public machine fold_packed_bitop(
-    is_aarch64: bool,
-    has_bsl_row: bool,
-    has_bic_row: bool,
+    is_aarch64: bool8,
+    has_bsl_row: bool8,
+    has_bic_row: bool8,
     row: |cp|::PackedInstRow,
     position: u32,
     producers: @mutable [|cp|::ProducerEntry],
@@ -184,8 +184,8 @@ public machine fold_packed_bitop(
                 },
                 _ -> unchanged(row)
             };
-            let all_ones: bool = row.kind == PACKED_INTEGER_EQ && row.op0 == row.op1;
-            let single_use_bitop: bool = (row.kind == PACKED_XOR || row.kind == PACKED_AND) && row.single_use_dst && !row.has_edges;
+            let all_ones: bool8 = row.kind == PACKED_INTEGER_EQ && row.op0 == row.op1;
+            let single_use_bitop: bool8 = (row.kind == PACKED_XOR || row.kind == PACKED_AND) && row.single_use_dst && !row.has_edges;
             match dst < producers.length {
                 true ->
                     match rewrite.transfer_first == NO_TRANSFER && (all_ones || single_use_bitop) {

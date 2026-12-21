@@ -92,9 +92,9 @@ machine endpoint(
     domain: u64,
     peer: u64,
     tag: u32,
-    copy: bool,
-    scatter: bool
-) -> bool
+    copy: bool8,
+    scatter: bool8
+) -> bool8
     requires domain < DOMAIN_LIMIT && peer < DOMAIN_LIMIT {
     let row: |recolor|::RecolorDomain = placement.domains[domain];
     transition copy {
@@ -142,11 +142,11 @@ machine index_edges(
     placement: @mutable Placement,
     count: u64,
     edges: @[|exact|::SolverEdge],
-    early: bool,
-    copy: bool,
-    scatter: bool,
+    early: bool8,
+    copy: bool8,
+    scatter: bool8,
     index: u64
-) -> bool
+) -> bool8
     requires index <= edges.length && count <= DOMAIN_LIMIT
     terminates by edges.length - index {
     transition index < edges.length {
@@ -183,7 +183,7 @@ machine rows(
     index: u64,
     conflicts: u32,
     copies: u32,
-    prefix: bool
+    prefix: bool8
 )
     requires index <= masks.length && masks.length <= DOMAIN_LIMIT
     terminates by masks.length - index {
@@ -280,7 +280,7 @@ machine preferred_view(
 machine assign(
     placement: @mutable Placement,
     homes: @[u64],
-    seed: bool,
+    seed: bool8,
     domain: u64,
     missing: u64
 ) -> u64
@@ -334,7 +334,7 @@ machine verify(
     placement: @Placement,
     count: u64,
     domain: u64
-) -> bool
+) -> bool8
     requires domain <= count && count <= DOMAIN_LIMIT
     terminates by count - domain {
     transition domain < count {
@@ -372,7 +372,7 @@ machine valid_masks(
     masks: @[u64],
     allowed: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= masks.length
     terminates by masks.length - index {
     transition index < masks.length {
@@ -393,9 +393,9 @@ public machine place_homes(
     interference: @[|exact|::SolverEdge],
     early: @[|exact|::SolverEdge],
     copies: @[|exact|::SolverEdge],
-    use_incumbent: bool,
+    use_incumbent: bool8,
     homes: @mutable [u64]
-) -> bool {
+) -> bool8 {
     mutable placement: Placement;
     placement.volatile_views = 0u64;
     let count: u64 = masks.length;
@@ -409,7 +409,7 @@ public machine place_homes(
         true -> {
             prepare_views(views, @mutable placement, 0u64);
             rows(@mutable placement, masks, 0u64, 0u32, 0u32, false);
-            let counted: bool = index_edges(@mutable placement, count, interference, false, false, false, 0u64) && index_edges(
+            let counted: bool8 = index_edges(@mutable placement, count, interference, false, false, false, 0u64) && index_edges(
                 @mutable placement,
                 count,
                 early,
@@ -432,7 +432,7 @@ public machine place_homes(
                 true -> {
                     let missing: u64 = assign(@mutable placement, @homes[..], use_incumbent, 0u64, DOMAIN_LIMIT);
                     let members: [u32; 1] = [0u32];
-                    let repaired: bool = missing == DOMAIN_LIMIT || (!use_incumbent && missing < count && |recolor|::recolor_repair(
+                    let repaired: bool8 = missing == DOMAIN_LIMIT || (!use_incumbent && missing < count && |recolor|::recolor_repair(
                         count,
                         @placement.domains[..],
                         @members[..],
@@ -475,7 +475,7 @@ public machine place_homes(
 public machine place_scalar_homes(
     problem: @|exact|::SolverProblem,
     homes: @mutable [u64]
-) -> bool {
+) -> bool8 {
     transition problem.view_count <= 64u64 && problem.domain_count <= 32u64 && problem.interference_len <= 128u64 && problem.early_len <= 128u64
             && problem.copies_len <= 128u64 {
         false -> false,

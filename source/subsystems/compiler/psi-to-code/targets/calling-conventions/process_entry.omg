@@ -14,15 +14,15 @@ public const REPLAY_ALPHA: u8 = 4u8;
 public const REPLAY_LINUX_RISCV64: u8 = 5u8;
 
 public data PhysicalArrival [copy] {
-    valid: bool;
+    valid: bool8;
     calling_convention: u8;
     policy: u8;
     parameter_count: u8;
     parameter_shapes: [|voc|::ValueShape; 4];
-    has_result: bool;
+    has_result: bool8;
     result_shape: |voc|::ValueShape;
     replay_kind: u8;
-    has_entry_stack_closure: bool;
+    has_entry_stack_closure: bool8;
 }
 
 public data ProcessEntryPlan [copy] {

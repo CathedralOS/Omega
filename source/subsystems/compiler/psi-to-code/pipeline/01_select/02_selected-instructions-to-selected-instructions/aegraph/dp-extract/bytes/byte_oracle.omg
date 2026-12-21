@@ -18,7 +18,7 @@ public const ORACLE_ERR_INVALID_PLAN: u8 = 6u8;
 public const ORACLE_ERR_NO_SOLUTION: u8 = 7u8;
 
 public data OracleChoice [copy] {
-    has_bytes: bool;
+    has_bytes: bool8;
     bytes: u32;
     children_start: u32;
     children_len: u32;
@@ -37,7 +37,7 @@ public data OracleSearchFrame [copy] {
 
 public data OracleVerifyFrame [copy] {
     class_index: u64;
-    leaving: bool;
+    leaving: bool8;
 }
 
 public data OracleOutcome [copy] {
@@ -47,18 +47,18 @@ public data OracleOutcome [copy] {
 
 public data OracleWorkspace {
     minimum: [u32; 256];
-    reached: [bool; 256];
+    reached: [bool8; 256];
     incoming: [u64; 256];
     pending: [u64; 1024];
-    demanded: [bool; 256];
+    demanded: [bool8; 256];
     order: [u64; 256];
-    plan_has: [bool; 256];
+    plan_has: [bool8; 256];
     plan_choice: [u64; 256];
-    best_has: [bool; 256];
+    best_has: [bool8; 256];
     best_choice: [u64; 256];
     frames: [OracleSearchFrame; 257];
-    active: [bool; 256];
-    complete: [bool; 256];
+    active: [bool8; 256];
+    complete: [bool8; 256];
     verify_stack: [OracleVerifyFrame; 1024];
 }
 
@@ -99,7 +99,7 @@ machine push_roots_pending_loop(
     pending: @mutable [u64],
     pending_len: @mutable u64,
     root_index: u64
-) -> bool
+) -> bool8
     requires pending.length == 1024u64 && root_index <= roots.length
     terminates by roots.length - root_index {
     transition root_index < roots.length {
@@ -460,7 +460,7 @@ machine compute_minimum_costs(
         _ -> {
             init_min_costs_arrays_loop(ws, 0u64);
             mutable pending_len: u64 = 0u64;
-            let seeded: bool = push_roots_pending_loop(roots, @mutable ws.pending[..], @mutable pending_len, 0u64);
+            let seeded: bool8 = push_roots_pending_loop(roots, @mutable ws.pending[..], @mutable pending_len, 0u64);
             match !seeded {
                 true -> ORACLE_ERR_GRAPH_LIMIT,
                 _ -> {
@@ -609,7 +609,7 @@ machine branch_and_bound_loop(
     order_len: @mutable u64,
     remaining_budget: @mutable u64,
     ceiling: @mutable u64,
-    has_best: @mutable bool,
+    has_best: @mutable bool8,
     steps_left: u64
 ) -> u8
     requires class_count <= 256u64 && class_count <= classes.length
@@ -804,7 +804,7 @@ public machine oracle_solve(
                                 _ -> budget
                             };
                             mutable ceiling: u64 = ORACLE_MAX_U64;
-                            mutable has_best: bool = false;
+                            mutable has_best: bool8 = false;
                             let search_steps: u64 = sat_add_u64(sat_add_u64(remaining, remaining), 512u64);
                             let search_status: u8 = branch_and_bound_loop(
                                 class_count,
@@ -887,7 +887,7 @@ machine verify_dfs_loop(
     classes: @[OracleClassSpan],
     choices: @[OracleChoice],
     child_edges: @[u32],
-    plan_has: @[bool],
+    plan_has: @[bool8],
     plan_choice: @[u64],
     ws: @mutable OracleWorkspace,
     stack_len: @mutable u64,
@@ -1029,7 +1029,7 @@ machine verify_roots_loop(
     classes: @[OracleClassSpan],
     choices: @[OracleChoice],
     child_edges: @[u32],
-    plan_has: @[bool],
+    plan_has: @[bool8],
     plan_choice: @[u64],
     ws: @mutable OracleWorkspace,
     remaining_items: @mutable u64,
@@ -1080,10 +1080,10 @@ machine verify_roots_loop(
 
 machine verify_plan_exact_support_loop(
     class_count: u64,
-    plan_has: @[bool],
-    complete: @[bool],
+    plan_has: @[bool8],
+    complete: @[bool8],
     class_index: u64
-) -> bool
+) -> bool8
     requires class_count <= 256u64 && class_count <= plan_has.length && complete.length == 256u64 && class_index <= class_count
     terminates by class_count - class_index {
     transition class_index < class_count {
@@ -1103,7 +1103,7 @@ public machine oracle_verify(
     choices: @[OracleChoice],
     child_edges: @[u32],
     roots: @[u32],
-    plan_has: @[bool],
+    plan_has: @[bool8],
     plan_choice: @[u64],
     ws: @mutable OracleWorkspace
 ) -> OracleOutcome {
@@ -1158,13 +1158,13 @@ public data OracleSearchFrameU32 [copy] {
 
 public data OracleVerifyFrameU32 [copy] {
     class_index: u32;
-    leaving: bool;
+    leaving: bool8;
 }
 
 machine init_min_costs_u32_loop(
     class_count: u64,
     minimum: @mutable [u32],
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     incoming: @mutable [u32],
     class_index: u64
 )
@@ -1347,7 +1347,7 @@ machine reach_dfs_u32_loop(
     choices: @[OracleChoice],
     child_edges: @[u32],
     minimum: @mutable [u32],
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     incoming: @mutable [u32],
     pending: @mutable [u32],
     pending_len: @mutable u64,
@@ -1444,7 +1444,7 @@ machine reach_dfs_u32_loop(
 
 machine seed_kahn_queue_u32_loop(
     class_count: u64,
-    reached: @[bool],
+    reached: @[bool8],
     incoming: @[u32],
     pending: @mutable [u32],
     pending_len: @mutable u64,
@@ -1655,7 +1655,7 @@ public machine oracle_minimum_costs_u32(
     child_edges: @[u32],
     roots: @[u32],
     minimum: @mutable [u32],
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     incoming: @mutable [u32],
     pending: @mutable [u32]
 ) -> u8 {
@@ -1726,7 +1726,7 @@ public machine oracle_minimum_costs_u32(
 
 machine init_search_u32_arrays_loop(
     class_count: u64,
-    demanded: @mutable [bool],
+    demanded: @mutable [bool8],
     plan_choice: @mutable [u32],
     best_choice: @mutable [u32],
     class_index: u64
@@ -1749,7 +1749,7 @@ machine seed_demanded_roots_u32_loop(
     roots: @[u32],
     class_count: u64,
     minimum: @[u32],
-    demanded: @mutable [bool],
+    demanded: @mutable [bool8],
     order: @mutable [u32],
     order_len: @mutable u64,
     bound: @mutable u64,
@@ -1779,7 +1779,7 @@ machine seed_demanded_roots_u32_loop(
 
 machine unwind_order_suffix_u32_loop(
     class_count: u64,
-    demanded: @mutable [bool],
+    demanded: @mutable [bool8],
     order: @[u32],
     checkpoint: u64,
     order_len: @mutable u64,
@@ -1810,7 +1810,7 @@ machine demand_choice_children_u32_loop(
     children_len: u64,
     class_count: u64,
     minimum: @[u32],
-    demanded: @mutable [bool],
+    demanded: @mutable [bool8],
     order: @mutable [u32],
     order_len: @mutable u64,
     next_bound: @mutable u64,
@@ -1881,7 +1881,7 @@ machine branch_and_bound_u32_loop(
     child_edges: @[u32],
     minimum: @[u32],
     initial_bound: u64,
-    demanded: @mutable [bool],
+    demanded: @mutable [bool8],
     order: @mutable [u32],
     plan_choice: @mutable [u32],
     best_choice: @mutable [u32],
@@ -1890,7 +1890,7 @@ machine branch_and_bound_u32_loop(
     order_len: @mutable u64,
     remaining_budget: @mutable u64,
     ceiling: @mutable u64,
-    has_best: @mutable bool,
+    has_best: @mutable bool8,
     steps_left: u64
 ) -> u8
     requires class_count <= ORACLE_MAX_UNBOUNDED_CLASSES
@@ -2096,10 +2096,10 @@ public machine oracle_solve_u32(
     roots: @[u32],
     budget: u64,
     minimum: @mutable [u32],
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     incoming: @mutable [u32],
     pending: @mutable [u32],
-    demanded: @mutable [bool],
+    demanded: @mutable [bool8],
     order: @mutable [u32],
     plan_choice: @mutable [u32],
     best_choice: @mutable [u32],
@@ -2134,7 +2134,7 @@ public machine oracle_solve_u32(
                                         false -> budget
                                     };
                                     mutable ceiling: u64 = ORACLE_MAX_U64;
-                                    mutable has_best: bool = false;
+                                    mutable has_best: bool8 = false;
                                     let search_steps: u64 = sat_add_u64(sat_add_u64(remaining, remaining), sat_add_u64(class_count, 512u64));
                                     let search_status: u8 = branch_and_bound_u32_loop(
                                         class_count,
@@ -2173,8 +2173,8 @@ public machine oracle_solve_u32(
 
 machine clear_verify_flags_u32_loop(
     class_count: u64,
-    active: @mutable [bool],
-    complete: @mutable [bool],
+    active: @mutable [bool8],
+    complete: @mutable [bool8],
     class_index: u64
 )
     requires class_count <= active.length && class_count <= complete.length && class_index <= class_count
@@ -2240,8 +2240,8 @@ machine verify_dfs_u32_loop(
     choices: @[OracleChoice],
     child_edges: @[u32],
     plan_choice: @[u32],
-    active: @mutable [bool],
-    complete: @mutable [bool],
+    active: @mutable [bool8],
+    complete: @mutable [bool8],
     verify_stack: @mutable [OracleVerifyFrameU32],
     stack_len: @mutable u64,
     remaining_items: @mutable u64,
@@ -2390,8 +2390,8 @@ machine verify_roots_u32_loop(
     choices: @[OracleChoice],
     child_edges: @[u32],
     plan_choice: @[u32],
-    active: @mutable [bool],
-    complete: @mutable [bool],
+    active: @mutable [bool8],
+    complete: @mutable [bool8],
     verify_stack: @mutable [OracleVerifyFrameU32],
     remaining_items: @mutable u64,
     total_bytes: @mutable u64,
@@ -2456,15 +2456,15 @@ machine verify_roots_u32_loop(
 machine verify_plan_exact_support_u32_loop(
     class_count: u64,
     plan_choice: @[u32],
-    complete: @[bool],
+    complete: @[bool8],
     class_index: u64
-) -> bool
+) -> bool8
     requires class_count <= plan_choice.length && class_count <= complete.length && class_index <= class_count
     terminates by class_count - class_index {
     transition class_index < class_count {
         false -> true,
         true -> {
-            let has_choice: bool = plan_choice[class_index] != ORACLE_NO_CHOICE;
+            let has_choice: bool8 = plan_choice[class_index] != ORACLE_NO_CHOICE;
             match has_choice != complete[class_index] {
                 true -> false,
                 false -> verify_plan_exact_support_u32_loop(class_count, plan_choice, complete, class_index + 1u64)
@@ -2481,8 +2481,8 @@ public machine oracle_verify_u32(
     child_edges: @[u32],
     roots: @[u32],
     plan_choice: @[u32],
-    active: @mutable [bool],
-    complete: @mutable [bool],
+    active: @mutable [bool8],
+    complete: @mutable [bool8],
     verify_stack: @mutable [OracleVerifyFrameU32]
 ) -> OracleOutcome {
     match class_count > ORACLE_MAX_UNBOUNDED_CLASSES || class_count > classes.length || roots.length > ORACLE_MAX_ITEMS || active.length < class_count

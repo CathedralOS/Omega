@@ -16,7 +16,7 @@ public const ALPHA_CALLEE_SAVED_COUNT: u64 = 8;
 public const ALPHA_STACK_ALIGNMENT: u16 = |abi|::STACK_ALIGNMENT;
 
 public data AlphaRegisterLookup [copy] {
-    found: bool;
+    found: bool8;
     register: u8;
 }
 
@@ -46,14 +46,14 @@ public machine alpha_register(
 
 public machine alpha_view_is_allocatable(
     reg: u8
-) -> bool
+) -> bool8
     reaches none {
     reg >= ALPHA_ARGUMENT_FIRST && reg < |abi|::CALLEE_SAVED_END
 }
 
 public machine alpha_unit_is_fixed(
     reg: u16
-) -> bool
+) -> bool8
     reaches none {
     reg == (|abi|::FRAME as u16) || reg == (|abi|::STRIDE as u16)
 }
@@ -185,7 +185,7 @@ public machine build_alpha_physical_register_model(
                     bits: 64u16,
                     kind: |rv|::UNIT_KIND_INTEGER_LANE
                 };
-                let alloc: bool = alpha_view_is_allocatable(reg_u8);
+                let alloc: bool8 = alpha_view_is_allocatable(reg_u8);
                 model.views[idx] = |rv|::RegisterView {
                     id: reg_u16,
                     name: name_range,

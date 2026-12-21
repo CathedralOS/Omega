@@ -61,9 +61,9 @@ public const SI_ERR_INVALID_INPUT: u64 = 22;
 
 public data BoundaryInfo [copy] {
     boundary_id: u64;
-    has_identity: bool;
+    has_identity: bool8;
     requirement_id: u64;
-    has_abi: bool;
+    has_abi: bool8;
     abi_id: u64;
     abi_requirement_id: u64;
 }
@@ -78,7 +78,7 @@ public data PlanOp [copy] {
 public data RequirementTarget [copy] {
     source_requirement_id: u64;
     expected_requirement_id: u64;
-    has_expected_fingerprint: bool;
+    has_expected_fingerprint: bool8;
     expected_fingerprint: u64;
 }
 
@@ -86,14 +86,14 @@ public data SelectedPlanRow [copy] {
     plan_fingerprint: u64;
     requirement_id: u64;
     declared_requirement_id: u64;
-    has_calling_signature: bool;
+    has_calling_signature: bool8;
     calling_signature: u64;
     binding_kind: u64;
-    syscall_ok: bool;
+    syscall_ok: bool8;
     locator_hash: u64;
     // Schema method match count for this row's declared_requirement_id (0, 1, or >1)
     schema_method_matches: u64;
-    schema_calling_present: bool;
+    schema_calling_present: bool8;
     schema_calling_abi_id: u64;
     schema_calling_report_fp: u64;
     schema_calling_commitment: u64;
@@ -116,7 +116,7 @@ public data InstalledCallingRow [copy] {
     report_fingerprint: u64;
     commitment: u64;
     boundary_entry_plan_id: u64;
-    callback_context_closed: bool;
+    callback_context_closed: bool8;
     callback_context_hash: u64;
 }
 
@@ -133,7 +133,7 @@ public data CallbackProposal [copy] {
     registrar_boundary_entry_plan: u64;
     registrar_context_hash: u64;
     expected_geometry_commitment: u64;
-    geometry_matches: bool;
+    geometry_matches: bool8;
 }
 
 public data AdmittedMechanismRow [copy] {
@@ -178,17 +178,17 @@ public data DemandedRow [copy] {
     boundary_id: u64;
     requirement_id: u64;
     selected_count: u64;
-    has_selected_external: bool;
+    has_selected_external: bool8;
     selected_row_idx: u64;
     selected_plan_fp: u64;
     native_binding_count: u64;
-    has_external: bool;
+    has_external: bool8;
     external_idx: u64;
     external_count: u64;
     cb_count: u64;
     cb_plan_id: u64;
     cb_context_hash: u64;
-    cb_unanimous: bool;
+    cb_unanimous: bool8;
 }
 
 public data CallbackSiteEntry [copy] {
@@ -201,7 +201,7 @@ public data CallbackSiteEntry [copy] {
 public data ExpectedReqKey [copy] {
     expected_req: u64;
     demanded_idx: u64;
-    has_fp: bool;
+    has_fp: bool8;
     expected_fp: u64;
 }
 
@@ -212,7 +212,7 @@ public data ExpectedReqKey [copy] {
 machine cb_site_lt(
     a: CallbackSiteEntry,
     b: CallbackSiteEntry
-) -> bool {
+) -> bool8 {
     transition a.machine_id < b.machine_id {
         true -> true,
         _ -> (a.machine_id == b.machine_id && a.operation_id < b.operation_id)
@@ -222,7 +222,7 @@ machine cb_site_lt(
 machine cb_site_eq(
     a: CallbackSiteEntry,
     b: CallbackSiteEntry
-) -> bool {
+) -> bool8 {
     a.machine_id == b.machine_id && a.operation_id == b.operation_id
 }
 
@@ -270,7 +270,7 @@ machine bounds_is_sorted(
     arr: @[BoundaryInfo],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= arr.length
     terminates by n - i {
     transition i < n {
@@ -287,7 +287,7 @@ machine bounds_is_strictly_sorted(
     arr: @[BoundaryInfo],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= arr.length
     terminates by n - i {
     transition i < n {
@@ -390,7 +390,7 @@ machine bounds_all_have_identity(
     arr: @[BoundaryInfo],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= arr.length
     terminates by n - i {
     transition i < n {
@@ -407,7 +407,7 @@ machine bounds_has_dup(
     arr: @[BoundaryInfo],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= arr.length
     terminates by n - i {
     transition i < n {
@@ -479,7 +479,7 @@ machine cb_sites_is_sorted(
     arr: @[CallbackSiteEntry],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= arr.length
     terminates by n - i {
     transition i < n {
@@ -662,7 +662,7 @@ machine demanded_is_strictly_sorted(
     arr: @[DemandedRow],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= arr.length
     terminates by n - i {
     transition i < n {
@@ -796,7 +796,7 @@ machine push_demanded_buffered(
     len: @mutable u64,
     bid: u64,
     req_id: u64
-) -> bool {
+) -> bool8 {
     let n: u64 = $len;
     mutable fresh: DemandedRow;
     fresh.boundary_id = bid;
@@ -845,7 +845,7 @@ machine exp_is_sorted(
     arr: @[ExpectedReqKey],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= arr.length
     terminates by n - i {
     transition i < n {
@@ -1002,7 +1002,7 @@ machine validate_plan_ops_kinds(
     ops: @[PlanOp],
     i: u64,
     ops_n: u64
-) -> bool
+) -> bool8
     requires i <= ops_n && ops_n <= ops.length
     terminates by ops_n - i {
     transition i < ops_n {
@@ -1019,7 +1019,7 @@ machine validate_plan_rows_kinds(
     rows: @[SelectedPlanRow],
     i: u64,
     plan_n: u64
-) -> bool
+) -> bool8
     requires i <= plan_n && plan_n <= rows.length
     terminates by plan_n - i {
     transition i < plan_n {
@@ -1108,7 +1108,7 @@ machine targets_is_strictly_sorted(
     targets: @[RequirementTarget],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= targets.length
     terminates by n - i {
     transition i < n {
@@ -1187,7 +1187,7 @@ machine build_expected_reqs_loop(
     demanded_n: u64,
     targets: @[RequirementTarget],
     targets_n: u64,
-    targets_sorted: bool,
+    targets_sorted: bool8,
     exp: @mutable [ExpectedReqKey],
     exp_len: @mutable u64
 ) -> u64
@@ -1230,7 +1230,7 @@ machine apply_plan_row_range(
     plan_row_idx: u64,
     plan_row: SelectedPlanRow,
     demanded: @mutable [DemandedRow],
-    has_ext: @mutable bool
+    has_ext: @mutable bool8
 ) -> u64
     requires j <= end && end <= exp.length
     terminates by end - j {
@@ -1272,7 +1272,7 @@ machine join_plan_rows_loop(
     exp: @[ExpectedReqKey],
     exp_n: u64,
     demanded: @mutable [DemandedRow],
-    has_ext: @mutable bool
+    has_ext: @mutable bool8
 ) -> u64
     requires i <= plan_n && plan_n <= plan_rows.length && exp_n <= exp.length
     terminates by plan_n - i {
@@ -1454,9 +1454,9 @@ machine authenticate_callback(
                                 true -> SI_ERR_CALLBACK_PROVIDER_METHOD_AMBIGUOUS,
                                 _ -> {
                                     let t_idx: u64 = find_target_for_req(targets, 0, targets_n, bound.requirement_id);
-                                    let req_matches: bool = t_idx < targets_n && targets[t_idx].expected_requirement_id == prow.requirement_id
+                                    let req_matches: bool8 = t_idx < targets_n && targets[t_idx].expected_requirement_id == prow.requirement_id
                                         && (!targets[t_idx].has_expected_fingerprint || targets[t_idx].expected_fingerprint == prow.plan_fingerprint);
-                                    let calling_matches: bool = prow.schema_calling_present && prow.schema_calling_abi_id == cb.app_abi_id && prow.schema_calling_report_fp == cb.app_report_fingerprint;
+                                    let calling_matches: bool8 = prow.schema_calling_present && prow.schema_calling_abi_id == cb.app_abi_id && prow.schema_calling_report_fp == cb.app_report_fingerprint;
                                     match cb.app_abi_requirement_id != prow.declared_requirement_id || cb.app_requirement_id != prow.declared_requirement_id
                                             || (prow.has_calling_signature && prow.calling_signature != cb.app_abi_id) || !req_matches || !calling_matches
                                             || cb.registrar_application_commitment != cb.app_commitment || cb.registrar_boundary_entry_plan != cb.app_plan_id {
@@ -1633,7 +1633,7 @@ machine u64_slice_contains(
     i: u64,
     n: u64,
     val: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= arr.length
     terminates by n - i {
     transition i < n {
@@ -1774,7 +1774,7 @@ machine derive_demanded_loop(
                                                                 true -> SI_ERR_EXTERNAL_COUNT_NOT_ONE,
                                                                 _ -> {
                                                                     let ext_plan: u64 = externals[drow.external_idx].boundary_entry_plan_id;
-                                                                    let cbs_ok: bool = drow.cb_count == 0 || (drow.cb_unanimous && drow.cb_plan_id == ext_plan);
+                                                                    let cbs_ok: bool8 = drow.cb_count == 0 || (drow.cb_unanimous && drow.cb_plan_id == ext_plan);
                                                                     match !cbs_ok {
                                                                         true -> SI_ERR_IMPORT_CALLBACK_MISMATCH,
                                                                         _ -> {
@@ -1917,7 +1917,7 @@ machine derive_source_evaluated_mechanisms_with_sorted_bounds(
                         },
                         _ -> {
                             mutable exp_len: u64 = 0;
-                            let targets_sorted: bool = targets_is_strictly_sorted(targets, 0, targets_n);
+                            let targets_sorted: bool8 = targets_is_strictly_sorted(targets, 0, targets_n);
                             let exp_st: u64 = build_expected_reqs_loop(
                                 @demanded_scratch[..],
                                 0,
@@ -1942,7 +1942,7 @@ machine derive_source_evaluated_mechanisms_with_sorted_bounds(
                                                 true -> sort_exp_heapsort(exp_scratch, exp_n),
                                                 _ -> {}
                                             };
-                                            mutable has_ext: bool = false;
+                                            mutable has_ext: bool8 = false;
                                             join_st = join_plan_rows_loop(plan_rows, 0, plan_n, @exp_scratch[..], exp_n, demanded_scratch, @mutable has_ext);
                                             match join_st == SI_OK && has_ext {
                                                 true -> {
@@ -2115,7 +2115,7 @@ public machine derive_source_evaluated_mechanisms_into(
                                     ),
                                 false -> {
                                     copy_bounds_loop(boundaries, bounds_scratch, 0, bounds_n);
-                                    mutable bounds_dup: bool = false;
+                                    mutable bounds_dup: bool8 = false;
                                     match bounds_n > 1 {
                                         true -> {
                                             match bounds_is_sorted(@bounds_scratch[..], 1, bounds_n) {

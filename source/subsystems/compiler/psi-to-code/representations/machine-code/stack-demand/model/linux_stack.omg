@@ -4,14 +4,14 @@ public const GUARD_BYTES: u64 = 65536;
 const MAX_EXTENT: u64 = 9223372036854775807;
 
 public data LinuxStack [copy] {
-    ok: bool;
+    ok: bool8;
     mapping_bytes: u64;
 }
 
 public machine plan(
     frames: u64,
     adapter: u64,
-    hosted: bool,
+    hosted: bool8,
     supply: u64,
     headroom: u64
 ) -> LinuxStack {

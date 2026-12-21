@@ -207,7 +207,7 @@ machine is_positions_sorted(
     pos: @[InstrPos],
     n: u64,
     i: u64
-) -> bool
+) -> bool8
     requires n <= pos.length && i <= n
     terminates by n - i {
     transition n > 0 && i < n - 1 {
@@ -314,7 +314,7 @@ machine has_dup_pos(
     pos: @[InstrPos],
     n: u64,
     i: u64
-) -> bool
+) -> bool8
     requires n <= pos.length && i <= n
     terminates by n - i {
     transition n > 0 && i < n - 1 {
@@ -402,7 +402,7 @@ machine block_has_succ(
     succ_n: u64,
     target: u64,
     j: u64
-) -> bool
+) -> bool8
     requires succ_n <= succs.length && j <= succ_n
     terminates by succ_n - j {
     transition j < succ_n {
@@ -473,14 +473,14 @@ machine dom_pass_blocks(
     reachable_mask: u64,
     doms: @mutable [u64],
     i: u64,
-    changed: bool
-) -> bool
+    changed: bool8
+) -> bool8
     requires block_count <= MAX_BLOCKS && block_count <=
     blocks.length && block_count <= doms.length && entry < block_count && i <= block_count
     terminates by block_count - i {
     transition i < block_count {
         true -> {
-            let next_changed: bool = match i != entry && (reachable_mask & bit_for_block(i)) != 0 {
+            let next_changed: bool8 = match i != entry && (reachable_mask & bit_for_block(i)) != 0 {
                 true -> {
                     let inter: u64 = intersect_preds_for_block(blocks, block_count, i, reachable_mask, doms, 0, reachable_mask);
                     let updated: u64 = inter | bit_for_block(i);
@@ -681,11 +681,11 @@ public machine graph_precedes_slice(
                             match a.block_idx < b_n && b.block_idx < b_n {
                                 false -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0u64 },
                                 true -> {
-                                    let both_reach: bool = dom_tin[a.block_idx] != 0u64 && dom_tin[b.block_idx] != 0u64;
+                                    let both_reach: bool8 = dom_tin[a.block_idx] != 0u64 && dom_tin[b.block_idx] != 0u64;
                                     match !both_reach {
                                         true -> PrecedesResult { status: SCS_OK, value: 0u64 },
                                         _ -> {
-                                            let prec: bool = match a.block_idx == b.block_idx {
+                                            let prec: bool8 = match a.block_idx == b.block_idx {
                                                 true -> a.pos_idx < b.pos_idx,
                                                 _ -> control_euler_dominates(dom_tin, dom_tout, a.block_idx, b.block_idx)
                                             };
@@ -735,7 +735,7 @@ public machine graph_block_dominates_slice(
                                     match block_id >= b_n {
                                         true -> PrecedesResult { status: SCS_OK, value: 0u64 },
                                         _ -> {
-                                            let ok: bool = control_euler_dominates(dom_tin, dom_tout, block_id, dst);
+                                            let ok: bool8 = control_euler_dominates(dom_tin, dom_tout, block_id, dst);
                                             PrecedesResult {
                                                 status: SCS_OK,
                                                 value: match ok {
@@ -779,11 +779,11 @@ public machine graph_precedes(
                                     match a.block_idx < b_n && b.block_idx < b_n {
                                         false -> PrecedesResult { status: ERR_INSTR_OUTSIDE_CFG, value: 0 },
                                         true -> {
-                                            let both_reach: bool = (graph.reachable_mask & bit_for_block(a.block_idx)) != 0 && (graph.reachable_mask & bit_for_block(b.block_idx)) != 0;
+                                            let both_reach: bool8 = (graph.reachable_mask & bit_for_block(a.block_idx)) != 0 && (graph.reachable_mask & bit_for_block(b.block_idx)) != 0;
                                             match !both_reach {
                                                 true -> PrecedesResult { status: SCS_OK, value: 0 },
                                                 _ -> {
-                                                    let prec: bool = match a.block_idx == b.block_idx {
+                                                    let prec: bool8 = match a.block_idx == b.block_idx {
                                                         true -> a.pos_idx < b.pos_idx,
                                                         _ -> (graph.dominators[b.block_idx] & bit_for_block(a.block_idx)) != 0
                                                     };
@@ -833,7 +833,7 @@ public machine graph_block_dominates(
                                             match block_id >= b_n {
                                                 true -> PrecedesResult { status: SCS_OK, value: 0 },
                                                 _ -> {
-                                                    let ok: bool = (graph.reachable_mask & bit_for_block(block_id)) != 0 && (graph.reachable_mask & bit_for_block(dst)) != 0
+                                                    let ok: bool8 = (graph.reachable_mask & bit_for_block(block_id)) != 0 && (graph.reachable_mask & bit_for_block(dst)) != 0
                                                         && (graph.dominators[dst] & bit_for_block(block_id)) != 0;
                                                     PrecedesResult {
                                                         status: SCS_OK,
@@ -882,14 +882,14 @@ machine propagate_to_succs(
     outgoing: SpillWriter,
     entries: @mutable [SpillWriter],
     j: u64,
-    changed: bool
-) -> bool
+    changed: bool8
+) -> bool8
     requires succ_n <= succs.length && block_count <= entries.length && j <= succ_n
     terminates by succ_n - j {
     transition j < succ_n {
         true -> {
             let nxt: u64 = succs[j];
-            let next_changed: bool = match nxt < block_count && nxt < entries.length {
+            let next_changed: bool8 = match nxt < block_count && nxt < entries.length {
                 true -> {
                     let prev: SpillWriter = entries[nxt];
                     let merged: SpillWriter = writer_merge(prev, outgoing);
@@ -915,15 +915,15 @@ machine spill_flow_pass(
     last_stores: @[u64],
     entries: @mutable [SpillWriter],
     i: u64,
-    changed: bool
-) -> bool
+    changed: bool8
+) -> bool8
     requires block_count <=
     blocks.length && block_count <= last_stores.length && block_count <= entries.length && i <= block_count
     terminates by block_count - i {
     transition i < block_count {
         true -> {
             let ent: SpillWriter = entries[i];
-            let next_changed: bool = match ent.tag == WRITER_UNREACHABLE {
+            let next_changed: bool8 = match ent.tag == WRITER_UNREACHABLE {
                 true -> changed,
                 _ -> {
                     let last_id: u64 = last_stores[i];
@@ -1063,14 +1063,14 @@ machine spill_flow_csr_pass(
     last_stores: @[u64],
     entries: @mutable [SpillWriter],
     i: u64,
-    changed: bool
-) -> bool
+    changed: bool8
+) -> bool8
     requires block_count < succ_offsets.length && block_count <= last_stores.length && block_count <= entries.length && i <= block_count
     terminates by block_count - i {
     transition i < block_count {
         true -> {
             let ent: SpillWriter = entries[i];
-            let next_changed: bool = match ent.tag == WRITER_UNREACHABLE {
+            let next_changed: bool8 = match ent.tag == WRITER_UNREACHABLE {
                 true -> changed,
                 _ -> {
                     let last_id: u64 = last_stores[i];
@@ -1166,7 +1166,7 @@ machine stores_is_sorted(
     stores: @[BlockStore],
     n: u64,
     i: u64
-) -> bool
+) -> bool8
     requires n <= stores.length && i <= n
     terminates by n - i {
     transition n > 0u64 && i < n - 1u64 {
@@ -1288,7 +1288,7 @@ machine validate_cpu_origin_instrs(
     instrs: @[CpuOriginInstr],
     n: u64,
     i: u64
-) -> bool
+) -> bool8
     requires n <= instrs.length && i <= n
     terminates by n - i {
     transition i < n {
@@ -1529,7 +1529,7 @@ machine verify_priv_term_blocks(
                     match b.has_body_privileged_crash != 0u64 {
                         true -> ERR_PRIV_NON_TERMINATOR_STOP,
                         _ -> {
-                            let bad_trap: bool = (b.has_trap_terminator == 1u64 && b.terminator_kind != expected_trap_kind) || (b.has_trap_terminator == 0u64
+                            let bad_trap: bool8 = (b.has_trap_terminator == 1u64 && b.terminator_kind != expected_trap_kind) || (b.has_trap_terminator == 0u64
                                 && b.terminator_kind == KIND_PRIVILEGED_CRASH);
                             match bad_trap {
                                 true -> ERR_PRIV_TRAP_KIND_MISMATCH,
@@ -1615,7 +1615,7 @@ public machine control_euler_dominates(
     dom_tout: @[u64],
     dominator_block: u64,
     target_block: u64
-) -> bool
+) -> bool8
     requires dom_tin.length == dom_tout.length {
     transition dominator_block < dom_tin.length && target_block < dom_tin.length {
         false -> false,
@@ -1694,7 +1694,7 @@ public machine build_control_dominator_euler_from_idom(
     machine validate_idom(
         idom_slice: @[u64],
         block_index: u64
-    ) -> bool
+    ) -> bool8
         requires block_index <= idom_slice.length
         terminates by idom_slice.length - block_index {
         transition block_index < idom_slice.length {
@@ -1734,7 +1734,7 @@ public machine build_control_dominator_euler_from_idom(
         entry: u64,
         counts: @mutable [u64],
         block_index: u64
-    ) -> bool
+    ) -> bool8
         requires idom_slice.length == counts.length && idom_slice.length <= 1048576u64
         requires block_index <= idom_slice.length
         terminates by idom_slice.length - block_index {
@@ -1763,7 +1763,7 @@ public machine build_control_dominator_euler_from_idom(
         counts: @[u64],
         offsets: @mutable [u64],
         block_index: u64
-    ) -> bool
+    ) -> bool8
         requires counts.length <= 1048576u64 && offsets.length == counts.length + 1u64
         requires block_index <= counts.length
         terminates by counts.length - block_index {
@@ -1806,7 +1806,7 @@ public machine build_control_dominator_euler_from_idom(
         cursors: @mutable [u64],
         targets: @mutable [u64],
         block_index: u64
-    ) -> bool
+    ) -> bool8
         requires idom_slice.length == cursors.length && idom_slice.length <= 1048576u64
         requires block_index <= idom_slice.length
         terminates by idom_slice.length - block_index {

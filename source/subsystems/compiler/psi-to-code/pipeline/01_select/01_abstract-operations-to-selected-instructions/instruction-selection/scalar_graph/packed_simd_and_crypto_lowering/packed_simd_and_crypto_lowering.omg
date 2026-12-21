@@ -9,7 +9,7 @@ public data CryptoRoundKind [copy] {
 }
 
 public data CryptoRoundPlan [copy] {
-    admitted: bool;
+    admitted: bool8;
     lane_bits: u64;
     lane_count: u64;
     input_count: u64;
@@ -29,7 +29,7 @@ public data F32x8LoweringPlan [copy] {
     input_count: u64;
     input_bytes: u64;
     result_bytes: u64;
-    uses_vector256: bool;
+    uses_vector256: bool8;
     fallback_halves: u64;
 }
 
@@ -63,13 +63,13 @@ public data Packed128RegRoute [copy] {
 
 public machine plan_crypto_round(
     round: CryptoRoundKind,
-    has_aes_ni: bool,
-    has_sha_ni: bool,
-    is_authored_direct: bool,
-    has_side_effects_or_claims: bool,
+    has_aes_ni: bool8,
+    has_sha_ni: bool8,
+    is_authored_direct: bool8,
+    has_side_effects_or_claims: bool8,
     arg_count: u64
 ) -> CryptoRoundPlan {
-    let is_aes: bool = match round {
+    let is_aes: bool8 = match round {
         CryptoRoundKind::AesEncrypt -> true,
         CryptoRoundKind::AesEncryptLast -> true,
         CryptoRoundKind::AesDecrypt -> true,
@@ -78,7 +78,7 @@ public machine plan_crypto_round(
         CryptoRoundKind::Sha256Message1 -> false,
         CryptoRoundKind::Sha256Message2 -> false
     };
-    let enabled: bool = match is_aes {
+    let enabled: bool8 = match is_aes {
         true -> has_aes_ni,
         false -> has_sha_ni
     };
@@ -94,7 +94,7 @@ public machine plan_crypto_round(
         CryptoRoundKind::Sha256Rounds2 -> 3u64,
         _ -> 2u64
     };
-    let admitted: bool = enabled && is_authored_direct && !has_side_effects_or_claims && arg_count == input_count;
+    let admitted: bool8 = enabled && is_authored_direct && !has_side_effects_or_claims && arg_count == input_count;
     CryptoRoundPlan {
         admitted: admitted,
         lane_bits: lane_bits,
@@ -107,11 +107,11 @@ public machine plan_crypto_round(
 public machine validate_crypto_lane_record(
     field_count: u64,
     array_length: u64,
-    lane_is_unsigned: bool,
+    lane_is_unsigned: bool8,
     lane_actual_bits: u64,
     expected_lane_bits: u64,
     record_byte_size: u64
-) -> bool {
+) -> bool8 {
     let expected_len: u64 = match expected_lane_bits == 8u64 {
         true -> 16u64,
         false ->
@@ -125,7 +125,7 @@ public machine validate_crypto_lane_record(
 
 public machine plan_f32x8_lowering(
     op: F32x8OpKind,
-    has_vector256: bool
+    has_vector256: bool8
 ) -> F32x8LoweringPlan {
     let input_count: u64 = match op {
         F32x8OpKind::Splat -> 1u64,
@@ -163,7 +163,7 @@ public machine plan_f32x8_lowering(
 
 public machine plan_int256_lowering(
     family: Int256OpFamily,
-    avx_vnni: bool
+    avx_vnni: bool8
 ) -> Int256LoweringPlan {
     match family {
         Int256OpFamily::FullBinary32 -> Int256LoweringPlan {
@@ -242,17 +242,17 @@ public machine plan_int256_lowering(
 }
 
 public machine classify_packed_128_route(
-    reg_path_supported: bool,
+    reg_path_supported: bool8,
     result_bytes: u64,
-    all_inputs_loadable: bool,
-    has_reg_equivalent: bool,
-    returns_in_gprs: bool,
-    local_vector_only: bool,
-    any_vector_input: bool,
-    force_register_path: bool,
-    has_store_key: bool
+    all_inputs_loadable: bool8,
+    has_reg_equivalent: bool8,
+    returns_in_gprs: bool8,
+    local_vector_only: bool8,
+    any_vector_input: bool8,
+    force_register_path: bool8,
+    has_store_key: bool8
 ) -> Packed128RegRoute {
-    let valid_result_width: bool = result_bytes == 4u64 || result_bytes == 8u64 || result_bytes == 16u64;
+    let valid_result_width: bool8 = result_bytes == 4u64 || result_bytes == 8u64 || result_bytes == 16u64;
     match reg_path_supported && valid_result_width && all_inputs_loadable && has_reg_equivalent {
         false -> Packed128RegRoute::MemoryFallback,
         true ->
@@ -281,26 +281,26 @@ public data WideVectorDispatchPlan [copy] {
     tier: WideVectorExecutionTier;
     vector_bytes: u64;
     chunk_count: u64;
-    needs_destructive_accumulator_copy: bool;
+    needs_destructive_accumulator_copy: bool8;
 }
 
 // Mirrors fail-fast argument admission in `packed_f32x8`, `packed_int256`, and `packed_integer`.
 public machine validate_packed_argument_preconditions(
-    argument_is_shared_borrow: bool,
+    argument_is_shared_borrow: bool8,
     argument_place_id: u64,
     result_place_id: u64,
     actual_byte_size: u64,
     expected_byte_size: u64
-) -> bool {
+) -> bool8 {
     argument_is_shared_borrow && argument_place_id != result_place_id && actual_byte_size == expected_byte_size
 }
 
 // Mirrors `packed_f32x8.rs::emit_f32x8` + `emit_zmm_operation` tier selection across 256-bit and 512-bit float ops.
 public machine plan_wide_float_dispatch(
-    is_wide_512: bool,
+    is_wide_512: bool8,
     input_count: u64,
-    has_avx512f: bool,
-    has_vector256: bool
+    has_avx512f: bool8,
+    has_vector256: bool8
 ) -> WideVectorDispatchPlan {
     let vector_bytes: u64 = match is_wide_512 {
         true -> 64u64,
@@ -336,9 +336,9 @@ public machine plan_wide_float_dispatch(
 
 // Mirrors `packed_int256.rs::emit_int256` tier selection across 256-bit and 512-bit integer ops.
 public machine plan_wide_int_dispatch(
-    is_wide_512_usdot: bool,
-    has_avx512_vnni: bool,
-    has_vector256: bool
+    is_wide_512_usdot: bool8,
+    has_avx512_vnni: bool8,
+    has_vector256: bool8
 ) -> WideVectorDispatchPlan {
     let vector_bytes: u64 = match is_wide_512_usdot {
         true -> 64u64,

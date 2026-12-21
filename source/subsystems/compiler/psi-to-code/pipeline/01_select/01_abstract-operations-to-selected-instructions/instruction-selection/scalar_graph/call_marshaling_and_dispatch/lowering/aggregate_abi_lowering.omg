@@ -132,14 +132,14 @@ public data AggFragment [copy] {
     byte_offset: u64;
     byte_size: u64;
     register_id: u64;
-    is_vector128: bool;
+    is_vector128: bool8;
 }
 
 public data AggScalarDef [copy] {
     value_id: u64;
     register_id: u64;
     bit_width: u64;
-    signed: bool;
+    signed: bool8;
     shape_byte_size: u64;
     shape_alignment: u64;
 }
@@ -163,17 +163,17 @@ public data AggLocationSpec [copy] {
 public data AggCapabilities [copy] {
     arch: AggArch;
     policy: AggCallingPolicy;
-    allow_vector128_copy: bool;
-    has_copy_bytes: bool;
-    has_packed_load_128: bool;
-    has_packed_store_128: bool;
-    has_packed_copy_128: bool;
-    has_packed_load_256: bool;
-    has_packed_store_256: bool;
-    has_load_packed: bool;
-    has_store_packed: bool;
-    has_return_aggregate_keys: bool;
-    accepts_stack_parameters: bool;
+    allow_vector128_copy: bool8;
+    has_copy_bytes: bool8;
+    has_packed_load_128: bool8;
+    has_packed_store_128: bool8;
+    has_packed_copy_128: bool8;
+    has_packed_load_256: bool8;
+    has_packed_store_256: bool8;
+    has_load_packed: bool8;
+    has_store_packed: bool8;
+    has_return_aggregate_keys: bool8;
+    accepts_stack_parameters: bool8;
 }
 
 public data AggState [copy] {
@@ -185,40 +185,40 @@ public data AggState [copy] {
     mem_len: u64;
     out_slot_len: u64;
     scalar_def_len: u64;
-    ok: bool;
+    ok: bool8;
     error_code: u64;
 }
 
 public data ScalarStackEntrySpec [copy] {
     parameter_index: u64;
     value_id: u64;
-    is_required: bool;
-    is_stack_placed: bool;
-    shape_matches: bool;
-    call_plan_matches: bool;
+    is_required: bool8;
+    is_stack_placed: bool8;
+    shape_matches: bool8;
+    call_plan_matches: bool8;
     abi_stack_byte_offset: u64;
     byte_size: u64;
-    is_integer: bool;
+    is_integer: bool8;
     int_bits: u64;
-    int_signed: bool;
+    int_signed: bool8;
 }
 
 public data AggregateReturnSpec [copy] {
     place_id: u64;
-    empty_return: bool;
-    is_indirect: bool;
-    is_vector128: bool;
-    is_single_i64_register_shape: bool;
+    empty_return: bool8;
+    is_indirect: bool8;
+    is_vector128: bool8;
+    is_single_i64_register_shape: bool8;
     shape_byte_size: u64;
     shape_alignment: u64;
-    has_candidate_slot: bool;
+    has_candidate_slot: bool8;
     candidate_slot_id: u64;
-    require_backing_when_missing: bool;
+    require_backing_when_missing: bool8;
     cleanup_call_count: u64;
 }
 
 public data AggregateReturnResult [copy] {
-    ok: bool;
+    ok: bool8;
     return_kind: u64;
     register_count: u64;
     error_code: u64;
@@ -228,26 +228,26 @@ public data AggregateArgSpec [copy] {
     invocation_site: u64;
     argument_index: u64;
     place_id: u64;
-    empty_aggregate: bool;
-    shape_matches_dest: bool;
-    owned_placement_valid: bool;
+    empty_aggregate: bool8;
+    shape_matches_dest: bool8;
+    owned_placement_valid: bool8;
     shape_byte_size: u64;
     shape_alignment: u64;
     source_byte_offset: u64;
-    is_vector128_dest: bool;
-    has_candidate_slot: bool;
+    is_vector128_dest: bool8;
+    has_candidate_slot: bool8;
     candidate_slot_id: u64;
     storage_shape_byte_size: u64;
     storage_shape_alignment: u64;
-    has_runtime_indices: bool;
+    has_runtime_indices: bool8;
     pointer_byte_offset: u64;
-    has_descriptor_words: bool;
+    has_descriptor_words: bool8;
     desc_word0: u64;
     desc_word1: u64;
 }
 
 public data AggregateArgResult [copy] {
-    ok: bool;
+    ok: bool8;
     reg_count: u64;
     error_code: u64;
 }
@@ -284,19 +284,19 @@ machine fail_agg(
 
 machine is_packed_byte_width(
     byte_size: u64
-) -> bool {
+) -> bool8 {
     byte_size == 3u64 || byte_size == 5u64 || byte_size == 6u64 || byte_size == 7u64
 }
 
 machine is_scalar_byte_width(
     byte_size: u64
-) -> bool {
+) -> bool8 {
     byte_size == 1u64 || byte_size == 2u64 || byte_size == 4u64 || byte_size == 8u64
 }
 
 machine is_arch_x86_64(
     arch: AggArch
-) -> bool {
+) -> bool8 {
     match arch {
         AggArch::X86_64 -> true,
         AggArch::Aarch64 -> false,
@@ -306,7 +306,7 @@ machine is_arch_x86_64(
 
 machine is_arch_x86_or_aarch64(
     arch: AggArch
-) -> bool {
+) -> bool8 {
     match arch {
         AggArch::X86_64 -> true,
         AggArch::Aarch64 -> true,
@@ -316,7 +316,7 @@ machine is_arch_x86_or_aarch64(
 
 machine is_policy_msx64(
     policy: AggCallingPolicy
-) -> bool {
+) -> bool8 {
     match policy {
         AggCallingPolicy::MicrosoftX64 -> true,
         AggCallingPolicy::SystemV -> false,
@@ -326,7 +326,7 @@ machine is_policy_msx64(
 
 machine is_bank_float_or_vec(
     bank: AggRegBank
-) -> bool {
+) -> bool8 {
     match bank {
         AggRegBank::FloatOrVec -> true,
         AggRegBank::Gpr -> false
@@ -431,7 +431,7 @@ machine push_agg_mem(
 machine slot_role_eq(
     a: AggSlotRole,
     b: AggSlotRole
-) -> bool {
+) -> bool8 {
     match a {
         AggSlotRole::Argument ->
             match b {
@@ -453,7 +453,7 @@ machine has_outgoing_slot_loop(
     role: AggSlotRole,
     invocation_site: u64,
     argument_index: u64
-) -> bool
+) -> bool8
     requires len <= out_slots.length
     requires idx <= len
     terminates by len - idx {
@@ -529,7 +529,7 @@ public machine push_agg_scalar_def(
     value_id: u64,
     register_id: u64,
     bit_width: u64,
-    signed: bool,
+    signed: bool8,
     shape_byte_size: u64,
     shape_alignment: u64
 ) {
@@ -558,7 +558,7 @@ public machine push_agg_scalar_def(
 }
 
 public data ScalarDefLookup [copy] {
-    found: bool;
+    found: bool8;
     register_id: u64;
     shape_byte_size: u64;
     shape_alignment: u64;
@@ -623,7 +623,7 @@ public machine emit_aggregate_load(
     output: u64,
     byte_offset: u64,
     byte_size: u64
-) -> bool {
+) -> bool8 {
     match byte_size == 16u64 {
         true ->
             match !st.caps.has_packed_load_128 {
@@ -666,7 +666,7 @@ public machine emit_aggregate_store(
     value: u64,
     byte_offset: u64,
     byte_size: u64
-) -> bool {
+) -> bool8 {
     match byte_size == 16u64 {
         true ->
             match !st.caps.has_packed_store_128 {
@@ -738,7 +738,7 @@ machine emit_scalar_stack_entries_loop(
                             push_agg_inst(st, insts, AggInstKind::FrameAddrIncoming, p.parameter_index, addr, 0u64, p.abi_stack_byte_offset, p.byte_size, 0u64);
                             let loaded: u64 = alloc_agg_reg(st, regs, AggRegOrigin::ValueResult, AggRegBank::Gpr);
                             push_agg_inst(st, insts, AggInstKind::LoadScalar, addr, loaded, 0u64, 0u64, p.byte_size, 0u64);
-                            let needs_norm: bool = p.is_integer && p.int_bits < 64u64 && (p.int_signed || p.int_bits < p.byte_size * 8u64);
+                            let needs_norm: bool8 = p.is_integer && p.int_bits < 64u64 && (p.int_signed || p.int_bits < p.byte_size * 8u64);
                             let final_reg: u64 = match needs_norm {
                                 true -> {
                                     let norm: u64 = alloc_agg_reg(st, regs, AggRegOrigin::ValueResult, AggRegBank::Gpr);
@@ -762,7 +762,7 @@ public machine emit_scalar_stack_entry(
     regs: @mutable [AggRegRecord],
     scalar_defs: @mutable [AggScalarDef],
     params: @[ScalarStackEntrySpec]
-) -> bool {
+) -> bool8 {
     emit_scalar_stack_entries_loop(st, insts, regs, scalar_defs, params, 0u64);
     st.ok
 }
@@ -776,11 +776,11 @@ public machine emit_scalar_stack_invocation_argument(
     invocation_site: u64,
     argument_index: u64,
     value_id: u64,
-    is_stack_placed: bool,
+    is_stack_placed: bool8,
     abi_stack_byte_offset: u64,
     byte_size: u64,
     alignment: u64
-) -> bool {
+) -> bool8 {
     match !is_stack_placed {
         true -> false,
         false -> {
@@ -816,7 +816,7 @@ public machine emit_scalar_stack_invocation_argument(
 // =========================================================================
 
 data LocalSlotScan [copy] {
-    has_id: bool;
+    has_id: bool8;
     matching_shape_count: u64;
 }
 
@@ -826,7 +826,7 @@ machine scan_local_slot_loop(
     slot_id: u64,
     byte_size: u64,
     alignment: u64,
-    has_id: bool,
+    has_id: bool8,
     matches: u64
 ) -> LocalSlotScan
     requires idx <= local_slots.length
@@ -851,7 +851,7 @@ machine scan_local_slot_loop(
 }
 
 data PlacePointerLookup [copy] {
-    found: bool;
+    found: bool8;
     pointer_reg: u64;
 }
 
@@ -878,7 +878,7 @@ machine has_place_fragment_loop(
     fragments: @[AggFragment],
     idx: u64,
     place_id: u64
-) -> bool
+) -> bool8
     requires idx <= fragments.length
     terminates by fragments.length - idx {
     match idx >= fragments.length {
@@ -892,7 +892,7 @@ machine has_place_fragment_loop(
 }
 
 data FragmentLookup [copy] {
-    found: bool;
+    found: bool8;
     byte_offset: u64;
     register_id: u64;
 }
@@ -903,7 +903,7 @@ machine find_exact_fragment_loop(
     place_id: u64,
     byte_offset: u64,
     min_byte_size: u64,
-    expect_vector128: bool
+    expect_vector128: bool8
 ) -> FragmentLookup
     requires idx <= fragments.length
     terminates by fragments.length - idx {
@@ -947,7 +947,7 @@ machine load_return_from_pointer_loop(
     idx: u64,
     place_id: u64,
     pointer_reg: u64,
-    is_vector128: bool,
+    is_vector128: bool8,
     out_regs: @mutable [u64]
 ) -> u64
     requires idx <= locations.length
@@ -957,7 +957,7 @@ machine load_return_from_pointer_loop(
         true -> idx,
         false -> {
             let loc: AggLocationSpec = locations[idx];
-            let is_reg: bool = match loc.kind {
+            let is_reg: bool8 = match loc.kind {
                 AggLocKind::Register -> true,
                 _ -> false
             };
@@ -1002,7 +1002,7 @@ machine load_return_from_fragments_loop(
     locations: @[AggLocationSpec],
     idx: u64,
     place_id: u64,
-    is_vector128: bool,
+    is_vector128: bool8,
     out_regs: @mutable [u64]
 ) -> u64
     requires idx <= locations.length
@@ -1012,7 +1012,7 @@ machine load_return_from_fragments_loop(
         true -> idx,
         false -> {
             let loc: AggLocationSpec = locations[idx];
-            let is_reg: bool = match loc.kind {
+            let is_reg: bool8 = match loc.kind {
                 AggLocKind::Register -> true,
                 _ -> false
             };
@@ -1022,7 +1022,7 @@ machine load_return_from_fragments_loop(
                     idx
                 },
                 false -> {
-                    let expect_v128: bool = is_vector128 && loc.byte_size == 16u64;
+                    let expect_v128: bool8 = is_vector128 && loc.byte_size == 16u64;
                     let f: FragmentLookup = find_exact_fragment_loop(fragments, 0u64, place_id, loc.value_byte_offset, loc.byte_size, expect_v128);
                     match !f.found {
                         true -> {
@@ -1064,7 +1064,7 @@ machine recopy_return_after_cleanup_loop(
     locations: @[AggLocationSpec],
     idx: u64,
     count: u64,
-    is_vector128: bool,
+    is_vector128: bool8,
     out_regs: @mutable [u64]
 )
     requires count <= locations.length
@@ -1116,7 +1116,7 @@ public machine emit_aggregate_return(
         false -> LocalSlotScan { has_id: false, matching_shape_count: 0u64 }
     };
     let ptr_lookup: PlacePointerLookup = find_place_pointer_loop(pointers, 0u64, spec.place_id);
-    let has_frag: bool = has_place_fragment_loop(fragments, 0u64, spec.place_id);
+    let has_frag: bool8 = has_place_fragment_loop(fragments, 0u64, spec.place_id);
     let slot_decision: u64 = |cmd|::validate_aggregate_return_local_slot(
         spec.empty_return,
         spec.has_candidate_slot,
@@ -1136,7 +1136,7 @@ public machine emit_aggregate_return(
             }
         },
         false -> {
-            mutable has_ptr: bool = false;
+            mutable has_ptr: bool8 = false;
             mutable ptr_reg: u64 = 0u64;
             match !spec.empty_return {
                 true ->
@@ -1277,16 +1277,16 @@ public machine emit_aggregate_return(
 // =========================================================================
 
 data OutgoingStackScan [copy] {
-    has_stack: bool;
+    has_stack: bool8;
     stack_base: u64;
     stack_max_end: u64;
     stack_max_alignment: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 data IndirectArgInfo [copy] {
-    is_indirect: bool;
-    pointer_in_stack: bool;
+    is_indirect: bool8;
+    pointer_in_stack: bool8;
     pointer_stack_offset: u64;
     pointer_alignment: u64;
     copy_stack_offset: u64;
@@ -1295,9 +1295,9 @@ data IndirectArgInfo [copy] {
 public data PlannedArgFragment [copy] {
     value_byte_offset: u64;
     byte_size: u64;
-    has_reg: bool;
+    has_reg: bool8;
     reg_bank: AggRegBank;
-    has_stack: bool;
+    has_stack: bool8;
     stack_offset: u64;
 }
 
@@ -1349,14 +1349,14 @@ machine scan_outgoing_stack_loop(
         true -> acc,
         false -> {
             let loc: AggLocationSpec = locations[idx];
-            let is_stack: bool = match loc.kind {
+            let is_stack: bool8 = match loc.kind {
                 AggLocKind::Stack -> true,
                 _ -> false
             };
             let next_acc: OutgoingStackScan = match !is_stack {
                 true -> acc,
                 false -> {
-                    let ovf: bool = acc.overflowed || loc.stack_byte_offset > 1073741824u64 || loc.byte_size > 1073741824u64;
+                    let ovf: bool8 = acc.overflowed || loc.stack_byte_offset > 1073741824u64 || loc.byte_size > 1073741824u64;
                     let end_off: u64 = match ovf {
                         true -> acc.stack_max_end,
                         false -> loc.stack_byte_offset + loc.byte_size
@@ -1393,9 +1393,9 @@ machine push_planned_frag(
     frag_len: u64,
     value_byte_offset: u64,
     byte_size: u64,
-    has_reg: bool,
+    has_reg: bool8,
     reg_bank: AggRegBank,
-    has_stack: bool,
+    has_stack: bool8,
     stack_offset: u64
 ) -> u64
     requires frag_len <= frags.length
@@ -1427,8 +1427,8 @@ machine split_stack_run_loop(
     stack_base_off: u64,
     remaining: u64,
     offset: u64,
-    use_vec256: bool,
-    use_vec128: bool
+    use_vec256: bool8,
+    use_vec128: bool8
 ) -> u64
     requires frag_len <= frags.length
     requires remaining <= 1073741824u64
@@ -1543,9 +1543,9 @@ machine push_stack_chunks(
     value_base: u64,
     stack_base_off: u64,
     byte_size: u64,
-    has_copy_bytes: bool,
-    has_vec256: bool,
-    has_vec128: bool
+    has_copy_bytes: bool8,
+    has_vec256: bool8,
+    has_vec128: bool8
 ) -> u64
     requires frag_len <= frags.length
     ensures result <= frags.length {
@@ -1558,7 +1558,7 @@ machine push_stack_chunks(
             match byte_size > INLINE_MAX_BYTES && has_copy_bytes {
                 true -> push_planned_frag(st, frags, frag_len, value_base, byte_size, false, AggRegBank::Gpr, true, stack_base_off),
                 false -> {
-                    let use_vec: bool = byte_size >= VECTOR128_MIN_BYTES;
+                    let use_vec: bool8 = byte_size >= VECTOR128_MIN_BYTES;
                     split_stack_run_loop(st, frags, frag_len, value_base, stack_base_off, byte_size, 0u64, use_vec && has_vec256, use_vec && has_vec128)
                 }
             }
@@ -1570,10 +1570,10 @@ machine plan_direct_arg_fragments_loop(
     locations: @[AggLocationSpec],
     idx: u64,
     stack_base: u64,
-    has_copy_bytes: bool,
-    has_vec256: bool,
-    has_vec128: bool,
-    has_pending: bool,
+    has_copy_bytes: bool8,
+    has_vec256: bool8,
+    has_vec128: bool8,
+    has_pending: bool8,
     pend_v: u64,
     pend_s: u64,
     pend_len: u64,
@@ -1623,7 +1623,7 @@ machine plan_direct_arg_fragments_loop(
                         },
                         false -> {
                             let rel_s: u64 = loc.stack_byte_offset - stack_base;
-                            let coalesces: bool = has_pending && pend_v <= 1073741824u64 && pend_s <= 1073741824u64 && pend_len <= 1073741824u64
+                            let coalesces: bool8 = has_pending && pend_v <= 1073741824u64 && pend_s <= 1073741824u64 && pend_len <= 1073741824u64
                                 && pend_v + pend_len == loc.value_byte_offset && pend_s + pend_len == rel_s;
                             match coalesces {
                                 true ->
@@ -1688,7 +1688,7 @@ machine find_covering_gpr_fragment_loop(
         true -> FragmentLookup { found: false, byte_offset: 0u64, register_id: 0u64 },
         false -> {
             let f: AggFragment = fragments[idx];
-            let fits: bool = f.place_id == place_id && !f.is_vector128 && f.byte_offset <= source_offset && source_offset <= 1073741824u64 && byte_size <= 1073741824u64
+            let fits: bool8 = f.place_id == place_id && !f.is_vector128 && f.byte_offset <= source_offset && source_offset <= 1073741824u64 && byte_size <= 1073741824u64
                 && f.byte_offset <= 1073741824u64 && f.byte_size <= 1073741824u64 && source_offset + byte_size <= f.byte_offset + f.byte_size;
             match fits {
                 true -> FragmentLookup {
@@ -1747,14 +1747,14 @@ machine emit_planned_arg_fragments_loop(
     mems: @mutable [AggMemAccess],
     fragments: @[AggFragment],
     spec: AggregateArgSpec,
-    has_pointer: bool,
+    has_pointer: bool8,
     base_ptr: u64,
-    has_outgoing: bool,
+    has_outgoing: bool8,
     out_slot_id: u64,
     out_addr: u64,
-    has_copy_bytes: bool,
-    has_vec256: bool,
-    has_vec128: bool,
+    has_copy_bytes: bool8,
+    has_vec256: bool8,
+    has_vec128: bool8,
     planned: @[PlannedArgFragment],
     planned_len: u64,
     idx: u64,
@@ -1776,7 +1776,7 @@ machine emit_planned_arg_fragments_loop(
                 false -> {
                     let src_off: u64 = spec.source_byte_offset + pf.value_byte_offset;
                     // 1) Bulk CopyBytes path (> 64B to outgoing stack).
-                    let is_bulk: bool = pf.byte_size > INLINE_MAX_BYTES && has_copy_bytes && has_pointer && !spec.has_descriptor_words && pf.has_stack
+                    let is_bulk: bool8 = pf.byte_size > INLINE_MAX_BYTES && has_copy_bytes && has_pointer && !spec.has_descriptor_words && pf.has_stack
                         && has_outgoing;
                     match is_bulk {
                         true ->
@@ -1833,7 +1833,7 @@ machine emit_planned_arg_fragments_loop(
                             },
                         false -> {
                             // 2) Vector128 16B register argument.
-                            let is_v128_reg: bool = pf.byte_size == 16u64 && spec.is_vector128_dest && !pf.has_stack && pf.has_reg;
+                            let is_v128_reg: bool8 = pf.byte_size == 16u64 && spec.is_vector128_dest && !pf.has_stack && pf.has_reg;
                             match is_v128_reg {
                                 true -> {
                                     mutable vreg_out: u64 = 0u64;
@@ -1897,7 +1897,7 @@ machine emit_planned_arg_fragments_loop(
                                 },
                                 false -> {
                                     // 3) Vector256 32B stack copy.
-                                    let is_v256_stack: bool = pf.byte_size == 32u64 && has_vec256 && has_pointer && !spec.has_descriptor_words
+                                    let is_v256_stack: bool8 = pf.byte_size == 32u64 && has_vec256 && has_pointer && !spec.has_descriptor_words
                                         && pf.has_stack && has_outgoing;
                                     match is_v256_stack {
                                         true ->
@@ -1938,7 +1938,7 @@ machine emit_planned_arg_fragments_loop(
                                             },
                                         false -> {
                                             // 4) Vector128 16B stack copy.
-                                            let is_v128_stack: bool = pf.byte_size == 16u64 && has_vec128 && has_pointer && !spec.has_descriptor_words
+                                            let is_v128_stack: bool8 = pf.byte_size == 16u64 && has_vec128 && has_pointer && !spec.has_descriptor_words
                                                 && pf.has_stack && has_outgoing;
                                             match is_v128_stack {
                                                 true ->
@@ -2239,7 +2239,7 @@ public machine emit_aggregate_argument_into(
                 false -> {
                     // Resolve source pointer from local slot or place pointer table.
                     let ptr_lookup: PlacePointerLookup = find_place_pointer_loop(pointers, 0u64, spec.place_id);
-                    let has_frag: bool = has_place_fragment_loop(fragments, 0u64, spec.place_id);
+                    let has_frag: bool8 = has_place_fragment_loop(fragments, 0u64, spec.place_id);
                     let slot_scan: LocalSlotScan = match spec.has_candidate_slot {
                         true ->
                             scan_local_slot_loop(
@@ -2253,8 +2253,8 @@ public machine emit_aggregate_argument_into(
                             ),
                         false -> LocalSlotScan { has_id: false, matching_shape_count: 0u64 }
                     };
-                    let use_slot: bool = spec.has_candidate_slot && (slot_scan.has_id || (!ptr_lookup.found && !has_frag));
-                    mutable has_pointer: bool = false;
+                    let use_slot: bool8 = spec.has_candidate_slot && (slot_scan.has_id || (!ptr_lookup.found && !has_frag));
+                    mutable has_pointer: bool8 = false;
                     mutable base_ptr: u64 = 0u64;
                     match use_slot {
                         true ->
@@ -2307,8 +2307,8 @@ public machine emit_aggregate_argument_into(
                             overflowed: false
                         }
                     );
-                    let has_outgoing_offset: bool = ind.is_indirect || stack_scan.has_stack;
-                    mutable has_outgoing: bool = false;
+                    let has_outgoing_offset: bool8 = ind.is_indirect || stack_scan.has_stack;
+                    mutable has_outgoing: bool8 = false;
                     mutable out_slot_id: u64 = 0u64;
                     mutable out_addr: u64 = 0u64;
                     match has_outgoing_offset && st.ok {
@@ -2317,7 +2317,7 @@ public machine emit_aggregate_argument_into(
                                 true -> ind.copy_stack_offset,
                                 false -> stack_scan.stack_base
                             };
-                            let out_bad: bool = !ind.is_indirect && (stack_scan.overflowed || stack_scan.stack_max_end < stack_scan.stack_base);
+                            let out_bad: bool8 = !ind.is_indirect && (stack_scan.overflowed || stack_scan.stack_max_end < stack_scan.stack_base);
                             match out_bad {
                                 true -> {
                                     fail_agg(st, AGG_ERR_CUSTODY);
@@ -2364,11 +2364,11 @@ public machine emit_aggregate_argument_into(
                     };
 
                     // Tiered stack-copy capability selection.
-                    let can_mem_copy: bool = has_outgoing && has_pointer && !spec.has_descriptor_words;
-                    let has_copy_bytes: bool = can_mem_copy && st.caps.has_copy_bytes;
-                    let has_vec256: bool = can_mem_copy && st.caps.allow_vector128_copy && is_arch_x86_64(st.caps.arch) && st.caps.has_packed_load_256
+                    let can_mem_copy: bool8 = has_outgoing && has_pointer && !spec.has_descriptor_words;
+                    let has_copy_bytes: bool8 = can_mem_copy && st.caps.has_copy_bytes;
+                    let has_vec256: bool8 = can_mem_copy && st.caps.allow_vector128_copy && is_arch_x86_64(st.caps.arch) && st.caps.has_packed_load_256
                         && st.caps.has_packed_store_256;
-                    let has_vec128: bool = can_mem_copy && st.caps.allow_vector128_copy && is_arch_x86_or_aarch64(st.caps.arch) && st.caps.has_packed_load_128
+                    let has_vec128: bool8 = can_mem_copy && st.caps.allow_vector128_copy && is_arch_x86_or_aarch64(st.caps.arch) && st.caps.has_packed_load_128
                         && st.caps.has_packed_store_128;
 
                     let planned_len: u64 = match !st.ok {

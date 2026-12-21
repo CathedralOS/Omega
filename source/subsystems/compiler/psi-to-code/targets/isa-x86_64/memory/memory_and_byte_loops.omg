@@ -155,13 +155,13 @@ public machine encode_ordinary_memory(
 ) -> |sfe|::AppendResult
     requires base < 16u8 && reg < 16u8
     ensures result.next_len <= out.length {
-    let valid_w: bool = width == 1u8 || width == 2u8 || width == 4u8 || width == 8u8;
-    let address: bool = kind == MEM_ADDRESS_OFFSET && width == 8u8;
+    let valid_w: bool8 = width == 1u8 || width == 2u8 || width == 4u8 || width == 8u8;
+    let address: bool8 = kind == MEM_ADDRESS_OFFSET && width == 8u8;
     transition {
         address -> project(out, 0, base, reg, byte_offset),
         (kind == MEM_LOAD || kind == MEM_STORE) && valid_w && byte_offset <= 2147483647u32 -> {
             let disp: i32 = byte_offset as i32;
-            let narrow_load: bool = kind == MEM_LOAD && (width == 1u8 || width == 2u8);
+            let narrow_load: bool8 = kind == MEM_LOAD && (width == 1u8 || width == 2u8);
             let opcode: u8 = match kind == MEM_STORE {
                 true -> {
                     match width == 1u8 {
@@ -235,7 +235,7 @@ public machine encode_ordinary_memory(
 }
 
 public machine encode_compare_mem_i64(
-    mem_on_left: bool,
+    mem_on_left: bool8,
     reg: u8,
     base: u8,
     disp: i32,
@@ -364,8 +364,8 @@ public machine encode_add_mem_i64(
 // ---- Indexed memory forms (`memory/indexed.rs`) ----
 
 public machine encode_indexed_memory(
-    is_store: bool,
-    signed: bool,
+    is_store: bool8,
+    signed: bool8,
     width: u8,
     scale: u8,
     base: u8,
@@ -376,9 +376,9 @@ public machine encode_indexed_memory(
 ) -> |sfe|::AppendResult
     requires base < 16u8 && index < 16u8 && reg < 16u8
     ensures result.next_len <= out.length {
-    let w_ok: bool = width == 1u8 || width == 2u8 || width == 4u8 || width == 8u8;
-    let s_ok: bool = scale == 1u8 || scale == 2u8 || scale == 4u8 || scale == 8u8;
-    let sign_ok: bool = !signed || (!is_store && width != 8u8);
+    let w_ok: bool8 = width == 1u8 || width == 2u8 || width == 4u8 || width == 8u8;
+    let s_ok: bool8 = scale == 1u8 || scale == 2u8 || scale == 4u8 || scale == 8u8;
+    let sign_ok: bool8 = !signed || (!is_store && width != 8u8);
     transition w_ok && s_ok && sign_ok && index != 4u8 {
         true -> {
             let r_op: |sfe|::AppendResult = match is_store {
@@ -499,7 +499,7 @@ public machine encode_indexed_memory(
 // ---- Packed multi-byte memory forms (`memory/packed.rs`) ----
 
 public machine encode_packed_memory(
-    load: bool,
+    load: bool8,
     width: u8,
     base: u8,
     value: u8,
@@ -509,8 +509,8 @@ public machine encode_packed_memory(
 ) -> |sfe|::AppendResult
     requires base < 16u8 && value < 16u8 && scratch < 16u8
     ensures result.next_len <= out.length {
-    let w_ok: bool = width == 3u8 || width == 5u8 || width == 6u8 || width == 7u8;
-    let reg_ok: bool = scratch != base && scratch != value && (!load || base != value);
+    let w_ok: bool8 = width == 3u8 || width == 5u8 || width == 6u8 || width == 7u8;
+    let reg_ok: bool8 = scratch != base && scratch != value && (!load || base != value);
     transition w_ok && reg_ok && disp <= 2147483640u32 {
         true -> {
             let r0: |sfe|::AppendResult = match !load {
@@ -528,7 +528,7 @@ public machine encode_packed_memory(
     machine packed_loop(
         out: @mutable [u8],
         pos: u64,
-        load: bool,
+        load: bool8,
         width: u8,
         base: u8,
         value: u8,
@@ -1054,7 +1054,7 @@ machine es_store_fast(
 }
 
 public machine encode_encoded_scalar_fast_prefix(
-    load: bool,
+    load: bool8,
     address: u8,
     codec: u8,
     val_reg: u8,
@@ -1448,7 +1448,7 @@ public machine encode_scan_byte_sequence(
 ) -> |sfe|::AppendResult
     requires base < 16u8 && count < 16u8 && cur < 16u8 && byte_reg < 16u8 && res < 16u8
     ensures result.next_len <= out.length {
-    let pred_ok: bool = predicate == PRED_NON_EMPTY || predicate == PRED_NO_NUL || predicate == PRED_ASCII_ONLY || predicate == PRED_VALID_UTF8;
+    let pred_ok: bool8 = predicate == PRED_NON_EMPTY || predicate == PRED_NO_NUL || predicate == PRED_ASCII_ONLY || predicate == PRED_VALID_UTF8;
     transition pred_ok && cur != 4u8 && byte_reg != 4u8 {
         true -> {
             mutable steps: [ScanStep; 160];
@@ -1513,7 +1513,7 @@ public machine encode_scan_byte_sequence(
                 }
             };
             mutable label_offs: [u64; 16];
-            mutable label_set: [bool; 16];
+            mutable label_set: [bool8; 16];
             mutable patch_offs: [u64; 80];
             mutable patch_targets: [u8; 80];
             assemble_scan(
@@ -1535,7 +1535,7 @@ public machine encode_scan_byte_sequence(
         out: @mutable [u8],
         total_len: u64,
         l_offs: @[u64],
-        l_set: @[bool],
+        l_set: @[bool8],
         p_offs: @[u64],
         p_targets: @[u8],
         p_count: u64,
@@ -1579,7 +1579,7 @@ public machine encode_scan_byte_sequence(
         out: @mutable [u8],
         pos: u64,
         l_offs: @mutable [u64],
-        l_set: @mutable [bool],
+        l_set: @mutable [bool8],
         p_offs: @mutable [u64],
         p_targets: @mutable [u8],
         p_count: u64
@@ -1599,7 +1599,7 @@ public machine encode_scan_byte_sequence(
                 transition lbl != 0u64 && lbl >= 16u64 {
                     true -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
                     _ -> {
-                        let _rec: bool = match lbl != 0u64 && lbl < 16u64 {
+                        let _rec: bool8 = match lbl != 0u64 && lbl < 16u64 {
                             true -> {
                                 l_offs[lbl] = pos;
                                 l_set[lbl] = true;

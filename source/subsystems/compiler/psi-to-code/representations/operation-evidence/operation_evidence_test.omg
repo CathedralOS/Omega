@@ -31,7 +31,7 @@ public machine with_evidence_bufs<const Test: EvidenceTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {

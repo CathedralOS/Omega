@@ -45,7 +45,7 @@ public const FLOAT_OP_DIRECTED_SQUARE_ROOT: u8 = 21u8;
 public const FLOAT_OP_DIRECTED_FUSED_MULTIPLY_ADD: u8 = 22u8;
 
 public data MachineSizeBounds [copy] {
-    is_exact: bool;
+    is_exact: bool8;
     minimum_bytes: u16;
     maximum_bytes: u16;
 }

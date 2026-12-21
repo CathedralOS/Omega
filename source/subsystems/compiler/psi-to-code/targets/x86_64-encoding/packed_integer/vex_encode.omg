@@ -6,8 +6,8 @@ use packed_types.omg as pt;
 machine vex_reg(
     map: u8,
     pp: u8,
-    w: bool,
-    is_256: bool,
+    w: bool8,
+    is_256: bool8,
     opcode: u8,
     reg: u8,
     vvvv: u8,
@@ -33,8 +33,8 @@ machine vex_reg(
 machine vex_reg_imm(
     map: u8,
     pp: u8,
-    w: bool,
-    is_256: bool,
+    w: bool8,
+    is_256: bool8,
     opcode: u8,
     reg: u8,
     vvvv: u8,
@@ -61,7 +61,7 @@ machine vex_reg_imm(
 machine vex_mem(
     map: u8,
     pp: u8,
-    is_256: bool,
+    is_256: bool8,
     opcode: u8,
     reg: u8,
     base: u8,
@@ -353,7 +353,7 @@ public machine encode_gather(
     indices: u8,
     mask: u8
 ) -> |pt|::EncodedInsn {
-    let valid: bool = destination < 16u8 && base < 16u8 && indices < 16u8 && mask < 16u8 && destination != indices && destination != mask && indices != mask;
+    let valid: bool8 = destination < 16u8 && base < 16u8 && indices < 16u8 && mask < 16u8 && destination != indices && destination != mask && indices != mask;
     transition valid {
         false -> |pt|::encoded_fail(),
         true -> {
@@ -375,7 +375,7 @@ public machine encode_gather(
             bytes[2u64] = (((~mask) & 15u8) << 3u8) | 5u8;
             bytes[3u64] = opcode;
             let base_low: u8 = base & 7u8;
-            let needs_disp8: bool = base_low == 5u8;
+            let needs_disp8: bool8 = base_low == 5u8;
             let mod_bits: u8 = match needs_disp8 {
                 true -> 64u8,
                 _ -> 0u8
@@ -429,7 +429,7 @@ machine vex_imm_invalid(
     opcode: u8,
     reg: u8,
     imm: u8
-) -> bool {
+) -> bool8 {
     (opcode == 113u8 && imm >= 16u8) || (opcode == 115u8 && (reg == 3u8 || reg == 7u8) && imm >= 16u8) || (opcode == 115u8 && (reg == 2u8 || reg == 6u8)
         && imm >= 64u8) || (opcode == 114u8 && imm >= 32u8) || ((opcode == 196u8 || opcode == 197u8) && imm >= 8u8) || (opcode == 34u8 && imm >= 2u8)
 }
@@ -545,7 +545,7 @@ public machine encode_vex_spec(
         buf: @mutable [u8],
         pos: u64,
         bits: u32,
-        has_imm8: bool,
+        has_imm8: bool8,
         imm8: u8
     ) -> u8
         requires buf.length >= 11u64 && pos <= 6u64 {
@@ -559,7 +559,7 @@ public machine encode_vex_spec(
     machine finish_vex_imm(
         buf: @mutable [u8],
         pos: u64,
-        has_imm8: bool,
+        has_imm8: bool8,
         imm8: u8
     ) -> u8
         requires pos <= 10u64 && pos < buf.length {

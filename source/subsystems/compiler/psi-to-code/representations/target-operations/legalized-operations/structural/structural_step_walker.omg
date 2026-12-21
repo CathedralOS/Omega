@@ -70,22 +70,22 @@ public data TypeEntry [copy] {
 public data FieldEntry [copy] {
     id: u64;
     identity: u64;
-    is_erased: bool;
+    is_erased: bool8;
     val_kind: u8;
     child_type_id: u64;
     scalar_tag: u8;
     scalar_byte_size: u32;
-    is_atomic: bool;
-    has_authored_offset: bool;
+    is_atomic: bool8;
+    has_authored_offset: bool8;
     authored_offset: u32;
     field_byte_size: u32;
     field_alignment: u16;
-    has_repeated_stride: bool;
+    has_repeated_stride: bool8;
     repeated_stride: u32;
-    has_stored_scalar: bool;
+    has_stored_scalar: bool8;
     stored_scalar_tag: u8;
     stored_scalar_bytes: u32;
-    is_fragmented: bool;
+    is_fragmented: bool8;
     frag_byte_start: u32;
     frag_byte_len: u32;
     byte_seq_capacity: u64;
@@ -98,7 +98,7 @@ public data CaseEntry [copy] {
 }
 
 public data StorageWalkResult [copy] {
-    ok: bool;
+    ok: bool8;
     val_kind: u8;
     selected_type_id: u64;
     selected_scalar_tag: u8;
@@ -107,37 +107,37 @@ public data StorageWalkResult [copy] {
 }
 
 public data ReferentCrossResult [copy] {
-    ok: bool;
+    ok: bool8;
     final_root: u64;
     tail_start: u64;
     crossings: u64;
 }
 
 public data ScalarFieldGeomResult [copy] {
-    ok: bool;
+    ok: bool8;
     byte_offset: u32;
     byte_size: u32;
     element_count: u64;
 }
 
 public data ByteFieldDescResult [copy] {
-    ok: bool;
+    ok: bool8;
     length_offset: u32;
-    has_descriptor: bool;
+    has_descriptor: bool8;
     descriptor_offset: u32;
-    has_capacity: bool;
+    has_capacity: bool8;
     capacity: u64;
 }
 
 public data FieldCodecResult [copy] {
-    ok: bool;
+    ok: bool8;
     scalar_tag: u8;
     byte_size: u32;
 }
 
 public data ClosedTypeInstRow [copy] {
     kind: u8;
-    has_result: bool;
+    has_result: bool8;
     result_type_tag: u32;
     extra_type_a: u32;
     extra_type_b: u32;
@@ -186,7 +186,7 @@ machine find_case_idx(
 }
 
 data FieldLookupResult [copy] {
-    found: bool;
+    found: bool8;
     field_idx: u64;
     byte_offset: u32;
 }
@@ -314,7 +314,7 @@ machine walk_storage_loop(
     cur_type_id: u64,
     cur_scalar_tag: u8,
     offset: u32,
-    has_rep_stride: bool,
+    has_rep_stride: bool8,
     rep_stride: u32,
     out_elements: @mutable [|si|::RuntimeElement],
     elem_count: u64
@@ -499,7 +499,7 @@ machine walk_storage_loop(
                                                         element_count: elem_count
                                                     },
                                                 _ -> {
-                                                    let has_ext: bool = decl.kind != TKind_BORROWED_ELEMENT_VIEW;
+                                                    let has_ext: bool8 = decl.kind != TKind_BORROWED_ELEMENT_VIEW;
                                                     let ext: u64 = decl.array_len_or_capacity;
                                                     transition seg.kind == STEP_FIXED_INDEX {
                                                         true -> {
@@ -694,7 +694,7 @@ machine add_owned_seq_offset(
 }
 
 machine compute_element_stride(
-    has_rep_stride: bool,
+    has_rep_stride: bool8,
     rep_stride: u32,
     elem_decl: TypeEntry
 ) -> |si|::OptU32 {
@@ -791,7 +791,7 @@ machine walk_referent_crossings_loop(
                         _ -> {
                             let carrier: TypeEntry = types[t_idx];
                             let after_ref: u64 = next_ref + 1u64;
-                            let more_refs: bool = find_next_referent(steps, after_ref) < steps.length;
+                            let more_refs: bool8 = find_next_referent(steps, after_ref) < steps.length;
                             transition after_ref <= cursor || steps.length - after_ref >= steps.length - cursor || carrier.kind != TKind_REFERENCE
                                     || !|rg|::borrow_crossing_admissible(carrier.ref_granted_access, requested_access, more_refs) {
                                 true -> ReferentCrossResult {
@@ -848,8 +848,8 @@ public machine resolve_scalar_field_geometry(
     steps: @[StepSegment],
     field_id: u64,
     expected_scalar_tag: u8,
-    is_u64_scalar: bool,
-    observes_byte_length: bool,
+    is_u64_scalar: bool8,
+    observes_byte_length: bool8,
     types: @[TypeEntry],
     fields: @[FieldEntry],
     cases: @[CaseEntry],
@@ -996,7 +996,7 @@ public machine resolve_scalar_field_geometry(
 }
 
 data LengthWordCheck [copy] {
-    ok: bool;
+    ok: bool8;
     length_word: u32;
 }
 
@@ -1004,8 +1004,8 @@ machine check_field_scalar_match(
     f: FieldEntry,
     types: @[TypeEntry],
     expected_scalar_tag: u8,
-    is_u64_scalar: bool,
-    observes_byte_length: bool
+    is_u64_scalar: bool8,
+    observes_byte_length: bool8
 ) -> LengthWordCheck {
     transition {
         f.val_kind == FVAL_BOUNDED_OWNED_BYTES -> LengthWordCheck { ok: observes_byte_length && is_u64_scalar, length_word: 0u32 },
@@ -1039,7 +1039,7 @@ machine check_field_scalar_match(
 
 machine select_field_bytes(
     f: FieldEntry,
-    observes_byte_length: bool
+    observes_byte_length: bool8
 ) -> u32 {
     transition {
         observes_byte_length -> 8u32,
@@ -1202,7 +1202,7 @@ public machine resolve_scalar_field_codec(
 
 public machine field_fragments_admissible(
     f: FieldEntry
-) -> bool {
+) -> bool8 {
     f.is_fragmented && !f.is_atomic
 }
 
@@ -1212,7 +1212,7 @@ machine accepted_types_contains(
     accepted: @[u32],
     idx: u64,
     target: u32
-) -> bool
+) -> bool8
     requires idx <= accepted.length
     terminates by accepted.length - idx {
     transition idx >= accepted.length {
@@ -1230,7 +1230,7 @@ machine all_tags_accepted(
     tags: @[u32],
     idx: u64,
     accepted: @[u32]
-) -> bool
+) -> bool8
     requires idx <= tags.length
     terminates by tags.length - idx {
     transition idx >= tags.length {
@@ -1248,15 +1248,15 @@ machine all_inst_types_accepted(
     insts: @[ClosedTypeInstRow],
     idx: u64,
     accepted: @[u32]
-) -> bool
+) -> bool8
     requires idx <= insts.length
     terminates by insts.length - idx {
     transition idx >= insts.length {
         true -> true,
         _ -> {
             let row: ClosedTypeInstRow = insts[idx];
-            let res_ok: bool = !row.has_result || accepted_types_contains(accepted, 0u64, row.result_type_tag);
-            let extra_ok: bool = check_inst_extra_types(row, accepted);
+            let res_ok: bool8 = !row.has_result || accepted_types_contains(accepted, 0u64, row.result_type_tag);
+            let extra_ok: bool8 = check_inst_extra_types(row, accepted);
             transition !res_ok || !extra_ok {
                 true -> false,
                 _ -> all_inst_types_accepted(insts, idx + 1u64, accepted)
@@ -1267,8 +1267,8 @@ machine all_inst_types_accepted(
 
 // Mirrors `scalar_graph.rs::visit_closed_types` AtomicBool synthetic u8 carrier rule (#22958).
 public machine atomic_access_visited_closed_type(
-    is_boolean_cell: bool,
-    carrier_is_u8: bool,
+    is_boolean_cell: bool8,
+    carrier_is_u8: bool8,
     carrier_type_tag: u32,
     boolean_type_tag: u32
 ) -> u32 {
@@ -1281,7 +1281,7 @@ public machine atomic_access_visited_closed_type(
 machine check_inst_extra_types(
     row: ClosedTypeInstRow,
     accepted: @[u32]
-) -> bool {
+) -> bool8 {
     transition {
         row.kind == INST_CT_OTHER -> true,
         row.kind == INST_CT_ONE_TYPE -> accepted_types_contains(accepted, 0u64, row.extra_type_a),
@@ -1298,7 +1298,7 @@ public machine validate_function_closed_types(
     insts: @[ClosedTypeInstRow],
     return_and_case_types: @[u32],
     accepted_types: @[u32]
-) -> bool {
+) -> bool8 {
     all_tags_accepted(fn_param_types, 0u64, accepted_types) && all_tags_accepted(block_param_types, 0u64, accepted_types) && all_inst_types_accepted(
         insts,
         0u64,

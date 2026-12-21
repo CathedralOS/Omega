@@ -19,12 +19,12 @@ public data ScreenCandidate [copy] {
 
 public data ScreenState [copy] {
     eligible: u64;
-    has_widest: bool;
+    has_widest: bool8;
     widest: ScreenCandidate;
     copies: [ScreenCandidate; 3];
     copies_len: u64;
-    diversify: bool;
-    has_literal: bool;
+    diversify: bool8;
+    has_literal: bool8;
     literal: ScreenCandidate;
 }
 
@@ -40,7 +40,7 @@ public machine empty_screen_candidate(
 }
 
 public machine empty_screen_state(
-    diversify: bool
+    diversify: bool8
 ) -> ScreenState {
     let z: ScreenCandidate = empty_screen_candidate();
     ScreenState {
@@ -57,13 +57,13 @@ public machine empty_screen_state(
 
 // 1:1 with `screen::same_leading_literal`.
 public machine same_leading_literal(
-    has_before: bool,
-    before_is_materialize: bool,
+    has_before: bool8,
+    before_is_materialize: bool8,
     before_value: u64,
-    has_after: bool,
-    after_is_materialize: bool,
+    has_after: bool8,
+    after_is_materialize: bool8,
     after_value: u64
-) -> bool {
+) -> bool8 {
     has_before && before_is_materialize && has_after && after_is_materialize && before_value == after_value
 }
 
@@ -71,7 +71,7 @@ public machine same_leading_literal(
 machine widest_better(
     left: ScreenCandidate,
     right: ScreenCandidate
-) -> bool {
+) -> bool8 {
     match left.width != right.width {
         true -> left.width > right.width,
         false ->
@@ -91,7 +91,7 @@ machine widest_better(
 machine copies_better(
     left: ScreenCandidate,
     right: ScreenCandidate
-) -> bool {
+) -> bool8 {
     match left.copies != right.copies {
         true -> left.copies > right.copies,
         false ->
@@ -107,7 +107,7 @@ public machine screen_consider(
     state: @mutable ScreenState,
     candidate: ScreenCandidate,
     original_copies: u64,
-    leading_literal: bool
+    leading_literal: bool8
 ) {
     match state.eligible < 1048576u64 {
         true -> {
@@ -254,7 +254,7 @@ public machine screen_select_keys(
     machine filter_non_widest(
         copies: @[ScreenCandidate],
         copies_len: u64,
-        has_widest: bool,
+        has_widest: bool8,
         widest_coord: |tr|::SiteCoord,
         src_idx: u64,
         dst_idx: u64,
@@ -287,7 +287,7 @@ public machine screen_select_keys(
         len: u64,
         coord: |tr|::SiteCoord,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires len <= keys.length && index <= len
         terminates by len - index {
         transition index < len {

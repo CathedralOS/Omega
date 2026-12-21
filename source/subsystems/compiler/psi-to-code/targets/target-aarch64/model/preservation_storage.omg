@@ -27,7 +27,7 @@ public data A64PreservationCatalogResult [copy] {
 }
 
 data GroupBuildCursor [copy] {
-    ok: bool;
+    ok: bool8;
     groups: u64;
     names: u64;
     units: u64;
@@ -35,7 +35,7 @@ data GroupBuildCursor [copy] {
 }
 
 data AppendU16Out [copy] {
-    ok: bool;
+    ok: bool8;
     next_pos: u64;
 }
 
@@ -235,7 +235,7 @@ machine build_a64_groups(
 public machine aarch64_preservation_storage_catalog(
     enc: @mutable |dde|::DomainDigestEncoder,
     scratch: @mutable [u8],
-    covered_scratch: @mutable [bool],
+    covered_scratch: @mutable [bool8],
     model_identity: @[u8; 32],
     canonical_model_identity: @[u8; 32],
     target: |tp|::NativeTarget,

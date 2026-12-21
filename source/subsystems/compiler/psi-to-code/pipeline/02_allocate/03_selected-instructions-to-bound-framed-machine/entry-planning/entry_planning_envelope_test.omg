@@ -14,7 +14,7 @@ public machine run_entry_planning_envelope_test<const Test: EntryPlanningEnvelop
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

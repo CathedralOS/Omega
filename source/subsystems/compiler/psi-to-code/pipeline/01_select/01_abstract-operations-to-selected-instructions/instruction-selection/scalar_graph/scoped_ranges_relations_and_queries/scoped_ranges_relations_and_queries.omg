@@ -118,7 +118,7 @@ public data CheckedByteView [copy] {
 machine same_byte_view(
     first: CheckedByteView,
     second: CheckedByteView
-) -> bool {
+) -> bool8 {
     first.place == second.place && first.path == second.path && first.indices == second.indices
 }
 
@@ -139,11 +139,11 @@ public data CheckedAccessObservation [copy] {
     kind: CheckedAccessKind;
     effect_input: u64;
     effect_output: u64;
-    has_ownership: bool;
-    has_result: bool;
+    has_ownership: bool8;
+    has_result: bool8;
     result_value_id: u32;
-    result_is_boolean: bool;
-    is_sealed_order: bool;
+    result_is_boolean: bool8;
+    is_sealed_order: bool8;
     index_value_id: u32;
     length_value_id: u32;
     fact_identity: u64;
@@ -153,20 +153,20 @@ public data CheckedAccessObservation [copy] {
 }
 
 public data CheckedAccessState [copy] {
-    has_active: bool;
+    has_active: bool8;
     index_value_id: u32;
     length_value_id: u32;
     effect_token: u64;
     fact_identity: u64;
-    has_maximum_witness: bool;
+    has_maximum_witness: bool8;
     maximum_witness_value_id: u32;
 }
 
 public data CheckedAccessResult [copy] {
     next_state: CheckedAccessState;
-    decided: bool;
+    decided: bool8;
     result_value_id: u32;
-    answer: bool;
+    answer: bool8;
     fact_identity: u64;
 }
 
@@ -259,7 +259,7 @@ public machine observe_checked_access_instruction(
         match state.has_active && observation.effect_input == state.effect_token && !observation.has_ownership {
             false -> no_checked_access_decision(checked_access_empty()),
             true -> {
-                let witness_present: bool = match observation.has_result {
+                let witness_present: bool8 = match observation.has_result {
                     true -> true,
                     false -> state.has_maximum_witness
                 };
@@ -299,10 +299,11 @@ public machine observe_checked_access_instruction(
                 match observation.has_result && observation.result_is_boolean {
                     false -> no_checked_access_decision(updated),
                     true -> {
-                        let left_is_above: bool = observation.compare_left_value_id == state.length_value_id || (state.has_maximum_witness && observation.compare_left_value_id == state.maximum_witness_value_id);
-                        let right_is_above: bool = observation.compare_right_value_id == state.length_value_id || (state.has_maximum_witness && observation.compare_right_value_id == state.maximum_witness_value_id);
-                        let forward_match: bool = observation.compare_left_value_id == state.index_value_id && right_is_above;
-                        let reverse_match: bool = observation.compare_right_value_id == state.index_value_id && left_is_above;
+                        let left_is_above: bool8 = observation.compare_left_value_id == state.length_value_id || (state.has_maximum_witness && observation.compare_left_value_id == state.maximum_witness_value_id);
+                        let right_is_above: bool8 = observation.compare_right_value_id == state.length_value_id || (state.has_maximum_witness
+                            && observation.compare_right_value_id == state.maximum_witness_value_id);
+                        let forward_match: bool8 = observation.compare_left_value_id == state.index_value_id && right_is_above;
+                        let reverse_match: bool8 = observation.compare_right_value_id == state.index_value_id && left_is_above;
                         match forward_match {
                             true -> decide_from_order(updated, observation, value_order_less()),
                             false ->
@@ -358,7 +359,7 @@ public machine checked_byte_comparison(
             let access: CheckedAccessObservation = window[1];
             match first.kind {
                 CheckedAccessKind::SharedByteLength { view, offset } -> {
-                    let matches_access: bool = match access.kind {
+                    let matches_access: bool8 = match access.kind {
                         CheckedAccessKind::ByteRead { source } -> same_byte_view(view, source),
                         CheckedAccessKind::ByteWrite { destination } -> same_byte_view(view, destination),
                         _ -> false
@@ -382,7 +383,7 @@ public machine checked_byte_comparison(
         previous: CheckedAccessObservation,
         read: CheckedAccessObservation,
         source: CheckedByteView
-    ) -> bool {
+    ) -> bool8 {
         match previous.kind {
             CheckedAccessKind::SharedByteLength { view, offset } ->
                 same_byte_view(view, source) && previous.has_result && !previous.result_is_boolean && !previous.has_ownership && previous.result_value_id == read.length_value_id
@@ -421,7 +422,7 @@ public machine checked_byte_comparison(
                     _ -> row.kind
                 };
                 let step: CheckedAccessResult = observe_checked_access_instruction(state, carrier);
-                let same_length: bool = match row.kind {
+                let same_length: bool8 = match row.kind {
                     CheckedAccessKind::SharedByteLength { view, offset } -> same_byte_view(original, view) && word_offset == offset,
                     _ -> false
                 };
@@ -471,9 +472,9 @@ public data IncomingEdgeRecord [copy] {
     predecessor_block_index: u32;
     bindings_start: u32;
     bindings_length: u32;
-    has_boolean_guard: bool;
+    has_boolean_guard: bool8;
     guard_condition_value_id: u32;
-    guard_expected_value: bool;
+    guard_expected_value: bool8;
 }
 
 public data BlockIncomingSpan [copy] {
@@ -543,11 +544,11 @@ public data OrderSearchFrame [copy] {
     entry_order: ValueOrder;
     edge_cursor: u64;
     edge_end: u64;
-    has_arrivals: bool;
+    has_arrivals: bool8;
     arrivals_order: ValueOrder;
-    pending_has_guard: bool;
+    pending_has_guard: bool8;
     pending_guard_condition_value_id: u32;
-    pending_guard_expected_value: bool;
+    pending_guard_expected_value: bool8;
     pending_source_left_value_id: u32;
     pending_source_right_value_id: u32;
 }
@@ -572,7 +573,7 @@ public machine empty_order_search_frame(
 
 public data GuardWorkItem [copy] {
     condition_value_id: u32;
-    expected_value: bool;
+    expected_value: bool8;
     depth: u64;
 }
 
@@ -604,7 +605,7 @@ machine refine_order_with_guard_slice(
     work_stack: @mutable [GuardWorkItem],
     max_guard_depth: u64,
     root_condition_value_id: u32,
-    root_expected_value: bool,
+    root_expected_value: bool8,
     source_left_value_id: u32,
     source_right_value_id: u32,
     initial_order: ValueOrder
@@ -831,7 +832,7 @@ machine refine_order_with_guard_slice(
 }
 
 data ImmediateOrderCheck [copy] {
-    resolved: bool;
+    resolved: bool8;
     order: ValueOrder;
     edges_start: u64;
     edges_end: u64;
@@ -840,7 +841,7 @@ data ImmediateOrderCheck [copy] {
 
 machine check_immediate_block_order(
     entry_block_index: u32,
-    loop_headers: @[bool],
+    loop_headers: @[bool8],
     block_incoming_spans: @[BlockIncomingSpan],
     incoming_edges_length: u64,
     contracts: @[ParameterOrderContract],
@@ -933,7 +934,7 @@ machine lookup_binding_checked(
 // 256-budget limit.
 public machine resolve_possible_order_with_guard_scratch(
     entry_block_index: u32,
-    loop_headers: @[bool],
+    loop_headers: @[bool8],
     block_incoming_spans: @[BlockIncomingSpan],
     incoming_edges: @[IncomingEdgeRecord],
     edge_bindings: @[EdgeParameterBinding],
@@ -1001,7 +1002,7 @@ public machine resolve_possible_order_with_guard_scratch(
 
     machine run_search_stack(
         entry_block_index: u32,
-        loop_headers: @[bool],
+        loop_headers: @[bool8],
         block_incoming_spans: @[BlockIncomingSpan],
         incoming_edges: @[IncomingEdgeRecord],
         edge_bindings: @[EdgeParameterBinding],
@@ -1011,7 +1012,7 @@ public machine resolve_possible_order_with_guard_scratch(
         guard_work_stack: @mutable [GuardWorkItem],
         max_guard_depth: u64,
         stack_length: u64,
-        has_child_result: bool,
+        has_child_result: bool8,
         child_result_order: ValueOrder,
         remaining_budget: u64,
         remaining_steps: u64
@@ -1282,7 +1283,7 @@ public machine resolve_possible_order_with_guard_scratch(
 // DFS frame stack and work-budget termination (default budget = 32).
 public machine resolve_possible_order(
     entry_block_index: u32,
-    loop_headers: @[bool],
+    loop_headers: @[bool8],
     block_incoming_spans: @[BlockIncomingSpan],
     incoming_edges: @[IncomingEdgeRecord],
     edge_bindings: @[EdgeParameterBinding],
@@ -1321,7 +1322,7 @@ public data SignedInterval [copy] {
 }
 
 public data UnchangedMaskResult [copy] {
-    unchanged: bool;
+    unchanged: bool8;
     source_value_id: u32;
 }
 
@@ -1351,11 +1352,11 @@ machine count_trailing_ones_u64(
 }
 
 machine interval_preserved_by_mask(
-    mask_has_constant: bool,
+    mask_has_constant: bool8,
     mask_bits: u64,
-    source_has_range: bool,
+    source_has_range: bool8,
     source_range: SignedInterval
-) -> bool {
+) -> bool8 {
     match mask_has_constant && source_has_range {
         false -> false,
         true -> {
@@ -1380,14 +1381,14 @@ machine interval_preserved_by_mask(
 // Mirrors `ScopedValueRanges::unchanged_mask_operand` in `queries.rs`.
 public machine unchanged_mask_operand_query(
     left_value_id: u32,
-    left_has_constant_mask: bool,
+    left_has_constant_mask: bool8,
     left_constant_mask: u64,
-    left_has_range: bool,
+    left_has_range: bool8,
     left_range: SignedInterval,
     right_value_id: u32,
-    right_has_constant_mask: bool,
+    right_has_constant_mask: bool8,
     right_constant_mask: u64,
-    right_has_range: bool,
+    right_has_range: bool8,
     right_range: SignedInterval
 ) -> UnchangedMaskResult {
     match interval_preserved_by_mask(right_has_constant_mask, right_constant_mask, left_has_range, left_range) {
@@ -1410,8 +1411,8 @@ public data GuardScanInstructionKind [copy] {
 public data GuardScanInstruction [copy] {
     operation_id: u32;
     kind: GuardScanInstructionKind;
-    has_ownership: bool;
-    has_boolean_result: bool;
+    has_ownership: bool8;
+    has_boolean_result: bool8;
     result_value_id: u32;
     left_value_id: u32;
     right_value_id: u32;
@@ -1421,13 +1422,13 @@ public data BooleanGuardRow [copy] {
     operation_id: u32;
     operand_value_id: u32;
     constant_value_id: u32;
-    invert: bool;
+    invert: bool8;
     constant_operation_id: u32;
 }
 
 public data BooleanLiteralEntry [copy] {
     value_id: u32;
-    invert: bool;
+    invert: bool8;
     constant_operation_id: u32;
 }
 
@@ -1438,13 +1439,13 @@ public data BooleanCompareCandidate [copy] {
 }
 
 public data BooleanGuardLookupResult [copy] {
-    found: bool;
+    found: bool8;
     row: BooleanGuardRow;
 }
 
 data LiteralLookupResult [copy] {
-    found: bool;
-    invert: bool;
+    found: bool8;
+    invert: bool8;
     constant_operation_id: u32;
 }
 
@@ -1456,7 +1457,7 @@ data ScanCounts [copy] {
 machine literal_entry_less(
     left: BooleanLiteralEntry,
     right: BooleanLiteralEntry
-) -> bool {
+) -> bool8 {
     left.value_id < right.value_id || (left.value_id == right.value_id && left.constant_operation_id < right.constant_operation_id)
 }
 
@@ -1464,7 +1465,7 @@ machine literals_are_sorted(
     literals: @[BooleanLiteralEntry],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= literals.length
     requires index >= 1u64
     requires index <= count
@@ -1567,7 +1568,7 @@ machine guard_rows_are_sorted(
     rows: @[BooleanGuardRow],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= rows.length
     requires index >= 1u64
     requires index <= count

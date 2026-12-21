@@ -36,7 +36,7 @@ public const KIND_PACKED_LOAD256: u8 = 13u8;
 public const KIND_PACKED_STORE256: u8 = 14u8;
 
 public data ConsumerShape [copy] {
-    valid: bool;
+    valid: bool8;
     scale: u32;
     second_access: u8;
 }
@@ -46,7 +46,7 @@ public data AfOperand [copy] {
     vreg: u32;
     access: u8;
     reg_class: u16;
-    plain: bool;
+    plain: bool8;
 }
 
 public data AfInstruction [copy] {
@@ -55,12 +55,12 @@ public data AfInstruction [copy] {
     store_byte_size: u8;
     operands_start: u32;
     operands_len: u32;
-    is_normalized_foreign_call: bool;
-    constraint_matches: bool;
+    is_normalized_foreign_call: bool8;
+    constraint_matches: bool8;
 }
 
 public data AddressFoldSiteResult [copy] {
-    found: bool;
+    found: bool8;
     producer_index: u64;
     steps: u64;
 }
@@ -110,7 +110,7 @@ public machine admitted_offset(
     combined: u32,
     scale: u32,
     arch: u8
-) -> bool {
+) -> bool8 {
     transition arch {
         0u8 -> {
             transition scale == 0u32 || scale > 32u32 || (scale & (scale - 1u32)) != 0u32 {
@@ -134,7 +134,7 @@ machine inst_defines_vreg_loop(
     op_index: u64,
     op_end: u64,
     vreg: u32
-) -> bool
+) -> bool8
     requires op_index <= op_end
     requires op_end <= operands.length
     terminates by op_end - op_index {
@@ -189,13 +189,13 @@ public machine find_address_fold_site(
             let cons: AfInstruction = insts[consumer_index];
             let shape: ConsumerShape = consumer_shape(cons.kind, cons.store_byte_size);
             let start: u64 = cons.operands_start as u64;
-            let pair_bounds: bool = shape.valid && cons.operands_len == 2u32 && operands.length >= 2u64 && start <= operands.length - 2u64;
+            let pair_bounds: bool8 = shape.valid && cons.operands_len == 2u32 && operands.length >= 2u64 && start <= operands.length - 2u64;
             transition !pair_bounds {
                 true -> AddressFoldSiteResult { found: false, producer_index: 0u64, steps: 1u64 },
                 _ -> {
                     let op0: AfOperand = operands[start];
                     let op1: AfOperand = operands[start + 1u64];
-                    let pair_ok: bool = op0.operand == 0u16 && op0.access == ACCESS_USE && op0.plain && op1.operand == 1u16 && op1.access == shape.second_access
+                    let pair_ok: bool8 = op0.operand == 0u16 && op0.access == ACCESS_USE && op0.plain && op1.operand == 1u16 && op1.access == shape.second_access
                         && op1.plain;
                     transition !pair_ok {
                         true -> AddressFoldSiteResult { found: false, producer_index: 0u64, steps: 1u64 },
@@ -210,7 +210,7 @@ public machine find_address_fold_site(
                                 _ -> {
                                     let visits: u64 = consumer_index - def_idx;
                                     let steps: u64 = visits + 1u64;
-                                    let is_offset: bool = insts[def_idx].kind == KIND_ADDRESS_OFFSET;
+                                    let is_offset: bool8 = insts[def_idx].kind == KIND_ADDRESS_OFFSET;
                                     AddressFoldSiteResult { found: is_offset, producer_index: def_idx, steps: steps }
                                 }
                             }
@@ -228,7 +228,7 @@ machine base_redefined_in_window(
     inst_index: u64,
     end: u64,
     base_vreg: u32
-) -> bool
+) -> bool8
     requires inst_index <= end
     requires end <= insts.length
     terminates by end - inst_index {
@@ -284,13 +284,13 @@ public machine admit_address_fold(
                 _ -> {
                     let c_start: u64 = cons.operands_start as u64;
                     let p_start: u64 = prod.operands_start as u64;
-                    let bounds_ok: bool = operands.length >= 2u64 && c_start <= operands.length - 2u64 && p_start <= operands.length - 2u64;
+                    let bounds_ok: bool8 = operands.length >= 2u64 && c_start <= operands.length - 2u64 && p_start <= operands.length - 2u64;
                     transition !bounds_ok {
                         true -> af_err(AF_ERR_UNSUPPORTED_INSTRUCTION),
                         _ -> {
                             let c0: AfOperand = operands[c_start];
                             let c1: AfOperand = operands[c_start + 1u64];
-                            let c_pair_ok: bool = c0.operand == 0u16 && c0.access == ACCESS_USE && c0.plain && c1.operand == 1u16 && c1.access == shape.second_access
+                            let c_pair_ok: bool8 = c0.operand == 0u16 && c0.access == ACCESS_USE && c0.plain && c1.operand == 1u16 && c1.access == shape.second_access
                                 && c1.plain;
                             transition !c_pair_ok {
                                 true -> af_err(AF_ERR_UNSUPPORTED_INSTRUCTION),
@@ -343,8 +343,8 @@ machine admit_address_fold_producer(
     requires p_start <= operands.length - 2u64 {
     let p0: AfOperand = operands[p_start];
     let p1: AfOperand = operands[p_start + 1u64];
-    let p_ok: bool = !prod.is_normalized_foreign_call && prod.kind == KIND_ADDRESS_OFFSET && prod.operands_len == 2u32 && p0.operand == 0u16 && p0.access == ACCESS_USE
-        && p0.plain && p1.operand == 1u16 && p1.access == ACCESS_DEF && p1.plain && p1.vreg == c0.vreg && p0.vreg != c0.vreg;
+    let p_ok: bool8 = !prod.is_normalized_foreign_call && prod.kind == KIND_ADDRESS_OFFSET && prod.operands_len == 2u32 && p0.operand == 0u16
+        && p0.access == ACCESS_USE && p0.plain && p1.operand == 1u16 && p1.access == ACCESS_DEF && p1.plain && p1.vreg == c0.vreg && p0.vreg != c0.vreg;
     transition !p_ok {
         true -> af_err(AF_ERR_UNSUPPORTED_PRODUCER),
         _ -> {
@@ -354,7 +354,7 @@ machine admit_address_fold_producer(
                     transition !prod.constraint_matches {
                         true -> af_err(AF_ERR_CONSTRAINT_MISMATCH),
                         _ -> {
-                            let redef: bool = base_redefined_in_window(insts, operands, producer_index + 1u64, consumer_index, p0.vreg) || base_redefined_in_window(
+                            let redef: bool8 = base_redefined_in_window(insts, operands, producer_index + 1u64, consumer_index, p0.vreg) || base_redefined_in_window(
                                 insts,
                                 operands,
                                 producer_index + 1u64,
@@ -415,7 +415,7 @@ public machine apply_address_fold_rewrite(
     insts: @mutable [AfInstruction],
     operands: @mutable [AfOperand],
     adm: AddressFoldAdmission
-) -> bool {
+) -> bool8 {
     transition adm.status != AF_OK || adm.consumer_index >= insts.length {
         true -> false,
         false -> {
@@ -435,7 +435,7 @@ public machine apply_address_fold_rewrite(
 
 // Mirrors `address_fold.rs::measured_steps`: `base_scan_steps + 2 * largest_block_len`.
 public data MeasuredStepsResult [copy] {
-    ok: bool;
+    ok: bool8;
     steps: u64;
 }
 

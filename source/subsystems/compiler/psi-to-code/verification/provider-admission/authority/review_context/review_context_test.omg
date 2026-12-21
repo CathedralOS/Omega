@@ -15,7 +15,7 @@ public machine run_review_context_test<const Test: ReviewContextTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -571,7 +571,7 @@ machine fill_primitive_lifecycle_plans(
         true -> {
             // Every 3rd row is non-primitive (12 skipped -> 24 active primitives),
             // inserted in reverse boundary_id order.
-            let active: bool = (index % 3u64) != 0u64;
+            let active: bool8 = (index % 3u64) != 0u64;
             let bid: u64 = 900u64 - index;
             plans[index] = |rc|::PrimitiveLifecycleInputRow {
                 boundary_id: bid,

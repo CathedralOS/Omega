@@ -15,7 +15,7 @@ public machine run_wide_integer_storage_and_abi_test<const Test: WideIntegerStor
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

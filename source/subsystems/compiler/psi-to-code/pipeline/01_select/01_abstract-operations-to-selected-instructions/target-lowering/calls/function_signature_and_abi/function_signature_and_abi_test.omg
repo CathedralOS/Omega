@@ -17,7 +17,7 @@ public data SignatureTestBuffers {
     prepared_structurals: [|signature_preparation|::PreparedStructuralParameter; 8];
     known_integers: [|signature_preparation|::KnownIntegerParameter; 8];
     retained_instructions: [|signature_preparation|::RetainedInstructionRow; 8];
-    structural_contract_flags: [bool; 8];
+    structural_contract_flags: [bool8; 8];
 }
 
 public data SignatureTestFunction = machine(test_buffers: @mutable SignatureTestBuffers) crashes? Trap;
@@ -36,7 +36,7 @@ public trait FunctionSignatureAndAbiTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {
@@ -49,8 +49,8 @@ machine require_true(
 
 machine make_fixed_integer(
     bits: u16,
-    is_signed: bool,
-    is_closed: bool
+    is_signed: bool8,
+    is_closed: bool8
 ) -> |abi_shapes|::ScalarTypeDescriptor {
     |abi_shapes|::ScalarTypeDescriptor {
         scalar_kind: |abi_shapes|::SCALAR_KIND_INTEGER,

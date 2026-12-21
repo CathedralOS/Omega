@@ -284,7 +284,7 @@ public machine encode_shuffle_general_i16x8_reg(
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
     ensures result.next_len <= output.length {
-    let valid_inputs: bool = first_input_xmm < 16u8 && second_input_xmm < 16u8 && destination_xmm < 16u8 && lanes.length == 8u64 && destination_xmm != first_input_xmm
+    let valid_inputs: bool8 = first_input_xmm < 16u8 && second_input_xmm < 16u8 && destination_xmm < 16u8 && lanes.length == 8u64 && destination_xmm != first_input_xmm
         && destination_xmm != second_input_xmm;
     transition valid_inputs {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
@@ -304,7 +304,7 @@ public machine encode_shuffle_general_i16x8_reg(
 
 // Mirrors `PackedLoad{128,64ZeroExtend,32ZeroExtend}` and `PackedStore{128,64,32}`.
 public machine encode_packed_vector_memory_128(
-    is_load: bool,
+    is_load: bool8,
     byte_count: u8,
     base_gpr: u8,
     vector_xmm: u8,
@@ -312,7 +312,7 @@ public machine encode_packed_vector_memory_128(
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
     ensures result.next_len <= output.length {
-    let valid_width: bool = byte_count == 4u8 || byte_count == 8u8 || byte_count == 16u8;
+    let valid_width: bool8 = byte_count == 4u8 || byte_count == 8u8 || byte_count == 16u8;
     transition base_gpr < 16u8 && vector_xmm < 16u8 && valid_width {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
@@ -338,13 +338,13 @@ public machine encode_packed_vector_memory_128(
 // Mirrors `PackedBroadcastGpr { lane_bytes, half_width }` (rejects lane_bytes == 8 with half_width == true).
 public machine encode_packed_broadcast_gpr_128(
     lane_bytes: u8,
-    half_width: bool,
+    half_width: bool8,
     source_gpr: u8,
     destination_xmm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
     ensures result.next_len <= output.length {
-    let valid_form: bool = source_gpr < 16u8 && destination_xmm < 16u8 && (lane_bytes == 1u8 || lane_bytes == 2u8 || lane_bytes == 4u8 || (lane_bytes == 8u8
+    let valid_form: bool8 = source_gpr < 16u8 && destination_xmm < 16u8 && (lane_bytes == 1u8 || lane_bytes == 2u8 || lane_bytes == 4u8 || (lane_bytes == 8u8
         && !half_width));
     transition valid_form {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
@@ -398,14 +398,14 @@ public machine encode_packed_broadcast_gpr_128(
 
 // Mirrors `PackedTblU8x16Reg` (`table_selectors` + `vpshufb`) and `PackedSanitizeTblIndicesU8x16Reg`.
 public machine encode_table_lookup_u8x16_reg(
-    apply_shuffle: bool,
+    apply_shuffle: bool8,
     table_xmm: u8,
     indices_xmm: u8,
     destination_xmm: u8,
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
     ensures result.next_len <= output.length {
-    let distinct: bool = destination_xmm != indices_xmm && (!apply_shuffle || destination_xmm != table_xmm);
+    let distinct: bool8 = destination_xmm != indices_xmm && (!apply_shuffle || destination_xmm != table_xmm);
     transition table_xmm < 16u8 && indices_xmm < 16u8 && destination_xmm < 16u8 && distinct {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
@@ -439,7 +439,7 @@ public machine encode_table_lookup_u8x16_reg(
 
 // Mirrors `PackedFmaF32x4Reg` (`is_f64 = false`) and `PackedFmaF64x2Reg` (`is_f64 = true`).
 public machine encode_fma_128_reg(
-    is_f64: bool,
+    is_f64: bool8,
     a_xmm: u8,
     b_xmm: u8,
     c_xmm: u8,
@@ -721,7 +721,7 @@ machine append_reduce_i32x4_steps(
                     append_vex_sequence(output, position, @pair[..], 0u64, 2u64)
                 },
                 _ -> {
-                    let is_min: bool = match kind {
+                    let is_min: bool8 = match kind {
                         PackedIntReduceKind::MinI32x4 -> true,
                         PackedIntReduceKind::MinU32x4 -> true,
                         _ -> false
@@ -857,7 +857,7 @@ public machine encode_packed_reduce_int_reg(
                             }
                         },
                         _ -> {
-                            let unsigned_32: bool = match kind {
+                            let unsigned_32: bool8 = match kind {
                                 PackedIntReduceKind::MinU32x4 -> true,
                                 PackedIntReduceKind::MaxU32x4 -> true,
                                 _ -> false
@@ -969,7 +969,7 @@ public machine encode_packed_reduce_float_reg(
                             }
                         },
                         _ -> {
-                            let is_max: bool = match kind {
+                            let is_max: bool8 = match kind {
                                 PackedFloatReduceKind::MaxF32x4 -> true,
                                 _ -> false
                             };
@@ -1000,8 +1000,8 @@ public machine encode_packed_reduce_float_reg(
 
 // Mirrors `PackedMinF32x4Reg`/`MaxF32x4Reg`/`MinF64x2Reg`/`MaxF64x2Reg` (alias-safe pair move + 8-insn IEEE minNum/maxNum).
 public machine encode_minmax_128_reg(
-    is_max: bool,
-    is_f64: bool,
+    is_max: bool8,
+    is_f64: bool8,
     left_xmm: u8,
     right_xmm: u8,
     destination_xmm: u8,

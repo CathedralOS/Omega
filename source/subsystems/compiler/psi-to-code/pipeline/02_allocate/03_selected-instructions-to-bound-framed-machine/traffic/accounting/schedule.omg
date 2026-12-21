@@ -10,7 +10,7 @@ public const MAX_SCHEDULE_STATES: u64 = 513u64;
 
 public data SpillRequest [copy] {
     slot: u32;
-    writes: bool;
+    writes: bool8;
 }
 
 public data TrafficCount [copy] {
@@ -19,12 +19,12 @@ public data TrafficCount [copy] {
 }
 
 public data MinimumTrafficResult [copy] {
-    supported: bool;
+    supported: bool8;
     optimum: TrafficCount;
 }
 
 public data StateEntry [copy] {
-    valid: bool;
+    valid: bool8;
     stores: u64;
     reloads: u64;
 }
@@ -37,7 +37,7 @@ public machine zero_traffic(
 public machine traffic_eq(
     left: TrafficCount,
     right: TrafficCount
-) -> bool {
+) -> bool8 {
     left.stores == right.stores && left.reloads == right.reloads
 }
 
@@ -58,7 +58,7 @@ public machine traffic_better(
     cand_reloads: u64,
     cur_stores: u64,
     cur_reloads: u64
-) -> bool
+) -> bool8
     requires cand_stores <= 1048576u64 && cand_reloads <= 1048576u64 && cur_stores <= 1048576u64 && cur_reloads <= 1048576u64 {
     let cand_total: u64 = cand_stores + cand_reloads;
     let cur_total: u64 = cur_stores + cur_reloads;
@@ -97,7 +97,7 @@ public machine minimum_spill_traffic_with_scratch(
                         false -> {
                             clear_states(dp_a, state_count, 0u64);
                             dp_a[0u64] = StateEntry { valid: true, stores: 0u64, reloads: 0u64 };
-                            let a_is_current: bool = run_requests(requests, request_count, @slots[..], slot_count, state_count, 0u64, true, dp_a, dp_b);
+                            let a_is_current: bool8 = run_requests(requests, request_count, @slots[..], slot_count, state_count, 0u64, true, dp_a, dp_b);
                             match a_is_current {
                                 true -> pick_final_minimum(@dp_a[..], state_count, 0u64, false, 0u64, 0u64),
                                 false -> pick_final_minimum(@dp_b[..], state_count, 0u64, false, 0u64, 0u64)
@@ -198,7 +198,7 @@ public machine minimum_spill_traffic_with_scratch(
         next_table: @mutable [StateEntry],
         state_count: u64,
         clean_state: u64,
-        writes: bool,
+        writes: bool8,
         state: u64
     )
         requires state_count <= cur_table.length
@@ -215,7 +215,7 @@ public machine minimum_spill_traffic_with_scratch(
                     true -> step_states(cur_table, next_table, state_count, clean_state, writes, state + 1u64),
                     false -> {
                         let dirty_state: u64 = clean_state + 1u64;
-                        let hit: bool = state == clean_state || state == dirty_state;
+                        let hit: bool8 = state == clean_state || state == dirty_state;
                         match hit {
                             true -> {
                                 let retained: u64 = match writes {
@@ -264,10 +264,10 @@ public machine minimum_spill_traffic_with_scratch(
         slot_count: u64,
         state_count: u64,
         req_idx: u64,
-        a_is_current: bool,
+        a_is_current: bool8,
         dp_a: @mutable [StateEntry],
         dp_b: @mutable [StateEntry]
-    ) -> bool
+    ) -> bool8
         requires request_count <= requests.length
             && slot_count <= 524280u64
             && slot_count <= slots.length
@@ -311,7 +311,7 @@ public machine minimum_spill_traffic_with_scratch(
         table: @[StateEntry],
         state_count: u64,
         state: u64,
-        has_best: bool,
+        has_best: bool8,
         best_stores: u64,
         best_reloads: u64
     ) -> MinimumTrafficResult

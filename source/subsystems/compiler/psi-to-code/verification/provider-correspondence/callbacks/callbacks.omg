@@ -21,7 +21,7 @@ public data CallbackBodyIdentity [copy] {
 public machine body_identity_eq(
     a: CallbackBodyIdentity,
     b: CallbackBodyIdentity
-) -> bool {
+) -> bool8 {
     a.callable_id == b.callable_id && a.contract_digest == b.contract_digest && a.package_id == b.package_id && a.specialization_digest == b.specialization_digest
 }
 
@@ -34,7 +34,7 @@ public data CallbackApplicationRecord [copy] {
 
 public data CallbackMachineRecord [copy] {
     machine_id: u32;
-    has_declaration: bool;
+    has_declaration: bool8;
     declaration: CallbackBodyIdentity;
     ops_start: u64;
     ops_len: u64;
@@ -42,7 +42,7 @@ public data CallbackMachineRecord [copy] {
 
 public data CallbackOperationRecord [copy] {
     operation_id: u32;
-    is_boundary_call: bool;
+    is_boundary_call: bool8;
 }
 
 public data TerminalCallbackThunkArtifact [copy] {
@@ -96,7 +96,7 @@ machine find_body_for_app_iter(
         },
         false -> {
             let m: CallbackMachineRecord = machines[idx];
-            let matched: bool = m.has_declaration && body_identity_eq(m.declaration, target);
+            let matched: bool8 = m.has_declaration && body_identity_eq(m.declaration, target);
             transition (!matched) {
                 true -> find_body_for_app_iter(machines, target, idx + 1u64, found_count, found_id),
                 false -> {
@@ -169,7 +169,7 @@ machine has_boundary_call_op_iter(
     len: u64,
     op_id: u32,
     off: u64
-) -> bool
+) -> bool8
     requires start <= ops.length && len <= ops.length - start && off <= len
     terminates by len - off {
     transition (off >= len) {
@@ -219,7 +219,7 @@ machine validate_joins_iter(
                                             transition (o_len > ops.length - o_start) {
                                                 true -> CALLBACK_ERR_LOST_REGISTRAR,
                                                 false -> {
-                                                    let has_bc: bool = has_boundary_call_op_iter(ops, o_start, o_len, app.registrar_operation_id, 0u64);
+                                                    let has_bc: bool8 = has_boundary_call_op_iter(ops, o_start, o_len, app.registrar_operation_id, 0u64);
                                                     transition (!has_bc) {
                                                         true -> CALLBACK_ERR_LOST_REGISTRAR,
                                                         false -> {
@@ -235,8 +235,8 @@ machine validate_joins_iter(
                                                                                 caller_identity,
                                                                                 occ.placement_index
                                                                             );
-                                                                            let decl_ok: bool = body_identity_eq(body_m.declaration, app.body_identity);
-                                                                            let drifted: bool = !decl_ok || app.registrar_operation_id != occ.terminal_operation_id
+                                                                            let decl_ok: bool8 = body_identity_eq(body_m.declaration, app.body_identity);
+                                                                            let drifted: bool8 = !decl_ok || app.registrar_operation_id != occ.terminal_operation_id
                                                                                 || expected_fn != occ.callback_thunk_identity;
                                                                             transition (drifted) {
                                                                                 true -> CALLBACK_ERR_DRIFTED_IDENTITY,

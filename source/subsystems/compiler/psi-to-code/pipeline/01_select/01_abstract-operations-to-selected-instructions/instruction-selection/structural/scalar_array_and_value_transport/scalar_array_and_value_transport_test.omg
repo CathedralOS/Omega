@@ -15,7 +15,7 @@ public machine run_scalar_array_and_value_transport_test<const Test: ScalarArray
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -36,7 +36,7 @@ public machine test_byte_slice_array_alias_plan()
     satisfies ScalarArrayAndValueTransportTests::run
     crashes? Trap {
     // Immutable byte sequence 0 -> subslice 1 -> leaf copy 2; write to unrelated place 3 is safe.
-    mutable is_imm: [bool; 4];
+    mutable is_imm: [bool8; 4];
     is_imm[0u64] = true;
     mutable edges: [|svt|::PlaceDerivationEdge; 2];
     edges[0u64] = |svt|::PlaceDerivationEdge { source_place_id: 1u32, destination_place_id: 2u32 };
@@ -142,7 +142,7 @@ public machine test_scalar_array_and_value_transport_fail_closed_soundness()
     satisfies ScalarArrayAndValueTransportTests::run
     crashes? Trap {
     // 1. Out-of-bounds derivation edge or write place fails closed without mutating is_immutable_sequence.
-    mutable is_imm: [bool; 3];
+    mutable is_imm: [bool8; 3];
     is_imm[0u64] = true;
     let oob_edges: [|svt|::PlaceDerivationEdge; 2] = [
         |svt|::PlaceDerivationEdge { source_place_id: 0u32, destination_place_id: 1u32 },
@@ -233,7 +233,7 @@ public machine test_scalar_array_and_value_transport_fail_closed_soundness()
 machine insert_high_places_desc(
     set: @mutable |sal|::ImmutableByteSeqSet,
     remaining: u64
-) -> bool
+) -> bool8
     requires remaining <= 36u64
     terminates by remaining {
     transition remaining > 0u64 {
@@ -254,7 +254,7 @@ machine insert_high_places_desc(
 machine verify_high_places_asc(
     set: @|sal|::ImmutableByteSeqSet,
     step: u64
-) -> bool
+) -> bool8
     requires step <= 36u64
     terminates by 36u64 - step {
     transition step < 36u64 {
@@ -336,7 +336,7 @@ machine run_alias_analysis_case(
     off2: u64,
     off3: u64,
     access: |sal|::SaStructuralAccess,
-    add_write_to_derived: bool
+    add_write_to_derived: bool8
 ) -> |sal|::ByteSliceArrayAliasPlan {
     mutable params: [|sal|::SaStructuralParam; 1];
     params[0u64] = |sal|::SaStructuralParam {
@@ -871,7 +871,7 @@ machine insert_high_place_range_loop(
     slots: @mutable [u32],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= 1000000u64 && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -892,7 +892,7 @@ machine check_high_place_range_loop(
     slots: @[u32],
     idx: u64,
     count: u64
-) -> bool
+) -> bool8
     requires count <= 1000000u64 && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -1183,7 +1183,7 @@ public machine test_unbounded_scalar_array_slices_and_fail_closed_overflow()
         @values[..],
         @mutable pending_ops[..]
     );
-    let ok_is_ok: bool = match st_ok {
+    let ok_is_ok: bool8 = match st_ok {
         |sal|::SaEstablishStatus::Ok -> true,
         _ -> false
     };
@@ -1208,7 +1208,7 @@ public machine test_unbounded_scalar_array_slices_and_fail_closed_overflow()
         @values[..],
         @mutable pending_ops[..]
     );
-    let cap_is_err: bool = match st_cap {
+    let cap_is_err: bool8 = match st_cap {
         |sal|::SaEstablishStatus::CapacityError -> true,
         _ -> false
     };
@@ -1218,7 +1218,7 @@ public machine test_unbounded_scalar_array_slices_and_fail_closed_overflow()
 machine init_1100_chain_csr(
     offsets: @mutable [u32],
     targets: @mutable [u32],
-    immutable_flags: @mutable [bool],
+    immutable_flags: @mutable [bool8],
     idx: u64
 )
     requires offsets.length == 1101u64
@@ -1277,7 +1277,7 @@ public machine test_unbounded_transport_caps_and_csr_worklists()
     // 1. O(P+E) propagate_immutable_byte_sequences_csr over 1100-place chain (> 1024 legacy cap).
     mutable offsets: [u32; 1101];
     mutable targets: [u32; 1099];
-    mutable immutable_flags: [bool; 1100];
+    mutable immutable_flags: [bool8; 1100];
     mutable worklist_places: [u32; 1100];
     init_1100_chain_csr(@mutable offsets[..], @mutable targets[..], @mutable immutable_flags[..], 0u64);
     let no_writes: [u32; 0] = [];

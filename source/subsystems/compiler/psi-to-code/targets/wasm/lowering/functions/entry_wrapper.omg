@@ -14,11 +14,11 @@ public data EntryWrapperSpec [copy] {
     scalar_param_count: u64;
     frame_bytes: u64;
     frame_local_idx: u32;
-    is_memory64: bool;
-    is_component_target: bool;
-    has_result: bool;
+    is_memory64: bool8;
+    is_component_target: bool8;
+    has_result: bool8;
     result_val_type: u8;
-    has_proc_exit: bool;
+    has_proc_exit: bool8;
     proc_exit_func_idx: u32;
 }
 
@@ -40,7 +40,7 @@ machine push_op(
 
 machine wasm_op_addr_const(
     value: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::WasmOp {
     match is_memory64 {
         true -> |am|::wasm_op_i64(|am|::OP_I64_CONST, value),
@@ -49,7 +49,7 @@ machine wasm_op_addr_const(
 }
 
 machine wasm_op_addr_add(
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::WasmOp {
     match is_memory64 {
         true -> |am|::wasm_op_simple(|am|::OP_I64_ADD),
@@ -58,7 +58,7 @@ machine wasm_op_addr_add(
 }
 
 machine wasm_op_addr_sub(
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::WasmOp {
     match is_memory64 {
         true -> |am|::wasm_op_simple(|am|::OP_I64_SUB),
@@ -89,7 +89,7 @@ machine seed_extent_slots_loop(
     out_ops: @mutable [|am|::WasmOp],
     cursor: u64,
     frame_local_idx: u32,
-    is_memory64: bool,
+    is_memory64: bool8,
     slots: @[|emit_wrap|::MaterializedSlotRow],
     slot_index: u64
 ) -> |am|::EmitStreamResult
@@ -258,7 +258,7 @@ public machine emit_entry_call_with_materialized_params(
 public machine emit_component_run_epilogue(
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64,
-    has_result: bool,
+    has_result: bool8,
     result_val_type: u8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
@@ -296,9 +296,9 @@ public machine emit_component_run_epilogue(
 public machine emit_core_start_epilogue(
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64,
-    has_result: bool,
+    has_result: bool8,
     result_val_type: u8,
-    has_proc_exit: bool,
+    has_proc_exit: bool8,
     proc_exit_func_idx: u32
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length

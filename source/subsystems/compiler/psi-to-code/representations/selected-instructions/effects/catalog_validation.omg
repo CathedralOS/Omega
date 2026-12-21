@@ -174,11 +174,11 @@ public data RegisterOperandConstraint [copy] {
     operand: u16;
     access: u8;
     class: u8;
-    has_fixed_view: bool;
+    has_fixed_view: bool8;
     fixed_view: u16;
-    has_tied_to: bool;
+    has_tied_to: bool8;
     tied_to: u16;
-    early_clobber: bool;
+    early_clobber: bool8;
 }
 
 public data RegisterInstructionConstraint [copy] {
@@ -205,7 +205,7 @@ public data MachineAlternativeApplicability [copy] {
 public data MachineSizeKnowledge [copy] {
     tag: u8;
     min_bytes: u32;
-    has_max_bytes: bool;
+    has_max_bytes: bool8;
     max_bytes: u32;
 }
 
@@ -234,7 +234,7 @@ public data MachineEffectDeclaration {
 }
 
 data LookupOperand [copy] {
-    found: bool;
+    found: bool8;
     op: RegisterOperandConstraint;
 }
 
@@ -242,19 +242,19 @@ data LookupOperand [copy] {
 
 machine is_power_of_two_u32(
     v: u32
-) -> bool {
+) -> bool8 {
     v > 0u32 && (v & (v - 1u32)) == 0u32
 }
 
 machine reads_access(
     access: u8
-) -> bool {
+) -> bool8 {
     access == ACCESS_USE || access == ACCESS_USE_DEF
 }
 
 machine writes_access(
     access: u8
-) -> bool {
+) -> bool8 {
     access == ACCESS_DEF || access == ACCESS_USE_DEF
 }
 
@@ -290,7 +290,7 @@ machine u16_slice_eq(
     a_len: u64,
     b: @[u16; 16],
     b_len: u64
-) -> bool {
+) -> bool8 {
     match a_len == b_len && a_len <= CAT_MAX_UNITS {
         false -> false,
         true -> loop (a, b, a_len, 0u64)
@@ -301,7 +301,7 @@ machine u16_slice_eq(
         b: @[u16; 16],
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= CAT_MAX_UNITS
         requires idx <= len
         terminates by len - idx {
@@ -320,7 +320,7 @@ machine u16_slice_contains(
     a: @[u16; 16],
     len: u64,
     target: u16
-) -> bool {
+) -> bool8 {
     match len <= CAT_MAX_UNITS {
         false -> false,
         true -> loop (a, len, target, 0u64)
@@ -331,7 +331,7 @@ machine u16_slice_contains(
         len: u64,
         target: u16,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= CAT_MAX_UNITS
         requires idx <= len
         terminates by len - idx {
@@ -349,7 +349,7 @@ machine u16_slice_contains(
 machine u16_slice_strictly_sorted(
     a: @[u16; 16],
     len: u64
-) -> bool {
+) -> bool8 {
     match len <= CAT_MAX_UNITS {
         false -> false,
         true -> loop (a, len, 0u64)
@@ -359,7 +359,7 @@ machine u16_slice_strictly_sorted(
         a: @[u16; 16],
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= CAT_MAX_UNITS
         requires idx <= len
         terminates by len - idx {
@@ -379,7 +379,7 @@ machine u16_slice_is_iota(
     len: u64,
     start: u64,
     expected_len: u64
-) -> bool {
+) -> bool8 {
     match len == expected_len && len <= CAT_MAX_UNITS && start <= CAT_MAX_UNITS {
         false -> false,
         true -> loop (a, len, start, 0u64)
@@ -390,7 +390,7 @@ machine u16_slice_is_iota(
         len: u64,
         start: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= CAT_MAX_UNITS
         requires start <= CAT_MAX_UNITS
         requires idx <= len
@@ -409,7 +409,7 @@ machine u16_slice_is_iota(
 machine implicit_roster_matches(
     encoded: @|ee|::EncodedEffects,
     constraint: @RegisterInstructionConstraint
-) -> bool {
+) -> bool8 {
     u16_slice_eq(@encoded.implicit_unit_uses, encoded.use_unit_count, @constraint.implicit_uses, constraint.implicit_use_count) && u16_slice_eq(
         @encoded.implicit_unit_defs,
         encoded.def_unit_count,
@@ -422,7 +422,7 @@ machine positional_roster(
     constraint: @RegisterInstructionConstraint,
     inputs: u64,
     total: u64
-) -> bool {
+) -> bool8 {
     match constraint.operand_count == total && total <= CAT_MAX_OPERANDS {
         false -> false,
         true -> loop (constraint, inputs, total, 0u64)
@@ -433,7 +433,7 @@ machine positional_roster(
         inputs: u64,
         total: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires total <= CAT_MAX_OPERANDS
         requires idx <= total
         terminates by total - idx {
@@ -441,7 +441,7 @@ machine positional_roster(
             false -> true,
             true -> {
                 let op: RegisterOperandConstraint = constraint.operands[idx];
-                let is_input: bool = idx < inputs;
+                let is_input: bool8 = idx < inputs;
                 let exp_access: u8 = match is_input {
                     true -> ACCESS_USE,
                     false -> ACCESS_DEF
@@ -458,7 +458,7 @@ machine positional_roster(
 machine encoded_scalar_constraint(
     constraint: @RegisterInstructionConstraint,
     inputs: u64
-) -> bool {
+) -> bool8 {
     constraint.implicit_use_count == 0u64 && constraint.implicit_def_count == 0u64 && constraint.clobber_count > 0u64 && positional_roster(
         constraint,
         inputs,
@@ -468,26 +468,26 @@ machine encoded_scalar_constraint(
 
 public machine has_policy_trap(
     semantic: u16
-) -> bool {
+) -> bool8 {
     semantic == SEM_TRAPPING_INTEGER || semantic == SEM_FLOAT_RESULT_POLICY_TRAP || semantic == SEM_NEAREST_FLOAT_TRAP_TRUNC
 }
 
 public machine touches_external_state(
     semantic: u16
-) -> bool {
+) -> bool8 {
     semantic >= SEM_SAVE_FLOATING_CONTROL && semantic <= SEM_FX_STATE_SAVE
 }
 
 machine is_copy_semantic(
     semantic: u16
-) -> bool {
+) -> bool8 {
     semantic >= SEM_COPY_I64 && semantic <= SEM_VEC128_TO_FLOAT64
 }
 
 machine is_fence_encoded_effect(
     encoded: @|ee|::EncodedEffects,
     mem_tag: u8
-) -> bool {
+) -> bool8 {
     encoded.read_count == 0u64 && encoded.write_count == 0u64 && encoded.use_unit_count == 0u64 && encoded.def_unit_count == 0u64 && encoded.clobber_unit_count == 0u64
         && encoded.memory.tag == mem_tag && encoded.stack.tag == |ee|::STACK_UNCHANGED && encoded.trap == |ee|::TRAP_NEVER && encoded.control.tag == |ee|::CTRL_FALL_THROUGH
 }
@@ -497,7 +497,7 @@ machine is_fence_encoded_effect(
 public machine validate_applicability_slice(
     operands: @[RegisterOperandConstraint],
     applicability: MachineAlternativeApplicability
-) -> bool {
+) -> bool8 {
     let t: u8 = applicability.tag;
     match t == APP_ALWAYS {
         true -> true,
@@ -541,7 +541,7 @@ public machine validate_applicability_slice(
 public machine validate_applicability(
     constraint: @RegisterInstructionConstraint,
     applicability: MachineAlternativeApplicability
-) -> bool {
+) -> bool8 {
     match constraint.operand_count <= CAT_MAX_OPERANDS {
         false ->
             applicability.tag == APP_ALWAYS || (applicability.tag == APP_OPTIMIZATION_SELECTED && applicability.opt_phase == OPT_PHASE_POST_ALLOCATION_MACHINE),
@@ -603,10 +603,10 @@ machine expected_barrier_for_semantic(
 machine expected_memory_for_semantic(
     architecture: u8,
     semantic: u16,
-    table_call: bool,
-    callback_writes: bool
+    table_call: bool8,
+    callback_writes: bool8
 ) -> u8 {
-    let temp_stack: bool = (architecture == ARCH_AARCH64 && semantic == SEM_CPU_FEATURE_PROBE) || (architecture == ARCH_X86_64 && (semantic == SEM_SYSTEM_REGISTER_READ
+    let temp_stack: bool8 = (architecture == ARCH_AARCH64 && semantic == SEM_CPU_FEATURE_PROBE) || (architecture == ARCH_X86_64 && (semantic == SEM_SYSTEM_REGISTER_READ
         || semantic == SEM_SYSTEM_REGISTER_WRITE || semantic == SEM_NEAREST_FLOAT_DIRECTED_ROUND));
     match callback_writes {
         true -> |ee|::MEM_PRIVATE_CALLBACK_MAT,
@@ -752,7 +752,7 @@ machine expected_trap_for_semantic(
 
 machine all_alts_are_table_call(
     declaration: @MachineEffectDeclaration
-) -> bool {
+) -> bool8 {
     match declaration.semantic == SEM_NORMALIZED_FOREIGN_CALL && declaration.alternative_count > 0u64 && declaration.alternative_count <= CAT_MAX_ALTS {
         false -> false,
         true -> loop (declaration, 0u64)
@@ -761,7 +761,7 @@ machine all_alts_are_table_call(
     machine loop(
         declaration: @MachineEffectDeclaration,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires declaration.alternative_count <= CAT_MAX_ALTS
         requires idx <= declaration.alternative_count
         terminates by declaration.alternative_count - idx {
@@ -778,7 +778,7 @@ machine all_alts_are_table_call(
 
 machine all_alts_are_callback_writes(
     declaration: @MachineEffectDeclaration
-) -> bool {
+) -> bool8 {
     match declaration.semantic == SEM_NORMALIZED_FOREIGN_CALL && declaration.alternative_count > 0u64 && declaration.alternative_count <= CAT_MAX_ALTS {
         false -> false,
         true -> loop (declaration, 0u64)
@@ -787,7 +787,7 @@ machine all_alts_are_callback_writes(
     machine loop(
         declaration: @MachineEffectDeclaration,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires declaration.alternative_count <= CAT_MAX_ALTS
         requires idx <= declaration.alternative_count
         terminates by declaration.alternative_count - idx {
@@ -805,7 +805,7 @@ machine all_alts_are_callback_writes(
 machine all_alts_match_fence(
     declaration: @MachineEffectDeclaration,
     mem_tag: u8
-) -> bool {
+) -> bool8 {
     match declaration.alternative_count <= CAT_MAX_ALTS {
         false -> false,
         true -> loop (declaration, mem_tag, 0u64)
@@ -815,7 +815,7 @@ machine all_alts_match_fence(
         declaration: @MachineEffectDeclaration,
         mem_tag: u8,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires declaration.alternative_count <= CAT_MAX_ALTS
         requires idx <= declaration.alternative_count
         terminates by declaration.alternative_count - idx {
@@ -874,7 +874,7 @@ public machine validate_declaration_header(
         key_family: u8,
         call_kind: u8,
         align: u32
-    ) -> bool {
+    ) -> bool8 {
         match semantic == SEM_INVOKE_NO_NORMAL || semantic == SEM_TAIL_CALL {
             true -> call_kind == CALL_INTERNAL_NO_NORMAL_V1 && is_power_of_two_u32(align) && key_family == CONSTR_FAMILY_CALL,
             false ->
@@ -899,7 +899,7 @@ machine encoded_operands_match_constraint(
     semantic: u16,
     applicability: MachineAlternativeApplicability,
     encoded: @|ee|::EncodedEffects
-) -> bool {
+) -> bool8 {
     match constraint.operand_count <= CAT_MAX_OPERANDS && constraint.clobber_count <= CAT_MAX_UNITS && encoded.read_count <= CAT_MAX_OPERANDS
             && encoded.write_count <= CAT_MAX_OPERANDS && u16_slice_strictly_sorted(@encoded.external_operand_reads, encoded.read_count) && u16_slice_strictly_sorted(
             @encoded.external_operand_writes,
@@ -916,11 +916,11 @@ machine encoded_operands_match_constraint(
             let exp_read_len: u64 = match semantic >= SEM_RETURN_SCALAR && semantic <= SEM_RETURN_UNIT {
                 true -> 0u64,
                 false -> {
-                    let drop_pair: bool = (semantic == SEM_EXACT_SUBTRACT_I64 || semantic == SEM_WRAPPING_SUBTRACT_I64) && applicability.tag == APP_RESULT_ALIASES_OPERANDS;
+                    let drop_pair: bool8 = (semantic == SEM_EXACT_SUBTRACT_I64 || semantic == SEM_WRAPPING_SUBTRACT_I64) && applicability.tag == APP_RESULT_ALIASES_OPERANDS;
                     collect_reads(constraint, drop_pair, applicability.op1, applicability.op2, @mutable exp_reads, 0u64, 0u64)
                 }
             };
-            let clobbers_ok: bool = match applicability.tag == APP_OPTIMIZATION_SELECTED {
+            let clobbers_ok: bool8 = match applicability.tag == APP_OPTIMIZATION_SELECTED {
                 true -> all_in_slice(@constraint.clobbers, constraint.clobber_count, @encoded.implicit_unit_clobbers, encoded.clobber_unit_count, 0u64),
                 false -> u16_slice_eq(@encoded.implicit_unit_clobbers, encoded.clobber_unit_count, @constraint.clobbers, constraint.clobber_count)
             };
@@ -960,7 +960,7 @@ machine encoded_operands_match_constraint(
 
     machine collect_reads(
         constraint: @RegisterInstructionConstraint,
-        drop_pair: bool,
+        drop_pair: bool8,
         drop_l: u16,
         drop_r: u16,
         out: @mutable [u16; 16],
@@ -975,7 +975,7 @@ machine encoded_operands_match_constraint(
             false -> out_len,
             true -> {
                 let op: RegisterOperandConstraint = constraint.operands[idx];
-                let keep: bool = reads_access(op.access) && (!drop_pair || (op.operand != drop_l && op.operand != drop_r));
+                let keep: bool8 = reads_access(op.access) && (!drop_pair || (op.operand != drop_l && op.operand != drop_r));
                 match keep {
                     true -> {
                         out[out_len] = op.operand;
@@ -993,7 +993,7 @@ machine encoded_operands_match_constraint(
         have: @[u16; 16],
         have_len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires need_len <= CAT_MAX_UNITS
         requires idx <= need_len
         terminates by need_len - idx {
@@ -1013,7 +1013,7 @@ machine validate_encoded_memory_and_stack(
     constraint: @RegisterInstructionConstraint,
     declaration: @MachineEffectDeclaration,
     encoded: @|ee|::EncodedEffects
-) -> bool {
+) -> bool8 {
     let sem: u16 = declaration.semantic;
     let m: u8 = encoded.memory.tag;
     let s: u8 = encoded.stack.tag;
@@ -1093,7 +1093,7 @@ machine validate_encoded_memory_general(
     constraint: @RegisterInstructionConstraint,
     declaration: @MachineEffectDeclaration,
     encoded: @|ee|::EncodedEffects
-) -> bool {
+) -> bool8 {
     let sem: u16 = declaration.semantic;
     let m: u8 = encoded.memory.tag;
     let s: u8 = encoded.stack.tag;
@@ -1191,7 +1191,7 @@ public machine validate_encoded_effects(
     declaration: @MachineEffectDeclaration,
     applicability: MachineAlternativeApplicability,
     encoded: @|ee|::EncodedEffects
-) -> bool {
+) -> bool8 {
     let sem: u16 = declaration.semantic;
     // Crash & PrivilegedCrash special short-circuit rules (encoded_effects.rs lines 42..130).
     match sem == SEM_PRIVILEGED_CRASH {
@@ -1221,10 +1221,10 @@ public machine validate_encoded_effects(
                     match encoded_operands_match_constraint(constraint, sem, applicability, encoded) {
                         false -> false,
                         true -> {
-                            let trap_bijection_ok: bool = has_policy_trap(sem) == (encoded.control.tag == |ee|::CTRL_FALL_THROUGH_OR_TRAP) && (sem == SEM_INSTALLED_INTERRUPT_TASK_COMMIT) == (encoded.control.tag == |ee|::CTRL_FALL_THROUGH_OR_STOP)
+                            let trap_bijection_ok: bool8 = has_policy_trap(sem) == (encoded.control.tag == |ee|::CTRL_FALL_THROUGH_OR_TRAP) && (sem == SEM_INSTALLED_INTERRUPT_TASK_COMMIT) == (encoded.control.tag == |ee|::CTRL_FALL_THROUGH_OR_STOP)
                                 && has_policy_trap(sem) == (encoded.trap == |ee|::TRAP_TRAPPING_INTEGER);
-                            let ctrl_barrier_ok: bool = control_barrier_matches(sem, declaration.barrier, declaration.call_kind, encoded.control.tag);
-                            let ctrl_shape_ok: bool = match sem == SEM_CONDITIONAL_BRANCH {
+                            let ctrl_barrier_ok: bool8 = control_barrier_matches(sem, declaration.barrier, declaration.call_kind, encoded.control.tag);
+                            let ctrl_shape_ok: bool8 = match sem == SEM_CONDITIONAL_BRANCH {
                                 true -> encoded.control.tag == |ee|::CTRL_CONDITIONAL_RELATIVE_BRANCH,
                                 false ->
                                     match sem == SEM_JUMP {
@@ -1264,7 +1264,7 @@ public machine validate_encoded_effects(
     machine all_fixed_uses(
         constraint: @RegisterInstructionConstraint,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires constraint.operand_count <= CAT_MAX_OPERANDS
         requires idx <= constraint.operand_count
         terminates by constraint.operand_count - idx {
@@ -1283,7 +1283,7 @@ public machine validate_encoded_effects(
         barrier: u8,
         call_kind: u8,
         ctrl: u8
-    ) -> bool {
+    ) -> bool8 {
         match ctrl == |ee|::CTRL_CRASH || ctrl == |ee|::CTRL_PRIVILEGED_STOP {
             true -> false,
             false ->
@@ -1324,7 +1324,7 @@ public machine validate_encoded_effects(
 machine alt_key_ge(
     a: MachineAlternativeKey,
     b: MachineAlternativeKey
-) -> bool {
+) -> bool8 {
     a.family > b.family || (a.family == b.family && a.variant >= b.variant)
 }
 
@@ -1350,7 +1350,7 @@ public machine validate_declaration(
     machine check_canonical_keys(
         declaration: @MachineEffectDeclaration,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires declaration.alternative_count <= CAT_MAX_ALTS
         requires idx <= declaration.alternative_count
         terminates by declaration.alternative_count - idx {
@@ -1429,14 +1429,14 @@ public data CallKeySets {
 
 public data KeyListSliceResult [copy] {
     count: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 machine u32_slice_contains(
     keys: @[u32],
     count: u64,
     key: u32
-) -> bool {
+) -> bool8 {
     match count <= keys.length {
         false -> false,
         true -> loop (keys, count, key, 0u64)
@@ -1447,7 +1447,7 @@ machine u32_slice_contains(
         count: u64,
         key: u32,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= keys.length && idx <= count
         terminates by count - idx {
         match idx < count {
@@ -1618,9 +1618,9 @@ public machine declaration_keys_for_semantic_slices(
 public machine push_dedup_alias_key_slice(
     out_keys: @mutable [u32],
     count: u64,
-    has_primary: bool,
+    has_primary: bool8,
     primary_key: u32,
-    has_alias: bool,
+    has_alias: bool8,
     alias_key: u32
 ) -> KeyListSliceResult {
     mutable cursor: KeyListSliceResult = KeyListSliceResult { count: count, overflowed: false };
@@ -1694,9 +1694,9 @@ public machine declaration_keys_for_semantic(
 
 public machine push_dedup_alias_key(
     out: @mutable KeyList,
-    has_primary: bool,
+    has_primary: bool8,
     primary_key: u32,
-    has_alias: bool,
+    has_alias: bool8,
     alias_key: u32
 ) {
     let res: KeyListSliceResult = push_dedup_alias_key_slice(@mutable out.keys[..], out.count, has_primary, primary_key, has_alias, alias_key);

@@ -19,7 +19,7 @@ public data TestBufs {
     classes: [|dp|::EClassSpan; 8];
     nodes: [|dp|::ENodeRecord; 12];
     costs: [|dp|::ClassCost; 8];
-    emitted: [bool; 8];
+    emitted: [bool8; 8];
     stack: [|dp|::StackFrame; 16];
     sched: [u32; 8];
     bytes_ws: |bd|::BytesSolveWorkspace;
@@ -45,7 +45,7 @@ public machine with_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -188,7 +188,7 @@ public machine test_dp_solve_madd_fusion_and_external_opt(
     bufs.topo[5u64] = 5u32;
 
     let m4: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_AARCH64);
-    let ok: bool = |dp|::solve_dp_extraction(@bufs.topo[0u64..6u64], @bufs.classes[0u64..6u64], @bufs.nodes[0u64..8u64], m4, @mutable bufs.costs[0u64..6u64]);
+    let ok: bool8 = |dp|::solve_dp_extraction(@bufs.topo[0u64..6u64], @bufs.classes[0u64..6u64], @bufs.nodes[0u64..8u64], m4, @mutable bufs.costs[0u64..6u64]);
     require_true(ok);
     // c4 chooses Madd (node 5, cycle_cost = 3, regs = 3) over Add(Mul) (node 4, cycle_cost = 4, regs = 2)
     require_true(bufs.costs[4u64].best_node == 5u32 && bufs.costs[4u64].cycle_cost == 3u32 && bufs.costs[4u64].regs_needed == 3u16);
@@ -205,7 +205,7 @@ public machine test_dp_solve_madd_fusion_and_external_opt(
         vec_spill_penalty_per_reg: 7u32,
         table: m4.table
     };
-    let ok_tight: bool = |dp|::solve_dp_extraction(
+    let ok_tight: bool8 = |dp|::solve_dp_extraction(
         @bufs.topo[0u64..6u64],
         @bufs.classes[0u64..6u64],
         @bufs.nodes[0u64..8u64],
@@ -422,7 +422,7 @@ public machine test_three_roots_share_a_single_product(
     mutable marks: [|dp|::ForestClass; 9];
     mutable shared: [u64; 9];
     let model: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_AARCH64);
-    let chooses_dag: bool = |dp|::solve_dp_roots(
+    let chooses_dag: bool8 = |dp|::solve_dp_roots(
         @topo[..],
         @classes[..],
         @nodes[..],
@@ -438,7 +438,7 @@ public machine test_three_roots_share_a_single_product(
     require_true(proposal[5u64].best_node == 5u32 && proposal[6u64].best_node == 6u32 && proposal[7u64].best_node == 8u32 && proposal[8u64].best_node == 10u32);
     mutable expensive: |cm|::TargetCostModel = model;
     expensive.table.mul.latency = 9u32;
-    let rejects_dag: bool = !|dp|::solve_dp_roots(
+    let rejects_dag: bool8 = !|dp|::solve_dp_roots(
         @topo[..],
         @classes[..],
         @nodes[..],
@@ -535,7 +535,7 @@ public machine test_three_roots_share_a_single_product(
     mutable mixed: [|dp|::ClassCost; 11];
     mutable visited: [|dp|::ForestClass; 11];
     mutable uses: [u64; 11];
-    let combines: bool = |dp|::solve_dp_roots(
+    let combines: bool8 = |dp|::solve_dp_roots(
         @mixed_order[..],
         @mixed_classes[..],
         @mixed_nodes[..],
@@ -559,7 +559,7 @@ public machine test_three_roots_share_a_single_product(
     };
     classes[8u64] = |dp|::EClassSpan { nodes_start: 10u32, nodes_len: 1u32 };
     let result: [u32; 1] = [8u32];
-    let rejoins: bool = |dp|::solve_dp_roots(
+    let rejoins: bool8 = |dp|::solve_dp_roots(
         @topo[..],
         @classes[..],
         @nodes[..],
@@ -710,8 +710,8 @@ public machine test_bounded_budget_and_shared_literal_extraction(
             tie_rank: 0u8
         }
     ];
-    let reachable: [bool; 4] = [true, true, true, true];
-    let can_emit: [bool; 6] = [true, true, true, true, true, true];
+    let reachable: [bool8; 4] = [true, true, true, true];
+    let can_emit: [bool8; 6] = [true, true, true, true, true, true];
     let prices: [u32; 6] = [5u32, 1u32, 5u32, 1u32, 5u32, 1u32];
 
     let out: |bd|::BoundedOutcome = |bd|::bounded_extract(
@@ -835,9 +835,9 @@ public machine test_mul_imm_extract_bits_and_solve_roots_for_bytes(
     ];
     let topo: [u32; 4] = [0u32, 1u32, 2u32, 3u32];
     let roots: [u32; 1] = [3u32];
-    let can_emit: [bool; 6] = [true, true, true, true, true, true];
-    let all_priced: [bool; 6] = [true, true, true, true, true, true];
-    let has_const: [bool; 4] = [true, false, false, false];
+    let can_emit: [bool8; 6] = [true, true, true, true, true, true];
+    let all_priced: [bool8; 6] = [true, true, true, true, true, true];
+    let has_const: [bool8; 4] = [true, false, false, false];
     let shared_prices: [u32; 6] = [5u32, 1u32, 5u32, 1u32, 5u32, 1u32];
 
     let empty_res: |bd|::BytesSolveResult = |bd|::solve_roots_for_bytes(
@@ -928,7 +928,7 @@ public machine test_mul_imm_extract_bits_and_solve_roots_for_bytes(
     require_true(bufs.bytes_ws.winner[1u64].best_node == 2u32 && bufs.bytes_ws.winner[2u64].best_node == 4u32);
 
     // 3. Unknown price on any emittable node disables byte objective and reports ROUTE_UNKNOWN_PRICE.
-    let partial_priced: [bool; 6] = [true, true, false, true, true, true];
+    let partial_priced: [bool8; 6] = [true, true, false, true, true, true];
     let res_unknown: |bd|::BytesSolveResult = |bd|::solve_roots_for_bytes(
         |selections|::opt_selections_empty(),
         4u64,
@@ -978,13 +978,13 @@ public machine test_mul_imm_extract_bits_and_solve_roots_for_bytes(
         |dp|::EClassSpan { nodes_start: 1u32, nodes_len: 2u32 }
     ];
     let lit_topo: [u32; 2] = [0u32, 1u32];
-    let lit_can_emit: [bool; 3] = [true, true, true];
+    let lit_can_emit: [bool8; 3] = [true, true, true];
     let lit_prices: [u32; 3] = [0u32, 4u32, 4u32];
-    let lit_has_const: [bool; 2] = [true, false];
+    let lit_has_const: [bool8; 2] = [true, false];
     let empty_u64: [u64; 1] = [0u64];
-    let empty_bool: [bool; 1] = [false];
+    let empty_bool: [bool8; 1] = [false];
     let empty_u32: [u32; 1] = [0u32];
-    let lit_ok: bool = |dp|::solve_dp_extraction_priced(
+    let lit_ok: bool8 = |dp|::solve_dp_extraction_priced(
         @lit_topo[..],
         @lit_classes[..],
         @lit_nodes[..],
@@ -1079,7 +1079,7 @@ public machine test_byte_oracle_solve_verify_and_errors(
     require_true(shared_res.status == |bo|::ORACLE_OK && shared_res.bytes == 6u64);
     require_true(bufs.oracle_ws.best_has[0u64] && bufs.oracle_ws.best_choice[0u64] == 1u64 && bufs.oracle_ws.best_has[1u64] && bufs.oracle_ws.best_choice[1u64] == 1u64
         && bufs.oracle_ws.best_has[2u64] && bufs.oracle_ws.best_choice[2u64] == 0u64 && bufs.oracle_ws.best_has[3u64] && bufs.oracle_ws.best_choice[3u64] == 0u64);
-    let shared_plan_has: [bool; 4] = [true, true, true, true];
+    let shared_plan_has: [bool8; 4] = [true, true, true, true];
     let shared_plan_ch: [u64; 4] = [1u64, 1u64, 0u64, 0u64];
     let ver_shared: |bo|::OracleOutcome = |bo|::oracle_verify(
         4u64,
@@ -1217,7 +1217,7 @@ public machine test_byte_oracle_solve_verify_and_errors(
         @mutable bufs.oracle_ws
     );
     require_true(res_bud_ok.status == |bo|::ORACLE_OK && res_bud_ok.bytes == 2u64);
-    let spurious_has: [bool; 2] = [true, true];
+    let spurious_has: [bool8; 2] = [true, true];
     let spurious_ch: [u64; 2] = [0u64, 0u64];
     require_true(|bo|::oracle_verify(
         2u64,
@@ -1334,7 +1334,7 @@ public machine test_noltis_and_bipartite_cover_certificate(
     let roots1: [u32; 1] = [3u32];
 
     // First greedy tiling picks folded 5B tiles -> 11 bytes.
-    let no_fixed: [bool; 32] = [
+    let no_fixed: [bool8; 32] = [
         false,
         false,
         false,
@@ -1567,7 +1567,7 @@ public machine test_byte_placement_minimum_and_replay_verifier(
     require_true(ans.saved_count == 1u64 && ans.raw_count == 0u64 && ans.order_len == 2u64);
 
     // Independent replay checks matching the Rust test:
-    let plan_has: [bool; 3] = [true, true, true];
+    let plan_has: [bool8; 3] = [true, true, true];
     let plan_choice: [u64; 3] = [0u64, 0u64, 0u64];
     let saved_prod: [u64; 1] = [0u64];
     let saved_cons: [u64; 1] = [1u64];
@@ -2102,10 +2102,10 @@ public machine test_byte_cost_baseline_key_and_operand_binding(
     require_true(|bc|::arm64_mov_imm64_bytes(1311673392922401468u64) == 12u32);
 
     let rows_b: [u32; 3] = [3u32, 7u32, 5u32];
-    let rows_v: [bool; 3] = [true, true, true];
+    let rows_v: [bool8; 3] = [true, true, true];
     let sum_ok: |bc|::SequenceBytesResult = |bc|::sum_sequence_bytes(@rows_b[..], @rows_v[..]);
     require_true(sum_ok.valid && sum_ok.total_bytes == 15u64);
-    let rows_bad: [bool; 3] = [true, false, true];
+    let rows_bad: [bool8; 3] = [true, false, true];
     let sum_bad: |bc|::SequenceBytesResult = |bc|::sum_sequence_bytes(@rows_b[..], @rows_bad[..]);
     require_true(!sum_bad.valid);
 
@@ -2557,13 +2557,13 @@ public machine test_exact_preference_beats_equal_cost_wrapping_alternative(
         }
     ];
     let roots: [u32; 1] = [1u32];
-    let preserves_exact: [bool; 3] = [true, false, true];
+    let preserves_exact: [bool8; 3] = [true, false, true];
     mutable tree: [|dp|::ClassCost; 2];
     mutable proposal: [|dp|::ClassCost; 2];
     mutable marks: [|dp|::ForestClass; 2];
     mutable shared: [u64; 2];
 
-    let chose_dag: bool = |dp|::solve_dp_roots_with_exact_preference(
+    let chose_dag: bool8 = |dp|::solve_dp_roots_with_exact_preference(
         @topo[..],
         @classes[..],
         @nodes[..],
@@ -2584,7 +2584,7 @@ public machine test_exact_preference_beats_equal_cost_wrapping_alternative(
     require_true(chosen.exact_penalty == 0u8);
 
     // Control twin: without exact preference, equal-cost tie keeps the earlier node (1).
-    let chose_dag_plain: bool = |dp|::solve_dp_roots(
+    let chose_dag_plain: bool8 = |dp|::solve_dp_roots(
         @topo[..],
         @classes[..],
         @nodes[..],
@@ -2665,7 +2665,7 @@ public machine test_dp_3ary_sethi_ullman_exact_fail_closed_and_oracle_guards(
     ];
     require_true(|dp|::solve_dp_extraction(@topo3[..], @classes3[..], @nodes3[..], m4, @mutable bufs.costs[0u64..5u64]));
     require_true(bufs.costs[3u64].gpr_regs_needed == 2u16);
-    mutable emitted: [bool; 5] = [false, false, false, false, false];
+    mutable emitted: [bool8; 5] = [false, false, false, false, false];
     let slen: u64 = |dp|::schedule_root(@nodes3[..], @bufs.costs[0u64..5u64], 4u32, @mutable emitted[..], @mutable bufs.stack[..], @mutable bufs.sched[..]);
     require_true(slen == 5u64);
     // Heaviest child c3 (and its leaves c1, c2) must be scheduled before lighter sibling c0!
@@ -2704,7 +2704,7 @@ public machine test_dp_3ary_sethi_ullman_exact_fail_closed_and_oracle_guards(
         }
     ];
     let roots_ex: [u32; 1] = [1u32];
-    let short_exact: [bool; 2] = [true, false];
+    let short_exact: [bool8; 2] = [true, false];
     mutable tree_ex: [|dp|::ClassCost; 2];
     mutable prop_ex: [|dp|::ClassCost; 2];
     mutable marks_ex: [|dp|::ForestClass; 2];
@@ -2847,7 +2847,7 @@ public machine test_dp_extract_fail_closed_pricing_stale_costs_and_schedule(
     crashes? Trap {
     let m4: |cm|::TargetCostModel = |cm|::target_cost_model_for_arch(|cm|::ARCH_AARCH64);
     let empty_u64: [u64; 1] = [0u64];
-    let empty_bool: [bool; 1] = [false];
+    let empty_bool: [bool8; 1] = [false];
     let empty_u32: [u32; 1] = [0u32];
 
     // 1. Out-of-bounds price entry in priced mode must fail closed instead of pricing as 0 bytes.
@@ -2946,7 +2946,7 @@ public machine test_dp_extract_fail_closed_pricing_stale_costs_and_schedule(
     require_true(!score_oob.ok);
 
     // 2. Truncated selected_node when selected_has[1] is true must fail closed.
-    let sel_has: [bool; 2] = [false, true];
+    let sel_has: [bool8; 2] = [false, true];
     let sel_node_short: [u32; 1] = [0u32];
     require_true(!|dp|::solve_dp_extraction_priced(
         @topo[..],
@@ -3258,7 +3258,7 @@ public machine test_packed_extraction_byte_minima(
     let roots: [u32; 4] = [3u32, 0u32, 1u32, 2u32];
     let best: |bo|::OracleOutcome = |bo|::oracle_solve(6u64, @classes[..], @choices[..], @edges[..], @roots[..], 100u64, @mutable bufs.oracle_ws);
     require_true(best.status == |bo|::ORACLE_OK && best.bytes == 20u64 && bufs.oracle_ws.best_choice[0u64] == 0u64);
-    let used: [bool; 6] = [true, true, true, true, true, true];
+    let used: [bool8; 6] = [true, true, true, true, true, true];
     let shift: [u64; 6] = [1u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let kept: |bo|::OracleOutcome = |bo|::oracle_verify(
         6u64,
@@ -3357,7 +3357,7 @@ public machine test_wired_all_dp_extract_entrypoints(
     let choices: [|bo|::OracleChoice; 1] = [|bo|::OracleChoice { has_bytes: true, bytes: 4u32, children_start: 0u32, children_len: 0u32 }];
     let no_edges: [u32; 0] = [];
     let roots: [u32; 1] = [0u32];
-    let plan_has: [bool; 1] = [true];
+    let plan_has: [bool8; 1] = [true];
     let plan_choice: [u64; 1] = [0u64];
     let bad_plan_choice: [u64; 0] = [];
     let v_ok: |bo|::OracleOutcome = |dpe|::dpe_oracle_verify(
@@ -3430,7 +3430,7 @@ public machine test_wired_all_dp_extract_entrypoints(
 
     // 8. noltis_cover: noltis_tile succeeds on 1-class graph and fails closed when fixed slice is too short.
     let interior1: [u32; 1] = [|nc|::NOLTIS_NONE_U32];
-    let fixed32: [bool; 32] = [
+    let fixed32: [bool8; 32] = [
         false,
         false,
         false,
@@ -3464,7 +3464,7 @@ public machine test_wired_all_dp_extract_entrypoints(
         false,
         false
     ];
-    let short_fixed: [bool; 1] = [false];
+    let short_fixed: [bool8; 1] = [false];
     require_true(|dpe|::dpe_noltis_tile(
         1u64,
         @classes[..],
@@ -3574,8 +3574,8 @@ machine build_twelve_fig3_gadgets_loop(
 
 machine verify_twelve_fig3_fixed_loop(
     gadget: u64,
-    fixed: @[bool]
-) -> bool
+    fixed: @[bool8]
+) -> bool8
     requires gadget <= 12u64 && 48u64 <= fixed.length
     terminates by 12u64 - gadget {
     transition gadget < 12u64 {
@@ -3603,7 +3603,7 @@ public machine test_noltis_intrusive_u32_forty_eight_classes_and_fail_closed(
     mutable roots: [u32; 12];
     build_twelve_fig3_gadgets_loop(0u64, @mutable classes[..], @mutable choices[..], @mutable child_edges[..], @mutable interior[..], @mutable roots[..]);
 
-    mutable fixed: [bool; 48];
+    mutable fixed: [bool8; 48];
     mutable costs: [i64; 48];
     mutable best_choice: [u32; 48];
     mutable plan_choice: [u32; 48];
@@ -3810,16 +3810,16 @@ public machine test_byte_oracle_u32_unbounded_300_classes_and_fail_closed(
     child_edges[300u64] = 296u32;
 
     mutable minimum: [u32; 300];
-    mutable reached: [bool; 300];
+    mutable reached: [bool8; 300];
     mutable incoming: [u32; 300];
     mutable pending: [u32; 1024];
-    mutable demanded: [bool; 300];
+    mutable demanded: [bool8; 300];
     mutable order: [u32; 300];
     mutable plan_choice: [u32; 300];
     mutable best_choice: [u32; 300];
     mutable frames: [|bo|::OracleSearchFrameU32; 300];
-    mutable active: [bool; 300];
-    mutable complete: [bool; 300];
+    mutable active: [bool8; 300];
+    mutable complete: [bool8; 300];
     mutable verify_stack: [|bo|::OracleVerifyFrameU32; 1024];
 
     // 1. Standalone root [299]: 4 + 4 = 8B beats 296 + 1 + 1 = 298B.
@@ -4121,15 +4121,15 @@ public machine test_cover_csr_u32_50_vertices_matching_and_fail_closed(
     mutable adj_neighbors: [u32; 132];
     mutable side_state: [u8; 50];
     mutable pending: [u32; 50];
-    mutable left_side: [bool; 50];
+    mutable left_side: [bool8; 50];
     mutable mate: [u32; 50];
-    mutable reached: [bool; 50];
+    mutable reached: [bool8; 50];
     mutable via: [u32; 50];
     mutable queue: [u32; 50];
-    mutable selected: [bool; 50];
+    mutable selected: [bool8; 50];
 
     // 1. Positive twin: orient 50-vertex 65-edge bipartite graph and solve Koenig matching.
-    let oriented: bool = |nc|::cover_orient_csr_u32(
+    let oriented: bool8 = |nc|::cover_orient_csr_u32(
         50u64,
         @mutable edges[..],
         65u64,
@@ -4162,7 +4162,7 @@ public machine test_cover_csr_u32_50_vertices_matching_and_fail_closed(
 
     // 2. Negative twin: undersized adj_neighbors fails closed in both orient and matching.
     mutable tiny_neighbors: [u32; 16];
-    let bad_orient_buf: bool = |nc|::cover_orient_csr_u32(
+    let bad_orient_buf: bool8 = |nc|::cover_orient_csr_u32(
         50u64,
         @mutable edges[..],
         65u64,
@@ -4216,7 +4216,7 @@ public machine test_cover_csr_u32_50_vertices_matching_and_fail_closed(
 
     // 4. Negative twin: odd cycle edge (0, 1) fails closed in orientation.
     edges[65u64] = |nc|::CoverEdgeU32 { left: 0u32, right: 1u32 };
-    let bad_odd_cycle: bool = |nc|::cover_orient_csr_u32(
+    let bad_odd_cycle: bool8 = |nc|::cover_orient_csr_u32(
         50u64,
         @mutable edges[..],
         66u64,
@@ -5376,7 +5376,7 @@ machine cv_init_permuted_128_step(
 
 machine verify_width_bitops_64_loop(
     bit: u64
-) -> bool
+) -> bool8
     requires bit <= 64u64
     terminates by 64u64 - bit {
     transition bit < 64u64 {
@@ -5384,7 +5384,7 @@ machine verify_width_bitops_64_loop(
         true -> {
             let single: u64 = 1u64 << bit;
             let tail: u64 = 18446744073709551615u64 <<% bit;
-            let ok: bool = |dpe|::dpe_width_popcount_u64(single) == 1u64 && |dpe|::dpe_width_ctz_u64(single) == bit && |dpe|::dpe_width_ctz_u64(tail) == bit
+            let ok: bool8 = |dpe|::dpe_width_popcount_u64(single) == 1u64 && |dpe|::dpe_width_ctz_u64(single) == bit && |dpe|::dpe_width_ctz_u64(tail) == bit
                 && |dpe|::dpe_width_popcount_u64(tail) == 64u64 - bit;
             match ok {
                 false -> false,
@@ -5396,7 +5396,7 @@ machine verify_width_bitops_64_loop(
 
 machine verify_schedule_popcount_16_loop(
     bit: u64
-) -> bool
+) -> bool8
     requires bit <= 16u64
     terminates by 16u64 - bit {
     transition bit < 16u64 {
@@ -5404,7 +5404,7 @@ machine verify_schedule_popcount_16_loop(
         true -> {
             let single: u16 = 1u16 <<% (bit as u16);
             let tail: u16 = 65535u16 <<% (bit as u16);
-            let ok: bool = |dpe|::dpe_schedule_popcount_u16(single) == 1u32 && |dpe|::dpe_schedule_popcount_u16(tail) == (16u64 - bit) as u32;
+            let ok: bool8 = |dpe|::dpe_schedule_popcount_u16(single) == 1u32 && |dpe|::dpe_schedule_popcount_u16(tail) == (16u64 - bit) as u32;
             match ok {
                 false -> false,
                 true -> verify_schedule_popcount_16_loop(bit + 1u64)
@@ -5455,16 +5455,16 @@ public machine test_dp_extract_swar_bitops_and_wired_u32_csr_entrypoints(
     let roots: [u32; 1] = [1u32];
     let interior: [u32; 2] = [|nc|::NOLTIS_NONE_U32, |nc|::NOLTIS_NONE_U32];
     mutable minimum: [u32; 2];
-    mutable reached: [bool; 2];
+    mutable reached: [bool8; 2];
     mutable incoming: [u32; 2];
     mutable pending: [u32; 4];
-    mutable demanded: [bool; 2];
+    mutable demanded: [bool8; 2];
     mutable order: [u32; 2];
     mutable plan_choice: [u32; 2];
     mutable best_choice: [u32; 2];
     mutable frames: [|bo|::OracleSearchFrameU32; 2];
-    mutable active: [bool; 2];
-    mutable complete: [bool; 2];
+    mutable active: [bool8; 2];
+    mutable complete: [bool8; 2];
     mutable verify_stack: [|bo|::OracleVerifyFrameU32; 2];
 
     require_true(|dpe|::dpe_oracle_minimum_costs_u32(
@@ -5509,7 +5509,7 @@ public machine test_dp_extract_swar_bitops_and_wired_u32_csr_entrypoints(
     );
     require_true(verified.status == |bo|::ORACLE_OK && verified.bytes == 10u64);
 
-    mutable fixed: [bool; 2] = [false, false];
+    mutable fixed: [bool8; 2] = [false, false];
     mutable costs: [i64; 2];
     mutable cover_head: [u32; 2];
     mutable cover_counts: [u32; 2];
@@ -5557,7 +5557,7 @@ public machine test_dp_extract_swar_bitops_and_wired_u32_csr_entrypoints(
     mutable adj_cursor: [u32; 2];
     mutable adj_neighbors: [u32; 2];
     mutable side_state: [u8; 2];
-    mutable left_side: [bool; 2];
+    mutable left_side: [bool8; 2];
     require_true(|dpe|::dpe_cover_orient_csr_u32(
         2u64,
         @mutable cov_edges[..],
@@ -5573,7 +5573,7 @@ public machine test_dp_extract_swar_bitops_and_wired_u32_csr_entrypoints(
     mutable mate: [u32; 2];
     mutable via: [u32; 2];
     mutable queue: [u32; 2];
-    mutable selected: [bool; 2];
+    mutable selected: [bool8; 2];
     let match_res: |nc|::MatchingResult = |dpe|::dpe_cover_matching_unit_csr_u32(
         2u64,
         @cov_edges[..],

@@ -26,7 +26,7 @@ public data IntCompareRequest [copy] {
 }
 
 public data SubsliceRequest [copy] {
-    is_memory64: bool;
+    is_memory64: bool8;
     pointer_size: u64;
     stride: u64;
     src_desc_offset: u64;
@@ -40,7 +40,7 @@ public data SubsliceRequest [copy] {
 }
 
 public data ViewIndexRequest [copy] {
-    is_memory64: bool;
+    is_memory64: bool8;
     stride: u64;
     src_desc_offset: u64;
     index_local: u32;
@@ -79,7 +79,7 @@ machine emit_addr_const(
     out_ops: @mutable [|am|::WasmOp],
     s: |am|::EmitStreamResult,
     value: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -92,7 +92,7 @@ machine emit_addr_const(
 machine emit_addr_add(
     out_ops: @mutable [|am|::WasmOp],
     s: |am|::EmitStreamResult,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -107,7 +107,7 @@ machine emit_addr_load(
     out_ops: @mutable [|am|::WasmOp],
     s: |am|::EmitStreamResult,
     offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -122,7 +122,7 @@ machine emit_addr_store(
     out_ops: @mutable [|am|::WasmOp],
     s: |am|::EmitStreamResult,
     offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -146,7 +146,7 @@ machine emit_trap_if_true(
 
 machine is_power_of_two_u64(
     v: u64
-) -> bool {
+) -> bool8 {
     v > 0u64 && (v & (v - 1u64)) == 0u64
 }
 
@@ -169,7 +169,7 @@ machine trailing_zeros_u64(
 
 public machine emit_stride_mul(
     stride: u64,
-    is_memory64: bool,
+    is_memory64: bool8,
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64
 ) -> |am|::EmitStreamResult
@@ -204,7 +204,7 @@ public machine emit_stride_mul(
 
 public machine emit_stride_div_u(
     stride: u64,
-    is_memory64: bool,
+    is_memory64: bool8,
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64
 ) -> |am|::EmitStreamResult
@@ -250,10 +250,10 @@ public machine emit_integer_comparison_op(
     transition !|ir|::is_integer(req.left_scalar_type) || !|ir|::is_integer(req.right_scalar_type) || req.cmp_kind > INT_CMP_LESS_OR_EQUAL {
         true -> fail_stream(s0),
         false -> {
-            let left_signed: bool = |ir|::signed_integer(req.left_scalar_type);
-            let right_signed: bool = |ir|::signed_integer(req.right_scalar_type);
-            let both_signed: bool = left_signed && right_signed;
-            let is_i64: bool = |ir|::integer_bits(req.left_scalar_type) > 32u16 || |ir|::integer_bits(req.right_scalar_type) > 32u16;
+            let left_signed: bool8 = |ir|::signed_integer(req.left_scalar_type);
+            let right_signed: bool8 = |ir|::signed_integer(req.right_scalar_type);
+            let both_signed: bool8 = left_signed && right_signed;
+            let is_i64: bool8 = |ir|::integer_bits(req.left_scalar_type) > 32u16 || |ir|::integer_bits(req.right_scalar_type) > 32u16;
             let cmp_op: u8 = match req.cmp_kind == INT_CMP_EQUAL {
                 true ->
                     match is_i64 {
@@ -403,7 +403,7 @@ public machine emit_establish_byte_sequence_literal(
     ptr_addr: u64,
     byte_len: u64,
     pointer_size: u64,
-    is_memory64: bool,
+    is_memory64: bool8,
     tmp_addr_a: u32,
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64
@@ -424,7 +424,7 @@ public machine emit_establish_byte_sequence_literal(
 public machine emit_establish_reference_direct(
     src_offset: u64,
     ref_addr_offset: u64,
-    is_memory64: bool,
+    is_memory64: bool8,
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64
 ) -> |am|::EmitStreamResult

@@ -88,7 +88,7 @@ public const PROJECTION_ERR_ROSTER_ORDER_MISMATCH: u8 = 13u8;
 public const PROJECTION_ERR_INVALID_TERMINATOR_KIND: u8 = 14u8;
 
 public data TrappingFormResult [copy] {
-    ok: bool;
+    ok: bool8;
     operation_tag: u8;
     carrier_tag: u8;
     source_sign: u8;
@@ -97,9 +97,9 @@ public data TrappingFormResult [copy] {
 public data TargetOperationRow [copy] {
     operation_kind: u8;
     psi_operation: u64;
-    has_source_metadata: bool;
+    has_source_metadata: bool8;
     source_operation: u64;
-    source_has_result: bool;
+    source_has_result: bool8;
     source_result_value: u32;
     source_result_scalar_kind: u8;
     home_defining_operation: u64;
@@ -112,25 +112,25 @@ public data TargetOperationRow [copy] {
     scalar_kind: u8;
     scalar_sign: u8;
     scalar_bits: u16;
-    has_static_path_only: bool;
+    has_static_path_only: bool8;
     view_region_kind: u8;
     obligation_identifier: u64;
-    pointer_slot_has_scalar_descriptor: bool;
-    pointer_slot_bounds_valid: bool;
+    pointer_slot_has_scalar_descriptor: bool8;
+    pointer_slot_bounds_valid: bool8;
     settlement_kind: u8;
-    settlement_has_structural_sum_home: bool;
+    settlement_has_structural_sum_home: bool8;
     settlement_scalar_argument_count: u32;
     interrupt_scope_argument_count: u32;
     interrupt_slot0_argument_count: u32;
     interrupt_slot1_argument_count: u32;
-    select_machine_shape_valid: bool;
+    select_machine_shape_valid: bool8;
 }
 
 public data TargetTerminatorRow [copy] {
     terminator_kind: u8;
     psi_edge: u32;
     psi_block: u32;
-    has_scalar_descriptor_slot: bool;
+    has_scalar_descriptor_slot: bool8;
     byte_offset: u32;
     layout_byte_size: u32;
     region_byte_size: u32;
@@ -139,9 +139,9 @@ public data TargetTerminatorRow [copy] {
 }
 
 public data BlockOperationSuffixRow [copy] {
-    is_cleanup_call: bool;
-    has_source_metadata: bool;
-    has_owner_edge: bool;
+    is_cleanup_call: bool8;
+    has_source_metadata: bool8;
+    has_owner_edge: bool8;
     owner_edge: u32;
 }
 
@@ -150,13 +150,13 @@ public data FunctionAbiRow [copy] {
     structural_parameter_count: u32;
     contract_parameter_count: u32;
     scalar_parameter_count: u32;
-    has_borrowed_scalar_reference: bool;
-    referent_is_primitive: bool;
-    referent_closed: bool;
+    has_borrowed_scalar_reference: bool8;
+    referent_is_primitive: bool8;
+    referent_closed: bool8;
 }
 
 public data ProjectionStatus [copy] {
-    ok: bool;
+    ok: bool8;
     error_code: u8;
     accepted_fact: [u8; 32];
     projected_index_count: u64;
@@ -211,8 +211,8 @@ public machine classify_trapping_form(
                 source_sign: 0u8
             },
         _ -> {
-            let operands_equal: bool = destination_sign == operand_sign && destination_bits == operand_bits;
-            let is_binary_same_type: bool = primitive_tag == TRAPPING_ADD || primitive_tag == TRAPPING_SUBTRACT || primitive_tag == TRAPPING_MULTIPLY
+            let operands_equal: bool8 = destination_sign == operand_sign && destination_bits == operand_bits;
+            let is_binary_same_type: bool8 = primitive_tag == TRAPPING_ADD || primitive_tag == TRAPPING_SUBTRACT || primitive_tag == TRAPPING_MULTIPLY
                 || primitive_tag == TRAPPING_DIVIDE || primitive_tag == TRAPPING_REMAINDER;
             match is_binary_same_type && !operands_equal {
                 true -> TrappingFormResult {
@@ -250,8 +250,8 @@ public machine project_arithmetic_operation(
     machine_identifier: u64,
     psi_operation: u64
 ) -> ProjectionStatus {
-    let needs: bool = |integer|::arithmetic_requires_obligation(arithmetic.policy, arithmetic.operator);
-    let wrapping_div: bool = arithmetic.policy == |integer|::OVERFLOW_WRAPPING && |integer|::operator_is_division(arithmetic.operator);
+    let needs: bool8 = |integer|::arithmetic_requires_obligation(arithmetic.policy, arithmetic.operator);
+    let wrapping_div: bool8 = arithmetic.policy == |integer|::OVERFLOW_WRAPPING && |integer|::operator_is_division(arithmetic.operator);
     transition {
         needs && arithmetic.obligation == 0 -> ProjectionStatus { error_code: PROJECTION_ERR_MISSING_OBLIGATION_FACT, .. },
         !|integer|::arithmetic_policy_valid(arithmetic.policy, arithmetic.operator, arithmetic.obligation != 0) ->
@@ -288,7 +288,7 @@ public machine project_operation_obligation(
 machine project_indices_and_optional_obligation(
     machine_identifier: u64,
     psi_operation: u64,
-    needs_obligation: bool,
+    needs_obligation: bool8,
     obligation_identifier: u64,
     facts: @[|proof|::AcceptedObligationFactRecord],
     fact_count: u64,
@@ -397,8 +397,8 @@ public machine project_retained_instruction(
                     },
                 3u8 -> {
                     // OPERATION_KIND_STRUCTURAL_CASE_MEMBERSHIP
-                    let valid_tag_size: bool = row.tag_byte_size == 1u8 || row.tag_byte_size == 2u8 || row.tag_byte_size == 4u8 || row.tag_byte_size == 8u8;
-                    let valid_membership: bool = row.scalar_kind == |geometry_bindings|::SCALAR_KIND_BOOL && valid_tag_size && !row.pointer_slot_has_scalar_descriptor
+                    let valid_tag_size: bool8 = row.tag_byte_size == 1u8 || row.tag_byte_size == 2u8 || row.tag_byte_size == 4u8 || row.tag_byte_size == 8u8;
+                    let valid_membership: bool8 = row.scalar_kind == |geometry_bindings|::SCALAR_KIND_BOOL && valid_tag_size && !row.pointer_slot_has_scalar_descriptor
                         && row.pointer_slot_bounds_valid;
                     match valid_membership {
                         false -> ProjectionStatus {
@@ -511,7 +511,7 @@ public machine project_retained_instruction(
                     },
                 8u8 -> {
                     // OPERATION_KIND_SEQUENCE_LENGTH
-                    let valid_length: bool = row.home_defining_operation == row.source_operation && row.psi_operation == row.source_operation
+                    let valid_length: bool8 = row.home_defining_operation == row.source_operation && row.psi_operation == row.source_operation
                         && row.scalar_kind == |geometry_bindings|::SCALAR_KIND_INTEGER && row.scalar_sign == |geometry_bindings|::INTEGER_SIGN_UNSIGNED
                         && row.scalar_bits == 64u16 && (row.length_byte_offset == 0u8 || row.length_byte_offset == 8u8);
                     match valid_length {
@@ -537,8 +537,8 @@ public machine project_retained_instruction(
                 },
                 9u8 -> {
                     // OPERATION_KIND_BYTE_SEQUENCE_READ
-                    let valid_width: bool = row.scalar_bits == 8u16 || row.scalar_bits == 32u16 || row.scalar_bits == 64u16;
-                    let valid_read: bool = row.psi_operation == row.source_operation && row.home_defining_operation == row.source_operation && row.scalar_kind == |geometry_bindings|::SCALAR_KIND_INTEGER
+                    let valid_width: bool8 = row.scalar_bits == 8u16 || row.scalar_bits == 32u16 || row.scalar_bits == 64u16;
+                    let valid_read: bool8 = row.psi_operation == row.source_operation && row.home_defining_operation == row.source_operation && row.scalar_kind == |geometry_bindings|::SCALAR_KIND_INTEGER
                         && row.scalar_sign == |geometry_bindings|::INTEGER_SIGN_UNSIGNED && valid_width;
                     match valid_read {
                         false -> ProjectionStatus {
@@ -563,7 +563,7 @@ public machine project_retained_instruction(
                 },
                 10u8 -> {
                     // OPERATION_KIND_ELEMENT_VIEW_READ
-                    let valid_view_read: bool = row.psi_operation == row.source_operation && row.home_defining_operation == row.source_operation
+                    let valid_view_read: bool8 = row.psi_operation == row.source_operation && row.home_defining_operation == row.source_operation
                         && row.has_static_path_only;
                     match valid_view_read {
                         false -> ProjectionStatus {
@@ -610,7 +610,7 @@ public machine project_retained_instruction(
                     },
                 12u8 -> {
                     // OPERATION_KIND_ESTABLISH_ELEMENT_VIEW
-                    let places_and_types_match: bool = row.home_place == row.result_place && row.home_type == row.result_type && row.view_region_kind <= VIEW_REGION_REPRESENTATION_BYTES;
+                    let places_and_types_match: bool8 = row.home_place == row.result_place && row.home_type == row.result_type && row.view_region_kind <= VIEW_REGION_REPRESENTATION_BYTES;
                     match places_and_types_match {
                         false -> ProjectionStatus {
                                 ok: false,
@@ -619,7 +619,7 @@ public machine project_retained_instruction(
                                 ..
                             },
                         _ -> {
-                            let region_needs_fact: bool = row.view_region_kind != VIEW_REGION_WHOLE_COLLECTION;
+                            let region_needs_fact: bool8 = row.view_region_kind != VIEW_REGION_WHOLE_COLLECTION;
                             project_indices_and_optional_obligation(
                                 machine_identifier,
                                 row.psi_operation,
@@ -652,7 +652,7 @@ public machine project_retained_instruction(
                     },
                 14u8 -> {
                     // OPERATION_KIND_SELECT_MACHINE
-                    let valid_select: bool = row.source_has_result && row.home_defining_operation == row.source_operation && row.home_place == row.source_result_value
+                    let valid_select: bool8 = row.source_has_result && row.home_defining_operation == row.source_operation && row.home_place == row.source_result_value
                         && row.scalar_kind == |geometry_bindings|::SCALAR_KIND_CALLABLE && row.source_result_scalar_kind == |geometry_bindings|::SCALAR_KIND_CALLABLE
                         && row.select_machine_shape_valid;
                     match valid_select {
@@ -701,7 +701,7 @@ public machine project_retained_instruction(
                         true -> 2u32,
                         _ -> 1u32
                     };
-                    let helper_slots_ok: bool = row.interrupt_scope_argument_count >= 6u32 && row.interrupt_slot0_argument_count == 1u32 && row.interrupt_slot1_argument_count == expected_slot1_arguments;
+                    let helper_slots_ok: bool8 = row.interrupt_scope_argument_count >= 6u32 && row.interrupt_slot0_argument_count == 1u32 && row.interrupt_slot1_argument_count == expected_slot1_arguments;
                     match helper_slots_ok {
                         false -> ProjectionStatus {
                                 ok: false,
@@ -738,7 +738,7 @@ machine edge_in_successors_loop(
     successor_count: u64,
     target_edge: u32,
     cursor: u64
-) -> bool
+) -> bool8
     requires successor_count <= successor_edges.length && cursor <= successor_count
     terminates by successor_count - cursor {
     transition cursor < successor_count {
@@ -758,7 +758,7 @@ machine validate_cleanup_suffix_loop(
     successor_edges: @[u32],
     successor_count: u64,
     cursor: u64,
-    entered_cleanup_suffix: bool
+    entered_cleanup_suffix: bool8
 ) -> u8
     requires operation_count <= block_operations.length
     requires successor_count <= successor_edges.length
@@ -790,9 +790,9 @@ machine validate_cleanup_suffix_loop(
                             match current_operation.has_owner_edge {
                                 false -> PROJECTION_ERR_CLEANUP_EDGE_UNMATCHED,
                                 _ -> {
-                                    let is_branching_terminator: bool = terminator_kind == TERMINATOR_KIND_JUMP || terminator_kind == TERMINATOR_KIND_CONDITIONAL
+                                    let is_branching_terminator: bool8 = terminator_kind == TERMINATOR_KIND_JUMP || terminator_kind == TERMINATOR_KIND_CONDITIONAL
                                         || terminator_kind == TERMINATOR_KIND_STRUCTURAL_CASE;
-                                    let edge_attached: bool = match terminator_kind == TERMINATOR_KIND_RETURN {
+                                    let edge_attached: bool8 = match terminator_kind == TERMINATOR_KIND_RETURN {
                                         true -> true,
                                         _ ->
                                             match is_branching_terminator {
@@ -837,11 +837,11 @@ public machine project_block_terminator_and_cleanups(
     match terminator.terminator_kind <= TERMINATOR_KIND_PRIVILEGE_EXIT {
         false -> PROJECTION_ERR_INVALID_TERMINATOR_KIND,
         _ -> {
-            let case_ok: bool = match terminator.terminator_kind == TERMINATOR_KIND_STRUCTURAL_CASE {
+            let case_ok: bool8 = match terminator.terminator_kind == TERMINATOR_KIND_STRUCTURAL_CASE {
                 false -> true,
                 _ -> {
-                    let no_overflow: bool = terminator.byte_offset <= 4294967295u32 - terminator.layout_byte_size;
-                    let within_region: bool = match no_overflow {
+                    let no_overflow: bool8 = terminator.byte_offset <= 4294967295u32 - terminator.layout_byte_size;
+                    let within_region: bool8 = match no_overflow {
                         false -> false,
                         _ -> terminator.byte_offset + terminator.layout_byte_size <= terminator.region_byte_size
                     };
@@ -861,7 +861,7 @@ machine machine_seen_earlier_loop(
     current_index: u64,
     machine_identifier: u32,
     cursor: u64
-) -> bool
+) -> bool8
     requires current_index <= abis.length && cursor <= current_index
     terminates by current_index - cursor {
     transition cursor < current_index {
@@ -891,7 +891,7 @@ machine validate_function_abis_loop(
             match abi_row.structural_parameter_count == abi_row.contract_parameter_count {
                 false -> PROJECTION_ERR_ABI_PARAMETER_MISMATCH,
                 _ -> {
-                    let borrowed_reference_ok: bool = !abi_row.has_borrowed_scalar_reference || (abi_row.structural_parameter_count > 0u32 && abi_row.referent_is_primitive
+                    let borrowed_reference_ok: bool8 = !abi_row.has_borrowed_scalar_reference || (abi_row.structural_parameter_count > 0u32 && abi_row.referent_is_primitive
                         && abi_row.referent_closed);
                     match borrowed_reference_ok {
                         false -> PROJECTION_ERR_ABI_BORROWED_SCALAR_UNCLOSED,

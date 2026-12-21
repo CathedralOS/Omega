@@ -29,7 +29,7 @@ public data StructuralBindingRow [copy] {
 }
 
 public data OptIndex [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -209,7 +209,7 @@ public machine plan_operation_count(
 // A collision or malformed span rejects the whole lookup.
 data ArrivalSearch [copy] {
     handle: u64;
-    rejected: bool;
+    rejected: bool8;
 }
 
 // Mirrors AbstractFunction::arrival_parameter. The function entrance and

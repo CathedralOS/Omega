@@ -94,7 +94,7 @@ machine append_x86_integer_input(
     src: u8,
     dst: u8,
     bits: u16,
-    signed: bool,
+    signed: bool8,
     pos: u64,
     workspace: @mutable |pipeline|::EmitScratch
 ) -> u64
@@ -144,7 +144,7 @@ machine append_x86_scalar_bit_op(
 ) -> u64
     requires lhs < 16u8 && dst < 16u8 {
     let low_dst: u8 = dst & 7u8;
-    let hi_dst: bool = dst >= 8u8;
+    let hi_dst: bool8 = dst >= 8u8;
     transition {
         pos > |text|::REL32_SPAN -> |text|::INVALID_OFFSET,
         aux == |machine_forms|::BIT_OP_LEADING_ZEROS -> {

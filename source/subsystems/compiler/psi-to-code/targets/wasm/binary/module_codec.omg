@@ -56,9 +56,9 @@ const SIMPLE_OP_NONE: u16 = 0xFFFFu16;
 public data WasmLimits [copy] {
     min: u64;
     max: u64;
-    has_max: bool;
-    is_memory64: bool;
-    is_shared: bool;
+    has_max: bool8;
+    is_memory64: bool8;
+    is_shared: bool8;
 }
 
 public data WasmTableType [copy] {
@@ -68,7 +68,7 @@ public data WasmTableType [copy] {
 
 public data WasmGlobalType [copy] {
     val_type: u8;
-    is_mutable: bool;
+    is_mutable: bool8;
 }
 
 public data WasmConstOp [copy] {
@@ -100,7 +100,7 @@ public data WasmFunctionMeta [copy] {
     name_start: u64;
     name_len: u64;
     type_index: u32;
-    has_name: bool;
+    has_name: bool8;
 }
 
 public machine uleb128_u32_len(
@@ -233,9 +233,9 @@ public machine encode_wasm_limits(
     start_cursor: u64,
     limits: WasmLimits
 ) -> |leb|::EncodeResult {
-    let invalid_shared: bool = limits.is_shared && !limits.has_max;
-    let invalid_order: bool = limits.has_max && (limits.min > limits.max);
-    let invalid_u32_range: bool = !limits.is_memory64 && ((limits.min > 0xFFFFFFFFu64) || (limits.has_max && (limits.max > 0xFFFFFFFFu64)));
+    let invalid_shared: bool8 = limits.is_shared && !limits.has_max;
+    let invalid_order: bool8 = limits.has_max && (limits.min > limits.max);
+    let invalid_u32_range: bool8 = !limits.is_memory64 && ((limits.min > 0xFFFFFFFFu64) || (limits.has_max && (limits.max > 0xFFFFFFFFu64)));
     match invalid_shared || invalid_order || invalid_u32_range {
         true -> |leb|::EncodeResult {
                 status: CODEC_ERR_INVALID_ENCODING,
@@ -286,13 +286,13 @@ public machine encode_wasm_limits(
 
 machine is_valid_ref_type(
     ref_type: u8
-) -> bool {
+) -> bool8 {
     (ref_type == VALTYPE_FUNCREF) || (ref_type == VALTYPE_EXTERNREF)
 }
 
 machine is_valid_val_type(
     val_type: u8
-) -> bool {
+) -> bool8 {
     (val_type == |am|::VALTYPE_I32) || (val_type == |am|::VALTYPE_I64) || (val_type == VALTYPE_F32) || (val_type == VALTYPE_F64) || (val_type == VALTYPE_V128)
         || is_valid_ref_type(val_type)
 }
@@ -389,7 +389,7 @@ machine encode_single_const_op(
     start_cursor: u64,
     op: WasmConstOp
 ) -> |leb|::EncodeResult {
-    let known: bool = (op.opcode == CONST_OP_I32_CONST) || (op.opcode == CONST_OP_I64_CONST) || ((op.opcode == CONST_OP_REF_NULL) && is_valid_ref_type(op.ref_type))
+    let known: bool8 = (op.opcode == CONST_OP_I32_CONST) || (op.opcode == CONST_OP_I64_CONST) || ((op.opcode == CONST_OP_REF_NULL) && is_valid_ref_type(op.ref_type))
         || (op.opcode == CONST_OP_GLOBAL_GET) || (op.opcode == CONST_OP_REF_FUNC);
     match !known {
         true -> |leb|::EncodeResult {
@@ -961,7 +961,7 @@ public machine count_local_runs(
         local_types: @[u8],
         local_index: u64,
         remaining: u64,
-        has_previous: bool,
+        has_previous: bool8,
         previous_type: u8,
         run_count: u32
     ) -> u32
@@ -973,7 +973,7 @@ public machine count_local_runs(
                     false -> run_count,
                     _ -> {
                         let current_type: u8 = local_types[local_index];
-                        let starts_new_run: bool = !has_previous || (current_type != previous_type);
+                        let starts_new_run: bool8 = !has_previous || (current_type != previous_type);
                         let next_runs: u32 = match starts_new_run && (run_count < 0xFFFFFFFFu32) {
                             true -> run_count + 1u32,
                             _ -> run_count
@@ -1020,7 +1020,7 @@ public machine encode_function_body(
         local_types: @[u8],
         local_index: u64,
         remaining: u64,
-        has_active: bool,
+        has_active: bool8,
         active_type: u8,
         active_count: u32
     ) -> |leb|::EncodeResult

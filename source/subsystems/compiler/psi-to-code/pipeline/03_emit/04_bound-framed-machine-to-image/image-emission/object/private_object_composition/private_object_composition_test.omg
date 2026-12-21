@@ -13,7 +13,7 @@ public machine run_private_object_composition_test<const Test: PrivateObjectComp
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -169,7 +169,7 @@ public machine test_transitive_demand_closure_and_custody_checks()
             false -> {},
             true -> {
                 let id: u64 = idx + 1u64;
-                let has_next: bool = idx + 1u64 < objs.length;
+                let has_next: bool8 = idx + 1u64 < objs.length;
                 let next_id: u64 = match has_next {
                     true -> id + 1u64,
                     false -> 0u64
@@ -239,7 +239,7 @@ public machine test_symbol_remap_soa_direct_sorted_and_unsorted()
     // Direct identity-indexed table hits in O(1).
     let dense_locals: [u64; 4] = [0u64, 1u64, 2u64, 3u64];
     let dense_linked: [u64; 4] = [100u64, 101u64, 102u64, 103u64];
-    let dense_sorted: bool = |poc|::symbol_bindings_sorted(@dense_locals[..]);
+    let dense_sorted: bool8 = |poc|::symbol_bindings_sorted(@dense_locals[..]);
     require_true(dense_sorted);
     let r_direct: |poc|::RemapResult = |poc|::remap_symbol_handle_soa(@dense_locals[..], @dense_linked[..], 2u64, dense_sorted);
     require_true(r_direct.status == |poc|::COMP_OK && r_direct.linked_handle == 102u64);
@@ -249,7 +249,7 @@ public machine test_symbol_remap_soa_direct_sorted_and_unsorted()
     // Sparse sorted table resolves via binary search.
     let sparse_locals: [u64; 4] = [2u64, 7u64, 15u64, 42u64];
     let sparse_linked: [u64; 4] = [20u64, 70u64, 150u64, 420u64];
-    let sparse_sorted: bool = |poc|::symbol_bindings_sorted(@sparse_locals[..]);
+    let sparse_sorted: bool8 = |poc|::symbol_bindings_sorted(@sparse_locals[..]);
     require_true(sparse_sorted);
     let r_lo: |poc|::RemapResult = |poc|::remap_symbol_handle_soa(@sparse_locals[..], @sparse_linked[..], 2u64, sparse_sorted);
     let r_mid: |poc|::RemapResult = |poc|::remap_symbol_handle_soa(@sparse_locals[..], @sparse_linked[..], 15u64, sparse_sorted);
@@ -263,7 +263,7 @@ public machine test_symbol_remap_soa_direct_sorted_and_unsorted()
     // Unsorted table falls back to linear scan.
     let unsorted_locals: [u64; 3] = [10u64, 2u64, 8u64];
     let unsorted_linked: [u64; 3] = [1000u64, 200u64, 800u64];
-    let unsorted_flag: bool = |poc|::symbol_bindings_sorted(@unsorted_locals[..]);
+    let unsorted_flag: bool8 = |poc|::symbol_bindings_sorted(@unsorted_locals[..]);
     require_true(!unsorted_flag);
     let r_unsorted_hit: |poc|::RemapResult = |poc|::remap_symbol_handle_soa(@unsorted_locals[..], @unsorted_linked[..], 8u64, unsorted_flag);
     let r_unsorted_miss: |poc|::RemapResult = |poc|::remap_symbol_handle_soa(@unsorted_locals[..], @unsorted_linked[..], 5u64, unsorted_flag);
@@ -272,8 +272,8 @@ public machine test_symbol_remap_soa_direct_sorted_and_unsorted()
 }
 
 machine make_root_hdr(
-    has_comp: bool,
-    has_win: bool,
+    has_comp: bool8,
+    has_win: bool8,
     win_hash: u64
 ) -> |poc|::RootObjectHeader {
     |poc|::RootObjectHeader {
@@ -290,7 +290,7 @@ machine make_priv_csr(
     identity: u64,
     demand_start: u64,
     demand_len: u64,
-    has_win: bool,
+    has_win: bool8,
     win_hash: u64
 ) -> |poc|::PrivateObjectHeaderCsr {
     |poc|::PrivateObjectHeaderCsr {

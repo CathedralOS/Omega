@@ -35,7 +35,7 @@ public data TargetAarch64Bufs {
     writes: [|na|::MachineRegister; 32];
     enc: |dde|::DomainDigestEncoder;
     digest_scratch: [u8; 16384];
-    flags_scratch: [bool; 128];
+    flags_scratch: [bool8; 128];
     units: [|rv|::RegisterUnit; 101];
     views: [|rv|::RegisterView; 166];
     classes: [|rv|::RegisterClass; 11];
@@ -68,7 +68,7 @@ public machine with_a64_bufs<const Test: TargetAarch64TestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -777,7 +777,7 @@ public machine test_calling_and_keys(
     machine range_len_eq(
         r: |rv|::SliceRange,
         expected: u64
-    ) -> bool {
+    ) -> bool8 {
         transition r.start <= r.end {
             true -> {
                 r.end - r.start == expected
@@ -790,7 +790,7 @@ public machine test_calling_and_keys(
         ops: @[|cc|::RegisterOperandConstraint],
         idx: u64,
         expected_view: u16
-    ) -> bool {
+    ) -> bool8 {
         transition idx < ops.length {
             true -> {
                 ops[idx].fixed_view == expected_view

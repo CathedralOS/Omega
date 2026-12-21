@@ -294,7 +294,7 @@ public machine validate_byte_literal_pool_bytes(
     pool_offset: u64,
     pool_len: u64,
     ns_text_offset: u64
-) -> bool
+) -> bool8
     reaches none {
     match pool_len <= orig_text.length && pool_offset <= orig_text.length - pool_len && ns_text_offset <= 18446744073709551615u64 - pool_offset {
         false -> false,
@@ -314,7 +314,7 @@ public machine validate_byte_literal_pool_bytes(
         sb: u64,
         len: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= len && sa <= a.length && sb <= b.length
         reaches none
         terminates by len - i {
@@ -357,7 +357,7 @@ public machine validate_compiler_region_bijection(
         b_off: u64,
         b_sz: u64,
         b_sym: u32
-    ) -> bool
+    ) -> bool8
         reaches none {
         a_off < b_off || (a_off == b_off && (a_sz < b_sz || (a_sz == b_sz && a_sym < b_sym)))
     }
@@ -370,7 +370,7 @@ public machine validate_compiler_region_bijection(
         r_szs: @[u64],
         r_syms: @[u32],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires e_offs.length == e_szs.length
             && e_offs.length == e_syms.length
             && r_offs.length == r_szs.length
@@ -382,8 +382,8 @@ public machine validate_compiler_region_bijection(
         transition idx < e_offs.length {
             false -> true,
             true -> {
-                let eq: bool = e_offs[idx] == r_offs[idx] && e_szs[idx] == r_szs[idx] && e_syms[idx] == r_syms[idx];
-                let ordered: bool = match idx == 0u64 {
+                let eq: bool8 = e_offs[idx] == r_offs[idx] && e_szs[idx] == r_szs[idx] && e_syms[idx] == r_syms[idx];
+                let ordered: bool8 = match idx == 0u64 {
                     true -> true,
                     false -> span_less(e_offs[idx - 1u64], e_szs[idx - 1u64], e_syms[idx - 1u64], e_offs[idx], e_szs[idx], e_syms[idx])
                 };

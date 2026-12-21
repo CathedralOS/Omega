@@ -42,13 +42,13 @@ public machine x86_encode_stmxcsr_rsp_displacement(
 
 public machine x86_encode_scalar_call_template(
     callee: u64,
-    is_tail: bool
+    is_tail: bool8
 ) -> |ifac|::ScalarCallTemplate {
     |ifac|::encode_scalar_call_template(callee, is_tail)
 }
 
 public machine x86_rex(
-    w: bool,
+    w: bool8,
     r: u8,
     x: u8,
     b: u8
@@ -77,7 +77,7 @@ public machine x86_encode_immediate_port_write(
 }
 
 public machine x86_encode_selected_nonzero_branch_form(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: |bfe|::BranchAlternativeKey,
     displacement: i64
 ) -> |bfe|::BranchFormResult {
@@ -85,7 +85,7 @@ public machine x86_encode_selected_nonzero_branch_form(
 }
 
 public machine x86_encode_selected_jump_form(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: |bfe|::BranchAlternativeKey,
     displacement: i64
 ) -> |bfe|::BranchFormResult {
@@ -93,7 +93,7 @@ public machine x86_encode_selected_jump_form(
 }
 
 public machine x86_validate_selected_jump_form(
-    canonical_model: bool,
+    canonical_model: bool8,
     alternative: |bfe|::BranchAlternativeKey,
     displacement: i64,
     candidate_bytes: @[u8]
@@ -136,7 +136,7 @@ public machine x86_check_callback_destinations(
 public machine x86_encode_materialize_i64(
     dst: u8,
     bits: u64,
-    self_clear_zero: bool,
+    self_clear_zero: bool8,
     out: @mutable [u8]
 ) -> |sfe|::AppendResult
     requires dst < 16u8
@@ -165,15 +165,15 @@ public machine x86_encode_ordinary_memory(
 }
 
 public machine x86_validate_return_home(
-    is_aggregate: bool,
+    is_aggregate: bool8,
     fragment_count: u8,
     register_codes: @[u8]
-) -> bool {
+) -> bool8 {
     |mve|::validate_x86_64_return_home(is_aggregate, fragment_count, register_codes)
 }
 
 public machine x86_encode_avx2_zero_or_copy_256(
-    is_zero: bool,
+    is_zero: bool8,
     source_ymm: u8,
     destination_ymm: u8,
     output: @mutable [u8]

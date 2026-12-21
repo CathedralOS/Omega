@@ -28,9 +28,9 @@ public machine cc_host_capability_name(
 
 public machine cc_has_ordinal_case_tags(
     case_count: u64,
-    has_case_tag_values: bool,
+    has_case_tag_values: bool8,
     case_tag_values: @[u64]
-) -> bool {
+) -> bool8 {
     |agg|::has_ordinal_case_tags(case_count, has_case_tag_values, case_tag_values)
 }
 
@@ -42,7 +42,7 @@ public machine cc_effect_adjust_stack(
 
 public machine cc_policy_is_aapcs64(
     policy: u8
-) -> bool {
+) -> bool8 {
     |ss|::policy_is_aapcs64(policy)
 }
 
@@ -90,7 +90,7 @@ public machine cc_validate_abi_shape_with_scratch(
 
 public machine cc_is_power_of_two_u16(
     v: u16
-) -> bool {
+) -> bool8 {
     |cpe|::is_power_of_two_u16(v)
 }
 
@@ -142,6 +142,6 @@ public machine cc_adapter_register_view_name(
 public machine cc_reg_eq(
     a: |na|::MachineRegister,
     b: |na|::MachineRegister
-) -> bool {
+) -> bool8 {
     |voc|::reg_eq(a, b)
 }

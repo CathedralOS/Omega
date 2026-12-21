@@ -30,27 +30,27 @@ public data ProjectionStep [copy] {
     stride: u64;
     fixed_index: u64;
     index_local: u32;
-    is_indirect_view: bool;
+    is_indirect_view: bool8;
     inline_data_offset: u64;
     ref_addr_offset: u64;
 }
 
 public data ProjectionEmitResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
     final_offset: u64;
 }
 
 public data ReturnTerminatorSpec [copy] {
     return_kind: u8;
-    is_coroutine: bool;
-    is_memory64: bool;
+    is_coroutine: bool8;
+    is_memory64: bool8;
     ctrl_ptr_local: u32;
     coro_res_offset: u64;
     val_or_src_local: u32;
     scalar_kind: u8;
     int_bits: u16;
-    has_sret: bool;
+    has_sret: bool8;
     sret_param_local: u32;
     sret_size: u64;
 }
@@ -73,7 +73,7 @@ machine push_op(
 
 machine wasm_op_addr_const(
     value: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::WasmOp {
     match is_memory64 {
         true -> |am|::wasm_op_i64(|am|::OP_I64_CONST, value),
@@ -82,7 +82,7 @@ machine wasm_op_addr_const(
 }
 
 machine wasm_op_addr_add(
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::WasmOp {
     match is_memory64 {
         true -> |am|::wasm_op_simple(|am|::OP_I64_ADD),
@@ -92,7 +92,7 @@ machine wasm_op_addr_add(
 
 machine wasm_op_addr_load(
     offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::WasmOp {
     match is_memory64 {
         true -> |am|::wasm_op_mem(|am|::OP_I64_LOAD, 0u32, offset),
@@ -108,8 +108,8 @@ machine emit_runtime_index_base(
     out_ops: @mutable [|am|::WasmOp],
     cursor: u64,
     offset_acc: u64,
-    is_memory64: bool,
-    is_indirect_view: bool,
+    is_memory64: bool8,
+    is_indirect_view: bool8,
     inline_data_offset: u64
 ) -> |am|::EmitStreamResult
     requires cursor <= out_ops.length && offset_acc <= MAX_SAFE_OFFSET_ACC
@@ -140,7 +140,7 @@ machine emit_single_projection_step(
     out_ops: @mutable [|am|::WasmOp],
     cursor: u64,
     offset_acc: u64,
-    is_memory64: bool,
+    is_memory64: bool8,
     step: ProjectionStep
 ) -> ProjectionEmitResult
     requires cursor <= out_ops.length && offset_acc <= MAX_SAFE_OFFSET_ACC
@@ -249,7 +249,7 @@ machine emit_projection_steps_loop(
     out_ops: @mutable [|am|::WasmOp],
     cursor: u64,
     offset_acc: u64,
-    is_memory64: bool,
+    is_memory64: bool8,
     steps: @[ProjectionStep],
     step_index: u64
 ) -> ProjectionEmitResult
@@ -275,7 +275,7 @@ machine emit_projection_steps_loop(
 public machine emit_projection_steps(
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64,
-    is_memory64: bool,
+    is_memory64: bool8,
     steps: @[ProjectionStep]
 ) -> ProjectionEmitResult
     requires start_cursor <= out_ops.length
@@ -405,7 +405,7 @@ machine emit_drop_loop(
 public machine emit_cleanup_action_call(
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64,
-    has_param: bool,
+    has_param: bool8,
     place_ptr_local: u32,
     callee_func_idx: u32,
     result_count: u64

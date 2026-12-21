@@ -73,7 +73,7 @@ public const LAYOUT_ERR_OTHER: u64 = 3u64;
 public data NativeObservationRecord [copy] {
     unit_kind: u64;
     stage_counts: [u64; 9];
-    completed: bool;
+    completed: bool8;
 }
 
 public machine observation_reset(
@@ -129,9 +129,9 @@ public machine observation_complete(
 }
 
 public machine validate_target_replay_custody(
-    retains_stage_inputs: bool,
-    has_target_replay: bool,
-    replay_belongs_to_facts: bool
+    retains_stage_inputs: bool8,
+    has_target_replay: bool8,
+    replay_belongs_to_facts: bool8
 ) -> u64
     reaches none {
     match retains_stage_inputs != has_target_replay {
@@ -149,10 +149,10 @@ public machine validate_target_replay_custody(
 }
 
 public machine validate_physical_originals_custody_all(
-    has_target_replay: bool,
-    has_selection_replay: bool,
-    has_machine_replay: bool,
-    has_allocation_replay: bool
+    has_target_replay: bool8,
+    has_selection_replay: bool8,
+    has_machine_replay: bool8,
+    has_allocation_replay: bool8
 ) -> u64
     reaches none {
     match has_target_replay && has_selection_replay && has_machine_replay && has_allocation_replay {
@@ -166,19 +166,19 @@ public machine validate_physical_originals_custody_all(
 }
 
 public machine validate_physical_originals_custody(
-    has_target_replay: bool,
-    has_machine_replay: bool,
-    has_allocation_replay: bool
+    has_target_replay: bool8,
+    has_machine_replay: bool8,
+    has_allocation_replay: bool8
 ) -> u64
     reaches none {
     validate_physical_originals_custody_all(has_target_replay, has_target_replay, has_machine_replay, has_allocation_replay)
 }
 
 public machine validate_layout_replay_custody(
-    has_originals: bool,
-    has_baseline_layout: bool,
-    has_relaxed_layout: bool,
-    originals_belong_to_relaxed_layout: bool
+    has_originals: bool8,
+    has_baseline_layout: bool8,
+    has_relaxed_layout: bool8,
+    originals_belong_to_relaxed_layout: bool8
 ) -> u64
     reaches none {
     match has_originals != has_baseline_layout {
@@ -197,10 +197,10 @@ public machine validate_layout_replay_custody(
 
 public machine physical_error_carries_unimplemented_optimization(
     physical_error_kind: u64,
-    inner_has_unimplemented_optimization: bool
-) -> bool
+    inner_has_unimplemented_optimization: bool8
+) -> bool8
     reaches none {
-    let is_optimization_stage: bool = physical_error_kind == PHYSICAL_ERROR_SELECTED_OPTIMIZATION || physical_error_kind == PHYSICAL_ERROR_REGISTER_ALLOCATION
+    let is_optimization_stage: bool8 = physical_error_kind == PHYSICAL_ERROR_SELECTED_OPTIMIZATION || physical_error_kind == PHYSICAL_ERROR_REGISTER_ALLOCATION
         || physical_error_kind == PHYSICAL_ERROR_LAYOUT;
     is_optimization_stage && inner_has_unimplemented_optimization
 }
@@ -223,7 +223,7 @@ public machine route_allocation_error(
     allocation_error_kind: u64
 ) -> u64
     reaches none {
-    let _is_frame: bool = allocation_error_kind == ALLOCATION_ERR_FRAME;
+    let _is_frame: bool8 = allocation_error_kind == ALLOCATION_ERR_FRAME;
     BODY_EMISSION_PHYSICAL
 }
 
@@ -261,6 +261,6 @@ public machine digest_tag(
 public machine digest_equal(
     left: @[u8; 32],
     right: @[u8; 32]
-) -> bool {
+) -> bool8 {
     |fr|::digest_equal(left, right)
 }

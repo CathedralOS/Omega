@@ -38,7 +38,7 @@ public machine run_selected_rewrites_test<const Test: SelectedRewritesTestFn>()
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -152,7 +152,7 @@ public machine test_condition_state_and_progress_measure()
     let pred_sources: [u64; 4] = [0u64, 0u64, 1u64, 2u64];
     let succ_offsets: [u64; 5] = [0u64, 2u64, 3u64, 4u64, 4u64];
     let succ_targets: [u64; 4] = [1u64, 2u64, 3u64, 3u64];
-    mutable cone: [bool; 4];
+    mutable cone: [bool8; 4];
     mutable stack: [u64; 4];
     require_ok(|cs|::compute_backward_cone(4u64, @pred_offsets[..], @pred_sources[..], 3u64, @mutable cone[..], @mutable stack[..]));
     require_ok(cone[0u64] && cone[1u64] && cone[2u64] && cone[3u64]);
@@ -659,9 +659,9 @@ public machine test_stage02_wired_vector_promotion_facade()
     require_ok(cb_res.groups == 0u64 && cb_res.length == 0u64);
 
     mutable x86_insts: [|amf_x86|::X86MemAluInst; 1];
-    mutable x86_rem: [bool; 1];
+    mutable x86_rem: [bool8; 1];
     let x86_uses: [u8; 1] = [1u8];
-    let x86_multi: [bool; 1] = [false];
+    let x86_multi: [bool8; 1] = [false];
     let x86_spills: [u32; 0] = [];
     mutable x86_caps: |amf_x86|::X86MemAluCapabilities;
     let x86_ok: |amf_x86|::X86MemAluFoldSummary = |sr|::stage02_vp_fold_x86_memory_alu_block_guarded(
@@ -677,7 +677,7 @@ public machine test_stage02_wired_vector_promotion_facade()
         true
     );
     require_ok(x86_ok.ok && x86_ok.folded_count == 0u32);
-    mutable x86_rem_short: [bool; 0];
+    mutable x86_rem_short: [bool8; 0];
     let x86_bad: |amf_x86|::X86MemAluFoldSummary = |sr|::stage02_vp_fold_x86_memory_alu_block_guarded(
         @mutable x86_insts[..],
         @mutable x86_rem_short[..],

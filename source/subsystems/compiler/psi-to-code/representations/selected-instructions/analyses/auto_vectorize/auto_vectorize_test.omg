@@ -17,7 +17,7 @@ public trait AutoVectorizeAnalysisTests {
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -185,7 +185,7 @@ public machine test_auto_vectorize_widening_fusion_and_compaction()
 
     // 2. Signed i16 loads -> Extend(SignedHalfword) -> MulI32x4 -> Product -> AddU32x4 -> Accumulate + dead Extend/Product compaction.
     mutable dag: [|avw|::WideningDagNode; 10];
-    mutable live: [bool; 10];
+    mutable live: [bool8; 10];
     mutable pos: [u64; 10];
 
     // 0: load i16, 1: extend0, 2: load i16, 3: extend2, 4: load i32 acc, 5: mul(1,3), 6: add(5,4)

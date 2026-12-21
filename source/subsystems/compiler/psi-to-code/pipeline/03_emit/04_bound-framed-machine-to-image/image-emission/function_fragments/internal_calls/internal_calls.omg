@@ -43,7 +43,7 @@ public data ExtentResult [copy] {
 }
 
 public data DataRelocationRow [copy] {
-    is_data_section: bool;
+    is_data_section: bool8;
     origin_symbol: u64;
     offset: u64;
     byte_width: u64;
@@ -59,14 +59,14 @@ data BoundCheck [copy] {
 
 data TransferCheck [copy] {
     status: u64;
-    has_first: bool;
+    has_first: bool8;
     first_offset: u64;
     end_offset: u64;
 }
 
 data GatherStatus [copy] {
     status: u64;
-    sorted: bool;
+    sorted: bool8;
 }
 
 machine partition_point_loop(
@@ -103,7 +103,7 @@ machine partition_point_loop(
 machine entries_sorted_by_instruction_id_loop(
     entries: @[InstructionSpanEntry],
     index: u64
-) -> bool
+) -> bool8
     requires index <= entries.length
     terminates by entries.length - index {
     match index >= entries.length {
@@ -118,7 +118,7 @@ machine entries_sorted_by_instruction_id_loop(
 
 machine entries_sorted_by_instruction_id(
     entries: @[InstructionSpanEntry]
-) -> bool {
+) -> bool8 {
     entries_sorted_by_instruction_id_loop(entries, 0u64)
 }
 
@@ -153,7 +153,7 @@ public machine lookup_unique_instruction(
                             },
                         false -> {
                             let next_pos: u64 = pos + 1u64;
-                            let is_dup: bool = match next_pos < sorted_entries.length {
+                            let is_dup: bool8 = match next_pos < sorted_entries.length {
                                 true -> sorted_entries[next_pos].instruction_id == instruction_id,
                                 false -> false
                             };
@@ -186,7 +186,7 @@ machine gather_extents_loop(
     index: u64,
     seen_mask: u64,
     prev_span: ByteSpan,
-    sorted: bool,
+    sorted: bool8,
     out_spans: @mutable [ByteSpan]
 ) -> GatherStatus
     requires index <= extent_ids.length
@@ -207,7 +207,7 @@ machine gather_extents_loop(
                                 true -> GatherStatus { status: ERR_INVALID_COPY, sorted: false },
                                 false -> {
                                     let entry: ByteSpan = ByteSpan { offset: hit.code_offset, size: hit.byte_count };
-                                    let next_sorted: bool = sorted && (index == 0u64 || !byte_span_lt(entry, prev_span));
+                                    let next_sorted: bool8 = sorted && (index == 0u64 || !byte_span_lt(entry, prev_span));
                                     out_spans[index] = entry;
                                     gather_extents_loop(sorted_entries, extent_ids, index + 1u64, seen_mask | bit, entry, next_sorted, out_spans)
                                 }
@@ -222,7 +222,7 @@ machine gather_extents_loop(
 machine byte_span_lt(
     a: ByteSpan,
     b: ByteSpan
-) -> bool {
+) -> bool8 {
     a.offset < b.offset || (a.offset == b.offset && a.size < b.size)
 }
 
@@ -342,7 +342,7 @@ machine gather_transfers_loop(
     transfer_ids: @[u64],
     index: u64,
     prev_row_index: u64,
-    sorted: bool,
+    sorted: bool8,
     out_transfers: @mutable [TransferRow]
 ) -> GatherStatus
     requires index <= transfer_ids.length
@@ -355,7 +355,7 @@ machine gather_transfers_loop(
             match hit.status != STATUS_OK || hit.byte_count == 0u64 {
                 true -> GatherStatus { status: ERR_INVALID_COPY, sorted: false },
                 false -> {
-                    let next_sorted: bool = sorted && (index == 0u64 || hit.row_index >= prev_row_index);
+                    let next_sorted: bool8 = sorted && (index == 0u64 || hit.row_index >= prev_row_index);
                     out_transfers[index] = TransferRow {
                         row_index: hit.row_index,
                         offset: hit.code_offset,
@@ -458,7 +458,7 @@ machine check_transfers_loop(
     rows: @[TransferRow],
     count: u64,
     index: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_row: u64,
     first_offset: u64,
     transfer_end: u64
@@ -623,7 +623,7 @@ machine next_data_reloc_loop(
 machine data_reloc_eq(
     a: DataRelocationRow,
     b: DataRelocationRow
-) -> bool {
+) -> bool8 {
     a.origin_symbol == b.origin_symbol && a.offset == b.offset && a.byte_width == b.byte_width && a.target_symbol == b.target_symbol && a.addend == b.addend
         && a.kind == b.kind
 }
@@ -633,7 +633,7 @@ machine compare_data_relocs_loop(
     actual: @[DataRelocationRow],
     exp_idx: u64,
     act_idx: u64
-) -> bool
+) -> bool8
     requires exp_idx <= expected.length
     requires act_idx <= actual.length
     terminates by expected.length - exp_idx {
@@ -660,7 +660,7 @@ machine compare_data_relocs_loop(
 public machine validate_streaming_data_relocations(
     expected_records: @[DataRelocationRow],
     actual_records: @[DataRelocationRow]
-) -> bool {
+) -> bool8 {
     compare_data_relocs_loop(expected_records, actual_records, 0u64, 0u64)
 }
 
@@ -673,7 +673,7 @@ public data SiteRowEntry [copy] {
 }
 
 public data SiteLookupResult [copy] {
-    found: bool;
+    found: bool8;
     row_index: u64;
 }
 
@@ -791,14 +791,14 @@ machine row_index_lower_bound(
 machine site_entry_le(
     a: SiteRowEntry,
     b: SiteRowEntry
-) -> bool {
+) -> bool8 {
     a.site_id < b.site_id || (a.site_id == b.site_id && a.row_index <= b.row_index)
 }
 
 machine site_entries_sorted_loop(
     entries: @[SiteRowEntry],
     index: u64
-) -> bool
+) -> bool8
     requires index <= entries.length
     terminates by entries.length - index {
     match index >= entries.length {

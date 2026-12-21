@@ -57,7 +57,7 @@ public data ExitInstructionEncoding [copy] {
     alternative_variant: u32;
     disposition: u8;
     form: u8;
-    has_address: bool;
+    has_address: bool8;
     code_start: u32;
     code_len: u16;
     footprint_handle: u32;
@@ -66,7 +66,7 @@ public data ExitInstructionEncoding [copy] {
 public data ExitSourceRequirementsView [copy] {
     id: u32;
     non_return_status: u8;
-    has_special: bool;
+    has_special: bool8;
     returned_status: u8;
     trap_status: u8;
     process_exit_status: u8;
@@ -84,7 +84,7 @@ public machine exit_instruction_encoding_from_row(
     disp_tag: u8,
     alt_family: u16,
     alt_variant: u32,
-    has_address: bool,
+    has_address: bool8,
     code_start: u32,
     code_len: u16,
     footprint_handle: u32

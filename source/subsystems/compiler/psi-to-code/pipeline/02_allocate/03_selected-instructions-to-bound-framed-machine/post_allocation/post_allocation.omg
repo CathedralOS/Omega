@@ -10,7 +10,7 @@ use unit_liveness.omg as ul;
 
 public machine post_allocation_may_preserve_clobbers_family(
     family: u16
-) -> bool {
+) -> bool8 {
     |opt|::may_preserve_clobbers_family(family)
 }
 
@@ -48,7 +48,7 @@ public machine post_allocation_execute_optimizations_into(
     suffix_effects_scratch: @mutable [u8],
     succ_offsets_scratch: @mutable [u32],
     succ_targets_scratch: @mutable [u32],
-    live_in_scratch: @mutable [bool],
+    live_in_scratch: @mutable [bool8],
     pred_offsets_scratch: @mutable [u32],
     pred_counts_scratch: @mutable [u32],
     pred_blocks_scratch: @mutable [u32],
@@ -93,7 +93,7 @@ public machine post_allocation_prepare_homes_stable_sort_with_scratch(
     homes: @mutable [|pl|::VirtualRegisterHome],
     order_scratch: @mutable [u64],
     copy_scratch: @mutable [|pl|::VirtualRegisterHome]
-) -> bool {
+) -> bool8 {
     |pl|::prepare_homes_stable_sort_with_scratch(homes, order_scratch, copy_scratch)
 }
 
@@ -103,7 +103,7 @@ public machine post_allocation_compute_function_suffix_effects_csr(
     units_mask: u64,
     block_effects_out: @mutable [u8],
     suffix_effects_out: @mutable [u8]
-) -> bool {
+) -> bool8 {
     |ul|::compute_function_suffix_effects_csr(block_inst_offsets, insts, units_mask, block_effects_out, suffix_effects_out)
 }
 
@@ -111,12 +111,12 @@ public machine post_allocation_compute_unit_liveness_csr(
     block_effects: @[u8],
     succ_offsets: @[u32],
     succ_targets: @[u32],
-    live_in_out: @mutable [bool],
+    live_in_out: @mutable [bool8],
     pred_offsets_scratch: @mutable [u32],
     pred_counts_scratch: @mutable [u32],
     pred_blocks_scratch: @mutable [u32],
     worklist_scratch: @mutable [u32]
-) -> bool {
+) -> bool8 {
     |ul|::compute_unit_liveness_csr(
         block_effects,
         succ_offsets,
@@ -136,7 +136,7 @@ public machine post_allocation_is_live_after_instruction_csr(
     suffix_effects: @[u8],
     succ_offsets: @[u32],
     succ_targets: @[u32],
-    live_in: @[bool]
-) -> bool {
+    live_in: @[bool8]
+) -> bool8 {
     |ul|::is_live_after_instruction_csr(block_index, inst_index, block_inst_offsets, suffix_effects, succ_offsets, succ_targets, live_in)
 }

@@ -33,14 +33,14 @@ public const PS_ERR_UNKNOWN_CALLBACK_BINDER: u8 = 20u8;
 public const PS_ERR_INVALID_CALLBACK_PLAN: u8 = 21u8;
 
 public data PolicySignatureCounts [copy] {
-    storage_valid: bool;
+    storage_valid: bool8;
     parameter_count: u64;
     shape_count: u64;
     field_count: u64;
     native_parameter_count: u64;
     callback_binder_count: u64;
     callback_demand_count: u64;
-    has_result: bool;
+    has_result: bool8;
     result_root: u16;
 }
 
@@ -58,7 +58,7 @@ public data PlanAbiShapeRow [copy] {
 
 public data PolicyValidationOutcome [copy] {
     status: u8;
-    has_dispatch_only: bool;
+    has_dispatch_only: bool8;
     dispatch_only_ordinal: u32;
     passed_parameter_count: u64;
 }
@@ -70,7 +70,7 @@ public data PolicyValidationOutcome [copy] {
 machine check_demand_step_caps(
     demands: @[|cm|::NativeCallbackDemand],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= demands.length
     terminates by demands.length - idx {
     transition {
@@ -109,7 +109,7 @@ public machine check_policy_signature_capacities(
 // ---------------------------------------------------------------------------
 
 data DispatchLookup [copy] {
-    found_semantic: bool;
+    found_semantic: bool8;
     formal_ordinal: u32;
 }
 
@@ -138,16 +138,16 @@ machine find_dispatch_semantic_formal(
 
 machine is_param_omitted_for_dispatch(
     g: |bs|::NativeParamGeometryRow,
-    has_dispatch: bool,
+    has_dispatch: bool8,
     dispatch_ordinal: u32
-) -> bool {
+) -> bool8 {
     has_dispatch && g.origin_kind == |bs|::NATIVE_ORIGIN_SEMANTIC_FORMAL && g.formal_ordinal == dispatch_ordinal
 }
 
 machine count_passed_native_params(
     native_params: @[NativeParamSpecRow],
     idx: u64,
-    has_dispatch: bool,
+    has_dispatch: bool8,
     dispatch_ordinal: u32,
     acc: u64
 ) -> u64
@@ -184,7 +184,7 @@ public machine validate_semantic_abi_shape(
     shapes: @[|bs|::BoundaryShapeNode],
     root: u16,
     abi: PlanAbiShapeRow
-) -> bool {
+) -> bool8 {
     let r_idx: u64 = root as u64;
     match r_idx >= shapes.length {
         true -> false,
@@ -213,7 +213,7 @@ machine validate_passed_param_shapes(
     plan_params: @[PlanAbiShapeRow],
     p_idx: u64,
     shapes: @[|bs|::BoundaryShapeNode],
-    has_dispatch: bool,
+    has_dispatch: bool8,
     dispatch_ordinal: u32
 ) -> u8
     requires n_idx <= native_params.length
@@ -284,24 +284,24 @@ machine ps_err(
 
 public machine validate_calling_policy_result_into(
     plan_result_tag: u8,
-    rejection_reason_nonempty: bool,
-    storage_valid: bool,
+    rejection_reason_nonempty: bool8,
+    storage_valid: bool8,
     semantic_parameter_count: u64,
-    sig_has_result: bool,
+    sig_has_result: bool8,
     sig_result_root: u16,
     shapes: @[|bs|::BoundaryShapeNode],
     native_params: @[NativeParamSpecRow],
-    has_dispatch_id: bool,
+    has_dispatch_id: bool8,
     dispatch_id: u64,
     plan_params: @[PlanAbiShapeRow],
-    plan_has_result: bool,
+    plan_has_result: bool8,
     plan_result_abi: PlanAbiShapeRow,
     callback_binders: @[|cm|::CallbackBinderRequirement],
     callback_demands: @[|cm|::NativeCallbackDemand],
     plan_callback_mats: @[|pi|::CallbackMatRef],
     callback_slots: @[u64],
     geom_scratch: @mutable [|bs|::NativeParamGeometryRow],
-    seen_formals_scratch: @mutable [bool]
+    seen_formals_scratch: @mutable [bool8]
 ) -> PolicyValidationOutcome {
     match !storage_valid {
         true -> ps_err(PS_ERR_STALE_STORAGE),
@@ -351,7 +351,7 @@ public machine validate_calling_policy_result_into(
                                                     match p_status != PS_OK {
                                                         true -> ps_err(p_status),
                                                         false -> {
-                                                            let res_ok: bool = match plan_has_result {
+                                                            let res_ok: bool8 = match plan_has_result {
                                                                 false -> true,
                                                                 true -> validate_semantic_abi_shape(shapes, sig_result_root, plan_result_abi)
                                                             };

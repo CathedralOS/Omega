@@ -34,18 +34,18 @@ public data EncodedFrameResult [copy] {
 }
 
 public data OptRegCode [copy] {
-    some: bool;
+    some: bool8;
     code: u8;
 }
 
 data AppendResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_len: u64;
     next_steps: u64;
 }
 
 public data DecodedAddressStep [copy] {
-    some: bool;
+    some: bool8;
     displacement: i32;
     consumed: u64;
 }
@@ -99,7 +99,7 @@ machine frame_err(
 
 machine is_pow2_u16(
     x: u16
-) -> bool {
+) -> bool8 {
     x > 0u16 && (x & (x - 1u16)) == 0u16
 }
 
@@ -283,8 +283,8 @@ machine encode_xmm_memory_into_fixed(
     base: u8,
     displacement: i32,
     byte_size: u8,
-    load: bool,
-    vex_xmm: bool
+    load: bool8,
+    vex_xmm: bool8
 ) -> u64
     requires buf.length >= 12u64 && number < 16u8 && base < 16u8 && (byte_size == 4u8 || byte_size == 8u8 || byte_size == 16u8)
     ensures result <= 12u64 {
@@ -360,8 +360,8 @@ public machine encode_memory_signed(
     base: u8,
     displacement: i32,
     byte_size: u8,
-    load: bool,
-    vex_xmm: bool
+    load: bool8,
+    vex_xmm: bool8
 ) -> SmallEncoded
     requires base < 16u8 {
     transition !|af|::digest32_eq(model_identity, canonical_model_identity) {
@@ -400,7 +400,7 @@ public machine encode_memory_signed(
         base: u8,
         displacement: i32,
         byte_size: u8,
-        load: bool
+        load: bool8
     ) -> SmallEncoded
         requires reg < 16u8 && base < 16u8 {
         mutable buf: [u8; 24];
@@ -416,7 +416,7 @@ public machine encode_memory_signed(
             _ -> 0u8
         };
         let rex: u8 = 64u8 | ((reg >> 3u8) << 2u8) | (base >> 3u8) | w_bit;
-        let need_rex: bool = rex != 64u8 || (byte_size == 1u8 && !load && reg >= 4u8);
+        let need_rex: bool8 = rex != 64u8 || (byte_size == 1u8 && !load && reg >= 4u8);
         let p1: u64 = match need_rex {
             true -> {
                 buf[p0] = rex;
@@ -465,7 +465,7 @@ public machine encode_x86_64_frame_memory(
     view_id: u16,
     offset_bytes: u32,
     byte_size: u8,
-    load: bool
+    load: bool8
 ) -> SmallEncoded {
     transition offset_bytes <= 2147483647u32 {
         true -> encode_memory_signed(model_identity, canonical_model_identity, view_id, 4u8, offset_bytes as i32, byte_size, load, false),
@@ -479,7 +479,7 @@ public machine encode_vex_frame_memory_signed(
     view_id: u16,
     displacement: i32,
     byte_size: u8,
-    load: bool
+    load: bool8
 ) -> SmallEncoded {
     encode_memory_signed(model_identity, canonical_model_identity, view_id, 4u8, displacement, byte_size, load, true)
 }
@@ -491,8 +491,8 @@ public machine encode_x86_64_pointer_memory(
     base_view_id: u16,
     offset_bytes: u32,
     byte_size: u8,
-    load: bool,
-    vex_xmm: bool
+    load: bool8,
+    vex_xmm: bool8
 ) -> SmallEncoded {
     transition offset_bytes <= 2147483647u32 {
         true -> {
@@ -682,7 +682,7 @@ public machine validate_frame_address(
     alignment_bytes: u16,
     member_offset_bytes: u32,
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     transition !|af|::digest32_eq(model_identity, canonical_model_identity) {
         true -> false,
         _ -> {
@@ -713,7 +713,7 @@ public machine validate_frame_address(
                                                     transition tail.length >= 7u64 {
                                                         true -> {
                                                             let mask: u32 = |cb|::u32_from_le_bytes(tail[3u64], tail[4u64], tail[5u64], tail[6u64]);
-                                                            let and_ok: bool = tail[0u64] == (72u8 | (r >> 3u8)) && tail[1u64] == 129u8 && tail[2u64] == (224u8 | (r & 7u8))
+                                                            let and_ok: bool8 = tail[0u64] == (72u8 | (r >> 3u8)) && tail[1u64] == 129u8 && tail[2u64] == (224u8 | (r & 7u8))
                                                                 && mask == (~align_m1);
                                                             transition and_ok {
                                                                 true -> {
@@ -842,7 +842,7 @@ machine append_stack_adjust(
     steps: @mutable [|fu|::FrameProtocolStep],
     step_count: u64,
     amount: u64,
-    subtract: bool
+    subtract: bool8
 ) -> AppendResult
     requires pos <= out.length && step_count <= steps.length
     ensures result.next_len <= out.length && result.next_steps <= steps.length {
@@ -912,7 +912,7 @@ machine append_gpr_slot(
     pos: u64,
     reg: u8,
     offset: u64,
-    load: bool
+    load: bool8
 ) -> u64
     requires pos <= out.length && reg < 16u8
     ensures result <= out.length {
@@ -983,7 +983,7 @@ public machine encode_system_v_amd64_frame_protocol(
     prologue_steps_out: @mutable [|fu|::FrameProtocolStep],
     epilogue_steps_out: @mutable [|fu|::FrameProtocolStep]
 ) -> EncodedFrameResult {
-    let model_ok: bool = |af|::digest32_eq(model_identity, canonical_model_identity);
+    let model_ok: bool8 = |af|::digest32_eq(model_identity, canonical_model_identity);
     let plan_err: u8 = |tfp|::validate_x86_64_frame_protocol(model_ok, frame_size_bytes, probe, slots);
     transition plan_err != |tfp|::FRAME_OK {
         true -> frame_err(plan_err),
@@ -1075,7 +1075,7 @@ public machine encode_system_v_amd64_frame_protocol(
         pos: u64,
         steps: @mutable [|fu|::FrameProtocolStep],
         step_count: u64,
-        load: bool
+        load: bool8
     ) -> AppendResult
         requires pos <= out.length && step_count <= steps.length
         ensures result.next_len <= out.length && result.next_steps <= steps.length {

@@ -46,18 +46,18 @@ public const LEG_ERR_SOURCE_CUSTODY_MISMATCH: u8 = 7u8;
 
 public data LegalizationDiagnostic [copy] {
     kind: u8;
-    has_machine: bool;
+    has_machine: bool8;
 
     machine: u64;
 
-    has_operation: bool;
+    has_operation: bool8;
     operation: u64;
 }
 
 public machine attribute_legalization_error(
     err: LegalizationDiagnostic,
     machine: u64,
-    has_operation: bool,
+    has_operation: bool8,
     operation: u64
 ) -> LegalizationDiagnostic {
     match err.kind == LEG_ERR_INSTRUCTION_METADATA && !err.has_machine {
@@ -96,7 +96,7 @@ public const BEXEC_COMPILER_BUILTIN: u8 = 3u8;
 
 public data AdmittedSettlementSpec [copy] {
     boundary_id: u64;
-    boundary_known_in_plan: bool;
+    boundary_known_in_plan: bool8;
     execution_kind: u8;
     // Provider identities (all 5 must be non-zero when execution_kind == BEXEC_PROVIDER)
     provider_plan_id: u64;
@@ -174,8 +174,8 @@ public data LoweringContext [copy] {
     native_callbacks_psi: u64;
     installed_interrupts_psi: u64;
     target_arch: u8;
-    facts_context_ok: bool;
-    runtime_evidence_ok: bool;
+    facts_context_ok: bool8;
+    runtime_evidence_ok: bool8;
 }
 
 machine check_target_opt_rules_slice_loop(
@@ -230,13 +230,13 @@ public machine require_lowering_context(
 
 public data PrivateRefWriteOut [copy] {
     count: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 data PrivateRefIngestState [copy] {
     count: u64;
-    overflowed: bool;
-    strictly_sorted: bool;
+    overflowed: bool8;
+    strictly_sorted: bool8;
 }
 
 machine binary_search_u64_exact(
@@ -244,7 +244,7 @@ machine binary_search_u64_exact(
     low: u64,
     span: u64,
     needle: u64
-) -> bool
+) -> bool8
     requires low <= sorted.length && span <= sorted.length - low
     terminates by span {
     transition span > 0u64 {
@@ -396,7 +396,7 @@ machine collect_private_refs_slice_loop(
             let value: u64 = raw[idx];
             transition acc.count < out_ids.length {
                 true -> {
-                    let next_sorted: bool = match acc.count == 0u64 {
+                    let next_sorted: bool8 = match acc.count == 0u64 {
                         true -> true,
                         false -> acc.strictly_sorted && out_ids[acc.count - 1u64] < value
                     };
@@ -417,7 +417,7 @@ machine collect_private_refs_slice_loop(
                         true -> acc.count,
                         false -> sort_and_dedup_u64_prefix(out_ids, acc.count)
                     };
-                    let already_present: bool = binary_search_u64_exact(@out_ids[..], 0u64, compacted_count, value);
+                    let already_present: bool8 = binary_search_u64_exact(@out_ids[..], 0u64, compacted_count, value);
                     match already_present {
                         true ->
                             collect_private_refs_slice_loop(
@@ -433,7 +433,7 @@ machine collect_private_refs_slice_loop(
                         false -> {
                             transition compacted_count < out_ids.length {
                                 true -> {
-                                    let next_sorted: bool = match compacted_count == 0u64 {
+                                    let next_sorted: bool8 = match compacted_count == 0u64 {
                                         true -> true,
                                         false -> out_ids[compacted_count - 1u64] < value
                                     };
@@ -496,26 +496,26 @@ public machine collect_retained_private_references_into(
 public data CoordinationFuncSpec [copy] {
     machine_id: u64;
     unit_machine_id: u64;
-    has_fma_op: bool;
+    has_fma_op: bool8;
     min_fma_op_id: u64;
-    has_unsupported_scalar_boundary_call: bool;
+    has_unsupported_scalar_boundary_call: bool8;
     unsupported_scalar_op_id: u64;
     unsupported_scalar_boundary_id: u64;
-    lower_ok: bool;
+    lower_ok: bool8;
 }
 
 public data CoordinationPlan [copy] {
     entry_machine: u64;
     unit_func_count: u64;
-    has_profile: bool;
-    profile_known: bool;
-    profile_matches_target: bool;
-    borrowed_layouts_ok: bool;
-    structural_types_dense: bool;
-    settlement_roster_ok: bool;
-    publication_ok: bool;
-    contract_retain_ok: bool;
-    call_origins_retain_ok: bool;
+    has_profile: bool8;
+    profile_known: bool8;
+    profile_matches_target: bool8;
+    borrowed_layouts_ok: bool8;
+    structural_types_dense: bool8;
+    settlement_roster_ok: bool8;
+    publication_ok: bool8;
+    contract_retain_ok: bool8;
+    call_origins_retain_ok: bool8;
 }
 
 public data CoordinationOut [copy] {
@@ -527,14 +527,14 @@ public data CoordinationOut [copy] {
 
 data MinFmaOut [copy] {
     min_op_id: u64;
-    found: bool;
+    found: bool8;
 }
 
 machine find_entry_machine_slice_loop(
     funcs: @[CoordinationFuncSpec],
     entry_machine: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= funcs.length
     terminates by funcs.length - idx {
     transition idx < funcs.length {
@@ -549,7 +549,7 @@ machine find_entry_machine_slice_loop(
 
 machine find_min_fma_slice_loop(
     funcs: @[CoordinationFuncSpec],
-    found: bool,
+    found: bool8,
     best: u64,
     idx: u64
 ) -> MinFmaOut
@@ -740,7 +740,7 @@ public const EF_OP_ESTABLISH_ACCESS_REF: u8 = 8u8;
 
 public data EmissionOpSpec [copy] {
     kind: u8;
-    has_scalar_result: bool;
+    has_scalar_result: bool8;
 }
 
 public data EmissionFactsSummary [copy] {
@@ -818,9 +818,9 @@ public machine project_emission_function_facts(
 // =========================================================================
 
 public data ReplaySealSpec [copy] {
-    facts_already_retain_inputs: bool;
-    lowering_owns_emission_admission: bool;
-    has_installation: bool;
+    facts_already_retain_inputs: bool8;
+    lowering_owns_emission_admission: bool8;
+    has_installation: bool8;
     installation_psi: u64;
     working_psi: u64;
     working_target: u64;
@@ -843,14 +843,14 @@ public data ReplaySealSpec [copy] {
     prepared_profile: u64;
     receipt_unit_id: u64;
     receipt_schedule: u64;
-    issue_audit_ok: bool;
+    issue_audit_ok: bool8;
 }
 
 public machine validate_retain_target_operations(
     spec: @ReplaySealSpec
 ) -> u16 {
-    let install_bad: bool = spec.has_installation && spec.installation_psi != spec.working_psi;
-    let mismatch: bool = spec.facts_already_retain_inputs || !spec.lowering_owns_emission_admission || install_bad || spec.facts_program_psi != spec.working_psi
+    let install_bad: bool8 = spec.has_installation && spec.installation_psi != spec.working_psi;
+    let mismatch: bool8 = spec.facts_already_retain_inputs || !spec.lowering_owns_emission_admission || install_bad || spec.facts_program_psi != spec.working_psi
         || spec.facts_program_entry != spec.working_entry || spec.facts_proj_selection != spec.opt_selection || spec.facts_proj_terminal != spec.opt_unit_psi
         || spec.facts_proj_final_unit != spec.opt_unit_id || spec.opt_plan_psi != spec.working_psi || spec.closed_module_psi != spec.working_psi
         || spec.prepared_psi != spec.working_psi || spec.prepared_target != spec.working_target || spec.prepared_entry != spec.working_entry || spec.prepared_profile != spec.working_profile
@@ -865,14 +865,14 @@ public data AbstractBodyPlan [copy] {
     context_header: LoweringContext;
     coord_header: CoordinationPlan;
     replay_spec: ReplaySealSpec;
-    admit_abstract_body_ok: bool;
-    prepare_plan_ok: bool;
-    retain_original: bool;
+    admit_abstract_body_ok: bool8;
+    prepare_plan_ok: bool8;
+    retain_original: bool8;
 }
 
 public data AbstractBodyPipelineOut [copy] {
     err: u16;
-    retained_replay: bool;
+    retained_replay: bool8;
     lowered_func_count: u64;
 }
 
@@ -961,8 +961,8 @@ public machine lower_abstract_body_pipeline(
 // =========================================================================
 
 public data RosterRowSpec [copy] {
-    is_cleanup_call: bool;
-    project_ok: bool;
+    is_cleanup_call: bool8;
+    project_ok: bool8;
     op_id: u64;
 }
 
@@ -1024,9 +1024,9 @@ machine project_roster_rows_slice_loop(
 }
 
 machine check_scalar_params_slice_loop(
-    param_types_valid: @[bool],
+    param_types_valid: @[bool8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= param_types_valid.length
     terminates by param_types_valid.length - idx {
     transition idx < param_types_valid.length {
@@ -1041,11 +1041,11 @@ machine check_scalar_params_slice_loop(
 
 public machine derive_function_roster_projection(
     machine_id: u64,
-    geometry_found: bool,
+    geometry_found: bool8,
     rows: @[RosterRowSpec],
-    param_types_valid: @[bool],
-    terminator_ok: bool,
-    structural_contract_ok: bool
+    param_types_valid: @[bool8],
+    terminator_ok: bool8,
+    structural_contract_ok: bool8
 ) -> LegalizedRosterOut {
     match !geometry_found {
         true ->

@@ -24,15 +24,15 @@ public data DomScratch {
     out_cursor: [u64; 128];
     out_targets: [u64; 512];
     order: [u64; 128];
-    seen: [bool; 128];
+    seen: [bool8; 128];
     stack_node: [u64; 128];
     stack_edge: [u64; 128];
-    dirty: [bool; 128];
+    dirty: [bool8; 128];
     next_row: [u64; 2];
 }
 
 public data DomLookup [copy] {
-    found: bool;
+    found: bool8;
     position: u64;
 }
 
@@ -96,7 +96,7 @@ machine find_block_pos(
 machine check_blocks_sorted_loop(
     blocks: @[u64],
     i: u64
-) -> bool
+) -> bool8
     requires
     blocks.length > 1u64 && i <=
     blocks.length - 1u64
@@ -114,7 +114,7 @@ machine check_blocks_sorted_loop(
 
 machine blocks_strictly_sorted(
     blocks: @[u64]
-) -> bool {
+) -> bool8 {
     match blocks.length <= 1u64 {
         true -> true,
         _ -> check_blocks_sorted_loop(blocks, 0u64)
@@ -125,7 +125,7 @@ machine check_csr_offsets(
     block_count: u64,
     offsets: @[u64],
     i: u64
-) -> bool
+) -> bool8
     requires block_count <= MAX_DOM_BLOCKS && offsets.length == block_count + 1u64 && i <= block_count
     terminates by block_count - i {
     transition i < block_count {
@@ -143,7 +143,7 @@ machine check_csr_edges(
     edges: @[u64],
     total: u64,
     e: u64
-) -> bool
+) -> bool8
     requires total <= edges.length && e <= total
     terminates by total - e {
     transition e < total {
@@ -160,7 +160,7 @@ machine validate_csr(
     block_count: u64,
     offsets: @[u64],
     edges: @[u64]
-) -> bool
+) -> bool8
     requires block_count <= MAX_DOM_BLOCKS {
     match offsets.length == block_count + 1u64 {
         true ->
@@ -623,15 +623,15 @@ machine commit_next_row(
     pos_base: u64,
     wc: u64,
     w: u64,
-    changed: bool,
+    changed: bool8,
     scratch: @DomScratch,
     out: @mutable DominatorSets
-) -> bool
+) -> bool8
     requires wc >= 1u64 && wc <= MAX_DOM_WORDS && w <= wc
     terminates by wc - w {
     transition w < wc {
         true -> {
-            let did_change: bool = match pos_base < MAX_DOM_MATRIX_WORDS && w < MAX_DOM_MATRIX_WORDS - pos_base {
+            let did_change: bool8 = match pos_base < MAX_DOM_MATRIX_WORDS && w < MAX_DOM_MATRIX_WORDS - pos_base {
                 true ->
                     match out.rows[pos_base + w] != scratch.next_row[w] {
                         true -> {
@@ -749,7 +749,7 @@ machine sweep_order_loop(
                         },
                         _ -> {}
                     };
-                    let changed: bool = commit_next_row(pos * wc, wc, 0u64, false, scratch, out);
+                    let changed: bool8 = commit_next_row(pos * wc, wc, 0u64, false, scratch, out);
                     match changed {
                         true -> {
                             let s_start: u64 = scratch.out_offsets[pos];
@@ -795,13 +795,13 @@ machine fixed_point_loop(
 // roster of `blocks` and incoming predecessor CSR `(inc_offsets, inc_sources)`.
 public machine dom_solve(
     blocks: @[u64],
-    has_entry: bool,
+    has_entry: bool8,
     entry_block: u64,
     inc_offsets: @[u64],
     inc_sources: @[u64],
     scratch: @mutable DomScratch,
     out: @mutable DominatorSets
-) -> bool {
+) -> bool8 {
     let n: u64 = blocks.length;
     match n <= MAX_DOM_BLOCKS && inc_offsets.length == n + 1u64 && blocks_strictly_sorted(blocks) && validate_csr(n, inc_offsets, inc_sources) {
         true -> {
@@ -873,7 +873,7 @@ public machine dom_contains(
     sets: @DominatorSets,
     target_block: u64,
     candidate_dom: u64
-) -> bool {
+) -> bool8 {
     let n: u64 = sets.block_count;
     let wc: u64 = sets.word_count;
     match n > 0u64 && n <= MAX_DOM_BLOCKS && wc > 0u64 && wc <= MAX_DOM_WORDS {
@@ -919,7 +919,7 @@ public machine dom_contains_slices(
     rows: @[u64],
     target_block: u64,
     candidate_dom: u64
-) -> bool {
+) -> bool8 {
     let n: u64 = blocks.length;
     match n > 0u64 && n <= 1000000u64 && word_count > 0u64 && word_count <= 15626u64 && n * word_count <= rows.length {
         true -> {
@@ -955,7 +955,7 @@ public machine dom_contains_slices(
 // block counts using caller-provided u32 CSR slices and flat multi-word `rows`.
 public machine dom_solve_slices(
     blocks: @[u64],
-    has_entry: bool,
+    has_entry: bool8,
     entry_block: u64,
     inc_offsets: @[u32],
     inc_sources: @[u32],
@@ -963,13 +963,13 @@ public machine dom_solve_slices(
     out_cursor: @mutable [u32],
     out_targets: @mutable [u32],
     order: @mutable [u32],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     stack_node: @mutable [u32],
     stack_edge: @mutable [u32],
-    dirty: @mutable [bool],
+    dirty: @mutable [bool8],
     next_row: @mutable [u64],
     rows: @mutable [u64]
-) -> bool {
+) -> bool8 {
     let n: u64 = blocks.length;
     match n == 0u64 {
         true -> true,
@@ -979,9 +979,9 @@ public machine dom_solve_slices(
                 true -> {
                     let wc: u64 = (n + 63u64) / 64u64;
                     let total_edges: u64 = inc_offsets[n] as u64;
-                    let csr_ok: bool = inc_offsets[0u64] == 0u32 && total_edges <= 1000000u64 && total_edges <= inc_sources.length && total_edges <= out_targets.length
+                    let csr_ok: bool8 = inc_offsets[0u64] == 0u32 && total_edges <= 1000000u64 && total_edges <= inc_sources.length && total_edges <= out_targets.length
                         && check_csr_offsets_u32(n, inc_offsets, 0u64) && check_csr_edges_u32(n, inc_sources, total_edges, 0u64);
-                    let row_ok: bool = wc >= 1u64 && wc <= 15626u64 && n * wc <= rows.length && (wc == 1u64 || wc <= next_row.length);
+                    let row_ok: bool8 = wc >= 1u64 && wc <= 15626u64 && n * wc <= rows.length && (wc == 1u64 || wc <= next_row.length);
                     match csr_ok && row_ok {
                         true -> {
                             let entry_lookup: DomLookup = match has_entry {
@@ -1090,7 +1090,7 @@ public machine dom_solve_slices(
         n: u64,
         offsets: @[u32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires n <= 1000000u64 && n + 1u64 <= offsets.length && i <= n
         terminates by n - i {
         transition i < n {
@@ -1108,7 +1108,7 @@ public machine dom_solve_slices(
         edges: @[u32],
         total: u64,
         e: u64
-    ) -> bool
+    ) -> bool8
         requires total <= edges.length && e <= total
         terminates by total - e {
         transition e < total {
@@ -1263,7 +1263,7 @@ public machine dom_solve_slices(
 
     machine init_rpo_u32(
         n: u64,
-        seen: @mutable [bool],
+        seen: @mutable [bool8],
         order: @mutable [u32],
         i: u64
     )
@@ -1283,7 +1283,7 @@ public machine dom_solve_slices(
         n: u64,
         out_offsets: @[u32],
         out_targets: @[u32],
-        seen: @mutable [bool],
+        seen: @mutable [bool8],
         order: @mutable [u32],
         stack_node: @mutable [u32],
         stack_edge: @mutable [u32],
@@ -1342,7 +1342,7 @@ public machine dom_solve_slices(
         n: u64,
         out_offsets: @[u32],
         out_targets: @[u32],
-        seen: @mutable [bool],
+        seen: @mutable [bool8],
         order: @mutable [u32],
         stack_node: @mutable [u32],
         stack_edge: @mutable [u32],
@@ -1369,7 +1369,7 @@ public machine dom_solve_slices(
         root: u64,
         out_offsets: @[u32],
         out_targets: @[u32],
-        seen: @mutable [bool],
+        seen: @mutable [bool8],
         order: @mutable [u32],
         stack_node: @mutable [u32],
         stack_edge: @mutable [u32],
@@ -1436,7 +1436,7 @@ public machine dom_solve_slices(
         n: u64,
         wc: u64,
         last_mask: u64,
-        dirty: @mutable [bool],
+        dirty: @mutable [bool8],
         rows: @mutable [u64],
         row_i: u64
     )
@@ -1481,7 +1481,7 @@ public machine dom_solve_slices(
         e: u64,
         end: u64,
         pending: u64,
-        dirty: @mutable [bool]
+        dirty: @mutable [bool8]
     ) -> u64
         requires n <= 1000000u64 && n <= dirty.length && e <= end && end <= out_targets.length && pending <= n
         ensures result <= n
@@ -1532,7 +1532,7 @@ public machine dom_solve_slices(
         out_offsets: @[u32],
         out_targets: @[u32],
         order: @[u32],
-        dirty: @mutable [bool],
+        dirty: @mutable [bool8],
         rows: @mutable [u64],
         ord_i: u64,
         pending: u64
@@ -1608,7 +1608,7 @@ public machine dom_solve_slices(
         out_offsets: @[u32],
         out_targets: @[u32],
         order: @[u32],
-        dirty: @mutable [bool],
+        dirty: @mutable [bool8],
         rows: @mutable [u64],
         pending: u64,
         rem: u64
@@ -1717,8 +1717,8 @@ public machine dom_solve_slices(
         next_row: @[u64],
         rows: @mutable [u64],
         w: u64,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires w <= wc && wc <= next_row.length && dst_base <= rows.length && wc <= rows.length - dst_base
         terminates by wc - w {
         transition w < wc {
@@ -1745,7 +1745,7 @@ public machine dom_solve_slices(
         out_offsets: @[u32],
         out_targets: @[u32],
         order: @[u32],
-        dirty: @mutable [bool],
+        dirty: @mutable [bool8],
         next_row: @mutable [u64],
         rows: @mutable [u64],
         ord_i: u64,
@@ -1812,7 +1812,7 @@ public machine dom_solve_slices(
                             _ -> {}
                         };
                         let dst_base: u64 = pos * wc;
-                        let changed: bool = match dst_base <= rows.length && wc <= rows.length - dst_base {
+                        let changed: bool8 = match dst_base <= rows.length && wc <= rows.length - dst_base {
                             true -> commit_multi_row(dst_base, wc, @next_row[..], rows, 0u64, false),
                             _ -> false
                         };
@@ -1851,7 +1851,7 @@ public machine dom_solve_slices(
         out_offsets: @[u32],
         out_targets: @[u32],
         order: @[u32],
-        dirty: @mutable [bool],
+        dirty: @mutable [bool8],
         next_row: @mutable [u64],
         rows: @mutable [u64],
         pending: u64,

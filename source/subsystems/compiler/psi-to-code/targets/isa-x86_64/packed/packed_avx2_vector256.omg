@@ -49,7 +49,7 @@ machine pick_scratch_ymm_below_four(
 
 // Mirrors `PackedLoad256` (`VmovupsYmmLoad`) and `PackedStore256` (`VmovupsYmmStore`).
 public machine encode_avx2_load_store_256(
-    is_load: bool,
+    is_load: bool8,
     base_gpr: u8,
     vector_ymm: u8,
     displacement: i32,
@@ -70,7 +70,7 @@ public machine encode_avx2_load_store_256(
 
 // Mirrors `PackedMaterializeZero256` (`VpxorYmm`) and `PackedCopy256Reg` (0 bytes if self-copy, else `VmovapsYmmReg`).
 public machine encode_avx2_zero_or_copy_256(
-    is_zero: bool,
+    is_zero: bool8,
     source_ymm: u8,
     destination_ymm: u8,
     output: @mutable [u8]
@@ -108,7 +108,7 @@ public machine encode_avx2_broadcast_gpr_256(
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
     ensures result.next_len <= output.length {
-    let valid_lane: bool = lane_bytes == 1u8 || lane_bytes == 2u8 || lane_bytes == 4u8 || lane_bytes == 8u8;
+    let valid_lane: bool8 = lane_bytes == 1u8 || lane_bytes == 2u8 || lane_bytes == 4u8 || lane_bytes == 8u8;
     transition source_gpr < 16u8 && destination_ymm < 16u8 && valid_lane {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
         true -> {
@@ -129,7 +129,7 @@ public machine encode_avx2_broadcast_gpr_256(
 
 // Mirrors `PackedBroadcastLoad64To256` (`VpbroadcastqYmmLoad`) and `PackedBroadcastLoad128To256` (`Vbroadcasti128Load`).
 public machine encode_avx2_broadcast_load_256(
-    is_128_bit: bool,
+    is_128_bit: bool8,
     base_gpr: u8,
     destination_ymm: u8,
     displacement: i32,
@@ -433,7 +433,7 @@ public machine encode_avx2_mul_high_round_scale_i16x16(
 
 // Mirrors `PackedPackI32x8ToI16x16Reg` and `PackedNarrowI16x16ToU8x32Reg` (pack + `vpermq 0xD8`).
 public machine encode_avx2_pack_or_narrow_linear(
-    is_narrow_u8: bool,
+    is_narrow_u8: bool8,
     left_ymm: u8,
     right_ymm: u8,
     destination_ymm: u8,
@@ -511,7 +511,7 @@ public machine encode_avx2_unary_shift_widen_or_convert(
 // Mirrors software AVX2 `PackedSdotAddI8x32ToI32x8Reg` (`signed_left = true`)
 // and `PackedUsdotAddU8I8x32ToI32x8Reg` (`signed_left = false`) (12 VEX instructions).
 public machine encode_avx2_byte_dot_software(
-    signed_left: bool,
+    signed_left: bool8,
     left_ymm: u8,
     right_ymm: u8,
     accumulator_ymm: u8,
@@ -521,7 +521,7 @@ public machine encode_avx2_byte_dot_software(
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
     ensures result.next_len <= output.length {
-    let registers_valid: bool = left_ymm < 16u8 && right_ymm < 16u8 && accumulator_ymm < 16u8 && destination_ymm < 16u8 && first_scratch_ymm < 16u8
+    let registers_valid: bool8 = left_ymm < 16u8 && right_ymm < 16u8 && accumulator_ymm < 16u8 && destination_ymm < 16u8 && first_scratch_ymm < 16u8
         && second_scratch_ymm < 16u8;
     transition registers_valid {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
@@ -560,7 +560,7 @@ public machine encode_avx_vnni_signed_byte_dot_vex(
     output: @mutable [u8]
 ) -> |sfe|::AppendResult
     ensures result.next_len <= output.length {
-    let registers_valid: bool = left_ymm < 16u8 && right_ymm < 16u8 && accumulator_ymm < 16u8 && destination_ymm < 16u8 && magnitude_ymm < 16u8
+    let registers_valid: bool8 = left_ymm < 16u8 && right_ymm < 16u8 && accumulator_ymm < 16u8 && destination_ymm < 16u8 && magnitude_ymm < 16u8
         && negative_ymm < 16u8;
     transition registers_valid {
         false -> |sfe|::AppendResult { ok: false, next_len: 0u64 },
@@ -664,7 +664,7 @@ machine append_minmax_f32x8_prefix(
 
 // Mirrors `PackedMinF32x8Reg` (`is_max = false`) and `PackedMaxF32x8Reg` (`is_max = true`).
 public machine encode_avx2_minmax_f32x8(
-    is_max: bool,
+    is_max: bool8,
     left_ymm: u8,
     right_ymm: u8,
     destination_ymm: u8,

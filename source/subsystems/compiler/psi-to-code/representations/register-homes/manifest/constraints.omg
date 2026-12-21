@@ -84,7 +84,7 @@ public data FixedPrecoloredInterval [copy] {
 
 public data FixedPrecoloredSourceSegmentOpening [copy] {
     kind: u8;
-    has_incoming: bool;
+    has_incoming: bool8;
     incoming_edge: u32;
     site: VirtualFixedConstraintSite;
     destination_view: u16;
@@ -180,7 +180,7 @@ machine feed_classes_slice(
 }
 
 public data AllocatorIdentityResult [copy] {
-    ok: bool;
+    ok: bool8;
     digest: [u8; 32];
 }
 
@@ -188,7 +188,7 @@ machine all_class_ranges_valid(
     rows: @[RegisterClassAvailability],
     view_pool_len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires i <= rows.length
     terminates by rows.length - i {
     transition i < rows.length {
@@ -210,9 +210,9 @@ public machine allocator_availability_identity(
     view_pool: @[u16],
     class_pool: @[RegisterClassAvailability]
 ) -> AllocatorIdentityResult {
-    let policy_ok: bool = plan.policy_kind == AVAILABILITY_POLICY_ALL_ENV_V1 || (plan.policy_kind == AVAILABILITY_POLICY_EXPLICIT_ALLOWLIST_V1
+    let policy_ok: bool8 = plan.policy_kind == AVAILABILITY_POLICY_ALL_ENV_V1 || (plan.policy_kind == AVAILABILITY_POLICY_EXPLICIT_ALLOWLIST_V1
         && |rv|::range_valid(plan.allowlist_views, view_pool.length));
-    let classes_ok: bool = |rv|::range_valid(plan.classes, class_pool.length);
+    let classes_ok: bool8 = |rv|::range_valid(plan.classes, class_pool.length);
     match policy_ok && classes_ok {
         false -> {
             mutable zero: [u8; 32];

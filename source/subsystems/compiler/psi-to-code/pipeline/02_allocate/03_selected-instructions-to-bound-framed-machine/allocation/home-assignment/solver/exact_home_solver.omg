@@ -41,20 +41,20 @@ public data SolverProblem {
 }
 
 public data ScoreResult [copy] {
-    valid: bool;
+    valid: bool8;
     saved_count: u64;
     broken_copies: u64;
 }
 
 public data WidthResult [copy] {
-    chordal: bool;
+    chordal: bool8;
     lower_width: u64;
     upper_width: u64;
 }
 
 public data SolveResult [copy] {
     status: u8;
-    has_optimum: bool;
+    has_optimum: bool8;
     saved_count: u64;
     broken_copies: u64;
     trials: u64;
@@ -105,7 +105,7 @@ public machine popcount_u64(
 public machine views_interfere(
     left_view: ViewSpec,
     right_view: ViewSpec
-) -> bool {
+) -> bool8 {
     let left_all: u64 = left_view.read_mask | left_view.write_mask;
     let right_all: u64 = right_view.read_mask | right_view.write_mask;
     (left_all & right_all) != 0u64
@@ -114,7 +114,7 @@ public machine views_interfere(
 public machine early_overlaps(
     def_view: ViewSpec,
     use_view: ViewSpec
-) -> bool {
+) -> bool8 {
     (def_view.write_mask & use_view.read_mask) != 0u64
 }
 
@@ -123,7 +123,7 @@ machine cost_less_or_equal(
     left_broken: u64,
     right_saved: u64,
     right_broken: u64
-) -> bool {
+) -> bool8 {
     match left_saved != right_saved {
         true -> left_saved < right_saved,
         false -> left_broken <= right_broken
@@ -134,7 +134,7 @@ machine validate_domain_views_loop(
     problem: @SolverProblem,
     domain_mask: u64,
     view_index: u64
-) -> bool
+) -> bool8
     requires view_index <= MAX_SOLVER_VIEWS
     terminates by MAX_SOLVER_VIEWS - view_index {
     match view_index < MAX_SOLVER_VIEWS {
@@ -147,7 +147,7 @@ machine validate_domain_views_loop(
                         true -> false,
                         false -> {
                             let view: ViewSpec = problem.views[view_index];
-                            let view_ok: bool = view.read_mask != 0u64 && (view.saved_mask & view.write_mask) == view.saved_mask;
+                            let view_ok: bool8 = view.read_mask != 0u64 && (view.saved_mask & view.write_mask) == view.saved_mask;
                             match view_ok {
                                 false -> false,
                                 true -> validate_domain_views_loop(problem, domain_mask, view_index + 1u64)
@@ -161,7 +161,7 @@ machine validate_domain_views_loop(
 machine validate_all_domains_loop(
     problem: @SolverProblem,
     domain_index: u64
-) -> bool
+) -> bool8
     requires domain_index <= MAX_SOLVER_DOMAINS
     terminates by MAX_SOLVER_DOMAINS - domain_index {
     match domain_index < problem.domain_count && domain_index < MAX_SOLVER_DOMAINS {
@@ -179,7 +179,7 @@ machine validate_edges_loop(
     edge_len: u64,
     domain_count: u64,
     edge_index: u64
-) -> bool
+) -> bool8
     requires edge_len <= edges.length && edge_index <= edge_len
     terminates by edge_len - edge_index {
     match edge_index < edge_len {
@@ -197,8 +197,8 @@ machine validate_edges_loop(
 // Mirrors solver.rs::Problem::valid.
 public machine problem_is_valid(
     problem: @SolverProblem
-) -> bool {
-    let counts_ok: bool = problem.view_count <= MAX_SOLVER_VIEWS && problem.domain_count <= MAX_SOLVER_DOMAINS && problem.interference_len <= MAX_SOLVER_EDGES
+) -> bool8 {
+    let counts_ok: bool8 = problem.view_count <= MAX_SOLVER_VIEWS && problem.domain_count <= MAX_SOLVER_DOMAINS && problem.interference_len <= MAX_SOLVER_EDGES
         && problem.early_len <= MAX_SOLVER_EDGES && problem.copies_len <= MAX_SOLVER_EDGES;
     match counts_ok {
         false -> false,
@@ -219,7 +219,7 @@ machine score_check_domains_loop(
     domain_index: u64,
     running_saved_mask: u64,
     out_saved_mask: @mutable u64
-) -> bool
+) -> bool8
     requires domain_index <= homes.length
     terminates by homes.length - domain_index {
     match domain_index < homes.length {
@@ -232,7 +232,7 @@ machine score_check_domains_loop(
                 true -> false,
                 false -> {
                     let view_id: u64 = homes[domain_index];
-                    let in_domain: bool = view_id < problem.view_count && view_id < MAX_SOLVER_VIEWS && (problem.domain_masks[domain_index] & bit_u64(view_id)) != 0u64;
+                    let in_domain: bool8 = view_id < problem.view_count && view_id < MAX_SOLVER_VIEWS && (problem.domain_masks[domain_index] & bit_u64(view_id)) != 0u64;
                     match in_domain {
                         false -> false,
                         true -> {
@@ -249,7 +249,7 @@ machine score_check_interference_loop(
     problem: @SolverProblem,
     homes: @[u64],
     edge_index: u64
-) -> bool
+) -> bool8
     requires edge_index <= MAX_SOLVER_EDGES
     terminates by MAX_SOLVER_EDGES - edge_index {
     match edge_index < problem.interference_len && edge_index < MAX_SOLVER_EDGES {
@@ -279,7 +279,7 @@ machine score_check_early_loop(
     problem: @SolverProblem,
     homes: @[u64],
     edge_index: u64
-) -> bool
+) -> bool8
     requires edge_index <= MAX_SOLVER_EDGES
     terminates by MAX_SOLVER_EDGES - edge_index {
     match edge_index < problem.early_len && edge_index < MAX_SOLVER_EDGES {
@@ -340,7 +340,7 @@ public machine score_homes(
         false -> invalid,
         true -> {
             mutable saved_mask: u64 = 0u64;
-            let domains_ok: bool = score_check_domains_loop(problem, homes, 0u64, 0u64, @mutable saved_mask);
+            let domains_ok: bool8 = score_check_domains_loop(problem, homes, 0u64, 0u64, @mutable saved_mask);
             match domains_ok && score_check_interference_loop(problem, homes, 0u64) && score_check_early_loop(problem, homes, 0u64) {
                 false -> invalid,
                 true -> {
@@ -430,7 +430,7 @@ machine pick_mcs_domain_loop(
                 true -> pick_mcs_domain_loop(domain_count, workspace, scan_index + 1u64, best_domain, best_weight),
                 false -> {
                     let w: u64 = workspace.selected_neighbors[scan_index];
-                    let beats: bool = best_domain == UNRANKED_DOMAIN || w > best_weight || (w == best_weight && scan_index > best_domain);
+                    let beats: bool8 = best_domain == UNRANKED_DOMAIN || w > best_weight || (w == best_weight && scan_index > best_domain);
                     match beats {
                         true -> pick_mcs_domain_loop(domain_count, workspace, scan_index + 1u64, scan_index, w),
                         false -> pick_mcs_domain_loop(domain_count, workspace, scan_index + 1u64, best_domain, best_weight)
@@ -455,13 +455,13 @@ machine find_latest_ranked_neighbor_loop(
         false -> best_parent,
         true -> {
             let nbit: u64 = bit_u64(scan_index);
-            let is_earlier: bool = (adj_mask & nbit) != 0u64 && workspace.ranks[scan_index] != UNRANKED_DOMAIN;
+            let is_earlier: bool8 = (adj_mask & nbit) != 0u64 && workspace.ranks[scan_index] != UNRANKED_DOMAIN;
             match is_earlier {
                 false -> find_latest_ranked_neighbor_loop(domain_count, adj_mask, workspace, scan_index + 1u64, earlier_mask, best_parent, best_rank),
                 true -> {
                     $earlier_mask = $earlier_mask | nbit;
                     let r: u64 = workspace.ranks[scan_index];
-                    let beats: bool = best_parent == UNRANKED_DOMAIN || r > best_rank;
+                    let beats: bool8 = best_parent == UNRANKED_DOMAIN || r > best_rank;
                     match beats {
                         true -> find_latest_ranked_neighbor_loop(domain_count, adj_mask, workspace, scan_index + 1u64, earlier_mask, scan_index, r),
                         false -> find_latest_ranked_neighbor_loop(domain_count, adj_mask, workspace, scan_index + 1u64, earlier_mask, best_parent, best_rank)
@@ -509,7 +509,7 @@ machine update_mcs_neighbors_loop(
 machine mcs_steps_loop(
     domain_count: u64,
     step_index: u64,
-    chordal: @mutable bool,
+    chordal: @mutable bool8,
     lower_width: @mutable u64,
     frontier: @mutable u64,
     upper_width: @mutable u64,
@@ -578,7 +578,7 @@ public machine mcs_treewidth_bounds(
     _ = fill_u64_slice_loop(@mutable workspace.selected_neighbors[..], 0u64, 0u64);
     _ = build_mcs_adj_loop(problem, 0u64, workspace);
     _ = compute_mcs_degrees_loop(problem.domain_count, 0u64, workspace);
-    mutable chordal: bool = true;
+    mutable chordal: bool8 = true;
     mutable lower_width: u64 = 0u64;
     mutable frontier: u64 = 0u64;
     mutable upper_width: u64 = 0u64;
@@ -606,7 +606,7 @@ public machine mcs_treewidth_bounds(
 machine any_empty_domain_loop(
     problem: @SolverProblem,
     domain_index: u64
-) -> bool
+) -> bool8
     requires domain_index <= MAX_SOLVER_DOMAINS
     terminates by MAX_SOLVER_DOMAINS - domain_index {
     match domain_index < problem.domain_count && domain_index < MAX_SOLVER_DOMAINS {
@@ -622,7 +622,7 @@ machine any_empty_domain_loop(
 machine any_self_interference_loop(
     problem: @SolverProblem,
     edge_index: u64
-) -> bool
+) -> bool8
     requires edge_index <= MAX_SOLVER_EDGES
     terminates by MAX_SOLVER_EDGES - edge_index {
     match edge_index < problem.interference_len && edge_index < MAX_SOLVER_EDGES {
@@ -657,7 +657,7 @@ machine order_domain_lt(
     problem: @SolverProblem,
     a_dom: u64,
     b_dom: u64
-) -> bool {
+) -> bool8 {
     let a_size: u64 = match a_dom < MAX_SOLVER_DOMAINS {
         true -> popcount_u64(problem.domain_masks[a_dom]),
         false -> 0u64
@@ -674,7 +674,7 @@ machine order_domains_sorted(
     workspace: @mutable ExactSolverWorkspace,
     n: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires n <= MAX_SOLVER_DOMAINS && idx >= 1u64 && idx <= n
     terminates by n - idx {
     transition idx < n {
@@ -827,7 +827,7 @@ machine collect_domain_candidates_loop(
     view_index: u64,
     write_cursor: @mutable u64,
     common_saved: @mutable u64,
-    has_first: @mutable bool,
+    has_first: @mutable bool8,
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
     requires view_index <= MAX_SOLVER_VIEWS
@@ -885,7 +885,7 @@ machine build_ranked_candidates_loop(
                 true -> {
                     workspace.domain_rank[dom] = pos_index;
                     mutable common_saved: u64 = 0u64;
-                    mutable has_first: bool = false;
+                    mutable has_first: bool8 = false;
                     _ = collect_domain_candidates_loop(
                         problem,
                         problem.domain_masks[dom],
@@ -925,7 +925,7 @@ machine split_interference_loop(
             let right: u64 = edge.right_domain;
             match left < MAX_SOLVER_DOMAINS && right < MAX_SOLVER_DOMAINS {
                 true -> {
-                    let left_first: bool = workspace.domain_rank[left] <= workspace.domain_rank[right];
+                    let left_first: bool8 = workspace.domain_rank[left] <= workspace.domain_rank[right];
                     let earlier: u64 = match left_first {
                         true -> left,
                         false -> right
@@ -990,7 +990,7 @@ machine collect_copies_for_later_loop(
             let right: u64 = edge.right_domain;
             match left < MAX_SOLVER_DOMAINS && right < MAX_SOLVER_DOMAINS {
                 true -> {
-                    let left_first: bool = workspace.domain_rank[left] <= workspace.domain_rank[right];
+                    let left_first: bool8 = workspace.domain_rank[left] <= workspace.domain_rank[right];
                     let earlier: u64 = match left_first {
                         true -> left,
                         false -> right
@@ -999,7 +999,7 @@ machine collect_copies_for_later_loop(
                         true -> right,
                         false -> left
                     };
-                    let shared_views: bool = (problem.domain_masks[earlier] & problem.domain_masks[later]) != 0u64;
+                    let shared_views: bool8 = (problem.domain_masks[earlier] & problem.domain_masks[later]) != 0u64;
                     match later == target_later && earlier != later && shared_views {
                         true -> {
                             let cur: u64 = $write_cursor;
@@ -1074,16 +1074,16 @@ machine candidate_conflicts_with_earlier_loop(
     overwrites_mask: u64,
     overwritten_by_mask: u64,
     peer_index: u64
-) -> bool
+) -> bool8
     requires peer_index <= MAX_SOLVER_DOMAINS
     terminates by MAX_SOLVER_DOMAINS - peer_index {
     match peer_index < problem.domain_count && peer_index < MAX_SOLVER_DOMAINS {
         false -> false,
         true -> {
             let pbit: u64 = bit_u64(peer_index);
-            let check_disjoint: bool = (disjoint_mask & pbit) != 0u64;
-            let check_overwrites: bool = (overwrites_mask & pbit) != 0u64;
-            let check_overwritten_by: bool = (overwritten_by_mask & pbit) != 0u64;
+            let check_disjoint: bool8 = (disjoint_mask & pbit) != 0u64;
+            let check_overwrites: bool8 = (overwrites_mask & pbit) != 0u64;
+            let check_overwritten_by: bool8 = (overwritten_by_mask & pbit) != 0u64;
             match !check_disjoint && !check_overwrites && !check_overwritten_by {
                 true ->
                     candidate_conflicts_with_earlier_loop(
@@ -1097,7 +1097,7 @@ machine candidate_conflicts_with_earlier_loop(
                     ),
                 false -> {
                     let peer_view_id: u64 = workspace.assigned_homes[peer_index];
-                    let conflict: bool = match peer_view_id < MAX_SOLVER_VIEWS {
+                    let conflict: bool8 = match peer_view_id < MAX_SOLVER_VIEWS {
                         false -> true,
                         true -> {
                             let peer_view: ViewSpec = problem.views[peer_view_id];
@@ -1156,11 +1156,11 @@ machine branch_and_bound_loop(
     max_trials: u64,
     remaining_steps: u64,
     depth: u64,
-    has_best: @mutable bool,
+    has_best: @mutable bool8,
     best_saved: @mutable u64,
     best_broken: @mutable u64,
     trials: @mutable u64,
-    budget_hit: @mutable bool,
+    budget_hit: @mutable bool8,
     workspace: @mutable ExactSolverWorkspace
 ) -> u64
     requires depth <= problem.domain_count && problem.domain_count <= MAX_SOLVER_DOMAINS
@@ -1174,7 +1174,7 @@ machine branch_and_bound_loop(
             let saved_m: u64 = workspace.stack_saved_mask[depth];
             let saved_cnt: u64 = popcount_u64(saved_m);
             let broken_cnt: u64 = workspace.stack_broken[depth];
-            let pruned: bool = $has_best && cost_less_or_equal($best_saved, $best_broken, saved_cnt, broken_cnt);
+            let pruned: bool8 = $has_best && cost_less_or_equal($best_saved, $best_broken, saved_cnt, broken_cnt);
             match pruned {
                 true ->
                     match depth == 0u64 {
@@ -1249,7 +1249,7 @@ machine branch_and_bound_loop(
                                             workspace.stack_next_cand[depth] = cand_idx + 1u64;
                                             let dom: u64 = workspace.order_domains[depth];
                                             let cand_view_id: u64 = workspace.candidate_views[cand_idx];
-                                            let valid_ids: bool = dom < MAX_SOLVER_DOMAINS && cand_view_id < MAX_SOLVER_VIEWS;
+                                            let valid_ids: bool8 = dom < MAX_SOLVER_DOMAINS && cand_view_id < MAX_SOLVER_VIEWS;
                                             match !valid_ids {
                                                 true ->
                                                     branch_and_bound_loop(
@@ -1267,7 +1267,7 @@ machine branch_and_bound_loop(
                                                 false -> {
                                                     workspace.assigned_homes[dom] = cand_view_id;
                                                     let cand_view: ViewSpec = problem.views[cand_view_id];
-                                                    let conflict: bool = candidate_conflicts_with_earlier_loop(
+                                                    let conflict: bool8 = candidate_conflicts_with_earlier_loop(
                                                         problem,
                                                         workspace,
                                                         cand_view,
@@ -1373,11 +1373,11 @@ public machine solve_exact_homes(
                     workspace.stack_next_cand[0u64] = workspace.candidate_offsets[0u64];
                     workspace.stack_saved_mask[0u64] = forced_saved_mask;
                     workspace.stack_broken[0u64] = unavoidable;
-                    mutable has_best: bool = false;
+                    mutable has_best: bool8 = false;
                     mutable best_saved: u64 = 0u64;
                     mutable best_broken: u64 = 0u64;
                     mutable trials: u64 = 0u64;
-                    mutable budget_hit: bool = false;
+                    mutable budget_hit: bool8 = false;
                     let scaled_trials: u64 = match max_trials > 4611686018427387903u64 {
                         true -> 18446744073709551615u64,
                         false -> max_trials * 4u64
@@ -1449,19 +1449,19 @@ public data PropEdge [copy] {
 }
 
 public data CertPropResult [copy] {
-    ok: bool;
-    has_self_interference: bool;
+    ok: bool8;
+    has_self_interference: bool8;
     edge_count: u64;
 }
 
 public data SavedBoundResult [copy] {
-    ok: bool;
+    ok: bool8;
     saved_lower: u64;
     forced_mask: u64;
 }
 
 data PropQueueStep [copy] {
-    ok: bool;
+    ok: bool8;
     qlen: u64;
 }
 
@@ -1487,8 +1487,8 @@ machine cert_count_edges_step(
     domain_count: u64,
     edges: @[SolverEdge],
     offsets: @mutable [u32],
-    is_interference: bool,
-    has_self_interf: bool
+    is_interference: bool8,
+    has_self_interf: bool8
 ) -> CertPropResult
     requires domain_count < 4294967295u64
     requires domain_count + 1u64 <= offsets.length
@@ -1568,7 +1568,7 @@ machine cert_scatter_edges_step(
     rev_kind: u8,
     offsets: @mutable [u32],
     prop_edges: @mutable [PropEdge]
-) -> bool
+) -> bool8
     requires domain_count < 4294967295u64 && domain_count + 1u64 <= offsets.length
     requires edge_len <= edges.length && idx <= edge_len
     terminates by edge_len - idx {
@@ -1635,7 +1635,7 @@ public machine build_propagation_csr(
                                         edge_count: 0u64
                                     },
                                 true -> {
-                                    let s1: bool = cert_scatter_edges_step(
+                                    let s1: bool8 = cert_scatter_edges_step(
                                         0u64,
                                         interference.length,
                                         domain_count,
@@ -1652,7 +1652,7 @@ public machine build_propagation_csr(
                                                 edge_count: 0u64
                                             },
                                         true -> {
-                                            let s2: bool = cert_scatter_edges_step(
+                                            let s2: bool8 = cert_scatter_edges_step(
                                                 0u64,
                                                 early.length,
                                                 domain_count,
@@ -1681,7 +1681,7 @@ public machine build_propagation_csr(
 
 machine mask_is_singleton(
     m: u64
-) -> bool {
+) -> bool8 {
     m != 0u64 && (m & (m - 1u64)) == 0u64
 }
 
@@ -1721,7 +1721,7 @@ machine filter_mask_by_constraint_step(
                 true -> filter_mask_by_constraint_step(view_idx + 1u64, view_count, views, fixed, kind, cand_mask, kept_mask),
                 false -> {
                     let other: ViewSpec = views[view_idx];
-                    let compatible: bool = match kind == PROP_INTERFERES {
+                    let compatible: bool8 = match kind == PROP_INTERFERES {
                         true -> ((fixed.read_mask | fixed.write_mask) & (other.read_mask | other.write_mask)) == 0u64,
                         false ->
                             match kind == PROP_EARLY_SOURCE_WRITES {
@@ -1744,7 +1744,7 @@ machine cert_seed_singletons_step(
     idx: u64,
     domain_count: u64,
     domain_masks: @[u64],
-    processed: @mutable [bool],
+    processed: @mutable [bool8],
     queue: @mutable [u32],
     qlen: u64
 ) -> PropQueueStep
@@ -1785,7 +1785,7 @@ machine cert_propagate_neighbors_step(
     fixed: ViewSpec,
     prop_edges: @[PropEdge],
     domain_masks: @mutable [u64],
-    processed: @mutable [bool],
+    processed: @mutable [bool8],
     queue: @mutable [u32],
     qlen: u64
 ) -> PropQueueStep
@@ -1861,9 +1861,9 @@ machine cert_propagate_bfs_step(
     prop_offsets: @[u32],
     prop_edges: @[PropEdge],
     domain_masks: @mutable [u64],
-    processed: @mutable [bool],
+    processed: @mutable [bool8],
     queue: @mutable [u32]
-) -> bool
+) -> bool8
     requires domain_count < 4294967295u64 && view_count <= views.length && view_count <= 64u64
     requires domain_count + 1u64 <= prop_offsets.length
     requires domain_count <= domain_masks.length && domain_count <= processed.length && domain_count <= queue.length
@@ -1932,9 +1932,9 @@ public machine propagate_singleton_masks_csr(
     prop_offsets: @[u32],
     prop_edges: @[PropEdge],
     domain_masks: @mutable [u64],
-    processed: @mutable [bool],
+    processed: @mutable [bool8],
     queue: @mutable [u32]
-) -> bool {
+) -> bool8 {
     match domain_count < 4294967295u64 && view_count <= views.length && view_count <= 64u64 && domain_count + 1u64 <= prop_offsets.length && domain_count <= domain_masks.length
             && domain_count <= processed.length && domain_count <= queue.length {
         false -> false,
@@ -1953,7 +1953,7 @@ machine domain_forced_saved_step(
     view_count: u64,
     views: @[ViewSpec],
     mask: u64,
-    has_any: bool,
+    has_any: bool8,
     common: u64
 ) -> u64
     requires view_count <= views.length && view_count <= 64u64 && view_idx <= view_count
@@ -2051,7 +2051,7 @@ machine build_free_views_mask_step(
     transition view_idx == view_count {
         true -> acc,
         false -> {
-            let is_free: bool = (views[view_idx].saved_mask & (~forced_mask)) == 0u64;
+            let is_free: bool8 = (views[view_idx].saved_mask & (~forced_mask)) == 0u64;
             let next_acc: u64 = match is_free {
                 true -> acc | bit_u64(view_idx),
                 false -> acc
@@ -2080,7 +2080,7 @@ machine cert_reset_owners_step(
 machine cert_reset_seen_step(
     idx: u64,
     limit: u64,
-    seen: @mutable [bool]
+    seen: @mutable [bool8]
 )
     requires limit <= seen.length && idx <= limit
     terminates by limit - idx {
@@ -2103,11 +2103,11 @@ machine augment_free_bfs_step(
     domain_masks: @[u64],
     free_views_mask: u64,
     owners: @mutable [u32],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     bfs_member: @mutable [u32],
     bfs_prev_node: @mutable [u32],
     bfs_via_view: @mutable [u32]
-) -> bool
+) -> bool8
     requires view_count <= 64u64 && view_count <= owners.length && view_count <= seen.length
     requires domain_count <= domain_masks.length && domain_count < 4294967295u64
     requires 65u64 <= bfs_member.length && 65u64 <= bfs_prev_node.length && 65u64 <= bfs_via_view.length
@@ -2200,7 +2200,7 @@ machine augment_free_bfs_step(
         member: u32,
         avail: u64,
         owners: @mutable [u32],
-        seen: @mutable [bool],
+        seen: @mutable [bool8],
         bfs_member: @mutable [u32],
         bfs_prev_node: @mutable [u32],
         bfs_via_view: @mutable [u32],
@@ -2263,7 +2263,7 @@ machine count_clique_missing_step(
     free_views_mask: u64,
     clique_entries: @[u32],
     owners: @mutable [u32],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     bfs_member: @mutable [u32],
     bfs_prev_node: @mutable [u32],
     bfs_via_view: @mutable [u32],
@@ -2286,7 +2286,7 @@ machine count_clique_missing_step(
                     bfs_member[0u64] = member;
                     bfs_prev_node[0u64] = MATCH_UNOWNED_U32;
                     bfs_via_view[0u64] = MATCH_UNOWNED_U32;
-                    let matched: bool = augment_free_bfs_step(
+                    let matched: bool8 = augment_free_bfs_step(
                         0u64,
                         1u64,
                         view_count,
@@ -2335,7 +2335,7 @@ machine scan_cliques_bound_step(
     clique_offsets: @[u32],
     clique_entries: @[u32],
     owners: @mutable [u32],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     bfs_member: @mutable [u32],
     bfs_prev_node: @mutable [u32],
     bfs_via_view: @mutable [u32],
@@ -2453,7 +2453,7 @@ public machine saved_bound_bipartite_csr(
                 false -> {
                     let free_mask: u64 = build_free_views_mask_step(0u64, view_count, views, forced_mask, 0u64);
                     mutable owners: [u32; 64];
-                    mutable seen: [bool; 64];
+                    mutable seen: [bool8; 64];
                     mutable bfs_member: [u32; 65];
                     mutable bfs_prev_node: [u32; 65];
                     mutable bfs_via_view: [u32; 65];
@@ -2543,7 +2543,7 @@ machine mcs_csr_count_degrees_loop(
     edge_count: u64,
     degrees: @mutable [u32],
     edge_idx: u64
-) -> bool
+) -> bool8
     requires edge_count <= edges.length && domain_count <= degrees.length && edge_idx <= edge_count
     terminates by edge_count - edge_idx {
     transition edge_idx < edge_count {
@@ -2583,7 +2583,7 @@ machine mcs_csr_prefix_offsets_loop(
     offsets: @mutable [u32],
     running: u64,
     vertex: u64
-) -> bool
+) -> bool8
     requires domain_count <= SOLVER_MAX_U32_DOMAINS && domain_count <= degrees.length && domain_count < offsets.length
     requires vertex <= domain_count
     terminates by domain_count - vertex {
@@ -2617,7 +2617,7 @@ machine mcs_csr_fill_neighbors_loop(
     cursor: @mutable [u32],
     neighbors: @mutable [u32],
     edge_idx: u64
-) -> bool
+) -> bool8
     requires edge_count <= edges.length && domain_count <= cursor.length && edge_idx <= edge_count
     terminates by edge_count - edge_idx {
     transition edge_idx < edge_count {
@@ -2661,7 +2661,7 @@ machine mcs_csr_row_contains_loop(
     pos: u64,
     end: u64,
     target: u32
-) -> bool
+) -> bool8
     requires pos <= end && end <= neighbors.length
     terminates by end - pos {
     transition pos < end {
@@ -2705,7 +2705,7 @@ machine mcs_csr_dedup_all_rows_loop(
     neighbors: @mutable [u32],
     write_pos: u64,
     vertex: u64
-) -> bool
+) -> bool8
     requires domain_count <= SOLVER_MAX_U32_DOMAINS && domain_count < offsets.length && vertex <= domain_count
     requires write_pos <= neighbors.length
     terminates by domain_count - vertex {
@@ -2801,7 +2801,7 @@ machine mcs_check_earlier_clique_loop(
     parent_start: u64,
     parent_end: u64,
     rank: @[u32]
-) -> bool
+) -> bool8
     requires domain_count <= rank.length && pos <= end && end <= neighbors.length
     requires parent_start <= parent_end && parent_end <= neighbors.length
     terminates by end - pos {
@@ -2810,7 +2810,7 @@ machine mcs_check_earlier_clique_loop(
         true -> {
             let other_u32: u32 = neighbors[pos];
             let other: u64 = other_u32 as u64;
-            let ok: bool = match other < domain_count && rank[other] != SOLVER_NONE_U32 && other_u32 != parent_u32 {
+            let ok: bool8 = match other < domain_count && rank[other] != SOLVER_NONE_U32 && other_u32 != parent_u32 {
                 false -> true,
                 true -> mcs_csr_row_contains_loop(neighbors, parent_start, parent_end, other_u32)
             };
@@ -2871,12 +2871,12 @@ machine mcs_csr_main_loop(
     neighbors: @[u32],
     rank: @mutable [u32],
     selected_neighbors: @mutable [u32],
-    chordal: @mutable bool,
+    chordal: @mutable bool8,
     lower: @mutable u64,
     frontier: @mutable u64,
     upper: @mutable u64,
     step: u64
-) -> bool
+) -> bool8
     requires domain_count <= SOLVER_MAX_U32_DOMAINS && domain_count < offsets.length
     requires domain_count <= rank.length && domain_count <= selected_neighbors.length && step <= domain_count
     terminates by domain_count - step {
@@ -2992,7 +2992,7 @@ public machine compute_width_mcs_csr_u32(
         valid: 0u32,
         chordal: 0u32
     };
-    let dims_ok: bool = domain_count <= SOLVER_MAX_U32_DOMAINS && edge_count <= edges.length && domain_count < adj_offsets.length && domain_count <= adj_cursor.length
+    let dims_ok: bool8 = domain_count <= SOLVER_MAX_U32_DOMAINS && edge_count <= edges.length && domain_count < adj_offsets.length && domain_count <= adj_cursor.length
         && domain_count <= rank.length && domain_count <= selected_neighbors.length;
     match dims_ok {
         false -> invalid,
@@ -3015,11 +3015,11 @@ public machine compute_width_mcs_csr_u32(
                                                 false -> {
                                                     mcs_init_u32_loop(rank, domain_count, SOLVER_NONE_U32, 0u64);
                                                     mcs_init_u32_loop(selected_neighbors, domain_count, 0u32, 0u64);
-                                                    mutable chordal: bool = true;
+                                                    mutable chordal: bool8 = true;
                                                     mutable lower: u64 = 0u64;
                                                     mutable frontier: u64 = 0u64;
                                                     mutable upper: u64 = 0u64;
-                                                    let ran: bool = mcs_csr_main_loop(
+                                                    let ran: bool8 = mcs_csr_main_loop(
                                                         domain_count,
                                                         @adj_offsets[..],
                                                         @adj_neighbors[..],
@@ -3096,7 +3096,7 @@ machine proj_dfs_push_neighbors_loop(
     vreg_to_domain: @[u32],
     dfs_stack: @mutable [u32],
     stack_len: @mutable u64
-) -> bool
+) -> bool8
     requires pos <= end && end <= link_neighbors.length
     terminates by end - pos {
     match pos >= end {
@@ -3107,7 +3107,7 @@ machine proj_dfs_push_neighbors_loop(
             match nbr_u64 < vreg_extent && nbr_u64 < vreg_to_domain.length {
                 false -> false,
                 true -> {
-                    let pushed: bool = match vreg_to_domain[nbr_u64] == SOLVER_NONE_U32 {
+                    let pushed: bool8 = match vreg_to_domain[nbr_u64] == SOLVER_NONE_U32 {
                         false -> true,
                         true -> {
                             let sp: u64 = $stack_len;
@@ -3140,7 +3140,7 @@ machine proj_dfs_mark_component_loop(
     dfs_stack: @mutable [u32],
     stack_len: @mutable u64,
     steps_left: u64
-) -> bool
+) -> bool8
     requires vreg_extent <= SOLVER_MAX_U32_DOMAINS && vreg_extent < link_offsets.length
     terminates by steps_left {
     match $stack_len == 0u64 {
@@ -3177,7 +3177,7 @@ machine proj_dfs_mark_component_loop(
                                             match row_start <= row_end && row_end <= link_neighbors.length {
                                                 false -> false,
                                                 true -> {
-                                                    let pushed: bool = proj_dfs_push_neighbors_loop(
+                                                    let pushed: bool8 = proj_dfs_push_neighbors_loop(
                                                         vreg_extent,
                                                         link_neighbors,
                                                         row_start,
@@ -3223,7 +3223,7 @@ machine proj_build_domains_loop(
     domain_candidates_out: @mutable [u64],
     domain_count: @mutable u64,
     idx: u64
-) -> bool
+) -> bool8
     requires vreg_extent <= SOLVER_MAX_U32_DOMAINS && vreg_extent < link_offsets.length
     requires vreg_extent <= vreg_to_domain.length && vreg_extent <= expected_flag.length
     requires idx <= legality.length
@@ -3291,7 +3291,7 @@ machine proj_build_domains_loop(
                                             mutable stack_len: u64 = 1u64;
                                             let total_links: u64 = link_offsets[vreg_extent] as u64;
                                             let budget: u64 = total_links + vreg_extent + 1u64;
-                                            let marked: bool = proj_dfs_mark_component_loop(
+                                            let marked: bool8 = proj_dfs_mark_component_loop(
                                                 vreg_extent,
                                                 dom_u32,
                                                 link_offsets,
@@ -3332,10 +3332,10 @@ machine proj_map_edges_loop(
     vreg_extent: u64,
     edges_in: @[SolverEdgeU32],
     vreg_to_domain: @[u32],
-    reject_same_domain: bool,
+    reject_same_domain: bool8,
     edges_out: @mutable [SolverEdgeU32],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= edges_in.length
     terminates by edges_in.length - idx {
     match idx >= edges_in.length {
@@ -3374,7 +3374,7 @@ machine proj_apply_homes_loop(
     expected_flag: @mutable [u32],
     domain_homes_out: @mutable [u32],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= homes_in.length
     terminates by homes_in.length - idx {
     match idx >= homes_in.length {
@@ -3411,7 +3411,7 @@ machine proj_check_all_expected_cleared_loop(
     vreg_extent: u64,
     expected_flag: @[u32],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= vreg_extent && vreg_extent <= expected_flag.length
     terminates by vreg_extent - idx {
     match idx >= vreg_extent {
@@ -3434,7 +3434,7 @@ public machine project_equality_components_csr_u32(
     early_in: @[SolverEdgeU32],
     copies_in: @[SolverEdgeU32],
     homes_in: @[ProjectHomeEntry],
-    has_homes: bool,
+    has_homes: bool8,
     link_offsets: @mutable [u32],
     link_cursor: @mutable [u32],
     link_neighbors: @mutable [u32],
@@ -3447,7 +3447,7 @@ public machine project_equality_components_csr_u32(
     domain_homes_out: @mutable [u32]
 ) -> ProjectCsrResult {
     let invalid: ProjectCsrResult = ProjectCsrResult { domain_count: 0u64, valid: 0u64 };
-    let dims_ok: bool = vreg_extent <= SOLVER_MAX_U32_DOMAINS && link_count <= equality_links.length && vreg_extent < link_offsets.length && vreg_extent <= link_cursor.length
+    let dims_ok: bool8 = vreg_extent <= SOLVER_MAX_U32_DOMAINS && link_count <= equality_links.length && vreg_extent < link_offsets.length && vreg_extent <= link_cursor.length
         && vreg_extent <= vreg_to_domain.length;
     match dims_ok {
         false -> invalid,
@@ -3469,7 +3469,7 @@ public machine project_equality_components_csr_u32(
                                             mcs_init_u32_loop(link_cursor, vreg_extent, 0u32, 0u64);
                                             mcs_init_u32_loop(vreg_to_domain, vreg_extent, SOLVER_NONE_U32, 0u64);
                                             mutable domain_count: u64 = 0u64;
-                                            let built: bool = proj_build_domains_loop(
+                                            let built: bool8 = proj_build_domains_loop(
                                                 vreg_extent,
                                                 legality,
                                                 @link_offsets[..],
@@ -3484,7 +3484,7 @@ public machine project_equality_components_csr_u32(
                                             match !built {
                                                 true -> invalid,
                                                 false -> {
-                                                    let interf_ok: bool = proj_map_edges_loop(
+                                                    let interf_ok: bool8 = proj_map_edges_loop(
                                                         vreg_extent,
                                                         interference_in,
                                                         @vreg_to_domain[..],
@@ -3492,11 +3492,11 @@ public machine project_equality_components_csr_u32(
                                                         interference_out,
                                                         0u64
                                                     );
-                                                    let early_ok: bool = match interf_ok {
+                                                    let early_ok: bool8 = match interf_ok {
                                                         true -> proj_map_edges_loop(vreg_extent, early_in, @vreg_to_domain[..], true, early_out, 0u64),
                                                         false -> false
                                                     };
-                                                    let copies_ok: bool = match early_ok {
+                                                    let copies_ok: bool8 = match early_ok {
                                                         true -> proj_map_edges_loop(vreg_extent, copies_in, @vreg_to_domain[..], false, copies_out, 0u64),
                                                         false -> false
                                                     };
@@ -3510,7 +3510,7 @@ public machine project_equality_components_csr_u32(
                                                                         false -> invalid,
                                                                         true -> {
                                                                             mcs_init_u32_loop(domain_homes_out, domain_count, SOLVER_NONE_U32, 0u64);
-                                                                            let homes_ok: bool = proj_apply_homes_loop(
+                                                                            let homes_ok: bool8 = proj_apply_homes_loop(
                                                                                 vreg_extent,
                                                                                 domain_count,
                                                                                 homes_in,
@@ -3519,7 +3519,7 @@ public machine project_equality_components_csr_u32(
                                                                                 domain_homes_out,
                                                                                 0u64
                                                                             );
-                                                                            let all_seen: bool = match homes_ok {
+                                                                            let all_seen: bool8 = match homes_ok {
                                                                                 true ->
                                                                                     proj_check_all_expected_cleared_loop(vreg_extent, @link_cursor[..], 0u64),
                                                                                 false -> false

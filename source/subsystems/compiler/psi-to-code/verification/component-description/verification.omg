@@ -25,14 +25,14 @@ public const VER_CAPACITY_EXCEEDED: u8 = 16u8;
 
 public machine digest32_is_zero(
     d: @[u8]
-) -> bool
+) -> bool8
     requires d.length == 32u64 {
     check(d, 0u64)
 
     machine check(
         d: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires d.length == 32u64 && idx <= 32u64
         terminates by 32u64 - idx {
         transition idx < 32u64 {
@@ -49,7 +49,7 @@ public machine digest32_is_zero(
 public machine digest32_eq(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     requires a.length == 32u64 && b.length == 32u64 {
     cmp(a, b, 0u64)
 
@@ -57,7 +57,7 @@ public machine digest32_eq(
         a: @[u8],
         b: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == 32u64 && b.length == 32u64 && idx <= 32u64
         terminates by 32u64 - idx {
         transition idx < 32u64 {
@@ -125,7 +125,7 @@ machine kind_span_eq(
     pool_b: @[u8],
     kind_b: u8,
     span_b: |r|::ByteSpan
-) -> bool {
+) -> bool8 {
     match kind_a != kind_b || span_a.len != span_b.len {
         true -> false,
         _ -> {
@@ -147,7 +147,7 @@ machine kind_span_eq(
         start_b: u64,
         length: u64,
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires start_a <= pool_a.length
             && length <= pool_a.length - start_a
             && start_b <= pool_b.length
@@ -218,7 +218,7 @@ public machine verify_entries_slices(
         span: |r|::ByteSpan,
         derived_entry_count: u64,
         entry_index: u64
-    ) -> bool
+    ) -> bool8
         requires entry_index <= derived_entry_count && derived_entry_count <= derived_entries.length
         terminates by derived_entry_count - entry_index {
         transition entry_index < derived_entry_count {
@@ -241,7 +241,7 @@ public machine verify_entries_slices(
         span: |r|::ByteSpan,
         described_entry_count: u64,
         entry_index: u64
-    ) -> bool
+    ) -> bool8
         requires entry_index <= described_entry_count && described_entry_count <= described_entries.length
         terminates by described_entry_count - entry_index {
         transition entry_index < described_entry_count {
@@ -431,7 +431,7 @@ public machine verify_exports_slices(
         span: |r|::ByteSpan,
         derived_export_count: u64,
         export_index: u64
-    ) -> bool
+    ) -> bool8
         requires export_index <= derived_export_count && derived_export_count <= derived_exports.length
         terminates by derived_export_count - export_index {
         transition export_index < derived_export_count {
@@ -451,7 +451,7 @@ public machine verify_exports_slices(
         span: |r|::ByteSpan,
         described_export_count: u64,
         export_index: u64
-    ) -> bool
+    ) -> bool8
         requires export_index <= described_export_count && described_export_count <= described_exports.length
         terminates by described_export_count - export_index {
         transition export_index < described_export_count {
@@ -591,7 +591,7 @@ public machine verify_imports_slices(
         span: |r|::ByteSpan,
         outgoing_count: u64,
         outgoing_index: u64
-    ) -> bool
+    ) -> bool8
         requires outgoing_index <= outgoing_count && outgoing_count <= outgoing.length
         terminates by outgoing_count - outgoing_index {
         transition outgoing_index < outgoing_count {
@@ -619,7 +619,7 @@ public machine verify_imports_slices(
         span: |r|::ByteSpan,
         import_count: u64,
         import_index: u64
-    ) -> bool
+    ) -> bool8
         requires import_index <= import_count && import_count <= imports.length
         terminates by import_count - import_index {
         transition import_index < import_count {
@@ -676,7 +676,7 @@ public machine verify_imports_slices(
                     ) {
                     true -> VER_INVALID_AUTHORITY_EVIDENCE,
                     _ -> {
-                        let needs_slot: bool = row.class_tag == |r|::OUT_BOUNDARY_REQUIREMENT && row.evidence_kind == |r|::OUT_EV_MODULE_DERIVED;
+                        let needs_slot: bool8 = row.class_tag == |r|::OUT_BOUNDARY_REQUIREMENT && row.evidence_kind == |r|::OUT_EV_MODULE_DERIVED;
                         match needs_slot && !has_import_slot(imports, text_pool, row.identity, import_count, 0u64) {
                             true -> VER_UNBOUND_REQUIREMENT,
                             _ -> check_unsealed_slotted(imports, import_count, outgoing, outgoing_count, text_pool, outgoing_index + 1u64)
@@ -758,7 +758,7 @@ public machine verify_obligations_slices(
         span: |r|::ByteSpan,
         obligation_count: u64,
         obligation_index: u64
-    ) -> bool
+    ) -> bool8
         requires obligation_index <= obligation_count && obligation_count <= obligations.length
         terminates by obligation_count - obligation_index {
         transition obligation_index < obligation_count {
@@ -877,7 +877,7 @@ public machine verify_provider_roster_invariants_slices(
         limit: u64,
         digest: @[u8],
         provider_index: u64
-    ) -> bool
+    ) -> bool8
         requires digest.length == 32u64 && provider_index <= limit && limit <= providers.length
         terminates by limit - provider_index {
         transition provider_index < limit {
@@ -951,7 +951,7 @@ public machine verify_provider_claims_disjoint_slices(
         low_index: u64,
         high_index: u64,
         needle: |r|::ByteSpan
-    ) -> bool
+    ) -> bool8
         requires low_index <= high_index && high_index <= req_cap && req_cap <= req_spans.length
         terminates by high_index - low_index {
         transition low_index < high_index {
@@ -988,7 +988,7 @@ public machine verify_provider_claims_disjoint_slices(
         req_cap: u64,
         needle: |r|::ByteSpan,
         provider_index: u64
-    ) -> bool
+    ) -> bool8
         requires provider_index <= limit && limit <= providers.length && req_cap <= req_spans.length
         terminates by limit - provider_index {
         transition provider_index < limit {
@@ -997,7 +997,7 @@ public machine verify_provider_claims_disjoint_slices(
                 let provider: |r|::RetainedProvider = providers[provider_index];
                 let start: u64 = provider.req_start as u64;
                 let length: u64 = provider.req_len as u64;
-                let hit: bool = match start <= req_cap && length <= req_cap - start {
+                let hit: bool8 = match start <= req_cap && length <= req_cap - start {
                     true -> provider_has_span(req_spans, text_pool, req_cap, start, start + length, needle),
                     _ -> false
                 };
@@ -1028,7 +1028,7 @@ public machine verify_provider_claims_disjoint_slices(
                 match !|r|::span_in_bounds_slice(text_pool.length, current_span) {
                     true -> VER_MALFORMED_DESCRIPTION,
                     _ -> {
-                        let order_ok: bool = match span_index > start {
+                        let order_ok: bool8 = match span_index > start {
                             true -> {
                                 let cmp_result: |r|::SpanCmpResult = |r|::span_cmp_checked_slice(text_pool, req_spans[span_index - 1u64], current_span);
                                 cmp_result.ok && cmp_result.ordering < 0i8
@@ -1113,7 +1113,7 @@ public machine verify_outgoing_boundary_evidence_slices(
         end: u64,
         needle: |r|::ByteSpan,
         span_index: u64
-    ) -> bool
+    ) -> bool8
         requires span_index >= start && span_index <= end && end <= req_cap && req_cap <= req_spans.length
         terminates by end - span_index {
         transition span_index < end {
@@ -1135,7 +1135,7 @@ public machine verify_outgoing_boundary_evidence_slices(
         digest: @[u8],
         req_span: |r|::ByteSpan,
         provider_index: u64
-    ) -> bool
+    ) -> bool8
         requires digest.length == 32u64 && provider_index <= provider_count && provider_count <= providers.length && req_cap <= req_spans.length
         terminates by provider_count - provider_index {
         transition provider_index < provider_count {
@@ -1163,7 +1163,7 @@ public machine verify_outgoing_boundary_evidence_slices(
         import_count: u64,
         req_span: |r|::ByteSpan,
         import_index: u64
-    ) -> bool
+    ) -> bool8
         requires import_index <= import_count && import_count <= imports.length
         terminates by import_count - import_index {
         transition import_index < import_count {
@@ -1288,7 +1288,7 @@ public data CheckedExportCandidate [copy] {
     candidate_machine_id: u64;
     has_package: u64;
     package_id: u64;
-    body_matches_candidate: bool;
+    body_matches_candidate: bool8;
 }
 
 machine plan_contains_requirement(
@@ -1296,7 +1296,7 @@ machine plan_contains_requirement(
     row_count: u64,
     requirement_id: u64,
     row_index: u64
-) -> bool
+) -> bool8
     requires row_count <= |rp|::MAX_PLAN_ROWS && row_index <= row_count
     terminates by row_count - row_index {
     transition row_index < row_count {
@@ -1314,14 +1314,14 @@ machine claimed_requirements_valid_subset(
     row_count: u64,
     claimed_requirements: @[u64],
     claim_index: u64
-) -> bool
+) -> bool8
     requires row_count <= |rp|::MAX_PLAN_ROWS && claim_index <= claimed_requirements.length
     terminates by claimed_requirements.length - claim_index {
     transition claim_index < claimed_requirements.length {
         false -> true,
         true -> {
             let current_requirement: u64 = claimed_requirements[claim_index];
-            let strictly_ascending: bool = match claim_index > 0u64 {
+            let strictly_ascending: bool8 = match claim_index > 0u64 {
                 true -> claimed_requirements[claim_index - 1u64] < current_requirement,
                 false -> true
             };
@@ -1338,7 +1338,7 @@ machine binary_search_u64_sorted(
     needle: u64,
     low: u64,
     high: u64
-) -> bool
+) -> bool8
     requires low <= high && high <= sorted_values.length
     terminates by high - low {
     transition low < high {
@@ -1368,7 +1368,7 @@ machine find_called_sealed_status(
     requirement_id: u64,
     expected_digest: @[u8],
     entry_index: u64,
-    seen_match: bool
+    seen_match: bool8
 ) -> u8
     requires expected_digest.length == 32u64 && entry_index <= called_sealed.length
     terminates by called_sealed.length - entry_index {
@@ -1407,7 +1407,7 @@ machine count_matching_checked_exports(
         false -> match_count,
         true -> {
             let candidate: CheckedExportCandidate = checked_exports[candidate_index];
-            let matches_candidate: bool = candidate.body_matches_candidate && candidate.requirement_id == row.requirement_id && candidate.provider_id == plan.provider_id
+            let matches_candidate: bool8 = candidate.body_matches_candidate && candidate.requirement_id == row.requirement_id && candidate.provider_id == plan.provider_id
                 && candidate.candidate_machine_id == row.adapter_machine_id && candidate.has_package == row.has_adapter_package && candidate.package_id == row.adapter_package_id;
             let next_count: u64 = match matches_candidate {
                 true -> match_count + 1u64,
@@ -1426,8 +1426,8 @@ public machine is_checked_export(
     plan: @|rp|::ProviderPlanInput,
     row: |rp|::RetainedPlanRow,
     checked_exports: @[CheckedExportCandidate]
-) -> bool {
-    let adapter_valid: bool = row.has_checked_adapter != 0u64 && plan.provider_id != 0u64 && plan.has_provider_package == row.has_adapter_package
+) -> bool8 {
+    let adapter_valid: bool8 = row.has_checked_adapter != 0u64 && plan.provider_id != 0u64 && plan.has_provider_package == row.has_adapter_package
         && plan.provider_package_id == row.adapter_package_id && plan.has_origin_package == row.has_adapter_package && plan.origin_package_id == row.adapter_package_id;
     match adapter_valid {
         false -> false,
@@ -1578,7 +1578,7 @@ machine ver_rows_reqs_strictly_sorted(
     rows: @[|rp|::RetainedPlanRow],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= rows.length
     terminates by n - i {
     transition i < n {
@@ -1596,7 +1596,7 @@ machine ver_bsearch_row_req_direct(
     needle: u64,
     lo: u64,
     hi: u64
-) -> bool
+) -> bool8
     requires lo <= hi && hi <= rows.length
     terminates by hi - lo {
     transition lo < hi {
@@ -1727,22 +1727,22 @@ machine ver_heapsort_u64(
 machine ver_claimed_subset_unbounded(
     plan_rows: @[|rp|::RetainedPlanRow],
     row_count: u64,
-    rows_direct: bool,
+    rows_direct: bool8,
     sorted_plan_reqs: @[u64],
     claimed_requirements: @[u64],
     claim_index: u64
-) -> bool
+) -> bool8
     requires row_count <= plan_rows.length && (rows_direct || row_count <= sorted_plan_reqs.length) && claim_index <= claimed_requirements.length
     terminates by claimed_requirements.length - claim_index {
     transition claim_index < claimed_requirements.length {
         false -> true,
         true -> {
             let cur: u64 = claimed_requirements[claim_index];
-            let strictly_ascending: bool = match claim_index > 0u64 {
+            let strictly_ascending: bool8 = match claim_index > 0u64 {
                 true -> claimed_requirements[claim_index - 1u64] < cur,
                 false -> true
             };
-            let in_plan: bool = match rows_direct {
+            let in_plan: bool8 = match rows_direct {
                 true -> ver_bsearch_row_req_direct(plan_rows, cur, 0u64, row_count),
                 false -> binary_search_u64_sorted(sorted_plan_reqs, cur, 0u64, row_count)
             };
@@ -1758,7 +1758,7 @@ machine ver_sealed_strictly_sorted(
     rows: @[SealedRequirementRow],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= rows.length
     terminates by n - i {
     transition i < n {
@@ -1819,7 +1819,7 @@ machine ver_count_matching_checked_exports_summary(
         false -> match_count,
         true -> {
             let candidate: CheckedExportCandidate = checked_exports[candidate_index];
-            let matches_candidate: bool = candidate.body_matches_candidate && candidate.requirement_id == row.requirement_id && candidate.provider_id == plan.provider_id
+            let matches_candidate: bool8 = candidate.body_matches_candidate && candidate.requirement_id == row.requirement_id && candidate.provider_id == plan.provider_id
                 && candidate.candidate_machine_id == row.adapter_machine_id && candidate.has_package == row.has_adapter_package && candidate.package_id == row.adapter_package_id;
             let next_count: u64 = match matches_candidate {
                 true -> match_count + 1u64,
@@ -1834,8 +1834,8 @@ public machine is_checked_export_summary(
     plan: @|rp|::ProviderPlanSummary,
     row: |rp|::RetainedPlanRow,
     checked_exports: @[CheckedExportCandidate]
-) -> bool {
-    let adapter_valid: bool = row.has_checked_adapter != 0u64 && plan.provider_id != 0u64 && plan.has_provider_package == row.has_adapter_package
+) -> bool8 {
+    let adapter_valid: bool8 = row.has_checked_adapter != 0u64 && plan.provider_id != 0u64 && plan.has_provider_package == row.has_adapter_package
         && plan.provider_package_id == row.adapter_package_id && plan.has_origin_package == row.has_adapter_package && plan.origin_package_id == row.adapter_package_id;
     match adapter_valid {
         false -> false,
@@ -1850,7 +1850,7 @@ machine ver_verify_claimed_rows_unbounded(
     provider_plan_digest: @[u8],
     claimed_requirements: @[u64],
     called_sealed: @[SealedRequirementRow],
-    sealed_direct: bool,
+    sealed_direct: bool8,
     checked_exports: @[CheckedExportCandidate],
     row_index: u64
 ) -> u8
@@ -1932,7 +1932,7 @@ public machine verify_retained_provider_plan_closure_unbounded(
                 true -> VER_INCONSISTENT_PROVIDER,
                 false -> {
                     let row_n: u64 = plan.row_count;
-                    let rows_direct: bool = ver_rows_reqs_strictly_sorted(plan_rows, 0u64, row_n);
+                    let rows_direct: bool8 = ver_rows_reqs_strictly_sorted(plan_rows, 0u64, row_n);
                     match !rows_direct && plan_req_scratch.length < row_n {
                         true -> VER_CAPACITY_EXCEEDED,
                         false -> {
@@ -1946,7 +1946,7 @@ public machine verify_retained_provider_plan_closure_unbounded(
                             match !ver_claimed_subset_unbounded(plan_rows, row_n, rows_direct, @plan_req_scratch[..], claimed_requirements, 0u64) {
                                 true -> VER_INCONSISTENT_PROVIDER,
                                 false -> {
-                                    let sealed_direct: bool = ver_sealed_strictly_sorted(called_sealed, 0u64, called_sealed.length);
+                                    let sealed_direct: bool8 = ver_sealed_strictly_sorted(called_sealed, 0u64, called_sealed.length);
                                     ver_verify_claimed_rows_unbounded(
                                         plan,
                                         plan_rows,

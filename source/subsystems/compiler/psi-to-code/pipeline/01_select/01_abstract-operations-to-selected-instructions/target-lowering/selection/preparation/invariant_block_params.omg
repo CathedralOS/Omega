@@ -26,7 +26,7 @@ public data CfgEdge [copy] {
     edge_identifier: u32;
     from_block: u64;
     to_block: u64;
-    is_case_edge: bool;
+    is_case_edge: bool8;
 }
 
 public data BlockParameterDeclaration [copy] {
@@ -35,8 +35,8 @@ public data BlockParameterDeclaration [copy] {
     position: u32;
     contract_hash: u64;
     type_hash: u64;
-    is_immutable_candidate: bool;
-    is_case_payload: bool;
+    is_immutable_candidate: bool8;
+    is_case_payload: bool8;
 }
 
 public data EdgeBindingRow [copy] {
@@ -45,9 +45,9 @@ public data EdgeBindingRow [copy] {
     target_block: u64;
     parameter_identifier: u32;
     argument_identifier: u32;
-    path_empty: bool;
-    indices_empty: bool;
-    access_matches: bool;
+    path_empty: bool8;
+    indices_empty: bool8;
+    access_matches: bool8;
 }
 
 public data SameBlockCopyRow [copy] {
@@ -55,20 +55,20 @@ public data SameBlockCopyRow [copy] {
     destination_place: u32;
     source_place: u32;
     type_hash: u64;
-    is_transparent_shared_view: bool;
+    is_transparent_shared_view: bool8;
 }
 
 public data DefinitionSiteRow [copy] {
     identifier: u32;
     block_index: u64;
     contract_hash: u64;
-    root_compatible: bool;
+    root_compatible: bool8;
 }
 
 public data ParameterUseRow [copy] {
     identifier: u32;
     use_block: u64;
-    is_supported_use: bool;
+    is_supported_use: bool8;
 }
 
 public data EliminationSummary [copy] {
@@ -86,7 +86,7 @@ machine bit_for_block(
 machine mask_has_block(
     mask: u64,
     block_index: u64
-) -> bool
+) -> bool8
     requires block_index < 64u64 {
     (mask & (1u64 << block_index)) != 0u64
 }
@@ -161,7 +161,7 @@ machine edges_within_block_bounds_loop(
     edge_count: u64,
     block_count: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires edge_count <= edges.length && cursor <= edge_count
     terminates by edge_count - cursor {
     transition cursor < edge_count {
@@ -211,7 +211,7 @@ machine intersect_reachable_predecessors_loop(
     dominator_masks: @[u64],
     cursor: u64,
     accumulated_mask: u64,
-    saw_predecessor: bool
+    saw_predecessor: bool8
 ) -> u64
     requires edge_count <= edges.length && block_count <= 64u64 && block_count <= dominator_masks.length
     requires target_block < block_count && cursor <= edge_count
@@ -224,7 +224,7 @@ machine intersect_reachable_predecessors_loop(
             },
         _ -> {
             let current_edge: CfgEdge = edges[cursor];
-            let valid_predecessor: bool = current_edge.to_block == target_block && current_edge.from_block < block_count && mask_has_block(
+            let valid_predecessor: bool8 = current_edge.to_block == target_block && current_edge.from_block < block_count && mask_has_block(
                 reachable_mask,
                 current_edge.from_block
             );
@@ -272,8 +272,8 @@ machine relax_dominators_once_loop(
     edge_count: u64,
     dominator_masks: @mutable [u64],
     cursor: u64,
-    changed: bool
-) -> bool
+    changed: bool8
+) -> bool8
     requires edge_count <= edges.length && block_count <= 64u64 && block_count <= dominator_masks.length
     requires cursor <= block_count
     terminates by block_count - cursor {
@@ -326,7 +326,7 @@ machine relax_dominators_passes_loop(
     transition remaining_passes > 0u64 {
         false -> {},
         _ -> {
-            let changed: bool = relax_dominators_once_loop(block_count, entry_block, reachable_mask, edges, edge_count, dominator_masks, 0u64, false);
+            let changed: bool8 = relax_dominators_once_loop(block_count, entry_block, reachable_mask, edges, edge_count, dominator_masks, 0u64, false);
             match changed {
                 false -> {},
                 true -> relax_dominators_passes_loop(block_count, entry_block, reachable_mask, edges, edge_count, dominator_masks, remaining_passes - 1u64)
@@ -367,7 +367,7 @@ public machine dominates(
     block_count: u64,
     dominator_block: u64,
     target_block: u64
-) -> bool
+) -> bool8
     requires block_count <= 64u64 && block_count <= dominator_masks.length {
     match dominator_block < block_count && target_block < block_count {
         false -> false,
@@ -385,7 +385,7 @@ public machine strictly_dominates(
     block_count: u64,
     dominator_block: u64,
     target_block: u64
-) -> bool
+) -> bool8
     requires block_count <= 64u64 && block_count <= dominator_masks.length {
     dominator_block != target_block && dominates(reachable_mask, dominator_masks, block_count, dominator_block, target_block)
 }
@@ -405,7 +405,7 @@ machine find_same_block_copy_loop(
         false -> copy_count,
         _ -> {
             let copy_row: SameBlockCopyRow = copies[cursor];
-            let matched: bool = copy_row.destination_place == place_identifier && copy_row.is_transparent_shared_view && copy_row.block_index == predecessor_block
+            let matched: bool8 = copy_row.destination_place == place_identifier && copy_row.is_transparent_shared_view && copy_row.block_index == predecessor_block
                 && copy_row.type_hash == expected_type_hash && copy_row.source_place != place_identifier;
             match matched {
                 true -> cursor,
@@ -466,14 +466,14 @@ machine block_has_reachable_case_predecessor_loop(
     reachable_mask: u64,
     target_block: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires edge_count <= edges.length && block_count <= 64u64 && cursor <= edge_count
     terminates by edge_count - cursor {
     transition cursor < edge_count {
         false -> false,
         _ -> {
             let current_edge: CfgEdge = edges[cursor];
-            let is_reachable_case_predecessor: bool = current_edge.is_case_edge && current_edge.to_block == target_block && current_edge.from_block < block_count
+            let is_reachable_case_predecessor: bool8 = current_edge.is_case_edge && current_edge.to_block == target_block && current_edge.from_block < block_count
                 && mask_has_block(reachable_mask, current_edge.from_block);
             match is_reachable_case_predecessor {
                 true -> true,
@@ -490,13 +490,13 @@ machine parameter_is_eligible(
     reachable_mask: u64,
     edges: @[CfgEdge],
     edge_count: u64,
-    is_scalar_mode: bool
-) -> bool
+    is_scalar_mode: bool8
+) -> bool8
     requires edge_count <= edges.length && block_count <= 64u64 {
     match parameter.block_index < block_count {
         false -> false,
         _ -> {
-            let base_eligible: bool = parameter.block_index != entry_block && mask_has_block(reachable_mask, parameter.block_index) && parameter.is_immutable_candidate
+            let base_eligible: bool8 = parameter.block_index != entry_block && mask_has_block(reachable_mask, parameter.block_index) && parameter.is_immutable_candidate
                 && !parameter.is_case_payload;
             match base_eligible {
                 false -> false,
@@ -511,7 +511,7 @@ machine parameter_is_eligible(
 }
 
 data EdgeBindingCheck [copy] {
-    valid: bool;
+    valid: bool8;
     found_count: u64;
     argument_identifier: u32;
 }
@@ -537,7 +537,7 @@ machine inspect_edge_bindings_for_parameter_loop(
             },
         _ -> {
             let binding_row: EdgeBindingRow = edge_bindings[cursor];
-            let matches_edge_and_parameter: bool = binding_row.edge_identifier == edge_identifier && binding_row.predecessor_block == predecessor_block
+            let matches_edge_and_parameter: bool8 = binding_row.edge_identifier == edge_identifier && binding_row.predecessor_block == predecessor_block
                 && binding_row.target_block == target_block && binding_row.parameter_identifier == parameter_identifier;
             match matches_edge_and_parameter {
                 false ->
@@ -553,7 +553,7 @@ machine inspect_edge_bindings_for_parameter_loop(
                         found_argument
                     ),
                 _ -> {
-                    let binding_clean: bool = found_count == 0u64 && binding_row.path_empty && binding_row.indices_empty && binding_row.access_matches;
+                    let binding_clean: bool8 = found_count == 0u64 && binding_row.path_empty && binding_row.indices_empty && binding_row.access_matches;
                     match binding_clean {
                         false -> EdgeBindingCheck { valid: false, found_count: 2u64, argument_identifier: 0u32 },
                         _ ->
@@ -584,8 +584,8 @@ machine validate_all_incoming_edges_for_parameter_loop(
     edge_bindings: @[EdgeBindingRow],
     binding_count: u64,
     cursor: u64,
-    saw_incoming_edge: bool
-) -> bool
+    saw_incoming_edge: bool8
+) -> bool8
     requires block_count <= 64u64 && edge_count <= edges.length
     requires binding_count <= edge_bindings.length && cursor <= edge_count
     terminates by edge_count - cursor {
@@ -593,7 +593,7 @@ machine validate_all_incoming_edges_for_parameter_loop(
         false -> saw_incoming_edge,
         _ -> {
             let current_edge: CfgEdge = edges[cursor];
-            let incoming_reachable: bool = current_edge.to_block == parameter.block_index && current_edge.from_block < block_count && mask_has_block(
+            let incoming_reachable: bool8 = current_edge.to_block == parameter.block_index && current_edge.from_block < block_count && mask_has_block(
                 reachable_mask,
                 current_edge.from_block
             );
@@ -646,7 +646,7 @@ machine validate_all_incoming_edges_for_parameter_loop(
 machine find_candidate_index_loop(
     parameters: @[BlockParameterDeclaration],
     parameter_count: u64,
-    eligible_flags: @[bool],
+    eligible_flags: @[bool8],
     identifier: u32,
     cursor: u64
 ) -> u64
@@ -674,9 +674,9 @@ machine initialize_pass1_states_loop(
     edge_count: u64,
     edge_bindings: @[EdgeBindingRow],
     binding_count: u64,
-    is_scalar_mode: bool,
-    eligible_flags: @mutable [bool],
-    incoming_valid_flags: @mutable [bool],
+    is_scalar_mode: bool8,
+    eligible_flags: @mutable [bool8],
+    incoming_valid_flags: @mutable [bool8],
     pass1_states: @mutable [LatticeEntry],
     cursor: u64
 )
@@ -689,8 +689,8 @@ machine initialize_pass1_states_loop(
         false -> {},
         _ -> {
             let current_parameter: BlockParameterDeclaration = parameters[cursor];
-            let eligible: bool = parameter_is_eligible(current_parameter, entry_block, block_count, reachable_mask, edges, edge_count, is_scalar_mode);
-            let incoming_ok: bool = match eligible {
+            let eligible: bool8 = parameter_is_eligible(current_parameter, entry_block, block_count, reachable_mask, edges, edge_count, is_scalar_mode);
+            let incoming_ok: bool8 = match eligible {
                 false -> false,
                 _ ->
                     validate_all_incoming_edges_for_parameter_loop(
@@ -735,7 +735,7 @@ machine evaluate_pass1_for_parameter_loop(
     parameter: BlockParameterDeclaration,
     parameters: @[BlockParameterDeclaration],
     parameter_count: u64,
-    eligible_flags: @[bool],
+    eligible_flags: @[bool8],
     pass1_states: @[LatticeEntry],
     block_count: u64,
     reachable_mask: u64,
@@ -745,7 +745,7 @@ machine evaluate_pass1_for_parameter_loop(
     binding_count: u64,
     copies: @[SameBlockCopyRow],
     copy_count: u64,
-    is_scalar_mode: bool,
+    is_scalar_mode: bool8,
     cursor: u64,
     accumulated: LatticeEntry
 ) -> LatticeEntry
@@ -758,7 +758,7 @@ machine evaluate_pass1_for_parameter_loop(
         false -> accumulated,
         _ -> {
             let current_edge: CfgEdge = edges[cursor];
-            let incoming_reachable: bool = current_edge.to_block == parameter.block_index && current_edge.from_block < block_count && mask_has_block(
+            let incoming_reachable: bool8 = current_edge.to_block == parameter.block_index && current_edge.from_block < block_count && mask_has_block(
                 reachable_mask,
                 current_edge.from_block
             );
@@ -840,7 +840,7 @@ machine evaluate_pass1_for_parameter_loop(
 machine pass1_step_all_parameters_loop(
     parameters: @[BlockParameterDeclaration],
     parameter_count: u64,
-    eligible_flags: @[bool],
+    eligible_flags: @[bool8],
     block_count: u64,
     reachable_mask: u64,
     edges: @[CfgEdge],
@@ -849,7 +849,7 @@ machine pass1_step_all_parameters_loop(
     binding_count: u64,
     copies: @[SameBlockCopyRow],
     copy_count: u64,
-    is_scalar_mode: bool,
+    is_scalar_mode: bool8,
     pass1_states: @mutable [LatticeEntry],
     cursor: u64
 )
@@ -924,7 +924,7 @@ machine pass1_step_all_parameters_loop(
 machine pass1_fixpoint_loop(
     parameters: @[BlockParameterDeclaration],
     parameter_count: u64,
-    eligible_flags: @[bool],
+    eligible_flags: @[bool8],
     block_count: u64,
     reachable_mask: u64,
     edges: @[CfgEdge],
@@ -933,7 +933,7 @@ machine pass1_fixpoint_loop(
     binding_count: u64,
     copies: @[SameBlockCopyRow],
     copy_count: u64,
-    is_scalar_mode: bool,
+    is_scalar_mode: bool8,
     pass1_states: @mutable [LatticeEntry],
     remaining_rounds: u64
 )
@@ -982,7 +982,7 @@ machine pass1_fixpoint_loop(
 
 machine initialize_pass2_states_loop(
     parameter_count: u64,
-    incoming_valid_flags: @[bool],
+    incoming_valid_flags: @[bool8],
     pass1_states: @[LatticeEntry],
     pass2_states: @mutable [LatticeEntry],
     cursor: u64
@@ -994,7 +994,7 @@ machine initialize_pass2_states_loop(
     transition cursor < parameter_count {
         false -> {},
         _ -> {
-            let starts_top: bool = incoming_valid_flags[cursor] && pass1_states[cursor].state == LATTICE_BOTTOM;
+            let starts_top: bool8 = incoming_valid_flags[cursor] && pass1_states[cursor].state == LATTICE_BOTTOM;
             pass2_states[cursor] = match starts_top {
                 true -> LatticeEntry { state: LATTICE_TOP, root_identifier: 0u32 },
                 _ -> LatticeEntry { state: LATTICE_BOTTOM, root_identifier: 0u32 }
@@ -1008,7 +1008,7 @@ machine evaluate_pass2_for_parameter_loop(
     parameter: BlockParameterDeclaration,
     parameters: @[BlockParameterDeclaration],
     parameter_count: u64,
-    eligible_flags: @[bool],
+    eligible_flags: @[bool8],
     pass1_states: @[LatticeEntry],
     pass2_states: @[LatticeEntry],
     block_count: u64,
@@ -1020,7 +1020,7 @@ machine evaluate_pass2_for_parameter_loop(
     binding_count: u64,
     copies: @[SameBlockCopyRow],
     copy_count: u64,
-    is_scalar_mode: bool,
+    is_scalar_mode: bool8,
     cursor: u64,
     accumulated: LatticeEntry
 ) -> LatticeEntry
@@ -1035,7 +1035,7 @@ machine evaluate_pass2_for_parameter_loop(
         false -> accumulated,
         _ -> {
             let current_edge: CfgEdge = edges[cursor];
-            let incoming_reachable: bool = current_edge.to_block == parameter.block_index && current_edge.from_block < block_count && mask_has_block(
+            let incoming_reachable: bool8 = current_edge.to_block == parameter.block_index && current_edge.from_block < block_count && mask_has_block(
                 reachable_mask,
                 current_edge.from_block
             );
@@ -1133,7 +1133,7 @@ machine evaluate_pass2_for_parameter_loop(
 machine pass2_step_all_parameters_loop(
     parameters: @[BlockParameterDeclaration],
     parameter_count: u64,
-    eligible_flags: @[bool],
+    eligible_flags: @[bool8],
     pass1_states: @[LatticeEntry],
     block_count: u64,
     reachable_mask: u64,
@@ -1144,7 +1144,7 @@ machine pass2_step_all_parameters_loop(
     binding_count: u64,
     copies: @[SameBlockCopyRow],
     copy_count: u64,
-    is_scalar_mode: bool,
+    is_scalar_mode: bool8,
     pass2_states: @mutable [LatticeEntry],
     cursor: u64
 )
@@ -1227,7 +1227,7 @@ machine pass2_step_all_parameters_loop(
 machine pass2_fixpoint_loop(
     parameters: @[BlockParameterDeclaration],
     parameter_count: u64,
-    eligible_flags: @[bool],
+    eligible_flags: @[bool8],
     pass1_states: @[LatticeEntry],
     block_count: u64,
     reachable_mask: u64,
@@ -1238,7 +1238,7 @@ machine pass2_fixpoint_loop(
     binding_count: u64,
     copies: @[SameBlockCopyRow],
     copy_count: u64,
-    is_scalar_mode: bool,
+    is_scalar_mode: bool8,
     pass2_states: @mutable [LatticeEntry],
     remaining_rounds: u64
 )
@@ -1320,7 +1320,7 @@ machine select_resolved_roots_loop(
     block_count: u64,
     reachable_mask: u64,
     dominator_masks: @[u64],
-    resolved_flags: @mutable [bool],
+    resolved_flags: @mutable [bool8],
     resolved_roots: @mutable [u32],
     resolved_root_blocks: @mutable [u64],
     cursor: u64
@@ -1338,8 +1338,8 @@ machine select_resolved_roots_loop(
             let current_parameter: BlockParameterDeclaration = parameters[cursor];
             let pass1_entry: LatticeEntry = pass1_states[cursor];
             let pass2_entry: LatticeEntry = pass2_states[cursor];
-            let has_candidate: bool = pass1_entry.state == LATTICE_CANDIDATE || (pass1_entry.state == LATTICE_BOTTOM && pass2_entry.state == LATTICE_CANDIDATE);
-            let pass1_is_candidate: bool = pass1_entry.state == LATTICE_CANDIDATE;
+            let has_candidate: bool8 = pass1_entry.state == LATTICE_CANDIDATE || (pass1_entry.state == LATTICE_BOTTOM && pass2_entry.state == LATTICE_CANDIDATE);
+            let pass1_is_candidate: bool8 = pass1_entry.state == LATTICE_CANDIDATE;
             let root_identifier: u32 = match pass1_is_candidate {
                 true -> pass1_entry.root_identifier,
                 _ -> pass2_entry.root_identifier
@@ -1356,7 +1356,7 @@ machine select_resolved_roots_loop(
                 },
                 _ -> {
                     let root_site: DefinitionSiteRow = definition_sites[site_index];
-                    let root_valid: bool = root_site.root_compatible && root_site.contract_hash == current_parameter.contract_hash && strictly_dominates(
+                    let root_valid: bool8 = root_site.root_compatible && root_site.contract_hash == current_parameter.contract_hash && strictly_dominates(
                         reachable_mask,
                         dominator_masks,
                         block_count,
@@ -1394,8 +1394,8 @@ machine select_resolved_roots_loop(
 }
 
 machine copy_bool_slice_loop(
-    source_flags: @[bool],
-    destination_flags: @mutable [bool],
+    source_flags: @[bool8],
+    destination_flags: @mutable [bool8],
     flag_count: u64,
     cursor: u64
 )
@@ -1414,10 +1414,10 @@ machine copy_bool_slice_loop(
 machine identifier_is_resolved_loop(
     parameters: @[BlockParameterDeclaration],
     parameter_count: u64,
-    resolved_flags: @[bool],
+    resolved_flags: @[bool8],
     target_identifier: u32,
     cursor: u64
-) -> bool
+) -> bool8
     requires parameter_count <= parameters.length && parameter_count <= resolved_flags.length
     requires cursor <= parameter_count
     terminates by parameter_count - cursor {
@@ -1434,8 +1434,8 @@ machine identifier_is_resolved_loop(
 machine drop_chained_resolutions_once_loop(
     parameters: @[BlockParameterDeclaration],
     parameter_count: u64,
-    snapshot_resolved_flags: @[bool],
-    resolved_flags: @mutable [bool],
+    snapshot_resolved_flags: @[bool8],
+    resolved_flags: @mutable [bool8],
     resolved_roots: @mutable [u32],
     cursor: u64
 )
@@ -1465,8 +1465,8 @@ machine drop_chained_resolutions_once_loop(
 machine chain_guard_fixpoint_loop(
     parameters: @[BlockParameterDeclaration],
     parameter_count: u64,
-    snapshot_resolved_flags: @mutable [bool],
-    resolved_flags: @mutable [bool],
+    snapshot_resolved_flags: @mutable [bool8],
+    resolved_flags: @mutable [bool8],
     resolved_roots: @mutable [u32],
     remaining_rounds: u64
 )
@@ -1486,7 +1486,7 @@ machine chain_guard_fixpoint_loop(
 machine find_resolved_index_by_identifier_loop(
     parameters: @[BlockParameterDeclaration],
     parameter_count: u64,
-    resolved_flags: @[bool],
+    resolved_flags: @[bool8],
     identifier: u32,
     cursor: u64
 ) -> u64
@@ -1515,7 +1515,7 @@ machine audit_all_uses_loop(
     block_count: u64,
     reachable_mask: u64,
     dominator_masks: @[u64],
-    resolved_flags: @mutable [bool],
+    resolved_flags: @mutable [bool8],
     resolved_roots: @mutable [u32],
     resolved_root_blocks: @[u64],
     cursor: u64
@@ -1533,7 +1533,7 @@ machine audit_all_uses_loop(
             match resolved_index < parameter_count {
                 false -> {},
                 _ -> {
-                    let use_dominated: bool = dominates(
+                    let use_dominated: bool8 = dominates(
                         reachable_mask,
                         dominator_masks,
                         block_count,
@@ -1568,7 +1568,7 @@ machine audit_all_uses_loop(
 
 machine count_prior_surviving_in_block_loop(
     parameters: @[BlockParameterDeclaration],
-    resolved_flags: @[bool],
+    resolved_flags: @[bool8],
     limit_index: u64,
     target_block: u64,
     cursor: u64,
@@ -1580,7 +1580,7 @@ machine count_prior_surviving_in_block_loop(
     transition cursor < limit_index {
         false -> count_so_far,
         _ -> {
-            let survives_in_block: bool = !resolved_flags[cursor] && parameters[cursor].block_index == target_block;
+            let survives_in_block: bool8 = !resolved_flags[cursor] && parameters[cursor].block_index == target_block;
             let next_count: u32 = match survives_in_block && count_so_far < 1024u32 {
                 true -> count_so_far + 1u32,
                 _ -> count_so_far
@@ -1593,7 +1593,7 @@ machine count_prior_surviving_in_block_loop(
 machine renumber_surviving_positions_loop(
     parameters: @[BlockParameterDeclaration],
     parameter_count: u64,
-    resolved_flags: @[bool],
+    resolved_flags: @[bool8],
     output_positions: @mutable [u32],
     cursor: u64,
     eliminated_count: u64,
@@ -1645,7 +1645,7 @@ machine has_non_entry_parameter_loop(
     parameter_count: u64,
     entry_block: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires parameter_count <= parameters.length && cursor <= parameter_count
     terminates by parameter_count - cursor {
     transition cursor < parameter_count {
@@ -1659,7 +1659,7 @@ machine has_non_entry_parameter_loop(
 }
 
 machine clear_resolved_flags_loop(
-    resolved_flags: @mutable [bool],
+    resolved_flags: @mutable [bool8],
     parameter_count: u64,
     cursor: u64
 )
@@ -1692,13 +1692,13 @@ public machine solve_invariant_block_parameters(
     definition_count: u64,
     uses: @[ParameterUseRow],
     use_count: u64,
-    is_scalar_mode: bool,
+    is_scalar_mode: bool8,
     dominator_masks: @mutable [u64],
-    eligible_flags: @mutable [bool],
-    incoming_valid_flags: @mutable [bool],
+    eligible_flags: @mutable [bool8],
+    incoming_valid_flags: @mutable [bool8],
     pass1_states: @mutable [LatticeEntry],
     pass2_states: @mutable [LatticeEntry],
-    resolved_flags: @mutable [bool],
+    resolved_flags: @mutable [bool8],
     resolved_roots: @mutable [u32],
     resolved_root_blocks: @mutable [u64],
     output_positions: @mutable [u32]
@@ -1823,7 +1823,7 @@ public const IDOM_NONE: u64 = 16u64;
 
 public data DominatorTreeEuler [copy] {
     block_count: u64;
-    reachable: [bool; 16];
+    reachable: [bool8; 16];
     tin: [u64; 16];
     tout: [u64; 16];
 }
@@ -1832,7 +1832,7 @@ public machine build_dominator_euler_from_idom_into(
     block_count: u64,
     entry_block: u64,
     idom: @[u64],
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     tin: @mutable [u64],
     tout: @mutable [u64],
     child_offsets: @mutable [u64],
@@ -1840,11 +1840,11 @@ public machine build_dominator_euler_from_idom_into(
     child_targets: @mutable [u64],
     stack_nodes: @mutable [u64],
     stack_cursors: @mutable [u64]
-) -> bool {
+) -> bool8 {
     zero_bool_slice(reachable, 0u64);
     zero_u64_slice(tin, 0u64);
     zero_u64_slice(tout, 0u64);
-    let scratch_ok: bool = block_count <= 4611686018427387903u64 && entry_block < block_count && block_count <= idom.length && block_count <= reachable.length
+    let scratch_ok: bool8 = block_count <= 4611686018427387903u64 && entry_block < block_count && block_count <= idom.length && block_count <= reachable.length
         && block_count <= tin.length && block_count <= tout.length && block_count < child_offsets.length && block_count <= child_cursors.length
         && block_count <= child_targets.length && block_count <= stack_nodes.length && block_count <= stack_cursors.length;
     match scratch_ok {
@@ -1866,7 +1866,7 @@ public machine build_dominator_euler_from_idom_into(
     }
 
     machine zero_bool_slice(
-        buf: @mutable [bool],
+        buf: @mutable [bool8],
         slot_index: u64
     )
         requires slot_index <= buf.length
@@ -1898,7 +1898,7 @@ public machine build_dominator_euler_from_idom_into(
     machine mark_reachable(
         idom: @[u64],
         block_count: u64,
-        reachable: @mutable [bool],
+        reachable: @mutable [bool8],
         block_index: u64
     )
         requires block_count <= idom.length && block_count <= reachable.length && block_index <= block_count
@@ -2125,7 +2125,7 @@ public machine build_dominator_euler_from_idom(
     mutable child_targets: [u64; 16];
     mutable stack_nodes: [u64; 16];
     mutable stack_cursors: [u64; 16];
-    let built: bool = build_dominator_euler_from_idom_into(
+    let built: bool8 = build_dominator_euler_from_idom_into(
         block_count,
         entry_block,
         idom,
@@ -2149,12 +2149,12 @@ public machine build_dominator_euler_from_idom(
 
 public machine euler_slices_dominates(
     block_count: u64,
-    reachable: @[bool],
+    reachable: @[bool8],
     tin: @[u64],
     tout: @[u64],
     dominator: u64,
     node: u64
-) -> bool {
+) -> bool8 {
     match dominator < block_count && node < block_count && dominator < reachable.length && node < reachable.length && dominator < tin.length && node < tin.length
             && dominator < tout.length && node < tout.length {
         false -> false,
@@ -2166,7 +2166,7 @@ public machine euler_dominates(
     tree: @DominatorTreeEuler,
     dominator: u64,
     node: u64
-) -> bool {
+) -> bool8 {
     match tree.block_count <= EULER_MAX_BLOCKS {
         false -> false,
         true -> euler_slices_dominates(tree.block_count, @tree.reachable[..], @tree.tin[..], @tree.tout[..], dominator, node)

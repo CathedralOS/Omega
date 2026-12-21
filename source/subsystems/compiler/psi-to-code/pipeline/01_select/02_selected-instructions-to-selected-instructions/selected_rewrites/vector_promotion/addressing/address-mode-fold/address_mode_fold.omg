@@ -35,7 +35,7 @@ public const FLAG_READ_OTHER: u8 = 2u8;
 public const I32_MAX_U32: u32 = 2147483647u32;
 
 public data DispFoldResult [copy] {
-    valid: bool;
+    valid: bool8;
     disp: i32;
 }
 
@@ -45,15 +45,15 @@ public data CopyEdge [copy] {
 }
 
 public data AddrOffEntry [copy] {
-    known: bool;
+    known: bool8;
     base: u32;
     byte_offset: u32;
 }
 
 public data FlagEffect [copy] {
-    removed: bool;
+    removed: bool8;
     read_kind: u8;
-    writes_or_clobbers_flags: bool;
+    writes_or_clobbers_flags: bool8;
 }
 
 // Mirrors `offset_admitted` in `fold_load_store_addressing_modes_with_policy`.
@@ -61,8 +61,8 @@ public machine offset_admitted(
     arch: u8,
     combined: u32,
     scale: u32,
-    allow_unscaled_255: bool
-) -> bool
+    allow_unscaled_255: bool8
+) -> bool8
     requires scale > 0u32 {
     match arch == ARCH_AARCH64 {
         true -> ((combined % scale == 0u32) && (combined / scale <= 4095u32)) || (allow_unscaled_255 && combined <= 255u32),
@@ -77,13 +77,13 @@ public machine offset_admitted(
 // Mirrors `in_frame_range` in `fold_load_store_addressing_modes_with_policy`.
 public machine in_frame_range(
     arch: u8,
-    has_slot_size: bool,
+    has_slot_size: bool8,
     slot_size: u32,
     sum: u32,
     width: u32
-) -> bool {
+) -> bool8 {
     let end64: u64 = (sum as u64) + (width as u64);
-    let within_size: bool = width > 0u32 && match has_slot_size {
+    let within_size: bool8 = width > 0u32 && match has_slot_size {
         true -> end64 <= (slot_size as u64),
         _ -> end64 <= (I32_MAX_U32 as u64)
     };
@@ -98,8 +98,8 @@ public machine frame_store8_admitted(
     arch: u8,
     slot_align: u16,
     sum: u32,
-    preserve_outgoing_for_pair: bool
-) -> bool {
+    preserve_outgoing_for_pair: bool8
+) -> bool8 {
     match preserve_outgoing_for_pair {
         true -> false,
         _ ->
@@ -115,7 +115,7 @@ public machine indexed_shift_admitted(
     arch: u8,
     mem_kind: u8,
     shift: u8
-) -> bool {
+) -> bool8 {
     match arch == ARCH_X86_64 {
         true -> mem_kind <= MEM_PACKED_STORE_128 && shift <= 3u8,
         _ ->
@@ -176,7 +176,7 @@ public machine compute_x86_indexed_disp(
     scale: u8
 ) -> DispFoldResult
     requires scale <= 8u8 {
-    let valid_scale: bool = scale == 1u8 || scale == 2u8 || scale == 4u8 || scale == 8u8;
+    let valid_scale: bool8 = scale == 1u8 || scale == 2u8 || scale == 4u8 || scale == 8u8;
     let scaled: i64 = (idx_delta as i64) * (scale as i64);
     let total: i64 = (cur_disp as i64) + (base_off as i64) + scaled;
     match valid_scale && total >= -2147483648i64 && total <= 2147483647i64 {
@@ -199,8 +199,8 @@ public machine propagate_copy_addr_off(
         n: u64,
         table: @mutable [AddrOffEntry],
         i: u64,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires n <= copies.length && i <= n
         terminates by n - i {
         transition i < n {
@@ -208,7 +208,7 @@ public machine propagate_copy_addr_off(
                 let edge: CopyEdge = copies[i];
                 let src_idx: u64 = edge.src as u64;
                 let dst_idx: u64 = edge.dst as u64;
-                let did_set: bool = match src_idx < table.length && dst_idx < table.length {
+                let did_set: bool8 = match src_idx < table.length && dst_idx < table.length {
                     true ->
                         match !table[dst_idx].known && table[src_idx].known {
                             true -> {
@@ -253,11 +253,11 @@ public machine propagate_copy_addr_off(
 // Mirrors x86-64 `Load8 + CompareI64Immediate` 8-bit flag safety scan in
 // `fold_x86_scalar_memory_alu_operands`.
 public machine check_x86_load8_cmp_imm_flags_safe(
-    fits_u8: bool,
+    fits_u8: bool8,
     after_effects: @[FlagEffect],
     start_idx: u64,
-    term_is_unsigned_or_eq_branch: bool
-) -> bool
+    term_is_unsigned_or_eq_branch: bool8
+) -> bool8
     requires start_idx <= after_effects.length {
     match !fits_u8 {
         true -> false,
@@ -267,8 +267,8 @@ public machine check_x86_load8_cmp_imm_flags_safe(
     machine scan(
         effects: @[FlagEffect],
         i: u64,
-        term_ok: bool
-    ) -> bool
+        term_ok: bool8
+    ) -> bool8
         requires i <= effects.length
         terminates by effects.length - i {
         transition i < effects.length {
@@ -296,18 +296,18 @@ public machine check_x86_load8_cmp_imm_flags_safe(
 public machine check_x86_add_mem_flags_dead(
     after_effects: @[FlagEffect],
     start_idx: u64,
-    term_reads_flags: bool,
-    term_is_return: bool
-) -> bool
+    term_reads_flags: bool8,
+    term_is_return: bool8
+) -> bool8
     requires start_idx <= after_effects.length {
     scan(after_effects, start_idx, term_reads_flags, term_is_return)
 
     machine scan(
         effects: @[FlagEffect],
         i: u64,
-        term_reads: bool,
-        term_ret: bool
-    ) -> bool
+        term_reads: bool8,
+        term_ret: bool8
+    ) -> bool8
         requires i <= effects.length
         terminates by effects.length - i {
         transition i < effects.length {
@@ -374,21 +374,21 @@ public machine clobbers_live_implicit_unit(
     live_after_mask: u64,
     existing_clobbers_mask: u64,
     candidate_clobbers_mask: u64
-) -> bool {
+) -> bool8 {
     let added_clobbers_mask: u64 = candidate_clobbers_mask & (existing_clobbers_mask ^ 18446744073709551615u64);
     (live_after_mask & added_clobbers_mask) != 0u64
 }
 
 // Mirrors the sign-extended indexed load fusion and AArch64 common-base fast exits.
 public machine can_skip_sext_indexed_load_fusion(
-    has_unsigned_indexed_load: bool,
-    has_sign_extend_consumer: bool
-) -> bool {
+    has_unsigned_indexed_load: bool8,
+    has_sign_extend_consumer: bool8
+) -> bool8 {
     !has_unsigned_indexed_load || !has_sign_extend_consumer
 }
 
 public machine can_skip_aarch64_common_base(
     max_indexed_accesses_in_any_block: u64
-) -> bool {
+) -> bool8 {
     max_indexed_accesses_in_any_block < 2u64
 }

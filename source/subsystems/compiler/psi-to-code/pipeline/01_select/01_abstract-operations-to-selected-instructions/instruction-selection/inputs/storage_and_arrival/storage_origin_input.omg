@@ -23,32 +23,32 @@ public const SHAPE_AGGREGATE_OWNED_ONLY: u8 = 6u8;
 public data OriginDependency [copy] {
     parent_node: u64;
     child_node: u64;
-    is_scalar_width_edge: bool;
+    is_scalar_width_edge: bool8;
 }
 
 public data OriginNodeFacts [copy] {
-    is_origin: bool;
-    is_storage_origin: bool;
-    has_unknown_storage: bool;
-    has_scalar_width: bool;
+    is_origin: bool8;
+    is_storage_origin: bool8;
+    has_unknown_storage: bool8;
+    has_scalar_width: bool8;
     scalar_width_bytes: u64;
 }
 
 public machine memory_role_needs_resolution(
     role: u8
-) -> bool {
+) -> bool8 {
     role == ROLE_READ_BYTE_SEQUENCE || role == ROLE_READ_BYTE_SPAN || role == ROLE_READ_ELEMENT_VIEW || role == ROLE_READ_INDEXED_PRIMITIVE
 }
 
 public machine any_memory_access_needs_resolution(
     roles: @[u8]
-) -> bool {
+) -> bool8 {
     scan_roles(roles, 0u64)
 
     machine scan_roles(
         items: @[u8],
         role_index: u64
-    ) -> bool
+    ) -> bool8
         requires role_index <= items.length
         terminates by items.length - role_index {
         transition (role_index < items.length) {
@@ -65,7 +65,7 @@ public machine any_memory_access_needs_resolution(
 
 public machine shape_contains_borrowed_storage(
     shape_kind: u8
-) -> bool {
+) -> bool8 {
     shape_kind == SHAPE_ELEMENT_VIEW || shape_kind == SHAPE_REFERENCE || shape_kind == SHAPE_BYTE_SEQ_BORROWED || shape_kind == SHAPE_AGGREGATE_WITH_BORROWED_CHILD
 }
 
@@ -77,7 +77,7 @@ machine origin_deps_valid(
     deps: @[OriginDependency],
     node_count: u64,
     edge_index: u64
-) -> bool
+) -> bool8
     requires edge_index <= deps.length
     terminates by deps.length - edge_index {
     transition edge_index < deps.length {
@@ -97,8 +97,8 @@ machine origin_deps_valid(
 public machine validate_origin_inventory(
     nodes: @[OriginNodeFacts],
     dependencies: @[OriginDependency],
-    reached: @mutable [bool]
-) -> bool
+    reached: @mutable [bool8]
+) -> bool8
     requires nodes.length <= MAX_ORIGIN_NODES
     requires nodes.length == reached.length {
     let node_count: u64 = nodes.length;
@@ -129,7 +129,7 @@ public machine validate_origin_inventory(
 
     machine seed_origins(
         node_list: @[OriginNodeFacts],
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         node_index: u64
     )
         requires node_list.length == flags.length
@@ -146,30 +146,30 @@ public machine validate_origin_inventory(
 
     machine propagate_pass(
         deps: @[OriginDependency],
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         edge_index: u64,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires edge_index <= deps.length
         terminates by deps.length - edge_index {
         transition (edge_index < deps.length) {
             false -> changed,
             true -> {
                 let dep: OriginDependency = deps[edge_index];
-                let valid_nodes: bool = dep.parent_node < flags.length && dep.child_node < flags.length;
-                let next_changed: bool = mark_parent_if_child_reached(flags, dep.parent_node, dep.child_node, valid_nodes, changed);
+                let valid_nodes: bool8 = dep.parent_node < flags.length && dep.child_node < flags.length;
+                let next_changed: bool8 = mark_parent_if_child_reached(flags, dep.parent_node, dep.child_node, valid_nodes, changed);
                 propagate_pass(deps, flags, edge_index + 1u64, next_changed)
             }
         }
     }
 
     machine mark_parent_if_child_reached(
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         parent: u64,
         child: u64,
-        valid_nodes: bool,
-        changed: bool
-    ) -> bool {
+        valid_nodes: bool8,
+        changed: bool8
+    ) -> bool8 {
         transition (valid_nodes && parent < flags.length && child < flags.length) {
             false -> changed,
             true -> {
@@ -186,7 +186,7 @@ public machine validate_origin_inventory(
 
     machine propagate_reached(
         deps: @[OriginDependency],
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         round: u64,
         max_rounds: u64
     )
@@ -195,7 +195,7 @@ public machine validate_origin_inventory(
         transition (round < max_rounds) {
             false -> {},
             true -> {
-                let changed: bool = propagate_pass(deps, flags, 0u64, false);
+                let changed: bool8 = propagate_pass(deps, flags, 0u64, false);
                 transition changed {
                     false -> {},
                     true -> propagate_reached(deps, flags, round + 1u64, max_rounds)
@@ -205,9 +205,9 @@ public machine validate_origin_inventory(
     }
 
     machine all_reached(
-        flags: @[bool],
+        flags: @[bool8],
         node_index: u64
-    ) -> bool
+    ) -> bool8
         requires node_index <= flags.length
         terminates by flags.length - node_index {
         transition (node_index < flags.length) {
@@ -223,8 +223,8 @@ public machine validate_origin_inventory(
 }
 
 public data ScalarOriginResolution [copy] {
-    resolved: bool;
-    unknown_storage_hit: bool;
+    resolved: bool8;
+    unknown_storage_hit: bool8;
     width_count: u64;
     source_count: u64;
     total_width_bytes: u64;
@@ -236,8 +236,8 @@ public data ScalarOriginResolution [copy] {
 public machine resolve_scalar_storage_origins(
     nodes: @[OriginNodeFacts],
     dependencies: @[OriginDependency],
-    seen: @mutable [bool],
-    frontier: @mutable [bool]
+    seen: @mutable [bool8],
+    frontier: @mutable [bool8]
 ) -> ScalarOriginResolution
     requires nodes.length <= MAX_ORIGIN_NODES
     requires nodes.length == seen.length
@@ -273,7 +273,7 @@ public machine resolve_scalar_storage_origins(
     }
 
     machine clear_bools(
-        buf: @mutable [bool],
+        buf: @mutable [bool8],
         slot_index: u64
     )
         requires slot_index <= buf.length
@@ -290,11 +290,11 @@ public machine resolve_scalar_storage_origins(
     machine mark_children_for_node(
         deps: @[OriginDependency],
         parent_node: u64,
-        seen_flags: @[bool],
-        frontier_flags: @mutable [bool],
+        seen_flags: @[bool8],
+        frontier_flags: @mutable [bool8],
         edge_index: u64,
-        added: bool
-    ) -> bool
+        added: bool8
+    ) -> bool8
         requires edge_index <= deps.length
         requires seen_flags.length == frontier_flags.length
         terminates by deps.length - edge_index {
@@ -302,20 +302,20 @@ public machine resolve_scalar_storage_origins(
             false -> added,
             true -> {
                 let dep: OriginDependency = deps[edge_index];
-                let follow: bool = dep.parent_node == parent_node && !dep.is_scalar_width_edge && dep.child_node < frontier_flags.length;
-                let next_added: bool = maybe_enqueue(seen_flags, frontier_flags, dep.child_node, follow, added);
+                let follow: bool8 = dep.parent_node == parent_node && !dep.is_scalar_width_edge && dep.child_node < frontier_flags.length;
+                let next_added: bool8 = maybe_enqueue(seen_flags, frontier_flags, dep.child_node, follow, added);
                 mark_children_for_node(deps, parent_node, seen_flags, frontier_flags, edge_index + 1u64, next_added)
             }
         }
     }
 
     machine maybe_enqueue(
-        seen_flags: @[bool],
-        frontier_flags: @mutable [bool],
+        seen_flags: @[bool8],
+        frontier_flags: @mutable [bool8],
         child_node: u64,
-        follow: bool,
-        added: bool
-    ) -> bool
+        follow: bool8,
+        added: bool8
+    ) -> bool8
         requires seen_flags.length == frontier_flags.length {
         transition (follow && child_node < seen_flags.length) {
             false -> added,
@@ -333,11 +333,11 @@ public machine resolve_scalar_storage_origins(
 
     machine step_frontier(
         deps: @[OriginDependency],
-        seen_flags: @mutable [bool],
-        frontier_flags: @mutable [bool],
+        seen_flags: @mutable [bool8],
+        frontier_flags: @mutable [bool8],
         node_index: u64,
-        progressed: bool
-    ) -> bool
+        progressed: bool8
+    ) -> bool8
         requires seen_flags.length == frontier_flags.length
         requires node_index <= seen_flags.length
         terminates by seen_flags.length - node_index {
@@ -348,7 +348,7 @@ public machine resolve_scalar_storage_origins(
                     true -> {
                         frontier_flags[node_index] = false;
                         seen_flags[node_index] = true;
-                        let _: bool = mark_children_for_node(deps, node_index, @seen_flags[..], frontier_flags, 0u64, false);
+                        let _: bool8 = mark_children_for_node(deps, node_index, @seen_flags[..], frontier_flags, 0u64, false);
                         step_frontier(deps, seen_flags, frontier_flags, node_index + 1u64, true)
                     },
                     false -> step_frontier(deps, seen_flags, frontier_flags, node_index + 1u64, progressed)
@@ -359,8 +359,8 @@ public machine resolve_scalar_storage_origins(
 
     machine expand_frontier(
         deps: @[OriginDependency],
-        seen_flags: @mutable [bool],
-        frontier_flags: @mutable [bool],
+        seen_flags: @mutable [bool8],
+        frontier_flags: @mutable [bool8],
         round: u64,
         max_rounds: u64
     )
@@ -370,7 +370,7 @@ public machine resolve_scalar_storage_origins(
         transition (round < max_rounds) {
             false -> {},
             true -> {
-                let progressed: bool = step_frontier(deps, seen_flags, frontier_flags, 0u64, false);
+                let progressed: bool8 = step_frontier(deps, seen_flags, frontier_flags, 0u64, false);
                 transition progressed {
                     false -> {},
                     true -> expand_frontier(deps, seen_flags, frontier_flags, round + 1u64, max_rounds)
@@ -381,7 +381,7 @@ public machine resolve_scalar_storage_origins(
 
     machine summarize_seen(
         node_list: @[OriginNodeFacts],
-        seen_flags: @[bool],
+        seen_flags: @[bool8],
         node_index: u64,
         widths: u64,
         sources: u64,
@@ -405,7 +405,7 @@ public machine resolve_scalar_storage_origins(
                     true -> summarize_seen(node_list, seen_flags, node_index + 1u64, widths, sources, total_bytes),
                     false -> {
                         let node: OriginNodeFacts = node_list[node_index];
-                        let bad_width: bool = node.has_scalar_width && (node.scalar_width_bytes > 64u64 || total_bytes > MAX_TOTAL_SCALAR_WIDTH_BYTES);
+                        let bad_width: bool8 = node.has_scalar_width && (node.scalar_width_bytes > 64u64 || total_bytes > MAX_TOTAL_SCALAR_WIDTH_BYTES);
                         transition node.has_unknown_storage || bad_width {
                             true ->
                                 ScalarOriginResolution {
@@ -439,7 +439,7 @@ public machine resolve_scalar_storage_origins(
 }
 
 data PushChildrenResult [copy] {
-    ok: bool;
+    ok: bool8;
     stack_len: u64;
 }
 
@@ -449,9 +449,9 @@ public machine validate_origin_inventory_csr_bfs(
     dependencies: @[OriginDependency],
     rev_offsets: @mutable [u64],
     rev_parents: @mutable [u64],
-    reached: @mutable [bool],
+    reached: @mutable [bool8],
     worklist: @mutable [u64]
-) -> bool
+) -> bool8
     requires nodes.length <= MAX_ORIGIN_NODES
     requires rev_offsets.length >= nodes.length + 1u64
     requires rev_parents.length >= dependencies.length
@@ -469,13 +469,13 @@ public machine validate_origin_inventory_csr_bfs(
                         false -> {
                             zero_u64_slice(rev_offsets, node_count + 1u64, 0u64);
                             let seed_len: u64 = seed_origins_queue(nodes, reached, worklist, 0u64, 0u64);
-                            let bfs_ok: bool = match dependencies.length > 0u64 && seed_len > 0u64 && seed_len <= worklist.length {
+                            let bfs_ok: bool8 = match dependencies.length > 0u64 && seed_len > 0u64 && seed_len <= worklist.length {
                                 true -> {
-                                    let counted: bool = count_rev_edges(dependencies, node_count, rev_offsets, 0u64);
+                                    let counted: bool8 = count_rev_edges(dependencies, node_count, rev_offsets, 0u64);
                                     match counted && prefix_sum_offsets(rev_offsets, node_count, 0u64, 0u64) {
                                         false -> false,
                                         true -> {
-                                            let filled: bool = fill_rev_csr(dependencies, node_count, rev_offsets, rev_parents, 0u64);
+                                            let filled: bool8 = fill_rev_csr(dependencies, node_count, rev_offsets, rev_parents, 0u64);
                                             restore_offsets(rev_offsets, node_count);
                                             match filled {
                                                 false -> false,
@@ -512,7 +512,7 @@ public machine validate_origin_inventory_csr_bfs(
 
     machine seed_origins_queue(
         node_list: @[OriginNodeFacts],
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         wl: @mutable [u64],
         node_index: u64,
         len: u64
@@ -543,7 +543,7 @@ public machine validate_origin_inventory_csr_bfs(
         n_count: u64,
         offsets: @mutable [u64],
         edge_index: u64
-    ) -> bool
+    ) -> bool8
         requires n_count <= MAX_ORIGIN_NODES && offsets.length >= n_count + 1u64 && edge_index <= deps.length && deps.length <= MAX_ORIGIN_DEPENDENCIES
         terminates by deps.length - edge_index {
         transition edge_index < deps.length {
@@ -573,7 +573,7 @@ public machine validate_origin_inventory_csr_bfs(
         n_count: u64,
         node_index: u64,
         running_sum: u64
-    ) -> bool
+    ) -> bool8
         requires n_count <= MAX_ORIGIN_NODES && offsets.length >= n_count + 1u64 && node_index <= n_count && running_sum <= MAX_ORIGIN_DEPENDENCIES
         terminates by n_count - node_index {
         transition node_index < n_count {
@@ -601,7 +601,7 @@ public machine validate_origin_inventory_csr_bfs(
         cursors: @mutable [u64],
         parents: @mutable [u64],
         edge_index: u64
-    ) -> bool
+    ) -> bool8
         requires n_count <= MAX_ORIGIN_NODES && cursors.length >= n_count + 1u64 && edge_index <= deps.length && deps.length <= MAX_ORIGIN_DEPENDENCIES
         terminates by deps.length - edge_index {
         transition edge_index < deps.length {
@@ -656,7 +656,7 @@ public machine validate_origin_inventory_csr_bfs(
         parents: @[u64],
         pos: u64,
         end_pos: u64,
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         wl: @mutable [u64],
         stack_len: u64
     ) -> PushChildrenResult
@@ -692,11 +692,11 @@ public machine validate_origin_inventory_csr_bfs(
         n_count: u64,
         offsets: @[u64],
         parents: @[u64],
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         wl: @mutable [u64],
         stack_len: u64,
         budget: u64
-    ) -> bool
+    ) -> bool8
         requires n_count <= MAX_ORIGIN_NODES && offsets.length >= n_count + 1u64
         requires flags.length >= n_count && wl.length >= n_count && stack_len <= wl.length
         terminates by budget {
@@ -728,10 +728,10 @@ public machine validate_origin_inventory_csr_bfs(
     }
 
     machine all_reached(
-        flags: @[bool],
+        flags: @[bool8],
         n_count: u64,
         node_index: u64
-    ) -> bool
+    ) -> bool8
         requires n_count <= flags.length && node_index <= n_count
         terminates by n_count - node_index {
         transition node_index < n_count {
@@ -751,7 +751,7 @@ public machine resolve_scalar_storage_origins_csr_dfs(
     dependencies: @[OriginDependency],
     fwd_offsets: @mutable [u64],
     fwd_children: @mutable [u64],
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     worklist: @mutable [u64]
 ) -> ScalarOriginResolution
     requires nodes.length <= MAX_ORIGIN_NODES
@@ -781,11 +781,11 @@ public machine resolve_scalar_storage_origins_csr_dfs(
                 false -> {
                     zero_u64_slice(fwd_offsets, node_count + 1u64, 0u64);
                     zero_bool_slice(seen, node_count, 0u64);
-                    let counted: bool = count_fwd_edges(dependencies, node_count, fwd_offsets, 0u64);
+                    let counted: bool8 = count_fwd_edges(dependencies, node_count, fwd_offsets, 0u64);
                     match counted && prefix_sum_offsets(fwd_offsets, node_count, 0u64, 0u64) {
                         false -> fail_unknown,
                         true -> {
-                            let filled: bool = fill_fwd_csr(dependencies, node_count, fwd_offsets, fwd_children, 0u64);
+                            let filled: bool8 = fill_fwd_csr(dependencies, node_count, fwd_offsets, fwd_children, 0u64);
                             restore_offsets(fwd_offsets, node_count);
                             match filled {
                                 false -> fail_unknown,
@@ -819,7 +819,7 @@ public machine resolve_scalar_storage_origins_csr_dfs(
     }
 
     machine zero_bool_slice(
-        items: @mutable [bool],
+        items: @mutable [bool8],
         limit_count: u64,
         item_index: u64
     )
@@ -839,7 +839,7 @@ public machine resolve_scalar_storage_origins_csr_dfs(
         n_count: u64,
         offsets: @mutable [u64],
         edge_index: u64
-    ) -> bool
+    ) -> bool8
         requires n_count <= MAX_ORIGIN_NODES && offsets.length >= n_count + 1u64 && edge_index <= deps.length && deps.length <= MAX_ORIGIN_DEPENDENCIES
         terminates by deps.length - edge_index {
         transition edge_index < deps.length {
@@ -873,7 +873,7 @@ public machine resolve_scalar_storage_origins_csr_dfs(
         n_count: u64,
         node_index: u64,
         running_sum: u64
-    ) -> bool
+    ) -> bool8
         requires n_count <= MAX_ORIGIN_NODES && offsets.length >= n_count + 1u64 && node_index <= n_count && running_sum <= MAX_ORIGIN_DEPENDENCIES
         terminates by n_count - node_index {
         transition node_index < n_count {
@@ -901,7 +901,7 @@ public machine resolve_scalar_storage_origins_csr_dfs(
         cursors: @mutable [u64],
         children: @mutable [u64],
         edge_index: u64
-    ) -> bool
+    ) -> bool8
         requires n_count <= MAX_ORIGIN_NODES && cursors.length >= n_count + 1u64 && edge_index <= deps.length && deps.length <= MAX_ORIGIN_DEPENDENCIES
         terminates by deps.length - edge_index {
         transition edge_index < deps.length {
@@ -960,7 +960,7 @@ public machine resolve_scalar_storage_origins_csr_dfs(
         children: @[u64],
         pos: u64,
         end_pos: u64,
-        seen_flags: @mutable [bool],
+        seen_flags: @mutable [bool8],
         wl: @mutable [u64],
         stack_len: u64
     ) -> PushChildrenResult
@@ -997,7 +997,7 @@ public machine resolve_scalar_storage_origins_csr_dfs(
         n_count: u64,
         offsets: @[u64],
         children: @[u64],
-        seen_flags: @mutable [bool],
+        seen_flags: @mutable [bool8],
         wl: @mutable [u64],
         stack_len: u64,
         widths: u64,

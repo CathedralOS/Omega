@@ -133,7 +133,7 @@ public data FlatRuntimePlanRow [copy] {
 }
 
 public data TaskRuntimeSelection [copy] {
-    requirement_in_scope: bool;
+    requirement_in_scope: bool8;
     requirement_owner_path: u64;
     requirement_owner_pkg: u64;
     authored_requirement_identity: u64;
@@ -143,10 +143,10 @@ public data TaskActivationDemand [copy] {
     origin: u64;
     storage: u64;
     // Caller origin fields
-    caller_boundary_reached: bool;
+    caller_boundary_reached: bool8;
     caller_entry_id: u64;
     prepared_worker_entry_id: u64;
-    has_prepared_worker: bool;
+    has_prepared_worker: bool8;
     // TaskRuntime origin fields
     runtime: TaskRuntimeSelection;
     // Demand metadata
@@ -155,7 +155,7 @@ public data TaskActivationDemand [copy] {
     entry_fingerprint: u64;
     arg_count: u64;
     args: [ArgumentShape; 8];
-    may_suspend: bool;
+    may_suspend: bool8;
     crossing_count: u64;
     crossings: [SuspensionCrossingRow; 8];
 }
@@ -164,10 +164,10 @@ public data FlatTaskActivationDemand [copy] {
     origin: u64;
     storage: u64;
     // Caller origin fields
-    caller_boundary_reached: bool;
+    caller_boundary_reached: bool8;
     caller_entry_id: u64;
     prepared_worker_entry_id: u64;
-    has_prepared_worker: bool;
+    has_prepared_worker: bool8;
     // TaskRuntime origin fields
     runtime: TaskRuntimeSelection;
     // Demand metadata
@@ -176,7 +176,7 @@ public data FlatTaskActivationDemand [copy] {
     entry_fingerprint: u64;
     arg_start: u64;
     arg_count: u64;
-    may_suspend: bool;
+    may_suspend: bool8;
     crossing_start: u64;
     crossing_count: u64;
 }
@@ -207,7 +207,7 @@ machine clamp_u64(
 
 public machine is_power_of_two_u64(
     v: u64
-) -> bool {
+) -> bool8 {
     v > 0 && ((v & (v - 1)) == 0)
 }
 
@@ -450,7 +450,7 @@ machine claims_has_zero(
     arr: @[u64],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= arr.length
     terminates by n - i {
     transition i < n {
@@ -538,7 +538,7 @@ machine prefix_has_place(
     j: u64,
     limit: u64,
     place: u64
-) -> bool
+) -> bool8
     requires j <= limit && limit <= carries.length
     terminates by limit - j {
     transition j < limit {
@@ -556,7 +556,7 @@ machine prefix_has_claim(
     j: u64,
     limit: u64,
     claim: u64
-) -> bool
+) -> bool8
     requires j <= limit && limit <= claims.length
     terminates by limit - j {
     transition j < limit {
@@ -573,7 +573,7 @@ machine check_claims_unique_loop(
     claims: @[u64],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= claims.length
     terminates by n - i {
     transition i < n {
@@ -617,7 +617,7 @@ machine check_crossings_order_loop(
     crossings: @[SuspensionCrossingRow],
     i: u64,
     n: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_id: u64
 ) -> u64
     requires i <= n && n <= crossings.length
@@ -650,7 +650,7 @@ machine check_crossings_order_loop(
 }
 
 public machine validate_crossings(
-    may_suspend: bool,
+    may_suspend: bool8,
     crossings: @[SuspensionCrossingRow],
     count: u64
 ) -> u64 {
@@ -681,7 +681,7 @@ machine plans_method_counts_valid(
     plans: @[RuntimePlanRow],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= plans.length
     terminates by n - i {
     transition i < n {
@@ -701,7 +701,7 @@ machine plan_has_method(
     owner: u64,
     pkg: u64,
     req_id: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= methods.length
     terminates by n - i {
     transition i < n {
@@ -950,7 +950,7 @@ machine claims_span_has_zero(
     claim_start: u64,
     offset: u64,
     claim_count: u64
-) -> bool
+) -> bool8
     requires claim_start <= claims.length && claim_count <= claims.length - claim_start && offset <= claim_count
     terminates by claim_count - offset {
     transition offset < claim_count {
@@ -1046,7 +1046,7 @@ machine claims_span_strictly_sorted(
     claim_start: u64,
     offset: u64,
     claim_count: u64
-) -> bool
+) -> bool8
     requires claim_start <= claims.length && claim_count <= claims.length - claim_start && offset <= claim_count
     terminates by claim_count - offset {
     transition offset < claim_count {
@@ -1064,7 +1064,7 @@ machine flat_carries_places_strictly_sorted(
     carry_start: u64,
     offset: u64,
     carry_count: u64
-) -> bool
+) -> bool8
     requires carry_start <= carries.length && carry_count <= carries.length - carry_start && offset <= carry_count
     terminates by carry_count - offset {
     transition offset < carry_count {
@@ -1206,7 +1206,7 @@ machine has_adjacent_dup_u64(
     arr: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= arr.length && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -1222,7 +1222,7 @@ machine has_adjacent_dup_u64(
 machine sort_u64_has_dup(
     scratch: @mutable [u64],
     count: u64
-) -> bool
+) -> bool8
     requires count <= scratch.length {
     match count <= 1u64 {
         true -> false,
@@ -1241,7 +1241,7 @@ machine prefix_has_flat_place(
     prior_offset: u64,
     limit_offset: u64,
     place: u64
-) -> bool
+) -> bool8
     requires carry_start <= carries.length && carry_count <= carries.length - carry_start && limit_offset <= carry_count && prior_offset <= limit_offset
     terminates by limit_offset - prior_offset {
     transition prior_offset < limit_offset {
@@ -1261,7 +1261,7 @@ machine prefix_has_claim_span(
     prior_offset: u64,
     limit_offset: u64,
     claim: u64
-) -> bool
+) -> bool8
     requires claim_start <= claims.length && claim_count <= claims.length - claim_start && limit_offset <= claim_count && prior_offset <= limit_offset
     terminates by limit_offset - prior_offset {
     transition prior_offset < limit_offset {
@@ -1279,7 +1279,7 @@ machine check_claims_span_unique_linear(
     claim_start: u64,
     offset: u64,
     claim_count: u64
-) -> bool
+) -> bool8
     requires claim_start <= claims.length && claim_count <= claims.length - claim_start && offset <= claim_count
     terminates by claim_count - offset {
     transition offset < claim_count {
@@ -1297,7 +1297,7 @@ machine check_claims_span_unique_loop(
     claim_start: u64,
     offset: u64,
     claim_count: u64
-) -> bool
+) -> bool8
     requires claim_start <= claims.length && claim_count <= claims.length - claim_start && offset <= claim_count {
     match claims_span_strictly_sorted(claims, claim_start, offset, claim_count) {
         true -> true,
@@ -1459,7 +1459,7 @@ machine check_flat_crossings_order_loop(
     crossing_count: u64,
     carries: @[FlatLiveCarryRow],
     claims: @[u64],
-    has_prev: bool,
+    has_prev: bool8,
     prev_id: u64
 ) -> u64
     requires crossing_start <= crossings.length && crossing_count <= crossings.length - crossing_start && offset <= crossing_count
@@ -1499,7 +1499,7 @@ machine check_flat_crossings_order_indexed_loop(
     carries: @[FlatLiveCarryRow],
     claims: @[u64],
     u64_scratch: @mutable [u64],
-    has_prev: bool,
+    has_prev: bool8,
     prev_id: u64
 ) -> u64
     requires crossing_start <= crossings.length && crossing_count <= crossings.length - crossing_start && offset <= crossing_count
@@ -1543,7 +1543,7 @@ machine check_flat_crossings_order_indexed_loop(
 }
 
 public machine validate_crossings_csr(
-    may_suspend: bool,
+    may_suspend: bool8,
     crossings: @[FlatSuspensionCrossingRow],
     crossing_start: u64,
     crossing_count: u64,
@@ -1567,7 +1567,7 @@ public machine validate_crossings_csr(
 // Unbounded O(N log N) crossing validator using caller-supplied u64 scratch for unsorted place/claim spans
 // (O(N) zero-scratch fast path whenever live places and claims are strictly ascending).
 public machine validate_crossings_csr_indexed_into(
-    may_suspend: bool,
+    may_suspend: bool8,
     crossings: @[FlatSuspensionCrossingRow],
     crossing_start: u64,
     crossing_count: u64,
@@ -1601,7 +1601,7 @@ machine flat_plans_spans_valid(
     plan_index: u64,
     plan_count: u64,
     methods_len: u64
-) -> bool
+) -> bool8
     requires plan_index <= plan_count && plan_count <= plans.length
     terminates by plan_count - plan_index {
     transition plan_index < plan_count {

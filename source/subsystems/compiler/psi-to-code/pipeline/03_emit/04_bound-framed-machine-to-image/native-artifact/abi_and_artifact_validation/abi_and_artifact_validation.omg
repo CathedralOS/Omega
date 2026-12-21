@@ -33,7 +33,7 @@ machine scalar_params_match_loop(
     declared: @[ScalarParamRow],
     retained: @[ScalarParamRow],
     index: u64
-) -> bool
+) -> bool8
     requires declared.length == retained.length && index <= declared.length
     terminates by declared.length - index {
     match index >= declared.length {
@@ -53,7 +53,7 @@ machine structural_params_match_loop(
     declared: @[StructuralParamRow],
     retained: @[StructuralParamRow],
     index: u64
-) -> bool
+) -> bool8
     requires declared.length == retained.length && index <= declared.length
     terminates by declared.length - index {
     match index >= declared.length {
@@ -61,7 +61,7 @@ machine structural_params_match_loop(
         false -> {
             let d: StructuralParamRow = declared[index];
             let r: StructuralParamRow = retained[index];
-            let eq: bool = d.position == index && r.position == index && d.slot_id == r.slot_id && d.structural_type == r.structural_type && d.multiplicity == r.multiplicity
+            let eq: bool8 = d.position == index && r.position == index && d.slot_id == r.slot_id && d.structural_type == r.structural_type && d.multiplicity == r.multiplicity
                 && d.access <= ACCESS_WRITE_ONLY_BORROW && d.access == r.access && d.qualifications_hash == r.qualifications_hash;
             match eq {
                 false -> false,
@@ -76,12 +76,12 @@ public machine matches_terminal_machine_abi(
     retained_attachment: u64,
     declared_scalars: @[ScalarParamRow],
     retained_scalars: @[ScalarParamRow],
-    has_scalar_result: bool,
+    has_scalar_result: bool8,
     declared_result: ScalarParamRow,
     retained_result: ScalarParamRow,
     declared_structurals: @[StructuralParamRow],
     retained_structurals: @[StructuralParamRow]
-) -> bool {
+) -> bool8 {
     match declared_attachment == retained_attachment && has_scalar_result && declared_result.value_id == retained_result.value_id && declared_result.scalar_type_tag == retained_result.scalar_type_tag
             && declared_scalars.length == retained_scalars.length && declared_structurals.length == retained_structurals.length {
         false -> false,
@@ -94,11 +94,11 @@ public machine validate_wasm_header_and_name(
     profile: u64,
     wasm_bytes: @[u8],
     file_name_len: u64
-) -> bool {
+) -> bool8 {
     match file_name_len > 0u64 && wasm_bytes.length >= 8u64 {
         false -> false,
         true -> {
-            let magic_ok: bool = wasm_bytes[0u64] == 0x00u8 && wasm_bytes[1u64] == 0x61u8 && wasm_bytes[2u64] == 0x73u8 && wasm_bytes[3u64] == 0x6du8;
+            let magic_ok: bool8 = wasm_bytes[0u64] == 0x00u8 && wasm_bytes[1u64] == 0x61u8 && wasm_bytes[2u64] == 0x73u8 && wasm_bytes[3u64] == 0x6du8;
             match magic_ok {
                 false -> false,
                 true ->
@@ -117,10 +117,10 @@ public machine validate_wasm_header_and_name(
 
 public machine signed_immediate_fits_declared(
     value: i64,
-    is_signed_integer: bool,
-    has_known_width: bool,
+    is_signed_integer: bool8,
+    has_known_width: bool8,
     width_bits: u64
-) -> bool {
+) -> bool8 {
     match is_signed_integer && has_known_width {
         false -> false,
         true ->

@@ -22,13 +22,13 @@ public data MemLoc [copy] {
 
 public data DecodedInsn [copy] {
     reads_lo: u64;
-    reads_flags: bool;
+    reads_flags: bool8;
     writes_lo: u64;
-    writes_flags: bool;
+    writes_flags: bool8;
     mem_kind: u8;
     mem_loc: MemLoc;
     latency: u16;
-    is_barrier: bool;
+    is_barrier: bool8;
 }
 
 public data SchedulerWorkspace {
@@ -47,21 +47,21 @@ public data SchedEdge [copy] {
 }
 
 public data ScheduleResult [copy] {
-    ok: bool;
-    changed: bool;
+    ok: bool8;
+    changed: bool8;
     count: u64;
 }
 
 public data ScheduleSliceResult [copy] {
-    ok: bool;
-    changed: bool;
+    ok: bool8;
+    changed: bool8;
     count: u64;
     edge_count: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 data DagBuildState [copy] {
-    ok: bool;
+    ok: bool8;
     edge_count: u64;
 }
 
@@ -80,7 +80,7 @@ public machine gpr_or_sp_mask(
 public machine may_alias_loc(
     a: MemLoc,
     b: MemLoc
-) -> bool
+) -> bool8
     reaches none {
     match a.kind == LOC_BASE_OFFSET && b.kind == LOC_BASE_OFFSET && a.base == b.base {
         false -> true,
@@ -103,7 +103,7 @@ public machine mem_may_alias_across(
     a: MemLoc,
     b: MemLoc,
     modified_lo: u64
-) -> bool
+) -> bool8
     reaches none {
     match a.kind == LOC_BASE_OFFSET && b.kind == LOC_BASE_OFFSET && a.base == b.base {
         false -> true,
@@ -171,7 +171,7 @@ public machine schedule_region_slice(
                             let _suffix: u64 = write_identity_u32(order_out, n, count);
                             let _clr: u64 = clear_nodes_slice(in_degree, height, earliest, 0u64, n);
                             succ_offsets[0u64] = 0u64;
-                            let has_barrier: bool = region_has_barrier_slice(@insns[0u64..n], 0u64, n);
+                            let has_barrier: bool8 = region_has_barrier_slice(@insns[0u64..n], 0u64, n);
                             let dag: DagBuildState = build_dag_outer_slice(@insns[0u64..n], succ_offsets, edges, in_degree, 0u64, n, has_barrier, 0u64);
                             match !dag.ok {
                                 true -> ScheduleSliceResult {
@@ -197,7 +197,7 @@ public machine schedule_region_slice(
                                         0u64,
                                         0u32
                                     );
-                                    let diff: bool = is_non_identity_u32(@order_out[..], 0u64, n);
+                                    let diff: bool8 = is_non_identity_u32(@order_out[..], 0u64, n);
                                     ScheduleSliceResult {
                                         ok: emitted == n,
                                         changed: diff,
@@ -218,7 +218,7 @@ public machine schedule_region_slice(
         insns: @[DecodedInsn],
         idx: u64,
         n: u64
-    ) -> bool
+    ) -> bool8
         requires insns.length == n && idx <= n
         reaches none
         terminates by n - idx {
@@ -313,14 +313,14 @@ public machine schedule_region_slice(
             true -> {
                 let a: DecodedInsn = insns[i];
                 let b: DecodedInsn = insns[j];
-                let barrier_hit: bool = a.is_barrier || b.is_barrier || a.mem_kind > MEM_STORE || b.mem_kind > MEM_STORE;
-                let raw_hit: bool = ((a.writes_lo & b.reads_lo) != 0u64) || (a.writes_flags && b.reads_flags);
-                let waw_hit: bool = ((a.writes_lo & b.writes_lo) != 0u64) || (a.writes_flags && b.writes_flags);
-                let war_hit: bool = ((a.reads_lo & b.writes_lo) != 0u64) || (a.reads_flags && b.writes_flags);
-                let mem_sl: bool = a.mem_kind == MEM_STORE && b.mem_kind == MEM_LOAD && mem_may_alias_across(a.mem_loc, b.mem_loc, mod_lo);
-                let mem_ls: bool = a.mem_kind == MEM_LOAD && b.mem_kind == MEM_STORE && mem_may_alias_across(a.mem_loc, b.mem_loc, mod_lo);
-                let mem_ss: bool = a.mem_kind == MEM_STORE && b.mem_kind == MEM_STORE && mem_may_alias_across(a.mem_loc, b.mem_loc, mod_lo);
-                let has_dep: bool = barrier_hit || raw_hit || waw_hit || war_hit || mem_sl || mem_ls || mem_ss;
+                let barrier_hit: bool8 = a.is_barrier || b.is_barrier || a.mem_kind > MEM_STORE || b.mem_kind > MEM_STORE;
+                let raw_hit: bool8 = ((a.writes_lo & b.reads_lo) != 0u64) || (a.writes_flags && b.reads_flags);
+                let waw_hit: bool8 = ((a.writes_lo & b.writes_lo) != 0u64) || (a.writes_flags && b.writes_flags);
+                let war_hit: bool8 = ((a.reads_lo & b.writes_lo) != 0u64) || (a.reads_flags && b.writes_flags);
+                let mem_sl: bool8 = a.mem_kind == MEM_STORE && b.mem_kind == MEM_LOAD && mem_may_alias_across(a.mem_loc, b.mem_loc, mod_lo);
+                let mem_ls: bool8 = a.mem_kind == MEM_LOAD && b.mem_kind == MEM_STORE && mem_may_alias_across(a.mem_loc, b.mem_loc, mod_lo);
+                let mem_ss: bool8 = a.mem_kind == MEM_STORE && b.mem_kind == MEM_STORE && mem_may_alias_across(a.mem_loc, b.mem_loc, mod_lo);
+                let has_dep: bool8 = barrier_hit || raw_hit || waw_hit || war_hit || mem_sl || mem_ls || mem_ss;
                 match !has_dep {
                     true -> build_dag_inner_slice(insns, edges, in_degree, i, j + 1u64, n, mod_lo | b.writes_lo, edge_cursor),
                     false ->
@@ -371,7 +371,7 @@ public machine schedule_region_slice(
         in_degree: @mutable [u32],
         i: u64,
         n: u64,
-        has_barrier: bool,
+        has_barrier: bool8,
         edge_cursor: u64
     ) -> DagBuildState
         requires insns.length == n && n <= 4294967295u64 && succ_offsets.length >= n + 1u64 && in_degree.length >= n && i <= n && edge_cursor <= edges.length
@@ -500,7 +500,7 @@ public machine schedule_region_slice(
         best: u64,
         n: u64,
         cyc: u32
-    ) -> bool
+    ) -> bool8
         requires height.length >= n && earliest.length >= n && cand < n && best < n
         reaches none {
         let cs: u32 = stall_of(earliest[cand], cyc);
@@ -656,7 +656,7 @@ public machine schedule_region_slice(
         order_out: @[u32],
         idx: u64,
         n: u64
-    ) -> bool
+    ) -> bool8
         requires order_out.length >= n && idx <= n
         reaches none
         terminates by n - idx {

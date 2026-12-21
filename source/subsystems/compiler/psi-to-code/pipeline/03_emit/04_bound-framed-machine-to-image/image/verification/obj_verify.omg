@@ -41,37 +41,37 @@ public data VerifiedImageResult [copy] {
 }
 
 data ReadU16 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u16;
 }
 
 data ReadU32 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u32;
 }
 
 data ReadU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
 data ElfLoadScan [copy] {
     error: u8;
     load_count: u64;
-    entry_covered: bool;
+    entry_covered: bool8;
 }
 
 data PeSectionScan [copy] {
     error: u8;
-    entry_covered: bool;
+    entry_covered: bool8;
 }
 
 data MachoCommandScan [copy] {
     error: u8;
     segment_count: u64;
-    has_entry: bool;
+    has_entry: bool8;
     entry_offset: u64;
-    has_codesig: bool;
+    has_codesig: bool8;
     cursor: u64;
 }
 
@@ -107,13 +107,13 @@ machine verify_ok(
 
 machine is_power_of_two_u64(
     value: u64
-) -> bool {
+) -> bool8 {
     value != 0u64 && (value & (value - 1u64)) == 0u64
 }
 
 machine is_power_of_two_u32(
     value: u32
-) -> bool {
+) -> bool8 {
     value != 0u32 && (value & (value - 1u32)) == 0u32
 }
 
@@ -142,7 +142,7 @@ machine ranges_overlap(
     len_a: u64,
     start_b: u64,
     len_b: u64
-) -> bool {
+) -> bool8 {
     match len_a == 0u64 || len_b == 0u64 {
         true -> false,
         false -> {
@@ -181,7 +181,7 @@ machine read_u16_le_at(
         false -> ReadU16 { ok: false, value: 0u16 },
         true -> {
             let r: |cb|::OptU16 = |cb|::u16_at(bytes, base + delta);
-            ReadU16 { ok: r.some, value: r.value }
+            ReadU16 { ok: r.some == true, value: r.value }
         }
     }
 }
@@ -195,7 +195,7 @@ machine read_u32_le_at(
         false -> ReadU32 { ok: false, value: 0u32 },
         true -> {
             let r: |cb|::OptU32 = |cb|::u32_at(bytes, base + delta);
-            ReadU32 { ok: r.some, value: r.value }
+            ReadU32 { ok: r.some == true, value: r.value }
         }
     }
 }
@@ -220,7 +220,7 @@ machine read_u64_le_at(
         false -> ReadU64 { ok: false, value: 0u64 },
         true -> {
             let r: |cb|::OptU64 = |cb|::u64_at(bytes, base + delta);
-            ReadU64 { ok: r.some, value: r.value }
+            ReadU64 { ok: r.some == true, value: r.value }
         }
     }
 }
@@ -232,11 +232,11 @@ public machine verify_binary_image(
     match bytes.length < 4u64 {
         true -> verify_err(VERIFY_ERR_TRUNCATED_HEADER),
         false -> {
-            let is_elf: bool = bytes[0u64] == 127u8 && bytes[1u64] == 69u8 && bytes[2u64] == 76u8 && bytes[3u64] == 70u8;
+            let is_elf: bool8 = bytes[0u64] == 127u8 && bytes[1u64] == 69u8 && bytes[2u64] == 76u8 && bytes[3u64] == 70u8;
             match is_elf {
                 true -> verify_elf64_image(bytes),
                 false -> {
-                    let is_mz: bool = bytes[0u64] == 77u8 && bytes[1u64] == 90u8;
+                    let is_mz: bool8 = bytes[0u64] == 77u8 && bytes[1u64] == 90u8;
                     match is_mz {
                         true -> verify_pe64_image(bytes),
                         false -> {
@@ -311,7 +311,7 @@ machine elf_scan_program_headers(
     e_entry: u64,
     index: u64,
     load_count: u64,
-    entry_covered: bool
+    entry_covered: bool8
 ) -> ElfLoadScan
     requires e_phoff <= bytes.length
     requires ph <= bytes.length
@@ -370,8 +370,8 @@ machine elf_scan_program_headers(
                                                         entry_covered: false
                                                     },
                                                 false -> {
-                                                    let file_ok: bool = p_offset <= bytes.length && p_filesz <= bytes.length - p_offset;
-                                                    let vm_ok: bool = p_vaddr <= 18446744073709551615u64 - p_memsz;
+                                                    let file_ok: bool8 = p_offset <= bytes.length && p_filesz <= bytes.length - p_offset;
+                                                    let vm_ok: bool8 = p_vaddr <= 18446744073709551615u64 - p_memsz;
                                                     match p_filesz > p_memsz || !file_ok || !vm_ok {
                                                         true -> ElfLoadScan {
                                                                 error: VERIFY_ERR_OUT_OF_BOUNDS_REGION,
@@ -379,7 +379,7 @@ machine elf_scan_program_headers(
                                                                 entry_covered: false
                                                             },
                                                         false -> {
-                                                            let align_bad: bool = (p_align != 0u64 && !is_power_of_two_u64(p_align)) || (p_align > 1u64
+                                                            let align_bad: bool8 = (p_align != 0u64 && !is_power_of_two_u64(p_align)) || (p_align > 1u64
                                                                 && (p_offset & (p_align - 1u64)) != (p_vaddr & (p_align - 1u64)));
                                                             match align_bad {
                                                                 true ->
@@ -402,7 +402,7 @@ machine elf_scan_program_headers(
                                                                     match ov_err != VERIFY_OK {
                                                                         true -> ElfLoadScan { error: ov_err, load_count: 0u64, entry_covered: false },
                                                                         false -> {
-                                                                            let covers_entry: bool = entry_covered || ((p_flags & 1u32) != 0u32
+                                                                            let covers_entry: bool8 = entry_covered || ((p_flags & 1u32) != 0u32
                                                                                 && e_entry >= p_vaddr && e_entry - p_vaddr < p_filesz);
                                                                             elf_scan_program_headers(
                                                                                 bytes,
@@ -455,7 +455,7 @@ machine elf_scan_section_headers(
                     match !(st.ok && so.ok && ss.ok) {
                         true -> VERIFY_ERR_TRUNCATED_HEADER,
                         false -> {
-                            let sh_in_bounds: bool = so.value <= bytes.length && ss.value <= bytes.length - so.value;
+                            let sh_in_bounds: bool8 = so.value <= bytes.length && ss.value <= bytes.length - so.value;
                             match st.value != 8u32 && !sh_in_bounds {
                                 true -> VERIFY_ERR_OUT_OF_BOUNDS_REGION,
                                 false -> elf_scan_section_headers(bytes, sh + 64u64, e_shnum, index + 1u64)
@@ -475,7 +475,7 @@ public machine verify_elf64_image(
     match bytes.length < 64u64 {
         true -> verify_err(VERIFY_ERR_TRUNCATED_HEADER),
         false -> {
-            let magic_ok: bool = bytes[0u64] == 127u8 && bytes[1u64] == 69u8 && bytes[2u64] == 76u8 && bytes[3u64] == 70u8;
+            let magic_ok: bool8 = bytes[0u64] == 127u8 && bytes[1u64] == 69u8 && bytes[2u64] == 76u8 && bytes[3u64] == 70u8;
             match !magic_ok {
                 true -> verify_err(VERIFY_ERR_INVALID_MAGIC),
                 false -> {
@@ -497,7 +497,7 @@ public machine verify_elf64_image(
                             match e_type != 2u16 && e_type != 3u16 {
                                 true -> verify_err(VERIFY_ERR_INVALID_HEADER_LAYOUT),
                                 false -> {
-                                    let arch_ok: bool = e_mach_r.value == 62u16 || e_mach_r.value == 183u16;
+                                    let arch_ok: bool8 = e_mach_r.value == 62u16 || e_mach_r.value == 183u16;
                                     match !arch_ok {
                                         true -> verify_err(VERIFY_ERR_UNSUPPORTED_MACHINE),
                                         false -> {
@@ -518,7 +518,7 @@ public machine verify_elf64_image(
                                                     match e_phoff <= bytes.length && ph_bytes <= bytes.length - e_phoff {
                                                         false -> verify_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION),
                                                         true -> {
-                                                            let init_covered: bool = e_type == 3u16 && e_entry_r.value == 0u64;
+                                                            let init_covered: bool8 = e_type == 3u16 && e_entry_r.value == 0u64;
                                                             let scan: ElfLoadScan = elf_scan_program_headers(
                                                                 bytes,
                                                                 e_phoff,
@@ -659,7 +659,7 @@ machine pe_scan_sections(
     size_of_image: u64,
     size_of_headers: u64,
     index: u64,
-    entry_covered: bool
+    entry_covered: bool8
 ) -> PeSectionScan
     requires sections_offset <= bytes.length
     requires header <= bytes.length
@@ -697,17 +697,17 @@ machine pe_scan_sections(
                                         true -> PeSectionScan { error: VERIFY_ERR_INVALID_ALIGNMENT, entry_covered: false },
                                         false -> {
                                             let span_rva: u64 = max_u64(virtual_size, raw_size);
-                                            let rva_ok: bool = virtual_address <= size_of_image && span_rva <= size_of_image - virtual_address;
+                                            let rva_ok: bool8 = virtual_address <= size_of_image && span_rva <= size_of_image - virtual_address;
                                             match virtual_address < size_of_headers || !rva_ok {
                                                 true -> PeSectionScan { error: VERIFY_ERR_OUT_OF_BOUNDS_REGION, entry_covered: false },
                                                 false -> {
-                                                    let raw_align_bad: bool = raw_size > 0u64 && (((raw_size & (file_alignment - 1u64)) != 0u64)
+                                                    let raw_align_bad: bool8 = raw_size > 0u64 && (((raw_size & (file_alignment - 1u64)) != 0u64)
                                                         || ((raw_offset & (file_alignment - 1u64)) != 0u64));
                                                     match raw_align_bad {
                                                         true -> PeSectionScan { error: VERIFY_ERR_INVALID_ALIGNMENT, entry_covered: false },
                                                         false -> {
-                                                            let raw_in_file: bool = raw_offset <= bytes.length && raw_size <= bytes.length - raw_offset;
-                                                            let raw_bounds_bad: bool = raw_size > 0u64 && (raw_offset < size_of_headers || !raw_in_file);
+                                                            let raw_in_file: bool8 = raw_offset <= bytes.length && raw_size <= bytes.length - raw_offset;
+                                                            let raw_bounds_bad: bool8 = raw_size > 0u64 && (raw_offset < size_of_headers || !raw_in_file);
                                                             match raw_bounds_bad {
                                                                 true -> PeSectionScan { error: VERIFY_ERR_OUT_OF_BOUNDS_REGION, entry_covered: false },
                                                                 false -> {
@@ -724,7 +724,7 @@ machine pe_scan_sections(
                                                                     match ov_err != VERIFY_OK {
                                                                         true -> PeSectionScan { error: ov_err, entry_covered: false },
                                                                         false -> {
-                                                                            let covers_entry: bool = entry_covered || ((characteristics & 536870912u32) != 0u32
+                                                                            let covers_entry: bool8 = entry_covered || ((characteristics & 536870912u32) != 0u32
                                                                                 && entry_rva >= virtual_address && entry_rva - virtual_address < raw_size);
                                                                             pe_scan_sections(
                                                                                 bytes,
@@ -774,7 +774,7 @@ public machine verify_pe64_image(
                     match bytes.length >= 4u64 && pe_offset <= bytes.length - 4u64 {
                         false -> verify_err(VERIFY_ERR_INVALID_MAGIC),
                         true -> {
-                            let pe_sig_ok: bool = bytes[pe_offset] == 80u8 && bytes[pe_offset + 1u64] == 69u8 && bytes[pe_offset + 2u64] == 0u8
+                            let pe_sig_ok: bool8 = bytes[pe_offset] == 80u8 && bytes[pe_offset + 1u64] == 69u8 && bytes[pe_offset + 2u64] == 0u8
                                 && bytes[pe_offset + 3u64] == 0u8;
                             match !pe_sig_ok {
                                 true -> verify_err(VERIFY_ERR_INVALID_MAGIC),
@@ -787,7 +787,7 @@ public machine verify_pe64_image(
                                             let sect_cnt_r: ReadU16 = read_u16_le_at(bytes, coff, 2u64);
                                             let opt_sz_r: ReadU16 = read_u16_le_at(bytes, coff, 16u64);
                                             let coff_ch_r: ReadU16 = read_u16_le_at(bytes, coff, 18u64);
-                                            let mach_ok: bool = mach_r.value == 34404u16 || mach_r.value == 43620u16;
+                                            let mach_ok: bool8 = mach_r.value == 34404u16 || mach_r.value == 43620u16;
                                             match !mach_ok {
                                                 true -> verify_err(VERIFY_ERR_UNSUPPORTED_MACHINE),
                                                 false -> {
@@ -813,7 +813,7 @@ public machine verify_pe64_image(
                                                                             let file_align_r: ReadU32 = read_u32_le_at(bytes, optional, 36u64);
                                                                             let sz_image_r: ReadU32 = read_u32_le_at(bytes, optional, 56u64);
                                                                             let sz_headers_r: ReadU32 = read_u32_le_at(bytes, optional, 60u64);
-                                                                            let align_ok: bool = is_power_of_two_u32(sect_align_r.value) && is_power_of_two_u32(file_align_r.value)
+                                                                            let align_ok: bool8 = is_power_of_two_u32(sect_align_r.value) && is_power_of_two_u32(file_align_r.value)
                                                                                 && sect_align_r.value >= file_align_r.value;
                                                                             match !align_ok {
                                                                                 true -> verify_err(VERIFY_ERR_INVALID_ALIGNMENT),
@@ -828,16 +828,16 @@ public machine verify_pe64_image(
                                                                                                 true -> {
                                                                                                     let sections_offset: u64 = optional + optional_size;
                                                                                                     let sections_bytes: u64 = section_count * 40u64;
-                                                                                                    let fits_headers: bool = sections_offset <= size_of_headers
+                                                                                                    let fits_headers: bool8 = sections_offset <= size_of_headers
                                                                                                         && sections_bytes <= size_of_headers - sections_offset;
-                                                                                                    let fits_file: bool = sections_offset <= bytes.length
+                                                                                                    let fits_file: bool8 = sections_offset <= bytes.length
                                                                                                         && sections_bytes <= bytes.length - sections_offset;
                                                                                                     match fits_headers && fits_file {
                                                                                                         false -> verify_err(VERIFY_ERR_OUT_OF_BOUNDS_REGION),
                                                                                                         true -> {
                                                                                                             // IMAGE_FILE_DLL = 0x2000: only DLLs may omit an entry point (`entry_rva == 0`).
                                                                                                             let entry_rva: u64 = entry_rva_r.value as u64;
-                                                                                                            let init_covered: bool = (coff_ch_r.value & 8192u16) != 0u16
+                                                                                                            let init_covered: bool8 = (coff_ch_r.value & 8192u16) != 0u16
                                                                                                                 && entry_rva == 0u64;
                                                                                                             let sect_align: u64 = sect_align_r.value as u64;
                                                                                                             let file_align: u64 = file_align_r.value as u64;
@@ -934,9 +934,9 @@ machine macho_scan_sections(
                             let sect_addr: u64 = sa_r.value;
                             let sect_size: u64 = ss_r.value;
                             let sect_offset: u64 = so_r.value as u64;
-                            let is_zerofill: bool = (sf_r.value & 255u32) == 1u32;
-                            let vm_ok: bool = sect_addr >= vmaddr && sect_addr <= vm_end && sect_size <= vm_end - sect_addr;
-                            let file_ok: bool = is_zerofill || sect_size == 0u64 || (sect_offset >= fileoff && sect_offset <= file_end && sect_size <= file_end - sect_offset);
+                            let is_zerofill: bool8 = (sf_r.value & 255u32) == 1u32;
+                            let vm_ok: bool8 = sect_addr >= vmaddr && sect_addr <= vm_end && sect_size <= vm_end - sect_addr;
+                            let file_ok: bool8 = is_zerofill || sect_size == 0u64 || (sect_offset >= fileoff && sect_offset <= file_end && sect_size <= file_end - sect_offset);
                             match !vm_ok || !file_ok {
                                 true -> VERIFY_ERR_OUT_OF_BOUNDS_REGION,
                                 false -> macho_scan_sections(bytes, sect + 80u64, nsects, sect_index + 1u64, vmaddr, vm_end, fileoff, file_end)
@@ -1026,9 +1026,9 @@ machine macho_scan_commands(
     cmd_index: u64,
     cursor: u64,
     segment_count: u64,
-    has_entry: bool,
+    has_entry: bool8,
     entry_offset: u64,
-    has_codesig: bool
+    has_codesig: bool8
 ) -> MachoCommandScan
     requires commands_end <= bytes.length
     requires cursor <= commands_end
@@ -1135,7 +1135,7 @@ machine macho_scan_commands(
                                                                     let initprot: u32 = ip_r.value;
                                                                     let nsects: u64 = ns_r.value as u64;
                                                                     // W^X: VM_PROT_WRITE = 2, VM_PROT_EXECUTE = 4 (check both initprot and maxprot).
-                                                                    let wx_bad: bool = ((initprot & 2u32) != 0u32 && (initprot & 4u32) != 0u32)
+                                                                    let wx_bad: bool8 = ((initprot & 2u32) != 0u32 && (initprot & 4u32) != 0u32)
                                                                         || ((maxprot & 2u32) != 0u32 && (maxprot & 4u32) != 0u32);
                                                                     match wx_bad {
                                                                         true ->
@@ -1334,7 +1334,7 @@ machine macho_scan_commands(
                                                                                 false -> {
                                                                                     let dataoff: u64 = doff_r.value as u64;
                                                                                     let datasize: u64 = dsz_r.value as u64;
-                                                                                    let cs_in_bounds: bool = dataoff <= bytes.length && datasize <= bytes.length - dataoff;
+                                                                                    let cs_in_bounds: bool8 = dataoff <= bytes.length && datasize <= bytes.length - dataoff;
                                                                                     match datasize < 12u64 || !cs_in_bounds {
                                                                                         true ->
                                                                                             MachoCommandScan {
@@ -1417,7 +1417,7 @@ machine macho_check_entry_covered(
     cmd_index: u64,
     cursor: u64,
     entry: u64
-) -> bool
+) -> bool8
     requires commands_end <= bytes.length
     requires cursor <= commands_end
     requires cmd_index <= command_count
@@ -1434,7 +1434,7 @@ machine macho_check_entry_covered(
                     match cmd_r.ok && sz_r.ok && cmdsize <= commands_end - cursor {
                         false -> false,
                         true -> {
-                            let hit: bool = match cmd_r.value == 25u32 && cmdsize >= 72u64 {
+                            let hit: bool8 = match cmd_r.value == 25u32 && cmdsize >= 72u64 {
                                 false -> false,
                                 true -> {
                                     let fo_r: ReadU64 = read_u64_le_at(bytes, cursor, 40u64);
@@ -1470,7 +1470,7 @@ public machine verify_macho64_image(
                     let ft_r: ReadU32 = read_u32_le_at(bytes, 0u64, 12u64);
                     let ncmds_r: ReadU32 = read_u32_le_at(bytes, 0u64, 16u64);
                     let szcmds_r: ReadU32 = read_u32_le_at(bytes, 0u64, 20u64);
-                    let cpu_ok: bool = cpu_r.value == 16777228u32 || cpu_r.value == 16777223u32;
+                    let cpu_ok: bool8 = cpu_r.value == 16777228u32 || cpu_r.value == 16777223u32;
                     match !cpu_ok {
                         true -> verify_err(VERIFY_ERR_UNSUPPORTED_MACHINE),
                         false -> {
@@ -1567,7 +1567,7 @@ public machine verify_published_text(
     text_offset: u64,
     text_length: u64,
     patched_text: @[u8]
-) -> bool {
+) -> bool8 {
     mutable no_patches: [|placement|::PatchSpan; 0] = [];
     match text_length > 0 && text_length <= patched_text.length && text_offset <= bytes.length && text_length <= bytes.length - text_offset {
         true ->
@@ -1588,7 +1588,7 @@ public machine verify_native_executable(
     mutable checked: VerifiedImageResult = verify_binary_image(bytes);
     let family: u8 = |tp|::profile_platform_family(profile);
     let expected: |tp|::NativeTarget = |tp|::profile_native_target(profile, |tp|::target_linux_x64());
-    let format_matches: bool = match family {
+    let format_matches: bool8 = match family {
         |tp|::FAMILY_LINUX -> checked.format == VERIFIED_FORMAT_ELF64,
         |tp|::FAMILY_MACOS -> checked.format == VERIFIED_FORMAT_MACHO64,
         |tp|::FAMILY_WINDOWS -> checked.format == VERIFIED_FORMAT_PE64,

@@ -52,7 +52,7 @@ machine fail_res(
 machine active_overlays_strictly_sorted(
     overlays: @[|rv|::SliceRange],
     pool: @[u8]
-) -> bool {
+) -> bool8 {
     transition overlays.length == 0u64 {
         true -> true,
         _ -> {
@@ -67,7 +67,7 @@ machine active_overlays_strictly_sorted(
         overlays: @[|rv|::SliceRange],
         pool: @[u8],
         overlay_index: u64
-    ) -> bool
+    ) -> bool8
         requires overlays.length >= 2u64 && overlay_index <= overlays.length - 1u64
         terminates by overlays.length - overlay_index {
         transition overlay_index < overlays.length - 1u64 {
@@ -121,7 +121,7 @@ machine find_reservation_by_name(
 }
 
 data AppendU16Result [copy] {
-    ok: bool;
+    ok: bool8;
     next_len: u64;
 }
 

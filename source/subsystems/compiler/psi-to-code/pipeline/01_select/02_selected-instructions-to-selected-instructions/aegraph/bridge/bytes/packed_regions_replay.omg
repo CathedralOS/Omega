@@ -72,7 +72,7 @@ public const PREG_STATUS_CAPACITY_EXCEEDED: u8 = 31u8;
 
 public data PackedTerm [copy] {
     kind: u8;
-    is_vector: bool;
+    is_vector: bool8;
     lane_op: u8;
     scalar_bits: u16;
     register_id: u32;
@@ -92,9 +92,9 @@ public data PackedRegionRow [copy] {
     destination_bank: u16;
     uses: u32;
     imm_u16: u16;
-    has_bytes: bool;
+    has_bytes: bool8;
     encoded_bytes: u32;
-    has_effects: bool;
+    has_effects: bool8;
 }
 
 public data PackedPremiseLiteral [copy] {
@@ -105,7 +105,7 @@ public data PackedPremiseLiteral [copy] {
 public data PackedGraphForm [copy] {
     op_kind: u8;
     imm_u16: u16;
-    has_bytes: bool;
+    has_bytes: bool8;
     encoded_bytes: u32;
     latency: u32;
     child_count: u8;
@@ -132,11 +132,11 @@ public data PackedRegBinding [copy] {
 public data PackedTransferClass [copy] {
     canonical_term: PackedTerm;
     primary_dest: u32;
-    has_winner: bool;
+    has_winner: bool8;
     winner_source: u32;
     winner_cutoff: u64;
     winner_term_index: u32;
-    winner_tied: bool;
+    winner_tied: bool8;
     leaf_count: u64;
 }
 
@@ -177,20 +177,20 @@ public data PackedRegionWorkspace {
 
 machine prow_is_packed(
     op_kind: u8
-) -> bool {
+) -> bool8 {
     op_kind == PROW_PACKED_ZERO || op_kind == PROW_PACKED_COPY || op_kind == PROW_PACKED_AND_U32X4 || op_kind == PROW_PACKED_OR_U32X4 || op_kind == PROW_PACKED_XOR_U32X4
         || op_kind == PROW_PACKED_ADD_U32X4
 }
 
 machine prow_is_lane_op(
     op_kind: u8
-) -> bool {
+) -> bool8 {
     op_kind == PROW_PACKED_AND_U32X4 || op_kind == PROW_PACKED_OR_U32X4 || op_kind == PROW_PACKED_XOR_U32X4 || op_kind == PROW_PACKED_ADD_U32X4
 }
 
 machine pterm_is_vector(
     term: PackedTerm
-) -> bool {
+) -> bool8 {
     match term.kind == PTERM_SCALAR {
         true -> false,
         false ->
@@ -204,7 +204,7 @@ machine pterm_is_vector(
 machine pterms_equal(
     left: PackedTerm,
     right: PackedTerm
-) -> bool {
+) -> bool8 {
     left.kind == right.kind && left.is_vector == right.is_vector && left.lane_op == right.lane_op && left.scalar_bits == right.scalar_bits && left.register_id == right.register_id
         && left.left_term == right.left_term && left.right_term == right.right_term
 }
@@ -212,7 +212,7 @@ machine pterms_equal(
 machine pforms_equal(
     left: PackedGraphForm,
     right: PackedGraphForm
-) -> bool {
+) -> bool8 {
     left.op_kind == right.op_kind && left.imm_u16 == right.imm_u16 && left.has_bytes == right.has_bytes && left.encoded_bytes == right.encoded_bytes
         && left.latency == right.latency && left.child_count == right.child_count && (left.child_count < 1u8 || left.child0 == right.child0) && (left.child_count < 2u8
         || left.child1 == right.child1)
@@ -308,7 +308,7 @@ machine register_input_if_new(
     state: @[PackedRegBinding],
     state_count: u64,
     source: u32,
-    is_vec: bool
+    is_vec: bool8
 ) -> u8 {
     let existing: u32 = lookup_state_or_input(state, state_count, @inputs[..], $input_count, source);
     match existing != PREG_NONE_U32 {
@@ -344,22 +344,22 @@ machine register_input_if_new(
 machine row_bank_valid(
     row: PackedRegionRow,
     vector_bank: u16
-) -> bool {
+) -> bool8 {
     let expect_bank: u16 = match prow_is_packed(row.op_kind) {
         true -> vector_bank,
         false -> 0u16
     };
-    let d_ok: bool = row.destination_bank == expect_bank;
-    let r0_ok: bool = row.read_count < 1u8 || row.read0_bank == expect_bank;
-    let r1_ok: bool = row.read_count < 2u8 || row.read1_bank == expect_bank;
+    let d_ok: bool8 = row.destination_bank == expect_bank;
+    let r0_ok: bool8 = row.read_count < 1u8 || row.read0_bank == expect_bank;
+    let r1_ok: bool8 = row.read_count < 2u8 || row.read1_bank == expect_bank;
     d_ok && r0_ok && r1_ok
 }
 
 machine execute_rows_loop(
     rows: @[PackedRegionRow],
     cursor: u64,
-    is_original: bool,
-    is_x86: bool,
+    is_original: bool8,
+    is_x86: bool8,
     vector_bank: u16,
     total_cost: @mutable u32,
     terms: @mutable [PackedTerm],
@@ -381,7 +381,7 @@ machine execute_rows_loop(
                     match !row_bank_valid(row, vector_bank) {
                         true -> PREG_STATUS_INVALID_BANK,
                         false -> {
-                            let is_vec: bool = prow_is_packed(row.op_kind);
+                            let is_vec: bool8 = prow_is_packed(row.op_kind);
                             let reg_s0: u8 = match is_original && row.read_count >= 1u8 {
                                 true -> register_input_if_new(terms, term_count, inputs, input_count, @state [..], $state_count, row.read0, is_vec),
                                 false -> PREG_STATUS_OK
@@ -654,7 +654,7 @@ machine collect_outputs_loop(
 machine row_reads_reg(
     row: PackedRegionRow,
     reg_id: u32
-) -> bool {
+) -> bool8 {
     (row.read_count >= 1u8 && row.read0 == reg_id) || (row.read_count >= 2u8 && row.read1 == reg_id)
 }
 
@@ -791,7 +791,7 @@ machine seed_pending_roots_loop(
 machine bind_graph_classes_loop(
     classes: @[PackedGraphClass],
     forms: @[PackedGraphForm],
-    is_x86: bool,
+    is_x86: bool8,
     terms: @[PackedTerm],
     term_count: u64,
     assigned_term: @mutable [u32],
@@ -905,7 +905,7 @@ machine bind_graph_classes_loop(
                                                                 true -> 0u32,
                                                                 false -> 1u32
                                                             };
-                                                            let imm_ok: bool = term.kind != PTERM_SCALAR || form.imm_u16 == term.scalar_bits;
+                                                            let imm_ok: bool8 = term.kind != PTERM_SCALAR || form.imm_u16 == term.scalar_bits;
                                                             match form.op_kind != expect_op || !imm_ok || !form.has_bytes || form.encoded_bytes != expect_cost
                                                                     || form.latency != expect_lat || form.child_count != 0u8 {
                                                                 true -> PREG_STATUS_ACTION_DIFFERS,
@@ -942,7 +942,7 @@ machine u32_buf_contains_loop(
     count: u64,
     target: u32,
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= count
     terminates by count - cursor {
     transition cursor >= count || cursor >= buf.length {
@@ -1058,7 +1058,7 @@ machine verify_packed_region_graph(
     expected_leaves: @[u32],
     expected_cutoffs: @[u64],
     original: @[PackedRegionRow],
-    is_x86: bool,
+    is_x86: bool8,
     terms: @[PackedTerm],
     term_count: u64,
     outputs: @[PackedOutputEntry],
@@ -1174,7 +1174,7 @@ machine check_one_literal_read(
     match_cursor: @mutable u64
 ) -> u8 {
     let prod_idx: u64 = find_producer_row_loop(incoming, src_reg, 0u64);
-    let has_bits: bool = match prod_idx < incoming.length {
+    let has_bits: bool8 = match prod_idx < incoming.length {
         true -> incoming[prod_idx].op_kind == PROW_MATERIALIZE_U16,
         false -> find_premise_literal_loop(premises, src_reg, 0u64) < premises.length
     };
@@ -1224,7 +1224,7 @@ machine verify_literal_inventory_loop(
             },
         false -> {
             let row: PackedRegionRow = incoming[cursor];
-            let allowed: bool = row.op_kind == PROW_PACKED_COPY || row.op_kind == PROW_PACKED_ZERO || row.op_kind == PROW_COPY_I64 || row.op_kind == PROW_MATERIALIZE_U16;
+            let allowed: bool8 = row.op_kind == PROW_PACKED_COPY || row.op_kind == PROW_PACKED_ZERO || row.op_kind == PROW_COPY_I64 || row.op_kind == PROW_MATERIALIZE_U16;
             match !allowed {
                 true -> PREG_STATUS_UNSUPPORTED,
                 false -> {
@@ -1269,7 +1269,7 @@ machine retain_external_direct_literals_loop(
         false -> {
             let p: PackedPremiseLiteral = premises[cursor];
             let in_idx: u64 = find_binding_loop(inputs, input_count, p.source_reg, 0u64);
-            let is_scalar_input: bool = match in_idx < input_count && in_idx < inputs.length {
+            let is_scalar_input: bool8 = match in_idx < input_count && in_idx < inputs.length {
                 true -> {
                     let t_idx: u64 = inputs[in_idx].term_index as u64;
                     match t_idx < term_count && t_idx < terms.length {
@@ -1473,14 +1473,14 @@ machine all_reads_are_dead_copies_loop(
     incoming: @[PackedRegionRow],
     source_reg: u32,
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= incoming.length
     terminates by incoming.length - cursor {
     transition cursor >= incoming.length {
         true -> true,
         false -> {
             let row: PackedRegionRow = incoming[cursor];
-            let dead_or_unused: bool = !row_reads_reg(row, source_reg) || (row.op_kind == PROW_COPY_I64 && row.uses == 0u32);
+            let dead_or_unused: bool8 = !row_reads_reg(row, source_reg) || (row.op_kind == PROW_COPY_I64 && row.uses == 0u32);
             match !dead_or_unused {
                 true -> false,
                 false -> all_reads_are_dead_copies_loop(incoming, source_reg, cursor + 1u64)
@@ -1672,7 +1672,7 @@ machine collect_leaves_for_tclass_loop(
                                                     };
                                                     $gen_form_count = f_slot + 1u64;
                                                     tclasses[tc_idx].leaf_count = tclasses[tc_idx].leaf_count +% 1u64;
-                                                    let cur_win: bool = tclasses[tc_idx].has_winner;
+                                                    let cur_win: bool8 = tclasses[tc_idx].has_winner;
                                                     let cur_best: u64 = tclasses[tc_idx].winner_cutoff;
                                                     match !cur_win || limit > cur_best {
                                                         true -> {
@@ -1775,7 +1775,7 @@ machine verify_tclass_outputs_loop(
                                                 true -> PROW_PACKED_COPY,
                                                 false -> PROW_COPY_I64
                                             };
-                                            let authorized: bool = match out.destination != cls.primary_dest {
+                                            let authorized: bool8 = match out.destination != cls.primary_dest {
                                                 true -> row.op_kind == copy_op && row.read_count == 1u8 && row.read0 == cls.primary_dest,
                                                 false ->
                                                     match cls.has_winner {
@@ -1862,7 +1862,7 @@ machine finalize_tclasses_loop(
                         true -> PREG_STATUS_UNSUPPORTED,
                         false -> {
                             // For `Scalar(bits)`, `Const(bits)~1@4` precedes the input leaf forms!
-                            let pre_ok: bool = match cls_term.kind == PTERM_SCALAR {
+                            let pre_ok: bool8 = match cls_term.kind == PTERM_SCALAR {
                                 true ->
                                     match $gen_form_count >= gen_forms.length {
                                         true -> false,
@@ -1914,7 +1914,7 @@ machine finalize_tclasses_loop(
                                                 true -> PREG_STATUS_AMBIGUOUS_SURVIVOR,
                                                 false -> {
                                                     // For `VectorZero`, `VecZero~1@4` follows any leaves.
-                                                    let post_ok: bool = match cls_term.kind == PTERM_VECTOR_ZERO {
+                                                    let post_ok: bool8 = match cls_term.kind == PTERM_VECTOR_ZERO {
                                                         true ->
                                                             match $gen_form_count >= gen_forms.length {
                                                                 true -> false,
@@ -2008,7 +2008,7 @@ machine u32_slices_match_loop(
     b: @[u32],
     len: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= len
     terminates by len - cursor {
     transition cursor >= len {
@@ -2026,7 +2026,7 @@ machine u64_slices_match_loop(
     b: @[u64],
     len: u64,
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= len
     terminates by len - cursor {
     transition cursor >= len {
@@ -2046,7 +2046,7 @@ machine verify_generated_class_forms_loop(
     prop_start: u64,
     len: u64,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= len
     terminates by len - offset {
     transition offset >= len {
@@ -2071,7 +2071,7 @@ machine verify_generated_classes_loop(
     gen_form_starts: @[u32],
     gen_form_lens: @[u32],
     gen_forms: @[PackedGraphForm]
-) -> bool
+) -> bool8
     requires cursor <= tclass_count
     terminates by tclass_count - cursor {
     transition cursor >= tclass_count {
@@ -2208,31 +2208,31 @@ machine verify_packed_literal_transfers(
                                             match fin_s != PREG_STATUS_OK {
                                                 true -> fin_s,
                                                 false -> {
-                                                    let leaves_ok: bool = $gen_leaf_count == expected_leaves.length && u32_slices_match_loop(
+                                                    let leaves_ok: bool8 = $gen_leaf_count == expected_leaves.length && u32_slices_match_loop(
                                                         @gen_leaves[..],
                                                         expected_leaves,
                                                         $gen_leaf_count,
                                                         0u64
                                                     );
-                                                    let cutoffs_ok: bool = $gen_leaf_count == expected_cutoffs.length && u64_slices_match_loop(
+                                                    let cutoffs_ok: bool8 = $gen_leaf_count == expected_cutoffs.length && u64_slices_match_loop(
                                                         @gen_cutoffs[..],
                                                         expected_cutoffs,
                                                         $gen_leaf_count,
                                                         0u64
                                                     );
-                                                    let picks_ok: bool = $tclass_count == picks.length && u32_slices_match_loop(
+                                                    let picks_ok: bool8 = $tclass_count == picks.length && u32_slices_match_loop(
                                                         @gen_picks[..],
                                                         picks,
                                                         $tclass_count,
                                                         0u64
                                                     );
-                                                    let roots_ok: bool = output_count == roots.length && u32_slices_match_loop(
+                                                    let roots_ok: bool8 = output_count == roots.length && u32_slices_match_loop(
                                                         @tclass_roots[..],
                                                         roots,
                                                         output_count,
                                                         0u64
                                                     );
-                                                    let classes_ok: bool = $tclass_count == classes.length && verify_generated_classes_loop(
+                                                    let classes_ok: bool8 = $tclass_count == classes.length && verify_generated_classes_loop(
                                                         classes,
                                                         forms,
                                                         0u64,
@@ -2267,7 +2267,7 @@ machine check_unique_row_ids_inner(
     target_id: u32,
     cursor: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires cursor <= limit
     terminates by limit - cursor {
     transition cursor >= limit || cursor >= rows.length {
@@ -2283,7 +2283,7 @@ machine check_unique_row_ids_inner(
 machine check_unique_row_ids_loop(
     rows: @[PackedRegionRow],
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= rows.length
     terminates by rows.length - cursor {
     transition cursor >= rows.length {
@@ -2300,7 +2300,7 @@ machine rows_contain_id_loop(
     rows: @[PackedRegionRow],
     target_id: u32,
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= rows.length
     terminates by rows.length - cursor {
     transition cursor >= rows.length {
@@ -2379,7 +2379,7 @@ machine is_output_dest_loop(
     count: u64,
     dest: u32,
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= count
     terminates by count - cursor {
     transition cursor >= count || cursor >= outputs.length {
@@ -2396,7 +2396,7 @@ machine later_row_reads_reg_loop(
     rows: @[PackedRegionRow],
     reg_id: u32,
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= rows.length
     terminates by rows.length - cursor {
     transition cursor >= rows.length {
@@ -2421,8 +2421,8 @@ machine check_no_unused_scratch_loop(
         true -> PREG_STATUS_OK,
         false -> {
             let dest: u32 = retained[cursor].destination;
-            let is_out: bool = is_output_dest_loop(outputs, output_count, dest, 0u64);
-            let used_later: bool = later_row_reads_reg_loop(retained, dest, cursor + 1u64);
+            let is_out: bool8 = is_output_dest_loop(outputs, output_count, dest, 0u64);
+            let used_later: bool8 = later_row_reads_reg_loop(retained, dest, cursor + 1u64);
             match !is_out && !used_later {
                 true -> PREG_STATUS_UNUSED_SCRATCH,
                 false -> check_no_unused_scratch_loop(retained, cursor + 1u64, outputs, output_count)
@@ -2436,7 +2436,7 @@ machine prefix_writes_reg_loop(
     limit: u64,
     reg_id: u32,
     cursor: u64
-) -> bool
+) -> bool8
     requires cursor <= limit
     terminates by limit - cursor {
     transition cursor >= limit || cursor >= rows.length {
@@ -2456,14 +2456,14 @@ machine any_output_hazards_raw_input_loop(
     out_cursor: u64,
     outputs: @[PackedOutputEntry],
     output_count: u64
-) -> bool
+) -> bool8
     requires out_cursor <= output_count
     terminates by output_count - out_cursor {
     transition out_cursor >= output_count || out_cursor >= outputs.length {
         true -> false,
         false -> {
             let out: PackedOutputEntry = outputs[out_cursor];
-            let hazard: bool = out.position >= orig_last_read && prefix_writes_reg_loop(retained, ret_last_read, out.destination, 0u64);
+            let hazard: bool8 = out.position >= orig_last_read && prefix_writes_reg_loop(retained, ret_last_read, out.destination, 0u64);
             match hazard {
                 true -> true,
                 false -> any_output_hazards_raw_input_loop(retained, orig_last_read, ret_last_read, out_cursor + 1u64, outputs, output_count)
@@ -2507,7 +2507,7 @@ machine check_raw_input_hazards_loop(
 
 machine verify_packed_region_counts(
     vector_bank: u16,
-    is_rewrite: bool,
+    is_rewrite: bool8,
     before_bytes: u32,
     after_bytes: u32,
     original: @[PackedRegionRow],
@@ -2554,7 +2554,7 @@ machine verify_packed_region_counts(
             match premises.length > 0u64 && (vector_bank != 2u16 || !is_rewrite) {
                 true -> PREG_STATUS_UNSUPPORTED,
                 false -> {
-                    let is_x86: bool = vector_bank == 5u16;
+                    let is_x86: bool8 = vector_bank == 5u16;
                     $term_count = 0u64;
                     $input_count = 0u64;
                     $orig_state_count = 0u64;
@@ -2752,7 +2752,7 @@ machine verify_packed_region_counts(
 
 public machine verify_packed_region_slice(
     vector_bank: u16,
-    is_rewrite: bool,
+    is_rewrite: bool8,
     before_bytes: u32,
     after_bytes: u32,
     original: @[PackedRegionRow],
@@ -2840,7 +2840,7 @@ public machine verify_packed_region_slice(
 
 public machine verify_packed_region(
     vector_bank: u16,
-    is_rewrite: bool,
+    is_rewrite: bool8,
     before_bytes: u32,
     after_bytes: u32,
     original: @[PackedRegionRow],

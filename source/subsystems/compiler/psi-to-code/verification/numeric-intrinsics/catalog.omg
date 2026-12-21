@@ -90,7 +90,7 @@ public const OP_TRUNCATE_TO_INTEGER: u8 = 23u8;
 
 public data CompilerNumericType [copy] {
     kind: u8;
-    int_signed: bool;
+    int_signed: bool8;
     int_width: u64;
 }
 
@@ -112,12 +112,12 @@ public data NearestIeeeFloatArithmeticRealization [copy] {
     carrier: u8;
     trunc_domain: u8;
     format: u8;
-    has_x86_fma: bool;
+    has_x86_fma: bool8;
     x86_fma_profile: u8;
 }
 
 public data OptRealization [copy] {
-    some: bool;
+    some: bool8;
     value: NearestIeeeFloatArithmeticRealization;
 }
 
@@ -137,7 +137,7 @@ public machine numeric_f64(
 }
 
 public machine numeric_int(
-    signed: bool,
+    signed: bool8,
     width: u64
 ) -> CompilerNumericType {
     CompilerNumericType { kind: NUM_TYPE_INTEGER, int_signed: signed, int_width: width }
@@ -160,14 +160,14 @@ public machine empty_realization(
 
 public machine exec_id_is_numeric(
     id: CompilerIntrinsicExecutionIdentity
-) -> bool {
+) -> bool8 {
     id.kind >= EXEC_ID_PRIMITIVE_FLOAT_BINARY && id.kind <= EXEC_ID_NAMED_FLOAT_CONVERSION
 }
 
 public machine exec_id_eq(
     a: CompilerIntrinsicExecutionIdentity,
     b: CompilerIntrinsicExecutionIdentity
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.primitive_op == b.primitive_op && a.format == b.format && a.builtin_ordinal == b.builtin_ordinal && a.conv_source.kind == b.conv_source.kind
         && a.conv_source.int_signed == b.conv_source.int_signed && a.conv_source.int_width == b.conv_source.int_width && a.conv_target.kind == b.conv_target.kind
         && a.conv_target.int_signed == b.conv_target.int_signed && a.conv_target.int_width == b.conv_target.int_width && a.conv_domain == b.conv_domain
@@ -176,7 +176,7 @@ public machine exec_id_eq(
 public machine realization_op_eq(
     a: NearestIeeeFloatArithmeticRealization,
     b: NearestIeeeFloatArithmeticRealization
-) -> bool {
+) -> bool8 {
     a.operation == b.operation && a.binary_op == b.binary_op && a.compare_rel == b.compare_rel && a.rounding == b.rounding && a.carrier == b.carrier
         && a.trunc_domain == b.trunc_domain && a.format == b.format
 }
@@ -353,7 +353,7 @@ machine numeric_to_ieee_format(
 
 public machine catalog_realization(
     identity: CompilerIntrinsicExecutionIdentity,
-    has_boundary_format: bool,
+    has_boundary_format: bool8,
     boundary_format: u8
 ) -> OptRealization {
     let none: OptRealization = OptRealization { some: false, value: empty_realization() };
@@ -523,7 +523,7 @@ public machine carrier_to_scalar(
 public machine scalar_eq(
     a: |sc|::ScalarTypeDesc,
     b: |sc|::ScalarTypeDesc
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.int_carrier == b.int_carrier && a.int_sign == b.int_sign && a.int_bits == b.int_bits && a.float_format == b.float_format
         && a.callable_contract_id == b.callable_contract_id
 }
@@ -557,8 +557,8 @@ public machine realization_signature_matches(
     r: NearestIeeeFloatArithmeticRealization,
     scalar_params: @[|sc|::ScalarTypeDesc],
     result_scalar: |sc|::ScalarTypeDesc
-) -> bool {
-    let format_valid: bool = r.format == |sc|::IEEE_FMT_BINARY32 || r.format == |sc|::IEEE_FMT_BINARY64;
+) -> bool8 {
+    let format_valid: bool8 = r.format == |sc|::IEEE_FMT_BINARY32 || r.format == |sc|::IEEE_FMT_BINARY64;
     match format_valid {
         false -> false,
         true -> {
@@ -568,7 +568,7 @@ public machine realization_signature_matches(
                 true -> |sc|::IEEE_FMT_BINARY64,
                 _ -> |sc|::IEEE_FMT_BINARY32
             };
-            let carrier_valid: bool = r.carrier >= CARRIER_I8 && r.carrier <= CARRIER_U64;
+            let carrier_valid: bool8 = r.carrier >= CARRIER_I8 && r.carrier <= CARRIER_U64;
             match r.operation {
                 1u8 -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, f),
                 2u8 -> scalar_params.length == 2u64 && scalar_eq(scalar_params[0], f) && scalar_eq(scalar_params[1], f) && scalar_eq(result_scalar, f),

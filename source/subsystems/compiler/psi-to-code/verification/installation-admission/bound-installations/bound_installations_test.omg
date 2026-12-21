@@ -14,7 +14,7 @@ public machine run_bound_installations_test<const Test: BoundInstallationsTestFn
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -197,7 +197,7 @@ machine fill_reversed_paired_48_entries(
 machine check_stable_48_entries(
     sorted: @[|bi|::BoundInterruptEntry],
     i: u64
-) -> bool
+) -> bool8
     requires i <= 48u64 && sorted.length >= 48u64
     terminates by 48u64 - i {
     transition i < 48u64 {

@@ -37,7 +37,7 @@ public const STAGE_IMAGE_EMISSION: u64 = 8u64;
 
 public data InstallationAssumptionRow [copy] {
     kind: u8;
-    description_valid: bool;
+    description_valid: bool8;
     psi_id: u64;
     profile_id: u32;
     entry_machine_id: u32;
@@ -75,13 +75,13 @@ public data PipelineObservation [copy] {
     profile_id: u32;
     unit: u8;
     counts: [u64; 9];
-    completed: bool;
+    completed: bool8;
 }
 
 public machine needs_scalar_completion(
     demand_count: u64,
     condition_count: u64
-) -> bool {
+) -> bool8 {
     // Scalar conditions must be discharged even when no reachable code reads a scalar.
     demand_count != 0u64 || condition_count != 0u64
 }
@@ -136,7 +136,7 @@ machine contains_u32(
     items: @[u32],
     target: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= items.length
     terminates by items.length - idx {
     match idx < items.length {
@@ -152,7 +152,7 @@ machine contains_u32(
 machine u32_is_nondecreasing_loop(
     items: @[u32],
     idx: u64
-) -> bool
+) -> bool8
     requires idx > 0u64 && idx <= items.length
     terminates by items.length - idx {
     match idx < items.length {
@@ -167,7 +167,7 @@ machine u32_is_nondecreasing_loop(
 
 machine u32_is_nondecreasing(
     items: @[u32]
-) -> bool {
+) -> bool8 {
     match items.length <= 1u64 {
         true -> true,
         false -> u32_is_nondecreasing_loop(items, 1u64)
@@ -179,7 +179,7 @@ machine bsearch_u32_span(
     target: u32,
     lo: u64,
     span: u64
-) -> bool
+) -> bool8
     requires lo <= items.length && span <= items.length - lo
     terminates by span {
     match span == 0u64 {
@@ -213,9 +213,9 @@ machine bsearch_u32_span(
 
 machine contains_u32_fast(
     items: @[u32],
-    presorted: bool,
+    presorted: bool8,
     target: u32
-) -> bool {
+) -> bool8 {
     match presorted {
         true -> bsearch_u32_span(items, target, 0u64, items.length),
         false -> contains_u32(items, target, 0u64)
@@ -225,7 +225,7 @@ machine contains_u32_fast(
 machine key_pair_lt(
     a: KeyPair,
     b: KeyPair
-) -> bool {
+) -> bool8 {
     match a.entry_id < b.entry_id {
         true -> true,
         false -> a.entry_id == b.entry_id && a.installation_id < b.installation_id
@@ -235,12 +235,12 @@ machine key_pair_lt(
 machine key_pair_eq(
     a: KeyPair,
     b: KeyPair
-) -> bool {
+) -> bool8 {
     a.entry_id == b.entry_id && a.installation_id == b.installation_id
 }
 
 data PairSearch [copy] {
-    found: bool;
+    found: bool8;
     pos: u64;
 }
 
@@ -248,7 +248,7 @@ machine key_pairs_nondecreasing_loop(
     buf: @[KeyPair],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= buf.length && idx > 0u64 && idx <= len
     terminates by len - idx {
     match idx < len {
@@ -337,7 +337,7 @@ machine key_pairs_has_dup_loop(
     buf: @[KeyPair],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= buf.length && idx > 0u64 && idx <= len
     terminates by len - idx {
     match idx < len {
@@ -354,7 +354,7 @@ machine key_pairs_has_dup_loop(
 machine sort_and_check_unique_key_pairs(
     buf: @mutable [KeyPair],
     len: u64
-) -> bool
+) -> bool8
     requires len <= buf.length {
     match len <= 1u64 {
         true -> true,
@@ -376,9 +376,9 @@ machine validate_loop(
     target_profile_id: u32,
     root_entry_id: u32,
     callback_entries: @[u32],
-    callbacks_sorted: bool,
+    callbacks_sorted: bool8,
     interrupt_ops: @[u32],
-    interrupts_sorted: bool,
+    interrupts_sorted: bool8,
     assumptions: @[InstallationAssumptionRow],
     idx: u64,
     bootstrap_keys: @mutable [KeyPair],
@@ -414,7 +414,7 @@ machine validate_loop(
                                 delivery_count: deliv_len
                             },
                         false -> {
-                            let valid_entry: bool = row.entry_machine_id == root_entry_id || contains_u32_fast(
+                            let valid_entry: bool8 = row.entry_machine_id == root_entry_id || contains_u32_fast(
                                 callback_entries,
                                 callbacks_sorted,
                                 row.entry_machine_id
@@ -525,8 +525,8 @@ public machine validate_installation_environment_inputs(
     match assumptions.length == 0u64 {
         true -> ValidateResult { code: OK, bootstrap_count: 0u64, delivery_count: 0u64 },
         false -> {
-            let callbacks_sorted: bool = u32_is_nondecreasing(callback_entries);
-            let interrupts_sorted: bool = u32_is_nondecreasing(interrupt_ops);
+            let callbacks_sorted: bool8 = u32_is_nondecreasing(callback_entries);
+            let interrupts_sorted: bool8 = u32_is_nondecreasing(interrupt_ops);
             let collected: ValidateResult = validate_loop(
                 artifact_psi_id,
                 target_profile_id,
@@ -545,7 +545,7 @@ public machine validate_installation_environment_inputs(
             match collected.code != OK {
                 true -> collected,
                 false -> {
-                    let boot_ok: bool = sort_and_check_unique_key_pairs(bootstrap_keys, collected.bootstrap_count);
+                    let boot_ok: bool8 = sort_and_check_unique_key_pairs(bootstrap_keys, collected.bootstrap_count);
                     match !boot_ok {
                         true ->
                             ValidateResult {
@@ -554,7 +554,7 @@ public machine validate_installation_environment_inputs(
                                 delivery_count: collected.delivery_count
                             },
                         false -> {
-                            let deliv_ok: bool = sort_and_check_unique_key_pairs(delivery_keys, collected.delivery_count);
+                            let deliv_ok: bool8 = sort_and_check_unique_key_pairs(delivery_keys, collected.delivery_count);
                             match !deliv_ok {
                                 true ->
                                     ValidateResult {
@@ -577,14 +577,14 @@ machine access_view_key_lt(
     a_pos: u32,
     b_machine: u32,
     b_pos: u32
-) -> bool {
+) -> bool8 {
     a_machine < b_machine || (a_machine == b_machine && a_pos < b_pos)
 }
 
 machine access_views_nondecreasing_loop(
     access_views: @[AccessViewInputRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx > 0u64 && idx <= access_views.length
     terminates by access_views.length - idx {
     match idx < access_views.length {
@@ -602,7 +602,7 @@ machine access_views_nondecreasing_loop(
 
 machine access_views_nondecreasing(
     access_views: @[AccessViewInputRow]
-) -> bool {
+) -> bool8 {
     match access_views.length <= 1u64 {
         true -> true,
         false -> access_views_nondecreasing_loop(access_views, 1u64)
@@ -670,7 +670,7 @@ machine find_access_view_input(
 machine match_ram_loop(
     root_entry_id: u32,
     access_views: @[AccessViewInputRow],
-    views_sorted: bool,
+    views_sorted: bool8,
     initializers: @[PrivateEntryRamInitRow],
     idx: u64,
     matched_view_ids: @mutable [u32]
@@ -713,7 +713,7 @@ public machine match_private_entry_ram_inputs(
     match initializers.length == 0u64 {
         true -> MatchRamResult { code: OK, matched_count: 0u64 },
         false -> {
-            let views_sorted: bool = access_views_nondecreasing(access_views);
+            let views_sorted: bool8 = access_views_nondecreasing(access_views);
             match_ram_loop(root_entry_id, access_views, views_sorted, initializers, 0u64, matched_view_ids)
         }
     }

@@ -8,12 +8,12 @@ public data VirtualInterference [copy] {
 }
 
 public data OptionalInterference [copy] {
-    present: bool;
+    present: bool8;
     pair: VirtualInterference;
 }
 
 public data BinarySearchResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -56,7 +56,7 @@ public machine intf_push_into(
     higher_ids: @mutable [u32],
     cursors: @mutable InterferenceCursors,
     pair: VirtualInterference
-) -> bool
+) -> bool8
     requires lower_ids.length == run_ends.length && cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length
     ensures cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length {
     let edge_count: u64 = cursors.edge_count;
@@ -100,7 +100,7 @@ public machine intf_extend_lower_run_into(
     cursors: @mutable InterferenceCursors,
     lower: u32,
     highers: @[u32]
-) -> bool
+) -> bool8
     requires lower_ids.length == run_ends.length && cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length
     ensures cursors.run_count <= lower_ids.length && cursors.edge_count <= higher_ids.length {
     match highers.length == 0u64 {
@@ -343,7 +343,7 @@ public machine intf_is_strictly_sorted_from(
     higher_ids: @[u32],
     run_count: u64,
     edge_count: u64
-) -> bool
+) -> bool8
     requires run_count <= lower_ids.length && run_count <= run_ends.length && edge_count <= higher_ids.length {
     check_runs(lower_ids, run_ends, higher_ids, run_count, edge_count, 0u64, 0u64)
 
@@ -355,7 +355,7 @@ public machine intf_is_strictly_sorted_from(
         edge_count: u64,
         run_index: u64,
         previous_end: u64
-    ) -> bool
+    ) -> bool8
         requires run_index <= run_count
             && run_count <= lower_ids.length
             && run_count <= run_ends.length
@@ -365,7 +365,7 @@ public machine intf_is_strictly_sorted_from(
         transition run_index < run_count {
             true -> {
                 let run_end: u64 = run_ends[run_index];
-                let lower_ok: bool = run_index == 0u64 || lower_ids[run_index - 1u64] < lower_ids[run_index];
+                let lower_ok: bool8 = run_index == 0u64 || lower_ids[run_index - 1u64] < lower_ids[run_index];
                 match lower_ok && previous_end < run_end && run_end <= edge_count {
                     true ->
                         match check_higher(higher_ids, previous_end, run_end) {
@@ -385,7 +385,7 @@ public machine intf_is_strictly_sorted_from(
         higher_ids: @[u32],
         edge_index: u64,
         run_end: u64
-    ) -> bool
+    ) -> bool8
         requires edge_index < run_end && run_end <= higher_ids.length
         terminates by run_end - edge_index {
         transition edge_index < run_end - 1u64 {

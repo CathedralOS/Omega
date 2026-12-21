@@ -14,7 +14,7 @@ public machine run_compile_body_and_observations_test<const Test: NativeDriverCo
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {

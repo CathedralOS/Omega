@@ -13,7 +13,7 @@ public machine run_fragment_emission_test<const Test: FragmentEmissionTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

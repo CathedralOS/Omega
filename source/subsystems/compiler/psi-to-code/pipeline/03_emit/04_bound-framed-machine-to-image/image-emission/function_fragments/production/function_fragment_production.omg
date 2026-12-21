@@ -21,14 +21,14 @@ const MAX_U32_AS_U64: u64 = 4294967295u64;
 const MAX_U64: u64 = 18446744073709551615u64;
 
 public data StackCallInput [copy] {
-    is_tail_call: bool;
+    is_tail_call: bool8;
     section_offset: u64;
 }
 
 public data FunctionStackProjection [copy] {
     status: u32;
-    has_unit_stack: bool;
-    has_scalar_stack: bool;
+    has_unit_stack: bool8;
+    has_scalar_stack: bool8;
     frame_bytes: u32;
     local_peak_bytes: u32;
     stack_alignment: u32;
@@ -49,7 +49,7 @@ public machine call_linkage_bytes(
 machine accumulate_stack_calls(
     frame_bytes: u32,
     linkage_bytes: u32,
-    is_unit_result: bool,
+    is_unit_result: bool8,
     calls: @[StackCallInput],
     call_index: u64,
     local_peak: u32,
@@ -63,7 +63,7 @@ machine accumulate_stack_calls(
     transition call_index < calls.length {
         true -> {
             let call: StackCallInput = calls[call_index];
-            let call_overflow: bool = !call.is_tail_call && frame_bytes > MAX_U32 - linkage_bytes;
+            let call_overflow: bool8 = !call.is_tail_call && frame_bytes > MAX_U32 - linkage_bytes;
             match call_overflow {
                 true ->
                     FunctionStackProjection {
@@ -131,10 +131,10 @@ machine accumulate_stack_calls(
 public machine project_function_stack(
     architecture: u32,
     frame_size_bytes: u64,
-    has_frame_geometry: bool,
+    has_frame_geometry: bool8,
     abi_stack_alignment_bytes: u32,
     temporary_stack_bytes: u32,
-    is_unit_result: bool,
+    is_unit_result: bool8,
     calls: @[StackCallInput]
 ) -> FunctionStackProjection {
     match architecture <= ARCH_WASM64 {
@@ -226,8 +226,8 @@ public machine validate_attribution_text_offsets(
 }
 
 public machine validate_fragment_replay_attachment(
-    same_issuance: bool,
-    artifact_already_has_replay: bool
+    same_issuance: bool8,
+    artifact_already_has_replay: bool8
 ) -> u32 {
     match same_issuance {
         false -> STATUS_DIFFERENT_PUBLICATION,

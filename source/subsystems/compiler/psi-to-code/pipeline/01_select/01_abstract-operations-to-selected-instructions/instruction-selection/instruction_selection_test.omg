@@ -34,7 +34,7 @@ public trait InstructionSelectionTests {
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -101,10 +101,10 @@ public machine test_storage_origin_inventory_validation_and_collection(
     require_ok(!|cas|::validate_origin_inventory(4u64, @partial_origins[..], @edges[..], @mutable bufs.origin_ws));
 
     // Scalar origin collection skips scalar-width edge (0 -> 3), collects width on node 1 and source node 2.
-    let has_w: [bool; 4] = [false, true, false, true];
+    let has_w: [bool8; 4] = [false, true, false, true];
     let ws_vals: [u32; 4] = [0u32, 8u32, 0u32, 4u32];
-    let unk: [bool; 4] = [false, false, false, true];
-    let is_src: [bool; 4] = [false, false, true, false];
+    let unk: [bool8; 4] = [false, false, false, true];
+    let is_src: [bool8; 4] = [false, false, true, false];
     let res: |cas|::ScalarOriginsResult = |cas|::collect_scalar_storage_origins(
         4u64,
         @edges[..],
@@ -121,7 +121,7 @@ public machine test_storage_origin_inventory_validation_and_collection(
     require_ok(bufs.origin_ws.out_sources[0u64] == 2u64);
 
     // If reachable node 2 is unknown, collection aborts with unknown=true.
-    let unk_hit: [bool; 4] = [false, false, true, false];
+    let unk_hit: [bool8; 4] = [false, false, true, false];
     let res_unk: |cas|::ScalarOriginsResult = |cas|::collect_scalar_storage_origins(
         4u64,
         @edges[..],
@@ -135,12 +135,12 @@ public machine test_storage_origin_inventory_validation_and_collection(
 
     // 70-node chain (> MAX_ORIGIN_NODES = 64) over dirty scratch slices validates and collects origin 69.
     mutable wide_edges: [|cas|::OriginDepEdge; 69];
-    mutable wide_has_w: [bool; 70];
+    mutable wide_has_w: [bool8; 70];
     mutable wide_widths: [u32; 70];
-    mutable wide_unk: [bool; 70];
-    mutable wide_is_src: [bool; 70];
-    mutable wide_reached: [bool; 70];
-    mutable wide_seen: [bool; 70];
+    mutable wide_unk: [bool8; 70];
+    mutable wide_is_src: [bool8; 70];
+    mutable wide_reached: [bool8; 70];
+    mutable wide_seen: [bool8; 70];
     mutable wide_stack: [u64; 70];
     mutable wide_out_w: [u32; 70];
     mutable wide_out_s: [u64; 70];
@@ -165,7 +165,7 @@ public machine test_storage_origin_inventory_validation_and_collection(
     require_ok(!wide_res.unknown && wide_res.width_count == 1u64 && wide_out_w[0u64] == 16u32 && wide_res.source_count == 1u64 && wide_out_s[0u64] == 69u64);
 
     // Undersized scratch slices fail closed.
-    mutable short_bool: [bool; 69];
+    mutable short_bool: [bool8; 69];
     require_ok(!|insel|::validate_origin_inventory_with_scratch(70u64, @wide_origin[..], @wide_edges[..], @mutable short_bool[..]));
     let short_res: |cas|::ScalarOriginsResult = |insel|::collect_scalar_storage_origins_with_scratch(
         70u64,
@@ -183,8 +183,8 @@ public machine test_storage_origin_inventory_validation_and_collection(
 
     machine init_wide_chain(
         edges: @mutable [|cas|::OriginDepEdge],
-        reached: @mutable [bool],
-        seen: @mutable [bool],
+        reached: @mutable [bool8],
+        seen: @mutable [bool8],
         stack: @mutable [u64],
         i: u64
     )
@@ -433,7 +433,7 @@ public machine test_shared_parameter_root_lattice_and_merge(
         |bosp|::EDGE_INVARIANT
     ];
     let edge_val: [u64; 7] = [0u64, 2u64, 1u64, 77u64, 77u64, 77u64, 88u64];
-    let is_anchor: [bool; 5] = [true, false, false, false, false];
+    let is_anchor: [bool8; 5] = [true, false, false, false, false];
     |bosp|::solve_slot_roots(5u64, @edge_start[..], @edge_count[..], @edge_kind[..], @edge_val[..], @is_anchor[..], @mutable bufs.roots[..]);
     require_ok(bufs.roots[0u64].tag == |bosp|::LATTICE_ANCHOR && bufs.roots[0u64].id == 0u64);
     require_ok(bufs.roots[1u64].tag == |bosp|::LATTICE_ANCHOR && bufs.roots[1u64].id == 0u64);
@@ -749,7 +749,7 @@ machine fill_slot_chain(
     edge_count: @mutable [u64],
     edge_kind: @mutable [u8],
     edge_val: @mutable [u64],
-    is_anchor: @mutable [bool],
+    is_anchor: @mutable [bool8],
     i: u64
 )
     requires edge_start.length == 72u64 && edge_count.length == 72u64
@@ -827,7 +827,7 @@ public machine test_unbounded_block_order_and_slot_roots_beyond_64(
     mutable slot_count: [u64; 72];
     mutable slot_kind: [u8; 72];
     mutable slot_val: [u64; 72];
-    mutable slot_anchor: [bool; 72];
+    mutable slot_anchor: [bool8; 72];
     mutable slot_roots: [|bosp|::RootLattice; 72];
     fill_slot_chain(@mutable slot_start[..], @mutable slot_count[..], @mutable slot_kind[..], @mutable slot_val[..], @mutable slot_anchor[..], 0u64);
     |bosp|::solve_slot_roots(72u64, @slot_start[..], @slot_count[..], @slot_kind[..], @slot_val[..], @slot_anchor[..], @mutable slot_roots[..]);

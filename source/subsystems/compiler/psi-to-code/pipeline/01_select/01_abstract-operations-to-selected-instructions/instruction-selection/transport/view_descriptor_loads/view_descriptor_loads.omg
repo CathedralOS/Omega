@@ -30,7 +30,7 @@ public machine view_descriptor_loads_select_hoisted_float_constants_with_order(
 public machine view_descriptor_loads_compute_loop_fp_liveness_and_peaks_with_scratch(
     blocks: @[|vdl|::BlockEdges],
     succ_pool: @[u64],
-    in_loop: @[bool],
+    in_loop: @[bool8],
     loop_blocks: @[|fch|::LoopBlockLivenessInfo],
     instructions: @[|fch|::LoopFpInst],
     param_mask_by_block: @mutable [u64],
@@ -52,7 +52,7 @@ public machine view_descriptor_loads_compute_loop_fp_liveness_and_peaks_with_scr
 public machine view_descriptor_loads_select_hoisted_float_constants_with_scratch(
     candidates: @[|fch|::FloatConstCandidate],
     budget: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     actions_out: @mutable [|fch|::FloatHoistAction]
 ) -> u64
     requires candidates.length <= visited.length
@@ -62,15 +62,15 @@ public machine view_descriptor_loads_select_hoisted_float_constants_with_scratch
 
 public machine view_descriptor_loads_is_descriptor_function_immutable(
     place_id: u32,
-    has_local_slot: bool,
+    has_local_slot: bool8,
     local_slot: u32,
-    has_opaque_write: bool,
-    has_any_call: bool,
+    has_opaque_write: bool8,
+    has_any_call: bool8,
     written_places: @[u32],
     written_place_count: u64,
     written_slots: @[u32],
     written_slot_count: u64
-) -> bool
+) -> bool8
     requires written_place_count <= written_places.length
     requires written_slot_count <= written_slots.length {
     |hpc|::is_descriptor_function_immutable(
@@ -90,7 +90,7 @@ public machine view_descriptor_loads_expand_aliased_written_places_sorted(
     aliases: @[|hpc|::DescriptorAlias],
     written_places: @mutable [u32],
     written_count: u64,
-    has_opaque_write: bool
+    has_opaque_write: bool8
 ) -> u64
     requires written_count <= written_places.length
     ensures result <= written_places.length {
@@ -99,15 +99,15 @@ public machine view_descriptor_loads_expand_aliased_written_places_sorted(
 
 public machine view_descriptor_loads_is_descriptor_function_immutable_sorted(
     place_id: u32,
-    has_local_slot: bool,
+    has_local_slot: bool8,
     local_slot: u32,
-    has_opaque_write: bool,
-    has_any_call: bool,
+    has_opaque_write: bool8,
+    has_any_call: bool8,
     written_places: @[u32],
     written_place_count: u64,
     written_slots: @[u32],
     written_slot_count: u64
-) -> bool
+) -> bool8
     requires written_place_count <= written_places.length
     requires written_slot_count <= written_slots.length {
     |hpc|::is_descriptor_function_immutable_sorted(
@@ -133,7 +133,7 @@ public machine view_descriptor_loads_propagate_base_view_worklist_csr(
     param_vregs: @[u64],
     param_remaining: @mutable [u64],
     param_agreed: @mutable [|vdl|::BaseViewEntry],
-    param_conflicted: @mutable [bool],
+    param_conflicted: @mutable [bool8],
     base_views: @mutable [|vdl|::BaseViewEntry],
     worklist: @mutable [u64]
 )
@@ -167,7 +167,7 @@ public machine view_descriptor_loads_mark_exit_jump_blocks_bfs(
     block_count: u64,
     jump_pred_offsets: @[u64],
     jump_pred_blocks: @[u64],
-    exits: @mutable [bool],
+    exits: @mutable [bool8],
     worklist: @mutable [u64]
 )
     requires block_count <= |vdl|::MAX_VDL_ITEMS
@@ -180,7 +180,7 @@ public machine view_descriptor_loads_mark_exit_jump_blocks_bfs(
 public machine view_descriptor_loads_callee_saved_fp_registers(
     arch: u8,
     object_format: u8,
-    all_calls_microsoft_x64: bool
+    all_calls_microsoft_x64: bool8
 ) -> u64 {
     |vdl|::callee_saved_fp_registers(arch, object_format, all_calls_microsoft_x64)
 }

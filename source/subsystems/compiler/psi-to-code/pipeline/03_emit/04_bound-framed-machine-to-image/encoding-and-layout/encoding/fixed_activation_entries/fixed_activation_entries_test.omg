@@ -13,7 +13,7 @@ public machine run_fixed_activation_entries_test<const Test: FixedActivationEntr
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -206,14 +206,14 @@ public machine test_aarch64_fixed_activation_binary_encoders()
     // 5. encode_aarch64_prepare: with and without argument copy.
     let p0: |fae|::SliceEmitResult = |fae|::encode_aarch64_prepare(layout, 4096u32, 16u32, 576u32, 0u32, @mutable out[..]);
     assert_true(p0.ok && p0.len >= 100u64 && p0.len <= 200u64 && (p0.len & 3u64) == 0u64);
-    let p0_ret_ok: bool = match p0.len >= 4u64 && p0.len <= 200u64 {
+    let p0_ret_ok: bool8 = match p0.len >= 4u64 && p0.len <= 200u64 {
         true -> |fae|::slice_read_u32_le(@out[..], p0.len - 4u64) == 0xd65f03c0u32,
         false -> false
     };
     assert_true(p0_ret_ok);
 
     let p16: |fae|::SliceEmitResult = |fae|::encode_aarch64_prepare(layout, 4096u32, 16u32, 576u32, 16u32, @mutable out[..]);
-    let p16_ok: bool = match p0.len <= 200u64 {
+    let p16_ok: bool8 = match p0.len <= 200u64 {
         true -> p16.ok && p16.len == p0.len + 32u64,
         false -> false
     };
@@ -458,14 +458,14 @@ public machine test_x86_64_win64_prepare_and_split_step_encoders()
     let sp0: |fae|::SliceEmitResult = |fae|::encode_x86_sysv_prepare(4096u32, 16u32, 208u32, 0u32, @mutable out[..]);
     assert_true(sp0.ok && sp0.len >= 100u64 && sp0.len <= 200u64);
     assert_true(out[0u64] == 0x48u8 && out[1u64] == 0x85u8 && out[2u64] == 0xffu8);
-    let sp0_tail_ok: bool = match sp0.len >= 4u64 && sp0.len <= 200u64 {
+    let sp0_tail_ok: bool8 = match sp0.len >= 4u64 && sp0.len <= 200u64 {
         true -> out[sp0.len - 4u64] == 0xc3u8 && out[sp0.len - 3u64] == 0x31u8 && out[sp0.len - 2u64] == 0xc0u8 && out[sp0.len - 1u64] == 0xc3u8,
         false -> false
     };
     assert_true(sp0_tail_ok);
 
     let sp16: |fae|::SliceEmitResult = |fae|::encode_x86_sysv_prepare(4096u32, 16u32, 208u32, 16u32, @mutable out[..]);
-    let sp16_ok: bool = match sp0.len <= 200u64 {
+    let sp16_ok: bool8 = match sp0.len <= 200u64 {
         true -> sp16.ok && sp16.len == sp0.len + 17u64,
         false -> false
     };
@@ -490,7 +490,7 @@ public machine test_x86_64_win64_prepare_and_split_step_encoders()
     // 4. Win64 step_core, prepare, park, park_lease, lease_get, open_lease, resume_lease, resume.
     let wstep: |fae|::StepCoreEmitResult = |fae|::encode_x86_win64_step_core(win_layout, 4096u32, @mutable out[..]);
     assert_true(wstep.ok && wstep.len >= 400u64 && wstep.len <= 600u64 && wstep.worker_call > 0u64 && wstep.worker_call < wstep.len);
-    let wstep_call_ok: bool = match wstep.worker_call >= 5u64 && wstep.worker_call <= 600u64 {
+    let wstep_call_ok: bool8 = match wstep.worker_call >= 5u64 && wstep.worker_call <= 600u64 {
         true -> out[wstep.worker_call - 1u64] == 0xe8u8 && out[wstep.worker_call - 5u64] == 0x48u8 && out[wstep.worker_call - 2u64] == 32u8,
         false -> false
     };
@@ -498,7 +498,7 @@ public machine test_x86_64_win64_prepare_and_split_step_encoders()
 
     let wp0: |fae|::SliceEmitResult = |fae|::encode_x86_win64_prepare(win_layout, 4096u32, 16u32, 560u32, 0u32, @mutable out[..]);
     let wp16: |fae|::SliceEmitResult = |fae|::encode_x86_win64_prepare(win_layout, 4096u32, 16u32, 560u32, 16u32, @mutable out[..]);
-    let wp_ok: bool = match wp0.len <= 300u64 {
+    let wp_ok: bool8 = match wp0.len <= 300u64 {
         true -> wp0.ok && wp16.ok && wp16.len == wp0.len + 35u64,
         false -> false
     };
@@ -508,7 +508,7 @@ public machine test_x86_64_win64_prepare_and_split_step_encoders()
     assert_true(wpk.ok && wpk.len >= 340u64 && wpk.len <= 440u64);
     let tag: u64 = |fae|::pack_lease_tag(3u32, 99u32);
     let wpkl: |fae|::SliceEmitResult = |fae|::encode_x86_win64_park_lease(win_layout, tag, @mutable out[..]);
-    let wpkl_ok: bool = match wpk.len <= 440u64 {
+    let wpkl_ok: bool8 = match wpk.len <= 440u64 {
         true -> wpkl.ok && wpkl.len == wpk.len + 10u64,
         false -> false
     };

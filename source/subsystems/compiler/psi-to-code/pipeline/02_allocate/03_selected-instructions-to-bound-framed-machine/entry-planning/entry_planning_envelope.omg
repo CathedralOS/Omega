@@ -39,7 +39,7 @@ public data EntryPlanningClosureInput [copy] {
     hosted_reg_id: u64;
     install_align: u64;
     bridge_reg_id: u64;
-    arrival_admits_incoming: bool;
+    arrival_admits_incoming: bool8;
 }
 
 public machine default_valid_entry_planning_input(
@@ -62,8 +62,8 @@ public machine default_valid_entry_planning_input(
 }
 
 machine verify_physical_entry_contract(
-    arrival_admits_incoming: bool
-) -> bool {
+    arrival_admits_incoming: bool8
+) -> bool8 {
     let contract: |entry_plan_07|::PhysicalEntryContract = |entry_plan_07|::PhysicalEntryContract {
         object_format: |entry_plan_07|::FORMAT_COFF,
         arch: |entry_plan_07_sw|::ARCH_X86_64,
@@ -114,11 +114,11 @@ public machine admit_entry_planning_closure(
         input.state_read_mask,
         input.state_write_mask
     );
-    let cpu_ok: bool = eff.state_reads != 0u64 || eff.state_writes != 0u64;
+    let cpu_ok: bool8 = eff.state_reads != 0u64 || eff.state_writes != 0u64;
     // 2. entry_planning_bridges
-    let bridges_ok: bool = |entry_plan_01|::is_pow2_u16(input.bridge_align);
+    let bridges_ok: bool8 = |entry_plan_01|::is_pow2_u16(input.bridge_align);
     // 3. entry_planning_entry_dispatch
-    let dispatch_ok: bool = |entry_plan_02|::check_loader_stack_supply(
+    let dispatch_ok: bool8 = |entry_plan_02|::check_loader_stack_supply(
         input.known_stack_bytes,
         input.adapter_bytes,
         true,
@@ -126,15 +126,15 @@ public machine admit_entry_planning_closure(
         input.headroom_bytes
     );
     // 4. entry_planning_fixed_activation
-    let fixed_ok: bool = |entry_plan_03|::checked_add_u64(input.fixed_base, input.fixed_delta).ok;
+    let fixed_ok: bool8 = |entry_plan_03|::checked_add_u64(input.fixed_base, input.fixed_delta).ok;
     // 5. entry_planning_hosted
-    let hosted_ok: bool = |entry_plan_04|::reg_bit(input.hosted_reg_id) != 0u64;
+    let hosted_ok: bool8 = |entry_plan_04|::reg_bit(input.hosted_reg_id) != 0u64;
     // 6. stage03_installation_binding
-    let install_ok: bool = |entry_plan_05|::is_power_of_two(input.install_align);
+    let install_ok: bool8 = |entry_plan_05|::is_power_of_two(input.install_align);
     // 7. entry_planning_native_entry_bridge
-    let bridge_reg_ok: bool = |entry_plan_06|::reg_bit(input.bridge_reg_id) != 0u64;
+    let bridge_reg_ok: bool8 = |entry_plan_06|::reg_bit(input.bridge_reg_id) != 0u64;
     // 8. stage03_physical_entry
-    let physical_ok: bool = verify_physical_entry_contract(input.arrival_admits_incoming);
+    let physical_ok: bool8 = verify_physical_entry_contract(input.arrival_admits_incoming);
 
     transition {
         !cpu_ok -> EntryPlanningEnvelopeResult {
@@ -174,7 +174,7 @@ public machine admit_entry_planning_closure(
 }
 
 public machine validate_entry_planning_envelope(
-    enabled: bool
+    enabled: bool8
 ) -> EntryPlanningEnvelopeResult {
     transition !enabled {
         true -> EntryPlanningEnvelopeResult {
@@ -188,19 +188,19 @@ public machine validate_entry_planning_envelope(
 public machine entry_plan_select_import_recipe(
     object_format: u8,
     arch: u8,
-    has_imports: bool
+    has_imports: bool8
 ) -> u8 {
     |entry_plan_act|::select_import_recipe(object_format, arch, has_imports)
 }
 
 public machine entry_plan_is_pow2_u16(
     value: u16
-) -> bool {
+) -> bool8 {
     |entry_plan_bv|::is_pow2_u16(value)
 }
 
 public machine entry_plan_is_pow2_u64(
     value: u64
-) -> bool {
+) -> bool8 {
     |entry_plan_bv|::is_pow2_u64(value)
 }

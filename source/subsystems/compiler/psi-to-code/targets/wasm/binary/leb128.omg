@@ -174,7 +174,7 @@ public machine encode_i32_bits(
                             _ -> 0u32
                         };
                         let shifted: u32 = (remaining_bits >> 7u32) | sign_fill;
-                        let done: bool = ((shifted == 0u32) && ((low_seven & 0x40u8) == 0u8)) || ((shifted == 0xFFFFFFFFu32) && ((low_seven & 0x40u8) != 0u8));
+                        let done: bool8 = ((shifted == 0u32) && ((low_seven & 0x40u8) == 0u8)) || ((shifted == 0xFFFFFFFFu32) && ((low_seven & 0x40u8) != 0u8));
                         let encoded: u8 = match done {
                             true -> low_seven,
                             _ -> low_seven | 0x80u8
@@ -221,7 +221,7 @@ public machine encode_i64_bits(
                             _ -> 0u64
                         };
                         let shifted: u64 = (remaining_bits >> 7u64) | sign_fill;
-                        let done: bool = ((shifted == 0u64) && ((low_seven & 0x40u8) == 0u8)) || ((shifted == 0xFFFFFFFFFFFFFFFFu64) && ((low_seven & 0x40u8) != 0u8));
+                        let done: bool8 = ((shifted == 0u64) && ((low_seven & 0x40u8) == 0u8)) || ((shifted == 0xFFFFFFFFFFFFFFFFu64) && ((low_seven & 0x40u8) != 0u8));
                         let encoded: u8 = match done {
                             true -> low_seven,
                             _ -> low_seven | 0x80u8
@@ -590,9 +590,9 @@ public machine decode_i32_bits(
                                 let next_accum: u32 = accum | place_leb_byte_u32(low_seven, byte_index);
                                 match (cur_byte & 0x80u8) == 0u8 {
                                     true -> {
-                                        let non_canonical: bool = match byte_index == 4u32 {
+                                        let non_canonical: bool8 = match byte_index == 4u32 {
                                             true -> {
-                                                let sign_bit: bool = (cur_byte & 0x08u8) != 0u8;
+                                                let sign_bit: bool8 = (cur_byte & 0x08u8) != 0u8;
                                                 let unused_bits: u8 = cur_byte & 0x70u8;
                                                 ((!sign_bit) && (unused_bits != 0u8)) || (sign_bit && (unused_bits != 0x70u8))
                                             },
@@ -669,9 +669,9 @@ public machine decode_i64_bits(
                                 let next_accum: u64 = accum | place_leb_byte_u64(low_seven, byte_index);
                                 match (cur_byte & 0x80u8) == 0u8 {
                                     true -> {
-                                        let non_canonical: bool = match byte_index == 9u32 {
+                                        let non_canonical: bool8 = match byte_index == 9u32 {
                                             true -> {
-                                                let sign_bit: bool = (cur_byte & 0x01u8) != 0u8;
+                                                let sign_bit: bool8 = (cur_byte & 0x01u8) != 0u8;
                                                 let unused_bits: u8 = cur_byte & 0x7Eu8;
                                                 ((!sign_bit) && (unused_bits != 0u8)) || (sign_bit && (unused_bits != 0x7Eu8))
                                             },
@@ -748,9 +748,9 @@ public machine decode_i33_bits(
                                 let next_accum: u64 = accum | place_leb_byte_u64(low_seven, byte_index);
                                 match (cur_byte & 0x80u8) == 0u8 {
                                     true -> {
-                                        let non_canonical: bool = match byte_index == 4u32 {
+                                        let non_canonical: bool8 = match byte_index == 4u32 {
                                             true -> {
-                                                let sign_bit: bool = (cur_byte & 0x10u8) != 0u8;
+                                                let sign_bit: bool8 = (cur_byte & 0x10u8) != 0u8;
                                                 let unused_bits: u8 = cur_byte & 0x60u8;
                                                 ((!sign_bit) && (unused_bits != 0u8)) || (sign_bit && (unused_bits != 0x60u8))
                                             },
@@ -788,13 +788,13 @@ public machine decode_i33_bits(
 // Strict RFC 3629 UTF-8 byte sequence validator for Wasm names.
 public machine validate_utf8_bytes(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     step(bytes, 0u64)
 
     machine step(
         buf: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= buf.length
         terminates by buf.length - byte_index {
         transition byte_index >= buf.length {
@@ -829,7 +829,7 @@ public machine validate_utf8_bytes(
                                                     _ -> {
                                                         let b1: u8 = buf[idx1];
                                                         let b2: u8 = buf[idx2];
-                                                        let b1_ok: bool = match lead == 0xE0u8 {
+                                                        let b1_ok: bool8 = match lead == 0xE0u8 {
                                                             true -> (b1 >= 0xA0u8) && (b1 <= 0xBFu8),
                                                             _ ->
                                                                 match lead == 0xEDu8 {
@@ -862,7 +862,7 @@ public machine validate_utf8_bytes(
                                                                         let b1: u8 = buf[idx1];
                                                                         let b2: u8 = buf[idx2];
                                                                         let b3: u8 = buf[idx3];
-                                                                        let b1_ok: bool = match lead == 0xF0u8 {
+                                                                        let b1_ok: bool8 = match lead == 0xF0u8 {
                                                                             true -> (b1 >= 0x90u8) && (b1 <= 0xBFu8),
                                                                             _ ->
                                                                                 match lead == 0xF4u8 {

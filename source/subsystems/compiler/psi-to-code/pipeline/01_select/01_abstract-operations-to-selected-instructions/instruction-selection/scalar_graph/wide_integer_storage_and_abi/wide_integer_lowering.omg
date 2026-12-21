@@ -122,14 +122,14 @@ public data WideDef [copy] {
     value_id: u64;
     slot_id: u64;
     bit_width: u64;
-    signed: bool;
+    signed: bool8;
 }
 
 public data NarrowDef [copy] {
     value_id: u64;
     reg: u64;
     bit_width: u64;
-    signed: bool;
+    signed: bool8;
 }
 
 public data WidePairEntry [copy] {
@@ -148,7 +148,7 @@ public data WideState [copy] {
     next_slot: u64;
     next_scratch_slot: u64;
     next_scratch_tag: u64;
-    has_result_pointer: bool;
+    has_result_pointer: bool8;
     result_pointer_reg: u64;
     inst_len: u64;
     slot_len: u64;
@@ -156,12 +156,12 @@ public data WideState [copy] {
     wide_def_len: u64;
     narrow_def_len: u64;
     pair_len: u64;
-    ok: bool;
+    ok: bool8;
     error_code: u64;
 }
 
 public data WideOpKind [copy] {
-    case Constant(lo: u64, hi: u64, is_negative_signed: bool);
+    case Constant(lo: u64, hi: u64, is_negative_signed: bool8);
     case BitwiseAnd(left: u64, right: u64);
     case BitwiseOr(left: u64, right: u64);
     case BitwiseXor(left: u64, right: u64);
@@ -180,43 +180,43 @@ public data WideOpKind [copy] {
 
 public data WideResultSpec [copy] {
     value_id: u64;
-    is_fixed_int: bool;
+    is_fixed_int: bool8;
     bit_width: u64;
-    signed: bool;
+    signed: bool8;
 }
 
 public data WideEntryParamInput [copy] {
     parameter_index: u64;
     value_id: u64;
     bit_width: u64;
-    signed: bool;
+    signed: bool8;
     shape_byte_size: u64;
-    is_required: bool;
+    is_required: bool8;
     fixed_view_base: u64;
 }
 
 public data WideCallSpec [copy] {
     result_value_id: u64;
     bit_width: u64;
-    signed: bool;
-    shape_matches: bool;
-    has_structural_result: bool;
-    is_indirect: bool;
-    has_selector: bool;
+    signed: bool8;
+    shape_matches: bool8;
+    has_structural_result: bool8;
+    is_indirect: bool8;
+    has_selector: bool8;
     selector_value_id: u64;
     target_id: u64;
 }
 
 public data WideCallEmitResult [copy] {
-    handled: bool;
+    handled: bool8;
     operand_count: u64;
     selector_insert_index: u64;
     result_reg_count: u64;
 }
 
 public data WideDispatchResult [copy] {
-    handled: bool;
-    ok: bool;
+    handled: bool8;
+    ok: bool8;
     error_code: u64;
 }
 
@@ -287,7 +287,7 @@ public machine init_wide_state(
     arch: WideArch,
     open_block: u64,
     operation_id: u64,
-    has_result_pointer: bool,
+    has_result_pointer: bool8,
     result_pointer_reg: u64
 ) -> WideState {
     WideState {
@@ -326,7 +326,7 @@ machine fail_wide(
 
 machine is_policy_checked(
     policy: WidePolicy
-) -> bool {
+) -> bool8 {
     match policy {
         WidePolicy::Saturating -> true,
         WidePolicy::Trapping -> true,
@@ -337,7 +337,7 @@ machine is_policy_checked(
 
 machine is_policy_trapping(
     policy: WidePolicy
-) -> bool {
+) -> bool8 {
     match policy {
         WidePolicy::Trapping -> true,
         WidePolicy::Exact -> false,
@@ -348,7 +348,7 @@ machine is_policy_trapping(
 
 machine is_policy_saturating(
     policy: WidePolicy
-) -> bool {
+) -> bool8 {
     match policy {
         WidePolicy::Saturating -> true,
         WidePolicy::Exact -> false,
@@ -359,7 +359,7 @@ machine is_policy_saturating(
 
 machine is_policy_exact(
     policy: WidePolicy
-) -> bool {
+) -> bool8 {
     match policy {
         WidePolicy::Exact -> true,
         WidePolicy::Wrapping -> false,
@@ -370,7 +370,7 @@ machine is_policy_exact(
 
 machine is_policy_wrapping(
     policy: WidePolicy
-) -> bool {
+) -> bool8 {
     match policy {
         WidePolicy::Wrapping -> true,
         WidePolicy::Exact -> false,
@@ -381,7 +381,7 @@ machine is_policy_wrapping(
 
 machine is_arch_x86_64(
     arch: WideArch
-) -> bool {
+) -> bool8 {
     match arch {
         WideArch::X86_64 -> true,
         WideArch::Aarch64 -> false
@@ -390,7 +390,7 @@ machine is_arch_x86_64(
 
 machine is_power_of_two(
     value: u64
-) -> bool {
+) -> bool8 {
     match value == 0u64 {
         true -> false,
         false -> (value & (value - 1u64)) == 0u64
@@ -552,7 +552,7 @@ machine alloc_bool_reg(
 machine slot_kind_equals(
     left: WideSlotKind,
     right: WideSlotKind
-) -> bool {
+) -> bool8 {
     match left {
         WideSlotKind::WideScalar ->
             match right {
@@ -617,7 +617,7 @@ machine ensure_frame_slot(
     byte_size: u64,
     alignment: u64,
     abi_offset: u64,
-    deduplicate: bool
+    deduplicate: bool8
 ) -> u64 {
     match !state.ok {
         true -> 0u64,
@@ -894,21 +894,21 @@ machine emit_store_limb(
 // Lookup helpers for WideDef, NarrowDef, and block-local 128-bit RegisterPair cache.
 
 public data WideDefLookup [copy] {
-    found: bool;
+    found: bool8;
     slot_id: u64;
     bit_width: u64;
-    signed: bool;
+    signed: bool8;
 }
 
 public data NarrowDefLookup [copy] {
-    found: bool;
+    found: bool8;
     reg: u64;
     bit_width: u64;
-    signed: bool;
+    signed: bool8;
 }
 
 data PairLookup [copy] {
-    found: bool;
+    found: bool8;
     lo_reg: u64;
     hi_reg: u64;
     extension: WidePairExtension;
@@ -999,7 +999,7 @@ public machine push_wide_def(
     value_id: u64,
     slot_id: u64,
     bit_width: u64,
-    signed: bool
+    signed: bool8
 ) {
     match !state.ok {
         true -> {},
@@ -1029,7 +1029,7 @@ public machine push_narrow_def(
     value_id: u64,
     reg: u64,
     bit_width: u64,
-    signed: bool
+    signed: bool8
 ) {
     match !state.ok {
         true -> {},
@@ -1173,7 +1173,7 @@ machine emit_canonicalize_top_limb(
     regs: @mutable [WideRegRecord],
     dst_ptr: u64,
     bit_width: u64,
-    signed: bool
+    signed: bool8
 ) {
     match !|wide_abi|::is_wide_integer(true, bit_width) {
         true -> {},
@@ -1214,7 +1214,7 @@ machine emit_sign_extension_word(
     regs: @mutable [WideRegRecord],
     src_ptr: u64,
     bit_width: u64,
-    signed: bool
+    signed: bool8
 ) -> u64 {
     match !signed {
         true -> emit_const_u64(state, insts, regs, 0u64),
@@ -1239,7 +1239,7 @@ machine emit_sign_bit(
     regs: @mutable [WideRegRecord],
     src_ptr: u64,
     bit_width: u64,
-    signed: bool
+    signed: bool8
 ) -> u64 {
     match !signed {
         true -> emit_const_u64(state, insts, regs, 0u64),
@@ -1378,7 +1378,7 @@ machine emit_write_min(
     regs: @mutable [WideRegRecord],
     dst_ptr: u64,
     bit_width: u64,
-    signed: bool
+    signed: bool8
 ) {
     let limb_count: u64 = |wide_abi|::wide_limbs(bit_width);
     match limb_count == 0u64 {
@@ -1405,7 +1405,7 @@ machine emit_write_max(
     regs: @mutable [WideRegRecord],
     dst_ptr: u64,
     bit_width: u64,
-    signed: bool
+    signed: bool8
 ) {
     let limb_count: u64 = |wide_abi|::wide_limbs(bit_width);
     match limb_count == 0u64 {
@@ -1451,7 +1451,7 @@ machine emit_load_tail_chunks_loop(
     chunks: @[|wide_abi|::WideTailChunk],
     chunk_count: u64,
     chunk_index: u64,
-    has_accumulated: bool,
+    has_accumulated: bool8,
     accumulated: u64
 ) -> u64
     requires chunk_count <= chunks.length
@@ -1485,10 +1485,10 @@ public machine emit_load_wide_from_memory(
     regs: @mutable [WideRegRecord],
     dst_slot: u64,
     bit_width: u64,
-    signed: bool,
+    signed: bool8,
     mem_ptr: u64,
     base_byte_offset: u64
-) -> bool {
+) -> bool8 {
     let empty_chunk: |wide_abi|::WideTailChunk = |wide_abi|::WideTailChunk { byte_offset: 0u64, shift_bits: 0u64, width_bytes: 0u64 };
     mutable chunks: [|wide_abi|::WideTailChunk; 4] = [empty_chunk, empty_chunk, empty_chunk, empty_chunk];
     let plan: |wide_abi|::WideMemoryTransferPlan = |wide_abi|::plan_wide_memory_transfer(bit_width, base_byte_offset, false, @mutable chunks[..]);
@@ -1565,7 +1565,7 @@ public machine emit_store_wide_to_memory(
     bit_width: u64,
     mem_ptr: u64,
     base_byte_offset: u64
-) -> bool {
+) -> bool8 {
     let empty_chunk: |wide_abi|::WideTailChunk = |wide_abi|::WideTailChunk { byte_offset: 0u64, shift_bits: 0u64, width_bytes: 0u64 };
     mutable chunks: [|wide_abi|::WideTailChunk; 4] = [empty_chunk, empty_chunk, empty_chunk, empty_chunk];
     let plan: |wide_abi|::WideMemoryTransferPlan = |wide_abi|::plan_wide_memory_transfer(bit_width, base_byte_offset, true, @mutable chunks[..]);
@@ -1709,7 +1709,7 @@ public machine emit_wide_entry_parameter(
     wide_defs: @mutable [WideDef],
     param: WideEntryParamInput,
     locations: @[|wide_abi|::WideLocationSpec]
-) -> bool {
+) -> bool8 {
     match !|wide_abi|::is_wide_integer(true, param.bit_width) || !param.is_required {
         true -> true,
         false -> {
@@ -2355,8 +2355,8 @@ public machine emit_wide_return(
     wide_defs: @[WideDef],
     value_id: u64,
     expected_bits: u64,
-    shape_matches: bool,
-    is_indirect: bool,
+    shape_matches: bool8,
+    is_indirect: bool8,
     locations: @[|wide_abi|::WideLocationSpec],
     out_regs: @mutable [u64]
 ) -> u64 {
@@ -2416,7 +2416,7 @@ public machine emit_wide_edge_copy(
     wide_defs: @[WideDef],
     argument_value_id: u64,
     parameter_value_id: u64
-) -> bool {
+) -> bool8 {
     let source_def: WideDefLookup = resolve_wide_def(state, wide_defs, argument_value_id);
     let dest_def: WideDefLookup = resolve_wide_def(state, wide_defs, parameter_value_id);
     match !source_def.found || !dest_def.found || source_def.signed != dest_def.signed {
@@ -2456,9 +2456,9 @@ public machine emit_wide_constant(
     pairs: @mutable [WidePairEntry],
     low_word: u64,
     high_word: u64,
-    is_negative_signed: bool,
+    is_negative_signed: bool8,
     result_spec: WideResultSpec
-) -> bool {
+) -> bool8 {
     let slot: u64 = ensure_wide_scalar_slot(state, slots, result_spec.value_id, result_spec.bit_width);
     let dst_ptr: u64 = emit_slot_addr(state, insts, regs, slot);
     let limb_count: u64 = |wide_abi|::wide_limbs(result_spec.bit_width);
@@ -2507,7 +2507,7 @@ public machine emit_wide_bitwise_binary(
     left: u64,
     right: u64,
     result_spec: WideResultSpec
-) -> bool {
+) -> bool8 {
     let left_def: WideDefLookup = resolve_wide_def(state, wide_defs, left);
     let right_def: WideDefLookup = resolve_wide_def(state, wide_defs, right);
     match !left_def.found || !right_def.found {
@@ -2566,7 +2566,7 @@ public machine emit_wide_bitwise_not(
     wide_defs: @mutable [WideDef],
     operand: u64,
     result_spec: WideResultSpec
-) -> bool {
+) -> bool8 {
     let operand_def: WideDefLookup = resolve_wide_def(state, wide_defs, operand);
     match !operand_def.found {
         true -> {
@@ -2644,10 +2644,10 @@ public machine emit_wide_add_sub(
     pairs: @mutable [WidePairEntry],
     left: u64,
     right: u64,
-    is_sub: bool,
+    is_sub: bool8,
     policy: WidePolicy,
     result_spec: WideResultSpec
-) -> bool {
+) -> bool8 {
     let left_def: WideDefLookup = resolve_wide_def(state, wide_defs, left);
     let right_def: WideDefLookup = resolve_wide_def(state, wide_defs, right);
     match !left_def.found || !right_def.found {
@@ -2661,7 +2661,7 @@ public machine emit_wide_add_sub(
             let left_ptr: u64 = emit_slot_addr(state, insts, regs, left_def.slot_id);
             let right_ptr: u64 = emit_slot_addr(state, insts, regs, right_def.slot_id);
             let dst_ptr: u64 = emit_slot_addr(state, insts, regs, dst_slot);
-            let checked: bool = is_policy_checked(policy);
+            let checked: bool8 = is_policy_checked(policy);
             match result_spec.bit_width == 128u64 && !checked {
                 true -> {
                     let limb_op: WideInstKind = match is_sub {
@@ -2848,7 +2848,7 @@ machine emit_multiply_u64_wide(
 
 machine is_pair_extension_signed(
     extension: WidePairExtension
-) -> bool {
+) -> bool8 {
     match extension {
         WidePairExtension::Signed -> true,
         WidePairExtension::Unsigned -> false,
@@ -2858,7 +2858,7 @@ machine is_pair_extension_signed(
 
 machine is_pair_extension_unsigned(
     extension: WidePairExtension
-) -> bool {
+) -> bool8 {
     match extension {
         WidePairExtension::Unsigned -> true,
         WidePairExtension::Signed -> false,
@@ -2877,7 +2877,7 @@ public machine emit_wide_multiply(
     right: u64,
     policy: WidePolicy,
     result_spec: WideResultSpec
-) -> bool {
+) -> bool8 {
     let left_def: WideDefLookup = resolve_wide_def(state, wide_defs, left);
     let right_def: WideDefLookup = resolve_wide_def(state, wide_defs, right);
     match !left_def.found || !right_def.found {
@@ -2889,7 +2889,7 @@ public machine emit_wide_multiply(
             let dst_slot: u64 = ensure_wide_scalar_slot(state, slots, result_spec.value_id, result_spec.bit_width);
             let limb_count: u64 = |wide_abi|::wide_limbs(result_spec.bit_width);
             let slot_bytes: u64 = |wide_abi|::wide_slot_bytes(result_spec.bit_width);
-            let needs_full_product: bool = is_policy_checked(policy);
+            let needs_full_product: bool8 = is_policy_checked(policy);
             let left_orig_ptr: u64 = emit_slot_addr(state, insts, regs, left_def.slot_id);
             let right_orig_ptr: u64 = emit_slot_addr(state, insts, regs, right_def.slot_id);
             let dst_ptr: u64 = emit_slot_addr(state, insts, regs, dst_slot);
@@ -2900,12 +2900,12 @@ public machine emit_wide_multiply(
                     let right_pair_info: PairLookup = lookup_pair(state, pairs, right);
                     let left_pair: RegPair = emit_pair_input(state, insts, regs, pairs, left, left_orig_ptr);
                     let right_pair: RegPair = emit_pair_input(state, insts, regs, pairs, right, right_orig_ptr);
-                    let left_is_signed_ext: bool = left_pair_info.found && is_pair_extension_signed(left_pair_info.extension);
-                    let right_is_signed_ext: bool = right_pair_info.found && is_pair_extension_signed(right_pair_info.extension);
-                    let left_is_unsigned_ext: bool = left_pair_info.found && is_pair_extension_unsigned(left_pair_info.extension);
-                    let right_is_unsigned_ext: bool = right_pair_info.found && is_pair_extension_unsigned(right_pair_info.extension);
-                    let is_x86_64: bool = is_arch_x86_64(state.arch);
-                    let signed_product: bool = left_is_signed_ext && right_is_signed_ext && is_x86_64;
+                    let left_is_signed_ext: bool8 = left_pair_info.found && is_pair_extension_signed(left_pair_info.extension);
+                    let right_is_signed_ext: bool8 = right_pair_info.found && is_pair_extension_signed(right_pair_info.extension);
+                    let left_is_unsigned_ext: bool8 = left_pair_info.found && is_pair_extension_unsigned(left_pair_info.extension);
+                    let right_is_unsigned_ext: bool8 = right_pair_info.found && is_pair_extension_unsigned(right_pair_info.extension);
+                    let is_x86_64: bool8 = is_arch_x86_64(state.arch);
+                    let signed_product: bool8 = left_is_signed_ext && right_is_signed_ext && is_x86_64;
 
                     let base_product: RegPair = match is_x86_64 {
                         true -> {
@@ -2940,12 +2940,12 @@ public machine emit_wide_multiply(
                     let high_product: u64 = match signed_product {
                         true -> base_product.high_reg,
                         false -> {
-                            let needs_left_lo_right_hi: bool = !right_is_unsigned_ext;
+                            let needs_left_lo_right_hi: bool8 = !right_is_unsigned_ext;
                             let left_lo_right_hi: u64 = match needs_left_lo_right_hi {
                                 true -> emit_binary_i64(state, insts, regs, WideInstKind::WrappingMultiplyI64, left_pair.low_reg, right_pair.high_reg),
                                 false -> 0u64
                             };
-                            let needs_right_lo_left_hi: bool = !left_is_unsigned_ext;
+                            let needs_right_lo_left_hi: bool8 = !left_is_unsigned_ext;
                             let right_lo_left_hi: u64 = match needs_right_lo_left_hi {
                                 true -> emit_binary_i64(state, insts, regs, WideInstKind::WrappingMultiplyI64, right_pair.low_reg, left_pair.high_reg),
                                 false -> 0u64
@@ -2975,7 +2975,7 @@ public machine emit_wide_multiply(
                 false -> {
                     mutable left_mag_ptr: u64 = left_orig_ptr;
                     mutable right_mag_ptr: u64 = right_orig_ptr;
-                    mutable has_result_neg_flag: bool = false;
+                    mutable has_result_neg_flag: bool8 = false;
                     mutable result_is_negative: u64 = 0u64;
                     match needs_full_product && result_spec.signed {
                         true -> {
@@ -3261,10 +3261,10 @@ public machine emit_wide_div_rem(
     wide_defs: @mutable [WideDef],
     left: u64,
     right: u64,
-    is_rem: bool,
+    is_rem: bool8,
     policy: WidePolicy,
     result_spec: WideResultSpec
-) -> bool {
+) -> bool8 {
     let dividend_def: WideDefLookup = resolve_wide_def(state, wide_defs, left);
     let divisor_def: WideDefLookup = resolve_wide_def(state, wide_defs, right);
     let limb_count: u64 = |wide_abi|::wide_limbs(result_spec.bit_width);
@@ -3311,7 +3311,7 @@ public machine emit_wide_div_rem(
             };
 
             // Check signed MIN / -1 (or MIN % -1) for Trapping / Saturating / Wrapping.
-            mutable has_min_div_neg1: bool = false;
+            mutable has_min_div_neg1: bool8 = false;
             mutable min_div_neg1: u64 = 0u64;
             match result_spec.signed && !is_policy_exact(policy) {
                 true -> {
@@ -3871,10 +3871,10 @@ public machine emit_wide_shift(
     pairs: @mutable [WidePairEntry],
     value: u64,
     count: u64,
-    is_left: bool,
+    is_left: bool8,
     policy: WidePolicy,
     result_spec: WideResultSpec
-) -> bool {
+) -> bool8 {
     let source_def: WideDefLookup = resolve_wide_def(state, wide_defs, value);
     match !source_def.found {
         true -> {
@@ -4087,7 +4087,7 @@ public machine emit_wide_shift(
 }
 
 data CompareOperand [copy] {
-    ok: bool;
+    ok: bool8;
     slot_ptr: u64;
     limb_count: u64;
     sign_extension_reg: u64;
@@ -4310,7 +4310,7 @@ machine emit_wide_has_bits_at_or_above(
     value_ptr: u64,
     src_limbs: u64,
     bit_pos: u64,
-    expect_ones: bool
+    expect_ones: bool8
 ) -> u64 {
     let expected_fill: u64 = match expect_ones {
         true -> U64_MAX,
@@ -4357,7 +4357,7 @@ public machine emit_wide_convert_with_policy(
     operand: u64,
     policy: WidePolicy,
     result_spec: WideResultSpec
-) -> bool {
+) -> bool8 {
     match !result_spec.is_fixed_int || result_spec.bit_width == 0u64 || result_spec.bit_width > 4096u64 {
         true -> {
             fail_wide(state, WIDE_ERR_CUSTODY);
@@ -4365,8 +4365,8 @@ public machine emit_wide_convert_with_policy(
         },
         false -> {
             let src_wide: WideDefLookup = resolve_wide_def(state, wide_defs, operand);
-            let dst_is_wide: bool = |wide_abi|::is_wide_integer(true, result_spec.bit_width);
-            let checked: bool = is_policy_checked(policy);
+            let dst_is_wide: bool8 = |wide_abi|::is_wide_integer(true, result_spec.bit_width);
+            let checked: bool8 = is_policy_checked(policy);
             match !src_wide.found && dst_is_wide {
                 // Case 1: Narrow (<= 64) -> Wide (> 64)
                 true -> {
@@ -4389,7 +4389,7 @@ public machine emit_wide_convert_with_policy(
                             };
                             emit_store_u64(state, insts, dst_ptr, 0u64, src_narrow.reg);
                             emit_fill_limbs(state, insts, slots, regs, dst_ptr, 1u64, limb_count, sign_fill_reg);
-                            let neg_to_unsigned_checked: bool = src_narrow.signed && !result_spec.signed && checked;
+                            let neg_to_unsigned_checked: bool8 = src_narrow.signed && !result_spec.signed && checked;
                             match result_spec.bit_width == 128u64 && !neg_to_unsigned_checked {
                                 true -> {
                                     let pair_extension: WidePairExtension = match src_narrow.signed {
@@ -4711,7 +4711,7 @@ public machine try_emit_wide_integer(
     op: WideOpKind,
     result_spec: WideResultSpec
 ) -> WideDispatchResult {
-    let result_is_wide: bool = |wide_abi|::is_wide_integer(result_spec.is_fixed_int, result_spec.bit_width);
+    let result_is_wide: bool8 = |wide_abi|::is_wide_integer(result_spec.is_fixed_int, result_spec.bit_width);
     match op {
         WideOpKind::Compare { predicate, left, right } -> {
             let left_wide: WideDefLookup = resolve_wide_def(state, wide_defs, left);

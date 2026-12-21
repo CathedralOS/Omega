@@ -29,7 +29,7 @@ public machine run_target_vocabulary_test<const Test: TargetVocabularyTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -829,7 +829,7 @@ public machine test_boundary_execution_and_realizations()
 
     // Conventional FloatClass & atomic-once sum geometries.
     let fc_counts: [u32; 5] = [0u32, 1u32, 1u32, 1u32, 1u32];
-    let fc_bools: [bool; 5] = [false, true, true, true, true];
+    let fc_bools: [bool8; 5] = [false, true, true, true, true];
     let fc_ok: |bnd|::ConventionalSumGeometry = |bnd|::conventional_float_class_layout(true, @fc_counts[..], @fc_bools[..]);
     require_true(fc_ok.valid && fc_ok.byte_size == 8u32 && fc_ok.alignment == 4u16 && fc_ok.payload_byte_offset == 4u32 && fc_ok.payload_byte_size == 1u32);
     let fc_bad_counts: [u32; 5] = [1u32, 1u32, 1u32, 1u32, 1u32];
@@ -1480,14 +1480,14 @@ public machine test_fail_closed_invariants()
 machine digests_equal(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool {
+) -> bool8 {
     digests_equal_loop(a, b, 0u64)
 
     machine digests_equal_loop(
         a: [u8; 32],
         b: [u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32u64
         terminates by 32u64 - i {
         transition i >= 32u64 {
@@ -1808,7 +1808,7 @@ public machine test_normalized_foreign_identity_codecs()
 
     // 1. Mechanism headers: Import and Component return true (has_same_stack); SystemCall/Table/etc return false.
     |de|::dde_init(@mutable enc1, @dom[..]);
-    let has_ss_imp: bool = |cfi|::encode_foreign_mechanism_header(
+    let has_ss_imp: bool8 = |cfi|::encode_foreign_mechanism_header(
         @mutable enc1,
         |cfi|::MECH_IMPORT,
         @target_name[..],
@@ -1830,7 +1830,7 @@ public machine test_normalized_foreign_identity_codecs()
     let h_imp: [u8; 32] = |de|::dde_finish(@enc1);
 
     |de|::dde_init(@mutable enc2, @dom[..]);
-    let has_ss_sys: bool = |cfi|::encode_foreign_mechanism_header(
+    let has_ss_sys: bool8 = |cfi|::encode_foreign_mechanism_header(
         @mutable enc2,
         |cfi|::MECH_SYSTEM_CALL,
         @target_name[..],
@@ -1852,7 +1852,7 @@ public machine test_normalized_foreign_identity_codecs()
     require_true(!digests_equal(h_imp, |de|::dde_finish(@enc2)));
 
     |de|::dde_init(@mutable enc2, @dom[..]);
-    let has_ss_cmp: bool = |cfi|::encode_foreign_mechanism_header(
+    let has_ss_cmp: bool8 = |cfi|::encode_foreign_mechanism_header(
         @mutable enc2,
         |cfi|::MECH_COMPONENT,
         @target_name[..],

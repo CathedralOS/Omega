@@ -93,7 +93,7 @@ public data SettlementInputRow [copy] {
 }
 
 public data ComponentSettlementRow [copy] {
-    is_component: bool;
+    is_component: bool8;
     receiving_boundary: u64;
     authority_id: u64;
 }
@@ -104,9 +104,9 @@ public data MechanismIndexRow [copy] {
     syscall_number: u64;
     syscall_target: u64;
     mechanism_id: u64;
-    has_foreign: bool;
+    has_foreign: bool8;
     foreign_binding_id: u64;
-    has_native_binding: bool;
+    has_native_binding: bool8;
     native_exec_id: u64;
     native_schema_digest: u64;
 }
@@ -125,7 +125,7 @@ public data SelectedAdapterSpec [copy] {
     machine_identity: u64; // 0 == invalid
     machine_package_id: u64;
     origin_package_id: u64;
-    has_specialization: bool;
+    has_specialization: bool8;
     specialized_machine_identity: u64;
 }
 
@@ -166,21 +166,21 @@ public data ReviewContext [copy] {
 }
 
 public data LookupResult [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
     extra: u64;
 }
 
 public data StatusValueResult [copy] {
     status: u64;
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
 public data PrimitiveLifecycleInputRow [copy] {
     boundary_id: u64;
     operation: u64;
-    is_compiler_primitive: bool;
+    is_compiler_primitive: bool8;
 }
 
 public data PrimitiveLifecycleIndexRow [copy] {
@@ -202,7 +202,7 @@ machine u64_slice_is_sorted(
     values: @[u64],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= values.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -305,7 +305,7 @@ machine u64_slice_has_duplicate(
     values: @[u64],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= values.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -322,7 +322,7 @@ machine boundaries_are_sorted(
     boundaries: @[BoundaryRow],
     row_index: u64,
     boundary_count: u64
-) -> bool
+) -> bool8
     requires row_index <= boundary_count && boundary_count <= boundaries.length
     terminates by boundary_count - row_index {
     transition row_index < boundary_count {
@@ -425,7 +425,7 @@ machine boundaries_have_duplicate(
     boundaries: @[BoundaryRow],
     row_index: u64,
     boundary_count: u64
-) -> bool
+) -> bool8
     requires row_index <= boundary_count && boundary_count <= boundaries.length
     terminates by boundary_count - row_index {
     transition row_index < boundary_count {
@@ -471,7 +471,7 @@ machine mechanisms_are_sorted(
     mechanisms: @[MechanismIndexRow],
     row_index: u64,
     mechanism_count: u64
-) -> bool
+) -> bool8
     requires row_index <= mechanism_count && mechanism_count <= mechanisms.length
     terminates by mechanism_count - row_index {
     transition row_index < mechanism_count {
@@ -574,7 +574,7 @@ machine mechanisms_have_duplicate(
     mechanisms: @[MechanismIndexRow],
     row_index: u64,
     mechanism_count: u64
-) -> bool
+) -> bool8
     requires row_index <= mechanism_count && mechanism_count <= mechanisms.length
     terminates by mechanism_count - row_index {
     transition row_index < mechanism_count {
@@ -629,7 +629,7 @@ machine scan_boundary_identities_strict(
     row_index: u64,
     boundary_count: u64,
     previous_identity: u64,
-    strictly_ascending: bool
+    strictly_ascending: bool8
 ) -> u64
     requires row_index <= boundary_count && boundary_count <= boundaries.length
     terminates by boundary_count - row_index {
@@ -639,7 +639,7 @@ machine scan_boundary_identities_strict(
             match identity == 0 {
                 true -> ID_SCAN_ABSENT,
                 _ -> {
-                    let next_strict: bool = strictly_ascending && (row_index == 0 || identity > previous_identity);
+                    let next_strict: bool8 = strictly_ascending && (row_index == 0 || identity > previous_identity);
                     scan_boundary_identities_strict(boundaries, row_index + 1, boundary_count, identity, next_strict)
                 }
             }
@@ -657,7 +657,7 @@ machine collect_boundary_identities(
     row_index: u64,
     boundary_count: u64,
     out_identities: @mutable [u64]
-) -> bool
+) -> bool8
     requires row_index <= boundary_count && boundary_count <= boundaries.length && boundary_count <= out_identities.length
     terminates by boundary_count - row_index {
     transition row_index < boundary_count {
@@ -729,7 +729,7 @@ machine components_are_sorted(
     components: @[ComponentSettlementRow],
     row_index: u64,
     component_count: u64
-) -> bool
+) -> bool8
     requires row_index <= component_count && component_count <= components.length
     terminates by component_count - row_index {
     transition row_index < component_count {
@@ -857,7 +857,7 @@ machine has_component_indexed(
     components: @[ComponentSettlementRow],
     component_count: u64,
     boundary_id: u64
-) -> bool
+) -> bool8
     requires component_count <= components.length {
     let found_index: u64 = lower_bound_component(components, 0, component_count, boundary_id);
     found_index < component_count && components[found_index].is_component && components[found_index].receiving_boundary == boundary_id
@@ -867,7 +867,7 @@ machine candidates_are_sorted(
     candidates: @[InstalledCandidateRow],
     row_index: u64,
     candidate_count: u64
-) -> bool
+) -> bool8
     requires row_index <= candidate_count && candidate_count <= candidates.length
     terminates by candidate_count - row_index {
     transition row_index < candidate_count {
@@ -995,7 +995,7 @@ machine all_mechanisms_have_valid_kind(
     mechanisms: @[MechanismInputRow],
     row_index: u64,
     mechanism_count: u64
-) -> bool
+) -> bool8
     requires row_index <= mechanism_count && mechanism_count <= mechanisms.length
     terminates by mechanism_count - row_index {
     transition row_index < mechanism_count {
@@ -1215,7 +1215,7 @@ public machine build_review_context_into(
                         true -> header_error(identity_status, target_profile),
                         _ -> {
                             copy_boundary_rows_loop(boundaries_in, out_boundaries, 0, boundary_count);
-                            mutable has_duplicate_boundary: bool = false;
+                            mutable has_duplicate_boundary: bool8 = false;
                             match boundary_count > 1 {
                                 true -> {
                                     match boundaries_are_sorted(@out_boundaries[..], 0, boundary_count) {
@@ -1233,7 +1233,7 @@ public machine build_review_context_into(
                                         true -> header_error(RC_ERR_INVALID_TAG, target_profile),
                                         _ -> {
                                             fill_mechanism_map(mechanisms_in, 0, mechanism_count, out_mechanisms);
-                                            mutable has_duplicate_mechanism: bool = false;
+                                            mutable has_duplicate_mechanism: bool8 = false;
                                             match mechanism_count > 1 {
                                                 true -> {
                                                     match mechanisms_are_sorted(@out_mechanisms[..], 0, mechanism_count) {
@@ -1782,7 +1782,7 @@ public machine exact_mechanism_slice(
                         true -> StatusValueResult { status: RC_ERR_NO_ADMITTED_MECHANISM, found: false, value: 0 },
                         _ -> {
                             let mechanism: MechanismIndexRow = mechanisms[found_index];
-                            let role_matches: bool = match binding_kind == BIND_COMPILER_INTRINSIC && mechanism.mech_kind == MECH_COMPILER_INTRINSIC {
+                            let role_matches: bool8 = match binding_kind == BIND_COMPILER_INTRINSIC && mechanism.mech_kind == MECH_COMPILER_INTRINSIC {
                                 true -> true,
                                 _ ->
                                     match binding_kind == BIND_IMPORT && mechanism.mech_kind == MECH_NORMALIZED_FOREIGN {
@@ -1823,7 +1823,7 @@ public machine exact_mechanism(
 machine primitive_lifecycle_greater(
     left: PrimitiveLifecycleIndexRow,
     right: PrimitiveLifecycleIndexRow
-) -> bool {
+) -> bool8 {
     left.boundary_id > right.boundary_id || (left.boundary_id == right.boundary_id && left.source_index > right.source_index)
 }
 
@@ -1831,7 +1831,7 @@ machine primitive_lifecycles_are_sorted(
     lifecycles: @[PrimitiveLifecycleIndexRow],
     row_index: u64,
     lifecycle_count: u64
-) -> bool
+) -> bool8
     requires row_index <= lifecycle_count && lifecycle_count <= lifecycles.length
     terminates by lifecycle_count - row_index {
     transition row_index < lifecycle_count {

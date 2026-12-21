@@ -6,9 +6,9 @@ use cleanup_passes.omg as cp;
 use strength_reduce.omg as sr;
 
 public machine strength_reduce_fold_packed_bitop(
-    is_aarch64: bool,
-    has_bsl_row: bool,
-    has_bic_row: bool,
+    is_aarch64: bool8,
+    has_bsl_row: bool8,
+    has_bic_row: bool8,
     row: |cp|::PackedInstRow,
     position: u32,
     producers: @mutable [|cp|::ProducerEntry],
@@ -27,7 +27,7 @@ public machine strength_reduce_plan_compare_zero_branch_fusion(
 
 public machine strength_reduce_mulhi_operand_count_supported(
     operand_count: u8
-) -> bool
+) -> bool8
     reaches none {
     |sr|::mulhi_operand_count_supported(operand_count)
 }

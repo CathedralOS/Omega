@@ -15,7 +15,7 @@ public machine run_origins_interrupts_and_borrows_test<const Test: OriginsInterr
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {

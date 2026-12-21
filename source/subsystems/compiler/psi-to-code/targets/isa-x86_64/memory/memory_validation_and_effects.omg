@@ -51,8 +51,8 @@ public data SelectedMemoryFootprint [copy] {
     encoded_length: u64;
     read_operand_mask: u8;
     write_operand_mask: u8;
-    writes_rflags: bool;
-    may_trap: bool;
+    writes_rflags: bool8;
+    may_trap: bool8;
     effect_class: MemoryEffectClass;
     pointer_operand: u8;
     index_operand: u8;
@@ -82,7 +82,7 @@ machine bytes_equal_loop(
     right: @[u8],
     byte_index: u64,
     byte_count: u64
-) -> bool
+) -> bool8
     requires byte_index <= byte_count && byte_count <= left.length && byte_count <= right.length
     terminates by byte_count - byte_index {
     match byte_index < byte_count {
@@ -97,10 +97,10 @@ machine bytes_equal_loop(
 
 // Mirrors `request_validation.rs::validate_return_home`.
 public machine validate_x86_64_return_home(
-    is_aggregate: bool,
+    is_aggregate: bool8,
     fragment_count: u8,
     register_codes: @[u8]
-) -> bool {
+) -> bool8 {
     match !is_aggregate {
         true -> {
             register_codes.length == 1u64 && register_codes[0u64] == 0u8
@@ -134,14 +134,14 @@ public machine expected_alias_partition_variant(
 }
 
 machine frame_slot_policy_ok(
-    is_address: bool,
-    is_store: bool,
-    is_activation_base: bool,
-    is_incoming: bool,
+    is_address: bool8,
+    is_store: bool8,
+    is_activation_base: bool8,
+    is_incoming: bool8,
     member_offset: u32,
     displacement: i64,
     alignment_bytes: u16
-) -> bool {
+) -> bool8 {
     transition {
         is_address -> {
             !is_activation_base || (member_offset == 0u32 && displacement == 0i64 && alignment_bytes == 1u16)
@@ -166,27 +166,27 @@ public machine classify_x86_64_frame_memory_request(
     second_operand: u8
 ) -> SelectedMemoryFootprint
     ensures result.encoded_length == 0u64 {
-    let is_address: bool = match access {
+    let is_address: bool8 = match access {
         FrameAccessKind::FrameAddressAccess -> true,
         _ -> false
     };
-    let is_store: bool = match access {
+    let is_store: bool8 = match access {
         FrameAccessKind::ScalarStoreAccess -> true,
         FrameAccessKind::FloatStore64Access -> true,
         FrameAccessKind::PackedStore128Access -> true,
         _ -> false
     };
-    let is_activation_base: bool = match slot_class {
+    let is_activation_base: bool8 = match slot_class {
         FrameSlotClass::ActivationBaseSlot -> true,
         _ -> false
     };
-    let is_incoming: bool = match slot_class {
+    let is_incoming: bool8 = match slot_class {
         FrameSlotClass::IncomingSlot -> true,
         _ -> false
     };
-    let slot_policy_ok: bool = frame_slot_policy_ok(is_address, is_store, is_activation_base, is_incoming, member_offset, displacement, alignment_bytes);
-    let disp_in_i32: bool = displacement >= -2147483648i64 && displacement <= 2147483647i64;
-    let width_ok: bool = match access {
+    let slot_policy_ok: bool8 = frame_slot_policy_ok(is_address, is_store, is_activation_base, is_incoming, member_offset, displacement, alignment_bytes);
+    let disp_in_i32: bool8 = displacement >= -2147483648i64 && displacement <= 2147483647i64;
+    let width_ok: bool8 = match access {
         FrameAccessKind::ScalarLoadAccess -> scalar_width == 1u8 || scalar_width == 2u8 || scalar_width == 4u8 || scalar_width == 8u8,
         FrameAccessKind::ScalarStoreAccess -> scalar_width == 1u8 || scalar_width == 2u8 || scalar_width == 4u8 || scalar_width == 8u8,
         _ -> true
@@ -328,12 +328,12 @@ public machine encode_and_validate_ordinary_memory(
     data_reg: u8,
     expected_byte_offset: u32,
     displacement: i64,
-    has_candidate: bool,
+    has_candidate: bool8,
     candidate_bytes: @[u8],
     output: @mutable [u8]
 ) -> SelectedMemoryFootprint
     ensures result.encoded_length <= output.length {
-    let disp_in_i32: bool = displacement >= -2147483648i64 && displacement <= 2147483647i64;
+    let disp_in_i32: bool8 = displacement >= -2147483648i64 && displacement <= 2147483647i64;
     transition {
         base_reg >= 16u8 || data_reg >= 16u8 -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
         operation_kind != |mbl|::MEM_ADDRESS_OFFSET && !disp_in_i32 -> failed_footprint(MemoryValidationStatus::DisplacementOutsideI32),
@@ -357,8 +357,8 @@ public machine encode_and_validate_ordinary_memory(
                     };
                     match verified_status {
                         MemoryValidationStatus::ValidatedOk -> {
-                            let is_store: bool = operation_kind == |mbl|::MEM_STORE;
-                            let is_addr: bool = operation_kind == |mbl|::MEM_ADDRESS_OFFSET;
+                            let is_store: bool8 = operation_kind == |mbl|::MEM_STORE;
+                            let is_addr: bool8 = operation_kind == |mbl|::MEM_ADDRESS_OFFSET;
                             let read_mask: u8 = match is_store {
                                 true -> 3u8,
                                 false -> 1u8
@@ -402,9 +402,9 @@ public machine encode_and_validate_ordinary_memory(
 
 // Mirrors `memory/indexed.rs::request` + `finish` + `validate`.
 public machine encode_and_validate_indexed_memory(
-    is_store: bool,
-    signed: bool,
-    use_scaled_effect: bool,
+    is_store: bool8,
+    signed: bool8,
+    use_scaled_effect: bool8,
     width: u8,
     scale: u8,
     base_reg: u8,
@@ -412,12 +412,12 @@ public machine encode_and_validate_indexed_memory(
     data_reg: u8,
     expected_byte_offset: i32,
     displacement: i64,
-    has_candidate: bool,
+    has_candidate: bool8,
     candidate_bytes: @[u8],
     output: @mutable [u8]
 ) -> SelectedMemoryFootprint
     ensures result.encoded_length <= output.length {
-    let disp_in_i32: bool = displacement >= -2147483648i64 && displacement <= 2147483647i64;
+    let disp_in_i32: bool8 = displacement >= -2147483648i64 && displacement <= 2147483647i64;
     transition {
         base_reg >= 16u8 || index_reg >= 16u8 || data_reg >= 16u8 -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
         !disp_in_i32 -> failed_footprint(MemoryValidationStatus::DisplacementOutsideI32),
@@ -490,21 +490,21 @@ public machine encode_and_validate_indexed_memory(
 
 // Mirrors `memory/packed.rs::request` + `encode` + `validate`.
 public machine encode_and_validate_packed_memory(
-    is_load: bool,
+    is_load: bool8,
     width: u8,
     base_reg: u8,
     value_reg: u8,
     scratch_reg: u8,
     expected_byte_offset: u32,
     displacement: i64,
-    has_candidate: bool,
+    has_candidate: bool8,
     candidate_bytes: @[u8],
     output: @mutable [u8]
 ) -> SelectedMemoryFootprint
     ensures result.encoded_length <= output.length {
-    let width_ok: bool = width == 3u8 || width == 5u8 || width == 6u8 || width == 7u8;
-    let disp_nonneg: bool = displacement >= 0i64 && displacement <= 2147483647i64;
-    let disp_fits: bool = disp_nonneg && width_ok && (displacement + ((width as i64) - 1i64)) <= 2147483647i64;
+    let width_ok: bool8 = width == 3u8 || width == 5u8 || width == 6u8 || width == 7u8;
+    let disp_nonneg: bool8 = displacement >= 0i64 && displacement <= 2147483647i64;
+    let disp_fits: bool8 = disp_nonneg && width_ok && (displacement + ((width as i64) - 1i64)) <= 2147483647i64;
     transition {
         base_reg >= 16u8 || value_reg >= 16u8 || scratch_reg >= 16u8 -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
         !disp_fits || (expected_byte_offset as i64) != displacement -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
@@ -513,7 +513,7 @@ public machine encode_and_validate_packed_memory(
             match encoded.ok {
                 false -> failed_footprint(MemoryValidationStatus::EncodedFormMismatch),
                 true -> {
-                    let verified_ok: bool = match !has_candidate {
+                    let verified_ok: bool8 = match !has_candidate {
                         true -> true,
                         false -> candidate_bytes.length == encoded.next_len && bytes_equal_loop(@output[..], candidate_bytes, 0u64, encoded.next_len)
                     };

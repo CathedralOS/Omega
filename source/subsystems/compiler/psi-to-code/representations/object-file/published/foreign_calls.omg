@@ -29,7 +29,7 @@ public data PlacedInstructionSpan [copy] {
 }
 
 public data SpanResult [copy] {
-    ok: bool;
+    ok: bool8;
     section_offset: u64;
     byte_count: u64;
 }
@@ -141,7 +141,7 @@ public machine resolve_instruction_sequence(
 public machine check_span_non_empty(
     spans: @[PlacedInstructionSpan],
     instruction_id: u32
-) -> bool {
+) -> bool8 {
     let r: SpanResult = fragment_instruction_span(spans, instruction_id);
     r.ok && r.byte_count != 0u64
 }
@@ -150,7 +150,7 @@ public machine check_span_before(
     spans: @[PlacedInstructionSpan],
     first_id: u32,
     second_id: u32
-) -> bool {
+) -> bool8 {
     match first_id == second_id {
         true -> {
             let a: SpanResult = fragment_instruction_span(spans, first_id);
@@ -164,11 +164,11 @@ public machine check_span_before(
         first_id: u32,
         second_id: u32,
         i: u64,
-        found_first: bool,
+        found_first: bool8,
         first_end: u64,
-        found_second: bool,
+        found_second: bool8,
         second_start: u64
-    ) -> bool
+    ) -> bool8
         requires i <= rows.length
         terminates by rows.length - i {
         transition i < rows.length {
@@ -297,8 +297,8 @@ public machine resolve_call_field_offsets(
                                 },
                             true -> {
                                 let f: UnresolvedForeignFieldView = rows[found_idx];
-                                let ok: bool = f.instruction_id == call_span.instruction_id && f.boundary_id == boundary && f.ordinal == ord && f.block_id == call_span.block_id
-                                    && f.call_section_offset == call_span.section_offset && f.call_function_offset == call_span.function_offset
+                                let ok: bool8 = f.instruction_id == call_span.instruction_id && f.boundary_id == boundary && f.ordinal == ord
+                                    && f.block_id == call_span.block_id && f.call_section_offset == call_span.section_offset && f.call_function_offset == call_span.function_offset
                                     && f.call_byte_count == call_span.byte_count && f.state == exp_state;
                                 match ok {
                                     true -> ResolvedFieldResult {

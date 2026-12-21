@@ -26,32 +26,32 @@ public data TreeNode [copy] {
 
 public machine encodable_offset(
     offset: u32
-) -> bool {
+) -> bool8 {
     offset <= 255u32 || (offset % 16u32 == 0u32 && offset / 16u32 <= 4095u32)
 }
 
 machine commutative(
     op: u8
-) -> bool {
+) -> bool8 {
     op == ADD || op == MUL || op == XOR || op == AND || op == OR
 }
 
 machine is_binary_op(
     op: u8
-) -> bool {
+) -> bool8 {
     (op >= ADD && op <= FLOAT_MUL) || op == AND || op == OR
 }
 
 machine is_bridge_op(
     op: u8
-) -> bool {
+) -> bool8 {
     op == FLOAT_BITS_BRIDGE || op == BYTE_EXTEND_BRIDGE || op == HALF_EXTEND_BRIDGE
 }
 
 machine bridge_matches_width(
     op: u8,
     width: u32
-) -> bool {
+) -> bool8 {
     (op == BYTE_EXTEND_BRIDGE && width == 1u32) || (op == HALF_EXTEND_BRIDGE && width == 2u32) || (op == FLOAT_BITS_BRIDGE && width == 4u32)
 }
 
@@ -86,7 +86,7 @@ public machine matches_lane(
     first: u64,
     lane: u64,
     displacement: u32
-) -> bool {
+) -> bool8 {
     transition first >= nodes.length || lane >= nodes.length {
         true -> false,
         _ -> {
@@ -102,10 +102,10 @@ machine match_stack(
     displacement: u32,
     stack: @mutable [MatchFrame],
     size: u64,
-    returning: bool,
-    last_result: bool,
+    returning: bool8,
+    last_result: bool8,
     steps: u64
-) -> bool
+) -> bool8
     terminates by steps {
     transition {
         returning && size == 0u64 -> last_result,
@@ -180,7 +180,7 @@ machine match_stack(
                             transition {
                                 a.op != b.op -> match_stack(nodes, displacement, stack, at, true, false, steps - 1u64),
                                 a.op == LOAD -> {
-                                    let load_ok: bool = a.base == b.base && a.place == b.place && a.origin == b.origin && ((a.offset as u64) + (displacement as u64)) == (b.offset as u64);
+                                    let load_ok: bool8 = a.base == b.base && a.place == b.place && a.origin == b.origin && ((a.offset as u64) + (displacement as u64)) == (b.offset as u64);
                                     match_stack(nodes, displacement, stack, at, true, load_ok, steps - 1u64)
                                 },
                                 is_binary_op(a.op) && a.left < a_id && a.right < a_id && b.left < b_id && b.right < b_id && size < stack.length -> {
@@ -199,9 +199,9 @@ machine match_stack(
 }
 
 public data Store [copy] {
-    effects_preserved: bool;
-    memory_contract: bool;
-    stable_base: bool;
+    effects_preserved: bool8;
+    memory_contract: bool8;
+    stable_base: bool8;
     root: u64;
     base: u64;
     place: u64;
@@ -212,10 +212,10 @@ public data Store [copy] {
 
 public data NodeFacts [copy] {
     occurrences: u64;
-    effects_preserved: bool;
-    memory_contract: bool;
-    disjoint_place: bool;
-    stable_base: bool;
+    effects_preserved: bool8;
+    memory_contract: bool8;
+    disjoint_place: bool8;
+    stable_base: bool8;
 }
 
 public data PackedRow [copy] {
@@ -233,12 +233,12 @@ public data PackedRow [copy] {
 // A window begins at its first scalar producer and ends with consecutive stores.
 // Node facts are whole-function occurrence counts and selected-row contracts.
 public machine pack_window(
-    hosted_neon: bool,
-    allow_vector128: bool,
+    hosted_neon: bool8,
+    allow_vector128: bool8,
     nodes: @[TreeNode],
     facts: @[NodeFacts],
     stores: @[Store],
-    used: @mutable [bool],
+    used: @mutable [bool8],
     packed: @mutable [PackedRow]
 ) -> u64 {
     transition !hosted_neon || !allow_vector128 || nodes.length == 0u64 || nodes.length > 18446744073709551599u64 || nodes.length != facts.length
@@ -253,7 +253,7 @@ public machine pack_window(
                 _ -> {
                     clear_used(used, 0u64);
                     let plan: u64 = check_lanes(nodes, facts, stores, first, used, packed, 0u64, 0u64);
-                    let closed: bool = all_used(used, 0u64);
+                    let closed: bool8 = all_used(used, 0u64);
                     transition plan == 0u64 || plan >= packed.length || !closed {
                         true -> 0u64,
                         _ -> {
@@ -283,7 +283,7 @@ public machine pack_window(
 }
 
 machine clear_used(
-    used: @mutable [bool],
+    used: @mutable [bool8],
     i: u64
 )
     requires i <= used.length
@@ -298,9 +298,9 @@ machine clear_used(
 }
 
 machine all_used(
-    used: @[bool],
+    used: @[bool8],
     i: u64
-) -> bool
+) -> bool8
     requires i <= used.length
     terminates by used.length - i {
     transition i >= used.length {
@@ -319,7 +319,7 @@ machine check_lanes(
     facts: @[NodeFacts],
     stores: @[Store],
     first: Store,
-    used: @mutable [bool],
+    used: @mutable [bool8],
     packed: @mutable [PackedRow],
     lane: u64,
     count: u64
@@ -332,8 +332,8 @@ machine check_lanes(
         _ -> {
             let row: Store = stores[lane];
             let displacement: u32 = (lane as u32) * first.width;
-            let binary: bool = binary_root(nodes, row.root, first.width, 0u64);
-            let same: bool = match lane == 0u64 {
+            let binary: bool8 = binary_root(nodes, row.root, first.width, 0u64);
+            let same: bool8 = match lane == 0u64 {
                 true -> true,
                 _ -> matches_lane(nodes, first.root, row.root, displacement)
             };
@@ -358,7 +358,7 @@ machine binary_root(
     id: u64,
     width: u32,
     depth: u64
-) -> bool
+) -> bool8
     terminates by id {
     transition depth >= 9u64 || id >= nodes.length {
         true -> false,
@@ -375,17 +375,17 @@ machine binary_root(
 data TraceFrame [copy] {
     id: u64;
     fuel: u64;
-    expanded: bool;
+    expanded: bool8;
 }
 
 machine trace(
     nodes: @[TreeNode],
     facts: @[NodeFacts],
     store: Store,
-    used: @mutable [bool],
+    used: @mutable [bool8],
     packed: @mutable [PackedRow],
     id: u64,
-    emit: bool,
+    emit: bool8,
     count: u64,
     fuel: u64
 ) -> u64 {
@@ -398,11 +398,11 @@ machine trace_stack(
     nodes: @[TreeNode],
     facts: @[NodeFacts],
     store: Store,
-    used: @mutable [bool],
+    used: @mutable [bool8],
     packed: @mutable [PackedRow],
     stack: @mutable [TraceFrame],
     size: u64,
-    emit: bool,
+    emit: bool8,
     count: u64,
     steps: u64
 ) -> u64
@@ -420,7 +420,7 @@ machine trace_stack(
                 _ -> {
                     let node: TreeNode = nodes[id];
                     let row: NodeFacts = facts[id];
-                    let bridge: bool = is_bridge_op(node.op);
+                    let bridge: bool8 = is_bridge_op(node.op);
                     transition {
                         frame.expanded -> {
                             let next: u64 = emit_row(node, store, packed, id, emit, count);
@@ -477,7 +477,7 @@ machine emit_row(
     store: Store,
     packed: @mutable [PackedRow],
     id: u64,
-    emit: bool,
+    emit: bool8,
     count: u64
 ) -> u64 {
     let invalid: u64 = 18446744073709551615u64;
@@ -514,8 +514,8 @@ machine safe_load(
     node: TreeNode,
     facts: NodeFacts,
     store: Store,
-    emit: bool
-) -> bool {
+    emit: bool8
+) -> bool8 {
     let input: u64 = node.offset as u64;
     let output: u64 = store.offset as u64;
     facts.memory_contract && facts.stable_base && (!emit || (encodable_offset(node.offset) && input + 15u64 <= 4294967295u64)) && match node.base == store.base {

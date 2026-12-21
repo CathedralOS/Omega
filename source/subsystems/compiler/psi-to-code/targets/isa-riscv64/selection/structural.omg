@@ -39,7 +39,7 @@ public data RvPathStep [copy] {
     index_reg: |bnd|::RvRegSpec;
     stride: u32;
     kind: u8;
-    deref_before: bool;
+    deref_before: bool8;
 }
 
 machine fixed_int_reg(
@@ -91,7 +91,7 @@ machine make_selected(
 // 1:1 port of `selection/structural.rs::scalar_load_access`.
 public machine rv_scalar_load_access(
     bits: u16,
-    is_signed: bool
+    is_signed: bool8
 ) -> u8 {
     transition bits >= 1u16 && bits <= 8u16 {
         true ->
@@ -363,7 +363,7 @@ public machine rv_select_case_membership_into(
     base: |bnd|::RvRegSpec,
     tag_byte_offset: i64,
     tag_byte_size: u32,
-    is_zero_sentinel: bool,
+    is_zero_sentinel: bool8,
     case_tag: i64,
     done_label_id: u64
 ) -> u64
@@ -409,7 +409,7 @@ machine emit_byte_sequence_scan_into(
     dest: |bnd|::RvRegSpec,
     ptr: |bnd|::RvRegSpec,
     len: |bnd|::RvRegSpec,
-    is_ascii_only: bool,
+    is_ascii_only: bool8,
     label_base: u64
 ) -> u64
     requires count <= out.length && label_base <= 18446744073709551610u64
@@ -565,7 +565,7 @@ public machine rv_select_address_of_place_into(
     out: @mutable [|bnd|::RvSelectedInst],
     count: u64,
     slot_index: u64,
-    is_indirect_pointer: bool,
+    is_indirect_pointer: bool8,
     dest: |bnd|::RvRegSpec
 ) -> u64
     requires count <= out.length
@@ -619,7 +619,7 @@ machine emit_single_path_step(
                     PathStepState { count: c2, pending_offset: step.offset }
                 },
                 _ -> {
-                    let can_coalesce: bool = pending_offset >= -1073741824i64 && pending_offset <= 1073741824i64 && step.offset >= -1073741824i64
+                    let can_coalesce: bool8 = pending_offset >= -1073741824i64 && pending_offset <= 1073741824i64 && step.offset >= -1073741824i64
                         && step.offset <= 1073741824i64;
                     transition can_coalesce {
                         true -> PathStepState { count: count, pending_offset: pending_offset + step.offset },
@@ -695,7 +695,7 @@ public machine rv_select_load_scalar_from_addr_into(
     offset: i64,
     scalar_kind: u8,
     bits: u16,
-    is_signed: bool
+    is_signed: bool8
 ) -> u64
     requires count <= out.length
     ensures result <= out.length {
@@ -714,7 +714,7 @@ public machine rv_select_load_scalar_from_addr_into(
                                 true -> push_selected(out, count, make_selected(|bnd|::OP_LOAD, dest, base, zero, offset, 0u64, |enc|::ACCESS_DOUBLE, 0u8)),
                                 _ -> {
                                     let access: u8 = rv_scalar_load_access(bits, is_signed);
-                                    let standard_width: bool = bits == 8u16 || bits == 16u16 || bits == 32u16 || bits == 64u16;
+                                    let standard_width: bool8 = bits == 8u16 || bits == 16u16 || bits == 32u16 || bits == 64u16;
                                     transition standard_width || bits == 0u16 || bits > 64u16 {
                                         true -> push_selected(out, count, make_selected(|bnd|::OP_LOAD, dest, base, zero, offset, 0u64, access, 0u8)),
                                         _ -> {

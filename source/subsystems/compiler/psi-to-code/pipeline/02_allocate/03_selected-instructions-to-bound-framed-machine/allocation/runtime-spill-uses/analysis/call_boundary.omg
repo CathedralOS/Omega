@@ -24,34 +24,34 @@ public const CB_INST_LOAD_FLOAT64_FRAME: u8 = 2u8;
 public const CB_INST_PACKED_LOAD128_FRAME: u8 = 3u8;
 
 public data BlockUseSummary [copy] {
-    has_any_use: bool;
-    has_max_inst_use: bool;
+    has_any_use: bool8;
+    has_max_inst_use: bool8;
     max_inst_use_pos: u32;
-    end_of_block: bool;
-    can_retain_end_use: bool;
+    end_of_block: bool8;
+    can_retain_end_use: bool8;
     unpinned_start: u64;
     unpinned_len: u64;
 }
 
 public data UnpinnedUseSite [copy] {
     inst_idx: u32;
-    can_retain: bool;
+    can_retain: bool8;
 }
 
 public data RetentionPlanSummary [copy] {
-    ok: bool;
+    ok: bool8;
     retained_site_count: u64;
     retained_end_count: u64;
     remaining_sites: u64;
 }
 
 public data LoopCollectOutcome [copy] {
-    valid: bool;
+    valid: bool8;
     member_count: u64;
 }
 
 public data PreheaderOutcome [copy] {
-    found: bool;
+    found: bool8;
     preheader_block: u64;
 }
 
@@ -62,20 +62,20 @@ public data CandidateLoopSpan [copy] {
 }
 
 public machine is_call_or_heavy_clobber(
-    has_call_target: bool,
-    is_normalized_foreign_call: bool,
+    has_call_target: bool8,
+    is_normalized_foreign_call: bool8,
     clobber_count: u64
-) -> bool {
+) -> bool8 {
     has_call_target || is_normalized_foreign_call || clobber_count >= 4u64
 }
 
 public machine is_spill_slot_reload_def(
     origin_kind: u8,
     def_inst_kind: u8,
-    slot_is_local_spill: bool
-) -> bool {
-    let origin_ok: bool = origin_kind == CB_ORIGIN_INST_RESULT || origin_kind == CB_ORIGIN_INST_SCRATCH || origin_kind == CB_ORIGIN_ABI_TRANSPORT;
-    let inst_ok: bool = def_inst_kind == CB_INST_LOAD64_FRAME || def_inst_kind == CB_INST_LOAD_FLOAT64_FRAME || def_inst_kind == CB_INST_PACKED_LOAD128_FRAME;
+    slot_is_local_spill: bool8
+) -> bool8 {
+    let origin_ok: bool8 = origin_kind == CB_ORIGIN_INST_RESULT || origin_kind == CB_ORIGIN_INST_SCRATCH || origin_kind == CB_ORIGIN_ABI_TRANSPORT;
+    let inst_ok: bool8 = def_inst_kind == CB_INST_LOAD64_FRAME || def_inst_kind == CB_INST_LOAD_FLOAT64_FRAME || def_inst_kind == CB_INST_PACKED_LOAD128_FRAME;
     origin_ok && slot_is_local_spill && inst_ok
 }
 
@@ -84,7 +84,7 @@ public machine is_spill_slot_reload_def(
 // ---------------------------------------------------------------------------
 
 machine zero_bools(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64,
     count: u64
 )
@@ -118,7 +118,7 @@ machine zero_u32s(
 }
 
 data PushRangeResult [copy] {
-    ok: bool;
+    ok: bool8;
     tail: u64;
 }
 
@@ -127,7 +127,7 @@ machine enqueue_succs_range(
     succ_targets: @[u64],
     edge_idx: u64,
     edge_end: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     queue: @mutable [u64],
     tail: u64
 ) -> PushRangeResult
@@ -164,15 +164,15 @@ machine enqueue_succs_range(
 
 machine bfs_reach_loop(
     block_count: u64,
-    stop_at_clobber: bool,
-    block_has_clobber: @[bool],
+    stop_at_clobber: bool8,
+    block_has_clobber: @[bool8],
     succ_offsets: @[u64],
     succ_targets: @[u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     queue: @mutable [u64],
     head: u64,
     tail: u64
-) -> bool
+) -> bool8
     requires block_count <= block_has_clobber.length
     requires block_count <= visited.length
     requires block_count <= queue.length
@@ -223,11 +223,11 @@ machine bfs_reach_loop(
 machine seed_clobber_succs_loop(
     block_count: u64,
     b: u64,
-    call_free_entry: @[bool],
-    block_has_clobber: @[bool],
+    call_free_entry: @[bool8],
+    block_has_clobber: @[bool8],
     succ_offsets: @[u64],
     succ_targets: @[u64],
-    via_clobber: @mutable [bool],
+    via_clobber: @mutable [bool8],
     queue: @mutable [u64],
     tail: u64
 ) -> PushRangeResult
@@ -278,14 +278,14 @@ machine seed_clobber_succs_loop(
 public machine compute_call_boundary_reachability(
     block_count: u64,
     def_block: u64,
-    def_block_has_clobber_after_def: bool,
-    block_has_clobber: @[bool],
+    def_block_has_clobber_after_def: bool8,
+    block_has_clobber: @[bool8],
     succ_offsets: @[u64],
     succ_targets: @[u64],
-    out_call_free_entry: @mutable [bool],
-    out_via_clobber_entry: @mutable [bool],
+    out_call_free_entry: @mutable [bool8],
+    out_via_clobber_entry: @mutable [bool8],
     queue_scratch: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match block_count == 0u64 || def_block >= block_count || block_count > block_has_clobber.length || block_count > out_call_free_entry.length
             || block_count > out_via_clobber_entry.length || block_count > queue_scratch.length || block_count == 18446744073709551615u64 || block_count + 1u64 > succ_offsets.length {
         true -> false,
@@ -297,7 +297,7 @@ public machine compute_call_boundary_reachability(
             match d0 <= d1 && d1 <= succ_targets.length {
                 false -> false,
                 true -> {
-                    let phase1_ok: bool = match def_block_has_clobber_after_def {
+                    let phase1_ok: bool8 = match def_block_has_clobber_after_def {
                         true -> true,
                         false -> {
                             let s: PushRangeResult = enqueue_succs_range(block_count, succ_targets, d0, d1, out_call_free_entry, queue_scratch, 0u64);
@@ -372,14 +372,14 @@ machine has_post_clobber_use_step(
     block_count: u64,
     b: u64,
     def_block: u64,
-    has_def_block_first_clobber: bool,
+    has_def_block_first_clobber: bool8,
     def_block_first_clobber: u32,
-    def_block_has_clobber_after_def: bool,
+    def_block_has_clobber_after_def: bool8,
     first_clobber: @[u32],
-    call_free_entry: @[bool],
-    via_clobber_entry: @[bool],
+    call_free_entry: @[bool8],
+    via_clobber_entry: @[bool8],
     summaries: @[BlockUseSummary]
-) -> bool
+) -> bool8
     requires block_count <= first_clobber.length
     requires block_count <= call_free_entry.length
     requires block_count <= via_clobber_entry.length
@@ -390,7 +390,7 @@ machine has_post_clobber_use_step(
         false -> false,
         true -> {
             let s: BlockUseSummary = summaries[b];
-            let hit: bool = match s.has_any_use {
+            let hit: bool8 = match s.has_any_use {
                 false -> false,
                 true ->
                     match b == def_block {
@@ -429,14 +429,14 @@ machine has_post_clobber_use_step(
 public machine any_post_clobber_use(
     block_count: u64,
     def_block: u64,
-    has_def_block_first_clobber: bool,
+    has_def_block_first_clobber: bool8,
     def_block_first_clobber: u32,
-    def_block_has_clobber_after_def: bool,
+    def_block_has_clobber_after_def: bool8,
     first_clobber: @[u32],
-    call_free_entry: @[bool],
-    via_clobber_entry: @[bool],
+    call_free_entry: @[bool8],
+    via_clobber_entry: @[bool8],
     summaries: @[BlockUseSummary]
-) -> bool {
+) -> bool8 {
     match block_count > first_clobber.length || block_count > call_free_entry.length || block_count > via_clobber_entry.length || block_count > summaries.length {
         true -> false,
         false ->
@@ -464,11 +464,11 @@ machine retain_block_unpinned_sites(
     sites: @[UnpinnedUseSite],
     idx: u64,
     end: u64,
-    is_def_block: bool,
+    is_def_block: bool8,
     def_start_idx: u32,
-    has_limit: bool,
+    has_limit: bool8,
     limit_idx: u32,
-    out_site_retained: @mutable [bool],
+    out_site_retained: @mutable [bool8],
     retained_count: u64,
     remaining: u64
 ) -> RetainSitesResult
@@ -541,17 +541,17 @@ machine plan_retentions_block_loop(
     b: u64,
     def_block: u64,
     def_start_idx: u32,
-    has_def_block_first_clobber: bool,
+    has_def_block_first_clobber: bool8,
     def_block_first_clobber: u32,
-    def_block_has_clobber_after_def: bool,
+    def_block_has_clobber_after_def: bool8,
     first_clobber: @[u32],
-    block_has_clobber: @[bool],
-    call_free_entry: @[bool],
-    via_clobber_entry: @[bool],
+    block_has_clobber: @[bool8],
+    call_free_entry: @[bool8],
+    via_clobber_entry: @[bool8],
     summaries: @[BlockUseSummary],
     sites: @[UnpinnedUseSite],
-    out_site_retained: @mutable [bool],
-    out_retained_end: @mutable [bool],
+    out_site_retained: @mutable [bool8],
+    out_retained_end: @mutable [bool8],
     total_sites_retained: u64,
     total_ends_retained: u64,
     remaining: u64
@@ -574,7 +574,7 @@ machine plan_retentions_block_loop(
                 remaining_sites: remaining
             },
         true -> {
-            let eligible_block: bool = b == def_block || (call_free_entry[b] && !via_clobber_entry[b]);
+            let eligible_block: bool8 = b == def_block || (call_free_entry[b] && !via_clobber_entry[b]);
             match eligible_block {
                 false ->
                     plan_retentions_block_loop(
@@ -608,7 +608,7 @@ machine plan_retentions_block_loop(
                                 remaining_sites: remaining
                             },
                         true -> {
-                            let has_limit: bool = match b == def_block {
+                            let has_limit: bool8 = match b == def_block {
                                 true -> has_def_block_first_clobber,
                                 false -> first_clobber[b] != CB_NO_CLOBBER
                             };
@@ -616,7 +616,7 @@ machine plan_retentions_block_loop(
                                 true -> def_block_first_clobber,
                                 false -> first_clobber[b]
                             };
-                            let can_retain_end: bool = match b == def_block {
+                            let can_retain_end: bool8 = match b == def_block {
                                 true -> !def_block_has_clobber_after_def,
                                 false -> !block_has_clobber[b]
                             };
@@ -691,18 +691,18 @@ public machine plan_call_boundary_retentions(
     block_count: u64,
     def_block: u64,
     def_start_idx: u32,
-    has_def_block_first_clobber: bool,
+    has_def_block_first_clobber: bool8,
     def_block_first_clobber: u32,
-    def_block_has_clobber_after_def: bool,
+    def_block_has_clobber_after_def: bool8,
     total_reloaded_sites: u64,
     first_clobber: @[u32],
-    block_has_clobber: @[bool],
-    call_free_entry: @[bool],
-    via_clobber_entry: @[bool],
+    block_has_clobber: @[bool8],
+    call_free_entry: @[bool8],
+    via_clobber_entry: @[bool8],
     summaries: @[BlockUseSummary],
     sites: @[UnpinnedUseSite],
-    out_site_retained: @mutable [bool],
-    out_retained_end: @mutable [bool]
+    out_site_retained: @mutable [bool8],
+    out_retained_end: @mutable [bool8]
 ) -> RetentionPlanSummary {
     match block_count > first_clobber.length || block_count > block_has_clobber.length || block_count > call_free_entry.length || block_count > via_clobber_entry.length
             || block_count > summaries.length || block_count > out_retained_end.length || sites.length > out_site_retained.length {
@@ -744,11 +744,11 @@ public machine plan_call_boundary_retentions(
 // ---------------------------------------------------------------------------
 
 machine dom_query(
-    dom_matrix: @[bool],
+    dom_matrix: @[bool8],
     block_count: u64,
     a: u64,
     b: u64
-) -> bool {
+) -> bool8 {
     match a < block_count && b < block_count && block_count <= 4294967295u64 {
         false -> false,
         true -> {
@@ -762,7 +762,7 @@ machine dom_query(
 }
 
 data StackPushResult [copy] {
-    ok: bool;
+    ok: bool8;
     sp: u64;
 }
 
@@ -820,7 +820,7 @@ machine depth_dfs_loop(
     stack: @mutable [u64],
     sp: u64,
     fuel: u64
-) -> bool
+) -> bool8
     requires block_count <= seen_stamp.length
     requires block_count <= loop_depth.length
     requires block_count <= stack.length
@@ -888,7 +888,7 @@ machine depth_header_loop(
     loop_depth: @mutable [u32],
     stack: @mutable [u64],
     stamp: u32
-) -> bool
+) -> bool8
     requires block_count <= seen_stamp.length
     requires block_count <= loop_depth.length
     requires block_count <= stack.length
@@ -969,7 +969,7 @@ public machine compute_natural_loop_depths(
     out_loop_depth: @mutable [u32],
     seen_stamp: @mutable [u32],
     stack_scratch: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match block_count == 0u64 || block_count == 18446744073709551615u64 || block_count > out_loop_depth.length || block_count > seen_stamp.length
             || block_count > stack_scratch.length || block_count + 1u64 > latch_offsets.length || block_count + 1u64 > pred_offsets.length {
         true -> false,
@@ -985,8 +985,8 @@ machine push_valid_loop_nodes(
     header: u64,
     block_count: u64,
     def_block: u64,
-    block_has_clobber: @[bool],
-    dom_matrix: @[bool],
+    block_has_clobber: @[bool8],
+    dom_matrix: @[bool8],
     nodes: @[u64],
     idx: u64,
     end: u64,
@@ -1062,8 +1062,8 @@ machine collect_loop_dfs(
     header: u64,
     block_count: u64,
     def_block: u64,
-    block_has_clobber: @[bool],
-    dom_matrix: @[bool],
+    block_has_clobber: @[bool8],
+    dom_matrix: @[bool8],
     pred_offsets: @[u64],
     pred_targets: @[u64],
     stamp: u32,
@@ -1144,8 +1144,8 @@ public machine collect_call_free_natural_loop(
     header: u64,
     block_count: u64,
     def_block: u64,
-    block_has_clobber: @[bool],
-    dom_matrix: @[bool],
+    block_has_clobber: @[bool8],
+    dom_matrix: @[bool8],
     latch_offsets: @[u64],
     latch_sources: @[u64],
     pred_offsets: @[u64],
@@ -1252,8 +1252,8 @@ machine find_idom_step(
     d: u64,
     seen_stamp: @[u32],
     member_stamp: u32,
-    dom_matrix: @[bool],
-    has_idom: bool,
+    dom_matrix: @[bool8],
+    has_idom: bool8,
     cur_idom: u64
 ) -> PreheaderOutcome
     requires block_count <= seen_stamp.length
@@ -1262,7 +1262,7 @@ machine find_idom_step(
     match d < block_count {
         false -> PreheaderOutcome { found: has_idom, preheader_block: cur_idom },
         true -> {
-            let candidate: bool = d != header && seen_stamp[d] != member_stamp && dom_query(dom_matrix, block_count, d, header);
+            let candidate: bool8 = d != header && seen_stamp[d] != member_stamp && dom_query(dom_matrix, block_count, d, header);
             match candidate && (!has_idom || dom_query(dom_matrix, block_count, cur_idom, d)) {
                 true -> find_idom_step(header, block_count, d + 1u64, seen_stamp, member_stamp, dom_matrix, true, d),
                 false -> find_idom_step(header, block_count, d + 1u64, seen_stamp, member_stamp, dom_matrix, has_idom, cur_idom)
@@ -1314,8 +1314,8 @@ machine push_idom_walk_preds(
 machine verify_idom_paths_call_free_dfs(
     block_count: u64,
     idom: u64,
-    block_has_clobber: @[bool],
-    dom_matrix: @[bool],
+    block_has_clobber: @[bool8],
+    dom_matrix: @[bool8],
     pred_offsets: @[u64],
     pred_targets: @[u64],
     walk_stamp_vec: @mutable [u32],
@@ -1323,7 +1323,7 @@ machine verify_idom_paths_call_free_dfs(
     stack: @mutable [u64],
     sp: u64,
     fuel: u64
-) -> bool
+) -> bool8
     requires block_count <= block_has_clobber.length
     requires block_count <= walk_stamp_vec.length
     requires block_count < pred_offsets.length
@@ -1408,8 +1408,8 @@ public machine select_call_free_loop_preheader(
     header: u64,
     block_count: u64,
     def_block: u64,
-    block_has_clobber: @[bool],
-    dom_matrix: @[bool],
+    block_has_clobber: @[bool8],
+    dom_matrix: @[bool8],
     pred_offsets: @[u64],
     pred_targets: @[u64],
     block_loop_depth: @[u32],
@@ -1459,7 +1459,7 @@ public machine select_call_free_loop_preheader(
                                                 false -> PreheaderOutcome { found: false, preheader_block: CB_NO_BLOCK },
                                                 true -> {
                                                     let fuel: u64 = block_count *| 4u64 +| pred_targets.length +| 1u64;
-                                                    let ok: bool = verify_idom_paths_call_free_dfs(
+                                                    let ok: bool8 = verify_idom_paths_call_free_dfs(
                                                         block_count,
                                                         idom,
                                                         block_has_clobber,
@@ -1493,8 +1493,8 @@ machine any_member_claimed(
     members: @[u64],
     idx: u64,
     end: u64,
-    claimed: @[bool]
-) -> bool
+    claimed: @[bool8]
+) -> bool8
     requires end <= members.length
     requires idx <= end
     terminates by end - idx {
@@ -1514,11 +1514,11 @@ machine hoist_members_uses_step(
     members: @[u64],
     idx: u64,
     end: u64,
-    has_unpinned: @mutable [bool],
-    end_of_block: @mutable [bool],
-    can_retain_end: @[bool],
-    hoisted_any: bool
-) -> bool
+    has_unpinned: @mutable [bool8],
+    end_of_block: @mutable [bool8],
+    can_retain_end: @[bool8],
+    hoisted_any: bool8
+) -> bool8
     requires end <= members.length
     requires idx <= end
     terminates by end - idx {
@@ -1529,14 +1529,14 @@ machine hoist_members_uses_step(
             match b < has_unpinned.length && b < end_of_block.length && b < can_retain_end.length {
                 false -> hoist_members_uses_step(members, idx + 1u64, end, has_unpinned, end_of_block, can_retain_end, hoisted_any),
                 true -> {
-                    let h1: bool = match has_unpinned[b] {
+                    let h1: bool8 = match has_unpinned[b] {
                         true -> {
                             has_unpinned[b] = false;
                             true
                         },
                         false -> hoisted_any
                     };
-                    let h2: bool = match end_of_block[b] && can_retain_end[b] {
+                    let h2: bool8 = match end_of_block[b] && can_retain_end[b] {
                         true -> {
                             end_of_block[b] = false;
                             true
@@ -1554,7 +1554,7 @@ machine mark_members_claimed(
     members: @[u64],
     idx: u64,
     end: u64,
-    claimed: @mutable [bool]
+    claimed: @mutable [bool8]
 )
     requires end <= members.length
     requires idx <= end
@@ -1578,11 +1578,11 @@ machine claim_loops_step(
     candidates: @[CandidateLoopSpan],
     idx: u64,
     member_pool: @[u64],
-    claimed: @mutable [bool],
-    has_unpinned: @mutable [bool],
-    end_of_block: @mutable [bool],
-    can_retain_end: @[bool],
-    out_accepted: @mutable [bool],
+    claimed: @mutable [bool8],
+    has_unpinned: @mutable [bool8],
+    end_of_block: @mutable [bool8],
+    can_retain_end: @[bool8],
+    out_accepted: @mutable [bool8],
     accepted_count: u64
 ) -> u64
     requires idx <= candidates.length
@@ -1611,7 +1611,7 @@ machine claim_loops_step(
                                 accepted_count
                             ),
                         false -> {
-                            let hoisted: bool = hoist_members_uses_step(member_pool, c.members_start, m_end, has_unpinned, end_of_block, can_retain_end, false);
+                            let hoisted: bool8 = hoist_members_uses_step(member_pool, c.members_start, m_end, has_unpinned, end_of_block, can_retain_end, false);
                             match hoisted {
                                 false ->
                                     claim_loops_step(
@@ -1654,11 +1654,11 @@ public machine claim_disjoint_hoisted_loops(
     block_count: u64,
     candidates: @[CandidateLoopSpan],
     member_pool: @[u64],
-    claimed_scratch: @mutable [bool],
-    has_unpinned: @mutable [bool],
-    end_of_block: @mutable [bool],
-    can_retain_end: @[bool],
-    out_accepted: @mutable [bool]
+    claimed_scratch: @mutable [bool8],
+    has_unpinned: @mutable [bool8],
+    end_of_block: @mutable [bool8],
+    can_retain_end: @[bool8],
+    out_accepted: @mutable [bool8]
 ) -> u64 {
     match block_count > claimed_scratch.length || block_count > has_unpinned.length || block_count > end_of_block.length || block_count > can_retain_end.length
             || candidates.length > out_accepted.length {

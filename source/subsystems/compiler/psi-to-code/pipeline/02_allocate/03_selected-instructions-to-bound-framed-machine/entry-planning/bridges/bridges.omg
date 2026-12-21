@@ -16,12 +16,12 @@ public machine bridges_widest_word(
 
 public machine bridges_is_pow2_u16(
     value: u16
-) -> bool {
+) -> bool8 {
     |bv|::is_pow2_u16(value)
 }
 
 public machine bridges_extent_u32(
-    is_borrowed: bool,
+    is_borrowed: bool8,
     byte_size: u32
 ) -> u32 {
     |nf|::extent_u32(is_borrowed, byte_size)

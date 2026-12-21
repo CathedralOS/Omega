@@ -66,11 +66,11 @@ public data AbiShape [copy] {
 }
 
 public data InstalledCallEvidenceSpec [copy] {
-    is_external_completion: bool;
-    boundary_exists: bool;
+    is_external_completion: bool8;
+    boundary_exists: bool8;
     boundary_id: u64;
     provider_boundary_id: u64;
-    provider_is_candidate: bool;
+    provider_is_candidate: bool8;
     actual_result_kind: u8;
     actual_result_val_or_type: u64;
     actual_result_meta_hash: u64;
@@ -80,12 +80,12 @@ public data InstalledCallEvidenceSpec [copy] {
     declared_result_kind: u8;
     declared_result_type: u64;
     declared_result_meta_hash: u64;
-    scalar_args_match: bool;
-    structural_args_match: bool;
-    completion_claims_match: bool;
-    completion_receipts_match: bool;
-    completion_claims_empty: bool;
-    completion_receipts_empty: bool;
+    scalar_args_match: bool8;
+    structural_args_match: bool8;
+    completion_claims_match: bool8;
+    completion_receipts_match: bool8;
+    completion_claims_empty: bool8;
+    completion_receipts_empty: bool8;
 }
 
 public data BorrowedLayoutRow [copy] {
@@ -97,21 +97,21 @@ public data BorrowedLayoutRow [copy] {
 public machine shape_eq(
     a: AbiShape,
     b: AbiShape
-) -> bool {
+) -> bool8 {
     a.class_kind == b.class_kind && a.byte_size == b.byte_size && a.alignment == b.alignment
 }
 
 machine call_key_lt(
     a: BoundaryCallKey,
     b: BoundaryCallKey
-) -> bool {
+) -> bool8 {
     a.machine_id < b.machine_id || (a.machine_id == b.machine_id && (a.site_id < b.site_id || (a.site_id == b.site_id && a.boundary_id < b.boundary_id)))
 }
 
 machine call_key_eq(
     a: BoundaryCallKey,
     b: BoundaryCallKey
-) -> bool {
+) -> bool8 {
     a.machine_id == b.machine_id && a.site_id == b.site_id && a.boundary_id == b.boundary_id
 }
 
@@ -119,7 +119,7 @@ machine is_sorted_u64(
     arr: @[u64],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= arr.length && idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -265,7 +265,7 @@ machine contains_sorted_u64(
     arr: @[u64],
     len: u64,
     target: u64
-) -> bool
+) -> bool8
     requires len <= arr.length {
     bsearch(arr, 0u64, len, target)
 
@@ -274,7 +274,7 @@ machine contains_sorted_u64(
         lo: u64,
         hi: u64,
         t: u64
-    ) -> bool
+    ) -> bool8
         requires lo <= hi && hi <= a.length
         terminates by hi - lo {
         transition lo < hi {
@@ -307,7 +307,7 @@ machine contains_sorted_call_key(
     arr: @[BoundaryCallKey],
     len: u64,
     target: BoundaryCallKey
-) -> bool
+) -> bool8
     requires len <= arr.length {
     bsearch(arr, 0u64, len, target)
 
@@ -316,7 +316,7 @@ machine contains_sorted_call_key(
         lo: u64,
         hi: u64,
         t: BoundaryCallKey
-    ) -> bool
+    ) -> bool8
         requires lo <= hi && hi <= a.length
         terminates by hi - lo {
         transition lo < hi {
@@ -391,7 +391,7 @@ public machine index_settlement_bindings(
         arr: @[u64],
         n: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires n <= arr.length && idx >= 1u64 && idx <= n
         terminates by n - idx {
         transition idx < n {
@@ -409,7 +409,7 @@ public machine index_settlement_bindings(
         end: u64,
         target: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires end <= src.length && i <= end
         terminates by end - i {
         transition i < end {
@@ -756,7 +756,7 @@ public machine validate_installed_call_evidence(
             transition !spec.boundary_exists {
                 true -> IPC_ERR_UNKNOWN_BOUNDARY,
                 _ -> {
-                    let ok: bool = spec.installed_result_kind == BRES_UNIT && spec.scalar_args_match && spec.structural_args_match && spec.completion_claims_empty
+                    let ok: bool8 = spec.installed_result_kind == BRES_UNIT && spec.scalar_args_match && spec.structural_args_match && spec.completion_claims_empty
                         && spec.completion_receipts_empty && spec.provider_boundary_id == spec.boundary_id && spec.provider_is_candidate;
                     match ok {
                         true -> IPC_OK,
@@ -766,12 +766,12 @@ public machine validate_installed_call_evidence(
             }
         },
         _ -> {
-            let exact_res: bool = spec.actual_result_kind == spec.installed_result_kind && (spec.actual_result_kind == BRES_UNIT || (spec.actual_result_val_or_type == spec.installed_result_val_or_type
+            let exact_res: bool8 = spec.actual_result_kind == spec.installed_result_kind && (spec.actual_result_kind == BRES_UNIT || (spec.actual_result_val_or_type == spec.installed_result_val_or_type
                 && spec.actual_result_meta_hash == spec.installed_result_meta_hash));
-            let decl_res: bool = spec.boundary_exists && spec.actual_result_kind == spec.declared_result_kind && (spec.actual_result_kind == BRES_UNIT
+            let decl_res: bool8 = spec.boundary_exists && spec.actual_result_kind == spec.declared_result_kind && (spec.actual_result_kind == BRES_UNIT
                 || (spec.actual_result_kind == BRES_SCALAR && spec.actual_result_val_or_type == spec.declared_result_type) || (spec.actual_result_kind == BRES_STRUCTURAL
                 && spec.actual_result_val_or_type == spec.declared_result_type && spec.actual_result_meta_hash == spec.declared_result_meta_hash));
-            let ok: bool = exact_res && decl_res && spec.scalar_args_match && spec.structural_args_match && spec.completion_claims_match && spec.completion_receipts_match
+            let ok: bool8 = exact_res && decl_res && spec.scalar_args_match && spec.structural_args_match && spec.completion_claims_match && spec.completion_receipts_match
                 && spec.provider_boundary_id == spec.boundary_id && spec.provider_is_candidate;
             match ok {
                 true -> IPC_OK,
@@ -784,11 +784,11 @@ public machine validate_installed_call_evidence(
 // Mirrors `structural_signature.rs::StructuralCallSignature::parameter_shape`.
 public machine derive_parameter_shape(
     lane: u8,
-    has_opaque_borrow_transport: bool,
+    has_opaque_borrow_transport: bool8,
     opaque_pointer_shape: AbiShape,
     referent: AbiShape,
     access: u8,
-    has_scalar_storage_type: bool
+    has_scalar_storage_type: bool8
 ) -> AbiShape {
     transition {
         has_opaque_borrow_transport -> opaque_pointer_shape,
@@ -813,12 +813,12 @@ public machine bind_scalar_plan(
     plan_policy: u8,
     sig_params: @[AbiShape],
     plan_params: @[AbiShape],
-    sig_has_result: bool,
+    sig_has_result: bool8,
     sig_result: AbiShape,
-    plan_has_result: bool,
+    plan_has_result: bool8,
     plan_result: AbiShape
-) -> bool {
-    let basic_ok: bool = structural_count == 0u64 && target_policy == plan_policy && sig_params.length == plan_params.length && sig_has_result == plan_has_result
+) -> bool8 {
+    let basic_ok: bool8 = structural_count == 0u64 && target_policy == plan_policy && sig_params.length == plan_params.length && sig_has_result == plan_has_result
         && (!sig_has_result || shape_eq(sig_result, plan_result));
     transition basic_ok {
         true -> check_params(sig_params, plan_params, 0u64),
@@ -829,7 +829,7 @@ public machine bind_scalar_plan(
         a: @[AbiShape],
         b: @[AbiShape],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && idx <= a.length
         terminates by a.length - idx {
         transition idx < a.length {
@@ -848,9 +848,9 @@ public machine bind_scalar_plan(
 public machine validate_fixed_scalar_abi_plan(
     structural_param_count: u64,
     entry_claim_count: u64,
-    has_scalar_result: bool,
+    has_scalar_result: bool8,
     expected_result: AbiShape,
-    plan_has_result: bool,
+    plan_has_result: bool8,
     plan_result: AbiShape,
     expected_params: @[AbiShape],
     plan_params: @[AbiShape]
@@ -885,7 +885,7 @@ public machine validate_fixed_scalar_abi_plan(
 // falling back to linear scan otherwise (mirroring `StructuralTypeLookup::borrowed_layout`).
 public machine lookup_borrowed_layout(
     rows: @[BorrowedLayoutRow],
-    is_sorted: bool,
+    is_sorted: bool8,
     root: u64
 ) -> u64
     ensures result <= rows.length {

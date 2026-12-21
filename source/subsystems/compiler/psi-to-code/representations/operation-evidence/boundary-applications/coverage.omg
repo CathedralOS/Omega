@@ -26,7 +26,7 @@ public const COV_ERR_CAPACITY: u8 = 4u8;
 public const COV_ERR_INVALID_DATA: u8 = 5u8;
 
 public data TextPushResult [copy] {
-    ok: bool;
+    ok: bool8;
     span: |oa|::TextSpan;
 }
 
@@ -99,7 +99,7 @@ public machine demands_push_text(
 public machine demands_push_arg(
     d: @mutable TerminalBoundaryApplicationDemands,
     arg: BoundaryApplicationArgument
-) -> bool {
+) -> bool8 {
     let n: u64 = d.arg_count;
     match n < COV_MAX_ARGS {
         true -> {
@@ -114,7 +114,7 @@ public machine demands_push_arg(
 public machine demands_push_row(
     d: @mutable TerminalBoundaryApplicationDemands,
     row: TerminalBoundaryApplicationDemand
-) -> bool {
+) -> bool8 {
     let n: u64 = d.count;
     match n < COV_MAX_DEMANDS {
         true -> {
@@ -281,7 +281,7 @@ public machine coverage_identity(
 machine span_valid_pool_len(
     span: |oa|::TextSpan,
     pool_len: u64
-) -> bool {
+) -> bool8 {
     let s: u64 = span.start as u64;
     let l: u64 = span.len as u64;
     s <= pool_len && l <= pool_len - s
@@ -293,14 +293,14 @@ machine args_valid_slices(
     base: u64,
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires i <= len && base <= args.length && len <= args.length - base
     terminates by len - i {
     transition i < len {
         false -> true,
         true -> {
             let arg: BoundaryApplicationArgument = args[base + i];
-            let ok: bool = match arg.kind == ARG_TYPE {
+            let ok: bool8 = match arg.kind == ARG_TYPE {
                 true -> true,
                 _ -> arg.kind == ARG_CONST && span_valid_pool_len(arg.value_type, pool_len) && span_valid_pool_len(arg.value_encoding, pool_len)
             };
@@ -319,15 +319,15 @@ machine coverage_rows_valid_slices(
     pool_len: u64,
     real_rows: @[|real|::BoundaryApplicationRealizationCompanion],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= demand_rows.length && demand_rows.length == demand_ops.length && demand_rows.length == real_rows.length
     terminates by demand_rows.length - idx {
     transition idx < demand_rows.length {
         false -> true,
         true -> {
             let demand: TerminalBoundaryApplicationDemand = demand_rows[idx];
-            let op_ok: bool = demand.terminal_operation == demand_ops[idx];
-            let demand_ok: bool = op_ok && span_valid_pool_len(demand.overload, pool_len) && match demand.application_kind == APP_EMPTY {
+            let op_ok: bool8 = demand.terminal_operation == demand_ops[idx];
+            let demand_ok: bool8 = op_ok && span_valid_pool_len(demand.overload, pool_len) && match demand.application_kind == APP_EMPTY {
                 true -> true,
                 _ -> {
                     let a_start: u64 = demand.args_start as u64;
@@ -341,7 +341,7 @@ machine coverage_rows_valid_slices(
                     )
                 }
             };
-            let real_ok: bool = |real|::companion_is_valid(@real_rows[idx]);
+            let real_ok: bool8 = |real|::companion_is_valid(@real_rows[idx]);
             match demand_ok && real_ok {
                 true -> coverage_rows_valid_slices(demand_rows, demand_ops, args, pool_len, real_rows, idx + 1u64),
                 _ -> false
@@ -505,7 +505,7 @@ public machine coverage_validate_for_terminal_slices(
         refs: @[OperatorApplicationCoverageRef],
         enc: @mutable |dde|::DomainDigestEncoder,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= demand_rows.length && demand_rows.length == real_rows.length && demand_rows.length == refs.length
         terminates by demand_rows.length - i {
         transition i < demand_rows.length {

@@ -15,7 +15,7 @@ public machine run_isolated_execution_test<const Test: IsolatedExecutionTestFn>(
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {

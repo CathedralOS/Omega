@@ -21,7 +21,7 @@ public const STATE_OPEN: u8 = 1u8;
 public const STATE_VERIFIED: u8 = 2u8;
 
 public data SearchResult [copy] {
-    found: bool;
+    found: bool8;
     pos: u64;
 }
 
@@ -32,7 +32,7 @@ public data SupplierEntry [copy] {
 }
 
 public data LookupResult [copy] {
-    found: bool;
+    found: bool8;
     entry: SupplierEntry;
 }
 
@@ -223,7 +223,7 @@ machine all_deps_verified(
     verified_len: u64,
     pos: u64,
     end: u64
-) -> bool
+) -> bool8
     requires verified_len <= verified_keys.length
     requires pos <= end
     requires end <= dep_targets.length
@@ -675,7 +675,7 @@ public machine verify_suppliers(
 machine pub_keys_strictly_ascending(
     keys: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64
     requires idx <= keys.length
     terminates by keys.length - idx {
@@ -712,7 +712,7 @@ machine all_deps_verified_indexed(
     node_state: @[u8],
     pos: u64,
     end: u64
-) -> bool
+) -> bool8
     requires pub_requested_keys.length <= node_state.length
     requires pos <= end
     requires end <= dep_targets.length
@@ -734,7 +734,7 @@ machine entries_sorted_by_key(
     entries: @[SupplierEntry],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= entries.length
     requires idx >= 1u64
     requires idx <= count
@@ -1062,7 +1062,7 @@ public machine verify_suppliers_sorted(
     match pub_requested_keys.length <= node_state.length {
         false -> VerifySuppliersResult { code: ERR_CAPACITY_EXCEEDED, verified_len: 0u64 },
         true -> {
-            let sorted_ok: bool = match pub_requested_keys.length <= 1u64 {
+            let sorted_ok: bool8 = match pub_requested_keys.length <= 1u64 {
                 true -> true,
                 false -> pub_keys_strictly_ascending(pub_requested_keys, 1u64)
             };

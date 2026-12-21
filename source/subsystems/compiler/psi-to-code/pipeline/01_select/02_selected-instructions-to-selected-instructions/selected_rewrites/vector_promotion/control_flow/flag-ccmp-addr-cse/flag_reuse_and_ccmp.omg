@@ -46,7 +46,7 @@ public machine swap_operands_condition(
 
 public machine can_materialize_boolean(
     cond: u8
-) -> bool {
+) -> bool8 {
     match cond {
         0u8 -> true,
         2u8 -> true,
@@ -91,12 +91,12 @@ public data FlagReuseInst [copy] {
     op0: u32;
     op1: u32;
     def_vreg: u32;
-    has_def: bool;
+    has_def: bool8;
     imm_val: u64;
-    reads_nzcv: bool;
-    writes_nzcv: bool;
-    is_protected: bool;
-    deleted: bool;
+    reads_nzcv: bool8;
+    writes_nzcv: bool8;
+    is_protected: bool8;
+    deleted: bool8;
 }
 
 public data FlagReuseStats [copy] {
@@ -108,7 +108,7 @@ public data FlagReuseStats [copy] {
 machine scan_select_targets(
     insts: @[FlagReuseInst],
     start: u64,
-    term_reads_nzcv: bool
+    term_reads_nzcv: bool8
 ) -> u8
     requires start <= insts.length {
     walk(insts, start, term_reads_nzcv, 0u8)
@@ -117,7 +117,7 @@ machine scan_select_targets(
     machine walk(
         insts: @[FlagReuseInst],
         pos: u64,
-        term_reads_nzcv: bool,
+        term_reads_nzcv: bool8,
         found_any: u8
     ) -> u8
         requires pos <= insts.length
@@ -159,7 +159,7 @@ machine rewrite_select_targets(
     insts: @mutable [FlagReuseInst],
     start: u64,
     orig_cond: u8,
-    nonzero_is_true: bool
+    nonzero_is_true: bool8
 ) -> u32
     requires start <= insts.length {
     walk(insts, start, orig_cond, nonzero_is_true, 0u32)
@@ -168,7 +168,7 @@ machine rewrite_select_targets(
         insts: @mutable [FlagReuseInst],
         pos: u64,
         orig_cond: u8,
-        nonzero_is_true: bool,
+        nonzero_is_true: bool8,
         count: u32
     ) -> u32
         requires pos <= insts.length
@@ -244,7 +244,7 @@ machine zero_flag_stamps(
 // `const_01` and `bool_producers` tables (1:1 with `StampMap` in Rust `flag_reuse.rs`).
 public machine fold_block_flag_reuse(
     insts: @mutable [FlagReuseInst],
-    term_reads_nzcv: bool,
+    term_reads_nzcv: bool8,
     const_stamps: @mutable [u32],
     const_vals: @mutable [u8],
     bool_stamps: @mutable [u32],
@@ -258,7 +258,7 @@ public machine fold_block_flag_reuse(
 
     machine walk(
         insts: @mutable [FlagReuseInst],
-        term_reads_nzcv: bool,
+        term_reads_nzcv: bool8,
         const_stamps: @mutable [u32],
         const_vals: @mutable [u8],
         bool_stamps: @mutable [u32],
@@ -303,12 +303,12 @@ public machine fold_block_flag_reuse(
                         ),
                     false -> {
                         // 1. Try bool-compare flag-reuse fold
-                        let is_bool_cmp: bool = !row.is_protected && row.writes_nzcv && (row.kind == 3u8 || (row.kind == 2u8 && (row.imm_val == 0u64
+                        let is_bool_cmp: bool8 = !row.is_protected && row.writes_nzcv && (row.kind == 3u8 || (row.kind == 2u8 && (row.imm_val == 0u64
                             || row.imm_val == 1u64)));
-                        let nonzero_is_true: bool = row.kind == 3u8 || row.imm_val == 0u64;
+                        let nonzero_is_true: bool8 = row.kind == 3u8 || row.imm_val == 0u64;
                         let op0_idx: u64 = row.op0 as u64;
-                        let has_bool_prod: bool = is_bool_cmp && op0_idx < bool_stamps.length && bool_stamps[op0_idx] == bool_gen && bool_conds[op0_idx] <= 9u8;
-                        let can_fold_bool: bool = match has_bool_prod {
+                        let has_bool_prod: bool8 = is_bool_cmp && op0_idx < bool_stamps.length && bool_stamps[op0_idx] == bool_gen && bool_conds[op0_idx] <= 9u8;
+                        let can_fold_bool: bool8 = match has_bool_prod {
                             true -> scan_select_targets(@insts[..], pos + 1u64, term_reads_nzcv) == 1u8,
                             false -> false
                         };
@@ -358,7 +358,7 @@ public machine fold_block_flag_reuse(
                             },
                             false -> {
                                 // 2. Try duplicate consecutive compare elision
-                                let is_dup_cmp: bool = !row.is_protected && row.writes_nzcv && (row.kind == 1u8 || row.kind == 2u8 || row.kind == 3u8)
+                                let is_dup_cmp: bool8 = !row.is_protected && row.writes_nzcv && (row.kind == 1u8 || row.kind == 2u8 || row.kind == 3u8)
                                     && row.kind == live_cmp_kind && row.op0 == live_cmp_op0 && (row.kind != 1u8 || row.op1 == live_cmp_op1) && (row.kind != 2u8
                                     || row.imm_val == live_cmp_imm);
                                 match is_dup_cmp {
@@ -453,7 +453,7 @@ public machine fold_block_flag_reuse(
                                             false -> {}
                                         };
 
-                                        let cmp_clobbered: bool = row.has_def && cmp_kind_after_nzcv != 0u8 && (cmp_op0_after_nzcv == row.def_vreg
+                                        let cmp_clobbered: bool8 = row.has_def && cmp_kind_after_nzcv != 0u8 && (cmp_op0_after_nzcv == row.def_vreg
                                             || (cmp_kind_after_nzcv == 1u8 && cmp_op1_after_nzcv == row.def_vreg));
                                         let final_cmp_kind: u8 = match cmp_clobbered {
                                             true -> 0u8,
@@ -485,8 +485,8 @@ public machine fold_block_flag_reuse(
                                                             true -> {
                                                                 let t_idx: u64 = row.op0 as u64;
                                                                 let f_idx: u64 = row.op1 as u64;
-                                                                let t_valid: bool = t_idx < const_stamps.length && const_stamps[t_idx] == const_gen;
-                                                                let f_valid: bool = f_idx < const_stamps.length && const_stamps[f_idx] == const_gen;
+                                                                let t_valid: bool8 = t_idx < const_stamps.length && const_stamps[t_idx] == const_gen;
+                                                                let f_valid: bool8 = f_idx < const_stamps.length && const_stamps[f_idx] == const_gen;
                                                                 match t_valid && f_valid {
                                                                     true -> {
                                                                         let tv: u8 = const_vals[t_idx];
@@ -572,9 +572,9 @@ public machine fold_block_flag_reuse(
 // cmp_kind: 1 = CompareI64, 2 = CompareI64Imm, 3 = CompareI64Zero
 public data CcmpFoldQuery [copy] {
     sel_cond: u8;
-    t_const_valid: bool;
+    t_const_valid: bool8;
     t_const_val: u8;
-    f_const_valid: bool;
+    f_const_valid: bool8;
     f_const_val: u8;
     chain_head_cond: u8;
     chain_out_cond: u8;
@@ -584,16 +584,16 @@ public data CcmpFoldQuery [copy] {
     cmp2_imm: u64;
     head_cmp_kind: u8;
     head_cmp_imm: u64;
-    cmp2_inputs_safe: bool;
-    span_flags_clean: bool;
+    cmp2_inputs_safe: bool8;
+    span_flags_clean: bool8;
 }
 
 public data CcmpFoldPlan [copy] {
     fold_case: u8;
     combine_op: u8;
-    ccmp_is_imm: bool;
+    ccmp_is_imm: bool8;
     ccmp_imm5: u8;
-    ccmp_swap_regs: bool;
+    ccmp_swap_regs: bool8;
     ccmp_cond: u8;
     ccmp_nzcv: u8;
     mat_cond: u8;
@@ -674,9 +674,9 @@ public machine plan_ccmp_chain_fold(
         true -> empty_ccmp_plan(),
         false -> {
             // Try Case A: keep chain1 first, rewrite cmp2 -> ccmp
-            let a_is_imm: bool = q.cmp2_kind == 3u8 || (q.cmp2_kind == 2u8 && q.cmp2_imm <= 31u64);
-            let a_is_reg: bool = q.cmp2_kind == 1u8;
-            let a_swap: bool = a_is_reg && !can_materialize_boolean(c2) && can_materialize_boolean(swap_operands_condition(c2));
+            let a_is_imm: bool8 = q.cmp2_kind == 3u8 || (q.cmp2_kind == 2u8 && q.cmp2_imm <= 31u64);
+            let a_is_reg: bool8 = q.cmp2_kind == 1u8;
+            let a_swap: bool8 = a_is_reg && !can_materialize_boolean(c2) && can_materialize_boolean(swap_operands_condition(c2));
             let eff_c2: u8 = match a_swap {
                 true -> swap_operands_condition(c2),
                 false -> c2
@@ -712,9 +712,9 @@ public machine plan_ccmp_chain_fold(
                 },
                 false -> {
                     // Try Case B: hoist cmp2 before chain1 and turn head into ccmp
-                    let uniform_ok: bool = q.chain_len == 1u32 || q.chain_uniform_op == op;
-                    let b_is_imm: bool = q.head_cmp_kind == 3u8 || (q.head_cmp_kind == 2u8 && q.head_cmp_imm <= 31u64);
-                    let b_is_reg: bool = q.head_cmp_kind == 1u8;
+                    let uniform_ok: bool8 = q.chain_len == 1u32 || q.chain_uniform_op == op;
+                    let b_is_imm: bool8 = q.head_cmp_kind == 3u8 || (q.head_cmp_kind == 2u8 && q.head_cmp_imm <= 31u64);
+                    let b_is_reg: bool8 = q.head_cmp_kind == 1u8;
                     match uniform_ok && q.cmp2_inputs_safe && q.span_flags_clean && (b_is_imm || b_is_reg) && can_materialize_boolean(q.chain_out_cond) {
                         false -> empty_ccmp_plan(),
                         true -> {

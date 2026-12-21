@@ -14,15 +14,15 @@ public const STATE_CYCLE: u8 = 2u8;
 public const STATE_END: u8 = 3u8;
 
 public data OptI64 [copy] {
-    some: bool;
+    some: bool8;
     value: i64;
 }
 
 public data TrampolineBlock [copy] {
     block_id: u32;
     offset: u64;
-    zero_body: bool;
-    has_deferred_jump: bool;
+    zero_body: bool8;
+    has_deferred_jump: bool8;
     jump_target_idx: u64;
 }
 
@@ -30,7 +30,7 @@ public data TrampolineExit [copy] {
     state: u8;
     target_block_id: u32;
     target_offset: u64;
-    elided_jump: bool;
+    elided_jump: bool8;
 }
 
 public data TrampolineTable {
@@ -62,12 +62,12 @@ public machine branch_size(
 }
 
 public machine declared_size_matches(
-    is_exact: bool,
+    is_exact: bool8,
     min_or_exact: u32,
-    has_max: bool,
+    has_max: bool8,
     max_bytes: u32,
     actual: u64
-) -> bool {
+) -> bool8 {
     match is_exact {
         true -> actual == (min_or_exact as u64),
         _ -> actual >= (min_or_exact as u64) && (!has_max || actual <= (max_bytes as u64))
@@ -102,7 +102,7 @@ public machine byte_displacement(
 
 public machine aarch64_cond_branch_in_range(
     displacement: i64
-) -> bool {
+) -> bool8 {
     displacement >= -1048576i64 && displacement <= 1048572i64 && (displacement % 4i64) == 0i64
 }
 
@@ -118,12 +118,12 @@ public machine resolve_trampolines_and_elide_into(
     exit_block_indices: @mutable [u64],
     path_scratch: @mutable [u64],
     blocks: @[TrampolineBlock]
-) -> bool {
+) -> bool8 {
     let block_count: u64 = blocks.length;
     transition block_count > out_exits.length || block_count > next_indices.length || block_count > exit_block_indices.length || block_count > path_scratch.length {
         true -> false,
         false -> {
-            let has_forward: bool = init_states(out_exits, next_indices, exit_block_indices, blocks, 0u64, block_count, false);
+            let has_forward: bool8 = init_states(out_exits, next_indices, exit_block_indices, blocks, 0u64, block_count, false);
             match has_forward {
                 true -> resolve_all(out_exits, @next_indices[..], exit_block_indices, path_scratch, 0u64, block_count),
                 _ -> {}
@@ -140,15 +140,15 @@ public machine resolve_trampolines_and_elide_into(
         blocks: @[TrampolineBlock],
         block_index: u64,
         block_count: u64,
-        has_forward: bool
-    ) -> bool
+        has_forward: bool8
+    ) -> bool8
         requires block_count <= exits.length && block_count <= next_indices.length && block_count <= exit_block_indices.length && block_count ==
         blocks.length && block_index <= block_count
         terminates by block_count - block_index {
         transition block_index < block_count {
             true -> {
                 let block: TrampolineBlock = blocks[block_index];
-                let is_trampoline: bool = block.zero_body && block.has_deferred_jump && block.jump_target_idx < block_count && block.jump_target_idx != block_index;
+                let is_trampoline: bool8 = block.zero_body && block.has_deferred_jump && block.jump_target_idx < block_count && block.jump_target_idx != block_index;
                 next_indices[block_index] = match is_trampoline {
                     true -> block.jump_target_idx,
                     _ -> TRAMP_NONE
@@ -361,12 +361,12 @@ public machine resolve_trampolines_and_elide_into(
                 true -> {
                     let block_index: u64 = remaining_blocks - 1u64;
                     let block: TrampolineBlock = blocks[block_index];
-                    let elided: bool = match block.has_deferred_jump && block.jump_target_idx < blocks.length {
+                    let elided: bool8 = match block.has_deferred_jump && block.jump_target_idx < blocks.length {
                         true -> {
                             let successor_index: u64 = block.jump_target_idx;
                             let resolved_exit: TrampolineExit = exits[successor_index];
                             let resolved_index: u64 = exit_block_indices[successor_index];
-                            let resolved_hit: bool = resolved_exit.state == STATE_END && resolved_index > block_index && resolved_index < at_end_limit;
+                            let resolved_hit: bool8 = resolved_exit.state == STATE_END && resolved_index > block_index && resolved_index < at_end_limit;
                             resolved_hit || (successor_index > block_index && successor_index < at_end_limit)
                         },
                         _ -> false
@@ -393,7 +393,7 @@ public machine resolve_trampolines_and_elide_into(
 public machine resolve_trampolines_and_elide(
     out: @mutable TrampolineTable,
     blocks: @[TrampolineBlock]
-) -> bool {
+) -> bool8 {
     match blocks.length > MAX_BLOCKS {
         true -> false,
         _ -> {
@@ -413,7 +413,7 @@ public machine resolve_trampolines_and_elide(
 }
 
 public data BlockOffsetInsertOutcome [copy] {
-    inserted: bool;
+    inserted: bool8;
     count: u64;
 }
 
@@ -493,7 +493,7 @@ public machine insert_block_offset(
     table: @mutable BlockOffsetTable,
     block_id: u32,
     offset: u64
-) -> bool {
+) -> bool8 {
     let outcome: BlockOffsetInsertOutcome = insert_block_offset_into(@mutable table.entries[..], table.count, block_id, offset);
     table.count = outcome.count;
     outcome.inserted
@@ -579,7 +579,7 @@ machine probe_widened_overflow_contains(
     instruction_id: u32,
     start_slot: u64,
     probe_step: u64
-) -> bool
+) -> bool8
     requires instruction_id >= 256u32
     requires overflow_slots.length > 0u64
     requires start_slot < overflow_slots.length
@@ -612,7 +612,7 @@ machine probe_widened_overflow_insert(
     instruction_id: u32,
     start_slot: u64,
     probe_step: u64
-) -> bool
+) -> bool8
     requires instruction_id >= 256u32
     requires overflow_slots.length > 0u64
     requires start_slot < overflow_slots.length
@@ -647,7 +647,7 @@ public machine widened_branch_insert(
     branches: @mutable WidenedBranchSet,
     overflow_slots: @mutable [u32],
     instruction_id: u32
-) -> bool {
+) -> bool8 {
     match instruction_id < 256u32 {
         true -> {
             let raw: u64 = instruction_id as u64;
@@ -671,7 +671,7 @@ public machine widened_branch_contains(
     branches: @WidenedBranchSet,
     overflow_slots: @[u32],
     instruction_id: u32
-) -> bool {
+) -> bool8 {
     match instruction_id < 256u32 {
         true -> {
             let raw: u64 = instruction_id as u64;

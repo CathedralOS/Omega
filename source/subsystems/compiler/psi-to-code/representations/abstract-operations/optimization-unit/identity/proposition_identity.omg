@@ -146,7 +146,7 @@ const WORK_PROP_INT_FLOAT_EXACT_TAIL: u8 = 7u8;
 
 public data WireIntType [copy] {
     carrier: u8;
-    is_signed: bool;
+    is_signed: bool8;
     bits: u16;
 }
 
@@ -158,7 +158,7 @@ public data WireScalarType [copy] {
 }
 
 public data WireInt128 [copy] {
-    is_unsigned: bool;
+    is_unsigned: bool8;
     lo: u64;
     hi: u64;
 }
@@ -195,7 +195,7 @@ public data WireFloatContract [copy] {
 public data WireFloatSemContract [copy] {
     op_kind: u8;
     fixed_row: u8;
-    carrier_signed: bool;
+    carrier_signed: bool8;
     carrier_width: u64;
     catalog_version: u16;
     commitment: [u8; 32];
@@ -203,7 +203,7 @@ public data WireFloatSemContract [copy] {
 
 public data WireMathTermNode [copy] {
     kind: u8;
-    is_negative: bool;
+    is_negative: bool8;
     lit_lo: u64;
     lit_hi: u64;
     source_type: WireIntType;
@@ -215,8 +215,8 @@ public data WireMathTermNode [copy] {
 public data WireScalarTermNode [copy] {
     kind: u8;
     id_or_root: u64;
-    bool_val: bool;
-    is_f64: bool;
+    bool_val: bool8;
+    is_f64: bool8;
     f32_bits: u32;
     f64_bits: u64;
     pred_mask: u8;
@@ -258,7 +258,7 @@ public data EncodeWorkItem [copy] {
 }
 
 data StepOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     sp: u64;
 }
 
@@ -267,7 +267,7 @@ data StepOutcome [copy] {
 public machine encode_integer_type(
     enc: @mutable |de|::DomainDigestEncoder,
     it: WireIntType
-) -> bool {
+) -> bool8 {
     let tag: u8 = |iu|::encode_integer_carrier_tag(it.carrier, it.is_signed);
     transition tag == 0u8 {
         true -> false,
@@ -282,7 +282,7 @@ public machine encode_integer_type(
 public machine encode_scalar_type(
     enc: @mutable |de|::DomainDigestEncoder,
     st: WireScalarType
-) -> bool {
+) -> bool8 {
     transition {
         st.kind == SCALAR_BOOL -> {
             |de|::dde_byte(enc, SCALAR_BOOL);
@@ -308,7 +308,7 @@ public machine encode_scalar_type(
 
 machine encode_int_sign_tag(
     enc: @mutable |de|::DomainDigestEncoder,
-    is_unsigned: bool
+    is_unsigned: bool8
 ) {
     transition is_unsigned {
         true -> |de|::dde_byte(enc, 1u8),
@@ -328,7 +328,7 @@ public machine encode_integer_value(
 public machine encode_float_format(
     enc: @mutable |de|::DomainDigestEncoder,
     fmt: u8
-) -> bool {
+) -> bool8 {
     transition fmt != FLOAT_FMT_BINARY32 && fmt != FLOAT_FMT_BINARY64 {
         true -> false,
         _ -> {
@@ -341,7 +341,7 @@ public machine encode_float_format(
 public machine encode_float_comparison(
     enc: @mutable |de|::DomainDigestEncoder,
     cmp: u8
-) -> bool {
+) -> bool8 {
     transition cmp < FLOAT_CMP_EQ || cmp > FLOAT_CMP_NLE {
         true -> false,
         _ -> {
@@ -365,7 +365,7 @@ public machine encode_float_contract(
 public machine encode_float_semantic_contract(
     enc: @mutable |de|::DomainDigestEncoder,
     c: WireFloatSemContract
-) -> bool {
+) -> bool8 {
     transition c.op_kind > FLOAT_SEM_TO_INT_SAT {
         true -> false,
         _ -> {
@@ -388,7 +388,7 @@ machine encode_float_sem_op(
         },
         _ -> {
             |de|::dde_byte(enc, c.op_kind);
-            |de|::dde_bool(enc, c.carrier_signed);
+            |de|::dde_bool(enc, c.carrier_signed == true);
             |de|::dde_u64(enc, c.carrier_width);
         }
     }
@@ -397,7 +397,7 @@ machine encode_float_sem_op(
 public machine encode_canonical_step(
     enc: @mutable |de|::DomainDigestEncoder,
     step: WireCanonicalStep
-) -> bool {
+) -> bool8 {
     transition {
         step.kind == CSTEP_REFERENT -> {
             |de|::dde_byte(enc, CSTEP_REFERENT);
@@ -427,7 +427,7 @@ machine encode_canonical_steps_loop(
     steps: @[WireCanonicalStep],
     idx: u64,
     end: u64
-) -> bool
+) -> bool8
     requires idx <= end
     requires end <= steps.length
     terminates by end - idx {
@@ -447,7 +447,7 @@ public machine encode_canonical_steps(
     steps: @[WireCanonicalStep],
     start: u64,
     len: u64
-) -> bool {
+) -> bool8 {
     transition start > steps.length || len > steps.length - start {
         true -> false,
         _ -> {
@@ -461,7 +461,7 @@ public machine encode_clause_declaration(
     enc: @mutable |de|::DomainDigestEncoder,
     decl: WireClauseDecl,
     selected_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     transition {
         decl.kind == CLAUSE_DECL_SOURCE_NONE -> {
             |de|::dde_byte(enc, 0u8);
@@ -513,7 +513,7 @@ machine encode_u64_words_loop(
 
 machine encode_float_lit_payload(
     enc: @mutable |de|::DomainDigestEncoder,
-    is_f64: bool,
+    is_f64: bool8,
     f32_bits: u32,
     f64_bits: u64
 ) {
@@ -531,13 +531,13 @@ machine encode_float_lit_payload(
 
 machine is_typed_binary_scalar_term(
     kind: u8
-) -> bool {
+) -> bool8 {
     (kind >= STERM_INT_EQ && kind <= STERM_INT_LE) || (kind >= STERM_INT_BIT_AND && kind <= STERM_INT_BIT_XOR) || (kind >= STERM_EXACT_ADD && kind <= STERM_SAT_MUL)
 }
 
 machine is_shift_scalar_term(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind >= STERM_WRAP_SHL && kind <= STERM_EXACT_SHL
 }
 
@@ -674,7 +674,7 @@ machine step_scalar_term(
                 },
                 n.kind == STERM_BOOL -> {
                     |de|::dde_byte(enc, STERM_BOOL);
-                    |de|::dde_bool(enc, n.bool_val);
+                    |de|::dde_bool(enc, n.bool_val == true);
                     StepOutcome { ok: true, sp: sp }
                 },
                 n.kind == STERM_INT -> {
@@ -697,7 +697,7 @@ machine step_scalar_term(
                             transition !encode_integer_type(enc, n.int_type_a) {
                                 true -> StepOutcome { ok: false, sp: sp },
                                 _ -> {
-                                    |de|::dde_bool(enc, n.bool_val);
+                                    |de|::dde_bool(enc, n.bool_val == true);
                                     |de|::dde_u64(enc, l);
                                     encode_u64_words_loop(enc, wide_words, s, s + l);
                                     StepOutcome { ok: true, sp: sp }
@@ -859,7 +859,7 @@ machine step_math_term(
             transition {
                 n.kind == MTERM_LITERAL -> {
                     |de|::dde_byte(enc, MTERM_LITERAL);
-                    |de|::dde_bool(enc, n.is_negative);
+                    |de|::dde_bool(enc, n.is_negative == true);
                     |de|::dde_u64(enc, n.lit_lo);
                     |de|::dde_u64(enc, n.lit_hi);
                     StepOutcome { ok: true, sp: sp }
@@ -1078,7 +1078,7 @@ machine drain_encode_work(
     stack: @mutable [EncodeWorkItem],
     sp: u64,
     steps_left: u64
-) -> bool
+) -> bool8
     requires sp <= stack.length
     terminates by steps_left {
     transition sp == 0u64 {
@@ -1168,7 +1168,7 @@ public machine encode_proposition(
     selected_bytes: @[u8],
     work_stack: @mutable [EncodeWorkItem],
     step_budget: u64
-) -> bool {
+) -> bool8 {
     transition root_idx >= props.length || root_idx > 4294967295u64 || work_stack.length == 0u64 {
         true -> false,
         _ -> {

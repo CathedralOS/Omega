@@ -190,10 +190,10 @@ data CompTypeUnwindResult [copy] {
 }
 
 data HelperScanState [copy] {
-    valid: bool;
+    valid: bool8;
     type_count: u32;
-    saw_any_import: bool;
-    exports_shim_table: bool;
+    saw_any_import: bool8;
+    exports_shim_table: bool8;
 }
 
 public machine component_validator_spaces_new(
@@ -365,19 +365,19 @@ public machine validate_component_header(
 
 machine is_ascii_lower(
     byte_value: u8
-) -> bool {
+) -> bool8 {
     (byte_value >= 0x61u8) && (byte_value <= 0x7Au8)
 }
 
 machine is_ascii_upper(
     byte_value: u8
-) -> bool {
+) -> bool8 {
     (byte_value >= 0x41u8) && (byte_value <= 0x5Au8)
 }
 
 machine is_ascii_digit(
     byte_value: u8
-) -> bool {
+) -> bool8 {
     (byte_value >= 0x30u8) && (byte_value <= 0x39u8)
 }
 
@@ -386,7 +386,7 @@ machine is_ascii_digit(
 // separated by single hyphens (`-`).
 public machine validate_kebab_name_bytes(
     name_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match name_bytes.length == 0u64 {
         true -> false,
         _ -> scan_kebab(name_bytes, 0u64, true, false)
@@ -395,9 +395,9 @@ public machine validate_kebab_name_bytes(
     machine scan_kebab(
         bytes: @[u8],
         byte_index: u64,
-        at_word_start: bool,
-        word_is_upper: bool
-    ) -> bool
+        at_word_start: bool8,
+        word_is_upper: bool8
+    ) -> bool8
         requires byte_index <= bytes.length
         terminates by bytes.length - byte_index {
         transition byte_index >= bytes.length {
@@ -983,8 +983,8 @@ machine validate_component_valtype(
                                 next_cursor: cursor
                             },
                         _ -> {
-                            let is_negative: bool = (signed_dec.value & 0x8000000000000000u64) != 0u64;
-                            let out_of_bounds: bool = is_negative || (signed_dec.value >= (active_comp_types as u64));
+                            let is_negative: bool8 = (signed_dec.value & 0x8000000000000000u64) != 0u64;
+                            let out_of_bounds: bool8 = is_negative || (signed_dec.value >= (active_comp_types as u64));
                             match (signed_dec.next_cursor <= cursor) || (signed_dec.next_cursor > end_limit) {
                                 true -> CursorResult { status: COMP_VAL_ERR_BAD_LEB128, next_cursor: cursor },
                                 _ ->
@@ -2649,7 +2649,7 @@ machine validate_comp_type_entry(
     machine unwind_comp_type_frames(
         frame_stack: @mutable [CompInstanceTypeFrame],
         depth: u64,
-        completed_type_decl: bool
+        completed_type_decl: bool8
     ) -> CompTypeUnwindResult
         requires depth <= frame_stack.length
         ensures result.next_depth <= frame_stack.length
@@ -2810,7 +2810,7 @@ machine validate_comp_type_entry(
         match byte_res.status != COMP_VAL_OK {
             true -> CursorResult { status: byte_res.status, next_cursor: byte_res.next_cursor },
             _ -> {
-                let valid_core_sort: bool = (byte_res.value <= |cm|::CORE_SORT_GLOBAL) || (byte_res.value == |cm|::CORE_SORT_TYPE) || (byte_res.value == |cm|::CORE_SORT_MODULE)
+                let valid_core_sort: bool8 = (byte_res.value <= |cm|::CORE_SORT_GLOBAL) || (byte_res.value == |cm|::CORE_SORT_TYPE) || (byte_res.value == |cm|::CORE_SORT_MODULE)
                     || (byte_res.value == |cm|::CORE_SORT_INSTANCE);
                 match valid_core_sort {
                     true -> CursorResult { status: COMP_VAL_OK, next_cursor: byte_res.next_cursor },
@@ -3069,7 +3069,7 @@ machine validate_comp_type_entry(
                                                         match alias_res.status != COMP_VAL_OK {
                                                             true -> CursorResult { status: alias_res.status, next_cursor: alias_res.next_cursor },
                                                             _ -> {
-                                                                let adds_type: bool = alias_res.kind == |cm|::COMP_SORT_TYPE;
+                                                                let adds_type: bool8 = alias_res.kind == |cm|::COMP_SORT_TYPE;
                                                                 let unwound: CompTypeUnwindResult = unwind_comp_type_frames(frame_stack, depth, adds_type);
                                                                 match unwound.status != COMP_VAL_OK {
                                                                     true -> CursorResult { status: unwound.status, next_cursor: alias_res.next_cursor },
@@ -3132,7 +3132,7 @@ machine validate_comp_type_entry(
                                                                         match desc_res.status != COMP_VAL_OK {
                                                                             true -> CursorResult { status: desc_res.status, next_cursor: desc_res.next_cursor },
                                                                             _ -> {
-                                                                                let adds_type: bool = desc_res.kind == COMP_KIND_TYPE;
+                                                                                let adds_type: bool8 = desc_res.kind == COMP_KIND_TYPE;
                                                                                 let unwound: CompTypeUnwindResult = unwind_comp_type_frames(
                                                                                     frame_stack,
                                                                                     depth,
@@ -3734,7 +3734,7 @@ machine byte_spans_equal(
     right_bytes: @[u8],
     right_start: u64,
     right_len: u64
-) -> bool {
+) -> bool8 {
     match left_len != right_len {
         true -> false,
         _ ->
@@ -3751,7 +3751,7 @@ machine byte_spans_equal(
         right_base: u64,
         total_len: u64,
         byte_offset: u64
-    ) -> bool
+    ) -> bool8
         requires left_base <= left_buf.length && total_len <= left_buf.length - left_base
         requires right_base <= right_buf.length && total_len <= right_buf.length - right_base
         requires byte_offset <= total_len
@@ -3797,10 +3797,10 @@ machine validate_import_section(
     end_limit: u64,
     initial_spaces: ComponentValidatorSpaces,
     initial_seen_imports: u32,
-    seen_allowed: @mutable [bool],
+    seen_allowed: @mutable [bool8],
     allowed_names_buf: @[u8],
     allowed_name_spans: @[ComponentNameSpan],
-    require_exact_imports: bool
+    require_exact_imports: bool8
 ) -> ImportSectionResult
     requires end_limit <= bytes.length && start_cursor <= end_limit
     ensures result.next_cursor <= end_limit {
@@ -3835,10 +3835,10 @@ machine validate_import_section(
         remaining: u32,
         spaces: ComponentValidatorSpaces,
         seen_imports: u32,
-        seen_allowed_buf: @mutable [bool],
+        seen_allowed_buf: @mutable [bool8],
         allowed_buf: @[u8],
         allowed_spans: @[ComponentNameSpan],
-        require_exact: bool
+        require_exact: bool8
     ) -> ImportSectionResult
         requires limit_end <= buffer.length && cursor <= limit_end
         ensures result.next_cursor <= limit_end
@@ -4114,7 +4114,7 @@ machine binary_imports_contain_span(
     byte_length: u64,
     target_buf: @[u8],
     target_span: ComponentNameSpan
-) -> bool
+) -> bool8
     requires byte_length <= bytes.length && byte_length >= 8u64 {
     scan_sections_for_import(bytes, byte_length, 8u64, byte_length - 8u64, target_buf, target_span)
 
@@ -4125,7 +4125,7 @@ machine binary_imports_contain_span(
         remaining: u32,
         wanted_buf: @[u8],
         wanted_span: ComponentNameSpan
-    ) -> bool
+    ) -> bool8
         requires limit_end <= buffer.length && cursor <= limit_end
         terminates by remaining {
         transition remaining == 0u32 {
@@ -4170,7 +4170,7 @@ machine binary_imports_contain_span(
         remaining_budget: u64,
         wanted_buf: @[u8],
         wanted_span: ComponentNameSpan
-    ) -> bool
+    ) -> bool8
         requires end_limit <= buffer.length && cursor <= end_limit
         terminates by remaining_budget {
         transition (cursor >= end_limit) || (remaining_budget == 0u64) {
@@ -4236,15 +4236,15 @@ machine verify_all_allowed_imports_seen(
     byte_length: u64,
     allowed_names_buf: @[u8],
     allowed_name_spans: @[ComponentNameSpan],
-    seen_allowed: @[bool],
+    seen_allowed: @[bool8],
     check_index: u64
-) -> bool
+) -> bool8
     requires byte_length <= bytes.length && byte_length >= 8u64 && check_index <= allowed_name_spans.length
     terminates by allowed_name_spans.length - check_index {
     transition check_index >= allowed_name_spans.length {
         true -> true,
         _ -> {
-            let was_seen: bool = match check_index < seen_allowed.length {
+            let was_seen: bool8 = match check_index < seen_allowed.length {
                 true -> seen_allowed[check_index],
                 _ -> binary_imports_contain_span(bytes, byte_length, allowed_names_buf, allowed_name_spans[check_index])
             };
@@ -4262,7 +4262,7 @@ machine verify_all_allowed_imports_seen(
 public machine is_component_helper_core_module(
     bytes: @[u8],
     byte_length: u64
-) -> bool {
+) -> bool8 {
     match (byte_length > bytes.length) || (byte_length < 8u64) {
         true -> false,
         _ ->
@@ -4283,7 +4283,7 @@ public machine is_component_helper_core_module(
 
     machine is_valid_core_valtype_byte(
         byte_value: u8
-    ) -> bool {
+    ) -> bool8 {
         (byte_value == 0x7Fu8) || (byte_value == 0x7Eu8) || (byte_value == 0x7Du8) || (byte_value == 0x7Cu8) || (byte_value == 0x7Bu8) || (byte_value == 0x70u8)
             || (byte_value == 0x6Fu8)
     }
@@ -4655,7 +4655,7 @@ public machine is_component_helper_core_module(
                                         },
                                     _ -> {
                                         let shim_name_bytes: [u8; 8] = [0x24u8, 0x69u8, 0x6Du8, 0x70u8, 0x6Fu8, 0x72u8, 0x74u8, 0x73u8]; // "$imports"
-                                        let is_shim: bool = (kind_res.value == 0x01u8) && byte_spans_equal(
+                                        let is_shim: bool8 = (kind_res.value == 0x01u8) && byte_spans_equal(
                                             buffer,
                                             exp_name.start_offset,
                                             exp_name.byte_length,
@@ -4793,7 +4793,7 @@ machine checked_add_offset(
 }
 
 machine zero_seen_allowed_loop(
-    seen_allowed: @mutable [bool],
+    seen_allowed: @mutable [bool8],
     limit: u64,
     idx: u64
 )
@@ -4816,10 +4816,10 @@ public machine validate_component_binary_into(
     byte_length: u64,
     allowed_names_buf: @[u8],
     allowed_name_spans: @[ComponentNameSpan],
-    require_exact_component_imports: bool,
+    require_exact_component_imports: bool8,
     core_decl_stack: @mutable [u32],
     comp_type_frames: @mutable [CompInstanceTypeFrame],
-    seen_allowed_imports: @mutable [bool]
+    seen_allowed_imports: @mutable [bool8]
 ) -> ComponentValidationFullResult {
     let empty_spaces: ComponentValidatorSpaces = component_validator_spaces_new();
     let clear_limit: u64 = match allowed_name_spans.length <= seen_allowed_imports.length {
@@ -4868,8 +4868,8 @@ public machine validate_component_binary_into(
         spaces: ComponentValidatorSpaces,
         allowed_buf: @[u8],
         allowed_spans: @[ComponentNameSpan],
-        require_exact: bool,
-        seen_allowed: @mutable [bool],
+        require_exact: bool8,
+        seen_allowed: @mutable [bool8],
         core_stack: @mutable [u32],
         comp_frames: @mutable [CompInstanceTypeFrame]
     ) -> ComponentValidationFullResult
@@ -5573,11 +5573,11 @@ public machine validate_component_binary(
     byte_length: u64,
     allowed_names_buf: @[u8],
     allowed_name_spans: @[ComponentNameSpan],
-    require_exact_component_imports: bool
+    require_exact_component_imports: bool8
 ) -> ComponentValidationFullResult {
     mutable core_decl_stack: [u32; 16];
     mutable comp_type_frames: [CompInstanceTypeFrame; 16];
-    mutable seen_allowed_imports: [bool; 64];
+    mutable seen_allowed_imports: [bool8; 64];
     validate_component_binary_into(
         bytes,
         byte_length,
@@ -5598,7 +5598,7 @@ public machine validate_component_binary_structure_into(
 ) -> ComponentValidationResult {
     let empty_buf: [u8; 1] = [0u8];
     let empty_spans: [ComponentNameSpan; 1] = [ComponentNameSpan { start_offset: 0u64, byte_length: 0u64 }];
-    mutable empty_seen: [bool; 1];
+    mutable empty_seen: [bool8; 1];
     let full: ComponentValidationFullResult = validate_component_binary_into(
         bytes,
         byte_length,

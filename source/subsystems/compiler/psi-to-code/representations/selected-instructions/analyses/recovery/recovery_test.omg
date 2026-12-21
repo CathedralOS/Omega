@@ -32,7 +32,7 @@ public machine with_recovery_bufs<const Test: RecoveryTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

@@ -69,7 +69,7 @@ public data LayoutFacts {
     package_witnesses: [u64; 64];
     execution_owner_count: u64;
     execution_owners: [ExecutionOwnerHome; 32];
-    disable_x86_64_internal_vector128: bool;
+    disable_x86_64_internal_vector128: bool8;
 }
 
 public data StructuralTypeCatalog {
@@ -81,27 +81,27 @@ public data StructuralTypeCatalog {
     access_views: [TerminalAccessViewPlan; 32];
     access_view_input_count: u64;
     access_view_inputs: [TerminalAccessViewInput; 32];
-    has_quotients: bool;
+    has_quotients: bool8;
     quotient_canonical_len: u64;
     quotient_canonical: [u8; 256];
-    has_access_lifecycles: bool;
+    has_access_lifecycles: bool8;
     access_lifecycle_canonical_len: u64;
     access_lifecycle_canonical: [u8; 256];
     layout_facts: LayoutFacts;
 }
 
 public data UniqueIndexResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 public data OwnedSequenceBoundResult [copy] {
-    found: bool;
+    found: bool8;
     bound: u64;
 }
 
 public data AccessParameterDemandResult [copy] {
-    found: bool;
+    found: bool8;
     input_index: u64;
     plan_index: u64;
 }
@@ -125,27 +125,27 @@ public machine catalog_init(
 
 public machine layout_facts_is_empty(
     lf: @LayoutFacts
-) -> bool {
+) -> bool8 {
     lf.owned_sequence_count == 0u64 && lf.package_witness_count == 0u64 && lf.execution_owner_count == 0u64 && !lf.disable_x86_64_internal_vector128
 }
 
 public machine catalog_set_disable_x86_64_internal_vector128(
     catalog: @mutable StructuralTypeCatalog,
-    disable: bool
+    disable: bool8
 ) {
     catalog.layout_facts.disable_x86_64_internal_vector128 = disable;
 }
 
 public machine catalog_disable_x86_64_internal_vector128(
     catalog: @StructuralTypeCatalog
-) -> bool {
+) -> bool8 {
     catalog.layout_facts.disable_x86_64_internal_vector128
 }
 
 public machine catalog_push_decl(
     c: @mutable StructuralTypeCatalog,
     decl: StructuralTypeDeclaration
-) -> bool {
+) -> bool8 {
     let n: u64 = c.decl_count;
     match n < CATALOG_MAX_DECLS {
         true -> {
@@ -160,7 +160,7 @@ public machine catalog_push_decl(
 public machine catalog_push_referent(
     c: @mutable StructuralTypeCatalog,
     ref_id: StructuralReferentIdentity
-) -> bool {
+) -> bool8 {
     let n: u64 = c.referent_count;
     match n < CATALOG_MAX_REFERENTS {
         true -> {
@@ -175,7 +175,7 @@ public machine catalog_push_referent(
 public machine catalog_push_access_view(
     c: @mutable StructuralTypeCatalog,
     plan: TerminalAccessViewPlan
-) -> bool {
+) -> bool8 {
     let n: u64 = c.access_view_count;
     match n < CATALOG_MAX_ACCESS_VIEWS {
         true -> {
@@ -190,7 +190,7 @@ public machine catalog_push_access_view(
 public machine catalog_push_access_view_input(
     c: @mutable StructuralTypeCatalog,
     input: TerminalAccessViewInput
-) -> bool {
+) -> bool8 {
     let n: u64 = c.access_view_input_count;
     match n < CATALOG_MAX_ACCESS_INPUTS {
         true -> {
@@ -205,7 +205,7 @@ public machine catalog_push_access_view_input(
 public machine catalog_push_owned_sequence_bound(
     c: @mutable StructuralTypeCatalog,
     entry: OwnedSequenceBound
-) -> bool {
+) -> bool8 {
     let n: u64 = c.layout_facts.owned_sequence_count;
     match n < CATALOG_MAX_OWNED_SEQS {
         true -> {
@@ -221,7 +221,7 @@ machine witnesses_strictly_ascending_step(
     arr: @[u64],
     n: u64,
     i: u64
-) -> bool
+) -> bool8
     requires 1u64 <= i && i <= n && n <= arr.length
     terminates by n - i {
     transition i < n {
@@ -237,7 +237,7 @@ machine witnesses_strictly_ascending_step(
 machine witnesses_strictly_ascending(
     arr: @[u64],
     n: u64
-) -> bool
+) -> bool8
     requires n <= arr.length {
     match n <= 1u64 {
         true -> true,
@@ -367,7 +367,7 @@ public machine sort_and_dedup_package_witnesses_slice(
 public machine catalog_insert_package_witness(
     c: @mutable StructuralTypeCatalog,
     witness_id: u64
-) -> bool {
+) -> bool8 {
     let n: u64 = c.layout_facts.package_witness_count;
     match n <= CATALOG_MAX_WITNESSES {
         true ->
@@ -439,7 +439,7 @@ public machine catalog_insert_package_witness(
 public machine catalog_push_execution_owner(
     c: @mutable StructuralTypeCatalog,
     owner: ExecutionOwnerHome
-) -> bool {
+) -> bool8 {
     let n: u64 = c.layout_facts.execution_owner_count;
     match n < CATALOG_MAX_EXEC_OWNERS {
         true -> {
@@ -454,7 +454,7 @@ public machine catalog_push_execution_owner(
 public machine catalog_set_quotients_canonical(
     c: @mutable StructuralTypeCatalog,
     canonical: @[u8]
-) -> bool {
+) -> bool8 {
     match canonical.length == 0u64 {
         true -> {
             c.has_quotients = false;
@@ -493,7 +493,7 @@ public machine catalog_set_quotients_canonical(
 public machine catalog_set_access_lifecycles_canonical(
     c: @mutable StructuralTypeCatalog,
     canonical: @[u8]
-) -> bool {
+) -> bool8 {
     match canonical.length == 0u64 {
         true -> {
             c.has_access_lifecycles = false;
@@ -572,7 +572,7 @@ machine lower_bound(
 public machine is_package_witness_slice(
     witnesses: @[u64],
     id: u64
-) -> bool {
+) -> bool8 {
     let n: u64 = witnesses.length;
     match witnesses_strictly_ascending(witnesses, n) {
         false -> false,
@@ -586,7 +586,7 @@ public machine is_package_witness_slice(
 public machine is_package_witness(
     lf: @LayoutFacts,
     id: u64
-) -> bool {
+) -> bool8 {
     let n: u64 = lf.package_witness_count;
     match n <= CATALOG_MAX_WITNESSES {
         true -> is_package_witness_slice(@lf.package_witnesses[0u64..n], id),
@@ -605,7 +605,7 @@ public machine owned_sequence_bound_slice(
         rows: @[OwnedSequenceBound],
         id: u64,
         i: u64,
-        seen: bool,
+        seen: bool8,
         found_bound: u64
     ) -> OwnedSequenceBoundResult
         requires i <= rows.length
@@ -647,7 +647,7 @@ public machine unique_structural_type(
         decls: @[StructuralTypeDeclaration],
         id: u64,
         i: u64,
-        seen: bool,
+        seen: bool8,
         found_idx: u64
     ) -> UniqueIndexResult
         requires i <= decls.length
@@ -670,14 +670,14 @@ public machine unique_structural_type(
 machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     scan(a, b, 0u64)
 
     machine scan(
         a: @[u8; 32],
         b: @[u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32u64
         terminates by 32u64 - i {
         transition i < 32u64 {
@@ -704,7 +704,7 @@ machine unique_access_input_slice(
         machine_id: u64,
         runtime_position: u32,
         i: u64,
-        seen: bool,
+        seen: bool8,
         found_idx: u64
     ) -> UniqueIndexResult
         requires i <= rows.length && (!seen || found_idx < rows.length)
@@ -736,7 +736,7 @@ machine unique_access_plan_slice(
         rows: @[TerminalAccessViewPlan],
         carrier_id: u64,
         i: u64,
-        seen: bool,
+        seen: bool8,
         found_idx: u64
     ) -> UniqueIndexResult
         requires i <= rows.length && (!seen || found_idx < rows.length)
@@ -837,8 +837,8 @@ public machine access_parameter_demand(
 public machine catalog_eq_declarations_slices(
     declarations: @[StructuralTypeDeclaration],
     other: @[StructuralTypeDeclaration],
-    has_extra_catalog_state: bool
-) -> bool {
+    has_extra_catalog_state: bool8
+) -> bool8 {
     match has_extra_catalog_state || declarations.length != other.length {
         true -> false,
         _ -> eq_decls(declarations, other, 0u64)
@@ -848,7 +848,7 @@ public machine catalog_eq_declarations_slices(
         left: @[StructuralTypeDeclaration],
         right: @[StructuralTypeDeclaration],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= left.length && left.length == right.length
         terminates by left.length - i {
         transition i < left.length {
@@ -866,8 +866,8 @@ public machine catalog_eq_declarations_slices(
 public machine catalog_eq_declarations_only(
     c: @StructuralTypeCatalog,
     other: @[StructuralTypeDeclaration]
-) -> bool {
-    let has_extra: bool = c.has_quotients || c.has_access_lifecycles || !layout_facts_is_empty(@c.layout_facts) || c.referent_count != 0u64 || c.access_view_count != 0u64
+) -> bool8 {
+    let has_extra: bool8 = c.has_quotients || c.has_access_lifecycles || !layout_facts_is_empty(@c.layout_facts) || c.referent_count != 0u64 || c.access_view_count != 0u64
         || c.access_view_input_count != 0u64;
     match c.decl_count > CATALOG_MAX_DECLS {
         true -> false,

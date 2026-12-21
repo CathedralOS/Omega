@@ -47,7 +47,7 @@ public trait SavedPsiToWasmTests {
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -101,7 +101,7 @@ machine sample_package_key(
 machine bytes_equal(
     left_bytes: @[u8],
     right_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     transition left_bytes.length != right_bytes.length {
         true -> false,
         false -> compare_step(left_bytes, right_bytes, 0u64)
@@ -111,7 +111,7 @@ machine bytes_equal(
         first: @[u8],
         second: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires first.length == second.length && byte_index <= first.length
         terminates by first.length - byte_index {
         transition byte_index >= first.length {
@@ -128,7 +128,7 @@ machine bytes_equal(
 machine contains_subsequence(
     haystack: @[u8],
     needle: @[u8]
-) -> bool {
+) -> bool8 {
     transition needle.length == 0u64 {
         true -> true,
         false -> scan_offset(haystack, needle, 0u64)
@@ -139,7 +139,7 @@ machine contains_subsequence(
         pattern: @[u8],
         start_offset: u64,
         pattern_index: u64
-    ) -> bool
+    ) -> bool8
         requires start_offset <= source.length && pattern.length <= source.length - start_offset && pattern_index <= pattern.length
         terminates by pattern.length - pattern_index {
         transition pattern_index >= pattern.length {
@@ -156,7 +156,7 @@ machine contains_subsequence(
         source: @[u8],
         pattern: @[u8],
         start_offset: u64
-    ) -> bool
+    ) -> bool8
         requires start_offset <= source.length
         terminates by source.length - start_offset {
         transition pattern.length > source.length - start_offset {
@@ -178,7 +178,7 @@ machine build_constant_add_psiart_v4(
     buffers: @mutable SavedPsiWasmTestBuffers,
     first_constant: u64,
     second_constant: u64,
-    include_entry: bool,
+    include_entry: bool8,
     op_kind: u8
 ) -> |canonical_publish|::CanonicalPublishResult {
     let word: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
@@ -191,7 +191,7 @@ machine build_binary_psiart(
     first_constant: u64,
     right_type: |scalar_body|::ScalarType,
     second_constant: u64,
-    include_entry: bool,
+    include_entry: bool8,
     op_kind: u8
 ) -> |canonical_publish|::CanonicalPublishResult {
     |canonical_publish|::reset_publish_input(@mutable buffers.publish_input);
@@ -575,7 +575,7 @@ machine build_multi_block_diamond_psiart_v4(
         transition index < 17 {
             false -> {},
             true -> {
-                let word: bool = index % 2 == 0;
+                let word: bool8 = index % 2 == 0;
                 input.args[index] = match word {
                     true -> 4,
                     false -> 3
@@ -876,7 +876,7 @@ public machine test_saved_psi_constant_arith_bitwise_compare_to_core_wasm(
     require_true(compiled.function_count == 1u64);
     require_true(compiled.section_count == 4u64); // Type, Function, Export, Code
     require_true(compiled.entry_has_result && compiled.entry_result_val_type == 0x7Eu8);
-    require_true(|closed_module|::digest32_eq(@compiled.program_fingerprint, @published.fingerprint));
+    require_true(|closed_module|::digest32_eq(@compiled.program_fingerprint, @published.fingerprint) == true);
     require_true(compiled.wasm_byte_length > 8u64 && compiled.wasm_byte_length <= 8192u64);
 
     // Verify exact core Wasm v1 preamble (`\0asm\x01\x00\x00\x00`).
@@ -1092,7 +1092,7 @@ public machine test_fallthrough_uses_the_admitted_block_and_local_ranges(
         ops: @[|atomics|::WasmOp],
         n: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= n
         terminates by n - i {
         transition {
@@ -1326,7 +1326,7 @@ public machine test_saved_psi_to_wasm_component_and_wit_interface(
     require_true(comp_result.kebab_export_length == 17u64);
     require_true(comp_result.component_byte_length > 8u64 && comp_result.component_byte_length <= 16384u64);
     require_true(comp_result.wit_byte_length > 0u64 && comp_result.wit_byte_length <= 1024u64);
-    require_true(|closed_module|::digest32_eq(@comp_result.program_fingerprint, @published_param.fingerprint));
+    require_true(|closed_module|::digest32_eq(@comp_result.program_fingerprint, @published_param.fingerprint) == true);
 
     // Verify Component Model magic/version (`\0asm\x0d\x00\x01\x00`).
     let expected_comp_hdr: [u8; 8] = [0x00u8, 0x61u8, 0x73u8, 0x6Du8, 0x0Du8, 0x00u8, 0x01u8, 0x00u8];

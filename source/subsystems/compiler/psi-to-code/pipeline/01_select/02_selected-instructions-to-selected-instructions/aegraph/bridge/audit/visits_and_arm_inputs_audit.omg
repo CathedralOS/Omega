@@ -82,7 +82,7 @@ public const SCALAR_ORIGIN_SCRATCH: u8 = 3u8;
 
 public data VisitInputView [copy] {
     register_id: u32;
-    has_fixed: bool;
+    has_fixed: bool8;
     fixed_class: u32;
     fixed_view: u32;
 }
@@ -91,7 +91,7 @@ public data ArmArgumentLocation [copy] {
     location_kind: u8;
     bank_kind: u8;
     register_number: u32;
-    has_scalar_source: bool;
+    has_scalar_source: bool8;
     source_value: u64;
     source_scalar_tag: u32;
 }
@@ -122,7 +122,7 @@ public data ArmInputsSummary [copy] {
 }
 
 public data VisitCall [copy] {
-    is_terminator: bool;
+    is_terminator: bool8;
     block_id: u32;
     instruction_id: u32;
     op_count: u8;
@@ -154,7 +154,7 @@ public data VisitSiteRow [copy] {
 }
 
 public data VisitOperandRow [copy] {
-    is_call_opcode: bool;
+    is_call_opcode: bool8;
     opcode_tag: u8;
     target_kind: u8;
     target_id: u64;
@@ -173,7 +173,7 @@ public data VisitBindResult [copy] {
 
 public data ArmSlotEntry [copy] {
     register_number: u32;
-    has_scalar_source: bool;
+    has_scalar_source: bool8;
     source_value: u64;
     source_scalar_tag: u32;
 }
@@ -217,7 +217,7 @@ machine classify_arm_locations_loop(
                             match loc.bank_kind == ARM_BANK_X {
                                 true -> {
                                     let num: u32 = loc.register_number;
-                                    let valid_x: bool = num <= 7u32 || (num >= 9u32 && num <= 15u32);
+                                    let valid_x: bool8 = num <= 7u32 || (num >= 9u32 && num <= 15u32);
                                     match !valid_x {
                                         true -> VISIT_STATUS_UNKNOWN_ARM_REG,
                                         false -> {
@@ -276,7 +276,7 @@ machine slots_strictly_ascending_loop(
     entries: @[ArmSlotEntry],
     cursor: u64,
     count: u64
-) -> bool
+) -> bool8
     requires cursor <= count
     requires count <= entries.length
     terminates by count - cursor {
@@ -299,7 +299,7 @@ machine slots_strictly_ascending_loop(
 machine check_scalar_source(
     entry: ArmSlotEntry,
     input: VisitInputView,
-    final_snapshot: bool,
+    final_snapshot: bool8,
     registers: @[VisitRegisterMeta],
     call_position: u32,
     scalars: @mutable [VisitScalarInput],
@@ -317,7 +317,7 @@ machine check_scalar_source(
                     match reg.scalar_tag != entry.source_scalar_tag {
                         true -> VISIT_STATUS_WRONG_ARM_SCALAR_TYPE,
                         false -> {
-                            let is_known_origin: bool = reg.origin_kind == VISIT_ORIGIN_INSTRUCTION_RESULT || reg.origin_kind == VISIT_ORIGIN_ABI_TRANSPORT
+                            let is_known_origin: bool8 = reg.origin_kind == VISIT_ORIGIN_INSTRUCTION_RESULT || reg.origin_kind == VISIT_ORIGIN_ABI_TRANSPORT
                                 || reg.origin_kind == VISIT_ORIGIN_INSTRUCTION_SCRATCH;
                             match !is_known_origin {
                                 true -> VISIT_STATUS_UNKNOWN_SCALAR_ORIGIN,
@@ -370,7 +370,7 @@ machine verify_arm_integer_inputs_loop(
     integers: @[ArmSlotEntry],
     inputs: @[VisitInputView],
     input_cursor: @mutable u64,
-    final_snapshot: bool,
+    final_snapshot: bool8,
     registers: @[VisitRegisterMeta],
     call_position: u32,
     scalars: @mutable [VisitScalarInput],
@@ -448,7 +448,7 @@ machine verify_arm_vector_inputs_loop(
     vectors: @[ArmSlotEntry],
     inputs: @[VisitInputView],
     input_cursor: @mutable u64,
-    final_snapshot: bool,
+    final_snapshot: bool8,
     registers: @[VisitRegisterMeta],
     call_position: u32,
     scalars: @mutable [VisitScalarInput],
@@ -472,7 +472,7 @@ machine verify_arm_vector_inputs_loop(
                         true -> VISIT_STATUS_UNKNOWN_ARM_REG,
                         false -> {
                             let first_view: u32 = 66u32 + (entry.register_number * 3u32);
-                            let lane_ok: bool = input.has_fixed && input.fixed_class >= 2u32 && input.fixed_class <= 4u32 && input.fixed_view == (first_view + (input.fixed_class - 2u32));
+                            let lane_ok: bool8 = input.has_fixed && input.fixed_class >= 2u32 && input.fixed_class <= 4u32 && input.fixed_view == (first_view + (input.fixed_class - 2u32));
                             match !lane_ok {
                                 true -> VISIT_STATUS_WRONG_ARM_VECTOR_LANE,
                                 false -> {
@@ -525,7 +525,7 @@ machine verify_arm_vector_inputs_loop(
 // Appends checked scalar inputs into `scalars` starting at `$scalar_count`
 // and returns `VISIT_STATUS_CAPACITY` fail-closed if any caller slice is too small.
 public machine check_arm64_direct_inputs_slice(
-    final_snapshot: bool,
+    final_snapshot: bool8,
     call_inputs: @[VisitInputView],
     inputs_start: u64,
     inputs_len: u64,
@@ -738,7 +738,7 @@ public machine check_arm64_direct_inputs_slice(
 }
 
 public machine check_arm64_direct_inputs(
-    final_snapshot: bool,
+    final_snapshot: bool8,
     call_inputs: @[VisitInputView],
     inputs_start: u64,
     inputs_len: u64,
@@ -798,7 +798,7 @@ machine check_unique_contracts_inner_loop(
     contracts: @[VisitContract],
     first_index: u64,
     second_index: u64
-) -> bool
+) -> bool8
     requires second_index <= contracts.length
     requires first_index < contracts.length
     terminates by contracts.length - second_index {
@@ -815,7 +815,7 @@ machine check_unique_contracts_inner_loop(
 machine check_unique_contracts_loop(
     contracts: @[VisitContract],
     first_index: u64
-) -> bool
+) -> bool8
     requires first_index <= contracts.length
     terminates by contracts.length - first_index {
     match first_index < contracts.length {
@@ -883,7 +883,7 @@ machine u32_prefix_contains_loop(
     cursor: u64,
     count: u64,
     target: u32
-) -> bool
+) -> bool8
     requires cursor <= count
     requires count <= values.length
     terminates by count - cursor {
@@ -898,9 +898,9 @@ machine u32_prefix_contains_loop(
 }
 
 machine bind_visit_sites_loop(
-    is_aarch64: bool,
-    final_snapshot: bool,
-    is_bypass: bool,
+    is_aarch64: bool8,
+    final_snapshot: bool8,
+    is_bypass: bool8,
     sites: @[VisitSiteRow],
     site_index: u64,
     calls: @[VisitCall],
@@ -911,9 +911,9 @@ machine bind_visit_sites_loop(
     operand_rows: @[VisitOperandRow],
     operand_cursor: @mutable u64,
     registers: @[VisitRegisterMeta],
-    has_bypass_reason: @mutable bool,
+    has_bypass_reason: @mutable bool8,
     bypass_reason: @mutable u8,
-    has_current_block: @mutable bool,
+    has_current_block: @mutable bool8,
     current_block: @mutable u32,
     arm_calls: @mutable u64,
     arm_checked_ints: @mutable u64,
@@ -935,12 +935,12 @@ machine bind_visit_sites_loop(
         true -> {
             let site: VisitSiteRow = sites[site_index];
             let kind: u8 = site.site_kind;
-            let is_term: bool = kind == SITE_KIND_TERMINATOR;
-            let is_bypass_kind: bool = kind == SITE_KIND_BYPASS_U || kind == SITE_KIND_BYPASS_N;
+            let is_term: bool8 = kind == SITE_KIND_TERMINATOR;
+            let is_bypass_kind: bool8 = kind == SITE_KIND_BYPASS_U || kind == SITE_KIND_BYPASS_N;
             match !(is_term || is_bypass == is_bypass_kind) {
                 true -> VISIT_STATUS_INCONSISTENT_BYPASS,
                 false -> {
-                    let bypass_reason_ok: bool = match is_bypass && !is_term {
+                    let bypass_reason_ok: bool8 = match is_bypass && !is_term {
                         true ->
                             match $has_bypass_reason {
                                 true -> $bypass_reason == kind,
@@ -956,7 +956,7 @@ machine bind_visit_sites_loop(
                         true -> VISIT_STATUS_MIXED_BYPASS_REASONS,
                         false -> {
                             let cur_roster: u64 = $roster_count;
-                            let dup_inst: bool = match cur_roster <= roster_ids.length {
+                            let dup_inst: bool8 = match cur_roster <= roster_ids.length {
                                 true -> u32_prefix_contains_loop(@roster_ids[..], 0u64, cur_roster, site.instruction_id),
                                 false -> true
                             };
@@ -969,7 +969,7 @@ machine bind_visit_sites_loop(
                                             roster_ids[cur_roster] = site.instruction_id;
                                             $roster_count = cur_roster + 1u64;
                                             let cur_call: u64 = $call_cursor;
-                                            let matched_call: bool = match cur_call < calls.length && cur_call < 18446744073709551615u64 {
+                                            let matched_call: bool8 = match cur_call < calls.length && cur_call < 18446744073709551615u64 {
                                                 true -> calls[cur_call].instruction_id == site.instruction_id,
                                                 false -> false
                                             };
@@ -980,7 +980,7 @@ machine bind_visit_sites_loop(
                                                     match call.is_terminator != is_term {
                                                         true -> VISIT_STATUS_WRONG_TERMINATOR,
                                                         false -> {
-                                                            let kind_allowed: bool = is_term || kind == SITE_KIND_BARRIER || kind == SITE_KIND_SIDE_EFFECT
+                                                            let kind_allowed: bool8 = is_term || kind == SITE_KIND_BARRIER || kind == SITE_KIND_SIDE_EFFECT
                                                                 || is_bypass_kind || (final_snapshot && kind == SITE_KIND_FINAL_INLINE);
                                                             match !kind_allowed {
                                                                 true -> VISIT_STATUS_INVALID_CALL_SITE_KIND,
@@ -996,7 +996,7 @@ machine bind_visit_sites_loop(
                                                                                     },
                                                                                 false -> {
                                                                                     let bcount: u64 = $seen_block_count;
-                                                                                    let reused_blk: bool = match bcount <= seen_blocks.length {
+                                                                                    let reused_blk: bool8 = match bcount <= seen_blocks.length {
                                                                                         true ->
                                                                                             u32_prefix_contains_loop(
                                                                                                 @seen_blocks[..],
@@ -1097,7 +1097,7 @@ machine bind_visit_sites_loop(
                                                                                                                                         scalars,
                                                                                                                                         scalar_count
                                                                                                                                     );
-                                                                                                                                    let counts_fit: bool = arm_res.calls <= 18446744073709551615u64 - $arm_calls
+                                                                                                                                    let counts_fit: bool8 = arm_res.calls <= 18446744073709551615u64 - $arm_calls
                                                                                                                                         && arm_res.checked_integers <= 18446744073709551615u64 - $arm_checked_ints
                                                                                                                                         && arm_res.checked_vectors <= 18446744073709551615u64 - $arm_checked_vecs
                                                                                                                                         && arm_res.private_views <= 18446744073709551615u64 - $arm_private
@@ -1190,9 +1190,9 @@ machine bind_visit_sites_loop(
 // Returns `VISIT_STATUS_CAPACITY` fail-closed when any caller scratch slice
 // (`integers`, `vectors`, `scalars`, `roster_ids`, or `seen_blocks`) is too small.
 public machine bind_visit_slice(
-    is_aarch64: bool,
-    final_snapshot: bool,
-    is_bypass: bool,
+    is_aarch64: bool8,
+    final_snapshot: bool8,
+    is_bypass: bool8,
     sites: @[VisitSiteRow],
     calls: @[VisitCall],
     contracts: @[VisitContract],
@@ -1212,9 +1212,9 @@ public machine bind_visit_slice(
     mutable seen_block_count: u64 = 0u64;
     mutable call_cursor: u64 = 0u64;
     mutable operand_cursor: u64 = 0u64;
-    mutable has_bypass_reason: bool = false;
+    mutable has_bypass_reason: bool8 = false;
     mutable bypass_reason: u8 = 0u8;
-    mutable has_current_block: bool = false;
+    mutable has_current_block: bool8 = false;
     mutable current_block: u32 = 0u32;
     mutable arm_calls: u64 = 0u64;
     mutable arm_checked_ints: u64 = 0u64;
@@ -1289,9 +1289,9 @@ public machine bind_visit_slice(
 }
 
 public machine bind_visit(
-    is_aarch64: bool,
-    final_snapshot: bool,
-    is_bypass: bool,
+    is_aarch64: bool8,
+    final_snapshot: bool8,
+    is_bypass: bool8,
     sites: @[VisitSiteRow],
     calls: @[VisitCall],
     contracts: @[VisitContract],

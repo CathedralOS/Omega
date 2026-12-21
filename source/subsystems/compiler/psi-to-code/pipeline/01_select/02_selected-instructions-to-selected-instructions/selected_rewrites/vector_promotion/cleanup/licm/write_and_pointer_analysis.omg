@@ -50,16 +50,16 @@ public data PtrOrigin [copy] {
 
 public data PtrAnalysisInst [copy] {
     instruction_id: u32;
-    in_loop: bool;
+    in_loop: bool8;
     kind_tag: u8;
     slot_or_place_id: u32;
     byte_offset: u32;
     operand_0: u32;
     operand_1: u32;
-    has_operand_0: bool;
-    has_operand_1: bool;
+    has_operand_0: bool8;
+    has_operand_1: bool8;
     dst_vreg: u32;
-    has_dst: bool;
+    has_dst: bool8;
 }
 
 public data MemoryAccessEntry [copy] {
@@ -73,7 +73,7 @@ public data PtrEscapeMasks [copy] {
     escaped_locals_mask: u64;
     escaped_incoming_mask: u64;
     escaped_owned_places_mask: u64;
-    has_untrackable_escape: bool;
+    has_untrackable_escape: bool8;
 }
 
 public data PtrOriginSummary [copy] {
@@ -81,12 +81,12 @@ public data PtrOriginSummary [copy] {
     escaped_locals_mask: u64;
     escaped_incoming_mask: u64;
     escaped_owned_places_mask: u64;
-    has_untrackable_escape: bool;
+    has_untrackable_escape: bool8;
 }
 
 public data LoopWriteSummary [copy] {
-    has_any_write: bool;
-    has_unknown_write: bool;
+    has_any_write: bool8;
+    has_unknown_write: bool8;
     written_locals_mask: u64;
     written_incoming_mask: u64;
     written_places_mask: u64;
@@ -105,7 +105,7 @@ machine bit_if_small(
 machine is_single_def_vreg(
     vreg: u64,
     multi_def_mask: u64
-) -> bool {
+) -> bool8 {
     match vreg < 64u64 {
         true -> (multi_def_mask & |licm|::bit_u64(vreg)) == 0u64,
         false -> false
@@ -117,7 +117,7 @@ machine is_single_def_vreg(
 // =========================================================================
 
 machine clear_bool_prefix(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     idx: u64,
     count: u64
 )
@@ -135,7 +135,7 @@ machine clear_bool_prefix(
 machine next_unvisited_succ(
     succ_mask: u64,
     num_blocks: u64,
-    visited: @[bool],
+    visited: @[bool8],
     cursor: u64
 ) -> u64
     requires num_blocks <= 64u64 && num_blocks <= visited.length && cursor <= num_blocks
@@ -153,12 +153,12 @@ machine next_unvisited_succ(
 
 data DfsPostorderResult [copy] {
     post_len: u64;
-    incomplete: bool;
+    incomplete: bool8;
 }
 
 machine dfs_postorder_loop(
     succ_masks: @[u64],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack_nodes: @mutable [u64],
     stack_cursor: @mutable [u64],
     stack_depth: u64,
@@ -238,10 +238,10 @@ machine check_node_backedge_loop(
     succ_mask: u64,
     u_rpo: u64,
     num_blocks: u64,
-    visited: @[bool],
+    visited: @[bool8],
     rpo_pos: @[u64],
     v: u64
-) -> bool
+) -> bool8
     requires num_blocks <= 64u64 && num_blocks <= visited.length && num_blocks <= rpo_pos.length && v <= num_blocks
     terminates by num_blocks - v {
     transition v < num_blocks {
@@ -257,10 +257,10 @@ machine check_node_backedge_loop(
 
 machine check_any_backedge_loop(
     succ_masks: @[u64],
-    visited: @[bool],
+    visited: @[bool8],
     rpo_pos: @[u64],
     u: u64
-) -> bool
+) -> bool8
     requires succ_masks.length <= 64u64 && succ_masks.length <= visited.length && succ_masks.length <= rpo_pos.length && u <= succ_masks.length
     terminates by succ_masks.length - u {
     transition u < succ_masks.length {
@@ -277,12 +277,12 @@ machine check_any_backedge_loop(
 public machine has_rpo_backedge_in_cfg_with_scratch(
     succ_masks: @[u64],
     entry_idx: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack_nodes: @mutable [u64],
     stack_cursor: @mutable [u64],
     postorder: @mutable [u64],
     rpo_pos: @mutable [u64]
-) -> bool {
+) -> bool8 {
     let n: u64 = succ_masks.length;
     match n == 0u64 || entry_idx >= n {
         true -> false,
@@ -312,14 +312,14 @@ public machine has_rpo_backedge_in_cfg_with_scratch(
 public machine has_rpo_backedge_in_cfg(
     succ_masks: @[u64],
     entry_idx: u64
-) -> bool {
+) -> bool8 {
     match succ_masks.length == 0u64 || entry_idx >= succ_masks.length {
         true -> false,
         false ->
             match succ_masks.length > 64u64 {
                 true -> true,
                 false -> {
-                    mutable visited: [bool; 64];
+                    mutable visited: [bool8; 64];
                     mutable stack_nodes: [u64; 64];
                     mutable stack_cursor: [u64; 64];
                     mutable postorder: [u64; 64];
@@ -354,9 +354,9 @@ machine seed_inst_origins_loop(
     transition inst_index < insts.length {
         true -> {
             let inst: PtrAnalysisInst = insts[inst_index];
-            let is_local: bool = inst.kind_tag == OP_FRAME_ADDRESS_LOCAL;
-            let is_incoming: bool = inst.kind_tag == OP_FRAME_ADDRESS_INCOMING;
-            let is_image: bool = inst.kind_tag == OP_IMAGE_ADDRESS;
+            let is_local: bool8 = inst.kind_tag == OP_FRAME_ADDRESS_LOCAL;
+            let is_incoming: bool8 = inst.kind_tag == OP_FRAME_ADDRESS_INCOMING;
+            let is_image: bool8 = inst.kind_tag == OP_IMAGE_ADDRESS;
             match is_local || is_incoming || is_image {
                 true -> {
                     let candidate: PtrOrigin = match is_image {
@@ -383,7 +383,7 @@ machine seed_inst_origins_loop(
                     match inst.has_dst && dst < origins.length && is_single_def_vreg(dst, multi_def_mask) {
                         true -> {
                             let existing: PtrOrigin = origins[dst];
-                            let conflicts: bool = existing.root_kind != PTR_NONE && (existing.root_kind != candidate.root_kind || existing.root_id != candidate.root_id
+                            let conflicts: bool8 = existing.root_kind != PTR_NONE && (existing.root_kind != candidate.root_kind || existing.root_id != candidate.root_id
                                 || existing.byte_offset != candidate.byte_offset);
                             match conflicts {
                                 true -> {
@@ -414,15 +414,15 @@ machine propagate_origins_once(
     inst_index: u64,
     multi_def_mask: u64,
     origins: @mutable [PtrOrigin],
-    changed: bool
-) -> bool
+    changed: bool8
+) -> bool8
     requires inst_index <= insts.length
     terminates by insts.length - inst_index {
     transition inst_index < insts.length {
         true -> {
             let inst: PtrAnalysisInst = insts[inst_index];
-            let is_prop: bool = inst.kind_tag == OP_COPY_I64 || inst.kind_tag == OP_ADDRESS_OFFSET;
-            let did_add: bool = match is_prop && inst.has_operand_0 && inst.has_dst {
+            let is_prop: bool8 = inst.kind_tag == OP_COPY_I64 || inst.kind_tag == OP_ADDRESS_OFFSET;
+            let did_add: bool8 = match is_prop && inst.has_operand_0 && inst.has_dst {
                 true -> {
                     let src: u64 = inst.operand_0 as u64;
                     let dst: u64 = inst.dst_vreg as u64;
@@ -472,7 +472,7 @@ machine propagate_origins_rounds(
     terminates by remaining_rounds {
     transition remaining_rounds > 0u64 {
         true -> {
-            let changed: bool = propagate_origins_once(insts, 0u64, multi_def_mask, origins, false);
+            let changed: bool8 = propagate_origins_once(insts, 0u64, multi_def_mask, origins, false);
             match changed {
                 true -> propagate_origins_rounds(insts, multi_def_mask, origins, remaining_rounds - 1u64),
                 _ -> {}
@@ -537,11 +537,11 @@ machine is_safe_ptr_use(
     operand_position: u8,
     src_orig: PtrOrigin,
     origins: @[PtrOrigin]
-) -> bool {
+) -> bool8 {
     let dst_idx: u64 = inst.dst_vreg as u64;
-    let is_copy: bool = inst.kind_tag == OP_COPY_I64;
-    let is_offset: bool = inst.kind_tag == OP_ADDRESS_OFFSET;
-    let safe_copy_or_offset: bool = match (is_copy || is_offset) && inst.has_dst && dst_idx < origins.length {
+    let is_copy: bool8 = inst.kind_tag == OP_COPY_I64;
+    let is_offset: bool8 = inst.kind_tag == OP_ADDRESS_OFFSET;
+    let safe_copy_or_offset: bool8 = match (is_copy || is_offset) && inst.has_dst && dst_idx < origins.length {
         true -> {
             let dst_orig: PtrOrigin = origins[dst_idx];
             let delta: u64 = match is_offset {
@@ -552,9 +552,9 @@ machine is_safe_ptr_use(
         },
         false -> false
     };
-    let safe_pos0: bool = operand_position == 0u8 && (safe_copy_or_offset || inst.kind_tag == OP_COPY_BYTES || inst.kind_tag == OP_PTR_STORE || inst.kind_tag == OP_PTR_LOAD
-        || inst.kind_tag == OP_PACKED_MEM_OP);
-    let safe_pos1: bool = operand_position == 1u8 && (inst.kind_tag == OP_COPY_BYTES || inst.kind_tag == OP_PACKED_MEM_OP);
+    let safe_pos0: bool8 = operand_position == 0u8 && (safe_copy_or_offset || inst.kind_tag == OP_COPY_BYTES || inst.kind_tag == OP_PTR_STORE
+        || inst.kind_tag == OP_PTR_LOAD || inst.kind_tag == OP_PACKED_MEM_OP);
+    let safe_pos1: bool8 = operand_position == 1u8 && (inst.kind_tag == OP_COPY_BYTES || inst.kind_tag == OP_PACKED_MEM_OP);
     safe_pos0 || safe_pos1
 }
 
@@ -626,7 +626,7 @@ machine copy_or_zero_origins_loop(
             match idx < src.length {
                 true -> {
                     let entry: PtrOrigin = src[idx];
-                    let is_multi: bool = idx < 64u64 && (multi_def_mask & |licm|::bit_u64(idx)) != 0u64;
+                    let is_multi: bool8 = idx < 64u64 && (multi_def_mask & |licm|::bit_u64(idx)) != 0u64;
                     match entry.root_kind != PTR_NONE && is_multi {
                         true -> {
                             mark_root_escaped(entry, escapes);
@@ -711,13 +711,13 @@ machine inst_has_rostered_write(
     accesses: @[MemoryAccessEntry],
     access_index: u64,
     target_id: u32
-) -> bool
+) -> bool8
     requires access_index <= accesses.length
     terminates by accesses.length - access_index {
     transition access_index < accesses.length {
         true -> {
             let entry: MemoryAccessEntry = accesses[access_index];
-            let is_write: bool = entry.role == MEM_ROLE_WRITE_LOCAL || entry.role == MEM_ROLE_WRITE_PLACE || entry.role == MEM_ROLE_WRITE_BACKING;
+            let is_write: bool8 = entry.role == MEM_ROLE_WRITE_LOCAL || entry.role == MEM_ROLE_WRITE_PLACE || entry.role == MEM_ROLE_WRITE_BACKING;
             match entry.instruction_id == target_id && is_write {
                 true -> true,
                 false -> inst_has_rostered_write(accesses, access_index + 1u64, target_id)
@@ -811,7 +811,7 @@ machine record_ptr_write_origin(
 
 machine is_known_non_writing_inst_kind(
     kind_tag: u8
-) -> bool {
+) -> bool8 {
     kind_tag == OP_OTHER_SAFE || kind_tag == OP_IMAGE_ADDRESS || kind_tag == OP_FRAME_ADDRESS_LOCAL || kind_tag == OP_FRAME_ADDRESS_INCOMING || kind_tag == OP_COPY_I64
         || kind_tag == OP_ADDRESS_OFFSET || kind_tag == OP_PTR_LOAD || kind_tag == OP_ESCAPING_USE
 }
@@ -820,7 +820,7 @@ machine inst_is_in_loop_lookup(
     insts: @[PtrAnalysisInst],
     inst_index: u64,
     target_id: u32
-) -> bool
+) -> bool8
     requires inst_index <= insts.length
     terminates by insts.length - inst_index {
     transition inst_index < insts.length {
@@ -1049,7 +1049,7 @@ public machine prune_cse_deleted_memory_accesses_into(
         ids: @[u32],
         target: u32,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= ids.length
         terminates by ids.length - index {
         transition index < ids.length {
@@ -1102,7 +1102,7 @@ public const EDGE_WRITE_STRUCTURAL_LOCAL: u8 = 1u8;
 public const EDGE_WRITE_CLEANUP_ACTION: u8 = 2u8;
 
 public data LoopEdgeWriteRecord [copy] {
-    in_loop: bool;
+    in_loop: bool8;
     kind: u8;
     local_slot_id: u32;
 }
@@ -1171,13 +1171,13 @@ public machine analyze_loop_writes_with_edges(
 public machine loop_has_call_in_body_or_terminators(
     insts: @[PtrAnalysisInst],
     terminator_insts: @[PtrAnalysisInst]
-) -> bool {
+) -> bool8 {
     scan_calls(insts, 0u64) || scan_calls(terminator_insts, 0u64)
 
     machine scan_calls(
         rows: @[PtrAnalysisInst],
         pos: u64
-    ) -> bool
+    ) -> bool8
         requires pos <= rows.length
         terminates by rows.length - pos {
         transition pos < rows.length {
@@ -1274,7 +1274,7 @@ public machine prune_cse_deleted_memory_accesses_sorted_into(
     machine is_non_decreasing(
         ids: @[u32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i >= 1u64 && i <= ids.length
         terminates by ids.length - i {
         transition i < ids.length {
@@ -1292,7 +1292,7 @@ public machine prune_cse_deleted_memory_accesses_sorted_into(
         lo: u64,
         hi: u64,
         target: u32
-    ) -> bool
+    ) -> bool8
         requires lo <= hi && hi <= ids.length
         terminates by hi - lo {
         transition lo < hi {
@@ -1350,8 +1350,8 @@ public machine prune_cse_deleted_memory_accesses_sorted_into(
 public machine collect_loop_defs_slice_with_terminators(
     insts: @[PtrAnalysisInst],
     terminator_insts: @[PtrAnalysisInst],
-    out_is_loop_def: @mutable [bool]
-) -> bool {
+    out_is_loop_def: @mutable [bool8]
+) -> bool8 {
     clear_flags(out_is_loop_def, 0u64);
     match mark_defs(insts, 0u64, out_is_loop_def) {
         false -> false,
@@ -1359,7 +1359,7 @@ public machine collect_loop_defs_slice_with_terminators(
     }
 
     machine clear_flags(
-        buf: @mutable [bool],
+        buf: @mutable [bool8],
         i: u64
     )
         requires i <= buf.length
@@ -1376,8 +1376,8 @@ public machine collect_loop_defs_slice_with_terminators(
     machine mark_defs(
         rows: @[PtrAnalysisInst],
         pos: u64,
-        out_flags: @mutable [bool]
-    ) -> bool
+        out_flags: @mutable [bool8]
+    ) -> bool8
         requires pos <= rows.length
         terminates by rows.length - pos {
         transition pos < rows.length {

@@ -54,7 +54,7 @@ public const EXEC_NUMERIC_BASE: u32 = 100u32;
 
 public machine execution_is_numeric(
     exec_id: u32
-) -> bool {
+) -> bool8 {
     exec_id >= EXEC_NUMERIC_BASE
 }
 
@@ -72,28 +72,28 @@ public machine numeric_to_execution(
 public data ExternalProviderRecord [copy] {
     requirement_decl_id: u32;
     requirement_identity_id: u32;
-    has_requirement_package: bool;
+    has_requirement_package: bool8;
     requirement_package_id: u32;
-    has_requirement_schema: bool;
+    has_requirement_schema: bool8;
     schema_identity_id: u32;
     schema_method_id: u32;
     schema_owner_id: u32;
     realization_machine_id: u32;
     realization_callable_id: u32;
-    has_realization_package: bool;
+    has_realization_package: bool8;
     realization_package_id: u32;
-    has_target: bool;
+    has_target: bool8;
     target_id: u32;
     binding_kind: u8;
-    has_provider: bool;
+    has_provider: bool8;
     provider_identity_id: u32;
-    has_provider_package: bool;
+    has_provider_package: bool8;
     provider_package_id: u32;
-    has_numeric_intrinsic: bool;
+    has_numeric_intrinsic: bool8;
     numeric_intrinsic_id: u32;
-    numeric_has_signature: bool;
+    numeric_has_signature: bool8;
     sealed_intrinsic: u32;
-    valid: bool;
+    valid: bool8;
 }
 
 public data PlanSummary [copy] {
@@ -101,21 +101,21 @@ public data PlanSummary [copy] {
     target_id: u32;
     target_kind: u8;
     trait_name_id: u32;
-    has_trait_package: bool;
+    has_trait_package: bool8;
     trait_package_id: u32;
-    has_origin_package: bool;
+    has_origin_package: bool8;
     origin_package_id: u32;
-    has_provider_type: bool;
+    has_provider_type: bool8;
     provider_type_id: u32;
-    has_provider_type_package: bool;
+    has_provider_type_package: bool8;
     provider_type_package_id: u32;
-    single_method_and_row: bool;
+    single_method_and_row: bool8;
     method_requirement_identity_id: u32;
-    has_method_owner_package: bool;
+    has_method_owner_package: bool8;
     method_owner_package_id: u32;
     method_name_id: u32;
     method_owner_id: u32;
-    row_binds_method: bool;
+    row_binds_method: bool8;
 }
 
 public data PlanRowSummary [copy] {
@@ -123,28 +123,28 @@ public data PlanRowSummary [copy] {
     requirement_identity_id: u32;
     binding_kind: u8;
     machine_or_adapter_id: u32;
-    has_adapter_package: bool;
+    has_adapter_package: bool8;
     adapter_package_id: u32;
 }
 
 public data ExternalSelectionOutcome [copy] {
     status: u32;
-    found: bool;
+    found: bool8;
     provider_index: u64;
 }
 
 public data ExecutionOutcome [copy] {
     status: u32;
-    has_execution: bool;
+    has_execution: bool8;
     execution_id: u32;
 }
 
 machine opt_u32_eq(
-    has_a: bool,
+    has_a: bool8,
     a: u32,
-    has_b: bool,
+    has_b: bool8,
     b: u32
-) -> bool {
+) -> bool8 {
     transition (has_a != has_b) {
         true -> false,
         false -> {
@@ -162,7 +162,7 @@ public machine matches_requirement_schema(
     candidate: ExternalProviderRecord,
     plan: PlanSummary,
     row: PlanRowSummary
-) -> bool {
+) -> bool8 {
     candidate.has_requirement_schema && plan.single_method_and_row && row.row_index == 0u32 && opt_u32_eq(
         plan.has_trait_package,
         plan.trait_package_id,
@@ -176,7 +176,7 @@ public machine matches_requirement_schema(
 machine matches_provider_binding_identity(
     candidate: ExternalProviderRecord,
     plan: PlanSummary
-) -> bool {
+) -> bool8 {
     transition (candidate.has_provider) {
         true -> {
             plan.has_provider_type && candidate.provider_identity_id == plan.provider_type_id && opt_u32_eq(
@@ -197,8 +197,8 @@ public machine matches_external_selection(
     plan: PlanSummary,
     row: PlanRowSummary,
     machine_id: u32
-) -> bool {
-    let target_ok: bool = !candidate.has_target || candidate.target_id == plan.target_id;
+) -> bool8 {
+    let target_ok: bool8 = !candidate.has_target || candidate.target_id == plan.target_id;
     candidate.has_numeric_intrinsic && candidate.binding_kind == BINDING_COMPILER_INTRINSIC && target_ok && opt_u32_eq(
         candidate.has_requirement_package,
         candidate.requirement_package_id,
@@ -215,7 +215,7 @@ public machine matches_external_selection(
 machine find_numeric_iter(
     providers: @[ExternalProviderRecord],
     requirement_decl_id: u32,
-    has_realization: bool,
+    has_realization: bool8,
     realization_id: u32,
     plan: PlanSummary,
     row: PlanRowSummary,
@@ -262,8 +262,8 @@ machine find_numeric_iter(
         },
         false -> {
             let cand: ExternalProviderRecord = providers[idx];
-            let real_ok: bool = !has_realization || cand.realization_machine_id == realization_id;
-            let is_match: bool = cand.requirement_decl_id == requirement_decl_id && real_ok && matches_external_selection(cand, plan, row, machine_id);
+            let real_ok: bool8 = !has_realization || cand.realization_machine_id == realization_id;
+            let is_match: bool8 = cand.requirement_decl_id == requirement_decl_id && real_ok && matches_external_selection(cand, plan, row, machine_id);
             transition (!is_match) {
                 true ->
                     find_numeric_iter(
@@ -296,7 +296,7 @@ machine find_numeric_iter(
 public machine selected_numeric_provider(
     providers: @[ExternalProviderRecord],
     requirement_decl_id: u32,
-    has_realization: bool,
+    has_realization: bool8,
     realization_id: u32,
     plan: PlanSummary,
     row: PlanRowSummary
@@ -312,13 +312,13 @@ public machine selected_numeric_provider(
 }
 
 public machine reconcile_numeric_meaning(
-    has_meaning: bool,
+    has_meaning: bool8,
     meaning_id: u32,
-    meaning_has_sig: bool,
-    has_selected: bool,
+    meaning_has_sig: bool8,
+    has_selected: bool8,
     selected_exec: u32
 ) -> u32 {
-    let selected_is_num: bool = has_selected && execution_is_numeric(selected_exec);
+    let selected_is_num: bool8 = has_selected && execution_is_numeric(selected_exec);
     transition (has_meaning) {
         true -> {
             let expected: u32 = numeric_to_execution(meaning_id);
@@ -399,7 +399,7 @@ public machine sealed_native_execution(
                     }
                 },
                 false -> {
-                    let is_wasm_meaning: bool = meaning == SEALED_WASM_MEMORY_GROW || meaning == SEALED_WASM_ATOMIC_WAIT32 || meaning == SEALED_WASM_ATOMIC_WAIT64
+                    let is_wasm_meaning: bool8 = meaning == SEALED_WASM_MEMORY_GROW || meaning == SEALED_WASM_ATOMIC_WAIT32 || meaning == SEALED_WASM_ATOMIC_WAIT64
                         || meaning == SEALED_WASM_ATOMIC_CELL_WAIT64 || meaning == SEALED_WASM_ATOMIC_NOTIFY || meaning == SEALED_WASM_ATOMIC_CELL_NOTIFY;
                     transition (!is_wasm_meaning) {
                         true -> ExecutionOutcome {
@@ -460,7 +460,7 @@ public machine canonical_external_execution(
     target_id: u32,
     target_kind: u8
 ) -> ExecutionOutcome {
-    let has_sealed: bool = declaration.sealed_intrinsic != SEALED_NONE;
+    let has_sealed: bool8 = declaration.sealed_intrinsic != SEALED_NONE;
     transition (declaration.has_target && declaration.target_id != target_id) {
         true -> ExecutionOutcome {
                 status: EXT_ERR_TARGET_MISMATCH,
@@ -515,10 +515,10 @@ public machine canonical_external_execution(
 
 public machine reconcile_sealed_execution(
     expected: u32,
-    has_retained: bool,
+    has_retained: bool8,
     retained: u32
 ) -> ExecutionOutcome {
-    let valid_sealed: bool = expected >= EXEC_HOSTED_EXIT_PROCESS_I32 && expected <= EXEC_WASM_ATOMIC_NOTIFY;
+    let valid_sealed: bool8 = expected >= EXEC_HOSTED_EXIT_PROCESS_I32 && expected <= EXEC_WASM_ATOMIC_NOTIFY;
     transition (!valid_sealed) {
         true -> ExecutionOutcome {
                 status: EXT_ERR_INVALID_RECORD,
@@ -541,7 +541,7 @@ public machine reconcile_sealed_execution(
 machine find_sealed_iter(
     providers: @[ExternalProviderRecord],
     req_or_real_decl_id: u32,
-    has_realization: bool,
+    has_realization: bool8,
     realization_id: u32,
     plan: PlanSummary,
     machine_id: u32,
@@ -587,10 +587,10 @@ machine find_sealed_iter(
         },
         false -> {
             let cand: ExternalProviderRecord = providers[idx];
-            let target_ok: bool = !cand.has_target || cand.target_id == plan.target_id;
-            let real_ok: bool = !has_realization || cand.realization_machine_id == realization_id;
-            let decl_ok: bool = cand.requirement_decl_id == req_or_real_decl_id || cand.realization_machine_id == req_or_real_decl_id;
-            let is_match: bool = cand.sealed_intrinsic != SEALED_NONE && cand.binding_kind == BINDING_COMPILER_INTRINSIC && target_ok && opt_u32_eq(
+            let target_ok: bool8 = !cand.has_target || cand.target_id == plan.target_id;
+            let real_ok: bool8 = !has_realization || cand.realization_machine_id == realization_id;
+            let decl_ok: bool8 = cand.requirement_decl_id == req_or_real_decl_id || cand.realization_machine_id == req_or_real_decl_id;
+            let is_match: bool8 = cand.sealed_intrinsic != SEALED_NONE && cand.binding_kind == BINDING_COMPILER_INTRINSIC && target_ok && opt_u32_eq(
                 cand.has_realization_package,
                 cand.realization_package_id,
                 plan.has_origin_package,
@@ -616,7 +616,7 @@ machine find_sealed_iter(
 public machine selected_sealed_native_provider(
     providers: @[ExternalProviderRecord],
     req_or_real_decl_id: u32,
-    has_realization: bool,
+    has_realization: bool8,
     realization_id: u32,
     plan: PlanSummary,
     row: PlanRowSummary

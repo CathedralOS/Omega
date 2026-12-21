@@ -19,7 +19,7 @@ public data ReturningValueSpec [copy] {
     value_class: u64;
     byte_size: u32;
     alignment: u16;
-    present: bool;
+    present: bool8;
 }
 
 public data ReturningJobHomes [copy] {
@@ -51,7 +51,7 @@ public machine absent_value_spec(
 
 machine is_pow2_u16(
     value: u16
-) -> bool {
+) -> bool8 {
     let v: u64 = value as u64;
     match v == 0u64 {
         true -> false,
@@ -89,7 +89,7 @@ machine add_returning_home(
                 next_align: current_align
             },
         true -> {
-            let class_ok: bool = spec.value_class == VALUE_CLASS_INTEGER || spec.value_class == VALUE_CLASS_FLOAT;
+            let class_ok: bool8 = spec.value_class == VALUE_CLASS_INTEGER || spec.value_class == VALUE_CLASS_FLOAT;
             match class_ok && is_pow2_u16(spec.alignment) && (spec.byte_size as u64) != 0u64 {
                 false -> AddHomeStepResult {
                         status: RC_STATUS_UNSUPPORTED_TRANSPORT,
@@ -183,7 +183,7 @@ public machine returning_job_fits(
     homes: ReturningJobHomes,
     base: u64,
     length: u64
-) -> bool {
+) -> bool8 {
     let align_u64: u64 = homes.alignment as u64;
     match base == 0u64 || align_u64 == 0u64 {
         true -> false,
@@ -198,7 +198,7 @@ public machine plan_returning_job_bridge(
     pointer_alignment: u64,
     param_count: u64,
     scalar_param_count: u64,
-    has_scalar_param0: bool,
+    has_scalar_param0: bool8,
     argument: ReturningValueSpec,
     result: ReturningValueSpec
 ) -> PackReturningHomesResult {

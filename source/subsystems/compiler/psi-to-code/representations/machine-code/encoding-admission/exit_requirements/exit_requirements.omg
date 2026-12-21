@@ -77,7 +77,7 @@ public data VirtualRegInfo [copy] {
 public data SelectedOperandInfo [copy] {
     virtual_register: u64;
     reg_class: u64;
-    has_fixed_view: bool;
+    has_fixed_view: bool8;
     fixed_view: u64;
     access: u64;
 }
@@ -110,7 +110,7 @@ public data TrapCheckInput [copy] {
     flags_units_mask: u64;
     selected_operand_count: u64;
     machine_operand_count: u64;
-    has_machine_address: bool;
+    has_machine_address: bool8;
     selected_implicit_uses: u64;
     selected_implicit_defs: u64;
     selected_clobbers: u64;
@@ -140,23 +140,23 @@ public data EncodedEffectsSummary [copy] {
     memory_temp_bytes: u64;
     external_read_count: u64;
     external_write_count: u64;
-    external_reads_sequential: bool;
-    external_writes_match_expected: bool;
+    external_reads_sequential: bool8;
+    external_writes_match_expected: bool8;
 }
 
 public machine is_return_instruction(
     kind: u64
-) -> bool {
+) -> bool8 {
     kind == KIND_RETURN_UNIT || kind == KIND_RETURN_SCALAR || kind == KIND_RETURN_AGGREGATE
 }
 
 public machine needs_special_exit_box(
-    is_comparison_branch: bool,
-    is_call: bool,
-    is_foreign: bool,
+    is_comparison_branch: bool8,
+    is_call: bool8,
+    is_foreign: bool8,
     kind: u64,
-    is_hosted_exit_terminator: bool
-) -> bool {
+    is_hosted_exit_terminator: bool8
+) -> bool8 {
     is_comparison_branch || is_call || is_foreign || is_return_instruction(kind) || kind == KIND_CRASH || kind == KIND_PRIVILEGED_CRASH || is_hosted_exit_terminator
 }
 
@@ -184,7 +184,7 @@ public machine scalar_return_view(
     integer_result_class: u64,
     float_result_view: u64,
     float_result_class: u64,
-    has_float_result_view: bool,
+    has_float_result_view: bool8,
     vregs: @[VirtualRegInfo],
     operands: @[SelectedOperandInfo]
 ) -> ReturnViewResult {
@@ -211,8 +211,8 @@ public machine scalar_return_view(
                                             match has_float_result_view {
                                                 false -> ReturnViewResult { status: ERR_MISSING_ARCH_VIEW, view_id: 0u64 },
                                                 true -> {
-                                                    let ok: bool = reg.reg_class == float_result_class && op.reg_class == float_result_class && op.has_fixed_view
-                                                        && op.fixed_view == float_result_view && op.access == ACCESS_USE;
+                                                    let ok: bool8 = reg.reg_class == float_result_class && op.reg_class == float_result_class
+                                                        && op.has_fixed_view && op.fixed_view == float_result_view && op.access == ACCESS_USE;
                                                     match ok {
                                                         true -> ReturnViewResult { status: STATUS_OK, view_id: float_result_view },
                                                         false -> ReturnViewResult { status: ERR_RETURN_OPERAND_MISMATCH, view_id: 0u64 }
@@ -221,7 +221,7 @@ public machine scalar_return_view(
                                             }
                                     },
                                 false -> {
-                                    let ok: bool = reg.reg_class == integer_result_class && op.reg_class == integer_result_class && op.has_fixed_view
+                                    let ok: bool8 = reg.reg_class == integer_result_class && op.reg_class == integer_result_class && op.has_fixed_view
                                         && op.fixed_view == integer_result_view && op.access == ACCESS_USE;
                                     match ok {
                                         true -> ReturnViewResult { status: STATUS_OK, view_id: integer_result_view },
@@ -241,7 +241,7 @@ machine check_aggregate_fragments_loop(
     machine_ops: @[MachineOperandFootprint],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count && count <= selected_ops.length && count <= machine_ops.length
     terminates by count - idx {
     match idx >= count {
@@ -249,7 +249,7 @@ machine check_aggregate_fragments_loop(
         false -> {
             let sel: SelectedOperandInfo = selected_ops[idx];
             let mach: MachineOperandFootprint = machine_ops[idx];
-            let ok: bool = mach.operand_ordinal == idx && mach.access == ACCESS_USE && sel.has_fixed_view && sel.fixed_view == mach.view && sel.virtual_register == mach.virtual_register
+            let ok: bool8 = mach.operand_ordinal == idx && mach.access == ACCESS_USE && sel.has_fixed_view && sel.fixed_view == mach.view && sel.virtual_register == mach.virtual_register
                 && mach.read_units_mask == mach.storage_units_mask && mach.write_units_mask == 0u64;
             match ok {
                 false -> false,
@@ -262,7 +262,7 @@ machine check_aggregate_fragments_loop(
 public machine prepare_return_value(
     instruction_kind: u64,
     fragment_count: u64,
-    has_result_view: bool,
+    has_result_view: bool8,
     result_view: u64,
     selected_ops: @[SelectedOperandInfo],
     machine_ops: @[MachineOperandFootprint]
@@ -293,7 +293,7 @@ public machine prepare_return_value(
                         true -> {
                             let sel: SelectedOperandInfo = selected_ops[0u64];
                             let mach: MachineOperandFootprint = machine_ops[0u64];
-                            let ok: bool = mach.operand_ordinal == 0u64 && mach.access == ACCESS_USE && mach.view == result_view && sel.has_fixed_view
+                            let ok: bool8 = mach.operand_ordinal == 0u64 && mach.access == ACCESS_USE && mach.view == result_view && sel.has_fixed_view
                                 && sel.fixed_view == mach.view && sel.virtual_register == mach.virtual_register && mach.read_units_mask == mach.storage_units_mask
                                 && mach.write_units_mask == 0u64;
                             match ok {
@@ -382,7 +382,7 @@ public machine prepare_trap(
                                 true -> 0u64,
                                 false -> input.flags_units_mask
                             };
-                            let ok: bool = input.selected_operand_count == 0u64 && input.machine_operand_count == 0u64 && !input.has_machine_address
+                            let ok: bool8 = input.selected_operand_count == 0u64 && input.machine_operand_count == 0u64 && !input.has_machine_address
                                 && input.selected_implicit_uses == input.counter_units_mask && input.selected_implicit_defs == input.counter_units_mask
                                 && input.selected_clobbers == expected_clobbers && input.machine_unit_uses == input.counter_units_mask && input.machine_unit_defs == input.counter_units_mask
                                 && input.machine_unit_clobbers == expected_clobbers && input.machine_implicit_uses == input.counter_units_mask
@@ -413,7 +413,7 @@ public machine balanced_temporary_stack(
     kind: u64,
     x86_rsp_view: u64,
     effects: EncodedEffectsSummary
-) -> bool {
+) -> bool8 {
     match architecture != ARCH_X86_64 {
         true -> false,
         false ->
@@ -456,7 +456,7 @@ public machine balanced_temporary_stack(
                                                         true -> 16u64,
                                                         false -> 8u64
                                                     };
-                                                    let ops_ok: bool = match kind == KIND_ROUNDED_FLOAT_ARITH {
+                                                    let ops_ok: bool8 = match kind == KIND_ROUNDED_FLOAT_ARITH {
                                                         true -> true,
                                                         false ->
                                                             match kind == KIND_RFLAGS_READ {
@@ -526,11 +526,11 @@ public machine validate_non_return_effects(
                 false -> ERR_NON_RETURN_CONTROL_EFFECT
             },
         false -> {
-            let temp_stack: bool = balanced_temporary_stack(architecture, kind, x86_rsp_view, effects);
+            let temp_stack: bool8 = balanced_temporary_stack(architecture, kind, x86_rsp_view, effects);
             match effects.stack_kind != STACK_UNCHANGED && !temp_stack {
                 true -> ERR_NON_RETURN_STACK_EFFECT,
                 false -> {
-                    let mem_ok: bool = match effects.memory_kind == MEM_NONE {
+                    let mem_ok: bool8 = match effects.memory_kind == MEM_NONE {
                         true -> true,
                         false ->
                             match effects.memory_kind >= MEM_TEMP_STACK_STORAGE && effects.memory_kind <= MEM_TASK_REG_ACTIVATE {

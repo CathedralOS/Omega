@@ -13,7 +13,7 @@ public machine run_scoped_ranges_relations_and_queries_test<const Test: ScopedRa
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {
@@ -27,7 +27,7 @@ machine assert_true(
 machine decision_is(
     decision: |core|::ThreeValuedDecision,
     expected_code: u8
-) -> bool {
+) -> bool8 {
     match decision {
         |core|::ThreeValuedDecision::Undecided -> expected_code == 0u8,
         |core|::ThreeValuedDecision::DecidedFalse -> expected_code == 1u8,
@@ -163,7 +163,7 @@ machine step(
     output: u64,
     result_id: u32
 ) -> |core|::CheckedAccessObservation {
-    let sealed: bool = match kind {
+    let sealed: bool8 = match kind {
         |core|::CheckedAccessKind::ByteRead { source } -> true,
         |core|::CheckedAccessKind::ByteWrite { destination } -> true,
         _ -> false
@@ -319,7 +319,7 @@ public machine test_comparison_facts_and_queries()
         |core|::BlockIncomingSpan { edges_start: 0u32, edges_length: 0u32 },
         |core|::BlockIncomingSpan { edges_start: 0u32, edges_length: 2u32 }
     ];
-    let no_headers: [bool; 2] = [false, false];
+    let no_headers: [bool8; 2] = [false, false];
     let empty_frame: |core|::OrderSearchFrame = |core|::empty_order_search_frame();
     mutable frame_stack: [|core|::OrderSearchFrame; 34] = [
         empty_frame,
@@ -394,7 +394,7 @@ public machine test_comparison_facts_and_queries()
     );
     assert_true(single_proved.order.bits == 1u8);
 
-    let header_flags: [bool; 2] = [false, true];
+    let header_flags: [bool8; 2] = [false, true];
     let header_blocked: |core|::PossibleOrderResult = |core|::resolve_possible_order(
         0u32,
         @header_flags[..],
@@ -597,7 +597,7 @@ public machine test_resolve_possible_order_deep_guard_tree_and_large_budget()
         |core|::BlockIncomingSpan { edges_start: 0u32, edges_length: 0u32 },
         |core|::BlockIncomingSpan { edges_start: 0u32, edges_length: 1u32 }
     ];
-    let no_headers: [bool; 2] = [false, false];
+    let no_headers: [bool8; 2] = [false, false];
     mutable frame_stack: [|core|::OrderSearchFrame; 301];
     mutable guard_stack: [|core|::GuardWorkItem; 32];
 
@@ -674,7 +674,7 @@ machine init_unsorted_boolean_guard_stream(
             let lit_op: u32 = (2000u64 + rev) as u32;
             let cmp_op: u32 = (5000u64 + rev) as u32;
             let operand_val: u32 = (8000u64 + rev) as u32;
-            let is_false_lit: bool = (rev & 1u64) == 0u64;
+            let is_false_lit: bool8 = (rev & 1u64) == 0u64;
             instructions[idx] = |core|::GuardScanInstruction {
                 operation_id: lit_op,
                 kind: match is_false_lit {

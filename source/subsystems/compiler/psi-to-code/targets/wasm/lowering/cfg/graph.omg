@@ -9,17 +9,17 @@ public const MAX_CFG_EDGES: u64 = |ir|::MAX_ABSTRACT_BLOCKS * 2;
 public data OrderHeader [copy] {
     count: u64;
     edge_count: u64;
-    dispatch: bool;
+    dispatch: bool8;
 }
 
 public data Order {
     count: u64;
     block: [u64; MAX_CFG_BLOCKS];
     position: [u64; MAX_CFG_BLOCKS];
-    conditional: [bool; MAX_CFG_BLOCKS];
+    conditional: [bool8; MAX_CFG_BLOCKS];
     edge_count: u64;
     edges: [|cfg|::CfgEdgePair; MAX_CFG_EDGES];
-    dispatch: bool;
+    dispatch: bool8;
 }
 
 public data Node [copy] {
@@ -27,8 +27,8 @@ public data Node [copy] {
     count: u64;
     discovery: u64;
     low: u64;
-    active: bool;
-    ordered: bool;
+    active: bool8;
+    ordered: bool8;
 }
 
 public data Visit [copy] {
@@ -44,7 +44,7 @@ data TraversalHeader [copy] {
 data Traversal {
     nodes: [Node; MAX_CFG_BLOCKS];
     frames: [Visit; MAX_CFG_BLOCKS];
-    reachable: [bool; MAX_CFG_BLOCKS];
+    reachable: [bool8; MAX_CFG_BLOCKS];
     component: [u64; MAX_CFG_BLOCKS];
     sizes: [u64; MAX_CFG_BLOCKS];
     components: u64;
@@ -53,7 +53,7 @@ data Traversal {
 }
 
 machine zero_bool_prefix(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     i: u64,
     n: u64
 )
@@ -95,15 +95,15 @@ public machine order_slices(
     out_header: @mutable OrderHeader,
     out_block: @mutable [u64],
     out_position: @mutable [u64],
-    out_conditional: @mutable [bool],
+    out_conditional: @mutable [bool8],
     out_edges: @mutable [|cfg|::CfgEdgePair],
     nodes: @mutable [Node],
     frames: @mutable [Visit],
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     component: @mutable [u64],
     sizes: @mutable [u64],
     members: @mutable [u64]
-) -> bool {
+) -> bool8 {
     let n: u64 = terms.length;
     out_header.count = 0;
     out_header.edge_count = 0;
@@ -163,10 +163,10 @@ public machine order(
     first: u64,
     entry: u64,
     out: @mutable Order
-) -> bool {
+) -> bool8 {
     mutable walk: Traversal;
     mutable header: OrderHeader;
-    let ok: bool = order_slices(
+    let ok: bool8 = order_slices(
         terms,
         first,
         entry,
@@ -196,17 +196,17 @@ machine read_slice(
     count: u64,
     index: u64,
     nodes: @mutable [Node],
-    out_conditional: @mutable [bool],
+    out_conditional: @mutable [bool8],
     out_header: @mutable OrderHeader,
     out_edges: @mutable [|cfg|::CfgEdgePair]
-) -> bool
+) -> bool8
     requires index <= terms.length && terms.length == count && count <= nodes.length && count <= out_conditional.length
     terminates by terms.length - index {
     transition {
         index == terms.length -> true,
         _ -> {
             let term: |ir|::AbstractTerminatorEntry = terms[index];
-            let branch: bool = term.terminator_kind == |ir|::ADMIT_TERM_BRANCH;
+            let branch: bool8 = term.terminator_kind == |ir|::ADMIT_TERM_BRANCH;
             let start: u64 = out_header.edge_count;
             out_conditional[index] = branch;
             transition {
@@ -236,7 +236,7 @@ machine append_slice(
     target: u64,
     base: u64,
     n: u64
-) -> bool {
+) -> bool8 {
     let i: u64 = out_header.edge_count;
     transition {
         target <= base || target -base > n || i >= out_edges.length -> false,
@@ -251,15 +251,15 @@ machine append_slice(
 machine visit_slice(
     id: u64,
     depth: u64,
-    ordering: bool,
+    ordering: bool8,
     n: u64,
     state: @mutable TraversalHeader,
     nodes: @mutable [Node],
     frames: @mutable [Visit],
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     members: @mutable [u64],
     out_header: @mutable OrderHeader
-) -> bool
+) -> bool8
     requires n <= nodes.length && n <= frames.length && n <= reachable.length && n <= members.length {
     let top: u64 = state.pending;
     transition {
@@ -289,12 +289,12 @@ machine visit_slice(
 
 machine dfs_slice(
     depth: u64,
-    ordering: bool,
+    ordering: bool8,
     n: u64,
     state: @mutable TraversalHeader,
     nodes: @mutable [Node],
     frames: @mutable [Visit],
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     component: @mutable [u64],
     sizes: @mutable [u64],
     members: @mutable [u64],
@@ -303,7 +303,7 @@ machine dfs_slice(
     out_position: @mutable [u64],
     out_edges: @[|cfg|::CfgEdgePair],
     remaining: u64
-) -> bool
+) -> bool8
     requires n <= 1073741824
         && n <= nodes.length
         && n <= frames.length
@@ -369,7 +369,7 @@ machine dfs_slice(
                                 true -> false,
                                 false -> {
                                     frames[depth - 1].next = frame.next + 1;
-                                    let fresh: bool = match ordering {
+                                    let fresh: bool8 = match ordering {
                                         true -> !nodes[child].ordered,
                                         false -> !reachable[child]
                                     };
@@ -437,7 +437,7 @@ machine successor_slice(
     id: u64,
     node: Node,
     i: u64,
-    ordering: bool
+    ordering: bool8
 ) -> u64
     requires n <= component.length {
     let at: u64 = node.start +| i;
@@ -465,7 +465,7 @@ machine complete_slice(
     id: u64,
     depth: u64,
     node: Node,
-    ordering: bool,
+    ordering: bool8,
     n: u64,
     state: @mutable TraversalHeader,
     nodes: @mutable [Node],
@@ -476,7 +476,7 @@ machine complete_slice(
     out_header: @mutable OrderHeader,
     out_block: @mutable [u64],
     out_position: @mutable [u64]
-) -> bool
+) -> bool8
     requires n <= nodes.length
         && n <= frames.length
         && n <= component.length
@@ -519,7 +519,7 @@ machine pop_component_slice(
     members: @[u64],
     root: u64,
     remaining: u64
-) -> bool
+) -> bool8
     requires n <= nodes.length && n <= component.length && n <= sizes.length && n <= members.length
     terminates by remaining {
     let top: u64 = state.pending;
@@ -553,11 +553,11 @@ machine remap_slice(
     out_header: @mutable OrderHeader,
     out_position: @[u64],
     out_edges: @mutable [|cfg|::CfgEdgePair],
-    live: @[bool],
+    live: @[bool8],
     i: u64,
     cursor: u64,
     end: u64
-) -> bool
+) -> bool8
     requires n <= out_position.length && n <= live.length && i <= end && end <= out_edges.length && cursor <= i
     terminates by end - i {
     transition i == end {

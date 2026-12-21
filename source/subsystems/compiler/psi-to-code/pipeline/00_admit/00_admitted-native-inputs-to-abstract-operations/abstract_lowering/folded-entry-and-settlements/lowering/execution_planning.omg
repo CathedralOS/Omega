@@ -17,17 +17,17 @@ public const EXEC_ERR_COMPETING_BOUNDARY_BODIES: u64 = 5u64;
 public const EXEC_ERR_CHANGED_LOGICAL_BODY: u64 = 6u64;
 
 public data ProviderAdapterRow [copy] {
-    is_independent: bool;
-    is_checked_adapter: bool;
+    is_independent: bool8;
+    is_checked_adapter: bool8;
     boundary_id: u64;
     machine_id: u64;
 }
 
 // 1:1 with `SelectedExecution::from_realization` target agreement check.
 public machine validate_selected_execution_realization(
-    has_target_profile: bool,
+    has_target_profile: bool8,
     target_profile_hash: u64,
-    has_realization_target: bool,
+    has_realization_target: bool8,
     realization_target_hash: u64
 ) -> u64 {
     match has_target_profile != has_realization_target {
@@ -42,10 +42,10 @@ public machine validate_selected_execution_realization(
 
 // 1:1 with `SelectedExecution::bind_folded_entry` preconditions.
 public machine validate_bind_folded_entry_preconditions(
-    has_target_profile: bool,
-    realization_matches_program: bool,
-    has_folded_reach: bool,
-    folded_reach_ok: bool
+    has_target_profile: bool8,
+    realization_matches_program: bool8,
+    has_folded_reach: bool8,
+    folded_reach_ok: bool8
 ) -> u64 {
     match !has_target_profile {
         true -> EXEC_ERR_MISSING_TARGET,
@@ -104,7 +104,7 @@ machine has_later_boundary(
     selected_bodies: @[|fe|::BodyBindingPair],
     target_boundary: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= selected_bodies.length
     terminates by (selected_bodies.length - scan_index) -> |nat|::Nat::Descending {
     transition scan_index >= selected_bodies.length {

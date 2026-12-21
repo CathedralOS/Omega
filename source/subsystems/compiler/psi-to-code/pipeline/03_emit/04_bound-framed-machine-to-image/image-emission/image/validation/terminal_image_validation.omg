@@ -78,14 +78,14 @@ public data PlacedExecutableRegionRow [copy] {
 
 public data PrivateHelperRow [copy] {
     machine_id: u64;
-    has_remapped_symbol: bool;
+    has_remapped_symbol: bool8;
     remapped_symbol_id: u64;
     text_offset: u64;
     byte_count: u64;
 }
 
 public data PrivateFunctionValidationRow [copy] {
-    has_object_symbol_binding: bool;
+    has_object_symbol_binding: bool8;
     object_symbol_handle: u64;
     object_symbol_id: u64;
     object_symbol_offset: u64;
@@ -96,7 +96,7 @@ public data PrivateFunctionValidationRow [copy] {
     private_text_offset: u64;
     body_entry_machine: u64;
     body_function_count: u64;
-    has_entry_bridge: bool;
+    has_entry_bridge: bool8;
     helper_start: u64;
     helper_count: u64;
 }
@@ -104,17 +104,17 @@ public data PrivateFunctionValidationRow [copy] {
 public data NamespaceTargetsSlice [copy] {
     ns_text_offset: u64;
     ns_data_offset: u64;
-    has_code_descriptor_pool: bool;
+    has_code_descriptor_pool: bool8;
     cd_addr_start: u64;
     cd_addr_count: u64;
     cd_desc_start: u64;
     cd_desc_count: u64;
-    has_native_layout_pool: bool;
+    has_native_layout_pool: bool8;
     nl_layout_start: u64;
     nl_layout_count: u64;
     nl_addr_start: u64;
     nl_addr_count: u64;
-    has_byte_literal_pool: bool;
+    has_byte_literal_pool: bool8;
     bl_pool_text_offset: u64;
     bl_pool_byte_count: u64;
     bl_addr_start: u64;
@@ -126,11 +126,11 @@ public data NamespaceTargetsSlice [copy] {
 }
 
 public data TerminalImageValidationInput [copy] {
-    is_ordinary_image_root: bool;
+    is_ordinary_image_root: bool8;
     object_format: u8;
-    macho_loader_mapping_ok: bool;
-    macho_object_fixups_ok: bool;
-    macho_import_binding_pairing_ok: bool;
+    macho_loader_mapping_ok: bool8;
+    macho_object_fixups_ok: bool8;
+    macho_import_binding_pairing_ok: bool8;
     final_image_imports: u64;
     final_image_relocations: u64;
     text_address: u64;
@@ -141,16 +141,16 @@ public data TerminalImageValidationInput [copy] {
     data_inv_byte_count: u64;
     exec_gap_count: u64;
     data_gap_count: u64;
-    exec_inventory_ok: bool;
-    data_inventory_ok: bool;
-    entry_effects_ok: bool;
+    exec_inventory_ok: bool8;
+    data_inventory_ok: bool8;
+    entry_effects_ok: bool8;
     entry_surface_kind: u8;
-    entry_shim_valid: bool;
-    final_text_reloc_envelope_ok: bool;
+    entry_shim_valid: bool8;
+    final_text_reloc_envelope_ok: bool8;
     output_data_bytes: u64;
     base_data_bytes_len: u64;
-    final_data_reloc_envelope_ok: bool;
-    image_data_relocations_ok: bool;
+    final_data_reloc_envelope_ok: bool8;
+    image_data_relocations_ok: bool8;
 }
 
 public data TerminalImageValidationResult [copy] {
@@ -217,7 +217,7 @@ machine count_matching_compiler_region_loop(
         false -> acc,
         true -> {
             let r: PlacedExecutableRegionRow = regions[idx];
-            let hit: bool = r.origin_kind == REGION_ORIGIN_COMPILER_FUNCTION && r.symbol_id == symbol_id && r.section_offset == section_offset
+            let hit: bool8 = r.origin_kind == REGION_ORIGIN_COMPILER_FUNCTION && r.symbol_id == symbol_id && r.section_offset == section_offset
                 && r.byte_count == byte_count;
             let next_acc: u64 = match hit {
                 true -> acc + 1u64,
@@ -229,7 +229,7 @@ machine count_matching_compiler_region_loop(
 }
 
 data ExpectedRegionCountRes [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -287,7 +287,7 @@ machine validate_private_helpers_loop(
     regions: @[PlacedExecutableRegionRow],
     private_text_offset: u64,
     body_entry_machine: u64,
-    has_entry_bridge: bool,
+    has_entry_bridge: bool8,
     start: u64,
     slot: u64,
     count: u64
@@ -298,7 +298,7 @@ machine validate_private_helpers_loop(
         false -> TIV_OK,
         true -> {
             let h: PrivateHelperRow = helpers[start + slot];
-            let should_check: bool = h.machine_id != body_entry_machine || has_entry_bridge;
+            let should_check: bool8 = h.machine_id != body_entry_machine || has_entry_bridge;
             match !should_check {
                 true -> validate_private_helpers_loop(helpers, regions, private_text_offset, body_entry_machine, has_entry_bridge, start, slot + 1u64, count),
                 false ->

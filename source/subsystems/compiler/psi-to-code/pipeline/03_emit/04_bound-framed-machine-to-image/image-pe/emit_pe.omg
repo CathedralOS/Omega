@@ -33,8 +33,8 @@ public data PeContainerSpec [copy] {
 }
 
 public data PeEmitResult [copy] {
-    output_too_small: bool;
-    ok: bool;
+    output_too_small: bool8;
+    ok: bool8;
     bytes_written: u64;
     plan: |sec|::PeSectionsPlan;
     layout: |sec|::FinalImageLayout;
@@ -98,7 +98,7 @@ machine copy_at(
 
 machine fail_emit(
     p: |sec|::PeSectionsPlan,
-    output_too_small: bool
+    output_too_small: bool8
 ) -> PeEmitResult
     ensures result.bytes_written == 0u64
     reaches none {
@@ -128,8 +128,8 @@ public machine emit_pe_container(
     match !plan.ok {
         true -> fail_emit(plan, false),
         false -> {
-            let valid_isa: bool = spec.isa == |hdr|::PE_ISA_X86_64 || spec.isa == |hdr|::PE_ISA_AARCH64;
-            let valid_kind: bool = spec.kind == PE_KIND_EXECUTABLE || spec.kind == PE_KIND_DLL;
+            let valid_isa: bool8 = spec.isa == |hdr|::PE_ISA_X86_64 || spec.isa == |hdr|::PE_ISA_AARCH64;
+            let valid_kind: bool8 = spec.kind == PE_KIND_EXECUTABLE || spec.kind == PE_KIND_DLL;
             let entry_off: u64 = spec.entry_text_offset;
             match {
                 !valid_isa || !valid_kind || (spec.kind == PE_KIND_EXECUTABLE && (entry_off >= text_bytes.length || entry_off > 4294963199u64)) || plan.section_count > 65535u64 || plan.text_virtual_size > 4294967295u64 || plan.rdata_virtual_size > 4294967295u64 || data_bytes.length > 4294967295u64 || reloc_bytes.length > 4294967295u64 || spec.bss_size > 4294967295u64 || plan.text_raw_size > 4294967295u64 || plan.rdata_raw_size > 4294967295u64 || plan.data_raw_size > 4294967295u64 || plan.reloc_raw_size > 4294967295u64 || plan.text_raw > 4294967295u64 || plan.rdata_raw > 4294967295u64 || plan.data_raw > 4294967295u64 || plan.reloc_raw > 4294967295u64 || plan.headers_size > 4294967295u64 || plan.rdata_raw_size > 4294967295u64 - plan.data_raw_size ->
@@ -315,7 +315,7 @@ public machine apply_data_export_patches(
     export_directory_rdata_offset: u64,
     data_rva: u32,
     patches: @[|sc|::DataExportPatch]
-) -> bool
+) -> bool8
     reaches none {
     patch_loop(rdata, export_directory_rdata_offset, data_rva, patches, 0u64)
 
@@ -325,7 +325,7 @@ public machine apply_data_export_patches(
         data_rva: u32,
         patches: @[|sc|::DataExportPatch],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= patches.length
         reaches none
         terminates by patches.length - index {
@@ -380,10 +380,10 @@ public const PE_IMPORT_EMIT_ERR_CONTAINER: u8 = 6u8;
 public const PE_IMPORT_EMIT_ERR_BUFFER_TOO_SMALL: u8 = 7u8;
 
 public data PeEmitWithImportsResult [copy] {
-    ok: bool;
+    ok: bool8;
     status: u8;
     detail_code: u8;
-    output_too_small: bool;
+    output_too_small: bool8;
     bytes_written: u64;
     plan: |sec|::PeSectionsPlan;
     layout: |sec|::FinalImageLayout;
@@ -427,7 +427,7 @@ machine empty_pe_sections_plan(
 machine fail_emit_with_imports(
     status: u8,
     detail_code: u8,
-    output_too_small: bool,
+    output_too_small: bool8,
     plan: |sec|::PeSectionsPlan
 ) -> PeEmitWithImportsResult
     ensures result.bytes_written == 0u64

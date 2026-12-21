@@ -22,9 +22,9 @@ public data SchemaMethodRow [copy] {
 }
 
 public data StorageBindingSpec [copy] {
-    slot_recognized: bool;
+    slot_recognized: bool8;
     semantic_arrival_requirement: |es|::TextSpan;
-    has_boundary_schema: bool;
+    has_boundary_schema: bool8;
     boundary_schema: |es|::TextSpan;
     schema_trait_name: |es|::TextSpan;
     requirement_identity: |es|::TextSpan;
@@ -156,7 +156,7 @@ public machine validate_storage_entry_binding(
         transition i < ms.length {
             true -> {
                 let m: SchemaMethodRow = ms[i];
-                let is_match: bool = match m.requirement_identity.start <= t.length && m.requirement_identity.len <= t.length - m.requirement_identity.start
+                let is_match: bool8 = match m.requirement_identity.start <= t.length && m.requirement_identity.len <= t.length - m.requirement_identity.start
                         && m.requirement_identity.start <= U64_MAX - m.requirement_identity.len {
                     true ->
                         |tp|::bytes_eq(

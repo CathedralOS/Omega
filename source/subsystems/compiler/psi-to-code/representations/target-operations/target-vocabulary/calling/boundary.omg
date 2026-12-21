@@ -126,12 +126,12 @@ public const MECH_TABLE: u8 = 6u8;
 
 public data ScalarTypeDesc [copy] {
     kind: u8; // ops::SCALAR_BOOL / SCALAR_INTEGER / SCALAR_FLOAT
-    signed: bool;
+    signed: bool8;
     bits: u16; // for integer: bit width; for float: 32 or 64
 }
 
 public data ProviderExecutionBinding [copy] {
-    valid: bool;
+    valid: bool8;
     provider_plan_report_identity: u64;
     provider_execution_report_identity: u64;
     provider_execution_report_fingerprint: u64;
@@ -140,7 +140,7 @@ public data ProviderExecutionBinding [copy] {
 }
 
 public data NativeBindingExecution [copy] {
-    valid: bool;
+    valid: bool8;
     receipt: [u8; 32];
     contract: [u8; 32];
     calling: [u8; 32];
@@ -174,12 +174,12 @@ public data IeeeFloatArithmeticOp [copy] {
 public data NearestIeeeFloatRealization [copy] {
     op: IeeeFloatArithmeticOp;
     format: u8;
-    has_x86_scalar_fma: bool;
+    has_x86_scalar_fma: bool8;
     x86_fma_profile: u8;
 }
 
 public data NativeBindingStack [copy] {
-    valid: bool;
+    valid: bool8;
     kind: u8;
     execution: NativeBindingExecution;
     bytes: u64;
@@ -192,7 +192,7 @@ public data NormalizedForeignExecution [copy] {
 }
 
 public data ForeignCallOperandsSummary [copy] {
-    has_dispatch: bool;
+    has_dispatch: bool8;
     dispatch_index: u64;
     dispatch_placement: |callv|::ValuePlacementDesc;
     dispatch_location: |callv|::ValueLocationDesc;
@@ -200,7 +200,7 @@ public data ForeignCallOperandsSummary [copy] {
 }
 
 public data ConventionalSumGeometry [copy] {
-    valid: bool;
+    valid: bool8;
     byte_size: u32;
     alignment: u16;
     tag_byte_offset: u32;
@@ -212,17 +212,17 @@ public data ConventionalSumGeometry [copy] {
 }
 
 public data OptU64 [copy] {
-    some: bool;
+    some: bool8;
     value: u64;
 }
 
 public data OptU32 [copy] {
-    some: bool;
+    some: bool8;
     value: u32;
 }
 
 public data SemanticPositionsResult [copy] {
-    valid: bool;
+    valid: bool8;
     count: u64;
 }
 
@@ -266,7 +266,7 @@ machine digest32_zero(
 
 public machine digest32_is_zero(
     d: @[u8; 32]
-) -> bool {
+) -> bool8 {
     let zero: [u8; 32] = digest32_zero();
     |entry_contract|::digest32_eq(d, @zero)
 }
@@ -279,7 +279,7 @@ public machine provider_execution_binding_new(
     root_report_id: u64,
     contract_fp: u64
 ) -> ProviderExecutionBinding {
-    let ok: bool = plan_report_id != 0u64 && exec_report_id != 0u64 && exec_report_fp != 0u64 && root_report_id != 0u64 && contract_fp != 0u64;
+    let ok: bool8 = plan_report_id != 0u64 && exec_report_id != 0u64 && exec_report_fp != 0u64 && root_report_id != 0u64 && contract_fp != 0u64;
     ProviderExecutionBinding {
         valid: ok,
         provider_plan_report_identity: plan_report_id,
@@ -296,7 +296,7 @@ public machine native_binding_execution_new(
     contract: [u8; 32],
     calling: [u8; 32]
 ) -> NativeBindingExecution {
-    let ok: bool = !digest32_is_zero(@receipt) && !digest32_is_zero(@contract) && !digest32_is_zero(@calling);
+    let ok: bool8 = !digest32_is_zero(@receipt) && !digest32_is_zero(@contract) && !digest32_is_zero(@calling);
     NativeBindingExecution {
         valid: ok,
         receipt: receipt,
@@ -383,7 +383,7 @@ public machine boundary_execution_external(
 // Mirrors `IeeeFloatIntegerCarrier::is_signed`.
 public machine float_carrier_is_signed(
     carrier: u8
-) -> bool {
+) -> bool8 {
     carrier == FLOAT_CARRIER_I32 || carrier == FLOAT_CARRIER_I64 || carrier == FLOAT_CARRIER_I8 || carrier == FLOAT_CARRIER_I16
 }
 
@@ -712,7 +712,7 @@ machine float_format_bits(
 public machine scalar_type_eq(
     a: ScalarTypeDesc,
     b: ScalarTypeDesc
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.signed == b.signed && a.bits == b.bits
 }
 
@@ -783,7 +783,7 @@ public machine ieee_float_op_signature_matches(
     format: u8,
     parameters: @[ScalarTypeDesc],
     result: ScalarTypeDesc
-) -> bool {
+) -> bool8 {
     transition ieee_float_op_ordinal(op) >= IEEE_FLOAT_ARITH_OP_COUNT || format > FLOAT_FMT_BINARY64 {
         true -> false,
         _ -> {
@@ -800,7 +800,7 @@ public machine ieee_float_op_signature_matches(
         params: @[ScalarTypeDesc],
         expected: ScalarTypeDesc,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= params.length
         terminates by params.length - i {
         transition i < params.length {
@@ -819,11 +819,11 @@ public machine ieee_float_op_signature_matches(
 // Case 0 has 0 fields; cases 1..=4 each have 1 relevant Boolean field -> size 8 align 4,
 // tag at offset 0 (4 bytes, align 4), payload at offset 4 (1 byte, align 1).
 public machine conventional_float_class_layout(
-    is_sum: bool,
+    is_sum: bool8,
     case_field_counts: @[u32],
-    case_field_is_relevant_bool: @[bool]
+    case_field_is_relevant_bool: @[bool8]
 ) -> ConventionalSumGeometry {
-    let valid: bool = is_sum && case_field_counts.length == 5u64 && case_field_is_relevant_bool.length == 5u64 && case_field_counts[0u64] == 0u32
+    let valid: bool8 = is_sum && case_field_counts.length == 5u64 && case_field_is_relevant_bool.length == 5u64 && case_field_counts[0u64] == 0u32
         && case_field_counts[1u64] == 1u32 && case_field_is_relevant_bool[1u64] && case_field_counts[2u64] == 1u32 && case_field_is_relevant_bool[2u64]
         && case_field_counts[3u64] == 1u32 && case_field_is_relevant_bool[3u64] && case_field_counts[4u64] == 1u32 && case_field_is_relevant_bool[4u64];
     ConventionalSumGeometry {
@@ -842,7 +842,7 @@ public machine conventional_float_class_layout(
 // Mirrors `conventional_atomic_once_layout_closed` geometry derivation in `boundary.rs`.
 public machine conventional_atomic_once_layout(
     integer: |arith|::ClosedIntegerDesc,
-    declaration_matches: bool
+    declaration_matches: bool8
 ) -> ConventionalSumGeometry {
     transition !declaration_matches || integer.carrier == |arith|::CARRIER_ADDRESS || !|arith|::is_fixed_integer_word(integer) || !|ops|::is_atomic_supported_integer_bits(integer.bits) {
         true ->
@@ -895,14 +895,14 @@ public machine conventional_atomic_once_layout(
 // Mirrors `HostedExitProcessI32Realization::supports_target`.
 public machine hosted_exit_process_supports_target(
     target: |tp|::NativeTarget
-) -> bool {
+) -> bool8 {
     |tp|::hosted_intrinsic_bundle_from_native_target(target) != |tp|::BUNDLE_NONE
 }
 
 // Mirrors `HostedWriteByteI32Realization::supports_target`.
 public machine hosted_write_byte_supports_target(
     target: |tp|::NativeTarget
-) -> bool {
+) -> bool8 {
     |tp|::hosted_intrinsic_bundle_from_native_target(target) != |tp|::BUNDLE_NONE
 }
 
@@ -910,7 +910,7 @@ public machine hosted_write_byte_supports_target(
 public machine nearest_ieee_float_supports_target(
     realization: NearestIeeeFloatRealization,
     target: |tp|::NativeTarget
-) -> bool {
+) -> bool8 {
     transition ieee_float_op_ordinal(realization.op) >= IEEE_FLOAT_ARITH_OP_COUNT || realization.format > FLOAT_FMT_BINARY64 {
         true -> false,
         _ -> {
@@ -1036,7 +1036,7 @@ public machine native_binding_stack_permits(
     stack: NativeBindingStack,
     profile: u8,
     receipt: @[u8; 32]
-) -> bool {
+) -> bool8 {
     transition !stack.valid {
         true -> false,
         _ -> {
@@ -1112,7 +1112,7 @@ public machine table_binding_source_commitment(
 // Mirrors `NormalizedForeignExecution::is_complete` and `provider_report`.
 public machine foreign_execution_is_complete(
     exec: NormalizedForeignExecution
-) -> bool {
+) -> bool8 {
     transition exec.kind == FOREIGN_EXEC_PROVIDER_PLAN {
         true -> {
             exec.provider_report != 0u64 && !digest32_is_zero(@exec.commitment_or_receipt)
@@ -1138,13 +1138,13 @@ public machine foreign_execution_provider_report(
 // Mirrors `NormalizedForeignCallBinding::requires_floating_control_preservation`.
 public machine mechanism_requires_fp_control_preservation(
     mech_kind: u8
-) -> bool {
+) -> bool8 {
     mech_kind != MECH_SYSTEM_CALL
 }
 
 // Mirrors `NormalizedForeignCallBinding::operand_for_native_ordinal`.
 public machine operand_for_native_ordinal(
-    has_dispatch: bool,
+    has_dispatch: bool8,
     dispatch_index: u64,
     ordinal: u64
 ) -> u64 {
@@ -1170,7 +1170,7 @@ public machine foreign_call_operands_len(
 
 public machine foreign_call_operands_is_empty(
     ops: ForeignCallOperandsSummary
-) -> bool {
+) -> bool8 {
     !ops.has_dispatch && ops.parameter_count == 0u64
 }
 
@@ -1211,9 +1211,9 @@ public machine foreign_call_operands_semantic_positions(
         total_len: u64,
         priv_idx: @[u64],
         i: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev: u64
-    ) -> bool
+    ) -> bool8
         requires i <= priv_idx.length
         terminates by priv_idx.length - i {
         transition i < priv_idx.length {
@@ -1310,7 +1310,7 @@ public machine component_slot_matches_provider(
     provider: |fi|::TerminalPsiIdentity,
     application_commitment: @[u8; 32],
     locator_slot_commitment: @[u8; 32]
-) -> bool {
+) -> bool8 {
     transition digest32_is_zero(application_commitment) {
         true -> false,
         _ -> {

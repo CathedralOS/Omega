@@ -43,7 +43,7 @@ public data TargetOperationPlanHeader [copy] {
 
 public machine plan_has_profile(
     header: TargetOperationPlanHeader
-) -> bool {
+) -> bool8 {
     header.profile != |tp|::PROFILE_NONE
 }
 
@@ -79,28 +79,28 @@ public machine function(
 // Unified subpackage and model entrypoints.
 
 public data LegalizedFunctionLookupSummary [copy] {
-    found: bool;
+    found: bool8;
     function_index: u64;
     total_operations: u64;
 }
 
 public data LegalizedGraphQuerySummary [copy] {
-    scalar_block_found: bool;
+    scalar_block_found: bool8;
     scalar_block_index: u64;
-    validation_block_found: bool;
+    validation_block_found: bool8;
     producer_start: u64;
     producer_end: u64;
 }
 
 public data TargetVocabularyFactsSummary [copy] {
-    atomic_legal: bool;
-    publishes_abi: bool;
-    roots_strictly_ordered: bool;
+    atomic_legal: bool8;
+    publishes_abi: bool8;
+    roots_strictly_ordered: bool8;
     profile_wire_tag: u8;
     owner_kind: u8;
     case_slot_indices: u32;
-    zero_digest_detected: bool;
-    entry_matches_profile: bool;
+    zero_digest_detected: bool8;
+    entry_matches_profile: bool8;
 }
 
 public machine issue_body_plan_from_lowering(
@@ -108,7 +108,7 @@ public machine issue_body_plan_from_lowering(
     selections_mask: u64,
     program_psi: u64,
     program_entry: u32,
-    retains_target_audit: bool,
+    retains_target_audit: bool8,
     private_references_start: u64,
     private_references_len: u64
 ) -> |bp|::NativeBodyPlan {
@@ -130,7 +130,7 @@ public machine issue_body_plan_from_lowering(
 
 public machine release_body_plan_audit_token(
     plan: @mutable |bp|::NativeBodyPlan
-) -> bool {
+) -> bool8 {
     |bp|::native_body_plan_release_audit_token(plan);
     let facts: |bp|::SemanticEmissionFacts = |bp|::native_body_plan_semantic_facts($plan);
     facts.retains_target_audit
@@ -146,7 +146,7 @@ public machine align_structural_offset(
 public machine exact_cast_carriers_supported(
     source: |arith|::ClosedIntegerDesc,
     target: |arith|::ClosedIntegerDesc
-) -> bool {
+) -> bool8 {
     |ng|::exact_cast_has_native_carriers(source, target)
 }
 
@@ -175,12 +175,12 @@ public machine lookup_legalized_function_and_count(
 public machine verify_borrow_crossing_and_storage_access(
     granted_access: u8,
     requested_access: u8,
-    has_more_referents: bool,
+    has_more_referents: bool8,
     root_byte_size: u32,
     offset: u32,
     bytes: u32,
     elements: @[|si|::RuntimeElement]
-) -> bool {
+) -> bool8 {
     |rg|::borrow_crossing_admissible(granted_access, requested_access, has_more_referents) && |rg|::scalar_access_within_storage(
         false,
         root_byte_size,
@@ -236,14 +236,14 @@ public machine verify_target_vocabulary_facts(
     admitted_entry: |entry_contract|::AdmittedEntry,
     selected_profile: u8
 ) -> TargetVocabularyFactsSummary {
-    let atomic_ok: bool = |tvops|::atomic_ordering_is_legal(atomic_event_kind, atomic_ordering);
-    let pub_abi: bool = |callv|::publishes_parameter_abi(false, 0u64, structural_param_accesses, false);
-    let ordered: bool = |ef|::is_strictly_ordered_u64(sorted_roots);
+    let atomic_ok: bool8 = |tvops|::atomic_ordering_is_legal(atomic_event_kind, atomic_ordering);
+    let pub_abi: bool8 = |callv|::publishes_parameter_abi(false, 0u64, structural_param_accesses, false);
+    let ordered: bool8 = |ef|::is_strictly_ordered_u64(sorted_roots);
     let ptag: u8 = |fa|::profile_wire_tag(activation_profile);
     let owner: |prov|::CallSiteOwner = |prov|::owner_operation(owner_op_id);
     let slot_cnt: u32 = |vals|::case_pointer_slot_index_count(case_slot);
-    let zero_dig: bool = |bnd|::digest32_is_zero(digest_sample);
-    let entry_match: bool = |entry_contract|::entry_matches_profile(admitted_entry, selected_profile);
+    let zero_dig: bool8 = |bnd|::digest32_is_zero(digest_sample);
+    let entry_match: bool8 = |entry_contract|::entry_matches_profile(admitted_entry, selected_profile);
     TargetVocabularyFactsSummary {
         atomic_legal: atomic_ok,
         publishes_abi: pub_abi,

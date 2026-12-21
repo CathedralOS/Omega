@@ -16,11 +16,11 @@ public data VregMeta [copy] {
     id: u32;
     origin_kind: u8;
     origin_inst: u32;
-    entry_fixed_view: bool;
+    entry_fixed_view: bool8;
 }
 
 public data SchedNode [copy] {
-    is_computed: bool;
+    is_computed: bool8;
     arity: u8;
     c0: u32;
     c1: u32;
@@ -99,7 +99,7 @@ machine inc_u64_if_def(
 }
 
 machine maybe_inc_u64_if_def(
-    cond: bool,
+    cond: bool8,
     rem_uses: @mutable [u64],
     defined_in_region: @[u8],
     v: u32
@@ -240,7 +240,7 @@ machine region_peak_step_loop(
 }
 
 machine maybe_consume(
-    cond: bool,
+    cond: bool8,
     rem_uses: @mutable [u64],
     live: @mutable [u8],
     v: u32,
@@ -253,7 +253,7 @@ machine maybe_consume(
 }
 
 machine maybe_define(
-    cond: bool,
+    cond: bool8,
     rem_uses: @[u64],
     live: @mutable [u8],
     v: u32,
@@ -293,7 +293,7 @@ public machine region_peak_live_regs(
 machine node_is_computed_at(
     nodes: @[SchedNode],
     c: u32
-) -> bool {
+) -> bool8 {
     let i: u64 = c as u64;
     transition i < nodes.length {
         true -> nodes[i].is_computed,
@@ -324,7 +324,7 @@ machine inc_sched_use_if_computed(
 }
 
 machine maybe_inc_sched_use(
-    cond: bool,
+    cond: bool8,
     nodes: @[SchedNode],
     rem_uses: @mutable [u64],
     c: u32
@@ -343,9 +343,9 @@ machine sched_count_one(
     transition cid < nodes.length {
         true -> {
             let nd: SchedNode = nodes[cid];
-            let has0: bool = nd.arity >= 1u8;
-            let has1: bool = nd.arity >= 2u8 && nd.c1 != nd.c0;
-            let has2: bool = nd.arity >= 3u8 && nd.c2 != nd.c0 && nd.c2 != nd.c1;
+            let has0: bool8 = nd.arity >= 1u8;
+            let has1: bool8 = nd.arity >= 2u8 && nd.c1 != nd.c0;
+            let has2: bool8 = nd.arity >= 3u8 && nd.c2 != nd.c0 && nd.c2 != nd.c1;
             _ = maybe_inc_sched_use(has0, nodes, rem_uses, nd.c0);
             _ = maybe_inc_sched_use(has1, nodes, rem_uses, nd.c1);
             maybe_inc_sched_use(has2, nodes, rem_uses, nd.c2)
@@ -413,9 +413,9 @@ machine sched_peak_step_loop(
             transition cid < nodes.length && nodes[cid].is_computed {
                 true -> {
                     let nd: SchedNode = nodes[cid];
-                    let has0: bool = nd.arity >= 1u8;
-                    let has1: bool = nd.arity >= 2u8 && nd.c1 != nd.c0;
-                    let has2: bool = nd.arity >= 3u8 && nd.c2 != nd.c0 && nd.c2 != nd.c1;
+                    let has0: bool8 = nd.arity >= 1u8;
+                    let has1: bool8 = nd.arity >= 2u8 && nd.c1 != nd.c0;
+                    let has2: bool8 = nd.arity >= 3u8 && nd.c2 != nd.c0 && nd.c2 != nd.c1;
                     let c1: u64 = maybe_consume(has0, rem_uses, live, nd.c0, lc.cur);
                     let c2: u64 = maybe_consume(has1, rem_uses, live, nd.c1, c1);
                     let c3: u64 = maybe_consume(has2, rem_uses, live, nd.c2, c2);
@@ -456,7 +456,7 @@ public machine is_schedule_strictly_better(
     new_cycles: u32,
     total_new_insts: u64,
     new_peak: u64
-) -> bool {
+) -> bool8 {
     new_cycles < baseline_cycles || (new_cycles == baseline_cycles && total_new_insts < orig_len) || (new_cycles == baseline_cycles && total_new_insts <= orig_len
         && new_peak < old_peak)
 }
@@ -469,7 +469,7 @@ machine ext_overlap_loop(
     sched_idx: u64,
     orig_last_ext_use: @[u64],
     new_last_ext_use: @[u64]
-) -> bool
+) -> bool8
     requires idx <= count
     requires count <= used_ext.length
     terminates by count - idx {
@@ -477,7 +477,7 @@ machine ext_overlap_loop(
         true -> false,
         false -> {
             let vi: u64 = used_ext[idx] as u64;
-            let overlaps: bool = check_one_ext_overlap(vi, orig_pos, sched_idx, orig_last_ext_use, new_last_ext_use);
+            let overlaps: bool8 = check_one_ext_overlap(vi, orig_pos, sched_idx, orig_last_ext_use, new_last_ext_use);
             transition overlaps {
                 true -> true,
                 false -> ext_overlap_loop(used_ext, idx + 1u64, count, orig_pos, sched_idx, orig_last_ext_use, new_last_ext_use)
@@ -492,7 +492,7 @@ machine check_one_ext_overlap(
     sched_idx: u64,
     orig_last_ext_use: @[u64],
     new_last_ext_use: @[u64]
-) -> bool {
+) -> bool8 {
     transition vi < orig_last_ext_use.length && vi < new_last_ext_use.length {
         true -> {
             let ou: u64 = orig_last_ext_use[vi];
@@ -510,7 +510,7 @@ public machine can_assign_primary_root(
     used_ext_count: u64,
     orig_last_ext_use: @[u64],
     new_last_ext_use: @[u64]
-) -> bool
+) -> bool8
     requires used_ext_count <= used_ext.length {
     !ext_overlap_loop(used_ext, 0u64, used_ext_count, orig_pos, sched_idx, orig_last_ext_use, new_last_ext_use)
 }
@@ -529,7 +529,7 @@ machine get_u32_at_or_none(
 machine is_inst_surviving(
     surviving: @[u8],
     inst_id: u32
-) -> bool {
+) -> bool8 {
     let i: u64 = inst_id as u64;
     transition i < surviving.length {
         true -> {

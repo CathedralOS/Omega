@@ -37,13 +37,13 @@ public machine zero_digest32(
 
 public machine digest32_is_nonzero(
     digest: @[u8; 32]
-) -> bool {
+) -> bool8 {
     scan(digest, 0u64)
 
     machine scan(
         bytes: @[u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         match byte_index < 32u64 {
@@ -60,6 +60,6 @@ public machine digest32_is_nonzero(
 public machine digest32_equal(
     left: @[u8; 32],
     right: @[u8; 32]
-) -> bool {
+) -> bool8 {
     |aarch64_features|::digest32_eq(left, right)
 }

@@ -46,9 +46,9 @@ public const TARGET_KIND_CALLABLE: u8 = 1u8;
 
 public data ScalarObservation [copy] {
     origin_kind: u8;
-    has_literal: bool;
+    has_literal: bool8;
     literal_word: u64;
-    crossed_block: bool;
+    crossed_block: bool8;
 }
 
 public data FinalAuditTotals [copy] {
@@ -61,7 +61,7 @@ public data FinalAuditTotals [copy] {
     transports: u64;
     scratch: u64;
     shared: u64;
-    word_mismatch: bool;
+    word_mismatch: bool8;
 }
 
 public data StagePlanRecord [copy] {
@@ -153,7 +153,7 @@ machine span_in_bounds(
     start: u64,
     span_len: u64,
     limit: u64
-) -> bool {
+) -> bool8 {
     match start <= limit {
         true -> span_len <= limit - start,
         _ -> false
@@ -188,7 +188,7 @@ public machine compare_scalar_observation(
         },
         _ -> {}
     };
-    let origin_changed: bool = retained.origin_kind != SCALAR_ORIGIN_MATCHING;
+    let origin_changed: bool8 = retained.origin_kind != SCALAR_ORIGIN_MATCHING;
     match origin_changed && totals.changed < 18446744073709551615u64 {
         true -> {
             totals.changed = totals.changed + 1u64;
@@ -306,7 +306,7 @@ machine stage_less_than(
     plans: @[StagePlanRecord],
     left_index: u64,
     right_index: u64
-) -> bool {
+) -> bool8 {
     match left_index < plans.length && right_index < plans.length {
         true -> plans[left_index].serial < plans[right_index].serial,
         _ -> false
@@ -317,7 +317,7 @@ machine stage_order_lt(
     plans: @[StagePlanRecord],
     left_index: u64,
     right_index: u64
-) -> bool {
+) -> bool8 {
     match stage_less_than(plans, left_index, right_index) {
         true -> true,
         false ->
@@ -333,7 +333,7 @@ machine stage_order_is_sorted_loop(
     stage_order: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= stage_order.length
     requires idx > 0u64 && idx <= count
     terminates by count - idx {
@@ -452,7 +452,7 @@ machine output_obs_less_than(
     outputs: @[FunctionObservationRecord],
     left_index: u64,
     right_index: u64
-) -> bool {
+) -> bool8 {
     match left_index < outputs.length && right_index < outputs.length {
         true -> {
             let left: FunctionObservationRecord = outputs[left_index];
@@ -470,7 +470,7 @@ machine output_order_lt(
     outputs: @[FunctionObservationRecord],
     left_index: u64,
     right_index: u64
-) -> bool {
+) -> bool8 {
     match output_obs_less_than(outputs, left_index, right_index) {
         true -> true,
         false ->
@@ -486,7 +486,7 @@ machine output_order_is_sorted_loop(
     output_order: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= output_order.length
     requires idx > 0u64 && idx <= count
     terminates by count - idx {
@@ -638,7 +638,7 @@ machine find_latest_prior_visit_loop(
     visit_count: u64,
     machine_id: u64,
     slot_index: u64,
-    best_found: bool,
+    best_found: bool8,
     best_serial: u64,
     best_visit_index: u64
 ) -> u64
@@ -1075,7 +1075,7 @@ machine hop_slice_is_prefix_loop(
     full_start: u64,
     full_len: u64,
     hop_offset: u64
-) -> bool
+) -> bool8
     requires hop_offset <= prefix_len
     terminates by prefix_len - hop_offset {
     match prefix_len > full_len {
@@ -1132,7 +1132,7 @@ machine contract_less_than(
     hops: @[InlineHop],
     left_index: u64,
     right_index: u64
-) -> bool {
+) -> bool8 {
     match left_index < contracts.length && right_index < contracts.length {
         true -> {
             let left: ContractRecord = contracts[left_index];
@@ -1158,7 +1158,7 @@ machine contract_order_lt(
     hops: @[InlineHop],
     left_index: u64,
     right_index: u64
-) -> bool {
+) -> bool8 {
     match contract_less_than(contracts, hops, left_index, right_index) {
         true -> true,
         false ->
@@ -1175,7 +1175,7 @@ machine contract_order_is_sorted_loop(
     order: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= order.length
     requires idx > 0u64 && idx <= count
     terminates by count - idx {
@@ -1297,7 +1297,7 @@ machine sort_contract_order_loop(
 machine check_contract_spans_loop(
     contracts: @[ContractRecord],
     hops_len: u64,
-    require_empty_path: bool,
+    require_empty_path: bool8,
     contract_index: u64
 ) -> u8
     requires contract_index <= contracts.length
@@ -1338,7 +1338,7 @@ machine check_disjoint_adjacent_loop(
                 true -> {
                     let left: ContractRecord = contracts[left_index];
                     let right: ContractRecord = contracts[right_index];
-                    let same_site: bool = left.serial == right.serial && left.machine_id == right.machine_id && left.root_site_kind == right.root_site_kind
+                    let same_site: bool8 = left.serial == right.serial && left.machine_id == right.machine_id && left.root_site_kind == right.root_site_kind
                         && left.root_owner_id == right.root_owner_id && left.root_extra == right.root_extra;
                     match same_site && hop_slice_is_prefix_loop(hops, left.path_start, left.path_len, right.path_start, right.path_len, 0u64) {
                         true -> AUDIT_STATUS_OVERLAPPING_PATH,
@@ -1353,7 +1353,7 @@ machine check_disjoint_adjacent_loop(
 public machine validate_contract_paths_disjoint(
     contracts: @[ContractRecord],
     hops: @[InlineHop],
-    require_empty_path: bool,
+    require_empty_path: bool8,
     order_out: @mutable [u64]
 ) -> u8 {
     match contracts.length > order_out.length {
@@ -1595,7 +1595,7 @@ machine contract_range_lower_bound(
                                 false -> contracts.length,
                                 true -> {
                                     let row: ContractRecord = contracts[row_index];
-                                    let less: bool = row.serial < serial || (row.serial == serial && row.machine_id < machine_id);
+                                    let less: bool8 = row.serial < serial || (row.serial == serial && row.machine_id < machine_id);
                                     match less {
                                         true ->
                                             contract_range_lower_bound(
@@ -1645,7 +1645,7 @@ machine contract_range_upper_bound(
                                 false -> contracts.length,
                                 true -> {
                                     let row: ContractRecord = contracts[row_index];
-                                    let less_eq: bool = row.serial < serial || (row.serial == serial && row.machine_id <= machine_id);
+                                    let less_eq: bool8 = row.serial < serial || (row.serial == serial && row.machine_id <= machine_id);
                                     match less_eq {
                                         true ->
                                             contract_range_upper_bound(
@@ -1853,7 +1853,7 @@ machine pass_less_than(
     passes: @[VisitPassRecord],
     left_index: u64,
     right_index: u64
-) -> bool {
+) -> bool8 {
     match left_index < passes.length && right_index < passes.length {
         true -> {
             let left: VisitPassRecord = passes[left_index];
@@ -1871,7 +1871,7 @@ machine pass_order_lt(
     passes: @[VisitPassRecord],
     left_index: u64,
     right_index: u64
-) -> bool {
+) -> bool8 {
     match pass_less_than(passes, left_index, right_index) {
         true -> true,
         false ->
@@ -1887,7 +1887,7 @@ machine pass_order_is_sorted_loop(
     pass_order: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= pass_order.length
     requires idx > 0u64 && idx <= count
     terminates by count - idx {
@@ -2055,7 +2055,7 @@ machine process_stage_passes_loop(
                         true -> visit_status,
                         false -> {
                             let next_slot: u64 = pass_slot + 1u64;
-                            let next_same_machine: bool = match next_slot < pass_count && next_slot < pass_order.length {
+                            let next_same_machine: bool8 = match next_slot < pass_count && next_slot < pass_order.length {
                                 true -> {
                                     let next_pass_index: u64 = pass_order[next_slot];
                                     match next_pass_index < passes.length {

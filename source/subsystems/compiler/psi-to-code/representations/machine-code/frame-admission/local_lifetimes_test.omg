@@ -34,7 +34,7 @@ public machine with_local_lifetimes_bufs<const Test: LocalLifetimesTestFn>()
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -455,7 +455,7 @@ public machine test_confined_address_reads_and_escape_rejection(
     mutable wide_blocks: [|au|::AddressBlockSummary; 20];
     mutable wide_pending_blocks: [u64; 21];
     mutable wide_pending_starts: [u64; 21];
-    mutable wide_visited: [bool; 20];
+    mutable wide_visited: [bool8; 20];
     init_wide_chain(@mutable wide_blocks[..], @mutable wide_visited[..], 0u64, 20u64);
     require_true(|au|::address_block_push_instruction(@mutable wide_blocks[0u64], addr_inst));
     require_true(|au|::address_block_push_instruction(@mutable wide_blocks[0u64], load_inst));
@@ -500,7 +500,7 @@ public machine test_confined_address_reads_and_escape_rejection(
 
     machine init_wide_chain(
         blocks: @mutable [|au|::AddressBlockSummary],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         idx: u64,
         count: u64
     )
@@ -532,7 +532,7 @@ public machine test_flat_predecessor_csr_and_intrusive_overlay_groups(
 )
     satisfies LocalLifetimesTests::run
     crashes? Trap {
-    let _touch: bool = bufs.coloring.has_backing[0u64];
+    let _touch: bool8 = bufs.coloring.has_backing[0u64];
     // 1. Flat CSR predecessors for diamond+loop CFG:
     //    0 -> 1, 0 -> 2, 1 -> 3, 2 -> 3, 3 -> 1 (5 edges, 4 blocks)
     //    Predecessors: B0=[], B1=[0, 3], B2=[0], B3=[1, 2].
@@ -856,7 +856,7 @@ public machine test_unbounded_csr_lifetime_solver_and_min_heap_coloring_over_16(
     //    3 parallel chains of 8 disjoint intervals -> peak occupancy = 3 -> 3 homes, 21 overlaid slots.
     mutable starts: [u64; 24];
     mutable ends: [u64; 24];
-    mutable eligible: [bool; 24];
+    mutable eligible: [bool8; 24];
     init_24_slots(@mutable starts[..], @mutable ends[..], @mutable eligible[..], 0u64);
     mutable candidates: [u64; 24];
     mutable heap_last_use: [u64; 24];
@@ -906,7 +906,7 @@ public machine test_unbounded_csr_lifetime_solver_and_min_heap_coloring_over_16(
     machine init_24_slots(
         starts: @mutable [u64],
         ends: @mutable [u64],
-        eligible: @mutable [bool],
+        eligible: @mutable [bool8],
         idx: u64
     )
         requires starts.length == 24u64 && ends.length == 24u64 && eligible.length == 24u64 && idx <= 24u64
@@ -927,7 +927,7 @@ public machine test_unbounded_csr_lifetime_solver_and_min_heap_coloring_over_16(
     machine check_21_overlaid(
         backing: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires backing.length == 24u64 && idx <= 24u64
         terminates by 24u64 - idx {
         transition idx < 24u64 {
@@ -1455,7 +1455,7 @@ public machine test_block_local_fast_path_and_general_csr_coloring_over_16(
 
     // 3. Unbounded general mixed-geometry multi-range CSR coloring across 24 slots (> MAX_OVERLAY_SLOTS=16).
     mutable slots: [|ll|::OverlaySlotGeometry; 24];
-    mutable pinned: [bool; 24];
+    mutable pinned: [bool8; 24];
     mutable occ_offsets: [u64; 25];
     mutable occ_ranges: [|ll|::OccupiedRange; 25];
     mutable candidates: [u64; 24];
@@ -1544,7 +1544,7 @@ public machine test_block_local_fast_path_and_general_csr_coloring_over_16(
 
     machine init_mixed_slots_24(
         slots: @mutable [|ll|::OverlaySlotGeometry],
-        pinned: @mutable [bool],
+        pinned: @mutable [bool8],
         occ_offsets: @mutable [u64],
         occ_ranges: @mutable [|ll|::OccupiedRange],
         idx: u64

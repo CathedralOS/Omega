@@ -35,7 +35,7 @@ public const NO_POS: u64 = 18446744073709551615u64;
 
 public data AluClassification [copy] {
     op: u64;
-    commutative: bool;
+    commutative: bool8;
 }
 
 public data ShiftClassification [copy] {
@@ -51,14 +51,14 @@ public data SelectedInstRow [copy] {
     op0: u64;
     op1: u64;
     dst: u64;
-    has_op0: bool;
-    has_op1: bool;
-    has_dst: bool;
-    has_implicit_or_fixed: bool;
-    is_mem_access: bool;
-    has_edges: bool;
-    has_work_or_obl: bool;
-    expected_class: bool;
+    has_op0: bool8;
+    has_op1: bool8;
+    has_dst: bool8;
+    has_implicit_or_fixed: bool8;
+    is_mem_access: bool8;
+    has_edges: bool8;
+    has_work_or_obl: bool8;
+    expected_class: bool8;
 }
 
 public data FusionSummary [copy] {
@@ -68,9 +68,9 @@ public data FusionSummary [copy] {
 
 public data VregMeta [copy] {
     id: u64;
-    is_entry_defined: bool;
-    has_entry_fixed_view: bool;
-    has_spill_target: bool;
+    is_entry_defined: bool8;
+    has_entry_fixed_view: bool8;
+    has_spill_target: bool8;
     spill_target: u64;
 }
 
@@ -138,8 +138,8 @@ machine zero_u64_loop(
 }
 
 machine zero_bool_loop(
-    buf: @mutable [bool],
-    val: bool,
+    buf: @mutable [bool8],
+    val: bool8,
     idx: u64
 )
     requires idx <= buf.length
@@ -175,7 +175,7 @@ machine count_defs_uses_loop(
     idx: u64,
     defs: @mutable [u64],
     uses: @mutable [u64],
-    pinned: @mutable [bool]
+    pinned: @mutable [bool8]
 )
     requires len <= insts.length && idx <= len
     terminates by len - idx {
@@ -249,12 +249,12 @@ machine try_fuse_operand(
     dst_reg: u64,
     defs: @[u64],
     uses: @mutable [u64],
-    pinned: @[bool],
+    pinned: @[bool8],
     eligible_shift_pos: @mutable [u64],
     last_write_pos: @[u64],
     last_barrier: u64,
-    deleted: @mutable [bool]
-) -> bool
+    deleted: @mutable [bool8]
+) -> bool8
     requires k < insts.length && k < deleted.length {
     match sh_reg < defs.length && sh_reg < uses.length && sh_reg < pinned.length && sh_reg < eligible_shift_pos.length {
         false -> false,
@@ -271,11 +271,11 @@ machine try_fuse_operand(
                                 false -> {
                                     let sh_inst: SelectedInstRow = insts[sh_pos];
                                     let src_reg: u64 = sh_inst.op0;
-                                    let src_clobbered: bool = match src_reg < last_write_pos.length {
+                                    let src_clobbered: bool8 = match src_reg < last_write_pos.length {
                                         true -> last_write_pos[src_reg] != NO_POS && last_write_pos[src_reg] > sh_pos,
                                         false -> true
                                     };
-                                    let barrier_blocked: bool = sh_inst.has_work_or_obl && last_barrier != NO_POS && last_barrier > sh_pos;
+                                    let barrier_blocked: bool8 = sh_inst.has_work_or_obl && last_barrier != NO_POS && last_barrier > sh_pos;
                                     match src_clobbered || barrier_blocked {
                                         true -> false,
                                         false -> {
@@ -323,11 +323,11 @@ machine fuse_block_loop(
     k: u64,
     defs: @[u64],
     uses: @mutable [u64],
-    pinned: @[bool],
+    pinned: @[bool8],
     eligible_shift_pos: @mutable [u64],
     last_write_pos: @mutable [u64],
     last_barrier: u64,
-    deleted: @mutable [bool],
+    deleted: @mutable [bool8],
     fused_count: u64
 ) -> u64
     requires len <= insts.length && len <= deleted.length && k <= len
@@ -337,9 +337,9 @@ machine fuse_block_loop(
         false -> {
             let cur: SelectedInstRow = insts[k];
             let alu: AluClassification = classify_alu_kind(cur.kind);
-            let can_alu: bool = alu.op != ALU_NONE && cur.has_op0 && cur.has_op1 && cur.has_dst && !cur.has_implicit_or_fixed && !cur.is_mem_access
+            let can_alu: bool8 = alu.op != ALU_NONE && cur.has_op0 && cur.has_op1 && cur.has_dst && !cur.has_implicit_or_fixed && !cur.is_mem_access
                 && cur.expected_class;
-            let did_fuse: bool = match can_alu {
+            let did_fuse: bool8 = match can_alu {
                 false -> false,
                 true ->
                     match try_fuse_operand(
@@ -385,7 +385,7 @@ machine fuse_block_loop(
                 false -> fused_count
             };
             let sh_cls: ShiftClassification = classify_shift_kind(cur.kind, cur.shift_amount);
-            let is_eligible_shift: bool = sh_cls.dir != SHIFT_NONE && cur.has_op0 && !cur.has_op1 && cur.has_dst && !cur.has_implicit_or_fixed
+            let is_eligible_shift: bool8 = sh_cls.dir != SHIFT_NONE && cur.has_op0 && !cur.has_op1 && cur.has_dst && !cur.has_implicit_or_fixed
                 && !cur.is_mem_access && !cur.has_edges && cur.expected_class;
             match is_eligible_shift && cur.dst < eligible_shift_pos.length {
                 true -> {
@@ -409,7 +409,7 @@ machine fuse_block_loop(
 }
 
 machine build_settlement_prefix_loop(
-    deleted: @[bool],
+    deleted: @[bool8],
     len: u64,
     idx: u64,
     kept: u64,
@@ -434,7 +434,7 @@ machine build_settlement_prefix_loop(
 
 machine compact_insts_loop(
     insts: @mutable [SelectedInstRow],
-    deleted: @[bool],
+    deleted: @[bool8],
     len: u64,
     read_idx: u64,
     write_idx: u64
@@ -458,8 +458,8 @@ machine block_has_shift_before_alu_loop(
     insts: @[SelectedInstRow],
     len: u64,
     instruction_index: u64,
-    seen_shift: bool
-) -> bool
+    seen_shift: bool8
+) -> bool8
     requires len <= insts.length && instruction_index <= len
     terminates by len - instruction_index {
     transition instruction_index < len {
@@ -470,7 +470,7 @@ machine block_has_shift_before_alu_loop(
                 true -> true,
                 false -> {
                     let shift: ShiftClassification = classify_shift_kind(row.kind, row.shift_amount);
-                    let next_seen_shift: bool = seen_shift || shift.dir != SHIFT_NONE;
+                    let next_seen_shift: bool8 = seen_shift || shift.dir != SHIFT_NONE;
                     block_has_shift_before_alu_loop(insts, len, instruction_index + 1u64, next_seen_shift)
                 }
             }
@@ -485,7 +485,7 @@ machine block_has_shift_before_alu_loop(
 public machine block_has_shift_before_alu(
     insts: @[SelectedInstRow],
     len: u64
-) -> bool
+) -> bool8
     requires len <= insts.length {
     match len < 2u64 {
         true -> false,
@@ -498,7 +498,7 @@ machine seed_vreg_metadata_loop(
     idx: u64,
     defs: @mutable [u64],
     uses: @mutable [u64],
-    pinned: @mutable [bool]
+    pinned: @mutable [bool8]
 )
     requires idx <= vregs.length
     terminates by vregs.length - idx {
@@ -543,17 +543,17 @@ machine seed_vreg_metadata_loop(
 }
 
 public machine fuse_shifted_alu_block_with_vregs(
-    has_multiply_add_i64: bool,
+    has_multiply_add_i64: bool8,
     insts: @mutable [SelectedInstRow],
     len: u64,
     vregs: @[VregMeta],
     extra_uses: @[u64],
     defs: @mutable [u64],
     uses: @mutable [u64],
-    pinned: @mutable [bool],
+    pinned: @mutable [bool8],
     eligible_shift_pos: @mutable [u64],
     last_write_pos: @mutable [u64],
-    deleted: @mutable [bool],
+    deleted: @mutable [bool8],
     settlement_prefix: @mutable [u64]
 ) -> FusionSummary
     requires len <= insts.length && len <= deleted.length && len < settlement_prefix.length {
@@ -582,16 +582,16 @@ public machine fuse_shifted_alu_block_with_vregs(
 }
 
 public machine fuse_shifted_alu_block(
-    has_multiply_add_i64: bool,
+    has_multiply_add_i64: bool8,
     insts: @mutable [SelectedInstRow],
     len: u64,
     extra_uses: @[u64],
     defs: @mutable [u64],
     uses: @mutable [u64],
-    pinned: @mutable [bool],
+    pinned: @mutable [bool8],
     eligible_shift_pos: @mutable [u64],
     last_write_pos: @mutable [u64],
-    deleted: @mutable [bool],
+    deleted: @mutable [bool8],
     settlement_prefix: @mutable [u64]
 ) -> FusionSummary
     requires len <= insts.length && len <= deleted.length && len < settlement_prefix.length {

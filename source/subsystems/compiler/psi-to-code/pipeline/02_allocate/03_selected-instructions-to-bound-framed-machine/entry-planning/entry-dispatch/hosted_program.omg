@@ -48,14 +48,14 @@ public data HostedEntryRequestSpec [copy] {
     call_overhead_bytes: u64;
     loader_supply_bytes: u64;
     loader_headroom_bytes: u64;
-    supports_unit_entry: bool;
-    entry_is_free_unit: bool;
-    has_entry_override: bool;
-    demand_requires_host_stack: bool;
-    demand_has_finite_ceiling: bool;
-    has_receiver: bool;
-    receiver_slot_matches: bool;
-    has_loader_supply: bool;
+    supports_unit_entry: bool8;
+    entry_is_free_unit: bool8;
+    has_entry_override: bool8;
+    demand_requires_host_stack: bool8;
+    demand_has_finite_ceiling: bool8;
+    has_receiver: bool8;
+    receiver_slot_matches: bool8;
+    has_loader_supply: bool8;
 }
 
 public data HostedStorageResult [copy] {
@@ -68,13 +68,13 @@ public data HostedEntryPlanResult [copy] {
     status: u64;
     mode: u64;
     selected_entry: u64;
-    uses_loader_backing: bool;
+    uses_loader_backing: bool8;
     stack_byte_count: u64;
     minimum_end: u64;
 }
 
 data CheckedU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -90,7 +90,7 @@ machine checked_add_u64(
 
 machine is_pow2_u64(
     value: u64
-) -> bool {
+) -> bool8 {
     match value == 0u64 {
         true -> false,
         false -> (value & (value - 1u64)) == 0u64
@@ -117,10 +117,10 @@ machine checked_align_u64(
 public machine check_loader_stack_supply(
     known_stack_bytes: u64,
     adapter_bytes: u64,
-    has_supply: bool,
+    has_supply: bool8,
     supply_bytes: u64,
     headroom_bytes: u64
-) -> bool {
+) -> bool8 {
     let needed: CheckedU64 = checked_add_u64(known_stack_bytes, adapter_bytes);
     has_supply && needed.ok && supply_bytes >= headroom_bytes && needed.value <= supply_bytes - headroom_bytes
 }
@@ -167,7 +167,7 @@ machine lay_out_private_ram_step(
 // Plans owned hosted stack size (min 16B + call_overhead, rounded to 16B) and
 // verifies origin-zero fit for all private RAM extents.
 public machine plan_hosted_storage(
-    has_finite_stack: bool,
+    has_finite_stack: bool8,
     finite_stack_bytes: u64,
     call_overhead: u64,
     recipes: @[PrivateRamExtent]
@@ -253,8 +253,8 @@ public machine plan_hosted_program_entry(
         true -> req.override_machine,
         false -> req.program_entry_machine
     };
-    let has_free_unit: bool = req.supports_unit_entry && req.entry_is_free_unit;
-    let needed: bool = match req.has_entry_override {
+    let has_free_unit: bool8 = req.supports_unit_entry && req.entry_is_free_unit;
+    let needed: bool8 = match req.has_entry_override {
         true -> req.program_profile_schema != SCHEMA_UEFI && has_free_unit,
         false -> {
             match req.has_receiver {
@@ -263,12 +263,12 @@ public machine plan_hosted_program_entry(
             }
         }
     };
-    let receiver_mismatch: bool = req.has_receiver && (req.receiver_psi_hash != req.program_psi_hash || req.receiver_entry_machine != selected_entry
+    let receiver_mismatch: bool8 = req.has_receiver && (req.receiver_psi_hash != req.program_psi_hash || req.receiver_entry_machine != selected_entry
         || !req.receiver_slot_matches || req.program_profile_id != req.receiver_profile_id);
-    let custody_bad: bool = !needed || req.demand_psi_hash != req.program_psi_hash || req.demand_target_key != req.program_target_key || req.demand_entry_machine != selected_entry
+    let custody_bad: bool8 = !needed || req.demand_psi_hash != req.program_psi_hash || req.demand_target_key != req.program_target_key || req.demand_entry_machine != selected_entry
         || (req.has_entry_override && req.has_receiver) || receiver_mismatch;
-    let arguments: bool = req.has_receiver && req.receiver_schema == SCHEMA_LINUX_CLI;
-    let linux: bool = req.program_profile_id == (|profiles|::PROFILE_LINUX_X64 as u64) || req.program_profile_id == (|profiles|::PROFILE_LINUX_ARM64 as u64);
+    let arguments: bool8 = req.has_receiver && req.receiver_schema == SCHEMA_LINUX_CLI;
+    let linux: bool8 = req.program_profile_id == (|profiles|::PROFILE_LINUX_X64 as u64) || req.program_profile_id == (|profiles|::PROFILE_LINUX_ARM64 as u64);
     transition {
         custody_bad || (arguments && !linux) -> fail_hosted_plan(HOST_STATUS_CUSTODY_MISMATCH),
         !req.has_receiver && req.demand_requires_host_stack && req.program_profile_schema != SCHEMA_HOSTED_APP ->

@@ -20,7 +20,7 @@ public machine spill_recovery_loop_depth_weight(
 
 public machine spill_recovery_discount_conditional_cold_call_depths_euler(
     block_count: u64,
-    has_call: @[bool],
+    has_call: @[bool8],
     latches: @[u32],
     latch_count: u64,
     dom_tin: @[u32],
@@ -122,7 +122,7 @@ public machine spill_recovery_certify_shortage_bitset(
     sorted_views: @[u32],
     edges: @[|fr|::FrontierEdge],
     failures: @[u32],
-    has_consecutive_tuples: bool,
+    has_consecutive_tuples: bool8,
     peers_scratch: @mutable [u32],
     peer_row_indices_scratch: @mutable [u64],
     adj_words_scratch: @mutable [u64],
@@ -163,7 +163,7 @@ public machine spill_recovery_certify_shortage_bitset(
 // 3. next_use.omg
 public machine spill_recovery_access_reads(
     access: u8
-) -> bool {
+) -> bool8 {
     |nu|::access_reads(access)
 }
 
@@ -188,7 +188,7 @@ public machine spill_recovery_minimum_spill_traffic_slice(
 public machine spill_recovery_measure_block_traffic_slice(
     insts: @[|tr|::TrafficInstruction],
     inst_count: u64,
-    speculative: bool,
+    speculative: bool8,
     totals: @mutable |tr|::TrafficTotals,
     slots: @mutable [u32],
     current: @mutable [|tr|::TrafficEntry],

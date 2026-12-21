@@ -76,7 +76,7 @@ public machine alpha_patch_package_calls(
     base_address: u64,
     patches: @[|enc|::AlphaCallPatch],
     symbols: @[|enc|::AlphaPackageSymbol]
-) -> bool {
+) -> bool8 {
     |enc|::patch_package_calls(tape, base_address, patches, symbols)
 }
 
@@ -91,7 +91,7 @@ public machine alpha_emit_indirect_dispatch_stub(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     targets: @[|enc|::IndirectDispatchTarget]
-) -> bool {
+) -> bool8 {
     |enc|::emit_indirect_dispatch_stub(t, out, targets)
 }
 
@@ -103,7 +103,7 @@ public machine alpha_read_home(
     reg: u8,
     spill: u16,
     dst: u8
-) -> bool {
+) -> bool8 {
     |fr|::read_home(t, out, func, reg, spill, dst)
 }
 
@@ -119,8 +119,8 @@ public machine alpha_describe_block(
 
 // 5. operations.omg
 public machine alpha_emit_atomic_fence(
-    has_result: bool
-) -> bool {
+    has_result: bool8
+) -> bool8 {
     |ops|::emit_atomic_fence(has_result)
 }
 

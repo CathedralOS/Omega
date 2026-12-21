@@ -36,7 +36,7 @@ public data SystemCallConstraintRow [copy] {
 }
 
 public data SystemCallEncoding [copy] {
-    ok: bool;
+    ok: bool8;
     stream: |harness|::ByteStream;
     effects: |harness|::MachineEncodedEffects;
 }
@@ -114,7 +114,7 @@ public machine system_call_encoding_invalid(
 public machine system_call_encodings_equal(
     left: SystemCallEncoding,
     right: SystemCallEncoding
-) -> bool
+) -> bool8
     reaches none {
     left.ok == right.ok && |harness|::byte_streams_equal(left.stream, right.stream) && |harness|::encoded_effects_equal(left.effects, right.effects)
 }
@@ -266,7 +266,7 @@ public machine encode_system_call(
 ) -> SystemCallEncoding
     reaches none {
     let architecture: u8 = |harness|::target_architecture(target_profile);
-    let basic_valid: bool = |harness|::target_supports_linux_system_call(target_profile) && (architecture == |harness|::ARCH_X86_64 || architecture == |harness|::ARCH_AARCH64)
+    let basic_valid: bool8 = |harness|::target_supports_linux_system_call(target_profile) && (architecture == |harness|::ARCH_X86_64 || architecture == |harness|::ARCH_AARCH64)
         && syscall_number >= 0i64 && views.count >= 1u64 && views.count <= 7u64 && accesses.length == views.count;
     match basic_valid && operands_match_abi(architecture, views, accesses, 0u64, views.count) {
         false -> system_call_encoding_invalid(),
@@ -317,7 +317,7 @@ public machine encode_system_call(
         operand_accesses: @[u8],
         operand_index: u64,
         total_operands: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires operand_index <= total_operands && total_operands <= 7u64 && total_operands <= operand_accesses.length
         terminates by total_operands - operand_index {
@@ -435,7 +435,7 @@ public machine run_system_call_conformance(
                                         ),
                                     false -> {
                                         // Forged view in operand 0 must be rejected
-                                        let forged_ok: bool = match views.count > 0u64 {
+                                        let forged_ok: bool8 = match views.count > 0u64 {
                                             false -> false,
                                             true -> {
                                                 mutable forged_views: |harness|::RegisterViewList = views;
@@ -732,7 +732,7 @@ public machine run_system_call_conformance(
 // Validate a single MachineEffectDeclaration against supervisor-call invariants.
 public machine validate_machine_effect_declaration(
     row: MachineEffectDeclaration
-) -> bool
+) -> bool8
     reaches none {
     match row.constraint_family == |harness|::CONSTRAINT_FAMILY_SYSTEM_CALL {
         false -> true,
@@ -750,14 +750,14 @@ public machine validate_machine_effect_declaration(
 // supervisor-call invariants.
 public machine validate_machine_effect_catalog_slice(
     declarations: @[MachineEffectDeclaration]
-) -> bool
+) -> bool8
     reaches none {
     check_declarations(declarations, 0u64)
 
     machine check_declarations(
         rows: @[MachineEffectDeclaration],
         declaration_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires declaration_index <= rows.length
         terminates by rows.length - declaration_index {
@@ -775,7 +775,7 @@ public machine validate_machine_effect_catalog_slice(
 // Validate a MachineEffectCatalog against supervisor-call invariants.
 public machine validate_machine_effect_catalog(
     catalog: @MachineEffectCatalog
-) -> bool
+) -> bool8
     reaches none {
     let count: u64 = catalog.declaration_count;
     match count <= MAX_CATALOG_DECLARATIONS {
@@ -832,7 +832,7 @@ public machine run_system_call_effects_conformance_slice(
         override_slot: u64,
         override_row: MachineEffectDeclaration,
         declaration_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires override_slot < rows.length
         requires declaration_index <= rows.length
@@ -932,7 +932,7 @@ public machine run_system_call_effects_conformance_slice(
                                 match row.call_effect_kind == |harness|::CALL_EFFECT_SUPERVISOR_NORMAL_RETURN_V1 {
                                     false -> |harness|::verdict_fail(SYSCALL_ERR_CATALOG_CALL_MISMATCH, key_index, 0u64, 0u8, checked_cases, checked_mutations),
                                     true -> {
-                                        let encoded_ok: bool = row.encoded.control == |harness|::CONTROL_EFFECT_SUPERVISOR_CALL_V1 && row.encoded.memory.kind == |harness|::MEMORY_EFFECT_NONE_V1
+                                        let encoded_ok: bool8 = row.encoded.control == |harness|::CONTROL_EFFECT_SUPERVISOR_CALL_V1 && row.encoded.memory.kind == |harness|::MEMORY_EFFECT_NONE_V1
                                             && row.encoded.stack.kind == |harness|::STACK_EFFECT_UNCHANGED_V1;
                                         match encoded_ok {
                                             false ->
@@ -980,7 +980,7 @@ public machine run_system_call_effects_conformance_slice(
     machine check_other_has_no_syscall(
         families: @[u8],
         key_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires key_index <= families.length
         terminates by families.length - key_index {

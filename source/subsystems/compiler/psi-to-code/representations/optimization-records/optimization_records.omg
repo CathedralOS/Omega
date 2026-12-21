@@ -28,13 +28,13 @@ public machine opt_emission_cost_zero(
 public machine opt_emission_cost_eq(
     a: |em|::EmissionCost,
     b: |em|::EmissionCost
-) -> bool {
+) -> bool8 {
     |em|::emission_cost_eq(a, b)
 }
 
 // 3. identities.omg
 public machine opt_domain_id_is_valid(
     domain_id: u8
-) -> bool {
+) -> bool8 {
     |id|::domain_id_is_valid(domain_id)
 }

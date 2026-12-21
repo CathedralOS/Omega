@@ -51,7 +51,7 @@ public data InstalledInterruptEntryPlan [copy] {
 }
 
 public data OptInstalledInterruptEntryPlan [copy] {
-    some: bool;
+    some: bool8;
     value: InstalledInterruptEntryPlan;
 }
 
@@ -108,14 +108,14 @@ public machine interrupt_entry_plan_fatal_context(
 public machine interrupt_entry_plan_eq(
     a: InstalledInterruptEntryPlan,
     b: InstalledInterruptEntryPlan
-) -> bool {
+) -> bool8 {
     a.frame == b.frame && a.protocol == b.protocol && a.anchor_gate_byte_offset == b.anchor_gate_byte_offset && a.entry_gate_byte_offset == b.entry_gate_byte_offset
         && a.table_bytes == b.table_bytes && a.root_slot_from_top == b.root_slot_from_top && a.return_frame_bytes == b.return_frame_bytes && a.saved_register_bytes == b.saved_register_bytes
 }
 
 public machine interrupt_entry_plan_has_canonical_geometry(
     plan: InstalledInterruptEntryPlan
-) -> bool {
+) -> bool8 {
     match plan.protocol {
         0u8 ->
             plan.frame != FRAME_OPAQUE_FATAL && (plan.frame == FRAME_NO_ERROR_CODE || plan.frame == FRAME_ERROR_CODE) && interrupt_entry_plan_eq(

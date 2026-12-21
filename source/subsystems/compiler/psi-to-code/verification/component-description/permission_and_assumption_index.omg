@@ -14,7 +14,7 @@ public data RealizedPermissionRow [copy] {
 }
 
 public data OptDisposition [copy] {
-    found: bool;
+    found: bool8;
     disposition: u8;
 }
 
@@ -76,7 +76,7 @@ public machine digest_pair_cmp(
 // Mirrors `runtime_consent.rs::RealizedServicePermissions::new`.
 public machine realized_permissions_strictly_sorted(
     rows: @[RealizedPermissionRow]
-) -> bool {
+) -> bool8 {
     match rows.length <= 1u64 {
         true -> true,
         false -> check_strict_order_loop(rows, 1u64)
@@ -86,7 +86,7 @@ public machine realized_permissions_strictly_sorted(
 machine check_strict_order_loop(
     rows: @[RealizedPermissionRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx >= 1u64
     requires idx <= rows.length
     terminates by rows.length - idx {
@@ -159,7 +159,7 @@ public machine record_assumption_binding(
     slots: @mutable [AssumptionBindingSlot],
     digest_hi: u64,
     digest_lo: u64
-) -> bool {
+) -> bool8 {
     let n: u64 = slots.length;
     record_assumption_binding_range(slots, digest_hi, digest_lo, 0u64, n)
 }
@@ -170,7 +170,7 @@ machine record_assumption_binding_range(
     digest_lo: u64,
     lo: u64,
     len: u64
-) -> bool
+) -> bool8
     requires lo <= slots.length
     requires len <= slots.length - lo
     terminates by len {
@@ -218,14 +218,14 @@ machine record_assumption_binding_range(
 // Confirm every declared assumption has at least one bound review row.
 public machine all_assumptions_have_bound_rows(
     slots: @[AssumptionBindingSlot]
-) -> bool {
+) -> bool8 {
     all_assumptions_bound_loop(slots, 0u64)
 }
 
 machine all_assumptions_bound_loop(
     slots: @[AssumptionBindingSlot],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= slots.length
     terminates by slots.length - idx {
     match idx < slots.length {

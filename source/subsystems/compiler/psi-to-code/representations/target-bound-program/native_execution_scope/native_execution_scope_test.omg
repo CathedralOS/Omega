@@ -15,7 +15,7 @@ public machine run_native_execution_scope_test<const Test: NativeExecutionScopeT
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {

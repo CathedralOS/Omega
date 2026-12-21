@@ -14,8 +14,8 @@ public const BINDING_RESULT_ERR: u8 = 1u8;
 public data CanonicalArtifactHeader [copy] {
     manifest_identity: |auth|::TerminalArtifactIdentity;
     semantic_identity: [u8; 32];
-    has_publication_metadata: bool;
-    has_bound_applications: bool;
+    has_publication_metadata: bool8;
+    has_bound_applications: bool8;
 }
 
 public data NativeBindingMaterialization [copy] {
@@ -47,7 +47,7 @@ public data ProductDeclarationScope [copy] {
 public data ProviderInstallationInputs [copy] {
     bindings_start: u64;
     bindings_len: u64;
-    has_package_permissions: bool;
+    has_package_permissions: bool8;
     package_permissions: ProductDeclarationScope;
     semantic_bindings_start: u64;
     semantic_bindings_len: u64;
@@ -240,7 +240,7 @@ public machine target_provider_installation_attach(
     artifact: CanonicalArtifactHeader,
     profile: u32
 ) -> AttachOutcome {
-    let same_artifact: bool = |auth|::artifact_identity_eq(@installation.artifact, @artifact.manifest_identity);
+    let same_artifact: bool8 = |auth|::artifact_identity_eq(@installation.artifact, @artifact.manifest_identity) == true;
     transition (!same_artifact) {
         true -> AttachOutcome {
                 status: HOST_PROVIDER_ERR_DIFFERENT_ARTIFACT,

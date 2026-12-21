@@ -55,7 +55,7 @@ public data LineMapTableState [copy] {
 }
 
 public data TableLookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -98,7 +98,7 @@ public machine line_map_init(
 
 public machine unwind_entry_valid(
     entry: UnwindEntry
-) -> bool {
+) -> bool8 {
     entry.function_id != 0u64 && entry.code_start <= entry.code_end && (entry.prolog_bytes as u32) <= (entry.code_end - entry.code_start) && (entry.flags & (UNWIND_FLAG_KNOWN_MASK ^ U16_ALL_ONES)) == 0u16
         && entry.reserved == 0u32
 }
@@ -214,7 +214,7 @@ public machine unwind_table_find_pc(
 
 public machine line_map_entry_valid(
     entry: LineMapEntry
-) -> bool {
+) -> bool8 {
     entry.file_id != 0u32 && entry.line != 0u32 && entry.column != 0u16 && (entry.flags & (LINE_FLAG_KNOWN_MASK ^ U16_ALL_ONES)) == 0u16
 }
 

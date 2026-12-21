@@ -47,13 +47,13 @@ public data CheckedSiteRecord [copy] {
 }
 
 public data CheckedSitesResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
 public machine captured_process_grant_classes(
-    finite_input: bool,
-    private_filesystem: bool
+    finite_input: bool8,
+    private_filesystem: bool8
 ) -> u64 {
     let base: u64 = CLASS_PROCESS_OUTPUT | CLASS_PROCESS_TERMINATION;
     let with_input: u64 = match finite_input || private_filesystem {
@@ -70,19 +70,19 @@ public const CLASS_ALL_KNOWN: u64 = CLASS_PROCESS_OUTPUT | CLASS_PROCESS_TERMINA
 
 public machine check_isolated_execution_leaf(
     grant_classes: u64,
-    has_exercised: bool,
+    has_exercised: bool8,
     exercised_classes: u64,
-    has_scoped: bool,
+    has_scoped: bool8,
     scoped_classes: u64,
-    is_intrinsic_or_physical: bool
+    is_intrinsic_or_physical: bool8
 ) -> u64 {
-    let unknown_bits: bool = (grant_classes & (~CLASS_ALL_KNOWN)) != 0u64 || (has_exercised && (exercised_classes & (~CLASS_ALL_KNOWN)) != 0u64)
+    let unknown_bits: bool8 = (grant_classes & (~CLASS_ALL_KNOWN)) != 0u64 || (has_exercised && (exercised_classes & (~CLASS_ALL_KNOWN)) != 0u64)
         || (has_scoped && (scoped_classes & (~CLASS_ALL_KNOWN)) != 0u64);
     match unknown_bits || (!has_exercised && !has_scoped) {
         true -> ISOLATED_UNCLASSIFIED,
         false -> {
-            let exercised_missing: bool = has_exercised && (exercised_classes & (~grant_classes)) != 0u64;
-            let scoped_missing: bool = has_scoped && (scoped_classes & (~grant_classes)) != 0u64;
+            let exercised_missing: bool8 = has_exercised && (exercised_classes & (~grant_classes)) != 0u64;
+            let scoped_missing: bool8 = has_scoped && (scoped_classes & (~grant_classes)) != 0u64;
             match exercised_missing || scoped_missing {
                 true -> ISOLATED_MISSING_GRANT,
                 false ->
@@ -97,13 +97,13 @@ public machine check_isolated_execution_leaf(
 
 public machine check_isolated_interrupt_scopes(
     scope_count: u64
-) -> bool {
+) -> bool8 {
     scope_count == 0u64
 }
 
 public machine validate_port_write_target(
     arch: u64
-) -> bool {
+) -> bool8 {
     arch == ARCH_X86_64
 }
 
@@ -111,13 +111,13 @@ public machine validate_register_operation_target(
     target_profile: u64,
     arch: u64,
     op_kind: u64,
-    has_service: bool,
-    requires_service: bool
+    has_service: bool8,
+    requires_service: bool8
 ) -> u64 {
     match target_profile > PROFILE_WASM32_WASI || arch > ARCH_WASM64 || op_kind > REGOP_X86_PRIVILEGE_EXIT {
         true -> REG_ERR_WRONG_ARCH,
         false -> {
-            let arch_ok: bool = match op_kind == REGOP_PORTABLE_CPU_HINT {
+            let arch_ok: bool8 = match op_kind == REGOP_PORTABLE_CPU_HINT {
                 true -> arch == ARCH_X86_64 || arch == ARCH_AARCH64,
                 false ->
                     match op_kind == REGOP_AARCH64_ORDINARY {
@@ -128,7 +128,7 @@ public machine validate_register_operation_target(
             match arch_ok {
                 false -> REG_ERR_WRONG_ARCH,
                 true -> {
-                    let needs_firmware: bool = op_kind == REGOP_X86_PRIVILEGED_CTRL || op_kind == REGOP_X86_PRIVILEGE_EXIT;
+                    let needs_firmware: bool8 = op_kind == REGOP_X86_PRIVILEGED_CTRL || op_kind == REGOP_X86_PRIVILEGE_EXIT;
                     match needs_firmware && target_profile != PROFILE_UEFI_X64 {
                         true -> REG_ERR_REQUIRES_FIRMWARE,
                         false ->
@@ -146,28 +146,28 @@ public machine validate_register_operation_target(
 machine site_gt(
     a: CheckedSiteRecord,
     b: CheckedSiteRecord
-) -> bool {
+) -> bool8 {
     a.machine_id > b.machine_id || (a.machine_id == b.machine_id && a.site_id > b.site_id)
 }
 
 machine site_lt(
     a: CheckedSiteRecord,
     b: CheckedSiteRecord
-) -> bool {
+) -> bool8 {
     a.machine_id < b.machine_id || (a.machine_id == b.machine_id && a.site_id < b.site_id)
 }
 
 machine site_eq(
     a: CheckedSiteRecord,
     b: CheckedSiteRecord
-) -> bool {
+) -> bool8 {
     a.machine_id == b.machine_id && a.site_id == b.site_id
 }
 
 machine record_eq(
     a: CheckedSiteRecord,
     b: CheckedSiteRecord
-) -> bool {
+) -> bool8 {
     a.machine_id == b.machine_id && a.site_id == b.site_id && a.service_id == b.service_id && a.mechanism_id == b.mechanism_id
 }
 
@@ -175,7 +175,7 @@ machine is_strictly_sorted_sites(
     sites: @[CheckedSiteRecord],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= sites.length && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -192,7 +192,7 @@ machine is_nondecreasing_sites(
     sites: @[CheckedSiteRecord],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= sites.length && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -209,7 +209,7 @@ machine has_adjacent_conflicting_site(
     sites: @[CheckedSiteRecord],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= sites.length && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -227,7 +227,7 @@ machine has_conflicting_partner_loop(
     count: u64,
     anchor: CheckedSiteRecord,
     j: u64
-) -> bool
+) -> bool8
     requires count <= sites.length && j <= count
     terminates by count - j {
     match j >= count {
@@ -246,7 +246,7 @@ machine has_conflicting_site_pair_loop(
     sites: @[CheckedSiteRecord],
     count: u64,
     i: u64
-) -> bool
+) -> bool8
     requires count <= sites.length && i <= count
     terminates by count - i {
     match i >= count {

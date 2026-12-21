@@ -9,13 +9,13 @@ public machine cleanup_passes_ranges_overlap_u32(
     alen: u32,
     b: u32,
     blen: u32
-) -> bool {
+) -> bool8 {
     |cp|::ranges_overlap_u32(a, alen, b, blen)
 }
 
 public machine cleanup_passes_is_low_bit_mask(
     mask: u64
-) -> bool {
+) -> bool8 {
     |cp|::is_low_bit_mask(mask)
 }
 
@@ -23,7 +23,7 @@ public machine cleanup_passes_fuse_compare_zero_branches_block(
     block: @mutable |cb|::CmpBranchBlock,
     vreg_classes: @[u16],
     expected_class: u16
-) -> bool {
+) -> bool8 {
     |cb|::fuse_compare_zero_branches_block(block, vreg_classes, expected_class)
 }
 
@@ -32,7 +32,7 @@ public machine cleanup_passes_fuse_compare_zero_branches_slice(
     instructions: @[|cb|::CmpBranchInstruction],
     vreg_classes: @[u16],
     expected_class: u16
-) -> bool {
+) -> bool8 {
     |cb|::fuse_compare_zero_branches_slice(header, instructions, vreg_classes, expected_class)
 }
 
@@ -45,12 +45,12 @@ public machine cleanup_passes_split_x86_tbl_u8x16_csr_into(
     next_vreg_id: u32,
     const_gprs: @mutable [|cb|::ConstGprEntry],
     def_sites: @mutable [|cb|::DefSiteInfo],
-    tbl_index_used: @mutable [bool],
-    already_sanitized: @mutable [bool],
-    low_nibbles: @mutable [bool],
-    widening_masks: @mutable [bool],
+    tbl_index_used: @mutable [bool8],
+    already_sanitized: @mutable [bool8],
+    low_nibbles: @mutable [bool8],
+    widening_masks: @mutable [bool8],
     planned_per_block: @mutable [u64],
-    sanitized_map_valid: @mutable [bool],
+    sanitized_map_valid: @mutable [bool8],
     sanitized_map_vreg: @mutable [u32],
     insertions: @mutable [|cb|::InsertionItem]
 ) -> |cb|::SplitTblResult {

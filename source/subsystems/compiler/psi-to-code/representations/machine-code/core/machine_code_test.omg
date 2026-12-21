@@ -55,7 +55,7 @@ public machine with_mc_bufs<const Test: MachineCodeTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

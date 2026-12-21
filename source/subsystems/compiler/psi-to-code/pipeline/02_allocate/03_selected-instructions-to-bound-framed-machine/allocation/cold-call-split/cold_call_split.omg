@@ -30,7 +30,7 @@ public data UnitMask128 [copy] {
 public machine unit_mask_intersects(
     a: UnitMask128,
     b: UnitMask128
-) -> bool {
+) -> bool8 {
     (a.lo & b.lo) != 0u64 || (a.hi & b.hi) != 0u64
 }
 
@@ -38,7 +38,7 @@ machine bit_dominates(
     dominates_mask: @[u64],
     a: u64,
     b: u64
-) -> bool
+) -> bool8
     requires a < dominates_mask.length {
     match b < 64u64 {
         true -> (dominates_mask[a] & (1u64 << b)) != 0u64,
@@ -53,7 +53,7 @@ machine bit_dominates_words(
     dom_stride_words: u64,
     dominator: u64,
     dominated: u64
-) -> bool
+) -> bool8
     requires dom_stride_words >= 1u64 {
     let word_in_row: u64 = dominated >> 6u64;
     let bit_in_word: u64 = dominated & 63u64;
@@ -78,7 +78,7 @@ machine mark_latches_loop(
     edges: @[CfgEdge],
     dominates_mask: @[u64],
     idx: u64,
-    is_latch: @mutable [bool]
+    is_latch: @mutable [bool8]
 )
     requires idx <= edges.length && block_count <= dominates_mask.length && block_count <= is_latch.length
     terminates by edges.length - idx {
@@ -109,8 +109,8 @@ machine push_preds_loop(
     edges: @[CfgEdge],
     node: u32,
     idx: u64,
-    seen: @mutable [bool],
-    in_loop: @mutable [bool],
+    seen: @mutable [bool8],
+    in_loop: @mutable [bool8],
     stack: @mutable [u32],
     stack_len: u64
 ) -> u64
@@ -143,8 +143,8 @@ machine push_preds_loop(
 machine walk_loop_preds(
     block_count: u64,
     edges: @[CfgEdge],
-    seen: @mutable [bool],
-    in_loop: @mutable [bool],
+    seen: @mutable [bool8],
+    in_loop: @mutable [bool8],
     stack: @mutable [u32],
     stack_len: u64,
     budget: u64
@@ -163,7 +163,7 @@ machine walk_loop_preds(
 }
 
 machine clear_bools(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     len: u64,
     idx: u64
 )
@@ -183,8 +183,8 @@ machine mark_loops_from_back_edges(
     edges: @[CfgEdge],
     dominates_mask: @[u64],
     idx: u64,
-    seen: @mutable [bool],
-    in_loop: @mutable [bool],
+    seen: @mutable [bool8],
+    in_loop: @mutable [bool8],
     stack: @mutable [u32]
 )
     requires idx <= edges.length && block_count <= dominates_mask.length && block_count <= seen.length && block_count <= in_loop.length && stack.length > 0u64
@@ -226,9 +226,9 @@ machine dominates_any_latch_loop(
     block_count: u64,
     block_idx: u64,
     dominates_mask: @[u64],
-    is_latch: @[bool],
+    is_latch: @[bool8],
     scan: u64
-) -> bool
+) -> bool8
     requires block_idx < dominates_mask.length && block_count <= is_latch.length && scan <= block_count
     terminates by block_count - scan {
     transition scan < block_count {
@@ -245,10 +245,10 @@ machine dominates_any_latch_loop(
 machine classify_cold_blocks_loop(
     block_count: u64,
     dominates_mask: @[u64],
-    in_loop: @[bool],
-    is_latch: @[bool],
-    has_clobber_call: @[bool],
-    cold_out: @mutable [bool],
+    in_loop: @[bool8],
+    is_latch: @[bool8],
+    has_clobber_call: @[bool8],
+    cold_out: @mutable [bool8],
     idx: u64
 )
     requires idx <= block_count
@@ -260,7 +260,7 @@ machine classify_cold_blocks_loop(
     terminates by block_count - idx {
     transition idx < block_count {
         true -> {
-            let is_cold: bool = in_loop[idx] && has_clobber_call[idx] && !dominates_any_latch_loop(block_count, idx, dominates_mask, is_latch, 0u64);
+            let is_cold: bool8 = in_loop[idx] && has_clobber_call[idx] && !dominates_any_latch_loop(block_count, idx, dominates_mask, is_latch, 0u64);
             cold_out[idx] = is_cold;
             classify_cold_blocks_loop(block_count, dominates_mask, in_loop, is_latch, has_clobber_call, cold_out, idx + 1u64)
         },
@@ -272,7 +272,7 @@ machine edges_in_bounds(
     block_count: u64,
     edges: @[CfgEdge],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= edges.length
     terminates by edges.length - idx {
     transition idx < edges.length {
@@ -291,7 +291,7 @@ machine dominance_reflexive(
     block_count: u64,
     dominates_mask: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires block_count <= dominates_mask.length && idx <= block_count
     terminates by block_count - idx {
     transition idx < block_count {
@@ -309,8 +309,8 @@ public machine find_conditional_cold_call_blocks(
     block_count: u64,
     edges: @[CfgEdge],
     dominates_mask: @[u64],
-    has_clobber_call: @[bool],
-    cold_out: @mutable [bool]
+    has_clobber_call: @[bool8],
+    cold_out: @mutable [bool8]
 )
     requires block_count <= 16u64 && block_count <= dominates_mask.length && block_count <= has_clobber_call.length && block_count <= cold_out.length {
     match !edges_in_bounds(block_count, edges, 0u64) || !dominance_reflexive(block_count, dominates_mask, 0u64) {
@@ -318,7 +318,7 @@ public machine find_conditional_cold_call_blocks(
             clear_bools(cold_out, block_count, 0u64);
         },
         false -> {
-            mutable is_latch: [bool; 16] = [
+            mutable is_latch: [bool8; 16] = [
                 false,
                 false,
                 false,
@@ -336,7 +336,7 @@ public machine find_conditional_cold_call_blocks(
                 false,
                 false
             ];
-            mutable in_loop: [bool; 16] = [
+            mutable in_loop: [bool8; 16] = [
                 false,
                 false,
                 false,
@@ -354,7 +354,7 @@ public machine find_conditional_cold_call_blocks(
                 false,
                 false
             ];
-            mutable seen: [bool; 16] = [
+            mutable seen: [bool8; 16] = [
                 false,
                 false,
                 false,
@@ -409,7 +409,7 @@ machine dominance_words_reflexive(
     dom_stride_words: u64,
     dominates_words: @[u64],
     block_index: u64
-) -> bool
+) -> bool8
     requires dom_stride_words >= 1u64 && block_index <= block_count
     terminates by block_count - block_index {
     transition block_index < block_count {
@@ -428,7 +428,7 @@ machine mark_latches_words_loop(
     edges: @[CfgEdge],
     dominates_words: @[u64],
     edge_index: u64,
-    is_latch: @mutable [bool]
+    is_latch: @mutable [bool8]
 )
     requires dom_stride_words >= 1u64 && edge_index <= edges.length && block_count <= is_latch.length
     terminates by edges.length - edge_index {
@@ -459,8 +459,8 @@ machine mark_loops_words_loop(
     edges: @[CfgEdge],
     dominates_words: @[u64],
     edge_index: u64,
-    seen: @mutable [bool],
-    in_loop: @mutable [bool],
+    seen: @mutable [bool8],
+    in_loop: @mutable [bool8],
     stack: @mutable [u32]
 )
     requires dom_stride_words >= 1u64
@@ -506,9 +506,9 @@ machine dominates_any_latch_words_loop(
     dom_stride_words: u64,
     block_index: u64,
     dominates_words: @[u64],
-    is_latch: @[bool],
+    is_latch: @[bool8],
     scan_index: u64
-) -> bool
+) -> bool8
     requires dom_stride_words >= 1u64 && block_count <= is_latch.length && scan_index <= block_count
     terminates by block_count - scan_index {
     transition scan_index < block_count {
@@ -525,10 +525,10 @@ machine classify_cold_blocks_words_loop(
     block_count: u64,
     dom_stride_words: u64,
     dominates_words: @[u64],
-    in_loop: @[bool],
-    is_latch: @[bool],
-    has_clobber_call: @[bool],
-    cold_out: @mutable [bool],
+    in_loop: @[bool8],
+    is_latch: @[bool8],
+    has_clobber_call: @[bool8],
+    cold_out: @mutable [bool8],
     block_index: u64
 )
     requires dom_stride_words >= 1u64
@@ -540,7 +540,7 @@ machine classify_cold_blocks_words_loop(
     terminates by block_count - block_index {
     transition block_index < block_count {
         true -> {
-            let is_cold: bool = in_loop[block_index] && has_clobber_call[block_index] && !dominates_any_latch_words_loop(
+            let is_cold: bool8 = in_loop[block_index] && has_clobber_call[block_index] && !dominates_any_latch_words_loop(
                 block_count,
                 dom_stride_words,
                 block_index,
@@ -565,12 +565,12 @@ public machine find_conditional_cold_call_blocks_with_scratch(
     dom_stride_words: u64,
     edges: @[CfgEdge],
     dominates_words: @[u64],
-    has_clobber_call: @[bool],
-    is_latch: @mutable [bool],
-    in_loop: @mutable [bool],
-    seen: @mutable [bool],
+    has_clobber_call: @[bool8],
+    is_latch: @mutable [bool8],
+    in_loop: @mutable [bool8],
+    seen: @mutable [bool8],
     stack: @mutable [u32],
-    cold_out: @mutable [bool]
+    cold_out: @mutable [bool8]
 ) -> u32
     requires block_count <= has_clobber_call.length && block_count <= cold_out.length {
     match block_count == 0u64 {
@@ -609,10 +609,10 @@ public machine find_conditional_cold_call_blocks_with_scratch(
 // =========================================================================
 
 machine any_touched_in_range(
-    touches: @[bool],
+    touches: @[bool8],
     start: u64,
     end_inclusive: u64
-) -> bool
+) -> bool8
     requires start <= touches.length && end_inclusive < touches.length
     terminates by touches.length - start {
     transition start <= end_inclusive && start < touches.length {
@@ -627,8 +627,8 @@ machine any_touched_in_range(
 }
 
 machine build_intervals_loop(
-    touches: @[bool],
-    defs_or_pins: @[bool],
+    touches: @[bool8],
+    defs_or_pins: @[bool8],
     call_indices: @[u64],
     idx: u64,
     out: @mutable [CallInterval],
@@ -652,7 +652,7 @@ machine build_intervals_loop(
                                     match call_idx <= prev.end_inst {
                                         true -> IntervalResult { status: INTERVAL_REJECTED, count: 0u64 },
                                         _ -> {
-                                            let can_merge: bool = prev.end_inst < touches.length && !any_touched_in_range(
+                                            let can_merge: bool8 = prev.end_inst < touches.length && !any_touched_in_range(
                                                 touches,
                                                 prev.end_inst + 1u64,
                                                 call_idx
@@ -701,8 +701,8 @@ machine build_intervals_loop(
 }
 
 public machine build_block_call_intervals(
-    touches: @[bool],
-    defs_or_pins: @[bool],
+    touches: @[bool8],
+    defs_or_pins: @[bool8],
     call_indices: @[u64],
     out: @mutable [CallInterval]
 ) -> IntervalResult
@@ -716,9 +716,9 @@ public machine build_block_call_intervals(
 // =========================================================================
 
 public data CallSiteSummary [copy] {
-    is_cold: bool;
-    component_live_across: bool;
-    candidate_live_across: bool;
+    is_cold: bool8;
+    component_live_across: bool8;
+    candidate_live_across: bool8;
     clobbers: UnitMask128;
 }
 
@@ -726,18 +726,18 @@ machine scan_eligibility_loop(
     sites: @[CallSiteSummary],
     class_units: UnitMask128,
     idx: u64,
-    has_cold_cross: bool
-) -> bool
+    has_cold_cross: bool8
+) -> bool8
     requires idx <= sites.length
     terminates by sites.length - idx {
     transition idx < sites.length {
         true -> {
             let s: CallSiteSummary = sites[idx];
-            let hits_class: bool = unit_mask_intersects(s.clobbers, class_units);
+            let hits_class: bool8 = unit_mask_intersects(s.clobbers, class_units);
             match !s.is_cold && hits_class && (s.component_live_across || s.candidate_live_across) {
                 true -> false,
                 _ -> {
-                    let next_cold: bool = has_cold_cross || (s.is_cold && hits_class && s.candidate_live_across);
+                    let next_cold: bool8 = has_cold_cross || (s.is_cold && hits_class && s.candidate_live_across);
                     scan_eligibility_loop(sites, class_units, idx + 1u64, next_cold)
                 }
             }
@@ -749,7 +749,7 @@ machine scan_eligibility_loop(
 public machine candidate_eligible_for_cold_split(
     sites: @[CallSiteSummary],
     class_units: UnitMask128
-) -> bool {
+) -> bool8 {
     scan_eligibility_loop(sites, class_units, 0u64, false)
 }
 
@@ -789,19 +789,19 @@ public data LiveRangeFragmentRow [copy] {
 }
 
 public data CandidateGateInput [copy] {
-    has_entry_fixed_view: bool;
-    is_activation_owner: bool;
-    is_foreign_call_return_transport: bool;
-    has_class_units: bool;
+    has_entry_fixed_view: bool8;
+    is_activation_owner: bool8;
+    is_foreign_call_return_transport: bool8;
+    has_class_units: bool8;
     scalar_kind: u32;
     scalar_bits: u32;
-    constraints_valid: bool;
-    uses_bits_conversion: bool;
-    duplicate_spill_slot: bool;
+    constraints_valid: bool8;
+    uses_bits_conversion: bool8;
+    duplicate_spill_slot: bool8;
 }
 
 public data ColdEmissionPlan [copy] {
-    supported: bool;
+    supported: bool8;
     store_inst_count: u64;
     store_scratch_vregs: u64;
     reload_inst_count: u64;
@@ -844,11 +844,11 @@ public machine spill_width_for_register(
 // Mirrors `is_live_across_call`: rejects if the call defines/use-defs `reg`,
 // otherwise checks half-open fragment containment `[start_point, end_point)`.
 public machine is_live_across_call(
-    call_defines_reg: bool,
+    call_defines_reg: bool8,
     fragments: @[LiveRangeFragmentRow],
     block_id: u32,
     after_point: u32
-) -> bool {
+) -> bool8 {
     match call_defines_reg {
         true -> false,
         _ -> scan_fragments(fragments, block_id, after_point, 0u64)
@@ -859,7 +859,7 @@ public machine is_live_across_call(
         target_block: u32,
         point: u32,
         frag_index: u64
-    ) -> bool
+    ) -> bool8
         requires frag_index <= frags.length
         terminates by frags.length - frag_index {
         transition frag_index < frags.length {
@@ -878,7 +878,7 @@ public machine is_live_across_call(
 // Mirrors `try_split_cold_call_register` candidate pre-filtering gates.
 public machine check_candidate_split_gates(
     input: @CandidateGateInput
-) -> bool {
+) -> bool8 {
     !input.has_entry_fixed_view && !input.is_activation_owner && !input.is_foreign_call_return_transport && input.has_class_units && spill_width_for_register(
         input.scalar_kind,
         input.scalar_bits
@@ -889,8 +889,8 @@ public machine check_candidate_split_gates(
 // emission counts across all `SpillTransferKind` variants.
 public machine plan_cold_store_and_reload_emission(
     transfer_kind: u32,
-    store_has_scratch_operand: bool,
-    load_has_scratch_operand: bool
+    store_has_scratch_operand: bool8,
+    load_has_scratch_operand: bool8
 ) -> ColdEmissionPlan {
     let store_scratch: u64 = match store_has_scratch_operand {
         true -> 1u64,

@@ -13,14 +13,14 @@ public const CPUID_REG_EBX: u8 = 3u8;
 public const X86_CPU_PROBE_MAX_BYTES: u64 = 128u64;
 
 data CpuFeatureProbeSpec [copy] {
-    valid: bool;
+    valid: bool8;
     leaf: u32;
     register_code: u8;
     bit_index: u8;
 }
 
 data RequireMaskResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_len: u64;
     failure_count: u64;
 }
@@ -146,7 +146,7 @@ machine append_mov_reg(
     position: u64,
     source_register: u8,
     destination_register: u8,
-    is_wide: bool
+    is_wide: bool8
 ) -> |selected_form|::AppendResult
     requires position <= output.length && source_register < 16u8 && destination_register < 16u8
     ensures result.next_len <= output.length {
@@ -247,7 +247,7 @@ machine patch_failure_displacements(
     failures: @[u64],
     failure_count: u64,
     failure_index: u64
-) -> bool
+) -> bool8
     requires target_position <= output.length && failure_count <= failures.length && failure_index <= failure_count
     terminates by failure_count - failure_index {
     transition failure_index < failure_count {
@@ -312,7 +312,7 @@ machine emit_avx_state_guard(
     position: u64,
     failures: @mutable [u64],
     failure_count: u64,
-    needs_avx512_state: bool
+    needs_avx512_state: bool8
 ) -> RequireMaskResult
     requires position <= output.length && failure_count <= 1u64 && failures.length >= 3u64
     ensures result.next_len <= output.length && result.failure_count <= 3u64 {
@@ -436,7 +436,7 @@ machine emit_failure_tail_and_epilogue(
             match !step_skip_false.ok {
                 true -> step_skip_false,
                 _ -> {
-                    let patched: bool = patch_failure_displacements(output, step_skip_false.next_len, failures, failure_count, 0u64);
+                    let patched: bool8 = patch_failure_displacements(output, step_skip_false.next_len, failures, failure_count, 0u64);
                     match !patched {
                         true -> |selected_form|::AppendResult { ok: false, next_len: 0u64 },
                         _ -> append_two_bytes(output, step_skip_false.next_len, 0x31u8, 0xc0u8)
@@ -472,8 +472,8 @@ public machine encode_x86_64_cpu_feature_probe(
         true -> |selected_form|::AppendResult { ok: false, next_len: 0u64 },
         _ -> {
             let required_set: |x86_features|::X86FeatureSet = |x86_features|::x86_set_with_implied(|x86_features|::x86_set_from_feature(feature));
-            let needs_avx_state: bool = |x86_features|::x86_set_contains(required_set, |x86_features|::X86_FEAT_AVX);
-            let needs_avx512_state: bool = |x86_features|::x86_set_contains(required_set, |x86_features|::X86_FEAT_AVX512F);
+            let needs_avx_state: bool8 = |x86_features|::x86_set_contains(required_set, |x86_features|::X86_FEAT_AVX);
+            let needs_avx512_state: bool8 = |x86_features|::x86_set_contains(required_set, |x86_features|::X86_FEAT_AVX512F);
             mutable failures: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
             // CPUID overwrites nonvolatile RBX. Preserve it in R11 without touching the stack.

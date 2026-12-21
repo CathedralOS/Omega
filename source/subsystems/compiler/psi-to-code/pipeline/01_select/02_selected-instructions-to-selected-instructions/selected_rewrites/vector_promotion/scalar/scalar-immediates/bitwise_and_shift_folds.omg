@@ -28,40 +28,40 @@ public const SHIFT_KIND_RIGHT_UNSIGNED: u8 = 1u8;
 public const SHIFT_KIND_RIGHT_SIGNED: u8 = 2u8;
 
 public data RewriteDecision [copy] {
-    rewritten: bool;
+    rewritten: bool8;
     target_op: u8;
     source_register: u32;
     immediate_u64: u64;
     shift_or_width: u8;
-    has_constant_result: bool;
+    has_constant_result: bool8;
     constant_result: u64;
-    has_clean_bits: bool;
+    has_clean_bits: bool8;
     result_clean_bits: u8;
-    records_mod64_mask: bool;
+    records_mod64_mask: bool8;
 }
 
 public data LinearOffsetEntry [copy] {
-    active: bool;
+    active: bool8;
     register_id: u32;
     root_register: u32;
     offset_bytes: u64;
 }
 
 public data IndexedByteViewEntry [copy] {
-    active: bool;
+    active: bool8;
     left_register: u32;
     right_register: u32;
     destination_register: u32;
 }
 
 public data ProvenanceFoldEligibility [copy] {
-    is_still_used: bool;
-    is_multi_def: bool;
+    is_still_used: bool8;
+    is_multi_def: bool8;
     definition_block: u32;
     definition_instruction: u32;
     consumer_block: u32;
     consumer_instruction: u32;
-    has_edges_or_obligations: bool;
+    has_edges_or_obligations: bool8;
 }
 
 machine no_rewrite_decision(
@@ -105,14 +105,14 @@ machine trailing_zeros_u64(
 
 public machine is_power_of_two_u64(
     value: u64
-) -> bool {
+) -> bool8 {
     value > 0u64 && (value & (value - 1u64)) == 0u64
 }
 
 // Low-bits contiguous mask `(1 << width) - 1` for `width` in `1..=63`.
 public machine is_low_bit_mask_u64(
     mask: u64
-) -> bool {
+) -> bool8 {
     match mask == 0u64 || mask == 18446744073709551615u64 {
         true -> false,
         false -> (mask & (mask + 1u64)) == 0u64
@@ -124,7 +124,7 @@ public machine register_clean_within(
     clean_bits: @|base|::StampU64Table,
     register_id: u32,
     max_width_bits: u8
-) -> bool {
+) -> bool8 {
     let entry: |cb|::OptU64 = |base|::stamp_get(clean_bits, register_id);
     entry.some && entry.value <= (max_width_bits as u64)
 }
@@ -132,9 +132,9 @@ public machine register_clean_within(
 public machine fold_bitwise_and_with_constant(
     base_register: u32,
     constant_mask: u64,
-    base_clean_known: bool,
+    base_clean_known: bool8,
     base_clean_bits: u8,
-    can_encode_logical_imm: bool
+    can_encode_logical_imm: bool8
 ) -> RewriteDecision {
     let mask_clean_bits: u8 = |base|::bit_width_u64(constant_mask);
     match constant_mask == 0u64 {
@@ -152,12 +152,12 @@ public machine fold_bitwise_and_with_constant(
                 records_mod64_mask: false
             },
         false -> {
-            let low_mask: bool = is_low_bit_mask_u64(constant_mask);
+            let low_mask: bool8 = is_low_bit_mask_u64(constant_mask);
             let low_mask_width: u8 = match low_mask && constant_mask < 18446744073709551615u64 {
                 true -> trailing_zeros_u64(constant_mask + 1u64),
                 false -> 0u8
             };
-            let redundant_copy: bool = constant_mask == 18446744073709551615u64 || (low_mask && base_clean_known && base_clean_bits <= low_mask_width);
+            let redundant_copy: bool8 = constant_mask == 18446744073709551615u64 || (low_mask && base_clean_known && base_clean_bits <= low_mask_width);
             match redundant_copy {
                 true ->
                     RewriteDecision {
@@ -276,10 +276,10 @@ public machine fold_bitwise_and_with_constant(
 }
 
 public machine fold_bitwise_xor_or_with_constant(
-    is_or: bool,
+    is_or: bool8,
     base_register: u32,
     constant_mask: u64,
-    can_encode_logical_imm: bool
+    can_encode_logical_imm: bool8
 ) -> RewriteDecision {
     match constant_mask == 0u64 {
         true ->
@@ -339,9 +339,9 @@ public machine fold_bitwise_xor_or_with_constant(
 public machine fold_zero_extend_width(
     source_register: u32,
     extend_width_bits: u8,
-    has_source_const: bool,
+    has_source_const: bool8,
     source_const: u64,
-    source_clean_known: bool,
+    source_clean_known: bool8,
     source_clean_bits: u8
 ) -> RewriteDecision {
     match extend_width_bits != 8u8 && extend_width_bits != 16u8 && extend_width_bits != 32u8 {
@@ -455,7 +455,7 @@ public machine fold_shift_with_constant(
     base_register: u32,
     shift_amount: u64
 ) -> RewriteDecision {
-    let valid_kind: bool = shift_kind == SHIFT_KIND_LEFT || shift_kind == SHIFT_KIND_RIGHT_UNSIGNED || shift_kind == SHIFT_KIND_RIGHT_SIGNED;
+    let valid_kind: bool8 = shift_kind == SHIFT_KIND_LEFT || shift_kind == SHIFT_KIND_RIGHT_UNSIGNED || shift_kind == SHIFT_KIND_RIGHT_SIGNED;
     match !valid_kind {
         true -> no_rewrite_decision(),
         false ->
@@ -661,7 +661,7 @@ public machine reassociate_byte_view_address(
     indexed_bva: @[IndexedByteViewEntry],
     lhs_register: u32,
     rhs_register: u32,
-    is_pure_provenance: bool,
+    is_pure_provenance: bool8,
     arch: u8
 ) -> RewriteDecision {
     match !is_pure_provenance {
@@ -679,7 +679,7 @@ public machine reassociate_byte_view_address(
 // 1:1 port of dead-constant / dead-mask6 provenance merge eligibility guard.
 public machine should_merge_folded_provenance(
     check: ProvenanceFoldEligibility
-) -> bool {
+) -> bool8 {
     !check.is_still_used && !check.is_multi_def && check.definition_block == check.consumer_block && check.definition_instruction != check.consumer_instruction
         && !check.has_edges_or_obligations
 }

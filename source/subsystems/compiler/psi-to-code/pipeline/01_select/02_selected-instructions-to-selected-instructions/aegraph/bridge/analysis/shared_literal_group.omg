@@ -76,7 +76,7 @@ public data GroupTermNode [copy] {
 public data GroupPremiseLiteral [copy] {
     register_id: u32;
     bits: u64;
-    is_direct_constant: bool;
+    is_direct_constant: bool8;
 }
 
 public data GroupInstRow [copy] {
@@ -88,9 +88,9 @@ public data GroupInstRow [copy] {
     uses: u32;
     imm_value: u64;
     op_param: u8;
-    has_bytes: bool;
+    has_bytes: bool8;
     encoded_bytes: u32;
-    clobbers_flags: bool;
+    clobbers_flags: bool8;
 }
 
 public data GroupEvalStepResult [copy] {
@@ -140,18 +140,18 @@ data GroupSliceCounts [copy] {
 machine word_equal(
     left: GroupWord,
     right: GroupWord
-) -> bool {
+) -> bool8 {
     left.kind == right.kind && left.value == right.value
 }
 
 machine is_exact_inst(
     inst_kind: u8
-) -> bool {
+) -> bool8 {
     inst_kind == GINST_EXACT_ADD_IMM || inst_kind == GINST_EXACT_SUB_IMM || inst_kind == GINST_EXACT_ADD_REG || inst_kind == GINST_EXACT_SUB_REG
 }
 
 public machine target_literal_price(
-    target_is_x86: bool,
+    target_is_x86: bool8,
     bits: u64
 ) -> u32 {
     match target_is_x86 {
@@ -173,7 +173,7 @@ public machine target_literal_price(
 }
 
 machine target_select_price(
-    target_is_x86: bool
+    target_is_x86: bool8
 ) -> u32 {
     match target_is_x86 {
         true -> 7u32,
@@ -182,7 +182,7 @@ machine target_select_price(
 }
 
 machine target_copy_price(
-    target_is_x86: bool
+    target_is_x86: bool8
 ) -> u32 {
     match target_is_x86 {
         true -> 3u32,
@@ -191,7 +191,7 @@ machine target_copy_price(
 }
 
 machine target_subtract_price(
-    target_is_x86: bool
+    target_is_x86: bool8
 ) -> u32 {
     match target_is_x86 {
         true -> 6u32,
@@ -220,7 +220,7 @@ machine find_existing_node_loop(
         false -> node_count,
         true -> {
             let prior: GroupTermNode = nodes[slot_index];
-            let same: bool = prior.op_kind == target_node.op_kind && prior.op_param == target_node.op_param && word_equal(prior.left, target_node.left)
+            let same: bool8 = prior.op_kind == target_node.op_kind && prior.op_param == target_node.op_param && word_equal(prior.left, target_node.left)
                 && word_equal(prior.right, target_node.right);
             match same {
                 true -> slot_index,
@@ -280,7 +280,7 @@ machine mask_group_word(
             match input_word.kind == WORD_KIND_OPERATION && input_word.value < node_count && input_word.value < nodes.length {
                 true -> {
                     let node: GroupTermNode = nodes[input_word.value];
-                    let ok_select: bool = node.op_kind == GOP_SELECT && node.left.kind == WORD_KIND_BITS && node.right.kind == WORD_KIND_BITS
+                    let ok_select: bool8 = node.op_kind == GOP_SELECT && node.left.kind == WORD_KIND_BITS && node.right.kind == WORD_KIND_BITS
                         && (node.left.value | node.right.value) <= mask;
                     match ok_select {
                         true -> GroupEvalStepResult { status: GROUP_STATUS_OK, word: input_word, price: 0u32 },
@@ -313,7 +313,7 @@ machine wrapping_sub_u64(
 machine eval_group_operation(
     nodes: @mutable [GroupTermNode],
     node_count: @mutable u64,
-    target_is_x86: bool,
+    target_is_x86: bool8,
     row: GroupInstRow,
     arg0: GroupWord,
     arg1: GroupWord
@@ -578,7 +578,7 @@ machine evaluate_into_state_loop(
     state_regs: @mutable [u32],
     state_words: @mutable [GroupWord],
     state_count: @mutable u64,
-    target_is_x86: bool,
+    target_is_x86: bool8,
     instructions: @[GroupInstRow],
     inst_index: u64
 ) -> u8
@@ -597,7 +597,7 @@ machine evaluate_into_state_loop(
                 true -> find_state_reg_loop(@state_regs[..], cur_count, row.read1, 0u64),
                 false -> 0u64
             };
-            let args_missing: bool = (row.read_count >= 1u8 && r0_pos >= cur_count) || (row.read_count >= 2u8 && r1_pos >= cur_count);
+            let args_missing: bool8 = (row.read_count >= 1u8 && r0_pos >= cur_count) || (row.read_count >= 2u8 && r1_pos >= cur_count);
             match args_missing {
                 true -> GROUP_STATUS_MISSING_INPUT,
                 false -> {
@@ -613,8 +613,8 @@ machine evaluate_into_state_loop(
                     match step.status != GROUP_STATUS_OK {
                         true -> step.status,
                         false -> {
-                            let expect_clobber: bool = target_is_x86 && row.inst_kind == GINST_EXACT_SUB_REG;
-                            let dup_def: bool = find_state_reg_loop(@state_regs[..], cur_count, row.destination, 0u64) < cur_count;
+                            let expect_clobber: bool8 = target_is_x86 && row.inst_kind == GINST_EXACT_SUB_REG;
+                            let dup_def: bool8 = find_state_reg_loop(@state_regs[..], cur_count, row.destination, 0u64) < cur_count;
                             match !row.has_bytes || row.encoded_bytes != step.price || row.clobbers_flags != expect_clobber || dup_def {
                                 true -> GROUP_STATUS_BAD_COST_EFFECT_OR_DEF,
                                 false ->
@@ -651,7 +651,7 @@ machine orig_defines_reg_loop(
     original: @[GroupInstRow],
     target_reg: u32,
     inst_index: u64
-) -> bool
+) -> bool8
     requires inst_index <= original.length
     terminates by original.length - inst_index {
     match inst_index < original.length {
@@ -690,7 +690,7 @@ machine maybe_record_external_input(
     input_count: @mutable u64
 ) -> u8 {
     let cur_count: u64 = $input_count;
-    let already: bool = find_state_reg_loop(@input_regs[..], cur_count, source_reg, 0u64) < cur_count;
+    let already: bool8 = find_state_reg_loop(@input_regs[..], cur_count, source_reg, 0u64) < cur_count;
     match already || orig_defines_reg_loop(original, source_reg, 0u64) {
         true -> GROUP_STATUS_OK,
         false ->
@@ -751,7 +751,7 @@ machine word_seen_before_loop(
     limit: u64,
     target_word: GroupWord,
     slot_index: u64
-) -> bool
+) -> bool8
     requires slot_index <= limit
     terminates by limit - slot_index {
     match slot_index < limit && slot_index < words.length {
@@ -819,7 +819,7 @@ machine collect_group_members_loop(
 machine row_reads_reg(
     row: GroupInstRow,
     reg: u32
-) -> bool {
+) -> bool8 {
     (row.read_count >= 1u8 && row.read0 == reg) || (row.read_count >= 2u8 && row.read1 == reg)
 }
 
@@ -828,7 +828,7 @@ machine is_seeded_before_first_member_loop(
     first_member: u32,
     bits: u64,
     inst_index: u64
-) -> bool
+) -> bool8
     requires inst_index <= original.length
     terminates by original.length - inst_index {
     match inst_index < original.length {
@@ -852,7 +852,7 @@ machine is_direct_constant_match_loop(
     reg: u32,
     bits: u64,
     slot_index: u64
-) -> bool
+) -> bool8
     requires slot_index <= premises.length
     terminates by premises.length - slot_index {
     match slot_index < premises.length {
@@ -874,7 +874,7 @@ machine stable_partition_direct_step(
     members: @mutable [u32],
     start: u64,
     key_reg: u32,
-    key_is_direct: bool,
+    key_is_direct: bool8,
     pos: u64
 )
     requires start <= pos
@@ -882,7 +882,7 @@ machine stable_partition_direct_step(
     transition pos > start && pos < members.length {
         true -> {
             let prev_reg: u32 = members[pos - 1u64];
-            let prev_is_direct: bool = is_direct_constant_match_loop(premises, prev_reg, bits, 0u64);
+            let prev_is_direct: bool8 = is_direct_constant_match_loop(premises, prev_reg, bits, 0u64);
             transition key_is_direct && !prev_is_direct {
                 true -> {
                     members[pos] = prev_reg;
@@ -917,7 +917,7 @@ machine stable_partition_direct_loop(
     transition slot_index < member_count && slot_index < members.length {
         true -> {
             let key_reg: u32 = members[slot_index];
-            let key_is_direct: bool = is_direct_constant_match_loop(premises, key_reg, bits, 0u64);
+            let key_is_direct: bool8 = is_direct_constant_match_loop(premises, key_reg, bits, 0u64);
             stable_partition_direct_step(premises, bits, members, start, key_reg, key_is_direct, slot_index);
             stable_partition_direct_loop(premises, bits, members, start, member_count, slot_index + 1u64)
         },
@@ -929,7 +929,7 @@ machine find_unique_shared_group_loop(
     input_words: @[GroupWord],
     input_count: u64,
     slot_index: u64,
-    found_any: bool,
+    found_any: bool8,
     found_bits: u64,
     out_bits: @mutable u64
 ) -> u8
@@ -971,7 +971,7 @@ machine member_contains_loop(
     member_count: u64,
     reg: u32,
     slot_index: u64
-) -> bool
+) -> bool8
     requires slot_index <= member_count
     terminates by member_count - slot_index {
     match slot_index < member_count && slot_index < members.length {
@@ -987,7 +987,7 @@ machine member_contains_loop(
 machine any_exact_row_loop(
     original: @[GroupInstRow],
     inst_index: u64
-) -> bool
+) -> bool8
     requires inst_index <= original.length
     terminates by original.length - inst_index {
     match inst_index < original.length {
@@ -1005,14 +1005,14 @@ machine any_mask_reading_member_loop(
     members: @[u32],
     member_count: u64,
     inst_index: u64
-) -> bool
+) -> bool8
     requires inst_index <= original.length
     terminates by original.length - inst_index {
     match inst_index < original.length {
         false -> false,
         true -> {
             let row: GroupInstRow = original[inst_index];
-            let reads_member: bool = (row.read_count >= 1u8 && member_contains_loop(members, member_count, row.read0, 0u64)) || (row.read_count >= 2u8
+            let reads_member: bool8 = (row.read_count >= 1u8 && member_contains_loop(members, member_count, row.read0, 0u64)) || (row.read_count >= 2u8
                 && member_contains_loop(members, member_count, row.read1, 0u64));
             match row.inst_kind == GINST_BITWISE_AND_MASK && reads_member {
                 true -> true,
@@ -1025,7 +1025,7 @@ machine any_mask_reading_member_loop(
 machine all_tail_copies_loop(
     original: @[GroupInstRow],
     inst_index: u64
-) -> bool
+) -> bool8
     requires inst_index <= original.length
     terminates by original.length - inst_index {
     match inst_index < original.length {
@@ -1044,7 +1044,7 @@ machine first_read_in_members_loop(
     member_count: u64,
     inst_index: u64,
     found_reg: @mutable u32
-) -> bool
+) -> bool8
     requires inst_index <= original.length
     terminates by original.length - inst_index {
     match inst_index < original.length {
@@ -1091,7 +1091,7 @@ machine group_proof_applies(
     members: @[u32],
     member_count: u64,
     bits: u64
-) -> bool {
+) -> bool8 {
     match original.length == 0u64 {
         true -> false,
         false ->
@@ -1115,7 +1115,7 @@ machine group_proof_applies(
                                         true -> true,
                                         false -> {
                                             mutable first_reg: u32 = 0u32;
-                                            let has_first: bool = first_read_in_members_loop(original, members, member_count, 0u64, @mutable first_reg);
+                                            let has_first: bool8 = first_read_in_members_loop(original, members, member_count, 0u64, @mutable first_reg);
                                             match member_count > 0u64 && 0u64 < members.length {
                                                 true -> !has_first || first_reg != members[0u64],
                                                 false -> true
@@ -1317,7 +1317,7 @@ machine count_demands_before_loop(
     match inst_index < limit_pos && inst_index < original.length {
         false -> acc,
         true -> {
-            let is_dem: bool = find_state_reg_loop(demand_regs, demand_count, original[inst_index].destination, 0u64) < demand_count;
+            let is_dem: bool8 = find_state_reg_loop(demand_regs, demand_count, original[inst_index].destination, 0u64) < demand_count;
             let next_acc: u64 = match is_dem && acc < 18446744073709551615u64 {
                 true -> acc + 1u64,
                 false -> acc
@@ -1335,12 +1335,12 @@ machine find_unique_latest_winner_loop(
     members: @[u32],
     member_count: u64,
     slot_index: u64,
-    has_best: bool,
+    has_best: bool8,
     best_limit: u64,
     best_reg: u32,
-    tied: bool,
+    tied: bool8,
     out_reg: @mutable u32
-) -> bool
+) -> bool8
     requires slot_index <= member_count
     terminates by member_count - slot_index {
     match slot_index < member_count && slot_index < members.length {
@@ -1411,16 +1411,16 @@ machine exact_row_present_in_original_loop(
     original: @[GroupInstRow],
     target: GroupInstRow,
     inst_index: u64
-) -> bool
+) -> bool8
     requires inst_index <= original.length
     terminates by original.length - inst_index {
     match inst_index < original.length {
         false -> false,
         true -> {
             let prior: GroupInstRow = original[inst_index];
-            let same_reads: bool = prior.read_count == target.read_count && (prior.read_count < 1u8 || prior.read0 == target.read0) && (prior.read_count < 2u8
+            let same_reads: bool8 = prior.read_count == target.read_count && (prior.read_count < 1u8 || prior.read0 == target.read0) && (prior.read_count < 2u8
                 || prior.read1 == target.read1);
-            let same_op: bool = prior.inst_kind == target.inst_kind && prior.imm_value == target.imm_value && prior.op_param == target.op_param
+            let same_op: bool8 = prior.inst_kind == target.inst_kind && prior.imm_value == target.imm_value && prior.op_param == target.op_param
                 && same_reads;
             match same_op {
                 true -> true,
@@ -1439,9 +1439,9 @@ machine check_retained_row_reads(
     placed_count: u64,
     members: @[u32],
     member_count: u64,
-    has_source: bool,
+    has_source: bool8,
     source_reg: u32,
-    select_pending: @mutable bool
+    select_pending: @mutable bool8
 ) -> u8 {
     let s0: u8 = match row.read_count >= 1u8 {
         false -> GROUP_STATUS_OK,
@@ -1453,7 +1453,7 @@ machine check_retained_row_reads(
                     match !word_equal(placed_words[pos0], group_word) {
                         true -> GROUP_STATUS_OK,
                         false -> {
-                            let sel_ok: bool = $select_pending && row.inst_kind == first_orig.inst_kind && row.op_param == first_orig.op_param
+                            let sel_ok: bool8 = $select_pending && row.inst_kind == first_orig.inst_kind && row.op_param == first_orig.op_param
                                 && first_orig.read_count >= 1u8 && member_contains_loop(members, member_count, first_orig.read0, 0u64) && has_source
                                 && row.read0 == source_reg;
                             match sel_ok {
@@ -1481,7 +1481,7 @@ machine check_retained_row_reads(
                             match !word_equal(placed_words[pos1], group_word) {
                                 true -> GROUP_STATUS_OK,
                                 false -> {
-                                    let sel_ok: bool = $select_pending && row.inst_kind == first_orig.inst_kind && row.op_param == first_orig.op_param
+                                    let sel_ok: bool8 = $select_pending && row.inst_kind == first_orig.inst_kind && row.op_param == first_orig.op_param
                                         && first_orig.read_count >= 2u8 && member_contains_loop(members, member_count, first_orig.read1, 0u64)
                                         && has_source && row.read1 == source_reg;
                                     match sel_ok {
@@ -1505,13 +1505,13 @@ machine check_retained_rows_loop(
     retained: @[GroupInstRow],
     group_word: GroupWord,
     bits: u64,
-    has_primary: bool,
+    has_primary: bool8,
     primary_reg: u32,
-    has_winner: bool,
+    has_winner: bool8,
     winner_reg: u32,
-    has_source: @mutable bool,
+    has_source: @mutable bool8,
     source_reg: @mutable u32,
-    select_pending: @mutable bool,
+    select_pending: @mutable bool8,
     inst_index: u64,
     placed_regs: @[u32],
     placed_words: @[GroupWord],
@@ -1542,7 +1542,7 @@ machine check_retained_rows_loop(
                                 true ->
                                     match has_primary && row.destination == primary_reg {
                                         true -> {
-                                            let primary_ok: bool = match has_winner {
+                                            let primary_ok: bool8 = match has_winner {
                                                 true -> row.inst_kind == GINST_COPY_I64 && row.read_count == 1u8 && row.read0 == winner_reg,
                                                 false -> row.inst_kind == GINST_MATERIALIZE_U64 && row.read_count == 0u8 && row.imm_value == bits
                                             };
@@ -1577,8 +1577,8 @@ machine check_retained_rows_loop(
                                             }
                                         },
                                         false -> {
-                                            let is_group_out: bool = member_contains_loop(group_outputs, group_output_count, row.destination, 0u64);
-                                            let copy_ok: bool = is_group_out && row.inst_kind == GINST_COPY_I64 && row.read_count == 1u8 && has_primary
+                                            let is_group_out: bool8 = member_contains_loop(group_outputs, group_output_count, row.destination, 0u64);
+                                            let copy_ok: bool8 = is_group_out && row.inst_kind == GINST_COPY_I64 && row.read_count == 1u8 && has_primary
                                                 && row.read0 == primary_reg;
                                             match copy_ok {
                                                 false -> GROUP_STATUS_WRONG_SHARED_OUTPUT_COPY,
@@ -1683,13 +1683,13 @@ machine check_group_placement(
                 true -> out_status,
                 false -> {
                     let cur_out_count: u64 = $group_output_count;
-                    let has_primary: bool = cur_out_count > 0u64 && 0u64 < group_outputs.length;
+                    let has_primary: bool8 = cur_out_count > 0u64 && 0u64 < group_outputs.length;
                     let primary_reg: u32 = match has_primary {
                         true -> group_outputs[0u64],
                         false -> 0u32
                     };
                     mutable winner_reg: u32 = 0u32;
-                    let has_winner: bool = find_unique_latest_winner_loop(
+                    let has_winner: bool8 = find_unique_latest_winner_loop(
                         original,
                         demand_regs,
                         demand_count,
@@ -1702,9 +1702,9 @@ machine check_group_placement(
                         false,
                         @mutable winner_reg
                     );
-                    mutable has_source: bool = has_winner;
+                    mutable has_source: bool8 = has_winner;
                     mutable source_reg: u32 = winner_reg;
-                    mutable select_pending: bool = cur_out_count <= 1u64;
+                    mutable select_pending: bool8 = cur_out_count <= 1u64;
                     let first_orig: GroupInstRow = original[0u64];
                     let init_status: u8 = match select_pending {
                         true ->
@@ -1786,14 +1786,14 @@ machine check_group_placement(
 machine any_applicable_anchor_loop(
     original: @[GroupInstRow],
     inst_index: u64
-) -> bool
+) -> bool8
     requires inst_index <= original.length
     terminates by original.length - inst_index {
     match inst_index < original.length {
         false -> false,
         true -> {
             let row: GroupInstRow = original[inst_index];
-            let anchor: bool = is_exact_inst(row.inst_kind) || (row.inst_kind == GINST_SELECT_I64 && row.op_param <= COND_U64_GE) || (row.inst_kind == GINST_MATERIALIZE_U64
+            let anchor: bool8 = is_exact_inst(row.inst_kind) || (row.inst_kind == GINST_SELECT_I64 && row.op_param <= COND_U64_GE) || (row.inst_kind == GINST_MATERIALIZE_U64
                 && row.read_count == 0u8);
             match anchor {
                 true -> true,
@@ -1806,7 +1806,7 @@ machine any_applicable_anchor_loop(
 machine any_retained_nonzero_uses_loop(
     retained: @[GroupInstRow],
     inst_index: u64
-) -> bool
+) -> bool8
     requires inst_index <= retained.length
     terminates by retained.length - inst_index {
     match inst_index < retained.length {
@@ -1820,10 +1820,10 @@ machine any_retained_nonzero_uses_loop(
 }
 
 machine prove_shared_literal_group_core(
-    target_is_x86: bool,
+    target_is_x86: bool8,
     original: @[GroupInstRow],
     premises: @[GroupPremiseLiteral],
-    is_rewrite: bool,
+    is_rewrite: bool8,
     before_bytes: u32,
     after_bytes: u32,
     retained: @[GroupInstRow],
@@ -1897,7 +1897,7 @@ machine prove_shared_literal_group_core(
                                 false -> {
                                     match member_count > 0u64 && 0u64 < members.length {
                                         true -> {
-                                            let seeded: bool = is_seeded_before_first_member_loop(original, members[0u64], shared_bits, 0u64);
+                                            let seeded: bool8 = is_seeded_before_first_member_loop(original, members[0u64], shared_bits, 0u64);
                                             let part_start: u64 = match seeded {
                                                 true -> 0u64,
                                                 false -> 1u64
@@ -2111,10 +2111,10 @@ machine prove_shared_literal_group_core(
 // `GROUP_STATUS_CAPACITY_EXCEEDED` fail-closed when any caller scratch slice
 // is too small.
 public machine prove_shared_literal_group_slice(
-    target_is_x86: bool,
+    target_is_x86: bool8,
     original: @[GroupInstRow],
     premises: @[GroupPremiseLiteral],
-    is_rewrite: bool,
+    is_rewrite: bool8,
     before_bytes: u32,
     after_bytes: u32,
     retained: @[GroupInstRow],
@@ -2166,10 +2166,10 @@ public machine prove_shared_literal_group_slice(
 // shared-literal group discovery, `applies` filter, and optional rewrite
 // verification via `evaluate` + `check_group_placement`).
 public machine prove_shared_literal_group(
-    target_is_x86: bool,
+    target_is_x86: bool8,
     original: @[GroupInstRow],
     premises: @[GroupPremiseLiteral],
-    is_rewrite: bool,
+    is_rewrite: bool8,
     before_bytes: u32,
     after_bytes: u32,
     retained: @[GroupInstRow],

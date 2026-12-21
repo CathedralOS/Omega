@@ -10,10 +10,10 @@ public const BLT_ERR_NUMERIC_DISAGREES: u32 = 5u32;
 
 public data DirectBoundaryLeafSummary [copy] {
     plan_digest: u64;
-    calling_custody_ok: bool;
+    calling_custody_ok: bool8;
     satisfied_schema_digest: u64;
-    is_intrinsic_execution: bool;
-    has_execution: bool;
+    is_intrinsic_execution: bool8;
+    has_execution: bool8;
     execution_id: u32;
 }
 
@@ -23,11 +23,11 @@ public data SelectedCompilerBuiltin [copy] {
     selection_digest: u64;
     artifact_psi: u64;
     boundary_id: u32;
-    has_identity: bool;
+    has_identity: bool8;
     identity: u32;
-    has_format: bool;
+    has_format: bool8;
     format_code: u8;
-    has_override_schema: bool;
+    has_override_schema: bool8;
     satisfied_schema_digest: u64;
 }
 
@@ -86,7 +86,7 @@ public machine empty_builtin(
 public machine builtin_belongs_to(
     builtin: SelectedCompilerBuiltin,
     selection_digest: u64
-) -> bool {
+) -> bool8 {
     builtin.selection_digest == selection_digest
 }
 
@@ -99,14 +99,14 @@ public machine select_one_compiler_builtin(
     selection_digest: u64,
     artifact_psi: u64,
     boundary_id: u32,
-    has_row_exec: bool,
+    has_row_exec: bool8,
     row_exec_id: u32,
-    external_ok: bool,
-    external_has_exec: bool,
+    external_ok: bool8,
+    external_has_exec: bool8,
     external_exec_id: u32,
-    boundary_has_numeric: bool,
+    boundary_has_numeric: bool8,
     boundary_numeric_exec_id: u32,
-    has_format: bool,
+    has_format: bool8,
     format_code: u8,
     direct_leaves: @[DirectBoundaryLeafSummary]
 ) -> SelectOneBuiltinOutcome {
@@ -123,14 +123,14 @@ public machine select_one_compiler_builtin(
                                 builtin: empty_builtin()
                             },
                         false -> {
-                            let exec_matches: bool = leaf.is_intrinsic_execution && leaf.has_execution == has_row_exec && (!has_row_exec || leaf.execution_id == row_exec_id);
+                            let exec_matches: bool8 = leaf.is_intrinsic_execution && leaf.has_execution == has_row_exec && (!has_row_exec || leaf.execution_id == row_exec_id);
                             transition (leaf.satisfied_schema_digest != semantic_schema_digest || !exec_matches) {
                                 true -> SelectOneBuiltinOutcome {
                                         status: BLT_ERR_DIRECT_SETTLEMENT_DRIFT,
                                         builtin: empty_builtin()
                                     },
                                 false -> {
-                                    let num_ok: bool = !boundary_has_numeric || (has_row_exec && row_exec_id == boundary_numeric_exec_id);
+                                    let num_ok: bool8 = !boundary_has_numeric || (has_row_exec && row_exec_id == boundary_numeric_exec_id);
                                     transition (!num_ok) {
                                         true -> SelectOneBuiltinOutcome { status: BLT_ERR_NUMERIC_DISAGREES, builtin: empty_builtin() },
                                         false ->
@@ -160,7 +160,7 @@ public machine select_one_compiler_builtin(
                     transition (!external_ok) {
                         true -> SelectOneBuiltinOutcome { status: BLT_ERR_EXTERNAL_FAILED, builtin: empty_builtin() },
                         false -> {
-                            let num_ok: bool = !boundary_has_numeric || (external_has_exec && external_exec_id == boundary_numeric_exec_id);
+                            let num_ok: bool8 = !boundary_has_numeric || (external_has_exec && external_exec_id == boundary_numeric_exec_id);
                             transition (!num_ok) {
                                 true -> SelectOneBuiltinOutcome { status: BLT_ERR_NUMERIC_DISAGREES, builtin: empty_builtin() },
                                 false ->

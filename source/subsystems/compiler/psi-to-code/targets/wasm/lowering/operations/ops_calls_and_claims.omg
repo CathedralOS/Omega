@@ -11,9 +11,9 @@ public data ByteSeqReadSpec [copy] {
     index_local: u32;
     length_local: u32;
     dst_local: u32;
-    index_is_i64: bool;
-    length_is_i64: bool;
-    is_memory64: bool;
+    index_is_i64: bool8;
+    length_is_i64: bool8;
+    is_memory64: bool8;
 }
 
 public data EstablishClaimOpSpec [copy] {
@@ -30,7 +30,7 @@ public data EstablishClaimOpSpec [copy] {
     tmp_addr_b: u32;
     ok_local: u32;
     sret_ptr_local: u32;
-    is_memory64: bool;
+    is_memory64: bool8;
 }
 
 public data SplitClaimOpSpec [copy] {
@@ -50,7 +50,7 @@ public data SplitClaimOpSpec [copy] {
     src_ptr_local: u32;
     src_len_local: u32;
     sret_ptr_local: u32;
-    is_memory64: bool;
+    is_memory64: bool8;
 }
 
 public data MergeClaimOpSpec [copy] {
@@ -67,7 +67,7 @@ public data MergeClaimOpSpec [copy] {
     rp_local: u32;
     rl_local: u32;
     sret_ptr_local: u32;
-    is_memory64: bool;
+    is_memory64: bool8;
 }
 
 machine push_op(
@@ -90,7 +90,7 @@ machine emit_addr_const(
     out_ops: @mutable [|am|::WasmOp],
     cur: |am|::EmitStreamResult,
     value: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires cur.count <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -103,7 +103,7 @@ machine emit_addr_const(
 machine emit_addr_add(
     out_ops: @mutable [|am|::WasmOp],
     cur: |am|::EmitStreamResult,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires cur.count <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -116,7 +116,7 @@ machine emit_addr_add(
 machine emit_addr_sub(
     out_ops: @mutable [|am|::WasmOp],
     cur: |am|::EmitStreamResult,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires cur.count <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -129,7 +129,7 @@ machine emit_addr_sub(
 machine emit_addr_eq(
     out_ops: @mutable [|am|::WasmOp],
     cur: |am|::EmitStreamResult,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires cur.count <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -143,7 +143,7 @@ machine emit_addr_load(
     out_ops: @mutable [|am|::WasmOp],
     cur: |am|::EmitStreamResult,
     offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires cur.count <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -157,7 +157,7 @@ machine emit_addr_store(
     out_ops: @mutable [|am|::WasmOp],
     cur: |am|::EmitStreamResult,
     offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires cur.count <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -182,7 +182,7 @@ machine emit_push_as_i64(
     out_ops: @mutable [|am|::WasmOp],
     cur: |am|::EmitStreamResult,
     local_idx: u32,
-    is_i64: bool
+    is_i64: bool8
 ) -> |am|::EmitStreamResult
     requires cur.count <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -197,8 +197,8 @@ machine emit_push_as_addr(
     out_ops: @mutable [|am|::WasmOp],
     cur: |am|::EmitStreamResult,
     local_idx: u32,
-    val_is_i64: bool,
-    is_memory64: bool
+    val_is_i64: bool8,
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires cur.count <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -244,8 +244,8 @@ public machine emit_byte_sequence_length_op(
     offset: u64,
     pointer_size: u64,
     dst_local: u32,
-    dst_is_i64: bool,
-    is_memory64: bool
+    dst_is_i64: bool8,
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length && offset <= 0xFFFFFFFFFFFFFFEFu64 && pointer_size <= 16u64
     ensures result.count <= out_ops.length {
@@ -285,13 +285,13 @@ public machine emit_element_view_fixed_array_op(
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64,
     length_local: u32,
-    length_is_i64: bool,
+    length_is_i64: bool8,
     extent: u64,
     dst_place_local: u32,
     src_place_local: u32,
     src_offset: u64,
     ref_addr_offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -311,7 +311,7 @@ public machine emit_call_direct_result(
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64,
     wasm_func_idx: u32,
-    has_scalar_result: bool,
+    has_scalar_result: bool8,
     result_local: u32,
     drop_count: u64
 ) -> |am|::EmitStreamResult
@@ -332,7 +332,7 @@ public machine emit_call_indirect_guarded(
     desc_local: u32,
     type_idx: u32,
     table_idx: u32,
-    has_scalar_result: bool,
+    has_scalar_result: bool8,
     result_local: u32
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
@@ -355,8 +355,8 @@ public machine emit_select_machine_slot(
     start_cursor: u64,
     slot: u32,
     dst_local: u32,
-    as_address: bool,
-    is_memory64: bool
+    as_address: bool8,
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {

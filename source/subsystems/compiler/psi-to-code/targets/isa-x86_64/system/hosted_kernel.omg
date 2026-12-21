@@ -13,7 +13,7 @@ public machine interrupt_return_bytes(
 }
 
 public data WriteLineEncoded [copy] {
-    ok: bool;
+    ok: bool8;
     total_len: u64;
     data_start: u64;
     data_end: u64;

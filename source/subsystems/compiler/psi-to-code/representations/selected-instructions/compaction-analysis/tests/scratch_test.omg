@@ -26,7 +26,7 @@ public machine with_scratch_bufs<const Test: ScratchTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -354,7 +354,7 @@ machine remove_even_overflow_slice_batch(
     overflow_vals: @mutable [u64],
     idx: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires stamps.length == values.length
         && overflow_keys.length == overflow_vals.length
         && state.dense_len <= stamps.length
@@ -389,7 +389,7 @@ machine verify_overflow_slice_after_remove(
     overflow_vals: @[u64],
     idx: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires stamps.length == values.length
         && overflow_keys.length == overflow_vals.length
         && state.dense_len <= stamps.length
@@ -401,7 +401,7 @@ machine verify_overflow_slice_after_remove(
         true -> {
             let key: u32 = (20000u64 + idx * 11u64) as u32;
             let got: |sc|::ScratchOptionalU64 = |sc|::stamp_map_get_from(state, stamps, values, overflow_keys, overflow_vals, key);
-            let ok: bool = match (idx & 1u64) == 0u64 {
+            let ok: bool8 = match (idx & 1u64) == 0u64 {
                 true -> !got.present && !|sc|::stamp_map_contains_key_from(state, stamps, overflow_keys, key),
                 _ -> got.present && got.value == idx * 5u64 && |sc|::stamp_map_contains_key_from(state, stamps, overflow_keys, key)
             };
@@ -436,7 +436,7 @@ machine check_sorted_slice_range(
     len: u64,
     idx: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires len <= items.length && idx <= limit
     terminates by limit - idx {
     transition idx < limit {

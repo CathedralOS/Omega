@@ -48,7 +48,7 @@ public trait PsiartMultifuncBridgeTests {
 }
 
 machine require_ok(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -227,7 +227,7 @@ public machine test_checked_integer_helper_keeps_seals_after_dense_value_renamin
         ty,
         first,
         one
-    ));
+    ) == true);
     require_ok(!compile_helper(bufs));
     require_ok(|canonical_publish|::canonical_push_safety_int_seal_with_facts(
         @mutable bufs.publish_input,
@@ -240,7 +240,7 @@ public machine test_checked_integer_helper_keeps_seals_after_dense_value_renamin
         ty,
         first,
         one
-    ));
+    ) == true);
     require_ok(compile_helper(bufs));
     let add: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[5];
     let shift: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[6];
@@ -314,10 +314,10 @@ public machine test_divisor_proof_preserves_each_overflow_policy(
     let ty: |scalar_body|::ScalarType = |scalar_body|::unsigned_type(64);
     let one: |facts|::OperandFact = |facts|::OperandFact { is_const: true, lo_mag: 1, .. };
     let unknown: |facts|::OperandFact = |facts|::OperandFact { .. };
-    require_ok(|canonical_publish|::canonical_push_safety_int_seal_with_facts(@mutable bufs.publish_input, 2, 1, division, 3146, 2, ty, ty, unknown, one));
+    require_ok(|canonical_publish|::canonical_push_safety_int_seal_with_facts(@mutable bufs.publish_input, 2, 1, division, 3146, 2, ty, ty, unknown, one) == true);
     require_ok(!compile_helper(bufs));
     require_ok(!compile_for_profile(bufs, |target_profile_mod|::PROFILE_WASM32_FREESTANDING));
-    require_ok(|canonical_publish|::canonical_push_safety_int_seal_with_facts(@mutable bufs.publish_input, 2, 2, remainder, 3146, 2, ty, ty, unknown, one));
+    require_ok(|canonical_publish|::canonical_push_safety_int_seal_with_facts(@mutable bufs.publish_input, 2, 2, remainder, 3146, 2, ty, ty, unknown, one) == true);
     require_ok(compile_for_profile(bufs, |target_profile_mod|::PROFILE_WASM32_FREESTANDING));
     require_ok(compile_helper(bufs));
     let q: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[5];
@@ -363,7 +363,7 @@ public machine test_exact_cast_and_widen_preserve_their_carriers(
 
     require_ok(!compile_helper(bufs));
     let value: |facts|::OperandFact = |facts|::OperandFact { is_const: true, lo_mag: 41, .. };
-    require_ok(|canonical_publish|::canonical_push_exact_cast_seal(@mutable bufs.publish_input, 2, 1, 3146, word, byte, value));
+    require_ok(|canonical_publish|::canonical_push_exact_cast_seal(@mutable bufs.publish_input, 2, 1, 3146, word, byte, value) == true);
     require_ok(compile_helper(bufs));
     let cast_op: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[4];
     let widen: |abstract_ir|::AdmittedOpInput = bufs.bridge_workspace.input_program.operations[5];
@@ -376,7 +376,7 @@ public machine test_exact_cast_and_widen_preserve_their_carriers(
 
 machine compile_helper(
     state: @mutable PsiartMultifuncTestBufs
-) -> bool
+) -> bool8
     crashes? Trap {
     compile_for_profile(state, |target_profile_mod|::PROFILE_LINUX_X64)
 }
@@ -384,7 +384,7 @@ machine compile_helper(
 machine compile_for_profile(
     state: @mutable PsiartMultifuncTestBufs,
     profile: u8
-) -> bool
+) -> bool8
     crashes? Trap {
     let published: |canonical_publish|::CanonicalPublishResult = |canonical_publish|::publish_canonical_psiart_v4(
         @state.publish_input,
@@ -845,7 +845,7 @@ public machine test_record_identity_returns_the_carrier_and_checks_result_owners
         input.blocks.rows[1].first_op = 5;
         input.blocks.rows[1].op_count = 0;
         input.blocks.rows[1].exit = |scalar_body|::ScalarExit::ReturnUnit { edge: 1 };
-        require_ok(|canonical_publish|::push_structural_return(input, 1, 1, 3));
+        require_ok(|canonical_publish|::push_structural_return(input, 1, 1, 3) == true);
         input.machines[1].block_ext_count = 1;
     }
 }
@@ -1283,7 +1283,7 @@ machine text_has_pair(
     b0: u8,
     b1: u8,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= 4096u64 && len <= bytes.length && idx <= len
     terminates by len - idx {
     transition idx + 1u64 < len {
@@ -1301,7 +1301,7 @@ machine text_has_u32(
     len: u64,
     word: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= 4096u64 && len <= bytes.length && idx <= len
     terminates by len - idx {
     transition idx + 3u64 < len {

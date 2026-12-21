@@ -41,10 +41,10 @@ const FFP_U32_MAX: u64 = 4294967295u64;
 
 public data AccessViewPlanRow [copy] {
     carrier_id: u64;
-    schema_found: bool;
-    schema_owner_matches: bool;
-    schema_is_record: bool;
-    unique_live_address_field: bool;
+    schema_found: bool8;
+    schema_owner_matches: bool8;
+    schema_is_record: bool8;
+    unique_live_address_field: bool8;
     field_identity: u64;
     view_fields_start: u64;
     view_fields_len: u64;
@@ -52,16 +52,16 @@ public data AccessViewPlanRow [copy] {
 
 public data AccessViewFieldRow [copy] {
     schema_field: u64;
-    has_read_accessor: bool;
-    access_slot_found: bool;
-    slot_allows_read: bool;
-    has_descriptor_offset: bool;
+    has_read_accessor: bool8;
+    access_slot_found: bool8;
+    slot_allows_read: bool8;
+    has_descriptor_offset: bool8;
     descriptor_offset: u64;
-    has_region_offset: bool;
+    has_region_offset: bool8;
     region_offset: u64;
-    has_region_length: bool;
+    has_region_length: bool8;
     region_length: u64;
-    has_descriptor_length: bool;
+    has_descriptor_length: bool8;
     descriptor_length: u64;
 }
 
@@ -72,8 +72,8 @@ public data AccessViewFieldOutcome [copy] {
 
 public data ParamQualRow [copy] {
     domain_id: u64;
-    is_root_empty_steps: bool;
-    is_projected: bool;
+    is_root_empty_steps: bool8;
+    is_projected: bool8;
 }
 
 public data ParamSupplyRow [copy] {
@@ -83,29 +83,29 @@ public data ParamSupplyRow [copy] {
 }
 
 public data LifecycleCarrierPlan [copy] {
-    matches_target_profile: bool;
+    matches_target_profile: bool8;
     plan_schema_id: u64;
-    matches_carrier_view: bool;
-    has_boundary_issuer: bool;
-    admits_view_extent: bool;
+    matches_carrier_view: bool8;
+    has_boundary_issuer: bool8;
+    admits_view_extent: bool8;
 }
 
 public data DomainNodeRow [copy] {
     domain_id: u64;
     carrier_id: u64;
-    is_sealed: bool;
-    external_entry_supplies: bool;
+    is_sealed: bool8;
+    external_entry_supplies: bool8;
     routes_start: u64;
     routes_len: u64;
 }
 
 public data DomainRouteEdge [copy] {
     kind: u8;
-    authorizes_checked_body: bool;
-    native_binding_admitted: bool;
-    handoff_boundary_supplies: bool;
-    external_entry_supplies: bool;
-    wrapper_closure_valid: bool;
+    authorizes_checked_body: bool8;
+    native_binding_admitted: bool8;
+    handoff_boundary_supplies: bool8;
+    external_entry_supplies: bool8;
+    wrapper_closure_valid: bool8;
     // For VIEW_EXTENT / EXACT_MACHINE_WRAPPER / PARENT_TABLE_PROJECTION:
     // indexes into `DomainNodeRow` for child extent or parent table domains (any one admitted).
     deps_start: u64;
@@ -228,12 +228,12 @@ public machine resolve_access_view_function_field(
                                                                                 true ->
                                                                                     AccessViewFieldOutcome { status: AV_ERR_NOT_READABLE, byte_offset: 0u32 },
                                                                                 false -> {
-                                                                                    let has_off: bool = vf.has_descriptor_offset || vf.has_region_offset;
+                                                                                    let has_off: bool8 = vf.has_descriptor_offset || vf.has_region_offset;
                                                                                     let off_val: u64 = match vf.has_descriptor_offset {
                                                                                         true -> vf.descriptor_offset,
                                                                                         false -> vf.region_offset
                                                                                     };
-                                                                                    let has_len: bool = vf.has_region_length || vf.has_descriptor_length;
+                                                                                    let has_len: bool8 = vf.has_region_length || vf.has_descriptor_length;
                                                                                     let len_val: u64 = match vf.has_region_length {
                                                                                         true -> vf.region_length,
                                                                                         false -> vf.descriptor_length
@@ -287,8 +287,8 @@ public machine resolve_access_view_function_field(
 // ---------------------------------------------------------------------------
 
 public data DenseSetInsertResult [copy] {
-    ok: bool;
-    inserted: bool;
+    ok: bool8;
+    inserted: bool8;
     overflow_len: u64;
 }
 
@@ -353,7 +353,7 @@ public machine dense_machine_set_contains(
     overflow: @[u64],
     overflow_len: u64,
     id: u64
-) -> bool
+) -> bool8
     requires overflow_len <= overflow.length {
     let word_idx: u64 = id >> 6u64;
     match word_idx < words.length {
@@ -406,7 +406,7 @@ public machine dense_machine_set_insert(
 
 machine is_readable_access(
     access: u8
-) -> bool {
+) -> bool8 {
     access == ACCESS_OWNED || access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW
 }
 
@@ -415,7 +415,7 @@ machine quals_has_root_domain(
     idx: u64,
     end: u64,
     domain_id: u64
-) -> bool
+) -> bool8
     requires end <= quals.length
     requires idx <= end
     terminates by end - idx {
@@ -436,7 +436,7 @@ machine quals_has_any_domain(
     idx: u64,
     end: u64,
     domain_id: u64
-) -> bool
+) -> bool8
     requires end <= quals.length
     requires idx <= end
     terminates by end - idx {
@@ -454,7 +454,7 @@ public machine parameter_has_root_qualification(
     param: ParamSupplyRow,
     quals: @[ParamQualRow],
     domain_id: u64
-) -> bool {
+) -> bool8 {
     match param.quals_start <= quals.length && param.quals_len <= quals.length - param.quals_start {
         false -> false,
         true -> quals_has_root_domain(quals, param.quals_start, param.quals_start + param.quals_len, domain_id)
@@ -465,7 +465,7 @@ public machine parameter_supplies_domain(
     param: ParamSupplyRow,
     quals: @[ParamQualRow],
     domain_id: u64
-) -> bool {
+) -> bool8 {
     match is_readable_access(param.access) && param.quals_start <= quals.length && param.quals_len <= quals.length - param.quals_start {
         false -> false,
         true -> quals_has_any_domain(quals, param.quals_start, param.quals_start + param.quals_len, domain_id)
@@ -477,7 +477,7 @@ machine any_param_supplies_domain(
     idx: u64,
     quals: @[ParamQualRow],
     domain_id: u64
-) -> bool
+) -> bool8
     requires idx <= params.length
     terminates by params.length - idx {
     match idx < params.length {
@@ -491,11 +491,11 @@ machine any_param_supplies_domain(
 }
 
 public machine machine_supplies_domain(
-    has_declaration: bool,
+    has_declaration: bool8,
     params: @[ParamSupplyRow],
     quals: @[ParamQualRow],
     domain_id: u64
-) -> bool {
+) -> bool8 {
     has_declaration && any_param_supplies_domain(params, 0u64, quals, domain_id)
 }
 
@@ -503,7 +503,7 @@ public machine boundary_supplies_domain(
     params: @[ParamSupplyRow],
     quals: @[ParamQualRow],
     domain_id: u64
-) -> bool {
+) -> bool8 {
     any_param_supplies_domain(params, 0u64, quals, domain_id)
 }
 
@@ -515,15 +515,15 @@ machine check_lifecycle_plans_step(
     plans: @[LifecycleCarrierPlan],
     idx: u64,
     carrier_id: u64,
-    saw_matching: bool
-) -> bool
+    saw_matching: bool8
+) -> bool8
     requires idx <= plans.length
     terminates by plans.length - idx {
     match idx < plans.length {
         false -> saw_matching,
         true -> {
             let p: LifecycleCarrierPlan = plans[idx];
-            let produces_carrier: bool = p.plan_schema_id == carrier_id || p.matches_carrier_view;
+            let produces_carrier: bool8 = p.plan_schema_id == carrier_id || p.matches_carrier_view;
             match !p.matches_target_profile || !produces_carrier {
                 true -> check_lifecycle_plans_step(plans, idx + 1u64, carrier_id, saw_matching),
                 false ->
@@ -537,11 +537,11 @@ machine check_lifecycle_plans_step(
 }
 
 public machine admits_access_view_table(
-    is_access_view_carrier: bool,
-    has_local_access_view_establishment: bool,
+    is_access_view_carrier: bool8,
+    has_local_access_view_establishment: bool8,
     carrier_id: u64,
     lifecycle_plans: @[LifecycleCarrierPlan]
-) -> bool {
+) -> bool8 {
     match !is_access_view_carrier || has_local_access_view_establishment {
         true -> false,
         false -> check_lifecycle_plans_step(lifecycle_plans, 0u64, carrier_id, false)
@@ -549,10 +549,10 @@ public machine admits_access_view_table(
 }
 
 public machine admits_handoff_entry_route(
-    authorizes_checked_body: bool,
-    handoff_boundary_supplies_domain: bool,
-    external_entry_supplies_domain: bool
-) -> bool {
+    authorizes_checked_body: bool8,
+    handoff_boundary_supplies_domain: bool8,
+    external_entry_supplies_domain: bool8
+) -> bool8 {
     !authorizes_checked_body && handoff_boundary_supplies_domain && external_entry_supplies_domain
 }
 
@@ -566,7 +566,7 @@ data GraphEvalFrame [copy] {
     domain_index: u64;
     next_route_idx: u64;
     routes_end: u64;
-    in_dep_scan: bool;
+    in_dep_scan: bool8;
     next_dep_idx: u64;
     deps_end: u64;
 }
@@ -577,13 +577,13 @@ const EVAL_MODE_ENTER: u8 = 2u8;
 
 machine route_needs_deps(
     r: DomainRouteEdge
-) -> bool {
+) -> bool8 {
     r.kind == ISSUER_ROUTE_VIEW_EXTENT || r.kind == ISSUER_ROUTE_EXACT_MACHINE_WRAPPER || r.kind == ISSUER_ROUTE_PARENT_TABLE_PROJECTION
 }
 
 machine route_dep_precondition(
     r: DomainRouteEdge
-) -> bool {
+) -> bool8 {
     match {
         r.kind == ISSUER_ROUTE_VIEW_EXTENT -> !r.authorizes_checked_body,
         r.kind == ISSUER_ROUTE_EXACT_MACHINE_WRAPPER -> r.wrapper_closure_valid,
@@ -594,7 +594,7 @@ machine route_dep_precondition(
 
 machine route_immediate_admitted(
     r: DomainRouteEdge
-) -> bool {
+) -> bool8 {
     match {
         r.kind == ISSUER_ROUTE_NATIVE_BINDING -> r.native_binding_admitted,
         r.kind == ISSUER_ROUTE_HANDOFF_ENTRY -> !r.authorizes_checked_body && r.handoff_boundary_supplies && r.external_entry_supplies,
@@ -608,15 +608,15 @@ machine eval_domain_graph_step(
     domains: @[DomainNodeRow],
     routes: @[DomainRouteEdge],
     deps: @[DomainDepTarget],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     stack: @mutable [GraphEvalFrame],
     sp: u64,
     mode: u8,
     enter_domain_idx: u64,
     enter_carrier: u64,
-    return_val: bool,
+    return_val: bool8,
     fuel: u64
-) -> bool
+) -> bool8
     requires domains.length <= visited.length
     requires sp <= stack.length
     terminates by fuel {
@@ -906,7 +906,7 @@ machine eval_domain_graph_step(
 }
 
 machine zero_visited(
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     idx: u64,
     count: u64
 )
@@ -928,8 +928,8 @@ public machine admits_domain_graph(
     deps: @[DomainDepTarget],
     root_domain_index: u64,
     expected_carrier: u64,
-    visited_scratch: @mutable [bool]
-) -> bool {
+    visited_scratch: @mutable [bool8]
+) -> bool8 {
     match domains.length > visited_scratch.length || domains.length == 0u64 {
         true -> false,
         false -> {

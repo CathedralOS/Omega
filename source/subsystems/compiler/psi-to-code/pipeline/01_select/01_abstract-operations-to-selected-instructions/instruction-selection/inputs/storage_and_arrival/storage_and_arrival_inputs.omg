@@ -13,28 +13,28 @@ public const MULT_AFFINE: u64 = 1u64;
 public const MULT_LINEAR: u64 = 2u64;
 
 public data ActivationFootprint [copy] {
-    valid: bool;
+    valid: bool8;
     byte_size: u64;
     alignment: u64;
 }
 
 public data NativeCodeLayoutSpec [copy] {
-    is_packed_two_field_record: bool;
-    has_erased_or_storage_fields: bool;
+    is_packed_two_field_record: bool8;
+    has_erased_or_storage_fields: bool8;
     descriptor_bytes: u64;
     descriptor_align: u64;
     addr_field_offset: u64;
     addr_field_size: u64;
-    addr_is_address64: bool;
-    view_is_shared_or_unqualified: bool;
+    addr_is_address64: bool8;
+    view_is_shared_or_unqualified: bool8;
     view_bytes: u64;
     view_align: u64;
-    region_is_packed_two_field_record: bool;
-    region_has_erased_or_storage_fields: bool;
+    region_is_packed_two_field_record: bool8;
+    region_has_erased_or_storage_fields: bool8;
     region_bytes: u64;
     region_align: u64;
-    region_base_matches_addr: bool;
-    region_len_is_u64: bool;
+    region_base_matches_addr: bool8;
+    region_len_is_u64: bool8;
     region_base_offset: u64;
     region_base_size: u64;
     region_len_offset: u64;
@@ -44,17 +44,17 @@ public data NativeCodeLayoutSpec [copy] {
 public data CopiedProjectedViewSpec [copy] {
     access: u64;
     result_multiplicity: u64;
-    source_is_param: bool;
+    source_is_param: bool8;
     param_access: u64;
     param_multiplicity: u64;
-    has_home: bool;
-    readable: bool;
-    selected_matches: bool;
-    offset_matches: bool;
-    shape_matches: bool;
-    indices_match: bool;
-    matching_field: bool;
-    selected_view_matches_access: bool;
+    has_home: bool8;
+    readable: bool8;
+    selected_matches: bool8;
+    offset_matches: bool8;
+    shape_matches: bool8;
+    indices_match: bool8;
+    matching_field: bool8;
+    selected_view_matches_access: bool8;
 }
 
 public machine activation_claim_footprint(
@@ -84,20 +84,20 @@ public machine activation_claim_footprint(
 }
 
 public machine validate_activation_backing(
-    owns_linear_claim: bool,
-    descriptor_cleanup: bool,
-    no_code_affine_cleanup: bool,
-    is_bounded_owned: bool,
+    owns_linear_claim: bool8,
+    descriptor_cleanup: bool8,
+    no_code_affine_cleanup: bool8,
+    is_bounded_owned: bool8,
     capacity: u64,
     bound: u64
-) -> bool {
+) -> bool8 {
     !owns_linear_claim && !descriptor_cleanup && no_code_affine_cleanup && is_bounded_owned && capacity == bound
 }
 
 public machine validate_native_code_layout(
     spec: NativeCodeLayoutSpec
-) -> bool {
-    let view_offset_ok: bool = match spec.view_align == 0u64 || spec.view_align > 65536u64 {
+) -> bool8 {
+    let view_offset_ok: bool8 = match spec.view_align == 0u64 || spec.view_align > 65536u64 {
         true -> false,
         false -> (((8u64 + (spec.view_align - 1u64)) / spec.view_align) * spec.view_align) == 8u64
     };
@@ -109,22 +109,22 @@ public machine validate_native_code_layout(
 }
 
 public machine validate_owned_block_home_store(
-    is_entry_block: bool,
-    unique_block_param_match: bool,
-    has_address_join: bool,
-    has_block_param_shape: bool,
-    declares_block_param: bool
-) -> bool {
+    is_entry_block: bool8,
+    unique_block_param_match: bool8,
+    has_address_join: bool8,
+    has_block_param_shape: bool8,
+    declares_block_param: bool8
+) -> bool8 {
     !is_entry_block && unique_block_param_match && !has_address_join && has_block_param_shape && declares_block_param
 }
 
 public machine validate_arrival_store_destination(
     access: u64,
-    param_matches: bool,
-    is_block_param_place: bool,
-    owned_block_home_ok: bool
-) -> bool {
-    let writable: bool = access == ACCESS_OWNED || access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW;
+    param_matches: bool8,
+    is_block_param_place: bool8,
+    owned_block_home_ok: bool8
+) -> bool8 {
+    let writable: bool8 = access == ACCESS_OWNED || access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW;
     match !writable || !param_matches {
         true -> false,
         false ->
@@ -140,23 +140,23 @@ public machine validate_arrival_store_destination(
 }
 
 public machine validate_structural_local_storage(
-    has_structural_catalog: bool,
-    vacant_local_valid: bool,
-    has_scalar_result: bool,
-    declared_shape_matches: bool
-) -> bool {
+    has_structural_catalog: bool8,
+    vacant_local_valid: bool8,
+    has_scalar_result: bool8,
+    declared_shape_matches: bool8
+) -> bool8 {
     has_structural_catalog && vacant_local_valid && !has_scalar_result && declared_shape_matches
 }
 
 public machine validate_copied_projected_view(
     spec: CopiedProjectedViewSpec
-) -> bool {
-    let valid_access: bool = spec.access == ACCESS_SHARED_BORROW || spec.access == ACCESS_MUTABLE_BORROW;
-    let valid_result_mult: bool = spec.result_multiplicity == MULT_UNRESTRICTED || spec.result_multiplicity == MULT_AFFINE || spec.result_multiplicity == MULT_LINEAR;
-    let mult_ok: bool = valid_result_mult && !(spec.access == ACCESS_MUTABLE_BORROW && spec.result_multiplicity != MULT_AFFINE);
-    let source_ok: bool = match spec.source_is_param {
+) -> bool8 {
+    let valid_access: bool8 = spec.access == ACCESS_SHARED_BORROW || spec.access == ACCESS_MUTABLE_BORROW;
+    let valid_result_mult: bool8 = spec.result_multiplicity == MULT_UNRESTRICTED || spec.result_multiplicity == MULT_AFFINE || spec.result_multiplicity == MULT_LINEAR;
+    let mult_ok: bool8 = valid_result_mult && !(spec.access == ACCESS_MUTABLE_BORROW && spec.result_multiplicity != MULT_AFFINE);
+    let source_ok: bool8 = match spec.source_is_param {
         true -> {
-            let access_ok: bool = match spec.access == ACCESS_SHARED_BORROW {
+            let access_ok: bool8 = match spec.access == ACCESS_SHARED_BORROW {
                 true -> spec.param_access == ACCESS_OWNED || spec.param_access == ACCESS_SHARED_BORROW || spec.param_access == ACCESS_MUTABLE_BORROW,
                 false ->
                     match spec.access == ACCESS_MUTABLE_BORROW {
@@ -164,7 +164,7 @@ public machine validate_copied_projected_view(
                         false -> false
                     }
             };
-            let param_mult_ok: bool = spec.param_multiplicity == MULT_UNRESTRICTED || spec.param_multiplicity == MULT_AFFINE;
+            let param_mult_ok: bool8 = spec.param_multiplicity == MULT_UNRESTRICTED || spec.param_multiplicity == MULT_AFFINE;
             access_ok && param_mult_ok
         },
         false -> spec.has_home

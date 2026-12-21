@@ -25,8 +25,8 @@ public data DescriptorGuardSpec [copy] {
     count_type_tag: u64;
     max_bytes: u64;
     call_instruction_id: u32;
-    has_guard: bool;
-    has_operation: bool;
+    has_guard: bool8;
+    has_operation: bool8;
 }
 
 public data DescriptorBlockInst [copy] {
@@ -40,9 +40,9 @@ public data DescriptorBlockInst [copy] {
     op2_vreg: u32;
     op3_vreg: u32;
     kind: u8;
-    single_op: bool;
-    single_value: bool;
-    has_work: bool;
+    single_op: bool8;
+    single_value: bool8;
+    has_work: bool8;
     operand_count: u8;
 }
 
@@ -103,7 +103,7 @@ machine scan_trapping_guards(
     transition idx < prefix.length {
         true -> {
             let inst: DescriptorBlockInst = prefix[idx];
-            let matches_guard: bool = inst.kind == DI_INST_TRAPPING_SUB && inst.carrier_type_tag == carrier_type_tag && inst.single_op && inst.op_id == operation
+            let matches_guard: bool8 = inst.kind == DI_INST_TRAPPING_SUB && inst.carrier_type_tag == carrier_type_tag && inst.single_op && inst.op_id == operation
                 && inst.single_value && inst.value_id == count_value;
             match matches_guard {
                 true ->
@@ -158,13 +158,13 @@ public machine validate_descriptor_input_guard(
                                                             && scratch_idx < vregs.length {
                                                         true -> {
                                                             let input_reg: DescriptorVreg = vregs[input_idx];
-                                                            let input_ok: bool = input_reg.scalar_type_tag == spec.count_type_tag && input_reg.origin_kind == DI_VREG_VALUE_PRODUCER
+                                                            let input_ok: bool8 = input_reg.scalar_type_tag == spec.count_type_tag && input_reg.origin_kind == DI_VREG_VALUE_PRODUCER
                                                                 && input_reg.source_value == count_value;
                                                             match !input_ok {
                                                                 true -> DI_ERR_BAD_INPUT_VREG,
                                                                 _ -> {
                                                                     let bound_reg: DescriptorVreg = vregs[bound_idx];
-                                                                    let bound_origin_ok: bool = bound_reg.origin_kind == DI_VREG_INST_SCRATCH
+                                                                    let bound_origin_ok: bool8 = bound_reg.origin_kind == DI_VREG_INST_SCRATCH
                                                                         && bound_reg.scratch_operand == 0u16 && bound_reg.scalar_type_tag == spec.count_type_tag;
                                                                     match !bound_origin_ok {
                                                                         true -> DI_ERR_BAD_BOUND_OR_MAT,
@@ -178,7 +178,7 @@ public machine validate_descriptor_input_guard(
                                                                             transition mat_pos < before_guard.length {
                                                                                 true -> {
                                                                                     let mat: DescriptorBlockInst = before_guard[mat_pos];
-                                                                                    let mat_ok: bool = mat.kind == DI_INST_MATERIALIZE_U64 && mat.materialize_value == spec.max_bytes
+                                                                                    let mat_ok: bool8 = mat.kind == DI_INST_MATERIALIZE_U64 && mat.materialize_value == spec.max_bytes
                                                                                         && mat.single_op && mat.op_id == spec.operation && mat.single_value
                                                                                         && mat.value_id == count_value && !mat.has_work && mat.operand_count == 1u8
                                                                                         && mat.op0_vreg == guard_inst.op0_vreg;
@@ -187,7 +187,7 @@ public machine validate_descriptor_input_guard(
                                                                                         _ -> {
                                                                                             let out_reg: DescriptorVreg = vregs[out_idx];
                                                                                             let scr_reg: DescriptorVreg = vregs[scratch_idx];
-                                                                                            let scratch_ok: bool = out_reg.origin_kind == DI_VREG_INST_SCRATCH
+                                                                                            let scratch_ok: bool8 = out_reg.origin_kind == DI_VREG_INST_SCRATCH
                                                                                                 && out_reg.scratch_instruction_id == guard_inst.instruction_id
                                                                                                 && out_reg.scratch_operand == 2u16 && scr_reg.origin_kind == DI_VREG_INST_SCRATCH
                                                                                                 && scr_reg.scratch_instruction_id == guard_inst.instruction_id

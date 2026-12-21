@@ -23,22 +23,22 @@ public const ROLE_INCOMING: u8 = 1u8;
 public const ROLE_ACTIVE_RESIDENT: u8 = 2u8;
 
 public data ScalarTypeSpec [copy] {
-    is_integer: bool;
-    is_address: bool;
-    is_unsigned: bool;
-    has_bits: bool;
+    is_integer: bool8;
+    is_address: bool8;
+    is_unsigned: bool8;
+    has_bits: bool8;
     bits: u16;
 }
 
 public data VictimEligibilityInput [copy] {
     scalar: ScalarTypeSpec;
     origin: u8;
-    has_edge_use: bool;
+    has_edge_use: bool8;
     fragment_count: u64;
     fragment_block: u32;
     choice_block: u32;
     edge_connector_count: u64;
-    has_future_fixed_use: bool;
+    has_future_fixed_use: bool8;
     def_kind: u8;
     future_use_count: u64;
 }
@@ -51,16 +51,16 @@ public data VictimRoleResult [copy] {
 
 public machine is_fixed_unsigned_u64(
     scalar: ScalarTypeSpec
-) -> bool {
+) -> bool8 {
     scalar.is_integer && !scalar.is_address && scalar.is_unsigned && scalar.has_bits && scalar.bits == 64u16
 }
 
 public machine classify_victim_role(
     selected_victim: u32,
     incoming: u32,
-    contender_has_reclaimed: bool,
+    contender_has_reclaimed: bool8,
     contender_reclaimed_view: u16,
-    resident_found: bool,
+    resident_found: bool8,
     resident_current_view: u16
 ) -> VictimRoleResult {
     transition (selected_victim == incoming) {

@@ -20,7 +20,7 @@ public data StructuralTypeEntry [copy] {
     id: u64;
     shape_kind: u8;
     referent_type_id: u64;
-    has_native_layout: bool;
+    has_native_layout: bool8;
     layout_digest: u64;
 }
 
@@ -30,7 +30,7 @@ public data BoundaryStructuralParam [copy] {
 }
 
 public data PlanBoundaryEntry [copy] {
-    has_structural_result: bool;
+    has_structural_result: bool8;
     result_type_id: u64;
     params_start: u64;
     params_len: u64;
@@ -57,7 +57,7 @@ public data BorrowedStorageScratch {
 
 machine is_reading_borrow(
     access: u8
-) -> bool {
+) -> bool8 {
     access == ACCESS_SHARED_BORROW || access == ACCESS_MUTABLE_BORROW
 }
 
@@ -68,7 +68,7 @@ machine contains_sorted_u64_loop(
     lo: u64,
     hi: u64,
     rem: u64
-) -> bool
+) -> bool8
     requires len <= arr.length && lo <= hi && hi <= len
     terminates by rem {
     match rem > 0u64 && lo < hi {
@@ -282,7 +282,7 @@ machine collect_result_referents_loop(
             let ty: StructuralTypeEntry = types[i];
             transition ty.shape_kind == SHAPE_REFERENCE {
                 true -> {
-                    let in_res: bool = contains_sorted_u64_loop(results, result_count, ty.id, 0u64, result_count, result_count);
+                    let in_res: bool8 = contains_sorted_u64_loop(results, result_count, ty.id, 0u64, result_count, result_count);
                     transition in_res {
                         true -> {
                             let st: u8 = append_u64_compacting(out_roots, out_root_count, ty.referent_type_id);
@@ -328,7 +328,7 @@ machine collect_boundary_param_slice_loop(
     start: u64,
     len: u64,
     i: u64,
-    needs_backing: @mutable bool,
+    needs_backing: @mutable bool8,
     out_roots: @mutable [u64],
     out_root_count: @mutable u64
 ) -> u8
@@ -337,7 +337,7 @@ machine collect_boundary_param_slice_loop(
     transition i < len {
         true -> {
             let p: BoundaryStructuralParam = params[start + i];
-            let rb: bool = is_reading_borrow(p.access);
+            let rb: bool8 = is_reading_borrow(p.access);
             $needs_backing = $needs_backing || rb;
             let st: u8 = append_u64_compacting(out_roots, out_root_count, p.structural_type_id);
             transition st != BS_OK {
@@ -353,7 +353,7 @@ machine collect_all_boundary_params_loop(
     boundaries: @[PlanBoundaryEntry],
     params: @[BoundaryStructuralParam],
     bi: u64,
-    needs_backing: @mutable bool,
+    needs_backing: @mutable bool8,
     out_roots: @mutable [u64],
     out_root_count: @mutable u64
 ) -> u8
@@ -457,7 +457,7 @@ machine mix_digest(
 machine check_dense_ids_loop(
     types: @[StructuralTypeEntry],
     i: u64
-) -> bool
+) -> bool8
     requires i <= types.length
     terminates by types.length - i {
     transition i < types.length {
@@ -514,7 +514,7 @@ public machine resolve_borrowed_storage(
                 sealed_digest: 0u64
             },
         _ -> {
-            let dense: bool = check_dense_ids_loop(types, 0u64);
+            let dense: bool8 = check_dense_ids_loop(types, 0u64);
             transition !dense {
                 true -> AdmittedBorrowedStorageSummary {
                         status: BS_ERR_NON_DENSE,
@@ -559,7 +559,7 @@ public machine admit_borrowed_storage_from_plan_slice(
                         sealed_digest: 0u64
                     },
                 _ -> {
-                    mutable needs_backing: bool = false;
+                    mutable needs_backing: bool8 = false;
                     let st_bp: u8 = collect_all_boundary_params_loop(boundaries, boundary_params, 0u64, @mutable needs_backing, roots_buf, @mutable root_count);
                     transition st_bp != BS_OK {
                         true -> AdmittedBorrowedStorageSummary {
@@ -633,7 +633,7 @@ machine maybe_collect_result_referents_and_results(
 }
 
 machine maybe_collect_backing(
-    needs_backing: bool,
+    needs_backing: bool8,
     functions: @[PlanFunctionStorageEntry],
     owned_param_types: @[u64],
     mat_result_types: @[u64],

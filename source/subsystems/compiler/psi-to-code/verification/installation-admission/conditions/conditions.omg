@@ -11,7 +11,7 @@ use review.omg as rev;
 
 public machine installation_conditions_is_bootstrap(
     row: @|env|::InstallationEnvironmentAssumption
-) -> bool {
+) -> bool8 {
     |env|::is_bootstrap(row)
 }
 

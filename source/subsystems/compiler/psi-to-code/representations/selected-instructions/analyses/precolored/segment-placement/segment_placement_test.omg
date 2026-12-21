@@ -13,7 +13,7 @@ public machine run_segment_placement_test<const Test: SegmentPlacementTestFn>()
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -46,10 +46,10 @@ public machine test_propagate_forced_detects_stranding_chain()
     ];
     // Case 1: domain 2 has only {1} -> stranding!
     mutable retained1: [u64; 3] = [0u64, 3u64, 2u64];
-    mutable queued1: [bool; 3] = [true, false, false];
+    mutable queued1: [bool8; 3] = [true, false, false];
     mutable fd1: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable fv1: [u16; 4] = [0u16, 0u16, 0u16, 0u16];
-    let stranded1: bool = |sp|::propagate_forced(
+    let stranded1: bool8 = |sp|::propagate_forced(
         @conflicts[..],
         2u64,
         3u64,
@@ -62,10 +62,10 @@ public machine test_propagate_forced_detects_stranding_chain()
 
     // Case 2: domain 2 has {1, 2} -> survives with view 2!
     mutable retained2: [u64; 3] = [0u64, 3u64, 6u64];
-    mutable queued2: [bool; 3] = [true, false, false];
+    mutable queued2: [bool8; 3] = [true, false, false];
     mutable fd2: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable fv2: [u16; 4] = [0u16, 0u16, 0u16, 0u16];
-    let stranded2: bool = |sp|::propagate_forced(
+    let stranded2: bool8 = |sp|::propagate_forced(
         @conflicts[..],
         2u64,
         3u64,
@@ -90,8 +90,8 @@ public machine test_clique_hall_bound_detection()
     let tight_retained: [u64; 3] = [3u64, 3u64, 3u64];
     let ok_retained: [u64; 3] = [3u64, 3u64, 7u64];
     mutable scratch: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let violated: bool = |sp|::clique_bound_violated(@tight_retained[..], 3u64, @conflict_masks[..], @mutable scratch[..]);
-    let fits: bool = |sp|::clique_bound_violated(@ok_retained[..], 3u64, @conflict_masks[..], @mutable scratch[..]);
+    let violated: bool8 = |sp|::clique_bound_violated(@tight_retained[..], 3u64, @conflict_masks[..], @mutable scratch[..]);
+    let fits: bool8 = |sp|::clique_bound_violated(@ok_retained[..], 3u64, @conflict_masks[..], @mutable scratch[..]);
     require_ok(violated && !fits);
 }
 
@@ -105,7 +105,7 @@ public machine test_coalescing_stolen_view_tiebreak()
     let edges: [|sp|::AffinityEdge; 1] = [|sp|::AffinityEdge { lower: 1u32, upper: 2u32 }];
     let conflict_masks: [u64; 3] = [2u64, 1u64, 0u64];
     let viable_masks: [u64; 3] = [3u64, 3u64, 0u64];
-    let assigned_flags: [bool; 3] = [false, false, true];
+    let assigned_flags: [bool8; 3] = [false, false, true];
     let assigned_views: [u16; 3] = [0u16, 0u16, 0u16];
     let picked: |sp|::ViewScore = |sp|::pick_preferred_view(
         3u64,
@@ -224,7 +224,7 @@ public machine test_block_closing_table_rehash_and_clear()
         }
     ];
     mutable retained_cap: [u64; 3] = [0u64, 3u64, 6u64];
-    mutable queued_cap: [bool; 3] = [true, false, false];
+    mutable queued_cap: [bool8; 3] = [true, false, false];
     mutable fd_small: [u32; 1] = [0u32];
     mutable fv_small: [u16; 1] = [0u16];
     require_ok(|sp|::propagate_forced(

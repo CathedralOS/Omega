@@ -64,7 +64,7 @@ public machine with_cc_bufs<const Test: CallingConvTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -252,7 +252,7 @@ public machine test_vocabulary_shapes_clobbers_and_state_plan(
         0u8
     ];
     let wr: |voc|::OptU32 = |voc|::OptU32 {
-        some: |voc|::encode_state_plan_identity(@mutable enc_buf[..], 0u64, sp).ok,
+        some: |voc|::encode_state_plan_identity(@mutable enc_buf[..], 0u64, sp).ok == true,
         value: 0u32
     };
     assert_true(wr.some);
@@ -1421,7 +1421,7 @@ public machine test_borrowed_record_width(
         @mutable bufs.out_case_ranges[..]
     );
     assert_true(shapes[0].error == |tl|::LAYOUT_OK && shapes[0].shape.byte_size == 8200);
-    mutable active: [bool; 1];
+    mutable active: [bool8; 1];
     mutable recipes: [|bs|::BorrowedFieldRecipe; 8200];
     mutable paths: [|bs|::StoragePathSegment; 8200];
     mutable discs: [|bs|::BorrowedDiscriminatorRecipe; 0] = [];
@@ -1683,7 +1683,7 @@ public machine test_terminal_layout_and_borrowed_storage(
     assert_true(p_opq.some && |voc|::shape_eq(p_opq.shape, |voc|::shape_integer(8u32, 8u16)));
 
     // 5. Borrowed storage recipe collection on Record #7 (encoded scalar + strided array + byte_seq + tagged sum).
-    mutable active: [bool; 10];
+    mutable active: [bool8; 10];
     mutable out_f: [|bs|::BorrowedFieldRecipe; 8];
     mutable out_d: [|bs|::BorrowedDiscriminatorRecipe; 4];
     mutable out_t: [|bs|::BorrowedCaseTag; 8];
@@ -1830,7 +1830,7 @@ public machine test_boundary_application_telescopes_projection_and_callbacks(
         |ba|::semantic_param(3u64, 2u32, 1u32, 0u16),
         |ba|::semantic_param(4u64, 3u32, 2u32, 1u16)
     ];
-    mutable seen_s: [bool; 4];
+    mutable seen_s: [bool8; 4];
     let proj: |ba|::NativeCallProjectionInfo = |ba|::validate_native_call_projection(@proj_rows[..], 3u64, true, 1u32, @mutable seen_s[..]);
     assert_true(proj.error == |ba|::BA_OK && proj.has_dispatch_only_native && proj.dispatch_only_native_ordinal == 2u64);
     let op1: |voc|::OptU32 = |ba|::projection_operand_for_formal(@proj_rows[..], 1u32);
@@ -1850,9 +1850,9 @@ public machine test_boundary_application_telescopes_projection_and_callbacks(
         |ba|::ForeignScalarFormal { formal_ordinal: 0u64, scalar_tag: 11u32 },
         |ba|::ForeignScalarFormal { formal_ordinal: 2u64, scalar_tag: 22u32 }
     ];
-    mutable nseen: [bool; 4];
-    mutable sseen: [bool; 2];
-    mutable ohas: [bool; 4];
+    mutable nseen: [bool8; 4];
+    mutable sseen: [bool8; 2];
+    mutable ohas: [bool8; 4];
     mutable otag: [u32; 4];
     let f_err: u8 = |ba|::project_foreign_scalar_parameters(
         @proj_rows[..],
@@ -2062,7 +2062,7 @@ public machine test_calling_conventions_fail_closed(
     mutable enc_buf: [u8; 32];
     let empty_regs: [|na|::MachineRegister; 0] = [];
     let good_sp: |voc|::StatePlan = |pl|::ordinary_boundary_state_plan(|voc|::POLICY_SYSTEM_V_AMD64, @empty_regs[..]);
-    assert_true(|voc|::encode_state_plan_identity(@mutable enc_buf[..], 0u64, good_sp).ok);
+    assert_true(|voc|::encode_state_plan_identity(@mutable enc_buf[..], 0u64, good_sp).ok == true);
     mutable bad_regime_sp: |voc|::StatePlan = good_sp;
     bad_regime_sp.initial_regime.kind = 99u8;
     assert_true(!|voc|::encode_state_plan_identity(@mutable enc_buf[..], 0u64, bad_regime_sp).ok);
@@ -2404,7 +2404,7 @@ public machine test_wired_all_calling_conventions_entrypoints(
     let empty_res: [|tl|::ShapeResult; 0] = [];
     let empty_fields: [|tl|::StructuralFieldDecl; 0] = [];
     let empty_cases: [|tl|::StructuralCaseDecl; 0] = [];
-    mutable empty_act: [bool; 0] = [];
+    mutable empty_act: [bool8; 0] = [];
     mutable out_f: [|bs|::BorrowedFieldRecipe; 0] = [];
     mutable out_d: [|bs|::BorrowedDiscriminatorRecipe; 0] = [];
     mutable out_t: [|bs|::BorrowedCaseTag; 0] = [];
@@ -2670,7 +2670,7 @@ public machine test_sum_layout_and_borrowed_storage_capacity(
     assert_true(states_bad[0u64] == |tl|::STATE_ERROR && shapes_bad[0u64].error == |tl|::LAYOUT_ERR_UNSUPPORTED_SUM);
 
     // 3. Positive: collect_borrowed_storage succeeds on the resolved 68-field / 24-case mixed sum.
-    mutable active1: [bool; 1];
+    mutable active1: [bool8; 1];
     mutable out_fields68: [|bs|::BorrowedFieldRecipe; 68];
     mutable out_discs2: [|bs|::BorrowedDiscriminatorRecipe; 2];
     mutable out_tags24: [|bs|::BorrowedCaseTag; 24];

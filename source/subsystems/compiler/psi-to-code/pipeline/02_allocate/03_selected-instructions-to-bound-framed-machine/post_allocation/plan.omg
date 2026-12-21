@@ -59,10 +59,10 @@ public data PlanRootFacts [copy] {
     selected_arch: u8;
     selected_opt_unit: u64;
     selected_work_schedule: u64;
-    effects_selected_matches: bool;
-    ranges_selected_matches: bool;
-    legality_selected_matches: bool;
-    homes_selected_matches: bool;
+    effects_selected_matches: bool8;
+    ranges_selected_matches: bool8;
+    legality_selected_matches: bool8;
+    homes_selected_matches: bool8;
     effects_opt_unit: u64;
     ranges_opt_unit: u64;
     effects_work_schedule: u64;
@@ -72,12 +72,12 @@ public data PlanRootFacts [copy] {
     legality_register_environment: u64;
     homes_register_environment: u64;
     manifest_target: u32;
-    manifest_selected_matches: bool;
-    manifest_homes_matches: bool;
+    manifest_selected_matches: bool8;
+    manifest_homes_matches: bool8;
     manifest_register_environment: u64;
-    preservation_selected_matches: bool;
-    preservation_homes_matches: bool;
-    preservation_manifest_matches: bool;
+    preservation_selected_matches: bool8;
+    preservation_homes_matches: bool8;
+    preservation_manifest_matches: bool8;
     preservation_register_environment: u64;
     preservation_physical_model: u64;
     preservation_target: u32;
@@ -129,7 +129,7 @@ public machine validate_roots(
 machine validate_roots_tail(
     f: PlanRootFacts
 ) -> u8 {
-    let pres_mismatch: bool = !f.preservation_selected_matches || !f.preservation_homes_matches || !f.preservation_manifest_matches || f.preservation_register_environment != f.register_environment
+    let pres_mismatch: bool8 = !f.preservation_selected_matches || !f.preservation_homes_matches || !f.preservation_manifest_matches || f.preservation_register_environment != f.register_environment
         || f.preservation_physical_model != f.physical_model_id || f.preservation_target != f.selected_target || f.preservation_budget != f.publication_budget;
     match pres_mismatch {
         true -> ERR_PRESERVATION_ROOT_MISMATCH,
@@ -160,7 +160,7 @@ public data VirtualRegisterHome [copy] {
 }
 
 public data HomeLookupResult [copy] {
-    found: bool;
+    found: bool8;
     home: VirtualRegisterHome;
 }
 
@@ -172,7 +172,7 @@ public machine empty_home(
 machine is_homes_sorted_loop(
     homes: @[VirtualRegisterHome],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= homes.length
     terminates by homes.length - idx {
     transition homes.length > 0u64 && idx < homes.length - 1u64 {
@@ -188,7 +188,7 @@ machine is_homes_sorted_loop(
 
 public machine is_homes_sorted(
     homes: @[VirtualRegisterHome]
-) -> bool {
+) -> bool8 {
     is_homes_sorted_loop(homes, 0u64)
 }
 
@@ -256,7 +256,7 @@ machine home_order_lt(
     copy_scratch: @[VirtualRegisterHome],
     left_orig: u64,
     right_orig: u64
-) -> bool {
+) -> bool8 {
     match left_orig < copy_scratch.length && right_orig < copy_scratch.length {
         false -> false,
         true -> {
@@ -374,7 +374,7 @@ machine scatter_homes_loop(
     order_scratch: @[u64],
     copy_scratch: @[VirtualRegisterHome],
     idx: u64
-) -> bool
+) -> bool8
     requires n <= homes.length && n <= order_scratch.length && n <= copy_scratch.length && idx <= n
     terminates by n - idx {
     match idx < n {
@@ -398,7 +398,7 @@ public machine prepare_homes_stable_sort_with_scratch(
     homes: @mutable [VirtualRegisterHome],
     order_scratch: @mutable [u64],
     copy_scratch: @mutable [VirtualRegisterHome]
-) -> bool {
+) -> bool8 {
     let n: u64 = homes.length;
     match order_scratch.length < n || copy_scratch.length < n {
         true -> false,
@@ -460,11 +460,11 @@ public machine lookup_home_sorted(
         false -> HomeLookupResult { found: false, home: empty_home() },
         true -> {
             let dense: u64 = vreg as u64;
-            let dense_first: bool = dense < homes.length && homes[dense].virtual_register == vreg && (dense == 0u64 || homes[dense - 1u64].virtual_register < vreg);
+            let dense_first: bool8 = dense < homes.length && homes[dense].virtual_register == vreg && (dense == 0u64 || homes[dense - 1u64].virtual_register < vreg);
             match dense_first {
                 true -> HomeLookupResult { found: true, home: homes[dense] },
                 _ -> {
-                    let prev_first: bool = dense > 0u64 && dense - 1u64 < homes.length && homes[dense - 1u64].virtual_register == vreg && (dense == 1u64
+                    let prev_first: bool8 = dense > 0u64 && dense - 1u64 < homes.length && homes[dense - 1u64].virtual_register == vreg && (dense == 1u64
                         || homes[dense - 2u64].virtual_register < vreg);
                     match prev_first {
                         true -> HomeLookupResult { found: true, home: homes[dense - 1u64] },
@@ -499,7 +499,7 @@ public data PhysicalViewDesc [copy] {
 }
 
 public data ViewLookupResult [copy] {
-    found: bool;
+    found: bool8;
     view: PhysicalViewDesc;
 }
 
@@ -518,7 +518,7 @@ machine find_unique_view_loop(
     views: @[PhysicalViewDesc],
     view_id: u16,
     idx: u64,
-    found_one: bool,
+    found_one: bool8,
     matched: PhysicalViewDesc
 ) -> ViewLookupResult
     requires idx <= views.length
@@ -546,9 +546,9 @@ public machine find_view(
 }
 
 data ViewAliasCheck [copy] {
-    both_found: bool;
+    both_found: bool8;
     missing_view: u16;
-    aliases: bool;
+    aliases: bool8;
 }
 
 machine check_views_alias(
@@ -577,20 +577,20 @@ public machine views_alias(
     views: @[PhysicalViewDesc],
     left_id: u16,
     right_id: u16
-) -> bool {
+) -> bool8 {
     let chk: ViewAliasCheck = check_views_alias(views, left_id, right_id);
     chk.both_found && chk.aliases
 }
 
 public machine operand_reads(
     access: u8
-) -> bool {
+) -> bool8 {
     access == ACCESS_USE || access == ACCESS_USE_DEF
 }
 
 public machine operand_writes(
     access: u8
-) -> bool {
+) -> bool8 {
     access == ACCESS_DEF || access == ACCESS_USE_DEF
 }
 
@@ -599,7 +599,7 @@ public data SelectedOperandDesc [copy] {
     virtual_register: u32;
     class_id: u16;
     access: u8;
-    has_fixed_view: bool;
+    has_fixed_view: bool8;
     fixed_view: u16;
 }
 
@@ -612,7 +612,7 @@ public data PhysicalOperandFootprint [copy] {
     storage_units_mask: u64;
     read_units_mask: u64;
     write_units_mask: u64;
-    has_write_semantics: bool;
+    has_write_semantics: bool8;
     write_semantics: u8;
 }
 
@@ -665,7 +665,7 @@ public machine resolve_operand_footprint(
                             },
                         _ -> {
                             let view: PhysicalViewDesc = vres.view;
-                            let class_mismatch: bool = home.class_id != op.class_id || view.class_id != op.class_id || (op.has_fixed_view && op.fixed_view != home.view_id);
+                            let class_mismatch: bool8 = home.class_id != op.class_id || view.class_id != op.class_id || (op.has_fixed_view && op.fixed_view != home.view_id);
                             match class_mismatch {
                                 true ->
                                     OperandResolutionResult {
@@ -673,8 +673,8 @@ public machine resolve_operand_footprint(
                                         footprint: empty_footprint()
                                     },
                                 _ -> {
-                                    let does_read: bool = operand_reads(op.access);
-                                    let does_write: bool = operand_writes(op.access);
+                                    let does_read: bool8 = operand_reads(op.access);
+                                    let does_write: bool8 = operand_writes(op.access);
                                     let read_mask: u64 = match does_read {
                                         true -> view.storage_units_mask,
                                         _ -> 0u64
@@ -738,7 +738,7 @@ public data AlternativeDesc [copy] {
 }
 
 data OperandViewLookup [copy] {
-    found: bool;
+    found: bool8;
     view_id: u16;
 }
 
@@ -746,7 +746,7 @@ machine find_unique_operand_view_loop(
     operands: @[PhysicalOperandFootprint],
     operand_num: u16,
     idx: u64,
-    found_one: bool,
+    found_one: bool8,
     matched_view: u16
 ) -> OperandViewLookup
     requires idx <= operands.length
@@ -775,7 +775,7 @@ machine find_operand_view(
 
 public data ApplicabilityResult [copy] {
     status: PlanStatus;
-    applicable: bool;
+    applicable: bool8;
 }
 
 public machine is_applicable(
@@ -899,7 +899,7 @@ machine is_applicable_three_operand(
                         true -> {
                             // Short-circuit mirrors Rust `&&` so second operand is only queried
                             // when the first predicate half holds.
-                            let need_second: bool = match appl.kind {
+                            let need_second: bool8 = match appl.kind {
                                 2u8 -> chk_first.aliases,
                                 3u8 -> chk_first.aliases,
                                 4u8 -> !chk_first.aliases,
@@ -924,7 +924,7 @@ machine is_applicable_three_operand(
                                                         applicable: false
                                                     },
                                                 true -> {
-                                                    let ok: bool = match appl.kind == 3u8 {
+                                                    let ok: bool8 = match appl.kind == 3u8 {
                                                         true -> chk_second.aliases,
                                                         _ -> !chk_second.aliases
                                                     };
@@ -956,11 +956,11 @@ machine choose_alternative_loop(
     alternatives: @[AlternativeDesc],
     views: @[PhysicalViewDesc],
     idx: u64,
-    has_chosen: bool,
+    has_chosen: bool8,
     chosen_index: u64,
     chosen_family: u16,
     chosen_variant: u32,
-    ambiguous: bool
+    ambiguous: bool8
 ) -> AlternativeChoiceResult
     requires idx <= alternatives.length
     terminates by alternatives.length - idx {
@@ -1120,7 +1120,7 @@ public data SelectedAddressInput [copy] {
     byte_offset: i64;
     byte_size: u8;
     scale: u8;
-    flag: bool;
+    flag: bool8;
 }
 
 public data PhysicalAddressOp [copy] {
@@ -1131,7 +1131,7 @@ public data PhysicalAddressOp [copy] {
     byte_offset: i64;
     byte_size: u8;
     scale: u8;
-    flag: bool;
+    flag: bool8;
 }
 
 machine addr_op(
@@ -1142,7 +1142,7 @@ machine addr_op(
     byte_offset: i64,
     byte_size: u8,
     scale: u8,
-    flag: bool
+    flag: bool8
 ) -> PhysicalAddressOp {
     PhysicalAddressOp {
         kind: kind,

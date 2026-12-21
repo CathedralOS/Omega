@@ -42,7 +42,7 @@ public const EXPORT_MATCH_AMBIGUOUS_BOTH: u64 = 2u64;
 public const EXPORT_MATCH_UNRESOLVED: u64 = 3u64;
 
 public data InstallationAssumptionRow [copy] {
-    description_valid: bool;
+    description_valid: bool8;
     psi_id: u64;
     profile_id: u64;
     entry_machine_id: u64;
@@ -63,7 +63,7 @@ public data SupplierNodeSpec [copy] {
 }
 
 public data SupplierVisitFrame [copy] {
-    is_finish: bool;
+    is_finish: bool8;
     package_id: u64;
 }
 
@@ -75,8 +75,8 @@ public data SupplierVerificationResult [copy] {
 
 public data AnchorMachineCandidate [copy] {
     machine_id: u64;
-    is_explicit_data_anchor: bool;
-    is_zero_param_unit: bool;
+    is_explicit_data_anchor: bool8;
+    is_zero_param_unit: bool8;
 }
 
 public machine validate_installation_assumptions(
@@ -142,7 +142,7 @@ public machine validate_installation_assumptions_with_scratch(
         values: @[u64],
         target_value: u64,
         value_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires value_index <= values.length
         terminates by values.length - value_index {
@@ -160,7 +160,7 @@ public machine validate_installation_assumptions_with_scratch(
         keys: @[AssumptionKey],
         candidate: AssumptionKey,
         key_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires key_index <= keys.length
         terminates by keys.length - key_index {
@@ -228,7 +228,7 @@ public machine validate_installation_assumptions_with_scratch(
                         match row.psi_id != psi_id || row.profile_id != profile_id {
                             true -> ASSUMPTION_ERR_TARGET_MISMATCH,
                             false -> {
-                                let known_entry: bool = row.entry_machine_id == root_entry || contains_u64(callbacks, row.entry_machine_id, 0u64);
+                                let known_entry: bool8 = row.entry_machine_id == root_entry || contains_u64(callbacks, row.entry_machine_id, 0u64);
                                 match !known_entry {
                                     true -> ASSUMPTION_ERR_UNKNOWN_ENTRY,
                                     false ->
@@ -302,7 +302,7 @@ public machine verify_supplier_dag_closure(
         values: @[u64],
         target_id: u64,
         value_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires value_index <= values.length
         terminates by values.length - value_index {
@@ -320,7 +320,7 @@ public machine verify_supplier_dag_closure(
         nodes: @[SupplierNodeSpec],
         target_id: u64,
         node_index: u64,
-        found_ref: @mutable bool,
+        found_ref: @mutable bool8,
         index_ref: @mutable u64
     )
         reaches none
@@ -481,7 +481,7 @@ public machine verify_supplier_dag_closure(
                                 let verified_count: u64 = result.verified_count;
                                 match frame.is_finish {
                                     true -> {
-                                        let already_verified: bool = contains_id(result.verified_packages[0u64..verified_count], frame.package_id, 0u64);
+                                        let already_verified: bool8 = contains_id(result.verified_packages[0u64..verified_count], frame.package_id, 0u64);
                                         match !already_verified && verified_count >= MAX_SUPPLIERS {
                                             true -> {
                                                 result.status = SUPPLIER_VERIFY_ERR_CAPACITY;
@@ -509,7 +509,7 @@ public machine verify_supplier_dag_closure(
                                                         result.status = SUPPLIER_VERIFY_ERR_CYCLE;
                                                     },
                                                     false -> {
-                                                        mutable found: bool = false;
+                                                        mutable found: bool8 = false;
                                                         mutable node_index: u64 = 0u64;
                                                         find_node_index(nodes, frame.package_id, 0u64, @mutable found, @mutable node_index);
                                                         match !found {
@@ -626,14 +626,14 @@ public machine verify_supplier_dag_closure_csr(
     match node_count > colors_scratch.length || node_count > frame_node_scratch.length || node_count > frame_cursor_scratch.length {
         true -> SupplierCsrVerificationOutcome { status: SUPPLIER_VERIFY_ERR_CAPACITY, verified_count: 0u64 },
         false -> {
-            mutable csr_valid: bool = true;
+            mutable csr_valid: bool8 = true;
             mutable total_edges: u64 = 0u64;
             validate_csr_spans(catalog, dep_targets.length, 0u64, @mutable csr_valid, @mutable total_edges);
             match !csr_valid {
                 true -> SupplierCsrVerificationOutcome { status: SUPPLIER_VERIFY_ERR_CAPACITY, verified_count: 0u64 },
                 false -> {
                     clear_colors(colors_scratch, node_count, 0u64, color_white);
-                    let sorted_catalog: bool = match node_count <= 1u64 {
+                    let sorted_catalog: bool8 = match node_count <= 1u64 {
                         true -> true,
                         false -> catalog_strictly_sorted(catalog, 1u64)
                     };
@@ -674,7 +674,7 @@ public machine verify_supplier_dag_closure_csr(
         nodes: @[SupplierCsrNode],
         target_len: u64,
         idx: u64,
-        valid_ref: @mutable bool,
+        valid_ref: @mutable bool8,
         edges_ref: @mutable u64
     )
         reaches none
@@ -726,7 +726,7 @@ public machine verify_supplier_dag_closure_csr(
     machine catalog_strictly_sorted(
         nodes: @[SupplierCsrNode],
         idx: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires idx >= 1u64 && idx <= nodes.length
         terminates by nodes.length - idx {
@@ -802,7 +802,7 @@ public machine verify_supplier_dag_closure_csr(
 
     machine lookup_catalog_node(
         nodes: @[SupplierCsrNode],
-        sorted: bool,
+        sorted: bool8,
         target_id: u64
     ) -> u64
         reaches none
@@ -815,7 +815,7 @@ public machine verify_supplier_dag_closure_csr(
 
     machine run_dfs(
         nodes: @[SupplierCsrNode],
-        sorted: bool,
+        sorted: bool8,
         targets: @[u64],
         colors: @mutable [u8],
         frame_nodes: @mutable [u64],
@@ -953,7 +953,7 @@ public machine verify_supplier_dag_closure_csr(
         root_ids: @[u64],
         root_idx: u64,
         nodes: @[SupplierCsrNode],
-        sorted: bool,
+        sorted: bool8,
         targets: @[u64],
         colors: @mutable [u8],
         frame_nodes: @mutable [u64],
@@ -1048,14 +1048,14 @@ public machine verify_supplier_dag_closure_csr(
 public machine should_complete_scalars(
     demand_count: u64,
     condition_count: u64
-) -> bool
+) -> bool8
     reaches none {
     demand_count > 0u64 || condition_count > 0u64
 }
 
 public machine decide_portable_description_mode(
     provider_export_count: u64,
-    has_package_candidate: bool
+    has_package_candidate: bool8
 ) -> u64
     reaches none {
     match provider_export_count > 0u64 || has_package_candidate {
@@ -1085,7 +1085,7 @@ public machine classify_shared_library_export_match(
 
 public machine select_data_only_anchor_machine(
     machines: @[AnchorMachineCandidate],
-    has_anchor_ref: @mutable bool,
+    has_anchor_ref: @mutable bool8,
     anchor_id_ref: @mutable u64
 )
     reaches none {
@@ -1096,7 +1096,7 @@ public machine select_data_only_anchor_machine(
         },
         false -> {
             $has_anchor_ref = true;
-            mutable found_explicit: bool = false;
+            mutable found_explicit: bool8 = false;
             mutable explicit_id: u64 = 0u64;
             find_explicit_anchor(machines, 0u64, @mutable found_explicit, @mutable explicit_id);
             match found_explicit {
@@ -1104,7 +1104,7 @@ public machine select_data_only_anchor_machine(
                     $anchor_id_ref = explicit_id;
                 },
                 false -> {
-                    mutable found_unit: bool = false;
+                    mutable found_unit: bool8 = false;
                     mutable unit_id: u64 = 0u64;
                     find_zero_param_unit(machines, 0u64, @mutable found_unit, @mutable unit_id);
                     match found_unit {
@@ -1123,7 +1123,7 @@ public machine select_data_only_anchor_machine(
     machine find_explicit_anchor(
         rows: @[AnchorMachineCandidate],
         row_index: u64,
-        found_flag: @mutable bool,
+        found_flag: @mutable bool8,
         out_id: @mutable u64
     )
         reaches none
@@ -1148,7 +1148,7 @@ public machine select_data_only_anchor_machine(
     machine find_zero_param_unit(
         rows: @[AnchorMachineCandidate],
         row_index: u64,
-        found_flag: @mutable bool,
+        found_flag: @mutable bool8,
         out_id: @mutable u64
     )
         reaches none
@@ -1186,45 +1186,45 @@ public const SIDE_TABLE_REVIEW_ERR_BINDING: u64 = 2u64;
 public const SIDE_TABLE_REVIEW_ERR_PORTABLE_DESCRIPTION: u64 = 3u64;
 
 public data SideTableProviderChoiceRow [copy] {
-    is_independent_composition: bool;
-    has_provider_package: bool;
+    is_independent_composition: bool8;
+    has_provider_package: bool8;
     provider_package_id: u64;
 }
 
 public data SideTableEntryRootSummary [copy] {
-    has_root: bool;
+    has_root: bool8;
     entry_machine_id: u64;
 }
 
 public data SideTableDemandResult [copy] {
-    ok: bool;
+    ok: bool8;
     status: u64;
     entry_root: SideTableEntryRootSummary;
-    has_bound_applications: bool;
+    has_bound_applications: bool8;
     independent_package_count: u64;
     independent_packages: [u64; 16];
 }
 
 public data SideTableProviderReviewSpec [copy] {
-    reach_succeeded: bool;
-    has_target_entry_contract: bool;
+    reach_succeeded: bool8;
+    has_target_entry_contract: bool8;
     target_entry_machine_id: u64;
-    has_module_entry_machine: bool;
+    has_module_entry_machine: bool8;
     module_entry_machine_id: u64;
-    has_bound_applications: bool;
-    binding_succeeded: bool;
+    has_bound_applications: bool8;
+    binding_succeeded: bool8;
     provider_export_count: u64;
-    has_package_candidate: bool;
-    portable_description_succeeded: bool;
+    has_package_candidate: bool8;
+    portable_description_succeeded: bool8;
 }
 
 public data SideTableProviderReviewResult [copy] {
-    ok: bool;
+    ok: bool8;
     status: u64;
     detail_code: u64;
     entry_root: SideTableEntryRootSummary;
     portable_description_mode: u64;
-    emits_portable_description: bool;
+    emits_portable_description: bool8;
     independent_package_count: u64;
     independent_packages: [u64; 16];
 }
@@ -1233,9 +1233,9 @@ public data SideTableProviderReviewResult [copy] {
 // prefers the target `program_entry_contract` entry machine, else falls back
 // to the module's callable machine entry, else yields no root.
 public machine select_side_table_entry_root(
-    has_target_entry_contract: bool,
+    has_target_entry_contract: bool8,
     target_entry_machine_id: u64,
-    has_module_entry_machine: bool,
+    has_module_entry_machine: bool8,
     module_entry_machine_id: u64
 ) -> SideTableEntryRootSummary
     reaches none {
@@ -1250,20 +1250,20 @@ public machine select_side_table_entry_root(
 }
 
 public data SideTableDemandSummary [copy] {
-    ok: bool;
+    ok: bool8;
     status: u64;
     entry_root: SideTableEntryRootSummary;
-    has_bound_applications: bool;
+    has_bound_applications: bool8;
     independent_package_count: u64;
 }
 
 public data SideTableProviderReviewSummary [copy] {
-    ok: bool;
+    ok: bool8;
     status: u64;
     detail_code: u64;
     entry_root: SideTableEntryRootSummary;
     portable_description_mode: u64;
-    emits_portable_description: bool;
+    emits_portable_description: bool8;
     independent_package_count: u64;
 }
 
@@ -1272,12 +1272,12 @@ public data SideTableProviderReviewSummary [copy] {
 // `independent_packages_out`, sorts in O(N log N) via heapsort, and deduplicates
 // in-place. Fails closed with SIDE_TABLE_DEMAND_ERR_CAPACITY when undersized.
 public machine evaluate_side_table_provider_demand_with_scratch(
-    reach_succeeded: bool,
-    has_target_entry_contract: bool,
+    reach_succeeded: bool8,
+    has_target_entry_contract: bool8,
     target_entry_machine_id: u64,
-    has_module_entry_machine: bool,
+    has_module_entry_machine: bool8,
     module_entry_machine_id: u64,
-    has_bound_applications: bool,
+    has_bound_applications: bool8,
     closed_providers: @[SideTableProviderChoiceRow],
     independent_packages_out: @mutable [u64]
 ) -> SideTableDemandSummary
@@ -1491,12 +1491,12 @@ public machine evaluate_side_table_provider_demand_with_scratch(
 // closed when an independent supplier lacks a package owner, and returns the
 // sorted, deduplicated supplier package roster.
 public machine evaluate_side_table_provider_demand(
-    reach_succeeded: bool,
-    has_target_entry_contract: bool,
+    reach_succeeded: bool8,
+    has_target_entry_contract: bool8,
     target_entry_machine_id: u64,
-    has_module_entry_machine: bool,
+    has_module_entry_machine: bool8,
     module_entry_machine_id: u64,
-    has_bound_applications: bool,
+    has_bound_applications: bool8,
     closed_providers: @[SideTableProviderChoiceRow],
     output: @mutable SideTableDemandResult
 )
@@ -1561,7 +1561,7 @@ public machine review_side_table_providers_plan_with_scratch(
                     },
                 false -> {
                     let description_mode: u64 = decide_portable_description_mode(spec.provider_export_count, spec.has_package_candidate);
-                    let needs_description: bool = description_mode == DESCRIPTION_MODE_REQUIRED;
+                    let needs_description: bool8 = description_mode == DESCRIPTION_MODE_REQUIRED;
                     match needs_description && !spec.portable_description_succeeded {
                         true ->
                             SideTableProviderReviewSummary {

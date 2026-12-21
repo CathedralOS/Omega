@@ -32,8 +32,8 @@ public data AsmRange [copy] {
 
 public data AsmOpDesc [copy] {
     op_id: u64;
-    is_int_const: bool;
-    has_scalar_result: bool;
+    is_int_const: bool8;
+    has_scalar_result: bool8;
     result_value_id: u64;
     literal_value: u64;
 }
@@ -75,7 +75,7 @@ public data DeriveVersionsResult [copy] {
 machine all_ops_are_int_const(
     ops: @[AsmOpDesc],
     i: u64
-) -> bool
+) -> bool8
     requires i <= ops.length
     terminates by ops.length - i {
     match i < ops.length {
@@ -89,7 +89,7 @@ machine all_ops_are_int_const(
 }
 
 data OptVersion [copy] {
-    found: bool;
+    found: bool8;
     version: AssemblyRegisterVersion;
 }
 
@@ -342,9 +342,9 @@ machine derive_blocks_loop(
                                         false -> DeriveVersionsResult { status: VER_ERR_ADJACENT_TARGET, count: 0u64 },
                                         _ -> {
                                             let nb: AsmBlockDesc = blocks[index + 1u64];
-                                            let r_ok: bool = b.exit_regs_range.start <= b.exit_regs_range.end && b.exit_regs_range.end <= exit_regs.length;
-                                            let a_ok: bool = b.term_args_range.start <= b.term_args_range.end && b.term_args_range.end <= term_args.length;
-                                            let p_ok: bool = nb.params_range.start <= nb.params_range.end && nb.params_range.end <= block_params.length;
+                                            let r_ok: bool8 = b.exit_regs_range.start <= b.exit_regs_range.end && b.exit_regs_range.end <= exit_regs.length;
+                                            let a_ok: bool8 = b.term_args_range.start <= b.term_args_range.end && b.term_args_range.end <= term_args.length;
+                                            let p_ok: bool8 = nb.params_range.start <= nb.params_range.end && nb.params_range.end <= block_params.length;
                                             match !r_ok || !a_ok || !p_ok {
                                                 true -> DeriveVersionsResult { status: VER_ERR_EDGE_BINDINGS, count: 0u64 },
                                                 _ -> {

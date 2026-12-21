@@ -42,12 +42,12 @@ public data NativeBindingSupplySummary [copy] {
     target_profile: u8;
     locator_kind: u8;
     syscall_number: u64;
-    import_locator_valid: bool;
-    function_field_selector_valid: bool;
-    evaluation_valid: bool;
-    has_supplier_package: bool;
-    has_author_identity: bool;
-    usage_valid: bool;
+    import_locator_valid: bool8;
+    function_field_selector_valid: bool8;
+    evaluation_valid: bool8;
+    has_supplier_package: bool8;
+    has_author_identity: bool8;
+    usage_valid: bool8;
     source_occurrence_digest: u64;
     program_fingerprint: u64;
     observation_digest: u64;
@@ -59,18 +59,18 @@ public data NormalizedBindingPlan [copy] {
     locator_kind: u8;
     syscall_number_u32: u32;
     receipt_schema_version: u8;
-    has_build_origin: bool;
+    has_build_origin: bool8;
 }
 
 public machine is_known_target_profile(
     target_profile: u8
-) -> bool {
+) -> bool8 {
     target_profile >= TARGET_LINUX_X86_64 && target_profile <= TARGET_LINUX_RISCV64
 }
 
 public machine target_supports_linux_syscall(
     target_profile: u8
-) -> bool {
+) -> bool8 {
     target_profile == TARGET_LINUX_X86_64 || target_profile == TARGET_LINUX_ARM64 || target_profile == TARGET_LINUX_RISCV64
 }
 
@@ -114,7 +114,7 @@ public machine normalize_native_binding_plan(
     machine evaluate_binding(
         supply: NativeBindingSupplySummary
     ) -> NormalizedBindingPlan {
-        let receipt_evidence_ok: bool = supply.has_supplier_package && supply.has_author_identity && supply.usage_valid && supply.source_occurrence_digest != 0u64
+        let receipt_evidence_ok: bool8 = supply.has_supplier_package && supply.has_author_identity && supply.usage_valid && supply.source_occurrence_digest != 0u64
             && supply.program_fingerprint != 0u64 && supply.observation_digest != 0u64;
         match supply.locator_kind == LOCATOR_FUNCTION_FIELD {
             true ->

@@ -64,23 +64,23 @@ public data ThunkRegionRecord [copy] {
     byte_count: u64;
     symbol_id: u32;
     footprint_hash: u64;
-    has_footprint: bool;
+    has_footprint: bool8;
 }
 
 public data ImportSymbolHandle [copy] {
-    valid: bool;
+    valid: bool8;
     slot: u32;
     generation: u32;
 }
 
 public data ImportSymbolEntry [copy] {
-    alive: bool;
+    alive: bool8;
     generation: u32;
 }
 
 public data ImageImportRecord [copy] {
     symbol_handle: ImportSymbolHandle;
-    has_plan: bool;
+    has_plan: bool8;
     locator_id: u64;
 }
 
@@ -141,7 +141,7 @@ public machine is_canonical_slot_thunk(
     arch: u8,
     text: @[u8],
     text_offset: u64
-) -> bool
+) -> bool8
     reaches none {
     match arch == |tp|::ARCH_X86_64 {
         true ->
@@ -216,7 +216,7 @@ machine patch_slot_transfer(
     text_offset: u64,
     address: u64,
     slot_address: u64,
-    call: bool
+    call: bool8
 ) -> u8
     reaches none {
     let rng: u8 = slot_thunk_range_ok(arch, text_offset, text.length);
@@ -232,7 +232,7 @@ machine patch_slot_transfer(
         off: u64,
         site_addr: u64,
         slot_addr: u64,
-        is_call: bool
+        is_call: bool8
     ) -> u8
         reaches none {
         let modrm: u8 = match is_call {
@@ -287,7 +287,7 @@ machine patch_slot_transfer(
         off: u64,
         site_addr: u64,
         slot_addr: u64,
-        is_call: bool
+        is_call: bool8
     ) -> u8
         reaches none {
         match buf.length >= 12u64 && off <= buf.length - 12u64 && site_addr % 4u64 == 0u64 && slot_addr % 8u64 == 0u64 {
@@ -296,7 +296,7 @@ machine patch_slot_transfer(
                 let adrp_in: u32 = |cb|::u32_from_le_bytes(buf[off], buf[off + 1u64], buf[off + 2u64], buf[off + 3u64]);
                 let ldr_in: u32 = |cb|::u32_from_le_bytes(buf[off + 4u64], buf[off + 5u64], buf[off + 6u64], buf[off + 7u64]);
                 let br_in: u32 = |cb|::u32_from_le_bytes(buf[off + 8u64], buf[off + 9u64], buf[off + 10u64], buf[off + 11u64]);
-                let valid: bool = match is_call {
+                let valid: bool8 = match is_call {
                     true -> adrp_in == 0x90000010u32 && ldr_in == 0xf9400210u32 && br_in == 0xd63f0200u32,
                     false -> (adrp_in & 0x9f00001fu32) == 0x90000010u32 && (ldr_in & 0xffc003ffu32) == 0xf9400210u32 && br_in == 0xd61f0200u32
                 };
@@ -502,15 +502,15 @@ public machine validate_import_program(
     image_format: u8,
     prog_arch: u8,
     prog_format: u8,
-    prog_has_resolver: bool,
+    prog_has_resolver: bool8,
     symbols: @[ImportSymbolEntry],
     imports: @[ImageImportRecord],
     prog_locators: @[u64],
     seen_slot: @mutable [u8]
 ) -> u8
     reaches none {
-    let known_arch: bool = image_arch == |tp|::ARCH_X86_64 || image_arch == |tp|::ARCH_AARCH64;
-    let known_format: bool = image_format == OBJ_FMT_ELF || image_format == OBJ_FMT_MACHO || image_format == OBJ_FMT_COFF;
+    let known_arch: bool8 = image_arch == |tp|::ARCH_X86_64 || image_arch == |tp|::ARCH_AARCH64;
+    let known_format: bool8 = image_format == OBJ_FMT_ELF || image_format == OBJ_FMT_MACHO || image_format == OBJ_FMT_COFF;
     match !known_arch || !known_format || prog_arch != image_arch || prog_format != image_format {
         true -> PROG_ERR_TARGET_MISMATCH,
         false ->
@@ -525,7 +525,7 @@ public machine validate_import_program(
                             match check != PROG_OK {
                                 true -> check,
                                 false -> {
-                                    let resolver_required: bool = image_format == OBJ_FMT_ELF && prog_locators.length > 0u64;
+                                    let resolver_required: bool8 = image_format == OBJ_FMT_ELF && prog_locators.length > 0u64;
                                     match prog_has_resolver == resolver_required {
                                         true -> PROG_OK,
                                         false -> PROG_ERR_RESOLVER_MISMATCH
@@ -580,7 +580,7 @@ public machine validate_import_program(
         limit: u64,
         idx: u64,
         target_loc: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= imps.length && idx <= limit
         reaches none
         terminates by limit - idx {

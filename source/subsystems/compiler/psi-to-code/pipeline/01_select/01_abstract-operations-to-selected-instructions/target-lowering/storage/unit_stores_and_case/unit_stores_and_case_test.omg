@@ -16,7 +16,7 @@ public machine run_unit_stores_and_case_test<const Test: UnitStoresAndCaseTestFn
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -1371,13 +1371,13 @@ public machine test_unbounded_unit_stores_and_case_beyond_all_caps()
         terminates by 20u64 - i {
         transition i < 20u64 {
             true -> {
-                let is_erased: bool = i == 3u64 || i == 11u64;
+                let is_erased: bool8 = i == 3u64 || i == 11u64;
                 dfields[i] = |usc|::DeclaredCaseField {
                     field_id: 1000u64 + i,
                     is_erased: is_erased,
                     scalar_type: 1u64
                 };
-                let is_last: bool = i == 19u64;
+                let is_last: bool8 = i == 19u64;
                 arms[i] = |usc|::CaseArmSpec {
                     case_id: i,
                     declared_case_id: i,
@@ -1851,7 +1851,7 @@ public machine test_unbounded_storage_operations_lowering()
         vw: @mutable [|sol|::LiveViewEntry],
         layout: |sol|::HomeLayoutSpec,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 20u64
         terminates by 20u64 - i {
         transition i < 20u64 {
@@ -1883,7 +1883,7 @@ public machine test_unbounded_storage_operations_lowering()
         hm: @[|sol|::HomeRequirement],
         tr: @mutable [|sol|::LiveTrivialEntry],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 20u64
         terminates by 20u64 - i {
         transition i < 20u64 {
@@ -2032,7 +2032,7 @@ machine check_strictly_ascending_origins(
     arr: @[|usc|::BorrowedOrigin],
     count: u64,
     i: u64
-) -> bool
+) -> bool8
     requires count <= arr.length && i <= count
     terminates by count - i {
     transition i < count {
@@ -2044,7 +2044,7 @@ machine check_strictly_ascending_origins(
                 true -> {
                     let a: |usc|::BorrowedOrigin = arr[i];
                     let b: |usc|::BorrowedOrigin = arr[next];
-                    let lt: bool = a.root_id < b.root_id || (a.root_id == b.root_id && a.access < b.access);
+                    let lt: bool8 = a.root_id < b.root_id || (a.root_id == b.root_id && a.access < b.access);
                     match lt {
                         false -> false,
                         true -> check_strictly_ascending_origins(arr, count, next)

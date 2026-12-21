@@ -53,14 +53,14 @@ public data AdmittedInstalledInterruptScopeView [copy] {
     validator_hash: u64;
     work_hash: u64;
     completion_hash: u64;
-    has_ack_application: bool;
+    has_ack_application: bool8;
     ack_application: u32;
     fatal_entry_count: u32;
-    has_delivery_assumption: bool;
-    has_bootstrap_assumption: bool;
+    has_delivery_assumption: bool8;
+    has_bootstrap_assumption: bool8;
     bootstrap_psi: [u8; 32];
     bootstrap_installation: u64;
-    has_context_anchor: bool;
+    has_context_anchor: bool8;
     context_anchor_hash: u64;
     installation_assumptions_count: u32;
     installation_assumptions_hash: u64;
@@ -69,28 +69,28 @@ public data AdmittedInstalledInterruptScopeView [copy] {
 public machine site_eq(
     a: OperationSite,
     b: OperationSite
-) -> bool {
+) -> bool8 {
     a.machine_id == b.machine_id && a.operation_id == b.operation_id
 }
 
 public machine site_lt(
     a: OperationSite,
     b: OperationSite
-) -> bool {
+) -> bool8 {
     a.machine_id < b.machine_id || (a.machine_id == b.machine_id && a.operation_id < b.operation_id)
 }
 
 public machine digest32_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool {
+) -> bool8 {
     eq_loop(a, b, 0u64)
 
     machine eq_loop(
         a: [u8; 32],
         b: [u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32u64
         terminates by 32u64 - i {
         transition i < 32u64 {
@@ -107,7 +107,7 @@ public machine digest32_eq(
 public machine entry_view_eq(
     a: AdmittedInstalledInterruptEntryView,
     b: AdmittedInstalledInterruptEntryView
-) -> bool {
+) -> bool8 {
     a.machine_id == b.machine_id && a.operation_id == b.operation_id && a.placement_index == b.placement_index && a.application_index == b.application_index
         && a.target_arch == b.target_arch && a.callback_function_hash == b.callback_function_hash && digest32_eq(a.entry_psi, b.entry_psi)
 }
@@ -115,18 +115,18 @@ public machine entry_view_eq(
 public machine scope_is_ack_application(
     scope: AdmittedInstalledInterruptScopeView,
     app: u32
-) -> bool {
+) -> bool8 {
     scope.has_ack_application && scope.ack_application == app
 }
 
 machine scope_matches_retained(
     received: AdmittedInstalledInterruptScopeView,
     retained: AdmittedInstalledInterruptScopeView
-) -> bool {
-    let anchor_ok: bool = !received.has_context_anchor || (retained.has_context_anchor && received.context_anchor_hash == retained.context_anchor_hash);
-    let assumptions_ok: bool = received.installation_assumptions_count == 0u32 || (received.installation_assumptions_count == retained.installation_assumptions_count
+) -> bool8 {
+    let anchor_ok: bool8 = !received.has_context_anchor || (retained.has_context_anchor && received.context_anchor_hash == retained.context_anchor_hash);
+    let assumptions_ok: bool8 = received.installation_assumptions_count == 0u32 || (received.installation_assumptions_count == retained.installation_assumptions_count
         && received.installation_assumptions_hash == retained.installation_assumptions_hash);
-    let ack_ok: bool = received.has_ack_application == retained.has_ack_application && (!received.has_ack_application || received.ack_application == retained.ack_application);
+    let ack_ok: bool8 = received.has_ack_application == retained.has_ack_application && (!received.has_ack_application || received.ack_application == retained.ack_application);
     received.service_hash == retained.service_hash && received.boundary_hash == retained.boundary_hash && received.arguments_hash == retained.arguments_hash
         && received.table_type == retained.table_type && received.context_type == retained.context_type && received.validator_hash == retained.validator_hash
         && received.work_hash == retained.work_hash && received.completion_hash == retained.completion_hash && ack_ok && anchor_ok && assumptions_ok
@@ -140,9 +140,9 @@ public machine check_entry_execution_current(
     current_entries: @[AdmittedInstalledInterruptEntryView],
     current_scopes: @[AdmittedInstalledInterruptScopeView]
 ) -> u8 {
-    let bootstrap_bad: bool = !scope.has_bootstrap_assumption || !digest32_eq(scope.bootstrap_psi, current_psi) || scope.bootstrap_installation != scope.operation_id;
-    let fatal_bad: bool = scope.fatal_entry_count > 0u32 && !scope.has_delivery_assumption;
-    let header_bad: bool = !digest32_eq(current_psi, entry.entry_psi) || entry.machine_id != scope.machine_id || entry.operation_id != scope.operation_id
+    let bootstrap_bad: bool8 = !scope.has_bootstrap_assumption || !digest32_eq(scope.bootstrap_psi, current_psi) || scope.bootstrap_installation != scope.operation_id;
+    let fatal_bad: bool8 = scope.fatal_entry_count > 0u32 && !scope.has_delivery_assumption;
+    let header_bad: bool8 = !digest32_eq(current_psi, entry.entry_psi) || entry.machine_id != scope.machine_id || entry.operation_id != scope.operation_id
         || entry.target_arch != ARCH_X86_64 || fatal_bad || bootstrap_bad;
     match header_bad {
         true -> ENTRY_CHECK_ERR_PROGRAM_TARGET_INTERVAL,
@@ -156,7 +156,7 @@ public machine check_entry_execution_current(
         scopes: @[AdmittedInstalledInterruptScopeView],
         i: u64,
         matches: u64,
-        exact_match: bool
+        exact_match: bool8
     ) -> u8
         requires i <= entries.length
         terminates by entries.length - i {
@@ -183,7 +183,7 @@ public machine check_entry_execution_current(
         scopes: @[AdmittedInstalledInterruptScopeView],
         i: u64,
         matches: u64,
-        matched_valid: bool
+        matched_valid: bool8
     ) -> u8
         requires i <= scopes.length
         terminates by scopes.length - i {

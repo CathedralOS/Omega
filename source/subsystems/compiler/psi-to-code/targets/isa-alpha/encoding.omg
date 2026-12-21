@@ -17,7 +17,7 @@ public data Outcome [copy] {
 public data AlphaPackageSymbol [copy] {
     machine_id: u64;
     parameter_count: u64;
-    indirect_result: bool;
+    indirect_result: bool8;
     address: u64;
 }
 
@@ -34,7 +34,7 @@ public data AlphaCallPatch [copy] {
     patch_offset: u64;
     target_machine_id: u64;
     parameter_count: u64;
-    indirect_result: bool;
+    indirect_result: bool8;
 }
 
 public data RelocatablePackageOutcome [copy] {
@@ -62,9 +62,9 @@ data PatchCursor {
 }
 
 data ResolvedCallee [copy] {
-    found: bool;
+    found: bool8;
     parameter_count: u64;
-    indirect_result: bool;
+    indirect_result: bool8;
     address: u64;
 }
 
@@ -224,7 +224,7 @@ public machine patch_package_calls(
     base_address: u64,
     patches: @[AlphaCallPatch],
     symbols: @[AlphaPackageSymbol]
-) -> bool {
+) -> bool8 {
     transition base_address > |tape|::MAX_BYTES || !symbols_table_valid(symbols, 0u64) || !validate_call_patches(
             tape.length,
             base_address,
@@ -273,7 +273,7 @@ machine emit_entry_stub(
 
 machine program_shape_valid(
     program: @|bound|::BoundFramedMachineProgram
-) -> bool
+) -> bool8
     ensures !result
         || (program.function_count > 0 && program.function_count <= program.functions.length && program.block_count > 0 && program.block_count <= program.blocks.length && program.instruction_count <= program.instructions.length) {
     transition {
@@ -289,7 +289,7 @@ machine import_conflicts_local(
     program: @|bound|::BoundFramedMachineProgram,
     machine_id: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= |bound|::MAX_BOUND_FUNCTIONS
     terminates by |bound|::MAX_BOUND_FUNCTIONS - index {
     transition {
@@ -303,7 +303,7 @@ machine import_has_duplicate(
     imports: @[AlphaPackageSymbol],
     machine_id: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= imports.length
     terminates by imports.length - index {
     transition {
@@ -317,7 +317,7 @@ machine imports_valid(
     program: @|bound|::BoundFramedMachineProgram,
     imports: @[AlphaPackageSymbol],
     index: u64
-) -> bool
+) -> bool8
     requires index <= imports.length
     terminates by imports.length - index {
     transition index >= imports.length {
@@ -339,7 +339,7 @@ machine imports_valid(
 machine symbols_table_valid(
     symbols: @[AlphaPackageSymbol],
     index: u64
-) -> bool
+) -> bool8
     requires index <= symbols.length
     terminates by symbols.length - index {
     transition index >= symbols.length {
@@ -364,7 +364,7 @@ machine validate_call_patches(
     patches: @[AlphaCallPatch],
     symbols: @[AlphaPackageSymbol],
     index: u64
-) -> bool
+) -> bool8
     requires index <= patches.length
     terminates by patches.length - index {
     transition index >= patches.length {
@@ -409,7 +409,7 @@ machine apply_call_patches(
     patches: @[AlphaCallPatch],
     symbols: @[AlphaPackageSymbol],
     index: u64
-) -> bool
+) -> bool8
     requires index <= patches.length
     terminates by patches.length - index {
     transition index >= patches.length {
@@ -435,11 +435,11 @@ machine apply_call_patches(
 }
 
 machine record_call_patch(
-    writing: bool,
+    writing: bool8,
     patches: @mutable [AlphaCallPatch],
     patch_cursor: @mutable PatchCursor,
     entry: AlphaCallPatch
-) -> bool {
+) -> bool8 {
     let slot: u64 = patch_cursor.count;
     transition {
         writing && slot >= patches.length -> false,
@@ -527,7 +527,7 @@ machine functions_are_sorted(
     program: @|bound|::BoundFramedMachineProgram,
     index: u64,
     count: u64
-) -> bool
+) -> bool8
     requires index >= 1u64
     requires index <= count
     requires count <= program.functions.length
@@ -600,7 +600,7 @@ machine blocks_are_sorted(
     program: @|bound|::BoundFramedMachineProgram,
     index: u64,
     end: u64
-) -> bool
+) -> bool8
     requires index >= 1u64
     requires index <= end
     requires end <= program.
@@ -652,7 +652,7 @@ machine block_bsearch(
 machine block_index(
     program: @|bound|::BoundFramedMachineProgram,
     func: @|bound|::BoundFunctionEntry,
-    blocks_sorted: bool,
+    blocks_sorted: bool8,
     id: u64
 ) -> u64 {
     let start: u64 = func.blocks_start;
@@ -691,10 +691,10 @@ machine jump(
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
     func: @|bound|::BoundFunctionEntry,
-    blocks_sorted: bool,
+    blocks_sorted: bool8,
     id: u64,
-    when_zero: bool
-) -> bool {
+    when_zero: bool8
+) -> bool8 {
     let index: u64 = block_index(program, func, blocks_sorted, id);
     transition index < t.labels.length {
         false -> false,
@@ -718,10 +718,10 @@ machine test_bit_branch(
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
     func: @|bound|::BoundFunctionEntry,
-    blocks_sorted: bool,
+    blocks_sorted: bool8,
     term: @|bound|::BoundTerminatorEntry,
     next_block_index: u64
-) -> bool {
+) -> bool8 {
     let raw_cond: u64 = term.branch_condition_kind;
     let taken_idx: u64 = block_index(program, func, blocks_sorted, term.taken_target_block);
     let fall_idx: u64 = block_index(program, func, blocks_sorted, term.fallthrough_target_block);
@@ -730,7 +730,7 @@ machine test_bit_branch(
         !|frame|::read_home(t, out, func, term.condition_preg, term.condition_spill_slot, 5) -> false,
         _ -> {
             let bit_idx: u64 = raw_cond & 63u64;
-            let is_tbnz: bool = (raw_cond & 64u64) != 0u64;
+            let is_tbnz: bool8 = (raw_cond & 64u64) != 0u64;
             match bit_idx < 63u64 {
                 true -> {
                     let scale: u64 = 1u64 <<% (63u64 - bit_idx);
@@ -767,10 +767,10 @@ machine finish(
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
     func: @|bound|::BoundFunctionEntry,
-    blocks_sorted: bool,
+    blocks_sorted: bool8,
     term: @|bound|::BoundTerminatorEntry,
     next_block_index: u64
-) -> bool {
+) -> bool8 {
     transition term.terminator_kind {
         |machine_forms|::TERM_RETURN_UNIT -> {
             transition term.high_result.present {
@@ -787,11 +787,11 @@ machine finish(
             transition func.indirect_result && term.high_result.present {
                 true -> false,
                 false -> {
-                    let high_ok: bool = match term.high_result.present {
+                    let high_ok: bool8 = match term.high_result.present {
                         false -> true,
                         true -> |frame|::read_home(t, out, func, term.high_result.preg, term.high_result.spill_slot, |frame|::RESULT_HIGH)
                     };
-                    let low_ok: bool = |frame|::read_home(t, out, func, term.condition_preg, term.condition_spill_slot, 0);
+                    let low_ok: bool8 = |frame|::read_home(t, out, func, term.condition_preg, term.condition_spill_slot, 0);
                     |frame|::leave(t, out, func);
                     |tape|::byte(t, out, |tape|::RET);
                     high_ok && low_ok
@@ -821,7 +821,7 @@ machine finish(
         |machine_forms|::TERM_COND_BRANCH -> {
             let taken_idx: u64 = block_index(program, func, blocks_sorted, term.taken_target_block);
             let fall_idx: u64 = block_index(program, func, blocks_sorted, term.fallthrough_target_block);
-            let direct_cond: bool = term.condition_spill_slot == 0u16 && term.condition_preg >= 16u8 && term.condition_preg < 32u8;
+            let direct_cond: bool8 = term.condition_spill_slot == 0u16 && term.condition_preg >= 16u8 && term.condition_preg < 32u8;
             let cond_reg: u8 = match direct_cond {
                 true -> term.condition_preg,
                 false -> 5u8
@@ -862,8 +862,8 @@ machine emit_external_service(
     program: @|bound|::BoundFramedMachineProgram,
     func: @|bound|::BoundFunctionEntry,
     op: @|bound|::BoundInstructionEntry
-) -> bool {
-    let unit: bool = op.destination_preg == |bound|::PHYS_REG_NONE && op.destination_spill_slot == 0;
+) -> bool8 {
+    let unit: bool8 = op.destination_preg == |bound|::PHYS_REG_NONE && op.destination_spill_slot == 0;
     transition {
         op.outgoing_bytes != 0u16 || op.high_result.present || op.result_storage_bytes != 0u16 -> false,
         !|bound|::contains_arguments(@program.arguments, op.call_arg_start, op.call_arg_count) -> false,
@@ -1055,16 +1055,16 @@ machine instructions(
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
     imports: @[AlphaPackageSymbol],
-    allow_unresolved: bool,
+    allow_unresolved: bool8,
     patches: @mutable [AlphaCallPatch],
     patch_cursor: @mutable PatchCursor,
     func: @|bound|::BoundFunctionEntry,
-    blocks_sorted: bool,
+    blocks_sorted: bool8,
     term: @|bound|::BoundTerminatorEntry,
     next_block_index: u64,
     index: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> finish(t, out, program, func, blocks_sorted, term, next_block_index),
@@ -1073,9 +1073,9 @@ machine instructions(
             let op: |bound|::BoundInstructionEntry = program.instructions[index];
             transition {
                 op.opcode == |machine_forms|::OP_CALL_EXTERNAL -> {
-                    let saved_tracking: bool = t.const_tracking;
+                    let saved_tracking: bool8 = t.const_tracking;
                     t.const_tracking = false;
-                    let ok: bool = emit_external_service(t, out, program, func, @op);
+                    let ok: bool8 = emit_external_service(t, out, program, func, @op);
                     t.const_tracking = saved_tracking;
                     match saved_tracking {
                         true -> |tape|::reset_const_cache(t),
@@ -1124,11 +1124,11 @@ machine instructions(
                 },
                 _ -> {
                     let callee: ResolvedCallee = resolve_direct_callee(@$t, program, imports, op.call_target_id);
-                    let deferred: bool = !callee.found && allow_unresolved;
-                    let indirect: bool = op.result_storage_bytes != 0u16;
-                    let unit: bool = op.destination_preg == |bound|::PHYS_REG_NONE && op.destination_spill_slot == 0;
-                    let invalid_pair: bool = op.high_result.present && (indirect || unit || (op.high_result.preg == op.destination_preg && op.high_result.spill_slot == op.destination_spill_slot));
-                    let bad_callee: bool = match callee.found {
+                    let deferred: bool8 = !callee.found && allow_unresolved;
+                    let indirect: bool8 = op.result_storage_bytes != 0u16;
+                    let unit: bool8 = op.destination_preg == |bound|::PHYS_REG_NONE && op.destination_spill_slot == 0;
+                    let invalid_pair: bool8 = op.high_result.present && (indirect || unit || (op.high_result.preg == op.destination_preg && op.high_result.spill_slot == op.destination_spill_slot));
+                    let bad_callee: bool8 = match callee.found {
                         true -> callee.parameter_count != op.call_arg_count || callee.indirect_result != indirect,
                         false -> !allow_unresolved || op.call_arg_count > |bound|::MAX_PARAMETERS
                     };
@@ -1143,7 +1143,7 @@ machine instructions(
                                 true -> 0u64,
                                 false -> callee.address
                             };
-                            let forwards_result: bool = term.terminator_kind == |machine_forms|::TERM_RETURN_VALUE && !term.high_result.present
+                            let forwards_result: bool8 = term.terminator_kind == |machine_forms|::TERM_RETURN_VALUE && !term.high_result.present
                                 && term.condition_preg == op.destination_preg && term.condition_spill_slot == op.destination_spill_slot;
                             transition op.outgoing_bytes == 0 && remaining == 1 && !op.high_result.present && !indirect && (forwards_result || (unit
                                     && term.terminator_kind == |machine_forms|::TERM_RETURN_UNIT && !term.high_result.present)) {
@@ -1183,7 +1183,7 @@ machine instructions(
                                         true -> |tape|::reset_const_cache(t),
                                         false -> {}
                                     };
-                                    let patch_ok: bool = match deferred {
+                                    let patch_ok: bool8 = match deferred {
                                         false -> true,
                                         true ->
                                             record_call_patch(
@@ -1205,7 +1205,7 @@ machine instructions(
                                         },
                                         false -> {}
                                     };
-                                    let write_ok: bool = match {
+                                    let write_ok: bool8 = match {
                                         !patch_ok -> false,
                                         indirect ->
                                             unit || (|frame|::result_storage_address(t, out, func, op.memory_offset as u64, op.result_storage_bytes as u64, 7u8)
@@ -1251,8 +1251,8 @@ machine instructions(
 }
 
 machine
-    blocks (t: @mutable |tape|::Tape, out: @mutable [u8], program: @|bound|::BoundFramedMachineProgram, imports: @[AlphaPackageSymbol], allow_unresolved: bool, patches: @mutable [AlphaCallPatch], patch_cursor: @mutable PatchCursor, func: @|bound|::BoundFunctionEntry, blocks_sorted: bool, index: u64, remaining: u64)
-    -> bool
+    blocks (t: @mutable |tape|::Tape, out: @mutable [u8], program: @|bound|::BoundFramedMachineProgram, imports: @[AlphaPackageSymbol], allow_unresolved: bool8, patches: @mutable [AlphaCallPatch], patch_cursor: @mutable PatchCursor, func: @|bound|::BoundFunctionEntry, blocks_sorted: bool8, index: u64, remaining: u64)
+    -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> true,
@@ -1295,11 +1295,11 @@ machine functions(
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
     imports: @[AlphaPackageSymbol],
-    allow_unresolved: bool,
+    allow_unresolved: bool8,
     patches: @mutable [AlphaCallPatch],
     patch_cursor: @mutable PatchCursor,
     index: u64
-) -> bool
+) -> bool8
     requires index <= |bound|::MAX_BOUND_FUNCTIONS
     terminates by |bound|::MAX_BOUND_FUNCTIONS - index {
     transition {
@@ -1317,7 +1317,7 @@ machine functions(
                     false,
                 !|frame|::enter(t, out, program, index) -> false,
                 _ -> {
-                    let blocks_sorted: bool = match func.blocks_len > 1u64 && func.blocks_len <= program.blocks.length - func.blocks_start {
+                    let blocks_sorted: bool8 = match func.blocks_len > 1u64 && func.blocks_len <= program.blocks.length - func.blocks_start {
                         true -> blocks_are_sorted(program, func.blocks_start + 1u64, func.blocks_start + func.blocks_len),
                         false -> true
                     };
@@ -1339,7 +1339,7 @@ machine generate(
     out: @mutable [u8],
     program: @|bound|::BoundFramedMachineProgram,
     imports: @[AlphaPackageSymbol]
-) -> bool {
+) -> bool8 {
     let entry: u64 = target (t, program, program.entry_machine_id);
     transition entry < program.functions.length && program.functions[entry].parameter_count == 0 && !program.functions[entry].indirect_result {
         false -> false,
@@ -1353,7 +1353,7 @@ machine generate(
             t.r2_is_eight = true;
             t.const_tracking = true;
             |tape|::reset_const_cache(t);
-            let ok: bool = functions(t, out, program, imports, false, @mutable no_patches[..], @mutable patch_cursor, 0);
+            let ok: bool8 = functions(t, out, program, imports, false, @mutable no_patches[..], @mutable patch_cursor, 0);
             t.const_tracking = false;
             ok
         }
@@ -1384,7 +1384,7 @@ public data IndirectDispatchTarget [copy] {
 machine targets_strictly_sorted_signed(
     targets: @[IndirectDispatchTarget],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= targets.length
     terminates by targets.length - idx {
     transition idx >= targets.length {
@@ -1445,7 +1445,7 @@ public machine emit_indirect_dispatch_stub(
     t: @mutable |tape|::Tape,
     out: @mutable [u8],
     targets: @[IndirectDispatchTarget]
-) -> bool {
+) -> bool8 {
     match !targets_strictly_sorted_signed(targets, 0u64) {
         true -> false,
         false -> {
@@ -1505,7 +1505,7 @@ public machine emit_indirect_dispatch_stub(
         wk_b: @mutable [u64],
         sp: u64,
         budget: u64
-    ) -> bool
+    ) -> bool8
         requires sp <= wk_kind.length && wk_a.length == wk_kind.length && wk_b.length == wk_kind.length
         terminates by budget {
         transition sp == 0u64 {

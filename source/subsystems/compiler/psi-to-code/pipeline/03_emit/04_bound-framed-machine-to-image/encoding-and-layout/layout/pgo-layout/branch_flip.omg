@@ -50,9 +50,9 @@ public data EncodedBranchAlternative [copy] {
 
 public data EncodedControlAlternatives [copy] {
     baseline: EncodedBranchAlternative;
-    has_widened: bool;
+    has_widened: bool8;
     widened: EncodedBranchAlternative;
-    has_shortened: bool;
+    has_shortened: bool8;
     shortened: EncodedBranchAlternative;
 }
 
@@ -62,22 +62,22 @@ public data ControlOverrideEntry [copy] {
 }
 
 public data OptBranchAlternative [copy] {
-    some: bool;
+    some: bool8;
     alternative: EncodedBranchAlternative;
 }
 
 public data OptControlAlternatives [copy] {
-    some: bool;
+    some: bool8;
     alternatives: EncodedControlAlternatives;
 }
 
 public data OptInstructionWord [copy] {
-    some: bool;
+    some: bool8;
     word: u32;
 }
 
 public data OptOverrideCount [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -341,7 +341,7 @@ public machine sort_control_overrides(
         entries: @[ControlOverrideEntry],
         count: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires count <= entries.length && index <= count
         terminates by count - index {
         transition index < count {
@@ -589,7 +589,7 @@ public machine extend_backedge_overrides(
         entries: @[ControlOverrideEntry],
         count: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires count <= entries.length && index <= count
         terminates by count - index {
         transition index < count {
@@ -726,7 +726,7 @@ public machine is_fallthrough_guard_sorted(
     guards: @[u32],
     guard_count: u64,
     instruction_id: u32
-) -> bool
+) -> bool8
     requires guard_count <= guards.length {
     transition guard_count > 0u64 {
         true -> {

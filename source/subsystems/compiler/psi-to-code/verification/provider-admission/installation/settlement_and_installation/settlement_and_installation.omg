@@ -80,9 +80,9 @@ public machine classify_source_binding_kind(
 }
 
 public machine check_native_binding_exclusivity(
-    in_selected_plans: bool,
-    in_compiler_builtins: bool,
-    in_execution_scope: bool
+    in_selected_plans: bool8,
+    in_compiler_builtins: bool8,
+    in_execution_scope: bool8
 ) -> u64 {
     match in_selected_plans || in_compiler_builtins {
         true -> NATIVE_SETTLE_ERR_COMPETING,
@@ -99,7 +99,7 @@ machine contains_u64_loop(
     limit: u64,
     needle: u64,
     index: u64
-) -> bool
+) -> bool8
     requires limit <= values.length && index <= limit
     terminates by limit - index {
     match index >= limit {
@@ -115,7 +115,7 @@ machine contains_u64_loop(
 machine has_duplicate_u64_loop(
     values: @[u64],
     index: u64
-) -> bool
+) -> bool8
     requires index <= values.length
     terminates by values.length - index {
     match index >= values.length {
@@ -130,7 +130,7 @@ machine has_duplicate_u64_loop(
 
 public machine has_duplicate_boundary(
     boundaries: @[u64]
-) -> bool {
+) -> bool8 {
     has_duplicate_u64_loop(boundaries, 0u64)
 }
 
@@ -138,7 +138,7 @@ machine has_selected_req_loop(
     selected: @[SelectedRow],
     req_id: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= selected.length
     terminates by selected.length - index {
     match index >= selected.length {
@@ -155,7 +155,7 @@ machine selected_matches_candidate_loop(
     selected: @[SelectedRow],
     cand: CandidateRow,
     index: u64
-) -> bool
+) -> bool8
     requires index <= selected.length
     terminates by selected.length - index {
     match index >= selected.length {
@@ -171,8 +171,8 @@ machine selected_matches_candidate_loop(
 }
 
 data CatalogCheck [copy] {
-    valid: bool;
-    found_any: bool;
+    valid: bool8;
+    found_any: bool8;
     req_id: u64;
 }
 
@@ -180,7 +180,7 @@ machine check_boundary_catalog_loop(
     boundary: u64,
     candidates: @[CandidateRow],
     index: u64,
-    found_any: bool,
+    found_any: bool8,
     req_id: u64
 ) -> CatalogCheck
     requires index <= candidates.length

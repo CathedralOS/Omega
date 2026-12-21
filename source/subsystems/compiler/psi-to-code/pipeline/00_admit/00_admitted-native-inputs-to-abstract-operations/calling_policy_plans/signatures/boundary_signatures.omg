@@ -73,7 +73,7 @@ public data NativeParamGeometryRow [copy] {
 
 public data ValidatedCallPlacements [copy] {
     parameter_count: u64;
-    has_result: bool;
+    has_result: bool8;
 }
 
 public data OpaquePathElement [copy] {
@@ -83,20 +83,20 @@ public data OpaquePathElement [copy] {
 
 public data NativeCallProjectionOutcome [copy] {
     status: u32;
-    has_dispatch_only_native: bool;
+    has_dispatch_only_native: bool8;
     dispatch_only_native_ordinal: u64;
 }
 
 public data WireOrdinalOutcome [copy] {
     status: u32;
-    omitted: bool;
+    omitted: bool8;
     wire_ordinal: u64;
 }
 
 public data BoundaryShapePathSummary [copy] {
     path_len: u64;
     status: u32;
-    found: bool;
+    found: bool8;
 }
 
 public data OpaqueMovementSummary [copy] {
@@ -140,8 +140,8 @@ public data ShapeDfsFrame [copy] {
     field_start: u64;
     field_count: u64;
     next_ordinal: u64;
-    is_fixed_array: bool;
-    subtree_hit: bool;
+    is_fixed_array: bool8;
+    subtree_hit: bool8;
 }
 
 machine zero_u8_slice_loop(
@@ -161,7 +161,7 @@ machine zero_u8_slice_loop(
 }
 
 machine zero_bool_slice_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -197,7 +197,7 @@ data ResolvedEdge [copy] {
     child_node: u64;
     postorder_err: u32;
     edge_elem: OpaquePathElement;
-    ok: bool;
+    ok: bool8;
 }
 
 machine resolve_frame_edge(
@@ -260,7 +260,7 @@ machine boundary_shape_path_dfs_into(
     out_path: @mutable [OpaquePathElement],
     node_state: @mutable [u8],
     sp: u64,
-    found_any: bool,
+    found_any: bool8,
     saved_path_len: u64,
     rem_nodes: u64,
     rem_work: u64
@@ -625,7 +625,7 @@ machine has_prior_identity_loop(
     limit: u64,
     scan: u64,
     target_identity: u64
-) -> bool
+) -> bool8
     requires limit <= params.length && scan <= limit
     terminates by limit - scan {
     transition scan < limit {
@@ -642,12 +642,12 @@ machine has_prior_identity_loop(
 machine build_projection_into_loop(
     params: @[NativeParamGeometryRow],
     semantic_parameter_count: u64,
-    has_dispatch_only_formal: bool,
+    has_dispatch_only_formal: bool8,
     dispatch_only_formal: u32,
     ordinal: u64,
-    seen_formals: @mutable [bool],
+    seen_formals: @mutable [bool8],
     seen_count: u64,
-    has_dispatch_native: bool,
+    has_dispatch_native: bool8,
     dispatch_native_ordinal: u64
 ) -> NativeCallProjectionOutcome
     requires semantic_parameter_count <= seen_formals.length && ordinal <= params.length && seen_count <= ordinal
@@ -671,7 +671,7 @@ machine build_projection_into_loop(
         },
         true -> {
             let row: NativeParamGeometryRow = params[ordinal];
-            let bad_order_or_dup: bool = (row.native_ordinal as u64) != ordinal || has_prior_identity_loop(params, ordinal, 0u64, row.identity);
+            let bad_order_or_dup: bool8 = (row.native_ordinal as u64) != ordinal || has_prior_identity_loop(params, ordinal, 0u64, row.identity);
             transition bad_order_or_dup {
                 true ->
                     NativeCallProjectionOutcome {
@@ -712,8 +712,8 @@ machine build_projection_into_loop(
                                             },
                                         false -> {
                                             seen_formals[formal_u64] = true;
-                                            let is_dispatch: bool = has_dispatch_only_formal && row.formal_ordinal == dispatch_only_formal;
-                                            let next_has_dispatch: bool = match is_dispatch {
+                                            let is_dispatch: bool8 = has_dispatch_only_formal && row.formal_ordinal == dispatch_only_formal;
+                                            let next_has_dispatch: bool8 = match is_dispatch {
                                                 true -> true,
                                                 false -> has_dispatch_native
                                             };
@@ -749,9 +749,9 @@ machine build_projection_into_loop(
 public machine build_native_call_projection_into(
     native_parameters: @[NativeParamGeometryRow],
     semantic_parameter_count: u64,
-    has_dispatch_only_formal: bool,
+    has_dispatch_only_formal: bool8,
     dispatch_only_formal: u32,
-    seen_formals_scratch: @mutable [bool]
+    seen_formals_scratch: @mutable [bool8]
 ) -> NativeCallProjectionOutcome {
     transition {
         semantic_parameter_count > seen_formals_scratch.length ->
@@ -955,7 +955,7 @@ machine find_matching_native_param_loop(
         false -> acc,
         true -> {
             let row: NativeParamGeometryRow = native_parameters[idx];
-            let matches_row: bool = row.origin_kind == NATIVE_ORIGIN_SEMANTIC_FORMAL && row.formal_ordinal == formal_ordinal && row.shape_kind == NATIVE_SHAPE_SEMANTIC
+            let matches_row: bool8 = row.origin_kind == NATIVE_ORIGIN_SEMANTIC_FORMAL && row.formal_ordinal == formal_ordinal && row.shape_kind == NATIVE_SHAPE_SEMANTIC
                 && row.semantic_root == semantic_root;
             transition matches_row {
                 false -> find_matching_native_param_loop(native_parameters, formal_ordinal, semantic_root, idx + 1u64, acc),
@@ -998,19 +998,19 @@ public machine resolve_opaque_representation_movement_into(
     shapes: @[BoundaryShapeNode],
     fields: @[BoundaryFieldEdge],
     parameters: @[u16],
-    has_result_root: bool,
+    has_result_root: bool8,
     result_root: u16,
     native_parameters: @[NativeParamGeometryRow],
     shape_root: u16,
     placements: ValidatedCallPlacements,
-    has_dispatch_only_formal: bool,
+    has_dispatch_only_formal: bool8,
     dispatch_only_formal: u32,
     stack: @mutable [ShapeDfsFrame],
     current_path: @mutable [OpaquePathElement],
     scratch_path: @mutable [OpaquePathElement],
     out_path: @mutable [OpaquePathElement],
     node_state: @mutable [u8],
-    seen_formals_scratch: @mutable [bool]
+    seen_formals_scratch: @mutable [bool8]
 ) -> OpaqueMovementSummary
     ensures result.path_len <= out_path.length {
     let init_scan: ParameterOccurrenceSummary = ParameterOccurrenceSummary {
@@ -1047,8 +1047,8 @@ public machine resolve_opaque_representation_movement_into(
             transition result_scan.status != OPAQUE_MOVE_OK {
                 true -> movement_summary_error(result_scan.status),
                 false -> {
-                    let exactly_one_param: bool = param_scan.carrying_count == 1u64 && !result_scan.found;
-                    let exactly_one_result: bool = param_scan.carrying_count == 0u64 && result_scan.found;
+                    let exactly_one_param: bool8 = param_scan.carrying_count == 1u64 && !result_scan.found;
+                    let exactly_one_result: bool8 = param_scan.carrying_count == 0u64 && result_scan.found;
                     transition !(exactly_one_param || exactly_one_result) {
                         true -> movement_summary_error(OPAQUE_MOVE_ERR_OCCURRENCE_COUNT_NOT_ONE),
                         false -> {
@@ -1128,12 +1128,12 @@ machine validate_opaque_movements_into_loop(
     shapes: @[BoundaryShapeNode],
     fields: @[BoundaryFieldEdge],
     parameters: @[u16],
-    has_result_root: bool,
+    has_result_root: bool8,
     result_root: u16,
     native_parameters: @[NativeParamGeometryRow],
     opaque_shape_roots: @[u16],
     placements: ValidatedCallPlacements,
-    has_dispatch_only_formal: bool,
+    has_dispatch_only_formal: bool8,
     dispatch_only_formal: u32,
     idx: u64,
     stack: @mutable [ShapeDfsFrame],
@@ -1141,7 +1141,7 @@ machine validate_opaque_movements_into_loop(
     scratch_path: @mutable [OpaquePathElement],
     out_path: @mutable [OpaquePathElement],
     node_state: @mutable [u8],
-    seen_formals_scratch: @mutable [bool]
+    seen_formals_scratch: @mutable [bool8]
 ) -> u32
     requires idx <= opaque_shape_roots.length
     terminates by opaque_shape_roots.length - idx {
@@ -1197,19 +1197,19 @@ public machine validate_opaque_movements_into(
     shapes: @[BoundaryShapeNode],
     fields: @[BoundaryFieldEdge],
     parameters: @[u16],
-    has_result_root: bool,
+    has_result_root: bool8,
     result_root: u16,
     native_parameters: @[NativeParamGeometryRow],
     opaque_shape_roots: @[u16],
     placements: ValidatedCallPlacements,
-    has_dispatch_only_formal: bool,
+    has_dispatch_only_formal: bool8,
     dispatch_only_formal: u32,
     stack: @mutable [ShapeDfsFrame],
     current_path: @mutable [OpaquePathElement],
     scratch_path: @mutable [OpaquePathElement],
     out_path: @mutable [OpaquePathElement],
     node_state: @mutable [u8],
-    seen_formals_scratch: @mutable [bool]
+    seen_formals_scratch: @mutable [bool8]
 ) -> u32 {
     validate_opaque_movements_into_loop(
         shapes,

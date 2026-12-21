@@ -39,21 +39,21 @@ public data EncodedImportRow [copy] {
 public data ImportJoinResult [copy] {
     new_len: u64;
     status: u8;
-    has_resolver: bool;
+    has_resolver: bool8;
     resolver_digest: [u8; 32];
 }
 
 public machine digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     walk(a, b, 0u64)
 
     machine walk(
         a: @[u8; 32],
         b: @[u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32u64
         terminates by 32u64 - i {
         transition i < 32u64 {
@@ -70,7 +70,7 @@ public machine digest32_eq(
 machine import_row_eq(
     a: @EncodedImportRow,
     b: @EncodedImportRow
-) -> bool {
+) -> bool8 {
     a.local_stack_bytes == b.local_stack_bytes && digest32_eq(@a.identity_digest, @b.identity_digest) && digest32_eq(@a.body_digest, @b.body_digest)
 }
 
@@ -86,7 +86,7 @@ public machine import_program_find_unique_body(
         imports: @[EncodedImportRow],
         identity_digest: @[u8; 32],
         i: u64,
-        found_one: bool,
+        found_one: bool8,
         found_idx: u64
     ) -> |lay|::OptIndex
         requires i <= imports.length
@@ -134,12 +134,12 @@ machine find_first_identity(
 // agreement across all incoming entries before appending unique rows atomically.
 public machine import_program_join(
     target_a: u32,
-    has_res_a: bool,
+    has_res_a: bool8,
     res_a: [u8; 32],
     imports_a: @mutable [EncodedImportRow],
     len_a: u64,
     target_b: u32,
-    has_res_b: bool,
+    has_res_b: bool8,
     res_b: [u8; 32],
     imports_b: @[EncodedImportRow]
 ) -> ImportJoinResult
@@ -160,7 +160,7 @@ public machine import_program_join(
                         resolver_digest: res_a
                     },
                 _ -> {
-                    let final_has_res: bool = has_res_a || has_res_b;
+                    let final_has_res: bool8 = has_res_a || has_res_b;
                     let final_res: [u8; 32] = match has_res_a {
                         true -> res_a,
                         _ -> res_b

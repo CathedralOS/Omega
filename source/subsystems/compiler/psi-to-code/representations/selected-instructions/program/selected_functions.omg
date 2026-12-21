@@ -24,14 +24,14 @@ public data VRegDescriptor [copy] {
     inst_id: u32;
     place_id: u64;
     byte_offset: u32;
-    has_entry_fixed_view: bool;
-    has_definition_site: bool;
+    has_entry_fixed_view: bool8;
+    has_definition_site: bool8;
 }
 
 public data SelectedFunctionHeader [copy] {
     machine_id: u64;
     entry_block: u32;
-    has_structural_result: bool;
+    has_structural_result: bool8;
     structural_result_place: u64;
     block_len: u64;
     vreg_len: u64;
@@ -41,7 +41,7 @@ public data SelectedFunctionHeader [copy] {
 public data SelectedFunctionSummary {
     machine_id: u64;
     entry_block: u32;
-    has_structural_result: bool;
+    has_structural_result: bool8;
     structural_result_place: u64;
     block_len: u64;
     block_ids: [u32; 16];
@@ -83,7 +83,7 @@ public data SelectedFunctionsTable [copy] {
 }
 
 public data OptionalIndex [copy] {
-    present: bool;
+    present: bool8;
     index: u64;
 }
 
@@ -117,7 +117,7 @@ public machine fn_ids_are_positions_slice(
     vreg_len: u64,
     param_blocks: @[StructuralBlockParamEntry],
     param_block_len: u64
-) -> bool {
+) -> bool8 {
     match block_len <= block_ids.length && vreg_len <= vregs.length && param_block_len <= param_blocks.length {
         false -> false,
         true -> check_blocks(block_ids, 0u64, block_len) && check_vregs(vregs, 0u64, vreg_len) && check_params(param_blocks, 0u64, param_block_len)
@@ -127,7 +127,7 @@ public machine fn_ids_are_positions_slice(
         block_ids: @[u32],
         i: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires i <= limit && limit <= block_ids.length
         terminates by limit - i {
         transition i < limit {
@@ -145,7 +145,7 @@ public machine fn_ids_are_positions_slice(
         vregs: @[VRegDescriptor],
         i: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires i <= limit && limit <= vregs.length
         terminates by limit - i {
         transition i < limit {
@@ -163,13 +163,13 @@ public machine fn_ids_are_positions_slice(
         param_blocks: @[StructuralBlockParamEntry],
         i: u64,
         limit: u64
-    ) -> bool
+    ) -> bool8
         requires i <= limit && limit <= param_blocks.length
         terminates by limit - i {
         transition i < limit {
             true -> {
-                let non_empty: bool = param_blocks[i].row_count > 0u64;
-                let ordered: bool = match i > 0u64 {
+                let non_empty: bool8 = param_blocks[i].row_count > 0u64;
+                let ordered: bool8 = match i > 0u64 {
                     true -> param_blocks[i - 1u64].block_id < param_blocks[i].block_id,
                     _ -> true
                 };
@@ -185,14 +185,14 @@ public machine fn_ids_are_positions_slice(
 
 public machine fn_ids_are_positions(
     f: @SelectedFunctionSummary
-) -> bool {
+) -> bool8 {
     fn_ids_are_positions_slice(@f.block_ids[..], f.block_len, @f.vregs[..], f.vreg_len, @f.param_blocks[..], f.param_block_len)
 }
 
 public machine fn_is_entry_register_header(
     f: @SelectedFunctionHeader,
     reg: VRegDescriptor
-) -> bool {
+) -> bool8 {
     match reg.origin_kind == VREG_ORIGIN_ENTRY_PARAM || reg.origin_kind == VREG_ORIGIN_STRUCTURAL_PARAM {
         true -> true,
         _ ->
@@ -206,7 +206,7 @@ public machine fn_is_entry_register_header(
 public machine fn_is_entry_register(
     f: @SelectedFunctionSummary,
     reg: VRegDescriptor
-) -> bool {
+) -> bool8 {
     let header: SelectedFunctionHeader = SelectedFunctionHeader {
         machine_id: f.machine_id,
         entry_block: f.entry_block,
@@ -259,7 +259,7 @@ machine count_changed_page_entries(
     terminates by c_len - e {
     transition e < c_len {
         true -> {
-            let same: bool = match e < b_len {
+            let same: bool8 = match e < b_len {
                 true -> cur_entries[cur_base + e].storage_id == base_entries[base_base + e].storage_id,
                 _ -> false
             };
@@ -278,7 +278,7 @@ public machine functions_table_push_slice(
     page_metas: @mutable [FunctionPageMeta],
     entries: @mutable [FunctionSlotRef],
     machine_id: u64
-) -> bool {
+) -> bool8 {
     let n: u64 = tbl.len;
     let p_idx: u64 = n / SF_PAGE_SIZE;
     let e_idx: u64 = n % SF_PAGE_SIZE;
@@ -316,7 +316,7 @@ public machine functions_table_replace_shared_slice(
     index: u64,
     machine_id: u64,
     new_storage_id: u64
-) -> bool {
+) -> bool8 {
     let p_idx: u64 = index / SF_PAGE_SIZE;
     match index < tbl.len && tbl.len <= entries.length && p_idx < page_metas.length && tbl.next_storage_id < 18446744073709551610u64 {
         false -> false,
@@ -429,7 +429,7 @@ public machine functions_table_init(
 public machine functions_table_push(
     tbl: @mutable SelectedFunctionsTable,
     machine_id: u64
-) -> bool {
+) -> bool8 {
     let n: u64 = tbl.len;
     match n < SF_MAX_FUNCTIONS && tbl.next_storage_id < 18446744073709551610u64 {
         false -> false,
@@ -463,7 +463,7 @@ public machine functions_table_replace_shared(
     index: u64,
     machine_id: u64,
     new_storage_id: u64
-) -> bool {
+) -> bool8 {
     match index < tbl.len && tbl.len <= SF_MAX_FUNCTIONS && tbl.next_storage_id < 18446744073709551610u64 {
         false -> false,
         _ -> {

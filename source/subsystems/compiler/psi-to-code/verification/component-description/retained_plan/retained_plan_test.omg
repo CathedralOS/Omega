@@ -15,7 +15,7 @@ public machine run_retained_plan_test<const Test: RetainedPlanTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -711,7 +711,7 @@ machine init_unbounded_rows_64(
                 2 -> |rp|::BINDING_NAMED,
                 _ -> |rp|::BINDING_CHECKED_ADAPTER
             };
-            let is_adapter: bool = base_tag == |rp|::BINDING_CHECKED_ADAPTER;
+            let is_adapter: bool8 = base_tag == |rp|::BINDING_CHECKED_ADAPTER;
             let base_row: |rp|::RawProviderRow = |rp|::RawProviderRow {
                 name_id: m.name_id,
                 requirement_id: m.requirement_id,

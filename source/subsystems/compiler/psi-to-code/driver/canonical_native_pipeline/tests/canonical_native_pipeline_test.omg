@@ -55,7 +55,7 @@ machine all_opt_selections(
 }
 
 machine require_ok(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -885,7 +885,7 @@ machine check_selected_program(
         @mutable bufs.ids[..],
         @mutable bufs.inspection
     );
-    require_ok(status in |scalar_inspection|::InspectionStatus::Program);
+    require_ok((status in |scalar_inspection|::InspectionStatus::Program) == true);
     // The artifact buffer can be reused before target lowering begins.
     let header: u8 = bufs.psiart_bytes[0];
     bufs.psiart_bytes[0] = 0;
@@ -1320,7 +1320,7 @@ public machine test_psiart_v4_unit_entry_identity_fingerprint_and_buffer_too_sma
     );
     require_ok(alpha_res.admitted && alpha_res.image_byte_length == 42);
     require_ok(alpha_res.entry_machine_id == 1 && alpha_res.machine_count == 1);
-    require_ok(|closed_module|::digest32_eq(@alpha_res.program_fingerprint, @pub_res.fingerprint));
+    require_ok(|closed_module|::digest32_eq(@alpha_res.program_fingerprint, @pub_res.fingerprint) == true);
 
     // 1. Linux x86-64 ELF64: exact fingerprint, entry_machine_id, machine_count, and `xor eax, eax` zero exit.
     let elf_res: |driver|::CanonicalNativeResult = |psiart_bridge|::compile_saved_psi(
@@ -1334,7 +1334,7 @@ public machine test_psiart_v4_unit_entry_identity_fingerprint_and_buffer_too_sma
     require_ok(elf_res.admitted && elf_res.failed_stage == |driver|::STAGE_NONE);
     require_ok(elf_res.entry_machine_id == 1u64 && elf_res.machine_count == 1u64);
     require_ok(elf_res.text_file_offset > 0u64 && elf_res.entry_address > 0u64);
-    require_ok(|closed_module|::digest32_eq(@elf_res.program_fingerprint, @pub_res.fingerprint));
+    require_ok(|closed_module|::digest32_eq(@elf_res.program_fingerprint, @pub_res.fingerprint) == true);
     require_ok(bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[0] == 49u8 && bufs.bridge_workspace.pipeline_workspace.emit_workspace.text_bytes[1] == 192u8);
 
     // 2. Undersized 1-byte output buffer reports EMIT_REFUSAL_BUFFER_TOO_SMALL across ELF64, PE64, and Mach-O.
@@ -1464,9 +1464,9 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
         @bufs.publish_input.blocks.params[..],
         @bufs.publish_input.ops[2..3]
     ));
-    require_ok(|scalar_body|::same_type(|value_types|::get(@table, 1), signed));
-    require_ok(|scalar_body|::same_type(|value_types|::get(@table, 2), count_ty));
-    require_ok(|scalar_body|::same_type(|value_types|::get(@table, 3), bool_ty));
+    require_ok(|scalar_body|::same_type(|value_types|::get(@table, 1), signed) == true);
+    require_ok(|scalar_body|::same_type(|value_types|::get(@table, 2), count_ty) == true);
+    require_ok(|scalar_body|::same_type(|value_types|::get(@table, 3), bool_ty) == true);
     require_ok(|value_types|::get(@table, 0).tag == 0 && |value_types|::get(@table, |abstract_ir|::MAX_ABSTRACT_VREGS).tag == 0);
 
     params[0].scalar_type = count_ty;
@@ -1479,7 +1479,7 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
         @bufs.publish_input.blocks.params[..0],
         @bufs.publish_input.ops[..0]
     ));
-    require_ok(|scalar_body|::same_type(|value_types|::get(@table, 1), count_ty));
+    require_ok(|scalar_body|::same_type(|value_types|::get(@table, 1), count_ty) == true);
     require_ok(|value_types|::get(@table, 2).tag == 0 && |value_types|::get(@table, 3).tag == 0);
     fields[0] = signed;
     params[0].id = 2;
@@ -1492,8 +1492,8 @@ public machine test_dense_value_types_are_local_to_the_compacted_machine(
         @bufs.publish_input.blocks.params[..0],
         @bufs.publish_input.ops[..0]
     ));
-    require_ok(|scalar_body|::same_type(|value_types|::get(@table, 1), signed));
-    require_ok(|scalar_body|::same_type(|value_types|::get(@table, 2), count_ty));
+    require_ok(|scalar_body|::same_type(|value_types|::get(@table, 1), signed) == true);
+    require_ok(|scalar_body|::same_type(|value_types|::get(@table, 2), count_ty) == true);
     params[0].id = 1;
     bufs.publish_input.ops[2].result.id = 1;
     require_ok(!|value_types|::index(

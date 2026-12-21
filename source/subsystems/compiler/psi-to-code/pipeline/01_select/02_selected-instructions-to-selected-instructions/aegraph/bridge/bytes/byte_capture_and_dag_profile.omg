@@ -41,12 +41,12 @@ public const EDGE_CATEGORY_EXCLUDED: u8 = 3u8;
 public data CaptureNode [copy] {
     class_id: u32;
     node_id: u32;
-    is_external: bool;
+    is_external: bool8;
     external_vreg: u32;
-    emittable: bool;
+    emittable: bool8;
     shape_sort_key: u64;
     latency: u32;
-    has_byte_cost: bool;
+    has_byte_cost: bool8;
     byte_cost: u32;
     child_count: u8;
     child0: u32;
@@ -60,7 +60,7 @@ public data CaptureRecordSummary [copy] {
     interned_class_count: u64;
     emitted_alt_count: u64;
     leaf_count: u64;
-    all_eligible: bool;
+    all_eligible: bool8;
 }
 
 public data DagScheduleProfile [copy] {
@@ -70,7 +70,7 @@ public data DagScheduleProfile [copy] {
     reused_count: u64;
     copy_count: u64;
     alternatives_count: u64;
-    differs_from_tree: bool;
+    differs_from_tree: bool8;
     tree_work: u64;
     tree_chosen_count: u64;
 }
@@ -82,11 +82,11 @@ public data ProfileRegionSpan [copy] {
 
 public data ProfileBlockInst [copy] {
     inst_id: u32;
-    is_select: bool;
-    is_call: bool;
-    has_implicit: bool;
-    has_constrained: bool;
-    has_def: bool;
+    is_select: bool8;
+    is_call: bool8;
+    has_implicit: bool8;
+    has_constrained: bool8;
+    has_def: bool8;
     def_vreg: u32;
     read_count: u8;
     read0: u32;
@@ -109,7 +109,7 @@ public data BlockProfileSummary [copy] {
     excluded_implicit_count: u64;
     excluded_constrained_count: u64;
     excluded_other_count: u64;
-    replayable: bool;
+    replayable: bool8;
 }
 
 public data CaptureAndProfileWorkspace {
@@ -191,7 +191,7 @@ machine binary_search_u32_loop(
     lower_bound: u64,
     remaining_span: u64,
     target_value: u32
-) -> bool
+) -> bool8
     requires lower_bound <= values.length
     requires remaining_span <= values.length - lower_bound
     terminates by remaining_span {
@@ -262,8 +262,8 @@ machine min_u64(
 // =========================================================================
 
 public machine classify_capture_row_mode(
-    joined: bool,
-    has_rewrite: bool
+    joined: bool8,
+    has_rewrite: bool8
 ) -> u8 {
     match joined {
         true -> CAPTURE_MODE_JOINED,
@@ -397,7 +397,7 @@ machine populate_selected_nodes_loop(
 machine capture_alt_less_than(
     left_node: CaptureNode,
     right_node: CaptureNode
-) -> bool {
+) -> bool8 {
     match left_node.shape_sort_key != right_node.shape_sort_key {
         true -> left_node.shape_sort_key < right_node.shape_sort_key,
         false ->
@@ -413,7 +413,7 @@ machine is_alts_sorted_loop(
     alt_indices: @[u64],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= alt_indices.length && idx <= count
     terminates by count - idx {
     match idx < count {
@@ -437,7 +437,7 @@ machine alt_index_gt(
     nodes: @[CaptureNode],
     left_idx: u64,
     right_idx: u64
-) -> bool {
+) -> bool8 {
     match left_idx < nodes.length && right_idx < nodes.length {
         true -> capture_alt_less_than(nodes[right_idx], nodes[left_idx]),
         false -> left_idx > right_idx
@@ -718,7 +718,7 @@ machine capture_bfs_loop(
     pending_len: @mutable u64,
     emitted_alts: @mutable u64,
     leaf_count: @mutable u64,
-    all_eligible: @mutable bool,
+    all_eligible: @mutable bool8,
     alpha_ids: @mutable [u32],
     pending_classes: @mutable [u32],
     selected_node_by_class: @[u32],
@@ -879,7 +879,7 @@ public machine record_capture_graph_slice(
                         false -> {
                             mutable emitted_alts: u64 = 0u64;
                             mutable leaf_count: u64 = 0u64;
-                            mutable all_eligible: bool = true;
+                            mutable all_eligible: bool8 = true;
                             let bfs_status: u8 = capture_bfs_loop(
                                 nodes,
                                 canon_map,
@@ -982,7 +982,7 @@ machine profile_schedule_loop(
     out_work: @mutable u64,
     out_chosen: @mutable u64,
     out_latency: @mutable u64,
-    out_differs: @mutable bool
+    out_differs: @mutable bool8
 ) -> u64
     requires sched_cursor <= schedule.length
     terminates by schedule.length - sched_cursor {
@@ -1256,7 +1256,7 @@ public machine profile_dag_schedule_slice(
     mutable work: u64 = 0u64;
     mutable chosen_count: u64 = 0u64;
     mutable latency: u64 = 0u64;
-    mutable differs_from_tree: bool = false;
+    mutable differs_from_tree: bool8 = false;
     _ = profile_schedule_loop(
         schedule,
         0u64,
@@ -1339,7 +1339,7 @@ public machine classify_excluded_reason(
                 true -> EXCLUDE_REASON_PROTECTED,
                 false -> {
                     let def_slot: u64 = inst.def_vreg as u64;
-                    let is_edge_arg: bool = inst.has_def && def_slot < edge_arguments.length && edge_arguments[def_slot] != 0u8;
+                    let is_edge_arg: bool8 = inst.has_def && def_slot < edge_arguments.length && edge_arguments[def_slot] != 0u8;
                     match is_edge_arg {
                         true -> EXCLUDE_REASON_EDGE,
                         false ->
@@ -1360,10 +1360,10 @@ public machine classify_excluded_reason(
 machine inst_reads_all_single_def(
     inst: ProfileBlockInst,
     definitions: @[u32]
-) -> bool {
-    let r0_ok: bool = inst.read_count < 1u8 || ((inst.read0 as u64) < definitions.length && definitions[inst.read0 as u64] == 1u32);
-    let r1_ok: bool = inst.read_count < 2u8 || ((inst.read1 as u64) < definitions.length && definitions[inst.read1 as u64] == 1u32);
-    let r2_ok: bool = inst.read_count < 3u8 || ((inst.read2 as u64) < definitions.length && definitions[inst.read2 as u64] == 1u32);
+) -> bool8 {
+    let r0_ok: bool8 = inst.read_count < 1u8 || ((inst.read0 as u64) < definitions.length && definitions[inst.read0 as u64] == 1u32);
+    let r1_ok: bool8 = inst.read_count < 2u8 || ((inst.read1 as u64) < definitions.length && definitions[inst.read1 as u64] == 1u32);
+    let r2_ok: bool8 = inst.read_count < 3u8 || ((inst.read2 as u64) < definitions.length && definitions[inst.read2 as u64] == 1u32);
     r0_ok && r1_ok && r2_ok
 }
 
@@ -1376,7 +1376,7 @@ machine mark_region_insts_loop(
     region_ids: @mutable [u32],
     producer_pos_by_vreg: @mutable [u32],
     producer_count: @mutable u64,
-    replayable: @mutable bool
+    replayable: @mutable bool8
 ) -> u64
     requires pos_cursor <= pos_end
     requires pos_end <= insts.length
@@ -1417,7 +1417,7 @@ machine mark_all_regions_loop(
     region_ids: @mutable [u32],
     producer_pos_by_vreg: @mutable [u32],
     producer_count: @mutable u64,
-    replayable: @mutable bool
+    replayable: @mutable bool8
 ) -> u64
     requires region_cursor <= regions.length
     terminates by regions.length - region_cursor {
@@ -1486,7 +1486,7 @@ machine record_operand_edge(
                                 false -> {
                                     consumer_separated[prod_pos] = consumer_separated[prod_pos] +% 1u64;
                                     let prod_reg_slot: u64 = prod_reg as u64;
-                                    let is_flags_boundary: bool = match prod_reg_slot < regions.length {
+                                    let is_flags_boundary: bool8 = match prod_reg_slot < regions.length {
                                         true -> {
                                             let first_after: u64 = regions[prod_reg_slot].end_pos;
                                             first_after < region_ids.length && region_ids[first_after] != PROFILE_NONE_U32
@@ -1707,7 +1707,7 @@ public machine profile_block_regions_slice(
     _ = fill_u64_slice_loop(consumer_separated, 0u64, 0u64);
     _ = fill_u64_slice_loop(consumer_excluded, 0u64, 0u64);
     mutable producer_count: u64 = 0u64;
-    mutable replayable: bool = regions.length >= 2u64 && regions.length == recorded_region_count;
+    mutable replayable: bool8 = regions.length >= 2u64 && regions.length == recorded_region_count;
     _ = mark_all_regions_loop(regions, 0u64, insts, definitions, region_ids, producer_pos_by_vreg, @mutable producer_count, @mutable replayable);
     mutable local_edges: u64 = 0u64;
     mutable sep_flags_edges: u64 = 0u64;

@@ -18,7 +18,7 @@ public machine run_call_inlining_test<const Test: CallInliningTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -67,7 +67,7 @@ public machine test_callee_cycles_and_parallel_copy_hazards()
         |ip|::CfgBlock { succ_0: 0u64, succ_1: 0u64, succ_count: 0u64 }
     ];
     mutable preds: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
-    mutable in_cycle: [bool; 4] = [false, false, false, false];
+    mutable in_cycle: [bool8; 4] = [false, false, false, false];
     require_true(|ip|::analyze_callee_cycles(@blocks[..], 4u64, @mutable preds[..], @mutable in_cycle[..]));
     require_true(preds[0u64] == 0u64 && preds[1u64] == 2u64 && preds[2u64] == 1u64 && preds[3u64] == 1u64);
     require_true(!in_cycle[0u64] && in_cycle[1u64] && in_cycle[2u64] && !in_cycle[3u64]);
@@ -161,14 +161,14 @@ public machine test_machine_index_and_bottom_up_tarjan_order()
     mutable entries: [|bsp|::MachineIndexEntry; 20];
     mutable edge_offsets: [u64; 21];
     mutable edge_targets: [u64; 32];
-    mutable has_self_loop: [bool; 20];
+    mutable has_self_loop: [bool8; 20];
     mutable discovery_index: [u64; 20];
     mutable lowlink: [u64; 20];
-    mutable on_stack: [bool; 20];
+    mutable on_stack: [bool8; 20];
     mutable tarjan_stack: [u64; 20];
     mutable dfs_stack: [|bsp|::TarjanDfsFrame; 20];
     mutable order: [u64; 20];
-    mutable in_cycle: [bool; 20];
+    mutable in_cycle: [bool8; 20];
     mutable call_counts: [u64; 20];
     // Dirty scratch must be cleared on entry.
     in_cycle[19u64] = true;
@@ -607,7 +607,7 @@ public machine test_cfg_cleanup_edge_transfer_and_threading()
 
     // Fallthrough chain 3 -> 0 would form a cycle when threading 0 -> 3.
     mutable ft_next: [u64; 4];
-    mutable has_ft: [bool; 4];
+    mutable has_ft: [bool8; 4];
     ft_next[3] = 0;
     has_ft[3] = true;
     require_true(!|cfg|::can_thread_fallthrough_edge(0, 3, 0, 0, @ft_next[..], @has_ft[..], 1));
@@ -642,7 +642,7 @@ public machine test_cfg_cleanup_merge_minmax_and_roundtrips()
     merge.b2_fallthrough_index = 2;
 
     mutable ft_next: [u64; 3];
-    mutable has_ft: [bool; 3];
+    mutable has_ft: [bool8; 3];
     require_true(|cfg|::can_merge_single_predecessor_pair(@merge, @ft_next[..], @has_ft[..], 0));
 
     // Adding fallthrough 2 -> 0 creates cycle 0 -> 2 -> 0 -> refused.
@@ -745,13 +745,13 @@ public machine test_cfg_cleanup_merge_minmax_and_roundtrips()
     classes40[35] = 2;
     classes40[36] = 1;
     classes40[37] = 2;
-    mutable hf32: [bool; 40];
+    mutable hf32: [bool8; 40];
     mutable vf32: [u64; 40];
-    mutable hb32: [bool; 40];
+    mutable hb32: [bool8; 40];
     mutable vb32: [u64; 40];
-    mutable hf64: [bool; 40];
+    mutable hf64: [bool8; 40];
     mutable vf64: [u64; 40];
-    mutable hb64: [bool; 40];
+    mutable hb64: [bool8; 40];
     mutable vb64: [u64; 40];
     mutable alias_dst: [u64; 2];
     mutable alias_tgt: [u64; 2];
@@ -1007,11 +1007,11 @@ public machine test_slices_above_caps_dirty_scratch_and_fail_closed()
     mutable blocks: [|ip|::CfgBlock; 20];
     init_chain_with_cycle(@mutable blocks[..], 0u64);
     mutable preds: [u64; 20];
-    mutable in_cycle: [bool; 20];
-    mutable visited: [bool; 20];
+    mutable in_cycle: [bool8; 20];
+    mutable visited: [bool8; 20];
     mutable queue: [u64; 20];
     poison_buffers(@mutable preds[..], @mutable in_cycle[..], @mutable visited[..], @mutable queue[..], 0u64);
-    let ok20: bool = |cie|::ci_analyze_callee_cycles_with_scratch(
+    let ok20: bool8 = |cie|::ci_analyze_callee_cycles_with_scratch(
         @blocks[..],
         20u64,
         @mutable preds[..],
@@ -1026,7 +1026,7 @@ public machine test_slices_above_caps_dirty_scratch_and_fail_closed()
     // 3. Undersized scratch slices fail closed without mutating outputs.
     preds[0u64] = 77u64;
     in_cycle[0u64] = true;
-    mutable short_visited: [bool; 19];
+    mutable short_visited: [bool8; 19];
     mutable short_queue: [u64; 19];
     require_true(!|cie|::ci_analyze_callee_cycles_with_scratch(
         @blocks[..],
@@ -1090,8 +1090,8 @@ public machine test_slices_above_caps_dirty_scratch_and_fail_closed()
 
     machine poison_buffers(
         preds: @mutable [u64],
-        in_cycle: @mutable [bool],
-        visited: @mutable [bool],
+        in_cycle: @mutable [bool8],
+        visited: @mutable [bool8],
         queue: @mutable [u64],
         i: u64
     )
@@ -1268,9 +1268,9 @@ public machine test_compute_flags_live_on_entry_csr_propagation_and_barriers()
     mutable pred_offsets: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     mutable pred_cursors: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
     mutable pred_ids: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
-    mutable transparent: [bool; 5] = [false, false, false, false, false];
+    mutable transparent: [bool8; 5] = [false, false, false, false, false];
     mutable pending: [u32; 5] = [0u32, 0u32, 0u32, 0u32, 0u32];
-    mutable live_in: [bool; 5] = [false, false, false, false, false];
+    mutable live_in: [bool8; 5] = [false, false, false, false, false];
 
     require_true(|cfg|::compute_flags_live_on_entry(
         @blocks[..],
@@ -1473,7 +1473,7 @@ public machine test_copied_calls_parameters_and_private_stack_audit()
             virtual_reg: 6u32
         }
     ];
-    let direct_flags: [bool; 2] = [true, false];
+    let direct_flags: [bool8; 2] = [true, false];
     require_true(|cca|::audit_parameter_prefix_plan(@formals[..], @actual_uses[..], @direct_flags[..], false, true, 3u64) == |cca|::AUDIT_OK);
     require_true(|cca|::audit_parameter_prefix_plan(@formals[..], @actual_uses[..], @direct_flags[..], false, true, 2u64) == |cca|::AUDIT_ERR_PARAM_TRANSFER);
     require_true(|cca|::audit_parameter_prefix_plan(@formals[..], @actual_uses[..], @direct_flags[..], false, false, 3u64) == |cca|::AUDIT_ERR_PARAM_VIEW);
@@ -1570,7 +1570,7 @@ public machine test_wired_all_call_inlining_entrypoints()
 
     // 3. cfg_cleanup
     let nexts: [u64; 3] = [1u64, 2u64, 0u64];
-    let has_ft: [bool; 3] = [true, true, false];
+    let has_ft: [bool8; 3] = [true, true, false];
     require_true(|cie|::ci_can_thread_fallthrough_edge(0u64, 2u64, 0u64, 0u64, @nexts[..], @has_ft[..], 2u64));
     require_true(!|cie|::ci_can_thread_fallthrough_edge(0u64, 0u64, 0u64, 0u64, @nexts[..], @has_ft[..], 2u64));
 
@@ -1693,7 +1693,7 @@ public machine test_unbounded_eligibility_and_cfg_cleanup_slices()
         2u64,
         2u64
     ];
-    let p_copy: [bool; 12] = [
+    let p_copy: [bool8; 12] = [
         true,
         true,
         true,
@@ -1723,7 +1723,7 @@ public machine test_unbounded_eligibility_and_cfg_cleanup_slices()
         all_tail_operands_use_fixed_view: true,
         call_def_is_fixed_def: true
     };
-    mutable dm_matches: [bool; 24];
+    mutable dm_matches: [bool8; 24];
     mutable dm_keys: [u64; 24];
     fill_demoted_rows(@mutable dm_matches[..], @mutable dm_keys[..], 0u64);
     dm_matches[21] = true;
@@ -1740,8 +1740,8 @@ public machine test_unbounded_eligibility_and_cfg_cleanup_slices()
     mutable csr_targets: [u64; 74];
     build_72_block_csr(@mutable csr_offsets[..], @mutable csr_targets[..], 0u64, 0u64);
     mutable preds72: [u64; 72];
-    mutable cyc72: [bool; 72];
-    mutable vis72: [bool; 72];
+    mutable cyc72: [bool8; 72];
+    mutable vis72: [bool8; 72];
     mutable q72: [u64; 72];
     require_true(|cie|::ci_compute_callee_cycles_csr_into(
         72u64,
@@ -1858,7 +1858,7 @@ public machine test_unbounded_eligibility_and_cfg_cleanup_slices()
     }
 
     machine fill_demoted_rows(
-        matches: @mutable [bool],
+        matches: @mutable [bool8],
         keys: @mutable [u64],
         idx: u64
     )
@@ -1948,7 +1948,7 @@ public machine test_unbounded_eligibility_and_cfg_cleanup_slices()
                             false -> 1000u64 + idx + 1u64
                         }
                 };
-                let is_triv: bool = idx == 65u64 || idx == 66u64 || idx == 67u64 || idx == 69u64 || idx == 70u64;
+                let is_triv: bool8 = idx == 65u64 || idx == 66u64 || idx == 67u64 || idx == 69u64 || idx == 70u64;
                 blocks[idx] = |cfg|::TrivialJumpBlockRow {
                     block_id: 1000u64 + idx,
                     origin: |cfg|::ORIGIN_SOURCE,
@@ -1995,14 +1995,14 @@ public machine test_unbounded_bottom_up_order_and_baseline_simd()
     mutable entries: [|bsp|::MachineIndexEntry; 20];
     mutable edge_offsets: [u64; 21];
     mutable edge_targets: [u64; 32];
-    mutable has_self_loop: [bool; 20];
+    mutable has_self_loop: [bool8; 20];
     mutable disc: [u64; 20];
     mutable low: [u64; 20];
-    mutable on_stack: [bool; 20];
+    mutable on_stack: [bool8; 20];
     mutable t_stack: [u64; 20];
     mutable dfs_stack: [|bsp|::TarjanDfsFrame; 20];
     mutable order: [u64; 20];
-    mutable in_cycle: [bool; 20];
+    mutable in_cycle: [bool8; 20];
     mutable call_counts: [u64; 20];
 
     let sum_ok: |bsp|::BottomUpOrderSliceSummary = |cie|::ci_compute_bottom_up_order_flat_into(

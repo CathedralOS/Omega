@@ -50,7 +50,7 @@ public machine ae_known_bits_constant(
 
 // 4. entry_ranges.omg
 public machine ae_entry_range_incoming(
-    normalize: bool,
+    normalize: bool8,
     checked_params: @[|er|::CheckedParameterRange],
     param_count: u64,
     register: |er|::VirtualRegisterSummary
@@ -63,7 +63,7 @@ public machine ae_entry_range_incoming(
 public machine ae_admits_scalar_add_offset(
     arch: u8,
     offset: i32
-) -> bool {
+) -> bool8 {
     |adm|::adm_admits_scalar_add_offset(arch, offset)
 }
 
@@ -72,13 +72,13 @@ public machine ae_is_pure_aegraph_inst(
     operands: @[|adm|::AdmissionOperandSpec],
     n_ops: u64,
     def_count: @[u32],
-    is_gpr64: @[bool],
-    is_vec128: @[bool],
-    is_edge_transfer_arg: @[bool],
+    is_gpr64: @[bool8],
+    is_vec128: @[bool8],
+    is_edge_transfer_arg: @[bool8],
     mem_inst_ids: @[u32],
     protected_foreign_ops: @[u64],
     caps: |adm|::AdmissionEmitCaps
-) -> bool
+) -> bool8
     requires n_ops <= operands.length
         && def_count.length <= is_gpr64.length
         && def_count.length <= is_vec128.length

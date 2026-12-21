@@ -24,7 +24,7 @@ public trait PlacementAlphaTests {
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

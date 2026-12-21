@@ -89,7 +89,7 @@ public data BuiltinBoundaryCallSpec [copy] {
     realization: u8;
     arch: u8;
     obj_format: u8;
-    supports_target: bool;
+    supports_target: bool8;
     result_kind: u8;
     decl_result_kind: u8;
     scalar_arg_count: u64;
@@ -99,12 +99,12 @@ public data BuiltinBoundaryCallSpec [copy] {
     claim_source_count: u64;
     receipt_count: u64;
     // Specific check flags
-    last_op_matches_port_write: bool;
-    all_struct_args_known: bool;
-    all_struct_paths_empty: bool;
-    linux_literal_matches: bool;
-    i32_arg_and_shape_valid: bool;
-    direct_port_rax_1byte: bool;
+    last_op_matches_port_write: bool8;
+    all_struct_args_known: bool8;
+    all_struct_paths_empty: bool8;
+    linux_literal_matches: bool8;
+    i32_arg_and_shape_valid: bool8;
+    direct_port_rax_1byte: bool8;
 }
 
 public machine validate_builtin_boundary_call(
@@ -112,7 +112,7 @@ public machine validate_builtin_boundary_call(
 ) -> u8 {
     // Result-kind envelope check: DirectPortReadU8 must return Scalar;
     // all other supported realizations must return Unit.
-    let envelope_ok: bool = match spec.realization == REAL_DIRECT_PORT_READ_U8 {
+    let envelope_ok: bool8 = match spec.realization == REAL_DIRECT_PORT_READ_U8 {
         true -> spec.result_kind == RES_SCALAR,
         false -> spec.result_kind == RES_UNIT
     };
@@ -167,21 +167,21 @@ public data AccessorAccessHeader [copy] {
     demand_access: u8;
     replacement_access: u8;
     result_kind: u8;
-    has_suspension_crossing: bool;
-    is_scalar_value: bool;
-    uses_stable_observation: bool;
+    has_suspension_crossing: bool8;
+    is_scalar_value: bool8;
+    uses_stable_observation: bool8;
 }
 
 public data AccessorAccessSpec [copy] {
     operation: u8;
-    has_suspension_crossing: bool;
+    has_suspension_crossing: bool8;
     arg_access: u8;
     demand_access: u8;
     source_type: u64;
     demand_accessor_type: u64;
-    is_scalar_value: bool;
+    is_scalar_value: bool8;
     demand_value_type: u64;
-    uses_stable_observation: bool;
+    uses_stable_observation: bool8;
     scalar_arg_count: u64;
     scalar_arg_type: u64;
     replacement_count: u64;
@@ -195,9 +195,9 @@ public data AccessorAccessSpec [copy] {
 
 machine receipts_valid_loop(
     indices: @[u64],
-    writes: bool,
+    writes: bool8,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= indices.length
     terminates by indices.length - idx {
     transition idx < indices.length {
@@ -214,18 +214,18 @@ public machine validate_accessor_access_slices(
     header: @AccessorAccessHeader,
     receipts: @[u64]
 ) -> u8 {
-    let tags_valid: bool = header.operation <= ACC_SWAP && header.arg_access <= ACCESS_WRITE_ONLY_BORROW && header.demand_access <= ACCESS_WRITE_ONLY_BORROW
+    let tags_valid: bool8 = header.operation <= ACC_SWAP && header.arg_access <= ACCESS_WRITE_ONLY_BORROW && header.demand_access <= ACCESS_WRITE_ONLY_BORROW
         && header.result_kind <= RES_STRUCTURAL;
     match (!tags_valid || header.has_suspension_crossing || header.arg_access != header.demand_access || header.source_type != header.demand_accessor_type) {
         true -> ERR_ACCESSOR_INVALID,
         _ -> {
-            let writes: bool = header.operation == ACC_WRITE || header.operation == ACC_SWAP;
-            let yields: bool = header.operation != ACC_WRITE;
+            let writes: bool8 = header.operation == ACC_WRITE || header.operation == ACC_SWAP;
+            let yields: bool8 = header.operation != ACC_WRITE;
             match header.is_scalar_value {
                 true -> {
-                    let arg_ok: bool = (writes && header.scalar_arg_count == 1u64 && header.scalar_arg_type == header.demand_value_type) || (!writes
+                    let arg_ok: bool8 = (writes && header.scalar_arg_count == 1u64 && header.scalar_arg_type == header.demand_value_type) || (!writes
                         && header.scalar_arg_count == 0u64);
-                    let res_ok: bool = (yields && header.result_kind == RES_SCALAR && header.result_type == header.demand_value_type) || (!yields
+                    let res_ok: bool8 = (yields && header.result_kind == RES_SCALAR && header.result_type == header.demand_value_type) || (!yields
                         && header.result_kind == RES_UNIT);
                     match header.replacement_count == 0u64 && receipts.length == 0u64 && arg_ok && res_ok {
                         true -> ERR_OK,
@@ -233,9 +233,9 @@ public machine validate_accessor_access_slices(
                     }
                 },
                 _ -> {
-                    let rep_ok: bool = (writes && header.replacement_count == 1u64 && header.replacement_access == ACCESS_OWNED && header.replacement_type == header.demand_value_type)
+                    let rep_ok: bool8 = (writes && header.replacement_count == 1u64 && header.replacement_access == ACCESS_OWNED && header.replacement_type == header.demand_value_type)
                         || (!writes && header.replacement_count == 0u64);
-                    let res_ok: bool = (yields && header.result_kind == RES_STRUCTURAL && header.result_type == header.demand_value_type) || (!yields
+                    let res_ok: bool8 = (yields && header.result_kind == RES_STRUCTURAL && header.result_type == header.demand_value_type) || (!yields
                         && header.result_kind == RES_UNIT);
                     match (header.scalar_arg_count == 0u64 && header.uses_stable_observation && receipts_valid_loop(receipts, writes, 0u64) && rep_ok && res_ok) {
                         true -> ERR_OK,
@@ -362,7 +362,7 @@ public machine compute_run_field_offsets(
 
 public data RunCustodySpec [copy] {
     op_kind: u8;
-    execution_matches: bool;
+    execution_matches: bool8;
     struct_arg_count: u64;
     scalar_arg_count: u64;
     first_access: u8;
@@ -372,13 +372,13 @@ public data RunCustodySpec [copy] {
     contract_result_type: u64;
     result_mult: u8;
     contract_result_mult: u8;
-    element_matches: bool;
+    element_matches: bool8;
 }
 
 public machine validate_run_custody_op(
     spec: @RunCustodySpec
 ) -> u8 {
-    let mult_valid: bool = spec.result_mult <= MULT_UNRESTRICTED && spec.contract_result_mult <= MULT_UNRESTRICTED;
+    let mult_valid: bool8 = spec.result_mult <= MULT_UNRESTRICTED && spec.contract_result_mult <= MULT_UNRESTRICTED;
     match (!mult_valid || !spec.execution_matches || spec.result_type != spec.contract_result_type || spec.result_mult != spec.contract_result_mult) {
         true -> ERR_RUN_CUSTODY_INVALID,
         _ ->
@@ -432,7 +432,7 @@ machine paths_overlap_slices_loop(
     a: @[u64],
     b: @[u64],
     remaining: u64
-) -> bool
+) -> bool8
     requires remaining <= a.length && remaining <= b.length
     terminates by remaining {
     transition remaining == 0u64 {
@@ -450,7 +450,7 @@ machine paths_overlap_slices_loop(
 public machine paths_may_overlap_slices(
     a: @[u64],
     b: @[u64]
-) -> bool {
+) -> bool8 {
     let min_len: u64 = match a.length <= b.length {
         true -> a.length,
         _ -> b.length
@@ -463,7 +463,7 @@ machine projected_disjoint_flat_loop(
     path_pool: @[u64],
     written: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= projected_spans.length
     terminates by projected_spans.length - idx {
     transition idx < projected_spans.length {
@@ -483,7 +483,7 @@ machine projected_disjoint_flat_loop(
 }
 
 public machine check_byte_field_membership_disjoint_flat(
-    require_disjoint: bool,
+    require_disjoint: bool8,
     whole_count: u64,
     projected_spans: @[FlatPathSpan],
     path_pool: @[u64],
@@ -510,7 +510,7 @@ public machine check_byte_field_membership_disjoint_flat(
 machine paths_may_overlap(
     a: @PathRow,
     b: @PathRow
-) -> bool
+) -> bool8
     requires a.len <= MAX_PATH
     requires b.len <= MAX_PATH {
     paths_may_overlap_slices(@a.segments[0u64..a.len], @b.segments[0u64..b.len])
@@ -520,7 +520,7 @@ machine projected_disjoint_loop(
     projected: @[PathRow],
     written: @PathRow,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= projected.length
     requires written.len <= MAX_PATH
     terminates by projected.length - idx {
@@ -541,7 +541,7 @@ machine projected_disjoint_loop(
 // Mirrors `writable_byte_field` membership check with fast-fail on non-empty
 // `whole_count` and zero-work fast-pass on empty `projected`.
 public machine check_byte_field_membership_disjoint(
-    require_disjoint: bool,
+    require_disjoint: bool8,
     whole_count: u64,
     projected: @[PathRow],
     written: @PathRow
@@ -566,24 +566,24 @@ public machine check_byte_field_membership_disjoint(
 }
 
 public data ByteWriteSpec [copy] {
-    observes_count: bool;
-    has_live_backing: bool;
+    observes_count: bool8;
+    has_live_backing: bool8;
     access: u8;
     carrier: u8;
-    path_empty: bool;
-    index_unsigned: bool;
+    path_empty: bool8;
+    index_unsigned: bool8;
     index_bits: u64;
-    index_is_address: bool;
-    value_unsigned: bool;
+    index_is_address: bool8;
+    value_unsigned: bool8;
     value_bits: u64;
-    value_is_address: bool;
+    value_is_address: bool8;
 }
 
 public machine validate_byte_sequence_write(
     spec: @ByteWriteSpec
 ) -> u8 {
-    let mutating_access: bool = spec.access == ACCESS_OWNED || spec.access == ACCESS_MUTABLE_BORROW;
-    let carrier_ok: bool = match spec.carrier {
+    let mutating_access: bool8 = spec.access == ACCESS_OWNED || spec.access == ACCESS_MUTABLE_BORROW;
+    let carrier_ok: bool8 = match spec.carrier {
         0u8 -> true,
         1u8 -> true,
         4u8 -> true,
@@ -591,8 +591,8 @@ public machine validate_byte_sequence_write(
         5u8 -> spec.path_empty,
         _ -> false
     };
-    let index_ok: bool = spec.index_unsigned && spec.index_bits == 64u64 && !spec.index_is_address;
-    let value_ok: bool = spec.value_unsigned && (spec.value_bits == 8u64 || spec.value_bits == 32u64 || spec.value_bits == 64u64) && !spec.value_is_address;
+    let index_ok: bool8 = spec.index_unsigned && spec.index_bits == 64u64 && !spec.index_is_address;
+    let value_ok: bool8 = spec.value_unsigned && (spec.value_bits == 8u64 || spec.value_bits == 32u64 || spec.value_bits == 64u64) && !spec.value_is_address;
     match spec.observes_count && spec.has_live_backing && mutating_access && carrier_ok && index_ok && value_ok {
         true -> ERR_OK,
         _ -> ERR_BYTE_WRITE_INVALID
@@ -604,17 +604,17 @@ public data ByteStoreSpec [copy] {
     source_place: u64;
     access: u8;
     multiplicity: u8;
-    is_bounded_owned: bool;
-    has_entry_claim: bool;
-    length_observes_source_root: bool;
-    source_is_live_or_arrival: bool;
-    length_is_u64: bool;
+    is_bounded_owned: bool8;
+    has_entry_claim: bool8;
+    length_observes_source_root: bool8;
+    source_is_live_or_arrival: bool8;
+    length_is_u64: bool8;
 }
 
 public machine validate_byte_sequence_store(
     spec: @ByteStoreSpec
 ) -> u8 {
-    let writable_access: bool = spec.access == ACCESS_OWNED || spec.access == ACCESS_MUTABLE_BORROW || spec.access == ACCESS_WRITE_ONLY_BORROW;
+    let writable_access: bool8 = spec.access == ACCESS_OWNED || spec.access == ACCESS_MUTABLE_BORROW || spec.access == ACCESS_WRITE_ONLY_BORROW;
     match (spec.dest_place != spec.source_place && writable_access && spec.multiplicity == MULT_UNRESTRICTED && spec.is_bounded_owned && !spec.has_entry_claim
             && spec.length_observes_source_root && spec.source_is_live_or_arrival && spec.length_is_u64) {
         true -> ERR_OK,

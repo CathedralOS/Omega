@@ -13,7 +13,7 @@ public machine run_runtime_spill_spans_test<const Test: RuntimeSpillSpansTestFn>
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -391,7 +391,7 @@ public machine test_plan_reload_spans_csr_multi_block_and_fail_closed()
         }
     ];
     let use_blocks: [u32; 3] = [0u32, 1u32, 2u32];
-    mutable shared_reload: [bool; 3] = [false, true, true];
+    mutable shared_reload: [bool8; 3] = [false, true, true];
     mutable crossed_scratch: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let zero_range: |sp|::SparseBlockRange = |sp|::SparseBlockRange { block_index: 0u64, start_offset: 0u64, end_offset: 0u64 };
     mutable close_ranges: [|sp|::SparseBlockRange; 3] = [zero_range, zero_range, zero_range];
@@ -512,10 +512,10 @@ public machine test_call_boundary_reachability_and_euler_backedge_beyond_64_bloc
     // Diamond: 68 -> 69 (clobber) -> 71, and 68 -> 70 (call-free) -> 71.
     mutable succ_offsets: [u64; 73];
     mutable succ_targets: [u64; 73];
-    mutable block_has_clobber: [bool; 72];
-    mutable call_free: [bool; 72];
-    mutable via_clobber: [bool; 72];
-    mutable strictly_cf: [bool; 72];
+    mutable block_has_clobber: [bool8; 72];
+    mutable call_free: [bool8; 72];
+    mutable via_clobber: [bool8; 72];
+    mutable strictly_cf: [bool8; 72];
     mutable worklist: [u64; 72];
     mutable dom_tin: [u32; 72];
     mutable dom_tout: [u32; 72];
@@ -553,7 +553,7 @@ public machine test_call_boundary_reachability_and_euler_backedge_beyond_64_bloc
     dom_tout[71u64] = 72u32;
 
     // Positive 1: def at block 67 without clobber after -> 68, 69, 70 strictly call-free; join 71 both call-free and via-clobber.
-    let ok1: bool = |sp|::compute_call_boundary_reachability_into(
+    let ok1: bool8 = |sp|::compute_call_boundary_reachability_into(
         72u64,
         67u64,
         false,
@@ -573,7 +573,7 @@ public machine test_call_boundary_reachability_and_euler_backedge_beyond_64_bloc
     require_ok(call_free[71u64] && via_clobber[71u64] && !strictly_cf[71u64]);
 
     // Positive 2: def at block 67 WITH clobber after -> all successors reached only via clobber.
-    let ok2: bool = |sp|::compute_call_boundary_reachability_into(
+    let ok2: bool8 = |sp|::compute_call_boundary_reachability_into(
         72u64,
         67u64,
         true,
@@ -596,7 +596,7 @@ public machine test_call_boundary_reachability_and_euler_backedge_beyond_64_bloc
     succ_offsets[72u64] = 72u64;
 
     // Negative twin 1: out-of-bounds def_block = 72 clears all outputs cleanly and returns true.
-    let ok_oob_def: bool = |sp|::compute_call_boundary_reachability_into(
+    let ok_oob_def: bool8 = |sp|::compute_call_boundary_reachability_into(
         72u64,
         72u64,
         false,
@@ -612,7 +612,7 @@ public machine test_call_boundary_reachability_and_euler_backedge_beyond_64_bloc
 
     // Negative twin 2: malformed CSR target (72 >= block_count) fails closed in both functions.
     succ_targets[71u64] = 72u64;
-    let bad_csr: bool = |sp|::compute_call_boundary_reachability_into(
+    let bad_csr: bool8 = |sp|::compute_call_boundary_reachability_into(
         72u64,
         67u64,
         false,
@@ -635,7 +635,7 @@ public machine test_call_boundary_reachability_and_euler_backedge_beyond_64_bloc
     machine init_spine(
         succ_offsets: @mutable [u64],
         succ_targets: @mutable [u64],
-        block_has_clobber: @mutable [bool],
+        block_has_clobber: @mutable [bool8],
         dom_tin: @mutable [u32],
         dom_tout: @mutable [u32],
         i: u64

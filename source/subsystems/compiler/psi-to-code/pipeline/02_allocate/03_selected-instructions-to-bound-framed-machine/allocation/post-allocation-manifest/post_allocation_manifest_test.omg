@@ -14,7 +14,7 @@ public machine run_post_allocation_manifest_test<const Test: PostAllocationManif
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -266,7 +266,7 @@ public machine test_post_allocation_invariants_spill_reload_clobber_csr()
     let pred_edges: [u32; 1] = [0u32];
     let boundaries: [u32; 1] = [10u32];
     let reloads: [|inv|::SpillReloadSite; 1] = [|inv|::SpillReloadSite { block_idx: 1u32, reload_inst_id: 20u32 }];
-    mutable visited: [bool; 2] = [false, false];
+    mutable visited: [bool8; 2] = [false, false];
     mutable worklist: [u32; 2] = [0u32, 0u32];
 
     // Safe: victim boundary 10 occurs AFTER earlier unrelated write 9 (reverse scan sees 10 first).

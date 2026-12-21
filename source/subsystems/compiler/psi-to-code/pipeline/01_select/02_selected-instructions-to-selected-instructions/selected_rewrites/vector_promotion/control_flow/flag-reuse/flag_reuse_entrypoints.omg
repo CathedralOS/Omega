@@ -19,12 +19,12 @@ public machine flag_reuse_fold_block(
     insts: @mutable [|fs|::InstRec],
     inst_count: u64,
     term: |fs|::TermRec,
-    is_multi_def: @[bool],
+    is_multi_def: @[bool8],
     use_counts: @mutable [u64],
     const_01: @mutable [u8],
     bool_producers: @mutable [u8],
     targets: @mutable [|fr|::SelectTarget],
-    delete_flags: @mutable [bool]
+    delete_flags: @mutable [bool8]
 ) -> |fr|::FoldResult {
     |fr|::fold_block_flag_reuse(insts, inst_count, term, is_multi_def, use_counts, const_01, bool_producers, targets, delete_flags)
 }

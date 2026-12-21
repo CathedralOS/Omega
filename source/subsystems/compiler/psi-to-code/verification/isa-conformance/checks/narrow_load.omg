@@ -36,14 +36,14 @@ public data SelectedLoadKind [copy] {
 }
 
 public data NarrowLoadFootprint [copy] {
-    ok: bool;
+    ok: bool8;
     stream: |harness|::ByteStream;
     register_reads: |harness|::RegisterViewList;
     register_writes: |harness|::RegisterViewList;
     memory: |harness|::MachineEncodedMemoryEffect;
     stack: |harness|::MachineEncodedStackEffect;
     trap: u8;
-    flags_untouched: bool;
+    flags_untouched: bool8;
 }
 
 public data NarrowLoadRoster [copy] {
@@ -124,7 +124,7 @@ public machine footprint_invalid(
 public machine footprints_equal(
     left: NarrowLoadFootprint,
     right: NarrowLoadFootprint
-) -> bool
+) -> bool8
     reaches none {
     left.ok == right.ok && |harness|::byte_streams_equal(left.stream, right.stream) && |harness|::register_view_lists_equal(
         left.register_reads,
@@ -149,7 +149,7 @@ public machine encode_narrow_load(
         false -> 2u16
     };
     let expected_family: u8 = family_for_width(width);
-    let header_ok: bool = (kind.kind == SELECTED_KIND_LOAD8 || kind.kind == SELECTED_KIND_LOAD16) && alternative.family == expected_family && alternative.variant == 0u16
+    let header_ok: bool8 = (kind.kind == SELECTED_KIND_LOAD8 || kind.kind == SELECTED_KIND_LOAD16) && alternative.family == expected_family && alternative.variant == 0u16
         && operands.count == 2u64 && displacement >= 0i64 && (displacement as u64) == (kind.byte_offset as u64);
     match header_ok {
         false -> footprint_invalid(),
@@ -175,8 +175,8 @@ public machine encode_narrow_load(
     ) -> NarrowLoadFootprint
         reaches none {
         // Canonical AArch64 GPR64 views: x0..=x28 (0..=28). sp(31), w*(100+), d*(200+) refused.
-        let views_valid: bool = base <= 28u16 && destination <= 28u16;
-        let offset_valid: bool = match width == 1u16 {
+        let views_valid: bool8 = base <= 28u16 && destination <= 28u16;
+        let offset_valid: bool8 = match width == 1u16 {
             true -> byte_offset <= 4095u32,
             false -> (byte_offset & 1u32) == 0u32 && byte_offset <= 8190u32
         };
@@ -225,13 +225,13 @@ public machine encode_narrow_load(
     ) -> NarrowLoadFootprint
         reaches none {
         // Canonical x86_64 GPR64 views: 0..=15 excluding rsp(4).
-        let views_valid: bool = base <= 15u16 && base != 4u16 && destination <= 15u16 && destination != 4u16;
-        let offset_valid: bool = byte_offset <= 2147483647u32;
+        let views_valid: bool8 = base <= 15u16 && base != 4u16 && destination <= 15u16 && destination != 4u16;
+        let offset_valid: bool8 = byte_offset <= 2147483647u32;
         match views_valid && offset_valid {
             false -> footprint_invalid(),
             true -> {
                 mutable stream: |harness|::ByteStream = |harness|::byte_stream_empty();
-                let need_rex: bool = base >= 8u16 || destination >= 8u16;
+                let need_rex: bool8 = base >= 8u16 || destination >= 8u16;
                 let rex_r: u8 = match destination >= 8u16 {
                     true -> 4u8,
                     false -> 0u8
@@ -246,13 +246,13 @@ public machine encode_narrow_load(
                 };
                 let rm_bits: u8 = (base & 7u16) as u8;
                 let reg_bits: u8 = (destination & 7u16) as u8;
-                let use_disp0: bool = byte_offset == 0u32 && rm_bits != 5u8;
+                let use_disp0: bool8 = byte_offset == 0u32 && rm_bits != 5u8;
                 let mod_bits: u8 = match use_disp0 {
                     true -> 0u8,
                     false -> 128u8
                 };
                 let modrm: u8 = mod_bits | (reg_bits * 8u8) | rm_bits;
-                let need_sib: bool = rm_bits == 4u8;
+                let need_sib: bool8 = rm_bits == 4u8;
 
                 let cursor: u64 = match need_rex {
                     true -> 1u64,
@@ -566,7 +566,7 @@ public machine run_narrow_load_conformance_slice(
                                         ),
                                     false -> {
                                         // Substituted operands [dest, base], [dest, dest], [base, base] rejected
-                                        let sub_swapped: bool = validate_narrow_load(
+                                        let sub_swapped: bool8 = validate_narrow_load(
                                             target_arch,
                                             kind,
                                             alternative,
@@ -574,7 +574,7 @@ public machine run_narrow_load_conformance_slice(
                                             displacement,
                                             stream
                                         ).ok;
-                                        let sub_dest_dest: bool = validate_narrow_load(
+                                        let sub_dest_dest: bool8 = validate_narrow_load(
                                             target_arch,
                                             kind,
                                             alternative,
@@ -582,7 +582,7 @@ public machine run_narrow_load_conformance_slice(
                                             displacement,
                                             stream
                                         ).ok;
-                                        let sub_base_base: bool = validate_narrow_load(
+                                        let sub_base_base: bool8 = validate_narrow_load(
                                             target_arch,
                                             kind,
                                             alternative,
@@ -602,7 +602,7 @@ public machine run_narrow_load_conformance_slice(
                                                 ),
                                             false -> {
                                                 // Neighbour displacements displacement + 1 and displacement + width rejected
-                                                let neighbour_one_ok: bool = validate_narrow_load(
+                                                let neighbour_one_ok: bool8 = validate_narrow_load(
                                                     target_arch,
                                                     kind,
                                                     alternative,
@@ -610,7 +610,7 @@ public machine run_narrow_load_conformance_slice(
                                                     displacement + 1i64,
                                                     stream
                                                 ).ok;
-                                                let neighbour_width_ok: bool = validate_narrow_load(
+                                                let neighbour_width_ok: bool8 = validate_narrow_load(
                                                     target_arch,
                                                     kind,
                                                     alternative,
@@ -962,14 +962,14 @@ public machine run_narrow_load_conformance_slice(
             false -> |harness|::verdict_pass(checked_cases, checked_mutations),
             true -> {
                 let bad_view: u16 = invalid_views[view_index];
-                let bad_first: bool = encode_narrow_load(
+                let bad_first: bool8 = encode_narrow_load(
                     target_arch,
                     kind,
                     alternative,
                     |harness|::register_view_list_two(bad_view, spec.destination_operand),
                     0i64
                 ).ok;
-                let bad_second: bool = encode_narrow_load(target_arch, kind, alternative, |harness|::register_view_list_two(spec.base_operand, bad_view), 0i64).ok;
+                let bad_second: bool8 = encode_narrow_load(target_arch, kind, alternative, |harness|::register_view_list_two(spec.base_operand, bad_view), 0i64).ok;
                 match bad_first || bad_second {
                     true -> |harness|::verdict_fail(NARROW_LOAD_ERR_INVALID_VIEW_ADMITTED, view_index, 0u64, 0u8, checked_cases, checked_mutations),
                     false ->

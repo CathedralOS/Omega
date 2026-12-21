@@ -134,7 +134,7 @@ machine validate_ops_loop(
     operations: @[ModuleOperation],
     operation_count: u64,
     operation_index: u64
-) -> bool
+) -> bool8
     requires operation_count <= operations.length && operation_index <= operation_count
     terminates by operation_count - operation_index {
     transition operation_index < operation_count {
@@ -151,7 +151,7 @@ machine validate_callbacks_loop(
     callbacks: @[InterruptCallback],
     callback_count: u64,
     callback_index: u64
-) -> bool
+) -> bool8
     requires callback_count <= callbacks.length && callback_index <= callback_count
     terminates by callback_count - callback_index {
     transition callback_index < callback_count {
@@ -168,7 +168,7 @@ machine validate_helpers_loop(
     helpers: @[CohortHelper],
     helper_count: u64,
     helper_index: u64
-) -> bool
+) -> bool8
     requires helper_count <= helpers.length && helper_index <= helper_count
     terminates by helper_count - helper_index {
     transition helper_index < helper_count {
@@ -184,7 +184,7 @@ machine validate_helpers_loop(
 machine site_less_than(
     left: OperationSite,
     right: OperationSite
-) -> bool {
+) -> bool8 {
     match left.machine_id < right.machine_id {
         true -> true,
         _ ->
@@ -198,7 +198,7 @@ machine site_less_than(
 machine site_less_or_equal(
     left: OperationSite,
     right: OperationSite
-) -> bool {
+) -> bool8 {
     match left.machine_id < right.machine_id {
         true -> true,
         _ ->
@@ -575,7 +575,7 @@ machine sites_are_sorted(
     sites: @[OperationSite],
     site_count: u64,
     site_index: u64
-) -> bool
+) -> bool8
     requires site_count <= sites.length && site_index <= site_count
     terminates by site_count - site_index {
     transition site_index < site_count && site_index + 1 < site_count {
@@ -660,7 +660,7 @@ machine contains_u64(
     value_count: u64,
     target: u64,
     value_index: u64
-) -> bool
+) -> bool8
     requires value_count <= values.length && value_index <= value_count
     terminates by value_count - value_index {
     transition value_index < value_count {
@@ -883,14 +883,14 @@ machine operation_pair_less(
     left_op: u64,
     right_machine: u64,
     right_op: u64
-) -> bool {
+) -> bool8 {
     left_machine < right_machine || (left_machine == right_machine && left_op < right_op)
 }
 
 machine callback_key_less(
     left: InterruptCallback,
     right: InterruptCallback
-) -> bool {
+) -> bool8 {
     left.machine_id < right.machine_id || (left.machine_id == right.machine_id && (left.op_id < right.op_id || (left.op_id == right.op_id && left.application_index < right.application_index)))
 }
 
@@ -901,7 +901,7 @@ machine op_order_is_sorted(
     order: @[u64],
     operation_count: u64,
     order_index: u64
-) -> bool
+) -> bool8
     requires operation_count <= order.length && order_index <= operation_count
     terminates by operation_count - order_index {
     transition operation_count > 1u64 && order_index < operation_count - 1u64 {
@@ -1079,7 +1079,7 @@ machine reg_order_is_sorted(
     order: @[u64],
     registration_count: u64,
     order_index: u64
-) -> bool
+) -> bool8
     requires registration_count <= order.length && order_index <= registration_count
     terminates by registration_count - order_index {
     transition registration_count > 1u64 && order_index < registration_count - 1u64 {
@@ -1257,7 +1257,7 @@ machine callback_order_is_sorted(
     order: @[u64],
     callback_count: u64,
     order_index: u64
-) -> bool
+) -> bool8
     requires callback_count <= order.length && order_index <= callback_count
     terminates by callback_count - order_index {
     transition callback_count > 1u64 && order_index < callback_count - 1u64 {
@@ -1370,7 +1370,7 @@ machine lower_bound_callback_order(
             match mid_index >= low_index && mid_index < high_index && high_index - (mid_index + 1u64) < high_index - low_index && mid_index - low_index < high_index - low_index {
                 true -> {
                     let slot: u64 = order[mid_index];
-                    let is_less: bool = match slot < callbacks.length {
+                    let is_less: bool8 = match slot < callbacks.length {
                         true -> {
                             let callback: InterruptCallback = callbacks[slot];
                             callback.machine_id < machine_id || (callback.machine_id == machine_id && (callback.op_id < op_id || (callback.op_id == op_id
@@ -1430,7 +1430,7 @@ machine answers_are_sorted(
     answers: @[HelperAnswer],
     answer_count: u64,
     answer_index: u64
-) -> bool
+) -> bool8
     requires answer_count <= answers.length && answer_index <= answer_count
     terminates by answer_count - answer_index {
     transition answer_count > 1u64 && answer_index < answer_count - 1u64 {
@@ -1920,7 +1920,7 @@ machine u64_slice_is_sorted(
     values: @[u64],
     value_count: u64,
     value_index: u64
-) -> bool
+) -> bool8
     requires value_count <= values.length && value_index <= value_count
     terminates by value_count - value_index {
     transition value_count > 1u64 && value_index < value_count - 1u64 {
@@ -2034,7 +2034,7 @@ machine sorted_u64_contains(
     values: @[u64],
     value_count: u64,
     target: u64
-) -> bool
+) -> bool8
     requires value_count <= values.length {
     let found_index: u64 = lower_bound_u64(values, 0u64, value_count, target);
     found_index < value_count && values[found_index] == target

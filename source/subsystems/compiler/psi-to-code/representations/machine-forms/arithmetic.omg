@@ -49,12 +49,12 @@ public data ClosedIntegerDesc [copy] {
 
 // Extend the low 1..63 bits of a register to a full integer word.
 public data IntegerWordExtension [copy] {
-    signed: bool;
+    signed: bool8;
     bits: u8;
 }
 
 public data OptSaturatingCarrier [copy] {
-    some: bool;
+    some: bool8;
     carrier: u8;
 }
 
@@ -69,28 +69,28 @@ public data TrappingForm [copy] {
 }
 
 public data OptTrappingForm [copy] {
-    some: bool;
+    some: bool8;
     form: TrappingForm;
 }
 
 // Fixed integer whose complete bit pattern fits in a 64-bit register.
 public machine is_fixed_integer_word(
     desc: ClosedIntegerDesc
-) -> bool {
+) -> bool8 {
     desc.carrier == CARRIER_FIXED && desc.sign <= SIGN_UNSIGNED && desc.bits >= 1u16 && desc.bits <= 64u16
 }
 
 // Any closed fixed-width integer carrier (`1..=4096` bits).
 public machine is_fixed_integer_carrier(
     desc: ClosedIntegerDesc
-) -> bool {
+) -> bool8 {
     desc.carrier == CARRIER_FIXED && desc.sign <= SIGN_UNSIGNED && desc.bits >= 1u16 && desc.bits <= 4096u16
 }
 
 // Multiword fixed-width integer carrier (`65..=4096` bits).
 public machine is_wide_fixed_integer(
     desc: ClosedIntegerDesc
-) -> bool {
+) -> bool8 {
     desc.carrier == CARRIER_FIXED && desc.sign <= SIGN_UNSIGNED && desc.bits > 64u16 && desc.bits <= 4096u16
 }
 
@@ -129,7 +129,7 @@ public machine saturating_carrier_from_integer(
 
 public machine saturating_carrier_is_signed(
     carrier: u8
-) -> bool {
+) -> bool8 {
     carrier <= SAT_I64
 }
 
@@ -158,7 +158,7 @@ public machine saturating_carrier_bits(
 
 public machine saturating_carrier_is_narrow(
     carrier: u8
-) -> bool {
+) -> bool8 {
     saturating_carrier_bits(carrier) < 64u16
 }
 

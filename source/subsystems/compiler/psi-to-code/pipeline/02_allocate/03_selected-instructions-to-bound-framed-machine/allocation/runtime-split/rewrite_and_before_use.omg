@@ -46,7 +46,7 @@ machine in_use_blocks_step(
     use_blocks_len: u64,
     block_idx: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= use_blocks_len
     terminates by use_blocks_len - idx {
     match idx < use_blocks_len && idx < use_blocks.length {
@@ -76,8 +76,8 @@ machine rewrite_split_operands_step(
         false -> rewritten,
         true -> {
             let op: |ad|::SplitOperandRow = operands[idx];
-            let in_ub: bool = in_use_blocks_step(use_blocks, use_blocks_len, op.block_idx, 0u64);
-            let after_def: bool = op.is_terminator || op.block_idx != def_block || op.instr_idx > def_instr;
+            let in_ub: bool8 = in_use_blocks_step(use_blocks, use_blocks_len, op.block_idx, 0u64);
+            let after_def: bool8 = op.is_terminator || op.block_idx != def_block || op.instr_idx > def_instr;
             match in_ub && after_def && op.vreg == victim_vreg {
                 true -> {
                     operands[idx] = |ad|::SplitOperandRow {
@@ -126,7 +126,7 @@ machine rewrite_split_edges_step(
         false -> rewritten,
         true -> {
             let e: |ad|::EdgeBindingRow = edges[idx];
-            let in_ub: bool = in_use_blocks_step(use_blocks, use_blocks_len, e.block_idx, 0u64);
+            let in_ub: bool8 = in_use_blocks_step(use_blocks, use_blocks_len, e.block_idx, 0u64);
             match in_ub && e.argument_vreg == victim_vreg {
                 true -> {
                     edges[idx] = |ad|::EdgeBindingRow {
@@ -150,15 +150,15 @@ machine settlements_can_shift_step(
     idx: u64,
     block_idx: u64,
     anchor: u64,
-    strict: bool
-) -> bool
+    strict: bool8
+) -> bool8
     requires idx <= settlements.length
     terminates by settlements.length - idx {
     match idx < settlements.length {
         false -> true,
         true -> {
             let s: SettlementRow = settlements[idx];
-            let should_shift: bool = s.block_idx == block_idx && match strict {
+            let should_shift: bool8 = s.block_idx == block_idx && match strict {
                 true -> s.instruction_index > anchor,
                 false -> s.instruction_index >= anchor
             };
@@ -178,7 +178,7 @@ machine shift_settlements_step(
     idx: u64,
     block_idx: u64,
     anchor: u64,
-    strict: bool,
+    strict: bool8,
     shifted: u64
 ) -> u64
     requires idx <= settlements.length
@@ -187,7 +187,7 @@ machine shift_settlements_step(
         false -> shifted,
         true -> {
             let s: SettlementRow = settlements[idx];
-            let should_shift: bool = s.block_idx == block_idx && match strict {
+            let should_shift: bool8 = s.block_idx == block_idx && match strict {
                 true -> s.instruction_index > anchor,
                 false -> s.instruction_index >= anchor
             };
@@ -268,7 +268,7 @@ public machine apply_def_split_rewrite(
 
 machine find_fixed_use_step(
     operands: @[|ad|::SplitOperandRow],
-    block_is_source_or_op: @[bool],
+    block_is_source_or_op: @[bool8],
     victim_vreg: u64,
     victim_class: u64,
     idx: u64
@@ -279,7 +279,7 @@ machine find_fixed_use_step(
         false -> operands.length,
         true -> {
             let op: |ad|::SplitOperandRow = operands[idx];
-            let block_ok: bool = op.block_idx < block_is_source_or_op.length && block_is_source_or_op[op.block_idx];
+            let block_ok: bool8 = op.block_idx < block_is_source_or_op.length && block_is_source_or_op[op.block_idx];
             match block_ok && !op.is_terminator && op.vreg == victim_vreg && op.has_fixed_view && |ad|::rebindable_use(op, victim_class) {
                 true -> idx,
                 false -> find_fixed_use_step(operands, block_is_source_or_op, victim_vreg, victim_class, idx + 1u64)
@@ -294,7 +294,7 @@ machine any_operand_tied_to_step(
     instr_idx: u64,
     target_slot: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= operands.length
     terminates by operands.length - idx {
     match idx < operands.length {
@@ -329,13 +329,13 @@ public machine split_before_fixed_use(
     victim: |ad|::VictimSpec,
     copy_i64: |ad|::CopyRowSpec,
     copy_f64: |ad|::CopyRowSpec,
-    block_is_source_or_op: @[bool],
+    block_is_source_or_op: @[bool8],
     operands: @mutable [|ad|::SplitOperandRow],
     settlements: @mutable [SettlementRow],
     next_instr_id: u64,
     next_vreg_id: u64
 ) -> BeforeUseResult {
-    let supported: bool = match victim.scalar_kind == |ad|::SCALAR_FLOAT {
+    let supported: bool8 = match victim.scalar_kind == |ad|::SCALAR_FLOAT {
         true -> |ad|::copy_row_supports_class(copy_f64, victim.reg_class),
         false ->
             match victim.scalar_kind == |ad|::SCALAR_INT {

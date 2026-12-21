@@ -15,7 +15,7 @@ public machine run_artifact_emission_and_identity_test<const Test: ArtifactEmiss
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {

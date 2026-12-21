@@ -31,17 +31,17 @@ public data SymWord8 [copy] {
 }
 
 public data OptionalSymWord8 [copy] {
-    is_some: bool;
+    is_some: bool8;
     word: SymWord8;
 }
 
 public data OptionalU64 [copy] {
-    is_some: bool;
+    is_some: bool8;
     value: u64;
 }
 
 public data OptionalVreg [copy] {
-    is_some: bool;
+    is_some: bool8;
     vreg: u32;
 }
 
@@ -93,7 +93,7 @@ public machine sym_vec_lane_byte(
 public machine sym_byte_equal(
     left: SymByte,
     right: SymByte
-) -> bool {
+) -> bool8 {
     left.kind == right.kind && left.const_value == right.const_value && left.vreg == right.vreg && left.byte_index == right.byte_index
 }
 
@@ -185,7 +185,7 @@ public machine sym_word_from_vec_half(
 public machine sym_word_all_const_u64(
     word: SymWord8
 ) -> OptionalU64 {
-    let all_const: bool = word.b0.kind == SYM_BYTE_CONST && word.b1.kind == SYM_BYTE_CONST && word.b2.kind == SYM_BYTE_CONST && word.b3.kind == SYM_BYTE_CONST
+    let all_const: bool8 = word.b0.kind == SYM_BYTE_CONST && word.b1.kind == SYM_BYTE_CONST && word.b2.kind == SYM_BYTE_CONST && word.b3.kind == SYM_BYTE_CONST
         && word.b4.kind == SYM_BYTE_CONST && word.b5.kind == SYM_BYTE_CONST && word.b6.kind == SYM_BYTE_CONST && word.b7.kind == SYM_BYTE_CONST;
     match all_const {
         false -> OptionalU64 { is_some: false, value: 0u64 },
@@ -199,7 +199,7 @@ public machine sym_word_all_const_u64(
 
 public machine sign_fill_for_byte(
     sign_byte: SymByte,
-    is_signed: bool
+    is_signed: bool8
 ) -> SymByte {
     match is_signed {
         false -> sym_const(0u8),
@@ -218,7 +218,7 @@ public machine sign_fill_for_byte(
 public machine extend_sym_word(
     src: SymWord8,
     keep_bytes: u8,
-    is_signed: bool
+    is_signed: bool8
 ) -> SymWord8
     requires keep_bytes == 1u8 || keep_bytes == 2u8 || keep_bytes == 4u8 {
     let sign_byte: SymByte = sym_word_get(src, keep_bytes - 1u8);
@@ -474,7 +474,7 @@ public machine match_vec_lanes_4(
     vec_offset: u8
 ) -> OptionalVreg
     requires vec_offset <= 12u8 {
-    let ok: bool = word.b0.kind == SYM_BYTE_VEC_LANE && word.b0.byte_index == vec_offset && sym_byte_equal(
+    let ok: bool8 = word.b0.kind == SYM_BYTE_VEC_LANE && word.b0.byte_index == vec_offset && sym_byte_equal(
         word.b1,
         sym_vec_lane_byte(word.b0.vreg, vec_offset + 1u8)
     ) && sym_byte_equal(word.b2, sym_vec_lane_byte(word.b0.vreg, vec_offset + 2u8)) && sym_byte_equal(
@@ -496,7 +496,7 @@ public machine match_vec_lanes_8(
     match lo_match.is_some {
         false -> OptionalVreg { is_some: false, vreg: 0u32 },
         true -> {
-            let hi_ok: bool = sym_byte_equal(word.b4, sym_vec_lane_byte(lo_match.vreg, vec_offset + 4u8)) && sym_byte_equal(
+            let hi_ok: bool8 = sym_byte_equal(word.b4, sym_vec_lane_byte(lo_match.vreg, vec_offset + 4u8)) && sym_byte_equal(
                 word.b5,
                 sym_vec_lane_byte(lo_match.vreg, vec_offset + 5u8)
             ) && sym_byte_equal(word.b6, sym_vec_lane_byte(lo_match.vreg, vec_offset + 6u8)) && sym_byte_equal(
@@ -514,8 +514,8 @@ public machine match_vec_lanes_8(
 public machine word_is_all_zero(
     word: SymWord8,
     byte_width: u8
-) -> bool {
-    let lo4: bool = word.b0.kind == SYM_BYTE_CONST && word.b0.const_value == 0u8 && word.b1.kind == SYM_BYTE_CONST && word.b1.const_value == 0u8
+) -> bool8 {
+    let lo4: bool8 = word.b0.kind == SYM_BYTE_CONST && word.b0.const_value == 0u8 && word.b1.kind == SYM_BYTE_CONST && word.b1.const_value == 0u8
         && word.b2.kind == SYM_BYTE_CONST && word.b2.const_value == 0u8 && word.b3.kind == SYM_BYTE_CONST && word.b3.const_value == 0u8;
     match byte_width == 4u8 {
         true -> lo4,

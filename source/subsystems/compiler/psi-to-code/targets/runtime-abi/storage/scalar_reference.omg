@@ -33,12 +33,12 @@ public data ScalarStorageCodec [copy] {
 }
 
 public data OptScalarStorageCodec [copy] {
-    some: bool;
+    some: bool8;
     value: ScalarStorageCodec;
 }
 
 public data OptU64 [copy] {
-    some: bool;
+    some: bool8;
     value: u64;
 }
 
@@ -142,7 +142,7 @@ public machine codec_callable(
 public machine scalar_storage_codec_eq(
     a: ScalarStorageCodec,
     b: ScalarStorageCodec
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.byte_size == b.byte_size && a.sign == b.sign && a.float_format == b.float_format && a.callable_contract == b.callable_contract
 }
 

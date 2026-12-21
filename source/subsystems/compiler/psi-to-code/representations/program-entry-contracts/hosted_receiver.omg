@@ -16,19 +16,19 @@ public const REG_WIN64_STACK_32: u8 = 7;
 public const REG_AARCH64_X0: u8 = 16; // X0..X7 encoded as 16 + ordinal
 
 public data PhysicalContractTargetRow [copy] {
-    supported: bool;
+    supported: bool8;
     profile: u8;
     param_count: u8;
 }
 
 public data RecipeLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
 public machine supports_hosted_receiver_profile(
     profile: u8
-) -> bool {
+) -> bool8 {
     profile == |tp|::PROFILE_LINUX_X64 || profile == |tp|::PROFILE_LINUX_ARM64 || profile == |tp|::PROFILE_MACOS_ARM64 || profile == |tp|::PROFILE_WINDOWS_X64
         || profile == |tp|::PROFILE_WINDOWS_ARM64
 }

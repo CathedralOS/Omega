@@ -19,17 +19,17 @@ public const TRAFFIC_INST_CALL: u8 = 10u8;
 
 public data SpillRequest [copy] {
     slot: u32;
-    writes: bool;
+    writes: bool8;
 }
 
 public data TrafficEntry [copy] {
-    valid: bool;
+    valid: bool8;
     stores: u64;
     reloads: u64;
 }
 
 public data TrafficOptimumResult [copy] {
-    supported: bool;
+    supported: bool8;
     stores: u64;
     reloads: u64;
 }
@@ -37,14 +37,14 @@ public data TrafficOptimumResult [copy] {
 public data TrafficInstruction [copy] {
     kind: u8;
     slot: u32;
-    writes: bool;
-    is_spill_slot: bool;
-    is_direct_i64_window: bool;
+    writes: bool8;
+    is_spill_slot: bool8;
+    is_direct_i64_window: bool8;
     byte_offset: u64;
     bytes: u64;
-    has_def: bool;
+    has_def: bool8;
     def_vreg: u32;
-    has_use: bool;
+    has_use: bool8;
     use_vreg: u32;
 }
 
@@ -63,13 +63,13 @@ public data TrafficTotals [copy] {
 }
 
 public data CandidateBytesResult [copy] {
-    valid: bool;
+    valid: bool8;
     bytes: u64;
 }
 
 data IndirectTransferMatch [copy] {
-    matched: bool;
-    writes: bool;
+    matched: bool8;
+    writes: bool8;
     bytes: u64;
 }
 
@@ -114,7 +114,7 @@ machine traffic_entry_better(
     cand_stores: u64,
     cand_reloads: u64,
     cur: TrafficEntry
-) -> bool
+) -> bool8
     reaches none {
     match !cur.valid {
         true -> true,
@@ -266,7 +266,7 @@ machine dedup_sorted_u32_loop(
     transition read_index < count {
         true -> {
             let val: u32 = buf[read_index];
-            let keep: bool = write_len == 0u64 || buf[write_len - 1u64] != val;
+            let keep: bool8 = write_len == 0u64 || buf[write_len - 1u64] != val;
             match keep {
                 true -> {
                     buf[write_len] = val;
@@ -352,7 +352,7 @@ machine step_dp_states_loop(
     next: @mutable [TrafficEntry],
     state_count: u64,
     clean_state: u64,
-    writes: bool,
+    writes: bool8,
     state_index: u64
 )
     requires state_count <= current.length && state_count <= next.length
@@ -364,7 +364,7 @@ machine step_dp_states_loop(
             let prefix: TrafficEntry = current[state_index];
             match prefix.valid {
                 true -> {
-                    let hit: bool = state_index == clean_state || state_index == clean_state + 1u64;
+                    let hit: bool8 = state_index == clean_state || state_index == clean_state + 1u64;
                     match hit {
                         true -> {
                             let retained: u64 = match writes {
@@ -415,7 +415,7 @@ machine run_dp_requests_loop(
     current: @mutable [TrafficEntry],
     next: @mutable [TrafficEntry],
     req_index: u64
-) -> bool
+) -> bool8
     requires request_count <= requests.length && unique_slots <= slots.length && unique_slots <= 4611686018427387903u64
     requires state_count <= current.length && state_count <= next.length && req_index <= request_count
     reaches none
@@ -500,7 +500,7 @@ public machine minimum_spill_traffic_slice(
                 _ -> {
                     clear_traffic_entries_loop(current, state_count, 0u64);
                     current[0u64] = TrafficEntry { valid: true, stores: 0u64, reloads: 0u64 };
-                    let dp_ok: bool = run_dp_requests_loop(requests, request_count, unique_slots, state_count, slots, current, next, 0u64);
+                    let dp_ok: bool8 = run_dp_requests_loop(requests, request_count, unique_slots, state_count, slots, current, next, 0u64);
                     match !dp_ok {
                         true -> unsupported,
                         _ -> {
@@ -555,14 +555,14 @@ machine count_window_stores_loop(
 }
 
 machine finish_traffic_window_slice(
-    speculative: bool,
+    speculative: bool8,
     totals: @mutable TrafficTotals,
     slots: @mutable [u32],
     current: @mutable [TrafficEntry],
     next: @mutable [TrafficEntry],
     window_requests: @[SpillRequest],
     window_len: @mutable u64,
-    window_overflowed: @mutable bool
+    window_overflowed: @mutable bool8
 )
     reaches none {
     match speculative || ($window_len == 0u64 && !$window_overflowed) {
@@ -572,7 +572,7 @@ machine finish_traffic_window_slice(
         },
         _ -> {
             let req_len: u64 = $window_len;
-            let overflowed: bool = $window_overflowed;
+            let overflowed: bool8 = $window_overflowed;
             $window_len = 0u64;
             $window_overflowed = false;
             totals.windows = sat_add_u64(totals.windows, 1u64);
@@ -626,7 +626,7 @@ machine match_indirect_transfer(
 
 machine count_spill_transfer(
     totals: @mutable TrafficTotals,
-    writes: bool,
+    writes: bool8,
     bytes: u64
 )
     reaches none {
@@ -644,14 +644,14 @@ machine count_spill_transfer(
 machine measure_block_slice_loop(
     insts: @[TrafficInstruction],
     inst_count: u64,
-    speculative: bool,
+    speculative: bool8,
     totals: @mutable TrafficTotals,
     slots: @mutable [u32],
     current: @mutable [TrafficEntry],
     next: @mutable [TrafficEntry],
     window_requests: @mutable [SpillRequest],
     window_len: @mutable u64,
-    window_overflowed: @mutable bool,
+    window_overflowed: @mutable bool8,
     inst_index: u64
 )
     requires inst_count <= insts.length && inst_index <= inst_count
@@ -740,7 +740,7 @@ machine measure_block_slice_loop(
 public machine measure_block_traffic_slice(
     insts: @[TrafficInstruction],
     inst_count: u64,
-    speculative: bool,
+    speculative: bool8,
     totals: @mutable TrafficTotals,
     slots: @mutable [u32],
     current: @mutable [TrafficEntry],
@@ -750,7 +750,7 @@ public machine measure_block_traffic_slice(
     requires inst_count <= insts.length
     reaches none {
     mutable window_len: u64 = 0u64;
-    mutable window_overflowed: bool = false;
+    mutable window_overflowed: bool8 = false;
     measure_block_slice_loop(
         insts,
         inst_count,
@@ -771,7 +771,7 @@ public machine measure_block_traffic_slice(
 public machine measure_block_traffic(
     insts: @[TrafficInstruction],
     inst_count: u64,
-    speculative: bool,
+    speculative: bool8,
     totals: @mutable TrafficTotals,
     ws: @mutable TrafficDpWorkspace
 )

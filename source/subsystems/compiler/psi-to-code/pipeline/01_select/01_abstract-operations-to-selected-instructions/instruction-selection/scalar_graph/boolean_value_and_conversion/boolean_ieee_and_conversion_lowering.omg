@@ -52,7 +52,7 @@ public data BvcScalarDef [copy] {
     vreg: u32;
     definition_site: u32;
     scalar_type: |aps|::ScalarTypeDesc;
-    is_address: bool;
+    is_address: bool8;
 }
 
 public data BvcConstraintKeys [copy] {
@@ -77,29 +77,29 @@ public data BvcEmitState [copy] {
     def_len: u64;
     pending_op_len: u64;
     pending_work_count: u64;
-    branch_compare_inverted: bool;
-    has_static_branch_result: bool;
-    static_branch_result: bool;
-    has_compare_i64_immediate: bool;
+    branch_compare_inverted: bool8;
+    has_static_branch_result: bool8;
+    static_branch_result: bool8;
+    has_compare_i64_immediate: bool8;
     keys: BvcConstraintKeys;
 }
 
 public data BvcVregRes [copy] {
     status: u8;
     vreg: u32;
-    aliased: bool;
+    aliased: bool8;
 }
 
 public data BvcResolvedScalar [copy] {
-    found: bool;
+    found: bool8;
     vreg: u32;
     scalar_type: |aps|::ScalarTypeDesc;
-    is_address: bool;
+    is_address: bool8;
 }
 
 public data BvcProvenanceRow [copy] {
     operation: u64;
-    has_result: bool;
+    has_result: bool8;
     result_value: u64;
     work_count: u64;
 }
@@ -122,35 +122,35 @@ public data BooleanValueSpec [copy] {
     right_value: u64;
     left_type: |aps|::ScalarTypeDesc;
     right_type: |aps|::ScalarTypeDesc;
-    left_has_internal_shape: bool;
-    has_row_result: bool;
+    left_has_internal_shape: bool8;
+    has_row_result: bool8;
     result_value: u64;
     result_def_site: u32;
     result_type: |aps|::ScalarTypeDesc;
     // Static fold info (from ImmediateConstants::static_compare)
-    has_static_fold: bool;
-    static_fold_result: bool;
-    static_left_folded: bool;
-    static_right_folded: bool;
-    left_required: bool;
-    right_required: bool;
+    has_static_fold: bool8;
+    static_fold_result: bool8;
+    static_left_folded: bool8;
+    static_right_folded: bool8;
+    left_required: bool8;
+    right_required: bool8;
     // Immediate compare fold info (from ImmediateConstants::compare_immediate)
-    has_immediate_fold: bool;
+    has_immediate_fold: bool8;
     immediate_operand_value: u64;
     immediate_constant_value: u64;
-    immediate_constant_elided: bool;
+    immediate_constant_elided: bool8;
     immediate_value: u64;
-    immediate_invert_branch: bool;
-    prefer_less_than_flags: bool;
+    immediate_invert_branch: bool8;
+    prefer_less_than_flags: bool8;
 }
 
 public data IeeeCompareSpec [copy] {
     operation: u64;
     relation: u64;
-    is_f64: bool;
+    is_f64: bool8;
     left_value: u64;
     right_value: u64;
-    has_row_result: bool;
+    has_row_result: bool8;
     result_value: u64;
     result_def_site: u32;
     result_type: |aps|::ScalarTypeDesc;
@@ -161,7 +161,7 @@ public data IntegerConversionSpec [copy] {
     conversion_kind: u64;
     operand_value: u64;
     source_type: |aps|::ScalarTypeDesc;
-    has_row_result: bool;
+    has_row_result: bool8;
     result_value: u64;
     result_def_site: u32;
     result_type: |aps|::ScalarTypeDesc;
@@ -175,7 +175,7 @@ public data IntegerConversionSpec [copy] {
 public machine scalar_desc_eq(
     a: |aps|::ScalarTypeDesc,
     b: |aps|::ScalarTypeDesc
-) -> bool {
+) -> bool8 {
     a.tag == b.tag && a.signed == b.signed && a.bits == b.bits
 }
 
@@ -215,7 +215,7 @@ machine bvc_push_def(
     vreg: u32,
     site: u32,
     scalar_type: |aps|::ScalarTypeDesc,
-    is_address: bool
+    is_address: bool8
 ) -> u8 {
     let idx: u64 = st.def_len;
     match idx >= defs.length {
@@ -524,10 +524,10 @@ machine emit_mixed_integer(
     spec: BooleanValueSpec,
     left_reg: u32,
     right_reg: u32,
-    left_is_addr: bool,
-    right_is_addr: bool
+    left_is_addr: bool8,
+    right_is_addr: bool8
 ) -> BvcVregRes {
-    let types_ok: bool = spec.left_type.tag == |aps|::SCALAR_INT && spec.right_type.tag == |aps|::SCALAR_INT && !left_is_addr && !right_is_addr
+    let types_ok: bool8 = spec.left_type.tag == |aps|::SCALAR_INT && spec.right_type.tag == |aps|::SCALAR_INT && !left_is_addr && !right_is_addr
         && spec.left_type.bits > 0u64 && spec.left_type.bits <= 64u64 && spec.right_type.bits > 0u64 && spec.right_type.bits <= 64u64 && spec.predicate <= |bvc|::PRED_LESS_OR_EQUAL;
     match !types_ok {
         true -> BvcVregRes { status: BVC_ERR_CUSTODY, vreg: 0u32, aliased: false },
@@ -563,12 +563,12 @@ machine emit_mixed_integer(
                                     match zero.status != BVC_OK {
                                         true -> zero,
                                         false -> {
-                                            let signed_left: bool = spec.left_type.signed;
+                                            let signed_left: bool8 = spec.left_type.signed;
                                             let signed_reg: u32 = match signed_left {
                                                 true -> nl.vreg,
                                                 false -> nr.vreg
                                             };
-                                            let signed_left_order: bool = signed_left && spec.predicate != |bvc|::PRED_EQUAL;
+                                            let signed_left_order: bool8 = signed_left && spec.predicate != |bvc|::PRED_EQUAL;
                                             let sc: BvcVregRes = match signed_left_order {
                                                 true -> emit_cmp_and_mat(st, insts, spec.operation, zero.vreg, signed_reg, |bvc|::MAT_I64_LE),
                                                 false -> emit_cmp_and_mat(st, insts, spec.operation, signed_reg, zero.vreg, |bvc|::MAT_I64_LT)
@@ -626,15 +626,15 @@ machine check_live_static_operands(
     defs: @mutable [BvcScalarDef],
     def_len: u64,
     spec: BooleanValueSpec
-) -> bool {
-    let left_ok: bool = match !spec.static_left_folded && spec.left_required {
+) -> bool8 {
+    let left_ok: bool8 = match !spec.static_left_folded && spec.left_required {
         false -> true,
         true -> {
             let rl: BvcResolvedScalar = resolve_def(defs, def_len, spec.left_value);
             rl.found && scalar_desc_eq(rl.scalar_type, spec.left_type)
         }
     };
-    let right_ok: bool = match !spec.static_right_folded && spec.right_required {
+    let right_ok: bool8 = match !spec.static_right_folded && spec.right_required {
         false -> true,
         true -> {
             let rr: BvcResolvedScalar = resolve_def(defs, def_len, spec.right_value);
@@ -722,7 +722,7 @@ public machine emit_boolean_value(
                                         true -> {
                                             let cur_len: u64 = st.def_len;
                                             let op_res: BvcResolvedScalar = resolve_def(defs, cur_len, spec.immediate_operand_value);
-                                            let const_ok: bool = match spec.immediate_constant_elided {
+                                            let const_ok: bool8 = match spec.immediate_constant_elided {
                                                 true -> true,
                                                 false -> {
                                                     let rc: BvcResolvedScalar = resolve_def(defs, cur_len, spec.immediate_constant_value);
@@ -878,7 +878,7 @@ public machine emit_branch_comparison(
     insts: @mutable [BvcInst],
     defs: @mutable [BvcScalarDef],
     spec: BooleanValueSpec,
-    allow_static_fold: bool
+    allow_static_fold: bool8
 ) -> u8 {
     let sgn: |bvc|::SignednessResult = |bvc|::comparison_signedness(
         bvc_scalar_tag(spec.left_type),
@@ -911,7 +911,7 @@ public machine emit_branch_comparison(
                         true -> {
                             let cur_len: u64 = st.def_len;
                             let op_res: BvcResolvedScalar = resolve_def(defs, cur_len, spec.immediate_operand_value);
-                            let const_ok: bool = match spec.immediate_constant_elided {
+                            let const_ok: bool8 = match spec.immediate_constant_elided {
                                 true -> true,
                                 false -> {
                                     let rc: BvcResolvedScalar = resolve_def(defs, cur_len, spec.immediate_constant_value);
@@ -980,7 +980,7 @@ public machine emit_branch_comparison(
                                 true -> BVC_ERR_UNSUPPORTED_SHAPE,
                                 false -> {
                                     // LessOrEqual swaps operands [right, left] so branch uses GE/LT flags.
-                                    let swap: bool = spec.predicate == |bvc|::PRED_LESS_OR_EQUAL;
+                                    let swap: bool8 = spec.predicate == |bvc|::PRED_LESS_OR_EQUAL;
                                     let p0: u32 = match swap {
                                         true -> rr.vreg,
                                         false -> rl.vreg
@@ -1017,7 +1017,7 @@ machine contains_u64_loop(
     limit: u64,
     idx: u64,
     target: u64
-) -> bool
+) -> bool8
     requires limit <= arr.length
     requires idx <= limit
     terminates by limit - idx {
@@ -1185,7 +1185,7 @@ machine ieee_signed_bits(
     insts: @mutable [BvcInst],
     operation: u64,
     val: u32,
-    is_f64: bool
+    is_f64: bool8
 ) -> BvcVregRes {
     match is_f64 {
         true -> BvcVregRes { status: BVC_OK, vreg: val, aliased: true },
@@ -1337,12 +1337,12 @@ public machine emit_ieee_float_compare(
     let cur_len: u64 = st.def_len;
     let rl: BvcResolvedScalar = resolve_def(defs, cur_len, spec.left_value);
     let rr: BvcResolvedScalar = resolve_def(defs, cur_len, spec.right_value);
-    let valid: bool = spec.has_row_result && spec.result_type.tag == |aps|::SCALAR_BOOL && spec.relation <= |aps|::FLOAT_REL_GE && rl.found && rr.found
+    let valid: bool8 = spec.has_row_result && spec.result_type.tag == |aps|::SCALAR_BOOL && spec.relation <= |aps|::FLOAT_REL_GE && rl.found && rr.found
         && rl.scalar_type.tag == expected_tag && rr.scalar_type.tag == expected_tag;
     match !valid {
         true -> BvcVregRes { status: BVC_ERR_CUSTODY, vreg: 0u32, aliased: false },
         false -> {
-            let swap: bool = spec.relation == |aps|::FLOAT_REL_GT || spec.relation == |aps|::FLOAT_REL_GE;
+            let swap: bool8 = spec.relation == |aps|::FLOAT_REL_GT || spec.relation == |aps|::FLOAT_REL_GE;
             let lreg: u32 = match swap {
                 true -> rr.vreg,
                 false -> rl.vreg
@@ -1574,7 +1574,7 @@ public machine emit_integer_conversion(
 ) -> BvcVregRes {
     let cur_len: u64 = st.def_len;
     let inp: BvcResolvedScalar = resolve_def(defs, cur_len, spec.operand_value);
-    let kind_ok: bool = spec.conversion_kind <= |aps|::CONV_REP_VIEW && (spec.conversion_kind == |aps|::CONV_REP_VIEW || spec.source_type.tag == |aps|::SCALAR_INT);
+    let kind_ok: bool8 = spec.conversion_kind <= |aps|::CONV_REP_VIEW && (spec.conversion_kind == |aps|::CONV_REP_VIEW || spec.source_type.tag == |aps|::SCALAR_INT);
     match !spec.has_row_result || !kind_ok || !inp.found || !scalar_desc_eq(inp.scalar_type, spec.source_type) {
         true -> BvcVregRes {
                 status: BVC_ERR_UNSUPPORTED_SHAPE,

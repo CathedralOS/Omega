@@ -15,7 +15,7 @@ public machine run_text_placement_validation_test<const Test: TextPlacementValid
 }
 
 machine require_ok(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     match ok {
@@ -36,7 +36,7 @@ machine verify_nop_lengths_loop(
         false -> {},
         true -> {
             mutable buf: [u8; 24];
-            let wrote: bool = |tpv|::write_x86_64_nop_padding(@mutable buf[..], 0u64, len);
+            let wrote: bool8 = |tpv|::write_x86_64_nop_padding(@mutable buf[..], 0u64, len);
             require_ok(wrote);
             require_ok(|tpv|::matches_x86_64_nop_padding(@buf[..len]));
             match len > 0u64 {

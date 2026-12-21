@@ -56,7 +56,7 @@ public machine with_isa_aarch64_bufs<const Test: IsaAarch64TestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -1900,7 +1900,7 @@ machine contains_word_in_buffer(
     word_count: u64,
     needle: u32,
     word_index: u64
-) -> bool
+) -> bool8
     requires word_count <= 256u64 && bytes.length >= 352u64 && word_count <= 88u64 && word_index <= word_count
     terminates by word_count - word_index {
     transition word_index < word_count {
@@ -1919,7 +1919,7 @@ machine check_bytes_prefix_null_terminated(
     start_offset: u64,
     expected: @[u8],
     byte_index: u64
-) -> bool
+) -> bool8
     requires start_offset < bytes.length && expected.length < bytes.length - start_offset && byte_index <= expected.length
     terminates by expected.length - byte_index {
     transition byte_index < expected.length {

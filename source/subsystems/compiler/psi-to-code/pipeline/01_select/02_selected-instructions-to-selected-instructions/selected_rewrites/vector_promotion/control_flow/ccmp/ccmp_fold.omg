@@ -7,7 +7,7 @@
 use ccmp_model.omg as cm;
 
 public data BlockFoldResult [copy] {
-    changed: bool;
+    changed: bool8;
     kept_len: u64;
     fold_count: u64;
 }
@@ -107,9 +107,9 @@ machine dec_use_count(
 }
 
 machine is_multi_def_at(
-    is_multi_def: @[bool],
+    is_multi_def: @[bool8],
     vreg: u64
-) -> bool {
+) -> bool8 {
     transition vreg < is_multi_def.length {
         true -> is_multi_def[vreg],
         false -> true
@@ -139,7 +139,7 @@ machine meta_has_slot(
     metas: @[|cm|::ChainMeta],
     meta_len: u64,
     inst_id: u64
-) -> bool {
+) -> bool8 {
     transition meta_len > metas.length {
         true -> false,
         false -> find_chain_meta(metas, meta_len, inst_id, 0u64) != |cm|::EMPTY_IDX || meta_len < metas.length
@@ -297,7 +297,7 @@ machine rewrite_compare_to_ccmp(
 }
 
 machine select_u64(
-    cond: bool,
+    cond: bool8,
     t: u64,
     f: u64
 ) -> u64 {
@@ -343,7 +343,7 @@ machine rewrite_select_to_mat_bool(
 }
 
 data SelectCand [copy] {
-    valid: bool;
+    valid: bool8;
     op: u8;
     c2: u8;
     inner_vreg: u64;
@@ -426,7 +426,7 @@ machine gap_flags_clean(
     start: u64,
     end: u64,
     skip_idx: u64
-) -> bool {
+) -> bool8 {
     transition start > end || end > insts.length {
         true -> false,
         false -> gap_flags_clean_loop(insts, start, end, skip_idx)
@@ -438,7 +438,7 @@ machine gap_flags_clean_loop(
     start: u64,
     end: u64,
     skip_idx: u64
-) -> bool
+) -> bool8
     requires start <= end
     requires end <= insts.length
     terminates by end - start {
@@ -446,7 +446,7 @@ machine gap_flags_clean_loop(
         true -> true,
         false -> {
             let ins: |cm|::InstRec = insts[start];
-            let ok: bool = start == skip_idx || (!ins.reads_nzcv && !ins.writes_nzcv);
+            let ok: bool8 = start == skip_idx || (!ins.reads_nzcv && !ins.writes_nzcv);
             transition ok {
                 true -> gap_flags_clean_loop(insts, start + 1u64, end, skip_idx),
                 false -> false
@@ -461,7 +461,7 @@ machine span_flags_clean_case_b(
     end: u64,
     mat_idx: u64,
     last_idx: u64
-) -> bool {
+) -> bool8 {
     transition start > end || end > insts.length {
         true -> false,
         false -> span_flags_clean_case_b_loop(insts, start, end, mat_idx, last_idx)
@@ -474,7 +474,7 @@ machine span_flags_clean_case_b_loop(
     end: u64,
     mat_idx: u64,
     last_idx: u64
-) -> bool
+) -> bool8
     requires start <= end
     requires end <= insts.length
     terminates by end - start {
@@ -482,7 +482,7 @@ machine span_flags_clean_case_b_loop(
         true -> true,
         false -> {
             let ins: |cm|::InstRec = insts[start];
-            let ok: bool = start == mat_idx || (start <= last_idx && |cm|::is_ccmp(ins.kind)) || (!ins.reads_nzcv && !ins.writes_nzcv);
+            let ok: bool8 = start == mat_idx || (start <= last_idx && |cm|::is_ccmp(ins.kind)) || (!ins.reads_nzcv && !ins.writes_nzcv);
             transition ok {
                 true -> span_flags_clean_case_b_loop(insts, start + 1u64, end, mat_idx, last_idx),
                 false -> false
@@ -494,13 +494,13 @@ machine span_flags_clean_case_b_loop(
 machine inst_writes_vreg(
     ins: |cm|::InstRec,
     vreg: u64
-) -> bool {
+) -> bool8 {
     transition ins.op_count > 3u8 {
         true -> true,
         false -> {
-            let writes_op0: bool = ins.op_count >= 1u8 && (ins.op0_access == |cm|::ACCESS_DEF || ins.op0_access == |cm|::ACCESS_USE_DEF) && ins.op0 == vreg;
-            let writes_op1: bool = ins.op_count >= 2u8 && (ins.op1_access == |cm|::ACCESS_DEF || ins.op1_access == |cm|::ACCESS_USE_DEF) && ins.op1 == vreg;
-            let writes_op2: bool = ins.op_count >= 3u8 && (ins.op2_access == |cm|::ACCESS_DEF || ins.op2_access == |cm|::ACCESS_USE_DEF) && ins.op2 == vreg;
+            let writes_op0: bool8 = ins.op_count >= 1u8 && (ins.op0_access == |cm|::ACCESS_DEF || ins.op0_access == |cm|::ACCESS_USE_DEF) && ins.op0 == vreg;
+            let writes_op1: bool8 = ins.op_count >= 2u8 && (ins.op1_access == |cm|::ACCESS_DEF || ins.op1_access == |cm|::ACCESS_USE_DEF) && ins.op1 == vreg;
+            let writes_op2: bool8 = ins.op_count >= 3u8 && (ins.op2_access == |cm|::ACCESS_DEF || ins.op2_access == |cm|::ACCESS_USE_DEF) && ins.op2 == vreg;
             writes_op0 || writes_op1 || writes_op2
         }
     }
@@ -511,7 +511,7 @@ machine range_avoids_write_vreg(
     start: u64,
     end: u64,
     vreg: u64
-) -> bool {
+) -> bool8 {
     transition start > end || end > insts.length {
         true -> false,
         false -> range_avoids_write_vreg_loop(insts, start, end, vreg)
@@ -523,7 +523,7 @@ machine range_avoids_write_vreg_loop(
     start: u64,
     end: u64,
     vreg: u64
-) -> bool
+) -> bool8
     requires start <= end
     requires end <= insts.length
     terminates by end - start {
@@ -542,7 +542,7 @@ machine cmp2_inputs_safe_to_hoist(
     insts: @[|cm|::InstRec],
     head_idx: u64,
     cmp2_idx: u64
-) -> bool {
+) -> bool8 {
     transition head_idx >= cmp2_idx || cmp2_idx >= insts.length {
         true -> false,
         false -> {
@@ -550,8 +550,8 @@ machine cmp2_inputs_safe_to_hoist(
             transition cmp2_inst.op_count == 0u8 || cmp2_inst.op_count > 2u8 {
                 true -> false,
                 false -> {
-                    let ok0: bool = cmp2_inst.op0_access == |cm|::ACCESS_USE && range_avoids_write_vreg(insts, head_idx, cmp2_idx, cmp2_inst.op0);
-                    let ok1: bool = cmp2_inst.op_count < 2u8 || (cmp2_inst.op1_access == |cm|::ACCESS_USE && range_avoids_write_vreg(
+                    let ok0: bool8 = cmp2_inst.op0_access == |cm|::ACCESS_USE && range_avoids_write_vreg(insts, head_idx, cmp2_idx, cmp2_inst.op0);
+                    let ok1: bool8 = cmp2_inst.op_count < 2u8 || (cmp2_inst.op1_access == |cm|::ACCESS_USE && range_avoids_write_vreg(
                         insts,
                         head_idx,
                         cmp2_idx,
@@ -565,7 +565,7 @@ machine cmp2_inputs_safe_to_hoist(
 }
 
 data StepOutcome [copy] {
-    folded: bool;
+    folded: bool8;
     new_inst_count: u64;
     new_meta_len: u64;
 }
@@ -726,10 +726,10 @@ machine seed_chain_or_const(
 machine try_fold_select_at(
     select_idx: u64,
     inst_count: u64,
-    term_reads_nzcv: bool,
+    term_reads_nzcv: bool8,
     ft: FlagTrack,
     insts: @mutable [|cm|::InstRec],
-    is_multi_def: @[bool],
+    is_multi_def: @[bool8],
     use_counts: @mutable [u64],
     const_01: @[u8],
     bool_chains: @[|cm|::ActiveBoolChain],
@@ -745,7 +745,7 @@ machine try_fold_select_at(
         true -> no_fold,
         false -> {
             let ins: |cm|::InstRec = insts[select_idx];
-            let sel_ok: bool = ins.kind == |cm|::INST_SELECT_I64 && |cm|::is_valid_cond(ins.cond) && ins.op_count == 3u8 && ins.op0_access == |cm|::ACCESS_USE
+            let sel_ok: bool8 = ins.kind == |cm|::INST_SELECT_I64 && |cm|::is_valid_cond(ins.cond) && ins.op_count == 3u8 && ins.op0_access == |cm|::ACCESS_USE
                 && ins.op1_access == |cm|::ACCESS_USE && ins.op2_access == |cm|::ACCESS_DEF && ins.reads_nzcv && !ins.writes_nzcv && ins.simple
                 && !|cm|::nzcv_live_after(insts, inst_count, select_idx, term_reads_nzcv);
             transition !sel_ok {
@@ -758,7 +758,7 @@ machine try_fold_select_at(
                             let chain1: |cm|::ActiveBoolChain = bool_chains[cand.inner_vreg];
                             let cmp2_idx: u64 = ft.live_plain_cmp;
                             let last_idx: u64 = chain1.last_idx;
-                            let elig: bool = chain1.valid && chain1.first_idx <= last_idx && last_idx < chain1.mat_idx && last_idx < cmp2_idx
+                            let elig: bool8 = chain1.valid && chain1.first_idx <= last_idx && last_idx < chain1.mat_idx && last_idx < cmp2_idx
                                 && chain1.mat_idx < cmp2_idx && cmp2_idx < select_idx && use_count_at(use_counts, cand.inner_vreg) == 1u64 && !is_multi_def_at(
                                 is_multi_def,
                                 cand.inner_vreg
@@ -767,8 +767,8 @@ machine try_fold_select_at(
                             transition !elig {
                                 true -> no_fold,
                                 false -> {
-                                    let ga: bool = gap_flags_clean(insts, last_idx + 1u64, cmp2_idx, chain1.mat_idx);
-                                    let gb: bool = gap_flags_clean(insts, cmp2_idx + 1u64, select_idx, |cm|::EMPTY_IDX);
+                                    let ga: bool8 = gap_flags_clean(insts, last_idx + 1u64, cmp2_idx, chain1.mat_idx);
+                                    let gb: bool8 = gap_flags_clean(insts, cmp2_idx + 1u64, select_idx, |cm|::EMPTY_IDX);
                                     transition !(ga && gb) {
                                         true -> no_fold,
                                         false ->
@@ -866,9 +866,9 @@ machine try_case_a_then_b(
                 false -> {
                     // Case B: hoist `cmp2` before `chain1.first_idx` and turn head compare into `ccmp`.
                     let head_idx: u64 = chain1.first_idx;
-                    let uniform_ok: bool = chain1.meta.chain_len == 1u64 || chain1.meta.uniform_op == cand.op;
+                    let uniform_ok: bool8 = chain1.meta.chain_len == 1u64 || chain1.meta.uniform_op == cand.op;
                     let form_b: |cm|::CcmpFormMatch = |cm|::ccmp_form_for(insts[head_idx], chain1.meta.head_cond, false);
-                    let b_pre_ok: bool = uniform_ok && |cm|::cond_can_materialize_boolean(chain1.meta.out_cond) && insts[head_idx].simple && !insts[head_idx].other_origin_dep
+                    let b_pre_ok: bool8 = uniform_ok && |cm|::cond_can_materialize_boolean(chain1.meta.out_cond) && insts[head_idx].simple && !insts[head_idx].other_origin_dep
                         && form_b.form_kind != |cm|::FORM_NONE && head_idx < chain1.mat_idx && head_idx < cmp2_idx && cmp2_inputs_safe_to_hoist(
                         insts,
                         head_idx,
@@ -915,7 +915,7 @@ machine sat_inc_u64(
 }
 
 machine invalidate_operand_if(
-    active: bool,
+    active: bool8,
     vreg: u64,
     access: u8,
     const_01: @mutable [u8],
@@ -948,10 +948,10 @@ machine invalidate_written_operands(
 machine scan_one_select_loop(
     inst_index: u64,
     inst_count: u64,
-    term_reads_nzcv: bool,
+    term_reads_nzcv: bool8,
     ft: FlagTrack,
     insts: @mutable [|cm|::InstRec],
-    is_multi_def: @[bool],
+    is_multi_def: @[bool8],
     use_counts: @mutable [u64],
     const_01: @mutable [u8],
     bool_chains: @mutable [|cm|::ActiveBoolChain],
@@ -1009,7 +1009,7 @@ machine scan_one_select_loop(
 // ---------- Dead MaterializeI64 Cleanup ----------
 
 machine clear_bool_limit(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     elem_index: u64,
     limit: u64
 ) -> u64
@@ -1025,10 +1025,10 @@ machine clear_bool_limit(
 }
 
 machine has_later_kept(
-    delete_flags: @[bool],
+    delete_flags: @[bool8],
     flag_index: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires flag_index <= delete_flags.length
     terminates by delete_flags.length - flag_index {
     transition flag_index >= limit || flag_index >= delete_flags.length {
@@ -1045,11 +1045,11 @@ machine has_later_kept(
 machine cleanup_dead_mat_loop(
     rem: u64,
     inst_count: u64,
-    can_transfer_work: bool,
+    can_transfer_work: bool8,
     insts: @[|cm|::InstRec],
-    is_multi_def: @[bool],
+    is_multi_def: @[bool8],
     use_counts: @[u64],
-    delete_flags: @mutable [bool]
+    delete_flags: @mutable [bool8]
 ) -> u64
     terminates by rem {
     transition rem == 0u64 {
@@ -1060,9 +1060,9 @@ machine cleanup_dead_mat_loop(
                 true -> cleanup_dead_mat_loop(inst_index, inst_count, can_transfer_work, insts, is_multi_def, use_counts, delete_flags),
                 false -> {
                     let ins: |cm|::InstRec = insts[inst_index];
-                    let ok: bool = ins.kind == |cm|::INST_MAT_I64 && ins.simple && !ins.writes_nzcv && ins.op_count == 1u8 && ins.op0_access == |cm|::ACCESS_DEF
+                    let ok: bool8 = ins.kind == |cm|::INST_MAT_I64 && ins.simple && !ins.writes_nzcv && ins.op_count == 1u8 && ins.op0_access == |cm|::ACCESS_DEF
                         && !ins.other_origin_dep && use_count_at(use_counts, ins.op0) == 0u64 && !is_multi_def_at(is_multi_def, ins.op0);
-                    let host_ok: bool = has_later_kept(delete_flags, inst_index + 1u64, inst_count) || (!ins.has_edge_prov && (can_transfer_work
+                    let host_ok: bool8 = has_later_kept(delete_flags, inst_index + 1u64, inst_count) || (!ins.has_edge_prov && (can_transfer_work
                         || !ins.has_work_prov));
                     _ = set_delete_if(ok && host_ok, delete_flags, inst_index);
                     cleanup_dead_mat_loop(inst_index, inst_count, can_transfer_work, insts, is_multi_def, use_counts, delete_flags)
@@ -1073,8 +1073,8 @@ machine cleanup_dead_mat_loop(
 }
 
 machine set_delete_if(
-    cond: bool,
-    buf: @mutable [bool],
+    cond: bool8,
+    buf: @mutable [bool8],
     idx: u64
 ) -> u64 {
     transition cond && idx < buf.length {
@@ -1088,7 +1088,7 @@ machine set_delete_if(
 
 machine compact_insts_loop(
     insts: @mutable [|cm|::InstRec],
-    delete_flags: @[bool],
+    delete_flags: @[bool8],
     inst_count: u64,
     read_index: u64,
     write_index: u64
@@ -1133,19 +1133,19 @@ machine write_inst_if(
 public machine fold_block_ccmp_chains_with_exit_guards(
     insts: @mutable [|cm|::InstRec],
     inst_count: u64,
-    term_reads_nzcv: bool,
-    term_writes_nzcv: bool,
-    succ_reads_nzcv: bool,
-    can_transfer_work: bool,
-    block_has_settlement: bool,
-    is_multi_def: @[bool],
+    term_reads_nzcv: bool8,
+    term_writes_nzcv: bool8,
+    succ_reads_nzcv: bool8,
+    can_transfer_work: bool8,
+    block_has_settlement: bool8,
+    is_multi_def: @[bool8],
     use_counts: @mutable [u64],
     const_01: @mutable [u8],
     bool_chains: @mutable [|cm|::ActiveBoolChain],
     metas: @mutable [|cm|::ChainMeta],
-    delete_flags: @mutable [bool]
+    delete_flags: @mutable [bool8]
 ) -> BlockFoldResult {
-    let exit_reads_nzcv: bool = term_reads_nzcv || (!term_writes_nzcv && succ_reads_nzcv);
+    let exit_reads_nzcv: bool8 = term_reads_nzcv || (!term_writes_nzcv && succ_reads_nzcv);
     transition block_has_settlement || inst_count < 4u64 || inst_count > insts.length || inst_count > delete_flags.length {
         true -> BlockFoldResult { changed: false, kept_len: inst_count, fold_count: 0u64 },
         false ->
@@ -1171,15 +1171,15 @@ public machine fold_block_ccmp_chains_with_exit_guards(
 public machine fold_block_ccmp_chains_guarded(
     insts: @mutable [|cm|::InstRec],
     inst_count: u64,
-    term_reads_nzcv: bool,
-    can_transfer_work: bool,
-    block_has_settlement: bool,
-    is_multi_def: @[bool],
+    term_reads_nzcv: bool8,
+    can_transfer_work: bool8,
+    block_has_settlement: bool8,
+    is_multi_def: @[bool8],
     use_counts: @mutable [u64],
     const_01: @mutable [u8],
     bool_chains: @mutable [|cm|::ActiveBoolChain],
     metas: @mutable [|cm|::ChainMeta],
-    delete_flags: @mutable [bool]
+    delete_flags: @mutable [bool8]
 ) -> BlockFoldResult {
     fold_block_ccmp_chains_with_exit_guards(
         insts,
@@ -1201,14 +1201,14 @@ public machine fold_block_ccmp_chains_guarded(
 public machine fold_block_ccmp_chains(
     insts: @mutable [|cm|::InstRec],
     inst_count: u64,
-    term_reads_nzcv: bool,
-    can_transfer_work: bool,
-    is_multi_def: @[bool],
+    term_reads_nzcv: bool8,
+    can_transfer_work: bool8,
+    is_multi_def: @[bool8],
     use_counts: @mutable [u64],
     const_01: @mutable [u8],
     bool_chains: @mutable [|cm|::ActiveBoolChain],
     metas: @mutable [|cm|::ChainMeta],
-    delete_flags: @mutable [bool]
+    delete_flags: @mutable [bool8]
 ) -> BlockFoldResult {
     fold_block_ccmp_chains_guarded(
         insts,
@@ -1228,14 +1228,14 @@ public machine fold_block_ccmp_chains(
 machine fixpoint_loop(
     insts: @mutable [|cm|::InstRec],
     inst_count: u64,
-    term_reads_nzcv: bool,
-    can_transfer_work: bool,
-    is_multi_def: @[bool],
+    term_reads_nzcv: bool8,
+    can_transfer_work: bool8,
+    is_multi_def: @[bool8],
     use_counts: @mutable [u64],
     const_01: @mutable [u8],
     bool_chains: @mutable [|cm|::ActiveBoolChain],
     metas: @mutable [|cm|::ChainMeta],
-    delete_flags: @mutable [bool],
+    delete_flags: @mutable [bool8],
     meta_len: u64,
     folds: u64,
     round: u64,
@@ -1294,10 +1294,10 @@ machine fixpoint_loop(
 machine finish_block_fold(
     insts: @mutable [|cm|::InstRec],
     inst_count: u64,
-    can_transfer_work: bool,
-    is_multi_def: @[bool],
+    can_transfer_work: bool8,
+    is_multi_def: @[bool8],
     use_counts: @[u64],
-    delete_flags: @mutable [bool],
+    delete_flags: @mutable [bool8],
     folds: u64
 ) -> BlockFoldResult {
     transition folds == 0u64 {
@@ -1325,10 +1325,10 @@ public const CCMP_EDGE_ROLE_CASE_PARAMETER: u8 = 5u8;
 
 public data CcmpVregOriginMeta [copy] {
     vreg: u64;
-    is_entry_defined: bool;
-    has_entry_fixed_view: bool;
-    is_block_parameter: bool;
-    has_spill_address_register: bool;
+    is_entry_defined: bool8;
+    has_entry_fixed_view: bool8;
+    is_block_parameter: bool8;
+    has_spill_address_register: bool8;
     spill_address_register: u64;
 }
 
@@ -1355,25 +1355,25 @@ public machine count_ccmp_vreg_uses_and_multi_def_with_spills(
     spill_access_vregs: @[u64],
     use_counts: @mutable [u64],
     def_counts: @mutable [u64],
-    block_param_seen: @mutable [bool],
-    is_multi_def: @mutable [bool]
-) -> bool
+    block_param_seen: @mutable [bool8],
+    is_multi_def: @mutable [bool8]
+) -> bool8
     requires inst_count <= insts.length
     requires use_counts.length == def_counts.length && def_counts.length == is_multi_def.length && is_multi_def.length == block_param_seen.length {
     zero_all(use_counts, def_counts, block_param_seen, is_multi_def, 0u64);
-    let ok0: bool = count_entry_origins(vregs, use_counts, def_counts, block_param_seen, 0u64, true);
-    let ok1: bool = count_spill_vreg_uses(spill_slot_vregs, use_counts, 0u64, ok0);
-    let ok2: bool = count_spill_vreg_uses(spill_access_vregs, use_counts, 0u64, ok1);
-    let ok3: bool = count_insts(insts, inst_count, use_counts, def_counts, 0u64, ok2);
-    let ok4: bool = count_edges(edge_regs, use_counts, def_counts, block_param_seen, 0u64, ok3);
+    let ok0: bool8 = count_entry_origins(vregs, use_counts, def_counts, block_param_seen, 0u64, true);
+    let ok1: bool8 = count_spill_vreg_uses(spill_slot_vregs, use_counts, 0u64, ok0);
+    let ok2: bool8 = count_spill_vreg_uses(spill_access_vregs, use_counts, 0u64, ok1);
+    let ok3: bool8 = count_insts(insts, inst_count, use_counts, def_counts, 0u64, ok2);
+    let ok4: bool8 = count_edges(edge_regs, use_counts, def_counts, block_param_seen, 0u64, ok3);
     finalize_multi_def(def_counts, is_multi_def, 0u64);
     ok4
 
     machine zero_all(
         uses: @mutable [u64],
         defs: @mutable [u64],
-        seen_params: @mutable [bool],
-        multi: @mutable [bool],
+        seen_params: @mutable [bool8],
+        multi: @mutable [bool8],
         pos: u64
     )
         requires uses.length == defs.length && defs.length == multi.length && multi.length == seen_params.length && pos <= uses.length
@@ -1393,7 +1393,7 @@ public machine count_ccmp_vreg_uses_and_multi_def_with_spills(
     machine bump_u64(
         buf: @mutable [u64],
         vreg: u64
-    ) -> bool {
+    ) -> bool8 {
         match vreg < buf.length {
             true -> {
                 buf[vreg] = sat_inc_u64(buf[vreg]);
@@ -1405,9 +1405,9 @@ public machine count_ccmp_vreg_uses_and_multi_def_with_spills(
 
     machine bump_block_param_def(
         defs: @mutable [u64],
-        seen_params: @mutable [bool],
+        seen_params: @mutable [bool8],
         vreg: u64
-    ) -> bool
+    ) -> bool8
         requires defs.length == seen_params.length {
         match vreg < defs.length {
             false -> false,
@@ -1428,17 +1428,17 @@ public machine count_ccmp_vreg_uses_and_multi_def_with_spills(
         metas: @[CcmpVregOriginMeta],
         uses: @mutable [u64],
         defs: @mutable [u64],
-        seen_params: @mutable [bool],
+        seen_params: @mutable [bool8],
         pos: u64,
-        all_ok: bool
-    ) -> bool
+        all_ok: bool8
+    ) -> bool8
         requires defs.length == seen_params.length && pos <= metas.length
         terminates by metas.length - pos {
         transition pos < metas.length {
             false -> all_ok,
             true -> {
                 let m: CcmpVregOriginMeta = metas[pos];
-                let def_ok: bool = match m.is_entry_defined || m.has_entry_fixed_view {
+                let def_ok: bool8 = match m.is_entry_defined || m.has_entry_fixed_view {
                     true -> bump_u64(defs, m.vreg),
                     false ->
                         match m.is_block_parameter {
@@ -1446,7 +1446,7 @@ public machine count_ccmp_vreg_uses_and_multi_def_with_spills(
                             false -> true
                         }
                 };
-                let spill_ok: bool = match m.has_spill_address_register {
+                let spill_ok: bool8 = match m.has_spill_address_register {
                     true -> bump_u64(uses, m.spill_address_register),
                     false -> true
                 };
@@ -1459,34 +1459,34 @@ public machine count_ccmp_vreg_uses_and_multi_def_with_spills(
         spill_vregs: @[u64],
         uses: @mutable [u64],
         pos: u64,
-        all_ok: bool
-    ) -> bool
+        all_ok: bool8
+    ) -> bool8
         requires pos <= spill_vregs.length
         terminates by spill_vregs.length - pos {
         transition pos < spill_vregs.length {
             false -> all_ok,
             true -> {
-                let ok: bool = bump_u64(uses, spill_vregs[pos]);
+                let ok: bool8 = bump_u64(uses, spill_vregs[pos]);
                 count_spill_vreg_uses(spill_vregs, uses, pos + 1u64, all_ok && ok)
             }
         }
     }
 
     machine count_operand(
-        active: bool,
+        active: bool8,
         vreg: u64,
         access: u8,
         uses: @mutable [u64],
         defs: @mutable [u64]
-    ) -> bool {
+    ) -> bool8 {
         match active {
             false -> true,
             true -> {
-                let use_ok: bool = match access == |cm|::ACCESS_USE || access == |cm|::ACCESS_USE_DEF {
+                let use_ok: bool8 = match access == |cm|::ACCESS_USE || access == |cm|::ACCESS_USE_DEF {
                     true -> bump_u64(uses, vreg),
                     false -> true
                 };
-                let def_ok: bool = match access == |cm|::ACCESS_DEF || access == |cm|::ACCESS_USE_DEF {
+                let def_ok: bool8 = match access == |cm|::ACCESS_DEF || access == |cm|::ACCESS_USE_DEF {
                     true -> bump_u64(defs, vreg),
                     false -> true
                 };
@@ -1501,17 +1501,17 @@ public machine count_ccmp_vreg_uses_and_multi_def_with_spills(
         uses: @mutable [u64],
         defs: @mutable [u64],
         pos: u64,
-        all_ok: bool
-    ) -> bool
+        all_ok: bool8
+    ) -> bool8
         requires count <= rows.length && pos <= count
         terminates by count - pos {
         transition pos < count {
             false -> all_ok,
             true -> {
                 let r: |cm|::InstRec = rows[pos];
-                let ok0: bool = count_operand(r.op_count >= 1u8, r.op0, r.op0_access, uses, defs);
-                let ok1: bool = count_operand(r.op_count >= 2u8, r.op1, r.op1_access, uses, defs);
-                let ok2: bool = count_operand(r.op_count >= 3u8, r.op2, r.op2_access, uses, defs);
+                let ok0: bool8 = count_operand(r.op_count >= 1u8, r.op0, r.op0_access, uses, defs);
+                let ok1: bool8 = count_operand(r.op_count >= 2u8, r.op1, r.op1_access, uses, defs);
+                let ok2: bool8 = count_operand(r.op_count >= 3u8, r.op2, r.op2_access, uses, defs);
                 count_insts(rows, count, uses, defs, pos + 1u64, all_ok && ok0 && ok1 && ok2)
             }
         }
@@ -1521,26 +1521,26 @@ public machine count_ccmp_vreg_uses_and_multi_def_with_spills(
         edges: @[CcmpEdgeRegister],
         uses: @mutable [u64],
         defs: @mutable [u64],
-        seen_params: @mutable [bool],
+        seen_params: @mutable [bool8],
         pos: u64,
-        all_ok: bool
-    ) -> bool
+        all_ok: bool8
+    ) -> bool8
         requires defs.length == seen_params.length && pos <= edges.length
         terminates by edges.length - pos {
         transition pos < edges.length {
             false -> all_ok,
             true -> {
                 let e: CcmpEdgeRegister = edges[pos];
-                let is_use: bool = e.role == CCMP_EDGE_ROLE_ARGUMENT || e.role == CCMP_EDGE_ROLE_STRUCTURAL || e.role == CCMP_EDGE_ROLE_CASE;
-                let is_def: bool = e.role == CCMP_EDGE_ROLE_PARAMETER || e.role == CCMP_EDGE_ROLE_CASE_PARAMETER;
-                let edge_ok: bool = match is_use {
+                let is_use: bool8 = e.role == CCMP_EDGE_ROLE_ARGUMENT || e.role == CCMP_EDGE_ROLE_STRUCTURAL || e.role == CCMP_EDGE_ROLE_CASE;
+                let is_def: bool8 = e.role == CCMP_EDGE_ROLE_PARAMETER || e.role == CCMP_EDGE_ROLE_CASE_PARAMETER;
+                let edge_ok: bool8 = match is_use {
                     true -> bump_u64(uses, e.vreg),
                     false ->
                         match is_def {
                             true -> bump_block_param_def(defs, seen_params, e.vreg),
                             false -> {
-                                let u_ok: bool = bump_u64(uses, e.vreg);
-                                let d_ok: bool = bump_u64(defs, e.vreg);
+                                let u_ok: bool8 = bump_u64(uses, e.vreg);
+                                let d_ok: bool8 = bump_u64(defs, e.vreg);
                                 u_ok && d_ok
                             }
                         }
@@ -1552,7 +1552,7 @@ public machine count_ccmp_vreg_uses_and_multi_def_with_spills(
 
     machine finalize_multi_def(
         defs: @[u64],
-        multi: @mutable [bool],
+        multi: @mutable [bool8],
         pos: u64
     )
         requires defs.length == multi.length && pos <= defs.length
@@ -1574,9 +1574,9 @@ public machine count_ccmp_vreg_uses_and_multi_def(
     edge_regs: @[CcmpEdgeRegister],
     use_counts: @mutable [u64],
     def_counts: @mutable [u64],
-    block_param_seen: @mutable [bool],
-    is_multi_def: @mutable [bool]
-) -> bool
+    block_param_seen: @mutable [bool8],
+    is_multi_def: @mutable [bool8]
+) -> bool8
     requires inst_count <= insts.length
     requires use_counts.length == def_counts.length && def_counts.length == is_multi_def.length && is_multi_def.length == block_param_seen.length {
     let no_spills: [u64; 0] = [];

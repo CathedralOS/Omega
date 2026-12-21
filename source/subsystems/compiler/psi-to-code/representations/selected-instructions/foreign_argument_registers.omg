@@ -1,8 +1,8 @@
 // Each operand owns the next register_count direct locations in ABI order.
 // Stack-only operands have no registers. A split operand can have several.
 public data ForeignOperand [copy] {
-    is_float_class: bool;
-    is_callback_param: bool;
+    is_float_class: bool8;
+    is_callback_param: bool8;
     register_count: u64;
 }
 
@@ -12,7 +12,7 @@ public data ForeignArgReg [copy] {
 }
 
 public data RegisterOrder [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -65,7 +65,7 @@ public machine collect_foreign_argument_registers(
     machine emit(
         ops: @[ForeignOperand],
         regs: @[u32],
-        floats: bool,
+        floats: bool8,
         dst: @mutable [ForeignArgReg],
         i: u64,
         start: u64,

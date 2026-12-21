@@ -4,9 +4,9 @@ use structural_subslice_and_concat.omg as sc;
 use subslice_and_concat_lowering.omg as scl;
 
 public machine subslice_plan_concat_operand_pointer(
-    is_whole: bool,
-    path_is_empty: bool,
-    has_active_view: bool
+    is_whole: bool8,
+    path_is_empty: bool8,
+    has_active_view: bool8
 ) -> u64 {
     |sc|::plan_concat_operand_pointer(is_whole, path_is_empty, has_active_view)
 }

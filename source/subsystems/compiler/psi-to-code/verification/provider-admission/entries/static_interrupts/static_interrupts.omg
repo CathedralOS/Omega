@@ -88,8 +88,8 @@ public data OperationSite [copy] {
 public data BoundaryDecl [copy] {
     boundary_id: u64;
     static_interrupt_op: u64;
-    policy_allowed: bool;
-    in_catalog: bool;
+    policy_allowed: bool8;
+    in_catalog: bool8;
 }
 
 public data ModuleOperation [copy] {
@@ -103,7 +103,7 @@ public data CheckedCallback [copy] {
     machine_id: u64;
     operation_id: u64;
     application_index: u64;
-    entry_admitted: bool;
+    entry_admitted: bool8;
     registrar_machine: u64;
     registrar_op: u64;
     static_machine_ordinal: u64;
@@ -120,18 +120,18 @@ public data CheckedRegistration [copy] {
 }
 
 public data RetainedOccurrence [copy] {
-    present: bool;
+    present: bool8;
     application_index: u64;
     terminal_operation: u64;
     callback_thunk_identity: u64;
     boundary_entry_plan: u64;
     entry_parameters_hash: u64;
     thunk_entry: u64;
-    custody_ok: bool;
+    custody_ok: bool8;
 }
 
 public data SelectedRegistrar [copy] {
-    present: bool;
+    present: bool8;
     boundary_id: u64;
     application_id: u64;
     commitment: u64;
@@ -146,17 +146,17 @@ public data RegistrarBinder [copy] {
     requirement_identity: u64;
     binder_id: u64;
     requirement_id: u64;
-    invokes_synchronously: bool;
+    invokes_synchronously: bool8;
 }
 
 public data Materialization [copy] {
-    present: bool;
+    present: bool8;
     registrar_app_id: u64;
     registrar_commitment: u64;
     registrar_plan_id: u64;
     binder_id: u64;
     requirement_id: u64;
-    registrar_invokes_callback: bool;
+    registrar_invokes_callback: bool8;
     destination_geometry_hash: u64;
 }
 
@@ -204,7 +204,7 @@ public data AdmitInput [copy] {
     plan_psi: u64;
     artifact_psi: u64;
     plan_entry: u64;
-    is_wasm: bool;
+    is_wasm: bool8;
     reached: [OperationSite; 32];
     reached_len: u64;
     boundaries: [BoundaryDecl; 16];
@@ -231,7 +231,7 @@ public data AdmitResult [copy] {
     admitted_count: u64;
     admitted_apps: [u64; 16];
     admitted_placements: [u64; 16];
-    empty_fast_path: bool;
+    empty_fast_path: bool8;
 }
 
 public data SettleInput [copy] {
@@ -251,7 +251,7 @@ public data SettleResult [copy] {
     status: u64;
     settlement_count: u64;
     settlements: [ExecutionPair; 16];
-    fast_path_skipped_ops: bool;
+    fast_path_skipped_ops: bool8;
 }
 
 data BinderSearch [copy] {
@@ -266,7 +266,7 @@ data BinderSearch [copy] {
 machine operation_site_less_than(
     left_site: OperationSite,
     right_site: OperationSite
-) -> bool {
+) -> bool8 {
     transition left_site.machine_id < right_site.machine_id {
         true -> true,
         _ -> (left_site.machine_id == right_site.machine_id && left_site.operation_id < right_site.operation_id)
@@ -276,14 +276,14 @@ machine operation_site_less_than(
 machine operation_site_equals(
     left_site: OperationSite,
     right_site: OperationSite
-) -> bool {
+) -> bool8 {
     left_site.machine_id == right_site.machine_id && left_site.operation_id == right_site.operation_id
 }
 
 machine callback_key_less_than(
     left_callback: CheckedCallback,
     right_callback: CheckedCallback
-) -> bool {
+) -> bool8 {
     transition left_callback.machine_id < right_callback.machine_id {
         true -> true,
         _ ->
@@ -301,14 +301,14 @@ machine callback_key_less_than(
 machine callback_key_equals(
     left_callback: CheckedCallback,
     right_callback: CheckedCallback
-) -> bool {
+) -> bool8 {
     left_callback.machine_id == right_callback.machine_id && left_callback.operation_id == right_callback.operation_id && left_callback.application_index == right_callback.application_index
 }
 
 machine helper_association_less_than(
     left_helper: AdmittedHelperRow,
     right_helper: AdmittedHelperRow
-) -> bool {
+) -> bool8 {
     transition left_helper.machine_id < right_helper.machine_id {
         true -> true,
         _ ->
@@ -326,7 +326,7 @@ machine helper_association_less_than(
 machine execution_record_less_than(
     left_execution: ExecutionPair,
     right_execution: ExecutionPair
-) -> bool {
+) -> bool8 {
     transition left_execution.boundary_id < right_execution.boundary_id {
         true -> true,
         _ -> (left_execution.boundary_id == right_execution.boundary_id && left_execution.operation_kind < right_execution.operation_kind)
@@ -382,7 +382,7 @@ public machine insert_unique_sorted_u64(
     items: @mutable [u64],
     slice_length: @mutable u64,
     value: u64
-) -> bool {
+) -> bool8 {
     let item_count: u64 = $slice_length;
     transition item_count >= items.length {
         true -> false,
@@ -413,7 +413,7 @@ public machine contains_sorted_u64(
     items: @[u64],
     slice_length: u64,
     target: u64
-) -> bool {
+) -> bool8 {
     transition slice_length > items.length {
         true -> false,
         _ -> {
@@ -432,7 +432,7 @@ machine binary_search_operation_site(
     low_index: u64,
     high_index: u64,
     target: OperationSite
-) -> bool
+) -> bool8
     requires low_index <= high_index && high_index <= items.length
     terminates by high_index - low_index {
     transition low_index < high_index {
@@ -459,7 +459,7 @@ machine operation_sites_are_sorted(
     items: @[OperationSite],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -502,7 +502,7 @@ machine operations_are_sorted(
     items: @[ModuleOperation],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -532,7 +532,7 @@ machine operations_are_sorted(
 machine operation_record_site_less_than(
     left_operation: ModuleOperation,
     right_operation: ModuleOperation
-) -> bool {
+) -> bool8 {
     operation_site_less_than(
         OperationSite {
             machine_id: left_operation.machine_id,
@@ -643,7 +643,7 @@ machine operations_have_duplicate_site(
     items: @[ModuleOperation],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -694,7 +694,7 @@ machine registrations_are_sorted(
     items: @[CheckedRegistration],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -723,7 +723,7 @@ machine registrations_are_sorted(
 machine registration_site_less_than(
     left_registration: CheckedRegistration,
     right_registration: CheckedRegistration
-) -> bool {
+) -> bool8 {
     operation_site_less_than(
         OperationSite {
             machine_id: left_registration.machine_id,
@@ -834,7 +834,7 @@ machine registrations_have_duplicate_site(
     items: @[CheckedRegistration],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -885,7 +885,7 @@ machine callbacks_are_sorted(
     items: @[CheckedCallback],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -996,7 +996,7 @@ machine callbacks_have_duplicate_key(
     items: @[CheckedCallback],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -1046,7 +1046,7 @@ machine has_non_install_static_interrupt_boundary(
     boundaries: @[BoundaryDecl],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= boundaries.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -1083,7 +1083,7 @@ machine all_boundaries_valid_static_interrupt_op(
     boundaries: @[BoundaryDecl],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= boundaries.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -1100,7 +1100,7 @@ machine all_helpers_valid_static_interrupt_op(
     helpers: @[AdmittedHelperRow],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= helpers.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -1223,7 +1223,7 @@ public machine require_helper_associations(
                 true -> SI_ERR_INVALID_KIND,
                 _ -> {
                     mutable bounds: [BoundaryDecl; 16] = input.boundaries;
-                    mutable bounds_dup: bool = false;
+                    mutable bounds_dup: bool8 = false;
                     match boundary_count > 1 {
                         true -> {
                             match boundaries_are_sorted(@bounds[..], 1, boundary_count) {
@@ -1293,7 +1293,7 @@ machine any_registration_reached(
     item_count: u64,
     reached: @[OperationSite],
     reached_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= registrations.length && reached_count <= reached.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -1576,8 +1576,8 @@ machine verify_proposals_loop(
             match status != SI_OK {
                 true -> status,
                 _ -> {
-                    let application_inserted_ok: bool = insert_unique_sorted_u64(applications, application_count, proposal.application_index);
-                    let placement_inserted_ok: bool = match application_inserted_ok {
+                    let application_inserted_ok: bool8 = insert_unique_sorted_u64(applications, application_count, proposal.application_index);
+                    let placement_inserted_ok: bool8 = match application_inserted_ok {
                         true -> insert_unique_sorted_u64(placements, placement_count, proposal.placement_index),
                         _ -> false
                     };
@@ -1703,7 +1703,7 @@ public machine admit_static_interrupts(
                                         },
                                         _ -> {
                                             mutable ops: [ModuleOperation; 32] = input.operations;
-                                            mutable ops_dup: bool = false;
+                                            mutable ops_dup: bool8 = false;
                                             match operation_count > 1 {
                                                 true -> {
                                                     match operations_are_sorted(@ops[..], 1, operation_count) {
@@ -1721,7 +1721,7 @@ public machine admit_static_interrupts(
                                                 },
                                                 _ -> {
                                                     mutable regs: [CheckedRegistration; 16] = input.registrations;
-                                                    mutable regs_dup: bool = false;
+                                                    mutable regs_dup: bool8 = false;
                                                     match registration_count > 1 {
                                                         true -> {
                                                             match registrations_are_sorted(@regs[..], 1, registration_count) {
@@ -1739,7 +1739,7 @@ public machine admit_static_interrupts(
                                                         },
                                                         _ -> {
                                                             mutable cbs: [CheckedCallback; 32] = input.callbacks;
-                                                            mutable cbs_dup: bool = false;
+                                                            mutable cbs_dup: bool8 = false;
                                                             match callback_count > 1 {
                                                                 true -> {
                                                                     match callbacks_are_sorted(@cbs[..], 1, callback_count) {
@@ -1829,7 +1829,7 @@ machine scopes_are_sorted(
     items: @[AdmittedScopeRow],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -1858,7 +1858,7 @@ machine scopes_are_sorted(
 machine scope_site_less_than(
     left_scope: AdmittedScopeRow,
     right_scope: AdmittedScopeRow
-) -> bool {
+) -> bool8 {
     operation_site_less_than(
         OperationSite {
             machine_id: left_scope.machine_id,
@@ -1969,7 +1969,7 @@ machine scopes_have_duplicate_site(
     items: @[AdmittedScopeRow],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -2020,7 +2020,7 @@ machine helpers_are_sorted(
     items: @[AdmittedHelperRow],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -2037,7 +2037,7 @@ machine helpers_has_conflict(
     items: @[AdmittedHelperRow],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -2112,7 +2112,7 @@ machine boundaries_are_sorted(
     items: @[BoundaryDecl],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -2220,7 +2220,7 @@ machine boundaries_have_duplicate_id(
     items: @[BoundaryDecl],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -2237,7 +2237,7 @@ machine boundaries_have_any_static_interrupt(
     items: @[BoundaryDecl],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -2283,7 +2283,7 @@ machine executions_are_sorted(
     items: @[ExecutionPair],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -2300,7 +2300,7 @@ machine executions_have_conflict(
     items: @[ExecutionPair],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -2538,7 +2538,7 @@ public machine settle_static_interrupts(
                         },
                         _ -> {
                             mutable scopes: [AdmittedScopeRow; 16] = input.scopes;
-                            mutable scopes_dup: bool = false;
+                            mutable scopes_dup: bool8 = false;
                             match scope_count > 1 {
                                 true -> {
                                     match scopes_are_sorted(@scopes[..], 1, scope_count) {
@@ -2557,7 +2557,7 @@ public machine settle_static_interrupts(
                                 _ -> {
                                     mutable helpers: [AdmittedHelperRow; 16] = input.helpers;
                                     mutable helpers_n: u64 = raw_helper_count;
-                                    mutable helpers_conflict: bool = false;
+                                    mutable helpers_conflict: bool8 = false;
                                     match raw_helper_count > 1 {
                                         true -> {
                                             match helpers_are_sorted(@helpers[..], 1, raw_helper_count) {
@@ -2576,7 +2576,7 @@ public machine settle_static_interrupts(
                                         },
                                         _ -> {
                                             mutable bounds: [BoundaryDecl; 16] = input.boundaries;
-                                            mutable bounds_dup: bool = false;
+                                            mutable bounds_dup: bool8 = false;
                                             match boundary_count > 1 {
                                                 true -> {
                                                     match boundaries_are_sorted(@bounds[..], 1, boundary_count) {
@@ -2636,7 +2636,7 @@ public machine settle_static_interrupts(
                                                                                 },
                                                                                 _ -> {
                                                                                     mutable final_len: u64 = raw_execution_count;
-                                                                                    mutable execs_conflict: bool = false;
+                                                                                    mutable execs_conflict: bool8 = false;
                                                                                     match raw_execution_count > 1 {
                                                                                         true -> {
                                                                                             match executions_are_sorted(@execs[..], 1, raw_execution_count) {
@@ -2729,13 +2729,13 @@ public data CfgEdge [copy] {
 
 public data PreInstallReachability [copy] {
     status: u64;
-    can_reach_install: [bool; 16];
-    reachable_before_install: [bool; 16];
+    can_reach_install: [bool8; 16];
+    reachable_before_install: [bool8; 16];
 }
 
 public machine compute_pre_install_reachability_csr(
     block_count: u64,
-    has_entry: bool,
+    has_entry: bool8,
     entry_block_index: u64,
     install_block_index: u64,
     edges: @[CfgEdge]
@@ -2752,16 +2752,16 @@ public machine compute_pre_install_reachability_csr(
                     mutable reverse_offsets: [u64; 17];
                     zero_offsets(@mutable forward_offsets[..], block_count + 1u64, 0u64);
                     zero_offsets(@mutable reverse_offsets[..], block_count + 1u64, 0u64);
-                    let degrees_ok: bool = count_edge_degrees(edges, block_count, @mutable forward_offsets[..], @mutable reverse_offsets[..], 0u64);
+                    let degrees_ok: bool8 = count_edge_degrees(edges, block_count, @mutable forward_offsets[..], @mutable reverse_offsets[..], 0u64);
 
                     mutable forward_cursors: [u64; 16];
                     mutable reverse_cursors: [u64; 16];
-                    let forward_prefix_ok: bool = prefix_sum_offsets(@mutable forward_offsets[..], @mutable forward_cursors[..], block_count, 0u64);
-                    let reverse_prefix_ok: bool = prefix_sum_offsets(@mutable reverse_offsets[..], @mutable reverse_cursors[..], block_count, 0u64);
+                    let forward_prefix_ok: bool8 = prefix_sum_offsets(@mutable forward_offsets[..], @mutable forward_cursors[..], block_count, 0u64);
+                    let reverse_prefix_ok: bool8 = prefix_sum_offsets(@mutable reverse_offsets[..], @mutable reverse_cursors[..], block_count, 0u64);
 
                     mutable forward_targets: [u64; 64];
                     mutable reverse_sources: [u64; 64];
-                    let scatter_ok: bool = scatter_edges(
+                    let scatter_ok: bool8 = scatter_edges(
                         edges,
                         block_count,
                         @mutable forward_cursors[..],
@@ -2827,7 +2827,7 @@ public machine compute_pre_install_reachability_csr(
         edges: @[CfgEdge],
         block_count: u64,
         edge_index: u64
-    ) -> bool
+    ) -> bool8
         requires edge_index <= edges.length
         terminates by edges.length - edge_index {
         transition edge_index < edges.length {
@@ -2843,7 +2843,7 @@ public machine compute_pre_install_reachability_csr(
     }
 
     machine zero_bool_array(
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         slot_index: u64
     )
         requires slot_index <= flags.length
@@ -2879,7 +2879,7 @@ public machine compute_pre_install_reachability_csr(
         forward_offsets: @mutable [u64],
         reverse_offsets: @mutable [u64],
         edge_index: u64
-    ) -> bool
+    ) -> bool8
         requires block_count <= CFG_MAX_BLOCKS
             && block_count < forward_offsets.length
             && block_count < reverse_offsets.length
@@ -2914,7 +2914,7 @@ public machine compute_pre_install_reachability_csr(
         cursors: @mutable [u64],
         block_count: u64,
         block_index: u64
-    ) -> bool
+    ) -> bool8
         requires block_count <= CFG_MAX_BLOCKS && block_count < offsets.length && block_count <= cursors.length && block_index <= block_count
         terminates by block_count - block_index {
         transition block_index < block_count {
@@ -2942,7 +2942,7 @@ public machine compute_pre_install_reachability_csr(
         reverse_cursors: @mutable [u64],
         reverse_sources: @mutable [u64],
         edge_index: u64
-    ) -> bool
+    ) -> bool8
         requires block_count <= CFG_MAX_BLOCKS
             && block_count <= forward_cursors.length
             && block_count <= reverse_cursors.length
@@ -2979,7 +2979,7 @@ public machine compute_pre_install_reachability_csr(
         neighbors: @[u64],
         edge_cursor: u64,
         edge_end: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         queue: @mutable [u64],
         tail_index: u64
     ) -> u64
@@ -3011,11 +3011,11 @@ public machine compute_pre_install_reachability_csr(
 
     machine bfs_walk(
         block_count: u64,
-        stop_at_install: bool,
+        stop_at_install: bool8,
         install_block_index: u64,
         offsets: @[u64],
         neighbors: @[u64],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         queue: @mutable [u64],
         head_index: u64,
         tail_index: u64
@@ -3072,7 +3072,7 @@ public data SiSiteIndex [copy] {
 public data UnboundedSettleSummary [copy] {
     status: u64;
     settlement_count: u64;
-    fast_path_skipped_ops: bool;
+    fast_path_skipped_ops: bool8;
 }
 
 machine unbounded_site_less_than(
@@ -3080,7 +3080,7 @@ machine unbounded_site_less_than(
     left_operation_id: u64,
     right_machine_id: u64,
     right_operation_id: u64
-) -> bool {
+) -> bool8 {
     left_machine_id < right_machine_id || (left_machine_id == right_machine_id && left_operation_id < right_operation_id)
 }
 
@@ -3088,7 +3088,7 @@ machine unbounded_boundaries_strictly_sorted(
     items: @[BoundaryDecl],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -3105,7 +3105,7 @@ machine unbounded_scopes_strictly_sorted(
     items: @[AdmittedScopeRow],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -3127,7 +3127,7 @@ machine unbounded_helpers_strictly_sorted_sites(
     items: @[AdmittedHelperRow],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -3260,7 +3260,7 @@ machine unbounded_key_indices_have_duplicate(
     items: @[SiKeyIndex],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -3304,7 +3304,7 @@ machine unbounded_binary_search_key_index(
 
 machine unbounded_lookup_boundary_row(
     bounds: @[BoundaryDecl],
-    bounds_direct: bool,
+    bounds_direct: bool8,
     boundary_indices: @[SiKeyIndex],
     target: u64
 ) -> u64
@@ -3565,7 +3565,7 @@ machine unbounded_site_indices_have_duplicate(
     items: @[SiSiteIndex],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -3821,13 +3821,13 @@ machine check_reached_helpers_unbounded(
     operations: @[ModuleOperation],
     item_index: u64,
     reached: @[OperationSite],
-    reached_direct: bool,
+    reached_direct: bool8,
     reached_sorted: @[OperationSite],
     boundaries: @[BoundaryDecl],
-    bounds_direct: bool,
+    bounds_direct: bool8,
     boundary_indices: @[SiKeyIndex],
     helpers: @[AdmittedHelperRow],
-    helpers_direct: bool,
+    helpers_direct: bool8,
     covered_sorted: @[OperationSite],
     covered_count: u64
 ) -> u64
@@ -3863,7 +3863,7 @@ machine check_reached_helpers_unbounded(
                                 machine_id: operation_record.machine_id,
                                 operation_id: operation_record.operation_id
                             };
-                            let is_reached: bool = match reached_direct {
+                            let is_reached: bool8 = match reached_direct {
                                 true -> binary_search_operation_site(reached, 0, reached.length, site),
                                 _ -> binary_search_operation_site(reached_sorted, 0, reached.length, site)
                             };
@@ -3928,7 +3928,7 @@ machine check_reached_helpers_unbounded(
                                                                 covered_count
                                                             ),
                                                         _ -> {
-                                                            let is_covered: bool = match helpers_direct {
+                                                            let is_covered: bool8 = match helpers_direct {
                                                                 true -> binary_search_helper(helpers, 0, helpers.length, site) < helpers.length,
                                                                 _ -> binary_search_operation_site(covered_sorted, 0, covered_count, site)
                                                             };
@@ -3980,7 +3980,7 @@ public machine require_helper_associations_unbounded(
     transition !all_boundaries_valid_static_interrupt_op(boundaries, 0, boundary_count) || !all_helpers_valid_static_interrupt_op(helpers, 0, helper_count) {
         true -> SI_ERR_INVALID_KIND,
         _ -> {
-            let bounds_direct: bool = unbounded_boundaries_strictly_sorted(boundaries, 0, boundary_count);
+            let bounds_direct: bool8 = unbounded_boundaries_strictly_sorted(boundaries, 0, boundary_count);
             let bounds_status: u64 = match bounds_direct {
                 true -> SI_OK,
                 _ ->
@@ -4002,8 +4002,8 @@ public machine require_helper_associations_unbounded(
                     match reached_count == 0 || !has_non_install_static_interrupt_boundary(boundaries, 0, boundary_count) {
                         true -> SI_OK,
                         _ -> {
-                            let reached_direct: bool = operation_sites_are_sorted(reached, 0, reached_count);
-                            let reached_ok: bool = match reached_direct {
+                            let reached_direct: bool8 = operation_sites_are_sorted(reached, 0, reached_count);
+                            let reached_ok: bool8 = match reached_direct {
                                 true -> true,
                                 _ ->
                                     match reached_scratch.length < reached_count {
@@ -4018,9 +4018,9 @@ public machine require_helper_associations_unbounded(
                             match !reached_ok {
                                 true -> SI_ERR_CAPACITY,
                                 _ -> {
-                                    let helpers_direct: bool = unbounded_helpers_strictly_sorted_sites(helpers, 0, helper_count);
+                                    let helpers_direct: bool8 = unbounded_helpers_strictly_sorted_sites(helpers, 0, helper_count);
                                     mutable covered_len: u64 = 0;
-                                    let covered_ok: bool = match helpers_direct {
+                                    let covered_ok: bool8 = match helpers_direct {
                                         true -> true,
                                         _ ->
                                             match covered_scratch.length < helper_count {
@@ -4066,13 +4066,13 @@ machine collect_settle_executions_unbounded(
     plan_ops: @[PlanOperation],
     item_index: u64,
     boundaries: @[BoundaryDecl],
-    bounds_direct: bool,
+    bounds_direct: bool8,
     boundary_indices: @[SiKeyIndex],
     scopes: @[AdmittedScopeRow],
-    scopes_direct: bool,
+    scopes_direct: bool8,
     scope_indices: @[SiSiteIndex],
     helpers: @[AdmittedHelperRow],
-    helpers_direct: bool,
+    helpers_direct: bool8,
     helpers_sorted: @[AdmittedHelperRow],
     sorted_helper_count: u64,
     executions_out: @mutable [ExecutionPair],
@@ -4272,7 +4272,7 @@ machine classify_executions_unbounded(
     item_index: u64,
     item_count: u64,
     boundaries: @[BoundaryDecl],
-    bounds_direct: bool,
+    bounds_direct: bool8,
     boundary_indices: @[SiKeyIndex]
 ) -> u64
     requires item_index <= item_count && item_count <= executions.length && (bounds_direct || boundaries.length <= boundary_indices.length)
@@ -4321,7 +4321,7 @@ public machine settle_static_interrupts_unbounded(
                     out
                 },
                 _ -> {
-                    let scopes_direct: bool = unbounded_scopes_strictly_sorted(scopes, 0, scope_count);
+                    let scopes_direct: bool8 = unbounded_scopes_strictly_sorted(scopes, 0, scope_count);
                     let scopes_status: u64 = match scopes_direct {
                         true -> SI_OK,
                         _ ->
@@ -4343,7 +4343,7 @@ public machine settle_static_interrupts_unbounded(
                             out
                         },
                         _ -> {
-                            let helpers_direct: bool = unbounded_helpers_strictly_sorted_sites(helpers, 0, helper_count);
+                            let helpers_direct: bool8 = unbounded_helpers_strictly_sorted_sites(helpers, 0, helper_count);
                             mutable helpers_sorted_n: u64 = 0;
                             let helpers_status: u64 = match helpers_direct {
                                 true -> SI_OK,
@@ -4369,7 +4369,7 @@ public machine settle_static_interrupts_unbounded(
                                     out
                                 },
                                 _ -> {
-                                    let bounds_direct: bool = unbounded_boundaries_strictly_sorted(boundaries, 0, boundary_count);
+                                    let bounds_direct: bool8 = unbounded_boundaries_strictly_sorted(boundaries, 0, boundary_count);
                                     let bounds_status: u64 = match bounds_direct {
                                         true -> SI_OK,
                                         _ ->
@@ -4437,7 +4437,7 @@ public machine settle_static_interrupts_unbounded(
                                                                         },
                                                                         _ -> {
                                                                             mutable settled_len: u64 = raw_execution_count;
-                                                                            mutable execs_conflict: bool = false;
+                                                                            mutable execs_conflict: bool8 = false;
                                                                             match raw_execution_count > 1 {
                                                                                 true -> {
                                                                                     match executions_are_sorted(executions_out, 1, raw_execution_count) {
@@ -4511,12 +4511,12 @@ public machine settle_static_interrupts_unbounded(
 
 public machine compute_pre_install_reachability_csr_unbounded(
     block_count: u64,
-    has_entry: bool,
+    has_entry: bool8,
     entry_block_index: u64,
     install_block_index: u64,
     edges: @[CfgEdge],
-    can_reach_install_out: @mutable [bool],
-    reachable_before_install_out: @mutable [bool],
+    can_reach_install_out: @mutable [bool8],
+    reachable_before_install_out: @mutable [bool8],
     forward_offsets_scratch: @mutable [u64],
     reverse_offsets_scratch: @mutable [u64],
     forward_cursors_scratch: @mutable [u64],
@@ -4542,10 +4542,10 @@ public machine compute_pre_install_reachability_csr_unbounded(
                 true -> {
                     zero_u64_slice_unbounded(forward_offsets_scratch, block_count + 1u64, 0u64);
                     zero_u64_slice_unbounded(reverse_offsets_scratch, block_count + 1u64, 0u64);
-                    let degrees_ok: bool = count_edge_degrees_unbounded(edges, block_count, edge_count, forward_offsets_scratch, reverse_offsets_scratch, 0u64);
-                    let forward_prefix_ok: bool = prefix_sum_offsets_unbounded(forward_offsets_scratch, forward_cursors_scratch, block_count, edge_count, 0u64);
-                    let reverse_prefix_ok: bool = prefix_sum_offsets_unbounded(reverse_offsets_scratch, reverse_cursors_scratch, block_count, edge_count, 0u64);
-                    let scatter_ok: bool = scatter_edges_unbounded(
+                    let degrees_ok: bool8 = count_edge_degrees_unbounded(edges, block_count, edge_count, forward_offsets_scratch, reverse_offsets_scratch, 0u64);
+                    let forward_prefix_ok: bool8 = prefix_sum_offsets_unbounded(forward_offsets_scratch, forward_cursors_scratch, block_count, edge_count, 0u64);
+                    let reverse_prefix_ok: bool8 = prefix_sum_offsets_unbounded(reverse_offsets_scratch, reverse_cursors_scratch, block_count, edge_count, 0u64);
+                    let scatter_ok: bool8 = scatter_edges_unbounded(
                         edges,
                         block_count,
                         forward_cursors_scratch,
@@ -4601,7 +4601,7 @@ public machine compute_pre_install_reachability_csr_unbounded(
         edges: @[CfgEdge],
         block_count: u64,
         edge_index: u64
-    ) -> bool
+    ) -> bool8
         requires edge_index <= edges.length
         terminates by edges.length - edge_index {
         transition edge_index < edges.length {
@@ -4617,7 +4617,7 @@ public machine compute_pre_install_reachability_csr_unbounded(
     }
 
     machine zero_bool_slice_unbounded(
-        flags: @mutable [bool],
+        flags: @mutable [bool8],
         limit_count: u64,
         slot_index: u64
     )
@@ -4655,7 +4655,7 @@ public machine compute_pre_install_reachability_csr_unbounded(
         forward_offsets: @mutable [u64],
         reverse_offsets: @mutable [u64],
         edge_index: u64
-    ) -> bool
+    ) -> bool8
         requires block_count < 9223372036854775807
             && edge_limit < 9223372036854775807
             && block_count < forward_offsets.length
@@ -4692,7 +4692,7 @@ public machine compute_pre_install_reachability_csr_unbounded(
         block_count: u64,
         edge_limit: u64,
         block_index: u64
-    ) -> bool
+    ) -> bool8
         requires block_count < 9223372036854775807
             && edge_limit < 9223372036854775807
             && block_count < offsets.length
@@ -4724,7 +4724,7 @@ public machine compute_pre_install_reachability_csr_unbounded(
         reverse_cursors: @mutable [u64],
         reverse_sources: @mutable [u64],
         edge_index: u64
-    ) -> bool
+    ) -> bool8
         requires block_count <= forward_cursors.length && block_count <= reverse_cursors.length && edge_index <= edges.length
         terminates by edges.length - edge_index {
         transition edge_index < edges.length {
@@ -4765,7 +4765,7 @@ public machine compute_pre_install_reachability_csr_unbounded(
         neighbors: @[u64],
         edge_cursor: u64,
         edge_end: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         queue: @mutable [u64],
         tail_index: u64
     ) -> u64
@@ -4796,11 +4796,11 @@ public machine compute_pre_install_reachability_csr_unbounded(
 
     machine bfs_walk_unbounded(
         block_count: u64,
-        stop_at_install: bool,
+        stop_at_install: bool8,
         install_block_index: u64,
         offsets: @[u64],
         neighbors: @[u64],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         queue: @mutable [u64],
         head_index: u64,
         tail_index: u64
@@ -4843,7 +4843,7 @@ public machine compute_pre_install_reachability_csr_unbounded(
 
 public data UnboundedAdmitSummary [copy] {
     status: u64;
-    empty_fast_path: bool;
+    empty_fast_path: bool8;
     admitted_count: u64;
 }
 
@@ -4857,7 +4857,7 @@ public data SiCallbackIndex [copy] {
 machine unbounded_callback_index_less_than(
     left_row: SiCallbackIndex,
     right_row: SiCallbackIndex
-) -> bool {
+) -> bool8 {
     left_row.machine_id < right_row.machine_id || (left_row.machine_id == right_row.machine_id && left_row.operation_id < right_row.operation_id)
         || (left_row.machine_id == right_row.machine_id && left_row.operation_id == right_row.operation_id && left_row.application_index < right_row.application_index)
         || (left_row.machine_id == right_row.machine_id && left_row.operation_id == right_row.operation_id && left_row.application_index == right_row.application_index
@@ -4869,7 +4869,7 @@ machine unbounded_callback_index_key_less_than(
     target_machine: u64,
     target_operation: u64,
     target_application: u64
-) -> bool {
+) -> bool8 {
     entry.machine_id < target_machine || (entry.machine_id == target_machine && entry.operation_id < target_operation) || (entry.machine_id == target_machine
         && entry.operation_id == target_operation && entry.application_index < target_application)
 }
@@ -4879,7 +4879,7 @@ machine unbounded_callback_index_key_equals(
     target_machine: u64,
     target_operation: u64,
     target_application: u64
-) -> bool {
+) -> bool8 {
     entry.machine_id == target_machine && entry.operation_id == target_operation && entry.application_index == target_application
 }
 
@@ -5045,7 +5045,7 @@ machine unbounded_callback_indices_have_duplicate(
     entries: @[SiCallbackIndex],
     entry_index: u64,
     entry_count: u64
-) -> bool
+) -> bool8
     requires entry_index <= entry_count && entry_count <= entries.length
     terminates by entry_count - entry_index {
     transition entry_index < entry_count {
@@ -5102,7 +5102,7 @@ machine unbounded_binary_search_callback_index(
 
 machine unbounded_lookup_operation_row(
     operations: @[ModuleOperation],
-    operations_direct: bool,
+    operations_direct: bool8,
     op_indices: @[SiSiteIndex],
     target_site: OperationSite
 ) -> u64
@@ -5128,7 +5128,7 @@ machine unbounded_lookup_operation_row(
 
 machine unbounded_lookup_registration_row(
     registrations: @[CheckedRegistration],
-    registrations_direct: bool,
+    registrations_direct: bool8,
     reg_indices: @[SiSiteIndex],
     target_site: OperationSite
 ) -> u64
@@ -5154,7 +5154,7 @@ machine unbounded_lookup_registration_row(
 
 machine unbounded_lookup_callback_row(
     callbacks: @[CheckedCallback],
-    callbacks_direct: bool,
+    callbacks_direct: bool8,
     cb_indices: @[SiCallbackIndex],
     target_machine: u64,
     target_operation: u64,
@@ -5188,10 +5188,10 @@ machine unbounded_lookup_callback_row(
 
 machine unbounded_site_is_reached(
     reached: @[OperationSite],
-    reached_direct: bool,
+    reached_direct: bool8,
     reached_sorted: @[OperationSite],
     target_site: OperationSite
-) -> bool
+) -> bool8
     requires reached_direct || reached.length <= reached_sorted.length {
     match reached_direct {
         true -> binary_search_operation_site(reached, 0u64, reached.length, target_site),
@@ -5203,9 +5203,9 @@ machine any_registration_reached_unbounded(
     registrations: @[CheckedRegistration],
     registration_index: u64,
     reached: @[OperationSite],
-    reached_direct: bool,
+    reached_direct: bool8,
     reached_sorted: @[OperationSite]
-) -> bool
+) -> bool8
     requires registration_index <= registrations.length
     requires reached_direct || reached.length <= reached_sorted.length
     terminates by registrations.length - registration_index {
@@ -5229,16 +5229,16 @@ machine check_single_proposal_unbounded(
     plan_entry: u64,
     proposal: InstalledInterruptProposal,
     operations: @[ModuleOperation],
-    operations_direct: bool,
+    operations_direct: bool8,
     op_indices: @[SiSiteIndex],
     registrations: @[CheckedRegistration],
-    registrations_direct: bool,
+    registrations_direct: bool8,
     reg_indices: @[SiSiteIndex],
     callbacks: @[CheckedCallback],
-    callbacks_direct: bool,
+    callbacks_direct: bool8,
     cb_indices: @[SiCallbackIndex],
     reached: @[OperationSite],
-    reached_direct: bool,
+    reached_direct: bool8,
     reached_sorted: @[OperationSite],
     occurrences: @[RetainedOccurrence],
     registrars: @[SelectedRegistrar],
@@ -5387,16 +5387,16 @@ machine verify_proposals_loop_unbounded(
     proposals: @[InstalledInterruptProposal],
     proposal_index: u64,
     operations: @[ModuleOperation],
-    operations_direct: bool,
+    operations_direct: bool8,
     op_indices: @[SiSiteIndex],
     registrations: @[CheckedRegistration],
-    registrations_direct: bool,
+    registrations_direct: bool8,
     reg_indices: @[SiSiteIndex],
     callbacks: @[CheckedCallback],
-    callbacks_direct: bool,
+    callbacks_direct: bool8,
     cb_indices: @[SiCallbackIndex],
     reached: @[OperationSite],
-    reached_direct: bool,
+    reached_direct: bool8,
     reached_sorted: @[OperationSite],
     occurrences: @[RetainedOccurrence],
     registrars: @[SelectedRegistrar],
@@ -5438,8 +5438,8 @@ machine verify_proposals_loop_unbounded(
             match status != SI_OK {
                 true -> status,
                 _ -> {
-                    let app_inserted: bool = insert_unique_sorted_u64(admitted_apps, admitted_application_count, proposal.application_index);
-                    let placement_inserted: bool = match app_inserted {
+                    let app_inserted: bool8 = insert_unique_sorted_u64(admitted_apps, admitted_application_count, proposal.application_index);
+                    let placement_inserted: bool8 = match app_inserted {
                         true -> insert_unique_sorted_u64(admitted_placements, admitted_placement_count, proposal.placement_index),
                         _ -> false
                     };
@@ -5483,7 +5483,7 @@ machine check_reached_handlers_complete_unbounded(
     callbacks: @[CheckedCallback],
     callback_index: u64,
     reached: @[OperationSite],
-    reached_direct: bool,
+    reached_direct: bool8,
     reached_sorted: @[OperationSite],
     admitted_apps: @[u64],
     admitted_application_count: u64
@@ -5523,7 +5523,7 @@ public machine admit_static_interrupts_unbounded(
     plan_psi: u64,
     artifact_psi: u64,
     plan_entry: u64,
-    is_wasm: bool,
+    is_wasm: bool8,
     reached: @[OperationSite],
     boundaries: @[BoundaryDecl],
     operations: @[ModuleOperation],
@@ -5566,8 +5566,8 @@ public machine admit_static_interrupts_unbounded(
                 },
                 _ -> {
                     let reached_count: u64 = reached.length;
-                    let reached_direct: bool = reached_count <= 1u64 || operation_sites_are_sorted(reached, 1u64, reached_count);
-                    let reached_ok: bool = match reached_direct {
+                    let reached_direct: bool8 = reached_count <= 1u64 || operation_sites_are_sorted(reached, 1u64, reached_count);
+                    let reached_ok: bool8 = match reached_direct {
                         true -> true,
                         _ ->
                             match reached_scratch.length < reached_count {
@@ -5605,7 +5605,7 @@ public machine admit_static_interrupts_unbounded(
                                         },
                                         _ -> {
                                             let operation_count: u64 = operations.length;
-                                            let operations_direct: bool = operation_count <= 1u64 || operations_are_sorted(operations, 1u64, operation_count);
+                                            let operations_direct: bool8 = operation_count <= 1u64 || operations_are_sorted(operations, 1u64, operation_count);
                                             let operations_status: u64 = match operations_direct {
                                                 true ->
                                                     match operation_count > 1u64 && operations_have_duplicate_site(operations, 1u64, operation_count) {
@@ -5632,7 +5632,7 @@ public machine admit_static_interrupts_unbounded(
                                                 },
                                                 _ -> {
                                                     let registration_count: u64 = registrations.length;
-                                                    let registrations_direct: bool = registration_count <= 1u64 || registrations_are_sorted(
+                                                    let registrations_direct: bool8 = registration_count <= 1u64 || registrations_are_sorted(
                                                         registrations,
                                                         1u64,
                                                         registration_count
@@ -5676,7 +5676,7 @@ public machine admit_static_interrupts_unbounded(
                                                         },
                                                         _ -> {
                                                             let callback_count: u64 = callbacks.length;
-                                                            let callbacks_direct: bool = callback_count <= 1u64 || callbacks_are_sorted(
+                                                            let callbacks_direct: bool8 = callback_count <= 1u64 || callbacks_are_sorted(
                                                                 callbacks,
                                                                 1u64,
                                                                 callback_count

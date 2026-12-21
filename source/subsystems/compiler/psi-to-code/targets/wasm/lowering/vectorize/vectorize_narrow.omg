@@ -32,15 +32,15 @@ public data NarrowFunctionEntry [copy] {
     param_count: u64;
     param_value_id: u64;
     param_scalar_type: u8;
-    has_scalar_result: bool;
+    has_scalar_result: bool8;
     result_value_id: u64;
     result_scalar_type: u8;
-    has_structural_params: bool;
-    has_entry_claims: bool;
-    has_block_entry_claims: bool;
-    has_service_ceiling: bool;
-    block_has_params: bool;
-    block_has_structural_params: bool;
+    has_structural_params: bool8;
+    has_entry_claims: bool8;
+    has_block_entry_claims: bool8;
+    has_service_ceiling: bool8;
+    block_has_params: bool8;
+    block_has_structural_params: bool8;
     ops_start: u64;
     ops_len: u64;
 }
@@ -53,32 +53,32 @@ public data NarrowOpEntry [copy] {
     target_type: u8;
     left_value_id: u64;
     right_value_id: u64;
-    has_observed: bool;
+    has_observed: bool8;
     immediate_unsigned: u64;
     callee_machine_id: u64;
     arg_count: u64;
     arg0_value_id: u64;
-    has_suspension_crossing: bool;
-    has_requirement_obligations: bool;
-    has_crash_continuations: bool;
-    has_cleanup_actions: bool;
-    has_range_obligation: bool;
+    has_suspension_crossing: bool8;
+    has_requirement_obligations: bool8;
+    has_crash_continuations: bool8;
+    has_cleanup_actions: bool8;
+    has_range_obligation: bool8;
     result_place: u64;
-    result_is_unrestricted_plain: bool;
-    result_is_affine_plain: bool;
+    result_is_unrestricted_plain: bool8;
+    result_is_affine_plain: bool8;
     source_place: u64;
     source_access: u8;
     path_shape: u8;
-    has_storage: bool;
+    has_storage: bool8;
     storage_byte_offset_value_id: u64;
-    storage_has_window_end: bool;
-    storage_has_stored_scalar: bool;
+    storage_has_window_end: bool8;
+    storage_has_stored_scalar: bool8;
     storage_stored_scalar: u8;
     storage_scalar: u8;
 }
 
 data UnaryBodyMatch [copy] {
-    found: bool;
+    found: bool8;
     param_value_id: u64;
     body_start: u64;
     body_end: u64;
@@ -86,7 +86,7 @@ data UnaryBodyMatch [copy] {
 }
 
 data BitViewMatch [copy] {
-    found: bool;
+    found: bool8;
     result_value_id: u64;
 }
 
@@ -203,7 +203,7 @@ machine match_unary_body(
         false -> no_unary_body(),
         true -> {
             let f: NarrowFunctionEntry = functions[fn_idx];
-            let header_ok: bool = f.param_count == 1u64 && f.block_count == 1u64 && f.entry_block_id == f.block_id && f.param_scalar_type == source_type
+            let header_ok: bool8 = f.param_count == 1u64 && f.block_count == 1u64 && f.entry_block_id == f.block_id && f.param_scalar_type == source_type
                 && f.has_scalar_result && f.result_scalar_type == target_type && !f.has_structural_params && !f.has_entry_claims && !f.has_block_entry_claims
                 && !f.has_service_ceiling && !f.block_has_params && !f.block_has_structural_params;
             transition header_ok {
@@ -223,7 +223,7 @@ machine match_unary_body(
                                             let fn_ops: @[NarrowOpEntry] = @ops[ops_start..ops_start + ops_len];
                                             let body_len: u64 = ops_len - 1u64;
                                             let ret: NarrowOpEntry = fn_ops[body_len];
-                                            let ret_ok: bool = ret.kind == NARROW_OP_RETURN && ret.result_scalar_type == f.result_scalar_type
+                                            let ret_ok: bool8 = ret.kind == NARROW_OP_RETURN && ret.result_scalar_type == f.result_scalar_type
                                                 && ret.result_value_id == f.result_value_id && !ret.has_cleanup_actions;
                                             transition ret_ok {
                                                 false -> no_unary_body(),
@@ -259,7 +259,7 @@ machine match_bit_view(
     target_type: u8
 ) -> BitViewMatch
     requires fn_count <= functions.length && op_count <= ops.length {
-    let call_ok: bool = call.kind == |ir|::ADMIT_OP_CALL_MACHINE && !call.has_suspension_crossing && call.arg_count == 1u64 && call.arg0_value_id == argument
+    let call_ok: bool8 = call.kind == |ir|::ADMIT_OP_CALL_MACHINE && !call.has_suspension_crossing && call.arg_count == 1u64 && call.arg0_value_id == argument
         && call.result_scalar_type == target_type && !call.has_requirement_obligations && !call.has_crash_continuations;
     transition call_ok {
         false -> no_bit_view(),
@@ -278,17 +278,17 @@ machine match_bit_view(
                             let op_read: NarrowOpEntry = body[3u64];
                             let op_rel: NarrowOpEntry = body[4u64];
 
-                            let slot_ok: bool = op_slot.kind == NARROW_OP_ESTABLISH_PRIMITIVE_LOCAL && !op_slot.has_range_obligation && op_slot.left_value_id == ub.param_value_id
+                            let slot_ok: bool8 = op_slot.kind == NARROW_OP_ESTABLISH_PRIMITIVE_LOCAL && !op_slot.has_range_obligation && op_slot.left_value_id == ub.param_value_id
                                 && op_slot.result_scalar_type == source_type && op_slot.result_is_unrestricted_plain;
-                            let off_ok: bool = op_off.kind == |ir|::ADMIT_OP_CONST_INT && !op_off.has_observed && op_off.immediate_unsigned == 0u64;
-                            let ref_ok: bool = op_ref.kind == NARROW_OP_ESTABLISH_REFERENCE && op_ref.result_is_affine_plain && op_ref.source_place == op_slot.result_place
+                            let off_ok: bool8 = op_off.kind == |ir|::ADMIT_OP_CONST_INT && !op_off.has_observed && op_off.immediate_unsigned == 0u64;
+                            let ref_ok: bool8 = op_ref.kind == NARROW_OP_ESTABLISH_REFERENCE && op_ref.result_is_affine_plain && op_ref.source_place == op_slot.result_place
                                 && op_ref.source_access == NARROW_ACCESS_SHARED_BORROW && op_ref.path_shape == NARROW_PATH_EMPTY && op_ref.has_storage
                                 && op_ref.storage_byte_offset_value_id == op_off.result_value_id && !op_ref.storage_has_window_end && op_ref.storage_has_stored_scalar
                                 && op_ref.storage_stored_scalar == source_type;
-                            let read_ok: bool = op_read.kind == NARROW_OP_PRIMITIVE_SCALAR_READ && op_read.source_place == op_ref.result_place
+                            let read_ok: bool8 = op_read.kind == NARROW_OP_PRIMITIVE_SCALAR_READ && op_read.source_place == op_ref.result_place
                                 && op_read.path_shape == NARROW_PATH_REFERENT_ONLY && op_read.storage_scalar == target_type && op_read.result_scalar_type == target_type
                                 && op_read.result_value_id == ub.returned_value_id;
-                            let rel_ok: bool = op_rel.kind == NARROW_OP_RELEASE_REFERENCE && op_rel.source_place == op_ref.result_place && op_rel.path_shape == NARROW_PATH_EMPTY;
+                            let rel_ok: bool8 = op_rel.kind == NARROW_OP_RELEASE_REFERENCE && op_rel.source_place == op_ref.result_place && op_rel.path_shape == NARROW_PATH_EMPTY;
 
                             transition slot_ok && off_ok && ref_ok && read_ok && rel_ok {
                                 false -> no_bit_view(),
@@ -308,7 +308,7 @@ public machine wraps_word_to_halfword(
     ops: @[NarrowOpEntry],
     op_count: u64,
     callee: u64
-) -> bool
+) -> bool8
     requires fn_count <= functions.length && op_count <= ops.length {
     let ub: UnaryBodyMatch = match_unary_body(functions, fn_count, ops, op_count, callee, |ir|::SCALAR_TYPE_I32, |ir|::SCALAR_TYPE_I16);
     transition ub.found {
@@ -327,7 +327,7 @@ public machine wraps_word_to_halfword(
 
                     // Verify all local scalar/type invariants before resolving the two
                     // callee `bit_view` helpers.
-                    let local_ok: bool = op_widen.kind == |ir|::ADMIT_OP_INTEGER_WIDEN && op_widen.left_value_id == ub.param_value_id && op_widen.source_type == |ir|::SCALAR_TYPE_I32
+                    let local_ok: bool8 = op_widen.kind == |ir|::ADMIT_OP_INTEGER_WIDEN && op_widen.left_value_id == ub.param_value_id && op_widen.source_type == |ir|::SCALAR_TYPE_I32
                         && op_widen.target_type == |ir|::SCALAR_TYPE_I64 && op_mask.kind == |ir|::ADMIT_OP_CONST_INT && !op_mask.has_observed
                         && op_mask.result_scalar_type == |ir|::SCALAR_TYPE_U64 && op_mask.immediate_unsigned == 0xFFFFu64 && op_and.kind == |ir|::ADMIT_OP_BIT_AND
                         && op_and.result_scalar_type == |ir|::SCALAR_TYPE_U64 && op_and.right_value_id == op_mask.result_value_id && op_cast.kind == |ir|::ADMIT_OP_INTEGER_EXACT_CAST

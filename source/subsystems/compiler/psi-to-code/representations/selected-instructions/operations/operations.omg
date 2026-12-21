@@ -38,7 +38,7 @@ public machine ops_local_slot_operation(
 
 public machine ops_ieee_float_form_is_valid(
     form: |op_fp|::IeeeFloatArithmeticForm
-) -> bool {
+) -> bool8 {
     |op_fp|::ieee_float_form_is_valid(form)
 }
 
@@ -56,7 +56,7 @@ public machine ops_origin_instruction(
 
 public machine ops_inline_path_is_empty(
     path: |op_ch|::InlineCallPath
-) -> bool {
+) -> bool8 {
     |op_ch|::inline_path_is_empty(path)
 }
 
@@ -103,7 +103,7 @@ public machine ops_inline_path_eq_slices(
     stack_pending: @mutable [u32],
     scratch_left: @mutable [|op_ch|::InlinePathEntry],
     scratch_right: @mutable [|op_ch|::InlinePathEntry]
-) -> bool
+) -> bool8
     requires node_count <= nodes.length
     requires stack_pending.length <= 1048576u64 && scratch_left.length <= 1048576u64 && scratch_right.length <= 1048576u64 {
     |op_ch|::inline_path_eq_slices(nodes, node_count, left, right, stack_pending, scratch_left, scratch_right)
@@ -111,6 +111,6 @@ public machine ops_inline_path_eq_slices(
 
 public machine ops_is_control_flow_terminator(
     desc: |op_ii|::SelectedInstructionKindDesc
-) -> bool {
+) -> bool8 {
     |op_ii|::is_control_flow_terminator(desc)
 }

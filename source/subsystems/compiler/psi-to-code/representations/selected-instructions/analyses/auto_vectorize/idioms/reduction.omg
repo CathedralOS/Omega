@@ -35,23 +35,23 @@ public data ForwardedBaseSlot {
 }
 
 public data ForwardedHeaderPair {
-    is_param_frame_addr_zero: bool;
+    is_param_frame_addr_zero: bool8;
     slot_id: u32;
     addr_def_vreg: u32;
-    is_load64_zero: bool;
+    is_load64_zero: bool8;
     load_src_vreg: u32;
     load_dst_vreg: u32;
-    has_obligations_or_unclaimed_work: bool;
+    has_obligations_or_unclaimed_work: bool8;
 }
 
 public data ForwardedParseResult {
-    ok: bool;
+    ok: bool8;
     slot_count: u64;
     instruction_count: u64;
 }
 
 public data EdgeRegBinding {
-    is_register_transport: bool;
+    is_register_transport: bool8;
     parameter: u32;
     argument: u32;
 }
@@ -59,17 +59,17 @@ public data EdgeRegBinding {
 public data ReductionBodyInst {
     inst_id: u32;
     kind: u8;
-    work_only_claimed: bool;
-    has_obligations: bool;
-    has_def: bool;
+    work_only_claimed: bool8;
+    has_obligations: bool8;
+    has_def: bool8;
     def_vreg: u32;
     in0_vreg: u32;
-    has_in1: bool;
+    has_in1: bool8;
     in1_vreg: u32;
 }
 
 public data RecurrenceResult {
-    found: bool;
+    found: bool8;
     accumulator: u32;
     update_inst_id: u32;
     term_vreg: u32;
@@ -89,9 +89,9 @@ public data HeaderDefSpec {
 }
 
 public data ReductionFinishResult {
-    ok: bool;
+    ok: bool8;
     input_idx: u64;
-    has_multiplier: bool;
+    has_multiplier: bool8;
     multiplier_idx: u64;
     new_dag_len: u64;
 }
@@ -101,7 +101,7 @@ machine slot_present_loop(
     len: u64,
     slot_id: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= slots.length && idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -136,7 +136,7 @@ machine parse_forwarded_pairs_loop(
                         instruction_count: count + count
                     },
                 false -> {
-                    let valid_pair: bool = pairs[idx].is_load64_zero && pairs[idx].addr_def_vreg == pairs[idx].load_src_vreg && !pairs[idx].has_obligations_or_unclaimed_work
+                    let valid_pair: bool8 = pairs[idx].is_load64_zero && pairs[idx].addr_def_vreg == pairs[idx].load_src_vreg && !pairs[idx].has_obligations_or_unclaimed_work
                         && !slot_present_loop(@out_slots[..], count, pairs[idx].slot_id, 0u64);
                     match !valid_pair {
                         true -> ForwardedParseResult { ok: false, slot_count: 0u64, instruction_count: 0u64 },
@@ -172,7 +172,7 @@ machine forwarded_slot_matches_loop(
     slot_id: u32,
     source_vreg: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= slots.length && idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -189,10 +189,10 @@ public machine forwarded_bases_preserves(
     slots: @[ForwardedBaseSlot],
     slot_count: u64,
     transport_kind: u8,
-    source_indices_empty: bool,
+    source_indices_empty: bool8,
     destination_slot: u32,
     source_vreg: u32
-) -> bool {
+) -> bool8 {
     match transport_kind == STRUCT_TRANSPORT_UNUSED {
         true -> true,
         false ->
@@ -212,13 +212,13 @@ machine has_candidate_binding_loop(
     bindings: @[EdgeRegBinding],
     index_vreg: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= bindings.length
     terminates by bindings.length - idx {
     transition idx < bindings.length {
         false -> false,
         true -> {
-            let b: bool = bindings[idx].is_register_transport && bindings[idx].parameter != index_vreg && bindings[idx].parameter != bindings[idx].argument;
+            let b: bool8 = bindings[idx].is_register_transport && bindings[idx].parameter != index_vreg && bindings[idx].parameter != bindings[idx].argument;
             match b {
                 true -> true,
                 false -> has_candidate_binding_loop(bindings, index_vreg, idx + 1u64)
@@ -294,7 +294,7 @@ machine collect_copy_originals_loop(
 }
 
 data SingleCarriedResult {
-    ok: bool;
+    ok: bool8;
     accumulator: u32;
     result_vreg: u32;
 }
@@ -305,7 +305,7 @@ machine find_single_carried_loop(
     originals: @[u32],
     vreg_count: u64,
     idx: u64,
-    found: bool,
+    found: bool8,
     acc: u32,
     res: u32
 ) -> SingleCarriedResult
@@ -316,7 +316,7 @@ machine find_single_carried_loop(
         true -> {
             let param: u32 = bindings[idx].parameter;
             let arg: u32 = bindings[idx].argument;
-            let is_carried: bool = bindings[idx].is_register_transport && param != index_vreg && param != arg && lookup_original(originals, vreg_count, arg) != param;
+            let is_carried: bool8 = bindings[idx].is_register_transport && param != index_vreg && param != arg && lookup_original(originals, vreg_count, arg) != param;
             match !is_carried {
                 true -> find_single_carried_loop(bindings, index_vreg, originals, vreg_count, idx + 1u64, found, acc, res),
                 false ->
@@ -343,7 +343,7 @@ machine recurrence_fail(
 machine inst_uses_vreg(
     inst: @ReductionBodyInst,
     vreg: u32
-) -> bool {
+) -> bool8 {
     inst.in0_vreg == vreg || (inst.has_in1 && inst.in1_vreg == vreg)
 }
 
@@ -354,8 +354,8 @@ machine scan_recurrence_rev_loop(
     normalize_inst_kind: u8,
     normalize_tag: u8,
     result_vreg: u32,
-    normalized: bool,
-    found: bool,
+    normalized: bool8,
+    found: bool8,
     update_id: u32,
     term_vreg: u32
 ) -> RecurrenceResult
@@ -376,11 +376,11 @@ machine scan_recurrence_rev_loop(
             },
         false -> {
             let idx: u64 = remaining - 1u64;
-            let bad_work_or_acc_def: bool = !body[idx].work_only_claimed || (body[idx].has_def && body[idx].def_vreg == accumulator);
+            let bad_work_or_acc_def: bool8 = !body[idx].work_only_claimed || (body[idx].has_def && body[idx].def_vreg == accumulator);
             match bad_work_or_acc_def {
                 true -> recurrence_fail(),
                 false -> {
-                    let defines_result: bool = !found && body[idx].has_def && body[idx].def_vreg == result_vreg;
+                    let defines_result: bool8 = !found && body[idx].has_def && body[idx].def_vreg == result_vreg;
                     match defines_result {
                         true ->
                             match body[idx].kind == RED_INST_COPY_I64 {
@@ -423,8 +423,8 @@ machine scan_recurrence_rev_loop(
                                         false ->
                                             match body[idx].kind == RED_INST_WRAPPING_ADD_I64 && normalized && body[idx].has_in1 && !body[idx].has_obligations {
                                                 true -> {
-                                                    let l_acc: bool = body[idx].in0_vreg == accumulator;
-                                                    let r_acc: bool = body[idx].in1_vreg == accumulator;
+                                                    let l_acc: bool8 = body[idx].in0_vreg == accumulator;
+                                                    let r_acc: bool8 = body[idx].in1_vreg == accumulator;
                                                     match l_acc != r_acc {
                                                         false -> recurrence_fail(),
                                                         true -> {
@@ -476,14 +476,14 @@ machine scan_recurrence_rev_loop(
 }
 
 public machine recognize_reduction_recurrence_with_scratch(
-    has_boundary_settlement: bool,
+    has_boundary_settlement: bool8,
     bindings: @[EdgeRegBinding],
     body: @[ReductionBodyInst],
     index_vreg: u32,
-    has_register_limit: bool,
+    has_register_limit: bool8,
     limit_vreg: u32,
-    acc_is_comp_i32: bool,
-    acc_is_signed: bool,
+    acc_is_comp_i32: bool8,
+    acc_is_signed: bool8,
     vreg_count: u64,
     originals_scratch: @mutable [u32]
 ) -> RecurrenceResult
@@ -494,7 +494,7 @@ public machine recognize_reduction_recurrence_with_scratch(
             init_originals_identity_loop(originals_scratch, vreg_count, 0u64);
             collect_copy_originals_loop(body, vreg_count, originals_scratch, 0u64);
             let carried: SingleCarriedResult = find_single_carried_loop(bindings, index_vreg, @originals_scratch[..], vreg_count, 0u64, false, 0u32, 0u32);
-            let acc_ok: bool = carried.ok && !(has_register_limit && limit_vreg == carried.accumulator) && acc_is_comp_i32;
+            let acc_ok: bool8 = carried.ok && !(has_register_limit && limit_vreg == carried.accumulator) && acc_is_comp_i32;
             match !acc_ok {
                 true -> recurrence_fail(),
                 false -> {
@@ -517,8 +517,8 @@ machine leaves_valid_loop(
     dag: @[ReductionDagNodeSpec],
     leaf_len: u64,
     idx: u64,
-    seen_load: bool
-) -> bool
+    seen_load: bool8
+) -> bool8
     requires leaf_len <= dag.length && idx <= leaf_len
     terminates by leaf_len - idx {
     transition idx < leaf_len {
@@ -540,7 +540,7 @@ machine leaves_use_base_loop(
     leaf_len: u64,
     defined_vreg: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires leaf_len <= dag.length && idx <= leaf_len
     terminates by leaf_len - idx {
     transition idx < leaf_len {
@@ -560,14 +560,14 @@ machine header_conflicts_loop(
     accumulator: u32,
     reloads: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires leaf_len <= dag.length && idx <= header_defs.length
     terminates by header_defs.length - idx {
     transition idx < header_defs.length {
         false -> false,
         true -> {
             let d: u32 = header_defs[idx].def_vreg;
-            let conflict: bool = d == accumulator || (header_defs[idx].position >= reloads && leaves_use_base_loop(dag, leaf_len, d, 0u64));
+            let conflict: bool8 = d == accumulator || (header_defs[idx].position >= reloads && leaves_use_base_loop(dag, leaf_len, d, 0u64));
             match conflict {
                 true -> true,
                 false -> header_conflicts_loop(header_defs, dag, leaf_len, accumulator, reloads, idx + 1u64)
@@ -598,7 +598,7 @@ public machine finish_reduction_into(
     accumulator: u32
 ) -> ReductionFinishResult
     requires dag_len <= dag.length && root < dag_len {
-    let base_caps_ok: bool = (caps & CAP_RED_MATERIALIZE_ZERO) != 0u32 && (caps & CAP_RED_ADD_U32X4) != 0u32 && (caps & CAP_RED_REDUCE_INT) != 0u32;
+    let base_caps_ok: bool8 = (caps & CAP_RED_MATERIALIZE_ZERO) != 0u32 && (caps & CAP_RED_ADD_U32X4) != 0u32 && (caps & CAP_RED_REDUCE_INT) != 0u32;
     match !base_caps_ok {
         true -> finish_fail(dag_len),
         false ->
@@ -619,7 +619,7 @@ public machine finish_reduction_into(
                         true -> 2u64,
                         false -> 1u64
                     };
-                    let mul_shape_ok: bool = dag[root].kind == RED_NODE_MUL_I32X4 && root + 1u64 == dag_len && root == expected_root && (caps & CAP_RED_FMA_F32X4) != 0u32;
+                    let mul_shape_ok: bool8 = dag[root].kind == RED_NODE_MUL_I32X4 && root + 1u64 == dag_len && root == expected_root && (caps & CAP_RED_FMA_F32X4) != 0u32;
                     match !mul_shape_ok {
                         true -> finish_fail(dag_len),
                         false -> {

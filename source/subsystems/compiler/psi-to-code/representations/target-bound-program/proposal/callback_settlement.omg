@@ -47,7 +47,7 @@ public data CallbackOpKey [copy] {
 
 public data RequestedCallbackOp [copy] {
     key: CallbackOpKey;
-    has_first: bool;
+    has_first: bool8;
     first_index: u64;
     match_count: u64;
 }
@@ -60,7 +60,7 @@ public data TerminalOpEntry [copy] {
 }
 
 public data CallbackOpLookupResult [copy] {
-    found: bool;
+    found: bool8;
     op_index: u64;
     match_count: u64;
 }
@@ -69,20 +69,20 @@ public data CallingAppSummary [copy] {
     abi_hash: u64;
     target_id: u32;
     calling_owner_hash: u64;
-    has_calling_owner: bool;
+    has_calling_owner: bool8;
     commitment: u64;
     report_fingerprint: u64;
-    dispatch_only_formal: bool;
-    callback_context_closed: bool;
-    has_materializations: bool;
+    dispatch_only_formal: bool8;
+    callback_context_closed: bool8;
+    has_materializations: bool8;
     binder_id: u64;
     binder_static_ordinal: u32;
     binder_requirement_hash: u64;
     destination_kind: u8;
-    demand_matches: bool;
-    param_origin_matches: bool;
-    param_geometry_matches: bool;
-    field_layout_matches: bool;
+    demand_matches: bool8;
+    param_origin_matches: bool8;
+    param_geometry_matches: bool8;
+    field_layout_matches: bool8;
     timer_slot_commitment: u64;
     timer_slot_encoding: u64;
 }
@@ -94,8 +94,8 @@ public data CallbackApplicationSummary [copy] {
     contract_commitment: u64;
     registrar_machine: u64;
     registrar_op: u64;
-    entry_admitted: bool;
-    has_inbound_boundary: bool;
+    entry_admitted: bool8;
+    has_inbound_boundary: bool8;
     inbound_boundary_id: u64;
     inbound_abi_hash: u64;
     calling_owner_hash: u64;
@@ -107,7 +107,7 @@ public data RegistrarSelectionInfo [copy] {
     selected_requirement_hash: u64;
     registrar_abi_hash: u64;
     binding_kind: u8;
-    has_native_binding: bool;
+    has_native_binding: bool8;
     expected_commitment: u64;
     expected_report_fingerprint: u64;
 }
@@ -118,7 +118,7 @@ public data NativeCallbackPlacement [copy] {
     requirement_hash: u64;
     contract_commitment: u64;
     inbound_calling_index: u64;
-    has_private_materialization: bool;
+    has_private_materialization: bool8;
     destination_kind: u8;
     registrar_calling_index: u64;
     registrar_abi_hash: u64;
@@ -150,7 +150,7 @@ public data CallbackRegistrarOccurrence [copy] {
 
 public data ExternalImportRow [copy] {
     requirement_hash: u64;
-    is_import: bool;
+    is_import: bool8;
     abi_hash: u64;
     abi_match_count: u32;
     applied_commitment: u64;
@@ -159,7 +159,7 @@ public data ExternalImportRow [copy] {
 public machine key_less(
     a: CallbackOpKey,
     b: CallbackOpKey
-) -> bool {
+) -> bool8 {
     transition (a.machine_id < b.machine_id) {
         true -> true,
         false -> {
@@ -176,7 +176,7 @@ public machine key_less(
 public machine key_eq(
     a: CallbackOpKey,
     b: CallbackOpKey
-) -> bool {
+) -> bool8 {
     a.machine_id == b.machine_id && a.operation_id == b.operation_id
 }
 
@@ -367,7 +367,7 @@ machine requested_keys_nondecreasing(
     entries: @[RequestedCallbackOp],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= entries.length && idx > 0u64 && idx <= count
     terminates by count - idx {
     match idx < count {
@@ -535,7 +535,7 @@ machine requested_keys_strictly_sorted(
     entries: @[RequestedCallbackOp],
     table_len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires table_len <= entries.length && i >= 1u64 && i <= table_len
     terminates by table_len - i {
     transition (i >= table_len) {
@@ -556,7 +556,7 @@ public machine find_callback_operation(
     operation_id: u64
 ) -> CallbackOpLookupResult
     requires table_len <= entries.length {
-    let ordered: bool = match table_len <= 1u64 {
+    let ordered: bool8 = match table_len <= 1u64 {
         true -> true,
         false -> requested_keys_strictly_sorted(entries, table_len, 1u64)
     };
@@ -618,17 +618,17 @@ machine find_selection_for_boundary(
 machine match_calling_app(
     app: CallingAppSummary,
     abi_hash: u64,
-    check_owner: bool,
+    check_owner: bool8,
     owner_hash: u64,
-    check_expected: bool,
+    check_expected: bool8,
     expected_commitment: u64
-) -> bool {
-    let abi_ok: bool = app.abi_hash == abi_hash;
-    let owner_ok: bool = match check_owner {
+) -> bool8 {
+    let abi_ok: bool8 = app.abi_hash == abi_hash;
+    let owner_ok: bool8 = match check_owner {
         true -> app.has_calling_owner && app.calling_owner_hash == owner_hash,
         false -> true
     };
-    let commit_ok: bool = match check_expected {
+    let commit_ok: bool8 = match check_expected {
         true -> app.commitment == expected_commitment,
         false -> true
     };
@@ -639,9 +639,9 @@ machine find_unique_calling_app_loop(
     calling: @[CallingAppSummary],
     calling_count: u64,
     abi_hash: u64,
-    check_owner: bool,
+    check_owner: bool8,
     owner_hash: u64,
-    check_expected: bool,
+    check_expected: bool8,
     expected_commitment: u64,
     expected_fingerprint: u64,
     idx: u64,
@@ -668,7 +668,7 @@ machine find_unique_calling_app_loop(
             }
         },
         false -> {
-            let matches: bool = match_calling_app(calling[idx], abi_hash, check_owner, owner_hash, check_expected, expected_commitment);
+            let matches: bool8 = match_calling_app(calling[idx], abi_hash, check_owner, owner_hash, check_expected, expected_commitment);
             transition (matches) {
                 true -> {
                     let next_count: u64 = match found_count < 1000u64 {
@@ -913,8 +913,8 @@ machine settle_native_callbacks_loop(
                                     transition (sel.binding_kind > CB_BINDING_INTRINSIC) {
                                         true -> CallbackPlacementOutcome { status: CB_ERR_MISSING_BOUNDARY_DECL, len: out_len },
                                         false -> {
-                                            let skip_checked: bool = sel.binding_kind == CB_BINDING_CHECKED_ADAPTER;
-                                            let skip_unselected: bool = sel.binding_kind == CB_BINDING_NONE && !sel.has_native_binding;
+                                            let skip_checked: bool8 = sel.binding_kind == CB_BINDING_CHECKED_ADAPTER;
+                                            let skip_unselected: bool8 = sel.binding_kind == CB_BINDING_NONE && !sel.has_native_binding;
                                             transition (skip_checked || skip_unselected) {
                                                 true ->
                                                     settle_native_callbacks_loop(
@@ -1120,8 +1120,8 @@ machine settle_installed_reg_callbacks_loop(
                                                             transition (!registrar.callback_context_closed) {
                                                                 true -> CallbackPlacementOutcome { status: CB_ERR_INSTALLED_NO_MATERIALIZATION, len: out_len },
                                                                 false -> {
-                                                                    let is_timer: bool = registrar.destination_kind == CB_DEST_FIELD && registrar.timer_slot_commitment == reg.slot_commitment;
-                                                                    let bad_encoding: bool = is_timer && registrar.timer_slot_encoding != reg.slot_encoding;
+                                                                    let is_timer: bool8 = registrar.destination_kind == CB_DEST_FIELD && registrar.timer_slot_commitment == reg.slot_commitment;
+                                                                    let bad_encoding: bool8 = is_timer && registrar.timer_slot_encoding != reg.slot_encoding;
                                                                     transition (bad_encoding) {
                                                                         true ->
                                                                             CallbackPlacementOutcome { status: CB_ERR_INSTALLED_TIMER_ENCODING, len: out_len },
@@ -1231,7 +1231,7 @@ machine count_closed_realizations_loop(
         true -> acc,
         false -> {
             let c: CallingAppSummary = calling[idx];
-            let matched: bool = c.abi_hash == abi_hash && c.callback_context_closed && c.commitment == commitment;
+            let matched: bool8 = c.abi_hash == abi_hash && c.callback_context_closed && c.commitment == commitment;
             let next_acc: u64 = match matched {
                 true -> acc + 1u64,
                 false -> acc
@@ -1259,7 +1259,7 @@ machine find_matching_import_row_loop(
             },
         false -> {
             let row: ExternalImportRow = rows[idx];
-            let matched: bool = row.is_import && row.requirement_hash == selected_req_hash;
+            let matched: bool8 = row.is_import && row.requirement_hash == selected_req_hash;
             transition (matched) {
                 true -> find_matching_import_row_loop(rows, row_count, selected_req_hash, idx + 1u64, found_count + 1u64, idx),
                 false -> find_matching_import_row_loop(rows, row_count, selected_req_hash, idx + 1u64, found_count, found_idx)

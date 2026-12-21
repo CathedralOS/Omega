@@ -14,7 +14,7 @@ use lowering/folded_entry.omg as fe;
 public data SettlementRecord [copy] {
     requirement_identifier: u64;
     matched_boundary_identifier: u64;
-    has_matched_boundary: bool;
+    has_matched_boundary: bool8;
 }
 
 public data CallSiteRecord [copy] {
@@ -32,7 +32,7 @@ machine contains_call_site(
     call_sites: @[CallSiteRecord],
     target_site: CallSiteRecord,
     site_index: u64
-) -> bool
+) -> bool8
     requires site_index <= call_sites.length
     terminates by (call_sites.length - site_index) -> |nat|::Nat::Descending {
     transition site_index >= call_sites.length {
@@ -69,8 +69,8 @@ machine count_retained_settlements(
         },
         false -> {
             let settlement: SettlementRecord = settlements[settlement_index];
-            let demanded: bool = |fe|::contains_identifier(demands, settlement.requirement_identifier, 0u64);
-            let boundary_executed: bool = !settlement.has_matched_boundary || |fe|::contains_identifier(
+            let demanded: bool8 = |fe|::contains_identifier(demands, settlement.requirement_identifier, 0u64);
+            let boundary_executed: bool8 = !settlement.has_matched_boundary || |fe|::contains_identifier(
                 executed_boundaries,
                 settlement.matched_boundary_identifier,
                 0u64
@@ -125,7 +125,7 @@ machine scope_callbacks_loop(
                     )
                 },
                 false -> {
-                    let absent_from_module: bool = !contains_call_site(module_call_sites, callback_site, 0u64);
+                    let absent_from_module: bool8 = !contains_call_site(module_call_sites, callback_site, 0u64);
                     let next_retained: u64 = match absent_from_module {
                         true -> retained_callback_count + 1u64,
                         false -> retained_callback_count
@@ -170,15 +170,15 @@ public machine fes_empty_body_binding(
 public machine fes_body_binding_eq(
     left: |fe|::BodyBindingPair,
     right: |fe|::BodyBindingPair
-) -> bool {
+) -> bool8 {
     |fe|::body_binding_eq(left, right)
 }
 
 // 2. execution_planning.omg
 public machine fes_validate_selected_execution_realization(
-    has_target_profile: bool,
+    has_target_profile: bool8,
     target_profile_hash: u64,
-    has_realization_target: bool,
+    has_realization_target: bool8,
     realization_target_hash: u64
 ) -> u64 {
     |ep|::validate_selected_execution_realization(has_target_profile, target_profile_hash, has_realization_target, realization_target_hash)

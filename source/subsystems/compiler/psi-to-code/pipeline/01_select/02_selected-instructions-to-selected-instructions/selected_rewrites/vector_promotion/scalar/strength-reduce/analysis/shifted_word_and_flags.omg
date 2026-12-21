@@ -56,20 +56,20 @@ public const FOLD_KIND_SHIFTED_ALU_I32: u8 = 4u8;
 public const NO_POS: u32 = 4294967295u32;
 
 public data FlagInstructionEffect [copy] {
-    reads_flags: bool;
-    writes_flags: bool;
+    reads_flags: bool8;
+    writes_flags: bool8;
     condition_class: u8;
 }
 
 public data FlagObservationSummary [copy] {
     reader_bits: u8;
-    passes_through: bool;
+    passes_through: bool8;
 }
 
 public data FlagBlockSummary [copy] {
     block_id: u32;
     local_readers: u8;
-    passes_through: bool;
+    passes_through: bool8;
     successor_count: u8;
     successor_0: u32;
     successor_1: u32;
@@ -85,13 +85,13 @@ public data WordInstruction [copy] {
     operand_0: u32;
     operand_1: u32;
     operand_2: u32;
-    is_clean_row: bool;
-    has_work_or_obligation: bool;
-    is_call_barrier_or_crash: bool;
+    is_clean_row: bool8;
+    has_work_or_obligation: bool8;
+    is_call_barrier_or_crash: bool8;
 }
 
 public data WordFoldResult [copy] {
-    matched: bool;
+    matched: bool8;
     fold_kind: u8;
     alu_op: u8;
     shift_direction: u8;
@@ -101,7 +101,7 @@ public data WordFoldResult [copy] {
     removed_0: u32;
     removed_1: u32;
     removed_2: u32;
-    is_narrow_or_signed: bool;
+    is_narrow_or_signed: bool8;
 }
 
 public machine empty_word_fold(
@@ -175,7 +175,7 @@ public machine observe_flag_readers(
 machine blocks_are_dense_indexed(
     blocks: @[FlagBlockSummary],
     block_index: u64
-) -> bool
+) -> bool8
     requires block_index <=
     blocks.length
     terminates by
@@ -259,8 +259,8 @@ machine propagate_flag_users_round(
     blocks: @[FlagBlockSummary],
     entries: @mutable [u8],
     block_index: u64,
-    changed: bool
-) -> bool
+    changed: bool8
+) -> bool8
     requires block_index <=
     blocks.length
     terminates by
@@ -269,7 +269,7 @@ machine propagate_flag_users_round(
         false -> changed,
         true -> {
             let block: FlagBlockSummary = blocks[block_index];
-            mutable next_changed: bool = changed;
+            mutable next_changed: bool8 = changed;
             match block.passes_through && block_index < entries.length {
                 true -> {
                     let current: u8 = entries[block_index];
@@ -312,7 +312,7 @@ machine propagate_flag_users_loop(
     transition (remaining_rounds > 0u64) {
         false -> {},
         true -> {
-            let changed: bool = propagate_flag_users_round(blocks, entries, 0u64, false);
+            let changed: bool8 = propagate_flag_users_round(blocks, entries, 0u64, false);
             match changed {
                 false -> {},
                 true -> propagate_flag_users_loop(blocks, entries, remaining_rounds - 1u64)
@@ -342,8 +342,8 @@ public machine compute_flag_users(
 // 1:1 port of `FlagUsers::allows_test`.
 public machine flag_users_allows_test(
     after_bits: u8,
-    is_narrow_32: bool
-) -> bool {
+    is_narrow_32: bool8
+) -> bool8 {
     let forbidden: u8 = match is_narrow_32 {
         true -> FLAG_READ_UNSIGNED | FLAG_READ_UNKNOWN | FLAG_READ_SIGNED,
         false -> FLAG_READ_UNSIGNED | FLAG_READ_UNKNOWN
@@ -354,8 +354,8 @@ public machine flag_users_allows_test(
 // 1:1 port of `FlagUsers::allows_compare`.
 public machine flag_users_allows_compare(
     after_bits: u8,
-    is_signed: bool
-) -> bool {
+    is_signed: bool8
+) -> bool8 {
     let forbidden: u8 = match is_signed {
         true -> FLAG_READ_UNKNOWN,
         false -> FLAG_READ_UNKNOWN | FLAG_READ_SIGNED
@@ -369,16 +369,16 @@ public machine resolve_word_shift_direction(
     direction: u8,
     shift_amount: u8
 ) -> u8 {
-    let valid_direction: bool = direction == SHIFT_DIR_LEFT || direction == SHIFT_DIR_RIGHT_UNSIGNED || direction == SHIFT_DIR_RIGHT_SIGNED;
+    let valid_direction: bool8 = direction == SHIFT_DIR_LEFT || direction == SHIFT_DIR_RIGHT_UNSIGNED || direction == SHIFT_DIR_RIGHT_SIGNED;
     match !valid_direction || shift_amount >= 32u8 {
         true -> SHIFT_DIR_NONE,
         false -> {
             match shift_amount == 0u8 || direction == SHIFT_DIR_LEFT {
                 true -> direction,
                 false -> {
-                    let is_zero_extended: bool = defining_kind == INST_ZERO_EXTEND_U32 || defining_kind == INST_ZERO_EXTEND_U16 || defining_kind == INST_ZERO_EXTEND_U8
+                    let is_zero_extended: bool8 = defining_kind == INST_ZERO_EXTEND_U32 || defining_kind == INST_ZERO_EXTEND_U16 || defining_kind == INST_ZERO_EXTEND_U8
                         || defining_kind == INST_SHIFTED_ALU_I32 || defining_kind == INST_ROTATE_RIGHT_I32_IMM;
-                    let is_sign_extended: bool = defining_kind == INST_SIGN_EXTEND_I32 || defining_kind == INST_SIGN_EXTEND_I16 || defining_kind == INST_SIGN_EXTEND_I8;
+                    let is_sign_extended: bool8 = defining_kind == INST_SIGN_EXTEND_I32 || defining_kind == INST_SIGN_EXTEND_I16 || defining_kind == INST_SIGN_EXTEND_I8;
                     match is_zero_extended {
                         true -> SHIFT_DIR_RIGHT_UNSIGNED,
                         false -> {
@@ -397,7 +397,7 @@ public machine resolve_word_shift_direction(
 machine instruction_defines_register(
     inst: WordInstruction,
     register_id: u32
-) -> bool {
+) -> bool8 {
     match inst.kind == INST_COMPARE_I64 || inst.kind == INST_COMPARE_I64_ZERO {
         true -> false,
         false ->
@@ -415,7 +415,7 @@ machine instruction_defines_register(
 
 machine find_definition_before(
     instructions: @[WordInstruction],
-    deleted: @[bool],
+    deleted: @[bool8],
     register_id: u32,
     before_index: u64
 ) -> u64
@@ -426,7 +426,7 @@ machine find_definition_before(
         false -> instructions.length,
         true -> {
             let probe: u64 = before_index - 1u64;
-            let is_deleted: bool = match probe < deleted.length {
+            let is_deleted: bool8 = match probe < deleted.length {
                 true -> deleted[probe],
                 false -> false
             };
@@ -442,19 +442,19 @@ machine is_single_def_use(
     register_id: u32,
     defs: @[u32],
     uses: @[u32],
-    pinned: @[bool]
-) -> bool {
+    pinned: @[bool8]
+) -> bool8 {
     let idx: u64 = register_id as u64;
     idx < defs.length && idx < uses.length && idx < pinned.length && defs[idx] == 1u32 && uses[idx] == 1u32 && !pinned[idx]
 }
 
 machine register_stable_in_range(
     instructions: @[WordInstruction],
-    deleted: @[bool],
+    deleted: @[bool8],
     register_id: u32,
     start_index: u64,
     end_index: u64
-) -> bool
+) -> bool8
     requires end_index <= instructions.length {
     let def_pos: u64 = find_definition_before(instructions, deleted, register_id, end_index);
     def_pos == instructions.length || def_pos < start_index
@@ -464,7 +464,7 @@ machine range_has_barrier_or_crash(
     instructions: @[WordInstruction],
     probe_index: u64,
     end_index: u64
-) -> bool
+) -> bool8
     requires probe_index <= end_index && end_index <= instructions.length
     terminates by end_index - probe_index {
     transition (probe_index < end_index) {
@@ -482,7 +482,7 @@ machine position_can_move_to_end(
     instructions: @[WordInstruction],
     pos: u32,
     end_index: u64
-) -> bool
+) -> bool8
     requires end_index <= instructions.length {
     match pos == NO_POS {
         true -> true,
@@ -506,7 +506,7 @@ public machine word_fold_can_move(
     instructions: @[WordInstruction],
     fold: WordFoldResult,
     end_index: u64
-) -> bool
+) -> bool8
     requires end_index <= instructions.length {
     position_can_move_to_end(instructions, fold.removed_0, end_index) && position_can_move_to_end(instructions, fold.removed_1, end_index) && position_can_move_to_end(
         instructions,
@@ -518,10 +518,10 @@ public machine word_fold_can_move(
 // 1:1 port of `WordFolder::test`.
 public machine match_word_test_fold(
     instructions: @[WordInstruction],
-    deleted: @[bool],
+    deleted: @[bool8],
     defs: @[u32],
     uses: @[u32],
-    pinned: @[bool],
+    pinned: @[bool8],
     end_index: u64
 ) -> WordFoldResult
     requires end_index < instructions.length {
@@ -538,9 +538,9 @@ public machine match_word_test_fold(
                         false -> empty_word_fold(),
                         true -> {
                             let producer: WordInstruction = instructions[prod_pos];
-                            let valid_dir: bool = producer.shift_direction <= SHIFT_DIR_RIGHT_SIGNED;
-                            let is_shifted_and_64: bool = producer.kind == INST_SHIFTED_ALU_I64 && producer.alu_op == ALU_OP_BITWISE_AND && producer.shift_amount < 64u8;
-                            let is_shifted_and_32: bool = producer.kind == INST_SHIFTED_ALU_I32 && producer.alu_op == ALU_OP_BITWISE_AND && producer.shift_amount < 32u8;
+                            let valid_dir: bool8 = producer.shift_direction <= SHIFT_DIR_RIGHT_SIGNED;
+                            let is_shifted_and_64: bool8 = producer.kind == INST_SHIFTED_ALU_I64 && producer.alu_op == ALU_OP_BITWISE_AND && producer.shift_amount < 64u8;
+                            let is_shifted_and_32: bool8 = producer.kind == INST_SHIFTED_ALU_I32 && producer.alu_op == ALU_OP_BITWISE_AND && producer.shift_amount < 32u8;
                             match producer.is_clean_row && producer.operand_count == 3u8 && valid_dir && (is_shifted_and_64 || is_shifted_and_32)
                                     && register_stable_in_range(instructions, deleted, producer.operand_0, prod_pos, end_index) && register_stable_in_range(
                                     instructions,
@@ -577,7 +577,7 @@ public machine match_word_test_fold(
 }
 
 data ShiftSourceMatch [copy] {
-    matched: bool;
+    matched: bool8;
     raw_register: u32;
     direction: u8;
     shift_amount: u8;
@@ -601,10 +601,10 @@ machine no_shift_source(
 
 machine resolve_shift_source(
     instructions: @[WordInstruction],
-    deleted: @[bool],
+    deleted: @[bool8],
     defs: @[u32],
     uses: @[u32],
-    pinned: @[bool],
+    pinned: @[bool8],
     register_id: u32,
     before_index: u64
 ) -> ShiftSourceMatch
@@ -617,7 +617,7 @@ machine resolve_shift_source(
                 false -> no_shift_source(),
                 true -> {
                     let inst0: WordInstruction = instructions[pos0];
-                    let has_norm: bool = (inst0.kind == INST_ZERO_EXTEND_U32 || inst0.kind == INST_SIGN_EXTEND_I32) && pos0 < 4294967295u64;
+                    let has_norm: bool8 = (inst0.kind == INST_ZERO_EXTEND_U32 || inst0.kind == INST_SIGN_EXTEND_I32) && pos0 < 4294967295u64;
                     let norm_pos: u32 = match has_norm {
                         true -> pos0 as u32,
                         false -> NO_POS
@@ -681,10 +681,10 @@ machine resolve_shift_source(
 // 1:1 port of `WordFolder::compare`.
 public machine match_word_compare_fold(
     instructions: @[WordInstruction],
-    deleted: @[bool],
+    deleted: @[bool8],
     defs: @[u32],
     uses: @[u32],
-    pinned: @[bool],
+    pinned: @[bool8],
     end_index: u64
 ) -> WordFoldResult
     requires end_index < instructions.length {
@@ -713,7 +713,7 @@ public machine match_word_compare_fold(
                         false -> INST_OTHER
                     };
                     let word_dir: u8 = resolve_word_shift_direction(raw_def_kind, rhs_shift.direction, rhs_shift.shift_amount);
-                    let lhs_overlaps_removed: bool = lhs_def_pos == rhs_shift.producer_pos || (rhs_shift.normalization_pos != NO_POS && lhs_def_pos == (rhs_shift.normalization_pos as u64));
+                    let lhs_overlaps_removed: bool8 = lhs_def_pos == rhs_shift.producer_pos || (rhs_shift.normalization_pos != NO_POS && lhs_def_pos == (rhs_shift.normalization_pos as u64));
                     match expected_norm != INST_OTHER && lhs_def_pos < end_index && !lhs_overlaps_removed && instructions[lhs_def_pos].kind == expected_norm
                             && word_dir != SHIFT_DIR_NONE && register_stable_in_range(
                             instructions,
@@ -780,16 +780,16 @@ machine ring_alu_op_for_kind(
 
 machine try_word_fold_pair(
     instructions: @[WordInstruction],
-    deleted: @[bool],
+    deleted: @[bool8],
     defs: @[u32],
     uses: @[u32],
-    pinned: @[bool],
+    pinned: @[bool8],
     alu_pos: u64,
     end_index: u64,
     alu_op: u8,
     lhs_reg: u32,
     other_reg: u32,
-    already_fused: bool,
+    already_fused: bool8,
     fused_dir: u8,
     fused_shift: u8
 ) -> WordFoldResult
@@ -878,10 +878,10 @@ machine try_word_fold_pair(
 // 1:1 port of `WordFolder::fold`.
 public machine match_word_alu_fold(
     instructions: @[WordInstruction],
-    deleted: @[bool],
+    deleted: @[bool8],
     defs: @[u32],
     uses: @[u32],
-    pinned: @[bool],
+    pinned: @[bool8],
     end_index: u64
 ) -> WordFoldResult
     requires end_index < instructions.length {
@@ -902,7 +902,7 @@ public machine match_word_alu_fold(
                             match alu_op == ALU_OP_NONE {
                                 true -> empty_word_fold(),
                                 false -> {
-                                    let already_fused: bool = alu_inst.kind == INST_SHIFTED_ALU_I64 || alu_inst.kind == INST_ADD_SHIFTED_LEFT_I64;
+                                    let already_fused: bool8 = alu_inst.kind == INST_SHIFTED_ALU_I64 || alu_inst.kind == INST_ADD_SHIFTED_LEFT_I64;
                                     let fused_dir: u8 = match alu_inst.kind == INST_ADD_SHIFTED_LEFT_I64 {
                                         true -> SHIFT_DIR_LEFT,
                                         false -> alu_inst.shift_direction
@@ -985,7 +985,7 @@ machine push_flag_pred_edge(
     pred_head: @mutable [u32],
     pred_nodes: @mutable [FlagPredNode],
     node_count: @mutable u64
-) -> bool
+) -> bool8
     requires block_count <= pred_head.length {
     let target: u64 = target_u32 as u64;
     match target >= block_count {
@@ -1014,7 +1014,7 @@ machine build_flag_worklist_and_preds_loop(
     pending: @mutable [u32],
     pending_len: @mutable u64,
     block_index: u64
-) -> bool
+) -> bool8
     requires
     blocks.length <= 4294967294u64 &&
     blocks.length <= entries.length &&
@@ -1028,7 +1028,7 @@ machine build_flag_worklist_and_preds_loop(
         true -> {
             let block: FlagBlockSummary = blocks[block_index];
             mutable seed_bits: u8 = block.local_readers;
-            mutable edges_ok: bool = true;
+            mutable edges_ok: bool8 = true;
             match block.passes_through {
                 true -> {
                     match block.successor_count > 2u8 {
@@ -1106,7 +1106,7 @@ machine relax_flag_preds_chain_loop(
     pending: @mutable [u32],
     pending_len: @mutable u64,
     steps_left: u64
-) -> bool
+) -> bool8
     requires block_count <= entries.length && node_count <= pred_nodes.length
     terminates by steps_left {
     let cur: u64 = cur_u32 as u64;
@@ -1160,7 +1160,7 @@ machine drain_flag_worklist_u32_loop(
     pending: @mutable [u32],
     pending_len: @mutable u64,
     steps_left: u64
-) -> bool
+) -> bool8
     requires block_count <= entries.length && block_count <= pred_head.length && node_count <= pred_nodes.length
     terminates by steps_left {
     transition steps_left > 0u64 && $pending_len > 0u64 && $pending_len <= pending.length {
@@ -1193,7 +1193,7 @@ public machine compute_flag_users_worklist_u32(
     pred_head: @mutable [u32],
     pred_nodes: @mutable [FlagPredNode],
     pending: @mutable [u32]
-) -> bool {
+) -> bool8 {
     let n: u64 = blocks.length;
     match n > 4294967294u64 || entries.length < n || pred_head.length < n || !blocks_are_dense_indexed(blocks, 0u64) {
         true -> {
@@ -1204,7 +1204,7 @@ public machine compute_flag_users_worklist_u32(
             init_pred_head_loop(pred_head, n, 0u64);
             mutable node_count: u64 = 0u64;
             mutable pending_len: u64 = 0u64;
-            let built: bool = build_flag_worklist_and_preds_loop(
+            let built: bool8 = build_flag_worklist_and_preds_loop(
                 blocks,
                 entries,
                 pred_head,
@@ -1221,7 +1221,7 @@ public machine compute_flag_users_worklist_u32(
                 },
                 false -> {
                     let max_steps: u64 = n * 4u64 + 1u64;
-                    let drained: bool = drain_flag_worklist_u32_loop(
+                    let drained: bool8 = drain_flag_worklist_u32_loop(
                         n,
                         entries,
                         @pred_head[..],

@@ -13,7 +13,7 @@ public machine run_completion_receipts_test<const Test: CompletionReceiptsTestFn
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {

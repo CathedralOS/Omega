@@ -28,10 +28,10 @@ public data PhysicalForeignStackCall [copy] {
     owner_id: u64;
     caller_live_bytes: u32;
     extent_kind: u8;
-    has_extent_bytes: bool;
+    has_extent_bytes: bool8;
     extent_bytes: u64;
-    has_hosted_receipt: bool;
-    admitted_has_hosted_frames: bool;
+    has_hosted_receipt: bool8;
+    admitted_has_hosted_frames: bool8;
     compiler_import_target: u32;
     callback_start: u64;
     callback_count: u64;
@@ -49,9 +49,9 @@ public data PhysicalStackFunction [copy] {
 public data PrivateDemandEntry [copy] {
     identity_id: u64;
     ceiling_bytes: u64;
-    has_hosted_bindings: bool;
-    has_compiler_imports: bool;
-    has_hosted_instruction: bool;
+    has_hosted_bindings: bool8;
+    has_compiler_imports: bool8;
+    has_hosted_instruction: bool8;
     compiler_import_target: u32;
 }
 

@@ -25,7 +25,7 @@ public machine with_interference_bufs<const Test: InterferenceTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {

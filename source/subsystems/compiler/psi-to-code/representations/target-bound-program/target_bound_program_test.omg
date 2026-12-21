@@ -54,7 +54,7 @@ public machine with_tbp_bufs<const Test: TbpTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

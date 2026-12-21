@@ -32,47 +32,47 @@ public data HostedEntryPartitions [copy] {
 }
 
 public data ExecutableRegion [copy] {
-    is_compiler_function: bool;
+    is_compiler_function: bool8;
     symbol_id: u64;
     section_offset: u64;
     byte_count: u64;
 }
 
 public data U64Result [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
 data U16Result [copy] {
-    ok: bool;
+    ok: bool8;
     value: u16;
 }
 
 data U32Result [copy] {
-    ok: bool;
+    ok: bool8;
     value: u32;
 }
 
 data PeTextSection [copy] {
-    invalid: bool;
-    found: bool;
+    invalid: bool8;
+    found: bool8;
     virtual_address: u32;
     raw_size: u32;
     raw_pointer: u32;
 }
 
 data MachoScanState [copy] {
-    ok: bool;
+    ok: bool8;
     cursor: u64;
-    has_entry: bool;
+    has_entry: bool8;
     entry: u64;
-    has_text: bool;
+    has_text: bool8;
     text: u64;
 }
 
 data MachoTextScan [copy] {
-    ok: bool;
-    has_text: bool;
+    ok: bool8;
+    has_text: bool8;
     text: u64;
 }
 
@@ -173,7 +173,7 @@ machine bytes_equal_at_loop(
     offset: u64,
     expected: @[u8],
     index: u64
-) -> bool
+) -> bool8
     requires offset <= haystack.length && expected.length <= haystack.length - offset && index <= expected.length
     terminates by expected.length - index {
     match index >= expected.length {
@@ -190,7 +190,7 @@ machine bytes_equal_at(
     haystack: @[u8],
     offset: u64,
     expected: @[u8]
-) -> bool {
+) -> bool8 {
     match offset <= haystack.length && expected.length <= haystack.length - offset {
         false -> false,
         true -> bytes_equal_at_loop(haystack, offset, expected, 0u64)
@@ -294,7 +294,7 @@ machine unique_region_loop(
     byte_count: u64,
     index: u64,
     found: u64
-) -> bool
+) -> bool8
     requires index <= regions.length
     terminates by regions.length - index {
     match found >= 2u64 {
@@ -304,7 +304,7 @@ machine unique_region_loop(
                 true -> found == 1u64,
                 false -> {
                     let region: ExecutableRegion = regions[index];
-                    let matches: bool = region.is_compiler_function && region.symbol_id == symbol_id && region.section_offset == offset && region.byte_count == byte_count;
+                    let matches: bool8 = region.is_compiler_function && region.symbol_id == symbol_id && region.section_offset == offset && region.byte_count == byte_count;
                     let next_found: u64 = match matches {
                         true -> found + 1u64,
                         false -> found
@@ -320,14 +320,14 @@ public machine unique_region(
     symbol_id: u64,
     offset: u64,
     byte_count: u64
-) -> bool {
+) -> bool8 {
     unique_region_loop(regions, symbol_id, offset, byte_count, 0u64, 0u64)
 }
 
 machine is_pe_text_name(
     bytes: @[u8],
     header: u64
-) -> bool {
+) -> bool8 {
     let word: U64Result = u64_at(bytes, header);
     word.ok && word.value == 0x000000747865742eu64
 }
@@ -425,7 +425,7 @@ machine pe_check_sections(
     entry_rva: u32,
     shim_offset: u64,
     expected_shim: @[u8]
-) -> bool {
+) -> bool8 {
     let text_sec: PeTextSection = pe_scan_sections_loop(
         bytes,
         first_section,
@@ -474,7 +474,7 @@ machine pe_check_coff(
     expected_machine: u16,
     shim_offset: u64,
     expected_shim: @[u8]
-) -> bool {
+) -> bool8 {
     let mach: U16Result = u16_at(bytes, coff);
     let sec_off: U64Result = checked_add_u64(coff, 2u64);
     let opt_sz_off: U64Result = checked_add_u64(coff, 16u64);
@@ -511,7 +511,7 @@ public machine pe_entry_points_to(
     target: u64,
     shim_offset: u64,
     expected_shim: @[u8]
-) -> bool {
+) -> bool8 {
     let machine_res: U16Result = match target == TARGET_WINDOWS_X64 {
         true -> U16Result { ok: true, value: 0x8664u16 },
         false ->
@@ -638,7 +638,7 @@ public machine elf_entry_points_to(
     text_address: u64,
     shim_offset: u64,
     expected_shim: @[u8]
-) -> bool {
+) -> bool8 {
     let elf_magic: [u8; 6] = [0x7fu8, 69u8, 76u8, 70u8, 2u8, 1u8];
     let etype: U16Result = u16_at(bytes, 16u64);
     let emach: U16Result = u16_at(bytes, 18u64);
@@ -671,7 +671,7 @@ public machine elf_entry_points_to(
 machine is_macho_text_name(
     bytes: @[u8],
     section: u64
-) -> bool {
+) -> bool8 {
     let lo: U64Result = u64_at(bytes, section);
     match lo.ok && lo.value == 0x0000747865745f5fu64 {
         false -> false,
@@ -895,7 +895,7 @@ public machine macho_main_points_to(
     bytes: @[u8],
     shim_offset: u64,
     target: u64
-) -> bool {
+) -> bool8 {
     let cpu_res: U32Result = match target == TARGET_MACOS_ARM64 {
         true -> U32Result { ok: true, value: 0x0100000cu32 },
         false ->
@@ -973,7 +973,7 @@ machine read_rip_relative_pointer(
                     match rip.ok {
                         false -> U64Result { ok: false, value: 0u64 },
                         true -> {
-                            let target_ok: bool = match (raw_disp.value & 0x80000000u32) == 0u32 {
+                            let target_ok: bool8 = match (raw_disp.value & 0x80000000u32) == 0u32 {
                                 true -> {
                                     let dest: U64Result = checked_add_u64(rip.value, raw_disp.value as u64);
                                     dest.ok && dest.value == expected
@@ -1003,7 +1003,7 @@ machine validate_x86_64_tail(
     target: u64,
     bytes: @[u8],
     cursor: u64
-) -> bool {
+) -> bool8 {
     let c6: U64Result = match target == TARGET_LINUX_X64 {
         true -> {
             let linux_tail: [u8; 11] = [
@@ -1040,7 +1040,7 @@ public machine validate_x86_64_owned_entry_bytes(
     entry: u64,
     bss: u64,
     partitions: HostedEntryPartitions
-) -> bool {
+) -> bool8 {
     let continuation: U64Result = checked_add_u64(bss, partitions.saved_continuation_offset);
     let stack_base: U64Result = checked_add_u64(bss, partitions.stack_offset);
     match continuation.ok && stack_base.ok {
@@ -1110,7 +1110,7 @@ public const REGION_ORIGIN_COMPILER_FUNCTION: u8 = 1u8;
 machine regions_sorted_by_offset_soa_loop(
     offsets: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= offsets.length
     terminates by offsets.length - idx {
     match idx >= offsets.length {
@@ -1131,7 +1131,7 @@ machine regions_sorted_by_offset_soa_loop(
 
 public machine regions_sorted_by_offset_soa(
     offsets: @[u64]
-) -> bool {
+) -> bool8 {
     regions_sorted_by_offset_soa_loop(offsets, 0u64)
 }
 
@@ -1189,7 +1189,7 @@ machine count_matching_regions_sorted_soa_loop(
             match offsets[idx] != target_offset {
                 true -> found_count,
                 false -> {
-                    let is_match: bool = origins[idx] == REGION_ORIGIN_COMPILER_FUNCTION && byte_counts[idx] == target_byte_count && symbol_hashes[idx] == target_symbol_hash;
+                    let is_match: bool8 = origins[idx] == REGION_ORIGIN_COMPILER_FUNCTION && byte_counts[idx] == target_byte_count && symbol_hashes[idx] == target_symbol_hash;
                     let next_count: u64 = match is_match {
                         true -> found_count + 1u64,
                         false -> found_count
@@ -1218,8 +1218,8 @@ public machine has_unique_compiler_region_soa(
     target_offset: u64,
     target_byte_count: u64,
     target_symbol_hash: u64
-) -> bool {
-    let cols_ok: bool = origins.length == offsets.length && offsets.length == byte_counts.length && offsets.length == symbol_hashes.length;
+) -> bool8 {
+    let cols_ok: bool8 = origins.length == offsets.length && offsets.length == byte_counts.length && offsets.length == symbol_hashes.length;
     match !cols_ok || !regions_sorted_by_offset_soa(offsets) {
         true -> false,
         false -> {

@@ -29,12 +29,12 @@ public data ArrivalParamRow [copy] {
     position: u32;
     structural_type: u64;
     access: u8;
-    is_address_join: bool;
-    declares_block_parameter: bool;
+    is_address_join: bool8;
+    declares_block_parameter: bool8;
 }
 
 public data OptAddressJoin [copy] {
-    found: bool;
+    found: bool8;
     block_id: u64;
     place_id: u64;
     structural_type: u64;
@@ -53,9 +53,9 @@ public data PointerBindingRow [copy] {
 
 public data LocalStorageSlotRow [copy] {
     slot_id: u64;
-    has_structural_place: bool;
+    has_structural_place: bool8;
     structural_place: u64;
-    is_structural_block_param: bool;
+    is_structural_block_param: bool8;
     byte_size: u32;
 }
 
@@ -67,26 +67,26 @@ public data ViewHomeRow [copy] {
 
 public data PointerSlotRow [copy] {
     byte_offset: u32;
-    indices_empty: bool;
-    scalar_descriptor: bool;
+    indices_empty: bool8;
+    scalar_descriptor: bool8;
 }
 
 public data AddressBaseResult [copy] {
     kind: u8;
     id: u64;
-    has_base_byte_offset: bool;
+    has_base_byte_offset: bool8;
     base_byte_offset_vreg: u64;
-    consumed_first_pointer_slot: bool;
+    consumed_first_pointer_slot: bool8;
 }
 
 public data OptTypeId [copy] {
-    found: bool;
+    found: bool8;
     type_id: u64;
 }
 
 public data OptLoanDecl [copy] {
-    found: bool;
-    from_join: bool;
+    found: bool8;
+    from_join: bool8;
     place_id: u64;
     structural_type: u64;
     access: u8;
@@ -94,7 +94,7 @@ public data OptLoanDecl [copy] {
 
 public machine is_exclusive_borrow(
     access: u8
-) -> bool
+) -> bool8
     reaches none {
     access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW
 }
@@ -171,7 +171,7 @@ public machine find_address_join(
 
 // Mirrors `address_join_input.rs::carrier_shape` (lines 33-42).
 public machine carrier_shape(
-    is_scalar_storage: bool
+    is_scalar_storage: bool8
 ) -> CarrierShape
     reaches none {
     match is_scalar_storage {
@@ -246,7 +246,7 @@ public machine storage_base(
                         },
                     true -> {
                         let slot: LocalStorageSlotRow = slots[first_idx];
-                        let fits: bool = cnt <= U32_MAX - off && off + cnt <= slot.byte_size;
+                        let fits: bool8 = cnt <= U32_MAX - off && off + cnt <= slot.byte_size;
                         match fits {
                             true ->
                                 AddressBaseResult {
@@ -303,7 +303,7 @@ public machine projection_base(
     reaches none {
     let ev_idx: u64 = find_view(element_views, place, 0u64);
     let bv_idx: u64 = find_view(byte_views, place, 0u64);
-    let has_view: bool = ev_idx < element_views.length || bv_idx < byte_views.length;
+    let has_view: bool8 = ev_idx < element_views.length || bv_idx < byte_views.length;
     match pointer_slots.length > 0u64 && has_view {
         true -> {
             let first: PointerSlotRow = pointer_slots[0u64];
@@ -357,27 +357,27 @@ public machine projection_base(
 public data RootTypeSpec [copy] {
     requested_access: u8;
     // Exclusive branch candidates
-    has_agg_home: bool;
-    agg_home_is_linear: bool;
+    has_agg_home: bool8;
+    agg_home_is_linear: bool8;
     agg_home_type: u64;
-    has_join: bool;
+    has_join: bool8;
     join_type: u64;
     join_access: u8;
-    join_permits: bool;
-    has_block_home: bool;
+    join_permits: bool8;
+    has_block_home: bool8;
     block_home_type: u64;
-    block_home_permits: bool;
-    has_arrival_param: bool;
+    block_home_permits: bool8;
+    has_arrival_param: bool8;
     arrival_param_type: u64;
-    arrival_is_input_param: bool;
-    arrival_is_descriptor_join: bool;
-    arrival_permits: bool;
+    arrival_is_input_param: bool8;
+    arrival_is_descriptor_join: bool8;
+    arrival_permits: bool8;
     // Shared/reading branch candidates
-    has_established_view: bool;
+    has_established_view: bool8;
     established_view_type: u64;
-    has_primitive_local: bool;
+    has_primitive_local: bool8;
     primitive_local_type: u64;
-    has_sig_param: bool;
+    has_sig_param: bool8;
     sig_param_type: u64;
     sig_param_access: u8;
 }
@@ -534,26 +534,26 @@ public data AddressJoinProjectionSpec [copy] {
     param_access: u8;
     arg_place: u64;
     arg_access: u8;
-    arg_path_empty: bool;
-    arg_path_is_address_projection: bool;
-    arg_path_last_is_referent: bool;
-    is_owner_loan: bool;
-    owner_home_matches: bool;
+    arg_path_empty: bool8;
+    arg_path_is_address_projection: bool8;
+    arg_path_last_is_referent: bool8;
+    is_owner_loan: bool8;
+    owner_home_matches: bool8;
     owner_home_type: u64;
-    has_root_type: bool;
+    has_root_type: bool8;
     resolved_root_type: u64;
-    has_supplied_access: bool;
+    has_supplied_access: bool8;
     supplied_type: u64;
-    projection_accessible: bool;
-    borrowed_referent_matches_param: bool;
-    geometry_ok: bool;
-    runtime_indices_match: bool;
+    projection_accessible: bool8;
+    borrowed_referent_matches_param: bool8;
+    geometry_ok: bool8;
+    runtime_indices_match: bool8;
     geometry_selected_type: u64;
     geometry_byte_offset: u32;
     lent_byte_size: u32;
-    is_scalar: bool;
-    borrowed_scalar_source_present: bool;
-    has_scalar_codec: bool;
+    is_scalar: bool8;
+    borrowed_scalar_source_present: bool8;
+    has_scalar_codec: bool8;
     scalar_codec_byte_size: u32;
     scalar_codec_encoded: u64;
 }
@@ -594,17 +594,17 @@ public machine compute_address_join_projection(
     match spec.arg_access != spec.param_access || !spec.arg_path_is_address_projection || !join.found || join.block_id != spec.target_block {
         true -> fail,
         false -> {
-            let root_found: bool = spec.has_root_type || (spec.arg_path_empty && spec.is_owner_loan && spec.owner_home_matches);
+            let root_found: bool8 = spec.has_root_type || (spec.arg_path_empty && spec.is_owner_loan && spec.owner_home_matches);
             let root: u64 = match spec.has_root_type {
                 true -> spec.resolved_root_type,
                 false -> spec.owner_home_type
             };
-            let pre_ok: bool = root_found && spec.has_supplied_access && spec.supplied_type == root && spec.projection_accessible && spec.borrowed_referent_matches_param
+            let pre_ok: bool8 = root_found && spec.has_supplied_access && spec.supplied_type == root && spec.projection_accessible && spec.borrowed_referent_matches_param
                 && spec.geometry_ok && spec.runtime_indices_match && spec.geometry_selected_type == spec.param_type;
             match !pre_ok {
                 true -> fail,
                 false -> {
-                    let last_is_scalar_desc: bool = pointer_slots.length > 0u64 && pointer_slots[pointer_slots.length - 1u64].scalar_descriptor;
+                    let last_is_scalar_desc: bool8 = pointer_slots.length > 0u64 && pointer_slots[pointer_slots.length - 1u64].scalar_descriptor;
                     match last_is_scalar_desc && !spec.arg_path_last_is_referent {
                         true -> fail,
                         false -> {
@@ -616,7 +616,7 @@ public machine compute_address_join_projection(
                                 true -> pointer_slots[active_end].byte_offset,
                                 false -> spec.geometry_byte_offset
                             };
-                            let descriptor: bool = last_is_scalar_desc || (spec.arg_path_empty && spec.borrowed_scalar_source_present);
+                            let descriptor: bool8 = last_is_scalar_desc || (spec.arg_path_empty && spec.borrowed_scalar_source_present);
                             let storage_offset: u32 = match active_end > 0u64 {
                                 true -> pointer_slots[0u64].byte_offset,
                                 false -> byte_offset

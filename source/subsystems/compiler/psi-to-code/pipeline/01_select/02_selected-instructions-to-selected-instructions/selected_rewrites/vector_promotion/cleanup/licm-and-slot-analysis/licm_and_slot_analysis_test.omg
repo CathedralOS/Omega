@@ -15,7 +15,7 @@ public machine run_licm_and_slot_analysis_test<const Test: LicmAndSlotAnalysisTe
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -41,8 +41,8 @@ public machine test_slot_analysis_multi_def_propagation_escape_and_dead_et_clear
     let block_entry_params: [u32; 5] = [4u32, 4u32, 4u32, 5u32, 5u32];
     let inst_defs: [u32; 5] = [1u32, 2u32, 3u32, 3u32, 5u32];
     mutable def_counts: [u32; 6] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
-    mutable block_param_seen: [bool; 6] = [false, false, false, false, false, false];
-    mutable multi_def: [bool; 6] = [false, false, false, false, false, false];
+    mutable block_param_seen: [bool8; 6] = [false, false, false, false, false, false];
+    mutable multi_def: [bool8; 6] = [false, false, false, false, false, false];
     let multi_n: u64 = |sa|::mark_multi_def_vregs(
         @entry_defs[..],
         @block_entry_params[..],
@@ -78,7 +78,7 @@ public machine test_slot_analysis_multi_def_propagation_escape_and_dead_et_clear
         |sa|::PtrEdge { block_idx: 0u32, src: 4u32, dst: 1u32, byte_offset: 0u32 }
     ];
     let slot_sizes: [u32; 2] = [32u32, 16u32];
-    mutable escaped: [bool; 2] = [false, false];
+    mutable escaped: [bool8; 2] = [false, false];
     let added: u64 = |sa|::propagate_local_slot_ptrs(@edges[..], @slot_sizes[..], @multi_def[..], @mutable ptr_table[..], @mutable escaped[..]);
     require_true(added == 2u64);
     require_true(ptr_table[5u64].valid);
@@ -89,7 +89,7 @@ public machine test_slot_analysis_multi_def_propagation_escape_and_dead_et_clear
 
     // 3. Escape verification: valid 16-byte pointer access at offset 16 (32 <= 32) passes;
     // ZeroBytes with const len 24 at offset 16 (40 > 32) escapes slot 0.
-    let has_const: [bool; 6] = [false, false, false, false, true, false];
+    let has_const: [bool8; 6] = [false, false, false, false, true, false];
     let const_vals: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 16u64, 0u64];
     let valid_uses: [|sa|::PtrUse; 2] = [
         |sa|::PtrUse {
@@ -141,8 +141,8 @@ public machine test_slot_analysis_multi_def_propagation_escape_and_dead_et_clear
             is_prunable: true
         }
     ];
-    let non_escaping: [bool; 2] = [true, false];
-    let accessed: [bool; 2] = [false, true];
+    let non_escaping: [bool8; 2] = [true, false];
+    let accessed: [bool8; 2] = [false, true];
     let cleared: u64 = |sa|::clear_dead_edge_transfer_bindings(@mutable bindings[..], @non_escaping[..], @accessed[..]);
     require_true(cleared == 1u64);
     require_true(!bindings[0u64].active);
@@ -156,8 +156,8 @@ public machine test_slot_analysis_multi_def_propagation_escape_and_dead_et_clear
         |sa|::SlotPtrEntry { valid: true, block_idx: 0u32, slot: 2u32, offset: 0u32 }
     ];
     let fc_sizes: [u32; 3] = [32u32, 32u32, 32u32];
-    let fc_md: [bool; 3] = [false, false, false];
-    mutable fc_esc: [bool; 3] = [false, false, false];
+    let fc_md: [bool8; 3] = [false, false, false];
+    mutable fc_esc: [bool8; 3] = [false, false, false];
     let fc_edges: [|sa|::PtrEdge; 2] = [
         |sa|::PtrEdge { block_idx: 0u32, src: 0u32, dst: 99u32, byte_offset: 0u32 },
         |sa|::PtrEdge { block_idx: 0u32, src: 1u32, dst: 2u32, byte_offset: 0u32 }
@@ -165,7 +165,7 @@ public machine test_slot_analysis_multi_def_propagation_escape_and_dead_et_clear
     _ = |sa|::propagate_local_slot_ptrs(@fc_edges[..], @fc_sizes[..], @fc_md[..], @mutable ptr_fc[..], @mutable fc_esc[..]);
     require_true(fc_esc[0u64] && fc_esc[1u64] && fc_esc[2u64]);
 
-    let trunc_has: [bool; 1] = [true];
+    let trunc_has: [bool8; 1] = [true];
     let trunc_vals: [u64; 1] = [257u64];
     let trunc_uses: [|sa|::PtrUse; 2] = [
         |sa|::PtrUse {
@@ -187,7 +187,7 @@ public machine test_slot_analysis_multi_def_propagation_escape_and_dead_et_clear
             in_count: 1u8
         }
     ];
-    mutable use_esc: [bool; 3] = [false, false, false];
+    mutable use_esc: [bool8; 3] = [false, false, false];
     require_true(|sa|::verify_local_slot_uses(@trunc_uses[..], @ptr_fc[..], @fc_sizes[..], @trunc_has[..], @trunc_vals[..], @mutable use_esc[..]) == 2u64);
     require_true(use_esc[0u64] && use_esc[1u64]);
 
@@ -203,7 +203,7 @@ public machine test_licm_dominators_natural_loop_headroom_and_load_hoist_safety(
     let pred_starts: [u64; 4] = [0u64, 0u64, 2u64, 3u64];
     let pred_ends: [u64; 4] = [0u64, 2u64, 3u64, 4u64];
     let preds: [u64; 4] = [0u64, 2u64, 1u64, 1u64];
-    let reachable: [bool; 4] = [true, true, true, true];
+    let reachable: [bool8; 4] = [true, true, true, true];
     mutable dom_bits: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
     let iters: u64 = |lc|::compute_dominators_64(4u64, 0u64, @pred_starts[..], @pred_ends[..], @preds[..], @reachable[..], @mutable dom_bits[..]);
@@ -213,7 +213,7 @@ public machine test_licm_dominators_natural_loop_headroom_and_load_hoist_safety(
     require_true(|lc|::dominates_flat(@dom_bits[..], 1u64, 3u64));
     require_true(!|lc|::dominates_flat(@dom_bits[..], 2u64, 3u64));
 
-    mutable in_loop: [bool; 4] = [false, false, false, false];
+    mutable in_loop: [bool8; 4] = [false, false, false, false];
     let loop_size: u64 = |lc|::mark_natural_loop(1u64, 4u64, @dom_bits[..], @pred_starts[..], @pred_ends[..], @preds[..], @mutable in_loop[..]);
     require_true(loop_size == 2u64);
     require_true(!in_loop[0u64]);
@@ -222,7 +222,7 @@ public machine test_licm_dominators_natural_loop_headroom_and_load_hoist_safety(
     require_true(!in_loop[3u64]);
 
     // Reusing a dirty `in_loop` buffer must clear stale flags for both cyclic and acyclic headers.
-    mutable dirty_loop: [bool; 4] = [true, true, true, true];
+    mutable dirty_loop: [bool8; 4] = [true, true, true, true];
     let clean_loop_size: u64 = |lc|::mark_natural_loop(1u64, 4u64, @dom_bits[..], @pred_starts[..], @pred_ends[..], @preds[..], @mutable dirty_loop[..]);
     require_true(clean_loop_size == 2u64);
     require_true(!dirty_loop[0u64] && dirty_loop[1u64] && dirty_loop[2u64] && !dirty_loop[3u64]);
@@ -239,7 +239,7 @@ public machine test_licm_dominators_natural_loop_headroom_and_load_hoist_safety(
     require_true(|lc|::compute_dominators_64(4u64, 0u64, @pred_starts[..], @pred_ends[..], @bad_preds[..], @reachable[..], @mutable bad_dom[..]) == 0u64);
     require_true(|lc|::compute_dominators_64(4u64, 4u64, @pred_starts[..], @pred_ends[..], @preds[..], @reachable[..], @mutable bad_dom[..]) == 0u64);
     require_true(|lc|::compute_dominators_64(4u64, 0u64, @pred_starts[..], @pred_ends[..], @preds[..], @reachable[0u64..3u64], @mutable bad_dom[..]) == 0u64);
-    mutable bad_loop: [bool; 4] = [true, true, true, true];
+    mutable bad_loop: [bool8; 4] = [true, true, true, true];
     require_true(|lc|::mark_natural_loop(1u64, 4u64, @dom_bits[..], @pred_starts[..], @bad_pred_ends[..], @preds[..], @mutable bad_loop[..]) == 0u64);
     require_true(!bad_loop[0u64] && !bad_loop[1u64] && !bad_loop[2u64] && !bad_loop[3u64]);
     require_true(|lc|::mark_natural_loop(1u64, 4u64, @dom_bits[..], @pred_starts[..], @pred_ends[..], @bad_preds[..], @mutable bad_loop[..]) == 0u64);
@@ -444,7 +444,7 @@ public machine test_slot_analysis_long_chain_copy_dest_and_zero_width_loads()
         |sa|::PtrEdge { block_idx: 0u32, src: 0u32, dst: 1u32, byte_offset: 4u32 }
     ];
     let chain_sizes: [u32; 1] = [64u32];
-    let chain_md: [bool; 11] = [
+    let chain_md: [bool8; 11] = [
         false,
         false,
         false,
@@ -457,12 +457,12 @@ public machine test_slot_analysis_long_chain_copy_dest_and_zero_width_loads()
         false,
         false
     ];
-    mutable chain_esc: [bool; 1] = [false];
+    mutable chain_esc: [bool8; 1] = [false];
     let chain_added: u64 = |sa|::propagate_local_slot_ptrs(@rev_edges[..], @chain_sizes[..], @chain_md[..], @mutable chain_table[..], @mutable chain_esc[..]);
     require_true(chain_added == 10u64 && !chain_esc[0u64] && chain_table[10u64].valid && chain_table[10u64].offset == 40u32);
 
     // 2. CopyOrAddrOffset use (kind=1): matching tracked dst passes; untracked or offset-mismatched dst escapes.
-    let no_const_flags: [bool; 1] = [false];
+    let no_const_flags: [bool8; 1] = [false];
     let no_const_vals: [u64; 1] = [0u64];
     let good_copy_use: [|sa|::PtrUse; 1] = [|sa|::PtrUse { kind: 1u8, op_pos: 0u8, ptr_vreg: 0u32, aux_vreg: 1u32, byte_offset: 4u32, width: 0u32, in_count: 0u8 }];
     require_true(|sa|::verify_local_slot_uses(
@@ -487,7 +487,7 @@ public machine test_slot_analysis_long_chain_copy_dest_and_zero_width_loads()
     require_true(chain_esc[0u64]);
 
     // 3. Multi-def source pointer fails closed during propagation.
-    let md_src: [bool; 11] = [
+    let md_src: [bool8; 11] = [
         true,
         false,
         false,
@@ -500,7 +500,7 @@ public machine test_slot_analysis_long_chain_copy_dest_and_zero_width_loads()
         false,
         false
     ];
-    mutable md_esc: [bool; 1] = [false];
+    mutable md_esc: [bool8; 1] = [false];
     let one_edge: [|sa|::PtrEdge; 1] = [|sa|::PtrEdge { block_idx: 0u32, src: 0u32, dst: 1u32, byte_offset: 0u32 }];
     _ = |sa|::propagate_local_slot_ptrs(@one_edge[..], @chain_sizes[..], @md_src[..], @mutable chain_table[..], @mutable md_esc[..]);
     require_true(md_esc[0u64]);

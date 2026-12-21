@@ -15,7 +15,7 @@ public machine run_memory_atomics_and_accessors_test<const Test: MemoryAtomicsAn
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

@@ -139,7 +139,7 @@ public data MemInst [copy] {
     byte_offset: u32;
     byte_width: u32;
     sub_kind: u8;
-    work_cleared: bool;
+    work_cleared: bool8;
     operand_count: u8;
     op0: u32;
     op1: u32;
@@ -236,7 +236,7 @@ public data MemConstraintKeys [copy] {
 
 public data MemEmitState [copy] {
     arch: u64;
-    x86_wide_compare_exchange: bool;
+    x86_wide_compare_exchange: bool8;
     next_vreg: u32;
     inst_len: u64;
     fp_len: u64;
@@ -254,13 +254,13 @@ public data MemVregRes [copy] {
 }
 
 public data MemResolvedScalar [copy] {
-    found: bool;
+    found: bool8;
     vreg: u32;
     scalar_type: u8;
 }
 
 public data MemResolvedWide [copy] {
-    found: bool;
+    found: bool8;
     slot_index: u32;
     scalar_type: u8;
 }
@@ -282,13 +282,13 @@ public data AtomicAccessSpec [copy] {
     width_bytes: u8;
     storage_scalar_type: u8;
     logical_scalar_type: u8;
-    logical_type_matches: bool;
-    storage_type_matches: bool;
-    has_single_attempt_custody: bool;
-    has_outcome: bool;
-    outcome_layout_matches: bool;
-    form_has_outcome_operand: bool;
-    has_row_result: bool;
+    logical_type_matches: bool8;
+    storage_type_matches: bool8;
+    has_single_attempt_custody: bool8;
+    has_outcome: bool8;
+    outcome_layout_matches: bool8;
+    form_has_outcome_operand: bool8;
+    has_row_result: bool8;
     result_value: u64;
     result_def_site: u32;
     result_scalar_type: u8;
@@ -304,33 +304,33 @@ public data AtomicAccessSpec [copy] {
 
 public data AccessorScalarSpec [copy] {
     operation: u64;
-    has_structural: bool;
+    has_structural: bool8;
     location_place: u64;
-    selected_matches_accessor: bool;
-    readable: bool;
-    runtime_indices_match: bool;
+    selected_matches_accessor: bool8;
+    readable: bool8;
+    runtime_indices_match: bool8;
     pointer_slot_count: u8;
     remaining_index_count: u8;
     geom_byte_offset: u32;
     op_kind: u64;
     contract_id: u64;
-    is_structural_transfer: bool;
+    is_structural_transfer: bool8;
     // Structural transfer fields
-    uses_stable_observation: bool;
-    shape_matches: bool;
+    uses_stable_observation: bool8;
+    shape_matches: bool8;
     shape_byte_size: u32;
     shape_alignment: u32;
-    has_structural_replacement: bool;
+    has_structural_replacement: bool8;
     replacement_arg_id: u64;
-    has_displaced: bool;
+    has_displaced: bool8;
     displaced_place: u64;
-    displaced_type_matches: bool;
+    displaced_type_matches: bool8;
     // Scalar transfer fields
     transfer_width_bits: u16;
     demand_scalar_type: u8;
-    has_scalar_replacement: bool;
+    has_scalar_replacement: bool8;
     replacement_value: u64;
-    has_row_result: bool;
+    has_row_result: bool8;
     result_value: u64;
     result_def_site: u32;
     result_scalar_type: u8;
@@ -345,17 +345,17 @@ public data HostedWriteByteSpec [copy] {
     boundary: u64;
     execution: u64;
     source_value: u64;
-    has_row_result: bool;
-    has_empty_claim_completion: bool;
+    has_row_result: bool8;
+    has_empty_claim_completion: bool8;
 }
 
 public data RegisterPrefetchSpec [copy] {
     operation: u64;
     op_kind: u8;
     source_place: u64;
-    backing_place_found: bool;
+    backing_place_found: bool8;
     backing_vreg: u32;
-    has_row_result: bool;
+    has_row_result: bool8;
 }
 
 public data RegisterAccessSpec [copy] {
@@ -365,7 +365,7 @@ public data RegisterAccessSpec [copy] {
     input_count: u8;
     input0_value: u64;
     input1_value: u64;
-    has_row_result: bool;
+    has_row_result: bool8;
     result_value: u64;
     result_def_site: u32;
     result_scalar_type: u8;
@@ -378,7 +378,7 @@ public data RegisterAccessSpec [copy] {
 public machine scalar_is_unsigned_non_addr_bits(
     scalar_type: u8,
     bits: u8
-) -> bool {
+) -> bool8 {
     match bits == 8u8 {
         true -> scalar_type == SCALAR_U8,
         false ->
@@ -458,13 +458,13 @@ machine normalization_constraint_key(
 
 public machine atomic_event_observes_resident(
     ev: u8
-) -> bool {
+) -> bool8 {
     ev != ATOMIC_EV_STORE
 }
 
 public machine atomic_event_modifies_resident(
     ev: u8
-) -> bool {
+) -> bool8 {
     ev != ATOMIC_EV_LOAD
 }
 
@@ -1056,7 +1056,7 @@ machine emit_atomic_wide_128(
     spec: AtomicAccessSpec,
     address: u32
 ) -> u8 {
-    let is_wide_int: bool = spec.logical_scalar_type == SCALAR_U128 || spec.logical_scalar_type == SCALAR_I128;
+    let is_wide_int: bool8 = spec.logical_scalar_type == SCALAR_U128 || spec.logical_scalar_type == SCALAR_I128;
     match !spec.has_row_result || !is_wide_int || spec.event_kind != ATOMIC_EV_COMPARE_EXCHANGE || spec.operand_count != 2u8 {
         true -> MEM_ERR_CUSTODY,
         false -> {
@@ -1350,11 +1350,11 @@ machine emit_atomic_standard(
                         scalar_type: spec.logical_scalar_type
                     }
             };
-            let ops_ok: bool = r0.found && r0.scalar_type == spec.logical_scalar_type && r1.found && r1.scalar_type == spec.logical_scalar_type;
+            let ops_ok: bool8 = r0.found && r0.scalar_type == spec.logical_scalar_type && r1.found && r1.scalar_type == spec.logical_scalar_type;
             match !ops_ok || (spec.has_outcome && !spec.form_has_outcome_operand) {
                 true -> MEM_ERR_CUSTODY,
                 false -> {
-                    let has_raw: bool = spec.has_row_result || spec.has_outcome;
+                    let has_raw: bool8 = spec.has_row_result || spec.has_outcome;
                     let raw_reg: u32 = match has_raw {
                         true -> mem_alloc(st),
                         false -> 0u32
@@ -1363,8 +1363,8 @@ machine emit_atomic_standard(
                         true -> mem_alloc(st),
                         false -> 0u32
                     };
-                    let observes: bool = atomic_event_observes_resident(spec.event_kind);
-                    let modifies: bool = atomic_event_modifies_resident(spec.event_kind);
+                    let observes: bool8 = atomic_event_observes_resident(spec.event_kind);
+                    let modifies: bool8 = atomic_event_modifies_resident(spec.event_kind);
                     let fr: u8 = match observes {
                         true ->
                             mem_push_fp(
@@ -1520,8 +1520,8 @@ public machine emit_atomic_access(
     ptrs: @mutable [MemPtrEntry],
     spec: AtomicAccessSpec
 ) -> u8 {
-    let observes: bool = atomic_event_observes_resident(spec.event_kind);
-    let form_ok: bool = |maa|::validate_atomic_form_admission(
+    let observes: bool8 = atomic_event_observes_resident(spec.event_kind);
+    let form_ok: bool8 = |maa|::validate_atomic_form_admission(
         spec.root_access,
         spec.location_access,
         observes,
@@ -1538,7 +1538,7 @@ public machine emit_atomic_access(
     match !form_ok {
         true -> MEM_ERR_CUSTODY,
         false -> {
-            let target_ok: bool = |maa|::atomic_form_supported_on_target(
+            let target_ok: bool8 = |maa|::atomic_form_supported_on_target(
                 st.arch,
                 spec.width_bytes as u64,
                 st.x86_wide_compare_exchange,
@@ -1588,7 +1588,7 @@ machine emit_accessor_structural(
     spec: AccessorScalarSpec,
     pointer: u32
 ) -> u8 {
-    let ok: bool = |maa|::validate_accessor_structural_transfer(
+    let ok: bool8 = |maa|::validate_accessor_structural_transfer(
         spec.op_kind,
         spec.uses_stable_observation,
         spec.shape_matches,
@@ -1982,7 +1982,7 @@ public machine emit_hosted_write_byte_i32(
 ) -> u8 {
     let cur_slen: u64 = st.scalar_def_len;
     let src: MemResolvedScalar = resolve_scalar(sdefs, cur_slen, spec.source_value);
-    let valid: bool = src.found && !spec.has_row_result && spec.has_empty_claim_completion && src.scalar_type == SCALAR_I32;
+    let valid: bool8 = src.found && !spec.has_row_result && spec.has_empty_claim_completion && src.scalar_type == SCALAR_I32;
     match !valid {
         true -> MEM_ERR_CUSTODY,
         false -> {
@@ -2102,7 +2102,7 @@ public machine emit_register_prefetch(
 
 machine register_op_is_custody_refused(
     op_kind: u8
-) -> bool {
+) -> bool8 {
     op_kind == REG_OP_GDT || op_kind == REG_OP_FX_STATE || op_kind == REG_OP_PRIVILEGE_EXIT || op_kind == REG_OP_TASK_REG_ACTIVATE || op_kind == REG_OP_TASK_REG_READ
         || op_kind == REG_OP_SEGMENT_RELOAD || op_kind == REG_OP_SEGMENT_READ || op_kind == REG_OP_PREFETCH_READ || op_kind > REG_OP_SEGMENT_READ
 }
@@ -2380,16 +2380,16 @@ public machine emit_register_access(
                                         true -> resolve_scalar(sdefs, cur_slen, spec.input1_value),
                                         false -> MemResolvedScalar { found: true, vreg: 0u32, scalar_type: 0u8 }
                                     };
-                                    let in0_ok: bool = exp_in < 1u8 || (in0.found && scalar_is_unsigned_non_addr_bits(
+                                    let in0_ok: bool8 = exp_in < 1u8 || (in0.found && scalar_is_unsigned_non_addr_bits(
                                         in0.scalar_type,
                                         register_op_input0_bits(spec.op_kind)
                                     ));
-                                    let in1_ok: bool = exp_in < 2u8 || (in1.found && scalar_is_unsigned_non_addr_bits(
+                                    let in1_ok: bool8 = exp_in < 2u8 || (in1.found && scalar_is_unsigned_non_addr_bits(
                                         in1.scalar_type,
                                         register_op_input1_bits(spec.op_kind)
                                     ));
                                     let res_bits: u8 = register_op_result_bits(spec.op_kind);
-                                    let res_ok: bool = match res_bits == 0u8 {
+                                    let res_ok: bool8 = match res_bits == 0u8 {
                                         true -> !spec.has_row_result,
                                         false ->
                                             spec.has_row_result && ((spec.op_kind == REG_OP_CPU_FEATURE_PROBE && spec.result_scalar_type == SCALAR_BOOL)

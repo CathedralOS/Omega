@@ -19,7 +19,7 @@ public machine run_encoded_body_test<const Test: EncodedBodyTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

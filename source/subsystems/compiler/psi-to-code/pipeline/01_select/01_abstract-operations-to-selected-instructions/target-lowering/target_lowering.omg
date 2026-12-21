@@ -6,7 +6,7 @@ public machine scalar_call_arity(
     scalars: u64,
     structural: u64,
     arguments: u64
-) -> bool {
+) -> bool8 {
     structural == 0 && |call_signature|::check_call_signature_plan_arity(scalars, structural, arguments) == |call_signature|::ERR_OK
 }
 
@@ -14,7 +14,7 @@ public machine scalar_call_arity(
 // the declared width in the selected IR for sign and value semantics.
 public machine fits_scalar_input(
     width: u16
-) -> bool {
+) -> bool8 {
     let result: |tl_fsa|::ValueShapeResult = |tl_fsa|::internal_scalar_value_shape(|tl_fsa|::ScalarTypeDescriptor {
         scalar_kind: |tl_fsa|::SCALAR_KIND_INTEGER,
         integer_carrier: |tl_fsa|::INTEGER_CARRIER_FIXED,

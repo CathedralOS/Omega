@@ -65,7 +65,7 @@ public data BodyControlFrame [copy] {
     end_types: BodyFrameTypes;
     height: u64;
     kind: u8;
-    is_unreachable: bool;
+    is_unreachable: bool8;
 }
 
 public data BodyStackState [copy] {
@@ -77,7 +77,7 @@ public data BodyStackState [copy] {
 public data BodyStepResult [copy] {
     next_cursor: u64;
     stack: BodyStackState;
-    done: bool;
+    done: bool8;
 }
 
 public data BodyValidateResult [copy] {
@@ -199,7 +199,7 @@ machine frame_types_equal(
     a: BodyFrameTypes,
     b: BodyFrameTypes,
     val_type_pool: @[u8]
-) -> bool {
+) -> bool8 {
     let la: u64 = frame_types_len(a);
     let lb: u64 = frame_types_len(b);
     match la != lb {
@@ -213,7 +213,7 @@ machine frame_types_equal(
         pool: @[u8],
         idx: u64,
         len: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= len
         terminates by len - idx {
         transition idx >= len {
@@ -648,8 +648,8 @@ machine read_memarg(
     bytes: @[u8],
     cur: u64,
     end: u64,
-    has_memory: bool,
-    is_memory64: bool,
+    has_memory: bool8,
+    is_memory64: bool8,
     natural_max_align_pow2: u32
 ) -> MemArgDecoded
     requires end <= bytes.length && cur <= end
@@ -852,7 +852,7 @@ machine fail_step(
 machine ok_step(
     cur: u64,
     st: BodyStackState,
-    done: bool
+    done: bool8
 ) -> BodyStepResult
     ensures result.next_cursor == cur {
     BodyStepResult { next_cursor: cur, stack: st, done: done }
@@ -1439,7 +1439,7 @@ machine step_memory_op(
     cur: u64,
     end: u64,
     mod_state: |vs|::ModuleSectionState,
-    is_memory64: bool,
+    is_memory64: bool8,
     addr_type: u8,
     val_stack: @mutable [u8],
     ctrl_stack: @[BodyControlFrame],
@@ -1447,7 +1447,7 @@ machine step_memory_op(
 ) -> BodyStepResult
     requires end <= bytes.length && cur <= end
     ensures result.next_cursor <= end {
-    let has_mem: bool = mod_state.memory_count > 0u64;
+    let has_mem: bool8 = mod_state.memory_count > 0u64;
     transition op <= 0x35u8 {
         true -> {
             let max_align: u32 = match op {
@@ -1790,7 +1790,7 @@ machine step_fc_op(
     cur: u64,
     end: u64,
     mod_state: |vs|::ModuleSectionState,
-    has_data_count: bool,
+    has_data_count: bool8,
     data_count: u32,
     val_stack: @mutable [u8],
     ctrl_stack: @[BodyControlFrame],
@@ -2121,7 +2121,7 @@ machine classify_simd_subop(
 machine check_shuffle_lanes(
     lanes: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires lanes.length == 16u64 && idx <= 16u64
     terminates by 16u64 - idx {
     transition idx >= 16u64 {
@@ -2139,8 +2139,8 @@ machine step_fd_op(
     bytes: @[u8],
     cur: u64,
     end: u64,
-    has_memory: bool,
-    is_memory64: bool,
+    has_memory: bool8,
+    is_memory64: bool8,
     addr_type: u8,
     val_stack: @mutable [u8],
     ctrl_stack: @[BodyControlFrame],
@@ -2279,7 +2279,7 @@ machine step_fd_op(
                         _ -> {
                             let lane: u8 = bytes[pos];
                             let after_lane: u64 = pos + 1u64;
-                            let is_replace: bool = match sub {
+                            let is_replace: bool8 = match sub {
                                 0x17u32 -> true,
                                 0x1Au32 -> true,
                                 0x1Cu32 -> true,
@@ -2396,8 +2396,8 @@ machine step_fe_op(
     bytes: @[u8],
     cur: u64,
     end: u64,
-    has_memory: bool,
-    is_memory64: bool,
+    has_memory: bool8,
+    is_memory64: bool8,
     addr_type: u8,
     val_stack: @mutable [u8],
     ctrl_stack: @[BodyControlFrame],
@@ -2532,9 +2532,9 @@ public machine validate_function_body(
     body_end: u64,
     sig: |vs|::FuncTypeSpan,
     mod_state: |vs|::ModuleSectionState,
-    has_data_count: bool,
+    has_data_count: bool8,
     data_count: u32,
-    expect_memory64: bool,
+    expect_memory64: bool8,
     types: @[|vs|::FuncTypeSpan],
     val_type_pool: @[u8],
     imported_func_types: @[u32],
@@ -2605,9 +2605,9 @@ public machine validate_function_body(
         budget: u64,
         fn_sig: |vs|::FuncTypeSpan,
         m_state: |vs|::ModuleSectionState,
-        has_dc: bool,
+        has_dc: bool8,
         dc: u32,
-        is_mem64: bool,
+        is_mem64: bool8,
         addr_ty: u8,
         fn_types: @[|vs|::FuncTypeSpan],
         vt_pool: @[u8],
@@ -2762,9 +2762,9 @@ public machine decode_and_validate_code_section(
     cursor: u64,
     end: u64,
     mod_state: |vs|::ModuleSectionState,
-    has_data_count: bool,
+    has_data_count: bool8,
     data_count: u32,
-    expect_memory64: bool,
+    expect_memory64: bool8,
     types: @[|vs|::FuncTypeSpan],
     val_type_pool: @[u8],
     imported_func_types: @[u32],
@@ -2829,9 +2829,9 @@ public machine decode_and_validate_code_section(
         idx: u64,
         total: u64,
         m_state: |vs|::ModuleSectionState,
-        has_dc: bool,
+        has_dc: bool8,
         dc: u32,
-        is_mem64: bool,
+        is_mem64: bool8,
         fn_types: @[|vs|::FuncTypeSpan],
         vt_pool: @[u8],
         imp_fn_types: @[u32],
@@ -3087,14 +3087,14 @@ data SectionStepResult [copy] {
     code_seen: u64;
     error_offset: u64;
     dc: u32;
-    has_dc: bool;
+    has_dc: bool8;
     status: u8;
     section_status: u8;
 }
 
 machine section_step_ok(
     m_state: |vs|::ModuleSectionState,
-    has_dc: bool,
+    has_dc: bool8,
     dc: u32,
     code_seen: u64
 ) -> SectionStepResult {
@@ -3112,7 +3112,7 @@ machine section_step_ok(
 machine section_step_from_decode(
     r: |vs|::SectionDecodeResult,
     p_end: u64,
-    has_dc: bool,
+    has_dc: bool8,
     dc: u32,
     code_seen: u64
 ) -> SectionStepResult {
@@ -3151,10 +3151,10 @@ machine validate_one_section(
     p_start: u64,
     p_end: u64,
     m_state: |vs|::ModuleSectionState,
-    has_dc: bool,
+    has_dc: bool8,
     dc: u32,
     code_seen: u64,
-    is_mem64: bool,
+    is_mem64: bool8,
     fn_types: @mutable [|vs|::FuncTypeSpan],
     vt_pool: @mutable [u8],
     imp_fn_types: @mutable [u32],
@@ -3301,7 +3301,7 @@ machine validate_one_section(
 public machine validate_wasm_binary(
     bytes: @[u8],
     byte_length: u64,
-    expect_memory64: bool,
+    expect_memory64: bool8,
     expected_imported_func_count: u64,
     types: @mutable [|vs|::FuncTypeSpan],
     val_type_pool: @mutable [u8],
@@ -3355,11 +3355,11 @@ public machine validate_wasm_binary(
     machine finish_module(
         end: u64,
         m_state: |vs|::ModuleSectionState,
-        has_dc: bool,
+        has_dc: bool8,
         dc: u32,
         code_seen: u64,
         sec_seen: u64,
-        is_mem64: bool,
+        is_mem64: bool8,
         exp_imp_funcs: u64
     ) -> ModuleValidateResult {
         let status: u8 = match has_dc && dc != m_state.data_segments_seen {
@@ -3396,11 +3396,11 @@ public machine validate_wasm_binary(
         end: u64,
         budget: u64,
         m_state: |vs|::ModuleSectionState,
-        has_dc: bool,
+        has_dc: bool8,
         dc: u32,
         code_seen: u64,
         sec_seen: u64,
-        is_mem64: bool,
+        is_mem64: bool8,
         exp_imp_funcs: u64,
         fn_types: @mutable [|vs|::FuncTypeSpan],
         vt_pool: @mutable [u8],

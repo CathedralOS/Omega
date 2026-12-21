@@ -11,8 +11,8 @@ machine clamp_saturating_word(
     instruction: |selected|::SelectedInstructionEntry,
     ty: u8,
     first: u64
-) -> bool {
-    let signed: bool = |ir|::signed_integer(ty);
+) -> bool8 {
+    let signed: bool8 = |ir|::signed_integer(ty);
     let bits: u64 = |ir|::integer_bits(ty) as u64;
     mutable next: u64 = first;
     let left: u64 = |word|::normalize(program, instruction.source_left_vreg, ty, @mutable next);
@@ -60,7 +60,7 @@ machine constant(
     program: @mutable |selected|::SelectedInstructionProgram,
     result: u64,
     value: u64
-) -> bool {
+) -> bool8 {
     |word|::append(program, |selected|::SelectedInstructionEntry { opcode: |selected|::SEL_OP_MOV_IMM64, destination_vreg: result, immediate_value: value,.. })
 }
 
@@ -70,7 +70,7 @@ machine binary(
     result: u64,
     left: u64,
     right: u64
-) -> bool {
+) -> bool8 {
     |word|::append(
         program,
         |selected|::SelectedInstructionEntry {
@@ -89,10 +89,10 @@ machine choose_bound(
     zero: u64,
     bound: u64,
     value: u64,
-    signed: bool,
-    minimum: bool,
+    signed: bool8,
+    minimum: bool8,
     result: u64
-) -> bool {
+) -> bool8 {
     transition bound > |selected|::MAX_SELECTED_VREGS - 5 {
         true -> false,
         false -> {

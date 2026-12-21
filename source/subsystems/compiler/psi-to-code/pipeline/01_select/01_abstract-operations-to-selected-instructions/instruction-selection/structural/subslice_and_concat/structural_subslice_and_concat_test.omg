@@ -15,7 +15,7 @@ public machine run_structural_subslice_and_concat_test<const Test: StructuralSub
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

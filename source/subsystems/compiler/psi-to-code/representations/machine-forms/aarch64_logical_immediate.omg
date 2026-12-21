@@ -6,12 +6,12 @@
 public const U64_ALL_ONES: u64 = 18446744073709551615u64;
 
 public data OptionalU32 [copy] {
-    present: bool;
+    present: bool8;
     value: u32;
 }
 
 public data OptionalU64 [copy] {
-    present: bool;
+    present: bool8;
     value: u64;
 }
 
@@ -230,7 +230,7 @@ public machine aarch64_logical_immediate_encoding(
 // The seed is the complete architectural X value after the first word.
 // Each differing halfword then costs one MOVK X, in increasing lane order.
 public data MaterializationSeed [copy] {
-    present: bool;
+    present: bool8;
     word: u32;
     seed: u64;
     words: u32;
@@ -327,7 +327,7 @@ machine single_transition(
 // Four mixed lanes need either a duplicate or two single transitions.
 machine possible_mask_pair(
     value: u64
-) -> bool {
+) -> bool8 {
     let adjacent: u64 = value ^ ((value >> 16u64) | (value <<% 48u64));
     let opposite: u64 = value ^ ((value >> 32u64) | (value <<% 32u64));
     let edges: u64 = (value ^ (value >> 1u64)) & 0x7FFF7FFF7FFF7FFFu64;

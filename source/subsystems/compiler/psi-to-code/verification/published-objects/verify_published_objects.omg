@@ -16,31 +16,31 @@ public const AUDIT_ERR_BORROWED_STORAGE_MISMATCH: u8 = 10u8;
 public const AUDIT_ERR_STAGE_FAILED: u8 = 11u8;
 
 public data RetainedInputsMatch [copy] {
-    identity_matches: bool;
-    publication_matches: bool;
-    shared_plan_named: bool;
-    encoding_bindings_match: bool;
-    baseline_bindings_match: bool;
-    protocol_matches: bool;
-    frame_matches: bool;
-    context_matches: bool;
-    layout_requirements_match: bool;
-    exit_requirements_match: bool;
-    fragment_origins_match: bool;
-    frame_demands_match: bool;
-    encoding_matches: bool;
-    control_alternatives_match: bool;
-    baseline_roots_match: bool;
+    identity_matches: bool8;
+    publication_matches: bool8;
+    shared_plan_named: bool8;
+    encoding_bindings_match: bool8;
+    baseline_bindings_match: bool8;
+    protocol_matches: bool8;
+    frame_matches: bool8;
+    context_matches: bool8;
+    layout_requirements_match: bool8;
+    exit_requirements_match: bool8;
+    fragment_origins_match: bool8;
+    frame_demands_match: bool8;
+    encoding_matches: bool8;
+    control_alternatives_match: bool8;
+    baseline_roots_match: bool8;
 }
 
 public data EmittedFunctionAbi [copy] {
     machine: u32;
 
-    has_scalar_abi: bool;
+    has_scalar_abi: bool8;
     scalar_abi_hash: u64;
-    has_mixed_abi: bool;
+    has_mixed_abi: bool8;
     mixed_abi_hash: u64;
-    has_parameter_abi: bool;
+    has_parameter_abi: bool8;
     call_plan_hash: u64;
     scalar_params_hash: u64;
 }
@@ -48,17 +48,17 @@ public data EmittedFunctionAbi [copy] {
 public data LoweredFunctionAbi [copy] {
     machine: u32;
 
-    has_scalar_abi: bool;
+    has_scalar_abi: bool8;
     scalar_abi_hash: u64;
-    has_mixed_abi: bool;
+    has_mixed_abi: bool8;
     mixed_abi_hash: u64;
-    publishes_parameter_abi: bool;
+    publishes_parameter_abi: bool8;
     call_plan_hash: u64;
     scalar_params_hash: u64;
 }
 
 public data RetainedTargetJoin [copy] {
-    belongs_to_semantic: bool;
+    belongs_to_semantic: bool8;
     alloc_unit_id: u64;
     opt_unit_id: u64;
     alloc_selection_id: u64;
@@ -68,26 +68,26 @@ public data RetainedTargetJoin [copy] {
 }
 
 public data PhysicalReplayGates [copy] {
-    allocation_publication_ok: bool;
-    allocation_roots_ok: bool;
-    current_program_ok: bool;
-    belongs_to_layout: bool;
-    encoding_ok: bool;
-    resolved_layout_ok: bool;
-    layout_opt_ok: bool;
-    has_threading: bool;
-    has_elision: bool;
-    resolved_layout_bytes_ok: bool;
-    callee_saved_ok: bool;
-    fragment_origins_match: bool;
-    exits_match: bool;
-    frame_demands_match: bool;
+    allocation_publication_ok: bool8;
+    allocation_roots_ok: bool8;
+    current_program_ok: bool8;
+    belongs_to_layout: bool8;
+    encoding_ok: bool8;
+    resolved_layout_ok: bool8;
+    layout_opt_ok: bool8;
+    has_threading: bool8;
+    has_elision: bool8;
+    resolved_layout_bytes_ok: bool8;
+    callee_saved_ok: bool8;
+    fragment_origins_match: bool8;
+    exits_match: bool8;
+    frame_demands_match: bool8;
 }
 
 // Mirrors `RetainedPhysicalInputs::belongs_to`.
 public machine retained_inputs_belong_to_layout(
     m: RetainedInputsMatch
-) -> bool {
+) -> bool8 {
     m.identity_matches && m.publication_matches && m.shared_plan_named && m.encoding_bindings_match && m.baseline_bindings_match && m.protocol_matches
         && m.frame_matches && m.context_matches && m.layout_requirements_match && m.exit_requirements_match && m.fragment_origins_match && m.frame_demands_match
         && m.encoding_matches && m.control_alternatives_match && m.baseline_roots_match
@@ -95,10 +95,10 @@ public machine retained_inputs_belong_to_layout(
 
 // Mirrors `RetainedPhysicalInputs::check_object`.
 public machine check_object_originals(
-    has_original_encoding: bool,
+    has_original_encoding: bool8,
     original_identity: u64,
     machine_identity: u64,
-    encoding_ptr_eq: bool
+    encoding_ptr_eq: bool8
 ) -> u8 {
     match !has_original_encoding {
         true -> AUDIT_ERR_REPLAY_UNAVAILABLE,
@@ -112,10 +112,10 @@ public machine check_object_originals(
 
 // Mirrors `verify_published_objects.rs::verify_physical_origins`.
 public machine verify_physical_origins_gates(
-    has_original_encoding: bool,
-    emission_facts_ok: bool,
-    cpu_origins_match: bool,
-    fault_origins_match: bool
+    has_original_encoding: bool8,
+    emission_facts_ok: bool8,
+    cpu_origins_match: bool8,
+    fault_origins_match: bool8
 ) -> u8 {
     match !has_original_encoding {
         true -> AUDIT_ERR_REPLAY_UNAVAILABLE,
@@ -146,7 +146,7 @@ public machine check_retained_target_join(
 }
 
 data UniqueLowered [copy] {
-    unique: bool;
+    unique: bool8;
     index: u64;
 }
 
@@ -157,7 +157,7 @@ public machine verify_function_abis(
     emitted: @[EmittedFunctionAbi],
     targeted: @[LoweredFunctionAbi]
 ) -> u8 {
-    let strictly_sorted: bool = match targeted.length <= 1u64 {
+    let strictly_sorted: bool8 = match targeted.length <= 1u64 {
         true -> true,
         _ -> check_strictly_increasing(targeted, 1u64)
     };
@@ -166,7 +166,7 @@ public machine verify_function_abis(
     machine check_strictly_increasing(
         targeted: @[LoweredFunctionAbi],
         function_index: u64
-    ) -> bool
+    ) -> bool8
         requires function_index >= 1u64 && function_index <= targeted.length
         terminates by targeted.length - function_index {
         transition function_index < targeted.length {
@@ -237,7 +237,7 @@ public machine verify_function_abis(
         targeted: @[LoweredFunctionAbi],
         machine_id: u32,
         function_index: u64,
-        seen: bool,
+        seen: bool8,
         found_index: u64
     ) -> UniqueLowered
         requires function_index <= targeted.length && (!seen || found_index < targeted.length)
@@ -264,7 +264,7 @@ public machine verify_function_abis(
     machine loop_emitted(
         emitted: @[EmittedFunctionAbi],
         targeted: @[LoweredFunctionAbi],
-        strictly_sorted: bool,
+        strictly_sorted: bool8,
         function_index: u64
     ) -> u8
         requires function_index <= emitted.length
@@ -280,9 +280,9 @@ public machine verify_function_abis(
                     false -> AUDIT_ERR_FUNCTION_NOT_UNIQUE,
                     _ -> {
                         let lf: LoweredFunctionAbi = targeted[lk.index];
-                        let scalar_ok: bool = ef.has_scalar_abi == lf.has_scalar_abi && (!ef.has_scalar_abi || ef.scalar_abi_hash == lf.scalar_abi_hash);
-                        let mixed_ok: bool = ef.has_mixed_abi == lf.has_mixed_abi && (!ef.has_mixed_abi || ef.mixed_abi_hash == lf.mixed_abi_hash);
-                        let param_ok: bool = ef.has_parameter_abi == lf.publishes_parameter_abi && (!ef.has_parameter_abi || (ef.call_plan_hash == lf.call_plan_hash
+                        let scalar_ok: bool8 = ef.has_scalar_abi == lf.has_scalar_abi && (!ef.has_scalar_abi || ef.scalar_abi_hash == lf.scalar_abi_hash);
+                        let mixed_ok: bool8 = ef.has_mixed_abi == lf.has_mixed_abi && (!ef.has_mixed_abi || ef.mixed_abi_hash == lf.mixed_abi_hash);
+                        let param_ok: bool8 = ef.has_parameter_abi == lf.publishes_parameter_abi && (!ef.has_parameter_abi || (ef.call_plan_hash == lf.call_plan_hash
                             && ef.scalar_params_hash == lf.scalar_params_hash));
                         match scalar_ok && mixed_ok && param_ok {
                             false -> AUDIT_ERR_FUNCTION_ABI_MISMATCH,
@@ -309,7 +309,7 @@ public machine verify_physical_originals_gates(
                     match !g.encoding_ok || !g.resolved_layout_ok || !g.layout_opt_ok {
                         true -> AUDIT_ERR_STAGE_FAILED,
                         _ -> {
-                            let bytes_needed: bool = !g.has_threading && !g.has_elision;
+                            let bytes_needed: bool8 = !g.has_threading && !g.has_elision;
                             match (bytes_needed && !g.resolved_layout_bytes_ok) || !g.callee_saved_ok {
                                 true -> AUDIT_ERR_STAGE_FAILED,
                                 _ ->

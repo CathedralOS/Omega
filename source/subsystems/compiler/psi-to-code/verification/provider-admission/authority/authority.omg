@@ -128,7 +128,7 @@ public machine admit_normalized_foreign_mechanism(
 // Verify a Linux direct syscall against both `host_import_policies` and
 // `terminal_authority_policy`, failing closed when either table refuses it.
 public machine admit_linux_direct_syscall_mechanism(
-    is_arm64: bool,
+    is_arm64: bool8,
     syscall_number: u32,
     policy: |tap|::TerminalAuthorityPolicy,
     mech_identity: |tap|::MechanismIdentity
@@ -164,16 +164,16 @@ public machine admit_linux_direct_syscall_mechanism(
 public machine admit_checked_physical_sites(
     target_profile: u64,
     arch: u64,
-    has_port_write: bool,
-    has_register_op: bool,
+    has_port_write: bool8,
+    has_register_op: bool8,
     register_op_kind: u64,
-    register_has_service: bool,
-    register_requires_service: bool,
+    register_has_service: bool8,
+    register_requires_service: bool8,
     sites: @mutable [|auth_rev|::CheckedSiteRecord],
     site_count: u64
 ) -> CheckedPhysicalAdmission {
-    let port_ok: bool = !has_port_write || |auth_rev|::validate_port_write_target(arch);
-    let reg_ok: bool = !has_register_op || |auth_rev|::validate_register_operation_target(
+    let port_ok: bool8 = !has_port_write || |auth_rev|::validate_port_write_target(arch);
+    let reg_ok: bool8 = !has_register_op || |auth_rev|::validate_register_operation_target(
         target_profile,
         arch,
         register_op_kind,
@@ -214,7 +214,7 @@ public machine review_terminal_authority_closure(
     receipt_leaves: @mutable [|rcpt|::TerminalAuthorityClosureLeaf],
     identity_spans: @[|rcpt|::IdentitySpan],
     identity_text: @[u8],
-    enforce_isolated_grant: bool,
+    enforce_isolated_grant: bool8,
     isolated_grant: |iso_exec|::IsolatedExecutionGrant,
     installed_interrupt_scopes: u64,
     isolated_leaves: @[|iso_exec|::ClosureLeaf],
@@ -309,7 +309,7 @@ public machine review_terminal_authority_closure(
 }
 
 public machine authority_admit_linux_direct_syscall_mechanism(
-    is_arm64: bool,
+    is_arm64: bool8,
     syscall_number: u32,
     policy: |tap|::TerminalAuthorityPolicy,
     mech_identity: |tap|::MechanismIdentity
@@ -319,7 +319,7 @@ public machine authority_admit_linux_direct_syscall_mechanism(
 
 public machine authority_digest32_is_zero(
     d: @[u8; 32]
-) -> bool {
+) -> bool8 {
     |mech|::digest32_is_zero(d)
 }
 
@@ -347,7 +347,7 @@ public machine authority_encode_mechanism_to_digest_slices(
     enc: @mutable |dde|::DomainDigestEncoder,
     header: |mech|::TerminalMechanismHeader,
     intrinsic_bytes: @[u8]
-) -> bool {
+) -> bool8 {
     |mech|::encode_mechanism_to_digest_slices(enc, header, intrinsic_bytes)
 }
 

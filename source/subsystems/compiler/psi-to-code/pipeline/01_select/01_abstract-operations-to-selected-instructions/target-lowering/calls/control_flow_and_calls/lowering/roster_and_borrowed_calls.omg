@@ -34,22 +34,22 @@ public const BYTE_CARRIER_BORROWED_SHARED_VIEW: u8 = 2u8;
 public const BYTE_CARRIER_OTHER: u8 = 3u8;
 
 public data ShapeKey [copy] {
-    is_borrowed_ref: bool;
+    is_borrowed_ref: bool8;
     byte_size: u64;
     alignment: u64;
 }
 
 public data TargetArgOut [copy] {
     err: u8;
-    matched: bool;
+    matched: bool8;
     place: u64;
     access: u8;
     root_type: u64;
     structural_type: u64;
     source_byte_offset: u64;
-    has_fixed_array_length: bool;
+    has_fixed_array_length: bool8;
     fixed_array_length: u64;
-    has_element_stride: bool;
+    has_element_stride: bool8;
     element_stride: u64;
     source_kind: u8;
     source_op_or_block: u64;
@@ -58,7 +58,7 @@ public data TargetArgOut [copy] {
 machine shape_eq(
     a: ShapeKey,
     b: ShapeKey
-) -> bool {
+) -> bool8 {
     a.is_borrowed_ref == b.is_borrowed_ref && a.byte_size == b.byte_size && a.alignment == b.alignment
 }
 
@@ -143,7 +143,7 @@ machine checked_mul_u64_loop(
     match b == 0u64 {
         true -> acc,
         false -> {
-            let odd: bool = (b & 1u64) == 1u64;
+            let odd: bool8 = (b & 1u64) == 1u64;
             match odd && acc > U64_MAX - a {
                 true -> U64_MAX,
                 false -> {
@@ -178,32 +178,32 @@ machine checked_mul_u64(
 
 machine is_reading_borrow(
     access: u8
-) -> bool {
+) -> bool8 {
     access == |cfc|::ACCESS_SHARED_BORROW || access == |cfc|::ACCESS_MUTABLE_BORROW
 }
 
 machine is_exclusive_borrow(
     access: u8
-) -> bool {
+) -> bool8 {
     access == |cfc|::ACCESS_MUTABLE_BORROW || access == |cfc|::ACCESS_WRITE_ONLY_BORROW
 }
 
 machine is_any_borrow(
     access: u8
-) -> bool {
+) -> bool8 {
     access == |cfc|::ACCESS_SHARED_BORROW || access == |cfc|::ACCESS_MUTABLE_BORROW || access == |cfc|::ACCESS_WRITE_ONLY_BORROW
 }
 
 machine is_nonlinear_mult(
     m: u8
-) -> bool {
+) -> bool8 {
     m == |cfc|::MULT_UNRESTRICTED || m == |cfc|::MULT_AFFINE
 }
 
 machine borrow_access_admits(
     source_access: u8,
     arg_access: u8
-) -> bool {
+) -> bool8 {
     match source_access == |cfc|::ACCESS_MUTABLE_BORROW {
         true -> arg_access != |cfc|::ACCESS_OWNED,
         false ->
@@ -221,7 +221,7 @@ machine borrow_access_admits(
 machine access_admits_referent(
     arg_access: u8,
     referent_access: u8
-) -> bool {
+) -> bool8 {
     match arg_access == |cfc|::ACCESS_SHARED_BORROW {
         true -> referent_access == |cfc|::ACCESS_SHARED_BORROW || referent_access == |cfc|::ACCESS_MUTABLE_BORROW,
         false ->
@@ -239,30 +239,30 @@ machine access_admits_referent(
 public data FixedArrayViewSpec [copy] {
     place: u64;
     access: u8;
-    path_empty: bool;
+    path_empty: bool8;
     root_type: u64;
     root_byte_size: u64;
-    root_is_borrowed_byte_carrier: bool;
-    root_is_bounded_byte_view: bool;
+    root_is_borrowed_byte_carrier: bool8;
+    root_is_bounded_byte_view: bool8;
     callee_type: u64;
     shape: ShapeKey;
     carrier_byte_size: u64;
     carrier_alignment: u64;
     // Fixed byte array window arm
-    has_byte_window: bool;
+    has_byte_window: bool8;
     byte_window_backing_offset: u64;
     byte_window_offset: u64;
     byte_window_length: u64;
     byte_window_backing_length: u64;
     // Fixed element array extent arm
-    has_elem_extent: bool;
+    has_elem_extent: bool8;
     elem_backing_offset: u64;
     elem_length: u64;
-    elem_is_fixed_array: bool;
+    elem_is_fixed_array: bool8;
     elem_byte_size: u64;
     elem_alignment: u64;
     // Presentation check
-    unchanged_presentation: bool;
+    unchanged_presentation: bool8;
     source_kind: u8;
     source_op_or_block: u64;
 }
@@ -283,11 +283,11 @@ public machine fixed_array_view_argument(
                                 true -> 8u64,
                                 false -> spec.byte_window_backing_length
                             };
-                            let end_ok: bool = spec.byte_window_backing_offset <= U64_MAX - stored_extent && spec.byte_window_backing_offset + stored_extent <= spec.root_byte_size;
+                            let end_ok: bool8 = spec.byte_window_backing_offset <= U64_MAX - stored_extent && spec.byte_window_backing_offset + stored_extent <= spec.root_byte_size;
                             match !shape_eq(spec.shape, borrowed_ref_shape(spec.carrier_byte_size, spec.carrier_alignment)) || !end_ok {
                                 true -> err_arg(RBC_ERR_TYPE_MISMATCH),
                                 false -> {
-                                    let unchanged: bool = spec.path_empty && spec.unchanged_presentation;
+                                    let unchanged: bool8 = spec.path_empty && spec.unchanged_presentation;
                                     TargetArgOut {
                                         err: RBC_OK,
                                         matched: true,
@@ -325,11 +325,11 @@ public machine fixed_array_view_argument(
                                         true -> err_arg(RBC_ERR_TYPE_TOO_LARGE),
                                         false -> {
                                             let extent: u64 = checked_mul_u64(stride, spec.elem_length);
-                                            let end_ok: bool = extent != U64_MAX && spec.elem_backing_offset <= U64_MAX - extent && spec.elem_backing_offset + extent <= spec.root_byte_size;
+                                            let end_ok: bool8 = extent != U64_MAX && spec.elem_backing_offset <= U64_MAX - extent && spec.elem_backing_offset + extent <= spec.root_byte_size;
                                             match !shape_eq(spec.shape, borrowed_ref_shape(spec.carrier_byte_size, spec.carrier_alignment)) || !end_ok {
                                                 true -> err_arg(RBC_ERR_TYPE_MISMATCH),
                                                 false -> {
-                                                    let unchanged: bool = spec.path_empty && spec.unchanged_presentation;
+                                                    let unchanged: bool8 = spec.path_empty && spec.unchanged_presentation;
                                                     TargetArgOut {
                                                         err: RBC_OK,
                                                         matched: true,
@@ -363,10 +363,10 @@ public machine fixed_array_view_argument(
 }
 
 public data LocalArrayLoanSpec [copy] {
-    has_op_result: bool;
-    result_place_matches: bool;
+    has_op_result: bool8;
+    result_place_matches: bool8;
     result_multiplicity: u8;
-    result_claims_empty: bool;
+    result_claims_empty: bool8;
     producer_op: u64;
     view_spec: FixedArrayViewSpec;
 }
@@ -389,33 +389,33 @@ public machine local_array_loan(
 public data RosterArgSpec [copy] {
     place: u64;
     access: u8;
-    path_empty: bool;
+    path_empty: bool8;
     callee_type: u64;
     callee_access: u8;
     callee_multiplicity: u8;
-    callee_quals_empty: bool;
-    callee_proj_quals_empty: bool;
+    callee_quals_empty: bool8;
+    callee_proj_quals_empty: bool8;
     shape: ShapeKey;
     // Tier 1: owned_owner_home (EstablishByteSequenceConcatenation)
-    is_owner_loan_param: bool;
-    has_local_home: bool;
-    home_is_concat_op_result: bool;
+    is_owner_loan_param: bool8;
+    has_local_home: bool8;
+    home_is_concat_op_result: bool8;
     home_producer_op: u64;
-    home_matches_owner_loan: bool;
+    home_matches_owner_loan: bool8;
     home_owner_param_shape: ShapeKey;
     // Tier 2: established byte view / block source
-    has_established_view: bool;
+    has_established_view: bool8;
     established_view_source_kind: u8;
     established_view_op_or_block: u64;
     established_view_type: u64;
-    callee_is_immutable_byte_carrier: bool;
+    callee_is_immutable_byte_carrier: bool8;
     // Tier 3: source parameter / projected result / local array loan
-    has_param_source: bool;
+    has_param_source: bool8;
     param_access: u8;
     param_multiplicity: u8;
-    param_proj_quals_empty: bool;
-    param_type_matches_structural: bool;
-    has_result_source: bool;
+    param_proj_quals_empty: bool8;
+    param_type_matches_structural: bool8;
+    has_result_source: bool8;
     source_structural_type: u64;
     source_byte_size: u64;
     // Tier 4 & 5: projection and byte-field capacity
@@ -423,21 +423,21 @@ public data RosterArgSpec [copy] {
     param_array_view: FixedArrayViewSpec;
     byte_carrier_kind: u8;
     byte_field_capacity: u64;
-    callee_is_shared_readable_byte_view: bool;
-    callee_is_borrowed_byte_view: bool;
-    callee_is_matching_bounded_owner: bool;
+    callee_is_shared_readable_byte_view: bool8;
+    callee_is_borrowed_byte_view: bool8;
+    callee_is_matching_bounded_owner: bool8;
     projected_type: u64;
     projected_shape_bytes: u64;
     projected_param_shape: ShapeKey;
     source_byte_offset: u64;
-    borrowed_presentation_unchanged: bool;
+    borrowed_presentation_unchanged: bool8;
 }
 
 public machine lower_roster_structural_argument(
     spec: RosterArgSpec
 ) -> TargetArgOut {
     // Tier 1: owned_owner_home
-    let owner_home_hit: bool = spec.path_empty && spec.access == spec.callee_access && spec.is_owner_loan_param && spec.has_local_home && spec.home_is_concat_op_result
+    let owner_home_hit: bool8 = spec.path_empty && spec.access == spec.callee_access && spec.is_owner_loan_param && spec.has_local_home && spec.home_is_concat_op_result
         && spec.home_matches_owner_loan;
     match owner_home_hit {
         true ->
@@ -544,7 +544,7 @@ public machine lower_roster_structural_argument(
                                                         false ->
                                                             match spec.byte_carrier_kind == BYTE_CARRIER_BOUNDED_OWNED {
                                                                 true -> {
-                                                                    let subloan_access_ok: bool = match spec.access == |cfc|::ACCESS_SHARED_BORROW {
+                                                                    let subloan_access_ok: bool8 = match spec.access == |cfc|::ACCESS_SHARED_BORROW {
                                                                         true -> is_reading_borrow(spec.param_access),
                                                                         false ->
                                                                             match spec.access == |cfc|::ACCESS_MUTABLE_BORROW {
@@ -556,15 +556,15 @@ public machine lower_roster_structural_argument(
                                                                                     }
                                                                             }
                                                                     };
-                                                                    let source_is_subloan: bool = spec.has_param_source && spec.param_multiplicity == |cfc|::MULT_UNRESTRICTED
+                                                                    let source_is_subloan: bool8 = spec.has_param_source && spec.param_multiplicity == |cfc|::MULT_UNRESTRICTED
                                                                         && spec.param_proj_quals_empty && subloan_access_ok;
                                                                     let expected_sh: ShapeKey = match spec.callee_is_matching_bounded_owner {
                                                                         true -> spec.projected_param_shape,
                                                                         false -> borrowed_ref_shape(16u64, 8u64)
                                                                     };
-                                                                    let cap_end_ok: bool = spec.source_byte_offset <= U64_MAX - 8u64 && spec.source_byte_offset + 8u64 <= U64_MAX - spec.byte_field_capacity
+                                                                    let cap_end_ok: bool8 = spec.source_byte_offset <= U64_MAX - 8u64 && spec.source_byte_offset + 8u64 <= U64_MAX - spec.byte_field_capacity
                                                                         && spec.source_byte_offset + 8u64 + spec.byte_field_capacity <= spec.source_byte_size;
-                                                                    let bad: bool = !(spec.callee_is_borrowed_byte_view || spec.callee_is_matching_bounded_owner)
+                                                                    let bad: bool8 = !(spec.callee_is_borrowed_byte_view || spec.callee_is_matching_bounded_owner)
                                                                         || spec.access != spec.callee_access || !is_any_borrow(spec.access) || spec.callee_multiplicity != |cfc|::MULT_UNRESTRICTED
                                                                         || (!spec.callee_is_matching_bounded_owner && !spec.callee_quals_empty)
                                                                         || !spec.callee_proj_quals_empty || !source_is_subloan || (!spec.callee_is_matching_bounded_owner
@@ -591,11 +591,11 @@ public machine lower_roster_structural_argument(
                                                                     }
                                                                 },
                                                                 false -> {
-                                                                    let unchanged: bool = match spec.access == |cfc|::ACCESS_OWNED {
+                                                                    let unchanged: bool8 = match spec.access == |cfc|::ACCESS_OWNED {
                                                                         true -> spec.projected_type == spec.callee_type,
                                                                         false -> spec.borrowed_presentation_unchanged
                                                                     };
-                                                                    let end_ok: bool = spec.source_byte_offset <= U64_MAX - spec.projected_shape_bytes
+                                                                    let end_ok: bool8 = spec.source_byte_offset <= U64_MAX - spec.projected_shape_bytes
                                                                         && spec.source_byte_offset + spec.projected_shape_bytes <= spec.source_byte_size;
                                                                     match !unchanged || spec.access != spec.callee_access || !shape_eq(
                                                                             spec.projected_param_shape,
@@ -642,13 +642,13 @@ public data BorrowedStorageArgSpec [copy] {
     decl_multiplicity: u8;
     decl_type: u64;
     dest_shape: ShapeKey;
-    root_resolved: bool;
+    root_resolved: bool8;
     root_type: u64;
     root_access: u8;
-    in_owned_arrivals: bool;
+    in_owned_arrivals: bool8;
     selected_type: u64;
-    referent_matches: bool;
-    projection_accessible: bool;
+    referent_matches: bool8;
+    projection_accessible: bool8;
     param_shape: ShapeKey;
     offset: u64;
     source_kind: u8;
@@ -661,11 +661,11 @@ public machine lower_borrowed_storage_argument(
     match !is_any_borrow(spec.access) || spec.decl_access != spec.access || spec.decl_multiplicity != |cfc|::MULT_UNRESTRICTED || !spec.root_resolved {
         true -> err_arg(RBC_ERR_UNSUPPORTED_CONTROL_FLOW),
         false -> {
-            let allowed: bool = match spec.root_access == |cfc|::ACCESS_OWNED {
+            let allowed: bool8 = match spec.root_access == |cfc|::ACCESS_OWNED {
                 true -> spec.in_owned_arrivals,
                 false -> borrow_access_admits(spec.root_access, spec.access)
             };
-            let types_match: bool = spec.selected_type == spec.decl_type || (spec.referent_matches && spec.projection_accessible);
+            let types_match: bool8 = spec.selected_type == spec.decl_type || (spec.referent_matches && spec.projection_accessible);
             match !allowed || !types_match || !shape_eq(spec.dest_shape, spec.param_shape) {
                 true -> err_arg(RBC_ERR_UNSUPPORTED_CONTROL_FLOW),
                 false ->
@@ -690,20 +690,20 @@ public machine lower_borrowed_storage_argument(
 }
 
 public data StoredDescriptorArgSpec [copy] {
-    in_address_joins: bool;
+    in_address_joins: bool8;
     place: u64;
     access: u8;
     decl_access: u8;
     decl_multiplicity: u8;
     decl_type: u64;
     dest_shape: ShapeKey;
-    root_resolved: bool;
+    root_resolved: bool8;
     root_type: u64;
     root_backing_bytes: u64;
-    projection_accessible: bool;
-    regions_valid: bool;
-    pointer_slots_empty: bool;
-    geometry_matches: bool;
+    projection_accessible: bool8;
+    regions_valid: bool8;
+    pointer_slots_empty: bool8;
+    geometry_matches: bool8;
     projected_bytes: u64;
     projected_align: u64;
     offset: u64;
@@ -718,7 +718,7 @@ public machine lower_address_join_window_argument(
             || !spec.projection_accessible || !spec.regions_valid || !spec.geometry_matches {
         true -> err_arg(RBC_ERR_UNSUPPORTED_CONTROL_FLOW),
         false -> {
-            let end_ok: bool = !spec.pointer_slots_empty || (spec.offset <= U64_MAX - spec.projected_bytes && spec.offset + spec.projected_bytes <= spec.root_backing_bytes);
+            let end_ok: bool8 = !spec.pointer_slots_empty || (spec.offset <= U64_MAX - spec.projected_bytes && spec.offset + spec.projected_bytes <= spec.root_backing_bytes);
             match !shape_eq(spec.dest_shape, borrowed_ref_shape(spec.projected_bytes, spec.projected_align)) || !end_ok {
                 true -> err_arg(RBC_ERR_UNSUPPORTED_CONTROL_FLOW),
                 false ->
@@ -743,21 +743,21 @@ public machine lower_address_join_window_argument(
 }
 
 public data EstablishedViewSpec [copy] {
-    in_live_views: bool;
-    in_structural_homes: bool;
-    is_view_descriptor: bool;
+    in_live_views: bool8;
+    in_structural_homes: bool8;
+    is_view_descriptor: bool8;
     producer_op: u64;
     view_type: u64;
-    is_element_view: bool;
+    is_element_view: bool8;
     resolved_identity: u64;
     resolved_access: u8;
-    path_empty: bool;
+    path_empty: bool8;
     arg_access: u8;
 }
 
 public data EstablishedViewOut [copy] {
     err: u8;
-    matched: bool;
+    matched: bool8;
     identity: u64;
     source_kind: u8;
     producer_op: u64;
@@ -824,37 +824,37 @@ public machine resolve_established_view_source(
 public data BorrowedCallArgSpec [copy] {
     place: u64;
     access: u8;
-    path_empty: bool;
-    path_contains_referent: bool;
+    path_empty: bool8;
+    path_contains_referent: bool8;
     decl_access: u8;
     decl_multiplicity: u8;
     decl_type: u64;
     dest_shape: ShapeKey;
-    in_address_joins: bool;
-    in_block_views: bool;
-    has_prepared_param: bool;
+    in_address_joins: bool8;
+    in_block_views: bool8;
+    has_prepared_param: bool8;
     prepared_param_access: u8;
     prepared_param_type: u64;
-    in_owned_arrivals: bool;
+    in_owned_arrivals: bool8;
     storage_spec: BorrowedStorageArgSpec;
-    has_home: bool;
-    home_is_primitive_local: bool;
+    has_home: bool8;
+    home_is_primitive_local: bool8;
     home_producer_op: u64;
     home_type: u64;
     home_access: u8;
     home_byte_size: u64;
-    home_root_resolved: bool;
+    home_root_resolved: bool8;
     home_root_source_kind: u8;
     home_root_source_op: u64;
-    decl_is_primitive_ref: bool;
-    decl_is_primitive_referent: bool;
+    decl_is_primitive_ref: bool8;
+    decl_is_primitive_referent: bool8;
     projected_type: u64;
     projected_byte_size: u64;
     projected_offset: u64;
     projected_param_shape: ShapeKey;
-    regions_valid: bool;
-    regions_inline: bool;
-    referent_matches: bool;
+    regions_valid: bool8;
+    regions_inline: bool8;
+    referent_matches: bool8;
 }
 
 public machine lower_borrowed_call_argument(
@@ -878,17 +878,17 @@ public machine lower_borrowed_call_argument(
                 source_op_or_block: 0u64
             },
         false -> {
-            let route_storage: bool = spec.in_address_joins || spec.in_block_views || (spec.has_prepared_param && (!spec.path_empty || (spec.prepared_param_access == |cfc|::ACCESS_OWNED
+            let route_storage: bool8 = spec.in_address_joins || spec.in_block_views || (spec.has_prepared_param && (!spec.path_empty || (spec.prepared_param_access == |cfc|::ACCESS_OWNED
                 && spec.in_owned_arrivals)));
             match route_storage {
                 true -> lower_borrowed_storage_argument(spec.storage_spec),
                 false -> {
-                    let primitive_local: bool = spec.path_empty && spec.has_home && spec.home_is_primitive_local;
-                    let primitive: bool = spec.decl_is_primitive_ref || (primitive_local && spec.decl_is_primitive_referent);
+                    let primitive_local: bool8 = spec.path_empty && spec.has_home && spec.home_is_primitive_local;
+                    let primitive: bool8 = spec.decl_is_primitive_ref || (primitive_local && spec.decl_is_primitive_referent);
                     match spec.has_home && (!spec.path_empty || !primitive) {
                         true -> {
-                            let end_ok: bool = !spec.regions_inline || (spec.projected_offset <= U64_MAX - spec.projected_byte_size && spec.projected_offset + spec.projected_byte_size <= spec.home_byte_size);
-                            let bad: bool = !spec.home_root_resolved || !spec.regions_valid || spec.access != spec.decl_access || !is_any_borrow(spec.access)
+                            let end_ok: bool8 = !spec.regions_inline || (spec.projected_offset <= U64_MAX - spec.projected_byte_size && spec.projected_offset + spec.projected_byte_size <= spec.home_byte_size);
+                            let bad: bool8 = !spec.home_root_resolved || !spec.regions_valid || spec.access != spec.decl_access || !is_any_borrow(spec.access)
                                 || spec.decl_multiplicity != |cfc|::MULT_UNRESTRICTED || !spec.referent_matches || spec.home_access != |cfc|::ACCESS_OWNED
                                 || !shape_eq(spec.projected_param_shape, spec.dest_shape) || !end_ok;
                             match bad {
@@ -968,42 +968,42 @@ public machine lower_borrowed_call_argument(
 public data BorrowedByteArgSpec [copy] {
     place: u64;
     access: u8;
-    path_empty: bool;
+    path_empty: bool8;
     decl_access: u8;
     decl_multiplicity: u8;
     decl_type: u64;
-    decl_is_bounded_byte_view: bool;
-    decl_is_byte_or_elem_view_param: bool;
+    decl_is_bounded_byte_view: bool8;
+    decl_is_byte_or_elem_view_param: bool8;
     dest_shape: ShapeKey;
     // Fallback for non-empty path
     call_spec: BorrowedCallArgSpec;
     // Tier 1: completed_descriptor
-    has_completed_desc: bool;
+    has_completed_desc: bool8;
     completed_desc_op: u64;
     completed_desc_type: u64;
-    completed_desc_access_valid: bool;
+    completed_desc_access_valid: bool8;
     completed_desc_access: u8;
-    completed_desc_home_matches: bool;
+    completed_desc_home_matches: bool8;
     // Tier 2: established_view_source
     established_view: EstablishedViewSpec;
     // Tier 3: block_views / owned_arrivals
-    in_block_views_or_owned: bool;
-    has_block_param: bool;
+    in_block_views_or_owned: bool8;
+    has_block_param: bool8;
     block_id: u64;
     block_param_type: u64;
     block_param_access: u8;
     block_param_mult: u8;
-    block_desc_access_valid: bool;
+    block_desc_access_valid: bool8;
     block_desc_access: u8;
-    descriptor_value_transfer_matches: bool;
+    descriptor_value_transfer_matches: bool8;
     // Tier 4: prepared parameter
-    has_prepared_param: bool;
+    has_prepared_param: bool8;
     prepared_param_type: u64;
     prepared_param_access: u8;
     prepared_param_mult: u8;
-    prepared_proj_quals_valid: bool;
+    prepared_proj_quals_valid: bool8;
     prepared_param_shape: ShapeKey;
-    referent_matches: bool;
+    referent_matches: bool8;
 }
 
 public machine lower_borrowed_byte_argument(
@@ -1022,7 +1022,7 @@ public machine lower_borrowed_byte_argument(
                     // Tier 1: completed_descriptor
                     match spec.has_completed_desc {
                         true -> {
-                            let acc_ok: bool = spec.completed_desc_access_valid && (spec.access == spec.completed_desc_access || (spec.completed_desc_access == |cfc|::ACCESS_MUTABLE_BORROW
+                            let acc_ok: bool8 = spec.completed_desc_access_valid && (spec.access == spec.completed_desc_access || (spec.completed_desc_access == |cfc|::ACCESS_MUTABLE_BORROW
                                 && spec.access == |cfc|::ACCESS_SHARED_BORROW));
                             match !acc_ok || !spec.completed_desc_home_matches || !spec.referent_matches {
                                 true -> err_arg(RBC_ERR_UNSUPPORTED_CONTROL_FLOW),
@@ -1078,8 +1078,8 @@ public machine lower_borrowed_byte_argument(
                                                     match !spec.has_block_param || !spec.block_desc_access_valid {
                                                         true -> err_arg(RBC_ERR_UNSUPPORTED_CONTROL_FLOW),
                                                         false -> {
-                                                            let allowed: bool = borrow_access_admits(spec.block_desc_access, spec.access);
-                                                            let owned_transfer: bool = spec.access == |cfc|::ACCESS_OWNED && spec.block_param_access == |cfc|::ACCESS_OWNED
+                                                            let allowed: bool8 = borrow_access_admits(spec.block_desc_access, spec.access);
+                                                            let owned_transfer: bool8 = spec.access == |cfc|::ACCESS_OWNED && spec.block_param_access == |cfc|::ACCESS_OWNED
                                                                 && spec.block_param_mult == spec.decl_multiplicity && spec.descriptor_value_transfer_matches;
                                                             match !allowed && !owned_transfer {
                                                                 true -> err_arg(RBC_ERR_STATE_BINDING_MISMATCH),

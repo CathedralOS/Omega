@@ -13,7 +13,7 @@ public machine run_transport_forwarding_and_contraction_test<const Test: Transpo
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -117,7 +117,7 @@ public machine test_csr_width_and_local_addr_propagation()
     let copy_offsets: [u64; 5] = [0u64, 1u64, 2u64, 3u64, 3u64];
     let copy_targets: [u64; 3] = [2u64, 2u64, 3u64];
     mutable widths: [u64; 4] = [1u64, 2u64, 8u64, 8u64];
-    mutable in_worklist: [bool; 4] = [false, false, false, false];
+    mutable in_worklist: [bool8; 4] = [false, false, false, false];
     mutable worklist: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
     |tfc|::propagate_zero_ext_widths_csr(4u64, @copy_offsets[..], @copy_targets[..], @mutable widths[..], @mutable in_worklist[..], @mutable worklist[..]);
@@ -132,7 +132,7 @@ public machine test_csr_width_and_local_addr_propagation()
     //    v0 = (slot 0, off 0) --+8--> v2 --+4--> v3
     //    v1 = (slot 1, off 0) --+16-> v4 (non-SSA -> marks slot 1 escaped)
     //    v0 also conflicts with v1 if both feed a shared dst (tested next).
-    let is_ssa: [bool; 5] = [true, true, true, true, false];
+    let is_ssa: [bool8; 5] = [true, true, true, true, false];
     let addr_offsets: [u64; 6] = [0u64, 1u64, 2u64, 3u64, 3u64, 3u64];
     let addr_edges: [|tfc|::AddrEdge; 3] = [
         |tfc|::AddrEdge { dst_vreg: 2u64, byte_delta: 8u64 },
@@ -147,7 +147,7 @@ public machine test_csr_width_and_local_addr_propagation()
         empty_addr,
         empty_addr
     ];
-    mutable escaped: [bool; 2] = [false, false];
+    mutable escaped: [bool8; 2] = [false, false];
     mutable addr_worklist: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
 
     |tfc|::propagate_local_addr_offsets_csr(
@@ -165,7 +165,7 @@ public machine test_csr_width_and_local_addr_propagation()
     assert_true(!escaped[0u64] && escaped[1u64]);
 
     // 3. Conflicting merges from slot 0 and slot 1 into v2 mark BOTH slots escaped.
-    let ssa_all: [bool; 3] = [true, true, true];
+    let ssa_all: [bool8; 3] = [true, true, true];
     let conf_offsets: [u64; 4] = [0u64, 1u64, 2u64, 2u64];
     let conf_edges: [|tfc|::AddrEdge; 2] = [
         |tfc|::AddrEdge { dst_vreg: 2u64, byte_delta: 0u64 },
@@ -176,7 +176,7 @@ public machine test_csr_width_and_local_addr_propagation()
         |tfc|::LocalAddrState { valid: true, slot_index: 1u64, byte_offset: 0u64 },
         empty_addr
     ];
-    mutable conf_escaped: [bool; 2] = [false, false];
+    mutable conf_escaped: [bool8; 2] = [false, false];
     mutable conf_worklist: [u64; 3] = [0u64, 0u64, 0u64];
     |tfc|::propagate_local_addr_offsets_csr(
         3u64,
@@ -197,7 +197,7 @@ public machine test_csr_width_and_local_addr_propagation()
         empty_addr,
         empty_addr
     ];
-    mutable bad_escaped: [bool; 2] = [false, false];
+    mutable bad_escaped: [bool8; 2] = [false, false];
     mutable bad_worklist: [u64; 3] = [0u64, 0u64, 0u64];
     |tfc|::propagate_local_addr_offsets_csr(
         3u64,

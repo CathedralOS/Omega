@@ -26,7 +26,7 @@ machine emit_x86_jmp_target(
         true -> text_len,
         false -> {
             let target_off: u64 = |patches|::find_block_text_offset(workspace, emitted_block_count, target_block);
-            let relax_rel8: bool = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8);
+            let relax_rel8: bool8 = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8) == true;
             match relax_rel8 && target_off <= text_len && text_len - target_off <= 126u64 {
                 true -> {
                     // Backward short `JMP rel8` (0xEB rel8, 2 bytes instead of 5; no patch entry needed).
@@ -62,7 +62,7 @@ machine emit_x86_jcc_target(
         true -> text_len,
         false -> {
             let target_off: u64 = |patches|::find_block_text_offset(workspace, emitted_block_count, target_block);
-            let relax_rel8: bool = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8);
+            let relax_rel8: bool8 = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_RELAX_CONDITIONAL_BRANCHES_TO_REL8) == true;
             match relax_rel8 && target_off <= text_len && text_len - target_off <= 126u64 {
                 true -> {
                     // Backward short `Jcc rel8` (0x70|cc rel8, 2 bytes instead of 6; no patch entry needed).
@@ -112,13 +112,13 @@ machine encode_terminator(
     text_store: @mutable [u8],
     target_arch: u8,
     selected_profile: u8,
-    is_entry_fn: bool,
+    is_entry_fn: bool8,
     frame_bytes: u64,
     spill_slot_count: u64,
-    has_calls: bool,
+    has_calls: bool8,
     callee_saved_mask: u32,
     emitted_block_count: u64,
-    has_next_block: bool,
+    has_next_block: bool8,
     next_block_id: u64,
     term: |bound_ir|::BoundTerminatorEntry,
     site: u64,
@@ -127,7 +127,7 @@ machine encode_terminator(
 ) -> |text|::EncodeCursor
     requires emitted_block_count <= |bound_ir|::MAX_BOUND_BLOCKS {
     let kind: u8 = term.terminator_kind;
-    let elide_fallthrough: bool = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS);
+    let elide_fallthrough: bool8 = |selections|::opt_selections_contains(workspace.selections, |catalog|::OPT_X86_ELIDE_FALLTHROUGH_JUMPS) == true;
     transition {
         kind == |machine_forms|::TERM_JUMP -> {
             // Fallthrough jump elision: when the jump target is the immediately following block,
@@ -171,9 +171,9 @@ machine encode_terminator(
                         encoded_count: cursor.encoded_count
                     },
                 false -> {
-                    let same_target: bool = term.taken_target_block == term.fallthrough_target_block;
-                    let fallthrough_is_next: bool = elide_fallthrough && has_next_block && term.fallthrough_target_block == next_block_id;
-                    let taken_is_next: bool = elide_fallthrough && has_next_block && term.taken_target_block == next_block_id;
+                    let same_target: bool8 = term.taken_target_block == term.fallthrough_target_block;
+                    let fallthrough_is_next: bool8 = elide_fallthrough && has_next_block && term.fallthrough_target_block == next_block_id;
+                    let taken_is_next: bool8 = elide_fallthrough && has_next_block && term.taken_target_block == next_block_id;
                     let emit_cond: u64 = match !fallthrough_is_next && taken_is_next {
                         true -> raw_cond ^ 64u64,
                         false -> raw_cond
@@ -182,9 +182,9 @@ machine encode_terminator(
                         true -> term.fallthrough_target_block,
                         false -> term.taken_target_block
                     };
-                    let needs_fallthrough_jmp: bool = !fallthrough_is_next && !taken_is_next;
+                    let needs_fallthrough_jmp: bool8 = !fallthrough_is_next && !taken_is_next;
                     let bit_idx: u8 = (emit_cond & 63u64) as u8;
-                    let is_tbnz: bool = (emit_cond & 64u64) != 0u64;
+                    let is_tbnz: bool8 = (emit_cond & 64u64) != 0u64;
                     match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
                         true ->
                             match term.condition_preg >= 16u8 {
@@ -302,7 +302,7 @@ machine encode_terminator(
                                                 false -> {
                                                     let b_patch: u64 = cursor.text_len;
                                                     let final_len: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_B, cursor.text_len, text_store);
-                                                    let ok_p: bool = final_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(
+                                                    let ok_p: bool8 = final_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(
                                                         workspace,
                                                         b_patch,
                                                         term.taken_target_block,
@@ -338,7 +338,7 @@ machine encode_terminator(
                                             let tb_word: u32 = tb_base | (b5 <<% 31u32) | (b40 <<% 19u32) | ((term.condition_preg & 31u8) as u32);
                                             let tb_patch: u64 = cursor.text_len;
                                             let after_tb: u64 = |text|::append_u32_le_text(tb_word, cursor.text_len, text_store);
-                                            let ok_tb: bool = after_tb <= |text|::REL32_SPAN && |patches|::record_branch_patch(
+                                            let ok_tb: bool8 = after_tb <= |text|::REL32_SPAN && |patches|::record_branch_patch(
                                                 workspace,
                                                 tb_patch,
                                                 branch_target,
@@ -366,7 +366,7 @@ machine encode_terminator(
                                                 true -> {
                                                     let b_patch: u64 = after_tb;
                                                     let final_len: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_B, after_tb, text_store);
-                                                    let ok_patches: bool = ok_tb && final_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(
+                                                    let ok_patches: bool8 = ok_tb && final_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(
                                                         workspace,
                                                         b_patch,
                                                         term.fallthrough_target_block,
@@ -399,9 +399,9 @@ machine encode_terminator(
             }
         },
         kind == |machine_forms|::TERM_COND_BRANCH || kind == |machine_forms|::TERM_FUSED_CMP_BRANCH -> {
-            let is_fused: bool = kind == |machine_forms|::TERM_FUSED_CMP_BRANCH;
+            let is_fused: bool8 = kind == |machine_forms|::TERM_FUSED_CMP_BRANCH;
             let raw_cond: u64 = term.branch_condition_kind;
-            let cond_valid: bool = match is_fused {
+            let cond_valid: bool8 = match is_fused {
                 true -> raw_cond >= 2u64 && raw_cond <= 11u64,
                 false -> raw_cond == 0u64 || raw_cond == 2u64 || raw_cond == 3u64
             };
@@ -418,9 +418,9 @@ machine encode_terminator(
                         true -> 2u64, // Default omitted non-fused branch condition to TERM_COND_NONZERO.
                         false -> raw_cond
                     };
-                    let same_target: bool = term.taken_target_block == term.fallthrough_target_block;
-                    let fallthrough_is_next: bool = elide_fallthrough && has_next_block && term.fallthrough_target_block == next_block_id;
-                    let taken_is_next: bool = elide_fallthrough && has_next_block && term.taken_target_block == next_block_id;
+                    let same_target: bool8 = term.taken_target_block == term.fallthrough_target_block;
+                    let fallthrough_is_next: bool8 = elide_fallthrough && has_next_block && term.fallthrough_target_block == next_block_id;
+                    let taken_is_next: bool8 = elide_fallthrough && has_next_block && term.taken_target_block == next_block_id;
                     let emit_cond: u64 = match !fallthrough_is_next && taken_is_next {
                         true -> |conditions|::invert_branch_cond_kind(cond_kind),
                         false -> cond_kind
@@ -429,10 +429,10 @@ machine encode_terminator(
                         true -> term.fallthrough_target_block,
                         false -> term.taken_target_block
                     };
-                    let needs_fallthrough_jmp: bool = !fallthrough_is_next && !taken_is_next;
+                    let needs_fallthrough_jmp: bool8 = !fallthrough_is_next && !taken_is_next;
                     match target_arch == |bound_ir|::BOUND_ARCH_X86_64 {
                         true -> {
-                            let preg_bad: bool = !is_fused && term.condition_preg >= 16u8;
+                            let preg_bad: bool8 = !is_fused && term.condition_preg >= 16u8;
                             match preg_bad {
                                 true ->
                                     |text|::EncodeCursor {
@@ -528,7 +528,7 @@ machine encode_terminator(
                             }
                         },
                         false -> {
-                            let preg_bad: bool = !is_fused && term.condition_preg > 30u8;
+                            let preg_bad: bool8 = !is_fused && term.condition_preg > 30u8;
                             match preg_bad {
                                 true ->
                                     |text|::EncodeCursor {
@@ -551,7 +551,7 @@ machine encode_terminator(
                                                 false -> {
                                                     let b_patch: u64 = cursor.text_len;
                                                     let final_len: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_B, cursor.text_len, text_store);
-                                                    let ok_p: bool = final_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(
+                                                    let ok_p: bool8 = final_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(
                                                         workspace,
                                                         b_patch,
                                                         term.taken_target_block,
@@ -577,7 +577,7 @@ machine encode_terminator(
                                                 }
                                             },
                                         false -> {
-                                            let use_cbz_cbnz: bool = !is_fused && (emit_cond == 2u64 || emit_cond == 3u64);
+                                            let use_cbz_cbnz: bool8 = !is_fused && (emit_cond == 2u64 || emit_cond == 3u64);
                                             let bcond_patch: u64 = cursor.text_len;
                                             let patch_kind: u8 = match {
                                                 use_cbz_cbnz && emit_cond == 3u64 -> |patches|::PATCH_ARM64_CBZ19,
@@ -594,7 +594,7 @@ machine encode_terminator(
                                                 _ -> |opcodes|::ARM64_OPC_BCOND | (patch_aux as u32)
                                             };
                                             let after_bcond: u64 = |text|::append_u32_le_text(placeholder_word, cursor.text_len, text_store);
-                                            let ok_bcond: bool = after_bcond <= |text|::REL32_SPAN && |patches|::record_branch_patch(
+                                            let ok_bcond: bool8 = after_bcond <= |text|::REL32_SPAN && |patches|::record_branch_patch(
                                                 workspace,
                                                 bcond_patch,
                                                 branch_target,
@@ -622,7 +622,7 @@ machine encode_terminator(
                                                 true -> {
                                                     let b_patch: u64 = after_bcond;
                                                     let final_len: u64 = |text|::append_u32_le_text(|opcodes|::ARM64_OPC_B, after_bcond, text_store);
-                                                    let ok_patches: bool = ok_bcond && final_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(
+                                                    let ok_patches: bool8 = ok_bcond && final_len <= |text|::REL32_SPAN && |patches|::record_branch_patch(
                                                         workspace,
                                                         b_patch,
                                                         term.fallthrough_target_block,

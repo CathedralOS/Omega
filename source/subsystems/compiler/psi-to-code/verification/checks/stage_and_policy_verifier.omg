@@ -46,19 +46,19 @@ public const EXCLUSION_ERR_WEAKER_POLICY: u32 = 1202u32;
 public const EXCLUSION_ERR_SERVICE_LOOKUP: u32 = 1203u32;
 
 public data PolicyCheckResult [copy] {
-    passed: bool;
+    passed: bool8;
     status_code: u32;
     detail_code: u32;
 }
 
 public data StageValidatorHandoffInput [copy] {
     name_count: u64;
-    enumerate_every: bool;
+    enumerate_every: bool8;
     target_id: u64;
     artifact_kind: u8;
-    root_target_op_ok: bool;
-    root_fixed_frame_ok: bool;
-    root_fact_transport_ok: bool;
+    root_target_op_ok: bool8;
+    root_fixed_frame_ok: bool8;
+    root_fact_transport_ok: bool8;
     component_count: u64;
 }
 
@@ -66,15 +66,15 @@ public data NumericIntrinsicInput [copy] {
     admitted_terminal: |numeric_admission|::TerminalExecutionIdentity;
     receiving_terminal: |numeric_admission|::TerminalExecutionIdentity;
     intrinsic_identity: |numeric_catalog|::CompilerIntrinsicExecutionIdentity;
-    has_boundary_format: bool;
+    has_boundary_format: bool8;
     boundary_format: u8;
-    has_meaning: bool;
+    has_meaning: bool8;
     meaning_identity: |numeric_catalog|::CompilerIntrinsicExecutionIdentity;
-    has_selected: bool;
+    has_selected: bool8;
     selected_identity: |numeric_catalog|::CompilerIntrinsicExecutionIdentity;
     boundary_id: u64;
     boundary_completion: u8;
-    boundary_unconditional_termination: bool;
+    boundary_unconditional_termination: bool8;
     requirement_id: u64;
 }
 
@@ -82,7 +82,7 @@ public data BehaviorExclusionPolicyInput [copy] {
     exclusions: |behavior_exclusions|::BehaviorExclusions;
     claimed_policy: |behavior_receipt|::CanonicalBehaviorExclusionSet;
     required_policy: |behavior_receipt|::CanonicalBehaviorExclusionSet;
-    check_service_lookup: bool;
+    check_service_lookup: bool8;
     lookup_identity_token: u64;
 }
 
@@ -160,7 +160,7 @@ public machine verify_numeric_intrinsic_admission(
     input: NumericIntrinsicInput,
     admitted_ops: @mutable [|numeric_admission|::AdmittedOperation],
     admitted_count: @mutable u64,
-    admitted_sorted: @mutable bool,
+    admitted_sorted: @mutable bool8,
     owner_plans: @[|numeric_selection|::PlanOwnerView],
     owner_rows: @[|numeric_selection|::SelectedRowOwnerView],
     external_providers: @[|numeric_selection|::ExternalProviderRow],
@@ -228,7 +228,7 @@ public machine verify_numeric_intrinsic_admission(
                                                 detail_code: owner_status as u32
                                             },
                                         false -> {
-                                            let schema_ok: bool = |numeric_signature|::boundary_contract_matches_selected_schema_sorted(
+                                            let schema_ok: bool8 = |numeric_signature|::boundary_contract_matches_selected_schema_sorted(
                                                 input.boundary_completion,
                                                 input.boundary_unconditional_termination,
                                                 sorted_plan_rows,
@@ -349,7 +349,7 @@ public machine verify_behavior_exclusion_policy(
     claimed_policy_text_pool: @[u8],
     required_policy_text_pool: @[u8]
 ) -> PolicyCheckResult {
-    let lookup_ok: bool = match input.check_service_lookup {
+    let lookup_ok: bool8 = match input.check_service_lookup {
         false -> true,
         true -> |behavior_exclusions|::service_for_exclusion(service_declarations, input.lookup_identity_token).status == |behavior_exclusions|::SVC_LOOKUP_OK
     };
@@ -360,7 +360,7 @@ public machine verify_behavior_exclusion_policy(
                 detail_code: 1u32
             },
         false -> {
-            let covers_ok: bool = |behavior_receipt|::canonical_set_covers(
+            let covers_ok: bool8 = |behavior_receipt|::canonical_set_covers(
                 input.claimed_policy,
                 claimed_policy_text_pool,
                 input.required_policy,

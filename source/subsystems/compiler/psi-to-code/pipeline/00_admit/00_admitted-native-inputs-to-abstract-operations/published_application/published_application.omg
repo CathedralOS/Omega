@@ -60,11 +60,11 @@ public data ExportedDataCandidate [copy] {
 
 public data MachineExportCandidate [copy] {
     machine_id: u64;
-    has_exact_name: bool;
+    has_exact_name: bool8;
     exact_name_hash: u64;
     leaf_name_hash: u64;
-    is_explicit_data_anchor: bool;
-    is_unit_zero_param: bool;
+    is_explicit_data_anchor: bool8;
+    is_unit_zero_param: bool8;
 }
 
 public data ExportResolution [copy] {
@@ -73,23 +73,23 @@ public data ExportResolution [copy] {
 }
 
 public data AnchorSelection [copy] {
-    found: bool;
+    found: bool8;
     machine_id: u64;
 }
 
 public data PublishedEntryCheck [copy] {
-    has_publication_metadata: bool;
-    has_target_profile: bool;
-    realization_program_matches: bool;
-    nomination_program_matches: bool;
-    nomination_target_matches: bool;
+    has_publication_metadata: bool8;
+    has_target_profile: bool8;
+    realization_program_matches: bool8;
+    nomination_program_matches: bool8;
+    nomination_target_matches: bool8;
 }
 
 public data CallbackActivationInput [copy] {
-    operation_reached: bool;
-    is_installed_interrupt_registrar: bool;
-    entry_admitted: bool;
-    has_boundary: bool;
+    operation_reached: bool8;
+    is_installed_interrupt_registrar: bool8;
+    entry_admitted: bool8;
+    has_boundary: bool8;
 }
 
 public machine export_match_none(
@@ -114,8 +114,8 @@ public machine resolve_shared_library_export(
     path_hash: u64,
     lookup_path_hash: u64,
     leaf_hash: u64,
-    path_is_unqualified: bool,
-    lookup_is_unqualified: bool,
+    path_is_unqualified: bool8,
+    lookup_is_unqualified: bool8,
     data_rows: @[ExportedDataCandidate],
     data_count: u64,
     machines: @[MachineExportCandidate],
@@ -148,7 +148,7 @@ public machine resolve_shared_library_export(
         target_hash: u64,
         path_hash: u64,
         leaf_hash: u64,
-        path_is_unqualified: bool,
+        path_is_unqualified: bool8,
         rows: @[ExportedDataCandidate],
         count: u64,
         index: u64,
@@ -160,7 +160,7 @@ public machine resolve_shared_library_export(
             false -> acc,
             true -> {
                 let row: ExportedDataCandidate = rows[index];
-                let hit: bool = row.target_hash == target_hash && (row.declaration_path_hash == path_hash || (path_is_unqualified && row.leaf_name_hash == leaf_hash));
+                let hit: bool8 = row.target_hash == target_hash && (row.declaration_path_hash == path_hash || (path_is_unqualified && row.leaf_name_hash == leaf_hash));
                 let next_acc: ExportMatchState = match hit {
                     true -> export_match_record(acc, row.data_id),
                     false -> acc
@@ -184,7 +184,7 @@ public machine resolve_shared_library_export(
             false -> acc,
             true -> {
                 let m: MachineExportCandidate = machines[index];
-                let hit: bool = m.has_exact_name && (m.exact_name_hash == path_hash || m.exact_name_hash == lookup_path_hash);
+                let hit: bool8 = m.has_exact_name && (m.exact_name_hash == path_hash || m.exact_name_hash == lookup_path_hash);
                 let next_acc: ExportMatchState = match hit {
                     true -> export_match_record(acc, m.machine_id),
                     false -> acc
@@ -196,7 +196,7 @@ public machine resolve_shared_library_export(
 
     machine scan_machines_leaf(
         leaf_hash: u64,
-        lookup_is_unqualified: bool,
+        lookup_is_unqualified: bool8,
         machines: @[MachineExportCandidate],
         count: u64,
         index: u64,
@@ -208,7 +208,7 @@ public machine resolve_shared_library_export(
             false -> acc,
             true -> {
                 let m: MachineExportCandidate = machines[index];
-                let hit: bool = m.has_exact_name && lookup_is_unqualified && m.leaf_name_hash == leaf_hash;
+                let hit: bool8 = m.has_exact_name && lookup_is_unqualified && m.leaf_name_hash == leaf_hash;
                 let next_acc: ExportMatchState = match hit {
                     true -> export_match_record(acc, m.machine_id),
                     false -> acc
@@ -235,7 +235,7 @@ public machine select_data_only_library_anchor(
         machines: @[MachineExportCandidate],
         count: u64,
         index: u64,
-        has_unit_zero: bool,
+        has_unit_zero: bool8,
         unit_zero_id: u64
     ) -> AnchorSelection
         requires count > 0u64 && count <= machines.length && index <= count
@@ -303,8 +303,8 @@ public machine classify_callback_activation(
 
 // 1:1 with `bind_component_export` guard.
 public machine validate_component_export_binding(
-    provider_matches_artifact: bool,
-    has_checked_declaration: bool
+    provider_matches_artifact: bool8,
+    has_checked_declaration: bool8
 ) -> u64 {
     match !provider_matches_artifact {
         true -> COMPONENT_ERR_PROVIDER_MISMATCH,
@@ -318,8 +318,8 @@ public machine validate_component_export_binding(
 
 // 1:1 with artifact authorization selection in `project_root`.
 public machine classify_artifact_authorization(
-    same_artifact_ptr: bool,
-    original_is_contained: bool
+    same_artifact_ptr: bool8,
+    original_is_contained: bool8
 ) -> u8 {
     match same_artifact_ptr {
         true -> AUTH_REUSE_ORIGINAL,
@@ -335,8 +335,8 @@ public data SharedLibraryExportRequest [copy] {
     path_hash: u64;
     lookup_path_hash: u64;
     leaf_hash: u64;
-    path_is_unqualified: bool;
-    lookup_is_unqualified: bool;
+    path_is_unqualified: bool8;
+    lookup_is_unqualified: bool8;
 }
 
 public data DataExportRelocationRange [copy] {
@@ -366,16 +366,16 @@ public data CallbackApplicationEntry [copy] {
     registrar_machine: u64;
     registrar_operation: u64;
     body_id: u64;
-    entry_admitted: bool;
-    has_boundary: bool;
+    entry_admitted: bool8;
+    has_boundary: bool8;
 }
 
 public data InterruptRegistrationCallbackEntry [copy] {
     machine_id: u64;
     operation_id: u64;
     body_id: u64;
-    entry_admitted: bool;
-    has_boundary: bool;
+    entry_admitted: bool8;
+    has_boundary: bool8;
 }
 
 public data ActiveCallbackCollection [copy] {
@@ -390,8 +390,8 @@ public data CallingApplicationEntry [copy] {
 }
 
 public data InboundCallbackCallingEntry [copy] {
-    entry_admitted: bool;
-    has_boundary: bool;
+    entry_admitted: bool8;
+    has_boundary: bool8;
     commitment_lo: u64;
     commitment_hi: u64;
     application_identity_hash: u64;
@@ -426,7 +426,7 @@ public data NamePosition [copy] {
 }
 
 data MachineDeclarationLookup [copy] {
-    found: bool;
+    found: bool8;
     proof_declaration_id: u64;
 }
 
@@ -437,7 +437,7 @@ data RegisterMachineResult [copy] {
 }
 
 data RelocationRangeLookup [copy] {
-    found: bool;
+    found: bool8;
     relocation_start: u64;
     relocation_count: u64;
 }
@@ -470,7 +470,7 @@ machine contains_u64(
     count: u64,
     needle: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= items.length && index <= count
     terminates by count - index {
     transition index < count {
@@ -518,7 +518,7 @@ machine register_shared_library_machine(
     root_count: u64
 ) -> RegisterMachineResult
     requires binding_count <= declaration_bindings.length && export_machine_count <= out_export_machines.length && root_count <= out_roots.length {
-    let already_present: bool = contains_u64(out_export_machines, export_machine_count, machine_id, 0u64);
+    let already_present: bool8 = contains_u64(out_export_machines, export_machine_count, machine_id, 0u64);
     let next_export_machines: u64 = match already_present {
         true -> export_machine_count,
         false ->
@@ -1064,7 +1064,7 @@ machine operation_site_less(
     lhs_operation: u64,
     rhs_machine: u64,
     rhs_operation: u64
-) -> bool {
+) -> bool8 {
     lhs_machine < rhs_machine || (lhs_machine == rhs_machine && lhs_operation < rhs_operation)
 }
 
@@ -1074,7 +1074,7 @@ public machine operation_site_present_sorted(
     count: u64,
     machine_id: u64,
     operation_id: u64
-) -> bool
+) -> bool8
     requires count <= sites.length {
     let idx: u64 = lower_bound(sites, count, machine_id, operation_id, 0u64, count);
     match idx < count {
@@ -1190,8 +1190,8 @@ public machine collect_active_callback_roots(
             false -> ActiveCallbackCollection { status: CALLBACK_COLLECTION_OK, active_count: active_count },
             true -> {
                 let cb: CallbackApplicationEntry = callbacks[index];
-                let reached: bool = operation_site_present_sorted(reached_operations, reached_count, cb.registrar_machine, cb.registrar_operation);
-                let is_interrupt: bool = operation_site_present_sorted(
+                let reached: bool8 = operation_site_present_sorted(reached_operations, reached_count, cb.registrar_machine, cb.registrar_operation);
+                let is_interrupt: bool8 = operation_site_present_sorted(
                     installed_interrupt_sites,
                     interrupt_site_count,
                     cb.registrar_machine,
@@ -1264,7 +1264,7 @@ public machine collect_active_callback_roots(
             false -> ActiveCallbackCollection { status: CALLBACK_COLLECTION_OK, active_count: active_count },
             true -> {
                 let entry: InterruptRegistrationCallbackEntry = interrupt_callbacks[index];
-                let reached: bool = operation_site_present_sorted(reached_operations, reached_count, entry.machine_id, entry.operation_id);
+                let reached: bool8 = operation_site_present_sorted(reached_operations, reached_count, entry.machine_id, entry.operation_id);
                 match !reached {
                     true ->
                         scan_interrupt_callbacks(
@@ -1310,7 +1310,7 @@ machine commitment_less(
     lhs_hi: u64,
     rhs_lo: u64,
     rhs_hi: u64
-) -> bool {
+) -> bool8 {
     lhs_hi < rhs_hi || (lhs_hi == rhs_hi && lhs_lo < rhs_lo)
 }
 
@@ -1378,7 +1378,7 @@ public machine merge_inbound_calling_applications(
     machine positions_are_sorted(
         positions: @[CommitmentPosition],
         count: u64
-    ) -> bool
+    ) -> bool8
         requires count <= positions.length {
         match count <= 1u64 {
             true -> true,
@@ -1389,7 +1389,7 @@ public machine merge_inbound_calling_applications(
             positions: @[CommitmentPosition],
             count: u64,
             index: u64
-        ) -> bool
+        ) -> bool8
             requires count <= positions.length && index >= 1u64 && index <= count
             terminates by count - index {
             transition index < count {
@@ -1423,7 +1423,7 @@ public machine merge_inbound_calling_applications(
         machine position_less(
             left: CommitmentPosition,
             right: CommitmentPosition
-        ) -> bool {
+        ) -> bool8 {
             match commitment_less(left.commitment_lo, left.commitment_hi, right.commitment_lo, right.commitment_hi) {
                 true -> true,
                 false -> left.commitment_hi == right.commitment_hi && left.commitment_lo == right.commitment_lo && left.position < right.position
@@ -1545,7 +1545,7 @@ public machine merge_inbound_calling_applications(
         commitment_hi: u64,
         application_identity_hash: u64,
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires count <= positions.length && calling_count <= calling.length && cursor <= count
         terminates by count - cursor {
         transition cursor < count {
@@ -1597,7 +1597,7 @@ public machine merge_inbound_calling_applications(
         out_calling: @mutable [CallingApplicationEntry],
         calling_count: u64,
         positions: @mutable [CommitmentPosition],
-        positions_ready: bool
+        positions_ready: bool8
     ) -> CallingMergeResult
         requires inbound_count <= callbacks.length && index <= inbound_count && calling_count <= out_calling.length && calling_count <= positions.length
         terminates by inbound_count - index {
@@ -1621,7 +1621,7 @@ public machine merge_inbound_calling_applications(
                             false -> {}
                         };
                         let first: u64 = commitment_lower_bound(positions, calling_count, cb.commitment_lo, cb.commitment_hi, 0u64, calling_count);
-                        let exists: bool = match first < calling_count {
+                        let exists: bool8 = match first < calling_count {
                             false -> false,
                             true ->
                                 bucket_contains_identity(
@@ -1712,7 +1712,7 @@ public machine resolve_provider_provenance_schemas(
     machine leaf_order_is_sorted(
         order: @[NamePosition],
         count: u64
-    ) -> bool
+    ) -> bool8
         requires count <= order.length {
         match count <= 1u64 {
             true -> true,
@@ -1723,7 +1723,7 @@ public machine resolve_provider_provenance_schemas(
             order: @[NamePosition],
             count: u64,
             index: u64
-        ) -> bool
+        ) -> bool8
             requires count <= order.length && index >= 1u64 && index <= count
             terminates by count - index {
             transition index < count {
@@ -1754,7 +1754,7 @@ public machine resolve_provider_provenance_schemas(
         machine leaf_order_less(
             left: NamePosition,
             right: NamePosition
-        ) -> bool {
+        ) -> bool8 {
             match left.name_hash < right.name_hash {
                 true -> true,
                 false -> left.name_hash == right.name_hash && left.position < right.position

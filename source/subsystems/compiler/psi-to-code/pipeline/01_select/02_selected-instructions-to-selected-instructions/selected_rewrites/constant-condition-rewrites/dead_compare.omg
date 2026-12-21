@@ -20,14 +20,14 @@ public const MAX_U64: u64 = 18446744073709551615u64;
 public data CompareOperand [copy] {
     operand: u16;
     vreg: u32;
-    is_use_only: bool;
-    has_fixed_view: bool;
-    has_tied_to: bool;
-    early_clobber: bool;
-    vreg_exists: bool;
+    is_use_only: bool8;
+    has_fixed_view: bool8;
+    has_tied_to: bool8;
+    early_clobber: bool8;
+    vreg_exists: bool8;
     vreg_class: u16;
     row_operand: u16;
-    row_is_use: bool;
+    row_is_use: bool8;
     row_class: u16;
 }
 
@@ -40,19 +40,19 @@ public data CompareInstructionInfo [copy] {
     operand_count: u8;
     op0: CompareOperand;
     op1: CompareOperand;
-    has_immediate: bool;
+    has_immediate: bool8;
     immediate_bits: u64;
     implicit_uses_len: u32;
     implicit_defs_start: u32;
     implicit_defs_len: u32;
     clobbers_start: u32;
     clobbers_len: u32;
-    row_valid: bool;
+    row_valid: bool8;
     row_operand_count: u8;
-    row_units_match: bool;
-    has_call: bool;
-    has_memory_access: bool;
-    is_vreg_origin: bool;
+    row_units_match: bool8;
+    has_call: bool8;
+    has_memory_access: bool8;
+    is_vreg_origin: bool8;
 }
 
 // Flat instruction-level unit/operand summary for CFG dead-unit and stable-path audits.
@@ -71,9 +71,9 @@ public data CfgInstSummary [copy] {
     operand_count: u8;
     op0_vreg: u32;
     op1_vreg: u32;
-    has_immediate: bool;
+    has_immediate: bool8;
     immediate_bits: u64;
-    canonical_compare: bool;
+    canonical_compare: bool8;
 }
 
 public data CfgBlockInfo [copy] {
@@ -103,7 +103,7 @@ public data ReachingUnitSites [copy] {
     unit: u16;
     sites_start: u32;
     sites_len: u32;
-    valid_reaching: bool;
+    valid_reaching: bool8;
 }
 
 public data BoundarySettlement [copy] {
@@ -134,7 +134,7 @@ public data DeadCompareAdmission [copy] {
 }
 
 public data StepCalcResult [copy] {
-    ok: bool;
+    ok: bool8;
     steps: u64;
 }
 
@@ -212,7 +212,7 @@ public machine compare_operand_arity(
 machine operand_canonical_use(
     op: CompareOperand,
     expected_pos: u16
-) -> bool {
+) -> bool8 {
     op.operand == expected_pos && op.is_use_only && !op.has_fixed_view && !op.has_tied_to && !op.early_clobber
 }
 
@@ -221,12 +221,12 @@ public machine canonical_compare_arity(
     info: CompareInstructionInfo
 ) -> u8 {
     let arity: u8 = compare_operand_arity(info.semantic_kind);
-    let has_effect: bool = info.implicit_defs_len > 0u32 || info.clobbers_len > 0u32;
+    let has_effect: bool8 = info.implicit_defs_len > 0u32 || info.clobbers_len > 0u32;
     transition arity == 0u8 || arity != info.operand_count || info.implicit_uses_len != 0u32 || !has_effect {
         true -> 0u8,
         false -> {
-            let op0_ok: bool = operand_canonical_use(info.op0, 0u16);
-            let op1_ok: bool = match arity == 2u8 {
+            let op0_ok: bool8 = operand_canonical_use(info.op0, 0u16);
+            let op1_ok: bool8 = match arity == 2u8 {
                 true -> operand_canonical_use(info.op1, 1u16),
                 false -> true
             };
@@ -246,8 +246,8 @@ public machine agree_compare_removal_row(
     transition !info.row_valid || info.row_operand_count != arity || !info.row_units_match {
         true -> DC_ERR_CONSTRAINT_MISMATCH,
         false -> {
-            let op0_row_ok: bool = info.op0.vreg_exists && info.op0.row_operand == info.op0.operand && info.op0.row_is_use && info.op0.row_class == info.op0.vreg_class;
-            let op1_row_ok: bool = match arity == 2u8 {
+            let op0_row_ok: bool8 = info.op0.vreg_exists && info.op0.row_operand == info.op0.operand && info.op0.row_is_use && info.op0.row_class == info.op0.vreg_class;
+            let op1_row_ok: bool8 = match arity == 2u8 {
                 true -> info.op1.vreg_exists && info.op1.row_operand == info.op1.operand && info.op1.row_is_use && info.op1.row_class == info.op1.vreg_class,
                 false -> true
             };
@@ -270,7 +270,7 @@ machine unit_slice_contains_loop(
     end: u64,
     target: u16,
     idx: u64
-) -> bool
+) -> bool8
     requires start <= idx && idx <= end && end <= units.length
     terminates by end - idx {
     transition idx < end {
@@ -289,7 +289,7 @@ public machine unit_range_contains(
     start: u32,
     len: u32,
     target: u16
-) -> bool {
+) -> bool8 {
     let s: u64 = start as u64;
     let l: u64 = len as u64;
     transition l == 0u64 {
@@ -308,7 +308,7 @@ machine vreg_slice_contains_loop(
     len: u64,
     target: u32,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= len && len <= vregs.length
     terminates by len - idx {
     transition idx < len {
@@ -323,7 +323,7 @@ machine vreg_slice_contains_loop(
 }
 
 public data CollectUnitsResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -331,7 +331,7 @@ machine is_strictly_sorted_u16(
     buf: @[u16],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= buf.length && idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -472,7 +472,7 @@ machine contains_sorted_u16(
     low_index: u64,
     remaining_span: u64,
     target: u16
-) -> bool
+) -> bool8
     requires low_index <= buf.length && remaining_span <= buf.length - low_index
     terminates by remaining_span {
     transition remaining_span > 0u64 {
@@ -610,7 +610,7 @@ machine scan_block_for_dead_unit(
             transition unit_range_contains(units, row.uses_start, row.uses_len, unit) {
                 true -> 2u8,
                 false -> {
-                    let killed: bool = unit_range_contains(units, row.defs_start, row.defs_len, unit) || unit_range_contains(
+                    let killed: bool8 = unit_range_contains(units, row.defs_start, row.defs_len, unit) || unit_range_contains(
                         units,
                         row.clobbers_start,
                         row.clobbers_len,
@@ -627,7 +627,7 @@ machine scan_block_for_dead_unit(
 }
 
 machine zero_bools_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     count: u64,
     idx: u64
 )
@@ -643,7 +643,7 @@ machine zero_bools_loop(
 }
 
 public data PushFrontierResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -678,7 +678,7 @@ machine audit_dead_unit_dfs(
     units: @[u16],
     succs: @[u32],
     unit: u16,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     frontier: @mutable [u32],
     frontier_len: u64,
     fuel: u64
@@ -769,7 +769,7 @@ public machine audit_dead_unit(
     block_index: u32,
     compare_index: u32,
     unit: u16,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     frontier: @mutable [u32]
 ) -> u8 {
     let b_idx: u64 = block_index as u64;
@@ -825,14 +825,14 @@ public machine audit_dead_unit(
 machine site_lt(
     a: EventSite,
     b: EventSite
-) -> bool {
+) -> bool8 {
     a.block_index < b.block_index || (a.block_index == b.block_index && a.position < b.position)
 }
 
 machine site_eq(
     a: EventSite,
     b: EventSite
-) -> bool {
+) -> bool8 {
     a.block_index == b.block_index && a.position == b.position
 }
 
@@ -841,7 +841,7 @@ machine valid_sorted_sites_loop(
     sites: @[EventSite],
     site_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= site_count && site_count <= sites.length
     terminates by site_count - idx {
     transition idx < site_count {
@@ -855,7 +855,7 @@ machine valid_sorted_sites_loop(
                     transition s.position > blocks[b].inst_len {
                         true -> false,
                         false -> {
-                            let order_ok: bool = match idx == 0u64 {
+                            let order_ok: bool8 = match idx == 0u64 {
                                 true -> true,
                                 false -> site_lt(sites[idx - 1u64], s)
                             };
@@ -876,7 +876,7 @@ public machine valid_sorted_unit_sites(
     blocks: @[CfgBlockInfo],
     sites: @[EventSite],
     site_count: u64
-) -> bool {
+) -> bool8 {
     transition site_count == 0u64 || site_count > sites.length {
         true -> false,
         false -> valid_sorted_sites_loop(blocks, sites, site_count, 0u64)
@@ -889,7 +889,7 @@ machine sites_contains_sorted_loop(
     upper_bound: u64,
     remaining_span: u64,
     target: EventSite
-) -> bool
+) -> bool8
     requires low_index <= upper_bound && upper_bound <= sites.length && remaining_span <= upper_bound - low_index
     terminates by remaining_span {
     transition remaining_span > 0u64 {
@@ -928,7 +928,7 @@ machine sites_contains_sorted(
     lo: u64,
     hi: u64,
     target: EventSite
-) -> bool
+) -> bool8
     requires lo <= hi && hi <= sites.length {
     sites_contains_sorted_loop(sites, lo, hi, hi - lo, target)
 }
@@ -939,7 +939,7 @@ machine inst_writes_any_vreg_loop(
     idx: u64,
     audited: @[u32],
     audited_len: u64
-) -> bool
+) -> bool8
     requires idx <= end && end <= written_vregs.length && audited_len <= audited.length
     terminates by end - idx {
     transition idx < end {
@@ -958,7 +958,7 @@ machine inst_writes_audited(
     written_vregs: @[u32],
     audited: @[u32],
     audited_len: u64
-) -> bool
+) -> bool8
     requires audited_len <= audited.length {
     let ws: u64 = row.writes_start as u64;
     let wl: u64 = row.writes_len as u64;
@@ -981,7 +981,7 @@ machine same_block_stable_loop(
     pos: u64,
     audited: @[u32],
     audited_len: u64
-) -> bool
+) -> bool8
     requires pos <= end_pos && base <= insts.length && end_pos <= insts.length - base && audited_len <= audited.length
     terminates by end_pos - pos {
     transition pos < end_pos {
@@ -996,7 +996,7 @@ machine same_block_stable_loop(
 }
 
 public data PushSiteFrontierResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -1024,7 +1024,7 @@ machine push_pred_edges_loop(
                 false -> {
                     let ps: u64 = edge.param_start as u64;
                     let pl: u64 = edge.param_len as u64;
-                    let param_clobber: bool = match pl == 0u64 {
+                    let param_clobber: bool8 = match pl == 0u64 {
                         true -> false,
                         false ->
                             match ps > edge_params.length || pl > edge_params.length - ps {
@@ -1071,11 +1071,11 @@ machine audit_stable_paths_dfs(
     unit_site_count: u64,
     audited: @[u32],
     audited_len: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     frontier: @mutable [EventSite],
     frontier_len: u64,
     fuel: u64
-) -> bool
+) -> bool8
     requires unit_site_count <= unit_sites.length && audited_len <= audited.length && frontier_len <= frontier.length
     terminates by fuel {
     transition frontier_len == 0u64 {
@@ -1120,7 +1120,7 @@ machine audit_stable_paths_dfs(
                                                     ),
                                                 false -> {
                                                     visited[flat_idx] = true;
-                                                    let hit_barrier: bool = !site_eq(site, compare_site) && sites_contains_sorted(
+                                                    let hit_barrier: bool8 = !site_eq(site, compare_site) && sites_contains_sorted(
                                                         unit_sites,
                                                         0u64,
                                                         unit_site_count,
@@ -1244,9 +1244,9 @@ public machine audit_stable_paths(
     unit_site_count: u64,
     audited: @[u32],
     audited_len: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     frontier: @mutable [EventSite]
-) -> bool {
+) -> bool8 {
     let b: u64 = block_index as u64;
     transition b >= blocks.length || audited_len > audited.length || unit_site_count == 0u64 || unit_site_count > unit_sites.length || !valid_sorted_unit_sites(
             blocks,
@@ -1261,7 +1261,7 @@ public machine audit_stable_paths(
             transition c_pos >= (blk.inst_len as u64) || base > insts.length || c_pos >= insts.length - base {
                 true -> false,
                 false -> {
-                    let same_block_fast: bool = unit_site_count == 1u64 && unit_sites[0u64].block_index == block_index && unit_sites[0u64].position < compare_index;
+                    let same_block_fast: bool8 = unit_site_count == 1u64 && unit_sites[0u64].block_index == block_index && unit_sites[0u64].position < compare_index;
                     transition same_block_fast {
                         true -> {
                             let start_pos: u64 = (unit_sites[0u64].position as u64) + 1u64;
@@ -1409,7 +1409,7 @@ machine audit_all_dead_units_loop(
     cmp_units: @[u16],
     cmp_unit_count: u64,
     idx: u64,
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     frontier: @mutable [u32]
 ) -> u8
     requires idx <= cmp_unit_count && cmp_unit_count <= cmp_units.length
@@ -1437,7 +1437,7 @@ public machine admit_dead_compare(
     acc: DeadCompareAccounting,
     budget: u64,
     cmp_units_scratch: @mutable [u16],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     frontier: @mutable [u32]
 ) -> DeadCompareAdmission {
     let fail_adm: DeadCompareAdmission = DeadCompareAdmission {
@@ -1551,13 +1551,13 @@ public machine admit_dead_compare(
 }
 
 public data CompareSideRight [copy] {
-    is_literal: bool;
+    is_literal: bool8;
     vreg: u32;
     literal_bits: u64;
 }
 
 public data CompareSidesResult [copy] {
-    ok: bool;
+    ok: bool8;
     left_vreg: u32;
     right: CompareSideRight;
 }
@@ -1565,10 +1565,10 @@ public data CompareSidesResult [copy] {
 // Mirrors `equivalent/admission.rs::compare_sides`.
 public machine extract_compare_sides(
     semantic_kind: u8,
-    canonical_compare: bool,
+    canonical_compare: bool8,
     op0_vreg: u32,
     op1_vreg: u32,
-    has_immediate: bool,
+    has_immediate: bool8,
     immediate_bits: u64
 ) -> CompareSidesResult {
     let bad: CompareSidesResult = CompareSidesResult {
@@ -1609,13 +1609,13 @@ public machine extract_compare_sides(
 }
 
 public data LiteralLookup [copy] {
-    ok: bool;
+    ok: bool8;
     bits: u64;
 }
 
 machine lookup_vreg_literal(
     vreg: u32,
-    vreg_has_lit: @[bool],
+    vreg_has_lit: @[bool8],
     vreg_lit_bits: @[u64]
 ) -> LiteralLookup {
     let idx: u64 = vreg as u64;
@@ -1627,7 +1627,7 @@ machine lookup_vreg_literal(
 
 machine lookup_right_bits(
     side: CompareSideRight,
-    vreg_has_lit: @[bool],
+    vreg_has_lit: @[bool8],
     vreg_lit_bits: @[u64]
 ) -> LiteralLookup {
     transition side.is_literal {
@@ -1637,7 +1637,7 @@ machine lookup_right_bits(
 }
 
 public data AgreementResult [copy] {
-    agrees: bool;
+    agrees: bool8;
     audited_len: u64;
 }
 
@@ -1666,7 +1666,7 @@ public machine compare_site_agrees(
     mode: u8,
     victim: CompareInstructionInfo,
     site: CfgInstSummary,
-    vreg_has_lit: @[bool],
+    vreg_has_lit: @[bool8],
     vreg_lit_bits: @[u64],
     audited: @mutable [u32],
     audited_len: u64
@@ -1678,13 +1678,13 @@ public machine compare_site_agrees(
         false -> {
             transition mode == SHADOW_MODE_REDUNDANT {
                 true -> {
-                    let same_kind: bool = site.semantic_kind == victim.semantic_kind && site.operand_count == victim.operand_count;
-                    let same_imm: bool = match victim.semantic_kind == |cb|::SEM_COMPARE_I64_IMM {
+                    let same_kind: bool8 = site.semantic_kind == victim.semantic_kind && site.operand_count == victim.operand_count;
+                    let same_imm: bool8 = match victim.semantic_kind == |cb|::SEM_COMPARE_I64_IMM {
                         true -> site.has_immediate == victim.has_immediate && site.immediate_bits == victim.immediate_bits,
                         false -> true
                     };
-                    let same_op0: bool = site.op0_vreg == victim.op0.vreg;
-                    let same_op1: bool = match victim.operand_count == 2u8 {
+                    let same_op0: bool8 = site.op0_vreg == victim.op0.vreg;
+                    let same_op1: bool8 = match victim.operand_count == 2u8 {
                         true -> site.op1_vreg == victim.op1.vreg,
                         false -> true
                     };
@@ -1738,7 +1738,7 @@ public machine compare_site_agrees(
                             transition !left_res.agrees || left_res.audited_len > audited.length {
                                 true -> fail,
                                 false -> {
-                                    let same_right_reg: bool = !v_sides.right.is_literal && !s_sides.right.is_literal && v_sides.right.vreg == s_sides.right.vreg;
+                                    let same_right_reg: bool8 = !v_sides.right.is_literal && !s_sides.right.is_literal && v_sides.right.vreg == s_sides.right.vreg;
                                     transition same_right_reg {
                                         true -> push_unique_vreg(audited, left_res.audited_len, v_sides.right.vreg),
                                         false -> {
@@ -1782,7 +1782,7 @@ machine is_strictly_sorted_sites(
     buf: @[EventSite],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= buf.length && idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -1948,7 +1948,7 @@ machine append_site_with_compaction(
 }
 
 public data ShadowSitesCheck [copy] {
-    ok: bool;
+    ok: bool8;
     unit_sites_len: u64;
     audited_len: u64;
 }
@@ -1959,10 +1959,10 @@ machine check_shadow_unit_sites_loop(
     blocks: @[CfgBlockInfo],
     insts: @[CfgInstSummary],
     units: @[u16],
-    vreg_has_lit: @[bool],
+    vreg_has_lit: @[bool8],
     vreg_lit_bits: @[u64],
     unit: u16,
-    defined: bool,
+    defined: bool8,
     all_sites: @[EventSite],
     site_end: u64,
     idx: u64,
@@ -1997,8 +1997,8 @@ machine check_shadow_unit_sites_loop(
                         false -> fail,
                         true -> {
                             let ev: CfgInstSummary = insts[flat_idx];
-                            let ev_def: bool = unit_range_contains(units, ev.defs_start, ev.defs_len, unit);
-                            let ev_clob: bool = unit_range_contains(units, ev.clobbers_start, ev.clobbers_len, unit);
+                            let ev_def: bool8 = unit_range_contains(units, ev.defs_start, ev.defs_len, unit);
+                            let ev_clob: bool8 = unit_range_contains(units, ev.clobbers_start, ev.clobbers_len, unit);
                             transition defined {
                                 true -> {
                                     transition !ev_def || ev_clob {
@@ -2086,7 +2086,7 @@ machine audit_shadowed_units_loop(
     written_vregs: @[u32],
     pred_edges: @[PredEdgeInfo],
     edge_params: @[u32],
-    vreg_has_lit: @[bool],
+    vreg_has_lit: @[bool8],
     vreg_lit_bits: @[u64],
     reaching: @[ReachingUnitSites],
     all_sites: @[EventSite],
@@ -2095,7 +2095,7 @@ machine audit_shadowed_units_loop(
     idx: u64,
     unit_sites_scratch: @mutable [EventSite],
     audited_scratch: @mutable [u32],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     frontier: @mutable [EventSite]
 ) -> u8
     requires idx <= cmp_unit_count && cmp_unit_count <= cmp_units.length
@@ -2114,7 +2114,7 @@ machine audit_shadowed_units_loop(
                     transition !rec.valid_reaching || sl == 0u64 || ss > all_sites.length || sl > all_sites.length - ss {
                         true -> DC_ERR_UNSUPPORTED_USE,
                         false -> {
-                            let defined: bool = unit_range_contains(units, victim.implicit_defs_start, victim.implicit_defs_len, unit);
+                            let defined: bool8 = unit_range_contains(units, victim.implicit_defs_start, victim.implicit_defs_len, unit);
                             let checked: ShadowSitesCheck = check_shadow_unit_sites_loop(
                                 mode,
                                 victim,
@@ -2136,7 +2136,7 @@ machine audit_shadowed_units_loop(
                             transition !checked.ok {
                                 true -> DC_ERR_UNSUPPORTED_USE,
                                 false -> {
-                                    let paths_ok: bool = match defined {
+                                    let paths_ok: bool8 = match defined {
                                         true ->
                                             audit_stable_paths(
                                                 blocks,
@@ -2201,7 +2201,7 @@ public machine admit_shadowed_compare(
     written_vregs: @[u32],
     pred_edges: @[PredEdgeInfo],
     edge_params: @[u32],
-    vreg_has_lit: @[bool],
+    vreg_has_lit: @[bool8],
     vreg_lit_bits: @[u64],
     reaching: @[ReachingUnitSites],
     all_sites: @[EventSite],
@@ -2210,11 +2210,11 @@ public machine admit_shadowed_compare(
     cmp_units_scratch: @mutable [u16],
     unit_sites_scratch: @mutable [EventSite],
     audited_scratch: @mutable [u32],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     frontier: @mutable [EventSite]
 ) -> DeadCompareAdmission {
     let arity: u8 = canonical_compare_arity(info);
-    let sides_ok: bool = match mode == SHADOW_MODE_EQUIVALENT {
+    let sides_ok: bool8 = match mode == SHADOW_MODE_EQUIVALENT {
         true -> extract_compare_sides(info.semantic_kind, arity > 0u8, info.op0.vreg, info.op1.vreg, info.has_immediate, info.immediate_bits).ok,
         false -> arity > 0u8
     };

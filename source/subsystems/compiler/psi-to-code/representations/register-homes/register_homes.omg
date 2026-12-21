@@ -29,7 +29,7 @@ public data RegisterHomePlan [copy] {
 
 public data RegisterHomePlanHandle [copy] {
     plan_id: u64;
-    alive: bool;
+    alive: bool8;
 }
 
 public data FunctionFixedPrecoloredSegmentHomes [copy] {
@@ -79,7 +79,7 @@ public data AllocatedCalleeSavedRequirementPlan [copy] {
 
 public machine register_home_plan_handle_of(
     plan_id: u64,
-    alive: bool
+    alive: bool8
 ) -> RegisterHomePlanHandle {
     RegisterHomePlanHandle { plan_id: plan_id, alive: alive }
 }
@@ -87,30 +87,30 @@ public machine register_home_plan_handle_of(
 public machine register_home_plan_handle_names(
     handle: RegisterHomePlanHandle,
     plan_id: u64,
-    structurally_equal: bool
-) -> bool {
+    structurally_equal: bool8
+) -> bool8 {
     handle.plan_id == plan_id || (handle.alive && structurally_equal)
 }
 
 public machine register_home_plan_handles_eq(
     left: RegisterHomePlanHandle,
     right: RegisterHomePlanHandle,
-    structurally_equal: bool
-) -> bool {
+    structurally_equal: bool8
+) -> bool8 {
     left.plan_id == right.plan_id || (left.alive && right.alive && structurally_equal)
 }
 
 public machine virtual_register_home_eq(
     a: @|rec|::VirtualRegisterHome,
     b: @|rec|::VirtualRegisterHome
-) -> bool {
+) -> bool8 {
     a.virtual_register == b.virtual_register && a.class_id == b.class_id && a.view == b.view
 }
 
 machine virtual_register_home_slice_eq(
     a: @[|rec|::VirtualRegisterHome],
     b: @[|rec|::VirtualRegisterHome]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         true -> walk(a, b, 0u64),
         _ -> false
@@ -120,7 +120,7 @@ machine virtual_register_home_slice_eq(
         a: @[|rec|::VirtualRegisterHome],
         b: @[|rec|::VirtualRegisterHome],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= a.length
         requires a.length == b.length
         terminates by a.length - i {
@@ -140,7 +140,7 @@ machine function_register_homes_eq(
     b: @|rec|::FunctionRegisterHomes,
     homes_a: @[|rec|::VirtualRegisterHome],
     homes_b: @[|rec|::VirtualRegisterHome]
-) -> bool {
+) -> bool8 {
     match a.machine == b.machine && |rv|::range_valid(a.assignments, homes_a.length) && |rv|::range_valid(b.assignments, homes_b.length) {
         true -> virtual_register_home_slice_eq(@homes_a[a.assignments.start..a.assignments.end], @homes_b[b.assignments.start..b.assignments.end]),
         _ -> false
@@ -152,7 +152,7 @@ machine function_register_homes_slice_eq(
     b: @[|rec|::FunctionRegisterHomes],
     homes_a: @[|rec|::VirtualRegisterHome],
     homes_b: @[|rec|::VirtualRegisterHome]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         true -> walk(a, b, homes_a, homes_b, 0u64),
         _ -> false
@@ -164,7 +164,7 @@ machine function_register_homes_slice_eq(
         homes_a: @[|rec|::VirtualRegisterHome],
         homes_b: @[|rec|::VirtualRegisterHome],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= a.length
         requires a.length == b.length
         terminates by a.length - i {
@@ -188,7 +188,7 @@ public machine register_home_plan_eq(
     funcs_b: @[|rec|::FunctionRegisterHomes],
     homes_a: @[|rec|::VirtualRegisterHome],
     homes_b: @[|rec|::VirtualRegisterHome]
-) -> bool {
+) -> bool8 {
     match |man|::digest32_eq(@a.register_environment, @b.register_environment) && |man|::digest32_eq(@a.allocator_availability, @b.allocator_availability)
             && |rv|::range_valid(a.functions, funcs_a.length) && |rv|::range_valid(b.functions, funcs_b.length) {
         true ->
@@ -220,7 +220,7 @@ public machine register_home_plan_function(
 public machine callee_saved_witness_eq(
     a: @|rec|::CalleeSavedModificationWitness,
     b: @|rec|::CalleeSavedModificationWitness
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.block == b.block && a.instruction == b.instruction && match a.kind {
         0u8 -> a.operand == b.operand && a.virtual_register == b.virtual_register && a.home_view == b.home_view && a.write_semantics == b.write_semantics,
         1u8 -> true,
@@ -291,20 +291,20 @@ public machine register_homes_literal_fold_policy_single(
 public machine register_homes_literal_fold_policy_contains(
     self_policy: |lf|::LiteralFoldPolicy,
     other: |lf|::LiteralFoldPolicy
-) -> bool {
+) -> bool8 {
     |lf|::literal_fold_policy_contains(self_policy, other)
 }
 
 public machine register_homes_manifest_digest32_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     |man|::digest32_eq(a, b)
 }
 
 public machine register_homes_fixed_view_copy_destination_eq(
     a: @|rec|::FixedViewCopyDestination,
     b: @|rec|::FixedViewCopyDestination
-) -> bool {
+) -> bool8 {
     |rec|::fixed_view_copy_destination_eq(a, b)
 }

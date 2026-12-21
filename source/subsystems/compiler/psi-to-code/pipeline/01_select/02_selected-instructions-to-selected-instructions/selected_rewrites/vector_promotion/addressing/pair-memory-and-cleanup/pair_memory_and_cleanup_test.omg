@@ -15,7 +15,7 @@ public machine run_pair_memory_and_cleanup_test<const Test: PairMemoryAndCleanup
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -132,7 +132,7 @@ public machine test_pair_memory_load_store_and_remaps()
             writes_vreg: 0u32
         }
     ];
-    mutable removed: [bool; 6] = [false, false, false, false, false, false];
+    mutable removed: [bool8; 6] = [false, false, false, false, false, false];
     mutable origin_remaps: [|pm|::OriginRemap; 8] = [
         empty_origin,
         empty_origin,
@@ -188,7 +188,7 @@ public machine test_pair_memory_load_store_and_remaps()
 
     // Apply O(1) memory access remaps: read access on deleted load 3 -> 1, write access on deleted store 4 -> 6.
     mutable access_insts: [u32; 3] = [3u32, 4u32, 4u32];
-    let access_is_write: [bool; 3] = [false, true, false];
+    let access_is_write: [bool8; 3] = [false, true, false];
     let updated: u64 = |pm|::apply_mem_remaps(@mutable access_insts[..], @access_is_write[..], @mem_remaps[..]);
     require_true(updated == 2u64);
     require_true(access_insts[0u64] == 1u32);
@@ -226,7 +226,7 @@ public machine test_pair_memory_load_store_and_remaps()
             writes_vreg: 0u32
         }
     ];
-    mutable small_removed: [bool; 2] = [false, false];
+    mutable small_removed: [bool8; 2] = [false, false];
     mutable tiny_origins: [|pm|::OriginRemap; 2] = [empty_origin, empty_origin];
     mutable tiny_mems: [|pm|::MemRemap; 8] = [
         empty_mem,
@@ -311,9 +311,9 @@ public machine test_cleanup_bool_fold_dead_cmp_and_interval_cover()
         }
     ];
     let use_counts: [u32; 4] = [0u32, 0u32, 1u32, 0u32];
-    let multi_def: [bool; 4] = [false, false, false, false];
-    let protected_origin: [bool; 6] = [false, false, false, false, false, false];
-    mutable removed: [bool; 4] = [true, true, true, true];
+    let multi_def: [bool8; 4] = [false, false, false, false];
+    let protected_origin: [bool8; 6] = [false, false, false, false, false, false];
+    mutable removed: [bool8; 4] = [true, true, true, true];
 
     // Dirty `removed` buffer is cleared before marking.
     let dead_count: u64 = |cl|::mark_dead_booleans_and_compares(
@@ -334,7 +334,7 @@ public machine test_cleanup_bool_fold_dead_cmp_and_interval_cover()
     require_true(!removed[3u64]);
 
     // Negative twin (#19184): settled block clears dirty `removed` and deletes nothing.
-    mutable settled_removed: [bool; 4] = [true, true, true, true];
+    mutable settled_removed: [bool8; 4] = [true, true, true, true];
     let settled_dead: u64 = |cl|::mark_dead_booleans_and_compares(
         @insts[..],
         @use_counts[..],
@@ -352,8 +352,8 @@ public machine test_cleanup_bool_fold_dead_cmp_and_interval_cover()
     // but preserved when flags are live into a successor block even though the trailing MaterializeEqual is dead.
     let tail_cmp_insts: [|cl|::CleanupInst; 2] = [insts[0u64], insts[1u64]];
     let tail_uses: [u32; 2] = [0u32, 0u32];
-    let tail_md: [bool; 2] = [false, false];
-    mutable tail_rem: [bool; 2] = [false, false];
+    let tail_md: [bool8; 2] = [false, false];
+    mutable tail_rem: [bool8; 2] = [false, false];
     let tail_dead_ok: u64 = |cl|::mark_dead_booleans_and_compares(
         @tail_cmp_insts[..],
         @tail_uses[..],
@@ -392,7 +392,7 @@ public machine test_cleanup_bool_fold_dead_cmp_and_interval_cover()
         true,
         @mutable removed[..]
     ) == 0u64);
-    let short_md: [bool; 1] = [false];
+    let short_md: [bool8; 1] = [false];
     require_true(|cl|::mark_dead_booleans_and_compares(
         @insts[..],
         @use_counts[..],
@@ -404,7 +404,7 @@ public machine test_cleanup_bool_fold_dead_cmp_and_interval_cover()
         true,
         @mutable removed[..]
     ) == 0u64);
-    let short_prot: [bool; 1] = [false];
+    let short_prot: [bool8; 1] = [false];
     require_true(|cl|::mark_dead_booleans_and_compares(
         @insts[..],
         @use_counts[..],
@@ -416,7 +416,7 @@ public machine test_cleanup_bool_fold_dead_cmp_and_interval_cover()
         true,
         @mutable removed[..]
     ) == 0u64);
-    mutable short_removed: [bool; 2] = [false, false];
+    mutable short_removed: [bool8; 2] = [false, false];
     require_true(|cl|::mark_dead_booleans_and_compares(
         @insts[..],
         @use_counts[..],
@@ -431,7 +431,7 @@ public machine test_cleanup_bool_fold_dead_cmp_and_interval_cover()
 
     // 2. Fallthrough inversion cycle check.
     let pred_counts: [u32; 4] = [0u32, 0u32, 1u32, 0u32];
-    let has_next: [bool; 4] = [false, true, false, true];
+    let has_next: [bool8; 4] = [false, true, false, true];
     let next_blk: [u32; 4] = [0u32, 2u32, 0u32, 1u32];
     require_true(!|cl|::can_invert_fallthrough(1u32, 0u32, 3u32, 2u32, @pred_counts[..], @has_next[..], @next_blk[..], 2u64));
     let acyclic_next: [u32; 4] = [0u32, 2u32, 0u32, 2u32];
@@ -523,7 +523,7 @@ public machine test_pair_memory_and_cleanup_fail_closed()
             writes_vreg: 0u32
         }
     ];
-    mutable rem3: [bool; 3] = [false, false, false];
+    mutable rem3: [bool8; 3] = [false, false, false];
     mutable orig4: [|pm|::OriginRemap; 4] = [empty_origin, empty_origin, empty_origin, empty_origin];
     mutable mem4: [|pm|::MemRemap; 4] = [empty_mem, empty_mem, empty_mem, empty_mem];
     let unknown_out: |pm|::PairOutcome = |pm|::pair_adjacent_block_instructions(
@@ -577,7 +577,7 @@ public machine test_pair_memory_and_cleanup_fail_closed()
             writes_vreg: 0u32
         }
     ];
-    mutable rem2: [bool; 2] = [false, false];
+    mutable rem2: [bool8; 2] = [false, false];
     let dup_out: |pm|::PairOutcome = |pm|::pair_adjacent_block_instructions(
         @mutable dup_ids[..],
         @mutable rem2[..],
@@ -636,9 +636,9 @@ public machine test_pair_memory_and_cleanup_fail_closed()
         }
     ];
     let uses2: [u32; 2] = [0u32, 0u32];
-    let md2: [bool; 2] = [false, false];
-    let prot3: [bool; 3] = [false, false, false];
-    mutable dirty_short_removed: [bool; 1] = [true];
+    let md2: [bool8; 2] = [false, false];
+    let prot3: [bool8; 3] = [false, false, false];
+    mutable dirty_short_removed: [bool8; 1] = [true];
     let aborted: u64 = |cl|::mark_dead_booleans_and_compares(
         @two_insts[..],
         @uses2[..],

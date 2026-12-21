@@ -109,20 +109,20 @@ public data ScalarDescriptor [copy] {
     kind: u8;
     sign: u8;
     bit_width: u16;
-    is_compare_exchange_only: bool;
-    is_atomic_supported: bool;
+    is_compare_exchange_only: bool8;
+    is_atomic_supported: bool8;
 }
 
 public data ValueShape [copy] {
     byte_size: u32;
     alignment: u16;
-    is_valid: bool;
+    is_valid: bool8;
 }
 
 public data RuntimeIndex [copy] {
     index_value: u64;
     stride: u32;
-    has_extent: bool;
+    has_extent: bool8;
     extent: u64;
     obligation_identity: u64;
 }
@@ -131,7 +131,7 @@ public data StorageProjection [copy] {
     byte_offset: u32;
     index_start: u64;
     index_count: u64;
-    scalar_descriptor: bool;
+    scalar_descriptor: bool8;
 }
 
 public data PathSegment [copy] {
@@ -150,13 +150,13 @@ public data StructuralTypeRow [copy] {
     shape_kind: u8;
     shape: ValueShape;
     shape_layout_error: u8;
-    has_scalar_storage: bool;
+    has_scalar_storage: bool8;
     scalar: ScalarDescriptor;
-    has_scalar_restriction: bool;
+    has_scalar_restriction: bool8;
     scalar_restriction_field_kind: u8;
     element_or_referent_type: u64;
     access_kind: u8;
-    has_literal_length: bool;
+    has_literal_length: bool8;
     literal_length: u64;
     byte_carrier_kind: u8;
     byte_capacity: u64;
@@ -168,14 +168,14 @@ public data StructuralTypeRow [copy] {
     case_count: u64;
     common_layout_start: u64;
     common_layout_count: u64;
-    has_sum_layout: bool;
+    has_sum_layout: bool8;
     sum_layout_error: u8;
 }
 
 public data StructuralFieldRow [copy] {
     field_identity: u32;
     field_identifier: u32;
-    is_erased_relevance: bool;
+    is_erased_relevance: bool8;
     field_type_kind: u8;
     scalar: ScalarDescriptor;
     structural_target: u64;
@@ -185,7 +185,7 @@ public data StructuralFieldRow [copy] {
     byte_capacity: u64;
     storage_kind: u8;
     storage_byte_offset: u64;
-    has_stored_scalar: bool;
+    has_stored_scalar: bool8;
     stored_scalar: ScalarDescriptor;
     storage_element_stride: u64;
     fragment_start: u64;
@@ -221,18 +221,18 @@ public data StructuralParameterRow [copy] {
 }
 
 public data CheckedU32Result [copy] {
-    valid: bool;
+    valid: bool8;
     value: u32;
 }
 
 public data ByteEnvelopeResult [copy] {
-    valid: bool;
+    valid: bool8;
     start_offset: u64;
     byte_width: u64;
 }
 
 public data TypeRowLookupResult [copy] {
-    found: bool;
+    found: bool8;
     row_index: u64;
     row: StructuralTypeRow;
 }
@@ -244,7 +244,7 @@ public data ShapeLookupResult [copy] {
 }
 
 public data ScalarLookupResult [copy] {
-    found: bool;
+    found: bool8;
     scalar: ScalarDescriptor;
 }
 
@@ -264,14 +264,14 @@ public data SumLayoutLookupResult [copy] {
 }
 
 public data BorrowedSliceElementResult [copy] {
-    found: bool;
+    found: bool8;
     element_type: u64;
 }
 
 public data BorrowedElementIndexResult [copy] {
-    valid: bool;
+    valid: bool8;
     fixed_offset: u32;
-    has_selector: bool;
+    has_selector: bool8;
     selector: RuntimeIndex;
     remaining_start: u64;
 }
@@ -301,62 +301,62 @@ public machine empty_scalar_descriptor(
 
 public machine is_valid_access_kind(
     access_kind: u8
-) -> bool {
+) -> bool8 {
     access_kind <= ACCESS_WRITE_ONLY_BORROW
 }
 
 public machine is_valid_optional_access_kind(
     access_kind: u8
-) -> bool {
+) -> bool8 {
     access_kind <= ACCESS_NONE
 }
 
 public machine is_valid_shape_kind(
     shape_kind: u8
-) -> bool {
+) -> bool8 {
     shape_kind <= SHAPE_KIND_BORROWING_OPAQUE
 }
 
 public machine is_valid_field_type_kind(
     field_type_kind: u8
-) -> bool {
+) -> bool8 {
     field_type_kind <= FIELD_TYPE_ERASED
 }
 
 public machine is_valid_storage_kind(
     storage_kind: u8
-) -> bool {
+) -> bool8 {
     storage_kind <= STORAGE_KIND_FRAGMENTED
 }
 
 public machine is_valid_segment_kind(
     segment_kind: u8
-) -> bool {
+) -> bool8 {
     segment_kind <= SEGMENT_KIND_ALL_ELEMENTS
 }
 
 public machine is_valid_byte_carrier_kind(
     byte_carrier_kind: u8
-) -> bool {
+) -> bool8 {
     byte_carrier_kind <= BYTE_CARRIER_BORROWED_VIEW
 }
 
 public machine is_borrowed_byte_carrier(
     byte_carrier_kind: u8
-) -> bool {
+) -> bool8 {
     byte_carrier_kind == BYTE_CARRIER_BOUNDED_VIEW || byte_carrier_kind == BYTE_CARRIER_BORROWED_VIEW
 }
 
 public machine scalars_equal(
     left_scalar: ScalarDescriptor,
     right_scalar: ScalarDescriptor
-) -> bool {
+) -> bool8 {
     left_scalar.kind == right_scalar.kind && left_scalar.sign == right_scalar.sign && left_scalar.bit_width == right_scalar.bit_width
 }
 
 public machine scalar_descriptor_is_valid(
     scalar: ScalarDescriptor
-) -> bool {
+) -> bool8 {
     match {
         scalar.kind == SCALAR_KIND_BOOLEAN -> scalar.bit_width == 1u16 && scalar.sign == SCALAR_SIGN_UNSIGNED,
         scalar.kind == SCALAR_KIND_FIXED_INTEGER -> scalar.sign <= SCALAR_SIGN_SIGNED && scalar.bit_width >= 1u16 && scalar.bit_width <= 4096u16,
@@ -370,44 +370,44 @@ public machine scalar_descriptor_is_valid(
 
 public machine field_has_scalar_type(
     field_type_kind: u8
-) -> bool {
+) -> bool8 {
     field_type_kind == FIELD_TYPE_SCALAR || field_type_kind == FIELD_TYPE_ATOMIC || field_type_kind == FIELD_TYPE_ATOMIC_BOUNDED_INTEGER || field_type_kind == FIELD_TYPE_BOUNDED_INTEGER
         || field_type_kind == FIELD_TYPE_REFINED_SCALAR || field_type_kind == FIELD_TYPE_IEEE_FLOAT
 }
 
 public machine field_is_atomic_kind(
     field_type_kind: u8
-) -> bool {
+) -> bool8 {
     field_type_kind == FIELD_TYPE_ATOMIC || field_type_kind == FIELD_TYPE_ATOMIC_BOUNDED_INTEGER
 }
 
 public machine field_has_scalar_restriction(
     field_type_kind: u8
-) -> bool {
+) -> bool8 {
     field_type_kind == FIELD_TYPE_BOUNDED_INTEGER || field_type_kind == FIELD_TYPE_REFINED_SCALAR
 }
 
 public machine field_is_plain_scalar_leaf(
     field_type_kind: u8
-) -> bool {
+) -> bool8 {
     field_type_kind == FIELD_TYPE_SCALAR || field_type_kind == FIELD_TYPE_IEEE_FLOAT
 }
 
 public machine field_has_byte_sequence_carrier(
     field_type_kind: u8
-) -> bool {
+) -> bool8 {
     field_type_kind == FIELD_TYPE_BYTE_SEQUENCE || field_type_kind == FIELD_TYPE_PREDICATE_BYTE_SEQUENCE
 }
 
 public machine shape_has_direct_fields(
     shape_kind: u8
-) -> bool {
+) -> bool8 {
     shape_kind == SHAPE_KIND_RECORD || shape_kind == SHAPE_KIND_MIXED || shape_kind == SHAPE_KIND_TARGET_SUM
 }
 
 public machine shape_has_sum_cases(
     shape_kind: u8
-) -> bool {
+) -> bool8 {
     shape_kind == SHAPE_KIND_SUM || shape_kind == SHAPE_KIND_MIXED || shape_kind == SHAPE_KIND_TARGET_SUM
 }
 

@@ -25,7 +25,7 @@ public data FunctionLocationRow [copy] {
 }
 
 public data FunctionLookup [copy] {
-    found: bool;
+    found: bool8;
     symbol_handle: u64;
     text_offset: u64;
 }
@@ -44,7 +44,7 @@ public data DescriptorPlaceResult [copy] {
 }
 
 public data DescriptorSlotTarget [copy] {
-    present: bool;
+    present: bool8;
     machine_id: u64;
 }
 
@@ -62,7 +62,7 @@ public data DescriptorRelocResult [copy] {
 }
 
 public data ImportCallRow [copy] {
-    has_import_locator: bool;
+    has_import_locator: bool8;
     machine_id: u64;
     owner_kind: u8;
     owner_id: u64;
@@ -142,7 +142,7 @@ public machine find_object_function(
 // Dense SoA sortedness check over a parallel `@[u64]` machine-ID column.
 public machine function_machines_sorted(
     machine_ids: @[u64]
-) -> bool {
+) -> bool8 {
     transition machine_ids.length <= 1u64 {
         true -> true,
         false -> scan_sorted(machine_ids, 1u64)
@@ -151,7 +151,7 @@ public machine function_machines_sorted(
     machine scan_sorted(
         ids: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= ids.length
         terminates by ids.length - idx {
         transition idx < ids.length {
@@ -175,7 +175,7 @@ public machine function_machines_sorted(
 public machine find_object_function_index(
     machine_ids: @[u64],
     target_machine_id: u64,
-    is_sorted: bool
+    is_sorted: bool8
 ) -> u64
     ensures result <= machine_ids.length {
     match target_machine_id > 0u64 {
@@ -196,7 +196,7 @@ public machine find_object_function_index(
     machine lookup_fallback(
         ids: @[u64],
         target: u64,
-        sorted: bool
+        sorted: bool8
     ) -> u64
         ensures result <= ids.length {
         match sorted {
@@ -352,7 +352,7 @@ machine dedup_sorted_u64_loop(
     len: u64,
     read_idx: u64,
     write_idx: u64,
-    has_last: bool,
+    has_last: bool8,
     last: u64
 ) -> u64
     requires len <= arr.length && read_idx <= len && write_idx <= read_idx
@@ -385,7 +385,7 @@ public machine sort_and_dedup_descriptor_ids(
 machine u64s_strictly_sorted(
     values: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= values.length
     terminates by values.length - idx {
     transition idx < values.length {
@@ -407,7 +407,7 @@ machine u64s_strictly_sorted(
 machine descriptors_strictly_sorted(
     descriptors: @[PlacedDescriptorRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= descriptors.length
     terminates by descriptors.length - idx {
     transition idx < descriptors.length {
@@ -429,7 +429,7 @@ machine descriptors_strictly_sorted(
 machine functions_strictly_sorted_ids(
     functions: @[FunctionLocationRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= functions.length
     terminates by functions.length - idx {
     transition idx < functions.length {
@@ -452,7 +452,7 @@ machine functions_has_dup_from(
     functions: @[FunctionLocationRow],
     machine_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= functions.length
     terminates by functions.length - idx {
     transition idx < functions.length {
@@ -468,7 +468,7 @@ machine functions_has_dup_from(
 machine functions_has_dup_ids(
     functions: @[FunctionLocationRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= functions.length
     terminates by functions.length - idx {
     transition idx < functions.length {
@@ -483,7 +483,7 @@ machine functions_has_dup_ids(
 
 machine functions_unique_ids(
     functions: @[FunctionLocationRow]
-) -> bool {
+) -> bool8 {
     match functions_strictly_sorted_ids(functions, 0u64) {
         true -> true,
         _ -> !functions_has_dup_ids(functions, 0u64)
@@ -495,7 +495,7 @@ public machine place_code_descriptor_pool(
     sorted_descriptor_ids: @[u64],
     entry_counts: @[u64],
     base_symbol_handle: u64,
-    has_symbol_collision: bool,
+    has_symbol_collision: bool8,
     out_descriptors: @mutable [PlacedDescriptorRow]
 ) -> DescriptorPlaceResult
     requires sorted_descriptor_ids.length == entry_counts.length {
@@ -1075,7 +1075,7 @@ machine find_unique_import_call(
     transition idx < calls.length {
         true -> {
             let c: ImportCallRow = calls[idx];
-            let matched: bool = c.has_import_locator && c.machine_id == field.caller && c.owner_kind == field.owner_kind && c.owner_id == field.owner_id
+            let matched: bool8 = c.has_import_locator && c.machine_id == field.caller && c.owner_kind == field.owner_kind && c.owner_id == field.owner_id
                 && c.text_offset == field.field_section_offset;
             match matched {
                 true ->
@@ -1092,7 +1092,7 @@ machine field_seen_before(
     limit: u64,
     target: ImportFieldRow,
     idx: u64
-) -> bool
+) -> bool8
     requires limit <= fields.length && idx <= limit
     terminates by limit - idx {
     transition idx < limit {

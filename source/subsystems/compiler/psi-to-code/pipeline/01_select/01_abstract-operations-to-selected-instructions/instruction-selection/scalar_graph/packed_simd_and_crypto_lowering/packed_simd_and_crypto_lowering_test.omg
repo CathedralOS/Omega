@@ -15,7 +15,7 @@ public machine run_packed_simd_and_crypto_lowering_test<const Test: PackedSimdAn
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

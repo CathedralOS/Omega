@@ -10,7 +10,7 @@ public machine afs_admitted_offset(
     combined: u32,
     scale: u32,
     arch: u8
-) -> bool {
+) -> bool8 {
     |af|::admitted_offset(combined, scale, arch)
 }
 
@@ -29,8 +29,8 @@ public machine afs_reaching_event_multi_block(
     succ_starts: @[u32],
     succ_lens: @[u32],
     succs: @[u32],
-    cone: @[bool],
-    block_has_write: @[bool],
+    cone: @[bool8],
+    block_has_write: @[bool8],
     block_write_pos: @[u32],
     entry_events: @mutable [|cs|::LatticeEvent]
 ) -> |cs|::ReachingEventResult
@@ -49,12 +49,12 @@ public machine afs_reaching_event_multi_block_worklist(
     succ_starts: @[u32],
     succ_lens: @[u32],
     succs: @[u32],
-    cone: @[bool],
-    block_has_write: @[bool],
+    cone: @[bool8],
+    block_has_write: @[bool8],
     block_write_pos: @[u32],
     entry_events: @mutable [|cs|::LatticeEvent],
     worklist: @mutable [u32],
-    in_worklist: @mutable [bool]
+    in_worklist: @mutable [bool8]
 ) -> |cs|::ReachingEventResult
     requires succ_starts.length <= |cs|::MAX_CONDITION_STATE_BLOCKS
     requires succ_starts.length == succ_lens.length
@@ -83,9 +83,9 @@ public machine afs_reaching_event_multi_block_worklist(
 public machine afs_extent_intersects(
     byte_offset: u32,
     byte_count: u32,
-    dynamic_reach: bool,
+    dynamic_reach: bool8,
     access_offset: u32,
     access_count: u32
-) -> bool {
+) -> bool8 {
     |ph|::extent_intersects(byte_offset, byte_count, dynamic_reach, access_offset, access_count)
 }

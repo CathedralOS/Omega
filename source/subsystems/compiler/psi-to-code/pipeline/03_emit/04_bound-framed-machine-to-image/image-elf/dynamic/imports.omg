@@ -37,7 +37,7 @@ public data SymbolHandle [copy] {
 }
 
 public data SymbolRecord [copy] {
-    alive: bool;
+    alive: bool8;
     generation: u32;
     kind: u8;
     section: u8;
@@ -128,7 +128,7 @@ public machine format_origin_component_path(
 machine is_valid_symbol(
     symbols: @[SymbolRecord],
     handle: SymbolHandle
-) -> bool
+) -> bool8
     reaches none {
     let slot: u64 = handle.slot as u64;
     match slot < symbols.length {
@@ -267,7 +267,7 @@ public machine canonical_referenced_imports(
         count: u64,
         id: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= seen.length && idx <= count
         reaches none
         terminates by count - idx {
@@ -323,7 +323,7 @@ public machine canonical_referenced_imports(
                                                         match imp.plan_kind != IMPORT_PLAN_ELF_VERSIONED && imp.plan_kind != IMPORT_PLAN_COMPONENT {
                                                             true -> fail_imports(ELF_IMPORT_ERR_NON_ELF_LOCATOR, row),
                                                             false -> {
-                                                                let valid_linux: bool = imp.target_os == |tp|::FAMILY_LINUX && imp.target_os == img_os
+                                                                let valid_linux: bool8 = imp.target_os == |tp|::FAMILY_LINUX && imp.target_os == img_os
                                                                     && imp.target_arch == img_arch && (imp.target_arch == |tp|::ARCH_X86_64 || imp.target_arch == |tp|::ARCH_AARCH64);
                                                                 match !valid_linux {
                                                                     true -> fail_imports(ELF_IMPORT_ERR_TARGET_MISMATCH, row),

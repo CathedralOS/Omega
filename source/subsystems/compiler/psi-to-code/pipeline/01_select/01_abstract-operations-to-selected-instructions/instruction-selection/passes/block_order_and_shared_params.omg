@@ -12,7 +12,7 @@ public const EDGE_INVARIANT: u8 = 1u8;
 public const EDGE_OPAQUE: u8 = 2u8;
 
 public data BlockOrderResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -72,8 +72,8 @@ public machine can_merge_anchor_slot(
     slot_align: u16,
     slot_ty: u64,
     slot_access: u8,
-    anchor_dominates: bool
-) -> bool {
+    anchor_dominates: bool8
+) -> bool8 {
     anchor_kind == slot_kind && anchor_size == slot_size && anchor_align == slot_align && anchor_ty == slot_ty && anchor_access == slot_access
         && anchor_dominates
 }
@@ -112,11 +112,11 @@ machine relax_roots_once(
     edge_count: @[u64],
     edge_kind: @[u8],
     edge_val: @[u64],
-    is_anchor: @[bool],
+    is_anchor: @[bool8],
     roots: @mutable [RootLattice],
     slot_cursor: u64,
-    any_changed: bool
-) -> bool
+    any_changed: bool8
+) -> bool8
     requires slot_count <= edge_start.length && slot_count <= edge_count.length
     requires slot_count <= is_anchor.length && slot_count <= roots.length
     requires edge_kind.length == edge_val.length
@@ -144,7 +144,7 @@ machine relax_roots_once(
                 }
             };
             roots[slot_cursor] = next_value;
-            let slot_changed: bool = next_value.tag != previous_value.tag || next_value.id != previous_value.id;
+            let slot_changed: bool8 = next_value.tag != previous_value.tag || next_value.id != previous_value.id;
             relax_roots_once(slot_count, edge_start, edge_count, edge_kind, edge_val, is_anchor, roots, slot_cursor + 1u64, any_changed || slot_changed)
         }
     }
@@ -156,7 +156,7 @@ machine relax_roots_passes(
     edge_count: @[u64],
     edge_kind: @[u8],
     edge_val: @[u64],
-    is_anchor: @[bool],
+    is_anchor: @[bool8],
     roots: @mutable [RootLattice],
     remaining_passes: u64
 )
@@ -167,7 +167,7 @@ machine relax_roots_passes(
     transition remaining_passes > 0u64 {
         false -> {},
         _ -> {
-            let changed: bool = relax_roots_once(slot_count, edge_start, edge_count, edge_kind, edge_val, is_anchor, roots, 0u64, false);
+            let changed: bool8 = relax_roots_once(slot_count, edge_start, edge_count, edge_kind, edge_val, is_anchor, roots, 0u64, false);
             match changed {
                 false -> {},
                 true -> relax_roots_passes(slot_count, edge_start, edge_count, edge_kind, edge_val, is_anchor, roots, remaining_passes - 1u64)
@@ -198,7 +198,7 @@ public machine solve_slot_roots(
     edge_count: @[u64],
     edge_kind: @[u8],
     edge_val: @[u64],
-    is_anchor: @[bool],
+    is_anchor: @[bool8],
     roots: @mutable [RootLattice]
 )
     requires slot_count <= edge_start.length && slot_count <= edge_count.length
@@ -208,7 +208,7 @@ public machine solve_slot_roots(
     match slot_count == 0u64 {
         true -> {},
         false -> {
-            let first_changed: bool = relax_roots_once(slot_count, edge_start, edge_count, edge_kind, edge_val, is_anchor, roots, 0u64, false);
+            let first_changed: bool8 = relax_roots_once(slot_count, edge_start, edge_count, edge_kind, edge_val, is_anchor, roots, 0u64, false);
             match first_changed {
                 false -> {},
                 true -> relax_roots_passes(slot_count, edge_start, edge_count, edge_kind, edge_val, is_anchor, roots, slot_count)
@@ -254,7 +254,7 @@ machine count_in_degrees(
     block_count: u64,
     in_deg: @mutable [u64],
     i: u64
-) -> bool
+) -> bool8
     requires block_count <= in_deg.length && i <= edge_targets.length
     terminates by edge_targets.length - i {
     transition i < edge_targets.length {

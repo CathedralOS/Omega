@@ -13,7 +13,7 @@ public machine run_slp_vectorize_test<const Test: SlpVectorizeTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -150,7 +150,7 @@ public machine test_slp_u64x2_commutative_pack_and_overlap_rejection()
         make_store(7u32, 8u32, 40u32, 0u32, 6u32)
     ];
     let occurrences: [u32; 8] = [6u32, 2u32, 2u32, 2u32, 2u32, 2u32, 2u32, 0u32];
-    mutable used: [bool; 128];
+    mutable used: [bool8; 128];
     mutable tree_pool: [|slp|::SlpTreeNode; 32];
     mutable packs: [|slp|::SlpPackStep; 16];
 
@@ -420,7 +420,7 @@ public machine test_slp_match_and_trace_with_scratch()
         0u32,
         2u32
     ];
-    mutable used: [bool; 1] = [false];
+    mutable used: [bool8; 1] = [false];
     mutable tree_pool: [|slp|::SlpTreeNode; 4];
     mutable packs: [|slp|::SlpPackStep; 4];
     mutable frames: [|slp|::TraceFrame; 24];

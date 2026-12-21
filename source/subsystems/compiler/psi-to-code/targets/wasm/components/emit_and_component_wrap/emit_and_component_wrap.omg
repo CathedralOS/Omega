@@ -37,7 +37,7 @@ public data StructuralParamLayoutSpec [copy] {
     align_bytes: u64;
     field_count: u64;
     first_field_offset: u64;
-    first_field_is_address: bool;
+    first_field_is_address: bool8;
     second_field_offset: u64;
     second_field_size: u64;
 }
@@ -45,35 +45,35 @@ public data StructuralParamLayoutSpec [copy] {
 public data MaterializedSlotRow [copy] {
     offset_bytes: u64;
     size_bytes: u64;
-    init_extent_base: bool;
+    init_extent_base: bool8;
 }
 
 public data MaterializedEntryFrameSummary [copy] {
-    ok: bool;
+    ok: bool8;
     slot_count: u64;
     frame_bytes: u64;
 }
 
 public data MaterializedEntryFrame [copy] {
-    ok: bool;
+    ok: bool8;
     slots: [MaterializedSlotRow; 16];
     slot_count: u64;
     frame_bytes: u64;
 }
 
 public data IndirectCallTablePlan [copy] {
-    emitted: bool;
+    emitted: bool8;
     table_length: u64;
     first_populated_slot: u64;
 }
 
 public data ComponentImportPartition [copy] {
-    ok: bool;
+    ok: bool8;
     external_direct_count: u64;
     external_memory_shim_count: u64;
     cabi_mem_bridge_count: u64;
     total_shim_slots: u64;
-    needs_shim_and_fixup_modules: bool;
+    needs_shim_and_fixup_modules: bool8;
 }
 
 public data WitRecordNode [copy] {
@@ -133,11 +133,11 @@ public machine align_up_bounded(
 }
 
 public machine decide_entry_wrapper_policy(
-    is_foreign_shared_library: bool,
-    has_entry_machine: bool,
-    is_component_target: bool,
-    entry_has_result: bool,
-    has_proc_exit_import: bool
+    is_foreign_shared_library: bool8,
+    has_entry_machine: bool8,
+    is_component_target: bool8,
+    entry_has_result: bool8,
+    has_proc_exit_import: bool8
 ) -> u64
     reaches none {
     match is_foreign_shared_library || !has_entry_machine {
@@ -246,7 +246,7 @@ public machine plan_materialized_entry_slots_into(
                                 summary.ok = false;
                             },
                             false -> {
-                                let is_extent: bool = spec.field_count == 2u64 && spec.first_field_offset == 0u64 && spec.first_field_is_address
+                                let is_extent: bool8 = spec.field_count == 2u64 && spec.first_field_offset == 0u64 && spec.first_field_is_address
                                     && spec.second_field_offset == 8u64 && spec.second_field_size == 8u64;
                                 let write_index: u64 = summary.slot_count;
                                 slots[write_index] = MaterializedSlotRow {
@@ -443,7 +443,7 @@ public machine toposort_wit_records_csr(
         counts: @[u64],
         dep_pool_length: u64,
         record_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires starts.length == counts.length
         requires record_index <= starts.length
@@ -466,7 +466,7 @@ public machine toposort_wit_records_csr(
         bounded_emitted: u64,
         target_id: u64,
         emitted_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires bounded_emitted <= emitted_order.length
         requires emitted_index <= bounded_emitted
@@ -488,7 +488,7 @@ public machine toposort_wit_records_csr(
         dep_index: u64,
         emitted_order: @[u64],
         bounded_emitted: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires dep_start <= deps.length
         requires dep_count <= deps.length - dep_start
@@ -514,7 +514,7 @@ public machine toposort_wit_records_csr(
         record_index: u64,
         emitted_order: @mutable [u64],
         summary: @mutable WitRecordTopoSummary,
-        progressed_ref: @mutable bool
+        progressed_ref: @mutable bool8
     )
         reaches none
         requires total_count <= ids.length
@@ -584,7 +584,7 @@ public machine toposort_wit_records_csr(
                         summary.status = TOPO_ERR_CYCLE;
                     },
                     false -> {
-                        mutable progressed: bool = false;
+                        mutable progressed: bool8 = false;
                         scan_one_round(ids, starts, counts, deps, total_count, 0u64, emitted_order, summary, @mutable progressed);
                         match !progressed {
                             true -> {
@@ -651,7 +651,7 @@ public machine toposort_wit_records(
     machine validate_dep_counts(
         rows: @[WitRecordNode],
         record_index: u64
-    ) -> bool
+    ) -> bool8
         reaches none
         requires record_index <= rows.length
         terminates by rows.length - record_index {

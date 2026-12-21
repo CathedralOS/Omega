@@ -69,7 +69,7 @@ public data ScalarDefEntry [copy] {
     value_id: u64;
     source_kind: u8;
     scalar_kind: u8;
-    int_signed: bool;
+    int_signed: bool8;
     int_bits: u16;
     param_or_op_id: u64;
 }
@@ -428,22 +428,22 @@ public machine validate_runtime_indices(
 // ---------------------------------------------------------------------------
 
 public data IeeeFloatCallSpec [copy] {
-    has_suspension_crossing: bool;
-    execution_matches: bool;
-    target_supported: bool;
+    has_suspension_crossing: bool8;
+    execution_matches: bool8;
+    target_supported: bool8;
     operation_kind: u8;
     float_scalar_kind: u8;
     result_kind: u8;
     result_value_or_place: u64;
     result_scalar_kind: u8;
-    decl_signature_matches: bool;
-    decl_struct_params_empty: bool;
-    struct_args_empty: bool;
-    claims_empty: bool;
-    receipts_empty: bool;
-    result_unrestricted_plain: bool;
-    place_already_live: bool;
-    has_conventional_class_layout: bool;
+    decl_signature_matches: bool8;
+    decl_struct_params_empty: bool8;
+    struct_args_empty: bool8;
+    claims_empty: bool8;
+    receipts_empty: bool8;
+    result_unrestricted_plain: bool8;
+    place_already_live: bool8;
+    has_conventional_class_layout: bool8;
     arg_count: u64;
     args: [u64; 4];
 }
@@ -546,7 +546,7 @@ public machine validate_ieee_float_call_into(
     requires fn_param_count <= fn_params.length
     ensures counts.int_count <= integers.length
     ensures counts.home_count <= scalar_homes.length {
-    let valid_float_kind: bool = spec.float_scalar_kind == SCALAR_FLOAT32 || spec.float_scalar_kind == SCALAR_FLOAT64;
+    let valid_float_kind: bool8 = spec.float_scalar_kind == SCALAR_FLOAT32 || spec.float_scalar_kind == SCALAR_FLOAT64;
     match (!valid_float_kind || spec.has_suspension_crossing || !spec.execution_matches || !spec.target_supported || !spec.decl_signature_matches
             || !spec.decl_struct_params_empty || !spec.struct_args_empty || !spec.claims_empty || !spec.receipts_empty) {
         true -> ERR_BOUNDARY_MISMATCH,
@@ -679,8 +679,8 @@ public machine validate_ieee_float_call(
 // ---------------------------------------------------------------------------
 
 public data StaticInterruptSpec [copy] {
-    decl_boundary_matches: bool;
-    settlement_matches: bool;
+    decl_boundary_matches: bool8;
+    settlement_matches: bool8;
     interrupt_op: u8;
     struct_arg_count: u64;
     decl_struct_param_count: u64;
@@ -690,7 +690,7 @@ public data StaticInterruptSpec [copy] {
     token_type: u64;
     param_type: u64;
     result_kind: u8;
-    result_is_shared_ref: bool;
+    result_is_shared_ref: bool8;
 }
 
 public machine validate_static_interrupt_lower(
@@ -740,11 +740,11 @@ public machine validate_static_interrupt_lower(
 // ---------------------------------------------------------------------------
 
 public machine can_widen_int(
-    src_signed: bool,
+    src_signed: bool8,
     src_bits: u16,
-    dst_signed: bool,
+    dst_signed: bool8,
     dst_bits: u16
-) -> bool {
+) -> bool8 {
     match src_bits == 0u16 || dst_bits == 0u16 || src_bits >= dst_bits {
         true -> false,
         _ ->
@@ -759,13 +759,13 @@ public machine lower_integer_widen_into(
     integers: @mutable [ScalarDefEntry],
     scalar_homes: @mutable [ScalarDefEntry],
     counts: @mutable ScalarHomeCounts,
-    nonreturning_boundary: bool,
+    nonreturning_boundary: bool8,
     psi_operation: u64,
     result_value: u64,
     operand_value: u64,
-    src_signed: bool,
+    src_signed: bool8,
     src_bits: u16,
-    dst_signed: bool,
+    dst_signed: bool8,
     dst_bits: u16
 ) -> u8
     requires counts.int_count <= integers.length
@@ -803,13 +803,13 @@ public machine lower_integer_widen_into(
 
 public machine lower_integer_widen(
     tables: @mutable ScalarTables,
-    nonreturning_boundary: bool,
+    nonreturning_boundary: bool8,
     psi_operation: u64,
     result_value: u64,
     operand_value: u64,
-    src_signed: bool,
+    src_signed: bool8,
     src_bits: u16,
-    dst_signed: bool,
+    dst_signed: bool8,
     dst_bits: u16
 ) -> u8
     requires tables.int_count <= MAX_ENTRIES
@@ -847,12 +847,12 @@ public machine lower_integer_constant_u64_into(
     integers: @mutable [ScalarDefEntry],
     scalar_homes: @mutable [ScalarDefEntry],
     counts: @mutable ScalarHomeCounts,
-    nonreturning_boundary: bool,
+    nonreturning_boundary: bool8,
     psi_operation: u64,
     result_value: u64,
-    int_signed: bool,
+    int_signed: bool8,
     int_bits: u16,
-    admits_value: bool
+    admits_value: bool8
 ) -> u8
     requires counts.int_count <= integers.length
     requires counts.home_count <= scalar_homes.length
@@ -883,12 +883,12 @@ public machine lower_integer_constant_u64_into(
 
 public machine lower_integer_constant_u64(
     tables: @mutable ScalarTables,
-    nonreturning_boundary: bool,
+    nonreturning_boundary: bool8,
     psi_operation: u64,
     result_value: u64,
-    int_signed: bool,
+    int_signed: bool8,
     int_bits: u16,
-    admits_value: bool
+    admits_value: bool8
 ) -> u8
     requires tables.int_count <= MAX_ENTRIES
     requires tables.home_count <= MAX_ENTRIES

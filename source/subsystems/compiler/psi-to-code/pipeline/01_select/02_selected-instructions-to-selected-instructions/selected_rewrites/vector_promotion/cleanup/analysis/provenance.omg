@@ -28,7 +28,7 @@ public data InlinedObligationEntry [copy] {
 }
 
 public data MergeResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -96,7 +96,7 @@ machine op_pos_lt(
     ops: @[u64],
     a_pos: u64,
     b_pos: u64
-) -> bool
+) -> bool8
     requires a_pos < ops.length && b_pos < ops.length
     reaches none {
     let ka: u64 = ops[a_pos];
@@ -188,7 +188,7 @@ machine drain_op_heap(
 
 machine init_positions_and_removed(
     pos: @mutable [u64],
-    removed: @mutable [bool],
+    removed: @mutable [bool8],
     n: u64,
     idx: u64
 )
@@ -210,7 +210,7 @@ machine ops_contains_before(
     limit: u64,
     needle: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires limit <= ops.length && idx <= limit
     terminates by limit - idx
     reaches none {
@@ -256,7 +256,7 @@ machine mark_dup_ops_sorted(
     prefix: u64,
     idx: u64,
     first_pos: u64,
-    removed: @mutable [bool]
+    removed: @mutable [bool8]
 )
     requires total <= ops.length && total <= pos.length && total <= removed.length
     requires idx <= total && first_pos < total
@@ -288,7 +288,7 @@ machine mark_dup_ops_sorted(
 
 machine compact_ops_removed(
     ops: @mutable [u64],
-    removed: @[bool],
+    removed: @[bool8],
     total: u64,
     cursor: u64,
     kept: u64
@@ -311,7 +311,7 @@ machine compact_ops_removed(
 }
 
 data GatherPrefix [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
     prefix: u64;
 }
@@ -365,7 +365,7 @@ public machine merge_operations_transfers(
     source_spans: @[SpanRange],
     out_ops: @mutable [u64],
     pos_scratch: @mutable [u64],
-    removed_scratch: @mutable [bool]
+    removed_scratch: @mutable [bool8]
 ) -> MergeResult
     reaches none {
     let gathered: GatherPrefix = gather_ops_rev(source_pool, source_spans, source_spans.length, out_ops, 0u64, 0u64);
@@ -428,7 +428,7 @@ public machine merge_operations_transfers(
 machine work_key_eq(
     a: WorkSettlementEntry,
     b: WorkSettlementEntry
-) -> bool
+) -> bool8
     reaches none {
     a.site_kind == b.site_kind && a.site_id == b.site_id
 }
@@ -437,7 +437,7 @@ machine work_pos_lt(
     work: @[WorkSettlementEntry],
     a_pos: u64,
     b_pos: u64
-) -> bool
+) -> bool8
     requires a_pos < work.length && b_pos < work.length
     reaches none {
     let a: WorkSettlementEntry = work[a_pos];
@@ -588,7 +588,7 @@ machine mark_dup_work_sorted(
     prefix: u64,
     idx: u64,
     first_pos: u64,
-    removed: @mutable [bool]
+    removed: @mutable [bool8]
 )
     requires total <= work.length && total <= pos.length && total <= removed.length
     requires idx <= total && first_pos < total
@@ -628,7 +628,7 @@ machine mark_dup_work_sorted(
 
 machine compact_work_removed(
     work: @mutable [WorkSettlementEntry],
-    removed: @[bool],
+    removed: @[bool8],
     total: u64,
     cursor: u64,
     kept: u64
@@ -699,7 +699,7 @@ public machine merge_work_transfers(
     source_spans: @[SpanRange],
     out_work: @mutable [WorkSettlementEntry],
     pos_scratch: @mutable [u64],
-    removed_scratch: @mutable [bool]
+    removed_scratch: @mutable [bool8]
 ) -> MergeResult
     reaches none {
     let gathered: GatherPrefix = gather_work_rev(source_pool, source_spans, source_spans.length, out_work, 0u64, 0u64);
@@ -755,7 +755,7 @@ machine is_sorted_u64(
     vals: @[u64],
     n: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires n <= vals.length && idx <= n
     terminates by n - idx
     reaches none {
@@ -926,7 +926,7 @@ public machine work_settles_only_claimed_sites(
     ops: @[u64],
     edges: @[u64],
     work: @[WorkSettlementEntry]
-) -> bool
+) -> bool8
     reaches none {
     check_loop(ops, edges, work, 0u64)
 
@@ -935,7 +935,7 @@ public machine work_settles_only_claimed_sites(
         edge_list: @[u64],
         work_list: @[WorkSettlementEntry],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= work_list.length
         terminates by work_list.length - idx
         reaches none {
@@ -943,8 +943,8 @@ public machine work_settles_only_claimed_sites(
             true -> true,
             false -> {
                 let item: WorkSettlementEntry = work_list[idx];
-                let dup: bool = work_find_before(work_list, idx, item, 0u64) < idx;
-                let claimed: bool = match item.site_kind == WORK_SITE_OPERATION {
+                let dup: bool8 = work_find_before(work_list, idx, item, 0u64) < idx;
+                let claimed: bool8 = match item.site_kind == WORK_SITE_OPERATION {
                     true -> ops_contains_before(op_list, op_list.length, item.site_id, 0u64),
                     false ->
                         match item.site_kind == WORK_SITE_EDGE {
@@ -968,7 +968,7 @@ public machine work_settles_only_claimed_sites(
 machine inlined_obl_eq(
     left: InlinedObligationEntry,
     right: InlinedObligationEntry
-) -> bool
+) -> bool8
     reaches none {
     left.machine_id == right.machine_id && left.obligation_id == right.obligation_id
 }
@@ -976,7 +976,7 @@ machine inlined_obl_eq(
 machine inlined_obl_key_lt(
     left: InlinedObligationEntry,
     right: InlinedObligationEntry
-) -> bool
+) -> bool8
     reaches none {
     left.machine_id < right.machine_id || (left.machine_id == right.machine_id && left.obligation_id < right.obligation_id)
 }
@@ -985,7 +985,7 @@ machine inlined_obl_pos_lt(
     items: @[InlinedObligationEntry],
     a_pos: u64,
     b_pos: u64
-) -> bool
+) -> bool8
     requires a_pos < items.length && b_pos < items.length
     reaches none {
     let left: InlinedObligationEntry = items[a_pos];
@@ -1054,7 +1054,7 @@ machine inlined_obl_contains_before(
     limit: u64,
     needle: InlinedObligationEntry,
     idx: u64
-) -> bool
+) -> bool8
     requires limit <= items.length && idx <= limit
     terminates by limit - idx
     reaches none {
@@ -1186,7 +1186,7 @@ machine mark_dup_inlined_obl_sorted(
     target_prefix: u64,
     idx: u64,
     first_pos: u64,
-    removed: @mutable [bool]
+    removed: @mutable [bool8]
 )
     requires total <= items.length && total <= pos.length && total <= removed.length && first_pos < total && idx <= total
     terminates by total - idx
@@ -1217,7 +1217,7 @@ machine mark_dup_inlined_obl_sorted(
 
 machine compact_inlined_obl_removed(
     items: @mutable [InlinedObligationEntry],
-    removed: @[bool],
+    removed: @[bool8],
     total: u64,
     cursor: u64,
     kept: u64
@@ -1250,7 +1250,7 @@ public machine merge_inlined_obligation_transfers(
     source_spans: @[SpanRange],
     out_inlined: @mutable [InlinedObligationEntry],
     pos_scratch: @mutable [u64],
-    removed_scratch: @mutable [bool]
+    removed_scratch: @mutable [bool8]
 ) -> MergeResult
     reaches none {
     match target_inlined.length > out_inlined.length {
@@ -1308,7 +1308,7 @@ public machine merge_inlined_obligation_transfers(
 public machine has_any_obligations(
     obligations: @[u64],
     inlined_obligations: @[InlinedObligationEntry]
-) -> bool
+) -> bool8
     reaches none {
     obligations.length > 0u64 || inlined_obligations.length > 0u64
 }

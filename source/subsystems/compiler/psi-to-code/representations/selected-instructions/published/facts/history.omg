@@ -5,9 +5,9 @@ public const HISTORY_OK: u32 = 0u32;
 public const HISTORY_ERR_CAPACITY: u32 = 1u32;
 
 public data SelectedOptimizationRecord [copy] {
-    has_selected_lowering_output: bool;
+    has_selected_lowering_output: bool8;
     selected_lowering_output: u64;
-    has_pre_allocation_output: bool;
+    has_pre_allocation_output: bool8;
     pre_allocation_output: u64;
     transformations_start: u64;
     transformations_len: u64;
@@ -33,7 +33,7 @@ public machine empty_optimization_record(
 /// Whether an Omega 04 rewrite phase produced the program.
 public machine is_rewritten(
     record: SelectedOptimizationRecord
-) -> bool {
+) -> bool8 {
     record.has_selected_lowering_output || record.has_pre_allocation_output
 }
 

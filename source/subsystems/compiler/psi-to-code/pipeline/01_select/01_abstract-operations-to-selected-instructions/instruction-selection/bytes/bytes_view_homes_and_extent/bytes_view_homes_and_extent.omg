@@ -43,13 +43,13 @@ public data ExtentChunk [copy] {
 public data BulkOpSpec [copy] {
     operand: u64;
     access: u64;
-    has_tied: bool;
-    early_clobber: bool;
-    has_fixed_view: bool;
+    has_tied: bool8;
+    early_clobber: bool8;
+    has_fixed_view: bool8;
 }
 
 public data BulkOperandsResult [copy] {
-    ok: bool;
+    ok: bool8;
     r0: u64;
     r1: u64;
     r2: u64;
@@ -124,7 +124,7 @@ public machine plan_extent_chunks(
 machine validate_bulk_specs_loop(
     specs: @[BulkOpSpec],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= specs.length
     terminates by specs.length - idx {
     match idx >= specs.length {
@@ -135,7 +135,7 @@ machine validate_bulk_specs_loop(
                 true -> ACCESS_USE,
                 false -> ACCESS_DEF
             };
-            let scratch_ok: bool = idx < 3u64 || (s.early_clobber && !s.has_fixed_view);
+            let scratch_ok: bool8 = idx < 3u64 || (s.early_clobber && !s.has_fixed_view);
             match s.operand == idx && s.access == expected_access && !s.has_tied && scratch_ok {
                 false -> false,
                 true -> validate_bulk_specs_loop(specs, idx + 1u64)
@@ -211,7 +211,7 @@ public data BindingPath [copy] {
 // edge operands to the runtime steps of the source geometry.
 public machine projected_byte_view(
     selected_type: u64,
-    readable: bool,
+    readable: bool8,
     access: u64,
     indices: @[|inputs|::RuntimeIndexOperand],
     elements: @[|inputs|::RuntimeElement]
@@ -233,7 +233,7 @@ public data EdgeSlotBinding [copy] {
 machine binds_view(
     edge: EdgeSlotBinding,
     parameter: SlotDecl
-) -> bool {
+) -> bool8 {
     edge.param_slot == parameter.slot_id && match edge.path {
         BindingPath::Invalid -> false,
         BindingPath::Whole -> true,
@@ -247,7 +247,7 @@ public data BackingRootEntry [copy] {
 }
 
 public data RootResolveResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -300,7 +300,7 @@ machine contains_u64_loop(
     len: u64,
     idx: u64,
     needle: u64
-) -> bool
+) -> bool8
     requires len <= buf.length && idx <= len
     terminates by len - idx {
     match idx >= len {
@@ -319,7 +319,7 @@ machine contains_root_loop(
     idx: u64,
     slot_id: u64,
     extent_val: u64
-) -> bool
+) -> bool8
     requires len <= roots.length && idx <= len
     terminates by len - idx {
     match idx >= len {
@@ -333,7 +333,7 @@ machine contains_root_loop(
 }
 
 data RootPushResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -359,7 +359,7 @@ machine push_unique_root(
 }
 
 public data ExploreCounts [copy] {
-    ok: bool;
+    ok: bool8;
     root_len: u64;
     work_len: u64;
     explored_len: u64;
@@ -436,7 +436,7 @@ machine enqueue_edges_for_param_loop(
                                 true -> bound_edges + 1u64,
                                 false -> bound_edges
                             };
-                            let has_view: bool = find_view_loop(views, 0u64, e.arg_slot) != NO_ID;
+                            let has_view: bool8 = find_view_loop(views, 0u64, e.arg_slot) != NO_ID;
                             match has_view {
                                 true ->
                                     match work_len < work_slots.length {
@@ -700,15 +700,15 @@ public machine resolve_view_backing_roots(
 // ============================================================================
 
 public data FieldBytesResult [copy] {
-    ok: bool;
+    ok: bool8;
     offset: u64;
-    is_descriptor: bool;
+    is_descriptor: bool8;
 }
 
 public machine access_covers(
     available: u64,
     requested: u64
-) -> bool {
+) -> bool8 {
     match available > STRUCT_ACCESS_WRITE_ONLY || requested > STRUCT_ACCESS_WRITE_ONLY {
         true -> false,
         false ->
@@ -727,15 +727,15 @@ public machine resolve_field_bytes(
     origin_kind: u64,
     available_access: u64,
     requested_access: u64,
-    is_linear: bool,
-    has_claims: bool,
-    runtime_indices_ok: bool,
-    has_descriptor_offset: bool,
+    is_linear: bool8,
+    has_claims: bool8,
+    runtime_indices_ok: bool8,
+    has_descriptor_offset: bool8,
     descriptor_offset: u64,
-    has_capacity: bool,
+    has_capacity: bool8,
     length_offset: u64
 ) -> FieldBytesResult {
-    let origin_ok: bool = match origin_kind == ORIGIN_PARAM {
+    let origin_ok: bool8 = match origin_kind == ORIGIN_PARAM {
         true -> access_covers(available_access, requested_access) && !is_linear,
         false ->
             match origin_kind == ORIGIN_ELEMENT_VIEW {
@@ -766,7 +766,7 @@ machine view_homes_non_decreasing_loop(
     homes: @[ViewPlaceHome],
     home_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires home_count <= homes.length && idx >= 1u64 && idx <= home_count
     terminates by home_count - idx {
     transition (idx >= home_count) {
@@ -782,7 +782,7 @@ machine view_homes_non_decreasing_loop(
 machine view_homes_non_decreasing(
     homes: @[ViewPlaceHome],
     home_count: u64
-) -> bool
+) -> bool8
     requires home_count <= homes.length {
     match home_count <= 1u64 {
         true -> true,

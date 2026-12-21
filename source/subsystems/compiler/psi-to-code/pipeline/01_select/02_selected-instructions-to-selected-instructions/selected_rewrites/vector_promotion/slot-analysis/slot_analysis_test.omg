@@ -13,7 +13,7 @@ public machine run_slot_analysis_test<const Test: SlotAnalysisTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -31,8 +31,8 @@ machine require_true(
 }
 
 machine assert_eq_bool(
-    actual: bool,
-    expected: bool
+    actual: bool8,
+    expected: bool8
 )
     crashes? Trap {
     require_true(actual == expected);
@@ -232,7 +232,7 @@ public machine test_propagate_local_ptrs_with_scratch_above_64_and_dirty_scratch
     fill_reverse_derives(@mutable derives[..], 0u64);
     derives[69u64] = |sa|::PtrDeriveInst { src_vreg: 70u64, dst_vreg: 71u64, add_offset: 0u64 };
 
-    mutable is_multi_def: [bool; 72];
+    mutable is_multi_def: [bool8; 72];
     is_multi_def[71u64] = true;
 
     mutable worklist: [u64; 72];

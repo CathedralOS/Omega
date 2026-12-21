@@ -21,7 +21,7 @@ public machine get(
 machine insert(
     types: @mutable ValueTypeTable,
     value: |body|::ScalarValue
-) -> bool {
+) -> bool8 {
     let id: u64 = value.id;
     transition id < types.rows.length {
         false -> false,
@@ -42,7 +42,7 @@ machine parameters(
     values: @[|body|::ScalarValue],
     i: u64,
     remaining: u64
-) -> bool
+) -> bool8
     terminates by remaining {
     transition {
         remaining == 0 -> i <= values.length,
@@ -57,7 +57,7 @@ machine block_parameters(
     block_rows: @[|body|::ScalarBlock],
     params: @[|body|::ScalarValue],
     i: u64
-) -> bool
+) -> bool8
     requires i <= block_rows.length
     terminates by block_rows.length - i {
     transition i < block_rows.length {
@@ -78,7 +78,7 @@ machine results(
     fields: @[|body|::ScalarType],
     ops: @[|body|::ScalarOperation],
     i: u64
-) -> bool
+) -> bool8
     requires i <= ops.length
     terminates by ops.length - i {
     transition {
@@ -91,7 +91,7 @@ machine results(
         types: @mutable ValueTypeTable,
         fields: @[|body|::ScalarType],
         op: |body|::ScalarOperation
-    ) -> bool {
+    ) -> bool8 {
         let first: u64 = op.record_result.first;
         let count: u64 = op.record_result.count;
         transition {
@@ -109,7 +109,7 @@ machine record_fields(
     fields: @[|body|::ScalarType],
     base: u64,
     i: u64
-) -> bool
+) -> bool8
     requires i <= fields.length
     terminates by fields.length - i {
     transition {
@@ -128,7 +128,7 @@ public machine index(
     block_rows: @[|body|::ScalarBlock],
     block_params: @[|body|::ScalarValue],
     ops: @[|body|::ScalarOperation]
-) -> bool {
+) -> bool8 {
     $types = ValueTypeTable { .. };
     record_fields(types, incoming, 1, 0) && parameters(types, params, 0, params.length) && block_parameters(types, block_rows, block_params, 0)
         && results(types, fields, ops, 0)

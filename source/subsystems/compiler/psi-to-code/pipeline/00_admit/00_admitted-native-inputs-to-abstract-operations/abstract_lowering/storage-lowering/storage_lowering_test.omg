@@ -13,7 +13,7 @@ public machine run_admit_storage_lowering_test<const Test: AdmitStorageLoweringT
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {

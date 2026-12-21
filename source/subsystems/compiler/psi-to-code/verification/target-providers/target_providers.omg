@@ -29,8 +29,8 @@ public data TerminalTargetProviderProposalMeta [copy] {
     target_id: u64;
     terminal_psi_digest: |si|::Digest32;
     optimization_selection_digest: |si|::Digest32;
-    application_required: bool;
-    selection_ok: bool;
+    application_required: bool8;
+    selection_ok: bool8;
 }
 
 public data TargetProviderAdmitResult [copy] {
@@ -100,7 +100,7 @@ machine rosters_equal_loop(
     b: @[|sel|::ProviderInstallationSelection],
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires len <= a.length && len <= b.length && i <= len
     terminates by len - i {
     transition i < len {
@@ -137,13 +137,13 @@ machine installation_in_candidates_loop(
     inst: |sel|::ProviderInstallationSelection,
     candidates: @[|sel|::ProviderCandidateConformance],
     i: u64
-) -> bool
+) -> bool8
     requires i <= candidates.length
     terminates by candidates.length - i {
     transition i < candidates.length {
         true -> {
             let c: |sel|::ProviderCandidateConformance = candidates[i];
-            let ok: bool = c.boundary_id == inst.boundary_id && c.candidate_machine_id == inst.candidate_machine_id && c.provider_identity == inst.provider_identity
+            let ok: bool8 = c.boundary_id == inst.boundary_id && c.candidate_machine_id == inst.candidate_machine_id && c.provider_identity == inst.provider_identity
                 && c.provider_declaration_id == inst.provider_declaration_id;
             transition ok {
                 true -> true,
@@ -158,7 +158,7 @@ machine supplied_nondecreasing_by_boundary_loop(
     supplied: @[|sel|::ProviderInstallationSelection],
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires len <= supplied.length && i <= len && i >= 1u64
     terminates by len - i {
     transition i < len {
@@ -177,7 +177,7 @@ machine supplied_has_duplicate_boundary_before(
     limit: u64,
     boundary_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires limit <= supplied.length && idx <= limit
     terminates by limit - idx {
     transition idx < limit {
@@ -195,21 +195,21 @@ machine check_catalog_installations_loop(
     supplied: @[|sel|::ProviderInstallationSelection],
     len: u64,
     i: u64,
-    sorted_by_boundary: bool,
+    sorted_by_boundary: bool8,
     candidates: @[|sel|::ProviderCandidateConformance]
-) -> bool
+) -> bool8
     requires len <= supplied.length && i <= len
     terminates by len - i {
     transition i < len {
         true -> {
-            let dup: bool = match sorted_by_boundary {
+            let dup: bool8 = match sorted_by_boundary {
                 true -> i > 0u64 && supplied[i].boundary_id == supplied[i - 1u64].boundary_id,
                 _ -> supplied_has_duplicate_boundary_before(supplied, i, supplied[i].boundary_id, 0u64)
             };
             transition dup {
                 true -> false,
                 _ -> {
-                    let found: bool = installation_in_candidates_loop(supplied[i], candidates, 0u64);
+                    let found: bool8 = installation_in_candidates_loop(supplied[i], candidates, 0u64);
                     transition !found {
                         true -> false,
                         _ -> check_catalog_installations_loop(supplied, len, i + 1u64, sorted_by_boundary, candidates)
@@ -311,7 +311,7 @@ public machine admit_checked_roster_slices(
     callee_ids: @[u64],
     boundary_call_ids: @[u64],
     sync_service_ids: @[u64],
-    closure_has_target: bool,
+    closure_has_target: bool8,
     closure_target_id: u64,
     folded_deps: @[|comp|::FoldedConstantDependencySpec],
     supplied: @[|sel|::ProviderInstallationSelection],
@@ -368,11 +368,11 @@ public machine admit_checked_roster_slices(
                     transition supplied_len > supplied.length {
                         true -> tp_err(TP_ERR_CAPACITY, 0u8),
                         _ -> {
-                            let sorted_by_boundary: bool = match supplied_len <= 1u64 {
+                            let sorted_by_boundary: bool8 = match supplied_len <= 1u64 {
                                 true -> true,
                                 _ -> supplied_nondecreasing_by_boundary_loop(supplied, supplied_len, 1u64)
                             };
-                            let catalog_ok: bool = check_catalog_installations_loop(supplied, supplied_len, 0u64, sorted_by_boundary, candidates);
+                            let catalog_ok: bool8 = check_catalog_installations_loop(supplied, supplied_len, 0u64, sorted_by_boundary, candidates);
                             transition !catalog_ok {
                                 true -> tp_err(TP_ERR_CATALOG_ADMISSION, 0u8),
                                 _ -> {
@@ -468,7 +468,7 @@ public machine admit_checked_roster(
     callee_ids: @[u64],
     boundary_call_ids: @[u64],
     sync_service_ids: @[u64],
-    closure_has_target: bool,
+    closure_has_target: bool8,
     closure_target_id: u64,
     folded_deps: @[|comp|::FoldedConstantDependencySpec],
     supplied: @[|sel|::ProviderInstallationSelection],
@@ -550,7 +550,7 @@ public machine admit_selection_slices(
     callee_ids: @[u64],
     boundary_call_ids: @[u64],
     sync_service_ids: @[u64],
-    closure_has_target: bool,
+    closure_has_target: bool8,
     closure_target_id: u64,
     folded_deps: @[|comp|::FoldedConstantDependencySpec],
     supplied_candidates: @[|sel|::ProviderInstallationSelection],
@@ -611,7 +611,7 @@ public machine admit_selection_slices(
                         true -> tp_err(TP_ERR_ROSTER_DIFFERS, 0u8),
                         _ -> {
                             // Fast path: check direct equality first without sorting.
-                            let direct_equal: bool = rosters_equal_loop(supplied_candidates, @expected_roster_scratch[..], expected_count, 0u64);
+                            let direct_equal: bool8 = rosters_equal_loop(supplied_candidates, @expected_roster_scratch[..], expected_count, 0u64);
                             transition direct_equal {
                                 true ->
                                     admit_checked_roster_slices(
@@ -669,7 +669,7 @@ public machine admit_selection_slices(
                                     ),
                                 _ -> {
                                     // If supplied is already sorted (or <= 1) and didn't equal expected, skip copying and sorting.
-                                    let already_sorted: bool = match expected_count <= 1u64 {
+                                    let already_sorted: bool8 = match expected_count <= 1u64 {
                                         true -> true,
                                         _ -> |sel|::installations_nondecreasing_loop(supplied_candidates, expected_count, 1u64)
                                     };
@@ -678,7 +678,7 @@ public machine admit_selection_slices(
                                         _ -> {
                                             copy_installations_loop(supplied_candidates, sorted_supplied_scratch, expected_count, 0u64);
                                             |sel|::heapsort_installations(sorted_supplied_scratch, expected_count);
-                                            let sorted_equal: bool = rosters_equal_loop(
+                                            let sorted_equal: bool8 = rosters_equal_loop(
                                                 @sorted_supplied_scratch[..],
                                                 @expected_roster_scratch[..],
                                                 expected_count,
@@ -772,7 +772,7 @@ public machine admit_selection(
     callee_ids: @[u64],
     boundary_call_ids: @[u64],
     sync_service_ids: @[u64],
-    closure_has_target: bool,
+    closure_has_target: bool8,
     closure_target_id: u64,
     folded_deps: @[|comp|::FoldedConstantDependencySpec],
     supplied_candidates: @[|sel|::ProviderInstallationSelection],
@@ -853,7 +853,7 @@ public machine admit_selected_checked_providers_slices(
     callee_ids: @[u64],
     boundary_call_ids: @[u64],
     sync_service_ids: @[u64],
-    closure_has_target: bool,
+    closure_has_target: bool8,
     closure_target_id: u64,
     folded_deps: @[|comp|::FoldedConstantDependencySpec],
     expected_roster_scratch: @mutable [|sel|::ProviderInstallationSelection],
@@ -978,7 +978,7 @@ public machine admit_selected_checked_providers(
     callee_ids: @[u64],
     boundary_call_ids: @[u64],
     sync_service_ids: @[u64],
-    closure_has_target: bool,
+    closure_has_target: bool8,
     closure_target_id: u64,
     folded_deps: @[|comp|::FoldedConstantDependencySpec],
     scratch: @mutable TargetProviderScratch
@@ -1044,14 +1044,14 @@ public machine target_providers_comp_ok(
 
 public machine target_providers_selected_plan_target_ok(
     plan: |si|::ProviderPlanSpec
-) -> bool {
+) -> bool8 {
     |sel|::selected_plan_target_ok(plan)
 }
 
 public machine target_providers_digest_eq(
     a: |si|::Digest32,
     b: |si|::Digest32
-) -> bool {
+) -> bool8 {
     |si|::digest_eq(a, b)
 }
 
@@ -1450,7 +1450,7 @@ public machine target_providers_admit_checked_roster_slices(
     callee_ids: @[u64],
     boundary_call_ids: @[u64],
     sync_service_ids: @[u64],
-    closure_has_target: bool,
+    closure_has_target: bool8,
     closure_target_id: u64,
     folded_deps: @[|comp|::FoldedConstantDependencySpec],
     supplied: @[|sel|::ProviderInstallationSelection],
@@ -1559,7 +1559,7 @@ public machine target_providers_admit_selection_slices(
     callee_ids: @[u64],
     boundary_call_ids: @[u64],
     sync_service_ids: @[u64],
-    closure_has_target: bool,
+    closure_has_target: bool8,
     closure_target_id: u64,
     folded_deps: @[|comp|::FoldedConstantDependencySpec],
     supplied_candidates: @[|sel|::ProviderInstallationSelection],
@@ -1670,7 +1670,7 @@ public machine target_providers_admit_selected_checked_providers_slices(
     callee_ids: @[u64],
     boundary_call_ids: @[u64],
     sync_service_ids: @[u64],
-    closure_has_target: bool,
+    closure_has_target: bool8,
     closure_target_id: u64,
     folded_deps: @[|comp|::FoldedConstantDependencySpec],
     expected_roster_scratch: @mutable [|sel|::ProviderInstallationSelection],

@@ -144,7 +144,7 @@ machine put_u64(
 }
 
 data FragWriteResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -296,7 +296,7 @@ public machine emit_dynamic_elf_executable(
                             let shdr_end: u64 = shdr_off + shdr_bytes;
                             frags[f15.count] = |dt|::FileFragment { start: shdr_off, end: shdr_end };
                             let total_frags: u64 = f15.count + 1u64;
-                            let disjoint: bool = |dt|::require_disjoint_fragments(@frags[0..total_frags]);
+                            let disjoint: bool8 = |dt|::require_disjoint_fragments(@frags[0..total_frags]);
                             match disjoint {
                                 true -> DynamicEmitResult {
                                         status: DYN_EMIT_OK,

@@ -10,9 +10,9 @@ public data PackedInstRow [copy] {
     op2: u32;
     dst: u32;
     shift_count: u8;
-    has_edges: bool;
-    single_use_dst: bool;
-    multi_def_any: bool;
+    has_edges: bool8;
+    single_use_dst: bool8;
+    multi_def_any: bool8;
 }
 
 // Stamp-indexed producer record for O(1) single-block lookup (1:1 with Rust `StampMap`).
@@ -44,7 +44,7 @@ machine empty_producer(
 }
 
 public machine fuse_packed_reg_ops_in_block(
-    is_aarch64: bool,
+    is_aarch64: bool8,
     insts: @mutable [PackedInstRow],
     producers: @mutable [ProducerEntry],
     gen: u32
@@ -53,7 +53,7 @@ public machine fuse_packed_reg_ops_in_block(
     walk(is_aarch64, insts, producers, gen, 0u64, 0u32, 0u32)
 
     machine walk(
-        is_aarch64: bool,
+        is_aarch64: bool8,
         insts: @mutable [PackedInstRow],
         producers: @mutable [ProducerEntry],
         gen: u32,
@@ -70,7 +70,7 @@ public machine fuse_packed_reg_ops_in_block(
                 let dst_idx: u64 = row.dst as u64;
                 let op0_idx: u64 = row.op0 as u64;
                 let op1_idx: u64 = row.op1 as u64;
-                let can_record: bool = !row.has_edges && !row.multi_def_any && row.single_use_dst && dst_idx < producers.length && pos <= 4294967295u64;
+                let can_record: bool8 = !row.has_edges && !row.multi_def_any && row.single_use_dst && dst_idx < producers.length && pos <= 4294967295u64;
                 let p0: ProducerEntry = match op0_idx < producers.length {
                     true -> producers[op0_idx],
                     false -> empty_producer()
@@ -79,8 +79,8 @@ public machine fuse_packed_reg_ops_in_block(
                     true -> producers[op1_idx],
                     false -> empty_producer()
                 };
-                let p0_valid: bool = p0.stamp == gen;
-                let p1_valid: bool = p1.stamp == gen;
+                let p0_valid: bool8 = p0.stamp == gen;
+                let p1_valid: bool8 = p1.stamp == gen;
                 // Invalidate any stale producer entry for `dst` before recording or fusing.
                 match dst_idx < producers.length {
                     true -> {
@@ -221,7 +221,7 @@ public machine fuse_packed_reg_ops_in_block(
                         walk(is_aarch64, insts, producers, gen, pos + 1u64, fused, transfers)
                     },
                     6u8 -> {
-                        let count_ok: bool = match is_aarch64 {
+                        let count_ok: bool8 = match is_aarch64 {
                             true -> row.shift_count >= 1u8 && row.shift_count <= 16u8,
                             false -> row.shift_count >= 18u8 && row.shift_count <= 31u8
                         };
@@ -257,8 +257,8 @@ public machine fuse_packed_reg_ops_in_block(
                         walk(is_aarch64, insts, producers, gen, pos + 1u64, fused, transfers)
                     },
                     8u8 -> {
-                        let rhs_hit: bool = is_aarch64 && row.op0 != row.op1 && p1_valid && p1.tag == 1u8;
-                        let lhs_hit: bool = is_aarch64 && row.op0 != row.op1 && !rhs_hit && p0_valid && p0.tag == 1u8;
+                        let rhs_hit: bool8 = is_aarch64 && row.op0 != row.op1 && p1_valid && p1.tag == 1u8;
+                        let lhs_hit: bool8 = is_aarch64 && row.op0 != row.op1 && !rhs_hit && p0_valid && p0.tag == 1u8;
                         match rhs_hit || lhs_hit {
                             true -> {
                                 let a: u32 = match rhs_hit {
@@ -322,8 +322,8 @@ public machine fuse_packed_reg_ops_in_block(
                                 walk(is_aarch64, insts, producers, gen, pos + 1u64, nf, nt)
                             },
                             false -> {
-                                let rhs_umull: bool = is_aarch64 && row.op0 != row.op1 && p1_valid && p1.tag == 3u8;
-                                let lhs_umull: bool = is_aarch64 && row.op0 != row.op1 && !rhs_umull && p0_valid && p0.tag == 3u8;
+                                let rhs_umull: bool8 = is_aarch64 && row.op0 != row.op1 && p1_valid && p1.tag == 3u8;
+                                let lhs_umull: bool8 = is_aarch64 && row.op0 != row.op1 && !rhs_umull && p0_valid && p0.tag == 3u8;
                                 match rhs_umull || lhs_umull {
                                     true -> {
                                         let a: u32 = match rhs_umull {
@@ -360,8 +360,8 @@ public machine fuse_packed_reg_ops_in_block(
                                         walk(is_aarch64, insts, producers, gen, pos + 1u64, nf, nt)
                                     },
                                     false -> {
-                                        let rhs_m16: bool = is_aarch64 && row.op0 != row.op1 && p1_valid && p1.tag == 2u8;
-                                        let lhs_m16: bool = is_aarch64 && row.op0 != row.op1 && !rhs_m16 && p0_valid && p0.tag == 2u8;
+                                        let rhs_m16: bool8 = is_aarch64 && row.op0 != row.op1 && p1_valid && p1.tag == 2u8;
+                                        let lhs_m16: bool8 = is_aarch64 && row.op0 != row.op1 && !rhs_m16 && p0_valid && p0.tag == 2u8;
                                         match rhs_m16 || lhs_m16 {
                                             true -> {
                                                 let a: u32 = match rhs_m16 {
@@ -519,25 +519,25 @@ public machine fuse_packed_reg_ops_in_block(
 // term_kind: 0 = Other, 1 = ConditionalBranchNonZero, 2 = ConditionalBranchZero
 // Returns: 0 = NoFuse, 1 = BranchIfNonZeroI64 (`cbnz`), 2 = BranchIfZeroI64 (`cbz`)
 public data CompareZeroBranchInput [copy] {
-    is_compare_zero: bool;
-    flags_dead_into_successors: bool;
-    has_pinned_or_tied_operand: bool;
-    has_origin_dep: bool;
-    has_obligations: bool;
-    has_edges: bool;
-    has_op_continuation: bool;
-    has_work: bool;
-    is_mem_access: bool;
-    blocked_by_settlement: bool;
-    reg_matches_class: bool;
+    is_compare_zero: bool8;
+    flags_dead_into_successors: bool8;
+    has_pinned_or_tied_operand: bool8;
+    has_origin_dep: bool8;
+    has_obligations: bool8;
+    has_edges: bool8;
+    has_op_continuation: bool8;
+    has_work: bool8;
+    is_mem_access: bool8;
+    blocked_by_settlement: bool8;
+    reg_matches_class: bool8;
     term_kind: u8;
-    term_has_operands: bool;
+    term_has_operands: bool8;
 }
 
 public machine plan_compare_zero_branch_fusion(
     inp: CompareZeroBranchInput
 ) -> u8 {
-    let eligible: bool = inp.is_compare_zero && inp.flags_dead_into_successors && !inp.has_pinned_or_tied_operand && !inp.has_origin_dep && !inp.has_obligations
+    let eligible: bool8 = inp.is_compare_zero && inp.flags_dead_into_successors && !inp.has_pinned_or_tied_operand && !inp.has_origin_dep && !inp.has_obligations
         && !inp.has_edges && !(inp.has_op_continuation && inp.has_work) && !inp.is_mem_access && !inp.blocked_by_settlement && inp.reg_matches_class
         && !inp.term_has_operands;
     match eligible {

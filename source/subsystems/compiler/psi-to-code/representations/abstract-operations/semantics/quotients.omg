@@ -45,12 +45,12 @@ public data QuotientResultSummary [copy] {
 
 public data CallOpRow [copy] {
     psi_operation: u64;
-    is_call_structural: bool;
-    has_callee_machine: bool;
+    is_call_structural: bool8;
+    has_callee_machine: bool8;
     callee_machine: u64;
     args_start: u64;
     args_len: u64;
-    has_structural_result: bool;
+    has_structural_result: bool8;
     structural_result_place: u64;
 }
 
@@ -71,7 +71,7 @@ public machine licensed_copy(
     result: QuotientResultSummary,
     ops: @[CallOpRow],
     arg_pool: @[CallArgRow]
-) -> bool {
+) -> bool8 {
     transition result.multiplicity != MULT_UNRESTRICTED || result.claim_count != 0u32 || result.qualification_count != 0u32 || result.projected_qualification_count != 0u32
             || result.qualification_establishment_count != 0u32 {
         true -> false,
@@ -105,9 +105,9 @@ public machine licensed_copy(
         ops: @[CallOpRow],
         arg_pool: @[CallArgRow],
         i: u64,
-        has_match: bool,
+        has_match: bool8,
         match_idx: u64
-    ) -> bool
+    ) -> bool8
         requires i <= adaptations.length && (!has_match || match_idx < adaptations.length)
         terminates by adaptations.length - i {
         transition i < adaptations.length {
@@ -172,7 +172,7 @@ public machine licensed_copy(
         result: QuotientResultSummary,
         ops: @[CallOpRow],
         arg_pool: @[CallArgRow]
-    ) -> bool {
+    ) -> bool8 {
         transition row.source != source || row.source_type != source_type || row.result != result.place || row.result_type != result.structural_type {
             true -> false,
             _ -> {
@@ -185,8 +185,8 @@ public machine licensed_copy(
                                 source_type == rep.carrier && result.structural_type == rep.quotient
                             },
                             _ -> {
-                                let is_input: bool = row.license_kind == LICENSE_INPUT;
-                                let types_ok: bool = (is_input && source_type == rep.quotient && result.structural_type == rep.carrier) || (!is_input
+                                let is_input: bool8 = row.license_kind == LICENSE_INPUT;
+                                let types_ok: bool8 = (is_input && source_type == rep.quotient && result.structural_type == rep.carrier) || (!is_input
                                     && row.license_kind == LICENSE_RESULT && source_type == rep.carrier && result.structural_type == rep.quotient);
                                 transition !types_ok {
                                     true -> false,
@@ -227,16 +227,16 @@ public machine licensed_copy(
 
     machine find_unique_call(
         qop: QuotientOperationRow,
-        is_input: bool,
+        is_input: bool8,
         position: u64,
         source: u64,
         result_place: u64,
         ops: @[CallOpRow],
         arg_pool: @[CallArgRow],
         i: u64,
-        has_call: bool,
+        has_call: bool8,
         call_idx: u64
-    ) -> bool
+    ) -> bool8
         requires i <= ops.length && (!has_call || call_idx < ops.length)
         terminates by ops.length - i {
         transition i < ops.length {

@@ -9,7 +9,7 @@ public const CPU_FEATURE_ISA_X86_64: u8 = |features|::BASELINE_KIND_X86_64;
 public const CPU_FEATURE_ISA_AARCH64: u8 = |features|::BASELINE_KIND_AARCH64;
 
 public data CpuFeatureObservation [copy] {
-    available: bool;
+    available: bool8;
     isa: u8;
     bits: u32;
 }
@@ -17,7 +17,7 @@ public data CpuFeatureObservation [copy] {
 public machine feature_bits_satisfy(
     actual_bits: u32,
     required_bits: u32
-) -> bool {
+) -> bool8 {
     (actual_bits & required_bits) == required_bits
 }
 

@@ -13,7 +13,7 @@ public machine run_boolean_branch_fusion_test<const Test: BooleanBranchFusionTes
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -30,7 +30,7 @@ machine make_node(
     src1: u64,
     dst: u64,
     imm: u64,
-    inst_origin: bool
+    inst_origin: bool8
 ) -> |bbf|::InstNode {
     |bbf|::InstNode {
         kind: kind,

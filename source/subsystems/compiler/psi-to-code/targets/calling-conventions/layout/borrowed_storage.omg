@@ -74,7 +74,7 @@ public data BorrowedStorageSummary [copy] {
     rep_pool_used: u64;
     byte_size: u32;
     alignment: u16;
-    ok: bool;
+    ok: bool8;
 }
 
 public data DfsFrame [copy] {
@@ -91,7 +91,7 @@ public data DfsFrame [copy] {
     stride: u32;
     cursor: u32;
     kind: u8;
-    has_stride: bool;
+    has_stride: bool8;
 }
 
 data EmitCounts [copy] {
@@ -134,7 +134,7 @@ machine copy_paths(
     len: u64,
     dst: @mutable [StoragePathSegment],
     dst_pos: u64
-) -> bool
+) -> bool8
     requires len <= src.length && dst_pos <= dst.length {
     transition len <= dst.length - dst_pos {
         true -> {
@@ -171,7 +171,7 @@ machine copy_reps(
     len: u64,
     dst: @mutable [StorageRepetition],
     dst_pos: u64
-) -> bool
+) -> bool8
     requires len <= src.length && dst_pos <= dst.length {
     transition len <= dst.length - dst_pos {
         true -> {
@@ -204,7 +204,7 @@ machine copy_reps(
 }
 
 machine init_active(
-    active: @mutable [bool],
+    active: @mutable [bool8],
     n: u64,
     i: u64
 )
@@ -223,7 +223,7 @@ machine init_active(
 }
 
 data SumPrepResult [copy] {
-    ok: bool;
+    ok: bool8;
     hdr: |agg|::ConventionalSumLayoutHeader;
     common_packed_start: u64;
     common_packed_end: u64;
@@ -428,7 +428,7 @@ machine prepare_sum_layout(
                     && pcnt <= case_sh_s.length && pcnt <= sc_case_s.length && pcnt <= off_case_s.length && pcnt <= out_pf_s.length {
                 true -> {
                     // Reject zero-sentinel sums (they use sentinel payloads, not tagged discriminants).
-                    let is_zs: bool = match decl.shape_kind != |tl|::SHAPE_TARGET_SUM && ccnt == 0u64 && clen == 2u64 && decl.zero_sentinel_eligible {
+                    let is_zs: bool8 = match decl.shape_kind != |tl|::SHAPE_TARGET_SUM && ccnt == 0u64 && clen == 2u64 && decl.zero_sentinel_eligible {
                         true -> case_rng_s[0u64].len == 0u64 && case_rng_s[1u64].len == 1u64,
                         _ -> false
                     };
@@ -517,7 +517,7 @@ public machine collect_borrowed_storage(
     fields: @[|tl|::StructuralFieldDecl],
     cases: @[|tl|::StructuralCaseDecl],
     root_idx: u64,
-    active_scratch: @mutable [bool],
+    active_scratch: @mutable [bool8],
     out_fields: @mutable [BorrowedFieldRecipe],
     out_discs: @mutable [BorrowedDiscriminatorRecipe],
     out_tags: @mutable [BorrowedCaseTag],
@@ -623,7 +623,7 @@ public machine collect_borrowed_storage(
         cs: @[|tl|::StructuralCaseDecl],
         r_idx: u64,
         r_shape: |voc|::ValueShape,
-        active: @mutable [bool],
+        active: @mutable [bool8],
         frames: @mutable [DfsFrame],
         fsp: u64,
         pstack: @mutable [StoragePathSegment],
@@ -991,7 +991,7 @@ public machine collect_borrowed_storage(
         cs: @[|tl|::StructuralCaseDecl],
         r_idx: u64,
         r_shape: |voc|::ValueShape,
-        active: @mutable [bool],
+        active: @mutable [bool8],
         frames: @mutable [DfsFrame],
         top_idx: u64,
         fr: DfsFrame,
@@ -1043,8 +1043,8 @@ public machine collect_borrowed_storage(
                     d.shape_kind == |tl|::SHAPE_TYPE_PARAM || d.shape_kind == |tl|::SHAPE_OPAQUE || d.shape_kind == |tl|::SHAPE_BORROWING_OPAQUE ->
                         fail_summary(),
                     d.shape_kind == |tl|::SHAPE_PRIMITIVE_SCALAR || d.shape_kind == |tl|::SHAPE_ATOMIC_CELL -> {
-                        let p_ok: bool = copy_paths(@pstack[..], plen, out_p, cnt.paths);
-                        let r_ok: bool = copy_reps(@rstack[..], rlen, out_r, cnt.reps);
+                        let p_ok: bool8 = copy_paths(@pstack[..], plen, out_p, cnt.paths);
+                        let r_ok: bool8 = copy_reps(@rstack[..], rlen, out_r, cnt.reps);
                         transition p_ok && r_ok && cnt.fields < out_f.length && plen <= out_p.length - cnt.paths && rlen <= out_r.length - cnt.reps {
                             true -> {
                                 out_f[cnt.fields] = BorrowedFieldRecipe {
@@ -1107,8 +1107,8 @@ public machine collect_borrowed_storage(
                     },
                     d.shape_kind == |tl|::SHAPE_REFERENCE || d.shape_kind == |tl|::SHAPE_BYTE_SEQUENCE || d.shape_kind == |tl|::SHAPE_ELEMENT_VIEW -> {
                         let sr: |tl|::ShapeResult = res[fr.type_idx];
-                        let p_ok: bool = copy_paths(@pstack[..], plen, out_p, cnt.paths);
-                        let r_ok: bool = copy_reps(@rstack[..], rlen, out_r, cnt.reps);
+                        let p_ok: bool8 = copy_paths(@pstack[..], plen, out_p, cnt.paths);
+                        let r_ok: bool8 = copy_reps(@rstack[..], rlen, out_r, cnt.reps);
                         transition sr.error == |tl|::LAYOUT_OK && p_ok && r_ok && cnt.opaques < out_o.length && plen <= out_p.length - cnt.paths
                                 && rlen <= out_r.length - cnt.reps {
                             true -> {
@@ -1251,7 +1251,7 @@ public machine collect_borrowed_storage(
                             true -> {
                                 let elem_res: |tl|::ShapeResult = res[elem_idx];
                                 let auto_st: |voc|::OptU32 = |tl|::checked_align_up_u32(elem_res.shape.byte_size, elem_res.shape.alignment as u32);
-                                let stride_ok: bool = elem_res.error == |tl|::LAYOUT_OK && (fr.has_stride || auto_st.some);
+                                let stride_ok: bool8 = elem_res.error == |tl|::LAYOUT_OK && (fr.has_stride || auto_st.some);
                                 transition stride_ok {
                                     true -> {
                                         let stride: u32 = match fr.has_stride {
@@ -1379,8 +1379,8 @@ public machine collect_borrowed_storage(
                             true -> 0u64,
                             _ -> d.field_len
                         };
-                        let p_ok: bool = copy_paths(@pstack[..], plen, out_p, cnt.paths);
-                        let r_ok: bool = copy_reps(@rstack[..], rlen, out_r, cnt.reps);
+                        let p_ok: bool8 = copy_paths(@pstack[..], plen, out_p, cnt.paths);
+                        let r_ok: bool8 = copy_reps(@rstack[..], rlen, out_r, cnt.reps);
                         let cr_start: u64 = prep.case_range_start;
                         let cr_len: u64 = prep.case_range_len;
                         transition prep.ok && p_ok && r_ok && frames.length >= 3u64 && top_idx <= frames.length - 3u64 && cnt.discs < out_d.length
@@ -1507,7 +1507,7 @@ public machine collect_borrowed_storage(
         cs: @[|tl|::StructuralCaseDecl],
         r_idx: u64,
         r_shape: |voc|::ValueShape,
-        active: @mutable [bool],
+        active: @mutable [bool8],
         frames: @mutable [DfsFrame],
         top_idx: u64,
         fr: DfsFrame,
@@ -1700,11 +1700,11 @@ public machine collect_borrowed_storage(
         cs: @[|tl|::StructuralCaseDecl],
         r_idx: u64,
         r_shape: |voc|::ValueShape,
-        active: @mutable [bool],
+        active: @mutable [bool8],
         frames: @mutable [DfsFrame],
         top_idx: u64,
         fr: DfsFrame,
-        is_packed: bool,
+        is_packed: bool8,
         pstack: @mutable [StoragePathSegment],
         plen: u64,
         rstack: @mutable [StorageRepetition],
@@ -1960,12 +1960,12 @@ public machine collect_borrowed_storage(
         cs: @[|tl|::StructuralCaseDecl],
         r_idx: u64,
         r_shape: |voc|::ValueShape,
-        active: @mutable [bool],
+        active: @mutable [bool8],
         frames: @mutable [DfsFrame],
         top_idx: u64,
         fr: DfsFrame,
         f: |tl|::StructuralFieldDecl,
-        is_packed: bool,
+        is_packed: bool8,
         pstack: @mutable [StoragePathSegment],
         plen: u64,
         rstack: @mutable [StorageRepetition],
@@ -2012,7 +2012,7 @@ public machine collect_borrowed_storage(
             true -> packed_field_placement(ppool, fr.packed_pos, fr.packed_end, f),
             _ -> |tl|::field_placement(ds, res, f, fr.type_idx, fr.cursor)
         };
-        let next_cursor_ok: bool = is_packed || f.storage_kind != |tl|::FIELD_STORAGE_NONE || pl.byte_offset <= 4294967295u32 - pl.shape.byte_size;
+        let next_cursor_ok: bool8 = is_packed || f.storage_kind != |tl|::FIELD_STORAGE_NONE || pl.byte_offset <= 4294967295u32 - pl.shape.byte_size;
         transition pl.error == |tl|::LAYOUT_OK && next_cursor_ok && fr.offset <= 4294967295u32 - pl.byte_offset && plen < pstack.length {
             true -> {
                 let start: u32 = fr.offset + pl.byte_offset;
@@ -2048,8 +2048,8 @@ public machine collect_borrowed_storage(
                             true -> f.stored_scalar,
                             _ -> f.scalar
                         };
-                        let p_ok: bool = copy_paths(@pstack[..], child_plen, out_p, cpaths);
-                        let r_ok: bool = copy_reps(@rstack[..], rlen, out_r, creps);
+                        let p_ok: bool8 = copy_paths(@pstack[..], child_plen, out_p, cpaths);
+                        let r_ok: bool8 = copy_reps(@rstack[..], rlen, out_r, creps);
                         transition p_ok && r_ok && cnt.fields < out_f.length && child_plen <= out_p.length && cpaths <= out_p.length - child_plen
                                 && creps <= out_r.length && rlen <= out_r.length - creps {
                             true -> {
@@ -2184,8 +2184,8 @@ public machine collect_borrowed_storage(
                         }
                     },
                     f.kind == |tl|::FIELD_KIND_BYTE_SEQ -> {
-                        let p_ok: bool = copy_paths(@pstack[..], child_plen, out_p, cpaths);
-                        let r_ok: bool = copy_reps(@rstack[..], rlen, out_r, creps);
+                        let p_ok: bool8 = copy_paths(@pstack[..], child_plen, out_p, cpaths);
+                        let r_ok: bool8 = copy_reps(@rstack[..], rlen, out_r, creps);
                         transition p_ok && r_ok && cnt.opaques < out_o.length && child_plen <= out_p.length && cpaths <= out_p.length - child_plen
                                 && creps <= out_r.length && rlen <= out_r.length - creps {
                             true -> {
@@ -2269,7 +2269,7 @@ public machine collect_borrowed_storage(
         transition ppos < pend && ppos < ppool.length {
             true -> {
                 let slot: |agg|::PackedFieldLayout = ppool[ppos];
-                let storage_ok: bool = f.storage_kind == |tl|::FIELD_STORAGE_NONE || (f.storage_kind == |tl|::FIELD_STORAGE_DIRECT && f.byte_offset == (slot.byte_offset as u64));
+                let storage_ok: bool8 = f.storage_kind == |tl|::FIELD_STORAGE_NONE || (f.storage_kind == |tl|::FIELD_STORAGE_DIRECT && f.byte_offset == (slot.byte_offset as u64));
                 transition storage_ok {
                     true ->
                         |tl|::NativeFieldPlacementResult {

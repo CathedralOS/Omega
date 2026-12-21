@@ -26,30 +26,30 @@ public data PlanRowContract [copy] {
 public data SchemaMethodContract [copy] {
     requirement_id: u64;
     completion: u8;
-    terminates_guarantee: bool;
-    termination_premises_empty: bool;
-    memberships_valid: bool;
+    terminates_guarantee: bool8;
+    termination_premises_empty: bool8;
+    memberships_valid: bool8;
 }
 
 public data StructuralTypeSummary [copy] {
     id: u64;
-    is_conventional_float_class: bool;
+    is_conventional_float_class: bool8;
 }
 
 public data BoundaryDeclSummary [copy] {
     id: u64;
     completion: u8;
-    unconditional_termination: bool;
+    unconditional_termination: bool8;
     result_kind: u8;
     result_scalar: |sc|::ScalarTypeDesc;
-    result_has_qualifications: bool;
+    result_has_qualifications: bool8;
     result_structural_type: u64;
     result_multiplicity: u8;
-    result_has_projected_qualifications: bool;
+    result_has_projected_qualifications: bool8;
     structural_param_count: u64;
-    has_numeric_realization: bool;
+    has_numeric_realization: bool8;
     numeric_realization: |cat|::NearestIeeeFloatArithmeticRealization;
-    retained_in_module: bool;
+    retained_in_module: bool8;
 }
 
 public data SignatureResult [copy] {
@@ -59,11 +59,11 @@ public data SignatureResult [copy] {
 
 public machine boundary_contract_matches_selected_schema(
     boundary_completion: u8,
-    boundary_unconditional_termination: bool,
+    boundary_unconditional_termination: bool8,
     plan_rows: @[PlanRowContract],
     schema_methods: @[SchemaMethodContract],
     requirement_id: u64
-) -> bool {
+) -> bool8 {
     let row_index: u64 = find_unique_row(plan_rows, requirement_id, 0u64, plan_rows.length);
     transition row_index >= plan_rows.length {
         true -> false,
@@ -136,11 +136,11 @@ public machine boundary_contract_matches_selected_schema(
 // falling back to linear uniqueness checks if either slice is unsorted.
 public machine boundary_contract_matches_selected_schema_sorted(
     boundary_completion: u8,
-    boundary_unconditional_termination: bool,
+    boundary_unconditional_termination: bool8,
     sorted_plan_rows: @[PlanRowContract],
     sorted_schema_methods: @[SchemaMethodContract],
     requirement_id: u64
-) -> bool {
+) -> bool8 {
     let row_index: u64 = match plan_rows_non_decreasing(sorted_plan_rows, 0u64) {
         true -> find_unique_row_sorted(sorted_plan_rows, requirement_id),
         false -> find_unique_row_linear(sorted_plan_rows, requirement_id, 0u64, sorted_plan_rows.length)
@@ -167,7 +167,7 @@ public machine boundary_contract_matches_selected_schema_sorted(
     machine plan_rows_non_decreasing(
         rows: @[PlanRowContract],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= rows.length
         terminates by rows.length - idx {
         transition rows.length > 1u64 && idx < rows.length - 1u64 {
@@ -183,7 +183,7 @@ public machine boundary_contract_matches_selected_schema_sorted(
     machine schema_methods_non_decreasing(
         methods: @[SchemaMethodContract],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= methods.length
         terminates by methods.length - idx {
         transition methods.length > 1u64 && idx < methods.length - 1u64 {
@@ -359,8 +359,8 @@ public machine float_arithmetic_signature(
 ) -> SignatureResult {
     transition realization.operation == |cat|::OP_CLASSIFY {
         true -> {
-            let format_valid: bool = realization.format == |sc|::IEEE_FMT_BINARY32 || realization.format == |sc|::IEEE_FMT_BINARY64;
-            let cheap_ok: bool = format_valid && boundary.result_kind == RESULT_KIND_STRUCTURAL && scalar_params.length == 1u64 && |cat|::scalar_eq(
+            let format_valid: bool8 = realization.format == |sc|::IEEE_FMT_BINARY32 || realization.format == |sc|::IEEE_FMT_BINARY64;
+            let cheap_ok: bool8 = format_valid && boundary.result_kind == RESULT_KIND_STRUCTURAL && scalar_params.length == 1u64 && |cat|::scalar_eq(
                 scalar_params[0],
                 |cat|::scalar_float(realization.format)
             ) && boundary.structural_param_count == 0u64 && boundary.result_multiplicity == MULT_UNRESTRICTED && !boundary.result_has_qualifications
@@ -377,7 +377,7 @@ public machine float_arithmetic_signature(
             }
         },
         _ -> {
-            let cheap_ok: bool = boundary.result_kind == RESULT_KIND_SCALAR && boundary.structural_param_count == 0u64 && |cat|::realization_signature_matches(
+            let cheap_ok: bool8 = boundary.result_kind == RESULT_KIND_SCALAR && boundary.structural_param_count == 0u64 && |cat|::realization_signature_matches(
                 realization,
                 scalar_params,
                 boundary.result_scalar
@@ -385,7 +385,7 @@ public machine float_arithmetic_signature(
             transition !cheap_ok {
                 true -> SignatureResult { error: SIG_ERR_BOUNDARY_SIGNATURE, realization: realization },
                 _ -> {
-                    let qual_ok: bool = match !boundary.result_has_qualifications {
+                    let qual_ok: bool8 = match !boundary.result_has_qualifications {
                         true -> true,
                         _ ->
                             boundary.retained_in_module && boundary.has_numeric_realization && |cat|::realization_op_eq(

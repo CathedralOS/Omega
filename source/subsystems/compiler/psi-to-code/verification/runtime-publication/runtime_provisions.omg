@@ -50,14 +50,14 @@ public data RuntimeInputSummary [copy] {
     psi_identity: [u8; 32];
     manifest_identity: [u8; 32];
     entry_machine: u64;
-    has_target_context: bool;
+    has_target_context: bool8;
     target_context_psi: [u8; 32];
     target_name_hash: u64;
-    has_scalar_apps: bool;
+    has_scalar_apps: bool8;
     scalar_apps_psi: [u8; 32];
     scalar_apps_target_hash: u64;
-    installation_subset_of_scalar_providers: bool;
-    has_native_scope: bool;
+    installation_subset_of_scalar_providers: bool8;
+    has_native_scope: bool8;
     native_scope_hash: u64;
     scope_source_native_bindings: [u8; 32];
     borrowed_storage_hash: u64;
@@ -81,19 +81,19 @@ public data HostProvisionInput [copy] {
     // CompilerImport fields
     import_target_hash: u64;
     selected_plan_digest: [u8; 32];
-    selected_row_plan_matches: bool;
-    boundary_identity_matches_req: bool;
-    valid_entry_mechanism: bool;
-    hosted_primitive_present: bool;
+    selected_row_plan_matches: bool8;
+    boundary_identity_matches_req: bool8;
+    valid_entry_mechanism: bool8;
+    hosted_primitive_present: bool8;
     // Foreign / native binding fields
     native_binding_match_count: u64;
-    native_calling_app_unique: bool;
-    native_execution_matches: bool;
-    selected_row_matches_req: bool;
+    native_calling_app_unique: bool8;
+    native_execution_matches: bool8;
+    selected_row_matches_req: bool8;
     external_row_match_count: u64;
-    has_calling_app: bool;
-    calling_app_target_matches: bool;
-    calling_app_plan_matches: bool;
+    has_calling_app: bool8;
+    calling_app_target_matches: bool8;
+    calling_app_plan_matches: bool8;
     calling_app_commitment: [u8; 32];
     calling_app_recomputed_commitment: [u8; 32];
 }
@@ -104,8 +104,8 @@ public data HostRequirementRow [copy] {
     selected_requirement_hash: u64;
     source_contract: [u8; 32];
     binding_hash: u64;
-    has_calling_app: bool;
-    has_native_adapter: bool;
+    has_calling_app: bool8;
+    has_native_adapter: bool8;
 }
 
 public data HostRequirementLookupResult [copy] {
@@ -116,14 +116,14 @@ public data HostRequirementLookupResult [copy] {
 // Mirrors Rust `ExternalBindingIndex` row `(requirement, optional_plan_id, index)`.
 public data ExternalBindingTargetRow [copy] {
     requirement_hash: u64;
-    has_plan_identity: bool;
+    has_plan_identity: bool8;
     plan_identity: u64;
     row_index: u64;
 }
 
 public data ExternalBindingMatchResult [copy] {
     status: u8;
-    found: bool;
+    found: bool8;
     row_index: u64;
 }
 
@@ -132,7 +132,7 @@ public data CallableProvisionsState [copy] {
     manifest_identity: [u8; 32];
     entry_machine: u64;
     target_name_hash: u64;
-    has_scalar_apps: bool;
+    has_scalar_apps: bool8;
 }
 
 public data CallableAdmitResult [copy] {
@@ -151,30 +151,30 @@ public data NativeRuntimePlanState [copy] {
     source_signature_identity: [u8; 32];
     target_slot_owner_hash: u64;
     target_slot_id: u64;
-    has_scalar_apps: bool;
+    has_scalar_apps: bool8;
 }
 
 public data NativePlanAdmitInput [copy] {
-    has_checked_entry: bool;
+    has_checked_entry: bool8;
     checked_entry_machine: u64;
     checked_entry_psi: [u8; 32];
     checked_source_signature: [u8; 32];
     source_identity: [u8; 32];
-    has_physical_adapter: bool;
+    has_physical_adapter: bool8;
     physical_adapter_machine: u64;
     physical_adapter_psi: [u8; 32];
     target_slot_owner_hash: u64;
     target_slot_id: u64;
-    provider_artifact_matches: bool;
+    provider_artifact_matches: bool8;
     provider_scope_hash: u64;
     bindings_digest: [u8; 32];
-    scope_checked_entry_matches: bool;
+    scope_checked_entry_matches: bool8;
     scope_reach_entry: u64;
     scope_reach_target_hash: u64;
     scope_reach_psi: [u8; 32];
     scope_selected_providers: [u8; 32];
     scope_source_providers: [u8; 32];
-    has_installation: bool;
+    has_installation: bool8;
 }
 
 public data NativePlanAdmitResult [copy] {
@@ -185,14 +185,14 @@ public data NativePlanAdmitResult [copy] {
 machine digest32_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool {
+) -> bool8 {
     scan(@a[..], @b[..], 0u64)
 
     machine scan(
         left_bytes: @[u8],
         right_bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires left_bytes.length == 32u64 && right_bytes.length == 32u64 && byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -208,14 +208,14 @@ machine digest32_eq(
 
 machine digest32_is_zero(
     d: @[u8]
-) -> bool
+) -> bool8
     requires d.length == 32u64 {
     scan(d, 0u64)
 
     machine scan(
         bytes: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires bytes.length == 32u64 && byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -232,7 +232,7 @@ machine digest32_is_zero(
 // Mirrors `runtime_input.rs::AdmittedRuntimeInput::require_native_providers`.
 public machine require_native_providers(
     input: @RuntimeInputSummary,
-    provider_artifact_matches: bool,
+    provider_artifact_matches: bool8,
     provider_scope_hash: u64,
     bindings_digest: [u8; 32]
 ) -> u8 {
@@ -255,9 +255,9 @@ public machine capture_scalar_applications(
     input: @RuntimeInputSummary,
     expected_psi: [u8; 32],
     expected_target_hash: u64,
-    has_installation: bool
+    has_installation: bool8
 ) -> u8 {
-    let bad_target: bool = !digest32_eq(input.psi_identity, expected_psi) || !input.has_target_context || !digest32_eq(input.target_context_psi, expected_psi)
+    let bad_target: bool8 = !digest32_eq(input.psi_identity, expected_psi) || !input.has_target_context || !digest32_eq(input.target_context_psi, expected_psi)
         || input.target_name_hash != expected_target_hash;
     match bad_target {
         true -> PROV_ERR_CAPTURE_TARGET_MISMATCH,
@@ -278,7 +278,7 @@ public machine capture_scalar_applications(
 // fixed-activation compiler builtins run directly in Psi without a host provision.
 public machine should_retain_host_provision(
     execution_kind: u8
-) -> bool {
+) -> bool8 {
     execution_kind != EXEC_KIND_COMPILER_BUILTIN_FIXED_ACTIVATION
 }
 
@@ -326,7 +326,7 @@ public machine admit_runtime_foreign_call(
     machine param_order_valid(
         order: @[u8],
         param_index: u64
-    ) -> bool
+    ) -> bool8
         requires param_index <= order.length
         terminates by order.length - param_index {
         transition param_index < order.length {
@@ -414,7 +414,7 @@ public machine lookup_unique_boundary_sorted(
     machine ids_non_decreasing(
         ids: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= ids.length
         terminates by ids.length - idx {
         transition ids.length > 1u64 && idx < ids.length - 1u64 {
@@ -498,7 +498,7 @@ machine admit_host_provision_after_boundary(
 ) -> u8 {
     match provision.mechanism_kind {
         0u8 -> {
-            let exit_ok: bool = input.has_target_context && input.target_name_hash == provision.import_target_hash && provision.selected_row_plan_matches
+            let exit_ok: bool8 = input.has_target_context && input.target_name_hash == provision.import_target_hash && provision.selected_row_plan_matches
                 && provision.boundary_identity_matches_req && provision.valid_entry_mechanism && provision.hosted_primitive_present;
             match exit_ok {
                 true -> {
@@ -584,7 +584,7 @@ public machine admit_host_provision_entry(
         ids: @[u64],
         target_id: u64,
         boundary_index: u64,
-        seen: bool
+        seen: bool8
     ) -> u8
         requires boundary_index <= ids.length
         terminates by ids.length - boundary_index {
@@ -628,7 +628,7 @@ public machine admit_host_provision_entry_sorted(
 // Mirrors Rust `requirements_sorted_by_boundary` check on `TerminalRuntimeHostProvisions`.
 public machine host_requirements_sorted_by_boundary(
     rows: @[HostRequirementRow]
-) -> bool {
+) -> bool8 {
     transition rows.length <= 1u64 {
         true -> true,
         _ -> check(rows, 1u64)
@@ -637,7 +637,7 @@ public machine host_requirements_sorted_by_boundary(
     machine check(
         requirements: @[HostRequirementRow],
         row_index: u64
-    ) -> bool
+    ) -> bool8
         requires 1u64 <= row_index && row_index <= requirements.length
         terminates by requirements.length - row_index {
         transition row_index < requirements.length {
@@ -679,7 +679,7 @@ public machine lookup_host_requirement_sorted(
         requirements: @[HostRequirementRow],
         target_boundary: u64,
         idx: u64,
-        seen: bool,
+        seen: bool8,
         found_idx: u64
     ) -> HostRequirementLookupResult
         requires idx <= requirements.length
@@ -749,7 +749,7 @@ public machine matches_host_requirement(
     selected_requirement_hash: u64,
     source_contract: [u8; 32],
     binding_hash: u64
-) -> bool {
+) -> bool8 {
     scan(rows, boundary_id, boundary_identity_hash, selected_requirement_hash, source_contract, binding_hash, 0u64, 0u64, false)
 
     machine scan(
@@ -761,8 +761,8 @@ public machine matches_host_requirement(
         expected_binding_hash: u64,
         row_index: u64,
         found_count: u64,
-        first_ok: bool
-    ) -> bool
+        first_ok: bool8
+    ) -> bool8
         requires row_index <= requirements.length && found_count <= row_index
         terminates by requirements.length - row_index {
         transition row_index < requirements.length {
@@ -773,7 +773,7 @@ public machine matches_host_requirement(
                             true -> false,
                             _ -> {
                                 let row: HostRequirementRow = requirements[row_index];
-                                let ok: bool = row.boundary_identity_hash == expected_identity_hash && row.selected_requirement_hash == expected_requirement_hash
+                                let ok: bool8 = row.boundary_identity_hash == expected_identity_hash && row.selected_requirement_hash == expected_requirement_hash
                                     && digest32_eq(row.source_contract, expected_contract) && row.binding_hash == expected_binding_hash;
                                 scan(
                                     requirements,
@@ -816,7 +816,7 @@ public machine matches_host_requirement_sorted(
     selected_requirement_hash: u64,
     source_contract: [u8; 32],
     binding_hash: u64
-) -> bool {
+) -> bool8 {
     let found: HostRequirementLookupResult = lookup_host_requirement_sorted(sorted_rows, boundary_id);
     transition found.status == PROV_OK {
         true -> {
@@ -832,12 +832,12 @@ public machine matches_host_requirement_sorted(
 
 machine external_binding_key_lt(
     left_req: u64,
-    left_has_plan: bool,
+    left_has_plan: bool8,
     left_plan: u64,
     right_req: u64,
-    right_has_plan: bool,
+    right_has_plan: bool8,
     right_plan: u64
-) -> bool {
+) -> bool8 {
     match left_req != right_req {
         true -> left_req < right_req,
         _ ->
@@ -867,7 +867,7 @@ public machine external_binding_unique_match_linear(
         req_hash: u64,
         plan_id: u64,
         entry_index: u64,
-        seen: bool,
+        seen: bool8,
         found_row_index: u64
     ) -> ExternalBindingMatchResult
         requires entry_index <= targets.length
@@ -875,7 +875,7 @@ public machine external_binding_unique_match_linear(
         transition entry_index < targets.length {
             true -> {
                 let row: ExternalBindingTargetRow = targets[entry_index];
-                let matches: bool = row.requirement_hash == req_hash && (!row.has_plan_identity || row.plan_identity == plan_id);
+                let matches: bool8 = row.requirement_hash == req_hash && (!row.has_plan_identity || row.plan_identity == plan_id);
                 match matches {
                     true ->
                         match seen {
@@ -903,7 +903,7 @@ public machine external_binding_unique_match_sorted(
     requirement_hash: u64,
     provider_plan_identity: u64
 ) -> ExternalBindingMatchResult {
-    let is_sorted: bool = match sorted_rows.length <= 1u64 {
+    let is_sorted: bool8 = match sorted_rows.length <= 1u64 {
         true -> true,
         _ -> rows_sorted(sorted_rows, 1u64)
     };
@@ -925,7 +925,7 @@ public machine external_binding_unique_match_sorted(
     machine rows_sorted(
         targets: @[ExternalBindingTargetRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires 1u64 <= idx && idx <= targets.length
         terminates by targets.length - idx {
         transition idx < targets.length {
@@ -951,7 +951,7 @@ public machine external_binding_unique_match_sorted(
     machine lower_bound(
         targets: @[ExternalBindingTargetRow],
         req_hash: u64,
-        target_has_plan: bool,
+        target_has_plan: bool8,
         target_plan: u64,
         low_index: u64,
         remaining_span: u64
@@ -989,7 +989,7 @@ public machine external_binding_unique_match_sorted(
         targets: @[ExternalBindingTargetRow],
         req_hash: u64,
         entry_index: u64,
-        seen: bool,
+        seen: bool8,
         found_row_index: u64
     ) -> ExternalBindingMatchResult
         requires entry_index <= targets.length
@@ -1019,7 +1019,7 @@ public machine external_binding_unique_match_sorted(
         req_hash: u64,
         plan_id: u64,
         entry_index: u64,
-        seen: bool,
+        seen: bool8,
         found_row_index: u64
     ) -> ExternalBindingMatchResult
         requires entry_index <= targets.length
@@ -1048,10 +1048,10 @@ public machine external_binding_unique_match_sorted(
 // Mirrors `TerminalCallableRuntimeProvisions::admit`.
 public machine admit_callable_runtime_provisions(
     artifact_psi: [u8; 32],
-    entry_exists_in_module: bool,
+    entry_exists_in_module: bool8,
     entry_machine: u64,
     target_name_hash: u64,
-    has_installation: bool,
+    has_installation: bool8,
     installation_psi: [u8; 32],
     host_borrowed_storage_hash: u64,
     input: @RuntimeInputSummary
@@ -1063,7 +1063,7 @@ public machine admit_callable_runtime_provisions(
         target_name_hash: 0u64,
         has_scalar_apps: false
     };
-    let bad_entry: bool = !entry_exists_in_module || input.entry_machine != entry_machine || (has_installation && !digest32_eq(installation_psi, artifact_psi));
+    let bad_entry: bool8 = !entry_exists_in_module || input.entry_machine != entry_machine || (has_installation && !digest32_eq(installation_psi, artifact_psi));
     match bad_entry {
         true -> CallableAdmitResult { status: PROV_ERR_CALLABLE_ENTRY_MISMATCH, provisions: empty },
         _ -> {
@@ -1123,7 +1123,7 @@ public machine admit_native_runtime_plan(
             match prov_chk != PROV_OK {
                 true -> NativePlanAdmitResult { status: prov_chk, plan: empty },
                 _ -> {
-                    let bad_entry: bool = !req.scope_checked_entry_matches || req.scope_reach_entry != native_entry || req.scope_reach_target_hash != req.target_slot_owner_hash
+                    let bad_entry: bool8 = !req.scope_checked_entry_matches || req.scope_reach_entry != native_entry || req.scope_reach_target_hash != req.target_slot_owner_hash
                         || !digest32_eq(req.scope_reach_psi, req.checked_entry_psi) || input.entry_machine != native_entry || !digest32_eq(
                         req.checked_source_signature,
                         req.source_identity
@@ -1165,7 +1165,7 @@ public machine native_plan_matches_retained_program(
     plan: @NativeRuntimePlanState,
     artifact_psi: [u8; 32],
     artifact_manifest: [u8; 32],
-    has_program_entry: bool,
+    has_program_entry: bool8,
     terminal_entry: u64,
     physical_entry: u64,
     source_signature: [u8; 32],
@@ -1174,7 +1174,7 @@ public machine native_plan_matches_retained_program(
     proposal_target_hash: u64,
     source_providers: [u8; 32],
     source_native_bindings: [u8; 32]
-) -> bool {
+) -> bool8 {
     has_program_entry && digest32_eq(plan.psi_identity, artifact_psi) && digest32_eq(plan.manifest_identity, artifact_manifest) && plan.entry_machine == terminal_entry
         && plan.native_entry_machine == physical_entry && digest32_eq(plan.source_signature_identity, source_signature) && plan.target_slot_owner_hash == target_slot_owner_hash
         && plan.target_slot_id == target_slot_id && plan.target_slot_owner_hash == proposal_target_hash && digest32_eq(plan.source_providers, source_providers)
@@ -1189,7 +1189,7 @@ public machine native_plan_matches_image(
     native_entry: u64,
     profile_hash: u64,
     selected_providers: [u8; 32]
-) -> bool {
+) -> bool8 {
     digest32_eq(plan.psi_identity, artifact_psi) && digest32_eq(plan.manifest_identity, artifact_manifest) && plan.native_entry_machine == native_entry
         && plan.target_slot_owner_hash == profile_hash && digest32_eq(plan.selected_providers, selected_providers)
 }

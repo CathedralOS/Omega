@@ -31,7 +31,7 @@ public machine with_layout_test_bufs<const Test: TargetLayoutTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

@@ -16,7 +16,7 @@ use target_matrix.omg as tm;
 public machine can_declare_retained_entry_storage(
     existing_names: @[|pub_sec|::NameSpan],
     name_pool: @[u8]
-) -> bool {
+) -> bool8 {
     |pub_sec|::can_declare_image_residence_symbol(existing_names, name_pool)
 }
 
@@ -29,11 +29,11 @@ public machine published_object_from_staged_container(
 public machine verify_staged_object_placement(
     container: @|pub_obj|::StagedObjectContainerView,
     placed: @|pub_obj|::PlacedFunctionTextView,
-    bound_subject_ok: bool,
+    bound_subject_ok: bool8,
     bound_subject_hash: u64,
-    contracts_structurally_eq: bool,
-    text_structurally_eq: bool,
-    fixed_activations_structurally_eq: bool
+    contracts_structurally_eq: bool8,
+    text_structurally_eq: bool8,
+    fixed_activations_structurally_eq: bool8
 ) -> u8 {
     |pub_obj|::verify_placement(
         container,
@@ -58,7 +58,7 @@ public machine text_section_name_matches_target_policy(
     arch: u8,
     format: u8,
     name: @[u8]
-) -> bool {
+) -> bool8 {
     |tm|::text_section_name_matches_policy(arch, format, name)
 }
 
@@ -73,7 +73,7 @@ public machine write_canonical_private_machine_symbol(
 public machine matches_canonical_private_machine_symbol(
     name: @[u8],
     machine_id: u64
-) -> bool {
+) -> bool8 {
     |nm|::matches_canonical_private_machine_symbol_name(name, machine_id)
 }
 
@@ -114,14 +114,14 @@ public machine check_function_unwind_plan_ranges(
     prologue_step_count: u64,
     epilogue_step_count: u64,
     epilogue_offset_count: u64
-) -> bool {
+) -> bool8 {
     |op|::function_unwind_plan_ranges_valid(plan, prologue_step_count, epilogue_step_count, epilogue_offset_count)
 }
 
 public machine check_function_unwind_plan_frameless(
     plan: |op|::FunctionUnwindPlan,
     prologue_steps: @[|fu|::FrameProtocolStep]
-) -> bool {
+) -> bool8 {
     |op|::function_unwind_plan_is_frameless(plan, prologue_steps)
 }
 
@@ -135,7 +135,7 @@ public machine validate_relocation_free_object_plan(
     fixed_activations: @[|rfo|::RelocationFreeFixedActivationView],
     image_addrs: @[|rfo|::RelocationFreeImageAddressView],
     name_pool: @[u8],
-    used_scratch: @mutable [bool]
+    used_scratch: @mutable [bool8]
 ) -> u8
     requires imports.length <= used_scratch.length {
     |rfo|::validate_relocation_free_object(hdr, text_section_name, symbols, imports, foreign_calls, fixed_activations, image_addrs, name_pool, used_scratch)

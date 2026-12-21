@@ -16,7 +16,7 @@ public machine run_storage_and_arrival_inputs_test<const Test: StorageAndArrival
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -259,12 +259,12 @@ public machine test_storage_origin_inventory_and_resolution()
             is_scalar_width_edge: true
         }
     ];
-    mutable reached: [bool; 4] = [false, false, false, false];
+    mutable reached: [bool8; 4] = [false, false, false, false];
     assert_true(|soi|::validate_origin_inventory(@nodes[..], @deps[..], @mutable reached[..]));
 
     // Scalar origin resolution skips edge 0 -> 3 (scalar_width_edge), finds width=4 on node 0 + source on node 2!
-    mutable seen: [bool; 4] = [false, false, false, false];
-    mutable frontier: [bool; 4] = [false, false, false, false];
+    mutable seen: [bool8; 4] = [false, false, false, false];
+    mutable frontier: [bool8; 4] = [false, false, false, false];
     let ok_res: |soi|::ScalarOriginResolution = |soi|::resolve_scalar_storage_origins(@nodes[..], @deps[..], @mutable seen[..], @mutable frontier[..]);
     assert_true(ok_res.resolved && !ok_res.unknown_storage_hit);
     assert_true(ok_res.width_count == 1u64 && ok_res.source_count == 1u64 && ok_res.total_width_bytes == 4u64);
@@ -307,7 +307,7 @@ public machine test_storage_origin_inventory_and_resolution()
             scalar_width_bytes: 0u64
         }
     ];
-    mutable reached2: [bool; 2] = [false, false];
+    mutable reached2: [bool8; 2] = [false, false];
     assert_true(!|soi|::validate_origin_inventory(@bad_nodes[..], @deps[0u64..0u64], @mutable reached2[..]));
 }
 
@@ -380,14 +380,14 @@ public machine test_storage_origin_csr_bfs_and_dfs_parity()
             is_scalar_width_edge: true
         }
     ];
-    mutable reached_ref: [bool; 5] = [false, false, false, false, false];
-    mutable reached_csr: [bool; 5] = [false, false, false, false, false];
+    mutable reached_ref: [bool8; 5] = [false, false, false, false, false];
+    mutable reached_csr: [bool8; 5] = [false, false, false, false, false];
     mutable offsets: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable edges_csr: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     mutable worklist: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
 
-    let valid_ref: bool = |soi|::validate_origin_inventory(@nodes[..], @deps[..], @mutable reached_ref[..]);
-    let valid_csr: bool = |soi|::validate_origin_inventory_csr_bfs(
+    let valid_ref: bool8 = |soi|::validate_origin_inventory(@nodes[..], @deps[..], @mutable reached_ref[..]);
+    let valid_csr: bool8 = |soi|::validate_origin_inventory_csr_bfs(
         @nodes[..],
         @deps[..],
         @mutable offsets[..],
@@ -397,9 +397,9 @@ public machine test_storage_origin_csr_bfs_and_dfs_parity()
     );
     assert_true(valid_ref && valid_csr);
 
-    mutable seen_ref: [bool; 5] = [false, false, false, false, false];
-    mutable frontier_ref: [bool; 5] = [false, false, false, false, false];
-    mutable seen_csr: [bool; 5] = [false, false, false, false, false];
+    mutable seen_ref: [bool8; 5] = [false, false, false, false, false];
+    mutable frontier_ref: [bool8; 5] = [false, false, false, false, false];
+    mutable seen_csr: [bool8; 5] = [false, false, false, false, false];
     let res_ref: |soi|::ScalarOriginResolution = |soi|::resolve_scalar_storage_origins(@nodes[..], @deps[..], @mutable seen_ref[..], @mutable frontier_ref[..]);
     let res_csr: |soi|::ScalarOriginResolution = |soi|::resolve_scalar_storage_origins_csr_dfs(
         @nodes[..],
@@ -439,7 +439,7 @@ public machine test_storage_origin_csr_bfs_and_dfs_parity()
 
     // Negative twin: breaking edge 2 -> 4 leaves nodes 0, 1, 2 trapped in an origin-less cycle.
     let deps_cycle_only: [|soi|::OriginDependency; 4] = [deps[0u64], deps[1u64], deps[2u64], deps[4u64]];
-    let invalid_csr: bool = |soi|::validate_origin_inventory_csr_bfs(
+    let invalid_csr: bool8 = |soi|::validate_origin_inventory_csr_bfs(
         @nodes[..],
         @deps_cycle_only[..],
         @mutable offsets[..],
@@ -852,8 +852,8 @@ machine fill_300_origin_chain_nodes(
     transition node_index < 300u64 {
         false -> {},
         true -> {
-            let is_leaf: bool = node_index == 299u64;
-            let is_even: bool = (node_index % 2u64) == 0u64;
+            let is_leaf: bool8 = node_index == 299u64;
+            let is_even: bool8 = (node_index % 2u64) == 0u64;
             nodes[node_index] = |soi|::OriginNodeFacts {
                 is_origin: is_leaf,
                 is_storage_origin: is_leaf,
@@ -907,7 +907,7 @@ public machine test_origin_inventory_and_scalar_resolution_above_256_nodes()
 
     mutable offsets: [u64; 301];
     mutable edges_csr: [u64; 300];
-    mutable flags: [bool; 300];
+    mutable flags: [bool8; 300];
     mutable worklist: [u64; 300];
     // Poison scratch slots to verify dirty-scratch safety.
     offsets[0u64] = 999u64;

@@ -21,12 +21,12 @@ public data ForeignAdapterObjectParts [copy] {
 
 public data CallableEntryTransport [copy] {
     context_handle: u64;
-    has_bridge: bool;
+    has_bridge: bool8;
     bridge: NativeBridgeObjectHeader;
 }
 
 public data PrivateEntryObject [copy] {
-    identity_valid: bool;
+    identity_valid: bool8;
     identity_hash: u64;
     transport: CallableEntryTransport;
 }
@@ -48,7 +48,7 @@ public data PhysicalProgramObjectHeader [copy] {
 public machine bridge_call_relocation_eq(
     a: |sec|::BridgeCallRelocation,
     b: |sec|::BridgeCallRelocation
-) -> bool {
+) -> bool8 {
     a.offset == b.offset && a.kind == b.kind
 }
 
@@ -61,7 +61,7 @@ public machine native_bridge_issue(
 
 public machine callable_entry_transport_issue(
     context_handle: u64,
-    has_bridge: bool,
+    has_bridge: bool8,
     bridge: NativeBridgeObjectHeader
 ) -> CallableEntryTransport {
     CallableEntryTransport {
@@ -72,7 +72,7 @@ public machine callable_entry_transport_issue(
 }
 
 public machine private_entry_issue(
-    identity_valid: bool,
+    identity_valid: bool8,
     identity_hash: u64,
     transport: CallableEntryTransport
 ) -> PrivateEntryObject {
@@ -85,6 +85,6 @@ public machine private_entry_issue(
 
 public machine hosted_program_relocations_aligned(
     program: @HostedProgramObjectHeader
-) -> bool {
+) -> bool8 {
     program.fixup_count == program.relocation_count
 }

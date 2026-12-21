@@ -9,7 +9,7 @@ use lowering/atomics_and_memory64.omg as am;
 
 machine is_pure_const(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == |am|::OP_I32_CONST || kind == |am|::OP_I64_CONST || kind == |am|::OP_F32_CONST || kind == |am|::OP_F64_CONST
 }
 
@@ -37,8 +37,8 @@ machine compact_step_loop(
                 _ -> {
                     let prev_idx: u64 = written - 1u64;
                     let prev: |am|::WasmOp = ops[prev_idx];
-                    let same_local: bool = prev.imm_u32 == cur.imm_u32;
-                    let valid_prev_local: bool = prev.imm_u32 < local_count;
+                    let same_local: bool8 = prev.imm_u32 == cur.imm_u32;
+                    let valid_prev_local: bool8 = prev.imm_u32 < local_count;
                     transition prev.kind == |am|::OP_LOCAL_SET && cur.kind == |am|::OP_LOCAL_GET && same_local {
                         true -> {
                             ops[prev_idx] = |am|::wasm_op_u32(|am|::OP_LOCAL_TEE, cur.imm_u32);

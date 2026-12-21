@@ -13,13 +13,13 @@ public machine block_promotion_sym_word_from_const_u64(
 public machine block_promotion_word_is_all_zero(
     word: |sym|::SymWord8,
     byte_width: u8
-) -> bool {
+) -> bool8 {
     |sym|::word_is_all_zero(word, byte_width)
 }
 
 public machine block_promotion_is_specializable_inline_codec(
     codec: u64
-) -> bool {
+) -> bool8 {
     |bp|::is_specializable_inline_codec(codec)
 }
 

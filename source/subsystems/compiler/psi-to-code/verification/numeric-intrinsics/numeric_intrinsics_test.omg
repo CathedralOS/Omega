@@ -24,7 +24,7 @@ public machine run_numeric_intrinsics_test<const Test: NumericIntrinsicsTestFn>(
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -376,7 +376,7 @@ public machine test_sorted_admission_selection_and_schema_lookups()
         |adm|::AdmittedOperation { boundary_id: 0u64, realization: |cat|::empty_realization() }
     ];
     mutable count: u64 = 0u64;
-    mutable is_sorted: bool = true;
+    mutable is_sorted: bool8 = true;
     let r_fma: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_FUSED_MULTIPLY_ADD_F64), false, 0u8);
     let r_muladd: |cat|::OptRealization = |cat|::catalog_realization(builtin_id(|bf|::BF_FLOAT_MULTIPLY_THEN_ADD_F64), false, 0u8);
     require_true(r_fma.some && r_muladd.some);
@@ -535,7 +535,7 @@ public machine test_sorted_admission_selection_and_schema_lookups()
     unsorted_ops[0u64] = |adm|::AdmittedOperation { boundary_id: 20u64, realization: r_add_a };
     unsorted_ops[1u64] = |adm|::AdmittedOperation { boundary_id: 10u64, realization: r_add_a };
     mutable op_count: u64 = 2u64;
-    mutable stale_sorted: bool = true;
+    mutable stale_sorted: bool8 = true;
     require_true(|adm|::realizes_boundary_sorted(@unsorted_ops[..], op_count, 20u64));
     require_true(|adm|::record_admitted_operation_sorted(@mutable unsorted_ops[..], @mutable op_count, @mutable stale_sorted, 20u64, r_add_a) == |adm|::ADMIT_ERR_COMPETING_EXECUTIONS);
     require_true(|adm|::merge_direct_numeric_operation_sorted(@mutable unsorted_ops[..], @mutable op_count, @mutable stale_sorted, 20u64, r_sub_b) == |adm|::ADMIT_ERR_PROVIDER_DISAGREES);

@@ -23,12 +23,12 @@ public const BRANCH_CONDITIONAL: u8 = 2u8;
 public data BlockTrampolineRow [copy] {
     block_id: u32;
     offset: u64;
-    is_trampoline: bool;
+    is_trampoline: bool8;
     trampoline_target_block: u32;
 }
 
 public data TrampolineExit [copy] {
-    has_exit: bool;
+    has_exit: bool8;
     block_id: u32;
     offset: u64;
 }
@@ -47,7 +47,7 @@ public data BranchRow [copy] {
     fallthrough_offset: u64;
     byte_displacement: i64;
     decoded_target_offset: u64;
-    reaches_rel8: bool;
+    reaches_rel8: bool8;
 }
 
 public data WorkUsage [copy] {
@@ -82,7 +82,7 @@ public machine zero_usage(
 public machine has_any_trampoline(
     blocks: @[BlockTrampolineRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <=
     blocks.length
     terminates by
@@ -98,14 +98,14 @@ public machine has_any_trampoline(
 }
 
 data FindBlockResult [copy] {
-    found: bool;
+    found: bool8;
     idx: u64;
 }
 
 public machine blocks_sorted_by_id(
     blocks: @[BlockTrampolineRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <=
     blocks.length
     terminates by
@@ -184,7 +184,7 @@ machine find_block_by_id_binary(
 machine find_block_by_id_with_order(
     blocks: @[BlockTrampolineRow],
     target_id: u32,
-    sorted: bool
+    sorted: bool8
 ) -> FindBlockResult
     ensures !result.found || result.idx <
     blocks.length {
@@ -201,7 +201,7 @@ machine find_block_by_id_with_order(
 
 machine init_states(
     blocks: @[BlockTrampolineRow],
-    blocks_sorted: bool,
+    blocks_sorted: bool8,
     idx: u64,
     state_kind: @mutable [u8],
     state_next: @mutable [u64],
@@ -483,7 +483,7 @@ public machine resolve_trampoline_exits(
                     OK
                 },
                 false -> {
-                    let blocks_sorted: bool = blocks_sorted_by_id(blocks, 0u64);
+                    let blocks_sorted: bool8 = blocks_sorted_by_id(blocks, 0u64);
                     init_states(blocks, blocks_sorted, 0u64, state_kind, state_next, exit_block, exit_offset);
                     compress_all(n, 0u64, state_kind, @state_next[..], exit_block, exit_offset, trail);
                     finalize_exits(n, 0u64, @state_kind[..], @exit_block[..], @exit_offset[..], out_exits);
@@ -519,14 +519,14 @@ machine fill_identity_exits(
 
 machine is_valid_branch_kind(
     branch_kind: u8
-) -> bool {
+) -> bool8 {
     branch_kind == BRANCH_NONE || branch_kind == BRANCH_JUMP || branch_kind == BRANCH_CONDITIONAL
 }
 
 machine row_unchanged(
     a: BranchRow,
     b: BranchRow
-) -> bool {
+) -> bool8 {
     a.instruction_id == b.instruction_id && a.alternative_key == b.alternative_key && a.offset == b.offset && a.byte_len == b.byte_len && a.reference_offset == b.reference_offset
         && a.branch_kind == b.branch_kind && a.source_block == b.source_block && a.target_block == b.target_block && a.target_offset == b.target_offset
         && a.fallthrough_block == b.fallthrough_block && a.fallthrough_offset == b.fallthrough_offset && a.byte_displacement == b.byte_displacement
@@ -588,7 +588,7 @@ public machine check_redirected_row(
 
 machine lookup_exit_with_order(
     blocks: @[BlockTrampolineRow],
-    blocks_sorted: bool,
+    blocks_sorted: bool8,
     exits: @[TrampolineExit],
     target_id: u32
 ) -> TrampolineExit
@@ -603,7 +603,7 @@ machine lookup_exit_with_order(
 
 machine validate_rows_loop(
     blocks: @[BlockTrampolineRow],
-    blocks_sorted: bool,
+    blocks_sorted: bool8,
     exits: @[TrampolineExit],
     before_rows: @[BranchRow],
     after_rows: @[BranchRow],
@@ -719,7 +719,7 @@ public machine validate_jump_threading(
             match before_rows.length == after_rows.length {
                 false -> ValidateThreadingResult { code: ERR_ARTIFACT_MISMATCH, usage: zero_usage() },
                 true -> {
-                    let blocks_sorted: bool = blocks_sorted_by_id(blocks, 0u64);
+                    let blocks_sorted: bool8 = blocks_sorted_by_id(blocks, 0u64);
                     validate_rows_loop(
                         blocks,
                         blocks_sorted,

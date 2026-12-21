@@ -13,11 +13,11 @@ public data StaticInterruptOpKind [copy] {
 }
 
 public data StaticInterruptPlan [copy] {
-    valid: bool;
+    valid: bool8;
     expected_token_bytes: u64;
     expected_result_bytes: u64;
     word_checks: u64;
-    clears_debt_and_frame: bool;
+    clears_debt_and_frame: bool8;
 }
 
 public data InstallationCallRoleKind [copy] {
@@ -26,9 +26,9 @@ public data InstallationCallRoleKind [copy] {
 }
 
 public data InstallationCallPlan [copy] {
-    appends_boolean_output: bool;
-    finishes_installation_work: bool;
-    is_no_normal: bool;
+    appends_boolean_output: bool8;
+    finishes_installation_work: bool8;
+    is_no_normal: bool8;
 }
 
 public data ForeignMechanismKind [copy] {
@@ -48,12 +48,12 @@ public data ConstraintFamilyKind [copy] {
 
 public machine plan_static_interrupt_op(
     op: StaticInterruptOpKind,
-    is_x86_64: bool,
-    has_scalar_result: bool,
-    token_readable: bool,
+    is_x86_64: bool8,
+    has_scalar_result: bool8,
+    token_readable: bool8,
     token_bytes: u64,
     token_alignment: u64,
-    has_structural_result: bool,
+    has_structural_result: bool8,
     result_bytes: u64,
     result_alignment: u64
 ) -> StaticInterruptPlan {
@@ -70,7 +70,7 @@ public machine plan_static_interrupt_op(
             match op {
                 StaticInterruptOpKind::Install -> invalid_plan,
                 StaticInterruptOpKind::FinishCompletion -> {
-                    let ok: bool = token_readable && token_bytes == PERMIT_BYTES && token_alignment == INTERRUPT_ALIGNMENT && !has_structural_result
+                    let ok: bool8 = token_readable && token_bytes == PERMIT_BYTES && token_alignment == INTERRUPT_ALIGNMENT && !has_structural_result
                         && result_bytes == 0u64 && result_alignment == 0u64;
                     match ok {
                         true ->
@@ -85,7 +85,7 @@ public machine plan_static_interrupt_op(
                     }
                 },
                 StaticInterruptOpKind::Context -> {
-                    let ok: bool = token_readable && token_bytes == ACK_BYTES && token_alignment == INTERRUPT_ALIGNMENT && has_structural_result
+                    let ok: bool8 = token_readable && token_bytes == ACK_BYTES && token_alignment == INTERRUPT_ALIGNMENT && has_structural_result
                         && result_bytes == INTERRUPT_WORD_BYTES && result_alignment == INTERRUPT_ALIGNMENT;
                     match ok {
                         true ->
@@ -100,7 +100,7 @@ public machine plan_static_interrupt_op(
                     }
                 },
                 StaticInterruptOpKind::ArrivalFrame -> {
-                    let ok: bool = token_readable && token_bytes == ACK_BYTES && token_alignment == INTERRUPT_ALIGNMENT && has_structural_result
+                    let ok: bool8 = token_readable && token_bytes == ACK_BYTES && token_alignment == INTERRUPT_ALIGNMENT && has_structural_result
                         && result_bytes == INTERRUPT_WORD_BYTES && result_alignment == INTERRUPT_ALIGNMENT;
                     match ok {
                         true ->
@@ -115,7 +115,7 @@ public machine plan_static_interrupt_op(
                     }
                 },
                 StaticInterruptOpKind::BeginCompletion -> {
-                    let ok: bool = token_readable && token_bytes == ACK_BYTES && token_alignment == INTERRUPT_ALIGNMENT && has_structural_result
+                    let ok: bool8 = token_readable && token_bytes == ACK_BYTES && token_alignment == INTERRUPT_ALIGNMENT && has_structural_result
                         && result_bytes == PERMIT_BYTES && result_alignment == INTERRUPT_ALIGNMENT;
                     match ok {
                         true ->
@@ -134,11 +134,11 @@ public machine plan_static_interrupt_op(
 }
 
 public machine is_shared_arrival_frame_reference(
-    is_shared_reference: bool,
-    referent_is_fixed_array: bool,
+    is_shared_reference: bool8,
+    referent_is_fixed_array: bool8,
     array_literal_len: u64,
-    element_is_u64: bool
-) -> bool {
+    element_is_u64: bool8
+) -> bool8 {
     is_shared_reference && referent_is_fixed_array && array_literal_len == ARRIVAL_FRAME_WORDS && element_is_u64
 }
 
@@ -169,20 +169,20 @@ public machine foreign_entry_family(
 }
 
 public machine validate_foreign_call_arity(
-    has_operation_site: bool,
-    is_unit_result: bool,
-    has_scalar_result: bool,
+    has_operation_site: bool8,
+    is_unit_result: bool8,
+    has_scalar_result: bool8,
     operand_count: u64,
     scalar_arg_count: u64,
     structural_arg_count: u64,
     callback_count: u64,
     private_callback_count: u64
-) -> bool {
-    let non_op_ok: bool = match has_operation_site {
+) -> bool8 {
+    let non_op_ok: bool8 = match has_operation_site {
         true -> true,
         false -> is_unit_result && !has_scalar_result && callback_count == 0u64 && structural_arg_count == 0u64
     };
-    let sum_ok: bool = match scalar_arg_count <= operand_count {
+    let sum_ok: bool8 = match scalar_arg_count <= operand_count {
         false -> false,
         true -> {
             let after_scalar: u64 = operand_count - scalar_arg_count;
@@ -217,14 +217,14 @@ machine strictly_ascending_bounded_loop(
     xs: @[u64],
     idx: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires idx <= xs.length
     terminates by xs.length - idx {
     match idx >= xs.length {
         true -> true,
         false -> {
             let cur: u64 = xs[idx];
-            let order_ok: bool = match idx == 0u64 {
+            let order_ok: bool8 = match idx == 0u64 {
                 true -> true,
                 false -> xs[idx - 1u64] < cur
             };
@@ -242,7 +242,7 @@ machine validate_scalar_order_loop(
     idx: u64,
     priv_idx: u64,
     operand_count: u64
-) -> bool
+) -> bool8
     requires idx <= scalar_indices.length
     requires priv_idx <= private_ordinals.length
     terminates by scalar_indices.length - idx {
@@ -250,12 +250,12 @@ machine validate_scalar_order_loop(
         true -> true,
         false -> {
             let pos: u64 = scalar_indices[idx];
-            let order_ok: bool = match idx == 0u64 {
+            let order_ok: bool8 = match idx == 0u64 {
                 true -> true,
                 false -> scalar_indices[idx - 1u64] < pos
             };
             let next_priv: u64 = advance_private_to_at_least(private_ordinals, priv_idx, pos);
-            let in_private: bool = next_priv < private_ordinals.length && private_ordinals[next_priv] == pos;
+            let in_private: bool8 = next_priv < private_ordinals.length && private_ordinals[next_priv] == pos;
             match order_ok && pos < operand_count && !in_private {
                 true -> validate_scalar_order_loop(scalar_indices, private_ordinals, idx + 1u64, next_priv, operand_count),
                 false -> false
@@ -268,7 +268,7 @@ public machine validate_foreign_scalar_arguments(
     scalar_indices: @[u64],
     private_ordinals: @[u64],
     operand_count: u64
-) -> bool {
+) -> bool8 {
     match strictly_ascending_bounded_loop(private_ordinals, 0u64, operand_count) {
         false -> false,
         true -> validate_scalar_order_loop(scalar_indices, private_ordinals, 0u64, 0u64, operand_count)

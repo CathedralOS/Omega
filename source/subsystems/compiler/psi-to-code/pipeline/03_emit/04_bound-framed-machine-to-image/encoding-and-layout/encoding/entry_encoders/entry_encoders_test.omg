@@ -13,7 +13,7 @@ public machine run_entry_encoders_test<const Test: EntryEncodersTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

@@ -25,7 +25,7 @@ public const STORE_DEST_OWNED_BLOCK_PARAM: u8 = 2u8;
 public const ACCESS_WRITE_ONLY_BORROW: u8 = 3u8;
 
 public data OptU32 [copy] {
-    some: bool;
+    some: bool8;
     value: u32;
 }
 
@@ -33,7 +33,7 @@ public data RuntimeElement [copy] {
     index: u64;
     obligation: u64;
     stride: u32;
-    has_extent: bool;
+    has_extent: bool8;
     extent: u64;
 }
 
@@ -41,13 +41,13 @@ public data RuntimeIndexOperand [copy] {
     value: u64;
     obligation: u64;
     stride: u32;
-    has_extent: bool;
+    has_extent: bool8;
     extent: u64;
 }
 
 public data RuntimeReachResult [copy] {
-    valid: bool;
-    is_empty: bool;
+    valid: bool8;
+    is_empty: bool8;
     last: u64;
 }
 
@@ -110,7 +110,7 @@ public machine owned_indirect_pointer_valid(
     access: u8,
     p: |callv|::ValuePlacementDesc,
     locs: @[|callv|::ValueLocationDesc]
-) -> bool {
+) -> bool8 {
     transition access != |ops|::ACCESS_OWNED || p.shape.class != |callv|::VCLASS_INTEGER || p.shape.byte_size == 0u32 || p.loc_len != 1u64 || p.loc_start >= locs.length {
         true -> false,
         _ -> {
@@ -125,7 +125,7 @@ public machine owned_indirect_pointer_valid(
 public machine runtime_indices_match(
     indices: @[RuntimeIndexOperand],
     elements: @[RuntimeElement]
-) -> bool {
+) -> bool8 {
     transition indices.length != elements.length {
         true -> false,
         _ -> scan(indices, elements, 0u64)
@@ -135,14 +135,14 @@ public machine runtime_indices_match(
         indices: @[RuntimeIndexOperand],
         elements: @[RuntimeElement],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= indices.length && indices.length == elements.length
         terminates by indices.length - i {
         transition i < indices.length {
             true -> {
                 let idx: RuntimeIndexOperand = indices[i];
                 let el: RuntimeElement = elements[i];
-                let ext_ok: bool = idx.has_extent == el.has_extent && (!idx.has_extent || idx.extent == el.extent);
+                let ext_ok: bool8 = idx.has_extent == el.has_extent && (!idx.has_extent || idx.extent == el.extent);
                 transition idx.value != el.index || idx.obligation != el.obligation || idx.stride != el.stride || !ext_ok {
                     true -> false,
                     _ -> scan(indices, elements, i + 1u64)
@@ -155,7 +155,7 @@ public machine runtime_indices_match(
 
 // Mirrors `runtime_reach(elements: &[RuntimeElement]) -> Option<RuntimeReach>`.
 public data MulU64Res [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -175,7 +175,7 @@ public machine checked_mul_u64(
         transition cur_b == 0u64 || remaining == 0u64 {
             true -> MulU64Res { ok: true, value: acc },
             _ -> {
-                let odd: bool = (cur_b & 1u64) != 0u64;
+                let odd: bool8 = (cur_b & 1u64) != 0u64;
                 transition odd && cur_a > 18446744073709551615u64 - acc {
                     true -> MulU64Res { ok: false, value: 0u64 },
                     _ -> {
@@ -211,7 +211,7 @@ public machine runtime_reach(
     machine has_zero_extent(
         elements: @[RuntimeElement],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= elements.length
         terminates by elements.length - i {
         transition i < elements.length {
@@ -268,7 +268,7 @@ public machine runtime_span_within_storage(
     bytes: u64,
     elements: @[RuntimeElement],
     storage_bytes: u64
-) -> bool {
+) -> bool8 {
     let reach: RuntimeReachResult = runtime_reach(elements);
     transition !reach.valid {
         true -> false,
@@ -297,7 +297,7 @@ public machine runtime_span_within_storage(
 // Mirrors `owned_storage_shape` eligibility predicate in `primitive_geometry.rs`.
 public machine owned_storage_shape_eligible(
     shape_kind: u8
-) -> bool {
+) -> bool8 {
     shape_kind == SHAPE_COMPOSITE || shape_kind == SHAPE_BOUNDED_OWNED_BYTES || shape_kind == SHAPE_ELEMENT_VIEW_OWNED || shape_kind == SHAPE_BORROWING_OPAQUE
 }
 
@@ -305,7 +305,7 @@ public machine owned_storage_shape_eligible(
 public machine primitive_store_destination_admissible(
     dest_kind: u8,
     access: u8
-) -> bool {
+) -> bool8 {
     match dest_kind {
         0u8 -> access == |ops|::ACCESS_OWNED || access == |ops|::ACCESS_EXCLUSIVE || access == ACCESS_WRITE_ONLY_BORROW,
         1u8 -> true,
@@ -319,14 +319,14 @@ public machine primitive_store_destination_admissible(
 public machine is_primitive_array_shape(
     root_id: u64,
     decls: @[StructuralDeclNode]
-) -> bool {
+) -> bool8 {
     walk(root_id, decls, false, 0u64)
 
     machine find_unique_decl(
         decls: @[StructuralDeclNode],
         id: u64,
         i: u64,
-        seen: bool,
+        seen: bool8,
         found_idx: u64
     ) -> u64
         requires i <= decls.length && found_idx <= decls.length
@@ -355,9 +355,9 @@ public machine is_primitive_array_shape(
     machine walk(
         cur_id: u64,
         decls: @[StructuralDeclNode],
-        saw_array: bool,
+        saw_array: bool8,
         steps: u64
-    ) -> bool
+    ) -> bool8
         requires steps <= decls.length
         terminates by decls.length - steps {
         transition steps < decls.length {

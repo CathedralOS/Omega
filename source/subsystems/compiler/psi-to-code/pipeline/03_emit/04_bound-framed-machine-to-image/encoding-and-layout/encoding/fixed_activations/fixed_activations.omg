@@ -38,7 +38,7 @@ machine patch_x86_rel32(
     text: @mutable [u8],
     field: u64,
     target: u64
-) -> bool
+) -> bool8
     requires text.length >= 4u64 && field <= text.length - 4u64 {
     let end: u64 = field + 4u64;
     match target >= end {
@@ -71,7 +71,7 @@ machine patch_aarch64_branch26(
     field: u64,
     target: u64,
     opcode_base: u32
-) -> bool
+) -> bool8
     requires text.length >= 4u64 && field <= text.length - 4u64 && ((field | target) & 3u64) == 0u64 {
     match target >= field {
         true -> {
@@ -103,7 +103,7 @@ public machine resolve_call(
     text: @mutable [u8],
     field: u64,
     target: u64
-) -> bool {
+) -> bool8 {
     match arch == ARCH_X86_64 {
         true ->
             match field >= 1u64 && text.length >= 5u64 && field <= text.length - 4u64 {
@@ -137,7 +137,7 @@ public machine resolve_branch(
     text: @mutable [u8],
     field: u64,
     target: u64
-) -> bool {
+) -> bool8 {
     match arch == ARCH_X86_64 {
         true ->
             match field >= 1u64 && text.length >= 5u64 && field <= text.length - 4u64 {
@@ -171,7 +171,7 @@ public machine retarget_call(
     text: @mutable [u8],
     field: u64,
     target: u64
-) -> bool {
+) -> bool8 {
     match arch == ARCH_X86_64 {
         true ->
             match field >= 1u64 && text.length >= 5u64 && field <= text.length - 4u64 {
@@ -206,7 +206,7 @@ public machine validate_fixed_activation_field_layout(
     byte_width: u64,
     addend: i64,
     text_len: u64
-) -> bool {
+) -> bool8 {
     match byte_width == 4u64 && addend == 0i64 && text_len >= 4u64 && field_off <= text_len - 4u64 {
         false -> false,
         true ->
@@ -225,7 +225,7 @@ public machine validate_worker_call_offset(
     arch: u64,
     offset: u64,
     routine_len: u64
-) -> bool {
+) -> bool8 {
     match routine_len >= 4u64 && offset <= routine_len - 4u64 {
         false -> false,
         true ->
@@ -241,7 +241,7 @@ public machine validate_worker_call_offset(
 public machine fixed_calls_sorted(
     machines: @[u64],
     text_offsets: @[u64]
-) -> bool
+) -> bool8
     requires machines.length == text_offsets.length {
     transition machines.length <= 1u64 {
         true -> true,
@@ -252,7 +252,7 @@ public machine fixed_calls_sorted(
         ms: @[u64],
         offs: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires ms.length == offs.length && idx >= 1u64 && idx <= ms.length
         terminates by ms.length - idx {
         transition idx < ms.length {
@@ -262,7 +262,7 @@ public machine fixed_calls_sorted(
                 let cm: u64 = ms[idx];
                 let po: u64 = offs[idx - 1u64];
                 let co: u64 = offs[idx];
-                let ordered: bool = pm < cm || (pm == cm && po <= co);
+                let ordered: bool8 = pm < cm || (pm == cm && po <= co);
                 match ordered {
                     false -> false,
                     true -> scan_sorted(ms, offs, idx + 1u64)
@@ -289,7 +289,7 @@ public machine find_unique_fixed_call_index(
     text_offsets: @[u64],
     target_machine: u64,
     target_offset: u64,
-    is_sorted: bool
+    is_sorted: bool8
 ) -> FixedCallLookupResult
     requires machines.length == text_offsets.length
     ensures result.index <= machines.length {
@@ -337,7 +337,7 @@ public machine find_unique_fixed_call_index(
                         let mid: u64 = lo + half;
                         let cm: u64 = ms[mid];
                         let co: u64 = offs[mid];
-                        let less: bool = cm < tm || (cm == tm && co < to);
+                        let less: bool8 = cm < tm || (cm == tm && co < to);
                         match less {
                             true -> lower_bound_pair(ms, offs, tm, to, mid + 1u64, len - half - 1u64),
                             false -> lower_bound_pair(ms, offs, tm, to, lo, half)
@@ -354,7 +354,7 @@ public machine find_unique_fixed_call_index(
         tm: u64,
         to: u64,
         idx: u64,
-        has_match: bool,
+        has_match: bool8,
         found_idx: u64
     ) -> FixedCallLookupResult
         requires ms.length == offs.length && idx <= ms.length && found_idx <= ms.length

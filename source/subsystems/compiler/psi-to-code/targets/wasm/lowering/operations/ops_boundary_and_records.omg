@@ -24,28 +24,28 @@ public data InstalledCallEntry [copy] {
 }
 
 public data InstalledCallLookup [copy] {
-    found: bool;
+    found: bool8;
     callee_machine_id: u64;
 }
 
 public data MemoryGrowBoundarySpec [copy] {
-    is_memory64: bool;
+    is_memory64: bool8;
     delta_local: u32;
     old_pages_i64: u32;
     new_end_addr: u32;
     scratch_i64: u32;
-    has_scalar_result: bool;
+    has_scalar_result: bool8;
     result_val_type: u8;
     dst_local: u32;
 }
 
 public data AtomicBuiltinBoundarySpec [copy] {
     builtin_kind: u8;
-    is_memory64: bool;
+    is_memory64: bool8;
     addr_local: u32;
     operand_local: u32;
     timeout_local: u32;
-    has_scalar_result: bool;
+    has_scalar_result: bool8;
     result_val_type: u8;
     dst_local: u32;
 }
@@ -78,7 +78,7 @@ machine push_op(
 
 machine wasm_op_addr_const(
     value: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::WasmOp {
     match is_memory64 {
         true -> |am|::wasm_op_i64(|am|::OP_I64_CONST, value),
@@ -87,7 +87,7 @@ machine wasm_op_addr_const(
 }
 
 machine wasm_op_addr_add(
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::WasmOp {
     match is_memory64 {
         true -> |am|::wasm_op_simple(|am|::OP_I64_ADD),
@@ -97,7 +97,7 @@ machine wasm_op_addr_add(
 
 machine wasm_op_addr_load(
     offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::WasmOp {
     match is_memory64 {
         true -> |am|::wasm_op_mem(|am|::OP_I64_LOAD, 0u32, offset),
@@ -241,7 +241,7 @@ public machine emit_boundary_direct_call_epilogue(
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64,
     func_idx: u32,
-    has_scalar_result: bool,
+    has_scalar_result: bool8,
     dst_local: u32,
     callee_result_count: u64
 ) -> |am|::EmitStreamResult
@@ -262,7 +262,7 @@ machine emit_record_field_inits_loop(
     out_ops: @mutable [|am|::WasmOp],
     cursor: u64,
     dst_ptr_local: u32,
-    is_memory64: bool,
+    is_memory64: bool8,
     fields: @[RecordFieldInitSpec],
     field_index: u64
 ) -> |am|::EmitStreamResult
@@ -330,7 +330,7 @@ public machine emit_record_field_inits(
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64,
     dst_ptr_local: u32,
-    is_memory64: bool,
+    is_memory64: bool8,
     fields: @[RecordFieldInitSpec]
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
@@ -345,7 +345,7 @@ public machine emit_resolve_sa_ptr(
     start_cursor: u64,
     offset: u64,
     ptr_local: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -375,10 +375,10 @@ public machine emit_resolve_borrowed_target_ptr(
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64,
     offset: u64,
-    is_reference: bool,
+    is_reference: bool8,
     ref_addr_offset: u64,
     ptr_local: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length && offset <= 0xFFFFFFFFFFFFFF00u64 && ref_addr_offset <= 255u64
     ensures result.count <= out_ops.length {
@@ -407,7 +407,7 @@ public machine emit_resolve_slice_ptr_len(
     desc_local: u32,
     ptr_local: u32,
     len_local: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length && offset <= 0xFFFFFFFFFFFFFFEFu64 && pointer_size <= 16u64
     ensures result.count <= out_ops.length {

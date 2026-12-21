@@ -50,8 +50,8 @@ public const OUT_REDUCE_MACC: u8 = 2u8;
 
 public data RvVecElementWidthResult [copy] {
     width: u8;
-    is_float: bool;
-    valid: bool;
+    is_float: bool8;
+    valid: bool8;
 }
 
 public data RvPlaceAlias [copy] {
@@ -62,7 +62,7 @@ public data RvPlaceAlias [copy] {
 public data RvLoopPlace [copy] {
     place_slot: u64;
     access_kind: u8;
-    deref_view: bool;
+    deref_view: bool8;
 }
 
 public data RvBroadcastSource [copy] {
@@ -92,8 +92,8 @@ public data RvLoopPlanHeader [copy] {
     width: u8;
     output_kind: u8;
     acc_bits: u8;
-    iv_signed: bool;
-    acc_signed: bool;
+    iv_signed: bool8;
+    acc_signed: bool8;
 }
 
 machine fixed_int_reg(
@@ -172,7 +172,7 @@ machine make_selected(
 
 // 1:1 port of `selection/vector.rs::element_width_for_type`.
 public machine rv_vec_element_width_for_scalar(
-    is_float: bool,
+    is_float: bool8,
     bits: u16
 ) -> RvVecElementWidthResult {
     transition is_float {
@@ -307,7 +307,7 @@ machine count_uses_loop(
 
 data FuseTryResult [copy] {
     expr: RvVecExpr;
-    fused: bool;
+    fused: bool8;
 }
 
 machine try_fuse_pair(
@@ -439,7 +439,7 @@ public machine rv_fuse_map_vmacc(
 }
 
 machine mark_index_live(
-    live: @mutable [bool],
+    live: @mutable [bool8],
     expr_count: u64,
     idx: u64
 )
@@ -453,7 +453,7 @@ machine mark_index_live(
 }
 
 machine clear_live_loop(
-    live: @mutable [bool],
+    live: @mutable [bool8],
     expr_count: u64,
     idx: u64
 )
@@ -471,7 +471,7 @@ machine clear_live_loop(
 machine propagate_node_live(
     exprs: @[RvVecExpr],
     expr_count: u64,
-    live: @mutable [bool],
+    live: @mutable [bool8],
     idx: u64
 )
     requires expr_count <= exprs.length && expr_count <= live.length && idx < expr_count {
@@ -502,7 +502,7 @@ machine propagate_node_live(
 machine propagate_live_reverse(
     exprs: @[RvVecExpr],
     expr_count: u64,
-    live: @mutable [bool],
+    live: @mutable [bool8],
     rem: u64
 )
     requires expr_count <= exprs.length && expr_count <= live.length && rem <= expr_count
@@ -523,7 +523,7 @@ machine mark_root_live(
     root_or_addend: u64,
     macc_left: u64,
     macc_right: u64,
-    live: @mutable [bool]
+    live: @mutable [bool8]
 )
     requires expr_count <= live.length {
     transition output_kind == OUT_REDUCE_MACC {
@@ -545,7 +545,7 @@ public machine rv_mark_live_exprs(
     root_or_addend: u64,
     macc_left: u64,
     macc_right: u64,
-    live: @mutable [bool]
+    live: @mutable [bool8]
 )
     requires expr_count <= exprs.length && expr_count <= live.length {
     clear_live_loop(live, expr_count, 0u64);
@@ -580,7 +580,7 @@ machine emit_place_setup_step(
     let zero: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_ZERO);
     let vl_bytes: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_T2);
     let c1: u64 = push_selected(out, count, make_selected(|bnd|::OP_ADDRESS_LOCAL, ptr, zero, zero, 0i64, place.place_slot, 0u8, 0u8));
-    let needs_deref: bool = (place.access_kind == PLACE_ELEMENT_VIEW && place.deref_view) || place.access_kind == PLACE_BYTE_SEQUENCE;
+    let needs_deref: bool8 = (place.access_kind == PLACE_ELEMENT_VIEW && place.deref_view) || place.access_kind == PLACE_BYTE_SEQUENCE;
     let c2: u64 = match needs_deref {
         true -> push_selected(out, c1, make_selected(|bnd|::OP_LOAD, ptr, ptr, zero, 0i64, 0u64, |enc|::ACCESS_DOUBLE, 0u8)),
         false -> c1
@@ -794,10 +794,10 @@ machine emit_exprs_loop(
     count: u64,
     width: u8,
     broadcast_vbase: u8,
-    skip_root_mul: bool,
+    skip_root_mul: bool8,
     skip_idx: u64,
     exprs: @[RvVecExpr],
-    live: @[bool],
+    live: @[bool8],
     expr_vregs: @mutable [u8],
     expr_count: u64,
     idx: u64,
@@ -815,7 +815,7 @@ machine emit_exprs_loop(
     transition idx >= expr_count {
         true -> count,
         _ -> {
-            let should_skip: bool = !live[idx] || (skip_root_mul && idx == skip_idx);
+            let should_skip: bool8 = !live[idx] || (skip_root_mul && idx == skip_idx);
             transition should_skip {
                 true -> emit_exprs_loop(out, count, width, broadcast_vbase, skip_root_mul, skip_idx, exprs, live, expr_vregs, expr_count, idx + 1u64, next_temp),
                 _ -> {
@@ -865,7 +865,7 @@ machine emit_reduce_normalize(
     count: u64,
     acc_id: u64,
     acc_bits: u8,
-    acc_signed: bool
+    acc_signed: bool8
 ) -> u64
     requires count <= out.length
     ensures result <= out.length {
@@ -913,7 +913,7 @@ public machine rv_select_rvv_loop_into(
     let vl_bytes: |bnd|::RvRegSpec = fixed_int_reg(|enc|::RV_T2);
     let iv_val: |bnd|::RvRegSpec = value_reg(plan.iv_id);
     let limit_val: |bnd|::RvRegSpec = value_reg(plan.limit_id);
-    let is_reduction: bool = plan.output_kind != OUT_MAP;
+    let is_reduction: bool8 = plan.output_kind != OUT_MAP;
 
     // 1. Entry guard: branch to exit if `iv >= limit` (signed or unsigned).
     let exit_cond: u8 = match plan.iv_signed {
@@ -960,7 +960,7 @@ public machine rv_select_rvv_loop_into(
     let c7: u64 = push_selected(out, c6, make_selected(OP_VEC_SET_LENGTH, vl_reg, rem_reg, zero, 0i64, 0u64, plan.width, tail_policy));
 
     // 6. Liveness & live expression DAG emission.
-    mutable live: [bool; 32] = [
+    mutable live: [bool8; 32] = [
         false,
         false,
         false,
@@ -1029,7 +1029,7 @@ public machine rv_select_rvv_loop_into(
         0u8
     ];
     rv_mark_live_exprs(exprs, expr_count, plan.output_kind, plan.root_or_addend_expr, plan.macc_left, plan.macc_right, @mutable live[..]);
-    let skip_root_mul: bool = plan.output_kind == OUT_REDUCE_MACC;
+    let skip_root_mul: bool8 = plan.output_kind == OUT_REDUCE_MACC;
     let c8: u64 = emit_exprs_loop(
         out,
         c7,

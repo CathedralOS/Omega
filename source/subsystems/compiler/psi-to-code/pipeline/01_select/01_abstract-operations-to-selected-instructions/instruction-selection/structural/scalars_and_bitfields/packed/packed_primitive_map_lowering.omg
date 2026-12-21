@@ -76,6 +76,8 @@ public const OP_CMP_EQ_F32X8: u64 = |primitives|::PACKED_CMP_EQ_F32X8 as u64;
 public const OP_CMP_LT_F32X8: u64 = |primitives|::PACKED_CMP_LT_F32X8 as u64;
 public const OP_CMP_LE_F32X8: u64 = |primitives|::PACKED_CMP_LE_F32X8 as u64;
 public const OP_BIT_SELECT_F32X8: u64 = |primitives|::PACKED_BIT_SELECT_F32X8 as u64;
+// Both lowering tables cover the catalog through BitSelectF32x8. Reject unmapped operations before indexing.
+public const MAPPED_OPERATION_COUNT: u64 = OP_BIT_SELECT_F32X8 + 1u64;
 
 public data PackedShuffleFastPattern [copy] {
     case None;
@@ -119,7 +121,7 @@ public data PackedFloatReduceOp [copy] {
 }
 
 public data RegEquivResult [copy] {
-    found: bool;
+    found: bool8;
     reg_kind: u16;
     reg_key: u32;
 }
@@ -127,7 +129,7 @@ public data RegEquivResult [copy] {
 public data PackedConsumerArg [copy] {
     place: u64;
     access: u8;
-    path_empty: bool;
+    path_empty: bool8;
 }
 
 public data PackedConsumerInst [copy] {
@@ -802,7 +804,7 @@ const REG_EQUIV_TABLE: [[u16; 2]; SEL_KIND_COUNT] = [
     [0u16, 0u16] // PackedCmpLeF64x2Reg -> None
 ];
 
-const CONSUMER_VECTOR_TABLE: [[u16; 4]; NO_PRIMITIVE] = [
+const CONSUMER_VECTOR_TABLE: [[u16; 4]; MAPPED_OPERATION_COUNT] = [
     [1u16, 16u16, 16u16, 0u16], // [0] WrappingAddI16x8 -> PackedAddI16x8
     [3u16, 16u16, 16u16, 0u16], // [1] WrappingSubI16x8 -> PackedSubI16x8
     [7u16, 16u16, 16u16, 0u16], // [2] UnpackLowWords -> PackedShuffleI16x8
@@ -1131,7 +1133,7 @@ const CONSUMER_VECTOR_TABLE: [[u16; 4]; NO_PRIMITIVE] = [
 machine lanes_eq_8(
     a: [u8; 8],
     b: [u8; 8]
-) -> bool {
+) -> bool8 {
     a[0u64] == b[0u64] && a[1u64] == b[1u64] && a[2u64] == b[2u64] && a[3u64] == b[3u64] && a[4u64] == b[4u64] && a[5u64] == b[5u64] && a[6u64] == b[6u64]
         && a[7u64] == b[7u64]
 }
@@ -1180,7 +1182,7 @@ public machine packed_shuffle_fast_pattern_from_lanes(
 
 public machine is_shuffle_fast_pattern(
     lanes: [u8; 8]
-) -> bool {
+) -> bool8 {
     match packed_shuffle_fast_pattern_from_lanes(lanes) {
         PackedShuffleFastPattern::None -> false,
         _ -> true
@@ -1190,7 +1192,7 @@ public machine is_shuffle_fast_pattern(
 // Mirrors `is_f32x8_op` for dense packed op IDs.
 public machine is_f32x8_op_id(
     op_id: u64
-) -> bool {
+) -> bool8 {
     (op_id >= OP_ADD_F32X8 && op_id <= OP_HSUM_F32X8) || op_id == OP_MIN_F32X8 || op_id == OP_MAX_F32X8 || op_id == OP_CONVERT_F32X8_TO_I32X8_SAT
         || op_id == OP_CONVERT_I32X8_TO_F32X8 || (op_id >= OP_LOW_HALF_F32X8 && op_id <= OP_BIT_SELECT_F32X8)
 }
@@ -1199,7 +1201,7 @@ public machine is_f32x8_op_id(
 public machine packed_instruction_primitive(
     op_id: u64
 ) -> u64 {
-    transition op_id >= NO_PRIMITIVE || (op_id >= 3u64 && op_id <= 7u64) {
+    transition op_id >= MAPPED_OPERATION_COUNT || (op_id >= 3u64 && op_id <= 7u64) {
         true -> NO_PRIMITIVE,
         false ->
             match op_id == OP_AVG_U8X8 {
@@ -1240,7 +1242,7 @@ public machine packed_reg_equivalent(
 public machine packed_register_path_supported(
     arch: |ssb|::TargetArchKind,
     op_id: u64
-) -> bool {
+) -> bool8 {
     let prim: u64 = packed_instruction_primitive(op_id);
     transition prim >= NO_PRIMITIVE {
         true -> false,
@@ -1263,7 +1265,7 @@ machine check_consumer_arg(
     target: u64,
     target_bytes: u32,
     expected_bytes: u16
-) -> bool {
+) -> bool8 {
     match arg.place != target {
         true -> true,
         false -> arg.access == |pf8|::ACCESS_SHARED_BORROW && arg.path_empty && (expected_bytes as u32) == target_bytes
@@ -1277,8 +1279,8 @@ public machine packed_consumer_admits_vector(
     target_bytes: u32,
     reg_keys: @[u32],
     arch: |ssb|::TargetArchKind
-) -> bool {
-    transition !packed_register_path_supported(arch, inst.op_id) || is_f32x8_op_id(inst.op_id) || inst.result_place == target || inst.op_id >= NO_PRIMITIVE {
+) -> bool8 {
+    transition !packed_register_path_supported(arch, inst.op_id) || is_f32x8_op_id(inst.op_id) || inst.result_place == target || inst.op_id >= MAPPED_OPERATION_COUNT {
         true -> false,
         false -> {
             let row: [u16; 4] = CONSUMER_VECTOR_TABLE[inst.op_id];
@@ -1298,9 +1300,9 @@ public machine packed_consumer_admits_vector(
                     transition !eq.found {
                         true -> false,
                         false -> {
-                            let ok0: bool = inst.arg_count < 1u8 || check_consumer_arg(inst.arg0, target, target_bytes, row[1u64]);
-                            let ok1: bool = inst.arg_count < 2u8 || check_consumer_arg(inst.arg1, target, target_bytes, row[2u64]);
-                            let ok2: bool = inst.arg_count < 3u8 || check_consumer_arg(inst.arg2, target, target_bytes, row[3u64]);
+                            let ok0: bool8 = inst.arg_count < 1u8 || check_consumer_arg(inst.arg0, target, target_bytes, row[1u64]);
+                            let ok1: bool8 = inst.arg_count < 2u8 || check_consumer_arg(inst.arg1, target, target_bytes, row[2u64]);
+                            let ok2: bool8 = inst.arg_count < 3u8 || check_consumer_arg(inst.arg2, target, target_bytes, row[3u64]);
                             ok0 && ok1 && ok2
                         }
                     }

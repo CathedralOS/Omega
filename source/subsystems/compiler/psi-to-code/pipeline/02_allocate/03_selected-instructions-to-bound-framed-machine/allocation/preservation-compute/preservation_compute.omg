@@ -45,7 +45,7 @@ public data OperandRow [copy] {
     virtual_register: u32;
     access: u8;
     class_id: u16;
-    has_fixed_view: bool;
+    has_fixed_view: bool8;
     fixed_view_id: u16;
 }
 
@@ -63,7 +63,7 @@ public data InstructionRow [copy] {
 public data FunctionRow [copy] {
     machine_id: u32;
     home_machine_id: u32;
-    is_hardware_entry: bool;
+    is_hardware_entry: bool8;
     block_count: u64;
     inst_start: u64;
     inst_end: u64;
@@ -85,7 +85,7 @@ public data WitnessRow [copy] {
 public data CalleeSavedFilter [copy] {
     low_mask: u64;
     high_count: u64;
-    overflow: bool;
+    overflow: bool8;
 }
 
 public data WorkUsage [copy] {
@@ -207,7 +207,7 @@ machine dedup_u16_loop(
         false -> write_idx,
         true -> {
             let v: u16 = buf[read_idx];
-            let is_dup: bool = match write_idx > 0u64 {
+            let is_dup: bool8 = match write_idx > 0u64 {
                 true -> buf[write_idx - 1u64] == v,
                 false -> false
             };
@@ -275,7 +275,7 @@ machine binary_search_u16_span(
     target: u16,
     lo: u64,
     span: u64
-) -> bool
+) -> bool8
     requires lo <= buf.length && span <= buf.length - lo
     terminates by span {
     match span == 0u64 {
@@ -307,7 +307,7 @@ public machine is_callee_saved(
     filter: CalleeSavedFilter,
     high_units: @[u16],
     unit: u16
-) -> bool {
+) -> bool8 {
     match filter.overflow {
         true -> true,
         false ->
@@ -431,7 +431,7 @@ machine has_dup_home_loop(
     homes: @[HomeRow],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= homes.length && idx <= len
     terminates by len - idx {
     transition (len > 1u64 && idx < len - 1u64) {
@@ -523,7 +523,7 @@ machine lookup_view_index(
 machine views_are_identity_loop(
     views: @[PhysicalViewRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= views.length
     terminates by views.length - idx {
     transition (idx < views.length) {
@@ -539,7 +539,7 @@ machine views_are_identity_loop(
 machine views_have_unique_ids_loop(
     views: @[PhysicalViewRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= views.length
     terminates by views.length - idx {
     transition (idx < views.length) {
@@ -557,7 +557,7 @@ machine unit_recorded_loop(
     count: u64,
     target: u16,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= units.length && idx <= count
     terminates by count - idx {
     transition (idx < count) {
@@ -655,7 +655,7 @@ machine scan_unit_slice_loop(
                                         virtual_register: vreg,
                                         home_view: home_view
                                     };
-                                    let already: bool = unit_recorded_loop(fn_units_out, counts.fn_unit_count, u, 0u64);
+                                    let already: bool8 = unit_recorded_loop(fn_units_out, counts.fn_unit_count, u, 0u64);
                                     match already {
                                         true ->
                                             scan_unit_slice_loop(
@@ -817,7 +817,7 @@ machine scan_operands_loop(
                                             },
                                         true -> {
                                             let home: HomeRow = sorted_homes[h_pos];
-                                            let fixed_ok: bool = !op.has_fixed_view || op.fixed_view_id == home.view_id;
+                                            let fixed_ok: bool8 = !op.has_fixed_view || op.fixed_view_id == home.view_id;
                                             match home.class_id != op.class_id || !fixed_ok {
                                                 true ->
                                                     InstCounts {
@@ -1200,9 +1200,9 @@ machine walk_functions_loop(
     terminates by fn_count - fn_idx {
     transition (fn_idx < fn_count) {
         false -> {
-            let extent_ok: bool = fn_count <= 1000000000000u64 && block_total <= 1000000000000u64 && inst_total <= 1000000000000u64 && op_total <= 1000000000000u64
+            let extent_ok: bool8 = fn_count <= 1000000000000u64 && block_total <= 1000000000000u64 && inst_total <= 1000000000000u64 && op_total <= 1000000000000u64
                 && write_total <= 1000000000000u64;
-            let commits_ok: bool = fn_count <= 1000000000000u64 && modified_unit_total <= 1000000000000u64 && witness_total <= 1000000000000u64;
+            let commits_ok: bool8 = fn_count <= 1000000000000u64 && modified_unit_total <= 1000000000000u64 && witness_total <= 1000000000000u64;
             transition extent_ok && commits_ok {
                 false ->
                     PreservationResult {
@@ -1315,7 +1315,7 @@ machine walk_functions_loop(
                                         },
                                         false -> {}
                                     };
-                                    let has_dup: bool = match h_count > 1u64 {
+                                    let has_dup: bool8 = match h_count > 1u64 {
                                         true -> {
                                             sort_homes_heapsort(home_scratch, h_count);
                                             has_dup_home_loop(home_scratch, h_count, 0u64)
@@ -1484,7 +1484,7 @@ machine walk_functions_loop(
 
 public machine derive_callee_saved_requirements(
     policy: u32,
-    roots_match: bool,
+    roots_match: bool8,
     selected_fn_count: u64,
     home_fn_count: u64,
     functions: @[FunctionRow],
@@ -1552,7 +1552,7 @@ public machine derive_callee_saved_requirements(
                                 usage: zero_usage
                             },
                         false -> {
-                            let unique_views: bool = views_are_identity_loop(views, 0u64) || views_have_unique_ids_loop(views, 0u64);
+                            let unique_views: bool8 = views_are_identity_loop(views, 0u64) || views_have_unique_ids_loop(views, 0u64);
                             match !unique_views {
                                 true ->
                                     PreservationResult {
@@ -1635,7 +1635,7 @@ machine u16_span_sorted_loop(
     values: @[u16],
     end: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires end <= values.length && idx >= 1u64 && idx <= end
     terminates by end - idx {
     transition idx < end {
@@ -1652,7 +1652,7 @@ machine u16_span_sorted(
     values: @[u16],
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start <= end && end <= values.length {
     match end - start <= 1u64 {
         true -> true,
@@ -1669,7 +1669,7 @@ public machine sorted_units_overlap_csr(
     left_end: u64,
     right_start: u64,
     right_end: u64
-) -> bool
+) -> bool8
     requires left_start <= left_end
         && left_end <= write_units.length
         && right_start <= right_end
@@ -1690,7 +1690,7 @@ public machine sorted_units_overlap_csr(
         right_index: u64,
         right_end: u64,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         requires left_index <= left_end
             && left_end <= write_units.length
             && right_index <= right_end
@@ -1723,7 +1723,7 @@ public machine mark_used_preserved_views_csr(
     write_unit_offsets: @[u64],
     write_units: @[u16],
     preserved_views: @[u64],
-    used_out: @mutable [bool]
+    used_out: @mutable [bool8]
 )
     requires write_units.length <= 1048576u64 {
     match selected_view < write_unit_offsets.length && write_unit_offsets.length > 0u64 && selected_view < write_unit_offsets.length - 1u64 {
@@ -1747,7 +1747,7 @@ public machine mark_used_preserved_views_csr(
         selected_start: u64,
         selected_end: u64,
         preserved_cursor: u64,
-        used_out: @mutable [bool]
+        used_out: @mutable [bool8]
     )
         requires selected_start <= selected_end
             && selected_end <= write_units.length

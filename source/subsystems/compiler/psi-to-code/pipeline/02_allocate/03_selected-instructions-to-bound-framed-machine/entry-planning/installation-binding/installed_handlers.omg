@@ -18,15 +18,15 @@ public const CALL_STATIC_MACHINE: u64 = 1u64;
 public const CALL_DYNAMIC: u64 = 2u64;
 
 public data InstalledHandlerRequest [copy] {
-    has_execution_domain: bool;
-    has_placement_index: bool;
+    has_execution_domain: bool8;
+    has_placement_index: bool8;
     placement_index: u64;
-    identity_matches_thunk: bool;
-    execution_matches_body: bool;
-    facts_match_body: bool;
-    cpu_matches_body: bool;
-    has_arrival_bridge: bool;
-    has_finite_body_bytes: bool;
+    identity_matches_thunk: bool8;
+    execution_matches_body: bool8;
+    facts_match_body: bool8;
+    cpu_matches_body: bool8;
+    has_arrival_bridge: bool8;
+    has_finite_body_bytes: bool8;
     body_bytes: u64;
     bridge_bytes: u64;
     call_stack_bias: u64;
@@ -41,12 +41,12 @@ public data InstalledHandlerRequest [copy] {
 }
 
 public data FaultClosureSpec [copy] {
-    has_fatal_entries: bool;
-    has_delivery_assumption: bool;
-    has_foreign_calls: bool;
-    identities_match: bool;
-    ram_valid: bool;
-    without_floating_state: bool;
+    has_fatal_entries: bool8;
+    has_delivery_assumption: bool8;
+    has_foreign_calls: bool8;
+    identities_match: bool8;
+    ram_valid: bool8;
+    without_floating_state: bool8;
     physical_program_identity: u64;
 }
 
@@ -57,13 +57,13 @@ public data CorrelatedInstRow [copy] {
     call_kind: u64;
     call_target_machine: u64;
     trap_behavior: u64;
-    is_relative_branch: bool;
-    discharged_fault_op: bool;
+    is_relative_branch: bool8;
+    discharged_fault_op: bool8;
 }
 
 public data FaultExclusionResult [copy] {
     status: u64;
-    has_premises: bool;
+    has_premises: bool8;
     physical_program_identity: u64;
     failing_machine: u64;
     failing_inst: u64;
@@ -73,7 +73,7 @@ public data MeasuredHandlerResult [copy] {
     status: u64;
     required_bytes: u64;
     alignment: u64;
-    has_fault_premises: bool;
+    has_fault_premises: bool8;
     row: |ib|::HandlerRow;
 }
 
@@ -98,7 +98,7 @@ machine is_sorted_u64(
     values: @[u64],
     value_count: u64,
     entry_index: u64
-) -> bool
+) -> bool8
     requires value_count <= values.length
     requires entry_index >= 1u64 && entry_index <= value_count
     terminates by value_count - entry_index {
@@ -210,7 +210,7 @@ machine check_unique_equal_rosters_step(
     b: @[u64],
     len: u64,
     entry_index: u64
-) -> bool
+) -> bool8
     requires len <= a.length && len <= b.length
     requires entry_index <= len
     terminates by len - entry_index {
@@ -233,7 +233,7 @@ machine binary_search_u64_step(
     target: u64,
     lo: u64,
     hi: u64
-) -> bool
+) -> bool8
     requires lo <= hi
     requires hi <= sorted.length
     terminates by hi - lo {
@@ -294,7 +294,7 @@ machine check_instructions_step(
                         failing_inst: row.inst_id
                     },
                 false -> {
-                    let call_ok: bool = match row.call_kind {
+                    let call_ok: bool8 = match row.call_kind {
                         0u64 -> true,
                         1u64 -> binary_search_u64_step(sorted_machines, row.call_target_machine, 0u64, machine_count),
                         _ -> false
@@ -309,7 +309,7 @@ machine check_instructions_step(
                                 failing_inst: row.inst_id
                             },
                         false -> {
-                            let trap_ok: bool = match row.trap_behavior {
+                            let trap_ok: bool8 = match row.trap_behavior {
                                 0u64 -> true,
                                 1u64 -> row.is_relative_branch || row.discharged_fault_op,
                                 _ -> false
@@ -442,7 +442,7 @@ public machine measure_installed_handler(
     scratch_selected: @mutable [u64],
     scratch_physical: @mutable [u64]
 ) -> MeasuredHandlerResult {
-    let domain_ok: bool = req.has_execution_domain && req.has_placement_index && req.identity_matches_thunk && req.execution_matches_body && req.facts_match_body
+    let domain_ok: bool8 = req.has_execution_domain && req.has_placement_index && req.identity_matches_thunk && req.execution_matches_body && req.facts_match_body
         && req.cpu_matches_body && req.has_arrival_bridge && req.has_finite_body_bytes && |ib|::is_power_of_two(req.body_alignment) && |ib|::is_power_of_two(req.internal_alignment);
     match !domain_ok {
         true -> reject_handler(ERR_MISMATCH),

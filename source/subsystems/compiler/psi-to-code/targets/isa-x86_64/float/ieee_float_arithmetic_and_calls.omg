@@ -156,8 +156,8 @@ data FloatOp [copy] {
     a: u8;
     b: u8;
     c: u8;
-    flag0: bool;
-    flag1: bool;
+    flag0: bool8;
+    flag1: bool8;
     imm32: i32;
     imm64: u64;
 }
@@ -166,7 +166,7 @@ data FloatOp [copy] {
 
 public machine encode_scalar_call_template(
     callee: u64,
-    is_tail: bool
+    is_tail: bool8
 ) -> ScalarCallTemplate {
     let opc: u8 = match is_tail {
         true -> 233u8,
@@ -191,12 +191,12 @@ public machine encode_scalar_call_template(
 
 public machine validate_scalar_call_template(
     callee: u64,
-    is_tail: bool,
+    is_tail: bool8,
     bytes: @[u8],
     fixup: ScalarCallFixup
-) -> bool {
+) -> bool8 {
     let expected: ScalarCallTemplate = encode_scalar_call_template(callee, is_tail);
-    let bytes_ok: bool = match bytes.length == 5u64 {
+    let bytes_ok: bool8 = match bytes.length == 5u64 {
         true -> bytes[0u64] == expected.bytes[0u64] && bytes[1u64] == 0u8 && bytes[2u64] == 0u8 && bytes[3u64] == 0u8 && bytes[4u64] == 0u8,
         _ -> false
     };
@@ -421,7 +421,7 @@ machine inv_vvvv(
 // ---- Float result policy (`float_forms/float_result_policy.rs`) ----
 
 machine frp_rex(
-    wide: bool,
+    wide: bool8,
     r: u8
 ) -> u8
     requires r < 16u8 {
@@ -435,8 +435,8 @@ machine frp_rex(
 machine frp_xfer(
     out: @mutable [u8],
     pos: u64,
-    save: bool,
-    wide: bool,
+    save: bool8,
+    wide: bool8,
     vec: u8,
     r: u8
 ) -> |sfe|::AppendResult
@@ -452,8 +452,8 @@ machine frp_xfer(
 machine frp_shift(
     out: @mutable [u8],
     pos: u64,
-    left: bool,
-    wide: bool,
+    left: bool8,
+    wide: bool8,
     r: u8,
     count: u8
 ) -> |sfe|::AppendResult
@@ -469,7 +469,7 @@ machine frp_shift(
 machine frp_cmp(
     out: @mutable [u8],
     pos: u64,
-    wide: bool,
+    wide: bool8,
     r: u8,
     imm: u32
 ) -> |sfe|::AppendResult
@@ -485,7 +485,7 @@ machine frp_cmp(
 machine frp_jcc(
     out: @mutable [u8],
     pos: u64,
-    eq: bool,
+    eq: bool8,
     disp: i32
 ) -> |sfe|::AppendResult
     requires pos <= out.length
@@ -502,8 +502,8 @@ machine frp_jcc(
 }
 
 public machine encode_float_result_policy(
-    is_binary32: bool,
-    can_trap: bool,
+    is_binary32: bool8,
+    can_trap: bool8,
     reg0: u8,
     reg1: u8,
     res: u8,
@@ -511,7 +511,7 @@ public machine encode_float_result_policy(
 ) -> |sfe|::AppendResult
     requires reg0 < 16u8 && reg1 < 16u8 && res < 16u8
     ensures result.next_len <= out.length {
-    let wide: bool = !is_binary32;
+    let wide: bool8 = !is_binary32;
     let frac: u8 = match wide {
         true -> 52u8,
         _ -> 23u8
@@ -782,7 +782,7 @@ machine op_adjust_rsp(
 }
 
 machine op_mxcsr(
-    load: bool,
+    load: bool8,
     disp: u8
 ) -> FloatOp {
     FloatOp {
@@ -813,8 +813,8 @@ machine op_store_mxcsr(
 }
 
 machine op_xfer(
-    to_xmm: bool,
-    wide: bool,
+    to_xmm: bool8,
+    wide: bool8,
     xmm: u8,
     gpr: u8
 ) -> FloatOp {
@@ -831,7 +831,7 @@ machine op_xfer(
 }
 
 machine op_scalar(
-    double: bool,
+    double: bool8,
     opcode: u8,
     dst: u8,
     src: u8
@@ -880,7 +880,7 @@ machine op_all_ones(
 }
 
 machine op_shl_xmm(
-    quad: bool,
+    quad: bool8,
     xmm: u8,
     count: u8
 ) -> FloatOp {
@@ -897,8 +897,8 @@ machine op_shl_xmm(
 }
 
 machine op_shr_xmm(
-    quad: bool,
-    arith: bool,
+    quad: bool8,
+    arith: bool8,
     xmm: u8,
     count: u8
 ) -> FloatOp {
@@ -915,7 +915,7 @@ machine op_shr_xmm(
 }
 
 machine op_xor_xmm(
-    double: bool,
+    double: bool8,
     dst: u8,
     src: u8
 ) -> FloatOp {
@@ -932,8 +932,8 @@ machine op_xor_xmm(
 }
 
 machine op_int_to_float(
-    double: bool,
-    wide: bool,
+    double: bool8,
+    wide: bool8,
     xmm: u8,
     gpr: u8
 ) -> FloatOp {
@@ -982,7 +982,7 @@ machine op_mova(
 }
 
 machine op_cmp_scalar(
-    double: bool,
+    double: bool8,
     pred: u8,
     dst: u8,
     src: u8
@@ -1032,7 +1032,7 @@ machine op_mov_imm64(
 }
 
 machine op_float_to_int(
-    wide: bool,
+    wide: bool8,
     gpr: u8,
     xmm: u8
 ) -> FloatOp {
@@ -1081,7 +1081,7 @@ machine op_or_xmm(
 }
 
 machine op_shift_gpr64(
-    left: bool,
+    left: bool8,
     gpr: u8,
     count: u8
 ) -> FloatOp {
@@ -1174,7 +1174,7 @@ machine op_crash(
 }
 
 machine op_fma(
-    double: bool,
+    double: bool8,
     dst: u8,
     mul: u8,
     add: u8
@@ -1208,7 +1208,7 @@ machine op_mov64(
 }
 
 machine op_shift_gpr32(
-    left: bool,
+    left: bool8,
     gpr: u8,
     count: u8
 ) -> FloatOp {
@@ -1439,7 +1439,7 @@ machine emit_float_op(
                 true -> 110u8,
                 _ -> 126u8
             };
-            let wide: bool = op.flag1;
+            let wide: bool8 = op.flag1;
             let xmm: u8 = op.a;
             let gpr: u8 = op.b;
             match !wide && gpr < 8u8 {
@@ -1504,7 +1504,7 @@ machine emit_float_op(
                 true -> 3u8,
                 _ -> 2u8
             };
-            let wide: bool = op.flag1;
+            let wide: bool8 = op.flag1;
             let xmm: u8 = op.a;
             let gpr: u8 = op.b;
             let vvvv: u8 = inv_vvvv(xmm);
@@ -1729,7 +1729,7 @@ machine emit_mxcsr_envelope(
 machine emit_from_u64(
     out: @mutable [u8],
     pos: u64,
-    double: bool,
+    double: bool8,
     src: u8,
     res: u8
 ) -> |sfe|::AppendResult
@@ -1928,11 +1928,11 @@ machine emit_trunc_landed(
             transition !r0.ok {
                 true -> r0,
                 _ -> {
-                    let is_signed: bool = target <= IC_I64;
-                    let is_narrow_or_unsigned: bool = !is_signed || target == IC_I8 || target == IC_I16;
+                    let is_signed: bool8 = target <= IC_I64;
+                    let is_narrow_or_unsigned: bool8 = !is_signed || target == IC_I8 || target == IC_I16;
                     transition is_narrow_or_unsigned {
                         true -> {
-                            let has_min: bool = target == IC_I8 || target == IC_I16;
+                            let has_min: bool8 = target == IC_I8 || target == IC_I16;
                             let min_val: u64 = match target == IC_I8 {
                                 true -> SAT_I8_MIN,
                                 _ -> SAT_I16_MIN
@@ -1948,7 +1948,7 @@ machine emit_trunc_landed(
                             transition !r1.ok {
                                 true -> r1,
                                 _ -> {
-                                    let wide_cvt: bool = target == IC_U32;
+                                    let wide_cvt: bool8 = target == IC_U32;
                                     let tail: [FloatOp; 5] = [
                                         op_scalar(true, 95u8, LEFT, RIGHT),
                                         op_mov_imm64(res, max_val),
@@ -1970,7 +1970,7 @@ machine emit_trunc_landed(
                             }
                         },
                         _ -> {
-                            let wide: bool = target == IC_I64;
+                            let wide: bool8 = target == IC_I64;
                             let bound: u64 = match wide {
                                 true -> TWO_TO_63,
                                 _ -> TWO_TO_31
@@ -2005,7 +2005,7 @@ machine emit_trunc_landed(
 machine emit_trapping_trunc(
     out: @mutable [u8],
     pos: u64,
-    double: bool,
+    double: bool8,
     target: u8,
     src: u8,
     res: u8
@@ -2146,7 +2146,7 @@ machine patch_classify_branch(
 machine emit_predicate(
     out: @mutable [u8],
     pos: u64,
-    double: bool,
+    double: bool8,
     op: u8,
     src: u8,
     res: u8
@@ -2266,7 +2266,7 @@ machine emit_predicate(
 machine emit_classify(
     out: @mutable [u8],
     pos: u64,
-    double: bool,
+    double: bool8,
     op: u8,
     src: u8,
     res: u8
@@ -2356,7 +2356,7 @@ machine emit_classify(
 }
 
 public machine encode_ieee_float_arithmetic(
-    is_binary32: bool,
+    is_binary32: bool8,
     op: u8,
     param: u8,
     reg0: u8,
@@ -2367,7 +2367,7 @@ public machine encode_ieee_float_arithmetic(
 ) -> |sfe|::AppendResult
     requires reg0 < 16u8 && reg1 < 16u8 && reg2 < 16u8 && res < 16u8
     ensures result.next_len <= out.length {
-    let double: bool = !is_binary32;
+    let double: bool8 = !is_binary32;
     let mv_out: FloatOp = op_xfer(false, double, LEFT, res);
     let sign_shift: u8 = match double {
         true -> 63u8,
@@ -2498,7 +2498,7 @@ public machine encode_ieee_float_arithmetic(
         op == IFA_CMP -> {
             transition param <= CMP_REL_GE {
                 true -> {
-                    let swap: bool = param == CMP_REL_GT || param == CMP_REL_GE;
+                    let swap: bool8 = param == CMP_REL_GT || param == CMP_REL_GE;
                     let lhs: u8 = match swap {
                         true -> reg1,
                         _ -> reg0
@@ -2532,7 +2532,7 @@ public machine encode_ieee_float_arithmetic(
                                 true -> 24u8,
                                 _ -> 16u8
                             };
-                            let arith: bool = param == IC_I8 || param == IC_I16;
+                            let arith: bool8 = param == IC_I8 || param == IC_I16;
                             let head: [FloatOp; 4] = [
                                 op_xfer(true, false, LEFT, reg0),
                                 op_shl_xmm(false, LEFT, shift),
@@ -2563,7 +2563,7 @@ public machine encode_ieee_float_arithmetic(
                             emit_ops_loop(out, 0u64, @seq[..], 0u64, 3u64)
                         },
                         _ -> {
-                            let wide_int: bool = param == IC_I64;
+                            let wide_int: bool8 = param == IC_I64;
                             let seq: [FloatOp; 2] = [op_int_to_float(double, wide_int, LEFT, reg0), mv_out];
                             emit_ops_loop(out, 0u64, @seq[..], 0u64, 2u64)
                         }

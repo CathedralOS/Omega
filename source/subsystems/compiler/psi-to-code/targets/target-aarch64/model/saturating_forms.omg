@@ -31,7 +31,7 @@ public data SaturatingRealization [copy] {
     kind: u8;
     operation: u8;
     carrier: u8;
-    flag: bool; // subtract for OverflowI64; signed for Remainder
+    flag: bool8; // subtract for OverflowI64; signed for Remainder
 }
 
 public data ClampBounds [copy] {
@@ -42,7 +42,7 @@ public data ClampBounds [copy] {
 
 public machine carrier_is_signed(
     carrier: u8
-) -> bool {
+) -> bool8 {
     carrier <= SAT_CARRIER_I64
 }
 
@@ -77,7 +77,7 @@ public machine realization_of(
     operation: u8,
     carrier: u8
 ) -> SaturatingRealization {
-    let signed: bool = carrier_is_signed(carrier);
+    let signed: bool8 = carrier_is_signed(carrier);
     transition operation == SAT_OP_ADD && carrier == SAT_CARRIER_U64 {
         true -> SaturatingRealization {
                 kind: SAT_REAL_ADD_U64,
@@ -189,7 +189,7 @@ public machine realization_operand_count(
 
 public machine realization_defines_nzcv(
     r: SaturatingRealization
-) -> bool {
+) -> bool8 {
     r.kind != SAT_REAL_DIVIDE_UNSIGNED && r.kind != SAT_REAL_REMAINDER
 }
 

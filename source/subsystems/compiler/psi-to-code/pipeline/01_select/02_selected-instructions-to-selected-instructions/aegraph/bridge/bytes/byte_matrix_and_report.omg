@@ -73,7 +73,7 @@ public data MatrixCase [copy] {
     op3: u8;
     op4: u8;
     op5: u8;
-    scale_by_five: bool;
+    scale_by_five: bool8;
     branch: u8;
     demand: u8;
 }
@@ -124,7 +124,7 @@ public data ByteReportReason [copy] {
 }
 
 public data ByteCostOutcome [copy] {
-    is_ok: bool;
+    is_ok: bool8;
     bytes: u64;
     reason_code: u8;
 }
@@ -175,7 +175,7 @@ public machine u128_add_u64(
 public machine u128_ge(
     left: Unsigned128,
     right: Unsigned128
-) -> bool {
+) -> bool8 {
     match left.high != right.high {
         true -> left.high > right.high,
         false -> left.low >= right.low
@@ -228,7 +228,7 @@ public machine decode_matrix_case(
     let o1: u64 = o0 / 4u64;
     let branch: u8 = (o1 % 4u64) as u8;
     let o2: u64 = o1 / 4u64;
-    let scale_by_five: bool = (o2 % 2u64) != 0u64;
+    let scale_by_five: bool8 = (o2 % 2u64) != 0u64;
     let o3: u64 = o2 / 2u64;
     let op0: u8 = (o3 % 6u64) as u8;
     let o4: u64 = o3 / 6u64;
@@ -654,9 +654,9 @@ machine check_ssa_loop(
             let s1: u64 = inst.src1 as u64;
             let s2: u64 = inst.src2 as u64;
             let dst: u64 = inst.destination_reg as u64;
-            let s0_ok: bool = inst.source_count < 1u8 || (s0 < defined.length && defined[s0] != 0u8);
-            let s1_ok: bool = inst.source_count < 2u8 || (s1 < defined.length && defined[s1] != 0u8);
-            let s2_ok: bool = inst.source_count < 3u8 || (s2 < defined.length && defined[s2] != 0u8);
+            let s0_ok: bool8 = inst.source_count < 1u8 || (s0 < defined.length && defined[s0] != 0u8);
+            let s1_ok: bool8 = inst.source_count < 2u8 || (s1 < defined.length && defined[s1] != 0u8);
+            let s2_ok: bool8 = inst.source_count < 3u8 || (s2 < defined.length && defined[s2] != 0u8);
             match s0_ok && s1_ok && s2_ok {
                 false -> MATRIX_STATUS_UNDEFINED_READ,
                 true ->
@@ -865,9 +865,9 @@ machine verify_samples_loop(
                     let o0: u64 = summary.out0_reg as u64;
                     let o1: u64 = summary.out1_reg as u64;
                     let o2: u64 = summary.out2_reg as u64;
-                    let m0: bool = summary.output_count < 1u64 || (o0 < regs.length && regs[o0] == expected.out0);
-                    let m1: bool = summary.output_count < 2u64 || (o1 < regs.length && regs[o1] == expected.out1);
-                    let m2: bool = summary.output_count < 3u64 || (o2 < regs.length && regs[o2] == expected.out2);
+                    let m0: bool8 = summary.output_count < 1u64 || (o0 < regs.length && regs[o0] == expected.out0);
+                    let m1: bool8 = summary.output_count < 2u64 || (o1 < regs.length && regs[o1] == expected.out1);
+                    let m2: bool8 = summary.output_count < 3u64 || (o2 < regs.length && regs[o2] == expected.out2);
                     match m0 && m1 && m2 {
                         false -> MATRIX_STATUS_RESULT_MISMATCH,
                         true -> verify_samples_loop(case_spec, insts, inst_count, summary, sample_index + 1u64, xorshift_state, sample_inputs, regs)
@@ -899,9 +899,9 @@ public machine verify_matrix_region(
                     let o0: u64 = summary.out0_reg as u64;
                     let o1: u64 = summary.out1_reg as u64;
                     let o2: u64 = summary.out2_reg as u64;
-                    let d0: bool = summary.output_count < 1u64 || (o0 < MATRIX_REGISTER_COUNT && workspace.defined_regs[o0] != 0u8);
-                    let d1: bool = summary.output_count < 2u64 || (o1 < MATRIX_REGISTER_COUNT && workspace.defined_regs[o1] != 0u8);
-                    let d2: bool = summary.output_count < 3u64 || (o2 < MATRIX_REGISTER_COUNT && workspace.defined_regs[o2] != 0u8);
+                    let d0: bool8 = summary.output_count < 1u64 || (o0 < MATRIX_REGISTER_COUNT && workspace.defined_regs[o0] != 0u8);
+                    let d1: bool8 = summary.output_count < 2u64 || (o1 < MATRIX_REGISTER_COUNT && workspace.defined_regs[o1] != 0u8);
+                    let d2: bool8 = summary.output_count < 3u64 || (o2 < MATRIX_REGISTER_COUNT && workspace.defined_regs[o2] != 0u8);
                     match d0 && d1 && d2 {
                         false -> MATRIX_STATUS_MISSING_OUTPUT,
                         true -> {
@@ -949,7 +949,7 @@ public machine reset_byte_report(
 
 public machine reason_is_skipped(
     reason_code: u8
-) -> bool {
+) -> bool8 {
     reason_code == REPORT_REASON_UNKNOWN_BYTES || reason_code == REPORT_REASON_GRAPH_LIMIT || reason_code == REPORT_REASON_BUDGET || reason_code == REPORT_REASON_INELIGIBLE_PLAN
         || reason_code == REPORT_REASON_PLACEMENT_UNPROVED
 }
@@ -984,7 +984,7 @@ public machine totals_score(
 public machine totals_passes(
     totals: ByteReportTotals,
     uncaptured: u64
-) -> bool {
+) -> bool8 {
     match totals.solved == 0u64 {
         true -> false,
         false -> {
@@ -1005,7 +1005,7 @@ machine find_or_insert_reason_loop(
     reason_count: u64,
     reason_code: u8,
     current_graph: u64
-) -> bool
+) -> bool8
     requires reason_cursor <= reason_count
     requires reason_count <= reasons.length
     terminates by reason_count - reason_cursor {
@@ -1037,7 +1037,7 @@ machine note_report_reason(
     match count <= REPORT_MAX_REASONS {
         false -> {},
         true -> {
-            let found: bool = find_or_insert_reason_loop(@mutable workspace.reasons[..], 0u64, count, reason_code, current_graph);
+            let found: bool8 = find_or_insert_reason_loop(@mutable workspace.reasons[..], 0u64, count, reason_code, current_graph);
             match !found && count < REPORT_MAX_REASONS {
                 true -> {
                     workspace.reasons[count] = ByteReportReason {
@@ -1060,7 +1060,7 @@ machine score_observations_loop(
     visit_count: u64,
     worst_excess: @mutable u64,
     worst_limit: @mutable u64,
-    complete: @mutable bool,
+    complete: @mutable bool8,
     workspace: @mutable ByteMatrixAndReportWorkspace
 ) -> u64
     requires visit_cursor <= visit_count
@@ -1076,7 +1076,7 @@ machine score_observations_loop(
                         true -> {
                             workspace.visit_totals = totals_score(workspace.visit_totals, pair.minimum.bytes, pair.proposed.bytes);
                             let delta: u64 = pair.proposed.bytes - pair.minimum.bytes;
-                            let is_worse: bool = delta > $worst_excess || (delta == $worst_excess && pair.minimum.bytes < $worst_limit);
+                            let is_worse: bool8 = delta > $worst_excess || (delta == $worst_excess && pair.minimum.bytes < $worst_limit);
                             match is_worse {
                                 true -> {
                                     $worst_excess = delta;
@@ -1131,7 +1131,7 @@ public machine record_report_observations(
             workspace.visit_totals.captured = workspace.visit_totals.captured +% visits.length;
             mutable worst_excess: u64 = 0u64;
             mutable worst_limit: u64 = 0xFFFFFFFFFFFFFFFFu64;
-            mutable complete: bool = true;
+            mutable complete: bool8 = true;
             _ = score_observations_loop(visits, 0u64, visits.length, @mutable worst_excess, @mutable worst_limit, @mutable complete, workspace);
             match complete {
                 true -> {
@@ -1148,7 +1148,7 @@ machine all_reasons_skipped_loop(
     reasons: @[ByteReportReason],
     reason_cursor: u64,
     reason_count: u64
-) -> bool
+) -> bool8
     requires reason_cursor <= reason_count
     requires reason_count <= reasons.length
     terminates by reason_count - reason_cursor {
@@ -1165,7 +1165,7 @@ machine all_reasons_skipped_loop(
 // 1:1 port of `Report::finish(arch, uncaptured, enforce)` (`byte_report.rs:117-137`).
 public machine finish_byte_report(
     uncaptured: u64,
-    enforce: bool,
+    enforce: bool8,
     workspace: @ByteMatrixAndReportWorkspace
 ) -> u8 {
     let count: u64 = match workspace.reason_count <= REPORT_MAX_REASONS {

@@ -8,16 +8,16 @@ public const DARWIN_UNIX_CLASS: u32 = 33554432u32; // 0x0200_0000
 public data HostedKernel [copy] {
     write: u32;
     exit: u32;
-    carry_reports_failure: bool;
+    carry_reports_failure: bool8;
 }
 
 public data OptHostedKernel [copy] {
-    some: bool;
+    some: bool8;
     value: HostedKernel;
 }
 
 public data OptU32 [copy] {
-    some: bool;
+    some: bool8;
     value: u32;
 }
 
@@ -50,7 +50,7 @@ public machine hosted_kernel(
 
 public machine hosted_syscall_target(
     target: |tp|::NativeTarget
-) -> bool {
+) -> bool8 {
     hosted_kernel(target).some
 }
 

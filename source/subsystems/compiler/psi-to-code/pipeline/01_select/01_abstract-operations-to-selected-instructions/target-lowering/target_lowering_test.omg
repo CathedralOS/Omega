@@ -37,7 +37,7 @@ public trait TargetLoweringTests {
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -1475,7 +1475,7 @@ public machine test_unbounded_csr_dominator_tree_and_euler_queries(
     mutable preorder: [|dt|::PreorderEntry; 80];
     mutable tin: [u32; 80];
     mutable tout: [u32; 80];
-    mutable visited: [bool; 80];
+    mutable visited: [bool8; 80];
     mutable dfs_stack: [u32; 80];
     mutable cursor: [u32; 80];
     mutable aux: [u32; 80];
@@ -1867,7 +1867,7 @@ public machine test_emission_facts_projection_and_legalized_roster_derivation(
     rows[0u64] = |tlo|::RosterRowSpec { is_cleanup_call: false, project_ok: true, op_id: 1u64 };
     rows[1u64] = |tlo|::RosterRowSpec { is_cleanup_call: true, project_ok: false, op_id: 2u64 };
     rows[2u64] = |tlo|::RosterRowSpec { is_cleanup_call: false, project_ok: true, op_id: 3u64 };
-    mutable p_ok: [bool; 2];
+    mutable p_ok: [bool8; 2];
     p_ok[0u64] = true;
     p_ok[1u64] = true;
     let r_ok: |tlo|::LegalizedRosterOut = |tlo|::derive_function_roster_projection(77u64, true, @rows[..], @p_ok[..], true, true);
@@ -2348,7 +2348,7 @@ public machine test_unbounded_target_lowering_pipeline_orchestration(
 
     // Check the last of 40 rows and the last of 20 parameters.
     mutable r_rows: [|tlo|::RosterRowSpec; 40];
-    mutable r_params: [bool; 20];
+    mutable r_params: [bool8; 20];
     init_roster_rows(@mutable r_rows[..], 0u64);
     init_roster_params(@mutable r_params[..], 0u64);
     let no_geometry: |tlo|::LegalizedRosterOut = |tlo|::derive_function_roster_projection(900u64, false, @r_rows[..], @r_params[..], true, true);
@@ -2495,7 +2495,7 @@ public machine test_unbounded_target_lowering_pipeline_orchestration(
     }
 
     machine init_roster_params(
-        arr: @mutable [bool],
+        arr: @mutable [bool8],
         i: u64
     )
         requires arr.length == 20u64 && i <= 20u64
@@ -2551,7 +2551,7 @@ public machine test_index_settlement_bindings_reverse_heapsort(
     machine verify_settlements_sorted(
         a: @[u64],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == 32u64 && i <= 32u64
         terminates by 32u64 - i {
         transition i < 32u64 {

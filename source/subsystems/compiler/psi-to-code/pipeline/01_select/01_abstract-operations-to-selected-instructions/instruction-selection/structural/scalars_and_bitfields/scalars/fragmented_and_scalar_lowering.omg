@@ -80,17 +80,17 @@ public data ConstraintKeys [copy] {
     extend_integer_word: u32;
     word_binary: u32;
     materialize_i64: u32;
-    has_load8: bool;
+    has_load8: bool8;
     load8: u32;
     store: u32;
     address_offset: u32;
-    has_load_encoded: bool;
+    has_load_encoded: bool8;
     load_encoded: u32;
-    has_store_encoded: bool;
+    has_store_encoded: bool8;
     store_encoded: u32;
     compare_i64: u32;
     materialize_boolean: u32;
-    has_float_classify: bool;
+    has_float_classify: bool8;
     float_classify: u32;
     frame_address: u32;
 }
@@ -213,8 +213,8 @@ machine emit_storage_footprint(
     target: StorageTarget,
     offset: u32,
     width: u32,
-    is_write: bool,
-    is_scalar_write: bool
+    is_write: bool8,
+    is_scalar_write: bool8
 ) -> u8 {
     transition target.storage_kind == STORAGE_PLACE {
         true -> {
@@ -356,7 +356,7 @@ public machine emit_shift(
     insts: @mutable [EmittedInst],
     input: u32,
     count: u64,
-    is_left: bool
+    is_left: bool8
 ) -> EmitVregResult {
     transition count == 0u64 {
         true -> EmitVregResult { status: SEL_OK, vreg: input },
@@ -482,7 +482,7 @@ machine load_container_loop(
     offset: u32,
     width: u32,
     pos: u32,
-    has_acc: bool,
+    has_acc: bool8,
     acc_vreg: u32
 ) -> EmitVregResult
     requires pos <= width && width <= 8u32
@@ -584,7 +584,7 @@ machine store_container_loop(
     offset: u32,
     width: u32,
     bits_vreg: u32,
-    is_scalar_write: bool,
+    is_scalar_write: bool8,
     pos: u32
 ) -> u8
     requires pos <= width && width <= 8u32
@@ -645,7 +645,7 @@ public machine emit_store_container(
     offset: u32,
     width: u32,
     bits_vreg: u32,
-    is_scalar_write: bool
+    is_scalar_write: bool8
 ) -> u8 {
     transition width > 8u32 {
         true -> SEL_ERR_CUSTODY_CONTAINER_EXCEEDS_CARRIER,
@@ -655,7 +655,7 @@ public machine emit_store_container(
 
 // Computes `byte_envelope().first` (minimum container_byte_offset across non-empty fragments).
 data EnvelopeFirstResult [copy] {
-    ok: bool;
+    ok: bool8;
     first: u64;
 }
 
@@ -720,7 +720,7 @@ machine fragmented_read_loop(
     prefix: u32,
     frags: @[BitFragmentRow],
     idx: u64,
-    has_val: bool,
+    has_val: bool8,
     acc_vreg: u32
 ) -> EmitVregResult
     requires idx <= frags.length
@@ -862,7 +862,7 @@ machine fragmented_write_loop(
     prefix: u32,
     frags: @[BitFragmentRow],
     value_vreg: u32,
-    is_scalar_write: bool,
+    is_scalar_write: bool8,
     idx: u64
 ) -> u8
     requires idx <= frags.length
@@ -974,7 +974,7 @@ public machine emit_fragmented_write(
     frags: @[BitFragmentRow],
     value_scalar_kind: u8,
     value_vreg: u32,
-    is_scalar_write: bool
+    is_scalar_write: bool8
 ) -> u8 {
     transition value_scalar_kind != SCALAR_BOOL && value_scalar_kind != SCALAR_INT {
         true -> SEL_ERR_INVALID,
@@ -1040,7 +1040,7 @@ public machine emit_encoded_read(
     scalar_kind: u8
 ) -> EmitVregResult {
     let keys: ConstraintKeys = st.keys;
-    let kind_ok: bool = scalar_kind == SCALAR_CALLABLE || scalar_kind == SCALAR_INT || scalar_kind == SCALAR_BOOL || scalar_kind == SCALAR_IEEE_FLOAT;
+    let kind_ok: bool8 = scalar_kind == SCALAR_CALLABLE || scalar_kind == SCALAR_INT || scalar_kind == SCALAR_BOOL || scalar_kind == SCALAR_IEEE_FLOAT;
     transition !kind_ok || !keys.has_load_encoded {
         true -> EmitVregResult { status: SEL_ERR_INVALID, vreg: 0u32 },
         false -> {
@@ -1087,10 +1087,10 @@ public machine emit_encoded_write(
     codec_vreg: u32,
     value_vreg: u32,
     scalar_kind: u8,
-    scalar_type_matches: bool
+    scalar_type_matches: bool8
 ) -> u8 {
     let keys: ConstraintKeys = st.keys;
-    let kind_ok: bool = scalar_kind == SCALAR_CALLABLE || scalar_kind == SCALAR_INT || scalar_kind == SCALAR_BOOL || scalar_kind == SCALAR_IEEE_FLOAT;
+    let kind_ok: bool8 = scalar_kind == SCALAR_CALLABLE || scalar_kind == SCALAR_INT || scalar_kind == SCALAR_BOOL || scalar_kind == SCALAR_IEEE_FLOAT;
     transition !kind_ok || !scalar_type_matches || !keys.has_store_encoded {
         true -> SEL_ERR_INVALID,
         false -> {
@@ -1133,27 +1133,27 @@ public data ScalarStoreSpec [copy] {
     value_scalar_kind: u8;
     storage_scalar_tag: u64;
     value_scalar_tag: u64;
-    storage_is_callable: bool;
-    value_is_callable: bool;
-    row_has_result: bool;
-    dest_declared: bool;
-    geometry_matches: bool;
-    runtime_indices_match: bool;
-    path_has_referent: bool;
-    has_reference_dest: bool;
-    has_mutable_referent_proj: bool;
-    param_is_write_only_borrow: bool;
+    storage_is_callable: bool8;
+    value_is_callable: bool8;
+    row_has_result: bool8;
+    dest_declared: bool8;
+    geometry_matches: bool8;
+    runtime_indices_match: bool8;
+    path_has_referent: bool8;
+    has_reference_dest: bool8;
+    has_mutable_referent_proj: bool8;
+    param_is_write_only_borrow: bool8;
     byte_offset: u32;
     byte_size: u32;
-    has_uniform_block_param_codec: bool;
+    has_uniform_block_param_codec: bool8;
     uniform_codec_byte_size: u8;
-    has_scalar_reference_codec: bool;
+    has_scalar_reference_codec: bool8;
     scalar_ref_codec_vreg: u32;
-    is_wide_integer: bool;
+    is_wide_integer: bool8;
     wide_src_slot_vreg: u32;
-    has_fragments: bool;
+    has_fragments: bool8;
     codec_byte_size: u64;
-    codec_matches_canonical: bool;
+    codec_matches_canonical: bool8;
     encoded_codec_bits: u64;
 }
 
@@ -1165,14 +1165,14 @@ public machine emit_scalar_store(
     frags: @[BitFragmentRow]
 ) -> u8 {
     let keys: ConstraintKeys = st.keys;
-    let types_ok: bool = |ssb|::scalar_store_types_compatible(spec.storage_scalar_tag, spec.value_scalar_tag, spec.storage_is_callable, spec.value_is_callable);
-    let referent_ok: bool = !(spec.store_kind == STORE_KIND_FIELD && spec.path_has_referent && !spec.has_reference_dest);
+    let types_ok: bool8 = |ssb|::scalar_store_types_compatible(spec.storage_scalar_tag, spec.value_scalar_tag, spec.storage_is_callable, spec.value_is_callable);
+    let referent_ok: bool8 = !(spec.store_kind == STORE_KIND_FIELD && spec.path_has_referent && !spec.has_reference_dest);
     transition spec.row_has_result || !spec.dest_declared || !spec.geometry_matches || !spec.runtime_indices_match || !types_ok || !referent_ok {
         true -> SEL_ERR_INVALID,
         false -> {
             // Path 1: Uniform block-parameter scalar codec (byte_offset == 0, size in {1,2,4,8}).
             let ubs: u8 = spec.uniform_codec_byte_size;
-            let uniform_ok: bool = spec.has_uniform_block_param_codec && spec.byte_offset == 0u32 && (ubs == 1u8 || ubs == 2u8 || ubs == 4u8 || ubs == 8u8);
+            let uniform_ok: bool8 = spec.has_uniform_block_param_codec && spec.byte_offset == 0u32 && (ubs == 1u8 || ubs == 2u8 || ubs == 4u8 || ubs == 8u8);
             transition uniform_ok {
                 true ->
                     push_inst(
@@ -1229,8 +1229,8 @@ public machine emit_scalar_store(
                                     // Path 4: Fragmented bitfield write (must NOT be WriteOnlyBorrow, and referent must have MutableBorrow).
                                     transition spec.store_kind == STORE_KIND_FIELD && spec.has_fragments {
                                         true -> {
-                                            let wo_bad: bool = spec.dest_kind == DEST_PARAM && spec.param_is_write_only_borrow;
-                                            let ref_bad: bool = spec.has_reference_dest && !spec.has_mutable_referent_proj;
+                                            let wo_bad: bool8 = spec.dest_kind == DEST_PARAM && spec.param_is_write_only_borrow;
+                                            let ref_bad: bool8 = spec.has_reference_dest && !spec.has_mutable_referent_proj;
                                             transition wo_bad || ref_bad {
                                                 true -> SEL_ERR_INVALID,
                                                 false -> {
@@ -1339,13 +1339,13 @@ public data AtomicOutcomeSpec [copy] {
     tag_vreg: u32;
     proposed_vreg: u32;
     scalar_kind: u8;
-    proposed_type_matches: bool;
-    layout_matches: bool;
+    proposed_type_matches: bool8;
+    layout_matches: bool8;
     observation: |ssb|::AtomicObservationKind;
     normalization_kind: u8;
     normalization_key: u32;
-    cases2_eq_cases0: bool;
-    cases1_eq_cases0: bool;
+    cases2_eq_cases0: bool8;
+    cases1_eq_cases0: bool8;
     shape_byte_size: u32;
     shape_alignment: u32;
     payload_offset: u32;
@@ -1362,12 +1362,12 @@ public machine emit_atomic_outcome(
     ptrs: @mutable [EmittedPointer],
     spec: AtomicOutcomeSpec
 ) -> u8 {
-    let scalar_ok: bool = spec.scalar_kind == SCALAR_INT || spec.scalar_kind == SCALAR_BOOL;
-    let non_obs: bool = match spec.observation {
+    let scalar_ok: bool8 = spec.scalar_kind == SCALAR_INT || spec.scalar_kind == SCALAR_BOOL;
+    let non_obs: bool8 = match spec.observation {
         |ssb|::AtomicObservationKind::Observing -> false,
         |ssb|::AtomicObservationKind::NonObserving -> true
     };
-    let cases_ok: bool = spec.cases2_eq_cases0 && (!non_obs || spec.cases1_eq_cases0);
+    let cases_ok: bool8 = spec.cases2_eq_cases0 && (!non_obs || spec.cases1_eq_cases0);
     transition !scalar_ok || !spec.layout_matches || !cases_ok || spec.payload_size > 255u32 || spec.tag_size > 255u32 {
         true -> SEL_ERR_INVALID,
         false -> {
@@ -1428,7 +1428,7 @@ public machine emit_atomic_outcome(
         prior: u32,
         proposed: u32,
         tag: u32,
-        proposed_type_matches: bool
+        proposed_type_matches: bool8
     ) -> EmitVregResult {
         transition !proposed_type_matches {
             true -> EmitVregResult { status: SEL_ERR_INVALID, vreg: 0u32 },
@@ -1634,7 +1634,7 @@ machine slot_already_exists_loop(
     idx: u64,
     operation: u64,
     place: u64
-) -> bool
+) -> bool8
     requires len <= slots.length && idx <= len
     terminates by len - idx {
     transition idx >= len {
@@ -1654,10 +1654,10 @@ public data FloatClassifySpec [copy] {
     place: u64;
     argument_vreg: u32;
     format_tag: u8;
-    is_unrestricted_plain: bool;
+    is_unrestricted_plain: bool8;
     qualification_count: u64;
-    layout_matches: bool;
-    format_matches: bool;
+    layout_matches: bool8;
+    format_matches: bool8;
     shape_byte_size: u32;
     shape_alignment: u32;
 }
@@ -1675,8 +1675,8 @@ public machine emit_ieee_float_classify(
     transition slen > slots.length {
         true -> SEL_ERR_CAPACITY,
         false -> {
-            let dup: bool = slot_already_exists_loop(slots, slen, 0u64, spec.operation, spec.place);
-            let valid: bool = |ssb|::validate_float_classify_result(
+            let dup: bool8 = slot_already_exists_loop(slots, slen, 0u64, spec.operation, spec.place);
+            let valid: bool8 = |ssb|::validate_float_classify_result(
                 spec.is_unrestricted_plain,
                 spec.qualification_count,
                 spec.layout_matches,

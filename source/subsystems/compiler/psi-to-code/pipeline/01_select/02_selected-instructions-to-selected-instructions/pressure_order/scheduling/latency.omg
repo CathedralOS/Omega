@@ -25,18 +25,18 @@ public data LatencyRow [copy] {
     left_use: u32;
     right_use: u32;
     defined_register: u32;
-    output_is_def: bool;
-    inputs_are_uses: bool;
-    has_operand_constraint: bool;
+    output_is_def: bool8;
+    inputs_are_uses: bool8;
+    has_operand_constraint: bool8;
     implicit_use_mask: u64;
     implicit_def_mask: u64;
-    provenance_clean: bool;
+    provenance_clean: bool8;
     clobber_mask: u64;
 }
 
 public data LatencyTrial [copy] {
     distance: u64;
-    has_machine_filter: bool;
+    has_machine_filter: bool8;
     machine_id: u64;
 }
 
@@ -48,7 +48,7 @@ public data LatencyBudget [copy] {
 }
 
 public data LatencyPlanOutcome [copy] {
-    changed: bool;
+    changed: bool8;
     order_len: u64;
 }
 
@@ -113,8 +113,8 @@ public machine row_latency(
 
 public machine row_is_pure(
     row: LatencyRow
-) -> bool {
-    let kind_ok: bool = row.kind == |po|::KIND_WRAPPING_ADD_I64 || row.kind == |po|::KIND_WRAPPING_SUBTRACT_I64 || row.kind == |po|::KIND_WRAPPING_MULTIPLY_I64
+) -> bool8 {
+    let kind_ok: bool8 = row.kind == |po|::KIND_WRAPPING_ADD_I64 || row.kind == |po|::KIND_WRAPPING_SUBTRACT_I64 || row.kind == |po|::KIND_WRAPPING_MULTIPLY_I64
         || row.kind == KIND_WRAPPING_MULTIPLY_I64_IMM || row.kind == |po|::KIND_BITWISE_AND_I64 || row.kind == |po|::KIND_BITWISE_OR_I64 || row.kind == |po|::KIND_BITWISE_XOR_I64;
     kind_ok && row.defined_register != |po|::NO_REGISTER && row.output_is_def && row.inputs_are_uses && !row.has_operand_constraint && row.implicit_use_mask == 0u64
         && row.implicit_def_mask == 0u64 && row.provenance_clean
@@ -124,10 +124,10 @@ public machine row_is_pure(
 public machine rows_conflict(
     first: LatencyRow,
     second: LatencyRow
-) -> bool {
-    let first_writes_second: bool = first.defined_register != |po|::NO_REGISTER && (first.defined_register == second.left_use || first.defined_register == second.right_use
+) -> bool8 {
+    let first_writes_second: bool8 = first.defined_register != |po|::NO_REGISTER && (first.defined_register == second.left_use || first.defined_register == second.right_use
         || first.defined_register == second.defined_register);
-    let second_writes_first: bool = second.defined_register != |po|::NO_REGISTER && (second.defined_register == first.left_use || second.defined_register == first.right_use);
+    let second_writes_first: bool8 = second.defined_register != |po|::NO_REGISTER && (second.defined_register == first.left_use || second.defined_register == first.right_use);
     first_writes_second || second_writes_first
 }
 
@@ -181,7 +181,7 @@ machine window_has_multicycle_op(
     row_start: u64,
     row_count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires row_start <= rows.length && row_count <= rows.length - row_start && index <= row_count
     terminates by row_count - index {
     transition index < row_count {
@@ -348,7 +348,7 @@ public machine plan_latency_window(
                     ];
                     build_dag(rows, row_start, row_count, row_count, @mutable predecessors[..], @mutable successors[..], @mutable heights[..]);
                     let initial_pending: u64 = (1u64 << row_count) - 1u64;
-                    let ok: bool = schedule_steps(
+                    let ok: bool8 = schedule_steps(
                         rows,
                         row_start,
                         row_count,
@@ -474,7 +474,7 @@ public machine plan_latency_window(
         cycle: u64,
         pos: u64,
         limit: u64,
-        found: bool,
+        found: bool8,
         best_pos: u64,
         best_ready: u64,
         best_height: u64
@@ -494,7 +494,7 @@ public machine plan_latency_window(
                     false -> limit
                 },
             true -> {
-                let eligible: bool = (pending & (1u64 << pos)) != 0u64 && (predecessors[pos] & pending) == 0u64;
+                let eligible: bool8 = (pending & (1u64 << pos)) != 0u64 && (predecessors[pos] & pending) == 0u64;
                 match eligible {
                     false -> pick_best_candidate(pending, predecessors, heights, ready, cycle, pos + 1u64, limit, found, best_pos, best_ready, best_height),
                     true -> {
@@ -503,7 +503,7 @@ public machine plan_latency_window(
                             false -> cycle
                         };
                         let h: u64 = heights[pos];
-                        let better: bool = !found || eff_ready < best_ready || (eff_ready == best_ready && h > best_height);
+                        let better: bool8 = !found || eff_ready < best_ready || (eff_ready == best_ready && h > best_height);
                         match better {
                             true -> pick_best_candidate(pending, predecessors, heights, ready, cycle, pos + 1u64, limit, true, pos, eff_ready, h),
                             false ->
@@ -551,7 +551,7 @@ public machine plan_latency_window(
         cycle: u64,
         step: u64,
         out_order: @mutable [u64]
-    ) -> bool
+    ) -> bool8
         requires row_start <= rows.length
             && row_count <= rows.length - row_start
             && row_count <= LATENCY_WIDTH
@@ -624,7 +624,7 @@ public machine plan_latency_window(
         order: @[u64],
         row_count: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires row_count <= order.length && index <= row_count
         terminates by row_count - index {
         transition index < row_count {
@@ -645,7 +645,7 @@ public machine validate_latency_order(
     row_count: u64,
     order: @[u64],
     order_len: u64
-) -> bool
+) -> bool8
     requires row_start <= rows.length && row_count <= rows.length - row_start && order_len <= order.length {
     match row_count != order_len || row_count > LATENCY_WIDTH {
         true -> false,
@@ -659,7 +659,7 @@ public machine validate_latency_order(
         row: LatencyRow,
         seen: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires row_start <= rows.length && pos <= rows.length - row_start && idx <= pos && pos < LATENCY_WIDTH
         terminates by pos - idx {
         transition idx < pos {
@@ -679,7 +679,7 @@ public machine validate_latency_order(
         order: @[u64],
         step: u64,
         seen: u64
-    ) -> bool
+    ) -> bool8
         requires row_start <= rows.length
             && row_count <= rows.length - row_start
             && row_count <= LATENCY_WIDTH
@@ -926,7 +926,7 @@ public machine apply_latency_schedule_block_slices(
                                                     },
                                                     true -> {
                                                         let checks_after: u64 = budget.remaining_checks - work;
-                                                        let is_valid: bool = validate_latency_order(rows, start, win_len, @order[..], planned.order_len);
+                                                        let is_valid: bool8 = validate_latency_order(rows, start, win_len, @order[..], planned.order_len);
                                                         let next_b: LatencyBudget = LatencyBudget {
                                                             remaining_visits: visits_after,
                                                             remaining_checks: checks_after,

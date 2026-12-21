@@ -18,7 +18,7 @@ public machine run_boolean_value_and_conversion_test<const Test: BooleanValueAnd
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -498,7 +498,7 @@ public machine test_ieee_float_compare_and_integer_conversion_lowering()
 }
 
 machine check_byte_truth(
-    signed: bool
+    signed: bool8
 )
     crashes? Trap {
     let byte: |aps|::ScalarTypeDesc = |aps|::ScalarTypeDesc { tag: |aps|::SCALAR_INT, signed: signed, bits: 8u64 };

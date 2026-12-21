@@ -19,9 +19,9 @@ use model/descriptor_model.omg as vdl;
 public const NO_SUBSTITUTION: u32 = 4294967295u32;
 
 public data BaseViewBinding [copy] {
-    valid: bool;
+    valid: bool8;
     place_id: u32;
-    has_local_slot: bool;
+    has_local_slot: bool8;
     local_slot: u32;
 }
 
@@ -37,19 +37,19 @@ public data EdgeParameterBinding [copy] {
 
 public data HoistLoadEvent [copy] {
     block_index: u32;
-    is_entry_block: bool;
-    is_loop_block: bool;
+    is_entry_block: bool8;
+    is_loop_block: bool8;
     entry_param_index: u32;
     word_offset: u32;
 }
 
 public data HoistCandidateSlot [copy] {
-    seen: bool;
-    already_in_entry: bool;
+    seen: bool8;
+    already_in_entry: bool8;
     distinct_blocks: u64;
-    has_last_block: bool;
+    has_last_block: bool8;
     last_block_index: u32;
-    in_loop: bool;
+    in_loop: bool8;
 }
 
 public data DescriptorAlias [copy] {
@@ -58,9 +58,9 @@ public data DescriptorAlias [copy] {
 }
 
 public data PureCseInst [copy] {
-    is_call_barrier: bool;
-    is_ordinary_call: bool;
-    is_pure_expr: bool;
+    is_call_barrier: bool8;
+    is_ordinary_call: bool8;
+    is_pure_expr: bool8;
     expr_kind: u8;
     operand0: u32;
     operand1: u32;
@@ -69,7 +69,7 @@ public data PureCseInst [copy] {
     float_format_tag: u8;
     destination_register: u32;
     destination_type_tag: u8;
-    can_substitute_destination: bool;
+    can_substitute_destination: bool8;
 }
 
 public data PureCseBinding [copy] {
@@ -98,18 +98,18 @@ public data PureCseBlockResult [copy] {
 }
 
 data FpLookupResult [copy] {
-    found: bool;
+    found: bool8;
     register_id: u32;
     call_epoch: u64;
 }
 
 data ImmLookupResult [copy] {
-    found: bool;
+    found: bool8;
     bits: u64;
 }
 
 data ExprLookupResult [copy] {
-    found: bool;
+    found: bool8;
     register_id: u32;
     type_tag: u8;
 }
@@ -127,14 +127,14 @@ data PureCseLoopCounts [copy] {
 machine base_views_equal(
     left: BaseViewBinding,
     right: BaseViewBinding
-) -> bool {
+) -> bool8 {
     left.valid == right.valid && left.place_id == right.place_id && left.has_local_slot == right.has_local_slot && left.local_slot == right.local_slot
 }
 
 machine pure_expr_keys_equal(
     left: |vdl|::PureExprKey,
     right: |vdl|::PureExprKey
-) -> bool {
+) -> bool8 {
     left.expr_kind == right.expr_kind && left.operand0 == right.operand0 && left.operand1 == right.operand1 && left.operand2 == right.operand2
         && left.immediate == right.immediate
 }
@@ -159,8 +159,8 @@ public machine propagate_base_views(
         copy_edges: @[CopyEdge],
         base_views: @mutable [BaseViewBinding],
         edge_index: u64,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires edge_index <= copy_edges.length
         terminates by copy_edges.length - edge_index {
         transition (edge_index < copy_edges.length) {
@@ -169,7 +169,7 @@ public machine propagate_base_views(
                 let edge: CopyEdge = copy_edges[edge_index];
                 let source_index: u64 = edge.source_register as u64;
                 let dest_index: u64 = edge.destination_register as u64;
-                let can_copy: bool = source_index < base_views.length && dest_index < base_views.length && !base_views[dest_index].valid && base_views[source_index].valid;
+                let can_copy: bool8 = source_index < base_views.length && dest_index < base_views.length && !base_views[dest_index].valid && base_views[source_index].valid;
                 match can_copy {
                     true -> {
                         base_views[dest_index] = base_views[source_index];
@@ -183,12 +183,12 @@ public machine propagate_base_views(
 
     machine apply_group(
         base_views: @mutable [BaseViewBinding],
-        has_active: bool,
+        has_active: bool8,
         active_parameter: u32,
-        uniform: bool,
+        uniform: bool8,
         agreed: BaseViewBinding,
-        changed: bool
-    ) -> bool {
+        changed: bool8
+    ) -> bool8 {
         let param_index: u64 = active_parameter as u64;
         match has_active && param_index < base_views.length && !base_views[param_index].valid && uniform && agreed.valid {
             true -> {
@@ -203,20 +203,20 @@ public machine propagate_base_views(
         edge_bindings: @[EdgeParameterBinding],
         base_views: @mutable [BaseViewBinding],
         edge_index: u64,
-        has_active: bool,
+        has_active: bool8,
         active_parameter: u32,
-        uniform: bool,
+        uniform: bool8,
         agreed: BaseViewBinding,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires edge_index <= edge_bindings.length
         terminates by edge_bindings.length - edge_index {
         transition (edge_index < edge_bindings.length) {
             false -> apply_group(base_views, has_active, active_parameter, uniform, agreed, changed),
             true -> {
                 let binding: EdgeParameterBinding = edge_bindings[edge_index];
-                let switching: bool = has_active && binding.parameter_register != active_parameter;
-                let flushed_changed: bool = match switching {
+                let switching: bool8 = has_active && binding.parameter_register != active_parameter;
+                let flushed_changed: bool8 = match switching {
                     true -> apply_group(base_views, has_active, active_parameter, uniform, agreed, changed),
                     false -> changed
                 };
@@ -227,7 +227,7 @@ public machine propagate_base_views(
                     local_slot: 0u32
                 };
                 let current_parameter: u32 = binding.parameter_register;
-                let current_uniform: bool = match !has_active || switching {
+                let current_uniform: bool8 = match !has_active || switching {
                     true -> true,
                     false -> uniform
                 };
@@ -263,7 +263,7 @@ public machine propagate_base_views(
                                 ),
                             true -> {
                                 let arg_view: BaseViewBinding = base_views[arg_index];
-                                let next_uniform: bool = !current_agreed.valid || base_views_equal(current_agreed, arg_view);
+                                let next_uniform: bool8 = !current_agreed.valid || base_views_equal(current_agreed, arg_view);
                                 let next_agreed: BaseViewBinding = match !current_agreed.valid {
                                     true -> arg_view,
                                     false -> current_agreed
@@ -299,14 +299,14 @@ public machine propagate_base_views(
         transition (budget == 0u64) {
             true -> rounds_done,
             false -> {
-                let changed_copies: bool = propagate_copies(copy_edges, base_views, 0u64, false);
+                let changed_copies: bool8 = propagate_copies(copy_edges, base_views, 0u64, false);
                 let empty_view: BaseViewBinding = BaseViewBinding {
                     valid: false,
                     place_id: 0u32,
                     has_local_slot: false,
                     local_slot: 0u32
                 };
-                let changed_any: bool = propagate_edge_bindings(edge_bindings, base_views, 0u64, false, 0u32, true, empty_view, changed_copies);
+                let changed_any: bool8 = propagate_edge_bindings(edge_bindings, base_views, 0u64, false, 0u32, true, empty_view, changed_copies);
                 match changed_any {
                     false -> rounds_done + 1u64,
                     true -> fixpoint(copy_edges, edge_bindings, base_views, rounds_done + 1u64, budget - 1u64)
@@ -321,7 +321,7 @@ public machine collect_and_select_hoist_candidates(
     load_events: @[HoistLoadEvent],
     entry_param_count: u64,
     candidates: @mutable [HoistCandidateSlot],
-    hoist_selected: @mutable [bool]
+    hoist_selected: @mutable [bool8]
 ) -> u64
     requires entry_param_count <= 1048576u64
     requires entry_param_count * 2u64 <= candidates.length
@@ -333,7 +333,7 @@ public machine collect_and_select_hoist_candidates(
 
     machine clear_slots(
         candidates: @mutable [HoistCandidateSlot],
-        hoist_selected: @mutable [bool],
+        hoist_selected: @mutable [bool8],
         total_slots: u64,
         slot_index: u64
     )
@@ -372,7 +372,7 @@ public machine collect_and_select_hoist_candidates(
             true -> {
                 let event: HoistLoadEvent = load_events[event_index];
                 let param_index: u64 = event.entry_param_index as u64;
-                let valid_offset: bool = event.word_offset == 0u32 || event.word_offset == 8u32;
+                let valid_offset: bool8 = event.word_offset == 0u32 || event.word_offset == 8u32;
                 match param_index < entry_param_count && valid_offset {
                     false -> accumulate(load_events, entry_param_count, candidates, event_index + 1u64),
                     true -> {
@@ -385,7 +385,7 @@ public machine collect_and_select_hoist_candidates(
                             false -> accumulate(load_events, entry_param_count, candidates, event_index + 1u64),
                             true -> {
                                 let current: HoistCandidateSlot = candidates[slot_index];
-                                let is_new_block: bool = !current.has_last_block || current.last_block_index != event.block_index;
+                                let is_new_block: bool8 = !current.has_last_block || current.last_block_index != event.block_index;
                                 let next_blocks: u64 = match is_new_block && current.distinct_blocks < 18446744073709551615u64 {
                                     true -> current.distinct_blocks + 1u64,
                                     false -> current.distinct_blocks
@@ -409,7 +409,7 @@ public machine collect_and_select_hoist_candidates(
 
     machine select_slots(
         candidates: @[HoistCandidateSlot],
-        hoist_selected: @mutable [bool],
+        hoist_selected: @mutable [bool8],
         total_slots: u64,
         slot_index: u64,
         selected_count: u64
@@ -422,7 +422,7 @@ public machine collect_and_select_hoist_candidates(
             false -> selected_count,
             true -> {
                 let candidate: HoistCandidateSlot = candidates[slot_index];
-                let should_hoist: bool = candidate.seen && !candidate.already_in_entry && (candidate.in_loop || candidate.distinct_blocks >= 2u64);
+                let should_hoist: bool8 = candidate.seen && !candidate.already_in_entry && (candidate.in_loop || candidate.distinct_blocks >= 2u64);
                 hoist_selected[slot_index] = should_hoist;
                 let next_count: u64 = match should_hoist {
                     true -> selected_count + 1u64,
@@ -439,7 +439,7 @@ machine slice_contains_u32(
     count: u64,
     target: u32,
     value_index: u64
-) -> bool
+) -> bool8
     requires count <= values.length && value_index <= count
     terminates by count - value_index {
     transition (value_index < count) {
@@ -459,7 +459,7 @@ public machine expand_aliased_written_places(
     aliases: @[DescriptorAlias],
     written_places: @mutable [u32],
     written_count: u64,
-    has_opaque_write: bool
+    has_opaque_write: bool8
 ) -> u64
     requires written_count <= written_places.length
     ensures result <= written_places.length {
@@ -472,7 +472,7 @@ public machine expand_aliased_written_places(
     }
 
     machine maybe_push_if_absent(
-        should_push: bool,
+        should_push: bool8,
         written_places: @mutable [u32],
         current_count: u64,
         max_capacity: u64,
@@ -506,8 +506,8 @@ public machine expand_aliased_written_places(
             false -> current_count,
             true -> {
                 let alias: DescriptorAlias = aliases[alias_index];
-                let access_written: bool = slice_contains_u32(@written_places[..], current_count, alias.access_place, 0u64);
-                let root_written: bool = slice_contains_u32(@written_places[..], current_count, alias.root_place, 0u64);
+                let access_written: bool8 = slice_contains_u32(@written_places[..], current_count, alias.access_place, 0u64);
+                let root_written: bool8 = slice_contains_u32(@written_places[..], current_count, alias.root_place, 0u64);
                 let count_after_root: u64 = maybe_push_if_absent(access_written, written_places, current_count, max_capacity, alias.root_place);
                 let count_after_access: u64 = maybe_push_if_absent(root_written, written_places, count_after_root, max_capacity, alias.access_place);
                 expand_step(aliases, written_places, count_after_access, max_capacity, alias_index + 1u64)
@@ -542,15 +542,15 @@ public machine expand_aliased_written_places(
 // 1:1 port of `DescriptorMutability::is_function_immutable`.
 public machine is_descriptor_function_immutable(
     place_id: u32,
-    has_local_slot: bool,
+    has_local_slot: bool8,
     local_slot: u32,
-    has_opaque_write: bool,
-    has_any_call: bool,
+    has_opaque_write: bool8,
+    has_any_call: bool8,
     written_places: @[u32],
     written_place_count: u64,
     written_slots: @[u32],
     written_slot_count: u64
-) -> bool
+) -> bool8
     requires written_place_count <= written_places.length
     requires written_slot_count <= written_slots.length {
     match has_opaque_write || slice_contains_u32(written_places, written_place_count, place_id, 0u64) {
@@ -568,7 +568,7 @@ public machine binary_search_sorted_u32(
     values: @[u32],
     count: u64,
     target: u32
-) -> bool
+) -> bool8
     requires count <= values.length {
     search_loop(values, count, target, 0u64, count)
 
@@ -578,7 +578,7 @@ public machine binary_search_sorted_u32(
         target: u32,
         low_index: u64,
         span_length: u64
-    ) -> bool
+    ) -> bool8
         requires count <= values.length
         requires low_index <= count
         requires span_length <= count - low_index
@@ -618,7 +618,7 @@ machine is_sorted_u32_loop(
     values: @[u32],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= values.length
     requires idx <= count
     terminates by count - idx {
@@ -813,7 +813,7 @@ public machine expand_aliased_written_places_sorted(
     aliases: @[DescriptorAlias],
     written_places: @mutable [u32],
     written_count: u64,
-    has_opaque_write: bool
+    has_opaque_write: bool8
 ) -> u64
     requires written_count <= written_places.length
     ensures result <= written_places.length {
@@ -861,8 +861,8 @@ public machine expand_aliased_written_places_sorted(
             false -> current_count,
             true -> {
                 let alias: DescriptorAlias = aliases[alias_index];
-                let access_written: bool = binary_search_sorted_u32(@written_places[..], sorted_count, alias.access_place);
-                let root_written: bool = binary_search_sorted_u32(@written_places[..], sorted_count, alias.root_place);
+                let access_written: bool8 = binary_search_sorted_u32(@written_places[..], sorted_count, alias.access_place);
+                let root_written: bool8 = binary_search_sorted_u32(@written_places[..], sorted_count, alias.root_place);
                 let next_count: u64 = match access_written && !root_written {
                     true -> append_if_room(written_places, current_count, max_capacity, alias.root_place),
                     false ->
@@ -911,15 +911,15 @@ public machine expand_aliased_written_places_sorted(
 // using O(log N) binary search.
 public machine is_descriptor_function_immutable_sorted(
     place_id: u32,
-    has_local_slot: bool,
+    has_local_slot: bool8,
     local_slot: u32,
-    has_opaque_write: bool,
-    has_any_call: bool,
+    has_opaque_write: bool8,
+    has_any_call: bool8,
     written_places: @[u32],
     written_place_count: u64,
     written_slots: @[u32],
     written_slot_count: u64
-) -> bool
+) -> bool8
     requires written_place_count <= written_places.length
     requires written_slot_count <= written_slots.length {
     match has_opaque_write || binary_search_sorted_u32(written_places, written_place_count, place_id) {
@@ -969,7 +969,7 @@ public machine resolve_substitution_chain(
 // tracking, and bounded cross-call scalar-float constant reuse.
 public machine scan_block_pure_cse(
     instructions: @[PureCseInst],
-    block_has_call: bool,
+    block_has_call: bool8,
     max_cross_call_fp_consts: u64,
     dom_exprs: @mutable [PureCseBinding],
     initial_dom_expr_count: u64,
@@ -1080,7 +1080,7 @@ public machine scan_block_pure_cse(
 
     machine scan_loop(
         instructions: @[PureCseInst],
-        block_has_call: bool,
+        block_has_call: bool8,
         max_cross_call_fp_consts: u64,
         dom_exprs: @mutable [PureCseBinding],
         local_exprs: @mutable [PureCseBinding],
@@ -1180,7 +1180,7 @@ public machine scan_block_pure_cse(
                                     false -> ImmLookupResult { found: false, bits: 0u64 }
                                 };
 
-                                let has_fp_key: bool = max_cross_call_fp_consts > 0u64 && (inst.expr_kind == |vdl|::EXPR_MATERIALIZE_FLOAT_IMM
+                                let has_fp_key: bool8 = max_cross_call_fp_consts > 0u64 && (inst.expr_kind == |vdl|::EXPR_MATERIALIZE_FLOAT_IMM
                                     || imm_for_bits.found);
                                 let fp_format: u8 = match inst.expr_kind == |vdl|::EXPR_MATERIALIZE_FLOAT_IMM {
                                     true -> inst.float_format_tag,
@@ -1195,7 +1195,7 @@ public machine scan_block_pure_cse(
                                     false -> imm_for_bits.bits
                                 };
 
-                                let same_block_only: bool = |vdl|::pure_expr_is_same_block_only(inst.expr_kind);
+                                let same_block_only: bool8 = |vdl|::pure_expr_is_same_block_only(inst.expr_kind);
                                 let direct_match: ExprLookupResult = match same_block_only {
                                     true -> find_expr(@local_exprs[..], counts.local_expr_count, key, 0u64),
                                     false -> find_expr(@dom_exprs[..], counts.dom_expr_count, key, 0u64)
@@ -1213,18 +1213,18 @@ public machine scan_block_pure_cse(
                                         ),
                                     false -> FpLookupResult { found: false, register_id: 0u32, call_epoch: 0u64 }
                                 };
-                                let fp_crosses_call: bool = fp_match.found && fp_match.call_epoch < counts.call_epoch;
-                                let fp_already_extended: bool = fp_crosses_call && slice_contains_u32(
+                                let fp_crosses_call: bool8 = fp_match.found && fp_match.call_epoch < counts.call_epoch;
+                                let fp_already_extended: bool8 = fp_crosses_call && slice_contains_u32(
                                     @extended_fp_consts[..],
                                     counts.extended_fp_count,
                                     fp_match.register_id,
                                     0u64
                                 );
-                                let fp_allowed: bool = fp_match.found && (!fp_crosses_call || fp_already_extended || counts.extended_fp_count < max_cross_call_fp_consts);
+                                let fp_allowed: bool8 = fp_match.found && (!fp_crosses_call || fp_already_extended || counts.extended_fp_count < max_cross_call_fp_consts);
 
-                                let reuse_direct: bool = direct_match.found && direct_match.type_tag == inst.destination_type_tag;
+                                let reuse_direct: bool8 = direct_match.found && direct_match.type_tag == inst.destination_type_tag;
                                 let dest_slot: u64 = inst.destination_register as u64;
-                                let can_reuse: bool = inst.can_substitute_destination && dest_slot < substitutions.length && (reuse_direct || fp_allowed);
+                                let can_reuse: bool8 = inst.can_substitute_destination && dest_slot < substitutions.length && (reuse_direct || fp_allowed);
                                 let replacement_reg: u32 = match reuse_direct {
                                     true -> direct_match.register_id,
                                     false -> fp_match.register_id

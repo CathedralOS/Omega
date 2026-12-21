@@ -90,12 +90,12 @@ public const ARITH_DOMAIN_SATURATING: u8 = 2u8;
 public const ARITH_DOMAIN_TRAPPING: u8 = 3u8;
 
 public data IdentityBytesResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
 public data CheckedRegisterIdentity [copy] {
-    found: bool;
+    found: bool8;
     tag: u8;
     subcode: u8;
     builtin_ordinal: u32;
@@ -103,8 +103,8 @@ public data CheckedRegisterIdentity [copy] {
 
 public machine is_numeric_tag(
     tag: u8,
-    builtin_is_float_family: bool
-) -> bool {
+    builtin_is_float_family: bool8
+) -> bool8 {
     tag == TAG_PRIMITIVE_FLOAT_BINARY || tag == TAG_PRIMITIVE_INTEGER_COMPARISON || tag == TAG_NAMED_FLOAT_NEGATION || tag == TAG_NAMED_FLOAT_CONVERSION
         || (tag == TAG_BUILTIN_FUNCTION && builtin_is_float_family)
 }
@@ -337,7 +337,7 @@ public machine compiler_accessor_scalar_contract_identity(
 machine is_valid_simple_identity(
     tag: u8,
     subcode: u8
-) -> bool {
+) -> bool8 {
     match tag {
         0u8 -> subcode == 0u8,
         3u8 -> subcode <= |ni|::FLOAT_FORMAT_F64,

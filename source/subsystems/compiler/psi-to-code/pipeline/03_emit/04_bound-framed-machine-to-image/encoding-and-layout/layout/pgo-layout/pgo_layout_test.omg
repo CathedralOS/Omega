@@ -14,7 +14,7 @@ public machine run_pgo_layout_test<const Test: PgoLayoutTestFn>()
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -81,8 +81,8 @@ public machine test_cold_fallthrough_flips_and_sinks_to_tail()
         |pgo|::EmpiricalEdge { src_block_id: 20u32, dst_block_id: 30u32, count: 0u64 },
         |pgo|::EmpiricalEdge { src_block_id: 20u32, dst_block_id: 40u32, count: 1000u64 }
     ];
-    mutable is_cold: [bool; 4] = [false, false, false, false];
-    mutable in_loop: [bool; 4] = [false, false, false, false];
+    mutable is_cold: [bool8; 4] = [false, false, false, false];
+    mutable in_loop: [bool8; 4] = [false, false, false, false];
     mutable dfs_state: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
     mutable dfs_node: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable dfs_edge: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
@@ -131,8 +131,8 @@ public machine test_cold_fallthrough_flips_and_sinks_to_tail()
         |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
         |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false }
     ];
-    mutable flipped: [bool; 4] = [false, false, false, false];
-    mutable placed: [bool; 4] = [false, false, false, false];
+    mutable flipped: [bool8; 4] = [false, false, false, false];
+    mutable placed: [bool8; 4] = [false, false, false, false];
     mutable order: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
     let res: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
@@ -156,7 +156,7 @@ public machine test_cold_fallthrough_flips_and_sinks_to_tail()
         @mutable placed[..],
         @mutable order[..]
     );
-    let ok_order: bool = res.order_len == 4u64 && order[0] == 0u64 && order[1] == 2u64 && order[2] == 3u64 && order[3] == 1u64;
+    let ok_order: bool8 = res.order_len == 4u64 && order[0] == 0u64 && order[1] == 2u64 && order[2] == 3u64 && order[3] == 1u64;
     require_ok(ok_order && res.flipped_count == 1u64 && flipped[0] && res.cold_count == 1u64 && is_cold[1]);
 }
 
@@ -217,8 +217,8 @@ public machine test_loop_detection_and_cold_conditional_call_sinking()
         |pgo|::EmpiricalEdge { src_block_id: 20u32, dst_block_id: 30u32, count: 0u64 },
         |pgo|::EmpiricalEdge { src_block_id: 20u32, dst_block_id: 40u32, count: 1000u64 }
     ];
-    mutable is_cold: [bool; 4] = [false, false, false, false];
-    mutable in_loop: [bool; 4] = [false, false, false, false];
+    mutable is_cold: [bool8; 4] = [false, false, false, false];
+    mutable in_loop: [bool8; 4] = [false, false, false, false];
     mutable dfs_state: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
     mutable dfs_node: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     mutable dfs_edge: [u8; 4] = [0u8, 0u8, 0u8, 0u8];
@@ -267,8 +267,8 @@ public machine test_loop_detection_and_cold_conditional_call_sinking()
         |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
         |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false }
     ];
-    mutable flipped: [bool; 4] = [false, false, false, false];
-    mutable placed: [bool; 4] = [false, false, false, false];
+    mutable flipped: [bool8; 4] = [false, false, false, false];
+    mutable placed: [bool8; 4] = [false, false, false, false];
     mutable order: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
 
     // Static priors (profile_count = 0): conditional call B2 stays warm inside the natural loop.
@@ -317,7 +317,7 @@ public machine test_loop_detection_and_cold_conditional_call_sinking()
         @mutable placed[..],
         @mutable order[..]
     );
-    let ok_order: bool = res.order_len == 4u64 && order[0] == 0u64 && order[1] == 1u64 && order[2] == 3u64 && order[3] == 2u64;
+    let ok_order: bool8 = res.order_len == 4u64 && order[0] == 0u64 && order[1] == 1u64 && order[2] == 3u64 && order[3] == 2u64;
     require_ok(ok_order && is_cold[2] && !is_cold[1] && !is_cold[3] && in_loop[1] && in_loop[3] && res.flipped_count == 0u64);
 }
 
@@ -362,8 +362,8 @@ public machine test_empirical_profile_overrides_static_priors()
         |pgo|::EmpiricalEdge { src_block_id: 1u32, dst_block_id: 3u32, count: 5000u64 },
         |pgo|::EmpiricalEdge { src_block_id: 1u32, dst_block_id: 2u32, count: 0u64 }
     ];
-    mutable is_cold: [bool; 3] = [false, false, false];
-    mutable in_loop: [bool; 3] = [false, false, false];
+    mutable is_cold: [bool8; 3] = [false, false, false];
+    mutable in_loop: [bool8; 3] = [false, false, false];
     mutable dfs_state: [u8; 3] = [0u8, 0u8, 0u8];
     mutable dfs_node: [u64; 3] = [0u64, 0u64, 0u64];
     mutable dfs_edge: [u8; 3] = [0u8, 0u8, 0u8];
@@ -403,8 +403,8 @@ public machine test_empirical_profile_overrides_static_priors()
         |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
         |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false }
     ];
-    mutable flipped: [bool; 3] = [false, false, false];
-    mutable placed: [bool; 3] = [false, false, false];
+    mutable flipped: [bool8; 3] = [false, false, false];
+    mutable placed: [bool8; 3] = [false, false, false];
     mutable order: [u64; 3] = [0u64, 0u64, 0u64];
 
     let res: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
@@ -440,8 +440,8 @@ public machine test_single_block_and_scratch_reuse_fast_paths()
     let single_leaf: [|pgo|::BlockSummary; 1] = [|pgo|::BlockSummary { block_id: 0u32, directly_cold: true, has_call: false, has_return: true, term_kind: |pgo|::TERM_NONE, taken_or_jump: 0u64, fallthrough: 0u64, can_flip: false }];
     let single_self_loop: [|pgo|::BlockSummary; 1] = [|pgo|::BlockSummary { block_id: 0u32, directly_cold: false, has_call: false, has_return: false, term_kind: |pgo|::TERM_JUMP, taken_or_jump: 0u64, fallthrough: 0u64, can_flip: false }];
     let empty_profile: [|pgo|::EmpiricalEdge; 1] = [|pgo|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 0u32, count: 0u64 }];
-    mutable is_cold: [bool; 1] = [true];
-    mutable in_loop: [bool; 1] = [true];
+    mutable is_cold: [bool8; 1] = [true];
+    mutable in_loop: [bool8; 1] = [true];
     mutable dfs_state: [u8; 1] = [2u8];
     mutable dfs_node: [u64; 1] = [0u64];
     mutable dfs_edge: [u8; 1] = [0u8];
@@ -452,8 +452,8 @@ public machine test_single_block_and_scratch_reuse_fast_paths()
     mutable preceding: [u64; 1] = [0u64];
     mutable flip_cands: [|pgo|::FlipCandidate; 1] = [|pgo|::FlipCandidate { src: 0u64, taken: 0u64, fall: 0u64, cold_fall_hot_taken: false, delta: 0u64, w_taken: 0u64 }];
     mutable jump_cands: [|pgo|::JumpCandidate; 1] = [|pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false }];
-    mutable flipped: [bool; 1] = [true];
-    mutable placed: [bool; 1] = [false];
+    mutable flipped: [bool8; 1] = [true];
+    mutable placed: [bool8; 1] = [false];
     mutable order: [u64; 1] = [9u64];
 
     let leaf_result: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
@@ -575,7 +575,7 @@ public machine test_kahn_cold_propagation_worklist()
             can_flip: false
         }
     ];
-    mutable is_cold: [bool; 6] = [false, false, false, false, false, false];
+    mutable is_cold: [bool8; 6] = [false, false, false, false, false, false];
     mutable remaining_warm: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable pred_counts: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable pred_offsets: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
@@ -797,8 +797,8 @@ public machine test_non_flippable_conditional_preserves_fallthrough()
         |pgo|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 1u32, count: 0u64 }
     ];
 
-    mutable is_cold: [bool; 3] = [false, false, false];
-    mutable in_loop: [bool; 3] = [false, false, false];
+    mutable is_cold: [bool8; 3] = [false, false, false];
+    mutable in_loop: [bool8; 3] = [false, false, false];
     mutable dfs_state: [u8; 3] = [0u8, 0u8, 0u8];
     mutable dfs_node: [u64; 3] = [0u64, 0u64, 0u64];
     mutable dfs_edge: [u8; 3] = [0u8, 0u8, 0u8];
@@ -838,8 +838,8 @@ public machine test_non_flippable_conditional_preserves_fallthrough()
         |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
         |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false }
     ];
-    mutable flipped: [bool; 3] = [false, false, false];
-    mutable placed: [bool; 3] = [false, false, false];
+    mutable flipped: [bool8; 3] = [false, false, false];
+    mutable placed: [bool8; 3] = [false, false, false];
     mutable order: [u64; 3] = [0u64, 0u64, 0u64];
 
     let res: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
@@ -909,8 +909,8 @@ public machine test_entry_block_strictly_pinned_at_index_zero()
         |pgo|::EmpiricalEdge { src_block_id: 1u32, dst_block_id: 2u32, count: 1u64 }
     ];
 
-    mutable is_cold: [bool; 3] = [false, false, false];
-    mutable in_loop: [bool; 3] = [false, false, false];
+    mutable is_cold: [bool8; 3] = [false, false, false];
+    mutable in_loop: [bool8; 3] = [false, false, false];
     mutable dfs_state: [u8; 3] = [0u8, 0u8, 0u8];
     mutable dfs_node: [u64; 3] = [0u64, 0u64, 0u64];
     mutable dfs_edge: [u8; 3] = [0u8, 0u8, 0u8];
@@ -950,8 +950,8 @@ public machine test_entry_block_strictly_pinned_at_index_zero()
         |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false },
         |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false }
     ];
-    mutable flipped: [bool; 3] = [false, false, false];
-    mutable placed: [bool; 3] = [false, false, false];
+    mutable flipped: [bool8; 3] = [false, false, false];
+    mutable placed: [bool8; 3] = [false, false, false];
     mutable order: [u64; 3] = [0u64, 0u64, 0u64];
 
     let res: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
@@ -982,8 +982,8 @@ public machine test_fail_closed_fallthrough_cycles_malformed_terminators_and_kah
     satisfies PgoLayoutTests::run
     crashes? Trap {
     let empty_profile: [|pgo|::EmpiricalEdge; 1] = [|pgo|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 0u32, count: 0u64 }];
-    mutable is_cold: [bool; 3] = [false, false, false];
-    mutable in_loop: [bool; 3] = [false, false, false];
+    mutable is_cold: [bool8; 3] = [false, false, false];
+    mutable in_loop: [bool8; 3] = [false, false, false];
     mutable dfs_state: [u8; 3] = [0u8, 0u8, 0u8];
     mutable dfs_node: [u64; 3] = [0u64, 0u64, 0u64];
     mutable dfs_edge: [u8; 3] = [0u8, 0u8, 0u8];
@@ -1003,8 +1003,8 @@ public machine test_fail_closed_fallthrough_cycles_malformed_terminators_and_kah
     let zero_jump: |pgo|::JumpCandidate = |pgo|::JumpCandidate { src: 0u64, dst: 0u64, weight: 0u64, dst_warm: false };
     mutable flip_cands: [|pgo|::FlipCandidate; 3] = [zero_flip, zero_flip, zero_flip];
     mutable jump_cands: [|pgo|::JumpCandidate; 3] = [zero_jump, zero_jump, zero_jump];
-    mutable flipped: [bool; 3] = [false, false, false];
-    mutable placed: [bool; 3] = [false, false, false];
+    mutable flipped: [bool8; 3] = [false, false, false];
+    mutable placed: [bool8; 3] = [false, false, false];
     mutable order: [u64; 3] = [0u64, 0u64, 0u64];
 
     // 1. Mutual conditional fallthrough cycle (B1.fall = B2, B2.fall = B1) must fail closed (order_len == 0).
@@ -1242,10 +1242,10 @@ public machine test_block_frequencies_priors_and_clamped_samples()
             can_flip: false
         }
     ];
-    let is_cold: [bool; 3] = [false, false, true];
-    let in_loop: [bool; 3] = [false, true, false];
+    let is_cold: [bool8; 3] = [false, false, true];
+    let in_loop: [bool8; 3] = [false, true, false];
     let empty_prof: [|pgo|::EmpiricalEdge; 1] = [|pgo|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 0u32, count: 0u64 }];
-    mutable has_s: [bool; 3] = [false, false, false];
+    mutable has_s: [bool8; 3] = [false, false, false];
     mutable sum_s: [u64; 3] = [0u64, 0u64, 0u64];
     mutable weights: [u64; 3] = [0u64, 0u64, 0u64];
 
@@ -1342,8 +1342,8 @@ public machine test_implicit_fallthrough_locks_adjacency_and_propagates_cold()
         |pgo|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 2u32, count: 10000u64 },
         |pgo|::EmpiricalEdge { src_block_id: 0u32, dst_block_id: 1u32, count: 1u64 }
     ];
-    mutable is_cold: [bool; 3];
-    mutable in_loop: [bool; 3];
+    mutable is_cold: [bool8; 3];
+    mutable in_loop: [bool8; 3];
     mutable dfs_state: [u8; 3];
     mutable dfs_node: [u64; 3];
     mutable dfs_edge: [u8; 3];
@@ -1354,8 +1354,8 @@ public machine test_implicit_fallthrough_locks_adjacency_and_propagates_cold()
     mutable preceding: [u64; 3];
     mutable flip_cands: [|pgo|::FlipCandidate; 3];
     mutable jump_cands: [|pgo|::JumpCandidate; 3];
-    mutable flipped_out: [bool; 3];
-    mutable placed: [bool; 3];
+    mutable flipped_out: [bool8; 3];
+    mutable placed: [bool8; 3];
     mutable order_out: [u64; 3];
 
     let r_locked: |pgo|::LayoutResult = |pgo|::compute_pgo_block_layout(
@@ -1494,8 +1494,8 @@ public machine test_fragment_implicit_fallthrough_and_mid_block_branch_rejection
     ];
 
     mutable summaries_scratch: [|pgo|::BlockSummary; 3];
-    mutable is_cold: [bool; 3] = [false, false, false];
-    mutable in_loop: [bool; 3] = [false, false, false];
+    mutable is_cold: [bool8; 3] = [false, false, false];
+    mutable in_loop: [bool8; 3] = [false, false, false];
     mutable dfs_state: [u8; 3] = [0u8, 0u8, 0u8];
     mutable dfs_node: [u64; 3] = [0u64, 0u64, 0u64];
     mutable dfs_edge: [u8; 3] = [0u8, 0u8, 0u8];
@@ -1506,8 +1506,8 @@ public machine test_fragment_implicit_fallthrough_and_mid_block_branch_rejection
     mutable preceding: [u64; 3] = [0u64, 0u64, 0u64];
     mutable flip_cands: [|pgo|::FlipCandidate; 3];
     mutable jump_cands: [|pgo|::JumpCandidate; 3];
-    mutable flipped_out: [bool; 3] = [false, false, false];
-    mutable placed: [bool; 3] = [false, false, false];
+    mutable flipped_out: [bool8; 3] = [false, false, false];
+    mutable placed: [bool8; 3] = [false, false, false];
     mutable order_out: [u64; 3] = [0u64, 0u64, 0u64];
 
     // Negative twin 1: B1 has no branch and no exiting control -> implicit fallthrough
@@ -1693,7 +1693,7 @@ public machine test_kahn_in_place_csr_and_no_cold_fast_path()
             can_flip: false
         }
     ];
-    mutable is_cold: [bool; 6];
+    mutable is_cold: [bool8; 6];
     mutable rem_warm: [u64; 6];
     mutable pred_offsets: [u64; 7];
     mutable pred_targets: [u64; 12];
@@ -1957,7 +1957,7 @@ machine verify_even_sorted_overrides(
     entries: @[|bflip|::ControlOverrideEntry],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= entries.length && count <= 1000u64 && idx <= count
     terminates by count - idx {
     transition idx < count {

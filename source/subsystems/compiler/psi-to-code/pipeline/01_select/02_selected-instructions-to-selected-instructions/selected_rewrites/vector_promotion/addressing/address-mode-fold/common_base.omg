@@ -26,32 +26,32 @@ public data Instruction [copy] {
     width: u8;
     scale: u8;
     offset: i64;
-    signed: bool;
+    signed: bool8;
     constraint: u32;
-    can_fold: bool;
-    immediate_admitted: bool;
+    can_fold: bool8;
+    immediate_admitted: bool8;
     immediate_constraint: u32;
 }
 
 public data RegisterFacts [copy] {
-    multi_def: bool;
+    multi_def: bool8;
     uses: u64;
 }
 
 public data Candidate [copy] {
-    valid: bool;
+    valid: bool8;
     base: u32;
     index: u32;
     scale: u8;
     offset: u32;
     shared: u32;
     add_id: u32;
-    insert: bool;
-    folded: bool;
+    insert: bool8;
+    folded: bool8;
 }
 
 public data IndexOffset [copy] {
-    known: bool;
+    known: bool8;
     index: u32;
     offset: u32;
 }
@@ -64,7 +64,7 @@ public data Result [copy] {
 machine single_def(
     facts: @[RegisterFacts],
     reg: u32
-) -> bool {
+) -> bool8 {
     let i: u64 = reg as u64;
     transition i < facts.length {
         true -> !facts[i].multi_def,
@@ -93,7 +93,7 @@ machine make_candidate(
     offsets: @[IndexOffset]
 ) -> Candidate {
     let i: u64 = inst.index as u64;
-    let scalar: bool = inst.width == 1u8 || inst.width == 2u8 || inst.width == 4u8 || inst.width == 8u8;
+    let scalar: bool8 = inst.width == 1u8 || inst.width == 2u8 || inst.width == 4u8 || inst.width == 8u8;
     transition inst.can_fold && inst.immediate_admitted && inst.operand_count == 3u8 && (inst.kind == LOAD_INDEXED || inst.kind == STORE_INDEXED)
             && !inst.signed && inst.offset == 0i64 && scalar && (inst.scale == 1u8 || inst.scale == inst.width) && single_def(facts, inst.base)
             && single_def(facts, inst.index) && i < offsets.length {
@@ -192,7 +192,7 @@ machine collect(
 machine same_address(
     first: Candidate,
     other: Candidate
-) -> bool {
+) -> bool8 {
     other.valid && first.base == other.base && first.index == other.index && first.scale == other.scale
 }
 
@@ -202,7 +202,7 @@ machine position_before(
     candidates: @[Candidate],
     lhs: u64,
     rhs: u64
-) -> bool {
+) -> bool8 {
     transition lhs < candidates.length && rhs < candidates.length {
         true -> {
             let a: Candidate = candidates[lhs];
@@ -333,7 +333,7 @@ machine pays_for_add(
     index: u32,
     pos: u64,
     end: u64
-) -> bool
+) -> bool8
     requires pos <= order.length
     terminates by order.length - pos {
     transition pos < end && pos < order.length {
@@ -431,7 +431,7 @@ machine group_accesses(
                 true -> {
                     let candidate: Candidate = candidates[at];
                     let end: u64 = count_group(rows, candidates, order, uses, candidate, pos);
-                    let fold: bool = end > pos + 1u64 && pays_for_add(rows, order, facts, uses, candidate.index, pos, end);
+                    let fold: bool8 = end > pos + 1u64 && pays_for_add(rows, order, facts, uses, candidate.index, pos, end);
                     let first: Candidate = Candidate {
                         valid: true,
                         base: candidate.base,
@@ -585,8 +585,8 @@ machine emit_rows(
 public machine fold_aarch64_common_base(
     rows: @[Instruction],
     facts: @[RegisterFacts],
-    settled: bool,
-    add_admitted: bool,
+    settled: bool8,
+    add_admitted: bool8,
     add_constraint: u32,
     next_register: u32,
     next_instruction: u32,

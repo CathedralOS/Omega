@@ -13,7 +13,7 @@ public machine run_admit_callback_storage_and_signatures_test<const Test: AdmitC
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {

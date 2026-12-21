@@ -48,29 +48,29 @@ public machine symbolic_byte_saturating_offset(
 public machine symbolic_bytes_equal(
     left: |bs|::SymByte,
     right: |bs|::SymByte
-) -> bool {
+) -> bool8 {
     |bs|::sym_byte_eq(left, right)
 }
 
 public machine cleanup_offset_supported(
-    is_arm64: bool,
+    is_arm64: bool8,
     byte_offset: u32,
     width: u32
-) -> bool {
+) -> bool8 {
     |cl_ep|::external_coalescing_offset_supported(is_arm64, byte_offset, width)
 }
 
 public machine slot_candidate_for_promotion(
     slot_kind: u32,
     byte_size: u64
-) -> bool {
+) -> bool8 {
     |sa|::is_candidate_local_slot(slot_kind, byte_size)
 }
 
 public machine slot_edge_register_escapes(
     edge_role: u32,
-    is_edge_transfer_continuation: bool
-) -> bool {
+    is_edge_transfer_continuation: bool8
+) -> bool8 {
     |sa|::edge_register_escapes(edge_role, is_edge_transfer_continuation)
 }
 
@@ -79,7 +79,7 @@ public machine vp_address_cse_pure_key_eq(
     left_offset: u32,
     right_base: u64,
     right_offset: u32
-) -> bool {
+) -> bool8 {
     let left_key: |addr_cse|::PureKey = |addr_cse|::PureKey {
         base: left_base,
         imm_val: 0u64,
@@ -103,7 +103,7 @@ public machine vp_address_fold_admitted_offset(
     combined: u32,
     scale: u32,
     arch: u8
-) -> bool {
+) -> bool8 {
     |addr_fold|::admitted_offset(combined, scale, arch)
 }
 
@@ -111,14 +111,14 @@ public machine vp_address_mode_offset_admitted(
     arch: u8,
     combined: u32,
     scale: u32,
-    allow_unscaled_255: bool
-) -> bool
+    allow_unscaled_255: bool8
+) -> bool8
     requires scale > 0u32 {
     |addr_mode|::offset_admitted(arch, combined, scale, allow_unscaled_255)
 }
 
 public machine vp_pair_memory_select_u16(
-    cond: bool,
+    cond: bool8,
     left: u16,
     right: u16
 ) -> u16 {
@@ -127,7 +127,7 @@ public machine vp_pair_memory_select_u16(
 
 public machine vp_pair_cleanup_is_candidate_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     |pair_cl|::is_pair_candidate_kind(kind)
 }
 
@@ -156,23 +156,23 @@ public machine vp_if_convert_invert_select_condition(
 }
 
 public machine vp_can_specialize_encoded_scalar_block(
-    has_settlements: bool,
-    settled_flags: @[bool],
+    has_settlements: bool8,
+    settled_flags: @[bool8],
     block_id: u32,
-    block_has_encoded_scalar: bool
-) -> bool {
+    block_has_encoded_scalar: bool8
+) -> bool8 {
     |enc_spec|::can_specialize_encoded_scalar_block(has_settlements, settled_flags, block_id, block_has_encoded_scalar)
 }
 
 public machine vp_scalar_float_supported_binary(
     op: u8
-) -> bool {
+) -> bool8 {
     |fp_prom|::is_supported_binary(op)
 }
 
 public machine vp_scalar_imm_is_power_of_two(
     value: u64
-) -> bool {
+) -> bool8 {
     |sc_imm|::is_power_of_two_u64(value)
 }
 
@@ -187,13 +187,13 @@ public machine vp_strength_reduce_cleanup_mul_valid(
     constant: u64,
     max_add_shift: u8,
     max_final_shift: u8
-) -> bool {
+) -> bool8 {
     |sr_cl|::decompose_mul_constant(constant, max_add_shift, max_final_shift).kind != 0u8
 }
 
 public machine vp_packed_classify_memory_access_update(
     remapped_read_count: u64,
-    has_external_write: bool
+    has_external_write: bool8
 ) -> u8 {
     |packed_prom|::classify_memory_access_update(remapped_read_count, has_external_write)
 }
@@ -207,7 +207,7 @@ public machine vp_vec256_splat_lane_mask(
 public machine vp_needs_vzeroupper_before_inst(
     kind_tag: u8,
     call_target_kind: u8
-) -> bool {
+) -> bool8 {
     |vz|::needs_vzeroupper_before_inst(kind_tag, call_target_kind)
 }
 
@@ -222,15 +222,15 @@ public machine vp_direct_call_target(
 public machine vp_is_indirect_callable_call(
     kind_tag: u8,
     call_target_kind: u8
-) -> bool {
+) -> bool8 {
     |vz|::is_indirect_callable_call(kind_tag, call_target_kind)
 }
 
 public machine vp_fold_aarch64_common_base(
     rows: @[|addr_cb|::Instruction],
     facts: @[|addr_cb|::RegisterFacts],
-    settled: bool,
-    add_admitted: bool,
+    settled: bool8,
+    add_admitted: bool8,
     add_constraint: u32,
     next_register: u32,
     next_instruction: u32,
@@ -258,15 +258,15 @@ public machine vp_fold_aarch64_common_base(
 
 public machine vp_fold_x86_memory_alu_block_guarded(
     instructions: @mutable [|addr_x86|::X86MemAluInst],
-    removed: @mutable [bool],
+    removed: @mutable [bool8],
     use_counts: @[u8],
-    multi_def: @[bool],
+    multi_def: @[bool8],
     spill_ref_vregs: @[u32],
     capabilities: |addr_x86|::X86MemAluCapabilities,
     terminator_kind: u8,
-    terminator_reads_flags: bool,
-    block_has_settlement: bool,
-    flags_dead_into_successors: bool
+    terminator_reads_flags: bool8,
+    block_has_settlement: bool8,
+    flags_dead_into_successors: bool8
 ) -> |addr_x86|::X86MemAluFoldSummary {
     |addr_x86|::fold_x86_memory_alu_block_guarded(
         instructions,
@@ -283,8 +283,8 @@ public machine vp_fold_x86_memory_alu_block_guarded(
 }
 
 public machine vp_select_arithmetic_arm_alternatives(
-    is_aarch64: bool,
-    has_select_row: bool,
+    is_aarch64: bool8,
+    has_select_row: bool8,
     condition: u8,
     true_arm: |sr_cs|::SelectArm,
     false_arm: |sr_cs|::SelectArm
@@ -309,7 +309,7 @@ public machine vp_lower_divisibility(
 public machine vp_external_offset_supported(
     arch: u32,
     offset: u64
-) -> bool {
+) -> bool8 {
     |vp|::external_offset_supported(arch, offset)
 }
 
@@ -317,7 +317,7 @@ public machine vp_packed_mem_offset_supported(
     arch: u32,
     offset: u32,
     width: u32
-) -> bool {
+) -> bool8 {
     |vp|::packed_mem_offset_supported(arch, offset, width)
 }
 
@@ -333,25 +333,25 @@ public machine vp_reach_from(
 public machine vp_can_fuse_movemask_pair(
     lhs_vreg: u64,
     rhs_vreg: u64,
-    lhs_has_mm_def: bool,
-    rhs_has_mm_def: bool,
-    any_chain_deleted: bool,
-    has_vec_bitwise_op: bool
-) -> bool {
+    lhs_has_mm_def: bool8,
+    rhs_has_mm_def: bool8,
+    any_chain_deleted: bool8,
+    has_vec_bitwise_op: bool8
+) -> bool8 {
     |vp|::can_fuse_movemask_pair(lhs_vreg, rhs_vreg, lhs_has_mm_def, rhs_has_mm_def, any_chain_deleted, has_vec_bitwise_op)
 }
 
 public machine vp_fuse_movemask_bitwise_block_unbounded_into(
     input_items: @[|vz|::BlockInstructionItem],
-    supports_vec_or: bool,
-    supports_vec_and: bool,
+    supports_vec_or: bool8,
+    supports_vec_and: bool8,
     vreg_use_counts: @[u32],
-    multi_def_vregs: @[bool],
+    multi_def_vregs: @[bool8],
     next_instruction_id: u32,
     next_vreg_id: u32,
     mm_defs_scratch: @mutable [|vz|::MovemaskChainNode],
     chain_prev_scratch: @mutable [u32],
-    deleted_insts_scratch: @mutable [bool],
+    deleted_insts_scratch: @mutable [bool8],
     fused_sites_scratch: @mutable [|vz|::FusedRewriteSiteUnbounded],
     out_items: @mutable [|vz|::BlockInstructionItem]
 ) -> |vz|::MovemaskFusionSliceResult
@@ -376,15 +376,15 @@ public machine vp_compute_in_call_cycle_scc_csr(
     num_blocks: u64,
     succ_offsets: @[u64],
     succ_targets: @[u64],
-    has_call: @[bool],
-    in_call_cycle_out: @mutable [bool],
+    has_call: @[bool8],
+    in_call_cycle_out: @mutable [bool8],
     disc: @mutable [u64],
     low: @mutable [u64],
-    on_stack: @mutable [bool],
+    on_stack: @mutable [bool8],
     dfs_node: @mutable [u64],
     dfs_edge_cursor: @mutable [u64],
     tarjan_stack: @mutable [u64]
-) -> bool
+) -> bool8
     requires num_blocks < succ_offsets.length
         && num_blocks <= has_call.length
         && num_blocks <= in_call_cycle_out.length
@@ -421,8 +421,8 @@ public machine vp_compute_chunk_liveness_csr(
     pred_offsets: @mutable [u64],
     pred_targets: @mutable [u64],
     worklist: @mutable [u64],
-    in_worklist: @mutable [bool]
-) -> bool
+    in_worklist: @mutable [bool8]
+) -> bool8
     requires num_blocks < succ_offsets.length
         && num_blocks <= chunk_use_masks.length
         && num_blocks <= chunk_kill_masks.length
@@ -457,7 +457,7 @@ public machine vp_compute_chunk_liveness_with_scratch(
     live_in_out: @mutable [u64],
     pred_masks: @mutable [u64],
     worklist: @mutable [u64],
-    in_worklist: @mutable [bool]
+    in_worklist: @mutable [bool8]
 )
     requires num_blocks <= 64u64
         && num_blocks <= succ_masks.length
@@ -494,7 +494,7 @@ public machine vp_compute_in_call_cycle_scc_with_scratch(
     has_call_mask: u64,
     disc: @mutable [u64],
     low: @mutable [u64],
-    on_stack: @mutable [bool],
+    on_stack: @mutable [bool8],
     dfs_node: @mutable [u64],
     dfs_next_target: @mutable [u64],
     tarjan_stack: @mutable [u64]
@@ -513,11 +513,11 @@ public machine vp_compute_in_call_cycle_scc_with_scratch(
 public machine vp_propagate_module_ymm_dirty_and_foreign_returns_into(
     functions: @[|vz|::ModuleFunctionVzeroupperInfo],
     edges: @[|vz|::CallGraphEdge],
-    has_execution_contracts: bool,
-    may_dirty_ymm: @mutable [bool],
-    returns_to_foreign: @mutable [bool],
-    has_internal_caller: @mutable [bool]
-) -> bool
+    has_execution_contracts: bool8,
+    may_dirty_ymm: @mutable [bool8],
+    returns_to_foreign: @mutable [bool8],
+    has_internal_caller: @mutable [bool8]
+) -> bool8
     requires functions.length <= may_dirty_ymm.length
     requires functions.length <= returns_to_foreign.length
     requires functions.length <= has_internal_caller.length {
@@ -527,15 +527,15 @@ public machine vp_propagate_module_ymm_dirty_and_foreign_returns_into(
 public machine vp_propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
     functions: @[|vz|::ModuleFunctionVzeroupperInfo],
     edges: @[|vz|::CallGraphEdge],
-    has_execution_contracts: bool,
-    may_dirty_ymm: @mutable [bool],
-    returns_to_foreign: @mutable [bool],
-    has_internal_caller: @mutable [bool],
+    has_execution_contracts: bool8,
+    may_dirty_ymm: @mutable [bool8],
+    returns_to_foreign: @mutable [bool8],
+    has_internal_caller: @mutable [bool8],
     scratch_counts: @mutable [u64],
     scratch_offsets: @mutable [u64],
     scratch_targets: @mutable [u64],
     scratch_worklist: @mutable [u64]
-) -> bool
+) -> bool8
     requires functions.length <= may_dirty_ymm.length
     requires functions.length <= returns_to_foreign.length
     requires functions.length <= has_internal_caller.length
@@ -559,8 +559,8 @@ public machine vp_propagate_module_ymm_dirty_and_foreign_returns_bfs_into(
 
 public machine vp_insert_late_vzeroupper_block_with_settlements_into(
     input_items: @[|vz|::BlockInstructionItem],
-    emit_before_return: bool,
-    block_ends_in_return: bool,
+    emit_before_return: bool8,
+    block_ends_in_return: bool8,
     next_instruction_id: u32,
     out_items: @mutable [|vz|::BlockInstructionItem],
     pos_map: @mutable [u32]
@@ -572,8 +572,8 @@ public machine vp_insert_late_vzeroupper_block_with_settlements_into(
 
 public machine vp_insert_late_vzeroupper_block_into(
     input_items: @[|vz|::BlockInstructionItem],
-    emit_before_return: bool,
-    block_ends_in_return: bool,
+    emit_before_return: bool8,
+    block_ends_in_return: bool8,
     next_instruction_id: u32,
     out_items: @mutable [|vz|::BlockInstructionItem]
 ) -> |vz|::VzeroupperSliceResult
@@ -583,8 +583,8 @@ public machine vp_insert_late_vzeroupper_block_into(
 
 public machine vp_fuse_movemask_bitwise_block_into(
     input_items: @[|vz|::BlockInstructionItem],
-    supports_vec_or: bool,
-    supports_vec_and: bool,
+    supports_vec_or: bool8,
+    supports_vec_and: bool8,
     vreg_use_counts: @[u32],
     multi_def_vreg_mask: u64,
     next_instruction_id: u32,

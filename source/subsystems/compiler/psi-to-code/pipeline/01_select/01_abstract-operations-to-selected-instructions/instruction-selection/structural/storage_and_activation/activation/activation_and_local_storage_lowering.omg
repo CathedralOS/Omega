@@ -83,7 +83,7 @@ public data StorageEmittedInst [copy] {
     op0: u32;
     op1: u32;
     op2: u32;
-    settles_work: bool;
+    settles_work: bool8;
 }
 
 public data StorageFootprint [copy] {
@@ -92,7 +92,7 @@ public data StorageFootprint [copy] {
     slot: SelectedLocalSlotId;
     byte_offset: u32;
     byte_count: u32;
-    has_runtime_indices: bool;
+    has_runtime_indices: bool8;
 }
 
 public data StoragePointerEntry [copy] {
@@ -107,7 +107,7 @@ public data PendingProvenanceEntry [copy] {
 
 public data StorageEmitState [copy] {
     keys: StorageConstraintKeys;
-    supports_simd_inline_zero: bool;
+    supports_simd_inline_zero: bool8;
     next_vreg: u32;
     slot_len: u64;
     inst_len: u64;
@@ -117,7 +117,7 @@ public data StorageEmitState [copy] {
 }
 
 public data PlaceOriginLookup [copy] {
-    found: bool;
+    found: bool8;
     place: u64;
 }
 
@@ -152,8 +152,8 @@ public data ActivationDivisionKind [copy] {
 
 public data EstablishActivationClaimSpec [copy] {
     operation: u64;
-    has_structural: bool;
-    is_sum: bool;
+    has_structural: bool8;
+    is_sum: bool8;
     case_count: u64;
     established_pos: u64;
     rejected_pos: u64;
@@ -167,10 +167,10 @@ public data EstablishActivationClaimSpec [copy] {
     descriptor_offset: u32;
     bound: u64;
     result_place: u64;
-    committed_resolved: bool;
+    committed_resolved: bool8;
     committed_vreg: u32;
-    committed_is_fixed_u64: bool;
-    has_work: bool;
+    committed_is_fixed_u64: bool8;
+    has_work: bool8;
 }
 
 public data ActivationDivisionSpec [copy] {
@@ -179,31 +179,31 @@ public data ActivationDivisionSpec [copy] {
     result_place: u64;
     source_place: u64;
     tag_byte_size: u32;
-    has_ordinal_case_tags: bool;
+    has_ordinal_case_tags: bool8;
     layout_case_count: u64;
     layout_byte_size: u32;
     layout_alignment: u16;
     tag_byte_offset: u32;
-    has_work: bool;
+    has_work: bool8;
 }
 
 public data NativeCodeLayoutSpec [copy] {
     operation: u64;
     result_place: u64;
     machine_id: u64;
-    input_valid: bool;
-    has_scalar_result: bool;
-    has_work: bool;
+    input_valid: bool8;
+    has_scalar_result: bool8;
+    has_work: bool8;
 }
 
 public data StructuralLocalSpec [copy] {
     operation: u64;
     place: u64;
-    storage_valid: bool;
+    storage_valid: bool8;
     byte_size: u32;
     alignment: u16;
-    is_deferred_establish: bool;
-    is_overwritten_before_read: bool;
+    is_deferred_establish: bool8;
+    is_overwritten_before_read: bool8;
     work_count: u32;
 }
 
@@ -219,8 +219,8 @@ machine zero_slot_id(
 machine slot_ids_equal(
     a: SelectedLocalSlotId,
     b: SelectedLocalSlotId
-) -> bool {
-    let same_kind: bool = match a.kind {
+) -> bool8 {
+    let same_kind: bool8 = match a.kind {
         LocalSlotKind::StructuralLocal ->
             match b.kind {
                 LocalSlotKind::StructuralLocal -> true,
@@ -300,7 +300,7 @@ machine push_fp(
     slot: SelectedLocalSlotId,
     byte_offset: u32,
     byte_count: u32,
-    has_runtime_indices: bool
+    has_runtime_indices: bool8
 ) -> u8 {
     let idx: u64 = st.fp_len;
     transition idx >= fps.length {
@@ -359,7 +359,7 @@ machine find_slot_loop(
     count: u64,
     target: SelectedLocalSlotId,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= slots.length
     requires idx <= count
     terminates by count - idx {
@@ -375,7 +375,7 @@ machine find_slot_loop(
 }
 
 data PtrLookup [copy] {
-    found: bool;
+    found: bool8;
     vreg: u32;
 }
 
@@ -509,7 +509,7 @@ public machine emit_local_address(
     arg_places: @[u64],
     byte_offset: u32,
     byte_count: u32,
-    settles_work: bool
+    settles_work: bool8
 ) -> VregEmitResult {
     let origin: PlaceOriginLookup = storage_origin_place(slot, site_kind, site_id, arg_places);
     let k_fa: u32 = st.keys.frame_address;
@@ -569,7 +569,7 @@ public machine emit_boundary_scratch(
                 pointer_vreg: 0u32
             },
         false -> {
-            let dup: bool = find_slot_loop(slots, slot_count, slot, 0u64);
+            let dup: bool8 = find_slot_loop(slots, slot_count, slot, 0u64);
             transition dup {
                 true -> BoundaryScratchResult {
                         status: ST_ERR_DUPLICATE_BOUNDARY,
@@ -772,7 +772,7 @@ public machine emit_byte_field_argument(
     place: u64,
     field_vreg: u32,
     field_offset: u32,
-    has_runtime_indices: bool
+    has_runtime_indices: bool8
 ) -> PresentedDescriptorResult {
     let k_ld: u32 = st.keys.load64;
     let k_off: u32 = st.keys.address_offset;
@@ -915,7 +915,7 @@ machine emit_inline_zero_chunks_loop(
     zero_vreg: u32,
     offset: u32,
     total: u32,
-    use_simd: bool
+    use_simd: bool8
 ) -> u8
     requires total <= 255u32
     requires offset <= total
@@ -1018,8 +1018,8 @@ machine emit_whole_home_zero_fill(
             transition k_mat == 0u32 {
                 true -> ST_ERR_INVALID,
                 false -> {
-                    let use_simd_inline: bool = st.supports_simd_inline_zero && byte_size <= SIMD_INLINE_ZERO_MAX_BYTES;
-                    let use_scalar_inline: bool = byte_size <= INLINE_ZERO_MAX_BYTES;
+                    let use_simd_inline: bool8 = st.supports_simd_inline_zero && byte_size <= SIMD_INLINE_ZERO_MAX_BYTES;
+                    let use_scalar_inline: bool8 = byte_size <= INLINE_ZERO_MAX_BYTES;
                     transition use_simd_inline || use_scalar_inline {
                         true -> {
                             let zero_vreg: u32 = alloc_vreg(st);
@@ -1111,7 +1111,7 @@ machine emit_whole_home_zero_fill(
 public machine emit_release_activation_claim(
     st: @mutable StorageEmitState,
     insts: @mutable [StorageEmittedInst],
-    has_work: bool
+    has_work: bool8
 ) -> u8 {
     let k_mat: u32 = st.keys.materialize_i64;
     transition k_mat == 0u32 {
@@ -1147,17 +1147,17 @@ public machine emit_establish_activation_claim(
     ptrs: @mutable [StoragePointerEntry],
     spec: EstablishActivationClaimSpec
 ) -> u8 {
-    let shape_ok: bool = spec.has_structural && spec.is_sum && spec.case_count == 2u64 && spec.established_pos == 0u64 && spec.rejected_pos == 1u64
+    let shape_ok: bool8 = spec.has_structural && spec.is_sum && spec.case_count == 2u64 && spec.established_pos == 0u64 && spec.rejected_pos == 1u64
         && spec.case0_field_count == 1u64 && spec.case1_field_count == 0u64 && spec.layout_case_count == 2u64 && spec.layout_case0_field_count == 1u64
         && spec.committed_resolved && spec.committed_is_fixed_u64;
     let layout_u64: u64 = spec.layout_byte_size as u64;
-    let bounds_ok: bool = spec.bound <= 4294967295u64 && layout_u64 <= 4294967288u64 && spec.descriptor_offset <= 4294967287u32;
+    let bounds_ok: bool8 = spec.bound <= 4294967295u64 && layout_u64 <= 4294967288u64 && spec.descriptor_offset <= 4294967287u32;
     let k_mat: u32 = st.keys.materialize_i64;
     let k_cmp: u32 = st.keys.compare_i64;
     let k_bool: u32 = st.keys.materialize_boolean;
     let k_st: u32 = st.keys.store_mem;
     let k_off: u32 = st.keys.address_offset;
-    let keys_ok: bool = k_mat != 0u32 && k_cmp != 0u32 && k_bool != 0u32 && k_st != 0u32 && k_off != 0u32;
+    let keys_ok: bool8 = k_mat != 0u32 && k_cmp != 0u32 && k_bool != 0u32 && k_st != 0u32 && k_off != 0u32;
     transition !shape_ok || !bounds_ok || !keys_ok {
         true -> ST_ERR_INVALID,
         false -> {
@@ -1460,7 +1460,7 @@ public machine emit_activation_division(
     let k_st: u32 = st.keys.store_mem;
     let k_ld: u32 = st.keys.load64;
     let ptr_count: u64 = st.ptr_len;
-    let valid: bool = spec.tag_byte_size == 4u32 && spec.has_ordinal_case_tags && spec.layout_case_count == 2u64 && case0_field_offsets.length >= 1u64
+    let valid: bool8 = spec.tag_byte_size == 4u32 && spec.has_ordinal_case_tags && spec.layout_case_count == 2u64 && case0_field_offsets.length >= 1u64
         && k_mat != 0u32 && k_zb != 0u32 && k_st != 0u32 && k_ld != 0u32 && ptr_count <= ptrs.length;
     transition !valid {
         true -> ST_ERR_INVALID,

@@ -19,14 +19,14 @@ public data SelectedProviderAdapter [copy] {
 }
 
 public data AdapterPlanRowInput [copy] {
-    is_checked_adapter: bool;
+    is_checked_adapter: bool8;
     provider_plan_digest: u64;
     provider_type_id: u32;
-    has_provider_declaration: bool;
+    has_provider_declaration: bool8;
     provider_declaration_id: u32;
-    has_origin_package: bool;
+    has_origin_package: bool8;
     origin_package_id: u32;
-    has_machine_package: bool;
+    has_machine_package: bool8;
     machine_package_id: u32;
     selected_requirement_id: u32;
     requirement_id: u32;
@@ -44,11 +44,11 @@ public data RetainAdaptersOutcome [copy] {
 }
 
 machine opt_u32_eq(
-    has_a: bool,
+    has_a: bool8,
     a: u32,
-    has_b: bool,
+    has_b: bool8,
     b: u32
-) -> bool {
+) -> bool8 {
     transition (has_a != has_b) {
         true -> false,
         false -> {
@@ -75,14 +75,14 @@ public machine require_adapter_selection(
 machine adapter_lt(
     a: SelectedProviderAdapter,
     b: SelectedProviderAdapter
-) -> bool {
+) -> bool8 {
     a.requirement_id < b.requirement_id || (a.requirement_id == b.requirement_id && a.provider_plan_digest < b.provider_plan_digest)
 }
 
 machine adapter_key_eq(
     a: SelectedProviderAdapter,
     b: SelectedProviderAdapter
-) -> bool {
+) -> bool8 {
     a.requirement_id == b.requirement_id && a.provider_plan_digest == b.provider_plan_digest
 }
 
@@ -176,7 +176,7 @@ machine has_dup_adapter_iter(
     buf: @[SelectedProviderAdapter],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= buf.length && idx >= 1u64 && idx <= len
     terminates by len - idx {
     transition (idx >= len) {
@@ -205,8 +205,8 @@ machine collect_adapters_iter(
             transition (!inp.is_checked_adapter) {
                 true -> collect_adapters_iter(inputs, idx + 1u64, out_rows, written),
                 false -> {
-                    let pkg_ok: bool = opt_u32_eq(inp.has_machine_package, inp.machine_package_id, inp.has_origin_package, inp.origin_package_id);
-                    let custody_bad: bool = inp.provider_type_id == 0u32 || inp.selected_requirement_id == 0u32 || inp.machine_identity_id == 0u32
+                    let pkg_ok: bool8 = opt_u32_eq(inp.has_machine_package, inp.machine_package_id, inp.has_origin_package, inp.origin_package_id);
+                    let custody_bad: bool8 = inp.provider_type_id == 0u32 || inp.selected_requirement_id == 0u32 || inp.machine_identity_id == 0u32
                         || !pkg_ok;
                     transition (custody_bad) {
                         true -> RetainAdaptersOutcome { status: PB_ERR_INCOMPLETE_CUSTODY, count: written },
@@ -250,7 +250,7 @@ public machine retain_selected_provider_adapters(
                 true -> col,
                 false -> {
                     sort_adapters_heapsort(out_rows, col.count);
-                    let dup: bool = has_dup_adapter_iter(out_rows, col.count, 1u64);
+                    let dup: bool8 = has_dup_adapter_iter(out_rows, col.count, 1u64);
                     transition (dup) {
                         true -> RetainAdaptersOutcome { status: PB_ERR_DUPLICATE_ADAPTER, count: 0u64 },
                         false -> col
@@ -265,7 +265,7 @@ machine contains_digest_iter(
     digests: @[u64],
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= digests.length
     terminates by digests.length - idx {
     transition (idx >= digests.length) {
@@ -292,7 +292,7 @@ machine filter_imports_iter(
         true -> write_idx,
         false -> {
             let r: SelectedProviderAdapter = rows[read_idx];
-            let is_imp: bool = contains_digest_iter(imported, r.provider_plan_digest, 0u64);
+            let is_imp: bool8 = contains_digest_iter(imported, r.provider_plan_digest, 0u64);
             transition (is_imp) {
                 true -> filter_imports_iter(rows, len, imported, read_idx + 1u64, write_idx),
                 false -> {

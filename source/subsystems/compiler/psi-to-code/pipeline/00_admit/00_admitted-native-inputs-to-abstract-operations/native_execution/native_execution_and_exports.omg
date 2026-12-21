@@ -45,7 +45,7 @@ public data ExportResolution [copy] {
 }
 
 public data DataOnlyAnchorSelection [copy] {
-    found: bool;
+    found: bool8;
     machine_id: u64;
 }
 
@@ -74,7 +74,7 @@ public machine classify_direct_external_binding_merge(
         entries: @[ExternalBindingSlot],
         entry_index: u64,
         slot_match_count: u64,
-        exact_match: bool
+        exact_match: bool8
     ) -> u64
         requires entry_index <= entries.length
         requires slot_match_count <= entry_index
@@ -99,13 +99,13 @@ public machine classify_direct_external_binding_merge(
             },
             false -> {
                 let entry: ExternalBindingSlot = entries[entry_index];
-                let same_slot: bool = entry.target_id == candidate.target_id && entry.requirement_identity_hash == candidate.requirement_identity_hash;
+                let same_slot: bool8 = entry.target_id == candidate.target_id && entry.requirement_identity_hash == candidate.requirement_identity_hash;
                 transition same_slot {
                     false -> {
                         scan_existing(candidate, entries, entry_index + 1u64, slot_match_count, exact_match)
                     },
                     true -> {
-                        let is_equal: bool = entry.payload_digest_hash == candidate.payload_digest_hash;
+                        let is_equal: bool8 = entry.payload_digest_hash == candidate.payload_digest_hash;
                         transition slot_match_count == 0u64 {
                             true -> {
                                 scan_existing(candidate, entries, entry_index + 1u64, 1u64, is_equal)
@@ -127,10 +127,10 @@ public machine resolve_shared_library_export(
     data_match: ExportMatchRecord,
     export_exact_hash: u64,
     export_leaf_hash: u64,
-    allow_leaf_fallback: bool,
+    allow_leaf_fallback: bool8,
     machines: @[MachineCandidate]
 ) -> ExportResolution {
-    let data_state_valid: bool = data_match.match_state == MATCH_STATE_NONE || data_match.match_state == MATCH_STATE_UNIQUE || data_match.match_state == MATCH_STATE_AMBIGUOUS;
+    let data_state_valid: bool8 = data_match.match_state == MATCH_STATE_NONE || data_match.match_state == MATCH_STATE_UNIQUE || data_match.match_state == MATCH_STATE_AMBIGUOUS;
     transition !data_state_valid {
         true -> ExportResolution {
                 verdict: EXPORT_TARGET_REFUSE_UNRESOLVED_OR_AMBIGUOUS,
@@ -187,7 +187,7 @@ public machine resolve_shared_library_export(
     machine scan_machines(
         exact_hash: u64,
         leaf_hash: u64,
-        leaf_enabled: bool,
+        leaf_enabled: bool8,
         entries: @[MachineCandidate],
         machine_index: u64,
         exact_match: ExportMatchRecord,
@@ -244,9 +244,9 @@ public machine select_data_only_library_anchor_checked(
     machine scan_anchors(
         entries: @[MachineCandidate],
         machine_index: u64,
-        has_explicit_anchor: bool,
+        has_explicit_anchor: bool8,
         explicit_anchor_id: u64,
-        has_unit_zero_param: bool,
+        has_unit_zero_param: bool8,
         unit_zero_param_id: u64,
         first_machine_id: u64
     ) -> DataOnlyAnchorSelection
@@ -349,7 +349,7 @@ public data SelectedPlanKey [copy] {
 public data OriginalPlanRow [copy] {
     plan_name_hash: u64;
     plan_content_digest: u64;
-    has_intrinsic_row_custody: bool;
+    has_intrinsic_row_custody: bool8;
     intrinsic_row_index: u64;
 }
 
@@ -370,25 +370,25 @@ public data PlanProvenanceResult [copy] {
 public data ProviderCandidateRow [copy] {
     boundary_slot_id: u64;
     candidate_id: u64;
-    in_reach: bool;
+    in_reach: bool8;
 }
 
 public data CandidateLookupResult [copy] {
-    found: bool;
+    found: bool8;
     candidate_id: u64;
 }
 
 public data ReachableBoundaryRow [copy] {
-    in_reach: bool;
-    has_exact_identity: bool;
+    in_reach: bool8;
+    has_exact_identity: bool8;
     identity_hash: u64;
-    selected_in_provider_plan: bool;
+    selected_in_provider_plan: bool8;
 }
 
 public data DirectBoundaryLeafCandidate [copy] {
     requirement_identity_hash: u64;
     execution_kind: u64;
-    foreign_binding_ok: bool;
+    foreign_binding_ok: bool8;
     foreign_slot: ExternalBindingSlot;
 }
 
@@ -421,7 +421,7 @@ public machine resolve_selected_intrinsic_provenance(
             true -> scan_leaves(plan, leaves, 0u64),
             false -> {
                 let row: OriginalPlanRow = originals[idx];
-                let matches_plan: bool = row.plan_name_hash == plan.plan_name_hash && row.plan_content_digest == plan.plan_content_digest;
+                let matches_plan: bool8 = row.plan_name_hash == plan.plan_name_hash && row.plan_content_digest == plan.plan_content_digest;
                 transition matches_plan {
                     false -> scan_originals(plan, originals, leaves, idx + 1u64),
                     true -> {
@@ -460,7 +460,7 @@ public machine resolve_selected_intrinsic_provenance(
                 },
             false -> {
                 let leaf: DirectLeafRow = leaves[idx];
-                let matches_plan: bool = leaf.plan_name_hash == plan.plan_name_hash && leaf.plan_content_digest == plan.plan_content_digest;
+                let matches_plan: bool8 = leaf.plan_name_hash == plan.plan_name_hash && leaf.plan_content_digest == plan.plan_content_digest;
                 transition matches_plan {
                     false -> scan_leaves(plan, leaves, idx + 1u64),
                     true -> {
@@ -561,7 +561,7 @@ public machine admit_reachable_boundary_demands(
         req_hash: u64,
         rows: @[ReachableBoundaryRow],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= rows.length
         terminates by (rows.length - idx) -> |nat|::Nat::Descending {
         transition idx == rows.length {
@@ -582,7 +582,7 @@ public machine admit_reachable_boundary_demands(
         leaves: @[DirectBoundaryLeafCandidate],
         limit: u64,
         idx: u64,
-        found_exact_match: bool
+        found_exact_match: bool8
     ) -> u64
         requires limit <= leaves.length
         requires idx <= limit
@@ -596,7 +596,7 @@ public machine admit_reachable_boundary_demands(
             },
             true -> {
                 let prior_leaf: DirectBoundaryLeafCandidate = leaves[idx];
-                let prior_is_matched_foreign: bool = prior_leaf.execution_kind == DIRECT_EXEC_FOREIGN && boundary_needs_direct(
+                let prior_is_matched_foreign: bool8 = prior_leaf.execution_kind == DIRECT_EXEC_FOREIGN && boundary_needs_direct(
                     prior_leaf.requirement_identity_hash,
                     boundaries_ref,
                     0u64
@@ -604,11 +604,11 @@ public machine admit_reachable_boundary_demands(
                 transition !prior_is_matched_foreign {
                     true -> classify_against_prior_matched_leaves(incoming, boundaries_ref, leaves, limit, idx + 1u64, found_exact_match),
                     false -> {
-                        let same_slot: bool = prior_leaf.foreign_slot.target_id == incoming.target_id && prior_leaf.foreign_slot.requirement_identity_hash == incoming.requirement_identity_hash;
+                        let same_slot: bool8 = prior_leaf.foreign_slot.target_id == incoming.target_id && prior_leaf.foreign_slot.requirement_identity_hash == incoming.requirement_identity_hash;
                         transition !same_slot {
                             true -> classify_against_prior_matched_leaves(incoming, boundaries_ref, leaves, limit, idx + 1u64, found_exact_match),
                             false -> {
-                                let is_equal: bool = prior_leaf.foreign_slot.payload_digest_hash == incoming.payload_digest_hash;
+                                let is_equal: bool8 = prior_leaf.foreign_slot.payload_digest_hash == incoming.payload_digest_hash;
                                 transition is_equal {
                                     false -> EXTERNAL_MERGE_REFUSE_COMPETING,
                                     true -> classify_against_prior_matched_leaves(incoming, boundaries_ref, leaves, limit, idx + 1u64, true)
@@ -702,11 +702,11 @@ public machine admit_reachable_boundary_demands(
                 },
             true -> {
                 let leaf: DirectBoundaryLeafCandidate = leaves[idx];
-                let matched: bool = boundary_needs_direct(leaf.requirement_identity_hash, rows, 0u64);
+                let matched: bool8 = boundary_needs_direct(leaf.requirement_identity_hash, rows, 0u64);
                 transition !matched {
                     true -> scan_direct_leaves(rows, leaves, existing, idx + 1u64, reachable_count, direct_count, matched_count, new_ext_count),
                     false -> {
-                        let valid_exec: bool = leaf.execution_kind == DIRECT_EXEC_INTRINSIC || leaf.execution_kind == DIRECT_EXEC_FOREIGN || leaf.execution_kind == DIRECT_EXEC_CHECKED_MACHINE;
+                        let valid_exec: bool8 = leaf.execution_kind == DIRECT_EXEC_INTRINSIC || leaf.execution_kind == DIRECT_EXEC_FOREIGN || leaf.execution_kind == DIRECT_EXEC_CHECKED_MACHINE;
                         transition !valid_exec {
                             true ->
                                 BoundaryDemandAdmission {
@@ -769,7 +769,7 @@ public machine admit_reachable_boundary_demands(
                                                                     new_external_binding_count: new_ext_count
                                                                 },
                                                             false -> {
-                                                                let inserted_new: bool = existing_merge == EXTERNAL_MERGE_INSERT_NEW && prior_merge == EXTERNAL_MERGE_INSERT_NEW;
+                                                                let inserted_new: bool8 = existing_merge == EXTERNAL_MERGE_INSERT_NEW && prior_merge == EXTERNAL_MERGE_INSERT_NEW;
                                                                 let next_ext: u64 = match inserted_new {
                                                                     true -> new_ext_count + 1u64,
                                                                     false -> new_ext_count

@@ -15,7 +15,7 @@ public machine run_external_mechanisms_test<const Test: ExternalMechanismsTestFn
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {

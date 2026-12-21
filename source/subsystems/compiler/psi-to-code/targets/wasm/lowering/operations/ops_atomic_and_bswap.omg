@@ -35,18 +35,18 @@ public const ATOMIC_RMW_OR: u8 = 3u8;
 public const ATOMIC_RMW_XOR: u8 = 4u8;
 
 public data AtomicScalarGeometry [copy] {
-    ok: bool;
+    ok: bool8;
     byte_size: u8;
     align_log2: u32;
-    is_64: bool;
-    is_signed: bool;
+    is_64: bool8;
+    is_signed: bool8;
 }
 
 public data AtomicEventRequest [copy] {
     event_kind: u8;
     rmw_op: u8;
     scalar_type: u8;
-    is_memory64: bool;
+    is_memory64: bool8;
     val0_local: u32;
     val1_local: u32;
     result_local: u32;
@@ -54,23 +54,23 @@ public data AtomicEventRequest [copy] {
     tmp_i64_local: u32;
     out_ptr_local: u32;
     mismatched_tag: u32;
-    has_mismatched_off: bool;
+    has_mismatched_off: bool8;
     mismatched_off: u64;
     exchanged_tag: u32;
-    has_exchanged_off: bool;
+    has_exchanged_off: bool8;
     exchanged_off: u64;
-    is_observing: bool;
+    is_observing: bool8;
 }
 
 public data AtomicEmitResult [copy] {
-    ok: bool;
+    ok: bool8;
     op_count: u64;
     next_local: u32;
     allocated_locals: u64;
 }
 
 data LocalAlloc [copy] {
-    ok: bool;
+    ok: bool8;
     next_local: u32;
     allocated: u64;
 }
@@ -140,7 +140,7 @@ machine alloc_local(
 
 public machine atomic_scalar_geometry(
     scalar_type: u8,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> AtomicScalarGeometry {
     transition scalar_type == SCALAR_TYPE_U128 || scalar_type == SCALAR_TYPE_I128 {
         true -> AtomicScalarGeometry {
@@ -189,7 +189,7 @@ public machine atomic_scalar_geometry(
                                     },
                                 true -> {
                                     let bits: u16 = |ir|::integer_bits(scalar_type);
-                                    let is_signed: bool = |ir|::signed_integer(scalar_type);
+                                    let is_signed: bool8 = |ir|::signed_integer(scalar_type);
                                     match bits == 8u16 {
                                         true -> AtomicScalarGeometry {
                                                 ok: true,
@@ -242,7 +242,7 @@ machine sign_extend_subword_atomic(
     out_ops: @mutable [|am|::WasmOp],
     s: |am|::EmitStreamResult,
     byte_size: u8,
-    is_signed: bool
+    is_signed: bool8
 ) -> |am|::EmitStreamResult
     requires s.count <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -430,12 +430,12 @@ machine emit_cmpxchg_once(
             }
     };
     let a_exp: AllocOne = alloc_local(out_local_types, al0, op_vt);
-    let needs_rep: bool = !req.is_observing && req.has_mismatched_off;
+    let needs_rep: bool8 = !req.is_observing && req.has_mismatched_off;
     let a_rep: AllocOne = match needs_rep {
         true -> alloc_local(out_local_types, a_exp.alloc, op_vt),
         false -> AllocOne { alloc: a_exp.alloc, local: 0u32 }
     };
-    let needs_prior: bool = req.has_exchanged_off || (req.is_observing && req.has_mismatched_off);
+    let needs_prior: bool8 = req.has_exchanged_off || (req.is_observing && req.has_mismatched_off);
     let a_prior: AllocOne = match needs_prior {
         true -> alloc_local(out_local_types, a_rep.alloc, op_vt),
         false -> AllocOne { alloc: a_rep.alloc, local: 0u32 }

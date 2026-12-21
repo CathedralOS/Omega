@@ -13,7 +13,7 @@ public machine run_published_application_test<const Test: PublishedApplicationTe
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

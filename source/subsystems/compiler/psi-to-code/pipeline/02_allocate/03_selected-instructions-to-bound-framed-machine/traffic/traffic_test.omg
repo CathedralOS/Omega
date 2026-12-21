@@ -15,7 +15,7 @@ public machine run_allocation_traffic_test<const Test: AllocationTrafficTestFn>(
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -31,9 +31,9 @@ machine simulate_plan(
     requests: @[|sch|::SpillRequest],
     idx: u64,
     plan_rem: u64,
-    has_carried: bool,
+    has_carried: bool8,
     carried_slot: u32,
-    carried_dirty: bool,
+    carried_dirty: bool8,
     stores: u64,
     reloads: u64
 ) -> |sch|::TrafficCount
@@ -50,12 +50,12 @@ machine simulate_plan(
             let req: |sch|::SpillRequest = requests[idx];
             let action: u64 = plan_rem % 3u64;
             let next_plan: u64 = plan_rem / 3u64;
-            let hit: bool = has_carried && carried_slot == req.slot;
+            let hit: bool8 = has_carried && carried_slot == req.slot;
             let read_val: u64 = match !req.writes && !hit {
                 true -> 1u64,
                 false -> 0u64
             };
-            let op_dirty: bool = req.writes || (hit && carried_dirty);
+            let op_dirty: bool8 = req.writes || (hit && carried_dirty);
             let op_dirty_val: u64 = match op_dirty {
                 true -> 1u64,
                 false -> 0u64
@@ -93,7 +93,7 @@ machine simulate_plan(
                                 true -> stores + op_dirty_val,
                                 false -> 16u64
                             };
-                            let next_has: bool = match hit {
+                            let next_has: bool8 = match hit {
                                 true -> false,
                                 false -> has_carried
                             };
@@ -101,7 +101,7 @@ machine simulate_plan(
                                 true -> 0u32,
                                 false -> carried_slot
                             };
-                            let next_dirty: bool = match hit {
+                            let next_dirty: bool8 = match hit {
                                 true -> false,
                                 false -> carried_dirty
                             };
@@ -116,7 +116,7 @@ machine simulate_plan(
 machine exhaustive_oracle_4(
     requests: @[|sch|::SpillRequest],
     plan: u64,
-    has_best: bool,
+    has_best: bool8,
     best_stores: u64,
     best_reloads: u64
 ) -> |sch|::TrafficCount
@@ -126,7 +126,7 @@ machine exhaustive_oracle_4(
         false -> |sch|::TrafficCount { stores: best_stores, reloads: best_reloads },
         true -> {
             let cand: |sch|::TrafficCount = simulate_plan(requests, 0u64, plan, false, 0u32, false, 0u64, 0u64);
-            let better: bool = !has_best || |sch|::traffic_better(cand.stores, cand.reloads, best_stores, best_reloads);
+            let better: bool8 = !has_best || |sch|::traffic_better(cand.stores, cand.reloads, best_stores, best_reloads);
             let next_s: u64 = match better {
                 true -> cand.stores,
                 false -> best_stores
@@ -178,7 +178,7 @@ public machine test_spill_traffic_dp_and_exhaustive_oracle()
 
     machine check_all_four_request_traces(
         pattern: u64
-    ) -> bool
+    ) -> bool8
         requires pattern <= 256u64
         terminates by 256u64 - pattern {
         transition pattern < 256u64 {
@@ -437,7 +437,7 @@ machine fill_280_spill_rows(
     transition i < 280u64 {
         false -> {},
         true -> {
-            let is_store: bool = (i % 2u64) == 0u64;
+            let is_store: bool8 = (i % 2u64) == 0u64;
             rows[i] = |sc|::TrafficInstructionRow {
                 kind: match is_store {
                     true -> |sc|::INST_STORE64,

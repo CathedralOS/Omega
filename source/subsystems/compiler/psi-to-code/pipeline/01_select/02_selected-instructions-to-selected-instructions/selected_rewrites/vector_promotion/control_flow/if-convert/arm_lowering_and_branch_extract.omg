@@ -54,19 +54,19 @@ public data BranchTerminatorDesc [copy] {
     branch_kind: u8;
     operand_count: u8;
     operand_0_vreg: u32;
-    operand_0_is_use: bool;
-    operand_0_has_fixed_view: bool;
-    operand_0_has_tied_to: bool;
+    operand_0_is_use: bool8;
+    operand_0_has_fixed_view: bool8;
+    operand_0_has_tied_to: bool8;
     primary_target: u32;
     secondary_target: u32;
 }
 
 public data ExtractedBranch [copy] {
-    matched: bool;
+    matched: bool8;
     select_condition: u8;
     true_target: u32;
     false_target: u32;
-    has_direct_operand: bool;
+    has_direct_operand: bool8;
     direct_operand_vreg: u32;
 }
 
@@ -74,19 +74,19 @@ public data LowerArmInstruction [copy] {
     instruction_id: u32;
     kind_tag: u8;
     use_0: u32;
-    has_use_0: bool;
+    has_use_0: bool8;
     use_1: u32;
-    has_use_1: bool;
+    has_use_1: bool8;
     def_vreg: u32;
-    has_def: bool;
+    has_def: bool8;
     provenance_mask: u64;
 }
 
 public data LowerArmSharedDefsResult [copy] {
-    overflow: bool;
+    overflow: bool8;
     out_count: u64;
     out_instructions: [LowerArmInstruction; 16];
-    remap_valid: [bool; 32];
+    remap_valid: [bool8; 32];
     remap_vreg: [u32; 32];
     elided_count: u64;
     elided_instruction_ids: [u32; 16];
@@ -115,14 +115,14 @@ public machine record_origin_vreg(
 
 public machine origin_has_any(
     entry: InstOriginVregs
-) -> bool {
+) -> bool8 {
     entry.state != ORIGIN_EMPTY
 }
 
 public machine origin_has_other_than(
     entry: InstOriginVregs,
     vreg: u32
-) -> bool {
+) -> bool8 {
     match entry.state == ORIGIN_EMPTY {
         true -> false,
         false -> {
@@ -167,8 +167,8 @@ public machine extract_conditional_branch(
         has_direct_operand: false,
         direct_operand_vreg: 0u32
     };
-    let direct_op_ok: bool = desc.operand_count == 1u8 && desc.operand_0_is_use && !desc.operand_0_has_fixed_view && !desc.operand_0_has_tied_to;
-    let flag_op_ok: bool = desc.operand_count == 0u8;
+    let direct_op_ok: bool8 = desc.operand_count == 1u8 && desc.operand_0_is_use && !desc.operand_0_has_fixed_view && !desc.operand_0_has_tied_to;
+    let flag_op_ok: bool8 = desc.operand_count == 0u8;
     match desc.branch_kind {
         1u8 ->
             match flag_op_ok {
@@ -338,7 +338,7 @@ public machine extract_conditional_branch(
 
 machine remap_use_vreg(
     vreg: u32,
-    remap_valid: @[bool],
+    remap_valid: @[bool8],
     remap_vreg: @[u32]
 ) -> u32 {
     let idx: u64 = vreg as u64;
@@ -399,7 +399,7 @@ machine lower_arm_shared_defs_loop(
                     out_res.next_vreg_id = next_vreg_id;
                 },
                 false -> {
-                    let is_shared_def: bool = inst.has_def && def_idx < MAX_VREGS && (shared_mdefs_mask & bit_if_vreg(def_idx)) != 0u64;
+                    let is_shared_def: bool8 = inst.has_def && def_idx < MAX_VREGS && (shared_mdefs_mask & bit_if_vreg(def_idx)) != 0u64;
                     match !is_shared_def {
                         true -> {
                             out_res.out_instructions[out_count] = inst;
@@ -417,11 +417,11 @@ machine lower_arm_shared_defs_loop(
                         },
                         false -> {
                             let inst_id_u64: u64 = inst.instruction_id as u64;
-                            let other_origin_depends: bool = match inst_id_u64 < origin_vregs_by_inst.length {
+                            let other_origin_depends: bool8 = match inst_id_u64 < origin_vregs_by_inst.length {
                                 true -> origin_has_other_than(origin_vregs_by_inst[inst_id_u64], inst.def_vreg),
                                 false -> true
                             };
-                            let can_elide_copy: bool = inst.kind_tag == ARM_OP_COPY_I64 && inst.has_use_0 && !inst.has_use_1 && inst.use_0 != inst.def_vreg
+                            let can_elide_copy: bool8 = inst.kind_tag == ARM_OP_COPY_I64 && inst.has_use_0 && !inst.has_use_1 && inst.use_0 != inst.def_vreg
                                 && !other_origin_depends;
                             match can_elide_copy {
                                 true -> {
@@ -599,7 +599,7 @@ machine upsert_remap_entry(
 machine sorted_u32_strictly_ascending(
     values: @[u32],
     count: u64
-) -> bool
+) -> bool8
     requires count <= values.length {
     match count <= 1u64 {
         true -> true,
@@ -610,7 +610,7 @@ machine sorted_u32_strictly_ascending(
         arr: @[u32],
         n: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires n <= arr.length && i >= 1u64 && i <= n
         terminates by n - i {
         transition i < n {
@@ -628,7 +628,7 @@ machine sorted_u32_contains(
     values: @[u32],
     count: u64,
     target: u32
-) -> bool
+) -> bool8
     requires count <= values.length {
     search(values, 0u64, count, target)
 
@@ -637,7 +637,7 @@ machine sorted_u32_contains(
         lo: u64,
         hi: u64,
         target: u32
-    ) -> bool
+    ) -> bool8
         requires hi <= arr.length && lo <= hi
         terminates by hi - lo {
         transition lo < hi {
@@ -799,7 +799,7 @@ public machine lower_arm_shared_defs_slice(
                     },
                     false -> {}
                 };
-                let is_shared_def: bool = inst.has_def && sorted_u32_contains(shared_mdefs, shared_mdefs_count, inst.def_vreg);
+                let is_shared_def: bool8 = inst.has_def && sorted_u32_contains(shared_mdefs, shared_mdefs_count, inst.def_vreg);
                 match !is_shared_def {
                     true -> {
                         out_instructions[out_count] = inst;
@@ -823,11 +823,11 @@ public machine lower_arm_shared_defs_slice(
                     false -> {
                         let orig_def: u32 = inst.def_vreg;
                         let inst_id_u64: u64 = inst.instruction_id as u64;
-                        let other_origin_depends: bool = match inst_id_u64 < origin_vregs_by_inst.length {
+                        let other_origin_depends: bool8 = match inst_id_u64 < origin_vregs_by_inst.length {
                             true -> origin_has_other_than(origin_vregs_by_inst[inst_id_u64], orig_def),
                             false -> true
                         };
-                        let can_elide_copy: bool = inst.kind_tag == ARM_OP_COPY_I64 && inst.has_use_0 && !inst.has_use_1 && inst.use_0 != orig_def
+                        let can_elide_copy: bool8 = inst.kind_tag == ARM_OP_COPY_I64 && inst.has_use_0 && !inst.has_use_1 && inst.use_0 != orig_def
                             && !other_origin_depends;
                         match can_elide_copy {
                             true -> {

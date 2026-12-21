@@ -15,7 +15,7 @@ public machine run_physical_hashing_and_projection_test<const Test: PhysicalHash
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -238,7 +238,7 @@ public machine test_optimized_projection_and_d29_scoping()
         0u64,
         0u64
     ];
-    mutable surviving_d29_scratch: [bool; 18] = [
+    mutable surviving_d29_scratch: [bool8; 18] = [
         true,
         true,
         true,

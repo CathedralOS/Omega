@@ -31,7 +31,7 @@ public machine cd_digest_pair_cmp(
 
 public machine cd_realized_permissions_strictly_sorted(
     rows: @[|pai|::RealizedPermissionRow]
-) -> bool {
+) -> bool8 {
     |pai|::realized_permissions_strictly_sorted(rows)
 }
 
@@ -47,33 +47,33 @@ public machine cd_record_assumption_binding(
     slots: @mutable [|pai|::AssumptionBindingSlot],
     digest_hi: u64,
     digest_lo: u64
-) -> bool {
+) -> bool8 {
     |pai|::record_assumption_binding(slots, digest_hi, digest_lo)
 }
 
 public machine cd_all_assumptions_have_bound_rows(
     slots: @[|pai|::AssumptionBindingSlot]
-) -> bool {
+) -> bool8 {
     |pai|::all_assumptions_have_bound_rows(slots)
 }
 
 // 2. records.omg
 public machine cd_frontier_tag_valid(
     tag: u8
-) -> bool {
+) -> bool8 {
     |r|::frontier_tag_valid(tag)
 }
 
 public machine cd_entry_kind_tag_valid(
     tag: u8
-) -> bool {
+) -> bool8 {
     |r|::entry_kind_tag_valid(tag)
 }
 
 public machine cd_span_in_bounds_slice(
     pool_length: u64,
     span: |r|::ByteSpan
-) -> bool {
+) -> bool8 {
     |r|::span_in_bounds_slice(pool_length, span)
 }
 
@@ -104,7 +104,7 @@ public machine cd_span_cmp_slice(
 // 3. verification.omg
 public machine cd_digest32_is_zero(
     d: @[u8]
-) -> bool
+) -> bool8
     requires d.length == 32u64 {
     |ver|::digest32_is_zero(d)
 }

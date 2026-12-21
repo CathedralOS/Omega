@@ -23,14 +23,14 @@ public const EIGHTBYTE_SSE: u8 = 2u8;
 public data ScalarLeaf [copy] {
     byte_offset: u32;
     byte_size: u32;
-    is_float: bool;
+    is_float: bool8;
 }
 
 public data LeafClassifierState [copy] {
     referent_byte_size: u32;
     referent_alignment: u16;
     policy: u8;
-    hfa_possible: bool;
+    hfa_possible: bool8;
     hfa_member_size: u32;
     hfa_count: u8;
     first_eightbyte_state: u8;
@@ -39,14 +39,14 @@ public data LeafClassifierState [copy] {
 }
 
 public data LeafClassificationResult [copy] {
-    ok: bool;
+    ok: bool8;
     error_code: u8;
     shape: |voc|::ValueShape;
 }
 
 public machine policy_is_aapcs64(
     policy: u8
-) -> bool
+) -> bool8
     reaches none {
     policy == |voc|::POLICY_AAPCS64 || policy == |voc|::POLICY_DARWIN_AAPCS64
 }
@@ -71,7 +71,7 @@ public machine leaf_classifier_new(
 
 machine merge_eightbyte_state(
     existing_state: u8,
-    leaf_is_float: bool
+    leaf_is_float: bool8
 ) -> u8
     reaches none {
     match existing_state == EIGHTBYTE_UNSET {
@@ -92,10 +92,10 @@ public machine leaf_classifier_push(
     state: LeafClassifierState,
     offset: u32,
     byte_size: u32,
-    is_float: bool
+    is_float: bool8
 ) -> LeafClassifierState
     reaches none {
-    let mut_hfa_possible: bool = match
+    let mut_hfa_possible: bool8 = match
     state.hfa_possible {
         false -> false, true -> match
         state.hfa_count == 0u8 {
@@ -282,9 +282,9 @@ public machine leaf_classifier_finish(
     match state.policy == |voc|::POLICY_MICROSOFT_X64 {
         true -> LeafClassificationResult { ok: true, error_code: SYSV_ERR_NONE, shape: int_shape },
         false -> {
-            let valid_hfa_shape: bool = state.hfa_possible && state.hfa_count >= 1u8 && state.hfa_count <= 4u8 && (state.hfa_member_size == 4u32
+            let valid_hfa_shape: bool8 = state.hfa_possible && state.hfa_count >= 1u8 && state.hfa_count <= 4u8 && (state.hfa_member_size == 4u32
                 || state.hfa_member_size == 8u32) && state.referent_byte_size == state.hfa_member_size * (state.hfa_count as u32) && (state.referent_alignment as u32) == state.hfa_member_size;
-            let emit_hfa: bool = valid_hfa_shape && (policy_is_aapcs64(state.policy) || (state.policy == |voc|::POLICY_SYSTEM_V_AMD64 && state.hfa_count > 1u8
+            let emit_hfa: bool8 = valid_hfa_shape && (policy_is_aapcs64(state.policy) || (state.policy == |voc|::POLICY_SYSTEM_V_AMD64 && state.hfa_count > 1u8
                 && state.referent_byte_size <= 16u32) || (state.policy == |voc|::POLICY_RISCV_LP64D && state.hfa_count == 2u8));
             match emit_hfa {
                 true ->
@@ -345,8 +345,8 @@ public machine leaf_classifier_finish(
                                                                         shape: int_shape
                                                                     },
                                                                 false -> {
-                                                                    let first_is_sse: bool = state.first_eightbyte_state == EIGHTBYTE_SSE;
-                                                                    let second_is_sse: bool = state.referent_byte_size > 8u32 && state.second_eightbyte_state == EIGHTBYTE_SSE;
+                                                                    let first_is_sse: bool8 = state.first_eightbyte_state == EIGHTBYTE_SSE;
+                                                                    let second_is_sse: bool8 = state.referent_byte_size > 8u32 && state.second_eightbyte_state == EIGHTBYTE_SSE;
                                                                     match !first_is_sse && !second_is_sse {
                                                                         true ->
                                                                             LeafClassificationResult { ok: true, error_code: SYSV_ERR_NONE, shape: int_shape },

@@ -30,24 +30,24 @@ public data SiteCoord [copy] {
 }
 
 public data SearchFlags [copy] {
-    exact: bool;
-    revisit: bool;
-    extended: bool;
-    lookback: bool;
+    exact: bool8;
+    revisit: bool8;
+    extended: bool8;
+    lookback: bool8;
 }
 
 public data Observation [copy] {
-    vetoed: bool;
+    vetoed: bool8;
     promotions: u64;
     outcomes: u64;
-    rewritten: bool;
+    rewritten: bool8;
 }
 
 public data InspectOutcome [copy] {
-    accepted: bool;
-    promoted: bool;
-    vetoed: bool;
-    record_chain_candidate: bool;
+    accepted: bool8;
+    promoted: bool8;
+    vetoed: bool8;
+    record_chain_candidate: bool8;
 }
 
 public machine empty_site_coord(
@@ -74,14 +74,14 @@ public machine empty_observation(
 public machine site_coord_eq(
     left: SiteCoord,
     right: SiteCoord
-) -> bool {
+) -> bool8 {
     left.machine_id == right.machine_id && left.block_id == right.block_id && left.start_pos == right.start_pos && left.width == right.width && left.digest == right.digest
 }
 
 public machine site_coord_lt(
     left: SiteCoord,
     right: SiteCoord
-) -> bool {
+) -> bool8 {
     match left.machine_id != right.machine_id {
         true -> left.machine_id < right.machine_id,
         false ->
@@ -102,7 +102,7 @@ public machine site_coord_lt(
 
 public machine is_parseable_trial_mode(
     mode: u8
-) -> bool {
+) -> bool8 {
     mode == MODE_OBSERVE || mode == MODE_KEEP || mode == MODE_ALTERNATIVE || mode == MODE_HEURISTIC || mode == MODE_EXACT || mode == MODE_REVISIT
         || mode == MODE_EXTENDED || mode == MODE_LOOKBACK
 }
@@ -111,7 +111,7 @@ public machine is_parseable_trial_mode(
 public machine trial_spec_valid(
     mode: u8,
     site_count: u64
-) -> bool {
+) -> bool8 {
     is_parseable_trial_mode(mode) && (mode != MODE_ALTERNATIVE || site_count > 0u64)
 }
 
@@ -121,7 +121,7 @@ public machine trial_applies(
     sites: @[SiteCoord],
     site_count: u64,
     coord: SiteCoord
-) -> bool
+) -> bool8
     requires site_count <= sites.length {
     match site_count == 0u64 {
         true -> true,
@@ -154,7 +154,7 @@ public machine validate_comparison_sites(
     sites: @[SiteCoord],
     site_count: u64,
     keep_mask: u64
-) -> bool
+) -> bool8
     requires site_count <= sites.length {
     match site_count == 0u64 || site_count > COMPARISON_MAX_SITES {
         true -> false,
@@ -171,7 +171,7 @@ public machine validate_comparison_sites(
         sites: @[SiteCoord],
         site_count: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires site_count <= sites.length && site_count <= COMPARISON_MAX_SITES && index <= site_count
         terminates by site_count - index {
         transition index + 1u64 < site_count {
@@ -190,7 +190,7 @@ public machine validate_comparison_sites(
 public machine validate_chain_sites(
     sites: @[SiteCoord],
     site_count: u64
-) -> bool
+) -> bool8
     requires site_count <= sites.length {
     match site_count == 0u64 || site_count > CHAIN_MAX_SITES {
         true -> false,
@@ -202,7 +202,7 @@ public machine validate_chain_sites(
         site_count: u64,
         outer: u64,
         inner: u64
-    ) -> bool
+    ) -> bool8
         requires site_count <= sites.length && outer < site_count && inner <= outer
         terminates by outer - inner {
         transition inner < outer {
@@ -219,7 +219,7 @@ public machine validate_chain_sites(
         sites: @[SiteCoord],
         site_count: u64,
         outer: u64
-    ) -> bool
+    ) -> bool8
         requires site_count <= sites.length && outer <= site_count
         terminates by site_count - outer {
         transition outer < site_count {
@@ -292,20 +292,20 @@ public machine evaluate_decision_inspect(
     mode: u8,
     original_len: u64,
     decision_width: u64,
-    has_before_bytes: bool,
+    has_before_bytes: bool8,
     before_bytes: u64,
-    has_after_bytes: bool,
+    has_after_bytes: bool8,
     after_bytes: u64,
-    chain_matched: bool,
-    improved: bool
+    chain_matched: bool8,
+    improved: bool8
 ) -> InspectOutcome {
-    let local: bool = original_len == decision_width;
-    let equal_bytes: bool = has_before_bytes && has_after_bytes && before_bytes == after_bytes;
-    let chain_eligible: bool = (mode == MODE_CHAIN_SCREEN || mode == MODE_CHAIN) && local && !improved && equal_bytes && chain_matched;
-    let promote: bool = chain_eligible && mode == MODE_CHAIN;
-    let record_chain: bool = chain_eligible && mode == MODE_CHAIN_SCREEN;
-    let accepted: bool = promote || (improved && mode != MODE_KEEP) || (local && mode == MODE_ALTERNATIVE);
-    let vetoed: bool = improved && !accepted;
+    let local: bool8 = original_len == decision_width;
+    let equal_bytes: bool8 = has_before_bytes && has_after_bytes && before_bytes == after_bytes;
+    let chain_eligible: bool8 = (mode == MODE_CHAIN_SCREEN || mode == MODE_CHAIN) && local && !improved && equal_bytes && chain_matched;
+    let promote: bool8 = chain_eligible && mode == MODE_CHAIN;
+    let record_chain: bool8 = chain_eligible && mode == MODE_CHAIN_SCREEN;
+    let accepted: bool8 = promote || (improved && mode != MODE_KEEP) || (local && mode == MODE_ALTERNATIVE);
+    let vetoed: bool8 = improved && !accepted;
     InspectOutcome {
         accepted: accepted,
         promoted: promote,
@@ -334,14 +334,14 @@ public machine record_inspect_observation(
 public machine record_outcome_observation(
     obs: Observation,
     mode: u8,
-    has_selected: bool,
-    selected_matches_proposed: bool
+    has_selected: bool8,
+    selected_matches_proposed: bool8
 ) -> Observation {
     let next_outcomes: u64 = match obs.outcomes < 1048576u64 {
         true -> obs.outcomes + 1u64,
         false -> obs.outcomes
     };
-    let rewritten: bool = has_selected && (mode != MODE_CHAIN || selected_matches_proposed);
+    let rewritten: bool8 = has_selected && (mode != MODE_CHAIN || selected_matches_proposed);
     Observation {
         vetoed: obs.vetoed,
         promotions: obs.promotions,
@@ -356,7 +356,7 @@ public machine comparison_matches_plan(
     keep_mask: u64,
     observations: @[Observation],
     site_count: u64
-) -> bool
+) -> bool8
     requires site_count <= observations.length && site_count <= CHAIN_MAX_SITES {
     let expected_promotions: u64 = match mode == MODE_CHAIN {
         true -> 1u64,
@@ -370,15 +370,15 @@ public machine comparison_matches_plan(
         observations: @[Observation],
         site_count: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires site_count <= observations.length && site_count <= CHAIN_MAX_SITES && index <= site_count
         terminates by site_count - index {
         transition index < site_count {
             false -> true,
             true -> {
                 let row: Observation = observations[index];
-                let keep: bool = (keep_mask & (1u64 << index)) != 0u64;
-                let row_ok: bool = row.outcomes == 1u64 && row.rewritten != keep && row.vetoed == keep && row.promotions == expected_promotions;
+                let keep: bool8 = (keep_mask & (1u64 << index)) != 0u64;
+                let row_ok: bool8 = row.outcomes == 1u64 && row.rewritten != keep && row.vetoed == keep && row.promotions == expected_promotions;
                 match row_ok {
                     false -> false,
                     true -> check_loop(keep_mask, expected_promotions, observations, site_count, index + 1u64)
@@ -394,7 +394,7 @@ public machine reuse_machine_excluded(
     machine_id: u64,
     sites: @[SiteCoord],
     site_count: u64
-) -> bool
+) -> bool8
     requires site_count <= sites.length {
     scan_sites(machine_id, sites, site_count, 0u64)
 
@@ -403,7 +403,7 @@ public machine reuse_machine_excluded(
         sites: @[SiteCoord],
         site_count: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires site_count <= sites.length && index <= site_count
         terminates by site_count - index {
         transition index < site_count {

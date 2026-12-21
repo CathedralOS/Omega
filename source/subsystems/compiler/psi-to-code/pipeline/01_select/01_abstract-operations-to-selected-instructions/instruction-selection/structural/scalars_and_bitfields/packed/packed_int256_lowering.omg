@@ -362,8 +362,8 @@ public const SHUFFLE_UNPACK_LOW_QWORDS: u8 = 5u8; // [0, 1, 2, 3, 8, 9, 10, 11]
 public const SHUFFLE_UNPACK_HIGH_QWORDS: u8 = 6u8; // [4, 5, 6, 7, 12, 13, 14, 15]
 
 public data Int256TargetCaps [copy] {
-    has_avx512_vnni: bool;
-    has_vnni_encoding: bool;
+    has_avx512_vnni: bool8;
+    has_vnni_encoding: bool8;
     vnni_encoding: u8;
 }
 
@@ -376,7 +376,7 @@ public data Int256RowSpec [copy] {
     float_un_op: Int256FloatUnOp;
     imm_u8: u8;
     result_place: u64;
-    result_type_ok: bool;
+    result_type_ok: bool8;
     result_byte_size: u32;
     result_alignment: u32;
     input0: |pf8|::PackedInputSpec;
@@ -392,12 +392,12 @@ data BinaryInstruction [copy] {
 
 data Chunk256Result [copy] {
     status: u8;
-    early_done: bool;
+    early_done: bool8;
     vout: u32;
 }
 
 data ZeroVregState [copy] {
-    has_zero: bool;
+    has_zero: bool8;
     zero_vreg: u32;
 }
 
@@ -408,7 +408,7 @@ public machine is_int256_op(
     un_op: Int256UnOp,
     tern_op: Int256TernOp,
     float_un_op: Int256FloatUnOp
-) -> bool {
+) -> bool8 {
     match family {
         Int256Family::IntBinary ->
             match bin_op {
@@ -436,7 +436,7 @@ public machine is_int256_op(
 
 public machine is_int256_wide_op(
     row: Int256RowSpec
-) -> bool {
+) -> bool8 {
     match row.family {
         Int256Family::IntTernary ->
             match row.tern_op {
@@ -449,7 +449,7 @@ public machine is_int256_wide_op(
 
 public machine is_int256_half_result(
     row: Int256RowSpec
-) -> bool {
+) -> bool8 {
     match row.family {
         Int256Family::IntUnary ->
             match row.un_op {
@@ -1006,7 +1006,7 @@ machine resolve_one_int256_input(
     arg: |pf8|::PackedInputSpec,
     out_ptr: @mutable |pf8|::ResolvedInputPtr
 ) -> u8 {
-    let ok: bool = arg.access == |pf8|::ACCESS_SHARED_BORROW && arg.place != result_place && arg.shape_ok && arg.shape.byte_size == expected_bytes
+    let ok: bool8 = arg.access == |pf8|::ACCESS_SHARED_BORROW && arg.place != result_place && arg.shape_ok && arg.shape.byte_size == expected_bytes
         && arg.has_pointer;
     transition !ok {
         true -> |pf8|::PF_ERR_INVALID,
@@ -1118,11 +1118,11 @@ machine emit_256_ternary_dot(
     byte_offset: u32
 ) -> Chunk256Result
     requires input_ptrs.length >= 3u64 {
-    let is_sdot: bool = match op {
+    let is_sdot: bool8 = match op {
         Int256TernOp::SdotAddI8x32ToI32x8 -> true,
         _ -> false
     };
-    let use_avx_vnni: bool = !is_sdot && caps.has_vnni_encoding;
+    let use_avx_vnni: bool8 = !is_sdot && caps.has_vnni_encoding;
     let kind: u8 = match is_sdot {
         true -> I256_IK_SDOT_ADD_I8X32_TO_I32X8_REG,
         false ->
@@ -1386,7 +1386,7 @@ machine emit_256_extract_half(
     fps: @mutable [|fsl|::EmittedFootprint],
     ptrs: @mutable [|fsl|::EmittedPointer],
     sem_keys: @[u32],
-    is_low: bool,
+    is_low: bool8,
     result_place: u64,
     inp0: |pf8|::ResolvedInputPtr,
     destination: u32,
@@ -1781,7 +1781,7 @@ machine emit_128_f16_half_loop(
     insts: @mutable [|fsl|::EmittedInst],
     fps: @mutable [|fsl|::EmittedFootprint],
     sem_keys: @[u32],
-    widen: bool,
+    widen: bool8,
     result_place: u64,
     inp0: |pf8|::ResolvedInputPtr,
     destination: u32,
@@ -2831,7 +2831,7 @@ machine emit_128_ternary(
 ) -> u8
     requires input_ptrs.length >= 3u64
     requires vector_bytes == 32u32 || vector_bytes == 64u32 {
-    let is_sdot: bool = match tern_op {
+    let is_sdot: bool8 = match tern_op {
         Int256TernOp::SdotAddI8x32ToI32x8 -> true,
         _ -> false
     };
@@ -2865,7 +2865,7 @@ machine emit_128_float_unary(
     load128: u32,
     store128: u32
 ) -> u8 {
-    let widen: bool = match float_un_op {
+    let widen: bool8 = match float_un_op {
         Int256FloatUnOp::ConvertF16x8ToF32x8 -> true,
         _ -> false
     };
@@ -2993,7 +2993,7 @@ public machine emit_int256(
     transition !is_int256_op(row.family, row.bin_op, row.un_op, row.tern_op, row.float_un_op) || !row.result_type_ok {
         true -> |pf8|::PF_ERR_INVALID,
         false -> {
-            let wide: bool = is_int256_wide_op(row);
+            let wide: bool8 = is_int256_wide_op(row);
             let vector_bytes: u32 = match wide {
                 true -> 64u32,
                 false -> 32u32

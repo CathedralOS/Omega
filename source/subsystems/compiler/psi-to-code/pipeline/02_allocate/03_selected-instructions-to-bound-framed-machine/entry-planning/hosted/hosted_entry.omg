@@ -146,7 +146,7 @@ public data HostedOpRow [copy] {
     sym_index: u64;
     addend: i64;
     bytes_or_val: u32;
-    flag: bool;
+    flag: bool8;
 }
 
 public data StateEffectsMask [copy] {
@@ -209,7 +209,7 @@ public machine reg_bit(
 
 public machine supports_unit_entry(
     target: u64
-) -> bool {
+) -> bool8 {
     target <= TARGET_WINDOWS_ARM64
 }
 
@@ -229,7 +229,7 @@ public machine target_arch(
 
 public machine returns_to_loader(
     target: u64
-) -> bool {
+) -> bool8 {
     target == TARGET_MACOS_ARM64 || target == TARGET_MACOS_X64 || target == TARGET_WINDOWS_X64 || target == TARGET_WINDOWS_ARM64
 }
 
@@ -519,7 +519,7 @@ machine plan_loader(
         false ->
             match target_arch(target) == ARCH_AARCH64 {
                 true -> {
-                    let ret: bool = returns_to_loader(target);
+                    let ret: bool8 = returns_to_loader(target);
                     let r0: EmitStepResult = match ret {
                         true -> push_a64_fixed(ops, op_count, A64_TPL_SAVE_LOADER_FRAME),
                         false -> EmitStepResult { status: STATUS_OK, op_count: op_count }
@@ -617,7 +617,7 @@ machine emit_init_rows_step(
     storage: @[ReceiverStorageSpec],
     cursor: u64,
     end: u64,
-    is_a64: bool,
+    is_a64: bool8,
     ops: @mutable [HostedOpRow],
     op_count: u64
 ) -> EmitStepResult
@@ -685,7 +685,7 @@ machine emit_a64_obs_write(
     sym_kind: u64,
     sym_index: u64,
     length: u64,
-    darwin: bool,
+    darwin: bool8,
     ops: @mutable [HostedOpRow],
     op_count: u64
 ) -> EmitStepResult {
@@ -746,7 +746,7 @@ machine emit_a64_obs_step(
     storage: @[ReceiverStorageSpec],
     cursor: u64,
     end: u64,
-    darwin: bool,
+    darwin: bool8,
     ops: @mutable [HostedOpRow],
     op_count: u64
 ) -> EmitStepResult
@@ -804,7 +804,7 @@ machine plan_aarch64(
     op_count: u64
 ) -> EmitStepResult
     requires storage_count <= storage.length {
-    let darwin: bool = target == TARGET_MACOS_ARM64;
+    let darwin: bool8 = target == TARGET_MACOS_ARM64;
     match !darwin && target != TARGET_LINUX_ARM64 && storage_count > 0u64 {
         true -> EmitStepResult { status: STATUS_UNSUPPORTED_A64_RECEIVER, op_count: op_count },
         false -> {
@@ -2591,7 +2591,7 @@ public machine plan_hosted_entry(
     requires storage_count <= storage.length {
     // Reject unknown mode tags before dispatching so callers cannot fall
     // through into owned-stack overhead paired with receiver op emission.
-    let bad_mode: bool = !supports_unit_entry(target) || mode > MODE_RECEIVER || (mode != MODE_RECEIVER && storage_count > 0u64) || (mode == MODE_RECEIVER
+    let bad_mode: bool8 = !supports_unit_entry(target) || mode > MODE_RECEIVER || (mode != MODE_RECEIVER && storage_count > 0u64) || (mode == MODE_RECEIVER
         && storage_count == 0u64);
     match bad_mode {
         true -> fail_hosted(STATUS_UNSUPPORTED_TARGET_OR_MODE),
@@ -2631,7 +2631,7 @@ public machine plan_hosted_entry(
                     }
                 }
             };
-            let is_windows: bool = target == TARGET_WINDOWS_X64 || target == TARGET_WINDOWS_ARM64;
+            let is_windows: bool8 = target == TARGET_WINDOWS_X64 || target == TARGET_WINDOWS_ARM64;
             let import_count: u64 = match mode == MODE_RECEIVER && is_windows {
                 true -> 5u64,
                 false ->

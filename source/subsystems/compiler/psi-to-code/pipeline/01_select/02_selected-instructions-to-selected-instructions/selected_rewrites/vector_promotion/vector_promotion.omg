@@ -24,7 +24,7 @@ public machine bit_u64(
 public machine external_offset_supported(
     arch: u32,
     offset: u64
-) -> bool {
+) -> bool8 {
     match arch == ARCH_X86_64 {
         true -> offset <= MAX_I32_U64,
         _ ->
@@ -40,7 +40,7 @@ public machine packed_mem_offset_supported(
     arch: u32,
     offset: u32,
     width: u32
-) -> bool {
+) -> bool8 {
     match width == 0u32 {
         true -> false,
         false ->
@@ -130,7 +130,7 @@ public machine compute_dominators(
         terminates by num_blocks - b {
         transition b < num_blocks {
             true -> {
-                let is_reach: bool = (reachable_mask & bit_u64(b)) != 0u64;
+                let is_reach: bool8 = (reachable_mask & bit_u64(b)) != 0u64;
                 dom_out[b] = match is_reach {
                     false -> 0u64,
                     _ ->
@@ -151,7 +151,7 @@ public machine compute_dominators(
         dom_out: @[u64],
         p: u64,
         acc: u64,
-        any_pred: bool
+        any_pred: bool8
     ) -> u64
         requires num_blocks <= dom_out.length && num_blocks <= 64u64 && p <= num_blocks
         terminates by num_blocks - p {
@@ -177,19 +177,19 @@ public machine compute_dominators(
         reachable_mask: u64,
         dom_out: @mutable [u64],
         b: u64,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires num_blocks <= pred_masks.length && num_blocks <= dom_out.length && num_blocks <= 64u64 && b <= num_blocks
         terminates by num_blocks - b {
         transition b < num_blocks {
             true -> {
-                let is_reach: bool = (reachable_mask & bit_u64(b)) != 0u64;
+                let is_reach: bool8 = (reachable_mask & bit_u64(b)) != 0u64;
                 match is_reach && b != entry_idx {
                     false -> sweep(num_blocks, entry_idx, pred_masks, reachable_mask, dom_out, b + 1u64, changed),
                     _ -> {
                         let reach_preds: u64 = pred_masks[b] & reachable_mask;
                         let new_dom: u64 = intersect_preds(num_blocks, reach_preds, dom_out, 0u64, reachable_mask, false) | bit_u64(b);
-                        let did_change: bool = new_dom != dom_out[b];
+                        let did_change: bool8 = new_dom != dom_out[b];
                         dom_out[b] = new_dom;
                         sweep(num_blocks, entry_idx, pred_masks, reachable_mask, dom_out, b + 1u64, changed || did_change)
                     }
@@ -211,7 +211,7 @@ public machine compute_dominators(
         terminates by num_blocks - iter {
         transition iter < num_blocks {
             true -> {
-                let changed: bool = sweep(num_blocks, entry_idx, pred_masks, reachable_mask, dom_out, 0u64, false);
+                let changed: bool8 = sweep(num_blocks, entry_idx, pred_masks, reachable_mask, dom_out, 0u64, false);
                 match changed {
                     true -> fixpoint(num_blocks, entry_idx, pred_masks, reachable_mask, dom_out, iter + 1u64),
                     _ -> {}
@@ -237,7 +237,7 @@ machine masks_within_blocks(
     num_blocks: u64,
     valid_mask: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires num_blocks <= masks.length && idx <= num_blocks
     terminates by num_blocks - idx {
     transition idx < num_blocks {
@@ -261,7 +261,7 @@ public machine compute_in_call_cycle(
 ) -> u64
     requires num_blocks <= succ_masks.length && num_blocks <= pred_masks.length && num_blocks <= 64u64 {
     let valid_mask: u64 = valid_blocks_mask(num_blocks);
-    let inputs_ok: bool = masks_within_blocks(succ_masks, num_blocks, valid_mask, 0u64) && masks_within_blocks(pred_masks, num_blocks, valid_mask, 0u64)
+    let inputs_ok: bool8 = masks_within_blocks(succ_masks, num_blocks, valid_mask, 0u64) && masks_within_blocks(pred_masks, num_blocks, valid_mask, 0u64)
         && (has_call_mask & (~valid_mask)) == 0u64;
     match inputs_ok {
         false -> valid_mask,
@@ -301,22 +301,22 @@ public machine compute_in_call_cycle(
 
 /// 1:1 port of edge-argument interference checking in `promote_function`.
 public machine edge_arg_needs_copy(
-    dup_other_chunk: bool,
-    is_param_mismatch: bool,
-    has_def_in_block: bool,
+    dup_other_chunk: bool8,
+    is_param_mismatch: bool8,
+    has_def_in_block: bool8,
     def_idx: u64,
-    is_early_clobber: bool,
+    is_early_clobber: bool8,
     max_succ_param_last_use: u64,
     matching_param_last_use: u64,
-    matches_own_param: bool,
-    any_other_succ_param: bool,
-    unsupported_origin: bool,
-    is_fixed_view: bool
-) -> bool {
-    let interferes: bool = match has_def_in_block {
+    matches_own_param: bool8,
+    any_other_succ_param: bool8,
+    unsupported_origin: bool8,
+    is_fixed_view: bool8
+) -> bool8 {
+    let interferes: bool8 = match has_def_in_block {
         true -> {
-            let succ_after: bool = max_succ_param_last_use != NO_INDEX && max_succ_param_last_use > def_idx;
-            let own_after: bool = matching_param_last_use != NO_INDEX && matching_param_last_use > def_idx;
+            let succ_after: bool8 = max_succ_param_last_use != NO_INDEX && max_succ_param_last_use > def_idx;
+            let own_after: bool8 = matching_param_last_use != NO_INDEX && matching_param_last_use > def_idx;
             is_early_clobber || succ_after || own_after
         },
         _ -> !matches_own_param && any_other_succ_param
@@ -328,11 +328,11 @@ public machine edge_arg_needs_copy(
 public machine can_fuse_movemask_pair(
     lhs_vreg: u64,
     rhs_vreg: u64,
-    lhs_has_mm_def: bool,
-    rhs_has_mm_def: bool,
-    any_chain_deleted: bool,
-    has_vec_bitwise_op: bool
-) -> bool {
+    lhs_has_mm_def: bool8,
+    rhs_has_mm_def: bool8,
+    any_chain_deleted: bool8,
+    has_vec_bitwise_op: bool8
+) -> bool8 {
     has_vec_bitwise_op && lhs_vreg != rhs_vreg && lhs_has_mm_def && rhs_has_mm_def && !any_chain_deleted
 }
 
@@ -349,7 +349,7 @@ public machine compute_chunk_liveness_with_scratch(
     live_in_out: @mutable [u64],
     pred_masks: @mutable [u64],
     worklist: @mutable [u64],
-    in_worklist: @mutable [bool]
+    in_worklist: @mutable [bool8]
 )
     requires num_blocks <= 64u64
         && num_blocks <= succ_masks.length
@@ -370,7 +370,7 @@ public machine compute_chunk_liveness_with_scratch(
             build_pred_masks(num_blocks, succ_masks, 0u64, pred_masks);
             seed_worklist(num_blocks, 0u64, worklist, in_worklist);
             let step_budget: u64 = num_blocks * (num_blocks * 64u64 + 1u64);
-            let converged: bool = drain_worklist(
+            let converged: bool8 = drain_worklist(
                 num_blocks,
                 succ_masks,
                 @pred_masks[..],
@@ -470,7 +470,7 @@ public machine compute_chunk_liveness_with_scratch(
         num_blocks: u64,
         block_index: u64,
         worklist: @mutable [u64],
-        in_worklist: @mutable [bool]
+        in_worklist: @mutable [bool8]
     )
         requires num_blocks <= 64u64 && num_blocks <= worklist.length && num_blocks <= in_worklist.length && block_index <= num_blocks
         terminates by num_blocks - block_index {
@@ -489,7 +489,7 @@ public machine compute_chunk_liveness_with_scratch(
         pred_mask: u64,
         pred_index: u64,
         worklist: @mutable [u64],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         worklist_len: u64
     ) -> u64
         requires num_blocks <= 64u64 && num_blocks <= in_worklist.length && pred_index <= num_blocks && worklist_len <= worklist.length
@@ -540,11 +540,11 @@ public machine compute_chunk_liveness_with_scratch(
         chunk_kill_masks: @[u64],
         edge_read_masks: @[u64],
         worklist: @mutable [u64],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         worklist_len: u64,
         remaining_steps: u64,
         live_in_out: @mutable [u64]
-    ) -> bool
+    ) -> bool8
         requires num_blocks <= 64u64
             && num_blocks <= succ_masks.length
             && num_blocks <= pred_masks.length
@@ -611,7 +611,7 @@ public machine compute_chunk_liveness(
         && num_blocks <= live_in_out.length {
     mutable pred_masks: [u64; 64];
     mutable worklist: [u64; 64];
-    mutable in_worklist: [bool; 64];
+    mutable in_worklist: [bool8; 64];
     compute_chunk_liveness_with_scratch(
         num_blocks,
         succ_masks,
@@ -635,7 +635,7 @@ public data VecBlockParamSpan [copy] {
 public machine can_skip_chunk_liveness(
     block_count: u64,
     entry_successor_count: u64
-) -> bool {
+) -> bool8 {
     block_count == 0u64 || (block_count == 1u64 && entry_successor_count == 0u64)
 }
 
@@ -664,7 +664,7 @@ public machine lookup_vec_param_csr_span(
 /// carries promoted `VECTOR128` block parameters.
 public machine can_skip_vec_edge_resolution(
     total_promoted_vec_param_count: u64
-) -> bool {
+) -> bool8 {
     total_promoted_vec_param_count == 0u64
 }
 
@@ -675,7 +675,7 @@ data PopSccResult [copy] {
 }
 
 data TarjanDfsResult [copy] {
-    completed: bool;
+    completed: bool8;
     next_disc: u64;
     in_call_cycle_mask: u64;
 }
@@ -690,7 +690,7 @@ public machine compute_in_call_cycle_scc_with_scratch(
     has_call_mask: u64,
     disc: @mutable [u64],
     low: @mutable [u64],
-    on_stack: @mutable [bool],
+    on_stack: @mutable [bool8],
     dfs_node: @mutable [u64],
     dfs_next_target: @mutable [u64],
     tarjan_stack: @mutable [u64]
@@ -734,7 +734,7 @@ public machine compute_in_call_cycle_scc_with_scratch(
         num_blocks: u64,
         disc: @mutable [u64],
         low: @mutable [u64],
-        on_stack: @mutable [bool],
+        on_stack: @mutable [bool8],
         block_index: u64
     )
         requires num_blocks <= disc.length && num_blocks <= low.length && num_blocks <= on_stack.length && block_index <= num_blocks
@@ -772,7 +772,7 @@ public machine compute_in_call_cycle_scc_with_scratch(
         root_node: u64,
         num_blocks: u64,
         tarjan_stack: @[u64],
-        on_stack: @mutable [bool],
+        on_stack: @mutable [bool8],
         tarjan_depth: u64,
         scc_mask: u64,
         scc_size: u64
@@ -814,7 +814,7 @@ public machine compute_in_call_cycle_scc_with_scratch(
         has_call_mask: u64,
         disc: @mutable [u64],
         low: @mutable [u64],
-        on_stack: @mutable [bool],
+        on_stack: @mutable [bool8],
         dfs_node: @mutable [u64],
         dfs_next_target: @mutable [u64],
         tarjan_stack: @mutable [u64],
@@ -935,8 +935,8 @@ public machine compute_in_call_cycle_scc_with_scratch(
                                 match low[node] == disc[node] {
                                     true -> {
                                         let popped: PopSccResult = pop_scc_members(node, num_blocks, @tarjan_stack[..], on_stack, tarjan_depth, 0u64, 0u64);
-                                        let scc_has_call: bool = (popped.scc_mask & has_call_mask) != 0u64;
-                                        let has_self_loop: bool = (succ_masks[node] & bit_u64(node)) != 0u64;
+                                        let scc_has_call: bool8 = (popped.scc_mask & has_call_mask) != 0u64;
+                                        let has_self_loop: bool8 = (succ_masks[node] & bit_u64(node)) != 0u64;
                                         let next_cycle_mask: u64 = match scc_has_call && (popped.scc_size > 1u64 || has_self_loop) {
                                             true -> in_call_cycle_mask | popped.scc_mask,
                                             false -> in_call_cycle_mask
@@ -991,7 +991,7 @@ public machine compute_in_call_cycle_scc_with_scratch(
         valid_mask: u64,
         disc: @mutable [u64],
         low: @mutable [u64],
-        on_stack: @mutable [bool],
+        on_stack: @mutable [bool8],
         dfs_node: @mutable [u64],
         dfs_next_target: @mutable [u64],
         tarjan_stack: @mutable [u64],
@@ -1092,7 +1092,7 @@ public machine compute_in_call_cycle_scc(
     requires num_blocks <= succ_masks.length && num_blocks <= 64u64 {
     mutable disc: [u64; 64];
     mutable low: [u64; 64];
-    mutable on_stack: [bool; 64];
+    mutable on_stack: [bool8; 64];
     mutable dfs_node: [u64; 64];
     mutable dfs_next_target: [u64; 64];
     mutable tarjan_stack: [u64; 64];
@@ -1116,11 +1116,11 @@ public machine compute_in_call_cycle_scc(
 data PopSccCsrResult [copy] {
     tarjan_depth: u64;
     scc_size: u64;
-    scc_has_call: bool;
+    scc_has_call: bool8;
 }
 
 data TarjanCsrResult [copy] {
-    completed: bool;
+    completed: bool8;
     next_disc: u64;
 }
 
@@ -1133,15 +1133,15 @@ public machine compute_in_call_cycle_scc_csr(
     num_blocks: u64,
     succ_offsets: @[u64],
     succ_targets: @[u64],
-    has_call: @[bool],
-    in_call_cycle_out: @mutable [bool],
+    has_call: @[bool8],
+    in_call_cycle_out: @mutable [bool8],
     disc: @mutable [u64],
     low: @mutable [u64],
-    on_stack: @mutable [bool],
+    on_stack: @mutable [bool8],
     dfs_node: @mutable [u64],
     dfs_edge_cursor: @mutable [u64],
     tarjan_stack: @mutable [u64]
-) -> bool
+) -> bool8
     requires num_blocks < succ_offsets.length
         && num_blocks <= has_call.length
         && num_blocks <= in_call_cycle_out.length
@@ -1159,7 +1159,7 @@ public machine compute_in_call_cycle_scc_csr(
         true -> {
             init_csr_scratch(num_blocks, in_call_cycle_out, disc, low, on_stack, 0u64);
             let step_budget: u64 = num_blocks + succ_targets.length + 1u64;
-            let ok: bool = outer_csr_loop(
+            let ok: bool8 = outer_csr_loop(
                 num_blocks,
                 succ_offsets,
                 succ_targets,
@@ -1186,9 +1186,9 @@ public machine compute_in_call_cycle_scc_csr(
     }
 
     machine fill_bool_loop(
-        buf: @mutable [bool],
+        buf: @mutable [bool8],
         count: u64,
-        val: bool,
+        val: bool8,
         idx: u64
     )
         requires count <= buf.length && idx <= count
@@ -1204,10 +1204,10 @@ public machine compute_in_call_cycle_scc_csr(
 
     machine init_csr_scratch(
         num_blocks: u64,
-        in_call_cycle_out: @mutable [bool],
+        in_call_cycle_out: @mutable [bool8],
         disc: @mutable [u64],
         low: @mutable [u64],
-        on_stack: @mutable [bool],
+        on_stack: @mutable [bool8],
         idx: u64
     )
         requires num_blocks <= in_call_cycle_out.length
@@ -1233,7 +1233,7 @@ public machine compute_in_call_cycle_scc_csr(
         edge_idx: u64,
         edge_end: u64,
         num_blocks: u64
-    ) -> bool
+    ) -> bool8
         requires edge_idx <= edge_end && edge_end <= succ_targets.length
         terminates by edge_end - edge_idx {
         transition edge_idx < edge_end {
@@ -1251,7 +1251,7 @@ public machine compute_in_call_cycle_scc_csr(
         succ_offsets: @[u64],
         succ_targets: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires num_blocks < succ_offsets.length && idx <= num_blocks
         terminates by num_blocks - idx {
         transition idx < num_blocks {
@@ -1276,7 +1276,7 @@ public machine compute_in_call_cycle_scc_csr(
         succ_targets: @[u64],
         edge_idx: u64,
         edge_end: u64
-    ) -> bool
+    ) -> bool8
         requires edge_idx <= edge_end && edge_end <= succ_targets.length
         terminates by edge_end - edge_idx {
         transition edge_idx < edge_end {
@@ -1294,7 +1294,7 @@ public machine compute_in_call_cycle_scc_csr(
         num_blocks: u64,
         succ_offsets: @[u64],
         succ_targets: @[u64]
-    ) -> bool
+    ) -> bool8
         requires node < num_blocks && num_blocks < succ_offsets.length {
         let s: u64 = succ_offsets[node];
         let e: u64 = succ_offsets[node + 1u64];
@@ -1307,12 +1307,12 @@ public machine compute_in_call_cycle_scc_csr(
     machine pop_scc_csr(
         root_node: u64,
         num_blocks: u64,
-        has_call: @[bool],
+        has_call: @[bool8],
         tarjan_stack: @[u64],
-        on_stack: @mutable [bool],
+        on_stack: @mutable [bool8],
         tarjan_depth: u64,
         scc_size: u64,
-        scc_has_call: bool
+        scc_has_call: bool8
     ) -> PopSccCsrResult
         requires num_blocks <= has_call.length
             && num_blocks <= on_stack.length
@@ -1329,7 +1329,7 @@ public machine compute_in_call_cycle_scc_csr(
             false -> {
                 let top_idx: u64 = tarjan_depth - 1u64;
                 let member: u64 = tarjan_stack[top_idx];
-                let next_has_call: bool = match member < num_blocks {
+                let next_has_call: bool8 = match member < num_blocks {
                     true -> {
                         on_stack[member] = false;
                         scc_has_call || has_call[member]
@@ -1354,7 +1354,7 @@ public machine compute_in_call_cycle_scc_csr(
         idx: u64,
         end_idx: u64,
         num_blocks: u64,
-        in_call_cycle_out: @mutable [bool]
+        in_call_cycle_out: @mutable [bool8]
     )
         requires idx <= end_idx && end_idx <= tarjan_stack.length && num_blocks <= in_call_cycle_out.length
         terminates by end_idx - idx {
@@ -1377,11 +1377,11 @@ public machine compute_in_call_cycle_scc_csr(
         num_blocks: u64,
         succ_offsets: @[u64],
         succ_targets: @[u64],
-        has_call: @[bool],
-        in_call_cycle_out: @mutable [bool],
+        has_call: @[bool8],
+        in_call_cycle_out: @mutable [bool8],
         disc: @mutable [u64],
         low: @mutable [u64],
-        on_stack: @mutable [bool],
+        on_stack: @mutable [bool8],
         dfs_node: @mutable [u64],
         dfs_edge_cursor: @mutable [u64],
         tarjan_stack: @mutable [u64],
@@ -1505,7 +1505,7 @@ public machine compute_in_call_cycle_scc_csr(
                                             0u64,
                                             false
                                         );
-                                        let is_call_cycle: bool = popped.scc_has_call && (popped.scc_size > 1u64 || node_has_self_loop(
+                                        let is_call_cycle: bool8 = popped.scc_has_call && (popped.scc_size > 1u64 || node_has_self_loop(
                                             node,
                                             num_blocks,
                                             succ_offsets,
@@ -1566,18 +1566,18 @@ public machine compute_in_call_cycle_scc_csr(
         num_blocks: u64,
         succ_offsets: @[u64],
         succ_targets: @[u64],
-        has_call: @[bool],
-        in_call_cycle_out: @mutable [bool],
+        has_call: @[bool8],
+        in_call_cycle_out: @mutable [bool8],
         disc: @mutable [u64],
         low: @mutable [u64],
-        on_stack: @mutable [bool],
+        on_stack: @mutable [bool8],
         dfs_node: @mutable [u64],
         dfs_edge_cursor: @mutable [u64],
         tarjan_stack: @mutable [u64],
         start_node: u64,
         next_disc: u64,
         step_budget: u64
-    ) -> bool
+    ) -> bool8
         requires num_blocks <= 1073741823u64
             && num_blocks < succ_offsets.length
             && num_blocks <= has_call.length
@@ -1687,8 +1687,8 @@ public machine compute_chunk_liveness_csr(
     pred_offsets: @mutable [u64],
     pred_targets: @mutable [u64],
     worklist: @mutable [u64],
-    in_worklist: @mutable [bool]
-) -> bool
+    in_worklist: @mutable [bool8]
+) -> bool8
     requires num_blocks < succ_offsets.length
         && num_blocks <= chunk_use_masks.length
         && num_blocks <= chunk_kill_masks.length
@@ -1716,7 +1716,7 @@ public machine compute_chunk_liveness_csr(
             copy_pred_cursors(pred_offsets, pred_counts, num_blocks, 0u64);
             scatter_preds_blocks(num_blocks, succ_offsets, succ_targets, pred_counts, pred_targets, 0u64);
             let step_budget: u64 = num_blocks + succ_targets.length * 64u64 + 1u64;
-            let converged: bool = drain_csr_worklist(
+            let converged: bool8 = drain_csr_worklist(
                 num_blocks,
                 succ_offsets,
                 succ_targets,
@@ -1762,7 +1762,7 @@ public machine compute_chunk_liveness_csr(
         edge_idx: u64,
         edge_end: u64,
         num_blocks: u64
-    ) -> bool
+    ) -> bool8
         requires edge_idx <= edge_end && edge_end <= succ_targets.length
         terminates by edge_end - edge_idx {
         transition edge_idx < edge_end {
@@ -1780,7 +1780,7 @@ public machine compute_chunk_liveness_csr(
         succ_offsets: @[u64],
         succ_targets: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires num_blocks < succ_offsets.length && idx <= num_blocks
         terminates by num_blocks - idx {
         transition idx < num_blocks {
@@ -1805,7 +1805,7 @@ public machine compute_chunk_liveness_csr(
         live_in_out: @mutable [u64],
         pred_counts: @mutable [u64],
         worklist: @mutable [u64],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         idx: u64
     )
         requires num_blocks <= live_in_out.length
@@ -2011,7 +2011,7 @@ public machine compute_chunk_liveness_csr(
         edge_end: u64,
         num_blocks: u64,
         worklist: @mutable [u64],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         worklist_len: u64
     ) -> u64
         requires edge_idx <= edge_end && edge_end <= pred_targets.length && num_blocks <= in_worklist.length && worklist_len <= worklist.length
@@ -2048,11 +2048,11 @@ public machine compute_chunk_liveness_csr(
         chunk_kill_masks: @[u64],
         edge_read_masks: @[u64],
         worklist: @mutable [u64],
-        in_worklist: @mutable [bool],
+        in_worklist: @mutable [bool8],
         worklist_len: u64,
         remaining_steps: u64,
         live_in_out: @mutable [u64]
-    ) -> bool
+    ) -> bool8
         requires num_blocks < succ_offsets.length
             && num_blocks < pred_offsets.length
             && num_blocks <= chunk_use_masks.length

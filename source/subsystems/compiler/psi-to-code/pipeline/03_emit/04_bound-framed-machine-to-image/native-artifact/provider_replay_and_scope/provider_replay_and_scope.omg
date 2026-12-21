@@ -25,12 +25,12 @@ public data D29ReferenceRow [copy] {
 
 public data EmittedOperationRow [copy] {
     machine_id: u64;
-    has_operation: bool;
+    has_operation: bool8;
     operation_id: u64;
 }
 
 public data ScopeValidationResult [copy] {
-    ok: bool;
+    ok: bool8;
     surviving_d29_count: u64;
 }
 
@@ -39,7 +39,7 @@ machine req_slice_strictly_sorted_loop(
     start: u64,
     end: u64,
     index: u64
-) -> bool
+) -> bool8
     requires start <= end && end <= reqs.length && index >= start && index <= end
     terminates by end - index {
     match index >= end {
@@ -61,7 +61,7 @@ machine req_slice_contains_binary(
     needle: u64,
     lo: u64,
     span: u64
-) -> bool
+) -> bool8
     requires lo <= reqs.length && span <= reqs.length - lo
     terminates by span {
     let half: u64 = span >> 1u64;
@@ -159,7 +159,7 @@ public machine validate_foreign_stack_contribution(
     contrib_plan_report_id: u64,
     contrib_plan_digest: u64,
     plans: @[SelectedPlanSummary]
-) -> bool {
+) -> bool8 {
     match contrib_plan_report_id == exec_plan_report_id {
         false -> false,
         true -> {
@@ -176,17 +176,17 @@ machine validate_plans_canonical_loop(
     plans: @[SelectedPlanSummary],
     reqs: @[u64],
     index: u64,
-    has_prior: bool,
+    has_prior: bool8,
     prior_id: u64
-) -> bool
+) -> bool8
     requires index <= plans.length
     terminates by plans.length - index {
     match index >= plans.length {
         true -> true,
         false -> {
             let p: SelectedPlanSummary = plans[index];
-            let id_ok: bool = p.report_identity != 0u64 && (!has_prior || prior_id < p.report_identity);
-            let span_ok: bool = p.req_len > 0u64 && p.req_start <= reqs.length && p.req_len <= reqs.length - p.req_start;
+            let id_ok: bool8 = p.report_identity != 0u64 && (!has_prior || prior_id < p.report_identity);
+            let span_ok: bool8 = p.req_len > 0u64 && p.req_start <= reqs.length && p.req_len <= reqs.length - p.req_start;
             match id_ok && span_ok {
                 false -> false,
                 true ->
@@ -202,7 +202,7 @@ machine validate_plans_canonical_loop(
 machine exec_key_lt(
     a: ProviderExecutionKey,
     b: ProviderExecutionKey
-) -> bool {
+) -> bool8 {
     match a.requirement_id != b.requirement_id {
         true -> a.requirement_id < b.requirement_id,
         false ->
@@ -216,7 +216,7 @@ machine exec_key_lt(
 machine exec_key_full_eq(
     a: ProviderExecutionKey,
     b: ProviderExecutionKey
-) -> bool {
+) -> bool8 {
     a.requirement_id == b.requirement_id && a.plan_report_id == b.plan_report_id && a.execution_report_id == b.execution_report_id && a.execution_report_fingerprint == b.execution_report_fingerprint
         && a.normalized_root_report_id == b.normalized_root_report_id && a.boundary_contract_fingerprint == b.boundary_contract_fingerprint
 }
@@ -226,14 +226,14 @@ machine validate_executions_canonical_loop(
     reqs: @[u64],
     executions: @[ProviderExecutionKey],
     index: u64
-) -> bool
+) -> bool8
     requires index <= executions.length
     terminates by executions.length - index {
     match index >= executions.length {
         true -> true,
         false -> {
             let cur: ProviderExecutionKey = executions[index];
-            let order_ok: bool = match index == 0u64 {
+            let order_ok: bool8 = match index == 0u64 {
                 true -> true,
                 false -> {
                     let prev: ProviderExecutionKey = executions[index - 1u64];
@@ -268,7 +268,7 @@ machine executions_match_required_loop(
     executions: @[ProviderExecutionKey],
     required: @[ProviderExecutionKey],
     index: u64
-) -> bool
+) -> bool8
     requires executions.length == required.length && index <= executions.length
     terminates by executions.length - index {
     match index >= executions.length {
@@ -286,7 +286,7 @@ public machine validate_provider_execution_roster(
     reqs: @[u64],
     executions: @[ProviderExecutionKey],
     required: @[ProviderExecutionKey]
-) -> bool {
+) -> bool8 {
     match validate_plans_canonical_loop(plans, reqs, 0u64, false, 0u64) {
         false -> false,
         true ->
@@ -306,7 +306,7 @@ machine d29_ref_occurs_before_loop(
     limit: u64,
     op_id: u64,
     index: u64
-) -> bool
+) -> bool8
     requires limit <= refs.length && index <= limit
     terminates by limit - index {
     match index >= limit {
@@ -323,14 +323,14 @@ machine d29_refs_valid_strictly_sorted_loop(
     expected_terminal: u64,
     refs: @[D29ReferenceRow],
     index: u64
-) -> bool
+) -> bool8
     requires index <= refs.length
     terminates by refs.length - index {
     match index >= refs.length {
         true -> true,
         false -> {
             let r: D29ReferenceRow = refs[index];
-            let order_ok: bool = match index == 0u64 {
+            let order_ok: bool8 = match index == 0u64 {
                 true -> true,
                 false -> refs[index - 1u64].operation_id < r.operation_id
             };
@@ -346,7 +346,7 @@ machine validate_d29_refs_loop(
     expected_terminal: u64,
     refs: @[D29ReferenceRow],
     index: u64
-) -> bool
+) -> bool8
     requires index <= refs.length
     terminates by refs.length - index {
     match index >= refs.length {
@@ -366,7 +366,7 @@ machine is_d29_op_binary(
     op_id: u64,
     lo: u64,
     span: u64
-) -> bool
+) -> bool8
     requires lo <= refs.length && span <= refs.length - lo
     terminates by span {
     let half: u64 = span >> 1u64;
@@ -404,7 +404,7 @@ machine is_d29_op_loop(
     refs: @[D29ReferenceRow],
     op_id: u64,
     index: u64
-) -> bool
+) -> bool8
     requires index <= refs.length
     terminates by refs.length - index {
     match index >= refs.length {
@@ -420,10 +420,10 @@ machine is_d29_op_loop(
 machine ops_strictly_sorted_loop(
     ops: @[EmittedOperationRow],
     index: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_machine: u64,
     prev_op: u64
-) -> bool
+) -> bool8
     requires index <= ops.length
     terminates by ops.length - index {
     match index >= ops.length {
@@ -433,7 +433,7 @@ machine ops_strictly_sorted_loop(
             match cur.has_operation {
                 false -> ops_strictly_sorted_loop(ops, index + 1u64, has_prev, prev_machine, prev_op),
                 true -> {
-                    let ordered: bool = !has_prev || prev_machine < cur.machine_id || (prev_machine == cur.machine_id && prev_op < cur.operation_id);
+                    let ordered: bool8 = !has_prev || prev_machine < cur.machine_id || (prev_machine == cur.machine_id && prev_op < cur.operation_id);
                     match ordered {
                         false -> false,
                         true -> ops_strictly_sorted_loop(ops, index + 1u64, true, cur.machine_id, cur.operation_id)
@@ -449,16 +449,16 @@ machine op_dup_in_prefix_loop(
     limit: u64,
     machine_id: u64,
     op_id: u64,
-    check_module_wide: bool,
+    check_module_wide: bool8,
     index: u64
-) -> bool
+) -> bool8
     requires limit <= ops.length && index <= limit
     terminates by limit - index {
     match index >= limit {
         true -> false,
         false -> {
             let prev: EmittedOperationRow = ops[index];
-            let dup: bool = prev.has_operation && prev.operation_id == op_id && (check_module_wide || prev.machine_id == machine_id);
+            let dup: bool8 = prev.has_operation && prev.operation_id == op_id && (check_module_wide || prev.machine_id == machine_id);
             match dup {
                 true -> true,
                 false -> op_dup_in_prefix_loop(ops, limit, machine_id, op_id, check_module_wide, index + 1u64)
@@ -469,8 +469,8 @@ machine op_dup_in_prefix_loop(
 
 machine scan_scope_ops_loop(
     refs: @[D29ReferenceRow],
-    refs_sorted: bool,
-    ops_sorted: bool,
+    refs_sorted: bool8,
+    ops_sorted: bool8,
     ops: @[EmittedOperationRow],
     index: u64,
     surviving: u64
@@ -484,7 +484,7 @@ machine scan_scope_ops_loop(
             match cur.has_operation {
                 false -> scan_scope_ops_loop(refs, refs_sorted, ops_sorted, ops, index + 1u64, surviving),
                 true -> {
-                    let is_d29: bool = match refs.length == 0u64 {
+                    let is_d29: bool8 = match refs.length == 0u64 {
                         true -> false,
                         false ->
                             match refs_sorted {
@@ -492,11 +492,11 @@ machine scan_scope_ops_loop(
                                 false -> is_d29_op_loop(refs, cur.operation_id, 0u64)
                             }
                     };
-                    let dup_machine: bool = match ops_sorted {
+                    let dup_machine: bool8 = match ops_sorted {
                         true -> false,
                         false -> op_dup_in_prefix_loop(ops, index, cur.machine_id, cur.operation_id, false, 0u64)
                     };
-                    let dup_d29: bool = is_d29 && op_dup_in_prefix_loop(ops, index, cur.machine_id, cur.operation_id, true, 0u64);
+                    let dup_d29: bool8 = is_d29 && op_dup_in_prefix_loop(ops, index, cur.machine_id, cur.operation_id, true, 0u64);
                     match dup_machine || dup_d29 {
                         true -> ScopeValidationResult { ok: false, surviving_d29_count: 0u64 },
                         false -> {
@@ -522,12 +522,12 @@ public machine validate_optimized_scope_survivors(
     match plan_terminal == expected_terminal {
         false -> ScopeValidationResult { ok: false, surviving_d29_count: 0u64 },
         true -> {
-            let refs_sorted: bool = d29_refs_valid_strictly_sorted_loop(expected_terminal, d29_refs, 0u64);
-            let refs_ok: bool = refs_sorted || validate_d29_refs_loop(expected_terminal, d29_refs, 0u64);
+            let refs_sorted: bool8 = d29_refs_valid_strictly_sorted_loop(expected_terminal, d29_refs, 0u64);
+            let refs_ok: bool8 = refs_sorted || validate_d29_refs_loop(expected_terminal, d29_refs, 0u64);
             match refs_ok {
                 false -> ScopeValidationResult { ok: false, surviving_d29_count: 0u64 },
                 true -> {
-                    let ops_sorted: bool = ops_strictly_sorted_loop(emitted_ops, 0u64, false, 0u64, 0u64);
+                    let ops_sorted: bool8 = ops_strictly_sorted_loop(emitted_ops, 0u64, false, 0u64, 0u64);
                     scan_scope_ops_loop(d29_refs, refs_sorted, ops_sorted, emitted_ops, 0u64, 0u64)
                 }
             }
@@ -538,7 +538,7 @@ public machine validate_optimized_scope_survivors(
 machine u64_strictly_increasing_loop(
     values: @[u64],
     index: u64
-) -> bool
+) -> bool8
     requires index >= 1u64 && index <= values.length
     terminates by values.length - index {
     match index >= values.length {
@@ -553,7 +553,7 @@ machine u64_strictly_increasing_loop(
 
 machine u64_strictly_increasing(
     values: @[u64]
-) -> bool {
+) -> bool8 {
     match values.length <= 1u64 {
         true -> true,
         false -> u64_strictly_increasing_loop(values, 1u64)
@@ -583,7 +583,7 @@ machine sorted_subset_merge_loop(
     superset: @[u64],
     si: u64,
     pi: u64
-) -> bool
+) -> bool8
     requires si <= subset.length && pi <= superset.length
     terminates by subset.length - si {
     match si >= subset.length {
@@ -604,7 +604,7 @@ machine u64_in_prefix_loop(
     limit: u64,
     needle: u64,
     index: u64
-) -> bool
+) -> bool8
     requires limit <= values.length && index <= limit
     terminates by limit - index {
     match index >= limit {
@@ -621,15 +621,15 @@ machine validate_originals_loop(
     originals: @[u64],
     object_privates: @[u64],
     index: u64
-) -> bool
+) -> bool8
     requires index <= originals.length
     terminates by originals.length - index {
     match index >= originals.length {
         true -> true,
         false -> {
             let id: u64 = originals[index];
-            let dup: bool = u64_in_prefix_loop(originals, index, id, 0u64);
-            let present: bool = u64_in_prefix_loop(object_privates, object_privates.length, id, 0u64);
+            let dup: bool8 = u64_in_prefix_loop(originals, index, id, 0u64);
+            let present: bool8 = u64_in_prefix_loop(object_privates, object_privates.length, id, 0u64);
             match !dup && present {
                 false -> false,
                 true -> validate_originals_loop(originals, object_privates, index + 1u64)
@@ -641,7 +641,7 @@ machine validate_originals_loop(
 public machine validate_private_originals_roster(
     originals: @[u64],
     object_privates: @[u64]
-) -> bool {
+) -> bool8 {
     match originals.length == 0u64 {
         true -> true,
         false ->

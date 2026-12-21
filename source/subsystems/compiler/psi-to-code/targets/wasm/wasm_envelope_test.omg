@@ -21,7 +21,7 @@ public machine run_wasm_envelope_test<const Test: WasmEnvelopeTestFn>()
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -156,11 +156,11 @@ public machine test_wasm_cfg_slices_beyond_legacy_cap_and_reuse()
     mutable plan_scopes: [|cfgst|::ScopeOpenEntry; 4120];
     mutable ord_block: [u64; 2060];
     mutable ord_pos: [u64; 2060];
-    mutable ord_cond: [bool; 2060];
+    mutable ord_cond: [bool8; 2060];
     mutable ord_edges: [|cfgst|::CfgEdgePair; 4120];
     mutable nodes: [|cfgg|::Node; 2060];
     mutable frames: [|cfgg|::Visit; 2060];
-    mutable reachable: [bool; 2060];
+    mutable reachable: [bool8; 2060];
     mutable component: [u64; 2060];
     mutable sizes: [u64; 2060];
     mutable members: [u64; 2060];

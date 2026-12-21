@@ -13,7 +13,7 @@ public machine run_program_entry_test<const Test: ProgramEntryTestFn>()
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -59,7 +59,7 @@ public machine test_linux_cli_and_uefi_entry_validation()
     let empty_fclaims: [|pe|::MethodEntryClaim; 0] = [];
     mutable sp: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable sc: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    mutable sm: [bool; 4] = [false, false, false, false];
+    mutable sm: [bool8; 4] = [false, false, false, false];
     let cli_res: |pe|::VisibleParameterSummary = |pe|::validate_visible_parameters(
         cli_header,
         @cli_slots[..],
@@ -272,7 +272,7 @@ public machine test_storage_entry_flat_claim_dedup_and_extent_layout()
     ];
     mutable sp: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable sc: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    mutable sm: [bool; 4] = [false, false, false, false];
+    mutable sm: [bool8; 4] = [false, false, false, false];
     let ok: |pe|::VisibleParameterSummary = |pe|::validate_visible_parameters(
         header,
         @slots[..],
@@ -291,7 +291,7 @@ public machine test_storage_entry_flat_claim_dedup_and_extent_layout()
         |pe|::MachineEntryClaim { input_place: 12u32, claim_id: 500u32, path_len: 0u32 },
         |pe|::MachineEntryClaim { input_place: 4u32, claim_id: 500u32, path_len: 0u32 }
     ];
-    mutable sm2: [bool; 4] = [false, false, false, false];
+    mutable sm2: [bool8; 4] = [false, false, false, false];
     let dup_res: |pe|::VisibleParameterSummary = |pe|::validate_visible_parameters(
         header,
         @slots[..],
@@ -305,7 +305,7 @@ public machine test_storage_entry_flat_claim_dedup_and_extent_layout()
     require_ok(dup_res.verdict == |pe|::VERDICT_STORAGE_CLAIM_DUPLICATE_OR_PARTIAL);
 
     let dup_place_params: [|pe|::EntryStructuralParam; 2] = [params[0u64], params[0u64]];
-    mutable sm3: [bool; 4] = [false, false, false, false];
+    mutable sm3: [bool8; 4] = [false, false, false, false];
     let missing_res: |pe|::VisibleParameterSummary = |pe|::validate_visible_parameters(
         header,
         @slots[..],

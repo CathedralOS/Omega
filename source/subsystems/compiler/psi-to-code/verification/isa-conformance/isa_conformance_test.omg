@@ -17,7 +17,7 @@ public machine run_isa_conformance_test<const Test: IsaConformanceTestFn>()
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {

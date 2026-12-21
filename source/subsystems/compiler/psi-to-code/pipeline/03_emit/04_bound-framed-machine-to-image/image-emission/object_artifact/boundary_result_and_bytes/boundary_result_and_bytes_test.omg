@@ -13,7 +13,7 @@ public machine run_boundary_result_and_bytes_test<const Test: BoundaryResultAndB
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {

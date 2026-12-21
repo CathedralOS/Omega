@@ -13,7 +13,7 @@ public machine run_text_section_and_imports_test<const Test: TextSectionAndImpor
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -191,12 +191,12 @@ public machine test_direct_import_validation_and_overflow_over_64()
 
     // Inline helper refuses > 64 imports; explicit seen_overflow succeeds and clears stale bits.
     assert_true(!|tsi|::validate_bound_imports_inline(10u64, @many_fields[..], @many_imports[..], @many_bindings[..], 0u64));
-    mutable seen_overflow: [bool; 70];
+    mutable seen_overflow: [bool8; 70];
     seen_overflow[69u64] = true;
     assert_true(|tsi|::validate_bound_imports_from_fields(10u64, @many_fields[..], @many_imports[..], @many_bindings[..], 0u64, @mutable seen_overflow[..]));
 
     // Undersized seen_overflow fails closed.
-    mutable short_seen: [bool; 64];
+    mutable short_seen: [bool8; 64];
     assert_true(!|tsi|::validate_bound_imports_from_fields(10u64, @many_fields[..], @many_imports[..], @many_bindings[..], 0u64, @mutable short_seen[..]));
 
     // Dropping the last binding leaves import 69 unused and fails closed.

@@ -16,7 +16,7 @@ public machine run_installation_binding_test<const Test: Stage03InstallationBind
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     ensures cond
     crashes? Trap {
@@ -32,7 +32,7 @@ machine mk_row(
     machine_id: u64,
     op_id: u64,
     placement: u64,
-    has_arrival: bool,
+    has_arrival: bool8,
     body_bytes: u64,
     alignment: u64
 ) -> |ib|::HandlerRow {
@@ -128,7 +128,7 @@ public machine test_catalog_rejections_and_fixed_activation_dedup()
     assert_true(|ib|::build_retained_handler_measurements(@dup_keys[..], @mutable scratch[..]).status == |ib|::ERR_DUPLICATE_HANDLER);
     assert_true(scratch[0u64].installation_machine == 77u64 && scratch[1u64].installation_machine == 88u64);
 
-    let has_fixed: [bool; 5] = [true, false, true, true, true];
+    let has_fixed: [bool8; 5] = [true, false, true, true, true];
     let binding_ids: [u64; 5] = [40u64, 99u64, 20u64, 40u64, 30u64];
     mutable deduped: [u64; 4] = [0u64, 0u64, 0u64, 0u64];
     let n: u64 = |ib|::dedup_fixed_activation_bindings(@has_fixed[..], @binding_ids[..], @mutable deduped[..]);

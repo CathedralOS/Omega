@@ -19,12 +19,12 @@ public data SupplierRow [copy] {
 }
 
 public data SupplierLookupResult [copy] {
-    found: bool;
+    found: bool8;
     component_id: u64;
 }
 
 public data FormalProjectionRow [copy] {
-    is_semantic_formal: bool;
+    is_semantic_formal: bool8;
     formal_ordinal: u64;
     native_ordinal: u32;
 }
@@ -85,9 +85,9 @@ public machine find_sorted_supplier(
 }
 
 machine clear_ordinals_loop(
-    present: @mutable [bool],
+    present: @mutable [bool8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= present.length
     terminates by (present.length - idx) {
     match idx < present.length {
@@ -102,7 +102,7 @@ machine clear_ordinals_loop(
 machine populate_ordinals_loop(
     projections: @[FormalProjectionRow],
     formal_count: u64,
-    present: @mutable [bool],
+    present: @mutable [bool8],
     native_out: @mutable [u32],
     populated: u64,
     idx: u64
@@ -123,7 +123,7 @@ machine populate_ordinals_loop(
                     match row.formal_ordinal < formal_count {
                         false -> CS_ERR_ROSTER_MISMATCH,
                         true -> {
-                            let was_present: bool = present[row.formal_ordinal];
+                            let was_present: bool8 = present[row.formal_ordinal];
                             present[row.formal_ordinal] = true;
                             native_out[row.formal_ordinal] = row.native_ordinal;
                             match was_present {
@@ -145,7 +145,7 @@ machine populate_ordinals_loop(
 public machine map_component_entry_ordinals(
     projections: @[FormalProjectionRow],
     formal_count: u64,
-    present_scratch: @mutable [bool],
+    present_scratch: @mutable [bool8],
     native_out: @mutable [u32]
 ) -> u8 {
     match formal_count <= present_scratch.length && formal_count <= native_out.length {
@@ -203,7 +203,7 @@ public machine find_last_placement_body(
 machine assumption_key_less(
     a: AssumptionKey,
     b: AssumptionKey
-) -> bool {
+) -> bool8 {
     match a.entry_machine < b.entry_machine {
         true -> true,
         false ->
@@ -244,7 +244,7 @@ machine shift_right_assumption_loop(
     keys: @mutable [AssumptionKey],
     insert_pos: u64,
     cur: u64
-) -> bool
+) -> bool8
     requires insert_pos <= cur && cur < keys.length
     terminates by (cur - insert_pos) {
     match cur > insert_pos {
@@ -277,7 +277,7 @@ machine validate_assumptions_loop(
             match row.kind == ASSUMPTION_BOOTSTRAP {
                 true -> {
                     let pos: u64 = lower_bound_assumption_loop(@bootstrap[..], b_count, key, 0u64, b_count, b_count);
-                    let is_dup: bool = match pos < b_count && pos < bootstrap.length {
+                    let is_dup: bool8 = match pos < b_count && pos < bootstrap.length {
                         true -> bootstrap[pos].entry_machine == key.entry_machine && bootstrap[pos].installation_op == key.installation_op,
                         false -> false
                     };
@@ -299,7 +299,7 @@ machine validate_assumptions_loop(
                         false -> CS_ERR_INVALID_ASSUMPTION_KIND,
                         true -> {
                             let pos: u64 = lower_bound_assumption_loop(@delivery[..], d_count, key, 0u64, d_count, d_count);
-                            let is_dup: bool = match pos < d_count && pos < delivery.length {
+                            let is_dup: bool8 = match pos < d_count && pos < delivery.length {
                                 true -> delivery[pos].entry_machine == key.entry_machine && delivery[pos].installation_op == key.installation_op,
                                 false -> false
                             };

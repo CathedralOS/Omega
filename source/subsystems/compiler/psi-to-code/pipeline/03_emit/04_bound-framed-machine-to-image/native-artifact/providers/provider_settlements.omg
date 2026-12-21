@@ -45,33 +45,33 @@ public const PS_ERR_RELOCATION_CONFLICT: u8 = 15u8;
 public data ProviderSettlementChildInput [copy] {
     execution_record_kind: u8;
     realization_kind: u8;
-    has_sole_terminal_op: bool;
-    op_is_boundary_call: bool;
-    has_boundary_decl: bool;
+    has_sole_terminal_op: bool8;
+    op_is_boundary_call: bool8;
+    has_boundary_decl: bool8;
     op_boundary: u64;
     occ_boundary: u64;
     settlement_invocation_site: u64;
     occ_invocation_site: u64;
     settlement_boundary: u64;
-    decl_identity_matches: bool;
-    op_scalar_args_empty: bool;
-    structural_args_match: bool;
-    completion_receipts_match: bool;
-    completion_custody_exact: bool;
-    has_object_function: bool;
-    function_prov_contains_op: bool;
-    metadata_port_effect_ok: bool;
-    direct_port_read_ok: bool;
-    linux_write_line_exact: bool;
-    function_has_unit_stack: bool;
-    function_has_scalar_stack: bool;
-    op_result_is_unit: bool;
-    decl_result_is_unit: bool;
-    settlement_scalar_args_empty: bool;
-    settlement_runtime_scalar_args_empty: bool;
-    settlement_byte_seq_args_empty: bool;
-    settlement_native_result_is_unit: bool;
-    provider_execution_rejoined: bool;
+    decl_identity_matches: bool8;
+    op_scalar_args_empty: bool8;
+    structural_args_match: bool8;
+    completion_receipts_match: bool8;
+    completion_custody_exact: bool8;
+    has_object_function: bool8;
+    function_prov_contains_op: bool8;
+    metadata_port_effect_ok: bool8;
+    direct_port_read_ok: bool8;
+    linux_write_line_exact: bool8;
+    function_has_unit_stack: bool8;
+    function_has_scalar_stack: bool8;
+    op_result_is_unit: bool8;
+    decl_result_is_unit: bool8;
+    settlement_scalar_args_empty: bool8;
+    settlement_runtime_scalar_args_empty: bool8;
+    settlement_byte_seq_args_empty: bool8;
+    settlement_native_result_is_unit: bool8;
+    provider_execution_rejoined: bool8;
     function_text_offset: u64;
     settlement_code_offset: u64;
     installed_text_offset: u64;
@@ -80,7 +80,7 @@ public data ProviderSettlementChildInput [copy] {
 
 public data ProviderSettlementValidation [copy] {
     status: u8;
-    has_port_effect: bool;
+    has_port_effect: bool8;
 }
 
 machine bytes_eq_range(
@@ -90,7 +90,7 @@ machine bytes_eq_range(
     b_off: u64,
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires a_off <= a.length && len <= a.length - a_off
     requires b_off <= b.length && len <= b.length - b_off
     requires idx <= len
@@ -110,7 +110,7 @@ machine reloc_intersects_range(
     span_start: u64,
     span_end: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= relocs.length
     terminates by relocs.length - idx {
     match idx < relocs.length {
@@ -127,7 +127,7 @@ machine reloc_intersects_range(
 
 public machine is_supported_inplace_realization(
     realization_kind: u8
-) -> bool {
+) -> bool8 {
     realization_kind == REALIZATION_METADATA_ONLY_PORT || realization_kind == REALIZATION_DIRECT_PORT_READ_U8 || realization_kind == REALIZATION_LINUX_WRITE_LINE
         || realization_kind == REALIZATION_CLAIM_COMPLETION_ONLY
 }
@@ -152,7 +152,7 @@ public machine validate_admitted_provider_settlement_child(
                             match !input.has_boundary_decl {
                                 true -> ProviderSettlementValidation { status: PS_ERR_ABSENT_BOUNDARY, has_port_effect: false },
                                 false -> {
-                                    let sem_ok: bool = input.op_boundary == input.occ_boundary && input.settlement_invocation_site == input.occ_invocation_site
+                                    let sem_ok: bool8 = input.op_boundary == input.occ_boundary && input.settlement_invocation_site == input.occ_invocation_site
                                         && input.settlement_boundary == input.op_boundary && input.decl_identity_matches && input.op_scalar_args_empty
                                         && input.structural_args_match && input.completion_receipts_match;
                                     match !sem_ok {
@@ -168,7 +168,7 @@ public machine validate_admitted_provider_settlement_child(
                                                                 true ->
                                                                     ProviderSettlementValidation { status: PS_ERR_FUNCTION_PROVENANCE, has_port_effect: false },
                                                                 false -> {
-                                                                    let real_ok: bool = match {
+                                                                    let real_ok: bool8 = match {
                                                                         input.realization_kind == REALIZATION_METADATA_ONLY_PORT ->
                                                                             input.metadata_port_effect_ok,
                                                                         input.realization_kind == REALIZATION_DIRECT_PORT_READ_U8 -> input.direct_port_read_ok,
@@ -180,7 +180,7 @@ public machine validate_admitted_provider_settlement_child(
                                                                                 && input.settlement_byte_seq_args_empty && input.settlement_native_result_is_unit
                                                                                 && input.byte_count == 0u64 && input.op_result_is_unit && input.decl_result_is_unit
                                                                     };
-                                                                    let has_port: bool = input.realization_kind == REALIZATION_METADATA_ONLY_PORT;
+                                                                    let has_port: bool8 = input.realization_kind == REALIZATION_METADATA_ONLY_PORT;
                                                                     match !real_ok {
                                                                         true ->
                                                                             ProviderSettlementValidation {
@@ -222,7 +222,7 @@ public machine validate_admitted_provider_settlement_child(
                                                                                                                 has_port_effect: false
                                                                                                             },
                                                                                                         true -> {
-                                                                                                            let fn_eq_obj: bool = bytes_eq_range(
+                                                                                                            let fn_eq_obj: bool8 = bytes_eq_range(
                                                                                                                 function_bytes,
                                                                                                                 input.settlement_code_offset,
                                                                                                                 object_text_bytes,
@@ -230,7 +230,7 @@ public machine validate_admitted_provider_settlement_child(
                                                                                                                 input.byte_count,
                                                                                                                 0u64
                                                                                                             );
-                                                                                                            let obj_eq_img: bool = bytes_eq_range(
+                                                                                                            let obj_eq_img: bool8 = bytes_eq_range(
                                                                                                                 object_text_bytes,
                                                                                                                 input.installed_text_offset,
                                                                                                                 final_image_bytes,
@@ -316,7 +316,7 @@ public machine admitted_provider_settlement_identity(
     target: |hbsi|::TargetIdentityDescriptor,
     provider_execution_encoded: @[u8],
     settlement_record_encoded: @[u8],
-    has_port_effect: bool,
+    has_port_effect: bool8,
     port_effect_encoded: @[u8]
 ) -> [u8; 32] {
     let domain: [u8; 46] = [
@@ -397,7 +397,7 @@ public machine admitted_provider_boundary_trait_settlement_identity(
     target: |hbsi|::TargetIdentityDescriptor,
     external_execution_encoded: @[u8],
     mechanism_encoded: @[u8],
-    has_contribution: bool,
+    has_contribution: bool8,
     contribution_commitment: [u8; 32],
     boundary_plan_identity: [u8; 32],
     structural_arg_count: u64,

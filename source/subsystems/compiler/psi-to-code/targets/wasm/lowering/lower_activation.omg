@@ -50,7 +50,7 @@ const MAX_CORO_INPUT_BYTES: u64 = 18446744073709551536u64;
 const MAX_CORO_SLOTS: u64 = 2305843009213693942u64;
 
 public data WorkerCoroutineLayoutPlan [copy] {
-    ok: bool;
+    ok: bool8;
     arg_offset: u64;
     res_offset: u64;
     res_bytes: u64;
@@ -75,11 +75,11 @@ public data FixedActivationCallSpec [copy] {
     action_kind: u8;
     buf_ptr_local: u32;
     buf_len_local: u32;
-    has_worker_func: bool;
+    has_worker_func: bool8;
     worker_func_idx: u32;
     out_tag_local: u32;
     out_val_local: u32;
-    is_memory64: bool;
+    is_memory64: bool8;
 }
 
 public data FixedTagField [copy] {
@@ -88,7 +88,7 @@ public data FixedTagField [copy] {
 }
 
 data StructArgSumResult [copy] {
-    ok: bool;
+    ok: bool8;
     cursor: u64;
 }
 
@@ -297,7 +297,7 @@ public machine emit_split_activation_claim(
     left_len_local: u32,
     right_ptr_local: u32,
     right_len_local: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -349,7 +349,7 @@ public machine emit_merge_activation_claim(
     right_len_local: u32,
     out_ptr_local: u32,
     out_len_local: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -494,7 +494,7 @@ public machine emit_store_fixed_tag(
 
 machine wasm_op_addr_const(
     value: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::WasmOp {
     match is_memory64 {
         true -> |am|::wasm_op_i64(|am|::OP_I64_CONST, value),
@@ -503,7 +503,7 @@ machine wasm_op_addr_const(
 }
 
 machine wasm_op_addr_add(
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::WasmOp {
     match is_memory64 {
         true -> |am|::wasm_op_simple(|am|::OP_I64_ADD),
@@ -513,7 +513,7 @@ machine wasm_op_addr_add(
 
 machine wasm_op_addr_load(
     offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::WasmOp {
     match is_memory64 {
         true -> |am|::wasm_op_mem(|am|::OP_I64_LOAD, 0u32, offset),
@@ -523,7 +523,7 @@ machine wasm_op_addr_load(
 
 machine wasm_op_addr_store(
     offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::WasmOp {
     match is_memory64 {
         true -> |am|::wasm_op_mem(|am|::OP_I64_STORE, 0u32, offset),
@@ -585,7 +585,7 @@ public machine emit_establish_activation_claim_unchecked(
     out_ptr_local: u32,
     out_len_local: u32,
     out_ok_local: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -666,7 +666,7 @@ public machine emit_establish_activation_claim(
     out_ptr_local: u32,
     out_len_local: u32,
     out_ok_local: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -723,7 +723,7 @@ public machine emit_split_activation_claim_unchecked(
     left_len_local: u32,
     right_ptr_local: u32,
     right_len_local: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -761,7 +761,7 @@ public machine emit_merge_activation_claim_unchecked(
     right_len_local: u32,
     out_ptr_local: u32,
     out_len_local: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -822,7 +822,7 @@ public machine emit_store_addr_field(
     sret_ptr_local: u32,
     dst_offset: u64,
     addr_val_local: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -845,7 +845,7 @@ public machine emit_store_slice_field(
     dst_offset: u64,
     ptr_local: u32,
     len_local: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length && dst_offset <= 0xFFFFFFFFFFFFFFF7u64
     ensures result.count <= out_ops.length {
@@ -867,7 +867,7 @@ public machine emit_zero_struct(
     start_cursor: u64,
     dst_ptr_local: u32,
     size: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -891,7 +891,7 @@ machine emit_ptr_plus_offset(
     start_cursor: u64,
     ptr_local: u32,
     offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -923,7 +923,7 @@ public machine emit_copy_bytes(
     src_ptr_local: u32,
     src_off: u64,
     bytes: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -962,7 +962,7 @@ public machine emit_store_scalar_to_mem(
     val_local: u32,
     scalar_kind: u8,
     int_bits: u16,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -1007,7 +1007,7 @@ machine emit_store_addr_as_u64(
     ctrl_ptr_local: u32,
     val_local: u32,
     dst_offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -1044,7 +1044,7 @@ public machine emit_init_coro_header(
     retained_ptr_local: u32,
     retained_len_local: u32,
     reply_offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {

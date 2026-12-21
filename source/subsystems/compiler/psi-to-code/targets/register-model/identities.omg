@@ -91,7 +91,7 @@ public machine encode_u16_range(
 public machine encode_optional_u16(
     out: @mutable [u8],
     pos: u64,
-    is_some: bool,
+    is_some: bool8,
     value: u16
 ) -> |cb|::WriteResult {
     transition is_some {

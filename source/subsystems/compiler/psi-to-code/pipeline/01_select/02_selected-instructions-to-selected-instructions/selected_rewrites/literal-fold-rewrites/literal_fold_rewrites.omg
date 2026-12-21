@@ -34,14 +34,14 @@ public machine lf_immediate_constraint_key(
 // 3. candidate_and_apply.omg
 public machine lf_producer_record_admits(
     literal: |ca|::InstRecord
-) -> bool {
+) -> bool8 {
     |ca|::producer_record_admits(literal)
 }
 
 // 4. pair_predicates.omg
 public machine lf_equality_sensing_reader(
     kind: u8
-) -> bool {
+) -> bool8 {
     |pp|::equality_sensing_reader(kind)
 }
 

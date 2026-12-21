@@ -165,12 +165,12 @@ public const OP_FAMILY_PACKED_BINARY16_CONVERT: u64 = 5u64;
 
 public data FloatClassificationResult [copy] {
     class_tag: u64;
-    is_negative: bool;
+    is_negative: bool8;
 }
 
 public data ElementViewFixedRangePlan [copy] {
-    emits_unconditional_trap: bool;
-    needs_runtime_end_check: bool;
+    emits_unconditional_trap: bool8;
+    needs_runtime_end_check: bool8;
     element_offset_bytes: u64;
     result_length: u64;
 }
@@ -178,7 +178,7 @@ public data ElementViewFixedRangePlan [copy] {
 public machine select_integer_arithmetic_opcode(
     wasm_value_kind: u64,
     arithmetic_operator: u64,
-    is_signed: bool
+    is_signed: bool8
 ) -> u64 {
     match wasm_value_kind == WASM_VALUE_I32 {
         true ->
@@ -279,7 +279,7 @@ public machine select_integer_bit_opcode(
 public machine select_integer_shift_opcode(
     wasm_value_kind: u64,
     shift_direction: u64,
-    is_signed: bool
+    is_signed: bool8
 ) -> u64 {
     match wasm_value_kind == WASM_VALUE_I32 {
         true ->
@@ -318,7 +318,7 @@ public machine select_integer_shift_opcode(
 public machine select_integer_comparison_opcode(
     wasm_value_kind: u64,
     comparison_operator: u64,
-    is_signed: bool
+    is_signed: bool8
 ) -> u64 {
     match wasm_value_kind == WASM_VALUE_I32 {
         true ->
@@ -643,7 +643,7 @@ public machine select_atomic_cmpxchg_subopcode(
 public machine classify_ieee_binary32_bits(
     raw_bits: u32
 ) -> FloatClassificationResult {
-    let raw_negative: bool = (raw_bits >> 31u32) != 0u32;
+    let raw_negative: bool8 = (raw_bits >> 31u32) != 0u32;
     let abs_bits: u32 = raw_bits & 0x7FFFFFFFu32;
     match abs_bits > 0x7F800000u32 {
         true -> FloatClassificationResult { class_tag: FLOAT_CLASS_NAN, is_negative: false },
@@ -666,7 +666,7 @@ public machine classify_ieee_binary32_bits(
 public machine classify_ieee_binary64_bits(
     raw_bits: u64
 ) -> FloatClassificationResult {
-    let raw_negative: bool = (raw_bits >> 63u64) != 0u64;
+    let raw_negative: bool8 = (raw_bits >> 63u64) != 0u64;
     let abs_bits: u64 = raw_bits & 0x7FFFFFFFFFFFFFFFu64;
     match abs_bits > 0x7FF0000000000000u64 {
         true -> FloatClassificationResult { class_tag: FLOAT_CLASS_NAN, is_negative: false },
@@ -690,9 +690,9 @@ public machine classify_ieee_binary64_bits(
 public machine plan_element_view_fixed_range(
     range_start: u64,
     range_end: u64,
-    has_known_fixed_length: bool,
+    has_known_fixed_length: bool8,
     known_fixed_length: u64,
-    is_dynamic_bounded_source: bool,
+    is_dynamic_bounded_source: bool8,
     element_stride_bytes: u64
 ) -> ElementViewFixedRangePlan
     requires range_start <= 0x00000000FFFFFFFFu64
@@ -705,11 +705,11 @@ public machine plan_element_view_fixed_range(
                 result_length: 0u64
             },
         false -> {
-            let static_oob: bool = match has_known_fixed_length {
+            let static_oob: bool8 = match has_known_fixed_length {
                 true -> range_end > known_fixed_length,
                 false -> false
             };
-            let runtime_check: bool = match has_known_fixed_length {
+            let runtime_check: bool8 = match has_known_fixed_length {
                 true -> false,
                 false -> is_dynamic_bounded_source
             };

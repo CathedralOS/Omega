@@ -121,7 +121,7 @@ public data SgReg [copy] {
     source_value: u64;
     param_index: u64;
     block_id: u64;
-    has_def_site: bool;
+    has_def_site: bool8;
     def_site: u64;
     entry_fixed_view: u64;
 }
@@ -159,7 +159,7 @@ public data SgConstraintRow [copy] {
 public data SgKeys [copy] {
     copy_i64: u64;
     copy_float64: u64;
-    has_copy_float64: bool;
+    has_copy_float64: bool8;
     float64_to_vec128: u64;
     incoming_float: u64;
     integer_carrier: u64;
@@ -177,12 +177,12 @@ public data SgKeys [copy] {
     store64: u64;
     add_shifted_left_i64: u64;
     crash: u64;
-    has_privileged_crash: bool;
+    has_privileged_crash: bool8;
     privileged_crash: u64;
 }
 
 public data SgScalarDef [copy] {
-    present: bool;
+    present: bool8;
     value_id: u64;
     reg_id: u64;
     def_site: u64;
@@ -190,7 +190,7 @@ public data SgScalarDef [copy] {
 }
 
 public data SgWideDef [copy] {
-    present: bool;
+    present: bool8;
     value_id: u64;
     slot_id: u64;
     def_site: u64;
@@ -206,14 +206,14 @@ public data SgLiveFloatEntry [copy] {
 
 public data SgEdgeWork [copy] {
     edge_id: u64;
-    wide_case_payload: bool;
+    wide_case_payload: bool8;
     prep_count: u64;
     cleanup_count: u64;
 }
 
 public data SgCallRecord [copy] {
     instruction_id: u64;
-    has_suspension_crossing: bool;
+    has_suspension_crossing: bool8;
 }
 
 public data SgForeignRecord [copy] {
@@ -251,7 +251,7 @@ public data OffsetAddrEntry [copy] {
 }
 
 public data BlockAddressTable [copy] {
-    has_block: bool;
+    has_block: bool8;
     block_id: u64;
     scaled_index_len: u64;
     scaled_indices: [ScaledIndexEntry; 16];
@@ -266,36 +266,36 @@ public data BlockAddressTable [copy] {
 public data SgBuilderConfig [copy] {
     arch: u64;
     target_id: u64;
-    has_installed_entry: bool;
+    has_installed_entry: bool8;
     installed_entry_target: u64;
     gpr_class: u64;
     float64_class: u64;
     vec128_class: u64;
-    has_exec_owner: bool;
+    has_exec_owner: bool8;
     exec_owner_view: u64;
     exec_owner_class: u64;
-    exec_owner_callee_saved: bool;
-    allow_vector128_copy: bool;
-    aarch64_neon_baseline: bool;
-    normalize_entry_integers: bool;
+    exec_owner_callee_saved: bool8;
+    allow_vector128_copy: bool8;
+    aarch64_neon_baseline: bool8;
+    normalize_entry_integers: bool8;
     keys: SgKeys;
 }
 
 public data SgBuilderState [copy] {
     cfg: SgBuilderConfig;
-    has_open_block: bool;
+    has_open_block: bool8;
     open_block_id: u64;
     reg_len: u64;
     inst_len: u64;
     pending_origin_len: u64;
     pending_origins: [u64; 32];
-    has_activation_owner: bool;
+    has_activation_owner: bool8;
     activation_owner_reg: u64;
     edge_work_len: u64;
     live_float_len: u64;
     pending_prov: SgProvenance;
     addrs: BlockAddressTable;
-    ok: bool;
+    ok: bool8;
     error_code: u64;
 }
 
@@ -306,13 +306,13 @@ public data ValueSequence [copy] {
 }
 
 public data SgCrashForm [copy] {
-    ok: bool;
+    ok: bool8;
     kind: SgInstKind;
     key: u64;
 }
 
 public data SgLookupReg [copy] {
-    found: bool;
+    found: bool8;
     reg_id: u64;
 }
 
@@ -321,15 +321,15 @@ public data SgEntryParamSpec [copy] {
     value_id: u64;
     def_site: u64;
     scalar_type: u64;
-    is_required: bool;
-    is_wide: bool;
-    is_stack: bool;
-    is_single_reg_zero: bool;
-    shape_matches: bool;
+    is_required: bool8;
+    is_wide: bool8;
+    is_stack: bool8;
+    is_single_reg_zero: bool8;
+    shape_matches: bool8;
     register_id: u64;
-    is_entry_vec_only: bool;
-    is_plan_float64: bool;
-    needs_carrier_norm: bool;
+    is_entry_vec_only: bool8;
+    is_plan_float64: bool8;
+    needs_carrier_norm: bool8;
 }
 
 public data SgBlockParamSpec [copy] {
@@ -340,14 +340,14 @@ public data SgBlockParamSpec [copy] {
     scalar_type: u64;
     wide_bit_width: u64;
     wide_slot_id: u64;
-    is_required: bool;
-    is_plan_float64: bool;
+    is_required: bool8;
+    is_plan_float64: bool8;
 }
 
 public data SgSourceConstOp [copy] {
     block_id: u64;
     op_id: u64;
-    is_unsigned_const: bool;
+    is_unsigned_const: bool8;
     value_id: u64;
     divisor: u64;
 }
@@ -413,7 +413,7 @@ public machine clear_address_table(
 
 public machine sync_address_table_block(
     t: @mutable BlockAddressTable,
-    has_block: bool,
+    has_block: bool8,
     block_id: u64
 ) {
     match t.has_block != has_block || (has_block && t.block_id != block_id) {
@@ -470,7 +470,7 @@ public machine push_scalar_def(
     reg_id: u64,
     def_site: u64,
     scalar_type: u64
-) -> bool {
+) -> bool8 {
     match value_id < table.length {
         false -> false,
         true -> {
@@ -514,7 +514,7 @@ public machine push_wide_def(
     slot_id: u64,
     def_site: u64,
     bit_width: u64
-) -> bool {
+) -> bool8 {
     match value_id < table.length {
         false -> false,
         true -> {
@@ -1007,7 +1007,7 @@ public machine alloc_result_register(
 
 machine is_call_kind(
     k: SgInstKind
-) -> bool {
+) -> bool8 {
     match k {
         SgInstKind::DirectCall -> true,
         SgInstKind::IndirectCall -> true,
@@ -1018,7 +1018,7 @@ machine is_call_kind(
 
 machine is_clears_addr_kind(
     k: SgInstKind
-) -> bool {
+) -> bool8 {
     match k {
         SgInstKind::DirectCall -> true,
         SgInstKind::IndirectCall -> true,
@@ -1031,7 +1031,7 @@ machine is_clears_addr_kind(
 
 machine is_store64_kind(
     k: SgInstKind
-) -> bool {
+) -> bool8 {
     match k {
         SgInstKind::Store64 -> true,
         _ -> false
@@ -1040,7 +1040,7 @@ machine is_store64_kind(
 
 machine is_normalized_foreign_kind(
     k: SgInstKind
-) -> bool {
+) -> bool8 {
     match k {
         SgInstKind::NormalizedForeignCall -> true,
         _ -> false
@@ -1048,7 +1048,7 @@ machine is_normalized_foreign_kind(
 }
 
 data CatalogLookup [copy] {
-    found: bool;
+    found: bool8;
     row: SgConstraintRow;
 }
 
@@ -1201,7 +1201,7 @@ machine inst_defines_vreg_loop(
     len: u64,
     idx: u64,
     vreg: u64
-) -> bool
+) -> bool8
     requires len <= ops.length
     requires idx <= len
     terminates by len - idx {
@@ -1267,8 +1267,8 @@ machine update_def_origins_loop(
                                     regs[op.vreg].origin_inst = inst_id;
                                 },
                                 SgRegOriginKind::AbiTransport -> {
-                                    let earlier_ok: bool = r.origin_inst < st.inst_len && r.origin_inst < insts.length;
-                                    let defined_earlier: bool = match earlier_ok {
+                                    let earlier_ok: bool8 = r.origin_inst < st.inst_len && r.origin_inst < insts.length;
+                                    let defined_earlier: bool8 = match earlier_ok {
                                         true -> {
                                             let ei: SgInst = insts[r.origin_inst];
                                             match ei.operand_count <= 6u64 {
@@ -1286,8 +1286,8 @@ machine update_def_origins_loop(
                                     }
                                 },
                                 SgRegOriginKind::StructuralObservation -> {
-                                    let earlier_ok: bool = r.origin_inst < st.inst_len && r.origin_inst < insts.length;
-                                    let defined_earlier: bool = match earlier_ok {
+                                    let earlier_ok: bool8 = r.origin_inst < st.inst_len && r.origin_inst < insts.length;
+                                    let defined_earlier: bool8 = match earlier_ok {
                                         true -> {
                                             let ei: SgInst = insts[r.origin_inst];
                                             match ei.operand_count <= 6u64 {
@@ -1352,7 +1352,7 @@ public machine builder_emit(
     imm0: u64,
     imm1: u64,
     prov: SgProvenance
-) -> bool {
+) -> bool8 {
     match !st.ok || st.inst_len >= insts.length {
         true -> {
             fail_sg(st, SG_ERR_CAPACITY);
@@ -1384,7 +1384,7 @@ public machine builder_emit(
                             eff_reg_len = append_u64_arr_loop(@mutable eff_regs[..], 0u64, operands, operands.length, 0u64);
 
                             // Suspension-crossing call: insert ActivationOwner right after leading Use operands.
-                            let is_susp_call: bool = is_call_kind(kind) && call_len > 0u64 && call_len <= calls.length && calls[call_len - 1u64].instruction_id == id
+                            let is_susp_call: bool8 = is_call_kind(kind) && call_len > 0u64 && call_len <= calls.length && calls[call_len - 1u64].instruction_id == id
                                 && calls[call_len - 1u64].has_suspension_crossing;
                             match is_susp_call {
                                 true ->
@@ -1727,7 +1727,7 @@ public machine builder_emit_integer(
     imm0: u64,
     imm1: u64,
     prov: SgProvenance
-) -> bool {
+) -> bool8 {
     let row_res: CatalogLookup = lookup_catalog_loop(catalog, 0u64, key);
     match !row_res.found || row_res.row.op_count > 6u64 || operands.length > 6u64 {
         true -> {
@@ -1774,7 +1774,7 @@ public machine seq_take_provenance(
 
 machine uses_extend_key(
     kind: SgInstKind
-) -> bool {
+) -> bool8 {
     match kind {
         SgInstKind::ExtendIntegerWord -> true,
         SgInstKind::TrailingZerosU64 -> true,
@@ -1954,7 +1954,7 @@ public machine builder_emit_frame_address(
     slot_id: u64,
     output: u64,
     prov: SgProvenance
-) -> bool {
+) -> bool8 {
     let ops: [u64; 1] = [output];
     let k_fa: u64 = st.cfg.keys.frame_address;
     builder_emit(st, regs, insts, catalog, calls, call_len, foreigns, SgInstKind::FrameAddress, k_fa, @ops[..], slot_kind, slot_id, prov)
@@ -1972,7 +1972,7 @@ public machine builder_emit_address_offset(
     offset: u64,
     output: u64,
     prov: SgProvenance
-) -> bool {
+) -> bool8 {
     let ops: [u64; 2] = [base, output];
     let k_ao: u64 = st.cfg.keys.address_offset;
     builder_emit(st, regs, insts, catalog, calls, call_len, foreigns, SgInstKind::AddressOffset, k_ao, @ops[..], offset, 0u64, prov)
@@ -1991,7 +1991,7 @@ public machine builder_emit_add_shifted_left_i64(
     shift: u64,
     output: u64,
     prov: SgProvenance
-) -> bool {
+) -> bool8 {
     let ops: [u64; 3] = [base, index, output];
     let k_asl: u64 = st.cfg.keys.add_shifted_left_i64;
     builder_emit_integer(st, regs, insts, catalog, calls, call_len, foreigns, SgInstKind::AddShiftedLeftI64, k_asl, @ops[..], shift, 0u64, prov)
@@ -2004,7 +2004,7 @@ public machine builder_emit_add_shifted_left_i64(
 
 machine is_power_of_two(
     v: u64
-) -> bool {
+) -> bool8 {
     v > 0u64 && (v & (v - 1u64)) == 0u64
 }
 
@@ -2034,7 +2034,7 @@ machine collect_remainder_masks_loop(
 }
 
 public machine collect_remainder_masks(
-    enabled: bool,
+    enabled: bool8,
     ops: @[SgSourceConstOp],
     out: @mutable [RemainderMaskEntry]
 ) -> u64 {
@@ -2131,7 +2131,7 @@ machine select_normal_entry_params_loop(
                                     fail_sg(st, SG_ERR_UNSUPPORTED_SHAPE);
                                 },
                                 false -> {
-                                    let is_float: bool = p.scalar_type == SCALAR_TYPE_F32 || p.scalar_type == SCALAR_TYPE_F64;
+                                    let is_float: bool8 = p.scalar_type == SCALAR_TYPE_F32 || p.scalar_type == SCALAR_TYPE_F64;
                                     let p_class: u64 = match is_float {
                                         true -> st.cfg.float64_class,
                                         false -> st.cfg.gpr_class
@@ -2335,7 +2335,7 @@ public machine select_entry_parameters(
     gpr_defs: @mutable [SgScalarDef],
     f64_defs: @mutable [SgScalarDef],
     live_floats: @mutable [SgLiveFloatEntry]
-) -> bool {
+) -> bool8 {
     match hw_entry != HW_KIND_NONE {
         true ->
             match st.cfg.arch != ARCH_X86_64 {
@@ -2599,7 +2599,7 @@ public machine register_block_parameters(
     gpr_defs: @mutable [SgScalarDef],
     f64_defs: @mutable [SgScalarDef],
     wide_defs: @mutable [SgWideDef]
-) -> bool {
+) -> bool8 {
     register_block_params_loop(st, params, 0u64, regs, gpr_defs, f64_defs, wide_defs);
     st.ok
 }
@@ -2607,9 +2607,9 @@ public machine register_block_parameters(
 public machine forward_dead_or_absorbed_operation(
     st: @mutable SgBuilderState,
     op_id: u64,
-    has_obligation: bool,
+    has_obligation: bool8,
     obligation_id: u64,
-    has_work: bool,
+    has_work: bool8,
     work_id: u64
 ) {
     match st.pending_prov.op_count < 8u64 {
@@ -2641,7 +2641,7 @@ public machine forward_dead_or_absorbed_operation(
 machine check_block_ids_are_positions_loop(
     blocks: @[SgSelectedBlockSummary],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <=
     blocks.length
     terminates by
@@ -2660,7 +2660,7 @@ machine check_reg_ids_are_positions_loop(
     regs: @[SgReg],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= regs.length
     requires idx <= len
     terminates by len - idx {
@@ -2678,7 +2678,7 @@ public machine verify_ids_are_positions(
     blocks: @[SgSelectedBlockSummary],
     regs: @[SgReg],
     reg_len: u64
-) -> bool {
+) -> bool8 {
     match reg_len > regs.length {
         true -> false,
         false -> check_block_ids_are_positions_loop(blocks, 0u64) && check_reg_ids_are_positions_loop(regs, reg_len, 0u64)
@@ -2688,7 +2688,7 @@ public machine verify_ids_are_positions(
 machine check_strictly_increasing_u64_loop(
     ids: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= ids.length
     terminates by ids.length - idx {
     match ids.length < 2u64 || idx >= ids.length - 1u64 {
@@ -2703,7 +2703,7 @@ machine check_strictly_increasing_u64_loop(
 
 public machine validate_structural_block_param_ids(
     sorted_block_ids: @[u64]
-) -> bool {
+) -> bool8 {
     check_strictly_increasing_u64_loop(sorted_block_ids, 0u64)
 }
 

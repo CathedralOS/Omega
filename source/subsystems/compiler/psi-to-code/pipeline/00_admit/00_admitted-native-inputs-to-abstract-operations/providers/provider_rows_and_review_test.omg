@@ -13,7 +13,7 @@ public machine run_admit_provider_rows_and_review_test<const Test: AdmitProvider
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {

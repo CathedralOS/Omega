@@ -24,13 +24,13 @@ public data PointerBinding [copy] {
 }
 
 public data OptionalU64 [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
 public data FragmentLocation [copy] {
-    is_register_or_stack: bool;
-    is_gpr: bool;
+    is_register_or_stack: bool8;
+    is_gpr: bool8;
     value_byte_offset: u64;
     byte_size: u64;
 }
@@ -40,7 +40,7 @@ public data TransportFragmentEntry [copy] {
     byte_offset: u64;
     byte_size: u64;
     register_id: u64;
-    class_matches: bool;
+    class_matches: bool8;
 }
 
 public data LeafCopyStrategy [copy] {
@@ -61,7 +61,7 @@ public data DeferredReseatOutcome [copy] {
 
 public machine is_aliasing_multiplicity(
     kind: StorageMultiplicityKind
-) -> bool {
+) -> bool8 {
     match kind {
         StorageMultiplicityKind::Unrestricted -> true,
         StorageMultiplicityKind::Affine -> true,
@@ -109,7 +109,7 @@ public machine lower_bound_u64(
 public machine sorted_contains_u64(
     sorted: @[u64],
     target: u64
-) -> bool {
+) -> bool8 {
     let idx: u64 = lower_bound_u64(sorted, target);
     match idx < sorted.length {
         false -> false,
@@ -120,7 +120,7 @@ public machine sorted_contains_u64(
 machine u64_slice_non_decreasing_loop(
     sorted: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= sorted.length
     terminates by sorted.length - idx {
     match idx >= sorted.length {
@@ -136,7 +136,7 @@ machine u64_slice_non_decreasing_loop(
 machine deferred_strictly_ascending_loop(
     entries: @[DeferredLocalEntry],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= entries.length
     terminates by entries.length - idx {
     match idx >= entries.length {
@@ -152,7 +152,7 @@ machine deferred_strictly_ascending_loop(
 public machine has_sole_store_sorted(
     sorted_stored_ids: @[u64],
     target: u64
-) -> bool {
+) -> bool8 {
     match u64_slice_non_decreasing_loop(sorted_stored_ids, 0u64) {
         false -> false,
         true -> {
@@ -219,7 +219,7 @@ public machine is_immutable_source(
     sorted_mutated: @[u64],
     sorted_deferred: @[DeferredLocalEntry],
     slot_id: u64
-) -> bool {
+) -> bool8 {
     match u64_slice_non_decreasing_loop(sorted_mutated, 0u64) && deferred_strictly_ascending_loop(sorted_deferred, 0u64) {
         false -> false,
         true ->
@@ -234,7 +234,7 @@ public machine is_fragment_eligible(
     sorted_mutated: @[u64],
     sorted_needs_memory_home: @[u64],
     slot_id: u64
-) -> bool {
+) -> bool8 {
     match u64_slice_non_decreasing_loop(sorted_mutated, 0u64) && u64_slice_non_decreasing_loop(sorted_needs_memory_home, 0u64) {
         false -> false,
         true ->
@@ -249,7 +249,7 @@ public machine is_deferred_establish(
     sorted_deferred: @[DeferredLocalEntry],
     op_id: u64,
     slot_id: u64
-) -> bool {
+) -> bool8 {
     match deferred_strictly_ascending_loop(sorted_deferred, 0u64) {
         false -> false,
         true -> {
@@ -267,7 +267,7 @@ public machine is_deferred_store(
     op_id: u64,
     dest_id: u64,
     src_id: u64
-) -> bool {
+) -> bool8 {
     match deferred_strictly_ascending_loop(sorted_deferred, 0u64) {
         false -> false,
         true -> {
@@ -283,7 +283,7 @@ public machine is_deferred_store(
 public machine is_direct_fragment_scalar_read_lane_ok(
     byte_offset: u64,
     byte_size: u64
-) -> bool
+) -> bool8
     requires byte_offset <= 1073741824u64
     requires byte_size <= 1073741824u64 {
     match byte_size > 0u64 {
@@ -313,7 +313,7 @@ machine call_arg_locations_ok_loop(
     total_bytes: u64,
     idx: u64,
     covered_mask: u64
-) -> bool
+) -> bool8
     requires idx <= locations.length
     requires total_bytes > 0u64 && total_bytes <= 16u64
     terminates by locations.length - idx {
@@ -352,9 +352,9 @@ machine call_arg_locations_ok_loop(
 
 public machine is_fragment_compatible_call_argument(
     total_bytes: u64,
-    is_indirect: bool,
+    is_indirect: bool8,
     locations: @[FragmentLocation]
-) -> bool {
+) -> bool8 {
     match total_bytes == 0u64 || total_bytes > 16u64 {
         true -> false,
         false ->
@@ -369,9 +369,9 @@ machine return_locations_ok_loop(
     locations: @[FragmentLocation],
     total_bytes: u64,
     idx: u64,
-    seen_low: bool,
-    seen_high: bool
-) -> bool
+    seen_low: bool8,
+    seen_high: bool8
+) -> bool8
     requires idx <= locations.length
     requires total_bytes > 0u64 && total_bytes <= 16u64
     terminates by locations.length - idx {
@@ -384,8 +384,8 @@ machine return_locations_ok_loop(
             };
             let off: u64 = locations[idx].value_byte_offset;
             let sz: u64 = locations[idx].byte_size;
-            let low_match: bool = off == 0u64 && sz == low_size;
-            let high_match: bool = off == 8u64 && total_bytes > 8u64 && sz == (total_bytes - 8u64);
+            let low_match: bool8 = off == 0u64 && sz == low_size;
+            let high_match: bool8 = off == 8u64 && total_bytes > 8u64 && sz == (total_bytes - 8u64);
             match locations[idx].is_register_or_stack {
                 false -> false,
                 true ->
@@ -411,11 +411,11 @@ machine return_locations_ok_loop(
 }
 
 public machine is_return_placement_fragment_compatible(
-    is_direct_fragments: bool,
-    is_indirect_result: bool,
+    is_direct_fragments: bool8,
+    is_indirect_result: bool8,
     total_bytes: u64,
     locations: @[FragmentLocation]
-) -> bool {
+) -> bool8 {
     match !is_direct_fragments || is_indirect_result || total_bytes == 0u64 || total_bytes > 16u64 || locations.length == 0u64 {
         true -> false,
         false -> return_locations_ok_loop(locations, total_bytes, 0u64, false, false)
@@ -425,7 +425,7 @@ public machine is_return_placement_fragment_compatible(
 public machine is_packed_gpr_return_layout(
     result_bytes: u64,
     locations: @[FragmentLocation]
-) -> bool {
+) -> bool8 {
     match result_bytes == 16u64 {
         true ->
             match locations.length == 2u64 {
@@ -447,11 +447,11 @@ public machine is_packed_gpr_return_layout(
 }
 
 public machine same_block_leaf_copy_last_use_safe(
-    last_mutates_memory: bool,
-    last_is_call: bool,
-    all_call_args_owned: bool,
-    has_access_binding: bool
-) -> bool {
+    last_mutates_memory: bool8,
+    last_is_call: bool8,
+    all_call_args_owned: bool8,
+    has_access_binding: bool8
+) -> bool8 {
     match last_mutates_memory {
         false -> true,
         true -> last_is_call && all_call_args_owned && !has_access_binding
@@ -494,16 +494,16 @@ public machine unique_pointer_for_slot(
 }
 
 public machine can_alias_immutable_copy(
-    is_whole: bool,
+    is_whole: bool8,
     byte_offset: u64,
     copy_bytes: u64,
     copy_align: u64,
     src_bytes: u64,
     src_align: u64,
-    readable: bool,
-    has_pointer_slots: bool,
-    has_elements: bool
-) -> bool
+    readable: bool8,
+    has_pointer_slots: bool8,
+    has_elements: bool8
+) -> bool8
     requires byte_offset <= 1073741824u64
     requires copy_bytes <= 1073741824u64 {
     match copy_bytes == 0u64 || copy_align == 0u64 || src_align < copy_align {
@@ -522,10 +522,10 @@ machine validate_contiguous_fragments_loop(
     start_offset: u64,
     cursor: u64,
     end_offset: u64,
-    has_prev_slot: bool,
+    has_prev_slot: bool8,
     prev_slot_end: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= sorted_fragments.length
     requires start_offset <= cursor && cursor <= end_offset
     requires end_offset <= 1073741824u64
@@ -548,7 +548,7 @@ machine validate_contiguous_fragments_loop(
                 true -> {
                     let f_off: u64 = sorted_fragments[idx].byte_offset;
                     let f_sz: u64 = sorted_fragments[idx].byte_size;
-                    let class_ok: bool = sorted_fragments[idx].class_matches;
+                    let class_ok: bool8 = sorted_fragments[idx].class_matches;
                     match !class_ok || f_sz == 0u64 || f_off > end_offset || f_sz > end_offset || (has_prev_slot && f_off < prev_slot_end) {
                         true -> false,
                         false -> {
@@ -597,7 +597,7 @@ public machine validate_contiguous_fragment_coverage(
     target_slot: u64,
     start_offset: u64,
     total_bytes: u64
-) -> bool
+) -> bool8
     requires start_offset <= 536870912u64
     requires total_bytes <= 536870912u64 {
     match total_bytes == 0u64 {
@@ -607,10 +607,10 @@ public machine validate_contiguous_fragment_coverage(
 }
 
 public machine select_leaf_copy_strategy(
-    shared_param_alias_ok: bool,
-    immutable_alias_ok: bool,
-    fragment_alias_ok: bool,
-    same_block_alias_ok: bool
+    shared_param_alias_ok: bool8,
+    immutable_alias_ok: bool8,
+    fragment_alias_ok: bool8,
+    same_block_alias_ok: bool8
 ) -> LeafCopyStrategy {
     match shared_param_alias_ok {
         true -> LeafCopyStrategy::SharedParameterAlias,
@@ -632,10 +632,10 @@ public machine select_leaf_copy_strategy(
 
 public machine classify_deferred_reseat(
     byte_size: u64,
-    is_deferred: bool,
-    has_unique_pointer: bool,
-    has_fragments: bool,
-    has_packed_vector: bool
+    is_deferred: bool8,
+    has_unique_pointer: bool8,
+    has_fragments: bool8,
+    has_packed_vector: bool8
 ) -> DeferredReseatOutcome {
     match byte_size == 0u64 {
         true -> DeferredReseatOutcome::ZeroSizeElided,
@@ -673,21 +673,21 @@ public data ReseatTransferMode [copy] {
 
 // Mirrors `leaf_copy.rs::owned_parameter_copy`.
 public machine is_owned_parameter_copy_candidate(
-    is_whole_ordinary_path: bool,
+    is_whole_ordinary_path: bool8,
     byte_offset: u64,
     runtime_index_count: u64,
-    has_claims: bool,
-    has_qualification_establishments: bool,
+    has_claims: bool8,
+    has_qualification_establishments: bool8,
     result_multiplicity: StorageMultiplicityKind,
-    source_is_parameter: bool,
+    source_is_parameter: bool8,
     source_access: StorageAccessKind,
-    source_type_matches_result: bool
-) -> bool {
-    let result_unrestricted: bool = match result_multiplicity {
+    source_type_matches_result: bool8
+) -> bool8 {
+    let result_unrestricted: bool8 = match result_multiplicity {
         StorageMultiplicityKind::Unrestricted -> true,
         _ -> false
     };
-    let source_owned: bool = match source_access {
+    let source_owned: bool8 = match source_access {
         StorageAccessKind::Owned -> true,
         _ -> false
     };
@@ -712,7 +712,7 @@ machine all_strides_aligned_loop(
     strides: @[u64],
     required_alignment: u64,
     stride_index: u64
-) -> bool
+) -> bool8
     requires required_alignment > 0u64
     requires stride_index <= strides.length
     terminates by strides.length - stride_index {
@@ -728,21 +728,21 @@ machine all_strides_aligned_loop(
 
 // Mirrors `leaf_copy.rs::same_block_leaf_copy_alias` geometry & alignment gates.
 public machine can_alias_same_block_leaf_copy(
-    is_whole_path: bool,
+    is_whole_path: bool8,
     byte_offset: u64,
     copy_byte_size: u64,
     copy_alignment: u64,
     source_byte_size: u64,
     source_alignment: u64,
-    source_is_view_descriptor: bool,
-    projection_readable: bool,
-    has_scalar_descriptor_slot: bool,
-    runtime_indices_match_geometry: bool,
+    source_is_view_descriptor: bool8,
+    projection_readable: bool8,
+    has_scalar_descriptor_slot: bool8,
+    runtime_indices_match_geometry: bool8,
     backing_kind: RegionBackingKind,
     element_alignment: u64,
     region_alignment: u64,
     runtime_index_strides: @[u64]
-) -> bool {
+) -> bool8 {
     match copy_byte_size == 0u64 || copy_alignment == 0u64 {
         true -> false,
         false ->
@@ -765,9 +765,9 @@ public machine can_alias_same_block_leaf_copy(
 
 // Mirrors `leaf_copy.rs::reseat` transfer dispatch after destination address calculation.
 public machine select_reseat_transfer_mode(
-    has_source_home_pointer: bool,
-    streaming_requested: bool,
-    streaming_copy_supported: bool
+    has_source_home_pointer: bool8,
+    streaming_requested: bool8,
+    streaming_copy_supported: bool8
 ) -> ReseatTransferMode {
     match has_source_home_pointer {
         false -> ReseatTransferMode::FragmentCopy,
@@ -783,9 +783,9 @@ machine fragments_need_offset_sort_loop(
     fragments: @[TransportFragmentEntry],
     target_slot: u64,
     fragment_index: u64,
-    seen_any: bool,
+    seen_any: bool8,
     previous_offset: u64
-) -> bool
+) -> bool8
     requires fragment_index <= fragments.length
     terminates by fragments.length - fragment_index {
     match fragment_index == fragments.length {
@@ -808,6 +808,6 @@ machine fragments_need_offset_sort_loop(
 public machine fragments_need_offset_sort(
     fragments: @[TransportFragmentEntry],
     target_slot: u64
-) -> bool {
+) -> bool8 {
     fragments_need_offset_sort_loop(fragments, target_slot, 0u64, false, 0u64)
 }

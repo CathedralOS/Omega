@@ -20,7 +20,7 @@ public data TiedTableCounts [copy] {
 machine edge_less(
     a: TiedEdge,
     b: TiedEdge
-) -> bool {
+) -> bool8 {
     transition (a.source < b.source) {
         true -> true,
         false -> {
@@ -37,7 +37,7 @@ machine edge_less(
 machine edge_eq(
     a: TiedEdge,
     b: TiedEdge
-) -> bool {
+) -> bool8 {
     a.source == b.source && a.definition == b.definition
 }
 
@@ -45,7 +45,7 @@ machine edges_non_decreasing(
     edges: @[TiedEdge],
     len: u64,
     edge_index: u64
-) -> bool
+) -> bool8
     requires len <= edges.length && edge_index >= 1u64 && edge_index <= len
     terminates by len - edge_index {
     match edge_index < len {
@@ -175,7 +175,7 @@ machine u32_non_decreasing(
     regs: @[u32],
     len: u64,
     reg_index: u64
-) -> bool
+) -> bool8
     requires len <= regs.length && reg_index >= 1u64 && reg_index <= len
     terminates by len - reg_index {
     match reg_index < len {
@@ -325,7 +325,7 @@ machine find_edge_loop(
     len: u64,
     target: TiedEdge,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= edges.length && idx <= len
     terminates by len - idx {
     transition (idx >= len) {
@@ -517,7 +517,7 @@ machine find_edge_sorted(
     low: u64,
     span: u64,
     target: TiedEdge
-) -> bool
+) -> bool8
     requires low <= edges.length && span <= edges.length - low
     terminates by span {
     transition span == 0u64 {
@@ -691,7 +691,7 @@ public machine tied_contains(
     regs: @[u32],
     reg_len: u64,
     register: u32
-) -> bool
+) -> bool8
     requires reg_len <= regs.length {
     let idx: u64 = find_u32_loop(regs, reg_len, register, 0u64);
     idx < reg_len
@@ -701,7 +701,7 @@ public machine tied_contains_sorted(
     regs: @[u32],
     reg_len: u64,
     register: u32
-) -> bool
+) -> bool8
     requires reg_len <= regs.length {
     find_u32_sorted(@regs[0u64..reg_len], 0u64, reg_len, register) < reg_len
 }
@@ -714,9 +714,9 @@ public machine is_only_early_definition(
     reg_len: u64,
     source: u32,
     definition: u32
-) -> bool
+) -> bool8
     requires edge_len <= edges.length && reg_len <= regs.length && reg_len <= comps.length {
-    let has_edge: bool = find_edge_loop(edges, edge_len, TiedEdge { source: source, definition: definition }, 0u64);
+    let has_edge: bool8 = find_edge_loop(edges, edge_len, TiedEdge { source: source, definition: definition }, 0u64);
     transition (!has_edge) {
         true -> false,
         false -> {
@@ -745,9 +745,9 @@ public machine is_only_early_definition_sorted(
     reg_len: u64,
     source: u32,
     definition: u32
-) -> bool
+) -> bool8
     requires edge_len <= edges.length && reg_len <= regs.length && reg_len <= comps.length {
-    let has_edge: bool = find_edge_sorted(@edges[0u64..edge_len], 0u64, edge_len, TiedEdge { source: source, definition: definition });
+    let has_edge: bool8 = find_edge_sorted(@edges[0u64..edge_len], 0u64, edge_len, TiedEdge { source: source, definition: definition });
     transition (!has_edge) {
         true -> false,
         false -> {

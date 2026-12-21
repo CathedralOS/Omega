@@ -35,7 +35,7 @@ public machine copy_and_extension_admit_copy_removal_into(
     base_scan_steps: u64,
     budget_limit: u64,
     out_uses: @mutable [|cr|::CopyUse],
-    in_home_scratch: @mutable [bool]
+    in_home_scratch: @mutable [bool8]
 ) -> |cr|::CopyRemovalAdmission {
     |cr|::admit_copy_removal_into(insts, operands, vregs, spill_slots, successor_bindings, copy_id, base_scan_steps, budget_limit, out_uses, in_home_scratch)
 }

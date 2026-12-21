@@ -24,7 +24,7 @@ public machine with_value_ranges_bufs<const Test: ValueRangesTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -196,7 +196,7 @@ machine fill_sparse_vregs_and_ranges(
     vreg_ids: @mutable [u32],
     idx: u64,
     count: u64,
-    reverse_vregs: bool
+    reverse_vregs: bool8
 )
     requires count <= reg_ranges.length && count <= vreg_ids.length && idx <= count && count <= 1024u64
     terminates by count - idx {

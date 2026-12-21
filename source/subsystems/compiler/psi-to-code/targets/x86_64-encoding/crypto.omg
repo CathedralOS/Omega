@@ -18,7 +18,7 @@ public data CryptoInstruction [copy] {
 }
 
 public data DecodedCryptoInsn [copy] {
-    ok: bool;
+    ok: bool8;
     insn: CryptoInstruction;
     consumed: u64;
 }
@@ -54,7 +54,7 @@ public machine encode_crypto_instruction(
     match insn.destination_xmm < 16u8 && insn.source_xmm < 16u8 && opcode != 0u8 {
         false -> |pt|::encoded_fail(),
         true -> {
-            let aes_prefix: bool = insn.operation <= CRYPTO_AES_DECRYPT_LAST_ROUND;
+            let aes_prefix: bool8 = insn.operation <= CRYPTO_AES_DECRYPT_LAST_ROUND;
             let rex_r: u8 = match insn.destination_xmm >= 8u8 {
                 true -> 4u8,
                 _ -> 0u8
@@ -97,13 +97,13 @@ public machine decode_crypto_instruction(
     match bytes.length < 4u64 {
         true -> decoded_crypto_fail(),
         false -> {
-            let aes_prefix: bool = bytes[0u64] == 102u8;
+            let aes_prefix: bool8 = bytes[0u64] == 102u8;
             let after_prefix: u64 = match aes_prefix {
                 true -> 1u64,
                 _ -> 0u64
             };
             let maybe_rex: u8 = bytes[after_prefix];
-            let has_rex: bool = maybe_rex == 65u8 || maybe_rex == 68u8 || maybe_rex == 69u8;
+            let has_rex: bool8 = maybe_rex == 65u8 || maybe_rex == 68u8 || maybe_rex == 69u8;
             let rex: u8 = match has_rex {
                 true -> maybe_rex,
                 _ -> 0u8
@@ -129,7 +129,7 @@ public machine decode_crypto_instruction(
     }
 
     machine decode_crypto_op(
-        aes_prefix: bool,
+        aes_prefix: bool8,
         rex: u8,
         opcode: u8,
         modrm: u8,

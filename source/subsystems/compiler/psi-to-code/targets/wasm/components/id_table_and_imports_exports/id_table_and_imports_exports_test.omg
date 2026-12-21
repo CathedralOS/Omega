@@ -13,7 +13,7 @@ public machine run_wasm_id_table_and_imports_exports_test<const Test: BackendWas
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {
@@ -29,13 +29,13 @@ public machine test_sorted_ids_preserve_slots_and_replace_in_a_full_prefix()
     satisfies BackendWasmIdTableAndImportsExportsTests::run
     crashes? Trap {
     mutable rows: [|wasm_mod|::FlatIdEntry; 3];
-    require_true(|wasm_mod|::insert_id(@mutable rows[..], 0, 700, 0) in |wasm_mod|::IdInsertion::Inserted);
-    require_true(|wasm_mod|::insert_id(@mutable rows[..], 1, 2, 1) in |wasm_mod|::IdInsertion::Inserted);
-    require_true(|wasm_mod|::insert_id(@mutable rows[..], 2, 51, 2) in |wasm_mod|::IdInsertion::Inserted);
+    require_true((|wasm_mod|::insert_id(@mutable rows[..], 0, 700, 0) in |wasm_mod|::IdInsertion::Inserted) == true);
+    require_true((|wasm_mod|::insert_id(@mutable rows[..], 1, 2, 1) in |wasm_mod|::IdInsertion::Inserted) == true);
+    require_true((|wasm_mod|::insert_id(@mutable rows[..], 2, 51, 2) in |wasm_mod|::IdInsertion::Inserted) == true);
     require_true(rows[0].value == 1 && rows[1].value == 2 && rows[2].value == 0);
     require_true(|wasm_mod|::flat_id_position(@rows[..], 1) == 0 && |wasm_mod|::flat_id_position(@rows[..], 52) == 2);
     require_true(|wasm_mod|::flat_id_position(@rows[..2], 700) == 2);
-    require_true(|wasm_mod|::insert_id(@mutable rows[..], 3, 44, 7) in |wasm_mod|::IdInsertion::Full);
+    require_true((|wasm_mod|::insert_id(@mutable rows[..], 3, 44, 7) in |wasm_mod|::IdInsertion::Full) == true);
     match |wasm_mod|::insert_id(@mutable rows[..], 3, 51, 19) {
         |wasm_mod|::IdInsertion::Replaced { previous } -> require_true(previous == 2),
         _ -> {
@@ -51,7 +51,7 @@ public machine test_flat_id_map_and_flat_set_operations()
     mutable map: |wasm_mod|::FlatIdMapTable;
     |wasm_mod|::flat_id_map_reset(@mutable map);
 
-    mutable replaced: bool = false;
+    mutable replaced: bool8 = false;
     mutable prev: u64 = 0u64;
     |wasm_mod|::flat_id_map_insert(@mutable map, 10u64, 100u64, @mutable replaced, @mutable prev);
     require_true(!replaced);
@@ -62,7 +62,7 @@ public machine test_flat_id_map_and_flat_set_operations()
     |wasm_mod|::flat_id_map_insert(@mutable map, 20u64, 222u64, @mutable replaced, @mutable prev);
     require_true(replaced && prev == 200u64 && map.entry_count == 3u64);
 
-    mutable found: bool = false;
+    mutable found: bool8 = false;
     mutable val: u64 = 0u64;
     |wasm_mod|::flat_id_map_get(@map, 20u64, @mutable found, @mutable val);
     require_true(found && val == 222u64);
@@ -92,7 +92,7 @@ public machine test_import_plan_dedup_proc_exit_and_boundary_sig()
     require_true(plan.unique_import_count == 2u64 && plan.entry_count == 3u64);
     require_true(plan.entry_func_indices[0u64] == 0u64 && plan.entry_func_indices[1u64] == 0u64);
 
-    mutable found_exit: bool = false;
+    mutable found_exit: bool8 = false;
     mutable exit_func: u64 = 0u64;
     |wasm_mod|::import_plan_proc_exit_func(@plan, @mutable found_exit, @mutable exit_func);
     require_true(found_exit && exit_func == 1u64);
@@ -257,7 +257,7 @@ public machine test_unbounded_id_table_imports_and_boundary_sig_slices()
     let final_unique_count: u64 = unique_import_count;
     require_true(final_unique_count == 24u64 && entry_count == 25u64 && by_boundary_count == 25u64);
 
-    mutable found_exit: bool = false;
+    mutable found_exit: bool8 = false;
     mutable exit_func: u64 = 0u64;
     |wasm_mod|::import_plan_proc_exit_func_slice(@by_module_name[..], @mutable found_exit, @mutable exit_func);
     require_true(found_exit && exit_func == 23u64);

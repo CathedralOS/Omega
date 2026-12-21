@@ -58,7 +58,7 @@ public data CanonicalNativeWorkspace {
 // After a successful emission the caller can inspect the completed
 // allocation without taking a dependency on the bound machine representation.
 public data AllocationSummary [copy] {
-    admitted: bool;
+    admitted: bool8;
     function_count: u64;
     allocated_vreg_count: u64;
 }
@@ -70,7 +70,7 @@ public machine allocation_summary(
 }
 
 public data CanonicalNativeResult [copy] {
-    admitted: bool;
+    admitted: bool8;
     failed_stage: u8;
     status_code: u32;
     refusal_site: u64;
@@ -122,7 +122,7 @@ machine run_canonical_native_pipeline(
         |abstract_ir|::EntryInput::Published { entry } -> entry,
         _ -> |publication|::PublishedEntry { .. }
     };
-    let stack_target: bool = |target_profile_mod|::profile_is_wasm(selected_profile);
+    let stack_target: bool8 = |target_profile_mod|::profile_is_wasm(selected_profile);
     transition {
         (published.target_profile != 0 && published.target_profile != selected_profile) || stack_target != (input.target_arch == |abstract_ir|::TARGET_ARCH_WASM) ->
             CanonicalNativeResult {
@@ -187,7 +187,7 @@ public machine verify_native_executable(
     emission: CanonicalNativeResult,
     patched_text: @[u8],
     image_output: @[u8]
-) -> bool {
+) -> bool8 {
     match !emission.admitted || emission.failed_stage != STAGE_NONE || emission.status_code != EMIT_OK || emission.image_byte_length > image_output.length {
         true -> false,
         false -> {
@@ -379,7 +379,7 @@ machine compile_batches(
 
 public machine dense_value_by_address(
     row: |inputs|::Input
-) -> bool {
+) -> bool8 {
     |dv|::by_address(row)
 }
 
@@ -413,6 +413,6 @@ public machine bind_zeroed_record(
     place: u64,
     reg: u64,
     count: u64
-) -> bool {
+) -> bool8 {
     |zrf|::bind_record(locals, place, reg, count)
 }

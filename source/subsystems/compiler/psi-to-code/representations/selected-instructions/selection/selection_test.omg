@@ -13,7 +13,7 @@ public machine run_selected_instruction_body_test<const Test: SelectedInstructio
 }
 
 machine require_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     transition condition {

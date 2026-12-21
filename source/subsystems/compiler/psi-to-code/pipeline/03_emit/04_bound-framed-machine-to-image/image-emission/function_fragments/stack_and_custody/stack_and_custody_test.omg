@@ -13,7 +13,7 @@ public machine run_stack_and_custody_test<const Test: StackAndCustodyTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

@@ -55,7 +55,7 @@ public data CallingAbiSpec [copy] {
     boundary_id: u64;
     abi_id: u64;
     requirement_identity: u64;
-    matches_declaration: bool;
+    matches_declaration: bool8;
     operands_start: u64;
     operands_len: u64;
     callback_formals_start: u64;
@@ -88,9 +88,9 @@ public data EvaluatedReceiptSpec [copy] {
     origin_requirement_id: u64;
     provider_binding_digest: u64;
     mechanism_value: u64;
-    has_producer_package: bool;
-    producer_valid: bool;
-    has_build_origin: bool;
+    has_producer_package: bool8;
+    producer_valid: bool8;
+    has_build_origin: bool8;
     mechanism_kind: u8;
 }
 
@@ -141,17 +141,17 @@ public data DirectBoundaryLeafSpec [copy] {
     checked_provider_decl_id: u64;
     checked_provider_id: u64;
     checked_machine_id: u64;
-    satisfied_schema_valid: bool;
-    has_provider_declaration: bool;
-    has_row_calling_signature: bool;
+    satisfied_schema_valid: bool8;
+    has_provider_declaration: bool8;
+    has_row_calling_signature: bool8;
     row_binding_kind: u8;
-    plan_has_receivers: bool;
-    plan_has_calling_apps: bool;
-    plan_has_original_coord: bool;
+    plan_has_receivers: bool8;
+    plan_has_calling_apps: bool8;
+    plan_has_original_coord: bool8;
     float_realization_kind: u8;
     execution_kind: u8;
     foreign_mechanism_kind: u8;
-    has_intrinsic_id: bool;
+    has_intrinsic_id: bool8;
 }
 
 public data LookupResult [copy] {
@@ -178,7 +178,7 @@ machine u64_in_slice_loop(
     len: u64,
     val: u64,
     i: u64
-) -> bool
+) -> bool8
     requires start <= arr.length && len <= arr.length - start && i <= len
     terminates by len - i {
     transition i < len {
@@ -196,7 +196,7 @@ public machine leaf_matches_any_requirement(
     leaf: DirectBoundaryLeafSpec,
     unbound: @[u64],
     unbound_len: u64
-) -> bool
+) -> bool8
     requires unbound_len <= unbound.length {
     transition leaf.row_count == 0u64 || unbound_len == 0u64 {
         true -> false,
@@ -208,7 +208,7 @@ public machine leaf_matches_any_sorted_requirement(
     leaf: DirectBoundaryLeafSpec,
     sorted_unbound: @[u64],
     unbound_len: u64
-) -> bool
+) -> bool8
     requires unbound_len <= sorted_unbound.length {
     transition leaf.row_count == 0u64 || unbound_len == 0u64 {
         true -> false,
@@ -288,18 +288,18 @@ machine check_abi_operands_loop(
     cb_start: u64,
     cb_len: u64,
     ord: u64
-) -> bool
+) -> bool8
     requires op_start <= operands.length && op_len <= operands.length - op_start
     requires cb_start <= cb_formals.length && cb_len <= cb_formals.length - cb_start
     requires ord <= method_arg_count
     terminates by method_arg_count - ord {
     transition ord < method_arg_count {
         true -> {
-            let in_ops: bool = u64_in_slice_loop(operands, op_start, op_len, ord, 0u64);
+            let in_ops: bool8 = u64_in_slice_loop(operands, op_start, op_len, ord, 0u64);
             transition in_ops {
                 true -> check_abi_operands_loop(method_arg_count, operands, op_start, op_len, cb_formals, cb_start, cb_len, ord + 1u64),
                 _ -> {
-                    let is_cb: bool = u64_in_slice_loop(cb_formals, cb_start, cb_len, ord, 0u64);
+                    let is_cb: bool8 = u64_in_slice_loop(cb_formals, cb_start, cb_len, ord, 0u64);
                     transition is_cb {
                         true -> check_abi_operands_loop(method_arg_count, operands, op_start, op_len, cb_formals, cb_start, cb_len, ord + 1u64),
                         _ -> false
@@ -344,7 +344,7 @@ public machine declared_calling_abi(
                                             transition op_l > abi_operands.length - op_s || cb_l > abi_cb_formals.length - cb_s {
                                                 true -> LookupResult { status: DB_ERR_OMITTED_STATIC_OPERAND, index: 0u64 },
                                                 _ -> {
-                                                    let ops_ok: bool = match b.method_argument_count == 0u64 {
+                                                    let ops_ok: bool8 = match b.method_argument_count == 0u64 {
                                                         true -> true,
                                                         _ ->
                                                             match b.method_argument_count <= 64u64 {
@@ -494,7 +494,7 @@ public machine declared_schema(
         true -> LookupResult { status: DB_ERR_ABSENT_BOUNDARY, index: 0u64 },
         _ -> {
             let b: |sch|::BoundaryDeclInput = boundaries[bidx];
-            let ordinary_trait: bool = b.kind == |sch|::BKIND_TRAIT && b.role == |sch|::BROLE_CALLABLE && !b.has_numeric_intrinsic && b.has_declaration
+            let ordinary_trait: bool8 = b.kind == |sch|::BKIND_TRAIT && b.role == |sch|::BROLE_CALLABLE && !b.has_numeric_intrinsic && b.has_declaration
                 && b.execution_kind == |sch|::EXEC_PROVIDER;
             transition !ordinary_trait {
                 true -> LookupResult { status: DB_ERR_NOT_ORDINARY_TRAIT, index: 0u64 },
@@ -569,7 +569,7 @@ public machine declared_schema(
 machine boundary_matches_leaf_source(
     b: |sch|::BoundaryDeclInput,
     leaf: DirectBoundaryLeafSpec
-) -> bool {
+) -> bool8 {
     let decl_field: u64 = match b.kind == |sch|::BKIND_TRAIT || b.execution_kind != |sch|::EXEC_PROVIDER {
         true -> b.source_semantic_decl_id,
         _ -> b.source_machine_id
@@ -580,7 +580,7 @@ machine boundary_matches_leaf_source(
 machine receiving_decl_loop(
     boundaries: @[|sch|::BoundaryDeclInput],
     leaf: DirectBoundaryLeafSpec,
-    require_route: bool,
+    require_route: bool8,
     route_id: u64,
     i: u64,
     count: u64,
@@ -591,7 +591,7 @@ machine receiving_decl_loop(
     transition i < boundaries.length {
         true -> {
             let b: |sch|::BoundaryDeclInput = boundaries[i];
-            let matched: bool = (!require_route || b.identity_id == route_id) && boundary_matches_leaf_source(b, leaf);
+            let matched: bool8 = (!require_route || b.identity_id == route_id) && boundary_matches_leaf_source(b, leaf);
             transition matched {
                 true -> {
                     transition count == 0u64 {
@@ -667,7 +667,7 @@ machine calling_app_dup_before_loop(
     len: u64,
     i: u64,
     j: u64
-) -> bool
+) -> bool8
     requires start <= apps.length && len <= apps.length - start && i < len && j <= i
     terminates by i - j {
     transition j < i {
@@ -696,12 +696,12 @@ machine validate_foreign_calling_apps_loop(
     terminates by f_len - i {
     transition i < f_len {
         true -> {
-            let dup: bool = calling_app_dup_before_loop(calling_apps, f_start, f_len, i, 0u64);
+            let dup: bool8 = calling_app_dup_before_loop(calling_apps, f_start, f_len, i, 0u64);
             transition dup {
                 true -> DB_ERR_CALLING_ROSTER_INVALID,
                 _ -> {
                     let app: CallingAppEntry = calling_apps[f_start + i];
-                    let app_bad: bool = app.requirement_identity != leaf.satisfied_requirement_identity || app.recomputed_commitment != app.commitment;
+                    let app_bad: bool8 = app.requirement_identity != leaf.satisfied_requirement_identity || app.recomputed_commitment != app.commitment;
                     transition app_bad {
                         true -> DB_ERR_CALLING_ROSTER_INVALID,
                         _ -> {
@@ -745,13 +745,13 @@ public machine validate_calling_custody(
     schema_methods: @[SchemaMethodEntry],
     calling_apps: @[CallingAppEntry]
 ) -> u8 {
-    let basic_bad: bool = !leaf.satisfied_schema_valid || leaf.row_count != 1u64 || leaf.plan_method_count != 1u64 || leaf.row_requirement_identity == 0u64
+    let basic_bad: bool8 = !leaf.satisfied_schema_valid || leaf.row_count != 1u64 || leaf.plan_method_count != 1u64 || leaf.row_requirement_identity == 0u64
         || leaf.plan_method_req_id != leaf.row_declared_requirement_identity || leaf.plan_trait_name_id != leaf.row_requirement_identity || leaf.plan_has_receivers
         || leaf.plan_has_calling_apps || !leaf.plan_has_original_coord;
     transition basic_bad {
         true -> DB_ERR_CUSTODY_INVALID,
         _ -> {
-            let sig_bad: bool = match leaf.has_row_calling_signature {
+            let sig_bad: bool8 = match leaf.has_row_calling_signature {
                 true ->
                     leaf.execution_kind != LEAF_EXEC_FOREIGN_OK || leaf.foreign_calling_len != 1u64 || leaf.foreign_calling_start >= calling_apps.length
                         || leaf.row_declared_requirement_identity != leaf.satisfied_requirement_identity || calling_apps[leaf.foreign_calling_start].abi_id != leaf.row_calling_signature
@@ -923,7 +923,7 @@ public machine bound_calling_declaration(
                                                         _ -> {
                                                             transition fe.realization_kind == FLOAT_REAL_CATALOG_INTRINSIC {
                                                                 true -> {
-                                                                    let ok: bool = leaf.execution_kind == LEAF_EXEC_INTRINSIC && leaf.has_intrinsic_id
+                                                                    let ok: bool8 = leaf.execution_kind == LEAF_EXEC_INTRINSIC && leaf.has_intrinsic_id
                                                                         && leaf.intrinsic_id == b.numeric_intrinsic_id;
                                                                     transition !ok {
                                                                         true -> LookupResult { status: DB_ERR_NUMERIC_DRIFT, index: 0u64 },
@@ -933,7 +933,7 @@ public machine bound_calling_declaration(
                                                                 _ -> {
                                                                     transition fe.realization_kind == FLOAT_REAL_CHECKED_MACHINE {
                                                                         true -> {
-                                                                            let ok: bool = fe.cand_boundary_id == b.id && leaf.execution_kind == LEAF_EXEC_CHECKED_MACHINE
+                                                                            let ok: bool8 = fe.cand_boundary_id == b.id && leaf.execution_kind == LEAF_EXEC_CHECKED_MACHINE
                                                                                 && leaf.checked_provider_decl_id == fe.cand_provider_decl_id && leaf.checked_provider_id == fe.cand_provider_id
                                                                                 && leaf.checked_machine_id == fe.cand_machine_id && leaf.has_provider_declaration
                                                                                 && leaf.provider_declaration_id == fe.cand_provider_decl_id && leaf.provider_type_id == fe.cand_provider_id
@@ -971,7 +971,7 @@ public machine bound_calling_declaration(
                                                         b.hosted_requirement_id,
                                                         sch_scratch
                                                     );
-                                                    let ok: bool = host_res.status == |sch|::SCH_OK && b.hosted_op == |sch|::HOSTED_OP_PROCESS_EXIT
+                                                    let ok: bool8 = host_res.status == |sch|::SCH_OK && b.hosted_op == |sch|::HOSTED_OP_PROCESS_EXIT
                                                         && leaf.satisfied_schema_digest == host_res.schema.schema_fingerprint && leaf.execution_kind == LEAF_EXEC_INTRINSIC
                                                         && leaf.has_intrinsic_id && leaf.intrinsic_id == INTRINSIC_HOSTED_EXIT_I32;
                                                     transition !ok {
@@ -1019,7 +1019,7 @@ machine validate_bound_provider_leaf(
     abi_operands: @[u64],
     abi_cb_formals: @[u64]
 ) -> LookupResult {
-    let need_abi: bool = leaf.has_row_calling_signature || b.kind == |sch|::BKIND_TRAIT;
+    let need_abi: bool8 = leaf.has_row_calling_signature || b.kind == |sch|::BKIND_TRAIT;
     transition !need_abi {
         true -> LookupResult { status: DB_OK, index: b_index },
         _ -> {
@@ -1028,7 +1028,7 @@ machine validate_bound_provider_leaf(
                 true -> abi_res,
                 _ -> {
                     let abi: CallingAbiSpec = abis[abi_res.index];
-                    let sig_mismatch: bool = leaf.has_row_calling_signature && (leaf.row_calling_signature != abi.abi_id || abi.requirement_identity != leaf.satisfied_requirement_identity);
+                    let sig_mismatch: bool8 = leaf.has_row_calling_signature && (leaf.row_calling_signature != abi.abi_id || abi.requirement_identity != leaf.satisfied_requirement_identity);
                     transition sig_mismatch {
                         true -> LookupResult { status: DB_ERR_ABI_MISMATCH, index: 0u64 },
                         _ -> {
@@ -1049,7 +1049,7 @@ machine validate_bound_provider_leaf(
                                         true -> sch_res,
                                         _ -> {
                                             let tsch: TerminalServiceSchemaSpec = terminal_schemas[sch_res.index];
-                                            let contract_bad: bool = leaf.satisfied_schema_digest != tsch.surface_digest || leaf.satisfied_requirement_identity != abi.requirement_identity
+                                            let contract_bad: bool8 = leaf.satisfied_schema_digest != tsch.surface_digest || leaf.satisfied_requirement_identity != abi.requirement_identity
                                                 || !leaf.has_row_calling_signature || leaf.row_calling_signature != abi.abi_id || leaf.execution_kind != LEAF_EXEC_FOREIGN_OK
                                                 || leaf.foreign_calling_len != 1u64 || leaf.foreign_calling_start >= calling_apps.length;
                                             transition contract_bad {
@@ -1087,7 +1087,7 @@ machine find_unique_receipt_loop(
     transition i < evaluated.length {
         true -> {
             let r: EvaluatedReceiptSpec = evaluated[i];
-            let matched: bool = r.target_id == target_id && r.has_producer_package && r.has_build_origin && r.origin_requirement_id == req_id;
+            let matched: bool8 = r.target_id == target_id && r.has_producer_package && r.has_build_origin && r.origin_requirement_id == req_id;
             transition matched {
                 true -> {
                     transition count == 0u64 {
@@ -1145,7 +1145,7 @@ public machine validate_plain_execution(
             transition leaf.execution_kind != LEAF_EXEC_FOREIGN_OK {
                 true -> LookupResult { status: DB_ERR_NO_FOREIGN_EXEC, index: 0u64 },
                 _ -> {
-                    let drift: bool = leaf.foreign_target_id != leaf.target_id || leaf.has_provider_declaration || leaf.provider_type_id != 0u64
+                    let drift: bool8 = leaf.foreign_target_id != leaf.target_id || leaf.has_provider_declaration || leaf.provider_type_id != 0u64
                         || leaf.foreign_provider_type_id != 0u64;
                     transition drift {
                         true -> LookupResult { status: DB_ERR_PLAIN_PROVIDER_DRIFT, index: 0u64 },
@@ -1177,7 +1177,7 @@ public machine validate_plain_execution(
 
 public data BindToTerminalResult [copy] {
     status: u8;
-    bound: bool;
+    bound: bool8;
 }
 
 public machine bind_to_terminal(
@@ -1215,7 +1215,7 @@ public machine bind_to_terminal(
                                     mutable updated: DirectBoundaryLeafSpec = cur;
                                     updated.plan_trait_name_id = b.identity_id;
                                     updated.row_requirement_identity = b.identity_id;
-                                    let no_sig: bool = !updated.has_row_calling_signature;
+                                    let no_sig: bool8 = !updated.has_row_calling_signature;
                                     updated.row_declared_requirement_identity = match no_sig {
                                         true -> b.identity_id,
                                         _ -> updated.row_declared_requirement_identity
@@ -1224,7 +1224,7 @@ public machine bind_to_terminal(
                                         true -> b.identity_id,
                                         _ -> updated.plan_method_req_id
                                     };
-                                    let is_foreign: bool = updated.execution_kind == LEAF_EXEC_FOREIGN_OK;
+                                    let is_foreign: bool8 = updated.execution_kind == LEAF_EXEC_FOREIGN_OK;
                                     updated.foreign_trait_name_id = match is_foreign {
                                         true -> b.identity_id,
                                         _ -> updated.foreign_trait_name_id

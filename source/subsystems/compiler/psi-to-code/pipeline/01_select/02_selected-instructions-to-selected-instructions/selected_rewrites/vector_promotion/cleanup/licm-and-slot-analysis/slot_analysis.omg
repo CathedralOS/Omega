@@ -9,7 +9,7 @@ public data PtrEdge [copy] {
 }
 
 public data SlotPtrEntry [copy] {
-    valid: bool;
+    valid: bool8;
     block_idx: u32;
     slot: u32;
     offset: u32;
@@ -29,10 +29,10 @@ public data PtrUse [copy] {
 }
 
 public data EtBinding [copy] {
-    is_et_continuation: bool;
-    active: bool;
+    is_et_continuation: bool8;
+    active: bool8;
     dest_slot: u32;
-    is_prunable: bool;
+    is_prunable: bool8;
 }
 
 // Packed 512-bit dense ID bitset mirroring `VregSet`/`InstSet` in `vector_promotion/block_state.rs`.
@@ -48,7 +48,7 @@ public machine packed_bitset_new(
 public machine packed_bitset_contains(
     bitset: @PackedIdBitset,
     element_id: u32
-) -> bool {
+) -> bool8 {
     let raw_index: u64 = element_id as u64;
     let word_index: u64 = raw_index >> 6u64;
     let bit_offset: u64 = raw_index & 63u64;
@@ -64,7 +64,7 @@ public machine packed_bitset_contains(
 public machine packed_bitset_insert(
     bitset: @mutable PackedIdBitset,
     element_id: u32
-) -> bool {
+) -> bool8 {
     let raw_index: u64 = element_id as u64;
     let word_index: u64 = raw_index >> 6u64;
     let bit_offset: u64 = raw_index & 63u64;
@@ -94,8 +94,8 @@ public machine mark_multi_def_vregs(
     block_entry_params: @[u32],
     inst_defs: @[u32],
     def_counts: @mutable [u32],
-    block_param_seen: @mutable [bool],
-    multi_def: @mutable [bool]
+    block_param_seen: @mutable [bool8],
+    multi_def: @mutable [bool8]
 ) -> u64 {
     let c1: u64 = walk(entry_defs, def_counts, multi_def, 0u64, 0u64);
     let c2: u64 = walk_block_params(block_entry_params, def_counts, block_param_seen, multi_def, 0u64, c1);
@@ -104,7 +104,7 @@ public machine mark_multi_def_vregs(
     machine walk(
         defs: @[u32],
         def_counts: @mutable [u32],
-        multi_def: @mutable [bool],
+        multi_def: @mutable [bool8],
         def_index: u64,
         multi_count: u64
     ) -> u64
@@ -123,7 +123,7 @@ public machine mark_multi_def_vregs(
                             false -> cur
                         };
                         def_counts[v] = next;
-                        let newly_multi: bool = next > 1u32 && !multi_def[v];
+                        let newly_multi: bool8 = next > 1u32 && !multi_def[v];
                         match newly_multi {
                             true -> {
                                 multi_def[v] = true;
@@ -144,8 +144,8 @@ public machine mark_multi_def_vregs(
     machine walk_block_params(
         params: @[u32],
         def_counts: @mutable [u32],
-        block_param_seen: @mutable [bool],
-        multi_def: @mutable [bool],
+        block_param_seen: @mutable [bool8],
+        multi_def: @mutable [bool8],
         param_index: u64,
         multi_count: u64
     ) -> u64
@@ -168,7 +168,7 @@ public machine mark_multi_def_vregs(
                                     false -> cur
                                 };
                                 def_counts[v] = next;
-                                let newly_multi: bool = next > 1u32 && !multi_def[v];
+                                let newly_multi: bool8 = next > 1u32 && !multi_def[v];
                                 match newly_multi {
                                     true -> {
                                         multi_def[v] = true;
@@ -191,9 +191,9 @@ public machine mark_multi_def_vregs(
 public machine propagate_local_slot_ptrs(
     edges: @[PtrEdge],
     slot_sizes: @[u32],
-    multi_def: @[bool],
+    multi_def: @[bool8],
     ptr_table: @mutable [SlotPtrEntry],
-    escaped: @mutable [bool]
+    escaped: @mutable [bool8]
 ) -> u64 {
     let added: u64 = rounds(edges, slot_sizes, multi_def, ptr_table, escaped, edges.length, 0u64);
     verify_settled(edges, slot_sizes, multi_def, @ptr_table[..], escaped, 0u64);
@@ -202,9 +202,9 @@ public machine propagate_local_slot_ptrs(
     machine rounds(
         edges: @[PtrEdge],
         slot_sizes: @[u32],
-        multi_def: @[bool],
+        multi_def: @[bool8],
         ptr_table: @mutable [SlotPtrEntry],
-        escaped: @mutable [bool],
+        escaped: @mutable [bool8],
         remaining: u64,
         total_added: u64
     ) -> u64
@@ -230,9 +230,9 @@ public machine propagate_local_slot_ptrs(
     machine verify_settled(
         edges: @[PtrEdge],
         slot_sizes: @[u32],
-        multi_def: @[bool],
+        multi_def: @[bool8],
         ptr_table: @[SlotPtrEntry],
-        escaped: @mutable [bool],
+        escaped: @mutable [bool8],
         edge_index: u64
     )
         requires edge_index <= edges.length
@@ -248,11 +248,11 @@ public machine propagate_local_slot_ptrs(
                     true -> {
                         let src_entry: SlotPtrEntry = ptr_table[src_idx];
                         let s_idx: u64 = src_entry.slot as u64;
-                        let src_md: bool = match src_idx < multi_def.length {
+                        let src_md: bool8 = match src_idx < multi_def.length {
                             true -> multi_def[src_idx],
                             false -> true
                         };
-                        let dst_md: bool = match dst_idx < multi_def.length {
+                        let dst_md: bool8 = match dst_idx < multi_def.length {
                             true -> multi_def[dst_idx],
                             false -> true
                         };
@@ -261,7 +261,7 @@ public machine propagate_local_slot_ptrs(
                             false -> 0u64
                         };
                         let sum64: u64 = (src_entry.offset as u64) + (e.byte_offset as u64);
-                        let settled_ok: bool = !src_md && !dst_md && sum64 <= slot_sz && sum64 <= 4294967295u64 && dst_idx < ptr_table.length
+                        let settled_ok: bool8 = !src_md && !dst_md && sum64 <= slot_sz && sum64 <= 4294967295u64 && dst_idx < ptr_table.length
                             && ptr_table[dst_idx].valid && ptr_table[dst_idx].slot == src_entry.slot && ptr_table[dst_idx].offset == (sum64 as u32);
                         match settled_ok {
                             true -> verify_settled(edges, slot_sizes, multi_def, ptr_table, escaped, edge_index + 1u64),
@@ -296,9 +296,9 @@ public machine propagate_local_slot_ptrs(
     machine sweep(
         edges: @[PtrEdge],
         slot_sizes: @[u32],
-        multi_def: @[bool],
+        multi_def: @[bool8],
         ptr_table: @mutable [SlotPtrEntry],
-        escaped: @mutable [bool],
+        escaped: @mutable [bool8],
         edge_index: u64,
         added: u64
     ) -> u64
@@ -318,7 +318,7 @@ public machine propagate_local_slot_ptrs(
                             false -> sweep(edges, slot_sizes, multi_def, ptr_table, escaped, edge_index + 1u64, added),
                             true -> {
                                 let s_idx: u64 = src_entry.slot as u64;
-                                let src_md: bool = match src_idx < multi_def.length {
+                                let src_md: bool8 = match src_idx < multi_def.length {
                                     true -> multi_def[src_idx],
                                     false -> true
                                 };
@@ -333,7 +333,7 @@ public machine propagate_local_slot_ptrs(
                                         sweep(edges, slot_sizes, multi_def, ptr_table, escaped, edge_index + 1u64, added)
                                     },
                                     false -> {
-                                        let dst_md: bool = match dst_idx < multi_def.length {
+                                        let dst_md: bool8 = match dst_idx < multi_def.length {
                                             true -> multi_def[dst_idx],
                                             false -> true
                                         };
@@ -342,7 +342,7 @@ public machine propagate_local_slot_ptrs(
                                             false -> 0u64
                                         };
                                         let sum64: u64 = (src_entry.offset as u64) + (e.byte_offset as u64);
-                                        let within_bounds: bool = sum64 <= slot_sz && sum64 <= 4294967295u64;
+                                        let within_bounds: bool8 = sum64 <= slot_sz && sum64 <= 4294967295u64;
                                         match !dst_md && within_bounds {
                                             true -> {
                                                 let existing: SlotPtrEntry = ptr_table[dst_idx];
@@ -408,9 +408,9 @@ public machine verify_local_slot_uses(
     uses: @[PtrUse],
     ptr_table: @[SlotPtrEntry],
     slot_sizes: @[u32],
-    has_const: @[bool],
+    has_const: @[bool8],
     const_vals: @[u64],
-    escaped: @mutable [bool]
+    escaped: @mutable [bool8]
 ) -> u64 {
     walk(uses, ptr_table, slot_sizes, has_const, const_vals, escaped, 0u64, 0u64)
 
@@ -418,9 +418,9 @@ public machine verify_local_slot_uses(
         uses: @[PtrUse],
         ptr_table: @[SlotPtrEntry],
         slot_sizes: @[u32],
-        has_const: @[bool],
+        has_const: @[bool8],
         const_vals: @[u64],
-        escaped: @mutable [bool],
+        escaped: @mutable [bool8],
         use_index: u64,
         newly_escaped: u64
     ) -> u64
@@ -445,7 +445,7 @@ public machine verify_local_slot_uses(
                                 };
                                 let off: u64 = entry.offset as u64;
                                 let aux_idx: u64 = u.aux_vreg as u64;
-                                let ok: bool = match u.kind {
+                                let ok: bool8 = match u.kind {
                                     1u8 ->
                                         match u.op_pos == 0u8 && aux_idx < ptr_table.length {
                                             false -> false,
@@ -475,7 +475,7 @@ public machine verify_local_slot_uses(
                                                     false -> false,
                                                     true -> {
                                                         let w: u64 = const_vals[aux_idx];
-                                                        let valid_w: bool = w == 1u64 || w == 2u64 || w == 4u64 || w == 8u64;
+                                                        let valid_w: bool8 = w == 1u64 || w == 2u64 || w == 4u64 || w == 8u64;
                                                         valid_w && w <= sz && off <= sz - w
                                                     }
                                                 }
@@ -496,7 +496,7 @@ public machine verify_local_slot_uses(
                                     false ->
                                         match s_idx < escaped.length {
                                             true -> {
-                                                let was_escaped: bool = escaped[s_idx];
+                                                let was_escaped: bool8 = escaped[s_idx];
                                                 escaped[s_idx] = true;
                                                 let next_esc: u64 = match !was_escaped && newly_escaped < escaped.length {
                                                     true -> newly_escaped + 1u64,
@@ -518,8 +518,8 @@ public machine verify_local_slot_uses(
 
 public machine clear_dead_edge_transfer_bindings(
     bindings: @mutable [EtBinding],
-    non_escaping: @[bool],
-    accessed: @[bool]
+    non_escaping: @[bool8],
+    accessed: @[bool8]
 ) -> u64 {
     match has_active(@bindings[..], 0u64) {
         false -> 0u64,
@@ -529,7 +529,7 @@ public machine clear_dead_edge_transfer_bindings(
     machine has_active(
         bindings: @[EtBinding],
         binding_index: u64
-    ) -> bool
+    ) -> bool8
         requires binding_index <= bindings.length
         terminates by bindings.length - binding_index {
         transition binding_index < bindings.length {
@@ -546,8 +546,8 @@ public machine clear_dead_edge_transfer_bindings(
 
     machine walk(
         bindings: @mutable [EtBinding],
-        non_escaping: @[bool],
-        accessed: @[bool],
+        non_escaping: @[bool8],
+        accessed: @[bool8],
         binding_index: u64,
         cleared: u64
     ) -> u64
@@ -561,11 +561,11 @@ public machine clear_dead_edge_transfer_bindings(
                     false -> walk(bindings, non_escaping, accessed, binding_index + 1u64, cleared),
                     true -> {
                         let d: u64 = b.dest_slot as u64;
-                        let is_ne: bool = match d < non_escaping.length {
+                        let is_ne: bool8 = match d < non_escaping.length {
                             true -> non_escaping[d],
                             false -> false
                         };
-                        let is_acc: bool = match d < accessed.length {
+                        let is_acc: bool8 = match d < accessed.length {
                             true -> accessed[d],
                             false -> true
                         };

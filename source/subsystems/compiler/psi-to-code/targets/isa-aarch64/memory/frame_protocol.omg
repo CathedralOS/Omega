@@ -32,13 +32,13 @@ public data SmallEncodedResult [copy] {
 }
 
 data AppendStepResult [copy] {
-    ok: bool;
+    ok: bool8;
     next_len: u64;
     next_steps: u64;
 }
 
 data SlotTransfer [copy] {
-    is_pair: bool;
+    is_pair: bool8;
     first_kind: u8;
     first_num: u8;
     second_kind: u8;
@@ -68,7 +68,7 @@ public machine pairable_registers(
     first_num: u8,
     second_kind: u8,
     second_num: u8
-) -> bool {
+) -> bool8 {
     transition first_kind == |tfp|::REG_KIND_X && second_kind == |tfp|::REG_KIND_X {
         true -> {
             (first_num >= 19u8 && first_num <= 27u8 && second_num == first_num + 1u8) || (first_num >= 19u8 && first_num <= 27u8 && second_num == 30u8
@@ -97,17 +97,17 @@ machine append_sized_memory(
     reg_num: u8,
     base_register: u8,
     offset_bytes: u64,
-    has_scratch: bool,
+    has_scratch: bool8,
     scratch: u8,
     byte_size: u8,
-    load: bool
+    load: bool8
 ) -> SmallEncodedResult
     requires pos <= out.length && reg_num < 32u8 && base_register < 32u8 && scratch < 32u8
     ensures result.len <= out.length {
     transition byte_size == 1u8 || byte_size == 2u8 || byte_size == 4u8 || byte_size == 8u8 || byte_size == 16u8 {
         true -> {
             let bs64: u64 = byte_size as u64;
-            let naturally_aligned: bool = (offset_bytes % bs64) == 0u64;
+            let naturally_aligned: bool8 = (offset_bytes % bs64) == 0u64;
             transition reg_kind == |tfp|::REG_KIND_Q && !naturally_aligned {
                 true -> SmallEncodedResult { error: ISA_FRAME_ERR_OFFSET_OUT_OF_RANGE, len: pos },
                 _ -> {
@@ -222,7 +222,7 @@ machine append_pair_memory(
     second_kind: u8,
     second_num: u8,
     offset_bytes: u64,
-    load: bool
+    load: bool8
 ) -> SmallEncodedResult
     requires pos <= out.length && first_num < 32u8 && second_num < 32u8
     ensures result.len <= out.length {
@@ -270,7 +270,7 @@ machine append_stack_adjust(
     steps: @mutable [|fu|::FrameProtocolStep],
     step_count: u64,
     amount: u64,
-    subtract: bool
+    subtract: bool8
 ) -> AppendStepResult
     requires pos <= out.length && step_count <= steps.length
     ensures result.next_len <= out.length && result.next_steps <= steps.length {
@@ -427,7 +427,7 @@ public machine encode_aapcs64_frame_protocol(
     prologue_steps_out: @mutable [|fu|::FrameProtocolStep],
     epilogue_steps_out: @mutable [|fu|::FrameProtocolStep]
 ) -> EncodedFrameResult {
-    let model_ok: bool = |af|::digest32_eq(model_identity, canonical_model_identity);
+    let model_ok: bool8 = |af|::digest32_eq(model_identity, canonical_model_identity);
     let plan: |tfp|::Aarch64FramePlanResult = |tfp|::plan_aapcs64_frame_protocol(model_ok, frame_size_bytes, probe, slots);
     transition plan.error != |tfp|::FRAME_OK {
         true -> frame_err(plan.error),
@@ -665,9 +665,9 @@ public machine encode_aapcs64_frame_protocol(
         pos: u64,
         steps: @mutable [|fu|::FrameProtocolStep],
         step_count: u64,
-        has_scratch: bool,
+        has_scratch: bool8,
         scratch: u8,
-        load: bool
+        load: bool8
     ) -> AppendStepResult
         requires pos <= out.length && step_count <= steps.length && scratch < 32u8
         ensures result.next_len <= out.length && result.next_steps <= steps.length {
@@ -738,7 +738,7 @@ public machine encode_aapcs64_frame_protocol(
         pos: u64,
         steps: @mutable [|fu|::FrameProtocolStep],
         step_count: u64,
-        has_scratch: bool,
+        has_scratch: bool8,
         scratch: u8
     ) -> AppendStepResult
         requires count <= transfers.length && idx <= count && pos <= out.length && step_count <= steps.length && scratch < 32u8
@@ -763,7 +763,7 @@ public machine encode_aapcs64_frame_protocol(
         pos: u64,
         steps: @mutable [|fu|::FrameProtocolStep],
         step_count: u64,
-        has_scratch: bool,
+        has_scratch: bool8,
         scratch: u8
     ) -> AppendStepResult
         requires rem <= transfers.length && pos <= out.length && step_count <= steps.length && scratch < 32u8
@@ -788,7 +788,7 @@ public machine encode_aarch64_frame_memory(
     view_id: u16,
     offset_bytes: u32,
     byte_size: u8,
-    load: bool,
+    load: bool8,
     address_scratch_view: u16,
     out: @mutable [u8]
 ) -> SmallEncodedResult
@@ -818,7 +818,7 @@ public machine encode_aarch64_pointer_memory(
     base_view: u16,
     offset_bytes: u32,
     byte_size: u8,
-    load: bool,
+    load: bool8,
     out: @mutable [u8]
 ) -> SmallEncodedResult
     ensures result.len <= out.length {

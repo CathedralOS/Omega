@@ -4,7 +4,7 @@ use address_cse_entrypoints.omg as ep;
 
 public data TestBufs {
     insts: [|los|::InstRec; 48];
-    is_multi_def: [bool; 32];
+    is_multi_def: [bool8; 32];
     term_edges: [u64; 8];
     cands: [|los|::CandState; 32];
     users: [|los|::SplitUser; 32];
@@ -13,7 +13,7 @@ public data TestBufs {
     use_block: [u64; 32];
     seen: [|cse|::SeenEntry; 32];
     repl_map: [u64; 32];
-    delete_flags: [bool; 48];
+    delete_flags: [bool8; 48];
     prov_moves: [|cse|::ProvMove; 16];
 }
 
@@ -33,7 +33,7 @@ public machine with_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -45,7 +45,7 @@ machine require_true(
 }
 
 machine reset_bools(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     pos: u64
 ) -> u64
     requires pos <= buf.length
@@ -178,7 +178,7 @@ public machine test_aarch64_large_offset_page_split(
     bufs.insts[4u64] = make_load64(2u64, 12u64, 0u32, 0u64);
 
     // x86-64 must not run AArch64 split.
-    let x86_changed: bool = |los|::split_aarch64_large_address_offsets(
+    let x86_changed: bool8 = |los|::split_aarch64_large_address_offsets(
         |los|::ARCH_X86_64,
         @mutable bufs.insts[..],
         5u64,
@@ -190,7 +190,7 @@ public machine test_aarch64_large_offset_page_split(
     );
     require_true(!x86_changed);
 
-    let a64_changed: bool = |los|::split_aarch64_large_address_offsets(
+    let a64_changed: bool8 = |los|::split_aarch64_large_address_offsets(
         |los|::ARCH_AARCH64,
         @mutable bufs.insts[..],
         5u64,

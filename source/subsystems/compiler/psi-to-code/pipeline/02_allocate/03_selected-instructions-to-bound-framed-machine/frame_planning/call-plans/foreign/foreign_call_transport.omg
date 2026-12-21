@@ -59,7 +59,7 @@ public data DurableHomeOffset [copy] {
 }
 
 public data DurableHomeLayoutResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
     total_bytes: u32;
 }
@@ -67,8 +67,8 @@ public data DurableHomeLayoutResult [copy] {
 public data CallProducerRow [copy] {
     operation_id: u64;
     instruction_id: u32;
-    has_recorded_home: bool;
-    recorded_home_matches: bool;
+    has_recorded_home: bool8;
+    recorded_home_matches: bool8;
 }
 
 public data ObservationProducerRow [copy] {
@@ -78,39 +78,39 @@ public data ObservationProducerRow [copy] {
 }
 
 public data ResultOperandCountResult [copy] {
-    ok: bool;
+    ok: bool8;
     operand_count: u64;
 }
 
 public data RematerializeArgCheck [copy] {
-    source_is_int_immediate: bool;
+    source_is_int_immediate: bool8;
     source_value: u64;
     source_scalar_type: u64;
     source_immediate_value: i64;
     operand_count: u64;
-    inst_is_materialize_i64: bool;
+    inst_is_materialize_i64: bool8;
     inst_immediate_value: i64;
     inst_id: u32;
     output_vreg: u32;
-    output_is_def: bool;
+    output_is_def: bool8;
     output_class: u32;
-    output_has_fixed_view: bool;
-    output_has_tied_to: bool;
-    output_early_clobber: bool;
+    output_has_fixed_view: bool8;
+    output_has_tied_to: bool8;
+    output_early_clobber: bool8;
     reg_id: u32;
     reg_class: u32;
-    reg_has_entry_fixed_view: bool;
+    reg_has_entry_fixed_view: bool8;
     reg_scalar_type: u64;
-    reg_origin_is_inst_result: bool;
+    reg_origin_is_inst_result: bool8;
     reg_origin_inst_id: u32;
     reg_origin_source_value: u64;
-    implicit_uses_empty: bool;
-    implicit_defs_empty: bool;
-    clobbers_empty: bool;
-    prov_ops_empty: bool;
-    prov_edges_empty: bool;
-    prov_obligations_empty: bool;
-    prov_work_empty: bool;
+    implicit_uses_empty: bool8;
+    implicit_defs_empty: bool8;
+    clobbers_empty: bool8;
+    prov_ops_empty: bool8;
+    prov_edges_empty: bool8;
+    prov_obligations_empty: bool8;
+    prov_work_empty: bool8;
     prov_values_len: u64;
     prov_value_0: u64;
 }
@@ -118,11 +118,11 @@ public data RematerializeArgCheck [copy] {
 public data ForeignProvenanceCheck [copy] {
     site_kind: u8;
     site_id: u64;
-    has_last_op: bool;
+    has_last_op: bool8;
     last_op: u64;
     edges_len: u64;
     edge_0: u64;
-    work_settles_only_claimed_sites: bool;
+    work_settles_only_claimed_sites: bool8;
 }
 
 // ---------------------------------------------------------------------------
@@ -151,7 +151,7 @@ machine candidates_is_sorted_loop(
     buf: @[DurableProducerCandidate],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= buf.length && idx > 0u64 && idx <= count
     terminates by count - idx {
     match idx < count {
@@ -259,7 +259,7 @@ machine assign_aligned_offsets_loop(
     sorted: @[DurableProducerCandidate],
     count: u64,
     idx: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_op: u64,
     cursor: u32,
     out_offsets: @mutable [DurableHomeOffset],
@@ -409,8 +409,8 @@ public machine resolve_producer_instruction(
 public data CallMatchSummary [copy] {
     count: u64;
     instruction_id: u32;
-    has_recorded_home: bool;
-    recorded_home_matches: bool;
+    has_recorded_home: bool8;
+    recorded_home_matches: bool8;
 }
 
 machine scan_call_matches_loop(
@@ -452,8 +452,8 @@ public machine verify_scalar_call_result_producer(
     observations: @[ObservationProducerRow],
     operation_id: u64,
     source_value: u64,
-    producer_defines_source_value: bool
-) -> bool {
+    producer_defines_source_value: bool8
+) -> bool8 {
     let empty: CallMatchSummary = CallMatchSummary {
         count: 0u64,
         instruction_id: NO_PRODUCER_INST,
@@ -462,7 +462,7 @@ public machine verify_scalar_call_result_producer(
     };
     let ic: CallMatchSummary = scan_call_matches_loop(internal_calls, operation_id, 0u64, empty);
     let fc: CallMatchSummary = scan_call_matches_loop(foreign_calls, operation_id, 0u64, empty);
-    let producer_ok: bool = match ic.count == 1u64 && fc.count == 0u64 {
+    let producer_ok: bool8 = match ic.count == 1u64 && fc.count == 0u64 {
         true -> true,
         false ->
             match ic.count == 0u64 && fc.count == 1u64 {
@@ -485,7 +485,7 @@ public machine verify_scalar_call_result_producer(
 machine all_register_locations_loop(
     location_kinds: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= location_kinds.length
     terminates by location_kinds.length - idx {
     transition idx < location_kinds.length {
@@ -501,7 +501,7 @@ machine all_register_locations_loop(
 // Mirrors `foreign_result_operand_count`.
 public machine foreign_result_operand_count(
     result_kind: u8,
-    has_placement: bool,
+    has_placement: bool8,
     location_kinds: @[u8]
 ) -> ResultOperandCountResult {
     match result_kind == RESULT_UNIT && !has_placement {
@@ -530,7 +530,7 @@ public machine foreign_result_operand_count(
 public machine scalar_result_normalization_kind(
     scalar_kind: u8,
     int_bits: u16,
-    indirect: bool
+    indirect: bool8
 ) -> u8 {
     match indirect && (scalar_kind == SCALAR_FLOAT32 || scalar_kind == SCALAR_FLOAT64) {
         true -> NORM_COPY_I64,
@@ -568,7 +568,7 @@ public machine scalar_result_normalization_kind(
 // Mirrors `rematerializes_argument`.
 public machine check_rematerializes_argument(
     c: RematerializeArgCheck
-) -> bool {
+) -> bool8 {
     c.source_is_int_immediate && c.operand_count == 1u64 && c.inst_is_materialize_i64 && c.inst_immediate_value == c.source_immediate_value && c.output_vreg == c.reg_id
         && c.output_is_def && c.output_class == c.reg_class && !c.output_has_fixed_view && !c.output_has_tied_to && !c.output_early_clobber && !c.reg_has_entry_fixed_view
         && c.reg_scalar_type == c.source_scalar_type && c.reg_origin_is_inst_result && c.reg_origin_inst_id == c.inst_id && c.reg_origin_source_value == c.source_value
@@ -579,7 +579,7 @@ public machine check_rematerializes_argument(
 // Mirrors `foreign_invocation_provenance_matches`.
 public machine foreign_invocation_provenance_matches(
     c: ForeignProvenanceCheck
-) -> bool {
+) -> bool8 {
     match c.site_kind == INVOCATION_OPERATION {
         true -> c.has_last_op && c.last_op == c.site_id && c.edges_len == 0u64 && c.work_settles_only_claimed_sites,
         false ->

@@ -19,12 +19,12 @@ public data HostAffineTransform [copy] {
 }
 
 public data HostAffineTransformResult [copy] {
-    available: bool;
+    available: bool8;
     transform: HostAffineTransform;
 }
 
 public data HostIntegerAbsoluteResult [copy] {
-    valid: bool;
+    valid: bool8;
     value: i32;
 }
 
@@ -34,19 +34,19 @@ public data HostIntegerDivision [copy] {
 }
 
 public data HostIntegerDivisionResult [copy] {
-    valid: bool;
+    valid: bool8;
     division: HostIntegerDivision;
 }
 
 public data HostLongParseResult [copy] {
-    valid: bool;
+    valid: bool8;
     value: i64;
     end_offset: u64;
 }
 
 // Mirrors `host_numeric.rs::host_affine_transform`.
 public machine host_affine_transform(
-    target_is_macos: bool,
+    target_is_macos: bool8,
     a: f64,
     b: f64,
     c: f64,
@@ -104,7 +104,7 @@ machine i64_magnitude_u64(
 
 machine signed_from_mag(
     mag: u64,
-    negative: bool
+    negative: bool8
 ) -> i64
     requires (!negative && mag <= I64_MAX_U64) || (negative && mag <= I64_MIN_MAG_U64) {
     match negative {
@@ -130,8 +130,8 @@ public machine host_integer_division(
                 division: HostIntegerDivision { quotient: 0i64, remainder: 0i64 }
             },
         false -> {
-            let num_neg: bool = numerator < 0i64;
-            let den_neg: bool = denominator < 0i64;
+            let num_neg: bool8 = numerator < 0i64;
+            let den_neg: bool8 = denominator < 0i64;
             let num_mag: u64 = i64_magnitude_u64(numerator);
             let den_mag: u64 = i64_magnitude_u64(denominator);
             match den_mag == 0u64 {
@@ -142,7 +142,7 @@ public machine host_integer_division(
                 false -> {
                     let q_mag: u64 = num_mag / den_mag;
                     let r_mag: u64 = num_mag % den_mag;
-                    let q_neg: bool = num_neg != den_neg;
+                    let q_neg: bool8 = num_neg != den_neg;
                     match (!q_neg && q_mag <= I64_MAX_U64) || (q_neg && q_mag <= I64_MIN_MAG_U64) {
                         false -> HostIntegerDivisionResult {
                                 valid: false,
@@ -172,7 +172,7 @@ public machine host_integer_division(
 
 machine is_c_space(
     byte: u8
-) -> bool {
+) -> bool8 {
     byte == 32u8 || (byte >= 9u8 && byte <= 13u8)
 }
 
@@ -217,8 +217,8 @@ machine skip_spaces(
 
 data DigitAccum [copy] {
     mag: u64;
-    overflowed: bool;
-    consumed_any: bool;
+    overflowed: bool8;
+    consumed_any: bool8;
     end_pos: u64;
 }
 
@@ -228,8 +228,8 @@ machine scan_digits(
     radix: u64,
     limit: u64,
     mag: u64,
-    overflowed: bool,
-    consumed_any: bool
+    overflowed: bool8,
+    consumed_any: bool8
 ) -> DigitAccum
     requires pos <= bytes.length
     requires radix >= 2u64 && radix <= 36u64
@@ -276,7 +276,7 @@ public machine parse_host_long(
     bytes: @[u8],
     base: i32
 ) -> HostLongParseResult {
-    let base_ok: bool = base == 0i32 || (base >= 2i32 && base <= 36i32);
+    let base_ok: bool8 = base == 0i32 || (base >= 2i32 && base <= 36i32);
     match bytes.length == 0u64 || !base_ok {
         true -> HostLongParseResult { valid: false, value: 0i64, end_offset: 0u64 },
         false ->
@@ -284,13 +284,13 @@ public machine parse_host_long(
                 true -> HostLongParseResult { valid: false, value: 0i64, end_offset: 0u64 },
                 false -> {
                     let after_ws: u64 = skip_spaces(bytes, 0u64);
-                    let negative: bool = after_ws < bytes.length && bytes[after_ws] == 45u8;
-                    let has_sign: bool = after_ws < bytes.length && (bytes[after_ws] == 45u8 || bytes[after_ws] == 43u8);
+                    let negative: bool8 = after_ws < bytes.length && bytes[after_ws] == 45u8;
+                    let has_sign: bool8 = after_ws < bytes.length && (bytes[after_ws] == 45u8 || bytes[after_ws] == 43u8);
                     let after_sign: u64 = match has_sign {
                         true -> after_ws + 1u64,
                         false -> after_ws
                     };
-                    let has_0x_prefix: bool = bytes.length >= 3u64 && after_sign < bytes.length - 2u64 && bytes[after_sign] == 48u8 && (bytes[after_sign + 1u64] == 120u8
+                    let has_0x_prefix: bool8 = bytes.length >= 3u64 && after_sign < bytes.length - 2u64 && bytes[after_sign] == 48u8 && (bytes[after_sign + 1u64] == 120u8
                         || bytes[after_sign + 1u64] == 88u8) && digit_value(bytes[after_sign + 2u64], 16u64) < 16u64;
                     let eff_radix: u64 = match base == 0i32 {
                         true ->

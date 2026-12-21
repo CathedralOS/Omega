@@ -72,30 +72,30 @@ public data ZtRegOrigin [copy] {
 }
 
 public data ZtConstraintKeys [copy] {
-    allow_vector128_copy: bool;
-    has_packed_materialize_zero_256: bool;
+    allow_vector128_copy: bool8;
+    has_packed_materialize_zero_256: bool8;
     packed_materialize_zero_256: u32;
     vec256_class: u32;
-    has_packed_store_256: bool;
+    has_packed_store_256: bool8;
     packed_store_256: u32;
-    has_packed_materialize_zero: bool;
+    has_packed_materialize_zero: bool8;
     packed_materialize_zero: u32;
     vec128_class: u32;
-    has_packed_store_128: bool;
+    has_packed_store_128: bool8;
     packed_store_128: u32;
-    has_zero_bytes: bool;
+    has_zero_bytes: bool8;
     zero_bytes: u32;
     materialize_i64: u32;
     store: u32;
     frame_address: u32;
     address_offset: u32;
-    has_load8: bool;
+    has_load8: bool8;
     load8: u32;
-    has_load16: bool;
+    has_load16: bool8;
     load16: u32;
-    has_load32: bool;
+    has_load32: bool8;
     load32: u32;
-    has_load64: bool;
+    has_load64: bool8;
     load64: u32;
     shl_i64: u32;
     or_i64: u32;
@@ -103,7 +103,7 @@ public data ZtConstraintKeys [copy] {
     copy_i64: u32;
     compare_i64: u32;
     materialize_boolean: u32;
-    has_copy_bytes: bool;
+    has_copy_bytes: bool8;
     copy_bytes: u32;
     return_i64: u32;
     return_unit: u32;
@@ -124,7 +124,7 @@ public data ZtInst [copy] {
     provenance_op: u32;
     provenance_value: u32;
     provenance_edge: u32;
-    has_value_provenance: bool;
+    has_value_provenance: bool8;
 }
 
 public data ZtVReg [copy] {
@@ -135,8 +135,8 @@ public data ZtVReg [copy] {
     place: u32;
     byte_offset: u32;
     operand_index: u32;
-    observed: bool;
-    has_entry_fixed_view: bool;
+    observed: bool8;
+    has_entry_fixed_view: bool8;
     entry_fixed_view: u32;
 }
 
@@ -184,13 +184,13 @@ public data ZtState [copy] {
     pointer_len: u64;
     addr_cache_len: u64;
     pending_provenance_count: u64;
-    has_result_pointer: bool;
+    has_result_pointer: bool8;
     result_pointer: u32;
 }
 
 public data ZtRegResult [copy] {
     status: ZtStatus;
-    has_reg: bool;
+    has_reg: bool8;
     reg: u32;
 }
 
@@ -210,9 +210,9 @@ public data ZeroedEstablishSpec [copy] {
     place: u32;
     byte_size: u32;
     alignment: u32;
-    is_deferred: bool;
-    is_overwritten_before_read: bool;
-    has_leaf_stores: bool;
+    is_deferred: bool8;
+    is_overwritten_before_read: bool8;
+    has_leaf_stores: bool8;
 }
 
 public data TagReadSpec [copy] {
@@ -223,7 +223,7 @@ public data TagReadSpec [copy] {
     offset: u32;
     width: u32;
     index_count: u32;
-    observed: bool;
+    observed: bool8;
 }
 
 public data CaseMembershipSpec [copy] {
@@ -235,10 +235,10 @@ public data CaseMembershipSpec [copy] {
     tag_byte_size: u32;
     discriminant: u64;
     index_count: u32;
-    has_result: bool;
-    result_is_boolean: bool;
+    has_result: bool8;
+    result_is_boolean: bool8;
     result_value: u32;
-    has_pointer: bool;
+    has_pointer: bool8;
     pointer_reg: u32;
 }
 
@@ -248,29 +248,29 @@ public data ScalarCaseTagSpec [copy] {
     pointer_reg: u32;
     discriminant: u64;
     ordinal: u64;
-    has_selector: bool;
+    has_selector: bool8;
     selector: u64;
     tag_byte_offset: u32;
     tag_byte_size: u32;
 }
 
 public data IndirectEntrySpec [copy] {
-    has_result_placement: bool;
-    is_indirect_result: bool;
-    policy_matches_target: bool;
-    has_structural_result: bool;
+    has_result_placement: bool8;
+    is_indirect_result: bool8;
+    policy_matches_target: bool8;
+    has_structural_result: bool8;
     result_place: u32;
     shape_byte_size: u64;
     shape_alignment: u64;
-    shape_matches_structural: bool;
-    has_fixed_register_view: bool;
+    shape_matches_structural: bool8;
+    has_fixed_register_view: bool8;
     fixed_register_view: u32;
 }
 
 public data IndirectCallSpec [copy] {
     operation: u32;
-    has_call_completion: bool;
-    is_indirect_result: bool;
+    has_call_completion: bool8;
+    is_indirect_result: bool8;
     result_place: u32;
     byte_size: u32;
     alignment: u32;
@@ -279,12 +279,12 @@ public data IndirectCallSpec [copy] {
 public data IndirectReturnSpec [copy] {
     block_id: u32;
     return_edge: u32;
-    has_structural_result: bool;
+    has_structural_result: bool8;
     source_place: u32;
     dest_place: u32;
     input_reg: u32;
     byte_size: u32;
-    returns_pointer_in_abi: bool;
+    returns_pointer_in_abi: bool8;
 }
 
 public machine new_zt_state(
@@ -308,7 +308,7 @@ public machine new_zt_state(
 
 public machine status_is_ok(
     status: ZtStatus
-) -> bool {
+) -> bool8 {
     match status {
         ZtStatus::Ok -> true,
         _ -> false
@@ -319,7 +319,7 @@ machine admits_displacement(
     arch: u32,
     offset: u32,
     width: u32
-) -> bool {
+) -> bool8 {
     match offset == 0u32 {
         true -> true,
         false ->
@@ -347,8 +347,8 @@ machine alloc_vreg(
     place: u32,
     byte_offset: u32,
     operand_index: u32,
-    observed: bool,
-    has_entry_fixed_view: bool,
+    observed: bool8,
+    has_entry_fixed_view: bool8,
     entry_fixed_view: u32
 ) -> ZtRegResult {
     match st.reg_len >= regs.length {
@@ -552,18 +552,18 @@ machine displaced_memory_pointer(
 
 data ZeroNeeds [copy] {
     status: ZtStatus;
-    needs_vec256: bool;
-    needs_vec128: bool;
-    needs_gpr: bool;
+    needs_vec256: bool8;
+    needs_vec128: bool8;
+    needs_gpr: bool8;
 }
 
 machine scan_zero_chunk_needs_loop(
     chunks: @[|zt|::ZeroChunk],
     count: u64,
     idx: u64,
-    needs_256: bool,
-    needs_128: bool,
-    needs_gpr: bool
+    needs_256: bool8,
+    needs_128: bool8,
+    needs_gpr: bool8
 ) -> ZeroNeeds
     requires count <= chunks.length
     requires idx <= count
@@ -620,11 +620,11 @@ machine emit_zero_chunks_loop(
     place: u32,
     pointer: u32,
     role: ZtMemoryRole,
-    has_vec256: bool,
+    has_vec256: bool8,
     vec256_reg: u32,
-    has_vec128: bool,
+    has_vec128: bool8,
     vec128_reg: u32,
-    has_gpr: bool,
+    has_gpr: bool8,
     gpr_reg: u32
 ) -> ZtStatus
     requires count <= chunks.length
@@ -977,8 +977,8 @@ public machine emit_whole_home_zero_fill(
     role: ZtMemoryRole
 ) -> ZtStatus {
     let keys: ZtConstraintKeys = st.keys;
-    let has_v256: bool = keys.has_packed_materialize_zero_256 && keys.has_packed_store_256;
-    let has_v128: bool = keys.has_packed_materialize_zero && keys.has_packed_store_128;
+    let has_v256: bool8 = keys.has_packed_materialize_zero_256 && keys.has_packed_store_256;
+    let has_v128: bool8 = keys.has_packed_materialize_zero && keys.has_packed_store_128;
     let max_width: u64 = |zt|::vector_zero_max_width(keys.allow_vector128_copy, has_v256, has_v128);
     mutable chunks: [|zt|::ZeroChunk; 20];
     let plan: |zt|::ZeroFillPlan = |zt|::plan_whole_home_zero_fill(byte_size as u64, max_width, @mutable chunks[..]);
@@ -1104,7 +1104,7 @@ public machine emit_whole_home_zero_fill(
 machine chunk_comes_before(
     a: |zt|::ZeroChunk,
     b: |zt|::ZeroChunk
-) -> bool {
+) -> bool8 {
     match a.offset < b.offset {
         true -> true,
         false ->
@@ -1144,7 +1144,7 @@ machine chunks_is_sorted_loop(
     buf: @[|zt|::ZeroChunk],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= buf.length
     requires idx <= len
     terminates by len - idx {
@@ -1234,7 +1234,7 @@ machine sort_chunks_loop(
     buf: @mutable [|zt|::ZeroChunk],
     len: u64,
     _idx: u64
-) -> bool
+) -> bool8
     requires len <= buf.length
     requires _idx <= len {
     match len > 1u64 && !chunks_is_sorted_loop(buf, len, 1u64) {
@@ -1379,7 +1379,7 @@ public machine coalesce_leaf_stores_with_max(
                             match status_is_ok(cp) {
                                 false -> CoalesceResult { status: cp, count: 0u64 },
                                 true -> {
-                                    let _: bool = sort_chunks_loop(work_buf, in_len, 1u64);
+                                    let _: bool8 = sort_chunks_loop(work_buf, in_len, 1u64);
                                     let first: |zt|::ZeroChunk = work_buf[0u64];
                                     let first_end: u64 = match first.width <= MAX_U32_U64 && first.offset <= MAX_U32_U64 - first.width {
                                         false -> MAX_U32_U64,
@@ -1413,19 +1413,19 @@ public machine emit_zeroed_establish(
 ) -> ZtStatus
     requires leaf_store_len <= leaf_stores.length {
     let keys: ZtConstraintKeys = st.keys;
-    let has_v256: bool = keys.has_packed_materialize_zero_256 && keys.has_packed_store_256;
-    let has_v128: bool = keys.has_packed_materialize_zero && keys.has_packed_store_128;
+    let has_v256: bool8 = keys.has_packed_materialize_zero_256 && keys.has_packed_store_256;
+    let has_v128: bool8 = keys.has_packed_materialize_zero && keys.has_packed_store_128;
     let max_width: u64 = |zt|::vector_zero_max_width(keys.allow_vector128_copy, has_v256, has_v128);
     let inline_max_bytes: u64 = match max_width >= 16u64 {
         true -> |zt|::INLINE_HOME_MAX_BYTES,
         false -> |zt|::INLINE_SCALAR_MAX_BYTES
     };
-    let should_coalesce: bool = !spec.is_deferred && spec.byte_size != 0u32 && !spec.is_overwritten_before_read && spec.has_leaf_stores && (spec.byte_size as u64) <= inline_max_bytes;
+    let should_coalesce: bool8 = !spec.is_deferred && spec.byte_size != 0u32 && !spec.is_overwritten_before_read && spec.has_leaf_stores && (spec.byte_size as u64) <= inline_max_bytes;
     let coal: CoalesceResult = match should_coalesce {
         true -> coalesce_leaf_stores_with_max(leaf_stores, leaf_store_len, max_width, work_buf, coalesced_buf),
         false -> CoalesceResult { status: ZtStatus::Ok, count: 0u64 }
     };
-    let coal_ok: bool = should_coalesce && status_is_ok(coal.status);
+    let coal_ok: bool8 = should_coalesce && status_is_ok(coal.status);
     let mode: u64 = |zt|::plan_zeroed_structural_establish(
         spec.is_deferred,
         spec.byte_size as u64,
@@ -1593,7 +1593,7 @@ machine emit_tag_read_chunks_loop(
     chunks: @[|zt|::ZeroChunk],
     count: u64,
     idx: u64,
-    has_assembled: bool,
+    has_assembled: bool8,
     assembled_reg: u32
 ) -> ZtRegResult
     requires count <= chunks.length
@@ -1665,7 +1665,7 @@ machine emit_tag_read_chunks_loop(
                                             match status_is_ok(fs) {
                                                 false -> ZtRegResult { status: fs, has_reg: false, reg: 0u32 },
                                                 true -> {
-                                                    let load_ok: bool = match width_u32 == 1u32 {
+                                                    let load_ok: bool8 = match width_u32 == 1u32 {
                                                         true -> keys.has_load8,
                                                         false ->
                                                             match width_u32 == 2u32 {

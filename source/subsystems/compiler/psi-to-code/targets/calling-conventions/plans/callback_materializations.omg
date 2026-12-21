@@ -159,7 +159,7 @@ public machine callback_layout_field_slot_id(
 machine u64_slices_eq(
     a: @[u64],
     b: @[u64]
-) -> bool {
+) -> bool8 {
     transition a.length != b.length {
         true -> false,
         _ -> walk(a, b, 0u64)
@@ -169,7 +169,7 @@ machine u64_slices_eq(
         a: @[u64],
         b: @[u64],
         element_index: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length && element_index <= a.length
         terminates by a.length - element_index {
         transition element_index < a.length {
@@ -187,7 +187,7 @@ machine u64_slices_eq(
 machine u64_slice_starts_with(
     haystack: @[u64],
     prefix: @[u64]
-) -> bool {
+) -> bool8 {
     transition prefix.length > haystack.length {
         true -> false,
         _ -> walk(haystack, prefix, 0u64)
@@ -197,7 +197,7 @@ machine u64_slice_starts_with(
         haystack: @[u64],
         prefix: @[u64],
         element_index: u64
-    ) -> bool
+    ) -> bool8
         requires prefix.length <= haystack.length && element_index <= prefix.length
         terminates by prefix.length - element_index {
         transition element_index < prefix.length {
@@ -237,7 +237,7 @@ public machine native_place_eq(
     left: NativePlaceRef,
     right: NativePlaceRef,
     slot_pool: @[u64]
-) -> bool {
+) -> bool8 {
     transition left.place_kind != right.place_kind || left.parameter != right.parameter {
         true -> false,
         _ -> {
@@ -257,7 +257,7 @@ public machine native_place_eq(
         lr: |pi|::SliceRange,
         rr: |pi|::SliceRange,
         slot_pool: @[u64]
-    ) -> bool {
+    ) -> bool8 {
         let left_start: u64 = lr.start;
         let left_end: u64 = lr.end;
         let right_start: u64 = rr.start;
@@ -273,7 +273,7 @@ public machine native_places_overlap(
     left: NativePlaceRef,
     right: NativePlaceRef,
     slot_pool: @[u64]
-) -> bool {
+) -> bool8 {
     transition left.parameter != right.parameter {
         true -> false,
         _ -> {
@@ -293,7 +293,7 @@ public machine native_places_overlap(
         lr: |pi|::SliceRange,
         rr: |pi|::SliceRange,
         slot_pool: @[u64]
-    ) -> bool {
+    ) -> bool8 {
         let left_start: u64 = lr.start;
         let left_end: u64 = lr.end;
         let right_start: u64 = rr.start;
@@ -348,7 +348,7 @@ public machine validate_callback_materializations(
         limit: u64,
         target: u64,
         prior_index: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= binders.length && prior_index <= limit
         terminates by limit - prior_index {
         transition prior_index < limit {
@@ -385,7 +385,7 @@ public machine validate_callback_materializations(
         limit: u64,
         place: NativePlaceRef,
         prior_index: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= demands.length && prior_index <= limit
         terminates by limit - prior_index {
         transition prior_index < limit {
@@ -468,7 +468,7 @@ public machine validate_callback_materializations(
         limit: u64,
         target: u64,
         prior_index: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= rows.length && prior_index <= limit
         terminates by limit - prior_index {
         transition prior_index < limit {
@@ -488,7 +488,7 @@ public machine validate_callback_materializations(
         limit: u64,
         place: NativePlaceRef,
         prior_index: u64
-    ) -> bool
+    ) -> bool8
         requires limit <= rows.length && prior_index <= limit
         terminates by limit - prior_index {
         transition prior_index < limit {
@@ -556,7 +556,7 @@ public machine validate_callback_materializations(
         rows: @[|pi|::CallbackMatRef],
         target: u64,
         row_index: u64
-    ) -> bool
+    ) -> bool8
         requires row_index <= rows.length
         terminates by rows.length - row_index {
         transition row_index < rows.length {
@@ -574,7 +574,7 @@ public machine validate_callback_materializations(
         binders: @[CallbackBinderRequirement],
         rows: @[|pi|::CallbackMatRef],
         binder_index: u64
-    ) -> bool
+    ) -> bool8
         requires binder_index <= binders.length
         terminates by binders.length - binder_index {
         transition binder_index < binders.length {
@@ -593,7 +593,7 @@ public machine validate_callback_materializations(
         place: NativePlaceRef,
         slot_pool: @[u64],
         row_index: u64
-    ) -> bool
+    ) -> bool8
         requires row_index <= rows.length
         terminates by rows.length - row_index {
         transition row_index < rows.length {
@@ -612,7 +612,7 @@ public machine validate_callback_materializations(
         rows: @[|pi|::CallbackMatRef],
         slot_pool: @[u64],
         demand_index: u64
-    ) -> bool
+    ) -> bool8
         requires demand_index <= demands.length
         terminates by demands.length - demand_index {
         transition demand_index < demands.length {

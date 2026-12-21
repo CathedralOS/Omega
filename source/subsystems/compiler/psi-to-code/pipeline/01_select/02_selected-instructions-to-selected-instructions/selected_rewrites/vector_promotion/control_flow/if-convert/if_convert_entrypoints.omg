@@ -24,19 +24,19 @@ public machine direct_local_ranges_disjoint(
     sunk_slot: u32,
     sunk_off: u32,
     sunk_width: u8,
-    write_is_local: bool,
+    write_is_local: bool8,
     write_slot: u32,
     write_off: u32,
     write_width: u64
-) -> bool {
+) -> bool8 {
     |ic|::direct_local_ranges_disjoint(sunk_slot, sunk_off, sunk_width, write_is_local, write_slot, write_off, write_width)
 }
 
 public machine collect_resolved_subst_targets_slice(
     subst_targets: @[u32],
     vreg_count: u64,
-    out_is_target: @mutable [bool]
-) -> bool
+    out_is_target: @mutable [bool8]
+) -> bool8
     requires vreg_count <= subst_targets.length {
     |ic|::collect_resolved_subst_targets_slice(subst_targets, vreg_count, out_is_target)
 }

@@ -25,15 +25,15 @@ Zero `terminates?`: every traversal and fixpoint carries a proved `terminates by
 public const NONE_BLOCK: u32 = 4294967295u32;
 
 public data FallthroughBlockSummary [copy] {
-    has_conditional_fallthrough: bool;
+    has_conditional_fallthrough: bool8;
     conditional_fallthrough_target: u32;
-    has_unconditional_jump: bool;
+    has_unconditional_jump: bool8;
     unconditional_jump_target: u32;
 }
 
 public data FallthroughOrderResult [copy] {
-    valid: bool;
-    reordered: bool;
+    valid: bool8;
+    reordered: bool8;
     ordered_count: u64;
 }
 
@@ -71,34 +71,34 @@ public data PeepholeInst [copy] {
     use_reg_a: u32;
     use_reg_b: u32;
     def_reg: u32;
-    has_def: bool;
+    has_def: bool8;
     shift_amount: u8;
-    has_work_or_obligation: bool;
-    reads_flags: bool;
-    clobbers_flags: bool;
+    has_work_or_obligation: bool8;
+    reads_flags: bool8;
+    clobbers_flags: bool8;
 }
 
 public data MultiplyAddMatch [copy] {
-    matched: bool;
+    matched: bool8;
     add_instruction_index: u64;
     addend_register: u32;
 }
 
 public data RotateFusionResult [copy] {
-    matched: bool;
-    is_32bit: bool;
+    matched: bool8;
+    is_32bit: bool8;
     rotate_right_shift: u8;
     target_instruction_index: u64;
 }
 
 data ChainTraceState [copy] {
-    ok: bool;
+    ok: bool8;
     tail_block_index: u32;
     visited_count: u64;
 }
 
 data DecomposeState [copy] {
-    ok: bool;
+    ok: bool8;
     visited_count: u64;
 }
 
@@ -108,17 +108,17 @@ data DecomposeState [copy] {
 // entry/uniqueness invariants.
 public machine fallthrough_redirect_blocks_chain(
     fallthrough_next: @[u32],
-    fallthrough_claimed: @[bool],
+    fallthrough_claimed: @[bool8],
     entry_block_index: u32,
     source_block_index: u32,
     target_block_index: u32
-) -> bool
+) -> bool8
     requires fallthrough_next.length == fallthrough_claimed.length {
     let target_pos: u64 = target_block_index as u64;
     transition target_pos < fallthrough_claimed.length {
         false -> true,
         true -> {
-            let claimed: bool = fallthrough_claimed[target_pos];
+            let claimed: bool8 = fallthrough_claimed[target_pos];
             match target_block_index == source_block_index || target_block_index == entry_block_index || claimed {
                 true -> true,
                 false -> {
@@ -134,7 +134,7 @@ public machine fallthrough_redirect_blocks_chain(
         source_block_index: u32,
         cursor: u32,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining_steps {
         match cursor == NONE_BLOCK {
             true -> false,
@@ -168,11 +168,11 @@ public machine order_blocks_for_fallthrough(
     entry_block_index: u32,
     ft_next: @mutable [u32],
     ft_prev: @mutable [u32],
-    visited: @mutable [bool],
+    visited: @mutable [bool8],
     chain_tail: @mutable [u32],
     jump_next_root: @mutable [u32],
     remaining_jump_preds: @mutable [u32],
-    root_placed: @mutable [bool],
+    root_placed: @mutable [bool8],
     order_out: @mutable [u32]
 ) -> FallthroughOrderResult
     requires
@@ -202,16 +202,16 @@ public machine order_blocks_for_fallthrough(
                 false -> FallthroughOrderResult { valid: false, reordered: false, ordered_count: 0u64 },
                 true -> {
                     init_tables(ft_next, ft_prev, visited, chain_tail, jump_next_root, remaining_jump_preds, root_placed, 0u64);
-                    let edges_ok: bool = build_fallthrough_edges(blocks, entry_block_index, ft_next, ft_prev, 0u64);
+                    let edges_ok: bool8 = build_fallthrough_edges(blocks, entry_block_index, ft_next, ft_prev, 0u64);
                     match edges_ok {
                         false -> FallthroughOrderResult { valid: false, reordered: false, ordered_count: 0u64 },
                         true -> {
-                            let entry_has_prev: bool = ft_prev[entry_pos] != NONE_BLOCK;
+                            let entry_has_prev: bool8 = ft_prev[entry_pos] != NONE_BLOCK;
                             match entry_has_prev {
                                 true -> FallthroughOrderResult { valid: false, reordered: false, ordered_count: 0u64 },
                                 false -> {
                                     let visit_result: DecomposeState = decompose_chains(@ft_next[..], @ft_prev[..], visited, chain_tail, 0u64, 0u64);
-                                    let chains_ok: bool = visit_result.ok;
+                                    let chains_ok: bool8 = visit_result.ok;
                                     let visited_count: u64 = visit_result.visited_count;
                                     match chains_ok && visited_count == count {
                                         false -> FallthroughOrderResult { valid: false, reordered: false, ordered_count: 0u64 },
@@ -253,7 +253,7 @@ public machine order_blocks_for_fallthrough(
                                                     transition final_len == count {
                                                         false -> FallthroughOrderResult { valid: false, reordered: false, ordered_count: final_len },
                                                         true -> {
-                                                            let is_identity: bool = order_is_identity(@order_out[..], 0u64);
+                                                            let is_identity: bool8 = order_is_identity(@order_out[..], 0u64);
                                                             FallthroughOrderResult {
                                                                 valid: true,
                                                                 reordered: !is_identity,
@@ -277,11 +277,11 @@ public machine order_blocks_for_fallthrough(
     machine init_tables(
         ft_next: @mutable [u32],
         ft_prev: @mutable [u32],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         chain_tail: @mutable [u32],
         jump_next_root: @mutable [u32],
         remaining_jump_preds: @mutable [u32],
-        root_placed: @mutable [bool],
+        root_placed: @mutable [bool8],
         block_index: u64
     )
         requires ft_prev.length == ft_next.length
@@ -313,7 +313,7 @@ public machine order_blocks_for_fallthrough(
         ft_next: @mutable [u32],
         ft_prev: @mutable [u32],
         block_index: u64
-    ) -> bool
+    ) -> bool8
         requires
         blocks.length <= 1048576u64
         requires ft_next.length ==
@@ -355,7 +355,7 @@ public machine order_blocks_for_fallthrough(
 
     machine trace_chain(
         ft_next: @[u32],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         current_block: u64,
         visited_count: u64,
         remaining_steps: u64
@@ -365,7 +365,7 @@ public machine order_blocks_for_fallthrough(
         requires current_block < ft_next.length
         requires visited_count <= ft_next.length
         terminates by remaining_steps {
-        let already_visited: bool = visited[current_block];
+        let already_visited: bool8 = visited[current_block];
         match already_visited {
             true -> ChainTraceState {
                     ok: false,
@@ -419,7 +419,7 @@ public machine order_blocks_for_fallthrough(
     machine decompose_chains(
         ft_next: @[u32],
         ft_prev: @[u32],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         chain_tail: @mutable [u32],
         root_index: u64,
         visited_count: u64
@@ -439,7 +439,7 @@ public machine order_blocks_for_fallthrough(
                     true -> decompose_chains(ft_next, ft_prev, visited, chain_tail, root_index + 1u64, visited_count),
                     false -> {
                         let traced: ChainTraceState = trace_chain(ft_next, visited, root_index, visited_count, ft_next.length);
-                        let chain_ok: bool = traced.ok;
+                        let chain_ok: bool8 = traced.ok;
                         let tail_id: u32 = traced.tail_block_index;
                         let next_visited: u64 = traced.visited_count;
                         match chain_ok {
@@ -602,7 +602,7 @@ public machine order_blocks_for_fallthrough(
         current_root: u32,
         ft_next: @[u32],
         jump_next_root: @[u32],
-        root_placed: @mutable [bool],
+        root_placed: @mutable [bool8],
         remaining_jump_preds: @mutable [u32],
         order_out: @mutable [u32],
         order_len: u64,
@@ -638,7 +638,7 @@ public machine order_blocks_for_fallthrough(
                                             },
                                             false -> {}
                                         };
-                                        let already_placed: bool = root_placed[next_root_pos];
+                                        let already_placed: bool8 = root_placed[next_root_pos];
                                         match already_placed {
                                             true -> next_order_len,
                                             false -> {
@@ -670,7 +670,7 @@ public machine order_blocks_for_fallthrough(
 
     machine find_next_ready_root(
         ft_prev: @[u32],
-        root_placed: @[bool],
+        root_placed: @[bool8],
         remaining_jump_preds: @[u32],
         scan_index: u64
     ) -> u32
@@ -682,8 +682,8 @@ public machine order_blocks_for_fallthrough(
         transition scan_index < ft_prev.length {
             false -> NONE_BLOCK,
             true -> {
-                let is_root: bool = ft_prev[scan_index] == NONE_BLOCK;
-                let placed: bool = root_placed[scan_index];
+                let is_root: bool8 = ft_prev[scan_index] == NONE_BLOCK;
+                let placed: bool8 = root_placed[scan_index];
                 let preds: u32 = remaining_jump_preds[scan_index];
                 match is_root && !placed && preds == 0u32 {
                     true -> scan_index as u32,
@@ -695,7 +695,7 @@ public machine order_blocks_for_fallthrough(
 
     machine find_next_unplaced_root(
         ft_prev: @[u32],
-        root_placed: @[bool],
+        root_placed: @[bool8],
         scan_index: u64
     ) -> u32
         requires ft_prev.length <= 1048576u64
@@ -705,8 +705,8 @@ public machine order_blocks_for_fallthrough(
         transition scan_index < ft_prev.length {
             false -> NONE_BLOCK,
             true -> {
-                let is_root: bool = ft_prev[scan_index] == NONE_BLOCK;
-                let placed: bool = root_placed[scan_index];
+                let is_root: bool8 = ft_prev[scan_index] == NONE_BLOCK;
+                let placed: bool8 = root_placed[scan_index];
                 match is_root && !placed {
                     true -> scan_index as u32,
                     false -> find_next_unplaced_root(ft_prev, root_placed, scan_index + 1u64)
@@ -719,7 +719,7 @@ public machine order_blocks_for_fallthrough(
         ft_next: @[u32],
         ft_prev: @[u32],
         jump_next_root: @[u32],
-        root_placed: @mutable [bool],
+        root_placed: @mutable [bool8],
         remaining_jump_preds: @mutable [u32],
         order_out: @mutable [u32],
         order_len: u64,
@@ -829,7 +829,7 @@ public machine order_blocks_for_fallthrough(
     machine order_is_identity(
         order: @[u32],
         position_index: u64
-    ) -> bool
+    ) -> bool8
         requires position_index <= order.length
         terminates by order.length - position_index {
         transition position_index < order.length {
@@ -849,9 +849,9 @@ public machine order_blocks_for_fallthrough(
 public machine classify_compare_zero_branch_fusion(
     compare_kind: CompareZeroKind,
     branch_kind: BranchTerminatorKind,
-    has_obligations_or_memory_access: bool,
-    blocked_by_settlement: bool,
-    source_matches_expected_class: bool
+    has_obligations_or_memory_access: bool8,
+    blocked_by_settlement: bool8,
+    source_matches_expected_class: bool8
 ) -> CompareZeroFusionKind {
     match has_obligations_or_memory_access || blocked_by_settlement || !source_matches_expected_class {
         true -> CompareZeroFusionKind::None,
@@ -884,7 +884,7 @@ public machine find_multiply_add_fusion_target(
     lhs_reg: u32,
     rhs_reg: u32,
     prod_reg: u32,
-    mul_has_work_or_obligation: bool
+    mul_has_work_or_obligation: bool8
 ) -> MultiplyAddMatch
     requires mul_index < instructions.length {
     scan_forward(instructions, mul_index + 1u64, lhs_reg, rhs_reg, prod_reg, mul_has_work_or_obligation)
@@ -895,7 +895,7 @@ public machine find_multiply_add_fusion_target(
         lhs_reg: u32,
         rhs_reg: u32,
         prod_reg: u32,
-        mul_has_work_or_obligation: bool
+        mul_has_work_or_obligation: bool8
     ) -> MultiplyAddMatch
         requires inst_index <= instructions.length
         terminates by instructions.length - inst_index {
@@ -907,7 +907,7 @@ public machine find_multiply_add_fusion_target(
                 },
             true -> {
                 let candidate: PeepholeInst = instructions[inst_index];
-                let reads_prod: bool = candidate.use_reg_a == prod_reg || candidate.use_reg_b == prod_reg;
+                let reads_prod: bool8 = candidate.use_reg_a == prod_reg || candidate.use_reg_b == prod_reg;
                 match reads_prod {
                     true -> {
                         match candidate.kind {
@@ -941,8 +941,8 @@ public machine find_multiply_add_fusion_target(
                         }
                     },
                     false -> {
-                        let clobbers_input: bool = candidate.has_def && (candidate.def_reg == lhs_reg || candidate.def_reg == rhs_reg || candidate.def_reg == prod_reg);
-                        let is_barrier: bool = match candidate.kind {
+                        let clobbers_input: bool8 = candidate.has_def && (candidate.def_reg == lhs_reg || candidate.def_reg == rhs_reg || candidate.def_reg == prod_reg);
+                        let is_barrier: bool8 = match candidate.kind {
                             PeepholeInstKind::CallOrBarrier -> true,
                             _ -> false
                         };
@@ -970,9 +970,9 @@ public machine check_rotate_right_fusion(
     second_shift_index: u64,
     combine_index: u64,
     target_index: u64,
-    source_is_u32_clean: bool,
-    introduces_flag_clobber: bool,
-    terminator_is_return_without_flag_use: bool
+    source_is_u32_clean: bool8,
+    introduces_flag_clobber: bool8,
+    terminator_is_return_without_flag_use: bool8
 ) -> RotateFusionResult
     requires first_shift_index < instructions.length
     requires second_shift_index < instructions.length
@@ -982,35 +982,35 @@ public machine check_rotate_right_fusion(
     let shift_b: PeepholeInst = instructions[second_shift_index];
     let combiner: PeepholeInst = instructions[combine_index];
     let target_inst: PeepholeInst = instructions[target_index];
-    let is_combiner_kind: bool = match combiner.kind {
+    let is_combiner_kind: bool8 = match combiner.kind {
         PeepholeInstKind::BitwiseOrXorOrWrapAdd -> true,
         _ -> false
     };
-    let a_is_left: bool = match shift_a.kind {
+    let a_is_left: bool8 = match shift_a.kind {
         PeepholeInstKind::ShiftLeftImmediate -> true,
         _ -> false
     };
-    let a_is_right: bool = match shift_a.kind {
+    let a_is_right: bool8 = match shift_a.kind {
         PeepholeInstKind::ShiftRightUnsignedImmediate -> true,
         _ -> false
     };
-    let b_is_left: bool = match shift_b.kind {
+    let b_is_left: bool8 = match shift_b.kind {
         PeepholeInstKind::ShiftLeftImmediate -> true,
         _ -> false
     };
-    let b_is_right: bool = match shift_b.kind {
+    let b_is_right: bool8 = match shift_b.kind {
         PeepholeInstKind::ShiftRightUnsignedImmediate -> true,
         _ -> false
     };
-    let target_is_mask_u32: bool = match target_inst.kind {
+    let target_is_mask_u32: bool8 = match target_inst.kind {
         PeepholeInstKind::MaskToU32 -> true,
         _ -> false
     };
-    let opposite_directions: bool = (a_is_left && b_is_right) || (a_is_right && b_is_left);
-    let valid_shift_amounts: bool = shift_a.shift_amount >= 1u8 && shift_a.shift_amount <= 63u8 && shift_b.shift_amount >= 1u8 && shift_b.shift_amount <= 63u8;
-    let same_source: bool = shift_a.use_reg_a == shift_b.use_reg_a;
-    let ordered_before_combine: bool = first_shift_index != second_shift_index && first_shift_index < combine_index && second_shift_index < combine_index;
-    let operands_linked: bool = shift_a.has_def && shift_b.has_def && shift_a.def_reg != shift_b.def_reg && ((combiner.use_reg_a == shift_a.def_reg
+    let opposite_directions: bool8 = (a_is_left && b_is_right) || (a_is_right && b_is_left);
+    let valid_shift_amounts: bool8 = shift_a.shift_amount >= 1u8 && shift_a.shift_amount <= 63u8 && shift_b.shift_amount >= 1u8 && shift_b.shift_amount <= 63u8;
+    let same_source: bool8 = shift_a.use_reg_a == shift_b.use_reg_a;
+    let ordered_before_combine: bool8 = first_shift_index != second_shift_index && first_shift_index < combine_index && second_shift_index < combine_index;
+    let operands_linked: bool8 = shift_a.has_def && shift_b.has_def && shift_a.def_reg != shift_b.def_reg && ((combiner.use_reg_a == shift_a.def_reg
         && combiner.use_reg_b == shift_b.def_reg) || (combiner.use_reg_a == shift_b.def_reg && combiner.use_reg_b == shift_a.def_reg));
     match is_combiner_kind && opposite_directions && valid_shift_amounts && same_source && ordered_before_combine && operands_linked {
         false -> RotateFusionResult {
@@ -1021,8 +1021,8 @@ public machine check_rotate_right_fusion(
             },
         true -> {
             let sum_shift: u16 = (shift_a.shift_amount as u16) + (shift_b.shift_amount as u16);
-            let is_64bit: bool = sum_shift == 64u16 && target_index == combine_index;
-            let is_32bit: bool = sum_shift == 32u16 && source_is_u32_clean && target_index > combine_index && combiner.has_def && target_is_mask_u32
+            let is_64bit: bool8 = sum_shift == 64u16 && target_index == combine_index;
+            let is_32bit: bool8 = sum_shift == 32u16 && source_is_u32_clean && target_index > combine_index && combiner.has_def && target_is_mask_u32
                 && target_inst.use_reg_a == combiner.def_reg;
             match is_64bit || is_32bit {
                 false -> RotateFusionResult {
@@ -1048,7 +1048,7 @@ public machine check_rotate_right_fusion(
                                 target_instruction_index: 0u64
                             },
                         true -> {
-                            let blocked: bool = check_intervening_blocked(
+                            let blocked: bool8 = check_intervening_blocked(
                                 instructions,
                                 earliest,
                                 target_index,
@@ -1072,7 +1072,7 @@ public machine check_rotate_right_fusion(
                                         target_instruction_index: 0u64
                                     },
                                 false -> {
-                                    let flags_safe: bool = match introduces_flag_clobber {
+                                    let flags_safe: bool8 = match introduces_flag_clobber {
                                         false -> true,
                                         true -> flags_dead_after_target(instructions, target_index + 1u64, terminator_is_return_without_flag_use)
                                     };
@@ -1107,30 +1107,30 @@ public machine check_rotate_right_fusion(
         src_reg: u32,
         first_shift_index: u64,
         first_def_reg: u32,
-        first_has_work: bool,
+        first_has_work: bool8,
         second_shift_index: u64,
         second_def_reg: u32,
-        second_has_work: bool,
+        second_has_work: bool8,
         combine_index: u64,
         combine_def_reg: u32,
-        combine_has_work: bool,
-        is_32bit: bool
-    ) -> bool
+        combine_has_work: bool8,
+        is_32bit: bool8
+    ) -> bool8
         requires inst_index <= target_index && target_index <= instructions.length
         terminates by target_index - inst_index {
         transition inst_index < target_index {
             false -> false,
             true -> {
                 let mid: PeepholeInst = instructions[inst_index];
-                let writes_src: bool = mid.has_def && mid.def_reg == src_reg;
-                let writes_first_def: bool = inst_index > first_shift_index && inst_index < combine_index && mid.has_def && mid.def_reg == first_def_reg;
-                let writes_second_def: bool = inst_index > second_shift_index && inst_index < combine_index && mid.has_def && mid.def_reg == second_def_reg;
-                let writes_combine_def: bool = is_32bit && inst_index > combine_index && inst_index < target_index && mid.has_def && mid.def_reg == combine_def_reg;
-                let is_barrier: bool = match mid.kind {
+                let writes_src: bool8 = mid.has_def && mid.def_reg == src_reg;
+                let writes_first_def: bool8 = inst_index > first_shift_index && inst_index < combine_index && mid.has_def && mid.def_reg == first_def_reg;
+                let writes_second_def: bool8 = inst_index > second_shift_index && inst_index < combine_index && mid.has_def && mid.def_reg == second_def_reg;
+                let writes_combine_def: bool8 = is_32bit && inst_index > combine_index && inst_index < target_index && mid.has_def && mid.def_reg == combine_def_reg;
+                let is_barrier: bool8 = match mid.kind {
                     PeepholeInstKind::CallOrBarrier -> true,
                     _ -> false
                 };
-                let barrier_blocks: bool = is_barrier && ((first_has_work && inst_index > first_shift_index) || (second_has_work && inst_index > second_shift_index)
+                let barrier_blocks: bool8 = is_barrier && ((first_has_work && inst_index > first_shift_index) || (second_has_work && inst_index > second_shift_index)
                     || (is_32bit && combine_has_work && inst_index > combine_index));
                 match writes_src || writes_first_def || writes_second_def || writes_combine_def || barrier_blocks {
                     true -> true,
@@ -1159,8 +1159,8 @@ public machine check_rotate_right_fusion(
     machine flags_dead_after_target(
         instructions: @[PeepholeInst],
         inst_index: u64,
-        terminator_is_return_without_flag_use: bool
-    ) -> bool
+        terminator_is_return_without_flag_use: bool8
+    ) -> bool8
         requires inst_index <= instructions.length
         terminates by instructions.length - inst_index {
         transition inst_index < instructions.length {
@@ -1184,7 +1184,7 @@ public machine check_rotate_right_fusion(
 // `jump_contraction.rs::fuse_multiply_add`.
 public machine block_has_multiply_before_add(
     instructions: @[PeepholeInst]
-) -> bool {
+) -> bool8 {
     match instructions.length < 2u64 {
         true -> false,
         false -> scan_multiply_add(instructions, 0u64, false)
@@ -1193,8 +1193,8 @@ public machine block_has_multiply_before_add(
     machine scan_multiply_add(
         instructions: @[PeepholeInst],
         instruction_index: u64,
-        seen_multiply: bool
-    ) -> bool
+        seen_multiply: bool8
+    ) -> bool8
         requires instruction_index <= instructions.length
         terminates by instructions.length - instruction_index {
         transition instruction_index < instructions.length {
@@ -1219,7 +1219,7 @@ public machine block_has_multiply_before_add(
 // `jump_contraction.rs::fuse_rotate_right`.
 public machine block_has_rotate_candidate(
     instructions: @[PeepholeInst]
-) -> bool {
+) -> bool8 {
     match instructions.length < 3u64 {
         true -> false,
         false -> scan_rotate(instructions, 0u64, false, false)
@@ -1228,9 +1228,9 @@ public machine block_has_rotate_candidate(
     machine scan_rotate(
         instructions: @[PeepholeInst],
         instruction_index: u64,
-        seen_left_shift: bool,
-        seen_right_shift: bool
-    ) -> bool
+        seen_left_shift: bool8,
+        seen_right_shift: bool8
+    ) -> bool8
         requires instruction_index <= instructions.length
         terminates by instructions.length - instruction_index {
         transition instruction_index < instructions.length {
@@ -1266,10 +1266,10 @@ public machine apply_incremental_contraction_update(
     source_block_index: u64,
     removed_block_index: u64,
     target_block_index: u64,
-    removed: @mutable [bool],
+    removed: @mutable [bool8],
     pred_counts: @mutable [u32],
     fallthrough_next: @mutable [u32],
-    fallthrough_claimed: @mutable [bool]
+    fallthrough_claimed: @mutable [bool8]
 )
     requires removed.length <= 1048576u64
     requires removed.length == pred_counts.length
@@ -1308,9 +1308,9 @@ public machine apply_incremental_contraction_update(
 // only scans virtual-register use counts when both a plain jump and a `ReturnScalar`
 // candidate exist (`ReturnUnit` tail duplication does not inspect `vreg_uses`).
 public machine should_scan_vreg_uses_for_tail_return_duplication(
-    has_plain_jump: bool,
-    has_return_scalar_candidate: bool
-) -> bool {
+    has_plain_jump: bool8,
+    has_return_scalar_candidate: bool8
+) -> bool8 {
     has_plain_jump && has_return_scalar_candidate
 }
 
@@ -1372,7 +1372,7 @@ public machine block_in_sorted_dead_returns(
     dead_return_blocks: @[u64],
     dead_return_count: u64,
     block_id: u64
-) -> bool
+) -> bool8
     requires dead_return_count <= dead_return_blocks.length {
     find_sorted_u64_span(dead_return_blocks, dead_return_count, block_id, 0u64, dead_return_count) < dead_return_count
 }
@@ -1380,7 +1380,7 @@ public machine block_in_sorted_dead_returns(
 // 1. boolean_branch_fusion.omg
 public machine jc_invert_branch_for_fallthrough(
     branch_kind: u8,
-    fallthrough_is_true: bool
+    fallthrough_is_true: bool8
 ) -> u8 {
     |bbf|::invert_branch_for_fallthrough(branch_kind, fallthrough_is_true)
 }
@@ -1389,18 +1389,18 @@ public machine jc_invert_branch_for_fallthrough(
 public machine jc_views_overlap_mask(
     mask_left: u64,
     mask_right: u64
-) -> bool {
+) -> bool8 {
     |ffv|::views_overlap_mask(mask_left, mask_right)
 }
 
 // 3. jump_contraction.omg
 public machine jc_fallthrough_redirect_blocks_chain(
     fallthrough_next: @[u32],
-    fallthrough_claimed: @[bool],
+    fallthrough_claimed: @[bool8],
     entry_block_index: u32,
     source_block_index: u32,
     target_block_index: u32
-) -> bool
+) -> bool8
     requires fallthrough_next.length == fallthrough_claimed.length {
     fallthrough_redirect_blocks_chain(fallthrough_next, fallthrough_claimed, entry_block_index, source_block_index, target_block_index)
 }

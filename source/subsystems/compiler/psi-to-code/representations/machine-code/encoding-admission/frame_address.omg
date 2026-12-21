@@ -21,7 +21,7 @@ public data FrameLayoutSpec [copy] {
     outgoing_byte_size: u64;
     outgoing_shadow_bytes: u32;
     abi_stack_alignment_bytes: u16;
-    low_preservation: bool;
+    low_preservation: bool8;
     saved_link_end: u64;
 }
 
@@ -39,7 +39,7 @@ public data CalleeSaveSlot [copy] {
 
 machine is_pow2_u16(
     v: u16
-) -> bool {
+) -> bool8 {
     match v == 0u16 {
         true -> false,
         _ -> (v & (v - 1u16)) == 0u16
@@ -100,9 +100,9 @@ public machine resolve_incoming_displacement(
 public machine check_address_loan(
     loans: @[u32],
     slot_id: u32,
-    is_spill: bool
-) -> bool {
-    let found: bool = bsearch_loan(loans, 0u64, loans.length, slot_id);
+    is_spill: bool8
+) -> bool8 {
+    let found: bool8 = bsearch_loan(loans, 0u64, loans.length, slot_id);
     found != is_spill
 
     machine bsearch_loan(
@@ -110,7 +110,7 @@ public machine check_address_loan(
         lo: u64,
         span: u64,
         target: u32
-    ) -> bool
+    ) -> bool8
         requires lo <= loans.length && span <= loans.length - lo
         terminates by span {
         transition span > 0u64 {
@@ -281,7 +281,7 @@ public machine validate_frame_layout_with_scratch(
                 match local_slot.size_bytes == 0u32 || local_slot.alignment_bytes == 0u16 || !is_pow2_u16(local_slot.alignment_bytes) {
                     true -> LocalWalkRes { status: FRAME_ERR_LOCAL_ALIGNMENT, local_end: 0u64 },
                     _ -> {
-                        let is_duplicate: bool = match local_index == 0u64 || sorted_ids[local_index - 1u64] < local_slot.id {
+                        let is_duplicate: bool8 = match local_index == 0u64 || sorted_ids[local_index - 1u64] < local_slot.id {
                             true -> {
                                 sorted_ids[local_index] = local_slot.id;
                                 false
@@ -373,7 +373,7 @@ public machine validate_frame_layout_with_scratch(
         match loans.length == 0u64 {
             true -> FRAME_OK,
             _ -> {
-                let ordered: bool = check_strict_order(loans, 0u64);
+                let ordered: bool8 = check_strict_order(loans, 0u64);
                 match !ordered {
                     true -> FRAME_ERR_LOAN_ORDER,
                     _ ->
@@ -388,7 +388,7 @@ public machine validate_frame_layout_with_scratch(
         machine check_strict_order(
             loans: @[u32],
             loan_index: u64
-        ) -> bool
+        ) -> bool8
             requires loan_index <= loans.length
             terminates by loans.length - loan_index {
             transition loans.length > 1u64 && loan_index < loans.length - 1u64 {
@@ -461,7 +461,7 @@ public machine validate_frame_layout(
 }
 
 data SavedEndRes [copy] {
-    ok: bool;
+    ok: bool8;
     end: u64;
 }
 
@@ -472,7 +472,7 @@ data LocalWalkRes [copy] {
 
 public data PaddingUseResult [copy] {
     status: u8;
-    used: bool;
+    used: bool8;
     next_gap_end: u64;
 }
 

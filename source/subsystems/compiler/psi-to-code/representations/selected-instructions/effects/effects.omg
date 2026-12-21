@@ -66,7 +66,7 @@ public machine eff_encode_machine_encoded_effects_identity_slices(
 public machine eff_validate_applicability_slice(
     operands: @[|eff_cv|::RegisterOperandConstraint],
     applicability: |eff_cv|::MachineAlternativeApplicability
-) -> bool {
+) -> bool8 {
     |eff_cv|::validate_applicability_slice(operands, applicability)
 }
 
@@ -111,9 +111,9 @@ public machine eff_declaration_keys_for_semantic_slices(
 public machine eff_push_dedup_alias_key_slice(
     out_keys: @mutable [u32],
     count: u64,
-    has_primary: bool,
+    has_primary: bool8,
     primary_key: u32,
-    has_alias: bool,
+    has_alias: bool8,
     alias_key: u32
 ) -> |eff_cv|::KeyListSliceResult {
     |eff_cv|::push_dedup_alias_key_slice(out_keys, count, has_primary, primary_key, has_alias, alias_key)

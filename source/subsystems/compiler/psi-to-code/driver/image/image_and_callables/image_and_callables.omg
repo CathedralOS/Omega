@@ -32,18 +32,18 @@ public data CallbackOccurrenceRow [copy] {
 
 public data PrivateReferenceRow [copy] {
     caller_psi_id: u64;
-    has_placement_index: bool;
+    has_placement_index: bool8;
     placement_index: u64;
     callback_function_id: u64;
-    admitted_matches_occurrence: bool;
+    admitted_matches_occurrence: bool8;
 }
 
 public data PrivateBodyDemandTable [copy] {
     occurrence_count: u64;
     occurrences: [CallbackOccurrenceRow; 16];
-    has_placement: [bool; 16];
+    has_placement: [bool8; 16];
     by_placement: [u64; 16];
-    queued: [bool; 16];
+    queued: [bool8; 16];
     pending: [u64; 16];
     pending_count: u64;
 }
@@ -54,9 +54,9 @@ public data PrivateBodyDemandTable [copy] {
 public machine demand_init_roster_with_scratch(
     rows: @[CallbackOccurrenceRow],
     occurrences_out: @mutable [CallbackOccurrenceRow],
-    has_placement: @mutable [bool],
+    has_placement: @mutable [bool8],
     by_placement: @mutable [u64],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     pending: @mutable [u64],
     occurrence_count_out: @mutable u64,
     pending_count_out: @mutable u64
@@ -77,9 +77,9 @@ public machine demand_init_roster_with_scratch(
     machine reset_slices(
         total_count: u64,
         slot_index: u64,
-        has_pl: @mutable [bool],
+        has_pl: @mutable [bool8],
         by_pl: @mutable [u64],
-        q_buf: @mutable [bool],
+        q_buf: @mutable [bool8],
         p_buf: @mutable [u64]
     )
         reaches none
@@ -106,7 +106,7 @@ public machine demand_init_roster_with_scratch(
         total_count: u64,
         row_index: u64,
         occ_out: @mutable [CallbackOccurrenceRow],
-        has_pl: @mutable [bool],
+        has_pl: @mutable [bool8],
         by_pl: @mutable [u64]
     ) -> u64
         reaches none
@@ -170,9 +170,9 @@ public machine demand_enqueue_references_with_scratch(
     references: @[PrivateReferenceRow],
     occurrences: @[CallbackOccurrenceRow],
     occurrence_count: u64,
-    has_placement: @[bool],
+    has_placement: @[bool8],
     by_placement: @[u64],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     pending: @mutable [u64],
     pending_count_ref: @mutable u64
 ) -> u64
@@ -230,9 +230,9 @@ public machine demand_enqueue_references_with_scratch(
         ref_index: u64,
         occs: @[CallbackOccurrenceRow],
         occ_count: u64,
-        has_pl: @[bool],
+        has_pl: @[bool8],
         by_pl: @[u64],
-        q_buf: @mutable [bool],
+        q_buf: @mutable [bool8],
         p_buf: @mutable [u64],
         p_count_ref: @mutable u64
     ) -> u64
@@ -258,7 +258,7 @@ public machine demand_enqueue_references_with_scratch(
                                     true -> DEMAND_ERR_MISSING_PLACEMENT,
                                     false -> {
                                         let occ: CallbackOccurrenceRow = occs[occ_index];
-                                        let matches_row: bool = ref_row.caller_psi_id == psi_id && ref_row.callback_function_id == occ.callback_function_id
+                                        let matches_row: bool8 = ref_row.caller_psi_id == psi_id && ref_row.callback_function_id == occ.callback_function_id
                                             && ref_row.admitted_matches_occurrence;
                                         match matches_row {
                                             false -> DEMAND_ERR_OCCURRENCE_MISMATCH,
@@ -429,7 +429,7 @@ public machine demand_enqueue_references(
 }
 
 public machine bridge_entry_stack_cost(
-    has_bridge: bool,
+    has_bridge: bool8,
     frame_bytes: u32,
     call_stack_bias: u32
 ) -> u64
@@ -441,18 +441,18 @@ public machine bridge_entry_stack_cost(
 }
 
 public machine cohort_image_rejects_entry(
-    is_uefi: bool,
-    has_physical_entry: bool,
-    has_private_entry_ram: bool,
-    has_access_view_establishments: bool,
-    is_shared_library: bool
-) -> bool
+    is_uefi: bool8,
+    has_physical_entry: bool8,
+    has_private_entry_ram: bool8,
+    has_access_view_establishments: bool8,
+    is_shared_library: bool8
+) -> bool8
     reaches none {
     is_uefi || has_physical_entry || has_private_entry_ram || has_access_view_establishments || is_shared_library
 }
 
 public machine classify_selected_pipeline_failure(
-    has_unimplemented_optimization: bool,
+    has_unimplemented_optimization: bool8,
     selection_count: u64
 ) -> u64
     reaches none {
@@ -469,17 +469,17 @@ public machine classify_selected_pipeline_failure(
 public machine should_parallelize_private_bodies(
     worker_count: u64,
     private_body_count: u64
-) -> bool
+) -> bool8
     reaches none {
     worker_count > 1u64 && private_body_count > 1u64
 }
 
 public machine validate_physical_root_adapter(
-    is_uefi: bool,
-    has_physical_entry: bool,
+    is_uefi: bool8,
+    has_physical_entry: bool8,
     physical_adapter_id: u64,
     emitted_root_id: u64
-) -> bool
+) -> bool8
     reaches none {
     match is_uefi && has_physical_entry {
         false -> true,

@@ -89,7 +89,7 @@ public machine admit_saved_psi_synchronization(
 // targets through `backend_target_abi_driver`.
 public machine is_hosted_native_profile(
     profile: u8
-) -> bool {
+) -> bool8 {
     |target_abi|::is_hosted_native_profile(profile)
 }
 
@@ -134,8 +134,8 @@ public machine expand_wasi_p2_closure(
 // `admitted_native_inputs_to_abstract_operations`.
 public machine validate_stage00_calling_policy_custody(
     calling_policy_request_count: u64,
-    has_publication_metadata: bool,
-    calling_custody_valid: bool
+    has_publication_metadata: bool8,
+    calling_custody_valid: bool8
 ) -> u64 {
     |stage00_admit|::stage00_validate_calling_policy_custody(calling_policy_request_count, has_publication_metadata, calling_custody_valid)
 }
@@ -143,9 +143,9 @@ public machine validate_stage00_calling_policy_custody(
 // Validates Stage 00 selected execution realization target hashes through
 // `admitted_native_inputs_to_abstract_operations`.
 public machine validate_stage00_execution_realization(
-    has_target_profile: bool,
+    has_target_profile: bool8,
     target_profile_hash: u64,
-    has_realization_target: bool,
+    has_realization_target: bool8,
     realization_target_hash: u64
 ) -> u64 {
     |stage00_admit|::stage00_validate_selected_execution_realization(has_target_profile, target_profile_hash, has_realization_target, realization_target_hash)
@@ -155,6 +155,6 @@ public machine validate_stage00_execution_realization(
 // through `admitted_native_inputs_to_abstract_operations`.
 public machine stage00_binding_target_supports_linux_syscall(
     target_profile: u8
-) -> bool {
+) -> bool8 {
     |stage00_admit|::stage00_binding_target_supports_linux_syscall(target_profile)
 }

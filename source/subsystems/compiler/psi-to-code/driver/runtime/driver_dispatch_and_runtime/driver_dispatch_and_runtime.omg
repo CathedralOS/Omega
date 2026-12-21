@@ -64,31 +64,31 @@ public machine native_optimization_budget_spec(
 
 public machine should_check_saved_policy_source(
     engine_kind: u64,
-    is_contained: bool,
-    is_saved_psi: bool
-) -> bool
+    is_contained: bool8,
+    is_saved_psi: bool8
+) -> bool8
     reaches none {
     engine_kind == ENGINE_NATIVE && !is_contained && is_saved_psi
 }
 
 public machine contained_forbids_components(
-    is_contained: bool,
+    is_contained: bool8,
     export_count: u64,
     supplier_count: u64
-) -> bool
+) -> bool8
     reaches none {
     is_contained && (export_count > 0u64 || supplier_count > 0u64)
 }
 
 public machine decide_produce_route(
     engine_kind: u64,
-    is_contained: bool,
-    is_authorized: bool,
+    is_contained: bool8,
+    is_authorized: bool8,
     export_count: u64,
     supplier_count: u64,
-    is_wasm_target: bool,
-    is_cohort: bool,
-    has_runtime_provisions: bool
+    is_wasm_target: bool8,
+    is_cohort: bool8,
+    has_runtime_provisions: bool8
 ) -> u64
     reaches none {
     match contained_forbids_components(is_contained, export_count, supplier_count) {
@@ -130,9 +130,9 @@ public machine decide_produce_route(
 }
 
 public machine decide_admit_realization_entry_action(
-    is_shared_library_root: bool,
-    has_program_entry: bool,
-    has_checked_entry: bool
+    is_shared_library_root: bool8,
+    has_program_entry: bool8,
+    has_checked_entry: bool8
 ) -> u64
     reaches none {
     match is_shared_library_root {
@@ -150,7 +150,7 @@ public machine decide_admit_realization_entry_action(
 }
 
 public machine classify_image_request_mode(
-    has_foreign_shared_library: bool,
+    has_foreign_shared_library: bool8,
     metadata_status: u64
 ) -> u64
     reaches none {
@@ -165,7 +165,7 @@ public machine classify_image_request_mode(
 }
 
 public machine decide_runtime_adapter_action(
-    is_contained: bool
+    is_contained: bool8
 ) -> u64
     reaches none {
     match is_contained {

@@ -48,7 +48,7 @@ public data StructuralArgumentDescriptor [copy] {
 
 public data MutationOperationDescriptor [copy] {
     op_kind: u8;
-    joins_modification_order: bool;
+    joins_modification_order: bool8;
     // Atomic events without a location have no primary place.
     primary_place_id: u64;
     primary_access: u8;
@@ -69,7 +69,7 @@ public data StorageMutation [copy] {
 // Mirrors `exclusive_borrow_pair_pattern!` (`MutableBorrow | WriteOnlyBorrow`).
 public machine access_is_exclusive_borrow(
     access: u8
-) -> bool {
+) -> bool8 {
     access == ACCESS_MUTABLE_BORROW || access == ACCESS_WRITE_ONLY_BORROW
 }
 
@@ -82,11 +82,11 @@ public machine next_storage_mutation(
     start: u64
 ) -> StorageMutation {
     let kind: u8 = operation.op_kind;
-    let writes_field: bool = kind == OP_STRUCTURAL_BYTE_SEQUENCE_FIELD_BYTE_STORE || kind == OP_STRUCTURAL_BYTE_SEQUENCE_FIELD_STORE || kind == OP_STRUCTURAL_SCALAR_FIELD_STORE
+    let writes_field: bool8 = kind == OP_STRUCTURAL_BYTE_SEQUENCE_FIELD_BYTE_STORE || kind == OP_STRUCTURAL_BYTE_SEQUENCE_FIELD_STORE || kind == OP_STRUCTURAL_SCALAR_FIELD_STORE
         || kind == OP_STRUCTURAL_BYTE_VIEW_FIELD_STORE || kind == OP_STORE_STRUCTURAL_FIELD || kind == OP_MOVE_STRUCTURAL_FIELD;
-    let establishes_borrow: bool = kind == OP_ESTABLISH_REFERENCE || kind == OP_ESTABLISH_ACCESS_REFERENCE || kind == OP_ESTABLISH_ELEMENT_VIEW;
-    let writes_whole: bool = kind == OP_PRIMITIVE_LOCAL_STORE || kind == OP_BYTE_SEQUENCE_STORE;
-    let writes_path: bool = kind == OP_UPGRADE_MUTABILITY || kind == OP_ELEMENT_VIEW_WRITE || kind == OP_BYTE_SEQUENCE_WRITE || kind == OP_WRITE_ONLY_PRIMITIVE_STORE;
+    let establishes_borrow: bool8 = kind == OP_ESTABLISH_REFERENCE || kind == OP_ESTABLISH_ACCESS_REFERENCE || kind == OP_ESTABLISH_ELEMENT_VIEW;
+    let writes_whole: bool8 = kind == OP_PRIMITIVE_LOCAL_STORE || kind == OP_BYTE_SEQUENCE_STORE;
+    let writes_path: bool8 = kind == OP_UPGRADE_MUTABILITY || kind == OP_ELEMENT_VIEW_WRITE || kind == OP_BYTE_SEQUENCE_WRITE || kind == OP_WRITE_ONLY_PRIMITIVE_STORE;
     transition {
         !(writes_field || writes_whole || writes_path || establishes_borrow || kind == OP_ATOMIC_EVENT) ->
             match start < invocation_arguments.length {
@@ -141,14 +141,14 @@ public machine next_storage_mutation(
 machine carrier_paths_may_overlap(
     left: @[CarrierSegment],
     right: @[CarrierSegment]
-) -> bool
+) -> bool8
     terminates by left.length {
     transition left.length > 0u64 && right.length > 0u64 {
         true -> {
             let left_segment: CarrierSegment = left[0u64];
             let right_segment: CarrierSegment = right[0u64];
-            let comparable: bool = left_segment.kind == right_segment.kind && (left_segment.kind == SEGMENT_FIELD || left_segment.kind == SEGMENT_FIXED_INDEX);
-            let mixed_indices: bool = (left_segment.kind == SEGMENT_FIXED_INDEX && right_segment.kind == SEGMENT_RUNTIME_INDEX) || (left_segment.kind == SEGMENT_RUNTIME_INDEX
+            let comparable: bool8 = left_segment.kind == right_segment.kind && (left_segment.kind == SEGMENT_FIELD || left_segment.kind == SEGMENT_FIXED_INDEX);
+            let mixed_indices: bool8 = (left_segment.kind == SEGMENT_FIXED_INDEX && right_segment.kind == SEGMENT_RUNTIME_INDEX) || (left_segment.kind == SEGMENT_RUNTIME_INDEX
                 && right_segment.kind == SEGMENT_FIXED_INDEX);
             transition {
                 comparable && left_segment.payload != right_segment.payload -> has_referent(@left[1u64..]) || has_referent(@right[1u64..]),
@@ -161,7 +161,7 @@ machine carrier_paths_may_overlap(
 
     machine has_referent(
         path: @[CarrierSegment]
-    ) -> bool
+    ) -> bool8
         terminates by path.length {
         transition path.length > 0u64 {
             true ->
@@ -183,7 +183,7 @@ public machine same_root_mutation_invalidates_location(
     mutation_count: u64,
     location_start: u64,
     location_count: u64
-) -> bool {
+) -> bool8 {
     transition {
         operation_kind != OP_STRUCTURAL_SCALAR_FIELD_STORE && operation_kind != OP_ATOMIC_EVENT -> true,
         mutation_start > segments.length || location_start > segments.length -> true,

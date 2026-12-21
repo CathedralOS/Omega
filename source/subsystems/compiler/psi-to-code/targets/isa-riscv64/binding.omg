@@ -46,7 +46,7 @@ public data RvHomeEntry [copy] {
 
 public data RvHomeLookup [copy] {
     location: RvLocation;
-    found: bool;
+    found: bool8;
 }
 
 public data RvRegSpec [copy] {
@@ -138,9 +138,9 @@ public machine rv_collect_reg_mask_into(
 
 public machine rv_is_noop_bound(
     inst: RvBoundInst
-) -> bool {
-    let is_add0: bool = inst.op == OP_ADD_IMM && inst.imm == 0i64 && inst.dest == inst.left;
-    let is_fmov_self: bool = inst.op == OP_FLOAT_BINARY && inst.aux0 == |enc|::FP_DOUBLE && inst.aux1 == |enc|::FP_BIN_SGNJ && inst.aux2 == |enc|::RM_NEAREST_EVEN
+) -> bool8 {
+    let is_add0: bool8 = inst.op == OP_ADD_IMM && inst.imm == 0i64 && inst.dest == inst.left;
+    let is_fmov_self: bool8 = inst.op == OP_FLOAT_BINARY && inst.aux0 == |enc|::FP_DOUBLE && inst.aux1 == |enc|::FP_BIN_SGNJ && inst.aux2 == |enc|::RM_NEAREST_EVEN
         && inst.dest == inst.left && inst.dest == inst.right;
     is_add0 || is_fmov_self
 }
@@ -237,7 +237,7 @@ public machine rv_bind_adjust_into(
 public machine rv_bind_stack_int_into(
     out: @mutable [RvBoundInst],
     count: u64,
-    is_load: bool,
+    is_load: bool8,
     reg_num: u8,
     base: u8,
     offset: i64
@@ -284,7 +284,7 @@ public machine rv_bind_stack_int_into(
 public machine rv_bind_stack_float_into(
     out: @mutable [RvBoundInst],
     count: u64,
-    is_load: bool,
+    is_load: bool8,
     reg_num: u8,
     base: u8,
     offset: i64
@@ -402,7 +402,7 @@ public machine rv_lookup_home(
 machine emit_saved_int_loop(
     out: @mutable [RvBoundInst],
     count: u64,
-    is_load: bool,
+    is_load: bool8,
     saved: @[RvSavedSlot],
     idx: u64
 ) -> u64
@@ -422,7 +422,7 @@ machine emit_saved_int_loop(
 machine emit_saved_float_loop(
     out: @mutable [RvBoundInst],
     count: u64,
-    is_load: bool,
+    is_load: bool8,
     saved: @[RvSavedSlot],
     idx: u64
 ) -> u64
@@ -442,7 +442,7 @@ machine emit_saved_float_loop(
 public machine rv_bind_enter_leave_into(
     out: @mutable [RvBoundInst],
     count: u64,
-    entering: bool,
+    entering: bool8,
     frame_size: i64,
     saved_int: @[RvSavedSlot],
     saved_float: @[RvSavedSlot]

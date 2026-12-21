@@ -32,13 +32,13 @@ public machine oo_call_target_machine(
 
 public machine oo_operator_is_division(
     operator: u8
-) -> bool {
+) -> bool8 {
     |oo_ia|::operator_is_division(operator)
 }
 
 public machine oo_store_dest_borrowed_parameter(
     dest: |oo_ss|::StructuralStoreDestination
-) -> bool {
+) -> bool8 {
     |oo_ss|::store_dest_borrowed_parameter(dest)
 }
 

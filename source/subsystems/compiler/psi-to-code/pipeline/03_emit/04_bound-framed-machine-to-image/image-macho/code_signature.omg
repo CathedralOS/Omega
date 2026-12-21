@@ -158,7 +158,7 @@ public data CodeSignatureLayout [copy] {
 }
 
 public data IdentifierSpanResult [copy] {
-    found: bool;
+    found: bool8;
     start: u64;
     len: u64;
 }
@@ -336,7 +336,7 @@ public machine sha256_small_bytes(
 
 public machine slice_is_all_zero(
     bytes: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     zero_prefix_length(bytes) == bytes.length
 }
@@ -411,7 +411,7 @@ public machine sha256_macho_page(
 machine ident_has_nul(
     bytes: @[u8],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= bytes.length
     reaches none
     terminates by bytes.length - idx {
@@ -434,7 +434,7 @@ public machine write_ad_hoc_code_signature(
     executable_segment_limit: u64,
     identifier: @[u8],
     isa: u8,
-    main_binary: bool,
+    main_binary: bool8,
     out: @mutable [u8]
 ) -> u64
     requires code_bytes.length <= MAX_CODE_LIMIT && identifier.length <= MAX_IDENT_LEN
@@ -578,7 +578,7 @@ machine is_valid_utf8_range(
     bytes: @[u8],
     pos: u64,
     end: u64
-) -> bool
+) -> bool8
     requires pos <= end && end <= bytes.length
     reaches none
     terminates by end - pos {
@@ -609,7 +609,7 @@ machine is_valid_utf8_range(
                                             let p3: u64 = p2 + 1u64;
                                             match b0 >= 0xe0u8 && b0 <= 0xefu8 {
                                                 true -> {
-                                                    let ok3: bool = (b1 & 0xc0u8) == 0x80u8 && (b2 & 0xc0u8) == 0x80u8 && !(b0 == 0xe0u8 && b1 < 0xa0u8)
+                                                    let ok3: bool8 = (b1 & 0xc0u8) == 0x80u8 && (b2 & 0xc0u8) == 0x80u8 && !(b0 == 0xe0u8 && b1 < 0xa0u8)
                                                         && !(b0 == 0xedu8 && b1 >= 0xa0u8);
                                                     match ok3 {
                                                         true -> is_valid_utf8_range(bytes, p3, end),
@@ -621,7 +621,7 @@ machine is_valid_utf8_range(
                                                         false -> false,
                                                         true -> {
                                                             let b3: u8 = bytes[p3];
-                                                            let ok4: bool = (b1 & 0xc0u8) == 0x80u8 && (b2 & 0xc0u8) == 0x80u8 && (b3 & 0xc0u8) == 0x80u8
+                                                            let ok4: bool8 = (b1 & 0xc0u8) == 0x80u8 && (b2 & 0xc0u8) == 0x80u8 && (b3 & 0xc0u8) == 0x80u8
                                                                 && !(b0 == 0xf0u8 && b1 < 0x90u8) && !(b0 == 0xf4u8 && b1 >= 0x90u8);
                                                             match ok4 {
                                                                 true -> is_valid_utf8_range(bytes, p3 + 1u64, end),
@@ -740,7 +740,7 @@ public machine parse_code_signature_identifier(
         commands_end: u64,
         idx: u64,
         cursor: u64,
-        has_sig: bool,
+        has_sig: bool8,
         sig_off: u64,
         sig_size: u64
     ) -> IdentifierSpanResult
@@ -875,7 +875,7 @@ machine hash_full_page(
             true -> {
                 // The page scan already classified the leading zero blocks
                 // and the first block containing a nonzero group.
-                let empty: bool = consumed + 64u64 <= zero_prefix || (consumed > zero_prefix && slice_is_all_zero(@remaining[0..64]));
+                let empty: bool8 = consumed + 64u64 <= zero_prefix || (consumed > zero_prefix && slice_is_all_zero(@remaining[0..64]));
                 match empty {
                     false -> {
                         load(state, @remaining[0..64], 0);
@@ -970,7 +970,7 @@ machine hash_full_page(
 
 machine compress_page_block(
     state: @mutable |sha|::Sha256,
-    empty: bool
+    empty: bool8
 ) {
     let initial: [u32 in |numeric_policy|::Wrapping; 8] = state.h;
     rounds(state, @PAGE_ROUND_CONSTANTS, empty, 0, initial[0], initial[1], initial[2], initial[3], initial[4], initial[5], initial[6], initial[7])
@@ -978,7 +978,7 @@ machine compress_page_block(
     machine rounds(
         state: @mutable |sha|::Sha256,
         constants: @[u32; 64],
-        empty: bool,
+        empty: bool8,
         index: u64,
         leader: u32 in |numeric_policy|::Wrapping,
         second: u32 in |numeric_policy|::Wrapping,

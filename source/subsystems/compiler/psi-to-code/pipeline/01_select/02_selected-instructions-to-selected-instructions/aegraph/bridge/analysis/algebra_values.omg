@@ -81,12 +81,12 @@ public data Signed128 [copy] {
 }
 
 public data Signed128Result [copy] {
-    ok: bool;
+    ok: bool8;
     value: Signed128;
 }
 
 public data Interval128 [copy] {
-    valid: bool;
+    valid: bool8;
     low: Signed128;
     high: Signed128;
 }
@@ -124,7 +124,7 @@ public data AlgebraValueResult [copy] {
 }
 
 public data AlgebraConstResult [copy] {
-    is_const: bool;
+    is_const: bool8;
     bits: u64;
 }
 
@@ -174,13 +174,13 @@ public machine s128_zero(
 
 public machine s128_is_neg(
     value: Signed128
-) -> bool {
+) -> bool8 {
     (value.high >> 63u64) != 0u64
 }
 
 public machine s128_is_min(
     value: Signed128
-) -> bool {
+) -> bool8 {
     value.high == 0x8000000000000000u64 && value.low == 0u64
 }
 
@@ -188,8 +188,8 @@ public machine s128_cmp(
     left: Signed128,
     right: Signed128
 ) -> i8 {
-    let left_neg: bool = s128_is_neg(left);
-    let right_neg: bool = s128_is_neg(right);
+    let left_neg: bool8 = s128_is_neg(left);
+    let right_neg: bool8 = s128_is_neg(right);
     match left_neg != right_neg {
         true ->
             match left_neg {
@@ -260,10 +260,10 @@ public machine s128_checked_add(
     };
     let high: u64 = (left.high +% right.high) +% carry;
     let res: Signed128 = Signed128 { high: high, low: low };
-    let left_neg: bool = s128_is_neg(left);
-    let right_neg: bool = s128_is_neg(right);
-    let res_neg: bool = s128_is_neg(res);
-    let overflow: bool = left_neg == right_neg && res_neg != left_neg;
+    let left_neg: bool8 = s128_is_neg(left);
+    let right_neg: bool8 = s128_is_neg(right);
+    let res_neg: bool8 = s128_is_neg(res);
+    let overflow: bool8 = left_neg == right_neg && res_neg != left_neg;
     Signed128Result { ok: !overflow, value: res }
 }
 
@@ -309,9 +309,9 @@ public machine s128_checked_mul(
     left: Signed128,
     right: Signed128
 ) -> Signed128Result {
-    let left_neg: bool = s128_is_neg(left);
-    let right_neg: bool = s128_is_neg(right);
-    let result_neg: bool = left_neg != right_neg;
+    let left_neg: bool8 = s128_is_neg(left);
+    let right_neg: bool8 = s128_is_neg(right);
+    let result_neg: bool8 = left_neg != right_neg;
     let abs_left: Signed128 = match left_neg {
         true -> s128_wrapping_neg(left),
         false -> left
@@ -330,9 +330,9 @@ public machine s128_checked_mul(
                 true -> Signed128Result { ok: false, value: s128_zero() },
                 false -> {
                     let sum1: u64 = low_prod.high +% cross_a.low;
-                    let carry1: bool = sum1 < low_prod.high;
+                    let carry1: bool8 = sum1 < low_prod.high;
                     let mag_high: u64 = sum1 +% cross_b.low;
-                    let carry2: bool = mag_high < sum1;
+                    let carry2: bool8 = mag_high < sum1;
                     match carry1 || carry2 {
                         true -> Signed128Result { ok: false, value: s128_zero() },
                         false -> {
@@ -547,7 +547,7 @@ public machine algebra_add_range(
     register_id: u32,
     low: Signed128,
     high: Signed128
-) -> bool {
+) -> bool8 {
     match ws.range_count >= ALG_MAX_RANGES {
         true -> false,
         false -> {
@@ -750,7 +750,7 @@ public machine algebra_values_equal(
     ws: @AlgebraWorkspace,
     left_id: u32,
     right_id: u32
-) -> bool {
+) -> bool8 {
     algebra_value_cmp(ws, left_id, right_id) == 0i8
 }
 
@@ -882,7 +882,7 @@ machine is_scratch_terms_sorted_loop(
     syms: @[u32],
     count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= terms.length && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -1000,7 +1000,7 @@ machine commit_reduced_scratch_loop(
     src_idx: u64,
     out_start: u64,
     out_len: @mutable u64,
-    ok_flag: @mutable bool
+    ok_flag: @mutable bool8
 )
     requires src_idx <= src_count
     terminates by src_count - src_idx {
@@ -1012,7 +1012,7 @@ machine commit_reduced_scratch_loop(
                 },
                 false -> {
                     let cur: AlgebraTerm = ws.scratch_terms[src_idx];
-                    let merged: bool = match $out_len > 0u64 {
+                    let merged: bool8 = match $out_len > 0u64 {
                         true -> {
                             let prev_off: u64 = $out_len - 1u64;
                             match prev_off <= 18446744073709551615u64 - out_start {
@@ -1133,7 +1133,7 @@ machine reduce_scratch_to_value(
     };
     let out_start: u64 = ws.term_count;
     mutable out_len: u64 = 0u64;
-    mutable ok_flag: bool = true;
+    mutable ok_flag: bool8 = true;
     commit_reduced_scratch_loop(ws, count, 0u64, out_start, @mutable out_len, @mutable ok_flag);
     match !ok_flag {
         true -> AlgebraValueResult { status: ALG_STATUS_CAPACITY_EXCEEDED, value_id: 0u32 },
@@ -1163,7 +1163,7 @@ machine append_value_to_scratch_loop(
     terms_start: u64,
     terms_len: u64,
     offset: u64,
-    ok_flag: @mutable bool
+    ok_flag: @mutable bool8
 )
     requires offset <= terms_len
     terminates by terms_len - offset {
@@ -1216,7 +1216,7 @@ public machine algebra_sum(
             let right_span: AlgebraValueSpan = ws.values[right_index];
             ws.scratch_term_count = 0u64;
             ws.scratch_sym_count = 0u64;
-            mutable ok_flag: bool = true;
+            mutable ok_flag: bool8 = true;
             append_value_to_scratch_loop(ws, left_span.terms_start as u64, left_span.terms_len as u64, 0u64, @mutable ok_flag);
             append_value_to_scratch_loop(ws, right_span.terms_start as u64, right_span.terms_len as u64, 0u64, @mutable ok_flag);
             match !ok_flag {
@@ -1376,7 +1376,7 @@ machine symbols_structurally_equal(
     ws: @AlgebraWorkspace,
     existing: AlgebraSymbol,
     candidate: AlgebraSymbol
-) -> bool {
+) -> bool8 {
     match existing.kind != candidate.kind || existing.op_kind != candidate.op_kind || existing.amount != candidate.amount || existing.cond_kind != candidate.cond_kind
             || existing.register_id != candidate.register_id {
         true -> false,
@@ -1494,7 +1494,7 @@ public machine algebra_input(
 // =========================================================================
 
 public data SingleSymbolMatch [copy] {
-    found: bool;
+    found: bool8;
     symbol_index: u64;
 }
 
@@ -1588,8 +1588,8 @@ machine term_syms_are_leaves_loop(
     sym_start: u64,
     sym_len: u64,
     offset: u64,
-    allow_inputs: bool
-) -> bool
+    allow_inputs: bool8
+) -> bool8
     requires offset <= sym_len
     terminates by sym_len - offset {
     transition offset >= sym_len {
@@ -1604,7 +1604,7 @@ machine term_syms_are_leaves_loop(
                         true -> false,
                         false -> {
                             let sym: AlgebraSymbol = ws.symbols[sym_id];
-                            let is_leaf: bool = (allow_inputs && sym.kind == SYM_KIND_INPUT) || (sym.kind == SYM_KIND_UNARY && sym.op_kind == UNARY_OP_MASK
+                            let is_leaf: bool8 = (allow_inputs && sym.kind == SYM_KIND_INPUT) || (sym.kind == SYM_KIND_UNARY && sym.op_kind == UNARY_OP_MASK
                                 && sym.amount > 0u8 && sym.amount < 64u8);
                             transition !is_leaf {
                                 true -> false,
@@ -1623,8 +1623,8 @@ machine value_all_symbols_are_leaves_loop(
     terms_start: u64,
     terms_len: u64,
     offset: u64,
-    allow_inputs: bool
-) -> bool
+    allow_inputs: bool8
+) -> bool8
     requires offset <= terms_len
     terminates by terms_len - offset {
     transition offset >= terms_len {
@@ -1671,7 +1671,7 @@ machine u32_range_contains_loop(
     len: u64,
     target: u32,
     offset: u64
-) -> bool
+) -> bool8
     requires offset <= len
     terminates by len - offset {
     transition offset >= len {
@@ -1697,7 +1697,7 @@ machine all_factor_terms_contain_loop(
     term_count: u64,
     target: u32,
     term_idx: u64
-) -> bool
+) -> bool8
     requires term_idx <= term_count
     terminates by term_count - term_idx {
     transition term_idx >= term_count {
@@ -1707,7 +1707,7 @@ machine all_factor_terms_contain_loop(
                 true -> false,
                 false -> {
                     let term: AlgebraTerm = ws.factor_terms[term_idx];
-                    let has: bool = u32_range_contains_loop(@ws.factor_syms[..], term.symbol_start as u64, term.symbol_len as u64, target, 0u64);
+                    let has: bool8 = u32_range_contains_loop(@ws.factor_syms[..], term.symbol_start as u64, term.symbol_len as u64, target, 0u64);
                     transition !has {
                         true -> false,
                         false -> all_factor_terms_contain_loop(ws, term_count, target, term_idx + 1u64)
@@ -1833,7 +1833,7 @@ machine copy_value_to_factor_buf_loop(
     terms_len: u64,
     offset: u64,
     sym_cursor: @mutable u64,
-    ok_flag: @mutable bool
+    ok_flag: @mutable bool8
 )
     requires offset <= terms_len
     terminates by terms_len - offset {
@@ -1989,7 +1989,7 @@ public machine algebra_unsigned_limit(
                 true -> 0xFFFFFFFFFFFFFFFFu64,
                 false -> {
                     mutable sym_cursor: u64 = 0u64;
-                    mutable ok_flag: bool = true;
+                    mutable ok_flag: bool8 = true;
                     copy_value_to_factor_buf_loop(ws, terms_start, terms_len, 0u64, @mutable sym_cursor, @mutable ok_flag);
                     match !ok_flag {
                         true -> 0xFFFFFFFFFFFFFFFFu64,
@@ -2158,7 +2158,7 @@ machine copy_value_to_local_factor_loop(
     dst_terms: @mutable [AlgebraTerm],
     dst_syms: @mutable [u32],
     sym_cursor: @mutable u64,
-    ok_flag: @mutable bool
+    ok_flag: @mutable bool8
 )
     requires offset <= terms_len
     terminates by terms_len - offset {
@@ -2201,7 +2201,7 @@ machine all_local_terms_contain_loop(
     term_count: u64,
     target: u32,
     term_idx: u64
-) -> bool
+) -> bool8
     requires term_idx <= term_count
     terminates by term_count - term_idx {
     transition term_idx >= term_count {
@@ -2211,7 +2211,7 @@ machine all_local_terms_contain_loop(
                 true -> false,
                 false -> {
                     let term: AlgebraTerm = terms[term_idx];
-                    let has: bool = u32_range_contains_loop(syms, term.symbol_start as u64, term.symbol_len as u64, target, 0u64);
+                    let has: bool8 = u32_range_contains_loop(syms, term.symbol_start as u64, term.symbol_len as u64, target, 0u64);
                     transition !has {
                         true -> false,
                         false -> all_local_terms_contain_loop(terms, syms, term_count, target, term_idx + 1u64)
@@ -2406,7 +2406,7 @@ public machine algebra_bounds_slice(
             let terms_start: u64 = span.terms_start as u64;
             let terms_len: u64 = span.terms_len as u64;
             mutable sym_cursor: u64 = 0u64;
-            mutable ok_flag: bool = true;
+            mutable ok_flag: bool8 = true;
             copy_value_to_local_factor_loop(ws, terms_start, terms_len, 0u64, local_terms, local_syms, @mutable sym_cursor, @mutable ok_flag);
             match !ok_flag {
                 true -> interval128_none(),
@@ -2519,7 +2519,7 @@ machine possible_bits_single_term(
                         false -> {
                             let sym_id: u64 = ws.term_syms[sym_pos] as u64;
                             let coeff: u64 = term.coefficient;
-                            let is_pow2: bool = coeff != 0u64 && (coeff & (coeff - 1u64)) == 0u64;
+                            let is_pow2: bool8 = coeff != 0u64 && (coeff & (coeff - 1u64)) == 0u64;
                             let unit: u64 = possible_bits_unit_symbol(ws, sym_id);
                             match !is_pow2 {
                                 true -> expand_coeff_support_loop(unit, coeff, 0u64, 64u64),
@@ -2658,7 +2658,7 @@ machine algebra_unary_logical_loop(
                 true -> algebra_literal(ws, 0u64),
                 false -> {
                     let unit: SingleSymbolMatch = extract_unit_symbol(ws, value_id);
-                    let collapse_logical: bool = match steps_left > 0u64 && unit.found && unit.symbol_index < ALG_MAX_SYMBOLS {
+                    let collapse_logical: bool8 = match steps_left > 0u64 && unit.found && unit.symbol_index < ALG_MAX_SYMBOLS {
                         true -> ws.symbols[unit.symbol_index].kind == SYM_KIND_UNARY && ws.symbols[unit.symbol_index].op_kind == UNARY_OP_LOGICAL,
                         false -> false
                     };
@@ -2715,7 +2715,7 @@ machine algebra_unary_mask_or_sign_loop(
         true -> AlgebraValueResult { status: ALG_STATUS_UNSUPPORTED, value_id: 0u32 },
         false -> {
             let unit: SingleSymbolMatch = extract_unit_symbol(ws, value_id);
-            let rewrite_arith: bool = match steps_left > 0u64 && op_kind == UNARY_OP_MASK && unit.found && unit.symbol_index < ALG_MAX_SYMBOLS {
+            let rewrite_arith: bool8 = match steps_left > 0u64 && op_kind == UNARY_OP_MASK && unit.found && unit.symbol_index < ALG_MAX_SYMBOLS {
                 true ->
                     ws.symbols[unit.symbol_index].kind == SYM_KIND_UNARY && ws.symbols[unit.symbol_index].op_kind == UNARY_OP_ARITHMETIC && ((amount as u16) + (ws.symbols[unit.symbol_index].amount as u16)) <= 64u16,
                 false -> false
@@ -2731,9 +2731,9 @@ machine algebra_unary_mask_or_sign_loop(
                 },
                 false -> {
                     let iv: Interval128 = algebra_bounds(ws, value_id);
-                    let redundant: bool = match iv.valid {
+                    let redundant: bool8 = match iv.valid {
                         true -> {
-                            let is_sign: bool = op_kind == UNARY_OP_SIGN;
+                            let is_sign: bool8 = op_kind == UNARY_OP_SIGN;
                             let exp: u8 = match is_sign {
                                 true -> amount - 1u8,
                                 false -> amount
@@ -2750,7 +2750,7 @@ machine algebra_unary_mask_or_sign_loop(
                     match redundant {
                         true -> AlgebraValueResult { status: ALG_STATUS_OK, value_id: value_id },
                         false -> {
-                            let collapse_ext: bool = match steps_left > 0u64 && unit.found && unit.symbol_index < ALG_MAX_SYMBOLS {
+                            let collapse_ext: bool8 = match steps_left > 0u64 && unit.found && unit.symbol_index < ALG_MAX_SYMBOLS {
                                 true ->
                                     ws.symbols[unit.symbol_index].kind == SYM_KIND_UNARY && (ws.symbols[unit.symbol_index].op_kind == UNARY_OP_MASK
                                         || ws.symbols[unit.symbol_index].op_kind == UNARY_OP_SIGN) && ws.symbols[unit.symbol_index].amount >= amount,
@@ -2972,11 +2972,11 @@ public machine algebra_apply_select(
     match otherwise_res.status != ALG_STATUS_OK {
         true -> otherwise_res,
         false -> {
-            let valid_cond: bool = cond_kind <= ALG_COND_I64_GE;
+            let valid_cond: bool8 = cond_kind <= ALG_COND_I64_GE;
             match !valid_cond {
                 true -> AlgebraValueResult { status: ALG_STATUS_UNSUPPORTED, value_id: 0u32 },
                 false -> {
-                    let invert: bool = cond_kind == ALG_COND_NOT_EQUAL || cond_kind == ALG_COND_U64_GT || cond_kind == ALG_COND_I64_GT || cond_kind == ALG_COND_U64_GE
+                    let invert: bool8 = cond_kind == ALG_COND_NOT_EQUAL || cond_kind == ALG_COND_U64_GT || cond_kind == ALG_COND_I64_GT || cond_kind == ALG_COND_U64_GE
                         || cond_kind == ALG_COND_I64_GE;
                     let canonical_cond: u8 = match cond_kind {
                         1u8 -> ALG_COND_EQUAL,
@@ -3051,7 +3051,7 @@ public machine algebra_apply_bitwise(
                             algebra_literal(ws, folded)
                         },
                         false -> {
-                            let same: bool = cmp == 0i8;
+                            let same: bool8 = cmp == 0i8;
                             match same || (first_c.is_const && first_c.bits == 0u64) {
                                 true ->
                                     match (op_kind == BINARY_OP_AND && !same) || (op_kind == BINARY_OP_XOR && same) {

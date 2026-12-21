@@ -56,19 +56,19 @@ public machine normalized_id_from_u64(
 
 public machine is_power_of_two(
     value: u64
-) -> bool {
+) -> bool8 {
     value != 0u64 && (value & (value - 1u64)) == 0u64
 }
 
 public machine digest_is_zero(
     digest: @[u8; 32]
-) -> bool {
+) -> bool8 {
     walk(digest, 0u64)
 
     machine walk(
         digest: @[u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32u64
         terminates by 32u64 - i {
         transition i < 32u64 {
@@ -85,14 +85,14 @@ public machine digest_is_zero(
 public machine digest_eq(
     a: @[u8; 32],
     b: @[u8; 32]
-) -> bool {
+) -> bool8 {
     walk(a, b, 0u64)
 
     machine walk(
         a: @[u8; 32],
         b: @[u8; 32],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= 32u64
         terminates by 32u64 - i {
         transition i < 32u64 {
@@ -167,9 +167,9 @@ public machine admit_same_stack_contribution(
     selected_requirement_identity: u32,
     out: @mutable AdmittedSameStackContribution
 ) -> u8 {
-    let sel_zero: bool = digest_is_zero(selected_provider_plan_commitment);
-    let cand_zero: bool = digest_is_zero(@candidate.provider_plan_commitment);
-    let comm_eq: bool = digest_eq(@candidate.provider_plan_commitment, selected_provider_plan_commitment);
+    let sel_zero: bool8 = digest_is_zero(selected_provider_plan_commitment);
+    let cand_zero: bool8 = digest_is_zero(@candidate.provider_plan_commitment);
+    let comm_eq: bool8 = digest_eq(@candidate.provider_plan_commitment, selected_provider_plan_commitment);
     transition {
         selected_provider_plan_report_identity == 0u64 -> ERR_ZERO_SELECTED_REPORT_IDENTITY,
         sel_zero -> ERR_ZERO_SELECTED_COMMITMENT,
@@ -195,7 +195,7 @@ public machine admit_same_stack_contribution(
 }
 
 data DigestAppendResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -334,7 +334,7 @@ machine digest_present_sorted_loop(
     low_index: u64,
     high_index: u64,
     target: @[u8; 32]
-) -> bool
+) -> bool8
     requires low_index <= high_index && high_index <= arr.length
     terminates by high_index - low_index {
     transition low_index < high_index {

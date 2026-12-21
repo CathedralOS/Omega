@@ -36,8 +36,8 @@ public data EffectsResolution [copy] {
 }
 
 public data ArrivalReserveRow [copy] {
-    is_root_source_body: bool;
-    has_arrival: bool;
+    is_root_source_body: bool8;
+    has_arrival: bool8;
     arrival_semantic_entry: u64;
     arrival_adapter: u64;
     psi_id: u64;
@@ -51,7 +51,7 @@ public data ReserveResult [copy] {
 }
 
 public machine resolve_instruction_effects(
-    has_encoded: bool,
+    has_encoded: bool8,
     encoded_trap: u64,
     branch_kind: u64,
     branch_trap: u64
@@ -63,7 +63,7 @@ public machine resolve_instruction_effects(
                 trap_behavior: 0u64
             },
         false -> {
-            let has_branch: bool = branch_kind == BRANCH_CONDITIONAL || branch_kind == BRANCH_JUMP;
+            let has_branch: bool8 = branch_kind == BRANCH_CONDITIONAL || branch_kind == BRANCH_JUMP;
             match has_encoded && !has_branch {
                 true ->
                     match encoded_trap > TRAP_HOSTED_OR_EXPLICIT {
@@ -131,7 +131,7 @@ public machine resolve_instruction_effects(
 machine strictly_sorted_loop(
     ids: @[u64],
     index: u64
-) -> bool
+) -> bool8
     requires index >= 1u64 && index <= ids.length
     terminates by ids.length - index {
     match index >= ids.length {
@@ -146,7 +146,7 @@ machine strictly_sorted_loop(
 
 public machine check_unique_strictly_sorted(
     ids: @[u64]
-) -> bool {
+) -> bool8 {
     match ids.length <= 1u64 {
         true -> true,
         false -> strictly_sorted_loop(ids, 1u64)
@@ -158,7 +158,7 @@ machine binary_search_u64_loop(
     target: u64,
     lo: u64,
     span: u64
-) -> bool
+) -> bool8
     requires lo <= sorted.length && span <= sorted.length - lo
     terminates by span {
     let half: u64 = span >> 1u64;
@@ -195,10 +195,10 @@ machine binary_search_u64_loop(
 public machine check_installed_fault_surface(
     sorted_machines: @[u64],
     op_kind: u64,
-    call_has_machine: bool,
+    call_has_machine: bool8,
     call_target_machine: u64,
     trap_behavior: u64,
-    is_relative_branch: bool
+    is_relative_branch: bool8
 ) -> u64 {
     match op_kind > OP_CALL {
         true -> ERR_UNDISCHARGED_FAULT,
@@ -288,8 +288,8 @@ public machine compute_root_reserve(
 }
 
 public machine check_root_provision(
-    any_arrival: bool,
-    has_physical_entry_binding: bool
+    any_arrival: bool8,
+    has_physical_entry_binding: bool8
 ) -> u64 {
     match any_arrival && !has_physical_entry_binding {
         true -> ERR_MISSING_PHYSICAL_PROVISION,
@@ -310,7 +310,7 @@ public data MachineLookupResult [copy] {
 // `find_unique_installed_machine_soa` can probe/search without allocating an index.
 public machine installed_machines_sorted(
     machines: @[u64]
-) -> bool {
+) -> bool8 {
     match machines.length <= 1u64 {
         true -> true,
         false -> scan_sorted(machines, 1u64)
@@ -319,7 +319,7 @@ public machine installed_machines_sorted(
     machine scan_sorted(
         machines: @[u64],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx >= 1u64 && idx <= machines.length
         terminates by machines.length - idx {
         transition idx < machines.length {
@@ -340,7 +340,7 @@ public machine installed_machines_sorted(
 public machine find_unique_installed_machine_soa(
     machines: @[u64],
     target: u64,
-    is_sorted: bool
+    is_sorted: bool8
 ) -> MachineLookupResult
     ensures result.index <= machines.length {
     match is_sorted {
@@ -350,11 +350,11 @@ public machine find_unique_installed_machine_soa(
                     let probe: u64 = target -1u64;
                     match machines[probe] == target {
                         true -> {
-                            let dup_prev: bool = match probe > 0u64 {
+                            let dup_prev: bool8 = match probe > 0u64 {
                                 true -> machines[probe - 1u64] == target,
                                 false -> false
                             };
-                            let dup_next: bool = match probe + 1u64 < machines.length {
+                            let dup_next: bool8 = match probe + 1u64 < machines.length {
                                 true -> machines[probe + 1u64] == target,
                                 false -> false
                             };
@@ -427,7 +427,7 @@ public machine find_unique_installed_machine_soa(
         machines: @[u64],
         target: u64,
         idx: u64,
-        found: bool,
+        found: bool8,
         found_idx: u64
     ) -> MachineLookupResult
         requires idx <= machines.length && found_idx <= machines.length

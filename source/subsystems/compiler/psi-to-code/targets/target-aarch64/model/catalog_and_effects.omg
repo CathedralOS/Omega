@@ -214,15 +214,15 @@ public const MSEM_X86_ONLY_UNSUPPORTED: u16 = 999u16;
 // --- Data types ---
 
 public data Aarch64CallbackSpec [copy] {
-    operation_matches: bool;
-    is_field: bool;
-    has_single_reg: bool;
-    field_bytes_ok: bool;
+    operation_matches: bool8;
+    is_field: bool8;
+    has_single_reg: bool8;
+    field_bytes_ok: bool8;
     field_bytes: u16;
 }
 
 public data NormalizedForeignCallEffect [copy] {
-    ok: bool;
+    ok: bool8;
     constraint: |cc|::RegisterConstraintKey;
     memory: u8;
     trap: u8;
@@ -264,14 +264,14 @@ public data MachineEffectDecl [copy] {
 public machine digests_equal(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool {
+) -> bool8 {
     eq_at(a, b, 0u64)
 
     machine eq_at(
         a: [u8; 32],
         b: [u8; 32],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires byte_index <= 32u64
         terminates by 32u64 - byte_index {
         transition byte_index < 32u64 {
@@ -331,7 +331,7 @@ machine alloc_op(
     operand: u16,
     access: u8,
     class_id: u16,
-    early_clobber: bool
+    early_clobber: bool8
 ) -> |cc|::RegisterOperandConstraint {
     |cc|::RegisterOperandConstraint {
         operand: operand,
@@ -641,7 +641,7 @@ public machine append_core_constraint_row(
     imp: u8,
     clob: u8
 ) -> |ck|::CallRowPoolCursor {
-    let tags_valid: bool = op_shape <= OP_SHAPE_VEC_USE_USE_DEF && imp <= IMP_SP_FPCR_USE_FPCR_DEF && clob <= 9u8;
+    let tags_valid: bool8 = op_shape <= OP_SHAPE_VEC_USE_USE_DEF && imp <= IMP_SP_FPCR_USE_FPCR_DEF && clob <= 9u8;
     let n_ops: u64 = op_shape_len(op_shape);
     let n_uses: u64 = imp_use_len(imp);
     let n_defs: u64 = imp_def_len(imp);
@@ -974,7 +974,7 @@ public machine append_aarch64_core_sample_rows(
 
 public machine aarch64_normalized_foreign_call_base_key(
     target: |tp|::NativeTarget,
-    is_supervisor: bool
+    is_supervisor: bool8
 ) -> |ck|::OptKey {
     let abi: u8 = |ck|::aarch64_selected_abi(target);
     transition abi == |ck|::ABI_NONE {
@@ -1037,8 +1037,8 @@ public machine scalar_call_declaration(
 
 public machine classify_normalized_foreign_call(
     target: |tp|::NativeTarget,
-    is_supervisor: bool,
-    is_table: bool,
+    is_supervisor: bool8,
+    is_table: bool8,
     table_byte_offset: u64,
     callbacks: @[Aarch64CallbackSpec]
 ) -> NormalizedForeignCallEffect {
@@ -1069,8 +1069,8 @@ public machine classify_normalized_foreign_call(
 
     machine walk_callbacks(
         key: |cc|::RegisterConstraintKey,
-        is_supervisor: bool,
-        is_table: bool,
+        is_supervisor: bool8,
+        is_table: bool8,
         table_byte_offset: u64,
         callbacks: @[Aarch64CallbackSpec],
         callback_index: u64,
@@ -1131,8 +1131,8 @@ public machine classify_normalized_foreign_call(
 
     machine finish_foreign(
         key: |cc|::RegisterConstraintKey,
-        is_supervisor: bool,
-        is_table: bool,
+        is_supervisor: bool8,
+        is_table: bool8,
         table_byte_offset: u64,
         reg_dests: u16,
         field_dests: u16,
@@ -1219,7 +1219,7 @@ public machine classify_normalized_foreign_call(
 
 public machine aarch64_target_has_dotprod(
     target: |tp|::NativeTarget
-) -> bool {
+) -> bool8 {
     |tp|::native_target_eq(target, |tp|::target_macos_arm64())
 }
 
@@ -1238,7 +1238,7 @@ public machine aarch64_packed_load_width(
 
 public machine aarch64_semantic_memory_effect(
     sem: u16,
-    accessor_write: bool
+    accessor_write: bool8
 ) -> u8 {
     match sem {
         52u16 -> {
@@ -1318,7 +1318,7 @@ public machine aarch64_semantic_barrier(
 
 public machine aarch64_semantic_alternative_variant(
     sem: u16,
-    has_dotprod: bool
+    has_dotprod: bool8
 ) -> u32 {
     match (sem == MSEM_PACKED_UDOT_ADD_U8X16 || sem == MSEM_PACKED_UDOT_ADD_U8X16_REG) && !has_dotprod {
         true -> 1u32,
@@ -1362,7 +1362,7 @@ machine size_open(
 
 public machine aarch64_semantic_size(
     sem: u16,
-    has_dotprod: bool
+    has_dotprod: bool8
 ) -> |fe|::SizeKnowledge {
     let pw: u16 = aarch64_packed_load_width(sem);
     transition pw >= 3u16 {
@@ -1522,9 +1522,9 @@ machine make_eff(
 
 public machine aarch64_semantic_encoded_effects(
     sem: u16,
-    accessor_write: bool,
+    accessor_write: bool8,
     accessor_bytes: u16,
-    has_dotprod: bool
+    has_dotprod: bool8
 ) -> |fe|::EncodedFormEffects {
     let q0_only: |fe|::UnitList = ul2(UNIT_Q0_LO, UNIT_Q0_HI);
     let q0_1: |fe|::UnitList = ul4(UNIT_Q0_LO, UNIT_Q0_HI, UNIT_Q1_LO, UNIT_Q1_HI);
@@ -3130,7 +3130,7 @@ public machine aarch64_machine_effect_declaration(
     sem: u16,
     target: |tp|::NativeTarget,
     constraint_variant: u32,
-    accessor_write: bool,
+    accessor_write: bool8,
     accessor_bytes: u16
 ) -> MachineEffectDecl {
     let input_err: u8 = check_aarch64_effect_catalog_inputs(target, target.architecture);
@@ -3202,7 +3202,7 @@ public machine aarch64_machine_effect_declaration(
                         )
                     },
                 _ -> {
-                    let has_dotprod: bool = aarch64_target_has_dotprod(target);
+                    let has_dotprod: bool8 = aarch64_target_has_dotprod(target);
                     MachineEffectDecl {
                         err: EFF_ERR_NONE,
                         semantic: sem,

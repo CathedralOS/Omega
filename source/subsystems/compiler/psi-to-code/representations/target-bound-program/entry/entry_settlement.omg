@@ -28,7 +28,7 @@ public data ServiceMethodRecord [copy] {
     owner_id: u32;
     name_id: u32;
     requirement_identity_id: u32;
-    has_result: bool;
+    has_result: bool8;
 }
 
 public data MethodSelectOutcome [copy] {
@@ -39,9 +39,9 @@ public data MethodSelectOutcome [copy] {
 public data EntrySettlementInput [copy] {
     slot_owner_target: u32;
     slot_schema: u8;
-    declares_two_surfaces: bool;
-    has_paired_calling_plans: bool;
-    paired_calling_plans_valid: bool;
+    declares_two_surfaces: bool8;
+    has_paired_calling_plans: bool8;
+    paired_calling_plans_valid: bool8;
     expected_target: u32;
     checked_source_sig_digest: u64;
     source_sig_digest: u64;
@@ -51,15 +51,15 @@ public data EntrySettlementInput [copy] {
     artifact_manifest_semantic: u64;
     checked_terminal_psi: u64;
     artifact_manifest_id: u64;
-    has_physical_adapter: bool;
-    physical_adapter_belongs: bool;
+    has_physical_adapter: bool8;
+    physical_adapter_belongs: bool8;
     physical_adapter_machine: u32;
     physical_adapter_psi: u64;
     checked_terminal_entry: u32;
     selected_entry_machine: u32;
-    entry_decl_matches: bool;
-    erased_inputs_ok: bool;
-    has_direct_physical_ordinals: bool;
+    entry_decl_matches: bool8;
+    erased_inputs_ok: bool8;
+    has_direct_physical_ordinals: bool8;
 }
 
 public data ValidatedEntrySettlement [copy] {
@@ -69,10 +69,10 @@ public data ValidatedEntrySettlement [copy] {
     target: u32;
     slot_owner_profile: u32;
     slot_schema: u8;
-    has_physical_adapter: bool;
+    has_physical_adapter: bool8;
     physical_adapter_machine: u32;
     physical_adapter_psi: u64;
-    has_direct_physical_ordinals: bool;
+    has_direct_physical_ordinals: bool8;
     source_sig_digest: u64;
 }
 
@@ -89,24 +89,24 @@ public data AdmittedPhysicalEntryOutcome [copy] {
 
 public data BindEntryCallOutcome [copy] {
     status: u32;
-    has_call: bool;
+    has_call: bool8;
     call: |ec|::SelectedProgramEntryCall;
 }
 
 public data EntryIntrinsicRow [copy] {
     plan_digest: u64;
     requirement_id: u32;
-    is_compiler_intrinsic: bool;
-    is_program_storage_entry: bool;
+    is_compiler_intrinsic: bool8;
+    is_program_storage_entry: bool8;
 }
 
 public data ModuleBoundaryOccurrence [copy] {
     boundary_id: u32;
     requirement_id: u32;
-    abi_matches: bool;
+    abi_matches: bool8;
     scalar_params_len: u64;
     structural_params_len: u64;
-    is_unit_result: bool;
+    is_unit_result: bool8;
 }
 
 machine find_method_iter(
@@ -128,7 +128,7 @@ machine find_method_iter(
         },
         false -> {
             let m: ServiceMethodRecord = methods[idx];
-            let hit: bool = m.owner_id == owner_id && m.name_id == name_id;
+            let hit: bool8 = m.owner_id == owner_id && m.name_id == name_id;
             transition (!hit) {
                 true -> find_method_iter(methods, owner_id, name_id, idx + 1u64, count, first_idx),
                 false -> {
@@ -198,7 +198,7 @@ public machine validate_native_program_entry_settlement(
                 validated: empty_validated_settlement()
             },
         false -> {
-            let plans_ok: bool = (inp.declares_two_surfaces && inp.has_paired_calling_plans && inp.paired_calling_plans_valid) || (!inp.declares_two_surfaces
+            let plans_ok: bool8 = (inp.declares_two_surfaces && inp.has_paired_calling_plans && inp.paired_calling_plans_valid) || (!inp.declares_two_surfaces
                 && !inp.has_paired_calling_plans);
             transition (!plans_ok) {
                 true -> ValidateSettlementOutcome {
@@ -369,7 +369,7 @@ machine find_entry_row_for_req_iter(
             },
         false -> {
             let r: EntryIntrinsicRow = rows[idx];
-            let hit: bool = r.is_program_storage_entry && r.is_compiler_intrinsic && r.requirement_id == req_id;
+            let hit: bool8 = r.is_program_storage_entry && r.is_compiler_intrinsic && r.requirement_id == req_id;
             transition (!hit) {
                 true -> find_entry_row_for_req_iter(rows, req_id, idx + 1u64, count, plan_digest),
                 false -> {
@@ -391,7 +391,7 @@ machine scan_entry_occurrences_iter(
     rows: @[EntryIntrinsicRow],
     occurrences: @[ModuleBoundaryOccurrence],
     idx: u64,
-    has_sel: bool,
+    has_sel: bool8,
     sel_idx: u64,
     sel_plan_digest: u64
 ) -> BindEntryCallOutcome
@@ -407,7 +407,7 @@ machine scan_entry_occurrences_iter(
                     },
                 false -> {
                     let occ: ModuleBoundaryOccurrence = occurrences[sel_idx];
-                    let shape_ok: bool = occ.abi_matches && occ.scalar_params_len == 0u64 && occ.structural_params_len == 2u64 && occ.is_unit_result;
+                    let shape_ok: bool8 = occ.abi_matches && occ.scalar_params_len == 0u64 && occ.structural_params_len == 2u64 && occ.is_unit_result;
                     transition (!shape_ok) {
                         true ->
                             BindEntryCallOutcome {
@@ -466,7 +466,7 @@ public machine bind_selected_program_entry_call(
     transition (scanned.status != SETTLE_OK || !scanned.has_call) {
         true -> scanned,
         false -> {
-            let ok_env: bool = settled.slot_owner_profile == uefi_profile_id && settled.has_physical_adapter && settled.slot_schema == SCHEMA_PROGRAM_STORAGE_APP;
+            let ok_env: bool8 = settled.slot_owner_profile == uefi_profile_id && settled.has_physical_adapter && settled.slot_schema == SCHEMA_PROGRAM_STORAGE_APP;
             transition (!ok_env) {
                 true ->
                     BindEntryCallOutcome {

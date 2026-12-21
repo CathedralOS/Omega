@@ -66,13 +66,13 @@ public data FloatInstKind [copy] {
 }
 
 public data FloatImmEnc [copy] {
-    ok: bool;
-    is_zero: bool;
+    ok: bool8;
+    is_zero: bool8;
     imm8: u8;
 }
 
 public data NativeFloatRegKeys [copy] {
-    uses_float64: bool;
+    uses_float64: bool8;
     binary_key: u32;
     unary_key: u32;
     compare_key: u32;
@@ -80,15 +80,15 @@ public data NativeFloatRegKeys [copy] {
     to_gpr32_key: u32;
     from_gpr64_key: u32;
     to_gpr64_key: u32;
-    has_f64_to_vec128: bool;
+    has_f64_to_vec128: bool8;
     f64_to_vec128_key: u32;
-    has_vec128_to_f64: bool;
+    has_vec128_to_f64: bool8;
     vec128_to_f64_key: u32;
-    has_materialize_imm: bool;
+    has_materialize_imm: bool8;
     materialize_imm_key: u32;
-    has_compare_flags: bool;
+    has_compare_flags: bool8;
     compare_flags_key: u32;
-    has_copy_float64: bool;
+    has_copy_float64: bool8;
     copy_float64_key: u32;
     max_live_gpr_shadows: u64;
 }
@@ -112,7 +112,7 @@ public data FloatVreg [copy] {
     value_id: u32;
     reg_class: FloatVregClass;
     format: FloatFormat;
-    is_bool: bool;
+    is_bool: bool8;
 }
 
 public data FloatF64Def [copy] {
@@ -125,29 +125,29 @@ public data FloatGprDef [copy] {
     value_id: u32;
     vreg: u64;
     format: FloatFormat;
-    is_bool: bool;
+    is_bool: bool8;
 }
 
 public data FloatBuilderState [copy] {
     arch: u8;
-    has_reg_keys: bool;
+    has_reg_keys: bool8;
     reg_keys: NativeFloatRegKeys;
     semantic_float_key: u32;
-    has_semantic_float_key: bool;
+    has_semantic_float_key: bool8;
     policy_key: u32;
-    has_policy_key: bool;
+    has_policy_key: bool8;
     inst_len: u64;
     vreg_len: u64;
     live_len: u64;
     entry_len: u64;
-    entry_clobbered_in_block: bool;
+    entry_clobbered_in_block: bool8;
     f64_def_len: u64;
     gpr_def_len: u64;
 }
 
 public data FloatVregRes [copy] {
     status: FloatStatus;
-    has_vreg: bool;
+    has_vreg: bool8;
     vreg: u64;
 }
 
@@ -157,7 +157,7 @@ public data FloatVregRes [copy] {
 
 public machine float_status_is_ok(
     s: FloatStatus
-) -> bool {
+) -> bool8 {
     match s {
         FloatStatus::Ok -> true,
         FloatStatus::ErrCustody -> false,
@@ -168,7 +168,7 @@ public machine float_status_is_ok(
 public machine float_format_eq(
     a: FloatFormat,
     b: FloatFormat
-) -> bool {
+) -> bool8 {
     match a {
         FloatFormat::Binary32 ->
             match b {
@@ -280,7 +280,7 @@ machine alloc_vreg(
     value_id: u32,
     reg_class: FloatVregClass,
     format: FloatFormat,
-    is_bool: bool
+    is_bool: bool8
 ) -> FloatVregRes {
     let cur: u64 = st.vreg_len;
     match cur < vregs.length {
@@ -406,7 +406,7 @@ machine insert_live_helper(
     live_entries: @mutable [|ifa|::LiveFloatEntry],
     value_id: u32,
     vreg: u64,
-    vec_only: bool,
+    vec_only: bool8,
     max_shadows: u64
 ) {
     let cur_len: u64 = st.live_len;
@@ -556,7 +556,7 @@ public machine ensure_vec_operand(
                                                     match float_status_is_ok(vec_r.status) {
                                                         false -> vec_r,
                                                         true -> {
-                                                            let is_f32: bool = float_format_eq(expected_format, FloatFormat::Binary32);
+                                                            let is_f32: bool8 = float_format_eq(expected_format, FloatFormat::Binary32);
                                                             let mv_kind: FloatInstKind = match rk.uses_float64 {
                                                                 true ->
                                                                     match is_f32 {
@@ -617,14 +617,14 @@ public machine ensure_vec_operand(
 
 public machine try_emit_immediate_constant(
     result_value_id: u32,
-    is_vec_only: bool,
+    is_vec_only: bool8,
     format: FloatFormat,
     bits: u64,
     st: @mutable FloatBuilderState,
     insts: @mutable [FloatInst],
     vregs: @mutable [FloatVreg],
     live_entries: @mutable [|ifa|::LiveFloatEntry]
-) -> bool {
+) -> bool8 {
     let rk: NativeFloatRegKeys = st.reg_keys;
     match st.has_reg_keys && rk.has_materialize_imm && is_vec_only {
         false -> false,
@@ -673,11 +673,11 @@ public machine try_emit_immediate_constant(
 
 public machine fusable_branch_compare(
     arch: u8,
-    supports_target: bool,
+    supports_target: bool8,
     op_kind: u8,
     arg_count: u64,
     cmp: FloatCmpRel
-) -> bool {
+) -> bool8 {
     let sup: u8 = |ifa|::classify_supported_float_op(supports_target, op_kind, arg_count);
     match sup == |ifa|::SUPPORTED_COMPARE {
         false -> false,
@@ -698,12 +698,12 @@ public machine fusable_branch_compare(
 }
 
 public machine emit_branch_compare(
-    supports_target: bool,
+    supports_target: bool8,
     format: FloatFormat,
     cmp: FloatCmpRel,
     lhs_value_id: u32,
     rhs_value_id: u32,
-    result_is_bool: bool,
+    result_is_bool: bool8,
     st: @mutable FloatBuilderState,
     insts: @mutable [FloatInst],
     vregs: @mutable [FloatVreg],
@@ -731,7 +731,7 @@ public machine emit_branch_compare(
                     match float_status_is_ok(rhs.status) {
                         false -> rhs.status,
                         true -> {
-                            let swap_ops: bool = match cur_arch == |ifa|::ARCH_X86_64 {
+                            let swap_ops: bool8 = match cur_arch == |ifa|::ARCH_X86_64 {
                                 true ->
                                     match cmp {
                                         FloatCmpRel::Less -> true,
@@ -787,19 +787,19 @@ public machine emit_branch_compare(
 // =========================================================================
 
 public data FloatArithRequest [copy] {
-    supports_target: bool;
+    supports_target: bool8;
     op_kind: u8;
     format: FloatFormat;
     operand_format: FloatFormat;
     result_format: FloatFormat;
-    result_is_bool: bool;
+    result_is_bool: bool8;
     cmp_rel: FloatCmpRel;
     arg_count: u64;
     arg0_value_id: u32;
     arg1_value_id: u32;
     result_value_id: u32;
-    is_vec_only: bool;
-    is_float64: bool;
+    is_vec_only: bool8;
+    is_float64: bool8;
 }
 
 public machine emit_ieee_float_arithmetic(
@@ -870,7 +870,7 @@ public machine emit_ieee_float_arithmetic(
                                             }
                                         },
                                         false -> {
-                                            let is_bin: bool = sup == |ifa|::SUPPORTED_BINARY;
+                                            let is_bin: bool8 = sup == |ifa|::SUPPORTED_BINARY;
                                             let op_inst_kind: FloatInstKind = match is_bin {
                                                 true -> FloatInstKind::ScalarFloatBinaryReg,
                                                 false -> FloatInstKind::ScalarFloatUnaryReg
@@ -1120,7 +1120,10 @@ public machine emit_ieee_float_arithmetic(
                                                                             match float_status_is_ok(gpr_out.status) {
                                                                                 false -> gpr_out,
                                                                                 true -> {
-                                                                                    let is_f32: bool = float_format_eq(req.result_format, FloatFormat::Binary32);
+                                                                                    let is_f32: bool8 = float_format_eq(
+                                                                                        req.result_format,
+                                                                                        FloatFormat::Binary32
+                                                                                    );
                                                                                     let to_kind: FloatInstKind = match rk.uses_float64 {
                                                                                         true ->
                                                                                             match is_f32 {
@@ -1196,8 +1199,8 @@ public machine emit_ieee_float_arithmetic(
                                         true -> find_gpr_def_loop(gpr_defs, cur_gpr, req.arg1_value_id, 0u64),
                                         false -> 0u64
                                     };
-                                    let ok0: bool = !d0.is_bool && float_format_eq(d0.format, req.operand_format);
-                                    let ok1: bool = match req.arg_count == 2u64 {
+                                    let ok0: bool8 = !d0.is_bool && float_format_eq(d0.format, req.operand_format);
+                                    let ok1: bool8 = match req.arg_count == 2u64 {
                                         false -> true,
                                         true ->
                                             match p1 < cur_gpr {
@@ -1276,7 +1279,7 @@ public data FloatResultPolicyRequest [copy] {
     format: FloatFormat;
     policy_kind: FloatPolicyKind;
     result_value_id: u32;
-    result_matches_format: bool;
+    result_matches_format: bool8;
     raw_value_id: u32;
     eligible_value_id: u32;
 }

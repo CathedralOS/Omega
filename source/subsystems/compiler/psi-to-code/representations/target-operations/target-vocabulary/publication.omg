@@ -81,41 +81,41 @@ public const RAM_SOURCE_EXTERNAL_COMPLETION: u8 = 2u8;
 
 public data DeploymentEntryFacts [copy] {
     terminal: |fi|::TerminalPsiIdentity;
-    profile_ok: bool;
+    profile_ok: bool8;
     profile: u8;
-    machine_ok: bool;
+    machine_ok: bool8;
     machine_id: u64;
 }
 
 public data NativeEntryFacts [copy] {
     terminal: |fi|::TerminalPsiIdentity;
     entry: u64;
-    has_original_machine: bool;
+    has_original_machine: bool8;
     original_machine: u64;
-    entry_has_body: bool;
-    has_deployment: bool;
+    entry_has_body: bool8;
+    has_deployment: bool8;
     deployment: DeploymentEntryFacts;
-    has_execution_scope: bool;
-    has_provider_closure: bool;
+    has_execution_scope: bool8;
+    has_provider_closure: bool8;
     selected_provider_closure: [u8; 32];
 }
 
 public data SelectedEntryResult [copy] {
     error: u8;
-    has_machine: bool;
+    has_machine: bool8;
     machine_id: u64;
 }
 
 public data ScopeCustodyResult [copy] {
     error: u8;
-    has_scope: bool;
+    has_scope: bool8;
 }
 
 public data SemanticEmissionFacts [copy] {
     admission_hash: [u8; 32];
     program_hash: [u8; 32];
     projection_hash: [u8; 32];
-    has_target_audit: bool;
+    has_target_audit: bool8;
     target_audit_token: u64;
 }
 
@@ -126,7 +126,7 @@ public data PrimitiveLocalRow [copy] {
 }
 
 public data PrimitiveLocalLookup [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -168,7 +168,7 @@ public data PublicationSealResult [copy] {
 }
 
 public data OptU32 [copy] {
-    some: bool;
+    some: bool8;
     value: u32;
 }
 
@@ -197,7 +197,7 @@ public machine entry_facts_selected_terminal_entry(
                                 machine_id: 0u64
                             },
                         _ -> {
-                            let has_real: bool = |tp|::profile_has_native_realization(facts.deployment.profile);
+                            let has_real: bool8 = |tp|::profile_has_native_realization(facts.deployment.profile);
                             let real_target: |tp|::NativeTarget = |tp|::profile_native_target(facts.deployment.profile, host_target);
                             transition !has_real || !|tp|::native_target_eq(real_target, native_target) {
                                 true -> SelectedEntryResult {
@@ -234,10 +234,10 @@ public machine entry_facts_admits_hosted_entry(
     identity: |fi|::TerminalPsiIdentity,
     entry: u64,
     profile: u8
-) -> bool {
+) -> bool8 {
     transition facts.has_deployment {
         true -> {
-            let same_term: bool = |entry_contract|::terminal_id_eq(facts.deployment.terminal, identity);
+            let same_term: bool8 = |entry_contract|::terminal_id_eq(facts.deployment.terminal, identity);
             same_term && facts.deployment.profile_ok && facts.deployment.profile == profile && facts.deployment.machine_ok && facts.deployment.machine_id == entry
         },
         _ -> {
@@ -249,7 +249,7 @@ public machine entry_facts_admits_hosted_entry(
 public machine entry_facts_has_entry_body(
     facts: NativeEntryFacts,
     entry: u64
-) -> bool {
+) -> bool8 {
     facts.entry == entry && facts.entry_has_body
 }
 
@@ -271,16 +271,16 @@ public machine entry_facts_native_execution_scope_for(
                     transition !facts.deployment.profile_ok {
                         true -> ScopeCustodyResult { error: ENTRY_ERR_UNKNOWN_PROFILE, has_scope: false },
                         _ -> {
-                            let has_real: bool = |tp|::profile_has_native_realization(facts.deployment.profile);
+                            let has_real: bool8 = |tp|::profile_has_native_realization(facts.deployment.profile);
                             let prof_target: |tp|::NativeTarget = |tp|::profile_native_target(facts.deployment.profile, host_target);
-                            let same_self_term: bool = |entry_contract|::terminal_id_eq(facts.terminal, terminal);
-                            let same_dep_term: bool = |entry_contract|::terminal_id_eq(facts.deployment.terminal, terminal);
-                            let same_closure: bool = facts.has_provider_closure && |entry_contract|::digest32_eq(
+                            let same_self_term: bool8 = |entry_contract|::terminal_id_eq(facts.terminal, terminal);
+                            let same_dep_term: bool8 = |entry_contract|::terminal_id_eq(facts.deployment.terminal, terminal);
+                            let same_closure: bool8 = facts.has_provider_closure && |entry_contract|::digest32_eq(
                                 @facts.selected_provider_closure,
                                 @selected_provider_closure
                             );
-                            let all_match: bool = has_real && same_self_term && same_dep_term && |tp|::native_target_eq(prof_target, target) && facts.entry == entry
-                                && same_closure;
+                            let all_match: bool8 = has_real && same_self_term && same_dep_term && |tp|::native_target_eq(prof_target, target)
+                                && facts.entry == entry && same_closure;
                             transition !all_match {
                                 true -> ScopeCustodyResult { error: ENTRY_ERR_SCOPE_MISMATCH, has_scope: false },
                                 _ -> ScopeCustodyResult { error: ENTRY_OK, has_scope: true }
@@ -297,7 +297,7 @@ public machine entry_facts_native_execution_scope_for(
 public machine emission_facts_issue_target_audit(
     facts: @mutable SemanticEmissionFacts,
     fresh_token: u64
-) -> bool {
+) -> bool8 {
     transition facts.has_target_audit {
         true -> false,
         _ -> {
@@ -318,17 +318,17 @@ public machine emission_facts_release_target_audit(
 public machine emission_facts_same_target_audit(
     a: SemanticEmissionFacts,
     b: SemanticEmissionFacts
-) -> bool {
+) -> bool8 {
     a.has_target_audit && b.has_target_audit && a.target_audit_token == b.target_audit_token
 }
 
 public machine emission_facts_semantic_eq(
     a: SemanticEmissionFacts,
     b: SemanticEmissionFacts
-) -> bool {
-    let same_adm: bool = |entry_contract|::digest32_eq(@a.admission_hash, @b.admission_hash);
-    let same_prog: bool = |entry_contract|::digest32_eq(@a.program_hash, @b.program_hash);
-    let same_proj: bool = |entry_contract|::digest32_eq(@a.projection_hash, @b.projection_hash);
+) -> bool8 {
+    let same_adm: bool8 = |entry_contract|::digest32_eq(@a.admission_hash, @b.admission_hash);
+    let same_prog: bool8 = |entry_contract|::digest32_eq(@a.program_hash, @b.program_hash);
+    let same_proj: bool8 = |entry_contract|::digest32_eq(@a.projection_hash, @b.projection_hash);
     same_adm && same_prog && same_proj
 }
 
@@ -343,7 +343,7 @@ public machine find_unique_primitive_local(
         rows: @[PrimitiveLocalRow],
         place_id: u64,
         i: u64,
-        seen: bool,
+        seen: bool8,
         found_idx: u64
     ) -> PrimitiveLocalLookup
         requires i <= rows.length
@@ -370,7 +370,7 @@ public machine site_lt(
     a_id: u64,
     b_kind: u8,
     b_id: u64
-) -> bool {
+) -> bool8 {
     match a_kind != b_kind {
         true -> a_kind < b_kind,
         _ -> a_id < b_id
@@ -383,7 +383,7 @@ public machine publication_site_ordinal(
     kind: u8,
     id: u64
 ) -> OptU32 {
-    let ordered: bool = match sites.length <= 1u64 {
+    let ordered: bool8 = match sites.length <= 1u64 {
         true -> true,
         _ -> sites_strictly_ordered(sites, 1u64)
     };
@@ -395,7 +395,7 @@ public machine publication_site_ordinal(
     machine sites_strictly_ordered(
         sites: @[PublicationSiteRow],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i >= 1u64 && i <= sites.length
         terminates by sites.length - i {
         transition i < sites.length {
@@ -452,7 +452,7 @@ public machine publication_site_ordinal(
 
 public machine is_valid_literal_alignment(
     alignment: u8
-) -> bool {
+) -> bool8 {
     alignment == 1u8 || alignment == 2u8 || alignment == 4u8 || alignment == 8u8 || alignment == 16u8
 }
 
@@ -490,14 +490,14 @@ public machine seal_publication_facts(
         transition i < functions.length {
             true -> {
                 let f: PublicationFunctionSpan = functions[i];
-                let ordered_ok: bool = match i > 0u64 {
+                let ordered_ok: bool8 = match i > 0u64 {
                     true -> functions[i - 1u64].machine_id < f.machine_id,
                     _ -> true
                 };
                 transition !ordered_ok {
                     true -> PUB_ERR_FUNCTIONS_UNORDERED,
                     _ -> {
-                        let bounds_ok: bool = f.sites_start <= sites_pool.length && f.sites_len <= sites_pool.length - f.sites_start && f.literals_start <= literals_pool.length
+                        let bounds_ok: bool8 = f.sites_start <= sites_pool.length && f.sites_len <= sites_pool.length - f.sites_start && f.literals_start <= literals_pool.length
                             && f.literals_len <= literals_pool.length - f.literals_start && f.calls_start <= calls_pool.length && f.calls_len <= calls_pool.length - f.calls_start;
                         transition !bounds_ok {
                             true -> PUB_ERR_BOUNDS,
@@ -541,11 +541,11 @@ public machine seal_publication_facts(
         transition i < sites.length {
             true -> {
                 let row: PublicationSiteRow = sites[i];
-                let kind_ok: bool = row.kind == PROV_OPERATION || row.kind == PROV_EDGE;
+                let kind_ok: bool8 = row.kind == PROV_OPERATION || row.kind == PROV_EDGE;
                 transition !kind_ok {
                     true -> PUB_ERR_INVALID_TAG,
                     _ -> {
-                        let ord_ok: bool = match i > 0u64 {
+                        let ord_ok: bool8 = match i > 0u64 {
                             true -> site_lt(sites[i - 1u64].kind, sites[i - 1u64].id, row.kind, row.id),
                             _ -> true
                         };
@@ -575,11 +575,11 @@ public machine seal_publication_facts(
         transition i < calls.length {
             true -> {
                 let row: PublicationCallTargetRow = calls[i];
-                let kind_ok: bool = row.target_kind == CALL_TARGET_MACHINE || row.target_kind == CALL_TARGET_CALLABLE;
+                let kind_ok: bool8 = row.target_kind == CALL_TARGET_MACHINE || row.target_kind == CALL_TARGET_CALLABLE;
                 transition !kind_ok {
                     true -> PUB_ERR_INVALID_TAG,
                     _ -> {
-                        let ord_ok: bool = match i > 0u64 {
+                        let ord_ok: bool8 = match i > 0u64 {
                             true -> calls[i - 1u64].operation_id < row.operation_id,
                             _ -> true
                         };
@@ -605,7 +605,7 @@ public machine seal_publication_facts(
         transition i < lits.length {
             true -> {
                 let row: PublicationLiteralRow = lits[i];
-                let ord_ok: bool = match i > 0u64 {
+                let ord_ok: bool8 = match i > 0u64 {
                     true -> lits[i - 1u64].operation_id < row.operation_id,
                     _ -> true
                 };

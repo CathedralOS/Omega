@@ -88,7 +88,7 @@ public const DIV_WRAPPING_SIGNED: u8 = 2u8;
 
 public machine word_division(
     opcode: u8
-) -> bool {
+) -> bool8 {
     opcode == OP_DIV_RR || opcode == OP_REM_RR
 }
 
@@ -122,7 +122,7 @@ public const TERM_CRASH: u8 = 7u8;
 
 public machine is_extension(
     opcode: u8
-) -> bool {
+) -> bool8 {
     opcode == OP_EXTEND_INTEGER_WORD || opcode == OP_ZEXT_U8 || opcode == OP_ZEXT_U16 || opcode == OP_ZEXT_U32 || opcode == OP_SEXT_I8 || opcode == OP_SEXT_I16
         || opcode == OP_SEXT_I32
 }
@@ -151,7 +151,7 @@ public machine extension(
 public machine packed_memory(
     opcode: u8,
     width: u8
-) -> bool {
+) -> bool8 {
     (opcode == OP_LOAD_MEM || opcode == OP_STORE_MEM) && |forms|::packed_byte_width_from_size(width) != |forms|::PACKED_WIDTH_INVALID
 }
 
@@ -162,7 +162,7 @@ public data IntegerRegisters [copy] {
     left: u8;
     right: u8;
     scratch: u8;
-    fixed_pair: bool;
+    fixed_pair: bool8;
 }
 
 public machine integer_registers(
@@ -171,7 +171,7 @@ public machine integer_registers(
     trap: |arithmetic|::TrappingForm,
     sat: |arithmetic|::SaturatingForm
 ) -> IntegerRegisters {
-    let fixed: bool = match {
+    let fixed: bool8 = match {
         word_division(opcode) -> true,
         opcode == OP_SATURATING_INTEGER ->
             sat.operation == |arithmetic|::SAT_OP_DIVIDE || sat.operation == |arithmetic|::SAT_OP_REMAINDER || (sat.operation == |arithmetic|::SAT_OP_MULTIPLY

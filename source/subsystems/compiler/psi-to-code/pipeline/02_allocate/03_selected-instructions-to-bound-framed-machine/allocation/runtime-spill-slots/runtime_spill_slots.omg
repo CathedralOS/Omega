@@ -39,12 +39,12 @@ public data SlotTimelineEvent [copy] {
 }
 
 public data BlockSlotStepResult [copy] {
-    ok: bool;
+    ok: bool8;
     exit_state: u8;
 }
 
 data QueuePushResult [copy] {
-    ok: bool;
+    ok: bool8;
     count: u64;
 }
 
@@ -69,7 +69,7 @@ machine propagate_succs_loop(
     out_mask: u64,
     last_def: @[u32],
     entry_masks: @mutable [u64],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     queue: @mutable [u64],
     q_head: u64,
     q_count: u64
@@ -93,7 +93,7 @@ machine propagate_succs_loop(
                     let prev: u64 = entry_masks[dst];
                     let merged: u64 = prev | out_mask;
                     entry_masks[dst] = merged;
-                    let changed: bool = merged != prev;
+                    let changed: bool8 = merged != prev;
                     match changed && last_def[dst] == NO_DEF && !queued[dst] {
                         true -> {
                             transition q_count < queue.length {
@@ -130,12 +130,12 @@ machine reaching_worklist_loop(
     succ_offsets: @[u64],
     succ_targets: @[u64],
     entry_masks: @mutable [u64],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     queue: @mutable [u64],
     q_head: u64,
     q_count: u64,
     steps_left: u64
-) -> bool
+) -> bool8
     requires last_def.length == entry_masks.length
         && queued.length == entry_masks.length
         && succ_offsets.length > entry_masks.length
@@ -202,7 +202,7 @@ machine reaching_worklist_loop(
 machine seed_reaching_queue_loop(
     last_def: @[u32],
     entry_masks: @mutable [u64],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     queue: @mutable [u64],
     blk: u64,
     q_count: u64
@@ -244,10 +244,10 @@ public machine compute_reaching_entries(
     succ_offsets: @[u64],
     succ_targets: @[u64],
     entry_masks: @mutable [u64],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     queue: @mutable [u64],
     budget: u64
-) -> bool
+) -> bool8
     requires last_def.length == entry_masks.length && queued.length == entry_masks.length && succ_offsets.length > entry_masks.length {
     let seeded: QueuePushResult = seed_reaching_queue_loop(last_def, entry_masks, queued, queue, 0u64, 0u64);
     transition {
@@ -292,7 +292,7 @@ machine merge_mask_loop(
     parent: @mutable [u64],
     rem_mask: u64,
     bit: u64,
-    has_rep: bool,
+    has_rep: bool8,
     rep: u64
 ) -> u64
     requires bit <= 64u64 && rep <= parent.length
@@ -338,7 +338,7 @@ public machine merge_reaching_mask(
 ) -> u64
     ensures result <= parent.length {
     let n: u64 = parent.length;
-    let out_of_range: bool = match n < 64u64 {
+    let out_of_range: bool8 = match n < 64u64 {
         true -> (mask >> n) != 0u64,
         false -> false
     };
@@ -385,7 +385,7 @@ machine lookup_slot_span(
 machine inst_slots_strictly_sorted_loop(
     entries: @[InstSlotEntry],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= entries.length
     terminates by entries.length - idx {
     match idx < entries.length {
@@ -414,7 +414,7 @@ machine step_block_slot_events_loop(
     events: @[SlotTimelineEvent],
     idx: u64,
     cur_state: u8,
-    has_prev: bool,
+    has_prev: bool8,
     prev_inst_idx: u64
 ) -> BlockSlotStepResult
     requires idx <= events.length
@@ -465,7 +465,7 @@ public data WindowPositionEntry [copy] {
 
 public machine window_position_is_emitted_load(
     entry: WindowPositionEntry
-) -> bool {
+) -> bool8 {
     entry.reload_index == entry.inst_index
 }
 
@@ -604,7 +604,7 @@ public data SparseBlockRange [copy] {
 machine sparse_ranges_valid_loop(
     ranges: @[SparseBlockRange],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= ranges.length
     terminates by ranges.length - idx {
     match idx < ranges.length {
@@ -700,7 +700,7 @@ public data RawSlotAccessEntry [copy] {
 // skips invalidated candidate slots while grouping valid accesses by `slot_index`.
 public machine bucket_valid_slot_accesses(
     slot_count: u64,
-    invalid_slots: @[bool],
+    invalid_slots: @[bool8],
     raw_accesses: @[RawSlotAccessEntry],
     offsets_out: @mutable [u64],
     cursors: @mutable [u64],
@@ -736,7 +736,7 @@ public machine bucket_valid_slot_accesses(
 
     machine count_valid_accesses(
         slot_count: u64,
-        invalid_slots: @[bool],
+        invalid_slots: @[bool8],
         raw_accesses: @[RawSlotAccessEntry],
         counts: @mutable [u64],
         entry_index: u64,
@@ -797,7 +797,7 @@ public machine bucket_valid_slot_accesses(
 
     machine scatter_valid_accesses(
         slot_count: u64,
-        invalid_slots: @[bool],
+        invalid_slots: @[bool8],
         raw_accesses: @[RawSlotAccessEntry],
         cursors: @mutable [u64],
         bucketed_out: @mutable [RawSlotAccessEntry],
@@ -832,7 +832,7 @@ public machine bucket_valid_slot_accesses(
 machine u32_non_decreasing_loop(
     values: @[u32],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= values.length
     terminates by values.length - idx {
     match idx < values.length {
@@ -850,7 +850,7 @@ machine contains_sorted_u32_span(
     target: u32,
     lo: u64,
     span: u64
-) -> bool
+) -> bool8
     requires lo <= values.length && span <= values.length - lo
     terminates by span {
     match span == 0u64 {
@@ -1000,10 +1000,10 @@ public machine resolve_block_reload_index(
     pinned: @[u32],
     dedicated: @[u32],
     use_index: u32,
-    shared_reload: bool,
+    shared_reload: bool8,
     span_closes: @[u32]
 ) -> u32 {
-    let inputs_ok: bool = shared_reload && u32_non_decreasing_loop(unpinned, 0u64) && u32_non_decreasing_loop(pinned, 0u64) && u32_non_decreasing_loop(
+    let inputs_ok: bool8 = shared_reload && u32_non_decreasing_loop(unpinned, 0u64) && u32_non_decreasing_loop(pinned, 0u64) && u32_non_decreasing_loop(
         dedicated,
         0u64
     ) && u32_non_decreasing_loop(span_closes, 0u64);
@@ -1038,15 +1038,15 @@ machine has_intervening_existing_store_loop(
     idx: u64,
     reload_pos: u64,
     store_pos: u64
-) -> bool
+) -> bool8
     requires idx <= events.length
     terminates by events.length - idx {
     match idx < events.length {
         false -> false,
         true -> {
             let ev: SlotTimelineEvent = events[idx];
-            let invalid_kind: bool = ev.kind > EVENT_NEW_LOAD;
-            let blocks: bool = invalid_kind || (ev.kind == EVENT_EXISTING_STORE && ev.inst_idx >= reload_pos && ev.inst_idx < store_pos);
+            let invalid_kind: bool8 = ev.kind > EVENT_NEW_LOAD;
+            let blocks: bool8 = invalid_kind || (ev.kind == EVENT_EXISTING_STORE && ev.inst_idx >= reload_pos && ev.inst_idx < store_pos);
             match blocks {
                 true -> true,
                 false -> has_intervening_existing_store_loop(events, idx + 1u64, reload_pos, store_pos)
@@ -1061,7 +1061,7 @@ machine has_intervening_new_store_loop(
     reload_pos: u64,
     store_pos: u64,
     load_slot: u32
-) -> bool
+) -> bool8
     requires idx <= new_stores.length
     terminates by new_stores.length - idx {
     match idx < new_stores.length {
@@ -1082,28 +1082,28 @@ machine has_intervening_new_store_loop(
 // shared reload would starve a later shared use in the same span, or when
 // any existing or newly anchored store wrote `load_slot` in `[reload_pos, store_pos)`.
 public machine can_elide_same_slot_store(
-    block_has_settlements: bool,
+    block_has_settlements: bool8,
     use_pos: u64,
     reload_pos: u64,
     store_pos: u64,
     load_slot: u32,
-    shared_reload: bool,
+    shared_reload: bool8,
     span_closes: @[u32],
     load_insts: @[InstSlotEntry],
-    end_of_block_live: bool,
+    end_of_block_live: bool8,
     existing_events: @[SlotTimelineEvent],
     new_stores: @[InstSlotEntry]
-) -> bool {
-    let basic_ok: bool = !block_has_settlements && reload_pos <= use_pos && use_pos <= store_pos && u32_non_decreasing_loop(span_closes, 0u64)
+) -> bool8 {
+    let basic_ok: bool8 = !block_has_settlements && reload_pos <= use_pos && use_pos <= store_pos && u32_non_decreasing_loop(span_closes, 0u64)
         && inst_slots_strictly_sorted_loop(load_insts, 0u64);
     match !basic_ok {
         true -> false,
         false -> {
-            let starves: bool = match shared_reload && reload_pos == use_pos {
+            let starves: bool8 = match shared_reload && reload_pos == use_pos {
                 false -> false,
                 true -> {
                     let close_idx: u64 = partition_point_u32_lt_u64_span(span_closes, use_pos, 0u64, span_closes.length);
-                    let has_next_close: bool = close_idx < span_closes.length;
+                    let has_next_close: bool8 = close_idx < span_closes.length;
                     let next_use_idx: u64 = partition_point_load_le_span(load_insts, use_pos, 0u64, load_insts.length);
                     match next_use_idx < load_insts.length {
                         true -> {
@@ -1157,7 +1157,7 @@ public machine replace_reaching_words(
     state: @mutable [u64],
     words: u64,
     definition: u64
-) -> bool {
+) -> bool8 {
     let word_idx: u64 = definition / 64u64;
     let bit_idx: u64 = definition % 64u64;
     transition words > 0u64 && words <= state.length && word_idx < words {
@@ -1194,8 +1194,8 @@ machine or_block_words_loop(
     state: @[u64],
     words: u64,
     idx: u64,
-    changed: bool
-) -> bool
+    changed: bool8
+) -> bool8
     requires idx <= words && words <= state.length && dst_base <= entry_words.length && words <= entry_words.length - dst_base
     terminates by words - idx {
     transition idx < words {
@@ -1213,7 +1213,7 @@ machine or_block_words_loop(
 machine seed_multiword_queue_loop(
     last_def: @[u32],
     words_per_block: u64,
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     queue: @mutable [u64],
     blk: u64,
     q_count: u64
@@ -1254,7 +1254,7 @@ machine propagate_multiword_succs_loop(
     state: @[u64],
     last_def: @[u32],
     entry_words: @mutable [u64],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     queue: @mutable [u64],
     q_head: u64,
     q_count: u64
@@ -1282,7 +1282,7 @@ machine propagate_multiword_succs_loop(
                     transition dst_base <= entry_words.length && words_per_block <= entry_words.length - dst_base {
                         false -> QueuePushResult { ok: false, count: q_count },
                         true -> {
-                            let changed: bool = or_block_words_loop(entry_words, dst_base, state, words_per_block, 0u64, false);
+                            let changed: bool8 = or_block_words_loop(entry_words, dst_base, state, words_per_block, 0u64, false);
                             match changed && last_def[dst] == NO_DEF && !queued[dst] {
                                 true -> {
                                     transition q_count < queue.length {
@@ -1335,7 +1335,7 @@ machine copy_block_words_checked(
     src_base: u64,
     words: u64,
     dst: @mutable [u64]
-) -> bool {
+) -> bool8 {
     transition words <= dst.length && src_base <= entry_words.length && words <= entry_words.length - src_base {
         false -> false,
         true -> {
@@ -1352,12 +1352,12 @@ machine multiword_worklist_loop(
     words_per_block: u64,
     entry_words: @mutable [u64],
     state_scratch: @mutable [u64],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     queue: @mutable [u64],
     q_head: u64,
     q_count: u64,
     steps_left: u64
-) -> bool
+) -> bool8
     requires words_per_block > 0u64
         && words_per_block <= 4294967295u64
         && words_per_block <= state_scratch.length
@@ -1383,7 +1383,7 @@ machine multiword_worklist_loop(
                 true -> {
                     queued[blk] = false;
                     let def_id: u32 = last_def[blk];
-                    let prepared_ok: bool = match def_id != NO_DEF {
+                    let prepared_ok: bool8 = match def_id != NO_DEF {
                         true -> replace_reaching_words(state_scratch, words_per_block, def_id as u64),
                         false -> copy_block_words_checked(entry_words, blk * words_per_block, words_per_block, state_scratch)
                     };
@@ -1449,10 +1449,10 @@ public machine compute_reaching_entries_multiword(
     words_per_block: u64,
     entry_words: @mutable [u64],
     state_scratch: @mutable [u64],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     queue: @mutable [u64],
     budget: u64
-) -> bool {
+) -> bool8 {
     transition words_per_block == 0u64 || words_per_block > 4294967295u64 || last_def.length > 4294967295u64 || queued.length != last_def.length
             || succ_offsets.length <= last_def.length || state_scratch.length < words_per_block {
         true -> false,
@@ -1497,7 +1497,7 @@ machine words_bits_in_range_loop(
     state_words: @[u64],
     word_idx: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires word_idx <= state_words.length
     terminates by state_words.length - word_idx {
     transition word_idx < state_words.length {
@@ -1515,7 +1515,7 @@ machine words_bits_in_range_loop(
                                 true -> false,
                                 false -> {
                                     let rem_bits: u64 = limit - base_bit;
-                                    let oob: bool = match rem_bits < 64u64 {
+                                    let oob: bool8 = match rem_bits < 64u64 {
                                         true -> (word >> rem_bits) != 0u64,
                                         false -> false
                                     };
@@ -1534,7 +1534,7 @@ machine words_bits_in_range_loop(
 }
 
 data MergeWordState [copy] {
-    has_rep: bool;
+    has_rep: bool8;
     rep: u64;
 }
 
@@ -1543,7 +1543,7 @@ machine merge_word_bits_loop(
     base_bit: u64,
     rem_mask: u64,
     bit: u64,
-    has_rep: bool,
+    has_rep: bool8,
     rep: u64
 ) -> MergeWordState
     requires bit <= 64u64 && rep <= parent.length && base_bit <= parent.length
@@ -1584,7 +1584,7 @@ machine merge_words_loop(
     parent: @mutable [u64],
     state_words: @[u64],
     word_idx: u64,
-    has_rep: bool,
+    has_rep: bool8,
     rep: u64
 ) -> u64
     requires word_idx <= state_words.length && rep <= parent.length
@@ -1642,9 +1642,9 @@ public machine runtime_spill_slots_empty_vreg(
 
 public machine runtime_spill_slots_is_scalar_float_scratch_def(
     inst_kind: u8,
-    has_op0: bool,
-    op0_is_ieee_float: bool
-) -> bool {
+    has_op0: bool8,
+    op0_is_ieee_float: bool8
+) -> bool8 {
     |rsc|::is_scalar_float_scratch_def(inst_kind, has_op0, op0_is_ieee_float)
 }
 
@@ -1674,7 +1674,7 @@ public machine runtime_spill_slots_bucket_window_positions(
 
 public machine runtime_spill_slots_bucket_valid_slot_accesses(
     slot_count: u64,
-    invalid_slots: @[bool],
+    invalid_slots: @[bool8],
     raw_accesses: @[RawSlotAccessEntry],
     offsets_out: @mutable [u64],
     cursors: @mutable [u64],
@@ -1696,9 +1696,9 @@ public machine runtime_spill_slots_compute_reaching_entries_multiword(
     words_per_block: u64,
     entry_words: @mutable [u64],
     state_scratch: @mutable [u64],
-    queued: @mutable [bool],
+    queued: @mutable [bool8],
     queue: @mutable [u64],
     budget: u64
-) -> bool {
+) -> bool8 {
     compute_reaching_entries_multiword(last_def, succ_offsets, succ_targets, words_per_block, entry_words, state_scratch, queued, queue, budget)
 }

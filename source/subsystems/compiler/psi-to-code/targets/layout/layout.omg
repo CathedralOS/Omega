@@ -24,15 +24,15 @@ public data TypeLayout [copy] {
 }
 
 public data LayoutTarget [copy] {
-    ok: bool;
+    ok: bool8;
     error: u8;
     native: |tp|::NativeTarget;
-    has_profile: bool;
+    has_profile: bool8;
     profile: u8;
 }
 
 public data TerminalLayoutIds [copy] {
-    ok: bool;
+    ok: bool8;
     error: u8;
     data_layout: u64;
     slot_layout: u64;
@@ -41,7 +41,7 @@ public data TerminalLayoutIds [copy] {
 public data TargetRealizationFacts [copy] {
     pointer_size: u64;
     pointer_alignment: u64;
-    little_endian: bool;
+    little_endian: bool8;
 }
 
 public machine type_layout(
@@ -92,7 +92,7 @@ public machine layout_target_from_native(
 
 public machine profile_has_layout_facts(
     profile: u8
-) -> bool {
+) -> bool8 {
     |tp|::profile_layout_target_facts(profile).valid
 }
 
@@ -138,7 +138,7 @@ public machine validate_target_realization_facts(
         true -> {
             let geometry: |tp|::NativeTarget = |tp|::profile_native_target(profile, |tp|::target_linux_x64());
             let expected_name: @[u8] = |tp|::profile_target_name(profile);
-            let name_ok: bool = |tp|::bytes_eq(realization_target, expected_name);
+            let name_ok: bool8 = |tp|::bytes_eq(realization_target, expected_name);
             transition name_ok && realization.pointer_size == geometry.pointer_size && realization.pointer_alignment == geometry.pointer_alignment
                     && realization.little_endian {
                 true -> LAYOUT_OK,
@@ -154,7 +154,7 @@ public machine compute_terminal_layout_ids(
     report_fingerprint: u64,
     data_identity: @[u8],
     policy_identity: @[u8],
-    has_realization_facts: bool,
+    has_realization_facts: bool8,
     realization_target: @[u8],
     realization: TargetRealizationFacts
 ) -> TerminalLayoutIds {

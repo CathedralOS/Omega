@@ -175,7 +175,7 @@ public data CallMemAccess [copy] {
 public data CallLiveFloat [copy] {
     value_id: u64;
     vreg: u64;
-    is_vec128: bool;
+    is_vec128: bool8;
 }
 
 public data CallFloat64Def [copy] {
@@ -194,19 +194,19 @@ public data CallContractRecord [copy] {
     owner_op: u64;
     callee_id: u64;
     target_kind: CallTargetKind;
-    origin_authored: bool;
-    is_native_policy: bool;
-    has_suspension: bool;
-    has_crash_conts: bool;
-    has_structural_result: bool;
-    params_regs_only: bool;
-    has_result_placement: bool;
-    result_matches_caller: bool;
-    result_single_reg_at_zero: bool;
+    origin_authored: bool8;
+    is_native_policy: bool8;
+    has_suspension: bool8;
+    has_crash_conts: bool8;
+    has_structural_result: bool8;
+    params_regs_only: bool8;
+    has_result_placement: bool8;
+    result_matches_caller: bool8;
+    result_single_reg_at_zero: bool8;
     tail_key: u32;
-    has_tail_key: bool;
+    has_tail_key: bool8;
     tail_expected_inputs: u8;
-    tail_operands_match: bool;
+    tail_operands_match: bool8;
     effect_id: u64;
     ownership_count: u64;
 }
@@ -222,17 +222,17 @@ public data CallNormalizedRecord [copy] {
 
 public data CallKeys [copy] {
     copy_i64: u32;
-    has_copy_float64: bool;
+    has_copy_float64: bool8;
     copy_float64: u32;
-    has_packed_copy_128: bool;
+    has_packed_copy_128: bool8;
     packed_copy_128: u32;
-    has_float64_to_vec128: bool;
+    has_float64_to_vec128: bool8;
     float64_to_vec128: u32;
-    has_vec128_to_float64: bool;
+    has_vec128_to_float64: bool8;
     vec128_to_float64: u32;
-    has_float32_to_bits: bool;
+    has_float32_to_bits: bool8;
     float32_to_bits: u32;
-    has_float64_to_bits: bool;
+    has_float64_to_bits: bool8;
     float64_to_bits: u32;
     incoming_float_key: u32;
     outgoing_float_key: u32;
@@ -240,14 +240,14 @@ public data CallKeys [copy] {
     frame_address: u32;
     load_bytes: u32;
     store_bytes: u32;
-    has_packed_store_128: bool;
+    has_packed_store_128: bool8;
     packed_store_128: u32;
     materialize_i64: u32;
-    has_trapping_sub: bool;
+    has_trapping_sub: bool8;
     trapping_sub: u32;
-    has_save_fp_ctrl: bool;
+    has_save_fp_ctrl: bool8;
     save_fp_ctrl: u32;
-    has_restore_fp_ctrl: bool;
+    has_restore_fp_ctrl: bool8;
     restore_fp_ctrl: u32;
 }
 
@@ -270,7 +270,7 @@ public data CallBuilderState [copy] {
 
 public data CallVregRes [copy] {
     status: CallStatus;
-    has_vreg: bool;
+    has_vreg: bool8;
     vreg: u64;
 }
 
@@ -280,7 +280,7 @@ public data CallVregRes [copy] {
 
 public machine call_status_is_ok(
     s: CallStatus
-) -> bool {
+) -> bool8 {
     match s {
         CallStatus::Ok -> true,
         CallStatus::ErrCustody -> false,
@@ -292,7 +292,7 @@ public machine call_status_is_ok(
 public machine call_vreg_class_eq(
     a: CallVregClass,
     b: CallVregClass
-) -> bool {
+) -> bool8 {
     match a {
         CallVregClass::Gpr64 ->
             match b {
@@ -317,7 +317,7 @@ public machine call_vreg_class_eq(
 
 public machine call_target_kind_is_machine(
     k: CallTargetKind
-) -> bool {
+) -> bool8 {
     match k {
         CallTargetKind::Machine -> true,
         CallTargetKind::Indirect -> false,
@@ -327,7 +327,7 @@ public machine call_target_kind_is_machine(
 
 public machine call_operand_access_is_def(
     a: CallOperandAccess
-) -> bool {
+) -> bool8 {
     match a {
         CallOperandAccess::Def -> true,
         CallOperandAccess::Use -> false
@@ -337,7 +337,7 @@ public machine call_operand_access_is_def(
 public machine call_work_site_eq(
     a: CallWorkSiteKind,
     b: CallWorkSiteKind
-) -> bool {
+) -> bool8 {
     match a {
         CallWorkSiteKind::Operation ->
             match b {
@@ -390,7 +390,7 @@ public machine empty_call_prov(
 public machine op_call_prov(
     operation_id: u64,
     value_id: u64,
-    has_value: bool
+    has_value: bool8
 ) -> CallProv {
     mutable p: CallProv = empty_call_prov();
     p.op_count = 1u8;
@@ -747,16 +747,16 @@ machine push_contract(
 // =========================================================================
 
 public data CleanupCallRequest [copy] {
-    owner_is_cleanup: bool;
+    owner_is_cleanup: bool8;
     edge_id: u64;
     arg_count: u64;
-    arg_is_owned_structural: bool;
-    origin_is_authored: bool;
-    has_result_placement: bool;
-    has_structural_result: bool;
-    has_nonzero_claim_arg: bool;
-    has_crash_continuations: bool;
-    matches_site_call: bool;
+    arg_is_owned_structural: bool8;
+    origin_is_authored: bool8;
+    has_result_placement: bool8;
+    has_structural_result: bool8;
+    has_nonzero_claim_arg: bool8;
+    has_crash_continuations: bool8;
+    matches_site_call: bool8;
     callee_id: u64;
     target_kind: CallTargetKind;
     call_key: u32;
@@ -773,7 +773,7 @@ public machine emit_cleanup_call(
     vregs: @mutable [CallVreg],
     contracts: @mutable [CallContractRecord]
 ) -> CallStatus {
-    let valid: bool = |cmd|::validate_cleanup_call(
+    let valid: bool8 = |cmd|::validate_cleanup_call(
         req.owner_is_cleanup,
         req.arg_count,
         req.arg_is_owned_structural,
@@ -850,24 +850,24 @@ public machine emit_cleanup_call(
 
 public data ScalarCallRequest [copy] {
     operation_id: u64;
-    has_result: bool;
+    has_result: bool8;
     result_value_id: u64;
     result_scalar_type_tag: u32;
-    result_shape_matches: bool;
-    has_structural_result: bool;
+    result_shape_matches: bool8;
+    has_structural_result: bool8;
     call_key: u32;
     callee_id: u64;
     target_kind: CallTargetKind;
-    has_selector: bool;
-    selector_resolved: bool;
-    selector_type_matches: bool;
+    has_selector: bool8;
+    selector_resolved: bool8;
+    selector_type_matches: bool8;
     selector_input_vreg: u64;
     selector_value_id: u64;
     short_result_class: CallVregClass;
-    has_float_plan: bool;
-    is_vec_only: bool;
-    is_float64_plan: bool;
-    has_incoming_float_transfer: bool;
+    has_float_plan: bool8;
+    is_vec_only: bool8;
+    is_float64_plan: bool8;
+    has_incoming_float_transfer: bool8;
     effect_id: u64;
     ownership_count: u64;
     marshaled_len: u64;
@@ -891,7 +891,7 @@ public machine emit_scalar_call(
             },
         true -> {
             mutable op_len: u64 = req.marshaled_len;
-            mutable sel_ok: bool = true;
+            mutable sel_ok: bool8 = true;
             mutable sel_err: CallStatus = CallStatus::Ok;
             match req.has_selector {
                 false -> {},
@@ -1002,9 +1002,9 @@ public machine emit_scalar_call(
                                     match call_status_is_ok(rec_st) {
                                         false -> CallVregRes { status: rec_st, has_vreg: false, vreg: 0u64 },
                                         true -> {
-                                            let short_is_f64: bool = call_vreg_class_eq(req.short_result_class, CallVregClass::Float64);
-                                            let has_copy_f64: bool = st.keys.has_copy_float64;
-                                            let is_direct_machine: bool = call_target_kind_is_machine(req.target_kind);
+                                            let short_is_f64: bool8 = call_vreg_class_eq(req.short_result_class, CallVregClass::Float64);
+                                            let has_copy_f64: bool8 = st.keys.has_copy_float64;
+                                            let is_direct_machine: bool8 = call_target_kind_is_machine(req.target_kind);
                                             let route: u64 = |cmd|::plan_scalar_call_result_transfer(
                                                 req.has_float_plan,
                                                 req.is_vec_only,
@@ -1016,7 +1016,7 @@ public machine emit_scalar_call(
                                             );
                                             match route == |cmd|::RESULT_BRIDGE_VEC128 {
                                                 true -> {
-                                                    let has_br: bool = st.keys.has_float64_to_vec128;
+                                                    let has_br: bool8 = st.keys.has_float64_to_vec128;
                                                     let k_br: u32 = st.keys.float64_to_vec128;
                                                     match has_br {
                                                         false -> CallVregRes {
@@ -1195,31 +1195,31 @@ public machine emit_scalar_call(
 // =========================================================================
 
 public data ResultLocDesc [copy] {
-    is_register: bool;
+    is_register: bool8;
     value_byte_offset: u64;
     byte_size: u64;
     reg_class: CallVregClass;
 }
 
 public data RetainResultRequest [copy] {
-    has_completion: bool;
+    has_completion: bool8;
     operation_id: u64;
     block_id: u64;
     place_id: u64;
-    is_normalized_foreign: bool;
-    has_scalar_reference: bool;
+    is_normalized_foreign: bool8;
+    has_scalar_reference: bool8;
     codec_value: u64;
     codec_byte_offset: u64;
     codec_byte_size: u64;
     storage_byte_size: u64;
     storage_alignment: u64;
-    is_vector128: bool;
-    direct_fragments: bool;
-    has_claims: bool;
-    has_qualifications: bool;
-    is_unrestricted_or_affine: bool;
-    is_view_descriptor: bool;
-    is_fragment_eligible: bool;
+    is_vector128: bool8;
+    direct_fragments: bool8;
+    has_claims: bool8;
+    has_qualifications: bool8;
+    is_unrestricted_or_affine: bool8;
+    is_view_descriptor: bool8;
+    is_fragment_eligible: bool8;
     location_count: u64;
     result_reg_count: u64;
 }
@@ -1277,7 +1277,7 @@ machine retain_direct_fragments_loop(
                                 false ->
                                     match loc.byte_size == 4u64 {
                                         true -> {
-                                            let has_k: bool = st.keys.has_float32_to_bits;
+                                            let has_k: bool8 = st.keys.has_float32_to_bits;
                                             let k_f32: u32 = st.keys.float32_to_bits;
                                             match has_k {
                                                 false -> CallStatus::ErrCustody,
@@ -1307,7 +1307,7 @@ machine retain_direct_fragments_loop(
                                         false ->
                                             match loc.byte_size == 8u64 {
                                                 true -> {
-                                                    let has_k: bool = st.keys.has_float64_to_bits;
+                                                    let has_k: bool8 = st.keys.has_float64_to_bits;
                                                     let k_f64: u32 = st.keys.float64_to_bits;
                                                     match has_k {
                                                         false -> CallStatus::ErrCustody,
@@ -1388,7 +1388,7 @@ machine retain_store_locations_loop(
                     let val_reg: u64 = res_regs[idx];
                     match req.is_vector128 && loc.byte_size == 16u64 {
                         true -> {
-                            let has_s128: bool = st.keys.has_packed_store_128;
+                            let has_s128: bool8 = st.keys.has_packed_store_128;
                             let k_s128: u32 = st.keys.packed_store_128;
                             match has_s128 {
                                 false -> CallStatus::ErrCustody,
@@ -1464,7 +1464,7 @@ machine retain_store_locations_loop(
                                             store_val = conv_out.vreg;
                                             match loc.byte_size == 4u64 {
                                                 true -> {
-                                                    let has_k: bool = st.keys.has_float32_to_bits;
+                                                    let has_k: bool8 = st.keys.has_float32_to_bits;
                                                     let k_f32: u32 = st.keys.float32_to_bits;
                                                     conv_st = match has_k {
                                                         false -> CallStatus::ErrCustody,
@@ -1494,7 +1494,7 @@ machine retain_store_locations_loop(
                                                 false ->
                                                     match loc.byte_size == 8u64 {
                                                         true -> {
-                                                            let has_k: bool = st.keys.has_float64_to_bits;
+                                                            let has_k: bool8 = st.keys.has_float64_to_bits;
                                                             let k_f64: u32 = st.keys.float64_to_bits;
                                                             conv_st = match has_k {
                                                                 false -> CallStatus::ErrCustody,
@@ -1613,7 +1613,7 @@ public machine emit_retain_result(
             match req.location_count <= locs.length && req.location_count <= res_regs.length && req.result_reg_count <= res_regs.length {
                 false -> CallStatus::ErrCapacity,
                 true -> {
-                    let direct: bool = |cmd|::can_retain_direct_fragments(
+                    let direct: bool8 = |cmd|::can_retain_direct_fragments(
                         req.has_scalar_reference,
                         req.location_count,
                         req.result_reg_count,
@@ -1815,20 +1815,20 @@ public machine emit_retain_result(
 public data UnitCallRequest [copy] {
     operation_id: u64;
     block_id: u64;
-    has_scalar_result: bool;
-    has_result_placement: bool;
-    has_structural_result: bool;
-    empty_aggregate_placement: bool;
-    source_valid: bool;
-    crypto_round_handled: bool;
+    has_scalar_result: bool8;
+    has_result_placement: bool8;
+    has_structural_result: bool8;
+    empty_aggregate_placement: bool8;
+    source_valid: bool8;
+    crypto_round_handled: bool8;
     call_key: u32;
     callee_id: u64;
     target_kind: CallTargetKind;
-    has_hidden_pointer: bool;
+    has_hidden_pointer: bool8;
     hidden_pointer_vreg: u64;
-    has_selector: bool;
-    selector_resolved: bool;
-    selector_type_matches: bool;
+    has_selector: bool8;
+    selector_resolved: bool8;
+    selector_type_matches: bool8;
     selector_input_vreg: u64;
     selector_value_id: u64;
     effect_id: u64;
@@ -1839,7 +1839,7 @@ public data UnitCallRequest [copy] {
 
 machine alloc_inline_result_regs_loop(
     place_id: u64,
-    is_vector128: bool,
+    is_vector128: bool8,
     locs: @mutable [ResultLocDesc],
     loc_count: u64,
     idx: u64,
@@ -1867,7 +1867,7 @@ machine alloc_inline_result_regs_loop(
                             },
                         false -> loc.reg_class
                     };
-                    let vec_missing: bool = is_vector128 && loc.byte_size == 16u64 && !st.keys.has_packed_copy_128;
+                    let vec_missing: bool8 = is_vector128 && loc.byte_size == 16u64 && !st.keys.has_packed_copy_128;
                     match vec_missing {
                         true -> CallStatus::ErrCustody,
                         false -> {
@@ -2120,16 +2120,16 @@ public machine emit_unit_or_aggregate_call(
 // =========================================================================
 
 public data DescriptorInputGuardRequest [copy] {
-    has_guard: bool;
+    has_guard: bool8;
     operation_id: u64;
     count_scalar_arg_index: u64;
     scalar_arg_count: u64;
     count_value_id: u64;
     count_vreg: u64;
-    count_resolved: bool;
-    count_type_matches: bool;
+    count_resolved: bool8;
+    count_type_matches: bool8;
     count_scalar_type_tag: u32;
-    has_saturating_carrier: bool;
+    has_saturating_carrier: bool8;
     max_bytes: u64;
 }
 
@@ -2219,16 +2219,16 @@ public machine emit_descriptor_input_guard(
 }
 
 public machine is_indirect_scalar_result(
-    has_scalar_home: bool,
-    result_is_single_indirect: bool
-) -> bool {
+    has_scalar_home: bool8,
+    result_is_single_indirect: bool8
+) -> bool8 {
     has_scalar_home && result_is_single_indirect
 }
 
 public machine emit_scalar_result_buffer_prepare(
     operation_id: u64,
     result_value_id: u64,
-    is_complete_scalar_result: bool,
+    is_complete_scalar_result: bool8,
     byte_size: u64,
     alignment: u64,
     st: @mutable CallBuilderState,
@@ -2284,7 +2284,7 @@ public machine emit_scalar_result_buffer_load(
     insts: @mutable [CallInst],
     vregs: @mutable [CallVreg]
 ) -> CallVregRes {
-    let valid_size: bool = home_byte_size == 1u64 || home_byte_size == 2u64 || home_byte_size == 4u64 || home_byte_size == 8u64;
+    let valid_size: bool8 = home_byte_size == 1u64 || home_byte_size == 2u64 || home_byte_size == 4u64 || home_byte_size == 8u64;
     match valid_size {
         false -> CallVregRes { status: CallStatus::ErrCustody, has_vreg: false, vreg: 0u64 },
         true -> {
@@ -2351,8 +2351,8 @@ public machine emit_scalar_result_buffer_load(
 }
 
 public data ForeignCallbackDesc [copy] {
-    is_parameter_dest: bool;
-    is_single_stack_loc: bool;
+    is_parameter_dest: bool8;
+    is_single_stack_loc: bool8;
     native_ordinal: u32;
     byte_size: u64;
     alignment: u64;
@@ -2360,7 +2360,7 @@ public data ForeignCallbackDesc [copy] {
 }
 
 public data ForeignSortedOperand [copy] {
-    is_float_class: bool;
+    is_float_class: bool8;
     position: u32;
     vreg: u64;
 }
@@ -2371,7 +2371,7 @@ public data ForeignSortedOperand [copy] {
 machine foreign_op_less(
     a: ForeignSortedOperand,
     b: ForeignSortedOperand
-) -> bool {
+) -> bool8 {
     match a.is_float_class == b.is_float_class {
         true -> a.position < b.position,
         false -> !a.is_float_class && b.is_float_class
@@ -2382,7 +2382,7 @@ machine foreign_op_index_less(
     arr: @[ForeignSortedOperand],
     left_index: u64,
     right_index: u64
-) -> bool
+) -> bool8
     requires left_index < arr.length && right_index < arr.length {
     let left_item: ForeignSortedOperand = arr[left_index];
     let right_item: ForeignSortedOperand = arr[right_index];
@@ -2577,7 +2577,7 @@ machine foreign_ops_sorted_loop(
     arr: @[ForeignSortedOperand],
     len: u64,
     pos: u64
-) -> bool
+) -> bool8
     requires len <= arr.length && pos <= len
     terminates by len - pos {
     transition pos < len {
@@ -2598,7 +2598,7 @@ public machine sort_normalized_foreign_operands(
     arr: @mutable [ForeignSortedOperand],
     len: u64,
     out_regs: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match len <= arr.length && len <= out_regs.length {
         false -> false,
         true -> {
@@ -2717,7 +2717,7 @@ machine mergesort_foreign_ops_rounds(
     b: @mutable [ForeignSortedOperand],
     len: u64,
     width: u64,
-    in_b: bool
+    in_b: bool8
 )
     requires len <= a.length && len <= b.length
     requires width > 0u64 && width <= len
@@ -2753,7 +2753,7 @@ public machine sort_normalized_foreign_operands_with_scratch(
     len: u64,
     scratch: @mutable [ForeignSortedOperand],
     out_regs: @mutable [u64]
-) -> bool {
+) -> bool8 {
     match len <= arr.length && len <= out_regs.length {
         false -> false,
         true ->
@@ -2838,19 +2838,19 @@ public data NormalizedForeignCallRequest [copy] {
     site_id: u64;
     boundary_id: u64;
     call_key: u32;
-    key_admitted: bool;
-    has_scalar_result: bool;
-    has_scalar_home: bool;
+    key_admitted: bool8;
+    has_scalar_result: bool8;
+    has_scalar_home: bool8;
     result_value_id: u64;
     result_scalar_type_tag: u32;
-    result_is_single_indirect: bool;
-    result_is_complete_scalar: bool;
+    result_is_single_indirect: bool8;
+    result_is_complete_scalar: bool8;
     result_home_byte_size: u64;
     result_home_alignment: u64;
     short_result_class: CallVregClass;
-    has_incoming_float: bool;
-    requires_fp_control_preservation: bool;
-    has_hidden_pointer: bool;
+    has_incoming_float: bool8;
+    requires_fp_control_preservation: bool8;
+    has_hidden_pointer: bool8;
     hidden_pointer_vreg: u64;
     effect_id: u64;
     ownership_count: u64;
@@ -2878,8 +2878,8 @@ public machine emit_normalized_foreign_call(
     mem_accesses: @mutable [CallMemAccess],
     scalar_defs: @mutable [CallScalarDef]
 ) -> CallStatus {
-    let is_op: bool = req.site_kind == |cmd|::SITE_OPERATION;
-    let scalar_match: bool = match is_op {
+    let is_op: bool8 = req.site_kind == |cmd|::SITE_OPERATION;
+    let scalar_match: bool8 = match is_op {
         true -> req.has_scalar_result == req.has_scalar_home,
         false -> true
     };
@@ -2897,13 +2897,13 @@ public machine emit_normalized_foreign_call(
                     match call_status_is_ok(cb_st) {
                         false -> cb_st,
                         true -> {
-                            let sort_ok: bool = sort_normalized_foreign_operands(sorted_ops, req.sorted_operand_count, operand_buf);
+                            let sort_ok: bool8 = sort_normalized_foreign_operands(sorted_ops, req.sorted_operand_count, operand_buf);
                             match sort_ok {
                                 false -> CallStatus::ErrCapacity,
                                 true -> {
                                     mutable op_len: u64 = req.sorted_operand_count;
-                                    let indirect_scalar: bool = is_indirect_scalar_result(req.has_scalar_home, req.result_is_single_indirect);
-                                    mutable has_scalar_ptr: bool = false;
+                                    let indirect_scalar: bool8 = is_indirect_scalar_result(req.has_scalar_home, req.result_is_single_indirect);
+                                    mutable has_scalar_ptr: bool8 = false;
                                     mutable scalar_ptr_vreg: u64 = 0u64;
                                     mutable scalar_slot_idx: u64 = 0u64;
                                     mutable prep_st: CallStatus = CallStatus::Ok;
@@ -2936,13 +2936,13 @@ public machine emit_normalized_foreign_call(
                                     match call_status_is_ok(prep_st) {
                                         false -> prep_st,
                                         true -> {
-                                            let save_fp: bool = is_op && req.requires_fp_control_preservation;
+                                            let save_fp: bool8 = is_op && req.requires_fp_control_preservation;
                                             mutable fp_slot_idx: u64 = 0u64;
                                             mutable fp_st: CallStatus = CallStatus::Ok;
                                             match save_fp {
                                                 false -> {},
                                                 true -> {
-                                                    let has_sv: bool = st.keys.has_save_fp_ctrl;
+                                                    let has_sv: bool8 = st.keys.has_save_fp_ctrl;
                                                     let k_sv: u32 = st.keys.save_fp_ctrl;
                                                     match has_sv {
                                                         false -> {
@@ -3019,7 +3019,7 @@ public machine emit_normalized_foreign_call(
                                                     match call_status_is_ok(agg_st) {
                                                         false -> agg_st,
                                                         true -> {
-                                                            mutable ptr_ok: bool = true;
+                                                            mutable ptr_ok: bool8 = true;
                                                             match has_scalar_ptr {
                                                                 false -> {},
                                                                 true ->
@@ -3036,7 +3036,7 @@ public machine emit_normalized_foreign_call(
                                                             match ptr_ok {
                                                                 false -> CallStatus::ErrCapacity,
                                                                 true -> {
-                                                                    mutable has_short: bool = false;
+                                                                    mutable has_short: bool8 = false;
                                                                     mutable short_vreg: u64 = 0u64;
                                                                     mutable sh_st: CallStatus = CallStatus::Ok;
                                                                     match is_op && req.has_scalar_result && !indirect_scalar {
@@ -3117,7 +3117,7 @@ public machine emit_normalized_foreign_call(
                                                                                     match save_fp {
                                                                                         false -> {},
                                                                                         true -> {
-                                                                                            let has_rs: bool = st.keys.has_restore_fp_ctrl;
+                                                                                            let has_rs: bool8 = st.keys.has_restore_fp_ctrl;
                                                                                             let k_rs: u32 = st.keys.restore_fp_ctrl;
                                                                                             rst_st = match has_rs {
                                                                                                 false -> CallStatus::ErrCustody,
@@ -3208,7 +3208,7 @@ public machine emit_normalized_foreign_call(
                                                                                                                     match call_status_is_ok(out_v.status) {
                                                                                                                         false -> out_v.status,
                                                                                                                         true -> {
-                                                                                                                            let use_fp_in: bool = !indirect_scalar
+                                                                                                                            let use_fp_in: bool8 = !indirect_scalar
                                                                                                                                 && req.has_incoming_float;
                                                                                                                             let tr_kind: CallInstKind = match use_fp_in {
                                                                                                                                 true ->
@@ -3300,7 +3300,7 @@ public machine emit_normalized_foreign_call(
 // =========================================================================
 
 public data PartitionedTailProv [copy] {
-    ok: bool;
+    ok: bool8;
     tail: CallProv;
     relocated_op_count: u8;
     relocated_ops: [u64; 4];
@@ -3309,7 +3309,7 @@ public data PartitionedTailProv [copy] {
 }
 
 public data AttachProvResult [copy] {
-    ok: bool;
+    ok: bool8;
     prov: CallProv;
 }
 
@@ -3328,11 +3328,11 @@ public data TailBlockDesc [copy] {
 }
 
 public data TailPromoteConfig [copy] {
-    has_hardware_entry: bool;
+    has_hardware_entry: bool8;
     local_slot_count: u64;
-    has_structural_result: bool;
-    is_native_policy: bool;
-    caller_params_regs_only: bool;
+    has_structural_result: bool8;
+    is_native_policy: bool8;
+    caller_params_regs_only: bool8;
     block_count: u64;
     vreg_count: u64;
     contract_count: u64;
@@ -3345,7 +3345,7 @@ machine contains_provenance_id(
     needle: u64,
     idx: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires idx <= limit && limit <= 4u64
     terminates by limit - idx {
     match idx >= limit {
@@ -3364,7 +3364,7 @@ machine work_has_duplicate_after_loop(
     target_id: u64,
     idx: u64,
     limit: u64
-) -> bool
+) -> bool8
     requires idx <= limit && limit <= 4u64
     terminates by limit - idx {
     match idx >= limit {
@@ -3385,18 +3385,18 @@ machine check_work_claimed_loop(
     edge_limit: u64,
     work_limit: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires op_limit <= 4u64 && edge_limit <= 4u64 && idx <= work_limit && work_limit <= 4u64
     terminates by work_limit - idx {
     match idx >= work_limit {
         true -> true,
         false -> {
             let w: CallWorkSettlement = p.work[idx];
-            let claimed: bool = match w.site_kind {
+            let claimed: bool8 = match w.site_kind {
                 CallWorkSiteKind::Operation -> contains_provenance_id(@p.ops, w.site_id, 0u64, op_limit),
                 CallWorkSiteKind::Edge -> contains_provenance_id(@p.edges, w.site_id, 0u64, edge_limit)
             };
-            let dup: bool = work_has_duplicate_after_loop(p, w.site_kind, w.site_id, idx + 1u64, work_limit);
+            let dup: bool8 = work_has_duplicate_after_loop(p, w.site_kind, w.site_id, idx + 1u64, work_limit);
             match claimed && !dup {
                 false -> false,
                 true -> check_work_claimed_loop(p, op_limit, edge_limit, work_limit, idx + 1u64)
@@ -3407,7 +3407,7 @@ machine check_work_claimed_loop(
 
 public machine work_settles_only_claimed_sites(
     p: CallProv
-) -> bool {
+) -> bool8 {
     let op_lim: u64 = match (p.op_count as u64) <= 4u64 {
         true -> p.op_count as u64,
         false -> 4u64
@@ -3426,7 +3426,7 @@ public machine work_settles_only_claimed_sites(
 machine append_unique_edge(
     dst: @mutable CallProv,
     edge_id: u64
-) -> bool {
+) -> bool8 {
     let cur: u64 = dst.edge_count as u64;
     match cur > 4u64 {
         true -> false,
@@ -3449,7 +3449,7 @@ machine append_unique_edge(
 machine append_unique_op(
     dst: @mutable CallProv,
     op_id: u64
-) -> bool {
+) -> bool8 {
     let cur: u64 = dst.op_count as u64;
     match cur > 4u64 {
         true -> false,
@@ -3472,7 +3472,7 @@ machine append_unique_op(
 machine append_work_item(
     dst: @mutable CallProv,
     w: CallWorkSettlement
-) -> bool {
+) -> bool8 {
     let cur: u64 = dst.work_count as u64;
     match cur < 4u64 {
         false -> false,
@@ -3489,7 +3489,7 @@ machine merge_extra_edges_loop(
     idx: u64,
     limit: u64,
     tail: @mutable CallProv
-) -> bool
+) -> bool8
     requires idx <= limit && limit <= 4u64
     terminates by limit - idx {
     match idx >= limit {
@@ -3508,7 +3508,7 @@ machine merge_extra_ops_loop(
     idx: u64,
     limit: u64,
     out: @mutable PartitionedTailProv
-) -> bool
+) -> bool8
     requires idx <= limit && limit <= 4u64
     terminates by limit - idx {
     match idx >= limit {
@@ -3539,14 +3539,14 @@ machine merge_extra_work_loop(
     idx: u64,
     limit: u64,
     out: @mutable PartitionedTailProv
-) -> bool
+) -> bool8
     requires idx <= limit && limit <= 4u64
     terminates by limit - idx {
     match idx >= limit {
         true -> true,
         false -> {
             let w: CallWorkSettlement = extra.work[idx];
-            let relocate: bool = match w.site_kind {
+            let relocate: bool8 = match w.site_kind {
                 CallWorkSiteKind::Operation -> w.site_id != owner_op,
                 CallWorkSiteKind::Edge -> false
             };
@@ -3564,7 +3564,7 @@ machine merge_extra_work_loop(
                 },
                 false -> {
                     mutable t: CallProv = out.tail;
-                    let ok: bool = append_work_item(@mutable t, w);
+                    let ok: bool8 = append_work_item(@mutable t, w);
                     out.tail = t;
                     match ok {
                         false -> false,
@@ -3580,7 +3580,7 @@ machine merge_one_extra_prov(
     extra: CallProv,
     owner_op: u64,
     out: @mutable PartitionedTailProv
-) -> bool {
+) -> bool8 {
     let e_lim: u64 = match (extra.edge_count as u64) <= 4u64 {
         true -> extra.edge_count as u64,
         false -> 4u64
@@ -3594,7 +3594,7 @@ machine merge_one_extra_prov(
         false -> 4u64
     };
     mutable t: CallProv = out.tail;
-    let e_ok: bool = merge_extra_edges_loop(extra, 0u64, e_lim, @mutable t);
+    let e_ok: bool8 = merge_extra_edges_loop(extra, 0u64, e_lim, @mutable t);
     out.tail = t;
     match e_ok {
         false -> false,
@@ -3612,7 +3612,7 @@ machine merge_extras_slice_loop(
     owner_op: u64,
     idx: u64,
     out: @mutable PartitionedTailProv
-) -> bool
+) -> bool8
     requires idx <= extra_count && extra_count <= extras.length
     terminates by extra_count - idx {
     match idx >= extra_count {
@@ -3647,7 +3647,7 @@ public machine partition_tail_provenance(
     match extra_count <= extras.length {
         false -> out,
         true -> {
-            let merged: bool = merge_extras_slice_loop(extras, extra_count, owner_op, 0u64, @mutable out);
+            let merged: bool8 = merge_extras_slice_loop(extras, extra_count, owner_op, 0u64, @mutable out);
             match merged && work_settles_only_claimed_sites(out.tail) {
                 true -> {
                     out.ok = true;
@@ -3664,7 +3664,7 @@ machine attach_ops_loop(
     idx: u64,
     limit: u64,
     dst: @mutable CallProv
-) -> bool
+) -> bool8
     requires idx <= limit && limit <= 4u64
     terminates by limit - idx {
     match idx >= limit {
@@ -3682,7 +3682,7 @@ machine attach_work_loop(
     idx: u64,
     limit: u64,
     dst: @mutable CallProv
-) -> bool
+) -> bool8
     requires idx <= limit && limit <= 4u64
     terminates by limit - idx {
     match idx >= limit {
@@ -3708,8 +3708,8 @@ public machine attach_relocated_provenance(
         true -> part.relocated_work_count as u64,
         false -> 4u64
     };
-    let ok_ops: bool = attach_ops_loop(part, 0u64, op_lim, @mutable updated);
-    let ok_w: bool = match ok_ops {
+    let ok_ops: bool8 = attach_ops_loop(part, 0u64, op_lim, @mutable updated);
+    let ok_w: bool8 = match ok_ops {
         true -> attach_work_loop(part, 0u64, w_lim, @mutable updated),
         false -> false
     };
@@ -3721,8 +3721,8 @@ public machine attach_relocated_provenance(
 
 public machine is_pure_identity_copy(
     inst: CallInst
-) -> bool {
-    let kind_ok: bool = match inst.kind {
+) -> bool8 {
+    let kind_ok: bool8 = match inst.kind {
         CallInstKind::CopyI64 -> true,
         CallInstKind::CopyFloat64 -> true,
         CallInstKind::PackedCopy128Reg -> true,
@@ -3758,7 +3758,7 @@ public machine is_pure_identity_copy(
 
 machine is_unsafe_relocation_prev_kind(
     kind: CallInstKind
-) -> bool {
+) -> bool8 {
     match kind {
         CallInstKind::CallUnit -> true,
         CallInstKind::CallScalar -> true,
@@ -3908,7 +3908,7 @@ machine inst_has_mem_access_loop(
     count: u64,
     inst_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count && count <= mem_accesses.length
     terminates by count - idx {
     match idx >= count {
@@ -3929,7 +3929,7 @@ machine has_settlement_at_or_after_loop(
     block_id: u64,
     call_idx: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= count && count <= settlements.length
     terminates by count - idx {
     match idx >= count {
@@ -3972,7 +3972,7 @@ machine strip_copy_chain_loop(
     use_counts: @mutable [u32],
     mem_accesses: @mutable [CallMemAccess],
     mem_count: u64,
-    single_use_ok: @mutable bool
+    single_use_ok: @mutable bool8
 ) -> u64
     requires start <= insts.length && cursor <= insts.length - start && mem_count <= mem_accesses.length
     ensures result <= cursor
@@ -3987,7 +3987,7 @@ machine strip_copy_chain_loop(
                 true -> {
                     let prev: CallInst = insts[prev_idx];
                     let target_reg: u64 = $cur_reg;
-                    let is_id: bool = is_pure_identity_copy(prev) && prev.operands[1u64].vreg == target_reg && !inst_has_mem_access_loop(
+                    let is_id: bool8 = is_pure_identity_copy(prev) && prev.operands[1u64].vreg == target_reg && !inst_has_mem_access_loop(
                         mem_accesses,
                         mem_count,
                         prev.id,
@@ -4023,14 +4023,14 @@ machine op_matches_foreign_insts_loop(
     inst_limit: u64,
     op_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= inst_limit && inst_limit <= insts.length
     terminates by inst_limit - idx {
     match idx >= inst_limit {
         true -> false,
         false -> {
             let row: CallInst = insts[idx];
-            let is_nf: bool = match row.kind {
+            let is_nf: bool8 = match row.kind {
                 CallInstKind::NormalizedForeignCall -> true,
                 CallInstKind::CallUnit -> false,
                 CallInstKind::CallScalar -> false,
@@ -4076,7 +4076,7 @@ machine prev_shares_foreign_op_loop(
     op_lim: u64,
     insts: @mutable [CallInst],
     inst_limit: u64
-) -> bool
+) -> bool8
     requires op_idx <= op_lim && op_lim <= 4u64 && inst_limit <= insts.length
     terminates by op_lim - op_idx {
     match op_idx >= op_lim {
@@ -4138,19 +4138,19 @@ machine promote_blocks_loop(
             let blk: TailBlockDesc = blocks[b_idx];
             let b_start: u64 = blk.inst_start;
             let b_len: u64 = blk.inst_len;
-            let is_ret_term: bool = match blk.term_kind {
+            let is_ret_term: bool8 = match blk.term_kind {
                 CallTermKind::Return -> true,
                 CallTermKind::TailCall -> false,
                 CallTermKind::Other -> false
             };
-            let ret_has_mem: bool = inst_has_mem_access_loop(mem_accesses, cfg.mem_access_count, blk.term_inst.id, 0u64);
+            let ret_has_mem: bool8 = inst_has_mem_access_loop(mem_accesses, cfg.mem_access_count, blk.term_inst.id, 0u64);
             mutable next_promoted: u64 = promoted_count;
             match is_ret_term && !ret_has_mem && b_start <= insts.length && b_len <= insts.length - b_start && b_len > 0u64 {
                 false -> {},
                 true -> {
                     let b_end: u64 = b_start + b_len;
                     let ret_k: CallInstKind = blk.term_inst.kind;
-                    let is_ret_unit: bool = match ret_k {
+                    let is_ret_unit: bool8 = match ret_k {
                         CallInstKind::ReturnUnit -> true,
                         CallInstKind::ReturnScalar -> false,
                         CallInstKind::CallUnit -> false,
@@ -4178,7 +4178,7 @@ machine promote_blocks_loop(
                         CallInstKind::RestoreFloatingControl -> false,
                         CallInstKind::Other -> false
                     };
-                    let is_ret_scalar: bool = match ret_k {
+                    let is_ret_scalar: bool8 = match ret_k {
                         CallInstKind::ReturnScalar -> true,
                         CallInstKind::ReturnUnit -> false,
                         CallInstKind::CallUnit -> false,
@@ -4206,9 +4206,9 @@ machine promote_blocks_loop(
                         CallInstKind::RestoreFloatingControl -> false,
                         CallInstKind::Other -> false
                     };
-                    mutable found_cand: bool = false;
+                    mutable found_cand: bool8 = false;
                     mutable call_idx: u64 = 0u64;
-                    mutable is_scalar_call: bool = false;
+                    mutable is_scalar_call: bool8 = false;
                     match is_ret_unit {
                         true -> {
                             let last_idx: u64 = b_len - 1u64;
@@ -4217,7 +4217,7 @@ machine promote_blocks_loop(
                                 false -> {},
                                 true -> {
                                     let cand_inst: CallInst = insts[last_pos];
-                                    let is_cu: bool = match cand_inst.kind {
+                                    let is_cu: bool8 = match cand_inst.kind {
                                         CallInstKind::CallUnit -> true,
                                         CallInstKind::CallScalar -> false,
                                         CallInstKind::CallAggregate -> false,
@@ -4261,7 +4261,7 @@ machine promote_blocks_loop(
                                 false -> {},
                                 true -> {
                                     mutable cur_reg: u64 = blk.term_inst.operands[0u64].vreg;
-                                    mutable single_use_ok: bool = true;
+                                    mutable single_use_ok: bool8 = true;
                                     let cursor: u64 = strip_copy_chain_loop(
                                         insts,
                                         b_start,
@@ -4282,7 +4282,7 @@ machine promote_blocks_loop(
                                                 false -> {},
                                                 true -> {
                                                     let cand_inst: CallInst = insts[c_pos_abs];
-                                                    let is_cs: bool = match cand_inst.kind {
+                                                    let is_cs: bool8 = match cand_inst.kind {
                                                         CallInstKind::CallScalar -> true,
                                                         CallInstKind::CallUnit -> false,
                                                         CallInstKind::CallAggregate -> false,
@@ -4311,7 +4311,7 @@ machine promote_blocks_loop(
                                                         CallInstKind::Other -> false
                                                     };
                                                     let op_cnt: u64 = cand_inst.operand_count as u64;
-                                                    let last_def_ok: bool = match op_cnt > 0u64 && op_cnt <= 6u64 {
+                                                    let last_def_ok: bool8 = match op_cnt > 0u64 && op_cnt <= 6u64 {
                                                         true -> {
                                                             let lop: CallOperand = cand_inst.operands[op_cnt - 1u64];
                                                             call_operand_access_is_def(lop.access) && lop.vreg == cur_reg
@@ -4352,11 +4352,12 @@ machine promote_blocks_loop(
                                 false -> {},
                                 true -> {
                                     let contract: CallContractRecord = contracts[c_pos];
-                                    let owner_ok: bool = contract.owner_site_kind == |cmd|::SITE_OPERATION && call_inst.prov.op_count == 1u8 && call_inst.prov.ops[0u64] == contract.owner_op;
-                                    let policy_ok: bool = contract.is_native_policy && contract.origin_authored && call_target_kind_is_machine(contract.target_kind)
+                                    let owner_ok: bool8 = contract.owner_site_kind == |cmd|::SITE_OPERATION && call_inst.prov.op_count == 1u8
+                                        && call_inst.prov.ops[0u64] == contract.owner_op;
+                                    let policy_ok: bool8 = contract.is_native_policy && contract.origin_authored && call_target_kind_is_machine(contract.target_kind)
                                         && contract.callee_id == call_inst.callee_id && !contract.has_suspension && !contract.has_crash_conts
                                         && !contract.has_structural_result && contract.params_regs_only && contract.has_tail_key && contract.tail_operands_match;
-                                    let ret_ok: bool = match is_scalar_call {
+                                    let ret_ok: bool8 = match is_scalar_call {
                                         true -> contract.has_result_placement && contract.result_matches_caller && contract.result_single_reg_at_zero,
                                         false -> !contract.has_result_placement
                                     };
@@ -4365,7 +4366,7 @@ machine promote_blocks_loop(
                                         true -> 1u64,
                                         false -> 0u64
                                     };
-                                    let ops_len_ok: bool = (call_inst.operand_count as u64) == exp_ops && exp_inputs <= 6u64;
+                                    let ops_len_ok: bool8 = (call_inst.operand_count as u64) == exp_ops && exp_inputs <= 6u64;
                                     match owner_ok && policy_ok && ret_ok && ops_len_ok {
                                         false -> {},
                                         true -> {
@@ -4385,8 +4386,8 @@ machine promote_blocks_loop(
                                                     match part.ok {
                                                         false -> {},
                                                         true -> {
-                                                            let needs_reloc: bool = part.relocated_op_count > 0u8 || part.relocated_work_count > 0u8;
-                                                            mutable reloc_ok: bool = true;
+                                                            let needs_reloc: bool8 = part.relocated_op_count > 0u8 || part.relocated_work_count > 0u8;
+                                                            mutable reloc_ok: bool8 = true;
                                                             mutable updated_prev: CallProv = empty_call_prov();
                                                             match needs_reloc {
                                                                 false -> {},
@@ -4402,7 +4403,7 @@ machine promote_blocks_loop(
                                                                                 true -> prev.prov.op_count as u64,
                                                                                 false -> 4u64
                                                                             };
-                                                                            let prev_bad: bool = is_unsafe_relocation_prev_kind(prev.kind) || prev_shares_foreign_op_loop(
+                                                                            let prev_bad: bool8 = is_unsafe_relocation_prev_kind(prev.kind) || prev_shares_foreign_op_loop(
                                                                                 prev.prov,
                                                                                 0u64,
                                                                                 p_op_lim,
@@ -4480,7 +4481,7 @@ public machine promote_tail_calls(
     settlements: @mutable [TailBoundarySettlement],
     use_counts: @mutable [u32]
 ) -> u64 {
-    let eligible: bool = !cfg.has_hardware_entry && cfg.local_slot_count == 0u64 && cfg.contract_count > 0u64 && !cfg.has_structural_result && cfg.is_native_policy
+    let eligible: bool8 = !cfg.has_hardware_entry && cfg.local_slot_count == 0u64 && cfg.contract_count > 0u64 && !cfg.has_structural_result && cfg.is_native_policy
         && cfg.caller_params_regs_only;
     match eligible && cfg.block_count <= blocks.length && inst_total <= insts.length && cfg.contract_count <= contracts.length && cfg.mem_access_count <= mem_accesses.length
             && cfg.boundary_settlement_count <= settlements.length {

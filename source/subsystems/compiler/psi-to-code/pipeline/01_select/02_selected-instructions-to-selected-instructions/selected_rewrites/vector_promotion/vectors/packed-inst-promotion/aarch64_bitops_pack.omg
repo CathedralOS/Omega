@@ -23,18 +23,18 @@ public data BitopsPackInst [copy] {
     operand_2_vreg: u32;
     operand_3_vreg: u32;
     constraint_key: u32;
-    has_provenance_edges: bool;
+    has_provenance_edges: bool8;
 }
 
 public data BitopsPackKeys [copy] {
-    has_bit_select_i16x8_reg: bool;
+    has_bit_select_i16x8_reg: bool8;
     bit_select_i16x8_reg_key: u32;
-    has_bit_andnot_i16x8_reg: bool;
+    has_bit_andnot_i16x8_reg: bool8;
     bit_andnot_i16x8_reg_key: u32;
 }
 
 public data BitopsBinaryProducer [copy] {
-    is_present: bool;
+    is_present: bool8;
     instruction_index: u64;
     left_vreg: u32;
     right_vreg: u32;
@@ -46,7 +46,7 @@ public data BitopsTransferRecord [copy] {
 }
 
 public data BitopsBslMatch [copy] {
-    matched: bool;
+    matched: bool8;
     xor_instruction_index: u64;
     and_instruction_index: u64;
     mask_vreg: u32;
@@ -55,7 +55,7 @@ public data BitopsBslMatch [copy] {
 }
 
 public data BitopsBicMatch [copy] {
-    matched: bool;
+    matched: bool8;
     xor_instruction_index: u64;
     mask_vreg: u32;
     value_vreg: u32;
@@ -101,26 +101,26 @@ public machine no_bic_match(
 
 public machine is_bitops_xor_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == BITOPS_KIND_XOR_U32X4 || kind == BITOPS_KIND_XOR_U64X2
 }
 
 public machine is_bitops_and_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == BITOPS_KIND_AND_I16X8 || kind == BITOPS_KIND_AND_U32X4 || kind == BITOPS_KIND_AND_U8X16
 }
 
 public machine is_bitops_cmpeq_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == BITOPS_KIND_CMPEQ_I16X8 || kind == BITOPS_KIND_CMPEQ_U8X16 || kind == BITOPS_KIND_CMPEQ_U32X4 || kind == BITOPS_KIND_CMPEQ_U64X2
 }
 
 machine binary_other_matches(
     producer: BitopsBinaryProducer,
     operand_vreg: u32
-) -> bool {
+) -> bool8 {
     operand_vreg == producer.left_vreg || operand_vreg == producer.right_vreg
 }
 
@@ -192,7 +192,7 @@ machine try_match_bic_side(
     ones_candidate: u32,
     mask_candidate: u32,
     value_vreg: u32,
-    ones: @[bool]
+    ones: @[bool8]
 ) -> BitopsBicMatch {
     let slot: u64 = ones_candidate as u64;
     match slot < ones.length {
@@ -214,7 +214,7 @@ machine try_match_bic_order(
     inverted_vreg: u32,
     value_vreg: u32,
     xors: @[BitopsBinaryProducer],
-    ones: @[bool]
+    ones: @[bool8]
 ) -> BitopsBicMatch {
     let inv_slot: u64 = inverted_vreg as u64;
     match inv_slot < xors.length {
@@ -239,9 +239,9 @@ machine scan_has_xor_and(
     instructions: @[BitopsPackInst],
     instruction_count: u64,
     scan_index: u64,
-    has_xor: bool,
-    has_and: bool
-) -> bool
+    has_xor: bool8,
+    has_and: bool8
+) -> bool8
     requires instruction_count <= instructions.length
     requires scan_index <= instruction_count
     terminates by instruction_count - scan_index {
@@ -252,8 +252,8 @@ machine scan_has_xor_and(
                 false -> false,
                 true -> {
                     let kind: u8 = instructions[scan_index].kind;
-                    let next_xor: bool = has_xor || is_bitops_xor_kind(kind);
-                    let next_and: bool = has_and || is_bitops_and_kind(kind);
+                    let next_xor: bool8 = has_xor || is_bitops_xor_kind(kind);
+                    let next_and: bool8 = has_and || is_bitops_and_kind(kind);
                     scan_has_xor_and(instructions, instruction_count, scan_index + 1u64, next_xor, next_and)
                 }
             }
@@ -264,7 +264,7 @@ machine scan_has_xor_and(
 machine reset_bitops_scratch(
     xors_scratch: @mutable [BitopsBinaryProducer],
     ands_scratch: @mutable [BitopsBinaryProducer],
-    ones_scratch: @mutable [bool],
+    ones_scratch: @mutable [bool8],
     scratch_len: u64,
     clear_index: u64
 )
@@ -288,9 +288,9 @@ machine reset_bitops_scratch(
 }
 
 machine vreg_is_multi_def(
-    multi_def_vregs: @[bool],
+    multi_def_vregs: @[bool8],
     vreg: u32
-) -> bool {
+) -> bool8 {
     let slot: u64 = vreg as u64;
     match slot < multi_def_vregs.length {
         true -> multi_def_vregs[slot],
@@ -301,7 +301,7 @@ machine vreg_is_multi_def(
 machine clear_dst_tracking(
     xors_scratch: @mutable [BitopsBinaryProducer],
     ands_scratch: @mutable [BitopsBinaryProducer],
-    ones_scratch: @mutable [bool],
+    ones_scratch: @mutable [bool8],
     dst_slot: u64
 ) {
     match dst_slot < xors_scratch.length && dst_slot < ands_scratch.length && dst_slot < ones_scratch.length {
@@ -317,7 +317,7 @@ machine clear_dst_tracking(
 machine vreg_has_single_use(
     use_counts: @[u64],
     vreg: u32
-) -> bool {
+) -> bool8 {
     let slot: u64 = vreg as u64;
     match slot < use_counts.length {
         true -> use_counts[slot] == 1u64,
@@ -350,15 +350,15 @@ machine fold_aarch64_bitops_step(
     instruction_count: u64,
     keys: BitopsPackKeys,
     use_counts: @[u64],
-    multi_def_vregs: @[bool],
+    multi_def_vregs: @[bool8],
     xors_scratch: @mutable [BitopsBinaryProducer],
     ands_scratch: @mutable [BitopsBinaryProducer],
-    ones_scratch: @mutable [bool],
+    ones_scratch: @mutable [bool8],
     transfers_out: @mutable [BitopsTransferRecord],
     inst_index: u64,
-    has_tracked_xor: bool,
-    has_tracked_and: bool,
-    has_tracked_ones: bool,
+    has_tracked_xor: bool8,
+    has_tracked_and: bool8,
+    has_tracked_ones: bool8,
     bsl_folds: u64,
     bic_folds: u64,
     transfer_count: u64
@@ -379,7 +379,7 @@ machine fold_aarch64_bitops_step(
             let right_vreg: u32 = current_inst.operand_1_vreg;
             let dst_vreg: u32 = current_inst.operand_2_vreg;
             let dst_slot: u64 = dst_vreg as u64;
-            let any_multi: bool = vreg_is_multi_def(multi_def_vregs, left_vreg) || vreg_is_multi_def(multi_def_vregs, right_vreg) || vreg_is_multi_def(
+            let any_multi: bool8 = vreg_is_multi_def(multi_def_vregs, left_vreg) || vreg_is_multi_def(multi_def_vregs, right_vreg) || vreg_is_multi_def(
                 multi_def_vregs,
                 dst_vreg
             );
@@ -410,7 +410,7 @@ machine fold_aarch64_bitops_step(
                     )
                 },
                 true -> {
-                    let track: bool = vreg_has_single_use(use_counts, dst_vreg) && !current_inst.has_provenance_edges;
+                    let track: bool8 = vreg_has_single_use(use_counts, dst_vreg) && !current_inst.has_provenance_edges;
                     let producer: BitopsBinaryProducer = BitopsBinaryProducer {
                         is_present: true,
                         instruction_index: inst_index,
@@ -432,7 +432,7 @@ machine fold_aarch64_bitops_step(
                                         false -> no_bsl_match()
                                     }
                             };
-                            let can_commit_bsl: bool = blend.matched && transfers_out.length - transfer_count >= 2u64;
+                            let can_commit_bsl: bool8 = blend.matched && transfers_out.length - transfer_count >= 2u64;
                             transition can_commit_bsl {
                                 true -> {
                                     clear_dst_tracking(xors_scratch, ands_scratch, ones_scratch, dst_slot);
@@ -473,7 +473,7 @@ machine fold_aarch64_bitops_step(
                                 },
                                 false -> {
                                     clear_dst_tracking(xors_scratch, ands_scratch, ones_scratch, dst_slot);
-                                    let next_has_xor: bool = match track && dst_slot < xors_scratch.length {
+                                    let next_has_xor: bool8 = match track && dst_slot < xors_scratch.length {
                                         true -> {
                                             xors_scratch[dst_slot] = producer;
                                             true
@@ -516,7 +516,7 @@ machine fold_aarch64_bitops_step(
                                                 false -> no_bic_match()
                                             }
                                     };
-                                    let can_commit_bic: bool = clear.matched && transfer_count < transfers_out.length;
+                                    let can_commit_bic: bool8 = clear.matched && transfer_count < transfers_out.length;
                                     transition can_commit_bic {
                                         true -> {
                                             clear_dst_tracking(xors_scratch, ands_scratch, ones_scratch, dst_slot);
@@ -556,7 +556,7 @@ machine fold_aarch64_bitops_step(
                                         },
                                         false -> {
                                             clear_dst_tracking(xors_scratch, ands_scratch, ones_scratch, dst_slot);
-                                            let next_has_and: bool = match track && keys.has_bit_select_i16x8_reg && dst_slot < ands_scratch.length {
+                                            let next_has_and: bool8 = match track && keys.has_bit_select_i16x8_reg && dst_slot < ands_scratch.length {
                                                 true -> {
                                                     ands_scratch[dst_slot] = producer;
                                                     true
@@ -586,7 +586,7 @@ machine fold_aarch64_bitops_step(
                                 },
                                 false -> {
                                     clear_dst_tracking(xors_scratch, ands_scratch, ones_scratch, dst_slot);
-                                    let next_has_ones: bool = match is_bitops_cmpeq_kind(current_inst.kind) && left_vreg == right_vreg && keys.has_bit_andnot_i16x8_reg
+                                    let next_has_ones: bool8 = match is_bitops_cmpeq_kind(current_inst.kind) && left_vreg == right_vreg && keys.has_bit_andnot_i16x8_reg
                                             && dst_slot < ones_scratch.length {
                                         true -> {
                                             ones_scratch[dst_slot] = true;
@@ -627,10 +627,10 @@ public machine fold_aarch64_bitops_block(
     instruction_count: u64,
     keys: BitopsPackKeys,
     use_counts: @[u64],
-    multi_def_vregs: @[bool],
+    multi_def_vregs: @[bool8],
     xors_scratch: @mutable [BitopsBinaryProducer],
     ands_scratch: @mutable [BitopsBinaryProducer],
-    ones_scratch: @mutable [bool],
+    ones_scratch: @mutable [bool8],
     transfers_out: @mutable [BitopsTransferRecord]
 ) -> BitopsPackSummary
     requires instruction_count <= instructions.length
@@ -640,7 +640,7 @@ public machine fold_aarch64_bitops_block(
     transition (instruction_count < 2u64 || (!keys.has_bit_select_i16x8_reg && !keys.has_bit_andnot_i16x8_reg)) {
         true -> empty_summary,
         false -> {
-            let has_both: bool = scan_has_xor_and(instructions, instruction_count, 0u64, false, false);
+            let has_both: bool8 = scan_has_xor_and(instructions, instruction_count, 0u64, false, false);
             transition has_both {
                 false -> empty_summary,
                 true -> {

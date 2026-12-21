@@ -5,14 +5,14 @@ public data RosterRow [copy] {
     instruction_id: u32;
     block_index: u32;
     row_index: u32;
-    terminator: bool;
+    terminator: bool8;
 }
 
 public data RosterMeta [copy] {
     len: u64;
-    has_dense_base: bool;
+    has_dense_base: bool8;
     dense_base: u32;
-    unique_ids: bool;
+    unique_ids: bool8;
 }
 
 public data RosterRange [copy] {
@@ -21,10 +21,10 @@ public data RosterRange [copy] {
 }
 
 public data RosterMatch [copy] {
-    found: bool;
+    found: bool8;
     block_index: u32;
     row_index: u32;
-    terminator: bool;
+    terminator: bool8;
 }
 
 machine scan_sorted_and_unique(
@@ -32,8 +32,8 @@ machine scan_sorted_and_unique(
     len: u64,
     idx: u64,
     prev_id: u32,
-    sorted: bool,
-    unique_ids: bool
+    sorted: bool8,
+    unique_ids: bool8
 ) -> u8
     requires len <= rows.length && idx <= len
     terminates by len - idx {
@@ -41,8 +41,8 @@ machine scan_sorted_and_unique(
     transition idx < len {
         true -> {
             let cur_id: u32 = rows[idx].instruction_id;
-            let next_sorted: bool = sorted && cur_id >= prev_id;
-            let next_unique: bool = unique_ids && cur_id > prev_id;
+            let next_sorted: bool8 = sorted && cur_id >= prev_id;
+            let next_unique: bool8 = unique_ids && cur_id > prev_id;
             scan_sorted_and_unique(rows, len, idx + 1u64, cur_id, next_sorted, next_unique)
         },
         _ -> {
@@ -107,7 +107,7 @@ machine check_unique_sorted(
     rows: @[RosterRow],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= rows.length && idx <= len
     terminates by len - idx {
     transition idx < len && idx > 0u64 {
@@ -137,8 +137,8 @@ public machine build_instruction_roster(
         _ -> {
             let first_id: u32 = rows[0u64].instruction_id;
             let flags: u8 = scan_sorted_and_unique(rows, len, 1u64, first_id, true, true);
-            let was_sorted: bool = (flags & 1u8) != 0u8;
-            let unique_ids: bool = match was_sorted {
+            let was_sorted: bool8 = (flags & 1u8) != 0u8;
+            let unique_ids: bool8 = match was_sorted {
                 true -> (flags & 2u8) != 0u8,
                 _ -> {
                     stable_sort_rows_loop(rows, len, 1u64);
@@ -147,7 +147,7 @@ public machine build_instruction_roster(
             };
             let sorted_first: u32 = rows[0u64].instruction_id;
             let sorted_last: u32 = rows[len - 1u64].instruction_id;
-            let is_dense: bool = unique_ids && sorted_last >= sorted_first && ((sorted_last - sorted_first) as u64) + 1u64 == len;
+            let is_dense: bool8 = unique_ids && sorted_last >= sorted_first && ((sorted_last - sorted_first) as u64) + 1u64 == len;
             RosterMeta {
                 len: len,
                 has_dense_base: is_dense,
@@ -162,7 +162,7 @@ public machine build_instruction_roster(
 }
 
 public data RosterBuildResult [copy] {
-    ok: bool;
+    ok: bool8;
     meta: RosterMeta;
 }
 
@@ -170,7 +170,7 @@ machine roster_order_lt(
     copy_scratch: @[RosterRow],
     left_orig: u64,
     right_orig: u64
-) -> bool {
+) -> bool8 {
     match left_orig < copy_scratch.length && right_orig < copy_scratch.length {
         false -> false,
         true -> {
@@ -288,7 +288,7 @@ machine scatter_roster_rows_loop(
     order_scratch: @[u64],
     copy_scratch: @[RosterRow],
     idx: u64
-) -> bool
+) -> bool8
     requires len <= rows.length && len <= order_scratch.length && len <= copy_scratch.length && idx <= len
     terminates by len - idx {
     match idx < len {
@@ -329,8 +329,8 @@ public machine build_instruction_roster_with_scratch(
                 _ -> {
                     let first_id: u32 = rows[0u64].instruction_id;
                     let flags: u8 = scan_sorted_and_unique(@rows[..], len, 1u64, first_id, true, true);
-                    let was_sorted: bool = (flags & 1u8) != 0u8;
-                    let sort_ok: bool = match was_sorted {
+                    let was_sorted: bool8 = (flags & 1u8) != 0u8;
+                    let sort_ok: bool8 = match was_sorted {
                         true -> true,
                         false -> {
                             init_roster_scratch_loop(@rows[..], len, order_scratch, copy_scratch, 0u64);
@@ -342,13 +342,13 @@ public machine build_instruction_roster_with_scratch(
                     match sort_ok {
                         false -> RosterBuildResult { ok: false, meta: empty_meta },
                         true -> {
-                            let unique_ids: bool = match was_sorted {
+                            let unique_ids: bool8 = match was_sorted {
                                 true -> (flags & 2u8) != 0u8,
                                 false -> check_unique_sorted(@rows[..], len, 1u64)
                             };
                             let sorted_first: u32 = rows[0u64].instruction_id;
                             let sorted_last: u32 = rows[len - 1u64].instruction_id;
-                            let is_dense: bool = unique_ids && sorted_last >= sorted_first && ((sorted_last - sorted_first) as u64) + 1u64 == len;
+                            let is_dense: bool8 = unique_ids && sorted_last >= sorted_first && ((sorted_last - sorted_first) as u64) + 1u64 == len;
                             RosterBuildResult {
                                 ok: true,
                                 meta: RosterMeta {
@@ -423,7 +423,7 @@ machine rows_sorted_nondecreasing(
     rows: @[RosterRow],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= rows.length && idx >= 1u64 && idx <= len
     terminates by len - idx {
     transition idx < len {
@@ -464,7 +464,7 @@ public machine roster_rows_range(
                         _ -> RosterRange { start: 0u64, end: 0u64 }
                     },
                 _ -> {
-                    let sorted_ok: bool = match eff_len <= 1u64 {
+                    let sorted_ok: bool8 = match eff_len <= 1u64 {
                         true -> true,
                         false -> rows_sorted_nondecreasing(rows, eff_len, 1u64)
                     };
@@ -495,7 +495,7 @@ public machine roster_contains(
     rows: @[RosterRow],
     meta: RosterMeta,
     id: u32
-) -> bool {
+) -> bool8 {
     let r: RosterRange = roster_rows_range(rows, meta, id);
     r.start < r.end
 }
@@ -600,7 +600,7 @@ machine find_unique_body_row(
     rows: @[RosterRow],
     idx: u64,
     end: u64,
-    seen: bool,
+    seen: bool8,
     found_row: RosterMatch
 ) -> RosterMatch
     requires end <= rows.length && idx <= end

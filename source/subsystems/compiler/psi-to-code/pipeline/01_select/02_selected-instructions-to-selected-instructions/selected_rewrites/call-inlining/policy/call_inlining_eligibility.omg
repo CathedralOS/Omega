@@ -76,37 +76,37 @@ public data OutgoingArgumentSlotRow [copy] {
 }
 
 public data IncomingSlotMatchResult [copy] {
-    matched: bool;
+    matched: bool8;
     slot_index: u64;
     resolved_offset: u64;
 }
 
 public data CallerSiteEligibilityHeader [copy] {
-    caller_block_is_edge_or_case: bool;
-    is_body_call: bool;
-    caller_term_is_op_trap_or_no_normal: bool;
-    has_boundary_settlement_at_site: bool;
-    call_is_authored: bool;
-    has_suspension_crossing: bool;
-    owner_is_operation: bool;
-    shared_call_op: bool;
-    caller_has_site_outgoing: bool;
-    foreign_call_uses_result_home: bool;
+    caller_block_is_edge_or_case: bool8;
+    is_body_call: bool8;
+    caller_term_is_op_trap_or_no_normal: bool8;
+    has_boundary_settlement_at_site: bool8;
+    call_is_authored: bool8;
+    has_suspension_crossing: bool8;
+    owner_is_operation: bool8;
+    shared_call_op: bool8;
+    caller_has_site_outgoing: bool8;
+    foreign_call_uses_result_home: bool8;
 }
 
 public data CallerSiteEligibilityInput [copy] {
-    caller_block_is_edge_or_case: bool;
-    is_body_call: bool;
-    caller_term_is_op_trap_or_no_normal: bool;
-    has_boundary_settlement_at_site: bool;
-    call_is_authored: bool;
-    has_suspension_crossing: bool;
-    owner_is_operation: bool;
-    shared_call_op: bool;
-    caller_has_site_outgoing: bool;
+    caller_block_is_edge_or_case: bool8;
+    is_body_call: bool8;
+    caller_term_is_op_trap_or_no_normal: bool8;
+    has_boundary_settlement_at_site: bool8;
+    call_is_authored: bool8;
+    has_suspension_crossing: bool8;
+    owner_is_operation: bool8;
+    shared_call_op: bool8;
+    caller_has_site_outgoing: bool8;
     callee_outgoing_count: u64;
     callee_outgoing_slots: [OutgoingArgumentSlotRow; 16];
-    foreign_call_uses_result_home: bool;
+    foreign_call_uses_result_home: bool8;
 }
 
 public data MultiPredJoinHeader [copy] {
@@ -115,10 +115,10 @@ public data MultiPredJoinHeader [copy] {
     callee_block_count: u64;
     copy_class_id: u64;
     remaining_slot_budget: u64;
-    is_entry_block: bool;
-    block_in_cycle: bool;
-    has_case_payload: bool;
-    has_frame_load_store_rows: bool;
+    is_entry_block: bool8;
+    block_in_cycle: bool8;
+    has_case_payload: bool8;
+    has_frame_load_store_rows: bool8;
 }
 
 public data MultiPredJoinInput [copy] {
@@ -129,11 +129,11 @@ public data MultiPredJoinInput [copy] {
     param_count: u64;
     param_classes: [u64; 8];
     remaining_slot_budget: u64;
-    is_entry_block: bool;
-    block_in_cycle: bool;
-    has_case_payload: bool;
-    has_frame_load_store_rows: bool;
-    param_can_copy: [bool; 8];
+    is_entry_block: bool8;
+    block_in_cycle: bool8;
+    has_case_payload: bool8;
+    has_frame_load_store_rows: bool8;
+    param_can_copy: [bool8; 8];
 }
 
 public data MultiPredJoinDecision [copy] {
@@ -147,26 +147,26 @@ public data DemotedTailCallHeader [copy] {
     callee_machine_id: u64;
     caller_call_kind: u64;
     call_def_count: u64;
-    tail_target_is_machine: bool;
-    all_tail_operands_use_fixed_view: bool;
-    call_def_is_fixed_def: bool;
+    tail_target_is_machine: bool8;
+    all_tail_operands_use_fixed_view: bool8;
+    call_def_is_fixed_def: bool8;
 }
 
 public data DemotedTailCallInput [copy] {
-    tail_target_is_machine: bool;
+    tail_target_is_machine: bool8;
     tail_target_machine_id: u64;
     callee_machine_id: u64;
-    all_tail_operands_use_fixed_view: bool;
+    all_tail_operands_use_fixed_view: bool8;
     caller_call_kind: u64;
     call_def_count: u64;
-    call_def_is_fixed_def: bool;
+    call_def_is_fixed_def: bool8;
     candidate_constraint_count: u64;
-    candidate_constraint_matches: [bool; 16];
+    candidate_constraint_matches: [bool8; 16];
     candidate_constraint_keys: [u64; 16];
 }
 
 public data DemotedTailCallResult [copy] {
-    admitted: bool;
+    admitted: bool8;
     matched_constraint_key: u64;
 }
 
@@ -175,10 +175,10 @@ public data InlineSafetyInstructionInput [copy] {
     incoming_abi_stack_byte_offset: u64;
     incoming_byte_offset: u64;
     image_ref_kind: u64;
-    slot_present_in_map: bool;
-    allows_incoming: bool;
-    is_dedicated_local: bool;
-    is_normalized_foreign_call: bool;
+    slot_present_in_map: bool8;
+    allows_incoming: bool8;
+    is_dedicated_local: bool8;
+    is_normalized_foreign_call: bool8;
 }
 
 public data CopyEnvCaps [copy] {
@@ -188,11 +188,11 @@ public data CopyEnvCaps [copy] {
     copy_128_class: u64;
     copy_256_class: u64;
     copy_512_class: u64;
-    has_f32_bits_pair: bool;
-    has_f64_bits_pair: bool;
-    has_copy_128: bool;
-    has_copy_256: bool;
-    has_copy_512: bool;
+    has_f32_bits_pair: bool8;
+    has_f64_bits_pair: bool8;
+    has_copy_128: bool8;
+    has_copy_256: bool8;
+    has_copy_512: bool8;
 }
 
 // =========================================================================
@@ -201,7 +201,7 @@ public data CopyEnvCaps [copy] {
 
 machine is_valid_outgoing_role(
     role: u64
-) -> bool {
+) -> bool8 {
     role == OUTGOING_ROLE_ARGUMENT || role == OUTGOING_ROLE_RETURN
 }
 
@@ -225,7 +225,7 @@ machine match_incoming_slot_loop(
             transition !is_valid_outgoing_role(slot.role) {
                 true -> IncomingSlotMatchResult { matched: false, slot_index: slot_count, resolved_offset: 0 },
                 _ -> {
-                    let fits: bool = match slot.role == OUTGOING_ROLE_ARGUMENT && abi_stack_byte_offset >= slot.abi_stack_byte_offset {
+                    let fits: bool8 = match slot.role == OUTGOING_ROLE_ARGUMENT && abi_stack_byte_offset >= slot.abi_stack_byte_offset {
                         false -> false,
                         true -> {
                             let rel: u64 = abi_stack_byte_offset - slot.abi_stack_byte_offset;
@@ -295,7 +295,7 @@ public machine match_incoming_slot(
 machine packed_literal_cost_fits(
     cost: u64,
     effective_sites: u64
-) -> bool {
+) -> bool8 {
     cost <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_INSTRUCTIONS && effective_sites <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_MAX_GROWTH && cost * effective_sites <= MULTI_CALLSITE_BYTE_LITERAL_SIMD_MAX_GROWTH
 }
 
@@ -309,9 +309,9 @@ public machine evaluate_byte_literal_growth_budget_with_copies(
     callee_inst_count: u64,
     callee_block_count: u64,
     callee_site_count: u64,
-    callee_has_packed_op: bool,
+    callee_has_packed_op: bool8,
     callee_copy_count: u64
-) -> bool {
+) -> bool8 {
     match callee_call_count_in_body > 0 {
         true -> false,
         _ -> {
@@ -358,8 +358,8 @@ public machine evaluate_byte_literal_growth_budget(
     callee_inst_count: u64,
     callee_block_count: u64,
     callee_site_count: u64,
-    callee_has_packed_op: bool
-) -> bool {
+    callee_has_packed_op: bool8
+) -> bool8 {
     evaluate_byte_literal_growth_budget_with_copies(
         callee_call_count_in_body,
         callee_inst_count,
@@ -380,7 +380,7 @@ machine duplicate_callee_outgoing_key_loop(
     target_arg_index: u64,
     target_role: u64,
     scan_index: u64
-) -> bool
+) -> bool8
     requires scan_index <= slot_count && slot_count <= slots.length
     terminates by slot_count - scan_index {
     transition scan_index < slot_count {
@@ -398,7 +398,7 @@ machine check_callee_outgoing_single_site_loop(
     slot_count: u64,
     first_site: u64,
     slot_index: u64
-) -> bool
+) -> bool8
     requires slot_index <= slot_count && slot_count <= slots.length
     terminates by slot_count - slot_index {
     transition slot_index < slot_count {
@@ -422,7 +422,7 @@ machine check_callee_outgoing_single_site_loop(
 public machine check_caller_site_and_outgoing_aliasing_slices(
     header: @CallerSiteEligibilityHeader,
     callee_outgoing_slots: @[OutgoingArgumentSlotRow]
-) -> bool {
+) -> bool8 {
     let slot_count: u64 = callee_outgoing_slots.length;
     match header.caller_block_is_edge_or_case || (header.is_body_call && header.caller_term_is_op_trap_or_no_normal) || header.has_boundary_settlement_at_site
             || !header.call_is_authored || header.has_suspension_crossing || !header.owner_is_operation || header.foreign_call_uses_result_home
@@ -439,7 +439,7 @@ public machine check_caller_site_and_outgoing_aliasing_slices(
 
 public machine check_caller_site_and_outgoing_aliasing(
     input: @CallerSiteEligibilityInput
-) -> bool
+) -> bool8
     requires input.callee_outgoing_count <= MAX_OUTGOING_SLOTS {
     let header: CallerSiteEligibilityHeader = CallerSiteEligibilityHeader {
         caller_block_is_edge_or_case: input.caller_block_is_edge_or_case,
@@ -461,10 +461,10 @@ public machine check_caller_site_and_outgoing_aliasing(
 // =========================================================================
 
 machine all_params_copyable_loop(
-    param_can_copy: @[bool],
+    param_can_copy: @[bool8],
     param_count: u64,
     param_index: u64
-) -> bool
+) -> bool8
     requires param_index <= param_count && param_count <= param_can_copy.length
     terminates by param_count - param_index {
     transition param_index < param_count {
@@ -482,7 +482,7 @@ machine all_params_in_class_loop(
     param_count: u64,
     expected_class: u64,
     param_index: u64
-) -> bool
+) -> bool8
     requires param_index <= param_count && param_count <= param_classes.length
     terminates by param_count - param_index {
     transition param_index < param_count {
@@ -498,7 +498,7 @@ machine all_params_in_class_loop(
 public machine check_multi_pred_join_strategy_slices(
     header: @MultiPredJoinHeader,
     param_classes: @[u64],
-    param_can_copy: @[bool]
+    param_can_copy: @[bool8]
 ) -> MultiPredJoinDecision
     requires param_classes.length == param_can_copy.length {
     let param_count: u64 = param_classes.length;
@@ -576,7 +576,7 @@ public machine check_multi_pred_join_strategy(
 // =========================================================================
 
 machine find_unique_constraint_match_loop(
-    matches: @[bool],
+    matches: @[bool8],
     keys: @[u64],
     candidate_count: u64,
     scan_index: u64,
@@ -605,12 +605,12 @@ machine find_unique_constraint_match_loop(
 
 public machine check_demoted_tail_call_match_slices(
     header: @DemotedTailCallHeader,
-    candidate_constraint_matches: @[bool],
+    candidate_constraint_matches: @[bool8],
     candidate_constraint_keys: @[u64]
 ) -> DemotedTailCallResult
     requires candidate_constraint_matches.length == candidate_constraint_keys.length {
     let rejected: DemotedTailCallResult = DemotedTailCallResult { admitted: false, matched_constraint_key: 0u64 };
-    let caller_arity_ok: bool = (header.caller_call_kind == CALL_KIND_UNIT && header.call_def_count == 0u64) || (header.caller_call_kind == CALL_KIND_SCALAR
+    let caller_arity_ok: bool8 = (header.caller_call_kind == CALL_KIND_UNIT && header.call_def_count == 0u64) || (header.caller_call_kind == CALL_KIND_SCALAR
         && header.call_def_count == 1u64 && header.call_def_is_fixed_def);
     match !header.tail_target_is_machine || header.tail_target_machine_id == header.callee_machine_id || !header.all_tail_operands_use_fixed_view
             || !caller_arity_ok {
@@ -643,9 +643,9 @@ public machine check_instruction_inline_safety(
     inst: @InlineSafetyInstructionInput,
     outgoing_slots: @[OutgoingArgumentSlotRow],
     outgoing_slot_count: u64
-) -> bool
+) -> bool8
     requires outgoing_slot_count <= outgoing_slots.length {
-    let image_ok: bool = inst.image_ref_kind == IMAGE_REF_NONE || inst.image_ref_kind == IMAGE_REF_BYTE_LITERAL || inst.image_ref_kind == IMAGE_REF_INLINED_BYTE_LITERAL;
+    let image_ok: bool8 = inst.image_ref_kind == IMAGE_REF_NONE || inst.image_ref_kind == IMAGE_REF_BYTE_LITERAL || inst.image_ref_kind == IMAGE_REF_INLINED_BYTE_LITERAL;
     transition inst.is_dedicated_local || inst.is_normalized_foreign_call || !image_ok {
         true -> false,
         _ ->
@@ -678,7 +678,7 @@ public machine can_copy_value(
     caps: @CopyEnvCaps,
     scalar_kind: u64,
     class_id: u64
-) -> bool {
+) -> bool8 {
     class_id == caps.gp_copy_class || (scalar_kind == SCALAR_FLOAT32 && caps.has_f32_bits_pair && class_id == caps.f32_class) || (scalar_kind == SCALAR_FLOAT64
         && caps.has_f64_bits_pair && class_id == caps.f64_class) || (caps.has_copy_128 && class_id == caps.copy_128_class) || (caps.has_copy_256
         && class_id == caps.copy_256_class) || (caps.has_copy_512 && class_id == caps.copy_512_class)
@@ -699,10 +699,10 @@ public machine compute_callee_cycles_csr_into(
     succ_offsets: @[u64],
     succ_targets: @[u64],
     pred_counts_out: @mutable [u64],
-    in_cycle_out: @mutable [bool],
-    visited_scratch: @mutable [bool],
+    in_cycle_out: @mutable [bool8],
+    visited_scratch: @mutable [bool8],
     queue_scratch: @mutable [u64]
-) -> bool
+) -> bool8
     requires block_count < succ_offsets.length
         && block_count <= pred_counts_out.length
         && block_count <= in_cycle_out.length
@@ -729,8 +729,8 @@ public machine compute_callee_cycles_csr_into(
 
     machine fill_bools(
         block_count: u64,
-        flags: @mutable [bool],
-        value: bool,
+        flags: @mutable [bool8],
+        value: bool8,
         block_index: u64
     )
         requires block_count <= flags.length && block_index <= block_count
@@ -749,7 +749,7 @@ public machine compute_callee_cycles_csr_into(
         succ_targets: @[u64],
         edge_index: u64,
         edge_end: u64
-    ) -> bool
+    ) -> bool8
         requires edge_index <= edge_end && edge_end <= succ_targets.length
         terminates by edge_end - edge_index {
         transition edge_index < edge_end {
@@ -767,7 +767,7 @@ public machine compute_callee_cycles_csr_into(
         succ_offsets: @[u64],
         succ_targets: @[u64],
         src_block: u64
-    ) -> bool
+    ) -> bool8
         requires block_count < succ_offsets.length && src_block <= block_count
         terminates by block_count - src_block {
         transition src_block < block_count {
@@ -810,7 +810,7 @@ public machine compute_callee_cycles_csr_into(
         edge_index: u64,
         edge_end: u64,
         pred_counts_out: @mutable [u64],
-        in_cycle_out: @mutable [bool]
+        in_cycle_out: @mutable [bool8]
     )
         requires src_block < block_count
             && block_count <= pred_counts_out.length
@@ -850,7 +850,7 @@ public machine compute_callee_cycles_csr_into(
         succ_offsets: @[u64],
         succ_targets: @[u64],
         pred_counts_out: @mutable [u64],
-        in_cycle_out: @mutable [bool],
+        in_cycle_out: @mutable [bool8],
         src_block: u64
     )
         requires block_count < succ_offsets.length && block_count <= pred_counts_out.length && block_count <= in_cycle_out.length && src_block <= block_count
@@ -873,7 +873,7 @@ public machine compute_callee_cycles_csr_into(
         start_offset: u64,
         end_offset: u64,
         pred_counts_out: @mutable [u64],
-        in_cycle_out: @mutable [bool]
+        in_cycle_out: @mutable [bool8]
     )
         requires src_block < block_count && block_count <= pred_counts_out.length && block_count <= in_cycle_out.length {
         transition start_offset <= end_offset && end_offset <= succ_targets.length {
@@ -887,7 +887,7 @@ public machine compute_callee_cycles_csr_into(
         block_count: u64,
         succ_offsets: @[u64],
         succ_targets: @[u64],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         queue: @mutable [u64],
         q_len: u64
     ) -> u64
@@ -910,7 +910,7 @@ public machine compute_callee_cycles_csr_into(
         succ_targets: @[u64],
         edge_index: u64,
         edge_end: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         queue: @mutable [u64],
         q_len: u64
     ) -> u64
@@ -943,12 +943,12 @@ public machine compute_callee_cycles_csr_into(
         succ_offsets: @[u64],
         succ_targets: @[u64],
         target_self: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         queue: @mutable [u64],
         q_head: u64,
         q_len: u64,
         rem: u64
-    ) -> bool
+    ) -> bool8
         requires block_count < succ_offsets.length && block_count <= visited.length && block_count <= queue.length && q_head <= q_len && q_len <= block_count
         terminates by rem {
         transition q_head < q_len && rem > 0u64 {
@@ -974,8 +974,8 @@ public machine compute_callee_cycles_csr_into(
         block_count: u64,
         succ_offsets: @[u64],
         succ_targets: @[u64],
-        in_cycle_out: @mutable [bool],
-        visited_scratch: @mutable [bool],
+        in_cycle_out: @mutable [bool8],
+        visited_scratch: @mutable [bool8],
         queue_scratch: @mutable [u64],
         block_index: u64
     )
@@ -1025,10 +1025,10 @@ public machine compute_callee_cycles_csr(
     pred_counts_out: @mutable [u64]
 ) -> u64
     requires block_count <= 64u64 && block_count < succ_offsets.length && block_count <= pred_counts_out.length {
-    mutable in_cycle: [bool; 64];
-    mutable visited: [bool; 64];
+    mutable in_cycle: [bool8; 64];
+    mutable visited: [bool8; 64];
     mutable queue: [u64; 64];
-    let _ok: bool = compute_callee_cycles_csr_into(
+    let _ok: bool8 = compute_callee_cycles_csr_into(
         block_count,
         succ_offsets,
         succ_targets,
@@ -1040,7 +1040,7 @@ public machine compute_callee_cycles_csr(
     pack_cycle_mask(@in_cycle[..], block_count, 0u64, 0u64)
 
     machine pack_cycle_mask(
-        in_cycle: @[bool],
+        in_cycle: @[bool8],
         block_count: u64,
         idx: u64,
         acc: u64
@@ -1081,7 +1081,7 @@ public machine count_sparse_block_params(
 
     machine sparse_entries_sorted(
         entries: @[SparseBlockParamEntry]
-    ) -> bool {
+    ) -> bool8 {
         transition entries.length <= 1u64 {
             true -> true,
             false -> scan(entries, 1u64)
@@ -1090,7 +1090,7 @@ public machine count_sparse_block_params(
         machine scan(
             xs: @[SparseBlockParamEntry],
             idx: u64
-        ) -> bool
+        ) -> bool8
             requires idx >= 1u64 && idx <= xs.length
             terminates by xs.length - idx {
             transition idx < xs.length {
@@ -1168,12 +1168,12 @@ public data ReturnCopyRange [copy] {
 }
 
 public data ReturnCopyCommitOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     next_pair_len: u64;
 }
 
 public data ReturnCopyTakeOutcome [copy] {
-    found: bool;
+    found: bool8;
     start: u32;
     end: u32;
 }
@@ -1181,7 +1181,7 @@ public data ReturnCopyTakeOutcome [copy] {
 public machine init_return_copy_ranges(
     ranges: @mutable [ReturnCopyRange],
     block_count: u64
-) -> bool {
+) -> bool8 {
     transition block_count <= ranges.length {
         false -> false,
         true -> {

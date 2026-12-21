@@ -55,7 +55,7 @@ public data X86FeatureSet [copy] {
 }
 
 public data X86FeatureRequirement [copy] {
-    valid: bool;
+    valid: bool8;
     profile: u8;
     features: [u8; 2];
     identity: [u8; 32];
@@ -162,7 +162,7 @@ public machine x86_set_from_slice(
 
 public machine x86_set_is_empty(
     set: X86FeatureSet
-) -> bool {
+) -> bool8 {
     (set.bits & X86_SET_ALL_BITS) == 0u32
 }
 
@@ -190,7 +190,7 @@ public machine x86_set_union(
 public machine x86_set_contains(
     set: X86FeatureSet,
     feature: u8
-) -> bool {
+) -> bool8 {
     let bit: u32 = x86_feature_bit(feature);
     bit != 0u32 && (set.bits & bit) != 0u32
 }
@@ -205,7 +205,7 @@ public machine x86_set_with_implied(
 public machine x86_set_satisfies(
     available: X86FeatureSet,
     required: X86FeatureSet
-) -> bool {
+) -> bool8 {
     x86_set_is_empty(x86_set_missing_for(available, required))
 }
 
@@ -240,7 +240,7 @@ public machine x86_fma_slot_realization_identity(
 
 machine profile_is_x86_64(
     profile: u8
-) -> bool {
+) -> bool8 {
     profile == |tp|::PROFILE_LINUX_X64 || profile == |tp|::PROFILE_MACOS_X64 || profile == |tp|::PROFILE_WINDOWS_X64 || profile == |tp|::PROFILE_UEFI_X64
 }
 
@@ -285,7 +285,7 @@ public machine x86_requirement_scalar_fma(
 public machine x86_requirement_has_canonical_identity(
     enc: @mutable |dde|::DomainDigestEncoder,
     req: @X86FeatureRequirement
-) -> bool {
+) -> bool8 {
     transition req.valid && profile_is_x86_64(req.profile) && req.features[0u64] == X86_FEAT_AVX && req.features[1u64] == X86_FEAT_FMA3 {
         true -> {
             let expected: [u8; 32] = hash_profile_and_two_features(enc, "omega.x86-feature-requirement.v1", req.profile, req.features[0u64], req.features[1u64]);
@@ -333,7 +333,7 @@ public machine x86_deployment_scalar_fma(
 public machine x86_deployment_has_canonical_identity(
     enc: @mutable |dde|::DomainDigestEncoder,
     dep: @X86DeploymentFeatures
-) -> bool {
+) -> bool8 {
     transition dep.error == X86_FMA_OK && profile_is_x86_64(dep.profile) && dep.features[0u64] == X86_FEAT_AVX && dep.features[1u64] == X86_FEAT_FMA3 {
         true -> {
             let expected: [u8; 32] = hash_profile_and_two_features(enc, "omega.x86-deployment-features.v1", dep.profile, dep.features[0u64], dep.features[1u64]);
@@ -350,7 +350,7 @@ machine differential_vector_matches(
     op2: u64,
     fused: u64,
     unfused: u64
-) -> bool {
+) -> bool8 {
     match slot {
         1u8 -> op0 == 0x3f800001u64 && op1 == 0x3f7ffffeu64 && op2 == 0xbf800000u64 && fused == 0xa8800000u64 && unfused == 0u64 && fused != unfused,
         2u8 ->
@@ -415,7 +415,7 @@ public machine x86_differential_receipt_admit(
 public machine x86_differential_receipt_has_canonical_identity(
     enc: @mutable |dde|::DomainDigestEncoder,
     receipt: @X86ScalarFmaDifferentialReceipt
-) -> bool {
+) -> bool8 {
     transition receipt.error == X86_FMA_OK {
         true -> {
             let expected: X86ScalarFmaDifferentialReceipt = x86_differential_receipt_admit(
@@ -480,19 +480,19 @@ public machine x86_fma_provider_admit(
     r32: X86ScalarFmaDifferentialReceipt,
     r64: X86ScalarFmaDifferentialReceipt
 ) -> AdmittedX86ScalarFmaProvider {
-    let req_ok: bool = x86_requirement_has_canonical_identity(enc, @req);
-    let dep_ok: bool = x86_deployment_has_canonical_identity(enc, @dep);
+    let req_ok: bool8 = x86_requirement_has_canonical_identity(enc, @req);
+    let dep_ok: bool8 = x86_deployment_has_canonical_identity(enc, @dep);
     transition !req_ok || !dep_ok {
         true -> invalid_provider(X86_FMA_ERR_NON_CANONICAL_IDENTITY, 0u8, req, dep, r32, r64),
         _ -> {
             transition req.profile != dep.profile {
                 true -> invalid_provider(X86_FMA_ERR_PROFILE_MISMATCH, 0u8, req, dep, r32, r64),
                 _ -> {
-                    let r32_ok: bool = r32.slot == X86_SLOT_BINARY32 && x86_differential_receipt_has_canonical_identity(enc, @r32);
+                    let r32_ok: bool8 = r32.slot == X86_SLOT_BINARY32 && x86_differential_receipt_has_canonical_identity(enc, @r32);
                     transition !r32_ok {
                         true -> invalid_provider(X86_FMA_ERR_INVALID_DIFF_RECEIPT, X86_SLOT_BINARY32, req, dep, r32, r64),
                         _ -> {
-                            let r64_ok: bool = r64.slot == X86_SLOT_BINARY64 && x86_differential_receipt_has_canonical_identity(enc, @r64);
+                            let r64_ok: bool8 = r64.slot == X86_SLOT_BINARY64 && x86_differential_receipt_has_canonical_identity(enc, @r64);
                             transition !r64_ok {
                                 true -> invalid_provider(X86_FMA_ERR_INVALID_DIFF_RECEIPT, X86_SLOT_BINARY64, req, dep, r32, r64),
                                 _ -> {
@@ -555,7 +555,7 @@ public machine x86_fma_provider_from_deployment_claim(
 public machine x86_fma_provider_has_canonical_identity(
     enc: @mutable |dde|::DomainDigestEncoder,
     provider: @AdmittedX86ScalarFmaProvider
-) -> bool {
+) -> bool8 {
     transition provider.error == X86_FMA_OK && provider.error_slot == 0u8 {
         true -> {
             let expected: AdmittedX86ScalarFmaProvider = x86_fma_provider_admit(
@@ -576,7 +576,7 @@ public machine x86_fma_provider_admits(
     provider: @AdmittedX86ScalarFmaProvider,
     req: @X86FeatureRequirement,
     slot: u8
-) -> bool {
+) -> bool8 {
     transition slot == X86_SLOT_BINARY32 || slot == X86_SLOT_BINARY64 {
         true -> {
             transition x86_fma_provider_has_canonical_identity(enc, provider) {

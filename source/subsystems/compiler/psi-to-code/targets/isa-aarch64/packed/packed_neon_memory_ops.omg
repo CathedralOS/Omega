@@ -652,7 +652,7 @@ public machine encode_packed_mem_dot_add(
                     )
                 },
                 variant == 1u8 -> {
-                    let signed: bool = dot_kind == MEM_DOT_ADD_SIGNED;
+                    let signed: bool8 = dot_kind == MEM_DOT_ADD_SIGNED;
                     let mull_lo: u32 = match signed {
                         true -> 237027328u32, // 0x0e20_c000
                         _ -> 773898240u32 // 0x2e20_c000
@@ -768,7 +768,7 @@ public machine encode_packed_mem_shuffle_general_i16x8(
     output: @mutable [u8]
 ) -> |io|::AppendBytesResult
     ensures result.next_len <= output.length {
-    let gprs_valid: bool = lanes.length == 8u64 && left_pointer <= 30u8 && right_pointer <= 30u8 && destination_pointer <= 30u8 && scratch_gpr <= 30u8
+    let gprs_valid: bool8 = lanes.length == 8u64 && left_pointer <= 30u8 && right_pointer <= 30u8 && destination_pointer <= 30u8 && scratch_gpr <= 30u8
         && scratch_gpr != left_pointer && scratch_gpr != right_pointer && scratch_gpr != destination_pointer;
     match gprs_valid {
         true -> {
@@ -853,11 +853,11 @@ public machine encode_packed_mem_shuffle_u32x4(
 // ---------------------------------------------------------------------------
 
 data UnaryMemSpec [copy] {
-    valid: bool;
+    valid: bool8;
     load_base: u32;
-    has_body: bool;
+    has_body: bool8;
     body_word: u32;
-    has_second_body: bool;
+    has_second_body: bool8;
     second_body_word: u32;
     store_base: u32;
 }
@@ -1028,7 +1028,7 @@ public machine encode_packed_mem_unary(
 }
 
 public machine encode_packed_mem_shift_bytes(
-    is_left: bool,
+    is_left: bool8,
     byte_count: u8,
     source_pointer: u8,
     destination_pointer: u8,

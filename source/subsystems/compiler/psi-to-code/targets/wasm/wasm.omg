@@ -106,10 +106,10 @@ public machine wasm_validate_component_binary_into(
     byte_length: u64,
     allowed_names_buf: @[u8],
     allowed_name_spans: @[|cv|::ComponentNameSpan],
-    require_exact_component_imports: bool,
+    require_exact_component_imports: bool8,
     core_decl_stack: @mutable [u32],
     comp_type_frames: @mutable [|cv|::CompInstanceTypeFrame],
-    seen_allowed_imports: @mutable [bool]
+    seen_allowed_imports: @mutable [bool8]
 ) -> |cv|::ComponentValidationFullResult {
     |cv|::validate_component_binary_into(
         bytes,
@@ -193,7 +193,7 @@ public machine wasm_cfg_order(
     first: u64,
     entry: u64,
     out: @mutable |cfgg|::Order
-) -> bool {
+) -> bool8 {
     |cfgg|::order(terms, first, entry, out)
 }
 
@@ -204,15 +204,15 @@ public machine wasm_cfg_order_slices(
     out_header: @mutable |cfgg|::OrderHeader,
     out_block: @mutable [u64],
     out_position: @mutable [u64],
-    out_conditional: @mutable [bool],
+    out_conditional: @mutable [bool8],
     out_edges: @mutable [|cfgst|::CfgEdgePair],
     nodes: @mutable [|cfgg|::Node],
     frames: @mutable [|cfgg|::Visit],
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     component: @mutable [u64],
     sizes: @mutable [u64],
     members: @mutable [u64]
-) -> bool {
+) -> bool8 {
     |cfgg|::order_slices(
         terms,
         first,
@@ -236,7 +236,7 @@ public machine wasm_cfg_structure(
     first: u64,
     entry: u64,
     plan: @mutable |cfgs|::Plan
-) -> bool {
+) -> bool8 {
     |cfgs|::structure(terms, first, entry, plan)
 }
 
@@ -250,11 +250,11 @@ public machine wasm_cfg_structure_slices(
     plan_scopes: @mutable [|cfgst|::ScopeOpenEntry],
     order_block: @mutable [u64],
     order_position: @mutable [u64],
-    order_conditional: @mutable [bool],
+    order_conditional: @mutable [bool8],
     order_edges: @mutable [|cfgst|::CfgEdgePair],
     nodes: @mutable [|cfgg|::Node],
     frames: @mutable [|cfgg|::Visit],
-    reachable: @mutable [bool],
+    reachable: @mutable [bool8],
     component: @mutable [u64],
     sizes: @mutable [u64],
     members: @mutable [u64],
@@ -262,7 +262,7 @@ public machine wasm_cfg_structure_slices(
     preds: @mutable [u64],
     loops: @mutable [|cfgst|::ScopeSpan],
     forwards: @mutable [|cfgst|::ScopeSpan]
-) -> bool {
+) -> bool8 {
     |cfgs|::structure_slices(
         terms,
         first,
@@ -294,7 +294,7 @@ public machine wasm_cfg_branch_depth_slices(
     plan_rows: @[|cfgs|::Block],
     pos: u64,
     dest: u64,
-    conditional: bool
+    conditional: bool8
 ) -> u64 {
     |cfgs|::branch_depth_slices(plan_header, plan_position, plan_rows, pos, dest, conditional)
 }
@@ -332,7 +332,7 @@ public machine wasm_32_layout_config(
 
 public machine wasm_simd_scratch_init(
     first_local_index: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |semit|::SimdScratchState
     ensures result.allocated_local_count == 0u64 {
     |semit|::simd_scratch_init(first_local_index, is_memory64)
@@ -355,7 +355,7 @@ public machine wasm_core_module_plan_exports(
 
 public machine wasm_integer_arithmetic_accepts(
     kind: u8
-) -> bool {
+) -> bool8 {
     |intarith|::accepts(kind)
 }
 
@@ -408,7 +408,7 @@ public machine wasm_select_rotates_in_place(
     helpers: @[|rot|::RotateOp],
     helper_count: u64,
     read_counts: @mutable [u8],
-    removed_mask: @mutable [bool]
+    removed_mask: @mutable [bool8]
 ) -> u64
     requires op_count <= ops.length
     requires op_count <= removed_mask.length
@@ -428,7 +428,7 @@ public machine wasm_lower_reductions_into(
     ops: @[|am|::WasmOp],
     op_count: u64,
     local_count: u32,
-    shared: bool,
+    shared: bool8,
     read_counts: @mutable [u8],
     terms: @mutable [|red|::ReductionTerm],
     out_ops: @mutable [|am|::WasmOp]
@@ -442,7 +442,7 @@ public machine wasm_lower_reductions_into(
 
 public machine wasm_is_binary_arithmetic_op(
     op_kind: u8
-) -> bool {
+) -> bool8 {
     |arith|::is_binary_arithmetic_op(op_kind)
 }
 
@@ -517,7 +517,7 @@ public machine wasm_emit_integer_carrier(
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64,
     bits: u32,
-    is_signed: bool
+    is_signed: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -529,12 +529,12 @@ public machine wasm_emit_integer_shift(
     start_cursor: u64,
     val_local: u32,
     val_bits: u32,
-    val_signed: bool,
+    val_signed: bool8,
     cnt_local: u32,
     cnt_bits: u32,
-    cnt_signed: bool,
-    is_left: bool,
-    wrapping: bool
+    cnt_signed: bool8,
+    is_left: bool8,
+    wrapping: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -546,9 +546,9 @@ public machine wasm_emit_checked_int_conversion(
     start_cursor: u64,
     src_local: u32,
     src_bits: u32,
-    src_signed: bool,
+    src_signed: bool8,
     dst_bits: u32,
-    dst_signed: bool
+    dst_signed: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -563,7 +563,7 @@ public machine wasm_schedule_counted_loop(
     nodes: @[|vsched|::VectorNode],
     node_count: u64,
     out_steps: @mutable [|vsched|::VectorScheduleStep],
-    out_reused: @mutable [bool],
+    out_reused: @mutable [bool8],
     out_broadcasts: @mutable [|vsched|::VectorUniform]
 ) -> |vsched|::VectorScheduleResult
     requires node_count <= nodes.length && node_count <= out_reused.length
@@ -577,7 +577,7 @@ public machine wasm_wraps_word_to_halfword(
     ops: @[|vnarrow|::NarrowOpEntry],
     op_count: u64,
     callee: u64
-) -> bool
+) -> bool8
     requires fn_count <= functions.length && op_count <= ops.length {
     |vnarrow|::wraps_word_to_halfword(functions, fn_count, ops, op_count, callee)
 }
@@ -588,7 +588,7 @@ public machine wasm_emit_counted_loop(
     nodes: @[|vsched|::VectorNode],
     node_count: u64,
     steps: @[|vsched|::VectorScheduleStep],
-    reused: @[bool],
+    reused: @[bool8],
     broadcasts: @[|vsched|::VectorUniform],
     start_local: u32,
     out_ops: @mutable [|am|::WasmOp],
@@ -676,7 +676,7 @@ public machine wasm_emit_bswap64(
 
 public machine wasm_emit_stride_mul(
     stride: u64,
-    is_memory64: bool,
+    is_memory64: bool8,
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64
 ) -> |am|::EmitStreamResult
@@ -687,7 +687,7 @@ public machine wasm_emit_stride_mul(
 
 public machine wasm_emit_stride_div_u(
     stride: u64,
-    is_memory64: bool,
+    is_memory64: bool8,
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64
 ) -> |am|::EmitStreamResult
@@ -730,7 +730,7 @@ public machine wasm_emit_establish_byte_sequence_literal(
     ptr_addr: u64,
     byte_len: u64,
     pointer_size: u64,
-    is_memory64: bool,
+    is_memory64: bool8,
     tmp_addr_a: u32,
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64
@@ -743,7 +743,7 @@ public machine wasm_emit_establish_byte_sequence_literal(
 public machine wasm_emit_establish_reference_direct(
     src_offset: u64,
     ref_addr_offset: u64,
-    is_memory64: bool,
+    is_memory64: bool8,
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64
 ) -> |am|::EmitStreamResult
@@ -759,7 +759,7 @@ public machine wasm_emit_establish_activation_claim_unchecked(
     out_ptr_local: u32,
     out_len_local: u32,
     out_ok_local: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -774,7 +774,7 @@ public machine wasm_emit_establish_activation_claim(
     out_ptr_local: u32,
     out_len_local: u32,
     out_ok_local: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -791,7 +791,7 @@ public machine wasm_emit_split_activation_claim_unchecked(
     left_len_local: u32,
     right_ptr_local: u32,
     right_len_local: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -817,7 +817,7 @@ public machine wasm_emit_merge_activation_claim_unchecked(
     right_len_local: u32,
     out_ptr_local: u32,
     out_len_local: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -862,7 +862,7 @@ public machine wasm_emit_store_addr_field(
     sret_ptr_local: u32,
     dst_offset: u64,
     addr_val_local: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -876,7 +876,7 @@ public machine wasm_emit_store_slice_field(
     dst_offset: u64,
     ptr_local: u32,
     len_local: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length && dst_offset <= 0xFFFFFFFFFFFFFFF7u64
     ensures result.count <= out_ops.length {
@@ -888,7 +888,7 @@ public machine wasm_emit_zero_struct(
     start_cursor: u64,
     dst_ptr_local: u32,
     size: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -903,7 +903,7 @@ public machine wasm_emit_copy_bytes(
     src_ptr_local: u32,
     src_off: u64,
     bytes: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -917,7 +917,7 @@ public machine wasm_emit_init_coro_header(
     retained_ptr_local: u32,
     retained_len_local: u32,
     reply_offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -932,7 +932,7 @@ public machine wasm_emit_store_scalar_to_mem(
     val_local: u32,
     scalar_kind: u8,
     int_bits: u16,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -960,7 +960,7 @@ public machine wasm_emit_entry_call_with_materialized_params(
 public machine wasm_emit_component_run_epilogue(
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64,
-    has_result: bool,
+    has_result: bool8,
     result_val_type: u8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
@@ -971,9 +971,9 @@ public machine wasm_emit_component_run_epilogue(
 public machine wasm_emit_core_start_epilogue(
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64,
-    has_result: bool,
+    has_result: bool8,
     result_val_type: u8,
-    has_proc_exit: bool,
+    has_proc_exit: bool8,
     proc_exit_func_idx: u32
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
@@ -1026,7 +1026,7 @@ public machine wasm_emit_boundary_direct_call_epilogue(
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64,
     func_idx: u32,
-    has_scalar_result: bool,
+    has_scalar_result: bool8,
     dst_local: u32,
     callee_result_count: u64
 ) -> |am|::EmitStreamResult
@@ -1039,7 +1039,7 @@ public machine wasm_emit_record_field_inits(
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64,
     dst_ptr_local: u32,
-    is_memory64: bool,
+    is_memory64: bool8,
     fields: @[|obr|::RecordFieldInitSpec]
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
@@ -1052,7 +1052,7 @@ public machine wasm_emit_resolve_sa_ptr(
     start_cursor: u64,
     offset: u64,
     ptr_local: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -1063,10 +1063,10 @@ public machine wasm_emit_resolve_borrowed_target_ptr(
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64,
     offset: u64,
-    is_reference: bool,
+    is_reference: bool8,
     ref_addr_offset: u64,
     ptr_local: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length && offset <= 0xFFFFFFFFFFFFFF00u64 && ref_addr_offset <= 255u64
     ensures result.count <= out_ops.length {
@@ -1081,7 +1081,7 @@ public machine wasm_emit_resolve_slice_ptr_len(
     desc_local: u32,
     ptr_local: u32,
     len_local: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length && offset <= 0xFFFFFFFFFFFFFFEFu64 && pointer_size <= 16u64
     ensures result.count <= out_ops.length {
@@ -1091,7 +1091,7 @@ public machine wasm_emit_resolve_slice_ptr_len(
 public machine wasm_emit_projection_steps(
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64,
-    is_memory64: bool,
+    is_memory64: bool8,
     steps: @[|fp|::ProjectionStep]
 ) -> |fp|::ProjectionEmitResult
     requires start_cursor <= out_ops.length
@@ -1122,7 +1122,7 @@ public machine wasm_emit_return_terminator(
 public machine wasm_emit_cleanup_action_call(
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64,
-    has_param: bool,
+    has_param: bool8,
     place_ptr_local: u32,
     callee_func_idx: u32,
     result_count: u64
@@ -1172,7 +1172,7 @@ public machine wasm_emit_nested_coro_resume_reply_copy(
     sub_ctrl_local: u32,
     reply_offset: u64,
     sub_reply_offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -1208,7 +1208,7 @@ public machine wasm_emit_load_owner_ctrl_ptr(
     start_cursor: u64,
     proj_offset: u64,
     ctrl_ptr_local: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -1221,7 +1221,7 @@ public machine wasm_emit_store_retained_slice_direct(
     ctrl_ptr_local: u32,
     sret_ptr_local: u32,
     dst_slice_offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length && dst_slice_offset <= 0xFFFFFFFFFFFFFFF7u64
     ensures result.count <= out_ops.length {
@@ -1234,7 +1234,7 @@ public machine wasm_emit_lease_get_direct(
     sret_ptr_local: u32,
     lease_holder_ptr_local: u32,
     ref_addr_offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -1248,7 +1248,7 @@ public machine wasm_emit_open_lease_guard(
     permit_anchor_local: u32,
     expected_lease_meta: u64,
     expected_reply_type: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -1262,7 +1262,7 @@ public machine wasm_emit_resume_guard(
     permit_anchor_local: u32,
     expected_reply_type: u64,
     expected_reply_bytes: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -1275,7 +1275,7 @@ public machine wasm_emit_step_exec_buffer_stores(
     ctrl_ptr_local: u32,
     exec_ptr_local: u32,
     exec_len_local: u32,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -1288,8 +1288,8 @@ public machine wasm_emit_byte_sequence_length_op(
     offset: u64,
     pointer_size: u64,
     dst_local: u32,
-    dst_is_i64: bool,
-    is_memory64: bool
+    dst_is_i64: bool8,
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length && offset <= 0xFFFFFFFFFFFFFFEFu64 && pointer_size <= 16u64
     ensures result.count <= out_ops.length {
@@ -1311,13 +1311,13 @@ public machine wasm_emit_element_view_fixed_array_op(
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64,
     length_local: u32,
-    length_is_i64: bool,
+    length_is_i64: bool8,
     extent: u64,
     dst_place_local: u32,
     src_place_local: u32,
     src_offset: u64,
     ref_addr_offset: u64,
-    is_memory64: bool
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -1339,7 +1339,7 @@ public machine wasm_emit_call_direct_result(
     out_ops: @mutable [|am|::WasmOp],
     start_cursor: u64,
     wasm_func_idx: u32,
-    has_scalar_result: bool,
+    has_scalar_result: bool8,
     result_local: u32,
     drop_count: u64
 ) -> |am|::EmitStreamResult
@@ -1354,7 +1354,7 @@ public machine wasm_emit_call_indirect_guarded(
     desc_local: u32,
     type_idx: u32,
     table_idx: u32,
-    has_scalar_result: bool,
+    has_scalar_result: bool8,
     result_local: u32
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
@@ -1367,8 +1367,8 @@ public machine wasm_emit_select_machine_slot(
     start_cursor: u64,
     slot: u32,
     dst_local: u32,
-    as_address: bool,
-    is_memory64: bool
+    as_address: bool8,
+    is_memory64: bool8
 ) -> |am|::EmitStreamResult
     requires start_cursor <= out_ops.length
     ensures result.count <= out_ops.length {
@@ -1458,7 +1458,7 @@ public machine wasm_decode_data_section(
     cursor: u64,
     end: u64,
     state: |vs|::ModuleSectionState,
-    expect_memory64: bool,
+    expect_memory64: bool8,
     globals: @[|vs|::DecodedGlobal]
 ) -> |vs|::SectionDecodeResult
     requires end <= bytes.length && cursor <= end
@@ -1472,9 +1472,9 @@ public machine wasm_validate_function_body(
     body_end: u64,
     sig: |vs|::FuncTypeSpan,
     mod_state: |vs|::ModuleSectionState,
-    has_data_count: bool,
+    has_data_count: bool8,
     data_count: u32,
-    expect_memory64: bool,
+    expect_memory64: bool8,
     types: @[|vs|::FuncTypeSpan],
     val_type_pool: @[u8],
     imported_func_types: @[u32],
@@ -1512,7 +1512,7 @@ public machine wasm_validate_function_body(
 public machine wasm_validate_binary_full(
     bytes: @[u8],
     byte_length: u64,
-    expect_memory64: bool,
+    expect_memory64: bool8,
     expected_imported_func_count: u64,
     types: @mutable [|vs|::FuncTypeSpan],
     val_type_pool: @mutable [u8],

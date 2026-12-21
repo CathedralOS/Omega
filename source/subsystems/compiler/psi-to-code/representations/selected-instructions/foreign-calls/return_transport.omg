@@ -67,7 +67,7 @@ public const ORIGIN_STRUCTURAL_PARAMETER: u8 = 8u8;
 public const ORIGIN_INSTRUCTION_SCRATCH: u8 = 9u8;
 
 public data FrameSlotRef [copy] {
-    is_local: bool;
+    is_local: bool8;
     local_kind: u8;
     operation: u32;
     register: u32;
@@ -89,18 +89,18 @@ public data RegisterOperand [copy] {
     virtual_register: u32;
     access: u8;
     class: u8;
-    has_fixed_view: bool;
-    has_tied_to: bool;
-    early_clobber: bool;
+    has_fixed_view: bool8;
+    has_tied_to: bool8;
+    early_clobber: bool8;
 }
 
 public data ConstraintOperand [copy] {
     operand: u32;
     access: u8;
     class: u8;
-    has_fixed_view: bool;
-    has_tied_to: bool;
-    early_clobber: bool;
+    has_fixed_view: bool8;
+    has_tied_to: bool8;
+    early_clobber: bool8;
 }
 
 public data RegisterInstructionConstraint [copy] {
@@ -115,11 +115,11 @@ public data RegisterInstructionConstraint [copy] {
 }
 
 public data SpillRows [copy] {
-    has_word: bool;
+    has_word: bool8;
     word: RegisterInstructionConstraint;
-    has_float_load: bool;
+    has_float_load: bool8;
     float_load: RegisterInstructionConstraint;
-    has_float_store: bool;
+    has_float_store: bool8;
     float_store: RegisterInstructionConstraint;
 }
 
@@ -137,7 +137,7 @@ public data VirtualRegister [copy] {
     scalar_type: u8;
     class: u8;
     definition_site: u32;
-    has_entry_fixed_view: bool;
+    has_entry_fixed_view: bool8;
     origin: VirtualRegisterOrigin;
 }
 
@@ -173,7 +173,7 @@ public data ValueLocation [copy] {
 public data ResultPlacement [copy] {
     byte_size: u64;
     alignment: u64;
-    is_complete_scalar_result: bool;
+    is_complete_scalar_result: bool8;
     locations: [ValueLocation; 8];
     location_count: u64;
 }
@@ -189,10 +189,10 @@ public data SelectedNormalizedForeignCall [copy] {
     scalar_byte_size: u64;
     scalar_alignment: u64;
     structural_place: u32;
-    has_result_placement: bool;
+    has_result_placement: bool8;
     result_placement: ResultPlacement;
     callback_count: u64;
-    requires_floating_control_preservation: bool;
+    requires_floating_control_preservation: bool8;
 }
 
 public data SelectedFunctionContracts {
@@ -222,9 +222,9 @@ public const TRANSPORT_FLAG_VALID: u64 = 1u64;
 public const TRANSPORT_FLAG_HAS_RESTORE: u64 = 2u64;
 
 public data ReturnTransport [copy] {
-    valid: bool;
+    valid: bool8;
     call_position: u64;
-    has_restore_position: bool;
+    has_restore_position: bool8;
     restore_position: u64;
     normalization_position: u64;
     result_registers: [u32; 8];
@@ -240,12 +240,12 @@ public data ReturnTransportHeader [copy] {
 }
 
 public data LookupU32 [copy] {
-    found: bool;
+    found: bool8;
     value: u32;
 }
 
 public data LookupU64 [copy] {
-    found: bool;
+    found: bool8;
     value: u64;
 }
 
@@ -257,13 +257,13 @@ data CopyCursorState [copy] {
 
 public machine transport_header_is_valid(
     header: ReturnTransportHeader
-) -> bool {
+) -> bool8 {
     (header.flags & TRANSPORT_FLAG_VALID) != 0u64
 }
 
 public machine transport_header_has_restore(
     header: ReturnTransportHeader
-) -> bool {
+) -> bool8 {
     (header.flags & TRANSPORT_FLAG_HAS_RESTORE) != 0u64
 }
 
@@ -282,7 +282,7 @@ machine invalid_return_transport_header(
 machine slot_eq(
     a: FrameSlotRef,
     b: FrameSlotRef
-) -> bool {
+) -> bool8 {
     a.is_local == b.is_local && a.local_kind == b.local_kind && a.operation == b.operation && a.register == b.register
 }
 
@@ -291,7 +291,7 @@ machine local_slot_matches(
     local_kind: u8,
     operation: u32,
     register: u32
-) -> bool {
+) -> bool8 {
     slot.local_kind == local_kind && slot.operation == operation && slot.register == register
 }
 
@@ -310,7 +310,7 @@ machine u32_array4_eq(
     a_len: u64,
     b: @[u32; 4],
     b_len: u64
-) -> bool {
+) -> bool8 {
     match a_len == b_len && a_len <= MAX_IMPLICIT_REGS {
         false -> false,
         true -> loop (a, b, a_len, 0u64)
@@ -321,7 +321,7 @@ machine u32_array4_eq(
         b: @[u32; 4],
         len: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires len <= MAX_IMPLICIT_REGS
         requires idx <= len
         terminates by len - idx {
@@ -340,7 +340,7 @@ machine contains_u32_4(
     items: @[u32; 4],
     count: u64,
     target: u32
-) -> bool {
+) -> bool8 {
     match count <= MAX_PROVENANCE_ITEMS {
         false -> false,
         true -> loop (items, count, target, 0u64)
@@ -351,7 +351,7 @@ machine contains_u32_4(
         count: u64,
         target: u32,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= MAX_PROVENANCE_ITEMS
         requires idx <= count
         terminates by count - idx {
@@ -370,7 +370,7 @@ machine contains_u32_8(
     items: @[u32; 8],
     count: u64,
     target: u32
-) -> bool {
+) -> bool8 {
     match count <= MAX_RESULT_REGISTERS {
         false -> false,
         true -> loop (items, count, target, 0u64)
@@ -381,7 +381,7 @@ machine contains_u32_8(
         count: u64,
         target: u32,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= MAX_RESULT_REGISTERS
         requires idx <= count
         terminates by count - idx {
@@ -429,14 +429,14 @@ machine find_u32_8(
 machine contains_u32_slice(
     items: @[u32],
     target: u32
-) -> bool {
+) -> bool8 {
     loop (items, target, 0u64)
 
     machine loop(
         items: @[u32],
         target: u32,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= items.length
         terminates by items.length - idx {
         match idx < items.length {
@@ -477,14 +477,14 @@ machine find_u32_slice(
 machine has_memory_access_slice(
     memory_access_instructions: @[u32],
     instruction_id: u32
-) -> bool {
+) -> bool8 {
     loop (memory_access_instructions, instruction_id, 0u64)
 
     machine loop(
         memory_access_instructions: @[u32],
         instruction_id: u32,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= memory_access_instructions.length
         terminates by memory_access_instructions.length - idx {
         match idx < memory_access_instructions.length {
@@ -501,7 +501,7 @@ machine has_memory_access_slice(
 machine word_spill_slice(
     local_storage_slots: @[LocalStorageSlot],
     slot: FrameSlotRef
-) -> bool {
+) -> bool8 {
     match slot.is_local && slot.local_kind == LOCAL_SLOT_SPILL {
         false -> false,
         true -> loop (local_storage_slots, slot, 0u64)
@@ -511,7 +511,7 @@ machine word_spill_slice(
         local_storage_slots: @[LocalStorageSlot],
         slot: FrameSlotRef,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= local_storage_slots.length
         terminates by local_storage_slots.length - idx {
         match idx < local_storage_slots.length {
@@ -561,7 +561,7 @@ machine find_unique_instruction_by_id_slice(
         instructions: @[SelectedInstruction],
         instruction_id: u32,
         idx: u64,
-        found: bool,
+        found: bool8,
         found_pos: u64
     ) -> LookupU64
         requires idx <= instructions.length
@@ -597,7 +597,7 @@ machine writes_frame_slot(
 
 machine operands_clean_for_copy(
     instruction: @SelectedInstruction
-) -> bool {
+) -> bool8 {
     match instruction.operand_count <= MAX_OPERANDS {
         false -> false,
         true -> loop (instruction, 0u64)
@@ -606,7 +606,7 @@ machine operands_clean_for_copy(
     machine loop(
         instruction: @SelectedInstruction,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires instruction.operand_count <= MAX_OPERANDS
         requires idx <= instruction.operand_count
         terminates by instruction.operand_count - idx {
@@ -626,7 +626,7 @@ machine operands_clean_for_copy(
 public machine restates_spill(
     victim: VirtualRegisterOrigin,
     reload: VirtualRegisterOrigin
-) -> bool {
+) -> bool8 {
     match (victim.kind == ORIGIN_ENTRY_PARAMETER || victim.kind == ORIGIN_BLOCK_PARAMETER || victim.kind == ORIGIN_INSTRUCTION_RESULT) && reload.kind == ORIGIN_INSTRUCTION_RESULT {
         true -> victim.source_value == reload.source_value,
         false ->
@@ -645,7 +645,7 @@ machine matches_row(
     instruction: @SelectedInstruction,
     row: @RegisterInstructionConstraint,
     data_access: u8
-) -> bool {
+) -> bool8 {
     match instruction.constraint == row.key && u32_array4_eq(
             @instruction.implicit_uses,
             instruction.implicit_use_count,
@@ -666,7 +666,7 @@ machine matches_row(
         row: @RegisterInstructionConstraint,
         data_access: u8,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires instruction.operand_count <= MAX_OPERANDS
         requires idx <= instruction.operand_count
         terminates by instruction.operand_count - idx {
@@ -694,10 +694,10 @@ machine float_transfer_slice(
     virtual_registers: @[VirtualRegister],
     memory_access_instructions: @[u32],
     instruction: @SelectedInstruction,
-    has_row: bool,
+    has_row: bool8,
     row: @RegisterInstructionConstraint,
     access: u8
-) -> bool {
+) -> bool8 {
     match instruction.operand_count == 2u64 && instruction.provenance.value_count == 0u64 && has_row && matches_row(instruction, row, access) {
         false -> false,
         true -> {
@@ -745,7 +745,7 @@ machine private_transport_leaf_slice(
     memory_access_instructions: @[u32],
     instruction: @SelectedInstruction,
     rows: @SpillRows
-) -> bool {
+) -> bool8 {
     match instruction.provenance.operation_count == 0u64 && instruction.provenance.edge_count == 0u64 && instruction.provenance.obligation_count == 0u64
             && instruction.provenance.work_count == 0u64 {
         false -> false,
@@ -787,7 +787,7 @@ machine private_transport_slice(
     instructions: @[SelectedInstruction],
     position: u64,
     rows: @SpillRows
-) -> bool
+) -> bool8
     requires position < instructions.length {
     let instruction: @SelectedInstruction = @instructions[position];
     match private_transport_leaf_slice(virtual_registers, local_storage_slots, memory_access_instructions, instruction, rows) {
@@ -800,8 +800,8 @@ machine private_transport_slice(
                     match (instruction.kind == KIND_LOAD_FLOAT64_FRAME || instruction.kind == KIND_LOAD64_FRAME) && instruction.slot.is_local
                             && instruction.slot.local_kind == LOCAL_SLOT_SPILL && instruction.byte_offset == 0u32 {
                         true -> {
-                            let is_float: bool = instruction.kind == KIND_LOAD_FLOAT64_FRAME;
-                            let valid_shape: bool = match is_float {
+                            let is_float: bool8 = instruction.kind == KIND_LOAD_FLOAT64_FRAME;
+                            let valid_shape: bool8 = match is_float {
                                 true ->
                                     float_transfer_slice(
                                         virtual_registers,
@@ -832,7 +832,7 @@ machine private_transport_slice(
                                                         false -> LookupU32 { found: false, value: 0u32 },
                                                         true -> {
                                                             let store_inst: @SelectedInstruction = @instructions[store_pos];
-                                                            let kind_ok: bool = match is_float {
+                                                            let kind_ok: bool8 = match is_float {
                                                                 true -> store_inst.kind == KIND_STORE_FLOAT64_FRAME,
                                                                 false -> store_inst.kind == KIND_STORE64
                                                             };
@@ -932,7 +932,7 @@ machine private_transport_slice(
 machine check_private_copy_slice(
     virtual_registers: @[VirtualRegister],
     instruction: @SelectedInstruction
-) -> bool {
+) -> bool8 {
     match instruction.operand_count == 2u64 {
         false -> false,
         true -> {
@@ -958,7 +958,7 @@ machine check_private_frame_address_slice(
     virtual_registers: @[VirtualRegister],
     local_storage_slots: @[LocalStorageSlot],
     instruction: @SelectedInstruction
-) -> bool {
+) -> bool8 {
     match instruction.operand_count == 1u64 && instruction.provenance.value_count == 0u64 && instruction.operands[0u64].access == ACCESS_DEF {
         false -> false,
         true -> {
@@ -1007,7 +1007,7 @@ machine result_buffer_address_slice(
 machine instruction_defines_register(
     instruction: @SelectedInstruction,
     reg: u32
-) -> bool {
+) -> bool8 {
     match instruction.operand_count <= MAX_OPERANDS {
         false -> false,
         true -> loop (instruction, reg, 0u64)
@@ -1017,7 +1017,7 @@ machine instruction_defines_register(
         instruction: @SelectedInstruction,
         reg: u32,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires instruction.operand_count <= MAX_OPERANDS
         requires idx <= instruction.operand_count
         terminates by instruction.operand_count - idx {
@@ -1063,7 +1063,7 @@ machine find_unique_boundary_result_slot_slice(
         local_storage_slots: @[LocalStorageSlot],
         operation: u32,
         idx: u64,
-        found: bool,
+        found: bool8,
         found_idx: u64
     ) -> LookupU64
         requires idx <= local_storage_slots.length
@@ -1092,7 +1092,7 @@ machine validate_indirect_destination_op_slice(
     last_op: RegisterOperand,
     record: @SelectedNormalizedForeignCall,
     call_position: u64
-) -> bool {
+) -> bool8 {
     match record.result_kind == RESULT_KIND_SCALAR && record.invocation_site_kind == INVOCATION_SITE_OPERATION && record.has_result_placement
             && record.result_placement.byte_size == record.scalar_byte_size && record.result_placement.alignment == record.scalar_alignment && record.result_placement.is_complete_scalar_result
             && call_position < instructions.length {
@@ -1120,7 +1120,7 @@ machine validate_indirect_destination_op_slice(
         source_value: u32,
         pointer: u32,
         before: u64
-    ) -> bool
+    ) -> bool8
         requires before <= instructions.length
         terminates by before {
         let def_lookup: LookupU64 = find_last_def_slice(instructions, before, pointer);
@@ -1162,7 +1162,7 @@ machine validate_indirect_destination_slice(
     instructions: @[SelectedInstruction],
     record: @SelectedNormalizedForeignCall,
     call_position: u64
-) -> bool {
+) -> bool8 {
     match call_position < instructions.length {
         false -> false,
         true -> {
@@ -1202,7 +1202,7 @@ machine copy_result_slice(
                 true -> {
                     let in_val: VirtualRegister = virtual_registers[in_idx];
                     let out_val: VirtualRegister = virtual_registers[out_idx];
-                    let origin_ok: bool = match in_val.origin.kind == ORIGIN_INSTRUCTION_RESULT {
+                    let origin_ok: bool8 = match in_val.origin.kind == ORIGIN_INSTRUCTION_RESULT {
                         true ->
                             instruction.provenance.value_count == 1u64 && instruction.provenance.values[0u64] == in_val.origin.source_value && out_val.origin.kind == ORIGIN_INSTRUCTION_RESULT
                                 && out_val.origin.instruction == instruction.id && out_val.origin.source_value == in_val.origin.source_value,
@@ -1228,7 +1228,7 @@ machine follow_copies_slice(
     virtual_registers: @[VirtualRegister],
     instructions: @[SelectedInstruction],
     state: @mutable CopyCursorState
-) -> bool {
+) -> bool8 {
     let start_cursor: u64 = state.cursor;
     match start_cursor <= instructions.length && state.result_register_count <= MAX_RESULT_REGISTERS {
         false -> false,
@@ -1244,7 +1244,7 @@ machine follow_copies_slice(
         instructions: @[SelectedInstruction],
         state: @mutable CopyCursorState,
         cursor: u64
-    ) -> bool
+    ) -> bool8
         requires cursor <= instructions.length
         requires state.result_register_count <= MAX_RESULT_REGISTERS
         terminates by instructions.length - cursor {
@@ -1298,7 +1298,7 @@ machine collect_structural_registers_slice(
     placement: @ResultPlacement,
     structural_place: u32,
     state: @mutable CopyCursorState
-) -> bool {
+) -> bool8 {
     let loc_count: u64 = placement.location_count;
     match loc_count > 0u64 && loc_count <= MAX_RESULT_REGISTERS && call.operand_count <= MAX_OPERANDS && call.operand_count >= loc_count {
         false -> false,
@@ -1318,7 +1318,7 @@ machine collect_structural_registers_slice(
         loc_count: u64,
         idx: u64,
         state: @mutable CopyCursorState
-    ) -> bool
+    ) -> bool8
         requires loc_count <= MAX_RESULT_REGISTERS
         requires idx <= loc_count
         requires base <= MAX_OPERANDS
@@ -1433,14 +1433,14 @@ machine resolve_operation_call_slice(
 ) -> ReturnTransport
     requires call_position < instructions.length {
     let operation: u32 = record.invocation_site_operation;
-    let indirect_scalar: bool = record.result_kind == RESULT_KIND_SCALAR && record.has_result_placement && record.result_placement.location_count == 1u64
+    let indirect_scalar: bool8 = record.result_kind == RESULT_KIND_SCALAR && record.has_result_placement && record.result_placement.location_count == 1u64
         && record.result_placement.locations[0u64].kind == LOCATION_INDIRECT;
 
     mutable state: CopyCursorState;
     state.cursor = call_position + 1u64;
     state.result_register_count = 0u64;
 
-    let init_ok: bool = match indirect_scalar {
+    let init_ok: bool8 = match indirect_scalar {
         true -> validate_indirect_destination_slice(virtual_registers, local_storage_slots, instructions, record, call_position),
         false ->
             match record.result_kind == RESULT_KIND_SCALAR {
@@ -1493,9 +1493,9 @@ machine resolve_operation_call_slice(
     match init_ok && follow_copies_slice(virtual_registers, instructions, @mutable state) {
         false -> invalid_return_transport(),
         true -> {
-            mutable has_restore: bool = false;
+            mutable has_restore: bool8 = false;
             mutable restore_pos: u64 = 0u64;
-            let restore_ok: bool = match record.requires_floating_control_preservation {
+            let restore_ok: bool8 = match record.requires_floating_control_preservation {
                 false -> true,
                 true ->
                     match state.cursor < instructions.length {
@@ -1518,7 +1518,7 @@ machine resolve_operation_call_slice(
             match restore_ok {
                 false -> invalid_return_transport(),
                 true -> {
-                    let indirect_ok: bool = match indirect_scalar {
+                    let indirect_ok: bool8 = match indirect_scalar {
                         false -> true,
                         true ->
                             match state.cursor < instructions.length {
@@ -1665,7 +1665,7 @@ machine collect_structural_registers_into_slice(
     placement_locations: @[ValueLocation],
     structural_place: u32,
     result_registers_out: @mutable [u32]
-) -> bool {
+) -> bool8 {
     let loc_count: u64 = placement_locations.length;
     match loc_count > 0u64 && call_operands.length >= loc_count && result_registers_out.length >= loc_count {
         false -> false,
@@ -1685,7 +1685,7 @@ machine collect_structural_registers_into_slice(
         loc_count: u64,
         idx: u64,
         result_registers_out: @mutable [u32]
-    ) -> bool
+    ) -> bool8
         requires loc_count <= placement_locations.length
         requires loc_count <= result_registers_out.length
         requires base <= call_operands.length
@@ -1800,11 +1800,11 @@ machine resolve_operation_call_into_slice(
 ) -> ReturnTransportHeader
     requires call_position < instructions.length {
     let operation: u32 = record.invocation_site_operation;
-    let indirect_scalar: bool = record.result_kind == RESULT_KIND_SCALAR && record.has_result_placement && placement_locations.length == 1u64
+    let indirect_scalar: bool8 = record.result_kind == RESULT_KIND_SCALAR && record.has_result_placement && placement_locations.length == 1u64
         && placement_locations[0u64].kind == LOCATION_INDIRECT;
 
     mutable result_count: u64 = 0u64;
-    let init_ok: bool = match indirect_scalar {
+    let init_ok: bool8 = match indirect_scalar {
         true ->
             match call_operands.length >= 1u64 {
                 false -> false,
@@ -1883,7 +1883,7 @@ machine resolve_operation_call_into_slice(
                     mutable cursor: u64 = after_init.value;
                     mutable header_flags: u64 = TRANSPORT_FLAG_VALID;
                     mutable restore_pos: u64 = 0u64;
-                    let restore_ok: bool = match record.requires_floating_control_preservation {
+                    let restore_ok: bool8 = match record.requires_floating_control_preservation {
                         false -> true,
                         true ->
                             match cursor < instructions.length {
@@ -1918,7 +1918,7 @@ machine resolve_operation_call_into_slice(
                     match restore_ok {
                         false -> invalid_return_transport_header(),
                         true -> {
-                            let indirect_ok: bool = match indirect_scalar {
+                            let indirect_ok: bool8 = match indirect_scalar {
                                 false -> true,
                                 true ->
                                     match cursor < instructions.length {
@@ -2071,7 +2071,7 @@ public machine save_position_slice(
             operation: u32,
             limit: u64,
             idx: u64,
-            found: bool,
+            found: bool8,
             found_pos: u64
         ) -> LookupU64
             requires limit <= instructions.length
@@ -2098,7 +2098,7 @@ public machine save_position_slice(
         instructions: @[SelectedInstruction],
         operation: u32,
         start: u64
-    ) -> bool
+    ) -> bool8
         requires start <= instructions.length {
         loop (instructions, operation, start)
 
@@ -2106,7 +2106,7 @@ public machine save_position_slice(
             instructions: @[SelectedInstruction],
             operation: u32,
             idx: u64
-        ) -> bool
+        ) -> bool8
             requires idx <= instructions.length
             terminates by instructions.length - idx {
             match idx < instructions.length {
@@ -2131,7 +2131,7 @@ public machine save_position_slice(
         idx: u64,
         call_position: u64,
         rows: @SpillRows
-    ) -> bool
+    ) -> bool8
         requires call_position < instructions.length
         requires idx <= call_position
         terminates by call_position - idx {
@@ -2197,7 +2197,7 @@ public machine reloads_argument_slice(
     rows: @SpillRows,
     source: u32,
     scalar_type: u8
-) -> bool {
+) -> bool8 {
     match position < instructions.length {
         false -> false,
         true -> {
@@ -2234,7 +2234,7 @@ public machine reloads_argument(
     rows: @SpillRows,
     source: u32,
     scalar_type: u8
-) -> bool {
+) -> bool8 {
     match block.instruction_count <= MAX_BLOCK_INSTRUCTIONS && function.virtual_register_count <= MAX_VIRTUAL_REGISTERS && function.local_storage_slot_count <= MAX_LOCAL_SLOTS
             && function.memory_access_count <= MAX_MEMORY_ACCESSES {
         false -> false,

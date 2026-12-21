@@ -36,7 +36,7 @@ public const SCALAR_TYPE_INVALID: u8 = 255;
 
 public machine integer_type(
     bits: u16,
-    signed: bool
+    signed: bool8
 ) -> u8 {
     transition bits >= 1 && bits <= 64 {
         false -> SCALAR_TYPE_INVALID,
@@ -52,7 +52,7 @@ public machine integer_type(
 
 public machine is_integer(
     ty: u8
-) -> bool {
+) -> bool8 {
     ty >= SCALAR_TYPE_U64 && ty <= 129
 }
 
@@ -67,7 +67,7 @@ public machine integer_bits(
 
 public machine signed_integer(
     ty: u8
-) -> bool {
+) -> bool8 {
     is_integer(ty) && (ty & 1) != 0
 }
 
@@ -107,7 +107,7 @@ public const ABSTRACT_OP_INTEGER_ARITHMETIC: u8 = 26u8;
 
 public machine scalar_constant(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == ADMIT_OP_CONST_INT || kind == ADMIT_OP_CONST_BOOL
 }
 
@@ -124,14 +124,14 @@ public const ADMIT_OP_FRAME_ADDRESS: u8 = 32;
 
 public machine is_scalar_bit_op(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == ADMIT_OP_LEADING_ZEROS || kind == ADMIT_OP_TRAILING_ZEROS || kind == ADMIT_OP_SWAP_BYTES
 }
 
 public machine valid_scalar_bit_op(
     kind: u8,
     scalar_type: u8
-) -> bool {
+) -> bool8 {
     let bits: u16 = integer_bits(scalar_type);
     is_scalar_bit_op(kind) && !signed_integer(scalar_type) && (bits == 8 || bits == 16 || bits == 32 || bits == 64)
 }
@@ -143,7 +143,7 @@ public data IntegerConversion [copy] {
 
 public machine integer_conversion(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == ADMIT_OP_INTEGER_EXACT_CAST || kind == ADMIT_OP_INTEGER_WIDEN
 }
 
@@ -153,7 +153,7 @@ public machine valid_integer_conversion(
     source: u8,
     target: u8,
     obligation: u64
-) -> bool {
+) -> bool8 {
     let from_bits: u16 = integer_bits(source);
     let to_bits: u16 = integer_bits(target);
     match {
@@ -185,12 +185,12 @@ public data TrappingInteger [copy] {
 // The result supplies the shifted value type. The count is independent.
 public data IntegerShiftSite [copy] {
     count_type: u8;
-    right: bool;
+    right: bool8;
 }
 
 public machine empty_shift_site(
     site: IntegerShiftSite
-) -> bool {
+) -> bool8 {
     site.count_type == SCALAR_TYPE_UNIT && !site.right
 }
 
@@ -199,9 +199,9 @@ public machine valid_trapping_integer(
     site: TrappingInteger,
     result_type: u8,
     right_value_id: u64
-) -> bool {
-    let convert: bool = site.primitive == TRAPPING_CONVERT;
-    let shift: bool = site.primitive == TRAPPING_SHIFT_LEFT || site.primitive == TRAPPING_SHIFT_RIGHT;
+) -> bool8 {
+    let convert: bool8 = site.primitive == TRAPPING_CONVERT;
+    let shift: bool8 = site.primitive == TRAPPING_SHIFT_LEFT || site.primitive == TRAPPING_SHIFT_RIGHT;
     psi_operation != 0 && site.primitive >= TRAPPING_ADD && site.primitive <= TRAPPING_CONVERT && convert == (right_value_id == 0) && is_integer(result_type)
         && is_integer(site.operand_type) && (convert || shift || site.operand_type == result_type)
 }
@@ -242,14 +242,14 @@ public const MAX_ABSTRACT_BLOCKS: u64 = 2048u64;
 public const MAX_ABSTRACT_CALL_ARGS: u64 = |call_defs|::MAX_SCALAR_PARAMETERS;
 
 public data AdmittedCallingPolicyInput [copy] {
-    has_declaration: bool;
+    has_declaration: bool8;
     declaration_identifier: u64;
     instance_count: u64;
-    declared_default_eligible: bool;
+    declared_default_eligible: bool8;
     abi_identifier: u64;
     declaring_application_identifier: u64;
     owner_application_identifier: u64;
-    has_owner_filter: bool;
+    has_owner_filter: bool8;
     binding_kind: u8;
     entry_control: u8;
     syscall_immediate: u32;
@@ -269,9 +269,9 @@ public data AdmittedCallingPolicyInput [copy] {
 public data AdmittedEntryCustodyInput [copy] {
     custody_kind: u32;
     custody_package_id: u32;
-    trait_has_package: bool;
+    trait_has_package: bool8;
     trait_package_id: u32;
-    slot_has_boundary_schema: bool;
+    slot_has_boundary_schema: bool8;
     slot_boundary_schema_id: u32;
     trait_name_id: u32;
     boundary_kind: u64;
@@ -349,8 +349,8 @@ public data ScalarComparison [copy] {
 public machine valid_comparison(
     operands: ScalarComparison,
     result: u8,
-    immediate: bool
-) -> bool {
+    immediate: bool8
+) -> bool8 {
     let left: u8 = operands.left_type;
     let right: u8 = operands.right_type;
     match {
@@ -376,7 +376,7 @@ public data CallArguments {
 public machine contains_arguments(
     table: @CallArguments,
     span: CallArgumentSpan
-) -> bool
+) -> bool8
     ensures !result || (span.start <= table.values.length && span.count <= table.values.length - span.start) {
     transition {
         span.start > table.values.length || span.count > table.values.length - span.start -> false,
@@ -412,8 +412,8 @@ public data AdmittedOpInput [copy] {
     register_class: u8;
     left_value_id: u64;
     right_value_id: u64;
-    has_immediate: bool;
-    immediate_negative: bool;
+    has_immediate: bool8;
+    immediate_negative: bool8;
     immediate_magnitude: u64;
     overflow_policy: u8;
     conversion_source_type: u8;
@@ -427,15 +427,15 @@ public data AdmittedOpInput [copy] {
     storage_actual_access: u8;
     storage_multiplicity: u8;
     storage_place_kind: u8;
-    storage_has_unique_decl: bool;
+    storage_has_unique_decl: bool8;
     local_storage_bytes: u16;
     storage_byte_offset: u32;
     storage_access_bytes: u8;
-    storage_direct_offset_required: bool;
+    storage_direct_offset_required: bool8;
     storage_path_len: u8;
     storage_path_0: u32;
     storage_path_1: u32;
-    alias_check_active: bool;
+    alias_check_active: bool8;
     alias_other_path_len: u8;
     alias_other_path_0: u32;
     alias_other_path_1: u32;
@@ -501,8 +501,8 @@ public data AbstractOperationEntry [copy] {
     register_class: u8;
     left_value_id: u64;
     right_value_id: u64;
-    has_immediate: bool;
-    immediate_negative: bool;
+    has_immediate: bool8;
+    immediate_negative: bool8;
     immediate_magnitude: u64;
     arithmetic: |integer|::IntegerArithmetic;
     conversion: IntegerConversion;
@@ -515,7 +515,7 @@ public data AbstractOperationEntry [copy] {
     local_storage_bytes: u16;
     storage_byte_offset: u32;
     storage_access_bytes: u8;
-    storage_direct_offset_required: bool;
+    storage_direct_offset_required: bool8;
     storage_window_root_kind: u8;
 }
 
@@ -534,7 +534,7 @@ public data AbstractOperationProgram {
     bindings: ScalarBindings;
     arguments: CallArguments;
     facts: OperationFacts;
-    admitted: bool;
+    admitted: bool8;
     refusal_code: u32;
     refusal_site: u64;
     target_arch: u8;

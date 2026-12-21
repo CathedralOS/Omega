@@ -18,7 +18,7 @@ public machine run_control_flow_and_calls_test<const Test: ControlFlowAndCallsTe
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -382,7 +382,7 @@ public machine test_single_pass_topological_and_arrival_relower()
     mutable in_offsets: [u64; 5];
     mutable cursors: [u64; 4];
     mutable incoming: [u64; 5];
-    mutable seen: [bool; 4];
+    mutable seen: [bool8; 4];
     let adj: |cfc|::CfgAdjacency = |cfc|::build_cfg_adjacency(
         @blocks[..],
         @targets[..],
@@ -1008,7 +1008,7 @@ public machine test_empty_block_params_and_missing_call_evidence()
     reaches none {
     // 1. call_routing.omg (zeroed placement request fails closed)
     mutable place_req: |cr|::PublishedScalarPlacementRequest;
-    let p_ok: bool = |cr|::validate_published_scalar_result_placement(place_req);
+    let p_ok: bool8 = |cr|::validate_published_scalar_result_placement(place_req);
     require_true(!p_ok);
     place_req.single_register_zero_offset_matches_size = true;
     require_true(|cr|::validate_published_scalar_result_placement(place_req));
@@ -1026,7 +1026,7 @@ public machine test_empty_block_params_and_missing_call_evidence()
 
     // 4. terminator.omg (zeroed cleanup action request)
     mutable creq: |term|::CleanupActionRequest;
-    let c_ok: bool = |term|::validate_plain_home_cleanup_action(creq);
+    let c_ok: bool8 = |term|::validate_plain_home_cleanup_action(creq);
     require_true(!c_ok);
     creq.has_owned_root_type = true;
     require_true(|term|::validate_plain_home_cleanup_action(creq));
@@ -1042,7 +1042,7 @@ public machine test_dom_euler_tour_and_dominating_storage_scope_and_fail_closed(
     mutable tin: [u32; 5] = zero_value::<[u32; 5]>();
     mutable tout: [u32; 5] = zero_value::<[u32; 5]>();
     mutable stk_b: [u32; 10] = zero_value::<[u32; 10]>();
-    mutable stk_e: [bool; 10] = zero_value::<[bool; 10]>();
+    mutable stk_e: [bool8; 10] = zero_value::<[bool8; 10]>();
 
     require_true(|cfc|::compute_dom_euler_tour(
         @child_offsets[..],
@@ -1157,7 +1157,7 @@ public machine test_unbounded_cfg_adjacency_csr_and_topological_schedule()
     // Valid topological order [0, 1, ..., 23] passes O(B+E) single-pass verifier.
     mutable order: [u64; 24];
     init_identity_order(@mutable order[..], 0u64);
-    mutable seen: [bool; 24];
+    mutable seen: [bool8; 24];
     require_true(|cfc|::schedule_is_single_pass_topological(ok_sum.entry_position, @in_offsets[..], @incoming[..], @order[..], 24u64, @mutable seen[..]));
 
     // Negative twin 1: swapping merge block 23 before predecessor 22 fails topological check.

@@ -13,7 +13,7 @@ public machine run_internal_calls_test<const Test: InternalCallsTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

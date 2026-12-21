@@ -62,9 +62,9 @@ public data TransferInstRow [copy] {
     uses: u32;
     imm_value: u64;
     mask_width: u8;
-    has_bytes: bool;
+    has_bytes: bool8;
     encoded_bytes: u32;
-    clobbers_flags: bool;
+    clobbers_flags: bool8;
 }
 
 public data TransferPremiseLiteral [copy] {
@@ -111,7 +111,7 @@ public data TransferWorkspace {
     classes: [TransferExpr; 64];
     class_count: u64;
     expected_actions: [TransferExpectedAction; 64];
-    written_mask: [bool; 64];
+    written_mask: [bool8; 64];
     seen_ids: [u32; 64];
 }
 
@@ -125,19 +125,19 @@ data TransferSliceCounts [copy] {
 machine expr_equal(
     left: TransferExpr,
     right: TransferExpr
-) -> bool {
+) -> bool8 {
     left.kind == right.kind && left.val0 == right.val0 && left.val1 == right.val1
 }
 
 machine row_reads_reg(
     row: TransferInstRow,
     reg: u32
-) -> bool {
+) -> bool8 {
     (row.read_count >= 1u8 && row.read0 == reg) || (row.read_count >= 2u8 && row.read1 == reg)
 }
 
 machine copy_cost_for_target(
-    target_is_x86: bool
+    target_is_x86: bool8
 ) -> u32 {
     match target_is_x86 {
         true -> 3u32,
@@ -148,7 +148,7 @@ machine copy_cost_for_target(
 // 1:1 port of `transfers.rs::price`.
 public machine transfer_price_row(
     row: TransferInstRow,
-    target_is_x86: bool
+    target_is_x86: bool8
 ) -> TransferPriceResult {
     let copy_cost: u32 = copy_cost_for_target(target_is_x86);
     let expected_cost: u32 = match row.inst_kind == XINST_COPY_I64 && row.read_count == 1u8 {
@@ -179,7 +179,7 @@ public machine transfer_price_row(
 
 machine arm64_two_halfword_literal(
     bits: u64
-) -> bool {
+) -> bool8 {
     let hi48: u64 = bits >> 48u64;
     let hi32: u64 = bits >> 32u64;
     let mid16: u64 = (bits >> 16u64) & 65535u64;
@@ -189,7 +189,7 @@ machine arm64_two_halfword_literal(
 
 machine mixed_row_price(
     row: TransferInstRow,
-    target_is_x86: bool
+    target_is_x86: bool8
 ) -> u32 {
     let copy_cost: u32 = copy_cost_for_target(target_is_x86);
     match row.inst_kind == XINST_COPY_I64 && row.read_count == 1u8 {
@@ -268,7 +268,7 @@ machine mixed_row_price(
 
 machine transfer_mixed_price_loop(
     instructions: @[TransferInstRow],
-    target_is_x86: bool,
+    target_is_x86: bool8,
     inst_index: u64,
     acc: u32
 ) -> TransferPriceResult
@@ -290,15 +290,15 @@ machine transfer_mixed_price_loop(
 // 1:1 port of `transfers.rs::mixed_price`.
 public machine transfer_mixed_price(
     instructions: @[TransferInstRow],
-    target_is_x86: bool
+    target_is_x86: bool8
 ) -> TransferPriceResult {
     transfer_mixed_price_loop(instructions, target_is_x86, 0u64, 0u32)
 }
 
 machine check_effects_slice_loop(
     rows: @[TransferInstRow],
-    target_is_x86: bool,
-    mixed: bool,
+    target_is_x86: bool8,
+    mixed: bool8,
     inst_index: u64
 ) -> u8
     requires inst_index <= rows.length
@@ -307,7 +307,7 @@ machine check_effects_slice_loop(
         false -> XFER_STATUS_OK,
         true -> {
             let row: TransferInstRow = rows[inst_index];
-            let expect_clobber: bool = target_is_x86 && (row.inst_kind == XINST_WRAPPING_SUB || (mixed && (row.inst_kind == XINST_BITWISE_XOR
+            let expect_clobber: bool8 = target_is_x86 && (row.inst_kind == XINST_WRAPPING_SUB || (mixed && (row.inst_kind == XINST_BITWISE_XOR
                 || row.inst_kind == XINST_WRAPPING_MUL || row.inst_kind == XINST_BITWISE_AND_MASK)));
             match row.clobbers_flags != expect_clobber {
                 true -> XFER_STATUS_WRONG_EFFECTS,
@@ -320,8 +320,8 @@ machine check_effects_slice_loop(
 public machine check_transfer_effects(
     original: @[TransferInstRow],
     retained: @[TransferInstRow],
-    target_is_x86: bool,
-    mixed: bool
+    target_is_x86: bool8,
+    mixed: bool8
 ) -> u8 {
     let s0: u8 = check_effects_slice_loop(original, target_is_x86, mixed, 0u64);
     match s0 != XFER_STATUS_OK {
@@ -337,7 +337,7 @@ machine u32_in_prefix_loop(
     count: u64,
     target: u32,
     slot_index: u64
-) -> bool
+) -> bool8
     requires slot_index <= count
     terminates by count - slot_index {
     match slot_index < count && slot_index < values.length {
@@ -371,7 +371,7 @@ machine any_later_reads_reg_loop(
     retained: @[TransferInstRow],
     reg: u32,
     inst_index: u64
-) -> bool
+) -> bool8
     requires inst_index <= retained.length
     terminates by retained.length - inst_index {
     match inst_index < retained.length {
@@ -388,7 +388,7 @@ machine orig_has_inst_id_loop(
     original: @[TransferInstRow],
     target_id: u32,
     inst_index: u64
-) -> bool
+) -> bool8
     requires inst_index <= original.length
     terminates by original.length - inst_index {
     match inst_index < original.length {
@@ -474,7 +474,7 @@ machine find_premise_bits_loop(
     reg: u32,
     slot_index: u64,
     out_bits: @mutable u64
-) -> bool
+) -> bool8
     requires slot_index <= premises.length
     terminates by premises.length - slot_index {
     match slot_index < premises.length {
@@ -495,7 +495,7 @@ public machine verify_single_select_transfer(
     select_row: TransferInstRow,
     placed_row: TransferInstRow,
     premises: @[TransferPremiseLiteral],
-    target_is_x86: bool,
+    target_is_x86: bool8,
     before_bytes: u32,
     after_bytes: u32
 ) -> u8 {
@@ -508,17 +508,17 @@ public machine verify_single_select_transfer(
         true -> 4294967295u64,
         false -> 65535u64
     };
-    let kind_ok: bool = (select_row.inst_kind == XINST_SELECT_EQ || select_row.inst_kind == XINST_SELECT_NE) && select_row.read_count == 2u8 && select_row.read0 != select_row.read1
-        && select_row.uses > 0u32;
+    let kind_ok: bool8 = (select_row.inst_kind == XINST_SELECT_EQ || select_row.inst_kind == XINST_SELECT_NE) && select_row.read_count == 2u8
+        && select_row.read0 != select_row.read1 && select_row.uses > 0u32;
     match !kind_ok {
         true -> XFER_STATUS_WRONG_SELECT_TRANSFER,
         false -> {
             mutable left_bits: u64 = 0u64;
             mutable right_bits: u64 = 0u64;
-            let has_left: bool = find_premise_bits_loop(premises, select_row.read0, 0u64, @mutable left_bits);
-            let has_right: bool = find_premise_bits_loop(premises, select_row.read1, 0u64, @mutable right_bits);
+            let has_left: bool8 = find_premise_bits_loop(premises, select_row.read0, 0u64, @mutable left_bits);
+            let has_right: bool8 = find_premise_bits_loop(premises, select_row.read1, 0u64, @mutable right_bits);
             let placed_price: TransferPriceResult = transfer_price_row(placed_row, target_is_x86);
-            let valid: bool = has_left && has_right && left_bits == right_bits && left_bits <= max_bits && select_row.has_bytes && select_row.encoded_bytes == select_cost
+            let valid: bool8 = has_left && has_right && left_bits == right_bits && left_bits <= max_bits && select_row.has_bytes && select_row.encoded_bytes == select_cost
                 && before_bytes == select_cost && after_bytes == copy_cost && placed_row.inst_kind == XINST_COPY_I64 && placed_price.status == XFER_STATUS_OK
                 && placed_price.total_bytes == copy_cost && placed_row.destination == select_row.destination && placed_row.read_count == 1u8 && placed_row.read0 == select_row.read0
                 && placed_row.instruction_id == select_row.instruction_id && placed_row.uses == 0u32;
@@ -629,7 +629,7 @@ machine count_internal_reads_loop(
 machine build_original_classes_loop(
     original: @[TransferInstRow],
     premises: @[TransferPremiseLiteral],
-    target_is_x86: bool,
+    target_is_x86: bool8,
     inst_index: u64,
     initial_bytes: @mutable u32,
     state_regs: @mutable [u32],
@@ -776,7 +776,7 @@ machine all_uses_are_dead_copies_loop(
     original: @[TransferInstRow],
     source_reg: u32,
     inst_index: u64
-) -> bool
+) -> bool8
     requires inst_index <= original.length
     terminates by original.length - inst_index {
     match inst_index < original.length {
@@ -828,7 +828,7 @@ machine all_sources_in_classes_loop(
     classes: @[TransferExpr],
     class_count: u64,
     slot_index: u64
-) -> bool
+) -> bool8
     requires slot_index <= source_count
     terminates by source_count - slot_index {
     match slot_index < source_count && slot_index < source_exprs.length {
@@ -863,10 +863,10 @@ machine last_read_in_original_loop(
     original: @[TransferInstRow],
     reg: u32,
     inst_index: u64,
-    found: bool,
+    found: bool8,
     best_pos: u64,
     out_pos: @mutable u64
-) -> bool
+) -> bool8
     requires inst_index <= original.length
     terminates by original.length - inst_index {
     match inst_index < original.length {
@@ -910,10 +910,10 @@ machine scan_class_sources_loop(
     output_count: u64,
     source_index: u64,
     alt_count: @mutable u64,
-    has_latest: @mutable bool,
+    has_latest: @mutable bool8,
     latest_limit: @mutable u64,
     latest_reg: @mutable u32,
-    tied: @mutable bool
+    tied: @mutable bool8
 )
     requires source_index <= source_count
     terminates by source_count - source_index {
@@ -973,7 +973,7 @@ machine scan_class_sources_loop(
 machine any_original_zero_materialize_loop(
     original: @[TransferInstRow],
     inst_index: u64
-) -> bool
+) -> bool8
     requires inst_index <= original.length
     terminates by original.length - inst_index {
     match inst_index < original.length {
@@ -988,9 +988,9 @@ machine any_original_zero_materialize_loop(
 
 machine build_expected_actions_loop(
     original: @[TransferInstRow],
-    target_is_x86: bool,
+    target_is_x86: bool8,
     class_index: u64,
-    merged: @mutable bool,
+    merged: @mutable bool8,
     source_regs: @[u32],
     source_exprs: @[TransferExpr],
     source_count: u64,
@@ -1009,10 +1009,10 @@ machine build_expected_actions_loop(
         true -> {
             let class_expr: TransferExpr = classes[class_index];
             mutable alt_count: u64 = 0u64;
-            mutable has_latest: bool = false;
+            mutable has_latest: bool8 = false;
             mutable latest_limit: u64 = 0u64;
             mutable latest_reg: u32 = 0u32;
-            mutable tied: bool = false;
+            mutable tied: bool8 = false;
             scan_class_sources_loop(
                 original,
                 class_expr,
@@ -1084,7 +1084,7 @@ machine build_expected_actions_loop(
                                 }
                             },
                         false -> {
-                            let lit_ok: bool = match class_expr.kind == EXPR_LITERAL {
+                            let lit_ok: bool8 = match class_expr.kind == EXPR_LITERAL {
                                 false -> true,
                                 true -> {
                                     match alt_count > 1u64 {
@@ -1168,7 +1168,7 @@ machine build_expected_actions_loop(
 }
 
 machine clear_written_mask_loop(
-    mask: @mutable [bool],
+    mask: @mutable [bool8],
     count: u64,
     slot_index: u64
 )
@@ -1184,12 +1184,12 @@ machine clear_written_mask_loop(
 }
 
 machine any_written_output_at_or_after_loop(
-    written_mask: @[bool],
+    written_mask: @[bool8],
     output_positions: @[u64],
     output_count: u64,
     pos_limit: u64,
     slot_index: u64
-) -> bool
+) -> bool8
     requires slot_index <= output_count
     terminates by output_count - slot_index {
     match slot_index < output_count && slot_index < written_mask.length && slot_index < output_positions.length {
@@ -1208,7 +1208,7 @@ machine check_retained_read_order(
     output_regs: @[u32],
     output_positions: @[u64],
     output_count: u64,
-    written_mask: @[bool]
+    written_mask: @[bool8]
 ) -> u8 {
     let prod: u64 = find_reg_in_slice_loop(output_regs, output_count, source_reg, 0u64);
     match prod < output_count && prod < written_mask.length {
@@ -1219,7 +1219,7 @@ machine check_retained_read_order(
             },
         false -> {
             mutable last_pos: u64 = 0u64;
-            let found: bool = last_read_in_original_loop(original, source_reg, 0u64, false, 0u64, @mutable last_pos);
+            let found: bool8 = last_read_in_original_loop(original, source_reg, 0u64, false, 0u64, @mutable last_pos);
             match !found {
                 true -> XFER_STATUS_MISSING_RAW_INPUT,
                 false ->
@@ -1235,7 +1235,7 @@ machine check_retained_read_order(
 machine verify_retained_dataflow_loop(
     original: @[TransferInstRow],
     retained: @[TransferInstRow],
-    target_is_x86: bool,
+    target_is_x86: bool8,
     inst_index: u64,
     retained_bytes: @mutable u32,
     output_regs: @[u32],
@@ -1243,7 +1243,7 @@ machine verify_retained_dataflow_loop(
     output_roots: @[u64],
     output_count: u64,
     expected_actions: @[TransferExpectedAction],
-    written_mask: @mutable [bool]
+    written_mask: @mutable [bool8]
 ) -> u8
     requires inst_index <= retained.length
     terminates by retained.length - inst_index {
@@ -1284,7 +1284,7 @@ machine verify_retained_dataflow_loop(
                                                         false -> TransferExpectedAction { inst_kind: 255u8, read_count: 0u8, read0: 0u32, read1: 0u32 }
                                                     }
                                             };
-                                            let reads_match: bool = row.read_count == expected.read_count && (row.read_count < 1u8 || row.read0 == expected.read0)
+                                            let reads_match: bool8 = row.read_count == expected.read_count && (row.read_count < 1u8 || row.read0 == expected.read0)
                                                 && (row.read_count < 2u8 || row.read1 == expected.read1);
                                             match row.inst_kind != expected.inst_kind || !reads_match || written_mask[out_idx] {
                                                 true -> XFER_STATUS_UNAUTHORIZED_TRANSFER,
@@ -1354,7 +1354,7 @@ machine verify_retained_dataflow_loop(
 machine any_retained_uses_loop(
     retained: @[TransferInstRow],
     inst_index: u64
-) -> bool
+) -> bool8
     requires inst_index <= retained.length
     terminates by retained.length - inst_index {
     match inst_index < retained.length {
@@ -1371,7 +1371,7 @@ machine verify_copy_propagation_transfer_core(
     original: @[TransferInstRow],
     retained: @[TransferInstRow],
     premises: @[TransferPremiseLiteral],
-    target_is_x86: bool,
+    target_is_x86: bool8,
     before_bytes: u32,
     after_bytes: u32,
     state_regs: @mutable [u32],
@@ -1383,7 +1383,7 @@ machine verify_copy_propagation_transfer_core(
     output_roots: @mutable [u64],
     classes: @mutable [TransferExpr],
     expected_actions: @mutable [TransferExpectedAction],
-    written_mask: @mutable [bool],
+    written_mask: @mutable [bool8],
     counts: @mutable TransferSliceCounts
 ) -> TransferVerifyResult {
     counts.state_count = 0u64;
@@ -1466,7 +1466,7 @@ machine verify_copy_propagation_transfer_core(
                                                         output_count: counts.output_count
                                                     },
                                                 false -> {
-                                                    mutable merged: bool = false;
+                                                    mutable merged: bool8 = false;
                                                     let act_status: u8 = build_expected_actions_loop(
                                                         original,
                                                         target_is_x86,
@@ -1553,7 +1553,7 @@ public machine verify_copy_propagation_transfer_slice(
     original: @[TransferInstRow],
     retained: @[TransferInstRow],
     premises: @[TransferPremiseLiteral],
-    target_is_x86: bool,
+    target_is_x86: bool8,
     before_bytes: u32,
     after_bytes: u32,
     state_regs: @mutable [u32],
@@ -1565,7 +1565,7 @@ public machine verify_copy_propagation_transfer_slice(
     output_roots: @mutable [u64],
     classes: @mutable [TransferExpr],
     expected_actions: @mutable [TransferExpectedAction],
-    written_mask: @mutable [bool]
+    written_mask: @mutable [bool8]
 ) -> TransferVerifyResult {
     mutable counts: TransferSliceCounts = TransferSliceCounts {
         state_count: 0u64,
@@ -1599,7 +1599,7 @@ public machine verify_copy_propagation_transfer(
     original: @[TransferInstRow],
     retained: @[TransferInstRow],
     premises: @[TransferPremiseLiteral],
-    target_is_x86: bool,
+    target_is_x86: bool8,
     before_bytes: u32,
     after_bytes: u32,
     ws: @mutable TransferWorkspace
@@ -1680,10 +1680,10 @@ machine check_copy_destinations(
     original: @[TransferInstRow],
     retained: @[TransferInstRow],
     rows: @[TransferInstRow],
-    original_side: bool,
-    minimum: bool,
+    original_side: bool8,
+    minimum: bool8,
     position: u64
-) -> bool
+) -> bool8
     requires position <= rows.length
     terminates by rows.length - position {
     match position < rows.length {
@@ -1691,15 +1691,15 @@ machine check_copy_destinations(
         true -> {
             let row: TransferInstRow = rows[position];
             let destination: u32 = row.destination;
-            let supported: bool = (row.inst_kind == XINST_COPY_I64 && row.read_count == 1u8) || (row.inst_kind == XINST_MATERIALIZE_U64 && row.read_count == 0u8);
-            let repeated: bool = find_orig_by_dest_loop(rows, destination, 0u64) != position;
+            let supported: bool8 = (row.inst_kind == XINST_COPY_I64 && row.read_count == 1u8) || (row.inst_kind == XINST_MATERIALIZE_U64 && row.read_count == 0u8);
+            let repeated: bool8 = find_orig_by_dest_loop(rows, destination, 0u64) != position;
             let owner: u64 = find_orig_by_dest_loop(original, destination, 0u64);
             let internal: u32 = count_internal_reads_loop(original, destination, 0u64, 0u32);
-            let dead: bool = owner < original.length && original[owner].uses == internal;
+            let dead: bool8 = owner < original.length && original[owner].uses == internal;
             let before: TransferExpr = copy_source(original, original.length, destination);
             let after: TransferExpr = copy_source(retained, retained.length, destination);
-            let unchanged: bool = before.kind == EXPR_INPUT && before.val0 == destination as u64;
-            let valid: bool = supported && !row.clobbers_flags && (dead || expr_equal(before, after)) && (!original_side || (!repeated && row.uses >= internal))
+            let unchanged: bool8 = before.kind == EXPR_INPUT && before.val0 == destination as u64;
+            let valid: bool8 = supported && !row.clobbers_flags && (dead || expr_equal(before, after)) && (!original_side || (!repeated && row.uses >= internal))
                 && (original_side || (row.uses == 0u32 && (!minimum || (!repeated && !dead && !unchanged))));
             match valid {
                 false -> false,
@@ -1712,8 +1712,8 @@ machine check_copy_destinations(
 public machine verify_copy_program_unbounded(
     original: @[TransferInstRow],
     retained: @[TransferInstRow],
-    minimum: bool
-) -> bool {
+    minimum: bool8
+) -> bool8 {
     original.length > 0u64 && check_copy_destinations(original, retained, original, true, minimum, 0u64) && check_copy_destinations(
         original,
         retained,
@@ -1727,7 +1727,7 @@ public machine verify_copy_program_unbounded(
 public machine verify_copy_program(
     original: @[TransferInstRow],
     retained: @[TransferInstRow],
-    minimum: bool
-) -> bool {
+    minimum: bool8
+) -> bool8 {
     original.length <= XFER_MAX_ITEMS && retained.length <= XFER_MAX_ITEMS && verify_copy_program_unbounded(original, retained, minimum)
 }

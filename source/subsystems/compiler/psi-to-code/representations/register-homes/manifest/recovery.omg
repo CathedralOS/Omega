@@ -62,7 +62,7 @@ public data FunctionRegisterHomes [copy] {
 }
 
 public data OptIndex [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -102,7 +102,7 @@ public data PressureResident [copy] {
 public data PressureContender [copy] {
     virtual_register: u32;
     exclusive_end: u32;
-    has_reclaimed_view: bool;
+    has_reclaimed_view: bool8;
     reclaimed_view: u16;
 }
 
@@ -156,7 +156,7 @@ public data PressureRematerializationAction [copy] {
     reclaimed_view: u16;
     original_materialize: u32;
     source_value: u64;
-    value_signed: bool;
+    value_signed: bool8;
     value_bits: u64;
     rewrites: |rv|::SliceRange;
     fresh_materialize: u32;
@@ -176,12 +176,12 @@ public data PressureRecoveryClassification [copy] {
     class_id: u16;
     origin_kind: u8;
     origin_index: u32;
-    has_definition_site: bool;
+    has_definition_site: bool8;
     definition_site: |prov|::ValueDefinitionSite;
     classification_kind: u8;
     defining_instruction: u32;
     source_value: u64;
-    value_signed: bool;
+    value_signed: bool8;
     value_bits: u64;
     provenance_kind: u8;
     future_uses: |rv|::SliceRange;
@@ -191,7 +191,7 @@ public data PressureRecoveryClassification [copy] {
 public data FunctionRecoveryClassification [copy] {
     machine: u64;
 
-    has_classification: bool;
+    has_classification: bool8;
     classification_index: u64;
 }
 
@@ -221,7 +221,7 @@ public data SpillChoice [copy] {
 public data FunctionSpillChoices [copy] {
     machine: u64;
 
-    has_choice: bool;
+    has_choice: bool8;
     choice_index: u64;
 }
 
@@ -238,7 +238,7 @@ public data SpillChoicePlan [copy] {
 public data FunctionPressureRematerialization [copy] {
     machine: u64;
 
-    has_action: bool;
+    has_action: bool8;
     action_index: u64;
 }
 
@@ -296,7 +296,7 @@ public machine lookup_function_homes(
 public machine fixed_view_copy_destination_eq(
     a: @FixedViewCopyDestination,
     b: @FixedViewCopyDestination
-) -> bool {
+) -> bool8 {
     a.site.kind == b.site.kind && a.site.position == b.site.position && a.site.point == b.site.point && a.site.instruction == b.site.instruction
         && a.site.operand == b.site.operand && a.site.access == b.site.access && a.block == b.block && a.view == b.view
 }
@@ -304,7 +304,7 @@ public machine fixed_view_copy_destination_eq(
 machine fixed_view_copy_dest_slice_eq(
     a: @[FixedViewCopyDestination],
     b: @[FixedViewCopyDestination]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         true -> walk(a, b, 0u64),
         _ -> false
@@ -314,7 +314,7 @@ machine fixed_view_copy_dest_slice_eq(
         a: @[FixedViewCopyDestination],
         b: @[FixedViewCopyDestination],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= a.length
         requires a.length == b.length
         terminates by a.length - i {
@@ -334,7 +334,7 @@ public machine fixed_view_copy_eq(
     b: @FixedViewCopy,
     dests_a: @[FixedViewCopyDestination],
     dests_b: @[FixedViewCopyDestination]
-) -> bool {
+) -> bool8 {
     match a.function_index == b.function_index && a.machine == b.machine && a.source_virtual_register == b.source_virtual_register && a.source_value == b.source_value
             && a.source_definition_site.kind == b.source_definition_site.kind && a.source_definition_site.block == b.source_definition_site.block
             && a.source_definition_site.position_or_node == b.source_definition_site.position_or_node && a.from_view == b.from_view && a.to_view == b.to_view
@@ -351,7 +351,7 @@ machine fixed_view_copy_slice_eq(
     b: @[FixedViewCopy],
     dests_a: @[FixedViewCopyDestination],
     dests_b: @[FixedViewCopyDestination]
-) -> bool {
+) -> bool8 {
     match a.length == b.length {
         true -> walk(a, b, dests_a, dests_b, 0u64),
         _ -> false
@@ -363,7 +363,7 @@ machine fixed_view_copy_slice_eq(
         dests_a: @[FixedViewCopyDestination],
         dests_b: @[FixedViewCopyDestination],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= a.length
         requires a.length == b.length
         terminates by a.length - i {
@@ -381,7 +381,7 @@ machine fixed_view_copy_slice_eq(
 public machine fixed_view_copy_plan_headers_eq(
     a: @FixedViewCopyPlanHeader,
     b: @FixedViewCopyPlanHeader
-) -> bool {
+) -> bool8 {
     a.policy == b.policy && |bud|::budget_equals(a.budget, b.budget) && a.usage.rule_evaluations == b.usage.rule_evaluations && a.usage.candidates == b.usage.candidates
         && a.usage.validation_steps == b.usage.validation_steps && a.usage.commits == b.usage.commits && a.usage.iterations == b.usage.iterations
         && |man|::digest32_eq(@a.register_environment, @b.register_environment) && |man|::digest32_eq(@a.allocator_availability, @b.allocator_availability)
@@ -395,7 +395,7 @@ public machine fixed_view_copy_plan_eq(
     copies_b: @[FixedViewCopy],
     dests_a: @[FixedViewCopyDestination],
     dests_b: @[FixedViewCopyDestination]
-) -> bool {
+) -> bool8 {
     match fixed_view_copy_plan_headers_eq(a, b) && |rv|::range_valid(a.copies, copies_a.length) && |rv|::range_valid(b.copies, copies_b.length) {
         true -> fixed_view_copy_slice_eq(@copies_a[a.copies.start..a.copies.end], @copies_b[b.copies.start..b.copies.end], dests_a, dests_b),
         _ -> false

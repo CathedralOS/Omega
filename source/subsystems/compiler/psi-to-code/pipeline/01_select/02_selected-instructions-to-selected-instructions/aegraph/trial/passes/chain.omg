@@ -11,7 +11,7 @@ public const CHAIN_LIMIT: u64 = 8u64;
 public const CHAIN_CAPACITY: u64 = 16u64;
 
 public data CopyEdge [copy] {
-    is_copy: bool;
+    is_copy: bool8;
     source: u32;
     destination: u32;
 }
@@ -39,7 +39,7 @@ public machine chain_matches(
     input_len: u64,
     output: @[CopyEdge],
     output_len: u64
-) -> bool
+) -> bool8
     requires input_len <= input.length && output_len <= output.length {
     match input_len < 2u64 || input_len > 4u64 || input_len != output_len {
         true -> false,
@@ -52,7 +52,7 @@ public machine chain_matches(
         src: u32,
         dst: u32,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires len <= rows.length && index <= len
         terminates by len - index {
         transition index < len {
@@ -75,14 +75,14 @@ public machine chain_matches(
         src: u32,
         first_dst: u32,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires input_len <= input.length && output_len <= output.length && index <= input_len
         terminates by input_len - index {
         transition index < input_len {
             false -> false,
             true -> {
                 let row: CopyEdge = input[index];
-                let ok: bool = row.is_copy && row.source == src && row.destination != first_dst && has_edge(
+                let ok: bool8 = row.is_copy && row.source == src && row.destination != first_dst && has_edge(
                     output,
                     output_len,
                     first_dst,
@@ -103,14 +103,14 @@ public machine chain_matches(
         output: @[CopyEdge],
         output_len: u64,
         index: u64
-    ) -> bool
+    ) -> bool8
         requires input_len <= input.length && output_len <= output.length && index <= input_len
         terminates by input_len - index {
         transition index < input_len {
             false -> false,
             true -> {
                 let row: CopyEdge = input[index];
-                let ok: bool = row.is_copy && has_edge(output, output_len, row.source, row.destination, 0u64) && scan_second(
+                let ok: bool8 = row.is_copy && has_edge(output, output_len, row.source, row.destination, 0u64) && scan_second(
                     input,
                     input_len,
                     output,
@@ -174,7 +174,7 @@ public machine chains_consider(
         coord: |tr|::SiteCoord,
         src_idx: u64,
         dst_idx: u64,
-        inserted: bool,
+        inserted: bool8,
         out: @mutable [|tr|::SiteCoord]
     ) -> u64
         requires count <= CHAIN_CAPACITY
@@ -230,7 +230,7 @@ public machine chains_consider(
         merged_len: u64,
         src_idx: u64,
         dst_idx: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_machine: u64,
         machines: u64,
         regions: u64,
@@ -249,7 +249,7 @@ public machine chains_consider(
             false -> dst_idx,
             true -> {
                 let row: |tr|::SiteCoord = merged[src_idx];
-                let new_machine: bool = !has_prev || prev_machine != row.machine_id;
+                let new_machine: bool8 = !has_prev || prev_machine != row.machine_id;
                 let next_machines: u64 = match new_machine {
                     true -> machines + 1u64,
                     false -> machines
@@ -289,7 +289,7 @@ public machine chains_primary_keys(
         count: u64,
         src_idx: u64,
         dst_idx: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_machine: u64,
         out_keys: @mutable [|tr|::SiteCoord]
     ) -> u64
@@ -337,7 +337,7 @@ public machine chains_extended_keys(
         count: u64,
         src_idx: u64,
         dst_idx: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_machine: u64,
         machine_seen: u64,
         out_keys: @mutable [|tr|::SiteCoord]
@@ -354,7 +354,7 @@ public machine chains_extended_keys(
             false -> dst_idx,
             true -> {
                 let row: |tr|::SiteCoord = entries[src_idx];
-                let new_machine: bool = !has_prev || prev_machine != row.machine_id;
+                let new_machine: bool8 = !has_prev || prev_machine != row.machine_id;
                 let seen_here: u64 = match new_machine {
                     true -> 1u64,
                     false -> machine_seen + 1u64

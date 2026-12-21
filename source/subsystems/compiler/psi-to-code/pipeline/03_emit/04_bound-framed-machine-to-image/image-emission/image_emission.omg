@@ -73,12 +73,12 @@ public const IE_ERR_RUNTIME_SCALAR_CUSTODY: u64 = 21u64;
 public data ImageEmissionEnvelopeResult [copy] {
     status: u64;
     write_line_total_bytes: u64;
-    commitment_is_zero: bool;
+    commitment_is_zero: bool8;
     call_linkage_bytes: u32;
     unit_call_overhead: u64;
     aligned_physical_bytes: u64;
     aligned_section_offset: u64;
-    indexed_layout_ref: bool;
+    indexed_layout_ref: bool8;
     rip_target_value: u64;
 }
 
@@ -91,7 +91,7 @@ public machine validate_stage04_image_emission_envelope(
     builtin_kind: u32,
     realization_kind: u32,
     slot_commitment: @[u8; 32],
-    has_installed_entry_exec: bool,
+    has_installed_entry_exec: bool8,
     final_text: @[u8],
     hosted_alignment: u64,
     hosted_mode: u64,
@@ -125,7 +125,7 @@ public machine validate_stage04_image_emission_envelope(
     demand_foreign: @[|ie_sd|::ForeignStackCallRow],
     incoming_homes: @[|ie_sv|::IncomingHomeRow]
 ) -> ImageEmissionEnvelopeResult {
-    let transport_ok: bool = |ie_bf|::is_valid_internal_call_transport(arch_u64, fixup_kind);
+    let transport_ok: bool8 = |ie_bf|::is_valid_internal_call_transport(arch_u64, fixup_kind);
     match transport_ok {
         false ->
             ImageEmissionEnvelopeResult {
@@ -155,7 +155,7 @@ public machine validate_stage04_image_emission_envelope(
                         rip_target_value: 0u64
                     },
                 true -> {
-                    let pair_ok: bool = |ie_cr|::execution_realization_pair_is_exact(exec_kind, builtin_kind, realization_kind);
+                    let pair_ok: bool8 = |ie_cr|::execution_realization_pair_is_exact(exec_kind, builtin_kind, realization_kind);
                     match pair_ok {
                         false ->
                             ImageEmissionEnvelopeResult {
@@ -185,7 +185,7 @@ public machine validate_stage04_image_emission_envelope(
                                         rip_target_value: 0u64
                                     },
                                 true -> {
-                                    let pow2_ok: bool = |ie_hes|::is_power_of_two_u64(hosted_alignment);
+                                    let pow2_ok: bool8 = |ie_hes|::is_power_of_two_u64(hosted_alignment);
                                     match pow2_ok {
                                         false ->
                                             ImageEmissionEnvelopeResult {
@@ -200,7 +200,7 @@ public machine validate_stage04_image_emission_envelope(
                                                 rip_target_value: 0u64
                                             },
                                         true -> {
-                                            let mode_ok: bool = |ie_hp|::mode_matches_backing(hosted_mode, hosted_backing);
+                                            let mode_ok: bool8 = |ie_hp|::mode_matches_backing(hosted_mode, hosted_backing);
                                             match mode_ok {
                                                 false ->
                                                     ImageEmissionEnvelopeResult {
@@ -215,7 +215,7 @@ public machine validate_stage04_image_emission_envelope(
                                                         rip_target_value: 0u64
                                                     },
                                                 true -> {
-                                                    let sorted_ok: bool = |ie_is|::check_unique_strictly_sorted(installed_ids);
+                                                    let sorted_ok: bool8 = |ie_is|::check_unique_strictly_sorted(installed_ids);
                                                     match sorted_ok {
                                                         false ->
                                                             ImageEmissionEnvelopeResult {
@@ -230,7 +230,7 @@ public machine validate_stage04_image_emission_envelope(
                                                                 rip_target_value: 0u64
                                                             },
                                                         true -> {
-                                                            let nop_ok: bool = |ie_ocf|::is_canonical_x86_64_nop_padding(nop_padding);
+                                                            let nop_ok: bool8 = |ie_ocf|::is_canonical_x86_64_nop_padding(nop_padding);
                                                             match nop_ok {
                                                                 false ->
                                                                     ImageEmissionEnvelopeResult {
@@ -293,7 +293,7 @@ public machine validate_stage04_image_emission_envelope(
                                                                                                 rip_target_value: 0u64
                                                                                             },
                                                                                         true -> {
-                                                                                            let stack_prog_ok: bool = |ie_sd|::is_canonical_stack_program(
+                                                                                            let stack_prog_ok: bool8 = |ie_sd|::is_canonical_stack_program(
                                                                                                 demand_fns,
                                                                                                 demand_calls,
                                                                                                 demand_foreign
@@ -314,7 +314,7 @@ public machine validate_stage04_image_emission_envelope(
                                                                                                 stack_rows
                                                                                             );
                                                                                             // Verify remaining Stage 04 sub-packages fail-closed.
-                                                                                            let zero_comm: bool = |ie_cos|::slot_commitment_is_zero(slot_commitment);
+                                                                                            let zero_comm: bool8 = |ie_cos|::slot_commitment_is_zero(slot_commitment);
                                                                                             let entry_check: u32 = |ie_ee|::validate_body_call_target(
                                                                                                 arch_u32,
                                                                                                 final_text,
@@ -324,7 +324,7 @@ public machine validate_stage04_image_emission_envelope(
                                                                                             );
                                                                                             let linkage: u32 = |ie_ffp|::call_linkage_bytes(arch_u32);
                                                                                             let exit_status: u32 = |ie_hbs|::validate_hosted_exit_process_settlement(exit_check);
-                                                                                            let elf_entry_ok: bool = |ie_hrc|::elf_entry_points_to(
+                                                                                            let elf_entry_ok: bool8 = |ie_hrc|::elf_entry_points_to(
                                                                                                 4096u64,
                                                                                                 0u64,
                                                                                                 elf_header_bytes
@@ -343,13 +343,13 @@ public machine validate_stage04_image_emission_envelope(
                                                                                                 copy_scratch_extents,
                                                                                                 copy_scratch_transfers
                                                                                             );
-                                                                                            let indexed_ref: bool = |ie_ls|::image_address_is_indexed(layout_ref_kind);
+                                                                                            let indexed_ref: bool8 = |ie_ls|::image_address_is_indexed(layout_ref_kind);
                                                                                             let origin_res: |ie_peo|::OriginLookup = |ie_peo|::lookup_entry_origin(
                                                                                                 origin_entries,
                                                                                                 origin_entries.length,
                                                                                                 1u64
                                                                                             );
-                                                                                            let scalar_only: bool = |ie_rsc|::settlement_carries_only_runtime_scalars(scalar_settlement);
+                                                                                            let scalar_only: bool8 = |ie_rsc|::settlement_carries_only_runtime_scalars(scalar_settlement);
                                                                                             let final_status: u64 = match !stack_prog_ok {
                                                                                                 true -> IE_ERR_STACK_PROGRAM,
                                                                                                 false ->
@@ -437,7 +437,7 @@ public machine validate_stage04_image_emission_envelope(
 public machine ie_validate_attributions_canonical(
     rows: @[|ie_ar|::SemanticAttributionRow],
     len: u64
-) -> bool
+) -> bool8
     requires len <= rows.length {
     |ie_ar|::validate_attributions_canonical(rows, len)
 }
@@ -601,8 +601,8 @@ public machine resolve_direct_call(
     text: @mutable [u8],
     field: u64,
     callee: u64
-) -> bool {
-    let patched: bool = match {
+) -> bool8 {
+    let patched: bool8 = match {
         callee >= text.length || !|layout|::unresolved_direct_call(architecture, text, field) -> false,
         architecture == |target_profile|::ARCH_X86_64 -> |relocations|::patch_x86_64_relative32(text, field, 0, callee) == |relocations|::REL_OK,
         architecture == |target_profile|::ARCH_AARCH64 -> |relocations|::patch_aarch64_branch26(text, field, field, callee) == |relocations|::REL_OK,

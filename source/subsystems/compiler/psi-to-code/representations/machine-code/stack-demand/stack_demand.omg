@@ -44,9 +44,9 @@ public data StackDemandResult [copy] {
     entry: u64;
     known_stack_bytes: u64;
     stack_alignment: u32;
-    has_hosted_bindings: bool;
-    has_compiler_imports: bool;
-    has_hosted_instruction: bool;
+    has_hosted_bindings: bool8;
+    has_compiler_imports: bool8;
+    has_hosted_instruction: bool8;
     contributing_count: u64;
     peak_path_len: u64;
 }
@@ -57,19 +57,19 @@ data ForeignSummary [copy] {
     error_owner: u64;
     peak: u64;
     peak_callee: u64;
-    has_hosted_bindings: bool;
-    has_compiler_imports: bool;
-    has_hosted_instruction: bool;
-    target_mismatch: bool;
+    has_hosted_bindings: bool8;
+    has_compiler_imports: bool8;
+    has_hosted_instruction: bool8;
+    target_mismatch: bool8;
 }
 
 data CallbackSummary [copy] {
     status: u8;
     peak_bytes: u64;
-    has_hosted_bindings: bool;
-    has_compiler_imports: bool;
-    has_hosted_instruction: bool;
-    target_mismatch: bool;
+    has_hosted_bindings: bool8;
+    has_compiler_imports: bool8;
+    has_hosted_instruction: bool8;
+    target_mismatch: bool8;
 }
 
 data GraphShape [copy] {
@@ -84,35 +84,35 @@ data DfsOutcome [copy] {
     error_target: u64;
     error_owner: u64;
     ceiling_bytes: u64;
-    has_hosted_bindings: bool;
-    has_compiler_imports: bool;
-    has_hosted_instruction: bool;
-    target_mismatch: bool;
+    has_hosted_bindings: bool8;
+    has_compiler_imports: bool8;
+    has_hosted_instruction: bool8;
+    target_mismatch: bool8;
 }
 
 public machine stack_demand_requires_host_stack(
     d: StackDemandResult
-) -> bool
+) -> bool8
     reaches none {
     d.has_hosted_instruction || d.has_hosted_bindings || d.has_compiler_imports
 }
 
 public machine stack_demand_has_finite_ceiling(
     d: StackDemandResult
-) -> bool
+) -> bool8
     reaches none {
     !stack_demand_requires_host_stack(d)
 }
 
 public machine stack_demand_has_same_stack_supply(
     d: StackDemandResult
-) -> bool
+) -> bool8
     reaches none {
     !d.has_compiler_imports && !d.has_hosted_instruction
 }
 
 public data EntryCostResult [copy] {
-    ok: bool;
+    ok: bool8;
     demand: StackDemandResult;
 }
 
@@ -224,7 +224,7 @@ public machine derive_physical_stack_demand(
                         true -> {
                             init_nodes(nodes, n, 0u64);
                             let root_fn: |ps|::PhysicalStackFunction = functions[root];
-                            let root_is_hosted: bool = root_fn.local.kind == |ps|::LOCAL_HOSTED_INSTRUCTION;
+                            let root_is_hosted: bool8 = root_fn.local.kind == |ps|::LOCAL_HOSTED_INSTRUCTION;
                             transition root_fn.local.kind == |ps|::LOCAL_FINITE || root_is_hosted {
                                 true ->
                                     run_composition(
@@ -294,7 +294,7 @@ public machine derive_physical_stack_demand(
     machine ordered_privates(
         rows: @[|ps|::PrivateDemandEntry],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= rows.length
         reaches none
         terminates by rows.length - idx {
@@ -365,7 +365,7 @@ machine run_composition(
     total_edges: u64,
     root: u64,
     root_local_bytes: u64,
-    root_has_hosted_inst: bool,
+    root_has_hosted_inst: bool8,
     entry: u64,
     program_target: u32,
     functions: @[|ps|::PhysicalStackFunction],
@@ -485,10 +485,10 @@ machine dfs_step(
     depth: u64,
     rem_unvisited: u64,
     rem_edges: u64,
-    has_hosted: bool,
-    has_imports: bool,
-    has_hosted_inst: bool,
-    target_mismatch: bool,
+    has_hosted: bool8,
+    has_imports: bool8,
+    has_hosted_inst: bool8,
+    target_mismatch: bool8,
     program_target: u32,
     functions: @[|ps|::PhysicalStackFunction],
     internal_calls: @[|ps|::PhysicalStackCall],
@@ -648,7 +648,7 @@ machine dfs_step(
                                                 _ -> {
                                                     // Push unvisited callee onto DFS stack.
                                                     let callee_fn: |ps|::PhysicalStackFunction = functions[callee];
-                                                    let callee_is_hosted: bool = callee_fn.local.kind == |ps|::LOCAL_HOSTED_INSTRUCTION;
+                                                    let callee_is_hosted: bool8 = callee_fn.local.kind == |ps|::LOCAL_HOSTED_INSTRUCTION;
                                                     transition {
                                                         callee_fn.local.kind == |ps|::LOCAL_UNACCOUNTED ->
                                                             DfsOutcome {
@@ -807,10 +807,10 @@ machine eval_foreign_calls(
     limit: u64,
     peak: u64,
     peak_callee: u64,
-    has_hosted: bool,
-    has_imports: bool,
-    has_hosted_inst: bool,
-    target_mismatch: bool,
+    has_hosted: bool8,
+    has_imports: bool8,
+    has_hosted_inst: bool8,
+    target_mismatch: bool8,
     program_target: u32,
     foreign_calls: @[|ps|::PhysicalForeignStackCall],
     callback_ids: @[u64],
@@ -866,9 +866,9 @@ machine eval_foreign_calls(
                                         target_mismatch: target_mismatch
                                     },
                                 _ -> {
-                                    let next_hosted: bool = has_hosted || call.extent_kind == |ps|::FOREIGN_HOSTED;
-                                    let next_imports: bool = has_imports || call.extent_kind == |ps|::FOREIGN_COMPILER_IMPORT;
-                                    let next_mismatch: bool = target_mismatch || (call.extent_kind == |ps|::FOREIGN_COMPILER_IMPORT && call.compiler_import_target != program_target);
+                                    let next_hosted: bool8 = has_hosted || call.extent_kind == |ps|::FOREIGN_HOSTED;
+                                    let next_imports: bool8 = has_imports || call.extent_kind == |ps|::FOREIGN_COMPILER_IMPORT;
+                                    let next_mismatch: bool8 = target_mismatch || (call.extent_kind == |ps|::FOREIGN_COMPILER_IMPORT && call.compiler_import_target != program_target);
                                     let next_peak: u64 = match live > peak {
                                         true -> live,
                                         false -> peak
@@ -988,11 +988,11 @@ machine eval_foreign_calls(
                                                                 true -> NO_CALLEE,
                                                                 false -> peak_callee
                                                             };
-                                                            let next_hosted: bool = has_hosted || (call.extent_kind == |ps|::FOREIGN_ADMITTED
+                                                            let next_hosted: bool8 = has_hosted || (call.extent_kind == |ps|::FOREIGN_ADMITTED
                                                                 && call.admitted_has_hosted_frames) || cb.has_hosted_bindings;
-                                                            let next_imports: bool = has_imports || cb.has_compiler_imports;
-                                                            let next_hosted_inst: bool = has_hosted_inst || cb.has_hosted_instruction;
-                                                            let next_mismatch: bool = target_mismatch || cb.target_mismatch;
+                                                            let next_imports: bool8 = has_imports || cb.has_compiler_imports;
+                                                            let next_hosted_inst: bool8 = has_hosted_inst || cb.has_hosted_instruction;
+                                                            let next_mismatch: bool8 = target_mismatch || cb.target_mismatch;
                                                             eval_foreign_calls(
                                                                 func,
                                                                 limit,
@@ -1032,10 +1032,10 @@ machine eval_callbacks(
     private_demands: @[|ps|::PrivateDemandEntry],
     idx: u64,
     cb_peak: u64,
-    has_hosted: bool,
-    has_imports: bool,
-    has_hosted_inst: bool,
-    target_mismatch: bool
+    has_hosted: bool8,
+    has_imports: bool8,
+    has_hosted_inst: bool8,
+    target_mismatch: bool8
 ) -> CallbackSummary
     requires idx <= limit
     reaches none
@@ -1080,10 +1080,10 @@ machine eval_callbacks(
                                 true -> entry.ceiling_bytes,
                                 false -> cb_peak
                             };
-                            let next_hosted: bool = has_hosted || entry.has_hosted_bindings;
-                            let next_imports: bool = has_imports || entry.has_compiler_imports;
-                            let next_hosted_inst: bool = has_hosted_inst || entry.has_hosted_instruction;
-                            let next_mismatch: bool = target_mismatch || (entry.has_compiler_imports && entry.compiler_import_target != program_target);
+                            let next_hosted: bool8 = has_hosted || entry.has_hosted_bindings;
+                            let next_imports: bool8 = has_imports || entry.has_compiler_imports;
+                            let next_hosted_inst: bool8 = has_hosted_inst || entry.has_hosted_instruction;
+                            let next_mismatch: bool8 = target_mismatch || (entry.has_compiler_imports && entry.compiler_import_target != program_target);
                             eval_callbacks(
                                 call,
                                 limit,

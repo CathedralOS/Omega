@@ -20,7 +20,7 @@ public machine run_operation_operands_test<const Test: OperationOperandsTestFn>(
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {

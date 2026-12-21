@@ -65,8 +65,8 @@ public data BoundaryDecl [copy] {
     boundary_id: u64;
     identity: u64;
     completion_kind: u64;
-    external_result_erased: bool;
-    accepts_provider_result: bool;
+    external_result_erased: bool8;
+    accepts_provider_result: bool8;
     result: ResultDescriptor;
     scalar_param_count: u64;
     structural_param_count: u64;
@@ -83,13 +83,13 @@ public data ContentProjection [copy] {
 
 public data DomainDecl [copy] {
     domain_id: u64;
-    has_projection: bool;
+    has_projection: bool8;
     projection: ContentProjection;
 }
 
 public data EntryClaimRow [copy] {
     param_index: u64;
-    valid_param: bool;
+    valid_param: bool8;
     path_hash: u64;
     claim_id: u64;
 }
@@ -110,14 +110,14 @@ public data TerminalMachineInfo [copy] {
     entry_claims: [EntryClaimRow; 8];
     content_claim_count: u64;
     content_claims: [ContentEntryClaimRow; 8];
-    return_claim_paths_ok: bool;
+    return_claim_paths_ok: bool8;
 }
 
 public data CompletionReceipt [copy] {
     argument_index: u64;
     path_hash: u64;
     claim_id: u64;
-    source_has_content: bool;
+    source_has_content: bool8;
 }
 
 public data PlanOp [copy] {
@@ -128,9 +128,9 @@ public data PlanOp [copy] {
     ext_kind: u64;
     // Exact matching terminator/operation presence in terminal module
     terminal_matches_count: u64;
-    terminal_fields_equal: bool;
-    suspension_crossing: bool;
-    terminal_suspension_crossing: bool;
+    terminal_fields_equal: bool8;
+    suspension_crossing: bool8;
+    terminal_suspension_crossing: bool8;
     abs_result: ResultDescriptor;
     terminal_result: ResultDescriptor;
     scalar_arg_count: u64;
@@ -144,7 +144,7 @@ public data ValidatedCall [copy] {
     site_id: u64;
     boundary_id: u64;
     candidate_machine: u64;
-    is_external: bool;
+    is_external: bool8;
 }
 
 public data CallValidationInput [copy] {
@@ -163,14 +163,14 @@ public data CallValidationInput [copy] {
 public data CallValidationHeader [copy] {
     status: u64;
     call_count: u64;
-    empty_fast_path: bool;
+    empty_fast_path: bool8;
 }
 
 public data CallValidationResult [copy] {
     status: u64;
     call_count: u64;
     calls: [ValidatedCall; 32];
-    empty_fast_path: bool;
+    empty_fast_path: bool8;
 }
 
 public data ProjectionsHeader [copy] {
@@ -191,7 +191,7 @@ public data ProjectionsResult [copy] {
 machine projection_less_than(
     left_projection: ContentProjection,
     right_projection: ContentProjection
-) -> bool {
+) -> bool8 {
     transition left_projection.projection_id < right_projection.projection_id {
         true -> true,
         _ -> (left_projection.projection_id == right_projection.projection_id && left_projection.algebra_id < right_projection.algebra_id)
@@ -201,7 +201,7 @@ machine projection_less_than(
 machine projection_equals(
     left_projection: ContentProjection,
     right_projection: ContentProjection
-) -> bool {
+) -> bool8 {
     left_projection.projection_id == right_projection.projection_id && left_projection.algebra_id == right_projection.algebra_id
 }
 
@@ -210,7 +210,7 @@ machine u64_array4_equals(
     right_array: @[u64],
     element_index: u64,
     element_count: u64
-) -> bool
+) -> bool8
     requires element_index <= element_count && element_count <= left_array.length && element_count <= right_array.length
     terminates by element_count - element_index {
     transition element_index < element_count {
@@ -228,7 +228,7 @@ machine u64_array4_contains(
     element_index: u64,
     element_count: u64,
     target_value: u64
-) -> bool
+) -> bool8
     requires element_index <= element_count && element_count <= values.length
     terminates by element_count - element_index {
     transition element_index < element_count {
@@ -247,7 +247,7 @@ machine u64_array4_is_subset(
     subset_count: u64,
     superset_items: @[u64],
     superset_count: u64
-) -> bool
+) -> bool8
     requires subset_index <= subset_count && subset_count <= subset_items.length && superset_count <= superset_items.length
     terminates by subset_count - subset_index {
     transition subset_index < subset_count {
@@ -263,7 +263,7 @@ machine u64_array4_is_subset(
 machine result_description_equals(
     left_result: @ResultDescriptor,
     right_result: @ResultDescriptor
-) -> bool {
+) -> bool8 {
     transition left_result.proj_qual_count > 4 || right_result.proj_qual_count > 4 {
         true -> false,
         _ ->
@@ -276,7 +276,7 @@ machine result_description_equals(
 machine exact_boundary_result(
     abstract_result: @ResultDescriptor,
     terminal_result: @ResultDescriptor
-) -> bool {
+) -> bool8 {
     transition abstract_result.kind == RES_UNIT && terminal_result.kind == RES_UNIT {
         true -> true,
         _ ->
@@ -313,7 +313,7 @@ public machine matches_provider_result(
     boundary_decl: @BoundaryDecl,
     cand_abs: @ResultDescriptor,
     cand_term: @ResultDescriptor
-) -> bool {
+) -> bool8 {
     transition !boundary_decl.accepts_provider_result {
         true -> false,
         _ ->
@@ -362,7 +362,7 @@ machine installations_are_sorted(
     items: @[InstalledConformance],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -465,7 +465,7 @@ machine boundary_decls_are_sorted(
     items: @[BoundaryDecl],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -568,7 +568,7 @@ machine machines_are_sorted(
     items: @[TerminalMachineInfo],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -675,7 +675,7 @@ machine projections_are_sorted(
     items: @[ContentProjection],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -893,7 +893,7 @@ machine projection_arrays_equal(
     right_projections: @[ContentProjection],
     projection_index: u64,
     projection_count: u64
-) -> bool
+) -> bool8
     requires projection_index <= projection_count && projection_count <= left_projections.length && projection_count <= right_projections.length
     terminates by projection_count - projection_index {
     transition projection_index < projection_count {
@@ -910,7 +910,7 @@ machine all_entry_claims_valid(
     claims: @[EntryClaimRow],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= claims.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -1097,7 +1097,7 @@ machine check_claims_covered_once(
     claim_count: u64,
     receipts: @[CompletionReceipt],
     receipt_count: u64
-) -> bool
+) -> bool8
     requires item_index <= claim_count && claim_count <= claims.length && receipt_count <= receipts.length
     terminates by claim_count - item_index {
     transition item_index < claim_count {
@@ -1115,7 +1115,7 @@ machine has_entry_claim_id(
     item_index: u64,
     item_count: u64,
     claim_id: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= claims.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -1134,7 +1134,7 @@ machine all_content_claims_linked(
     content_claim_count: u64,
     claims: @[EntryClaimRow],
     claim_count: u64
-) -> bool
+) -> bool8
     requires item_index <= content_claim_count && content_claim_count <= cclaims.length && claim_count <= claims.length
     terminates by content_claim_count - item_index {
     transition item_index < content_claim_count {
@@ -1292,7 +1292,7 @@ machine validate_operations_into(
                                         _ -> {
                                             let boundary_decl: BoundaryDecl = boundary_decls[boundary_slot_index];
                                             let candidate: TerminalMachineInfo = machines[claim_slot_index];
-                                            let result_matches: bool = exact_boundary_result(@operation_record.abs_result, @operation_record.terminal_result)
+                                            let result_matches: bool8 = exact_boundary_result(@operation_record.abs_result, @operation_record.terminal_result)
                                                 && operation_record.suspension_crossing == operation_record.terminal_suspension_crossing && boundary_decl.identity == provider_binding.requirement_identity
                                                 && matches_provider_result(
                                                 @operation_record.terminal_result,
@@ -1656,7 +1656,7 @@ public data CsrCallValidationSummary [copy] {
 machine key_index_greater_than(
     left_entry: KeyIndexEntry,
     right_entry: KeyIndexEntry
-) -> bool {
+) -> bool8 {
     transition left_entry.key > right_entry.key {
         true -> true,
         _ -> (left_entry.key == right_entry.key && left_entry.row_idx > right_entry.row_idx)
@@ -1811,7 +1811,7 @@ machine installations_strictly_sorted(
     items: @[InstalledConformance],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -1828,7 +1828,7 @@ machine csr_boundary_decls_strictly_sorted(
     items: @[CsrBoundaryDecl],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -1845,7 +1845,7 @@ machine csr_machines_strictly_sorted(
     items: @[CsrTerminalMachine],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -1862,7 +1862,7 @@ machine domains_strictly_sorted(
     items: @[DomainDecl],
     item_index: u64,
     item_count: u64
-) -> bool
+) -> bool8
     requires item_index <= item_count && item_count <= items.length
     terminates by item_count - item_index {
     transition item_index < item_count {
@@ -2041,7 +2041,7 @@ machine binary_search_domains(
 
 machine lookup_installation_row(
     installations: @[InstalledConformance],
-    installations_direct: bool,
+    installations_direct: bool8,
     installation_indices: @[KeyIndexEntry],
     installation_index_count: u64,
     boundary_id: u64
@@ -2062,7 +2062,7 @@ machine lookup_installation_row(
 
 machine lookup_csr_boundary_decl_row(
     boundary_decls: @[CsrBoundaryDecl],
-    boundary_decls_direct: bool,
+    boundary_decls_direct: bool8,
     boundary_decl_indices: @[KeyIndexEntry],
     boundary_decl_index_count: u64,
     boundary_id: u64
@@ -2083,7 +2083,7 @@ machine lookup_csr_boundary_decl_row(
 
 machine lookup_csr_machine_row(
     machines: @[CsrTerminalMachine],
-    machines_direct: bool,
+    machines_direct: bool8,
     machine_indices: @[KeyIndexEntry],
     machine_index_count: u64,
     mid_key: u64
@@ -2104,7 +2104,7 @@ machine lookup_csr_machine_row(
 
 machine lookup_domain_row(
     domains: @[DomainDecl],
-    domains_direct: bool,
+    domains_direct: bool8,
     domain_indices: @[KeyIndexEntry],
     domain_index_count: u64,
     domain_id: u64
@@ -2224,7 +2224,7 @@ machine u64_range_equals(
     right_start: u64,
     element_index: u64,
     element_count: u64
-) -> bool
+) -> bool8
     requires element_index <= element_count
         && left_start <= pool.length
         && element_count <= pool.length - left_start
@@ -2247,7 +2247,7 @@ machine u64_range_contains(
     element_index: u64,
     element_count: u64,
     target_value: u64
-) -> bool
+) -> bool8
     requires element_index <= element_count && start <= pool.length && element_count <= pool.length - start
     terminates by element_count - element_index {
     transition element_index < element_count {
@@ -2267,7 +2267,7 @@ machine u64_range_subset(
     subset_count: u64,
     sup_start: u64,
     superset_count: u64
-) -> bool
+) -> bool8
     requires subset_index <= subset_count
         && sub_start <= pool.length
         && subset_count <= pool.length - sub_start
@@ -2288,7 +2288,7 @@ machine csr_result_description_equals(
     left_result: @CsrResultDescriptor,
     right_result: @CsrResultDescriptor,
     projection_qualifier_pool: @[u64]
-) -> bool {
+) -> bool8 {
     transition left_result.proj_qual_start > projection_qualifier_pool.length || right_result.proj_qual_start > projection_qualifier_pool.length {
         true -> false,
         _ ->
@@ -2306,7 +2306,7 @@ machine csr_exact_boundary_result(
     abstract_result: @CsrResultDescriptor,
     terminal_result: @CsrResultDescriptor,
     projection_qualifier_pool: @[u64]
-) -> bool {
+) -> bool8 {
     transition abstract_result.kind == RES_UNIT && terminal_result.kind == RES_UNIT {
         true -> true,
         _ ->
@@ -2327,8 +2327,8 @@ machine csr_matches_provider_result(
     cand_abs: @CsrResultDescriptor,
     cand_term: @CsrResultDescriptor,
     projection_qualifier_pool: @[u64]
-) -> bool {
-    let accepts: bool = (boundary_decl.flags / BDECL_FLAG_ACCEPTS_RESULT) % 2 == 1;
+) -> bool8 {
+    let accepts: bool8 = (boundary_decl.flags / BDECL_FLAG_ACCEPTS_RESULT) % 2 == 1;
     transition !accepts {
         true -> false,
         _ ->
@@ -2387,7 +2387,7 @@ machine collect_csr_param_projections_loop(
     parameter_index: u64,
     path_hash: u64,
     domains: @[DomainDecl],
-    domains_direct: bool,
+    domains_direct: bool8,
     domain_indices: @[KeyIndexEntry],
     domain_index_count: u64,
     output_result: @mutable [ContentProjection],
@@ -2476,7 +2476,7 @@ machine csr_claim_content_projections(
     parameter_index: u64,
     path_hash: u64,
     domains: @[DomainDecl],
-    domains_direct: bool,
+    domains_direct: bool8,
     domain_indices: @[KeyIndexEntry],
     domain_index_count: u64,
     projection_scratch: @mutable [ContentProjection]
@@ -2589,7 +2589,7 @@ machine csr_all_entry_claims_valid(
     start: u64,
     item_index: u64,
     item_length: u64
-) -> bool
+) -> bool8
     requires item_index <= item_length && start <= claims.length && item_length <= claims.length - start
     terminates by item_length - item_index {
     transition item_index < item_length {
@@ -2628,7 +2628,7 @@ machine csr_projections_range_equals(
     right_start: u64,
     projection_index: u64,
     projection_count: u64
-) -> bool
+) -> bool8
     requires projection_index <= projection_count
         && projection_count <= left_projections.length
         && right_start <= right_projections.length
@@ -2650,7 +2650,7 @@ machine csr_has_entry_claim_id(
     item_index: u64,
     item_length: u64,
     claim_id: u64
-) -> bool
+) -> bool8
     requires item_index <= item_length && start <= claims.length && item_length <= claims.length - start
     terminates by item_length - item_index {
     transition item_index < item_length {
@@ -2671,7 +2671,7 @@ machine csr_all_content_claims_linked(
     claims: @[EntryClaimRow],
     content_start: u64,
     content_length: u64
-) -> bool
+) -> bool8
     requires item_index <= content_claim_count
         && cc_start <= cclaims.length
         && content_claim_count <= cclaims.length - cc_start
@@ -2704,7 +2704,7 @@ machine csr_check_receipts_loop(
     content_claim_count: u64,
     content_projections: @[ContentProjection],
     domains: @[DomainDecl],
-    domains_direct: bool,
+    domains_direct: bool8,
     domain_indices: @[KeyIndexEntry],
     domain_index_count: u64,
     projection_scratch: @mutable [ContentProjection],
@@ -2856,19 +2856,19 @@ machine csr_validate_operations_loop(
     item_index: u64,
     operation_count: u64,
     installations: @[InstalledConformance],
-    installations_direct: bool,
+    installations_direct: bool8,
     installation_indices: @[KeyIndexEntry],
     installation_index_count: u64,
     boundary_decls: @[CsrBoundaryDecl],
-    boundary_decls_direct: bool,
+    boundary_decls_direct: bool8,
     boundary_decl_indices: @[KeyIndexEntry],
     boundary_decl_index_count: u64,
     machines: @[CsrTerminalMachine],
-    machines_direct: bool,
+    machines_direct: bool8,
     machine_indices: @[KeyIndexEntry],
     machine_index_count: u64,
     domains: @[DomainDecl],
-    domains_direct: bool,
+    domains_direct: bool8,
     domain_indices: @[KeyIndexEntry],
     domain_index_count: u64,
     projection_qualifier_pool: @[u64],
@@ -2892,9 +2892,9 @@ machine csr_validate_operations_loop(
     transition item_index < operation_count {
         true -> {
             let operation_record: CsrPlanOp = operations[item_index];
-            let fields_equal: bool = (operation_record.flags / OP_FLAG_TERMINAL_FIELDS_EQUAL) % 2 == 1;
-            let suspends_execution: bool = (operation_record.flags / OP_FLAG_SUSPENSION_CROSSING) % 2 == 1;
-            let term_susp: bool = (operation_record.flags / OP_FLAG_TERMINAL_SUSPENSION_CROSSING) % 2 == 1;
+            let fields_equal: bool8 = (operation_record.flags / OP_FLAG_TERMINAL_FIELDS_EQUAL) % 2 == 1;
+            let suspends_execution: bool8 = (operation_record.flags / OP_FLAG_SUSPENSION_CROSSING) % 2 == 1;
+            let term_susp: bool8 = (operation_record.flags / OP_FLAG_TERMINAL_SUSPENSION_CROSSING) % 2 == 1;
             match operation_record.op_kind == OP_EXTERNAL_COMPLETION {
                 true -> {
                     let installation_row_index: u64 = lookup_installation_row(
@@ -2964,8 +2964,8 @@ machine csr_validate_operations_loop(
                                 true -> VALIDATION_ERR_CALL_MISMATCH,
                                 _ -> {
                                     let boundary_decl: CsrBoundaryDecl = boundary_decls[boundary_row_index];
-                                    let ext_erased: bool = (boundary_decl.flags / BDECL_FLAG_EXTERNAL_ERASED) % 2 == 1;
-                                    let accepts: bool = (boundary_decl.flags / BDECL_FLAG_ACCEPTS_RESULT) % 2 == 1;
+                                    let ext_erased: bool8 = (boundary_decl.flags / BDECL_FLAG_EXTERNAL_ERASED) % 2 == 1;
+                                    let accepts: bool8 = (boundary_decl.flags / BDECL_FLAG_ACCEPTS_RESULT) % 2 == 1;
                                     match !ext_erased {
                                         true -> VALIDATION_ERR_EXT_RESULT_NOT_ERASED,
                                         _ ->
@@ -3106,7 +3106,7 @@ machine csr_validate_operations_loop(
                                         _ -> {
                                             let boundary_decl: CsrBoundaryDecl = boundary_decls[boundary_row_index];
                                             let candidate: CsrTerminalMachine = machines[content_claim_index];
-                                            let result_matches: bool = csr_exact_boundary_result(
+                                            let result_matches: bool8 = csr_exact_boundary_result(
                                                 @operation_record.abs_result,
                                                 @operation_record.terminal_result,
                                                 projection_qualifier_pool
@@ -3324,10 +3324,10 @@ public machine validate_installed_provider_calls_csr(
             let raw_boundary_decl_count: u64 = boundary_decls.length;
             let raw_machine_count: u64 = machines.length;
             let domains_raw: u64 = domains.length;
-            let installations_direct: bool = raw_installation_count <= 1 || installations_strictly_sorted(installations, 1, raw_installation_count);
-            let boundary_decls_direct: bool = raw_boundary_decl_count <= 1 || csr_boundary_decls_strictly_sorted(boundary_decls, 1, raw_boundary_decl_count);
-            let machines_direct: bool = raw_machine_count <= 1 || csr_machines_strictly_sorted(machines, 1, raw_machine_count);
-            let domains_direct: bool = domains_raw <= 1 || domains_strictly_sorted(domains, 1, domains_raw);
+            let installations_direct: bool8 = raw_installation_count <= 1 || installations_strictly_sorted(installations, 1, raw_installation_count);
+            let boundary_decls_direct: bool8 = raw_boundary_decl_count <= 1 || csr_boundary_decls_strictly_sorted(boundary_decls, 1, raw_boundary_decl_count);
+            let machines_direct: bool8 = raw_machine_count <= 1 || csr_machines_strictly_sorted(machines, 1, raw_machine_count);
+            let domains_direct: bool8 = domains_raw <= 1 || domains_strictly_sorted(domains, 1, domains_raw);
             match (!installations_direct && installation_index_scratch.length < raw_installation_count) || (!boundary_decls_direct && boundary_decl_index_scratch.length < raw_boundary_decl_count)
                     || (!machines_direct && machine_index_scratch.length < raw_machine_count) || (!domains_direct && domain_index_scratch.length < domains_raw) {
                 true -> CsrCallValidationSummary {

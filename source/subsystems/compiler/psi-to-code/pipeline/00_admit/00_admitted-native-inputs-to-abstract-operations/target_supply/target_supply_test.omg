@@ -13,7 +13,7 @@ public machine run_admit_target_supply_test<const Test: AdmitTargetSupplyTestFn>
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {

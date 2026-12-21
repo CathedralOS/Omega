@@ -10,7 +10,7 @@ use windows_internet.omg as wi;
 
 public machine hosted_supports_unit_entry(
     target: u64
-) -> bool {
+) -> bool8 {
     |he|::supports_unit_entry(target)
 }
 
@@ -22,7 +22,7 @@ public machine hosted_target_arch(
 
 public machine hosted_returns_to_loader(
     target: u64
-) -> bool {
+) -> bool8 {
     |he|::returns_to_loader(target)
 }
 

@@ -84,7 +84,7 @@ machine has_early_clobber_loop(
     instruction: u32,
     operand: u16,
     vreg: u32
-) -> bool
+) -> bool8
     requires idx <= len
     terminates by len - idx {
     transition (idx >= len || idx >= early.length) {
@@ -103,7 +103,7 @@ public machine reject_early_clobber_fixed(
     c: FixedConstraintRow,
     early: @[EarlyClobberRow],
     early_len: u64
-) -> bool {
+) -> bool8 {
     transition (c.site_tag == SITE_OPERAND && c.access == ACCESS_DEF) {
         true -> has_early_clobber_loop(early, early_len, 0u64, c.instruction, c.operand, c.virtual_register),
         false -> false
@@ -261,7 +261,7 @@ public machine require_view(
 machine interval_less(
     a: FixedPrecoloredInterval,
     b: FixedPrecoloredInterval
-) -> bool {
+) -> bool8 {
     transition (a.virtual_register != b.virtual_register) {
         true -> {
             a.virtual_register < b.virtual_register
@@ -309,7 +309,7 @@ machine intervals_non_decreasing(
     rows: @[FixedPrecoloredInterval],
     len: u64,
     row_index: u64
-) -> bool
+) -> bool8
     requires len <= rows.length && row_index >= 1u64 && row_index <= len
     terminates by len - row_index {
     match row_index < len {

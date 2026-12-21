@@ -15,7 +15,7 @@ public machine run_cleanup_passes_test<const Test: CleanupPassesTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -33,8 +33,8 @@ machine require_true(
 }
 
 machine assert_eq_bool(
-    actual: bool,
-    expected: bool
+    actual: bool8,
+    expected: bool8
 )
     crashes? Trap {
     require_true(actual == expected);
@@ -632,12 +632,12 @@ public machine test_split_tbl_blocks_slices_above_caps_and_dirty_scratch()
 
     mutable const_gprs: [|cb|::ConstGprEntry; 40];
     mutable def_sites: [|cb|::DefSiteInfo; 40];
-    mutable tbl_index_used: [bool; 40];
-    mutable already_sanitized: [bool; 40];
-    mutable low_nibbles: [bool; 40];
-    mutable widening_masks: [bool; 40];
+    mutable tbl_index_used: [bool8; 40];
+    mutable already_sanitized: [bool8; 40];
+    mutable low_nibbles: [bool8; 40];
+    mutable widening_masks: [bool8; 40];
     mutable planned_per_block: [u64; 6];
-    mutable sanitized_map_valid: [bool; 40];
+    mutable sanitized_map_valid: [bool8; 40];
     mutable sanitized_map_vreg: [u32; 40];
     mutable insertions: [|cb|::InsertionItem; 8];
     // Dirty scratch must be cleared by split_x86_tbl_u8x16_blocks_into.
@@ -1171,12 +1171,12 @@ public machine test_compare_branch_and_tbl_split_unbounded_csr()
 
     mutable const_gprs: [|cb|::ConstGprEntry; 40];
     mutable def_sites: [|cb|::DefSiteInfo; 40];
-    mutable tbl_index_used: [bool; 40];
-    mutable already_sanitized: [bool; 40];
-    mutable low_nibbles: [bool; 40];
-    mutable widening_masks: [bool; 40];
+    mutable tbl_index_used: [bool8; 40];
+    mutable already_sanitized: [bool8; 40];
+    mutable low_nibbles: [bool8; 40];
+    mutable widening_masks: [bool8; 40];
     mutable planned_per_block: [u64; 6];
-    mutable sanitized_map_valid: [bool; 40];
+    mutable sanitized_map_valid: [bool8; 40];
     mutable sanitized_map_vreg: [u32; 40];
     mutable insertions: [|cb|::InsertionItem; 8];
 

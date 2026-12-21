@@ -16,13 +16,13 @@ const OVERFLOW_WRAPPING: u8 = |integer|::OVERFLOW_WRAPPING;
 
 machine conversion(
     operation: @|ir|::AbstractOperationEntry
-) -> bool {
+) -> bool8 {
     operation.operation_kind == |ir|::ADMIT_OP_INTEGER_EXACT_CAST || (operation.operation_kind == |ir|::ADMIT_OP_TRAPPING_INTEGER && operation.trapping.primitive == |ir|::TRAPPING_CONVERT)
 }
 
 machine accepts(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == |ir|::ABSTRACT_OP_INTEGER_ARITHMETIC || kind == |ir|::ADMIT_OP_SHIFT || kind == |ir|::ADMIT_OP_INTEGER_EXACT_CAST || kind == |ir|::ADMIT_OP_TRAPPING_INTEGER
 }
 
@@ -95,15 +95,15 @@ machine emit_binary(
 ) -> u64
     requires ops.length >= |wasm|::MAX_OPS_POOL && cursor <= |wasm|::MAX_OPS_POOL && width > 0 && width <= 64
     ensures result <= |wasm|::MAX_OPS_POOL + 3 {
-    let signed: bool = |ir|::signed_integer(destination.scalar);
+    let signed: bool8 = |ir|::signed_integer(destination.scalar);
     let kind: u8 = inst.operation_kind;
-    let trapping: bool = kind == |ir|::ADMIT_OP_TRAPPING_INTEGER;
+    let trapping: bool8 = kind == |ir|::ADMIT_OP_TRAPPING_INTEGER;
     let operation: u64 = arithmetic_operator(inst);
-    let exact: bool = trapping || inst.arithmetic.policy == |integer|::OVERFLOW_EXACT;
-    let divide: bool = operation == |forms|::ARITH_OP_DIVIDE || operation == |forms|::ARITH_OP_REMAINDER;
-    let saturating: bool = !trapping && inst.arithmetic.policy == |integer|::OVERFLOW_SATURATING;
-    let saturate: bool = saturating && !divide;
-    let wide: bool = saturate || divide || destination.val_type == |op|::VALTYPE_I64;
+    let exact: bool8 = trapping || inst.arithmetic.policy == |integer|::OVERFLOW_EXACT;
+    let divide: bool8 = operation == |forms|::ARITH_OP_DIVIDE || operation == |forms|::ARITH_OP_REMAINDER;
+    let saturating: bool8 = !trapping && inst.arithmetic.policy == |integer|::OVERFLOW_SATURATING;
+    let saturate: bool8 = saturating && !divide;
+    let wide: bool8 = saturate || divide || destination.val_type == |op|::VALTYPE_I64;
     let register_kind: u64 = match wide {
         true -> |forms|::WASM_VALUE_I64,
         false -> |forms|::WASM_VALUE_I32
@@ -128,7 +128,7 @@ machine emit_binary(
             };
             // Wasm traps on division by zero. Signed rem_s alone would
             // return zero for MIN % -1, which the trapping policy forbids.
-            let checked: bool = exact && (!divide || (signed && (operation == |forms|::ARITH_OP_DIVIDE || trapping)));
+            let checked: bool8 = exact && (!divide || (signed && (operation == |forms|::ARITH_OP_DIVIDE || trapping)));
             let input: u64 = match {
                 checked -> {
                     let invalid: u64 = overflow(ops, cursor, interval);
@@ -159,9 +159,9 @@ machine operands(
     ops: @mutable [|op|::WasmOp],
     cursor: u64,
     expr: Arithmetic,
-    wide: bool,
-    adjust_divisor: bool,
-    saturating: bool
+    wide: bool8,
+    adjust_divisor: bool8,
+    saturating: bool8
 ) -> u64
     requires ops.length >= |wasm|::MAX_OPS_POOL && cursor <= |wasm|::MAX_OPS_POOL + 1
     ensures result <= |wasm|::MAX_OPS_POOL + 1 {
@@ -203,7 +203,7 @@ machine endpoint(
     ops: @mutable [|op|::WasmOp],
     cursor: u64,
     expr: Arithmetic,
-    absolute: bool
+    absolute: bool8
 ) -> u64
     requires ops.length >= |wasm|::MAX_OPS_POOL && cursor <= |wasm|::MAX_OPS_POOL + 1
     ensures result <= |wasm|::MAX_OPS_POOL + 1 {
@@ -301,7 +301,7 @@ machine divisor_pair(
     ops: @mutable [|op|::WasmOp],
     cursor: u64,
     expr: Arithmetic,
-    saturate: bool
+    saturate: bool8
 ) -> u64
     requires ops.length >= |wasm|::MAX_OPS_POOL && cursor <= |wasm|::MAX_OPS_POOL + 1
     ensures result <= |wasm|::MAX_OPS_POOL + 1 {
@@ -374,15 +374,15 @@ machine trap_if_true(
 machine emit_shift(
     ops: @mutable [|op|::WasmOp],
     cursor: u64,
-    wrapping: bool,
-    to_left: bool,
+    wrapping: bool8,
+    to_left: bool8,
     left: |wasm|::LocalBinding,
     right: |wasm|::LocalBinding,
     destination: |wasm|::LocalBinding
 ) -> u64
     requires ops.length >= |wasm|::MAX_OPS_POOL && cursor <= |wasm|::MAX_OPS_POOL
     ensures result <= |wasm|::MAX_OPS_POOL + 3 {
-    let wide: bool = left.val_type == |op|::VALTYPE_I64;
+    let wide: bool8 = left.val_type == |op|::VALTYPE_I64;
     let register_kind: u64 = match wide {
         true -> |forms|::WASM_VALUE_I64,
         false -> |forms|::WASM_VALUE_I32
@@ -459,7 +459,7 @@ machine emit_conversion(
             };
             let invalid: u64 = simple(ops, distance, |op|::OP_I64_LT_U);
             let safe: u64 = trap_if_true(ops, invalid);
-            let wide: bool = destination.val_type == |op|::VALTYPE_I64;
+            let wide: bool8 = destination.val_type == |op|::VALTYPE_I64;
             let loaded: u64 = |wasm|::push_integer_operand(ops, safe, source, wide);
             let word: u64 = match !wide && source.val_type == |op|::VALTYPE_I64 {
                 true -> simple(ops, loaded, |op|::OP_I32_WRAP_I64),
@@ -482,12 +482,12 @@ public data WasmHelperRange [copy] {
 }
 
 public data WasmHelperInsertOutcome [copy] {
-    ok: bool;
+    ok: bool8;
     next_pool_len: u64;
 }
 
 public data WasmHelperLookupOutcome [copy] {
-    found: bool;
+    found: bool8;
     start: u32;
     end: u32;
 }
@@ -495,7 +495,7 @@ public data WasmHelperLookupOutcome [copy] {
 public machine wasm_helper_ranges_init(
     ranges: @mutable [WasmHelperRange],
     function_count: u64
-) -> bool {
+) -> bool8 {
     transition function_count <= ranges.length {
         false -> false,
         true -> {

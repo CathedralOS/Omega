@@ -12,7 +12,7 @@ public const REFUSAL_NONE: u8 = 0u8;
 public const REFUSAL_NATIVE_INPUT_ADMISSION_FAILED: u8 = 1u8;
 
 public data DriverSyncAdmissionResult [copy] {
-    admitted: bool;
+    admitted: bool8;
     refusal_kind: u8;
     machine_id: u64;
     tag: u8;

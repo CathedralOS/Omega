@@ -15,7 +15,7 @@ public machine run_admit_abstract_lowering_test<const Test: AdmitAbstractLowerin
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -704,8 +704,8 @@ public machine test_tail_chain_reachability_noop_and_single_loop_recognition()
     ];
     let addr_targets: [u64; 1] = [30u64];
     let callees: [u64; 1] = [20u64];
-    mutable reach: [bool; 3] = [false, false, false];
-    mutable addr_t: [bool; 3] = [false, false, false];
+    mutable reach: [bool8; 3] = [false, false, false];
+    mutable addr_t: [bool8; 3] = [false, false, false];
     require_ok(|lftc|::collect_reachable_and_address_taken(
         @nodes[..],
         @addr_targets[..],
@@ -736,8 +736,8 @@ public machine test_tail_chain_reachability_noop_and_single_loop_recognition()
             callees_len: 0u64
         }
     ];
-    mutable reach2: [bool; 2] = [false, false];
-    mutable addr2: [bool; 2] = [false, false];
+    mutable reach2: [bool8; 2] = [false, false];
+    mutable addr2: [bool8; 2] = [false, false];
     require_ok(|lftc|::collect_reachable_and_address_taken(
         @select_nodes[..],
         @addr_targets[..],
@@ -885,9 +885,9 @@ public machine test_tail_chain_fusion_legality_dce_and_forwarding()
     satisfies AdmitAbstractLoweringTests::run
     crashes? Trap {
     mutable indices: [u64; 2];
-    mutable used: [bool; 2];
+    mutable used: [bool8; 2];
     mutable homes: [|lftc|::TcHomeRow; 2];
-    mutable skipped: [bool; 4];
+    mutable skipped: [bool8; 4];
     mutable live: [u64; 4];
     let l1: |lftc|::SingleLoopMachineSummary = |lftc|::SingleLoopMachineSummary {
         recognized: true,
@@ -1198,7 +1198,7 @@ machine init_280_machine_chain_loop(
     transition idx < 280u64 {
         false -> {},
         true -> {
-            let has_next: bool = idx < 279u64;
+            let has_next: bool8 = idx < 279u64;
             match has_next {
                 true -> {
                     callees[idx] = 1000u64 + idx + 1u64;
@@ -1285,8 +1285,8 @@ public machine test_unbounded_abstract_lowering_slices()
     mutable callees279: [u64; 279];
     init_280_machine_chain_loop(@mutable nodes280[..], @mutable callees279[..], 0u64);
     let empty_u64: [u64; 0] = [];
-    mutable reach280: [bool; 280];
-    mutable addr280: [bool; 280];
+    mutable reach280: [bool8; 280];
+    mutable addr280: [bool8; 280];
     mutable queue280: [u64; 280];
     require_ok(|lftc|::collect_reachable_and_address_taken(
         @nodes280[..],
@@ -1463,9 +1463,9 @@ public machine test_unbounded_abstract_lowering_slices()
         |lf|::BindingPair { param_id: 1u64, arg_id: 31u64 }
     ];
     mutable sidx_scratch: [u64; 4];
-    mutable used_f1_scratch: [bool; 4];
+    mutable used_f1_scratch: [bool8; 4];
     mutable tc_home_scratch: [|lftc|::TcHomeRow; 4];
-    mutable skip_flags140: [bool; 140];
+    mutable skip_flags140: [bool8; 140];
     mutable live_vals140: [u64; 140];
 
     let tc_ok: |lftc|::TailChainFusionOutcome = |lftc|::check_tail_chain_fusion_legality(

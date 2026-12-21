@@ -32,7 +32,7 @@ public data AdmittedInterruptHelperSpec [copy] {
 public data InstalledHelperRootGroup [copy] {
     machine_id: u64;
     operation_id: u64;
-    ok: bool;
+    ok: bool8;
     entries_start: u64;
     entries_len: u64;
 }
@@ -69,7 +69,7 @@ machine contains_sorted_u64_loop(
     lo: u64,
     hi: u64,
     rem: u64
-) -> bool
+) -> bool8
     requires len <= arr.length && lo <= hi && hi <= len
     terminates by rem {
     match rem > 0u64 && lo < hi {
@@ -355,7 +355,7 @@ machine has_admitted_helper_loop(
     machine_id: u64,
     op_id: u64,
     i: u64
-) -> bool
+) -> bool8
     requires i <= helpers.length
     terminates by helpers.length - i {
     transition i < helpers.length {
@@ -496,7 +496,7 @@ machine copy_entries_to_flat_loop(
 machine root_lt(
     a: CallableInvocationRootSlice,
     b: CallableInvocationRootSlice
-) -> bool {
+) -> bool8 {
     match a.caller_machine_id != b.caller_machine_id {
         true -> a.caller_machine_id < b.caller_machine_id,
         _ -> a.operation_id < b.operation_id
@@ -506,7 +506,7 @@ machine root_lt(
 machine root_eq(
     left: CallableInvocationRootSlice,
     right: CallableInvocationRootSlice
-) -> bool {
+) -> bool8 {
     left.caller_machine_id == right.caller_machine_id && left.operation_id == right.operation_id
 }
 
@@ -680,7 +680,7 @@ machine collect_machine_op_roots_loop(
             transition w_st != PE_OK {
                 true -> w_st,
                 _ -> {
-                    let has_h: bool = has_admitted_helper_loop(admitted_helpers, machine_id, op.operation_id, 0u64);
+                    let has_h: bool8 = has_admitted_helper_loop(admitted_helpers, machine_id, op.operation_id, 0u64);
                     let h_st: u8 = maybe_collect_helper_roots(
                         has_h,
                         machine_id,
@@ -805,7 +805,7 @@ machine maybe_insert_worker(
 }
 
 machine maybe_collect_helper_roots(
-    has_h: bool,
+    has_h: bool8,
     machine_id: u64,
     op_id: u64,
     groups: @[InstalledHelperRootGroup],
@@ -956,7 +956,7 @@ public machine private_entry_roots_for_machines_slice(
         _ -> {
             // Fast path: when no workers, helpers, callbacks, or interrupt entries exist,
             // return empty after validating the requested machine subset.
-            let all_empty: bool = workers.length == 0u64 && admitted_helpers.length == 0u64 && callbacks.length == 0u64 && interrupt_entries.length == 0u64;
+            let all_empty: bool8 = workers.length == 0u64 && admitted_helpers.length == 0u64 && callbacks.length == 0u64 && interrupt_entries.length == 0u64;
             transition all_empty {
                 true -> PE_OK,
                 _ -> {

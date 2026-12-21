@@ -22,12 +22,12 @@ public const SEL_ERR_CAPACITY: u8 = 14u8;
 
 public data ProofCallableHeader [copy] {
     declaration_id: u32;
-    callable_ok: bool;
+    callable_ok: bool8;
     callable_id: u64;
-    has_package: bool;
+    has_package: bool8;
     package_key: |si|::Digest32;
-    product_eligible: bool;
-    supplies_checked_body: bool;
+    product_eligible: bool8;
+    supplies_checked_body: bool8;
     type_parameter_count: u32;
 }
 
@@ -46,7 +46,7 @@ public data ProviderCandidateConformance [copy] {
     provider_declaration_id: u64;
     candidate_identity: u64;
     source_candidate_identity: u64;
-    has_source_candidate_package: bool;
+    has_source_candidate_package: bool8;
     source_candidate_package_key: |si|::Digest32;
     candidate_machine_id: u64;
 }
@@ -60,9 +60,9 @@ public data RequiredProviderInstance [copy] {
 
 public data ProviderInstanceRequirementGroup [copy] {
     template_requirement_id: u64;
-    has_package: bool;
+    has_package: bool8;
     package_key: |si|::Digest32;
-    has_selecting_declaration: bool;
+    has_selecting_declaration: bool8;
     selecting_declaration_id: u64;
     source_candidate_identity: u64;
     instances_start: u64;
@@ -102,23 +102,23 @@ public data HeaderLookupResult [copy] {
 }
 
 public machine opt_pkg_eq(
-    a_has: bool,
+    a_has: bool8,
     a: |si|::Digest32,
-    b_has: bool,
+    b_has: bool8,
     b: |si|::Digest32
-) -> bool {
+) -> bool8 {
     a_has == b_has && (!a_has || |si|::digest_eq(a, b))
 }
 
 public machine selected_plan_target_ok(
     plan: |si|::ProviderPlanSpec
-) -> bool {
+) -> bool8 {
     plan.target_id != 0u64
 }
 
 machine find_adapter_header_loop(
     machine_id: u64,
-    has_pkg: bool,
+    has_pkg: bool8,
     pkg: |si|::Digest32,
     headers: @[ProofCallableHeader],
     i: u64,
@@ -130,7 +130,7 @@ machine find_adapter_header_loop(
     transition i < headers.length {
         true -> {
             let h: ProofCallableHeader = headers[i];
-            let matched: bool = h.product_eligible && opt_pkg_eq(h.has_package, h.package_key, has_pkg, pkg) && h.callable_ok && h.callable_id == machine_id;
+            let matched: bool8 = h.product_eligible && opt_pkg_eq(h.has_package, h.package_key, has_pkg, pkg) && h.callable_ok && h.callable_id == machine_id;
             transition matched {
                 true -> {
                     transition match_count == 0u64 {
@@ -184,7 +184,7 @@ machine req_in_slice_loop(
     len: u64,
     req_id: u64,
     i: u64
-) -> bool
+) -> bool8
     requires start <= req_ids.length && len <= req_ids.length - start && i <= len
     terminates by len - i {
     transition i < len {
@@ -202,7 +202,7 @@ machine receiver_has_req(
     rec: |si|::ReceiverApplicationSpec,
     receiver_reqs: @[u64],
     req_id: u64
-) -> bool {
+) -> bool8 {
     transition rec.req_start > receiver_reqs.length || rec.req_len > receiver_reqs.length - rec.req_start {
         true -> false,
         _ -> req_in_slice_loop(receiver_reqs, rec.req_start, rec.req_len, req_id, 0u64)
@@ -218,7 +218,7 @@ machine find_declaring_receiver_app_loop(
     len: u64,
     req_id: u64,
     i: u64,
-    found: bool,
+    found: bool8,
     best_app: u64
 ) -> u64
     requires start <= receivers.length && len <= receivers.length - start && i <= len
@@ -226,7 +226,7 @@ machine find_declaring_receiver_app_loop(
     transition i < len {
         true -> {
             let rec: |si|::ReceiverApplicationSpec = receivers[start + i];
-            let has_req: bool = receiver_has_req(rec, receiver_reqs, req_id);
+            let has_req: bool8 = receiver_has_req(rec, receiver_reqs, req_id);
             transition has_req {
                 true -> {
                     // Prefer the deepest/declaring receiver (later in receiver_applications list,
@@ -254,7 +254,7 @@ machine candidate_duplicate_coord_loop(
     end_pos: u64,
     cand: ProviderCandidateConformance,
     i: u64
-) -> bool
+) -> bool8
     requires end_pos <= out_positions.length && i <= end_pos
     terminates by end_pos - i {
     transition i < end_pos {
@@ -263,7 +263,7 @@ machine candidate_duplicate_coord_loop(
             transition prev_idx < candidates.length {
                 true -> {
                     let prev: ProviderCandidateConformance = candidates[prev_idx];
-                    let same_coord: bool = prev.boundary_id == cand.boundary_id && prev.requirement_identity == cand.requirement_identity && prev.declaration_application_id == cand.declaration_application_id
+                    let same_coord: bool8 = prev.boundary_id == cand.boundary_id && prev.requirement_identity == cand.requirement_identity && prev.declaration_application_id == cand.declaration_application_id
                         && prev.receiving_application_id == cand.receiving_application_id;
                     transition same_coord {
                         true -> true,
@@ -292,8 +292,8 @@ machine match_row_candidates_loop(
     transition ci < candidates.length {
         true -> {
             let cand: ProviderCandidateConformance = candidates[ci];
-            let req_matches: bool = cand.source_requirement_identity == row.requirement_identity || cand.source_requirement_identity == row.declared_requirement_identity;
-            let matched: bool = cand.provider_identity == plan.provider_type_id && cand.provider_declaration_id == plan.provider_declaration_id
+            let req_matches: bool8 = cand.source_requirement_identity == row.requirement_identity || cand.source_requirement_identity == row.declared_requirement_identity;
+            let matched: bool8 = cand.provider_identity == plan.provider_type_id && cand.provider_declaration_id == plan.provider_declaration_id
                 && req_matches && cand.source_candidate_identity == row.machine_identity && opt_pkg_eq(
                 cand.has_source_candidate_package,
                 cand.source_candidate_package_key,
@@ -306,7 +306,7 @@ machine match_row_candidates_loop(
                     transition out_start > cur || cur >= out_positions.length {
                         true -> SEL_ERR_CAPACITY,
                         _ -> {
-                            let dup: bool = candidate_duplicate_coord_loop(candidates, out_positions, cur, cand, out_start);
+                            let dup: bool8 = candidate_duplicate_coord_loop(candidates, out_positions, cur, cand, out_start);
                             transition dup {
                                 true -> SEL_ERR_DUPLICATE_REALIZATION,
                                 _ -> {
@@ -332,7 +332,7 @@ machine required_instance_present_loop(
     out_start: u64,
     out_len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires out_start <= out_positions.length && out_len <= out_positions.length - out_start && i <= out_len
     terminates by out_len - i {
     transition i < out_len {
@@ -341,7 +341,7 @@ machine required_instance_present_loop(
             transition idx < candidates.length {
                 true -> {
                     let c: ProviderCandidateConformance = candidates[idx];
-                    let ok: bool = c.requirement_identity == req_inst.requirement_identity && c.candidate_identity == req_inst.candidate_identity
+                    let ok: bool8 = c.requirement_identity == req_inst.requirement_identity && c.candidate_identity == req_inst.candidate_identity
                         && c.declaration_application_id == req_inst.declaration_application_id && c.receiving_application_id == req_inst.receiving_application_id;
                     transition ok {
                         true -> true,
@@ -364,14 +364,14 @@ machine check_req_group_instances_loop(
     out_positions: @[u64],
     out_start: u64,
     out_len: u64
-) -> bool
+) -> bool8
     requires start <= instances.length && len <= instances.length - start && i <= len
     requires out_start <= out_positions.length && out_len <= out_positions.length - out_start
     terminates by len - i {
     transition i < len {
         true -> {
             let inst: RequiredProviderInstance = instances[start + i];
-            let present: bool = required_instance_present_loop(inst, candidates, out_positions, out_start, out_len, 0u64);
+            let present: bool8 = required_instance_present_loop(inst, candidates, out_positions, out_start, out_len, 0u64);
             transition !present {
                 true -> false,
                 _ -> check_req_group_instances_loop(instances, start, len, i + 1u64, candidates, out_positions, out_start, out_len)
@@ -398,7 +398,7 @@ machine check_instance_requirements_loop(
     transition gi < req_groups.length {
         true -> {
             let g: ProviderInstanceRequirementGroup = req_groups[gi];
-            let applies: bool = (g.template_requirement_id == row.requirement_identity || g.template_requirement_id == row.declared_requirement_identity)
+            let applies: bool8 = (g.template_requirement_id == row.requirement_identity || g.template_requirement_id == row.declared_requirement_identity)
                 && opt_pkg_eq(g.has_package, g.package_key, row.has_machine_package, row.machine_package_key) && (!g.has_selecting_declaration
                 || g.selecting_declaration_id == plan.provider_declaration_id) && g.source_candidate_identity == row.machine_identity;
             transition applies {
@@ -406,7 +406,7 @@ machine check_instance_requirements_loop(
                     transition g.instances_start > req_instances.length || g.instances_len > req_instances.length - g.instances_start {
                         true -> SEL_ERR_MISSING_REQUIRED_INSTANCE,
                         _ -> {
-                            let all_present: bool = check_req_group_instances_loop(
+                            let all_present: bool8 = check_req_group_instances_loop(
                                 req_instances,
                                 g.instances_start,
                                 g.instances_len,
@@ -689,7 +689,7 @@ machine authenticate_candidates_loop(
                                         true -> SEL_ERR_CAPACITY,
                                         _ -> {
                                             let h: ProofCallableHeader = headers[hres.header_index];
-                                            let ok: bool = h.product_eligible && h.supplies_checked_body && opt_pkg_eq(
+                                            let ok: bool8 = h.product_eligible && h.supplies_checked_body && opt_pkg_eq(
                                                 h.has_package,
                                                 h.package_key,
                                                 row.has_machine_package,
@@ -741,7 +741,7 @@ machine plan_has_checked_adapter_loop(
     start: u64,
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires start <= rows.length && len <= rows.length - start && i <= len
     terminates by len - i {
     transition i < len {
@@ -758,7 +758,7 @@ machine plan_has_checked_adapter_loop(
 machine plan_has_checked_adapter(
     plan: |si|::ProviderPlanSpec,
     rows: @[|si|::PlanRowSpec]
-) -> bool {
+) -> bool8 {
     transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
         true -> false,
         _ -> plan_has_checked_adapter_loop(rows, plan.rows_start, plan.rows_len, 0u64)
@@ -905,7 +905,7 @@ machine selected_checked_invocation_rows_loop(
             transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
                 true -> SEL_ERR_CAPACITY,
                 _ -> {
-                    let has_checked: bool = plan_has_checked_adapter(plan, rows);
+                    let has_checked: bool8 = plan_has_checked_adapter(plan, rows);
                     transition !has_checked {
                         true ->
                             selected_checked_invocation_rows_loop(
@@ -1085,14 +1085,14 @@ public machine selected_checked_invocation_rows(
 public machine installation_eq(
     a: ProviderInstallationSelection,
     b: ProviderInstallationSelection
-) -> bool {
+) -> bool8 {
     a.boundary_id == b.boundary_id && a.candidate_machine_id == b.candidate_machine_id && a.provider_identity == b.provider_identity && a.provider_declaration_id == b.provider_declaration_id
 }
 
 public machine installation_lt(
     a: ProviderInstallationSelection,
     b: ProviderInstallationSelection
-) -> bool {
+) -> bool8 {
     match a.boundary_id != b.boundary_id {
         true -> a.boundary_id < b.boundary_id,
         _ ->
@@ -1111,7 +1111,7 @@ public machine installations_nondecreasing_loop(
     arr: @[ProviderInstallationSelection],
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires len <= arr.length && i <= len && i >= 1u64
     terminates by len - i {
     transition i < len {
@@ -1129,7 +1129,7 @@ machine installations_strictly_sorted_loop(
     arr: @[ProviderInstallationSelection],
     len: u64,
     i: u64
-) -> bool
+) -> bool8
     requires len <= arr.length && i <= len && i >= 1u64
     terminates by len - i {
     transition i < len {
@@ -1281,7 +1281,7 @@ machine binary_search_installation_loop(
     low_index: u64,
     high_index: u64,
     target: ProviderInstallationSelection
-) -> bool
+) -> bool8
     requires low_index <= high_index && high_index <= arr.length
     terminates by high_index - low_index {
     transition low_index < high_index {
@@ -1409,7 +1409,7 @@ machine roster_proj_rows_loop(
     proj_len: u64,
     ri: u64,
     proj_positions: @[u64],
-    require_non_empty: bool,
+    require_non_empty: bool8,
     out_installs: @mutable [ProviderInstallationSelection],
     out_count: @mutable u64
 ) -> u8
@@ -1466,7 +1466,7 @@ machine collect_roster_plans_loop(
     candidates: @[ProviderCandidateConformance],
     req_groups: @[ProviderInstanceRequirementGroup],
     req_instances: @[RequiredProviderInstance],
-    require_non_empty: bool,
+    require_non_empty: bool8,
     pi: u64,
     proj_rows_scratch: @mutable [ProjectedRowSlice],
     proj_positions_scratch: @mutable [u64],
@@ -1481,7 +1481,7 @@ machine collect_roster_plans_loop(
             transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
                 true -> SEL_ERR_CAPACITY,
                 _ -> {
-                    let has_checked: bool = plan_has_checked_adapter(plan, rows);
+                    let has_checked: bool8 = plan_has_checked_adapter(plan, rows);
                     transition !has_checked {
                         true ->
                             collect_roster_plans_loop(
@@ -1723,7 +1723,7 @@ machine close_specs_positions_loop(
                     transition cand.requirement_identity == 0u64 || cand.source_candidate_identity == 0u64 || cand.candidate_identity == 0u64 {
                         true -> SEL_ERR_EMPTY_ASSOCIATION_IDENTITY,
                         _ -> {
-                            let is_identity: bool = cand.requirement_identity == template_req_id && cand.candidate_identity == cand.source_candidate_identity;
+                            let is_identity: bool8 = cand.requirement_identity == template_req_id && cand.candidate_identity == cand.source_candidate_identity;
                             transition is_identity {
                                 true ->
                                     close_specs_positions_loop(plan, template_req_id, candidates, positions, pos_start, pos_len, i + 1u64, out_specs, out_count),
@@ -1828,7 +1828,7 @@ machine close_specs_plans_loop(
             transition plan.rows_start > rows.length || plan.rows_len > rows.length - plan.rows_start {
                 true -> SEL_ERR_CAPACITY,
                 _ -> {
-                    let has_checked: bool = plan_has_checked_adapter(plan, rows);
+                    let has_checked: bool8 = plan_has_checked_adapter(plan, rows);
                     transition !has_checked {
                         true ->
                             close_specs_plans_loop(

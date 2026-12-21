@@ -33,17 +33,17 @@ public data BoundImportField [copy] {
 }
 
 public data BuildImportsResult [copy] {
-    ok: bool;
+    ok: bool8;
     import_count: u64;
     field_count: u64;
     fixed_activation_count: u64;
 }
 
 public data ImportStubLayout [copy] {
-    ok: bool;
+    ok: bool8;
     body_bytes: u64;
     body_operands: u64;
-    has_resolver: bool;
+    has_resolver: bool8;
     resolver_bytes: u64;
     resolver_operands: u64;
 }
@@ -51,14 +51,14 @@ public data ImportStubLayout [copy] {
 machine key_gt(
     a: NormalizedImportDecl,
     b: NormalizedImportDecl
-) -> bool {
+) -> bool8 {
     a.boundary > b.boundary || (a.boundary == b.boundary && a.ordinal > b.ordinal)
 }
 
 machine key_eq(
     a: NormalizedImportDecl,
     b: NormalizedImportDecl
-) -> bool {
+) -> bool8 {
     a.boundary == b.boundary && a.ordinal == b.ordinal
 }
 
@@ -229,7 +229,7 @@ machine find_import_symbol(
 }
 
 data PartitionCounts [copy] {
-    ok: bool;
+    ok: bool8;
     import_fields: u64;
     fixed_activations: u64;
 }
@@ -352,7 +352,7 @@ machine import_keys_sorted_loop(
     items: @[NormalizedImportDecl],
     count: u64,
     index: u64
-) -> bool
+) -> bool8
     requires count <= items.length && index <= count && count <= 1073741824u64
     terminates by count - index {
     match index + 1u64 >= count {
@@ -446,7 +446,7 @@ machine validate_imports_canonical_loop(
     function_count: u64,
     imports: @[NormalizedImportDecl],
     index: u64
-) -> bool
+) -> bool8
     requires index <= imports.length && function_count <= 0xffffffffu64 && imports.length <= 1073741824u64
     terminates by imports.length - index {
     match index >= imports.length {
@@ -457,7 +457,7 @@ machine validate_imports_canonical_loop(
             match cur.symbol == expected_sym {
                 false -> false,
                 true -> {
-                    let order_ok: bool = match index == 0u64 {
+                    let order_ok: bool8 = match index == 0u64 {
                         true -> true,
                         false -> key_gt(cur, imports[index - 1u64])
                     };
@@ -472,7 +472,7 @@ machine validate_imports_canonical_loop(
 }
 
 machine clear_seen_overflow_loop(
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     count: u64,
     index: u64
 )
@@ -493,13 +493,13 @@ machine validate_bound_fields_loop(
     imports: @[NormalizedImportDecl],
     bindings: @[BoundImportField],
     expected_fixed_activation_count: u64,
-    seen_overflow: @mutable [bool],
+    seen_overflow: @mutable [bool8],
     field_idx: u64,
     bound_idx: u64,
     fixed_seen: u64,
     used_inline: u64,
     used_count: u64
-) -> bool
+) -> bool8
     requires field_idx <= fields.length
         && bound_idx <= bindings.length
         && fixed_seen <= fields.length
@@ -644,8 +644,8 @@ public machine validate_bound_imports_from_fields(
     imports: @[NormalizedImportDecl],
     bindings: @[BoundImportField],
     expected_fixed_activation_count: u64,
-    seen_overflow: @mutable [bool]
-) -> bool {
+    seen_overflow: @mutable [bool8]
+) -> bool8 {
     match function_count <= 0xffffffffu64 && fields.length <= 1073741824u64 && imports.length <= 1073741824u64 && bindings.length <= 1073741824u64 {
         false -> false,
         true ->
@@ -684,11 +684,11 @@ public machine validate_bound_imports_inline(
     imports: @[NormalizedImportDecl],
     bindings: @[BoundImportField],
     expected_fixed_activation_count: u64
-) -> bool {
+) -> bool8 {
     match imports.length <= 64u64 {
         false -> false,
         true -> {
-            mutable empty_seen: [bool; 1] = [false];
+            mutable empty_seen: [bool8; 1] = [false];
             validate_bound_imports_from_fields(function_count, fields, imports, bindings, expected_fixed_activation_count, @mutable empty_seen[0u64..0u64])
         }
     }
@@ -852,7 +852,7 @@ public machine patch_short_helper_branch(
     bytes: @mutable [u8],
     field: u64,
     target: u64
-) -> bool {
+) -> bool8 {
     match bytes.length >= 1u64 && field <= bytes.length - 1u64 && field <= 0xffffffffu64 {
         false -> false,
         true -> {

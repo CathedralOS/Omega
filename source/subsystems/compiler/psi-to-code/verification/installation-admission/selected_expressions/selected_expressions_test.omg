@@ -15,7 +15,7 @@ public machine run_selected_expressions_test<const Test: SelectedExpressionsTest
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {

@@ -32,7 +32,7 @@ public data CallbackMatRef [copy] {
 
 public data PlanHasher {
     compact: |fnv|::Fnv1a;
-    has_strong: bool;
+    has_strong: bool8;
     strong: |dde|::DomainDigestEncoder;
 }
 
@@ -354,7 +354,7 @@ public machine ph_call_plan(
     shadow_bytes: u16,
     entry_control: |voc|::EntryControl,
     params: @[PlacementRef],
-    has_result: bool,
+    has_result: bool8,
     result: PlacementRef,
     loc_pool: @[|voc|::ValueLocation],
     ordinary_clobbers: @[|na|::MachineRegister],
@@ -408,7 +408,7 @@ public machine ph_call_plan(
 
     machine encode_result(
         h: @mutable PlanHasher,
-        has_result: bool,
+        has_result: bool8,
         result: PlacementRef,
         loc_pool: @[|voc|::ValueLocation]
     ) {

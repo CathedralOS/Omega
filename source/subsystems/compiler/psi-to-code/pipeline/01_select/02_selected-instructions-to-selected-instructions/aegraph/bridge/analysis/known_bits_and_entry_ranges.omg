@@ -68,12 +68,12 @@ public data KnownBitsNode [copy] {
 public data KnownBitsClassInfo [copy] {
     nodes_start: u32;
     nodes_len: u32;
-    has_value_range: bool;
-    range_min_negative: bool;
-    range_max_negative: bool;
+    has_value_range: bool8;
+    range_min_negative: bool8;
+    range_max_negative: bool8;
     range_min: u64;
     range_max: u64;
-    has_const_val: bool;
+    has_const_val: bool8;
 }
 
 public data KnownBitsEquiv [copy] {
@@ -104,8 +104,8 @@ public data KnownBitsWorkspace {
 }
 
 public data KnownBitsSliceResult [copy] {
-    ok: bool;
-    overflowed: bool;
+    ok: bool8;
+    overflowed: bool8;
     topo_order_count: u64;
     equiv_count: u64;
     union_count: u64;
@@ -115,11 +115,11 @@ data KnownBitsSliceCounts [copy] {
     topo_order_count: u64;
     equiv_count: u64;
     union_count: u64;
-    overflowed: bool;
+    overflowed: bool8;
 }
 
 public data EntryRangeConfig [copy] {
-    normalize: bool;
+    normalize: bool8;
 }
 
 public data EntryParameterRange [copy] {
@@ -134,7 +134,7 @@ public data EntryVirtualRegister [copy] {
     origin_instruction: u32;
     origin_source_value: u32;
     scalar_kind: u8;
-    integer_signed: bool;
+    integer_signed: bool8;
     integer_bits: u16;
     register_class: u8;
 }
@@ -142,19 +142,19 @@ public data EntryVirtualRegister [copy] {
 public data EntryInstruction [copy] {
     instruction_id: u32;
     kind: u8;
-    ext_signed: bool;
+    ext_signed: bool8;
     ext_bits: u8;
     operand_count: u8;
     read_register: u32;
-    read_reads: bool;
-    read_writes: bool;
+    read_reads: bool8;
+    read_writes: bool8;
     write_register: u32;
-    write_reads: bool;
-    write_writes: bool;
+    write_reads: bool8;
+    write_writes: bool8;
 }
 
 public data EntryRangeLookup [copy] {
-    found: bool;
+    found: bool8;
     min_value: i64;
     max_value: i64;
 }
@@ -186,13 +186,13 @@ public machine known_bits_constant(
 public machine known_bits_equal(
     left: KnownBits,
     right: KnownBits
-) -> bool {
+) -> bool8 {
     left.known_zeros == right.known_zeros && left.known_ones == right.known_ones
 }
 
 public machine known_bits_is_consistent(
     bits: KnownBits
-) -> bool {
+) -> bool8 {
     (bits.known_zeros & bits.known_ones) == 0u64
 }
 
@@ -308,7 +308,7 @@ public machine known_bits_add(
 public machine valid_extract(
     shift_amount: u8,
     bit_width: u8
-) -> bool {
+) -> bool8 {
     shift_amount != 0u8 && bit_width != 0u8 && ((shift_amount as u16) +% (bit_width as u16)) <= 64u16
 }
 
@@ -528,7 +528,7 @@ public machine known_bits_transfer(
 public machine valid_projection_width(
     op_kind: u8,
     bit_width: u8
-) -> bool {
+) -> bool8 {
     transition {
         op_kind == KB_OP_AND_MASK -> bit_width >= 1u8 && bit_width <= 64u8,
         op_kind == KB_OP_ZEXT -> bit_width == 8u8 || bit_width == 16u8 || bit_width == 32u8,
@@ -585,7 +585,7 @@ machine is_binary_identity(
     op_kind: u8,
     kept_bits: KnownBits,
     other_bits: KnownBits
-) -> bool {
+) -> bool8 {
     match op_kind == KB_OP_AND {
         true -> (bit_not_u64(kept_bits.known_zeros) & bit_not_u64(other_bits.known_ones)) == 0u64,
         false ->
@@ -606,7 +606,7 @@ machine collect_identities_for_node_slice(
     counts: @mutable KnownBitsSliceCounts
 ) {
     let op: u8 = node.op_kind;
-    let is_bin: bool = op == KB_OP_AND || op == KB_OP_OR || op == KB_OP_XOR || op == KB_OP_ADD;
+    let is_bin: bool8 = op == KB_OP_AND || op == KB_OP_OR || op == KB_OP_XOR || op == KB_OP_ADD;
     match is_bin {
         true -> {
             let left: KnownBits = lookup_class_bits(node.child0, facts, canonical_class);
@@ -621,7 +621,7 @@ machine collect_identities_for_node_slice(
                             push_union_slice(unions, counts, class_id, node.child1);
                         },
                         false -> {
-                            let can_become_or: bool = (op == KB_OP_ADD || op == KB_OP_XOR) && ((left.known_zeros | right.known_zeros) == ALL_ONES_U64);
+                            let can_become_or: bool8 = (op == KB_OP_ADD || op == KB_OP_XOR) && ((left.known_zeros | right.known_zeros) == ALL_ONES_U64);
                             match can_become_or {
                                 true -> {
                                     push_equiv_slice(equivs, counts, class_id, KB_OP_OR, node.child0, node.child1, 0u64);
@@ -634,7 +634,7 @@ machine collect_identities_for_node_slice(
             };
         },
         false -> {
-            let is_mask_or_zext: bool = valid_projection_width(op, node.bit_width) && node.bit_width < 64u8;
+            let is_mask_or_zext: bool8 = valid_projection_width(op, node.bit_width) && node.bit_width < 64u8;
             match is_mask_or_zext {
                 true -> {
                     let source: KnownBits = lookup_class_bits(node.child0, facts, canonical_class);
@@ -896,7 +896,7 @@ machine compute_topo_order_slice_loop(
     transition class_index < class_count {
         true -> {
             let canon: u64 = canonical_class_id(class_index as u32, canonical_class) as u64;
-            let should_visit: bool = match canon < class_count {
+            let should_visit: bool8 = match canon < class_count {
                 true -> canon == class_index && topo_state[class_index] == KB_TOPO_UNVISITED,
                 false -> false
             };
@@ -1017,7 +1017,7 @@ machine collect_topo_classes_slice_loop(
                     let class_info: KnownBitsClassInfo = classes[class_index];
                     let nodes_start: u64 = class_info.nodes_start as u64;
                     let nodes_len: u64 = class_info.nodes_len as u64;
-                    let is_gpr: bool = match nodes_len > 0u64 && nodes_start < nodes.length {
+                    let is_gpr: bool8 = match nodes_len > 0u64 && nodes_start < nodes.length {
                         true -> nodes[nodes_start].op_kind != KB_OP_VECTOR,
                         false -> false
                     };
@@ -1041,7 +1041,7 @@ machine collect_topo_classes_slice_loop(
                                 initial
                             );
                             let result: KnownBits = known_bits_sanitize(raw_result);
-                            let is_fully_known: bool = (result.known_zeros | result.known_ones) == ALL_ONES_U64;
+                            let is_fully_known: bool8 = (result.known_zeros | result.known_ones) == ALL_ONES_U64;
                             match is_fully_known && !class_info.has_const_val {
                                 true -> {
                                     push_equiv_slice(equivs, counts, class_id, KB_OP_CONST, 0u32, 0u32, result.known_ones);
@@ -1224,11 +1224,11 @@ public machine entry_ranges_incoming(
     parameter_ranges: @[EntryParameterRange]
 ) -> EntryRangeLookup {
     let not_found: EntryRangeLookup = EntryRangeLookup { found: false, min_value: 0i64, max_value: 0i64 };
-    let valid_origin: bool = register.origin_kind == ENTRY_ORIGIN_PARAMETER && register.scalar_kind == ENTRY_SCALAR_INTEGER && register.integer_bits > 0u16;
+    let valid_origin: bool8 = register.origin_kind == ENTRY_ORIGIN_PARAMETER && register.scalar_kind == ENTRY_SCALAR_INTEGER && register.integer_bits > 0u16;
     match !valid_origin {
         true -> not_found,
         false -> {
-            let blocked_width: bool = register.integer_bits > 64u16 || (config.normalize && register.integer_bits < 64u16);
+            let blocked_width: bool8 = register.integer_bits > 64u16 || (config.normalize && register.integer_bits < 64u16);
             match blocked_width {
                 true -> not_found,
                 false -> lookup_parameter_range_loop(register.origin_source_value, parameter_ranges, 0u64)
@@ -1255,10 +1255,10 @@ machine find_virtual_register_index_loop(
 }
 
 machine instruction_matches_integer_extension(
-    integer_signed: bool,
+    integer_signed: bool8,
     integer_bits: u16,
     instruction: EntryInstruction
-) -> bool {
+) -> bool8 {
     let kind: u8 = instruction.kind;
     match kind == ENTRY_INST_SIGN_EXTEND_I8 {
         true -> integer_signed && integer_bits == 8u16,
@@ -1311,7 +1311,7 @@ machine collect_normalized_bindings_loop(
                         true -> {
                             let source: EntryVirtualRegister = virtual_registers[src_index];
                             let destination: EntryVirtualRegister = virtual_registers[dst_index];
-                            let valid_shape: bool = source.origin_kind == ENTRY_ORIGIN_PARAMETER && destination.origin_kind == ENTRY_ORIGIN_INSTRUCTION_RESULT
+                            let valid_shape: bool8 = source.origin_kind == ENTRY_ORIGIN_PARAMETER && destination.origin_kind == ENTRY_ORIGIN_INSTRUCTION_RESULT
                                 && destination.origin_instruction == inst.instruction_id && destination.origin_source_value == source.origin_source_value
                                 && source.scalar_kind == ENTRY_SCALAR_INTEGER && source.integer_bits > 0u16 && source.scalar_kind == destination.scalar_kind
                                 && source.integer_signed == destination.integer_signed && source.integer_bits == destination.integer_bits && source.register_class == destination.register_class

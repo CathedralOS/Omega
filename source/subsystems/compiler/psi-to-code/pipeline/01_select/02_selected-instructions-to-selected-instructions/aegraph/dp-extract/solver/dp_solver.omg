@@ -26,7 +26,7 @@ public data ClassCost [copy] {
     regs_needed: u16;
     gpr_regs_needed: u16;
     vec_regs_needed: u16;
-    ready: bool;
+    ready: bool8;
     literal_reads: u8;
     exact_penalty: u8;
     tie_rank: u8;
@@ -64,7 +64,7 @@ machine sat_mul_u32(
 machine candidate_beats(
     cand: ClassCost,
     best: ClassCost
-) -> bool {
+) -> bool8 {
     transition !best.ready {
         true -> true,
         _ ->
@@ -122,7 +122,7 @@ machine child_literal_read(
     child_index: u64,
     prices: @[u32],
     nodes: @[ENodeRecord],
-    has_const_val: @[bool]
+    has_const_val: @[bool8]
 ) -> u8 {
     match prices.length > 0u64 && child_index < has_const_val.length && has_const_val[child_index] {
         true -> {
@@ -143,7 +143,7 @@ machine eval_node_cost(
     costs: @[ClassCost],
     nodes: @[ENodeRecord],
     prices: @[u32],
-    has_const_val: @[bool],
+    has_const_val: @[bool8],
     model: |cm|::TargetCostModel
 ) -> ClassCost {
     let empty: ClassCost = empty_class_cost();
@@ -171,7 +171,7 @@ machine eval_node_cost(
 }
 
 machine select_u16(
-    cond: bool,
+    cond: bool8,
     t: u16,
     f: u16
 ) -> u16 {
@@ -267,7 +267,7 @@ machine eval_node_with_children(
     costs: @[ClassCost],
     nodes: @[ENodeRecord],
     prices: @[u32],
-    has_const_val: @[bool],
+    has_const_val: @[bool8],
     model: |cm|::TargetCostModel,
     op_c: |cm|::OpCost,
     rclass: u8,
@@ -423,9 +423,9 @@ machine combine_3_children(
 }
 
 machine node_is_emittable(
-    can_emit: @[bool],
+    can_emit: @[bool8],
     n_idx: u64
-) -> bool {
+) -> bool8 {
     match can_emit.length == 0u64 {
         true -> true,
         _ -> n_idx < can_emit.length && can_emit[n_idx]
@@ -433,9 +433,9 @@ machine node_is_emittable(
 }
 
 machine node_preserves_exact(
-    preserves_exact: @[bool],
+    preserves_exact: @[bool8],
     n_idx: u64
-) -> bool {
+) -> bool8 {
     match preserves_exact.length == 0u64 {
         true -> true,
         _ -> n_idx < preserves_exact.length && preserves_exact[n_idx]
@@ -447,10 +447,10 @@ machine solve_class_nodes(
     n_idx: u64,
     n_end: u64,
     shared: @[u64],
-    can_emit: @[bool],
+    can_emit: @[bool8],
     prices: @[u32],
-    has_const_val: @[bool],
-    preserves_exact: @[bool],
+    has_const_val: @[bool8],
+    preserves_exact: @[bool8],
     costs: @[ClassCost],
     model: |cm|::TargetCostModel,
     best: ClassCost
@@ -477,7 +477,7 @@ machine solve_class_nodes(
                             let cand: ClassCost = with_exact_penalty(raw_cand, penalty);
                             let next_best: ClassCost = pick_best(cand, best);
                             // External leaf global-optimum early exit (0 bytes, 0 literal reads, 0 cycles, 0 tput, 1 reg, 0 exact penalty, tie_rank 0).
-                            let is_global_opt: bool = next_best.subtree_bytes == 0u64 && next_best.literal_reads == 0u8 && next_best.total_cost == 0u32
+                            let is_global_opt: bool8 = next_best.subtree_bytes == 0u64 && next_best.literal_reads == 0u8 && next_best.total_cost == 0u32
                                 && next_best.cycle_cost == 0u32 && next_best.throughput_q4 == 0u32 && next_best.regs_needed == 1u16 && next_best.exact_penalty == 0u8
                                 && next_best.tie_rank == 0u8;
                             transition is_global_opt {
@@ -536,14 +536,14 @@ machine solve_topo_loop_priced(
     model: |cm|::TargetCostModel,
     t_idx: u64,
     shared: @[u64],
-    can_emit: @[bool],
+    can_emit: @[bool8],
     prices: @[u32],
-    has_const_val: @[bool],
-    preserves_exact: @[bool],
-    selected_has: @[bool],
+    has_const_val: @[bool8],
+    preserves_exact: @[bool8],
+    selected_has: @[bool8],
     selected_node: @[u32],
     costs: @mutable [ClassCost]
-) -> bool
+) -> bool8
     requires t_idx <= topo_order.length
     terminates by topo_order.length - t_idx {
     transition t_idx >= topo_order.length {
@@ -553,7 +553,7 @@ machine solve_topo_loop_priced(
             transition cid >= classes.length || cid >= costs.length {
                 true -> false,
                 _ -> {
-                    let forced: bool = cid < selected_has.length && selected_has[cid];
+                    let forced: bool8 = cid < selected_has.length && selected_has[cid];
                     match forced {
                         true -> {
                             match cid < selected_node.length {
@@ -649,14 +649,14 @@ machine solve_topo_priced(
     nodes: @[ENodeRecord],
     model: |cm|::TargetCostModel,
     shared: @[u64],
-    can_emit: @[bool],
+    can_emit: @[bool8],
     prices: @[u32],
-    has_const_val: @[bool],
-    preserves_exact: @[bool],
-    selected_has: @[bool],
+    has_const_val: @[bool8],
+    preserves_exact: @[bool8],
+    selected_has: @[bool8],
     selected_node: @[u32],
     costs: @mutable [ClassCost]
-) -> bool {
+) -> bool8 {
     clear_class_costs_loop(costs, 0u64);
     solve_topo_loop_priced(
         topo_order,
@@ -681,14 +681,14 @@ public machine solve_dp_extraction_priced(
     nodes: @[ENodeRecord],
     model: |cm|::TargetCostModel,
     shared: @[u64],
-    can_emit: @[bool],
+    can_emit: @[bool8],
     prices: @[u32],
-    has_const_val: @[bool],
-    selected_has: @[bool],
+    has_const_val: @[bool8],
+    selected_has: @[bool8],
     selected_node: @[u32],
     costs: @mutable [ClassCost]
-) -> bool {
-    let empty_bool: [bool; 1] = [false];
+) -> bool8 {
+    let empty_bool: [bool8; 1] = [false];
     solve_topo_priced(topo_order, classes, nodes, model, shared, can_emit, prices, has_const_val, @empty_bool[0u64..0u64], selected_has, selected_node, costs)
 }
 
@@ -698,9 +698,9 @@ public machine solve_dp_extraction(
     nodes: @[ENodeRecord],
     model: |cm|::TargetCostModel,
     costs: @mutable [ClassCost]
-) -> bool {
+) -> bool8 {
     let empty_u64: [u64; 1] = [0u64];
-    let empty_bool: [bool; 1] = [false];
+    let empty_bool: [bool8; 1] = [false];
     let empty_u32: [u32; 1] = [0u32];
     solve_topo_priced(
         topo_order,
@@ -721,11 +721,11 @@ public machine solve_dp_extraction(
 // Iterative Sethi-Ullman schedule reconstruction (descending `regs_needed` child order).
 public data StackFrame [copy] {
     class_id: u32;
-    expanded: bool;
+    expanded: bool8;
 }
 
 public data ScheduleResult [copy] {
-    ok: bool;
+    ok: bool8;
     len: u64;
 }
 
@@ -750,8 +750,8 @@ machine push_frame(
     stack: @mutable [StackFrame],
     sp: u64,
     cid: u32,
-    expanded: bool,
-    overflow: @mutable bool
+    expanded: bool8,
+    overflow: @mutable bool8
 ) -> u64
     requires sp <= stack.length
     ensures result <= stack.length {
@@ -774,7 +774,7 @@ machine push_two_ordered(
     costs: @[ClassCost],
     stack: @mutable [StackFrame],
     sp: u64,
-    overflow: @mutable bool
+    overflow: @mutable bool8
 ) -> u64
     requires sp <= stack.length
     ensures result <= stack.length {
@@ -804,7 +804,7 @@ machine push_ordered_children(
     costs: @[ClassCost],
     stack: @mutable [StackFrame],
     sp: u64,
-    overflow: @mutable bool
+    overflow: @mutable bool8
 ) -> u64
     requires sp <= stack.length
     ensures result <= stack.length {
@@ -906,14 +906,14 @@ machine sat_add_u64(
 machine schedule_dfs_loop(
     nodes: @[ENodeRecord],
     costs: @[ClassCost],
-    emitted: @mutable [bool],
+    emitted: @mutable [bool8],
     stack: @mutable [StackFrame],
     sp: u64,
     out_sched: @mutable [u32],
     out_len: u64,
     step: u64,
     max_steps: u64,
-    overflow: @mutable bool
+    overflow: @mutable bool8
 ) -> ScheduleResult
     requires sp <= stack.length && step <= max_steps
     terminates by max_steps - step {
@@ -997,7 +997,7 @@ public machine schedule_root_checked(
     nodes: @[ENodeRecord],
     costs: @[ClassCost],
     root_class: u32,
-    emitted: @mutable [bool],
+    emitted: @mutable [bool8],
     stack: @mutable [StackFrame],
     out_sched: @mutable [u32]
 ) -> ScheduleResult {
@@ -1007,7 +1007,7 @@ public machine schedule_root_checked(
             let n2: u64 = sat_add_u64(emitted.length, emitted.length);
             let max_steps: u64 = sat_add_u64(1u64, sat_add_u64(n2, n2));
             stack[0u64] = StackFrame { class_id: root_class, expanded: false };
-            mutable overflow: bool = false;
+            mutable overflow: bool8 = false;
             schedule_dfs_loop(nodes, costs, emitted, stack, 1u64, out_sched, 0u64, 0u64, max_steps, @mutable overflow)
         }
     }
@@ -1017,7 +1017,7 @@ public machine schedule_root(
     nodes: @[ENodeRecord],
     costs: @[ClassCost],
     root_class: u32,
-    emitted: @mutable [bool],
+    emitted: @mutable [bool8],
     stack: @mutable [StackFrame],
     out_sched: @mutable [u32]
 ) -> u64 {
@@ -1029,7 +1029,7 @@ public machine schedule_root(
 }
 
 public data ForestClass [copy] {
-    reachable: bool;
+    reachable: bool8;
     last_parent: u64;
 }
 
@@ -1039,13 +1039,13 @@ public data ForestScore [copy] {
     throughput: u64;
     exact_losses: u64;
     spill: u32;
-    ok: bool;
+    ok: bool8;
 }
 
 public machine forest_score_lt(
     left: ForestScore,
     right: ForestScore
-) -> bool {
+) -> bool8 {
     match left.bytes != right.bytes {
         true -> left.bytes < right.bytes,
         _ -> {
@@ -1073,7 +1073,7 @@ machine mark_edges(
     marks: @mutable [ForestClass],
     shared: @mutable [u64],
     edge: u8
-) -> bool
+) -> bool8
     terminates by (3u8 - edge)
     requires edge <= 3u8 {
     transition {
@@ -1115,14 +1115,14 @@ machine mark_alternatives(
     parent: u64,
     marks: @mutable [ForestClass],
     shared: @mutable [u64]
-) -> bool
+) -> bool8
     requires at <= end
     terminates by end - at {
     transition {
         at >= end -> true,
         at >= nodes.length -> false,
         _ -> {
-            let ok: bool = mark_edges(nodes[at], parent, marks, shared, 0u8);
+            let ok: bool8 = mark_edges(nodes[at], parent, marks, shared, 0u8);
             match ok {
                 true -> mark_alternatives(nodes, at + 1u64, end, parent, marks, shared),
                 _ -> false
@@ -1136,7 +1136,7 @@ machine init_forest(
     marks: @mutable [ForestClass],
     shared: @mutable [u64],
     i: u64
-) -> bool
+) -> bool8
     requires i <= marks.length
     terminates by marks.length - i {
     transition {
@@ -1154,7 +1154,7 @@ machine mark_roots(
     roots: @[u32],
     marks: @mutable [ForestClass],
     i: u64
-) -> bool
+) -> bool8
     requires i <= roots.length
     terminates by roots.length - i {
     transition {
@@ -1182,7 +1182,7 @@ machine visit_forest(
     marks: @mutable [ForestClass],
     shared: @mutable [u64],
     remaining: u64,
-    alternatives: bool,
+    alternatives: bool8,
     score: ForestScore
 ) -> ForestScore
     terminates by remaining {
@@ -1209,7 +1209,7 @@ machine visit_forest(
                             let span: EClassSpan = classes[parent];
                             let start: u64 = span.nodes_start as u64;
                             let end: u64 = start + (span.nodes_len as u64);
-                            let ok: bool = mark_alternatives(nodes, start, end, parent, marks, shared);
+                            let ok: bool8 = mark_alternatives(nodes, start, end, parent, marks, shared);
                             transition {
                                 ok -> visit_forest(topo, classes, nodes, costs, prices, model, marks, shared, next, alternatives, score),
                                 _ -> invalid
@@ -1240,7 +1240,7 @@ machine visit_forest(
                                             _ -> score.spill
                                         }
                                     };
-                                    let ok: bool = mark_edges(node, parent, marks, shared, 0u8);
+                                    let ok: bool8 = mark_edges(node, parent, marks, shared, 0u8);
                                     transition {
                                         ok -> visit_forest(topo, classes, nodes, costs, prices, model, marks, shared, next, alternatives, advanced),
                                         _ -> invalid
@@ -1274,7 +1274,7 @@ public machine score_forest_priced(
         exact_losses: 0u64,
         spill: 0u32
     };
-    let seeded: bool = init_forest(roots, marks, shared, 0u64);
+    let seeded: bool8 = init_forest(roots, marks, shared, 0u64);
     match !seeded {
         true -> invalid,
         _ -> {
@@ -1301,8 +1301,8 @@ public machine solve_dp_roots(
     proposal: @mutable [ClassCost],
     marks: @mutable [ForestClass],
     shared: @mutable [u64]
-) -> bool {
-    let empty_bool: [bool; 1] = [false];
+) -> bool8 {
+    let empty_bool: [bool8; 1] = [false];
     solve_dp_roots_with_exact_preference(topo, classes, nodes, roots, model, @empty_bool[0u64..0u64], tree, proposal, marks, shared)
 }
 
@@ -1312,17 +1312,17 @@ public machine solve_dp_roots_with_exact_preference(
     nodes: @[ENodeRecord],
     roots: @[u32],
     model: |cm|::TargetCostModel,
-    preserves_exact: @[bool],
+    preserves_exact: @[bool8],
     tree: @mutable [ClassCost],
     proposal: @mutable [ClassCost],
     marks: @mutable [ForestClass],
     shared: @mutable [u64]
-) -> bool {
+) -> bool8 {
     // The return value selects the proposal. The ordinary tree solution stays in tree.
     let empty_u64: [u64; 1] = [0u64];
     let empty_u32: [u32; 1] = [0u32];
-    let empty_bool: [bool; 1] = [false];
-    let ok: bool = solve_topo_priced(
+    let empty_bool: [bool8; 1] = [false];
+    let ok: bool8 = solve_topo_priced(
         topo,
         classes,
         nodes,
@@ -1339,7 +1339,7 @@ public machine solve_dp_roots_with_exact_preference(
     transition {
         !ok || roots.length == 0u64 -> false,
         _ -> {
-            let seeded: bool = init_forest(roots, marks, shared, 0u64);
+            let seeded: bool8 = init_forest(roots, marks, shared, 0u64);
             transition {
                 !seeded -> false,
                 _ -> {
@@ -1352,7 +1352,7 @@ public machine solve_dp_roots_with_exact_preference(
                         spill: 0u32
                     };
                     let graph: ForestScore = visit_forest(topo, classes, nodes, tree, @empty_u32[0u64..0u64], model, marks, shared, topo.length, true, zero);
-                    let proposed: bool = match graph.ok {
+                    let proposed: bool8 = match graph.ok {
                         true ->
                             solve_topo_priced(
                                 topo,

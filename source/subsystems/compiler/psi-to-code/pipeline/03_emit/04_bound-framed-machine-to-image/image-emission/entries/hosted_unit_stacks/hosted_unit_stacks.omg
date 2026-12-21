@@ -43,51 +43,51 @@ public data HostedEntryPartitions [copy] {
 }
 
 public data PartitionPlacementResult [copy] {
-    ok: bool;
+    ok: bool8;
     partitions: HostedEntryPartitions;
 }
 
 public data CheckedU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
 public data LoaderStackEntryCheck [copy] {
     target_kind: u32;
-    has_profile: bool;
+    has_profile: bool8;
     entry_schema: u32;
-    has_physical_binding: bool;
-    has_hosted_receiver_binding: bool;
-    has_free_unit_entry: bool;
-    demand_requires_host_stack: bool;
-    demand_has_ceiling: bool;
+    has_physical_binding: bool8;
+    has_hosted_receiver_binding: bool8;
+    has_free_unit_entry: bool8;
+    demand_requires_host_stack: bool8;
+    demand_has_ceiling: bool8;
     artifact_text_len: u64;
     entry_function_text_offset: u64;
-    shim_matches: bool;
-    object_matches: bool;
-    prefix_text_matches: bool;
-    relocations_match: bool;
-    unique_region_valid: bool;
-    final_text_matches: bool;
-    header_check_valid: bool;
+    shim_matches: bool8;
+    object_matches: bool8;
+    prefix_text_matches: bool8;
+    relocations_match: bool8;
+    unique_region_valid: bool8;
+    final_text_matches: bool8;
+    header_check_valid: bool8;
 }
 
 public data OwnedStackEntryCheck [copy] {
     target_kind: u32;
-    has_stack_plan: bool;
-    demand_psi_matches: bool;
-    demand_target_matches: bool;
-    demand_entry_matches: bool;
-    has_physical_binding: bool;
-    has_hosted_receiver_binding: bool;
+    has_stack_plan: bool8;
+    demand_psi_matches: bool8;
+    demand_target_matches: bool8;
+    demand_entry_matches: bool8;
+    has_physical_binding: bool8;
+    has_hosted_receiver_binding: bool8;
     shim_offset: u64;
     artifact_text_len: u64;
     total_text_len: u64;
-    entry_symbol_matches: bool;
-    unique_region_valid: bool;
-    header_check_valid: bool;
-    has_owned_backing: bool;
-    demand_has_ceiling: bool;
+    entry_symbol_matches: bool8;
+    unique_region_valid: bool8;
+    header_check_valid: bool8;
+    has_owned_backing: bool8;
+    demand_has_ceiling: bool8;
     demand_ceiling_bytes: u64;
     original_bss_bytes: u64;
     output_bss_bytes: u64;
@@ -96,12 +96,12 @@ public data OwnedStackEntryCheck [copy] {
     bss_address: u64;
     plan_partitions: HostedEntryPartitions;
     layout_stack_byte_count: u64;
-    aarch64_entry_bytes_valid: bool;
+    aarch64_entry_bytes_valid: bool8;
 }
 
 machine is_power_of_two(
     value: u64
-) -> bool
+) -> bool8
     terminates by value {
     match value {
         0u64 -> false,
@@ -143,13 +143,13 @@ machine checked_align_up_u64(
 
 machine is_supported_target(
     target_kind: u32
-) -> bool {
+) -> bool8 {
     target_kind <= TARGET_MACOS_ARM64
 }
 
 machine is_x86_64_target(
     target_kind: u32
-) -> bool {
+) -> bool8 {
     target_kind == TARGET_LINUX_X64 || target_kind == TARGET_WINDOWS_X64 || target_kind == TARGET_MACOS_X64
 }
 
@@ -204,12 +204,12 @@ machine bytes_equal_at(
     byte_offset: u64,
     expected: @[u8],
     expected_index: u64
-) -> bool
+) -> bool8
     requires expected_index <= expected.length
     terminates by expected.length - expected_index {
     transition expected_index < expected.length {
         true -> {
-            let within_bounds: bool = byte_offset <= MAX_U64 - expected_index && byte_offset + expected_index < bytes.length;
+            let within_bounds: bool8 = byte_offset <= MAX_U64 - expected_index && byte_offset + expected_index < bytes.length;
             match within_bounds {
                 false -> false,
                 _ -> {
@@ -229,17 +229,17 @@ machine words_equal_at(
     byte_offset: u64,
     expected_words: @[u32],
     word_index: u64
-) -> bool
+) -> bool8
     requires word_index <= expected_words.length
     terminates by expected_words.length - word_index {
     transition word_index < expected_words.length {
         true -> {
-            let scaled_ok: bool = word_index <= (MAX_U64 / 4u64);
+            let scaled_ok: bool8 = word_index <= (MAX_U64 / 4u64);
             match scaled_ok {
                 false -> false,
                 _ -> {
                     let word_delta: u64 = word_index * 4u64;
-                    let in_range: bool = byte_offset <= MAX_U64 - word_delta && (byte_offset + word_delta) <= MAX_U64 - 4u64 && (byte_offset + word_delta + 4u64) <= bytes.length;
+                    let in_range: bool8 = byte_offset <= MAX_U64 - word_delta && (byte_offset + word_delta) <= MAX_U64 - 4u64 && (byte_offset + word_delta + 4u64) <= bytes.length;
                     match in_range {
                         false -> false,
                         _ -> {
@@ -261,7 +261,7 @@ machine rel32_target_matches(
     next_pc: u64,
     raw_displacement: u32,
     expected_target: u64
-) -> bool {
+) -> bool8 {
     match raw_displacement < 2147483648u32 {
         true -> {
             let forward: u64 = raw_displacement as u64;
@@ -278,7 +278,7 @@ machine aarch64_bl_target_matches(
     branch_pc: u64,
     branch_word: u32,
     expected_target: u64
-) -> bool {
+) -> bool8 {
     let opcode: u32 = branch_word / 67108864u32;
     match opcode == 37u32 {
         false -> false,
@@ -303,7 +303,7 @@ public machine matches_hosted_loader_entry(
     start_offset: u64,
     entry_offset: u64,
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match target_kind == TARGET_LINUX_ARM64 {
         true -> {
             let suffix: [u32; 4] = [3531603968u32, 3531606984u32, 3556769793u32, 3558866944u32];
@@ -362,7 +362,7 @@ public machine matches_hosted_loader_entry(
                                     match bytes.length == 16u64 && start_offset <= MAX_U64 - 5u64 {
                                         false -> false,
                                         _ -> {
-                                            let opcode_ok: bool = bytes[0u64] == 232u8;
+                                            let opcode_ok: bool8 = bytes[0u64] == 232u8;
                                             let displacement: u32 = read_le_u32(bytes, 1u64);
                                             opcode_ok && rel32_target_matches(start_offset + 5u64, displacement, entry_offset) && bytes_equal_at(
                                                 bytes,
@@ -381,7 +381,7 @@ public machine matches_hosted_loader_entry(
                                             match bytes.length == 16u64 && start_offset <= MAX_U64 - 9u64 {
                                                 false -> false,
                                                 _ -> {
-                                                    let opcode_ok: bool = bytes[4u64] == 232u8;
+                                                    let opcode_ok: bool8 = bytes[4u64] == 232u8;
                                                     let displacement: u32 = read_le_u32(bytes, 5u64);
                                                     bytes_equal_at(bytes, 0u64, @prefix[..], 0u64) && opcode_ok && rel32_target_matches(
                                                         start_offset + 9u64,
@@ -399,7 +399,7 @@ public machine matches_hosted_loader_entry(
                                                     match bytes.length == 16u64 && start_offset <= MAX_U64 - 9u64 {
                                                         false -> false,
                                                         _ -> {
-                                                            let opcode_ok: bool = bytes[4u64] == 232u8;
+                                                            let opcode_ok: bool8 = bytes[4u64] == 232u8;
                                                             let displacement: u32 = read_le_u32(bytes, 5u64);
                                                             bytes_equal_at(bytes, 0u64, @prefix[..], 0u64) && opcode_ok && rel32_target_matches(
                                                                 start_offset + 9u64,
@@ -510,7 +510,7 @@ public machine compute_hosted_entry_partitions(
 public machine partitions_equal(
     left: HostedEntryPartitions,
     right: HostedEntryPartitions
-) -> bool {
+) -> bool8 {
     left.saved_continuation_offset == right.saved_continuation_offset && left.stack_offset == right.stack_offset && left.stack_byte_count == right.stack_byte_count
         && left.allocation_offset == right.allocation_offset && left.end_offset == right.end_offset
 }
@@ -518,14 +518,14 @@ public machine partitions_equal(
 machine bss_offset_aligned_16(
     bss_address: u64,
     offset: u64
-) -> bool {
+) -> bool8 {
     let address: CheckedU64 = checked_add_u64(bss_address, offset);
     address.ok && (address.value % 16u64) == 0u64
 }
 
 public machine validate_hosted_entry_partitions(
     partitions: HostedEntryPartitions,
-    demand_has_ceiling: bool,
+    demand_has_ceiling: bool8,
     demand_ceiling_bytes: u64,
     original_bss_bytes: u64,
     output_bss_bytes: u64,
@@ -540,13 +540,13 @@ public machine validate_hosted_entry_partitions(
             match demand_has_ceiling {
                 false -> STATUS_UNKNOWN_STACK_CEILING,
                 _ -> {
-                    let layout_ok: bool = partitions.saved_continuation_offset >= original_bss_bytes && continuation_end.value <= partitions.stack_offset
+                    let layout_ok: bool8 = partitions.saved_continuation_offset >= original_bss_bytes && continuation_end.value <= partitions.stack_offset
                         && partitions.stack_byte_count >= demand_ceiling_bytes && stack_end.value == partitions.allocation_offset && partitions.allocation_offset <= partitions.end_offset
                         && partitions.end_offset == output_bss_bytes;
                     match layout_ok {
                         false -> STATUS_PARTITIONS_MISMATCH,
                         _ -> {
-                            let aligned_ok: bool = bss_offset_aligned_16(bss_address, partitions.saved_continuation_offset) && bss_offset_aligned_16(
+                            let aligned_ok: bool8 = bss_offset_aligned_16(bss_address, partitions.saved_continuation_offset) && bss_offset_aligned_16(
                                 bss_address,
                                 partitions.stack_offset
                             ) && bss_offset_aligned_16(bss_address, partitions.allocation_offset);
@@ -581,7 +581,7 @@ machine rip_relative_step_matches(
                     match next_pc.ok {
                         false -> CheckedU64 { ok: false, value: 0u64 },
                         _ -> {
-                            let within_slice: bool = after_opcode.value <= MAX_U64 - 4u64 && after_opcode.value + 4u64 <= bytes.length;
+                            let within_slice: bool8 = after_opcode.value <= MAX_U64 - 4u64 && after_opcode.value + 4u64 <= bytes.length;
                             match within_slice {
                                 false -> CheckedU64 { ok: false, value: 0u64 },
                                 _ -> {
@@ -727,19 +727,19 @@ public machine validate_loader_stack_entry(
     check: LoaderStackEntryCheck,
     shim_bytes: @[u8]
 ) -> u32 {
-    let hosted_entry_ok: bool = check.has_profile && check.entry_schema == ENTRY_SCHEMA_HOSTED_APPLICATION && !check.has_physical_binding && !check.has_hosted_receiver_binding
+    let hosted_entry_ok: bool8 = check.has_profile && check.entry_schema == ENTRY_SCHEMA_HOSTED_APPLICATION && !check.has_physical_binding && !check.has_hosted_receiver_binding
         && check.has_free_unit_entry;
     match hosted_entry_ok {
         false -> STATUS_INVALID_HOSTED_ENTRY,
         _ -> {
-            let demand_ok: bool = check.demand_requires_host_stack && !check.demand_has_ceiling;
+            let demand_ok: bool8 = check.demand_requires_host_stack && !check.demand_has_ceiling;
             match demand_ok {
                 false -> STATUS_INVALID_FOREIGN_STACK_DEMAND,
                 _ -> {
                     match matches_hosted_loader_entry(check.target_kind, check.artifact_text_len, check.entry_function_text_offset, shim_bytes) {
                         false -> STATUS_LOADER_BYTES_MISMATCH,
                         _ -> {
-                            let custody_ok: bool = check.shim_matches && check.object_matches && check.prefix_text_matches && check.relocations_match
+                            let custody_ok: bool8 = check.shim_matches && check.object_matches && check.prefix_text_matches && check.relocations_match
                                 && check.unique_region_valid && check.final_text_matches && check.header_check_valid;
                             match custody_ok {
                                 true -> STATUS_OK,
@@ -755,7 +755,7 @@ public machine validate_loader_stack_entry(
 
 machine is_aarch64_target(
     target_kind: u32
-) -> bool {
+) -> bool8 {
     target_kind == TARGET_LINUX_ARM64 || target_kind == TARGET_WINDOWS_ARM64 || target_kind == TARGET_MACOS_ARM64
 }
 
@@ -767,7 +767,7 @@ public machine validate_owned_stack_entry(
     match !is_supported_target(check.target_kind) {
         true -> STATUS_INVALID_HOSTED_ENTRY,
         _ -> {
-            let identity_ok: bool = check.has_stack_plan && check.demand_psi_matches && check.demand_target_matches && check.demand_entry_matches
+            let identity_ok: bool8 = check.has_stack_plan && check.demand_psi_matches && check.demand_target_matches && check.demand_entry_matches
                 && !check.has_physical_binding && !check.has_hosted_receiver_binding && check.shim_offset == check.artifact_text_len && check.entry_symbol_matches;
             match identity_ok {
                 false -> STATUS_CUSTODY_MISMATCH,

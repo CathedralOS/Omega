@@ -111,28 +111,28 @@ public data PathSegment [copy] {
 }
 
 public data ValueShapeKey [copy] {
-    valid: bool;
+    valid: bool8;
     byte_size: u64;
     alignment: u64;
 }
 
 public data HomeRequirement [copy] {
-    active: bool;
+    active: bool8;
     place: u64;
     origin_kind: u8;
     origin_id: u64;
     structural_type: u64;
     access: u8;
     multiplicity: u8;
-    has_claims: bool;
-    quals_empty: bool;
-    proj_quals_empty: bool;
+    has_claims: bool8;
+    quals_empty: bool8;
+    proj_quals_empty: bool8;
     layout_kind: u8;
     shape: ValueShapeKey;
 }
 
 public data LiveViewEntry [copy] {
-    active: bool;
+    active: bool8;
     place: u64;
     producer_op: u64;
     structural_type: u64;
@@ -146,11 +146,11 @@ public data LiveRefEntry [copy] {
     carrier_type: u64;
     referent_type: u64;
     referent_access: u8;
-    active: bool;
+    active: bool8;
 }
 
 public data LiveTrivialEntry [copy] {
-    active: bool;
+    active: bool8;
     place: u64;
     producer_op: u64;
     structural_type: u64;
@@ -175,15 +175,15 @@ public data StorageLoweringOut [copy] {
     selected_type: u64;
     multiplicity: u8;
     access: u8;
-    through_reference: bool;
-    has_case: bool;
+    through_reference: bool8;
+    has_case: bool8;
     case_id: u64;
     byte_offset: u64;
     shape: ValueShapeKey;
     home_layout_kind: u8;
     consumed_count: u64;
     relocated_count: u64;
-    native_window_consumed: bool;
+    native_window_consumed: bool8;
 }
 
 public machine live_storage_counts_init(
@@ -227,32 +227,32 @@ machine err_out(
 machine shape_eq(
     a: ValueShapeKey,
     b: ValueShapeKey
-) -> bool {
+) -> bool8 {
     a.valid && b.valid && a.byte_size == b.byte_size && a.alignment == b.alignment
 }
 
 machine is_reading_borrow(
     access: u8
-) -> bool {
+) -> bool8 {
     access == |usc|::ACCESS_SHARED_BORROW || access == |usc|::ACCESS_MUTABLE_BORROW
 }
 
 machine is_exclusive_borrow(
     access: u8
-) -> bool {
+) -> bool8 {
     access == |usc|::ACCESS_MUTABLE_BORROW || access == |usc|::ACCESS_WRITE_ONLY_BORROW
 }
 
 machine is_mutating_access(
     access: u8
-) -> bool {
+) -> bool8 {
     access == |usc|::ACCESS_OWNED || access == |usc|::ACCESS_MUTABLE_BORROW
 }
 
 machine access_admits_root(
     required: u8,
     root: u8
-) -> bool {
+) -> bool8 {
     match required == |usc|::ACCESS_SHARED_BORROW {
         true -> root == |usc|::ACCESS_OWNED || root == |usc|::ACCESS_SHARED_BORROW || root == |usc|::ACCESS_MUTABLE_BORROW,
         false ->
@@ -269,7 +269,7 @@ machine access_admits_root(
 
 machine is_sum_or_mixed_shape(
     shape_kind: u8
-) -> bool {
+) -> bool8 {
     shape_kind == SHAPE_SUM || shape_kind == SHAPE_MIXED || shape_kind == SHAPE_TARGET_SUM
 }
 
@@ -301,7 +301,7 @@ public machine native_scalar_shape(
 machine seg_eq(
     a: PathSegment,
     b: PathSegment
-) -> bool {
+) -> bool8 {
     a.kind == b.kind && a.id == b.id
 }
 
@@ -309,7 +309,7 @@ machine path_slice_starts_with_loop(
     haystack: @[PathSegment],
     prefix: @[PathSegment],
     idx: u64
-) -> bool
+) -> bool8
     requires prefix.length <= haystack.length && idx <= prefix.length
     terminates by prefix.length - idx {
     transition idx < prefix.length {
@@ -325,7 +325,7 @@ machine path_slice_starts_with_loop(
 public machine path_starts_with(
     haystack: @[PathSegment],
     prefix: @[PathSegment]
-) -> bool {
+) -> bool8 {
     match prefix.length <= haystack.length {
         false -> false,
         true -> path_slice_starts_with_loop(haystack, prefix, 0u64)
@@ -335,14 +335,14 @@ public machine path_starts_with(
 public machine paths_overlap(
     a: @[PathSegment],
     b: @[PathSegment]
-) -> bool {
+) -> bool8 {
     path_starts_with(a, b) || path_starts_with(b, a)
 }
 
 machine path_slice_contains_referent_from_loop(
     p: @[PathSegment],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= p.length
     terminates by p.length - idx {
     transition idx < p.length {
@@ -357,14 +357,14 @@ machine path_slice_contains_referent_from_loop(
 
 public machine path_contains_referent(
     p: @[PathSegment]
-) -> bool {
+) -> bool8 {
     path_slice_contains_referent_from_loop(p, 0u64)
 }
 
 public machine path_has_non_referent_suffix_under(
     entry_path: @[PathSegment],
     custody_path: @[PathSegment]
-) -> bool {
+) -> bool8 {
     match custody_path.length <= entry_path.length && path_starts_with(entry_path, custody_path) {
         false -> false,
         true -> !path_slice_contains_referent_from_loop(entry_path, custody_path.length)
@@ -418,7 +418,7 @@ machine has_any_flat_ref_for_carrier_loop(
     ref_count: u64,
     carrier: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires ref_count <= refs.length && idx <= ref_count
     terminates by ref_count - idx {
     transition idx < ref_count {
@@ -492,7 +492,7 @@ machine discard_flat_refs_under_loop(
     carrier: u64,
     custody_path: @[PathSegment],
     idx: u64
-) -> bool
+) -> bool8
     requires ref_count <= refs.length && path_seg_count <= path_segs.length && idx <= ref_count
     terminates by ref_count - idx {
     transition idx < ref_count {
@@ -545,7 +545,7 @@ machine insert_home_into(
     counts: @mutable LiveStorageCounts,
     homes: @mutable [HomeRequirement],
     req: HomeRequirement
-) -> bool {
+) -> bool8 {
     match counts.home_count <= homes.length {
         false -> false,
         true -> {
@@ -583,7 +583,7 @@ machine insert_view_into(
     counts: @mutable LiveStorageCounts,
     views: @mutable [LiveViewEntry],
     entry: LiveViewEntry
-) -> bool {
+) -> bool8 {
     match counts.view_count <= views.length {
         false -> false,
         true -> {
@@ -628,16 +628,16 @@ machine retain_scalar_result_into(
 public data ValueInputSpec [copy] {
     place: u64;
     access: u8;
-    path_empty: bool;
+    path_empty: bool8;
     // Arrival parameter fallback
-    has_arrival_param: bool;
+    has_arrival_param: bool8;
     arrival_access: u8;
     arrival_type: u64;
     arrival_multiplicity: u8;
-    arrival_is_descriptor_join: bool;
-    arrival_observation_matches: bool;
+    arrival_is_descriptor_join: bool8;
+    arrival_observation_matches: bool8;
     // Static projection outcome
-    projection_ok: bool;
+    projection_ok: bool8;
     projected_type: u64;
 }
 
@@ -710,7 +710,7 @@ public machine resolve_value_input(
                                     match !spec.has_arrival_param {
                                         true -> err_out(SOL_ERR_INVALID_STRUCTURAL_VALUE_INPUT),
                                         false -> {
-                                            let borrowed_bad: bool = spec.arrival_access != |usc|::ACCESS_OWNED && (!spec.path_empty || !spec.arrival_is_descriptor_join
+                                            let borrowed_bad: bool8 = spec.arrival_access != |usc|::ACCESS_OWNED && (!spec.path_empty || !spec.arrival_is_descriptor_join
                                                 || !spec.arrival_observation_matches);
                                             match borrowed_bad || !spec.projection_ok {
                                                 true -> err_out(SOL_ERR_INVALID_STRUCTURAL_VALUE_INPUT),
@@ -744,10 +744,10 @@ public machine resolve_value_input(
 }
 
 public data HomeLayoutSpec [copy] {
-    type_known: bool;
+    type_known: bool8;
     structural_type: u64;
     shape_kind: u8;
-    sum_layout_ok: bool;
+    sum_layout_ok: bool8;
     sum_shape: ValueShapeKey;
     aggregate_shape: ValueShapeKey;
 }
@@ -806,7 +806,7 @@ public machine build_block_home(
     block_id: u64,
     place: u64,
     multiplicity: u8,
-    is_owned_param: bool,
+    is_owned_param: bool8,
     layout_spec: HomeLayoutSpec
 ) -> StorageLoweringOut {
     match !is_owned_param {
@@ -844,9 +844,9 @@ public machine publish_established_home(
     op_id: u64,
     place: u64,
     multiplicity: u8,
-    has_claims: bool,
-    quals_empty: bool,
-    proj_quals_empty: bool,
+    has_claims: bool8,
+    quals_empty: bool8,
+    proj_quals_empty: bool8,
     layout_spec: HomeLayoutSpec
 ) -> StorageLoweringOut {
     let hl: HomeLayoutOut = compute_value_home_layout(layout_spec);
@@ -899,31 +899,31 @@ public machine publish_established_home(
 public machine is_primitive_referent(
     multiplicity: u8,
     access: u8,
-    is_primitive_scalar_shape: bool,
+    is_primitive_scalar_shape: bool8,
     scalar_kind: u8
-) -> bool {
+) -> bool8 {
     multiplicity == |usc|::MULT_UNRESTRICTED && access != |usc|::ACCESS_OWNED && is_primitive_scalar_shape && native_scalar_shape(scalar_kind).valid
 }
 
 public machine is_primitive_reference(
-    quals_empty: bool,
-    proj_quals_empty: bool,
+    quals_empty: bool8,
+    proj_quals_empty: bool8,
     multiplicity: u8,
     access: u8,
-    is_primitive_scalar_shape: bool,
+    is_primitive_scalar_shape: bool8,
     scalar_kind: u8
-) -> bool {
+) -> bool8 {
     quals_empty && proj_quals_empty && is_primitive_referent(multiplicity, access, is_primitive_scalar_shape, scalar_kind)
 }
 
 public data FieldRootSpec [copy] {
     place: u64;
-    has_arrival_param: bool;
+    has_arrival_param: bool8;
     arrival_type: u64;
     arrival_access: u8;
     // ElementView resolution when resolved type is ElementView
-    type_is_element_view: bool;
-    elem_view_resolved_ok: bool;
+    type_is_element_view: bool8;
+    elem_view_resolved_ok: bool8;
     elem_view_resolved_type: u64;
     elem_view_resolved_access: u8;
 }
@@ -949,7 +949,7 @@ public machine resolve_field_root(
         true -> {
             let view_idx: u64 = find_view_slice_loop(views, counts.view_count, spec.place, 0u64);
             let home_idx: u64 = find_home_slice_loop(homes, counts.home_count, spec.place, 0u64);
-            let has_type: bool = view_idx < counts.view_count || home_idx < counts.home_count || spec.has_arrival_param;
+            let has_type: bool8 = view_idx < counts.view_count || home_idx < counts.home_count || spec.has_arrival_param;
             match !has_type {
                 true -> FieldRootOut {
                         err: SOL_ERR_UNSUPPORTED_CONTROL_FLOW,
@@ -1013,13 +1013,13 @@ public data ByteFieldOpSpec [copy] {
     result_scalar_kind: u8;
     observation_kind: u8;
     root_spec: FieldRootSpec;
-    projected_field_ok: bool;
-    field_allows_observation: bool;
-    indices_ok: bool;
+    projected_field_ok: bool8;
+    field_allows_observation: bool8;
+    indices_ok: bool8;
     // Contents read extra checks
-    has_matching_length_op: bool;
-    index_is_live_u64: bool;
-    length_is_live_u64: bool;
+    has_matching_length_op: bool8;
+    index_is_live_u64: bool8;
+    length_is_live_u64: bool8;
 }
 
 public machine lower_byte_sequence_field_op(
@@ -1036,7 +1036,7 @@ public machine lower_byte_sequence_field_op(
     match root.err != SOL_OK || !spec.projected_field_ok || !spec.field_allows_observation || !spec.indices_ok || spec.result_scalar_kind != expected_scalar {
         true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
         false -> {
-            let read_bad: bool = spec.observation_kind == OBS_CONTENTS && (root.access == |usc|::ACCESS_WRITE_ONLY_BORROW || !spec.has_matching_length_op
+            let read_bad: bool8 = spec.observation_kind == OBS_CONTENTS && (root.access == |usc|::ACCESS_WRITE_ONLY_BORROW || !spec.has_matching_length_op
                 || !spec.index_is_live_u64 || !spec.length_is_live_u64);
             match read_bad {
                 true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
@@ -1074,17 +1074,17 @@ public data ScalarFieldReadSpec [copy] {
     result_value: u64;
     result_scalar_kind: u8;
     place: u64;
-    has_param_or_join: bool;
+    has_param_or_join: bool8;
     param_type: u64;
     param_access: u8;
     // Observed field checks
-    backing_access_ok: bool;
+    backing_access_ok: bool8;
     backing_access: u8;
-    field_declared: bool;
-    field_is_atomic: bool;
+    field_declared: bool8;
+    field_is_atomic: bool8;
     field_scalar_kind: u8;
-    storage_path_ok: bool;
-    has_trailing_case: bool;
+    storage_path_ok: bool8;
+    has_trailing_case: bool8;
     trailing_case_id: u64;
 }
 
@@ -1101,10 +1101,10 @@ public machine lower_structural_scalar_field_read(
             let view_idx: u64 = find_view_slice_loop(views, counts.view_count, spec.place, 0u64);
             let ref_idx: u64 = find_root_reading_flat_ref_loop(refs, counts.ref_count, spec.place, 0u64);
             let home_idx: u64 = find_home_slice_loop(homes, counts.home_count, spec.place, 0u64);
-            mutable resolved_ok: bool = false;
+            mutable resolved_ok: bool8 = false;
             mutable resolved_type: u64 = 0u64;
             mutable resolved_access: u8 = 0u8;
-            mutable through_ref: bool = false;
+            mutable through_ref: bool8 = false;
 
             match view_idx < counts.view_count {
                 true -> {
@@ -1145,7 +1145,7 @@ public machine lower_structural_scalar_field_read(
                     }
             };
 
-            let atomic_bad: bool = spec.field_is_atomic && !is_mutating_access(spec.backing_access);
+            let atomic_bad: bool8 = spec.field_is_atomic && !is_mutating_access(spec.backing_access);
             match !resolved_ok || !spec.backing_access_ok || !spec.field_declared || atomic_bad || spec.field_scalar_kind != spec.result_scalar_kind
                     || !spec.storage_path_ok {
                 true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
@@ -1183,12 +1183,12 @@ public data PrimitiveLocalSpec [copy] {
     place: u64;
     structural_type: u64;
     multiplicity: u8;
-    proj_quals_empty: bool;
-    claims_empty: bool;
-    qual_estabs_empty: bool;
+    proj_quals_empty: bool8;
+    claims_empty: bool8;
+    qual_estabs_empty: bool8;
     value_scalar_kind: u8;
-    type_matches_scalar: bool;
-    source_scalar_matches: bool;
+    type_matches_scalar: bool8;
+    source_scalar_matches: bool8;
 }
 
 public machine lower_establish_primitive_local(
@@ -1250,8 +1250,8 @@ public machine lower_primitive_local_store(
     homes: @[HomeRequirement],
     op_id: u64,
     destination: u64,
-    type_matches_scalar: bool,
-    source_scalar_matches: bool
+    type_matches_scalar: bool8,
+    source_scalar_matches: bool8
 ) -> StorageLoweringOut {
     match counts.home_count <= homes.length {
         false -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
@@ -1290,16 +1290,16 @@ public machine lower_observe_storage_location(
     result_value: u64,
     result_scalar_kind: u8,
     source_place: u64,
-    has_arrival_param: bool,
+    has_arrival_param: bool8,
     arrival_type: u64,
-    indices_ok: bool
+    indices_ok: bool8
 ) -> StorageLoweringOut {
     match counts.home_count <= homes.length && counts.view_count <= views.length {
         false -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
         true -> {
             let home_idx: u64 = find_home_slice_loop(homes, counts.home_count, source_place, 0u64);
             let view_idx: u64 = find_view_slice_loop(views, counts.view_count, source_place, 0u64);
-            let resolved_ok: bool = home_idx < counts.home_count || view_idx < counts.view_count || has_arrival_param;
+            let resolved_ok: bool8 = home_idx < counts.home_count || view_idx < counts.view_count || has_arrival_param;
             match !resolved_ok || !indices_ok {
                 true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
                 false -> {
@@ -1347,19 +1347,19 @@ public machine lower_primitive_scalar_read(
     result_scalar_kind: u8,
     storage_scalar_kind: u8,
     source_place: u64,
-    has_param_or_join_or_view: bool,
+    has_param_or_join_or_view: bool8,
     param_type: u64,
     param_access: u8,
-    projection_ok: bool,
+    projection_ok: bool8,
     projection_scalar_kind: u8,
-    indices_ok: bool
+    indices_ok: bool8
 ) -> StorageLoweringOut {
     match counts.home_count <= homes.length {
         false -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
         true -> {
             let home_idx: u64 = find_home_slice_loop(homes, counts.home_count, source_place, 0u64);
-            let param_ok: bool = has_param_or_join_or_view && (is_reading_borrow(param_access) || param_access == |usc|::ACCESS_OWNED);
-            let resolved_ok: bool = home_idx < counts.home_count || param_ok;
+            let param_ok: bool8 = has_param_or_join_or_view && (is_reading_borrow(param_access) || param_access == |usc|::ACCESS_OWNED);
+            let resolved_ok: bool8 = home_idx < counts.home_count || param_ok;
             match !resolved_ok || !projection_ok || projection_scalar_kind != storage_scalar_kind || !indices_ok {
                 true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
                 false -> {
@@ -1410,13 +1410,13 @@ public data RecordOperandSpec [copy] {
     source_scalar_kind: u8;
     field_category: u8;
     arg_access: u8;
-    field_id_matches: bool;
-    field_is_erased: bool;
-    field_requires_evidence: bool;
-    has_range_obligation: bool;
-    carrier_matches: bool;
-    descriptor_presentation_unchanged: bool;
-    reference_bearing: bool;
+    field_id_matches: bool8;
+    field_is_erased: bool8;
+    field_requires_evidence: bool8;
+    has_range_obligation: bool8;
+    carrier_matches: bool8;
+    descriptor_presentation_unchanged: bool8;
+    reference_bearing: bool8;
 }
 
 public data EstablishStructuralHeader [copy] {
@@ -1432,12 +1432,12 @@ public data EstablishStructuralHeader [copy] {
     est_kind: u8;
     result_multiplicity: u8;
     shape_kind: u8;
-    result_has_claims: bool;
-    result_quals_empty: bool;
-    result_proj_quals_empty: bool;
-    has_result_case: bool;
-    case_found: bool;
-    elem_view_is_owned: bool;
+    result_has_claims: bool8;
+    result_quals_empty: bool8;
+    result_proj_quals_empty: bool8;
+    has_result_case: bool8;
+    case_found: bool8;
+    elem_view_is_owned: bool8;
 }
 
 public data ConsumedPlace [copy] {
@@ -1507,7 +1507,8 @@ machine check_flat_operands_loop(
                         false ->
                             match op.kind == OPVAL_SCALAR || op.kind == OPVAL_PENDING_SCALAR {
                                 true -> {
-                                    let sm: bool = op.field_scalar_kind == op.source_scalar_kind || (op.field_scalar_kind == SCALAR_CALLABLE && op.source_scalar_kind == SCALAR_CALLABLE);
+                                    let sm: bool8 = op.field_scalar_kind == op.source_scalar_kind || (op.field_scalar_kind == SCALAR_CALLABLE
+                                        && op.source_scalar_kind == SCALAR_CALLABLE);
                                     match !sm || op.field_requires_evidence != op.has_range_obligation {
                                         true ->
                                             RecordAcc {
@@ -1519,9 +1520,9 @@ machine check_flat_operands_loop(
                                     }
                                 },
                                 false -> {
-                                    let is_desc: bool = op.field_category == FIELD_CAT_BORROWED_DESCRIPTOR;
-                                    let is_atomic: bool = op.field_category == FIELD_CAT_ATOMIC_CELL;
-                                    let is_bounded_bytes: bool = op.field_category == FIELD_CAT_BOUNDED_OWNED_BYTES;
+                                    let is_desc: bool8 = op.field_category == FIELD_CAT_BORROWED_DESCRIPTOR;
+                                    let is_atomic: bool8 = op.field_category == FIELD_CAT_ATOMIC_CELL;
+                                    let is_bounded_bytes: bool8 = op.field_category == FIELD_CAT_BOUNDED_OWNED_BYTES;
                                     match is_desc && !op.descriptor_presentation_unchanged {
                                         true ->
                                             RecordAcc {
@@ -1556,7 +1557,7 @@ machine check_flat_operands_loop(
                                                                     },
                                                                 false -> {
                                                                     let mult: u8 = vi.multiplicity;
-                                                                    let bad_basic: bool = vi.selected_type != op.expected_nested_type || (is_atomic
+                                                                    let bad_basic: bool8 = vi.selected_type != op.expected_nested_type || (is_atomic
                                                                         && mult == |usc|::MULT_UNRESTRICTED) || op.arg_access != |usc|::ACCESS_OWNED
                                                                         || (is_bounded_bytes && mult != |usc|::MULT_UNRESTRICTED);
                                                                     match bad_basic {
@@ -1697,7 +1698,7 @@ public machine lower_establish_structural(
             match hl.err != SOL_OK {
                 true -> err_out(hl.err),
                 false -> {
-                    let shape_ok: bool = match header.est_kind == EST_RECORD {
+                    let shape_ok: bool8 = match header.est_kind == EST_RECORD {
                         true -> header.shape_kind == SHAPE_RECORD && !header.has_result_case,
                         false ->
                             match header.est_kind == EST_CASE {
@@ -1790,8 +1791,8 @@ public machine lower_establish_trivial_affine_local(
     op_id: u64,
     place: u64,
     structural_type: u64,
-    place_kind_matches: bool,
-    type_is_empty_record: bool
+    place_kind_matches: bool8,
+    type_is_empty_record: bool8
 ) -> StorageLoweringOut {
     match counts.home_count <= homes.length && counts.trivial_count <= trivials.length {
         false -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
@@ -1839,16 +1840,16 @@ public machine lower_establish_structural_local(
     op_id: u64,
     place: u64,
     multiplicity: u8,
-    has_claims: bool,
-    quals_empty: bool,
-    proj_quals_empty: bool,
-    is_descriptor: bool,
+    has_claims: bool8,
+    quals_empty: bool8,
+    proj_quals_empty: bool8,
+    is_descriptor: bool8,
     layout_spec: HomeLayoutSpec
 ) -> StorageLoweringOut {
     match counts.home_count <= homes.length && counts.view_count <= views.length {
         false -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
         true -> {
-            let view_bad: bool = is_descriptor && (find_view_slice_loop(views, counts.view_count, place, 0u64) < counts.view_count || counts.view_count >= views.length);
+            let view_bad: bool8 = is_descriptor && (find_view_slice_loop(views, counts.view_count, place, 0u64) < counts.view_count || counts.view_count >= views.length);
             match view_bad {
                 true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
                 false -> {
@@ -1895,9 +1896,9 @@ public machine lower_establish_zeroed_structural(
     op_id: u64,
     place: u64,
     multiplicity: u8,
-    has_claims: bool,
-    quals_empty: bool,
-    proj_quals_empty: bool,
+    has_claims: bool8,
+    quals_empty: bool8,
+    proj_quals_empty: bool8,
     layout_spec: HomeLayoutSpec
 ) -> StorageLoweringOut {
     publish_established_home(counts, homes, op_id, place, multiplicity, has_claims, quals_empty, proj_quals_empty, layout_spec)
@@ -1908,10 +1909,10 @@ public machine lower_establish_zeroed_structural(
 // =========================================================================
 
 public data WindowOriginSpec [copy] {
-    is_native_address: bool;
+    is_native_address: bool8;
     omega_root_place: u64;
-    omega_origin_admitted: bool;
-    native_discardable: bool;
+    omega_origin_admitted: bool8;
+    native_discardable: bool8;
 }
 
 public data WindowRootSpec [copy] {
@@ -1921,9 +1922,9 @@ public data WindowRootSpec [copy] {
     access: u8;
     block_or_producer_id: u64;
     // Parameter admission paths
-    in_prepared_params_matching: bool;
-    is_address_param_matching: bool;
-    in_block_views_matching: bool;
+    in_prepared_params_matching: bool8;
+    is_address_param_matching: bool8;
+    in_block_views_matching: bool8;
 }
 
 public machine validate_window_root(
@@ -1931,7 +1932,7 @@ public machine validate_window_root(
     homes: @[HomeRequirement],
     root: WindowRootSpec,
     required_access: u8
-) -> bool {
+) -> bool8 {
     match counts.home_count <= homes.length {
         false -> false,
         true ->
@@ -1963,10 +1964,10 @@ public machine validate_window_root(
 machine check_window_origins_slice_loop(
     origins: @[WindowOriginSpec],
     disposition: u8,
-    has_omega: bool,
-    has_native: bool,
+    has_omega: bool8,
+    has_native: bool8,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= origins.length
     terminates by origins.length - idx {
     transition idx < origins.length {
@@ -1990,14 +1991,14 @@ machine check_window_origins_slice_loop(
 }
 
 public machine validate_root_window_loan(
-    selects_child: bool,
-    path_empty: bool,
-    path_has_referent: bool,
-    root_is_param: bool,
-    descriptors_ok: bool,
+    selects_child: bool8,
+    path_empty: bool8,
+    path_has_referent: bool8,
+    root_is_param: bool8,
+    descriptors_ok: bool8,
     origins: @[WindowOriginSpec],
     disposition: u8
-) -> bool {
+) -> bool8 {
     match selects_child {
         true -> true,
         false ->
@@ -2025,17 +2026,17 @@ public data StoreStructuralFieldHeader [copy] {
     value_home_shape: ValueShapeKey;
     disposition: u8;
     value_access: u8;
-    has_field: bool;
-    selects_child: bool;
-    referent_proj_ok: bool;
-    field_path_ok: bool;
-    descriptors_ok: bool;
-    indices_ok: bool;
-    value_path_empty: bool;
-    has_opened_value_type: bool;
-    opened_field_seal_ok: bool;
-    field_contains_reference: bool;
-    is_native_window: bool;
+    has_field: bool8;
+    selects_child: bool8;
+    referent_proj_ok: bool8;
+    field_path_ok: bool8;
+    descriptors_ok: bool8;
+    indices_ok: bool8;
+    value_path_empty: bool8;
+    has_opened_value_type: bool8;
+    opened_field_seal_ok: bool8;
+    field_contains_reference: bool8;
+    is_native_window: bool8;
 }
 
 public machine lower_store_structural_field(
@@ -2056,12 +2057,12 @@ public machine lower_store_structural_field(
                 true -> |usc|::ACCESS_WRITE_ONLY_BORROW,
                 false -> |usc|::ACCESS_MUTABLE_BORROW
             };
-            let has_ref: bool = path_contains_referent(path);
-            let ref_bad: bool = has_ref && (!header.referent_proj_ok || header.referent_carrier_type != header.destination.structural_type);
-            let root_is_param: bool = header.destination.root_kind == WROOT_PARAMETER;
-            let whole_owned_store: bool = path.length == 0u64 && !header.has_field && !root_is_param;
-            let root_ok: bool = validate_window_root(counts, homes, header.destination, required_access);
-            let loan_ok: bool = whole_owned_store || validate_root_window_loan(
+            let has_ref: bool8 = path_contains_referent(path);
+            let ref_bad: bool8 = has_ref && (!header.referent_proj_ok || header.referent_carrier_type != header.destination.structural_type);
+            let root_is_param: bool8 = header.destination.root_kind == WROOT_PARAMETER;
+            let whole_owned_store: bool8 = path.length == 0u64 && !header.has_field && !root_is_param;
+            let root_ok: bool8 = validate_window_root(counts, homes, header.destination, required_access);
+            let loan_ok: bool8 = whole_owned_store || validate_root_window_loan(
                 header.selects_child,
                 path.length == 0u64,
                 has_ref,
@@ -2082,11 +2083,11 @@ public machine lower_store_structural_field(
                                 true -> header.opened_value_type,
                                 false -> header.field_type
                             };
-                            let seal_bad: bool = header.has_opened_value_type && !header.opened_field_seal_ok;
+                            let seal_bad: bool8 = header.has_opened_value_type && !header.opened_field_seal_ok;
                             match seal_bad || vi.selected_type != expected_value_type || !shape_eq(header.value_home_shape, header.field_shape) {
                                 true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
                                 false -> {
-                                    let native_win: bool = header.field_contains_reference && header.is_native_window;
+                                    let native_win: bool8 = header.field_contains_reference && header.is_native_window;
                                     match native_win {
                                         true ->
                                             StorageLoweringOut {
@@ -2111,7 +2112,7 @@ public machine lower_store_structural_field(
                                                 true -> header.storage_place,
                                                 false -> header.destination.place
                                             };
-                                            let disc_ok: bool = match header.disposition == DISP_REPLACE_DISCARDABLE {
+                                            let disc_ok: bool8 = match header.disposition == DISP_REPLACE_DISCARDABLE {
                                                 true ->
                                                     discard_flat_refs_under_loop(
                                                         refs,
@@ -2177,12 +2178,12 @@ public machine lower_store_structural_field(
 
 public machine byte_carrier_leaf_copy_fits(
     copy_path_kind: u8,
-    ends_with_fixed_index: bool,
+    ends_with_fixed_index: bool8,
     fixed_index: u64,
-    parent_is_u8_fixed_array: bool,
+    parent_is_u8_fixed_array: bool8,
     array_literal_len: u64,
     scalar_byte_size: u64
-) -> bool {
+) -> bool8 {
     match copy_path_kind != COPY_PATH_ORDINARY || !ends_with_fixed_index || !parent_is_u8_fixed_array || scalar_byte_size == 0u64 {
         true -> false,
         false -> fixed_index <= array_literal_len && scalar_byte_size <= array_literal_len - fixed_index
@@ -2194,29 +2195,29 @@ public data CopyExtentSpec [copy] {
     result_place: u64;
     result_type: u64;
     result_multiplicity: u8;
-    result_has_claims: bool;
-    result_quals_empty: bool;
-    result_proj_quals_empty: bool;
+    result_has_claims: bool8;
+    result_quals_empty: bool8;
+    result_proj_quals_empty: bool8;
     result_layout: HomeLayoutSpec;
     source_place: u64;
     copy_path_kind: u8;
-    path_empty: bool;
+    path_empty: bool8;
     endpoint_type: u64;
     endpoint_shape: ValueShapeKey;
     byte_offset: u64;
-    indices_ok: bool;
-    has_package_storage_type: bool;
+    indices_ok: bool8;
+    has_package_storage_type: bool8;
     package_storage_type: u64;
     // Byte carrier copy check
-    ends_with_fixed_index: bool;
+    ends_with_fixed_index: bool8;
     fixed_index: u64;
-    parent_is_u8_fixed_array: bool;
+    parent_is_u8_fixed_array: bool8;
     array_literal_len: u64;
     byte_carrier_scalar_size: u64;
     byte_carrier_result_shape: ValueShapeKey;
     // Quotient / shared descriptor copy fallbacks
-    quotient_licensed: bool;
-    shared_descriptor_copy_ok: bool;
+    quotient_licensed: bool8;
+    shared_descriptor_copy_ok: bool8;
 }
 
 public machine lower_copy_extent(
@@ -2224,7 +2225,7 @@ public machine lower_copy_extent(
     homes: @mutable [HomeRequirement],
     spec: @CopyExtentSpec
 ) -> StorageLoweringOut {
-    let byte_carrier: bool = spec.endpoint_type != spec.result_type && byte_carrier_leaf_copy_fits(
+    let byte_carrier: bool8 = spec.endpoint_type != spec.result_type && byte_carrier_leaf_copy_fits(
         spec.copy_path_kind,
         spec.ends_with_fixed_index,
         spec.fixed_index,
@@ -2236,9 +2237,9 @@ public machine lower_copy_extent(
         true -> spec.byte_carrier_result_shape,
         false -> spec.endpoint_shape
     };
-    let quotient: bool = spec.copy_path_kind == COPY_PATH_ORDINARY && spec.path_empty && spec.quotient_licensed;
-    let pkg_bad: bool = spec.has_package_storage_type && spec.package_storage_type != spec.endpoint_type;
-    let type_bad: bool = spec.endpoint_type != spec.result_type && !spec.has_package_storage_type && !byte_carrier && !quotient && !spec.shared_descriptor_copy_ok;
+    let quotient: bool8 = spec.copy_path_kind == COPY_PATH_ORDINARY && spec.path_empty && spec.quotient_licensed;
+    let pkg_bad: bool8 = spec.has_package_storage_type && spec.package_storage_type != spec.endpoint_type;
+    let type_bad: bool8 = spec.endpoint_type != spec.result_type && !spec.has_package_storage_type && !byte_carrier && !quotient && !spec.shared_descriptor_copy_ok;
     match pkg_bad || type_bad || !spec.indices_ok {
         true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
         false -> {
@@ -2290,10 +2291,10 @@ public machine lower_copy_extent(
 
 public data LeafTransportSpec [copy] {
     transport_kind: u8;
-    root_type_found: bool;
-    source_claim_overlaps: bool;
-    opened_package_valid: bool;
-    leaves_ok: bool;
+    root_type_found: bool8;
+    source_claim_overlaps: bool8;
+    opened_package_valid: bool8;
+    leaves_ok: bool8;
     copy_spec: CopyExtentSpec;
 }
 
@@ -2305,12 +2306,12 @@ public machine lower_leaf_transport(
     match counts.home_count <= homes.length {
         false -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
         true -> {
-            let is_transfer: bool = spec.transport_kind == TRANSPORT_MOVE_VALUE || spec.transport_kind == TRANSPORT_TRANSFORM_CONTENT;
-            let valid_kind: bool = spec.transport_kind == TRANSPORT_LEAF_COPY || is_transfer;
+            let is_transfer: bool8 = spec.transport_kind == TRANSPORT_MOVE_VALUE || spec.transport_kind == TRANSPORT_TRANSFORM_CONTENT;
+            let valid_kind: bool8 = spec.transport_kind == TRANSPORT_LEAF_COPY || is_transfer;
             let source_idx: u64 = find_home_slice_loop(homes, counts.home_count, spec.copy_spec.source_place, 0u64);
-            let claim_block: bool = !is_transfer && source_idx < counts.home_count && homes[source_idx].origin_kind == HOME_ORIGIN_OP_RESULT && homes[source_idx].has_claims
-                && spec.source_claim_overlaps;
-            let pkg_block: bool = !is_transfer && spec.copy_spec.has_package_storage_type && !spec.opened_package_valid;
+            let claim_block: bool8 = !is_transfer && source_idx < counts.home_count && homes[source_idx].origin_kind == HOME_ORIGIN_OP_RESULT
+                && homes[source_idx].has_claims && spec.source_claim_overlaps;
+            let pkg_block: bool8 = !is_transfer && spec.copy_spec.has_package_storage_type && !spec.opened_package_valid;
             match !valid_kind || !spec.root_type_found || claim_block || pkg_block || !spec.leaves_ok {
                 true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
                 false -> lower_copy_extent(counts, homes, @spec.copy_spec)
@@ -2323,11 +2324,11 @@ public data MoveStructuralFieldHeader [copy] {
     referent_carrier_type: u64;
     source: WindowRootSpec;
     copy_spec: CopyExtentSpec;
-    selects_child: bool;
-    referent_proj_ok: bool;
-    field_path_ok: bool;
-    descriptors_ok: bool;
-    subtree_leaves_ok: bool;
+    selects_child: bool8;
+    referent_proj_ok: bool8;
+    field_path_ok: bool8;
+    descriptors_ok: bool8;
+    subtree_leaves_ok: bool8;
 }
 
 public machine lower_move_structural_field(
@@ -2341,10 +2342,10 @@ public machine lower_move_structural_field(
     match counts.home_count <= homes.length && counts.ref_count <= refs.length {
         false -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
         true -> {
-            let has_ref: bool = path_contains_referent(path);
-            let ref_bad: bool = has_ref && (!header.referent_proj_ok || header.referent_carrier_type != header.source.structural_type);
-            let root_ok: bool = validate_window_root(counts, homes, header.source, |usc|::ACCESS_MUTABLE_BORROW);
-            let loan_ok: bool = validate_root_window_loan(
+            let has_ref: bool8 = path_contains_referent(path);
+            let ref_bad: bool8 = has_ref && (!header.referent_proj_ok || header.referent_carrier_type != header.source.structural_type);
+            let root_ok: bool8 = validate_window_root(counts, homes, header.source, |usc|::ACCESS_MUTABLE_BORROW);
+            let loan_ok: bool8 = validate_root_window_loan(
                 header.selects_child,
                 path.length == 0u64,
                 has_ref,
@@ -2353,7 +2354,7 @@ public machine lower_move_structural_field(
                 origins,
                 0u8
             );
-            let existing_refs: bool = has_any_flat_ref_for_carrier_loop(refs, counts.ref_count, header.copy_spec.result_place, 0u64);
+            let existing_refs: bool8 = has_any_flat_ref_for_carrier_loop(refs, counts.ref_count, header.copy_spec.result_place, 0u64);
             match ref_bad || !root_ok || !loan_ok || !header.field_path_ok || existing_refs || !header.subtree_leaves_ok {
                 true -> err_out(SOL_ERR_UNSUPPORTED_CONTROL_FLOW),
                 false -> lower_copy_extent(counts, homes, @header.copy_spec)

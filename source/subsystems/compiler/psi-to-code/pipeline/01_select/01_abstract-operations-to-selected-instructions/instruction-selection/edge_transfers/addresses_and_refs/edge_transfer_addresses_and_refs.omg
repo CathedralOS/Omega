@@ -35,7 +35,7 @@ public data AddressStoreOp [copy] {
     base_id: u64;
     byte_offset: u64;
     access_byte_count: u64;
-    has_local_access: bool;
+    has_local_access: bool8;
     destination_slot: u64;
 }
 
@@ -43,8 +43,8 @@ public data ScalarRefSnapshotOp [copy] {
     destination_slot: u64;
     ptr_op: u64;
     source_extent: u64;
-    has_local_access: bool;
-    is_descriptor: bool;
+    has_local_access: bool8;
+    is_descriptor: bool8;
     codec_offset: u64;
     address_reg: u64;
     codec_reg: u64;
@@ -61,7 +61,7 @@ public data EdgeEmissionState [copy] {
 }
 
 public data ScalarRefSnapshotSummary [copy] {
-    valid: bool;
+    valid: bool8;
     snapshot_count: u64;
     store_word_count: u64;
     state: EdgeEmissionState;
@@ -101,7 +101,7 @@ public machine count_function_instructions(
 public machine address_needs_compute(
     base_kind: u64,
     byte_offset: u64
-) -> bool {
+) -> bool8 {
     base_kind == BASE_LOCAL || byte_offset != 0u64
 }
 
@@ -122,7 +122,7 @@ public machine scalar_ref_source_extent(
 public machine emit_edge_instruction(
     state: EdgeEmissionState,
     input_count: u64,
-    has_access: bool
+    has_access: bool8
 ) -> EdgeEmissionState {
     match state.next_instruction > 1073741824u64 || state.next_register > 1073741824u64 || state.instruction_count > 1073741824u64 || state.memory_count > 1073741824u64
             || state.inline_operand_emissions > 1073741824u64 || state.heap_operand_emissions > 1073741824u64 {
@@ -170,7 +170,7 @@ machine preflight_address_stores_loop(
     idx: u64,
     counted: u64,
     cap: u64
-) -> bool
+) -> bool8
     requires idx <= bindings.length
     requires counted <= cap
     terminates by bindings.length - idx {
@@ -210,7 +210,7 @@ machine plan_address_stores_loop(
             match b.transport_kind != TRANSPORT_ADDRESS {
                 true -> plan_address_stores_loop(bindings, idx + 1u64, out_ops, out_len),
                 false -> {
-                    let computed: bool = address_needs_compute(b.base_kind, b.byte_offset);
+                    let computed: bool8 = address_needs_compute(b.base_kind, b.byte_offset);
                     let ptr_op: u64 = match computed {
                         false -> PTR_OP_DIRECT_REG,
                         true ->
@@ -219,7 +219,7 @@ machine plan_address_stores_loop(
                                 false -> PTR_OP_ADDRESS_OFFSET
                             }
                     };
-                    let has_access: bool = computed && b.base_kind == BASE_LOCAL;
+                    let has_access: bool8 = computed && b.base_kind == BASE_LOCAL;
                     let next_len: u64 = match out_len < out_ops.length {
                         true -> {
                             out_ops[out_len] = AddressStoreOp {
@@ -256,7 +256,7 @@ public machine plan_address_stores(
 
 machine state_counters_within_cap(
     s: EdgeEmissionState
-) -> bool {
+) -> bool8 {
     s.next_instruction <= 1073741824u64 && s.next_register <= 1073741824u64 && s.instruction_count <= 1073741824u64 && s.memory_count <= 1073741824u64
         && s.inline_operand_emissions <= 1073741824u64 && s.heap_operand_emissions <= 1073741824u64
 }
@@ -264,7 +264,7 @@ machine state_counters_within_cap(
 machine preflight_scalar_ref_stores_loop(
     state: EdgeEmissionState,
     rem: u64
-) -> bool
+) -> bool8
     terminates by rem {
     match rem == 0u64 {
         true -> true,
@@ -288,7 +288,7 @@ machine preflight_scalar_ref_snapshots_loop(
     state: EdgeEmissionState,
     counted: u64,
     cap: u64
-) -> bool
+) -> bool8
     requires idx <= bindings.length
     requires counted <= cap
     terminates by bindings.length - idx {
@@ -303,17 +303,17 @@ machine preflight_scalar_ref_snapshots_loop(
                         true -> preflight_scalar_ref_snapshots_loop(bindings, idx + 1u64, state, counted, cap),
                         false -> {
                             let extent: u64 = scalar_ref_source_extent(b.scalar_ref_source_kind, b.codec_byte_size);
-                            let base_ok: bool = b.base_kind == BASE_LOCAL || b.base_kind == BASE_REGISTER;
+                            let base_ok: bool8 = b.base_kind == BASE_LOCAL || b.base_kind == BASE_REGISTER;
                             match !base_ok || extent == 0u64 || b.byte_offset > 4294967287u64 || counted >= cap || !state_counters_within_cap(state) {
                                 true -> false,
                                 false -> {
-                                    let is_local: bool = b.base_kind == BASE_LOCAL;
+                                    let is_local: bool8 = b.base_kind == BASE_LOCAL;
                                     let ptr_inputs: u64 = match is_local {
                                         true -> 0u64,
                                         false -> 1u64
                                     };
                                     let s1: EdgeEmissionState = emit_edge_instruction(state, ptr_inputs, is_local);
-                                    let is_desc: bool = b.scalar_ref_source_kind == SCALAR_REF_DESCRIPTOR;
+                                    let is_desc: bool8 = b.scalar_ref_source_kind == SCALAR_REF_DESCRIPTOR;
                                     match is_desc {
                                         true ->
                                             match b.source_read_role_count > 16u64 || !state_counters_within_cap(s1) {
@@ -414,7 +414,7 @@ machine plan_scalar_ref_snapshots_loop(
                                 state: state
                             },
                         false -> {
-                            let is_local: bool = b.base_kind == BASE_LOCAL;
+                            let is_local: bool8 = b.base_kind == BASE_LOCAL;
                             let ptr_op: u64 = match is_local {
                                 true -> PTR_OP_FRAME_ADDRESS,
                                 false ->
@@ -429,7 +429,7 @@ machine plan_scalar_ref_snapshots_loop(
                             };
                             let ptr_reg: u64 = state.next_register;
                             let s1: EdgeEmissionState = emit_edge_instruction(state, ptr_inputs, is_local);
-                            let is_desc: bool = b.scalar_ref_source_kind == SCALAR_REF_DESCRIPTOR;
+                            let is_desc: bool8 = b.scalar_ref_source_kind == SCALAR_REF_DESCRIPTOR;
                             match is_desc {
                                 true -> {
                                     let addr_reg: u64 = s1.next_register;

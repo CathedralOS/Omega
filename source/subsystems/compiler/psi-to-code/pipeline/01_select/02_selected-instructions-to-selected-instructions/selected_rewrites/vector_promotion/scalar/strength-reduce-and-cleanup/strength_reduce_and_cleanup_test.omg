@@ -16,7 +16,7 @@ public machine run_strength_reduce_and_cleanup_test<const Test: StrengthReduceAn
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap
     ensures ok {
@@ -471,8 +471,8 @@ machine bitop(
     a: u32,
     b: u32,
     dst: u32,
-    unique: bool,
-    multi_def: bool
+    unique: bool8,
+    multi_def: bool8
 ) -> |cp|::PackedInstRow {
     |cp|::PackedInstRow {
         kind: kind,

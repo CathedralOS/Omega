@@ -39,7 +39,7 @@ public data NativeEntryParameter [copy] {
 }
 
 public data EntryScalarCodecOpt [copy] {
-    present: bool;
+    present: bool8;
     codec: u64;
 }
 
@@ -92,7 +92,7 @@ public data NativeEntryBridgeCodeSummary [copy] {
     arch: u8;
     frame_bytes: u32;
     call_field_offset: u64;
-    has_body_footprint: bool;
+    has_body_footprint: bool8;
     body_footprint: StateEffectsMask;
     inbound_ceiling: StateCeilingMask;
 }
@@ -135,9 +135,9 @@ public machine state_effects_compose(
 public machine state_effects_validate(
     eff: StateEffectsMask,
     ceiling: StateCeilingMask
-) -> bool {
-    let used_ok: bool = (eff.used_mask & ceiling.permitted_use_mask) == eff.used_mask;
-    let clob_ok: bool = (eff.clobbered_mask & ceiling.saved_state_mask) == eff.clobbered_mask;
+) -> bool8 {
+    let used_ok: bool8 = (eff.used_mask & ceiling.permitted_use_mask) == eff.used_mask;
+    let clob_ok: bool8 = (eff.clobbered_mask & ceiling.saved_state_mask) == eff.clobbered_mask;
     used_ok && clob_ok
 }
 
@@ -166,7 +166,7 @@ public machine build_native_entry_parameters(
 }
 
 machine clear_seen_flags(
-    seen: @mutable [bool],
+    seen: @mutable [bool8],
     count: u64,
     i: u64
 )
@@ -191,7 +191,7 @@ public machine build_native_entry_parameters_with_scratch(
     structural_param_count: u64,
     inbound_ordinals: @[u32],
     entry_scalar_codecs: @[EntryScalarCodecOpt],
-    seen_scratch: @mutable [bool],
+    seen_scratch: @mutable [bool8],
     out_params: @mutable [NativeEntryParameter]
 ) -> u8
     requires out_params.length >= inbound_ordinals.length {
@@ -215,7 +215,7 @@ public machine build_native_entry_parameters_with_scratch(
         inbound_param_count: u64,
         inbound_ordinals: @[u32],
         entry_scalar_codecs: @[EntryScalarCodecOpt],
-        seen_scratch: @mutable [bool],
+        seen_scratch: @mutable [bool8],
         out_params: @mutable [NativeEntryParameter],
         i: u64
     ) -> u8
@@ -274,7 +274,7 @@ machine has_earlier_ordinal_u32(
     target_ord: u32,
     limit: u64,
     scan: u64
-) -> bool
+) -> bool8
     requires limit <= ordinals.length && scan <= limit
     terminates by limit - scan {
     transition scan < limit {
@@ -305,7 +305,7 @@ machine build_entry_params_loop(
             match ord_idx < inbound_param_count {
                 false -> ENTRY_REQ_ERR_NOT_PERMUTATION,
                 _ -> {
-                    let dup: bool = match ord < 64u32 {
+                    let dup: bool8 = match ord < 64u32 {
                         true -> (used_mask & bit64(ord as u8)) != 0u64,
                         false -> has_earlier_ordinal_u32(inbound_ordinals, ord, i, 0u64)
                     };
@@ -343,8 +343,8 @@ public machine identity_transport(
     internal_params: @[ParameterTransport],
     inbound_params: @[ParameterTransport],
     entry_params: @[NativeEntryParameter]
-) -> bool {
-    let header_ok: bool = internal.policy == inbound.policy && internal.entry_control == inbound.entry_control && internal.result_kind == inbound.result_kind
+) -> bool8 {
+    let header_ok: bool8 = internal.policy == inbound.policy && internal.entry_control == inbound.entry_control && internal.result_kind == inbound.result_kind
         && internal.result_reg == inbound.result_reg && internal.callback_materialization_hash == inbound.callback_materialization_hash && internal.stack_alignment == inbound.stack_alignment
         && internal.shadow_bytes == inbound.shadow_bytes && internal.ordinary_clobbers_mask == inbound.ordinary_clobbers_mask;
     match header_ok && internal_params.length == entry_params.length && inbound_params.length == entry_params.length {
@@ -361,9 +361,9 @@ public machine identity_transport_with_scratch(
     internal_params: @[ParameterTransport],
     inbound_params: @[ParameterTransport],
     entry_params: @[NativeEntryParameter],
-    seen_scratch: @mutable [bool]
-) -> bool {
-    let header_ok: bool = internal.policy == inbound.policy && internal.entry_control == inbound.entry_control && internal.result_kind == inbound.result_kind
+    seen_scratch: @mutable [bool8]
+) -> bool8 {
+    let header_ok: bool8 = internal.policy == inbound.policy && internal.entry_control == inbound.entry_control && internal.result_kind == inbound.result_kind
         && internal.result_reg == inbound.result_reg && internal.callback_materialization_hash == inbound.callback_materialization_hash && internal.stack_alignment == inbound.stack_alignment
         && internal.shadow_bytes == inbound.shadow_bytes && internal.ordinary_clobbers_mask == inbound.ordinary_clobbers_mask;
     match header_ok && internal_params.length == entry_params.length && inbound_params.length == entry_params.length && inbound_params.length <= seen_scratch.length {
@@ -378,9 +378,9 @@ public machine identity_transport_with_scratch(
         internal_params: @[ParameterTransport],
         inbound_params: @[ParameterTransport],
         entry_params: @[NativeEntryParameter],
-        seen_scratch: @mutable [bool],
+        seen_scratch: @mutable [bool8],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires internal_params.length == entry_params.length
             && inbound_params.length == entry_params.length
             && inbound_params.length <= seen_scratch.length
@@ -416,7 +416,7 @@ machine has_earlier_inbound_ordinal(
     target_ord: u32,
     limit: u64,
     scan: u64
-) -> bool
+) -> bool8
     requires limit <= entry_params.length && scan <= limit
     terminates by limit - scan {
     match scan < limit {
@@ -435,7 +435,7 @@ machine identity_transport_loop(
     entry_params: @[NativeEntryParameter],
     used_mask: u64,
     i: u64
-) -> bool
+) -> bool8
     requires internal_params.length == entry_params.length && inbound_params.length == entry_params.length && i <= internal_params.length
     terminates by internal_params.length - i {
     match i < internal_params.length {
@@ -446,7 +446,7 @@ machine identity_transport_loop(
             match ord < inbound_params.length {
                 false -> false,
                 _ -> {
-                    let dup: bool = match ord_u32 < 64u32 {
+                    let dup: bool8 = match ord_u32 < 64u32 {
                         true -> (used_mask & bit64(ord_u32 as u8)) != 0u64,
                         _ -> has_earlier_inbound_ordinal(entry_params, ord_u32, i, 0u64)
                     };
@@ -475,7 +475,7 @@ machine bytes_eq_loop(
     a: @[u8],
     b: @[u8],
     i: u64
-) -> bool
+) -> bool8
     requires a.length == b.length && i <= a.length
     terminates by a.length - i {
     match i < a.length {
@@ -492,8 +492,8 @@ machine check_unique_body_fixup_loop(
     fixups: @[Fixup],
     expected_field: u64,
     i: u64,
-    seen: bool
-) -> bool
+    seen: bool8
+) -> bool8
     requires i <= fixups.length
     terminates by fixups.length - i {
     match i < fixups.length {
@@ -541,7 +541,7 @@ public machine validate_stack_switch_bridge(
                                         true -> SWITCH_ERR_COMPLETE_EFFECTS,
                                         _ -> {
                                             let complete: StateEffectsMask = state_effects_compose(sw.effects, bridge.body_footprint);
-                                            let valid: bool = state_effects_validate(complete, bridge.inbound_ceiling);
+                                            let valid: bool8 = state_effects_validate(complete, bridge.inbound_ceiling);
                                             match valid && complete.used_mask == sw.complete_effects.used_mask && complete.clobbered_mask == sw.complete_effects.clobbered_mask {
                                                 true -> SWITCH_OK,
                                                 _ -> SWITCH_ERR_COMPLETE_EFFECTS

@@ -10,19 +10,19 @@ use runtime_provisions.omg;
 public machine runtime_publication_digest32_eq(
     a: [u8; 32],
     b: [u8; 32]
-) -> bool {
+) -> bool8 {
     |publication|::digest32_eq(a, b)
 }
 
 public machine runtime_publication_is_power_of_two_u32(
     v: u32
-) -> bool {
+) -> bool8 {
     |publication|::is_power_of_two_u32(v)
 }
 
 public machine runtime_publication_should_retain_host_provision(
     execution_kind: u8
-) -> bool {
+) -> bool8 {
     |runtime_provisions|::should_retain_host_provision(execution_kind)
 }
 
@@ -41,7 +41,7 @@ public machine runtime_publication_validate_component_roster_indexed(
     states: @mutable [u8],
     seen_marks: @mutable [u32],
     stack_idx: @mutable [u64],
-    stack_ret: @mutable [bool],
+    stack_ret: @mutable [bool8],
     children_scratch: @mutable [u64]
 ) -> u8
     requires components.length <= states.length

@@ -13,13 +13,13 @@ use value_ranges.omg as vr;
 public machine terminal_psi_identities_match(
     left: @|real|::TerminalPsiIdentity,
     right: @|real|::TerminalPsiIdentity
-) -> bool {
+) -> bool8 {
     |real|::psi_identity_eq(left, right)
 }
 
 public machine realization_digest_is_nonzero(
     digest: @[u8; 32]
-) -> bool {
+) -> bool8 {
     |real|::digest32_is_nonzero(digest)
 }
 
@@ -42,7 +42,7 @@ public machine op_evidence_completion_claim_input(
 public machine op_evidence_digests_equal(
     left: @[u8],
     right: @[u8]
-) -> bool {
+) -> bool8 {
     |ft|::digests_equal(left, right)
 }
 

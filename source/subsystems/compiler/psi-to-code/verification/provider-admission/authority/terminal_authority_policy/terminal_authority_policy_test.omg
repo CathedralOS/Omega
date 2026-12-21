@@ -15,7 +15,7 @@ public machine run_terminal_authority_policy_test<const Test: TerminalAuthorityP
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {

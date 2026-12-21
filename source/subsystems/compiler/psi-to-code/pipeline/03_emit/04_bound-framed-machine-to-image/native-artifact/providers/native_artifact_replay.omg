@@ -61,7 +61,7 @@ public data TerminalMachineAbiRecord [copy] {
     attachment: u64;
     scalars_start: u64;
     scalars_len: u64;
-    has_scalar_result: bool;
+    has_scalar_result: bool8;
     scalar_result: |abi_val|::ScalarParamRow;
     structurals_start: u64;
     structurals_len: u64;
@@ -70,7 +70,7 @@ public data TerminalMachineAbiRecord [copy] {
 public data ObjectFunctionAbiRecord [copy] {
     machine_id: u64;
     attachment: u64;
-    has_mixed_abi: bool;
+    has_mixed_abi: bool8;
     scalars_start: u64;
     scalars_len: u64;
     scalar_result: |abi_val|::ScalarParamRow;
@@ -109,7 +109,7 @@ public data OpaqueApplicationRow [copy] {
 
 public data MachineFmaFlagRow [copy] {
     machine_id: u64;
-    has_nearest_ieee_fma: bool;
+    has_nearest_ieee_fma: bool8;
 }
 
 public data ExternalReqAppCheckRow [copy] {
@@ -130,25 +130,25 @@ public data AuthorityClosureReviewRecord [copy] {
     selected_provider_closure: [u8; 32];
     physical_policy_version: u64;
     physical_policy_commitment: [u8; 32];
-    has_permission_policy: bool;
+    has_permission_policy: bool8;
     permission_policy_version: u64;
     permission_policy_commitment: [u8; 32];
     review_identity: [u8; 32];
 }
 
 public data BehaviorExclusionReceiptRecord [copy] {
-    present: bool;
+    present: bool8;
     artifact_identity: [u8; 32];
     terminal_psi: TerminalPsiId;
     selected_provider_closure: [u8; 32];
     terminal_authority_closure_review: [u8; 32];
-    has_realization_identity: bool;
+    has_realization_identity: bool8;
     realization_identity: [u8; 32];
 }
 
 public data ProgramAdmissionInput [copy] {
-    has_runtime_plan: bool;
-    runtime_plan_matches_image: bool;
+    has_runtime_plan: bool8;
+    runtime_plan_matches_image: bool8;
     component_count: u64;
     terminal_psi: TerminalPsiId;
     provider_psi: TerminalPsiId;
@@ -157,13 +157,13 @@ public data ProgramAdmissionInput [copy] {
     object_entry: u64;
     target: |hbsi|::TargetIdentityDescriptor;
     object_target: |hbsi|::TargetIdentityDescriptor;
-    has_object_profile: bool;
+    has_object_profile: bool8;
     object_profile_id: u64;
     provider_profile_id: u64;
-    has_object_selected_closure: bool;
+    has_object_selected_closure: bool8;
     object_selected_closure: [u8; 32];
     provider_selected_closure: [u8; 32];
-    has_boundary_coverage: bool;
+    has_boundary_coverage: bool8;
 }
 
 public data RetainedArtifactReplayHeader [copy] {
@@ -178,22 +178,22 @@ public data RetainedArtifactReplayHeader [copy] {
     selected_provider_closure_digest: [u8; 32];
     physical_policy_version: u64;
     physical_policy_commitment: [u8; 32];
-    has_permission_policy: bool;
+    has_permission_policy: bool8;
     permission_policy_version: u64;
     permission_policy_commitment: [u8; 32];
     closure_review: AuthorityClosureReviewRecord;
     behavior_exclusion: BehaviorExclusionReceiptRecord;
-    has_boundary_coverage: bool;
+    has_boundary_coverage: bool8;
     coverage_terminal: TerminalPsiId;
     evidence_scope_kind: u8;
-    has_execution_scope: bool;
-    terminal_entry_valid: bool;
+    has_execution_scope: bool8;
+    terminal_entry_valid: bool8;
     retained_identity: [u8; 32];
     recomputed_identity: [u8; 32];
 }
 
 data MachineLookupResult [copy] {
-    found: bool;
+    found: bool8;
     index: u64;
 }
 
@@ -204,14 +204,14 @@ data MachineLookupResult [copy] {
 public machine terminal_psi_id_eq(
     a: TerminalPsiId,
     b: TerminalPsiId
-) -> bool {
+) -> bool8 {
     a.vocabulary_marker == b.vocabulary_marker && |pi|::bytes32_eq(a.program_fingerprint, b.program_fingerprint)
 }
 
 public machine target_descriptor_eq(
     a: |hbsi|::TargetIdentityDescriptor,
     b: |hbsi|::TargetIdentityDescriptor
-) -> bool {
+) -> bool8 {
     a.architecture == b.architecture && a.object_format == b.object_format && a.pointer_size == b.pointer_size && a.pointer_alignment == b.pointer_alignment
 }
 
@@ -284,8 +284,8 @@ machine cmp_pool_spans(
     pool_b: @[u8],
     span_b: |aid|::ByteSliceSpan
 ) -> u8 {
-    let a_ok: bool = span_a.start <= pool_a.length && span_a.len <= pool_a.length - span_a.start;
-    let b_ok: bool = span_b.start <= pool_b.length && span_b.len <= pool_b.length - span_b.start;
+    let a_ok: bool8 = span_a.start <= pool_a.length && span_a.len <= pool_a.length - span_a.start;
+    let b_ok: bool8 = span_b.start <= pool_b.length && span_b.len <= pool_b.length - span_b.start;
     match a_ok && b_ok {
         false -> CMP_LT,
         true -> cmp_bytes(@pool_a[span_a.start..span_a.start + span_a.len], @pool_b[span_b.start..span_b.start + span_b.len])
@@ -299,7 +299,7 @@ machine cmp_pool_spans(
 machine machines_strictly_sorted_loop(
     machines: @[TerminalMachineAbiRecord],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= machines.length
     terminates by machines.length - idx {
     match idx < machines.length {
@@ -397,11 +397,11 @@ machine check_machine_abi_pair(
     retained_scalars: @[|abi_val|::ScalarParamRow],
     declared_structurals: @[|abi_val|::StructuralParamRow],
     retained_structurals: @[|abi_val|::StructuralParamRow]
-) -> bool {
-    let ds_ok: bool = machine_rec.scalars_start <= declared_scalars.length && machine_rec.scalars_len <= declared_scalars.length - machine_rec.scalars_start;
-    let rs_ok: bool = func_rec.scalars_start <= retained_scalars.length && func_rec.scalars_len <= retained_scalars.length - func_rec.scalars_start;
-    let dst_ok: bool = machine_rec.structurals_start <= declared_structurals.length && machine_rec.structurals_len <= declared_structurals.length - machine_rec.structurals_start;
-    let rst_ok: bool = func_rec.structurals_start <= retained_structurals.length && func_rec.structurals_len <= retained_structurals.length - func_rec.structurals_start;
+) -> bool8 {
+    let ds_ok: bool8 = machine_rec.scalars_start <= declared_scalars.length && machine_rec.scalars_len <= declared_scalars.length - machine_rec.scalars_start;
+    let rs_ok: bool8 = func_rec.scalars_start <= retained_scalars.length && func_rec.scalars_len <= retained_scalars.length - func_rec.scalars_start;
+    let dst_ok: bool8 = machine_rec.structurals_start <= declared_structurals.length && machine_rec.structurals_len <= declared_structurals.length - machine_rec.structurals_start;
+    let rst_ok: bool8 = func_rec.structurals_start <= retained_structurals.length && func_rec.structurals_len <= retained_structurals.length - func_rec.structurals_start;
     match ds_ok && rs_ok && dst_ok && rst_ok {
         false -> false,
         true ->
@@ -421,7 +421,7 @@ machine check_machine_abi_pair(
 
 machine validate_mixed_structural_scalar_loop(
     machines: @[TerminalMachineAbiRecord],
-    strictly_sorted: bool,
+    strictly_sorted: bool8,
     functions: @[ObjectFunctionAbiRecord],
     declared_scalars: @[|abi_val|::ScalarParamRow],
     retained_scalars: @[|abi_val|::ScalarParamRow],
@@ -487,7 +487,7 @@ public machine validate_mixed_structural_scalar(
     declared_structurals: @[|abi_val|::StructuralParamRow],
     retained_structurals: @[|abi_val|::StructuralParamRow]
 ) -> u64 {
-    let strictly_sorted: bool = machines_strictly_sorted_loop(machines, 0u64);
+    let strictly_sorted: bool8 = machines_strictly_sorted_loop(machines, 0u64);
     validate_mixed_structural_scalar_loop(
         machines,
         strictly_sorted,
@@ -506,7 +506,7 @@ public machine validate_mixed_structural_scalar(
 
 public machine scope_requires_boundary_coverage(
     scope_kind: u8
-) -> bool {
+) -> bool8 {
     scope_kind == |aid|::SCOPE_UNOPTIMIZED_COMPLETE || scope_kind == |aid|::SCOPE_VALIDATED_OPTIMIZED
 }
 
@@ -514,7 +514,7 @@ machine demand_rows_eq_loop(
     a: @[BoundaryCoverageDemandRow],
     b: @[BoundaryCoverageDemandRow],
     idx: u64
-) -> bool
+) -> bool8
     requires a.length == b.length && idx <= a.length
     terminates by a.length - idx {
     match idx >= a.length {
@@ -552,7 +552,7 @@ machine validate_coverage_references_loop(
     references: @[BoundaryCoverageReferenceRow],
     module_operation_ids: @[u64],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= references.length
     terminates by references.length - idx {
     match idx >= references.length {
@@ -570,7 +570,7 @@ machine validate_coverage_references_loop(
 // 1:1 port of `validate_boundary_application_coverage`.
 public machine validate_boundary_application_coverage(
     terminal: TerminalPsiId,
-    has_coverage: bool,
+    has_coverage: bool8,
     coverage_terminal: TerminalPsiId,
     expected_demands: @[BoundaryCoverageDemandRow],
     coverage_demands: @[BoundaryCoverageDemandRow],
@@ -826,7 +826,7 @@ machine u64_slice_contains_loop(
     values: @[u64],
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= values.length
     terminates by values.length - idx {
     match idx >= values.length {
@@ -841,7 +841,7 @@ machine u64_slice_contains_loop(
 
 machine validate_fma_loop(
     machines: @[MachineFmaFlagRow],
-    has_scope: bool,
+    has_scope: bool8,
     scope_machines: @[u64],
     idx: u64
 ) -> u64
@@ -851,7 +851,7 @@ machine validate_fma_loop(
         true -> NAR_OK,
         false -> {
             let row: MachineFmaFlagRow = machines[idx];
-            let in_scope: bool = match has_scope {
+            let in_scope: bool8 = match has_scope {
                 false -> true,
                 true -> u64_slice_contains_loop(scope_machines, row.machine_id, 0u64)
             };
@@ -866,7 +866,7 @@ machine validate_fma_loop(
 // 1:1 port of `validate_ieee_float_fma_occurrences`.
 public machine validate_ieee_float_fma_occurrences(
     machines: @[MachineFmaFlagRow],
-    has_execution_scope: bool,
+    has_execution_scope: bool8,
     scope_machine_ids: @[u64]
 ) -> u64 {
     validate_fma_loop(machines, has_execution_scope, scope_machine_ids, 0u64)
@@ -882,7 +882,7 @@ machine bsearch_sorted_req_span_loop(
     needle: |aid|::ByteSliceSpan,
     lo: u64,
     hi: u64
-) -> bool
+) -> bool8
     requires lo <= hi && hi <= plan_reqs.length
     terminates by hi - lo {
     match lo >= hi {
@@ -914,15 +914,15 @@ machine closed_rows_disagree_loop(
     requirement: |aid|::ByteSliceSpan,
     selected: |aid|::ByteSliceSpan,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= closed_rows.length
     terminates by closed_rows.length - idx {
     match idx >= closed_rows.length {
         true -> false,
         false -> {
             let pair: ClosedReqPairRow = closed_rows[idx];
-            let closed_matches: bool = cmp_pool_spans(text_pool, pair.closed, text_pool, requirement) == CMP_EQ;
-            let selected_matches: bool = cmp_pool_spans(text_pool, pair.selected, text_pool, selected) == CMP_EQ;
+            let closed_matches: bool8 = cmp_pool_spans(text_pool, pair.closed, text_pool, requirement) == CMP_EQ;
+            let selected_matches: bool8 = cmp_pool_spans(text_pool, pair.selected, text_pool, selected) == CMP_EQ;
             match closed_matches && !selected_matches {
                 true -> true,
                 false -> closed_rows_disagree_loop(closed_rows, text_pool, requirement, selected, idx + 1u64)
@@ -939,7 +939,7 @@ machine validate_ext_req_apps_loop(
     external_apps: @[ExternalReqAppCheckRow],
     text_pool: @[u8],
     idx: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_req: |aid|::ByteSliceSpan
 ) -> u64
     requires idx <= external_apps.length
@@ -948,26 +948,26 @@ machine validate_ext_req_apps_loop(
         true -> NAR_OK,
         false -> {
             let row: ExternalReqAppCheckRow = external_apps[idx];
-            let req_valid: bool = row.requirement.len > 0u64 && row.requirement.start <= text_pool.length && row.requirement.len <= text_pool.length - row.requirement.start;
+            let req_valid: bool8 = row.requirement.len > 0u64 && row.requirement.start <= text_pool.length && row.requirement.len <= text_pool.length - row.requirement.start;
             match req_valid {
                 false -> NAR_ERR_EXT_REQ_EMPTY_CLOSED,
                 true -> {
-                    let sel_valid: bool = row.selected.len > 0u64 && row.selected.start <= text_pool.length && row.selected.len <= text_pool.length - row.selected.start;
+                    let sel_valid: bool8 = row.selected.len > 0u64 && row.selected.start <= text_pool.length && row.selected.len <= text_pool.length - row.selected.start;
                     match sel_valid {
                         false -> NAR_ERR_EXT_REQ_EMPTY_SELECTED,
                         true -> {
-                            let order_bad: bool = has_prev && cmp_pool_spans(text_pool, prev_req, text_pool, row.requirement) != CMP_LT;
-                            let same_req_sel: bool = cmp_pool_spans(text_pool, row.requirement, text_pool, row.selected) == CMP_EQ;
-                            let plan_id_bad: bool = row.provider_plan_report_identity != plan_report_identity;
-                            let plan_dig_bad: bool = !|pi|::bytes32_eq(row.provider_plan_digest, plan_digest);
-                            let missing_in_plan: bool = !bsearch_sorted_req_span_loop(
+                            let order_bad: bool8 = has_prev && cmp_pool_spans(text_pool, prev_req, text_pool, row.requirement) != CMP_LT;
+                            let same_req_sel: bool8 = cmp_pool_spans(text_pool, row.requirement, text_pool, row.selected) == CMP_EQ;
+                            let plan_id_bad: bool8 = row.provider_plan_report_identity != plan_report_identity;
+                            let plan_dig_bad: bool8 = !|pi|::bytes32_eq(row.provider_plan_digest, plan_digest);
+                            let missing_in_plan: bool8 = !bsearch_sorted_req_span_loop(
                                 plan_requirements,
                                 text_pool,
                                 row.requirement,
                                 0u64,
                                 plan_requirements.length
                             );
-                            let closed_conflict: bool = closed_rows_disagree_loop(closed_rows, text_pool, row.requirement, row.selected, 0u64);
+                            let closed_conflict: bool8 = closed_rows_disagree_loop(closed_rows, text_pool, row.requirement, row.selected, 0u64);
                             match order_bad || same_req_sel || plan_id_bad || plan_dig_bad || missing_in_plan || closed_conflict {
                                 true -> NAR_ERR_EXT_REQ_PLAN_OR_ROSTER,
                                 false ->
@@ -1082,11 +1082,11 @@ public machine terminal_authority_closure_matches(
     selected_provider_closure_digest: [u8; 32],
     physical_policy_version: u64,
     physical_policy_commitment: [u8; 32],
-    has_permission_policy: bool,
+    has_permission_policy: bool8,
     permission_policy_version: u64,
     permission_policy_commitment: [u8; 32]
-) -> bool {
-    let perm_ok: bool = match review.has_permission_policy == has_permission_policy {
+) -> bool8 {
+    let perm_ok: bool8 = match review.has_permission_policy == has_permission_policy {
         false -> false,
         true ->
             match has_permission_policy {
@@ -1133,7 +1133,7 @@ public machine behavior_exclusion_receipt_matches(
     selected_provider_closure_digest: [u8; 32],
     closure_review_identity: [u8; 32],
     retained_identity: [u8; 32]
-) -> bool {
+) -> bool8 {
     match receipt.present {
         false -> true,
         true ->
@@ -1150,7 +1150,7 @@ public machine behavior_exclusion_receipt_matches(
 // admission checks (when `check_entry_match = false`).
 public machine validate_image_input_admission(
     input: ProgramAdmissionInput,
-    check_entry_match: bool
+    check_entry_match: bool8
 ) -> u64 {
     match input.has_runtime_plan && !input.runtime_plan_matches_image {
         true -> NAR_ERR_RUNTIME_PLAN_MISMATCH,
@@ -1158,9 +1158,9 @@ public machine validate_image_input_admission(
             match !input.has_runtime_plan && input.component_count > 0u64 {
                 true -> NAR_ERR_COMPONENTS_WITHOUT_RUNTIME,
                 false -> {
-                    let entry_bad: bool = check_entry_match && input.object_entry != input.provider_entry;
-                    let profile_bad: bool = input.has_object_profile && input.object_profile_id != input.provider_profile_id;
-                    let core_bad: bool = !terminal_psi_id_eq(input.terminal_psi, input.provider_psi) || !terminal_psi_id_eq(
+                    let entry_bad: bool8 = check_entry_match && input.object_entry != input.provider_entry;
+                    let profile_bad: bool8 = input.has_object_profile && input.object_profile_id != input.provider_profile_id;
+                    let core_bad: bool8 = !terminal_psi_id_eq(input.terminal_psi, input.provider_psi) || !terminal_psi_id_eq(
                         input.object_psi,
                         input.provider_psi
                     ) || entry_bad || !target_descriptor_eq(input.object_target, input.target) || profile_bad;

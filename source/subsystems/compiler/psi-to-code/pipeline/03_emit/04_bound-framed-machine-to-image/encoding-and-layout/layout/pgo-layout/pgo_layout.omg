@@ -23,13 +23,13 @@ public const NONE_IDX: u64 = 18446744073709551615u64;
 
 public data BlockSummary [copy] {
     block_id: u32;
-    directly_cold: bool;
-    has_call: bool;
-    has_return: bool;
+    directly_cold: bool8;
+    has_call: bool8;
+    has_return: bool8;
     term_kind: u8;
     taken_or_jump: u64;
     fallthrough: u64;
-    can_flip: bool;
+    can_flip: bool8;
 }
 
 public data EmpiricalEdge [copy] {
@@ -42,7 +42,7 @@ public data FlipCandidate [copy] {
     src: u64;
     taken: u64;
     fall: u64;
-    cold_fall_hot_taken: bool;
+    cold_fall_hot_taken: bool8;
     delta: u64;
     w_taken: u64;
 }
@@ -51,7 +51,7 @@ public data JumpCandidate [copy] {
     src: u64;
     dst: u64;
     weight: u64;
-    dst_warm: bool;
+    dst_warm: bool8;
 }
 
 public data LayoutResult [copy] {
@@ -86,11 +86,11 @@ machine seed_cold_loop(
     blocks: @[BlockSummary],
     block_count: u64,
     idx: u64,
-    is_cold: @mutable [bool],
-    in_loop: @mutable [bool],
+    is_cold: @mutable [bool8],
+    in_loop: @mutable [bool8],
     dfs_state: @mutable [u8],
-    any_cold: bool
-) -> bool
+    any_cold: bool8
+) -> bool8
     requires block_count <=
     blocks.length && block_count <= is_cold.length && block_count <= in_loop.length && block_count <= dfs_state.length && idx <= block_count
     terminates by block_count - idx {
@@ -108,7 +108,7 @@ machine seed_cold_loop(
                     // Restrict static coldness to direct trap/crash/abort/cleanup blocks.
                     // Ordinary returning conditional call blocks stay warm unless an empirical
                     // profile reports zero or low execution counts for them.
-                    let c: bool = blocks[idx].directly_cold;
+                    let c: bool8 = blocks[idx].directly_cold;
                     is_cold[idx] = c;
                     seed_cold_loop(blocks, block_count, idx + 1u64, is_cold, in_loop, dfs_state, any_cold || c)
                 }
@@ -121,9 +121,9 @@ machine cold_fixpoint_sweep_loop(
     blocks: @[BlockSummary],
     block_count: u64,
     idx: u64,
-    changed: bool,
-    is_cold: @mutable [bool]
-) -> bool
+    changed: bool8,
+    is_cold: @mutable [bool8]
+) -> bool8
     requires block_count <=
     blocks.length && block_count <= is_cold.length && idx <= block_count
     terminates by block_count - idx {
@@ -134,7 +134,7 @@ machine cold_fixpoint_sweep_loop(
                 true -> cold_fixpoint_sweep_loop(blocks, block_count, idx + 1u64, changed, is_cold),
                 false -> {
                     let b: BlockSummary = blocks[idx];
-                    let all_succ_cold: bool = match b.term_kind == TERM_JUMP {
+                    let all_succ_cold: bool8 = match b.term_kind == TERM_JUMP {
                         true -> b.taken_or_jump < block_count && is_cold[b.taken_or_jump],
                         false ->
                             match b.term_kind == TERM_COND {
@@ -162,7 +162,7 @@ machine cold_fixpoint_sweep_loop(
 machine cold_fixpoint_loop(
     blocks: @[BlockSummary],
     block_count: u64,
-    is_cold: @mutable [bool],
+    is_cold: @mutable [bool8],
     budget: u64
 )
     requires block_count > 0u64 && block_count <=
@@ -171,7 +171,7 @@ machine cold_fixpoint_loop(
     transition (budget == 0u64) {
         true -> {},
         false -> {
-            let changed: bool = cold_fixpoint_sweep_loop(blocks, block_count, 1u64, false, is_cold);
+            let changed: bool8 = cold_fixpoint_sweep_loop(blocks, block_count, 1u64, false, is_cold);
             match !changed {
                 true -> {},
                 false -> cold_fixpoint_loop(blocks, block_count, is_cold, budget - 1u64)
@@ -212,7 +212,7 @@ machine dfs_back_edges_loop(
                 true -> dfs_back_edges_loop(blocks, block_count, state, stack_node, stack_edge, top, back_tails, back_headers, back_count, budget - 1u64),
                 false -> {
                     let b: BlockSummary = blocks[u];
-                    let has_edge: bool = match b.term_kind == TERM_JUMP || b.term_kind == TERM_FALLTHROUGH {
+                    let has_edge: bool8 = match b.term_kind == TERM_JUMP || b.term_kind == TERM_FALLTHROUGH {
                         true -> e_idx == 0u8,
                         false ->
                             match b.term_kind == TERM_COND {
@@ -336,7 +336,7 @@ machine mark_loop_preds_loop(
     curr: u64,
     header: u64,
     p: u64,
-    in_loop: @mutable [bool],
+    in_loop: @mutable [bool8],
     queue: @mutable [u64],
     q_tail: u64
 ) -> u64
@@ -348,7 +348,7 @@ machine mark_loop_preds_loop(
         false -> q_tail,
         true -> {
             let pb: BlockSummary = blocks[p];
-            let goes_to_curr: bool = match pb.term_kind == TERM_JUMP {
+            let goes_to_curr: bool8 = match pb.term_kind == TERM_JUMP {
                 true -> pb.taken_or_jump == curr,
                 false ->
                     match pb.term_kind == TERM_COND {
@@ -372,7 +372,7 @@ machine flood_loop_body_loop(
     blocks: @[BlockSummary],
     block_count: u64,
     header: u64,
-    in_loop: @mutable [bool],
+    in_loop: @mutable [bool8],
     queue: @mutable [u64],
     q_head: u64,
     q_tail: u64
@@ -400,7 +400,7 @@ machine mark_all_loops_loop(
     back_headers: @[u64],
     back_count: u64,
     idx: u64,
-    in_loop: @mutable [bool],
+    in_loop: @mutable [bool8],
     queue: @mutable [u64]
 )
     requires block_count <=
@@ -440,8 +440,8 @@ machine resolve_edge_weight(
     block_count: u64,
     profile: @[EmpiricalEdge],
     profile_count: u64,
-    is_cold: @[bool],
-    in_loop: @[bool],
+    is_cold: @[bool8],
+    in_loop: @[bool8],
     src: u64,
     dst: u64
 ) -> u64
@@ -478,7 +478,7 @@ machine apply_empirical_cold_loop(
     profile: @[EmpiricalEdge],
     profile_count: u64,
     blk: u64,
-    is_cold: @mutable [bool]
+    is_cold: @mutable [bool8]
 )
     requires block_count <=
     blocks.length && block_count <= is_cold.length && profile_count <= profile.length && blk <= block_count
@@ -512,7 +512,7 @@ machine sum_empirical_in_loop(
     dst_id: u32,
     p: u64,
     acc: u64,
-    found: bool
+    found: bool8
 ) -> u64
     requires block_count <=
     blocks.length && profile_count <= profile.length && p <= block_count
@@ -525,7 +525,7 @@ machine sum_empirical_in_loop(
             },
         true -> {
             let pb: BlockSummary = blocks[p];
-            let has_edge: bool = match pb.term_kind == TERM_JUMP {
+            let has_edge: bool8 = match pb.term_kind == TERM_JUMP {
                 true -> pb.taken_or_jump < block_count && blocks[pb.taken_or_jump].block_id == dst_id,
                 false ->
                     match pb.term_kind == TERM_COND {
@@ -576,7 +576,7 @@ machine chain_head_loop(
 machine flip_cand_better(
     a: FlipCandidate,
     b: FlipCandidate
-) -> bool {
+) -> bool8 {
     match a.cold_fall_hot_taken != b.cold_fall_hot_taken {
         true -> a.cold_fall_hot_taken,
         false ->
@@ -680,7 +680,7 @@ machine sort_flip_cands_heapsort(
 machine jump_cand_better(
     a: JumpCandidate,
     b: JumpCandidate
-) -> bool {
+) -> bool8 {
     match a.weight != b.weight {
         true -> a.weight > b.weight,
         false ->
@@ -783,8 +783,8 @@ machine init_chains_loop(
     idx: u64,
     following: @mutable [u64],
     preceding: @mutable [u64],
-    flipped: @mutable [bool],
-    placed: @mutable [bool]
+    flipped: @mutable [bool8],
+    placed: @mutable [bool8]
 )
     requires block_count <=
     blocks.length
@@ -812,7 +812,7 @@ machine seed_cond_fallthrough_loop(
     idx: u64,
     following: @mutable [u64],
     preceding: @mutable [u64]
-) -> bool
+) -> bool8
     requires block_count <=
     blocks.length && block_count <= following.length && block_count <= preceding.length && idx <= block_count
     terminates by block_count - idx {
@@ -843,8 +843,8 @@ machine collect_flip_cands_loop(
     block_count: u64,
     profile: @[EmpiricalEdge],
     profile_count: u64,
-    is_cold: @[bool],
-    in_loop: @[bool],
+    is_cold: @[bool8],
+    in_loop: @[bool8],
     idx: u64,
     out: @mutable [FlipCandidate],
     out_len: u64
@@ -867,8 +867,8 @@ machine collect_flip_cands_loop(
                 true -> {
                     let w_taken: u64 = resolve_edge_weight(blocks, block_count, profile, profile_count, is_cold, in_loop, idx, b.taken_or_jump);
                     let w_fall: u64 = resolve_edge_weight(blocks, block_count, profile, profile_count, is_cold, in_loop, idx, b.fallthrough);
-                    let cold_fall_hot_taken: bool = is_cold[b.fallthrough] && !is_cold[b.taken_or_jump];
-                    let wants_flip: bool = w_taken > w_fall || (cold_fall_hot_taken && w_taken >= w_fall);
+                    let cold_fall_hot_taken: bool8 = is_cold[b.fallthrough] && !is_cold[b.taken_or_jump];
+                    let wants_flip: bool8 = w_taken > w_fall || (cold_fall_hot_taken && w_taken >= w_fall);
                     match wants_flip && out_len < out.length {
                         true -> {
                             let delta: u64 = w_taken - w_fall;
@@ -897,7 +897,7 @@ machine apply_flips_loop(
     block_count: u64,
     following: @mutable [u64],
     preceding: @mutable [u64],
-    flipped: @mutable [bool],
+    flipped: @mutable [bool8],
     flip_count: u64
 ) -> u64
     requires cand_len <= cands.length && idx <= cand_len && block_count <= following.length && block_count <= preceding.length && block_count <= flipped.length
@@ -930,8 +930,8 @@ machine collect_jump_cands_loop(
     block_count: u64,
     profile: @[EmpiricalEdge],
     profile_count: u64,
-    is_cold: @[bool],
-    in_loop: @[bool],
+    is_cold: @[bool8],
+    in_loop: @[bool8],
     idx: u64,
     out: @mutable [JumpCandidate],
     out_len: u64
@@ -971,7 +971,7 @@ machine apply_jumps_loop(
     cand_len: u64,
     idx: u64,
     block_count: u64,
-    is_cold: @[bool],
+    is_cold: @[bool8],
     following: @mutable [u64],
     preceding: @mutable [u64]
 )
@@ -999,7 +999,7 @@ machine emit_chain_loop(
     cur: u64,
     order: @mutable [u64],
     order_len: u64,
-    placed: @mutable [bool]
+    placed: @mutable [bool8]
 ) -> u64
     requires order_len <= order.length
     ensures result >= order_len && result <= order.length
@@ -1019,9 +1019,9 @@ machine score_warm_head_preds_loop(
     block_count: u64,
     profile: @[EmpiricalEdge],
     profile_count: u64,
-    is_cold: @[bool],
-    in_loop: @[bool],
-    placed: @[bool],
+    is_cold: @[bool8],
+    in_loop: @[bool8],
+    placed: @[bool8],
     last_placed: u64,
     head: u64,
     p: u64,
@@ -1049,7 +1049,7 @@ machine score_warm_head_preds_loop(
         },
         true -> {
             let pb: BlockSummary = blocks[p];
-            let has_edge: bool = placed[p] && match pb.term_kind == TERM_JUMP {
+            let has_edge: bool8 = placed[p] && match pb.term_kind == TERM_JUMP {
                 true -> pb.taken_or_jump == head,
                 false ->
                     match pb.term_kind == TERM_COND {
@@ -1108,10 +1108,10 @@ machine pick_best_warm_head_loop(
     block_count: u64,
     profile: @[EmpiricalEdge],
     profile_count: u64,
-    is_cold: @[bool],
-    in_loop: @[bool],
+    is_cold: @[bool8],
+    in_loop: @[bool8],
     preceding: @[u64],
-    placed: @[bool],
+    placed: @[bool8],
     last_placed: u64,
     idx: u64,
     best_head: u64,
@@ -1129,7 +1129,7 @@ machine pick_best_warm_head_loop(
     transition (idx < block_count) {
         false -> best_head,
         true -> {
-            let eligible: bool = idx > 0u64 && !placed[idx] && !is_cold[idx] && preceding[idx] == NONE_IDX;
+            let eligible: bool8 = idx > 0u64 && !placed[idx] && !is_cold[idx] && preceding[idx] == NONE_IDX;
             match !eligible {
                 true ->
                     pick_best_warm_head_loop(
@@ -1161,7 +1161,7 @@ machine pick_best_warm_head_loop(
                         0u64,
                         0u64
                     );
-                    let wins: bool = best_head == NONE_IDX || s > best_score;
+                    let wins: bool8 = best_head == NONE_IDX || s > best_score;
                     match wins {
                         true ->
                             pick_best_warm_head_loop(
@@ -1205,14 +1205,14 @@ machine emit_warm_chains_loop(
     block_count: u64,
     profile: @[EmpiricalEdge],
     profile_count: u64,
-    is_cold: @[bool],
-    in_loop: @[bool],
+    is_cold: @[bool8],
+    in_loop: @[bool8],
     following: @[u64],
     preceding: @[u64],
     order: @mutable [u64],
     order_len: u64,
     remaining: u64,
-    placed: @mutable [bool]
+    placed: @mutable [bool8]
 ) -> u64
     requires block_count > 0u64 && block_count <=
     blocks.length
@@ -1282,13 +1282,13 @@ machine emit_warm_chains_loop(
 
 machine emit_cold_chains_loop(
     block_count: u64,
-    is_cold: @[bool],
+    is_cold: @[bool8],
     following: @[u64],
     preceding: @[u64],
     idx: u64,
     order: @mutable [u64],
     order_len: u64,
-    placed: @mutable [bool]
+    placed: @mutable [bool8]
 ) -> u64
     requires block_count <= is_cold.length
         && block_count <= following.length
@@ -1313,7 +1313,7 @@ machine emit_cold_chains_loop(
 }
 
 machine count_true_loop(
-    flags: @[bool],
+    flags: @[bool8],
     len: u64,
     idx: u64,
     acc: u64
@@ -1336,7 +1336,7 @@ machine blocks_terminators_valid(
     blocks: @[BlockSummary],
     block_count: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires block_count <=
     blocks.length && idx <= block_count
     terminates by block_count - idx {
@@ -1344,7 +1344,7 @@ machine blocks_terminators_valid(
         false -> true,
         true -> {
             let b: BlockSummary = blocks[idx];
-            let ok: bool = match b.term_kind == TERM_NONE {
+            let ok: bool8 = match b.term_kind == TERM_NONE {
                 true -> true,
                 false ->
                     match b.term_kind == TERM_JUMP {
@@ -1369,8 +1369,8 @@ public machine compute_pgo_block_layout(
     block_count: u64,
     profile: @[EmpiricalEdge],
     profile_count: u64,
-    is_cold: @mutable [bool],
-    in_loop: @mutable [bool],
+    is_cold: @mutable [bool8],
+    in_loop: @mutable [bool8],
     dfs_state: @mutable [u8],
     dfs_node: @mutable [u64],
     dfs_edge: @mutable [u8],
@@ -1381,8 +1381,8 @@ public machine compute_pgo_block_layout(
     preceding: @mutable [u64],
     flip_cands: @mutable [FlipCandidate],
     jump_cands: @mutable [JumpCandidate],
-    flipped_out: @mutable [bool],
-    placed_scratch: @mutable [bool],
+    flipped_out: @mutable [bool8],
+    placed_scratch: @mutable [bool8],
     order_out: @mutable [u64]
 ) -> LayoutResult
     requires block_count > 0u64 && block_count <=
@@ -1413,7 +1413,7 @@ public machine compute_pgo_block_layout(
             match block_count == 1u64 {
                 true -> {
                     let entry_block: BlockSummary = blocks[0];
-                    let entry_self_loop: bool = (entry_block.term_kind == TERM_JUMP && entry_block.taken_or_jump == 0u64) || (entry_block.term_kind == TERM_COND
+                    let entry_self_loop: bool8 = (entry_block.term_kind == TERM_JUMP && entry_block.taken_or_jump == 0u64) || (entry_block.term_kind == TERM_COND
                         && (entry_block.taken_or_jump == 0u64 || entry_block.fallthrough == 0u64)) || (entry_block.term_kind == TERM_FALLTHROUGH
                         && entry_block.fallthrough == 0u64);
                     is_cold[0] = false;
@@ -1436,7 +1436,7 @@ public machine compute_pgo_block_layout(
                     }
                 },
                 false -> {
-                    let any_cold: bool = seed_cold_loop(blocks, block_count, 0u64, is_cold, in_loop, dfs_state, false);
+                    let any_cold: bool8 = seed_cold_loop(blocks, block_count, 0u64, is_cold, in_loop, dfs_state, false);
                     match any_cold {
                         true -> {
                             cold_fixpoint_loop(blocks, block_count, is_cold, block_count);
@@ -1476,7 +1476,7 @@ public machine compute_pgo_block_layout(
                     };
 
                     init_chains_loop(blocks, block_count, 0u64, following, preceding, flipped_out, placed_scratch);
-                    let seeded_ok: bool = seed_cond_fallthrough_loop(blocks, block_count, 0u64, following, preceding);
+                    let seeded_ok: bool8 = seed_cond_fallthrough_loop(blocks, block_count, 0u64, following, preceding);
                     match !seeded_ok {
                         true ->
                             LayoutResult {
@@ -1555,7 +1555,7 @@ public machine compute_pgo_block_layout(
 public machine propagate_cold_blocks_kahn_in_place(
     blocks: @[BlockSummary],
     block_count: u64,
-    is_cold: @mutable [bool],
+    is_cold: @mutable [bool8],
     remaining_warm: @mutable [u64],
     pred_offsets: @mutable [u64],
     pred_targets: @mutable [u64],
@@ -1585,7 +1585,7 @@ public machine propagate_cold_blocks_kahn_in_place(
     machine init_state_and_seed(
         blocks: @[BlockSummary],
         n: u64,
-        is_cold: @mutable [bool],
+        is_cold: @mutable [bool8],
         rem_warm: @mutable [u64],
         p_offsets: @mutable [u64],
         worklist: @mutable [u64],
@@ -1626,7 +1626,7 @@ public machine propagate_cold_blocks_kahn_in_place(
                         }
                 };
                 rem_warm[blk] = edge_count;
-                let cold: bool = match blk == 0u64 {
+                let cold: bool8 = match blk == 0u64 {
                     true -> false,
                     false -> summary.directly_cold
                 };
@@ -1796,7 +1796,7 @@ public machine propagate_cold_blocks_kahn_in_place(
         p_targets: @[u64],
         cursor: u64,
         end_pos: u64,
-        is_cold: @mutable [bool],
+        is_cold: @mutable [bool8],
         rem_warm: @mutable [u64],
         worklist: @mutable [u64],
         stack_len: u64
@@ -1837,7 +1837,7 @@ public machine propagate_cold_blocks_kahn_in_place(
         n: u64,
         p_offsets: @[u64],
         p_targets: @[u64],
-        is_cold: @mutable [bool],
+        is_cold: @mutable [bool8],
         rem_warm: @mutable [u64],
         worklist: @mutable [u64],
         stack_len: u64,
@@ -1874,7 +1874,7 @@ public machine propagate_cold_blocks_kahn_in_place(
 public machine propagate_cold_blocks_kahn_worklist(
     blocks: @[BlockSummary],
     block_count: u64,
-    is_cold: @mutable [bool],
+    is_cold: @mutable [bool8],
     remaining_warm: @mutable [u64],
     _pred_counts: @mutable [u64],
     pred_offsets: @mutable [u64],
@@ -1917,11 +1917,11 @@ machine freq_saturating_add(
 public machine compute_block_frequencies(
     blocks: @[BlockSummary],
     block_count: u64,
-    is_cold: @[bool],
-    in_loop: @[bool],
+    is_cold: @[bool8],
+    in_loop: @[bool8],
     profile: @[EmpiricalEdge],
     profile_count: u64,
-    has_sampled: @mutable [bool],
+    has_sampled: @mutable [bool8],
     sampled_sum: @mutable [u64],
     out_weights: @mutable [u64]
 )
@@ -1940,9 +1940,9 @@ public machine compute_block_frequencies(
 
     machine init_priors(
         n: u64,
-        cold: @[bool],
-        loop_flags: @[bool],
-        has_s: @mutable [bool],
+        cold: @[bool8],
+        loop_flags: @[bool8],
+        has_s: @mutable [bool8],
         sum_s: @mutable [u64],
         weights: @mutable [u64],
         i: u64
@@ -1974,7 +1974,7 @@ public machine compute_block_frequencies(
         p_count: u64,
         src: u64,
         dst: u64,
-        has_s: @mutable [bool],
+        has_s: @mutable [bool8],
         sum_s: @mutable [u64]
     )
         requires n <= blks.length && n <= has_s.length && n <= sum_s.length && p_count <= prof.length && src < n {
@@ -2002,7 +2002,7 @@ public machine compute_block_frequencies(
         n: u64,
         prof: @[EmpiricalEdge],
         p_count: u64,
-        has_s: @mutable [bool],
+        has_s: @mutable [bool8],
         sum_s: @mutable [u64],
         src: u64
     )
@@ -2043,7 +2043,7 @@ public machine compute_block_frequencies(
 
     machine apply_sampled(
         n: u64,
-        has_s: @[bool],
+        has_s: @[bool8],
         sum_s: @[u64],
         weights: @mutable [u64],
         i: u64
@@ -2092,7 +2092,7 @@ public data FragmentInstructionRow [copy] {
     branch_kind: u8;
     taken_or_jump: u64;
     fallthrough: u64;
-    can_flip: bool;
+    can_flip: bool8;
 }
 
 public data FragmentBlockSpan [copy] {
@@ -2102,7 +2102,7 @@ public data FragmentBlockSpan [copy] {
 }
 
 public data FragmentSummaryStatus [copy] {
-    ok: bool;
+    ok: bool8;
     status_code: u8;
     failing_block_index: u64;
     block_count: u64;
@@ -2111,7 +2111,7 @@ public data FragmentSummaryStatus [copy] {
 // Mirrors `profile.rs::is_cold_control`.
 public machine is_cold_control(
     control_kind: u8
-) -> bool
+) -> bool8
     reaches none {
     control_kind == CONTROL_OPERATION_TRAP || control_kind == CONTROL_CRASH || control_kind == CONTROL_ELIMINATE_EMPTY || control_kind == CONTROL_HOSTED_EXIT_PROCESS
         || control_kind == CONTROL_PRIVILEGE_EXIT || control_kind == CONTROL_INTERNAL_CALL_INVOKE_NO_NORMAL || control_kind == CONTROL_INTERNAL_CALL_CLEANUP_ACTION
@@ -2124,7 +2124,7 @@ public machine is_cold_control(
 // but does not exit control flow.
 public machine is_exiting_control(
     control_kind: u8
-) -> bool
+) -> bool8
     reaches none {
     control_kind == CONTROL_RETURN || control_kind == CONTROL_TAIL_CALL || control_kind == CONTROL_ELIMINATE_EMPTY || control_kind == CONTROL_OPERATION_TRAP
         || control_kind == CONTROL_CRASH || control_kind == CONTROL_PRIVILEGE_EXIT || control_kind == CONTROL_HOSTED_EXIT_PROCESS || control_kind == CONTROL_INTERNAL_CALL_INVOKE_NO_NORMAL
@@ -2132,21 +2132,21 @@ public machine is_exiting_control(
 
 machine is_call_control(
     control_kind: u8
-) -> bool
+) -> bool8
     reaches none {
     control_kind == CONTROL_INTERNAL_CALL_ORDINARY || control_kind == CONTROL_INTERNAL_CALL_INVOKE_NO_NORMAL || control_kind == CONTROL_INTERNAL_CALL_CLEANUP_ACTION
 }
 
 data ScannedBlockFlags [copy] {
-    has_mid_block_branch: bool;
-    directly_cold: bool;
-    has_call: bool;
-    has_return: bool;
-    has_exiting_control: bool;
+    has_mid_block_branch: bool8;
+    directly_cold: bool8;
+    has_call: bool8;
+    has_return: bool8;
+    has_exiting_control: bool8;
     last_branch_kind: u8;
     last_taken_or_jump: u64;
     last_fallthrough: u64;
-    last_can_flip: bool;
+    last_can_flip: bool8;
 }
 
 machine scan_block_instructions_for_pgo(
@@ -2155,14 +2155,14 @@ machine scan_block_instructions_for_pgo(
     instruction_start: u64,
     instruction_count: u64,
     offset: u64,
-    directly_cold: bool,
-    has_call: bool,
-    has_return: bool,
-    has_exiting_control: bool,
+    directly_cold: bool8,
+    has_call: bool8,
+    has_return: bool8,
+    has_exiting_control: bool8,
     last_branch_kind: u8,
     last_taken_or_jump: u64,
     last_fallthrough: u64,
-    last_can_flip: bool
+    last_can_flip: bool8
 ) -> ScannedBlockFlags
     reaches none
     requires instruction_start <= instructions.length && instruction_count <= instructions.length - instruction_start && offset <= instruction_count
@@ -2182,8 +2182,8 @@ machine scan_block_instructions_for_pgo(
             },
         true -> {
             let row: FragmentInstructionRow = instructions[instruction_start + offset];
-            let is_non_last: bool = offset + 1u64 < instruction_count;
-            let mid_branch: bool = is_non_last && row.branch_kind != TERM_NONE;
+            let is_non_last: bool8 = offset + 1u64 < instruction_count;
+            let mid_branch: bool8 = is_non_last && row.branch_kind != TERM_NONE;
             match mid_branch {
                 true ->
                     ScannedBlockFlags {
@@ -2198,10 +2198,10 @@ machine scan_block_instructions_for_pgo(
                         last_can_flip: false
                     },
                 false -> {
-                    let next_cold: bool = directly_cold || (block_index > 0u64 && is_cold_control(row.control_kind));
-                    let next_call: bool = has_call || is_call_control(row.control_kind);
-                    let next_return: bool = has_return || row.control_kind == CONTROL_RETURN;
-                    let next_exiting: bool = has_exiting_control || is_exiting_control(row.control_kind);
+                    let next_cold: bool8 = directly_cold || (block_index > 0u64 && is_cold_control(row.control_kind));
+                    let next_call: bool8 = has_call || is_call_control(row.control_kind);
+                    let next_return: bool8 = has_return || row.control_kind == CONTROL_RETURN;
+                    let next_exiting: bool8 = has_exiting_control || is_exiting_control(row.control_kind);
                     scan_block_instructions_for_pgo(
                         instructions,
                         block_index,
@@ -2312,7 +2312,7 @@ public machine summarize_fragment_blocks_for_pgo(
                                         summarize_loop(spans, rows, block_count, block_index + 1u64, destination)
                                     },
                                     false -> {
-                                        let has_implicit_fallthrough: bool = !scanned.has_exiting_control && block_index + 1u64 < block_count;
+                                        let has_implicit_fallthrough: bool8 = !scanned.has_exiting_control && block_index + 1u64 < block_count;
                                         let effective_term: u8 = match has_implicit_fallthrough {
                                             true -> TERM_FALLTHROUGH,
                                             false -> TERM_NONE
@@ -2346,7 +2346,7 @@ public machine summarize_fragment_blocks_for_pgo(
 machine write_identity_layout(
     block_count: u64,
     block_index: u64,
-    flipped_out: @mutable [bool],
+    flipped_out: @mutable [bool8],
     order_out: @mutable [u64]
 )
     reaches none
@@ -2372,8 +2372,8 @@ public machine compute_pgo_fragment_layout(
     profile: @[EmpiricalEdge],
     profile_count: u64,
     summaries_scratch: @mutable [BlockSummary],
-    is_cold: @mutable [bool],
-    in_loop: @mutable [bool],
+    is_cold: @mutable [bool8],
+    in_loop: @mutable [bool8],
     dfs_state: @mutable [u8],
     dfs_node: @mutable [u64],
     dfs_edge: @mutable [u8],
@@ -2384,8 +2384,8 @@ public machine compute_pgo_fragment_layout(
     preceding: @mutable [u64],
     flip_cands: @mutable [FlipCandidate],
     jump_cands: @mutable [JumpCandidate],
-    flipped_out: @mutable [bool],
-    placed_scratch: @mutable [bool],
+    flipped_out: @mutable [bool8],
+    placed_scratch: @mutable [bool8],
     order_out: @mutable [u64]
 ) -> LayoutResult
     requires block_spans.length > 0u64 && block_spans.length <= summaries_scratch.length
@@ -2468,13 +2468,13 @@ public machine pgo_layout_family_for_predicate(
 
 public machine pgo_layout_is_cold_control(
     control_kind: u8
-) -> bool {
+) -> bool8 {
     is_cold_control(control_kind)
 }
 
 public machine pgo_layout_is_exiting_control(
     control_kind: u8
-) -> bool {
+) -> bool8 {
     is_exiting_control(control_kind)
 }
 
@@ -2528,7 +2528,7 @@ public machine pgo_layout_is_fallthrough_guard_sorted(
     guards: @[u32],
     guard_count: u64,
     instruction_id: u32
-) -> bool
+) -> bool8
     requires guard_count <= guards.length {
     |branch_flip|::is_fallthrough_guard_sorted(guards, guard_count, instruction_id)
 }

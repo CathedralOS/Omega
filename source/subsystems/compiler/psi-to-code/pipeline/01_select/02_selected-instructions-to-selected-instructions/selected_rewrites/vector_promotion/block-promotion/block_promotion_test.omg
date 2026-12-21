@@ -15,7 +15,7 @@ public machine run_block_promotion_test<const Test: BlockPromotionTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -163,9 +163,9 @@ public machine test_dst_consumed_only_symbolically_and_external_store()
     };
     ptrs[2u64] = |bp|::LocalPtrEntry { kind: |bp|::PTR_KIND_LOCAL, slot_id: 1u32, byte_offset: 0u32 };
 
-    let multi_def: [bool; 8] = [false, false, false, false, false, false, false, false];
-    let escapes: [bool; 8] = [false, false, false, false, false, false, false, false];
-    let slot_ext: [bool; 4] = [false, false, false, false];
+    let multi_def: [bool8; 8] = [false, false, false, false, false, false, false, false];
+    let escapes: [bool8; 8] = [false, false, false, false, false, false, false, false];
+    let slot_ext: [bool8; 4] = [false, false, false, false];
     mutable scratch: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
 
     // v4 (loaded low 8B of vec v7) -> CopyI64 v5 -> Store8(External ptr v1, v5) => purely symbolic!
@@ -347,9 +347,9 @@ public machine test_unknown_xor_and_malformed_symbolic_consumers()
         blank_ptr
     ];
     ptrs[1u64] = |bp|::LocalPtrEntry { kind: |bp|::PTR_KIND_LOCAL, slot_id: 1u32, byte_offset: 0u32 };
-    let multi_def: [bool; 8] = [false, false, false, false, false, false, false, false];
-    let escapes: [bool; 8] = [false, false, false, false, false, false, false, false];
-    let slot_ext: [bool; 4] = [false, false, false, false];
+    let multi_def: [bool8; 8] = [false, false, false, false, false, false, false, false];
+    let escapes: [bool8; 8] = [false, false, false, false, false, false, false, false];
+    let slot_ext: [bool8; 4] = [false, false, false, false];
     mutable scratch: [u32; 8] = [0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32, 0u32];
     let low_vec_word: |sym|::SymWord8 = |sym|::sym_word_from_vec_half(7u32, 0u8);
 

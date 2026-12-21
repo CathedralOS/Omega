@@ -21,13 +21,13 @@ public data MulDecomp [copy] {
 public data MagicUnsigned [copy] {
     magic: u64;
     shift: u8;
-    add: bool;
+    add: bool8;
 }
 
 public data MagicSigned [copy] {
     magic_bits: u64;
     shift: u8;
-    add: bool;
+    add: bool8;
 }
 
 public machine wrap_add_u64(
@@ -67,7 +67,7 @@ public machine wrap_sub_u64(
 
 public machine is_power_of_two_u64(
     x: u64
-) -> bool {
+) -> bool8 {
     transition x == 0u64 {
         true -> false,
         false -> {
@@ -83,7 +83,7 @@ public machine trailing_zeros_u64(
     transition x == 0u64 {
         true -> 64u8,
         false -> {
-            let z32: bool = (x & 0xffffffffu64) == 0u64;
+            let z32: bool8 = (x & 0xffffffffu64) == 0u64;
             let m1: u64 = match z32 {
                 true -> x >> 32u64,
                 false -> x
@@ -92,7 +92,7 @@ public machine trailing_zeros_u64(
                 true -> 32u8,
                 false -> 0u8
             };
-            let z16: bool = (m1 & 0xffffu64) == 0u64;
+            let z16: bool8 = (m1 & 0xffffu64) == 0u64;
             let m2: u64 = match z16 {
                 true -> m1 >> 16u64,
                 false -> m1
@@ -101,7 +101,7 @@ public machine trailing_zeros_u64(
                 true -> b1 + 16u8,
                 false -> b1
             };
-            let z8: bool = (m2 & 0xffu64) == 0u64;
+            let z8: bool8 = (m2 & 0xffu64) == 0u64;
             let m3: u64 = match z8 {
                 true -> m2 >> 8u64,
                 false -> m2
@@ -110,7 +110,7 @@ public machine trailing_zeros_u64(
                 true -> b2 + 8u8,
                 false -> b2
             };
-            let z4: bool = (m3 & 0xfu64) == 0u64;
+            let z4: bool8 = (m3 & 0xfu64) == 0u64;
             let m4: u64 = match z4 {
                 true -> m3 >> 4u64,
                 false -> m3
@@ -119,7 +119,7 @@ public machine trailing_zeros_u64(
                 true -> b3 + 4u8,
                 false -> b3
             };
-            let z2: bool = (m4 & 0x3u64) == 0u64;
+            let z2: bool8 = (m4 & 0x3u64) == 0u64;
             let m5: u64 = match z2 {
                 true -> m4 >> 2u64,
                 false -> m4
@@ -201,7 +201,7 @@ public machine decompose_mul_constant(
 data StepPair [copy] {
     q: u64;
     r: u64;
-    add: bool;
+    add: bool8;
 }
 
 machine step_u_q1(
@@ -226,7 +226,7 @@ machine step_u_q2(
     q2: u64,
     r2: u64,
     d: u64,
-    cur_add: bool
+    cur_add: bool8
 ) -> StepPair {
     let r2_plus1: u64 = wrap_add_u64(r2, 1u64);
     let d_minus_r2: u64 = wrap_sub_u64(d, r2);
@@ -250,7 +250,7 @@ machine magic_unsigned_loop(
     r1: u64,
     q2: u64,
     r2: u64,
-    add: bool
+    add: bool8
 ) -> MagicUnsigned
     requires p >= 63u8
     requires p <= 128u8
@@ -262,7 +262,7 @@ machine magic_unsigned_loop(
             let s1: StepPair = step_u_q1(q1, r1, nc);
             let s2: StepPair = step_u_q2(q2, r2, d, add);
             let delta: u64 = wrap_sub_u64(wrap_sub_u64(d, 1u64), s2.r);
-            let keep_going: bool = np < 128u8 && (s1.q < delta || (s1.q == delta && s1.r == 0u64));
+            let keep_going: bool8 = np < 128u8 && (s1.q < delta || (s1.q == delta && s1.r == 0u64));
             transition keep_going {
                 true -> magic_unsigned_loop(d, nc, np, s1.q, s1.r, s2.q, s2.r, s2.add),
                 false -> MagicUnsigned {
@@ -327,7 +327,7 @@ machine magic_signed_loop(
             let s1: StepPair = step_s_qr(q1, r1, nc);
             let s2: StepPair = step_s_qr(q2, r2, d);
             let delta: u64 = wrap_sub_u64(d, s2.r);
-            let keep_going: bool = np < 128u8 && (s1.q < delta || (s1.q == delta && s1.r == 0u64));
+            let keep_going: bool8 = np < 128u8 && (s1.q < delta || (s1.q == delta && s1.r == 0u64));
             transition keep_going {
                 true -> magic_signed_loop(d, nc, np, s1.q, s1.r, s2.q, s2.r),
                 false -> {

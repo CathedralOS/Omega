@@ -78,7 +78,7 @@ machine same_image(
     left: @[u8],
     right: @[u8],
     remaining: u64
-) -> bool
+) -> bool8
     requires remaining <= left.length && remaining <= right.length
     terminates by remaining {
     transition remaining > 0 {
@@ -313,7 +313,7 @@ public machine test_arm64_process_exit_imports(
     input.services[0] = |canonical_publish|::PublishedServiceSpec { id: 1, name_start: owner, name_len: 20, .. };
     input.service_count = 1;
     let status: |canonical_publish|::PublishedScalarSpec = |canonical_publish|::PublishedScalarSpec { kind: |canonical_publish|::SCALAR_KIND_SIGNED, width: 32 };
-    |fixtures|::require_ok(|canonical_publish|::push_boundary_scalar_spec_param(input, status));
+    |fixtures|::require_ok(|canonical_publish|::push_boundary_scalar_spec_param(input, status) == true);
     input.boundary_param_order[0] = |calling|::PARAMETER_KIND_SCALAR;
     input.boundary_param_order_count = 1;
     input.boundary_service_ids[0] = 1;
@@ -364,22 +364,22 @@ public machine test_arm64_process_exit_imports(
     // Application publication retains direct declarations before sealing.
     // An unchecked wire row alone cannot satisfy native admission.
     input.boundary_machines[0].source.package_key = input.machines[0].package_key;
-    |fixtures|::require_ok(|canonical_publish|::retain_direct_boundary_sources(input));
+    |fixtures|::require_ok(|canonical_publish|::retain_direct_boundary_sources(input) == true);
     input.root_service_reach_concrete[0] = 1;
     input.root_service_reach_concrete_count = 1;
-    |fixtures|::require_ok(|entry_fixture|::add_executable_entry(input, |profile|::profile_target_name(|profile|::PROFILE_LINUX_ARM64)));
+    |fixtures|::require_ok(|entry_fixture|::add_executable_entry(input, |profile|::profile_target_name(|profile|::PROFILE_LINUX_ARM64)) == true);
     |fixtures|::require_ok(|canonical_publish|::append_program_entry(
         input,
         |profile|::profile_target_name(|profile|::PROFILE_MACOS_ARM64),
         0,
         |entry_fixture|::sample_digest(8)
-    ));
+    ) == true);
     |fixtures|::require_ok(|canonical_publish|::append_program_entry(
         input,
         |profile|::profile_target_name(|profile|::PROFILE_WINDOWS_ARM64),
         0,
         |entry_fixture|::sample_digest(9)
-    ));
+    ) == true);
     let length: u64 = publish(bufs);
     let windows: |driver|::CanonicalNativeResult = compile(bufs, length, |profile|::PROFILE_WINDOWS_ARM64, |fixtures|::all_opt_selections());
     check_pe(@bufs.image_output[..], 43620);

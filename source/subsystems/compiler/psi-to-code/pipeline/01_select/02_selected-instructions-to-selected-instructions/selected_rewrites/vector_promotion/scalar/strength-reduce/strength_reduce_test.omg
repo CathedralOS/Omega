@@ -36,7 +36,7 @@ public machine with_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -353,9 +353,9 @@ public machine test_signed_ubfx_sign_fill_boundary(
 machine make_select_arm(
     value: u32,
     kind: u8,
-    lhs_known: bool,
+    lhs_known: bool8,
     lhs_constant: u64,
-    rhs_known: bool,
+    rhs_known: bool8,
     rhs_constant: u64
 ) -> |cs|::SelectArm {
     |cs|::SelectArm {
@@ -403,7 +403,7 @@ public machine test_conditional_select_arithmetic_arms(
 machine divisibility_input(
     divisor: u64,
     remainder_uses: u32,
-    compare_zero: bool
+    compare_zero: bool8
 ) -> |div|::DivisibilityInput {
     |div|::DivisibilityInput {
         is_aarch64: true,
@@ -910,7 +910,7 @@ public machine test_word_folder_alu_compare_test_and_move_guards(
             is_call_barrier_or_crash: false
         }
     ];
-    let deleted: [bool; 11] = [
+    let deleted: [bool8; 11] = [
         false,
         false,
         false,
@@ -959,7 +959,7 @@ public machine test_word_folder_alu_compare_test_and_move_guards(
         0u32,
         0u32
     ];
-    let pinned: [bool; 16] = [
+    let pinned: [bool8; 16] = [
         false,
         false,
         false,
@@ -1008,7 +1008,7 @@ public machine test_single_def_copy_const_csr_propagation(
         |rs|::CopyConstEdge { source_vreg: 0u64, dest_vreg: 1u64 },
         |rs|::CopyConstEdge { source_vreg: 1u64, dest_vreg: 5u64 }
     ];
-    mutable has_const: [bool; 6] = [true, false, false, false, false, false];
+    mutable has_const: [bool8; 6] = [true, false, false, false, false, false];
     mutable const_values: [u64; 6] = [42u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable copy_offsets: [u64; 7] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     mutable copy_targets: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
@@ -1032,7 +1032,7 @@ public machine test_single_def_copy_const_csr_propagation(
     require_true(!has_const[5u64]);
 
     // Fail-closed / empty-seed twin: no initial constants yields 0 known constants.
-    mutable none_const: [bool; 6] = [false, false, false, false, false, false];
+    mutable none_const: [bool8; 6] = [false, false, false, false, false, false];
     mutable none_vals: [u64; 6] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
     let zero_total: u64 = |sre|::sr_propagate_single_def_copy_consts_csr(
         6u64,
@@ -1168,10 +1168,10 @@ public machine test_strength_reduce_word_flags_and_range_fail_closed(
             is_call_barrier_or_crash: false
         }
     ];
-    let del4: [bool; 4] = [false, false, false, false];
+    let del4: [bool8; 4] = [false, false, false, false];
     let defs6: [u32; 6] = [0u32, 0u32, 1u32, 0u32, 1u32, 0u32];
     let uses6: [u32; 6] = [0u32, 1u32, 1u32, 2u32, 1u32, 1u32];
-    let pin6: [bool; 6] = [false, false, false, false, false, false];
+    let pin6: [bool8; 6] = [false, false, false, false, false, false];
     let ok_tst: |swf|::WordFoldResult = |swf|::match_word_test_fold(@cmp_stream[..], @del4[..], @defs6[..], @uses6[..], @pin6[..], 3u64);
     require_true(ok_tst.matched && ok_tst.fold_kind == |swf|::FOLD_KIND_TEST_SHIFTED_I32);
 
@@ -1206,7 +1206,7 @@ public machine test_strength_reduce_word_flags_and_range_fail_closed(
             is_call_barrier_or_crash: false
         }
     ];
-    let del2: [bool; 2] = [false, false];
+    let del2: [bool8; 2] = [false, false];
     require_true(!|swf|::match_word_test_fold(@bad_dir_stream[..], @del2[..], @defs6[..], @uses6[..], @pin6[..], 1u64).matched);
 
     // Invalid alu_op on INST_SHIFTED_ALU_I64 must be rejected by match_word_alu_fold.
@@ -1421,12 +1421,12 @@ public machine test_strength_reduce_soundness_and_commuted_fallback(
             is_call_barrier_or_crash: false
         }
     ];
-    let del3_false: [bool; 3] = [false, false, false];
-    let del2_short: [bool; 2] = [false, false];
-    let del3_end_true: [bool; 3] = [false, false, true];
+    let del3_false: [bool8; 3] = [false, false, false];
+    let del2_short: [bool8; 2] = [false, false];
+    let del3_end_true: [bool8; 3] = [false, false, true];
     let defs6: [u32; 6] = [0u32, 0u32, 1u32, 1u32, 1u32, 1u32];
     let stale_uses6: [u32; 6] = [0u32, 1u32, 1u32, 1u32, 1u32, 1u32];
-    let pin6: [bool; 6] = [false, false, false, false, false, false];
+    let pin6: [bool8; 6] = [false, false, false, false, false, false];
     require_true(!|swf|::match_word_compare_fold(@self_cmp[..], @del3_false[..], @defs6[..], @stale_uses6[..], @pin6[..], 2u64).matched);
     require_true(!|swf|::match_word_compare_fold(@self_cmp[..], @del2_short[..], @defs6[..], @stale_uses6[..], @pin6[..], 2u64).matched);
     require_true(!|swf|::match_word_compare_fold(@self_cmp[..], @del3_end_true[..], @defs6[..], @stale_uses6[..], @pin6[..], 2u64).matched);
@@ -1758,7 +1758,7 @@ public machine test_strength_reduce_settlements_and_cross_block_flag_guards(
             successor_1: 0u32
         }
     ];
-    mutable live: [bool; 4];
+    mutable live: [bool8; 4];
     |sre|::sr_compute_flags_live_on_entry_into(@cfg[..], @mutable live[..]);
     require_true(live[0u64] && !live[1u64] && live[2u64] && live[3u64]);
 
@@ -1781,7 +1781,7 @@ public machine test_strength_reduce_settlements_and_cross_block_flag_guards(
             successor_1: 0u32
         }
     ];
-    mutable sparse_live: [bool; 2];
+    mutable sparse_live: [bool8; 2];
     |sre|::sr_compute_flags_live_on_entry_into(@sparse_cfg[..], @mutable sparse_live[..]);
     require_true(sparse_live[0u64] && sparse_live[1u64]);
 }
@@ -1906,7 +1906,7 @@ machine verify_128_flag_entries_loop(
     idx: u64,
     worklist_entries: @[u8],
     reference_entries: @[u8]
-) -> bool
+) -> bool8
     requires idx <= 128u64 && 128u64 <= worklist_entries.length && 128u64 <= reference_entries.length
     terminates by 128u64 - idx {
     transition idx < 128u64 {
@@ -1947,7 +1947,7 @@ public machine test_flag_users_worklist_u32_128_block_chain_and_fail_closed(
     mutable pending: [u32; 384];
 
     // 1. Positive twin: 128-block chain + diamond + killer block agrees bit-for-bit with O(V^2) reference.
-    let ok: bool = |sre|::sr_compute_flag_users_worklist_u32(
+    let ok: bool8 = |sre|::sr_compute_flag_users_worklist_u32(
         @blocks[..],
         @mutable worklist_entries[..],
         @mutable pred_head[..],
@@ -1959,7 +1959,7 @@ public machine test_flag_users_worklist_u32_128_block_chain_and_fail_closed(
 
     // 2. Negative twin: undersized pred_nodes arena fails closed to FLAG_READ_UNKNOWN.
     mutable tiny_nodes: [|swf|::FlagPredNode; 4];
-    let bad_nodes: bool = |sre|::sr_compute_flag_users_worklist_u32(
+    let bad_nodes: bool8 = |sre|::sr_compute_flag_users_worklist_u32(
         @blocks[..],
         @mutable worklist_entries[..],
         @mutable pred_head[..],
@@ -1970,7 +1970,7 @@ public machine test_flag_users_worklist_u32_128_block_chain_and_fail_closed(
 
     // 3. Negative twin: undersized pending queue fails closed to FLAG_READ_UNKNOWN.
     mutable tiny_pending: [u32; 1];
-    let bad_pending: bool = |sre|::sr_compute_flag_users_worklist_u32(
+    let bad_pending: bool8 = |sre|::sr_compute_flag_users_worklist_u32(
         @blocks[..],
         @mutable worklist_entries[..],
         @mutable pred_head[..],
@@ -1981,7 +1981,7 @@ public machine test_flag_users_worklist_u32_128_block_chain_and_fail_closed(
 
     // 4. Negative twin: sparse block ID fails closed to FLAG_READ_UNKNOWN.
     blocks[127u64].block_id = 999u32;
-    let bad_sparse: bool = |sre|::sr_compute_flag_users_worklist_u32(
+    let bad_sparse: bool8 = |sre|::sr_compute_flag_users_worklist_u32(
         @blocks[..],
         @mutable worklist_entries[..],
         @mutable pred_head[..],

@@ -19,21 +19,21 @@ public data SelectedIntrinsicRow [copy] {
     plan_index: u64;
     plan_fingerprint: u64;
     row_index: u32;
-    has_execution: bool;
+    has_execution: bool8;
     execution_id: u32;
 }
 
 public data DemandedBoundaryQuery [copy] {
     requirement_id: u32;
     actual_requirement_id: u32;
-    has_pinned_plan_fingerprint: bool;
+    has_pinned_plan_fingerprint: bool8;
     pinned_plan_fingerprint: u64;
 }
 
 public data TerminalBoundaryDeclaration [copy] {
     boundary_id: u32;
     identity_id: u32;
-    has_checked_callable: bool;
+    has_checked_callable: bool8;
     callable_id: u32;
 }
 
@@ -43,7 +43,7 @@ public data MatchedIntrinsicVisit [copy] {
     row_index: u32;
     boundary_id: u32;
     callable_id: u32;
-    has_execution: bool;
+    has_execution: bool8;
     execution_id: u32;
 }
 
@@ -65,7 +65,7 @@ machine verify_intrinsic_provenance_iter(
         false -> {
             let p: |ep|::PlanSummary = plans[idx];
             let prov: |bnd|::PlanProvenanceEntry = provenance[idx];
-            let bad: bool = p.plan_digest != prov.plan_digest || prov.row_executions_len != prov.rows_len || prov.row_realizations_len != prov.rows_len;
+            let bad: bool8 = p.plan_digest != prov.plan_digest || prov.row_executions_len != prov.rows_len || prov.row_realizations_len != prov.rows_len;
             transition (bad) {
                 true -> ISEL_ERR_MISALIGNED_PROVENANCE,
                 false -> verify_intrinsic_provenance_iter(plans, provenance, idx + 1u64)
@@ -92,8 +92,8 @@ machine find_intrinsic_row_iter(
         true -> MatchIntrinsicOutcome { match_count: match_count, matched_idx: matched_idx },
         false -> {
             let r: SelectedIntrinsicRow = rows[idx];
-            let fp_ok: bool = !query.has_pinned_plan_fingerprint || r.plan_fingerprint == query.pinned_plan_fingerprint;
-            let hit: bool = r.requirement_identity_id == query.actual_requirement_id && fp_ok;
+            let fp_ok: bool8 = !query.has_pinned_plan_fingerprint || r.plan_fingerprint == query.pinned_plan_fingerprint;
+            let hit: bool8 = r.requirement_identity_id == query.actual_requirement_id && fp_ok;
             transition (!hit) {
                 true -> find_intrinsic_row_iter(rows, query, idx + 1u64, match_count, matched_idx),
                 false -> find_intrinsic_row_iter(rows, query, idx + 1u64, match_count + 1u64, idx)

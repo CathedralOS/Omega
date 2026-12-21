@@ -23,7 +23,7 @@ public machine run_physical_recipes_test<const Test: PhysicalRecipesTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     ensures ok
     crashes? Trap {
@@ -279,7 +279,7 @@ public machine test_native_entry_parameters_and_identity_transport_beyond_64_par
     mutable ordinals: [u32; 72];
     mutable codecs: [|be|::EntryScalarCodecOpt; 72];
     mutable out_params: [|be|::NativeEntryParameter; 72];
-    mutable seen: [bool; 72];
+    mutable seen: [bool8; 72];
     mutable internal_transports: [|be|::ParameterTransport; 72];
     mutable inbound_transports: [|be|::ParameterTransport; 72];
 
@@ -354,7 +354,7 @@ public machine test_native_entry_parameters_and_identity_transport_beyond_64_par
     ordinals[71u64] = 68u32;
 
     // Negative twin 3: undersized scratch (< 72) fails closed in scratch-backed builder and identity_transport.
-    mutable short_seen: [bool; 64];
+    mutable short_seen: [bool8; 64];
     require_true(|be|::build_native_entry_parameters_with_scratch(
         72u64,
         72u64,

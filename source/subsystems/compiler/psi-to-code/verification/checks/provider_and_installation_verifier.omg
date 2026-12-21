@@ -55,7 +55,7 @@ public const TARGET_PROV_OK: u32 = 0u32;
 public const TARGET_PROV_ERR_ADMIT_SELECTION: u32 = 800u32;
 
 public data AdmissionCheckResult [copy] {
-    passed: bool;
+    passed: bool8;
     status_code: u32;
     detail_code: u32;
 }
@@ -70,13 +70,13 @@ public data InstallationAdmissionInput [copy] {
     physical_root: |inst_arrival|::PhysicalStackRoot;
     initial_used_states: u32;
     initial_clobbered_states: u32;
-    require_no_floating_state: bool;
+    require_no_floating_state: bool8;
     preemption_mode: u8;
     register_operation: u8;
 }
 
 public data ProviderAdmissionInput [copy] {
-    is_wasm: bool;
+    is_wasm: bool8;
 }
 
 public data ProviderCorrespondenceInput [copy] {
@@ -93,17 +93,17 @@ public data NativeBindingAdmissionInput [copy] {
     actual_ref_class: u8;
     actual_ref_byte_size: u32;
     actual_ref_alignment: u16;
-    is_scalar_referent: bool;
+    is_scalar_referent: bool8;
     native_addr_bytes: u32;
     native_addr_align: u16;
     canonical_byte_size: u32;
     canonical_alignment: u16;
     boundary_result_kind: u8;
-    has_signature_result: bool;
-    scalar_shape_valid: bool;
-    structural_shape_valid: bool;
-    erased_by_external: bool;
-    proved_empty: bool;
+    has_signature_result: bool8;
+    scalar_shape_valid: bool8;
+    structural_shape_valid: bool8;
+    erased_by_external: bool8;
+    proved_empty: bool8;
 }
 
 // Fail-closed installation admission composing `installation_admission`.
@@ -397,7 +397,7 @@ public machine verify_native_binding_admission(
                                                 detail_code: realize_status as u32
                                             },
                                         false -> {
-                                            let ref_shape_ok: bool = |native_bindings|::validate_foreign_reference_shape(
+                                            let ref_shape_ok: bool8 = |native_bindings|::validate_foreign_reference_shape(
                                                 input.actual_ref_class,
                                                 input.actual_ref_byte_size,
                                                 input.actual_ref_alignment,
@@ -488,7 +488,7 @@ public machine verify_target_provider_supply(
     callee_ids: @[u64],
     boundary_call_ids: @[u64],
     sync_service_ids: @[u64],
-    closure_has_target: bool,
+    closure_has_target: bool8,
     closure_target_id: u64,
     folded_dependencies: @[|provider_composition|::FoldedConstantDependencySpec],
     supplied_candidates: @[|provider_selections|::ProviderInstallationSelection],

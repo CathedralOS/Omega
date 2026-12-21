@@ -24,7 +24,7 @@ public data PrivateFunctionId [copy] {
     caller_vocab: u64;
     caller_fp: u64;
     placement_index: u64;
-    valid: bool;
+    valid: bool8;
 }
 
 public data PrivateAddressRow [copy] {
@@ -34,13 +34,13 @@ public data PrivateAddressRow [copy] {
     patch_offset: u64;
     page_offset_patch: u64;
     target: PrivateFunctionId;
-    is_private: bool;
+    is_private: bool8;
 }
 
 public data DeclaredPrivateSymbol [copy] {
     id: PrivateFunctionId;
     symbol_handle: u64;
-    symbol_valid: bool;
+    symbol_valid: bool8;
 }
 
 public data UniquePrivateResult [copy] {
@@ -68,7 +68,7 @@ public data FixedActivationCall [copy] {
     owner_id: u64;
     text_offset: u64;
     binding_id: u64;
-    is_fixed_activation: bool;
+    is_fixed_activation: bool8;
 }
 
 public data FixedActivationRoutine [copy] {
@@ -79,7 +79,7 @@ public data FixedActivationRoutine [copy] {
 machine private_id_eq(
     a: PrivateFunctionId,
     b: PrivateFunctionId
-) -> bool {
+) -> bool8 {
     a.valid == b.valid && a.caller_vocab == b.caller_vocab && a.caller_fp == b.caller_fp && a.placement_index == b.placement_index
 }
 
@@ -88,7 +88,7 @@ machine contains_private_id(
     count: u64,
     target: PrivateFunctionId,
     idx: u64
-) -> bool
+) -> bool8
     requires count <= rows.length && idx <= count
     terminates by count - idx {
     transition idx < count {
@@ -182,7 +182,7 @@ machine validate_callbacks_loop(
     psi_vocab: u64,
     psi_fp: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= callbacks.length
     terminates by callbacks.length - idx {
     transition idx < callbacks.length {
@@ -202,7 +202,7 @@ machine validate_addr_ids_loop(
     psi_vocab: u64,
     psi_fp: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= addresses.length
     terminates by addresses.length - idx {
     transition idx < addresses.length {
@@ -228,7 +228,7 @@ machine seen_in_callbacks_before(
     limit: u64,
     target: PrivateFunctionId,
     idx: u64
-) -> bool
+) -> bool8
     requires limit <= callbacks.length && idx <= limit
     terminates by limit - idx {
     transition idx < limit {
@@ -246,7 +246,7 @@ machine seen_in_addrs_before(
     limit: u64,
     target: PrivateFunctionId,
     idx: u64
-) -> bool
+) -> bool8
     requires limit <= addresses.length && idx <= limit
     terminates by limit - idx {
     transition idx < limit {
@@ -284,7 +284,7 @@ machine unique_addrs_fit_loop(
     idx: u64,
     acc: u64,
     cap: u64
-) -> bool
+) -> bool8
     requires idx <= addresses.length && acc <= cap
     terminates by addresses.length - idx {
     transition idx < addresses.length {
@@ -343,7 +343,7 @@ public machine collect_unique_private_identities(
 machine has_any_private_address(
     addresses: @[PrivateAddressRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= addresses.length
     terminates by addresses.length - idx {
     transition idx < addresses.length {
@@ -360,7 +360,7 @@ machine has_duplicate_symbol_from(
     symbols: @[DeclaredPrivateSymbol],
     target: PrivateFunctionId,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= symbols.length
     terminates by symbols.length - idx {
     transition idx < symbols.length {
@@ -376,7 +376,7 @@ machine has_duplicate_symbol_from(
 machine has_duplicate_declared_symbols(
     symbols: @[DeclaredPrivateSymbol],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= symbols.length
     terminates by symbols.length - idx {
     transition idx < symbols.length {
@@ -393,7 +393,7 @@ machine has_duplicate_function_from(
     functions: @[|di|::FunctionLocationRow],
     machine_id: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= functions.length
     terminates by functions.length - idx {
     transition idx < functions.length {
@@ -409,7 +409,7 @@ machine has_duplicate_function_from(
 machine has_duplicate_functions(
     functions: @[|di|::FunctionLocationRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= functions.length
     terminates by functions.length - idx {
     transition idx < functions.length {
@@ -425,7 +425,7 @@ machine has_duplicate_functions(
 machine functions_strictly_sorted(
     functions: @[|di|::FunctionLocationRow],
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= functions.length
     terminates by functions.length - idx {
     transition idx < functions.length {
@@ -650,7 +650,7 @@ public machine emit_private_address_relocations(
             match has_duplicate_declared_symbols(symbols, 0u64) {
                 true -> PrivateRelocResult { error: FA_ERR_MISMATCH, reloc_count: 0u64 },
                 _ -> {
-                    let fns_ok: bool = match functions_strictly_sorted(functions, 0u64) {
+                    let fns_ok: bool8 = match functions_strictly_sorted(functions, 0u64) {
                         true -> true,
                         _ -> !has_duplicate_functions(functions, 0u64)
                     };
@@ -930,8 +930,8 @@ public machine validate_fixed_activation_field_layout(
     arch: u64,
     field: FixedActivationField,
     original_len: u64
-) -> bool {
-    let valid_arch_layout: bool = match arch == ARCH_X86_64 {
+) -> bool8 {
+    let valid_arch_layout: bool8 = match arch == ARCH_X86_64 {
         true ->
             match field.field_section_offset <= |bop|::MAX_U64 - 4u64 && field.opcode_section_offset <= |bop|::MAX_U64 - 1u64 {
                 true ->
@@ -944,7 +944,7 @@ public machine validate_fixed_activation_field_layout(
                 _ -> false
             }
     };
-    let in_bounds: bool = match field.field_section_offset <= |bop|::MAX_U64 - 4u64 {
+    let in_bounds: bool8 = match field.field_section_offset <= |bop|::MAX_U64 - 4u64 {
         true -> field.field_section_offset + 4u64 <= original_len,
         _ -> false
     };
@@ -1091,14 +1091,14 @@ machine fixed_field_overlaps_before(
     limit: u64,
     offset: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires limit <= fields.length && idx <= limit
     terminates by limit - idx {
     transition idx < limit {
         false -> false,
         true -> {
             let prev_off: u64 = fields[idx].field_section_offset;
-            let overlaps: bool = match prev_off <= offset {
+            let overlaps: bool8 = match prev_off <= offset {
                 true -> offset - prev_off < 4u64,
                 _ -> prev_off - offset < 4u64
             };

@@ -77,7 +77,7 @@ public data TargetCasePointerSlot [copy] {
     byte_offset: u32;
     index_start: u32;
     index_end: u32;
-    scalar_descriptor: bool;
+    scalar_descriptor: bool8;
 }
 
 // Mirrors `DescriptorInputGuard` from `operations/descriptor_input.rs`.
@@ -89,7 +89,7 @@ public data DescriptorInputGuard [copy] {
 }
 
 public data OptPlaceId [copy] {
-    some: bool;
+    some: bool8;
     place: u64;
 }
 
@@ -115,12 +115,12 @@ public data TargetReferenceOrigin [copy] {
 }
 
 public data StorageEnvelopeResult [copy] {
-    some: bool;
+    some: bool8;
     root: u64;
     prefix_start: u64;
     prefix_len: u64;
-    exact: bool;
-    indirect: bool;
+    exact: bool8;
+    indirect: bool8;
 }
 
 public data ReferenceRoot [copy] {
@@ -166,7 +166,7 @@ public machine origin_storage_envelope(
         indirect: false
     };
     let rp: OptPlaceId = origin_base_root_place(origin.base);
-    let extent_ok: bool = origin.extent == EXTENT_PROJECTED || origin.extent == EXTENT_WITHIN_REGION;
+    let extent_ok: bool8 = origin.extent == EXTENT_PROJECTED || origin.extent == EXTENT_WITHIN_REGION;
     transition !rp.some || !extent_ok {
         true -> invalid_env,
         _ -> {
@@ -193,7 +193,7 @@ public machine origin_storage_envelope(
                                         true -> invalid_env,
                                         _ -> {
                                             let leading: u64 = count_leading_exact(path, 0u64);
-                                            let has_ref: bool = contains_referent(path, 0u64);
+                                            let has_ref: bool8 = contains_referent(path, 0u64);
                                             StorageEnvelopeResult {
                                                 some: true,
                                                 root: rp.place,
@@ -218,7 +218,7 @@ public machine origin_storage_envelope(
     machine all_projections_valid(
         path: @[ReferenceOriginProjection],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= path.length
         terminates by path.length - i {
         transition i < path.length {
@@ -253,7 +253,7 @@ public machine origin_storage_envelope(
     machine contains_referent(
         path: @[ReferenceOriginProjection],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= path.length
         terminates by path.length - i {
         transition i < path.length {
@@ -272,7 +272,7 @@ public machine origin_storage_envelope(
 public machine origin_has_exact_path(
     origin: TargetReferenceOrigin,
     proj_pool: @[ReferenceOriginProjection]
-) -> bool {
+) -> bool8 {
     transition origin.base.kind != REF_BASE_STORAGE || origin.extent != EXTENT_PROJECTED {
         true -> false,
         _ -> {
@@ -296,7 +296,7 @@ public machine origin_has_exact_path(
     machine all_exact(
         path: @[ReferenceOriginProjection],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= path.length
         terminates by path.length - i {
         transition i < path.length {
@@ -316,7 +316,7 @@ public machine reference_root_contains_place(
     root: ReferenceRoot,
     place: u64,
     alternatives: @[TargetReferenceOrigin]
-) -> bool {
+) -> bool8 {
     transition root.kind == ROOT_PLACE || root.kind == ROOT_INGRESS {
         true -> {
             root.root_place == place
@@ -348,7 +348,7 @@ public machine reference_root_contains_place(
         origins: @[TargetReferenceOrigin],
         place: u64,
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= origins.length
         terminates by origins.length - i {
         transition i < origins.length {
@@ -367,18 +367,18 @@ public machine reference_root_contains_place(
 // Mirrors `is_leaf_byte_view`, `is_leaf_boolean`, and `is_leaf_integer` in `expression_ops.rs`.
 public machine is_leaf_byte_view(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag <= BYTE_VIEW_PARAMETER
 }
 
 public machine is_leaf_boolean(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag <= BOOL_BYTE_SEQ_EQUAL
 }
 
 public machine is_leaf_integer(
     tag: u8
-) -> bool {
+) -> bool8 {
     tag <= INT_STRUCTURAL_FIELD
 }

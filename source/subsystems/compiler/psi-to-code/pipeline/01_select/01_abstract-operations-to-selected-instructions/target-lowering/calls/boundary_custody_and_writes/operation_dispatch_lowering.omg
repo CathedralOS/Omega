@@ -84,21 +84,21 @@ public const STYPE_OTHER_INT: u8 = 7u8;
 // =========================================================================
 
 public data RowHomeEntry [copy] {
-    active: bool;
+    active: bool8;
     place: u64;
     op_id: u64;
     structural_type: u64;
 }
 
 public data RowViewEntry [copy] {
-    active: bool;
+    active: bool8;
     place: u64;
     op_id: u64;
     structural_type: u64;
 }
 
 public data RowScalarEntry [copy] {
-    active: bool;
+    active: bool8;
     value_id: u64;
     op_id: u64;
     scalar_type: u8;
@@ -109,7 +109,7 @@ public data EmittedTargetOp [copy] {
     kind: u8;
     result_id: u64;
     boundary_realization: u8;
-    has_retained_origin: bool;
+    has_retained_origin: bool8;
     retained_origin_id: u64;
 }
 
@@ -223,7 +223,7 @@ public machine row_site_establish_home_into(
     op_id: u64,
     place: u64,
     structural_type: u64
-) -> bool {
+) -> bool8 {
     transition counts.home_count < homes.length {
         false -> false,
         true -> {
@@ -251,9 +251,9 @@ public machine row_site_establish_home(
     op_id: u64,
     place: u64,
     structural_type: u64
-) -> bool {
+) -> bool8 {
     mutable counts: RowSiteCounts = read_row_site_counts(site);
-    let ok: bool = row_site_establish_home_into(@mutable counts, @mutable site.homes[..], op_id, place, structural_type);
+    let ok: bool8 = row_site_establish_home_into(@mutable counts, @mutable site.homes[..], op_id, place, structural_type);
     write_row_site_counts(site, @counts);
     ok
 }
@@ -264,7 +264,7 @@ machine row_site_insert_view_into(
     op_id: u64,
     place: u64,
     structural_type: u64
-) -> bool {
+) -> bool8 {
     transition counts.view_count < views.length {
         false -> false,
         true -> {
@@ -293,7 +293,7 @@ machine row_site_insert_scalar_into(
     op_id: u64,
     value_id: u64,
     scalar_type: u8,
-    reject_duplicate: bool
+    reject_duplicate: bool8
 ) -> u8 {
     transition counts.scalar_count <= scalars.length {
         false -> ODL_ERR_UNSUPPORTED_CONTROL_FLOW,
@@ -386,8 +386,8 @@ public data EstablishScalarArrayHeader [copy] {
     op_id: u64;
     result_place: u64;
     result_type: u64;
-    storage_found: bool;
-    storage_matches: bool;
+    storage_found: bool8;
+    storage_matches: bool8;
     expected_elem_scalar: u8;
 }
 
@@ -395,20 +395,20 @@ public data EstablishScalarArraySpec [copy] {
     op_id: u64;
     result_place: u64;
     result_type: u64;
-    storage_found: bool;
-    storage_matches: bool;
+    storage_found: bool8;
+    storage_matches: bool8;
     expected_elem_scalar: u8;
     elem_count: u64;
-    elem_resolved: [bool; 16];
+    elem_resolved: [bool8; 16];
     elem_scalars: [u8; 16];
 }
 
 machine check_scalar_array_elems_slices_loop(
-    elem_resolved: @[bool],
+    elem_resolved: @[bool8],
     elem_scalars: @[u8],
     expected_elem_scalar: u8,
     idx: u64
-) -> bool
+) -> bool8
     requires elem_resolved.length == elem_scalars.length && idx <= elem_resolved.length
     terminates by elem_resolved.length - idx {
     transition idx < elem_resolved.length {
@@ -426,7 +426,7 @@ public machine lower_establish_scalar_array_into(
     homes: @mutable [RowHomeEntry],
     ops: @mutable [EmittedTargetOp],
     header: @EstablishScalarArrayHeader,
-    elem_resolved: @[bool],
+    elem_resolved: @[bool8],
     elem_scalars: @[u8]
 ) -> u8
     requires elem_resolved.length == elem_scalars.length {
@@ -486,9 +486,9 @@ public machine lower_establish_scalar_array(
 public data PackedInputSpec [copy] {
     place: u64;
     access: u8;
-    observation_found: bool;
-    static_projection_ok: bool;
-    role_type_ok: bool;
+    observation_found: bool8;
+    static_projection_ok: bool8;
+    role_type_ok: bool8;
 }
 
 public data PackedOpSpec [copy] {
@@ -496,7 +496,7 @@ public data PackedOpSpec [copy] {
     op_kind: u8;
     result_place: u64;
     result_type: u64;
-    result_role_ok: bool;
+    result_role_ok: bool8;
     arity: u64;
     inputs: [PackedInputSpec; 3];
 }
@@ -504,14 +504,14 @@ public data PackedOpSpec [copy] {
 machine check_packed_inputs_loop(
     spec: @PackedOpSpec,
     idx: u64
-) -> bool
+) -> bool8
     requires idx <= 3u64
     terminates by 3u64 - idx {
     match idx >= spec.arity || idx >= 3u64 {
         true -> true,
         false -> {
             let inp: PackedInputSpec = spec.inputs[idx];
-            let ok: bool = inp.observation_found && inp.static_projection_ok && inp.access == |bcw|::ACCESS_SHARED_BORROW && inp.place != spec.result_place
+            let ok: bool8 = inp.observation_found && inp.static_projection_ok && inp.access == |bcw|::ACCESS_SHARED_BORROW && inp.place != spec.result_place
                 && inp.role_type_ok;
             match !ok {
                 true -> false,
@@ -548,24 +548,24 @@ public machine lower_packed_simd_operation(
 }
 
 public data InstallHelperSpec [copy] {
-    callee_found: bool;
+    callee_found: bool8;
     scalar_param_count: u64;
     struct_param_count: u64;
     first_formal_access: u8;
     second_formal_access: u8;
-    sig_prepare_ok: bool;
+    sig_prepare_ok: bool8;
     sig_param_count: u64;
-    args_lower_ok: bool;
+    args_lower_ok: bool8;
 }
 
 public data StaticInterruptInstallSpec [copy] {
-    scope_found: bool;
+    scope_found: bool8;
     scope_arg_count: u64;
     validator: InstallHelperSpec;
     work: InstallHelperSpec;
-    boundary_decl_found: bool;
-    settlement_found: bool;
-    install_lower_ok: bool;
+    boundary_decl_found: bool8;
+    settlement_found: bool8;
+    install_lower_ok: bool8;
 }
 
 machine check_install_helper(
@@ -573,8 +573,8 @@ machine check_install_helper(
     expected_count: u64,
     first_access: u8,
     second_access: u8
-) -> bool {
-    let second_ok: bool = expected_count < 2u64 || h.second_formal_access == second_access;
+) -> bool8 {
+    let second_ok: bool8 = expected_count < 2u64 || h.second_formal_access == second_access;
     h.callee_found && h.scalar_param_count == 0u64 && h.struct_param_count == expected_count && h.first_formal_access == first_access && second_ok
         && h.sig_prepare_ok && h.sig_param_count == expected_count && h.args_lower_ok
 }
@@ -585,12 +585,12 @@ public machine validate_static_interrupt_install(
     match !spec.scope_found || !spec.boundary_decl_found || !spec.settlement_found {
         true -> ODL_ERR_INVALID_INSTALLED_INTERRUPT,
         false -> {
-            let val_ok: bool = check_install_helper(@spec.validator, 1u64, |bcw|::ACCESS_SHARED_BORROW, 0u8);
+            let val_ok: bool8 = check_install_helper(@spec.validator, 1u64, |bcw|::ACCESS_SHARED_BORROW, 0u8);
             let work_count: u64 = match spec.scope_arg_count == 7u64 {
                 true -> 2u64,
                 false -> 1u64
             };
-            let work_ok: bool = check_install_helper(@spec.work, work_count, |bcw|::ACCESS_SHARED_BORROW, |bcw|::ACCESS_MUTABLE_BORROW);
+            let work_ok: bool8 = check_install_helper(@spec.work, work_count, |bcw|::ACCESS_SHARED_BORROW, |bcw|::ACCESS_MUTABLE_BORROW);
             match !val_ok || !work_ok || !spec.install_lower_ok {
                 true -> ODL_ERR_INVALID_INSTALLED_INTERRUPT,
                 false -> ODL_OK
@@ -603,52 +603,52 @@ public data OperationDispatchSpec [copy] {
     op_kind: u8;
     op_id: u64;
     // Selected boundary call resolution & post-step retain_origin
-    has_selected_boundary: bool;
-    selected_resolve_ok: bool;
+    has_selected_boundary: bool8;
+    selected_resolve_ok: bool8;
     selected_origin_id: u64;
-    retain_origin_ok: bool;
+    retain_origin_ok: bool8;
     // Common result/scalar/place fields
     result_place: u64;
     result_type: u64;
     result_value: u64;
     result_scalar_type: u8;
     // Scalar / hardware / float operands
-    has_optional_result: bool;
-    operand_a_resolved: bool;
+    has_optional_result: bool8;
+    operand_a_resolved: bool8;
     operand_a_scalar: u8;
-    operand_b_resolved: bool;
+    operand_b_resolved: bool8;
     operand_b_scalar: u8;
-    indices_ok: bool;
+    indices_ok: bool8;
     // FloatResultPolicy / IeeeFloatCompare / ScalarRepresentationView
     float_format_scalar: u8;
-    policy_accepts_operands: bool;
-    fixed_scalar_shape_ok: bool;
-    rep_view_pair_valid: bool;
+    policy_accepts_operands: bool8;
+    fixed_scalar_shape_ok: bool8;
+    rep_view_pair_valid: bool8;
     // SelectMachine
-    callable_desc_found: bool;
-    callable_contract_matches: bool;
+    callable_desc_found: bool8;
+    callable_contract_matches: bool8;
     // EstablishByteSequenceLiteral / EstablishElementView
-    literal_place_kind_matches: bool;
-    literal_is_borrowed_view: bool;
-    literal_type_lookup_matches: bool;
-    element_view_resolved_ok: bool;
+    literal_place_kind_matches: bool8;
+    literal_is_borrowed_view: bool8;
+    literal_type_lookup_matches: bool8;
+    element_view_resolved_ok: bool8;
     // ScalarArray & Packed SIMD
     scalar_array_spec: EstablishScalarArraySpec;
     packed_spec: PackedOpSpec;
     // BoundaryCall
-    boundary_settlement_found: bool;
+    boundary_settlement_found: bool8;
     boundary_realization: u8;
     moved_leaves_count: u64;
-    execution_admits_moved_leaves: bool;
-    boundary_decl_found: bool;
-    boundary_sub_lower_ok: bool;
-    boundary_result_has_home: bool;
+    execution_admits_moved_leaves: bool8;
+    boundary_decl_found: bool8;
+    boundary_sub_lower_ok: bool8;
+    boundary_result_has_home: bool8;
     boundary_result_home_place: u64;
     boundary_result_home_type: u64;
-    boundary_result_refs_ok: bool;
+    boundary_result_refs_ok: bool8;
     install_spec: StaticInterruptInstallSpec;
     // Delegated subsystem result
-    delegated_ok: bool;
+    delegated_ok: bool8;
 }
 
 machine dispatch_core_operation_into(
@@ -658,7 +658,7 @@ machine dispatch_core_operation_into(
     scalars: @mutable [RowScalarEntry],
     ops: @mutable [EmittedTargetOp],
     spec: @OperationDispatchSpec,
-    array_elem_resolved: @[bool],
+    array_elem_resolved: @[bool8],
     array_elem_scalars: @[u8]
 ) -> u8
     requires array_elem_resolved.length == array_elem_scalars.length {
@@ -1119,7 +1119,7 @@ public machine lower_abstract_operation_into(
     scalars: @mutable [RowScalarEntry],
     ops: @mutable [EmittedTargetOp],
     spec: @OperationDispatchSpec,
-    array_elem_resolved: @[bool],
+    array_elem_resolved: @[bool8],
     array_elem_scalars: @[u8]
 ) -> u8
     requires array_elem_resolved.length == array_elem_scalars.length {

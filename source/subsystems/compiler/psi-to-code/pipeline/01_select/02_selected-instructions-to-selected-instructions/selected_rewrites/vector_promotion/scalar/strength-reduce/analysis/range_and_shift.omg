@@ -69,7 +69,7 @@ public data Bound [copy] {
 }
 
 public data RangeFold [copy] {
-    valid: bool;
+    valid: bool8;
     lo: u64;
     width: u64;
 }
@@ -85,14 +85,14 @@ public data FuseInst [copy] {
     alu_op: u8;
     shift_dir: u8;
     imm_mask: u64;
-    has_work_or_obl: bool;
+    has_work_or_obl: bool8;
     // Includes fixed/tied operands, memory accesses, and edge provenance.
-    is_pinned_or_mem: bool;
+    is_pinned_or_mem: bool8;
     flag_observations: u8;
 }
 
 public data FuseResult [copy] {
-    changed: bool;
+    changed: bool8;
     new_len: u64;
     fused_count: u64;
 }
@@ -236,7 +236,7 @@ machine walk_fallthrough_acyclic(
     b1_idx: u64,
     b2_idx: u64,
     fallthrough_next: @[u64]
-) -> bool
+) -> bool8
     terminates by steps_left {
     transition cursor == NONE_IDX {
         true -> true,
@@ -265,8 +265,8 @@ machine walk_fallthrough_acyclic(
 }
 
 machine count_two_bools(
-    a: bool,
-    b: bool
+    a: bool8,
+    b: bool8
 ) -> u64 {
     transition a {
         true -> {
@@ -292,7 +292,7 @@ public machine can_assign_folded_fallthrough(
     dead_blocks: @[u8],
     fallthrough_next: @[u64],
     fallthrough_pred_counts: @[u64]
-) -> bool
+) -> bool8
     requires b1_idx < fallthrough_next.length
     requires b2_idx < fallthrough_next.length
     requires target_idx < dead_blocks.length
@@ -314,8 +314,8 @@ public machine can_assign_folded_fallthrough(
 // `strength_reduce_constant_multiplies`, `div_rem_magic::fold`, and
 // `fold_select_range_checks` skip blocks that carry boundary settlements.
 public machine can_strength_reduce_in_block(
-    block_has_settlement: bool
-) -> bool {
+    block_has_settlement: bool8
+) -> bool8 {
     !block_has_settlement
 }
 
@@ -325,18 +325,18 @@ public machine can_strength_reduce_in_block(
 // pinned/tied/side-effecting `cmp2`, and refuses folding when `shared1` or
 // `other2` reads condition flags on entry.
 public data BranchRangeFoldGuardInput [copy] {
-    cmp_has_implicit_flag_defs: bool;
-    b1_has_settlement: bool;
-    b2_has_settlement: bool;
-    cmp2_has_fixed_or_tied_operand: bool;
-    cmp2_has_obligation_or_mem_or_origin_dep: bool;
-    shared1_flags_live_on_entry: bool;
-    other2_flags_live_on_entry: bool;
+    cmp_has_implicit_flag_defs: bool8;
+    b1_has_settlement: bool8;
+    b2_has_settlement: bool8;
+    cmp2_has_fixed_or_tied_operand: bool8;
+    cmp2_has_obligation_or_mem_or_origin_dep: bool8;
+    shared1_flags_live_on_entry: bool8;
+    other2_flags_live_on_entry: bool8;
 }
 
 public machine can_fold_branch_range_check(
     input: BranchRangeFoldGuardInput
-) -> bool {
+) -> bool8 {
     input.cmp_has_implicit_flag_defs && !input.b1_has_settlement && !input.b2_has_settlement && !input.cmp2_has_fixed_or_tied_operand && !input.cmp2_has_obligation_or_mem_or_origin_dep
         && !input.shared1_flags_live_on_entry && !input.other2_flags_live_on_entry
 }
@@ -346,8 +346,8 @@ public machine can_fold_branch_range_check(
 // flags live on entry. Non-dense block IDs or >2 successors fail closed (`true`).
 public data FlagsLiveBlock [copy] {
     block_id: u32;
-    reads_flags_before_write: bool;
-    passes_through: bool;
+    reads_flags_before_write: bool8;
+    passes_through: bool8;
     successor_count: u8;
     successor_0: u32;
     successor_1: u32;
@@ -355,7 +355,7 @@ public data FlagsLiveBlock [copy] {
 
 public machine compute_flags_live_on_entry_into(
     blocks: @[FlagsLiveBlock],
-    live_on_entry: @mutable [bool]
+    live_on_entry: @mutable [bool8]
 ) {
     match live_on_entry.length < blocks.length || !dense_block_ids(blocks, 0u64) {
         true -> {
@@ -370,7 +370,7 @@ public machine compute_flags_live_on_entry_into(
     machine dense_block_ids(
         bs: @[FlagsLiveBlock],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= bs.length
         terminates by bs.length - idx {
         transition idx < bs.length {
@@ -384,9 +384,9 @@ public machine compute_flags_live_on_entry_into(
     }
 
     machine fill_bool_all(
-        buf: @mutable [bool],
+        buf: @mutable [bool8],
         idx: u64,
-        val: bool
+        val: bool8
     )
         requires idx <= buf.length
         terminates by buf.length - idx {
@@ -401,7 +401,7 @@ public machine compute_flags_live_on_entry_into(
 
     machine seed_live(
         bs: @[FlagsLiveBlock],
-        live: @mutable [bool],
+        live: @mutable [bool8],
         idx: u64
     )
         requires idx <= bs.length && bs.length <= live.length
@@ -410,7 +410,7 @@ public machine compute_flags_live_on_entry_into(
             false -> {},
             true -> {
                 let blk: FlagsLiveBlock = bs[idx];
-                let oob_succ: bool = blk.passes_through && (blk.successor_count > 2u8 || (blk.successor_count >= 1u8 && (blk.successor_0 as u64) >= bs.length)
+                let oob_succ: bool8 = blk.passes_through && (blk.successor_count > 2u8 || (blk.successor_count >= 1u8 && (blk.successor_0 as u64) >= bs.length)
                     || (blk.successor_count >= 2u8 && (blk.successor_1 as u64) >= bs.length));
                 live[idx] = blk.reads_flags_before_write || oob_succ;
                 seed_live(bs, live, idx + 1u64)
@@ -420,23 +420,23 @@ public machine compute_flags_live_on_entry_into(
 
     machine propagate_round(
         bs: @[FlagsLiveBlock],
-        live: @mutable [bool],
+        live: @mutable [bool8],
         idx: u64,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires idx <= bs.length && bs.length <= live.length
         terminates by bs.length - idx {
         transition idx < bs.length {
             false -> changed,
             true -> {
                 let blk: FlagsLiveBlock = bs[idx];
-                mutable next_changed: bool = changed;
+                mutable next_changed: bool8 = changed;
                 match blk.passes_through && !live[idx] {
                     true -> {
                         let s0: u64 = blk.successor_0 as u64;
                         let s1: u64 = blk.successor_1 as u64;
-                        let live0: bool = blk.successor_count >= 1u8 && s0 < bs.length && live[s0];
-                        let live1: bool = blk.successor_count >= 2u8 && s1 < bs.length && live[s1];
+                        let live0: bool8 = blk.successor_count >= 1u8 && s0 < bs.length && live[s0];
+                        let live1: bool8 = blk.successor_count >= 2u8 && s1 < bs.length && live[s1];
                         match live0 || live1 {
                             true -> {
                                 live[idx] = true;
@@ -454,7 +454,7 @@ public machine compute_flags_live_on_entry_into(
 
     machine propagate_live_loop(
         bs: @[FlagsLiveBlock],
-        live: @mutable [bool],
+        live: @mutable [bool8],
         rem: u64
     )
         requires bs.length <= live.length
@@ -564,8 +564,8 @@ machine is_settlement_blocked_loop(
     s_count: u64,
     sh_pos: u64,
     k: u64,
-    has_work: bool
-) -> bool
+    has_work: bool8
+) -> bool8
     requires s_count <= settlements.length
     requires settlement_index <= s_count
     terminates by s_count - settlement_index {
@@ -573,7 +573,7 @@ machine is_settlement_blocked_loop(
         true -> false,
         false -> {
             let pos: u64 = settlements[settlement_index];
-            let hit: bool = pos == sh_pos || (has_work && pos > sh_pos && pos <= k);
+            let hit: bool8 = pos == sh_pos || (has_work && pos > sh_pos && pos <= k);
             transition hit {
                 true -> true,
                 false -> is_settlement_blocked_loop(settlements, settlement_index + 1u64, s_count, sh_pos, k, has_work)
@@ -612,8 +612,8 @@ machine is_intervening_blocked_loop(
     scan_index: u64,
     k: u64,
     src_reg: u32,
-    has_work: bool
-) -> bool
+    has_work: bool8
+) -> bool8
     requires k <= insts.length
     requires k <= deleted.length
     requires scan_index <= k
@@ -625,8 +625,8 @@ machine is_intervening_blocked_loop(
                 true -> is_intervening_blocked_loop(insts, deleted, scan_index + 1u64, k, src_reg, has_work),
                 false -> {
                     let mid: FuseInst = insts[scan_index];
-                    let redefs_src: bool = inst_def_reg(mid) == src_reg;
-                    let barrier: bool = has_work && mid.kind == IK_BARRIER;
+                    let redefs_src: bool8 = inst_def_reg(mid) == src_reg;
+                    let barrier: bool8 = has_work && mid.kind == IK_BARRIER;
                     transition redefs_src || barrier {
                         true -> true,
                         false -> is_intervening_blocked_loop(insts, deleted, scan_index + 1u64, k, src_reg, has_work)
@@ -666,7 +666,7 @@ machine find_shift_producer_rev(
 
 machine consumer_alu_op(
     kind: u8,
-    is_aarch64: bool
+    is_aarch64: bool8
 ) -> u8 {
     transition kind == IK_OR && is_aarch64 {
         true -> ALU_OR,
@@ -691,8 +691,8 @@ machine consumer_alu_op(
 
 machine is_alu_consumer(
     kind: u8,
-    is_aarch64: bool
-) -> bool {
+    is_aarch64: bool8
+) -> bool8 {
     kind == IK_ADD || consumer_alu_op(kind, is_aarch64) != ALU_NONE
 }
 
@@ -708,9 +708,9 @@ machine try_fuse_alu_operand(
     sh_reg: u32,
     other_reg: u32,
     dst_reg: u32,
-    is_aarch64: bool,
+    is_aarch64: bool8,
     max_add_shift: u8
-) -> bool
+) -> bool8
     requires k < insts.length
     requires k < deleted.length
     requires settlement_count <= settlements.length {
@@ -723,17 +723,17 @@ machine try_fuse_alu_operand(
                 false -> {
                     let prod: FuseInst = insts[sh_pos];
                     let dir: u8 = immediate_shift_dir(prod.kind, prod.shift);
-                    let valid_dir: bool = dir != SH_NONE && (is_aarch64 || (alu_op == ALU_NONE && dir == SH_LEFT && prod.shift >= 1u8 && prod.shift <= max_add_shift));
+                    let valid_dir: bool8 = dir != SH_NONE && (is_aarch64 || (alu_op == ALU_NONE && dir == SH_LEFT && prod.shift >= 1u8 && prod.shift <= max_add_shift));
                     transition prod.is_pinned_or_mem || !valid_dir {
                         true -> false,
                         false -> {
-                            let s_blk: bool = is_settlement_blocked_loop(settlements, 0u64, settlement_count, sh_pos, k, prod.has_work_or_obl);
-                            let m_blk: bool = is_intervening_blocked_loop(insts, deleted, sh_pos + 1u64, k, prod.op0, prod.has_work_or_obl);
+                            let s_blk: bool8 = is_settlement_blocked_loop(settlements, 0u64, settlement_count, sh_pos, k, prod.has_work_or_obl);
+                            let m_blk: bool8 = is_intervening_blocked_loop(insts, deleted, sh_pos + 1u64, k, prod.op0, prod.has_work_or_obl);
                             transition s_blk || m_blk {
                                 true -> false,
                                 false -> {
-                                    let left_add: bool = alu_op == ALU_NONE && dir == SH_LEFT && prod.shift != 0u8;
-                                    let compare: bool = alu_op == ALU_COMPARE;
+                                    let left_add: bool8 = alu_op == ALU_NONE && dir == SH_LEFT && prod.shift != 0u8;
+                                    let compare: bool8 = alu_op == ALU_COMPARE;
                                     let new_kind: u8 = match {
                                         compare -> IK_CMP_SHIFTED,
                                         left_add -> IK_ADD_SHIFTED_LEFT,
@@ -784,8 +784,8 @@ machine try_fuse_ubfx_at(
     settlements: @[u64],
     settlement_count: u64,
     k: u64,
-    is_aarch64: bool
-) -> bool
+    is_aarch64: bool8
+) -> bool8
     requires k < insts.length
     requires k < deleted.length
     requires settlement_count <= settlements.length {
@@ -809,8 +809,8 @@ machine try_fuse_ubfx_at(
                             transition (prod.kind != IK_SHR_U_IMM && prod.kind != IK_SHR_S_IMM) || prod.shift < 1u8 || sum_bits > 64u64 || prod.is_pinned_or_mem {
                                 true -> false,
                                 false -> {
-                                    let s_blk: bool = is_settlement_blocked_loop(settlements, 0u64, settlement_count, sh_pos, k, prod.has_work_or_obl);
-                                    let m_blk: bool = is_intervening_blocked_loop(insts, deleted, sh_pos + 1u64, k, prod.op0, prod.has_work_or_obl);
+                                    let s_blk: bool8 = is_settlement_blocked_loop(settlements, 0u64, settlement_count, sh_pos, k, prod.has_work_or_obl);
+                                    let m_blk: bool8 = is_intervening_blocked_loop(insts, deleted, sh_pos + 1u64, k, prod.op0, prod.has_work_or_obl);
                                     transition s_blk || m_blk {
                                         true -> false,
                                         false -> {
@@ -918,7 +918,7 @@ machine fuse_block_loop(
     settlement_count: u64,
     k: u64,
     len: u64,
-    is_aarch64: bool,
+    is_aarch64: bool8,
     max_add_shift: u8,
     fused_acc: u64
 ) -> u64
@@ -931,11 +931,11 @@ machine fuse_block_loop(
     transition k >= len {
         true -> fused_acc,
         false -> {
-            let did_narrow_or_test: bool = match is_aarch64 {
+            let did_narrow_or_test: bool8 = match is_aarch64 {
                 true -> try_narrow_fold(insts, deleted, defs, @uses[..], settlements, settlement_count, k),
                 false -> false
             };
-            let did_extract: bool = match did_narrow_or_test {
+            let did_extract: bool8 = match did_narrow_or_test {
                 true -> false,
                 false -> try_fuse_ubfx_at(insts, deleted, defs, uses, settlements, settlement_count, k, is_aarch64)
             };
@@ -943,16 +943,16 @@ machine fuse_block_loop(
                 true -> fuse_block_loop(insts, deleted, defs, uses, settlements, settlement_count, k + 1u64, len, is_aarch64, max_add_shift, fused_acc + 1u64),
                 false -> {
                     let inst: FuseInst = insts[k];
-                    let compare: bool = is_aarch64 && inst.kind == IK_CMP && inst.op_count == 2u8;
-                    let alu: bool = inst.op_count == 3u8 && is_alu_consumer(inst.kind, is_aarch64);
+                    let compare: bool8 = is_aarch64 && inst.kind == IK_CMP && inst.op_count == 2u8;
+                    let alu: bool8 = inst.op_count == 3u8 && is_alu_consumer(inst.kind, is_aarch64);
                     transition !inst.is_pinned_or_mem && (compare || alu) {
                         true -> {
                             let alu_op: u8 = match compare {
                                 true -> ALU_COMPARE,
                                 false -> consumer_alu_op(inst.kind, is_aarch64)
                             };
-                            let comm: bool = alu_op != ALU_SUB && !compare;
-                            let did_rhs: bool = try_fuse_alu_operand(
+                            let comm: bool8 = alu_op != ALU_SUB && !compare;
+                            let did_rhs: bool8 = try_fuse_alu_operand(
                                 insts,
                                 deleted,
                                 defs,
@@ -985,7 +985,7 @@ machine fuse_block_loop(
                                 false -> {
                                     transition comm {
                                         true -> {
-                                            let did_lhs: bool = try_fuse_alu_operand(
+                                            let did_lhs: bool8 = try_fuse_alu_operand(
                                                 insts,
                                                 deleted,
                                                 defs,
@@ -1066,7 +1066,7 @@ public machine fuse_block_shifted_alu_and_ubfx(
     settlements: @[u64],
     settlement_count: u64,
     prefix_map: @mutable [u64],
-    is_aarch64: bool,
+    is_aarch64: bool8,
     max_add_shift: u8
 ) -> FuseResult
     requires len <= insts.length
@@ -1189,7 +1189,7 @@ machine low_word_direction(
 ) -> u8
     requires sh.producer <= insts.length
     requires sh.producer <= deleted.length {
-    let valid_dir: bool = sh.direction == SH_LEFT || sh.direction == SH_RIGHT_U || sh.direction == SH_RIGHT_S;
+    let valid_dir: bool8 = sh.direction == SH_LEFT || sh.direction == SH_RIGHT_U || sh.direction == SH_RIGHT_S;
     match {
         !valid_dir || sh.shift >= 32u8 -> SH_NONE,
         sh.shift == 0u8 || sh.direction == SH_LEFT -> sh.direction,
@@ -1220,7 +1220,7 @@ machine settled_between(
     settlement_index: u64,
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires count <= settlements.length
     requires settlement_index <= count
     terminates by count - settlement_index {
@@ -1244,12 +1244,12 @@ machine word_alu_operand(
     alu_pos: u64,
     base: u32,
     shifted: u32,
-    commuted: bool
+    commuted: bool8
 ) -> WordShift
     requires alu_pos < insts.length
     requires alu_pos < deleted.length {
     let row: FuseInst = insts[alu_pos];
-    let pre_fused: bool = row.kind == IK_SHIFTED_ALU || row.kind == IK_ADD_SHIFTED_LEFT;
+    let pre_fused: bool8 = row.kind == IK_SHIFTED_ALU || row.kind == IK_ADD_SHIFTED_LEFT;
     match {
         commuted && (pre_fused || row.kind == IK_SUB) -> WordShift {
                 direction: SH_NONE,
@@ -1296,7 +1296,7 @@ machine stable_operand(
     end: u64,
     start: u64,
     reg: u32
-) -> bool
+) -> bool8
     requires end <= insts.length
     requires end <= deleted.length {
     let pos: u64 = find_definition(insts, deleted, end, reg);
@@ -1315,14 +1315,14 @@ machine try_narrow_alu_pair(
     op: u8,
     base: u32,
     shifted: u32,
-    commuted: bool
-) -> bool
+    commuted: bool8
+) -> bool8
     requires end < insts.length
     requires end < deleted.length
     requires alu_pos < end
     requires settlement_count <= settlements.length {
     let alu: FuseInst = insts[alu_pos];
-    let pre_fused: bool = alu.kind == IK_SHIFTED_ALU || alu.kind == IK_ADD_SHIFTED_LEFT;
+    let pre_fused: bool8 = alu.kind == IK_SHIFTED_ALU || alu.kind == IK_ADD_SHIFTED_LEFT;
     match !pre_fused && base == shifted {
         true -> false,
         false -> {
@@ -1343,7 +1343,7 @@ machine try_narrow_fold(
     settlements: @[u64],
     settlement_count: u64,
     end: u64
-) -> bool
+) -> bool8
     requires end < insts.length
     requires end < deleted.length
     requires settlement_count <= settlements.length {
@@ -1358,7 +1358,7 @@ machine try_narrow_fold(
                     let op: u8 = word_alu_kind(alu);
                     match alu.op_count == 3u8 && !alu.is_pinned_or_mem && op != ALU_NONE {
                         true -> {
-                            let did_rhs: bool = try_narrow_alu_pair(
+                            let did_rhs: bool8 = try_narrow_alu_pair(
                                 insts,
                                 deleted,
                                 defs,
@@ -1397,7 +1397,7 @@ machine try_narrow_fold(
                                 false -> IK_OTHER
                             }
                     };
-                    let signed: bool = normalization == IK_SEXT_I32;
+                    let signed: bool8 = normalization == IK_SEXT_I32;
                     match insts[lhs].kind == normalization && (signed || (normalization == IK_ZEXT_U32 && (row.flag_observations & FLAGS_SIGNED) == 0u8)) {
                         true ->
                             install_word_fold(insts, deleted, settlements, settlement_count, end, sh, sh.producer, row.op0, ALU_COMPARE, IK_CMP_SHIFTED_WORD),
@@ -1417,8 +1417,8 @@ machine crosses_barrier(
     insts: @[FuseInst],
     pos: u64,
     end: u64,
-    moves_work: bool
-) -> bool
+    moves_work: bool8
+) -> bool8
     requires end <= insts.length
     requires pos <= end
     terminates by end - pos {
@@ -1443,7 +1443,7 @@ machine install_word_fold(
     base: u32,
     op: u8,
     kind: u8
-) -> bool
+) -> bool8
     requires end < insts.length
     requires end < deleted.length
     requires sh.producer <= alu_pos
@@ -1453,15 +1453,15 @@ machine install_word_fold(
     let row: FuseInst = insts[end];
     let prod: FuseInst = insts[sh.producer];
     let alu: FuseInst = insts[alu_pos];
-    let norm_work: bool = match sh.normalization < end {
+    let norm_work: bool8 = match sh.normalization < end {
         true -> insts[sh.normalization].has_work_or_obl,
         false -> false
     };
-    let work: bool = prod.has_work_or_obl || alu.has_work_or_obl || norm_work;
-    let source_stable: bool = stable_operand(insts, deleted, end, sh.producer, sh.source);
-    let shift_blocked: bool = crosses_barrier(insts, sh.producer + 1u64, end, prod.has_work_or_obl);
-    let alu_blocked: bool = crosses_barrier(insts, alu_pos + 1u64, end, alu.has_work_or_obl);
-    let norm_blocked: bool = match sh.normalization < end {
+    let work: bool8 = prod.has_work_or_obl || alu.has_work_or_obl || norm_work;
+    let source_stable: bool8 = stable_operand(insts, deleted, end, sh.producer, sh.source);
+    let shift_blocked: bool8 = crosses_barrier(insts, sh.producer + 1u64, end, prod.has_work_or_obl);
+    let alu_blocked: bool8 = crosses_barrier(insts, alu_pos + 1u64, end, alu.has_work_or_obl);
+    let norm_blocked: bool8 = match sh.normalization < end {
         true -> crosses_barrier(insts, sh.normalization + 1u64, end, norm_work),
         false -> false
     };
@@ -1481,7 +1481,7 @@ machine install_word_fold(
                 },
                 false -> {}
             };
-            let narrow_alu: bool = kind == IK_SHIFTED_WORD;
+            let narrow_alu: bool8 = kind == IK_SHIFTED_WORD;
             let operands: u8 = match narrow_alu {
                 true -> 3u8,
                 false -> 2u8
@@ -1517,7 +1517,7 @@ machine try_test_fold(
     settlements: @[u64],
     settlement_count: u64,
     end: u64
-) -> bool
+) -> bool8
     requires end < insts.length
     requires end < deleted.length
     requires settlement_count <= settlements.length {
@@ -1526,18 +1526,18 @@ machine try_test_fold(
     match producer < end {
         true -> {
             let and_row: FuseInst = insts[producer];
-            let word: bool = and_row.kind == IK_SHIFTED_WORD;
+            let word: bool8 = and_row.kind == IK_SHIFTED_WORD;
             let observed: u8 = match word {
                 true -> FLAGS_UNKNOWN | FLAGS_UNSIGNED | FLAGS_SIGNED,
                 false -> FLAGS_UNKNOWN | FLAGS_UNSIGNED
             };
-            let valid_dir: bool = and_row.shift_dir == SH_LEFT || and_row.shift_dir == SH_RIGHT_U || and_row.shift_dir == SH_RIGHT_S;
+            let valid_dir: bool8 = and_row.shift_dir == SH_LEFT || and_row.shift_dir == SH_RIGHT_U || and_row.shift_dir == SH_RIGHT_S;
             let shift_limit: u8 = match word {
                 true -> 32u8,
                 false -> 64u8
             };
-            let lhs_blocked: bool = is_intervening_blocked_loop(insts, deleted, producer + 1u64, end, and_row.op0, and_row.has_work_or_obl);
-            let stable_rhs: bool = stable_operand(insts, deleted, end, producer, and_row.op1);
+            let lhs_blocked: bool8 = is_intervening_blocked_loop(insts, deleted, producer + 1u64, end, and_row.op0, and_row.has_work_or_obl);
+            let stable_rhs: bool8 = stable_operand(insts, deleted, end, producer, and_row.op1);
             match (and_row.kind == IK_SHIFTED_ALU || word) && and_row.alu_op == ALU_AND && and_row.op_count == 3u8 && !and_row.is_pinned_or_mem
                     && valid_dir && and_row.shift < shift_limit && (row.flag_observations & observed) == 0u8 && !lhs_blocked && stable_rhs && !settled_between(
                     settlements,
@@ -1588,7 +1588,7 @@ public machine propagate_single_def_copy_consts_csr(
     vreg_count: u64,
     def_counts: @[u8],
     copy_edges: @[CopyConstEdge],
-    has_const: @mutable [bool],
+    has_const: @mutable [bool8],
     const_values: @mutable [u64],
     copy_offsets: @mutable [u64],
     copy_targets: @mutable [u64],
@@ -1634,7 +1634,7 @@ public machine propagate_single_def_copy_consts_csr(
 
     machine seed_const_vregs(
         v_count: u64,
-        known_flags: @[bool],
+        known_flags: @[bool8],
         wl: @mutable [u64],
         vreg_index: u64,
         len: u64
@@ -1774,7 +1774,7 @@ public machine propagate_single_def_copy_consts_csr(
         targets: @[u64],
         pos: u64,
         end_pos: u64,
-        known_flags: @mutable [bool],
+        known_flags: @mutable [bool8],
         vals: @mutable [u64],
         wl: @mutable [u64],
         stack_len: u64
@@ -1805,7 +1805,7 @@ public machine propagate_single_def_copy_consts_csr(
         v_count: u64,
         offsets: @[u64],
         targets: @[u64],
-        known_flags: @mutable [bool],
+        known_flags: @mutable [bool8],
         vals: @mutable [u64],
         wl: @mutable [u64],
         stack_len: u64,
@@ -1838,7 +1838,7 @@ public machine propagate_single_def_copy_consts_csr(
 
     machine count_known_consts(
         v_count: u64,
-        known_flags: @[bool],
+        known_flags: @[bool8],
         vreg_index: u64,
         acc: u64
     ) -> u64

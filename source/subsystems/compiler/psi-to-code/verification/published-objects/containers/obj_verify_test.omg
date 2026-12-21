@@ -13,7 +13,7 @@ public machine run_obj_verify_test<const Test: ObjVerifyTestFn>()
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap
     ensures condition {

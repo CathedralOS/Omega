@@ -29,15 +29,15 @@ public data ArtifactIdentity [copy] {
 public machine artifact_identity_eq(
     left: ArtifactIdentity,
     right: ArtifactIdentity
-) -> bool {
+) -> bool8 {
     left.w0 == right.w0 && left.w1 == right.w1 && left.w2 == right.w2 && left.w3 == right.w3
 }
 
 public data ArtifactPublicationHeader [copy] {
     manifest_identity: ArtifactIdentity;
     semantic_identity: ArtifactIdentity;
-    has_publication_metadata: bool;
-    has_bound_applications: bool;
+    has_publication_metadata: bool8;
+    has_bound_applications: bool8;
 }
 
 public data ProviderInstallationHandle [copy] {
@@ -45,7 +45,7 @@ public data ProviderInstallationHandle [copy] {
     profile: u32;
     bindings_start: u64;
     bindings_len: u64;
-    has_package_permissions: bool;
+    has_package_permissions: bool8;
     semantic_bindings_start: u64;
     semantic_bindings_len: u64;
 }
@@ -61,7 +61,7 @@ public data SourceProviderDemand [copy] {
     labels_len: u64;
     bindings_start: u64;
     bindings_len: u64;
-    has_review: bool;
+    has_review: bool8;
     review_digest: u64;
 }
 
@@ -78,13 +78,13 @@ public data ProviderDemandInputs [copy] {
     roots_start: u64;
     roots_len: u64;
     logical_digest: u64;
-    has_bound_applications: bool;
+    has_bound_applications: bool8;
     bodies_start: u64;
     bodies_len: u64;
     labels_start: u64;
     labels_len: u64;
     installation: ProviderInstallationHandle;
-    has_review: bool;
+    has_review: bool8;
     review_digest: u64;
 }
 
@@ -102,7 +102,7 @@ public data IssuedDemandOutcome [copy] {
 
 public data BoundEntrySlot [copy] {
     schema_kind: u8;
-    has_physical_arrival: bool;
+    has_physical_arrival: bool8;
     physical_arrival_id: u32;
 }
 
@@ -144,7 +144,7 @@ public data ProviderCandidateRecord [copy] {
 public data BoundaryMachineRecord [copy] {
     boundary_id: u32;
     identity_id: u32;
-    has_identity_text: bool;
+    has_identity_text: bool8;
 }
 
 public data BoundaryLabel [copy] {
@@ -226,10 +226,10 @@ machine fail_outcome(
 public machine from_publication(
     publisher_id: u32,
     artifact: ArtifactPublicationHeader,
-    has_profile: bool,
+    has_profile: bool8,
     profile: u32,
     demand: SourceProviderDemand,
-    has_package_permissions: bool,
+    has_package_permissions: bool8,
     semantic_bindings_start: u64,
     semantic_bindings_len: u64
 ) -> IssuedDemandOutcome {
@@ -311,7 +311,7 @@ machine check_installation_attach(
     artifact: ArtifactPublicationHeader,
     profile: u32
 ) -> u32 {
-    let same_artifact: bool = artifact_identity_eq(installation.artifact, artifact.manifest_identity);
+    let same_artifact: bool8 = artifact_identity_eq(installation.artifact, artifact.manifest_identity);
     transition (!same_artifact) {
         true -> DEMAND_ERR_DIFFERENT_ARTIFACT,
         false -> {
@@ -391,7 +391,7 @@ machine schema_has_requirement_iter(
     len: u64,
     requirement_identity: u32,
     off: u64
-) -> bool
+) -> bool8
     requires start <= methods.length && len <= methods.length - start && off <= len
     terminates by len - off {
     transition (off >= len) {
@@ -426,7 +426,7 @@ machine append_matching_candidates_iter(
         true -> AppendOutcome { status: DEMAND_OK, new_len: out_len },
         false -> {
             let cand: ProviderCandidateRecord = candidates[idx];
-            let matched: bool = cand.provider_identity == provider_identity && cand.provider_declaration == provider_declaration && cand.source_requirement_identity == requirement_identity;
+            let matched: bool8 = cand.provider_identity == provider_identity && cand.provider_declaration == provider_declaration && cand.source_requirement_identity == requirement_identity;
             transition (!matched) {
                 true ->
                     append_matching_candidates_iter(
@@ -518,7 +518,7 @@ machine expand_physical_arrival_iter(
                                             transition (m_len > methods.length - m_start) {
                                                 true -> AppendOutcome { status: DEMAND_ERR_MISSING_CHOICE_SCHEMA, new_len: out_len },
                                                 false -> {
-                                                    let has_req: bool = schema_has_requirement_iter(methods, m_start, m_len, requirement_identity, 0u64);
+                                                    let has_req: bool8 = schema_has_requirement_iter(methods, m_start, m_len, requirement_identity, 0u64);
                                                     transition (!has_req) {
                                                         true ->
                                                             expand_physical_arrival_iter(
@@ -841,7 +841,7 @@ public machine from_saved_program(
                                 true -> fail_outcome(DEMAND_ERR_MISSING_ENTRY_SCHEMA),
                                 false -> {
                                     let entry_schema: ServiceSchemaRecord = schemas[s_idx];
-                                    let expand_arrival: bool = bound_slot.schema_kind != ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE && bound_slot.has_physical_arrival;
+                                    let expand_arrival: bool8 = bound_slot.schema_kind != ENTRY_SCHEMA_UEFI_PHYSICAL_IMAGE && bound_slot.has_physical_arrival;
                                     transition (!expand_arrival) {
                                         true ->
                                             finish_saved_roots(

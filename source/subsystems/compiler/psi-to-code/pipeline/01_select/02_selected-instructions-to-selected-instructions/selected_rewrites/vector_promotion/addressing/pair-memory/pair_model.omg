@@ -94,7 +94,7 @@ public data MemRemap [copy] {
 }
 
 public machine select_u16(
-    cond: bool,
+    cond: bool8,
     a: u16,
     b: u16
 ) -> u16 {
@@ -121,7 +121,7 @@ public machine empty_slot_origin(
 
 public machine pair_kind_is_load(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == PAIR_LOAD64 || kind == PAIR_PACKED_LOAD128
 }
 
@@ -170,7 +170,7 @@ public machine pair_kind_max_offset(
 public machine pair_kind_is_enabled(
     kind: u8,
     caps: PairCapabilities
-) -> bool {
+) -> bool8 {
     transition kind == PAIR_LOAD64 {
         true -> {
             caps.has_load64_pair != 0u8
@@ -279,26 +279,26 @@ public machine classify_candidate(
 public machine inst_writes_vreg(
     inst: InstRec,
     vreg: u32
-) -> bool {
-    let w0: bool = inst.op_count >= 1u8 && inst.op0_writes != 0u8 && inst.op0 == vreg;
-    let w1: bool = inst.op_count >= 2u8 && inst.op1_writes != 0u8 && inst.op1 == vreg;
-    let w2: bool = inst.op_count >= 3u8 && (inst.kind == IK_LOAD64_PAIR || inst.kind == IK_PACKED_LOAD128_PAIR) && inst.op2 == vreg;
+) -> bool8 {
+    let w0: bool8 = inst.op_count >= 1u8 && inst.op0_writes != 0u8 && inst.op0 == vreg;
+    let w1: bool8 = inst.op_count >= 2u8 && inst.op1_writes != 0u8 && inst.op1 == vreg;
+    let w2: bool8 = inst.op_count >= 3u8 && (inst.kind == IK_LOAD64_PAIR || inst.kind == IK_PACKED_LOAD128_PAIR) && inst.op2 == vreg;
     w0 || w1 || w2
 }
 
 public machine inst_touches_vreg(
     inst: InstRec,
     vreg: u32
-) -> bool {
-    let t0: bool = inst.op_count >= 1u8 && inst.op0 == vreg;
-    let t1: bool = inst.op_count >= 2u8 && inst.op1 == vreg;
-    let t2: bool = inst.op_count >= 3u8 && inst.op2 == vreg;
+) -> bool8 {
+    let t0: bool8 = inst.op_count >= 1u8 && inst.op0 == vreg;
+    let t1: bool8 = inst.op_count >= 2u8 && inst.op1 == vreg;
+    let t2: bool8 = inst.op_count >= 3u8 && inst.op2 == vreg;
     t0 || t1 || t2
 }
 
 public machine inst_is_pointer_access(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == IK_LOAD64 || kind == IK_STORE64 || kind == IK_PACKED_LOAD128 || kind == IK_PACKED_STORE128 || kind == IK_LOAD64_PAIR || kind == IK_STORE64_PAIR
         || kind == IK_PACKED_LOAD128_PAIR || kind == IK_PACKED_STORE128_PAIR || kind == IK_PTR_LOAD || kind == IK_PTR_STORE
 }
@@ -329,33 +329,33 @@ public machine inst_pointer_access_width(
 
 public machine inst_is_direct_frame_access(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == IK_DIRECT_FRAME_LOAD || kind == IK_DIRECT_FRAME_STORE
 }
 
 public machine inst_is_indexed_access(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == IK_INDEXED_LOAD || kind == IK_INDEXED_STORE
 }
 
 public machine inst_may_write_memory(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == IK_STORE64 || kind == IK_PACKED_STORE128 || kind == IK_STORE64_PAIR || kind == IK_PACKED_STORE128_PAIR || kind == IK_DIRECT_FRAME_STORE
         || kind == IK_PTR_STORE || kind == IK_INDEXED_STORE || kind == IK_CALL_OR_BARRIER || kind > IK_MAY_TRAP
 }
 
 public machine inst_has_memory_effect(
     kind: u8
-) -> bool {
+) -> bool8 {
     inst_may_write_memory(kind) || kind == IK_LOAD64 || kind == IK_PACKED_LOAD128 || kind == IK_LOAD64_PAIR || kind == IK_PACKED_LOAD128_PAIR
         || kind == IK_DIRECT_FRAME_LOAD || kind == IK_PTR_LOAD || kind == IK_INDEXED_LOAD
 }
 
 public machine inst_is_barrier_or_trap(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == IK_CALL_OR_BARRIER || kind == IK_MAY_TRAP || kind > IK_MAY_TRAP
 }
 
@@ -364,7 +364,7 @@ public machine intervals_disjoint(
     width1: u32,
     off2: u32,
     width2: u32
-) -> bool {
+) -> bool8 {
     transition width1 == 0u32 || width2 == 0u32 {
         true -> false,
         false -> {
@@ -384,7 +384,7 @@ public machine intervals_disjoint(
 public machine checked_add_u32_ok(
     a: u32,
     b: u32
-) -> bool {
+) -> bool8 {
     let sum: u64 = (a as u64) + (b as u64);
     sum <= 4294967295u64
 }
@@ -405,9 +405,9 @@ public machine origins_disjoint(
     w1: u32,
     o2: SlotOrigin,
     w2: u32
-) -> bool {
-    let k1_known: bool = o1.kind == SLOT_NONE || o1.kind == SLOT_LOCAL || o1.kind == SLOT_OUTGOING;
-    let k2_known: bool = o2.kind == SLOT_NONE || o2.kind == SLOT_LOCAL || o2.kind == SLOT_OUTGOING;
+) -> bool8 {
+    let k1_known: bool8 = o1.kind == SLOT_NONE || o1.kind == SLOT_LOCAL || o1.kind == SLOT_OUTGOING;
+    let k2_known: bool8 = o2.kind == SLOT_NONE || o2.kind == SLOT_LOCAL || o2.kind == SLOT_OUTGOING;
     transition !k1_known || !k2_known || (o1.kind == SLOT_NONE && o2.kind == SLOT_NONE) {
         true -> false,
         false -> {

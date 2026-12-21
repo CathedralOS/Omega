@@ -20,7 +20,7 @@ public data TrackedLocalValue [copy] {
     byte_offset: u32;
     byte_size: u32;
     value_register: u32;
-    from_exact_load: bool;
+    from_exact_load: bool8;
 }
 
 public data CopyEdge [copy] {
@@ -40,13 +40,13 @@ public data ClippedInterval [copy] {
 }
 
 public data ForwardLookupResult [copy] {
-    found: bool;
+    found: bool8;
     value_register: u32;
 }
 
 // Mirrors `zero_extended_width_for_constant`.
 public machine zero_extended_width_for_constant(
-    is_negative: bool,
+    is_negative: bool8,
     unsigned_magnitude: u64
 ) -> u8 {
     match is_negative {
@@ -79,8 +79,8 @@ public machine propagate_known_zero_ext_widths(
         edges: @[CopyEdge],
         widths: @mutable [u8],
         edge_index: u64,
-        changed: bool
-    ) -> bool
+        changed: bool8
+    ) -> bool8
         requires edge_index <= edges.length
         terminates by edges.length - edge_index {
         transition edge_index < edges.length {
@@ -118,7 +118,7 @@ public machine propagate_known_zero_ext_widths(
         transition remaining > 0u64 && edges.length > 0u64 && rounds_done < 1048576u64 {
             false -> rounds_done,
             true -> {
-                let changed: bool = sweep_edges(edges, widths, 0u64, false);
+                let changed: bool8 = sweep_edges(edges, widths, 0u64, false);
                 match changed {
                     false -> rounds_done + 1u64,
                     true -> run_round(edges, widths, rounds_done + 1u64, remaining - 1u64)
@@ -162,7 +162,7 @@ public machine invalidate_tracked_range(
                 let entry: TrackedLocalValue = items[read_index];
                 let entry_start: u64 = entry.byte_offset as u64;
                 let entry_end: u64 = entry_start + (entry.byte_size as u64);
-                let overlaps: bool = entry.slot_id == slot_id && entry_start < end_off && start_off < entry_end;
+                let overlaps: bool8 = entry.slot_id == slot_id && entry_start < end_off && start_off < entry_end;
                 match overlaps {
                     true -> compact(items, count, slot_id, start_off, end_off, read_index + 1u64, write_index),
                     false -> {
@@ -206,7 +206,7 @@ machine exact_store(
                 let entry: TrackedLocalValue = items[index];
                 let start: u64 = offset as u64;
                 let at: u64 = entry.byte_offset as u64;
-                let overlaps: bool = entry.slot_id == slot && at < start + (size as u64) && start < at + (entry.byte_size as u64);
+                let overlaps: bool8 = entry.slot_id == slot && at < start + (size as u64) && start < at + (entry.byte_size as u64);
                 transition {
                     !overlaps -> scan(items, count, slot, offset, size, index + 1, found),
                     found != items.length || entry.byte_offset != offset || entry.byte_size != size -> items.length,
@@ -238,12 +238,12 @@ public machine lookup_forwardable_local_value(
     tracked: @[TrackedLocalValue],
     tracked_count: u64,
     known_zero_ext_bytes: @[u8],
-    can_take_return_fixed: @[bool],
-    fixed_use_assigned: @[bool],
+    can_take_return_fixed: @[bool8],
+    fixed_use_assigned: @[bool8],
     slot_id: u32,
     byte_offset: u32,
     load_size: u32,
-    needs_return_fixed: bool
+    needs_return_fixed: bool8
 ) -> ForwardLookupResult {
     let index: u64 = exact_store(tracked, tracked_count, slot_id, byte_offset, load_size);
     transition index < tracked.length {
@@ -255,8 +255,8 @@ public machine lookup_forwardable_local_value(
                 true -> known_zero_ext_bytes[reg] as u32,
                 false -> 8
             };
-            let width_ok: bool = entry.from_exact_load || load_size == 8 || (known > 0 && known <= load_size);
-            let return_ok: bool = !needs_return_fixed || (reg < can_take_return_fixed.length && reg < fixed_use_assigned.length && can_take_return_fixed[reg]
+            let width_ok: bool8 = entry.from_exact_load || load_size == 8 || (known > 0 && known <= load_size);
+            let return_ok: bool8 = !needs_return_fixed || (reg < can_take_return_fixed.length && reg < fixed_use_assigned.length && can_take_return_fixed[reg]
                 && !fixed_use_assigned[reg]);
             transition width_ok && return_ok {
                 true -> ForwardLookupResult { found: true, value_register: entry.value_register },
@@ -275,7 +275,7 @@ public machine is_range_covered_into(
     start_offset: u32,
     end_offset: u32,
     clipped_scratch: @mutable [ClippedInterval]
-) -> bool {
+) -> bool8 {
     match start_offset >= end_offset {
         true -> false,
         false -> collect_and_check(written, slot_id, start_offset, end_offset, 0u64, clipped_scratch, 0u64)
@@ -284,7 +284,7 @@ public machine is_range_covered_into(
     machine interval_less(
         a: ClippedInterval,
         b: ClippedInterval
-    ) -> bool {
+    ) -> bool8 {
         a.start_offset < b.start_offset || (a.start_offset == b.start_offset && a.end_offset < b.end_offset)
     }
 
@@ -292,7 +292,7 @@ public machine is_range_covered_into(
         intervals: @[ClippedInterval],
         count: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires count <= intervals.length && idx <= count
         terminates by count - idx {
         match idx < count {
@@ -407,7 +407,7 @@ public machine is_range_covered_into(
         interval_index: u64,
         covered_end: u32,
         target_end: u32
-    ) -> bool
+    ) -> bool8
         requires count <= intervals.length && interval_index <= count
         terminates by count - interval_index {
         transition interval_index < count {
@@ -441,7 +441,7 @@ public machine is_range_covered_into(
         write_index: u64,
         clipped: @mutable [ClippedInterval],
         clipped_count: u64
-    ) -> bool
+    ) -> bool8
         requires write_index <= written.length && clipped_count <= clipped.length
         terminates by written.length - write_index {
         transition write_index < written.length {
@@ -451,7 +451,7 @@ public machine is_range_covered_into(
             },
             true -> {
                 let w: WrittenByteRange = written[write_index];
-                let overlaps: bool = w.slot_id == slot_id && w.start_offset < w.end_offset && w.end_offset > start_off && w.start_offset < end_off;
+                let overlaps: bool8 = w.slot_id == slot_id && w.start_offset < w.end_offset && w.end_offset > start_off && w.start_offset < end_off;
                 match overlaps {
                     false -> collect_and_check(written, slot_id, start_off, end_off, write_index + 1u64, clipped, clipped_count),
                     true -> {
@@ -487,14 +487,14 @@ public machine is_range_covered(
     slot_id: u32,
     start_offset: u32,
     end_offset: u32
-) -> bool {
+) -> bool8 {
     mutable clipped: [ClippedInterval; 16];
     is_range_covered_into(written, slot_id, start_offset, end_offset, @mutable clipped[..])
 }
 
 public data LocalForwardingPrecheck [copy] {
-    should_run: bool;
-    needs_zero_extension_analysis: bool;
+    should_run: bool8;
+    needs_zero_extension_analysis: bool8;
 }
 
 // Mirrors the fast pre-scan gate in `forward_local_slot_loads`:
@@ -504,12 +504,12 @@ public data LocalForwardingPrecheck [copy] {
 // loads are present.
 public machine plan_local_slot_forwarding_precheck(
     virtual_register_count: u64,
-    has_local_frame_address: bool,
-    has_candidate_store: bool,
+    has_local_frame_address: bool8,
+    has_candidate_store: bool8,
     local_load_count: u64,
-    has_narrow_load: bool
+    has_narrow_load: bool8
 ) -> LocalForwardingPrecheck {
-    let should_run: bool = virtual_register_count > 0u64 && has_local_frame_address && local_load_count > 0u64 && (has_candidate_store || local_load_count >= 2u64);
+    let should_run: bool8 = virtual_register_count > 0u64 && has_local_frame_address && local_load_count > 0u64 && (has_candidate_store || local_load_count >= 2u64);
     LocalForwardingPrecheck {
         should_run: should_run,
         needs_zero_extension_analysis: should_run && has_narrow_load
@@ -519,9 +519,9 @@ public machine plan_local_slot_forwarding_precheck(
 // Mirrors the fast pre-scan gate in `eliminate_dead_local_slot_stores`.
 public machine should_run_dead_local_store_elimination(
     virtual_register_count: u64,
-    has_structural_local_slot: bool,
-    has_candidate_store: bool
-) -> bool {
+    has_structural_local_slot: bool8,
+    has_candidate_store: bool8
+) -> bool8 {
     virtual_register_count > 0u64 && has_structural_local_slot && has_candidate_store
 }
 
@@ -536,7 +536,7 @@ public data SlotReadRecord [copy] {
 // kept read ranges written into `read_ranges_out`.
 public machine build_non_escaping_slot_read_csr(
     slot_count: u64,
-    escaped: @[bool],
+    escaped: @[bool8],
     raw_reads: @[SlotReadRecord],
     raw_read_count: u64,
     offsets_out: @mutable [u64],
@@ -576,7 +576,7 @@ public machine build_non_escaping_slot_read_csr(
 
     machine count_non_escaping(
         slot_count: u64,
-        escaped: @[bool],
+        escaped: @[bool8],
         raw_reads: @[SlotReadRecord],
         raw_read_count: u64,
         offsets: @mutable [u64],
@@ -638,7 +638,7 @@ public machine build_non_escaping_slot_read_csr(
 
     machine scatter_reads(
         slot_count: u64,
-        escaped: @[bool],
+        escaped: @[bool8],
         raw_reads: @[SlotReadRecord],
         raw_read_count: u64,
         write_cursor: @mutable [u64],
@@ -680,7 +680,7 @@ public machine has_overlapping_slot_read_csr(
     slot_index: u64,
     write_start: u32,
     write_end: u32
-) -> bool {
+) -> bool8 {
     match write_start < write_end && slot_index < offsets.length && slot_index + 1u64 < offsets.length {
         false -> true,
         true -> {
@@ -699,7 +699,7 @@ public machine has_overlapping_slot_read_csr(
         end_idx: u64,
         write_start: u32,
         write_end: u32
-    ) -> bool
+    ) -> bool8
         requires cursor <= end_idx && end_idx <= read_ranges.length
         terminates by end_idx - cursor {
         transition cursor < end_idx {

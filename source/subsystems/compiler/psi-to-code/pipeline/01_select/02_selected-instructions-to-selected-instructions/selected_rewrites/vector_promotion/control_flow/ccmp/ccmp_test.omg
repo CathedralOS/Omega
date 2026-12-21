@@ -4,12 +4,12 @@ use ccmp_entrypoints.omg as ep;
 
 public data TestBufs {
     insts: [|cm|::InstRec; 16];
-    is_multi_def: [bool; 16];
+    is_multi_def: [bool8; 16];
     use_counts: [u64; 16];
     const_01: [u8; 16];
     bool_chains: [|cm|::ActiveBoolChain; 16];
     metas: [|cm|::ChainMeta; 16];
-    delete_flags: [bool; 16];
+    delete_flags: [bool8; 16];
 }
 
 public trait CcmpTests {
@@ -28,7 +28,7 @@ public machine with_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -47,7 +47,7 @@ machine reset_bufs(
 }
 
 machine reset_bool_loop(
-    buf: @mutable [bool],
+    buf: @mutable [bool8],
     slot_index: u64
 ) -> u64
     requires slot_index <= buf.length
@@ -558,9 +558,9 @@ public machine test_ccmp_entry_origins_and_all_edge_register_roles(
     ];
     mutable use_counts: [u64; 8];
     mutable def_counts: [u64; 8];
-    mutable seen_params: [bool; 8];
-    mutable is_multi: [bool; 8];
-    let ok: bool = |cf|::count_ccmp_vreg_uses_and_multi_def(
+    mutable seen_params: [bool8; 8];
+    mutable is_multi: [bool8; 8];
+    let ok: bool8 = |cf|::count_ccmp_vreg_uses_and_multi_def(
         @vregs[..],
         @bufs.insts[..],
         4u64,
@@ -690,9 +690,9 @@ public machine test_ccmp_spill_refs_block_param_dedup_and_oob_fail_closed(
     let spill_accesses: [u64; 1] = [6u64];
     mutable use_counts: [u64; 8];
     mutable def_counts: [u64; 8];
-    mutable seen_params: [bool; 8];
-    mutable is_multi: [bool; 8];
-    let ok: bool = |cf|::count_ccmp_vreg_uses_and_multi_def_with_spills(
+    mutable seen_params: [bool8; 8];
+    mutable is_multi: [bool8; 8];
+    let ok: bool8 = |cf|::count_ccmp_vreg_uses_and_multi_def_with_spills(
         @vregs[..],
         @bufs.insts[..],
         2u64,
@@ -711,7 +711,7 @@ public machine test_ccmp_spill_refs_block_param_dedup_and_oob_fail_closed(
 
     // Out-of-bounds spill register fails closed (returns false).
     let oob_spill_slots: [u64; 1] = [99u64];
-    let bad: bool = |cf|::count_ccmp_vreg_uses_and_multi_def_with_spills(
+    let bad: bool8 = |cf|::count_ccmp_vreg_uses_and_multi_def_with_spills(
         @vregs[..],
         @bufs.insts[..],
         2u64,

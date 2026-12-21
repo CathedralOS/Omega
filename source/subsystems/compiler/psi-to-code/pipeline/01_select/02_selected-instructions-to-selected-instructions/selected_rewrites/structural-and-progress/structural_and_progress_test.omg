@@ -9,16 +9,16 @@ public data TestBufs {
     succ_blocks: [u32; 2];
     origins: [|sv|::VregOriginInfo; 2];
     call_mem_ids: [u32; 2];
-    defined: [bool; 4];
+    defined: [bool8; 4];
     target_starts: [u32; 4];
     target_lens: [u32; 4];
     targets: [u32; 4];
-    reached: [bool; 4];
-    expanded: [bool; 4];
+    reached: [bool8; 4];
+    expanded: [bool8; 4];
     pending: [u32; 4];
     before_calls: [u32; 3];
     after_calls: [u32; 3];
-    used: [bool; 3];
+    used: [bool8; 3];
     pm_blocks: [|pm|::PmBlock; 2];
     pm_insts: [|pm|::PmInstruction; 5];
     pm_ops: [|pm|::PmOperand; 10];
@@ -42,7 +42,7 @@ public machine with_bufs<const Test: TestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -1266,7 +1266,7 @@ public machine test_wired_all_structural_and_progress_entrypoints(
     // 1. structural_validation via sp_calls_and_entry_unchanged
     let calls: [u32; 2] = [10u32, 20u32];
     let reordered: [u32; 2] = [20u32, 10u32];
-    mutable used: [bool; 2] = [false, false];
+    mutable used: [bool8; 2] = [false, false];
     require_true(|spe|::sp_calls_and_entry_unchanged(1u32, 1u32, @calls[..], @reordered[..], @mutable used[..]));
     require_true(!|spe|::sp_calls_and_entry_unchanged(1u32, 2u32, @calls[..], @reordered[..], @mutable used[..]));
 

@@ -22,7 +22,7 @@ public machine encoding_admission_reserved_size_bytes(
 
 public machine encoding_admission_aarch64_cond_branch_in_range(
     displacement: i64
-) -> bool {
+) -> bool8 {
     |lg|::aarch64_cond_branch_in_range(displacement)
 }
 
@@ -32,7 +32,7 @@ public machine encoding_admission_resolve_trampolines_and_elide_into(
     exit_block_indices: @mutable [u64],
     path_scratch: @mutable [u64],
     blocks: @[|lg|::TrampolineBlock]
-) -> bool {
+) -> bool8 {
     |lg|::resolve_trampolines_and_elide_into(out_exits, next_indices, exit_block_indices, path_scratch, blocks)
 }
 
@@ -78,7 +78,7 @@ public machine encoding_admission_admit_resolved_layout_optimization(
     after_rows: @[|lr|::FormRow],
     offsets: @[|lr|::BlockOffsetEntry],
     control_forms: @[|lr|::FormAlternative],
-    elide_fallthrough: bool
+    elide_fallthrough: bool8
 ) -> |ve|::ResolvedLayoutAdmissionResult {
     |ve|::admit_resolved_layout_optimization(
         nodes,

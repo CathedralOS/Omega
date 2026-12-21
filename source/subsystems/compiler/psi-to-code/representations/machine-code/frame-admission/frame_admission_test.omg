@@ -20,7 +20,7 @@ public machine run_frame_admission_test<const Test: FrameAdmissionTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap
     reaches none {
@@ -42,7 +42,7 @@ machine check_target_pin(
     expected_residue: u64,
     expected_codec: u8,
     wrong_abi: u8
-) -> bool
+) -> bool8
     reaches none {
     let pol: |fl|::FrameUnwindPolicyResult = |fl|::frame_unwind_policy(target);
     let gran: u64 = |fp|::stack_commit_granule_bytes(target);
@@ -58,7 +58,7 @@ machine check_target_pin(
 public machine test_all_hosted_targets_and_uefi_pin_exact_abi_and_granule()
     satisfies FrameAdmissionTests::run
     crashes? Trap {
-    let t1: bool = check_target_pin(
+    let t1: bool8 = check_target_pin(
         |fp|::target_linux_x64(),
         |fp|::ABI_SYSTEM_V_AMD64,
         |fl|::VIEW_RSP,
@@ -69,7 +69,7 @@ public machine test_all_hosted_targets_and_uefi_pin_exact_abi_and_granule()
         |fp|::CODEC_X86_64,
         |fp|::ABI_AAPCS64
     );
-    let t2: bool = check_target_pin(
+    let t2: bool8 = check_target_pin(
         |fp|::target_linux_arm64(),
         |fp|::ABI_AAPCS64,
         |fl|::VIEW_SP,
@@ -80,7 +80,7 @@ public machine test_all_hosted_targets_and_uefi_pin_exact_abi_and_granule()
         |fp|::CODEC_AARCH64,
         |fp|::ABI_SYSTEM_V_AMD64
     );
-    let t3: bool = check_target_pin(
+    let t3: bool8 = check_target_pin(
         |fp|::target_macos_arm64(),
         |fp|::ABI_DARWIN_AAPCS64,
         |fl|::VIEW_SP,
@@ -91,7 +91,7 @@ public machine test_all_hosted_targets_and_uefi_pin_exact_abi_and_granule()
         |fp|::CODEC_AARCH64,
         |fp|::ABI_SYSTEM_V_AMD64
     );
-    let t4: bool = check_target_pin(
+    let t4: bool8 = check_target_pin(
         |fp|::target_macos_x64(),
         |fp|::ABI_SYSTEM_V_AMD64,
         |fl|::VIEW_RSP,
@@ -102,7 +102,7 @@ public machine test_all_hosted_targets_and_uefi_pin_exact_abi_and_granule()
         |fp|::CODEC_X86_64,
         |fp|::ABI_AAPCS64
     );
-    let t5: bool = check_target_pin(
+    let t5: bool8 = check_target_pin(
         |fp|::target_windows_x64(),
         |fp|::ABI_MICROSOFT_X64,
         |fl|::VIEW_RSP,
@@ -113,7 +113,7 @@ public machine test_all_hosted_targets_and_uefi_pin_exact_abi_and_granule()
         |fp|::CODEC_X86_64,
         |fp|::ABI_AAPCS64
     );
-    let t6: bool = check_target_pin(
+    let t6: bool8 = check_target_pin(
         |fp|::target_windows_arm64(),
         |fp|::ABI_DARWIN_AAPCS64,
         |fl|::VIEW_SP,
@@ -124,7 +124,7 @@ public machine test_all_hosted_targets_and_uefi_pin_exact_abi_and_granule()
         |fp|::CODEC_AARCH64,
         |fp|::ABI_SYSTEM_V_AMD64
     );
-    let t7: bool = check_target_pin(
+    let t7: bool8 = check_target_pin(
         |fp|::target_uefi_x64(),
         |fp|::ABI_MICROSOFT_X64,
         |fl|::VIEW_RSP,
@@ -169,20 +169,20 @@ public machine test_minimal_aligned_extent_disjoint_and_stack_probe()
     crashes? Trap {
     // Used=16, align=16, residue=8 -> minimal extent is 24 (padding=8 < 16, 24 % 16 == 8).
     // Extent 40 has padding=24 >= 16 -> non-minimal!
-    let ext_ok: bool = |fl|::minimal_aligned_extent(16u64, 24u64, 16u64, 8u64);
-    let ext_non_min: bool = !|fl|::minimal_aligned_extent(16u64, 40u64, 16u64, 8u64);
-    let ext_bad_res: bool = !|fl|::minimal_aligned_extent(16u64, 32u64, 16u64, 8u64);
+    let ext_ok: bool8 = |fl|::minimal_aligned_extent(16u64, 24u64, 16u64, 8u64);
+    let ext_non_min: bool8 = !|fl|::minimal_aligned_extent(16u64, 40u64, 16u64, 8u64);
+    let ext_bad_res: bool8 = !|fl|::minimal_aligned_extent(16u64, 32u64, 16u64, 8u64);
 
-    let disj_ok: bool = |fl|::save_region_is_disjoint(32u64, 8u64, 8u64, 32u64, 48u64);
-    let disj_unaligned: bool = !|fl|::save_region_is_disjoint(36u64, 8u64, 8u64, 32u64, 48u64);
-    let disj_past_end: bool = !|fl|::save_region_is_disjoint(48u64, 8u64, 8u64, 32u64, 48u64);
+    let disj_ok: bool8 = |fl|::save_region_is_disjoint(32u64, 8u64, 8u64, 32u64, 48u64);
+    let disj_unaligned: bool8 = !|fl|::save_region_is_disjoint(36u64, 8u64, 8u64, 32u64, 48u64);
+    let disj_past_end: bool8 = !|fl|::save_region_is_disjoint(48u64, 8u64, 8u64, 32u64, 48u64);
 
     // Probe granule 4096: committed=4096 -> 0 touches; committed=4097 -> 2 touches; committed=8192 -> 2 touches.
-    let p_exact: bool = |fl|::validate_stack_probe_plan(4096u64, 4096u64, 4096u64, 0u32);
-    let p_one_over_zero: bool = !|fl|::validate_stack_probe_plan(4097u64, 4096u64, 4096u64, 0u32);
-    let p_one_over_two: bool = |fl|::validate_stack_probe_plan(4097u64, 4096u64, 4096u64, 2u32);
-    let p_one_over_three: bool = !|fl|::validate_stack_probe_plan(4097u64, 4096u64, 4096u64, 3u32);
-    let p_exact_two: bool = |fl|::validate_stack_probe_plan(8192u64, 4096u64, 4096u64, 2u32);
+    let p_exact: bool8 = |fl|::validate_stack_probe_plan(4096u64, 4096u64, 4096u64, 0u32);
+    let p_one_over_zero: bool8 = !|fl|::validate_stack_probe_plan(4097u64, 4096u64, 4096u64, 0u32);
+    let p_one_over_two: bool8 = |fl|::validate_stack_probe_plan(4097u64, 4096u64, 4096u64, 2u32);
+    let p_one_over_three: bool8 = !|fl|::validate_stack_probe_plan(4097u64, 4096u64, 4096u64, 3u32);
+    let p_exact_two: bool8 = |fl|::validate_stack_probe_plan(8192u64, 4096u64, 4096u64, 2u32);
 
     require_true(ext_ok && ext_non_min && ext_bad_res && disj_ok && disj_unaligned && disj_past_end && p_exact && p_one_over_zero && p_one_over_two
         && p_one_over_three && p_exact_two);
@@ -193,13 +193,13 @@ public machine test_committed_extent_red_zone_and_unwind_restores()
     crashes? Trap {
     // Leaf spill-only SysV frame of 64 bytes resident in 128-byte red zone -> committed = 0.
     let rz_leaf: |fl|::CommittedExtentResult = |fl|::committed_extent(64u64, 64u64, false, 0u64, true);
-    let rz_valid: bool = |fl|::validate_red_zone(|fp|::ABI_SYSTEM_V_AMD64, false, 0u64, 64u64, 64u64, 128u64);
+    let rz_valid: bool8 = |fl|::validate_red_zone(|fp|::ABI_SYSTEM_V_AMD64, false, 0u64, 64u64, 64u64, 128u64);
     // Partial red-zone residency (32 of 64) or non-spill local rejected.
     let rz_partial: |fl|::CommittedExtentResult = |fl|::committed_extent(64u64, 32u64, false, 0u64, true);
     let rz_non_spill: |fl|::CommittedExtentResult = |fl|::committed_extent(64u64, 64u64, false, 0u64, false);
     // Windows x64 has no red zone; SysV over 128-byte capacity rejected.
-    let rz_win: bool = !|fl|::validate_red_zone(|fp|::ABI_MICROSOFT_X64, false, 0u64, 64u64, 64u64, 128u64);
-    let rz_over: bool = !|fl|::validate_red_zone(|fp|::ABI_SYSTEM_V_AMD64, false, 0u64, 136u64, 136u64, 128u64);
+    let rz_win: bool8 = !|fl|::validate_red_zone(|fp|::ABI_MICROSOFT_X64, false, 0u64, 64u64, 64u64, 128u64);
+    let rz_over: bool8 = !|fl|::validate_red_zone(|fp|::ABI_SYSTEM_V_AMD64, false, 0u64, 136u64, 136u64, 128u64);
 
     // Zero-allocation unwind restore verification: SavedLinkRegister first, then callee saves in reverse order!
     let ret: |fl|::ReturnAddressSpec = |fl|::ReturnAddressSpec {
@@ -230,10 +230,10 @@ public machine test_committed_extent_red_zone_and_unwind_restores()
     restores[1] = |fl|::UnwindRestoreSpec { view: 20u32, frame_offset_bytes: 8u64, size_bytes: 8u64 };
     restores[2] = |fl|::UnwindRestoreSpec { view: 19u32, frame_offset_bytes: 0u64, size_bytes: 8u64 };
 
-    let match_ok: bool = |fl|::unwind_restores_match(ret, @saves[..], @restores[..]);
+    let match_ok: bool8 = |fl|::unwind_restores_match(ret, @saves[..], @restores[..]);
     // Swapping order fails closed.
     restores[1].view = 19u32;
-    let match_bad: bool = !|fl|::unwind_restores_match(ret, @saves[..], @restores[..]);
+    let match_bad: bool8 = !|fl|::unwind_restores_match(ret, @saves[..], @restores[..]);
 
     require_true(rz_leaf.valid && rz_leaf.committed_bytes == 0u64 && rz_valid && !rz_partial.valid && !rz_non_spill.valid && rz_win && rz_over
         && match_ok && match_bad);
@@ -344,7 +344,7 @@ public machine test_above_and_below_locals_frame_geometry_and_storage_usage()
 
     // Storage work usage exact equations.
     let usage: |fl|::StorageWorkUsage = |fl|::compute_storage_work_usage(3u64, 4u64, 8u64, 5u64, 6u64, 2u64);
-    let usage_ok: bool = usage.ok && usage.rule_evaluations == 9u64 && usage.candidates == 9u64 && usage.validation_steps == 29u64 && usage.commits == 17u64
+    let usage_ok: bool8 = usage.ok && usage.rule_evaluations == 9u64 && usage.candidates == 9u64 && usage.validation_steps == 29u64 && usage.commits == 17u64
         && usage.iterations == 27u64;
 
     require_true(win_arm_ok == |fl|::FRAME_OK && win_x64_ok == |fl|::FRAME_OK && win_x64_bad == |fl|::FRAME_ERR_NON_CANONICAL_LAYOUT && usage_ok);
@@ -416,7 +416,7 @@ public machine test_callee_save_storage_reconstruction_and_alignment()
         }
     ];
     let res: |fa|::StorageLayoutResult = |fa|::reconstruct_callee_save_storage(@groups[..], 3u64, @modified[..], 2u64, @mutable slots[..]);
-    let ok_layout: bool = res.status == |fa|::FA_OK && res.slot_count == 2u64 && res.abstract_area_bytes == 32u64 && res.abstract_area_alignment == 16u64
+    let ok_layout: bool8 = res.status == |fa|::FA_OK && res.slot_count == 2u64 && res.abstract_area_bytes == 32u64 && res.abstract_area_alignment == 16u64
         && slots[0].storage_group == 10u16 && slots[0].abstract_offset_bytes == 0u64 && slots[1].storage_group == 30u16 && slots[1].abstract_offset_bytes == 16u64;
 
     let bad_mod: [u16; 1] = [9u16];
@@ -500,7 +500,7 @@ public machine test_oversized_frame_diagnostic_reports_machine_outgoing_and_larg
     crashes? Trap {
     let empty_slots: [|fl|::LocalStorageFrameSlotSpec; 0] = [];
     let empty_diag: |fl|::OversizedFrameDiagnostic = |fl|::oversized_frame_diagnostic(281u64, 2869402232u64, 64u64, @empty_slots[..]);
-    let empty_ok: bool = empty_diag.has_diagnostic && empty_diag.machine_id == 281u64 && empty_diag.frame_size_bytes == 2869402232u64 && empty_diag.outgoing_bytes == 64u64
+    let empty_ok: bool8 = empty_diag.has_diagnostic && empty_diag.machine_id == 281u64 && empty_diag.frame_size_bytes == 2869402232u64 && empty_diag.outgoing_bytes == 64u64
         && !empty_diag.has_largest_local;
 
     let locals: [|fl|::LocalStorageFrameSlotSpec; 3] = [
@@ -541,7 +541,7 @@ public machine test_oversized_frame_diagnostic_reports_machine_outgoing_and_larg
         @empty_cs[..],
         @empty_restores[..]
     );
-    let oversized_ok: bool = res.status == |fl|::FRAME_ERR_EXCEEDS_ADDRESSABLE_EXTENT && res.oversized.has_diagnostic && res.oversized.machine_id == 281u64
+    let oversized_ok: bool8 = res.status == |fl|::FRAME_ERR_EXCEEDS_ADDRESSABLE_EXTENT && res.oversized.has_diagnostic && res.oversized.machine_id == 281u64
         && res.oversized.frame_size_bytes == 2869402232u64 && res.oversized.outgoing_bytes == 0u64 && res.oversized.has_largest_local && res.oversized.largest_local_slot_id == 407u64
         && res.oversized.largest_local_size_bytes == 956452632u32;
 

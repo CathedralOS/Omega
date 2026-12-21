@@ -26,7 +26,7 @@ public const SITE_CLEANUP_ACTION: u64 = 3u64;
 
 public data StackSwitchEnvelopeResult [copy] {
     status: u64;
-    any_fixup_changed: bool;
+    any_fixup_changed: bool8;
 }
 
 public data CallSiteOwner [copy] {
@@ -43,9 +43,9 @@ public data CallableInvocationSiteResult [copy] {
 }
 
 data FixupScanState [copy] {
-    ok: bool;
+    ok: bool8;
     cursor: u64;
-    any_fixup_changed: bool;
+    any_fixup_changed: bool8;
 }
 
 machine u32_at_in_bounds(
@@ -65,7 +65,7 @@ machine u32_eq_at(
     a: @[u8],
     b: @[u8],
     offset: u64
-) -> bool
+) -> bool8
     requires a.length >= 4u64
     requires b.length >= 4u64
     requires offset <= a.length - 4u64
@@ -78,7 +78,7 @@ machine range_equal_loop(
     b: @[u8],
     start: u64,
     end: u64
-) -> bool
+) -> bool8
     requires start <= end
     requires end <= a.length
     requires end <= b.length
@@ -115,7 +115,7 @@ public machine verify_entry_bridge_envelope(
             match !range_equal_loop(actual, planned, 0u64, call_field_offset) || !range_equal_loop(actual, planned, end, planned.length) {
                 true -> ERR_REPLAY_MISMATCH,
                 false -> {
-                    let arch_ok: bool = match arch == ARCH_AARCH64 {
+                    let arch_ok: bool8 = match arch == ARCH_AARCH64 {
                         true -> {
                             let w: u32 = u32_at_in_bounds(actual, call_field_offset);
                             (w & 0xfc000000u32) == 0x94000000u32
@@ -159,7 +159,7 @@ machine verify_stack_switch_loop(
                     match !range_equal_loop(actual, planned, state.cursor, field) {
                         true -> FixupScanState { ok: false, cursor: state.cursor, any_fixup_changed: false },
                         false -> {
-                            let changed_here: bool = match
+                            let changed_here: bool8 = match
                             state.any_fixup_changed {
                                 true -> true, false -> !u32_eq_at(actual, planned, field)
                             }

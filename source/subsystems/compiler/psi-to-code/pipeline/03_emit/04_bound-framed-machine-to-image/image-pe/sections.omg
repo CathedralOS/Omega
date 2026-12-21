@@ -9,12 +9,12 @@ public const REL_BASED_ABSOLUTE: u16 = 0u16;
 public const REL_BASED_DIR64: u16 = 10u16;
 
 public data OptU32 [copy] {
-    some: bool;
+    some: bool8;
     value: u32;
 }
 
 public data OptU64 [copy] {
-    some: bool;
+    some: bool8;
     value: u64;
 }
 
@@ -25,13 +25,13 @@ public data FinalImageLayout [copy] {
 }
 
 public data PeSectionsPlan [copy] {
-    ok: bool;
+    ok: bool8;
     text_virtual_size: u64;
     rdata_virtual_size: u64;
-    has_rdata: bool;
-    has_data: bool;
-    has_reloc: bool;
-    has_bss: bool;
+    has_rdata: bool8;
+    has_data: bool8;
+    has_reloc: bool8;
+    has_bss: bool8;
     section_count: u64;
     headers_size: u64;
     text_raw_size: u64;
@@ -50,7 +50,7 @@ public data PeSectionsPlan [copy] {
 }
 
 public data RelocEmitResult [copy] {
-    ok: bool;
+    ok: bool8;
     written: u64;
 }
 
@@ -196,10 +196,10 @@ public machine plan_pe_sections(
         size_of_image: u32,
         fail_plan: PeSectionsPlan
     ) -> PeSectionsPlan {
-        let has_rdata: bool = rdata_virtual_size > 0u64;
-        let has_data: bool = data_len > 0u64;
-        let has_reloc: bool = reloc_len > 0u64;
-        let has_bss: bool = bss_size > 0u64;
+        let has_rdata: bool8 = rdata_virtual_size > 0u64;
+        let has_data: bool8 = data_len > 0u64;
+        let has_reloc: bool8 = reloc_len > 0u64;
+        let has_bss: bool8 = bss_size > 0u64;
         let c_rdata: u64 = match has_rdata {
             true -> 1u64,
             _ -> 0u64
@@ -305,7 +305,7 @@ public machine build_base_relocations(
         rvas: @[u32],
         len: u64,
         rva_index: u64
-    ) -> bool
+    ) -> bool8
         requires len <= rvas.length && rva_index >= 1u64 && rva_index <= len
         terminates by len - rva_index {
         match rva_index < len {
@@ -476,7 +476,7 @@ public machine build_base_relocations(
                             false -> RelocEmitResult { ok: false, written: pos },
                             _ -> {
                                 let entry_count: u64 = block_end - rva_index;
-                                let odd: bool = (entry_count & 1u64) != 0u64;
+                                let odd: bool8 = (entry_count & 1u64) != 0u64;
                                 transition entry_count <= 1073741820u64 {
                                     true -> {
                                         let page_res: RelocEmitResult = emit_one_page(rvas, len, rva_index, block_end, page, entry_count, odd, out, pos);
@@ -503,7 +503,7 @@ public machine build_base_relocations(
         block_end: u64,
         page: u32,
         entry_count: u64,
-        odd: bool,
+        odd: bool8,
         out: @mutable [u8],
         pos: u64
     ) -> RelocEmitResult
@@ -537,12 +537,12 @@ public machine build_base_relocations(
     machine write_pad(
         out: @mutable [u8],
         pos: u64,
-        odd: bool
+        odd: bool8
     ) -> RelocEmitResult {
         transition odd {
             true -> {
                 let r: |cb|::WriteResult = |cb|::write_u16(out, pos, REL_BASED_ABSOLUTE << 12u16);
-                RelocEmitResult { ok: r.ok, written: r.next_pos }
+                RelocEmitResult { ok: r.ok == true, written: r.next_pos }
             },
             _ -> RelocEmitResult { ok: true, written: pos }
         }

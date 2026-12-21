@@ -14,23 +14,23 @@ public const CTRL_RETURN: u8 = 1u8;
 public const CTRL_PRIVILEGED_STOP: u8 = 2u8;
 
 public data TempStackInstRow [copy] {
-    is_temp_bytes: bool;
+    is_temp_bytes: bool8;
     byte_count: u32;
 }
 
 public data PortWriteCandidateRow [copy] {
-    is_port_write: bool;
+    is_port_write: bool8;
     provenance_op_count: u32;
 }
 
 public data HardwareEntryCheckInput [copy] {
-    is_x86_64: bool;
+    is_x86_64: bool8;
     layout_frame_bytes: u64;
     layout_red_zone_bytes: u64;
     callee_save_count: u64;
     local_slot_count: u64;
     outgoing_abi_bytes: u64;
-    recipe_is_x86: bool;
+    recipe_is_x86: bool8;
     recipe_frame_bytes: u64;
     recipe_slot_count: u64;
     recipe_probe_touches: u64;
@@ -67,13 +67,13 @@ public machine function_temporary_stack_bound(
 // every PortWrite must carry an exact single source operation.
 public machine validate_port_write_provenance(
     insts: @[PortWriteCandidateRow]
-) -> bool {
+) -> bool8 {
     scan(insts, 0u64)
 
     machine scan(
         insts: @[PortWriteCandidateRow],
         inst_index: u64
-    ) -> bool
+    ) -> bool8
         requires inst_index <= insts.length
         terminates by insts.length - inst_index {
         transition inst_index < insts.length {
@@ -91,12 +91,12 @@ public machine validate_port_write_provenance(
 
 // Mirrors `assembly_returns::validate` 32-bit zero-extension literal check.
 public machine is_zero_extended_u32_literal(
-    is_signed: bool,
+    is_signed: bool8,
     raw_u64: u64
-) -> bool {
+) -> bool8 {
     // Both unsigned and non-negative signed values fit in u32 iff raw_u64 <= u32::MAX
     // (negative i64 values have bit 63 set, so raw_u64 > u32::MAX).
-    let _is_signed: bool = is_signed;
+    let _is_signed: bool8 = is_signed;
     raw_u64 <= 4294967295u64
 }
 
@@ -124,7 +124,7 @@ public machine validate_hardware_entry(
     machine scan_controls(
         effects: @[u8],
         effect_index: u64,
-        saw_stop: bool
+        saw_stop: bool8
     ) -> u8
         requires effect_index <= effects.length
         terminates by effects.length - effect_index {

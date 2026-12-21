@@ -21,7 +21,7 @@ public machine run_object_file_test<const Test: ObjectFileTestFn>()
 }
 
 machine require_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     transition cond {
@@ -137,7 +137,7 @@ public machine test_validate_relocation_free_object()
     let fcalls: [|rfo|::RelocationFreeForeignCallView; 1] = [|rfo|::RelocationFreeForeignCallView { symbol_id: 2u64, boundary_id: 9u64, ordinal: 0u32, kind: |rfo|::RES_KIND_AARCH64_BL26, field_byte_width: 4u8, field_section_offset: 4u64 }];
     let no_fixed: [|rfo|::RelocationFreeFixedActivationView; 0] = [];
     let no_imgs: [|rfo|::RelocationFreeImageAddressView; 0] = [];
-    mutable scratch: [bool; 4];
+    mutable scratch: [bool8; 4];
 
     // 1. Valid relocation-free object with 1 unresolved foreign import on linux_arm64.
     let hdr_imp: |rfo|::RelocationFreeObjectHeader = |rfo|::RelocationFreeObjectHeader {
@@ -562,7 +562,7 @@ public machine test_wired_object_file_direct_modules_entrypoints()
     let no_acts: [|rfo|::RelocationFreeFixedActivationView; 0] = [];
     let no_addrs: [|rfo|::RelocationFreeImageAddressView; 0] = [];
     let empty_pool: [u8; 0] = [];
-    mutable used_sc: [bool; 1];
+    mutable used_sc: [bool8; 1];
     require_true(|ofe|::validate_relocation_free_object_plan(
         bad_hdr,
         @elf_text[..],

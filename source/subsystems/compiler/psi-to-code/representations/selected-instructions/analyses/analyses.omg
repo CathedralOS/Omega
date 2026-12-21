@@ -20,7 +20,7 @@ public machine admission_unit_is_present(
     units: @[u16],
     len: u64,
     query: u16
-) -> bool {
+) -> bool8 {
     let bits: |admission_lp|::UnitBitset128 = |admission_lp|::build_unit_bitset128(units, len);
     |admission_lp|::unit_in_bitset128(bits, units, len, query)
 }
@@ -31,7 +31,7 @@ public machine live_range_copy_affinity_present(
     instruction: u32,
     op_vregs: @[u32],
     op_len: u64
-) -> bool {
+) -> bool8 {
     let aff: |lr_ca|::CopyAffinity = |lr_ca|::derive_copy_affinity(kind, block, instruction, op_vregs, op_len);
     aff.has_affinity
 }
@@ -62,7 +62,7 @@ public machine precolored_segment_domains_conflict(
     domain_conflict_masks: @[u64],
     left: u32,
     right: u32
-) -> bool {
+) -> bool8 {
     |pre_homes|::segment_placement_domains_conflict(domain_conflict_masks, left, right)
 }
 
@@ -90,9 +90,9 @@ public machine recovery_catalog_select_status(
 public machine recovery_victim_role_code(
     selected_victim: u32,
     incoming: u32,
-    contender_has_reclaimed: bool,
+    contender_has_reclaimed: bool8,
     contender_reclaimed_view: u16,
-    resident_found: bool,
+    resident_found: bool8,
     resident_current_view: u16
 ) -> u8 {
     let res: |rec_cls|::VictimRoleResult = |rec_cls|::classify_victim_role(

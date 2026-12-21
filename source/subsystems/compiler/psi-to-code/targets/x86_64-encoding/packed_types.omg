@@ -298,30 +298,30 @@ public data PackedInstruction [copy] {
 }
 
 public data EncodedInsn [copy] {
-    ok: bool;
+    ok: bool8;
     len: u8;
     bytes: [u8; 15];
 }
 
 public data DecodedInsn [copy] {
-    ok: bool;
+    ok: bool8;
     insn: PackedInstruction;
     consumed: u64;
 }
 
 public data VexSpec [copy] {
-    ok: bool;
+    ok: bool8;
     map: u8;
     pp: u8;
-    w: bool;
-    is_256: bool;
+    w: bool8;
+    is_256: bool8;
     vvvv: u8;
     opcode: u8;
     reg: u8;
     rm: u8;
-    has_mem_disp: bool;
+    has_mem_disp: bool8;
     mem_disp: i32;
-    has_imm8: bool;
+    has_imm8: bool8;
     imm8: u8;
 }
 
@@ -492,7 +492,7 @@ public machine insn_gather(
 public machine packed_insn_eq(
     a: PackedInstruction,
     b: PackedInstruction
-) -> bool {
+) -> bool8 {
     a.op == b.op && a.r0 == b.r0 && a.r1 == b.r1 && a.r2 == b.r2 && a.imm8 == b.imm8 && a.disp == b.disp && a.imm64 == b.imm64
 }
 

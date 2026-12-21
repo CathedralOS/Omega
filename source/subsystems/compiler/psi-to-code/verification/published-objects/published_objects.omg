@@ -59,7 +59,7 @@ public machine po_verify_incoming_origin_closure_csr_u32(
 
 public machine po_exact_arithmetic_is_commutative(
     operator_kind: u8
-) -> bool {
+) -> bool8 {
     |ft|::exact_arithmetic_is_commutative(operator_kind)
 }
 
@@ -91,10 +91,10 @@ public machine po_cmp_source_site_key(
 }
 
 public machine po_check_object_originals(
-    has_original_encoding: bool,
+    has_original_encoding: bool8,
     original_identity: u64,
     machine_identity: u64,
-    encoding_ptr_eq: bool
+    encoding_ptr_eq: bool8
 ) -> u8 {
     |vpo|::check_object_originals(has_original_encoding, original_identity, machine_identity, encoding_ptr_eq)
 }

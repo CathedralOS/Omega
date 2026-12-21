@@ -6,7 +6,7 @@ public const FLAG_EVENT_WRITE: u8 = 1u8;
 public const FLAG_EVENT_READ_OR_BARRIER: u8 = 2u8;
 
 public data RegMatch [copy] {
-    matched: bool;
+    matched: bool8;
     reg: u8;
 }
 
@@ -18,14 +18,14 @@ public data EncodedXorSelf [copy] {
 }
 
 public data FlagsLivenessCursor [copy] {
-    valid: bool;
+    valid: bool8;
     scan_start: u64;
     next_event: u64;
-    dead_before_event: bool;
+    dead_before_event: bool8;
 }
 
 public data FlagsLivenessStep [copy] {
-    dead: bool;
+    dead: bool8;
     cursor: FlagsLivenessCursor;
 }
 
@@ -44,7 +44,7 @@ public machine match_logic64_reg_dst(
                     let rex_r: u8 = ((rex >> 2u8) & 1u8) << 3u8;
                     let rex_b: u8 = (rex & 1u8) << 3u8;
                     let subop: u8 = (modrm >> 3u8) & 7u8;
-                    let is_logic_imm: bool = rex_r == 0u8 && ((op == 0x83u8 && bytes.length == 4u64) || (op == 0x81u8 && bytes.length == 7u64));
+                    let is_logic_imm: bool8 = rex_r == 0u8 && ((op == 0x83u8 && bytes.length == 4u64) || (op == 0x81u8 && bytes.length == 7u64));
                     match is_logic_imm && (subop == 1u8 || subop == 4u8 || subop == 6u8) {
                         true -> RegMatch { matched: true, reg: (modrm & 7u8) | rex_b },
                         false ->
@@ -94,7 +94,7 @@ public machine match_mov_r32_zero(
     match bytes.length == 5u64 {
         true -> {
             let op: u8 = bytes[0u64];
-            let ok: bool = op >= 0xb8u8 && op <= 0xbfu8 && (bytes[1u64] | bytes[2u64] | bytes[3u64] | bytes[4u64]) == 0u8;
+            let ok: bool8 = op >= 0xb8u8 && op <= 0xbfu8 && (bytes[1u64] | bytes[2u64] | bytes[3u64] | bytes[4u64]) == 0u8;
             match ok {
                 true -> RegMatch { matched: true, reg: op - 0xb8u8 },
                 false -> RegMatch { matched: false, reg: 0u8 }
@@ -104,7 +104,7 @@ public machine match_mov_r32_zero(
             match bytes.length == 6u64 {
                 true -> {
                     let op: u8 = bytes[1u64];
-                    let ok: bool = bytes[0u64] == 0x41u8 && op >= 0xb8u8 && op <= 0xbfu8 && (bytes[2u64] | bytes[3u64] | bytes[4u64] | bytes[5u64]) == 0u8;
+                    let ok: bool8 = bytes[0u64] == 0x41u8 && op >= 0xb8u8 && op <= 0xbfu8 && (bytes[2u64] | bytes[3u64] | bytes[4u64] | bytes[5u64]) == 0u8;
                     match ok {
                         true -> RegMatch { matched: true, reg: 8u8 + (op - 0xb8u8) },
                         false -> RegMatch { matched: false, reg: 0u8 }
@@ -139,7 +139,7 @@ public machine match_setcc_r8(
         true -> {
             let modrm: u8 = bytes[2u64];
             let reg: u8 = modrm & 7u8;
-            let ok: bool = bytes[0u64] == 0x0fu8 && bytes[1u64] == opcode && (modrm & 0xfcu8) == 0xc0u8;
+            let ok: bool8 = bytes[0u64] == 0x0fu8 && bytes[1u64] == opcode && (modrm & 0xfcu8) == 0xc0u8;
             match ok {
                 true -> RegMatch { matched: true, reg: reg },
                 false -> RegMatch { matched: false, reg: 0u8 }
@@ -152,7 +152,7 @@ public machine match_setcc_r8(
                     let modrm: u8 = bytes[3u64];
                     let rex_b: u8 = (rex & 1u8) * 8u8;
                     let reg: u8 = (modrm & 7u8) | rex_b;
-                    let ok: bool = (rex & 0xfeu8) == 0x40u8 && bytes[1u64] == 0x0fu8 && bytes[2u64] == opcode && (modrm & 0xf8u8) == 0xc0u8;
+                    let ok: bool8 = (rex & 0xfeu8) == 0x40u8 && bytes[1u64] == 0x0fu8 && bytes[2u64] == opcode && (modrm & 0xf8u8) == 0xc0u8;
                     match ok {
                         true -> RegMatch { matched: true, reg: reg },
                         false -> RegMatch { matched: false, reg: 0u8 }
@@ -196,7 +196,7 @@ public machine flip_sete_to_setne(
 // 1:1 port of `x86_peephole.rs::is_conditional_self_move64`.
 public machine match_conditional_self_move64(
     bytes: @[u8]
-) -> bool {
+) -> bool8 {
     match bytes.length == 4u64 {
         false -> false,
         true -> {
@@ -211,7 +211,7 @@ public machine match_conditional_self_move64(
 public machine match_movzbl_same_reg(
     bytes: @[u8],
     target: u8
-) -> bool {
+) -> bool8 {
     match bytes.length == 3u64 {
         true -> {
             let m: u8 = bytes[2u64];
@@ -242,7 +242,7 @@ machine scan_flags_event_loop(
     events: @[u8],
     scan_start: u64,
     index: u64,
-    flags_dead_at_end: bool
+    flags_dead_at_end: bool8
 ) -> FlagsLivenessStep
     requires scan_start <= index && index <= events.length
     terminates by events.length - index {
@@ -293,7 +293,7 @@ public machine flags_dead_step(
     cursor: FlagsLivenessCursor,
     events: @[u8],
     start: u64,
-    flags_dead_at_end: bool
+    flags_dead_at_end: bool8
 ) -> FlagsLivenessStep
     requires start <= events.length {
     match cursor.valid && cursor.scan_start <= cursor.next_event && cursor.next_event <= events.length && start >= cursor.scan_start && start <= cursor.next_event {
@@ -323,7 +323,7 @@ public data VexPrefix [copy] {
 }
 
 public data VexPrefixResult [copy] {
-    valid: bool;
+    valid: bool8;
     vex: VexPrefix;
 }
 
@@ -332,7 +332,7 @@ public data MemAddr [copy] {
     rex_b: u8;
     mod_bits: u8;
     rm_low: u8;
-    has_sib: bool;
+    has_sib: bool8;
     sib: u8;
     disp_len: u8;
     disp0: u8;
@@ -342,20 +342,20 @@ public data MemAddr [copy] {
 }
 
 public data MemAddrResult [copy] {
-    valid: bool;
+    valid: bool8;
     reg_low: u8;
     addr: MemAddr;
     end_idx: u64;
 }
 
 public data BaseOffsetResult [copy] {
-    valid: bool;
+    valid: bool8;
     base: u8;
     offset: i64;
 }
 
 public data LeaBaseOffsetResult [copy] {
-    matched: bool;
+    matched: bool8;
     dst: u8;
     base: u8;
     offset: i64;
@@ -376,7 +376,7 @@ public data EncodedInsn16 [copy] {
 public data PeepholeSpanRow [copy] {
     len: u8;
     bytes: [u8; 16];
-    is_vex_simd: bool;
+    is_vex_simd: bool8;
 }
 
 machine empty_vex(
@@ -595,7 +595,7 @@ public machine parse_mem_addr(
         rb: u8,
         mb: u8,
         rm: u8,
-        has_sib: bool,
+        has_sib: bool8,
         sib_byte: u8,
         dl: u8
     ) -> MemAddrResult {
@@ -608,8 +608,8 @@ public machine parse_mem_addr(
                     end_idx: 0u64
                 },
             false -> {
-                let has_d0: bool = dl_u64 >= 1u64 && disp_idx < buf.length;
-                let has_d4: bool = dl_u64 >= 4u64 && buf.length >= 4u64 && disp_idx <= buf.length - 4u64;
+                let has_d0: bool8 = dl_u64 >= 1u64 && disp_idx < buf.length;
+                let has_d4: bool8 = dl_u64 >= 4u64 && buf.length >= 4u64 && disp_idx <= buf.length - 4u64;
                 let d0: u8 = match has_d0 {
                     true -> buf[disp_idx],
                     false -> 0u8
@@ -713,7 +713,7 @@ machine sign_extend_u32_le_to_i64(
 public machine mem_addr_base_and_offset(
     addr: MemAddr
 ) -> BaseOffsetResult {
-    let sib_ok: bool = !addr.has_sib || addr.sib == 0x24u8;
+    let sib_ok: bool8 = !addr.has_sib || addr.sib == 0x24u8;
     match addr.rex_x != 0u8 || !sib_ok {
         true -> BaseOffsetResult { valid: false, base: 0u8, offset: 0i64 },
         false -> {
@@ -951,15 +951,15 @@ machine scan_forward_lanes_loop(
     pos: u64,
     ptr: u8,
     start: i64,
-    has_output: bool,
+    has_output: bool8,
     output_reg: u8,
     output_offset: i64,
     lanes: @mutable [u8],
     count: u64,
     overwritten: u16,
-    may_alias: bool,
-    changed: bool
-) -> bool
+    may_alias: bool8,
+    changed: bool8
+) -> bool8
     requires lea_idx < rows.length
     requires pos <= rows.length
     requires pos > lea_idx
@@ -1017,14 +1017,14 @@ machine scan_forward_lanes_loop(
                                         changed
                                     ),
                                 false -> {
-                                    let safe_sum: bool = (output_offset >= -2305843009213693952i64 && output_offset <= 2305843009213693951i64)
+                                    let safe_sum: bool8 = (output_offset >= -2305843009213693952i64 && output_offset <= 2305843009213693951i64)
                                         && (vm.offset >= -2305843009213693952i64 && vm.offset <= 2305843009213693951i64);
                                     match !safe_sum {
                                         true -> changed,
                                         false -> {
                                             let write_addr: i64 = output_offset + vm.offset;
                                             let src_end: i64 = start + ((count as i64) * 16i64);
-                                            let overlaps: bool = write_addr < src_end && (write_addr + 32i64) > start;
+                                            let overlaps: bool8 = write_addr < src_end && (write_addr + 32i64) > start;
                                             match overlaps {
                                                 true -> changed,
                                                 false ->
@@ -1073,7 +1073,7 @@ machine scan_forward_lanes_loop(
                                                         false -> {
                                                             let low: u8 = lanes[lane];
                                                             let high: u8 = lanes[next_lane];
-                                                            let regs_ok: bool = low < 16u8 && high < 16u8 && vm.reg < 16u8;
+                                                            let regs_ok: bool8 = low < 16u8 && high < 16u8 && vm.reg < 16u8;
                                                             match !regs_ok {
                                                                 true -> changed,
                                                                 false -> {
@@ -1174,8 +1174,8 @@ machine scan_forward_lanes_loop(
 machine forward_stack_lanes_rev_loop(
     rows: @mutable [PeepholeSpanRow],
     rem: u64,
-    any_changed: bool
-) -> bool
+    any_changed: bool8
+) -> bool8
     requires rem <= rows.length
     terminates by rem {
     match rem == 0u64 {
@@ -1188,7 +1188,7 @@ machine forward_stack_lanes_rev_loop(
                 false -> 16u64
             };
             let lea: LeaBaseOffsetResult = match_lea64_base_offset(@row.bytes[0u64..rlen]);
-            let step_changed: bool = match lea.matched && lea.base == 4u8 && lea.dst != 4u8 && lea.offset >= 0i64 && lea.offset <= 4611686018427387903i64 {
+            let step_changed: bool8 = match lea.matched && lea.base == 4u8 && lea.dst != 4u8 && lea.offset >= 0i64 && lea.offset <= 4611686018427387903i64 {
                 false -> false,
                 true -> {
                     mutable lanes: [u8; 16];
@@ -1206,7 +1206,7 @@ machine forward_stack_lanes_rev_loop(
 // copies, and splits potentially aliased wide reloads into matching 16-byte accesses.
 public machine forward_stack_lanes_window(
     rows: @mutable [PeepholeSpanRow]
-) -> bool {
+) -> bool8 {
     let total: u64 = rows.length;
     forward_stack_lanes_rev_loop(rows, total, false)
 }
@@ -1218,9 +1218,9 @@ public machine forward_stack_lanes_window(
 // =========================================================================
 
 public data GprMemLoadResult [copy] {
-    matched: bool;
+    matched: bool8;
     dst: u8;
-    is_64: bool;
+    is_64: bool8;
     addr: MemAddr;
 }
 
@@ -1236,7 +1236,7 @@ public machine match_mov_mem_to_gpr(
                 addr: empty_mem_addr()
             },
         false -> {
-            let has_rex: bool = (bytes[0u64] & 0xf0u8) == 0x40u8;
+            let has_rex: bool8 = (bytes[0u64] & 0xf0u8) == 0x40u8;
             let rex: u8 = match has_rex {
                 true -> bytes[0u64],
                 false -> 0u8
@@ -1253,7 +1253,7 @@ public machine match_mov_mem_to_gpr(
                         addr: empty_mem_addr()
                     },
                 false -> {
-                    let is_64: bool = (rex & 0x08u8) != 0u8;
+                    let is_64: bool8 = (rex & 0x08u8) != 0u8;
                     let rex_r: u8 = (rex >> 2u8) & 1u8;
                     let rex_x: u8 = (rex >> 1u8) & 1u8;
                     let rex_b: u8 = rex & 1u8;
@@ -1279,7 +1279,7 @@ public machine match_mov_mem_to_gpr(
 }
 
 data RuleCSelect [copy] {
-    matched: bool;
+    matched: bool8;
     new_op: u8;
     new_reg: u8;
 }
@@ -1346,13 +1346,13 @@ machine select_rule_c_op(
 public machine try_fold_mov_into_alu_or_cmp(
     load: GprMemLoadResult,
     bytes: @[u8],
-    dst_dead_after: bool
+    dst_dead_after: bool8
 ) -> EncodedInsn16 {
     mutable out: [u8; 16];
     match !load.matched || bytes.length < 2u64 {
         true -> EncodedInsn16 { len: 0u8, bytes: out },
         false -> {
-            let has_rex: bool = (bytes[0u64] & 0xf0u8) == 0x40u8;
+            let has_rex: bool8 = (bytes[0u64] & 0xf0u8) == 0x40u8;
             let rex: u8 = match has_rex {
                 true -> bytes[0u64],
                 false -> 0u8
@@ -1361,13 +1361,13 @@ public machine try_fold_mov_into_alu_or_cmp(
                 true -> 1u64,
                 false -> 0u64
             };
-            let is_64: bool = (rex & 0x08u8) != 0u8;
+            let is_64: bool8 = (rex & 0x08u8) != 0u8;
             match is_64 != load.is_64 || op_idx >= bytes.length {
                 true -> EncodedInsn16 { len: 0u8, bytes: out },
                 false -> {
                     let op: u8 = bytes[op_idx];
                     let after_op: u64 = op_idx + 1u64;
-                    let is_two_byte_imul: bool = op == 0x0fu8 && after_op < bytes.length && bytes[after_op] == 0xafu8;
+                    let is_two_byte_imul: bool8 = op == 0x0fu8 && after_op < bytes.length && bytes[after_op] == 0xafu8;
                     match op == 0x0fu8 && !is_two_byte_imul {
                         true -> EncodedInsn16 { len: 0u8, bytes: out },
                         false -> {
@@ -1424,9 +1424,9 @@ public machine try_fold_mov_into_alu_or_cmp(
                                                         }
                                                     },
                                                 false -> {
-                                                    let is_rm_dst: bool = op == 0x01u8 || op == 0x09u8 || op == 0x21u8 || op == 0x29u8 || op == 0x31u8
+                                                    let is_rm_dst: bool8 = op == 0x01u8 || op == 0x09u8 || op == 0x21u8 || op == 0x29u8 || op == 0x31u8
                                                         || op == 0x39u8;
-                                                    let is_reg_dst: bool = op == 0x03u8 || op == 0x0bu8 || op == 0x23u8 || op == 0x2bu8 || op == 0x33u8
+                                                    let is_reg_dst: bool8 = op == 0x03u8 || op == 0x0bu8 || op == 0x23u8 || op == 0x2bu8 || op == 0x33u8
                                                         || op == 0x3bu8 || op == 0x0fu8 || op == 0x69u8 || op == 0x6bu8;
                                                     match !is_rm_dst && !is_reg_dst {
                                                         true -> EncodedInsn16 { len: 0u8, bytes: out },
@@ -1440,7 +1440,7 @@ public machine try_fold_mov_into_alu_or_cmp(
                                                                 false -> rm
                                                             };
                                                             let sel: RuleCSelect = select_rule_c_op(op, lhs, rhs, load.dst);
-                                                            let replaces_load: bool = imm_len != 0u64 && sel.new_reg == load.dst;
+                                                            let replaces_load: bool8 = imm_len != 0u64 && sel.new_reg == load.dst;
                                                             match !sel.matched || (!replaces_load && !dst_dead_after) {
                                                                 true -> EncodedInsn16 { len: 0u8, bytes: out },
                                                                 false -> {
@@ -1509,7 +1509,7 @@ public machine fold_mov_into_alu_or_cmp_pair(
     live_gpr_after: u16
 ) -> EncodedInsn16 {
     let load: GprMemLoadResult = match_mov_mem_to_gpr(load_bytes);
-    let dst_dead_after: bool = load.matched && load.dst != 4u8 && load.dst < 16u8 && (live_gpr_after & (1u16 << (load.dst as u16))) == 0u16;
+    let dst_dead_after: bool8 = load.matched && load.dst != 4u8 && load.dst < 16u8 && (live_gpr_after & (1u16 << (load.dst as u16))) == 0u16;
     try_fold_mov_into_alu_or_cmp(load, consumer_bytes, dst_dead_after)
 }
 
@@ -1522,24 +1522,24 @@ public machine fold_mov_into_alu_or_cmp_pair(
 // =========================================================================
 
 public data RegPairMatch [copy] {
-    matched: bool;
+    matched: bool8;
     src: u8;
     dst: u8;
 }
 
 public data SumLeaMatch [copy] {
-    matched: bool;
+    matched: bool8;
     dst: u8;
     base: u8;
     index: u8;
 }
 
 public data CarryRowLiveness [copy] {
-    is_barrier: bool;
+    is_barrier: bool8;
     reads_gpr: u16;
     writes_gpr: u16;
-    reads_flags: bool;
-    writes_flags: bool;
+    reads_flags: bool8;
+    writes_flags: bool8;
 }
 
 public machine match_mov_r64_r64(
@@ -1616,7 +1616,7 @@ public machine match_sum_lea(
                             let sib: u8 = parsed.addr.sib;
                             let index: u8 = ((sib >> 3u8) & 7u8) | ((parsed.addr.rex_x & 1u8) * 8u8);
                             let base: u8 = (sib & 7u8) | ((parsed.addr.rex_b & 1u8) * 8u8);
-                            let zero_disp: bool = parsed.addr.disp0 == 0u8 && parsed.addr.disp1 == 0u8 && parsed.addr.disp2 == 0u8 && parsed.addr.disp3 == 0u8;
+                            let zero_disp: bool8 = parsed.addr.disp0 == 0u8 && parsed.addr.disp1 == 0u8 && parsed.addr.disp2 == 0u8 && parsed.addr.disp3 == 0u8;
                             match (sib >> 6u8) != 0u8 || index == 4u8 || !zero_disp || (parsed.addr.mod_bits == 0u8 && (sib & 7u8) == 5u8) {
                                 true -> SumLeaMatch { matched: false, dst: 0u8, base: 0u8, index: 0u8 },
                                 false -> SumLeaMatch {
@@ -1721,7 +1721,7 @@ machine carry_is_gpr_dead_from(
     idx: u64,
     reg_bit: u16,
     live_at_end: u16
-) -> bool
+) -> bool8
     requires idx <= rows.length && liveness.length >= rows.length
     terminates by rows.length - idx {
     match idx >= rows.length {
@@ -1748,8 +1748,8 @@ machine carry_is_flags_dead_from(
     rows: @[PeepholeSpanRow],
     liveness: @[CarryRowLiveness],
     idx: u64,
-    flags_dead_at_end: bool
-) -> bool
+    flags_dead_at_end: bool8
+) -> bool8
     requires idx <= rows.length && liveness.length >= rows.length
     terminates by rows.length - idx {
     match idx >= rows.length {
@@ -1793,12 +1793,12 @@ machine carry_find_consumer(
                 true -> carry_find_consumer(rows, liveness, idx + 1u64, tmp_bit, rem_steps - 1u64),
                 false -> {
                     let rlen: u64 = carry_row_len(row);
-                    let is_candidate: bool = match_sum_lea(@row.bytes[0u64..rlen]).matched || match_sub_r64_r64(@row.bytes[0u64..rlen]).matched;
+                    let is_candidate: bool8 = match_sum_lea(@row.bytes[0u64..rlen]).matched || match_sub_r64_r64(@row.bytes[0u64..rlen]).matched;
                     match is_candidate {
                         true -> idx,
                         false -> {
                             let d: CarryRowLiveness = liveness[idx];
-                            let blocked: bool = d.is_barrier || d.reads_flags || d.writes_flags || ((d.reads_gpr | d.writes_gpr) & tmp_bit) != 0u16;
+                            let blocked: bool8 = d.is_barrier || d.reads_flags || d.writes_flags || ((d.reads_gpr | d.writes_gpr) & tmp_bit) != 0u16;
                             match blocked {
                                 true -> rows.length,
                                 false -> carry_find_consumer(rows, liveness, idx + 1u64, tmp_bit, rem_steps - 1u64)
@@ -1817,7 +1817,7 @@ machine carry_range_touches_reg(
     idx: u64,
     end_idx: u64,
     reg_bit: u16
-) -> bool
+) -> bool8
     requires idx <= end_idx && end_idx <= rows.length && liveness.length >= rows.length
     terminates by end_idx - idx {
     match idx >= end_idx {
@@ -1837,7 +1837,7 @@ machine carry_range_touches_reg(
 }
 
 data CarryPairMatch [copy] {
-    matched: bool;
+    matched: bool8;
     op: u8;
     h: u8;
     x: u8;
@@ -1848,9 +1848,9 @@ machine try_fuse_carry_at(
     rows: @mutable [PeepholeSpanRow],
     liveness: @[CarryRowLiveness],
     i: u64,
-    flags_dead: bool,
+    flags_dead: bool8,
     live_gpr_at_end: u16
-) -> bool
+) -> bool8
     requires i < rows.length && liveness.length >= rows.length {
     let row_i: PeepholeSpanRow = rows[i];
     let rlen_i: u64 = carry_row_len(row_i);
@@ -1906,9 +1906,9 @@ machine try_fuse_carry_at(
                                                     let rlen_j: u64 = carry_row_len(row_j);
                                                     let sum_j: SumLeaMatch = match_sum_lea(@row_j.bytes[0u64..rlen_j]);
                                                     let sub_j: RegPairMatch = match_sub_r64_r64(@row_j.bytes[0u64..rlen_j]);
-                                                    let is_single_add: bool = sum_j.matched && (sum_j.base == tmp || sum_j.index == tmp);
-                                                    let is_single_sub: bool = !is_single_add && sub_j.matched && sub_j.src == tmp;
-                                                    let single_ok: bool = match is_single_add || is_single_sub {
+                                                    let is_single_add: bool8 = sum_j.matched && (sum_j.base == tmp || sum_j.index == tmp);
+                                                    let is_single_sub: bool8 = !is_single_add && sub_j.matched && sub_j.src == tmp;
+                                                    let single_ok: bool8 = match is_single_add || is_single_sub {
                                                         false -> false,
                                                         true -> {
                                                             let s_dst: u8 = match is_single_add {
@@ -1927,7 +1927,7 @@ machine try_fuse_carry_at(
                                                                 true -> 0xd0u8,
                                                                 false -> 0xd8u8
                                                             };
-                                                            let can_single: bool = (s_src == s_dst || first == j) && s_src != tmp && s_src != 4u8
+                                                            let can_single: bool8 = (s_src == s_dst || first == j) && s_src != tmp && s_src != 4u8
                                                                 && s_dst != 4u8 && tmp != 4u8 && (s_dst == tmp || carry_is_gpr_dead_from(
                                                                 @rows[..],
                                                                 liveness,
@@ -1960,9 +1960,9 @@ machine try_fuse_carry_at(
                                                                     let rlen_k: u64 = carry_row_len(row_k);
                                                                     let sum_k: SumLeaMatch = match_sum_lea(@row_k.bytes[0u64..rlen_k]);
                                                                     let sub_k: RegPairMatch = match_sub_r64_r64(@row_k.bytes[0u64..rlen_k]);
-                                                                    let sum_pair_match: bool = sum_j.matched && sum_k.matched && ((sum_k.base == sum_j.dst
+                                                                    let sum_pair_match: bool8 = sum_j.matched && sum_k.matched && ((sum_k.base == sum_j.dst
                                                                         && sum_k.index == tmp) || (sum_k.base == tmp && sum_k.index == sum_j.dst));
-                                                                    let three_addr_done: bool = match sum_pair_match {
+                                                                    let three_addr_done: bool8 = match sum_pair_match {
                                                                         false -> false,
                                                                         true -> {
                                                                             let h3: u8 = sum_j.dst;
@@ -1970,7 +1970,7 @@ machine try_fuse_carry_at(
                                                                             let r3: u8 = sum_j.index;
                                                                             let dst3: u8 = sum_k.dst;
                                                                             let h3_bit: u16 = carry_gpr_bit(h3);
-                                                                            let can_three_addr: bool = h3 != l3 && h3 != r3 && tmp != 4u8 && h3 != 4u8
+                                                                            let can_three_addr: bool8 = h3 != l3 && h3 != r3 && tmp != 4u8 && h3 != 4u8
                                                                                 && l3 != 4u8 && r3 != 4u8 && dst3 != 4u8 && h3 != tmp && l3 != tmp
                                                                                 && r3 != tmp && carry_next_non_empty(@rows[..], j + 1u64) == k
                                                                                 && (dst3 == tmp || carry_is_gpr_dead_from(
@@ -2062,14 +2062,14 @@ machine try_fuse_carry_at(
                                                                                 true -> false,
                                                                                 false -> {
                                                                                     let h_bit: u16 = carry_gpr_bit(pair.h);
-                                                                                    let touched_mid: bool = carry_range_touches_reg(
+                                                                                    let touched_mid: bool8 = carry_range_touches_reg(
                                                                                         @rows[..],
                                                                                         liveness,
                                                                                         j + 1u64,
                                                                                         k,
                                                                                         h_bit
                                                                                     );
-                                                                                    let can_two_step: bool = !touched_mid && tmp != 4u8 && pair.h != 4u8
+                                                                                    let can_two_step: bool8 = !touched_mid && tmp != 4u8 && pair.h != 4u8
                                                                                         && pair.x != 4u8 && pair.dst != 4u8 && tmp != pair.h && tmp != pair.x
                                                                                         && (pair.dst == tmp || carry_is_gpr_dead_from(
                                                                                         @rows[..],
@@ -2128,16 +2128,16 @@ machine fuse_carry_window_loop(
     rows: @mutable [PeepholeSpanRow],
     liveness: @[CarryRowLiveness],
     idx: u64,
-    flags_dead: bool,
+    flags_dead: bool8,
     live_gpr_at_end: u16,
-    any_changed: bool
-) -> bool
+    any_changed: bool8
+) -> bool8
     requires idx <= rows.length && liveness.length >= rows.length
     terminates by rows.length - idx {
     match idx >= rows.length {
         true -> any_changed,
         false -> {
-            let step: bool = try_fuse_carry_at(rows, liveness, idx, flags_dead, live_gpr_at_end);
+            let step: bool8 = try_fuse_carry_at(rows, liveness, idx, flags_dead, live_gpr_at_end);
             fuse_carry_window_loop(rows, liveness, idx + 1u64, flags_dead, live_gpr_at_end, any_changed || step)
         }
     }
@@ -2146,9 +2146,9 @@ machine fuse_carry_window_loop(
 public machine fuse_carry_window(
     rows: @mutable [PeepholeSpanRow],
     liveness: @[CarryRowLiveness],
-    flags_dead: bool,
+    flags_dead: bool8,
     live_gpr_at_end: u16
-) -> bool
+) -> bool8
     requires liveness.length >= rows.length {
     fuse_carry_window_loop(rows, liveness, 0u64, flags_dead, live_gpr_at_end, false)
 }
@@ -2174,12 +2174,12 @@ public data VexMemEffectResult [copy] {
 }
 
 public data VexGprReadsResult [copy] {
-    valid: bool;
+    valid: bool8;
     gpr_reads: u16;
 }
 
 public data VexVecUseDefResult [copy] {
-    valid: bool;
+    valid: bool8;
     reads: u16;
     writes: u16;
 }
@@ -2226,10 +2226,10 @@ public machine vex_simd_mem_op_imm_len(
 ) -> u8 {
     match map {
         1u8 -> {
-            let is_move: bool = opcode == 0x10u8 || opcode == 0x11u8 || opcode == 0x12u8 || opcode == 0x13u8 || opcode == 0x16u8 || opcode == 0x17u8
+            let is_move: bool8 = opcode == 0x10u8 || opcode == 0x11u8 || opcode == 0x12u8 || opcode == 0x13u8 || opcode == 0x16u8 || opcode == 0x17u8
                 || opcode == 0x28u8 || opcode == 0x29u8 || opcode == 0x6eu8 || opcode == 0x6fu8 || opcode == 0x7eu8 || opcode == 0x7fu8 || opcode == 0xd6u8;
-            let is_fp_arith: bool = opcode >= 0x58u8 && opcode <= 0x5fu8;
-            let is_packed_int: bool = pp == 1u8 && ((opcode >= 0x60u8 && opcode <= 0x6du8) || (opcode >= 0x74u8 && opcode <= 0x76u8) || opcode == 0xd4u8
+            let is_fp_arith: bool8 = opcode >= 0x58u8 && opcode <= 0x5fu8;
+            let is_packed_int: bool8 = pp == 1u8 && ((opcode >= 0x60u8 && opcode <= 0x6du8) || (opcode >= 0x74u8 && opcode <= 0x76u8) || opcode == 0xd4u8
                 || opcode == 0xd5u8 || (opcode >= 0xd8u8 && opcode <= 0xe0u8) || (opcode >= 0xe3u8 && opcode <= 0xebu8) || (opcode >= 0xecu8 && opcode <= 0xefu8)
                 || (opcode >= 0xf4u8 && opcode <= 0xf6u8) || (opcode >= 0xf8u8 && opcode <= 0xfeu8));
             match is_move || is_fp_arith || is_packed_int {
@@ -2262,7 +2262,7 @@ public machine vex_simd_mem_op_imm_len(
 machine is_vex_map1_mem_only_or_gpr_reg(
     map: u8,
     opcode: u8
-) -> bool {
+) -> bool8 {
     map == 1u8 && (opcode == 0x13u8 || opcode == 0x17u8 || opcode == 0x6eu8 || opcode == 0x7eu8 || opcode == 0xe7u8)
 }
 
@@ -2299,7 +2299,7 @@ public machine classify_vex_simd_mem(
                             match !parsed.valid || parsed.end_idx > bytes.length || bytes.length - parsed.end_idx != (expected_imm as u64) {
                                 true -> unknown,
                                 false -> {
-                                    let is_store: bool = (vp.vex.map == 1u8 && (vp.vex.opcode == 0x11u8 || vp.vex.opcode == 0x13u8 || vp.vex.opcode == 0x17u8
+                                    let is_store: bool8 = (vp.vex.map == 1u8 && (vp.vex.opcode == 0x11u8 || vp.vex.opcode == 0x13u8 || vp.vex.opcode == 0x17u8
                                         || vp.vex.opcode == 0x29u8 || vp.vex.opcode == 0x7fu8 || vp.vex.opcode == 0xd6u8)) || (vp.vex.map == 1u8
                                         && vp.vex.pp == 1u8 && (vp.vex.opcode == 0x7eu8 || vp.vex.opcode == 0xe7u8)) || (vp.vex.map == 3u8 && (vp.vex.opcode == 0x19u8
                                         || vp.vex.opcode == 0x39u8));
@@ -2307,7 +2307,7 @@ public machine classify_vex_simd_mem(
                                         true -> none_or_load,
                                         false -> {
                                             let a: MemAddr = parsed.addr;
-                                            let is_rsp_direct: bool = a.rm_low == 4u8 && a.has_sib && (a.sib & 7u8) == 4u8 && ((a.sib >> 3u8) & 7u8) == 4u8
+                                            let is_rsp_direct: bool8 = a.rm_low == 4u8 && a.has_sib && (a.sib & 7u8) == 4u8 && ((a.sib >> 3u8) & 7u8) == 4u8
                                                 && a.rex_b == 0u8 && a.rex_x == 0u8;
                                             match !is_rsp_direct {
                                                 true -> store_other,
@@ -2394,7 +2394,7 @@ public machine decode_vex_vec_use_def(
         false -> {
             let vex: VexPrefix = vp.vex;
             let modrm: u8 = bytes[vex.modrm_idx];
-            let is_reg: bool = (modrm >> 6u8) == 3u8;
+            let is_reg: bool8 = (modrm >> 6u8) == 3u8;
             let reg: u8 = ((modrm >> 3u8) & 7u8) | ((vex.r & 1u8) << 3u8);
             let rm_reg: u8 = (modrm & 7u8) | ((vex.b & 1u8) << 3u8);
             // `vpshufd`/`vpshuflw`/`vpshufhw` (`map 1, 0x70`, imm8).
@@ -2431,7 +2431,7 @@ public machine decode_vex_vec_use_def(
                             match expected_imm == VEX_IMM_NONE {
                                 true -> invalid,
                                 false -> {
-                                    let len_ok: bool = match is_reg {
+                                    let len_ok: bool8 = match is_reg {
                                         true -> bytes.length - vex.modrm_idx == 1u64 + (expected_imm as u64),
                                         false -> {
                                             let parsed: MemAddrResult = parse_mem_addr(bytes, vex.modrm_idx, vex.x, vex.b);
@@ -2452,29 +2452,29 @@ public machine decode_vex_vec_use_def(
 
     machine decode_vex_body(
         vex: VexPrefix,
-        is_reg: bool,
+        is_reg: bool8,
         reg: u8,
         rm_reg: u8
     ) -> VexVecUseDefResult {
         let invalid: VexVecUseDefResult = VexVecUseDefResult { valid: false, reads: 0u16, writes: 0u16 };
-        let is_pure_mem_store: bool = !is_reg && ((vex.map == 1u8 && (vex.opcode == 0x11u8 || vex.opcode == 0x13u8 || vex.opcode == 0x17u8 || vex.opcode == 0x29u8
+        let is_pure_mem_store: bool8 = !is_reg && ((vex.map == 1u8 && (vex.opcode == 0x11u8 || vex.opcode == 0x13u8 || vex.opcode == 0x17u8 || vex.opcode == 0x29u8
             || vex.opcode == 0x7fu8 || vex.opcode == 0xd6u8)) || (vex.map == 1u8 && vex.pp == 1u8 && vex.opcode == 0xe7u8));
-        let is_vmovdq_store: bool = vex.map == 1u8 && vex.opcode == 0x7eu8 && vex.pp == 1u8;
-        let is_vextract128: bool = vex.map == 3u8 && (vex.opcode == 0x19u8 || vex.opcode == 0x39u8);
-        let is_vmovd_load: bool = vex.map == 1u8 && vex.opcode == 0x6eu8 && vex.pp == 1u8 && vex.vvvv == 0u8;
-        let is_vmovq_load: bool = vex.map == 1u8 && vex.opcode == 0x7eu8 && vex.pp == 2u8 && vex.vvvv == 0u8;
-        let is_pure_mem_load: bool = !is_reg && vex.map == 1u8 && vex.vvvv == 0u8 && (vex.opcode == 0x10u8 || vex.opcode == 0x28u8 || vex.opcode == 0x6fu8);
-        let is_scalar_merge_10: bool = is_reg && vex.map == 1u8 && vex.opcode == 0x10u8 && (vex.pp == 2u8 || vex.pp == 3u8);
-        let is_scalar_merge_11: bool = is_reg && vex.map == 1u8 && vex.opcode == 0x11u8 && (vex.pp == 2u8 || vex.pp == 3u8);
-        let is_reg_move_rm_to_reg: bool = is_reg && vex.map == 1u8 && vex.vvvv == 0u8 && (((vex.opcode == 0x10u8 || vex.opcode == 0x28u8) && (vex.pp == 0u8
+        let is_vmovdq_store: bool8 = vex.map == 1u8 && vex.opcode == 0x7eu8 && vex.pp == 1u8;
+        let is_vextract128: bool8 = vex.map == 3u8 && (vex.opcode == 0x19u8 || vex.opcode == 0x39u8);
+        let is_vmovd_load: bool8 = vex.map == 1u8 && vex.opcode == 0x6eu8 && vex.pp == 1u8 && vex.vvvv == 0u8;
+        let is_vmovq_load: bool8 = vex.map == 1u8 && vex.opcode == 0x7eu8 && vex.pp == 2u8 && vex.vvvv == 0u8;
+        let is_pure_mem_load: bool8 = !is_reg && vex.map == 1u8 && vex.vvvv == 0u8 && (vex.opcode == 0x10u8 || vex.opcode == 0x28u8 || vex.opcode == 0x6fu8);
+        let is_scalar_merge_10: bool8 = is_reg && vex.map == 1u8 && vex.opcode == 0x10u8 && (vex.pp == 2u8 || vex.pp == 3u8);
+        let is_scalar_merge_11: bool8 = is_reg && vex.map == 1u8 && vex.opcode == 0x11u8 && (vex.pp == 2u8 || vex.pp == 3u8);
+        let is_reg_move_rm_to_reg: bool8 = is_reg && vex.map == 1u8 && vex.vvvv == 0u8 && (((vex.opcode == 0x10u8 || vex.opcode == 0x28u8) && (vex.pp == 0u8
             || vex.pp == 1u8)) || (vex.opcode == 0x6fu8 && (vex.pp == 1u8 || vex.pp == 2u8)));
-        let is_reg_move_reg_to_rm: bool = is_reg && vex.map == 1u8 && vex.vvvv == 0u8 && (((vex.opcode == 0x11u8 || vex.opcode == 0x29u8) && (vex.pp == 0u8
+        let is_reg_move_reg_to_rm: bool8 = is_reg && vex.map == 1u8 && vex.vvvv == 0u8 && (((vex.opcode == 0x11u8 || vex.opcode == 0x29u8) && (vex.pp == 0u8
             || vex.pp == 1u8)) || (vex.opcode == 0x7fu8 && (vex.pp == 1u8 || vex.pp == 2u8)));
-        let is_vpxor_zero: bool = is_reg && vex.map == 1u8 && vex.opcode == 0xefu8 && vex.pp == 1u8 && vex.vvvv == rm_reg;
-        let is_unary_2op: bool = vex.vvvv == 0u8 && ((vex.map == 2u8 && ((vex.opcode >= 0x1cu8 && vex.opcode <= 0x1eu8) || (vex.opcode >= 0x20u8
+        let is_vpxor_zero: bool8 = is_reg && vex.map == 1u8 && vex.opcode == 0xefu8 && vex.pp == 1u8 && vex.vvvv == rm_reg;
+        let is_unary_2op: bool8 = vex.vvvv == 0u8 && ((vex.map == 2u8 && ((vex.opcode >= 0x1cu8 && vex.opcode <= 0x1eu8) || (vex.opcode >= 0x20u8
             && vex.opcode <= 0x25u8) || (vex.opcode >= 0x30u8 && vex.opcode <= 0x35u8) || vex.opcode == 0x58u8 || vex.opcode == 0x59u8 || vex.opcode == 0x78u8
             || vex.opcode == 0x79u8)) || (vex.map == 3u8 && (vex.opcode == 0x00u8 || vex.opcode == 0x01u8)));
-        let is_3op_alu: bool = (vex.map == 1u8 && ((vex.opcode >= 0x58u8 && vex.opcode <= 0x5fu8) || (vex.opcode >= 0x60u8 && vex.opcode <= 0x6du8)
+        let is_3op_alu: bool8 = (vex.map == 1u8 && ((vex.opcode >= 0x58u8 && vex.opcode <= 0x5fu8) || (vex.opcode >= 0x60u8 && vex.opcode <= 0x6du8)
             || (vex.opcode >= 0x74u8 && vex.opcode <= 0x76u8) || vex.opcode == 0xc6u8 || vex.opcode == 0xd4u8 || vex.opcode == 0xd5u8 || (vex.opcode >= 0xd8u8
             && vex.opcode <= 0xe0u8) || (vex.opcode >= 0xe3u8 && vex.opcode <= 0xe6u8) || (vex.opcode >= 0xe8u8 && vex.opcode <= 0xefu8) || (vex.opcode >= 0xf4u8
             && vex.opcode <= 0xf6u8) || (vex.opcode >= 0xf8u8 && vex.opcode <= 0xfeu8))) || (vex.map == 2u8 && (vex.opcode == 0x00u8 || vex.opcode == 0x04u8
@@ -2549,7 +2549,7 @@ public machine decode_vex_vec_use_def(
 // --- #24548 Copied legacy SSE2 packed-shift VEX promotion ---
 
 public data Legacy660fRegReg [copy] {
-    valid: bool;
+    valid: bool8;
     opcode: u8;
     rex: u8;
     reg: u8;
@@ -2558,7 +2558,7 @@ public data Legacy660fRegReg [copy] {
 }
 
 public data PromotedVexBytes [copy] {
-    promoted: bool;
+    promoted: bool8;
     length: u64;
     bytes: [u8; 16];
 }
@@ -2579,7 +2579,7 @@ machine parse_legacy_66_0f_reg_reg(
         true -> invalid,
         false -> {
             let after_66: u64 = cursor + 1u64;
-            let has_rex: bool = after_66 < bytes.length && (bytes[after_66] & 0xf0u8) == 0x40u8;
+            let has_rex: bool8 = after_66 < bytes.length && (bytes[after_66] & 0xf0u8) == 0x40u8;
             let rex: u8 = match has_rex {
                 true -> bytes[after_66],
                 false -> 0u8
@@ -2620,14 +2620,14 @@ machine parse_legacy_66_0f_reg_reg(
 machine is_packed_imm_shift(
     opcode: u8,
     extension: u8
-) -> bool {
+) -> bool8 {
     ((opcode == 0x71u8 || opcode == 0x72u8) && (extension == 2u8 || extension == 4u8 || extension == 6u8)) || (opcode == 0x73u8 && (extension == 2u8
         || extension == 3u8 || extension == 6u8 || extension == 7u8))
 }
 
 machine is_packed_reg_shift_opcode(
     opcode: u8
-) -> bool {
+) -> bool8 {
     (opcode >= 0xd1u8 && opcode <= 0xd3u8) || opcode == 0xe1u8 || opcode == 0xe2u8 || (opcode >= 0xf1u8 && opcode <= 0xf3u8)
 }
 
@@ -2651,8 +2651,8 @@ public machine try_promote_copied_shift(
                     let destination: u8 = copy_inst.reg;
                     let source: u8 = copy_inst.rm;
                     let tail_len: u64 = bytes.length - shift_inst.next_cursor;
-                    let is_imm_match: bool = tail_len == 1u64 && shift_inst.rm == destination && is_packed_imm_shift(shift_inst.opcode, shift_inst.reg);
-                    let is_reg_match: bool = tail_len == 0u64 && shift_inst.reg == destination && is_packed_reg_shift_opcode(shift_inst.opcode);
+                    let is_imm_match: bool8 = tail_len == 1u64 && shift_inst.rm == destination && is_packed_imm_shift(shift_inst.opcode, shift_inst.reg);
+                    let is_reg_match: bool8 = tail_len == 0u64 && shift_inst.reg == destination && is_packed_reg_shift_opcode(shift_inst.opcode);
                     match is_imm_match {
                         true -> {
                             mutable out_bytes: [u8; 16];

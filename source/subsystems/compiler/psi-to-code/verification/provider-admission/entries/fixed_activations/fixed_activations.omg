@@ -110,14 +110,14 @@ public data FixedCase3 [copy] {
 
 public data FieldLayout [copy] {
     field_id: u64;
-    erased: bool;
+    erased: bool8;
     byte_offset: u64;
     byte_size: u64;
 }
 
 public data CaseLayout [copy] {
     case_id: u64;
-    has_tag: bool;
+    has_tag: bool8;
     tag_value: u64;
     field_count: u64;
     fields: [FieldLayout; 4];
@@ -125,11 +125,11 @@ public data CaseLayout [copy] {
 
 public data StructuralTypeInfo [copy] {
     type_id: u64;
-    is_borrowed_byte_carrier: bool;
-    has_physical_shape: bool;
+    is_borrowed_byte_carrier: bool8;
+    has_physical_shape: bool8;
     shape_bytes: u64;
     shape_align: u64;
-    has_sum_layout: bool;
+    has_sum_layout: bool8;
     discriminant: u64;
     tag_byte_offset: u64;
     tag_byte_size: u64;
@@ -155,7 +155,7 @@ public data ActivationShapeSpec [copy] {
     case1_id: u64;
     case1_field_count: u64;
     case1_roles: [u64; 3];
-    has_case2: bool;
+    has_case2: bool8;
     case2_id: u64;
     case2_field_count: u64;
     case2_roles: [u64; 3];
@@ -175,9 +175,9 @@ public data BoundaryDecl [copy] {
     result_kind: u64;
     result_scalar_bytes: u64; // 0 == unclosed
     result_struct_type: u64;
-    abi_transport_ok: bool;
-    policy_allowed: bool;
-    in_builtin_catalog: bool;
+    abi_transport_ok: bool8;
+    policy_allowed: bool8;
+    in_builtin_catalog: bool8;
     shape_spec: ActivationShapeSpec;
 }
 
@@ -190,7 +190,7 @@ public data CallSignatureResult [copy] {
     status: u64;
     param_count: u64;
     param_bytes: [u64; 8];
-    has_result: bool;
+    has_result: bool8;
     result_bytes: u64;
 }
 
@@ -198,8 +198,8 @@ public data SettledActivation [copy] {
     boundary_id: u64;
     activation_op: u64;
     worker_machine: u64;
-    progress: bool;
-    mutable_access: bool;
+    progress: bool8;
+    mutable_access: bool8;
     tag: FixedField;
     anchor: FixedField;
     reply_bytes: u64;
@@ -214,7 +214,7 @@ public data SettleInput [copy] {
     scalar_ref_bytes: u64;
     scalar_ref_addr_offset: u64;
     scalar_ref_addr_bytes: u64;
-    catalog_valid: bool;
+    catalog_valid: bool8;
     type_count: u64;
     types: [StructuralTypeInfo; 16];
     boundary_count: u64;
@@ -227,7 +227,7 @@ public data SettleResult [copy] {
     status: u64;
     settled_count: u64;
     settled: [SettledActivation; 16];
-    fast_path_skipped: bool;
+    fast_path_skipped: bool8;
 }
 
 // =========================================================================
@@ -236,7 +236,7 @@ public data SettleResult [copy] {
 
 public machine profile_supports_fixed_activation(
     profile: u64
-) -> bool {
+) -> bool8 {
     profile >= PROFILE_LINUX_X64 && profile <= PROFILE_WASM64_FREESTANDING
 }
 
@@ -244,7 +244,7 @@ machine has_any_owned_activation(
     bounds: @[BoundaryDecl],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= bounds.length
     terminates by n - i {
     transition i < n {
@@ -300,7 +300,7 @@ machine reached_contains(
     i: u64,
     n: u64,
     bid: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= arr.length
     terminates by n - i {
     transition i < n {
@@ -966,7 +966,7 @@ machine settle_ops_loop(
     ops_n: u64,
     bounds_n: u64,
     types_n: u64,
-    profile_ok: bool,
+    profile_ok: bool8,
     reached: @mutable [u64],
     reached_len: @mutable u64,
     out: @mutable SettleResult
@@ -1095,7 +1095,7 @@ public machine settle_fixed_activations(
                 _ -> {
                     let ops_n: u64 = input.op_count;
                     let types_n: u64 = input.type_count;
-                    let profile_ok: bool = profile_supports_fixed_activation(input.profile);
+                    let profile_ok: bool8 = profile_supports_fixed_activation(input.profile);
                     mutable reached: [u64; 16];
                     mutable reached_len: u64 = 0;
                     let st: u64 = settle_ops_loop(input, 0, ops_n, bounds_n, types_n, profile_ok, @mutable reached[..], @mutable reached_len, @mutable out);
@@ -1184,7 +1184,7 @@ machine fa_types_sorted(
     order: @[u64],
     n: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires n <= order.length && idx <= n
     terminates by n - idx {
     transition n > 1u64 && idx < n - 1u64 {
@@ -1334,7 +1334,7 @@ machine fa_bounds_sorted(
     order: @[u64],
     n: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires n <= order.length && idx <= n
     terminates by n - idx {
     transition n > 1u64 && idx < n - 1u64 {
@@ -2055,7 +2055,7 @@ machine fa_settle_ops_unbounded(
     boundary_order: @[u64],
     ops: @[PlanOp],
     owned_activation_count: u64,
-    profile_ok: bool,
+    profile_ok: bool8,
     seen_boundaries: @mutable [u8],
     out_settled: @mutable [SettledActivation],
     idx: u64,
@@ -2293,7 +2293,7 @@ public machine settle_fixed_activations_unbounded(
                                 false -> {}
                             };
                             fa_zero_u8(seen_boundaries, bn, 0u64);
-                            let profile_ok: bool = profile_supports_fixed_activation(config.profile);
+                            let profile_ok: bool8 = profile_supports_fixed_activation(config.profile);
                             fa_settle_ops_unbounded(
                                 config,
                                 types,
@@ -2338,9 +2338,9 @@ public data CsrStructuralType [copy] {
     cases_len: u64;
     record_fields_start: u64;
     record_fields_len: u64;
-    is_borrowed_byte_carrier: bool;
-    has_physical_shape: bool;
-    has_sum_layout: bool;
+    is_borrowed_byte_carrier: bool8;
+    has_physical_shape: bool8;
+    has_sum_layout: bool8;
 }
 
 public data CsrCaseLayout [copy] {
@@ -2348,7 +2348,7 @@ public data CsrCaseLayout [copy] {
     tag_value: u64;
     fields_start: u64;
     fields_len: u64;
-    has_tag: bool;
+    has_tag: bool8;
 }
 
 public data CsrBoundaryDecl [copy] {
@@ -2364,9 +2364,9 @@ public data CsrBoundaryDecl [copy] {
     result_scalar_bytes: u64;
     result_struct_type: u64;
     shape_spec: ActivationShapeSpec;
-    abi_transport_ok: bool;
-    policy_allowed: bool;
-    in_builtin_catalog: bool;
+    abi_transport_ok: bool8;
+    policy_allowed: bool8;
+    in_builtin_catalog: bool8;
 }
 
 data CsrCallSignatureSummary [copy] {
@@ -2375,14 +2375,14 @@ data CsrCallSignatureSummary [copy] {
     param_1_bytes: u64;
     param_2_bytes: u64;
     result_bytes: u64;
-    has_result: bool;
+    has_result: bool8;
 }
 
 machine fa_csr_types_strictly_sorted(
     types: @[CsrStructuralType],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= types.length
     terminates by n - i {
     transition i < n {
@@ -2507,7 +2507,7 @@ machine fa_csr_key_idx_is_sorted(
     arr: @[FaKeyIndex],
     i: u64,
     n: u64
-) -> bool
+) -> bool8
     requires i <= n && n <= arr.length
     terminates by n - i {
     transition i < n {
@@ -2580,7 +2580,7 @@ machine fa_csr_bsearch_types_direct(
 
 machine fa_csr_lookup_type(
     types: @[CsrStructuralType],
-    types_direct: bool,
+    types_direct: bool8,
     type_idx: @[FaKeyIndex],
     target: u64
 ) -> u64
@@ -2660,7 +2660,7 @@ machine fa_csr_build_sig_params(
     sc_i: u64,
     st_i: u64,
     types: @[CsrStructuralType],
-    types_direct: bool,
+    types_direct: bool8,
     type_idx: @[FaKeyIndex],
     pointer_size: u64,
     out: @mutable CsrCallSignatureSummary
@@ -2812,7 +2812,7 @@ machine fa_csr_build_sig(
     scalar_params: @[u64],
     struct_params: @[StructuralParamSpec],
     types: @[CsrStructuralType],
-    types_direct: bool,
+    types_direct: bool8,
     type_idx: @[FaKeyIndex],
     pointer_size: u64
 ) -> CsrCallSignatureSummary
@@ -2945,7 +2945,7 @@ machine fa_csr_find_case(
 
 machine fa_csr_extract_sum_tag(
     types: @[CsrStructuralType],
-    types_direct: bool,
+    types_direct: bool8,
     type_idx: @[FaKeyIndex],
     root: u64
 ) -> FieldExtractResult
@@ -2976,7 +2976,7 @@ machine fa_csr_extract_sum_tag(
 machine fa_csr_extract_anchor(
     config: @UnboundedSettleConfig,
     types: @[CsrStructuralType],
-    types_direct: bool,
+    types_direct: bool8,
     type_idx: @[FaKeyIndex],
     record_fields: @[FieldLayout],
     struct_params: @[StructuralParamSpec],
@@ -3083,7 +3083,7 @@ machine fa_csr_fill_case_roles(
 
 machine fa_csr_extract_fixed_case(
     types: @[CsrStructuralType],
-    types_direct: bool,
+    types_direct: bool8,
     type_idx: @[FaKeyIndex],
     cases: @[CsrCaseLayout],
     case_fields: @[FieldLayout],
@@ -3164,7 +3164,7 @@ machine fa_csr_extract_fixed_case(
 machine fa_csr_lower_action(
     config: @UnboundedSettleConfig,
     types: @[CsrStructuralType],
-    types_direct: bool,
+    types_direct: bool8,
     type_idx: @[FaKeyIndex],
     cases: @[CsrCaseLayout],
     case_fields: @[FieldLayout],
@@ -3416,7 +3416,7 @@ machine fa_csr_lower_action(
 machine fa_csr_settle_ops(
     config: @UnboundedSettleConfig,
     types: @[CsrStructuralType],
-    types_direct: bool,
+    types_direct: bool8,
     type_idx: @[FaKeyIndex],
     cases: @[CsrCaseLayout],
     case_fields: @[FieldLayout],
@@ -3428,7 +3428,7 @@ machine fa_csr_settle_ops(
     scalar_params: @[u64],
     struct_params: @[StructuralParamSpec],
     ops: @[PlanOp],
-    profile_ok: bool,
+    profile_ok: bool8,
     seen_active: @mutable [u8],
     out_settled: @mutable [SettledActivation],
     idx: u64,
@@ -3680,7 +3680,7 @@ public machine settle_fixed_activations_csr(
                             },
                         false -> {
                             let tn: u64 = types.length;
-                            let types_direct: bool = fa_csr_types_strictly_sorted(types, 0u64, tn);
+                            let types_direct: bool8 = fa_csr_types_strictly_sorted(types, 0u64, tn);
                             match !types_direct && type_idx_scratch.length < tn {
                                 true -> UnboundedSettleResult {
                                         status: FA_ERR_CAPACITY_EXCEEDED,
@@ -3708,7 +3708,7 @@ public machine settle_fixed_activations_csr(
                                             },
                                         false -> {
                                             fa_zero_u8(seen_active_scratch, collected, 0u64);
-                                            let profile_ok: bool = profile_supports_fixed_activation(config.profile);
+                                            let profile_ok: bool8 = profile_supports_fixed_activation(config.profile);
                                             fa_csr_settle_ops(
                                                 config,
                                                 types,

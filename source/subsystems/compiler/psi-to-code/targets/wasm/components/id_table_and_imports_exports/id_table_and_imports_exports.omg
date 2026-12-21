@@ -64,17 +64,17 @@ public data BoundaryParamSpec [copy] {
 }
 
 public data LoweredBoundarySignature [copy] {
-    ok: bool;
+    ok: bool8;
     param_types: [u64; 16];
     param_count: u64;
-    has_result: bool;
+    has_result: bool8;
     result_val_type: u64;
 }
 
 public data LoweredBoundarySignatureHeader [copy] {
-    ok: bool;
+    ok: bool8;
     param_count: u64;
-    has_result: bool;
+    has_result: bool8;
     result_val_type: u64;
 }
 
@@ -179,7 +179,7 @@ public machine insert_id(
 public machine flat_id_map_get(
     table: @FlatIdMapTable,
     target_key: u64,
-    found_ref: @mutable bool,
+    found_ref: @mutable bool8,
     value_ref: @mutable u64
 )
     reaches none {
@@ -204,7 +204,7 @@ public machine flat_id_map_insert(
     table: @mutable FlatIdMapTable,
     key: u64,
     value: u64,
-    replaced_ref: @mutable bool,
+    replaced_ref: @mutable bool8,
     previous_value_ref: @mutable u64
 )
     reaches none {
@@ -274,7 +274,7 @@ public machine flat_set_insert_slice(
     items: @mutable [u64],
     count: @mutable u64,
     value: u64
-) -> bool
+) -> bool8
     reaches none {
     let current_count: u64 = $count;
     match current_count > items.length {
@@ -319,13 +319,13 @@ public machine flat_set_insert_slice(
 public machine flat_set_insert(
     set: @mutable FlatSetTable,
     value: u64
-) -> bool
+) -> bool8
     reaches none {
     mutable count: u64 = match set.item_count <= set.items.length {
         true -> set.item_count,
         false -> set.items.length
     };
-    let inserted: bool = flat_set_insert_slice(@mutable set.items[..], @mutable count, value);
+    let inserted: bool8 = flat_set_insert_slice(@mutable set.items[..], @mutable count, value);
     match inserted {
         true -> {
             set.item_count = count;
@@ -348,7 +348,7 @@ public machine import_plan_find_module_name_slice(
     by_module_name: @[WasmImportKeyEntry],
     module_id: u64,
     name_id: u64,
-    found_ref: @mutable bool,
+    found_ref: @mutable bool8,
     position_ref: @mutable u64
 )
     reaches none {
@@ -360,7 +360,7 @@ public machine import_plan_find_module_name_slice(
         nm_id: u64,
         low_index: u64,
         high_index: u64,
-        found_flag: @mutable bool,
+        found_flag: @mutable bool8,
         out_pos: @mutable u64
     )
         reaches none
@@ -374,14 +374,14 @@ public machine import_plan_find_module_name_slice(
             true -> {
                 let midpoint: u64 = low_index + ((high_index - low_index) / 2u64);
                 let row: WasmImportKeyEntry = rows[midpoint];
-                let is_equal: bool = row.module_id == mod_id && row.name_id == nm_id;
+                let is_equal: bool8 = row.module_id == mod_id && row.name_id == nm_id;
                 match is_equal {
                     true -> {
                         $found_flag = true;
                         $out_pos = midpoint;
                     },
                     false -> {
-                        let is_less: bool = row.module_id < mod_id || (row.module_id == mod_id && row.name_id < nm_id);
+                        let is_less: bool8 = row.module_id < mod_id || (row.module_id == mod_id && row.name_id < nm_id);
                         match is_less {
                             true -> {
                                 let next_low: u64 = midpoint + 1u64;
@@ -413,7 +413,7 @@ public machine import_plan_find_module_name(
     plan: @WasmImportPlanTable,
     module_id: u64,
     name_id: u64,
-    found_ref: @mutable bool,
+    found_ref: @mutable bool8,
     position_ref: @mutable u64
 )
     reaches none {
@@ -434,7 +434,7 @@ public machine import_plan_push_slice(
     boundary_id: u64,
     module_id: u64,
     name_id: u64
-) -> bool
+) -> bool8
     reaches none {
     let boundary_cnt: u64 = $by_boundary_count;
     let unique_cnt: u64 = $unique_import_count;
@@ -446,11 +446,11 @@ public machine import_plan_push_slice(
             match existing_at < boundary_cnt && by_boundary_entries[existing_at].key == boundary_id {
                 true -> true,
                 false -> {
-                    mutable found_key: bool = false;
+                    mutable found_key: bool8 = false;
                     mutable key_pos: u64 = 0u64;
                     import_plan_find_module_name_slice(@by_module_name[..unique_cnt], module_id, name_id, @mutable found_key, @mutable key_pos);
-                    let need_new_key: bool = !(found_key && key_pos < unique_cnt);
-                    let has_key_room: bool = !need_new_key || (unique_cnt < by_module_name.length && key_pos <= unique_cnt);
+                    let need_new_key: bool8 = !(found_key && key_pos < unique_cnt);
+                    let has_key_room: bool8 = !need_new_key || (unique_cnt < by_module_name.length && key_pos <= unique_cnt);
                     match !has_key_room || current_entry_cnt >= entry_func_indices.length || boundary_cnt >= by_boundary_entries.length {
                         true -> false,
                         false -> {
@@ -527,7 +527,7 @@ public machine import_plan_push(
         true -> plan.entry_count,
         false -> plan.entry_func_indices.length
     };
-    let ok: bool = import_plan_push_slice(
+    let ok: bool8 = import_plan_push_slice(
         @mutable plan.by_boundary.entries[..],
         @mutable boundary_cnt,
         @mutable plan.by_module_name[..],
@@ -550,7 +550,7 @@ public machine import_plan_push(
 
 public machine import_plan_proc_exit_func_slice(
     by_module_name: @[WasmImportKeyEntry],
-    found_ref: @mutable bool,
+    found_ref: @mutable bool8,
     func_index_ref: @mutable u64
 )
     reaches none {
@@ -577,7 +577,7 @@ public machine import_plan_proc_exit_func_slice(
 
 public machine import_plan_proc_exit_func(
     plan: @WasmImportPlanTable,
-    found_ref: @mutable bool,
+    found_ref: @mutable bool8,
     func_index_ref: @mutable u64
 )
     reaches none {
@@ -592,8 +592,8 @@ public machine plan_boundary_func_signature_slice(
     params: @[BoundaryParamSpec],
     result_kind: u64,
     result_scalar_val_type: u64,
-    structural_result_uninhabited: bool,
-    is_memory64: bool,
+    structural_result_uninhabited: bool8,
+    is_memory64: bool8,
     out_param_types: @mutable [u64],
     out_header: @mutable LoweredBoundarySignatureHeader
 )
@@ -606,9 +606,9 @@ public machine plan_boundary_func_signature_slice(
     out_header.param_count = 0u64;
     out_header.has_result = false;
     out_header.result_val_type = VAL_TYPE_I32;
-    let needs_sret: bool = result_kind == RESULT_KIND_STRUCTURAL && !structural_result_uninhabited;
-    let valid_result_kind: bool = result_kind == RESULT_KIND_UNIT || result_kind == RESULT_KIND_SCALAR || result_kind == RESULT_KIND_STRUCTURAL;
-    let valid_result_ty: bool = result_kind != RESULT_KIND_SCALAR || result_scalar_val_type <= VAL_TYPE_F64;
+    let needs_sret: bool8 = result_kind == RESULT_KIND_STRUCTURAL && !structural_result_uninhabited;
+    let valid_result_kind: bool8 = result_kind == RESULT_KIND_UNIT || result_kind == RESULT_KIND_SCALAR || result_kind == RESULT_KIND_STRUCTURAL;
+    let valid_result_ty: bool8 = result_kind != RESULT_KIND_SCALAR || result_scalar_val_type <= VAL_TYPE_F64;
     let sret_extra: u64 = match needs_sret {
         true -> 1u64,
         false -> 0u64
@@ -701,8 +701,8 @@ public machine plan_boundary_func_signature(
     params: @[BoundaryParamSpec],
     result_kind: u64,
     result_scalar_val_type: u64,
-    structural_result_uninhabited: bool,
-    is_memory64: bool,
+    structural_result_uninhabited: bool8,
+    is_memory64: bool8,
     output: @mutable LoweredBoundarySignature
 )
     reaches none {

@@ -16,7 +16,7 @@ public data PreparedInstructionSelection [copy] {
 public data SemanticEmissionFacts [copy] {
     program_psi: u64;
     program_entry: u32;
-    retains_target_audit: bool;
+    retains_target_audit: bool8;
 }
 
 /// Only target lowering issues the instructions and obligations for a body together.

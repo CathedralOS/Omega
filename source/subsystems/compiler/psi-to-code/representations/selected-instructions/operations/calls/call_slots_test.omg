@@ -22,7 +22,7 @@ public machine with_call_slots_bufs<const Test: CallSlotsTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {

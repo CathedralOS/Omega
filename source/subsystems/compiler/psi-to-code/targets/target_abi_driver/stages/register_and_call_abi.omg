@@ -27,8 +27,8 @@ use refusals.omg;
 
 public data RegisterScratch {
     digest_scratch: [u8; 16384];
-    flags_scratch: [bool; 128];
-    covered_scratch: [bool; 128];
+    flags_scratch: [bool8; 128];
+    covered_scratch: [bool8; 128];
     units: [|register_vocabulary|::RegisterUnit; 128];
     views: [|register_vocabulary|::RegisterView; 176];
     classes: [|register_vocabulary|::RegisterClass; 16];
@@ -45,7 +45,7 @@ public data RegisterScratch {
 }
 
 public data RegisterEnvironmentPlan [copy] {
-    ok: bool;
+    ok: bool8;
     refusal: u8;
     detail: u8;
     unit_count: u64;
@@ -56,7 +56,7 @@ public data RegisterEnvironmentPlan [copy] {
     frame_abi_tag: u8;
     active_overlay_count: u64;
     reserved_unit_count: u64;
-    reserves_platform_register: bool;
+    reserves_platform_register: bool8;
     physical_model_identity: [u8; 32];
     preservation_catalog_identity: [u8; 32];
     reservation_identity: [u8; 32];
@@ -64,7 +64,7 @@ public data RegisterEnvironmentPlan [copy] {
 }
 
 public data BoundaryCallPlanReport [copy] {
-    ok: bool;
+    ok: bool8;
     refusal: u8;
     detail: u8;
     parameter_count: u64;
@@ -102,14 +102,14 @@ machine fail_register_env_plan(
 machine unit_list_contains(
     units: @[u16],
     target_unit: u16
-) -> bool {
+) -> bool8 {
     scan(units, target_unit, 0u64)
 
     machine scan(
         values: @[u16],
         needle: u16,
         unit_index: u64
-    ) -> bool
+    ) -> bool8
         requires unit_index <= values.length
         terminates by values.length - unit_index {
         match unit_index < values.length {
@@ -142,7 +142,7 @@ machine find_reservation_overlay_name(
             false -> |register_vocabulary|::SliceRange { start: 0u64, end: 0u64 },
             _ -> {
                 let candidate: |register_vocabulary|::SliceRange = overlays[overlay_index].name;
-                let matched: bool = match candidate.start <= candidate.end && candidate.end <= pool.length {
+                let matched: bool8 = match candidate.start <= candidate.end && candidate.end <= pool.length {
                     true -> |target_profile|::bytes_eq(@pool[candidate.start..candidate.end], expected_name),
                     _ -> false
                 };
@@ -158,13 +158,13 @@ machine find_reservation_overlay_name(
 // These results never escape the assembly pass. Only the architecture selects
 // the physical model. Calling conventions and reservations remain per target.
 data ValidatedModel {
-    ready: bool;
+    ready: bool8;
     result: |register_model|::PhysicalModelValidationResult;
 }
 
 public data RegisterEnvironmentRow {
     target: |target_profile|::NativeTarget;
-    force_overlay: bool;
+    force_overlay: bool8;
     plan: RegisterEnvironmentPlan;
     reserved_units: [u16; 64];
 }
@@ -173,7 +173,7 @@ public machine assemble_register_environments(
     encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     scratch: @mutable RegisterScratch,
     targets: @[|target_profile|::NativeTarget],
-    force_overlay: @[bool],
+    force_overlay: @[bool8],
     rows: @mutable [RegisterEnvironmentRow]
 )
     requires targets.length == rows.length && targets.length == force_overlay.length {
@@ -185,7 +185,7 @@ public machine assemble_register_environments(
         encoder: @mutable |digest_encoder|::DomainDigestEncoder,
         scratch: @mutable RegisterScratch,
         targets: @[|target_profile|::NativeTarget],
-        force_overlay: @[bool],
+        force_overlay: @[bool8],
         rows: @mutable [RegisterEnvironmentRow],
         x86_model: @mutable ValidatedModel,
         arm_model: @mutable ValidatedModel,
@@ -214,7 +214,7 @@ public machine assemble_register_environments(
 
 public machine check_register_request(
     row: @RegisterEnvironmentRow,
-    check_allocatable_unit: bool,
+    check_allocatable_unit: bool8,
     requested_unit_id: u16
 ) -> RegisterEnvironmentPlan {
     let count: u64 = row.plan.reserved_unit_count;
@@ -247,12 +247,12 @@ public machine assemble_and_verify_register_environment(
     encoder: @mutable |digest_encoder|::DomainDigestEncoder,
     scratch: @mutable RegisterScratch,
     native_target: |target_profile|::NativeTarget,
-    force_darwin_platform_overlay: bool,
-    check_allocatable_unit: bool,
+    force_darwin_platform_overlay: bool8,
+    check_allocatable_unit: bool8,
     requested_unit_id: u16
 ) -> RegisterEnvironmentPlan {
     let targets: [|target_profile|::NativeTarget; 1] = [native_target];
-    let overlays: [bool; 1] = [force_darwin_platform_overlay];
+    let overlays: [bool8; 1] = [force_darwin_platform_overlay];
     mutable rows: [RegisterEnvironmentRow; 1];
     assemble_register_environments(encoder, scratch, @targets[..], @overlays[..], @mutable rows[..]);
     check_register_request(@rows[0], check_allocatable_unit, requested_unit_id)
@@ -359,17 +359,17 @@ machine assemble_x86_64_environment(
                                                     transition assembled.error != |register_environment|::ENV_OK || assembled.reserved_unit_count > 64u64 {
                                                         true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_REGISTER_ENV_INVALID, assembled.error),
                                                         _ -> {
-                                                            let pointer_disp_ok: bool = |register_environment|::admits_pointer_displacement(
+                                                            let pointer_disp_ok: bool8 = |register_environment|::admits_pointer_displacement(
                                                                 native_target,
                                                                 16u32,
                                                                 8u32
                                                             );
-                                                            let vector_disp_ok: bool = |register_environment|::admits_packed_vector_displacement(
+                                                            let vector_disp_ok: bool8 = |register_environment|::admits_packed_vector_displacement(
                                                                 native_target,
                                                                 32u32,
                                                                 16u32
                                                             );
-                                                            let immediate_ok: bool = |register_environment|::admits_scalar_unsigned_immediate(
+                                                            let immediate_ok: bool8 = |register_environment|::admits_scalar_unsigned_immediate(
                                                                 native_target,
                                                                 4096u64
                                                             );
@@ -417,7 +417,7 @@ machine assemble_aarch64_environment(
     scratch: @mutable RegisterScratch,
     model: @mutable ValidatedModel,
     native_target: |target_profile|::NativeTarget,
-    force_darwin_platform_overlay: bool
+    force_darwin_platform_overlay: bool8
 ) -> RegisterEnvironmentPlan {
     let layout: |aarch64_physical_model|::A64PhysicalModelLayout = |aarch64_physical_model|::build_aarch64_physical_register_model(
         @mutable scratch.units[0u64..101u64],
@@ -526,17 +526,17 @@ machine assemble_aarch64_environment(
                                                     transition assembled.error != |register_environment|::ENV_OK || assembled.reserved_unit_count > 64u64 {
                                                         true -> fail_register_env_plan(|refusals|::ABI_DRIVER_ERR_REGISTER_ENV_INVALID, assembled.error),
                                                         _ -> {
-                                                            let pointer_disp_ok: bool = |register_environment|::admits_pointer_displacement(
+                                                            let pointer_disp_ok: bool8 = |register_environment|::admits_pointer_displacement(
                                                                 native_target,
                                                                 16u32,
                                                                 8u32
                                                             );
-                                                            let unaligned_disp_rejected: bool = !|register_environment|::admits_pointer_displacement(
+                                                            let unaligned_disp_rejected: bool8 = !|register_environment|::admits_pointer_displacement(
                                                                 native_target,
                                                                 3u32,
                                                                 8u32
                                                             );
-                                                            let shifted_imm_ok: bool = |register_environment|::admits_scalar_unsigned_immediate(
+                                                            let shifted_imm_ok: bool8 = |register_environment|::admits_scalar_unsigned_immediate(
                                                                 native_target,
                                                                 4096u64
                                                             );

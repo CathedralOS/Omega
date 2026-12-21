@@ -43,9 +43,9 @@ public data InstalledArrivalStackDemand [copy] {
 
 public data InstalledInterruptStackRequirement [copy] {
     installation_machine: u64;
-    has_arrival: bool;
+    has_arrival: bool8;
     arrival: InstalledArrivalStackDemand;
-    has_fault_exclusion: bool;
+    has_fault_exclusion: bool8;
     fault_exclusion: InstalledBodyFaultPremises;
     psi: |pid|::TerminalPsiIdentity;
     target: |tp|::NativeTarget;

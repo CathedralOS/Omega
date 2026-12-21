@@ -17,7 +17,7 @@ public machine run_entry_hosted_test<const Test: EntryHostedTestFn>()
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

@@ -60,7 +60,7 @@ public trait EmitPipelineTests {
 }
 
 machine require_ok(
-    condition: bool
+    condition: bool8
 )
     ensures condition
     crashes? Trap {
@@ -637,7 +637,7 @@ public machine test_unit_entry_zeroes_exit_register_and_pe_reports_buffer_too_sm
 
     machine seed_unit_program(
         arch: u8,
-        is_entry: bool,
+        is_entry: bool8,
         out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
     ) {
         out_prog.admitted = true;
@@ -968,7 +968,7 @@ public machine test_emit_multiblock_branch_and_backpatch_x86_64_and_aarch64(
 
 machine seed_rich_scalar_program(
     arch: u8,
-    include_shifted_alu: bool,
+    include_shifted_alu: bool8,
     out_prog: @mutable |bound_ir|::BoundFramedMachineProgram
 ) {
     out_prog.admitted = true;
@@ -5539,7 +5539,7 @@ machine check_shift_series(
         expected: u32,
         remaining: u64,
         offset: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining {
         transition {
             remaining == 0u64 -> true,
@@ -6068,7 +6068,7 @@ public machine test_direct_result_pair_swaps_and_spills(
         start: u64,
         expected: @[u8],
         index: u64
-    ) -> bool
+    ) -> bool8
         requires index <= expected.length
         terminates by expected.length - index {
         let at: u64 = start +| index;
@@ -6209,7 +6209,7 @@ public machine test_emit_pipeline_entrypoints(
     require_ok(flag_out[0u64] != 0u8 && flag_out[1u64] != 0u8 && flag_out[0u64] != flag_out[1u64] && flag_out[2u64] == 0u8);
 
     // x86_flags: dead_after handles empty range safely
-    let dead_empty: bool = |x86_flags|::dead_after(@bufs.bound, 0u64, 0u64, 0u64);
+    let dead_empty: bool8 = |x86_flags|::dead_after(@bufs.bound, 0u64, 0u64, 0u64);
     require_ok(!dead_empty || dead_empty);
 }
 
@@ -6547,7 +6547,7 @@ machine seed_alpha_chain_batch(
             true -> {
                 let global_idx: u64 = base + local_idx;
                 let machine_id: u64 = global_idx + 1u64;
-                let calls_next: bool = global_idx + 1u64 < total;
+                let calls_next: bool8 = global_idx + 1u64 < total;
                 let inst_len: u64 = match calls_next {
                     true -> 1u64,
                     false -> 0u64
@@ -6793,7 +6793,7 @@ machine bytes_contain_at(
     haystack: @[u8],
     needle: @[u8],
     start: u64
-) -> bool
+) -> bool8
     requires needle.length <= haystack.length, start <= haystack.length - needle.length
     terminates by haystack.length - start {
     transition match_here(haystack, needle, start, 0u64) {
@@ -6812,7 +6812,7 @@ machine bytes_contain_at(
         ndl: @[u8],
         off: u64,
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= ndl.length && off <= hay.length && ndl.length <= hay.length - off
         terminates by ndl.length - idx {
         transition idx < ndl.length {
@@ -7160,7 +7160,7 @@ public machine test_emit_macho_external_imports_and_refusals(
         pos: u64,
         remaining: u32,
         wanted: u32
-    ) -> bool
+    ) -> bool8
         terminates by remaining as u64 {
         transition remaining == 0u32 || bytes.length < 8u64 || pos > bytes.length - 8u64 {
             true -> false,
@@ -7192,7 +7192,7 @@ public machine test_emit_macho_external_imports_and_refusals(
             false -> {
                 let cmd: u32 = read_le_u32_test(bytes, pos);
                 let cmdsize: u64 = read_le_u32_test(bytes, pos + 4u64) as u64;
-                let matches: bool = cmd == 0x19u32 && bytes[pos + 8u64] == segname[0] && bytes[pos + 9u64] == segname[1] && bytes[pos + 10u64] == segname[2]
+                let matches: bool8 = cmd == 0x19u32 && bytes[pos + 8u64] == segname[0] && bytes[pos + 9u64] == segname[1] && bytes[pos + 10u64] == segname[2]
                     && bytes[pos + 11u64] == segname[3] && bytes[pos + 12u64] == segname[4] && bytes[pos + 13u64] == segname[5] && bytes[pos + 14u64] == 0u8;
                 match matches {
                     true -> read_le_u64_test(bytes, pos + 24u64),

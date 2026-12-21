@@ -12,8 +12,8 @@ public machine select_comparison(
 ) -> u32 {
     let pair: |ir|::ScalarComparison = op.comparison;
     let pred: u64 = pair.predicate;
-    let left_signed: bool = |ir|::signed_integer(pair.left_type);
-    let right_signed: bool = |ir|::signed_integer(pair.right_type);
+    let left_signed: bool8 = |ir|::signed_integer(pair.left_type);
+    let right_signed: bool8 = |ir|::signed_integer(pair.right_type);
     let result: u64 = op.result_value_id;
     transition {
         !|ir|::valid_comparison(pair, op.result_scalar_type, op.has_immediate) -> |selected|::SELECT_REFUSAL_INVALID_COMPARE,
@@ -47,7 +47,7 @@ public machine select_comparison(
     }
 
     machine status(
-        ok: bool
+        ok: bool8
     ) -> u32 {
         match ok {
             true -> |selected|::SELECT_OK,
@@ -62,9 +62,9 @@ machine mixed_integer(
     left: u64,
     right: u64,
     predicate: u64,
-    signed_left: bool,
+    signed_left: bool8,
     zero: u64
-) -> bool
+) -> bool8
     requires zero <= |selected|::MAX_SELECTED_VREGS - 3 {
     let sign: u64 = zero + 1;
     let raw: u64 = zero + 2;
@@ -72,7 +72,7 @@ machine mixed_integer(
         true -> left,
         false -> right
     };
-    let ordered: bool = signed_left && predicate != |boolean|::PRED_EQUAL;
+    let ordered: bool8 = signed_left && predicate != |boolean|::PRED_EQUAL;
     let combine: u64 = match ordered {
         true -> |boolean|::PRED_LESS_OR_EQUAL,
         false -> |boolean|::PRED_LESS_THAN
@@ -106,8 +106,8 @@ machine mixed_integer(
 }
 
 public machine
-    registers(program: @mutable |selected|::SelectedInstructionProgram, result: u64, left: u64, right: u64, pred: u64, signed: bool)
-    -> bool {
+    registers(program: @mutable |selected|::SelectedInstructionProgram, result: u64, left: u64, right: u64, pred: u64, signed: bool8)
+    -> bool8 {
     compare(program, |selected|::SEL_OP_CMP_RR, result, left, right, 0, |boolean|::materialize_comparison(pred, signed))
 }
 
@@ -119,7 +119,7 @@ machine compare(
     right: u64,
     immediate: u64,
     condition: u64
-) -> bool {
+) -> bool8 {
     let materialize: u8 = (condition & 255) as u8;
     match program.target_arch == |selected|::SEL_ARCH_ALPHA {
         true ->

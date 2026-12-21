@@ -16,7 +16,7 @@ public machine records_arrays_natural_chunk_width(
 
 public machine records_arrays_status_is_ok(
     status: |ral|::RaStatus
-) -> bool {
+) -> bool8 {
     |ral|::ra_status_is_ok(status)
 }
 
@@ -29,7 +29,7 @@ public machine records_arrays_structural_operand_writes_whole_shape_into(
     src_path_len: u32,
     field_byte_size: u32,
     frag_scratch: @mutable [|rr|::ByteRange]
-) -> bool
+) -> bool8
     requires pointer_len <= pointers.length
     requires fragment_len <= fragments.length {
     |ral|::structural_operand_writes_whole_shape_into(pointers, pointer_len, fragments, fragment_len, src_place, src_path_len, field_byte_size, frag_scratch)

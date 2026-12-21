@@ -13,7 +13,7 @@ public machine run_abi_and_artifact_validation_test<const Test: AbiAndArtifactVa
 }
 
 machine assert_true(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {

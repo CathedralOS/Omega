@@ -67,36 +67,36 @@ public const FP_WRITE_ELEMENT_VIEW: u8 = 7u8;
 public data ViewConstraintKeys [copy] {
     materialize_i64: u32;
     byte_literal_image_address: u32;
-    has_byte_literal_image_address: bool;
+    has_byte_literal_image_address: bool8;
     frame_address: u32;
     address_offset: u32;
     byte_view_address: u32;
     word_binary: u32;
     extend_integer_word: u32;
     load8: u32;
-    has_load8: bool;
+    has_load8: bool8;
     load16: u32;
-    has_load16: bool;
+    has_load16: bool8;
     load32: u32;
-    has_load32: bool;
+    has_load32: bool8;
     load64: u32;
-    has_load64: bool;
+    has_load64: bool8;
     load8_indexed: u32;
-    has_load8_indexed: bool;
+    has_load8_indexed: bool8;
     store: u32;
     packed_load_128: u32;
     packed_store_128: u32;
-    has_packed_128: bool;
+    has_packed_128: bool8;
     packed_load_256: u32;
     packed_store_256: u32;
-    has_packed_256: bool;
+    has_packed_256: bool8;
     packed_load_512: u32;
     packed_store_512: u32;
-    has_packed_512: bool;
+    has_packed_512: bool8;
     copy_bytes: u32;
-    has_copy_bytes: bool;
+    has_copy_bytes: bool8;
     streaming_copy: u32;
-    has_streaming_copy: bool;
+    has_streaming_copy: bool8;
 }
 
 public data ViewEmittedInst [copy] {
@@ -118,7 +118,7 @@ public data ViewEmittedFootprint [copy] {
     place: u64;
     byte_offset: u32;
     byte_count: u32;
-    dynamic_extent: bool;
+    dynamic_extent: bool8;
     index_value: u64;
     length_value: u64;
     obligation: u64;
@@ -155,8 +155,8 @@ public data PointerSlotCrossRow [copy] {
 
 public data ViewEmitState [copy] {
     arch: u8;
-    allow_vector128_copy: bool;
-    has_avx512f: bool;
+    allow_vector128_copy: bool8;
+    has_avx512f: bool8;
     keys: ViewConstraintKeys;
     next_vreg: u32;
     inst_len: u64;
@@ -650,9 +650,9 @@ machine cross_references_loop(
 public data ByteLiteralSpec [copy] {
     operation: u64;
     place: u64;
-    has_scalar_result: bool;
-    place_is_matching_literal: bool;
-    is_borrowed_byte_view: bool;
+    has_scalar_result: bool8;
+    place_is_matching_literal: bool8;
+    is_borrowed_byte_view: bool8;
     byte_len: u64;
 }
 
@@ -771,11 +771,11 @@ public data ByteFieldReadSpec [copy] {
     length_value: u64;
     obligation: u64;
     accepted_fact: u64;
-    has_result: bool;
-    index_is_u64: bool;
-    length_is_u64: bool;
-    result_is_u8: bool;
-    is_descriptor: bool;
+    has_result: bool8;
+    index_is_u64: bool8;
+    length_is_u64: bool8;
+    result_is_u8: bool8;
+    is_descriptor: bool8;
     payload_offset: u32;
 }
 
@@ -884,15 +884,15 @@ public machine emit_byte_field_read(
 // 3. Byte view field store (`byte_view_field_store.rs::replace`)
 // ============================================================================
 public data ByteViewFieldStoreSpec [copy] {
-    has_scalar_result: bool;
-    has_field: bool;
+    has_scalar_result: bool8;
+    has_field: bool8;
     dst_access: u64;
     src_place: u64;
     dst_place: u64;
-    src_is_borrowed_byte_view: bool;
-    indices_match: bool;
+    src_is_borrowed_byte_view: bool8;
+    indices_match: bool8;
     descriptor_offset: u32;
-    has_projection_base: bool;
+    has_projection_base: bool8;
     projection_base_vreg: u32;
 }
 
@@ -970,7 +970,7 @@ public machine emit_byte_view_field_store(
                                 true -> VLW_ERR_CAPACITY,
                                 false -> {
                                     let ext_off: u32 = spec.descriptor_offset + 8u32;
-                                    let dyn_ext: bool = indices.length > 0u64;
+                                    let dyn_ext: bool8 = indices.length > 0u64;
                                     let fp_w0: u8 = push_fp(
                                         st,
                                         fps,
@@ -1022,15 +1022,15 @@ public machine emit_byte_view_field_store(
 // ============================================================================
 public data ElementViewWriteSpec [copy] {
     place: u64;
-    has_scalar_result: bool;
-    index_is_u64: bool;
-    value_has_scalar_shape: bool;
+    has_scalar_result: bool8;
+    index_is_u64: bool8;
+    value_has_scalar_shape: bool8;
     elem_bytes: u64;
     elem_align: u64;
-    path_is_empty: bool;
-    has_active_view: bool;
+    path_is_empty: bool8;
+    has_active_view: bool8;
     active_backing_vreg: u32;
-    active_has_byte_offset: bool;
+    active_has_byte_offset: bool8;
     active_byte_offset_vreg: u32;
     direct_backing_vreg: u32;
     projected_backing_vreg: u32;
@@ -1049,7 +1049,7 @@ machine emit_scaled_element_index(
     insts: @mutable [ViewEmittedInst],
     index_vreg: u32,
     stride: u64,
-    has_view_offset: bool,
+    has_view_offset: bool8,
     view_offset_vreg: u32
 ) -> ViewVregResult {
     let keys: ViewConstraintKeys = st.keys;
@@ -1242,22 +1242,22 @@ public machine emit_element_view_write(
 // 5. Byte sequence & field byte stores (`byte_field_store.rs::{replace, replace_byte}`)
 // ============================================================================
 public data ByteSequenceStoreSpec [copy] {
-    has_scalar_result: bool;
-    has_field: bool;
+    has_scalar_result: bool8;
+    has_field: bool8;
     dst_place: u64;
     src_place: u64;
     dst_access: u64;
     param_access: u64;
     dst_multiplicity: u8;
-    has_qualifications: bool;
-    has_projected_qualifications: bool;
-    is_bounded_owned_dest: bool;
-    has_referent: bool;
-    src_is_readable_bytes: bool;
-    length_is_u64: bool;
+    has_qualifications: bool8;
+    has_projected_qualifications: bool8;
+    is_bounded_owned_dest: bool8;
+    has_referent: bool8;
+    src_is_readable_bytes: bool8;
+    length_is_u64: bool8;
     metadata_offset: u32;
     src_backing_vreg: u32;
-    src_has_view_offset: bool;
+    src_has_view_offset: bool8;
     src_view_offset_vreg: u32;
     src_payload_offset: u32;
     dst_place_ptr_vreg: u32;
@@ -1276,8 +1276,8 @@ public machine emit_byte_sequence_store(
 ) -> u8 {
     let keys: ViewConstraintKeys = st.keys;
     let plen: u64 = st.ptr_len;
-    let access_ok: bool = spec.dst_access == |sv|::ACCESS_OWNED || spec.dst_access == |sv|::ACCESS_MUTABLE_BORROW || spec.dst_access == |sv|::ACCESS_WRITE_ONLY_BORROW;
-    let loan_ok: bool = match spec.has_referent || spec.dst_access == |sv|::ACCESS_OWNED {
+    let access_ok: bool8 = spec.dst_access == |sv|::ACCESS_OWNED || spec.dst_access == |sv|::ACCESS_MUTABLE_BORROW || spec.dst_access == |sv|::ACCESS_WRITE_ONLY_BORROW;
+    let loan_ok: bool8 = match spec.has_referent || spec.dst_access == |sv|::ACCESS_OWNED {
         true ->
             match !spec.has_field {
                 true -> spec.dst_multiplicity == MULT_UNRESTRICTED && !spec.has_projected_qualifications && spec.is_bounded_owned_dest,
@@ -1393,17 +1393,17 @@ public machine emit_byte_sequence_store(
 }
 
 public data ByteFieldByteStoreSpec [copy] {
-    has_scalar_result: bool;
+    has_scalar_result: bool8;
     dst_place: u64;
     dst_access: u64;
     param_access: u64;
     dst_multiplicity: u8;
-    has_qualifications: bool;
-    has_projected_qualifications: bool;
+    has_qualifications: bool8;
+    has_projected_qualifications: bool8;
     metadata_offset: u32;
-    index_is_u64: bool;
-    length_is_u64: bool;
-    value_is_u8: bool;
+    index_is_u64: bool8;
+    length_is_u64: bool8;
+    value_is_u8: bool8;
     index_vreg: u32;
     value_vreg: u32;
     index_value: u64;
@@ -1420,8 +1420,8 @@ public machine emit_byte_sequence_field_byte_store(
     spec: ByteFieldByteStoreSpec
 ) -> u8 {
     let plen: u64 = st.ptr_len;
-    let excl_ok: bool = spec.param_access == spec.dst_access && (spec.dst_access == |sv|::ACCESS_MUTABLE_BORROW || spec.dst_access == |sv|::ACCESS_WRITE_ONLY_BORROW);
-    let valid: bool = !spec.has_scalar_result && excl_ok && spec.dst_multiplicity != MULT_LINEAR && !spec.has_qualifications && !spec.has_projected_qualifications
+    let excl_ok: bool8 = spec.param_access == spec.dst_access && (spec.dst_access == |sv|::ACCESS_MUTABLE_BORROW || spec.dst_access == |sv|::ACCESS_WRITE_ONLY_BORROW);
+    let valid: bool8 = !spec.has_scalar_result && excl_ok && spec.dst_multiplicity != MULT_LINEAR && !spec.has_qualifications && !spec.has_projected_qualifications
         && spec.metadata_offset <= 4294967287u32 && spec.index_is_u64 && spec.length_is_u64 && spec.value_is_u8;
     transition !valid || plen > ptrs.length {
         true -> VLW_ERR_INVALID,
@@ -1476,7 +1476,7 @@ public data CopyEndSpec [copy] {
     place: u64;
     pointer_vreg: u32;
     byte_offset: u32;
-    has_dynamic_elements: bool;
+    has_dynamic_elements: bool8;
 }
 
 // Mirrors `structural.rs::admits_memory_displacement`.
@@ -1484,7 +1484,7 @@ public machine admits_memory_displacement(
     arch: u8,
     byte_offset: u32,
     byte_size: u32
-) -> bool {
+) -> bool8 {
     match arch == ARCH_X86_64 {
         true -> byte_offset <= 2147483647u32,
         false ->
@@ -1507,7 +1507,7 @@ machine resolve_displaced_pointer(
     pointer_vreg: u32,
     byte_offset: u32,
     byte_size: u32,
-    can_reuse_cache: bool
+    can_reuse_cache: bool8
 ) -> DisplacedPtrResult {
     transition admits_memory_displacement(st.arch, byte_offset, byte_size) {
         true -> DisplacedPtrResult {
@@ -1598,10 +1598,10 @@ public machine emit_bulk_byte_copy(
     from: CopyEndSpec,
     to: CopyEndSpec,
     byte_size: u32,
-    streaming: bool
+    streaming: bool8
 ) -> u8 {
     let keys: ViewConstraintKeys = st.keys;
-    let has_form: bool = match streaming {
+    let has_form: bool8 = match streaming {
         true -> keys.has_streaming_copy,
         false -> keys.has_copy_bytes
     };
@@ -1696,10 +1696,10 @@ machine emit_one_copy_chunk(
     to: CopyEndSpec,
     cursor: u32,
     width: u32,
-    use_zmm: bool,
-    has_vec_wide: bool,
-    has_vec_128: bool,
-    can_reuse_cache: bool
+    use_zmm: bool8,
+    has_vec_wide: bool8,
+    has_vec_128: bool8,
+    can_reuse_cache: bool8
 ) -> u8 {
     let keys: ViewConstraintKeys = st.keys;
     transition from.byte_offset > 4294967295u32 - cursor || to.byte_offset > 4294967295u32 - cursor {
@@ -1730,9 +1730,9 @@ machine emit_one_copy_chunk(
                     transition val.status != VLW_OK || fp_r != VLW_OK {
                         true -> VLW_ERR_CAPACITY,
                         false -> {
-                            let is_wide: bool = has_vec_wide && ((use_zmm && width == 64u32) || (!use_zmm && width == 32u32));
-                            let is_v128: bool = !is_wide && has_vec_128 && width == 16u32;
-                            let load_ok: bool = match is_wide || is_v128 {
+                            let is_wide: bool8 = has_vec_wide && ((use_zmm && width == 64u32) || (!use_zmm && width == 32u32));
+                            let is_v128: bool8 = !is_wide && has_vec_128 && width == 16u32;
+                            let load_ok: bool8 = match is_wide || is_v128 {
                                 true -> true,
                                 false ->
                                     match width {
@@ -1889,10 +1889,10 @@ machine byte_copy_chunks_loop(
     byte_size: u32,
     cursor: u32,
     max_width: u32,
-    use_zmm: bool,
-    has_vec_wide: bool,
-    has_vec_128: bool,
-    can_reuse_cache: bool
+    use_zmm: bool8,
+    has_vec_wide: bool8,
+    has_vec_128: bool8,
+    can_reuse_cache: bool8
 ) -> u8
     requires cursor <= byte_size && max_width >= 1u32
     terminates by byte_size - cursor {
@@ -1944,22 +1944,23 @@ public machine emit_byte_copy(
     from: CopyEndSpec,
     to: CopyEndSpec,
     byte_size: u32,
-    can_reuse_cache: bool
+    can_reuse_cache: bool8
 ) -> u8 {
     transition byte_size > INLINE_MAX_BYTES {
         true -> emit_bulk_byte_copy(st, insts, fps, from, to, byte_size, false),
         false -> {
             let keys: ViewConstraintKeys = st.keys;
-            let use_zmm: bool = byte_size == 64u32 && st.has_avx512f;
+            let use_zmm: bool8 = byte_size == 64u32 && st.has_avx512f;
             let vec_bytes: u32 = match use_zmm {
                 true -> 64u32,
                 false -> 32u32
             };
-            let has_vec_wide: bool = st.allow_vector128_copy && byte_size >= VECTOR128_MIN_BYTES && st.arch == ARCH_X86_64 && match use_zmm {
+            let has_wide_keys: bool8 = match use_zmm {
                 true -> keys.has_packed_512,
                 false -> keys.has_packed_256
             };
-            let has_vec_128: bool = st.allow_vector128_copy && byte_size >= VECTOR128_MIN_BYTES && (st.arch == ARCH_AARCH64 || st.arch == ARCH_X86_64)
+            let has_vec_wide: bool8 = st.allow_vector128_copy && byte_size >= VECTOR128_MIN_BYTES && st.arch == ARCH_X86_64 && has_wide_keys;
+            let has_vec_128: bool8 = st.allow_vector128_copy && byte_size >= VECTOR128_MIN_BYTES && (st.arch == ARCH_AARCH64 || st.arch == ARCH_X86_64)
                 && keys.has_packed_128;
             let max_width: u32 = match has_vec_wide {
                 true -> vec_bytes,

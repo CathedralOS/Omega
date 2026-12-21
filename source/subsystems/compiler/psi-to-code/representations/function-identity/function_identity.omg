@@ -15,7 +15,7 @@ public data MachineFunctionIdentity [copy] {
 }
 
 public data MachineFunctionIdentityResult [copy] {
-    valid: bool;
+    valid: bool8;
     identity: MachineFunctionIdentity;
 }
 
@@ -51,7 +51,7 @@ public machine identity_absent(
 
 public machine fingerprint_is_nonzero(
     fp: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition fp.length == 32u64 {
         false -> false,
@@ -61,7 +61,7 @@ public machine fingerprint_is_nonzero(
     machine scan(
         fp: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= 32u64, fp.length == 32u64
         reaches none
         terminates by 32u64 - idx {
@@ -79,7 +79,7 @@ public machine fingerprint_is_nonzero(
 
 public machine identity_is_valid(
     id: MachineFunctionIdentity
-) -> bool
+) -> bool8
     reaches none {
     id.caller.vocabulary_marker != 0u16 && fingerprint_is_nonzero(@id.caller.program_fingerprint[..])
 }
@@ -202,7 +202,7 @@ public machine identity_from_bytes(
 public machine identity_equals(
     a: MachineFunctionIdentity,
     b: MachineFunctionIdentity
-) -> bool
+) -> bool8
     reaches none {
     a.placement_index == b.placement_index && terminal_identity_equals(a.caller, b.caller)
 }
@@ -210,7 +210,7 @@ public machine identity_equals(
 public machine terminal_identity_equals(
     a: TerminalPsiIdentity,
     b: TerminalPsiIdentity
-) -> bool
+) -> bool8
     reaches none {
     a.vocabulary_marker == b.vocabulary_marker && bytes_equal(@a.program_fingerprint[..], @b.program_fingerprint[..])
 }
@@ -218,7 +218,7 @@ public machine terminal_identity_equals(
 public machine bytes_equal(
     a: @[u8],
     b: @[u8]
-) -> bool
+) -> bool8
     reaches none {
     transition a.length == b.length {
         false -> false,
@@ -229,7 +229,7 @@ public machine bytes_equal(
         a: @[u8],
         b: @[u8],
         idx: u64
-    ) -> bool
+    ) -> bool8
         requires idx <= a.length, a.length == b.length
         reaches none
         terminates by a.length - idx {

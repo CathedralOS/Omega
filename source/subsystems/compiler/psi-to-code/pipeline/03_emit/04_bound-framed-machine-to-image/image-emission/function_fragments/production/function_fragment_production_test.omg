@@ -13,7 +13,7 @@ public machine run_function_fragment_production_test<const Test: FunctionFragmen
 }
 
 machine assert_true(
-    condition: bool
+    condition: bool8
 )
     crashes? Trap {
     match condition {

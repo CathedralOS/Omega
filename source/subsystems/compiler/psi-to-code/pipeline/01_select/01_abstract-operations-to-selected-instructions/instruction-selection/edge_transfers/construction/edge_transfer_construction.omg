@@ -32,12 +32,12 @@ public data CfgBlockInfo [copy] {
     successor_count: u32;
     pred_start: u32;
     pred_count: u32;
-    is_unconditional_jump: bool;
+    is_unconditional_jump: bool8;
     jump_target: u32;
 }
 
 public data BranchInversionDecision [copy] {
-    should_invert: bool;
+    should_invert: bool8;
     inverted_kind: ConditionalBranchKind;
 }
 
@@ -46,9 +46,9 @@ public machine can_fall_through_directly(
     source_block_index: u32,
     target_block_index: u32,
     entry_block_index: u32,
-    fallthrough_claimed: @[bool],
+    fallthrough_claimed: @[bool8],
     fallthrough_next: @[u32]
-) -> bool
+) -> bool8
     requires fallthrough_claimed.length == fallthrough_next.length {
     match target_block_index == entry_block_index {
         true -> false,
@@ -57,7 +57,7 @@ public machine can_fall_through_directly(
             transition target_pos < fallthrough_claimed.length {
                 false -> false,
                 true -> {
-                    let already_claimed: bool = fallthrough_claimed[target_pos];
+                    let already_claimed: bool8 = fallthrough_claimed[target_pos];
                     match already_claimed || target_block_index == source_block_index {
                         true -> false,
                         false -> walk_chain(fallthrough_next, source_block_index, target_block_index, fallthrough_next.length)
@@ -72,7 +72,7 @@ public machine can_fall_through_directly(
         source_block_index: u32,
         current_block: u32,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining_steps {
         transition remaining_steps > 0u64 {
             false -> false,
@@ -118,7 +118,7 @@ public machine dominates_in_idom_tree(
     idom: @[u32],
     dominator_block: u32,
     target_block: u32
-) -> bool {
+) -> bool8 {
     let target_pos: u64 = target_block as u64;
     transition target_pos < idom.length {
         false -> false,
@@ -136,7 +136,7 @@ public machine dominates_in_idom_tree(
         dominator_block: u32,
         current_block: u32,
         remaining_steps: u64
-    ) -> bool
+    ) -> bool8
         terminates by remaining_steps {
         match current_block == dominator_block {
             true -> true,
@@ -169,34 +169,34 @@ public machine decide_branch_inversion(
     taken_block_index: u32,
     fallthrough_block_index: u32,
     entry_block_index: u32,
-    taken_no_work: bool,
-    fallthrough_no_work: bool,
-    fallthrough_claimed: @[bool],
+    taken_no_work: bool8,
+    fallthrough_no_work: bool8,
+    fallthrough_claimed: @[bool8],
     fallthrough_next: @[u32],
     heat_table: @[u32],
     idom: @[u32]
 ) -> BranchInversionDecision
     requires fallthrough_claimed.length == fallthrough_next.length {
-    let fallthrough_ok: bool = fallthrough_no_work && can_fall_through_directly(
+    let fallthrough_ok: bool8 = fallthrough_no_work && can_fall_through_directly(
         source_block_index,
         fallthrough_block_index,
         entry_block_index,
         fallthrough_claimed,
         fallthrough_next
     );
-    let taken_direct_ok: bool = taken_no_work && can_fall_through_directly(
+    let taken_direct_ok: bool8 = taken_no_work && can_fall_through_directly(
         source_block_index,
         taken_block_index,
         entry_block_index,
         fallthrough_claimed,
         fallthrough_next
     );
-    let avoid_fallthrough_bridge: bool = !fallthrough_ok && taken_direct_ok;
+    let avoid_fallthrough_bridge: bool8 = !fallthrough_ok && taken_direct_ok;
     let fallthrough_heat: u32 = lookup_heat(heat_table, fallthrough_block_index);
     let taken_heat: u32 = lookup_heat(heat_table, taken_block_index);
-    let taken_dominates_source: bool = dominates_in_idom_tree(idom, taken_block_index, source_block_index);
-    let prefer_hot_fallthrough: bool = taken_heat > fallthrough_heat && !taken_dominates_source && fallthrough_no_work && (taken_direct_ok || !taken_no_work);
-    let should_invert: bool = avoid_fallthrough_bridge || prefer_hot_fallthrough;
+    let taken_dominates_source: bool8 = dominates_in_idom_tree(idom, taken_block_index, source_block_index);
+    let prefer_hot_fallthrough: bool8 = taken_heat > fallthrough_heat && !taken_dominates_source && fallthrough_no_work && (taken_direct_ok || !taken_no_work);
+    let should_invert: bool8 = avoid_fallthrough_bridge || prefer_hot_fallthrough;
     BranchInversionDecision {
         should_invert: should_invert,
         inverted_kind: match should_invert {
@@ -231,10 +231,10 @@ public machine compute_block_heat(
     succ_pool: @[u32],
     pred_pool: @[u32],
     entry_block_index: u32,
-    exits: @mutable [bool],
-    visited: @mutable [bool],
+    exits: @mutable [bool8],
+    visited: @mutable [bool8],
     dfs_node_stack: @mutable [u32],
-    dfs_expanded_stack: @mutable [bool],
+    dfs_expanded_stack: @mutable [bool8],
     rpo_order: @mutable [u32],
     rpo_num: @mutable [u32],
     idom_out: @mutable [u32],
@@ -295,8 +295,8 @@ public machine compute_block_heat(
 
     machine init_arrays(
         blocks: @[CfgBlockInfo],
-        exits: @mutable [bool],
-        visited: @mutable [bool],
+        exits: @mutable [bool8],
+        visited: @mutable [bool8],
         rpo_num: @mutable [u32],
         idom_out: @mutable [u32],
         loop_depth: @mutable [u32],
@@ -335,7 +335,7 @@ public machine compute_block_heat(
     }
 
     machine seed_exit_worklist(
-        exits: @[bool],
+        exits: @[bool8],
         worklist: @mutable [u32],
         block_index: u64,
         wl_tail: u64
@@ -363,7 +363,7 @@ public machine compute_block_heat(
         blocks: @[CfgBlockInfo],
         pred_pool: @[u32],
         target_id: u32,
-        exits: @mutable [bool],
+        exits: @mutable [bool8],
         worklist: @mutable [u32],
         pool_index: u64,
         pool_end: u64,
@@ -385,7 +385,7 @@ public machine compute_block_heat(
                 transition pred_pos < blocks.length {
                     false -> enqueue_exit_jump_preds(blocks, pred_pool, target_id, exits, worklist, pool_index + 1u64, pool_end, wl_tail),
                     true -> {
-                        let already_exit: bool = exits[pred_pos];
+                        let already_exit: bool8 = exits[pred_pos];
                         let info: CfgBlockInfo = blocks[pred_pos];
                         match !already_exit && info.is_unconditional_jump && info.jump_target == target_id && wl_tail < worklist.length {
                             false -> enqueue_exit_jump_preds(blocks, pred_pool, target_id, exits, worklist, pool_index + 1u64, pool_end, wl_tail),
@@ -404,7 +404,7 @@ public machine compute_block_heat(
     machine drain_exit_worklist(
         blocks: @[CfgBlockInfo],
         pred_pool: @[u32],
-        exits: @mutable [bool],
+        exits: @mutable [bool8],
         worklist: @mutable [u32],
         q_head: u64,
         q_tail: u64
@@ -440,7 +440,7 @@ public machine compute_block_heat(
     machine propagate_exits_worklist(
         blocks: @[CfgBlockInfo],
         pred_pool: @[u32],
-        exits: @mutable [bool],
+        exits: @mutable [bool8],
         worklist: @mutable [u32]
     )
         requires
@@ -455,9 +455,9 @@ public machine compute_block_heat(
 
     machine push_unvisited_succs_rev(
         succ_pool: @[u32],
-        visited: @[bool],
+        visited: @[bool8],
         dfs_node_stack: @mutable [u32],
-        dfs_expanded_stack: @mutable [bool],
+        dfs_expanded_stack: @mutable [bool8],
         start_pos: u64,
         cursor_end: u64,
         stack_len: u64
@@ -475,7 +475,7 @@ public machine compute_block_heat(
                 transition target_pos < visited.length {
                     false -> push_unvisited_succs_rev(succ_pool, visited, dfs_node_stack, dfs_expanded_stack, start_pos, elem_index, stack_len),
                     true -> {
-                        let seen: bool = visited[target_pos];
+                        let seen: bool8 = visited[target_pos];
                         match seen {
                             true -> push_unvisited_succs_rev(succ_pool, visited, dfs_node_stack, dfs_expanded_stack, start_pos, elem_index, stack_len),
                             false -> {
@@ -506,9 +506,9 @@ public machine compute_block_heat(
     machine run_rpo_dfs(
         blocks: @[CfgBlockInfo],
         succ_pool: @[u32],
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         dfs_node_stack: @mutable [u32],
-        dfs_expanded_stack: @mutable [bool],
+        dfs_expanded_stack: @mutable [bool8],
         rpo_order: @mutable [u32],
         stack_len: u64,
         rpo_len: u64,
@@ -530,7 +530,7 @@ public machine compute_block_heat(
                     true -> {
                         let top_idx: u64 = stack_len - 1u64;
                         let node_id: u32 = dfs_node_stack[top_idx];
-                        let is_expanded: bool = dfs_expanded_stack[top_idx];
+                        let is_expanded: bool8 = dfs_expanded_stack[top_idx];
                         match is_expanded {
                             true -> {
                                 transition rpo_len < rpo_order.length {
@@ -567,7 +567,7 @@ public machine compute_block_heat(
                                             remaining_steps - 1u64
                                         ),
                                     true -> {
-                                        let already_seen: bool = visited[node_pos];
+                                        let already_seen: bool8 = visited[node_pos];
                                         match already_seen {
                                             true ->
                                                 run_rpo_dfs(
@@ -661,9 +661,9 @@ public machine compute_block_heat(
         succ_pool: @[u32],
         entry_block_index: u32,
         entry_pos: u64,
-        visited: @mutable [bool],
+        visited: @mutable [bool8],
         dfs_node_stack: @mutable [u32],
-        dfs_expanded_stack: @mutable [bool],
+        dfs_expanded_stack: @mutable [bool8],
         rpo_order: @mutable [u32]
     ) -> u64
         requires
@@ -814,8 +814,8 @@ public machine compute_block_heat(
         idom_out: @mutable [u32],
         rpo_index: u64,
         rpo_len: u64,
-        any_changed: bool
-    ) -> bool
+        any_changed: bool8
+    ) -> bool8
         requires
         blocks.length <= MAX_CFG_BLOCKS
         requires rpo_num.length ==
@@ -882,7 +882,7 @@ public machine compute_block_heat(
                 transition rpo_len > 1u64 {
                     false -> {},
                     true -> {
-                        let changed: bool = sweep_idom(blocks, pred_pool, rpo_order, rpo_num, idom_out, 1u64, rpo_len, false);
+                        let changed: bool8 = sweep_idom(blocks, pred_pool, rpo_order, rpo_num, idom_out, 1u64, rpo_len, false);
                         match changed {
                             false -> {},
                             true -> run_idom_rounds(blocks, pred_pool, rpo_order, rpo_num, idom_out, rpo_len, remaining_rounds - 1u64)
@@ -1109,7 +1109,7 @@ public machine compute_block_heat(
         seen_stamp: @mutable [u32],
         loop_worklist: @mutable [u32],
         worklist_len: u64,
-        found_any: bool
+        found_any: bool8
     ) -> u64
         requires
         blocks.length <= MAX_CFG_BLOCKS
@@ -1156,7 +1156,7 @@ public machine compute_block_heat(
                         ),
                     true -> {
                         let u_rpo: u32 = rpo_num[u_pos];
-                        let is_latch: bool = match u_rpo != NONE_BLOCK && header_rpo <= u_rpo {
+                        let is_latch: bool8 = match u_rpo != NONE_BLOCK && header_rpo <= u_rpo {
                             false -> false,
                             true -> dominates_in_idom_tree(idom, header_id, u_id)
                         };
@@ -1180,7 +1180,7 @@ public machine compute_block_heat(
                                 ),
                             true -> {
                                 let header_pos: u64 = header_id as u64;
-                                let already_marked: bool = seen_stamp[u_pos] == stamp;
+                                let already_marked: bool8 = seen_stamp[u_pos] == stamp;
                                 match !found_any && header_pos < blocks.length {
                                     true -> {
                                         seen_stamp[header_pos] = stamp;
@@ -1194,7 +1194,7 @@ public machine compute_block_heat(
                                     },
                                     false -> {}
                                 };
-                                let latch_still_unseen: bool = seen_stamp[u_pos] != stamp;
+                                let latch_still_unseen: bool8 = seen_stamp[u_pos] != stamp;
                                 match latch_still_unseen && !already_marked {
                                     false ->
                                         seed_header_latches_from_preds(
@@ -1424,7 +1424,7 @@ public machine compute_block_heat(
         pool_index: u64,
         pool_end: u64,
         source_rpo: u32
-    ) -> bool
+    ) -> bool8
         requires pool_index <= pool_end && pool_end <= succ_pool.length
         terminates by pool_end - pool_index {
         transition pool_index < pool_end {
@@ -1452,7 +1452,7 @@ public machine compute_block_heat(
         rpo_num: @[u32],
         rpo_index: u64,
         rpo_len: u64
-    ) -> bool
+    ) -> bool8
         requires rpo_num.length ==
         blocks.length
         requires rpo_index <= rpo_len && rpo_len <= rpo_order.length
@@ -1488,7 +1488,7 @@ public machine compute_block_heat(
     }
 
     machine finalize_heat(
-        exits: @[bool],
+        exits: @[bool8],
         loop_depth: @[u32],
         heat_out: @mutable [u32],
         block_index: u64
@@ -1500,7 +1500,7 @@ public machine compute_block_heat(
         transition block_index < exits.length {
             false -> {},
             true -> {
-                let is_exit: bool = exits[block_index];
+                let is_exit: bool8 = exits[block_index];
                 let depth: u32 = loop_depth[block_index];
                 heat_out[block_index] = match is_exit {
                     true -> 0u32,

@@ -30,7 +30,7 @@ public machine eval_select_condition(
     cond: u32,
     lhs: u64,
     rhs: u64
-) -> bool {
+) -> bool8 {
     let sl: u64 = lhs ^ SIGN_BIT_U64;
     let sr: u64 = rhs ^ SIGN_BIT_U64;
     match cond {
@@ -52,18 +52,18 @@ public machine eval_select_condition(
 // true iff every byte in `word` is `< 16 || >= 128`.
 public machine bytes_already_valid_for_x86_tbl(
     word: u64
-) -> bool {
+) -> bool8 {
     check_bytes(word, 8u64)
 
     machine check_bytes(
         w: u64,
         rem: u64
-    ) -> bool
+    ) -> bool8
         terminates by rem {
         transition rem > 0u64 {
             true -> {
                 let b: u64 = w & 255u64;
-                let invalid: bool = b >= 16u64 && b < 128u64;
+                let invalid: bool8 = b >= 16u64 && b < 128u64;
                 match invalid {
                     true -> false,
                     _ -> check_bytes(w >> 8u64, rem - 1u64)
@@ -80,7 +80,7 @@ public machine bytes_already_valid_for_x86_tbl(
 public machine bytes_are_zero_interleaving_widen_u8x8(
     lo_bits: u64,
     hi_bits: u64
-) -> bool {
+) -> bool8 {
     let even_mask: u64 = 0x00ff00ff00ff00ffu64;
     let odd_high_bit: u64 = 0x8000800080008000u64;
     (lo_bits & even_mask) == 0x0003000200010000u64 && (lo_bits & odd_high_bit) == odd_high_bit && (hi_bits & even_mask) == 0x0007000600050004u64
@@ -93,7 +93,7 @@ public machine ranges_overlap_u32(
     alen: u32,
     b: u32,
     blen: u32
-) -> bool {
+) -> bool8 {
     let a64: u64 = a as u64;
     let al64: u64 = alen as u64;
     let b64: u64 = b as u64;
@@ -133,7 +133,7 @@ public machine signed_bits_of_i64_bits(
     match bits == 0u64 {
         true -> 1u8,
         _ -> {
-            let is_neg: bool = (bits & SIGN_BIT_U64) != 0u64;
+            let is_neg: bool8 = (bits & SIGN_BIT_U64) != 0u64;
             let mag: u64 = match is_neg {
                 true -> bits ^ ALL_BITS_U64,
                 _ -> bits
@@ -154,7 +154,7 @@ public machine signed_bits_of_i64_bits(
 
 public machine is_low_bit_mask(
     mask: u64
-) -> bool {
+) -> bool8 {
     match mask == ALL_BITS_U64 {
         true -> true,
         _ ->
@@ -188,13 +188,13 @@ public machine trailing_ones_u64(
 public machine is_extension_redundant(
     ext_kind: u32,
     mask_or_width: u64,
-    has_cb: bool,
+    has_cb: bool8,
     src_cb: u8,
-    has_sb: bool,
+    has_sb: bool8,
     src_sb: u8
-) -> bool {
-    let valid_cb: bool = has_cb && src_cb >= 1u8 && src_cb <= 64u8;
-    let valid_sb: bool = has_sb && src_sb >= 1u8 && src_sb <= 64u8;
+) -> bool8 {
+    let valid_cb: bool8 = has_cb && src_cb >= 1u8 && src_cb <= 64u8;
+    let valid_sb: bool8 = has_sb && src_sb >= 1u8 && src_sb <= 64u8;
     match ext_kind {
         1u32 -> valid_sb && src_sb <= 8u8,
         2u32 -> valid_sb && src_sb <= 16u8,
@@ -210,9 +210,9 @@ public machine is_extension_redundant(
 }
 
 public data KnownWidths [copy] {
-    has_cb: bool;
+    has_cb: bool8;
     cb: u8;
-    has_sb: bool;
+    has_sb: bool8;
     sb: u8;
 }
 
@@ -246,20 +246,20 @@ machine leading_bit_width_u64(
 // unsigned subtraction drops `cb` because it can wrap even for small inputs.
 // Both operands must have known bounds and the widened width must stay `< 64`.
 public machine known_widths_binary_arith(
-    is_add: bool,
+    is_add: bool8,
     lhs: KnownWidths,
     rhs: KnownWidths
 ) -> KnownWidths {
-    let sb_valid: bool = lhs.has_sb && rhs.has_sb && lhs.sb >= 1u8 && lhs.sb <= 64u8 && rhs.sb >= 1u8 && rhs.sb <= 64u8;
+    let sb_valid: bool8 = lhs.has_sb && rhs.has_sb && lhs.sb >= 1u8 && lhs.sb <= 64u8 && rhs.sb >= 1u8 && rhs.sb <= 64u8;
     let sb_max: u8 = max_u8(lhs.sb, rhs.sb);
-    let out_has_sb: bool = sb_valid && sb_max < 63u8;
+    let out_has_sb: bool8 = sb_valid && sb_max < 63u8;
     let out_sb: u8 = match out_has_sb {
         true -> sb_max + 1u8,
         false -> 0u8
     };
-    let cb_valid: bool = is_add && lhs.has_cb && rhs.has_cb && lhs.cb <= 64u8 && rhs.cb <= 64u8;
+    let cb_valid: bool8 = is_add && lhs.has_cb && rhs.has_cb && lhs.cb <= 64u8 && rhs.cb <= 64u8;
     let cb_max: u8 = max_u8(lhs.cb, rhs.cb);
-    let out_has_cb: bool = cb_valid && cb_max < 63u8;
+    let out_has_cb: bool8 = cb_valid && cb_max < 63u8;
     let out_cb: u8 = match out_has_cb {
         true -> cb_max + 1u8,
         false -> 0u8
@@ -279,17 +279,17 @@ public machine known_widths_add_imm(
     src: KnownWidths,
     imm_bits: u64
 ) -> KnownWidths {
-    let imm_nonneg: bool = (imm_bits & SIGN_BIT_U64) == 0u64;
+    let imm_nonneg: bool8 = (imm_bits & SIGN_BIT_U64) == 0u64;
     let off_cb: u8 = leading_bit_width_u64(imm_bits);
     let cb_max: u8 = max_u8(src.cb, off_cb);
-    let out_has_cb: bool = imm_nonneg && src.has_cb && src.cb <= 64u8 && cb_max < 64u8;
+    let out_has_cb: bool8 = imm_nonneg && src.has_cb && src.cb <= 64u8 && cb_max < 64u8;
     let out_cb: u8 = match out_has_cb {
         true -> cb_max + 1u8,
         false -> 0u8
     };
     let off_sb: u8 = signed_bits_of_i64_bits(imm_bits);
     let sb_max: u8 = max_u8(src.sb, off_sb);
-    let out_has_sb: bool = src.has_sb && src.sb >= 1u8 && src.sb <= 64u8 && sb_max < 63u8;
+    let out_has_sb: bool8 = src.has_sb && src.sb >= 1u8 && src.sb <= 64u8 && sb_max < 63u8;
     let out_sb: u8 = match out_has_sb {
         true -> sb_max + 1u8,
         false -> 0u8
@@ -344,7 +344,7 @@ public machine all_protected_reachable_after_fold(
     folded_idx: u64,
     live_target_idx: u64,
     protected_mask: u64
-) -> bool
+) -> bool8
     requires num_blocks <= 64u64 && num_blocks <= succ_masks.length && entry_idx < num_blocks && folded_idx < num_blocks && live_target_idx < num_blocks {
     let valid_mask: u64 = match num_blocks == 64u64 {
         true -> ALL_BITS_U64,
@@ -378,7 +378,7 @@ public machine all_protected_reachable_after_fold(
         terminates by n - b {
         transition b < n {
             true -> {
-                let is_reached: bool = (cur & bit_u64(b)) != 0u64;
+                let is_reached: bool8 = (cur & bit_u64(b)) != 0u64;
                 let added: u64 = match is_reached {
                     true ->
                         match b == folded_idx {
@@ -428,7 +428,7 @@ public data SplitStore32Entry [copy] {
 }
 
 public data SplitStore32PairMatch [copy] {
-    matched: bool;
+    matched: bool8;
     low_kind: u8;
     low_vreg: u32;
     high_kind: u8;
@@ -439,7 +439,7 @@ machine split_store32_key_less(
     entry: SplitStore32Entry,
     slot_id: u32,
     byte_offset: u32
-) -> bool {
+) -> bool8 {
     match entry.slot_id != slot_id {
         true -> entry.slot_id < slot_id,
         false -> entry.byte_offset < byte_offset
@@ -510,7 +510,7 @@ machine shift_split_stores32_right(
 
 machine is_valid_split_store_kind(
     kind: u8
-) -> bool {
+) -> bool8 {
     kind == SPLIT_STORE_KIND_GPR || kind == SPLIT_STORE_KIND_XMM
 }
 
@@ -518,14 +518,14 @@ machine split_stores32_strictly_sorted(
     entries: @[SplitStore32Entry],
     entry_count: u64,
     entry_index: u64
-) -> bool
+) -> bool8
     requires entry_count <= entries.length && entry_index <= entry_count
     terminates by entry_count - entry_index {
     transition entry_index < entry_count {
         false -> true,
         true -> {
             let current: SplitStore32Entry = entries[entry_index];
-            let ordered: bool = match entry_index == 0u64 {
+            let ordered: bool8 = match entry_index == 0u64 {
                 true -> true,
                 false -> split_store32_key_less(entries[entry_index - 1u64], current.slot_id, current.byte_offset)
             };
@@ -557,7 +557,7 @@ public machine record_split_store32(
                 value_kind: value_kind,
                 value_vreg: value_vreg
             };
-            let tail_is_smaller: bool = match entry_count == 0u64 {
+            let tail_is_smaller: bool8 = match entry_count == 0u64 {
                 true -> true,
                 false -> split_store32_key_less(entries[entry_count - 1u64], slot_id, byte_offset)
             };
@@ -670,7 +670,7 @@ public machine invalidate_split_stores32_range(
             false -> write_index,
             true -> {
                 let entry: SplitStore32Entry = entries[read_index];
-                let keep_entry: bool = entry.slot_id != slot_id || !ranges_overlap_u32(entry.byte_offset, 4u32, write_offset, write_width);
+                let keep_entry: bool8 = entry.slot_id != slot_id || !ranges_overlap_u32(entry.byte_offset, 4u32, write_offset, write_width);
                 match keep_entry {
                     true -> {
                         entries[write_index] = entry;

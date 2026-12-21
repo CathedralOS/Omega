@@ -74,7 +74,7 @@ public data LcEmittedInst [copy] {
     dst_byte_offset: u32;
     byte_size: u32;
     index_count: u64;
-    is_write: bool;
+    is_write: bool8;
 }
 
 public data LcLocalSlot [copy] {
@@ -116,7 +116,7 @@ public data LcCopyEnd [copy] {
 
 public data LcProjectedOperand [copy] {
     status: LcStatus;
-    has_pointer: bool;
+    has_pointer: bool8;
     pointer_reg: u32;
     byte_offset: u32;
     index_start: u64;
@@ -128,66 +128,66 @@ public data LcLeafCopyInput [copy] {
     result_place_id: u64;
     result_type_id: u32;
     result_multiplicity: |salc|::StorageMultiplicityKind;
-    result_has_claims: bool;
-    result_has_qual_establishments: bool;
-    result_is_view_descriptor: bool;
+    result_has_claims: bool8;
+    result_has_qual_establishments: bool8;
+    result_is_view_descriptor: bool8;
     source_place_id: u64;
     source_type_id: u32;
-    source_has_root_type: bool;
-    source_is_view_descriptor: bool;
+    source_has_root_type: bool8;
+    source_is_view_descriptor: bool8;
     source_byte_size: u32;
     source_alignment: u16;
-    source_is_arrival_param: bool;
+    source_is_arrival_param: bool8;
     source_param_access: |salc|::StorageAccessKind;
     source_param_type_id: u32;
-    has_descriptor_value_access: bool;
+    has_descriptor_value_access: bool8;
     descriptor_value_access: |salc|::StorageAccessKind;
-    has_structural: bool;
+    has_structural: bool8;
     path_kind: LcPathKind;
     byte_offset: u32;
     shape_byte_size: u32;
     shape_alignment: u16;
-    is_immutable_result: bool;
-    is_immutable_source: bool;
-    is_fragment_eligible: bool;
-    is_same_block_unmutated: bool;
-    has_geometry: bool;
-    geometry_readable: bool;
+    is_immutable_result: bool8;
+    is_immutable_source: bool8;
+    is_fragment_eligible: bool8;
+    is_same_block_unmutated: bool8;
+    has_geometry: bool8;
+    geometry_readable: bool8;
     geometry_byte_offset: u32;
     geometry_pointer_slot_count: u32;
-    geometry_has_scalar_descriptor_slot: bool;
-    geometry_has_elements: bool;
-    runtime_indices_match_geometry: bool;
+    geometry_has_scalar_descriptor_slot: bool8;
+    geometry_has_elements: bool8;
+    runtime_indices_match_geometry: bool8;
     backing_kind: |salc|::RegionBackingKind;
     backing_element_alignment: u64;
     backing_region_alignment: u64;
-    projection_origin_has_pointer: bool;
+    projection_origin_has_pointer: bool8;
     projection_origin_reg: u32;
-    projection_origin_emits: bool;
+    projection_origin_emits: bool8;
     cross_ref_consumed_indices: u64;
 }
 
 public data LcReseatInput [copy] {
     operation_id: u64;
     work_count: u32;
-    row_has_result: bool;
-    streaming: bool;
+    row_has_result: bool8;
+    streaming: bool8;
     dest_root_kind: LcWindowRootKind;
     dest_place_id: u64;
     dest_param_access: |salc|::StorageAccessKind;
-    dest_param_declared: bool;
-    dest_block_home_matches: bool;
+    dest_param_declared: bool8;
+    dest_block_home_matches: bool8;
     value_place_id: u64;
     byte_offset: u32;
     shape_byte_size: u32;
-    is_deferred_store: bool;
-    has_structural: bool;
-    projection_valid: bool;
-    geometry_valid: bool;
+    is_deferred_store: bool8;
+    has_structural: bool8;
+    projection_valid: bool8;
+    geometry_valid: bool8;
     geometry_byte_offset: u32;
-    runtime_indices_match_geometry: bool;
+    runtime_indices_match_geometry: bool8;
     stored_address_reg: u32;
-    stored_address_emits: bool;
+    stored_address_emits: bool8;
     stored_address_leaf_index: u64;
 }
 
@@ -196,25 +196,25 @@ public data LcOperandInput [copy] {
     work_count: u32;
     argument_place_id: u64;
     argument_access: |salc|::StorageAccessKind;
-    argument_path_empty: bool;
+    argument_path_empty: bool8;
     shape_byte_size: u32;
-    has_structural: bool;
-    root_type_found: bool;
-    formation_geometry_found: bool;
-    geometry_readable: bool;
+    has_structural: bool8;
+    root_type_found: bool8;
+    formation_geometry_found: bool8;
+    geometry_readable: bool8;
     geometry_byte_offset: u32;
     geometry_pointer_slot_count: u32;
-    runtime_indices_match_geometry: bool;
-    projection_origin_has_pointer: bool;
+    runtime_indices_match_geometry: bool8;
+    projection_origin_has_pointer: bool8;
     projection_origin_reg: u32;
-    projection_origin_emits: bool;
+    projection_origin_emits: bool8;
     cross_ref_consumed_indices: u64;
 }
 
 public data LcBuilderState [copy] {
     next_reg: u32;
     next_slot: u32;
-    has_streaming_copy_key: bool;
+    has_streaming_copy_key: bool8;
     inst_len: u64;
     local_slot_len: u64;
     pointer_len: u64;
@@ -326,7 +326,7 @@ machine lc_any_pointer_loop(
     len: u64,
     target: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= pointers.length
     requires idx <= len
     terminates by len - idx {
@@ -334,8 +334,8 @@ machine lc_any_pointer_loop(
 }
 
 data UniquePtrCheck [copy] {
-    found: bool;
-    duplicate: bool;
+    found: bool8;
+    duplicate: bool8;
     reg_id: u32;
 }
 
@@ -344,7 +344,7 @@ machine lc_unique_pointer_check_loop(
     len: u64,
     target: u64,
     idx: u64,
-    found_so_far: bool,
+    found_so_far: bool8,
     reg_so_far: u32
 ) -> UniquePtrCheck
     requires len <= pointers.length
@@ -375,10 +375,10 @@ machine lc_unique_pointer_check_loop(
 // -----------------------------------------------------------------------------
 
 data CollectedFragmentsHeader [copy] {
-    ok: bool;
-    overflowed: bool;
+    ok: bool8;
+    overflowed: bool8;
     len: u64;
-    needs_sort: bool;
+    needs_sort: bool8;
 }
 
 machine collect_overlapping_fragments_loop(
@@ -387,13 +387,13 @@ machine collect_overlapping_fragments_loop(
     target_place: u64,
     range_start: u64,
     range_end: u64,
-    require_class_match: bool,
+    require_class_match: bool8,
     idx: u64,
-    has_prev: bool,
+    has_prev: bool8,
     prev_offset: u64,
     out: @mutable CollectedFragmentsHeader,
     out_items: @mutable [|salc|::TransportFragmentEntry]
-) -> bool
+) -> bool8
     requires frag_len <= fragments.length
     requires idx <= frag_len
     terminates by frag_len - idx {
@@ -434,7 +434,7 @@ machine collect_overlapping_fragments_loop(
                             ),
                         true -> {
                             let f_end: u64 = f.byte_offset + f.byte_size;
-                            let skip: bool = match require_class_match {
+                            let skip: bool8 = match require_class_match {
                                 true -> f.byte_size == 0u64,
                                 false -> f_end <= range_start || f.byte_offset >= range_end
                             };
@@ -505,7 +505,7 @@ machine collect_overlapping_fragments_loop(
 machine fragment_less(
     a: |salc|::TransportFragmentEntry,
     b: |salc|::TransportFragmentEntry
-) -> bool {
+) -> bool8 {
     match a.byte_offset != b.byte_offset {
         true -> a.byte_offset < b.byte_offset,
         false ->
@@ -524,7 +524,7 @@ machine fragments_is_sorted_loop(
     arr: @[|salc|::TransportFragmentEntry],
     len: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= arr.length
     requires idx <= len
     terminates by len - idx {
@@ -614,7 +614,7 @@ machine sort_fragments_loop(
     arr: @mutable [|salc|::TransportFragmentEntry],
     len: u64,
     _idx: u64
-) -> bool
+) -> bool8
     requires len <= arr.length
     requires _idx <= len {
     match len > 1u64 && !fragments_is_sorted_loop(arr, len, 1u64) {
@@ -633,7 +633,7 @@ machine validate_collected_fragments_loop(
     cursor: u64,
     leaf_end: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires len <= arr.length
     requires idx <= len
     requires leaf_end <= 4294967295u64
@@ -779,7 +779,7 @@ public machine emit_copy_from_fragments(
                 false -> LcStatus::InvalidError,
                 true -> {
                     mutable col: CollectedFragmentsHeader = CollectedFragmentsHeader { ok: true, overflowed: false, len: 0u64, needs_sort: false };
-                    let col_ok: bool = collect_overlapping_fragments_loop(
+                    let col_ok: bool8 = collect_overlapping_fragments_loop(
                         fragments,
                         frag_len,
                         src_place_id,
@@ -1005,16 +1005,16 @@ machine emit_scale_indices_loop(
 machine is_shared_param_alias_eligible(
     input: LcLeafCopyInput,
     index_count: u64
-) -> bool {
-    let whole: bool = match input.path_kind {
+) -> bool8 {
+    let whole: bool8 = match input.path_kind {
         LcPathKind::OrdinaryEmpty -> true,
         _ -> false
     };
-    let param_shared: bool = match input.source_param_access {
+    let param_shared: bool8 = match input.source_param_access {
         |salc|::StorageAccessKind::SharedBorrow -> true,
         _ -> false
     };
-    let desc_shared: bool = input.has_descriptor_value_access && match input.descriptor_value_access {
+    let desc_shared: bool8 = input.has_descriptor_value_access && match input.descriptor_value_access {
         |salc|::StorageAccessKind::SharedBorrow -> true,
         _ -> false
     };
@@ -1025,17 +1025,17 @@ machine is_shared_param_alias_eligible(
 machine is_immutable_copy_alias_eligible(
     input: LcLeafCopyInput,
     index_count: u64
-) -> bool {
-    let is_ordinary: bool = match input.path_kind {
+) -> bool8 {
+    let is_ordinary: bool8 = match input.path_kind {
         LcPathKind::OrdinaryEmpty -> true,
         LcPathKind::OrdinaryNonEmpty -> true,
         LcPathKind::CasePath -> false
     };
-    let is_whole: bool = match input.path_kind {
+    let is_whole: bool8 = match input.path_kind {
         LcPathKind::OrdinaryEmpty -> true,
         _ -> false
     };
-    let base_ok: bool = is_ordinary && input.shape_byte_size > 0u32 && index_count == 0u64 && !input.result_has_claims && !input.result_has_qual_establishments
+    let base_ok: bool8 = is_ordinary && input.shape_byte_size > 0u32 && index_count == 0u64 && !input.result_has_claims && !input.result_has_qual_establishments
         && |salc|::is_aliasing_multiplicity(input.result_multiplicity) && !input.result_is_view_descriptor && input.is_immutable_result && input.is_immutable_source
         && input.source_has_root_type && !input.source_is_view_descriptor;
     match base_ok {
@@ -1120,7 +1120,7 @@ machine copy_fragments_to_place_loop(
 
 data FragmentCopyAliasResult [copy] {
     status: LcStatus;
-    matched: bool;
+    matched: bool8;
 }
 
 machine try_fragment_copy_alias(
@@ -1131,11 +1131,11 @@ machine try_fragment_copy_alias(
     fragments: @mutable [|salc|::TransportFragmentEntry],
     collected_scratch: @mutable [|salc|::TransportFragmentEntry]
 ) -> FragmentCopyAliasResult {
-    let whole: bool = match input.path_kind {
+    let whole: bool8 = match input.path_kind {
         LcPathKind::OrdinaryEmpty -> true,
         _ -> false
     };
-    let guards_ok: bool = whole && input.byte_offset == 0u32 && input.shape_byte_size > 0u32 && index_count == 0u64 && !input.result_has_claims
+    let guards_ok: bool8 = whole && input.byte_offset == 0u32 && input.shape_byte_size > 0u32 && index_count == 0u64 && !input.result_has_claims
         && !input.result_has_qual_establishments && |salc|::is_aliasing_multiplicity(input.result_multiplicity) && !input.result_is_view_descriptor
         && input.is_fragment_eligible && input.is_immutable_source;
     match guards_ok {
@@ -1150,7 +1150,7 @@ machine try_fragment_copy_alias(
                         true -> FragmentCopyAliasResult { status: LcStatus::Ok, matched: false },
                         false -> {
                             mutable col: CollectedFragmentsHeader = CollectedFragmentsHeader { ok: true, overflowed: false, len: 0u64, needs_sort: false };
-                            let col_ok: bool = collect_overlapping_fragments_loop(
+                            let col_ok: bool8 = collect_overlapping_fragments_loop(
                                 @fragments[..],
                                 frag_len,
                                 input.source_place_id,
@@ -1213,7 +1213,7 @@ machine all_runtime_strides_aligned(
     indices: @[LcRuntimeIndex],
     required_align: u64,
     idx: u64
-) -> bool
+) -> bool8
     requires required_align > 0u64
     requires idx <= indices.length
     terminates by indices.length - idx {
@@ -1230,17 +1230,17 @@ machine all_runtime_strides_aligned(
 machine is_same_block_alias_eligible(
     input: LcLeafCopyInput,
     indices: @[LcRuntimeIndex]
-) -> bool {
-    let is_ordinary: bool = match input.path_kind {
+) -> bool8 {
+    let is_ordinary: bool8 = match input.path_kind {
         LcPathKind::OrdinaryEmpty -> true,
         LcPathKind::OrdinaryNonEmpty -> true,
         LcPathKind::CasePath -> false
     };
-    let is_whole: bool = match input.path_kind {
+    let is_whole: bool8 = match input.path_kind {
         LcPathKind::OrdinaryEmpty -> true,
         _ -> false
     };
-    let base_ok: bool = is_ordinary && input.shape_byte_size > 0u32 && input.shape_alignment > 0u16 && !input.result_has_claims && !input.result_has_qual_establishments
+    let base_ok: bool8 = is_ordinary && input.shape_byte_size > 0u32 && input.shape_alignment > 0u16 && !input.result_has_claims && !input.result_has_qual_establishments
         && |salc|::is_aliasing_multiplicity(input.result_multiplicity) && !input.result_is_view_descriptor && input.is_same_block_unmutated && input.has_structural
         && input.source_has_root_type;
     match base_ok {
@@ -1267,9 +1267,9 @@ machine is_same_block_alias_eligible(
 
 data SameBlockResult [copy] {
     status: LcStatus;
-    matched: bool;
+    matched: bool8;
     pointer_reg: u32;
-    emitted_instruction: bool;
+    emitted_instruction: bool8;
 }
 
 machine try_same_block_leaf_copy_alias(
@@ -1288,7 +1288,7 @@ machine try_same_block_leaf_copy_alias(
             },
         true -> {
             let before_insts: u64 = st.inst_len;
-            let is_non_empty_path: bool = match input.path_kind {
+            let is_non_empty_path: bool8 = match input.path_kind {
                 LcPathKind::OrdinaryNonEmpty -> true,
                 _ -> false
             };
@@ -1499,12 +1499,12 @@ machine emit_leaf_copy_local_slot_path(
                     match input.shape_byte_size == 0u32 {
                         true -> lc_push_pointer(st, pointers, input.result_place_id, dst_ptr),
                         false -> {
-                            let needs_geom: bool = match input.path_kind {
+                            let needs_geom: bool8 = match input.path_kind {
                                 LcPathKind::OrdinaryEmpty -> false,
                                 LcPathKind::OrdinaryNonEmpty -> true,
                                 LcPathKind::CasePath -> true
                             };
-                            let geom_ok: bool = match input.path_kind {
+                            let geom_ok: bool8 = match input.path_kind {
                                 LcPathKind::OrdinaryEmpty -> true,
                                 LcPathKind::OrdinaryNonEmpty ->
                                     input.has_structural && input.source_has_root_type && input.has_geometry && input.geometry_readable,
@@ -1626,11 +1626,11 @@ machine emit_leaf_copy_local_slot_path(
                                                                     );
                                                                     match st_cb {
                                                                         LcStatus::Ok -> {
-                                                                            let is_whole_ord: bool = match input.path_kind {
+                                                                            let is_whole_ord: bool8 = match input.path_kind {
                                                                                 LcPathKind::OrdinaryEmpty -> true,
                                                                                 _ -> false
                                                                             };
-                                                                            let record_owned: bool = |salc|::is_owned_parameter_copy_candidate(
+                                                                            let record_owned: bool8 = |salc|::is_owned_parameter_copy_candidate(
                                                                                 is_whole_ord,
                                                                                 input.byte_offset as u64,
                                                                                 indices.length,
@@ -1694,7 +1694,7 @@ public machine emit_leaf_copy(
     collected_scratch: @mutable [|salc|::TransportFragmentEntry]
 ) -> LcStatus {
     // 1. shared_parameter_alias
-    let shared_ok: bool = is_shared_param_alias_eligible(input, indices.length);
+    let shared_ok: bool8 = is_shared_param_alias_eligible(input, indices.length);
     match shared_ok {
         true -> {
             let ptr_len: u64 = st.pointer_len;
@@ -1869,10 +1869,10 @@ machine emit_leaf_copy_after_immutable(
 
 machine destination_admits_reseat(
     input: LcReseatInput
-) -> bool {
+) -> bool8 {
     match input.dest_root_kind {
         LcWindowRootKind::Parameter -> {
-            let access_ok: bool = match input.dest_param_access {
+            let access_ok: bool8 = match input.dest_param_access {
                 |salc|::StorageAccessKind::Owned -> true,
                 |salc|::StorageAccessKind::MutableBorrow -> true,
                 |salc|::StorageAccessKind::WriteOnlyBorrow -> true,
@@ -1887,7 +1887,7 @@ machine destination_admits_reseat(
 
 data ForwardFragmentsResult [copy] {
     status: LcStatus;
-    forwarded_any: bool;
+    forwarded_any: bool8;
 }
 
 machine forward_deferred_fragments_loop(
@@ -1895,7 +1895,7 @@ machine forward_deferred_fragments_loop(
     value_place_id: u64,
     dest_place_id: u64,
     idx: u64,
-    forwarded_any: bool,
+    forwarded_any: bool8,
     st: @mutable LcBuilderState,
     fragments: @mutable [|salc|::TransportFragmentEntry]
 ) -> ForwardFragmentsResult
@@ -1931,7 +1931,7 @@ machine forward_deferred_fragments_loop(
 }
 
 data PackedVecLookup [copy] {
-    found: bool;
+    found: bool8;
     binding: LcPackedVectorBinding;
 }
 
@@ -2054,7 +2054,7 @@ public machine emit_reseat(
                     match input.is_deferred_store {
                         true -> emit_deferred_reseat(input, st, pointers, fragments, packed_vectors, pending_ops),
                         false -> {
-                            let geom_ok: bool = input.has_structural && input.projection_valid && input.geometry_valid && input.geometry_byte_offset == input.byte_offset
+                            let geom_ok: bool8 = input.has_structural && input.projection_valid && input.geometry_valid && input.geometry_byte_offset == input.byte_offset
                                 && input.runtime_indices_match_geometry;
                             match geom_ok {
                                 false -> LcStatus::InvalidError,
@@ -2349,7 +2349,7 @@ public machine emit_copy_operand(
     pending_ops: @mutable [LcPendingOperation],
     collected_scratch: @mutable [|salc|::TransportFragmentEntry]
 ) -> LcStatus {
-    let is_owned: bool = match input.argument_access {
+    let is_owned: bool8 = match input.argument_access {
         |salc|::StorageAccessKind::Owned -> true,
         _ -> false
     };

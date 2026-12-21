@@ -38,7 +38,7 @@ public machine aegraph_trial_empty_site_coord(
 public machine aegraph_trial_site_coord_eq(
     left: |tr|::SiteCoord,
     right: |tr|::SiteCoord
-) -> bool {
+) -> bool8 {
     |tr|::site_coord_eq(left, right)
 }
 
@@ -69,7 +69,7 @@ public machine aegraph_trial_reuse_capture_into(
     capacity_cap: u64,
     key: |ru|::ReuseSnapshotKey,
     output_sig: u64,
-    changed: bool
+    changed: bool8
 ) -> u64
     requires row_count <= rows.length
     ensures result <= rows.length {

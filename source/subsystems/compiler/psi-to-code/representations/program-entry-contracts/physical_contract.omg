@@ -13,7 +13,7 @@ public const PHYS_PLAN_MISMATCH: u8 = 5;
 
 public data PhysicalContractSpec [copy] {
     owner_profile: u8;
-    slot_recognized: bool;
+    slot_recognized: bool8;
     slot_physical_requirement_len: u64;
     slot_physical_package: u8;
     digest_package: u8;
@@ -21,13 +21,13 @@ public data PhysicalContractSpec [copy] {
     expected_cc: u8;
     expected_policy: u8;
     expected_param_count: u64;
-    expects_result: bool;
+    expects_result: bool8;
     requirement_identity_len: u64;
     result_type_identity_len: u64;
     calling_plan_report_fingerprint: u64;
     plan_policy: u8;
     plan_param_count: u64;
-    plan_has_result: bool;
+    plan_has_result: bool8;
 }
 
 public machine validate_physical_contract(
@@ -43,7 +43,7 @@ public machine validate_physical_contract(
                     match spec.slot_physical_cc != spec.expected_cc {
                         true -> PHYS_CALLING_CONVENTION_MISMATCH,
                         _ -> {
-                            let result_empty: bool = spec.result_type_identity_len == 0;
+                            let result_empty: bool8 = spec.result_type_identity_len == 0;
                             match spec.requirement_identity_len == 0 || param_type_identities.length != spec.expected_param_count || has_empty_span(
                                     param_type_identities,
                                     0
@@ -63,7 +63,7 @@ public machine validate_physical_contract(
     machine has_empty_span(
         spans: @[|es|::TextSpan],
         i: u64
-    ) -> bool
+    ) -> bool8
         requires i <= spans.length
         terminates by spans.length - i {
         transition i < spans.length {

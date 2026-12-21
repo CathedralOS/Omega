@@ -40,12 +40,12 @@ public data ScopeRange [copy] {
 public data ScopeMachineDesc [copy] {
     id: u64;
     assembly_target_req: u8;
-    has_assembly_exit: bool;
+    has_assembly_exit: bool8;
     ops_range: ScopeRange;
     cleanup_machines_range: ScopeRange;
-    has_term_callee: bool;
+    has_term_callee: bool8;
     term_callee: u64;
-    has_term_ext_boundary: bool;
+    has_term_ext_boundary: bool8;
     term_ext_boundary: u64;
 }
 
@@ -56,12 +56,12 @@ public data ScopeOpDesc [copy] {
     // OP_SELECT_MACHINE: target machine_id (after descriptor check).
     // OP_BOUNDARY_CALL: boundary_id.
     target_id: u64;
-    descriptor_valid: bool;
+    descriptor_valid: bool8;
 }
 
 public data ScopeBoundaryDesc [copy] {
     id: u64;
-    is_prepared_worker: bool;
+    is_prepared_worker: bool8;
     worker_entry_machine: u64;
 }
 
@@ -120,7 +120,7 @@ machine scope_err(
 public machine scope_target_accepts(
     req: u8,
     arch: u8
-) -> bool {
+) -> bool8 {
     match req {
         0u8 -> true, // REG_TARGET_ANY
         1u8 -> arch == |tp|::ARCH_X86_64, // REG_TARGET_X86_64
@@ -168,7 +168,7 @@ machine has_installed_helper(
     machine_id: u64,
     op_id: u64,
     i: u64
-) -> bool
+) -> bool8
     requires i <= helpers.length
     terminates by helpers.length - i {
     match i < helpers.length {
@@ -212,7 +212,7 @@ machine push_callbacks_for_op(
     callbacks: @[ScopeCallbackDesc],
     machine_id: u64,
     op_id: u64,
-    reached_cbs: @mutable [bool],
+    reached_cbs: @mutable [bool8],
     pending: @mutable [u64],
     pending_len: u64,
     i: u64
@@ -242,7 +242,7 @@ machine adapters_have_req(
     adapters: @[ScopeSelectedAdapter],
     req_hash: u64,
     i: u64
-) -> bool
+) -> bool8
     requires i <= adapters.length
     terminates by adapters.length - i {
     match i < adapters.length {
@@ -259,7 +259,7 @@ machine adapters_match_candidate(
     adapters: @[ScopeSelectedAdapter],
     c: ScopeProviderCandidate,
     i: u64
-) -> bool
+) -> bool8
     requires i <= adapters.length
     terminates by adapters.length - i {
     match i < adapters.length {
@@ -276,7 +276,7 @@ machine adapters_match_candidate(
 }
 
 data CandidateMatchResult [copy] {
-    any_req_selected: bool;
+    any_req_selected: bool8;
     match_count: u64;
     matched_pos: u64;
     matched_machine: u64;
@@ -289,7 +289,7 @@ machine scan_boundary_candidates(
     adapters: @[ScopeSelectedAdapter],
     boundary_id: u64,
     i: u64,
-    any_req: bool,
+    any_req: bool8,
     match_count: u64,
     matched_pos: u64,
     matched_machine: u64
@@ -308,9 +308,9 @@ machine scan_boundary_candidates(
             match c.boundary_id != boundary_id {
                 true -> scan_boundary_candidates(machines, candidates, adapters, boundary_id, i + 1u64, any_req, match_count, matched_pos, matched_machine),
                 _ -> {
-                    let req_sel: bool = adapters_have_req(adapters, c.requirement_hash, 0u64);
-                    let next_any: bool = any_req || req_sel;
-                    let has_fn: bool = find_machine_idx(machines, c.candidate_machine, 0u64) < machines.length;
+                    let req_sel: bool8 = adapters_have_req(adapters, c.requirement_hash, 0u64);
+                    let next_any: bool8 = any_req || req_sel;
+                    let has_fn: bool8 = find_machine_idx(machines, c.candidate_machine, 0u64) < machines.length;
                     match req_sel && has_fn && adapters_match_candidate(adapters, c, 0u64) {
                         true ->
                             match match_count >= 1u64 {
@@ -355,11 +355,11 @@ machine retain_boundary(
     boundaries: @[ScopeBoundaryDesc],
     candidates: @[ScopeProviderCandidate],
     adapters: @[ScopeSelectedAdapter],
-    has_entry_call: bool,
+    has_entry_call: bool8,
     entry_call_boundary: u64,
     entry_call_machine: u64,
     boundary_id: u64,
-    reached_boundaries: @mutable [bool],
+    reached_boundaries: @mutable [bool8],
     pending: @mutable [u64],
     selected_candidate_positions: @mutable [u64],
     pending_len: u64,
@@ -511,7 +511,7 @@ machine retain_boundary(
 }
 
 machine reset_bools_prefix(
-    arr: @mutable [bool],
+    arr: @mutable [bool8],
     count: u64,
     i: u64
 )
@@ -548,7 +548,7 @@ machine push_slice_pending(
 }
 
 machine process_ops_loop(
-    is_wasm: bool,
+    is_wasm: bool8,
     machine_id: u64,
     ops_slice: @[ScopeOpDesc],
     machines: @[ScopeMachineDesc],
@@ -557,11 +557,11 @@ machine process_ops_loop(
     adapters: @[ScopeSelectedAdapter],
     callbacks: @[ScopeCallbackDesc],
     helpers: @[ScopeInstalledHelper],
-    has_entry_call: bool,
+    has_entry_call: bool8,
     entry_call_boundary: u64,
     entry_call_machine: u64,
-    reached_boundaries: @mutable [bool],
-    reached_callbacks: @mutable [bool],
+    reached_boundaries: @mutable [bool8],
+    reached_callbacks: @mutable [bool8],
     pending: @mutable [u64],
     selected_candidate_positions: @mutable [u64],
     pending_len: u64,
@@ -857,7 +857,7 @@ machine process_ops_loop(
 
 machine collect_reached_boundaries(
     boundaries: @[ScopeBoundaryDesc],
-    reached: @[bool],
+    reached: @[bool8],
     out_boundaries: @mutable [u64],
     out_len: u64,
     i: u64
@@ -883,7 +883,7 @@ machine collect_reached_boundaries(
 
 machine collect_reached_callbacks(
     callbacks: @[ScopeCallbackDesc],
-    reached: @[bool],
+    reached: @[bool8],
     out_callbacks: @mutable [|ner|::ReachedCallback],
     out_len: u64,
     i: u64
@@ -912,7 +912,7 @@ machine collect_reached_callbacks(
 
 machine dfs_reach_loop(
     arch: u8,
-    is_wasm: bool,
+    is_wasm: bool8,
     machines: @[ScopeMachineDesc],
     ops: @[ScopeOpDesc],
     cleanup_machines: @[u64],
@@ -921,12 +921,12 @@ machine dfs_reach_loop(
     adapters: @[ScopeSelectedAdapter],
     callbacks: @[ScopeCallbackDesc],
     helpers: @[ScopeInstalledHelper],
-    has_entry_call: bool,
+    has_entry_call: bool8,
     entry_call_boundary: u64,
     entry_call_machine: u64,
-    visited_machines: @mutable [bool],
-    reached_boundaries: @mutable [bool],
-    reached_callbacks: @mutable [bool],
+    visited_machines: @mutable [bool8],
+    reached_boundaries: @mutable [bool8],
+    reached_callbacks: @mutable [bool8],
     pending: @mutable [u64],
     out_machines: @mutable [u64],
     out_boundaries: @mutable [u64],
@@ -1022,8 +1022,8 @@ machine dfs_reach_loop(
                                             match is_wasm && m.has_assembly_exit {
                                                 true -> scope_err(SCOPE_ERR_WASM_ASM_EXIT),
                                                 _ -> {
-                                                    let op_ok: bool = m.ops_range.start <= m.ops_range.end && m.ops_range.end <= ops.length;
-                                                    let cl_ok: bool = m.cleanup_machines_range.start <= m.cleanup_machines_range.end && m.cleanup_machines_range.end <= cleanup_machines.length;
+                                                    let op_ok: bool8 = m.ops_range.start <= m.ops_range.end && m.ops_range.end <= ops.length;
+                                                    let cl_ok: bool8 = m.cleanup_machines_range.start <= m.cleanup_machines_range.end && m.cleanup_machines_range.end <= cleanup_machines.length;
                                                     match !op_ok || !cl_ok {
                                                         true -> scope_err(SCOPE_ERR_CAPACITY),
                                                         _ -> {
@@ -1201,12 +1201,12 @@ public machine derive_target_reach(
     adapters: @[ScopeSelectedAdapter],
     callbacks: @[ScopeCallbackDesc],
     helpers: @[ScopeInstalledHelper],
-    has_entry_call: bool,
+    has_entry_call: bool8,
     entry_call_boundary: u64,
     entry_call_machine: u64,
-    visited_machines: @mutable [bool],
-    reached_boundaries: @mutable [bool],
-    reached_callbacks: @mutable [bool],
+    visited_machines: @mutable [bool8],
+    reached_boundaries: @mutable [bool8],
+    reached_callbacks: @mutable [bool8],
     pending: @mutable [u64],
     out_machines: @mutable [u64],
     out_boundaries: @mutable [u64],
@@ -1226,7 +1226,7 @@ public machine derive_target_reach(
             reset_bools_prefix(reached_callbacks, callbacks.length, 0u64);
             pending[0u64] = entry;
             let plen: u64 = push_slice_pending(extra_roots, pending, 1u64, 0u64);
-            let is_wasm: bool = arch == |tp|::ARCH_WASM32 || arch == |tp|::ARCH_WASM64;
+            let is_wasm: bool8 = arch == |tp|::ARCH_WASM32 || arch == |tp|::ARCH_WASM64;
             match plen <= pending.length {
                 true ->
                     dfs_reach_loop(

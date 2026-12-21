@@ -44,7 +44,7 @@ public machine with_target_bufs<const Test: TargetTestFn>()
 }
 
 machine require_true(
-    ok: bool
+    ok: bool8
 )
     crashes? Trap {
     transition ok {
@@ -369,7 +369,7 @@ public machine test_target_profile_and_app_id(
             true -> {
                 let p: u8 = |tp|::PROFILE_ALL_ORDER[profile_index];
                 require_true(|tp|::profile_is_valid(p));
-                let core: bool = p == |tp|::PROFILE_WASM32_WASI || p == |tp|::PROFILE_WASM32_FREESTANDING || p == |tp|::PROFILE_WASM64_WASI || p == |tp|::PROFILE_WASM64_FREESTANDING;
+                let core: bool8 = p == |tp|::PROFILE_WASM32_WASI || p == |tp|::PROFILE_WASM32_FREESTANDING || p == |tp|::PROFILE_WASM64_WASI || p == |tp|::PROFILE_WASM64_FREESTANDING;
                 require_true(|tp|::profile_is_core_wasm(p) == core);
                 let model: u8 = |tp|::machine_model(|tp|::profile_native_target(p, |tp|::target_linux_x64()));
                 match |tp|::profile_is_wasm(p) {
@@ -1262,7 +1262,7 @@ public machine test_target_contract_sources(
     machine unique(
         path: @[u8],
         before: u64
-    ) -> bool
+    ) -> bool8
         terminates by before {
         transition before > 0 {
             true ->

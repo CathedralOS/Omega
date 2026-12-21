@@ -26,7 +26,7 @@ public trait OptimizationUnitSemanticsTests {
 }
 
 machine require_ok(
-    cond: bool
+    cond: bool8
 )
     crashes? Trap {
     match cond {
@@ -597,7 +597,7 @@ public machine test_unbounded_loan_freedom_and_stable_kv_slices_over_64(
     init_80_types(@mutable types[..], 0u64);
     let empty_fields: [|sa|::LoanFieldDecl; 0] = [];
     let empty_cases: [|sa|::LoanCaseDecl; 0] = [];
-    mutable loan_free: [bool; 80];
+    mutable loan_free: [bool8; 80];
     require_ok(|ouse|::ous_compute_loan_freedom_slices(@types[..], @empty_fields[..], @empty_cases[..], @mutable loan_free[..]));
     require_ok(|ouse|::ous_query_loan_freedom_slices(@types[..], @loan_free[..], 1u64));
     require_ok(|ouse|::ous_query_loan_freedom_slices(@types[..], @loan_free[..], 70u64));

@@ -73,13 +73,13 @@ public data NativeBorrowedStorageField [copy] {
 }
 
 public data NativeStorageCaseTag [copy] {
-    present: bool;
+    present: bool8;
     case_id: u64;
     native_tag: u64;
 }
 
 public data NativeBorrowedStorageDiscriminator [copy] {
-    present: bool;
+    present: bool8;
     path_start: u64;
     path_len: u64;
     rep_start: u64;
@@ -116,7 +116,7 @@ public data SealResult [copy] {
     error: u8;
     error_layout: u64;
     written: u64;
-    explicit_widths: bool;
+    explicit_widths: bool8;
     identity: [u8; 32];
 }
 
@@ -138,7 +138,7 @@ public data DecodeResult [copy] {
 }
 
 data CheckedU64 [copy] {
-    ok: bool;
+    ok: bool8;
     value: u64;
 }
 
@@ -380,17 +380,17 @@ machine checked_mul_u64(
 
 machine is_power_of_two_u16(
     x: u16
-) -> bool {
+) -> bool8 {
     x != 0u16 && (x & (x - 1u16)) == 0u16
 }
 
 machine is_closed_scalar(
     s: |sc|::ScalarTypeDesc
-) -> bool {
+) -> bool8 {
     match s.kind {
         1u8 -> true,
         2u8 -> {
-            let sign_ok: bool = s.int_sign == |ic|::SIGN_SIGNED || s.int_sign == |ic|::SIGN_UNSIGNED;
+            let sign_ok: bool8 = s.int_sign == |ic|::SIGN_SIGNED || s.int_sign == |ic|::SIGN_UNSIGNED;
             match s.int_carrier == |sc|::INT_CARRIER_FIXED {
                 true -> sign_ok && s.int_bits >= 1u16 && s.int_bits <= |sc|::MAX_CLOSED_FIXED_WIDTH,
                 _ ->
@@ -442,7 +442,7 @@ machine path_steps_eq(
     len_a: u64,
     start_b: u64,
     len_b: u64
-) -> bool
+) -> bool8
     requires start_a <= paths.length
     requires len_a <= paths.length - start_a
     requires start_b <= paths.length
@@ -458,7 +458,7 @@ machine path_steps_eq(
         start_b: u64,
         len: u64,
         step_index: u64
-    ) -> bool
+    ) -> bool8
         requires start_a <= paths.length
         requires len <= paths.length - start_a
         requires start_b <= paths.length
@@ -469,7 +469,7 @@ machine path_steps_eq(
             true -> {
                 let a: NativeStoragePathStep = paths[start_a + step_index];
                 let b: NativeStoragePathStep = paths[start_b + step_index];
-                let eq: bool = a.tag == b.tag && (a.tag == PATH_SEG_REFERENT || a.value == b.value);
+                let eq: bool8 = a.tag == b.tag && (a.tag == PATH_SEG_REFERENT || a.value == b.value);
                 transition eq {
                     true -> step(paths, start_a, start_b, len, step_index + 1u64),
                     _ -> false
@@ -687,9 +687,9 @@ machine encode_path_and_reps(
         start: u64,
         len: u64,
         repetition_index: u64,
-        has_prev: bool,
+        has_prev: bool8,
         prev_pos: u64
-    ) -> bool
+    ) -> bool8
         requires start <= repetitions.length
         requires len <= repetitions.length - start
         requires repetition_index <= len
@@ -805,7 +805,7 @@ machine encode_path_and_reps(
             start: u64,
             len: u64,
             repetition_index: u64
-        ) -> bool
+        ) -> bool8
             requires start <= repetitions.length
             requires len <= repetitions.length - start
             requires repetition_index <= len
@@ -862,7 +862,7 @@ machine any_non_4_tag_width(
     layouts: @[NativeBorrowedStorageLayout],
     discriminators: @[NativeBorrowedStorageDiscriminator],
     layout_index: u64
-) -> bool
+) -> bool8
     requires layout_index <= layouts.length
     terminates by layouts.length - layout_index {
     transition layout_index < layouts.length {
@@ -888,7 +888,7 @@ machine any_non_4_tag_width(
         start: u64,
         len: u64,
         disc_index: u64
-    ) -> bool
+    ) -> bool8
         requires start <= discriminators.length
         requires len <= discriminators.length - start
         requires disc_index <= len
@@ -907,22 +907,22 @@ machine any_non_4_tag_width(
 }
 
 data DupCheckResult [copy] {
-    found: bool;
+    found: bool8;
     second_index: u64;
 }
 
 data PathOrderScan [copy] {
     error: u8;
-    strict: bool;
-    has_adjacent_dup: bool;
+    strict: bool8;
+    has_adjacent_dup: bool8;
 }
 
 data CaseOrderScan [copy] {
     error: u8;
-    cases_strict: bool;
-    has_adjacent_dup_case: bool;
-    tags_strict: bool;
-    has_adjacent_dup_tag: bool;
+    cases_strict: bool8;
+    has_adjacent_dup_case: bool8;
+    tags_strict: bool8;
+    has_adjacent_dup_tag: bool8;
 }
 
 machine find_duplicate_structural_type(
@@ -942,7 +942,7 @@ machine find_duplicate_structural_type(
     machine is_strictly_increasing(
         layouts: @[NativeBorrowedStorageLayout],
         position: u64
-    ) -> bool
+    ) -> bool8
         requires position >= 1u64
         requires position <= layouts.length
         terminates by layouts.length - position {
@@ -1022,11 +1022,11 @@ machine check_unique_field_paths(
         start: u64,
         len: u64,
         field_index: u64,
-        has_previous: bool,
+        has_previous: bool8,
         previous_start: u64,
         previous_len: u64,
-        strict: bool,
-        has_adjacent_dup: bool
+        strict: bool8,
+        has_adjacent_dup: bool8
     ) -> PathOrderScan
         requires start <= fields.length
         requires len <= fields.length - start
@@ -1049,8 +1049,8 @@ machine check_unique_field_paths(
                             true -> path_steps_cmp(paths, previous_start, previous_len, ps, pl),
                             false -> 1u8
                         };
-                        let next_strict: bool = strict && order == 1u8;
-                        let next_adj_dup: bool = has_adjacent_dup || (has_previous && order == 0u8);
+                        let next_strict: bool8 = strict && order == 1u8;
+                        let next_adj_dup: bool8 = has_adjacent_dup || (has_previous && order == 0u8);
                         scan_order(fields, paths, start, len, field_index + 1u64, true, ps, pl, next_strict, next_adj_dup)
                     }
                 }
@@ -1157,11 +1157,11 @@ machine check_unique_disc_paths(
         start: u64,
         len: u64,
         disc_index: u64,
-        has_previous: bool,
+        has_previous: bool8,
         previous_start: u64,
         previous_len: u64,
-        strict: bool,
-        has_adjacent_dup: bool
+        strict: bool8,
+        has_adjacent_dup: bool8
     ) -> PathOrderScan
         requires start <= discriminators.length
         requires len <= discriminators.length - start
@@ -1184,8 +1184,8 @@ machine check_unique_disc_paths(
                             true -> path_steps_cmp(paths, previous_start, previous_len, ps, pl),
                             false -> 1u8
                         };
-                        let next_strict: bool = strict && order == 1u8;
-                        let next_adj_dup: bool = has_adjacent_dup || (has_previous && order == 0u8);
+                        let next_strict: bool8 = strict && order == 1u8;
+                        let next_adj_dup: bool8 = has_adjacent_dup || (has_previous && order == 0u8);
                         scan_order(discriminators, paths, start, len, disc_index + 1u64, true, ps, pl, next_strict, next_adj_dup)
                     }
                 }
@@ -1292,11 +1292,11 @@ machine check_unique_opaque_paths(
         start: u64,
         len: u64,
         region_index: u64,
-        has_previous: bool,
+        has_previous: bool8,
         previous_start: u64,
         previous_len: u64,
-        strict: bool,
-        has_adjacent_dup: bool
+        strict: bool8,
+        has_adjacent_dup: bool8
     ) -> PathOrderScan
         requires start <= regions.length
         requires len <= regions.length - start
@@ -1319,8 +1319,8 @@ machine check_unique_opaque_paths(
                             true -> path_steps_cmp(paths, previous_start, previous_len, ps, pl),
                             false -> 1u8
                         };
-                        let next_strict: bool = strict && order == 1u8;
-                        let next_adj_dup: bool = has_adjacent_dup || (has_previous && order == 0u8);
+                        let next_strict: bool8 = strict && order == 1u8;
+                        let next_adj_dup: bool8 = has_adjacent_dup || (has_previous && order == 0u8);
                         scan_order(regions, paths, start, len, region_index + 1u64, true, ps, pl, next_strict, next_adj_dup)
                     }
                 }
@@ -1438,13 +1438,13 @@ machine check_discriminator_cases(
         start: u64,
         len: u64,
         case_index: u64,
-        has_previous: bool,
+        has_previous: bool8,
         previous_case_id: u64,
-        cases_strict: bool,
-        has_adjacent_dup_case: bool,
+        cases_strict: bool8,
+        has_adjacent_dup_case: bool8,
         previous_tag: u64,
-        tags_strict: bool,
-        has_adjacent_dup_tag: bool
+        tags_strict: bool8,
+        has_adjacent_dup_tag: bool8
     ) -> CaseOrderScan
         requires start <= cases.length
         requires len <= cases.length - start
@@ -1463,16 +1463,16 @@ machine check_discriminator_cases(
                             has_adjacent_dup_tag: false
                         },
                     false -> {
-                        let next_cases_strict: bool = match has_previous {
+                        let next_cases_strict: bool8 = match has_previous {
                             true -> cases_strict && previous_case_id < row.case_id,
                             false -> cases_strict
                         };
-                        let next_adj_dup_case: bool = has_adjacent_dup_case || (has_previous && previous_case_id == row.case_id);
-                        let next_tags_strict: bool = match has_previous {
+                        let next_adj_dup_case: bool8 = has_adjacent_dup_case || (has_previous && previous_case_id == row.case_id);
+                        let next_tags_strict: bool8 = match has_previous {
                             true -> tags_strict && previous_tag < row.native_tag,
                             false -> tags_strict
                         };
-                        let next_adj_dup_tag: bool = has_adjacent_dup_tag || (has_previous && previous_tag == row.native_tag);
+                        let next_adj_dup_tag: bool8 = has_adjacent_dup_tag || (has_previous && previous_tag == row.native_tag);
                         scan_cases(
                             cases,
                             start,
@@ -1528,7 +1528,7 @@ machine check_discriminator_cases(
         len: u64,
         cid: u64,
         other_index: u64
-    ) -> bool
+    ) -> bool8
         requires start <= cases.length
         requires len <= cases.length - start
         requires other_index <= len
@@ -1572,7 +1572,7 @@ machine check_discriminator_cases(
         len: u64,
         tag: u64,
         other_index: u64
-    ) -> bool
+    ) -> bool8
         requires start <= cases.length
         requires len <= cases.length - start
         requires other_index <= len
@@ -1633,7 +1633,7 @@ machine encode_single_layout(
     opaque_regions: @[NativeBorrowedStorageOpaqueRegion],
     paths: @[NativeStoragePathStep],
     repetitions: @[NativeStorageRepetition],
-    explicit_widths: bool,
+    explicit_widths: bool8,
     out: @mutable [u8],
     pos: u64
 ) -> StepStatus
@@ -1686,7 +1686,7 @@ machine encode_single_layout(
         opaque_regions: @[NativeBorrowedStorageOpaqueRegion],
         paths: @[NativeStoragePathStep],
         repetitions: @[NativeStorageRepetition],
-        explicit_widths: bool,
+        explicit_widths: bool8,
         out: @mutable [u8],
         pos: u64
     ) -> StepStatus
@@ -1805,7 +1805,7 @@ machine encode_single_layout(
         opaque_regions: @[NativeBorrowedStorageOpaqueRegion],
         paths: @[NativeStoragePathStep],
         repetitions: @[NativeStorageRepetition],
-        explicit_widths: bool,
+        explicit_widths: bool8,
         out: @mutable [u8],
         pos: u64
     ) -> StepStatus
@@ -1854,7 +1854,7 @@ machine encode_single_layout(
         paths: @[NativeStoragePathStep],
         repetitions: @[NativeStorageRepetition],
         layout_byte_size: u32,
-        explicit_widths: bool,
+        explicit_widths: bool8,
         start: u64,
         len: u64,
         disc_index: u64,
@@ -2001,7 +2001,7 @@ machine encode_single_layout(
                         transition !w1.ok || w1.next_pos > out.length {
                             true -> StepStatus { error: BS_ERR_BUFFER_TOO_SMALL, next_pos: pos },
                             _ -> {
-                                let tag_fits: bool = match width == 8u64 {
+                                let tag_fits: bool8 = match width == 8u64 {
                                     true -> true,
                                     _ -> (c.native_tag >>(width * 8u64)) == 0u64
                                 };
@@ -2127,7 +2127,7 @@ public machine seal_borrowed_storage_layouts(
     repetitions: @[NativeStorageRepetition],
     out: @mutable [u8]
 ) -> SealResult {
-    let explicit_widths: bool = any_non_4_tag_width(layouts, discriminators, 0u64);
+    let explicit_widths: bool8 = any_non_4_tag_width(layouts, discriminators, 0u64);
     let h_v1: [u8; 33] = "omega.native-borrowed-storage.v1\0";
     let h_v2: [u8; 33] = "omega.native-borrowed-storage.v2\0";
     let wh: |cb|::WriteResult = match explicit_widths {
@@ -2194,7 +2194,7 @@ public machine seal_borrowed_storage_layouts(
         opaque_regions: @[NativeBorrowedStorageOpaqueRegion],
         paths: @[NativeStoragePathStep],
         repetitions: @[NativeStorageRepetition],
-        explicit_widths: bool,
+        explicit_widths: bool8,
         layout_index: u64,
         out: @mutable [u8],
         pos: u64
@@ -2293,7 +2293,7 @@ public machine read_list_count_checked(
 machine bytes_eq(
     a: @[u8],
     b: @[u8]
-) -> bool {
+) -> bool8 {
     match a.length != b.length {
         true -> false,
         _ -> step(a, b, 0u64)
@@ -2303,7 +2303,7 @@ machine bytes_eq(
         a: @[u8],
         b: @[u8],
         byte_index: u64
-    ) -> bool
+    ) -> bool8
         requires a.length == b.length
         requires byte_index <= a.length
         terminates by a.length - byte_index {
@@ -2624,7 +2624,7 @@ machine read_tag_u64(
 machine decode_one_layout(
     encoded: @[u8],
     cursor: @mutable |cur|::Cursor,
-    explicit_widths: bool,
+    explicit_widths: bool8,
     layout_slot: @mutable NativeBorrowedStorageLayout,
     fields_out: @mutable [NativeBorrowedStorageField],
     disc_out: @mutable [NativeBorrowedStorageDiscriminator],
@@ -2815,7 +2815,7 @@ machine decode_one_layout(
     machine read_discs(
         encoded: @[u8],
         cursor: @mutable |cur|::Cursor,
-        explicit_widths: bool,
+        explicit_widths: bool8,
         disc_out: @mutable [NativeBorrowedStorageDiscriminator],
         cases_out: @mutable [NativeStorageCaseTag],
         paths_out: @mutable [NativeStoragePathStep],
@@ -3056,8 +3056,8 @@ public machine decode_borrowed_storage_layouts(
         _ -> {
             let h_v1: [u8; 33] = "omega.native-borrowed-storage.v1\0";
             let h_v2: [u8; 33] = "omega.native-borrowed-storage.v2\0";
-            let is_v1: bool = bytes_eq(@encoded[hdr.start..hdr.end], @h_v1[..]);
-            let is_v2: bool = bytes_eq(@encoded[hdr.start..hdr.end], @h_v2[..]);
+            let is_v1: bool8 = bytes_eq(@encoded[hdr.start..hdr.end], @h_v1[..]);
+            let is_v2: bool8 = bytes_eq(@encoded[hdr.start..hdr.end], @h_v2[..]);
             transition !(is_v1 || is_v2) {
                 true -> DecodeResult {
                         error: BS_ERR_UNKNOWN_ENCODING,
@@ -3189,7 +3189,7 @@ public machine decode_borrowed_storage_layouts(
     machine read_all_layouts(
         encoded: @[u8],
         cursor: @mutable |cur|::Cursor,
-        explicit_widths: bool,
+        explicit_widths: bool8,
         layouts_out: @mutable [NativeBorrowedStorageLayout],
         fields_out: @mutable [NativeBorrowedStorageField],
         disc_out: @mutable [NativeBorrowedStorageDiscriminator],
