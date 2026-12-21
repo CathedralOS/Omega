@@ -286,6 +286,67 @@ machine producer(
     }
 }
 
+machine is_midpoint_of_rank(
+    graph: @mutable CallGraph,
+    program: @|ir|::LoweredProgram,
+    verdict: @|checked|::CheckedProgramVerdict,
+    source: Rank,
+    expr_id: u64,
+    fixed: bool8
+) -> bool8 {
+    let slot: u64 = expr_id -| 1u64;
+    transition expr_id == 0u64 || slot >= program.insts.length || slot >= (program.inst_count as u64) || slot >= verdict.exact_arithmetic_proved.length
+            || !verdict.exact_arithmetic_proved[slot] {
+        true -> false,
+        false -> {
+            let add_inst: |ir|::LoweredInst = program.insts[slot];
+            transition add_inst.op != |ir|::OP_ADD || add_inst.imm_u64 != 0u64 || add_inst.type_id != source.carrier {
+                true -> false,
+                false -> {
+                    let left_id: u64 = immutable_producer(graph, program, add_inst.arg_a as u64);
+                    let right_id: u64 = immutable_producer(graph, program, add_inst.arg_b as u64);
+                    let base_is_left: bool8 = left_id > 0u64 && left_id <= program.insts.length && reads_rank(program.insts[left_id - 1u64], source);
+                    let base_is_right: bool8 = right_id > 0u64 && right_id <= program.insts.length && reads_rank(program.insts[right_id - 1u64], source);
+                    let div_id: u64 = match {
+                        base_is_left -> right_id,
+                        base_is_right -> left_id,
+                        _ -> 0u64
+                    };
+                    let div_slot: u64 = div_id -| 1u64;
+                    transition div_id == 0u64 || div_slot >= program.insts.length || div_slot >= verdict.exact_arithmetic_proved.length || !verdict.exact_arithmetic_proved[div_slot] {
+                        true -> false,
+                        false -> {
+                            let div_inst: |ir|::LoweredInst = program.insts[div_slot];
+                            let divisor_id: u64 = div_inst.arg_b as u64;
+                            let sub_id: u64 = immutable_producer(graph, program, div_inst.arg_a as u64);
+                            let sub_slot: u64 = sub_id -| 1u64;
+                            transition div_inst.op != |ir|::OP_DIV || div_inst.imm_u64 != 0u64 || div_inst.type_id != source.carrier || divisor_id == 0u64
+                                    || divisor_id > verdict.ranges.length || !verdict.ranges[divisor_id - 1u64].known || verdict.ranges[divisor_id - 1u64].minimum < 2i128
+                                    || sub_id == 0u64 || sub_slot >= program.insts.length || sub_slot >= verdict.exact_arithmetic_proved.length
+                                    || !verdict.exact_arithmetic_proved[sub_slot] {
+                                true -> false,
+                                false -> {
+                                    let sub_inst: |ir|::LoweredInst = program.insts[sub_slot];
+                                    let end_id: u64 = immutable_producer(graph, program, sub_inst.arg_a as u64);
+                                    let sub_base_id: u64 = immutable_producer(graph, program, sub_inst.arg_b as u64);
+                                    let end_ok: bool8 = end_id > 0u64 && end_id <= program.insts.length && match fixed {
+                                        true ->
+                                            program.insts[end_id - 1u64].op == |ir|::OP_CONST_UINT && program.insts[end_id - 1u64].type_id == source.carrier
+                                                && program.insts[end_id - 1u64].imm_u64 == source.fixed_limit,
+                                        false -> reads_upper(program.insts[end_id - 1u64], source)
+                                    };
+                                    sub_inst.op == |ir|::OP_SUB && sub_inst.imm_u64 == 0u64 && sub_inst.type_id == source.carrier && end_ok && sub_base_id > 0u64
+                                        && sub_base_id <= program.insts.length && reads_rank(program.insts[sub_base_id - 1u64], source)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 machine compare_affine_difference(
     graph: @mutable CallGraph,
     program: @|ir|::LoweredProgram,
@@ -310,14 +371,27 @@ machine compare_affine_difference(
             let upper_slot: u64 = upper_id -| 1u64;
             let cursor_id: u64 = immutable_producer(graph, program, program.args[cursor_arg] as u64);
             let cursor_slot: u64 = cursor_id -| 1u64;
-            transition (fixed || (upper_id > 0 && upper_slot < program.insts.length && upper_slot < program.inst_count as u64 && reads_upper(
-                    program.insts[upper_slot],
-                    source
-                ))) && cursor_id > 0 && cursor_slot < program.insts.length && cursor_slot < program.inst_count as u64 {
+            let upper_matches: bool8 = fixed || (upper_id > 0 && upper_slot < program.insts.length && upper_slot < program.inst_count as u64 && reads_upper(
+                program.insts[upper_slot],
+                source
+            ));
+            transition cursor_id > 0 && cursor_slot < program.insts.length && cursor_slot < program.inst_count as u64 {
                 false -> Comparison::Unknown,
                 true -> {
                     let value: |ir|::LoweredInst = program.insts[cursor_slot];
                     transition {
+                        !upper_matches ->
+                            match !fixed && source.positive_at_entry && source.offset >= target.offset && reads_rank(value, source) && is_midpoint_of_rank(
+                                    graph,
+                                    program,
+                                    verdict,
+                                    source,
+                                    upper_id,
+                                    false
+                                ) {
+                                true -> Comparison::Decreasing,
+                                false -> Comparison::Unknown
+                            },
                         reads_rank(value, source) ->
                             match {
                                 source.offset > target.offset -> Comparison::Decreasing,
@@ -327,9 +401,29 @@ machine compare_affine_difference(
                         value.op == |ir|::OP_ADD && value.imm_u64 == 0 && value.type_id == source.carrier && cursor_slot < verdict.exact_arithmetic_proved.length && verdict.exact_arithmetic_proved[cursor_slot] -> {
                             let left: u64 = value.arg_a as u64;
                             let right: u64 = value.arg_b as u64;
+                            let left_prod: u64 = immutable_producer(graph, program, left);
+                            let right_prod: u64 = immutable_producer(graph, program, right);
+                            let left_is_rank: bool8 = left_prod > 0 && left_prod <= program.insts.length && reads_rank(program.insts[left_prod - 1], source);
+                            let right_is_rank: bool8 = right_prod > 0 && right_prod <= program.insts.length && reads_rank(program.insts[right_prod - 1], source);
+                            let left_is_mid: bool8 = !left_is_rank && source.positive_at_entry && is_midpoint_of_rank(
+                                graph,
+                                program,
+                                verdict,
+                                source,
+                                left_prod,
+                                fixed
+                            );
+                            let right_is_mid: bool8 = !right_is_rank && !left_is_mid && source.positive_at_entry && is_midpoint_of_rank(
+                                graph,
+                                program,
+                                verdict,
+                                source,
+                                right_prod,
+                                fixed
+                            );
                             let step_id: u64 = match {
-                                left > 0 && left <= program.insts.length && reads_rank(program.insts[left - 1], source) -> right,
-                                right > 0 && right <= program.insts.length && reads_rank(program.insts[right - 1], source) -> left,
+                                left_is_rank || left_is_mid -> right,
+                                right_is_rank || right_is_mid -> left,
                                 _ -> 0u64
                             };
                             let base: u64 = match step_id == right {

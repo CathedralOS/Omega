@@ -270,6 +270,25 @@ machine param_index_below_length(
 
 // Exact unsigned arithmetic and base < end put the divided offset strictly
 // below end. A collection limit additionally needs end <= length.
+machine resolve_midpoint_init(
+    program: @|lpir|::LoweredProgram,
+    block_idx: u32,
+    value_id: u32
+) -> u32 {
+    let local_init: u32 = |value_origins|::resolve_immutable_local_init(program, block_idx, value_id);
+    let resolved: u32 = match local_init == value_id {
+        true -> {
+            let unique: u32 = |branch_bounds|::unique_immutable_init(program, value_id);
+            match unique < value_id {
+                true -> unique,
+                false -> value_id
+            }
+        },
+        false -> local_init
+    };
+    unwrap_identity_cast(program, resolved)
+}
+
 machine midpoint_below(
     program: @|lpir|::LoweredProgram,
     facts: @|lowered_types|::LoweredTypes,
@@ -281,7 +300,7 @@ machine midpoint_below(
     limit_is_length: bool8,
     index_val: u32
 ) -> bool8 {
-    let resolved_idx: u32 = unwrap_identity_cast(program, |value_origins|::resolve_immutable_local_init(program, block_idx, index_val));
+    let resolved_idx: u32 = resolve_midpoint_init(program, block_idx, index_val);
     let limit_local: u32 = match limit_is_length {
         true -> |branch_bounds|::stable_collection_local(program, facts, limit_value),
         false -> count_local(program, facts, limit_value)
@@ -352,7 +371,7 @@ machine midpoint_below(
         comparison_count: u64
     ) -> bool8
         requires comparison_count <= program.comparisons.length {
-        let div_id: u32 = unwrap_identity_cast(program, |value_origins|::resolve_immutable_local_init(program, block_idx, offset_val));
+        let div_id: u32 = resolve_midpoint_init(program, block_idx, offset_val);
         transition div_id == 0u32 || ((div_id - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS || ((div_id - 1u32) as u64) >= |cverdict|::MAX_CHECKED_VALUES {
             true -> false,
             false -> {
@@ -364,7 +383,7 @@ machine midpoint_below(
                     true -> false,
                     false -> {
                         let divisor_range: |cverdict|::Interval = verdict.ranges[divisor_idx - 1u64];
-                        let sub_id: u32 = unwrap_identity_cast(program, |value_origins|::resolve_immutable_local_init(program, block_idx, div_inst.arg_a));
+                        let sub_id: u32 = resolve_midpoint_init(program, block_idx, div_inst.arg_a);
                         transition !divisor_range.known || divisor_range.minimum < 2i128 || sub_id == 0u32 || ((sub_id - 1u32) as u64) >= |lpir|::MAX_LOWERED_INSTS
                                 || ((sub_id - 1u32) as u64) >= |cverdict|::MAX_CHECKED_VALUES {
                             true -> false,
@@ -378,10 +397,7 @@ machine midpoint_below(
                                     true -> false,
                                     false -> {
                                         let end_val: u32 = sub_inst.arg_a;
-                                        let end_init: u32 = unwrap_identity_cast(
-                                            program,
-                                            |value_origins|::resolve_immutable_local_init(program, block_idx, end_val)
-                                        );
+                                        let end_init: u32 = resolve_midpoint_init(program, block_idx, end_val);
                                         let end_idx: u64 = end_init as u64;
                                         let end_is_len: bool8 = limit_is_length && end_idx > 0u64 && end_idx <= program.insts.length && program.insts[end_idx - 1u64].op == |lpir|::OP_COLLECTION_LENGTH
                                             && same_collection_source(program, facts, workspace, program.insts[end_idx - 1u64].arg_a, limit_value);
