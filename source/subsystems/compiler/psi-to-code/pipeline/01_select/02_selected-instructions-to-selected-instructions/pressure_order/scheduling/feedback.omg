@@ -9,11 +9,23 @@ public const KIND_SHIFT_RIGHT_U64_IMM: u8 = 11u8;
 public const KIND_BITWISE_AND_I64_IMM: u8 = 12u8;
 
 public const MAX_FEEDBACK_REGS: u64 = 256u64;
-public const MAX_CALLEE_REGS: u64 = 64u64;
-public const MAX_CALLEE_ROWS: u64 = 32u64;
-public const MAX_BODY_ROWS: u64 = 32u64;
-public const MAX_EDGE_ROWS: u64 = 64u64;
-public const MAX_EDGE_BINDINGS: u64 = 32u64;
+// Eligibility for the private XOR exchange in feedback.rs. The working
+// storage is supplied separately and must cover the actual register file.
+public data FeedbackLimits [copy] {
+    callee_regs: u64;
+    callee_rows: u64;
+    body_rows: u64;
+    edge_rows: u64;
+    edge_bindings: u64;
+}
+
+public const PRIVATE_XOR_LIMITS: FeedbackLimits = FeedbackLimits {
+    callee_regs: 64u64,
+    callee_rows: 32u64,
+    body_rows: 32u64,
+    edge_rows: 64u64,
+    edge_bindings: 32u64
+};
 
 public data FeedbackExtentInput [copy] {
     block_count: u64;
@@ -162,9 +174,10 @@ machine clear_depth_scratch(
     }
 }
 
-// Unbounded slice-based callee serial-work check lifting `MAX_CALLEE_REGS = 64`
-// and `MAX_CALLEE_ROWS = 32`. Fails closed when scratch slices are undersized.
-public machine has_serial_work_slices(
+// Follow the returned word through a small, straight-line scalar leaf.
+// A parameter consumed only by the final OR does not qualify (`feedback.rs::has_serial_work`).
+public machine has_serial_work(
+    limits: FeedbackLimits,
     block_count: u64,
     register_count: u64,
     ids_are_positions: bool8,
@@ -179,8 +192,8 @@ public machine has_serial_work_slices(
     requires row_count <= rows.length {
     let ep: u64 = entry_param_reg as u64;
     let rr: u64 = return_reg as u64;
-    match block_count != 1u64 || !ids_are_positions || !is_return || entry_param_reg == |po|::NO_REGISTER || ep >= register_count || return_reg == |po|::NO_REGISTER
-            || rr >= register_count || register_count > has_depth.length || register_count > depths.length {
+    match register_count > limits.callee_regs || row_count > limits.callee_rows || block_count != 1u64 || !ids_are_positions || !is_return || entry_param_reg == |po|::NO_REGISTER
+            || ep >= register_count || return_reg == |po|::NO_REGISTER || rr >= register_count || register_count > has_depth.length || register_count > depths.length {
         true -> false,
         false -> {
             clear_depth_scratch(has_depth, depths, register_count, 0u64);
@@ -188,40 +201,6 @@ public machine has_serial_work_slices(
             depths[ep] = 0u64;
             let ok: bool8 = eval_serial_work_loop(rows, 0u64, row_count, has_depth, depths, register_count);
             ok && has_depth[rr] && depths[rr] >= 2u64
-        }
-    }
-}
-
-// Follow the returned word through a small, straight-line scalar leaf.
-// A parameter consumed only by the final OR does not qualify (`feedback.rs::has_serial_work`).
-public machine has_serial_work(
-    block_count: u64,
-    register_count: u64,
-    ids_are_positions: bool8,
-    entry_param_reg: u32,
-    rows: @[CalleeRow],
-    row_count: u64,
-    is_return: bool8,
-    return_reg: u32
-) -> bool8
-    requires row_count <= rows.length {
-    match register_count > MAX_CALLEE_REGS || row_count > MAX_CALLEE_ROWS {
-        true -> false,
-        false -> {
-            mutable has_depth: [bool8; 64];
-            mutable depths: [u64; 64];
-            has_serial_work_slices(
-                block_count,
-                register_count,
-                ids_are_positions,
-                entry_param_reg,
-                rows,
-                row_count,
-                is_return,
-                return_reg,
-                @mutable has_depth[..],
-                @mutable depths[..]
-            )
         }
     }
 }
@@ -283,9 +262,10 @@ machine find_carried_binding_loop(
     }
 }
 
-// Unbounded slice-based resolution of the loop-header parameter fed by the call result
-// through `body -> edge -> header` (lifts `MAX_EDGE_BINDINGS = 32` and `MAX_EDGE_ROWS = 64`).
-public machine carried_input_slices(
+// Resolve the loop-header parameter fed by the call result through `body -> edge -> header`
+// (`feedback.rs::carried_input`).
+public machine carried_input(
+    limits: FeedbackLimits,
     body_rows: @[|po|::SelectedRow],
     body_count: u64,
     call_index: u64,
@@ -296,7 +276,7 @@ public machine carried_input_slices(
     header_branches_to_body: bool8
 ) -> u32
     requires body_count <= body_rows.length && edge_count <= edge_rows.length && binding_count <= bindings.length {
-    match !header_branches_to_body || call_index >= body_count {
+    match binding_count > limits.edge_bindings || edge_count > limits.edge_rows || !header_branches_to_body || call_index >= body_count {
         true -> |po|::NO_REGISTER,
         false -> {
             let call_result: u32 = body_rows[call_index].defined_register;
@@ -309,25 +289,6 @@ public machine carried_input_slices(
                 }
             }
         }
-    }
-}
-
-// Resolve the loop-header parameter fed by the call result through `body -> edge -> header`
-// (`feedback.rs::carried_input`).
-public machine carried_input(
-    body_rows: @[|po|::SelectedRow],
-    body_count: u64,
-    call_index: u64,
-    edge_rows: @[|po|::SelectedRow],
-    edge_count: u64,
-    bindings: @[EdgeBinding],
-    binding_count: u64,
-    header_branches_to_body: bool8
-) -> u32
-    requires body_count <= body_rows.length && edge_count <= edge_rows.length && binding_count <= bindings.length {
-    match binding_count > MAX_EDGE_BINDINGS || edge_count > MAX_EDGE_ROWS {
-        true -> |po|::NO_REGISTER,
-        false -> carried_input_slices(body_rows, body_count, call_index, edge_rows, edge_count, bindings, binding_count, header_branches_to_body)
     }
 }
 
@@ -545,9 +506,10 @@ machine empty_plan(
     }
 }
 
-// Unbounded slice-based planner for a legal private XOR feedback exchange inside a
-// single loop body block (lifts `MAX_BODY_ROWS = 32`, `MAX_EDGE_ROWS = 64`, `MAX_EDGE_BINDINGS = 32`).
-public machine plan_feedback_exchange_slices(
+// Identify a legal private XOR feedback exchange inside a single loop body block
+// (`feedback.rs::exchange` + `private_chain`).
+public machine plan_feedback_exchange(
+    limits: FeedbackLimits,
     body_rows: @[|po|::SelectedRow],
     body_count: u64,
     edge_rows: @[|po|::SelectedRow],
@@ -562,7 +524,7 @@ public machine plan_feedback_exchange_slices(
 ) -> FeedbackExchangePlan
     requires body_count <= body_rows.length && edge_count <= edge_rows.length && binding_count <= bindings.length
     requires reg_count <= mentions.length && reg_count <= origins.length {
-    match body_count < 3u64 || !callee_has_serial_work {
+    match body_count > limits.body_rows || body_count < 3u64 || !callee_has_serial_work {
         true -> empty_plan(),
         false -> {
             let first: u64 = find_first_xor_loop(body_rows, 0u64, body_count);
@@ -583,7 +545,8 @@ public machine plan_feedback_exchange_slices(
                                     match !call_reads_output {
                                         true -> empty_plan(),
                                         false -> {
-                                            let feedback_reg: u32 = carried_input_slices(
+                                            let feedback_reg: u32 = carried_input(
+                                                limits,
                                                 body_rows,
                                                 body_count,
                                                 call_idx,
@@ -675,42 +638,6 @@ public machine plan_feedback_exchange_slices(
                     }
             }
         }
-    }
-}
-
-// Identify a legal private XOR feedback exchange inside a single loop body block
-// (`feedback.rs::exchange` + `private_chain`).
-public machine plan_feedback_exchange(
-    body_rows: @[|po|::SelectedRow],
-    body_count: u64,
-    edge_rows: @[|po|::SelectedRow],
-    edge_count: u64,
-    bindings: @[EdgeBinding],
-    binding_count: u64,
-    header_branches_to_body: bool8,
-    callee_has_serial_work: bool8,
-    mentions: @[u64],
-    origins: @[VregOrigin],
-    reg_count: u64
-) -> FeedbackExchangePlan
-    requires body_count <= body_rows.length && edge_count <= edge_rows.length && binding_count <= bindings.length
-    requires reg_count <= mentions.length && reg_count <= origins.length {
-    match body_count > MAX_BODY_ROWS || edge_count > MAX_EDGE_ROWS || binding_count > MAX_EDGE_BINDINGS {
-        true -> empty_plan(),
-        false ->
-            plan_feedback_exchange_slices(
-                body_rows,
-                body_count,
-                edge_rows,
-                edge_count,
-                bindings,
-                binding_count,
-                header_branches_to_body,
-                callee_has_serial_work,
-                mentions,
-                origins,
-                reg_count
-            )
     }
 }
 

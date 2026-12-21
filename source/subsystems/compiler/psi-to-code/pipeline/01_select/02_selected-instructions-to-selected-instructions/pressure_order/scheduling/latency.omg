@@ -35,6 +35,7 @@ public data LatencyRow [copy] {
 }
 
 public data LatencyTrial [copy] {
+    max_block_rows: u64;
     distance: u64;
     has_machine_filter: bool8;
     machine_id: u64;
@@ -724,9 +725,8 @@ public machine validate_latency_order(
     }
 }
 
-// Unbounded block latency scheduler using zero-scratch in-place cycle permutation.
-// Lifts `LATENCY_MAX_BLOCK_ROWS = 1024`.
-public machine apply_latency_schedule_block_slices(
+// Schedule admitted windows in place by cycle permutation.
+public machine apply_latency_schedule_block(
     machine_id: u64,
     block_count: u64,
     rows: @mutable [LatencyRow],
@@ -744,7 +744,7 @@ public machine apply_latency_schedule_block_slices(
                 remaining_candidates: budget.remaining_candidates,
                 remaining_commits: budget.remaining_commits
             };
-            match (trial.has_machine_filter && trial.machine_id != machine_id) || block_count != 1u64 || row_count > 4294967295u64 {
+            match (trial.has_machine_filter && trial.machine_id != machine_id) || block_count != 1u64 || row_count > trial.max_block_rows || row_count > 4294967295u64 {
                 true -> LatencyApplyOutcome { windows_changed: 0u64, next_budget: after_fn_visit },
                 false ->
                     match row_count > after_fn_visit.remaining_visits {
@@ -951,33 +951,5 @@ public machine apply_latency_schedule_block_slices(
                     }
                 }
         }
-    }
-}
-
-public machine apply_latency_schedule_block(
-    machine_id: u64,
-    block_count: u64,
-    rows: @mutable [LatencyRow],
-    row_count: u64,
-    budget: LatencyBudget,
-    trial: LatencyTrial
-) -> LatencyApplyOutcome
-    requires row_count <= rows.length {
-    match budget.remaining_commits == 0u64 || budget.remaining_candidates == 0u64 || budget.remaining_visits == 0u64 {
-        true -> LatencyApplyOutcome { windows_changed: 0u64, next_budget: budget },
-        false ->
-            match row_count > LATENCY_MAX_BLOCK_ROWS {
-                true ->
-                    LatencyApplyOutcome {
-                        windows_changed: 0u64,
-                        next_budget: LatencyBudget {
-                            remaining_visits: budget.remaining_visits - 1u64,
-                            remaining_checks: budget.remaining_checks,
-                            remaining_candidates: budget.remaining_candidates,
-                            remaining_commits: budget.remaining_commits
-                        }
-                    },
-                false -> apply_latency_schedule_block_slices(machine_id, block_count, rows, row_count, budget, trial)
-            }
     }
 }
