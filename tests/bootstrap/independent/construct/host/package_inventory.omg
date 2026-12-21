@@ -725,8 +725,8 @@ machine collect_package_sources_with_mode(
         reaches |virtual_memory|::OsPageMemory + |launch_auth|::ProgramLaunch + |time_host|::TimeHost
         crashes? Trap
         crashes? Abort {
-        let ls_args: [@[u8]; 5] = ["ls-tree", "-rz", revision, "--", package_root];
-        let ls_res: |process_lib|::ProcessRunResult = blocks? |git_ops|::git_run_capture(snapshot_dir, @ls_args[..], "");
+        let ls_args: [@[u8]; 6] = ["git", "ls-tree", "-rz", revision, "--", package_root];
+        let ls_res: |process_lib|::ProcessRunResult = blocks? |git_ops|::git_run_capture(snapshot_dir, @ls_args[..]);
         transition ls_res.ok && ls_res.exited && ls_res.exit_code == 0u32 {
             false -> {
                 |process_lib|::process_run_result_close(move ls_res);
@@ -2445,12 +2445,12 @@ public machine revision_source_cache_build_for_roots(
             let use_source_prefix: bool8 = root_spans_slice.length > 0u64 && all_roots_under_source(root_arena_slice, root_spans_slice, 0u64);
             let ls_res: |process_lib|::ProcessRunResult = match use_source_prefix {
                 true -> {
-                    let ls_args_src: [@[u8]; 5] = ["ls-tree", "-rzl", revision, "--", "source"];
-                    blocks? |git_ops|::git_run_capture(snapshot_dir, @ls_args_src[..], "")
+                    let ls_args_src: [@[u8]; 6] = ["git", "ls-tree", "-rzl", revision, "--", "source"];
+                    blocks? |git_ops|::git_run_capture(snapshot_dir, @ls_args_src[..])
                 },
                 false -> {
-                    let ls_args_all: [@[u8]; 3] = ["ls-tree", "-rzl", revision];
-                    blocks? |git_ops|::git_run_capture(snapshot_dir, @ls_args_all[..], "")
+                    let ls_args_all: [@[u8]; 4] = ["git", "ls-tree", "-rzl", revision];
+                    blocks? |git_ops|::git_run_capture(snapshot_dir, @ls_args_all[..])
                 }
             };
             transition ls_res.ok && ls_res.exited && ls_res.exit_code == 0u32 {
