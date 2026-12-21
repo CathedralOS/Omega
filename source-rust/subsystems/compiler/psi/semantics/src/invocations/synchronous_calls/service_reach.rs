@@ -3,7 +3,8 @@
 use super::{SynchronousCallGraph, VisitedCallables};
 use arena::IdSet;
 use semantic_vocabulary::{BoundaryMachineId, MachineId, ServiceId};
-use terminal_psi::{OperationKind, TargetMachineCallable};
+use std::borrow::Cow;
+use terminal_psi::{ExternalReach, TargetMachineCallable};
 
 impl SynchronousCallGraph<'_> {
     /// Describe the services of the ordinary call closure while its
@@ -13,13 +14,21 @@ impl SynchronousCallGraph<'_> {
         root: MachineId,
         installation_requirements: &[BoundaryMachineId],
     ) -> Result<terminal_psi::TerminalRootServiceReach, String> {
+        let installation_requirements = if installation_requirements.is_sorted() {
+            Cow::Borrowed(installation_requirements)
+        } else {
+            let mut sorted = installation_requirements.to_vec();
+            sorted.sort_unstable();
+            Cow::Owned(sorted)
+        };
         let closure = self.visit_callables_stopping_at(
             [TargetMachineCallable::Machine(root)],
             &mut VisitedCallables::default(),
-            installation_requirements,
+            &installation_requirements,
             None,
         )?;
         let mut concrete_seen = IdSet::<ServiceId>::new();
+        let mut expanded_ancestors = IdSet::<ServiceId>::new();
         let mut concrete = Vec::new();
         let mut push_service = |service: ServiceId| {
             if concrete_seen.insert(service) {
@@ -37,18 +46,19 @@ impl SynchronousCallGraph<'_> {
                 {
                     push_service(service);
                 }
-                let service = match operation.kind {
-                    OperationKind::PortWrite { service, .. } => Some(service),
-                    OperationKind::RegisterAccess { service, .. } => service,
-                    _ => None,
-                };
-                if let Some(service) = service {
-                    let row = self.module.service(service).ok_or_else(|| {
-                        format!("service reach lost instruction service {service:?}")
-                    })?;
-                    push_service(service);
-                    for &parent in &row.parents {
-                        push_service(parent);
+                if let Some(ExternalReach::InstructionService(Some(service))) =
+                    operation.kind.external_reach()
+                {
+                    let mut pending = vec![service];
+                    while let Some(current) = pending.pop() {
+                        if !expanded_ancestors.insert(current) {
+                            continue;
+                        }
+                        let row = self.module.service(current).ok_or_else(|| {
+                            format!("service reach lost instruction service {current:?}")
+                        })?;
+                        push_service(current);
+                        pending.extend_from_slice(&row.parents);
                     }
                 }
             }
@@ -161,6 +171,20 @@ impl SynchronousCallGraph<'_> {
             }
         })?;
         for (boundary, row) in required.iter().zip(resolved) {
+            if boundary
+                .published_service_ceiling
+                .windows(2)
+                .any(|pair| pair[0] >= pair[1])
+            {
+                let identity = self
+                    .module
+                    .identities
+                    .text(boundary.identity)
+                    .ok_or("installed reach lost its exact requirement identity")?;
+                return Err(format!(
+                    "installation reach ceiling for `{identity}` is not canonical"
+                ));
+            }
             if row.iter().any(|service| {
                 boundary
                     .published_service_ceiling
@@ -178,5 +202,348 @@ impl SynchronousCallGraph<'_> {
             }
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use language_core::descriptor_tables::{SegmentRegister, SegmentReload};
+    use language_core::inline_assembly::AsmGlobalDescriptorTableOperation;
+    use semantic_vocabulary::{
+        BoundaryCompletion, BoundaryRequirementKind, OperationId, PlaceId, ValueId,
+    };
+    use terminal_psi::{
+        BoundaryDeclarationRole, BoundaryMachineDeclaration, BoundaryMachineResult,
+        NominalDeclarationIdentity, Operation, OperationKind, OperationResult, ServiceDeclaration,
+        StructuralAccess, StructuralArgument, TerminalIdentityIndex, TerminalIdentityTableBuilder,
+        TerminalModule,
+    };
+
+    fn service_decl(
+        id: u64,
+        identity: TerminalIdentityIndex,
+        parents: &[u64],
+    ) -> ServiceDeclaration {
+        ServiceDeclaration {
+            id: ServiceId::new(id).unwrap(),
+            identity,
+            parents: parents
+                .iter()
+                .map(|&parent| ServiceId::new(parent).unwrap())
+                .collect(),
+        }
+    }
+
+    fn installation_boundary(
+        id: u64,
+        identity: TerminalIdentityIndex,
+        ceiling: Vec<ServiceId>,
+    ) -> BoundaryMachineDeclaration {
+        BoundaryMachineDeclaration {
+            id: BoundaryMachineId::new(id).unwrap(),
+            declaration: None,
+            numeric_intrinsic: None,
+            role: BoundaryDeclarationRole::Callable,
+            kind: BoundaryRequirementKind::Machine,
+            completion: BoundaryCompletion::NormalReturn,
+            unconditional_termination: false,
+            identity,
+            owner: NominalDeclarationIdentity::new(identity),
+            attachment: None,
+            parameter_order: Vec::new(),
+            scalar_parameters: Vec::new(),
+            crash_routes: Vec::new(),
+            structural_parameters: Vec::new(),
+            result: BoundaryMachineResult::Unit,
+            result_reference_regions: Vec::new(),
+            result_lifetimes: None,
+            requires: Vec::new(),
+            normal_qualifications: Vec::new(),
+            scalar_domain_requirements: Vec::new(),
+            membership_requires: Vec::new(),
+            membership_ensures: Vec::new(),
+            scalar_requires: Vec::new(),
+            scalar_ensures: Vec::new(),
+            reference_outputs: Vec::new(),
+            program_local_root_introductions: Vec::new(),
+            content_guarantees: Vec::new(),
+            fixed_service_reach: Vec::new(),
+            service_reach_is_installation_bound: true,
+            owning_service: None,
+            published_service_ceiling: ceiling,
+            published_synchronous_entries: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn service_reach_from_collects_all_instruction_services_and_transitive_parents() {
+        let mut identities = TerminalIdentityTableBuilder::default();
+        let grandparent_name = identities.intern("grandparent");
+        let parent_name = identities.intern("parent");
+        let child_name = identities.intern("child");
+        let extra_names: [_; 4] = std::array::from_fn(|i| identities.intern(&format!("svc-{i}")));
+
+        let grandparent = ServiceId::new(1).unwrap();
+        let parent = ServiceId::new(2).unwrap();
+        let child = ServiceId::new(3).unwrap();
+        let svc4 = ServiceId::new(4).unwrap();
+        let svc5 = ServiceId::new(5).unwrap();
+        let svc6 = ServiceId::new(6).unwrap();
+        let svc7 = ServiceId::new(7).unwrap();
+
+        let place = PlaceId::new(1).unwrap();
+        let arg = StructuralArgument::whole(place, StructuralAccess::SharedBorrow);
+        let value = ValueId::new(1).unwrap();
+        let operations = vec![
+            Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Unit,
+                OperationKind::ReadTaskRegister { service: child },
+            ),
+            Operation::unsuspended(
+                OperationId::new(2).unwrap(),
+                OperationResult::Unit,
+                OperationKind::ActivateTaskRegister {
+                    service: svc4,
+                    entries: 1,
+                    gdt: arg.clone(),
+                    task_state: arg.clone(),
+                    selector: value,
+                    scratch: arg.clone(),
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(3).unwrap(),
+                OperationResult::Unit,
+                OperationKind::ReloadSegmentDescriptors {
+                    service: svc5,
+                    entries: 1,
+                    kind: SegmentReload::Code,
+                    gdt: arg.clone(),
+                    selector: value,
+                    scratch: arg.clone(),
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(4).unwrap(),
+                OperationResult::Unit,
+                OperationKind::ReadSegmentSelector {
+                    service: svc6,
+                    register: SegmentRegister::Code,
+                },
+            ),
+            Operation::unsuspended(
+                OperationId::new(5).unwrap(),
+                OperationResult::Unit,
+                OperationKind::GlobalDescriptorTable {
+                    service: svc7,
+                    operation: AsmGlobalDescriptorTableOperation::Store,
+                    source: arg,
+                },
+            ),
+        ];
+
+        let mut machine = crate::module_analyses::tests::machine(1, operations);
+        // Pre-seeding `child` in `declared_service_reach` must not skip expanding its ancestors.
+        machine.contract.declared_service_reach = Some(vec![child]);
+        let mut module = TerminalModule::for_entry(machine.id);
+        module.identities = identities.build();
+        module.interfaces.services = vec![
+            service_decl(1, grandparent_name, &[]),
+            service_decl(2, parent_name, &[1]),
+            service_decl(3, child_name, &[2]),
+            service_decl(4, extra_names[0], &[]),
+            service_decl(5, extra_names[1], &[]),
+            service_decl(6, extra_names[2], &[]),
+            service_decl(7, extra_names[3], &[]),
+        ];
+        module.machines.push(machine);
+
+        let graph = SynchronousCallGraph::new(&module, None).unwrap();
+        let reach = graph
+            .service_reach_from(MachineId::new(1).unwrap(), &[])
+            .unwrap();
+        assert_eq!(
+            reach.concrete,
+            vec![grandparent, parent, child, svc4, svc5, svc6, svc7]
+        );
+    }
+
+    #[test]
+    fn service_reach_from_refuses_absent_instruction_service_ancestor() {
+        let mut identities = TerminalIdentityTableBuilder::default();
+        let parent_name = identities.intern("parent");
+        let child_name = identities.intern("child");
+        let child = ServiceId::new(3).unwrap();
+        let machine = crate::module_analyses::tests::machine(
+            1,
+            vec![Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Unit,
+                OperationKind::ReadTaskRegister { service: child },
+            )],
+        );
+        let mut module = TerminalModule::for_entry(machine.id);
+        module.identities = identities.build();
+        module.interfaces.services = vec![
+            service_decl(2, parent_name, &[99]),
+            service_decl(3, child_name, &[2]),
+        ];
+        module.machines.push(machine);
+
+        let graph = SynchronousCallGraph::new(&module, None).unwrap();
+        let error = graph
+            .service_reach_from(MachineId::new(1).unwrap(), &[])
+            .unwrap_err();
+        assert!(error.contains("lost instruction service"), "{error}");
+    }
+
+    #[test]
+    fn service_reach_from_accepts_unsorted_installation_requirements() {
+        let mut identities = TerminalIdentityTableBuilder::default();
+        let first_name = identities.intern("first-req");
+        let second_name = identities.intern("second-req");
+        let first = BoundaryMachineId::new(1).unwrap();
+        let second = BoundaryMachineId::new(2).unwrap();
+
+        let root = crate::module_analyses::tests::machine(
+            1,
+            vec![
+                Operation::unsuspended(
+                    OperationId::new(1).unwrap(),
+                    OperationResult::Unit,
+                    OperationKind::BoundaryCall {
+                        boundary: first,
+                        arguments: Vec::new(),
+                        structural_arguments: Vec::new(),
+                        completion_receipts: Vec::new(),
+                        requirement_obligations: Vec::new(),
+                    },
+                ),
+                Operation::unsuspended(
+                    OperationId::new(2).unwrap(),
+                    OperationResult::Unit,
+                    OperationKind::BoundaryCall {
+                        boundary: second,
+                        arguments: Vec::new(),
+                        structural_arguments: Vec::new(),
+                        completion_receipts: Vec::new(),
+                        requirement_obligations: Vec::new(),
+                    },
+                ),
+            ],
+        );
+        let provider_one = crate::module_analyses::tests::machine(2, Vec::new());
+        let provider_two = crate::module_analyses::tests::machine(3, Vec::new());
+
+        let mut module = TerminalModule::for_entry(root.id);
+        module.identities = identities.build();
+        module.interfaces.boundary_machines = vec![
+            installation_boundary(1, first_name, Vec::new()),
+            installation_boundary(2, second_name, Vec::new()),
+        ];
+        module.machines = vec![root, provider_one, provider_two];
+
+        let graph = SynchronousCallGraph::new(&module, None)
+            .unwrap()
+            .with_boundary_calls([
+                (first, MachineId::new(2).unwrap()),
+                (second, MachineId::new(3).unwrap()),
+            ])
+            .unwrap();
+        let reach = graph
+            .service_reach_from(MachineId::new(1).unwrap(), &[second, first])
+            .unwrap();
+        assert_eq!(reach.installation_dependencies.len(), 2);
+        assert_eq!(
+            reach.installation_dependencies[0].requirement_identity,
+            first_name
+        );
+        assert_eq!(
+            reach.installation_dependencies[1].requirement_identity,
+            second_name
+        );
+    }
+
+    #[test]
+    fn validate_installed_service_reach_enforces_transitive_instruction_services_and_canonical_ceiling()
+     {
+        let mut identities = TerminalIdentityTableBuilder::default();
+        let grandparent_name = identities.intern("grandparent");
+        let parent_name = identities.intern("parent");
+        let child_name = identities.intern("child");
+        let req_name = identities.intern("req");
+
+        let grandparent = ServiceId::new(1).unwrap();
+        let parent = ServiceId::new(2).unwrap();
+        let child = ServiceId::new(3).unwrap();
+        let boundary = BoundaryMachineId::new(1).unwrap();
+
+        let root = crate::module_analyses::tests::machine(
+            1,
+            vec![Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Unit,
+                OperationKind::BoundaryCall {
+                    boundary,
+                    arguments: Vec::new(),
+                    structural_arguments: Vec::new(),
+                    completion_receipts: Vec::new(),
+                    requirement_obligations: Vec::new(),
+                },
+            )],
+        );
+        let provider = crate::module_analyses::tests::machine(
+            2,
+            vec![Operation::unsuspended(
+                OperationId::new(1).unwrap(),
+                OperationResult::Unit,
+                OperationKind::ReadTaskRegister { service: child },
+            )],
+        );
+
+        let identity_table = identities.build();
+        let build_module = |ceiling: Vec<ServiceId>| {
+            let mut module = TerminalModule::for_entry(root.id);
+            module.identities = identity_table.clone();
+            module.interfaces.services = vec![
+                service_decl(1, grandparent_name, &[]),
+                service_decl(2, parent_name, &[1]),
+                service_decl(3, child_name, &[2]),
+            ];
+            module.interfaces.boundary_machines = vec![installation_boundary(1, req_name, ceiling)];
+            module.machines = vec![root.clone(), provider.clone()];
+            module
+        };
+
+        // Omitting the transitive grandparent exceeds the ceiling.
+        let missing_grandparent = build_module(vec![parent, child]);
+        let graph = SynchronousCallGraph::new(&missing_grandparent, None)
+            .unwrap()
+            .with_boundary_calls([(boundary, provider.id)])
+            .unwrap();
+        let error = graph.validate_installed_service_reach(root.id).unwrap_err();
+        assert!(
+            error.contains("exceeds its published upper bound"),
+            "{error}"
+        );
+
+        // Non-canonical (unsorted) ceiling is rejected even when containing all services.
+        let unsorted_ceiling = build_module(vec![child, grandparent, parent]);
+        let graph = SynchronousCallGraph::new(&unsorted_ceiling, None)
+            .unwrap()
+            .with_boundary_calls([(boundary, provider.id)])
+            .unwrap();
+        let error = graph.validate_installed_service_reach(root.id).unwrap_err();
+        assert!(error.contains("is not canonical"), "{error}");
+
+        // Canonical ceiling containing child + parent + grandparent succeeds.
+        let valid = build_module(vec![grandparent, parent, child]);
+        let graph = SynchronousCallGraph::new(&valid, None)
+            .unwrap()
+            .with_boundary_calls([(boundary, provider.id)])
+            .unwrap();
+        assert!(graph.validate_installed_service_reach(root.id).is_ok());
     }
 }
