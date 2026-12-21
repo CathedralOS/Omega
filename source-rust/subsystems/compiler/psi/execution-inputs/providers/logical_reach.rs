@@ -54,6 +54,19 @@ fn lookup_implementation_boundary(
         .map(|position| &implementations[1 + position])
 }
 
+fn normalize_sorted_boundaries(
+    boundaries: &[BoundaryMachineId],
+) -> std::borrow::Cow<'_, [BoundaryMachineId]> {
+    if boundaries.len() <= 1 || boundaries.is_sorted() {
+        std::borrow::Cow::Borrowed(boundaries)
+    } else {
+        let mut sorted = boundaries.to_vec();
+        sorted.sort_unstable();
+        sorted.dedup();
+        std::borrow::Cow::Owned(sorted)
+    }
+}
+
 fn sorted_contains_boundary(
     sorted_boundaries: &[BoundaryMachineId],
     boundary: BoundaryMachineId,
@@ -402,6 +415,7 @@ fn close_roots_with_analyses(
     selected_requirements: &[BoundaryMachineId],
     numeric_support: Option<&language_core::float_operations::NumericTargetCapabilities>,
 ) -> Result<ClosedLogicalProviderReach, Vec<Diagnostic>> {
+    let sorted_selected_requirements = normalize_sorted_boundaries(selected_requirements);
     let mut bindings = Vec::new();
     let mut reached = Vec::new();
     let machine_id_bound = module
@@ -440,10 +454,12 @@ fn close_roots_with_analyses(
         // entry adapter calling a scoped callback helper) receives its
         // concrete caller actuals instead of being analyzed as an uncalled
         // root with unresolved callback arrivals.
-        if !selected_requirements.is_empty() && !bindings.is_empty() {
+        if !sorted_selected_requirements.is_empty() && !bindings.is_empty() {
             let mut selected_bindings: Vec<(bool, &CallableBoundaryImplementation)> = bindings
                 .iter()
-                .filter(|binding| sorted_contains_boundary(selected_requirements, binding.boundary))
+                .filter(|binding| {
+                    sorted_contains_boundary(&sorted_selected_requirements, binding.boundary)
+                })
                 .map(|binding| {
                     let has_callable_formal =
                         module.machine(binding.machine).is_some_and(|machine| {
@@ -868,5 +884,25 @@ mod invoked_machine_set_tests {
         assert_eq!(set.overflow_count, 0);
         assert!(!set.contains(MachineId::new(64).unwrap()));
         assert!(!set.contains(MachineId::new(5_000).unwrap()));
+    }
+
+    #[test]
+    fn normalize_sorted_boundaries_allows_unsorted_selected_requirements_lookup() {
+        use super::{normalize_sorted_boundaries, sorted_contains_boundary};
+        use semantic_vocabulary::BoundaryMachineId;
+
+        let b1 = BoundaryMachineId::new(1).unwrap();
+        let b2 = BoundaryMachineId::new(2).unwrap();
+        let b5 = BoundaryMachineId::new(5).unwrap();
+        let b9 = BoundaryMachineId::new(9).unwrap();
+
+        let unsorted = [b5, b1, b9, b1];
+        assert!(!sorted_contains_boundary(&unsorted, b1));
+        let normalized = normalize_sorted_boundaries(&unsorted);
+        assert_eq!(normalized.as_ref(), &[b1, b5, b9]);
+        assert!(sorted_contains_boundary(&normalized, b1));
+        assert!(sorted_contains_boundary(&normalized, b5));
+        assert!(sorted_contains_boundary(&normalized, b9));
+        assert!(!sorted_contains_boundary(&normalized, b2));
     }
 }

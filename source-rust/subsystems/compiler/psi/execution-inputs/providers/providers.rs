@@ -186,14 +186,11 @@ impl AdmittedProviderSelections {
             let Some(association) = &dependency.candidate else {
                 continue;
             };
-            let candidate = candidate_index
-                .candidates_for_boundary(association.boundary)
-                .find(|candidate| {
-                    candidate.candidate == association.machine
-                        && candidate.provider_declaration == association.declaration
-                        && candidate.source_requirement_identity == dependency.requirement
-                })
-                .ok_or("folded constant historical candidate is absent")?;
+            let candidate = unique_folded_constant_candidate(
+                &candidate_index,
+                association,
+                dependency.requirement,
+            )?;
             if self.provider_entry(candidate.boundary).is_some()
                 && !self.contains_candidate(candidate)
             {
@@ -376,6 +373,27 @@ impl<'module> CandidateBoundaryIndex<'module> {
                     .take_while(move |candidate| candidate.boundary == boundary),
             )
     }
+}
+
+fn unique_folded_constant_candidate<'module>(
+    candidate_index: &CandidateBoundaryIndex<'module>,
+    association: &terminal_psi::FoldedConstantCandidate,
+    requirement: terminal_psi::TerminalIdentityIndex,
+) -> Result<&'module terminal_psi::ProviderCandidateConformance, String> {
+    let mut matches = candidate_index
+        .candidates_for_boundary(association.boundary)
+        .filter(|candidate| {
+            candidate.candidate == association.machine
+                && candidate.provider_declaration == association.declaration
+                && candidate.source_requirement_identity == requirement
+        });
+    let candidate = matches
+        .next()
+        .ok_or("folded constant historical candidate is absent")?;
+    if matches.next().is_some() {
+        return Err("folded constant historical candidate is ambiguous".into());
+    }
+    Ok(candidate)
 }
 
 fn first_duplicate_boundary_selection(
@@ -708,6 +726,51 @@ mod termination_tests {
                 selection_one,
             ]),
             Some(3)
+        );
+    }
+
+    #[test]
+    fn folded_constant_candidate_lookup_rejects_absent_and_ambiguous_matches() {
+        let (mut module, _) = fixture_module(true, Termination::Terminates);
+        let first = module.interfaces.provider_candidates[0].clone();
+        let association = terminal_psi::FoldedConstantCandidate {
+            boundary: first.boundary,
+            machine: first.candidate,
+            declaration: first.provider_declaration.clone(),
+        };
+
+        let index = CandidateBoundaryIndex::new(&module.interfaces.provider_candidates);
+        assert_eq!(
+            unique_folded_constant_candidate(
+                &index,
+                &association,
+                first.source_requirement_identity,
+            )
+            .unwrap()
+            .candidate,
+            first.candidate
+        );
+
+        let missing = terminal_psi::FoldedConstantCandidate {
+            boundary: BoundaryMachineId::new(9).unwrap(),
+            ..association.clone()
+        };
+        assert_eq!(
+            unique_folded_constant_candidate(&index, &missing, first.source_requirement_identity)
+                .unwrap_err(),
+            "folded constant historical candidate is absent"
+        );
+
+        module.interfaces.provider_candidates.push(first.clone());
+        let duplicate_index = CandidateBoundaryIndex::new(&module.interfaces.provider_candidates);
+        assert_eq!(
+            unique_folded_constant_candidate(
+                &duplicate_index,
+                &association,
+                first.source_requirement_identity,
+            )
+            .unwrap_err(),
+            "folded constant historical candidate is ambiguous"
         );
     }
 }
