@@ -628,3 +628,227 @@ fn installation_validates_layout_range_bounds_and_rejects_violating_targets() {
         assert!(observations.observe_layout(bad_align).is_err());
     }
 }
+
+#[test]
+fn invocation_closure_requires_matching_execution_custody_not_just_semantics() {
+    let build_invocation = || {
+        let mut module = TerminalModule::declarations();
+        let mut identities = terminal_psi::TerminalIdentityTableBuilder::for_invocation();
+        let entry_id = MachineId::new(1).unwrap();
+        let declaration = terminal_psi::ProofDeclarationId(1);
+        let name = identities.intern("invocation-entry");
+        module
+            .scalars
+            .scalar_applications
+            .proof_scope
+            .declarations
+            .insert(terminal_psi::ProofScopeDeclaration::Callable(
+                terminal_psi::CheckedMachineDeclaration {
+                    crypto_round: None,
+                    machine: terminal_psi::NominalDeclarationIdentity::new(name),
+                    state: terminal_psi::NominalDeclarationIdentity::new(name),
+                    semantic_declaration: name,
+                    parameter_types: Vec::new(),
+                    callable: name,
+                    result_type: terminal_psi::TerminalIdentityIndex::ABSENT,
+                    contract: [1; 32],
+                    published_may_suspend: false,
+                    published_may_block: false,
+                    specialization: None,
+                },
+            ));
+        module
+            .scalars
+            .scalar_applications
+            .proof_scope
+            .callables
+            .insert(terminal_psi::ProofCallableAssociation::Callable {
+                declaration,
+                callable: terminal_psi::TargetMachineCallable::Machine(entry_id),
+            });
+        module.identities = identities.build();
+        (
+            terminal_codec::InvocationTerminalCode::new(module).unwrap(),
+            declaration,
+        )
+    };
+
+    let (first, root) = build_invocation();
+    let (second, _) = build_invocation();
+    assert_eq!(first.view().identity(), second.view().identity());
+    assert_ne!(
+        first.view().custody_identity(),
+        second.view().custody_identity()
+    );
+
+    let first_providers =
+        psi_provider_selections::admit_provider_execution_installation(first.view(), &[]).unwrap();
+    let second_providers =
+        psi_provider_selections::admit_provider_execution_installation(second.view(), &[]).unwrap();
+
+    let wrong_observations =
+        ScalarApplicationObservations::new(second.view(), None, &second_providers, None)
+            .unwrap()
+            .with_invocation_roots(&[root])
+            .unwrap();
+    let wrong_conditions = wrong_observations.conditions(None, &[]).unwrap();
+    let mut closure = ScalarApplicationClosure::for_invocation(first.view(), None, &[root]);
+    let err = closure
+        .close_scope(wrong_observations, wrong_conditions, Ok(None))
+        .unwrap_err();
+    assert!(
+        err.contains("differs from its artifact or scope inputs"),
+        "{err}"
+    );
+
+    let matching_observations =
+        ScalarApplicationObservations::new(first.view(), None, &first_providers, None)
+            .unwrap()
+            .with_invocation_roots(&[root])
+            .unwrap();
+    let matching_conditions = matching_observations.conditions(None, &[]).unwrap();
+    closure
+        .close_scope(matching_observations, matching_conditions, Ok(None))
+        .unwrap();
+    closure.finish().unwrap();
+}
+
+#[test]
+fn entry_result_conflicting_carriers_are_rejected() {
+    use bignum::BigInt;
+    use numerics::integer_bounds::IntegerBoundStep;
+    use semantic_vocabulary::{
+        BlockId, ContractId, EdgeId, IntegerSign, IntegerType, IntegerValue, ScalarConditionRole,
+        ValueId,
+    };
+    use terminal_psi::{
+        Block, MachineContract, ProofCallableAssociation, ProofDeclarationId,
+        ProofScopeDeclaration, RegisterTargetApplicability, ScalarConditionSubject,
+        ScalarRangeObservation, ScalarRangeRequirement, TargetMachineCallable, TerminalMachine,
+        TerminalMachineResult, Terminator, ValueDeclaration,
+    };
+
+    let u32_ty = IntegerType::new(IntegerSign::Unsigned, 32).unwrap();
+    let u64_ty = IntegerType::new(IntegerSign::Unsigned, 64).unwrap();
+    let mut module = TerminalModule::declarations();
+    let mut identities = terminal_psi::TerminalIdentityTableBuilder::default();
+    let entry_id = MachineId::new(1).unwrap();
+    let block_id = BlockId::new(1).unwrap();
+    let result_val = ValueId::new(1).unwrap();
+    let name = identities.intern("const-entry");
+    let declaration = ProofDeclarationId(1);
+    module.machines.push(TerminalMachine {
+        id: entry_id,
+        entry: block_id,
+        blocks: vec![Block::plain(
+            block_id,
+            Vec::new(),
+            Terminator::Return {
+                edge: EdgeId::new(1).unwrap(),
+                value: result_val,
+                cleanup_actions: Vec::new(),
+            },
+        )],
+        contract: MachineContract {
+            result: TerminalMachineResult::Scalar(ValueDeclaration {
+                id: result_val,
+                scalar_type: ScalarType::Integer(u32_ty),
+                qualifications: semantic_vocabulary::ScalarQualificationSetId::ZERO,
+            }),
+            ..MachineContract::empty(ContractId::new(1).unwrap())
+        },
+        assembly_target_requirement: RegisterTargetApplicability::Any,
+        attachment: None,
+        ranked_scc: None,
+        call_formations: Vec::new(),
+        structural_places: Vec::new(),
+        block_entry_claims: Vec::new(),
+        loan_completions: Vec::new(),
+        content_identity_reshuffles: Vec::new(),
+        content_partition_compositions: Vec::new(),
+    });
+    module
+        .scalars
+        .scalar_applications
+        .proof_scope
+        .declarations
+        .insert(ProofScopeDeclaration::Callable(
+            terminal_psi::CheckedMachineDeclaration {
+                crypto_round: None,
+                machine: terminal_psi::NominalDeclarationIdentity::new(name),
+                state: terminal_psi::NominalDeclarationIdentity::new(name),
+                semantic_declaration: name,
+                parameter_types: Vec::new(),
+                callable: name,
+                result_type: name,
+                contract: [1; 32],
+                published_may_suspend: false,
+                published_may_block: false,
+                specialization: None,
+            },
+        ));
+    module
+        .scalars
+        .scalar_applications
+        .proof_scope
+        .callables
+        .insert(ProofCallableAssociation::Callable {
+            declaration,
+            callable: TargetMachineCallable::Machine(entry_id),
+        });
+    let application = module
+        .scalars
+        .scalar_applications
+        .insert(ScalarApplication::Evaluate {
+            entry: TargetMachineCallable::Machine(entry_id),
+            scalar_type: ScalarType::Integer(u32_ty),
+        })
+        .unwrap();
+    for scalar_type in [ScalarType::Integer(u32_ty), ScalarType::Integer(u64_ty)] {
+        module
+            .scalars
+            .scalar_applications
+            .conditions
+            .retain_range(
+                ScalarConditionSubject::Application(application),
+                ScalarConditionRole::Prerequisite,
+                ScalarRangeRequirement::Fixed {
+                    minimum: BigInt::from_u64(0),
+                    maximum: BigInt::from_u64(100),
+                },
+                vec![IntegerBoundStep::Observation(
+                    ScalarRangeObservation::EntryResult {
+                        application,
+                        machine: entry_id,
+                        result: result_val,
+                        scalar_type,
+                    },
+                )],
+            )
+            .unwrap();
+    }
+    module.identities = identities.build();
+    let optimization =
+        terminal_codec::build_identity_optimization_execution_record(&module).unwrap();
+    let conflicting_artifact =
+        CanonicalTerminalArtifact::from_parts(module, optimization, None).unwrap();
+
+    let providers =
+        psi_provider_selections::admit_provider_installation(conflicting_artifact.view(), &[])
+            .unwrap();
+    let mut observations =
+        ScalarApplicationObservations::new(conflicting_artifact.view(), None, &providers, None)
+            .unwrap();
+    let err = observations
+        .record_entry_result(
+            application,
+            entry_id,
+            result_val,
+            TerminalScalarValue::Integer {
+                scalar_type: u32_ty,
+                value: IntegerValue::Unsigned(42),
+            },
+        )
+        .unwrap_err();
+    assert!(err.contains("conflicting entry result carriers"), "{err}");
+}
