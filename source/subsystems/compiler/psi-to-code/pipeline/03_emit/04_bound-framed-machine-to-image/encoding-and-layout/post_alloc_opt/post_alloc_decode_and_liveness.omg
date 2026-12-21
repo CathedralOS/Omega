@@ -6,7 +6,7 @@ post_alloc_decode_and_liveness.omg:
 - `post_alloc_opt/x86_decode.rs` (conservative x86-64 ModR/M + instruction decoder
   with exact `RFLAGS` read/write and `xor r, r` zero-idiom tracking)
 - `post_alloc_opt/post_alloc_opt.rs` (affine backward x86-64 liveness transfer
-  and bounded CSR live-out fixpoint solver)
+  and predecessor-indexed live-out worklist)
 
 Zero `terminates?`: every traversal carries a proved `terminates by` bound.
 */
@@ -1016,146 +1016,6 @@ public machine x86_64_row_liveness_transfer(
     }
 }
 
-// Compatibility wrapper when caller already classified row boundaries.
-public machine x86_64_decoded_liveness_transfer(
-    insn: DecodedX86Insn,
-    is_partial_gpr_write: bool8
-) -> AffineLivenessTransfer
-    reaches none {
-    x86_64_row_liveness_transfer(insn, is_partial_gpr_write, false)
-}
-
-// 1:1 mirror of the CSR backward liveness fixpoint in `post_alloc_opt.rs::compute_x86_64_live_out`.
-public machine compute_x86_64_live_out_fixpoint(
-    blocks: @[BlockLivenessRow],
-    succ_targets: @[u64],
-    live_in: @mutable [u32],
-    live_out: @mutable [u32],
-    max_iterations: u64
-) -> u64
-    requires live_in.length >=
-    blocks.length
-    requires live_out.length >=
-    blocks.length
-    reaches none {
-    zero_masks(live_in, blocks.length, 0u64);
-    zero_masks(live_out, blocks.length, 0u64);
-    iterate_fixpoint(blocks, succ_targets, live_in, live_out, 0u64, max_iterations)
-
-    machine fill_masks(
-        buf: @mutable [u32],
-        count: u64,
-        val: u32,
-        slot_index: u64
-    )
-        requires count <= buf.length && slot_index <= count
-        reaches none
-        terminates by count - slot_index {
-        transition slot_index < count {
-            false -> {},
-            true -> {
-                buf[slot_index] = val;
-                fill_masks(buf, count, val, slot_index + 1u64)
-            }
-        }
-    }
-
-    machine zero_masks(
-        buf: @mutable [u32],
-        count: u64,
-        slot_index: u64
-    )
-        requires count <= buf.length && slot_index <= count
-        reaches none
-        terminates by count - slot_index {
-        fill_masks(buf, count, 0u32, slot_index)
-    }
-
-    machine union_successors(
-        targets: @[u64],
-        in_masks: @[u32],
-        block_count: u64,
-        edge_index: u64,
-        edge_end: u64,
-        acc: u32
-    ) -> u32
-        requires edge_end <= targets.length
-        requires edge_index <= edge_end
-        requires block_count <= in_masks.length
-        reaches none
-        terminates by edge_end - edge_index {
-        transition edge_index < edge_end {
-            false -> acc,
-            true -> {
-                let target_block: u64 = targets[edge_index];
-                let next_acc: u32 = match target_block < block_count && target_block < in_masks.length {
-                    true -> acc | in_masks[target_block],
-                    false -> acc | LIVE_ALL_MASK
-                };
-                union_successors(targets, in_masks, block_count, edge_index + 1u64, edge_end, next_acc)
-            }
-        }
-    }
-
-    machine sweep_reverse(
-        rows: @[BlockLivenessRow],
-        targets: @[u64],
-        in_masks: @mutable [u32],
-        out_masks: @mutable [u32],
-        remaining: u64,
-        changed: bool8
-    ) -> bool8
-        requires remaining <= rows.length
-        requires in_masks.length >= rows.length
-        requires out_masks.length >= rows.length
-        reaches none
-        terminates by remaining {
-        transition remaining > 0u64 {
-            false -> changed,
-            true -> {
-                let block_index: u64 = remaining - 1u64;
-                let row: BlockLivenessRow = rows[block_index];
-                let out_mask: u32 = match row.edge_start <= targets.length && row.edge_count <= targets.length - row.edge_start {
-                    true -> union_successors(targets, @in_masks[..], rows.length, row.edge_start, row.edge_start + row.edge_count, row.exit_live),
-                    false -> LIVE_ALL_MASK
-                };
-                out_masks[block_index] = out_mask;
-                let next_in: u32 = (out_mask & row.pass_mask) | row.gen_mask;
-                let did_change: bool8 = next_in != in_masks[block_index];
-                in_masks[block_index] = next_in;
-                sweep_reverse(rows, targets, in_masks, out_masks, remaining - 1u64, changed || did_change)
-            }
-        }
-    }
-
-    machine iterate_fixpoint(
-        rows: @[BlockLivenessRow],
-        targets: @[u64],
-        in_masks: @mutable [u32],
-        out_masks: @mutable [u32],
-        iteration: u64,
-        limit: u64
-    ) -> u64
-        requires iteration <= limit
-        requires in_masks.length >= rows.length
-        requires out_masks.length >= rows.length
-        reaches none
-        terminates by limit - iteration {
-        transition iteration < limit {
-            false -> {
-                fill_masks(in_masks, rows.length, LIVE_ALL_MASK, 0u64);
-                fill_masks(out_masks, rows.length, LIVE_ALL_MASK, 0u64);
-                iteration
-            },
-            true ->
-                match sweep_reverse(rows, targets, in_masks, out_masks, rows.length, false) {
-                    false -> iteration + 1u64,
-                    true -> iterate_fixpoint(rows, targets, in_masks, out_masks, iteration + 1u64, limit)
-                }
-        }
-    }
-}
-
 machine find_sorted_id_span(
     sorted_ids: @[u64],
     id_count: u64,
@@ -1250,8 +1110,6 @@ public machine row_matches_sorted_foreign_sites(
     }
 }
 
-public const MAX_LIVENESS_BLOCKS: u64 = 1048576u64;
-
 // Mirrors `post_alloc_opt.rs::solve_x86_64_liveness_worklist`: O(B + E) CSR
 // predecessor-indexed reverse-CFG worklist liveness solver.
 public machine solve_block_liveness_worklist(
@@ -1265,24 +1123,42 @@ public machine solve_block_liveness_worklist(
     worklist: @mutable [u64],
     in_worklist: @mutable [bool8]
 ) -> u64
-    requires rows.length <= MAX_LIVENESS_BLOCKS
+    requires rows.length < 18446744073709551615u64
     requires live_in_out.length >= rows.length
     requires live_out_out.length >= rows.length
     requires pred_counts.length == rows.length
     requires pred_offsets.length == rows.length + 1u64
-    requires pred_targets.length >= succ_targets.length
     requires worklist.length >= rows.length
     requires in_worklist.length == rows.length
     reaches none {
     let n: u64 = rows.length;
     init_liveness_state(n, live_in_out, live_out_out, pred_counts, worklist, in_worklist, 0u64);
     pred_offsets[0u64] = 0u64;
-    count_pred_edges(rows, succ_targets, pred_counts, 0u64);
-    prefix_sum_pred_offsets(pred_counts, pred_offsets, 0u64);
-    copy_pred_write_cursors(pred_offsets, pred_counts, 0u64);
-    scatter_pred_edges(rows, succ_targets, pred_counts, pred_targets, 0u64);
-    let budget: u64 = n * 33u64 + 1u64;
-    drain_worklist(rows, succ_targets, @pred_offsets[..], @pred_targets[..], live_in_out, live_out_out, worklist, in_worklist, n, 0u64, budget)
+    // Count and scatter the same valid successor occurrences. Shared spans
+    // can require more predecessor slots than the length of succ_targets.
+    transition {
+        !index_predecessors(rows, succ_targets, pred_counts, pred_targets, false, 0u64) || !prepare_cursors(pred_counts, pred_offsets, pred_targets.length, 0u64) || !index_predecessors(rows, succ_targets, pred_counts, pred_targets, true, 0u64) -> {
+            fill_masks_wl(live_in_out, n, LIVE_ALL_MASK, 0u64);
+            fill_masks_wl(live_out_out, n, LIVE_ALL_MASK, 0u64);
+            0u64
+        },
+        _ -> {
+            // Each block starts queued. A live-in mask can acquire at most
+            // 32 bits, so each edge can requeue its predecessor at most 32 times.
+            let edges: u64 = pred_offsets[n];
+            let budget: u64 = match edges <= 576460752303423487u64 {
+                true -> {
+                    let wakes: u64 = edges * 32u64;
+                    match n <= 18446744073709551615u64 - wakes {
+                        true -> n + wakes,
+                        false -> 18446744073709551615u64
+                    }
+                },
+                false -> 18446744073709551615u64
+            };
+            drain_worklist(rows, succ_targets, @pred_offsets[..], @pred_targets[..], live_in_out, live_out_out, worklist, in_worklist, n, 0u64, budget)
+        }
+    }
 
     machine init_liveness_state(
         n: u64,
@@ -1310,157 +1186,94 @@ public machine solve_block_liveness_worklist(
         }
     }
 
-    machine count_row_succs(
+    machine index_row(
         targets: @[u64],
-        p_counts: @mutable [u64],
-        edge_index: u64,
-        edge_end: u64
-    )
-        requires edge_index <= edge_end && edge_end <= targets.length
+        cursors: @mutable [u64],
+        predecessors: @mutable [u64],
+        scatter: bool8,
+        block: u64,
+        edge: u64,
+        end_edge: u64
+    ) -> bool8
+        requires edge <= end_edge && end_edge <= targets.length
         reaches none
-        terminates by edge_end - edge_index {
-        transition edge_index < edge_end {
-            false -> {},
+        terminates by end_edge - edge {
+        transition edge < end_edge {
+            false -> true,
             true -> {
-                let dst: u64 = targets[edge_index];
-                transition dst < p_counts.length {
-                    true -> {
-                        let existing: u64 = p_counts[dst];
-                        transition existing < 1073741824u64 {
+                let dst: u64 = targets[edge];
+                transition {
+                    // The transfer treats an unknown successor as all live.
+                    dst >= cursors.length -> index_row(targets, cursors, predecessors, scatter, block, edge + 1u64, end_edge),
+                    _ -> {
+                        let pos: u64 = cursors[dst];
+                        match pos < predecessors.length {
+                            false -> false,
                             true -> {
-                                p_counts[dst] = existing + 1u64;
-                                count_row_succs(targets, p_counts, edge_index + 1u64, edge_end)
-                            },
-                            false -> count_row_succs(targets, p_counts, edge_index + 1u64, edge_end)
+                                match scatter {
+                                    true -> {
+                                        predecessors[pos] = block;
+                                    },
+                                    false -> {}
+                                };
+                                cursors[dst] = pos + 1u64;
+                                index_row(targets, cursors, predecessors, scatter, block, edge + 1u64, end_edge)
+                            }
                         }
-                    },
-                    false -> count_row_succs(targets, p_counts, edge_index + 1u64, edge_end)
-                }
-            }
-        }
-    }
-
-    machine count_pred_edges(
-        rows: @[BlockLivenessRow],
-        targets: @[u64],
-        p_counts: @mutable [u64],
-        blk: u64
-    )
-        requires blk <= rows.length
-        reaches none
-        terminates by rows.length - blk {
-        transition blk < rows.length {
-            false -> {},
-            true -> {
-                let row: BlockLivenessRow = rows[blk];
-                transition row.edge_start <= targets.length && row.edge_count <= targets.length - row.edge_start {
-                    true -> {
-                        count_row_succs(targets, p_counts, row.edge_start, row.edge_start + row.edge_count);
-                        count_pred_edges(rows, targets, p_counts, blk + 1u64)
-                    },
-                    false -> count_pred_edges(rows, targets, p_counts, blk + 1u64)
-                }
-            }
-        }
-    }
-
-    machine prefix_sum_pred_offsets(
-        p_counts: @[u64],
-        p_offsets: @mutable [u64],
-        blk: u64
-    )
-        requires p_counts.length <= MAX_LIVENESS_BLOCKS && p_offsets.length == p_counts.length + 1u64 && blk <= p_counts.length
-        reaches none
-        terminates by p_counts.length - blk {
-        transition blk < p_counts.length {
-            false -> {},
-            true -> {
-                let prev_off: u64 = p_offsets[blk];
-                let cnt: u64 = p_counts[blk];
-                transition prev_off <= 1073741824u64 && cnt <= 1073741824u64 {
-                    true -> {
-                        p_offsets[blk + 1u64] = prev_off + cnt;
-                        prefix_sum_pred_offsets(p_counts, p_offsets, blk + 1u64)
-                    },
-                    false -> {
-                        p_offsets[blk + 1u64] = 1073741824u64;
-                        prefix_sum_pred_offsets(p_counts, p_offsets, blk + 1u64)
                     }
                 }
             }
         }
     }
 
-    machine copy_pred_write_cursors(
-        p_offsets: @[u64],
-        cursors: @mutable [u64],
-        blk: u64
-    )
-        requires cursors.length <= MAX_LIVENESS_BLOCKS && p_offsets.length == cursors.length + 1u64 && blk <= cursors.length
-        reaches none
-        terminates by cursors.length - blk {
-        transition blk < cursors.length {
-            false -> {},
-            true -> {
-                cursors[blk] = p_offsets[blk];
-                copy_pred_write_cursors(p_offsets, cursors, blk + 1u64)
-            }
-        }
-    }
-
-    machine scatter_row_succs(
+    machine index_predecessors(
+        rows: @[BlockLivenessRow],
         targets: @[u64],
-        src_blk: u64,
         cursors: @mutable [u64],
-        p_targets: @mutable [u64],
-        edge_index: u64,
-        edge_end: u64
-    )
-        requires edge_index <= edge_end && edge_end <= targets.length
+        predecessors: @mutable [u64],
+        scatter: bool8,
+        block: u64
+    ) -> bool8
+        requires block <= rows.length
         reaches none
-        terminates by edge_end - edge_index {
-        transition edge_index < edge_end {
-            false -> {},
+        terminates by rows.length - block {
+        transition block < rows.length {
+            false -> true,
             true -> {
-                let dst: u64 = targets[edge_index];
-                transition dst < cursors.length {
-                    true -> {
-                        let write_pos: u64 = cursors[dst];
-                        transition write_pos < p_targets.length {
-                            true -> {
-                                p_targets[write_pos] = src_blk;
-                                cursors[dst] = write_pos + 1u64;
-                                scatter_row_succs(targets, src_blk, cursors, p_targets, edge_index + 1u64, edge_end)
-                            },
-                            false -> scatter_row_succs(targets, src_blk, cursors, p_targets, edge_index + 1u64, edge_end)
-                        }
-                    },
-                    false -> scatter_row_succs(targets, src_blk, cursors, p_targets, edge_index + 1u64, edge_end)
+                let row: BlockLivenessRow = rows[block];
+                let indexed: bool8 = match row.edge_start <= targets.length && row.edge_count <= targets.length - row.edge_start {
+                    true -> index_row(targets, cursors, predecessors, scatter, block, row.edge_start, row.edge_start + row.edge_count),
+                    false -> true
+                };
+                match indexed {
+                    false -> false,
+                    true -> index_predecessors(rows, targets, cursors, predecessors, scatter, block + 1u64)
                 }
             }
         }
     }
 
-    machine scatter_pred_edges(
-        rows: @[BlockLivenessRow],
-        targets: @[u64],
+    machine prepare_cursors(
         cursors: @mutable [u64],
-        p_targets: @mutable [u64],
-        blk: u64
-    )
-        requires blk <= rows.length
+        offsets: @mutable [u64],
+        capacity: u64,
+        block: u64
+    ) -> bool8
+        requires cursors.length < 18446744073709551615u64 && offsets.length == cursors.length + 1u64 && block <= cursors.length
         reaches none
-        terminates by rows.length - blk {
-        transition blk < rows.length {
-            false -> {},
+        terminates by cursors.length - block {
+        transition block < cursors.length {
+            false -> true,
             true -> {
-                let row: BlockLivenessRow = rows[blk];
-                transition row.edge_start <= targets.length && row.edge_count <= targets.length - row.edge_start {
+                let start: u64 = offsets[block];
+                let count: u64 = cursors[block];
+                match start <= capacity && count <= capacity - start {
+                    false -> false,
                     true -> {
-                        scatter_row_succs(targets, blk, cursors, p_targets, row.edge_start, row.edge_start + row.edge_count);
-                        scatter_pred_edges(rows, targets, cursors, p_targets, blk + 1u64)
-                    },
-                    false -> scatter_pred_edges(rows, targets, cursors, p_targets, blk + 1u64)
+                        cursors[block] = start;
+                        offsets[block + 1u64] = start + count;
+                        prepare_cursors(cursors, offsets, capacity, block + 1u64)
+                    }
                 }
             }
         }
@@ -1548,15 +1361,14 @@ public machine solve_block_liveness_worklist(
         pops_done: u64,
         budget: u64
     ) -> u64
-        requires rows.length <= MAX_LIVENESS_BLOCKS && in_masks.length >= rows.length && out_masks.length >= rows.length
+        requires rows.length < 18446744073709551615u64 && in_masks.length >= rows.length && out_masks.length >= rows.length
         requires p_offsets.length == rows.length + 1u64 && in_wl.length == rows.length && stack_len <= wl.length
-        requires pops_done <= 1073741824u64
         reaches none
         terminates by budget {
         transition stack_len == 0u64 {
             true -> pops_done,
             false -> {
-                match budget == 0u64 || pops_done >= 1073741824u64 {
+                match budget == 0u64 || pops_done == 18446744073709551615u64 {
                     true -> {
                         fill_masks_wl(in_masks, rows.length, LIVE_ALL_MASK, 0u64);
                         fill_masks_wl(out_masks, rows.length, LIVE_ALL_MASK, 0u64);
