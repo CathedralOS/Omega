@@ -616,7 +616,13 @@ public machine test_capability_state_contract_errors()
     refused(@mutable file, "capability C { state read() { requires true;", 44, 44, "expected capability contract");
     refused(@mutable file, "capability C { state read() { boundary host; } }", 30, 38, boundary);
     refused(@mutable file, "capability C { state read() requires true boundary Old }", 42, 50, boundary);
-    refused(@mutable file, "capability C { enabled: bool; }", 24, 28, "Plain `bool` is not supported. Use `bool8` for byte-sized storage or `bool1` for a single bit in a packed layout.");
+    refused(
+        @mutable file,
+        "capability C { enabled: bool; }",
+        24,
+        28,
+        "Plain `bool` is not supported. Use `bool8` for byte-sized storage or `bool1` for a single bit in a packed layout."
+    );
     refused(@mutable file, "capability C { state read(x: u8,) {} }", 32, 33, "expected identifier, found punctuation `)`");
     refused(@mutable file, "capability C { state read() requires true : false }", 42, 43, "expected `;`, `,`, or end of proof facts");
     refused(@mutable file, "capability C { state read() requires true -> false }", 42, 44, "expected `;`, `,`, or end of proof facts");

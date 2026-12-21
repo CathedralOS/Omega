@@ -425,7 +425,8 @@ machine path_route(
         PathEnd::Found { rest, single_member } -> {
             let tail: u8 = |input|::cursor_code(stream, rest);
             transition {
-                single_member && (tail == GREATER || tail == |input|::PUNCT_COMMA) && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "bool") -> Route::Type,
+                single_member && (tail == GREATER || tail == |input|::PUNCT_COMMA) && |keywords|::lexeme_equals(|text|::spelling(source, |tokens|::stream_span(stream, cursor.pos)), "bool") ->
+                    Route::Type,
                 tail == GREATER || tail == |input|::PUNCT_COMMA || tail == LESS -> Route::Inline,
                 single_member && tail == |tokens|::PUNCT_BASE + |punct|::PUNCT_DOT -> {
                     // A complete evidence projection needs no path members.

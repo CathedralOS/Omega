@@ -56,7 +56,8 @@ machine calls(
                     selected <= |symbols|::MAX_SYMBOLS -> {
                         let declaration: u32 = workspace.resolved.symbol_decl_index[selected - 1];
                         let result_type: u32 = workspace.typed.expr_types[slot];
-                        check((result_type == |types|::TYPE_U8 && declaration == byte_index) || (result_type == |types|::find_boolean(@workspace.typed.pool, 8) && declaration == bool_index));
+                        check((result_type == |types|::TYPE_U8 && declaration == byte_index) || (result_type == |types|::find_boolean(@workspace.typed.pool, 8)
+                            && declaration == bool_index));
                         let spec: u64 = |prepared|::machine_spec(workspace.prepared.calls[slot]) as u64;
                         match spec > 0 && spec <= |prepared|::MAX_SPECS {
                             true -> check((workspace.prepared.specs.template_sym[spec - 1] as u64) == selected),

@@ -1323,7 +1323,10 @@ public machine test_closed_call_into_another_page()
     check(lower_pair(source, split, @mutable pair, @mutable program) in |lower|::ModuleResult::Complete);
     check(program.machine_count == 2 && program.local_count == 1 && program.inst_count == 4);
     check(program.insts[1].op == |ir|::OP_CALL && program.insts[1].arg_a == program.machines[1].spec_id);
-    check(program.locals[0].type_id == |types|::find_boolean(@pair.typed.pool, 8) && program.machines[1].return_type == |types|::find_boolean(@pair.typed.pool, 8));
+    check(program.locals[0].type_id == |types|::find_boolean(@pair.typed.pool, 8) && program.machines[1].return_type == |types|::find_boolean(
+        @pair.typed.pool,
+        8
+    ));
     mutable checked: |verdict|::CheckedProgramVerdict;
     |checking|::check_lowered_program(@program, @mutable checked);
     check(|checking|::is_admitted(@checked) && checked.checked_machine_count == 2);
@@ -1973,7 +1976,10 @@ public machine test_forwarded_call_uses_the_current_specialization()
     let b: |ir|::LoweredMachine = work.lowered.machines[3];
     check(a.sym_id == b.sym_id && a.sym_id != boolean.sym_id && a.spec_id != b.spec_id);
     check(a.return_type == boolean.return_type && b.return_type == unsigned.return_type);
-    check(work.lowered.insts[6].op == |ir|::OP_CALL && work.lowered.insts[6].arg_a == boolean.spec_id && work.lowered.insts[6].type_id == |types|::find_boolean(@work.typed.pool, 8));
+    check(work.lowered.insts[6].op == |ir|::OP_CALL && work.lowered.insts[6].arg_a == boolean.spec_id && work.lowered.insts[6].type_id == |types|::find_boolean(
+        @work.typed.pool,
+        8
+    ));
     check(work.lowered.insts[9].op == |ir|::OP_CALL && work.lowered.insts[9].arg_a == unsigned.spec_id && work.lowered.insts[9].type_id == |types|::TYPE_U64);
     check(work.lowered.insts[11].op == |ir|::OP_CALL && work.lowered.insts[11].arg_a == a.spec_id);
     check(work.lowered.insts[13].op == |ir|::OP_CALL && work.lowered.insts[13].arg_a == b.spec_id);

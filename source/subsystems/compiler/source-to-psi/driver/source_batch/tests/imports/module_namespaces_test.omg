@@ -49,7 +49,10 @@ public machine test_namespace_calls_select_members_and_share_only_the_prelude()
     check(resolve("machine f() -> u32 { Kit::value() } machine value() -> u32 { 1u32 }data Shared {}public machine other() -> u32 { 1u32 }Kit", 67) in Result::Hidden);
     check(resolve("machine f() -> u32 { value() }data Shared {}public machine value() -> u32 { 1u32 }Kit", 30) in Result::Hidden);
     check(resolve("data Local {} machine f() -> u32 { Kit::value() }data Shared {}public machine value() -> u32 { 1u32 } machine accept(x: Local) {}Kit", 49) in Result::Isolated);
-    check(resolve("machine f() -> bool8 { Kit::value(true) }data Shared {}machine value(x: bool8) -> bool8 { x } public machine value(x: u8) -> u8 { x }Kit", 41) in Result::NoMatch);
+    check(resolve(
+        "machine f() -> bool8 { Kit::value(true) }data Shared {}machine value(x: bool8) -> bool8 { x } public machine value(x: u8) -> u8 { x }Kit",
+        41
+    ) in Result::NoMatch);
     check(resolve("machine f() -> u8 { Kit::value(2u8) }data Shared {}machine value(x: bool8) -> bool8 { x } public machine value(x: u8) -> u8 { x }Kit", 37) in Result::Typed);
 }
 
