@@ -927,6 +927,12 @@ fn fuse_packed_reg_ops_fuses_sshr_i16x8_and_sqxtun_into_sqshrun() {
 
 #[test]
 fn if_convert_diamond_emits_select_i64_and_removes_conditional_branch() {
+    for target in [NativeTarget::linux_x64(), NativeTarget::macos_arm64()] {
+        check_scalar_diamonds(target);
+    }
+}
+
+fn check_scalar_diamonds(target: NativeTarget) {
     use operation_operands::values::ValueBinding;
     use selected_instructions::compaction::prune_dead_metadata;
     use selected_instructions::{
@@ -934,9 +940,7 @@ fn if_convert_diamond_emits_select_i64_and_removes_conditional_branch() {
         SelectedValueBinding, SelectedValueTransport,
     };
 
-    let env =
-        register_environment::baseline_target_register_environment(NativeTarget::macos_arm64())
-            .unwrap();
+    let env = register_environment::baseline_target_register_environment(target).unwrap();
     let keys = env.selected_keys();
     let gpr_row = env.constraint(keys.copy_i64).unwrap();
     let gpr_class = gpr_row.operands[0].class;
@@ -1121,8 +1125,175 @@ fn if_convert_diamond_emits_select_i64_and_removes_conditional_branch() {
         },
     ]);
 
-    let changed = super::if_convert::if_convert_diamonds(&mut func, &env, &keys, gpr_class);
-    assert!(changed, "pure diamond must be if-converted to SelectI64");
+    let convert = |function: &mut SelectedFunction| {
+        super::if_convert::if_convert_diamonds(function, &env, &keys, gpr_class)
+    };
+    let check_selects = |function: &SelectedFunction, expected: &[(u32, u32)]| {
+        assert!(function.blocks.iter().all(|block| matches!(
+            block.terminator,
+            SelectedTerminator::Jump { .. } | SelectedTerminator::Return { .. }
+        )));
+        let pairs = function.blocks[0]
+            .instructions
+            .iter()
+            .filter(|instruction| {
+                matches!(
+                    instruction.kind,
+                    SelectedInstructionKind::SelectI64 {
+                        condition: SelectI64Condition::I64LessThan
+                    }
+                )
+            })
+            .map(|instruction| {
+                (
+                    instruction.operands[0].virtual_register.0,
+                    instruction.operands[1].virtual_register.0,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(pairs, expected, "{target:?}");
+    };
+
+    // A direct false edge carries the old value. On x86 the subtraction
+    // clobbers flags and must precede the comparison.
+    let mut update = func.clone();
+    let mut header = update.blocks[0].clone();
+    let SelectedTerminator::ConditionalBranchI64LessThan { when_not_less, .. } =
+        &mut header.terminator
+    else {
+        unreachable!()
+    };
+    *when_not_less = succ(3, 4, 2, vec![mk_binding(0, 4)]);
+    let mut subtract = update.blocks[1].clone();
+    subtract.instructions[0].kind = SelectedInstructionKind::WrappingSubtractI64;
+    update.blocks = SelectedBlocks::from(vec![header.clone(), subtract, func.blocks[3].clone()]);
+    update
+        .virtual_registers
+        .retain(|register| register.id != VirtualRegisterId(3));
+    assert!(convert(&mut update));
+    check_selects(&update, &[(2, 0)]);
+    assert!(matches!(
+        update.blocks[0].instructions[0].kind,
+        SelectedInstructionKind::WrappingSubtractI64
+    ));
+
+    // Both arms have collapsed to argument lists, including a parallel swap.
+    let mut direct = func.clone();
+    direct
+        .virtual_registers
+        .retain(|register| !matches!(register.id.0, 2 | 3));
+    for count in 1..=3 {
+        let SelectedTerminator::ConditionalBranchI64LessThan {
+            when_less,
+            when_not_less,
+            ..
+        } = &mut header.terminator
+        else {
+            unreachable!()
+        };
+        if count > 1 {
+            let parameter = count + 3;
+            direct.virtual_registers.push(mk_vreg(
+                parameter,
+                VirtualRegisterOrigin::BlockParameter {
+                    source_value: ValueId::new(u64::from(parameter) + 1).unwrap(),
+                    block: SelectedBlockId(3),
+                    parameter_index: (count - 1) as _,
+                },
+            ));
+            when_less
+                .bindings
+                .push(mk_binding(1 - count % 2, parameter));
+            when_not_less
+                .bindings
+                .push(mk_binding(count % 2, parameter));
+        } else {
+            *when_less = succ(3, 4, 1, vec![mk_binding(0, 4)]);
+            when_not_less.bindings[0] = mk_binding(1, 4);
+        }
+        let mut candidate = direct.clone();
+        candidate.blocks = SelectedBlocks::from(vec![header.clone(), func.blocks[3].clone()]);
+        assert_eq!(convert(&mut candidate), count <= 2);
+        if count <= 2 {
+            check_selects(&candidate, &[(0, 1), (1, 0)][..count as usize]);
+        }
+    }
+
+    // Keep both results live after the join.
+    let mut pair = func.clone();
+    pair.virtual_registers.push(mk_vreg(
+        5,
+        VirtualRegisterOrigin::BlockParameter {
+            source_value: ValueId::new(6).unwrap(),
+            block: SelectedBlockId(3),
+            parameter_index: 1,
+        },
+    ));
+    for (block, argument) in [(1, 1), (2, 0)] {
+        let SelectedTerminator::Jump { successor, .. } = &mut pair.blocks[block].terminator else {
+            unreachable!()
+        };
+        successor.bindings.push(mk_binding(argument, 5));
+    }
+    pair.virtual_registers.push(mk_vreg(
+        6,
+        VirtualRegisterOrigin::InstructionScratch {
+            instruction: SelectedInstructionId(29),
+            operand: 2,
+        },
+    ));
+    pair.blocks[3].instructions.push(mk_inst(
+        29,
+        SelectedInstructionKind::WrappingAddI64,
+        keys.add_i64,
+        add_row,
+        &[
+            VirtualRegisterId(4),
+            VirtualRegisterId(5),
+            VirtualRegisterId(6),
+        ],
+    ));
+    let SelectedTerminator::Return { instruction, .. } = &mut pair.blocks[3].terminator else {
+        unreachable!()
+    };
+    instruction.operands[0].virtual_register = VirtualRegisterId(6);
+    assert!(convert(&mut pair));
+    check_selects(&pair, &[(2, 3), (1, 0)]);
+
+    // Count work on both sides, even when every instruction is pure.
+    let mut costly = func.clone();
+    for extra in 0..2 {
+        let register = 5 + extra;
+        costly.virtual_registers.push(mk_vreg(
+            register,
+            VirtualRegisterOrigin::InstructionScratch {
+                instruction: SelectedInstructionId(40 + extra),
+                operand: 0,
+            },
+        ));
+        costly.blocks[1].instructions.push(mk_inst(
+            40 + extra,
+            SelectedInstructionKind::MaterializeI64 {
+                value: IntegerValue::Unsigned(7),
+            },
+            keys.materialize_i64,
+            mat_row,
+            &[VirtualRegisterId(register)],
+        ));
+        let mut candidate = costly.clone();
+        assert_eq!(convert(&mut candidate), extra == 0);
+        if extra == 1 {
+            assert!(matches!(
+                candidate.blocks[0].terminator,
+                SelectedTerminator::ConditionalBranchI64LessThan { .. }
+            ));
+        }
+    }
+
+    assert!(
+        convert(&mut func),
+        "pure diamond must be if-converted to SelectI64"
+    );
     prune_dead_metadata(&mut func);
     crate::selected_rewrites::call_inlining::merge_single_predecessor_blocks(&mut func);
 
@@ -1155,7 +1326,7 @@ fn if_convert_diamond_emits_select_i64_and_removes_conditional_branch() {
 }
 
 #[test]
-fn if_convert_refuses_memory_load_and_store_arms() {
+fn if_convert_refuses_load_store_call_and_division_arms() {
     use operation_operands::values::ValueBinding;
     use selected_instructions::{
         SelectedBlocks, SelectedSuccessor, SelectedSuccessorRole, SelectedValueBinding,
@@ -1227,7 +1398,55 @@ fn if_convert_refuses_memory_load_and_store_arms() {
             work: vec![],
         };
 
+    let store = keys.store.unwrap();
+    let call = keys.call_unit[0];
     for (label, impure_inst) in [
+        (
+            "store",
+            mk_inst(
+                10,
+                SelectedInstructionKind::Store {
+                    byte_offset: 0,
+                    byte_size: 8,
+                },
+                store,
+                env.constraint(store).unwrap(),
+                &[VirtualRegisterId(0), VirtualRegisterId(1)],
+            ),
+        ),
+        (
+            "call",
+            mk_inst(
+                10,
+                SelectedInstructionKind::CallUnit {
+                    target: selected_instructions::SelectedCallTarget::Machine(
+                        MachineId::new(9).unwrap(),
+                    ),
+                },
+                call,
+                env.constraint(call).unwrap(),
+                &[],
+            ),
+        ),
+        (
+            "division",
+            mk_inst(
+                10,
+                SelectedInstructionKind::ExactDivideU64 {
+                    obligation: semantic_vocabulary::ObligationId::new(1).unwrap(),
+                    accepted_fact: optimization_core::AcceptedObligationFactIdentity::from_bytes(
+                        [7; 32],
+                    ),
+                },
+                keys.divide_u64,
+                env.constraint(keys.divide_u64).unwrap(),
+                &[
+                    VirtualRegisterId(0),
+                    VirtualRegisterId(1),
+                    VirtualRegisterId(2),
+                ],
+            ),
+        ),
         (
             "Load64",
             mk_inst(
@@ -1249,6 +1468,10 @@ fn if_convert_refuses_memory_load_and_store_arms() {
             ),
         ),
     ] {
+        let needs_copy = matches!(
+            impure_inst.kind,
+            SelectedInstructionKind::Store { .. } | SelectedInstructionKind::CallUnit { .. }
+        );
         let mut func = base_function(
             vec![],
             vec![
@@ -1269,8 +1492,15 @@ fn if_convert_refuses_memory_load_and_store_arms() {
                 mk_vreg(
                     2,
                     VirtualRegisterOrigin::InstructionScratch {
-                        instruction: SelectedInstructionId(10),
-                        operand: 1,
+                        instruction: SelectedInstructionId(if needs_copy { 12 } else { 10 }),
+                        operand: if matches!(
+                            impure_inst.kind,
+                            SelectedInstructionKind::ExactDivideU64 { .. }
+                        ) {
+                            2
+                        } else {
+                            1
+                        },
                     },
                 ),
                 mk_vreg(
@@ -1312,7 +1542,20 @@ fn if_convert_refuses_memory_load_and_store_arms() {
             SelectedBlock {
                 id: SelectedBlockId(1),
                 origin: SelectedBlockOrigin::Source(BlockId::new(2).unwrap()),
-                instructions: vec![impure_inst],
+                instructions: if needs_copy {
+                    vec![
+                        impure_inst,
+                        mk_inst(
+                            12,
+                            SelectedInstructionKind::CopyI64,
+                            keys.copy_i64,
+                            gpr_row,
+                            &[VirtualRegisterId(0), VirtualRegisterId(2)],
+                        ),
+                    ]
+                } else {
+                    vec![impure_inst]
+                },
                 terminator: SelectedTerminator::Jump {
                     instruction: mk_inst(
                         11,

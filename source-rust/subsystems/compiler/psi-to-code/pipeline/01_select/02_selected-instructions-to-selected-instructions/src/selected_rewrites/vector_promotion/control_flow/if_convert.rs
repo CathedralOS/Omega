@@ -1,4 +1,4 @@
-// Diamond and triangle if-conversion to `SelectI64` (AArch64 `csel`) for
+// Diamond and triangle if-conversion to `SelectI64` (x86-64 `cmovcc`, AArch64 `csel`) for
 // pure, non-trapping, non-memory scalar branches. We fold both SSA join-edge
 // bindings and lowered shared-destination writes (requiring identical
 // multi-def sets across full diamonds, or a header-defined pre-branch value
@@ -393,7 +393,8 @@ const MAX_TOTAL_NON_COPY: usize = 4;
 const MAX_RETURN_PER_ARM_INSTS: usize = 16;
 const MAX_RETURN_PER_ARM_NON_COPY: usize = 12;
 const MAX_RETURN_TOTAL_NON_COPY: usize = 14;
-const MAX_SELECTS_PER_DIAMOND: usize = 4;
+const MAX_SELECTS_PER_DIAMOND: usize = 2;
+const MAX_SCALAR_ARM_INSTRUCTIONS: usize = 3;
 
 fn local_frame_store_target(
     kind: SelectedInstructionKind,
@@ -1822,7 +1823,7 @@ pub(super) fn if_convert_diamonds_with_evidence(
     let jump_implicit_uses = jump_row.implicit_uses.clone();
     let jump_implicit_defs = jump_row.implicit_defs.clone();
     let jump_clobbers = jump_row.clobbers.clone();
-    if function.blocks.len() < 3
+    if function.blocks.len() < 2
         || !function
             .blocks
             .iter()
@@ -2525,7 +2526,7 @@ pub(super) fn if_convert_diamonds_with_evidence(
         if join_idx == header_idx
             || removed[join_idx]
             || touched[join_idx]
-            || (then_blocks.is_empty() && else_blocks.is_empty())
+            || join_idx == entry_idx
             || then_blocks.contains(&join_idx)
             || else_blocks.contains(&join_idx)
             || then_blocks.iter().any(|b| else_blocks.contains(b))
@@ -2709,12 +2710,24 @@ pub(super) fn if_convert_diamonds_with_evidence(
             .map(|&idx| count_effective_non_copy(arm_slice(idx)).0)
             .sum();
         let total_non_copy = then_nc + else_nc;
+        // Count copies and split edge blocks across both arms. Only an
+        // existing flag-dependent chain earns the larger folding budget.
+        let arms = then_blocks
+            .iter()
+            .chain(else_blocks.iter())
+            .map(|&index| arm_slice(index));
         let is_select_chain_diamond = then_nc.min(else_nc) <= 2
             && total_non_copy <= MAX_RETURN_TOTAL_NON_COPY
-            && then_blocks
-                .iter()
-                .chain(else_blocks.iter())
-                .all(|&idx| arm_slice(idx).iter().all(is_pure_select_chain_inst));
+            && arms
+                .clone()
+                .flatten()
+                .any(|inst| is_pure_flag_consumer(&inst.kind))
+            && arms.clone().flatten().all(is_pure_select_chain_inst);
+        if !is_select_chain_diamond
+            && arms.map(<[SelectedInstruction]>::len).sum::<usize>() > MAX_SCALAR_ARM_INSTRUCTIONS
+        {
+            continue;
+        }
         let (arm_max_insts, arm_max_nc, total_max_nc) = if is_select_chain_diamond {
             (
                 MAX_RETURN_PER_ARM_INSTS,
@@ -2873,7 +2886,10 @@ pub(super) fn if_convert_diamonds_with_evidence(
                 }
             }
         }
+        // Cleanup can leave two direct edges with distinct join arguments.
+        // No arm instructions need moving in that case.
         if !bindings_ok
+            || (then_blocks.is_empty() && else_blocks.is_empty() && binding_selects.is_empty())
             || binding_selects.len() + shared_mdefs.len() + usize::from(has_sunk_store)
                 > MAX_SELECTS_PER_DIAMOND
         {
