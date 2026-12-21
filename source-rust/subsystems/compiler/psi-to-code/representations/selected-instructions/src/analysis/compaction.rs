@@ -563,7 +563,11 @@ pub fn renumber_function(function: &mut SelectedFunction) {
             call.instruction = SelectedInstructionId(numbers.get(call.instruction.0));
         }
         for foreign in &mut function.normalized_foreign_calls {
-            foreign.instruction = SelectedInstructionId(numbers.get(foreign.instruction.0));
+            for id in std::iter::once(&mut foreign.instruction)
+                .chain(foreign.transport.instructions_mut())
+            {
+                *id = SelectedInstructionId(numbers.get(id.0));
+            }
         }
         for access in &mut function.memory_accesses {
             access.instruction = SelectedInstructionId(numbers.get(access.instruction.0));

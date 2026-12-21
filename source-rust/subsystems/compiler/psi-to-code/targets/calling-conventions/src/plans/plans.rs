@@ -400,9 +400,13 @@ impl CallingPolicyRejection {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ValidatedBoundaryEntryPlan(BoundaryEntryPlan);
+pub struct ValidatedBoundaryEntryPlan(BoundaryEntryPlan, Option<MachineRegister>);
 
 impl ValidatedBoundaryEntryPlan {
+    pub const fn adapter_frame_register(&self) -> Option<MachineRegister> {
+        self.1
+    }
+
     pub const fn plan(&self) -> &BoundaryEntryPlan {
         &self.0
     }
@@ -528,7 +532,8 @@ fn validate_boundary_state_plan(
             "ordinary call clobbers exceed the entry plan's permitted machine-state ceiling".into(),
         ));
     }
-    Ok(ValidatedBoundaryEntryPlan(plan))
+    let frame = call_plan_evaluation::adapter_frame_register(plan.call.policy);
+    Ok(ValidatedBoundaryEntryPlan(plan, frame))
 }
 
 pub fn validate_boundary_plan_result(

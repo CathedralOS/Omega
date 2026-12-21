@@ -117,11 +117,47 @@ fn function_abis(
     target: &TargetOperationPlan,
     types: &crate::preparation::native_geometry::ModuleTypes,
 ) -> Result<std::sync::Arc<[legalized_operations::LegalizedFunctionAbi]>, LegalizationError> {
+    use target_vocabulary::FixedActivationAction as Action;
+    let mut workers = arena::IdSet::default();
+    for operation in target
+        .functions
+        .iter()
+        .flat_map(|function| function.graph.operations())
+    {
+        if let target_operations::TargetUnitOperation::NormalizedForeignCall { binding, .. } =
+            operation
+            && let Some(fixed) = binding.fixed_activation()
+            && let Action::Prepare { worker, .. }
+            | Action::Step { worker, .. }
+            | Action::StepSplit { worker, .. } = fixed.action
+        {
+            workers.insert(worker);
+        }
+    }
     let build_abi = |function: &target_operations::TargetFunction| -> Result<
         legalized_operations::LegalizedFunctionAbi,
         LegalizationError,
     > {
+        let worker = workers.contains(function.machine);
+        let ordinary_entry = if worker || function.machine == target.entry {
+            let call = &function.graph.call_plan;
+            let signature = calling_conventions::CallSignature {
+                parameters: call.parameters.iter().map(|parameter| parameter.shape).collect(),
+                result: call.result.as_ref().map(|result| result.shape),
+            };
+            let entry = calling_conventions::evaluate_ordinary_boundary_entry_plan(
+                calling_conventions::CallingPolicy::native_for_target(target.target), &signature);
+            match entry {
+                Ok(plan) => Some(std::sync::Arc::new(plan)),
+                Err(_) if !worker => None,
+                Err(_) => return Err(LegalizationError::InstructionMetadata {
+                    machine: Some(function.machine), operation: None,
+                    reason: "fixed worker has no ordinary entry ABI",
+                }),
+            }
+        } else { None };
         let mut abi = legalized_operations::LegalizedFunctionAbi {
+            ordinary_entry,
             assembly_return: function.assembly_return,
             assembly_register_versions: function.assembly_register_versions.clone(),
             assembly_hardware_entry: function.assembly_hardware_entry,

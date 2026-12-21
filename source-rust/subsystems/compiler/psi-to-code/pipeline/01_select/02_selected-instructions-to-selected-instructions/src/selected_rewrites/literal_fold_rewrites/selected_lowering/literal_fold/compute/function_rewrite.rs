@@ -246,11 +246,11 @@ fn redensify(
             lower_instruction(function_index, call.instruction, removed_instructions)?;
     }
     for foreign_call in &mut function.normalized_foreign_calls {
-        foreign_call.instruction = lower_instruction(
-            function_index,
-            foreign_call.instruction,
-            removed_instructions,
-        )?;
+        for id in std::iter::once(&mut foreign_call.instruction)
+            .chain(foreign_call.transport.instructions_mut())
+        {
+            *id = lower_instruction(function_index, *id, removed_instructions)?;
+        }
     }
     for access in &mut function.memory_accesses {
         access.instruction =

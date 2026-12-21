@@ -26,9 +26,7 @@ use crate::{
     callable_entry::PlannedCallableEntryTransport,
     native_foreign_bridge::{self, InlineJob, NativeForeignBridgeRequest},
 };
-use calling_conventions::{
-    CallSignature, CallingPolicy, EntryControl, ValueShape, evaluate_ordinary_boundary_entry_plan,
-};
+use calling_conventions::{CallingPolicy, EntryControl, ValueShape};
 use machine_code::physical_stack::{StackEntry, derive_physical_stack_demand};
 pub use wrapper::plan_call;
 
@@ -110,20 +108,18 @@ impl FixedActivationLayout {
         };
         let argument = argument.map(|value| value.shape);
         let result = call.result.as_ref().map(|value| value.shape);
-        let signature = CallSignature {
-            parameters: argument.into_iter().collect(),
-            result,
-        };
-        let foreign = evaluate_ordinary_boundary_entry_plan(call.policy, &signature)
-            .map_err(|_| "fixed worker has no closed native calling plan")?;
-        if foreign.plan() != &entry.context.inbound {
-            return Err("the fixed worker has a different published calling convention");
-        }
         let abi = frame
             .instructions
             .contracts
             .function_abi(entry.context.entry)
             .ok_or("fixed worker lacks its published argument types")?;
+        let foreign = abi
+            .ordinary_entry
+            .as_deref()
+            .ok_or("fixed worker has no closed native calling plan")?;
+        if foreign.plan() != &entry.context.inbound {
+            return Err("the fixed worker has a different published calling convention");
+        }
         if abi.scalar_parameters.len() > 1 {
             return Err("fixed worker requires one job");
         }
@@ -145,7 +141,7 @@ impl FixedActivationLayout {
         let marshal = native_foreign_bridge::plan_call(
             &NativeForeignBridgeRequest {
                 target: frame.instructions.target,
-                foreign,
+                foreign: foreign.clone(),
                 scalar_parameters,
             },
             Some(InlineJob {

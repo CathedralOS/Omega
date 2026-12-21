@@ -41,6 +41,7 @@ fn hosted_return() -> (
     )
     .unwrap();
     let record = SelectedNormalizedForeignCall {
+        transport: Default::default(),
         instruction: SelectedInstructionId(1),
         invocation_site: operation.into(),
         call: target_vocabulary::LegalizedNormalizedForeignCall {

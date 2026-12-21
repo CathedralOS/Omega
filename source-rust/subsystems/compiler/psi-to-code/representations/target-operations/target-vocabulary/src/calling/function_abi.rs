@@ -17,6 +17,8 @@ pub struct LegalizedFunctionAbi {
     pub machine: MachineId,
     /// The function's own calling plan, whatever its result shape.
     pub call_plan: CallPlan,
+    /// Sealed native inbound plan for the root and activation workers.
+    pub ordinary_entry: Option<std::sync::Arc<calling_conventions::ValidatedBoundaryEntryPlan>>,
     /// One entry conversion per internal parameter. `Some(0)` is direct
     /// transport; another word is the existing runtime scalar codec. `None`
     /// means a closed scalar referent has no supported entry conversion, not

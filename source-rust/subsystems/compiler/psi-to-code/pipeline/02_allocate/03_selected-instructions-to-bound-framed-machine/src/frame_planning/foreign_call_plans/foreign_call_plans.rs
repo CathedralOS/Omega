@@ -359,21 +359,6 @@ pub fn capture(
         if function.normalized_foreign_calls.is_empty() {
             continue;
         }
-        let result_geometry = function
-            .structural
-            .as_ref()
-            .map(|contract| {
-                calling_conventions::terminal_layout::NativeGeometry::with_storage_inputs(
-                    &contract.structural_types,
-                    contract.structural_types.storage_inputs(),
-                )
-            })
-            .transpose()
-            .map_err(|_| ObjectError::InvalidForeignCallProjection {
-                caller: function.machine,
-                owner: CallSiteOwner::from(function.normalized_foreign_calls[0].invocation_site),
-                reason: "foreign result declarations have invalid identities",
-            })?;
         let home_offsets = durable_home_offsets(function);
         let roster =
             crate::instruction_roster::SelectedInstructionRoster::new(function.blocks.iter());
@@ -403,7 +388,8 @@ pub fn capture(
             let (block, instruction) = roster
                 .unique_body_instruction(record.instruction)
                 .ok_or_else(|| invalid("selected call instruction is missing or repeated"))?;
-            descriptor_input::validate(function, block, record).ok_or_else(|| {
+            let mut spans = Vec::new();
+            descriptor_input::project(&roster, block, record, &mut spans).ok_or_else(|| {
                 invalid("descriptor input guard does not match the selected call")
             })?;
             if !foreign_invocation_provenance_matches(
@@ -425,15 +411,19 @@ pub fn capture(
                 ));
             }
             if record.invocation_site.operation().is_none()
-                && selected_instructions::calls::normalized_foreign::return_transport::resolve(
-                    function, block, record,
-                )
-                .is_none()
+                && (record.transport.controls.is_some()
+                    || !record.transport.result_capture.is_empty()
+                    || roster
+                        .position_in(block, record.instruction)
+                        .and_then(|position| position.checked_add(1))
+                        != Some(block.instructions.len()))
             {
-                return Err(invalid("external completion has no exact return transport"));
+                return Err(invalid(
+                    "external completion must end the block without return transport",
+                ));
             }
-            let mut spans = Vec::new();
             let scalar_arguments = foreign_scalar_argument_custody(
+                &roster,
                 function,
                 block,
                 record,
@@ -447,11 +437,10 @@ pub fn capture(
                 },
             )?;
             let scalar_result = foreign_scalar_result_custody(
-                result_geometry.as_ref(),
+                &roster,
                 function,
                 block,
                 record,
-                instruction,
                 &home_offsets,
                 function.machine,
                 owner,
@@ -539,7 +528,7 @@ pub fn capture(
                 && record.invocation_site.operation().is_some()
             {
                 Some(
-                    floating_control::derive(function, block, frame, record, rows, &mut spans)
+                    floating_control::derive(function, block, frame, record, &roster, &mut spans)
                         .map_err(invalid)?,
                 )
             } else {

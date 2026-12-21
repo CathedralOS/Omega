@@ -856,6 +856,7 @@ fn late_vzeroupper_preserves_normalized_foreign_call_floating_control_envelope_a
     Arc::make_mut(&mut function.contracts)
         .normalized_foreign_calls
         .push(selected_instructions::SelectedNormalizedForeignCall {
+            transport: Default::default(),
             instruction: SelectedInstructionId(3),
             invocation_site: semantic_vocabulary::InvocationSite::Operation(foreign_operation),
             call: target_vocabulary::LegalizedNormalizedForeignCall {

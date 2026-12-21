@@ -86,16 +86,11 @@ pub fn plan_fixed_worker_entry(
         .contracts
         .function_abi(worker)
         .ok_or(Error::Mismatch("fixed worker has no physical ABI"))?;
-    let signature = calling_conventions::CallSignature {
-        parameters: abi.call_plan.parameters.iter().map(|p| p.shape).collect(),
-        result: abi.call_plan.result.as_ref().map(|r| r.shape),
-    };
-    let inbound = calling_conventions::evaluate_ordinary_boundary_entry_plan(
-        calling_conventions::CallingPolicy::native_for_target(body.instructions.target),
-        &signature,
-    )
-    .map_err(|_| Error::Mismatch("fixed worker has no ordinary entry ABI"))?;
-    let ordinals = (0..signature.parameters.len())
+    let inbound = abi
+        .ordinary_entry
+        .as_deref()
+        .ok_or(Error::Mismatch("fixed worker has no ordinary entry ABI"))?;
+    let ordinals = (0..inbound.plan().call.parameters.len())
         .map(|index| {
             u32::try_from(index)
                 .map_err(|_| Error::Mismatch("fixed worker parameter ordinal overflows"))

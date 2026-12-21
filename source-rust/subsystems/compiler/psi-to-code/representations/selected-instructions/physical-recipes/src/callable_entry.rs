@@ -193,6 +193,7 @@ mod tests {
             })
             .collect();
         let abi = target_vocabulary::LegalizedFunctionAbi {
+            ordinary_entry: None,
             assembly_return: None,
             assembly_register_versions: Vec::new(),
             assembly_hardware_entry: None,

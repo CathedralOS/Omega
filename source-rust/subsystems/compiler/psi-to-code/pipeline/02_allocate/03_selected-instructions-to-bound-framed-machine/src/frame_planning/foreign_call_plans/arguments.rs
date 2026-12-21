@@ -81,6 +81,8 @@ fn scalar_argument_transport_context(
 }
 
 fn scalar_argument_span<F>(
+    roster: &crate::SelectedInstructionRoster<'_>,
+    transport: selected_instructions::calls::normalized_foreign::ScalarArgumentTransport,
     function: &selected_instructions::SelectedFunction,
     block: &selected_instructions::SelectedBlock,
     record: &selected_instructions::SelectedNormalizedForeignCall,
@@ -93,6 +95,7 @@ fn scalar_argument_span<F>(
 where
     F: Fn(&selected_instructions::SelectedOperand, target_vocabulary::MachineRegister) -> bool,
 {
+    use selected_instructions::calls::normalized_foreign::ScalarArgumentTransport;
     match argument.placement.locations.as_slice() {
         [
             ValueLocation::Register {
@@ -101,6 +104,9 @@ where
                 byte_size,
             },
         ] if *byte_size == argument.placement.shape.byte_size => {
+            let ScalarArgumentTransport::Register(selected) = transport else {
+                return None;
+            };
             let operand = instruction.operands.get(register_operand)?;
             if usize::from(operand.operand) != register_operand || !fixed_view(operand, *register) {
                 return None;
@@ -115,7 +121,7 @@ where
             else {
                 return None;
             };
-            if source_value != argument.source.source_value() {
+            if selected != materialization || source_value != argument.source.source_value() {
                 return None;
             }
             Some(InstructionSpanSequence(vec![materialization]))
@@ -148,18 +154,10 @@ where
             }
             let source_value = argument.source.source_value();
             let stored = u8::try_from(*byte_size).ok()?;
-            let address_index = block.instructions.iter().position(|candidate| {
-                matches!(
-                    candidate.kind,
-                    selected_instructions::SelectedInstructionKind::FrameAddress {
-                        slot: selected_instructions::FrameStorageSlotId::Outgoing(candidate),
-                        byte_offset: 0,
-                    } if candidate == slot
-                ) && foreign_invocation_provenance_matches(
-                    &candidate.provenance,
-                    record.invocation_site,
-                ) && candidate.provenance.values.as_slice() == [source_value]
-            })?;
+            let ScalarArgumentTransport::Stack([address_id, store_id]) = transport else {
+                return None;
+            };
+            let address_index = roster.position_in(block, address_id)?;
             let address = &block.instructions[address_index];
             // Between `FrameAddress` and `Store`, recovery may have inserted a
             // single immediate rematerialization or spill-slot reload for the
@@ -189,6 +187,9 @@ where
                 store_index = store_index.checked_add(1)?;
             }
             let store = block.instructions.get(store_index)?;
+            if store.id != store_id {
+                return None;
+            }
             let selected_instructions::SelectedInstructionKind::Store {
                 byte_offset: 0,
                 byte_size: stored_bytes,
@@ -234,6 +235,7 @@ where
 }
 
 pub(super) fn foreign_scalar_argument_custody<F>(
+    roster: &crate::SelectedInstructionRoster<'_>,
     function: &selected_instructions::SelectedFunction,
     block: &selected_instructions::SelectedBlock,
     record: &selected_instructions::SelectedNormalizedForeignCall,
@@ -338,6 +340,11 @@ where
             .iter()
             .position(|(position, _)| *position == native_position)
             .unwrap_or(register_arguments);
+        let transport = *record
+            .transport
+            .scalar_arguments
+            .get(scalar_ordinal)
+            .ok_or_else(|| invalid("missing selected scalar argument transport"))?;
         let (source, span) = match argument.source {
             source @ (target_vocabulary::TargetUnitScalarArgumentSource::Parameter { .. }
             | target_vocabulary::TargetUnitScalarArgumentSource::BlockParameter(_)
@@ -366,6 +373,8 @@ where
                     ));
                 }
                 let span = scalar_argument_span(
+                    roster,
+                    transport,
                     function,
                     block,
                     record,
@@ -402,6 +411,8 @@ where
                     .map(|(_, offset)| *offset)
                     .ok_or_else(|| invalid("scalar home has no allocated durable offset"))?;
                 let span = scalar_argument_span(
+                    roster,
+                    transport,
                     function,
                     block,
                     record,

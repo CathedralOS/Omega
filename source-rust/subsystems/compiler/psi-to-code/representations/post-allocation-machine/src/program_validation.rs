@@ -599,6 +599,7 @@ mod tests {
     fn rehashed_abi_and_profile_cannot_replace_the_admitted_contracts() {
         let (selected, original) = fixture();
         let abi = target_vocabulary::function_abi::LegalizedFunctionAbi {
+            ordinary_entry: None,
             assembly_return: None,
             assembly_register_versions: Vec::new(),
             assembly_hardware_entry: None,

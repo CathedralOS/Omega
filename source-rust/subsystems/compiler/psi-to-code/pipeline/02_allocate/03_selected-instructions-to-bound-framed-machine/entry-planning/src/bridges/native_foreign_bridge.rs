@@ -1,9 +1,6 @@
 // Support module for `bridges` that plans the physical adapter frame and
 // register/stack transfers for outbound native foreign calls and inline worker jobs.
-use calling_conventions::{
-    CallSignature, CallingPolicy, EntryControl, MachineRegister, ValueLocation, ValueShape,
-    evaluate_call_plan,
-};
+use calling_conventions::{CallingPolicy, EntryControl, MachineRegister, ValueShape};
 use post_allocation_machine::adapters::{AdapterInstructions, AdapterOperation};
 use semantic_vocabulary::{ClosedScalarType, IntegerSign};
 use target::Architecture;
@@ -129,24 +126,10 @@ pub(crate) fn plan_call(
     {
         return Err(Error::IncompatiblePlan);
     }
-    let entry = evaluate_call_plan(
-        policy,
-        &CallSignature {
-            parameters: vec![ValueShape::integer(8, 8)],
-            result: None,
-        },
-    )
-    .map_err(|_| Error::IncompatiblePlan)?;
-    let [
-        ValueLocation::Register {
-            register: frame_register,
-            byte_size: 8,
-            value_byte_offset: 0,
-        },
-    ] = entry.parameters[0].locations.as_slice()
-    else {
-        return Err(Error::IncompatiblePlan);
-    };
+    let frame_register = request
+        .foreign
+        .adapter_frame_register()
+        .ok_or(Error::IncompatiblePlan)?;
     let architecture = request.target.architecture;
     let (scratch, address_scratch) = match architecture {
         Architecture::Aarch64 => (MachineRegister::Aarch64X(16), MachineRegister::Aarch64X(17)),
@@ -292,7 +275,7 @@ pub(crate) fn plan_call(
     if let Some(offset) = continuation {
         encoding.memory(&mut bytes, MachineRegister::Aarch64X(30), offset, 8, false)?;
     }
-    encoding.memory(&mut bytes, *frame_register, frame_pointer, 8, false)?;
+    encoding.memory(&mut bytes, frame_register, frame_pointer, 8, false)?;
     if let Some((input_array, _)) = input_table {
         encoding.memory(&mut bytes, address_scratch, frame_pointer, 8, true)?;
         encoding.pointer_memory(
