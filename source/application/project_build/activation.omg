@@ -97,6 +97,19 @@ public machine apply_named_product(
     }
 }
 
+public machine malformed_code(
+    result: |receiver|::Invocation
+) -> u64 {
+    match result {
+        |receiver|::Invocation::Stopped { event } ->
+            match event {
+                |engine|::RunEvent::Malformed { code } -> code as u64,
+                _ -> 0
+            },
+        _ -> 0
+    }
+}
+
 public machine diagnostic(
     result: |receiver|::Invocation
 ) -> @[u8] {
