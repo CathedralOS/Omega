@@ -2,7 +2,7 @@ name: Admission
 
 # Admission stays light and compiles nothing: heavy checks run on the LAN VMs,
 # never on a GitHub runner (AGENTS.md#heavy-checks-run-on-the-lan-vms).
-# It checks the shared specification, CLI examples and integration fixtures.
+# It checks the shared specification, compiler inputs, CLI examples and integration fixtures.
 on:
   pull_request:
     branches: [main]
@@ -12,6 +12,7 @@ on:
     paths:
       - '**/*.md'
       - '**/*.omg'
+      - 'tests/bootstrap/independent/hosted-product.sources'
       - 'source-rust/application/tests/**'
       - '.github/workflows/admission.yml'
 
@@ -34,9 +35,12 @@ jobs:
             test -f "$GITHUB_WORKSPACE/source/library/system/calling/platforms/wasm/${target}/calling.omg" || { echo "::error::Missing library calling policy for ${target}"; exit 1; }
             test -f "$GITHUB_WORKSPACE/source/library/system/entry/platforms/wasm/${target}/entry.omg" || { echo "::error::Missing library entry contract for ${target}"; exit 1; }
           done
-      - name: Check the standalone compiler against the installed core
+      - name: Check the installed core and hosted compiler Build registrations
         working-directory: tests/bootstrap/independent
-        run: python3 -B -S -m unittest test_construct.ConstructionInputTests.test_standalone_toolchain_matches_the_installed_core
+        run: >-
+          python3 -B -S -m unittest
+          test_construct.ConstructionInputTests.test_standalone_toolchain_matches_the_installed_core
+          test_construct.ConstructionInputTests.test_compiler_input_uses_the_hosted_application_and_its_build
       - name: Check Omega run examples and integration fixtures
         run: |
           refuse_matches() {
