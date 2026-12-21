@@ -440,23 +440,74 @@ impl<'a> Storage<'a> {
         concerns: Construct,
         position: (BlockId, usize),
     ) -> Result<ScalarTerm, crate::Unbound> {
-        match self
-            .byte_source_from_contents(references, tables, predicate, actual, concerns, position)
-        {
-            Err(first @ crate::Unbound::Unproved(_)) => {
-                match self
-                    .saved_byte_predicate(references, predicate, actual, concerns, position)
+        let source = self
+            .byte_source_from_contents(references, tables, predicate, actual, concerns, position);
+        // The predicate operand and the later argument can be separate
+        // whole copies of the same shared descriptor. Use the exact subject
+        // resolved by byte_source, never its backing or a wider window.
+        let subject;
+        let actual = match &source {
+            Ok(ScalarTerm::ByteSequencePredicate { root, path, .. }) if path.is_empty() => {
+                let StructuralPlaceKind::OperationResult { producer, .. } = self
+                    .root_kind(*root, concerns)
+                    .map_err(crate::Unbound::Refused)?
+                else {
+                    return source;
+                };
+                subject = Lineage {
+                    root: *root,
+                    segments: Vec::new(),
+                };
+                // The symbolic subject denotes the bytes at production. Both
+                // an evaluation and a later use must still see that version.
+                if self
+                    .byte_subject_current(references, &subject, producer, position, concerns)
                     .map_err(crate::Unbound::Refused)?
                 {
-                    SavedBytePredicate::Current(term) => Ok(term),
-                    SavedBytePredicate::Retired => Err(crate::Unbound::Unproved(
-                        "a write that may overlap the bytes retired the saved byte predicate",
-                    )),
-                    SavedBytePredicate::Absent => Err(first),
+                    return source;
                 }
+                &subject
             }
-            source => source,
+            Err(crate::Unbound::Unproved(_)) => actual,
+            _ => return source,
+        };
+        match self
+            .saved_byte_predicate(references, predicate, actual, concerns, position)
+            .map_err(crate::Unbound::Refused)?
+        {
+            SavedBytePredicate::Current(term) => Ok(term),
+            SavedBytePredicate::Retired => Err(crate::Unbound::Unproved(
+                "a write that may overlap the bytes retired the saved byte predicate",
+            )),
+            SavedBytePredicate::Absent if source.is_ok() => Err(crate::Unbound::Unproved(
+                "the produced view no longer has a proven byte version",
+            )),
+            SavedBytePredicate::Absent => source,
         }
+    }
+
+    fn byte_subject_current(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        subject: &Lineage,
+        producer: OperationId,
+        position: (BlockId, usize),
+        concerns: Construct,
+    ) -> Checked<bool> {
+        let start = ProgramPoint::AfterOperation(producer);
+        let used = self.byte_use_point(position)?;
+        if !self.graph.dominates(start, used)? {
+            return Ok(false);
+        }
+        let since = self.graph.locate(start)?;
+        let Some(at) = self.descriptor_position(since) else {
+            return Ok(false);
+        };
+        let Some(watched) = self.byte_observation_backings(references, subject, at, concerns)?
+        else {
+            return Ok(false);
+        };
+        self.payloads_unchanged_at(&watched, Some(since), used)
     }
 
     /// Resolve the predicate from what the descriptor's bytes are known to
@@ -594,6 +645,44 @@ impl<'a> Storage<'a> {
         self.byte_source(predicate, actual.root, concerns)
     }
 
+    fn byte_use_point(&self, position: (BlockId, usize)) -> Checked<ProgramPoint> {
+        let (block, before) = position;
+        let operations = &self.block(block)?.operations;
+        Ok(match before.min(operations.len()).checked_sub(1) {
+            Some(last) => ProgramPoint::AfterOperation(operations[last].id),
+            None => ProgramPoint::BlockEntry(block),
+        })
+    }
+
+    fn byte_observation_backings(
+        &self,
+        references: &mut DescriptorAnalysis<'a>,
+        actual: &Lineage,
+        evaluated_at: terminal_semantics::descriptor_lifetimes::DescriptorPosition,
+        at: Construct,
+    ) -> Checked<Option<Vec<Backing>>> {
+        let origins = match self.payload_backings(references, actual, evaluated_at, at) {
+            Ok(origins) if !origins.is_empty() => origins,
+            Ok(_) => return Ok(None),
+            Err(refused)
+                if matches!(
+                    refused.reason,
+                    RefusalReason::Unsupported | RefusalReason::Unestablished
+                ) =>
+            {
+                return Ok(None);
+            }
+            Err(refused) => return Err(refused),
+        };
+        let mut watched = vec![Backing::direct(actual.clone())];
+        watched.extend(
+            origins
+                .iter()
+                .map(|origin| Backing::direct(origin.place().clone())),
+        );
+        Ok(Some(watched))
+    }
+
     /// A byte predicate evaluated earlier over this exact descriptor still
     /// describes its bytes when no write that may overlap them, and no rebinding
     /// of the descriptor, happens on any path from that evaluation to
@@ -608,12 +697,7 @@ impl<'a> Storage<'a> {
         concerns: Construct,
         position: (BlockId, usize),
     ) -> Checked<SavedBytePredicate> {
-        let (block, before) = position;
-        let operations = &self.block(block)?.operations;
-        let used = match before.min(operations.len()).checked_sub(1) {
-            Some(last) => ProgramPoint::AfterOperation(operations[last].id),
-            None => ProgramPoint::BlockEntry(block),
-        };
+        let used = self.byte_use_point(position)?;
         let mut saved: Option<(OperationId, ValueId)> = None;
         let mut retired = false;
         for candidate_block in &self.lowered.blocks {
@@ -799,25 +883,11 @@ impl<'a> Storage<'a> {
                 else {
                     continue;
                 };
-                let origins = match self.payload_backings(references, actual, evaluated_at, at) {
-                    Ok(origins) if !origins.is_empty() => origins,
-                    Ok(_) => continue,
-                    Err(refused)
-                        if matches!(
-                            refused.reason,
-                            RefusalReason::Unsupported | RefusalReason::Unestablished
-                        ) =>
-                    {
-                        continue;
-                    }
-                    Err(refused) => return Err(refused),
+                let Some(watched) =
+                    self.byte_observation_backings(references, actual, evaluated_at, at)?
+                else {
+                    continue;
                 };
-                let mut watched = vec![Backing::direct(actual.clone())];
-                watched.extend(
-                    origins
-                        .iter()
-                        .map(|origin| Backing::direct(origin.place().clone())),
-                );
                 let since = reborrow_origin.unwrap_or((candidate_block.id, index + 1));
                 if !self.payloads_unchanged_at(&watched, Some(since), used)? {
                     retired = true;

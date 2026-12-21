@@ -69,8 +69,8 @@ impl<'a> Storage<'a> {
         )
     }
 
-    /// Returns an equation for a byte predicate only when its subject is stable
-    /// (a literal or shared input bytes), never across mutable storage writes can change.
+    /// Equations refer to a literal, shared input, or the original bytes
+    /// of a produced view. `byte_source_at` checks that version at every use.
     pub(in crate::storage::places) fn stable_byte_predicate_equation(
         &self,
         references: &mut super::super::DescriptorAnalysis<'a>,
@@ -116,6 +116,10 @@ impl<'a> Storage<'a> {
                     *root,
                 )
                 .is_some_and(|formal| formal.access == StructuralAccess::SharedBorrow)
+                    || matches!(
+                        self.root_kind(*root, concerns)?,
+                        StructuralPlaceKind::OperationResult { .. }
+                    )
             }
             ScalarTerm::DeclarationApplication { .. }
             | ScalarTerm::Application { .. }
