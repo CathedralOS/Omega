@@ -8,5 +8,8 @@ machine build(
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../targets/target" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/machine-code/stack-demand" }));
     _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../targets/calling-conventions" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../hosted" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/bound-framed-machine/physical-recipes" }));
+    _ = Build::dependency(builder, |dependency|::from_source(Source::Path { location: "../../../../../representations/function-identity" }));
     _ = builder.tests.group::<|test|::EntryDispatchTests::run, |test|::run_entry_dispatch_test>();
 }

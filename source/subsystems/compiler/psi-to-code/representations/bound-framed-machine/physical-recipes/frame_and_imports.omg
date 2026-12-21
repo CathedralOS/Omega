@@ -16,12 +16,6 @@ public const IMPORT_RECIPE_AARCH64_ELF: u8 = 4u8;
 public const FRAME_RECIPE_X86: u8 = 0u8;
 public const FRAME_RECIPE_AARCH64: u8 = 1u8;
 
-// HostedStackBacking variants.
-public const HOSTED_BACKING_LOADER: u8 = 0u8;
-public const HOSTED_BACKING_LINUX_ARGUMENTS: u8 = 1u8;
-public const HOSTED_BACKING_OWNED: u8 = 2u8;
-public const HOSTED_BACKING_RECEIVER: u8 = 3u8;
-
 // WindowsInternet Step / Condition tags.
 public const WIN_STEP_INSTRUCTION: u8 = 0u8;
 public const WIN_STEP_LABEL: u8 = 1u8;
@@ -112,19 +106,6 @@ public data PrivateRamExtent [copy] {
     alignment: u64;
     contents_bytes: u64;
     observation_header_bytes: u64;
-}
-
-public data HostedProgramContextSummary [copy] {
-    has_profile: bool8;
-    stack_byte_count: u64;
-    backing_kind: u8;
-    receiver_receipt_id: u64;
-}
-
-public machine hosted_context_has_receiver(
-    ctx: HostedProgramContextSummary
-) -> bool8 {
-    ctx.backing_kind == HOSTED_BACKING_RECEIVER || ctx.backing_kind == HOSTED_BACKING_LINUX_ARGUMENTS
 }
 
 public data WindowsInternetStep [copy] {
