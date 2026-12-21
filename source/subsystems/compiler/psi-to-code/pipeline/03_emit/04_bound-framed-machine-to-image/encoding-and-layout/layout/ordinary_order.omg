@@ -4,7 +4,6 @@
 use {wire}/codec_bytes.omg as cb;
 use branches/jump_threading.omg as jt;
 
-public const MAX_ORDER_BLOCKS: u64 = 32u64;
 public const POS_NONE: u64 = 18446744073709551615u64;
 
 public const TERM_RETURN: u8 = 0u8;
@@ -19,7 +18,7 @@ public data OrderBlock [copy] {
     fallthrough_target: u64;
 }
 
-public machine derive_block_order_with_scratch(
+public machine derive_block_order(
     blocks: @[OrderBlock],
     count: u64,
     entry_block_id: u64,
@@ -618,45 +617,6 @@ public machine derive_block_order_with_scratch(
                     _ -> emit_remaining_roots(blocks, count, entry, following, preceding, visited, out_order, idx + 1u64, written)
                 },
             _ -> |cb|::OptU64 { some: true, value: written }
-        }
-    }
-}
-
-public machine derive_block_order(
-    blocks: @[OrderBlock],
-    count: u64,
-    entry_block_id: u64,
-    single_entry_policy: bool8,
-    out_order: @mutable [u64]
-) -> bool8
-    requires count <=
-    blocks.length && count <= out_order.length {
-    match count == 0u64 || count > MAX_ORDER_BLOCKS {
-        true -> false,
-        _ -> {
-            mutable positions: [|jt|::BlockIndexEntry; 32];
-            mutable following: [u64; 32];
-            mutable preceding: [u64; 32];
-            mutable in_degree: [u64; 32];
-            mutable jump_target: [u64; 32];
-            mutable chain_head: [u64; 32];
-            mutable chain_tail: [u64; 32];
-            mutable visited: [bool8; 32];
-            derive_block_order_with_scratch(
-                blocks,
-                count,
-                entry_block_id,
-                single_entry_policy,
-                @mutable positions[..],
-                @mutable following[..],
-                @mutable preceding[..],
-                @mutable in_degree[..],
-                @mutable jump_target[..],
-                @mutable chain_head[..],
-                @mutable chain_tail[..],
-                @mutable visited[..],
-                out_order
-            )
         }
     }
 }

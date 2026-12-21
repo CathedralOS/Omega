@@ -6,7 +6,6 @@ use {wire}/codec_bytes.omg as cb;
 use {native_encoding_admission}/layout_geometry.omg as lg;
 use branches/x86_branch_relaxation.omg as br;
 
-public const MAX_THREAD_BLOCKS: u64 = 32u64;
 public const IDX_NONE: u64 = 18446744073709551615u64;
 
 public const DEST_FORWARD: u8 = 0u8;
@@ -308,7 +307,7 @@ public machine form_reaches_delta(
     }
 }
 
-public machine thread_function_jumps_with_scratch(
+public machine thread_function_jumps(
     blocks: @[ThreadBlock],
     block_count: u64,
     insts: @mutable [ThreadInst],
@@ -634,18 +633,4 @@ public machine thread_function_jumps_with_scratch(
             _ -> ThreadOutcome { status: THREAD_OK, usage: usage }
         }
     }
-}
-
-public machine thread_function_jumps(
-    blocks: @[ThreadBlock],
-    block_count: u64,
-    insts: @mutable [ThreadInst],
-    inst_count: u64,
-    indices: @mutable [BlockIndexEntry],
-    budget: |br|::RelaxWorkBudget
-) -> ThreadOutcome
-    requires block_count <=
-    blocks.length && block_count <= indices.length && inst_count <= insts.length {
-    mutable exits: [DestinationEntry; 32];
-    thread_function_jumps_with_scratch(blocks, block_count, insts, inst_count, indices, @mutable exits[..], budget)
 }

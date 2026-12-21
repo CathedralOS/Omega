@@ -7,8 +7,6 @@ use {backend_target}/target_profile.omg as tp;
 use {native_encoding_admission}/layout_geometry.omg as lg;
 use branches/x86_branch_relaxation.omg as br;
 
-public const MAX_PATCH_INSERTIONS: u64 = 32u64;
-
 public const PATCH_OK: u8 = 0u8;
 public const PATCH_MISSING_TARGET: u8 = 1u8;
 public const PATCH_FALLTHROUGH_MISMATCH: u8 = 2u8;
@@ -202,7 +200,7 @@ public machine jump_disp_reaches(
     }
 }
 
-public machine widen_and_patch_branches_with_scratch(
+public machine widen_and_patch_branches(
     arch: u8,
     blocks: @mutable [|br|::BlockLayout],
     block_count: u64,
@@ -972,20 +970,4 @@ public machine widen_and_patch_branches_with_scratch(
                 }
         }
     }
-}
-
-public machine widen_and_patch_branches(
-    arch: u8,
-    blocks: @mutable [|br|::BlockLayout],
-    block_count: u64,
-    insts: @mutable [|br|::InstRow],
-    inst_count: u64,
-    epilogue_offsets: @mutable [u64],
-    epilogue_count: u64,
-    offsets: @mutable [|br|::BlockOffsetEntry]
-) -> PatchOutcome
-    requires block_count <=
-    blocks.length && block_count <= offsets.length && inst_count <= insts.length && epilogue_count <= epilogue_offsets.length {
-    mutable insertions: [InsertionPoint; 32];
-    widen_and_patch_branches_with_scratch(arch, blocks, block_count, insts, inst_count, epilogue_offsets, epilogue_count, offsets, @mutable insertions[..])
 }

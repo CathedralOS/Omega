@@ -17,7 +17,6 @@ use post_alloc_opt/aarch64/pairwise.omg as apair;
 use post_alloc_opt/post_alloc_decode_and_liveness.omg as pdl;
 use encoding/publication_and_control_encoding.omg as pce;
 use resolve_layout.omg as rl;
-use encoding_and_layout.omg as el_ep;
 use {wire}/codec_bytes.omg as cb;
 use {body_encoding}/body_encoding.omg as body_enc;
 use {encoding_and_layout_body_object_pools}/body_object_pools.omg as body_pools;
@@ -169,6 +168,7 @@ public machine test_cascading_x86_branch_relaxation()
 public machine test_fallthrough_elision_and_relative_branches()
     satisfies EncodingAndLayoutTests::run
     crashes? Trap {
+    mutable patch_slots: [|bp|::InsertionPoint; 3];
     // Fallthrough jump at end of B0 -> B1 (5B -> 0B) reflows B1 from offset 8 to offset 3.
     mutable blocks: [|br|::BlockLayout; 2] = [
         |br|::BlockLayout {
@@ -328,7 +328,8 @@ public machine test_fallthrough_elision_and_relative_branches()
         3u64,
         @mutable align_ep[..],
         0u64,
-        @mutable align_offs[..]
+        @mutable align_offs[..],
+        @mutable patch_slots[..]
     );
     require_true(x86_align_res.status == |bp|::PATCH_OK && align_insts[0u64].target_offset == 16u64 && align_insts[1u64].fallthrough_offset == 32u64
         && align_insts[1u64].displacement == 14i64);
@@ -398,7 +399,8 @@ public machine test_fallthrough_elision_and_relative_branches()
         3u64,
         @mutable align_ep[..],
         0u64,
-        @mutable align_offs[..]
+        @mutable align_offs[..],
+        @mutable patch_slots[..]
     );
     require_true(arm_align_res.status == |bp|::PATCH_FALLTHROUGH_MISMATCH);
 }
@@ -406,6 +408,7 @@ public machine test_fallthrough_elision_and_relative_branches()
 public machine test_jump_threading_chains_and_cycles()
     satisfies EncodingAndLayoutTests::run
     crashes? Trap {
+    mutable exit_slots: [|jt|::DestinationEntry; 5];
     // 5 blocks (unsorted IDs to test sorted index lookup):
     //   B50 (offset 0): conditional jump -> B20 (trampoline -> B10 -> B40)
     //   B20 (offset 10): single direct x86 jmp -> B10
@@ -520,7 +523,15 @@ public machine test_jump_threading_chains_and_cycles()
         validation_steps: 10u64,
         commits: 10u64
     };
-    let res: |jt|::ThreadOutcome = |jt|::thread_function_jumps(@blocks[..], 5u64, @mutable insts[..], 5u64, @mutable indices[..], budget);
+    let res: |jt|::ThreadOutcome = |jt|::thread_function_jumps(
+        @blocks[..],
+        5u64,
+        @mutable insts[..],
+        5u64,
+        @mutable indices[..],
+        @mutable exit_slots[..],
+        budget
+    );
     require_true(res.status == |jt|::THREAD_OK);
     // B50's conditional branch threaded from B20 -> B40 (offset 20, disp = 20 - 2 = 18).
     require_true(insts[0u64].target_block == 40u64 && insts[0u64].target_offset == 20u64 && insts[0u64].displacement == 18i64);
@@ -544,13 +555,22 @@ public machine test_jump_threading_chains_and_cycles()
             inst_len: 1u64
         }
     ];
-    let dup_res: |jt|::ThreadOutcome = |jt|::thread_function_jumps(@dup_blocks[..], 2u64, @mutable insts[..], 2u64, @mutable indices[..], budget);
+    let dup_res: |jt|::ThreadOutcome = |jt|::thread_function_jumps(
+        @dup_blocks[..],
+        2u64,
+        @mutable insts[..],
+        2u64,
+        @mutable indices[..],
+        @mutable exit_slots[..],
+        budget
+    );
     require_true(dup_res.status == |jt|::THREAD_DUPLICATE_BLOCK);
 }
 
 public machine test_branch_patching_widening_and_order()
     satisfies EncodingAndLayoutTests::run
     crashes? Trap {
+    mutable patch_slots: [|bp|::InsertionPoint; 3];
     // Frame-application widening: B0 has a 2B short x86 conditional branch to B2
     // across a 130B body in B1 (target offset 132, ref = 2, disp = 130 > 127!).
     // Widening grows B0's branch 2B -> 6B (+4B insertion at position 2), shifting
@@ -627,7 +647,8 @@ public machine test_branch_patching_widening_and_order()
         3u64,
         @mutable epilogues[..],
         1u64,
-        @mutable offsets[..]
+        @mutable offsets[..],
+        @mutable patch_slots[..]
     );
     require_true(patched.status == |bp|::PATCH_OK && patched.widened_count == 1u64 && patched.total_growth == 4u64);
     require_true(insts[0u64].byte_len == 6u64 && insts[0u64].fallthrough_offset == 6u64 && insts[0u64].target_offset == 136u64 && insts[0u64].displacement == 130i64);
@@ -651,7 +672,8 @@ public machine test_branch_patching_widening_and_order()
         1u64,
         @mutable epilogues[..],
         0u64,
-        @mutable one_off[..]
+        @mutable one_off[..],
+        @mutable patch_slots[..]
     );
     require_true(ovf_jump_res.status == |bp|::PATCH_OVERFLOW);
 
@@ -666,7 +688,8 @@ public machine test_branch_patching_widening_and_order()
         1u64,
         @mutable epilogues[..],
         0u64,
-        @mutable one_off[..]
+        @mutable one_off[..],
+        @mutable patch_slots[..]
     );
     require_true(bad_kind_res.status == |bp|::PATCH_INVALID_BRANCH_KIND);
 
@@ -737,7 +760,8 @@ public machine test_branch_patching_widening_and_order()
         3u64,
         @mutable epilogues[..],
         0u64,
-        @mutable offsets[..]
+        @mutable offsets[..],
+        @mutable patch_slots[..]
     );
     require_true(ovf_bc_res.status == |bp|::PATCH_OVERFLOW);
 
@@ -788,15 +812,6 @@ public machine test_branch_patching_widening_and_order()
         }
     ];
     mutable order_out: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    require_true(|oo|::derive_block_order(@order_blocks[..], 5u64, 50u64, false, @mutable order_out[..]));
-    require_true(order_out[0u64] == 50u64 && order_out[1u64] == 40u64 && order_out[2u64] == 20u64 && order_out[3u64] == 10u64 && order_out[4u64] == 30u64);
-    // Single-entry policy rejects multi-block function.
-    require_true(!|oo|::derive_block_order(@order_blocks[..], 5u64, 50u64, true, @mutable order_out[..]));
-
-    // 40-block jump chain above MAX_ORDER_BLOCKS = 32 via derive_block_order_with_scratch.
-    // Stored in reverse order: index i has block_id = 40 - i, jumping to 39 - i (last returns).
-    mutable wide_blocks: [|oo|::OrderBlock; 40];
-    fill_wide_order_blocks(@mutable wide_blocks[..], 0u64);
     mutable positions: [|jt|::BlockIndexEntry; 40];
     mutable following: [u64; 40];
     mutable preceding: [u64; 40];
@@ -805,10 +820,47 @@ public machine test_branch_patching_widening_and_order()
     mutable chain_head: [u64; 40];
     mutable chain_tail: [u64; 40];
     mutable visited: [bool8; 40];
+    require_true(|oo|::derive_block_order(
+        @order_blocks[..],
+        5u64,
+        50u64,
+        false,
+        @mutable positions[..],
+        @mutable following[..],
+        @mutable preceding[..],
+        @mutable in_degree[..],
+        @mutable jump_target[..],
+        @mutable chain_head[..],
+        @mutable chain_tail[..],
+        @mutable visited[..],
+        @mutable order_out[..]
+    ));
+    require_true(order_out[0u64] == 50u64 && order_out[1u64] == 40u64 && order_out[2u64] == 20u64 && order_out[3u64] == 10u64 && order_out[4u64] == 30u64);
+    // Single-entry policy rejects multi-block function.
+    require_true(!|oo|::derive_block_order(
+        @order_blocks[..],
+        5u64,
+        50u64,
+        true,
+        @mutable positions[..],
+        @mutable following[..],
+        @mutable preceding[..],
+        @mutable in_degree[..],
+        @mutable jump_target[..],
+        @mutable chain_head[..],
+        @mutable chain_tail[..],
+        @mutable visited[..],
+        @mutable order_out[..]
+    ));
+
+    // 40-block jump chain.
+    // Stored in reverse order: index i has block_id = 40 - i, jumping to 39 - i (last returns).
+    mutable wide_blocks: [|oo|::OrderBlock; 40];
+    fill_wide_order_blocks(@mutable wide_blocks[..], 0u64);
     mutable wide_out: [u64; 40];
     visited[0u64] = true;
     visited[39u64] = true;
-    require_true(|el_ep|::el_derive_block_order_with_scratch(
+    require_true(|oo|::derive_block_order(
         @wide_blocks[..],
         40u64,
         40u64,
@@ -827,7 +879,7 @@ public machine test_branch_patching_widening_and_order()
 
     // Undersized scratch fails closed with false.
     mutable tiny_visited: [bool8; 8];
-    require_true(!|el_ep|::el_derive_block_order_with_scratch(
+    require_true(!|oo|::derive_block_order(
         @wide_blocks[..],
         40u64,
         40u64,
@@ -977,7 +1029,13 @@ public machine test_text_placement_dense_calls_trampolines_and_fields()
 public machine test_post_alloc_latency_scheduler_and_aliasing()
     satisfies EncodingAndLayoutTests::run
     crashes? Trap {
-    mutable ws: |pas|::SchedulerWorkspace;
+    mutable succ_offsets: [u64; 4];
+    mutable edges: [|pas|::SchedEdge; 3];
+    mutable in_degree: [u32; 3];
+    mutable height: [u32; 3];
+    mutable earliest: [u32; 3];
+    mutable ready: [u32; 3];
+    mutable order: [u32; 3];
 
     // 1. Memory aliasing checks: same-base disjoint vs overlapping vs modified base vs unknown.
     let loc_a: |pas|::MemLoc = |pas|::MemLoc {
@@ -1042,21 +1100,61 @@ public machine test_post_alloc_latency_scheduler_and_aliasing()
             is_barrier: false
         }
     ];
-    let r1: |pas|::ScheduleResult = |pas|::schedule_region(|tp|::ARCH_X86_64, @insns_stall[..], @mutable ws);
+    let r1: |pas|::ScheduleResult = |pas|::schedule_region(
+        |tp|::ARCH_X86_64,
+        @insns_stall[..],
+        @mutable succ_offsets[..],
+        @mutable edges[..],
+        @mutable in_degree[..],
+        @mutable height[..],
+        @mutable earliest[..],
+        @mutable ready[..],
+        @mutable order[..]
+    );
     require_true(r1.ok && r1.changed && r1.count == 3u64);
-    require_true(ws.order[0u64] == 0u8 && ws.order[1u64] == 2u8 && ws.order[2u64] == 1u8);
+    require_true(order[0u64] == 0u32 && order[1u64] == 2u32 && order[2u64] == 1u32);
 
-    let a64: |pas|::ScheduleResult = |pas|::schedule_region(|tp|::ARCH_AARCH64, @insns_stall[..], @mutable ws);
-    require_true(a64.ok && !a64.changed && a64.count == 3u64 && ws.order[1u64] == 1u8);
+    let a64: |pas|::ScheduleResult = |pas|::schedule_region(
+        |tp|::ARCH_AARCH64,
+        @insns_stall[..],
+        @mutable succ_offsets[..],
+        @mutable edges[..],
+        @mutable in_degree[..],
+        @mutable height[..],
+        @mutable earliest[..],
+        @mutable ready[..],
+        @mutable order[..]
+    );
+    require_true(a64.ok && !a64.changed && a64.count == 3u64 && order[1u64] == 1u32);
 
     mutable ends_in_cmp: [|pas|::DecodedInsn; 3] = insns_stall;
     ends_in_cmp[2u64].writes_flags = true;
-    let pinned: |pas|::ScheduleResult = |pas|::schedule_region(|tp|::ARCH_X86_64, @ends_in_cmp[..], @mutable ws);
-    require_true(pinned.ok && !pinned.changed && pinned.count == 3u64 && ws.order[2u64] == 2u8);
+    let pinned: |pas|::ScheduleResult = |pas|::schedule_region(
+        |tp|::ARCH_X86_64,
+        @ends_in_cmp[..],
+        @mutable succ_offsets[..],
+        @mutable edges[..],
+        @mutable in_degree[..],
+        @mutable height[..],
+        @mutable earliest[..],
+        @mutable ready[..],
+        @mutable order[..]
+    );
+    require_true(pinned.ok && !pinned.changed && pinned.count == 3u64 && order[2u64] == 2u32);
 
     // 3. Already-optimal order stays unchanged (`changed == false`).
     let insns_opt: [|pas|::DecodedInsn; 3] = [insns_stall[0u64], insns_stall[2u64], insns_stall[1u64]];
-    let r2: |pas|::ScheduleResult = |pas|::schedule_region(|tp|::ARCH_X86_64, @insns_opt[..], @mutable ws);
+    let r2: |pas|::ScheduleResult = |pas|::schedule_region(
+        |tp|::ARCH_X86_64,
+        @insns_opt[..],
+        @mutable succ_offsets[..],
+        @mutable edges[..],
+        @mutable in_degree[..],
+        @mutable height[..],
+        @mutable earliest[..],
+        @mutable ready[..],
+        @mutable order[..]
+    );
     require_true(r2.ok && !r2.changed && r2.count == 3u64);
 
     // 4. Aliasing store-to-load serializes (no reordering past aliasing store).
@@ -1092,7 +1190,17 @@ public machine test_post_alloc_latency_scheduler_and_aliasing()
             is_barrier: false
         }
     ];
-    let r3: |pas|::ScheduleResult = |pas|::schedule_region(|tp|::ARCH_X86_64, @insns_alias[..], @mutable ws);
+    let r3: |pas|::ScheduleResult = |pas|::schedule_region(
+        |tp|::ARCH_X86_64,
+        @insns_alias[..],
+        @mutable succ_offsets[..],
+        @mutable edges[..],
+        @mutable in_degree[..],
+        @mutable height[..],
+        @mutable earliest[..],
+        @mutable ready[..],
+        @mutable order[..]
+    );
     require_true(r3.ok && !r3.changed);
 
     // 5. Barrier instruction (even with zero reg/mem masks) and unknown mem_kind serialize reordering.
@@ -1107,13 +1215,33 @@ public machine test_post_alloc_latency_scheduler_and_aliasing()
         latency: 1u16,
         is_barrier: true
     };
-    let r4: |pas|::ScheduleResult = |pas|::schedule_region(|tp|::ARCH_X86_64, @insns_barrier[..], @mutable ws);
-    require_true(r4.ok && !r4.changed && ws.order[0u64] == 0u8 && ws.order[1u64] == 1u8 && ws.order[2u64] == 2u8);
+    let r4: |pas|::ScheduleResult = |pas|::schedule_region(
+        |tp|::ARCH_X86_64,
+        @insns_barrier[..],
+        @mutable succ_offsets[..],
+        @mutable edges[..],
+        @mutable in_degree[..],
+        @mutable height[..],
+        @mutable earliest[..],
+        @mutable ready[..],
+        @mutable order[..]
+    );
+    require_true(r4.ok && !r4.changed && order[0u64] == 0u32 && order[1u64] == 1u32 && order[2u64] == 2u32);
 
     mutable insns_unk_mem: [|pas|::DecodedInsn; 3] = insns_stall;
     insns_unk_mem[1u64].mem_kind = 9u8;
-    let r5: |pas|::ScheduleResult = |pas|::schedule_region(|tp|::ARCH_X86_64, @insns_unk_mem[..], @mutable ws);
-    require_true(r5.ok && !r5.changed && ws.order[0u64] == 0u8 && ws.order[1u64] == 1u8 && ws.order[2u64] == 2u8);
+    let r5: |pas|::ScheduleResult = |pas|::schedule_region(
+        |tp|::ARCH_X86_64,
+        @insns_unk_mem[..],
+        @mutable succ_offsets[..],
+        @mutable edges[..],
+        @mutable in_degree[..],
+        @mutable height[..],
+        @mutable earliest[..],
+        @mutable ready[..],
+        @mutable order[..]
+    );
+    require_true(r5.ok && !r5.changed && order[0u64] == 0u32 && order[1u64] == 1u32 && order[2u64] == 2u32);
 
     // 6. Zero-register pure instruction before a barrier must not move after the barrier.
     let insns_nop_barrier: [|pas|::DecodedInsn; 3] = [
@@ -1130,8 +1258,18 @@ public machine test_post_alloc_latency_scheduler_and_aliasing()
         insns_barrier[1u64],
         insns_stall[0u64]
     ];
-    let r6: |pas|::ScheduleResult = |pas|::schedule_region(|tp|::ARCH_X86_64, @insns_nop_barrier[..], @mutable ws);
-    require_true(r6.ok && !r6.changed && ws.order[0u64] == 0u8 && ws.order[1u64] == 1u8 && ws.order[2u64] == 2u8);
+    let r6: |pas|::ScheduleResult = |pas|::schedule_region(
+        |tp|::ARCH_X86_64,
+        @insns_nop_barrier[..],
+        @mutable succ_offsets[..],
+        @mutable edges[..],
+        @mutable in_degree[..],
+        @mutable height[..],
+        @mutable earliest[..],
+        @mutable ready[..],
+        @mutable order[..]
+    );
+    require_true(r6.ok && !r6.changed && order[0u64] == 0u32 && order[1u64] == 1u32 && order[2u64] == 2u32);
 }
 
 public machine test_spill_reload_matchers_escape_and_cfg_dataflow()
@@ -1634,7 +1772,7 @@ public machine test_post_alloc_decoders_and_x86_liveness()
     require_true(!d_imul_imm.is_barrier && d_imul_imm.reads_gpr == 2u16 && d_imul_imm.writes_gpr == 1u16 && d_imul_imm.writes_flags && d_imul_imm.latency == 3u16);
 
     // 3. Affine liveness transfer + 2-block CSR fixpoint (B0 -> B1 -> exit).
-    let tf_xor: |pdl|::AffineLivenessTransfer = |pdl|::x86_64_decoded_liveness_transfer(d_xor, false);
+    let tf_xor: |pdl|::AffineLivenessTransfer = |pdl|::x86_64_row_liveness_transfer(d_xor, false, false);
     require_true((tf_xor.keep_mask & 1u32) == 0u32 && (tf_xor.keep_mask & |pdl|::LIVE_FLAGS_BIT) == 0u32 && tf_xor.use_mask == 0u32);
 
     let blocks: [|pdl|::BlockLivenessRow; 2] = [
@@ -1656,7 +1794,7 @@ public machine test_post_alloc_decoders_and_x86_liveness()
     let succs: [u64; 1] = [1u64];
     mutable live_in: [u32; 2] = [0u32, 0u32];
     mutable live_out: [u32; 2] = [0u32, 0u32];
-    let iters: u64 = |pdl|::compute_x86_64_live_out_fixpoint(@blocks[..], @succs[..], @mutable live_in[..], @mutable live_out[..], 8u64);
+    let iters: u64 = reference_liveness(@blocks[..], @succs[..], @mutable live_in[..], @mutable live_out[..], 8u64);
     require_true(iters == 2u64);
     // B1 kills bit 0 (rax) and flags, keeps other GPRs from exit_live (0xffff), and generates bit 2.
     require_true(live_out[1u64] == |pdl|::LIVE_GPRS_MASK);
@@ -1902,6 +2040,137 @@ public machine test_publication_and_control_encoding()
         && out_bytes[5u64] == 0xfeu8 && out_bytes[6u64] == 0xc3u8);
 }
 
+// Independent bounded reverse sweeps for differential checks of the worklist.
+machine reference_liveness(
+    blocks: @[|pdl|::BlockLivenessRow],
+    succ_targets: @[u64],
+    live_in: @mutable [u32],
+    live_out: @mutable [u32],
+    max_iterations: u64
+) -> u64
+    requires live_in.length >=
+    blocks.length
+    requires live_out.length >=
+    blocks.length
+    reaches none {
+    zero_masks(live_in, blocks.length, 0u64);
+    zero_masks(live_out, blocks.length, 0u64);
+    iterate_fixpoint(blocks, succ_targets, live_in, live_out, 0u64, max_iterations)
+
+    machine fill_masks(
+        buf: @mutable [u32],
+        count: u64,
+        val: u32,
+        slot_index: u64
+    )
+        requires count <= buf.length && slot_index <= count
+        reaches none
+        terminates by count - slot_index {
+        transition slot_index < count {
+            false -> {},
+            true -> {
+                buf[slot_index] = val;
+                fill_masks(buf, count, val, slot_index + 1u64)
+            }
+        }
+    }
+
+    machine zero_masks(
+        buf: @mutable [u32],
+        count: u64,
+        slot_index: u64
+    )
+        requires count <= buf.length && slot_index <= count
+        reaches none
+        terminates by count - slot_index {
+        fill_masks(buf, count, 0u32, slot_index)
+    }
+
+    machine union_successors(
+        targets: @[u64],
+        in_masks: @[u32],
+        block_count: u64,
+        edge_index: u64,
+        edge_end: u64,
+        acc: u32
+    ) -> u32
+        requires edge_end <= targets.length
+        requires edge_index <= edge_end
+        requires block_count <= in_masks.length
+        reaches none
+        terminates by edge_end - edge_index {
+        transition edge_index < edge_end {
+            false -> acc,
+            true -> {
+                let target_block: u64 = targets[edge_index];
+                let next_acc: u32 = match target_block < block_count && target_block < in_masks.length {
+                    true -> acc | in_masks[target_block],
+                    false -> acc | |pdl|::LIVE_ALL_MASK
+                };
+                union_successors(targets, in_masks, block_count, edge_index + 1u64, edge_end, next_acc)
+            }
+        }
+    }
+
+    machine sweep_reverse(
+        rows: @[|pdl|::BlockLivenessRow],
+        targets: @[u64],
+        in_masks: @mutable [u32],
+        out_masks: @mutable [u32],
+        remaining: u64,
+        changed: bool8
+    ) -> bool8
+        requires remaining <= rows.length
+        requires in_masks.length >= rows.length
+        requires out_masks.length >= rows.length
+        reaches none
+        terminates by remaining {
+        transition remaining > 0u64 {
+            false -> changed,
+            true -> {
+                let block_index: u64 = remaining - 1u64;
+                let row: |pdl|::BlockLivenessRow = rows[block_index];
+                let out_mask: u32 = match row.edge_start <= targets.length && row.edge_count <= targets.length - row.edge_start {
+                    true -> union_successors(targets, @in_masks[..], rows.length, row.edge_start, row.edge_start + row.edge_count, row.exit_live),
+                    false -> |pdl|::LIVE_ALL_MASK
+                };
+                out_masks[block_index] = out_mask;
+                let next_in: u32 = (out_mask & row.pass_mask) | row.gen_mask;
+                let did_change: bool8 = next_in != in_masks[block_index];
+                in_masks[block_index] = next_in;
+                sweep_reverse(rows, targets, in_masks, out_masks, remaining - 1u64, changed || did_change)
+            }
+        }
+    }
+
+    machine iterate_fixpoint(
+        rows: @[|pdl|::BlockLivenessRow],
+        targets: @[u64],
+        in_masks: @mutable [u32],
+        out_masks: @mutable [u32],
+        iteration: u64,
+        limit: u64
+    ) -> u64
+        requires iteration <= limit
+        requires in_masks.length >= rows.length
+        requires out_masks.length >= rows.length
+        reaches none
+        terminates by limit - iteration {
+        transition iteration < limit {
+            false -> {
+                fill_masks(in_masks, rows.length, |pdl|::LIVE_ALL_MASK, 0u64);
+                fill_masks(out_masks, rows.length, |pdl|::LIVE_ALL_MASK, 0u64);
+                iteration
+            },
+            true ->
+                match sweep_reverse(rows, targets, in_masks, out_masks, rows.length, false) {
+                    false -> iteration + 1u64,
+                    true -> iterate_fixpoint(rows, targets, in_masks, out_masks, iteration + 1u64, limit)
+                }
+        }
+    }
+}
+
 public machine test_post_alloc_liveness_worklist_matches_fixpoint()
     satisfies EncodingAndLayoutTests::run
     crashes? Trap {
@@ -1939,7 +2208,7 @@ public machine test_post_alloc_liveness_worklist_matches_fixpoint()
     let succ_targets: [u64; 4] = [1u64, 2u64, 3u64, 1u64];
     mutable ref_in: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
     mutable ref_out: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
-    let ref_iters: u64 = |pdl|::compute_x86_64_live_out_fixpoint(@rows[..], @succ_targets[..], @mutable ref_in[..], @mutable ref_out[..], 16u64);
+    let ref_iters: u64 = reference_liveness(@rows[..], @succ_targets[..], @mutable ref_in[..], @mutable ref_out[..], 16u64);
     require_true(ref_iters >= 1u64);
 
     mutable wl_in: [u32; 4] = [0u32, 0u32, 0u32, 0u32];
@@ -2349,7 +2618,7 @@ public machine test_post_alloc_decode_and_liveness_fail_closed()
     let oob_targets: [u64; 1] = [99u64];
     mutable in1: [u32; 1] = [0u32];
     mutable out1: [u32; 1] = [0u32];
-    let _it1: u64 = |pdl|::compute_x86_64_live_out_fixpoint(@oob_target_rows[..], @oob_targets[..], @mutable in1[..], @mutable out1[..], 8u64);
+    let _it1: u64 = reference_liveness(@oob_target_rows[..], @oob_targets[..], @mutable in1[..], @mutable out1[..], 8u64);
     require_true(out1[0u64] == |pdl|::LIVE_ALL_MASK && in1[0u64] == |pdl|::LIVE_ALL_MASK);
 
     let oob_span_rows: [|pdl|::BlockLivenessRow; 2] = [
@@ -2371,7 +2640,7 @@ public machine test_post_alloc_decode_and_liveness_fail_closed()
     let edge_0_to_1: [u64; 1] = [1u64];
     mutable in2: [u32; 2] = [0u32, 0u32];
     mutable out2: [u32; 2] = [0u32, 0u32];
-    let _it2: u64 = |pdl|::compute_x86_64_live_out_fixpoint(@oob_span_rows[..], @edge_0_to_1[..], @mutable in2[..], @mutable out2[..], 8u64);
+    let _it2: u64 = reference_liveness(@oob_span_rows[..], @edge_0_to_1[..], @mutable in2[..], @mutable out2[..], 8u64);
     require_true(out2[1u64] == |pdl|::LIVE_ALL_MASK && out2[0u64] == |pdl|::LIVE_ALL_MASK);
 
     let chain_rows: [|pdl|::BlockLivenessRow; 2] = [
@@ -2390,7 +2659,7 @@ public machine test_post_alloc_decode_and_liveness_fail_closed()
             gen_mask: 4u32
         }
     ];
-    let _it_budget: u64 = |pdl|::compute_x86_64_live_out_fixpoint(@chain_rows[..], @edge_0_to_1[..], @mutable in2[..], @mutable out2[..], 1u64);
+    let _it_budget: u64 = reference_liveness(@chain_rows[..], @edge_0_to_1[..], @mutable in2[..], @mutable out2[..], 1u64);
     require_true(in2[0u64] == |pdl|::LIVE_ALL_MASK && out2[0u64] == |pdl|::LIVE_ALL_MASK && in2[1u64] == |pdl|::LIVE_ALL_MASK && out2[1u64] == |pdl|::LIVE_ALL_MASK);
 
     // 3. Worklist liveness fails closed with LIVE_ALL_MASK on OOB target and OOB edge span (propagating to preds).
@@ -2429,6 +2698,59 @@ public machine test_post_alloc_decode_and_liveness_fail_closed()
         @mutable in_wl2[..]
     );
     require_true(out2[1u64] == |pdl|::LIVE_ALL_MASK && in2[1u64] == |pdl|::LIVE_ALL_MASK && out2[0u64] == |pdl|::LIVE_ALL_MASK && in2[0u64] == |pdl|::LIVE_ALL_MASK);
+}
+
+public machine test_liveness_indexes_shared_successor_spans()
+    satisfies EncodingAndLayoutTests::run
+    crashes? Trap {
+    // Both rows read the same two targets. The reverse index needs four slots.
+    let rows: [|pdl|::BlockLivenessRow; 2] = [
+        |pdl|::BlockLivenessRow {
+            edge_count: 2,
+            pass_mask: |pdl|::LIVE_ALL_MASK,
+            gen_mask: 2,
+            ..
+        },
+        |pdl|::BlockLivenessRow {
+            edge_count: 2,
+            pass_mask: |pdl|::LIVE_ALL_MASK,
+            gen_mask: 4,
+            ..
+        }
+    ];
+    let targets: [u64; 2] = [1, 0];
+    mutable ins: [u32; 2];
+    mutable outs: [u32; 2];
+    mutable cursors: [u64; 2];
+    mutable offsets: [u64; 3];
+    mutable predecessors: [u64; 4];
+    mutable work: [u64; 2];
+    mutable queued: [bool8; 2];
+    let refused: u64 = |pdl|::solve_block_liveness_worklist(
+        @rows[..],
+        @targets[..],
+        @mutable ins[..],
+        @mutable outs[..],
+        @mutable cursors[..],
+        @mutable offsets[..],
+        @mutable predecessors[0u64..3u64],
+        @mutable work[..],
+        @mutable queued[..]
+    );
+    require_true(refused == 0 && ins[0] == |pdl|::LIVE_ALL_MASK && ins[1] == |pdl|::LIVE_ALL_MASK && outs[0] == |pdl|::LIVE_ALL_MASK && outs[1] == |pdl|::LIVE_ALL_MASK);
+    let pops: u64 = |pdl|::solve_block_liveness_worklist(
+        @rows[..],
+        @targets[..],
+        @mutable ins[..],
+        @mutable outs[..],
+        @mutable cursors[..],
+        @mutable offsets[..],
+        @mutable predecessors[..],
+        @mutable work[..],
+        @mutable queued[..]
+    );
+    require_true(pops > 2 && offsets[0] == 0 && offsets[1] == 2 && offsets[2] == 4);
+    require_true(ins[0] == 6 && ins[1] == 6 && outs[0] == 6 && outs[1] == 6);
 }
 
 public machine test_aarch64_ldpstp_fail_closed_encoders_and_decoder()
@@ -2536,6 +2858,7 @@ public machine test_aarch64_ldpstp_fail_closed_encoders_and_decoder()
 public machine test_branch_relaxation_and_patching_fail_closed()
     satisfies EncodingAndLayoutTests::run
     crashes? Trap {
+    mutable patch_slots: [|bp|::InsertionPoint; 3];
     let zero_inst: |br|::InstRow = |br|::InstRow {
         inst_id: 1u64,
         offset: 0u64,
@@ -2671,7 +2994,8 @@ public machine test_branch_relaxation_and_patching_fail_closed()
         1u64,
         @mutable ep[..],
         0u64,
-        @mutable one_off[..]
+        @mutable one_off[..],
+        @mutable patch_slots[..]
     );
     require_true(bad_arch.status == |bp|::PATCH_UNSUPPORTED_ARCH);
 
@@ -2683,7 +3007,8 @@ public machine test_branch_relaxation_and_patching_fail_closed()
         2u64,
         @mutable ep[..],
         0u64,
-        @mutable two_offs[..]
+        @mutable two_offs[..],
+        @mutable patch_slots[..]
     );
     require_true(dup_patch.status == |bp|::PATCH_DUPLICATE_BLOCK);
 
@@ -2695,7 +3020,8 @@ public machine test_branch_relaxation_and_patching_fail_closed()
         2u64,
         @mutable ep[..],
         0u64,
-        @mutable two_offs[..]
+        @mutable two_offs[..],
+        @mutable patch_slots[..]
     );
     require_true(oob_span_patch.status == |bp|::PATCH_OVERFLOW);
 
@@ -2756,7 +3082,8 @@ public machine test_branch_relaxation_and_patching_fail_closed()
         3u64,
         @mutable ep[..],
         0u64,
-        @mutable three_offs[..]
+        @mutable three_offs[..],
+        @mutable patch_slots[..]
     );
     require_true(ooo_res.status == |bp|::PATCH_OVERFLOW);
 
@@ -2799,7 +3126,8 @@ public machine test_branch_relaxation_and_patching_fail_closed()
         2u64,
         @mutable ep[..],
         0u64,
-        @mutable two_offs[..]
+        @mutable two_offs[..],
+        @mutable patch_slots[..]
     );
     require_true(bad_x86_jmp.status == |bp|::PATCH_DISPLACEMENT_OVERFLOW);
 
@@ -2841,7 +3169,8 @@ public machine test_branch_relaxation_and_patching_fail_closed()
         2u64,
         @mutable ep[..],
         0u64,
-        @mutable two_offs[..]
+        @mutable two_offs[..],
+        @mutable patch_slots[..]
     );
     require_true(bad_a64_jmp.status == |bp|::PATCH_DISPLACEMENT_OVERFLOW);
 }
@@ -2849,6 +3178,8 @@ public machine test_branch_relaxation_and_patching_fail_closed()
 public machine test_branch_patching_threading_and_relaxation_fail_closed()
     satisfies EncodingAndLayoutTests::run
     crashes? Trap {
+    mutable exit_slots: [|jt|::DestinationEntry; 3];
+    mutable patch_slots: [|bp|::InsertionPoint; 4];
     // 1. AArch64 8-byte widened conditional (`b.<inv> #8; b target`) measures its 26-bit
     // displacement from `row_offset + 4` (`[-134217728, 134217724]`, 4-byte aligned).
     require_true(!|bp|::cond_branch_reaches(|tp|::ARCH_AARCH64, 134217728u64, 8u64, 0u64));
@@ -2959,7 +3290,8 @@ public machine test_branch_patching_threading_and_relaxation_fail_closed()
         4u64,
         @mutable ep0[..],
         0u64,
-        @mutable off3[..]
+        @mutable off3[..],
+        @mutable patch_slots[..]
     );
     require_true(dup_pos_res.status == |bp|::PATCH_OVERFLOW);
 
@@ -3035,22 +3367,30 @@ public machine test_branch_patching_threading_and_relaxation_fail_closed()
         |jt|::BlockIndexEntry { block_id: 0u64, index: 0u64 },
         |jt|::BlockIndexEntry { block_id: 0u64, index: 0u64 }
     ];
-    let elide_ok: |jt|::ThreadOutcome = |jt|::thread_function_jumps(@elide_blocks[..], 3u64, @mutable elide_insts[..], 3u64, @mutable idx3[..], budget);
+    let elide_ok: |jt|::ThreadOutcome = |jt|::thread_function_jumps(
+        @elide_blocks[..],
+        3u64,
+        @mutable elide_insts[..],
+        3u64,
+        @mutable idx3[..],
+        @mutable exit_slots[..],
+        budget
+    );
     require_true(elide_ok.status == |jt|::THREAD_OK && elide_ok.usage.commits == 0u64 && elide_insts[0u64].target_block == 2u64);
 
     // Malformed elided jump (non-zero displacement) fails closed.
     elide_insts[0u64].displacement = 4i64;
-    require_true(|jt|::thread_function_jumps(@elide_blocks[..], 3u64, @mutable elide_insts[..], 3u64, @mutable idx3[..], budget).status == |jt|::THREAD_OVERFLOW);
+    require_true(|jt|::thread_function_jumps(@elide_blocks[..], 3u64, @mutable elide_insts[..], 3u64, @mutable idx3[..], @mutable exit_slots[..], budget).status == |jt|::THREAD_OVERFLOW);
 
     // Unknown branch kind fails closed.
     elide_insts[0u64].displacement = 0i64;
     elide_insts[0u64].branch_kind = 99u8;
-    require_true(|jt|::thread_function_jumps(@elide_blocks[..], 3u64, @mutable elide_insts[..], 3u64, @mutable idx3[..], budget).status == |jt|::THREAD_OVERFLOW);
+    require_true(|jt|::thread_function_jumps(@elide_blocks[..], 3u64, @mutable elide_insts[..], 3u64, @mutable idx3[..], @mutable exit_slots[..], budget).status == |jt|::THREAD_OVERFLOW);
 
     // Out-of-bounds block span fails closed.
     let oob_blocks: [|jt|::ThreadBlock; 1] = [|jt|::ThreadBlock { block_id: 1u64, offset: 0u64, inst_start: 2u64, inst_len: 5u64 }];
     elide_insts[0u64].branch_kind = |br|::BRANCH_NONE;
-    require_true(|jt|::thread_function_jumps(@oob_blocks[..], 1u64, @mutable elide_insts[..], 3u64, @mutable idx3[..], budget).status == |jt|::THREAD_OVERFLOW);
+    require_true(|jt|::thread_function_jumps(@oob_blocks[..], 1u64, @mutable elide_insts[..], 3u64, @mutable idx3[..], @mutable exit_slots[..], budget).status == |jt|::THREAD_OVERFLOW);
 
     // 5. x86 reflow_function rejects bogus jump/conditional byte widths.
     mutable bad_w_blocks: [|br|::BlockLayout; 2] = [
@@ -3104,13 +3444,35 @@ public machine test_branch_patching_threading_and_relaxation_fail_closed()
     // 6. ordinary_order rejects unknown terminator kinds.
     let bad_term_blocks: [|oo|::OrderBlock; 1] = [|oo|::OrderBlock { block_id: 1u64, term_kind: 99u8, taken_or_jump_target: 0u64, fallthrough_target: 0u64 }];
     mutable ord1: [u64; 1] = [0u64];
-    require_true(!|oo|::derive_block_order(@bad_term_blocks[..], 1u64, 1u64, false, @mutable ord1[..]));
+    mutable positions: [|jt|::BlockIndexEntry; 1];
+    mutable following: [u64; 1];
+    mutable preceding: [u64; 1];
+    mutable in_degree: [u64; 1];
+    mutable jump_target: [u64; 1];
+    mutable chain_head: [u64; 1];
+    mutable chain_tail: [u64; 1];
+    mutable visited: [bool8; 1];
+    require_true(!|oo|::derive_block_order(
+        @bad_term_blocks[..],
+        1u64,
+        1u64,
+        false,
+        @mutable positions[..],
+        @mutable following[..],
+        @mutable preceding[..],
+        @mutable in_degree[..],
+        @mutable jump_target[..],
+        @mutable chain_head[..],
+        @mutable chain_tail[..],
+        @mutable visited[..],
+        @mutable ord1[..]
+    ));
 }
 
-public machine test_jump_threading_and_branch_patching_above_32_with_scratch()
+public machine test_jump_threading_and_branch_patching_above_32()
     satisfies EncodingAndLayoutTests::run
     crashes? Trap {
-    // 1. 36-block jump-threading trampoline chain (> MAX_THREAD_BLOCKS = 32):
+    // 1. 36-block jump-threading trampoline chain:
     // B0 (cond -> B1) -> B1 (jmp B2) -> ... -> B34 (jmp B35) -> B35 (non-trampoline at offset 350).
     mutable tblocks: [|jt|::ThreadBlock; 36];
     mutable tinsts: [|jt|::ThreadInst; 36];
@@ -3124,7 +3486,7 @@ public machine test_jump_threading_and_branch_patching_above_32_with_scratch()
         validation_steps: 128u64,
         commits: 128u64
     };
-    let t_res: |jt|::ThreadOutcome = |el_ep|::el_thread_function_jumps_with_scratch(
+    let t_res: |jt|::ThreadOutcome = |jt|::thread_function_jumps(
         @tblocks[..],
         36u64,
         @mutable tinsts[..],
@@ -3136,7 +3498,7 @@ public machine test_jump_threading_and_branch_patching_above_32_with_scratch()
     require_true(t_res.status == |jt|::THREAD_OK && tinsts[0u64].target_block == 35u64 && tinsts[0u64].target_offset == 350u64);
     // Undersized exits scratch (32 < 36) fails closed with THREAD_TOO_MANY_BLOCKS.
     mutable short_exits: [|jt|::DestinationEntry; 32];
-    let t_short: |jt|::ThreadOutcome = |el_ep|::el_thread_function_jumps_with_scratch(
+    let t_short: |jt|::ThreadOutcome = |jt|::thread_function_jumps(
         @tblocks[..],
         36u64,
         @mutable tinsts[..],
@@ -3147,7 +3509,7 @@ public machine test_jump_threading_and_branch_patching_above_32_with_scratch()
     );
     require_true(t_short.status == |jt|::THREAD_TOO_MANY_BLOCKS);
 
-    // 2. 34 short x86-64 conditional branches (> MAX_PATCH_INSERTIONS = 32), one per block B0..B33,
+    // 2. 34 short x86-64 conditional branches, one per block B0..B33,
     // all targeting far block B35 across a 500-byte padding block B34:
     // Each 2-byte jcc widens to 6 bytes (+4 bytes), total growth = 34 * 4 = 136 bytes.
     mutable pblocks: [|br|::BlockLayout; 36];
@@ -3156,7 +3518,7 @@ public machine test_jump_threading_and_branch_patching_above_32_with_scratch()
     mutable pepilogues: [u64; 1] = [568u64];
     mutable pinsertions: [|bp|::InsertionPoint; 34];
     init_patch_case(@mutable pblocks[..], @mutable pinsts[..], @mutable pinsertions[..], 0u64);
-    let p_res: |bp|::PatchOutcome = |el_ep|::el_widen_and_patch_branches_with_scratch(
+    let p_res: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
         |tp|::ARCH_X86_64,
         @mutable pblocks[..],
         36u64,
@@ -3173,7 +3535,7 @@ public machine test_jump_threading_and_branch_patching_above_32_with_scratch()
     pepilogues[0u64] = 568u64;
     init_patch_case(@mutable pblocks[..], @mutable pinsts[..], @mutable pinsertions[..], 0u64);
     mutable short_ins: [|bp|::InsertionPoint; 32];
-    let p_short: |bp|::PatchOutcome = |el_ep|::el_widen_and_patch_branches_with_scratch(
+    let p_short: |bp|::PatchOutcome = |bp|::widen_and_patch_branches(
         |tp|::ARCH_X86_64,
         @mutable pblocks[..],
         36u64,
@@ -3497,32 +3859,54 @@ public machine test_barrier_rsp_and_aarch64_extended_sp_escape_detection()
     require_true(|sr|::aarch64_row_has_extended_sp_escape(@malformed[..]));
 }
 
-public machine test_wired_all_encoding_and_layout_entrypoints()
+public machine test_empty_layout_inputs_and_machine_predicates()
     satisfies EncodingAndLayoutTests::run
     crashes? Trap {
     let empty_ins: [|bp|::InsertionPoint; 0] = [];
-    let sh: |cb|::OptU64 = |el_ep|::el_shift_offset_by_insertions(16u64, @empty_ins[..], 0u64);
+    let sh: |cb|::OptU64 = |bp|::shift_offset_by_insertions(16u64, @empty_ins[..], 0u64);
     require_true(sh.some && sh.value == 16u64);
     let empty_tb: [|jt|::ThreadBlock; 0] = [];
     mutable empty_bi: [|jt|::BlockIndexEntry; 0] = [];
-    require_true(|el_ep|::el_build_block_index_table(@empty_tb[..], 0u64, @mutable empty_bi[..]));
-    require_true(|el_ep|::el_is_valid_fallthrough(|tp|::ARCH_X86_64, 12u64, 16u64));
-    require_true(!|el_ep|::el_is_valid_fallthrough(|tp|::ARCH_AARCH64, 12u64, 16u64));
-    let delta: |br|::DeltaResult = |el_ep|::el_x86_checked_delta(40u64, 32u64);
+    require_true(|jt|::build_block_index_table(@empty_tb[..], 0u64, @mutable empty_bi[..]));
+    require_true(|rb|::is_valid_fallthrough(|tp|::ARCH_X86_64, 12u64, 16u64));
+    require_true(!|rb|::is_valid_fallthrough(|tp|::ARCH_AARCH64, 12u64, 16u64));
+    let delta: |br|::DeltaResult = |br|::checked_delta(40u64, 32u64);
     require_true(delta.ok && delta.value == 8i64);
-    let bcr: |pce|::BridgeCallRelocation = |el_ep|::el_bridge_call_relocation_from_field(0u8, 12u64);
+    let bcr: |pce|::BridgeCallRelocation = |pce|::bridge_call_relocation_from_field(0u8, 12u64);
     require_true(bcr.offset == 12u64);
     let empty_ob: [|oo|::OrderBlock; 0] = [];
     mutable empty_ord: [u64; 0] = [];
-    require_true(!|el_ep|::el_derive_block_order(@empty_ob[..], 0u64, 0u64, true, @mutable empty_ord[..]));
-    require_true(|el_ep|::el_text_section_alignment(|tp|::ARCH_AARCH64) == 4u64);
-    require_true(|el_ep|::el_text_section_alignment(|tp|::ARCH_X86_64) > 0u64);
+    mutable positions: [|jt|::BlockIndexEntry; 1];
+    mutable following: [u64; 1];
+    mutable preceding: [u64; 1];
+    mutable in_degree: [u64; 1];
+    mutable jump_target: [u64; 1];
+    mutable chain_head: [u64; 1];
+    mutable chain_tail: [u64; 1];
+    mutable visited: [bool8; 1];
+    require_true(!|oo|::derive_block_order(
+        @empty_ob[..],
+        0u64,
+        0u64,
+        true,
+        @mutable positions[..],
+        @mutable following[..],
+        @mutable preceding[..],
+        @mutable in_degree[..],
+        @mutable jump_target[..],
+        @mutable chain_head[..],
+        @mutable chain_tail[..],
+        @mutable visited[..],
+        @mutable empty_ord[..]
+    ));
+    require_true(|tplace|::text_section_alignment(|tp|::ARCH_AARCH64) == 4u64);
+    require_true(|tplace|::text_section_alignment(|tp|::ARCH_X86_64) > 0u64);
     let loc1: |ldp|::A64MemLoc = |ldp|::A64MemLoc { known: true, base: 31u8, offset: 0i64, size: 8u8 };
     let loc2: |ldp|::A64MemLoc = |ldp|::A64MemLoc { known: true, base: 31u8, offset: 16i64, size: 8u8 };
-    require_true(|el_ep|::el_aarch64_may_alias_loc(loc1, loc1));
-    require_true(!|el_ep|::el_aarch64_may_alias_loc(loc1, loc2));
-    require_true(|el_ep|::el_gpr_bit_u16(0u8) == 1u16);
-    require_true(|el_ep|::el_gpr_or_sp_mask(0u8) == 1u64);
+    require_true(|ldp|::may_alias_loc(loc1, loc1));
+    require_true(!|ldp|::may_alias_loc(loc1, loc2));
+    require_true(|pdl|::gpr_bit_u16(0u8) == 1u16);
+    require_true(|pas|::gpr_or_sp_mask(0u8) == 1u64);
     let empty_sched_insns: [|pas|::DecodedInsn; 0] = [];
     mutable empty_sched_offs: [u64; 1] = [0u64];
     mutable empty_sched_edges: [|pas|::SchedEdge; 0] = [];
@@ -3531,7 +3915,7 @@ public machine test_wired_all_encoding_and_layout_entrypoints()
     mutable empty_sched_earl: [u32; 0] = [];
     mutable empty_sched_rdy: [u32; 0] = [];
     mutable empty_sched_ord: [u32; 0] = [];
-    let sched_empty: |pas|::ScheduleSliceResult = |el_ep|::el_schedule_region_slice(
+    let sched_empty: |pas|::ScheduleResult = |pas|::schedule_region(
         |tp|::ARCH_X86_64,
         @empty_sched_insns[..],
         @mutable empty_sched_offs[..],
@@ -3543,16 +3927,16 @@ public machine test_wired_all_encoding_and_layout_entrypoints()
         @mutable empty_sched_ord[..]
     );
     require_true(sched_empty.ok && !sched_empty.changed && !sched_empty.overflowed && sched_empty.count == 0u64);
-    require_true(|el_ep|::el_aarch64_word_escapes_sp_extended(0x8b29_63e8u32));
-    require_true(!|el_ep|::el_aarch64_word_escapes_sp_extended(0xd280_0409u32));
-    let sealed_bad: |resolve_views|::SealedRouteResult = |el_ep|::el_admit_sealed_bound_form(999u64, false);
+    require_true(|sr|::aarch64_word_escapes_sp_extended(0x8b29_63e8u32));
+    require_true(!|sr|::aarch64_word_escapes_sp_extended(0xd280_0409u32));
+    let sealed_bad: |resolve_views|::SealedRouteResult = |rl|::admit_sealed_bound_form(999u64, false);
     require_true(!sealed_bad.accepted);
 }
 
 public machine test_jump_threading_heapsort_and_in_place_path_compression()
     satisfies EncodingAndLayoutTests::run
     crashes? Trap {
-    // 48 unsorted blocks (> MAX_THREAD_BLOCKS = 32):
+    // 48 unsorted blocks:
     //   - logical block 0: entry block (2 branches: cond to chain head 1, jump to cycle head 42)
     //   - logical blocks 1..40: 40-hop direct x86 jump trampoline chain -> landing block 41
     //   - logical block 41: landing block (BRANCH_NONE)
@@ -3575,15 +3959,7 @@ public machine test_jump_threading_heapsort_and_in_place_path_compression()
         validation_steps: 128u64,
         commits: 128u64
     };
-    let out: |jt|::ThreadOutcome = |jt|::thread_function_jumps_with_scratch(
-        @blocks[..],
-        48u64,
-        @mutable insts[..],
-        49u64,
-        @mutable indices[..],
-        @mutable exits[..],
-        budget
-    );
+    let out: |jt|::ThreadOutcome = |jt|::thread_function_jumps(@blocks[..], 48u64, @mutable insts[..], 49u64, @mutable indices[..], @mutable exits[..], budget);
     require_true(out.status == |jt|::THREAD_OK);
     // Entry conditional branch (inst 47) redirected across all 40 trampolines to block 1041 (offset 410).
     require_true(insts[47u64].target_block == 1041u64);
@@ -3608,7 +3984,7 @@ public machine test_jump_threading_heapsort_and_in_place_path_compression()
         inst_start: blocks[12u64].inst_start,
         inst_len: blocks[12u64].inst_len
     };
-    let dup_out: |jt|::ThreadOutcome = |jt|::thread_function_jumps_with_scratch(
+    let dup_out: |jt|::ThreadOutcome = |jt|::thread_function_jumps(
         @blocks[..],
         48u64,
         @mutable insts[..],
@@ -3722,7 +4098,7 @@ public machine test_jump_threading_heapsort_and_in_place_path_compression()
 public machine test_post_alloc_scheduler_unbounded_slices()
     satisfies EncodingAndLayoutTests::run
     crashes? Trap {
-    // 73-instruction region (> legacy MAX_SCHED_REGION = 64):
+    // 73-instruction region:
     //   0..63: RAW chain on r0 (in-order [0..63])
     //   64:    barrier serializing prefix and suffix
     //   65..67: load-use stall pair + independent add -> reorders to [65, 67, 66] past index 64!
@@ -3834,7 +4210,7 @@ public machine test_post_alloc_scheduler_unbounded_slices()
     mutable ready: [u32; 73];
     mutable order_out: [u32; 73];
 
-    let res: |pas|::ScheduleSliceResult = |el_ep|::el_schedule_region_slice(
+    let res: |pas|::ScheduleResult = |pas|::schedule_region(
         |tp|::ARCH_X86_64,
         @insns[..],
         @mutable succ_offsets[..],
@@ -3852,7 +4228,7 @@ public machine test_post_alloc_scheduler_unbounded_slices()
     require_true(order_out[71u64] == 71u32 && order_out[72u64] == 72u32);
 
     // Non-x86 passthrough > 64 instructions stays identity with zero CSR edges.
-    let a64: |pas|::ScheduleSliceResult = |pas|::schedule_region_slice(
+    let a64: |pas|::ScheduleResult = |pas|::schedule_region(
         |tp|::ARCH_AARCH64,
         @insns[..],
         @mutable succ_offsets[..],
@@ -3867,7 +4243,7 @@ public machine test_post_alloc_scheduler_unbounded_slices()
     verify_identity_prefix(@order_out[..], 0u64, 73u64);
 
     // Fail-closed edge pool overflow (< needed CSR edges).
-    let edge_ovf: |pas|::ScheduleSliceResult = |pas|::schedule_region_slice(
+    let edge_ovf: |pas|::ScheduleResult = |pas|::schedule_region(
         |tp|::ARCH_X86_64,
         @insns[..],
         @mutable succ_offsets[..],
@@ -3881,7 +4257,7 @@ public machine test_post_alloc_scheduler_unbounded_slices()
     require_true(!edge_ovf.ok && !edge_ovf.changed && edge_ovf.overflowed && edge_ovf.count == 0u64 && edge_ovf.edge_count == 100u64);
 
     // Fail-closed succ_offsets overflow (needs n + 1 = 73, supplied 72).
-    let off_ovf: |pas|::ScheduleSliceResult = |pas|::schedule_region_slice(
+    let off_ovf: |pas|::ScheduleResult = |pas|::schedule_region(
         |tp|::ARCH_X86_64,
         @insns[..],
         @mutable succ_offsets[0u64..72u64],
@@ -3895,7 +4271,7 @@ public machine test_post_alloc_scheduler_unbounded_slices()
     require_true(!off_ovf.ok && off_ovf.overflowed && off_ovf.count == 0u64);
 
     // Fail-closed order_out overflow (needs count = 73, supplied 72).
-    let ord_ovf: |pas|::ScheduleSliceResult = |pas|::schedule_region_slice(
+    let ord_ovf: |pas|::ScheduleResult = |pas|::schedule_region(
         |tp|::ARCH_X86_64,
         @insns[..],
         @mutable succ_offsets[..],
@@ -3959,7 +4335,7 @@ public machine test_aarch64_arithmetic_folding_and_word_pair_transfers()
     crashes? Trap {
     // 1. MUL x3,x1,x2 / MOV x3,x3 / ADD x3,x3,x4 -> elided, elided, MADD x3,x1,x2,x4 (12B -> 4B).
     mutable chain: [u32; 3] = [0x9b02_7c23u32, 0xaa03_03e3u32, 0x8b04_0063u32];
-    require_true(|el_ep|::el_aarch64_fold_register_operations(@mutable chain[..]));
+    require_true(|aa|::fold_register_operations(@mutable chain[..]));
     require_true(chain[0u64] == |ldp|::WORD_ELIDED && chain[1u64] == |ldp|::WORD_ELIDED && chain[2u64] == 0x9b02_1023u32);
 
     // 2. Exact positive register folds: MSUB, MADD W, ADD LSL #3, SUB ASR #5, EOR W LSR #7.
@@ -4067,7 +4443,7 @@ public machine test_aarch64_arithmetic_folding_and_word_pair_transfers()
             false -> {},
             true -> {
                 mutable pair: [u32; 2] = [prods[idx], conss[idx]];
-                require_true(|el_ep|::el_aarch64_fold_register_operations(@mutable pair[..]));
+                require_true(|aa|::fold_register_operations(@mutable pair[..]));
                 require_true(pair[0u64] == |ldp|::WORD_ELIDED && pair[1u64] == exps[idx]);
                 verify_positive_folds(prods, conss, exps, idx + 1u64)
             }
@@ -4086,7 +4462,7 @@ public machine test_aarch64_arithmetic_folding_and_word_pair_transfers()
             false -> {},
             true -> {
                 mutable pair: [u32; 2] = [prods[idx], conss[idx]];
-                require_true(!|el_ep|::el_aarch64_fold_register_operations(@mutable pair[..]));
+                require_true(!|aa|::fold_register_operations(@mutable pair[..]));
                 require_true(pair[0u64] == prods[idx] && pair[1u64] == conss[idx]);
                 verify_negative_folds(prods, conss, idx + 1u64)
             }
@@ -4099,12 +4475,12 @@ public machine test_aarch64_arguments_tail_copy_rescheduling()
     satisfies EncodingAndLayoutTests::run
     crashes? Trap {
     // 1. Protect hidden result register (x8) and extended parameter register (x9) while exposing x6.
-    let indirect_scratch: u32 = |el_ep|::el_aarch64_disposable_scratch_mask(true, 0x0003_ffffu32, 1u32 <<% 8u32, 1u32 <<% 0u32);
+    let indirect_scratch: u32 = |aarg|::disposable_scratch_mask(true, 0x0003_ffffu32, 1u32 <<% 8u32, 1u32 <<% 0u32);
     require_true((indirect_scratch & ((1u32 <<% 0u32) | (1u32 <<% 8u32))) == 0u32);
     require_true((indirect_scratch & (1u32 <<% 6u32)) != 0u32);
-    let extended_scratch: u32 = |el_ep|::el_aarch64_disposable_scratch_mask(true, 0x0003_ffffu32, 0u32, 0x0000_03ffu32);
+    let extended_scratch: u32 = |aarg|::disposable_scratch_mask(true, 0x0003_ffffu32, 0u32, 0x0000_03ffu32);
     require_true((extended_scratch & (1u32 <<% 9u32)) == 0u32);
-    require_true(|el_ep|::el_aarch64_disposable_scratch_mask(false, 0x0003_ffffu32, 0u32, 0u32) == 0u32);
+    require_true(|aarg|::disposable_scratch_mask(false, 0x0003_ffffu32, 0u32, 0u32) == 0u32);
 
     // 2. Leave coalesced copy evidence empty: [(6,1), ELIDED, (1,31), (2,6)] -> [(2,1), ELIDED, (1,31), ELIDED].
     mutable coal: [u32; 4] = [
@@ -4113,12 +4489,12 @@ public machine test_aarch64_arguments_tail_copy_rescheduling()
         |aarg|::encode_tail_copy(1u8, |aarg|::A64_COPY_ZERO),
         |aarg|::encode_tail_copy(2u8, 6u8)
     ];
-    require_true(|el_ep|::el_aarch64_reschedule_tail_copies(@mutable coal[..], 1u32 <<% 6u32));
+    require_true(|aarg|::reschedule_tail_copies(@mutable coal[..], 1u32 <<% 6u32));
     require_true(coal[0u64] == |aarg|::encode_tail_copy(2u8, 1u8));
     require_true(coal[1u64] == |ldp|::WORD_ELIDED);
     require_true(coal[2u64] == |aarg|::encode_tail_copy(1u8, |aarg|::A64_COPY_ZERO));
     require_true(coal[3u64] == |ldp|::WORD_ELIDED);
-    require_true(!|el_ep|::el_aarch64_reschedule_tail_copies(@mutable coal[..], 1u32 <<% 6u32));
+    require_true(!|aarg|::reschedule_tail_copies(@mutable coal[..], 1u32 <<% 6u32));
 
     // 3. Shift 4 arguments in descending order before materializing the new first argument (8 moves -> 5).
     mutable shift4: [u32; 8] = [
@@ -4131,7 +4507,7 @@ public machine test_aarch64_arguments_tail_copy_rescheduling()
         |aarg|::encode_tail_copy(3u8, 7u8),
         |aarg|::encode_tail_copy(4u8, 8u8)
     ];
-    require_true(|el_ep|::el_aarch64_reschedule_tail_copies(@mutable shift4[..], 7u32 <<% 6u32));
+    require_true(|aarg|::reschedule_tail_copies(@mutable shift4[..], 7u32 <<% 6u32));
     require_true(shift4[0u64] == |aarg|::encode_tail_copy(5u8, 4u8));
     require_true(shift4[1u64] == |aarg|::encode_tail_copy(4u8, 3u8));
     require_true(shift4[2u64] == |aarg|::encode_tail_copy(3u8, 2u8));
@@ -4145,13 +4521,13 @@ public machine test_aarch64_arguments_tail_copy_rescheduling()
         |aarg|::encode_tail_copy(1u8, |aarg|::A64_COPY_ZERO),
         |aarg|::encode_tail_copy(2u8, 6u8)
     ];
-    require_true(!|el_ep|::el_aarch64_reschedule_tail_copies(@mutable live[..], 0u32));
+    require_true(!|aarg|::reschedule_tail_copies(@mutable live[..], 0u32));
 
     let s0: u32 = |aarg|::encode_tail_copy(6u8, 1u8);
     let s1: u32 = |aarg|::encode_tail_copy(1u8, 2u8);
     let s2: u32 = |aarg|::encode_tail_copy(2u8, 6u8);
     mutable swap: [u32; 3] = [s0, s1, s2];
-    require_true(!|el_ep|::el_aarch64_reschedule_tail_copies(@mutable swap[..], 1u32 <<% 6u32));
+    require_true(!|aarg|::reschedule_tail_copies(@mutable swap[..], 1u32 <<% 6u32));
     require_true(swap[0u64] == s0 && swap[1u64] == s1 && swap[2u64] == s2);
 
     mutable fanout: [u32; 4] = [
@@ -4160,7 +4536,7 @@ public machine test_aarch64_arguments_tail_copy_rescheduling()
         |aarg|::encode_tail_copy(2u8, 6u8),
         |aarg|::encode_tail_copy(3u8, 6u8)
     ];
-    require_true(|el_ep|::el_aarch64_reschedule_tail_copies(@mutable fanout[..], 1u32 <<% 6u32));
+    require_true(|aarg|::reschedule_tail_copies(@mutable fanout[..], 1u32 <<% 6u32));
     require_true(fanout[0u64] == |aarg|::encode_tail_copy(2u8, 1u8));
     require_true(fanout[1u64] == |aarg|::encode_tail_copy(3u8, 1u8));
     require_true(fanout[2u64] == |aarg|::encode_tail_copy(1u8, |aarg|::A64_COPY_ZERO));
@@ -4173,26 +4549,26 @@ public machine test_aarch64_control_and_bounds_folding()
     crashes? Trap {
     // 1. `subtract_and_test`:
     //    - SUB x3, x1, x2 (0xcb02_0023) + CMP x1, x2 (0xeb02_003f) -> SUBS x3, x1, x2 (0xeb02_0023)
-    let sub_same: |ldp|::OptWord = |el_ep|::el_aarch64_subtract_and_test(0xcb02_0023u32, 0xeb02_003fu32, false, false);
+    let sub_same: |ldp|::OptWord = |actl|::subtract_and_test(0xcb02_0023u32, 0xeb02_003fu32, false, false);
     require_true(sub_same.some && sub_same.word == 0xeb02_0023u32);
     //    - Clobbered source: SUB x1, x1, x2 (0xcb02_0021) + CMP x1, x2 (0xeb02_003f) must NOT fold.
-    require_true(!|el_ep|::el_aarch64_subtract_and_test(0xcb02_0021u32, 0xeb02_003fu32, false, false).some);
+    require_true(!|actl|::subtract_and_test(0xcb02_0021u32, 0xeb02_003fu32, false, false).some);
     //    - Result compared with zero: SUB x1, x1, #1 (0xd100_0421) + CMP x1, #0 (0xf100_003f)
     //      folds ONLY when equality predicate AND flags_dead are both true.
-    let sub_zero: |ldp|::OptWord = |el_ep|::el_aarch64_subtract_and_test(0xd100_0421u32, 0xf100_003fu32, true, true);
+    let sub_zero: |ldp|::OptWord = |actl|::subtract_and_test(0xd100_0421u32, 0xf100_003fu32, true, true);
     require_true(sub_zero.some && sub_zero.word == 0xf100_0421u32);
-    require_true(!|el_ep|::el_aarch64_subtract_and_test(0xd100_0421u32, 0xf100_003fu32, false, true).some);
-    require_true(!|el_ep|::el_aarch64_subtract_and_test(0xd100_0421u32, 0xf100_003fu32, true, false).some);
+    require_true(!|actl|::subtract_and_test(0xd100_0421u32, 0xf100_003fu32, false, true).some);
+    require_true(!|actl|::subtract_and_test(0xd100_0421u32, 0xf100_003fu32, true, false).some);
     //    - 32-bit SUB W1, W1, #1 (0x5100_0421) + 64-bit CMP X1, #0 (0xf100_003f) folds (W zero-extends into X).
-    let sub_w_x: |ldp|::OptWord = |el_ep|::el_aarch64_subtract_and_test(0x5100_0421u32, 0xf100_003fu32, true, true);
+    let sub_w_x: |ldp|::OptWord = |actl|::subtract_and_test(0x5100_0421u32, 0xf100_003fu32, true, true);
     require_true(sub_w_x.some && sub_w_x.word == 0x7100_0421u32);
     //    - 64-bit SUB X1, X1, #1 (0xd100_0421) + 32-bit CMP W1, #0 (0x7100_003f) must NOT fold (drops high 32 bits).
-    require_true(!|el_ep|::el_aarch64_subtract_and_test(0xd100_0421u32, 0x7100_003fu32, true, true).some);
+    require_true(!|actl|::subtract_and_test(0xd100_0421u32, 0x7100_003fu32, true, true).some);
 
     // 2. `can_append_counter_test` & `flags_unused_along_straight_path`:
     //    CMP x0, x1 (0xeb01_001f) + ADD x0, x0, #4 (0x9100_1000) -> legal; ADD x2, x2, #4 (0x9100_1042) -> rejected.
-    require_true(|el_ep|::el_aarch64_can_append_counter_test(0xeb01_001fu32, 0x9100_1000u32));
-    require_true(!|el_ep|::el_aarch64_can_append_counter_test(0xeb01_001fu32, 0x9100_1042u32));
+    require_true(|actl|::can_append_counter_test(0xeb01_001fu32, 0x9100_1000u32));
+    require_true(!|actl|::can_append_counter_test(0xeb01_001fu32, 0x9100_1042u32));
     //    Straight path ending in CMP (writes_flags) -> flags unused; path with Return -> unused; path with unknown/barrier -> live.
     let dead_by_cmp: [u32; 2] = [0x9100_1000u32, 0xf100_003fu32];
     require_true(|actl|::flags_unused_along_straight_path(@dead_by_cmp[..], false));
@@ -4204,12 +4580,12 @@ public machine test_aarch64_control_and_bounds_folding()
 
     // 3. `decode_entry_cmp_bound`, `decode_movz_imm64`, `is_redundant_unsigned_reg_guard`:
     //    CMP x0, #257 (0xf104_041f) with U64_LT -> maximum = 256, accepted_on_taken = true.
-    let eb_lt: |abnd|::A64EntryBound = |el_ep|::el_aarch64_decode_entry_cmp_bound(0xf104_041fu32, |abnd|::A64_PRED_U64_LT);
+    let eb_lt: |abnd|::A64EntryBound = |abnd|::decode_entry_cmp_bound(0xf104_041fu32, |abnd|::A64_PRED_U64_LT);
     require_true(eb_lt.matched && eb_lt.input_register == 0u32 && eb_lt.maximum == 256u64 && eb_lt.accepted_on_taken);
     //    CMP x0, #0 with U64_LT -> rejected (immediate - 1 underflows).
-    require_true(!|el_ep|::el_aarch64_decode_entry_cmp_bound(0xf100_001fu32, |abnd|::A64_PRED_U64_LT).matched);
+    require_true(!|abnd|::decode_entry_cmp_bound(0xf100_001fu32, |abnd|::A64_PRED_U64_LT).matched);
     //    CMP x0, #1, lsl #12 (0xf140_041f) with U64_LE -> maximum = 4096.
-    let eb_lsl12: |abnd|::A64EntryBound = |el_ep|::el_aarch64_decode_entry_cmp_bound(0xf140_041fu32, |abnd|::A64_PRED_U64_LE);
+    let eb_lsl12: |abnd|::A64EntryBound = |abnd|::decode_entry_cmp_bound(0xf140_041fu32, |abnd|::A64_PRED_U64_LE);
     require_true(eb_lsl12.matched && eb_lsl12.maximum == 4096u64 && eb_lsl12.accepted_on_taken);
     //    MOVZ x9, #1, lsl #16 (0xd2a0_0029) -> reg = 9, value = 65536 (> 256).
     let mz: |abnd|::A64MovzImm = |abnd|::decode_movz_imm64(0xd2a0_0029u32);
@@ -4221,15 +4597,15 @@ public machine test_aarch64_control_and_bounds_folding()
     // 4. `collect_single_use_registers`:
     //    MOVZ x9, #1, lsl #16 (writes x9 once); CMP x0, x9 (reads x0, x9 once) -> x9 is single-use.
     let su_words: [u32; 2] = [0xd2a0_0029u32, 0xeb09_001fu32];
-    let su_ok: |abnd|::A64SingleUseResult = |el_ep|::el_aarch64_collect_single_use_registers(@su_words[..], 0u32);
+    let su_ok: |abnd|::A64SingleUseResult = |abnd|::collect_single_use_registers(@su_words[..], 0u32);
     require_true(su_ok.valid && (su_ok.single_use_mask & (1u32 <<% 9u32)) != 0u32);
     //    Second read of x9 clears x9 from single_use_mask.
     let su_twice: [u32; 3] = [0xd2a0_0029u32, 0xeb09_001fu32, 0xeb09_001fu32];
-    let su_dup: |abnd|::A64SingleUseResult = |el_ep|::el_aarch64_collect_single_use_registers(@su_twice[..], 0u32);
+    let su_dup: |abnd|::A64SingleUseResult = |abnd|::collect_single_use_registers(@su_twice[..], 0u32);
     require_true(su_dup.valid && (su_dup.single_use_mask & (1u32 <<% 9u32)) == 0u32);
     //    Writing input_reg x0 invalidates the entire proof immediately.
     let su_clobber_in: [u32; 2] = [0x9100_0400u32, 0xd2a0_0029u32];
-    require_true(!|el_ep|::el_aarch64_collect_single_use_registers(@su_clobber_in[..], 0u32).valid);
+    require_true(!|abnd|::collect_single_use_registers(@su_clobber_in[..], 0u32).valid);
 }
 
 machine init_1100_liveness_chain(
@@ -4285,7 +4661,7 @@ machine init_1100_liveness_chain(
 public machine test_unbounded_post_alloc_liveness_worklist()
     satisfies EncodingAndLayoutTests::run
     crashes? Trap {
-    // 1100-block chain (> 1024 legacy cap):
+    // 1100-block chain:
     // Block 1099 exits with live bits {0, 1} (mask 3).
     // Block 500 kills bit 1 (pass_mask = ~2) and generates bit 2 (gen_mask = 4).
     // Therefore blocks 501..1099 have live_in == 3, block 500 has live_out == 3 and live_in == 5,
@@ -4300,7 +4676,7 @@ public machine test_unbounded_post_alloc_liveness_worklist()
     mutable pred_targets: [u64; 1099];
     mutable worklist: [u64; 1100];
     mutable in_worklist: [bool8; 1100];
-    let pops: u64 = |el_ep|::el_solve_block_liveness_worklist(
+    let pops: u64 = |pdl|::solve_block_liveness_worklist(
         @rows[..],
         @succ_targets[..],
         @mutable live_in[..],
@@ -4318,7 +4694,7 @@ public machine test_unbounded_post_alloc_liveness_worklist()
 
     // Negative twin: out-of-range successor target fails closed to LIVE_ALL_MASK on block 500..1098.
     succ_targets[1098u64] = 9999u64;
-    let _pops_oob: u64 = |el_ep|::el_solve_block_liveness_worklist(
+    let _pops_oob: u64 = |pdl|::solve_block_liveness_worklist(
         @rows[..],
         @succ_targets[..],
         @mutable live_in[..],
@@ -4364,19 +4740,19 @@ public machine test_aarch64_neon_and_pairwise_folding()
     satisfies EncodingAndLayoutTests::run
     crashes? Trap {
     // 1. `aarch64_neon::accumulate` across all four 128-bit lane widths (16B/8H/4S/2D).
-    let s16b: |ldp|::OptWord = |el_ep|::el_aarch64_neon_accumulate(0x4f0d_0441u32, 0x4e21_8400u32);
+    let s16b: |ldp|::OptWord = |aneon|::accumulate(0x4f0d_0441u32, 0x4e21_8400u32);
     require_true(s16b.some && s16b.word == 0x4f0d_1440u32);
-    let u8h: |ldp|::OptWord = |el_ep|::el_aarch64_neon_accumulate(0x6f1b_0441u32, 0x4e61_8400u32);
+    let u8h: |ldp|::OptWord = |aneon|::accumulate(0x6f1b_0441u32, 0x4e61_8400u32);
     require_true(u8h.some && u8h.word == 0x6f1b_1440u32);
-    let s4s: |ldp|::OptWord = |el_ep|::el_aarch64_neon_accumulate(0x4f39_0441u32, 0x4ea1_8400u32);
+    let s4s: |ldp|::OptWord = |aneon|::accumulate(0x4f39_0441u32, 0x4ea1_8400u32);
     require_true(s4s.some && s4s.word == 0x4f39_1440u32);
-    let u2d: |ldp|::OptWord = |el_ep|::el_aarch64_neon_accumulate(0x6f73_0441u32, 0x4ee1_8400u32);
+    let u2d: |ldp|::OptWord = |aneon|::accumulate(0x6f73_0441u32, 0x4ee1_8400u32);
     require_true(u2d.some && u2d.word == 0x6f73_1440u32);
     // Commuted ADD operands fold identically; mismatched lane widths reject.
-    let u2d_comm: |ldp|::OptWord = |el_ep|::el_aarch64_neon_accumulate(0x6f73_0441u32, 0x4ee0_8420u32);
+    let u2d_comm: |ldp|::OptWord = |aneon|::accumulate(0x6f73_0441u32, 0x4ee0_8420u32);
     require_true(u2d_comm.some && u2d_comm.word == 0x6f73_1440u32);
-    require_true(!|el_ep|::el_aarch64_neon_accumulate(0x4f39_0441u32, 0x4e61_8400u32).some);
-    require_true(!|el_ep|::el_aarch64_neon_accumulate(0x6f73_0441u32, 0x4ea1_8400u32).some);
+    require_true(!|aneon|::accumulate(0x4f39_0441u32, 0x4e61_8400u32).some);
+    require_true(!|aneon|::accumulate(0x6f73_0441u32, 0x4ea1_8400u32).some);
 
     // 2. `fold_shift_add_words`: SSHR.4S + ADD.4S + SUB.4S + RET -> elided + hoisted SUB + SSRA + RET.
     //    sshr v1.4s, v2.4s, #7 (0x4f39_0441)
@@ -4386,12 +4762,12 @@ public machine test_aarch64_neon_and_pairwise_folding()
     mutable neon_seq: [u32; 4] = [0x4f39_0441u32, 0x4ea1_8400u32, 0x6ea3_8400u32, 0xd65f_03c0u32];
     let disp_v: u32 = |aneon|::return_scratch_mask(true, false, false, 0xffff_ffffu32);
     require_true(disp_v == 0xffff_00ffu32);
-    require_true(|el_ep|::el_aarch64_neon_fold_shift_add(@mutable neon_seq[..], disp_v, true));
+    require_true(|aneon|::fold_shift_add_words(@mutable neon_seq[..], disp_v, true));
     require_true(neon_seq[0u64] == |ldp|::WORD_ELIDED && neon_seq[1u64] == 0x6ea3_8400u32 && neon_seq[2u64] == 0x4f39_1440u32 && neon_seq[3u64] == 0xd65f_03c0u32);
 
     // Negative twin: live temporary v1 (observed by fmov x0, d1 = 0x9e66_0020) blocks folding.
     mutable neon_live: [u32; 4] = [0x4f39_0441u32, 0x4ea1_8400u32, 0x9e66_0020u32, 0xd65f_03c0u32];
-    require_true(!|el_ep|::el_aarch64_neon_fold_shift_add(@mutable neon_live[..], disp_v, true));
+    require_true(!|aneon|::fold_shift_add_words(@mutable neon_live[..], disp_v, true));
 
     // 3. `vector_unused_in_cfg`: diamond CFG where both arms overwrite v1 (via shl.2d / fmov d1, x0).
     let cfg_words: [u32; 4] = [0x1400_0001u32, 0x4f4d_5441u32, 0x9e67_0001u32, 0xd65f_03c0u32];
@@ -4425,9 +4801,9 @@ public machine test_aarch64_neon_and_pairwise_folding()
         }
     ];
     let cfg_succs: [u64; 3] = [1u64, 2u64, 2u64];
-    require_true(|el_ep|::el_aarch64_neon_vector_unused_in_cfg(@cfg_blocks[..], @cfg_words[..], @cfg_succs[..], 0u64, 0u64, 1u32, false));
+    require_true(|aneon|::vector_unused_in_cfg(@cfg_blocks[..], @cfg_words[..], @cfg_succs[..], 0u64, 0u64, 1u32, false));
     // v2 is read by shl v1.2d, v2.2d, #13 in block 1 -> NOT unused.
-    require_true(!|el_ep|::el_aarch64_neon_vector_unused_in_cfg(@cfg_blocks[..], @cfg_words[..], @cfg_succs[..], 0u64, 0u64, 2u32, false));
+    require_true(!|aneon|::vector_unused_in_cfg(@cfg_blocks[..], @cfg_words[..], @cfg_succs[..], 0u64, 0u64, 2u32, false));
 
     // 4. `aarch64_pairwise`: exact index literal, `pair_byte_add`, and backward `fold_pairwise_words`.
     let good_lit: [u8; 16] = [
@@ -4470,19 +4846,11 @@ public machine test_aarch64_neon_and_pairwise_folding()
     require_true(!|apair|::is_pairwise_index_literal(@bad_lit[..]));
 
     // Golden Rust test vector: [0x4e00_0231, 0x4e00_0253, 0x4ed3_3a32, 0x4ed3_7a31, 0x4e31_8651] with order=0 -> ADDP 0x4e32_be31.
-    let pw_ok: |ldp|::OptWord = |el_ep|::el_aarch64_pairwise_byte_add(
-        0x4e00_0231u32,
-        0x4e00_0253u32,
-        0x4ed3_3a32u32,
-        0x4ed3_7a31u32,
-        0x4e31_8651u32,
-        0u32,
-        1u32 <<% 17u32
-    );
+    let pw_ok: |ldp|::OptWord = |apair|::pair_byte_add(0x4e00_0231u32, 0x4e00_0253u32, 0x4ed3_3a32u32, 0x4ed3_7a31u32, 0x4e31_8651u32, 0u32, 1u32 <<% 17u32);
     require_true(pw_ok.some && pw_ok.word == 0x4e32_be31u32);
     // Live ZIP temporary v18 or wrong order=1 must reject.
-    require_true(!|el_ep|::el_aarch64_pairwise_byte_add(0x4e00_0231u32, 0x4e00_0253u32, 0x4ed3_3a32u32, 0x4ed3_7a31u32, 0x4e31_8651u32, 0u32, 1u32 <<% 18u32).some);
-    require_true(!|el_ep|::el_aarch64_pairwise_byte_add(0x4e00_0231u32, 0x4e00_0253u32, 0x4ed3_3a32u32, 0x4ed3_7a31u32, 0x4e31_8651u32, 1u32, 0u32).some);
+    require_true(!|apair|::pair_byte_add(0x4e00_0231u32, 0x4e00_0253u32, 0x4ed3_3a32u32, 0x4ed3_7a31u32, 0x4e31_8651u32, 0u32, 1u32 <<% 18u32).some);
+    require_true(!|apair|::pair_byte_add(0x4e00_0231u32, 0x4e00_0253u32, 0x4ed3_3a32u32, 0x4ed3_7a31u32, 0x4e31_8651u32, 1u32, 0u32).some);
 
     // Full backward pass: v17 is result (live-out), v18/v19 are caller-saved dead on exit.
     mutable pw_seq: [u32; 5] = [
@@ -4493,7 +4861,7 @@ public machine test_aarch64_neon_and_pairwise_folding()
         0x4e31_8651u32
     ];
     let dead_v: u32 = |apair|::disposable_vector_mask(true, false, 0xffff_ffffu32, 1u32 <<% 17u32);
-    require_true(|el_ep|::el_aarch64_pairwise_fold_words(@mutable pw_seq[..], 0u32, dead_v));
+    require_true(|apair|::fold_pairwise_words(@mutable pw_seq[..], 0u32, dead_v));
     require_true(pw_seq[0u64] == |ldp|::WORD_ELIDED && pw_seq[1u64] == |ldp|::WORD_ELIDED && pw_seq[2u64] == |ldp|::WORD_ELIDED && pw_seq[3u64] == |ldp|::WORD_ELIDED
         && pw_seq[4u64] == 0x4e32_be31u32);
 }
