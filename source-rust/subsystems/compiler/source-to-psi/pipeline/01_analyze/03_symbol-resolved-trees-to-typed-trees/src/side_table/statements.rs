@@ -234,7 +234,8 @@ impl<'input> SideTableTyper<'input> {
             ExpressionNode::Integer(_)
             | ExpressionNode::Float(_)
             | ExpressionNode::Boolean(_)
-            | ExpressionNode::Membership(_) => Some(None),
+            | ExpressionNode::Membership(_)
+            | ExpressionNode::StructLiteral(_) => Some(None),
             ExpressionNode::Name { .. }
             | ExpressionNode::Match(_)
             | ExpressionNode::Block(_)
@@ -249,7 +250,6 @@ impl<'input> SideTableTyper<'input> {
             | ExpressionNode::Borrow(_)
             | ExpressionNode::Range(_)
             | ExpressionNode::RequirementBinding(_)
-            | ExpressionNode::StructLiteral(_)
             | ExpressionNode::String(_)
             | ExpressionNode::Unary(_)
             | ExpressionNode::TypeExpression(_)
@@ -503,7 +503,8 @@ impl<'input> SideTableTyper<'input> {
                 ExpressionNode::Integer(_)
                 | ExpressionNode::Float(_)
                 | ExpressionNode::Boolean(_)
-                | ExpressionNode::Membership(_) => break Vec::new(),
+                | ExpressionNode::Membership(_)
+                | ExpressionNode::StructLiteral(_) => break Vec::new(),
                 ExpressionNode::Cast(cast) => match cast.form {
                     CastForm::Value => break Vec::new(),
                     CastForm::Entry(entry) if !entry.slice_element => {
@@ -530,7 +531,6 @@ impl<'input> SideTableTyper<'input> {
                 | ExpressionNode::Borrow(_)
                 | ExpressionNode::Range(_)
                 | ExpressionNode::RequirementBinding(_)
-                | ExpressionNode::StructLiteral(_)
                 | ExpressionNode::String(_)
                 | ExpressionNode::Unary(_)
                 | ExpressionNode::TypeExpression(_)

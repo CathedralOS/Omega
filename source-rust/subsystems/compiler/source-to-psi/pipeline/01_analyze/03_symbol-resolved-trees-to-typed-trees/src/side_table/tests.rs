@@ -1589,6 +1589,32 @@ fn domain_arithmetic_keeps_the_selected_operator_result() {
 }
 
 #[test]
+fn structural_literals_need_the_field_domain_at_the_initializer() {
+    let literal = "Cell { count: 42 }";
+    for (result, constructor) in [("Line", "Line"), ("Rows", "Rows::Filled")] {
+        let source = format!(
+            "data Cell {{ count: u64; }}
+             domain Cell::Recorded;
+             data Line {{ cell: Cell in Recorded; }}
+             data Rows {{ case Filled(cell: Cell in Recorded); case Empty; }}
+             machine make() -> {result} {{ {constructor} {{ cell: {literal} }} }}"
+        );
+        let typed = parse_resolve_and_type(&source);
+        assert!(typed.resolved.is_ok(), "{:?}", typed.resolved.refusals());
+        assert!(
+            matches!(typed.refusals(), [refusal]
+                if refusal.kind == TypeRefusalKind::DomainConstraint
+                    && &source[refusal.span.span.start..refusal.span.span.end] == literal),
+            "{:?}",
+            typed.typing_diagnostics()
+        );
+        let qualified = source.replace(literal, &format!("{literal} as Cell + Recorded"));
+        let valid = parse_resolve_and_type(&qualified);
+        assert!(valid.is_ok(), "{:?}", valid.typing_diagnostics());
+    }
+}
+
+#[test]
 fn destructured_fields_retain_their_declared_domain() {
     for (qualification, valid) in [("in Item::Live", true), ("", false)] {
         let source = format!(
