@@ -394,7 +394,13 @@ fn pressure_schedule_preserves_load_order_and_reaches_budget() {
     let original = load_fold();
     let mut function = original.clone();
     let schedule = |function: &mut SelectedFunction, capacity, mut visits| {
-        scalar::schedule(function, capacity, &mut visits, &mut 65536, &mut 4)
+        dag::schedule(
+            function,
+            &Capacity::scalar(capacity),
+            &mut visits,
+            &mut 65536,
+            &mut 4,
+        )
     };
     assert_eq!(cost(&function).peak, 18);
     assert!(!schedule(&mut function, 18, 65536));
@@ -434,9 +440,9 @@ fn scalar_windows_stop_at_stores_calls_traps_and_flag_observers() {
                 .push(register_model::RegisterUnitId(96));
         }
         let original = function.clone();
-        assert!(!scalar::schedule(
+        assert!(!dag::schedule(
             &mut function,
-            14,
+            &Capacity::scalar(14),
             &mut 65536,
             &mut 65536,
             &mut 8
@@ -461,12 +467,15 @@ fn scalar_schedule_keeps_the_last_flag_writer_even_when_ready_first() {
         .implicit_uses
         .push(flags);
     let original = function.clone();
-    assert!(!scalar::schedule(
+    assert!(!dag::schedule(
         &mut function,
-        14,
+        &Capacity::scalar(14),
         &mut 65536,
         &mut 65536,
         &mut 8
     ));
     assert_eq!(function, original);
 }
+
+#[path = "vector_tests.rs"]
+mod vector;

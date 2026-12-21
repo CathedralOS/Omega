@@ -139,21 +139,29 @@ The [native evidence ledger](../../../../../../../wiki/development/fact_preserva
 separately records emitted bytes, executions and the scope of live accounting.
 A complete provenance record alone cannot show that the graph used a bound.
 
-## Reducing scalar GPR pressure before allocation
+## Reducing register pressure before allocation
 
-On x86-64, `SelectedPressureAwareScheduling` spends the remaining call
-reduction budget on scalar windows of up to 64 rows. It considers functions
-with up to 128 GPR values, 32 blocks and 1,024 combined rows, blocks and
-registers. It computes live sets across loop edges and compares the window
-peak with the function’s available GPR count. Below or at capacity, it
-preserves the order.
+`SelectedPressureAwareScheduling` uses the remaining call reduction budget
+for x86-64 scalar and packed integer windows and AArch64 packed integer
+windows. It tracks live values across loop edges and counts overlapping
+vector views together, separately from GPRs. The machine context supplies
+the available registers at the block. A block can use the larger AVX-512
+bank for full-width operations or when all short forms support the
+required EVEX encodings and the block has the necessary features.
 
-The [scheduler](src/pressure_order/scalar.rs) prefers ready last uses,
+Vector windows span up to 256 instructions in functions with up to 1,024
+virtual registers, 128 blocks and 4,096 combined registers, blocks and
+instructions. Scalar-only windows retain the 64-instruction limit.
+Each candidate spends one work unit per remaining row at each issue.
+A 256-row window therefore needs 32,896 units plus function analysis.
+
+The [scheduler](src/pressure_order/dag.rs) prefers ready last uses,
 then avoids splitting a copy from its source’s last use. Sethi–Ullman
 demand orders independent subtrees. Loads retain their relative order.
 Stores, calls, trapping operations and implicit flag accesses end a window.
 The last clobber of each unit stays last. A candidate must lower peak
-pressure without increasing copies whose sources survive the move.
+pressure without increasing the other bank’s peak or the number of copies
+whose sources survive the move.
 
 Allocation rebuilds interference on the selected order. A legal exchange
 can trade two cold moves for one depth-two move removed. The research
