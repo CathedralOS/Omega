@@ -266,7 +266,6 @@
 2 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/calling_policy_plans/plans/calling_policies.omg
 4 source/subsystems/compiler/psi-to-code/pipeline/00_admit/00_admitted-native-inputs-to-abstract-operations/loop_fusion.omg
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/inputs/reference_and_record/reference_and_record_inputs.omg
-1 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/passes/call_abi_and_storage_origin.omg
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/scalar_graph/packed_simd_and_crypto_lowering/packed_integer_and_float.omg
 4 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/scalars_and_bitfields/packed/packed_int256_lowering.omg
 1 source/subsystems/compiler/psi-to-code/pipeline/01_select/01_abstract-operations-to-selected-instructions/instruction-selection/structural/scalars_and_bitfields/packed/packed_primitive_map_lowering.omg

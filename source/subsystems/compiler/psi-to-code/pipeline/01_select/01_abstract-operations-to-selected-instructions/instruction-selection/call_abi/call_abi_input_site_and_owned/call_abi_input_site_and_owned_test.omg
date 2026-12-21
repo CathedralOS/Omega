@@ -207,16 +207,17 @@ public machine test_call_abi_ordering_banks_and_transfers()
             register_location_count: 0u64
         }
     ];
-    assert_true(|cabi|::register_argument_count(@args[..]) == 5u64);
-    assert_true(|cabi|::call_uses_vector128_arg_bank(@args[..]));
     assert_true(|cabi|::argument_uses_vector128_bank(|cabi|::CLASS_FLOAT, true));
     assert_true(!|cabi|::argument_uses_vector128_bank(|cabi|::CLASS_FLOAT, false));
     assert_true(|cabi|::result_uses_vector128_bank(|cabi|::CLASS_VECTOR128));
 
     mutable order: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
     mutable starts: [u64; 5] = [0u64, 0u64, 0u64, 0u64, 0u64];
-    let ordered_count: u64 = |cabi|::plan_register_argument_order_and_starts(@args[..], @mutable order[..], @mutable starts[..], 5u64);
-    assert_true(ordered_count == 4u64);
+    match |cabi|::plan_register_arguments(@args[..], @mutable order[..], @mutable starts[..]) {
+        |cabi|::RegisterArgumentPlan::Planned { ordered_count, register_count, uses_vector_bank } ->
+            assert_true(ordered_count == 4u64 && register_count == 5u64 && uses_vector_bank),
+        _ -> assert_true(false)
+    };
     assert_true(order[0u64] == 1u64 && order[1u64] == 3u64 && order[2u64] == 0u64 && order[3u64] == 2u64);
     // Operand starts: arg 1 -> 0 (2 regs), arg 3 -> 2 (1 reg), arg 0 -> 3 (1 reg), arg 2 -> 4 (1 reg), arg 4 -> ABSENT.
     assert_true(starts[1u64] == 0u64 && starts[3u64] == 2u64 && starts[0u64] == 3u64 && starts[2u64] == 4u64);
@@ -743,22 +744,72 @@ public machine test_borrowed_argument_shapes_loans_and_validation()
     assert_true(|ba|::validate_borrowed_argument(ref_spec, proj_empty, @args[..], @no_transfers[..], @plan_shapes[..], 2u64) == |ba|::BA_ERR_REFERENCE_ARG);
 }
 
-public machine test_wired_all_call_abi_input_site_and_owned_entrypoints()
+public machine test_empty_call_inputs_and_borrow_classification()
     satisfies CallAbiInputSiteAndOwnedTests::run
     crashes? Trap {
     // 1. borrowed_argument.omg (positive mutable borrow vs negative shared/unknown)
-    assert_true(|ci|::cabi_is_exclusive_borrow(|nf|::ACCESS_MUTABLE_BORROW));
-    assert_true(!|ci|::cabi_is_exclusive_borrow(|nf|::ACCESS_SHARED_BORROW));
+    assert_true(|ba|::is_exclusive_borrow(|nf|::ACCESS_MUTABLE_BORROW));
+    assert_true(!|ba|::is_exclusive_borrow(|nf|::ACCESS_SHARED_BORROW));
 
     // 2. call_abi.omg (empty argument list has 0 register arguments)
     let empty_args: [|cabi|::CallArgumentAbiDesc; 0] = [];
-    assert_true(|ci|::cabi_register_argument_count(@empty_args[..]) == 0u64);
+    mutable no_order: [u64; 0] = [];
+    mutable no_starts: [u64; 0] = [];
+    match |cabi|::plan_register_arguments(@empty_args[..], @mutable no_order[..], @mutable no_starts[..]) {
+        |cabi|::RegisterArgumentPlan::Planned { ordered_count, register_count, uses_vector_bank } ->
+            assert_true(ordered_count == 0u64 && register_count == 0u64 && !uses_vector_bank),
+        _ -> assert_true(false)
+    };
 
     // 3. call_abi_input_site_and_owned.omg (fail-closed empty cleanup table)
     let empty_cleanups: [|ci|::CleanupEntry; 0] = [];
     assert_true(!|ci|::find_cleanup_call_single_pass(@empty_cleanups[..], 1u64, 0u64).found);
 
     // 4. normalized_foreign.omg
-    let sh8: |nf|::AbiValueShape = |ci|::cabi_abi_shape_integer(8u32, 8u16);
+    let sh8: |nf|::AbiValueShape = |nf|::abi_shape_integer(8u32, 8u16);
     assert_true(sh8.byte_size == 8u32 && sh8.alignment == 8u16);
+}
+
+public machine test_register_operands_are_complete_or_refused()
+    satisfies CallAbiInputSiteAndOwnedTests::run
+    crashes? Trap {
+    mutable args: [|cabi|::CallArgumentAbiDesc; 3] = [
+        |cabi|::CallArgumentAbiDesc {
+            value_class: |cabi|::CLASS_FLOAT,
+            register_location_count: 17u64
+        },
+        |cabi|::CallArgumentAbiDesc {
+            value_class: |cabi|::CLASS_INTEGER,
+            register_location_count: 1000001u64
+        },
+        |cabi|::CallArgumentAbiDesc {
+            value_class: |cabi|::CLASS_VECTOR128,
+            register_location_count: 0u64
+        }
+    ];
+    mutable order: [u64; 2] = [77u64, 77u64];
+    mutable starts: [u64; 3] = [88u64, 88u64, 88u64];
+    match |cabi|::plan_register_arguments(@args[..], @mutable order[0u64..1u64], @mutable starts[..]) {
+        |cabi|::RegisterArgumentPlan::CapacityError -> {},
+        _ -> assert_true(false)
+    };
+    match |cabi|::plan_register_arguments(@args[..], @mutable order[..], @mutable starts[0u64..2u64]) {
+        |cabi|::RegisterArgumentPlan::CapacityError -> {},
+        _ -> assert_true(false)
+    };
+    assert_true(order[0u64] == 77u64 && starts[0u64] == 88u64);
+    match |cabi|::plan_register_arguments(@args[..], @mutable order[..], @mutable starts[..]) {
+        |cabi|::RegisterArgumentPlan::Planned { ordered_count, register_count, uses_vector_bank } ->
+            assert_true(ordered_count == 2u64 && register_count == 1000018u64 && !uses_vector_bank),
+        _ -> assert_true(false)
+    };
+    assert_true(order[0u64] == 1u64 && order[1u64] == 0u64);
+    assert_true(starts[0u64] == 1000001u64 && starts[1u64] == 0u64 && starts[2u64] == |cabi|::ARG_OPERAND_ABSENT);
+    args[1u64].register_location_count = 18446744073709551615u64;
+    match |cabi|::plan_register_arguments(@args[..], @mutable order[..], @mutable starts[..]) {
+        |cabi|::RegisterArgumentPlan::OperandOverflow -> {},
+        _ -> assert_true(false)
+    };
+    assert_true(starts[0u64] == 1000001u64 && order[0u64] == 1u64);
+    assert_true(|cabi|::scalar_stack_placement(1u64, true, 0u64, 16u64, 2u64, 2u64, |cabi|::CLASS_INTEGER_AGGREGATE, 2u64, 2u64).matched);
 }

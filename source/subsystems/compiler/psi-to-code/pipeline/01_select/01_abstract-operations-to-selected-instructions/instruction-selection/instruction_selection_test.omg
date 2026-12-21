@@ -50,12 +50,13 @@ use {structural_storage_and_activation}/lowering/entry_block_views_and_dispatch.
 use {structural_storage_and_activation}/lowering/primitive_locals_lowering.omg as ssa_pl;
 use {structural_storage_and_activation}/lowering/run_partition_lowering.omg as ssa_rp;
 use passes/block_order_and_shared_params.omg as bosp;
-use passes/call_abi_and_storage_origin.omg as cas;
+use {call_abi_input_site_and_owned}/abi/call_abi.omg as cas;
+use {storage_and_arrival_inputs}/storage_origin_input.omg as soi;
 use passes/float_hoist_and_tail_call.omg as fht;
 
 public data IsTestBufs {
     reg_order: [u64; 8];
-    origin_ws: |cas|::OriginWorkspace;
+    ready: [u64; 8];
     hoist_cands: [|fht|::HoistCandidate; 4];
     hoist_out: [|fht|::HoistCandidate; 4];
     in_deg: [u64; 8];
@@ -97,31 +98,49 @@ public machine test_call_abi_stack_placement_and_register_order(
     satisfies InstructionSelectionTests::run
     crashes? Trap {
     // Valid 8-byte aligned float stack placement.
-    let ok_f64: |cas|::ScalarStackPlacement = |cas|::validate_scalar_stack_placement(|cas|::VALUE_CLASS_FLOAT, 1u64, true, 16u32, 0u16, 8u16, 8u16, 8u16, 8u16);
-    require_ok(ok_f64.valid);
-    require_ok(ok_f64.stack_byte_offset == 16u32);
-    require_ok(ok_f64.byte_size == 8u16);
+    let ok_f64: |cas|::ScalarStackSlotResult = |cas|::scalar_stack_placement(1u64, true, 0u64, 16u64, 8u64, 8u64, |cas|::CLASS_FLOAT, 8u64, 8u64);
+    require_ok(ok_f64.matched);
+    require_ok(ok_f64.stack_byte_offset == 16u64);
+    require_ok(ok_f64.byte_size == 8u64);
 
     // 2-byte float is rejected (1|2 allowed only for integer class).
-    let bad_f16: |cas|::ScalarStackPlacement = |cas|::validate_scalar_stack_placement(|cas|::VALUE_CLASS_FLOAT, 1u64, true, 4u32, 0u16, 2u16, 2u16, 2u16, 2u16);
-    require_ok(!bad_f16.valid);
+    let bad_f16: |cas|::ScalarStackSlotResult = |cas|::scalar_stack_placement(1u64, true, 0u64, 4u64, 2u64, 2u64, |cas|::CLASS_FLOAT, 2u64, 2u64);
+    require_ok(!bad_f16.matched);
 
     // Misaligned stack offset is rejected.
-    let bad_align: |cas|::ScalarStackPlacement = |cas|::validate_scalar_stack_placement(|cas|::VALUE_CLASS_INT, 1u64, true, 12u32, 0u16, 8u16, 8u16, 8u16, 8u16);
-    require_ok(!bad_align.valid);
+    let bad_align: |cas|::ScalarStackSlotResult = |cas|::scalar_stack_placement(1u64, true, 0u64, 12u64, 8u64, 8u64, |cas|::CLASS_INTEGER, 8u64, 8u64);
+    require_ok(!bad_align.matched);
 
     // Register argument order: non-FP/Vec before FP/Vec, skipping 0-reg stack args,
     // preserving relative order within each bank.
-    let classes: [u8; 5] = [
-        |cas|::VALUE_CLASS_FLOAT,
-        |cas|::VALUE_CLASS_INT,
-        |cas|::VALUE_CLASS_VECTOR128,
-        |cas|::VALUE_CLASS_INT_AGG,
-        |cas|::VALUE_CLASS_INT
+    let args: [|cas|::CallArgumentAbiDesc; 5] = [
+        |cas|::CallArgumentAbiDesc {
+            value_class: |cas|::CLASS_FLOAT,
+            register_location_count: 1u64
+        },
+        |cas|::CallArgumentAbiDesc {
+            value_class: |cas|::CLASS_INTEGER,
+            register_location_count: 1u64
+        },
+        |cas|::CallArgumentAbiDesc {
+            value_class: |cas|::CLASS_VECTOR128,
+            register_location_count: 1u64
+        },
+        |cas|::CallArgumentAbiDesc {
+            value_class: |cas|::CLASS_INTEGER_AGGREGATE,
+            register_location_count: 0u64
+        },
+        |cas|::CallArgumentAbiDesc {
+            value_class: |cas|::CLASS_INTEGER,
+            register_location_count: 1u64
+        }
     ];
-    let counts: [u32; 5] = [1u32, 1u32, 1u32, 0u32, 1u32];
-    let n: u64 = |cas|::compute_register_argument_order(@classes[..], @counts[..], @mutable bufs.reg_order[..]);
-    require_ok(n == 4u64);
+    mutable starts: [u64; 5];
+    match |cas|::plan_register_arguments(@args[..], @mutable bufs.reg_order[..], @mutable starts[..]) {
+        |cas|::RegisterArgumentPlan::Planned { ordered_count, register_count, uses_vector_bank } ->
+            require_ok(ordered_count == 4u64 && register_count == 4u64 && uses_vector_bank),
+        _ -> require_ok(false)
+    };
     require_ok(bufs.reg_order[0u64] == 1u64);
     require_ok(bufs.reg_order[1u64] == 4u64);
     require_ok(bufs.reg_order[2u64] == 0u64);
@@ -129,128 +148,67 @@ public machine test_call_abi_stack_placement_and_register_order(
 }
 
 public machine test_storage_origin_inventory_validation_and_collection(
-    bufs: @mutable IsTestBufs
+    _bufs: @mutable IsTestBufs
 )
     satisfies InstructionSelectionTests::run
     crashes? Trap {
-    // 0 -> 1 (non-width), 1 -> 2 (non-width, storage origin), 0 -> 3 (scalar-width edge).
-    let edges: [|cas|::OriginDepEdge; 3] = [
-        |cas|::OriginDepEdge { parent: 0u64, child: 1u64, is_scalar_width_edge: false },
-        |cas|::OriginDepEdge { parent: 1u64, child: 2u64, is_scalar_width_edge: false },
-        |cas|::OriginDepEdge { parent: 0u64, child: 3u64, is_scalar_width_edge: true }
-    ];
-    let origins: [u64; 2] = [2u64, 3u64];
-    require_ok(|cas|::validate_origin_inventory(4u64, @origins[..], @edges[..], @mutable bufs.origin_ws));
-
-    // Omitting origin 3 makes node 3 unreached -> validation fails.
-    let partial_origins: [u64; 1] = [2u64];
-    require_ok(!|cas|::validate_origin_inventory(4u64, @partial_origins[..], @edges[..], @mutable bufs.origin_ws));
-
-    // Scalar origin collection skips scalar-width edge (0 -> 3), collects width on node 1 and source node 2.
-    let has_w: [bool8; 4] = [false, true, false, true];
-    let ws_vals: [u32; 4] = [0u32, 8u32, 0u32, 4u32];
-    let unk: [bool8; 4] = [false, false, false, true];
-    let is_src: [bool8; 4] = [false, false, true, false];
-    let res: |cas|::ScalarOriginsResult = |cas|::collect_scalar_storage_origins(
-        4u64,
-        @edges[..],
-        @has_w[..],
-        @ws_vals[..],
-        @unk[..],
-        @is_src[..],
-        @mutable bufs.origin_ws
-    );
-    require_ok(!res.unknown);
-    require_ok(res.width_count == 1u64);
-    require_ok(bufs.origin_ws.out_widths[0u64] == 8u32);
-    require_ok(res.source_count == 1u64);
-    require_ok(bufs.origin_ws.out_sources[0u64] == 2u64);
-
-    // If reachable node 2 is unknown, collection aborts with unknown=true.
-    let unk_hit: [bool8; 4] = [false, false, true, false];
-    let res_unk: |cas|::ScalarOriginsResult = |cas|::collect_scalar_storage_origins(
-        4u64,
-        @edges[..],
-        @has_w[..],
-        @ws_vals[..],
-        @unk_hit[..],
-        @is_src[..],
-        @mutable bufs.origin_ws
-    );
-    require_ok(res_unk.unknown);
-
-    // 70-node chain (> MAX_ORIGIN_NODES = 64) over dirty scratch slices validates and collects origin 69.
-    mutable wide_edges: [|cas|::OriginDepEdge; 69];
-    mutable wide_has_w: [bool8; 70];
-    mutable wide_widths: [u32; 70];
-    mutable wide_unk: [bool8; 70];
-    mutable wide_is_src: [bool8; 70];
-    mutable wide_reached: [bool8; 70];
-    mutable wide_seen: [bool8; 70];
-    mutable wide_stack: [u64; 70];
-    mutable wide_out_w: [u32; 70];
-    mutable wide_out_s: [u64; 70];
-    init_wide_chain(@mutable wide_edges[..], @mutable wide_reached[..], @mutable wide_seen[..], @mutable wide_stack[..], 0u64);
-    wide_has_w[68u64] = true;
-    wide_widths[68u64] = 16u32;
-    wide_is_src[69u64] = true;
-    let wide_origin: [u64; 1] = [69u64];
-    require_ok(|cas|::validate_origin_inventory_with_scratch(70u64, @wide_origin[..], @wide_edges[..], @mutable wide_reached[..]));
-    let wide_res: |cas|::ScalarOriginsResult = |cas|::collect_scalar_storage_origins_with_scratch(
-        70u64,
-        @wide_edges[..],
-        @wide_has_w[..],
-        @wide_widths[..],
-        @wide_unk[..],
-        @wide_is_src[..],
-        @mutable wide_seen[..],
-        @mutable wide_stack[..],
-        @mutable wide_out_w[..],
-        @mutable wide_out_s[..]
-    );
-    require_ok(!wide_res.unknown && wide_res.width_count == 1u64 && wide_out_w[0u64] == 16u32 && wide_res.source_count == 1u64 && wide_out_s[0u64] == 69u64);
-
-    // Undersized scratch slices fail closed.
-    mutable short_bool: [bool8; 69];
-    require_ok(!|cas|::validate_origin_inventory_with_scratch(70u64, @wide_origin[..], @wide_edges[..], @mutable short_bool[..]));
-    let short_res: |cas|::ScalarOriginsResult = |cas|::collect_scalar_storage_origins_with_scratch(
-        70u64,
-        @wide_edges[..],
-        @wide_has_w[..],
-        @wide_widths[..],
-        @wide_unk[..],
-        @wide_is_src[..],
-        @mutable short_bool[..],
-        @mutable wide_stack[..],
-        @mutable wide_out_w[..],
-        @mutable wide_out_s[..]
-    );
-    require_ok(short_res.unknown);
-
-    machine init_wide_chain(
-        edges: @mutable [|cas|::OriginDepEdge],
-        reached: @mutable [bool8],
-        seen: @mutable [bool8],
-        stack: @mutable [u64],
-        i: u64
-    )
-        requires edges.length == 69u64 && reached.length == 70u64 && seen.length == 70u64 && stack.length == 70u64 && i <= 70u64
-        terminates by 70u64 - i {
-        transition i < 70u64 {
-            true -> {
-                reached[i] = true;
-                seen[i] = true;
-                stack[i] = 99u64;
-                match i < 69u64 {
-                    true -> {
-                        edges[i] = |cas|::OriginDepEdge { parent: i, child: i + 1u64, is_scalar_width_edge: false };
-                    },
-                    _ -> {}
-                };
-                init_wide_chain(edges, reached, seen, stack, i + 1u64)
-            },
-            _ -> {}
+    // A width-only edge validates backing custody without requiring a
+    // second source. A disconnected node still invalidates the inventory.
+    let nodes: [|soi|::OriginNodeFacts; 3] = [
+        |soi|::OriginNodeFacts {
+            is_origin: false,
+            is_storage_origin: false,
+            has_unknown_storage: false,
+            scalar_width_bytes: 8u32
+        },
+        |soi|::OriginNodeFacts {
+            is_origin: true,
+            is_storage_origin: false,
+            has_unknown_storage: true,
+            scalar_width_bytes: 0u32
+        },
+        |soi|::OriginNodeFacts {
+            is_origin: false,
+            is_storage_origin: false,
+            has_unknown_storage: false,
+            scalar_width_bytes: 0u32
         }
+    ];
+    let edges: [|soi|::OriginDependency; 1] = [|soi|::OriginDependency { parent_node: 0u64, child_node: 1u64, is_scalar_width_edge: true }];
+    mutable offsets: [u64; 4];
+    mutable neighbors: [u64; 1];
+    mutable seen: [bool8; 3];
+    mutable visits: [|soi|::OriginVisit; 3];
+    mutable results: [|soi|::ScalarStorageOrigin; 1];
+    let resolved: |soi|::ScalarOriginResolution = |soi|::resolve_scalar_storage_origins(
+        @nodes[0u64..2u64],
+        @edges[..],
+        @mutable offsets[..],
+        @mutable neighbors[..],
+        @mutable seen[..],
+        @mutable visits[..],
+        @mutable results[..]
+    );
+    match resolved {
+        |soi|::ScalarOriginResolution::Resolved { count } -> require_ok(count == 1u64),
+        _ -> require_ok(false)
+    };
+    match results[0u64] {
+        |soi|::ScalarStorageOrigin::Width { bytes } -> require_ok(bytes == 8u32),
+        _ -> require_ok(false)
+    };
+    let disconnected: |soi|::ScalarOriginResolution = |soi|::resolve_scalar_storage_origins(
+        @nodes[..],
+        @edges[..],
+        @mutable offsets[..],
+        @mutable neighbors[..],
+        @mutable seen[..],
+        @mutable visits[..],
+        @mutable results[..]
+    );
+    match disconnected {
+        |soi|::ScalarOriginResolution::InvalidInventory -> {},
+        _ -> require_ok(false)
     }
 }
 
@@ -389,6 +347,7 @@ public machine test_topological_block_order_with_cycle_fallback(
         @fallback[..],
         @mutable bufs.in_deg[..],
         @mutable bufs.selected[..],
+        @mutable bufs.ready[..],
         @mutable bufs.out_order[..]
     );
     require_ok(res.ok);
@@ -412,6 +371,7 @@ public machine test_topological_block_order_with_cycle_fallback(
         @fallback[..],
         @mutable bufs.in_deg[..],
         @mutable bufs.selected[..],
+        @mutable bufs.ready[..],
         @mutable bufs.out_order[..]
     );
     require_ok(dag_res.ok);
@@ -442,6 +402,7 @@ public machine test_topological_block_order_with_cycle_fallback(
         @wide_fallback[..],
         @mutable bufs.in_deg[..],
         @mutable bufs.selected[..],
+        @mutable bufs.ready[..],
         @mutable bufs.out_order[..]
     );
     require_ok(wide_result.ok);
@@ -668,22 +629,28 @@ public machine test_selection_passes_and_storage_activation(
     require_ok(|bosp|::can_merge_anchor_slot(0u8, 8u32, 8u16, 1u64, 1u8, 0u8, 8u32, 8u16, 1u64, 1u8, true));
     require_ok(!|bosp|::can_merge_anchor_slot(0u8, 8u32, 8u16, 1u64, 1u8, 0u8, 8u32, 8u16, 1u64, 1u8, false));
 
-    // 2. call_abi_and_storage_origin: stack placement, register arg ordering, and origin inventory
-    let sp_ok: |cas|::ScalarStackPlacement = |cas|::validate_scalar_stack_placement(|cas|::VALUE_CLASS_INT, 1u64, true, 16u32, 0u16, 8u16, 8u16, 8u16, 8u16);
-    require_ok(sp_ok.valid && sp_ok.stack_byte_offset == 16u32);
-    let sp_bad: |cas|::ScalarStackPlacement = |cas|::validate_scalar_stack_placement(|cas|::VALUE_CLASS_INT, 1u64, false, 16u32, 0u16, 8u16, 8u16, 8u16, 8u16);
-    require_ok(!sp_bad.valid);
+    // 2. call_abi: stack placement and register argument ordering
+    let sp_ok: |cas|::ScalarStackSlotResult = |cas|::scalar_stack_placement(1u64, true, 0u64, 16u64, 8u64, 8u64, |cas|::CLASS_INTEGER, 8u64, 8u64);
+    require_ok(sp_ok.matched && sp_ok.stack_byte_offset == 16u64);
+    let sp_bad: |cas|::ScalarStackSlotResult = |cas|::scalar_stack_placement(1u64, false, 0u64, 16u64, 8u64, 8u64, |cas|::CLASS_INTEGER, 8u64, 8u64);
+    require_ok(!sp_bad.matched);
 
-    let arg_classes: [u8; 2] = [|cas|::VALUE_CLASS_INT, |cas|::VALUE_CLASS_FLOAT];
-    let arg_counts: [u32; 2] = [1u32, 1u32];
-    let ord_len: u64 = |cas|::compute_register_argument_order(@arg_classes[..], @arg_counts[..], @mutable bufs.reg_order[..]);
-    require_ok(ord_len == 2u64);
-
-    let origins: [u64; 1] = [0u64];
-    let edges: [|cas|::OriginDepEdge; 1] = [|cas|::OriginDepEdge { parent: 1u64, child: 0u64, is_scalar_width_edge: true }];
-    require_ok(|cas|::validate_origin_inventory(2u64, @origins[..], @edges[..], @mutable bufs.origin_ws));
-    require_ok(!|cas|::validate_origin_inventory(3u64, @origins[..], @edges[..], @mutable bufs.origin_ws));
-
+    let args: [|cas|::CallArgumentAbiDesc; 2] = [
+        |cas|::CallArgumentAbiDesc {
+            value_class: |cas|::CLASS_INTEGER,
+            register_location_count: 1u64
+        },
+        |cas|::CallArgumentAbiDesc {
+            value_class: |cas|::CLASS_FLOAT,
+            register_location_count: 1u64
+        }
+    ];
+    mutable starts: [u64; 2];
+    match |cas|::plan_register_arguments(@args[..], @mutable bufs.reg_order[..], @mutable starts[..]) {
+        |cas|::RegisterArgumentPlan::Planned { ordered_count, register_count, uses_vector_bank } ->
+            require_ok(ordered_count == 2u64 && register_count == 2u64 && !uses_vector_bank),
+        _ -> require_ok(false)
+    };
     // 3. float_hoist_and_tail_call: hoist budget + tail-call eligibility positive & negative twins
     require_ok(|fht|::compute_float_hoist_budget(true, 8u64, 2u64, 2u64) > 0u64);
     require_ok(|fht|::can_promote_function_tail_calls(false, 0u64, false, 1u64, true, true));
@@ -806,21 +773,11 @@ public machine test_parameter_roots_stack_placement_and_tail_calls(
     let anc: |bosp|::RootLattice = |bosp|::lattice_anchor(3u64);
     require_ok(top.tag == |bosp|::LATTICE_TOP && anc.tag == |bosp|::LATTICE_ANCHOR && anc.id == 3u64);
 
-    // call_abi_and_storage_origin
-    let good_place: |cas|::ScalarStackPlacement = |cas|::validate_scalar_stack_placement(
-        |cas|::VALUE_CLASS_INT,
-        1u64,
-        true,
-        16u32,
-        0u16,
-        8u16,
-        8u16,
-        8u16,
-        8u16
-    );
-    require_ok(good_place.valid && good_place.stack_byte_offset == 16u32);
-    let bad_place: |cas|::ScalarStackPlacement = |cas|::validate_scalar_stack_placement(|cas|::VALUE_CLASS_INT, 2u64, true, 16u32, 0u16, 8u16, 8u16, 8u16, 8u16);
-    require_ok(!bad_place.valid);
+    // call_abi
+    let good_place: |cas|::ScalarStackSlotResult = |cas|::scalar_stack_placement(1u64, true, 0u64, 16u64, 8u64, 8u64, |cas|::CLASS_INTEGER, 8u64, 8u64);
+    require_ok(good_place.matched && good_place.stack_byte_offset == 16u64);
+    let bad_place: |cas|::ScalarStackSlotResult = |cas|::scalar_stack_placement(2u64, true, 0u64, 16u64, 8u64, 8u64, |cas|::CLASS_INTEGER, 8u64, 8u64);
+    require_ok(!bad_place.matched);
 
     // float_hoist_and_tail_call
     require_ok(|fht|::can_promote_function_tail_calls(false, 0u64, false, 1u64, true, true));
@@ -907,7 +864,7 @@ public machine test_unbounded_block_order_and_slot_roots_beyond_64(
     mutable selected: [u8; 72];
     mutable ready_heap: [u64; 72];
     mutable out_order: [u64; 72];
-    let ok_res: |bosp|::BlockOrderResult = |bosp|::derive_block_order_with_scratch(
+    let ok_res: |bosp|::BlockOrderResult = |bosp|::derive_block_order(
         72u64,
         71u64,
         @edge_start[..],
@@ -923,7 +880,7 @@ public machine test_unbounded_block_order_and_slot_roots_beyond_64(
     require_ok(out_order[0u64] == 71u64 && out_order[35u64] == 36u64 && out_order[71u64] == 0u64);
 
     // Negative twin: out-of-bounds entry block fails closed.
-    let bad_entry: |bosp|::BlockOrderResult = |bosp|::derive_block_order_with_scratch(
+    let bad_entry: |bosp|::BlockOrderResult = |bosp|::derive_block_order(
         72u64,
         72u64,
         @edge_start[..],

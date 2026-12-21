@@ -573,7 +573,7 @@ machine order_blocks_loop(
     }
 }
 
-public machine derive_block_order_with_scratch(
+public machine derive_block_order(
     block_count: u64,
     entry: u64,
     edge_start: @[u64],
@@ -620,22 +620,4 @@ public machine derive_block_order_with_scratch(
                 }
             }
     }
-}
-
-public machine derive_block_order(
-    block_count: u64,
-    entry: u64,
-    edge_start: @[u64],
-    edge_count: @[u64],
-    edge_targets: @[u64],
-    postorder: @[u64],
-    in_deg: @mutable [u64],
-    selected: @mutable [u8],
-    out_order: @mutable [u64]
-) -> BlockOrderResult
-    requires block_count <= 64u64
-    requires block_count <= edge_start.length && block_count <= edge_count.length
-    requires block_count <= in_deg.length && block_count <= selected.length && block_count <= out_order.length {
-    mutable ready_heap: [u64; 64];
-    derive_block_order_with_scratch(block_count, entry, edge_start, edge_count, edge_targets, postorder, in_deg, selected, @mutable ready_heap[..], out_order)
 }
