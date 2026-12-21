@@ -355,6 +355,81 @@ machine map_scalar_op_kind(
     }
 }
 
+// Inequality negates an equality. A change of truth carrier negates
+// twice. Reserve the pair together and advance both numbering streams.
+machine emit_negated(
+    kind: u8,
+    left: u64,
+    right: u64,
+    intermediate: |scalar_body|::ScalarType,
+    result: |scalar_body|::ScalarType,
+    next: @mutable |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+) -> u64 {
+    let first: u64 = workspace.input.op_count;
+    transition first >= workspace.input.ops.length - 1 {
+        true -> 0,
+        false -> {
+            let value: u64 = next.next_value_id;
+            workspace.input.ops[first] = |scalar_body|::ScalarOperation {
+                id: next.next_op_id,
+                result: |scalar_body|::ScalarValue { id: value, scalar_type: intermediate },
+                kind: kind,
+                left: left,
+                right: right,
+                ..
+            };
+            workspace.input.ops[first + 1] = |scalar_body|::ScalarOperation {
+                id: next.next_op_id +| 1,
+                result: |scalar_body|::ScalarValue { id: value +| 1, scalar_type: result },
+                kind: |scalar_body|::BOOLEAN_NOT,
+                left: value,
+                ..
+            };
+            workspace.input.op_count = first + 2;
+            next.next_op_id = next.next_op_id +| 2;
+            next.next_value_id = value +| 2;
+            value +| 1
+        }
+    }
+}
+
+machine emit_inequality(
+    typed: @|typed_table|::TypedSyntaxSideTable,
+    instruction: |lowered_ir|::LoweredInst,
+    slot: u64,
+    state: |block_state|::MachineBlockState,
+    workspace: @mutable |publisher|::CanonicalPsiPublishWorkspace
+) -> |block_state|::MachineBlockState {
+    let left: u64 = |value_bindings|::lookup_remapped_value(@workspace.val_remap[..], instruction.arg_a);
+    let right: u64 = |value_bindings|::lookup_remapped_value(@workspace.val_remap[..], instruction.arg_b);
+    let lhs: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(@workspace.val_types[..], instruction.arg_a);
+    let rhs: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(@workspace.val_types[..], instruction.arg_b);
+    let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
+    let kind: u8 = match {
+        |scalar_body|::is_boolean(lhs) && |scalar_body|::same_type(lhs, rhs) -> |scalar_body|::BOOLEAN_EQUAL,
+        |value_bindings|::is_local_integer(lhs) && |value_bindings|::is_local_integer(rhs) -> |scalar_body|::INTEGER_EQUAL,
+        _ -> 0
+    };
+    transition {
+        slot >= workspace.val_remap.length || slot >= workspace.val_types.length -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+        left == 0 || right == 0 || kind == 0 || !|scalar_body|::is_boolean(carrier) ->
+            |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+        _ -> {
+            mutable next: |block_state|::MachineBlockState = state;
+            let value: u64 = emit_negated(kind, left, right, |scalar_body|::boolean_type(), carrier, @mutable next, workspace);
+            transition value == 0 {
+                true -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
+                false -> {
+                    workspace.val_remap[slot] = value;
+                    workspace.val_types[slot] = carrier;
+                    next
+                }
+            }
+        }
+    }
+}
+
 machine emit_logical(
     typed: @|typed_table|::TypedSyntaxSideTable,
     instruction: |lowered_ir|::LoweredInst,
@@ -366,24 +441,44 @@ machine emit_logical(
     let right: u64 = |value_bindings|::lookup_remapped_value(@workspace.val_remap[..], instruction.arg_b);
     let left_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(@workspace.val_types[..], instruction.arg_a);
     let right_type: |scalar_body|::ScalarType = |value_bindings|::lookup_remapped_type(@workspace.val_types[..], instruction.arg_b);
+    let carrier: |scalar_body|::ScalarType = |storage|::scalar_type_for_type_id(typed, instruction.type_id);
+    let keep_left: bool = |scalar_body|::same_type(left_type, carrier);
+    let keep_right: bool = |scalar_body|::same_type(right_type, carrier);
+    let needed: u64 = match {
+        keep_left && keep_right -> 0,
+        keep_left || keep_right -> 2,
+        _ -> 4
+    };
     let block: u64 = workspace.input.blocks.count;
     let param: u64 = workspace.input.blocks.param_count;
     let arg: u64 = workspace.input.arg_count;
     transition {
-        !|scalar_body|::is_boolean(|storage|::scalar_type_for_type_id(typed, instruction.type_id)) || left == 0 || right == 0 || !|scalar_body|::is_boolean(left_type) || !|scalar_body|::is_boolean(right_type) ->
+        !|scalar_body|::is_boolean(carrier) || left == 0 || right == 0 || !|scalar_body|::is_boolean(left_type) || !|scalar_body|::is_boolean(right_type) ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_INVALID_OPERAND),
+        workspace.input.op_count > |canonical_publish|::CANONICAL_MAX_OPS -| needed -> |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         block >= |scalar_body|::MAX_BLOCKS - 1 || param >= workspace.input.blocks.params.length || arg >= |canonical_publish|::CANONICAL_MAX_ARGS - 1 || slot >= workspace.val_remap.length || slot >= workspace.val_types.length ->
             |block_state|::block_state_error(|publisher|::CANONICAL_PUB_CAPACITY),
         _ -> {
+            // Keep the original branch condition. Only the values entering
+            // the join need the logical expression's contextual width.
+            mutable next: |block_state|::MachineBlockState = state;
+            let lhs: u64 = match keep_left {
+                true -> left,
+                false -> emit_negated(|scalar_body|::BOOLEAN_NOT, left, 0, carrier, carrier, @mutable next, workspace)
+            };
+            let rhs: u64 = match keep_right {
+                true -> right,
+                false -> emit_negated(|scalar_body|::BOOLEAN_NOT, right, 0, carrier, carrier, @mutable next, workspace)
+            };
             let id: u64 = (block -| state.first_block) +| 1;
             let and_op: bool = instruction.op == |lowered_ir|::OP_LOG_AND;
             workspace.input.args[arg] = match and_op {
-                true -> right,
-                false -> left
+                true -> rhs,
+                false -> lhs
             };
             workspace.input.args[arg + 1] = match and_op {
-                true -> left,
-                false -> right
+                true -> lhs,
+                false -> rhs
             };
             workspace.input.arg_count = arg + 2;
             workspace.input.blocks.rows[block] = |scalar_body|::ScalarBlock {
@@ -409,12 +504,11 @@ machine emit_logical(
                 }
             };
             workspace.input.blocks.count = block + 1;
-            workspace.input.blocks.params[param] = |scalar_body|::ScalarValue { id: state.next_value_id, scalar_type: left_type };
+            workspace.input.blocks.params[param] = |scalar_body|::ScalarValue { id: next.next_value_id, scalar_type: carrier };
             workspace.input.blocks.param_count = param + 1;
-            workspace.val_remap[slot] = state.next_value_id;
-            workspace.val_types[slot] = left_type;
-            mutable next: |block_state|::MachineBlockState = state;
-            next.next_value_id = state.next_value_id +| 1;
+            workspace.val_remap[slot] = next.next_value_id;
+            workspace.val_types[slot] = carrier;
+            next.next_value_id = next.next_value_id +| 1;
             next.next_edge_id = state.next_edge_id +| 2;
             next.segment_op = workspace.input.op_count;
             next.segment_param = param;
