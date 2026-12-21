@@ -3855,19 +3855,13 @@ fn indexed_opaque_array_write_exports_incoming_contents_and_refuses_mismatched_t
     }
 }
 
-#[test]
-fn an_opaque_arrival_keeps_its_input_loan_observations() {
+fn arrival_graph(access: StructuralAccess) -> (DescriptorMachine, DescriptorPosition) {
     use crate::descriptors::descriptor_lifetimes::{
-        DescriptorFlowBinding, DescriptorFlowEdge, DescriptorFlowSource, DescriptorFlowStep,
+        DescriptorFlowBinding, DescriptorFlowEdge, DescriptorFlowStep,
     };
     let parameter = location(1);
     let arrival = location(2);
     let ty = StructuralTypeId::new(1).unwrap();
-    let types = [StructuralTypeDeclaration {
-        shape: StructuralTypeShape::TypeParameter,
-        ..scalar_type(1)
-    }];
-    let access = StructuralAccess::MutableBorrow;
     let mut machine = bare_machine(
         MachineId::new(1).unwrap(),
         vec![
@@ -3909,6 +3903,40 @@ fn an_opaque_arrival_keeps_its_input_loan_observations() {
         },
     );
     machine.flow.insert(target, DescriptorFlowStep::default());
+    (machine, target)
+}
+
+#[test]
+fn an_owned_arrival_preserves_the_lender_of_an_erased_lifetime() {
+    let types = [StructuralTypeDeclaration {
+        shape: StructuralTypeShape::Record {
+            fields: Vec::new(),
+            storage: terminal_psi::StructuralRecordStorage::Packed,
+        },
+        has_erased_lifetimes: true,
+        ..scalar_type(1)
+    }];
+    let (machine, target) = arrival_graph(StructuralAccess::Owned);
+    let graph = [machine];
+    let mut dataflow =
+        DescriptorDataflow::with_slot_kind(&types, &graph, DescriptorSlotKind::BorrowedStorage);
+    let states = dataflow.states(graph[0].id, 0).unwrap();
+    assert_eq!(
+        dataflow.read(&graph[0], &states[&target], &location(2)),
+        Some(OriginSet::from([Origin::Incoming(location(1))])),
+    );
+}
+
+#[test]
+fn an_opaque_arrival_keeps_its_input_loan_observations() {
+    use crate::descriptors::descriptor_lifetimes::DescriptorFlowSource;
+    let parameter = location(1);
+    let arrival = location(2);
+    let types = [StructuralTypeDeclaration {
+        shape: StructuralTypeShape::TypeParameter,
+        ..scalar_type(1)
+    }];
+    let (machine, target) = arrival_graph(StructuralAccess::MutableBorrow);
     let mut graph = [machine];
     let mut dataflow =
         DescriptorDataflow::with_slot_kind(&types, &graph, DescriptorSlotKind::BorrowedStorage);

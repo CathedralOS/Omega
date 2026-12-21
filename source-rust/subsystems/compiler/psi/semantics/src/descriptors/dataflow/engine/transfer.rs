@@ -1195,8 +1195,13 @@ impl<'a> DescriptorDataflow<'a> {
             if !parameter.path.is_empty() {
                 return None;
             }
-            let shape = &self.type_index.find(structural_type)?.shape;
-            if carries_backing(shape) {
+            // An owned aggregate can retain a loan at its root even when its
+            // inline fields are plain data. Keep the transferred slot instead
+            // of replacing its lender with the arrival parameter itself.
+            let declaration = self.type_index.find(structural_type)?;
+            if carries_backing(&declaration.shape)
+                || self.slot_kind.is_slot_declaration(declaration)
+            {
                 continue;
             }
             let value = Some(OriginSet::singleton(Origin::Storage(parameter.clone())));
