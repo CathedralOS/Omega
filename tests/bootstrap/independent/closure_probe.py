@@ -24,6 +24,13 @@ def standalone_request_check():
     frame = " &&\n        ".join(f"response[{i}] == {n}u8" for i, n in enumerate(expected))
     return f"""mutable request: [u8; {len(request)}] = [{values}];
     let valid: |subject|::RequestStructureResult = |subject|::check_ocreq_structure(@request[..]);
+    let bound: |subject|::Binding = |subject|::check_commitment(@request[..], valid);
+    request[{len(request) - 1}] = {request[-1] ^ 1}u8;
+    let mismatch: bool = match |subject|::check_commitment(@request[..], valid) {{
+        |subject|::Binding::Mismatch {{ offset }} -> offset == {len(request) - 1}u64,
+        _ -> false
+    }};
+    request[{len(request) - 1}] = {request[-1]}u8;
     request[3] = 88u8;
     let bad: |subject|::RequestStructureResult = |subject|::check_ocreq_structure(@request[..]);
     mutable response: [u8; {len(expected)}] = [{sentinel}];
@@ -32,6 +39,7 @@ def standalone_request_check():
         bad.malformed_offset, 0u32, 0u32, 0u64, 0u64);
     match valid.complete && valid.package_count == 1u32 && valid.root_role == |subject|::ROLE_APPLICATION &&
         valid.product == |subject|::PRODUCT_ALPHA_BOOTSTRAP_TAPE &&
+        bound in |subject|::Binding::Bound && mismatch &&
         !bad.complete && bad.has_malformed_offset && bad.malformed_offset == 3u64 &&
         result.encoded && result.length == {len(expected)}u64 &&
         {frame}"""
@@ -98,7 +106,8 @@ def packet(subject, filename, check, second_unit=None):
     pending = [subject]
     # Bundled core is implicit in the hosted graph. These closures import it
     # through {omega}/language/core/ without a named dependency edge.
-    if subject in ("bound_framed_machine", "backend_isa_alpha", "compiler_source_to_psi", "alpha_entry"):
+    if subject in ("standalone_request", "bound_framed_machine", "backend_isa_alpha",
+                   "compiler_source_to_psi", "alpha_entry"):
         pending.append("omega_language_core")
     indices = {name: index for index, name in enumerate(pending, 1)}
     for owner, name in enumerate(pending, 1):

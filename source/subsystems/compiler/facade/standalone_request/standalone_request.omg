@@ -1115,14 +1115,15 @@ machine structure_capacity_refusal(
 
 machine read_invocation(
     request_bytes: @[u8],
-    envelope: RequestEnvelope
+    cursor: u64,
+    limit: u64
 ) -> RequestStructureResult
-    requires envelope.invocation_start <= envelope.invocation_end && envelope.invocation_end <= request_bytes.length
+    requires cursor <= limit && limit <= request_bytes.length
     reaches none {
     let invocation_start_state: CursorState = CursorState {
         ok: true,
-        cursor: envelope.invocation_start,
-        section_end: envelope.invocation_end,
+        cursor: cursor,
+        section_end: limit,
         malformed_offset: 0u64,
         value: 0u32
     };
@@ -1203,7 +1204,7 @@ public machine check_ocreq_structure(
                             match after_root_role.cursor == after_root_role.section_end {
                                 false -> structure_malformed(after_root_role.cursor),
                                 _ -> {
-                                    mutable result: RequestStructureResult = read_invocation(request_bytes, envelope);
+                                    mutable result: RequestStructureResult = read_invocation(request_bytes, envelope.invocation_start, envelope.invocation_end);
                                     result.subject_complete = true;
                                     result.subject_end = envelope.subject_end;
                                     result.packages_start = after_package_count.cursor;

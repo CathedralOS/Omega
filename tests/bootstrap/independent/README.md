@@ -72,13 +72,16 @@ python3 tests/bootstrap/independent/closure_probe.py --constructor build/closure
 Repeat `--package` to select rungs, for example `--package source-text
 --package native_layouts`. Each v1 packet includes a small caller and the
 selected package's transitive hosted dependencies in first-visit order.
-The last four rungs also include the implicitly imported bundled core.
+The standalone request and the last four rungs also include the implicitly
+imported bundled core.
 The probe reads unmodified working files, excluding Build and `*_test.omg`
 units. Counts include the caller. This measures source construction only.
 
 The `standalone_request` caller checks the structure of the
 [pinned OCREQ V1 request](../interpreted/omega-request/request.bin) for
-one application package targeting Alpha. It changes the fourth magic byte
+one application package targeting Alpha. It checks the subject commitment
+using the bundled core, flips the last commitment byte and checks the exact
+mismatch offset. It restores that byte, changes the fourth magic byte,
 and passes the decoder's rejection to the OCOUT encoder. The caller checks
 the reported coordinate and all 40 response bytes, including the reserved
 bytes. Run it alone with `--package standalone_request`.
