@@ -1,3 +1,4 @@
+use activation/schema_input.omg;
 use activation/schema_fields.omg as inputs;
 use {omega}/language/core/types/option.omg;
 use activation/receiver_inputs_test.omg as fixtures;
@@ -37,9 +38,9 @@ machine check(
 
 data Fixture {
     writer: |wire|::WireWriter;
-    bytes: [u8; 1024];
-    names: [|prefix|::IdentitySlot; 18];
-    records: [|catalog|::StructuralRow; 4];
+    bytes: [u8; 2048];
+    names: [|prefix|::IdentitySlot; 31];
+    records: [|catalog|::StructuralRow; 7];
     contract: |callable|::MachineContractSummary;
 }
 
@@ -429,6 +430,350 @@ public machine test_schema_fields_use_published_cases_and_complete_tails(
         array: |storage|::PathKey,
         input: @[|layout|::SchemaField]
     ) -> bool {
-        |inputs|::write(@fixture.bytes[..], @fixture.names[..], @fixture.records[..], vm, root, array, 20, input)
+        |inputs|::write(@fixture.bytes[..], @fixture.names[..], @fixture.records[..4], vm, root, array, 20, input)
     }
+}
+
+machine schema_declarations(
+    fixture: @mutable Fixture,
+    vm: @mutable |storage|::InterpreterState
+)
+    crashes? Trap {
+    input_declarations(fixture);
+    name(fixture, 18, "fields");
+    name(fixture, 19, "field_declaration_order");
+    name(fixture, 20, "field_count");
+    name(fixture, 21, "retired_field_identities");
+    name(fixture, 22, "retired_field_identity_count");
+    name(fixture, 23, "cases");
+    name(fixture, 24, "case_count");
+    name(fixture, 25, "retired_case_identities");
+    name(fixture, 26, "retired_case_identity_count");
+    name(fixture, 27, "payload_fields");
+    name(fixture, 28, "payload_field_count");
+    name(fixture, 29, "retired_payload_identities");
+    name(fixture, 30, "retired_payload_identity_count");
+
+    fixture.records[4].header.type_id = 25;
+    fixture.records[4].header.shape.shape_tag = |types|::TAG_PRIMITIVE_SCALAR;
+    fixture.records[4].header.shape.offset = fixture.writer.offset;
+    let word: |places|::ScalarTypeWire = |places|::ScalarTypeWire {
+        tag: |places|::SCALAR_INTEGER,
+        sub_tag: |places|::INT_WIRE_UNSIGNED,
+        width_bits: 64,
+        ..
+    };
+    check(|places|::encode_scalar_type_wire(@mutable fixture.writer, @mutable fixture.bytes[..], word) == |codec|::CODEC_OK);
+    fixture.records[4].payload_end = fixture.writer.offset;
+
+    fixture.records[5].header.type_id = 26;
+    fixture.records[5].header.shape.shape_tag = |types|::TAG_RECORD_PACKED;
+    fixture.records[5].header.shape.declares_requires = true;
+    fixture.records[5].header.shape.offset = fixture.writer.offset;
+    fixture.records[5].field_count = 6;
+    check(|wire|::write_u32(@mutable fixture.writer, @mutable fixture.bytes[..], 6) == 0);
+    field(fixture, 27, 31);
+    field(fixture, 4, 22);
+    field(fixture, 1, 0);
+    field(fixture, 30, 0);
+    field(fixture, 29, 32);
+    field(fixture, 28, 0);
+    fixture.records[5].payload_end = fixture.writer.offset;
+
+    fixture.records[6].header.type_id = 27;
+    fixture.records[6].header.shape.shape_tag = |types|::TAG_RECORD_PACKED;
+    fixture.records[6].header.shape.declares_requires = true;
+    fixture.records[6].header.shape.offset = fixture.writer.offset;
+    fixture.records[6].field_count = 9;
+    check(|wire|::write_u32(@mutable fixture.writer, @mutable fixture.bytes[..], 9) == 0);
+    field(fixture, 26, 0);
+    field(fixture, 25, 32);
+    field(fixture, 24, 0);
+    field(fixture, 23, 33);
+    field(fixture, 22, 0);
+    field(fixture, 21, 34);
+    field(fixture, 20, 0);
+    field(fixture, 19, 34);
+    field(fixture, 18, 35);
+    fixture.records[6].payload_end = fixture.writer.offset;
+    check(|storage|::register_array_shape(vm, 31, 21, 32));
+    check(|storage|::register_array_shape(vm, 32, 25, 32));
+    check(|storage|::register_array_shape(vm, 33, 26, 32));
+    check(|storage|::register_array_shape(vm, 34, 25, 64));
+    check(|storage|::register_array_shape(vm, 35, 21, 64));
+}
+
+machine schema_field(
+    key: u64,
+    identity: |option|::Optional<u64>
+) -> |layout|::SchemaField {
+    |layout|::SchemaField {
+        key: key,
+        size: 1,
+        align: 1,
+        identity: identity,
+        kind: |layout|::FieldKind::Scalar,
+        layout_source: |layout|::FieldLayoutSource::Scalar
+    }
+}
+
+machine unused_field(
+) -> |layout|::SchemaField {
+    schema_field(0, |option|::Optional::None)
+}
+
+machine schema_case(
+    active: bool
+) -> |layout|::SchemaCase {
+    mutable retired: [u64; 32];
+    let identity: |option|::Optional<u64> = match active {
+        true -> |option|::Optional::Some { value: 300 },
+        false -> |option|::Optional::None
+    };
+    let first: |layout|::SchemaField = match active {
+        true -> schema_field(91, |option|::Optional::Some { value: 52 }),
+        false -> unused_field()
+    };
+    let count: u64 = match active {
+        true -> 1,
+        false -> 0
+    };
+    retired[0] = match active {
+        true -> 314,
+        false -> 0
+    };
+    |layout|::SchemaCase {
+        key: count,
+        identity: identity,
+        payload_field_count: count,
+        retired_payload_identities: retired,
+        retired_payload_identity_count: count,
+        payload_fields: [
+            first,
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field()
+        ]
+    }
+}
+
+machine schema_value(
+) -> |layout|::Schema {
+    mutable order: [u64; 64];
+    mutable retired: [u64; 64];
+    mutable retired_cases: [u64; 32];
+    order[0] = 1;
+    order[1] = 0;
+    retired[0] = 127;
+    retired_cases[0] = 103;
+    |layout|::Schema {
+        field_count: 2,
+        field_declaration_order: order,
+        retired_field_identities: retired,
+        retired_field_identity_count: 1,
+        case_count: 1,
+        retired_case_identities: retired_cases,
+        retired_case_identity_count: 1,
+        fields: [
+            schema_field(11, |option|::Optional::Some { value: 18 }),
+            schema_field(17, |option|::Optional::Some { value: 27 }),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field(),
+            unused_field()
+        ],
+        cases: [
+            schema_case(true),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false),
+            schema_case(false)
+        ]
+    }
+}
+
+machine stage_schema(
+    fixture: @Fixture,
+    vm: @mutable |storage|::InterpreterState,
+    schema: @|layout|::Schema
+) -> u64 {
+    |schema_input|::stage(@fixture.bytes[..], @fixture.names[..], @fixture.records[..], vm, 27, schema)
+}
+
+machine indexed(
+    parent: |storage|::PathKey,
+    identity: u64,
+    index: u64
+) -> |storage|::PathKey {
+    |storage|::path_append(member(parent, identity), |storage|::SEG_KIND_INDEX, index)
+}
+
+public machine test_complete_schema_stages_once_and_rolls_back_on_exhaustion(
+    buffers: @mutable |fixtures|::Buffers
+)
+    satisfies ReturnedLayoutTests::run
+    terminates?
+    crashes? Trap {
+    mutable fixture: Fixture;
+    schema_declarations(@mutable fixture, @mutable buffers.vm);
+    let input: |layout|::Schema = schema_value();
+    let home: |storage|::PathKey = |storage|::empty_path();
+    let prior: u64 = |storage|::fresh_root_id(@mutable buffers.vm);
+    check(|storage|::cell_set(@mutable buffers.vm, prior, home, |values|::u64_val(98)));
+
+    // Reject the wrong payload array extent and scalar element type before
+    // touching storage, even when the active prefix fits.
+    buffers.vm.array_shapes[0].extent = 31;
+    check(stage_schema(@fixture, @mutable buffers.vm, @input) == 0);
+    buffers.vm.array_shapes[0].extent = 32;
+    buffers.vm.array_shapes[3].element = 21;
+    check(stage_schema(@fixture, @mutable buffers.vm, @input) == 0);
+    buffers.vm.array_shapes[3].element = 25;
+    check(buffers.vm.cell_count == 1 && buffers.vm.case_count == 0 && buffers.vm.next_root_id == prior);
+
+    // Fail after scalar cells and the first tag have been appended.
+    buffers.vm.case_count = |storage|::MAX_CASE_CELLS - 1;
+    check(stage_schema(@fixture, @mutable buffers.vm, @input) == 0);
+    check(buffers.vm.case_count == |storage|::MAX_CASE_CELLS - 1 && buffers.vm.cell_count == 1 && buffers.vm.next_root_id == prior);
+    buffers.vm.case_count = 0;
+    let root: u64 = stage_schema(@fixture, @mutable buffers.vm, @input);
+    check(prior == 1 && root == 2 && root == buffers.vm.next_root_id);
+    check(buffers.vm.case_count == 3296 && buffers.vm.cell_count == 4553);
+    check(|storage|::cell_get(@buffers.vm, prior, home).val.lo == 98);
+    check(|storage|::cell_get(@buffers.vm, root, member(home, 20)).val.lo == 2);
+    check(|storage|::cell_get(@buffers.vm, root, indexed(home, 19, 0)).val.lo == 1);
+    check(|storage|::cell_get(@buffers.vm, root, indexed(home, 21, 0)).val.lo == 127);
+    check(|storage|::cell_get(@buffers.vm, root, indexed(home, 25, 0)).val.lo == 103);
+    check(|storage|::cell_get(@buffers.vm, root, member(indexed(home, 18, 1), 1)).val.lo == 17);
+    check(|storage|::cell_get(@buffers.vm, root, member(indexed(home, 18, 63), 3)).val.lo == 1);
+    check(|storage|::cell_get(@buffers.vm, root, member(home, 24)).val.lo == 1);
+    let first: |storage|::PathKey = indexed(home, 23, 0);
+    check(|storage|::case_get(@buffers.vm, root, member(first, 4)).case_id == 41);
+    let number: |storage|::PathKey = |storage|::path_append(member(first, 4), |storage|::SEG_KIND_CASE_FIELD, 8);
+    check(|storage|::cell_get(@buffers.vm, root, number).val.lo == 300);
+    check(|storage|::cell_get(@buffers.vm, root, member(first, 28)).val.lo == 1);
+    check(|storage|::cell_get(@buffers.vm, root, indexed(first, 29, 0)).val.lo == 314);
+    let payload: |storage|::PathKey = indexed(first, 27, 0);
+    let identity: |storage|::PathKey = |storage|::path_append(member(payload, 4), |storage|::SEG_KIND_CASE_FIELD, 8);
+    check(|storage|::cell_get(@buffers.vm, root, member(payload, 1)).val.lo == 91);
+    check(|storage|::cell_get(@buffers.vm, root, identity).val.lo == 52);
+    let last: |storage|::PathKey = indexed(home, 23, 31);
+    let tail: |storage|::PathKey = indexed(last, 27, 31);
+    check(|storage|::case_get(@buffers.vm, root, member(last, 4)).case_id == 42);
+    check(|storage|::cell_get(@buffers.vm, root, indexed(last, 29, 31)).found);
+    check(|storage|::case_get(@buffers.vm, root, member(tail, 4)).case_id == 42);
+    check(|storage|::cell_get(@buffers.vm, root, member(tail, 3)).val.lo == 1);
 }

@@ -1,0 +1,280 @@
+// Build the owned argument for Layout.plan after the entry and the core
+// Schema type have been selected. These checks bind storage identities.
+// The caller supplies an established library value, including every tail.
+use activation/schema_fields.omg as fields;
+use {omega}/language/core/memory/layout.omg;
+use {omega_interpreter}/memory/storage.omg;
+use {omega_interpreter}/instructions/values.omg;
+use {psi_artifact_wire}/codecs/values/semantic_prefix.omg as prefix;
+use {psi_artifact_wire}/codecs/sections/structure/structural_catalog.omg as catalog;
+use {psi_declaration_encoding}/declarations/places.omg;
+use {psi_declaration_encoding}/error.omg as codec;
+use {psi_declaration_encoding}/wire.omg;
+use {psi_wire_structural_type_wire}/structural_type_wire.omg as types;
+
+data Array [copy] {
+    identity: u64;
+    element: u64;
+}
+
+machine array_member(
+    vm: @|storage|::InterpreterState,
+    field: |catalog|::NamedField,
+    extent: u64
+) -> Array {
+    let slot: |fields|::Member = |fields|::structural(field);
+    let shape: |storage|::ArrayShape = |storage|::lookup_array_shape(vm, slot.type_id);
+    transition {
+        slot.identity == 0 || slot.type_id == 0 || shape.element == 0 || shape.extent != extent -> Array { .. },
+        _ -> Array { identity: slot.identity, element: shape.element }
+    }
+}
+
+// Array elements carry a structural type ID, unlike inline scalar fields.
+machine words(
+    semantic: @[u8],
+    records: @[|catalog|::StructuralRow],
+    array: Array
+) -> u64 {
+    let index: u64 = |catalog|::structural_type_position(records, array.element);
+    transition {
+        index >= records.length -> 0,
+        records[index].header.shape.shape_tag != |types|::TAG_PRIMITIVE_SCALAR || records[index].header.shape.declares_requires || records[index].header.owns_linear_claim ->
+            0,
+        _ -> {
+            let end: u64 = records[index].payload_end;
+            mutable reader: |wire|::WireReader = |wire|::WireReader { offset: records[index].header.shape.offset };
+            transition {
+                end > semantic.length || reader.offset >= end -> 0,
+                _ -> {
+                    let item: |places|::ReadScalarTypeResult = |places|::decode_scalar_type_wire(@mutable reader, @semantic[..end]);
+                    transition item.status == |codec|::CODEC_OK && reader.offset == end && item.value.tag == |places|::SCALAR_INTEGER && item.value.sub_tag == |places|::INT_WIRE_UNSIGNED
+                            && item.value.width_bits == 64 {
+                        true -> array.identity,
+                        false -> 0
+                    }
+                }
+            }
+        }
+    }
+}
+
+data CaseMembers [copy] {
+    key: u64;
+    identity: u64;
+    none: u64;
+    some: |fields|::Alternative;
+    payload: Array;
+    count: u64;
+    retired: u64;
+    retired_count: u64;
+}
+
+machine case_members(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    vm: @|storage|::InterpreterState,
+    owner: u64
+) -> CaseMembers {
+    transition {
+        !|fields|::gated_record(records, owner, 6) -> CaseMembers { .. },
+        _ -> {
+            let identity: |fields|::Member = |fields|::structural(|catalog|::find_field(semantic, identities, records, owner, "identity"));
+            CaseMembers {
+                key: |fields|::unsigned(|catalog|::find_field(semantic, identities, records, owner, "key")),
+                identity: identity.identity,
+                none: |fields|::alternative(semantic, identities, records, identity.type_id, 2, "None", false).id,
+                some: |fields|::alternative(semantic, identities, records, identity.type_id, 2, "Some", true),
+                payload: array_member(vm, |catalog|::find_field(semantic, identities, records, owner, "payload_fields"), 32),
+                count: |fields|::unsigned(|catalog|::find_field(semantic, identities, records, owner, "payload_field_count")),
+                retired: words(
+                    semantic,
+                    records,
+                    array_member(vm, |catalog|::find_field(semantic, identities, records, owner, "retired_payload_identities"), 32)
+                ),
+                retired_count: |fields|::unsigned(|catalog|::find_field(semantic, identities, records, owner, "retired_payload_identity_count"))
+            }
+        }
+    }
+}
+
+data Members [copy] {
+    fields: Array;
+    order: u64;
+    count: u64;
+    retired: u64;
+    retired_count: u64;
+    cases: Array;
+    case_count: u64;
+    retired_cases: u64;
+    retired_case_count: u64;
+}
+
+machine members(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    vm: @|storage|::InterpreterState,
+    owner: u64
+) -> Members {
+    transition {
+        !|fields|::gated_record(records, owner, 9) -> Members { .. },
+        _ ->
+            Members {
+                fields: array_member(vm, |catalog|::find_field(semantic, identities, records, owner, "fields"), 64),
+                order: words(semantic, records, array_member(vm, |catalog|::find_field(semantic, identities, records, owner, "field_declaration_order"), 64)),
+                count: |fields|::unsigned(|catalog|::find_field(semantic, identities, records, owner, "field_count")),
+                retired: words(semantic, records, array_member(vm, |catalog|::find_field(semantic, identities, records, owner, "retired_field_identities"), 64)),
+                retired_count: |fields|::unsigned(|catalog|::find_field(semantic, identities, records, owner, "retired_field_identity_count")),
+                cases: array_member(vm, |catalog|::find_field(semantic, identities, records, owner, "cases"), 32),
+                case_count: |fields|::unsigned(|catalog|::find_field(semantic, identities, records, owner, "case_count")),
+                retired_cases: words(
+                    semantic,
+                    records,
+                    array_member(vm, |catalog|::find_field(semantic, identities, records, owner, "retired_case_identities"), 32)
+                ),
+                retired_case_count: |fields|::unsigned(|catalog|::find_field(semantic, identities, records, owner, "retired_case_identity_count"))
+            }
+    }
+}
+
+machine complete(
+    schema: Members,
+    item: CaseMembers
+) -> bool {
+    schema.fields.identity != 0 && schema.order != 0 && schema.count != 0 && schema.retired != 0 && schema.retired_count != 0 && schema.cases.identity != 0
+        && schema.case_count != 0 && schema.retired_cases != 0 && schema.retired_case_count != 0 && item.key != 0 && item.identity != 0 && item.none != 0
+        && item.some.id != 0 && item.some.payload != 0 && item.payload.identity != 0 && item.payload.element == schema.fields.element && item.count != 0
+        && item.retired != 0 && item.retired_count != 0
+}
+
+machine scalar(
+    vm: @mutable |storage|::InterpreterState,
+    root: u64,
+    parent: |storage|::PathKey,
+    identity: u64,
+    value: u64
+) -> bool {
+    |storage|::append_initial_scalar(vm, root, |fields|::member(parent, identity), |values|::u64_val(value))
+}
+
+machine write_words(
+    vm: @mutable |storage|::InterpreterState,
+    root: u64,
+    path: |storage|::PathKey,
+    input: @[u64],
+    index: u64
+) -> bool
+    requires index <= input.length
+    terminates by input.length - index {
+    transition {
+        index >= input.length -> true,
+        !|storage|::append_initial_scalar(vm, root, |storage|::path_append(path, |storage|::SEG_KIND_INDEX, index), |values|::u64_val(input[index])) -> false,
+        _ -> write_words(vm, root, path, input, index + 1)
+    }
+}
+
+machine write_cases(
+    vm: @mutable |storage|::InterpreterState,
+    root: u64,
+    array: |storage|::PathKey,
+    item: CaseMembers,
+    binding: |fields|::Binding,
+    input: @[|layout|::SchemaCase],
+    index: u64
+) -> bool
+    requires index <= input.length
+    terminates by input.length - index {
+    transition {
+        index >= input.length -> true,
+        !write_case(vm, root, |storage|::path_append(array, |storage|::SEG_KIND_INDEX, index), item, binding, @input[index]) -> false,
+        _ -> write_cases(vm, root, array, item, binding, input, index + 1)
+    }
+}
+
+machine populate(
+    vm: @mutable |storage|::InterpreterState,
+    root: u64,
+    schema: Members,
+    item: CaseMembers,
+    binding: |fields|::Binding,
+    input: @|layout|::Schema
+) -> bool {
+    let home: |storage|::PathKey = |storage|::empty_path();
+    scalar(vm, root, home, schema.count, input.field_count) && scalar(vm, root, home, schema.retired_count, input.retired_field_identity_count)
+        && scalar(vm, root, home, schema.case_count, input.case_count) && scalar(vm, root, home, schema.retired_case_count, input.retired_case_identity_count)
+        && write_words(vm, root, |fields|::member(home, schema.order), @input.field_declaration_order[..], 0) && write_words(
+        vm,
+        root,
+        |fields|::member(home, schema.retired),
+        @input.retired_field_identities[..],
+        0
+    ) && write_words(vm, root, |fields|::member(home, schema.retired_cases), @input.retired_case_identities[..], 0) && |fields|::write_items(
+        vm,
+        root,
+        |fields|::member(home, schema.fields.identity),
+        binding,
+        @input.fields[..],
+        0
+    ) && write_cases(vm, root, |fields|::member(home, schema.cases.identity), item, binding, @input.cases[..], 0)
+}
+
+// Return zero on refusal. Nothing refers to the new root until this returns,
+// so the append-only writes can be discarded by restoring the three cursors.
+public machine stage(
+    semantic: @[u8],
+    identities: @[|prefix|::IdentitySlot],
+    records: @[|catalog|::StructuralRow],
+    vm: @mutable |storage|::InterpreterState,
+    owner: u64,
+    input: @|layout|::Schema
+) -> u64 {
+    let schema: Members = members(semantic, identities, records, vm, owner);
+    let item: CaseMembers = case_members(semantic, identities, records, vm, schema.cases.element);
+    let binding: |fields|::Binding = |fields|::bind(semantic, identities, records, schema.fields.element);
+    transition {
+        vm.frame_depth != 0 || !complete(schema, item) || !|fields|::complete(binding) -> 0,
+        _ -> {
+            let previous: u64 = vm.next_root_id;
+            let cells: u64 = vm.cell_count;
+            let cases: u64 = vm.case_count;
+            let root: u64 = |storage|::fresh_root_id(vm);
+            transition root != 0 && populate(vm, root, schema, item, binding, input) {
+                true -> root,
+                false -> {
+                    vm.next_root_id = previous;
+                    vm.cell_count = cells;
+                    vm.case_count = cases;
+                    0
+                }
+            }
+        }
+    }
+}
+
+machine write_case(
+    vm: @mutable |storage|::InterpreterState,
+    root: u64,
+    path: |storage|::PathKey,
+    item: CaseMembers,
+    binding: |fields|::Binding,
+    value: @|layout|::SchemaCase
+) -> bool {
+    scalar(vm, root, path, item.key, value.key) && |fields|::write_optional(
+        vm,
+        root,
+        |fields|::member(path, item.identity),
+        item.none,
+        item.some,
+        @value.identity
+    ) && scalar(vm, root, path, item.count, value.payload_field_count) && scalar(vm, root, path, item.retired_count, value.retired_payload_identity_count)
+        && write_words(vm, root, |fields|::member(path, item.retired), @value.retired_payload_identities[..], 0) && |fields|::write_items(
+        vm,
+        root,
+        |fields|::member(path, item.payload.identity),
+        binding,
+        @value.payload_fields[..],
+        0
+    )
+}
