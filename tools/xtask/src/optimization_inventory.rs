@@ -1,10 +1,10 @@
 /*
 Support module for qualification: cross-checks the Rust `Optimization::ALL`
 selection vocabulary against both the Markdown table in `rules.md` and the
-Omega-side constant tables in `catalog.omg` (parsed via `omega_source` so
-commented-out lines cannot mask drift). Checks Build selection metadata only;
-it does not certify any rewrite or cover baseline passes outside Build
-selection.
+Omega-side constant tables and `opt_bit` dispatch in `catalog.omg` (parsed via
+`omega_source` so commented-out lines cannot mask drift). Checks Build selection
+metadata only; it does not certify any rewrite or cover baseline passes outside
+Build selection.
 */
 use std::{fs, path::Path};
 
@@ -205,8 +205,8 @@ fn compare(rules: &str, catalog: &str) -> Result<Value, String> {
     declarations.array("OPT_PHASE_TABLE", "u8", &phases)?;
     declarations.array("OPT_PSI_TAG_TABLE", "u8", &psi_tags)?;
     declarations.array("PSI_TO_OPT_TABLE", "u8", &reverse)?;
-    declarations.array("OPT_BITS", "u128", &bits)?;
-    if let Some((name, _)) = declarations.0.first() {
+    declarations.opt_bit(&bits)?;
+    if let Some((name, _)) = declarations.constants.first() {
         return Err(format!("{CATALOG}: unexpected constant {name}"));
     }
     Ok(json!({"scope":"Build selection metadata only","rules":entries}))
@@ -214,7 +214,10 @@ fn compare(rules: &str, catalog: &str) -> Result<Value, String> {
 
 // Parse actual declarations, preserving literal contents while ignoring trivia.
 // Array types contain a semicolon, so only terminate after the initializer.
-struct Declarations(Vec<(String, String)>);
+struct Declarations {
+    constants: Vec<(String, String)>,
+    opt_bit: Option<(String, Vec<(String, String)>)>,
+}
 
 impl Declarations {
     fn parse(source: &str) -> Result<Self, String> {
@@ -228,33 +231,78 @@ impl Declarations {
                 &source[span.start..span.end]
             });
         let mut constants = Vec::new();
+        let mut opt_bit = None;
         while let Some(token) = tokens.next() {
-            if token != "const" {
-                continue;
-            }
-            let name = tokens.next().ok_or("missing constant name")?;
-            if tokens.next() != Some(":") {
-                return Err(format!("missing type for {name}"));
-            }
-            let mut value = String::new();
-            for part in tokens.by_ref() {
-                if part == ";" && value.contains('=') {
-                    break;
+            if token == "const" {
+                let name = tokens.next().ok_or("missing constant name")?;
+                if tokens.next() != Some(":") {
+                    return Err(format!("missing type for {name}"));
                 }
-                value.push_str(part);
+                let mut value = String::new();
+                for part in tokens.by_ref() {
+                    if part == ";" && value.contains('=') {
+                        break;
+                    }
+                    value.push_str(part);
+                }
+                constants.push((name.to_owned(), value));
+            } else if token == "machine" {
+                if tokens.next() != Some("opt_bit") {
+                    continue;
+                }
+                if opt_bit.is_some() {
+                    return Err(format!("{CATALOG}: duplicate opt_bit"));
+                }
+                let mut header = String::new();
+                for part in tokens.by_ref() {
+                    header.push_str(part);
+                    if part == "{" {
+                        break;
+                    }
+                }
+                if tokens.next() != Some("transition")
+                    || tokens.next() != Some("tag")
+                    || tokens.next() != Some("{")
+                {
+                    return Err(format!("{CATALOG}: invalid opt_bit body"));
+                }
+                let mut arms = Vec::new();
+                loop {
+                    let key = tokens
+                        .next()
+                        .ok_or_else(|| format!("{CATALOG}: unterminated opt_bit"))?;
+                    if key == "}" {
+                        break;
+                    }
+                    if tokens.next() != Some("->") {
+                        return Err(format!("{CATALOG}: invalid opt_bit arm for {key}"));
+                    }
+                    let value = tokens
+                        .next()
+                        .ok_or_else(|| format!("{CATALOG}: missing opt_bit value for {key}"))?;
+                    arms.push((key.to_owned(), value.to_owned()));
+                    match tokens.next() {
+                        Some(",") => continue,
+                        Some("}") => break,
+                        _ => return Err(format!("{CATALOG}: malformed opt_bit separator")),
+                    }
+                }
+                if tokens.next() != Some("}") {
+                    return Err(format!("{CATALOG}: unterminated opt_bit machine"));
+                }
+                opt_bit = Some((header, arms));
             }
-            constants.push((name.to_owned(), value));
         }
-        Ok(Self(constants))
+        Ok(Self { constants, opt_bit })
     }
 
     fn check(&mut self, name: &str, expected: String) -> Result<(), String> {
         let index = self
-            .0
+            .constants
             .iter()
             .position(|(key, _)| key == name)
             .ok_or_else(|| format!("{CATALOG}: missing {name}"))?;
-        if self.0.swap_remove(index).1 != expected {
+        if self.constants.swap_remove(index).1 != expected {
             return Err(format!("{CATALOG}: mismatch in {name}"));
         }
         Ok(())
@@ -283,6 +331,29 @@ impl Declarations {
             .collect::<Vec<_>>()
             .join(",");
         self.check(name, format!("[{kind};{}]=[{items}]", values.len()))
+    }
+
+    fn opt_bit(&mut self, bits: &[u128]) -> Result<(), String> {
+        let (header, arms) = self
+            .opt_bit
+            .take()
+            .ok_or_else(|| format!("{CATALOG}: missing opt_bit"))?;
+        let max_tag = bits.len() - 1;
+        let expected_header = format!("(tag:u8)->u128requirestag>=1u8&&tag<={max_tag}u8{{");
+        if header != expected_header {
+            return Err(format!("{CATALOG}: mismatch in opt_bit signature"));
+        }
+        let mut expected_arms: Vec<(String, String)> = bits
+            .iter()
+            .enumerate()
+            .skip(1)
+            .map(|(tag, bit)| (format!("{tag}u8"), format!("{bit}u128")))
+            .collect();
+        expected_arms.push(("_".to_owned(), "0u128".to_owned()));
+        if arms != expected_arms {
+            return Err(format!("{CATALOG}: mismatch in opt_bit"));
+        }
+        Ok(())
     }
 }
 
@@ -338,7 +409,6 @@ mod tests {
             "OPT_NAME_LEN",
             "OPT_PHASE_TABLE",
             "OPT_PSI_TAG_TABLE",
-            "OPT_BITS",
         ] {
             let start = SOURCE.find(&format!("const {key}:")).unwrap();
             let original = &SOURCE[start..];
@@ -347,6 +417,13 @@ mod tests {
             let changed = format!("{}// {prefix}= [0\n{prefix}= [{mutated}", &SOURCE[..start]);
             assert!(compare(TABLE, &changed).unwrap_err().contains(key), "{key}");
         }
+        let start = SOURCE.find("1u8 -> 2u128,").unwrap();
+        let changed = format!(
+            "{}// 1u8 -> 2u128,\n1u8 -> 4u128,{}",
+            &SOURCE[..start],
+            &SOURCE[start + "1u8 -> 2u128,".len()..]
+        );
+        assert!(compare(TABLE, &changed).unwrap_err().contains("opt_bit"));
     }
 
     #[test]
@@ -370,6 +447,12 @@ mod tests {
             ("34u8, 35u8", "35u8, 34u8"),
             ("public const OPT_COUNT", "// public const OPT_COUNT"),
             ("2u128,", "4u128,"),
+            ("77u8 -> ", "76u8 -> "),
+            (
+                "151115727451828646838272u128,\n        _ -> 0u128",
+                "151115727451828646838272u128,\n        _ -> 1u128",
+            ),
+            ("public machine opt_bit", "public machine opt_bit_moved"),
         ] {
             let changed = SOURCE.replacen(before, after, 1);
             assert_ne!(changed, SOURCE);
