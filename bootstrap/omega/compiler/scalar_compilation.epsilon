@@ -5253,13 +5253,15 @@ machine OmegaScalarCompiler::check_terminal_target(
 }
 
 // Alpha code uses r0 for a scalar result and r1 only as an address scratch.
-// The checked backing window is above the downward-growing Alpha stack
-// (origin 0x10000000), disjoint from the tape/literals below 0x01000000.
-// Its end 0x60000000 remains within positive i32 arithmetic and AlphaV5 memory.
-// Layout and allocation use subtraction/division before addition/multiplication;
-// no source count, compound extent or accumulated arena can cross this window.
+// Direct cells occupy one absolute window above the downward-growing stack
+// (origin 0x10000000) and the tape. Its end 0x60000000 fits a positive i32.
 machine omega_storage_base() -> i32 { return 536870912; }
-machine omega_storage_capacity() -> i32 { return 1073741824; }
+machine omega_direct_capacity() -> i32 { return 1073741824; }
+
+// Invocation offsets are relative to Alpha register 199. Only the offset
+// and frame extent must fit an i32. The VM adds the base at word width.
+// Leave room for the +7 when rounding a packed array to whole words.
+machine omega_layout_limit() -> i32 { return 2147483640; }
 
 // During emission a record, fixed array or slice is represented by an
 // address. A scalar or thin reference travels in the register itself.
@@ -5267,7 +5269,7 @@ machine omega_value_is_indirect(kind: i32) -> i32 {
     return ((kind >= 100000) && (kind < 400000)) || (omega_slice_element(kind) > 0) || (omega_is_wide_int(kind) == 1);
 }
 
-// Direct cells occupy [omega_storage_base(), base + capacity).
+// Direct cells occupy [omega_storage_base(), base + omega_direct_capacity()).
 // Every checked binding owns a bounded private arena region. Scalar cells
 // load their word; aggregate values are represented during emission by the
 // address of established copyable backing and copied at each value boundary.
@@ -9462,7 +9464,7 @@ machine omega_array_storage_size(count: i32, stride: i32) -> i32 {
         }
     }
     machine bounded() {
-        transition (count > 0) && (count <= omega_storage_capacity() / stride) {
+        transition (count > 0) && (count <= omega_layout_limit() / stride) {
             true -> ((count * stride + 7) / 8) * 8
             _ -> 0
         }
@@ -9756,7 +9758,7 @@ machine OmegaScalarCompiler::layout_case_payload(@mutable self, source: @[u8], o
         }
     }
     machine extent(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
-        transition (extent > 0) && (extent <= omega_storage_capacity() - size) {
+        transition (extent > 0) && (extent <= omega_layout_limit() - size) {
             true -> multiplicity(slot, limit, size, kind, extent)
             _ -> loan_candidate(slot, limit, size, kind)
         }
@@ -9771,7 +9773,7 @@ machine OmegaScalarCompiler::layout_case_payload(@mutable self, source: @[u8], o
         }
     }
     machine loan_extent(slot: i32, limit: i32, size: i32, kind: i32, extent: i32) {
-        transition (extent > 0) && (extent <= omega_storage_capacity() - size) {
+        transition (extent > 0) && (extent <= omega_layout_limit() - size) {
             true -> loan(slot, limit, size, kind, extent)
             _ -> unsupported(slot)
         }
@@ -10078,7 +10080,7 @@ machine OmegaScalarCompiler::layout_data(@mutable self, source: @[u8], index: i3
         }
     }
     machine sized_field(offset: i32, size: i32, slot: i32, extent: i32) {
-        transition (size < 0) || (extent <= omega_storage_capacity() - size) {
+        transition (size < 0) || (extent <= omega_layout_limit() - size) {
             true -> field_name(offset, size, slot, extent)
             _ -> unsupported()
         }
@@ -10271,25 +10273,25 @@ machine OmegaScalarCompiler::require_cell(
     machine extent(size: i32) {
         transition self.dynamic_frames {
             1 -> frame(size, self.state_owners[state_index])
-            _ -> reserve(size, 16384)
+            _ -> reserve(size, 16384, omega_direct_capacity())
         }
     }
     machine frame(size: i32, owner: i32) {
         transition (owner >= 0) && (owner < self.parser.machine_count) {
-            true -> reserve(size, owner)
+            true -> reserve(size, owner, omega_layout_limit())
             _ -> unsupported()
         }
     }
-    machine reserve(size: i32, owner: i32) {
-        transition (size > 0) && (size <= omega_storage_capacity() - self.frame_sizes[owner]) {
+    machine reserve(size: i32, owner: i32, limit: i32) {
+        transition (size > 0) && (size <= limit - self.frame_sizes[owner]) {
             true -> retain(size, owner)
             _ -> capacity(size, owner)
         }
     }
     // Only a valid cell that exhausted the shared direct layout may retry.
-    // A single oversized cell or invocation still fails the original check.
+    // This includes a first cell larger than the entire absolute window.
     machine capacity(size: i32, owner: i32) {
-        transition (owner == 16384) && (size > 0) && (size <= omega_storage_capacity()) {
+        transition (owner == 16384) && (size > 0) && (size <= omega_layout_limit()) {
             true -> direct_full()
             _ -> unsupported()
         }
@@ -12040,7 +12042,7 @@ machine OmegaScalarCompiler::check_index(
         }
     }
     machine count(base: i32, removed: i32, kind: i32, size: i32) {
-        transition (size > 0) && (size <= omega_storage_capacity() / self.index_plans[expression].stride) {
+        transition (size > 0) && (size <= omega_layout_limit() / self.index_plans[expression].stride) {
             true -> authority(base, removed, kind, size)
             _ -> unsupported()
         }
@@ -12258,7 +12260,7 @@ machine OmegaScalarCompiler::emit_index_address(@mutable self, expression: i32) 
     machine layout(plan: OmegaIndexPlan) {
         transition ((plan.schema >= 1) && (plan.schema <= 3)) &&
             (plan.element_type == self.place_types[expression]) && (plan.stride > 0) &&
-            (plan.extent > 0) && (plan.extent <= omega_storage_capacity() / plan.stride) &&
+            (plan.extent > 0) && (plan.extent <= omega_layout_limit() / plan.stride) &&
             (plan.bound_limit >= 0) && (plan.bound_limit < plan.extent) &&
             (plan.parent_root == self.place_roots[plan.collection]) &&
             (plan.parent_offset == self.place_offsets[plan.collection]) &&
