@@ -1,0 +1,3 @@
+public boundary data Opaque;
+domain Opaque::Mem;
+machine main() -> u8 { 42 }

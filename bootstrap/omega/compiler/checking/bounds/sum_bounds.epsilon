@@ -283,9 +283,26 @@ machine OmegaScalarCompiler::check_record_domains(@mutable self, source: @[u8]) 
             ((row.is_public == 0) || (self.declaration_public(OmegaDeclarationKind::Data, owner) == 1)) &&
             (self.parser.data_items[owner].static_parameter_count == 0) &&
             (self.parser.data_items[owner].field_count > 0) &&
-            (self.demand.types[owner] == 1) &&
-            ((self.has_known_layout(owner) == 1) || (self.borrow_only_extent(1000000 + owner) > 0)) {
+            (self.demand.types[owner] == 1) {
+            true -> carrier_layout(index, end, owner, row)
+            _ -> unsupported(row.keyword_start)
+        }
+    }
+    machine carrier_layout(index: i32, end: i32, owner: i32, row: OmegaDomainSyntax) {
+        transition (self.has_known_layout(owner) == 1) || (self.borrow_only_extent(1000000 + owner) > 0) {
             true -> predicate(index, end, owner, row)
+            _ -> tag_domain(index, end, owner, row)
+        }
+    }
+    machine tag_domain(index: i32, end: i32, owner: i32, row: OmegaDomainSyntax) {
+        transition row.requirement_count == 0 {
+            true -> tag_domain_status(index, end, row, self.data_layouts[owner])
+            _ -> unsupported(row.keyword_start)
+        }
+    }
+    machine tag_domain_status(index: i32, end: i32, row: OmegaDomainSyntax, status: OmegaDataLayoutStatus) {
+        transition status {
+            OmegaDataLayoutStatus::Oversized -> scan(index + 1, end)
             _ -> unsupported(row.keyword_start)
         }
     }
