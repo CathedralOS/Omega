@@ -1,14 +1,9 @@
-// Entry point and directory map for `stage01_statements_and_transitions`:
+// Statement parsing starts in sequence.omg. It dispatches statement forms
+// through statements.omg and delegates inline assembly and compound assignment
+// to assembly.omg and compound_assignment.omg.
 //
-// Root statement parsers:
-//   - `sequence.omg`            : statement sequence loop and block body parsing
-//   - `statements.omg`          : statement form dispatch
-//   - `compound_assignment.omg` : compound assignment operators and lowering
-//   - `assembly.omg`            : inline assembly statement parsing
-//
-// Sub-rooms:
-//   - `patterns/`    : pattern-binding statements (`pattern_fields`, `pattern_let`)
-//   - `transitions/` : transition blocks, construction, and proof outputs
+// patterns/ parses let bindings, including proof outputs.
+// transitions/ parses transition blocks and constructs their arms.
 
 use {psi_tokens}/compact.omg as tokens;
 use {source_parser_token_input}/token_input.omg as input;
@@ -20,7 +15,7 @@ use assembly.omg as asm;
 use compound_assignment.omg as compound;
 use patterns/pattern_fields.omg as pat_fields;
 use patterns/pattern_let.omg as pat_let;
-use transitions/proof_outputs.omg as proofs;
+use patterns/proof_outputs.omg as proofs;
 use sequence.omg;
 use statements.omg;
 use transitions/transition_blocks.omg as tblocks;
@@ -104,6 +99,8 @@ public machine bind_pattern_let(
     |pat_let|::bind(table, first, end, head, initializer, span)
 }
 
+// A standalone probe owns its rollback. The sequence parser has already
+// checkpointed the enclosing block and calls the pattern parser directly.
 public machine try_parse_proof_output_binding(
     source: @[u8],
     stream: @|tokens|::CompactTokenStream,
@@ -112,7 +109,19 @@ public machine try_parse_proof_output_binding(
     table: @mutable |trees|::SyntaxTreeTables
 ) -> |proofs|::Result {
     mutable stack: |refs|::Stack;
-    |proofs|::try_parse_proof_output_binding(source, stream, opening, generation, table, @mutable stack)
+    let operand: |trees|::OperandCheckpoint = |trees|::operand_checkpoint(table);
+    let selectors: u32 = table.statements.selector_count;
+    let names: u64 = table.statements.generated_names.owned_len;
+    let parsed: |proofs|::Result = |proofs|::parse_proof_output_binding(source, stream, opening, generation, table, @mutable stack);
+    match parsed {
+        |proofs|::Result::Parsed { .. } -> {},
+        _ -> {
+            |trees|::rewind_operand(table, operand);
+            table.statements.selector_count = selectors;
+            table.statements.generated_names.owned_len = names;
+        }
+    };
+    parsed
 }
 
 public machine parse_transition_block(

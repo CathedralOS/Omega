@@ -4,7 +4,7 @@ use statements.omg as dispatch;
 use {stage01_nested_data_and_bodies}/machine_bodies.omg as bodies;
 use transitions/transition_blocks.omg as blocks;
 use transitions/transitions.omg as construction;
-use transitions/proof_outputs.omg;
+use patterns/proof_outputs.omg;
 use assembly.omg;
 use patterns/pattern_fields.omg;
 use patterns/pattern_let.omg;
@@ -826,7 +826,7 @@ machine local_or_expression(
                 |locals|::LET_FORM_RETIRED_PROOF_PACKAGE -> refused(Issue::RetiredProofPackage, cursor),
                 |locals|::LET_FORM_RETIRED_LET_MUTABLE -> refused(Issue::RetiredLetMutable, name),
                 |locals|::LET_FORM_PROOF_OUTPUT_BINDING -> {
-                    transition |proof_outputs|::try_parse_proof_output_binding(source, stream, name, generation, table, ref_stack) {
+                    transition |proof_outputs|::parse_proof_output_binding(source, stream, name, generation, table, ref_stack) {
                         |proof_outputs|::Result::Incomplete -> ExpressionStep::Stop { result: Result::Incomplete },
                         // Rust falls back to a named local at the opening parenthesis.
                         |proof_outputs|::Result::NoMatch -> refused(Issue::Expected { code: |tokens|::KIND_IDENTIFIER }, name),
