@@ -87,21 +87,22 @@ machine OmegaScalarCompiler::check_terminal_suppliers(@mutable self, source: @[u
     }
     machine operation(index: i32, row: OmegaCallableSignatureSyntax) {
         transition self.span_equals(source, row.name.start, row.name.end, "exit_process") {
-            1 -> result(index, self.terminal_signature(source, row.first_parameter, row.parameter_count,
+            1 -> result(index, row.name, self.terminal_signature(source, row.first_parameter, row.parameter_count,
                 row.has_return_type, row.return_type, row.predicate_count, 1))
             _ -> service(index + 1)
         }
     }
-    machine result(index: i32, type_index: i32) {
+    machine result(index: i32, req_name: OmegaRelativeSpan, type_index: i32) {
         transition (type_index >= 0) &&
             (self.core_file_name(source, self.declaration_name(OmegaDeclarationKind::Data, type_index), "types/never.omg", "Never") == 1) {
-            true -> remember(index, type_index)
+            true -> remember(index, req_name, type_index)
             _ -> service(index + 1)
         }
     }
-    machine remember(index: i32, type_index: i32) {
+    machine remember(index: i32, req_name: OmegaRelativeSpan, type_index: i32) {
         self.exit_service = index;
         self.exit_result = type_index;
+        self.exit_requirement = req_name;
         transition true { true -> service(index + 1) }
     }
     machine primitive(index: i32) {

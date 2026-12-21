@@ -23,6 +23,8 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
     self.console_io_result = -1;
     self.exit_service = -1;
     self.exit_result = -1;
+    self.exit_requirement.start = 0;
+    self.exit_requirement.end = 0;
     transition true { true -> item(0) }
     machine item(index: i32) {
         transition index < self.parser.boundary_trait_count {
@@ -172,6 +174,7 @@ machine OmegaScalarCompiler::check_service_declarations(@mutable self, source: @
     machine mark_exit(index: i32, row: OmegaBoundaryTraitSyntax, type_index: i32) {
         self.exit_service = index;
         self.exit_result = type_index;
+        self.exit_requirement = self.parser.callable_signatures[row.first_requirement].name;
         transition true { true -> name(index, row.name) }
     }
     machine check_console(index: i32, row: OmegaBoundaryTraitSyntax) {
@@ -382,9 +385,26 @@ machine OmegaScalarCompiler::terminal_promises(
         }
     }
     machine requirement_name(offset: i32, seen: i32, owner_name: OmegaRelativeSpan, member_name: OmegaRelativeSpan) {
-        let requirement: i32 = self.parser.boundary_traits[service].first_requirement;
-        transition (self.resolve_declaration(source, owner_name.start, owner_name.end, OmegaDeclarationKind::Service) == service) &&
-            (self.parser.sources.equal_name(source, member_name, self.parser.callable_signatures[requirement].name) == 1) {
+        transition self.resolve_declaration(source, owner_name.start, owner_name.end, OmegaDeclarationKind::Service) == service {
+            true -> requirement_member(offset, seen, member_name)
+            _ -> 0
+        }
+    }
+    machine requirement_member(offset: i32, seen: i32, member_name: OmegaRelativeSpan) {
+        transition (self.construction.active == 1) && (service == self.exit_service) {
+            true -> saved_requirement(offset, seen, member_name)
+            _ -> loaded_requirement(offset, seen, member_name, self.parser.boundary_traits[service].first_requirement)
+        }
+    }
+    machine saved_requirement(offset: i32, seen: i32, member_name: OmegaRelativeSpan) {
+        transition (self.exit_requirement.end > self.exit_requirement.start) &&
+            (self.parser.sources.equal_name(source, member_name, self.exit_requirement) == 1) {
+            true -> clause(offset + 1, seen | 8)
+            _ -> 0
+        }
+    }
+    machine loaded_requirement(offset: i32, seen: i32, member_name: OmegaRelativeSpan, requirement: i32) {
+        transition self.parser.sources.equal_name(source, member_name, self.parser.callable_signatures[requirement].name) == 1 {
             true -> clause(offset + 1, seen | 8)
             _ -> 0
         }
