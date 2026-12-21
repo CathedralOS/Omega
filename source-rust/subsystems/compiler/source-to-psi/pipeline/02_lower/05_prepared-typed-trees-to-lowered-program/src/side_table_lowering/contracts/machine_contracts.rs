@@ -609,10 +609,18 @@ pub(crate) fn format_scalar_carrier_name(scalar_type: ScalarType) -> String {
     }
 }
 
+pub(crate) fn integer_carrier_width(scalar: ScalarType) -> Option<String> {
+    let ScalarType::Integer(integer) = scalar else {
+        return None;
+    };
+    integer.bits().map(|bits| bits.to_string())
+}
+
 pub(crate) fn format_domain_membership_statement(
     context: &SideTableContext<'_>,
     domain_def: Option<&DomainDefinition>,
     carrier_label: Option<&str>,
+    carrier_width_label: Option<String>,
     fallback_name: &str,
     const_arguments: &[String],
 ) -> String {
@@ -668,23 +676,11 @@ pub(crate) fn format_domain_membership_statement(
         .map(|param| param.name.as_str(syntax).to_owned())
         .collect();
     let width_param_name = domain_width_param_name(context, definition);
-    let carrier_width_label = carrier_label.and_then(|label| {
-        label
-            .strip_prefix("u<")
-            .or_else(|| label.strip_prefix("i<"))
-            .and_then(|rest| rest.strip_suffix('>'))
-            .or_else(|| {
-                let rest = label
-                    .strip_prefix('u')
-                    .or_else(|| label.strip_prefix('i'))?;
-                (!rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())).then_some(rest)
-            })
-    });
     let mut effective_arguments: Vec<String> = Vec::with_capacity(const_param_names.len());
     let mut explicit_cursor = 0usize;
     for param_name in &const_param_names {
         if width_param_name.as_deref() == Some(param_name.as_str()) {
-            if let Some(width_label) = carrier_width_label {
+            if let Some(width_label) = &carrier_width_label {
                 effective_arguments.push(width_label.to_owned());
             } else {
                 effective_arguments.push(param_name.clone());

@@ -2141,7 +2141,7 @@ fn layout_queries_distinguish_extent_from_alignment_for_named_and_typed_operands
             }
             let dense = syntax.dense_index();
             let mut resolved = ResolvedSideTable::from_dense_index(&dense);
-            for initializer in queries {
+            for &initializer in &queries {
                 resolved.record_call_route(
                     &dense,
                     initializer,
@@ -2170,6 +2170,7 @@ fn layout_queries_distinguish_extent_from_alignment_for_named_and_typed_operands
                     TypeId::NONE,
                 )
             };
+            typed.record_applied_call_argument(dense.expression_slot(queries[0]).unwrap(), 0, ty);
             typed.bind_type_reference_type(dense.type_reference_slot(reference).unwrap(), ty);
             let prepared = prepare_syntax_side_table(&syntax, &dense, &resolved, &typed);
             for symbol in symbols {
@@ -2278,7 +2279,8 @@ fn evaluates_const_layout_queries_and_refuses_non_const_runtime_call() {
     }
     resolved.bind_item_symbol(&dense, const_u8_item, sym_u8);
     resolved.bind_item_symbol(&dense, const_main_item, sym_main);
-    let typed = build_typed_side_table(&syntax, 4);
+    let mut typed = build_typed_side_table(&syntax, 4);
+    typed.record_applied_call_argument(dense.expression_slot(size_u8_call).unwrap(), 0, TypeId::U8);
 
     let prepared = prepare_syntax_side_table(&syntax, &dense, &resolved, &typed);
     assert!(

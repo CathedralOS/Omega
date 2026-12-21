@@ -755,6 +755,7 @@ impl<'a, 'ctx> BodyLowerer<'a, 'ctx> {
                                         self.context,
                                         Some(def),
                                         Some(&label),
+                                        None,
                                         fallback_name,
                                         &[],
                                     );

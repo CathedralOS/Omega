@@ -1,5 +1,7 @@
 # Stage 03 · Symbol-resolved trees to typed trees
 
+Stage 03 records bare layout operands in `TypedSideTable::applied_call_argument` by call slot and ordinal. Explicit references retain their type-reference slots.
+
 The [source driver](../../../driver/side_table_pipeline.rs) passes the
 `ResolvedSyntaxProgram` from Stage 02 to `type_resolved_syntax_program`.
 The result is a `TypedSyntaxProgram` containing the same syntax, dense
