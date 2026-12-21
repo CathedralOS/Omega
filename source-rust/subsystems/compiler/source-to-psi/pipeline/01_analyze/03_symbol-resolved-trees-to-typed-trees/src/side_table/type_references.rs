@@ -2061,9 +2061,9 @@ impl<'input> SideTableTyper<'input> {
                             .type_pool
                             .intern_generic_instance(owner_symbol_id, &lowered_arguments)
                     };
-                // An alias may fix or forward the implementation. Check the resulting
-                // data application with its own public arguments in either case.
-                self.validate_data_const_trait_bounds(application, span);
+                if !applies_alias {
+                    self.validate_data_const_trait_bounds(application, span);
+                }
                 Some(application)
             }
             TypeReferenceNode::Constrained {
@@ -2879,6 +2879,30 @@ impl<'input> SideTableTyper<'input> {
                 DataMember::Retired(_) => {}
             }
         }
+    }
+
+    pub(super) fn substitute_alias_arguments(
+        &mut self,
+        expansion: TypeId,
+        bindings: &[(u32, TypeId)],
+        span: SourceSpan,
+    ) -> TypeId {
+        // An alias can close an implementation argument anywhere in its expansion.
+        // Finish substitution before checking bounds, which also uses the type pool.
+        let mut applications = Vec::new();
+        let result = super::generics::substitute_type_with_applications(
+            &mut self.typed.type_pool,
+            expansion,
+            bindings,
+            |application| applications.push(application),
+        );
+        // The same type can occur in multiple positions at one alias use.
+        applications.sort_unstable();
+        applications.dedup();
+        for application in applications {
+            self.validate_data_const_trait_bounds(application, span);
+        }
+        result
     }
 
     fn validate_data_const_trait_bounds(&mut self, application: TypeId, span: SourceSpan) {

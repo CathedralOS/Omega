@@ -1089,6 +1089,43 @@ fn applied_aliases_check_implementation_arguments_after_substitution() {
 }
 
 #[test]
+fn alias_substitution_checks_implementation_arguments_inside_composites() {
+    for application in [
+        "data Applied<X> = Box<Storage<X, Selected>>; data View = Applied<u8>;",
+        "data Applied<X> = [Storage<X, Selected>; 2]; data View = Applied<u8>;",
+        "data Applied<X> = machine(value: @Storage<X, Selected>); data View = Applied<u8>;",
+        "data Applied<X> = machine() -> Storage<X, Selected>; data View = Applied<u8>;",
+        "data Applied<X> = machine(value: @Storage<X, Selected>) -> Storage<X, Selected>; data View = Applied<u8>;",
+        "data Inner<T> = Box<Storage<T, Selected>>; data Applied<X> = Box<Inner<X>>; data View = Applied<u8>;",
+        "data Applied<X, const P: Layout<X>> = Box<[Storage<X, P>; 2]>; data View = Applied<u8, Selected>;",
+        "data Applied<X, const N: u64> = [Storage<X, Selected>; N]; data View = Applied<u8, 2u64>;",
+    ] {
+        let source = format!(
+            "trait Layout<T> {{}}
+            boundary data Storage<T, const P: Layout<T>>;
+            Selected satisfies Layout<u8> {{}}
+            data Box<T> {{ inner: T; }}
+            {application}"
+        );
+        let valid = parse_resolve_and_type(&source);
+        assert!(
+            valid.is_ok(),
+            "{application}: {:?}",
+            valid.typing_diagnostics()
+        );
+        let invalid = parse_resolve_and_type(&source.replace("Applied<u8", "Applied<i8"));
+        let diagnostics = invalid.typing_diagnostics();
+        assert_eq!(
+            diagnostics.iter().filter(|error| error.message.contains(
+                "implementation `Selected` supplies `Layout<u8>` but this parameter requires `Layout<i8>`"
+            )).count(),
+            1,
+            "{application}: {diagnostics:?}"
+        );
+    }
+}
+
+#[test]
 fn nested_data_implementation_arguments_follow_applied_parent_traits() {
     let source = "
         trait Layout<T> {}
