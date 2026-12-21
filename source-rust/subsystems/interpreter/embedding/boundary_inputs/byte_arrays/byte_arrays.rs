@@ -394,19 +394,19 @@ impl TerminalExecution<'_> {
                 ByteSequenceBinding::Immutable(bytes) => {
                     *bytes = bytes.clone().with_descriptor_home(value.clone());
                 }
-                ByteSequenceBinding::MutableOwner {
-                    descriptor_home: descriptor_home @ Some(_),
+                ByteSequenceBinding::Representation(_)
+                | ByteSequenceBinding::MutableOwner {
+                    descriptor_home: Some(_),
                     ..
                 } => {
-                    *descriptor_home = Some(value.clone());
+                    binding = binding.with_descriptor_home(value.clone());
                     binding
                         .validate_mutable_referent(self, &value)
                         .map_err(|error| {
                             error.in_reference_formation("byte view representation")
                         })?;
                 }
-                ByteSequenceBinding::Representation(_)
-                | ByteSequenceBinding::MutableField { .. }
+                ByteSequenceBinding::MutableField { .. }
                 | ByteSequenceBinding::MutableOwner { .. } => {
                     return Err(malformed());
                 }
