@@ -306,19 +306,37 @@ the typed task-runtime boundary):
 | --- | --- | --- | --- |
 | Exclusive lock | `acquire(lock) -> Guard<T>` | `release(guard)` | `acquire(lock)` |
 | One-shot obligation | `oneshot() -> (Obligation<T>, Await<T>)` | `fulfill(obligation, value)` | `wait(awaiter) -> T` |
-| Bounded stream channel | `channel() -> (ChannelSender<T>, ChannelReceiver<T>)` | `close(sender)` | `receive(receiver) -> Item(T) \| Closed` |
+| Bounded stream channel | `channel() -> (ChannelSender<T>, ChannelReceiver<T>)` | `close(sender)` and `close_receiver(receiver) -> ReceiverCloseOutcome<T>` | `send(sender, value) -> SendOutcome<T>` and `receive(receiver) -> Delivery<T>` |
 | Finite capacity permit | `acquire_permit(pool) -> Permit<Pool>` | `release_permit(permit)` | `acquire_permit(pool)` |
 | Interrupt exclusion | `save_and_mask() -> InterruptMaskGuard` | `restore(guard)` | *(excludes preemption; required to acquire IRQ-shared locks)* |
 
+Both endpoints of a bounded stream channel are linear and conserve every
+in-flight element:
+
+- `send(sender, value) -> SendOutcome<T>` returns `Sent` once `value` is placed
+  into the channel, or `Closed(value)` if the receiver has closed—never losing
+  ownership of a linear `T`.
+- `receive(receiver) -> Delivery<T>` returns `Item(value)` or `Closed` once
+  the sender has closed and no buffered item remains.
+- `close_receiver(receiver) -> ReceiverCloseOutcome<T>` marks the channel
+  receiver-closed, wakes any waiting sender, and returns either `Empty` or
+  `Drained(value)` if an element was already buffered—so closing a receiver
+  never silently discards a buffered linear `T`.
+- Every `T` passed to `send` transfers to exactly one owner (`Delivery::Item`,
+  `ReceiverCloseOutcome::Drained`, or `SendOutcome::Closed`). Non-blocking
+  `try_send` and `try_receive` expose immediate capacity checks without
+  requiring `blocks?`.
+
 Ordinary Omega linearity and module encapsulation enforce that every `Guard`,
-`Obligation`, `ChannelSender`, `Permit`, and `InterruptMaskGuard` is consumed
-along every normal return path. Four small compiler rules complete deadlock
-freedom without inventing a new source keyword or a new `reaches` primitive:
+`Obligation`, `ChannelSender`, `ChannelReceiver`, `Permit`, and
+`InterruptMaskGuard` is consumed along every normal return path. Four small
+compiler rules complete deadlock freedom without inventing a new source keyword
+or a new `reaches` primitive:
 
 1. **No crashing while holding a token.** A scope holding a live `Guard`,
-   `Obligation`, `ChannelSender`, `Permit`, or `InterruptMaskGuard` must omit
-   `crashes?`, unless the trap aborts the entire owning process or execution
-   domain. Omega does not rely on poisoned locks.
+   `Obligation`, `ChannelSender`, `ChannelReceiver`, `Permit`, or
+   `InterruptMaskGuard` must omit `crashes?`, unless the trap aborts the entire
+   owning process or execution domain. Omega does not rely on poisoned locks.
 2. **No `terminates?` back-edge while holding a token.** Bounded
    `terminates by` recursion holding a live token is valid; carrying an
    unconsumed token across a `terminates?` back-edge is rejected.
@@ -328,25 +346,90 @@ freedom without inventing a new source keyword or a new `reaches` primitive:
    Holding `Guard` permits external `blocks?` / `suspends?` I/O (such as
    `write` to a locked file descriptor, because foreign calls cannot receive
    Omega sync tokens and any Omega callback passed to foreign code is checked
-   by its own contract), while internal Omega waits (`acquire`, `wait`,
+   by its own contract), while internal Omega waits (`acquire`, `wait`, `send`,
    `receive`, `acquire_permit`) while holding a `Guard` are checked directly by
-   the Token-Wait DAG. Holding `Obligation`, `ChannelSender`, or `Permit`
-   likewise permits external `blocks?` I/O while checking internal Omega waits
-   in the Token-Wait DAG.
-4. **Unified Token-Wait DAG.** Whenever a participant holds a live token `X` at
-   a point where it waits on `Y`, the checker records a directed edge `X -> Y`
-   using `may_overlap` place identity (distinct fields are distinct nodes;
-   same-array indexing such as `locks[i]` and `locks[j]` requires an established
-   order such as `requires i < j` or an ordered-acquire helper). The closed
-   composition is admitted iff the resulting graph is acyclic.
+   the Token-Wait DAG. Holding `Obligation`, `ChannelSender`,
+   `ChannelReceiver`, or `Permit` likewise permits external `blocks?` I/O while
+   checking internal Omega waits in the Token-Wait DAG.
+4. **Unified capacity-aware Token-Wait DAG.** Whenever a participant holds a
+   live token `X` at a point where it may wait on `Y`, the checker records a
+   directed edge `X -> Y` using `may_overlap` place identity (distinct fields
+   are distinct nodes; same-array indexing such as `locks[i]` and `locks[j]`
+   requires an established order such as `requires i < j` or an
+   ordered-acquire helper). Bounded channels distinguish their producer and
+   consumer sides (`Sender(slot)` and `Receiver(slot)`) and track a three-state
+   local occupancy summary (`KnownEmpty`, `KnownFull`, `Unknown`) for a locally
+   unshared single-slot channel:
+   - `channel()` starts `KnownEmpty`.
+   - `send` into `KnownEmpty` uses known available capacity with **no wait
+     edge** and transitions to `KnownFull`; `send` into `KnownFull` or
+     `Unknown` records a wait edge on `Receiver(slot)`.
+   - `receive` from `KnownFull` consumes a known buffered element with **no
+     wait edge** and transitions to `KnownEmpty`; `receive` from `KnownEmpty`
+     or `Unknown` records a wait edge on `Sender(slot)`.
+   - Escaping either endpoint to another task/alias or joining conflicting
+     occupancy states degrades the local state to `Unknown`.
+
+   Single-threaded `send(1); receive(); send(2); receive()` therefore compiles
+   with no wait cycle, whereas `send(1); send(2); receive()` (sending into
+   `KnownFull` while holding `ChannelReceiver`) and cross-thread lock/channel
+   backpressure cycles form cycles in the Token-Wait DAG and reject statically.
+   The closed composition is admitted iff the resulting graph is acyclic.
+
+#### Synchronization-proved termination
+
+All five public waiting operations (`acquire`, `acquire_permit`, `wait`,
+`send`, `receive`) guarantee termination (omit `terminates?`) and declare only
+`blocks?` alongside their build-bound synchronization progress premise. A
+terminating caller using these primitives therefore pays only `blocks?` and
+retains full termination checking on all of its own loops—preventing lock or
+channel usage from infecting callers with `terminates?`.
+
+This is a **checked termination proof rule**, not an exemption from proving
+termination. The primitive implementations remain in checked Omega inside
+`omega::core` rather than moving behind untrusted foreign mutexes. Inside those
+sealed core synchronization primitives only, a cyclic retry back-edge
+establishes the default termination guarantee without a local decreasing
+integer measure iff **all four** obligations hold:
+
+1. **Restricted retry structure:** Every retry back-edge in the sealed core
+   primitive is either:
+   - a **parked state-wait retry** that parks via `AtomicParking::wait` on the
+     observed atomic state word before rechecking; or
+   - a **compare-exchange contention retry** (`AtomicCompareExchangeOutcome::Mismatched`,
+     such as in `acquire_permit`'s capacity update) on that same state word
+     that retries only because another participant's state-modifying atomic
+     step changed the observed value.
+
+   Arbitrary unranked loops or unguarded busy-spins reject even inside
+   `omega::core`.
+2. **Deadlock freedom:** The closed composition passes the capacity-aware
+   Token-Wait DAG acyclicity check (Rule 4).
+3. **Holder local progress:** Every holder of a linear synchronization token
+   (`Guard`, `Permit`, `Obligation`, `ChannelSender`, `ChannelReceiver`,
+   `InterruptMaskGuard`) satisfies Rules 1–2 (proving local termination to
+   token discharge with no `terminates?` back-edge or recoverable crash).
+4. **Explicit synchronization acquisition progress premise:** The composition
+   admits an explicit
+   [opaque progress profile](termination.md#opaque-progress-profiles) on the
+   selected `AtomicParking` / synchronization provider establishing
+   **synchronization acquisition progress**—explicitly distinct from weak
+   scheduler fairness (`WeakFair`). Weak scheduler fairness guarantees only
+   that runnable activations receive CPU time; it does not prevent an unfair
+   lock or CAS-retry waiter from losing acquisition races indefinitely. The
+   admitted synchronization progress profile explicitly records the required
+   wakeup-delivery and contention/admission commitment (such as bounded
+   contention, fair/FIFO admission, or a stronger provider guarantee) in the
+   build manifest for audit and composition discharge.
 
 **Raw `Atomic<T>` discipline:** Raw `Atomic<T>` operations are for lock-free,
 non-waiting access (one-shot reads, counters, unconditional fresh-load
 compare-and-exchange retries, or polling inside a `terminates?` loop that holds
-no live synchronization tokens). Raw atomic retry cycles carry no special
-exemption from `terminates by`: a terminating machine that wants to wait on
-another participant uses `Obligation`/`Await`, `Channel`, `Lock`/`Guard`, or
-`Permit`.
+no live synchronization tokens). Raw atomic retry cycles outside the sealed
+core primitives receive no synchronization-proved termination discharge and
+still require `terminates by` or `terminates?`: a terminating machine that
+wants to wait on another participant uses `Obligation`/`Await`, `Channel`,
+`Lock`/`Guard`, or `Permit`.
 
 **Foreign and OS boundaries:** Ordinary non-blocking foreign calls require no
 synchronization annotation. Blocking OS I/O calls (`read`, `accept`, `sleep`)
@@ -370,12 +453,13 @@ neither variable names nor types settle aliasing. Read/write modes, upgrades,
 recursive acquisition, and queued-writer rules are part of the protocol.
 
 While holding an ordinary exclusion `Guard`, internal Omega waits (`acquire`,
-`wait`, `receive`, `acquire_permit`) are admitted only when they introduce no
-cycle in the Token-Wait DAG; external `blocks?` or `suspends?` I/O (which
-cannot touch Omega sync tokens) is permitted. Callbacks obey the same rule
-via their published contracts. Protected computation must prove local progress to
-release (`terminates`, with no `crashes?` except whole-domain abort) and cannot
-carry a live `Guard` across a `terminates?` back-edge.
+`wait`, `send`, `receive`, `acquire_permit`) are admitted only when they
+introduce no cycle in the capacity-aware Token-Wait DAG; external `blocks?` or
+`suspends?` I/O (which cannot touch Omega sync tokens) is permitted. Callbacks
+obey the same rule via their published contracts. Protected computation must
+prove local progress to release (`terminates`, with no `crashes?` except
+whole-domain abort) and cannot carry a live `Guard` across a `terminates?`
+back-edge.
 These local rules do not force an enclosing server to terminate, and a may-wait
 summary alone never supplies the eventual-release premise another operation
 needs.
@@ -456,9 +540,9 @@ global sequential initialization nor a fixed task population is required.
 Automatic cleanup keeps its rule that it must return normally without blocking,
 suspending, or failing abnormally. Explicit waiting shutdown is ordinary checked
 protocol code. Holding a live linear synchronization token (`Guard`,
-`Obligation`, `ChannelSender`, `Permit`, `InterruptMaskGuard`) forbids
-recoverable `crashes?`: a trap is permitted only when it terminates the entire
-owning process or execution domain under the
+`Obligation`, `ChannelSender`, `ChannelReceiver`, `Permit`,
+`InterruptMaskGuard`) forbids recoverable `crashes?`: a trap is permitted only
+when it terminates the entire owning process or execution domain under the
 [survivor rules](process_exit.md#abandonment-and-survivors). Omega does not use
 poisoned locks, and having a permitted crash/exit route or the power to kill a
 domain does not prove that deadlock cannot happen first.

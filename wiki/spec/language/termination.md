@@ -75,8 +75,13 @@ premise never proves descent around a cycle through that binder.
 An acyclic checked body — private or exported — satisfies termination
 automatically as long as every callee it calls terminates (or the caller
 declares `terminates?` to cover `terminates?` callees). A cyclic terminating
-body must write its own `terminates by` witness; the compiler never infers
-ranking subjects. An unranked cyclic body must declare `terminates?`. Unknown
+body must write its own `terminates by` witness—except for the sealed core
+synchronization primitives in `omega::core`, whose internal parked-wait and
+CAS-contention retry cycles may instead establish the default termination
+guarantee through
+[synchronization-proved termination](concurrency.md#synchronization-proved-termination).
+The compiler never infers ranking subjects for ordinary cyclic code. An
+unranked cyclic body without that discharge must declare `terminates?`. Unknown
 progress dependencies prevent proving termination.
 
 Published identity keeps the guarantee, explicit premises (including binder
@@ -294,8 +299,14 @@ until granted; packages cannot self-grant, and receipts and reports expose
 their use. Profiles participate in deterministic provider and slot admission.
 
 Write `requires scheduler in WeakFair` to attach a profile to an exact subject;
-there is no separate machine clause or ambient progress promise. Premise
-attachment has three levels:
+there is no separate machine clause or ambient progress promise. Scheduler
+progress profiles (such as `WeakFair`, promising CPU time for runnable
+activations) are distinct from synchronization acquisition progress profiles
+(promising wakeup delivery plus bounded contention or fair/FIFO admission under
+[synchronization-proved termination](concurrency.md#synchronization-proved-termination));
+because profiles never entail one another, `WeakFair` alone does not discharge
+eventual acquisition under contending lock or CAS retries. Premise attachment
+has three levels:
 
 | Level | Obligation |
 | --- | --- |
