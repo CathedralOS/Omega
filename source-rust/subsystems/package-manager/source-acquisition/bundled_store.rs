@@ -189,7 +189,10 @@ impl PrivateArtifactStoreRoot {
             &metadata,
         )?;
         let mut open_options = CapabilityOpenOptions::new();
-        open_options.read(true).follow(FollowSymlinks::No);
+        open_options
+            .read(true)
+            .follow(FollowSymlinks::No)
+            .nonblock(true);
         let capability_file = match self.dir.open_with(entry_name, &open_options) {
             Ok(file) => file,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -232,7 +235,21 @@ impl PrivateArtifactStoreRoot {
                 "stored bundled record exceeds maximum byte limit",
             ));
         }
-        let mut bytes = Vec::with_capacity(open_meta.len() as usize);
+        let expected_len = usize::try_from(open_meta.len()).map_err(|_| {
+            super::custody::tree::cache_custody_invalid(
+                StorageCustodyKind::LocalSnapshot,
+                &entry_path,
+                "stored bundled record exceeds host addressable memory",
+            )
+        })?;
+        let mut bytes = Vec::new();
+        bytes.try_reserve_exact(expected_len).map_err(|_| {
+            super::custody::tree::cache_custody_invalid(
+                StorageCustodyKind::LocalSnapshot,
+                &entry_path,
+                "host cannot reserve memory for stored bundled record",
+            )
+        })?;
         let limit = (maximum_bytes as u64).saturating_add(1);
         (&file)
             .take(limit)
@@ -294,19 +311,39 @@ impl PrivateArtifactStoreRoot {
         entry_name: &str,
         bytes: &[u8],
     ) -> Result<(), SourceResolveError> {
+        const MAXIMUM_STAGE_ATTEMPTS: usize = 128;
+
         validate_entry_name(&self.root, entry_name)?;
-        let sequence = STAGING_SEQUENCE.fetch_add(1, Ordering::Relaxed);
-        let stage_name = format!(".stage-{}-{sequence}.tmp", std::process::id());
         let mut options = CapabilityOpenOptions::new();
-        options.write(true).create_new(true);
+        options
+            .write(true)
+            .create_new(true)
+            .follow(FollowSymlinks::No);
         #[cfg(unix)]
         {
             options.mode(0o600);
         }
-        let mut staged = self
-            .dir
-            .open_with(&stage_name, &options)
-            .map_err(|error| io_error(&self.root.join(&stage_name), error))?;
+        let pid = std::process::id();
+        let mut staged_and_name = None;
+        for _ in 0..MAXIMUM_STAGE_ATTEMPTS {
+            let sequence = STAGING_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+            let candidate = format!(".stage-{pid}-{sequence}.tmp");
+            match self.dir.open_with(&candidate, &options) {
+                Ok(file) => {
+                    staged_and_name = Some((candidate, file));
+                    break;
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                Err(error) => return Err(io_error(&self.root.join(&candidate), error)),
+            }
+        }
+        let Some((stage_name, mut staged)) = staged_and_name else {
+            return Err(super::custody::tree::cache_custody_invalid(
+                StorageCustodyKind::LocalSnapshot,
+                &self.root.join(entry_name),
+                "artifact store staging name space exhausted",
+            ));
+        };
         let write_result = (|| -> Result<(), SourceResolveError> {
             staged
                 .write_all(bytes)
@@ -416,6 +453,7 @@ fn validate_entry_name(root: &Path, entry_name: &str) -> Result<(), SourceResolv
         || entry_name.contains('/')
         || entry_name.contains('\\')
         || entry_name.contains('\0')
+        || (cfg!(windows) && entry_name.contains(':'))
     {
         return Err(super::custody::tree::cache_custody_invalid(
             StorageCustodyKind::LocalSnapshot,
@@ -563,6 +601,39 @@ mod tests {
             )
             .unwrap();
             assert!(root.read_verified_entry("second.bin", 64).is_err());
+
+            // Negative 3b: reject FIFOs without blocking on open.
+            let fifo_path = store_path.join("pipe.bin");
+            let status = std::process::Command::new("mkfifo")
+                .arg(&fifo_path)
+                .status()
+                .unwrap();
+            assert!(status.success());
+            assert!(root.read_verified_entry("pipe.bin", 64).is_err());
+
+            // Staging retries past colliding files and symlinks without overwriting symlink targets.
+            let victim = temp.path().canonicalize().unwrap().join("victim.bin");
+            std::fs::write(&victim, b"untouched").unwrap();
+            let pid = std::process::id();
+            let next_seq = super::STAGING_SEQUENCE.load(std::sync::atomic::Ordering::Relaxed);
+            for offset in 0..8u64 {
+                let colliding_stage =
+                    store_path.join(format!(".stage-{pid}-{}.tmp", next_seq + offset));
+                if offset % 2 == 0 {
+                    std::fs::write(&colliding_stage, b"stale").unwrap();
+                } else {
+                    std::os::unix::fs::symlink(&victim, &colliding_stage).unwrap();
+                }
+            }
+            root.write_verified_entry("after-collision.bin", b"fresh")
+                .unwrap();
+            assert_eq!(
+                root.read_verified_entry("after-collision.bin", 16)
+                    .unwrap()
+                    .as_deref(),
+                Some(b"fresh".as_slice())
+            );
+            assert_eq!(std::fs::read(&victim).unwrap(), b"untouched");
         }
 
         // Negative 4: reject empty, traversal, nested, NUL, and staging-prefixed entry names.

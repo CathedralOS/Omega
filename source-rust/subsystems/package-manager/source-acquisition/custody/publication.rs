@@ -52,7 +52,12 @@ pub(crate) fn validate_direct_child_name(
     context: &'static str,
 ) -> Result<(), SourceResolveError> {
     let bytes = name.as_encoded_bytes();
-    if bytes.is_empty() || bytes.contains(&0) || bytes.contains(&b'/') || bytes.contains(&b'\\') {
+    if bytes.is_empty()
+        || bytes.contains(&0)
+        || bytes.contains(&b'/')
+        || bytes.contains(&b'\\')
+        || (cfg!(windows) && bytes.contains(&b':'))
+    {
         return Err(cache_custody_invalid(kind, &parent.join(name), context));
     }
     let mut components = Path::new(name).components();
