@@ -1,8 +1,4 @@
-// Tests for Stage 05 (`05_prepared-typed-trees-to-lowered-program`) typing_types:
-// anonymous literal tree classification, landing rules, and static type truth.
-use literals.omg as lit;
 use type_truth.omg as tt;
-use types.omg as ep;
 
 public data Trap {}
 
@@ -21,58 +17,6 @@ machine expect_true(
             crash Trap;
         }
     }
-}
-
-public machine test_wholly_anonymous_root_fast_path_and_tree_walk()
-    satisfies Stage05TypingTypesTests::run
-    crashes? Trap {
-    // 0: anon int, 1: anon float, 2: exact binary(0, 1), 3: policy binary(0, 1),
-    // 4: landed int, 5: exact binary(2, 4), 6: exact binary(2, 0)
-    let nodes: [|lit|::ExprNodeRow; 7] = [
-        |lit|::ExprNodeRow { kind: |lit|::EXPR_ANON_INT, left: 0u64, right: 0u64 },
-        |lit|::ExprNodeRow { kind: |lit|::EXPR_ANON_FLOAT, left: 0u64, right: 0u64 },
-        |lit|::ExprNodeRow { kind: |lit|::EXPR_EXACT_BINARY, left: 0u64, right: 1u64 },
-        |lit|::ExprNodeRow { kind: |lit|::EXPR_POLICY_BINARY, left: 0u64, right: 1u64 },
-        |lit|::ExprNodeRow { kind: |lit|::EXPR_LANDED_INT, left: 0u64, right: 0u64 },
-        |lit|::ExprNodeRow { kind: |lit|::EXPR_EXACT_BINARY, left: 2u64, right: 4u64 },
-        |lit|::ExprNodeRow { kind: |lit|::EXPR_EXACT_BINARY, left: 2u64, right: 0u64 }
-    ];
-    mutable stack: [u64; 8] = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-
-    // Leaf anon int -> true with 0 stack pushes (root fast path!).
-    let r0: |lit|::AnonWalkOut = |lit|::wholly_anonymous(@nodes[..], 7u64, 0u64, @mutable stack[..]);
-    expect_true(r0.is_anonymous && r0.stack_pushes == 0u64);
-
-    // Policy binary -> false with 0 stack pushes (root fast path!).
-    let r3: |lit|::AnonWalkOut = |lit|::wholly_anonymous(@nodes[..], 7u64, 3u64, @mutable stack[..]);
-    expect_true(!r3.is_anonymous && r3.stack_pushes == 0u64);
-
-    // Exact binary over landed leaf -> false.
-    let r5: |lit|::AnonWalkOut = |lit|::wholly_anonymous(@nodes[..], 7u64, 5u64, @mutable stack[..]);
-    expect_true(!r5.is_anonymous);
-
-    // Nested exact binary over anonymous leaves -> true.
-    let r6: |lit|::AnonWalkOut = |lit|::wholly_anonymous(@nodes[..], 7u64, 6u64, @mutable stack[..]);
-    expect_true(r6.is_anonymous && r6.stack_pushes > 0u64);
-}
-
-public machine test_anonymous_landing_parametric_carrier_and_literal_carrier()
-    satisfies Stage05TypingTypesTests::run
-    crashes? Trap {
-    // Fractional intermediate fails on implicit landing, succeeds on explicit `as`.
-    expect_true(|lit|::check_anonymous_integer_landing(|lit|::SCALAR_INTEGER, true, true, |lit|::LANDING_IMPLICIT) == |lit|::LAND_FRACTIONAL_INTERMEDIATE_IMPLICIT,);
-    expect_true(|lit|::check_anonymous_integer_landing(|lit|::SCALAR_INTEGER, true, true, |lit|::LANDING_EXPLICIT_AS) == |lit|::LAND_OK);
-    expect_true(|lit|::check_anonymous_integer_landing(|lit|::SCALAR_BOOLEAN, true, false, |lit|::LANDING_IMPLICIT) == |lit|::LAND_NON_NUMERIC_DEST);
-    expect_true(|lit|::check_anonymous_integer_landing(|lit|::SCALAR_INTEGER, false, true, |lit|::LANDING_EXPLICIT_AS) == |lit|::LAND_FRACTIONAL_FINAL);
-
-    expect_true(|lit|::choose_parametric_carrier_width(true, true, true, true, true) == 0u64);
-    expect_true(|lit|::choose_parametric_carrier_width(true, false, true, true, true) == 64u64);
-    expect_true(|lit|::choose_parametric_carrier_width(false, true, false, true, true) == 128u64);
-    expect_true(|lit|::choose_parametric_carrier_width(false, false, false, false, true) == |lit|::MAX_FIXED_INTEGER_WIDTH);
-
-    expect_true(|lit|::resolve_literal_carrier(true, |lit|::SCALAR_INTEGER, 5u64, true, |lit|::SCALAR_INTEGER, 5u64) == |lit|::LAND_OK);
-    expect_true(|lit|::resolve_literal_carrier(true, |lit|::SCALAR_INTEGER, 5u64, true, |lit|::SCALAR_INTEGER, 6u64) == |lit|::LAND_CARRIER_MISMATCH);
-    expect_true(|lit|::resolve_literal_carrier(false, 0u8, 0u64, false, 0u8, 0u64) == |lit|::LAND_NO_EXPECTED_TYPE);
 }
 
 public machine test_closed_scalar_equality_and_static_truth_bindings()
@@ -210,100 +154,11 @@ public machine test_type_truth_dag_kleene_logic_and_guarded_false()
     expect_true(guarded[7u64] == 0u8);
 }
 
-public machine test_wired_all_typing_types_entrypoints()
+public machine test_truth_combinators()
     satisfies Stage05TypingTypesTests::run
     crashes? Trap {
-    // literals.omg through facade
-    expect_true(|ep|::check_anonymous_integer_landing(|lit|::SCALAR_INTEGER, true, false, |lit|::LANDING_IMPLICIT) == |lit|::LAND_OK);
-    expect_true(|ep|::check_anonymous_integer_landing(|lit|::SCALAR_BOOLEAN, true, false, |lit|::LANDING_IMPLICIT) == |lit|::LAND_NON_NUMERIC_DEST);
-    expect_true(|ep|::choose_parametric_carrier_width(true, false, true, true, true) == 64u64);
-    expect_true(|ep|::choose_parametric_carrier_width(true, true, true, true, true) == 0u64);
-
-    // type_truth.omg through facade
-    expect_true(|ep|::truth_not(|tt|::TRUTH_KNOWN_TRUE) == |tt|::TRUTH_KNOWN_FALSE);
-    expect_true(|ep|::truth_not(|tt|::TRUTH_KNOWN_FALSE) == |tt|::TRUTH_KNOWN_TRUE);
-    expect_true(|ep|::truth_and(|tt|::TRUTH_KNOWN_TRUE, |tt|::TRUTH_KNOWN_FALSE) == |tt|::TRUTH_KNOWN_FALSE);
-    expect_true(|ep|::truth_or(|tt|::TRUTH_KNOWN_TRUE, |tt|::TRUTH_KNOWN_FALSE) == |tt|::TRUTH_KNOWN_TRUE);
-}
-
-data LargeAnonTreeScratch {
-    nodes: [|lit|::ExprNodeRow; 1500];
-    stack: [u64; 3000];
-    visited: [u64; 24];
-}
-
-public machine test_wholly_anonymous_into_beyond_1024_nodes_and_fail_closed()
-    satisfies Stage05TypingTypesTests::run
-    crashes? Trap {
-    mutable scratch: LargeAnonTreeScratch;
-    // Build a 1,500-node diamond binary DAG (exceeding the old 1,024-node cap):
-    // node 0 = EXPR_ANON_INT, node i = EXPR_EXACT_BINARY(i - 1, i - 1) for i in 1..1500.
-    scratch.nodes[0u64] = |lit|::ExprNodeRow { kind: |lit|::EXPR_ANON_INT, left: 0u64, right: 0u64 };
-    init_dag(@mutable scratch.nodes[..], 1u64);
-    // Dirty visited scratch to verify zeroing before walk.
-    dirty_visited(@mutable scratch.visited[..], 0u64);
-
-    let ok_res: |lit|::AnonWalkOut = |ep|::wholly_anonymous_into(@scratch.nodes[..], 1500u64, 1499u64, @mutable scratch.stack[..], @mutable scratch.visited[..]);
-    expect_true(ok_res.is_anonymous && ok_res.stack_pushes == 2998u64);
-
-    // Negative twin: undersized visited bitset (16 words = 1,024 bits for 1,500 nodes) fails closed.
-    mutable small_visited: [u64; 16];
-    let bad_visited: |lit|::AnonWalkOut = |ep|::wholly_anonymous_into(
-        @scratch.nodes[..],
-        1500u64,
-        1499u64,
-        @mutable scratch.stack[..],
-        @mutable small_visited[..]
-    );
-    expect_true(!bad_visited.is_anonymous && bad_visited.stack_pushes == 0u64);
-
-    // Negative twin: landed leaf at index 0 fails closed.
-    scratch.nodes[0u64] = |lit|::ExprNodeRow { kind: |lit|::EXPR_LANDED_INT, left: 0u64, right: 0u64 };
-    let bad_leaf: |lit|::AnonWalkOut = |ep|::wholly_anonymous_into(
-        @scratch.nodes[..],
-        1500u64,
-        1499u64,
-        @mutable scratch.stack[..],
-        @mutable scratch.visited[..]
-    );
-    expect_true(!bad_leaf.is_anonymous);
-
-    // Root-cycle twin: node 0 -> (0, 1), node 1 = EXPR_ANON_FLOAT terminates cleanly.
-    scratch.nodes[0u64] = |lit|::ExprNodeRow { kind: |lit|::EXPR_EXACT_BINARY, left: 0u64, right: 1u64 };
-    scratch.nodes[1u64] = |lit|::ExprNodeRow { kind: |lit|::EXPR_ANON_FLOAT, left: 0u64, right: 0u64 };
-    let cycle_res: |lit|::AnonWalkOut = |ep|::wholly_anonymous_into(@scratch.nodes[..], 2u64, 0u64, @mutable scratch.stack[..], @mutable scratch.visited[..]);
-    expect_true(cycle_res.is_anonymous && cycle_res.stack_pushes == 2u64);
-
-    machine init_dag(
-        nodes: @mutable [|lit|::ExprNodeRow],
-        idx: u64
-    )
-        requires nodes.length == 1500u64
-        requires idx >= 1u64 && idx <= 1500u64
-        terminates by 1500u64 - idx {
-        transition idx < 1500u64 {
-            false -> {},
-            true -> {
-                let prev: u64 = idx - 1u64;
-                nodes[idx] = |lit|::ExprNodeRow { kind: |lit|::EXPR_EXACT_BINARY, left: prev, right: prev };
-                init_dag(nodes, idx + 1u64)
-            }
-        }
-    }
-
-    machine dirty_visited(
-        visited: @mutable [u64],
-        idx: u64
-    )
-        requires visited.length == 24u64
-        requires idx <= 24u64
-        terminates by 24u64 - idx {
-        transition idx < 24u64 {
-            false -> {},
-            true -> {
-                visited[idx] = 18446744073709551615u64;
-                dirty_visited(visited, idx + 1u64)
-            }
-        }
-    }
+    expect_true(|tt|::truth_not(|tt|::TRUTH_KNOWN_TRUE) == |tt|::TRUTH_KNOWN_FALSE);
+    expect_true(|tt|::truth_not(|tt|::TRUTH_KNOWN_FALSE) == |tt|::TRUTH_KNOWN_TRUE);
+    expect_true(|tt|::truth_and(|tt|::TRUTH_KNOWN_TRUE, |tt|::TRUTH_KNOWN_FALSE) == |tt|::TRUTH_KNOWN_FALSE);
+    expect_true(|tt|::truth_or(|tt|::TRUTH_KNOWN_TRUE, |tt|::TRUTH_KNOWN_FALSE) == |tt|::TRUTH_KNOWN_TRUE);
 }

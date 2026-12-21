@@ -10,7 +10,6 @@ use {stage05_place_overlap_and_waves}/specialization_waves.omg as waves;
 use {stage05_rankings_and_theorems}/rankings.omg;
 use {stage05_storage_shapes_and_witness_stubs}/shapes.omg;
 use {stage05_typing_quotients}/quotients.omg;
-use {stage05_typing_types}/literals.omg;
 use lower/lower_syntax.omg;
 use private_progress.omg;
 
@@ -91,7 +90,7 @@ public machine test_callable_and_contract_restrictions()
     require_ok(|content|::validate_content_call(call) != |content|::CC_OK);
 }
 
-public machine test_quotient_and_literal_admission()
+public machine test_quotient_admission()
     satisfies PreparedTypedTreesToLoweredProgramTests::run
     crashes? Trap {
     mutable input: |quotients|::EquivalenceInput = |quotients|::EquivalenceInput {
@@ -109,8 +108,6 @@ public machine test_quotient_and_literal_admission()
     require_ok(|quotients|::check_quotient_equivalence(input) == |quotients|::STATUS_OK);
     input.conformance_exists = false;
     require_ok(|quotients|::check_quotient_equivalence(input) != |quotients|::STATUS_OK);
-    require_ok(|literals|::check_anonymous_integer_landing(|literals|::SCALAR_INTEGER, true, false, |literals|::LANDING_IMPLICIT) == |literals|::LAND_OK);
-    require_ok(|literals|::check_anonymous_integer_landing(|literals|::SCALAR_INTEGER, false, false, |literals|::LANDING_IMPLICIT) != |literals|::LAND_OK);
 }
 
 public machine test_empty_progress_and_missing_argument_regions()

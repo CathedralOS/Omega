@@ -32,7 +32,6 @@ use {compiler_foundation}/numeric-literals/numeric_literals.omg as numbers;
 use {compiler_foundation}/numerics/integer_carrier.omg as carrier;
 use {compiler_foundation}/semantic-records/scalars/bit_ranges.omg as bits;
 use read/proofs/ranking_inputs.omg;
-use {stage05_typing_types}/literals.omg;
 use {syntax_trees_text}/expressions/values.omg as exprs;
 use {syntax_trees_text}/names/identifiers.omg as ids;
 use {syntax_trees_text}/names/machine_declarations.omg as machines;
@@ -2008,7 +2007,7 @@ machine check_integer_destination(
             match outside {
                 true -> {
                     let span: |rel|::SyntaxSpan = tables.expressions.spans[index - 1].span;
-                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, span.start, span.end, |literals|::LAND_OUT_OF_RANGE as u32);
+                    |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INTEGER_LANDING, span.start, span.end, 0);
                 },
                 false -> {}
             };
@@ -2067,8 +2066,7 @@ machine emit_const_value(
     }
 }
 
-// read/typing/types/literals.rs::integer_literal_expression checks the
-// original value against its written carrier before any policy can wrap it.
+// Check the original value against its written carrier before any policy can wrap it.
 machine emit_integer128(
     source: @[u8],
     digits: |rel|::SyntaxSpan,
@@ -2089,7 +2087,7 @@ machine emit_integer128(
     };
     transition bits {
         |numbers|::Integer128::Invalid -> {
-            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_UNSUPPORTED_EXPR, digits.start, digits.end, |literals|::LAND_OUT_OF_RANGE as u32);
+            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INTEGER_LANDING, digits.start, digits.end, 0);
             |lpir|::VALUE_NONE
         },
         |numbers|::Integer128::Bits { low, high } ->
@@ -2443,8 +2441,13 @@ machine finish_lower_expr(
                     check_integer_destination(tables, typed, prepared, handle, expr_ty, program);
                     let before: u32 = program.inst_count;
                     let node: |exprs|::ExpressionNode = tables.expressions.nodes[slot];
-                    let is_cast_node: bool = node in |exprs|::ExpressionNode::Cast;
-                    let emitted: u32 = match !is_cast_node && (folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_INT || folded.kind == |pside|::CONST_BOOL) {
+                    let ready: bool = match node {
+                        |exprs|::ExpressionNode::Cast { .. } -> false,
+                        |exprs|::ExpressionNode::Integer { value,.. } ->
+                            !|numbers|::needs_integer128(value) && (folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_INT),
+                        _ -> folded.kind == |pside|::CONST_UINT || folded.kind == |pside|::CONST_INT || folded.kind == |pside|::CONST_BOOL
+                    };
+                    let emitted: u32 = match ready {
                         true -> emit_const_value(program, block_id, expr_ty, folded),
                         false -> {
                             match node {
@@ -2463,10 +2466,15 @@ machine finish_lower_expr(
                                         }
                                     }
                                 },
+                                // Stage 04 leaves only wide literals in source form. The
+                                // syntax magnitude alone loses the sign and skips landing.
                                 |exprs|::ExpressionNode::Integer { value, digits,.. } ->
-                                    match |numbers|::needs_integer128(value) {
+                                    match folded.kind == |pside|::CONST_NONE && |numbers|::needs_integer128(value) {
                                         true -> emit_integer128(source, digits, value, typed, expr_ty, block_id, program),
-                                        false -> |lpir|::append_inst(program, block_id, |lpir|::OP_CONST_UINT, expr_ty, 0u32, 0u32, value.magnitude)
+                                        false -> {
+                                            |lpir|::record_refusal(program, |lpir|::LOWER_REFUSAL_INVALID_HANDLE, span_start, span_end, 0);
+                                            |lpir|::VALUE_NONE
+                                        }
                                     },
                                 |exprs|::ExpressionNode::String { byte_start, byte_end } -> {
                                     let start: u64 = byte_start as u64;
