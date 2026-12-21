@@ -354,6 +354,7 @@ pub(crate) fn index_file_aliases(
     };
 
     // 2. Resolve authored `Item::Use` file imports against `SourceMap`.
+    let mut selected_paths = None;
     for &item_handle in ast.root_item_handles() {
         let Item::Use(use_item) = ast.root_item(item_handle) else {
             continue;
@@ -371,7 +372,8 @@ pub(crate) fn index_file_aliases(
         // are unavailable. Never retry that name against a lookalike file.
         if !unresolved_bindings.contains(&(importer_source, alias_name))
             && let Some(source_map) = sources
-            && let Some(target_source) = resolve_use_target_source(ast, use_item, source_map)
+            && let Some(target_source) =
+                resolve_use_target_source(ast, use_item, source_map, &mut selected_paths)
         {
             let target_scope = symbols.ensure_source_module(target_source);
             let same_instance = sources_share_instance(source_map, importer_source, target_source);
@@ -651,10 +653,11 @@ fn sources_share_instance(
         && same_scope
 }
 
-fn resolve_use_target_source(
+fn resolve_use_target_source<'source>(
     syntax: &SyntaxTrees,
     use_item: &UseItem,
-    source_map: &SourceMap,
+    source_map: &'source SourceMap,
+    selected_paths: &mut Option<Vec<(&'source str, SourceId)>>,
 ) -> Option<SourceId> {
     let importer = source_map.get(use_item.span.source_id)?;
     let components: Vec<&str> = syntax
@@ -678,29 +681,48 @@ fn resolve_use_target_source(
             Some(source_map.product_dependency_target(requester, alias)?)
         }
     };
-    let mut candidates = source_map.selected_files().filter(|file| {
-        if !matches!(source_map.logical_filename(file.source_id), Some(Ok(path)) if path == filename || path == module) {
-            return false;
-        }
-        match root_name {
-            None => {
-                file.package_root == importer.package_root
-                    && file.package_identity == importer.package_identity
-            }
-            Some("omega") => file.origin == source_admission::SourceOrigin::Toolchain,
-            Some(_) if dependency.is_some() => file.package_identity == dependency,
-            // Standalone toolchain inputs can lack package keys. A directory
-            // name alone never authorizes a user package.
-            Some(alias) => {
-                file.origin == source_admission::SourceOrigin::Toolchain
-                    && file.package_identity.is_none()
-                    && file
-                        .package_root
-                        .file_name()
-                        .is_some_and(|name| name == alias)
-            }
-        }
+    // Explicit bindings usually cover all imports. Build the fallback
+    // index lazily and retain every package instance of both spellings.
+    let paths = selected_paths.get_or_insert_with(|| {
+        let mut paths: Vec<_> = source_map
+            .selected_files()
+            .filter_map(|file| {
+                Some((
+                    source_map.logical_filename(file.source_id)?.ok()?,
+                    file.source_id,
+                ))
+            })
+            .collect();
+        paths.sort_unstable_by_key(|row| row.0);
+        paths
     });
+    let mut candidates = [filename.as_str(), module.as_str()]
+        .into_iter()
+        .flat_map(|path| {
+            let first = paths.partition_point(|row| row.0 < path);
+            paths[first..].iter().take_while(move |row| row.0 == path)
+        })
+        .filter_map(|row| source_map.get(row.1))
+        .filter(|file| {
+            match root_name {
+                None => {
+                    file.package_root == importer.package_root
+                        && file.package_identity == importer.package_identity
+                }
+                Some("omega") => file.origin == source_admission::SourceOrigin::Toolchain,
+                Some(_) if dependency.is_some() => file.package_identity == dependency,
+                // Standalone toolchain inputs can lack package keys. A directory
+                // name alone never authorizes a user package.
+                Some(alias) => {
+                    file.origin == source_admission::SourceOrigin::Toolchain
+                        && file.package_identity.is_none()
+                        && file
+                            .package_root
+                            .file_name()
+                            .is_some_and(|name| name == alias)
+                }
+            }
+        });
     let target = candidates.next()?;
     candidates.next().is_none().then_some(target.source_id)
 }

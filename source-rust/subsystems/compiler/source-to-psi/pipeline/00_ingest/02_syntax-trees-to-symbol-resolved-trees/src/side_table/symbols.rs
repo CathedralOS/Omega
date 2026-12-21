@@ -932,17 +932,25 @@ impl SideTableSymbolIndex {
         resolved: &mut symbol_resolved_trees::side_table::ResolvedSideTable,
     ) {
         use symbol_resolved_trees::side_table::IntrinsicDeclaration as Intrinsic;
+        // Module symbols are allocated before declarations. Limit the
+        // lookup table to that prefix and preserve the first owner match.
+        let mut modules = Vec::new();
+        for &(owner, file) in &self.builtin_modules {
+            let slot = owner.zero_based_index();
+            if slot >= modules.len() {
+                modules.resize(slot + 1, None);
+            }
+            modules[slot].get_or_insert(file);
+        }
         for (index, record) in self.records.iter().enumerate() {
             let symbol = SymbolId::from_zero_based(index);
             let Some(name) = self.names.spelling(record.name_id) else {
                 continue;
             };
             use language_core::bundled_files::BundledFile;
-            let module = record.parent.and_then(|parent| {
-                self.builtin_modules
-                    .iter()
-                    .find_map(|&(owner, file)| (owner == parent).then_some(file))
-            });
+            let module = record
+                .parent
+                .and_then(|parent| modules.get(parent.zero_based_index()).copied().flatten());
             if record.kind == SideTableSymbolKind::Machine
                 && let Some(lemma_kind) =
                     symbol_resolved_trees::side_table::NaturalOrderLemmaKind::from_name(name)

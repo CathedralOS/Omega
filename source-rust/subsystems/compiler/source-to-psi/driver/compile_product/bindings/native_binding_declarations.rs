@@ -51,7 +51,8 @@ pub(in super::super) struct BoundaryServices<'syntax> {
     pub(in super::super) dense: &'syntax DenseSyntaxIndex,
     pub(in super::super) resolved: &'syntax ResolvedSideTable,
     pub(in super::super) files: &'syntax crate::source_inputs::SourceMap,
-    facts: Vec<Option<Arc<BoundaryServiceFact>>>, // Indexed by `SymbolId::zero_based_index()`; cached once per trait so sibling methods share an `Arc`.
+    boundaries: std::sync::OnceLock<Vec<syntax_trees::item::ItemHandle>>,
+    facts: Vec<Option<Arc<BoundaryServiceFact>>>,
 }
 
 impl<'syntax> BoundaryServices<'syntax> {
@@ -66,6 +67,7 @@ impl<'syntax> BoundaryServices<'syntax> {
             dense,
             resolved,
             files,
+            boundaries: std::sync::OnceLock::new(),
             facts: Vec::new(),
         }
     }
@@ -395,7 +397,14 @@ impl<'syntax> BoundaryServices<'syntax> {
     ) -> Result<ResolvedRequirement, &'static str> {
         let syntax = self.syntax;
         let mut found = None;
-        for &handle in syntax.root_item_handles() {
+        // Captured methods rejoin by exact source and span. Keep every
+        // candidate, including duplicates, for the ambiguity check below.
+        let boundaries = self.boundaries.get_or_init(|| {
+            syntax.root_item_handles().iter().copied().filter(|&handle| {
+                matches!(syntax.root_item(handle), Item::Trait(definition) if definition.is_boundary)
+            }).collect()
+        });
+        for &handle in boundaries {
             let Item::Trait(definition) = syntax.root_item(handle) else {
                 continue;
             };

@@ -271,3 +271,48 @@ fn named_boolean_widths_still_resolve_their_arguments() {
         [ResolveRefusalKind::UndeclaredType]
     );
 }
+
+#[test]
+fn fallback_imports_keep_package_instances_and_reject_ambiguous_targets() {
+    use source_admission::SourceOrigin;
+    use syntax_trees_to_symbol_resolved_trees::source_inputs::SourceMap;
+
+    let imports = "use helper.omg as helper; use extra.omg as extra;";
+    for ambiguous in [false, true] {
+        let mut files = SourceMap::default();
+        let mut add = |root: &str, path: &str, source: &str| {
+            files
+                .add_with_metadata(
+                    std::path::Path::new(root).join(path),
+                    source.to_owned(),
+                    root.into(),
+                    None,
+                    SourceOrigin::User,
+                )
+                .source_id
+        };
+        let importer = add("app", "main.omg", imports);
+        add("other", "helper.omg", "");
+        let helper = add("app", "helper.omg", "");
+        let extra = add("app", "extra/mod.omg", "");
+        if ambiguous {
+            add("app", "helper/mod.omg", "");
+        }
+        let mut scratch = TokenScratch::default();
+        let tokens = lex_unit_reusing(imports, &mut scratch).unwrap();
+        let mut syntax = SyntaxTrees::new(importer);
+        parse_into(&mut syntax, importer, &tokens).unwrap();
+        let program = resolve_to_side_table(ResolutionRequest {
+            syntax,
+            sources: Some(files.into()),
+            top_level_bindings: Vec::new(),
+        });
+        let aliases = &program.side_table.file_alias_spellings;
+        assert!(aliases.contains(&(importer, "extra".to_owned(), extra)));
+        assert_eq!(aliases.len(), if ambiguous { 1 } else { 2 });
+        assert_eq!(
+            aliases.contains(&(importer, "helper".to_owned(), helper)),
+            !ambiguous
+        );
+    }
+}

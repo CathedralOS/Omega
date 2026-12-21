@@ -1392,61 +1392,87 @@ pub(super) fn compile_product_for_extent_target(
         }
     } else {
         let inspected = &extra_root_symbols[inspected_subject_roots];
-        for scope in &prepared_product.roster.layout_scopes {
-            let mut scope_roots: Vec<u32> = scope
-                .entry_declarations
-                .iter()
-                .map(|sym| sym.raw())
-                .collect();
-            // On an entryless target (e.g. a library package with target-keyed
-            // `select_provider` rows), each explicit selection for this target is a root.
-            if scope_roots.is_empty() {
-                for explicit in &prepared_product.providers {
-                    let matches_target = explicit
-                        .target
-                        .is_none_or(|target| target.canonical_name() == scope.target);
-                    if matches_target {
-                        let prov_sym = explicit.provider.symbol.raw();
-                        if !scope_roots.contains(&prov_sym) {
-                            scope_roots.push(prov_sym);
+        // Discover demand in parallel, then settle in roster order to preserve
+        // the first refusal and the order of published plans.
+        let scopes = &prepared_product.roster.layout_scopes;
+        let demand_for_scope =
+            |scope: &super::LayoutTargetScope,
+             prepared: &prepared_source::side_table::PreparedSideTable| {
+                let mut scope_roots: Vec<u32> = scope
+                    .entry_declarations
+                    .iter()
+                    .map(|sym| sym.raw())
+                    .collect();
+                // On an entryless target (e.g. a library package with target-keyed
+                // `select_provider` rows), each explicit selection for this target is a root.
+                if scope_roots.is_empty() {
+                    for explicit in &prepared_product.providers {
+                        let matches_target = explicit
+                            .target
+                            .is_none_or(|target| target.canonical_name() == scope.target);
+                        if matches_target {
+                            let prov_sym = explicit.provider.symbol.raw();
+                            if !scope_roots.contains(&prov_sym) {
+                                scope_roots.push(prov_sym);
+                            }
                         }
                     }
                 }
-            }
-            let scope_entry_spec = if !scope.entry_declarations.is_empty() && scope.checks_subject {
-                entry_specialization
-            } else {
-                None
-            };
-            if scope_roots.is_empty() && scope_entry_spec.is_none() && !scope.checks_subject {
-                continue;
-            }
-            let collect = |roots| {
-                collect_demanded_layout_storage_types_for_scope(
-                    &typed,
-                    &prepared_side_table,
-                    roots,
-                    &scope.providers,
-                    &prepared_provider_selections,
-                    Some(scope.target.as_str()),
-                )
-            };
-            let mut demanded = collect(LayoutRoots::Product {
-                entry: scope_entry_spec,
-                symbols: &scope_roots,
-            });
-            if scope.checks_subject && !inspected.is_empty() {
-                let roots = if declaration_only {
-                    LayoutRoots::Recasts(inspected)
-                } else {
-                    LayoutRoots::Inspection(inspected)
+                let scope_entry_spec =
+                    if !scope.entry_declarations.is_empty() && scope.checks_subject {
+                        entry_specialization
+                    } else {
+                        None
+                    };
+                if scope_roots.is_empty() && scope_entry_spec.is_none() && !scope.checks_subject {
+                    return Vec::new();
+                }
+                let collect = |roots| {
+                    collect_demanded_layout_storage_types_for_scope(
+                        &typed,
+                        prepared,
+                        roots,
+                        &scope.providers,
+                        &prepared_provider_selections,
+                        Some(scope.target.as_str()),
+                    )
                 };
-                for demand in collect(roots) {
-                    if !demanded.contains(&demand) {
-                        demanded.push(demand);
+                let mut demanded = collect(LayoutRoots::Product {
+                    entry: scope_entry_spec,
+                    symbols: &scope_roots,
+                });
+                if scope.checks_subject && !inspected.is_empty() {
+                    let roots = if declaration_only {
+                        LayoutRoots::Recasts(inspected)
+                    } else {
+                        LayoutRoots::Inspection(inspected)
+                    };
+                    for demand in collect(roots) {
+                        if !demanded.contains(&demand) {
+                            demanded.push(demand);
+                        }
                     }
                 }
-            }
+                demanded
+            };
+        let initial_specs = prepared_side_table.specialization_count();
+        let mut demands = if scopes.len() > 1 && worker_budget::current_workers() > 1 {
+            use worker_budget::prelude::*;
+            scopes
+                .par_iter()
+                .map(|scope| demand_for_scope(scope, &prepared_side_table))
+                .collect::<Vec<_>>()
+        } else {
+            Vec::new()
+        }
+        .into_iter();
+        for scope in scopes {
+            // Settlement may append plan specializations. Once that happens
+            // subsequent walks must see the newly reachable type arguments.
+            let demanded = demands
+                .next()
+                .filter(|_| prepared_side_table.specialization_count() == initial_specs)
+                .unwrap_or_else(|| demand_for_scope(scope, &prepared_side_table));
             if demanded.is_empty() {
                 continue;
             }
