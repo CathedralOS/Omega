@@ -383,6 +383,10 @@ impl FilesystemContext {
         })
     }
 
+    pub(super) fn supplies_host_namespace(&self) -> bool {
+        self.supplied && !self.rooted && !self.confined()
+    }
+
     /// Whether no call through this namespace reaches the host outside what it
     /// grants: only standard streams, the runner's private namespace, or
     /// directory mappings whose paths resolve beneath their retained handles

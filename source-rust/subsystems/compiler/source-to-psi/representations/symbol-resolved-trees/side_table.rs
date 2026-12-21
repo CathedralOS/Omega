@@ -813,6 +813,8 @@ pub struct ResolvedSideTable {
     /// Stage 02 alone allocates method symbols. Keep them for exact call and
     /// Build joins, including two identical headers from different packages.
     pub boundary_members: Vec<(StateSignatureHandle, SymbolId)>,
+    /// Authenticated nominal entry identities for selected system methods.
+    pub system_entries: Vec<(StateSignatureHandle, String)>,
     /// The owner and signature ordinal identify a nominal method, even
     /// when another trait has an identical signature.
     pub trait_members: Vec<(SymbolId, SymbolId, u32)>,
@@ -901,6 +903,7 @@ impl PartialEq for ResolvedSideTable {
             && self.layout_storage_symbols == other.layout_storage_symbols
             && self.calling_contracts == other.calling_contracts
             && self.boundary_members == other.boundary_members
+            && self.system_entries == other.system_entries
             && self.trait_members == other.trait_members
             && self.selected_machines == other.selected_machines
             && self.conformance_traits == other.conformance_traits
@@ -957,6 +960,7 @@ impl ResolvedSideTable {
             layout_storage_symbols: Vec::new(),
             calling_contracts: Vec::new(),
             boundary_members: Vec::new(),
+            system_entries: Vec::new(),
             trait_members: Vec::new(),
             selected_machines: Vec::new(),
             conformance_traits: Vec::new(),

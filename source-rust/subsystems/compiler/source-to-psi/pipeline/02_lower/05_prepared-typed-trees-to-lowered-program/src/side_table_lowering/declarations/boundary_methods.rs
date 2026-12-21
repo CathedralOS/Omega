@@ -344,7 +344,20 @@ pub(in crate::side_table_lowering) fn register_boundary_trait_method(
     if let Some(row) = context.boundaries.rows.get_mut(boundary_id) {
         row.service_reach_is_installation_bound = service_reach_is_installation_bound;
     }
-    if let Some(sources) = context.sources
+    if let Some((_, entry)) = context
+        .resolved
+        .system_entries
+        .iter()
+        .find(|(handle, _)| *handle == sig_handle)
+    {
+        context
+            .boundaries
+            .rows
+            .get_mut(boundary_id)?
+            .declaration
+            .state
+            .clone_from(entry);
+    } else if let Some(sources) = context.sources
         && let Ok(nominal) = nominal_source(
             sources,
             source,
