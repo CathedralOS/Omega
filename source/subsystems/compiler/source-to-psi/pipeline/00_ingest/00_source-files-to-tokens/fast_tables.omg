@@ -1,1192 +1,263 @@
-/*
-Stage 00_ingest/00_source-files-to-tokens/fast_tables.omg:
-Zero-collision 128-entry multiplicative perfect-hash tables for all 34 Omega
-keywords and 23 unambiguous 2-byte operators, plus 256-entry single-byte
-classification and token-kind lookup tables. Pure proof-checked Omega (0 Unsafe,
-0 inline asm).
-*/
-
+// Stage 00 byte dispatch for lexer.omg and cursor.omg. The cursor emits
+// source_lexer_literals TOK_* codes, including contextual words. The parser's
+// compact stream uses psi_tokens codes and compact_prefixes.omg instead.
 use {omega}/language/core/collections/byte_observation.omg as bytes;
+use {source_lexer_literals}/identifiers.omg;
 use {source_lexer_literals}/lexer.omg as lex;
 
-public const HASH_MULT: u32 = 2017311405u32;
+public const SINGLE_TOK_KIND: [u8; 256] = build_single_kinds();
 
-public const SINGLE_TOK_KIND: [u8; 256] = [
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    60u8,
-    0u8,
-    65u8,
-    64u8,
-    56u8,
-    61u8,
-    0u8,
-    42u8,
-    43u8,
-    54u8,
-    52u8,
-    48u8,
-    53u8,
-    49u8,
-    55u8,
-    2u8,
-    2u8,
-    2u8,
-    2u8,
-    2u8,
-    2u8,
-    2u8,
-    2u8,
-    2u8,
-    2u8,
-    47u8,
-    46u8,
-    58u8,
-    57u8,
-    59u8,
-    66u8,
-    50u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    44u8,
-    0u8,
-    45u8,
-    63u8,
-    1u8,
-    0u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    40u8,
-    51u8,
-    41u8,
-    62u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8
-];
+machine build_single_kinds(
+) -> [u8; 256] {
+    mutable kinds: [u8; 256];
+    mark_words(@mutable kinds, 0);
+    kinds[33] = |lex|::TOK_BANG as u8;
+    kinds[35] = |lex|::TOK_HASH as u8;
+    kinds[36] = |lex|::TOK_DOLLAR as u8;
+    kinds[37] = |lex|::TOK_PERCENT as u8;
+    kinds[38] = |lex|::TOK_AMP as u8;
+    kinds[40] = |lex|::TOK_LPAREN as u8;
+    kinds[41] = |lex|::TOK_RPAREN as u8;
+    kinds[42] = |lex|::TOK_STAR as u8;
+    kinds[43] = |lex|::TOK_PLUS as u8;
+    kinds[44] = |lex|::TOK_COMMA as u8;
+    kinds[45] = |lex|::TOK_MINUS as u8;
+    kinds[46] = |lex|::TOK_DOT as u8;
+    kinds[47] = |lex|::TOK_SLASH as u8;
+    kinds[58] = |lex|::TOK_COLON as u8;
+    kinds[59] = |lex|::TOK_SEMI as u8;
+    kinds[60] = |lex|::TOK_LT as u8;
+    kinds[61] = |lex|::TOK_EQ as u8;
+    kinds[62] = |lex|::TOK_GT as u8;
+    kinds[63] = |lex|::TOK_QUESTION as u8;
+    kinds[64] = |lex|::TOK_AT as u8;
+    kinds[91] = |lex|::TOK_LBRACKET as u8;
+    kinds[93] = |lex|::TOK_RBRACKET as u8;
+    kinds[94] = |lex|::TOK_CARET as u8;
+    kinds[123] = |lex|::TOK_LBRACE as u8;
+    kinds[124] = |lex|::TOK_PIPE as u8;
+    kinds[125] = |lex|::TOK_RBRACE as u8;
+    kinds[126] = |lex|::TOK_TILDE as u8;
+    kinds
 
-// Fast scalar dispatch class:
-//   0 = ident_start, 1 = digit, 2 = ws, 3 = '"', 4 = '\'', 5 = '/',
-//   6 = multi-char punct (non-slash), 7 = invalid,
-//   >= 40 = unconditional single-char TOK_* constant directly.
-public const BYTE_CLASS: [u8; 256] = [
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    2u8,
-    2u8,
-    7u8,
-    7u8,
-    2u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    2u8,
-    6u8,
-    3u8,
-    65u8,
-    64u8,
-    6u8,
-    6u8,
-    4u8,
-    42u8,
-    43u8,
-    6u8,
-    6u8,
-    48u8,
-    6u8,
-    6u8,
-    5u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    1u8,
-    6u8,
-    46u8,
-    6u8,
-    6u8,
-    6u8,
-    66u8,
-    50u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    44u8,
-    7u8,
-    45u8,
-    63u8,
-    0u8,
-    7u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    40u8,
-    6u8,
-    41u8,
-    62u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8,
-    7u8
-];
-
-public const KW_WORD: [u64; 128] = [
-    32481121340056946u64,
-    0u64,
-    0u64,
-    435744764535u64,
-    0u64,
-    0u64,
-    0u64,
-    8314892193990145395u64,
-    32481164592901733u64,
-    0u64,
-    31786u64,
-    32481121608495715u64,
-    0u64,
-    9514u64,
-    121398885183332u64,
-    0u64,
-    8386105380227409268u64,
-    0u64,
-    8490u64,
-    0u64,
-    0u64,
-    0u64,
-    0u64,
-    0u64,
-    109304441107824u64,
-    0u64,
-    0u64,
-    0u64,
-    0u64,
-    448345170285u64,
-    0u64,
-    0u64,
-    0u64,
-    7598814415774904948u64,
-    7628140u64,
-    1635017060u64,
-    15678u64,
-    0u64,
-    28265u64,
-    0u64,
-    0u64,
-    0u64,
-    28268879628432755u64,
-    0u64,
-    15676u64,
-    0u64,
-    0u64,
-    0u64,
-    8318822934939397219u64,
-    0u64,
-    0u64,
-    0u64,
-    0u64,
-    0u64,
-    0u64,
-    31791u64,
-    0u64,
-    126905066941538u64,
-    9519u64,
-    0u64,
-    9766u64,
-    7172961u64,
-    8495u64,
-    31789u64,
-    0u64,
-    28548142445393261u64,
-    9517u64,
-    0u64,
-    0u64,
-    15917u64,
-    8493u64,
-    31787u64,
-    0u64,
-    9515u64,
-    0u64,
-    0u64,
-    31868u64,
-    0u64,
-    8491u64,
-    499984200308u64,
-    8751164109912108898u64,
-    448612364899u64,
-    0u64,
-    0u64,
-    0u64,
-    15649u64,
-    0u64,
-    14906u64,
-    28550371649741165u64,
-    1701670771u64,
-    0u64,
-    461229747298u64,
-    0u64,
-    8315178084276987250u64,
-    31781u64,
-    29537u64,
-    0u64,
-    9509u64,
-    0u64,
-    0u64,
-    0u64,
-    8485u64,
-    0u64,
-    1702060387u64,
-    15677u64,
-    0u64,
-    0u64,
-    0u64,
-    0u64,
-    0u64,
-    0u64,
-    6648693u64,
-    1702260589u64,
-    1702195828u64,
-    0u64,
-    0u64,
-    500152823651u64,
-    0u64,
-    0u64,
-    0u64,
-    435728179558u64,
-    32481134427663977u64,
-    0u64,
-    7307484516261847411u64,
-    0u64,
-    0u64,
-    0u64,
-    0u64
-];
-
-public const KW_SHIFT: [u8; 128] = [
-    8u8,
-    0u8,
-    0u8,
-    24u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    8u8,
-    0u8,
-    48u8,
-    8u8,
-    0u8,
-    48u8,
-    16u8,
-    0u8,
-    0u8,
-    0u8,
-    48u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    16u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    24u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    40u8,
-    32u8,
-    48u8,
-    0u8,
-    48u8,
-    0u8,
-    0u8,
-    0u8,
-    8u8,
-    0u8,
-    48u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    48u8,
-    0u8,
-    16u8,
-    48u8,
-    0u8,
-    48u8,
-    40u8,
-    48u8,
-    48u8,
-    0u8,
-    8u8,
-    48u8,
-    0u8,
-    0u8,
-    48u8,
-    48u8,
-    48u8,
-    0u8,
-    48u8,
-    0u8,
-    0u8,
-    48u8,
-    0u8,
-    48u8,
-    24u8,
-    0u8,
-    24u8,
-    0u8,
-    0u8,
-    0u8,
-    48u8,
-    0u8,
-    48u8,
-    8u8,
-    32u8,
-    0u8,
-    24u8,
-    0u8,
-    0u8,
-    48u8,
-    48u8,
-    0u8,
-    48u8,
-    0u8,
-    0u8,
-    0u8,
-    48u8,
-    0u8,
-    32u8,
-    48u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    40u8,
-    32u8,
-    32u8,
-    0u8,
-    0u8,
-    24u8,
-    0u8,
-    0u8,
-    0u8,
-    24u8,
-    8u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8
-];
-
-// Exact length (2..=8) for short keywords and 2-byte ops, 255 for long keywords
-// (`satisfies`, `transition`, `terminates`), 0 for empty slots.
-public const KW_LEN: [u8; 128] = [
-    7u8,
-    0u8,
-    0u8,
-    5u8,
-    0u8,
-    0u8,
-    0u8,
-    8u8,
-    7u8,
-    0u8,
-    2u8,
-    7u8,
-    0u8,
-    2u8,
-    6u8,
-    0u8,
-    255u8,
-    0u8,
-    2u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    6u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    5u8,
-    0u8,
-    0u8,
-    0u8,
-    255u8,
-    3u8,
-    4u8,
-    2u8,
-    0u8,
-    2u8,
-    0u8,
-    0u8,
-    0u8,
-    7u8,
-    0u8,
-    2u8,
-    0u8,
-    0u8,
-    0u8,
-    8u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    2u8,
-    0u8,
-    6u8,
-    2u8,
-    0u8,
-    2u8,
-    3u8,
-    2u8,
-    2u8,
-    0u8,
-    7u8,
-    2u8,
-    0u8,
-    0u8,
-    2u8,
-    2u8,
-    2u8,
-    0u8,
-    2u8,
-    0u8,
-    0u8,
-    2u8,
-    0u8,
-    2u8,
-    5u8,
-    8u8,
-    5u8,
-    0u8,
-    0u8,
-    0u8,
-    2u8,
-    0u8,
-    2u8,
-    7u8,
-    4u8,
-    0u8,
-    5u8,
-    0u8,
-    8u8,
-    2u8,
-    2u8,
-    0u8,
-    2u8,
-    0u8,
-    0u8,
-    0u8,
-    2u8,
-    0u8,
-    4u8,
-    2u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    3u8,
-    4u8,
-    4u8,
-    0u8,
-    0u8,
-    5u8,
-    0u8,
-    0u8,
-    0u8,
-    5u8,
-    7u8,
-    0u8,
-    255u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8
-];
-
-public const KW_KIND: [u8; 128] = [
-    20u8,
-    0u8,
-    0u8,
-    31u8,
-    0u8,
-    0u8,
-    0u8,
-    33u8,
-    19u8,
-    0u8,
-    91u8,
-    21u8,
-    0u8,
-    84u8,
-    39u8,
-    0u8,
-    103u8,
-    0u8,
-    98u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    14u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    30u8,
-    0u8,
-    0u8,
-    0u8,
-    17u8,
-    15u8,
-    11u8,
-    75u8,
-    0u8,
-    24u8,
-    0u8,
-    0u8,
-    0u8,
-    36u8,
-    0u8,
-    74u8,
-    0u8,
-    0u8,
-    0u8,
-    106u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    92u8,
-    0u8,
-    34u8,
-    85u8,
-    0u8,
-    76u8,
-    105u8,
-    99u8,
-    90u8,
-    0u8,
-    16u8,
-    83u8,
-    0u8,
-    0u8,
-    70u8,
-    97u8,
-    89u8,
-    0u8,
-    82u8,
-    0u8,
-    0u8,
-    77u8,
-    0u8,
-    96u8,
-    26u8,
-    29u8,
-    38u8,
-    0u8,
-    0u8,
-    0u8,
-    73u8,
-    0u8,
-    71u8,
-    10u8,
-    104u8,
-    0u8,
-    37u8,
-    0u8,
-    18u8,
-    93u8,
-    13u8,
-    0u8,
-    86u8,
-    0u8,
-    0u8,
-    0u8,
-    100u8,
-    0u8,
-    25u8,
-    72u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8,
-    12u8,
-    32u8,
-    22u8,
-    0u8,
-    0u8,
-    28u8,
-    0u8,
-    0u8,
-    0u8,
-    23u8,
-    35u8,
-    0u8,
-    27u8,
-    0u8,
-    0u8,
-    0u8,
-    0u8
-];
-
-public machine fast_slot(
-    w16: u16,
-    len: u64
-) -> u64
-    ensures result < 128u64 {
-    let key: u32 = (w16 as u32) | (((len % 256u64) as u32) <<% 16u32);
-    (((key *% HASH_MULT) >> 25u32) as u64) % 128u64
-}
-
-// Verify the 3 keywords longer than 8 bytes (`satisfies` = 9, `transition` = 10,
-// `terminates` = 10) after their first 8 bytes have already matched `KW_WORD`.
-public machine verify_long_kw(
-    src: @[u8],
-    pos: u64,
-    tok_len: u64
-) -> bool
-    requires tok_len <= src.length && pos <= src.length - tok_len {
-    transition {
-        tok_len == 9u64 && src.length >= 9u64 && pos <= src.length - 9u64 -> (src[pos + 8u64] == 115u8),
-        tok_len == 10u64 && src.length >= 10u64 && pos <= src.length - 10u64 -> check_len10(src, pos),
-        _ -> false
-    }
-
-    machine check_len10(
-        src: @[u8],
-        pos: u64
-    ) -> bool
-        requires src.length >= 10u64 && pos <= src.length - 10u64 {
-        let b1: u8 = src[pos + 1u64];
-        let b8: u8 = src[pos + 8u64];
-        let b9: u8 = src[pos + 9u64];
-        // `transition` has b1 == 'r' (114), tail "on" (111, 110);
-        // `terminates` has b1 == 'e' (101), tail "es" (101, 115).
-        (b1 == 114u8 && b8 == 111u8 && b9 == 110u8) || (b1 == 101u8 && b8 == 101u8 && b9 == 115u8)
+    machine mark_words(
+        kinds: @mutable [u8; 256],
+        byte: u64
+    )
+        requires byte <= 256
+        terminates by 256 - byte {
+        transition byte < 256 {
+            true -> {
+                kinds[byte] = match {
+                    |identifiers|::is_ident_start(byte as u8) -> |lex|::TOK_IDENT as u8,
+                    |identifiers|::is_digit(byte as u8) -> |lex|::TOK_INT as u8,
+                    _ -> |lex|::TOK_EOF as u8
+                };
+                mark_words(kinds, byte + 1)
+            },
+            false -> {}
+        }
     }
 }
 
-// Resolve an identifier or keyword at `pos` with pre-loaded 8-byte little-endian `word`.
-// Caller proves `pos + tok_len <= src.length` and `tok_len >= 1`.
-public machine resolve_ident_word(
-    src: @[u8],
-    pos: u64,
+// Classes below the punctuation range request more scanning. All other
+// entries name the complete token, which the scalar cursor can emit directly.
+public const CLASS_IDENTIFIER: u8 = 0u8;
+public const CLASS_DIGIT: u8 = 1u8;
+public const CLASS_WHITESPACE: u8 = 2u8;
+public const CLASS_QUOTE: u8 = 3u8;
+public const CLASS_TICK: u8 = 4u8;
+public const CLASS_SLASH: u8 = 5u8;
+public const CLASS_PUNCTUATION: u8 = 6u8;
+const CLASS_INVALID: u8 = 7u8;
+
+public const BYTE_CLASS: [u8; 256] = build_byte_classes();
+
+machine build_byte_classes(
+) -> [u8; 256] {
+    mutable classes: [u8; 256] = build_single_kinds();
+    classify(@mutable classes, 0);
+    classes
+
+    machine classify(
+        classes: @mutable [u8; 256],
+        byte: u64
+    )
+        requires byte <= 256
+        terminates by 256 - byte {
+        transition byte < 256 {
+            true -> {
+                let kind: u8 = classes[byte];
+                classes[byte] = match {
+                    kind == |lex|::TOK_IDENT as u8 -> CLASS_IDENTIFIER,
+                    kind == |lex|::TOK_INT as u8 -> CLASS_DIGIT,
+                    byte == 9 || byte == 10 || byte == 13 || byte == 32 -> CLASS_WHITESPACE,
+                    byte == 34 -> CLASS_QUOTE,
+                    byte == 39 -> CLASS_TICK,
+                    kind == |lex|::TOK_SLASH as u8 -> CLASS_SLASH,
+                    kind == |lex|::TOK_COLON as u8 || kind == |lex|::TOK_DOT as u8 -> CLASS_PUNCTUATION,
+                    kind >= |lex|::TOK_PIPE as u8 && kind <= |lex|::TOK_AMP as u8 -> CLASS_PUNCTUATION,
+                    kind == |lex|::TOK_EOF as u8 -> CLASS_INVALID,
+                    _ -> kind
+                };
+                classify(classes, byte + 1)
+            },
+            false -> {}
+        }
+    }
+}
+
+// A zero width marks an unused slot. The leading pair and width select
+// a candidate. The word comparison ignores lookahead beyond that width.
+data ShortPrefixes {
+    words: [u64; 128];
+    widths: [u8; 128];
+    shifts: [u8; 128];
+    kinds: [u8; 128];
+}
+
+const PREFIXES: ShortPrefixes = build_prefixes();
+
+machine prefix_slot(
     word: u64,
-    tok_len: u64
-) -> u8
-    requires tok_len >= 1u64 && tok_len <= src.length && pos <= src.length - tok_len {
-    transition tok_len >= 2u64 && tok_len <= 10u64 {
-        true -> check_kw(src, pos, word, tok_len),
-        _ -> (|lex|::TOK_IDENT as u8)
+    width: u64
+) -> u64
+    ensures result < 128 {
+    let key: u32 = ((word % 65536u64) as u32) | (((width % 256u64) as u32) <<% 16u32);
+    (((key *% 2017311405u32) >> 25u32) as u64) % 128u64
+}
+
+machine build_prefixes(
+) -> ShortPrefixes {
+    mutable table: ShortPrefixes;
+    keyword(@mutable table, "as");
+    keyword(@mutable table, "asm");
+    keyword(@mutable table, "block");
+    keyword(@mutable table, "blocks");
+    keyword(@mutable table, "boundary");
+    keyword(@mutable table, "case");
+    keyword(@mutable table, "clobbers");
+    keyword(@mutable table, "const");
+    keyword(@mutable table, "crash");
+    keyword(@mutable table, "crashes");
+    keyword(@mutable table, "data");
+    keyword(@mutable table, "domain");
+    keyword(@mutable table, "ensures");
+    keyword(@mutable table, "false");
+    keyword(@mutable table, "in");
+    keyword(@mutable table, "invokes");
+    keyword(@mutable table, "let");
+    keyword(@mutable table, "machine");
+    keyword(@mutable table, "match");
+    keyword(@mutable table, "move");
+    keyword(@mutable table, "mutable");
+    keyword(@mutable table, "public");
+    keyword(@mutable table, "reaches");
+    keyword(@mutable table, "requires");
+    keyword(@mutable table, "some");
+    keyword(@mutable table, "suspend");
+    keyword(@mutable table, "suspends");
+    keyword(@mutable table, "trait");
+    keyword(@mutable table, "true");
+    keyword(@mutable table, "use");
+    keyword(@mutable table, "write");
+
+    insert(@mutable table, "->", |lex|::TOK_ARROW);
+    insert(@mutable table, "::", |lex|::TOK_COLON2);
+    insert(@mutable table, "==", |lex|::TOK_EQ2);
+    insert(@mutable table, "!=", |lex|::TOK_NEQ);
+    insert(@mutable table, "<=", |lex|::TOK_LE);
+    insert(@mutable table, ">=", |lex|::TOK_GE);
+    insert(@mutable table, "&&", |lex|::TOK_AMP2);
+    insert(@mutable table, "||", |lex|::TOK_PIPE2);
+    insert(@mutable table, "+%", |lex|::TOK_PLUS_PCT);
+    insert(@mutable table, "-%", |lex|::TOK_MINUS_PCT);
+    insert(@mutable table, "*%", |lex|::TOK_STAR_PCT);
+    insert(@mutable table, "/%", |lex|::TOK_SLASH_PCT);
+    insert(@mutable table, "%%", |lex|::TOK_PCT_PCT);
+    insert(@mutable table, "+|", |lex|::TOK_PLUS_PIPE);
+    insert(@mutable table, "-|", |lex|::TOK_MINUS_PIPE);
+    insert(@mutable table, "*|", |lex|::TOK_STAR_PIPE);
+    insert(@mutable table, "/|", |lex|::TOK_SLASH_PIPE);
+    insert(@mutable table, "%|", |lex|::TOK_PCT_PIPE);
+    insert(@mutable table, "+!", |lex|::TOK_PLUS_BANG);
+    insert(@mutable table, "-!", |lex|::TOK_MINUS_BANG);
+    insert(@mutable table, "*!", |lex|::TOK_STAR_BANG);
+    insert(@mutable table, "/!", |lex|::TOK_SLASH_BANG);
+    insert(@mutable table, "%!", |lex|::TOK_PCT_BANG);
+    table
+
+    machine keyword(
+        table: @mutable ShortPrefixes,
+        spelling: @[u8]
+    )
+        requires spelling.length >= 2, spelling.length <= 8 {
+        let kind: u16 = |lex|::classify_keyword(spelling, 0, spelling.length);
+        insert(table, spelling, kind)
     }
 
-    machine check_kw(
-        src: @[u8],
-        pos: u64,
-        word: u64,
-        tok_len: u64
-    ) -> u8
-        requires tok_len >= 2u64 && tok_len <= 10u64 && tok_len <= src.length && pos <= src.length - tok_len {
-        let slot: u64 = fast_slot((word % 65536u64) as u16, tok_len);
-        let klen: u8 = KW_LEN[slot];
-        let shift: u64 = (KW_SHIFT[slot] as u64) % 64u64;
-        let matched: bool = (((word ^ KW_WORD[slot]) <<% shift) == 0u64);
-        transition {
-            matched && (klen as u64) == tok_len -> KW_KIND[slot],
-            matched && klen == 255u8 -> check_long(src, pos, tok_len, KW_KIND[slot]),
-            _ -> (|lex|::TOK_IDENT as u8)
-        }
-    }
-
-    machine check_long(
-        src: @[u8],
-        pos: u64,
-        tok_len: u64,
-        kind: u8
-    ) -> u8
-        requires tok_len <= src.length && pos <= src.length - tok_len {
-        match verify_long_kw(src, pos, tok_len) {
-            true -> kind,
-            _ -> (|lex|::TOK_IDENT as u8)
-        }
+    machine insert(
+        table: @mutable ShortPrefixes,
+        spelling: @[u8],
+        kind: u16
+    )
+        requires spelling.length >= 2, spelling.length <= 8 {
+        let word: u64 = pack(spelling, 0, 0);
+        let slot: u64 = prefix_slot(word, spelling.length);
+        table.words[slot] = word;
+        table.widths[slot] = spelling.length as u8;
+        table.shifts[slot] = ((8 - spelling.length) * 8) as u8;
+        table.kinds[slot] = (kind % 256u16) as u8;
     }
 }
 
-// Safe keyword classification for any slice position (including within 8 bytes of EOF).
+machine pack(
+    spelling: @[u8],
+    index: u64,
+    word: u64
+) -> u64
+    requires index <= spelling.length, spelling.length <= 8
+    terminates by spelling.length - index {
+    transition index < spelling.length {
+        true -> pack(spelling, index + 1, word | ((spelling[index] as u64) <<% (index * 8))),
+        false -> word
+    }
+}
+
+machine short_kind(
+    word: u64,
+    width: u64,
+    fallback: u16
+) -> u16 {
+    let slot: u64 = prefix_slot(word, width);
+    let shift: u64 = (PREFIXES.shifts[slot] as u64) % 64;
+    let matched: bool = ((word ^ PREFIXES.words[slot]) <<% shift) == 0;
+    match matched && (PREFIXES.widths[slot] as u64) == width {
+        true -> PREFIXES.kinds[slot] as u16,
+        false -> fallback
+    }
+}
+
+public machine punctuation_pair(
+    first: u8,
+    second: u8
+) -> u16 {
+    let word: u64 = (first as u64) | ((second as u64) <<% 8);
+    short_kind(word, 2, |lex|::TOK_EOF)
+}
+
+// Only read a full word when eight bytes remain. At EOF pack just the
+// identifier. For longer candidates the scalar lexer checks every byte.
 public machine classify_keyword_fast(
-    src: @[u8],
+    source: @[u8],
     start: u64,
-    len: u64
+    width: u64
 ) -> u16
-    requires len <= src.length && start <= src.length - len {
-    transition len >= 2u64 && len <= 10u64 {
-        true -> check_any(src, start, len),
-        _ -> |lex|::TOK_IDENT
-    }
-
-    machine check_any(
-        src: @[u8],
-        start: u64,
-        len: u64
-    ) -> u16
-        requires len >= 2u64 && len <= 10u64 && len <= src.length && start <= src.length - len {
-        transition src.length >= 8u64 && start <= src.length - 8u64 {
-            true -> (resolve_ident_word(src, start, |bytes|::load_u64_le(src, start), len) as u16),
-            _ -> check_tail(src, start, len)
-        }
-    }
-
-    machine check_tail(
-        src: @[u8],
-        start: u64,
-        len: u64
-    ) -> u16
-        requires len >= 2u64 && len <= 10u64 && len <= src.length && start <= src.length - len {
-        let sub: @[u8] = @src[start..(start + len)];
-        let w: u64 = load_partial_le(sub, 0u64, 0u64);
-        resolve_ident_word(src, start, w, len) as u16
-    }
-
-    machine load_partial_le(
-        sub: @[u8],
-        i: u64,
-        acc: u64
-    ) -> u64
-        requires i <= sub.length && i <= 8u64
-        terminates by 8u64 - i {
-        transition i < sub.length && i < 8u64 {
-            true -> load_partial_le(sub, i + 1u64, acc | ((sub[i] as u64) <<% ((i * 8u64) % 64u64))),
-            _ -> acc
-        }
+    requires width <= source.length && start <= source.length - width {
+    transition {
+        width < 2 || width > 10 -> |lex|::TOK_IDENT,
+        width > 8 -> |lex|::classify_keyword(@source[start..(start + width)], 0, width),
+        source.length >= 8 && start <= source.length - 8 -> short_kind(|bytes|::load_u64_le(source, start), width, |lex|::TOK_IDENT),
+        _ -> short_kind(pack(@source[start..(start + width)], 0, 0), width, |lex|::TOK_IDENT)
     }
 }

@@ -1,14 +1,7 @@
-/*
-Stage 00_ingest/00_source-files-to-tokens:
-Two-stage in-register SIMD + bitmask + perfect-hash lexer over raw source bytes
-in 100% pure, proof-checked Omega (0 Unsafe, 0 inline asm):
-- Pull-stream API (`TokenCursor`: `cursor_init`, `cursor_init_range`,
-  `cursor_peek`, `cursor_next`, `cursor_drain_count`) using Wave 6
-  punctuation and numeric boundaries.
-- Compact SoA batch API (`lex_compact_soa`) writing flat `(kinds, starts, lens)`
-  arrays via 64-byte SIMD chunk classification (`simd_scan.omg`) and unified
-  128-entry multiplicative perfect-hash keyword/operator lookup (`fast_tables.omg`).
-*/
+// Stage 00 cursor for source_lexer_literals token codes. cursor_next and
+// cursor_peek scan on demand. cursor_drain_count and the two lex_compact_soa
+// layouts share chunk preparation, with scalar scanning for uncertain spans.
+// lexer.omg owns the parser's psi_tokens compact stream.
 
 use {omega}/language/core/collections/byte_observation.omg as bytes;
 use {omega}/language/core/numeric/integer.omg as int_ops;
@@ -106,14 +99,14 @@ machine scan_one_raw(
         match i < end {
             true -> {
                 let b: u8 = src[i];
-                let cls: u8 = |ftab|::BYTE_CLASS[b as u64];
+                let byte_class: u8 = |ftab|::BYTE_CLASS[b as u64];
                 transition {
-                    cls == 2u8 -> skip_trivia(src, i + 1u64, end),
-                    cls == 0u8 -> scan_ident(src, i, i + 1u64, end),
-                    cls >= 40u8 -> ok_step(cls as u16, i, i + 1u64),
-                    cls == 6u8 -> scan_punctuation(src, i, end),
-                    cls == 1u8 -> scan_number(src, i, end),
-                    cls == 5u8 ->
+                    byte_class == |ftab|::CLASS_WHITESPACE -> skip_trivia(src, i + 1u64, end),
+                    byte_class == |ftab|::CLASS_IDENTIFIER -> scan_ident(src, i, i + 1u64, end),
+                    byte_class >= |lex|::TOK_LBRACE as u8 -> ok_step(byte_class as u16, i, i + 1u64),
+                    byte_class == |ftab|::CLASS_PUNCTUATION -> scan_punctuation(src, i, end),
+                    byte_class == |ftab|::CLASS_DIGIT -> scan_number(src, i, end),
+                    byte_class == |ftab|::CLASS_SLASH ->
                         match i + 1u64 < end {
                             true -> {
                                 let b1: u8 = src[i + 1u64];
@@ -151,8 +144,8 @@ machine scan_one_raw(
                             },
                             _ -> ok_step(|lex|::TOK_SLASH, i, i + 1u64)
                         },
-                    cls == 3u8 -> scan_quoted(src, i, end),
-                    cls == 4u8 -> scan_tick(src, i, i + 1u64, end),
+                    byte_class == |ftab|::CLASS_QUOTE -> scan_quoted(src, i, end),
+                    byte_class == |ftab|::CLASS_TICK -> scan_tick(src, i, i + 1u64, end),
                     _ -> fail_step(i)
                 }
             },
@@ -255,11 +248,9 @@ machine pair_kind(
     first: u8,
     second: u8
 ) -> u16 {
-    let word: u16 = (first as u16) | ((second as u16) <<% 8u16);
-    let slot: u64 = |ftab|::fast_slot(word, 2u64);
-    let hit: bool = |ftab|::KW_LEN[slot] == 2u8 && ((|ftab|::KW_WORD[slot] % 65536u64) as u16) == word;
+    let pair: u16 = |ftab|::punctuation_pair(first, second);
     transition {
-        hit -> |ftab|::KW_KIND[slot] as u16,
+        pair != |lex|::TOK_EOF -> pair,
         first == 60u8 && second == 60u8 -> |lex|::TOK_SHL,
         first == 46u8 && second == 46u8 -> |lex|::TOK_DOT2,
         second == 61u8 -> assignment_kind(first),
@@ -330,7 +321,7 @@ machine scan_punctuation(
     }
 }
 
-// --- Stage 2: 64-byte Bitmask Chunk Preparation ---
+// Prepare token starts and scalar fallback positions for a 64-byte chunk.
 
 machine scan_bad_digits(
     win: @[u8],
@@ -459,6 +450,39 @@ machine prepare_chunk64(
         bad: bad,
         radix: digit_starts & m.operators.short_radix & active,
         last_bit: last_bit
+    }
+}
+
+// Both output layouts drain the same complete tokens. The chunk's last
+// start stays with the scalar scanner because its end may be outside the window.
+machine token_at(
+    window: @[u8],
+    lane: u64,
+    identifier_bytes: u64,
+    digits: u64,
+    operators: OperatorStarts
+) -> |lex|::Token
+    requires window.length == 72 && lane < 64 {
+    let bit: u64 = 1u64 <<% lane;
+    transition {
+        (identifier_bytes & bit) != 0 -> {
+            let width: u64 = |int_ops|::trailing_zeros_u64((~identifier_bytes) >> lane) % 64;
+            let length: u64 = match width > 0 && width <= 64 - lane {
+                true -> width,
+                false -> 1u64
+            };
+            let kind: u16 = match (digits & bit) != 0 {
+                true -> |lex|::TOK_INT,
+                false -> |ftab|::classify_keyword_fast(window, lane, length)
+            };
+            |lex|::Token { kind: kind, start: lane, len: length }
+        },
+        (operators.pairs & bit) != 0 -> operator_at(window, lane, operators),
+        _ -> |lex|::Token {
+                kind: |ftab|::SINGLE_TOK_KIND[window[lane] as u64] as u16,
+                start: lane,
+                len: 1u64
+            }
     }
 }
 
@@ -708,10 +732,7 @@ public machine cursor_drain_count(
 
 // --- Public Compact SoA Batch Lexer (`lex_compact_soa`) ---
 
-// Lex `src[start..end]` directly into caller-supplied flat SoA slices
-// `(kinds, starts, lens)` using 64-byte SIMD chunk classification, `ctz` bit
-// hopping, and unified 128-entry perfect-hash keyword/operator lookup.
-// Zero `Unsafe`, zero inline asm, zero per-byte bounds traps in the inner loop.
+// Write the token kinds and separate start and length arrays for src[start..end].
 public machine lex_compact_soa(
     src: @[u8],
     start: u64,
@@ -861,7 +882,7 @@ public machine lex_compact_soa(
     machine drain_bits(
         win: @[u8],
         pos: u64,
-        s: u64,
+        starts_mask: u64,
         ident_cont: u64,
         digit: u64,
         operators: OperatorStarts,
@@ -869,98 +890,24 @@ public machine lex_compact_soa(
         starts: @mutable [u32],
         lens: @mutable [u32],
         cap: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires win.length == 72u64 && cap <= kinds.length && cap <= starts.length && cap <= lens.length && idx <= cap
+        requires win.length == 72u64 && cap <= kinds.length && cap <= starts.length && cap <= lens.length && index <= cap
         ensures result <= cap
-        terminates by cap - idx {
-        match s != 0u64 && idx < cap {
+        terminates by cap - index {
+        match starts_mask != 0u64 && index < cap {
             true -> {
-                let b: u64 = |int_ops|::trailing_zeros_u64(s) % 64u64;
-                let next_s: u64 = s & (s -% 1u64);
-                let is_id: bool = ((ident_cont >> b) & 1u64) != 0u64;
-                let is_operator: bool = ((operators.pairs >> b) & 1u64) != 0u64;
-                match is_id {
-                    true -> write_ident_or_num(win, pos, b, ident_cont, digit, kinds, starts, lens, idx),
-                    _ ->
-                        match is_operator {
-                            true -> write_operator(win, pos, b, operators, kinds, starts, lens, idx),
-                            _ -> {
-                                kinds[idx] = |ftab|::SINGLE_TOK_KIND[win[b] as u64];
-                                starts[idx] = ((pos +% b) % 4294967296u64) as u32;
-                                lens[idx] = 1u32;
-                            }
-                        }
-                };
-                drain_bits(win, pos, next_s, ident_cont, digit, operators, kinds, starts, lens, cap, idx + 1u64)
+                let lane: u64 = |int_ops|::trailing_zeros_u64(starts_mask) % 64u64;
+                let remaining: u64 = starts_mask & (starts_mask -% 1u64);
+                let token: |lex|::Token = token_at(win, lane, ident_cont, digit, operators);
+                let start: u64 = (pos +% token.start) % 4294967296u64;
+                kinds[index] = (token.kind % 256u16) as u8;
+                starts[index] = start as u32;
+                lens[index] = (token.len % 4294967296u64) as u32;
+                drain_bits(win, pos, remaining, ident_cont, digit, operators, kinds, starts, lens, cap, index + 1u64)
             },
-            _ -> idx
+            _ -> index
         }
-    }
-
-    machine write_ident_or_num(
-        win: @[u8],
-        pos: u64,
-        b: u64,
-        ident_cont: u64,
-        digit: u64,
-        kinds: @mutable [u8],
-        starts: @mutable [u32],
-        lens: @mutable [u32],
-        idx: u64
-    )
-        requires win.length == 72u64 && b < 64u64 && idx < kinds.length && idx < starts.length && idx < lens.length {
-        let raw_run: u64 = |int_ops|::trailing_zeros_u64((~ident_cont) >> b) % 64u64;
-        let max_run: u64 = 64u64 - b;
-        let tok_len: u64 = match raw_run >= 1u64 && raw_run <= max_run {
-            true -> raw_run,
-            _ -> 1u64
-        };
-        let is_dig: bool = ((digit >> b) & 1u64) != 0u64;
-        let kind: u8 = match is_dig {
-            true -> (|lex|::TOK_INT as u8),
-            _ ->
-                match tok_len >= 2u64 && tok_len <= 10u64 {
-                    true -> {
-                        let word: u64 = |bytes|::load_u64_le(win, b);
-                        let w16: u16 = (word % 65536u64) as u16;
-                        let key: u32 = (w16 as u32) | (((tok_len % 256u64) as u32) <<% 16u32);
-                        let slot: u64 = (((key *% |ftab|::HASH_MULT) >> 25u32) as u64) % 128u64;
-                        let klen: u8 = |ftab|::KW_LEN[slot];
-                        let shift: u64 = (|ftab|::KW_SHIFT[slot] as u64) % 64u64;
-                        let matched: bool = (((word ^ |ftab|::KW_WORD[slot]) <<% shift) == 0u64);
-                        match matched && (klen as u64) == tok_len {
-                            true -> |ftab|::KW_KIND[slot],
-                            _ ->
-                                match matched && klen == 255u8 && tok_len <= 72u64 - b && |ftab|::verify_long_kw(win, b, tok_len) {
-                                    true -> |ftab|::KW_KIND[slot],
-                                    _ -> (|lex|::TOK_IDENT as u8)
-                                }
-                        }
-                    },
-                    _ -> (|lex|::TOK_IDENT as u8)
-                }
-        };
-        kinds[idx] = kind;
-        starts[idx] = ((pos +% b) % 4294967296u64) as u32;
-        lens[idx] = (tok_len % 4294967296u64) as u32;
-    }
-
-    machine write_operator(
-        win: @[u8],
-        pos: u64,
-        b: u64,
-        operators: OperatorStarts,
-        kinds: @mutable [u8],
-        starts: @mutable [u32],
-        lens: @mutable [u32],
-        idx: u64
-    )
-        requires win.length == 72u64 && b < 64u64 && idx < kinds.length && idx < starts.length && idx < lens.length {
-        let token: |lex|::Token = operator_at(win, b, operators);
-        kinds[idx] = (token.kind % 256u16) as u8;
-        starts[idx] = ((pos +% b) % 4294967296u64) as u32;
-        lens[idx] = (token.len % 4294967296u64) as u32;
     }
 
     machine tail_soa(
@@ -1179,104 +1126,30 @@ public machine lex_compact_soa_packed(
     machine drain_bits(
         win: @[u8],
         pos: u64,
-        s: u64,
+        starts_mask: u64,
         ident_cont: u64,
         digit: u64,
         operators: OperatorStarts,
         kinds: @mutable [u8],
         packed_spans: @mutable [u8],
         cap: u64,
-        idx: u64
+        index: u64
     ) -> u64
-        requires win.length == 72u64 && cap <= kinds.length && cap <= 1073741824u64 && idx <= cap
+        requires win.length == 72u64 && cap <= kinds.length && cap <= 1073741824u64 && index <= cap
         ensures result <= cap
-        terminates by cap - idx {
-        match s != 0u64 && idx < cap {
+        terminates by cap - index {
+        match starts_mask != 0u64 && index < cap {
             true -> {
-                let b: u64 = |int_ops|::trailing_zeros_u64(s) % 64u64;
-                let next_s: u64 = s & (s -% 1u64);
-                let is_id: bool = ((ident_cont >> b) & 1u64) != 0u64;
-                let is_operator: bool = ((operators.pairs >> b) & 1u64) != 0u64;
-                match is_id {
-                    true -> write_ident_or_num(win, pos, b, ident_cont, digit, kinds, packed_spans, idx),
-                    _ ->
-                        match is_operator {
-                            true -> write_operator(win, pos, b, operators, kinds, packed_spans, idx),
-                            _ -> {
-                                kinds[idx] = |ftab|::SINGLE_TOK_KIND[win[b] as u64];
-                                let st_u64: u64 = (pos +% b) % 4294967296u64;
-                                write_packed_span(packed_spans, idx, st_u64 | (1u64 <<% 32u64));
-                            }
-                        }
-                };
-                drain_bits(win, pos, next_s, ident_cont, digit, operators, kinds, packed_spans, cap, idx + 1u64)
+                let lane: u64 = |int_ops|::trailing_zeros_u64(starts_mask) % 64u64;
+                let remaining: u64 = starts_mask & (starts_mask -% 1u64);
+                let token: |lex|::Token = token_at(win, lane, ident_cont, digit, operators);
+                let start: u64 = (pos +% token.start) % 4294967296u64;
+                kinds[index] = (token.kind % 256u16) as u8;
+                write_packed_span(packed_spans, index, start | (token.len <<% 32u64));
+                drain_bits(win, pos, remaining, ident_cont, digit, operators, kinds, packed_spans, cap, index + 1u64)
             },
-            _ -> idx
+            _ -> index
         }
-    }
-
-    machine write_ident_or_num(
-        win: @[u8],
-        pos: u64,
-        b: u64,
-        ident_cont: u64,
-        digit: u64,
-        kinds: @mutable [u8],
-        packed_spans: @mutable [u8],
-        idx: u64
-    )
-        requires win.length == 72u64 && b < 64u64 && idx < kinds.length && idx < 1073741824u64 {
-        let raw_run: u64 = |int_ops|::trailing_zeros_u64((~ident_cont) >> b) % 64u64;
-        let max_run: u64 = 64u64 - b;
-        let tok_len: u64 = match raw_run >= 1u64 && raw_run <= max_run {
-            true -> raw_run,
-            _ -> 1u64
-        };
-        let is_dig: bool = ((digit >> b) & 1u64) != 0u64;
-        let kind: u8 = match is_dig {
-            true -> (|lex|::TOK_INT as u8),
-            _ ->
-                match tok_len >= 2u64 && tok_len <= 10u64 {
-                    true -> {
-                        let word: u64 = |bytes|::load_u64_le(win, b);
-                        let w16: u16 = (word % 65536u64) as u16;
-                        let key: u32 = (w16 as u32) | (((tok_len % 256u64) as u32) <<% 16u32);
-                        let slot: u64 = (((key *% |ftab|::HASH_MULT) >> 25u32) as u64) % 128u64;
-                        let klen: u8 = |ftab|::KW_LEN[slot];
-                        let shift: u64 = (|ftab|::KW_SHIFT[slot] as u64) % 64u64;
-                        let matched: bool = (((word ^ |ftab|::KW_WORD[slot]) <<% shift) == 0u64);
-                        match matched && (klen as u64) == tok_len {
-                            true -> |ftab|::KW_KIND[slot],
-                            _ ->
-                                match matched && klen == 255u8 && tok_len <= 72u64 - b && |ftab|::verify_long_kw(win, b, tok_len) {
-                                    true -> |ftab|::KW_KIND[slot],
-                                    _ -> (|lex|::TOK_IDENT as u8)
-                                }
-                        }
-                    },
-                    _ -> (|lex|::TOK_IDENT as u8)
-                }
-        };
-        kinds[idx] = kind;
-        let st_u64: u64 = (pos +% b) % 4294967296u64;
-        let ln_u64: u64 = tok_len % 4294967296u64;
-        write_packed_span(packed_spans, idx, st_u64 | (ln_u64 <<% 32u64));
-    }
-
-    machine write_operator(
-        win: @[u8],
-        pos: u64,
-        b: u64,
-        operators: OperatorStarts,
-        kinds: @mutable [u8],
-        packed_spans: @mutable [u8],
-        idx: u64
-    )
-        requires win.length == 72u64 && b < 64u64 && idx < kinds.length && idx < 1073741824u64 {
-        let token: |lex|::Token = operator_at(win, b, operators);
-        kinds[idx] = (token.kind % 256u16) as u8;
-        let st_u64: u64 = (pos +% b) % 4294967296u64;
-        write_packed_span(packed_spans, idx, st_u64 | (token.len <<% 32u64));
     }
 
     machine tail_packed(
