@@ -32,6 +32,7 @@ public const MULTIPLICITY_AFFINE: u8 = 1u8;
 public const MULTIPLICITY_LINEAR: u8 = 2u8;
 
 public const MAX_U64_VALUE: u64 = 18446744073709551615u64;
+public const MAXIMUM_ADDRESS_OCCURRENCES: u64 = 65536u64;
 
 public data AuthoredFieldStorageSpec [copy] {
     byte_offset: u64;
@@ -172,6 +173,13 @@ public machine validate_strtol_reference_output(
         && mutability_compatible && dependency_count > 0u64 && referent_valid
 }
 
+public machine can_mint_address_occurrence(
+    active_length: u64,
+    slot_capacity: u64
+) -> bool {
+    active_length < slot_capacity && active_length < MAXIMUM_ADDRESS_OCCURRENCES && active_length < MAX_U64_VALUE
+}
+
 public machine mint_opaque_address_occurrence(
     slots: @mutable [AddressOccurrenceSlot],
     active_length: u64,
@@ -182,7 +190,7 @@ public machine mint_opaque_address_occurrence(
     requires active_length <= slots.length
     ensures result.next_length <= slots.length {
     let valid_multiplicity: bool = multiplicity == MULTIPLICITY_UNRESTRICTED || multiplicity == MULTIPLICITY_AFFINE || multiplicity == MULTIPLICITY_LINEAR;
-    match valid_multiplicity && active_length < slots.length && active_length < MAX_U64_VALUE {
+    match valid_multiplicity && active_length < slots.length && active_length < MAXIMUM_ADDRESS_OCCURRENCES && active_length < MAX_U64_VALUE {
         true -> {
             let opaque_identity: u64 = MAX_U64_VALUE - active_length;
             slots[active_length] = AddressOccurrenceSlot {

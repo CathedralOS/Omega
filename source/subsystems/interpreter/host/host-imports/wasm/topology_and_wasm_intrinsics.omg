@@ -157,6 +157,7 @@ public const LINUX_O_RDONLY_CLOEXEC: i64 = 524288i64;
 public const LINUX_TOPOLOGY_PATH_BYTES: u64 = 80u64;
 public const LINUX_TOPOLOGY_READ_BYTES: u64 = 4096u64;
 public const FIRST_LINUX_TOPOLOGY_FD: i32 = 1073807360i32;
+public const MAXIMUM_LINUX_TOPOLOGY_OPEN_FILES: u64 = 256u64;
 
 public data LinuxTopologySlot [copy] {
     is_open: bool;
@@ -282,7 +283,7 @@ public machine linux_topology_open_slot(
     path: @[u8],
     payload_length: u64
 ) -> LinuxTopologyOpenResult {
-    match slot_count > slots.length || slot_count > 1048576u64 || flags != LINUX_O_RDONLY_CLOEXEC || !is_allowed_linux_cpu_topology_path(path) {
+    match slot_count > slots.length || slot_count > MAXIMUM_LINUX_TOPOLOGY_OPEN_FILES || flags != LINUX_O_RDONLY_CLOEXEC || !is_allowed_linux_cpu_topology_path(path) {
         true -> LinuxTopologyOpenResult { succeeded: false, file_descriptor: -1i32 },
         false -> {
             let found_index: u64 = find_closed_topology_slot_loop(@slots[..], 0u64, slot_count);
@@ -709,10 +710,36 @@ machine cstr_nul_loop(
     }
 }
 
+public data CStringPrefixResult [copy] {
+    has_terminator: bool;
+    byte_length: u64;
+}
+
 public machine extract_c_string_prefix_len(
     bytes: @[u8]
 ) -> u64 {
     cstr_nul_loop(bytes, 0u64)
+}
+
+public machine extract_nul_terminated_c_string_prefix(
+    bytes: @[u8]
+) -> CStringPrefixResult {
+    let prefix_length: u64 = cstr_nul_loop(bytes, 0u64);
+    match prefix_length < bytes.length {
+        true -> CStringPrefixResult { has_terminator: true, byte_length: prefix_length },
+        false -> CStringPrefixResult { has_terminator: false, byte_length: 0u64 }
+    }
+}
+
+// Strict allowlist of read-only Darwin CPU topology sysctl keys matching
+// `topology.rs::is_allowed_darwin_cpu_topology_sysctl_key`.
+public machine is_allowed_darwin_cpu_topology_sysctl_key(
+    key: @[u8]
+) -> bool {
+    bytes_eq(key, "hw.physicalcpu") || bytes_eq(key, "hw.logicalcpu") || bytes_eq(key, "hw.perflevel0.physicalcpu") || bytes_eq(
+        key,
+        "hw.perflevel1.physicalcpu"
+    ) || bytes_eq(key, "hw.cachelinesize") || bytes_eq(key, "hw.l1dcachesize") || bytes_eq(key, "hw.l2cachesize")
 }
 
 // Mirrors `query_darwin_sysctl_u64` portable fallback keys.
@@ -720,29 +747,34 @@ public machine query_darwin_sysctl_fallback(
     key: @[u8],
     host_cpus: u64
 ) -> SysctlQueryResult {
-    let eff_cpus: u64 = match host_cpus == 0u64 {
-        true -> 1u64,
-        false -> host_cpus
-    };
-    transition (bytes_eq(key, "hw.physicalcpu") || bytes_eq(key, "hw.logicalcpu") || bytes_eq(key, "hw.perflevel0.physicalcpu")) {
-        true -> SysctlQueryResult { found: true, value: eff_cpus },
-        false ->
-            match bytes_eq(key, "hw.perflevel1.physicalcpu") {
-                true -> SysctlQueryResult { found: true, value: 0u64 },
+    transition (is_allowed_darwin_cpu_topology_sysctl_key(key)) {
+        false -> SysctlQueryResult { found: false, value: 0u64 },
+        true -> {
+            let eff_cpus: u64 = match host_cpus == 0u64 {
+                true -> 1u64,
+                false -> host_cpus
+            };
+            transition (bytes_eq(key, "hw.physicalcpu") || bytes_eq(key, "hw.logicalcpu") || bytes_eq(key, "hw.perflevel0.physicalcpu")) {
+                true -> SysctlQueryResult { found: true, value: eff_cpus },
                 false ->
-                    match bytes_eq(key, "hw.cachelinesize") {
-                        true -> SysctlQueryResult { found: true, value: 64u64 },
+                    match bytes_eq(key, "hw.perflevel1.physicalcpu") {
+                        true -> SysctlQueryResult { found: true, value: 0u64 },
                         false ->
-                            match bytes_eq(key, "hw.l1dcachesize") {
-                                true -> SysctlQueryResult { found: true, value: 32768u64 },
+                            match bytes_eq(key, "hw.cachelinesize") {
+                                true -> SysctlQueryResult { found: true, value: 64u64 },
                                 false ->
-                                    match bytes_eq(key, "hw.l2cachesize") {
-                                        true -> SysctlQueryResult { found: true, value: 524288u64 },
-                                        false -> SysctlQueryResult { found: false, value: 0u64 }
+                                    match bytes_eq(key, "hw.l1dcachesize") {
+                                        true -> SysctlQueryResult { found: true, value: 32768u64 },
+                                        false ->
+                                            match bytes_eq(key, "hw.l2cachesize") {
+                                                true -> SysctlQueryResult { found: true, value: 524288u64 },
+                                                false -> SysctlQueryResult { found: false, value: 0u64 }
+                                            }
                                     }
                             }
                     }
             }
+        }
     }
 }
 
