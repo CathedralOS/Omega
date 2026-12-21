@@ -1,0 +1,343 @@
+use callback_stack.omg as cb;
+use stack_demand.omg as dm;
+use model/physical_stack.omg as ps;
+
+public trait CallbackTests {
+    machine run()
+        crashes? Trap;
+}
+public data TestFn = machine() crashes? Trap;
+
+public machine run_test<const Test: TestFn>()
+    crashes? Trap {
+    Test();
+}
+
+machine check(
+    cond: bool8
+)
+    crashes? Trap {
+    match cond {
+        true -> {},
+        false -> {
+            crash Trap;
+        }
+    };
+}
+
+machine derive(
+    bodies: @[|cb|::Body],
+    functions: @[|ps|::PhysicalStackFunction],
+    foreign_calls: @[|ps|::PhysicalForeignStackCall],
+    callbacks: @[u64],
+    root: |dm|::StackEntry
+) -> |cb|::Result {
+    let calls: [|ps|::PhysicalStackCall; 0] = [];
+    mutable visits: [|cb|::Visit; 6];
+    mutable index: [|cb|::Key; 0];
+    mutable children: [|cb|::Key; 4];
+    mutable rows: [|ps|::PrivateDemandEntry; 3];
+    mutable nodes: [|dm|::VisitNode; 3];
+    mutable stack: [|dm|::DfsFrame; 3];
+    mutable path: [u64; 3];
+    mutable contributors: [u64; 3];
+    |cb|::derive(
+        bodies,
+        root,
+        functions,
+        @calls[..],
+        foreign_calls,
+        callbacks,
+        @mutable visits[..],
+        @mutable index[..],
+        @mutable children[..],
+        @mutable rows[..],
+        @mutable nodes[..],
+        @mutable stack[..],
+        @mutable path[..],
+        @mutable contributors[..]
+    )
+}
+
+machine function(
+    id: u64,
+    bytes: u64,
+    count: u64
+) -> |ps|::PhysicalStackFunction {
+    |ps|::PhysicalStackFunction {
+        machine_id: id,
+        local: |ps|::local_finite(bytes),
+        foreign_count: count,
+        ..
+    }
+}
+
+machine call(
+    live: u32,
+    first: u64,
+    count: u64
+) -> |ps|::PhysicalForeignStackCall {
+    |ps|::PhysicalForeignStackCall {
+        extent_kind: |ps|::FOREIGN_ADMITTED,
+        caller_live_bytes: live,
+        has_extent_bytes: true,
+        extent_bytes: 8,
+        callback_start: first,
+        callback_count: count,
+        ..
+    }
+}
+
+machine span(
+    start: u64,
+    end: u64
+) -> |cb|::Span {
+    |cb|::Span { start: start, end: end }
+}
+
+machine body(
+    id: u64,
+    row: u64,
+    cost: u64,
+    calls: |cb|::Span,
+    callbacks: |cb|::Span
+) -> |cb|::Body {
+    |cb|::Body {
+        identity: id,
+        primary: id,
+        target: 2,
+        entry_cost: cost,
+        functions: span(row, row +| 1),
+        foreign_calls: calls,
+        callbacks: callbacks,
+        ..
+    }
+}
+
+public machine test_diamond_uses_live_bytes_at_each_call()
+    satisfies CallbackTests::run
+    crashes? Trap {
+    let bodies: [|cb|::Body; 4] = [
+        body(1, 0, 900, span(0, 2), span(0, 3)),
+        body(10, 1, 8, span(2, 3), span(3, 4)),
+        body(20, 2, 16, span(3, 4), span(4, 5)),
+        body(30, 3, 8, span(0, 0), span(0, 0))
+    ];
+    let functions: [|ps|::PhysicalStackFunction; 4] = [
+        function(1, 80, 2),
+        function(10, 24, 1),
+        function(20, 48, 1),
+        function(30, 16, 0)
+    ];
+    let foreign_calls: [|ps|::PhysicalForeignStackCall; 4] = [call(40, 0, 1), call(8, 1, 2), call(16, 0, 1), call(32, 0, 1)];
+    let ids: [u64; 5] = [10, 20, 10, 30, 30];
+    let result: |cb|::Result = derive(@bodies[..], @functions[..], @foreign_calls[..], @ids[..], |dm|::StackEntry::Primary { primary: 1 });
+    // Leaf 24, child A 56, child B 80. The root sees max(80, 48+56, 16+80).
+    check(
+        match result {
+            |cb|::Result::Measured { value } -> value.known_stack_bytes == 104 && value.stack_alignment == 16 && |dm|::stack_demand_has_finite_ceiling(value),
+            _ -> false
+        }
+    );
+}
+
+public machine test_first_failure_and_duplicate_identity()
+    satisfies CallbackTests::run
+    crashes? Trap {
+    let root: |dm|::StackEntry = |dm|::StackEntry::Primary { primary: 1 };
+    mutable bodies: [|cb|::Body; 3] = [
+        body(1, 0, 99, span(0, 1), span(0, 2)),
+        body(7, 1, 8, span(0, 0), span(0, 0)),
+        body(7, 2, 0, span(0, 0), span(0, 0))
+    ];
+    mutable functions: [|ps|::PhysicalStackFunction; 3] = [function(1, 4, 1), function(7, 16, 0), function(7, 800, 0)];
+    let calls: [|ps|::PhysicalForeignStackCall; 1] = [call(8, 0, 2)];
+    mutable ids: [u64; 3] = [7, 99, 7];
+    functions[1].local = |ps|::local_conflicting();
+    check(
+        match derive(@bodies[..], @functions[..], @calls[..], @ids[..], root) {
+            |cb|::Result::BodyError { value } -> value.status == |dm|::ERR_CONFLICTING_EVIDENCE && value.error_machine == 7,
+            _ -> false
+        }
+    );
+    functions[1].local = |ps|::local_finite(16);
+    bodies[1].entry_cost = 18446744073709551615u64;
+    check(
+        match derive(@bodies[..], @functions[..], @calls[..], @ids[..], root) {
+            |cb|::Result::EntryCostOverflow { identity } -> identity == 7,
+            _ -> false
+        }
+    );
+    bodies[1].entry_cost = 8;
+    check(
+        match derive(@bodies[..], @functions[..], @calls[..], @ids[..], root) {
+            |cb|::Result::MissingBody { identity } -> identity == 99,
+            _ -> false
+        }
+    );
+    ids[1] = 7;
+    check(
+        match derive(@bodies[..], @functions[..], @calls[..], @ids[..], root) {
+            |cb|::Result::Measured { value } -> value.known_stack_bytes == 40,
+            _ -> false
+        }
+    );
+    bodies[1].callbacks = span(2, 3);
+    check(
+        match derive(@bodies[..], @functions[..], @calls[..], @ids[..], root) {
+            |cb|::Result::Cycle { machine_id } -> machine_id == 7,
+            _ -> false
+        }
+    );
+    bodies[1].callbacks = span(2, 4);
+    check(
+        match derive(@bodies[..], @functions[..], @calls[..], @ids[..], root) {
+            |cb|::Result::InvalidSpan -> true,
+            _ -> false
+        }
+    );
+}
+
+public machine test_cohort_redirects_only_root_and_retains_host_demand()
+    satisfies CallbackTests::run
+    crashes? Trap {
+    let bodies: [|cb|::Body; 2] = [
+        |cb|::Body {
+            primary: 1,
+            target: 2,
+            functions: span(0, 2),
+            foreign_calls: span(0, 1),
+            callbacks: span(0, 1),
+            ..
+        },
+        body(17, 2, 8, span(0, 0), span(0, 0))
+    ];
+    let functions: [|ps|::PhysicalStackFunction; 3] = [
+        function(1, 8192, 0),
+        function(7, 16, 1),
+        |ps|::PhysicalStackFunction { machine_id: 17, local: |ps|::local_hosted_instruction(24), .. }
+    ];
+    let calls: [|ps|::PhysicalForeignStackCall; 1] = [call(16, 0, 1)];
+    let ids: [u64; 1] = [17];
+    let member: |dm|::StackEntry = |dm|::StackEntry::Cohort { primary: 1, member: 7 };
+    check(
+        match derive(@bodies[..], @functions[..], @calls[..], @ids[..], member) {
+            |cb|::Result::Measured { value } ->
+                value.known_stack_bytes == 56 && value.has_hosted_instruction && !|dm|::stack_demand_has_finite_ceiling(value) && !|dm|::is_primary(value.root)
+                    && |dm|::entry_machine(value.root) == 7,
+            _ -> false
+        }
+    );
+    let wrong: |dm|::StackEntry = |dm|::StackEntry::Cohort { primary: 2, member: 7 };
+    check(
+        match derive(@bodies[..], @functions[..], @calls[..], @ids[..], wrong) {
+            |cb|::Result::BodyError { value } -> value.status == |dm|::ERR_DIFFERENT_ENTRY,
+            _ -> false
+        }
+    );
+}
+
+machine fill_chain(
+    bodies: @mutable [|cb|::Body],
+    edges: @mutable [u64],
+    i: u64
+)
+    requires bodies.length == 97 && edges.length == 96 && i <= 96
+    terminates by 96 - i {
+    transition {
+        i == 96 -> {
+            bodies[i] = |cb|::Body {
+                identity: 97,
+                primary: 1,
+                target: 2,
+                entry_cost: 8,
+                functions: span(1, 2),
+                ..
+            };
+        },
+        _ -> {
+            bodies[i] = |cb|::Body {
+                identity: i + 1,
+                primary: 1,
+                target: 2,
+                entry_cost: 8,
+                functions: span(0, 1),
+                foreign_calls: span(0, 1),
+                callbacks: span(i, i + 1),
+                ..
+            };
+            edges[i] = i + 2;
+            fill_chain(bodies, edges, i + 1)
+        }
+    }
+}
+
+machine chain(
+    bodies: @[|cb|::Body],
+    edges: @[u64],
+    visits: @mutable [|cb|::Visit],
+    index: @mutable [|cb|::Key]
+) -> |cb|::Result {
+    let functions: [|ps|::PhysicalStackFunction; 2] = [function(1, 8, 1), function(1, 16, 0)];
+    let calls: [|ps|::PhysicalStackCall; 0] = [];
+    let foreign_calls: [|ps|::PhysicalForeignStackCall; 1] = [call(8, 0, 1)];
+    mutable children: [|cb|::Key; 1];
+    mutable rows: [|ps|::PrivateDemandEntry; 1];
+    mutable nodes: [|dm|::VisitNode; 1];
+    mutable stack: [|dm|::DfsFrame; 1];
+    mutable path: [u64; 1];
+    mutable contributors: [u64; 1];
+    |cb|::derive(
+        bodies,
+        |dm|::StackEntry::Primary { primary: 1 },
+        @functions[..],
+        @calls[..],
+        @foreign_calls[..],
+        edges,
+        visits,
+        index,
+        @mutable children[..],
+        @mutable rows[..],
+        @mutable nodes[..],
+        @mutable stack[..],
+        @mutable path[..],
+        @mutable contributors[..]
+    )
+}
+
+public machine test_chain_reuses_physical_scratch_for_sorted_and_indexed_bodies()
+    satisfies CallbackTests::run
+    crashes? Trap {
+    mutable bodies: [|cb|::Body; 97];
+    mutable edges: [u64; 96];
+    mutable visits: [|cb|::Visit; 97];
+    mutable index: [|cb|::Key; 97];
+    fill_chain(@mutable bodies[..], @mutable edges[..], 0);
+    check(
+        match chain(@bodies[..], @edges[..], @mutable visits[..96], @mutable index[..]) {
+            |cb|::Result::Capacity -> true,
+            _ -> false
+        }
+    );
+    check(
+        match chain(@bodies[..], @edges[..], @mutable visits[..], @mutable index[..0]) {
+            |cb|::Result::Measured { value } -> value.known_stack_bytes == 2320,
+            _ -> false
+        }
+    );
+    let tmp: |cb|::Body = bodies[1];
+    bodies[1] = bodies[96];
+    bodies[96] = tmp;
+    check(
+        match chain(@bodies[..], @edges[..], @mutable visits[..], @mutable index[..0]) {
+            |cb|::Result::Capacity -> true,
+            _ -> false
+        }
+    );
+    check(
+        match chain(@bodies[..], @edges[..], @mutable visits[..], @mutable index[..]) {
+            |cb|::Result::Measured { value } -> value.known_stack_bytes == 2320,
+            _ -> false
+        }
+    );
+}
